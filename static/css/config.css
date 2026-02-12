@@ -1,0 +1,935 @@
+/* Unified Config Page Styles */
+
+/* Page Layout */
+.config-page {
+    padding: 24px 32px;
+    min-height: 100vh;
+    box-sizing: border-box;
+}
+
+/* 参考图一：配置页顶部采用 hotlist-header / hotlist-tabs 体系，这里只做轻量补丁 */
+.config-page .hotlist-header{
+    margin-bottom: 14px;
+}
+
+.config-page .hotlist-title{ letter-spacing: 0.2px; }
+
+/* 胶囊 Tab（与爬虫页一致） */
+.config-page .hotlist-tabs{
+    display: inline-flex;
+    gap: 6px;
+    padding: 6px;
+    margin: 0 0 18px;
+    border: 1px solid rgba(255,255,255,0.10);
+    background: rgba(18,18,22,0.55);
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+    border-radius: 999px;
+}
+
+.config-page .hotlist-tab{
+    padding: 10px 16px;
+    border: 0;
+    background: transparent;
+    border-radius: 999px;
+    color: rgba(255,255,255,0.72);
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.config-page .hotlist-tab.active{
+    background: rgba(232, 93, 4, 0.22);
+    color: #fff;
+    box-shadow: 0 8px 18px rgba(232,93,4,0.18);
+}
+
+.config-page .hotlist-tab:hover{
+    background: rgba(255,255,255,0.06);
+}
+
+/* header 本身不要再加下划线分隔 */
+.config-page .config-header{
+    border-bottom: none;
+    padding-bottom: 0;
+    margin-bottom: 14px;
+}
+
+.config-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 24px;
+    padding-bottom: 16px;
+    border-bottom: 1px solid var(--border);
+}
+
+.config-header-left {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+
+.page-title {
+    font-size: 24px;
+    font-weight: 600;
+    color: var(--text);
+    margin: 0;
+}
+
+.page-subtitle {
+    font-size: 14px;
+    color: var(--muted);
+    margin: 0;
+}
+
+.config-header-actions {
+    display: flex;
+    gap: 8px;
+    align-items: center;
+}
+
+/* Layout */
+.config-layout {
+    display: grid;
+    grid-template-columns: 1fr 340px;
+    gap: 18px;
+}
+
+.config-main {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+}
+
+.config-sidebar {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+}
+
+@media (max-width: 980px){
+    .config-page{ padding: 18px 14px; }
+    .config-layout{ grid-template-columns: 1fr; }
+    .config-sidebar{ order:2; }
+}
+
+/* Config Group - Collapsible */
+.config-group {
+    background: var(--card-bg);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    overflow: hidden;
+    transition: box-shadow 0.2s ease;
+}
+
+.config-group:hover {
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.1);
+}
+
+.config-group-header {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 16px 20px;
+    cursor: pointer;
+    user-select: none;
+    transition: background 0.2s ease;
+}
+
+.config-group-header:hover {
+    background: var(--hover-bg);
+}
+
+.config-group-icon {
+    width: 40px;
+    height: 40px;
+    border-radius: 10px;
+    background: var(--accent-bg);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+}
+
+.config-group-icon svg {
+    width: 20px;
+    height: 20px;
+    color: var(--accent);
+}
+
+.config-group-title {
+    flex: 1;
+}
+
+.config-group-title h2 {
+    font-size: 16px;
+    font-weight: 600;
+    color: var(--text);
+    margin: 0;
+}
+
+.config-group-title p {
+    font-size: 13px;
+    color: var(--muted);
+    margin: 4px 0 0 0;
+}
+
+.config-group-toggle {
+    width: 24px;
+    height: 24px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    transition: transform 0.3s ease;
+}
+
+.config-group-toggle svg {
+    width: 16px;
+    height: 16px;
+    color: var(--muted);
+}
+
+.config-group[data-expanded="true"] .config-group-toggle {
+    transform: rotate(180deg);
+}
+
+.config-group-content {
+    max-height: 0;
+    overflow: hidden;
+    transition: max-height 0.3s ease;
+    padding: 0 20px;
+}
+
+.config-group[data-expanded="true"] .config-group-content {
+    max-height: 2000px;
+    padding: 0 20px 20px;
+}
+
+/* Config Cards */
+.config-card {
+    background: rgba(18,18,22,0.55);
+    border: 1px solid rgba(255,255,255,0.10);
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+    border-radius: 14px;
+    margin-top: 16px;
+    box-shadow: 0 10px 28px rgba(0,0,0,0.35);
+}
+
+.config-card:hover{
+    border-color: rgba(232,93,4,0.26);
+    box-shadow: 0 14px 44px rgba(0,0,0,0.45), 0 0 0 1px rgba(232,93,4,0.08);
+}
+
+.config-card:first-child {
+    margin-top: 0;
+}
+
+.config-card-header {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 18px 18px;
+    border-bottom: 1px solid rgba(255,255,255,0.08);
+}
+
+.config-card-icon {
+    width: 36px;
+    height: 36px;
+    border-radius: 8px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+}
+
+.config-card-icon svg {
+    width: 18px;
+    height: 18px;
+}
+
+/* Icon colors */
+.config-card-icon.emby { background: rgba(82, 181, 111, 0.15); }
+.config-card-icon.emby svg { color: #52b56f; }
+.config-card-icon.tmdb { background: rgba(1, 180, 228, 0.15); }
+.config-card-icon.tmdb svg { color: #01b4e4; }
+.config-card-icon.webhook { background: rgba(139, 92, 246, 0.15); }
+.config-card-icon.webhook svg { color: #8b5cf6; }
+.config-card-icon.notifier { background: rgba(245, 158, 11, 0.15); }
+.config-card-icon.notifier svg { color: #f59e0b; }
+.config-card-icon.retry { background: rgba(59, 130, 246, 0.15); }
+.config-card-icon.retry svg { color: #3b82f6; }
+.config-card-icon.aggregate { background: rgba(16, 185, 129, 0.15); }
+.config-card-icon.aggregate svg { color: #10b981; }
+.config-card-icon.dedup { background: rgba(236, 72, 153, 0.15); }
+.config-card-icon.dedup svg { color: #ec4899; }
+.config-card-icon.telegram { background: rgba(0, 136, 204, 0.15); }
+.config-card-icon.telegram svg { color: #0088cc; }
+.config-card-icon.mode { background: rgba(251, 191, 36, 0.15); }
+.config-card-icon.mode svg { color: #fbbf24; }
+.config-card-icon.access { background: rgba(239, 68, 68, 0.15); }
+.config-card-icon.access svg { color: #ef4444; }
+.config-card-icon.cloud115 { background: rgba(99, 102, 241, 0.15); }
+.config-card-icon.cloud115 svg { color: #6366f1; }
+.config-card-icon.forward { background: rgba(34, 197, 94, 0.15); }
+.config-card-icon.forward svg { color: #22c55e; }
+
+/* ========== 参考图一：输入控件要“实底”，不要玻璃糊一坨 ========== */
+.config-page .form-input,
+.config-page .form-select,
+.config-page input[type="number"],
+.config-page input[type="url"],
+.config-page input[type="text"],
+.config-page input[type="password"]{
+    background: rgba(8, 8, 10, 0.55);
+    border: 1px solid rgba(255,255,255,0.10);
+    border-radius: 12px;
+    height: 44px;
+    color: rgba(255,255,255,0.90);
+    box-shadow: inset 0 1px 0 rgba(255,255,255,0.03);
+}
+
+.config-page .form-input:focus,
+.config-page .form-select:focus,
+.config-page input:focus{
+    outline: none;
+    border-color: rgba(232,93,4,0.40);
+    box-shadow: 0 0 0 4px rgba(232,93,4,0.14);
+}
+
+.config-page .form-hint{ opacity: .75; }
+
+.config-card-icon.mediahelp { background: rgba(168, 85, 247, 0.15); }
+.config-card-icon.mediahelp svg { color: #a855f7; }
+.config-card-icon.auth { background: rgba(249, 115, 22, 0.15); }
+.config-card-icon.auth svg { color: #f97316; }
+
+.config-card-title {
+    flex: 1;
+}
+
+.config-card-title h3 {
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--text);
+    margin: 0;
+}
+
+.config-card-title p {
+    font-size: 12px;
+    color: var(--muted);
+    margin: 2px 0 0 0;
+}
+
+.config-card-body {
+    padding: 16px;
+}
+
+/* Buttons */
+.btn-primary {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 10px 20px;
+    background: var(--accent);
+    color: white;
+    border: none;
+    border-radius: 8px;
+    font-size: 14px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: all 0.2s ease;
+}
+
+.btn-primary:hover {
+    background: var(--accent-hover);
+    transform: translateY(-1px);
+}
+
+.btn-primary svg {
+    width: 16px;
+    height: 16px;
+}
+
+.btn-test {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 8px 12px;
+    background: transparent;
+    color: var(--accent);
+    border: 1px solid var(--accent);
+    border-radius: 6px;
+    font-size: 13px;
+    cursor: pointer;
+    transition: all 0.2s ease;
+}
+
+.btn-test:hover {
+    background: var(--accent);
+    color: white;
+}
+
+.btn-test svg {
+    width: 14px;
+    height: 14px;
+}
+
+.btn-secondary {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 10px 16px;
+    background: var(--btn-secondary-bg, rgba(255, 255, 255, 0.05));
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    font-size: 14px;
+    cursor: pointer;
+    transition: all 0.2s ease;
+}
+
+.btn-secondary:hover {
+    background: var(--hover-bg);
+}
+
+.btn-secondary svg {
+    width: 16px;
+    height: 16px;
+}
+
+.btn-icon {
+    width: 36px;
+    height: 36px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: transparent;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    color: var(--muted);
+    cursor: pointer;
+    transition: all 0.2s ease;
+}
+
+.btn-icon:hover {
+    background: var(--hover-bg);
+    color: var(--text);
+}
+
+.btn-icon svg {
+    width: 18px;
+    height: 18px;
+}
+
+.btn-icon-sm {
+    width: 28px;
+    height: 28px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: transparent;
+    border: none;
+    border-radius: 6px;
+    color: var(--muted);
+    cursor: pointer;
+    transition: all 0.2s ease;
+}
+
+.btn-icon-sm:hover {
+    background: var(--hover-bg);
+    color: var(--text);
+}
+
+.btn-icon-sm svg {
+    width: 16px;
+    height: 16px;
+}
+
+.btn-action {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 100%;
+    padding: 10px 12px;
+    background: transparent;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    color: var(--text);
+    font-size: 13px;
+    cursor: pointer;
+    transition: all 0.2s ease;
+}
+
+.btn-action:hover {
+    background: var(--hover-bg);
+    border-color: var(--accent);
+}
+
+.btn-action svg {
+    width: 16px;
+    height: 16px;
+    color: var(--muted);
+}
+
+
+/* Sidebar */
+.sidebar-card {
+    background: rgba(18,18,22,0.55);
+    border: 1px solid rgba(255,255,255,0.10);
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+    border-radius: 16px;
+    padding: 16px;
+    box-shadow: 0 12px 32px rgba(0,0,0,0.35);
+}
+
+.sidebar-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    margin-bottom: 12px;
+}
+
+.sidebar-header h3 {
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--text);
+    margin: 0;
+}
+
+/* Status List */
+.status-list {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+.status-item {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 8px 0;
+    border-bottom: 1px solid var(--border-light, rgba(255, 255, 255, 0.05));
+}
+
+.status-item:last-child {
+    border-bottom: none;
+}
+
+.status-dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: var(--muted);
+    flex-shrink: 0;
+}
+
+.status-item.connected .status-dot {
+    background: #22c55e;
+}
+
+.status-item.configured .status-dot {
+    background: #3b82f6;
+}
+
+.status-item.error .status-dot {
+    background: #ef4444;
+}
+
+.status-label {
+    flex: 1;
+    font-size: 13px;
+    color: var(--text);
+}
+
+.status-value {
+    font-size: 12px;
+    color: var(--muted);
+}
+
+/* Quick Actions */
+.quick-actions {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+/* Help Links */
+.help-links {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.help-link {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 0;
+    color: var(--text);
+    text-decoration: none;
+    font-size: 13px;
+    transition: color 0.2s ease;
+}
+
+.help-link:hover {
+    color: var(--accent);
+}
+
+.help-link svg {
+    width: 16px;
+    height: 16px;
+    color: var(--muted);
+}
+
+/* Toast */
+.toast {
+    position: fixed;
+    bottom: 24px;
+    right: 24px;
+    padding: 12px 20px;
+    background: var(--card-bg);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
+    font-size: 14px;
+    color: var(--text);
+    opacity: 0;
+    transform: translateY(20px);
+    transition: all 0.3s ease;
+    z-index: 1000;
+    pointer-events: none;
+}
+
+.toast.show {
+    opacity: 1;
+    transform: translateY(0);
+    pointer-events: auto;
+}
+
+.toast.success {
+    border-color: #22c55e;
+}
+
+.toast.error {
+    border-color: #ef4444;
+}
+
+.toast.info {
+    border-color: #3b82f6;
+}
+
+/* Responsive */
+@media (max-width: 1024px) {
+    .config-layout {
+        grid-template-columns: 1fr;
+    }
+    
+    .config-sidebar {
+        order: -1;
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+        gap: 16px;
+    }
+}
+
+@media (max-width: 768px) {
+    .config-page {
+        padding: 16px;
+    }
+    
+    .config-header {
+        flex-direction: column;
+        align-items: flex-start;
+        gap: 16px;
+    }
+    
+    .config-header-actions {
+        width: 100%;
+        justify-content: flex-end;
+    }
+    
+    .config-group-header {
+        padding: 12px 16px;
+    }
+    
+    .config-group-content {
+        padding: 0 16px;
+    }
+    
+    .config-group[data-expanded="true"] .config-group-content {
+        padding: 0 16px 16px;
+    }
+    
+    .config-card-header {
+        flex-wrap: wrap;
+    }
+    
+    .btn-test {
+        width: 100%;
+        justify-content: center;
+        margin-top: 8px;
+    }
+    
+    .form-row {
+        flex-direction: column;
+    }
+    
+    .form-group.half {
+        width: 100%;
+    }
+    
+    .config-sidebar {
+        grid-template-columns: 1fr;
+    }
+}
+
+/* Form Styles (inherit from settings.css but ensure they work) */
+.form-group {
+    margin-bottom: 16px;
+}
+
+.form-group:last-child {
+    margin-bottom: 0;
+}
+
+.form-label {
+    display: block;
+    font-size: 13px;
+    font-weight: 500;
+    color: var(--text);
+    margin-bottom: 6px;
+}
+
+.form-input,
+.form-select {
+    width: 100%;
+    padding: 10px 12px;
+    background: var(--input-bg, rgba(0, 0, 0, 0.2));
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    font-size: 14px;
+    color: var(--text);
+    transition: border-color 0.2s ease;
+    box-sizing: border-box;
+}
+
+.form-input:focus,
+.form-select:focus {
+    outline: none;
+    border-color: var(--accent);
+}
+
+.form-input::placeholder {
+    color: var(--muted);
+}
+
+.form-hint {
+    display: block;
+    font-size: 12px;
+    color: var(--muted);
+    margin-top: 4px;
+}
+
+.form-row {
+    display: flex;
+    gap: 16px;
+}
+
+.form-group.half {
+    flex: 1;
+}
+
+.form-check {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    cursor: pointer;
+    font-size: 14px;
+    color: var(--text);
+}
+
+.form-check input[type="checkbox"] {
+    width: 16px;
+    height: 16px;
+    accent-color: var(--accent);
+}
+
+.form-check-group {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 16px;
+    margin-top: 12px;
+}
+
+.input-with-action {
+    display: flex;
+    gap: 8px;
+}
+
+.input-with-action .form-input {
+    flex: 1;
+}
+
+.btn-icon-action {
+    width: 40px;
+    height: 40px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: var(--btn-secondary-bg, rgba(255, 255, 255, 0.05));
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    color: var(--muted);
+    cursor: pointer;
+    transition: all 0.2s ease;
+    flex-shrink: 0;
+}
+
+.btn-icon-action:hover {
+    background: var(--hover-bg);
+    color: var(--text);
+}
+
+.btn-icon-action svg {
+    width: 18px;
+    height: 18px;
+}
+
+/* =====================================================
+   Glass + Tabs Redesign (2026-02-04)
+   Reference: user screenshot glass / segmented tabs
+   ===================================================== */
+
+/* Dim overlay so background posters don't fight the UI */
+.config-page.config-glass {
+    position: relative;
+}
+
+.config-page.config-glass::before {
+    content: '';
+    position: fixed;
+    inset: 0;
+    pointer-events: none;
+    background:
+        radial-gradient(1200px 600px at 20% 10%, rgba(255, 107, 53, 0.12), transparent 55%),
+        radial-gradient(900px 500px at 85% 20%, rgba(255, 186, 8, 0.10), transparent 55%),
+        linear-gradient(180deg, rgba(0,0,0,0.55), rgba(0,0,0,0.70));
+    z-index: -1;
+}
+
+/* Header becomes a glass slab with sticky behavior */
+.config-header.glass {
+    position: sticky;
+    top: 14px;
+    z-index: 40;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    padding: 16px 18px;
+    margin-bottom: 18px;
+
+    border: 1px solid rgba(255,255,255,0.10);
+    border-radius: 16px;
+    background: rgba(18, 18, 22, 0.35);
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+    box-shadow: 0 10px 30px rgba(0,0,0,0.35);
+}
+
+.config-header-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+}
+
+/* Tabs: segmented control (disabled - unified by ref1.css) */
+/* Tab panel spacing */
+.tab-panel {
+    display: flex;
+    flex-direction: column;
+    gap: 16px;
+}
+
+/* IMPORTANT: honor the native `hidden` attribute for tab panels.
+   Without this, UA default `[hidden]{display:none}` is overridden by `.tab-panel{display:flex}`
+   which causes ALL tabs to be visible at once. */
+.tab-panel[hidden] {
+    display: none !important;
+}
+
+/* Layout tweaks for a more "premium" density */
+.config-layout {
+    gap: 18px;
+}
+
+.config-main {
+    gap: 0; /* tab panel controls spacing */
+}
+
+/* Cards: real glass */
+.config-card {
+    border-radius: 16px;
+    background: rgba(18, 18, 22, 0.32);
+    border: 1px solid rgba(255,255,255,0.08);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    box-shadow: 0 10px 24px rgba(0,0,0,0.28);
+}
+
+.config-card-header {
+    padding: 16px 18px;
+    border-bottom: 1px solid rgba(255,255,255,0.06);
+}
+
+.config-card-body {
+    padding: 16px 18px 18px;
+}
+
+/* Inputs: DO NOT use glass. Use solid dark with subtle border. */
+.config-page .form-input,
+.config-page .form-select {
+    background: rgba(10, 10, 12, 0.55);
+    border: 1px solid rgba(255,255,255,0.10);
+    color: var(--text);
+}
+
+.config-page .form-input:focus,
+.config-page .form-select:focus {
+    outline: none;
+    border-color: rgba(255, 107, 53, 0.50);
+    box-shadow: 0 0 0 3px rgba(255, 107, 53, 0.18);
+}
+
+/* Sidebar: glass cards */
+.sidebar-card {
+    background: rgba(18,18,22,0.55);
+    border: 1px solid rgba(255,255,255,0.10);
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+    box-shadow: 0 12px 32px rgba(0,0,0,0.35);
+    border-radius: 16px;
+}
+
+/* Sidebar buttons: quieter */
+.btn-action {
+    border: 1px solid rgba(255,255,255,0.10);
+    background: rgba(255,255,255,0.03);
+}
+
+.btn-action:hover {
+    background: rgba(255,255,255,0.06);
+}
+
+/* Mobile: tabs scroll */
+@media (max-width: 640px) {
+    .config-tabs {
+        width: 100%;
+        overflow-x: auto;
+        -webkit-overflow-scrolling: touch;
+        scrollbar-width: none;
+    }
+    .config-tabs::-webkit-scrollbar { display: none; }
+}

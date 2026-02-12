@@ -1,0 +1,164 @@
+from __future__ import annotations
+
+"""Cloud115 persistence helpers.
+
+This module is responsible for persisting and reading Cloud115 runtime settings:
+- cookie persistence
+- default target directory persistence
+
+It is intentionally kept side-effect small and testable.
+"""
+
+import asyncio
+from typing import Optional, Tuple
+
+from core.logging import get_biz_logger
+from core.storage import update_env_file
+from ports.settings_provider import get_settings
+from settings.runtime import reload_settings
+
+from integrations.cloud115.client import Cloud115Client
+
+
+biz = get_biz_logger(__name__)
+
+
+def _persist_env_local(changes: dict[str, str | None]) -> bool:
+    """Persist key changes into .env atomically-ish and reload settings."""
+    try:
+        ok = update_env_file(changes, verify=True)
+        if ok:
+            reload_settings()
+        return bool(ok)
+    except Exception:
+        biz.detail(
+            "ℹ️ [环境变量持久化]失败：无法将配置更改写入 .env 文件。"
+            "可能原因：文件权限不足、磁盘空间不足、文件被锁定、或写入过程中发生异常。"
+            "影响：配置更改未保存，重启后将丢失，需要重新设置",
+            exc_info=True
+        )
+        return False
+
+
+def _persist_cloud115_cookie(cookie: str) -> bool:
+    """Persist CLOUD115_COOKIE into .env and reload settings."""
+    cookie = (cookie or "").strip()
+    if not cookie:
+        return False
+    return _persist_env_local({"CLOUD115_COOKIE": cookie})
+
+
+def _persist_cloud115_dir(dir_cid: str, dir_name: Optional[str] = None) -> bool:
+    """Persist 115 offline target directory into .env and reload settings.
+
+    Runtime settings use CLOUD115_DIR_MODE + CLOUD115_TARGET_WP_PATH_ID.
+    Older versions used CLOUD115_DIR_CID (kept for backward-compat read).
+
+    dir_cid:
+      - "0" => reset to default directory
+      - ">0" => set a custom wp_path_id
+    """
+
+    dir_cid = (dir_cid or "").strip()
+    if not dir_cid.isdigit():
+        return False
+
+    cid = int(dir_cid)
+    changes: dict[str, str | None] = {}
+
+    if cid <= 0:
+        changes["CLOUD115_DIR_MODE"] = "default"
+        changes["CLOUD115_TARGET_WP_PATH_ID"] = "0"
+        changes["CLOUD115_TARGET_WP_PATH_NAME"] = None
+        # keep backward-compat key clean
+        changes["CLOUD115_DIR_CID"] = None
+    else:
+        changes["CLOUD115_DIR_MODE"] = "custom"
+        changes["CLOUD115_TARGET_WP_PATH_ID"] = str(cid)
+        if isinstance(dir_name, str) and dir_name.strip():
+            changes["CLOUD115_TARGET_WP_PATH_NAME"] = dir_name.strip()[:200]
+        # don't write deprecated key; but clean it if it exists
+        changes["CLOUD115_DIR_CID"] = None
+
+    return _persist_env_local(changes)
+
+
+async def persist_cloud115_cookie_async(cookie: str) -> bool:
+    """Persist CLOUD115_COOKIE using a background thread (avoid blocking event loop)."""
+    return await asyncio.to_thread(_persist_cloud115_cookie, cookie)
+
+
+async def persist_cloud115_dir_async(dir_cid: str, dir_name: Optional[str] = None) -> bool:
+    """Persist 115 target directory using a background thread (avoid blocking event loop)."""
+    return await asyncio.to_thread(_persist_cloud115_dir, dir_cid, dir_name)
+
+
+def _pick_dir_wp_path_id() -> Tuple[str, str]:
+    """Return current directory selection mode and id."""
+    s = get_settings()
+    try:
+        mode = str(getattr(s, "CLOUD115_DIR_MODE", "default") or "default").strip().lower()
+    except (AttributeError, TypeError) as e:
+        biz.detail(
+            "ℹ️ [目录模式配置读取]失败：无法读取 CLOUD115_DIR_MODE 配置项。"
+            "可能原因：配置项不存在、类型异常、或 settings 对象未初始化。"
+            "影响：将使用默认目录模式 (default)",
+            reason=type(e).__name__
+        )
+        mode = "default"
+
+    try:
+        wp = int(getattr(s, "CLOUD115_TARGET_WP_PATH_ID", 0) or 0)
+    except (ValueError, TypeError, AttributeError) as e:
+        biz.detail(
+            "ℹ️ [目标目录 ID 配置读取]失败：无法读取 CLOUD115_TARGET_WP_PATH_ID 配置。"
+            "可能原因：配置值不是数字、配置项不存在、或类型转换失败。"
+            "影响：将使用默认目录 ID (0)",
+            reason=type(e).__name__
+        )
+        wp = 0
+
+    if mode == "custom" and wp > 0:
+        return "custom", str(wp)
+    return "default", "0"
+
+
+def _current_dir_label() -> str:
+    """Human readable directory selection label for UI."""
+    s = get_settings()
+    mode, wp = _pick_dir_wp_path_id()
+    if mode == "custom":
+        name = str(getattr(s, "CLOUD115_TARGET_WP_PATH_NAME", "") or "").strip()
+        if name:
+            return f"自定义：{name} (cid={wp})"
+        return f"自定义（cid={wp}）"
+    return "115 默认目录"
+
+
+async def _cloud115_resolve_wp_path_id(client: Cloud115Client) -> Tuple[str, str, str]:
+    """Resolve current working path from settings.
+
+    Returns: (mode, wp_path_id, human_label)
+
+    NOTE: The client arg is kept for signature compatibility.
+    """
+    mode, wp = _pick_dir_wp_path_id()
+    if mode == "default":
+        return "default", "0", "115 默认目录"
+
+    s = get_settings()
+    name = str(getattr(s, "CLOUD115_TARGET_WP_PATH_NAME", "") or "").strip()
+    label = f"自定义：{name} (cid={wp})" if name else f"自定义 (cid={wp})"
+    return "custom", wp, label
+
+
+__all__ = [
+    "_persist_env_local",
+    "_persist_cloud115_cookie",
+    "_persist_cloud115_dir",
+    "persist_cloud115_cookie_async",
+    "persist_cloud115_dir_async",
+    "_pick_dir_wp_path_id",
+    "_current_dir_label",
+    "_cloud115_resolve_wp_path_id",
+]

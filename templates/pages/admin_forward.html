@@ -1,0 +1,227 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+    <script>
+        // 从 localStorage 获取主题
+        (function() {
+            var theme = localStorage.getItem('snh_theme') || 'dark';
+            document.documentElement.setAttribute('data-theme', theme);
+            document.documentElement.style.removeProperty('--bg');
+            document.documentElement.style.removeProperty('--text');
+            document.documentElement.style.removeProperty('--muted');
+            window.addEventListener('storage', function(e) {
+                if (e.key === 'snh_theme') location.reload();
+            });
+        })();
+    </script>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Forward配置 - SubNotifyHub</title>
+    <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="/static/css/base.css?v=20260121">
+    <link rel="stylesheet" href="/static/css/dashboard.css?v=20260121h">
+    <link rel="stylesheet" href="/static/css/theme-light.css?v=20260121h">
+    <link rel="stylesheet" href="/static/css/animations.css?v=20260121">
+    <link rel="stylesheet" href="/static/css/forward.css?v=20260121">
+    <style>
+        /* 页面特定样式 - 浅色模式由 theme-light.css 统一处理 */
+        body, html { background: transparent; min-height: 100vh; }
+        .forward-page { padding: 32px 48px; min-height: 100vh; box-sizing: border-box; }
+    </style>
+</head>
+<body>
+        <div class="forward-page">
+            <!-- 左侧：主配置 -->
+            <div class="forward-main">
+                <div class="forward-header">
+                    <h2 class="section-title">配置选项</h2>
+                    <div class="config-actions">
+                        <button class="btn-icon" onclick="importConfig()" title="导入配置">
+                            <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12"/></svg>
+                        </button>
+                        <button class="btn-icon" onclick="exportConfig()" title="导出配置">
+                            <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"/></svg>
+                        </button>
+                    </div>
+                    <button class="btn-save" onclick="saveConfig()">
+                        <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M5 13l4 4L19 7"/></svg>
+                        保存配置
+                    </button>
+                </div>
+
+                <!-- 基础配置卡片 -->
+                <div class="config-card">
+                    <div class="config-card-header">
+                        <div class="config-card-icon">
+                            <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                                <path d="M13 10V3L4 14h7v7l9-11h-7z"/>
+                            </svg>
+                        </div>
+                        <div class="config-card-title">
+                            <h3>基础配置</h3>
+                            <p>Forward Bridge 核心功能开关与调试选项</p>
+                        </div>
+                        <label class="toggle-switch">
+                            <input type="checkbox" id="forwardEnabled" checked>
+                            <span class="toggle-slider"></span>
+                        </label>
+                    </div>
+                    <div class="config-card-body">
+                        <div class="form-group">
+                            <label class="form-label">MediaHelp 地址</label>
+                            <input type="url" id="mediahelpBase" class="form-input" placeholder="https://your-mediahelp-server.com">
+                        </div>
+                        <div class="form-row">
+                            <div class="form-group half">
+                                <label class="form-label">用户名</label>
+                                <input type="text" id="mediahelpUsername" class="form-input" placeholder="登录用户名">
+                            </div>
+                            <div class="form-group half">
+                                <label class="form-label">密码</label>
+                                <div class="input-with-action">
+                                    <input type="password" id="mediahelpPassword" class="form-input" placeholder="登录密码">
+                                    <button class="btn-icon-action" onclick="togglePassword('mediahelpPassword')" title="显示/隐藏">
+                                        <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/><path d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z"/></svg>
+                                    </button>
+                                </div>
+                            </div>
+                        </div>
+                        <div class="form-row" style="margin-top: 16px;">
+                            <div class="form-group half">
+                                <label class="form-label">订阅缓存 TTL（秒）</label>
+                                <input type="number" id="subCacheTTL" class="form-input" value="600" placeholder="默认 600 秒">
+                            </div>
+                            <div class="form-group half" style="display: flex; align-items: flex-end;">
+                                <button class="btn-test" onclick="testMediaHelpConnection()" style="width: 100%;">
+                                    <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
+                                    测试连接
+                                </button>
+                            </div>
+                        </div>
+                        <div class="form-check-group">
+                            <label class="form-check">
+                                <input type="checkbox" id="debugMode">
+                                <span>调试模式</span>
+                            </label>
+                            <label class="form-check">
+                                <input type="checkbox" id="seasonFilter">
+                                <span>季度过滤</span>
+                            </label>
+                            <label class="form-check">
+                                <input type="checkbox" id="publicNotify">
+                                <span>允许公开通知</span>
+                            </label>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- 鉴权配置卡片 -->
+                <div class="config-card">
+                    <div class="config-card-header">
+                        <div class="config-card-icon security">
+                            <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                                <path d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z"/>
+                            </svg>
+                        </div>
+                        <div class="config-card-title">
+                            <h3>鉴权配置</h3>
+                            <p>API 访问令牌与安全设置</p>
+                        </div>
+                    </div>
+                    <div class="config-card-body">
+                        <div class="form-group">
+                            <label class="form-label">Forward Bridge Token</label>
+                            <div class="input-with-action">
+                                <input type="password" id="forwardToken" class="form-input" placeholder="用于验证 Forward 请求">
+                                <button class="btn-icon-action" onclick="togglePassword('forwardToken')" title="显示/隐藏">
+                                    <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/><path d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z"/></svg>
+                                </button>
+                                <button class="btn-icon-action" onclick="generateToken('forwardToken')" title="生成随机 Token">
+                                    <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/></svg>
+                                </button>
+                            </div>
+                            <span class="form-hint">留空则根据 ALLOW_NO_TOKEN 设置决定是否允许访问</span>
+                        </div>
+                        <div class="form-check-group">
+                            <label class="form-check">
+                                <input type="checkbox" id="allowNoToken" checked>
+                                <span>允许无 Token 访问（向后兼容）</span>
+                            </label>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- 右侧：状态与日志 -->
+            <div class="forward-sidebar">
+                <div class="sidebar-card">
+                    <div class="sidebar-header">
+                        <h3>运行状态</h3>
+                        <button class="btn-refresh" onclick="refreshStatus()">
+                            <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/></svg>
+                        </button>
+                    </div>
+                    <div class="sidebar-body">
+                        <div class="status-item">
+                            <span class="status-label">Bridge 状态</span>
+                            <span class="status-badge" id="bridgeStatus">未知</span>
+                        </div>
+                        <div class="status-item">
+                            <span class="status-label">MediaHelp 连接</span>
+                            <span class="status-badge offline" id="mhStatus">未连接</span>
+                        </div>
+                        <div class="status-item">
+                            <span class="status-label">Token 过期</span>
+                            <span class="status-value" id="tokenExpiry">--</span>
+                        </div>
+                        <div class="status-item">
+                            <span class="status-label">缓存订阅数</span>
+                            <span class="status-value" id="cachedSubs">0</span>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="sidebar-card">
+                    <div class="sidebar-header">
+                        <h3>最近活动</h3>
+                    </div>
+                    <div class="sidebar-body activity-log" id="activityLog">
+                        <div class="activity-item">
+                            <span class="activity-time">--:--</span>
+                            <span class="activity-msg">暂无活动记录</span>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="sidebar-card">
+                    <div class="sidebar-header">
+                        <h3>快捷操作</h3>
+                    </div>
+                    <div class="sidebar-body quick-actions">
+                        <button class="quick-btn" onclick="clearCache()">
+                            <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/></svg>
+                            清除缓存
+                        </button>
+                        <button class="quick-btn" onclick="refreshToken()">
+                            <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M15 7a2 2 0 012 2m4 0a6 6 0 01-7.743 5.743L11 17H9v2H7v2H4a1 1 0 01-1-1v-2.586a1 1 0 01.293-.707l5.964-5.964A6 6 0 1121 9z"/></svg>
+                            刷新 Token
+                        </button>
+                        <button class="quick-btn" onclick="syncSubscriptions()">
+                            <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/></svg>
+                            同步订阅
+                        </button>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+    <!-- Toast 通知 -->
+    <div id="toast" class="toast"></div>
+
+    <script src="/static/js/common.js?v=20260121"></script>
+    <script src="/static/js/common-cache.js?v=20260121"></script>
+    <script src="/static/js/common-activity.js?v=20260121"></script>
+    <script src="/static/js/common-form.js?v=20260121"></script>
+    <script src="/static/js/forward.js?v=20260121"></script>
+</body>
+</html>

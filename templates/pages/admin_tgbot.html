@@ -1,0 +1,286 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+    <script>
+        // 从 localStorage 获取主题
+        (function() {
+            var theme = localStorage.getItem('snh_theme') || 'dark';
+            document.documentElement.setAttribute('data-theme', theme);
+            document.documentElement.style.removeProperty('--bg');
+            document.documentElement.style.removeProperty('--text');
+            document.documentElement.style.removeProperty('--muted');
+            window.addEventListener('storage', function(e) {
+                if (e.key === 'snh_theme') location.reload();
+            });
+        })();
+    </script>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>TG Bot 配置 - SubNotifyHub</title>
+    <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="/static/css/base.css?v=20260121">
+    <link rel="stylesheet" href="/static/css/dashboard.css?v=20260121h">
+    <link rel="stylesheet" href="/static/css/theme-light.css?v=20260121h">
+    <link rel="stylesheet" href="/static/css/animations.css?v=20260121">
+    <link rel="stylesheet" href="/static/css/tgbot.css?v=20260121">
+    <style>
+        /* 页面特定样式 - 浅色模式由 theme-light.css 统一处理 */
+        body, html { background: transparent; min-height: 100vh; }
+        .tgbot-page { padding: 32px 48px; min-height: 100vh; box-sizing: border-box; }
+    </style>
+</head>
+<body>
+        <div class="tgbot-page">
+            <!-- 左侧：主配置 -->
+            <div class="tgbot-main">
+                <div class="tgbot-header">
+                    <h2 class="section-title">Telegram Bot 设置</h2>
+                    <div class="config-actions">
+                        <button class="btn-icon" onclick="importConfig()" title="导入配置">
+                            <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-8l-4-4m0 0L8 8m4-4v12"/></svg>
+                        </button>
+                        <button class="btn-icon" onclick="exportConfig()" title="导出配置">
+                            <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"/></svg>
+                        </button>
+                    </div>
+                    <button class="btn-save" onclick="saveConfig()">
+                        <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M5 13l4 4L19 7"/></svg>
+                        保存配置
+                    </button>
+                </div>
+
+                <!-- Bot 基础配置 -->
+                <div class="config-card">
+                    <div class="config-card-header">
+                        <div class="config-card-icon telegram">
+                            <svg viewBox="0 0 24 24" fill="currentColor">
+                                <path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2zm4.64 6.8c-.15 1.58-.8 5.42-1.13 7.19-.14.75-.42 1-.68 1.03-.58.05-1.02-.38-1.58-.75-.88-.58-1.38-.94-2.23-1.5-.99-.65-.35-1.01.22-1.59.15-.15 2.71-2.48 2.76-2.69a.2.2 0 00-.05-.18c-.06-.05-.14-.03-.21-.02-.09.02-1.49.95-4.22 2.79-.4.27-.76.41-1.08.4-.36-.01-1.04-.2-1.55-.37-.63-.2-1.12-.31-1.08-.66.02-.18.27-.36.74-.55 2.92-1.27 4.86-2.11 5.83-2.51 2.78-1.16 3.35-1.36 3.73-1.36.08 0 .27.02.39.12.1.08.13.19.14.27-.01.06.01.24 0 .38z"/>
+                            </svg>
+                        </div>
+                        <div class="config-card-title">
+                            <h3>Bot 凭证</h3>
+                            <p>从 @BotFather 获取的 Bot Token 和目标 Chat ID</p>
+                        </div>
+                        <button class="btn-test" onclick="testBotConnection()">
+                            <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
+                            测试连接
+                        </button>
+                    </div>
+                    <div class="config-card-body">
+                        <div class="form-group">
+                            <label class="form-label">Bot Token</label>
+                            <div class="input-with-action">
+                                <input type="password" id="botToken" class="form-input" placeholder="123456789:ABCdefGHIjklMNOpqrsTUVwxyz">
+                                <button class="btn-icon-action" onclick="togglePassword('botToken')" title="显示/隐藏">
+                                    <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/><path d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z"/></svg>
+                                </button>
+                            </div>
+                            <span class="form-hint">从 @BotFather 创建 Bot 后获取</span>
+                        </div>
+                        <div class="form-group">
+                            <label class="form-label">默认 Chat ID</label>
+                            <div class="input-with-action">
+                                <input type="text" id="chatId" class="form-input" placeholder="-1001234567890">
+                                <button class="btn-icon-action" onclick="getChatId()" title="获取 Chat ID">
+                                    <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"/></svg>
+                                </button>
+                            </div>
+                            <span class="form-hint">群组/频道 ID（以 -100 开头）或个人 ID</span>
+                        </div>
+                        <div class="form-group">
+                            <label class="form-label">允许的用户 ID</label>
+                            <textarea id="allowedUserIds" class="form-textarea" rows="2" style="min-height:60px;" placeholder="每行一个用户 ID，留空则不限制"></textarea>
+                            <span class="form-hint">从 @userinfobot 获取用户 ID</span>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- 115 云盘 -->
+                <div class="config-card">
+                    <div class="config-card-header">
+                        <div class="config-card-icon cloud115">
+                            <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                                <path d="M3 15a4 4 0 004 4h9a5 5 0 10-.1-9.999 5.002 5.002 0 10-9.78 2.096A4.001 4.001 0 003 15z"/>
+                            </svg>
+                        </div>
+                        <div class="config-card-title">
+                            <h3>115 云盘</h3>
+                            <p>用于解析 115 分享链接和离线下载</p>
+                        </div>
+                        <button class="btn-test" onclick="test115Connection()">
+                            <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
+                            健康检查
+                        </button>
+                    </div>
+                    <div class="config-card-body">
+                        <div class="form-group">
+                            <label class="form-label">115 Cookie</label>
+                            <textarea id="cloud115Cookie" class="form-textarea" rows="2" style="min-height:60px;" placeholder="从浏览器复制 115 网站的 Cookie"></textarea>
+                            <span class="form-hint">登录 115.com 后从浏览器开发者工具复制</span>
+                        </div>
+                        <div class="form-row">
+                            <div class="form-group half">
+                                <label class="form-label">扫码登录方式</label>
+                                <select id="cloud115QrApp" class="form-select">
+                                    <option value="alipaymini">支付宝小程序</option>
+                                    <option value="web">网页版</option>
+                                    <option value="android">Android 客户端</option>
+                                    <option value="ios">iOS 客户端</option>
+                                    <option value="tv">TV 客户端</option>
+                                    <option value="wechatmini">微信小程序</option>
+                                    <option value="qandroid">Android 极速版</option>
+                                </select>
+                            </div>
+                            <div class="form-group half" style="display: flex; align-items: flex-end;">
+                                <button class="btn-secondary" onclick="startQrLogin()" style="width: 100%;">
+                                    <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" style="width:16px;height:16px;margin-right:6px;"><path d="M12 4v1m6 11h2m-6 0h-2v4m0-11v3m0 0h.01M12 12h4.01M16 20h2M4 12h4m12 0h.01M5 8h2a1 1 0 001-1V5a1 1 0 00-1-1H5a1 1 0 00-1 1v2a1 1 0 001 1zm12 0h2a1 1 0 001-1V5a1 1 0 00-1-1h-2a1 1 0 00-1 1v2a1 1 0 001 1zM5 20h2a1 1 0 001-1v-2a1 1 0 00-1-1H5a1 1 0 00-1 1v2a1 1 0 001 1z"/></svg>
+                                    扫码登录
+                                </button>
+                            </div>
+                        </div>
+                        <div class="form-row">
+                            <div class="form-group half">
+                                <label class="form-label">去重模式</label>
+                                <select id="cloud115DupMode" class="form-select" onchange="toggleDupWindow()">
+                                    <option value="">不去重</option>
+                                    <option value="window">时间窗口去重</option>
+                                    <option value="count">计数去重</option>
+                                </select>
+                            </div>
+                            <div class="form-group half" id="dupWindowGroup" style="display:none;">
+                                <label class="form-label">去重窗口（分钟）</label>
+                                <input type="number" id="cloud115DupWindow" class="form-input" value="10" min="0">
+                            </div>
+                        </div>
+                        <div class="form-check-group">
+                            <label class="form-check">
+                                <input type="checkbox" id="cloud115HealthEnabled" checked>
+                                <span>启用健康检查</span>
+                            </label>
+                            <label class="form-check">
+                                <input type="checkbox" id="cloud115PollOnSubmit" checked>
+                                <span>提交后轮询状态</span>
+                            </label>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- 右侧：状态与信息 -->
+            <div class="tgbot-sidebar">
+                <div class="sidebar-card">
+                    <div class="sidebar-header">
+                        <h3>Bot 信息</h3>
+                        <button class="btn-refresh" onclick="refreshBotInfo()">
+                            <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/></svg>
+                        </button>
+                    </div>
+                    <div class="sidebar-body">
+                        <div class="bot-avatar" id="botAvatar">
+                            <svg fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24">
+                                <path d="M15.75 6a3.75 3.75 0 11-7.5 0 3.75 3.75 0 017.5 0zM4.501 20.118a7.5 7.5 0 0114.998 0A17.933 17.933 0 0112 21.75c-2.676 0-5.216-.584-7.499-1.632z"/>
+                            </svg>
+                        </div>
+                        <div class="bot-name" id="botName">未连接</div>
+                        <div class="bot-username" id="botUsername">@...</div>
+                        <div class="status-item">
+                            <span class="status-label">运行状态</span>
+                            <span class="status-badge offline" id="runStatus">未知</span>
+                        </div>
+                        <div class="status-item">
+                            <span class="status-label">运行模式</span>
+                            <span class="status-value" id="currentMode">--</span>
+                        </div>
+                        <div class="status-item">
+                            <span class="status-label">消息队列</span>
+                            <span class="status-value" id="queueSize">0</span>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="sidebar-card">
+                    <div class="sidebar-header">
+                        <h3>功能模块</h3>
+                    </div>
+                    <div class="sidebar-body features-list" id="featuresList">
+                        <div class="feature-tag enabled">cloud115</div>
+                        <div class="feature-tag enabled">mediahelp</div>
+                        <div class="feature-tag enabled">account</div>
+                        <div class="feature-tag enabled">hotlist</div>
+                        <div class="feature-tag enabled">share</div>
+                        <div class="feature-tag">http_other</div>
+                    </div>
+                </div>
+
+                <div class="sidebar-card">
+                    <div class="sidebar-header">
+                        <h3>快捷操作</h3>
+                    </div>
+                    <div class="sidebar-body quick-actions">
+                        <button class="quick-btn" onclick="sendTestMessage()">
+                            <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M8 12h.01M12 12h.01M16 12h.01M21 12c0 4.418-4.03 8-9 8a9.863 9.863 0 01-4.255-.949L3 20l1.395-3.72C3.512 15.042 3 13.574 3 12c0-4.418 4.03-8 9-8s9 3.582 9 8z"/></svg>
+                            发送测试消息
+                        </button>
+                        <button class="quick-btn" onclick="setWebhook()">
+                            <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M13.828 10.172a4 4 0 00-5.656 0l-4 4a4 4 0 105.656 5.656l1.102-1.101m-.758-4.899a4 4 0 005.656 0l4-4a4 4 0 00-5.656-5.656l-1.1 1.1"/></svg>
+                            设置 Webhook
+                        </button>
+                        <button class="quick-btn" onclick="deleteWebhook()">
+                            <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M18.364 18.364A9 9 0 005.636 5.636m12.728 12.728A9 9 0 015.636 5.636m12.728 12.728L5.636 5.636"/></svg>
+                            删除 Webhook
+                        </button>
+                        <button class="quick-btn" onclick="getWebhookInfo()">
+                            <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M13 16h-1v-4h-1m1-4h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
+                            查看 Webhook 信息
+                        </button>
+                    </div>
+                </div>
+
+                <!-- 活动日志 -->
+                <div class="sidebar-card">
+                    <div class="sidebar-header">
+                        <h3>活动日志</h3>
+                        <span id="cacheAge" class="cache-age" title="数据缓存时间">上次更新: --</span>
+                    </div>
+                    <div class="sidebar-body activity-log" id="activityLog">
+                        <div class="activity-empty">暂无活动记录</div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+    <!-- Toast 通知 -->
+    <div id="toast" class="toast"></div>
+
+    <!-- Webhook 信息模态框 -->
+    <div id="webhookInfoModal" class="modal-overlay">
+        <div class="modal">
+            <div class="modal-header">
+                <h3>Webhook 信息</h3>
+                <button class="modal-close" onclick="closeWebhookInfoModal()">&times;</button>
+            </div>
+            <div class="modal-body">
+                <pre id="webhookInfoContent" class="code-block">加载中...</pre>
+            </div>
+            <div class="modal-footer">
+                <button class="btn-secondary" onclick="closeWebhookInfoModal()">关闭</button>
+            </div>
+        </div>
+    </div>
+
+    <script src="/static/js/common.js?v=20260121"></script>
+    <script src="/static/js/common-cache.js?v=20260121"></script>
+    <script src="/static/js/common-activity.js?v=20260121"></script>
+    <script src="/static/js/common-form.js?v=20260121"></script>
+    <script src="/static/js/tgbot.js?v=20260121"></script>
+    <script>
+        function toggleDupWindow() {
+            const mode = document.getElementById('cloud115DupMode').value;
+            const group = document.getElementById('dupWindowGroup');
+            group.style.display = mode === 'window' ? '' : 'none';
+        }
+        // 初始化时检查
+        document.addEventListener('DOMContentLoaded', toggleDupWindow);
+    </script>
+</body>
+</html>

@@ -1,0 +1,691 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+    <script>
+        (function() {
+            var theme = localStorage.getItem('snh_theme') || 'dark';
+            document.documentElement.setAttribute('data-theme', theme);
+        })();
+    </script>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>通知配置 - SubNotifyHub</title>
+    <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="/static/css/base.css?v=20260123">
+    <link rel="stylesheet" href="/static/css/dashboard.css?v=20260123">
+    <link rel="stylesheet" href="/static/css/theme-light.css?v=20260123">
+    <link rel="stylesheet" href="/static/css/animations.css?v=20260123">
+    <link rel="stylesheet" href="/static/css/settings.css?v=20260123">
+    <link rel="stylesheet" href="/static/css/config.css?v=20260204">
+    <link rel="stylesheet" href="/static/css/hotlist.css?v=20260204">
+    <link rel="stylesheet" href="/static/css/ref1.css?v=20260204">
+</head>
+<body class="hotlist-body ref1-body">
+    <div class="hotlist-container config-page">
+        <!-- Hero：参考图一（大玻璃卡：标题/副标题/操作/Tab） -->
+        <div class="snh-hero-card">
+            <!-- Header：对齐参考图（大标题 + 右侧操作 + 下方胶囊 Tab） -->
+            <div class="hotlist-header config-header">
+            <div>
+            <h1 class="hotlist-title">通知与推送设置</h1>
+            <p class="hotlist-subtitle">连接 Emby / TMDB / TG Bot / 115 等服务，并配置通知流程</p>
+            </div>
+            <div class="hotlist-actions">
+            <button class="hotlist-btn hotlist-btn-secondary hotlist-btn-icononly" onclick="importConfig()" title="导入配置" aria-label="导入配置"><span class="hotlist-btn-icon">⤒</span></button>
+            <button class="hotlist-btn hotlist-btn-secondary hotlist-btn-icononly" onclick="exportConfig()" title="导出配置" aria-label="导出配置"><span class="hotlist-btn-icon">⤓</span></button>
+            <button class="hotlist-btn hotlist-btn-primary hotlist-btn-save" id="saveConfigBtn" onclick="saveConfig()" title="保存更改">
+            <span class="hotlist-btn-icon">✓</span> <span class="hotlist-btn-text">保存更改</span>
+            </button>
+            </div>
+            </div>
+            <!-- Tabs：胶囊 Tab（参考图一） -->
+            <div class="hotlist-tabs snh-tabs" role="tablist" aria-label="配置分组">
+            <button class="hotlist-tab active" data-tab="settings" role="tab" aria-selected="true">Emby</button>
+            <button class="hotlist-tab" data-tab="notifier" role="tab" aria-selected="false">通知器</button>
+            <button class="hotlist-tab" data-tab="telegram" role="tab" aria-selected="false">TG Bot</button>
+            <button class="hotlist-tab" data-tab="cloud115" role="tab" aria-selected="false">115云盘</button>
+            <button class="hotlist-tab" data-tab="forward" role="tab" aria-selected="false">Forward</button>
+            </div>
+        </div>
+
+        <div class="config-layout crawler-layout">
+            <!-- 主内容区 -->
+            <div class="config-main crawler-main">
+
+                <!-- Tab Panel: settings -->
+                <section class="tab-panel" data-tab-panel="settings" role="tabpanel">
+                    <!-- Emby 配置卡片 -->
+                    <div class="config-card">
+                        <div class="config-card-header">
+                            <div class="config-card-icon emby">
+                                <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M15 10l4.553-2.276A1 1 0 0121 8.618v6.764a1 1 0 01-1.447.894L15 14M5 18h8a2 2 0 002-2V8a2 2 0 00-2-2H5a2 2 0 00-2 2v8a2 2 0 002 2z"/></svg>
+                            </div>
+                            <div class="config-card-title">
+                                <h3>Emby 服务器</h3>
+                                <p>连接到您的 Emby 媒体服务器</p>
+                            </div>
+                            <button class="btn-test" onclick="testEmbyConnection()">
+                                <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
+                                测试连接
+                            </button>
+                        </div>
+                        <div class="config-card-body">
+                            <div class="form-group">
+                                <label class="form-label">Emby 地址</label>
+                                <input type="url" id="settings_emby_base_url" class="form-input" placeholder="http://192.168.1.100:8096">
+                                <span class="form-hint">Emby 服务器的访问地址，包含端口号</span>
+                            </div>
+                            <div class="form-group">
+                                <label class="form-label">API Key</label>
+                                <div class="input-with-action">
+                                    <input type="password" id="settings_emby_api_key" class="form-input" placeholder="Emby API 密钥">
+                                    <button class="btn-icon-action" onclick="togglePassword('settings_emby_api_key')" title="显示/隐藏">
+                                        <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/><path d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z"/></svg>
+                                    </button>
+                                </div>
+                            </div>
+                            <div class="form-row">
+                                <div class="form-group half">
+                                    <label class="form-check">
+                                        <input type="checkbox" id="settings_emby_wait_image" checked>
+                                        <span>等待封面图片</span>
+                                    </label>
+                                </div>
+                                <div class="form-group half">
+                                    <label class="form-label">最大等待时间（秒）</label>
+                                    <input type="number" id="settings_emby_wait_image_max" class="form-input" value="15" min="1" max="60">
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- TMDB 配置卡片 -->
+                    <div class="config-card">
+                        <div class="config-card-header">
+                            <div class="config-card-icon tmdb">
+                                <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M7 4v16M17 4v16M3 8h4m10 0h4M3 12h18M3 16h4m10 0h4M4 20h16a1 1 0 001-1V5a1 1 0 00-1-1H4a1 1 0 00-1 1v14a1 1 0 001 1z"/></svg>
+                            </div>
+                            <div class="config-card-title">
+                                <h3>TMDB 配置</h3>
+                                <p>用于获取影视元数据</p>
+                            </div>
+                        </div>
+                        <div class="config-card-body">
+                            <div class="form-group">
+                                <label class="form-label">TMDB API Key</label>
+                                <div class="input-with-action">
+                                    <input type="password" id="settings_tmdb_api_key" class="form-input" placeholder="TMDB API 密钥">
+                                    <button class="btn-icon-action" onclick="togglePassword('settings_tmdb_api_key')" title="显示/隐藏">
+                                        <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/><path d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z"/></svg>
+                                    </button>
+                                </div>
+                                <span class="form-hint">从 themoviedb.org 获取 API 密钥</span>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- Webhook 配置卡片 -->
+                    <div class="config-card">
+                        <div class="config-card-header">
+                            <div class="config-card-icon webhook">
+                                <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M13.828 10.172a4 4 0 00-5.656 0l-4 4a4 4 0 105.656 5.656l1.102-1.101m-.758-4.899a4 4 0 005.656 0l4-4a4 4 0 00-5.656-5.656l-1.1 1.1"/></svg>
+                            </div>
+                            <div class="config-card-title">
+                                <h3>Webhook 安全</h3>
+                                <p>保护 Webhook 接口</p>
+                            </div>
+                        </div>
+                        <div class="config-card-body">
+                            <div class="form-group">
+                                <label class="form-label">Webhook Secret</label>
+                                <div class="input-with-action">
+                                    <input type="password" id="settings_webhook_secret" class="form-input" placeholder="用于验证请求">
+                                    <button class="btn-icon-action" onclick="togglePassword('settings_webhook_secret')" title="显示/隐藏">
+                                        <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/><path d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z"/></svg>
+                                    </button>
+                                </div>
+                            </div>
+                            <div class="form-group">
+                                <label class="form-label">允许的 IP 地址</label>
+                                <input type="text" id="settings_webhook_allowed_ips" class="form-input" placeholder="逗号分隔，留空不限制">
+                            </div>
+                            <div class="form-check-group">
+                                <label class="form-check">
+                                    <input type="checkbox" id="settings_webhook_trust_proxy">
+                                    <span>信任代理头（X-Forwarded-For）</span>
+                                </label>
+                            </div>
+                        </div>
+                    </div>
+                </section>
+
+                <!-- Tab Panel: notifier -->
+                <section class="tab-panel" data-tab-panel="notifier" role="tabpanel" hidden>
+                    <!-- 通知渠道卡片 -->
+                    <div class="config-card">
+                        <div class="config-card-header">
+                            <div class="config-card-icon notifier">
+                                <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M15 17h5l-1.405-1.405A2.032 2.032 0 0118 14.158V11a6.002 6.002 0 00-4-5.659V5a2 2 0 10-4 0v.341C7.67 6.165 6 8.388 6 11v3.159c0 .538-.214 1.055-.595 1.436L4 17h5m6 0v1a3 3 0 11-6 0v-1m6 0H9"/></svg>
+                            </div>
+                            <div class="config-card-title">
+                                <h3>通知渠道</h3>
+                                <p>配置通知发送的目标渠道</p>
+                            </div>
+                        </div>
+                        <div class="config-card-body">
+                            <div class="form-group">
+                                <label class="form-label">通知类型</label>
+                                <input type="text" id="notifier_notifier_types" class="form-input" placeholder="telegram,webhook,bark">
+                                <span class="form-hint">逗号分隔的通知渠道列表</span>
+                            </div>
+                            <div class="form-row">
+                                <div class="form-group half">
+                                    <label class="form-label">队列大小</label>
+                                    <input type="number" id="notifier_notifier_queue_size" class="form-input" value="100" min="10">
+                                </div>
+                                <div class="form-group half">
+                                    <label class="form-label">工作线程数</label>
+                                    <input type="number" id="notifier_notifier_concurrency" class="form-input" value="3" min="1">
+                                </div>
+                            </div>
+                            <div class="form-row">
+                                <div class="form-group half">
+                                    <label class="form-label">渠道超时（秒）</label>
+                                    <input type="number" id="notifier_notifier_timeout" class="form-input" value="15" min="1" max="120">
+                                </div>
+                                <div class="form-group half">
+                                    <label class="form-label">入队超时（秒）</label>
+                                    <input type="number" id="notifier_notifier_enqueue_timeout" class="form-input" value="2" min="0">
+                                </div>
+                            </div>
+                            <div class="form-check-group">
+                                <label class="form-check">
+                                    <input type="checkbox" id="notifier_notifier_parallel">
+                                    <span>并行发送到多渠道</span>
+                                </label>
+                                <label class="form-check">
+                                    <input type="checkbox" id="notifier_notifier_require_all" checked>
+                                    <span>要求所有渠道成功</span>
+                                </label>
+                                <label class="form-check">
+                                    <input type="checkbox" id="notifier_notifier_dry_run">
+                                    <span>测试模式（不实际发送）</span>
+                                </label>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- 重试策略卡片 -->
+                    <div class="config-card">
+                        <div class="config-card-header">
+                            <div class="config-card-icon retry">
+                                <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/></svg>
+                            </div>
+                            <div class="config-card-title">
+                                <h3>重试策略</h3>
+                                <p>发送失败时的重试机制</p>
+                            </div>
+                        </div>
+                        <div class="config-card-body">
+                            <div class="form-row">
+                                <div class="form-group half">
+                                    <label class="form-label">最大重试次数</label>
+                                    <input type="number" id="notifier_notifier_max_retry" class="form-input" value="3" min="0">
+                                </div>
+                                <div class="form-group half">
+                                    <label class="form-label">退避基数（秒）</label>
+                                    <input type="number" id="notifier_notifier_backoff_base" class="form-input" value="2" min="0" step="0.1">
+                                </div>
+                            </div>
+                            <div class="form-row">
+                                <div class="form-group half">
+                                    <label class="form-label">最大退避（秒）</label>
+                                    <input type="number" id="notifier_notifier_backoff_max" class="form-input" value="60" min="0">
+                                </div>
+                                <div class="form-group half">
+                                    <label class="form-label">抖动比例</label>
+                                    <input type="number" id="notifier_notifier_jitter" class="form-input" value="0.1" min="0" max="0.5" step="0.01">
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- 消息聚合卡片 -->
+                    <div class="config-card">
+                        <div class="config-card-header">
+                            <div class="config-card-icon aggregate">
+                                <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M19 11H5m14 0a2 2 0 012 2v6a2 2 0 01-2 2H5a2 2 0 01-2-2v-6a2 2 0 012-2m14 0V9a2 2 0 00-2-2M5 11V9a2 2 0 012-2m0 0V5a2 2 0 012-2h6a2 2 0 012 2v2M7 7h10"/></svg>
+                            </div>
+                            <div class="config-card-title">
+                                <h3>消息聚合</h3>
+                                <p>合并短时间内的多条通知</p>
+                            </div>
+                        </div>
+                        <div class="config-card-body">
+                            <div class="form-row">
+                                <div class="form-group half">
+                                    <label class="form-label">聚合窗口（秒）</label>
+                                    <input type="number" id="notifier_notifier_agg_window" class="form-input" value="30" min="0">
+                                </div>
+                                <div class="form-group half">
+                                    <label class="form-label">最大聚合条数</label>
+                                    <input type="number" id="notifier_notifier_agg_max" class="form-input" value="20" min="2">
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- 去重策略卡片 -->
+                    <div class="config-card">
+                        <div class="config-card-header">
+                            <div class="config-card-icon dedup">
+                                <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2"/></svg>
+                            </div>
+                            <div class="config-card-title">
+                                <h3>去重策略</h3>
+                                <p>避免重复发送相同通知</p>
+                            </div>
+                        </div>
+                        <div class="config-card-body">
+                            <div class="form-row">
+                                <div class="form-group half">
+                                    <label class="form-label">剧集去重策略</label>
+                                    <select id="notifier_episode_dedup_strategy" class="form-select">
+                                        <option value="series">按剧集</option>
+                                        <option value="path">按路径</option>
+                                    </select>
+                                </div>
+                                <div class="form-group half">
+                                    <label class="form-label">去重 TTL（秒）</label>
+                                    <input type="number" id="notifier_dedup_ttl" class="form-input" value="600" min="0">
+                                </div>
+                            </div>
+                            <div class="form-row">
+                                <div class="form-group half">
+                                    <label class="form-label">去重缓存大小</label>
+                                    <input type="number" id="notifier_dedup_max_size" class="form-input" value="5000" min="100">
+                                </div>
+                                <div class="form-group half">
+                                    <label class="form-check" style="margin-top: 28px;">
+                                        <input type="checkbox" id="notifier_dedup_persistent">
+                                        <span>持久化去重</span>
+                                    </label>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </section>
+
+                <!-- Tab Panel: telegram -->
+                <section class="tab-panel" data-tab-panel="telegram" role="tabpanel" hidden>
+                    <!-- Bot 凭证卡片 -->
+                    <div class="config-card">
+                        <div class="config-card-header">
+                            <div class="config-card-icon telegram">
+                                <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M12 19l9 2-9-18-9 18 9-2zm0 0v-8"/></svg>
+                            </div>
+                            <div class="config-card-title">
+                                <h3>Bot 凭证</h3>
+                                <p>Telegram Bot 访问令牌</p>
+                            </div>
+                        </div>
+                        <div class="config-card-body">
+                            <div class="form-group">
+                                <label class="form-label">Bot Token</label>
+                                <div class="input-with-action">
+                                    <input type="password" id="telegram_bot_token" class="form-input" placeholder="Telegram Bot Token">
+                                    <button class="btn-icon-action" onclick="togglePassword('telegram_bot_token')" title="显示/隐藏">
+                                        <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/><path d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z"/></svg>
+                                    </button>
+                                </div>
+                                <span class="form-hint">从 @BotFather 获取 Bot Token</span>
+                            </div>
+                            <div class="form-group">
+                                <label class="form-label">Chat ID</label>
+                                <input type="text" id="telegram_chat_id" class="form-input" placeholder="目标聊天 ID">
+                                <span class="form-hint">可以是用户 ID、群组 ID 或频道 ID</span>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- 运行模式卡片 -->
+                    <div class="config-card">
+                        <div class="config-card-header">
+                            <div class="config-card-icon mode">
+                                <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M13 10V3L4 14h7v7l9-11h-7z"/></svg>
+                            </div>
+                            <div class="config-card-title">
+                                <h3>运行模式</h3>
+                                <p>Bot 的消息接收方式</p>
+                            </div>
+                        </div>
+                        <div class="config-card-body">
+                            <div class="form-row">
+                                <div class="form-group half">
+                                    <label class="form-label">运行模式</label>
+                                    <select id="telegram_bot_mode" class="form-select">
+                                        <option value="polling">Polling（轮询）</option>
+                                        <option value="webhook">Webhook</option>
+                                    </select>
+                                </div>
+                                <div class="form-group half">
+                                    <label class="form-label">轮询超时（秒）</label>
+                                    <input type="number" id="telegram_poll_timeout" class="form-input" value="25" min="1" max="60">
+                                </div>
+                            </div>
+                            <div class="form-check-group">
+                                <label class="form-check">
+                                    <input type="checkbox" id="telegram_inbound_enabled" checked>
+                                    <span>启用入站消息处理</span>
+                                </label>
+                                <label class="form-check">
+                                    <input type="checkbox" id="telegram_outbox_enabled" checked>
+                                    <span>启用出站消息发送</span>
+                                </label>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- 访问控制卡片 -->
+                    <div class="config-card">
+                        <div class="config-card-header">
+                            <div class="config-card-icon access">
+                                <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z"/></svg>
+                            </div>
+                            <div class="config-card-title">
+                                <h3>访问控制</h3>
+                                <p>限制可以使用 Bot 的用户</p>
+                            </div>
+                        </div>
+                        <div class="config-card-body">
+                            <div class="form-group">
+                                <label class="form-label">允许的用户 ID</label>
+                                <input type="text" id="telegram_allowed_user_ids" class="form-input" placeholder="逗号分隔，留空不限制">
+                                <span class="form-hint">只有这些用户可以与 Bot 交互</span>
+                            </div>
+                            <div class="form-group">
+                                <label class="form-label">Webhook Secret</label>
+                                <div class="input-with-action">
+                                    <input type="password" id="telegram_webhook_secret" class="form-input" placeholder="Webhook 验证密钥">
+                                    <button class="btn-icon-action" onclick="togglePassword('telegram_webhook_secret')" title="显示/隐藏">
+                                        <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/><path d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z"/></svg>
+                                    </button>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </section>
+
+                <!-- Tab Panel: cloud115 -->
+                <section class="tab-panel" data-tab-panel="cloud115" role="tabpanel" hidden>
+                    <!-- Cookie 配置卡片 -->
+                    <div class="config-card">
+                        <div class="config-card-header">
+                            <div class="config-card-icon cloud115">
+                                <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M3 15a4 4 0 004 4h9a5 5 0 10-.1-9.999 5.002 5.002 0 10-9.78 2.096A4.001 4.001 0 003 15z"/></svg>
+                            </div>
+                            <div class="config-card-title">
+                                <h3>Cookie 配置</h3>
+                                <p>115 云盘登录凭证</p>
+                            </div>
+                            <button class="btn-test" onclick="testCloud115Connection()">
+                                <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
+                                健康检查
+                            </button>
+                        </div>
+                        <div class="config-card-body">
+                            <div class="form-group">
+                                <label class="form-label">115 Cookie</label>
+                                <div class="input-with-action">
+                                    <input type="password" id="cloud115_cookie" class="form-input" placeholder="115 登录 Cookie">
+                                    <button class="btn-icon-action" onclick="togglePassword('cloud115_cookie')" title="显示/隐藏">
+                                        <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/><path d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z"/></svg>
+                                    </button>
+                                </div>
+                                <span class="form-hint">或使用下方扫码登录</span>
+                            </div>
+                            <div class="form-group">
+                                <label class="form-label">扫码登录方式</label>
+                                <select id="cloud115_qr_app" class="form-select">
+                                    <option value="alipaymini">支付宝小程序</option>
+                                    <option value="wechatmini">微信小程序</option>
+                                    <option value="qrcode">网页二维码</option>
+                                </select>
+                            </div>
+                            <button class="btn-secondary" onclick="showQrLogin()">
+                                <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M12 4v1m6 11h2m-6 0h-2v4m0-11v3m0 0h.01M12 12h4.01M16 20h4M4 12h4m12 0h.01M5 8h2a1 1 0 001-1V5a1 1 0 00-1-1H5a1 1 0 00-1 1v2a1 1 0 001 1zm12 0h2a1 1 0 001-1V5a1 1 0 00-1-1h-2a1 1 0 00-1 1v2a1 1 0 001 1zM5 20h2a1 1 0 001-1v-2a1 1 0 00-1-1H5a1 1 0 00-1 1v2a1 1 0 001 1z"/></svg>
+                                扫码登录
+                            </button>
+                        </div>
+                    </div>
+
+                    <!-- 去重设置卡片 -->
+                    <div class="config-card">
+                        <div class="config-card-header">
+                            <div class="config-card-icon dedup">
+                                <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2"/></svg>
+                            </div>
+                            <div class="config-card-title">
+                                <h3>去重设置</h3>
+                                <p>避免重复转存相同资源</p>
+                            </div>
+                        </div>
+                        <div class="config-card-body">
+                            <div class="form-row">
+                                <div class="form-group half">
+                                    <label class="form-label">去重模式</label>
+                                    <select id="cloud115_dup_mode" class="form-select">
+                                        <option value="">默认</option>
+                                        <option value="count">计数模式</option>
+                                        <option value="window">时间窗口模式</option>
+                                    </select>
+                                </div>
+                                <div class="form-group half">
+                                    <label class="form-label">去重窗口（分钟）</label>
+                                    <input type="number" id="cloud115_dup_window" class="form-input" value="10" min="1">
+                                </div>
+                            </div>
+                            <div class="form-check-group">
+                                <label class="form-check">
+                                    <input type="checkbox" id="cloud115_health_enabled" checked>
+                                    <span>启用健康检查</span>
+                                </label>
+                                <label class="form-check">
+                                    <input type="checkbox" id="cloud115_poll_on_submit" checked>
+                                    <span>提交后轮询状态</span>
+                                </label>
+                            </div>
+                        </div>
+                    </div>
+                </section>
+
+                <!-- Tab Panel: forward -->
+                <section class="tab-panel" data-tab-panel="forward" role="tabpanel" hidden>
+                    <!-- Bridge 设置卡片 -->
+                    <div class="config-card">
+                        <div class="config-card-header">
+                            <div class="config-card-icon forward">
+                                <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M8 7h12m0 0l-4-4m4 4l-4 4m0 6H4m0 0l4 4m-4-4l4-4"/></svg>
+                            </div>
+                            <div class="config-card-title">
+                                <h3>Bridge 设置</h3>
+                                <p>Forward Bridge 基础配置</p>
+                            </div>
+                        </div>
+                        <div class="config-card-body">
+                            <div class="form-check-group">
+                                <label class="form-check">
+                                    <input type="checkbox" id="forward_enabled" checked>
+                                    <span>启用 Forward Bridge</span>
+                                </label>
+                                <label class="form-check">
+                                    <input type="checkbox" id="forward_debug">
+                                    <span>调试模式</span>
+                                </label>
+                                <label class="form-check">
+                                    <input type="checkbox" id="forward_season_filter">
+                                    <span>启用季度过滤</span>
+                                </label>
+                            </div>
+                            <div class="form-group">
+                                <label class="form-label">订阅缓存 TTL（秒）</label>
+                                <input type="number" id="forward_sub_cache_ttl" class="form-input" value="600" min="0">
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- MediaHelp 配置卡片 -->
+                    <div class="config-card">
+                        <div class="config-card-header">
+                            <div class="config-card-icon mediahelp">
+                                <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M21 12a9 9 0 01-9 9m9-9a9 9 0 00-9-9m9 9H3m9 9a9 9 0 01-9-9m9 9c1.657 0 3-4.03 3-9s-1.343-9-3-9m0 18c-1.657 0-3-4.03-3-9s1.343-9 3-9m-9 9a9 9 0 019-9"/></svg>
+                            </div>
+                            <div class="config-card-title">
+                                <h3>MediaHelp 配置</h3>
+                                <p>连接到 MediaHelp 服务</p>
+                            </div>
+                            <button class="btn-test" onclick="testMediaHelpConnection()">
+                                <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
+                                测试连接
+                            </button>
+                        </div>
+                        <div class="config-card-body">
+                            <div class="form-group">
+                                <label class="form-label">MediaHelp 地址</label>
+                                <input type="url" id="forward_mediahelp_base" class="form-input" placeholder="http://192.168.1.100:8000">
+                            </div>
+                            <div class="form-group">
+                                <label class="form-label">用户名</label>
+                                <input type="text" id="forward_mediahelp_username" class="form-input" placeholder="MediaHelp 用户名">
+                            </div>
+                            <div class="form-group">
+                                <label class="form-label">密码</label>
+                                <div class="input-with-action">
+                                    <input type="password" id="forward_mediahelp_password" class="form-input" placeholder="MediaHelp 密码">
+                                    <button class="btn-icon-action" onclick="togglePassword('forward_mediahelp_password')" title="显示/隐藏">
+                                        <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/><path d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z"/></svg>
+                                    </button>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- 鉴权配置卡片 -->
+                    <div class="config-card">
+                        <div class="config-card-header">
+                            <div class="config-card-icon auth">
+                                <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M15 7a2 2 0 012 2m4 0a6 6 0 01-7.743 5.743L11 17H9v2H7v2H4a1 1 0 01-1-1v-2.586a1 1 0 01.293-.707l5.964-5.964A6 6 0 1121 9z"/></svg>
+                            </div>
+                            <div class="config-card-title">
+                                <h3>鉴权配置</h3>
+                                <p>Forward Bridge 访问控制</p>
+                            </div>
+                        </div>
+                        <div class="config-card-body">
+                            <div class="form-group">
+                                <label class="form-label">Bridge Token</label>
+                                <input type="text" id="forward_token" class="form-input" placeholder="访问令牌">
+                            </div>
+                            <div class="form-check-group">
+                                <label class="form-check">
+                                    <input type="checkbox" id="forward_allow_no_token" checked>
+                                    <span>允许无 Token 访问</span>
+                                </label>
+                                <label class="form-check">
+                                    <input type="checkbox" id="forward_allow_public_notify">
+                                    <span>允许公开通知</span>
+                                </label>
+                            </div>
+                        </div>
+                    </div>
+                </section>
+
+            </div>
+
+            <!-- 侧边栏 -->
+            <div class="config-sidebar">
+                <!-- 配置状态卡片 -->
+                <div class="sidebar-card glass">
+                    <div class="sidebar-header">
+                        <h3>配置状态</h3>
+                        <button class="btn-icon-sm" onclick="refreshStatus()" title="刷新状态">
+                            <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"/></svg>
+                        </button>
+                    </div>
+                    <div class="status-list">
+                        <div class="status-item" id="status_emby">
+                            <span class="status-dot"></span>
+                            <span class="status-label">Emby</span>
+                            <span class="status-value">检查中...</span>
+                        </div>
+                        <div class="status-item" id="status_tg">
+                            <span class="status-dot"></span>
+                            <span class="status-label">Telegram</span>
+                            <span class="status-value">检查中...</span>
+                        </div>
+                        <div class="status-item" id="status_tmdb">
+                            <span class="status-dot"></span>
+                            <span class="status-label">TMDB</span>
+                            <span class="status-value">检查中...</span>
+                        </div>
+                        <div class="status-item" id="status_cloud115">
+                            <span class="status-dot"></span>
+                            <span class="status-label">115 云盘</span>
+                            <span class="status-value">检查中...</span>
+                        </div>
+                        <div class="status-item" id="status_forward">
+                            <span class="status-dot"></span>
+                            <span class="status-label">Forward</span>
+                            <span class="status-value">检查中...</span>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- 快捷操作卡片 -->
+                <div class="sidebar-card glass">
+                    <div class="sidebar-header">
+                        <h3>快捷操作</h3>
+                    </div>
+                    <div class="quick-actions">
+                        <button class="btn-action" onclick="testAllConnections()">
+                            <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
+                            测试所有连接
+                        </button>
+                        <button class="btn-action" onclick="clearAllCache()">
+                            <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/></svg>
+                            清除缓存
+                        </button>
+                        <button class="btn-action" onclick="viewLogs()">
+                            <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/></svg>
+                            查看日志
+                        </button>
+                    </div>
+                </div>
+
+                <!-- 帮助卡片 -->
+                <div class="sidebar-card glass">
+                    <div class="sidebar-header">
+                        <h3>帮助</h3>
+                    </div>
+                    <div class="help-links">
+                        <a href="https://github.com/your-repo/wiki" target="_blank" class="help-link">
+                            <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M12 6.253v13m0-13C10.832 5.477 9.246 5 7.5 5S4.168 5.477 3 6.253v13C4.168 18.477 5.754 18 7.5 18s3.332.477 4.5 1.253m0-13C13.168 5.477 14.754 5 16.5 5c1.747 0 3.332.477 4.5 1.253v13C19.832 18.477 18.247 18 16.5 18c-1.746 0-3.332.477-4.5 1.253"/></svg>
+                            文档
+                        </a>
+                        <a href="https://github.com/your-repo/issues" target="_blank" class="help-link">
+                            <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M8.228 9c.549-1.165 2.03-2 3.772-2 2.21 0 4 1.343 4 3 0 1.4-1.278 2.575-3.006 2.907-.542.104-.994.54-.994 1.093m0 3h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
+                            问题反馈
+                        </a>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Toast 通知 -->
+    <div id="toast" class="toast"></div>
+
+    <!-- 脚本 -->
+    <script src="/static/js/config.js?v=20260204"></script>
+</body>
+</html>

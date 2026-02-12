@@ -1,0 +1,21 @@
+/* Forward Bridge 配置页面样式 */
+/* 公共组件已移至 dashboard.css */
+
+/* 响应式 */
+@media (max-width: 900px) {
+    .forward-page {
+        flex-direction: column;
+    }
+    .forward-sidebar {
+        width: 100%;
+        flex-direction: row;
+        flex-wrap: wrap;
+    }
+    .sidebar-card {
+        flex: 1;
+        min-width: 280px;
+    }
+    .form-row {
+        flex-direction: column;
+    }
+}

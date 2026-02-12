@@ -1,0 +1,213 @@
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+from core.logging import get_biz_logger
+import time
+from pathlib import Path
+from typing import Any, Dict
+
+from settings.runtime import get_settings
+from notifier.errors import categorize_exc
+from core.metrics import metrics
+from notifier.worker_types import TaskEnvelope
+
+
+biz = get_biz_logger(__name__)
+
+
+def prune_deadletter_files() -> None:
+    """Best-effort deadletter retention cleanup.
+
+    Does not raise; failures should never affect startup.
+    """
+    try:
+        s = get_settings()
+        dl_dir = Path(str(s.NOTIFIER_DEADLETTER_DIR or "/data/deadletter"))
+        if not dl_dir.exists() or not dl_dir.is_dir():
+            return
+
+        retention_days = int(getattr(s, "DEADLETTER_RETENTION_DAYS", 14) or 0)
+        max_files = int(getattr(s, "DEADLETTER_MAX_FILES", 200) or 0)
+
+        files = sorted(
+            [p for p in dl_dir.glob("notify_deadletter_*.jsonl") if p.is_file()],
+            key=lambda p: p.stat().st_mtime,
+        )
+        if not files:
+            return
+
+        # retention
+        if retention_days > 0:
+            cutoff = time.time() - float(retention_days) * 86400.0
+            for p in list(files):
+                try:
+                    if p.stat().st_mtime < cutoff:
+                        p.unlink(missing_ok=True)
+                except Exception:
+                    biz.detail(
+                        "ℹ️ 删除过期死信文件失败：无法删除超过保留期限的死信文件。"
+                        "可能原因：文件被占用、权限不足或磁盘 I/O 错误。"
+                        "影响：旧文件将保留，可能占用额外磁盘空间",
+                        file=str(p),
+                        exc_info=True,
+                    )
+                    pass
+
+        # refresh file list after retention
+        files = sorted(
+            [p for p in dl_dir.glob("notify_deadletter_*.jsonl") if p.is_file()],
+            key=lambda p: p.stat().st_mtime,
+        )
+
+        # cap by max_files (delete oldest first)
+        if max_files > 0 and len(files) > max_files:
+            for p in files[: max(0, len(files) - max_files)]:
+                try:
+                    p.unlink(missing_ok=True)
+                except Exception:
+                    biz.detail(
+                        "ℹ️ 删除超量死信文件失败：无法删除超过数量限制的死信文件。"
+                        "可能原因：文件被占用、权限不足或磁盘 I/O 错误。"
+                        "影响：文件数量可能超过配置上限",
+                        file=str(p),
+                        exc_info=True,
+                    )
+                    pass
+    except Exception:
+        biz.detail(
+            "ℹ️ 死信文件清理失败：无法完成死信目录的清理操作。"
+            "可能原因：目录不存在、权限不足或配置错误。"
+            "影响：死信文件可能累积，建议手动检查",
+            exc_info=True,
+        )
+
+
+def safe_payload_for_deadletter(payload: Any) -> Any:
+    """Best-effort JSON-safe payload for dead-letter files."""
+    try:
+        if payload is None:
+            return None
+        if isinstance(payload, (str, int, float, bool)):
+            return payload
+        if isinstance(payload, dict):
+            out: Dict[str, Any] = {}
+            for k, v in payload.items():
+                try:
+                    if isinstance(v, str) and len(v) > 2000:
+                        out[str(k)] = v[:2000] + "…(truncated)"
+                    else:
+                        out[str(k)] = v
+                except Exception:
+                    biz.detail(
+                        "ℹ️ 序列化 payload 字段失败：无法将 payload 中的某个字段转换为 JSON 格式。"
+                        "可能原因：字段值包含不可序列化的对象。"
+                        "影响：将使用 repr() 作为备选，可能丢失部分信息",
+                        key=str(k),
+                        exc_info=True,
+                    )
+                    out[str(k)] = repr(v)[:500]
+            return out
+        # pydantic models
+        if hasattr(payload, "model_dump"):
+            try:
+                return payload.model_dump()
+            except Exception:
+                biz.detail(
+                    "ℹ️ model_dump 失败：无法使用 Pydantic model_dump() 序列化 payload。"
+                    "可能原因：模型包含不可序列化的字段或循环引用。"
+                    "影响：将尝试其他序列化方法",
+                    exc_info=True,
+                )
+                pass
+        if hasattr(payload, "dict"):
+            try:
+                return payload.dict()  # type: ignore[attr-defined]
+            except Exception:
+                biz.detail(
+                    "ℹ️ dict() 失败：无法使用 dict() 方法序列化 payload。"
+                    "可能原因：对象的 dict() 方法抛出异常。"
+                    "影响：将使用 repr() 作为最终备选",
+                    exc_info=True,
+                )
+                pass
+        return repr(payload)[:2000]
+    except Exception:
+        biz.detail(
+            "ℹ️ 序列化 payload 失败：无法将 payload 转换为任何可存储格式。"
+            "可能原因：payload 对象结构异常或包含不可序列化的内容。"
+            "影响：死信记录中的 payload 将显示为占位符",
+            exc_info=True,
+        )
+        return "<unserializable payload>"
+
+
+def write_deadletter(*, reason: str, env: TaskEnvelope, exc: BaseException | None = None) -> None:
+    """Append a dead-letter record to a jsonl file (best-effort)."""
+    try:
+        dl_dir = Path(str(get_settings().NOTIFIER_DEADLETTER_DIR or "/data/deadletter"))
+        dl_dir.mkdir(parents=True, exist_ok=True)
+        day = time.strftime("%Y%m%d")
+        path = dl_dir / f"notify_deadletter_{day}.jsonl"
+        record = {
+            "ts": int(time.time()),
+            "reason": str(reason or ""),
+            "trace_id": str(env.trace_id or ""),
+            "kind": str(env.kind or ""),
+            "event": str(env.event or ""),
+            "media_sig": str(env.media_sig or ""),
+            "dedup_key": str(env.dedup_key or ""),
+            "attempts": int(env.attempts or 0),
+            "payload": safe_payload_for_deadletter(env.payload),
+        }
+        # Stable identifiers for easier grep/filter/replay.
+        try:
+            if isinstance(env.payload, dict):
+                it = env.payload.get("Item") or env.payload.get("item") or {}
+                if isinstance(it, dict):
+                    record.update(
+                        {
+                            "library_id": str(env.payload.get("LibraryId") or env.payload.get("libraryId") or "") or "",
+                            "item_id": str(it.get("Id") or it.get("id") or "") or "",
+                            "item_type": str(it.get("Type") or it.get("type") or "") or "",
+                            "item_name": str(it.get("Name") or it.get("name") or "") or "",
+                            "item_path": str(it.get("Path") or it.get("path") or "") or "",
+                        }
+                    )
+        except Exception:
+            biz.detail(
+                "ℹ️ 提取 payload 标识符失败：无法从 payload 中提取 Item 相关的标识信息。"
+                "可能原因：payload 结构与预期不符或字段缺失。"
+                "影响：死信记录中将缺少部分标识信息，但不影响主要内容",
+                exc_info=True,
+            )
+            pass
+        if exc is not None:
+            record.update(
+                {
+                    "error_type": type(exc).__name__,
+                    "error_category": categorize_exc(exc),
+                    "error": str(exc)[:500],
+                }
+            )
+        with path.open("a", encoding="utf-8") as f:
+            f.write(json.dumps(record, ensure_ascii=False) + "\n")
+        metrics.inc("notify_deadletter_written")
+    except Exception:
+        metrics.inc("notify_deadletter_write_failed")
+        biz.warning("⚠️ 写入死信文件失败", exc_info=True)
+
+
+async def write_deadletter_async(*, reason: str, env: TaskEnvelope, exc: BaseException | None = None) -> None:
+    """Write dead-letter in a thread to avoid blocking the asyncio event loop."""
+    try:
+        await asyncio.to_thread(write_deadletter, reason=reason, env=env, exc=exc)
+    except Exception:
+        biz.detail(
+            "ℹ️ 异步写入死信文件失败：无法在后台线程中完成死信文件写入。"
+            "可能原因：线程池繁忙或 I/O 操作失败。"
+            "影响：该失败任务的信息可能丢失，无法后续重放",
+            exc_info=True,
+        )
+        return

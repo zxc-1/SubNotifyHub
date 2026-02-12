@@ -1,0 +1,49 @@
+from __future__ import annotations
+
+from core.exceptions.base import ValidationError
+
+from typing import Optional, List
+
+from pydantic import Field, field_validator
+
+
+class Cloud115Settings:
+    """115 share/offline related settings."""
+
+    SHARE115_USE_SHARED_HTTP_CLIENT: bool = True
+    SHARE115_DEFAULT_HOST: str = "115.com"
+    SHARE115_GLOBAL_MAX_CONCURRENCY: int = Field(default=6, ge=1, le=32)
+    SHARE115_MIN_INTERVAL_MS: int = Field(default=0, ge=0, le=2000)
+    SHARE115_BFS_BATCH_SIZE: int = Field(default=4, ge=1, le=10)
+    SHARE115_LOG_SAMPLES: bool = False
+    SHARE115_RESOLVE_PERSIST_TTL_SEC: int = Field(default=86400, ge=0, le=604800)
+    SHARE115_EPISODE_EARLY_STOP_MIN_VIDEOS: int = Field(default=8, ge=0, le=50)
+    CLOUD115_COOKIE: Optional[str] = None
+    CLOUD115_QR_APP: str = "alipaymini"
+    CLOUD115_HEALTHCHECK_ENABLED: bool = True
+    CLOUD115_HEALTHCHECK_INTERVAL_SEC: int = Field(default=21600, ge=60, le=86400)
+    CLOUD115_HEALTHCHECK_TIMEOUT_SEC: float = Field(default=6.0, ge=1.0, le=30.0)
+    CLOUD115_HEALTHCHECK_FAIL_THRESHOLD: int = Field(default=2, ge=1, le=10)
+    CLOUD115_HEALTHCHECK_NOTIFY_COOLDOWN_SEC: int = Field(default=7200, ge=0, le=86400)
+    CLOUD115_API_TIMEOUT_SEC: float = Field(default=30.0, ge=1.0, le=120.0)
+    CLOUD115_OFFLINE_FLOW_TIMEOUT: float = Field(default=30.0, ge=1.0, le=600.0)
+    CLOUD115_DIR_MODE: str = "default"
+    CLOUD115_TARGET_WP_PATH_ID: Optional[str] = None
+    CLOUD115_TARGET_WP_PATH_NAME: Optional[str] = None
+    CLOUD115_DIR_CID: Optional[str] = None
+    CLOUD115_DUP_MODE: str = ""
+    CLOUD115_DUP_WINDOW_MINUTES: int = Field(default=10, ge=0)
+    CLOUD115_DUP_PERSISTENT: bool = False
+    CLOUD115_POLL_ON_SUBMIT: bool = True
+
+    @field_validator("CLOUD115_DIR_MODE")
+    @classmethod
+    def _validate_cloud115_dir_mode(cls, v: str) -> str:
+        raw = (v or "").strip().lower()
+        if raw in ("default", "auto"):
+            return "default"
+        if raw in ("custom", "manual"):
+            return "custom"
+        raise ValidationError("CLOUD115_DIR_MODE 仅支持 default/custom")
+
+__all__ = ["Cloud115Settings"]

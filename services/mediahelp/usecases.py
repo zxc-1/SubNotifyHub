@@ -1,0 +1,137 @@
+from __future__ import annotations
+
+import asyncio
+from typing import Any, Dict
+
+from core.http import get_http_client
+from core.logging.admin_ops import logger, log_ok, log_run
+from core.logging.logctx import get_trace_id
+from forward_bridge.config import get_mediahelp_base
+from forward_bridge.http_client import have_token, mh_request_json, set_mediahelp_token
+from forward_bridge.notifications import notify_mediahelp
+from ports.settings_provider import get_settings, reload_settings
+
+
+async def login(payload: Dict[str, Any] | None) -> Dict[str, Any]:
+    """Login MediaHelp and persist MEDIAHELP_TOKEN."""
+    base = get_mediahelp_base()
+    if not base:
+        return {"ok": False, "detail": "MEDIAHELP_BASE missing"}
+
+    body = payload or {}
+    username = str(body.get("username") or "").strip()
+    password = str(body.get("password") or "").strip()
+    if not username or not password:
+        return {"ok": False, "detail": "username/password missing"}
+
+    url = f"{base}/api/v1/auth/login"
+    log_run(logger, "mediahelp_login", step="admin_mediahelp_login", phase="start")
+    try:
+        client = await get_http_client()
+        resp = await client.post(url, json={"username": username, "password": password})
+        try:
+            if resp.status_code != 200:
+                try:
+                    await notify_mediahelp(
+                        "mediahelp_login_failed",
+                        {
+                            "username": username,
+                            "status_code": int(resp.status_code),
+                            "reason": f"http_{int(resp.status_code)}",
+                            "login_via": "webui",
+                            "source_tag": "Web UI（TG Bot 页面）",
+                        },
+                    )
+                except (RuntimeError, ValueError):
+                    logger.detail("发送 MediaHelp 登录失败通知失败（已忽略）")
+                return {"ok": False, "detail": f"http_{resp.status_code}"}
+
+            data = resp.json() or {}
+            token = ((data.get("data") or {}) if isinstance(data, dict) else {}).get("access_token")
+            if not token:
+                try:
+                    await notify_mediahelp(
+                        "mediahelp_login_failed",
+                        {
+                            "username": username,
+                            "status_code": 200,
+                            "reason": "no_access_token",
+                            "login_via": "webui",
+                            "source_tag": "Web UI（TG Bot 页面）",
+                        },
+                    )
+                except (RuntimeError, ValueError):
+                    logger.detail("发送 MediaHelp 登录失败通知失败（已忽略）")
+                return {"ok": False, "detail": "no_access_token"}
+        finally:
+            try:
+                await resp.aclose()
+            except (RuntimeError, OSError):
+                logger.detail("关闭 HTTP 响应失败（已忽略）")
+    except Exception as e:
+        logger.fail("管理后台：mediahelp login 失败", exc_info=True, trace_id=get_trace_id())
+        try:
+            await notify_mediahelp(
+                "mediahelp_login_failed",
+                {
+                    "username": username,
+                    "status_code": 0,
+                    "reason": str(e),
+                    "login_via": "webui",
+                    "source_tag": "Web UI（TG Bot 页面）",
+                },
+            )
+        except (RuntimeError, ValueError):
+            logger.detail("发送 MediaHelp 登录失败通知失败（已忽略）")
+        return {"ok": False, "detail": str(e)}
+
+    # update runtime token
+    try:
+        await asyncio.to_thread(set_mediahelp_token, str(token), persist=True, source="admin")
+    except (OSError, RuntimeError) as e:
+        logger.detail(f"设置 MediaHelp token 失败（已忽略） - 原因={type(e).__name__}")
+
+    # persist to .env (atomic)
+    try:
+        from core.storage import update_env_file
+
+        ok = await asyncio.to_thread(update_env_file, {"MEDIAHELP_TOKEN": str(token)})
+        if ok:
+            await asyncio.to_thread(reload_settings)
+    except (OSError, RuntimeError, ValueError) as e:
+        logger.warning(f"持久化 MEDIAHELP_TOKEN 失败 - 原因={type(e).__name__}")
+
+    log_ok(logger, "tgbot_mediahelp_login: ok")
+
+    try:
+        await notify_mediahelp(
+            "mediahelp_login_success",
+            {"username": username, "login_via": "webui", "source_tag": "Web UI（TG Bot 页面）"},
+        )
+    except (RuntimeError, ValueError):
+        logger.detail("发送 MediaHelp 登录成功通知失败（已忽略）")
+    return {"ok": True}
+
+
+async def test() -> Dict[str, Any]:
+    base = get_mediahelp_base()
+    if not base:
+        return {"ok": False, "detail": "MEDIAHELP_BASE missing"}
+    if not have_token() and not str(getattr(get_settings(), "MEDIAHELP_TOKEN", "") or "").strip():
+        return {"ok": False, "detail": "MEDIAHELP_TOKEN missing"}
+
+    try:
+        url = f"{base}/api/v1/subscription/list"
+        status_code, _data, _err, _snip = await mh_request_json(
+            "GET",
+            url,
+            ctx="admin:mediahelp_test",
+            params={"page": 1, "page_size": 1},
+            timeout=15,
+        )
+        if status_code != 200:
+            return {"ok": False, "detail": f"http_{status_code}"}
+        return {"ok": True}
+    except Exception as e:
+        logger.fail("管理后台：mediahelp test 失败", exc_info=True, trace_id=get_trace_id())
+        return {"ok": False, "detail": str(e)}

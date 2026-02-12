@@ -1,0 +1,265 @@
+"""Unit tests for Unified Config API endpoints.
+
+**Feature: unified-config-page**
+
+Tests for:
+- GET /admin/config.json endpoint
+- POST /admin/config endpoint
+- Authorization checks
+"""
+
+import asyncio
+import pytest
+from unittest.mock import MagicMock, patch, AsyncMock
+from typing import Dict, Any
+
+
+def run_async(coro):
+    """Helper to run async functions in sync tests."""
+    loop = asyncio.new_event_loop()
+    asyncio.set_event_loop(loop)
+    try:
+        return loop.run_until_complete(coro)
+    finally:
+        loop.close()
+
+
+class TestGetConfigEndpoint:
+    """Tests for GET /admin/config.json endpoint.
+    
+    **Validates: Requirements 9.1, 9.2**
+    """
+
+    @pytest.fixture
+    def mock_settings(self):
+        """Create a mock settings object."""
+        settings = MagicMock()
+        # Settings
+        settings.EMBY_BASE_URL = "http://emby.local:8096"
+        settings.EMBY_API_KEY = "test_api_key_12345678"
+        settings.EMBY_WAIT_FOR_IMAGE_ENABLED = True
+        settings.EMBY_WAIT_FOR_IMAGE_MAX_WAIT = 15
+        settings.TMDB_API_KEY = "tmdb_key_12345678"
+        settings.WEBHOOK_SECRET = "webhook_secret"
+        settings.WEBHOOK_ALLOWED_IPS = "127.0.0.1"
+        settings.WEBHOOK_TRUST_PROXY_HEADERS = False
+        # Notifier
+        settings.NOTIFIER_TYPES = "telegram"
+        settings.NOTIFIER_MAX_QUEUE_SIZE = 100
+        settings.NOTIFIER_WORKER_CONCURRENCY = 3
+        settings.NOTIFIER_TIMEOUT = 15.0
+        settings.NOTIFIER_ENQUEUE_TIMEOUT = 2.0
+        settings.NOTIFIER_PARALLEL = False
+        settings.NOTIFIER_REQUIRE_ALL = True
+        settings.NOTIFIER_DRY_RUN = False
+        settings.NOTIFIER_MAX_RETRY = 3
+        settings.NOTIFIER_RETRY_BACKOFF_BASE = 2.0
+        settings.NOTIFIER_RETRY_BACKOFF_MAX = 60.0
+        settings.NOTIFIER_RETRY_JITTER = 0.1
+        settings.NOTIFIER_AGGREGATE_WINDOW = 30.0
+        settings.NOTIFIER_AGGREGATE_MAX_ITEMS = 20
+        settings.EPISODE_DEDUP_STRATEGY = "series"
+        settings.DEDUP_TTL_SECONDS = 600
+        settings.DEDUP_MAX_SIZE = 5000
+        settings.DEDUP_PERSISTENT = False
+        # Telegram
+        settings.TG_BOT_TOKEN = "123456789:ABCdefGHIjklMNOpqrsTUVwxyz"
+        settings.TG_CHAT_ID = "-1001234567890"
+        settings.TG_BOT_MODE = "polling"
+        settings.TG_BOT_POLL_TIMEOUT = 25
+        settings.TG_BOT_INBOUND_ENABLED = True
+        settings.TG_BOT_OUTBOX_ENABLED = True
+        settings.TG_BOT_ALLOWED_USER_IDS = [123456789]
+        settings.TG_BOT_WEBHOOK_SECRET = "tg_webhook_secret"
+        # Cloud115
+        settings.CLOUD115_COOKIE = "cloud115_cookie_12345678"
+        settings.CLOUD115_QR_APP = "alipaymini"
+        settings.CLOUD115_DUP_MODE = "count"
+        settings.CLOUD115_DUP_WINDOW_MINUTES = 10
+        settings.CLOUD115_HEALTHCHECK_ENABLED = True
+        settings.CLOUD115_POLL_ON_SUBMIT = True
+        # Forward
+        settings.FORWARD_BRIDGE_ENABLED = True
+        settings.FORWARD_BRIDGE_SUB_CACHE_TTL = 600
+        settings.FORWARD_BRIDGE_DEBUG = False
+        settings.ENABLE_SEASON_FILTER = True
+        settings.FORWARD_BRIDGE_ALLOW_PUBLIC_NOTIFY = False
+        settings.FORWARD_BRIDGE_TOKEN = "forward_token"
+        settings.FORWARD_BRIDGE_ALLOW_NO_TOKEN = True
+        settings.MEDIAHELP_BASE = "http://mediahelp.local"
+        settings.MEDIAHELP_LOGIN_USERNAME = "admin"
+        settings.MEDIAHELP_LOGIN_PASSWORD = "password_12345678"
+        return settings
+
+    def test_get_config_returns_ok_true(self, mock_settings):
+        """GET endpoint should return ok: true.
+        
+        **Validates: Requirements 9.1**
+        """
+        with patch("admin.routes_config.get_settings", return_value=mock_settings), \
+             patch("forward_bridge.http_client.have_token", return_value=False):
+            
+            from admin.routes_config import admin_config_all
+            
+            mock_request = MagicMock()
+            result = run_async(admin_config_all(mock_request, user="admin"))
+            
+            assert result["ok"] is True
+
+    def test_get_config_returns_correct_structure(self, mock_settings):
+        """GET endpoint should return correct response structure.
+        
+        **Validates: Requirements 9.1**
+        """
+        with patch("admin.routes_config.get_settings", return_value=mock_settings), \
+             patch("forward_bridge.http_client.have_token", return_value=False):
+            
+            from admin.routes_config import admin_config_all
+            
+            mock_request = MagicMock()
+            result = run_async(admin_config_all(mock_request, user="admin"))
+            
+            assert "ok" in result
+            assert "config" in result
+            assert "status" in result
+            
+            # Check config groups
+            config = result["config"]
+            assert "settings" in config
+            assert "notifier" in config
+            assert "telegram" in config
+            assert "cloud115" in config
+            assert "forward" in config
+
+    def test_get_config_masks_sensitive_fields(self, mock_settings):
+        """GET endpoint should mask sensitive fields.
+        
+        **Validates: Requirements 9.1**
+        """
+        with patch("admin.routes_config.get_settings", return_value=mock_settings), \
+             patch("forward_bridge.http_client.have_token", return_value=False):
+            
+            from admin.routes_config import admin_config_all
+            
+            mock_request = MagicMock()
+            result = run_async(admin_config_all(mock_request, user="admin"))
+            
+            config = result["config"]
+            
+            # Sensitive fields should be masked
+            if config["settings"].get("emby_api_key"):
+                assert "****" in config["settings"]["emby_api_key"]
+            if config["telegram"].get("bot_token"):
+                assert "****" in config["telegram"]["bot_token"]
+
+    def test_get_config_returns_status(self, mock_settings):
+        """GET endpoint should return status information.
+        
+        **Validates: Requirements 9.1**
+        """
+        with patch("admin.routes_config.get_settings", return_value=mock_settings), \
+             patch("forward_bridge.http_client.have_token", return_value=True):
+            
+            from admin.routes_config import admin_config_all
+            
+            mock_request = MagicMock()
+            result = run_async(admin_config_all(mock_request, user="admin"))
+            
+            status = result["status"]
+            assert "emby_connected" in status
+            assert "tg_connected" in status
+            assert "tmdb_configured" in status
+            assert "cloud115_configured" in status
+            assert "forward_ok" in status
+
+
+class TestPostConfigEndpoint:
+    """Tests for POST /admin/config endpoint.
+    
+    **Validates: Requirements 9.2**
+    """
+
+    @pytest.fixture
+    def mock_settings(self):
+        """Create a mock settings object."""
+        settings = MagicMock()
+        settings.EMBY_BASE_URL = "http://emby.local:8096"
+        settings.EMBY_API_KEY = "old_api_key"
+        return settings
+
+    def test_post_config_with_no_changes(self, mock_settings):
+        """POST with no changes should return appropriate message.
+        
+        **Validates: Requirements 9.2**
+        """
+        with patch("admin.routes_config.get_settings", return_value=mock_settings), \
+             patch("admin.routes_config.load_env_file", return_value={}), \
+             patch("core.storage.update_env_file"), \
+             patch("admin.routes_config.reload_settings"):
+            
+            from admin.routes_config import save_admin_config
+            
+            mock_request = MagicMock()
+            mock_request.json = AsyncMock(return_value={})
+            
+            result = run_async(save_admin_config(mock_request, user="admin"))
+            
+            assert result["ok"] is True
+            assert "无变更" in result.get("flash", {}).get("title", "") or \
+                   "no changes" in result.get("flash", {}).get("body", "").lower() or \
+                   result.get("flash", {}).get("body", "") == ""
+
+    def test_post_config_with_valid_changes(self, mock_settings):
+        """POST with valid changes should save and return success.
+        
+        **Validates: Requirements 9.2**
+        """
+        with patch("admin.routes_config.get_settings", return_value=mock_settings), \
+             patch("admin.routes_config.load_env_file", return_value={"EMBY_BASE_URL": "http://old.local"}), \
+             patch("core.storage.update_env_file") as mock_update, \
+             patch("admin.routes_config.reload_settings"), \
+             patch("admin.routes_config._apply_runtime_settings", new_callable=AsyncMock):
+            
+            from admin.routes_config import save_admin_config
+            
+            mock_request = MagicMock()
+            mock_request.json = AsyncMock(return_value={
+                "settings": {"emby_base_url": "http://new.local:8096"}
+            })
+            
+            result = run_async(save_admin_config(mock_request, user="admin"))
+            
+            assert result["ok"] is True
+
+
+class TestConfigApiAuthorization:
+    """Tests for API authorization.
+    
+    **Validates: Requirements 9.1, 9.2**
+    """
+
+    def test_get_config_requires_auth(self):
+        """GET endpoint should require authentication.
+        
+        **Validates: Requirements 9.1**
+        """
+        # The endpoint uses Depends(get_admin_user) which handles auth
+        # This test verifies the dependency is in place
+        from admin.routes_config import admin_config_all
+        import inspect
+        
+        sig = inspect.signature(admin_config_all)
+        params = list(sig.parameters.keys())
+        assert "user" in params, "Endpoint should have user parameter for auth"
+
+    def test_post_config_requires_auth(self):
+        """POST endpoint should require authentication.
+        
+        **Validates: Requirements 9.2**
+        """
+        from admin.routes_config import save_admin_config
+        import inspect
+        
+        sig = inspect.signature(save_admin_config)
+        params = list(sig.parameters.keys())
+        assert "user" in params, "Endpoint should have user parameter for auth"

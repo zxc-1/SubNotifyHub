@@ -1,0 +1,556 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <script>
+    (function() {
+      var theme = localStorage.getItem('snh_theme') || 'dark';
+      document.documentElement.setAttribute('data-theme', theme);
+      window.addEventListener('storage', function(e) {
+        if (e.key === 'snh_theme') location.reload();
+      });
+    })();
+  </script>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SubNotifyHub - 爬虫</title>
+
+  <link rel="stylesheet" href="/static/css/base.css?v=20260204" />
+  <link rel="stylesheet" href="/static/css/dashboard.css?v=20260204" />
+  <link rel="stylesheet" href="/static/css/theme-light.css?v=20260204" />
+  <!-- cache-bust: keep in sync with crawler.js version below -->
+  <link rel="stylesheet" href="/static/css/crawler.css?v=20260212_1" />
+  <link rel="stylesheet" href="/static/css/hotlist.css?v=20260204" />
+  <link rel="stylesheet" href="/static/css/ref1.css?v=20260204" />
+</head>
+
+<body class="hotlist-body ref1-body">
+  <div class="hotlist-container">
+
+    <!-- Top bar (keep it minimal; tab-specific actions live inside each tab) -->
+    <div class="snh-hero-card">
+      <div class="hotlist-header">
+        <div>
+          <h1 class="hotlist-title">爬虫</h1>
+        </div>
+      </div>
+
+      <!-- Tabs: 主页 / 总览 / 订阅 / 配置 -->
+      <div class="hotlist-tabs">
+        <button class="hotlist-tab active" data-tab="home" onclick="CrawlerUI.switchTab('home')">主页</button>
+        <button class="hotlist-tab" data-tab="overview" onclick="CrawlerUI.switchTab('overview')">总览</button>
+        <button class="hotlist-tab" data-tab="subs" onclick="CrawlerUI.switchTab('subs')">订阅</button>
+        <button class="hotlist-tab" data-tab="config" onclick="CrawlerUI.switchTab('config')">配置</button>
+      </div>
+    </div>
+
+    <div class="crawler-layout">
+      <div class="crawler-main">
+
+        <!-- =============== 主页（内容墙） =============== -->
+        <section class="crawler-panel" id="tab-home">
+          <div class="crawler-toolbar" style="margin-top:0;">
+            <div class="crawler-filters" style="flex:1; gap:10px; flex-wrap:wrap;">
+              <!-- row 1: main selects (match sketch) -->
+              <select class="form-select" id="itemFilterSource" onchange="CrawlerUI.debouncedRefreshItems()">
+                <option value="">来源：全部</option>
+              </select>
+              <select class="form-select" id="itemFilterSection" onchange="CrawlerUI.debouncedRefreshItems()">
+                <option value="">板块：全部</option>
+              </select>
+              <select class="form-select" id="itemFilterStatus" onchange="CrawlerUI.debouncedRefreshItems()">
+                <option value="">状态：全部</option>
+                <option value="undelivered">未投递</option>
+                <option value="delivered">已投递</option>
+                <option value="failed">失败</option>
+              </select>
+              <select class="form-select" id="itemFilterTime" onchange="CrawlerUI.onRangeChange()">
+                <option value="24h">时间：24h</option>
+                <option value="7d">时间：7天</option>
+                <option value="all">时间：全部</option>
+              </select>
+              <select class="form-select" id="itemFilterSort" onchange="CrawlerUI.debouncedRefreshItems()">
+                <option value="newest">排序：最新</option>
+                <option value="oldest">排序：最旧</option>
+              </select>
+
+              <!-- row 2: quick + keyword + actions -->
+              <div class="crawler-quick" style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+                <span class="crawler-muted">快捷:</span>
+                <button class="hotlist-btn hotlist-btn-secondary" id="quickUnread" onclick="CrawlerUI.setQuickFilter('unread')">未读</button>
+                <button class="hotlist-btn hotlist-btn-secondary" id="quickUndelivered" onclick="CrawlerUI.setQuickFilter('undelivered')">未投递</button>
+                <button class="hotlist-btn hotlist-btn-secondary" id="quickFailed" onclick="CrawlerUI.setQuickFilter('failed')">失败</button>
+                <button class="hotlist-btn hotlist-btn-secondary" id="quickSubHit" onclick="CrawlerUI.setQuickFilter('subhit')">订阅命中</button>
+              </div>
+
+              <input class="form-input" id="itemSearch" placeholder="关键词" oninput="CrawlerUI.debouncedRefreshItems()" style="min-width:260px;" />
+              <button class="hotlist-btn hotlist-btn-secondary" onclick="CrawlerUI.refreshItems()">搜索</button>
+              <button class="hotlist-btn hotlist-btn-secondary" onclick="CrawlerUI.clearItemFilters()">清空</button>
+            </div>
+            <div class="crawler-actions">
+              <span class="crawler-muted" id="itemsCount"></span>
+            </div>
+          </div>
+
+          <div class="crawler-two-col">
+            <!-- Left: 瀑布流 -->
+            <div>
+              <div class="crawler-glass-card" style="margin-top:0;">
+                <div class="crawler-glass-head">
+                  <div class="crawler-glass-head-left">
+                    <div class="crawler-glass-icon">🎞</div>
+                    <div>
+                      <div class="crawler-glass-title">最新内容</div>
+                      <div class="crawler-glass-desc">海报瀑布流：标题 + 来源·板块 + 快捷投递</div>
+                    </div>
+                  </div>
+                </div>
+
+                <div id="itemsEmpty" class="crawler-muted" style="display:none; padding: 0 12px 12px;">暂无数据</div>
+                <div id="itemsGrid" class="crawler-poster-grid" style="padding: 0 12px 12px;"></div>
+              </div>
+            </div>
+
+            <!-- Right: 板块（不分源） -->
+            <div>
+              <div class="crawler-glass-card" style="margin-top:0;">
+                <div class="crawler-glass-head">
+                  <div class="crawler-glass-head-left">
+                    <div class="crawler-glass-icon">🧩</div>
+                    <div>
+                      <div class="crawler-glass-title">板块</div>
+                      <div class="crawler-glass-desc"><span id="homeRangeBadge" class="crawler-badge new" style="margin-right:8px;">时间范围：全部</span>不区分来源，点击筛选左侧内容</div>
+                    </div>
+                  </div>
+                </div>
+                <div id="homeHint" class="crawler-muted" style="padding: 0 12px 8px; display:none;"></div>
+                <div id="homeSections" class="crawler-section-list" style="padding: 0 12px 12px;"></div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- =============== 总览 =============== -->
+        <section class="crawler-panel" id="tab-overview" style="display:none;">
+          <div class="crawler-two-col">
+            <!-- Left: 抓取配置（可直接跑一次） -->
+            <div>
+              <div class="crawler-glass-card">
+                <div class="crawler-glass-head">
+                  <div class="crawler-glass-head-left">
+                    <div class="crawler-glass-icon">🕷</div>
+                    <div>
+                      <div class="crawler-glass-title">抓取配置</div>
+                      <div class="crawler-glass-desc">选择来源/板块，保存后「立即跑」只入库；Cron 也只入库</div>
+                    </div>
+                  </div>
+                  <div class="crawler-glass-head-right">
+                    <button class="hotlist-btn hotlist-btn-secondary" onclick="CrawlerUI.runOnce()">立即跑一次（仅入库）</button>
+                  </div>
+                </div>
+
+                <div class="crawler-form-grid">
+                  <div class="crawler-form-row">
+                    <label class="crawler-label">抓取来源（可多选）</label>
+                    <div class="crawler-picker" id="cronSourcePick" onclick="CrawlerUI.openPicker('cron_source')">
+                      <span class="crawler-picker-text" id="cronSourceText">请选择...</span>
+                      <span class="crawler-picker-caret">▾</span>
+                    </div>
+                    <select class="form-input" id="cfg_cron_source" multiple size="4" onchange="CrawlerUI.onCronSourceChange()" style="display:none;"></select>
+                  </div>
+
+                  <div class="crawler-form-row">
+                    <label class="crawler-label">抓取板块（可多选）</label>
+                    <div class="crawler-picker" id="cronSectionPick" onclick="CrawlerUI.openPicker('cron_section')">
+                      <span class="crawler-picker-text" id="cronSectionText">请选择...</span>
+                      <span class="crawler-picker-caret">▾</span>
+                    </div>
+                    <select class="form-input" id="cfg_cron_section" multiple size="10" style="display:none;"></select>
+                    <div class="crawler-muted" style="margin-top:6px;">板块为空时：会自动加载默认板块；不需要手动输入。</div>
+                  </div>
+
+                  <div class="crawler-form-row">
+                    <label class="crawler-label">抓取模式</label>
+                    <select class="form-input" id="cfg_cron_mode"></select>
+                  </div>
+
+                  <div class="crawler-form-row">
+                    <label class="crawler-label">Cron</label>
+                    <div class="crawler-inline">
+                      <label class="crawler-switch" title="启用/关闭 Cron">
+                        <input id="cfg_cron_enabled" type="checkbox" />
+                        <span></span>
+                      </label>
+                      <input class="form-input" id="cfg_planner_cron" placeholder="0 3 * * *" style="flex:1;" />
+                      <button class="hotlist-btn hotlist-btn-secondary" onclick="CrawlerUI.validateCron()">校验</button>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="crawler-glass-footer">
+                  <button class="hotlist-btn hotlist-btn-primary" onclick="CrawlerUI.saveConfigSection('cron')">保存抓取配置</button>
+                  <button class="hotlist-btn hotlist-btn-secondary" onclick="CrawlerUI.resetConfigSection('cron')">重置</button>
+                  <span class="crawler-muted" id="cfgCronHint"></span>
+                </div>
+              </div>
+
+              <div class="crawler-glass-card">
+                <div class="crawler-glass-head">
+                  <div class="crawler-glass-head-left">
+                    <div class="crawler-glass-icon">🧾</div>
+                    <div>
+                      <div class="crawler-glass-title">抓取说明</div>
+                      <div class="crawler-glass-desc">抓取入库 ≠ 投递。投递只由「订阅」触发。</div>
+                    </div>
+                  </div>
+                </div>
+                <div class="crawler-muted" style="line-height:1.6;">
+                  <div>• 你可以建多个订阅：每个订阅=多来源 + 多板块 + 关键词 + 投递目标。</div>
+                  <div>• 总览里的「立即跑 / Cron」只负责入库，不会投递。</div>
+                  <div>• 入库后由订阅规则命中，才会创建投递任务（115 / CD2）。</div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Right: 状态面板（极简） -->
+            <div>
+              <div class="crawler-glass-card">
+                <div class="crawler-glass-head">
+                  <div class="crawler-glass-head-left">
+                    <div class="crawler-glass-icon">📡</div>
+                    <div>
+                      <div class="crawler-glass-title">状态</div>
+                      <div class="crawler-glass-desc">只保留最需要看的几行</div>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="crawler-status-list">
+                  <div class="crawler-status-row">
+                    <div class="crawler-status-k">Crawler</div>
+                    <div class="crawler-status-v" id="stCrawler">—</div>
+                  </div>
+                  <div class="crawler-status-row">
+                    <div class="crawler-status-k">数据库</div>
+                    <div class="crawler-status-v" id="stDb">—</div>
+                  </div>
+                  <div class="crawler-status-row">
+                    <div class="crawler-status-k">Cron</div>
+                    <div class="crawler-status-v" id="stCron">—</div>
+                  </div>
+                  <div class="crawler-status-row">
+                    <div class="crawler-status-k">投递</div>
+                    <div class="crawler-status-v" id="stDeliver">—</div>
+                  </div>
+                </div>
+
+                <div class="crawler-muted" id="stDbDsn" style="margin-top:10px; display:none;"></div>
+              </div>
+
+              <div class="crawler-glass-card">
+                <div class="crawler-glass-head">
+                  <div class="crawler-glass-head-left">
+                    <div class="crawler-glass-icon">⚡</div>
+                    <div>
+                      <div class="crawler-glass-title">最近动作</div>
+                      <div class="crawler-glass-desc">最多保留 6 条，不放日志页</div>
+                    </div>
+                  </div>
+                </div>
+                <div class="crawler-activity" id="activityBox"></div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- =============== 订阅 =============== -->
+        <section class="crawler-panel" id="tab-subs" style="display:none;">
+          <div class="crawler-toolbar">
+            <div class="crawler-filters" style="flex:1;">
+              <input class="form-input" id="subSearch" placeholder="搜索：来源/板块/关键词" oninput="CrawlerUI.debouncedRefreshSubs()" style="min-width:240px;" />
+              <select class="form-select" id="subFilterEnabled" onchange="CrawlerUI.refreshSubs()">
+                <option value="">启用：全部</option>
+                <option value="1">仅启用</option>
+                <option value="0">仅停用</option>
+              </select>
+            </div>
+            <div class="crawler-actions">
+              <button class="hotlist-btn hotlist-btn-primary" onclick="CrawlerUI.openSubModal()" id="btnNewSub">
+                <span class="hotlist-btn-icon">+</span> <span class="hotlist-btn-text">新建订阅</span>
+              </button>
+              <span class="crawler-muted" id="subsCount"></span>
+            </div>
+          </div>
+
+          <div class="crawler-glass-card">
+            <div class="crawler-glass-head">
+              <div class="crawler-glass-head-left">
+                <div class="crawler-glass-icon">📌</div>
+                <div>
+                  <div class="crawler-glass-title">订阅规则</div>
+                  <div class="crawler-glass-desc">一条订阅支持：多来源 + 多板块 + 关键词 → 命中后投递</div>
+                </div>
+              </div>
+            </div>
+
+            <div class="crawler-table-wrap">
+              <table class="crawler-table">
+                <thead>
+                  <tr>
+                    <th>来源</th>
+                    <th>板块</th>
+                    <th>关键词</th>
+                    <th>投递</th>
+                    <th>路径</th>
+                    <th>状态</th>
+                    <th>操作</th>
+                  </tr>
+                </thead>
+                <tbody id="subsTbody"></tbody>
+              </table>
+            </div>
+
+            <div class="crawler-empty" id="subsEmpty" style="display:none;">暂无订阅规则。点击「新建订阅」开始。</div>
+          </div>
+        </section>
+
+        <!-- =============== 配置 =============== -->
+        <section class="crawler-panel" id="tab-config" style="display:none;">
+          <div class="crawler-glass-card">
+            <div class="crawler-glass-head">
+              <div class="crawler-glass-head-left">
+                <div class="crawler-glass-icon">🗄</div>
+                <div>
+                  <div class="crawler-glass-title">必要配置</div>
+                  <div class="crawler-glass-desc">只保留：FlareSolverr（可选） + 115/CD2 投递参数</div>
+                </div>
+              </div>
+            </div>
+
+            <div class="crawler-form-grid">
+              <div class="crawler-form-row">
+                <label class="crawler-label">FlareSolverr（可选）</label>
+                <input class="form-input" id="cfg_flaresolverr_url" placeholder="http://flaresolverr:8191" />
+                <div class="crawler-muted">留空则跳过不用；仅在你部署并启用了 FlareSolverr 时填写。</div>
+              </div>
+
+              <div class="crawler-form-row">
+                <label class="crawler-label">115 默认路径</label>
+                <input class="form-input" id="cfg_115_save_path" placeholder="" />
+              </div>
+
+              <div class="crawler-form-row">
+                <label class="crawler-label">启用 115 投递</label>
+                <div class="crawler-control"><label class="crawler-switch"><input id="cfg_115_enabled" type="checkbox" /><span></span></label></div>
+              </div>
+
+              <div class="crawler-form-row">
+                <label class="crawler-label">CD2 模式</label>
+                <select class="form-select" id="cfg_cd2_mode" onchange="CrawlerUI.onCD2ModeChange()">
+                  <option value="cloudapi">CloudAPI（推荐：账号密码）</option>
+                  <option value="grpc">gRPC（必填：Token）</option>
+                </select>
+                <div class="crawler-muted">cloudapi：用 CloudDrive2 登录账号；grpc：直连同一个 host:port（用上面的 CD2 地址），Token 必填。</div>
+              </div>
+
+              <div class="crawler-form-row">
+                <label class="crawler-label">CD2 地址</label>
+                <div class="cd2-url-row">
+                  <select class="form-input" id="cfg_cd2_scheme" aria-label="CD2 协议">
+                    <option value="http://">http://</option>
+                    <option value="https://">https://</option>
+                  </select>
+                  <input class="form-input" id="cfg_cd2_host" placeholder="ip:port 或 domain:port" />
+                </div>
+                <div class="crawler-muted">这里只填主机:端口，不要再写 http/https；协议用左侧选择。CloudDrive2 默认端口常见为 19798。</div>
+              </div>
+
+              <div class="crawler-form-row" id="cfgCd2UserRow">
+                <label class="crawler-label">CD2 用户名</label>
+                <input class="form-input" id="cfg_cd2_username" placeholder="CloudDrive2 登录账号" />
+              </div>
+
+              <div class="crawler-form-row" id="cfgCd2PassRow">
+                <label class="crawler-label">CD2 密码</label>
+                <div class="crawler-pass">
+                  <input class="form-input" id="cfg_cd2_password" type="password" placeholder="********" />
+                  <button class="crawler-eye" onclick="CrawlerUI.togglePass('cfg_cd2_password')">👁</button>
+                </div>
+              </div>
+
+              <div class="crawler-form-row" id="cfgCd2TokenRow" style="display:none;">
+                <label class="crawler-label">CD2 Token（必填）</label>
+                <div class="crawler-pass">
+                  <input class="form-input" id="cfg_cd2_token" type="password" placeholder="Token（gRPC 模式必填）" />
+                  <button class="crawler-eye" onclick="CrawlerUI.togglePass('cfg_cd2_token')">👁</button>
+                </div>
+              </div>
+
+              <div class="crawler-form-row" id="cfgCd2CloudNameRow" style="display:none;">
+                <label class="crawler-label">CD2 cloudName（可选）</label>
+                <input class="form-input" id="cfg_cd2_cloud_name" placeholder="例如 115 / ali / onedrive（按你的 CD2 配置）" />
+                <div class="crawler-muted">部分 gRPC 版本需要 cloudName/cloudAccountId 才能查询离线任务状态；留空则尽力自动查询。</div>
+              </div>
+
+              <div class="crawler-form-row" id="cfgCd2CloudAccountRow" style="display:none;">
+                <label class="crawler-label">CD2 cloudAccountId（可选）</label>
+                <input class="form-input" id="cfg_cd2_cloud_account_id" placeholder="例如 123456" />
+              </div>
+
+              <div class="crawler-form-row">
+                <label class="crawler-label">自动创建目录</label>
+                <div class="crawler-control"><label class="crawler-switch"><input id="cfg_cd2_auto_mkdir" type="checkbox" checked /><span></span></label></div>
+                <div class="crawler-muted">开启：save_path 不存在时自动 mkdirp；关闭：路径必须事先存在。</div>
+              </div>
+
+              <div class="crawler-form-row">
+                <label class="crawler-label">CD2 默认路径</label>
+                <input class="form-input" id="cfg_cd2_save_path" placeholder="" />
+              </div>
+
+              <div class="crawler-form-row">
+                <label class="crawler-label">启用 CD2 投递</label>
+                <div class="crawler-control"><label class="crawler-switch"><input id="cfg_cd2_enabled" type="checkbox" /><span></span></label></div>
+              </div>
+
+              <div class="crawler-form-row">
+                <label class="crawler-label">投递结果通知（115+CD2）</label>
+                <div class="crawler-control"><label class="crawler-switch"><input id="cfg_deliver_notify_enabled" type="checkbox" /><span></span></label></div>
+                <div class="crawler-muted">开启：115/CD2 投递最终成功/失败都会通知；关闭：投递相关通知全部关闭（不影响订阅更新/系统告警等其他通知）。</div>
+              </div>
+
+            <div class="crawler-glass-footer">
+              <button class="hotlist-btn hotlist-btn-primary" onclick="CrawlerUI.saveConfigSection('deliver')">保存配置</button>
+              <button class="hotlist-btn hotlist-btn-secondary" onclick="CrawlerUI.resetConfigSection('deliver')">重置</button>
+              <button class="hotlist-btn hotlist-btn-secondary" onclick="CrawlerUI.testCD2()">测试 CD2</button>
+              <button class="hotlist-btn hotlist-btn-secondary" onclick="CrawlerUI.test115()">测试 115</button>
+              <span class="crawler-muted" id="cfgDeliverHint"></span>
+            </div>
+          </div>
+        </section>
+
+      </div>
+    </div>
+
+    <!-- 详情 Drawer（主页内容墙使用） -->
+    <div class="crawler-drawer-overlay" id="itemDrawer" style="display:none;" onclick="CrawlerUI.closeDrawer(event)">
+      <div class="crawler-drawer" onclick="event.stopPropagation()">
+        <div class="crawler-drawer-header">
+          <div class="crawler-drawer-title" id="drawerTitle">详情</div>
+          <button class="crawler-modal-close" onclick="CrawlerUI.closeDrawer()">×</button>
+        </div>
+        <div class="crawler-drawer-body" id="drawerBody"></div>
+      </div>
+    </div>
+
+    <!-- 订阅 Modal（沿用热榜订阅弹窗风格；避免 iOS 原生 select） -->
+    <div class="modal-overlay" id="subModal" onclick="CrawlerUI._maybeCloseOverlay(event,'subModal')">
+      <div class="modal modal-wide" onclick="event.stopPropagation()">
+        <div class="modal-header">
+          <h3 class="modal-title" id="subModalTitle">添加订阅</h3>
+          <button class="modal-close" onclick="CrawlerUI.closeSubModal()">×</button>
+        </div>
+
+        <div class="modal-body">
+          <input type="hidden" id="subId" value="" />
+
+          <div class="form-group">
+            <label class="form-label">订阅名称</label>
+            <input class="form-input" id="subName" placeholder="例如：日更-主力" />
+          </div>
+
+          <div class="form-group">
+            <label class="form-label">来源（可多选）</label>
+            <div class="crawler-picker" id="subSourcePick" onclick="CrawlerUI.openPicker('sub_source')">
+              <span class="crawler-picker-text" id="subSourceText">请选择...</span>
+              <span class="crawler-picker-caret">▾</span>
+            </div>
+            <select class="form-input" id="subSource" multiple size="4" onchange="CrawlerUI.onSubSourceChange()" style="display:none;"></select>
+          </div>
+
+          <div class="form-group">
+            <label class="form-label">板块（可多选）</label>
+            <div class="crawler-picker" id="subSectionPick" onclick="CrawlerUI.openPicker('sub_section')">
+              <span class="crawler-picker-text" id="subSectionText">请选择...</span>
+              <span class="crawler-picker-caret">▾</span>
+            </div>
+            <select class="form-input" id="subSection" multiple size="10" style="display:none;"></select>
+          </div>
+
+          <div class="form-group">
+            <label class="form-label">抓取模式</label>
+            <select class="form-input" id="subMode"></select>
+          </div>
+
+          <div class="form-group">
+            <label class="form-label">关键词（逗号分隔）</label>
+            <input class="form-input" id="subKeywords" placeholder="例如：巨乳,高清,无码" />
+          </div>
+
+          <div class="form-group">
+            <label class="form-label">投递目标（可多选）</label>
+            <div class="crawler-form-grid" style="grid-template-columns: 1fr; gap:10px;">
+              <div class="crawler-form-row" style="grid-template-columns: 110px 1fr; align-items:center;">
+                <label class="crawler-label" style="margin:0;">115</label>
+                <div style="display:flex; gap:10px; align-items:center;">
+                  <label class="crawler-switch" style="flex:0 0 auto;"><input id="subDeliver115" type="checkbox" checked /><span></span></label>
+                  <input class="form-input" id="subSavePath115" placeholder="115 保存路径，例如 /AV" />
+                </div>
+              </div>
+              <div class="crawler-form-row" style="grid-template-columns: 110px 1fr; align-items:center;">
+                <label class="crawler-label" style="margin:0;">CD2</label>
+                <div style="display:flex; gap:10px; align-items:center;">
+                  <label class="crawler-switch" style="flex:0 0 auto;"><input id="subDeliverCD2" type="checkbox" /><span></span></label>
+                  <input class="form-input" id="subSavePathCD2" placeholder="CD2 保存路径，例如 /AV" />
+                </div>
+              </div>
+            </div>
+            <div class="crawler-muted" style="margin-top:6px;">至少勾选一个投递目标；路径不填则使用配置页的默认路径。</div>
+          </div>
+
+          <div class="form-group">
+            <label class="form-label">订阅结果通知</label>
+            <label class="crawler-switch"><input id="subNotifyEnabled" type="checkbox" checked /><span></span></label>
+          </div>
+
+          <div class="form-group">
+            <label class="form-label">启用</label>
+            <label class="crawler-switch"><input id="subEnabled" type="checkbox" checked /><span></span></label>
+          </div>
+        </div>
+
+        <div class="modal-footer">
+          <button class="hotlist-btn hotlist-btn-primary" onclick="CrawlerUI.saveSubscription()">保存</button>
+          <button class="hotlist-btn hotlist-btn-secondary" onclick="CrawlerUI.closeSubModal()">取消</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- 通用多选弹窗（来源/板块） -->
+    <div class="modal-overlay" id="pickerModal" onclick="CrawlerUI._maybeCloseOverlay(event,'pickerModal')">
+      <div class="modal" onclick="event.stopPropagation()">
+        <div class="modal-header">
+          <h3 class="modal-title" id="pickerTitle">请选择</h3>
+          <button class="modal-close" onclick="CrawlerUI.closePicker()">×</button>
+        </div>
+        <div class="modal-body" style="max-height:60vh; overflow:auto;">
+          <div id="pickerList"></div>
+        </div>
+        <div class="modal-footer">
+          <button class="hotlist-btn hotlist-btn-primary" onclick="CrawlerUI.applyPicker()">确定</button>
+          <button class="hotlist-btn hotlist-btn-secondary" onclick="CrawlerUI.closePicker()">取消</button>
+        </div>
+      </div>
+    </div>
+
+  </div>
+
+  <script src="/static/js/common.js?v=20260204"></script>
+  <script src="/static/js/common-form.js?v=20260204"></script>
+  <script src="/static/js/crawler.js?v=20260212_1"></script>
+  <script>
+    document.addEventListener('DOMContentLoaded', function() {
+      if (window.CrawlerUI) CrawlerUI.init();
+    });
+  </script>
+</body>
+</html>

@@ -1,0 +1,1 @@
+from .main import app  # 方便 from forward_bridge import app

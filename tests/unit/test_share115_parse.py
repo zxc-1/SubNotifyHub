@@ -1,0 +1,87 @@
+from tg_bot.common.parser import parse_incoming_text
+from integrations.share115 import parse_share_url
+from integrations.cloud115.extract import extract_cloud115_offline_urls
+
+
+def test_parse_share_url_rejects_path_substring_false_positive() -> None:
+    # 115.com appears in *path* of another host -> must be rejected
+    sc, rc = parse_share_url("https://example.com/115.com/s/abcd?password=1234")
+    assert sc is None
+    assert rc is None
+
+
+def test_parse_share_url_rejects_evil115_domain_suffix() -> None:
+    # "evil115.com" endswith "115.com" but is NOT a valid 115 host.
+    sc, rc = parse_share_url("https://evil115.com/s/abcd?password=1234")
+    assert sc is None
+    assert rc is None
+
+
+def test_parser_does_not_treat_evil115_as_share_link() -> None:
+    parsed = parse_incoming_text("https://evil115.com/s/abcd?password=1234")
+    assert parsed.get("kind") == "url_sets"
+    assert (parsed.get("share_urls") or []) == []
+
+
+def test_parse_share_url_ignores_title_fragments() -> None:
+    # Fragments are often used to carry a title, not password.
+    sc, rc = parse_share_url("https://115.com/s/abcd#%20Title.2025.S01")
+    assert sc == "abcd"
+    assert rc in (None, "")
+
+
+def test_parse_share_url_accepts_fragment_password() -> None:
+    sc, rc = parse_share_url("https://115.com/s/abcd#y909")
+    assert sc == "abcd"
+    assert rc == "y909"
+
+
+def test_parser_can_attach_code_when_fragment_is_title() -> None:
+    # Previously, a title fragment could be mis-parsed as password and block the auto-attach heuristic.
+    parsed = parse_incoming_text("https://115.com/s/abcd#%20Title 提取码：y909")
+    assert parsed.get("kind") == "url_sets"
+    share_urls = parsed.get("share_urls") or []
+    assert any("https://115.com/s/abcd?password=y909" in u for u in share_urls)
+
+
+def test_parser_can_attach_longer_passwords_up_to_16() -> None:
+    parsed = parse_incoming_text("https://115.com/s/abcd 提取码：abc123def456gh78")
+    share_urls = parsed.get("share_urls") or []
+    assert any("password=abc123def456gh78" in u for u in share_urls)
+
+
+def test_parser_strips_fullwidth_colon_from_share_url() -> None:
+    parsed = parse_incoming_text("https://115.com/s/abcd?password=y909：")
+    share_urls = parsed.get("share_urls") or []
+    assert any(u.endswith("?password=y909") for u in share_urls)
+
+
+def test_share_locator_does_not_match_inside_other_url_with_dash() -> None:
+    # Ensure scheme-less locator does not start matching from inside another URL path.
+    parsed = parse_incoming_text("https://example.com/a-115.com/s/abcd?password=1234")
+    assert (parsed.get("share_urls") or []) == []
+
+
+def test_token_share_does_not_trigger_on_app_substring_noise() -> None:
+    # "happiness" contains "app" as substring; should NOT unlock token parsing.
+    parsed = parse_incoming_text("happiness swabcdefg-8888")
+    assert (parsed.get("share_urls") or []) == []
+
+
+def test_offline_extractor_excludes_anxia_share_links() -> None:
+    # anxia.com share links should NOT be treated as offline URLs
+    off = extract_cloud115_offline_urls("https://anxia.com/s/abcd?password=y909")
+    assert off == []
+
+
+def test_parse_share_url_accepts_bare_domain_links() -> None:
+    # Users often paste without scheme: "115.com/s/<code>?password=..."
+    sc, rc = parse_share_url("115.com/s/abcd?password=y909")
+    assert sc == "abcd"
+    assert rc == "y909"
+
+
+def test_offline_extractor_excludes_bare_domain_share_links() -> None:
+    # Bare-domain share links must be excluded from offline extraction too.
+    off = extract_cloud115_offline_urls("115.com/s/abcd?password=y909")
+    assert off == []

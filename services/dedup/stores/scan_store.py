@@ -1,0 +1,632 @@
+"""扫描结果持久化存储
+
+使用 SQLite 存储扫描结果，支持：
+- 保存扫描结果（包含重复组列表）
+- 加载历史扫描结果
+- 查看历史扫描记录列表
+- 删除历史扫描记录
+- 自动清理旧记录（90天）
+
+Validates: Requirements 19.1, 19.2, 19.3, 19.4, 19.5, 19.6
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+try:
+    import aiosqlite  # type: ignore
+except ModuleNotFoundError:  # pragma: no cover
+    aiosqlite = None  # type: ignore
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from dataclasses import dataclass, field, asdict
+from typing import Any, Dict, List, Optional, Tuple
+
+from core.logging import get_biz_logger
+from core.db.pool_manager import get_async_pool
+from core.exceptions.base import ConfigurationError
+
+from ..models.media import DuplicateGroup
+from ..models.scan import ScanOptions, ScanTaskStatus
+
+biz = get_biz_logger(__name__)
+
+# 默认数据库路径
+DEFAULT_DB_PATH = "data/dedup/scan_history.db"
+
+# 历史记录保留天数
+HISTORY_RETENTION_DAYS = 90
+
+
+@dataclass
+class ScanSummary:
+    """扫描结果摘要"""
+    duplicate_groups: int = 0
+    duplicate_files: int = 0
+    reclaimable_size: int = 0
+    total_scanned: int = 0
+    scan_duration_seconds: float = 0.0
+    
+    def to_dict(self) -> Dict[str, Any]:
+        return asdict(self)
+    
+    @classmethod
+    def from_dict(cls, data: Dict[str, Any]) -> "ScanSummary":
+        return cls(**{k: v for k, v in data.items() if k in cls.__dataclass_fields__})
+
+
+@dataclass
+class ScanHistoryEntry:
+    """扫描历史记录条目"""
+    task_id: str
+    scan_time: str  # ISO 8601 格式
+    options: ScanOptions
+    summary: ScanSummary
+    status: str = "completed"  # completed, failed, cancelled
+    error_message: str = ""
+    
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "task_id": self.task_id,
+            "scan_time": self.scan_time,
+            "options": self.options.to_dict(),
+            "summary": self.summary.to_dict(),
+            "status": self.status,
+            "error_message": self.error_message,
+        }
+    
+    @classmethod
+    def from_dict(cls, data: Dict[str, Any]) -> "ScanHistoryEntry":
+        return cls(
+            task_id=data["task_id"],
+            scan_time=data["scan_time"],
+            options=ScanOptions.from_dict(data.get("options", {})),
+            summary=ScanSummary.from_dict(data.get("summary", {})),
+            status=data.get("status", "completed"),
+            error_message=data.get("error_message", ""),
+        )
+
+
+@dataclass
+class ScanResult:
+    """完整扫描结果（包含重复组列表）"""
+    task_id: str
+    scan_time: str
+    options: ScanOptions
+    summary: ScanSummary
+    groups: List[DuplicateGroup] = field(default_factory=list)
+    status: str = "completed"
+    error_message: str = ""
+    
+    def to_dict(self) -> Dict[str, Any]:
+        return {
+            "task_id": self.task_id,
+            "scan_time": self.scan_time,
+            "options": self.options.to_dict(),
+            "summary": self.summary.to_dict(),
+            "groups": [g.to_dict() for g in self.groups],
+            "status": self.status,
+            "error_message": self.error_message,
+        }
+    
+    @classmethod
+    def from_dict(cls, data: Dict[str, Any]) -> "ScanResult":
+        groups = [
+            DuplicateGroup.from_dict(g) if isinstance(g, dict) else g
+            for g in data.get("groups", [])
+        ]
+        return cls(
+            task_id=data["task_id"],
+            scan_time=data["scan_time"],
+            options=ScanOptions.from_dict(data.get("options", {})),
+            summary=ScanSummary.from_dict(data.get("summary", {})),
+            groups=groups,
+            status=data.get("status", "completed"),
+            error_message=data.get("error_message", ""),
+        )
+    
+    def to_history_entry(self) -> ScanHistoryEntry:
+        """转换为历史记录条目（不含重复组详情）"""
+        return ScanHistoryEntry(
+            task_id=self.task_id,
+            scan_time=self.scan_time,
+            options=self.options,
+            summary=self.summary,
+            status=self.status,
+            error_message=self.error_message,
+        )
+
+
+class ScanStoreError(Exception):
+    """扫描结果存储错误"""
+    pass
+
+
+class ScanStore:
+    """扫描结果存储
+    
+    使用 SQLite 存储扫描结果，支持保存、加载、列表、删除和自动清理。
+    
+    Validates: Requirements 19.1, 19.2, 19.3, 19.4, 19.5, 19.6
+    """
+    
+    def __init__(
+        self,
+        db_path: Optional[str] = None,
+        retention_days: int = HISTORY_RETENTION_DAYS,
+    ) -> None:
+        """初始化扫描结果存储
+        
+        Args:
+            db_path: 数据库文件路径，默认为 data/dedup/scan_history.db
+            retention_days: 历史记录保留天数，默认 90 天
+        """
+        self._db_path = db_path or DEFAULT_DB_PATH
+        self._retention_days = retention_days
+        self._pool: Optional["AsyncConnectionPool"] = None
+        self._conn: Optional[aiosqlite.Connection] = None
+        self._lock = asyncio.Lock()
+    
+    def _ensure_db_dir(self) -> None:
+        """确保数据库目录存在"""
+        db_dir = os.path.dirname(self._db_path)
+        if db_dir:
+            Path(db_dir).mkdir(parents=True, exist_ok=True)
+    
+    async def _get_connection(self) -> aiosqlite.Connection:
+        """获取数据库连接（通过全局异步连接池租用并复用）。
+
+        说明：本 Store 复用单一连接，并用 self._lock 串行化访问，避免同一连接并发使用。
+        """
+        if aiosqlite is None:
+            raise ConfigurationError(
+                "缺少依赖 aiosqlite：无法使用异步 dedup 存储。请安装 requirements 中的 aiosqlite。"
+            )
+        if self._conn is None:
+            self._ensure_db_dir()
+            if self._pool is None:
+                self._pool = get_async_pool(self._db_path)
+            self._conn = await self._pool.acquire()
+            self._conn.row_factory = aiosqlite.Row
+            await self._init_schema()
+        return self._conn
+
+    async def _init_schema(self) -> None:
+        """初始化数据库表结构"""
+        conn = self._conn
+        if conn is None:
+            return
+        
+        await conn.execute("""
+            CREATE TABLE IF NOT EXISTS scan_results (
+                task_id TEXT PRIMARY KEY,
+                scan_time TEXT NOT NULL,
+                options_json TEXT NOT NULL,
+                summary_json TEXT NOT NULL,
+                groups_json TEXT NOT NULL,
+                status TEXT NOT NULL,
+                error_message TEXT
+            )
+        """)
+        
+        # 创建索引
+        await conn.execute("""
+            CREATE INDEX IF NOT EXISTS idx_scan_time ON scan_results(scan_time)
+        """)
+        await conn.execute("""
+            CREATE INDEX IF NOT EXISTS idx_status ON scan_results(status)
+        """)
+        
+        await conn.commit()
+
+    async def save(self, result: ScanResult) -> ScanResult:
+        """保存扫描结果
+        
+        Args:
+            result: 扫描结果
+            
+        Returns:
+            保存的扫描结果
+            
+        Validates: Requirement 19.1
+        """
+        async with self._lock:
+            conn = await self._get_connection()
+            
+            options_json = json.dumps(result.options.to_dict(), ensure_ascii=False)
+            summary_json = json.dumps(result.summary.to_dict(), ensure_ascii=False)
+            groups_json = json.dumps(
+                [g.to_dict() for g in result.groups],
+                ensure_ascii=False,
+            )
+            
+            # 使用 INSERT OR REPLACE 支持更新
+            await conn.execute(
+                """
+                INSERT OR REPLACE INTO scan_results 
+                (task_id, scan_time, options_json, summary_json, groups_json, status, error_message)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    result.task_id,
+                    result.scan_time,
+                    options_json,
+                    summary_json,
+                    groups_json,
+                    result.status,
+                    result.error_message or None,
+                ),
+            )
+            await conn.commit()
+            
+            biz.ok(
+                "✅ 扫描结果已保存",
+                事件="scan_result_saved",
+                任务ID=result.task_id,
+                分组数量=len(result.groups),
+            )
+            
+            return result
+    
+    async def load(self, task_id: str) -> Optional[ScanResult]:
+        """加载扫描结果
+        
+        Args:
+            task_id: 任务 ID
+            
+        Returns:
+            扫描结果，不存在返回 None
+            
+        Validates: Requirement 19.3
+        """
+        async with self._lock:
+            conn = await self._get_connection()
+            
+            cursor = await conn.execute(
+                "SELECT * FROM scan_results WHERE task_id = ?",
+                (task_id,),
+            )
+            row = await cursor.fetchone()
+            
+            if row is None:
+                return None
+            
+            return self._row_to_result(row)
+    
+    def _row_to_result(self, row: aiosqlite.Row) -> ScanResult:
+        """将数据库行转换为 ScanResult"""
+        options = ScanOptions.from_dict(json.loads(row["options_json"]))
+        summary = ScanSummary.from_dict(json.loads(row["summary_json"]))
+        groups = [
+            DuplicateGroup.from_dict(g)
+            for g in json.loads(row["groups_json"])
+        ]
+        
+        return ScanResult(
+            task_id=row["task_id"],
+            scan_time=row["scan_time"],
+            options=options,
+            summary=summary,
+            groups=groups,
+            status=row["status"],
+            error_message=row["error_message"] or "",
+        )
+    
+    async def list_history(
+        self,
+        page: int = 1,
+        page_size: int = 20,
+        status: Optional[str] = None,
+    ) -> Tuple[List[ScanHistoryEntry], int]:
+        """获取历史扫描记录列表
+        
+        Args:
+            page: 页码（从 1 开始）
+            page_size: 每页数量
+            status: 状态筛选
+            
+        Returns:
+            (历史记录列表, 总数)
+            
+        Validates: Requirement 19.2
+        """
+        async with self._lock:
+            conn = await self._get_connection()
+            
+            # 构建查询条件
+            conditions = []
+            params = []
+            
+            if status:
+                conditions.append("status = ?")
+                params.append(status)
+            
+            where_clause = ""
+            if conditions:
+                where_clause = "WHERE " + " AND ".join(conditions)
+            
+            # 查询总数
+            count_sql = f"SELECT COUNT(*) FROM scan_results {where_clause}"
+            cursor = await conn.execute(count_sql, params)
+            total = (await cursor.fetchone())[0]
+            
+            # 查询数据（不包含 groups_json 以提高性能）
+            offset = (page - 1) * page_size
+            data_sql = f"""
+                SELECT task_id, scan_time, options_json, summary_json, status, error_message
+                FROM scan_results 
+                {where_clause}
+                ORDER BY scan_time DESC
+                LIMIT ? OFFSET ?
+            """
+            cursor = await conn.execute(data_sql, params + [page_size, offset])
+            rows = await cursor.fetchall()
+            
+            entries = []
+            for row in rows:
+                entry = ScanHistoryEntry(
+                    task_id=row["task_id"],
+                    scan_time=row["scan_time"],
+                    options=ScanOptions.from_dict(json.loads(row["options_json"])),
+                    summary=ScanSummary.from_dict(json.loads(row["summary_json"])),
+                    status=row["status"],
+                    error_message=row["error_message"] or "",
+                )
+                entries.append(entry)
+            
+            return entries, total
+    
+    async def delete(self, task_id: str) -> bool:
+        """删除扫描记录
+        
+        Args:
+            task_id: 任务 ID
+            
+        Returns:
+            是否删除成功
+            
+        Validates: Requirement 19.4
+        """
+        async with self._lock:
+            conn = await self._get_connection()
+            
+            cursor = await conn.execute(
+                "DELETE FROM scan_results WHERE task_id = ?",
+                (task_id,),
+            )
+            deleted = cursor.rowcount > 0
+            await conn.commit()
+            
+            if deleted:
+                biz.ok("✅ 扫描结果已删除", 事件="scan_result_deleted", 任务ID=task_id)
+            
+            return deleted
+    
+    async def cleanup_old_records(self, days: Optional[int] = None) -> int:
+        """清理旧记录
+        
+        Args:
+            days: 保留天数，默认使用初始化时的配置
+            
+        Returns:
+            删除的记录数
+            
+        Validates: Requirement 19.6
+        """
+        if days is None:
+            days = self._retention_days
+        
+        async with self._lock:
+            conn = await self._get_connection()
+            
+            cutoff_date = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
+            
+            cursor = await conn.execute(
+                "DELETE FROM scan_results WHERE scan_time < ?",
+                (cutoff_date,),
+            )
+            deleted = cursor.rowcount
+            await conn.commit()
+            
+            if deleted > 0:
+                biz.ok(
+                    "✅ 扫描历史已清理",
+                    事件="scan_history_cleaned",
+                    删除数量=deleted,
+                    保留天数=days,
+                )
+            
+            return deleted
+    
+    async def get_stats(self) -> Dict[str, Any]:
+        """获取扫描历史统计
+        
+        Returns:
+            统计信息
+        """
+        async with self._lock:
+            conn = await self._get_connection()
+            
+            # 总数
+            cursor = await conn.execute("SELECT COUNT(*) FROM scan_results")
+            total = (await cursor.fetchone())[0]
+            
+            # 按状态统计
+            cursor = await conn.execute("""
+                SELECT status, COUNT(*) as count
+                FROM scan_results
+                GROUP BY status
+            """)
+            by_status = {row["status"]: row["count"] for row in await cursor.fetchall()}
+            
+            # 最近一次扫描
+            cursor = await conn.execute("""
+                SELECT task_id, scan_time, status
+                FROM scan_results
+                ORDER BY scan_time DESC
+                LIMIT 1
+            """)
+            row = await cursor.fetchone()
+            latest = None
+            if row:
+                latest = {
+                    "task_id": row["task_id"],
+                    "scan_time": row["scan_time"],
+                    "status": row["status"],
+                }
+            
+            # 总可释放空间
+            cursor = await conn.execute("""
+                SELECT SUM(json_extract(summary_json, '$.reclaimable_size')) as total
+                FROM scan_results
+                WHERE status = 'completed'
+            """)
+            row = await cursor.fetchone()
+            total_reclaimable = row["total"] or 0
+            
+            return {
+                "total": total,
+                "by_status": by_status,
+                "latest": latest,
+                "total_reclaimable_size": total_reclaimable,
+            }
+    
+    async def exists(self, task_id: str) -> bool:
+        """检查扫描记录是否存在
+        
+        Args:
+            task_id: 任务 ID
+            
+        Returns:
+            是否存在
+        """
+        async with self._lock:
+            conn = await self._get_connection()
+            
+            cursor = await conn.execute(
+                "SELECT 1 FROM scan_results WHERE task_id = ? LIMIT 1",
+                (task_id,),
+            )
+            return (await cursor.fetchone()) is not None
+    
+    async def load_for_cleanup(self, task_id: str) -> Optional[ScanResult]:
+        """加载历史扫描结果用于继续清理
+        
+        与 load() 相同，但会验证结果状态并记录日志。
+        
+        Args:
+            task_id: 任务 ID
+            
+        Returns:
+            扫描结果，不存在或状态不正确返回 None
+            
+        Validates: Requirement 28.1
+        """
+        result = await self.load(task_id)
+        
+        if result is None:
+            biz.warning("⚠️ 清理跳过：未找到扫描结果", 事件="scan_result_not_found_for_cleanup", 任务ID=task_id)
+            return None
+        
+        if result.status != "completed":
+            biz.warning(
+                "⚠️ 清理跳过：扫描结果尚未完成",
+                事件="scan_result_not_completed_for_cleanup",
+                任务ID=task_id,
+                当前状态=result.status,
+            )
+            return None
+        
+        if not result.groups:
+            biz.warning("⚠️ 清理跳过：扫描结果无分组信息", 事件="scan_result_no_groups_for_cleanup", 任务ID=task_id)
+            return None
+        
+        biz.detail(
+            "ℹ️ 已加载待清理扫描结果",
+            事件="scan_result_loaded_for_cleanup",
+            任务ID=task_id,
+            分组数量=len(result.groups),
+            可回收大小=result.summary.reclaimable_size,
+        )
+        
+        return result
+    
+    async def get_cleanable_results(
+        self,
+        min_groups: int = 1,
+        min_reclaimable_size: int = 0,
+    ) -> List[ScanHistoryEntry]:
+        """获取可用于清理的历史扫描结果列表
+        
+        Args:
+            min_groups: 最小重复组数量
+            min_reclaimable_size: 最小可释放空间（字节）
+            
+        Returns:
+            可清理的历史记录列表
+            
+        Validates: Requirement 28.1
+        """
+        async with self._lock:
+            conn = await self._get_connection()
+            
+            cursor = await conn.execute(
+                """
+                SELECT task_id, scan_time, options_json, summary_json, status, error_message
+                FROM scan_results
+                WHERE status = 'completed'
+                  AND json_extract(summary_json, '$.duplicate_groups') >= ?
+                  AND json_extract(summary_json, '$.reclaimable_size') >= ?
+                ORDER BY scan_time DESC
+                """,
+                (min_groups, min_reclaimable_size),
+            )
+            rows = await cursor.fetchall()
+            
+            entries = []
+            for row in rows:
+                entry = ScanHistoryEntry(
+                    task_id=row["task_id"],
+                    scan_time=row["scan_time"],
+                    options=ScanOptions.from_dict(json.loads(row["options_json"])),
+                    summary=ScanSummary.from_dict(json.loads(row["summary_json"])),
+                    status=row["status"],
+                    error_message=row["error_message"] or "",
+                )
+                entries.append(entry)
+            
+            return entries
+    
+    async def close(self) -> None:
+        """关闭数据库连接（归还到连接池，best-effort）。"""
+        async with self._lock:
+            if self._conn is None:
+                return
+            conn = self._conn
+            self._conn = None
+            try:
+                if self._pool is not None:
+                    await self._pool.release(conn)
+                else:
+                    await conn.close()
+            except Exception:
+                biz.debug("Failed to release/close scan store DB connection", exc_info=True)
+
+
+# 全局单例
+_scanstore: Optional[ScanStore] = None
+
+def get_scan_store(db_path: Optional[str] = None) -> ScanStore:
+    """获取全局 ScanStore 单例"""
+    global _scanstore
+    if _scanstore is None:
+        _scanstore = ScanStore(db_path)
+    return _scanstore
+
+
+def reset_scan_store() -> None:
+    """重置单例（仅用于测试）"""
+    global _scanstore
+    _scanstore = None

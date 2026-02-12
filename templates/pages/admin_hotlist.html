@@ -1,0 +1,268 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+    <script>
+        // 从 URL 或 localStorage 获取主题
+        (function() {
+            var theme = localStorage.getItem('snh_theme') || 'dark';
+            document.documentElement.setAttribute('data-theme', theme);
+            document.documentElement.style.removeProperty('--bg');
+            document.documentElement.style.removeProperty('--text');
+            document.documentElement.style.removeProperty('--muted');
+            // 监听 localStorage 变化
+            window.addEventListener('storage', function(e) {
+                if (e.key === 'snh_theme') {
+                    location.reload();
+                }
+            });
+        })();
+    </script>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>热榜订阅 - SubNotifyHub</title>
+    <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="/static/css/base.css?v=20260121">
+    <link rel="stylesheet" href="/static/css/dashboard.css?v=20260121h">
+    <link rel="stylesheet" href="/static/css/theme-light.css?v=20260121h">
+    <link rel="stylesheet" href="/static/css/animations.css?v=20260121">
+    <link rel="stylesheet" href="/static/css/hotlist.css?v=20260121">
+    <style>
+        /* 页面特定样式 - 浅色模式由 theme-light.css 统一处理 */
+        body, html { background: transparent; min-height: 100vh; }
+        .hotlist-page { padding: 32px 48px; min-height: 100vh; box-sizing: border-box; }
+    </style>
+</head>
+<body>
+        <div class="hotlist-page">
+            <!-- 左侧：榜单列表 -->
+            <div class="hotlist-main">
+                <div class="hotlist-header">
+                    <h2 class="section-title">订阅管理</h2>
+                    <button class="btn-add-hotlist" onclick="openAddModal()">
+                        <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M12 4v16m8-8H4"/></svg>
+                        添加订阅
+                    </button>
+                </div>
+
+                <div class="hotlist-tabs">
+                    <button class="hotlist-tab active" data-tab="mysubs">我的订阅</button>
+                    <button class="hotlist-tab" data-tab="builtins">内置榜单</button>
+                </div>
+
+                <!-- 我的订阅 -->
+                <div id="panel-mysubs" class="hotlist-panel">
+                    <div class="hotlist-grid" id="subsGrid"></div>
+                </div>
+
+                <!-- 内置榜单 -->
+                <div id="panel-builtins" class="hotlist-panel" style="display:none;">
+                    <div class="hotlist-grid" id="builtinsGrid"></div>
+                </div>
+            </div>
+
+            <!-- 右侧：全局规则 -->
+            <div class="hotlist-sidebar">
+                <div class="sidebar-card">
+                    <div class="sidebar-header">
+                        <h3>全局过滤规则</h3>
+                        <button class="btn-edit" onclick="editGlobalRules()">
+                            <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"/></svg>
+                        </button>
+                    </div>
+                    <div class="sidebar-body" id="globalRulesDisplay">
+                        <div class="rule-item">
+                            <span class="rule-label">最低评分</span>
+                            <span class="rule-value" id="globalMinRating">未设置</span>
+                        </div>
+                        <div class="rule-item">
+                            <span class="rule-label">年份范围</span>
+                            <span class="rule-value" id="globalYearRange">不限</span>
+                        </div>
+                        <div class="rule-item">
+                            <span class="rule-label">媒体类型</span>
+                            <span class="rule-value" id="globalMediaType">不限</span>
+                        </div>
+                        <div class="rule-item">
+                            <span class="rule-label">关键词黑名单</span>
+                            <span class="rule-value" id="globalKwBlack">无</span>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="sidebar-card">
+                    <div class="sidebar-header">
+                        <h3>统计信息</h3>
+                    </div>
+                    <div class="sidebar-body">
+                        <div class="stat-row">
+                            <span class="stat-label">订阅数量</span>
+                            <span class="stat-value" id="statSubCount">0</span>
+                        </div>
+                        <div class="stat-row">
+                            <span class="stat-label">活跃订阅</span>
+                            <span class="stat-value" id="statActiveCount">0</span>
+                        </div>
+                        <div class="stat-row">
+                            <span class="stat-label">已忽略条目</span>
+                            <span class="stat-value" id="statIgnoreCount">0</span>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+    <!-- 添加订阅模态框 -->
+    <div id="addSubModal" class="modal-overlay">
+        <div class="modal">
+            <div class="modal-header">
+                <h3>添加订阅</h3>
+                <button class="modal-close" onclick="closeAddModal()">&times;</button>
+            </div>
+            <div class="modal-body">
+                <div class="form-group">
+                    <label class="form-label">榜单链接 / Key</label>
+                    <input type="text" id="addSubUrl" class="form-input" placeholder="https://m.douban.com/subject_collection/...">
+                </div>
+                <div class="form-group">
+                    <label class="form-label">订阅策略</label>
+                    <select id="addSubPolicy" class="form-select">
+                        <option value="new_only">仅新增</option>
+                        <option value="paged">分页回溯</option>
+                    </select>
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button class="hotlist-btn hotlist-btn-secondary" onclick="closeAddModal()">取消</button>
+                <button class="hotlist-btn hotlist-btn-primary" onclick="submitAddSub()">添加</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- 编辑规则模态框 -->
+    <div id="editRulesModal" class="modal-overlay">
+        <div class="modal modal-wide">
+            <div class="modal-header">
+                <h3 id="editRulesTitle">编辑过滤规则</h3>
+                <button class="modal-close" onclick="closeEditRulesModal()">&times;</button>
+            </div>
+            <div class="modal-body">
+                <div class="form-row">
+                    <div class="form-group half">
+                        <label class="form-label">最低评分</label>
+                        <select id="editMinRating" class="form-select">
+                            <option value="">不限</option>
+                            <option value="6">6.0 以上</option>
+                            <option value="6.5">6.5 以上</option>
+                            <option value="7">7.0 以上</option>
+                            <option value="7.5">7.5 以上</option>
+                            <option value="8">8.0 以上</option>
+                            <option value="8.5">8.5 以上</option>
+                            <option value="9">9.0 以上</option>
+                        </select>
+                    </div>
+                    <div class="form-group half">
+                        <label class="form-label">只取前 N 条</label>
+                        <select id="editTopN" class="form-select">
+                            <option value="">全部</option>
+                            <option value="5">前 5 条</option>
+                            <option value="10">前 10 条</option>
+                            <option value="20">前 20 条</option>
+                            <option value="50">前 50 条</option>
+                        </select>
+                    </div>
+                </div>
+                <div class="form-row">
+                    <div class="form-group half">
+                        <label class="form-label">年份（起）</label>
+                        <select id="editYearMin" class="form-select">
+                            <option value="">不限</option>
+                            <option value="2025">2025</option>
+                            <option value="2024">2024</option>
+                            <option value="2023">2023</option>
+                            <option value="2022">2022</option>
+                            <option value="2020">2020</option>
+                            <option value="2015">2015</option>
+                            <option value="2010">2010</option>
+                        </select>
+                    </div>
+                    <div class="form-group half">
+                        <label class="form-label">年份（止）</label>
+                        <select id="editYearMax" class="form-select">
+                            <option value="">不限</option>
+                            <option value="2025">2025</option>
+                            <option value="2024">2024</option>
+                            <option value="2023">2023</option>
+                            <option value="2022">2022</option>
+                            <option value="2020">2020</option>
+                        </select>
+                    </div>
+                </div>
+                <div class="form-row">
+                    <div class="form-group half">
+                        <label class="form-label">媒体类型</label>
+                        <select id="editMediaType" class="form-select">
+                            <option value="">不限</option>
+                            <option value="movie">电影</option>
+                            <option value="tv">剧集</option>
+                        </select>
+                    </div>
+                    <div class="form-group half">
+                        <label class="form-label">地区</label>
+                        <select id="editRegion" class="form-select">
+                            <option value="">不限</option>
+                            <option value="cn">中国</option>
+                            <option value="us">美国</option>
+                            <option value="kr">韩国</option>
+                            <option value="jp">日本</option>
+                            <option value="uk">英国</option>
+                        </select>
+                    </div>
+                </div>
+                <div class="form-group">
+                    <label class="form-label">类型标签</label>
+                    <div class="tag-select" id="editGenreTags">
+                        <span class="tag-option" data-value="科幻">科幻</span>
+                        <span class="tag-option" data-value="悬疑">悬疑</span>
+                        <span class="tag-option" data-value="动作">动作</span>
+                        <span class="tag-option" data-value="爱情">爱情</span>
+                        <span class="tag-option" data-value="喜剧">喜剧</span>
+                        <span class="tag-option" data-value="剧情">剧情</span>
+                        <span class="tag-option" data-value="动画">动画</span>
+                        <span class="tag-option" data-value="犯罪">犯罪</span>
+                    </div>
+                </div>
+                <div class="form-group">
+                    <label class="form-label">排除关键词</label>
+                    <div class="tag-select" id="editExcludeTags">
+                        <span class="tag-option" data-value="恐怖">恐怖</span>
+                        <span class="tag-option" data-value="血腥">血腥</span>
+                        <span class="tag-option" data-value="惊悚">惊悚</span>
+                        <span class="tag-option" data-value="战争">战争</span>
+                        <span class="tag-option" data-value="纪录片">纪录片</span>
+                    </div>
+                </div>
+                <div class="form-check-group">
+                    <label class="form-check">
+                        <input type="checkbox" id="editBlockUnrated">
+                        <span>过滤无评分</span>
+                    </label>
+                    <label class="form-check">
+                        <input type="checkbox" id="editNotifyNew" checked>
+                        <span>推送新条目</span>
+                    </label>
+                </div>
+            </div>
+            <div class="modal-footer">
+                <button class="hotlist-btn hotlist-btn-secondary" onclick="closeEditRulesModal()">取消</button>
+                <button class="hotlist-btn hotlist-btn-primary" onclick="submitEditRules()">保存</button>
+            </div>
+        </div>
+    </div>
+
+    <script src="/static/js/common.js?v=20260121"></script>
+    <script src="/static/js/common-cache.js?v=20260121"></script>
+    <script src="/static/js/common-activity.js?v=20260121"></script>
+    <script src="/static/js/common-form.js?v=20260121"></script>
+    <script src="/static/js/hotlist.js?v=20260121"></script>
+</body>
+</html>

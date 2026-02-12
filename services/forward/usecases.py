@@ -1,0 +1,113 @@
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Any, Dict, Optional
+
+from core.logging import get_biz_logger_adapter
+from core.logging.best_effort import best_effort_log
+from ports.settings_provider import get_settings
+from core.secret_mask import mask_sensitive
+
+logger = get_biz_logger_adapter("emby_notifier.services.forward")
+
+
+@dataclass
+class ForwardConfig:
+    enabled: bool
+    sub_cache_ttl: int
+    debug: bool
+    season_filter: bool
+    allow_public_notify: bool
+    token: str
+    allow_no_token: bool
+    mediahelp_base: str
+    mediahelp_username: str
+    mediahelp_password_masked: str
+
+
+@dataclass
+class ForwardStatus:
+    bridge_ok: bool
+    mh_connected: bool
+    token_expires: Optional[Any]
+    cached_subs: int
+
+
+class ForwardUsecase:
+    def get_config(self) -> ForwardConfig:
+        s = get_settings()
+
+        def get_str(attr: str, default: str = "") -> str:
+            try:
+                return str(getattr(s, attr, default) or default)
+            except (AttributeError, TypeError):
+                return default
+
+        def get_int(attr: str, default: int = 0) -> int:
+            try:
+                return int(getattr(s, attr, default) or default)
+            except (AttributeError, TypeError, ValueError):
+                return default
+
+        def get_bool(attr: str, default: bool = False) -> bool:
+            try:
+                return bool(getattr(s, attr, default))
+            except (AttributeError, TypeError):
+                return default
+
+        pwd = get_str("MEDIAHELP_LOGIN_PASSWORD")
+        return ForwardConfig(
+            enabled=get_bool("FORWARD_BRIDGE_ENABLED", True),
+            sub_cache_ttl=get_int("FORWARD_BRIDGE_SUB_CACHE_TTL", 600),
+            debug=get_bool("FORWARD_BRIDGE_DEBUG"),
+            season_filter=get_bool("ENABLE_SEASON_FILTER"),
+            allow_public_notify=get_bool("FORWARD_BRIDGE_ALLOW_PUBLIC_NOTIFY"),
+            token=get_str("FORWARD_BRIDGE_TOKEN"),
+            allow_no_token=get_bool("FORWARD_BRIDGE_ALLOW_NO_TOKEN", True),
+            mediahelp_base=get_str("MEDIAHELP_BASE"),
+            mediahelp_username=get_str("MEDIAHELP_LOGIN_USERNAME"),
+            mediahelp_password_masked=mask_sensitive(pwd),
+        )
+
+    def get_status(self) -> ForwardStatus:
+        s = get_settings()
+
+        bridge_ok = False
+        try:
+            enabled = bool(getattr(s, "FORWARD_BRIDGE_ENABLED", True))
+            mediahelp_base = str(getattr(s, "MEDIAHELP_BASE", "") or "").strip()
+            bridge_ok = enabled and bool(mediahelp_base)
+        except (AttributeError, TypeError):
+            best_effort_log(logger, "forward: bridge status check failed", component="forward")
+
+        mh_connected = False
+        token_expires = None
+        try:
+            from forward_bridge.http_client import have_token
+            mh_connected = have_token()
+            if mh_connected:
+                try:
+                    from forward_bridge.state import get_token_expiry
+                    token_expires = get_token_expiry()
+                except Exception:
+                    token_expires = None
+        except Exception:
+            best_effort_log(logger, "forward: check mediahelp token failed", component="forward")
+
+        cached_subs = 0
+        try:
+            from forward_bridge.sub_cache import get_cached_count
+            cached_subs = int(get_cached_count() or 0)
+        except Exception:
+            best_effort_log(logger, "forward: get cached subs count failed", component="forward")
+
+        return ForwardStatus(
+            bridge_ok=bool(bridge_ok),
+            mh_connected=bool(mh_connected),
+            token_expires=token_expires,
+            cached_subs=int(cached_subs or 0),
+        )
+
+
+def get_forward_usecase() -> ForwardUsecase:
+    return ForwardUsecase()
