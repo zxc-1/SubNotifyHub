@@ -24,7 +24,7 @@ except ModuleNotFoundError:
     pass
 
 # If hypothesis is not installed, skip collecting property-based tests that import it at module import time.
-def pytest_ignore_collect(path, config):  # type: ignore
+def pytest_ignore_collect(collection_path: Path, config):  # type: ignore[override]
     """Skip hypothesis-based tests when hypothesis isn't installed.
 
     Many tests import hypothesis at module scope. When hypothesis is absent (common in
@@ -35,17 +35,17 @@ def pytest_ignore_collect(path, config):  # type: ignore
         import hypothesis  # noqa: F401
         return False
     except ModuleNotFoundError:
-        p = str(path).replace('\\', '/')
-        if not p.endswith('.py'):
+        file_path = str(collection_path).replace('\\', '/')
+        if not file_path.endswith('.py'):
             return False
-        if '/tests/' not in p:
+        if '/tests/' not in file_path:
             return False
         # Fast path: known property-test locations/patterns.
-        if '/tests/property/' in p or p.endswith('_properties.py'):
+        if '/tests/property/' in file_path or file_path.endswith('_properties.py'):
             return True
         # General path: scan the file content for hypothesis imports.
         try:
-            content = Path(p).read_text(encoding='utf-8', errors='ignore')
+            content = Path(file_path).read_text(encoding='utf-8', errors='ignore')
         except Exception:
             return False
         return ('from hypothesis ' in content) or ('import hypothesis' in content)
