@@ -29,14 +29,14 @@ jobs:
           python - <<'PY'
           from pathlib import Path
           src = Path("requirements/requirements-dev.txt")
-          dst = Path("/tmp/requirements-dev.unconstrained.txt")
+          dst = Path("requirements/requirements-dev.unconstrained.txt")
           lines = [line for line in src.read_text(encoding="utf-8").splitlines() if not line.strip().startswith("-c ")]
           dst.write_text("\n".join(lines) + "\n", encoding="utf-8")
           PY
 
           if ! pip install --retries 5 --timeout 30 -r requirements/requirements-dev.lock; then
-            if ! pip install --retries 5 --timeout 30 -r /tmp/requirements-dev.unconstrained.txt; then
-              pip install --retries 5 --timeout 30 -i https://pypi.org/simple -r /tmp/requirements-dev.unconstrained.txt
+            if ! pip install --retries 5 --timeout 30 -r requirements/requirements-dev.unconstrained.txt; then
+              pip install --retries 5 --timeout 30 -i https://pypi.org/simple -r requirements/requirements-dev.unconstrained.txt
             fi
           fi
 
@@ -75,14 +75,14 @@ jobs:
           python - <<'PY'
           from pathlib import Path
           src = Path("requirements/requirements-dev.txt")
-          dst = Path("/tmp/requirements-dev.unconstrained.txt")
+          dst = Path("requirements/requirements-dev.unconstrained.txt")
           lines = [line for line in src.read_text(encoding="utf-8").splitlines() if not line.strip().startswith("-c ")]
           dst.write_text("\n".join(lines) + "\n", encoding="utf-8")
           PY
 
           if ! pip install --retries 5 --timeout 30 -r requirements/requirements-dev.lock; then
-            if ! pip install --retries 5 --timeout 30 -r /tmp/requirements-dev.unconstrained.txt; then
-              pip install --retries 5 --timeout 30 -i https://pypi.org/simple -r /tmp/requirements-dev.unconstrained.txt
+            if ! pip install --retries 5 --timeout 30 -r requirements/requirements-dev.unconstrained.txt; then
+              pip install --retries 5 --timeout 30 -i https://pypi.org/simple -r requirements/requirements-dev.unconstrained.txt
             fi
           fi
 
@@ -115,14 +115,14 @@ jobs:
           python - <<'PY'
           from pathlib import Path
           src = Path("requirements/requirements-dev.txt")
-          dst = Path("/tmp/requirements-dev.unconstrained.txt")
+          dst = Path("requirements/requirements-dev.unconstrained.txt")
           lines = [line for line in src.read_text(encoding="utf-8").splitlines() if not line.strip().startswith("-c ")]
           dst.write_text("\n".join(lines) + "\n", encoding="utf-8")
           PY
 
           if ! pip install --retries 5 --timeout 30 -r requirements/requirements-dev.lock; then
-            if ! pip install --retries 5 --timeout 30 -r /tmp/requirements-dev.unconstrained.txt; then
-              pip install --retries 5 --timeout 30 -i https://pypi.org/simple -r /tmp/requirements-dev.unconstrained.txt
+            if ! pip install --retries 5 --timeout 30 -r requirements/requirements-dev.unconstrained.txt; then
+              pip install --retries 5 --timeout 30 -i https://pypi.org/simple -r requirements/requirements-dev.unconstrained.txt
             fi
           fi
 
