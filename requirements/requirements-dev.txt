@@ -5,10 +5,8 @@
 # - 这里用 -r 引入 requirements.txt，保持一致。
 # - 为了可重复构建，我们用 constraints (requirements-dev.lock) 锁定间接依赖版本。
 
--c requirements/requirements-dev.lock
-
--r requirements/requirements.txt
-
+-c requirements-dev.lock
+-r requirements.txt
 pytest>=7.4,<9
 hypothesis>=6.100.0
 ruff>=0.5.0
