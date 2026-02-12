@@ -3290,7 +3290,8 @@ html::-webkit-scrollbar {
         left: -280px;
         width: 280px;
         height: 100vh;
-        background: #111114;
+        /* iOS Safari 上 backdrop-filter + fixed 容易触发整块发糊，改为稳定深色底 */
+        background: rgba(12, 14, 20, 0.96);
         border-right: 1px solid rgba(255,255,255,0.1);
         flex-direction: column;
         padding: 80px 20px 20px;
@@ -3320,10 +3321,8 @@ html::-webkit-scrollbar {
     .nav-overlay {
         position: fixed;
         inset: 0;
-        /* slightly lighter dim to reduce brightness gap */
-        background: rgba(0, 0, 0, 0.35);
-        -webkit-backdrop-filter: blur(2px);
-        backdrop-filter: blur(2px);
+        /* 避免 backdrop blur 叠加导致正文和抽屉出现“亮度断层 + 糊” */
+        background: rgba(3, 5, 9, 0.52);
         /* keep overlay below nav but above iframe */
         z-index: 10070;
         opacity: 0;
@@ -3694,9 +3693,7 @@ html::-webkit-scrollbar {
 /* 导航栏毛玻璃（移动端） */
 @media (max-width: 768px) {
     .nav {
-        background: rgba(17, 17, 20, 0.95);
-        backdrop-filter: blur(20px);
-        -webkit-backdrop-filter: blur(20px);
+        background: rgba(12, 14, 20, 0.96);
     }
 }
 
