@@ -46,7 +46,6 @@ mypy-extensions==1.1.0
 nodeenv==1.10.0
 orjson==3.11.5
 p115cipher==0.0.4
-p115client==0.0.8.3.3
 p115oss==0.0.9
 p115pickcode==0.0.5.4
 packaging==25.0
