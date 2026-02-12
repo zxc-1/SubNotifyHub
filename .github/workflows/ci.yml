@@ -34,7 +34,7 @@ jobs:
           dst.write_text("\n".join(lines) + "\n", encoding="utf-8")
           PY
 
-          if ! pip install --retries 5 --timeout 30 -r requirements/requirements-dev.lock; then
+          if ! pip install --retries 5 --timeout 30 -r requirements/requirements-dev.txt; then
             if ! pip install --retries 5 --timeout 30 -r requirements/requirements-dev.unconstrained.txt; then
               pip install --retries 5 --timeout 30 -i https://pypi.org/simple -r requirements/requirements-dev.unconstrained.txt
             fi
@@ -80,7 +80,7 @@ jobs:
           dst.write_text("\n".join(lines) + "\n", encoding="utf-8")
           PY
 
-          if ! pip install --retries 5 --timeout 30 -r requirements/requirements-dev.lock; then
+          if ! pip install --retries 5 --timeout 30 -r requirements/requirements-dev.txt; then
             if ! pip install --retries 5 --timeout 30 -r requirements/requirements-dev.unconstrained.txt; then
               pip install --retries 5 --timeout 30 -i https://pypi.org/simple -r requirements/requirements-dev.unconstrained.txt
             fi
@@ -120,7 +120,7 @@ jobs:
           dst.write_text("\n".join(lines) + "\n", encoding="utf-8")
           PY
 
-          if ! pip install --retries 5 --timeout 30 -r requirements/requirements-dev.lock; then
+          if ! pip install --retries 5 --timeout 30 -r requirements/requirements-dev.txt; then
             if ! pip install --retries 5 --timeout 30 -r requirements/requirements-dev.unconstrained.txt; then
               pip install --retries 5 --timeout 30 -i https://pypi.org/simple -r requirements/requirements-dev.unconstrained.txt
             fi
