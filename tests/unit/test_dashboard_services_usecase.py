@@ -1,7 +1,8 @@
 from __future__ import annotations
 
-import asyncio
 import types
+
+import pytest
 
 from ports.settings_provider import set_settings_provider
 from services.dashboard.usecases import get_dashboard_usecase
@@ -17,7 +18,8 @@ class _DummySettings:
     TG_BOT_MODE = "polling"
 
 
-def test_dashboard_services_fallback_config_only_no_configured():
+@pytest.mark.asyncio
+async def test_dashboard_services_fallback_config_only_no_configured():
     # No dashboard_health cache -> config-only fallback, all unconfigured
     set_settings_provider(lambda: _DummySettings())
 
@@ -29,7 +31,7 @@ def test_dashboard_services_fallback_config_only_no_configured():
     )
     uc = get_dashboard_usecase(logger=logger)
 
-    r = asyncio.run(uc.get_services(app=app, refresh=False, trace_id="t1"))
+    r = await uc.get_services(app=app, refresh=False, trace_id="t1")
     payload = r["payload"]
     assert payload["emby"]["status"] == "offline"
     assert payload["telegram"]["status"] == "offline"
@@ -38,7 +40,8 @@ def test_dashboard_services_fallback_config_only_no_configured():
     assert r["degraded_components"] == []
 
 
-def test_dashboard_services_marks_degraded_when_configured_but_not_online():
+@pytest.mark.asyncio
+async def test_dashboard_services_marks_degraded_when_configured_but_not_online():
     # dashboard_health has a configured service but ok=False -> should degrade
     class S(_DummySettings):
         EMBY_BASE_URL = "http://x"
@@ -66,6 +69,6 @@ def test_dashboard_services_marks_degraded_when_configured_but_not_online():
     )
     uc = get_dashboard_usecase(logger=logger)
 
-    r = asyncio.run(uc.get_services(app=app, refresh=False, trace_id="t2"))
+    r = await uc.get_services(app=app, refresh=False, trace_id="t2")
     assert "emby" in (r["degraded_components"] or [])
     assert r["partial"] is True
