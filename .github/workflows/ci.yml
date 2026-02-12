@@ -3,9 +3,6 @@ name: CI
 on:
   push:
   pull_request:
-  workflow_dispatch:
-  schedule:
-    - cron: "30 3 * * *"
 
 jobs:
   lint:
@@ -21,42 +18,39 @@ jobs:
           python-version: "3.12"
           cache: "pip"
 
-
-      - name: Install dependencies
+      # ===== DEBUG SECTION (可以保留，也可以以后删掉) =====
+      - name: Debug workspace
         run: |
-          python -m pip install --upgrade pip setuptools wheel
+          echo "===== DEBUG START ====="
+          echo "GITHUB_WORKSPACE=$GITHUB_WORKSPACE"
+          pwd
+          ls -la
+          echo "---- requirements dir ----"
+          ls -la requirements || true
+          echo "---- requirements-dev.txt ----"
+          sed -n '1,40p' requirements/requirements-dev.txt || true
+          echo "===== DEBUG END ====="
+      # =======================================================
 
-          python - <<'PY'
-          from pathlib import Path
-          src = Path("requirements/requirements-dev.txt")
-          dst = Path("requirements/requirements-dev.unconstrained.txt")
-          lines = [line for line in src.read_text(encoding="utf-8").splitlines() if not line.strip().startswith("-c ")]
-          dst.write_text("\n".join(lines) + "\n", encoding="utf-8")
-          PY
+      - name: Install dev dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r "$GITHUB_WORKSPACE/requirements/requirements-dev.txt"
 
-          if ! pip install --retries 5 --timeout 30 -r requirements/requirements-dev.txt; then
-            if ! pip install --retries 5 --timeout 30 -r requirements/requirements-dev.unconstrained.txt; then
-              pip install --retries 5 --timeout 30 -i https://pypi.org/simple -r requirements/requirements-dev.unconstrained.txt
-            fi
-          fi
-
-      - name: Ruff (advisory)
-        continue-on-error: true
+      - name: Ruff
         run: |
           ruff check .
           ruff format --check .
 
-      - name: Black (advisory)
-        continue-on-error: true
+      - name: Black
         run: black --check .
 
       - name: Import/compile sanity
         run: python -m compileall -q .
 
+
   tests:
-    name: tests
     runs-on: ubuntu-latest
-    timeout-minutes: 20
 
     steps:
       - name: Checkout
@@ -65,66 +59,13 @@ jobs:
       - name: Setup Python
         uses: actions/setup-python@v5
         with:
-          python-version: "3.12"
+          python-version: "3.11"
           cache: "pip"
 
       - name: Install dependencies
         run: |
-          python -m pip install --upgrade pip setuptools wheel
+          python -m pip install --upgrade pip
+          pip install -r "$GITHUB_WORKSPACE/requirements/requirements-dev.txt"
 
-          python - <<'PY'
-          from pathlib import Path
-          src = Path("requirements/requirements-dev.txt")
-          dst = Path("requirements/requirements-dev.unconstrained.txt")
-          lines = [line for line in src.read_text(encoding="utf-8").splitlines() if not line.strip().startswith("-c ")]
-          dst.write_text("\n".join(lines) + "\n", encoding="utf-8")
-          PY
-
-          if ! pip install --retries 5 --timeout 30 -r requirements/requirements-dev.txt; then
-            if ! pip install --retries 5 --timeout 30 -r requirements/requirements-dev.unconstrained.txt; then
-              pip install --retries 5 --timeout 30 -i https://pypi.org/simple -r requirements/requirements-dev.unconstrained.txt
-            fi
-          fi
-
-      - name: Run fast unit tests (PR gate)
-        run: pytest -q tests/unit
-
-  tests_full:
-    name: tests / full
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
-    if: |
-      github.event_name == 'workflow_dispatch' ||
-      github.event_name == 'schedule' ||
-      (github.event_name == 'push' && github.ref == 'refs/heads/main')
-
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Setup Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-          cache: "pip"
-
-      - name: Install dependencies
-        run: |
-          python -m pip install --upgrade pip setuptools wheel
-
-          python - <<'PY'
-          from pathlib import Path
-          src = Path("requirements/requirements-dev.txt")
-          dst = Path("requirements/requirements-dev.unconstrained.txt")
-          lines = [line for line in src.read_text(encoding="utf-8").splitlines() if not line.strip().startswith("-c ")]
-          dst.write_text("\n".join(lines) + "\n", encoding="utf-8")
-          PY
-
-          if ! pip install --retries 5 --timeout 30 -r requirements/requirements-dev.txt; then
-            if ! pip install --retries 5 --timeout 30 -r requirements/requirements-dev.unconstrained.txt; then
-              pip install --retries 5 --timeout 30 -i https://pypi.org/simple -r requirements/requirements-dev.unconstrained.txt
-            fi
-          fi
-
-      - name: Run full test suite
+      - name: Run tests
         run: pytest -q
