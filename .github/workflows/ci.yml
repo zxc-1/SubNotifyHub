@@ -7,41 +7,65 @@ on:
 jobs:
   lint:
     runs-on: ubuntu-latest
+
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
         with:
-          python-version: '3.11'
-          cache: 'pip'
+          python-version: "3.11"
+          cache: "pip"
+
+      # ===== DEBUG SECTION (可以保留，也可以以后删掉) =====
+      - name: Debug workspace
+        run: |
+          echo "===== DEBUG START ====="
+          echo "GITHUB_WORKSPACE=$GITHUB_WORKSPACE"
+          pwd
+          ls -la
+          echo "---- requirements dir ----"
+          ls -la requirements || true
+          echo "---- requirements-dev.txt ----"
+          sed -n '1,40p' requirements/requirements-dev.txt || true
+          echo "===== DEBUG END ====="
+      # =======================================================
+
       - name: Install dev dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install -r requirements/requirements-dev.txt
+          pip install -r "$GITHUB_WORKSPACE/requirements/requirements-dev.txt"
+
       - name: Ruff
         run: |
           ruff check .
           ruff format --check .
-      - name: Black
-        run: |
-          black --check .
-      - name: Import/compile sanity
-        run: |
-          python -m compileall -q .
 
-  # Enable tests when the full dependency set is available in CI.
-  # Keeping this separate avoids blocking lint on optional deps.
+      - name: Black
+        run: black --check .
+
+      - name: Import/compile sanity
+        run: python -m compileall -q .
+
+
   tests:
     runs-on: ubuntu-latest
+
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
         with:
-          python-version: '3.11'
-          cache: 'pip'
+          python-version: "3.11"
+          cache: "pip"
+
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install -r requirements/requirements-dev.txt
-      - name: Pytest
-        run: |
-          pytest -q
+          pip install -r "$GITHUB_WORKSPACE/requirements/requirements-dev.txt"
+
+      - name: Run tests
+        run: pytest -q
