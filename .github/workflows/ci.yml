@@ -3,6 +3,9 @@ name: CI
 on:
   push:
   pull_request:
+  workflow_dispatch:
+  schedule:
+    - cron: "30 3 * * *"
 
 jobs:
   lint:
@@ -50,9 +53,10 @@ jobs:
       - name: Import/compile sanity
         run: python -m compileall -q .
 
-
-  tests:
+  tests_fast:
+    name: tests / fast
     runs-on: ubuntu-latest
+    timeout-minutes: 12
 
     steps:
       - name: Checkout
@@ -69,5 +73,32 @@ jobs:
           python -m pip install --upgrade pip
           pip install -i https://pypi.org/simple -r requirements/requirements-dev.txt
 
-      - name: Run tests
+      - name: Run fast unit tests (PR gate)
+        run: pytest -q tests/unit
+
+  tests_full:
+    name: tests / full
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    if: |
+      github.event_name == 'workflow_dispatch' ||
+      github.event_name == 'schedule' ||
+      (github.event_name == 'push' && github.ref == 'refs/heads/main')
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -i https://pypi.org/simple -r requirements/requirements-dev.txt
+
+      - name: Run full test suite
         run: pytest -q
