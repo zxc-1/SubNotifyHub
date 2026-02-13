@@ -1,13 +1,20 @@
-name: CI (full)
+name: CI / Main Full Suite
 
 on:
+  push:
+    branches:
+      - main
   workflow_dispatch:
+
+concurrency:
+  group: ci-main-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   tests_full:
     name: tests / full
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
 
     steps:
       - name: Checkout
@@ -26,3 +33,11 @@ jobs:
 
       - name: Run full test suite
         run: pytest -q
+
+      - name: Upload pytest logs on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pytest-cache
+          path: .pytest_cache
+          if-no-files-found: ignore
