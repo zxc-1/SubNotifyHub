@@ -1,12 +1,7 @@
 name: CI (full)
 
 on:
-  push:
-    branches:
-      - main
   workflow_dispatch:
-  schedule:
-    - cron: "30 3 * * *"
 
 jobs:
   tests_full:
