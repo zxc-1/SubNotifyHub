@@ -12,6 +12,7 @@
     .hero-content { grid-template-columns: 1fr; }
     .featured-poster { display: none; }
     .hero-right-panel { display: none; }
+    .poster-wall { grid-template-columns: repeat(6, 1fr); }
     .settings-header { flex-wrap: wrap; gap: 12px; }
     .config-actions { order: 3; width: 100%; justify-content: flex-end; }
 }
@@ -55,6 +56,7 @@
     .hero-left h1 { font-size: 28px; }
     .hero-stats { flex-wrap: wrap; gap: 16px; }
     .hero-stat { min-width: 45%; }
+    .poster-wall { grid-template-columns: repeat(4, 1fr); }
     
     /* 移动端导航：已实现汉堡菜单 + 抽屉式侧边栏（dashboard.css 管理 off-canvas）。
        这里不能再用 display:none，否则会出现“遮罩层变灰但菜单不显示”的问题。 */
@@ -83,6 +85,7 @@
     .content { padding: 12px; }
     .hero-left h1 { font-size: 24px; }
     .hero-stat { min-width: 100%; }
+    .poster-wall { grid-template-columns: repeat(3, 1fr); transform: rotate(-3deg) scale(1.15) translateY(-4%); }
     
     /* 单列布局 */
     .poster-grid { grid-template-columns: 1fr; }

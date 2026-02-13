@@ -636,49 +636,111 @@ setInterval(() => {
 const posterWall = document.getElementById('posterWall');
 let dynamicPosters = []; // 存储从 API 获取的海报
 
+function getPosterWallColumns() {
+    const width = window.innerWidth || document.documentElement.clientWidth || 1200;
+    if (width <= 480) return 3;
+    if (width <= 768) return 4;
+    if (width <= 1200) return 6;
+    return 8;
+}
+
+function getPosterWallTargetCount() {
+    const columns = getPosterWallColumns();
+    const viewportHeight = window.innerHeight || document.documentElement.clientHeight || 900;
+    const baseRows = Math.ceil(viewportHeight / 220) + 2;
+    return Math.max(columns * baseRows, 24);
+}
+
+function ensurePosterWallSlots(count) {
+    if (!posterWall) return [];
+
+    const currentImages = Array.from(posterWall.querySelectorAll('img'));
+    if (currentImages.length < count) {
+        const frag = document.createDocumentFragment();
+        for (let i = currentImages.length; i < count; i++) {
+            const img = document.createElement('img');
+            img.alt = '';
+            img.loading = 'lazy';
+            frag.appendChild(img);
+        }
+        posterWall.appendChild(frag);
+    } else if (currentImages.length > count) {
+        currentImages.slice(count).forEach((img) => img.remove());
+    }
+
+    return Array.from(posterWall.querySelectorAll('img'));
+}
+
+function renderPosterWall(posters) {
+    if (!posterWall) return;
+
+    const targetCount = getPosterWallTargetCount();
+    const filledPosters = fillPosters(posters, targetCount);
+    const posterImages = ensurePosterWallSlots(targetCount);
+
+    posterImages.forEach((img, index) => {
+        const nextSrc = filledPosters[index];
+        if (nextSrc && img.src !== nextSrc) {
+            img.src = nextSrc;
+        }
+    });
+}
+
 /**
  * 加载海报墙数据
  */
 async function loadPosterWall() {
     if (!posterWall) return;
-    
+
+    const targetCount = getPosterWallTargetCount();
     try {
-        const result = await DashboardLoader.loadPosters(24);
+        const result = await DashboardLoader.loadPosters(targetCount);
         if (result.data && result.data.length > 0) {
-            // 使用 fillPosters 填充到 24 张
-            dynamicPosters = fillPosters(result.data, 24);
-            
-            // 更新海报墙图片
-            const posterImages = posterWall.querySelectorAll('img');
-            posterImages.forEach((img, index) => {
-                if (dynamicPosters[index]) {
-                    img.src = dynamicPosters[index];
-                }
-            });
+            dynamicPosters = fillPosters(result.data, targetCount);
+        } else {
+            dynamicPosters = fillPosters(DEFAULT_POSTERS, targetCount);
         }
     } catch (err) {
         console.warn('加载海报墙数据失败:', err);
         // 使用默认海报
-        dynamicPosters = DEFAULT_POSTERS;
+        dynamicPosters = fillPosters(DEFAULT_POSTERS, targetCount);
     }
+
+    renderPosterWall(dynamicPosters);
 }
 
 // 初始化海报墙
 if (posterWall) {
+    const syncPosterWallLayout = () => {
+        const posterPool = dynamicPosters.length > 0 ? dynamicPosters : DEFAULT_POSTERS;
+        renderPosterWall(posterPool);
+    };
+
+    // 先按默认图填满，避免首屏空白
+    syncPosterWallLayout();
+
     // 加载动态海报
     if (typeof DashboardLoader !== 'undefined') {
         loadPosterWall();
     }
-    
-    const posterImages = posterWall.querySelectorAll('img');
-    
+
+    let resizeTimer = null;
+    window.addEventListener('resize', () => {
+        clearTimeout(resizeTimer);
+        resizeTimer = setTimeout(syncPosterWallLayout, 180);
+    });
+
     function shufflePoster() {
+        const posterImages = posterWall.querySelectorAll('img');
+        if (!posterImages.length) return;
+
         const randomIndex = Math.floor(Math.random() * posterImages.length);
         // 优先使用动态海报，否则使用默认海报
         const posterPool = dynamicPosters.length > 0 ? dynamicPosters : DEFAULT_POSTERS;
         const randomPoster = posterPool[Math.floor(Math.random() * posterPool.length)];
         const img = posterImages[randomIndex];
-        
+        if (!img || !randomPoster) return;
+
         img.classList.add('fade-out');
         setTimeout(() => {
             img.src = randomPoster;

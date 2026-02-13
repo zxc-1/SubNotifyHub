@@ -73,9 +73,18 @@ const DashboardAPI = {
     async fetchPosters(limit = 24) {
         const data = await this.fetchRecent(limit);
         if (!data.ok) return [];
-        return data.items
+        const uniquePosters = [];
+        const seen = new Set();
+        data.items
             .map(item => item.poster_url || item.web_cover_url || item.cover_url)
-            .filter(Boolean);
+            .filter(Boolean)
+            .forEach((url) => {
+                const normalized = String(url).trim();
+                if (!normalized || seen.has(normalized)) return;
+                seen.add(normalized);
+                uniquePosters.push(normalized);
+            });
+        return uniquePosters;
     }
 };
 
@@ -301,12 +310,33 @@ const DEFAULT_POSTERS = [
  * @returns {string[]} 填充后的海报列表
  */
 function fillPosters(posters, targetCount = 24) {
-    const result = [...posters];
+    const uniquePosters = [];
+    const seen = new Set();
+    (posters || []).forEach((url) => {
+        const normalized = String(url || '').trim();
+        if (!normalized || seen.has(normalized)) return;
+        seen.add(normalized);
+        uniquePosters.push(normalized);
+    });
+
+    const result = [...uniquePosters];
     let defaultIndex = 0;
     while (result.length < targetCount) {
-        result.push(DEFAULT_POSTERS[defaultIndex % DEFAULT_POSTERS.length]);
+        const candidate = DEFAULT_POSTERS[defaultIndex % DEFAULT_POSTERS.length];
         defaultIndex++;
+        if (seen.has(candidate)) continue;
+        seen.add(candidate);
+        result.push(candidate);
     }
+
+    if (result.length >= targetCount) return result.slice(0, targetCount);
+
+    let recycleIndex = 0;
+    while (result.length < targetCount && result.length > 0) {
+        result.push(result[recycleIndex % result.length]);
+        recycleIndex++;
+    }
+
     return result.slice(0, targetCount);
 }
 

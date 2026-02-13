@@ -2511,6 +2511,7 @@ html::-webkit-scrollbar {
     .hero-content { grid-template-columns: 1fr; }
     .featured-poster { display: none; }
     .hero-right-panel { display: none; }
+    .poster-wall { grid-template-columns: repeat(6, 1fr); }
     .settings-header { flex-wrap: wrap; gap: 12px; }
     .config-actions { order: 3; width: 100%; justify-content: flex-end; }
 }
@@ -2554,6 +2555,7 @@ html::-webkit-scrollbar {
     .hero-left h1 { font-size: 28px; }
     .hero-stats { flex-wrap: wrap; gap: 16px; }
     .hero-stat { min-width: 45%; }
+    .poster-wall { grid-template-columns: repeat(4, 1fr); }
     
     /* 隐藏桌面导航，后续可添加汉堡菜单 */
     .nav { display: none; }
@@ -2581,6 +2583,7 @@ html::-webkit-scrollbar {
     .content { padding: 12px; }
     .hero-left h1 { font-size: 24px; }
     .hero-stat { min-width: 100%; }
+    .poster-wall { grid-template-columns: repeat(3, 1fr); transform: rotate(-3deg) scale(1.15) translateY(-4%); }
     
     /* 单列布局 */
     .poster-grid { grid-template-columns: 1fr; }

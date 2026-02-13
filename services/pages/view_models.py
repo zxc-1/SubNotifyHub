@@ -77,11 +77,30 @@ DEFAULT_POSTERS: List[str] = [
 
 
 def _fill_posters(urls: List[str], target: int = 24) -> List[str]:
-    out = [u for u in (urls or []) if u]
+    out: List[str] = []
+    seen: set[str] = set()
+    for raw in (urls or []):
+        u = str(raw or "").strip()
+        if not u or u in seen:
+            continue
+        seen.add(u)
+        out.append(u)
+
     i = 0
     while len(out) < target:
-        out.append(DEFAULT_POSTERS[i % len(DEFAULT_POSTERS)])
+        poster = DEFAULT_POSTERS[i % len(DEFAULT_POSTERS)]
         i += 1
+        if poster in seen:
+            continue
+        seen.add(poster)
+        out.append(poster)
+
+    if len(out) < target:
+        j = 0
+        while len(out) < target and out:
+            out.append(out[j % len(out)])
+            j += 1
+
     return out[:target]
 
 
