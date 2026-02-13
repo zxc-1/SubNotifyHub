@@ -238,41 +238,64 @@ def _extract_attr(obj: Any, names: tuple[str, ...]) -> Any:
 
 
 def _find_in_list(resp: Any, task_id: str) -> Any | None:
+    def _norm_id(v: Any) -> str:
+        s = str(v or "").strip()
+        if not s:
+            return ""
+        # infoHash/fileId can vary by case across different CD2 builds.
+        # Keep matching tolerant to reduce false negatives when polling.
+        return s.lower()
+
+    target = _norm_id(task_id)
+
+    def _matches_id(v: Any) -> bool:
+        cand = _norm_id(v)
+        if not cand:
+            return False
+        if not target:
+            return True
+        return cand == target
+
     if resp is None:
         return None
 
     # Common list containers
     for container_name in ("items", "tasks", "list", "data", "downloads", "files", "offlineFiles", "offline_files", "rows", "entries", "records"):
-        if hasattr(resp, container_name):
+        seq = None
+        if isinstance(resp, dict):
+            seq = resp.get(container_name)
+        elif hasattr(resp, container_name):
             seq = getattr(resp, container_name)
-            try:
-                for x in seq:
-                    # Different CD2 builds may expose different identifiers.
-                    # - download task: taskId / id
-                    # - offline file:  fileId / infoHash
-                    if str(
-                        _extract_attr(
-                            x,
-                            (
-                                "taskId",
-                                "id",
-                                "task_id",
-                                "fileId",
-                                "file_id",
-                                "infoHash",
-                                "info_hash",
-                            ),
-                        )
-                        or ""
-                    ) == str(task_id):
-                        return x
-            except Exception:
-                pass
+        if seq is None:
+            continue
+        try:
+            for x in seq:
+                # Different CD2 builds may expose different identifiers.
+                # - download task: taskId / id
+                # - offline file:  fileId / infoHash
+                if _matches_id(
+                    _extract_attr(
+                        x,
+                        (
+                            "taskId",
+                            "id",
+                            "task_id",
+                            "fileId",
+                            "file_id",
+                            "infoHash",
+                            "info_hash",
+                        ),
+                    )
+                    or ""
+                ):
+                    return x
+        except Exception:
+            pass
 
     # If resp itself is iterable
     try:
         for x in resp:
-            if str(
+            if _matches_id(
                 _extract_attr(
                     x,
                     (
@@ -286,7 +309,7 @@ def _find_in_list(resp: Any, task_id: str) -> Any | None:
                     ),
                 )
                 or ""
-            ) == str(task_id):
+            ):
                 return x
     except Exception:
         pass
@@ -1019,7 +1042,14 @@ class Cd2Client:
                         try:
                             resp = await fn(tid, async_=True)  # type: ignore
                         except TypeError:
-                            resp = await fn(task_id=tid, async_=True)  # type: ignore
+                            try:
+                                resp = await fn(task_id=tid, async_=True)  # type: ignore
+                            except Exception:
+                                # method exists but does not support this signature
+                                continue
+                        except Exception:
+                            # method exists but task-id type may be unsupported on this build
+                            continue
                         return _norm_task_info(resp)
 
                     # list & filter
