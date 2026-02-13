@@ -33,26 +33,53 @@ def _cfg_deliver_notify_enabled(cfg: Any) -> bool:
     return True
 
 
-def _task_notify_allowed(task: dict[str, Any], terminal_status: str) -> bool:
+def _cfg_terminal_notify_default(cfg: Any, terminal_status: str) -> bool:
+    terminal_status = (terminal_status or "").strip().lower()
+    if cfg is None:
+        return True
+
+    if terminal_status == "success":
+        try:
+            v = getattr(cfg, "deliver_cd2_notify_success")
+            if v is not None:
+                return bool(v)
+        except Exception:
+            pass
+        return True
+
+    if terminal_status == "failed":
+        try:
+            v = getattr(cfg, "deliver_cd2_notify_failed")
+            if v is not None:
+                return bool(v)
+        except Exception:
+            pass
+        return True
+
+    return False
+
+
+def _task_notify_allowed(task: dict[str, Any], terminal_status: str, *, cfg: Any) -> bool:
     """Task-level notify flags.
 
     Columns on crawler.crawler_delivery_tasks:
     - notify_success: whether success notification is enabled
     - notify_failed: whether failure notification is enabled
 
-    Historical default (when NULL): success=False, failed=True.
+    Historical default (when NULL): fallback to runtime config,
+    so operators can switch success/failed behavior globally.
     """
 
     terminal_status = (terminal_status or "").strip().lower()
     if terminal_status == "success":
         v = task.get("notify_success")
         if v is None:
-            return False
+            return _cfg_terminal_notify_default(cfg, terminal_status)
         return bool(v)
     if terminal_status == "failed":
         v = task.get("notify_failed")
         if v is None:
-            return True
+            return _cfg_terminal_notify_default(cfg, terminal_status)
         return bool(v)
     # non-terminal states never notify
     return False
@@ -123,7 +150,7 @@ async def try_notify_delivery(
         return
 
     # Task-level flags (default: fail-only)
-    if not _task_notify_allowed(task, terminal_status=terminal_status):
+    if not _task_notify_allowed(task, terminal_status=terminal_status, cfg=cfg):
         try:
             biz.info(
                 "delivery.notify.skipped",
