@@ -8,7 +8,7 @@
 # - 跑 CI（lint/tests + guardrails）
 # - 如涉及行为变化，在 PATCH_NOTES.md 记录
 
-fastapi==0.128.0
+fastapi==0.118.0
 uvicorn[standard]==0.40.0
 httpx==0.28.1
 playwright==1.49.1
