@@ -1,5 +1,3 @@
-from __future__ import annotations
-
 """Admin UI view-models and dashboard context builder.
 
 The dashboard template (dashboard.html) expects several objects to always exist
@@ -12,13 +10,14 @@ This module makes the template context a contract:
   unauthenticated paths always provide the same shape.
 """
 
-from dataclasses import dataclass, asdict, field
+from __future__ import annotations
+
+from dataclasses import asdict, dataclass, field
 from datetime import datetime, timedelta, timezone
+from typing import Any, Dict, List, Optional
+
+from core.logging import best_effort_log, get_biz_logger_adapter
 from core.time_utils import parse_iso_datetime_utc
-from typing import Any, Dict, Optional, List
-
-from core.logging import get_biz_logger_adapter, get_trace_id, best_effort_log
-
 
 logger = get_biz_logger_adapter("emby_notifier.admin")
 
@@ -27,7 +26,7 @@ logger = get_biz_logger_adapter("emby_notifier.admin")
 
 @dataclass
 class FeaturedPickVM:
-    """"今日精选"（首页右侧）"""
+    """ "今日精选"（首页右侧）"""
 
     name: str = ""
     desc: str = ""
@@ -35,7 +34,7 @@ class FeaturedPickVM:
 
 @dataclass
 class UpcomingItemVM:
-    """"即将更新"条目"""
+    """ "即将更新"条目"""
 
     name: str = ""
     time_label: str = ""
@@ -44,7 +43,7 @@ class UpcomingItemVM:
 
 @dataclass
 class WatchingItemVM:
-    """"正在追剧"条目"""
+    """ "正在追剧"条目"""
 
     name: str = ""
     progress: int = 0  # 0-100
@@ -79,7 +78,7 @@ DEFAULT_POSTERS: List[str] = [
 def _fill_posters(urls: List[str], target: int = 24) -> List[str]:
     out: List[str] = []
     seen: set[str] = set()
-    for raw in (urls or []):
+    for raw in urls or []:
         u = str(raw or "").strip()
         if not u or u in seen:
             continue
@@ -238,7 +237,6 @@ async def build_dashboard_context(
             e = e[:20] + "…"
         return f"FAIL: {e}" if e else "FAIL", str(err or "")
 
-
     # Even unauthenticated views can show 0 safely.
     try:
         ctx.stats.recent_count = int(recent_total or 0)
@@ -263,10 +261,14 @@ async def build_dashboard_context(
         poster_urls: List[str] = []
         for it in recent_items:
             try:
-                u = getattr(it, "poster_url", None) or getattr(it, "web_cover_url", None) or getattr(it, "cover_url", None)
+                u = (
+                    getattr(it, "poster_url", None)
+                    or getattr(it, "web_cover_url", None)
+                    or getattr(it, "cover_url", None)
+                )
                 if u:
                     poster_urls.append(str(u))
-            except Exception as e:
+            except Exception:
                 logger.detail("ignored exception in _label", exc_info=True)
                 continue
         ctx.poster_wall_urls = _fill_posters(poster_urls, 24)
@@ -289,7 +291,7 @@ async def build_dashboard_context(
                 else:
                     ago = "--"
                 push.append(PushLogItemVM(text=f"入库：{title}", ago=ago))
-            except Exception as e:
+            except Exception:
                 logger.detail("ignored exception in _label", exc_info=True)
                 continue
         # Ensure exactly 3 rows for the mini panel.
@@ -310,7 +312,11 @@ async def build_dashboard_context(
             http = None
             try:
                 core_ctx = getattr(app.state, "ctx", None)
-                http = getattr(core_ctx, "http_client", None) if core_ctx is not None else getattr(app.state, "http_client", None)
+                http = (
+                    getattr(core_ctx, "http_client", None)
+                    if core_ctx is not None
+                    else getattr(app.state, "http_client", None)
+                )
             except Exception:
                 http = None
             if http is None:
@@ -396,7 +402,11 @@ async def build_dashboard_context(
     try:
         if app is not None:
             core_ctx = getattr(app.state, "ctx", None)
-            tmdb = getattr(core_ctx, "tmdb_gateway", None) if core_ctx is not None else getattr(app.state, "tmdb_gateway", None)
+            tmdb = (
+                getattr(core_ctx, "tmdb_gateway", None)
+                if core_ctx is not None
+                else getattr(app.state, "tmdb_gateway", None)
+            )
     except Exception:
         tmdb = None
 
@@ -478,7 +488,7 @@ async def build_dashboard_context(
                 k = s.get("list_key") if isinstance(s, dict) else None
                 if k:
                     keys.add(k)
-            except Exception as e:
+            except Exception:
                 logger.detail("ignored exception in _label", exc_info=True)
                 continue
         ctx.stats.active_lists = len(keys)
@@ -515,7 +525,9 @@ async def build_dashboard_context(
 
     # MediaHelp configured if base exists; token may still be missing
     try:
-        mh_base = str(getattr(cur_settings, "MEDIAHELP_BASE", "") or getattr(cur_settings, "MEDIAHELP_BASE_URL", "") or "").strip()
+        mh_base = str(
+            getattr(cur_settings, "MEDIAHELP_BASE", "") or getattr(cur_settings, "MEDIAHELP_BASE_URL", "") or ""
+        ).strip()
     except Exception:
         mh_base = ""
     mh_cfg = bool(mh_base)
@@ -533,7 +545,7 @@ async def build_dashboard_context(
                 v = sv.get(name)
                 if isinstance(v, dict):
                     return v
-        except Exception as e:
+        except Exception:
             logger.detail("ignored exception in _get", exc_info=True)
             pass
         return {}
@@ -550,11 +562,23 @@ async def build_dashboard_context(
     ctx.services.mediahelp = bool(mh_h.get("ok")) if mh_h else bool((runtime_mediahelp or {}).get("have_token", False))
 
     # Labels/details (shown on dashboard)
-    lab, det = _label("emby", configured=emby_cfg, ok=bool(emby_h.get("ok")) if emby_h else ctx.services.emby, latency_ms=int(emby_h.get("latency_ms") or 0), err=str(emby_h.get("error") or ""))
+    lab, det = _label(
+        "emby",
+        configured=emby_cfg,
+        ok=bool(emby_h.get("ok")) if emby_h else ctx.services.emby,
+        latency_ms=int(emby_h.get("latency_ms") or 0),
+        err=str(emby_h.get("error") or ""),
+    )
     ctx.services.emby_label, ctx.services.emby_detail = lab, det
 
     t_ok = bool(tg_h.get("ok")) if tg_h else ctx.services.telegram
-    lab, det = _label("telegram", configured=tg_cfg, ok=t_ok, latency_ms=int(tg_h.get("latency_ms") or 0), err=str(tg_h.get("error") or ""))
+    lab, det = _label(
+        "telegram",
+        configured=tg_cfg,
+        ok=t_ok,
+        latency_ms=int(tg_h.get("latency_ms") or 0),
+        err=str(tg_h.get("error") or ""),
+    )
     if tg_cfg and t_ok:
         ctx.services.telegram_label = ctx.services.telegram_mode
     elif tg_cfg and not t_ok:
@@ -563,12 +587,22 @@ async def build_dashboard_context(
         ctx.services.telegram_label = "未配置"
     ctx.services.telegram_detail = det
 
-    lab, det = _label("cloud115", configured=c115_cfg, ok=bool(c115_h.get("ok")) if c115_h else ctx.services.cloud115, latency_ms=int(c115_h.get("latency_ms") or 0), err=str(c115_h.get("error") or ""))
+    lab, det = _label(
+        "cloud115",
+        configured=c115_cfg,
+        ok=bool(c115_h.get("ok")) if c115_h else ctx.services.cloud115,
+        latency_ms=int(c115_h.get("latency_ms") or 0),
+        err=str(c115_h.get("error") or ""),
+    )
     ctx.services.cloud115_label, ctx.services.cloud115_detail = lab, det
 
     mh_ok = bool(mh_h.get("ok")) if mh_h else ctx.services.mediahelp
-    mh_err = str(mh_h.get("error") or "") if mh_h else ("token_missing" if mh_cfg and not ctx.services.mediahelp else "")
-    lab, det = _label("mediahelp", configured=mh_cfg, ok=mh_ok, latency_ms=int(mh_h.get("latency_ms") or 0) if mh_h else 0, err=mh_err)
+    mh_err = (
+        str(mh_h.get("error") or "") if mh_h else ("token_missing" if mh_cfg and not ctx.services.mediahelp else "")
+    )
+    lab, det = _label(
+        "mediahelp", configured=mh_cfg, ok=mh_ok, latency_ms=int(mh_h.get("latency_ms") or 0) if mh_h else 0, err=mh_err
+    )
     if mh_cfg and not mh_ok and mh_err == "token_missing":
         ctx.services.mediahelp_label = "待刷新"
         ctx.services.mediahelp_detail = ""
@@ -587,7 +621,11 @@ async def build_dashboard_context(
             http = None
             try:
                 core_ctx = getattr(app.state, "ctx", None)
-                http = getattr(core_ctx, "http_client", None) if core_ctx is not None else getattr(app.state, "http_client", None)
+                http = (
+                    getattr(core_ctx, "http_client", None)
+                    if core_ctx is not None
+                    else getattr(app.state, "http_client", None)
+                )
             except Exception:
                 http = None
             if http is None:
@@ -634,7 +672,7 @@ async def build_dashboard_context(
                         dt = dt.replace(tzinfo=timezone.utc)
                     else:
                         dt = dt.astimezone(timezone.utc)
-                except Exception as e:
+                except Exception:
                     logger.detail("ignored exception in _get", exc_info=True)
                     continue
                 if dt < cutoff:
@@ -683,7 +721,7 @@ async def build_dashboard_context(
                     else:
                         ctx.weekly.other += 1
                     ctx.weekly.total += 1
-                except Exception as e:
+                except Exception:
                     logger.detail("ignored exception in _get", exc_info=True)
                     continue
     except Exception:
