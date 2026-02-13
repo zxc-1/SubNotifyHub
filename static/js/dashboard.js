@@ -6,6 +6,9 @@ document.querySelectorAll('.nav a[data-page]').forEach(link => {
         e.preventDefault();
         const page = link.dataset.page;
         switchPage(page);
+        if (window.innerWidth <= 768 && typeof closeMobileNav === 'function') {
+            closeMobileNav();
+        }
     });
 });
 

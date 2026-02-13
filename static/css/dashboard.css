@@ -3285,18 +3285,22 @@ html::-webkit-scrollbar {
     }
     
     .nav {
+        display: flex;
         position: fixed;
         top: 0;
         left: -280px;
         width: 280px;
         height: 100vh;
-        /* iOS Safari 上 backdrop-filter + fixed 容易触发整块发糊，改为稳定深色底 */
-        background: rgba(12, 14, 20, 0.96);
+        /* 避免“抽屉过黑 + 遮罩过深”造成亮度断层 */
+        background: rgba(10, 14, 22, 0.9);
         border-right: 1px solid rgba(255,255,255,0.1);
         flex-direction: column;
         padding: 80px 20px 20px;
-        /* ensure nav is always above iframes/overlays */
-        z-index: 10090;
+        box-shadow: 6px 0 30px rgba(0, 0, 0, 0.28);
+        backdrop-filter: none;
+        -webkit-backdrop-filter: none;
+        /* ensure nav is always above overlays */
+        z-index: 10200 !important;
         transition: left 0.3s ease;
         gap: 8px;
     }
@@ -3309,22 +3313,31 @@ html::-webkit-scrollbar {
         padding: 14px 16px;
         border-radius: 10px;
         font-size: 15px;
-        color: rgba(255,255,255,.88);
+        font-weight: 500;
+        color: rgba(255,255,255,.96);
+        text-shadow: 0 1px 1px rgba(0, 0, 0, 0.35);
     }
     
     .nav a.active {
         background: linear-gradient(135deg, var(--accent), var(--accent2));
-        color: rgba(255,255,255,.95);
+        color: rgba(255,255,255,.98);
+        box-shadow: 0 8px 20px rgba(232, 93, 4, 0.32);
+    }
+
+    .nav a::after {
+        display: none;
     }
     
     /* 遮罩层 */
     .nav-overlay {
         position: fixed;
         inset: 0;
-        /* 避免 backdrop blur 叠加导致正文和抽屉出现“亮度断层 + 糊” */
-        background: rgba(3, 5, 9, 0.52);
+        /* 保留聚焦但降低压暗，避免“点开后整体一刀切变黑” */
+        background: rgba(4, 7, 12, 0.3);
+        backdrop-filter: none;
+        -webkit-backdrop-filter: none;
         /* keep overlay below nav but above iframe */
-        z-index: 10070;
+        z-index: 10190 !important;
         opacity: 0;
         visibility: hidden;
         transition: all 0.3s;
@@ -3335,6 +3348,12 @@ html::-webkit-scrollbar {
         opacity: 1;
         visibility: visible;
         pointer-events: auto;
+    }
+
+    .mobile-nav-open .hamburger-btn {
+        color: #fff;
+        background: rgba(232, 93, 4, 0.18);
+        border-color: rgba(232, 93, 4, 0.5);
     }
 }
 
@@ -3693,7 +3712,7 @@ html::-webkit-scrollbar {
 /* 导航栏毛玻璃（移动端） */
 @media (max-width: 768px) {
     .nav {
-        background: rgba(12, 14, 20, 0.96);
+        background: rgba(10, 14, 22, 0.9);
     }
 }
 
