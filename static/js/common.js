@@ -840,10 +840,21 @@ function toggleMobileNav() {
     }
     
     if (nav) {
-        nav.classList.toggle('open');
-        overlay.classList.toggle('show');
-        document.body.style.overflow = nav.classList.contains('open') ? 'hidden' : '';
+        const isOpen = nav.classList.toggle('open');
+        overlay.classList.toggle('show', isOpen);
+        document.body.style.overflow = isOpen ? 'hidden' : '';
+        document.body.classList.toggle('mobile-nav-open', isOpen);
     }
+}
+
+function closeMobileNav() {
+    const nav = document.getElementById('mainNav');
+    const overlay = document.querySelector('.nav-overlay');
+    if (!nav) return;
+    nav.classList.remove('open');
+    if (overlay) overlay.classList.remove('show');
+    document.body.style.overflow = '';
+    document.body.classList.remove('mobile-nav-open');
 }
 
 // ========== Ctrl+S 保存快捷键 ==========
