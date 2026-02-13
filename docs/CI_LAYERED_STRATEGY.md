@@ -15,7 +15,7 @@
 
 执行内容：
 
-- 变更分类（`dorny/paths-filter`）
+- 变更分类（基于 `git diff` 的内置检测，不依赖第三方 Action）
 - `lint / format / compile`
 - `tests/unit`（快速门禁）
 - `tests/integration`（目标集成）
