@@ -533,22 +533,13 @@ async def build_dashboard_context(
                 default={},
             )
         if http is not None:
-            tasks["douban_trending"] = _safe_await(
-                _fetch_douban_trending(http), timeout_sec=HOMEPAGE_PROVIDER_TIMEOUT_SEC, default={}
-            )
-            tasks["imdb_trending"] = _safe_await(
-                _fetch_imdb_trending(http), timeout_sec=HOMEPAGE_PROVIDER_TIMEOUT_SEC, default={}
-            )
-            tasks["bangumi_calendar"] = _safe_await(
-                _fetch_bangumi_calendar(http), timeout_sec=HOMEPAGE_PROVIDER_TIMEOUT_SEC, default={}
-            )
+            tasks["douban_trending"] = _safe_await(_fetch_douban_trending(http), timeout_sec=HOMEPAGE_PROVIDER_TIMEOUT_SEC, default={})
+            tasks["imdb_trending"] = _safe_await(_fetch_imdb_trending(http), timeout_sec=HOMEPAGE_PROVIDER_TIMEOUT_SEC, default={})
+            tasks["bangumi_calendar"] = _safe_await(_fetch_bangumi_calendar(http), timeout_sec=HOMEPAGE_PROVIDER_TIMEOUT_SEC, default={})
         if tasks:
             keys = list(tasks.keys())
             values = await asyncio.gather(*[tasks[k] for k in keys], return_exceptions=True)
-            provider_data = {
-                k: v if isinstance(v, dict) else {}
-                for k, v in zip(keys, values)
-            }
+            provider_data = {k: v if isinstance(v, dict) else {} for k, v in zip(keys, values, strict=False)}
     except Exception:
         provider_data = {}
 
