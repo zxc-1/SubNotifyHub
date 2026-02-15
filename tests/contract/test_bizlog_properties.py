@@ -268,6 +268,16 @@ if HAS_HYPOTHESIS:
     # Strategy for valid log messages (non-empty, printable)
     valid_message_strategy = st.text(min_size=1, max_size=200).filter(lambda x: x.strip() and "\x00" not in x and _no_bizlog_prefix(x))
 
+    def _message_visible_in_output(msg: str, output: str) -> bool:
+        """Whether message content is preserved in rendered bizlog output.
+
+        BizLogger intentionally injects marker after leading indentation
+        (space/tab), so exact substring equality does not hold for such inputs.
+        """
+        if msg[:1] in {" ", "\t"}:
+            return msg.lstrip(" \t") in output
+        return msg in output
+
     # Strategy for valid identifiers (no whitespace, no special chars)
     # Used for domain/action/group_title where strip() is applied
     valid_identifier_strategy = st.text(alphabet=st.characters(whitelist_categories=("L", "N"), whitelist_characters="_-"), min_size=1, max_size=50).filter(
@@ -310,7 +320,7 @@ if HAS_HYPOTHESIS:
 
             output = capture.get_output()
             assert "✅" in output, f"ok() should contain ✅ for message: {msg!r}"
-            assert msg in output, f"Message should be preserved: {msg!r}"
+            assert _message_visible_in_output(msg, output), f"Message should be preserved: {msg!r}, output: {output!r}"
 
         @settings(max_examples=100)
         @given(msg=valid_message_strategy)
@@ -329,7 +339,7 @@ if HAS_HYPOTHESIS:
 
             output = capture.get_output()
             assert "⚠️" in output, f"warn() should contain ⚠️ for message: {msg!r}"
-            assert msg in output, f"Message should be preserved: {msg!r}"
+            assert _message_visible_in_output(msg, output), f"Message should be preserved: {msg!r}, output: {output!r}"
 
         @settings(max_examples=100)
         @given(msg=valid_message_strategy)
@@ -348,7 +358,7 @@ if HAS_HYPOTHESIS:
 
             output = capture.get_output()
             assert "❌" in output, f"fail() should contain ❌ for message: {msg!r}"
-            assert msg in output, f"Message should be preserved: {msg!r}"
+            assert _message_visible_in_output(msg, output), f"Message should be preserved: {msg!r}, output: {output!r}"
 
         @settings(max_examples=100)
         @given(msg=valid_message_strategy)
@@ -367,7 +377,7 @@ if HAS_HYPOTHESIS:
 
             output = capture.get_output()
             assert "ℹ️" in output, f"info() should contain ℹ️ for message: {msg!r}"
-            assert msg in output, f"Message should be preserved: {msg!r}"
+            assert _message_visible_in_output(msg, output), f"Message should be preserved: {msg!r}, output: {output!r}"
 
         @settings(max_examples=100)
         @given(msg=valid_message_strategy, kv=valid_kv_strategy)
@@ -387,7 +397,7 @@ if HAS_HYPOTHESIS:
 
             output = capture.get_output()
             assert "✅" in output, "ok() should contain ✅"
-            assert msg in output, f"Message should be preserved: {msg!r}"
+            assert _message_visible_in_output(msg, output), f"Message should be preserved: {msg!r}, output: {output!r}"
 
         @settings(max_examples=100)
         @given(msg=valid_message_strategy, kv=valid_kv_strategy)
@@ -410,7 +420,7 @@ if HAS_HYPOTHESIS:
 
             output = capture.get_output()
             assert "⚠️" in output, "warn() should contain ⚠️"
-            assert msg in output, f"Message should be preserved: {msg!r}"
+            assert _message_visible_in_output(msg, output), f"Message should be preserved: {msg!r}, output: {output!r}"
 
         @settings(max_examples=100)
         @given(msg=valid_message_strategy, kv=valid_kv_strategy)
@@ -430,7 +440,7 @@ if HAS_HYPOTHESIS:
 
             output = capture.get_output()
             assert "❌" in output, "fail() should contain ❌"
-            assert msg in output, f"Message should be preserved: {msg!r}"
+            assert _message_visible_in_output(msg, output), f"Message should be preserved: {msg!r}, output: {output!r}"
 
         @settings(max_examples=100)
         @given(msg=valid_message_strategy, kv=valid_kv_strategy)
@@ -450,7 +460,7 @@ if HAS_HYPOTHESIS:
 
             output = capture.get_output()
             assert "ℹ️" in output, "info() should contain ℹ️"
-            assert msg in output, f"Message should be preserved: {msg!r}"
+            assert _message_visible_in_output(msg, output), f"Message should be preserved: {msg!r}, output: {output!r}"
 
     # === Property 10: step() 步骤格式 ===
     class TestStepFormatPropertyBased:
@@ -488,7 +498,7 @@ if HAS_HYPOTHESIS:
             output = capture.get_output()
             expected_prefix = f"第{i}步/共{total}步"
             assert expected_prefix in output, f"step() should contain '{expected_prefix}', got: {output!r}"
-            assert msg in output, f"Message should be preserved: {msg!r}"
+            assert _message_visible_in_output(msg, output), f"Message should be preserved: {msg!r}, output: {output!r}"
 
         @settings(max_examples=100)
         @given(msg=valid_message_strategy, i=st.integers(min_value=1, max_value=1000))
@@ -511,7 +521,7 @@ if HAS_HYPOTHESIS:
             assert expected_prefix in output, f"step() should contain '{expected_prefix}', got: {output!r}"
             # Should NOT contain "共" when total is not provided
             assert f"第{i}步/共" not in output, "step() should not contain '共' when total is not provided"
-            assert msg in output, f"Message should be preserved: {msg!r}"
+            assert _message_visible_in_output(msg, output), f"Message should be preserved: {msg!r}, output: {output!r}"
 
         @settings(max_examples=100)
         @given(msg=valid_message_strategy)
@@ -531,7 +541,7 @@ if HAS_HYPOTHESIS:
 
             output = capture.get_output()
             assert "步骤 " in output, f"step() should contain '步骤 ' prefix, got: {output!r}"
-            assert msg in output, f"Message should be preserved: {msg!r}"
+            assert _message_visible_in_output(msg, output), f"Message should be preserved: {msg!r}, output: {output!r}"
 
         @settings(max_examples=100)
         @given(
@@ -558,7 +568,7 @@ if HAS_HYPOTHESIS:
             output = capture.get_output()
             expected_prefix = f"第{i}步/共{total}步"
             assert expected_prefix in output, f"step() should contain '{expected_prefix}'"
-            assert msg in output, f"Message should be preserved: {msg!r}"
+            assert _message_visible_in_output(msg, output), f"Message should be preserved: {msg!r}, output: {output!r}"
 
     # === Property 11: item 方法序号输出 ===
     class TestItemMethodsPropertyBased:
@@ -596,7 +606,7 @@ if HAS_HYPOTHESIS:
             expected_seq = f"({i}/{total})"
             assert expected_seq in output, f"ok_item() should contain '{expected_seq}', got: {output!r}"
             assert "✅" in output, "ok_item() should contain ✅ emoji"
-            assert msg in output, f"Message should be preserved: {msg!r}"
+            assert _message_visible_in_output(msg, output), f"Message should be preserved: {msg!r}, output: {output!r}"
 
         @settings(max_examples=100)
         @given(
@@ -623,7 +633,7 @@ if HAS_HYPOTHESIS:
             expected_seq = f"({i}/{total})"
             assert expected_seq in output, f"warn_item() should contain '{expected_seq}', got: {output!r}"
             assert "⚠️" in output, "warn_item() should contain ⚠️ emoji"
-            assert msg in output, f"Message should be preserved: {msg!r}"
+            assert _message_visible_in_output(msg, output), f"Message should be preserved: {msg!r}, output: {output!r}"
 
         @settings(max_examples=100)
         @given(
@@ -650,7 +660,7 @@ if HAS_HYPOTHESIS:
             expected_seq = f"({i}/{total})"
             assert expected_seq in output, f"fail_item() should contain '{expected_seq}', got: {output!r}"
             assert "❌" in output, "fail_item() should contain ❌ emoji"
-            assert msg in output, f"Message should be preserved: {msg!r}"
+            assert _message_visible_in_output(msg, output), f"Message should be preserved: {msg!r}, output: {output!r}"
 
         @settings(max_examples=100)
         @given(
@@ -678,7 +688,7 @@ if HAS_HYPOTHESIS:
             expected_seq = f"({i}/{total})"
             assert expected_seq in output, f"ok_item() should contain '{expected_seq}'"
             assert "✅" in output, "ok_item() should contain ✅ emoji"
-            assert msg in output, f"Message should be preserved: {msg!r}"
+            assert _message_visible_in_output(msg, output), f"Message should be preserved: {msg!r}, output: {output!r}"
 
         @settings(max_examples=100)
         @given(
@@ -706,7 +716,7 @@ if HAS_HYPOTHESIS:
             expected_seq = f"({i}/{total})"
             assert expected_seq in output, f"fail_item() should contain '{expected_seq}'"
             assert "❌" in output, "fail_item() should contain ❌ emoji"
-            assert msg in output, f"Message should be preserved: {msg!r}"
+            assert _message_visible_in_output(msg, output), f"Message should be preserved: {msg!r}, output: {output!r}"
 
         @settings(max_examples=100)
         @given(
