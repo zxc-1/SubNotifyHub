@@ -18,6 +18,7 @@ from core.env_utils import env_str
 from core.exceptions.base import ConfigurationError
 from core.logging import get_biz_logger, get_biz_logger_adapter, log_fetch, log_ok, log_run
 from core.media_identity import normalize_event
+from core.runtime_env import get_data_fallback_root
 from core.state_compat import expose_ctx
 from core.task_registry import TaskRegistry
 from notifier.dedup import Deduper
@@ -99,12 +100,31 @@ def init_admin_credentials_or_raise(*, app: Any, settings: Any) -> None:
         if creds is None:
             log_run(biz, "admin: init credentials")
             pw = env_str("ADMIN_INITIAL_PASSWORD", "admin").strip() or "admin"
-            save_admin_credentials(
-                settings.ADMIN_USERNAME,
-                hash_password(pw),
-                settings=settings,
-                must_change_password=True,
-            )
+            try:
+                save_admin_credentials(
+                    settings.ADMIN_USERNAME,
+                    hash_password(pw),
+                    settings=settings,
+                    must_change_password=True,
+                )
+            except Exception:
+                fallback_admin_file = get_data_fallback_root() / "emby_notifier_admin.json"
+                fallback_admin_file.parent.mkdir(parents=True, exist_ok=True)
+
+                class _FallbackAdminSettings:
+                    ADMIN_PASSWORD_FILE = str(fallback_admin_file)
+
+                save_admin_credentials(
+                    settings.ADMIN_USERNAME,
+                    hash_password(pw),
+                    settings=_FallbackAdminSettings(),
+                    must_change_password=True,
+                )
+                try:
+                    settings.ADMIN_PASSWORD_FILE = str(fallback_admin_file)
+                except Exception:
+                    biz.detail("管理员凭据路径回退：更新 settings 失败（已忽略）", exc_info=True)
+                biz.warning("⚠️ 管理员凭据已写入备用路径", 路径=str(fallback_admin_file))
             biz.ok("✅ 管理员账号初始化完成", 用户名=settings.ADMIN_USERNAME)
             # Write initial password to a local file (avoid logs)
             try:
