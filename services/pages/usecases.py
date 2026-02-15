@@ -16,7 +16,6 @@ except Exception:  # pragma: no cover
     EmbyClient = None  # type: ignore
 
 
-
 ADMIN_PAGE_CONTEXT_TIMEOUT_SEC = 2.5
 ADMIN_PAGE_RECENT_TIMEOUT_SEC = 1.5
 ADMIN_PAGE_ADMIN_RECORD_TIMEOUT_SEC = 1.0
@@ -85,10 +84,13 @@ class PagesUsecase:
         # must_change_password authority: admin record; best-effort fall back to session
         must_change_password = bool(request.session.get("must_change_password", False))
         try:
-            rec = await asyncio.wait_for(
-                asyncio.to_thread(load_admin_record, settings=cur_settings),
-                timeout=ADMIN_PAGE_ADMIN_RECORD_TIMEOUT_SEC,
-            ) or {}
+            rec = (
+                await asyncio.wait_for(
+                    asyncio.to_thread(load_admin_record, settings=cur_settings),
+                    timeout=ADMIN_PAGE_ADMIN_RECORD_TIMEOUT_SEC,
+                )
+                or {}
+            )
             rec_flag = bool(rec.get("must_change_password", False))
             if rec_flag != bool(request.session.get("must_change_password", False)):
                 request.session["must_change_password"] = rec_flag
