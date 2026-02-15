@@ -17,11 +17,10 @@ import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
+from core.db.pool_manager import remove_async_pool
 from services.dedup.models.media import MediaFile
 from services.dedup.models.pending import PendingItem
-from core.db.pool_manager import remove_async_pool
 from services.dedup.stores.pending_queue import PendingQueue
-
 
 # 本文件所有测试统一跑在 pytest-asyncio 提供的单一 event loop 上，
 # 避免 asyncio.Lock/aiosqlite 连接跨 loop 使用导致的卡死/变慢。

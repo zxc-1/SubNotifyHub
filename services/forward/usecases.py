@@ -106,8 +106,6 @@ class ForwardUsecase:
         except Exception:
             best_effort_log(logger, "forward: get cached subs count failed", component="forward")
 
-
-
         # Derive bridge_ok for the admin status API:
         # - must be enabled and have a MediaHelp base URL
         # - if tokens are required, must be connected and (if expiry is known) not expired
