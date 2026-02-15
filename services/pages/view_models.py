@@ -12,6 +12,7 @@ This module makes the template context a contract:
 
 from __future__ import annotations
 
+import asyncio
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
@@ -73,6 +74,117 @@ DEFAULT_POSTERS: List[str] = [
     "https://image.tmdb.org/t/p/w342/gPbM0MK8CP8A174rmUwGsADNYKD.jpg",
     "https://image.tmdb.org/t/p/w342/vpnVM9B6NMmQpWeZvzLvDESb2QY.jpg",
 ]
+
+HOMEPAGE_PROVIDER_TIMEOUT_SEC = 1.8
+
+
+def _normalize_title(raw: Any) -> str:
+    if isinstance(raw, str):
+        return raw.strip()
+    if isinstance(raw, dict):
+        for k in ("name", "title", "name_cn", "original_name", "original_title"):
+            v = raw.get(k)
+            if isinstance(v, str) and v.strip():
+                return v.strip()
+    return ""
+
+
+async def _safe_await(coro: Any, *, timeout_sec: float, default: Any) -> Any:
+    try:
+        return await asyncio.wait_for(coro, timeout=timeout_sec)
+    except Exception:
+        return default
+
+
+async def _fetch_douban_trending(http: Any) -> Dict[str, Any]:
+    try:
+        resp = await http.get(
+            "https://movie.douban.com/j/search_subjects",
+            params={"type": "tv", "tag": "热门", "page_limit": 8, "page_start": 0},
+            timeout=HOMEPAGE_PROVIDER_TIMEOUT_SEC,
+        )
+        if int(getattr(resp, "status_code", 0) or 0) >= 400:
+            return {}
+        data = resp.json() or {}
+        items = data.get("subjects") or []
+        if not isinstance(items, list):
+            return {}
+        normalized: List[Dict[str, str]] = []
+        for item in items[:8]:
+            if not isinstance(item, dict):
+                continue
+            name = _normalize_title(item)
+            if not name:
+                continue
+            normalized.append(
+                {
+                    "name": name,
+                    "overview": str(item.get("rate") or "豆瓣热榜")[:120],
+                }
+            )
+        return {"results": normalized}
+    except Exception:
+        return {}
+
+
+async def _fetch_imdb_trending(http: Any) -> Dict[str, Any]:
+    try:
+        # Lightweight unofficial endpoint used by IMDb web suggestions.
+        resp = await http.get(
+            "https://v2.sg.media-imdb.com/suggestion/h/hot.json",
+            timeout=HOMEPAGE_PROVIDER_TIMEOUT_SEC,
+        )
+        if int(getattr(resp, "status_code", 0) or 0) >= 400:
+            return {}
+        data = resp.json() or {}
+        items = data.get("d") or []
+        if not isinstance(items, list):
+            return {}
+        normalized: List[Dict[str, str]] = []
+        for item in items[:8]:
+            if not isinstance(item, dict):
+                continue
+            name = _normalize_title(item)
+            if not name:
+                continue
+            normalized.append(
+                {
+                    "name": name,
+                    "overview": str(item.get("s") or "IMDb 热门")[:120],
+                }
+            )
+        return {"results": normalized}
+    except Exception:
+        return {}
+
+
+async def _fetch_bangumi_calendar(http: Any) -> Dict[str, Any]:
+    try:
+        resp = await http.get("https://api.bgm.tv/calendar", timeout=HOMEPAGE_PROVIDER_TIMEOUT_SEC)
+        if int(getattr(resp, "status_code", 0) or 0) >= 400:
+            return {}
+        payload = resp.json() or []
+        if not isinstance(payload, list):
+            return {}
+        out: List[Dict[str, str]] = []
+        for day in payload:
+            if not isinstance(day, dict):
+                continue
+            day_items = day.get("items") or []
+            if not isinstance(day_items, list):
+                continue
+            for item in day_items[:3]:
+                if not isinstance(item, dict):
+                    continue
+                name = _normalize_title(item)
+                if not name:
+                    continue
+                out.append({"name": name, "overview": "Bangumi 新番日历"})
+                if len(out) >= 8:
+                    return {"results": out}
+        return {"results": out}
+    except Exception:
+        return {}
 
 
 def _fill_posters(urls: List[str], target: int = 24) -> List[str]:
@@ -389,25 +501,72 @@ async def build_dashboard_context(
     except Exception:
         ctx.watching_items = [WatchingItemVM(name="--", progress=0, ep_label="") for _ in range(2)]
 
-    # Upcoming + Featured pick: prefer TMDB gateway if available/configured, else fallback to recent.
+    # Upcoming + Featured pick: provider-pool (TMDB/Douban/IMDb/Bangumi) with fast timeout.
     tmdb = None
+    http = None
     try:
         if app is not None:
             core_ctx = getattr(app.state, "ctx", None)
             tmdb = getattr(core_ctx, "tmdb_gateway", None) if core_ctx is not None else getattr(app.state, "tmdb_gateway", None)
+            http = getattr(core_ctx, "http_client", None) if core_ctx is not None else getattr(app.state, "http_client", None)
     except Exception:
         tmdb = None
+        http = None
+
+    provider_data: Dict[str, Dict[str, Any]] = {}
+    try:
+        tasks: Dict[str, Any] = {}
+        if tmdb is not None:
+            tasks["tmdb_trending"] = _safe_await(
+                tmdb.get_json("/trending/tv/day"),  # type: ignore[attr-defined]
+                timeout_sec=HOMEPAGE_PROVIDER_TIMEOUT_SEC,
+                default={},
+            )
+            tasks["tmdb_airing_today"] = _safe_await(
+                tmdb.get_json("/tv/airing_today"),  # type: ignore[attr-defined]
+                timeout_sec=HOMEPAGE_PROVIDER_TIMEOUT_SEC,
+                default={},
+            )
+            tasks["tmdb_on_the_air"] = _safe_await(
+                tmdb.get_json("/tv/on_the_air"),  # type: ignore[attr-defined]
+                timeout_sec=HOMEPAGE_PROVIDER_TIMEOUT_SEC,
+                default={},
+            )
+        if http is not None:
+            tasks["douban_trending"] = _safe_await(
+                _fetch_douban_trending(http), timeout_sec=HOMEPAGE_PROVIDER_TIMEOUT_SEC, default={}
+            )
+            tasks["imdb_trending"] = _safe_await(
+                _fetch_imdb_trending(http), timeout_sec=HOMEPAGE_PROVIDER_TIMEOUT_SEC, default={}
+            )
+            tasks["bangumi_calendar"] = _safe_await(
+                _fetch_bangumi_calendar(http), timeout_sec=HOMEPAGE_PROVIDER_TIMEOUT_SEC, default={}
+            )
+        if tasks:
+            keys = list(tasks.keys())
+            values = await asyncio.gather(*[tasks[k] for k in keys], return_exceptions=True)
+            provider_data = {
+                k: v if isinstance(v, dict) else {}
+                for k, v in zip(keys, values)
+            }
+    except Exception:
+        provider_data = {}
+
+    def _pick_provider(*names: str) -> List[Dict[str, Any]]:
+        for name in names:
+            rows = (provider_data.get(name) or {}).get("results") or []
+            if isinstance(rows, list) and rows:
+                return [x for x in rows if isinstance(x, dict)]
+        return []
 
     try:
         featured_name = ""
         featured_desc = ""
-        if tmdb is not None:
-            data = await tmdb.get_json("/trending/tv/day")  # type: ignore[attr-defined]
-            results = (data or {}).get("results") or []
-            if results:
-                r0 = results[0] or {}
-                featured_name = str(r0.get("name") or r0.get("title") or "").strip()
-                featured_desc = str(r0.get("overview") or "").strip()
+        results = _pick_provider("tmdb_trending", "douban_trending", "imdb_trending", "bangumi_calendar")
+        if results:
+            r0 = results[0] or {}
+            featured_name = _normalize_title(r0)
+            featured_desc = str(r0.get("overview") or "").strip()
         if not featured_name:
             for it in recent_items:
                 featured_name = (getattr(it, "display_title", None) or getattr(it, "text", None) or "").strip()
@@ -421,23 +580,21 @@ async def build_dashboard_context(
 
     try:
         upcoming: List[UpcomingItemVM] = []
-        if tmdb is not None:
-            # 1) airing_today as "今日"
-            d1 = await tmdb.get_json("/tv/airing_today")  # type: ignore[attr-defined]
-            r1 = (d1 or {}).get("results") or []
-            for r in r1[:2]:
-                name = str((r or {}).get("name") or "").strip()
-                if name:
-                    upcoming.append(UpcomingItemVM(name=name, time_label="今日", is_today=True))
-            # 2) on_the_air as "本周"
-            d2 = await tmdb.get_json("/tv/on_the_air")  # type: ignore[attr-defined]
-            r2 = (d2 or {}).get("results") or []
-            for r in r2:
-                if len(upcoming) >= 3:
-                    break
-                name = str((r or {}).get("name") or "").strip()
-                if name and all(x.name != name for x in upcoming):
-                    upcoming.append(UpcomingItemVM(name=name, time_label="本周", is_today=False))
+        # 1) airing_today as "今日"（TMDB）
+        r1 = _pick_provider("tmdb_airing_today", "bangumi_calendar")
+        for r in r1[:2]:
+            name = _normalize_title(r)
+            if name:
+                upcoming.append(UpcomingItemVM(name=name, time_label="今日", is_today=True))
+
+        # 2) on_the_air / other providers as "本周"
+        r2 = _pick_provider("tmdb_on_the_air", "douban_trending", "imdb_trending", "bangumi_calendar")
+        for r in r2:
+            if len(upcoming) >= 3:
+                break
+            name = _normalize_title(r)
+            if name and all(x.name != name for x in upcoming):
+                upcoming.append(UpcomingItemVM(name=name, time_label="本周", is_today=False))
 
         if not upcoming:
             # Fallback: recent items as pseudo-upcoming
