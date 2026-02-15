@@ -346,7 +346,10 @@
     </div>
 
     <script>
-        document.body.dataset.page = document.querySelector('.nav a.active')?.dataset.page || 'home';
+        const activeNavLink = document.querySelector('.nav a.active');
+        document.body.dataset.page = (activeNavLink && activeNavLink.dataset)
+            ? activeNavLink.dataset.page || 'home'
+            : 'home';
 
         // 导航切换
         document.querySelectorAll('.nav a').forEach(link => {

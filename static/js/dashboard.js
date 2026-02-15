@@ -360,7 +360,11 @@ document.addEventListener('DOMContentLoaded', () => {
             const text = el.textContent.replace(/[^0-9]/g, '');
             const num = parseInt(text) || 0;
             if (num > 0) {
-                const suffix = el.innerHTML.includes('<span>') ? el.querySelector('span')?.outerHTML || '' : '';
+                let suffix = '';
+                if (el.innerHTML.includes('<span>')) {
+                    const suffixEl = el.querySelector('span');
+                    suffix = suffixEl ? suffixEl.outerHTML : '';
+                }
                 animateValue(el, 0, num, 1500);
                 if (suffix) {
                     setTimeout(() => {
@@ -410,7 +414,8 @@ var _trendChartThemeObserver = null;
 
 // 图表初始化（按需加载 Chart.js）
 function initCharts() {
-    const ctx = document.getElementById('trendChart')?.getContext('2d');
+    const trendChartEl = document.getElementById('trendChart');
+    const ctx = trendChartEl ? trendChartEl.getContext('2d') : null;
     if (!ctx || !window.Chart) return;
     
     const rootStyles = getComputedStyle(document.documentElement);
@@ -518,7 +523,8 @@ document.addEventListener('keydown', (e) => {
 
 // 饼状图 - 本周入库分布（从页面元素读取数据）
 function initLibraryChart() {
-    const libraryCtx = document.getElementById('libraryChart')?.getContext('2d');
+    const libraryChartEl = document.getElementById('libraryChart');
+    const libraryCtx = libraryChartEl ? libraryChartEl.getContext('2d') : null;
     if (!libraryCtx || !window.Chart) return;
     
     // 从页面元素读取数据
