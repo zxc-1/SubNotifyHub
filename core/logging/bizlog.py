@@ -36,8 +36,8 @@ def _normalize_bizlog_marker(text: str, marker: str) -> str:
     for m in _BIZLOG_PREFIX_MARKERS:
         if stripped.startswith(m):
             rest = stripped[len(m) :].lstrip()
-            return f"{lead}{marker} {rest}".rstrip()
-    return f"{lead}{marker} {stripped}".rstrip()
+            return f"{lead}{marker} {rest}"
+    return f"{lead}{marker} {stripped}"
 
 
 def _truthy_env(name: str) -> bool:
