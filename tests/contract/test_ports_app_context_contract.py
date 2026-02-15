@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import pytest
+
 from ports import app_context
 
 
@@ -11,6 +13,16 @@ class DummyCtx:
         self.notifier = object()
         self.notifier_worker = object()
         self.share_resolver_repo = object()
+
+
+@pytest.fixture(autouse=True)
+def _isolate_app_context_singleton():
+    """Keep tests deterministic even if other modules set global AppContext."""
+    app_context.set_ctx(None)
+    try:
+        yield
+    finally:
+        app_context.set_ctx(None)
 
 
 def test_app_context_bind_and_reset():
