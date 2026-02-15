@@ -204,6 +204,29 @@ class TestBizLoggerEmojiOutput:
         assert "ℹ️" in output
         assert "⚠️ conflict" not in output
 
+    @pytest.mark.parametrize(
+        ("method_name", "msg", "expected_marker"),
+        [
+            ("ok", "\r0", "✅"),
+            ("warning", "\r0", "⚠️"),
+            ("fail", "\r0", "❌"),
+            ("info", "\r0", "ℹ️"),
+            ("ok", "\x1f0", "✅"),
+            ("warning", "\x1f0", "⚠️"),
+            ("fail", "\x1f0", "❌"),
+            ("info", "\x1f0", "ℹ️"),
+            ("ok", "\x850", "✅"),
+            ("info", "\x850", "ℹ️"),
+        ],
+    )
+    def test_marker_injection_preserves_control_prefixed_messages(self, biz_logger, log_capture, method_name: str, msg: str, expected_marker: str):
+        """Control-prefixed messages should be preserved as-is when injecting emoji marker."""
+        with log_capture:
+            getattr(biz_logger, method_name)(msg)
+        output = log_capture.get_output()
+        assert expected_marker in output
+        assert msg in output, f"{method_name} should preserve control-prefixed message, got: {output!r}"
+
 
 class TestBizLoggerKVParameters:
     """Test that kv parameters are correctly passed through."""
