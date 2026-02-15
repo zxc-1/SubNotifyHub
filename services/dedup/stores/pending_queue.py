@@ -15,7 +15,7 @@ from __future__ import annotations
 import json
 import os
 import uuid
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Dict, List, Literal, Optional, Tuple
 
@@ -138,7 +138,6 @@ class PendingQueue:
         """
         conn = await self._get_connection()
         try:
-
             # 生成 ID（如果没有）
             if not item.item_id:
                 item.item_id = str(uuid.uuid4())
@@ -182,8 +181,6 @@ class PendingQueue:
         finally:
             await conn.close()
 
-
-
     async def get(self, item_id: str) -> Optional[PendingItem]:
         """获取待确认条目
 
@@ -195,7 +192,6 @@ class PendingQueue:
         """
         conn = await self._get_connection()
         try:
-
             cursor = await conn.execute(
                 "SELECT * FROM pending_items WHERE item_id = ?",
                 (item_id,),
@@ -247,7 +243,6 @@ class PendingQueue:
         """
         conn = await self._get_connection()
         try:
-
             # 构建查询条件
             conditions = []
             params = []
@@ -285,8 +280,6 @@ class PendingQueue:
         finally:
             await conn.close()
 
-
-
     async def approve(
         self,
         item_id: str,
@@ -305,7 +298,6 @@ class PendingQueue:
         """
         conn = await self._get_connection()
         try:
-
             # 检查条目是否存在且为 pending 状态
             cursor = await conn.execute(
                 "SELECT * FROM pending_items WHERE item_id = ? AND status = 'pending'",
@@ -346,8 +338,6 @@ class PendingQueue:
         finally:
             await conn.close()
 
-
-
     async def reject(
         self,
         item_id: str,
@@ -366,7 +356,6 @@ class PendingQueue:
         """
         conn = await self._get_connection()
         try:
-
             # 检查条目是否存在且为 pending 状态
             cursor = await conn.execute(
                 "SELECT * FROM pending_items WHERE item_id = ? AND status = 'pending'",
@@ -423,8 +412,6 @@ class PendingQueue:
 
         finally:
             await conn.close()
-
-
 
     async def batch_approve(
         self,
@@ -520,7 +507,6 @@ class PendingQueue:
         """
         conn = await self._get_connection()
         try:
-
             # 总数
             cursor = await conn.execute("SELECT COUNT(*) FROM pending_items")
             total = (await cursor.fetchone())[0]
@@ -557,8 +543,6 @@ class PendingQueue:
         finally:
             await conn.close()
 
-
-
     async def delete(self, item_id: str) -> bool:
         """删除条目
 
@@ -570,7 +554,6 @@ class PendingQueue:
         """
         conn = await self._get_connection()
         try:
-
             cursor = await conn.execute(
                 "DELETE FROM pending_items WHERE item_id = ?",
                 (item_id,),
@@ -586,8 +569,6 @@ class PendingQueue:
         finally:
             await conn.close()
 
-
-
     async def cleanup_resolved(self, days: int = 30) -> int:
         """清理已处理的旧条目
 
@@ -599,7 +580,6 @@ class PendingQueue:
         """
         conn = await self._get_connection()
         try:
-
             from datetime import timedelta
 
             cutoff_date = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
@@ -627,8 +607,6 @@ class PendingQueue:
         finally:
             await conn.close()
 
-
-
     async def exists(self, item_id: str) -> bool:
         """检查条目是否存在
 
@@ -640,7 +618,6 @@ class PendingQueue:
         """
         conn = await self._get_connection()
         try:
-
             cursor = await conn.execute(
                 "SELECT 1 FROM pending_items WHERE item_id = ? LIMIT 1",
                 (item_id,),
@@ -649,8 +626,6 @@ class PendingQueue:
 
         finally:
             await conn.close()
-
-
 
     async def close(self) -> None:
         """关闭存储（当前实现每次操作独立连接，因此无需显式关闭）。"""

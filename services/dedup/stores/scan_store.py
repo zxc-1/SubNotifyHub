@@ -250,7 +250,6 @@ class ScanStore:
         """
         conn = await self._get_connection()
         try:
-
             options_json = json.dumps(result.options.to_dict(), ensure_ascii=False)
             summary_json = json.dumps(result.summary.to_dict(), ensure_ascii=False)
             groups_json = json.dumps(
@@ -302,7 +301,6 @@ class ScanStore:
         """
         conn = await self._get_connection()
         try:
-
             cursor = await conn.execute(
                 "SELECT * FROM scan_results WHERE task_id = ?",
                 (task_id,),
@@ -353,7 +351,6 @@ class ScanStore:
         """
         conn = await self._get_connection()
         try:
-
             # 构建查询条件
             conditions = []
             params = []
@@ -399,6 +396,7 @@ class ScanStore:
 
         finally:
             await conn.close()
+
     async def delete(self, task_id: str) -> bool:
         """删除扫描记录
 
@@ -412,7 +410,6 @@ class ScanStore:
         """
         conn = await self._get_connection()
         try:
-
             cursor = await conn.execute(
                 "DELETE FROM scan_results WHERE task_id = ?",
                 (task_id,),
@@ -427,6 +424,7 @@ class ScanStore:
 
         finally:
             await conn.close()
+
     async def cleanup_old_records(self, days: Optional[int] = None) -> int:
         """清理旧记录
 
@@ -442,7 +440,6 @@ class ScanStore:
             days = self._retention_days
         conn = await self._get_connection()
         try:
-
             cutoff_date = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
 
             cursor = await conn.execute(
@@ -464,6 +461,7 @@ class ScanStore:
 
         finally:
             await conn.close()
+
     async def get_stats(self) -> Dict[str, Any]:
         """获取扫描历史统计
 
@@ -472,7 +470,6 @@ class ScanStore:
         """
         conn = await self._get_connection()
         try:
-
             # 总数
             cursor = await conn.execute("SELECT COUNT(*) FROM scan_results")
             total = (await cursor.fetchone())[0]
@@ -525,6 +522,7 @@ class ScanStore:
 
         finally:
             await conn.close()
+
     async def exists(self, task_id: str) -> bool:
         """检查扫描记录是否存在
 
@@ -536,7 +534,6 @@ class ScanStore:
         """
         conn = await self._get_connection()
         try:
-
             cursor = await conn.execute(
                 "SELECT 1 FROM scan_results WHERE task_id = ? LIMIT 1",
                 (task_id,),
@@ -545,6 +542,7 @@ class ScanStore:
 
         finally:
             await conn.close()
+
     async def load_for_cleanup(self, task_id: str) -> Optional[ScanResult]:
         """加载历史扫描结果用于继续清理
 
@@ -605,7 +603,6 @@ class ScanStore:
         """
         conn = await self._get_connection()
         try:
-
             cursor = await conn.execute(
                 """
                 SELECT task_id, scan_time, options_json, summary_json, status, error_message
@@ -635,6 +632,7 @@ class ScanStore:
 
         finally:
             await conn.close()
+
     def close(self) -> None:
         """关闭存储。
 

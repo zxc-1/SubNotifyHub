@@ -9,14 +9,13 @@
 
 from __future__ import annotations
 
-import asyncio
-from contextlib import asynccontextmanager
 import json
 import os
 import uuid
+from contextlib import asynccontextmanager
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, List, Optional, Tuple
+from typing import Any, List, Optional, Tuple
 
 # NOTE:
 # This store is exercised heavily by property-based tests that run async calls
@@ -40,9 +39,6 @@ try:
 except ModuleNotFoundError:  # pragma: no cover
     aiosqlite = None  # type: ignore
 
-
-if TYPE_CHECKING:
-    from core.db.async_pool import AsyncConnectionPool
 
 logger = get_biz_logger_adapter(__name__)
 
@@ -215,7 +211,6 @@ class OperationLogStore:
             (日志列表, 总数)
         """
         async with self._connection() as conn:
-
             # 构建查询条件
             conditions = []
             params = []
@@ -281,7 +276,6 @@ class OperationLogStore:
             日志条目，不存在则返回 None
         """
         async with self._connection() as conn:
-
             cursor = await conn.execute(
                 "SELECT * FROM operation_logs WHERE op_id = ?",
                 (op_id,),
@@ -442,7 +436,6 @@ class OperationLogStore:
             删除的记录数
         """
         async with self._connection() as conn:
-
             cutoff_date = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
 
             cursor = await conn.execute(
@@ -464,7 +457,6 @@ class OperationLogStore:
             统计信息
         """
         async with self._connection() as conn:
-
             # 总数
             cursor = await conn.execute("SELECT COUNT(*) FROM operation_logs")
             total = (await cursor.fetchone())[0]
