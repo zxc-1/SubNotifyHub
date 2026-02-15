@@ -521,7 +521,8 @@ function getConfigDiff() {
         const current = input.type === 'checkbox' ? input.checked : input.value;
         
         if (current !== original) {
-            const label = document.querySelector(`label[for="${key}"]`)?.textContent || key;
+            const labelEl = document.querySelector(`label[for="${key}"]`);
+            const label = labelEl ? labelEl.textContent : key;
             changes.push({
                 field: label,
                 from: input.type === 'password' ? '***' : String(original),
@@ -578,7 +579,8 @@ function showConfigDiff() {
 }
 
 function closeDiffModal() {
-    document.getElementById('diffModal')?.classList.remove('show');
+    const modal = document.getElementById('diffModal');
+    if (modal) modal.classList.remove('show');
 }
 
 // ========== 骨架屏加载 ==========
@@ -788,7 +790,7 @@ function getCheckbox(id) {
  */
 function setInputValue(id, value) {
     const el = document.getElementById(id);
-    if (el) el.value = value ?? '';
+    if (el) el.value = (value === null || value === undefined) ? '' : value;
 }
 
 /**
@@ -881,7 +883,7 @@ document.addEventListener('keydown', (e) => {
         
         // 关闭移动端导航
         const nav = document.getElementById('mainNav');
-        if (nav?.classList.contains('open')) {
+        if (nav && nav.classList.contains('open')) {
             toggleMobileNav();
         }
     }
@@ -1192,7 +1194,7 @@ function showUnsavedIndicator() {
                 <path d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z"/>
             </svg>
             <span>有未保存的更改</span>
-            <button onclick="document.querySelector('.btn-save, .btn-save-all')?.click()">保存</button>
+            <button onclick="(function(){var btn=document.querySelector('.btn-save, .btn-save-all'); if(btn) btn.click();})();">保存</button>
         `;
         document.body.appendChild(indicator);
     }
