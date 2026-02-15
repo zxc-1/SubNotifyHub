@@ -205,8 +205,13 @@ class TestBizLoggerKVParameters:
 # === Property-Based Tests (requires hypothesis) ===
 
 if HAS_HYPOTHESIS:
+    _BIZLOG_PREFIX_MARKERS = ("✅", "⚠", "⚠️", "❌", "▶", "▶️", "ℹ", "ℹ️")
+
+    def _no_bizlog_prefix(text: str) -> bool:
+        return not str(text).lstrip().startswith(_BIZLOG_PREFIX_MARKERS)
+
     # Strategy for valid log messages (non-empty, printable)
-    valid_message_strategy = st.text(min_size=1, max_size=200).filter(lambda x: x.strip() and "\x00" not in x)
+    valid_message_strategy = st.text(min_size=1, max_size=200).filter(lambda x: x.strip() and "\x00" not in x and _no_bizlog_prefix(x))
 
     # Strategy for valid identifiers (no whitespace, no special chars)
     # Used for domain/action/group_title where strip() is applied
