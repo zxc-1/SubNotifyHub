@@ -74,6 +74,7 @@ if httpx is not None:
         }
     )
 
+
 def map_exception(exc: Exception) -> AppException:
     """将第三方异常映射为内部异常类别。
 
