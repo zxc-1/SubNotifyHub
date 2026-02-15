@@ -7,13 +7,19 @@ from core.admin_auth import load_admin_record
 from core.logging import get_biz_logger_adapter, get_trace_id
 from core.logging.best_effort import best_effort_log
 from ports.settings_provider import get_settings
-from services.pages.view_models import build_dashboard_context
+from services.pages.view_models import DashboardContext, build_dashboard_context
 
 # Optional integrations
 try:
     from integrations.emby.client import EmbyClient, EmbyConfig
 except Exception:  # pragma: no cover
     EmbyClient = None  # type: ignore
+
+
+
+ADMIN_PAGE_CONTEXT_TIMEOUT_SEC = 2.5
+ADMIN_PAGE_RECENT_TIMEOUT_SEC = 1.5
+ADMIN_PAGE_ADMIN_RECORD_TIMEOUT_SEC = 1.0
 
 
 class PagesUsecase:
@@ -55,7 +61,10 @@ class PagesUsecase:
 
         if store is not None:
             try:
-                recent_entries, recent_total = await store.for_ui_render(display_max=display_max)
+                recent_entries, recent_total = await asyncio.wait_for(
+                    store.for_ui_render(display_max=display_max),
+                    timeout=ADMIN_PAGE_RECENT_TIMEOUT_SEC,
+                )
             except Exception:
                 best_effort_log(
                     logger,
@@ -64,7 +73,10 @@ class PagesUsecase:
                     exc_info=True,
                 )
                 try:
-                    recent_entries_all = await store.snapshot()
+                    recent_entries_all = await asyncio.wait_for(
+                        store.snapshot(),
+                        timeout=ADMIN_PAGE_RECENT_TIMEOUT_SEC,
+                    )
                 except Exception:
                     recent_entries_all = []
                 recent_total = len(recent_entries_all)
@@ -73,7 +85,10 @@ class PagesUsecase:
         # must_change_password authority: admin record; best-effort fall back to session
         must_change_password = bool(request.session.get("must_change_password", False))
         try:
-            rec = await asyncio.to_thread(load_admin_record, settings=cur_settings) or {}
+            rec = await asyncio.wait_for(
+                asyncio.to_thread(load_admin_record, settings=cur_settings),
+                timeout=ADMIN_PAGE_ADMIN_RECORD_TIMEOUT_SEC,
+            ) or {}
             rec_flag = bool(rec.get("must_change_password", False))
             if rec_flag != bool(request.session.get("must_change_password", False)):
                 request.session["must_change_password"] = rec_flag
@@ -83,17 +98,27 @@ class PagesUsecase:
 
         # dashboard context (cards/stats/services/etc) is built elsewhere; keep best-effort
         try:
-            dash_ctx = await build_dashboard_context(
-                is_authed=bool(getattr(request, "session", {}) and request.session.get("admin_logged_in")),
-                app=getattr(request, "app", None) or getattr(request, "scope", {}).get("app"),
-                cur_settings=cur_settings,
-                store=store,
-                runtime_mediahelp=getattr(getattr(request, "app", None), "state", None) and getattr(request.app.state, "runtime_mediahelp", None),
-                recent_total=recent_total,
+            dash_ctx = await asyncio.wait_for(
+                build_dashboard_context(
+                    is_authed=bool(getattr(request, "session", {}) and request.session.get("admin_logged_in")),
+                    app=getattr(request, "app", None) or getattr(request, "scope", {}).get("app"),
+                    cur_settings=cur_settings,
+                    store=store,
+                    runtime_mediahelp=getattr(getattr(request, "app", None), "state", None) and getattr(request.app.state, "runtime_mediahelp", None),
+                    recent_total=recent_total,
+                ),
+                timeout=ADMIN_PAGE_CONTEXT_TIMEOUT_SEC,
             )
+        except asyncio.TimeoutError:
+            best_effort_log(
+                logger,
+                "ui.admin_page.build_dashboard_context_timeout",
+                extra={"trace_id": trace_id, "timeout_sec": ADMIN_PAGE_CONTEXT_TIMEOUT_SEC},
+            )
+            dash_ctx = DashboardContext()
         except Exception:
             best_effort_log(logger, "ui.admin_page.build_dashboard_context_failed", extra={"trace_id": trace_id}, exc_info=True)
-            dash_ctx = {}
+            dash_ctx = DashboardContext()
 
         # Normalize DashboardContext -> dict for template rendering
         try:
