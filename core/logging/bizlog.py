@@ -29,10 +29,22 @@ logger = logging.getLogger(__name__)
 _BIZLOG_PREFIX_MARKERS = ("❌", "⚠", "⚠️", "✅", "▶", "▶️", "ℹ", "ℹ️")
 
 
-def _normalize_bizlog_marker(text: str, marker: str) -> str:
+def _split_leading_padding(text: str) -> tuple[str, str]:
+    """Split leading indentation from the remaining text.
+
+    Only treat plain indentation characters as prefix (space/tab). Control
+    characters like ``\r`` / ``\x1f`` / ``\x85`` belong to the message body and
+    must be preserved in-place.
+    """
     s = str(text)
-    stripped = s.lstrip()
-    lead = s[: len(s) - len(stripped)]
+    idx = 0
+    while idx < len(s) and s[idx] in {" ", "\t"}:
+        idx += 1
+    return s[:idx], s[idx:]
+
+
+def _normalize_bizlog_marker(text: str, marker: str) -> str:
+    lead, stripped = _split_leading_padding(text)
     for m in _BIZLOG_PREFIX_MARKERS:
         if stripped.startswith(m):
             rest = stripped[len(m) :].lstrip()
