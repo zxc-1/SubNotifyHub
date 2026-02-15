@@ -273,14 +273,21 @@ function updateChartData(chartData) {
  * 初始化所有动态数据
  */
 async function initDashboardData() {
-    // 并行加载所有数据
-    await Promise.all([
-        loadDashboardStats(),
-        loadServiceStatus(),
-        loadHotlistPreview(),
-        loadChartData('week'),
-        loadRecentEntries()
-    ]);
+    try {
+        await Promise.allSettled([
+            loadDashboardStats(),
+            loadServiceStatus(),
+            loadHotlistPreview(),
+            loadChartData('week'),
+            loadRecentEntries()
+        ]);
+    } finally {
+        try {
+            document.body.classList.remove('loading');
+            const overlay = document.querySelector('.loading-overlay,.page-loading,#pageLoading,#globalLoading');
+            if (overlay) overlay.style.display = 'none';
+        } catch (e) {}
+    }
 }
 
 /**
@@ -289,7 +296,7 @@ async function initDashboardData() {
 async function loadRecentEntries() {
     try {
         const result = await DashboardLoader.loadRecent(12);
-        if (result.data && result.data.ok) {
+        if (result && result.data && (result.data.ok || result.data.success)) {
             renderRecentEntries(result.data.items);
         }
     } catch (err) {
@@ -575,6 +582,13 @@ document.addEventListener('DOMContentLoaded', () => {
         }).catch(err => {
             console.warn('Chart.js 加载失败:', err);
         });
+    } else {
+        try {
+            initCharts();
+            initLibraryChart();
+        } catch (e) {
+            console.warn('Chart init failed:', e);
+        }
     }
 });
 

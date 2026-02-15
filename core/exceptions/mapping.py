@@ -10,7 +10,10 @@ from __future__ import annotations
 import sqlite3
 from typing import Type
 
-import httpx
+try:
+    import httpx  # type: ignore
+except ModuleNotFoundError:  # optional dependency in minimal/runtime test envs
+    httpx = None  # type: ignore[assignment]
 
 from core.exceptions.base import (
     AppException,
@@ -24,18 +27,6 @@ from core.exceptions.base import (
 # 第三方异常到内部异常的映射表
 # 映射顺序很重要：更具体的异常类型应该放在前面
 EXCEPTION_MAPPING: dict[Type[Exception], Type[AppException]] = {
-    # HTTP/网络异常 (httpx)
-    httpx.TimeoutException: NetworkError,
-    httpx.ConnectError: NetworkError,
-    httpx.ReadTimeout: NetworkError,
-    httpx.WriteTimeout: NetworkError,
-    httpx.ConnectTimeout: NetworkError,
-    httpx.PoolTimeout: NetworkError,
-    httpx.NetworkError: NetworkError,
-    # HTTP 协议错误映射为外部服务错误
-    httpx.HTTPStatusError: ExternalServiceError,
-    httpx.DecodingError: ExternalServiceError,
-    httpx.InvalidURL: ValidationError,
     # 标准库网络异常
     ConnectionError: NetworkError,
     ConnectionRefusedError: NetworkError,
@@ -62,6 +53,26 @@ EXCEPTION_MAPPING: dict[Type[Exception], Type[AppException]] = {
     # JSON 解析错误
     # json.JSONDecodeError 继承自 ValueError，已被覆盖
 }
+
+
+# httpx is an optional dependency in some stripped-down test/runtime envs.
+if httpx is not None:
+    EXCEPTION_MAPPING.update(
+        {
+            # HTTP/网络异常 (httpx)
+            httpx.TimeoutException: NetworkError,
+            httpx.ConnectError: NetworkError,
+            httpx.ReadTimeout: NetworkError,
+            httpx.WriteTimeout: NetworkError,
+            httpx.ConnectTimeout: NetworkError,
+            httpx.PoolTimeout: NetworkError,
+            httpx.NetworkError: NetworkError,
+            # HTTP 协议错误映射为外部服务错误
+            httpx.HTTPStatusError: ExternalServiceError,
+            httpx.DecodingError: ExternalServiceError,
+            httpx.InvalidURL: ValidationError,
+        }
+    )
 
 
 def map_exception(exc: Exception) -> AppException:
