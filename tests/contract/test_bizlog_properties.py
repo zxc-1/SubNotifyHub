@@ -2211,7 +2211,7 @@ if HAS_HYPOTHESIS:
 
             output = capture.get_output()
             assert "⚠️" in output, f"First warn() should output ⚠️ emoji, got: {output!r}"
-            assert msg in output, f"First warn() should output message, got: {output!r}"
+            assert _message_visible_in_output(msg, output), f"First warn() should output message, got: {output!r}"
 
         @settings(max_examples=100)
         @given(
