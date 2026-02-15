@@ -172,6 +172,38 @@ class TestBizLoggerEmojiOutput:
         assert "▶️" in output, "group() should output ▶️ emoji at start"
         assert "test group" in output, "Group title should be preserved"
 
+    def test_ok_method_normalizes_conflicting_emoji_prefix(self, biz_logger, log_capture):
+        """ok() should normalize conflicting emoji prefixes to ✅."""
+        with log_capture:
+            biz_logger.ok("❌ conflict")
+        output = log_capture.get_output()
+        assert "✅" in output
+        assert "❌ conflict" not in output
+
+    def test_warn_method_normalizes_conflicting_emoji_prefix(self, biz_logger, log_capture):
+        """warning() should normalize conflicting emoji prefixes to ⚠️."""
+        with log_capture:
+            biz_logger.warning("✅ conflict")
+        output = log_capture.get_output()
+        assert "⚠️" in output
+        assert "✅ conflict" not in output
+
+    def test_fail_method_normalizes_conflicting_emoji_prefix(self, biz_logger, log_capture):
+        """fail() should normalize conflicting emoji prefixes to ❌."""
+        with log_capture:
+            biz_logger.fail("ℹ️ conflict")
+        output = log_capture.get_output()
+        assert "❌" in output
+        assert "ℹ️ conflict" not in output
+
+    def test_info_method_normalizes_conflicting_emoji_prefix(self, biz_logger, log_capture):
+        """info() should normalize conflicting emoji prefixes to ℹ️."""
+        with log_capture:
+            biz_logger.info("⚠️ conflict")
+        output = log_capture.get_output()
+        assert "ℹ️" in output
+        assert "⚠️ conflict" not in output
+
 
 class TestBizLoggerKVParameters:
     """Test that kv parameters are correctly passed through."""
@@ -205,8 +237,13 @@ class TestBizLoggerKVParameters:
 # === Property-Based Tests (requires hypothesis) ===
 
 if HAS_HYPOTHESIS:
+    _BIZLOG_PREFIX_MARKERS = ("✅", "⚠", "⚠️", "❌", "▶", "▶️", "ℹ", "ℹ️")
+
+    def _no_bizlog_prefix(text: str) -> bool:
+        return not str(text).lstrip().startswith(_BIZLOG_PREFIX_MARKERS)
+
     # Strategy for valid log messages (non-empty, printable)
-    valid_message_strategy = st.text(min_size=1, max_size=200).filter(lambda x: x.strip() and "\x00" not in x)
+    valid_message_strategy = st.text(min_size=1, max_size=200).filter(lambda x: x.strip() and "\x00" not in x and _no_bizlog_prefix(x))
 
     # Strategy for valid identifiers (no whitespace, no special chars)
     # Used for domain/action/group_title where strip() is applied
