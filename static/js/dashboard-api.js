@@ -3,6 +3,18 @@
  * 封装仪表盘数据获取和缓存逻辑
  */
 
+function snhFetch(url, options = {}, timeoutMs = 8000) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    const finalOpts = {
+        cache: 'no-store',
+        credentials: 'same-origin',
+        ...options,
+        signal: controller.signal,
+    };
+    return fetch(url, finalOpts).finally(() => clearTimeout(timer));
+}
+
 // ========== Dashboard API ==========
 const DashboardAPI = {
     BASE_URL: '/api/dashboard',
@@ -12,7 +24,7 @@ const DashboardAPI = {
      * 获取统计数据
      */
     async fetchStats() {
-        const res = await fetch(`${this.BASE_URL}/stats`);
+        const res = await snhFetch(`${this.BASE_URL}/stats`);
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         return res.json();
     },
@@ -21,7 +33,7 @@ const DashboardAPI = {
      * 获取最近入库列表
      */
     async fetchRecent(limit = 12) {
-        const res = await fetch(`${this.RECENT_URL}?limit=${limit}`);
+        const res = await snhFetch(`${this.RECENT_URL}?limit=${limit}`);
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         return res.json();
     },
@@ -30,7 +42,7 @@ const DashboardAPI = {
      * 获取服务状态
      */
     async fetchServices() {
-        const res = await fetch(`${this.BASE_URL}/services`);
+        const res = await snhFetch(`${this.BASE_URL}/services`);
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         return res.json();
     },
@@ -39,11 +51,11 @@ const DashboardAPI = {
      * 手动刷新服务状态（触发后端立即 healthcheck）
      */
     async refreshServices() {
-        const res = await fetch(`${this.BASE_URL}/services/refresh`, {
+        const res = await snhFetch(`${this.BASE_URL}/services/refresh`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: '{}'
-        });
+        }, 10000);
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         return res.json();
     },
@@ -52,7 +64,7 @@ const DashboardAPI = {
      * 获取热榜预览
      */
     async fetchHotlist(limit = 3) {
-        const res = await fetch(`${this.BASE_URL}/hotlist?limit=${limit}`);
+        const res = await snhFetch(`${this.BASE_URL}/hotlist?limit=${limit}`);
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         return res.json();
     },
@@ -62,7 +74,7 @@ const DashboardAPI = {
      * @param {string} range - 'week' 或 'month'
      */
     async fetchChart(range = 'week') {
-        const res = await fetch(`${this.BASE_URL}/chart?range=${range}`);
+        const res = await snhFetch(`${this.BASE_URL}/chart?range=${range}`);
         if (!res.ok) throw new Error(`HTTP ${res.status}`);
         return res.json();
     },
