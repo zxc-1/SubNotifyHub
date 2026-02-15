@@ -26,6 +26,20 @@ from .logctx import get_phase, get_span_id, inc_indent, set_phase, set_span, set
 logger = logging.getLogger(__name__)
 
 
+_BIZLOG_PREFIX_MARKERS = ("❌", "⚠", "⚠️", "✅", "▶", "▶️", "ℹ", "ℹ️")
+
+
+def _normalize_bizlog_marker(text: str, marker: str) -> str:
+    s = str(text)
+    stripped = s.lstrip()
+    lead = s[: len(s) - len(stripped)]
+    for m in _BIZLOG_PREFIX_MARKERS:
+        if stripped.startswith(m):
+            rest = stripped[len(m) :].lstrip()
+            return f"{lead}{marker} {rest}".rstrip()
+    return f"{lead}{marker} {stripped}".rstrip()
+
+
 def _truthy_env(name: str) -> bool:
     v = env_str(name, "").strip().lower()
     return v in {"1", "true", "yes", "y", "on"}
@@ -321,8 +335,7 @@ class BizLogger:
             kv = {**extra, **kv}
         text = self._fmt_msg(msg, args)
         # keep emoji style consistent with BizLogger.fail()
-        if not str(text).lstrip().startswith(("❌", "⚠️", "✅", "▶️", "ℹ️")):
-            text = f"❌ {text}"
+        text = _normalize_bizlog_marker(text, "❌")
         self._emit(logging.ERROR, text, kind="fail", exc=exc, **_sanitize_emit_kwargs(kv))
 
     def warning(self, msg: Any, *args: Any, **kv: Any) -> None:
@@ -340,8 +353,7 @@ class BizLogger:
         if isinstance(extra, dict):
             kv = {**extra, **kv}
         text = self._fmt_msg(msg, args)
-        if not str(text).lstrip().startswith(("❌", "⚠️", "✅", "▶️", "ℹ️")):
-            text = f"❌ {text}"
+        text = _normalize_bizlog_marker(text, "❌")
         self._emit(logging.ERROR, text, kind="fail", exc=exc, **_sanitize_emit_kwargs(kv))
 
     def critical(self, msg: Any, *args: Any, **kv: Any) -> None:
@@ -359,8 +371,7 @@ class BizLogger:
         if isinstance(extra, dict):
             kv = {**extra, **kv}
         text = self._fmt_msg(msg, args)
-        if not str(text).lstrip().startswith(("❌", "⚠️", "✅", "▶️", "ℹ️")):
-            text = f"ℹ️ {text}"
+        text = _normalize_bizlog_marker(text, "ℹ️")
         self._emit(logging.INFO, text, kind="user_action", exc=exc, **_sanitize_emit_kwargs(kv))
 
     def ok(self, msg: Any, *args: Any, **kv: Any) -> None:
@@ -369,8 +380,7 @@ class BizLogger:
         if isinstance(extra, dict):
             kv = {**extra, **kv}
         text = self._fmt_msg(msg, args)
-        if not str(text).lstrip().startswith(("❌", "⚠️", "✅", "▶️", "ℹ️")):
-            text = f"✅ {text}"
+        text = _normalize_bizlog_marker(text, "✅")
         self._emit(logging.INFO, text, kind="ok", **_sanitize_emit_kwargs(kv))
 
     def ok_item(self, msg: Any, *args: Any, i: int, total: int, **kv: Any) -> None:
@@ -432,8 +442,7 @@ class BizLogger:
             pass
 
         text = self._fmt_msg(msg, args)
-        if not str(text).lstrip().startswith(("❌", "⚠️", "✅", "▶️", "ℹ️")):
-            text = f"⚠️ {text}"
+        text = _normalize_bizlog_marker(text, "⚠️")
         self._emit(logging.WARNING, text, kind="warn", exc=exc, **_sanitize_emit_kwargs(kv))
 
     def fail(self, msg: Any, *args: Any, exc: Optional[BaseException] = None, **kv: Any) -> None:
@@ -443,8 +452,7 @@ class BizLogger:
         if isinstance(extra, dict):
             kv = {**extra, **kv}
         text = self._fmt_msg(msg, args)
-        if not str(text).lstrip().startswith(("❌", "⚠️", "✅", "▶️", "ℹ️")):
-            text = f"❌ {text}"
+        text = _normalize_bizlog_marker(text, "❌")
         self._emit(logging.ERROR, text, kind="fail", exc=exc, **_sanitize_emit_kwargs(kv))
 
     @contextmanager
