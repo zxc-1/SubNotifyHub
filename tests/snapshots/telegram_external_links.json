@@ -1,0 +1,32 @@
+{
+  "entities_char": [
+    {
+      "length_char": 3,
+      "offset_char": 19,
+      "type": "text_link",
+      "url": "https://example.com/a"
+    },
+    {
+      "length_char": 1,
+      "offset_char": 23,
+      "type": "text_link",
+      "url": "https://example.com/b"
+    }
+  ],
+  "entities_tg": [
+    {
+      "length": 3,
+      "offset": 21,
+      "type": "text_link",
+      "url": "https://example.com/a"
+    },
+    {
+      "length": 1,
+      "offset": 25,
+      "type": "text_link",
+      "url": "https://example.com/b"
+    }
+  ],
+  "plain": "🎬 标题：Example\n📎 外链: Ali B\n备注: [do-not-convert](https://should.not.convert)\n",
+  "src": "🎬 标题：Example\n📎 外链: [Ali](https://example.com/a) [B](https://example.com/b)\n备注: [do-not-convert](https://should.not.convert)\n"
+}

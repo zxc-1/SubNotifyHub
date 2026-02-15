@@ -1,0 +1,68 @@
+# ===========================================
+# Docker Hub 发布排除文件
+# ===========================================
+
+# ---- 开发工具和配置 ----
+.kiro/
+.vscode/
+.idea/
+.git/
+.gitignore
+
+# ---- 测试相关 ----
+tests/
+.hypothesis/
+.pytest_cache/
+pytest.ini
+pytest_output.txt
+*_test.py
+run_pbt_test.py
+
+# ---- 文档 ----
+docs/
+*.md
+!README.md
+
+# ---- Python 缓存 ----
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+*.egg-info/
+.eggs/
+
+# ---- 环境和配置 ----
+.env
+.env.*
+*.local
+
+# ---- 临时文件 ----
+*.log
+*.tmp
+tmp_*.txt
+*.swp
+*.swo
+*~
+
+# ---- IDE 和编辑器 ----
+.DS_Store
+Thumbs.db
+
+# ---- 构建产物 ----
+dist/
+build/
+*.egg
+
+# ---- 虚拟环境 ----
+venv/
+.venv/
+env/
+
+# ---- 测试覆盖率 ----
+htmlcov/
+.coverage
+coverage.xml
+
+# ---- 共享文件 ----
+.shared/

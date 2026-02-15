@@ -1,0 +1,44 @@
+name: CI / Nightly Regression
+
+on:
+  schedule:
+    - cron: "0 18 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: ci-nightly-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  regression:
+    name: tests / regression
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python + deps
+        uses: ./.github/actions/setup-python-deps
+        with:
+          python-version: "3.12"
+          requirements-file: "requirements/requirements-dev.txt"
+
+      - name: Run integration and contract suites
+        run: |
+          mkdir -p artifacts
+          pytest -q tests/integration tests/contract --junitxml=artifacts/junit-nightly-integration-contract.xml
+
+      - name: Run property tests
+        run: |
+          mkdir -p artifacts
+          pytest -q tests/property --junitxml=artifacts/junit-nightly-property.xml
+
+      - name: Upload test artifacts on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: nightly-test-artifacts
+          path: artifacts
+          if-no-files-found: ignore

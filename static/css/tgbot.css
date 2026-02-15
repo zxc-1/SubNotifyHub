@@ -1,0 +1,396 @@
+/* TG Bot 配置页面样式 */
+/* 公共组件已移至 dashboard.css */
+
+/* Textarea 特定样式 */
+.form-textarea {
+    width: 100%;
+    padding: 10px 14px;
+    background: #1a1a1e;
+    border: 1px solid rgba(255,255,255,0.1);
+    border-radius: 8px;
+    color: #fff;
+    font-size: 14px;
+    outline: none;
+    transition: border-color 0.2s;
+    min-height: 100px;
+    resize: vertical;
+    font-family: monospace;
+}
+
+.form-textarea:focus {
+    border-color: var(--accent);
+}
+
+.form-textarea::placeholder {
+    color: var(--muted);
+}
+
+/* TG Bot 测试按钮变体（蓝色） */
+.btn-test.telegram {
+    background: rgba(0, 136, 204, 0.1);
+    border: 1px solid rgba(0, 136, 204, 0.3);
+    color: #0088cc;
+}
+
+.btn-test.telegram:hover {
+    background: rgba(0, 136, 204, 0.2);
+    border-color: #0088cc;
+}
+
+.tgbot-page .cache-age {
+    font-size: 11px;
+    font-weight: 400;
+}
+
+/* 模式选择器 */
+.mode-selector {
+    display: flex;
+    gap: 16px;
+    margin-bottom: 20px;
+}
+
+.mode-option {
+    flex: 1;
+    cursor: pointer;
+}
+
+.mode-option input {
+    display: none;
+}
+
+.mode-card {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    padding: 16px;
+    background: rgba(255,255,255,0.02);
+    border: 2px solid rgba(255,255,255,0.08);
+    border-radius: 12px;
+    transition: all 0.2s;
+}
+
+.mode-option input:checked + .mode-card {
+    border-color: var(--accent);
+    background: rgba(232, 93, 4, 0.08);
+}
+
+.mode-icon {
+    width: 40px;
+    height: 40px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: rgba(255,255,255,0.06);
+    border-radius: 10px;
+}
+
+.mode-option input:checked + .mode-card .mode-icon {
+    background: linear-gradient(135deg, var(--accent), var(--accent2));
+}
+
+.mode-icon svg {
+    width: 20px;
+    height: 20px;
+    color: var(--muted);
+}
+
+.mode-option input:checked + .mode-card .mode-icon svg {
+    color: #fff;
+}
+
+.mode-info {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+
+.mode-name {
+    font-size: 14px;
+    font-weight: 600;
+}
+
+.mode-desc {
+    font-size: 13px;
+    color: var(--muted);
+}
+
+.mode-config {
+    padding-top: 16px;
+    border-top: 1px solid rgba(255,255,255,0.06);
+}
+
+/* 功能网格 */
+.feature-grid {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 12px;
+}
+
+.feature-item {
+    cursor: pointer;
+}
+
+.feature-item input {
+    display: none;
+}
+
+.feature-card {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 8px;
+    padding: 16px 12px;
+    background: rgba(255,255,255,0.02);
+    border: 2px solid rgba(255,255,255,0.08);
+    border-radius: 10px;
+    text-align: center;
+    transition: all 0.2s;
+}
+
+.feature-item input:checked + .feature-card {
+    border-color: var(--accent);
+    background: rgba(232, 93, 4, 0.08);
+}
+
+.feature-name {
+    font-size: 13px;
+    font-weight: 600;
+}
+
+.feature-desc {
+    font-size: 12px;
+    color: var(--muted);
+}
+
+/* Bot 头像与信息 */
+.bot-avatar {
+    width: 64px;
+    height: 64px;
+    margin: 0 auto 12px;
+    background: linear-gradient(135deg, #0088cc, #229ed9);
+    border-radius: 50%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    overflow: hidden;
+}
+
+.bot-avatar svg {
+    width: 32px;
+    height: 32px;
+    color: #fff;
+}
+
+.bot-avatar img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+}
+
+.bot-name {
+    text-align: center;
+    font-size: 16px;
+    font-weight: 600;
+    margin-bottom: 4px;
+}
+
+.bot-username {
+    text-align: center;
+    font-size: 13px;
+    color: var(--muted);
+    margin-bottom: 16px;
+}
+
+/* 功能标签列表 */
+.features-list {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+}
+
+.feature-tag {
+    padding: 6px 12px;
+    font-size: 13px;
+    font-weight: 500;
+    background: rgba(255,255,255,0.04);
+    border: 1px solid rgba(255,255,255,0.1);
+    border-radius: 20px;
+    color: var(--muted);
+}
+
+.feature-tag.enabled {
+    background: rgba(34, 197, 94, 0.1);
+    border-color: rgba(34, 197, 94, 0.3);
+    color: #22c55e;
+}
+
+.feature-tag.disabled {
+    background: rgba(239, 68, 68, 0.1);
+    border-color: rgba(239, 68, 68, 0.3);
+    color: #ef4444;
+    text-decoration: line-through;
+}
+
+/* Toast 样式已移至 dashboard.css */
+
+/* 模态框 */
+.modal-overlay {
+    position: fixed;
+    inset: 0;
+    background: rgba(0, 0, 0, 0.75);
+    backdrop-filter: blur(4px);
+    display: none;
+    align-items: center;
+    justify-content: center;
+    z-index: 1000;
+}
+
+.modal-overlay.show {
+    display: flex;
+}
+
+.modal {
+    background: #111114;
+    border: 1px solid rgba(255,255,255,0.1);
+    border-radius: 16px;
+    width: 90%;
+    max-width: 520px;
+    max-height: 85vh;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+}
+
+.modal-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 20px 24px;
+    border-bottom: 1px solid rgba(255,255,255,0.08);
+}
+
+.modal-header h3 {
+    font-size: 18px;
+    font-weight: 600;
+}
+
+.modal-close {
+    width: 32px;
+    height: 32px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: none;
+    border: none;
+    color: var(--muted);
+    font-size: 24px;
+    cursor: pointer;
+    border-radius: 6px;
+    transition: all 0.2s;
+}
+
+.modal-close:hover {
+    background: rgba(255,255,255,0.1);
+    color: var(--text);
+}
+
+.modal-body {
+    padding: 24px;
+    overflow-y: auto;
+    flex: 1;
+}
+
+.modal-footer {
+    display: flex;
+    gap: 12px;
+    padding: 16px 24px;
+    border-top: 1px solid rgba(255,255,255,0.08);
+    justify-content: flex-end;
+}
+
+.btn-secondary {
+    padding: 10px 20px;
+    font-size: 14px;
+    font-weight: 500;
+    background: rgba(255,255,255,0.04);
+    border: 1px solid rgba(255,255,255,0.1);
+    border-radius: 8px;
+    color: var(--text);
+    cursor: pointer;
+    transition: all 0.2s;
+}
+
+.btn-secondary:hover {
+    background: rgba(255,255,255,0.08);
+}
+
+.code-block {
+    background: #0a0a0c;
+    border: 1px solid rgba(255,255,255,0.08);
+    border-radius: 8px;
+    padding: 16px;
+    font-family: monospace;
+    font-size: 13px;
+    color: #e5e5e5;
+    overflow-x: auto;
+    white-space: pre-wrap;
+    word-break: break-all;
+}
+
+/* 响应式 */
+@media (max-width: 900px) {
+    .tgbot-page {
+        flex-direction: column;
+    }
+    .tgbot-sidebar {
+        width: 100%;
+        flex-direction: row;
+        flex-wrap: wrap;
+    }
+    .sidebar-card {
+        flex: 1;
+        min-width: 280px;
+    }
+    .form-row {
+        flex-direction: column;
+    }
+    .mode-selector {
+        flex-direction: column;
+    }
+    .feature-grid {
+        grid-template-columns: repeat(2, 1fr);
+    }
+}
+
+@media (max-width: 600px) {
+    .feature-grid {
+        grid-template-columns: 1fr;
+    }
+}
+
+/* ========== 浅色模式 ========== */
+[data-theme="light"] .mode-card,
+[data-theme="light"] .feature-card {
+    background: rgba(0,0,0,0.03) !important;
+    border-color: rgba(0,0,0,0.1) !important;
+}
+
+[data-theme="light"] .mode-name,
+[data-theme="light"] .feature-name {
+    color: #1d1d1f !important;
+}
+
+[data-theme="light"] .mode-icon {
+    background: rgba(0,0,0,0.06) !important;
+}
+[data-theme="light"] .bot-name {
+    color: #1a1a1a !important;
+}
+[data-theme="light"] .bot-username {
+    color: #666 !important;
+}
+[data-theme="light"] .json-preview {
+    background: rgba(0,0,0,0.03) !important;
+    border: 1px solid rgba(0,0,0,0.08) !important;
+    color: #1a1a1a !important;
+}

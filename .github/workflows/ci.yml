@@ -1,0 +1,169 @@
+name: CI / PR Gate (layered)
+
+on:
+  pull_request:
+    paths-ignore:
+      - "docs/**"
+      - "**/*.md"
+  merge_group:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-pr-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  changes:
+    name: Detect changes
+    runs-on: ubuntu-latest
+    outputs:
+      docs_only: ${{ steps.detect.outputs.docs_only }}
+      python_code: ${{ steps.detect.outputs.python_code }}
+      ci_files: ${{ steps.detect.outputs.ci_files }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Detect changed files (no external action)
+        id: detect
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          if [[ "${GITHUB_EVENT_NAME}" == "merge_group" ]]; then
+            echo "docs_only=false" >> "$GITHUB_OUTPUT"
+            echo "python_code=true" >> "$GITHUB_OUTPUT"
+            echo "ci_files=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          base_sha="${{ github.event.pull_request.base.sha }}"
+          head_sha="${{ github.event.pull_request.head.sha }}"
+
+          mapfile -t changed_files < <(git diff --name-only "$base_sha" "$head_sha")
+
+          if [[ ${#changed_files[@]} -eq 0 ]]; then
+            echo "docs_only=false" >> "$GITHUB_OUTPUT"
+            echo "python_code=false" >> "$GITHUB_OUTPUT"
+            echo "ci_files=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          docs_only=true
+          python_code=false
+          ci_files=false
+
+          for f in "${changed_files[@]}"; do
+            case "$f" in
+              docs/*|*.md)
+                ;;
+              *)
+                docs_only=false
+                ;;
+            esac
+
+            case "$f" in
+              *.py|pyproject.toml|requirements/*|requirements/*/*|pytest.ini)
+                python_code=true
+                ;;
+            esac
+
+            case "$f" in
+              .github/workflows/*)
+                ci_files=true
+                ;;
+            esac
+          done
+
+          echo "docs_only=$docs_only" >> "$GITHUB_OUTPUT"
+          echo "python_code=$python_code" >> "$GITHUB_OUTPUT"
+          echo "ci_files=$ci_files" >> "$GITHUB_OUTPUT"
+
+  lint:
+    name: lint / format / compile
+    runs-on: ubuntu-latest
+    needs: changes
+    if: needs.changes.outputs.docs_only != 'true'
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python + deps
+        uses: ./.github/actions/setup-python-deps
+        with:
+          python-version: "3.12"
+          requirements-file: "requirements/requirements-dev.txt"
+
+      - name: Ruff
+        run: |
+          ruff check . --output-format=github
+          ruff format --check .
+
+
+      - name: Compile sanity
+        run: python -m compileall -q .
+
+  tests_fast:
+    name: tests / unit-fast
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    needs: changes
+    if: needs.changes.outputs.docs_only != 'true' && (needs.changes.outputs.python_code == 'true' || needs.changes.outputs.ci_files == 'true')
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python + deps
+        uses: ./.github/actions/setup-python-deps
+        with:
+          python-version: "3.12"
+          requirements-file: "requirements/requirements-dev.txt"
+
+      - name: Run fast unit tests (PR gate)
+        run: |
+          mkdir -p artifacts
+          pytest -q tests/unit --junitxml=artifacts/junit-unit.xml
+
+      - name: Upload test reports on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pr-unit-reports
+          path: artifacts
+          if-no-files-found: ignore
+
+  tests_targeted_integration:
+    name: tests / targeted-integration
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    needs: changes
+    if: needs.changes.outputs.docs_only != 'true' && needs.changes.outputs.python_code == 'true'
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python + deps
+        uses: ./.github/actions/setup-python-deps
+        with:
+          python-version: "3.12"
+          requirements-file: "requirements/requirements-dev.txt"
+
+      - name: Run integration tests
+        run: |
+          mkdir -p artifacts
+          pytest -q tests/integration --junitxml=artifacts/junit-integration.xml
+
+      - name: Upload test reports on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pr-integration-reports
+          path: artifacts
+          if-no-files-found: ignore

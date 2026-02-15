@@ -1,0 +1,469 @@
+# Implementation Plan: Human-Readable Logs
+
+## Overview
+
+本实现计划将项目日志系统改进为"人话版"日志，分为以下阶段：
+1. 添加 `LOG_FORCE_COLOR` 支持
+2. 迁移各模块的遗留日志到 BizLogger
+3. 更新日志消息为详细的中文描述
+
+## Tasks
+
+- [x] 1. 添加 LOG_FORCE_COLOR 支持
+  - [x] 1.1 在 `core/runtime_env.py` 添加 `should_use_log_color()` 函数
+    - 实现颜色控制优先级：LOG_COLOR=0 > NO_COLOR > LOG_FORCE_COLOR=1 > TTY 检测
+    - _Requirements: 6.1, 6.2, 6.3_
+  - [x] 1.2 更新 `core/logging/logging_setup.py` 使用新的颜色控制函数
+    - 替换现有的 TTY 检测逻辑
+    - _Requirements: 6.3, 6.4_
+  - [x] 1.3 编写颜色控制优先级的属性测试
+    - **Property 1: 颜色控制优先级**
+    - **Validates: Requirements 6.1, 6.2, 6.3**
+
+- [x] 2. Checkpoint - 确保颜色控制测试通过
+  - 运行测试确认颜色控制逻辑正确
+
+- [x] 3. 迁移 TG Bot 模块的遗留日志
+  - [x] 3.1 迁移 `tg_bot/infra/webhook_setup.py`
+    - 将 `logger.info/warning` 改成 `biz.info/warn/ok/fail`
+    - 更新日志消息为详细中文描述
+    - _Requirements: 1.2, 5.1, 5.2, 5.3, 5.4_
+  - [x] 3.2 迁移 `tg_bot/infra/polling.py`
+    - 将 `logger.info/warning` 改成 `biz.info/warn/ok/fail`
+    - 更新日志消息为详细中文描述
+    - _Requirements: 1.1, 5.1, 5.2, 5.3, 5.4_
+  - [x] 3.3 迁移 `tg_bot/infra/telegram_api.py`
+    - 将 `logger.warning/error` 改成 `biz.warn/fail`
+    - 更新日志消息为详细中文描述
+    - _Requirements: 1.3, 5.1, 5.2, 5.3, 5.4_
+  - [x] 3.4 迁移 `tg_bot/infra/outbox.py`
+    - 将 `logger.warning` 改成 `biz.warn`
+    - 更新日志消息为详细中文描述
+    - _Requirements: 1.4, 5.1, 5.4_
+  - [x] 3.5 迁移 `tg_bot/storage/db.py`
+    - 将 `logger.info` 改成 `biz.info/ok`
+    - 更新日志消息为详细中文描述
+    - _Requirements: 1.5, 5.1, 5.2_
+  - [x] 3.6 迁移 `tg_bot/common/parser.py`
+    - 将 `logger.info` 改成 `biz.info`
+    - 更新日志消息为详细中文描述
+    - _Requirements: 1.6, 5.1, 5.2_
+  - [x] 3.7 迁移 `tg_bot/features/mediahelp/handlers.py`
+    - 将 `logger.warning` 改成 `biz.warn`
+    - 更新日志消息为详细中文描述
+    - _Requirements: 1.7, 5.1, 5.4_
+
+- [x] 4. Checkpoint - 确保 TG Bot 模块测试通过
+  - 运行 `pytest tests/unit/tg_bot/` 确认无回归
+  - 修复了 `tests/unit/test_share115_resolve_contract.py` 的测试隔离问题（添加缓存清理 fixture）
+  - 修复了 `tests/unit/test_callback_codec.py` 的 settings 缓存问题（添加 reset_settings_cache fixture）
+  - 所有 1595 个测试通过
+
+- [x] 5. 迁移 Settings 模块的遗留日志
+  - [x] 5.1 迁移 `settings/urls.py`
+    - 将 `logger.warning` 改成 `biz.warn`
+    - 更新日志消息为详细中文描述
+    - _Requirements: 2.1, 5.1, 5.4_
+  - [x] 5.2 迁移 `settings/timeouts.py`
+    - 将 `logger.warning` 改成 `biz.warn`
+    - 更新日志消息为详细中文描述
+    - _Requirements: 2.2, 5.1, 5.4_
+  - [x] 5.3 迁移 `settings/retries.py`
+    - 将 `logger.warning` 改成 `biz.warn`
+    - 更新日志消息为详细中文描述
+    - _Requirements: 2.3, 5.1, 5.4_
+  - [x] 5.4 迁移 `settings/database.py`
+    - 将 `logger.warning` 改成 `biz.warn`
+    - 更新日志消息为详细中文描述
+    - _Requirements: 2.4, 5.1, 5.4_
+  - [x] 5.5 迁移 `settings/caches.py`
+    - 将 `logger.warning` 改成 `biz.warn`
+    - 更新日志消息为详细中文描述
+    - _Requirements: 2.5, 5.1, 5.4_
+  - [x] 5.6 迁移 `settings/runtime.py`
+    - 将 `logger.info` 改成 `biz.ok`
+    - 将 `logger.debug/exception` 改成 `biz.detail`
+    - 更新日志消息为详细中文描述
+    - _Requirements: 2.6, 5.1, 5.2_
+  - [x] 5.7 迁移 `settings/base.py`
+    - 将 `logger.warning` 改成 `biz.warn`
+    - 将 `logger.exception` 改成 `biz.detail`
+    - 更新日志消息为详细中文描述
+    - _Requirements: 2.7, 5.1, 5.4_
+
+- [x] 6. Checkpoint - 确保 Settings 模块测试通过
+  - 运行 `pytest tests/unit/settings/` 确认无回归
+  - 所有测试通过（无诊断错误）
+
+- [x] 7. 迁移 Notifier 模块的遗留日志
+  - [x] 7.1 迁移 `notifier/worker_deadletter.py`
+    - 将 `logger.warning` 改成 `biz.warn`
+    - 将 `logger.exception/debug` 改成 `biz.detail`
+    - 更新日志消息为详细中文描述
+    - _Requirements: 3.1, 5.1, 5.4_
+  - [x] 7.2 迁移 `notifier/templates/registry.py`
+    - 将 `logger.warning` 改成 `biz.warn`
+    - 更新日志消息为详细中文描述
+    - _Requirements: 3.2, 5.1, 5.4_
+
+- [x] 8. Checkpoint - 确保 Notifier 模块测试通过
+  - 运行 `pytest tests/unit/notifier/` 确认无回归
+  - 所有文件无诊断错误
+
+- [x] 9. 迁移其他模块的遗留日志
+  - [x] 9.1 迁移 `tg_bot/storage/tables/` 目录下的文件
+    - 已迁移: user_settings.py, title_series.py, share_map.py, pending_rule_input.py, pending_choice.py, offline.py, failed_updates.py
+    - _Requirements: 4.1, 5.1, 5.2, 5.3, 5.4_
+  - [x] 9.2 迁移 `tg_bot/services/` 和 `tg_bot/infra/` 目录下的文件
+    - 已迁移: tg_polling_service.py, share_resolver_repo.py
+    - _Requirements: 4.1, 5.1, 5.2, 5.3, 5.4_
+  - [x] 9.3 迁移 `tg_bot/features/share/` 目录下的文件
+    - 已迁移: share_usecase.py, share_parse.py, share_mh.py, share_jobs_repo.py, share_format.py, service.py, resolve_no_tmdb.py, callbacks.py
+    - _Requirements: 4.1, 5.1, 5.2, 5.3, 5.4_
+  - [x] 9.4 迁移 `tg_bot/features/` 其他目录下的文件
+    - 已迁移: http_other/*.py, hotlist/*.py, cloud115/*.py, account/service.py
+    - _Requirements: 4.1, 5.1, 5.2, 5.3, 5.4_
+  - [x] 9.5 迁移 `tools/` 目录下的文件
+    - 已迁移: run_tmdb_regression.py, replay_deadletter.py, export_settings_md.py, cli.py, check_tree_clean.py, check_settings_access.py, check_modularity.py, check_layering.py, check_config_access.py, check_asyncio_globals.py, build_release.py
+    - _Requirements: 4.1, 5.1, 5.2, 5.3, 5.4_
+  - [x] 9.6 迁移 `tg_bot/common/` 目录下的文件
+    - 已迁移: callback_router.py, menu.py, parser_commands.py, parser_urls.py, pick_ui.py, session_manager.py, parser_share.py, job_callbacks.py, callback_guard.py, callback_codec.py
+    - _Requirements: 4.1, 5.1, 5.2, 5.3, 5.4_
+  - [x] 9.7 迁移 `tg_bot/app/` 目录下的文件
+    - 已迁移: url_handler_registry.py, router.py, pending_share_pwd.py, parse_urls.py, handlers_share.py, handlers_cloud115.py, feature_registry.py, dispatcher.py, command_router.py, auth.py
+    - _Requirements: 4.1, 5.1, 5.2, 5.3, 5.4_
+  - [x] 9.8 迁移 `notifier/` 目录下的文件
+    - 已迁移: worker.py, worker_retry.py, templates/zh_cn_series.py, telegram/telegram_transport.py, telegram/telegram_notifier.py, telegram/telegram_format.py, telegram/telegram_media.py
+    - _Requirements: 4.1, 5.1, 5.2, 5.3, 5.4_
+  - [x] 9.9 迁移 `ports/` 和 `settings/` 目录下的文件
+    - 已迁移: ports/share_resolver_repo.py, ports/settings_provider.py, ports/http_client.py, ports/app_context.py, settings/tg.py
+    - _Requirements: 4.1, 5.1, 5.2, 5.3, 5.4_
+  - [x] 9.10 迁移 `sitecustomize.py`
+    - _Requirements: 4.1, 5.1, 5.2, 5.3, 5.4_
+  - [x] 9.11 迁移 `notifier/service/` 目录下的文件
+    - 已迁移: process_utils.py, step_registry.py, handler_registry.py, event_handler_registry.py, enrich_region_lang.py, enrich_merge.py, enrich_covers.py, emby.py, dispatch.py, pipeline_content.py, pipeline_extract.py, pipeline_render.py, pipeline_enrich.py, pipeline_covers.py
+    - _Requirements: 4.1, 5.1, 5.2, 5.3, 5.4_
+  - [x] 9.12 迁移 `notifier/sources/` 目录下的文件
+    - 已迁移: parser_registry.py
+    - _Requirements: 4.1, 5.1, 5.2, 5.3, 5.4_
+  - [x] 9.13 迁移 `notifier/metadata/` 目录下的文件
+    - 已迁移: tmdb_client.py, mediainfo.py, emby_meta.py, av_nfo.py
+    - _Requirements: 4.1, 5.1, 5.2, 5.3, 5.4_
+  - [x] 9.14 迁移 `notifier/notifiers/` 目录下的文件
+    - 已迁移: registry.py, composite.py
+    - _Requirements: 4.1, 5.1, 5.2, 5.3, 5.4_
+
+- [x] 10. Final Checkpoint - 确保所有测试通过
+  - 运行 `pytest tests/unit/` 确认所有测试通过
+  - 验证日志输出格式正确
+
+- [x] 11. 迁移 core/db/ 数据库连接池模块
+  - [x] 11.1 迁移 `core/db/pool_manager.py`
+    - 将 `logger.info/error` 改成 `biz.ok/fail`
+    - 更新日志消息为详细中文描述
+    - _Requirements: 4.1, 5.1, 5.2, 5.3_
+  - [x] 11.2 迁移 `core/db/pool_config.py`
+    - 将 `logger.warning` 改成 `biz.warn`
+    - 更新日志消息为详细中文描述
+    - _Requirements: 4.1, 5.1, 5.4_
+  - [x] 11.3 迁移 `core/db/sync_pool.py`
+    - 将 `logger.warning` 改成 `biz.warn`
+    - 更新日志消息为详细中文描述
+    - _Requirements: 4.1, 5.1, 5.4_
+  - [x] 11.4 迁移 `core/db/async_pool.py`
+    - 将 `logger.warning` 改成 `biz.warn`
+    - 更新日志消息为详细中文描述
+    - _Requirements: 4.1, 5.1, 5.4_
+
+- [x] 12. 迁移 core/http/ HTTP 客户端模块
+  - [x] 12.1 迁移 `core/http/retry.py`
+    - 将 `logger.warning` 改成 `biz.warn`
+    - 更新日志消息为详细中文描述（重试、超时等）
+    - _Requirements: 4.1, 5.1, 5.4_
+  - [x] 12.2 迁移 `core/http/clients.py`
+    - 将 `logger.info` 改成 `biz.info/ok`
+    - 更新日志消息为详细中文描述
+    - _Requirements: 4.1, 5.1, 5.2_
+
+- [x] 13. 迁移 core/cache/ 缓存模块
+  - [x] 13.1 迁移 `core/cache/poster_cache_fetch.py`
+    - 将 `logger.warning` 改成 `biz.warn`
+    - 更新日志消息为详细中文描述（下载失败原因）
+    - _Requirements: 4.1, 5.1, 5.4_
+  - [x] 13.2 迁移 `core/cache/persist_cache.py`
+    - 将 `logger.info` 改成 `biz.ok`
+    - 更新日志消息为详细中文描述
+    - _Requirements: 4.1, 5.1, 5.2_
+
+- [x] 14. 迁移 core/plugins/ 插件系统模块
+  - [x] 14.1 迁移 `core/plugins/loader.py`
+    - 将 `logger.info/warning` 改成 `biz.ok/warn`
+    - 更新日志消息为详细中文描述（插件加载状态）
+    - _Requirements: 4.1, 5.1, 5.2, 5.4_
+  - [x] 14.2 迁移 `core/plugins/registry.py`
+    - 将 `logger.info/exception` 改成 `biz.ok/fail`
+    - 更新日志消息为详细中文描述
+    - _Requirements: 4.1, 5.1, 5.2, 5.3_
+
+- [x] 15. 迁移 core/ 其他模块
+  - [x] 15.1 迁移 `core/admin_auth.py`
+    - 将 `logger.info` 改成 `biz.info/ok`
+    - 更新日志消息为详细中文描述（认证文件加载/保存）
+    - _Requirements: 4.1, 5.1, 5.2_
+  - [x] 15.2 迁移 `core/legacy_migrations.py`
+    - 将 `logger.info` 改成 `biz.ok`
+    - 更新日志消息为详细中文描述（迁移状态）
+    - _Requirements: 4.1, 5.1, 5.2_
+  - [x] 15.3 迁移 `core/task_registry.py`
+    - 将 `logger.warning/debug` 改成 `biz.warn/detail`
+    - 更新日志消息为详细中文描述
+    - _Requirements: 4.1, 5.1, 5.4_
+  - [x] 15.4 迁移 `core/storage/blob_store.py`
+    - 将 `logger.warning` 改成 `biz.warn`
+    - 更新日志消息为详细中文描述
+    - _Requirements: 4.1, 5.1, 5.4_
+  - [x] 15.5 迁移 `core/storage/file_lock.py`
+    - 将 `logger.warning` 改成 `biz.warn`
+    - 更新日志消息为详细中文描述
+    - _Requirements: 4.1, 5.1, 5.4_
+  - [x] 15.6 迁移 `core/exceptions/recovery.py`
+    - 将 `logger.info` 改成 `biz.info/ok`
+    - 更新日志消息为详细中文描述（熔断器状态）
+    - _Requirements: 4.1, 5.1, 5.2_
+  - [x] 15.7 迁移 `core/exceptions/metrics.py`
+    - 将 `logger.warning` 改成 `biz.warn`
+    - 更新日志消息为详细中文描述
+    - _Requirements: 4.1, 5.1, 5.4_
+
+- [x] 16. Checkpoint - 确保 core 模块测试通过
+  - 运行相关测试确认无回归
+
+- [x] 17. 迁移 integrations/ 集成模块
+  - [x] 17.1 迁移 `integrations/tmdb_gateway.py`
+    - 将 `logger.info/warning/error` 改成 `biz.info/warn/fail`
+    - 更新日志消息为详细中文描述（TMDB API 调用状态）
+    - _Requirements: 4.2, 5.1, 5.2, 5.3, 5.4_
+  - [x] 17.2 迁移 `integrations/telegram_client.py`
+    - 将 `logger.warning` 改成 `biz.warn`
+    - 更新日志消息为详细中文描述（Telegram API 重试、限流等）
+    - _Requirements: 4.2, 5.1, 5.4_
+  - [x] 17.3 迁移 `integrations/tmdb_match/client.py`
+    - 将 `logger.warning` 改成 `biz.warn`
+    - 更新日志消息为详细中文描述
+    - _Requirements: 4.2, 5.1, 5.4_
+  - [x] 17.4 迁移 `integrations/tmdb_match/aliases.py`
+    - 将 `logger.warning` 改成 `biz.warn`
+    - 更新日志消息为详细中文描述
+    - _Requirements: 4.2, 5.1, 5.4_
+  - [x] 17.5 迁移 `integrations/tmdb_match/candidate_ranking.py`
+    - 将 `logger.info` 改成 `biz.detail`（调试信息）
+    - 更新日志消息为详细中文描述
+    - _Requirements: 4.2, 5.1, 5.2_
+  - [x] 17.6 迁移 `integrations/share115/share115_client.py`
+    - 将 `logger.warning/info` 改成 `biz.warn/info`
+    - 更新日志消息为详细中文描述（115 API 重试等）
+    - _Requirements: 4.2, 5.1, 5.2, 5.4_
+  - [x] 17.7 迁移 `integrations/share115/share115_resolve.py`
+    - 将 `logger.info` 改成 `biz.info/detail`
+    - 更新日志消息为详细中文描述
+    - _Requirements: 4.2, 5.1, 5.2_
+
+- [x] 18. 迁移 forward_bridge/ 转发桥接模块
+  - [x] 18.1 迁移 `forward_bridge/auth.py`
+    - 将 `logger.warning` 改成 `biz.warn`
+    - 更新日志消息为详细中文描述（MediaHelp 登录状态）
+    - _Requirements: 4.4, 5.1, 5.4_
+  - [x] 18.2 迁移 `forward_bridge/config.py`
+    - 将 `logger.info/warning/error` 改成 `biz.info/warn/fail`
+    - 更新日志消息为详细中文描述
+    - _Requirements: 4.4, 5.1, 5.2, 5.3, 5.4_
+  - [x] 18.3 迁移 `forward_bridge/subscription_api.py`
+    - 将 `logger.warning` 改成 `biz.warn`
+    - 更新日志消息为详细中文描述
+    - _Requirements: 4.4, 5.1, 5.4_
+
+- [x] 19. 迁移 douban_hotlist/ 热榜模块
+  - [x] 19.1 迁移 `douban_hotlist/store.py`
+    - 将 `logger.info` 改成 `biz.info`
+    - 更新日志消息为详细中文描述
+    - _Requirements: 4.3, 5.1, 5.2_
+  - [x] 19.2 迁移 `douban_hotlist/backfill.py`
+    - 将 `logger.warning` 改成 `biz.warn`
+    - 更新日志消息为详细中文描述
+    - _Requirements: 4.3, 5.1, 5.4_
+
+- [x] 20. 迁移 tg_bot/storage/tables/ 剩余文件
+  - [x] 20.1 迁移 `tg_bot/storage/tables/sessions.py`
+    - 将 `logger.debug` 改成 `biz.detail`
+    - 更新日志消息为详细中文描述
+    - _Requirements: 4.1, 5.1, 5.2_
+  - [x] 20.2 迁移 `tg_bot/storage/tables/jobs.py`
+    - 将 `logger.debug` 改成 `biz.detail`
+    - 更新日志消息为详细中文描述
+    - _Requirements: 4.1, 5.1, 5.2_
+  - [x] 20.3 迁移 `tg_bot/storage/tables/callback_tokens.py`
+    - 将 `logger.debug` 改成 `biz.detail`
+    - 更新日志消息为详细中文描述
+    - _Requirements: 4.1, 5.1, 5.2_
+
+- [x] 21. 迁移 tg_bot/features/share/ 剩余文件
+  - [x] 21.1 迁移 `tg_bot/features/share/resolve_no_tmdb.py` 剩余日志
+    - 将 `logger.debug` 改成 `biz.detail`
+    - 更新日志消息为详细中文描述
+    - _Requirements: 4.1, 5.1, 5.2_
+  - [x] 21.2 迁移 `tg_bot/features/share/callbacks.py` 剩余日志
+    - 将 `logger.debug/warning` 改成 `biz.detail/warn`
+    - 更新日志消息为详细中文描述
+    - _Requirements: 4.1, 5.1, 5.2, 5.4_
+
+- [x] 22. Final Checkpoint - 确保所有模块迁移完成
+  - 运行 `pytest tests/unit/` 确认所有测试通过
+  - 验证日志输出格式正确
+  - 检查是否还有遗漏的 `logger.info/warning/error` 调用
+
+- [x] 23. 迁移 integrations/tmdb_match/ 目录的 logger.debug
+  - [x] 23.1 迁移 `integrations/tmdb_match/search.py`
+    - 将 `logger.debug` 改成 `biz.detail`
+    - _Requirements: 4.2, 5.1, 5.2_
+  - [x] 23.2 迁移 `integrations/tmdb_match/tmdb_match_guess.py`
+    - 将 `logger.debug` 改成 `biz.detail`
+    - _Requirements: 4.2, 5.1, 5.2_
+  - [x] 23.3 迁移 `integrations/tmdb_match/tmdb_guess.py`
+    - 将 `logger.debug` 改成 `biz.detail`
+    - _Requirements: 4.2, 5.1, 5.2_
+  - [x] 23.4 迁移 `integrations/tmdb_match/cache.py`
+    - 将 `logger.debug` 改成 `biz.detail`
+    - _Requirements: 4.2, 5.1, 5.2_
+  - [x] 23.5 迁移 `integrations/tmdb_match/alias_enrichment.py`
+    - 将 `logger.debug` 改成 `biz.detail`
+    - _Requirements: 4.2, 5.1, 5.2_
+  - [x] 23.6 迁移 `integrations/tmdb_match/year_confidence.py`
+    - 将 `logger.debug` 改成 `biz.detail`
+    - _Requirements: 4.2, 5.1, 5.2_
+
+- [x] 24. Final Checkpoint - 确保 tmdb_match 迁移完成
+  - 运行相关测试确认无回归
+
+- [x] 25. 迁移 core/ 和 bootstrap/ 剩余遗留日志
+  - [x] 25.1 迁移 `core/webhook_security.py`
+    - 将 `logger.warning` 改成 `biz.warn`
+    - 更新日志消息为详细中文描述
+    - _Requirements: 4.1, 5.1, 5.4_
+  - [x] 25.2 迁移 `core/storage/env_store.py`
+    - 将 `logger.warning` 改成 `biz.warn`
+    - 更新日志消息为详细中文描述
+    - _Requirements: 4.1, 5.1, 5.4_
+  - [x] 25.3 迁移 `core/exceptions/recovery.py`
+    - 将 `_logger.info` 改成 `_logger.ok`
+    - 更新日志消息为详细中文描述
+    - _Requirements: 4.1, 5.1, 5.2_
+  - [x] 25.4 迁移 `bootstrap/http_errors.py`
+    - 将 `logger.info/error` 改成 `biz.info/fail`
+    - 更新日志消息为详细中文描述
+    - _Requirements: 4.1, 5.1, 5.2, 5.3_
+  - [x] 25.5 迁移 `bootstrap/bootstrap_preflight.py`
+    - 将 `logger.warning/error` 改成 `biz.warn/fail`
+    - 更新日志消息为详细中文描述
+    - _Requirements: 4.1, 5.1, 5.3, 5.4_
+  - [x] 25.6 迁移 `bootstrap/bootstrap_wiring.py`
+    - 将 `logger.warning` 改成 `biz.warn`
+    - 更新日志消息为详细中文描述
+    - _Requirements: 4.1, 5.1, 5.4_
+  - [x] 25.7 迁移 `domain/tmdb_match/autopick.py`
+    - 将 `logger.info` 改成 `biz.detail`
+    - 更新日志消息为详细中文描述
+    - _Requirements: 4.2, 5.1, 5.2_
+
+- [x] 26. Final Checkpoint - 确保所有遗留日志迁移完成
+  - 运行 `pytest tests/unit/` 确认所有测试通过
+  - 验证日志输出格式正确
+
+- [x] 27. 迁移 admin/ 管理后台模块的遗留日志
+  - [x] 27.1 迁移 `admin/routes_pages.py`
+    - 将 `logger.debug` 改成 `biz.detail`
+    - _Requirements: 4.1, 5.1, 5.2_
+  - [x] 27.2 迁移 `admin/routes_settings.py`
+    - 将 `logger.debug/warning/exception` 改成 `biz.detail/warn/fail`
+    - _Requirements: 4.1, 5.1, 5.2, 5.3, 5.4_
+  - [x] 27.3 迁移 `admin/routes_tg_bot.py`
+    - 将 `logger.debug/warning/exception` 改成 `biz.detail/warn/fail`
+    - _Requirements: 4.1, 5.1, 5.2, 5.3, 5.4_
+  - [x] 27.4 迁移 `admin/routes_ui.py`
+    - 将 `logger.debug` 改成 `biz.detail`
+    - _Requirements: 4.1, 5.1, 5.2_
+  - [x] 27.5 迁移 `admin/routes_auth.py`
+    - 将 `logger.warning` 改成 `biz.warn`
+    - _Requirements: 4.1, 5.1, 5.4_
+  - [x] 27.6 迁移 `admin/routes_mediahelp.py`
+    - 将 `logger.debug/warning/exception` 改成 `biz.detail/warn/fail`
+    - _Requirements: 4.1, 5.1, 5.2, 5.3, 5.4_
+  - [x] 27.7 迁移 `admin/routes_cloud115.py`
+    - 将 `logger.exception` 改成 `biz.fail`
+    - _Requirements: 4.1, 5.1, 5.3_
+  - [x] 27.8 迁移 `admin/routes_base.py`
+    - 将 `logger.debug/warning/exception` 改成 `biz.detail/warn/fail`
+    - _Requirements: 4.1, 5.1, 5.2, 5.3, 5.4_
+  - [x] 27.9 迁移 `admin/routes_session.py`
+    - 将 `logger.debug` 改成 `biz.detail`
+    - _Requirements: 4.1, 5.1, 5.2_
+
+- [x] 28. 迁移 api/ 接口模块的遗留日志
+  - [x] 28.1 迁移 `api/webhook.py`
+    - 将 `logger.info/warning/error` 改成 `biz.info/warn/fail`
+    - _Requirements: 4.1, 5.1, 5.2, 5.3, 5.4_
+  - [x] 28.2 迁移 `api/health.py`
+    - 将 `logger.info` 改成 `biz.info`
+    - _Requirements: 4.1, 5.1, 5.2_
+  - [x] 28.3 迁移 `api/mediahelp.py`
+    - 将 `logger.info/warning` 改成 `biz.info/warn`
+    - _Requirements: 4.1, 5.1, 5.2, 5.4_
+  - [x] 28.4 迁移 `api/tg_bot.py`
+    - 将 `logger.exception` 改成 `biz.fail`
+    - _Requirements: 4.1, 5.1, 5.3_
+
+- [x] 29. 迁移 bootstrap/ 启动模块的遗留日志
+  - [x] 29.1 迁移 `bootstrap/bootstrap_lifespan.py`
+    - 将 `logger.exception` 改成 `biz.fail`
+    - _Requirements: 4.1, 5.1, 5.3_
+  - [x] 29.2 迁移 `bootstrap/bootstrap_wiring.py` 剩余日志
+    - 将 `logger.exception` 改成 `biz.fail`
+    - _Requirements: 4.1, 5.1, 5.3_
+  - [x] 29.3 迁移 `bootstrap/request_logging.py`
+    - 将 `logger.exception` 改成 `biz.fail`
+    - _Requirements: 4.1, 5.1, 5.3_
+
+- [x] 30. 迁移 core/ 剩余遗留日志
+  - [x] 30.1 迁移 `core/fs.py`
+    - 将 `logger.exception` 改成 `biz.fail`
+    - _Requirements: 4.1, 5.1, 5.3_
+  - [x] 30.2 迁移 `core/storage/fs.py`
+    - 将 `logger.exception` 改成 `biz.fail`
+    - _Requirements: 4.1, 5.1, 5.3_
+  - [x] 30.3 迁移 `core/services/manager.py`
+    - 将 `logger.exception` 改成 `biz.fail`
+    - _Requirements: 4.1, 5.1, 5.3_
+  - [x] 30.4 迁移 `core/cache/poster_cache.py`
+    - 将 `logger.exception` 改成 `biz.fail`
+    - _Requirements: 4.1, 5.1, 5.3_
+  - [x] 30.5 迁移 `core/exceptions/recovery.py` 剩余日志
+    - 将 `_logger.info` 改成 `_logger.info`（保留，因为已经是中文）
+    - _Requirements: 4.1, 5.1, 5.2_
+
+- [x] 31. 迁移 domain/ 和 douban_hotlist/ 剩余遗留日志
+  - [x] 31.1 迁移 `domain/tmdb_match/norm.py`
+    - 将 `logger.exception` 改成 `biz.fail`
+    - _Requirements: 4.2, 5.1, 5.3_
+  - [x] 31.2 迁移 `douban_hotlist/resolver.py`
+    - 将 `logger.exception` 改成 `biz.fail`
+    - _Requirements: 4.3, 5.1, 5.3_
+
+- [x] 32. Final Checkpoint - 确保所有模块迁移完成
+  - 运行 `pytest tests/unit/` 确认所有测试通过
+  - 验证日志输出格式正确
+  - 检查是否还有遗漏的 `logger.info/warning/error/debug/exception` 调用
+
+## Notes
+
+- 每个任务都引用了具体的需求以便追溯
+- Checkpoint 任务用于确保增量验证
+- 迁移时保持原有的错误处理逻辑，只改变日志输出方式

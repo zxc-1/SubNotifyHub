@@ -1,0 +1,48 @@
+name: Setup Python + install deps
+description: Setup Python with pip caching, then install dependencies
+inputs:
+  python-version:
+    description: Python version
+    required: false
+    default: '3.12'
+  requirements-file:
+    description: Requirements file to install
+    required: false
+    default: requirements/requirements-dev.txt
+  pip-index-url:
+    description: Index URL for pip
+    required: false
+    default: https://pypi.org/simple
+  cache-dependency-path:
+    description: Paths that should invalidate pip cache
+    required: false
+    default: 'requirements/requirements.txt
+
+      requirements/requirements-dev.txt
+
+      requirements/requirements-dev.lock
+
+      '
+runs:
+  using: composite
+  steps:
+  - name: Setup Python
+    uses: actions/setup-python@v5
+    with:
+      python-version: ${{ inputs.python-version }}
+      cache: pip
+      cache-dependency-path: ${{ inputs.cache-dependency-path }}
+  - name: Install dependencies
+    shell: bash
+    run: 'set -euo pipefail
+
+      python -m pip install --upgrade pip
+
+      pip install -i "${{ inputs.pip-index-url }}" -r "${{ inputs.requirements-file }}"
+
+      '
+  - name: Ensure artifacts directory
+    shell: bash
+    run: 'mkdir -p artifacts
+
+      '

@@ -1,0 +1,458 @@
+"""清理服务
+
+实现媒体文件清理功能，支持移动、回收站、删除三种方式。
+"""
+
+from __future__ import annotations
+
+import json
+from datetime import datetime, timezone
+from typing import TYPE_CHECKING, Any, Dict, List, Optional, Set, Tuple
+
+from core.logging import get_biz_logger_adapter
+
+from ..models import (
+    CleanFileDetail,
+    CleanRequest,
+    CleanResult,
+    DuplicateGroup,
+    MediaFile,
+)
+
+if TYPE_CHECKING:
+    from .whitelist import WhitelistManager
+
+logger = get_biz_logger_adapter(__name__)
+
+
+class Cleaner:
+    """清理服务
+
+    支持三种清理方式：
+    - move: 移动到指定目录
+    - trash: 移动到回收站
+    - delete: 永久删除
+
+    特性：
+    - 容错处理：单个文件失败不影响其他文件
+    - 支持 dry_run 模式预览清理结果
+    - 支持导出重复文件列表为 JSON
+    - 支持白名单保护
+    """
+
+    def __init__(
+        self,
+        cloud115_ops: Optional[Any] = None,
+        whitelist_manager: Optional["WhitelistManager"] = None,
+    ) -> None:
+        """初始化清理服务
+
+        Args:
+            cloud115_ops: 115 网盘文件操作客户端（可选，用于实际执行清理）
+            whitelist_manager: 白名单管理器（可选，用于检查文件保护状态）
+        """
+        self._cloud115_ops = cloud115_ops
+        self._whitelist_manager = whitelist_manager
+        self._file_cache: Dict[str, MediaFile] = {}
+        self._group_cache: Dict[str, DuplicateGroup] = {}
+
+    def set_whitelist_manager(self, manager: "WhitelistManager") -> None:
+        """设置白名单管理器
+
+        Args:
+            manager: 白名单管理器
+        """
+        self._whitelist_manager = manager
+
+    def set_file_cache(self, files: List[MediaFile]) -> None:
+        """设置文件缓存，用于获取文件大小等信息
+
+        Args:
+            files: 媒体文件列表
+        """
+        self._file_cache = {f.file_id: f for f in files}
+
+    def set_group_cache(self, groups: List[DuplicateGroup]) -> None:
+        """设置重复组缓存，用于追踪受影响的组
+
+        Args:
+            groups: 重复组列表
+        """
+        self._group_cache = {g.group_id: g for g in groups}
+        # 同时更新文件缓存
+        for group in groups:
+            for f in group.files:
+                self._file_cache[f.file_id] = f
+
+    async def clean_files(
+        self,
+        request: CleanRequest,
+        file_cache: Optional[Dict[str, MediaFile]] = None,
+    ) -> CleanResult:
+        """执行清理操作
+
+        Args:
+            request: 清理请求
+            file_cache: 文件缓存（可选，用于获取文件大小）
+
+        Returns:
+            清理结果
+        """
+        if file_cache:
+            self._file_cache.update(file_cache)
+
+        # dry_run 模式：只预览不执行
+        if request.dry_run:
+            return await self._preview_clean(request)
+
+        result = CleanResult()
+        affected_groups: Set[str] = set()
+
+        # 先检查白名单
+        protected_file_ids: Set[str] = set()
+        if self._whitelist_manager is not None:
+            for file_id in request.file_ids:
+                file_info = self._file_cache.get(file_id)
+                if file_info:
+                    is_protected = await self._whitelist_manager.is_path_protected(file_info.path)
+                    if is_protected:
+                        protected_file_ids.add(file_id)
+
+        for file_id in request.file_ids:
+            # 获取文件信息
+            file_info = self._file_cache.get(file_id)
+            file_size = file_info.size if file_info else 0
+
+            # 检查白名单
+            if file_id in protected_file_ids:
+                result.skipped_count += 1
+                result.file_details.append(
+                    CleanFileDetail(
+                        file_id=file_id,
+                        path=file_info.path if file_info else "",
+                        name=file_info.name if file_info else "",
+                        size=file_size,
+                        status="skipped",
+                        reason="白名单保护",
+                    )
+                )
+                continue
+
+            try:
+                # 执行清理
+                success = await self._execute_clean(
+                    file_id=file_id,
+                    action=request.action,
+                    target_dir=request.target_dir,
+                )
+
+                if success:
+                    result.success_count += 1
+                    result.released_size += file_size
+                    result.file_details.append(
+                        CleanFileDetail(
+                            file_id=file_id,
+                            path=file_info.path if file_info else "",
+                            name=file_info.name if file_info else "",
+                            size=file_size,
+                            status="success",
+                        )
+                    )
+                    # 追踪受影响的组
+                    self._track_affected_group(file_id, affected_groups)
+                else:
+                    result.failed_count += 1
+                    result.failed_files.append(
+                        {
+                            "file_id": file_id,
+                            "error": "清理操作失败",
+                        }
+                    )
+                    result.file_details.append(
+                        CleanFileDetail(
+                            file_id=file_id,
+                            path=file_info.path if file_info else "",
+                            name=file_info.name if file_info else "",
+                            size=file_size,
+                            status="failed",
+                            reason="清理操作失败",
+                        )
+                    )
+
+            except Exception as e:
+                logger.fail("清理文件失败 - 文件ID=%s 错误=%s", file_id, str(e))
+                result.failed_count += 1
+                result.failed_files.append(
+                    {
+                        "file_id": file_id,
+                        "error": str(e),
+                    }
+                )
+                result.file_details.append(
+                    CleanFileDetail(
+                        file_id=file_id,
+                        path=file_info.path if file_info else "",
+                        name=file_info.name if file_info else "",
+                        size=file_size,
+                        status="failed",
+                        reason=str(e),
+                    )
+                )
+
+        result.affected_groups = list(affected_groups)
+        return result
+
+    def _track_affected_group(self, file_id: str, affected_groups: Set[str]) -> None:
+        """追踪受影响的重复组
+
+        Args:
+            file_id: 文件 ID
+            affected_groups: 受影响的组 ID 集合
+        """
+        for group_id, group in self._group_cache.items():
+            for f in group.files:
+                if f.file_id == file_id:
+                    affected_groups.add(group_id)
+                    return
+
+    async def _preview_clean(self, request: CleanRequest) -> CleanResult:
+        """预览清理结果（dry_run 模式）
+
+        生成详细的清理预览报告，包含：
+        - 将删除的文件列表
+        - 将释放的空间
+        - 受影响的重复组
+        - 白名单文件标记为"跳过"
+
+        Args:
+            request: 清理请求
+
+        Returns:
+            预览结果
+        """
+        result = CleanResult(is_dry_run=True)
+        affected_groups: Set[str] = set()
+
+        # 先检查白名单
+        protected_file_ids: Set[str] = set()
+        if self._whitelist_manager is not None:
+            for file_id in request.file_ids:
+                file_info = self._file_cache.get(file_id)
+                if file_info:
+                    is_protected = await self._whitelist_manager.is_path_protected(file_info.path)
+                    if is_protected:
+                        protected_file_ids.add(file_id)
+
+        for file_id in request.file_ids:
+            file_info = self._file_cache.get(file_id)
+
+            if file_info:
+                # 检查白名单
+                if file_id in protected_file_ids:
+                    result.skipped_count += 1
+                    result.file_details.append(
+                        CleanFileDetail(
+                            file_id=file_id,
+                            path=file_info.path,
+                            name=file_info.name,
+                            size=file_info.size,
+                            status="skipped",
+                            reason="白名单保护",
+                        )
+                    )
+                else:
+                    result.success_count += 1
+                    result.released_size += file_info.size
+                    result.file_details.append(
+                        CleanFileDetail(
+                            file_id=file_id,
+                            path=file_info.path,
+                            name=file_info.name,
+                            size=file_info.size,
+                            status="pending",
+                        )
+                    )
+                    # 追踪受影响的组
+                    self._track_affected_group(file_id, affected_groups)
+            else:
+                # 文件不在缓存中，标记为跳过
+                result.skipped_count += 1
+                result.file_details.append(
+                    CleanFileDetail(
+                        file_id=file_id,
+                        path="",
+                        name="",
+                        size=0,
+                        status="skipped",
+                        reason="文件信息不存在",
+                    )
+                )
+
+        result.affected_groups = list(affected_groups)
+        return result
+
+    async def _execute_clean(
+        self,
+        file_id: str,
+        action: str,
+        target_dir: Optional[str] = None,
+    ) -> bool:
+        """执行单个文件的清理操作
+
+        Args:
+            file_id: 文件 ID
+            action: 清理方式 (move/trash/delete)
+            target_dir: 移动目标目录 ID（仅 move 时使用，字符串格式的目录 ID）
+
+        Returns:
+            是否成功
+        """
+        if self._cloud115_ops is None:
+            # 没有实际的操作客户端，模拟成功
+            logger.detail("模拟清理文件 - 文件ID=%s 操作=%s", file_id, action)
+            return True
+
+        try:
+            if action == "move":
+                if not target_dir:
+                    logger.warning("移动操作缺少目标目录 - 文件ID=%s", file_id)
+                    return False
+                # target_dir 是目录 ID（字符串格式），转换为整数
+                try:
+                    target_cid = int(target_dir)
+                except ValueError:
+                    logger.warning("目标目录 ID 格式无效 - 文件ID=%s 目标=%s", file_id, target_dir)
+                    return False
+                return await self._cloud115_ops.move_file(file_id, target_cid)
+
+            elif action == "trash":
+                return await self._cloud115_ops.delete_file(file_id, to_recycle=True)
+
+            elif action == "delete":
+                return await self._cloud115_ops.delete_file(file_id, to_recycle=False)
+
+            else:
+                logger.warning("未知的清理操作 - 操作=%s", action)
+                return False
+
+        except Exception as e:
+            logger.fail("执行清理操作失败 - 文件ID=%s 操作=%s 错误=%s", file_id, action, str(e))
+            return False
+
+    def export_duplicates(
+        self,
+        groups: List[DuplicateGroup],
+        include_recommended: bool = False,
+    ) -> str:
+        """导出重复文件列表为 JSON
+
+        Args:
+            groups: 重复组列表
+            include_recommended: 是否包含推荐保留的文件
+
+        Returns:
+            JSON 字符串
+        """
+        export_data = {
+            "export_time": datetime.now(timezone.utc).replace(microsecond=0).isoformat(),
+            "total_groups": len(groups),
+            "total_files": 0,
+            "total_reclaimable_size": 0,
+            "groups": [],
+        }
+
+        for group in groups:
+            group_data = {
+                "group_id": group.group_id,
+                "media_title": group.media_title,
+                "media_id": group.media_id,
+                "media_type": group.media_type,
+                "match_type": group.match_type,
+                "is_exact_duplicate": group.is_exact_duplicate,
+                "file_count": group.file_count,
+                "total_size": group.total_size,
+                "reclaimable_size": group.reclaimable_size,
+                "recommended_file_id": group.recommended_file_id,
+                "files": [],
+            }
+
+            for f in group.files:
+                # 跳过推荐保留的文件（除非明确要求包含）
+                if not include_recommended and f.is_recommended:
+                    continue
+
+                file_data = {
+                    "file_id": f.file_id,
+                    "path": f.path,
+                    "name": f.name,
+                    "size": f.size,
+                    "sha1": f.sha1,
+                    "resolution": f.resolution,
+                    "codec": f.codec,
+                    "source": f.source,
+                    "quality_score": f.quality_score,
+                    "is_recommended": f.is_recommended,
+                    "is_adult": f.is_adult,
+                }
+                group_data["files"].append(file_data)
+                export_data["total_files"] += 1
+
+            export_data["total_reclaimable_size"] += group.reclaimable_size
+            export_data["groups"].append(group_data)
+
+        return json.dumps(export_data, ensure_ascii=False, indent=2)
+
+    def get_clean_recommendation(
+        self,
+        group: DuplicateGroup,
+    ) -> Tuple[List[str], str]:
+        """获取清理建议
+
+        对于 SHA1 完全重复（is_exact_duplicate=True），推荐删除所有副本只保留一个。
+        对于版本重复，推荐保留评分最高的版本。
+
+        Args:
+            group: 重复组
+
+        Returns:
+            (建议清理的文件 ID 列表, 建议说明)
+        """
+        files_to_clean: List[str] = []
+
+        for f in group.files:
+            if not f.is_recommended:
+                files_to_clean.append(f.file_id)
+
+        if group.is_exact_duplicate:
+            reason = f"SHA1 完全重复，建议删除 {len(files_to_clean)} 个副本"
+        else:
+            reason = f"版本重复，建议保留评分最高的版本（{group.recommended_file_id}）"
+
+        return files_to_clean, reason
+
+
+# 全局单例
+_cleaner: Optional[Cleaner] = None
+
+
+def get_cleaner() -> Cleaner:
+    """获取全局清理服务实例
+
+    自动注入真实的 115 客户端（如果已配置）
+    """
+    global _cleaner
+    if _cleaner is None:
+        try:
+            from ..factory import create_cleaner_with_client
+
+            _cleaner = create_cleaner_with_client()
+        except Exception as e:
+            logger.warning("创建带客户端的 Cleaner 失败，使用默认实例 - 错误=%s", str(e))
+            _cleaner = Cleaner()
+    return _cleaner
+
+
+def reset_cleaner() -> None:
+    """重置清理服务实例（用于配置更新后刷新）"""
+    global _cleaner
+    _cleaner = None

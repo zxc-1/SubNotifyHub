@@ -1,0 +1,297 @@
+name: CI / Main Smart Suite
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      force_full:
+        description: "Run full suite (unit+integration+contract+property)"
+        type: boolean
+        default: false
+
+concurrency:
+  group: ci-main-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  changes:
+    name: Detect changes
+    runs-on: ubuntu-latest
+    outputs:
+      docs_only: ${{ steps.detect.outputs.docs_only }}
+      ci_only: ${{ steps.detect.outputs.ci_only }}
+      tests_only: ${{ steps.detect.outputs.tests_only }}
+      run_lint: ${{ steps.detect.outputs.run_lint }}
+      run_unit: ${{ steps.detect.outputs.run_unit }}
+      run_integration: ${{ steps.detect.outputs.run_integration }}
+      run_contract: ${{ steps.detect.outputs.run_contract }}
+      run_property: ${{ steps.detect.outputs.run_property }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Detect changed files (no external action)
+        id: detect
+        shell: bash
+        run: |
+          set -euo pipefail
+
+          # workflow_dispatch: default to "broad" unless force_full=false and no diff base exists
+          if [[ "${GITHUB_EVENT_NAME}" == "workflow_dispatch" ]]; then
+            echo "docs_only=false" >> "$GITHUB_OUTPUT"
+            echo "ci_only=false" >> "$GITHUB_OUTPUT"
+            echo "tests_only=false" >> "$GITHUB_OUTPUT"
+            echo "run_lint=true" >> "$GITHUB_OUTPUT"
+            echo "run_unit=true" >> "$GITHUB_OUTPUT"
+            echo "run_integration=true" >> "$GITHUB_OUTPUT"
+            echo "run_contract=true" >> "$GITHUB_OUTPUT"
+            echo "run_property=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          before_sha="${{ github.event.before }}"
+          head_sha="${{ github.sha }}"
+
+          # If before_sha is empty (rare), fall back to HEAD~1
+          if [[ -z "${before_sha}" || "${before_sha}" == "0000000000000000000000000000000000000000" ]]; then
+            before_sha="$(git rev-parse "${head_sha}~1")"
+          fi
+
+          mapfile -t changed_files < <(git diff --name-only "$before_sha" "$head_sha" || true)
+
+          if [[ ${#changed_files[@]} -eq 0 ]]; then
+            echo "docs_only=false" >> "$GITHUB_OUTPUT"
+            echo "ci_only=false" >> "$GITHUB_OUTPUT"
+            echo "tests_only=false" >> "$GITHUB_OUTPUT"
+            echo "run_lint=true" >> "$GITHUB_OUTPUT"
+            echo "run_unit=true" >> "$GITHUB_OUTPUT"
+            echo "run_integration=true" >> "$GITHUB_OUTPUT"
+            echo "run_contract=true" >> "$GITHUB_OUTPUT"
+            echo "run_property=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          docs_only=true
+          ci_only=true
+          tests_only=true
+
+          touched_ci=false
+          touched_tests=false
+          touched_python=false
+          touched_deps=false
+          touched_integration_surface=false
+          touched_core=false
+
+          touched_contract_tests=false
+          touched_property_tests=false
+
+          for f in "${changed_files[@]}"; do
+            # docs only
+            case "$f" in
+              docs/*|*.md) ;;
+              *) docs_only=false ;;
+            esac
+
+            # CI only (GitHub workflows / actions)
+            case "$f" in
+              .github/*) ;;
+              *) ci_only=false ;;
+            esac
+
+            # tests only
+            case "$f" in
+              tests/*) ;;
+              *) tests_only=false ;;
+            esac
+
+            # classify
+            case "$f" in
+              .github/*) touched_ci=true ;;
+            esac
+
+            case "$f" in
+              tests/*) touched_tests=true ;;
+            esac
+
+            case "$f" in
+              *.py|pytest.ini|conftest.py|tests/conftest.py) touched_python=true ;;
+            esac
+
+            case "$f" in
+              pyproject.toml|requirements/*|Dockerfile|docker-compose.yaml) touched_deps=true ;;
+            esac
+
+            case "$f" in
+              tests/contract/*) touched_contract_tests=true ;;
+              tests/property/*|tests/test_*properties*.py) touched_property_tests=true ;;
+            esac
+
+            # "integration surface": areas that typically need integration coverage
+            case "$f" in
+              api/*|application/*|apps/*|crawler/*|core/*|domain/*|integrations/*|forward_bridge/*|bootstrap/*|docker-entrypoint.sh)
+                touched_integration_surface=true
+                ;;
+            esac
+
+            case "$f" in
+              core/*|domain/*|crawler/*)
+                touched_core=true
+                ;;
+            esac
+          done
+
+          # Decide plan (main should not always run full suite)
+          run_lint=false
+          run_unit=false
+          run_integration=false
+          run_contract=false
+          run_property=false
+
+          if [[ "$docs_only" == "true" ]]; then
+            # no-op
+            :
+          else
+            run_lint=true
+
+            # If only CI changed, run a smoke unit set to catch obvious breakage
+            if [[ "$ci_only" == "true" ]]; then
+              run_unit=true
+            else
+              # tests-only change: run the relevant suite(s)
+              if [[ "$tests_only" == "true" ]]; then
+                run_unit=true
+                # run integration if integration tests touched
+                if [[ "$touched_tests" == "true" && "$touched_integration_surface" == "true" ]]; then
+                  run_integration=true
+                fi
+                if [[ "$touched_contract_tests" == "true" ]]; then
+                  run_contract=true
+                fi
+                if [[ "$touched_property_tests" == "true" ]]; then
+                  run_property=true
+                fi
+              else
+                # code/deps change: run unit always
+                if [[ "$touched_python" == "true" || "$touched_deps" == "true" || "$touched_tests" == "true" ]]; then
+                  run_unit=true
+                fi
+                # integration when integration surface or deps changed
+                if [[ "$touched_integration_surface" == "true" || "$touched_deps" == "true" ]]; then
+                  run_integration=true
+                fi
+                # contract tests when deps/integrations changed
+                if [[ "$touched_deps" == "true" || "$touched_integration_surface" == "true" ]]; then
+                  run_contract=true
+                fi
+                # property tests are expensive; run only when they changed, core logic changed, or deps changed
+                if [[ "$touched_property_tests" == "true" || "$touched_core" == "true" || "$touched_deps" == "true" ]]; then
+                  run_property=true
+                fi
+              fi
+            fi
+          fi
+
+          echo "docs_only=$docs_only" >> "$GITHUB_OUTPUT"
+          echo "ci_only=$ci_only" >> "$GITHUB_OUTPUT"
+          echo "tests_only=$tests_only" >> "$GITHUB_OUTPUT"
+          echo "run_lint=$run_lint" >> "$GITHUB_OUTPUT"
+          echo "run_unit=$run_unit" >> "$GITHUB_OUTPUT"
+          echo "run_integration=$run_integration" >> "$GITHUB_OUTPUT"
+          echo "run_contract=$run_contract" >> "$GITHUB_OUTPUT"
+          echo "run_property=$run_property" >> "$GITHUB_OUTPUT"
+
+  lint:
+    name: lint / format
+    runs-on: ubuntu-latest
+    needs: changes
+    if: needs.changes.outputs.run_lint == 'true'
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python + deps
+        uses: ./.github/actions/setup-python-deps
+        with:
+          python-version: "3.12"
+          requirements-file: "requirements/requirements-dev.txt"
+
+      - name: Ruff
+        run: |
+          ruff check . --output-format=github
+          ruff format --check .
+
+  tests:
+    name: tests / targeted
+    runs-on: ubuntu-latest
+    needs: changes
+    timeout-minutes: 45
+    if: needs.changes.outputs.docs_only != 'true'
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python + deps
+        uses: ./.github/actions/setup-python-deps
+        with:
+          python-version: "3.12"
+          requirements-file: "requirements/requirements-dev.txt"
+
+      - name: Build pytest command
+        id: plan
+        shell: bash
+        env:
+          FORCE_FULL: ${{ github.event_name == 'workflow_dispatch' && inputs.force_full || 'false' }}
+        run: |
+          set -euo pipefail
+          mkdir -p artifacts
+
+          # workflow_dispatch override
+          force_full="${FORCE_FULL}"
+          if [[ "$force_full" == "true" ]]; then
+            echo "cmd=pytest -ra --durations=20 --junitxml=artifacts/junit-main-full.xml" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          args=(pytest -ra --durations=20)
+          targets=()
+
+          if [[ "${{ needs.changes.outputs.run_unit }}" == "true" ]]; then
+            targets+=(tests/unit)
+          fi
+          if [[ "${{ needs.changes.outputs.run_integration }}" == "true" ]]; then
+            targets+=(tests/integration)
+          fi
+          if [[ "${{ needs.changes.outputs.run_contract }}" == "true" ]]; then
+            targets+=(tests/contract)
+          fi
+          if [[ "${{ needs.changes.outputs.run_property }}" == "true" ]]; then
+            targets+=(tests/property)
+          fi
+
+          if [[ ${#targets[@]} -eq 0 ]]; then
+            echo "cmd=echo 'No tests selected by change detector.'" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          args+=("${targets[@]}")
+          args+=(--junitxml=artifacts/junit-main-targeted.xml)
+          printf -v cmd '%q ' "${args[@]}"
+          echo "cmd=${cmd}" >> "$GITHUB_OUTPUT"
+
+      - name: Run selected tests
+        shell: bash
+        run: ${{ steps.plan.outputs.cmd }}
+
+      - name: Upload test artifacts on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: main-test-artifacts
+          path: artifacts
+          if-no-files-found: ignore

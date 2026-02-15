@@ -1,0 +1,636 @@
+from __future__ import annotations
+
+import asyncio
+import re
+from typing import Any, Dict, List, Optional
+
+from core.logging import get_biz_logger
+from forward_bridge.http_client import have_token, mh_execute_subscription, mh_request_text
+from forward_bridge.subscriptions import (
+    SUB_CACHE,
+    build_subscribe_payload,
+    create_mediahelp_sub_task,  # type: ignore
+    refresh_sub_cache,
+)
+from integrations.tmdb_match import fetch_tmdb_detail, search_candidates_via_tmdb
+from ports.tg_bot_api import tg_answer_callback, tg_edit_message_kb, tg_send_message
+from settings.timeouts import TimeoutCategory, get_timeout
+
+from ...common.menu import _MENU_CB_PREFIX, _send_help_view, _send_link_menu, _send_lixian_menu, _send_main_menu
+from ...common.pick_ui import build_pick_keyboard, format_candidate_line
+from ...storage import create_pending_choice, init_db, toggle_lixian_dir_pick_mode
+from ..account import mediahelp_need_config_or_relogin_msg, send_account_panel
+from ..cloud115.commands import _handle_cmd_queue
+from ..cloud115.dir_browser import _start_dir_browser
+from ..cloud115.qr_login import handle_cloud115_qrcode_login
+from ..cloud115.service import persist_cloud115_dir_async
+from .ui import _fmt_season_brief
+
+biz = get_biz_logger(__name__)
+
+
+async def update_subscription_and_add_link(uuid: str, link: str) -> bool:
+    """Update subscription with a link then run it."""
+    if not uuid or not link:
+        return False
+    method = "POST"
+    path = f"/api/v1/subscription/update/{uuid}"
+    link_snip = (link[:120] + "…") if len(link) > 120 else link
+
+    try:
+        data = {"links": [link]}
+        status_code, _txt, snip = await mh_request_text(
+            method,
+            path,
+            json=data,
+            timeout=get_timeout(TimeoutCategory.MH_API),
+            text_snip_len=600,
+        )
+        if status_code not in (200, 204):
+            biz.warning(
+                f"⚠️ 更新 MediaHelp 订阅失败：HTTP 状态码={status_code}，响应={snip}。"
+                "可能原因：订阅 UUID 无效、MediaHelp 服务异常或网络问题。"
+                "影响：订阅可能未生效，链接未添加到订阅中",
+                stage="mh_update_subscription",
+                method=method,
+                path=path,
+                status_code=status_code,
+                sub_uuid=uuid,
+                link_snip=link_snip,
+                resp_snip=snip,
+            )
+            return False
+    except Exception:
+        biz.fail(
+            "❌ 更新订阅时发生错误：调用 MediaHelp API 更新订阅时发生异常。可能原因：网络问题、MediaHelp 服务不可用或请求超时。影响：订阅未更新，链接未添加",
+            stage="mh_update_subscription_exception",
+            method=method,
+            path=path,
+            sub_uuid=uuid,
+            link_snip=link_snip,
+            timeout_s=get_timeout(TimeoutCategory.MH_API),
+            exc_info=True,
+        )
+        return False
+
+    try:
+        await mh_execute_subscription(uuid)
+    except Exception:
+        biz.fail(
+            "❌ 执行订阅时发生错误：调用 MediaHelp API 执行订阅时发生异常。"
+            "可能原因：网络问题、MediaHelp 服务不可用或订阅配置异常。"
+            "影响：订阅已更新但未立即执行，将在下次定时任务时执行",
+            stage="mh_execute_subscription_exception",
+            sub_uuid=uuid,
+            timeout_s=get_timeout(TimeoutCategory.MH_API),
+            exc_info=True,
+        )
+    return True
+
+
+async def _ensure_sub_title(ent: Dict[str, Any]) -> None:
+    """Fill missing subscription name in cache via TMDB."""
+    if not isinstance(ent, dict):
+        return
+    if str(ent.get("name") or "").strip():
+        return
+    try:
+        tid = int(ent.get("tmdb_id") or 0)
+    except Exception:
+        biz.detail("ℹ️ 解析 tmdb_id 失败：无法从订阅条目中提取 TMDB ID。可能原因：条目数据格式异常。影响：无法获取 TMDB 详情来填充标题")
+        tid = 0
+    if tid <= 0:
+        return
+    prefer = str(ent.get("media_type") or "").strip().lower() or None
+    try:
+        detail = await fetch_tmdb_detail(tid, prefer_media_type=prefer)
+    except Exception:
+        biz.detail(
+            "ℹ️ 获取 TMDB 详情失败：无法从 TMDB 获取订阅的标题信息。"
+            "可能原因：TMDB API 不可用、网络问题或 TMDB ID 无效。"
+            "影响：订阅标题将保持为空或使用 TMDB ID 显示"
+        )
+        detail = None
+    if detail:
+        ent["name"] = str(detail.get("title") or ent.get("name") or "").strip()
+        if ent.get("year") in (None, "", 0):
+            ent["year"] = detail.get("year")
+
+
+async def process_menu_callback(cb: Dict[str, Any]) -> None:
+    """Handle callbacks from tg_bot.common.menu (prefix tgm:)."""
+    data = str(cb.get("data") or "").strip()
+    cbid = str(cb.get("id") or "").strip()
+    msg = cb.get("message") or {}
+    chat = (msg or {}).get("chat") or {}
+    frm = cb.get("from") or {}
+    chat_id = int((chat or {}).get("id") or 0)
+    user_id = int((frm or {}).get("id") or 0)
+    chat_type = str((chat or {}).get("type") or "")
+    message_id = int((msg or {}).get("message_id") or 0)
+
+    try:
+        rest = data[len(_MENU_CB_PREFIX) :]
+        parts = rest.split(":", 2)
+        kind = (parts[0] or "").strip()
+        act = (parts[1] or "").strip() if len(parts) > 1 else ""
+        arg = (parts[2] or "").strip() if len(parts) > 2 else ""
+    except Exception:
+        biz.detail("ℹ️ 解析菜单回调参数失败：无法从回调数据中提取操作参数。可能原因：回调数据格式不正确。影响：将返回参数错误提示")
+        await tg_answer_callback(cbid, "参数错误")
+        return
+
+    if kind == "go":
+        await tg_answer_callback(cbid, "")
+        if act in ("main", "start"):
+            await _send_main_menu(chat_id, user_id, edit_message_id=message_id)
+            return
+        if act == "lixian":
+            await _send_lixian_menu(chat_id, user_id, edit_message_id=message_id)
+            return
+        if act == "link":
+            await _send_link_menu(chat_id, user_id, edit_message_id=message_id)
+            return
+        if act == "hotlist":
+            # Keep menu routing centralized: jump to the Hotlist interactive menu.
+            # Import locally to avoid circular deps.
+            from tg_bot.features.hotlist.ui import show_hotlist_root
+
+            # NOTE: show_hotlist_root does not take a `page` argument.
+            await show_hotlist_root(chat_id=chat_id, user_id=user_id, chat_type=str(chat_type or ""), message_id=message_id)
+            return
+        if act == "account":
+            await send_account_panel(chat_id, user_id, edit_message_id=message_id)
+            return
+        if act == "help":
+            await _send_help_view(chat_id, user_id, edit_message_id=message_id)
+            return
+        await tg_answer_callback(cbid, "未知页面")
+        return
+
+    if kind == "noop":
+        await tg_answer_callback(cbid, "")
+        return
+    if kind == "sub":
+        try:
+            tid = int(act or 0)
+        except Exception:
+            biz.detail("ℹ️ 解析 tid 失败：无法将回调参数转换为 TMDB ID。可能原因：参数格式不正确。影响：将使用默认值 0")
+            tid = 0
+        try:
+            back_page = int(arg or 1)
+        except Exception:
+            biz.detail("ℹ️ 解析 back_page 失败：无法将回调参数转换为页码。可能原因：参数格式不正确。影响：将使用默认页码 1")
+            back_page = 1
+        await send_sub_detail(chat_id, user_id, tid, back_page=back_page, edit_message_id=message_id)
+        return
+
+    if kind == "run":
+        await tg_answer_callback(cbid, "执行中…")
+        await handle_cmd_run(chat_id, [act])
+        return
+
+    if kind != "act":
+        await tg_answer_callback(cbid, "未知操作")
+        return
+
+    await tg_answer_callback(cbid, "")
+    if act == "chatid":
+        await tg_send_message(chat_id, f"Chat ID: {chat_id}\nUser ID: {user_id}\nChatType: {chat_type}")
+        return
+    if act == "115login":
+        if chat_type and chat_type != "private":
+            await tg_send_message(chat_id, "⚠️ 为保护 Cookie，请在私聊中使用 115 扫码登录。")
+            return
+        await handle_cloud115_qrcode_login(chat_id, user_id)
+        return
+    if act == "dir":
+        await _start_dir_browser(chat_id, user_id, edit_message_id=message_id)
+        return
+    if act == "dirreset":
+        try:
+            ok = await persist_cloud115_dir_async("0", "115 默认目录")
+        except Exception:
+            biz.detail("ℹ️ 重置目录失败：无法将 115 目录设置重置为默认值。可能原因：配置文件权限不足或磁盘 I/O 错误。影响：目录设置未更改")
+            ok = False
+        await tg_send_message(chat_id, "✅ 已恢复为 115 默认目录" if ok else "❌ 保存失败：请检查 /data/.env 权限")
+        return
+    if act == "dirpick":
+        mode = await asyncio.to_thread(toggle_lixian_dir_pick_mode, user_id)
+        # Refresh menu in-place
+        await _send_lixian_menu(chat_id, user_id, edit_message_id=message_id)
+        tip = "🧭 已开启：提交前弹出目录选择" if mode == "ask" else "🧭 已关闭：使用默认目录直接提交"
+        await tg_send_message(chat_id, tip)
+        return
+    if act == "queue":
+        await _handle_cmd_queue(chat_id)
+        return
+    if act == "sub":
+        try:
+            p = int(arg or 1)
+        except Exception:
+            biz.detail("ℹ️ 解析页码失败：无法将回调参数转换为订阅列表页码。可能原因：参数格式不正确。影响：将使用默认页码 1")
+            p = 1
+        await send_sub_menu(chat_id, user_id, page=p, edit_message_id=message_id)
+        return
+    if act == "runmenu":
+        try:
+            p = int(arg or 1)
+        except Exception:
+            biz.detail("ℹ️ 解析页码失败：无法将回调参数转换为执行菜单页码。可能原因：参数格式不正确。影响：将使用默认页码 1")
+            p = 1
+        await send_run_menu(chat_id, user_id, page=p, edit_message_id=message_id)
+        return
+
+    # Help views for binding/mapping are handled in share_flow to avoid circular imports
+    if act in {"bind_help", "map_help", "unbind_help"}:
+        from ..share.views import render_link_help_view  # local import
+
+        await render_link_help_view(chat_id, user_id, message_id, act)
+        return
+
+    await tg_send_message(chat_id, "未识别按钮操作")
+
+
+async def handle_cmd_sub(chat_id: int) -> None:
+    """Show subscription list (interactive)."""
+    await send_sub_menu(chat_id, 0, page=1, edit_message_id=None)
+
+
+# -----------------------------
+# MediaHelp subscription menus
+# -----------------------------
+
+_SUB_PAGE_SIZE = 8
+
+# Inline keyboard layout: show only titles and arrange horizontally.
+# 2 columns is the safest on mobile (iOS/Android) while keeping text readable.
+_SUB_MENU_COLS = 2
+
+
+def _short_btn(text: str, *, max_len: int = 18) -> str:
+    """Shorten button text for multi-column inline keyboards."""
+    s = (text or "").strip()
+    if not s:
+        return "(未命名)"
+    if len(s) <= max_len:
+        return s
+    return s[: max(1, max_len - 1)] + "…"
+
+
+def _kb_pack(btns: List[Dict[str, str]], cols: int) -> List[List[Dict[str, str]]]:
+    """Pack buttons into rows with up to `cols` columns."""
+    rows: List[List[Dict[str, str]]] = []
+    cur: List[Dict[str, str]] = []
+    for b in btns:
+        cur.append(b)
+        if len(cur) >= max(1, int(cols or 1)):
+            rows.append(cur)
+            cur = []
+    if cur:
+        rows.append(cur)
+    return rows
+
+
+def _sub_title(ent: Dict[str, Any], tmdb_id: int) -> str:
+    name = str((ent or {}).get("name") or (ent or {}).get("title") or "").strip()
+    if not name:
+        name = f"TMDB {tmdb_id}"
+    return name
+
+
+def _sub_meta(ent: Dict[str, Any]) -> str:
+    year = str((ent or {}).get("year") or "").strip()
+    media_type = str((ent or {}).get("media_type") or (ent or {}).get("type") or "").strip().lower()
+    if media_type == "tv":
+        mt = "剧"
+    elif media_type == "movie":
+        mt = "电影"
+    elif media_type:
+        mt = media_type
+    else:
+        mt = ""
+    parts = []
+    if year:
+        parts.append(year)
+    if mt:
+        parts.append(mt)
+    season = _fmt_season_brief(ent)
+    if season:
+        parts.append(season.replace("（", "").replace("）", ""))
+    return " · ".join([p for p in parts if p])
+
+
+def _clamp_page(page: int, total: int, page_size: int) -> tuple[int, int]:
+    pages = max(1, (total + page_size - 1) // page_size)
+    if page < 1:
+        page = 1
+    if page > pages:
+        page = pages
+    return page, pages
+
+
+async def send_sub_menu(
+    chat_id: int,
+    user_id: int,
+    *,
+    page: int = 1,
+    edit_message_id: Optional[int] = None,
+) -> None:
+    """Render subscription list menu."""
+    if not have_token():
+        await tg_send_message(chat_id, mediahelp_need_config_or_relogin_msg())
+        return
+
+    try:
+        await refresh_sub_cache(force=False)
+    except Exception:
+        biz.detail(
+            "ℹ️ 刷新订阅缓存失败：无法从 MediaHelp 获取最新订阅列表。可能原因：MediaHelp API 不可用或网络问题。影响：将使用可能过期的缓存数据显示订阅列表"
+        )
+
+    items = list((SUB_CACHE or {}).items())
+    # sort by name then tmdb_id (stable)
+    items.sort(key=lambda kv: (_sub_title(kv[1], int(kv[0])).lower(), int(kv[0])))
+
+    total = len(items)
+    page, pages = _clamp_page(int(page or 1), total, _SUB_PAGE_SIZE)
+
+    start = (page - 1) * _SUB_PAGE_SIZE
+    chunk = items[start : start + _SUB_PAGE_SIZE]
+
+    # Keep message body minimal; the inline keyboard is the primary UI.
+    lines: List[str] = [f"📋 订阅列表（第 {page}/{pages} 页，共 {total} 条）", "请选择："]
+    if not chunk:
+        lines.append("（空）")
+
+    # Buttons: title-only, packed horizontally.
+    btns: List[Dict[str, str]] = []
+    for tid, ent in chunk:
+        tid_i = int(tid)
+        # SUB_CACHE values are keyed by tmdb_id but may not redundantly store it.
+        # _ensure_sub_title expects tmdb_id to be present in the entry.
+        if isinstance(ent, dict) and not ent.get("tmdb_id"):
+            ent["tmdb_id"] = tid_i
+        # Try to fill missing names via TMDB so the menu can show a real title.
+        try:
+            await _ensure_sub_title(ent)
+        except Exception:
+            biz.detail("ℹ️ 确保订阅标题失败：无法为订阅条目填充 TMDB 标题。可能原因：TMDB API 不可用或网络问题。影响：该订阅将显示为 TMDB ID 而非标题")
+            pass
+        title = _sub_title(ent, tid_i)
+        btns.append({"text": _short_btn(title, max_len=18), "callback_data": f"{_MENU_CB_PREFIX}sub:{tid_i}:{page}"})
+
+    kb_rows: List[List[Dict[str, str]]] = _kb_pack(btns, _SUB_MENU_COLS)
+
+    nav_row: List[Dict[str, str]] = []
+    if page > 1:
+        nav_row.append({"text": "⬅️ 上一页", "callback_data": f"{_MENU_CB_PREFIX}act:sub:{page - 1}"})
+    if page < pages:
+        nav_row.append({"text": "➡️ 下一页", "callback_data": f"{_MENU_CB_PREFIX}act:sub:{page + 1}"})
+    if nav_row:
+        kb_rows.append(nav_row)
+
+    kb_rows.append([{"text": "⬅️ 返回", "callback_data": f"{_MENU_CB_PREFIX}go:link"}])
+    kb = {"inline_keyboard": kb_rows}
+
+    text = "\n".join(lines)
+    if edit_message_id:
+        await tg_edit_message_kb(chat_id, edit_message_id, text, reply_markup=kb)
+    else:
+        await tg_send_message(chat_id, text, reply_markup=kb)
+
+
+async def send_sub_detail(
+    chat_id: int,
+    user_id: int,
+    tmdb_id: int,
+    *,
+    back_page: int = 1,
+    edit_message_id: Optional[int] = None,
+) -> None:
+    """Show subscription detail view."""
+    if not have_token():
+        await tg_send_message(chat_id, mediahelp_need_config_or_relogin_msg())
+        return
+
+    try:
+        await refresh_sub_cache(force=False)
+    except Exception:
+        biz.detail(
+            "ℹ️ 刷新订阅缓存失败：无法从 MediaHelp 获取最新订阅列表。可能原因：MediaHelp API 不可用或网络问题。影响：将使用可能过期的缓存数据显示订阅详情"
+        )
+
+    tid = int(tmdb_id or 0)
+    ent = (SUB_CACHE or {}).get(tid) or {}
+    uuid = str(ent.get("uuid") or "").strip()
+    title = _sub_title(ent, tid)
+    meta = _sub_meta(ent)
+
+    lines = ["🧾 订阅详情", f"🎬 {title}"]
+    if meta:
+        lines.append(f"ℹ️ {meta}")
+    lines.append(f"🆔 TMDB：{tid}")
+    if uuid:
+        lines.append(f"🔑 UUID：{uuid}")
+    else:
+        lines.append("⚠️ UUID 缺失（可能需要刷新订阅缓存）")
+
+    kb = {
+        "inline_keyboard": [
+            [
+                {"text": "▶️ 执行订阅", "callback_data": f"{_MENU_CB_PREFIX}run:{tid}"},
+                {"text": "⬅️ 返回列表", "callback_data": f"{_MENU_CB_PREFIX}act:sub:{int(back_page or 1)}"},
+            ],
+            [{"text": "⬅️ 返回", "callback_data": f"{_MENU_CB_PREFIX}go:link"}],
+        ]
+    }
+
+    text = "\n".join(lines)
+    if edit_message_id:
+        await tg_edit_message_kb(chat_id, edit_message_id, text, reply_markup=kb)
+    else:
+        await tg_send_message(chat_id, text, reply_markup=kb)
+
+
+async def send_run_menu(
+    chat_id: int,
+    user_id: int,
+    *,
+    page: int = 1,
+    edit_message_id: Optional[int] = None,
+) -> None:
+    """Render 'execute subscription' menu."""
+    if not have_token():
+        await tg_send_message(chat_id, mediahelp_need_config_or_relogin_msg())
+        return
+
+    try:
+        await refresh_sub_cache(force=False)
+    except Exception:
+        biz.detail(
+            "ℹ️ 刷新订阅缓存失败：无法从 MediaHelp 获取最新订阅列表。可能原因：MediaHelp API 不可用或网络问题。影响：将使用可能过期的缓存数据显示执行菜单"
+        )
+
+    items = list((SUB_CACHE or {}).items())
+    items.sort(key=lambda kv: (_sub_title(kv[1], int(kv[0])).lower(), int(kv[0])))
+
+    total = len(items)
+    page, pages = _clamp_page(int(page or 1), total, _SUB_PAGE_SIZE)
+
+    start = (page - 1) * _SUB_PAGE_SIZE
+    chunk = items[start : start + _SUB_PAGE_SIZE]
+
+    # Keep message body minimal; the inline keyboard is the primary UI.
+    lines: List[str] = [f"▶️ 执行订阅（第 {page}/{pages} 页，共 {total} 条）", "请选择："]
+    if not chunk:
+        lines.append("（空）")
+
+    # Buttons: title-only, packed horizontally.
+    btns: List[Dict[str, str]] = []
+    for tid, ent in chunk:
+        tid_i = int(tid)
+        if isinstance(ent, dict) and not ent.get("tmdb_id"):
+            ent["tmdb_id"] = tid_i
+        # Try to fill missing names via TMDB so the menu can show a real title.
+        try:
+            await _ensure_sub_title(ent)
+        except Exception:
+            biz.detail("ℹ️ 确保订阅标题失败：无法为订阅条目填充 TMDB 标题。可能原因：TMDB API 不可用或网络问题。影响：该订阅将显示为 TMDB ID 而非标题")
+            pass
+        title = _sub_title(ent, tid_i)
+        btns.append({"text": _short_btn(title, max_len=18), "callback_data": f"{_MENU_CB_PREFIX}run:{tid_i}"})
+
+    kb_rows: List[List[Dict[str, str]]] = _kb_pack(btns, _SUB_MENU_COLS)
+
+    nav_row: List[Dict[str, str]] = []
+    if page > 1:
+        nav_row.append({"text": "⬅️ 上一页", "callback_data": f"{_MENU_CB_PREFIX}act:runmenu:{page - 1}"})
+    if page < pages:
+        nav_row.append({"text": "➡️ 下一页", "callback_data": f"{_MENU_CB_PREFIX}act:runmenu:{page + 1}"})
+    if nav_row:
+        kb_rows.append(nav_row)
+
+    kb_rows.append([{"text": "⬅️ 返回", "callback_data": f"{_MENU_CB_PREFIX}go:link"}])
+    kb = {"inline_keyboard": kb_rows}
+
+    text = "\n".join(lines)
+    if edit_message_id:
+        await tg_edit_message_kb(chat_id, edit_message_id, text, reply_markup=kb)
+    else:
+        await tg_send_message(chat_id, text, reply_markup=kb)
+
+
+# Backward-compatible aliases (older callbacks referenced these names)
+async def _send_sub_menu(chat_id: int, user_id: int, *, page: int = 1, edit_message_id: Optional[int] = None) -> None:
+    await send_sub_menu(chat_id, user_id, page=page, edit_message_id=edit_message_id)
+
+
+async def _send_run_menu(chat_id: int, user_id: int, *, page: int = 1, edit_message_id: Optional[int] = None) -> None:
+    await send_run_menu(chat_id, user_id, page=page, edit_message_id=edit_message_id)
+
+
+async def handle_cmd_run(chat_id: int, args: List[str]) -> None:
+    if not args:
+        await tg_send_message(chat_id, "用法：/run <tmdb_id>")
+        return
+    try:
+        tid = int(re.findall(r"\d+", args[0])[0])
+    except Exception:
+        biz.detail("ℹ️ 解析 tmdb_id 失败：无法从命令参数中提取 TMDB ID。可能原因：参数格式不正确或不包含数字。影响：将返回参数错误提示")
+        tid = 0
+    if tid <= 0:
+        await tg_send_message(chat_id, "❌ 参数错误：tmdb_id")
+        return
+
+    if not have_token():
+        await tg_send_message(chat_id, mediahelp_need_config_or_relogin_msg())
+        return
+
+    await refresh_sub_cache(force=False)
+    ent = SUB_CACHE.get(tid)
+    uuid = str((ent or {}).get("uuid") or "").strip()
+    if not uuid:
+        await tg_send_message(chat_id, f"❌ 找不到订阅：{tid}")
+        return
+
+    await tg_send_message(chat_id, f"▶️ 正在执行：{tid} …")
+    try:
+        await mh_execute_subscription(uuid)
+        await tg_send_message(chat_id, "✅ 已触发执行")
+    except Exception as e:
+        await tg_send_message(chat_id, f"⚠️ 执行失败：{e}")
+
+
+async def handle_cmd_search(chat_id: int, user_id: int, query: str, *, do_subscribe: bool = True) -> None:
+    q = (query or "").strip()
+    if not q:
+        await tg_send_message(chat_id, "用法：/search <关键词> 或 /s <关键词>")
+        return
+
+    # Search TMDB candidates
+    cands = await search_candidates_via_tmdb(q, max_candidates=8)
+    if not cands:
+        await tg_send_message(chat_id, "📭 未找到匹配的 TMDB 条目")
+        return
+
+    cands_dict = [
+        {
+            "tmdb_id": int(c.tmdb_id),
+            "media_type": str(c.media_type),
+            "title": c.title,
+            "year": c.year,
+            "rating": (c.extra or {}).get("rating") if isinstance(c.extra, dict) else None,
+        }
+        for c in cands
+    ]
+
+    lines = ["🔎 TMDB 搜索结果："]
+    for i, c in enumerate(cands_dict):
+        lines.append(format_candidate_line(i, c))
+
+    if not do_subscribe:
+        await tg_send_message(chat_id, "\n".join(lines))
+        return
+
+    if not have_token():
+        await tg_send_message(chat_id, mediahelp_need_config_or_relogin_msg())
+        return
+
+    # If only one hit, subscribe directly.
+    if len(cands_dict) == 1:
+        c0 = cands_dict[0]
+        p = await build_subscribe_payload(
+            tmdbid=(c0.get("tmdb_id")),
+            name=(c0.get("title")),
+            type=(c0.get("media_type")),
+            year=(c0.get("year")),
+            season=None,
+            source_tag="🔍 搜索订阅",
+            source_label="关键词",
+            source_value=str(q or ""),
+        )
+        ok, detail = await create_mediahelp_sub_task(p)
+        if ok:
+            await tg_send_message(chat_id, f"✅ 已创建订阅\n- TMDB：{p.tmdbid}\n- 标题：{p.name or ''}")
+        else:
+            await tg_send_message(chat_id, f"⚠️ 创建订阅失败：{detail}")
+        return
+
+    await asyncio.to_thread(init_db)
+    token = await asyncio.to_thread(
+        create_pending_choice,
+        chat_id=chat_id,
+        user_id=user_id,
+        share_url=f"quick_sub:{q}",
+        share_code="",
+        receive_code="",
+        season=None,
+        evidence_title=str(q or ""),
+        evidence_year=None,
+        evidence_media_type=str((cands_dict[0].get("media_type") if isinstance(cands_dict, list) and cands_dict else "") or ""),
+        candidates=cands_dict,
+    )
+    header = "🧩 请选择要订阅的条目：\n\n" + "\n".join(lines)
+    kb = build_pick_keyboard(token, cands_dict)
+    await tg_send_message(chat_id, header, reply_markup=kb)
