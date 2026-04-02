@@ -216,8 +216,8 @@ services/dedup/services/notifier.py::_send_telegram
 services/dedup/services/scanner_finalize.py::run_scan
 services/dedup/services/scanner_sources.py::_consume_emby_items
 services/dedup/services/scanner_sources.py::_load_emby_context
-services/dedup/services/scanner_sources.py::scan_cloud115
-services/dedup/services/scanner_sources.py::scan_emby
+services/dedup/services/scanner_sources_cloud115.py::scan_cloud115_source
+services/dedup/services/scanner_sources_emby.py::scan_emby_source
 services/dedup/services/scheduler.py::_execute_scheduled_task
 services/dedup/services/scheduler.py::_scheduler_loop
 services/dedup/services/whitelist.py::_load_data
@@ -240,13 +240,13 @@ services/hotlist/usecases.py::list_subscriptions
 services/hotlist/usecases.py::patch_subscription
 services/mediahelp/usecases.py::login
 services/mediahelp/usecases.py::test
+services/pages/dashboard/assemblers.py::build_weekly_from_recent_items
+services/pages/dashboard/providers_emby.py::load_emby_recent_added
+services/pages/dashboard/providers_health.py::get_service_health
 services/pages/dashboard_discovery_loader.py::_load_provider_data
 services/pages/dashboard_recent_loader.py::_build_poster_wall
 services/pages/dashboard_recent_loader.py::_build_push_items
 services/pages/dashboard_recent_loader.py::_load_recent_items
-services/pages/dashboard_service_loader.py::_build_weekly_from_recent_items
-services/pages/dashboard_service_loader.py::_get_service_health
-services/pages/dashboard_service_loader.py::_load_emby_recent_added
 services/pages/dashboard_service_loader.py::load_dashboard_service_context
 services/pages/dashboard_watch_loader.py::_load_emby_watching
 services/pages/usecases.py::<module>
