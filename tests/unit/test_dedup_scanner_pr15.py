@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import importlib
+from types import ModuleType, SimpleNamespace
 from typing import Any
 
 import pytest
@@ -10,6 +11,20 @@ def _make_scanner():
     from services.dedup.services.scanner import MediaScanner
 
     return MediaScanner.__new__(MediaScanner)
+
+
+def _raise_stale(name: str):
+    def _raiser(*_args: Any, **_kwargs: Any) -> Any:
+        raise AssertionError(f"stale alias should not be used: {name}")
+
+    return _raiser
+
+
+def _raise_stale_async(name: str):
+    async def _raiser(*_args: Any, **_kwargs: Any) -> Any:
+        raise AssertionError(f"stale alias should not be used: {name}")
+
+    return _raiser
 
 
 def test_pr15_exact_name_modules_exist() -> None:
@@ -113,3 +128,95 @@ def test_media_scanner_sync_wrappers_delegate(
     assert seen["args"][0] is scanner
     assert seen["args"][1:] == args
     assert seen["kwargs"] == kwargs
+
+
+@pytest.mark.asyncio
+async def test_media_scanner_source_wrappers_use_live_scanner_sources_module(monkeypatch: pytest.MonkeyPatch) -> None:
+    scanner = _make_scanner()
+    sources_module = importlib.import_module("services.dedup.services.scanner_sources")
+    services_package = importlib.import_module("services.dedup.services")
+    seen: dict[str, Any] = {}
+    cloud_marker = object()
+    emby_marker = object()
+    parse_marker = object()
+
+    async def _fake_scan_cloud115(*call_args: Any, **call_kwargs: Any) -> object:
+        seen["cloud_args"] = call_args
+        seen["cloud_kwargs"] = call_kwargs
+        return cloud_marker
+
+    async def _fake_scan_emby(*call_args: Any, **call_kwargs: Any) -> object:
+        seen["emby_args"] = call_args
+        seen["emby_kwargs"] = call_kwargs
+        return emby_marker
+
+    def _fake_parse_115_item(*call_args: Any, **call_kwargs: Any) -> object:
+        seen["parse_args"] = call_args
+        seen["parse_kwargs"] = call_kwargs
+        return parse_marker
+
+    stale_sources = ModuleType("services.dedup.services.scanner_sources")
+    stale_sources.scan_cloud115 = _raise_stale_async("scanner_sources.scan_cloud115")
+    stale_sources.scan_emby = _raise_stale_async("scanner_sources.scan_emby")
+    stale_sources.parse_115_item = _raise_stale("scanner_sources.parse_115_item")
+
+    with monkeypatch.context() as scoped:
+        scoped.setattr(sources_module, "scan_cloud115", _fake_scan_cloud115)
+        scoped.setattr(sources_module, "scan_emby", _fake_scan_emby)
+        scoped.setattr(sources_module, "parse_115_item", _fake_parse_115_item)
+        scoped.setattr(services_package, "scanner_sources", stale_sources)
+
+        cloud_result = await scanner._scan_cloud115("task-cloud", "options-cloud", progress_callback="cb-cloud")
+        emby_result = await scanner._scan_emby("task-emby", "options-emby", progress_callback="cb-emby")
+        parse_result = scanner._parse_115_item({"fid": "1"}, parent_cid=7)
+
+    assert cloud_result is cloud_marker
+    assert seen["cloud_args"] == (scanner, "task-cloud", "options-cloud")
+    assert seen["cloud_kwargs"] == {"progress_callback": "cb-cloud"}
+    assert emby_result is emby_marker
+    assert seen["emby_args"] == (scanner, "task-emby", "options-emby")
+    assert seen["emby_kwargs"] == {"progress_callback": "cb-emby"}
+    assert parse_result is parse_marker
+    assert seen["parse_args"] == (scanner, {"fid": "1"})
+    assert seen["parse_kwargs"] == {"parent_cid": 7}
+
+
+@pytest.mark.asyncio
+async def test_scanner_collect_uses_live_scanner_sources_module(monkeypatch: pytest.MonkeyPatch) -> None:
+    collect_module = importlib.import_module("services.dedup.services.scanner_collect")
+    sources_module = importlib.import_module("services.dedup.services.scanner_sources")
+    services_package = importlib.import_module("services.dedup.services")
+    seen: dict[str, Any] = {}
+
+    async def _fake_scan_cloud115(*call_args: Any, **call_kwargs: Any) -> list[str]:
+        seen["cloud_args"] = call_args
+        seen["cloud_kwargs"] = call_kwargs
+        return ["cloud"]
+
+    async def _fake_scan_emby(*call_args: Any, **call_kwargs: Any) -> list[str]:
+        seen["emby_args"] = call_args
+        seen["emby_kwargs"] = call_kwargs
+        return ["emby"]
+
+    stale_sources = ModuleType("services.dedup.services.scanner_sources")
+    stale_sources.scan_cloud115 = _raise_stale_async("scanner_sources.scan_cloud115")
+    stale_sources.scan_emby = _raise_stale_async("scanner_sources.scan_emby")
+
+    scanner = object()
+    options = SimpleNamespace(target="all")
+
+    with monkeypatch.context() as scoped:
+        scoped.setattr(sources_module, "scan_cloud115", _fake_scan_cloud115)
+        scoped.setattr(sources_module, "scan_emby", _fake_scan_emby)
+        scoped.setattr(services_package, "scanner_sources", stale_sources)
+
+        collect_module = importlib.reload(collect_module)
+        result = await collect_module._scan_by_target(scanner, "task-all", options, "cb-all")
+
+    importlib.reload(collect_module)
+
+    assert result == ["cloud", "emby"]
+    assert seen["cloud_args"] == (scanner, "task-all", options, "cb-all")
+    assert seen["cloud_kwargs"] == {}
+    assert seen["emby_args"] == (scanner, "task-all", options, "cb-all")
+    assert seen["emby_kwargs"] == {}

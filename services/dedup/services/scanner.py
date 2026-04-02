@@ -9,6 +9,7 @@ Validates: Requirements 1.1-1.12, 16.1-16.6
 from __future__ import annotations
 
 import asyncio
+from importlib import import_module
 import re
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
@@ -87,6 +88,10 @@ def extract_media_id_from_path(path: str) -> Optional[str]:
         return f"imdb:{imdb_match.group(1)}"
 
     return None
+
+
+def _scanner_sources_module():
+    return import_module("services.dedup.services.scanner_sources")
 
 
 def detect_resolution(path: str) -> Optional[str]:
@@ -328,9 +333,12 @@ class MediaScanner:
         progress_callback: Optional[Callable[[ScanTaskStatus], None]] = None,
     ) -> List[MediaFile]:
         """扫描 115 网盘文件。"""
-        from . import scanner_sources
-
-        return await scanner_sources.scan_cloud115(self, task_id, options, progress_callback=progress_callback)
+        return await _scanner_sources_module().scan_cloud115(
+            self,
+            task_id,
+            options,
+            progress_callback=progress_callback,
+        )
 
     async def _scan_emby(
         self,
@@ -339,15 +347,16 @@ class MediaScanner:
         progress_callback: Optional[Callable[[ScanTaskStatus], None]] = None,
     ) -> List[MediaFile]:
         """扫描 Emby 媒体库。"""
-        from . import scanner_sources
-
-        return await scanner_sources.scan_emby(self, task_id, options, progress_callback=progress_callback)
+        return await _scanner_sources_module().scan_emby(
+            self,
+            task_id,
+            options,
+            progress_callback=progress_callback,
+        )
 
     def _parse_115_item(self, item: dict, parent_cid: int = 0) -> MediaFile:
         """解析 115 API 返回的文件项。"""
-        from . import scanner_sources
-
-        return scanner_sources.parse_115_item(self, item, parent_cid=parent_cid)
+        return _scanner_sources_module().parse_115_item(self, item, parent_cid=parent_cid)
 
 
 # 全局单例
