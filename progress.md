@@ -2838,3 +2838,16 @@
 - Current outcome:
   - `PR-A1`：active ledger 主表不再回写 removed / retired 语义
   - 后续只要有人把 `已删除 / 已退场` 或已退场 shim 路径重新塞回主表，contract 就会直接报警
+
+## Session: 2026-04-03（PR-A2 shared degraded semantics）
+
+### Phase 1: 统一 degraded payload / helper / logging 字段
+- **Status:** complete
+- Actions taken:
+  - 在 `core/exceptions/base.py` 新增 `DegradedContext`
+  - 在 `core/exceptions/recovery.py` 新增 `build_degraded_context(...)`
+  - 在 `core/logging/best_effort.py` 把 `degraded` payload 展开为统一的 `degraded_*` 字段，并保留 `trace_id / req_path / req_method` 与 throttling 行为
+  - 新增 `tests/unit/test_degraded_result_logging.py`，按 red-green 锁定 shared degraded semantics 的标准字段、helper 与 logging 行为
+- Current outcome:
+  - `PR-A2`：shared degraded semantics 已集中到 `core/exceptions` 与 `core/logging`
+  - 后续业务域只需复用统一 degraded payload / helper / logging 字段，不再各自手搓 fallback 语义

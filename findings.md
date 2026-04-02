@@ -1837,3 +1837,8 @@
 
 - `PR-A1`：active ledger 主表只保留当前仍在治理中的 compat / fallback / alias 风险，不再混入 removed / retired 语义。
 - `PR-A1`：`tests/contract/test_docs_compat_ledger_consistency.py` 已锁定 active ledger 不得重新写回 `已删除 / 已退场` 文案，也不得把已退场 shim 路径重新塞回主表。
+
+## 2026-04-03：PR-A2 shared degraded semantics
+
+- `PR-A2`：`DegradedContext / build_degraded_context / best_effort_log` 已统一 shared degraded semantics 口径，降级来源、原因、恢复责任与影响范围都收口到共享 payload / helper / logging 字段。
+- `PR-A2`：`best_effort_log` 现在会把 `degraded` payload 展开为 `degraded_source / degraded_reason / degraded_recovered_by / degraded_scope`，避免各业务链路继续手搓不一致的 fallback 字段。
