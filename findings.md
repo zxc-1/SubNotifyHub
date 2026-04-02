@@ -1827,3 +1827,8 @@
 - 它让 `CC Switch` 继续当唯一事实源，但没有粗暴地把 `~/.codex/skills` 整个目录直接软链到 `~/.cc-switch/skills`。
 - 这样做保住了“按 app 粒度启用/禁用 skill”的能力；不然未来某个只给 `Claude` 或 `Gemini` 开的 skill，也会被 `Codex` 一锅端进去。
 - 当前会话的技能白名单不会热更新；要让 `Codex` 新线程吃到新的 skills，仍然需要新开线程，必要时重开 App。
+
+## 2026-04-03：PR-A0 active ledger 真相校准
+
+- `PR-A0`：`docs/compatibility-debt-ledger.md` 不再把已退场的 deprecated shim 继续记在 active ledger 主表里，`CD-004 / CD-005 / CD-006` 已从 active 视图移除。
+- `PR-A0`：这批 shim 的退场事实以后只在 `findings.md / progress.md` 与 archive / evidence 材料里留痕，不再让 active ledger 继续冒充“仍需治理中的活动债务”。

@@ -2814,3 +2814,15 @@
   - 当前方案 A 已从“一份过大的大计划”修正成“总索引 + 多份子计划”的结构
   - `PR-A0 ~ PR-A15` 的顺序与分域边界都已经明确
   - 仍未执行的唯一 skill 流程项，是 `writing-plans` 里要求的 subagent 计划评审环节；当前这一步还没有做
+
+## Session: 2026-04-03（PR-A0 active ledger 真相校准）
+
+### Phase 1: 从 active ledger 主表移除已退场 shim
+- **Status:** in_progress
+- Actions taken:
+  - 在 `tests/contract/test_removed_deprecated_shims.py` 补充 `test_active_ledger_does_not_list_removed_shims_as_active()`，先锁定 active ledger 不得继续列出 `settings/_legacy_all.py`、`core/logging_setup.py`、`notifier/config.py`
+  - 确认红灯命中真实问题：`docs/compatibility-debt-ledger.md` 仍把 `CD-004 / CD-005 / CD-006` 留在 active ledger 主表
+  - 已从 active ledger 主表与对应“下一步建议 / 暂时别删”旧叙述中移除这批已退场 shim 的活动债务记录
+- Current outcome:
+  - `PR-A0`：active ledger 主表不再继续把已退场 shim 伪装成“当前仍需治理中的 active debt”
+  - 这次只修文档真相源，不触碰 shim 运行时边界
