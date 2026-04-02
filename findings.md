@@ -1842,3 +1842,9 @@
 
 - `PR-A2`：`DegradedContext / build_degraded_context / best_effort_log` 已统一 shared degraded semantics 口径，降级来源、原因、恢复责任与影响范围都收口到共享 payload / helper / logging 字段。
 - `PR-A2`：`best_effort_log` 现在会把 `degraded` payload 展开为 `degraded_source / degraded_reason / degraded_recovered_by / degraded_scope`，避免各业务链路继续手搓不一致的 fallback 字段。
+
+## 2026-04-03：PR-A3 broad-exception baseline rationale
+
+- `PR-A3`：broad-exception guardrail 先把 `services / application/usecases / web_access/executors` 的现存 broad catch 固化成 committed baseline，后续 `PR-A15 / PR-A16` 继续删 crawler / web_access 条目。
+- `PR-A3`：`core/exceptions/recovery.py` 与 `core/logging/best_effort.py` 仍是 shared degraded / best-effort boundary，但当前 contract 扫描范围只覆盖 `services / application/usecases / web_access/executors`。
+- `PR-A3`：baseline 里的 `services/crawler/usecases.py::query_cd2_health` 与 `web_access/executors/stealth_backends/cloak_backend.py::run` 是明确待清理热点，分别由 `PR-A15 / PR-A16` 删除。

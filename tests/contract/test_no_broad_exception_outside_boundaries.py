@@ -9,6 +9,11 @@ SCAN_ROOTS = (
     Path("web_access/executors"),
 )
 
+TRACKED_PATH_REASONS = {
+    "services/crawler/usecases.py::query_cd2_health": "PR-A15 待清理 broad catch 热点",
+    "web_access/executors/stealth_backends/cloak_backend.py::run": "PR-A16 待清理 broad catch 热点",
+}
+
 
 def _owner_name(parents: dict[ast.AST, ast.AST], node: ast.AST) -> str:
     current = node
@@ -42,3 +47,7 @@ def _load_baseline() -> list[str]:
 
 def test_broad_exception_scan_matches_committed_baseline() -> None:
     assert _scan_broad_exception_blocks() == _load_baseline()
+
+
+def test_tracked_broad_exception_paths_have_human_reason() -> None:
+    assert all(reason.strip() for reason in TRACKED_PATH_REASONS.values())

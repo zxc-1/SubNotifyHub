@@ -2851,3 +2851,15 @@
 - Current outcome:
   - `PR-A2`：shared degraded semantics 已集中到 `core/exceptions` 与 `core/logging`
   - 后续业务域只需复用统一 degraded payload / helper / logging 字段，不再各自手搓 fallback 语义
+
+## Session: 2026-04-03（PR-A3 broad-exception guardrail）
+
+### Phase 1: broad-exception baseline 与边界理由固化
+- **Status:** complete
+- Actions taken:
+  - 新增 `tests/contract/test_no_broad_exception_outside_boundaries.py`
+  - 生成 `tools/baselines/broad_exception_paths.txt`，把 `services / application/usecases / web_access/executors` 当前扫描到的 broad catch 热点固化成 committed baseline
+  - 为 `services/crawler/usecases.py::query_cd2_health` 与 `web_access/executors/stealth_backends/cloak_backend.py::run` 补充 human reason，明确后续分别由 `PR-A15 / PR-A16` 清理
+  - 同步 `findings.md`，说明 shared degraded / best-effort boundary 不在本轮 broad-exception 扫描范围内
+- Current outcome:
+  - `PR-A3`：broad-exception baseline 已建立，后续每个 cleanup PR 都必须同步删除对应 baseline 条目
