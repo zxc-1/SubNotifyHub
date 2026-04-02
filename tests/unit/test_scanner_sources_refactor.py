@@ -182,7 +182,15 @@ async def test_scan_emby_source_uses_live_scanner_sources_helpers(monkeypatch: p
         status_code = 200
 
         def json(self) -> dict[str, Any]:
-            return {"Items": []}
+            return {
+                "Items": [
+                    {
+                        "Id": "emby-item-1",
+                        "Path": "/library/demo.mkv",
+                    }
+                ],
+                "TotalRecordCount": 1,
+            }
 
     class _FakeHttp:
         async def get(self, url: str, *, params: dict[str, Any], timeout: float) -> _FakeResponse:
@@ -198,9 +206,33 @@ async def test_scan_emby_source_uses_live_scanner_sources_helpers(monkeypatch: p
         seen["build_args"] = (api_key, start, limit, parent_id)
         return {"api_key": api_key, "StartIndex": start, "Limit": limit}
 
+    async def _fake_consume_emby_items(
+        scanner: Any,
+        task_id: str,
+        options: Any,
+        items: list[Any],
+        locations: list[str],
+        parent_id: str | None,
+        files: list[Any],
+        scanned_count: int,
+        progress_callback: Any,
+    ) -> int:
+        seen["consume_args"] = {
+            "scanner": scanner,
+            "task_id": task_id,
+            "options": options,
+            "items": items,
+            "locations": locations,
+            "parent_id": parent_id,
+            "scanned_count": scanned_count,
+            "progress_callback": progress_callback,
+        }
+        return scanned_count + len(items)
+
     stale_helpers = ModuleType("services.dedup.services.scanner_sources")
     stale_helpers._load_emby_context = _raise_stale_async("scanner_sources._load_emby_context")
     stale_helpers._build_emby_params = _raise_stale("scanner_sources._build_emby_params")
+    stale_helpers._consume_emby_items = _raise_stale_async("scanner_sources._consume_emby_items")
 
     async def _noop_check_pause(_scanner: Any, _task_id: str) -> None:
         return None
@@ -211,6 +243,7 @@ async def test_scan_emby_source_uses_live_scanner_sources_helpers(monkeypatch: p
     with monkeypatch.context() as scoped:
         scoped.setattr(helper_module, "_load_emby_context", _fake_load_emby_context)
         scoped.setattr(helper_module, "_build_emby_params", _fake_build_emby_params)
+        scoped.setattr(helper_module, "_consume_emby_items", _fake_consume_emby_items)
         scoped.setattr(progress_module, "check_pause", _noop_check_pause)
         scoped.setattr(services_package, "scanner_sources", stale_helpers)
 
@@ -218,6 +251,16 @@ async def test_scan_emby_source_uses_live_scanner_sources_helpers(monkeypatch: p
 
     assert result == []
     assert seen["build_args"] == ("api-key", 0, 200, None)
+    assert seen["consume_args"] == {
+        "scanner": scanner,
+        "task_id": "task-emby",
+        "options": options,
+        "items": [{"Id": "emby-item-1", "Path": "/library/demo.mkv"}],
+        "locations": [],
+        "parent_id": None,
+        "scanned_count": 0,
+        "progress_callback": None,
+    }
     assert seen["url"] == "http://emby.local/Items"
     assert seen["params"] == {"api_key": "api-key", "StartIndex": 0, "Limit": 200}
     assert seen["timeout"] == 60.0
