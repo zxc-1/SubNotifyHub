@@ -1832,3 +1832,8 @@
 
 - `PR-A0`：`docs/compatibility-debt-ledger.md` 不再把已退场的 deprecated shim 继续记在 active ledger 主表里，`CD-004 / CD-005 / CD-006` 已从 active 视图移除。
 - `PR-A0`：这批 shim 的退场事实以后只在 `findings.md / progress.md` 与 archive / evidence 材料里留痕，不再让 active ledger 继续冒充“仍需治理中的活动债务”。
+
+## 2026-04-03：PR-A1 docs consistency contract
+
+- `PR-A1`：active ledger 主表只保留当前仍在治理中的 compat / fallback / alias 风险，不再混入 removed / retired 语义。
+- `PR-A1`：`tests/contract/test_docs_compat_ledger_consistency.py` 已锁定 active ledger 不得重新写回 `已删除 / 已退场` 文案，也不得把已退场 shim 路径重新塞回主表。

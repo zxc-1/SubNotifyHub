@@ -2826,3 +2826,15 @@
 - Current outcome:
   - `PR-A0`：active ledger 主表不再继续把已退场 shim 伪装成“当前仍需治理中的 active debt”
   - 这次只修文档真相源，不触碰 shim 运行时边界
+
+## Session: 2026-04-03（PR-A1 docs consistency contract）
+
+### Phase 1: 锁死 active / archive / removed 文案边界
+- **Status:** in_progress
+- Actions taken:
+  - 新增 `tests/contract/test_docs_compat_ledger_consistency.py`
+  - 先看见红灯：active ledger 概览里仍残留 `已退场` 文案，说明主表和 archive 语义还没彻底分开
+  - 已把 active ledger 概览改成“当前无 active compat / re-export 债务”口径，并补 `PR-A1` 文档记账
+- Current outcome:
+  - `PR-A1`：active ledger 主表不再回写 removed / retired 语义
+  - 后续只要有人把 `已删除 / 已退场` 或已退场 shim 路径重新塞回主表，contract 就会直接报警

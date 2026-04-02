@@ -19,7 +19,7 @@
 | 层级 | 记录数 | 主要问题 |
 |------|--------|----------|
 | 协议层 / 表现层 | 3 | `/api/v1/*`、legacy route alias、wrapper 仍存在 |
-| 配置层 / 导出层 | 0 | 已退场 shim 不再列入 active ledger 主表 |
+| 配置层 / 导出层 | 0 | 当前无 active compat / re-export 债务 |
 | 存储层 / 数据层 | 4 | schema migration、旧列补齐、旧签名兼容、JSON 快照回填 |
 | 行为层 / 编排层 | 1 | parser / orchestrator / compat 骨架仍有集中治理空间 |
 
