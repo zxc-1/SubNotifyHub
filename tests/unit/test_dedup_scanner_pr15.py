@@ -220,3 +220,169 @@ async def test_scanner_collect_uses_live_scanner_sources_module(monkeypatch: pyt
     assert seen["cloud_kwargs"] == {}
     assert seen["emby_args"] == (scanner, "task-all", options, "cb-all")
     assert seen["emby_kwargs"] == {}
+
+
+@pytest.mark.asyncio
+async def test_media_scanner_collect_wrappers_use_live_scanner_collect_module(monkeypatch: pytest.MonkeyPatch) -> None:
+    scanner = _make_scanner()
+    collect_module = importlib.import_module("services.dedup.services.scanner_collect")
+    services_package = importlib.import_module("services.dedup.services")
+    seen: dict[str, Any] = {}
+    update_marker = object()
+    collect_marker = (["file"], object())
+
+    async def _fake_update_incremental_state(*call_args: Any, **call_kwargs: Any) -> object:
+        seen["update_args"] = call_args
+        seen["update_kwargs"] = call_kwargs
+        return update_marker
+
+    async def _fake_collect_files(*call_args: Any, **call_kwargs: Any) -> object:
+        seen["collect_args"] = call_args
+        seen["collect_kwargs"] = call_kwargs
+        return collect_marker
+
+    stale_collect = ModuleType("services.dedup.services.scanner_collect")
+    stale_collect.update_incremental_state = _raise_stale_async("scanner_collect.update_incremental_state")
+    stale_collect.collect_files = _raise_stale_async("scanner_collect.collect_files")
+
+    with monkeypatch.context() as scoped:
+        scoped.setattr(collect_module, "update_incremental_state", _fake_update_incremental_state)
+        scoped.setattr(collect_module, "collect_files", _fake_collect_files)
+        scoped.setattr(services_package, "scanner_collect", stale_collect)
+
+        update_result = await scanner._update_incremental_state("task-update", "115", [])
+        collect_result = await scanner._collect_files("task-collect", "options-collect", progress_callback="cb-collect")
+
+    assert update_result is update_marker
+    assert seen["update_args"] == (scanner, "task-update", "115", [])
+    assert seen["update_kwargs"] == {}
+    assert collect_result is collect_marker
+    assert seen["collect_args"] == (scanner, "task-collect", "options-collect")
+    assert seen["collect_kwargs"] == {"progress_callback": "cb-collect"}
+
+
+@pytest.mark.asyncio
+async def test_media_scanner_run_scan_uses_live_scanner_finalize_module(monkeypatch: pytest.MonkeyPatch) -> None:
+    scanner = _make_scanner()
+    finalize_module = importlib.import_module("services.dedup.services.scanner_finalize")
+    services_package = importlib.import_module("services.dedup.services")
+    seen: dict[str, Any] = {}
+    marker = object()
+
+    async def _fake_run_scan(*call_args: Any, **call_kwargs: Any) -> object:
+        seen["args"] = call_args
+        seen["kwargs"] = call_kwargs
+        return marker
+
+    stale_finalize = ModuleType("services.dedup.services.scanner_finalize")
+    stale_finalize.run_scan = _raise_stale_async("scanner_finalize.run_scan")
+
+    with monkeypatch.context() as scoped:
+        scoped.setattr(finalize_module, "run_scan", _fake_run_scan)
+        scoped.setattr(services_package, "scanner_finalize", stale_finalize)
+
+        result = await scanner._run_scan("task-run", "options-run", progress_callback="cb-run")
+
+    assert result is marker
+    assert seen["args"] == (scanner, "task-run", "options-run")
+    assert seen["kwargs"] == {"progress_callback": "cb-run"}
+
+
+@pytest.mark.asyncio
+async def test_scanner_finalize_run_scan_uses_live_collect_and_grouping_modules(monkeypatch: pytest.MonkeyPatch) -> None:
+    finalize_module = importlib.import_module("services.dedup.services.scanner_finalize")
+    collect_module = importlib.import_module("services.dedup.services.scanner_collect")
+    grouping_module = importlib.import_module("services.dedup.services.scanner_grouping")
+    services_package = importlib.import_module("services.dedup.services")
+    seen: dict[str, Any] = {}
+    files = ["file-a"]
+    groups = [SimpleNamespace(file_count=1, reclaimable_size=2)]
+
+    class _FakeTaskStore:
+        def __init__(self) -> None:
+            self.calls: list[tuple[Any, ...]] = []
+
+        async def start_task(self, task_id: str) -> None:
+            self.calls.append(("start_task", task_id))
+
+        async def set_results(self, task_id: str, result_groups: list[Any]) -> None:
+            self.calls.append(("set_results", task_id, result_groups))
+
+        async def complete_task(self, task_id: str, **kwargs: Any) -> None:
+            self.calls.append(("complete_task", task_id, kwargs))
+
+        async def fail_task(self, task_id: str, reason: str) -> None:
+            raise AssertionError(f"fail_task should not be called: {task_id} {reason}")
+
+        async def cancel_task(self, task_id: str) -> None:
+            raise AssertionError(f"cancel_task should not be called: {task_id}")
+
+        async def get_task(self, task_id: str) -> Any:
+            return None
+
+    async def _fake_collect_files(*call_args: Any, **call_kwargs: Any) -> tuple[list[Any], None]:
+        seen["collect_args"] = call_args
+        seen["collect_kwargs"] = call_kwargs
+        return files, None
+
+    async def _fake_update_incremental_state(*call_args: Any, **call_kwargs: Any) -> None:
+        seen["update_args"] = call_args
+        seen["update_kwargs"] = call_kwargs
+
+    async def _fake_group_duplicates(*call_args: Any, **call_kwargs: Any) -> list[Any]:
+        seen["group_args"] = call_args
+        seen["group_kwargs"] = call_kwargs
+        return groups
+
+    stale_collect = ModuleType("services.dedup.services.scanner_collect")
+    stale_collect.collect_files = _raise_stale_async("scanner_collect.collect_files")
+    stale_collect.update_incremental_state = _raise_stale_async("scanner_collect.update_incremental_state")
+
+    stale_grouping = ModuleType("services.dedup.services.scanner_grouping")
+    stale_grouping.group_duplicates = _raise_stale_async("scanner_grouping.group_duplicates")
+
+    scanner = SimpleNamespace(
+        _task_store=_FakeTaskStore(),
+        _running_tasks={"task-finalize": object()},
+        _cancel_flags={},
+        _pause_flags={"task-finalize": False},
+        _pause_events={"task-finalize": object()},
+        _scan_stats={"task-finalize": {"count": 1}},
+    )
+    options = SimpleNamespace(incremental=False, target="all")
+
+    with monkeypatch.context() as scoped:
+        scoped.setattr(collect_module, "collect_files", _fake_collect_files)
+        scoped.setattr(collect_module, "update_incremental_state", _fake_update_incremental_state)
+        scoped.setattr(grouping_module, "group_duplicates", _fake_group_duplicates)
+        scoped.setattr(services_package, "scanner_collect", stale_collect)
+        scoped.setattr(services_package, "scanner_grouping", stale_grouping)
+
+        finalize_module = importlib.reload(finalize_module)
+        await finalize_module.run_scan(scanner, "task-finalize", options)
+
+    importlib.reload(finalize_module)
+
+    assert seen["collect_args"] == (scanner, "task-finalize", options, None)
+    assert seen["collect_kwargs"] == {}
+    assert seen["group_args"] == (scanner, "task-finalize", files, options, None)
+    assert seen["group_kwargs"] == {}
+    assert seen["update_args"] == (scanner, "task-finalize", "all", files)
+    assert seen["update_kwargs"] == {}
+    assert scanner._task_store.calls == [
+        ("start_task", "task-finalize"),
+        ("set_results", "task-finalize", groups),
+        (
+            "complete_task",
+            "task-finalize",
+            {
+                "duplicate_groups": 1,
+                "duplicate_files": 1,
+                "reclaimable_size": 2,
+            },
+        ),
+    ]
+    assert scanner._running_tasks == {}
+    assert scanner._pause_flags == {}
+    assert scanner._pause_events == {}
+    assert scanner._scan_stats == {}

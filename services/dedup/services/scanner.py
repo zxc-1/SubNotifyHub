@@ -94,6 +94,18 @@ def _scanner_sources_module():
     return import_module("services.dedup.services.scanner_sources")
 
 
+def _scanner_collect_module():
+    return import_module("services.dedup.services.scanner_collect")
+
+
+def _scanner_finalize_module():
+    return import_module("services.dedup.services.scanner_finalize")
+
+
+def _scanner_grouping_module():
+    return import_module("services.dedup.services.scanner_grouping")
+
+
 def detect_resolution(path: str) -> Optional[str]:
     """从路径检测分辨率"""
     path_lower = path.lower()
@@ -266,9 +278,12 @@ class MediaScanner:
         progress_callback: Optional[Callable[[ScanTaskStatus], None]] = None,
     ) -> None:
         """执行扫描任务。"""
-        from . import scanner_finalize
-
-        return await scanner_finalize.run_scan(self, task_id, options, progress_callback=progress_callback)
+        return await _scanner_finalize_module().run_scan(
+            self,
+            task_id,
+            options,
+            progress_callback=progress_callback,
+        )
 
     async def _update_incremental_state(
         self,
@@ -277,9 +292,12 @@ class MediaScanner:
         files: List[MediaFile],
     ) -> None:
         """更新增量扫描状态。"""
-        from . import scanner_collect
-
-        return await scanner_collect.update_incremental_state(self, task_id, target, files)
+        return await _scanner_collect_module().update_incremental_state(
+            self,
+            task_id,
+            target,
+            files,
+        )
 
     async def _collect_files(
         self,
@@ -288,9 +306,12 @@ class MediaScanner:
         progress_callback: Optional[Callable[[ScanTaskStatus], None]] = None,
     ) -> Tuple[List[MediaFile], Optional[IncrementalScanResult]]:
         """收集媒体文件。"""
-        from . import scanner_collect
-
-        return await scanner_collect.collect_files(self, task_id, options, progress_callback=progress_callback)
+        return await _scanner_collect_module().collect_files(
+            self,
+            task_id,
+            options,
+            progress_callback=progress_callback,
+        )
 
     async def _group_duplicates(
         self,
@@ -300,9 +321,13 @@ class MediaScanner:
         progress_callback: Optional[Callable[[ScanTaskStatus], None]] = None,
     ) -> List[DuplicateGroup]:
         """分组重复文件。"""
-        from . import scanner_grouping
-
-        return await scanner_grouping.group_duplicates(self, task_id, files, options, progress_callback=progress_callback)
+        return await _scanner_grouping_module().group_duplicates(
+            self,
+            task_id,
+            files,
+            options,
+            progress_callback=progress_callback,
+        )
 
     def _create_duplicate_group(
         self,
@@ -311,9 +336,7 @@ class MediaScanner:
         is_exact_duplicate: bool = False,
     ) -> DuplicateGroup:
         """创建重复组。"""
-        from . import scanner_grouping
-
-        return scanner_grouping.create_duplicate_group(
+        return _scanner_grouping_module().create_duplicate_group(
             self,
             files,
             match_type=match_type,
@@ -322,9 +345,7 @@ class MediaScanner:
 
     def _extract_media_title(self, files: List[MediaFile]) -> str:
         """从文件列表提取媒体标题。"""
-        from . import scanner_grouping
-
-        return scanner_grouping.extract_media_title(self, files)
+        return _scanner_grouping_module().extract_media_title(self, files)
 
     async def _scan_cloud115(
         self,
