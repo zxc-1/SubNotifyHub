@@ -186,7 +186,12 @@ async def test_scan_emby_source_uses_live_scanner_sources_helpers(monkeypatch: p
                 "Items": [
                     {
                         "Id": "emby-item-1",
-                        "Path": "/library/demo.mkv",
+                        "MediaSources": [
+                            {
+                                "Path": "/library/demo.mkv",
+                                "Size": 321,
+                            }
+                        ],
                     }
                 ],
                 "TotalRecordCount": 1,
@@ -206,28 +211,11 @@ async def test_scan_emby_source_uses_live_scanner_sources_helpers(monkeypatch: p
         seen["build_args"] = (api_key, start, limit, parent_id)
         return {"api_key": api_key, "StartIndex": start, "Limit": limit}
 
-    async def _fake_consume_emby_items(
-        scanner: Any,
-        task_id: str,
-        options: Any,
-        items: list[Any],
-        locations: list[str],
-        parent_id: str | None,
-        files: list[Any],
-        scanned_count: int,
-        progress_callback: Any,
-    ) -> int:
-        seen["consume_args"] = {
-            "scanner": scanner,
-            "task_id": task_id,
-            "options": options,
-            "items": items,
-            "locations": locations,
-            "parent_id": parent_id,
-            "scanned_count": scanned_count,
-            "progress_callback": progress_callback,
-        }
-        return scanned_count + len(items)
+    sentinel_media_file = object()
+
+    def _fake_build_emby_media_file(item_id: str, path: str, size: int) -> object:
+        seen["media_file_args"] = (item_id, path, size)
+        return sentinel_media_file
 
     stale_helpers = ModuleType("services.dedup.services.scanner_sources")
     stale_helpers._load_emby_context = _raise_stale_async("scanner_sources._load_emby_context")
@@ -243,24 +231,15 @@ async def test_scan_emby_source_uses_live_scanner_sources_helpers(monkeypatch: p
     with monkeypatch.context() as scoped:
         scoped.setattr(helper_module, "_load_emby_context", _fake_load_emby_context)
         scoped.setattr(helper_module, "_build_emby_params", _fake_build_emby_params)
-        scoped.setattr(helper_module, "_consume_emby_items", _fake_consume_emby_items)
+        scoped.setattr(helper_module, "_build_emby_media_file", _fake_build_emby_media_file)
         scoped.setattr(progress_module, "check_pause", _noop_check_pause)
         scoped.setattr(services_package, "scanner_sources", stale_helpers)
 
         result = await adapter_module.scan_emby_source(scanner, "task-emby", options)
 
-    assert result == []
+    assert result == [sentinel_media_file]
     assert seen["build_args"] == ("api-key", 0, 200, None)
-    assert seen["consume_args"] == {
-        "scanner": scanner,
-        "task_id": "task-emby",
-        "options": options,
-        "items": [{"Id": "emby-item-1", "Path": "/library/demo.mkv"}],
-        "locations": [],
-        "parent_id": None,
-        "scanned_count": 0,
-        "progress_callback": None,
-    }
+    assert seen["media_file_args"] == ("emby-item-1", "/library/demo.mkv", 321)
     assert seen["url"] == "http://emby.local/Items"
     assert seen["params"] == {"api_key": "api-key", "StartIndex": 0, "Limit": 200}
     assert seen["timeout"] == 60.0
