@@ -5,43 +5,10 @@ from typing import Any
 
 from core.logging import best_effort_log
 from core.time_utils import parse_iso_datetime_utc
+from services.pages.dashboard.assemblers import build_service_label
 from services.pages.dashboard.providers_emby import load_emby_recent_added
+from services.pages.dashboard.providers_health import get_service_health
 from services.pages.view_models import WeeklyVM, logger
-
-
-def _label(*, configured: bool, ok: bool, latency_ms: int = 0, err: str = "") -> tuple[str, str]:
-    if not configured:
-        return "未配置", ""
-    if ok:
-        return (f"OK {int(latency_ms)}ms", "") if latency_ms else ("OK", "")
-    error = str(err or "").strip()
-    if error.startswith("http_"):
-        error = error.replace("http_", "HTTP ")
-    if error == "unauthorized":
-        error = "未授权/过期"
-    if error == "no_response":
-        error = "无响应"
-    if error == "token_missing":
-        error = "待刷新"
-    if len(error) > 20:
-        error = error[:20] + "…"
-    return (f"FAIL: {error}", str(err or "")) if error else ("FAIL", str(err or ""))
-
-
-def _get_service_health(services: Any, name: str) -> dict[str, Any]:
-    try:
-        if isinstance(services, dict):
-            value = services.get(name)
-            if isinstance(value, dict):
-                return value
-    except Exception:
-        logger.warn_once(
-            "⚠️ 已忽略异常并继续执行：service health 读取发生异常，已降级继续（不影响主流程）。建议：如频繁出现请检查 dashboard_health 结构。",
-            key=f"ignored:dashboard_service_health:{name}",
-            site="dashboard_service_loader._get_service_health",
-            exc_info=True,
-        )
-    return {}
 
 
 def _build_weekly_from_recent_items(recent_items: list[Any]) -> WeeklyVM:
@@ -128,10 +95,10 @@ async def load_dashboard_service_context(
     mh_cfg = bool(mediahelp_base)
 
     services_health = (health or {}).get("services", None) if isinstance(health, dict) else None
-    emby_h = _get_service_health(services_health, "emby")
-    tg_h = _get_service_health(services_health, "telegram")
-    c115_h = _get_service_health(services_health, "cloud115")
-    mh_h = _get_service_health(services_health, "mediahelp")
+    emby_h = get_service_health(services_health, "emby")
+    tg_h = get_service_health(services_health, "telegram")
+    c115_h = get_service_health(services_health, "cloud115")
+    mh_h = get_service_health(services_health, "mediahelp")
 
     services_patch = {
         "emby": bool(emby_h.get("ok")) if emby_h else bool(emby_cfg),
@@ -141,7 +108,7 @@ async def load_dashboard_service_context(
         "mediahelp": bool(mh_h.get("ok")) if mh_h else bool((runtime_mediahelp or {}).get("have_token", False)),
     }
 
-    label, detail = _label(
+    label, detail = build_service_label(
         configured=emby_cfg,
         ok=bool(emby_h.get("ok")) if emby_h else services_patch["emby"],
         latency_ms=int(emby_h.get("latency_ms") or 0),
@@ -151,11 +118,11 @@ async def load_dashboard_service_context(
     services_patch["emby_detail"] = detail
 
     telegram_ok = bool(tg_h.get("ok")) if tg_h else services_patch["telegram"]
-    label, detail = _label(configured=tg_cfg, ok=telegram_ok, latency_ms=int(tg_h.get("latency_ms") or 0), err=str(tg_h.get("error") or ""))
+    label, detail = build_service_label(configured=tg_cfg, ok=telegram_ok, latency_ms=int(tg_h.get("latency_ms") or 0), err=str(tg_h.get("error") or ""))
     services_patch["telegram_label"] = telegram_mode_label if tg_cfg and telegram_ok else (f"{telegram_mode_label} · {label}" if tg_cfg else "未配置")
     services_patch["telegram_detail"] = detail
 
-    label, detail = _label(
+    label, detail = build_service_label(
         configured=c115_cfg,
         ok=bool(c115_h.get("ok")) if c115_h else services_patch["cloud115"],
         latency_ms=int(c115_h.get("latency_ms") or 0),
@@ -166,7 +133,7 @@ async def load_dashboard_service_context(
 
     mediahelp_ok = bool(mh_h.get("ok")) if mh_h else services_patch["mediahelp"]
     mediahelp_err = str(mh_h.get("error") or "") if mh_h else ("token_missing" if mh_cfg and not services_patch["mediahelp"] else "")
-    label, detail = _label(configured=mh_cfg, ok=mediahelp_ok, latency_ms=int(mh_h.get("latency_ms") or 0) if mh_h else 0, err=mediahelp_err)
+    label, detail = build_service_label(configured=mh_cfg, ok=mediahelp_ok, latency_ms=int(mh_h.get("latency_ms") or 0) if mh_h else 0, err=mediahelp_err)
     if mh_cfg and not mediahelp_ok and mediahelp_err == "token_missing":
         services_patch["mediahelp_label"] = "待刷新"
         services_patch["mediahelp_detail"] = ""

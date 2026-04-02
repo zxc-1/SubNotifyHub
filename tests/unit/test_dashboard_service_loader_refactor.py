@@ -6,3 +6,10 @@ def test_dashboard_loader_imports_emby_provider() -> None:
 
     assert "from services.pages.dashboard.providers_emby import load_emby_recent_added" in text
     assert "async def _load_emby_recent_added" not in text
+
+
+def test_dashboard_loader_no_longer_owns_health_and_label_helpers() -> None:
+    text = Path("services/pages/dashboard_service_loader.py").read_text(encoding="utf-8")
+
+    assert "def _get_service_health" not in text
+    assert "def _label" not in text
