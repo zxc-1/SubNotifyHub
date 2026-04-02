@@ -13,6 +13,7 @@ Endpoints:
 from __future__ import annotations
 
 import asyncio
+from importlib import import_module
 import json
 from typing import Any, AsyncGenerator, Dict, Optional
 
@@ -28,6 +29,14 @@ except Exception:  # optional dependency in some runtimes/tests
 
 
 router = APIRouter(tags=["scan"])
+
+
+def _scan_options_class() -> Any:
+    return import_module("services.dedup.models.scan").ScanOptions
+
+
+def _get_media_scanner() -> Any:
+    return import_module("services.dedup.services.scanner").get_media_scanner()
 
 
 @router.post("/scan/start", response_class=JSONResponse)
@@ -48,7 +57,6 @@ async def start_scan(
     log_fetch(logger, f"启动扫描任务 - 目标={target}")
 
     try:
-        from services.dedup import ScanOptions, get_media_scanner
         from services.dedup.factory import get_cloud115_client
 
         # 检查 115 客户端是否可用（如果扫描目标包含 115）
@@ -63,8 +71,8 @@ async def start_scan(
                     ),
                 )
 
-        scanner = get_media_scanner()
-        options = ScanOptions(
+        scanner = _get_media_scanner()
+        options = _scan_options_class()(
             target=target,
             video_only=video_only,
             recursive=recursive,
@@ -123,9 +131,7 @@ async def get_scan_status(
     log_fetch(logger, f"获取扫描任务状态 - task_id={task_id}")
 
     try:
-        from services.dedup import get_media_scanner
-
-        scanner = get_media_scanner()
+        scanner = _get_media_scanner()
         status = await scanner.get_task_status(task_id)
 
         if status is None:
@@ -163,9 +169,7 @@ async def cancel_scan(
     log_fetch(logger, f"取消扫描任务 - task_id={task_id}")
 
     try:
-        from services.dedup import get_media_scanner
-
-        scanner = get_media_scanner()
+        scanner = _get_media_scanner()
         success = await scanner.cancel_task(task_id)
 
         if not success:
@@ -194,9 +198,7 @@ async def scan_progress_sse(
     log_fetch(logger, f"SSE 进度推送 - task_id={task_id}")
 
     async def event_generator() -> AsyncGenerator[Dict[str, Any], None]:
-        from services.dedup import get_media_scanner
-
-        scanner = get_media_scanner()
+        scanner = _get_media_scanner()
         last_progress = -1.0
 
         while True:
@@ -278,9 +280,7 @@ async def pause_scan(
     log_fetch(logger, f"暂停扫描任务 - task_id={task_id}")
 
     try:
-        from services.dedup import get_media_scanner
-
-        scanner = get_media_scanner()
+        scanner = _get_media_scanner()
         success = await scanner.pause_task(task_id)
 
         if not success:
@@ -309,9 +309,7 @@ async def resume_scan(
     log_fetch(logger, f"恢复扫描任务 - task_id={task_id}")
 
     try:
-        from services.dedup import get_media_scanner
-
-        scanner = get_media_scanner()
+        scanner = _get_media_scanner()
         success = await scanner.resume_task(task_id)
 
         if not success:
