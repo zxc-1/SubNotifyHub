@@ -7,8 +7,9 @@ import pytest
 
 
 @pytest.mark.asyncio
-async def test_scan_cloud115_delegates_to_cloud115_adapter(monkeypatch: pytest.MonkeyPatch) -> None:
-    module = importlib.import_module("services.dedup.services.scanner_sources")
+async def test_scan_cloud115_uses_live_cloud115_adapter_module(monkeypatch: pytest.MonkeyPatch) -> None:
+    wrapper_module = importlib.import_module("services.dedup.services.scanner_sources")
+    adapter_module = importlib.import_module("services.dedup.services.scanner_sources_cloud115")
     seen: dict[str, Any] = {}
     marker = object()
 
@@ -24,13 +25,13 @@ async def test_scan_cloud115_delegates_to_cloud115_adapter(monkeypatch: pytest.M
         seen["progress_callback"] = progress_callback
         return marker
 
-    monkeypatch.setattr(module, "scan_cloud115_source", _fake_adapter)
+    monkeypatch.setattr(adapter_module, "scan_cloud115_source", _fake_adapter)
 
     scanner = object()
     options = object()
     progress_callback = object()
 
-    result = await module.scan_cloud115(scanner, "task-cloud115", options, progress_callback)
+    result = await wrapper_module.scan_cloud115(scanner, "task-cloud115", options, progress_callback)
 
     assert result is marker
     assert seen == {
@@ -42,8 +43,9 @@ async def test_scan_cloud115_delegates_to_cloud115_adapter(monkeypatch: pytest.M
 
 
 @pytest.mark.asyncio
-async def test_scan_emby_delegates_to_emby_adapter(monkeypatch: pytest.MonkeyPatch) -> None:
-    module = importlib.import_module("services.dedup.services.scanner_sources")
+async def test_scan_emby_uses_live_emby_adapter_module(monkeypatch: pytest.MonkeyPatch) -> None:
+    wrapper_module = importlib.import_module("services.dedup.services.scanner_sources")
+    adapter_module = importlib.import_module("services.dedup.services.scanner_sources_emby")
     seen: dict[str, Any] = {}
     marker = object()
 
@@ -59,13 +61,13 @@ async def test_scan_emby_delegates_to_emby_adapter(monkeypatch: pytest.MonkeyPat
         seen["progress_callback"] = progress_callback
         return marker
 
-    monkeypatch.setattr(module, "scan_emby_source", _fake_adapter)
+    monkeypatch.setattr(adapter_module, "scan_emby_source", _fake_adapter)
 
     scanner = object()
     options = object()
     progress_callback = object()
 
-    result = await module.scan_emby(scanner, "task-emby", options, progress_callback)
+    result = await wrapper_module.scan_emby(scanner, "task-emby", options, progress_callback)
 
     assert result is marker
     assert seen == {

@@ -5,8 +5,8 @@ from typing import Any, Callable, List, Optional, Tuple
 
 from . import scanner as core
 from . import scanner_progress
-from .scanner_sources_cloud115 import scan_cloud115_source
-from .scanner_sources_emby import scan_emby_source
+from . import scanner_sources_cloud115 as scanner_sources_cloud115_module
+from . import scanner_sources_emby as scanner_sources_emby_module
 
 
 def _resolve_start_cid(options: Any) -> int:
@@ -146,7 +146,12 @@ async def scan_cloud115(
     options: Any,
     progress_callback: Optional[Callable[[Any], None]] = None,
 ) -> List[Any]:
-    return await scan_cloud115_source(scanner, task_id, options, progress_callback)
+    return await scanner_sources_cloud115_module.scan_cloud115_source(
+        scanner,
+        task_id,
+        options,
+        progress_callback,
+    )
 
 
 async def _load_emby_context(options: Any) -> Tuple[Any, str, str, list[str], str | None]:
@@ -276,7 +281,12 @@ async def scan_emby(
     options: Any,
     progress_callback: Optional[Callable[[Any], None]] = None,
 ) -> List[Any]:
-    return await scan_emby_source(scanner, task_id, options, progress_callback)
+    return await scanner_sources_emby_module.scan_emby_source(
+        scanner,
+        task_id,
+        options,
+        progress_callback,
+    )
 
 
 def parse_115_item(scanner: Any, item: dict, parent_cid: int = 0) -> Any:
