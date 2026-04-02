@@ -1,0 +1,93 @@
+profiles:
+  default:
+    primary_mode: http
+    allow_stealth_fallback: true
+    timeout_ms: 15000
+    use_session: true
+    session_required: false
+    cache_ttl_sec: 0
+    cache_policy: bypass
+    cache_scope: request
+    cache_failure_ttl_sec: 0
+    stealth_backend: undetected_chromedriver
+    allowed_stealth_backends: [undetected_chromedriver, cloakbrowser]
+    cloakbrowser:
+      headless: true
+      wait_until: domcontentloaded
+      network_idle: true
+    undetected_chromedriver:
+      headless: true
+      use_subprocess: true
+      poll_interval_ms: 250
+    default_runtime_hints:
+      wait_until: domcontentloaded
+      settle_ms: 500
+    circuit_breaker_threshold: 3
+    circuit_breaker_cooldown_sec: 120
+    owner: crawler
+    notes: Default page access profile.
+
+  x1080x:
+    primary_mode: http
+    allow_stealth_fallback: true
+    timeout_ms: 30000
+    use_session: true
+    session_required: false
+    cache_ttl_sec: 0
+    cache_policy: bypass
+    cache_scope: request
+    cache_failure_ttl_sec: 0
+    stealth_backend: undetected_chromedriver
+    allowed_stealth_backends: [undetected_chromedriver, cloakbrowser]
+    cloakbrowser:
+      headless: true
+      wait_until: load
+      network_idle: true
+      use_network_user_agent: false
+      humanize: true
+      human_preset: careful
+      warmup_enabled: true
+      warmup_url_strategy: referer_or_origin
+      warmup_wait_until: domcontentloaded
+      warmup_settle_delay_ms: 1200
+      disable_http2_on_first_run: true
+      challenge_click_verify: true
+      challenge_retry_interval_ms: 700
+      challenge_max_verify_clicks: 3
+      challenge_reload_on_clearance: true
+      challenge_verify_tabs: 1
+      challenge_verify_max_tabs: 3
+    undetected_chromedriver:
+      headless: false
+      use_subprocess: true
+      wait_until: load
+      warmup_enabled: true
+      warmup_url_strategy: referer_or_origin
+      challenge_wait_ms: 20000
+      poll_interval_ms: 250
+      use_network_user_agent: false
+    default_runtime_hints:
+      wait_until: load
+      settle_ms: 1300
+      challenge_wait_ms: 20000
+      wait_selector_timeout_ms: 8000
+    circuit_breaker_threshold: 2
+    circuit_breaker_cooldown_sec: 180
+    owner: crawler
+    notes: Pilot profile for x1080x.
+
+domain_rules:
+  - rule_id: x1080x_all
+    source: x1080x
+    host_suffix: agaghhh.cc
+    profile: x1080x
+
+backend_capabilities:
+  undetected_chromedriver:
+    persistent_session: 3
+    js_heavy: 3
+    fast_boot: 1
+  cloakbrowser:
+    persistent_session: 3
+    js_heavy: 3
+    fast_boot: 1

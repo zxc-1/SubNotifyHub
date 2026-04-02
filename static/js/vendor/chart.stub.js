@@ -1,0 +1,1 @@
+(function(){if(window.Chart)return;function StubChart(ctx,config){this.ctx=ctx;this.config=config||{};}StubChart.prototype.destroy=function(){};StubChart.prototype.update=function(){};window.Chart=StubChart;})();

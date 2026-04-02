@@ -1,0 +1,381 @@
+from __future__ import annotations
+
+import asyncio
+import inspect
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta, timezone
+from typing import Any, Callable
+
+from core.suppress import suppress
+
+from .constants import DEFAULT_SESSION_TTL_MINUTES
+
+SessionFactory = Callable[[], tuple[Any, Callable[[], Any] | None]]
+
+
+@dataclass(slots=True)
+class SessionContext:
+    session_key: str | None
+    mode: str
+    client: Any = None
+    backend_name: str | None = None
+    created_at: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
+    last_success_at: datetime | None = None
+    expires_at: datetime | None = None
+    metadata: dict[str, Any] = field(default_factory=dict)
+    state: dict[str, Any] = field(default_factory=dict)
+    reused: bool = False
+    last_transition: str = "created"
+    rotation_reason: str | None = None
+    last_preheat_at: datetime | None = None
+    last_preheat_status: str | None = None
+    lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+    preheat_task: asyncio.Task[Any] | None = None
+    _close: Callable[[], Any] | None = None
+
+    def mark_success(self) -> None:
+        self.last_success_at = datetime.now(timezone.utc)
+
+    def is_expired(self) -> bool:
+        return self.expires_at is not None and self.expires_at <= datetime.now(timezone.utc)
+
+    def age_seconds(self) -> float:
+        return max((datetime.now(timezone.utc) - self.created_at).total_seconds(), 0.0)
+
+    def close(self) -> Any | None:
+        if self.preheat_task is not None and not self.preheat_task.done():
+            self.preheat_task.cancel()
+        if self._close is None:
+            return None
+        return self._close()
+
+
+class SessionManager:
+    def __init__(self, default_ttl_minutes: int = DEFAULT_SESSION_TTL_MINUTES) -> None:
+        self._sessions: dict[tuple[str, str, str | None], SessionContext] = {}
+        self.default_ttl_minutes = int(default_ttl_minutes)
+
+    @staticmethod
+    def _cache_key(session_key: str, mode: str, backend_name: str | None = None) -> tuple[str, str, str | None]:
+        return (session_key, mode, backend_name if mode == "stealth" else None)
+
+    def get(
+        self,
+        session_key: str | None,
+        mode: str,
+        factory: SessionFactory | None = None,
+        backend_name: str | None = None,
+        metadata: dict[str, Any] | None = None,
+        state: dict[str, Any] | None = None,
+        ttl_minutes: int | None = None,
+    ) -> SessionContext:
+        metadata = dict(metadata or {})
+        state = self._normalize_state(state or metadata)
+        ttl_minutes = self.default_ttl_minutes if ttl_minutes is None else int(ttl_minutes)
+        expires_at = None if ttl_minutes <= 0 else datetime.now(timezone.utc) + timedelta(minutes=ttl_minutes)
+
+        if not session_key:
+            if factory is not None:
+                client, close_fn = factory()
+                return SessionContext(
+                    session_key=None,
+                    mode=mode,
+                    client=client,
+                    backend_name=backend_name,
+                    metadata=metadata,
+                    state=state,
+                    expires_at=expires_at,
+                    reused=False,
+                    _close=close_fn,
+                )
+            return SessionContext(
+                session_key=None,
+                mode=mode,
+                client=None,
+                backend_name=backend_name,
+                metadata=metadata,
+                state=state,
+                expires_at=expires_at,
+                reused=False,
+            )
+
+        cache_key = self._cache_key(session_key, mode, backend_name)
+        current = self._sessions.get(cache_key)
+        rotation_reason: str | None = None
+        if current is not None:
+            if current.is_expired():
+                rotation_reason = "expired"
+                self._close_context_sync(current)
+                self._sessions.pop(cache_key, None)
+            else:
+                metadata_mismatch = self._metadata_mismatch(current.metadata, metadata)
+                state_mismatch = self._state_mismatch(current.state, state)
+                if metadata_mismatch or state_mismatch:
+                    rotation_reason = metadata_mismatch or state_mismatch
+                    self._close_context_sync(current)
+                    self._sessions.pop(cache_key, None)
+                else:
+                    self._apply_runtime_refresh(current, state)
+                    current.metadata.update(metadata)
+                    for key, value in state.items():
+                        if key == "stealth_profile" and isinstance(value, dict):
+                            current.state[key] = dict(value)
+                        else:
+                            current.state[key] = value
+                    current.reused = True
+                    return current
+
+        if factory is None:
+            context = SessionContext(
+                session_key=session_key,
+                mode=mode,
+                client=None,
+                backend_name=backend_name,
+                metadata=metadata,
+                state=state,
+                expires_at=expires_at,
+                reused=False,
+                last_transition="rotated" if rotation_reason else "created",
+                rotation_reason=rotation_reason,
+            )
+        else:
+            client, close_fn = factory()
+            context = SessionContext(
+                session_key=session_key,
+                mode=mode,
+                client=client,
+                backend_name=backend_name,
+                metadata=metadata,
+                state=state,
+                expires_at=expires_at,
+                reused=False,
+                last_transition="rotated" if rotation_reason else "created",
+                rotation_reason=rotation_reason,
+                _close=close_fn,
+            )
+        self._sessions[cache_key] = context
+        return context
+
+    @staticmethod
+    def _normalize_state(raw: dict[str, Any]) -> dict[str, Any]:
+        keep = {
+            "proxy",
+            "locale",
+            "timezone",
+            "user_agent",
+            "profile_dir",
+            "storage_state",
+            "runtime_ctx",
+            "profile_fingerprint",
+            "viewport",
+            "stealth_backend",
+            "browser_type",
+            "timeout_s",
+            "preheat_enabled",
+            "preheat_interval_s",
+            "stealth_profile",
+        }
+        return {key: value for key, value in dict(raw).items() if key in keep and value is not None}
+
+    @staticmethod
+    def _metadata_mismatch(current: dict[str, Any], desired: dict[str, Any]) -> str | None:
+        sticky_keys = {"proxy"}
+        for key in sticky_keys:
+            if key in desired and current.get(key) != desired.get(key):
+                return key
+        return None
+
+    @staticmethod
+    def _state_mismatch(current: dict[str, Any], desired: dict[str, Any]) -> str | None:
+        sticky_keys = (
+            "profile_fingerprint",
+            "proxy",
+            "locale",
+            "timezone",
+            "user_agent",
+            "profile_dir",
+            "viewport",
+            "stealth_backend",
+            "browser_type",
+        )
+        for key in sticky_keys:
+            if key in desired and current.get(key) != desired.get(key):
+                return key
+        return None
+
+    def _apply_runtime_refresh(self, current: SessionContext, desired: dict[str, Any]) -> bool:
+        changed = False
+        timeout_s = desired.get("timeout_s")
+        if timeout_s is not None and current.state.get("timeout_s") != timeout_s:
+            client = current.client
+            if client is not None and hasattr(client, "refresh_runtime_config"):
+                try:
+                    result = client.refresh_runtime_config(timeout_s=int(timeout_s))
+                except TypeError:
+                    result = client.refresh_runtime_config(int(timeout_s))
+                if inspect.isawaitable(result):
+                    try:
+                        asyncio.get_running_loop().create_task(result)
+                    except RuntimeError:
+                        pass
+            current.state["timeout_s"] = int(timeout_s)
+            changed = True
+        for key in ("preheat_enabled", "preheat_interval_s"):
+            if key in desired and current.state.get(key) != desired.get(key):
+                current.state[key] = desired.get(key)
+                changed = True
+        current.last_transition = "refreshed" if changed else "reused"
+        current.rotation_reason = None
+        current.reused = True
+        return changed
+
+    def destroy(self, session_key: str, backend_name: str | None = None, mode: str | None = None) -> None:
+        doomed = [
+            key
+            for key in self._sessions
+            if key[0] == session_key and (mode is None or key[1] == mode) and (backend_name is None or key[2] == backend_name or key[1] != "stealth")
+        ]
+        for key in doomed:
+            ctx = self._sessions.pop(key, None)
+            if ctx is not None:
+                self._close_context_sync(ctx)
+
+    def invalidate(self, session_key: str, backend_name: str | None = None, mode: str | None = None) -> None:
+        self.destroy(session_key, backend_name=backend_name, mode=mode)
+
+    def list_sessions(self) -> list[dict[str, Any]]:
+        rows: list[dict[str, Any]] = []
+        for ctx in self._sessions.values():
+            rows.append(
+                {
+                    "session_key": ctx.session_key,
+                    "mode": ctx.mode,
+                    "backend_name": ctx.backend_name,
+                    "created_at": ctx.created_at.isoformat(),
+                    "last_success_at": ctx.last_success_at.isoformat() if ctx.last_success_at else None,
+                    "expires_at": ctx.expires_at.isoformat() if ctx.expires_at else None,
+                    "metadata": dict(ctx.metadata),
+                    "state": dict(ctx.state),
+                    "reused": ctx.reused,
+                    "last_transition": ctx.last_transition,
+                    "rotation_reason": ctx.rotation_reason,
+                    "last_preheat_at": ctx.last_preheat_at.isoformat() if ctx.last_preheat_at else None,
+                    "last_preheat_status": ctx.last_preheat_status,
+                    "age_sec": round(ctx.age_seconds(), 3),
+                }
+            )
+        return rows
+
+    def export_cookie_bundle(self, session_key: str, backend_name: str | None = None) -> dict[str, Any] | None:
+        return self.export_state_bundle(session_key, backend_name=backend_name)
+
+    def export_state_bundle(self, session_key: str, backend_name: str | None = None) -> dict[str, Any] | None:
+        ctx = self._pick_context(session_key, backend_name=backend_name)
+        if ctx is None:
+            return None
+        return {
+            "session_key": ctx.session_key,
+            "mode": ctx.mode,
+            "backend_name": ctx.backend_name,
+            "cookies": self._extract_cookies(ctx.client),
+            "user_agent": self._extract_user_agent(ctx.client) or ctx.state.get("user_agent"),
+            "proxy": ctx.metadata.get("proxy") or ctx.state.get("proxy"),
+            "locale": ctx.state.get("locale"),
+            "timezone": ctx.state.get("timezone"),
+            "profile_dir": ctx.state.get("profile_dir"),
+            "storage_state": self._extract_storage_state(ctx.client) or ctx.state.get("storage_state"),
+        }
+
+    def get_session_client(self, session_key: str, backend_name: str | None = None) -> Any | None:
+        ctx = self._pick_context(session_key, backend_name=backend_name)
+        return ctx.client if ctx is not None else None
+
+    def _pick_context(self, session_key: str, backend_name: str | None = None) -> SessionContext | None:
+        candidates = [
+            ctx for key, ctx in self._sessions.items() if key[0] == session_key and (backend_name is None or key[2] == backend_name or ctx.mode != "stealth")
+        ]
+        if not candidates:
+            return None
+        candidates.sort(key=lambda ctx: (ctx.mode != "stealth", ctx.created_at))
+        return candidates[0]
+
+    @staticmethod
+    def _extract_cookies(client: Any) -> list[dict[str, Any]]:
+        if client is None:
+            return []
+        try:
+            if isinstance(client, dict):
+                direct = client.get("cookies")
+                if isinstance(direct, list):
+                    return direct
+            cookies = getattr(client, "cookies", None)
+            if callable(cookies):
+                value = cookies()
+                if isinstance(value, list):
+                    return value
+            if hasattr(cookies, "items"):
+                return [{"name": key, "value": value} for key, value in cookies.items()]
+            if isinstance(cookies, list):
+                return cookies
+        except Exception as exc:
+            suppress(site="web_access/sessions:extract_cookies:client", exc=exc, fallback=None)
+        try:
+            context = client.get("context") if isinstance(client, dict) else None
+            if context is not None and hasattr(context, "cookies"):
+                return context.cookies()
+        except Exception as exc:
+            suppress(site="web_access/sessions:extract_cookies:context", exc=exc, fallback=None)
+        return []
+
+    @staticmethod
+    def _extract_user_agent(client: Any) -> str | None:
+        if client is None:
+            return None
+        try:
+            if isinstance(client, dict):
+                direct = str(client.get("user_agent") or "").strip()
+                if direct:
+                    return direct
+                page = client.get("page")
+                if page is not None and hasattr(page, "evaluate"):
+                    return page.evaluate("() => navigator.userAgent")
+        except Exception as exc:
+            suppress(site="web_access/sessions:extract_user_agent", exc=exc, fallback=None)
+        return None
+
+    @staticmethod
+    def _extract_storage_state(client: Any) -> dict[str, Any] | None:
+        if client is None:
+            return None
+        try:
+            if isinstance(client, dict):
+                direct = client.get("storage_state")
+                if isinstance(direct, dict):
+                    return direct
+            context = client.get("context") if isinstance(client, dict) else None
+            if context is not None and hasattr(context, "storage_state"):
+                value = context.storage_state()
+                if isinstance(value, dict):
+                    return value
+        except Exception as exc:
+            suppress(site="web_access/sessions:extract_storage_state", exc=exc, fallback=None)
+        return None
+
+    def _close_context_sync(self, ctx: SessionContext) -> None:
+        if ctx.preheat_task is not None and not ctx.preheat_task.done():
+            ctx.preheat_task.cancel()
+        result = ctx.close()
+        if inspect.isawaitable(result):
+            try:
+                asyncio.get_running_loop().create_task(result)
+            except RuntimeError:
+                asyncio.run(result)
+
+    async def close_all(self) -> None:
+        for ctx in list(self._sessions.values()):
+            if ctx.preheat_task is not None and not ctx.preheat_task.done():
+                ctx.preheat_task.cancel()
+            result = ctx.close()
+            if inspect.isawaitable(result):
+                await result
+        self._sessions.clear()

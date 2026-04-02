@@ -1,0 +1,95 @@
+{
+  "cookies": [
+    {
+      "name": "cPNj_2132_saltkey",
+      "value": "VJOIJkTk",
+      "domain": "sehuatang.org",
+      "path": "/",
+      "expires": 1776003269.806566,
+      "httpOnly": true,
+      "secure": true,
+      "sameSite": "Lax"
+    },
+    {
+      "name": "cPNj_2132_lastvisit",
+      "value": "1773407669",
+      "domain": "sehuatang.org",
+      "path": "/",
+      "expires": 1776003269.806755,
+      "httpOnly": false,
+      "secure": true,
+      "sameSite": "Lax"
+    },
+    {
+      "name": "_safe",
+      "value": "hr1emxEh1XxzdKUX",
+      "domain": "sehuatang.org",
+      "path": "/",
+      "expires": 1804947270,
+      "httpOnly": false,
+      "secure": false,
+      "sameSite": "Lax"
+    },
+    {
+      "name": "cPNj_2132_lastact",
+      "value": "1773411270%09forum.php%09forumdisplay",
+      "domain": "sehuatang.org",
+      "path": "/",
+      "expires": 1773497670.325317,
+      "httpOnly": false,
+      "secure": true,
+      "sameSite": "Lax"
+    },
+    {
+      "name": "cPNj_2132_st_t",
+      "value": "0%7C1773411270%7Cc87c71b984bfc529ba8931a88a9c522b",
+      "domain": "sehuatang.org",
+      "path": "/",
+      "expires": -1,
+      "httpOnly": false,
+      "secure": true,
+      "sameSite": "Lax"
+    },
+    {
+      "name": "cPNj_2132_atarget",
+      "value": "1",
+      "domain": "sehuatang.org",
+      "path": "/",
+      "expires": 1776003270.325344,
+      "httpOnly": false,
+      "secure": true,
+      "sameSite": "Lax"
+    },
+    {
+      "name": "cPNj_2132_forum_lastvisit",
+      "value": "D_2_1773411270",
+      "domain": "sehuatang.org",
+      "path": "/",
+      "expires": 1774016070.325348,
+      "httpOnly": false,
+      "secure": true,
+      "sameSite": "Lax"
+    },
+    {
+      "name": "cPNj_2132_visitedfid",
+      "value": "2",
+      "domain": "sehuatang.org",
+      "path": "/",
+      "expires": 1776003270.325354,
+      "httpOnly": false,
+      "secure": true,
+      "sameSite": "Lax"
+    },
+    {
+      "name": "cPNj_2132_lastfp",
+      "value": "113747ca4a5e5d0b9fd9888cb2255726",
+      "domain": "sehuatang.org",
+      "path": "/",
+      "expires": -1,
+      "httpOnly": false,
+      "secure": false,
+      "sameSite": "Lax"
+    }
+  ],
+  "origins": []
+}

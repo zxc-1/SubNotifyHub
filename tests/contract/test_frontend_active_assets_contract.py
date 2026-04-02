@@ -1,0 +1,236 @@
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def _manifest() -> dict[str, str]:
+    return json.loads((ROOT / "static" / "asset-manifest.json").read_text(encoding="utf-8"))
+
+
+def _active_js_path(alias: str) -> Path:
+    hashed = _manifest().get(alias, alias)
+    return ROOT / "static" / hashed
+
+
+def _template_js_aliases(path: Path) -> set[str]:
+    text = path.read_text(encoding="utf-8")
+    return set(m.group(1) for m in __import__("re").finditer(r"static_url\(\s*['\"](js/[^'\"]+)['\"]\s*\)", text))
+
+
+@pytest.mark.contract
+def test_only_active_admin_page_templates_remain() -> None:
+    pages_dir = ROOT / "templates" / "pages"
+    names = {p.name for p in pages_dir.glob("*.html")}
+    assert names == {
+        "admin_config.html",
+        "admin_crawler.html",
+        "admin_dedup.html",
+        "admin_hotlist.html",
+    }
+
+
+@pytest.mark.contract
+def test_legacy_frontend_bundles_are_not_published_anymore() -> None:
+    manifest = json.loads((ROOT / "static" / "asset-manifest.json").read_text(encoding="utf-8"))
+    manifest_keys = set(manifest)
+    published_names = {p.name for p in (ROOT / "static" / "js").glob("*.js")}
+
+    legacy_manifest_keys = {
+        "js/dashboard_working.js",
+        "js/dedup_v20260127.js",
+        "js/forward.js",
+        "js/settings.js",
+        "js/tgbot.js",
+        "css/forward.css",
+        "css/tgbot.css",
+    }
+    legacy_js_basenames = {
+        "dashboard_working.js",
+        "dedup_v20260127.js",
+        "forward.js",
+        "settings.js",
+        "tgbot.js",
+    }
+
+    assert manifest_keys.isdisjoint(legacy_manifest_keys)
+    assert published_names.isdisjoint(legacy_js_basenames)
+
+
+@pytest.mark.contract
+def test_active_bundle_aliases_exist_in_manifest() -> None:
+    manifest = _manifest()
+    template_paths = [
+        ROOT / "templates" / "dashboard.html",
+        ROOT / "templates" / "pages" / "admin_config.html",
+        ROOT / "templates" / "pages" / "admin_hotlist.html",
+        ROOT / "templates" / "pages" / "admin_dedup.html",
+        ROOT / "templates" / "pages" / "admin_crawler.html",
+    ]
+    expected_aliases = set()
+    for path in template_paths:
+        expected_aliases.update(_template_js_aliases(path))
+    missing = sorted(alias for alias in expected_aliases if alias not in manifest)
+    assert not missing, f"asset-manifest.json missing active bundle aliases: {missing}"
+
+
+@pytest.mark.contract
+def test_active_templates_no_longer_use_inline_onclick() -> None:
+    targets = [
+        ROOT / "templates" / "dashboard.html",
+        ROOT / "templates" / "pages" / "admin_config.html",
+        ROOT / "templates" / "pages" / "admin_hotlist.html",
+        ROOT / "templates" / "pages" / "admin_dedup.html",
+        ROOT / "templates" / "pages" / "admin_crawler.html",
+    ]
+    offenders = []
+    for path in targets:
+        text = path.read_text(encoding="utf-8")
+        if "onclick=" in text:
+            offenders.append(path.name)
+    assert not offenders, f"active templates still use inline onclick: {offenders}"
+
+
+@pytest.mark.contract
+def test_legacy_route_files_are_not_shipped_anymore() -> None:
+    legacy = [
+        ROOT / "admin" / "routes_forward.py",
+        ROOT / "admin" / "routes_settings.py",
+        ROOT / "admin" / "routes_tg_bot.py",
+    ]
+    offenders = [p.name for p in legacy if p.exists()]
+    assert not offenders, f"legacy route files are still shipped: {offenders}"
+
+
+@pytest.mark.contract
+def test_active_frontend_has_no_action_expr_left() -> None:
+    targets = [ROOT / "templates", ROOT / "static" / "js"]
+    offenders = []
+    for base in targets:
+        for path in base.rglob("*"):
+            if path.is_file() and path.suffix in {".html", ".js"}:
+                text = path.read_text(encoding="utf-8")
+                if "data-action-expr" in text:
+                    offenders.append(path.name)
+    assert not offenders, f"active frontend still uses data-action-expr: {sorted(set(offenders))}"
+
+
+@pytest.mark.contract
+def test_legacy_test_endpoint_aliases_removed() -> None:
+    files = [ROOT / "admin" / "routes_config.py", ROOT / "admin" / "routes_cloud115.py", ROOT / "admin" / "routes_mediahelp.py"]
+    legacy_markers = ["/admin/settings/test_emby", "/admin/tg-bot/115/test", "/admin/tg-bot/mediahelp/test"]
+    offenders = []
+    for path in files:
+        text = path.read_text(encoding="utf-8")
+        for marker in legacy_markers:
+            if marker in text:
+                offenders.append(marker)
+    assert not offenders, f"legacy test endpoint aliases still exist: {offenders}"
+
+
+@pytest.mark.contract
+def test_active_frontend_js_uses_registry_dispatch_not_function_path_invocation() -> None:
+    common_js = _active_js_path("js/common.js").read_text(encoding="utf-8")
+    assert "registerActionHandlers" in common_js
+    assert "__snhActionRegistry" in common_js
+    assert "invokeDataCall" not in common_js
+
+
+@pytest.mark.contract
+def test_admin_api_entry_exists() -> None:
+    assert (ROOT / "static" / "js" / "admin-api.js").exists()
+
+
+@pytest.mark.contract
+def test_active_frontend_data_actions_are_not_function_paths() -> None:
+    targets = [
+        _active_js_path("js/hotlist.js"),
+        _active_js_path("js/dedup.js"),
+        _active_js_path("js/crawler.js"),
+        _active_js_path("js/hdhive_ui.js"),
+        _active_js_path("js/dashboard.js"),
+        _active_js_path("js/common.js"),
+    ]
+    offenders = []
+    for path in targets:
+        text = path.read_text(encoding="utf-8")
+        if 'data-action="CrawlerUI.' in text or 'data-action="HDHiveUI.' in text:
+            offenders.append(path.name)
+    assert not offenders, f"active frontend still uses function-path actions: {offenders}"
+
+
+@pytest.mark.contract
+def test_admin_api_is_independent_from_common_transport_globals() -> None:
+    text = (ROOT / "static" / "js" / "admin-api.js").read_text(encoding="utf-8")
+    forbidden = ["requireFn(", "snhGetJson", "snhPostJson", "snhPutJson", "snhDeleteJson"]
+    offenders = [marker for marker in forbidden if marker in text]
+    assert not offenders, f"admin-api.js still depends on common transport globals: {offenders}"
+
+
+@pytest.mark.contract
+def test_admin_api_file_exists() -> None:
+    path = ROOT / "static" / "js" / "admin-api.js"
+    assert path.exists(), "admin-api.js must exist"
+
+
+@pytest.mark.contract
+def test_active_frontend_prefers_admin_api_for_pages() -> None:
+    targets = [
+        _active_js_path("js/config.js"),
+        _active_js_path("js/dashboard-api.js"),
+        _active_js_path("js/hotlist.js"),
+        _active_js_path("js/dedup.js"),
+        _active_js_path("js/crawler.js"),
+        _active_js_path("js/hdhive_ui.js"),
+    ]
+    offenders = []
+    for path in targets:
+        text = path.read_text(encoding="utf-8")
+        if "snhGetJson(" in text or "snhPostJson(" in text or "snhFetchJson(" in text:
+            offenders.append(path.name)
+    assert not offenders, f"active page js should use adminApi/http wrappers: {offenders}"
+
+
+@pytest.mark.contract
+def test_active_frontend_has_no_data_args_left() -> None:
+    targets = [ROOT / "templates", ROOT / "static" / "js"]
+    offenders = []
+    for base in targets:
+        for path in base.rglob("*"):
+            if path.is_file() and path.suffix in {".html", ".js"}:
+                text = path.read_text(encoding="utf-8")
+                if "data-args=" in text:
+                    offenders.append(path.name)
+    assert not offenders, f"active frontend still uses data-args: {sorted(set(offenders))}"
+
+
+@pytest.mark.contract
+def test_cloud115_qrcode_legacy_aliases_removed() -> None:
+    text = (ROOT / "admin" / "routes_cloud115.py").read_text(encoding="utf-8")
+    forbidden = ["/admin/tg-bot/115/qrcode/start", "/admin/tg-bot/115/qrcode/poll"]
+    offenders = [marker for marker in forbidden if marker in text]
+    assert not offenders, f"cloud115 qrcode legacy aliases still exist: {offenders}"
+
+
+@pytest.mark.contract
+def test_no_legacy_hdhive_or_cloud115_admin_paths() -> None:
+    targets = [
+        ROOT / "admin" / "routes_cloud115.py",
+        ROOT / "admin" / "routes_hdhive.py",
+        ROOT / "static" / "js" / "admin-api.js",
+    ]
+    forbidden = [
+        "/admin/tg-bot/115/downpath",
+        "/admin/hdhive/checkin/run",
+    ]
+    offenders = {}
+    for path in targets:
+        text = path.read_text(encoding="utf-8")
+        hits = [needle for needle in forbidden if needle in text]
+        if hits:
+            offenders[path.name] = hits
+    assert not offenders, f"legacy hdhive/cloud115 admin paths remain: {offenders}"

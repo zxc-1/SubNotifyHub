@@ -1,0 +1,30 @@
+services:
+  subnotifyhub:
+    container_name: subnotifyhub
+    build:
+      context: .
+      dockerfile: Dockerfile
+      target: runtime-browser
+      args:
+        PYTHON_VERSION: "3.12"
+        APP_PORT: "8000"
+    restart: unless-stopped
+    shm_size: "1gb"
+    ports:
+      - "8001:8000"
+    environment:
+      APP_ROLE: all
+      TZ: Asia/Shanghai
+      CRAWLER_DB_PATH: "/data/crawler/crawler.db"
+    volumes:
+      - /home/MediaHelp/strm:/media
+      - subnotifyhub_data:/data
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 10s
+
+volumes:
+  subnotifyhub_data:

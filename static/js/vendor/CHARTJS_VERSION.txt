@@ -1,0 +1,2 @@
+Chart.js 4.5.1
+Source: npm package chart.js-4.5.1.tgz dist/chart.umd.min.js

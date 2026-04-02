@@ -1,0 +1,111 @@
+from __future__ import annotations
+
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+
+
+def test_service_loop_stage_modules_exist() -> None:
+    from crawler import loop_sleep_flow, loop_submit_flow, loop_terminal_flow
+
+    assert callable(getattr(loop_sleep_flow, "load_optional_cfg_for_context", None))
+    assert callable(getattr(loop_sleep_flow, "sleep_for_loop", None))
+    assert callable(getattr(loop_submit_flow, "submit_115_delivery", None))
+    assert callable(getattr(loop_submit_flow, "submit_cd2_delivery", None))
+    assert callable(getattr(loop_terminal_flow, "poll_one_cd2_task", None))
+    assert callable(getattr(loop_terminal_flow, "poll_one_115_task", None))
+
+
+@pytest.mark.asyncio
+async def test_service_loops_sleep_wrapper_delegates(monkeypatch: pytest.MonkeyPatch) -> None:
+    from crawler import loop_sleep_flow, service_loops
+    from crawler.service_runtime import CrawlerLoopRuntime, DeliveryLoopContext
+
+    loop_ctx = DeliveryLoopContext(
+        loop_name="worker:http",
+        pool=object(),  # type: ignore[arg-type]
+        ctx={},
+        logger=object(),
+        stop_event=SimpleNamespace(is_set=lambda: False),
+        poll_interval_ms=250,
+        worker_id="worker-1",
+        runtime=CrawlerLoopRuntime(enabled=True, poll_interval_ms=250),
+    )
+    marker = (SimpleNamespace(enabled=True, poll_interval_ms=333), True)
+    seen: dict[str, Any] = {}
+
+    async def _fake_handler(*, loop_ctx: Any, site: str, enabled_attr: str, default_enabled: bool, load_optional_cfg: Any, runtime_cls: Any):
+        seen.update(
+            {
+                "loop_ctx": loop_ctx,
+                "site": site,
+                "enabled_attr": enabled_attr,
+                "default_enabled": default_enabled,
+                "load_optional_cfg": load_optional_cfg,
+                "runtime_cls": runtime_cls,
+            }
+        )
+        return marker
+
+    monkeypatch.setattr(loop_sleep_flow, "load_optional_cfg_for_context", _fake_handler)
+
+    result = await service_loops._load_optional_cfg_for_context(
+        loop_ctx,
+        site="crawler/service:test",
+        enabled_attr="deliver_cd2_enabled",
+        default_enabled=False,
+    )
+
+    assert result is marker
+    assert seen["loop_ctx"] is loop_ctx
+    assert seen["site"] == "crawler/service:test"
+
+
+@pytest.mark.asyncio
+async def test_service_loops_submit_wrapper_delegates(monkeypatch: pytest.MonkeyPatch) -> None:
+    from crawler import loop_submit_flow, service_loops
+
+    marker = {"ok": True}
+    seen: dict[str, Any] = {}
+
+    async def _fake_handler(**kwargs: Any) -> dict[str, Any]:
+        seen.update(kwargs)
+        return marker
+
+    monkeypatch.setattr(loop_submit_flow, "submit_115_delivery", _fake_handler)
+
+    result = await service_loops._submit_115_delivery(
+        pool=object(),  # type: ignore[arg-type]
+        task={"id": "task-1"},
+        cfg=SimpleNamespace(),
+        fallback_path_id=1,
+        logger=object(),
+    )
+
+    assert result is marker
+    assert seen["task"]["id"] == "task-1"
+    assert seen["fallback_path_id"] == 1
+
+
+@pytest.mark.asyncio
+async def test_service_loops_terminal_wrapper_delegates(monkeypatch: pytest.MonkeyPatch) -> None:
+    from crawler import loop_terminal_flow, service_loops
+
+    seen: dict[str, Any] = {}
+
+    async def _fake_handler(**kwargs: Any) -> None:
+        seen.update(kwargs)
+
+    monkeypatch.setattr(loop_terminal_flow, "poll_one_cd2_task", _fake_handler)
+
+    await service_loops._poll_one_cd2_task(
+        pool=object(),  # type: ignore[arg-type]
+        cfg=SimpleNamespace(),
+        cli=object(),
+        task={"id": "task-2"},
+        logger=object(),
+    )
+
+    assert seen["task"]["id"] == "task-2"
+    assert seen["cli"] is not None

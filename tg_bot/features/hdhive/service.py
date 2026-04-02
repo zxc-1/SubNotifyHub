@@ -1,0 +1,368 @@
+"""HDHive business logic."""
+
+from __future__ import annotations
+
+from typing import Optional, Tuple
+
+import httpx
+
+from core.logging import get_biz_logger
+
+from .client import decrypt_data, encrypt_params, fetch_page, get_resource_url_v2, unlock_resource_v2
+from .constants import HDHIVE_GO_API_URL, SHARE_115_DOMAINS
+from .parser import extract_media_info, extract_ssr_data
+
+biz = get_biz_logger(__name__)
+
+
+def _iter_referer_paths(slug: str, pan_type: str) -> list[str]:
+    """Return candidate Next.js route paths for HDHive server-actions.
+
+    HDHive has changed its resource routes over time:
+    - legacy: /resource/<pan_type>/<slug>
+    - current (observed): /resource/<slug>
+
+    Server-actions are route-bound, so we try both.
+    """
+
+    paths: list[str] = []
+    if pan_type and pan_type != "unknown":
+        paths.append(f"/resource/{pan_type}/{slug}")
+    paths.append(f"/resource/{slug}")
+    return paths
+
+
+def _encrypt_with_fallback(params: dict, slug: str, pan_type: str) -> tuple[str, str]:
+    """Encrypt params, trying multiple resource routes.
+
+    Notes:
+      - Next.js server-actions are route-bound (referer_path matters).
+      - 404 既可能是资源路由不存在，也可能是动作ID已更新。
+        我们会通过 GET 资源页状态码做区分，避免误判。
+      - 不静默吞异常：每次回退/失败都要在日志中可见。
+    """
+
+    candidates = _iter_referer_paths(slug, pan_type)
+    last_exc: Exception | None = None
+
+    from .client import _get_session_or_raise
+
+    for idx, referer_path in enumerate(candidates):
+        try:
+            encrypted = encrypt_params(dict(params), referer_path)
+            return encrypted, referer_path
+        except httpx.HTTPStatusError as e:
+            status = e.response.status_code if e.response is not None else None
+
+            if status == 404:
+                # Distinguish route missing vs action mismatch.
+                route_status = None
+                try:
+                    with _get_session_or_raise() as c:
+                        r = c.get(f"https://hdhive.com{referer_path}", headers={"Accept": "text/html"})
+                        route_status = int(r.status_code)
+                except Exception:
+                    route_status = None
+
+                next_path = candidates[idx + 1] if idx + 1 < len(candidates) else "无"
+
+                if route_status == 404:
+                    biz.warn(
+                        "⚠️ HDHive 资源路由不存在：动作调用返回 404，且 GET 资源页也为 404，将自动切换路由重试。"
+                        "如果持续出现，请确认资源是否被删除/路由是否已变更。",
+                        资源=slug,
+                        网盘=pan_type,
+                        旧路由=referer_path,
+                        新路由=next_path,
+                        POST状态码=status,
+                        GET状态码=route_status,
+                    )
+                else:
+                    biz.warn(
+                        "⚠️ HDHive 动作ID/请求指纹疑似已更新：资源页可访问，但加密动作调用返回 404，将尝试切换路由重试。"
+                        "建议：如持续失败请更新程序，或在后台配置 HDHIVE_ENCRYPT_ACTION_ID_OVERRIDE/HDHIVE_DECRYPT_ACTION_ID_OVERRIDE。",
+                        资源=slug,
+                        网盘=pan_type,
+                        旧路由=referer_path,
+                        新路由=next_path,
+                        POST状态码=status,
+                        GET状态码=route_status,
+                        响应片段=(e.response.text or "")[:160] if e.response is not None else "",
+                    )
+
+                last_exc = e
+                continue
+
+            biz.fail(
+                "❌ 调用 HDHive 加密服务失败：HTTP 状态异常，无法继续。建议：检查站点可达性/登录态；如近期站点更新请开启动作ID识别或使用 override。",
+                资源=slug,
+                网盘=pan_type,
+                路由=referer_path,
+                状态码=status,
+                exc=e,
+            )
+            raise
+        except Exception as e:
+            biz.fail(
+                "❌ 调用 HDHive 加密服务失败：发生未知异常，无法继续。建议：请查看错误堆栈与日志字段中的关键参数，修复后重试或回滚变更。",
+                资源=slug,
+                网盘=pan_type,
+                路由=referer_path,
+                exc=e,
+            )
+            raise
+
+    if last_exc:
+        biz.fail(
+            "❌ HDHive 加密服务调用失败：已尝试所有资源路由仍无法成功。建议：请检查 HDHive 路由是否更新、动作ID是否已变更、Token 是否过期，或稍后重试。",
+            资源=slug,
+            网盘=pan_type,
+            尝试路由=candidates,
+            exc=last_exc,
+        )
+        raise last_exc
+
+    biz.fail(
+        "❌ HDHive 加密服务调用失败：已尝试所有资源路由仍无法成功。建议：请检查 HDHive 路由是否更新、动作ID是否已变更、Token 是否过期，或稍后重试。",
+        资源=slug,
+        网盘=pan_type,
+        尝试路由=candidates,
+    )
+    raise RuntimeError("HDHive encrypt_params failed: no valid referer_path")
+
+
+def _try_resource_action_v2(
+    *,
+    slug: str,
+    pan_type: str,
+    action_call,
+    action_label: str,
+    success_hint: str,
+) -> dict | None:
+    """Try the newer resource-page Server Action flow and return data on success."""
+    for referer_path in _iter_referer_paths(slug, pan_type):
+        try:
+            biz.info(f"ℹ️ {action_label}：优先尝试资源页直连（Server Action）。", 资源=slug, 网盘=pan_type, 路由=referer_path)
+            payload = action_call(slug=slug, referer_path=referer_path)
+
+            if isinstance(payload, dict):
+                resp = payload.get("response") if isinstance(payload.get("response"), dict) else None
+                if resp and resp.get("success") is True and isinstance(resp.get("data"), dict):
+                    biz.ok(f"✅ {action_label}成功：资源页直连已返回资源数据。无需操作。", 资源=slug, 网盘=pan_type, 路由=referer_path)
+                    return resp["data"]
+
+            biz.warn(
+                f"⚠️ {action_label}返回格式异常：未找到 response.success/{success_hint}，"
+                "将自动回退尝试旧 Go API 流程。建议：如持续发生请更新程序或配置 override。",
+                资源=slug,
+                网盘=pan_type,
+                路由=referer_path,
+                响应片段=str(payload)[:200],
+            )
+            break
+        except httpx.HTTPStatusError as e:
+            status = e.response.status_code if e.response is not None else None
+            if status == 404:
+                biz.warn(
+                    f"⚠️ {action_label}失败：路由返回 404，将自动切换资源路由后重试。建议：确认站点路由是否已更新。",
+                    资源=slug,
+                    网盘=pan_type,
+                    路由=referer_path,
+                    状态码=status,
+                )
+                continue
+
+            biz.warn(
+                f"⚠️ {action_label}失败：服务端返回错误状态码，将自动回退尝试旧 Go API 流程。建议：检查登录态/网络/站点状态后重试。",
+                资源=slug,
+                网盘=pan_type,
+                路由=referer_path,
+                状态码=status,
+                响应片段=(e.response.text or "")[:200] if e.response is not None else "",
+            )
+            break
+        except Exception as e:
+            biz.warn(
+                f"⚠️ {action_label}失败：发生异常，将自动回退尝试旧 Go API 流程。建议：查看 traceback 定位异常原因。",
+                资源=slug,
+                网盘=pan_type,
+                路由=referer_path,
+                exc=e,
+            )
+            break
+    return None
+
+
+def fetch_main_page(url: str) -> Tuple[Optional[dict], dict]:
+    biz.info("ℹ️ 请求 HDHive 页面：开始拉取页面 HTML 以提取资源信息。", 地址=url)
+    resp = fetch_page(url)
+    group_data = extract_ssr_data(resp.text)
+
+    if group_data:
+        media_info = extract_media_info(group_data)
+        pan_count = sum(1 for v in group_data.values() if v)
+        total = sum(len(v) for v in group_data.values() if v)
+        biz.ok("✅ 页面解析成功：已提取 SSR 数据并解析出资源条目。无需操作。", 网盘数=pan_count, 资源数=total, 影片=media_info.get("name", ""))
+    else:
+        media_info = {"name": "", "year": "", "type": ""}
+        biz.warn("⚠️ 页面解析不完整：未找到 groupData，可能需要重新登录 HDHive。建议检查登录状态或重新获取 Cookie。", 地址=url)
+
+    return group_data, media_info
+
+
+def get_resource_url(slug: str, pan_type: str) -> dict:
+    """Get resource URL for free/already-unlocked resources.
+
+    Priority:
+      1) 资源页直连获取链接（Server Action，较新部署/更抗变）
+      2) 旧 Go API 获取链接（encrypt -> go-api -> decrypt）
+    """
+
+    result = _try_resource_action_v2(
+        slug=slug,
+        pan_type=pan_type,
+        action_call=get_resource_url_v2,
+        action_label="获取资源链接",
+        success_hint="data.url",
+    )
+    if result is not None:
+        return result
+
+    # 2) Fallback to legacy Go API flow.
+    biz.info("ℹ️ 获取资源链接：开始回退到旧 Go API 获取资源直链/分享链接。", 资源=slug, 网盘=pan_type)
+    encrypted_query, referer_path = _encrypt_with_fallback({"slug": slug}, slug, pan_type)
+
+    from .client import _get_session_or_raise
+
+    try:
+        with _get_session_or_raise() as c:
+            resp = c.get(
+                f"{HDHIVE_GO_API_URL}/customer/resources/{slug}/url",
+                params={"query": encrypted_query},
+            )
+            resp.raise_for_status()
+            data = resp.json()
+    except httpx.HTTPStatusError as e:
+        status = e.response.status_code if e.response is not None else None
+        biz.fail(
+            "❌ 获取 HDHive 资源链接失败：Go API 返回 HTTP 错误。建议：请检查 HDHive 是否可访问、账号是否有效，或稍后重试。",
+            资源=slug,
+            网盘=pan_type,
+            路由=referer_path,
+            状态码=status,
+            exc=e,
+        )
+        raise
+    except Exception as e:
+        biz.fail(
+            "❌ 获取 HDHive 资源链接失败：请求 Go API 时发生异常。",
+            资源=slug,
+            网盘=pan_type,
+            路由=referer_path,
+            exc=e,
+        )
+        raise
+
+    if data.get("success") and isinstance(data.get("data"), str):
+        try:
+            result = decrypt_data(data["data"], referer_path)
+        except Exception as e:
+            biz.fail(
+                "❌ 获取 HDHive 资源链接失败：解密返回数据时发生异常。建议：可能是页面路由或 server-action 已更新，请更新程序或配置 override。",
+                资源=slug,
+                网盘=pan_type,
+                路由=referer_path,
+                exc=e,
+            )
+            raise
+        biz.ok("✅ 资源链接获取成功：已解析出可用资源链接。无需操作。", 资源=slug)
+        return result
+
+    biz.warn("⚠️ 获取资源链接失败：Go API 返回业务错误码，无法解析出链接。建议稍后重试或检查账号状态。", 资源=slug, 状态码=data.get("code"))
+    return data
+
+
+def unlock_resource(slug: str, pan_type: str) -> dict:
+    """Unlock a paid resource.
+
+    Priority:
+      1) 资源页直连解锁（Server Action，较新部署）
+      2) 旧 Go API 解锁（encrypt -> go-api -> decrypt）
+    """
+
+    result = _try_resource_action_v2(
+        slug=slug,
+        pan_type=pan_type,
+        action_call=unlock_resource_v2,
+        action_label="解锁付费资源",
+        success_hint="data",
+    )
+    if result is not None:
+        return result
+
+    # 2) Fallback to legacy Go API flow.
+    biz.info("ℹ️ 解锁付费资源：开始回退到旧 Go API 解锁并获取资源链接。", 资源=slug, 网盘=pan_type)
+    encrypted_data, referer_path = _encrypt_with_fallback({}, slug, pan_type)
+
+    from .client import _get_session_or_raise
+
+    try:
+        with _get_session_or_raise() as c:
+            resp = c.post(
+                f"{HDHIVE_GO_API_URL}/customer/resources/{slug}/unlock",
+                json={"data": encrypted_data},
+            )
+            resp.raise_for_status()
+            data = resp.json()
+    except httpx.HTTPStatusError as e:
+        status = e.response.status_code if e.response is not None else None
+        biz.fail(
+            "❌ 解锁 HDHive 付费资源失败：Go API 返回 HTTP 错误。建议：检查账号权限/余额/积分或稍后重试。",
+            资源=slug,
+            网盘=pan_type,
+            路由=referer_path,
+            状态码=status,
+            exc=e,
+        )
+        raise
+    except Exception as e:
+        biz.fail(
+            "❌ 解锁 HDHive 付费资源失败：请求 Go API 时发生异常。",
+            资源=slug,
+            网盘=pan_type,
+            路由=referer_path,
+            exc=e,
+        )
+        raise
+
+    if data.get("success") and isinstance(data.get("data"), str):
+        try:
+            result = decrypt_data(data["data"], referer_path)
+        except Exception as e:
+            biz.fail(
+                "❌ 解锁 HDHive 付费资源失败：解密返回数据时发生异常。建议：可能是页面路由或 server-action 已更新，请更新程序或配置 override。",
+                资源=slug,
+                网盘=pan_type,
+                路由=referer_path,
+                exc=e,
+            )
+            raise
+        biz.ok("✅ 解锁成功：已完成解锁并解析出资源链接。无需操作。", 资源=slug)
+        return result
+
+    biz.warn("⚠️ 解锁失败：Go API 返回业务错误码，未能解锁资源。建议检查账号权限/余额或稍后重试。", 资源=slug, 状态码=data.get("code"))
+    return data
+
+
+def is_115_url(url: str) -> bool:
+    u = (url or "").lower()
+    return any(d in u for d in SHARE_115_DOMAINS)
+
+
+def build_full_url(data: dict) -> str:
+    url = data.get("full_url") or data.get("url", "")
+    code = data.get("access_code", "")
+    if url and code and f"password={code}" not in url:
+        sep = "&" if "?" in url else "?"
+        url = f"{url}{sep}password={code}"
+    return url

@@ -1,0 +1,216 @@
+from __future__ import annotations
+
+import asyncio
+from pathlib import Path
+from typing import Any
+
+from fastapi import Request
+from fastapi.testclient import TestClient
+
+from admin.routes_base import get_admin_user
+from core.bootstrap import create_app
+from crawler.db.sqlite import create_sqlite_pool, run_ddl
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+DDL_PATH = REPO_ROOT / "crawler" / "db" / "ddl_sqlite.sql"
+
+
+def _unwrap_success(obj: Any) -> dict[str, Any]:
+    data = obj
+    if isinstance(data, dict) and "success" in data:
+        assert data.get("success") is True, data
+        data = data.get("data")
+    assert isinstance(data, dict), data
+    if "ok" in data:
+        assert data.get("ok") is True, data
+        return data
+    assert "data" in data and "meta" in data, data
+    return data
+
+
+def _admin_user(_request: Request) -> str:
+    return "admin"
+
+
+def _run(coro):
+    return asyncio.run(coro)
+
+
+def test_sqlite_home_and_items_endpoints_regression(tmp_path) -> None:
+    async def _setup():
+        pool = await create_sqlite_pool(str(tmp_path / "crawler.db"))
+        await run_ddl(pool, DDL_PATH)
+        await pool.execute(
+            """
+            INSERT INTO public.article
+              (tid, title, publish_date, magnet, preview_images, detail_url, size,
+               section, category, website, create_time, update_time, sub_type, number)
+            VALUES
+              ($1, $2, $3, $4, $5, $6, $7,
+               $8, $9, $10, now(), now(), $11, $12)
+            """,
+            101,
+            "片源 A",
+            "2026-03-14",
+            "magnet:?xt=urn:btih:aaa",
+            "https://img.example/a.jpg",
+            "https://site.example/detail/101",
+            1024,
+            "国产原创",
+            "国产原创",
+            "sehuatang",
+            "movie",
+            1,
+        )
+        await pool.execute(
+            """
+            INSERT INTO public.article
+              (tid, title, publish_date, magnet, preview_images, detail_url, size,
+               section, category, website, create_time, update_time, sub_type, number)
+            VALUES
+              ($1, $2, $3, $4, $5, $6, $7,
+               $8, $9, $10, now(), now(), $11, $12)
+            """,
+            102,
+            "片源 B",
+            "2026-03-14",
+            "magnet:?xt=urn:btih:bbb",
+            "https://img.example/b.jpg",
+            "https://site.example/detail/102",
+            2048,
+            "高清中文字幕",
+            "高清中文字幕",
+            "t66y",
+            "movie",
+            2,
+        )
+        await pool.execute(
+            """
+            INSERT INTO crawler.crawler_delivery_tasks
+              (id, item_id, deliver_to, magnet, save_path, status, run_after, created_at, updated_at)
+            VALUES
+              ($1, $2, $3, $4, $5, $6, now(), now(), now())
+            """,
+            "task-101",
+            "101",
+            "cd2",
+            "magnet:?xt=urn:btih:aaa",
+            "/downloads",
+            "success",
+        )
+        return pool
+
+    pool = _run(_setup())
+    app = create_app()
+    app.dependency_overrides[get_admin_user] = _admin_user
+    try:
+        with TestClient(app) as client:
+            client.app.state.crawler_db_pool = pool
+
+            r = client.get("/admin/crawler/home.json?range=all")
+            assert r.status_code == 200
+            body = _unwrap_success(r.json())
+            sections = body.get("data", {}).get("sections", [])
+            assert any(str(s.get("name")) == "国产原创" for s in sections)
+
+            r = client.get("/admin/crawler/items?limit=20&offset=0&range=all&sort=newest")
+            assert r.status_code == 200
+            body = _unwrap_success(r.json())
+            rows = body.get("data") or []
+            assert len(rows) >= 2
+            row101 = next((x for x in rows if str(x.get("id")) == "101"), None)
+            assert row101 is not None
+            assert str(row101.get("status")) == "delivered"
+            assert str(row101.get("source")) == "sehuatang"
+            assert str(row101.get("cover_url")) == "https://img.example/a.jpg"
+    finally:
+        _run(pool.close())
+
+
+def test_cd2_webhook_updates_sqlite_delivery_task(monkeypatch, tmp_path) -> None:
+    async def _setup():
+        pool = await create_sqlite_pool(str(tmp_path / "crawler.db"))
+        await run_ddl(pool, DDL_PATH)
+        await pool.execute(
+            """
+            INSERT INTO public.article
+              (tid, title, publish_date, magnet, preview_images, detail_url, size,
+               section, category, website, create_time, update_time, sub_type, number)
+            VALUES
+              ($1, $2, $3, $4, $5, $6, $7,
+               $8, $9, $10, now(), now(), $11, $12)
+            """,
+            301,
+            "Webhook 测试条目",
+            "2026-03-14",
+            "magnet:?xt=urn:btih:ccc",
+            "https://img.example/c.jpg",
+            "https://site.example/detail/301",
+            4096,
+            "国产原创",
+            "国产原创",
+            "sehuatang",
+            "movie",
+            3,
+        )
+        await pool.execute(
+            """
+            INSERT INTO crawler.crawler_delivery_tasks
+              (id, item_id, deliver_to, magnet, save_path, status, run_after, remote_task_id, created_at, updated_at)
+            VALUES
+              ($1, $2, 'cd2', $3, $4, 'submitted', now(), $5, now(), now())
+            """,
+            "task-cd2-1",
+            "301",
+            "magnet:?xt=urn:btih:ccc",
+            "/downloads",
+            "remote-301",
+        )
+        return pool
+
+    async def _noop_notify(*_args, **_kwargs) -> None:
+        return None
+
+    import crawler.delivery_notify as notify_mod
+
+    monkeypatch.setattr(notify_mod, "try_notify_delivery", _noop_notify)
+
+    pool = _run(_setup())
+    app = create_app()
+    try:
+        with TestClient(app) as client:
+            client.app.state.crawler_db_pool = pool
+
+            r = client.post(
+                "/cd2/task",
+                json={
+                    "task_id": "remote-301",
+                    "status": "success",
+                    "progress": 100,
+                    "result_paths": ["/downloads/file.mkv"],
+                },
+            )
+            assert r.status_code == 200
+            body = r.json()
+            assert body.get("success") is True
+            payload = body.get("data", {})
+            assert payload.get("status") == "UPDATED"
+            assert payload.get("remote_status") == "success"
+            assert payload.get("terminal") is True
+
+            row = _run(
+                pool.fetchone(
+                    """
+                    SELECT status, remote_status, remote_progress, finished_at
+                    FROM crawler.crawler_delivery_tasks
+                    WHERE id=$1
+                    """,
+                    "task-cd2-1",
+                )
+            )
+            assert str(row.get("status")) == "success"
+            assert str(row.get("remote_status")) == "success"
+            assert int(row.get("remote_progress") or 0) == 100
+            assert row.get("finished_at") is not None
+    finally:
+        _run(pool.close())

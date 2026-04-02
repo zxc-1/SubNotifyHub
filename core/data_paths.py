@@ -1,0 +1,58 @@
+from __future__ import annotations
+
+from functools import lru_cache
+from pathlib import Path
+
+from core.preflight_helpers import path_writable
+from core.runtime_env import get_data_fallback_root
+
+_DEF_MANAGED_PREFIX = "/data"
+
+
+def _is_path_under(path: Path, prefix: str) -> bool:
+    try:
+        return str(path.resolve()).startswith(prefix)
+    except (OSError, RuntimeError, ValueError):
+        return str(path).startswith(prefix)
+
+
+def _resolve_file_path_uncached(raw_path: str, fallback_name: str, managed_prefix: str) -> tuple[str, bool]:
+    p = Path(raw_path)
+    if not _is_path_under(p, managed_prefix):
+        return str(p), False
+    if path_writable(p):
+        return str(p), False
+    fallback = get_data_fallback_root() / fallback_name
+    return str(fallback), True
+
+
+@lru_cache(maxsize=128)
+def _resolve_file_path_cached(raw_path: str, fallback_name: str, managed_prefix: str) -> tuple[str, bool]:
+    return _resolve_file_path_uncached(raw_path, fallback_name, managed_prefix)
+
+
+def resolve_file_with_data_fallback(
+    path: str | Path,
+    *,
+    fallback_name: str,
+    managed_prefix: str = _DEF_MANAGED_PREFIX,
+    use_cache: bool = True,
+) -> tuple[Path, bool]:
+    """Return a writable file path.
+
+    The auto-fallback is applied only when the configured path stays under
+    ``managed_prefix`` (default: ``/data``). This keeps explicit custom paths
+    fail-fast while rescuing container defaults on read-only hosts.
+
+    Returns: (resolved_path, used_fallback)
+    """
+    raw = str(path or "").strip() or str(path)
+    if use_cache:
+        resolved, used_fallback = _resolve_file_path_cached(raw, fallback_name, managed_prefix)
+    else:
+        resolved, used_fallback = _resolve_file_path_uncached(raw, fallback_name, managed_prefix)
+    return Path(resolved), bool(used_fallback)
+
+
+def clear_data_path_cache() -> None:
+    _resolve_file_path_cached.cache_clear()

@@ -1,0 +1,102 @@
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Any
+
+from core.logging import get_biz_logger
+from core.suppress import suppress
+from crawler.db.sqlite import SQLitePool
+from crawler.models.types import Candidate, CrawlJob
+from crawler.plugins import get_plugins
+
+biz = get_biz_logger(__name__)
+
+
+@dataclass(slots=True)
+class DetailJobContext:
+    pool: SQLitePool
+    job: CrawlJob
+    ctx: dict[str, Any]
+    plugin: Any
+    params: dict[str, Any]
+    candidate: Candidate
+    plugin_ctx: dict[str, Any]
+    discovered_key: str
+    candidate_meta: dict[str, Any]
+    fetch_meta_candidate: dict[str, Any]
+    title: str
+    publish_date: Any
+    website: str | None
+
+
+async def prepare_detail_job(pool: SQLitePool, job: CrawlJob, ctx: dict[str, Any]) -> DetailJobContext | dict[str, Any]:
+    from crawler.pipeline import run_job as run_job_module
+
+    plugins = get_plugins(ctx)
+    plugin = plugins.get(job.source)
+    if not plugin:
+        return {"skipped": True, "reason": "plugin not found", "source": job.source}
+
+    params = job.params or {}
+    if not isinstance(params, dict):
+        params = {"_raw": params}
+
+    raw_candidate = params.get("candidate") or {}
+    if not isinstance(raw_candidate, dict):
+        raw_candidate = {"_raw": raw_candidate}
+
+    candidate = Candidate(
+        external_id=str(raw_candidate.get("external_id") or ""),
+        detail_url=str(raw_candidate.get("detail_url") or ""),
+        meta=dict(raw_candidate.get("meta") or {}) if isinstance(raw_candidate.get("meta") or {}, dict) else {},
+    )
+
+    plugin_ctx = dict(ctx)
+    plugin_ctx["job"] = job
+    plugin_ctx["params"] = params
+    plan_id = job.plan_id or None
+    run_id = job.run_id or None
+    plan_name = job.plan_name_snapshot or None
+    plugin_ctx["enqueue_job"] = lambda **kwargs: run_job_module.enqueue_job(
+        pool,
+        plan_id=plan_id,
+        run_id=run_id,
+        plan_name_snapshot=plan_name,
+        **kwargs,
+    )
+
+    try:
+        await run_job_module.ensure_discovered_table(pool)
+    except Exception as exc:
+        suppress(site="crawler/detail_job:ensure_discovered_table", exc=exc, logger=biz, fallback=None)
+
+    candidate_meta = candidate.meta or {}
+    fetch_meta_candidate = run_job_module._extract_fetch_meta(candidate_meta)
+    title = str(candidate_meta.get("title") or candidate_meta.get("name") or candidate_meta.get("subject") or candidate.external_id or "").strip() or str(
+        candidate.external_id or ""
+    )
+    publish_date = candidate_meta.get("publish_date") or candidate_meta.get("date") or None
+    website = str(candidate_meta.get("website") or job.source or "").strip() or None
+    discovered_key = run_job_module._discovered_key(
+        detail_url=str(candidate.detail_url or "").strip() or None,
+        website=website,
+        external_id=str(candidate.external_id or "").strip() or None,
+        title=title,
+        publish_date=publish_date,
+    )
+
+    return DetailJobContext(
+        pool=pool,
+        job=job,
+        ctx=ctx,
+        plugin=plugin,
+        params=params,
+        candidate=candidate,
+        plugin_ctx=plugin_ctx,
+        discovered_key=discovered_key,
+        candidate_meta=candidate_meta,
+        fetch_meta_candidate=fetch_meta_candidate,
+        title=title,
+        publish_date=publish_date,
+        website=website,
+    )

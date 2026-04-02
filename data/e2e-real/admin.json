@@ -1,0 +1,5 @@
+{
+  "username": "admin",
+  "password_hash": "pbkdf2_sha256$210000$27acda49ac0a5fbd461bfe880e8f446b$e531f5fa51ae7ac06b6ede2f0c887f53fd0f819f54166758377acd3f42dee44e",
+  "must_change_password": false
+}

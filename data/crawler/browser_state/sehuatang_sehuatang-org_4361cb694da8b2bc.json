@@ -1,0 +1,65 @@
+{
+  "cookies": [
+    {
+      "name": "cPNj_2132_saltkey",
+      "value": "AGB2300d",
+      "domain": "sehuatang.org",
+      "path": "/",
+      "expires": 1776003364.217303,
+      "httpOnly": true,
+      "secure": true,
+      "sameSite": "Lax"
+    },
+    {
+      "name": "cPNj_2132_lastvisit",
+      "value": "1773407763",
+      "domain": "sehuatang.org",
+      "path": "/",
+      "expires": 1776003364.217587,
+      "httpOnly": false,
+      "secure": true,
+      "sameSite": "Lax"
+    },
+    {
+      "name": "_safe",
+      "value": "UAABiXgRMu5BaGzR",
+      "domain": "sehuatang.org",
+      "path": "/",
+      "expires": 1804947364,
+      "httpOnly": false,
+      "secure": false,
+      "sameSite": "Lax"
+    },
+    {
+      "name": "cPNj_2132_lastact",
+      "value": "1773411364%09forum.php%09viewthread",
+      "domain": "sehuatang.org",
+      "path": "/",
+      "expires": 1773497764.835374,
+      "httpOnly": false,
+      "secure": true,
+      "sameSite": "Lax"
+    },
+    {
+      "name": "cPNj_2132_viewid",
+      "value": "tid_3369846",
+      "domain": "sehuatang.org",
+      "path": "/",
+      "expires": -1,
+      "httpOnly": false,
+      "secure": true,
+      "sameSite": "Lax"
+    },
+    {
+      "name": "cPNj_2132_lastfp",
+      "value": "113747ca4a5e5d0b9fd9888cb2255726",
+      "domain": "sehuatang.org",
+      "path": "/",
+      "expires": -1,
+      "httpOnly": false,
+      "secure": false,
+      "sameSite": "Lax"
+    }
+  ],
+  "origins": []
+}

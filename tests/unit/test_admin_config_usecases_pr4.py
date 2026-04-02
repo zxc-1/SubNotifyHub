@@ -1,0 +1,145 @@
+from __future__ import annotations
+
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+
+import pytest
+
+from services.admin_config.usecases import AdminConfigUsecase
+
+
+def test_admin_config_usecase_exposes_pr4_methods() -> None:
+    assert callable(getattr(AdminConfigUsecase, "build_unified_config", None))
+    assert callable(getattr(AdminConfigUsecase, "save_unified_config", None))
+
+
+@pytest.mark.asyncio
+async def test_build_unified_config_includes_hdhive_next_run() -> None:
+    settings = SimpleNamespace()
+
+    async def _next_run_fetcher() -> dict[str, str]:
+        return {"next_run_at": "2026-03-22T08:00:00+08:00", "planned_for_date": "2026-03-22"}
+
+    uc = AdminConfigUsecase(
+        settings_provider=lambda: settings,
+        config_builder=lambda current: {"hdhive": {"checkin_enabled": True}},
+        status_builder=lambda current: {"forward_ok": True},
+        next_run_fetcher=_next_run_fetcher,
+    )
+
+    result = await uc.build_unified_config()
+
+    assert result["config"]["hdhive"]["checkin_next_run_at"] == "2026-03-22T08:00:00+08:00"
+    assert result["config"]["hdhive"]["checkin_planned_for_date"] == "2026-03-22"
+    assert result["status"]["forward_ok"] is True
+
+
+@pytest.mark.asyncio
+async def test_save_unified_config_ignores_masked_secret() -> None:
+    calls: list[tuple[dict[str, str | None], bool]] = []
+
+    async def _apply_runtime_settings(_app, _changed_keys=None) -> None:
+        return None
+
+    uc = AdminConfigUsecase(
+        env_loader=lambda: {"EMBY_API_KEY": "old-secret"},
+        env_updater=lambda changes, verify: calls.append((dict(changes), bool(verify))) or True,
+        reload_settings_fn=lambda: None,
+        runtime_applicator=_apply_runtime_settings,
+        iter_payload_fields=lambda payload: [("settings", "emby_api_key", "********")],
+        config_key_mapping={"settings": {"emby_api_key": "EMBY_API_KEY"}},
+        value_encoder=lambda value, *, env_key: str(value),
+        inline_hint_checker=lambda value: False,
+        restart_keys_resolver=lambda changed_keys: [],
+    )
+
+    result = await uc.save_unified_config({"settings": {"emby_api_key": "********"}}, app=None, user="admin")
+
+    assert result["ok"] is True
+    assert "无变更" in result["flash"]["title"]
+    assert calls == []
+
+
+@pytest.mark.asyncio
+async def test_save_unified_config_rolls_back_on_runtime_apply_failure() -> None:
+    calls: list[tuple[dict[str, str | None], bool]] = []
+
+    async def _apply_runtime_settings(_app, _changed_keys=None) -> None:
+        raise RuntimeError("bad config")
+
+    uc = AdminConfigUsecase(
+        env_loader=lambda: {"EMBY_BASE_URL": "http://old.local"},
+        env_updater=lambda changes, verify: calls.append((dict(changes), bool(verify))) or True,
+        reload_settings_fn=lambda: None,
+        runtime_applicator=_apply_runtime_settings,
+        iter_payload_fields=lambda payload: [("settings", "emby_base_url", "http://new.local")],
+        config_key_mapping={"settings": {"emby_base_url": "EMBY_BASE_URL"}},
+        value_encoder=lambda value, *, env_key: str(value),
+        inline_hint_checker=lambda value: False,
+        restart_keys_resolver=lambda changed_keys: [],
+    )
+
+    result = await uc.save_unified_config({"settings": {"emby_base_url": "http://new.local"}}, app=object(), user="admin")
+
+    assert result["ok"] is False
+    assert "配置校验失败" in result["detail"]
+    assert calls == [
+        ({"EMBY_BASE_URL": "http://new.local"}, True),
+        ({"EMBY_BASE_URL": "http://old.local"}, False),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_save_unified_config_falls_back_to_apply_app_only_on_type_error() -> None:
+    applied: list[tuple[object, object]] = []
+
+    async def _apply_runtime_settings(app, changed_keys=None) -> None:
+        applied.append((app, changed_keys))
+        if changed_keys is not None:
+            raise TypeError("legacy signature")
+
+    uc = AdminConfigUsecase(
+        env_loader=lambda: {"EMBY_BASE_URL": "http://old.local"},
+        env_updater=lambda changes, verify: True,
+        reload_settings_fn=lambda: None,
+        runtime_applicator=_apply_runtime_settings,
+        iter_payload_fields=lambda payload: [("settings", "emby_base_url", "http://new.local")],
+        config_key_mapping={"settings": {"emby_base_url": "EMBY_BASE_URL"}},
+        value_encoder=lambda value, *, env_key: str(value),
+        inline_hint_checker=lambda value: False,
+        restart_keys_resolver=lambda changed_keys: ["EMBY_BASE_URL"],
+    )
+
+    result = await uc.save_unified_config({"settings": {"emby_base_url": "http://new.local"}}, app="app", user="admin")
+
+    assert result["ok"] is True
+    assert result["restart_required_keys"] == ["EMBY_BASE_URL"]
+    assert applied == [("app", ["EMBY_BASE_URL"]), ("app", None)]
+
+
+@pytest.mark.asyncio
+async def test_save_admin_config_route_delegates_to_usecase(monkeypatch: pytest.MonkeyPatch) -> None:
+    import admin.routes_config as routes_config
+
+    captured: dict[str, object] = {}
+
+    class _FakeUsecase:
+        def __init__(self, **kwargs) -> None:
+            captured["init_kwargs"] = kwargs
+
+        async def save_unified_config(self, payload, *, app, user):
+            captured["payload"] = payload
+            captured["app"] = app
+            captured["user"] = user
+            return {"ok": True, "flash": {"title": "已保存", "body": "done"}, "restart_required_keys": []}
+
+    monkeypatch.setattr(routes_config, "AdminConfigUsecase", _FakeUsecase)
+
+    request = SimpleNamespace(json=AsyncMock(return_value={"settings": {"emby_base_url": "http://new.local"}}), app="app")
+
+    result = await routes_config.save_admin_config(request, user="admin")
+
+    assert result["ok"] is True
+    assert captured["payload"] == {"settings": {"emby_base_url": "http://new.local"}}
+    assert captured["app"] == "app"
+    assert captured["user"] == "admin"

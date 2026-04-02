@@ -1,0 +1,272 @@
+from __future__ import annotations
+
+import json
+from datetime import datetime
+from typing import Any, Callable
+
+
+class ItemsQueryError(ValueError):
+    def __init__(self, message: str, *, field: str, value: Any):
+        super().__init__(message)
+        self.field = field
+        self.value = value
+
+
+def parse_items_query(
+    *,
+    limit: int = 50,
+    offset: int = 0,
+    cursor: str = "",
+    q: str = "",
+    source: str = "",
+    section: str = "",
+    status: str = "",
+    range: str = "all",
+    sort: str = "newest",
+) -> dict[str, Any]:
+    limit = int(limit or 50)
+    if limit < 1:
+        limit = 1
+    if limit > 200:
+        raise ItemsQueryError("limit must be <= 200", field="limit", value=limit)
+
+    range0 = (range or "all").strip().lower()
+    if range0 not in {"all", "24h", "7d"}:
+        raise ItemsQueryError("range must be one of all/24h/7d", field="range", value=range0)
+
+    sort0 = (sort or "newest").strip().lower()
+    if sort0 not in {"newest", "oldest"}:
+        raise ItemsQueryError("sort must be one of newest/oldest", field="sort", value=sort0)
+
+    status0 = (status or "").strip().lower()
+    if status0 and status0 not in {"undelivered", "delivered", "failed"}:
+        raise ItemsQueryError("status must be one of undelivered/delivered/failed", field="status", value=status0)
+
+    cursor_time: datetime | None = None
+    cursor_tid: int | None = None
+    cursor0 = (cursor or "").strip()
+    if cursor0:
+        try:
+            parts = cursor0.split("|", 1)
+            cursor_time = datetime.fromisoformat(parts[0])
+            cursor_tid = int(parts[1])
+        except Exception as exc:
+            raise ItemsQueryError("invalid cursor", field="cursor", value=cursor0) from exc
+
+    return {
+        "limit": limit,
+        "offset": int(offset or 0),
+        "cursor": cursor0,
+        "cursor_time": cursor_time,
+        "cursor_tid": cursor_tid,
+        "q": (q or "").strip(),
+        "source": (source or "").strip(),
+        "section": (section or "").strip(),
+        "status": status0,
+        "range": range0,
+        "sort": sort0,
+    }
+
+
+def _parse_preview_images(raw0: Any) -> tuple[str, list[str]]:
+    raw = str(raw0 or "").strip()
+    if not raw:
+        return "", []
+    urls: list[str] = []
+    if raw.lstrip().startswith("["):
+        try:
+            arr = json.loads(raw)
+            if isinstance(arr, list):
+                urls = [str(item).strip() for item in arr if str(item).strip()]
+        except Exception:
+            urls = []
+    if not urls:
+        urls = [part.strip() for part in (raw.split(",") if "," in raw else raw.split()) if part.strip()]
+    return (urls[0] if urls else "", urls)
+
+
+def map_item_row(row: dict[str, Any]) -> dict[str, Any]:
+    mapped = dict(row)
+    cover, _ = _parse_preview_images(mapped.get("preview_images"))
+    mapped["cover_url"] = cover
+    delivered = bool(mapped.get("delivered"))
+    failed = bool(mapped.get("failed")) and not delivered
+    mapped["delivered"] = delivered
+    mapped["failed"] = failed
+    mapped["status"] = "delivered" if delivered else ("failed" if failed else "undelivered")
+    return mapped
+
+
+def _build_tasks_sql(has_tasks: bool) -> tuple[str, str]:
+    if not has_tasks:
+        return (
+            """
+            FALSE AS delivered,
+            FALSE AS failed,
+            FALSE AS sub_hit,
+            0 AS tasks_count,
+            '' AS last_task_status,
+            NULL AS last_task_at
+            """,
+            "",
+        )
+    return (
+        """
+        COALESCE(dt.delivered, 0) AS delivered,
+        COALESCE(dt.failed, 0) AS failed,
+        COALESCE(dt.sub_hit, 0) AS sub_hit,
+        COALESCE(dt.tasks_count, 0) AS tasks_count,
+        COALESCE(dt.last_status, '') AS last_task_status,
+        dt.last_task_at AS last_task_at
+        """,
+        """
+        LEFT JOIN (
+            SELECT
+                t.item_id AS item_id,
+                MAX(CASE WHEN t.status='success' THEN 1 ELSE 0 END) AS delivered,
+                MAX(CASE WHEN t.status='failed' THEN 1 ELSE 0 END) AS failed,
+                MAX(CASE WHEN t.subscription_id IS NOT NULL THEN 1 ELSE 0 END) AS sub_hit,
+                COUNT(*) AS tasks_count,
+                (
+                    SELECT t2.status
+                    FROM crawler.crawler_delivery_tasks t2
+                    WHERE t2.item_id = t.item_id
+                    ORDER BY COALESCE(t2.updated_at, t2.created_at) DESC, t2.created_at DESC
+                    LIMIT 1
+                ) AS last_status,
+                MAX(COALESCE(t.updated_at, t.created_at)) AS last_task_at
+            FROM crawler.crawler_delivery_tasks t
+            GROUP BY t.item_id
+        ) dt ON dt.item_id = CAST(a.tid AS TEXT)
+        """,
+    )
+
+
+def _build_item_filters(query: dict[str, Any], *, has_tasks: bool) -> tuple[list[str], list[Any]]:
+    where_clauses: list[str] = []
+    params: list[Any] = []
+    if query["q"]:
+        params.append(f"%{query['q']}%")
+        where_clauses.append(f"a.title ILIKE ${len(params)}")
+    if query["source"]:
+        params.append(query["source"])
+        where_clauses.append(f"a.website = ${len(params)}")
+    if query["section"]:
+        params.append(query["section"])
+        where_clauses.append(f"COALESCE(NULLIF(a.section,''), NULLIF(a.category,'')) = ${len(params)}")
+    if query["range"] == "24h":
+        where_clauses.append("a.create_time >= datetime('now', '-24 hours')")
+    elif query["range"] == "7d":
+        where_clauses.append("a.create_time >= datetime('now', '-7 days')")
+
+    if has_tasks and query["status"]:
+        status_filters = {
+            "delivered": "COALESCE(dt.delivered, 0) = 1",
+            "failed": "COALESCE(dt.delivered, 0) = 0 AND COALESCE(dt.failed, 0) = 1",
+            "undelivered": "COALESCE(dt.delivered, 0) = 0 AND COALESCE(dt.failed, 0) = 0",
+        }
+        where_clauses.append(status_filters[query["status"]])
+
+    if query["cursor_time"] is not None and query["cursor_tid"] is not None:
+        params.extend([query["cursor_time"], query["cursor_tid"]])
+        operator = "<" if query["sort"] == "newest" else ">"
+        where_clauses.append(f"(a.create_time, a.tid) {operator} (${len(params) - 1}, ${len(params)})")
+
+    return where_clauses, params
+
+
+def _build_items_sql(*, has_tasks: bool, query: dict[str, Any]) -> tuple[str, list[Any]]:
+    tasks_cols, tasks_join = _build_tasks_sql(has_tasks)
+    where_clauses, params = _build_item_filters(query, has_tasks=has_tasks)
+    base_sql = f"""
+    SELECT
+        a.tid::text              AS id,
+        a.tid::text              AS item_id,
+        a.title                  AS title,
+        a.publish_date           AS publish_date,
+        a.magnet                 AS magnet,
+        a.preview_images         AS preview_images,
+        a.detail_url             AS detail_url,
+        a.size                   AS size,
+        a.section                AS section,
+        a.category               AS category,
+        a.website                AS source,
+        a.create_time            AS created_at,
+        a.update_time            AS updated_at,
+        a.sub_type               AS sub_type,
+        a.number                 AS number,
+        {tasks_cols}
+    FROM public.article a
+    {tasks_join}
+    """
+    where_sql = ("WHERE " + " AND ".join(where_clauses)) if where_clauses else ""
+    order_dir = "DESC" if query["sort"] == "newest" else "ASC"
+    order_sql = f"ORDER BY COALESCE(a.create_time, '') {order_dir}, a.tid {order_dir}"
+    return f"{base_sql}{where_sql} {order_sql}", params
+
+
+async def _fetch_page_rows(pool: Any, *, query: dict[str, Any], has_tasks: bool) -> list[dict[str, Any]]:
+    sql, params = _build_items_sql(has_tasks=has_tasks, query=query)
+    if query["cursor_time"] is not None and query["cursor_tid"] is not None:
+        params.append(query["limit"])
+        return await pool.fetchall(f"{sql} LIMIT ${len(params)}", *params)
+
+    params.extend([query["limit"], query["offset"]])
+    return await pool.fetchall(f"{sql} LIMIT ${len(params) - 1} OFFSET ${len(params)}", *params)
+
+
+async def _fetch_distinct_filters(pool: Any) -> tuple[list[str], list[str]]:
+    try:
+        src_rows = await pool.fetchall("SELECT DISTINCT website AS source FROM public.article WHERE website IS NOT NULL AND website<>'' ORDER BY website")
+        sec_rows = await pool.fetchall(
+            "SELECT DISTINCT COALESCE(NULLIF(section,''), NULLIF(category,'')) AS s FROM public.article WHERE (section<>'' OR category<>'') ORDER BY 1"
+        )
+        sources = [str(row["source"]) for row in src_rows if row.get("source")]
+        sections = [str(row["s"]) for row in sec_rows if row.get("s")]
+        return sources, sections
+    except Exception:
+        return [], []
+
+
+def _build_next_cursor(rows: list[dict[str, Any]]) -> str:
+    if not rows:
+        return ""
+    last = rows[-1]
+    try:
+        created_at = last.get("created_at")
+        item_id = last.get("id")
+        if created_at and item_id:
+            created_at_s = created_at.isoformat() if hasattr(created_at, "isoformat") else str(created_at)
+            return f"{created_at_s}|{int(str(item_id))}"
+    except Exception:
+        return ""
+    return ""
+
+
+async def query_items_page(pool: Any, *, query: dict[str, Any], has_tasks: bool) -> dict[str, Any]:
+    rows = await _fetch_page_rows(pool, query=query, has_tasks=has_tasks)
+    sources, sections = await _fetch_distinct_filters(pool)
+    return {
+        "rows": [dict(row) for row in (rows or [])],
+        "sources": sources,
+        "sections": sections,
+        "next_cursor": _build_next_cursor(rows),
+    }
+
+
+def build_items_response(
+    page: dict[str, Any],
+    *,
+    query: dict[str, Any],
+    resp_ok: Callable[..., dict[str, Any]],
+) -> dict[str, Any]:
+    return resp_ok(
+        page["rows"],
+        meta={
+            "sources": page["sources"],
+            "sections": page["sections"],
+            "next_cursor": page["next_cursor"],
+            "range": query["range"],
+            "sort": query["sort"],
+        },
+    )

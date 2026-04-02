@@ -1,0 +1,69 @@
+repos:
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v4.6.0
+    hooks:
+      - id: end-of-file-fixer
+      - id: trailing-whitespace
+      - id: check-yaml
+      - id: check-added-large-files
+  - repo: local
+    hooks:
+      - id: ruff-local
+        name: ruff (local)
+        entry: .venv/bin/ruff check --fix
+        language: system
+        types_or: [python, pyi]
+      - id: ruff-format-local
+        name: ruff-format (local)
+        entry: .venv/bin/ruff format
+        language: system
+        types_or: [python, pyi]
+      - id: compileall
+        name: compileall
+        entry: env PYTHONPATH=. .venv/bin/python -m compileall -q .
+        language: system
+        pass_filenames: false
+      - id: check-layering-baseline
+        name: check-layering (baseline)
+        entry: env PYTHONPATH=. .venv/bin/python -m tools.check_layering --baseline tools/baselines/check_layering.txt
+        language: system
+        pass_filenames: false
+      - id: check-modularity-staged
+        name: check-modularity (staged python files)
+        entry: env PYTHONPATH=. .venv/bin/python -m tools.check_modularity --paths
+        language: system
+        types: [python]
+      - id: check-modularity-strict-hotspots
+        name: check-modularity (strict hotspots)
+        entry: env PYTHONPATH=. .venv/bin/python -m tools.check_modularity --paths
+        language: system
+        pass_filenames: false
+        files: ^(tg_bot/features/cloud115/|douban_hotlist/|crawler/config\.py$|services/crawler/usecases\.py$|crawler/pipeline/run_job\.py$|crawler/service_loops\.py$|crawler/service\.py$|crawler/subscriptions/loop\.py$|tg_bot/features/hdhive/action_discovery\.py$|tg_bot/infra/telegram_api\.py$|services/dedup/services/scanner\.py$|integrations/cd2_client\.py$|integrations/cloud115/client\.py$|api/webhook\.py$|core/middleware/response_envelope\.py$|application/usecases/share_resolver/|integrations/share115/|notifier/mediahelp/format\.py$|notifier/notifiers/aggregator\.py$|notifier/telegram/|notifier/worker\.py$|services/tgbot/usecases\.py$)
+        args:
+          - tg_bot/features/cloud115
+          - douban_hotlist
+          - crawler/config.py
+          - services/crawler/usecases.py
+          - crawler/pipeline/run_job.py
+          - crawler/service_loops.py
+          - crawler/service.py
+          - crawler/subscriptions/loop.py
+          - tg_bot/features/hdhive/action_discovery.py
+          - tg_bot/infra/telegram_api.py
+          - services/dedup/services/scanner.py
+          - integrations/cd2_client.py
+          - integrations/cloud115/client.py
+          - api/webhook.py
+          - core/middleware/response_envelope.py
+          - application/usecases/share_resolver
+          - integrations/share115
+          - notifier/mediahelp/format.py
+          - notifier/notifiers/aggregator.py
+          - notifier/telegram
+          - notifier/worker.py
+          - services/tgbot/usecases.py
+      - id: scan-swallowed-exceptions-staged
+        name: scan-swallowed-exceptions (staged python files)
+        entry: env PYTHONPATH=. .venv/bin/python -m tools.scan_swallowed_exceptions --brief --paths
+        language: system
+        types: [python]

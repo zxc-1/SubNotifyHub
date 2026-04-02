@@ -1,0 +1,426 @@
+from __future__ import annotations
+
+import asyncio
+import os
+import socket
+from typing import Any
+
+from core.logging import get_biz_logger, get_trace_id
+from core.suppress import suppress
+from crawler.config import load_crawler_config
+from crawler.db.sqlite import SQLitePool, SQLiteUnavailable, create_sqlite_pool, run_ddl
+from crawler.pipeline.run_job import next_backoff_sec, run_job
+from crawler.plans.store import get_plan
+from crawler.queue.jobs import mark_done, mark_failed, mark_heartbeat, pick_one_job, pick_one_job_for_run
+from crawler.runs.store import create_run, try_finalize_run
+from crawler.scheduler.planner import plan_tick, planner_tick
+from web_access.asset_service import get_or_create_asset_service
+from web_access.service import get_or_create_page_service
+
+biz = get_biz_logger(__name__)
+
+# 兼容：run_once 可能在没有 FastAPI app_state 的场景被调用（例如 TG bot）。
+# 这里提供一个进程级的共享连接池兜底，避免每次交互都创建新连接。
+_GLOBAL_POOL: SQLitePool | None = None
+_GLOBAL_POOL_LOCK: asyncio.Lock | None = None
+
+
+async def ensure_pool(app_state: Any | None = None) -> SQLitePool:
+    """Ensure crawler DB pool.
+
+    Priority:
+    1) app_state.crawler_db_pool (if app_state provided)
+    2) process-global shared pool
+
+    This helper enables features (e.g. TG bot) to safely reuse the same DB pool
+    even when a FastAPI Request/app_state is not available.
+    """
+
+    global _GLOBAL_POOL, _GLOBAL_POOL_LOCK
+
+    # 1) app_state
+    if app_state is not None:
+        pool0 = getattr(app_state, "crawler_db_pool", None)
+        if pool0 is not None:
+            return pool0
+
+    # 2) global cache
+    if _GLOBAL_POOL is not None:
+        if app_state is not None:
+            try:
+                app_state.crawler_db_pool = _GLOBAL_POOL
+            except Exception as e:
+                suppress(site="crawler/runtime:expose_db_pool", exc=e, logger=biz, fallback=None)
+        return _GLOBAL_POOL
+
+    # lock init
+    if _GLOBAL_POOL_LOCK is None:
+        _GLOBAL_POOL_LOCK = asyncio.Lock()
+
+    async with _GLOBAL_POOL_LOCK:
+        # double-check
+        if app_state is not None:
+            pool1 = getattr(app_state, "crawler_db_pool", None)
+            if pool1 is not None:
+                return pool1
+        if _GLOBAL_POOL is not None:
+            return _GLOBAL_POOL
+
+        cfg = load_crawler_config()
+        db_path = str(getattr(cfg, "db_path", "") or "").strip()
+        if not db_path:
+            raise RuntimeError("CRAWLER_DB_PATH 为空：无法连接数据库")
+
+        try:
+            pool = await create_sqlite_pool(db_path, min_size=1, max_size=max(2, int(cfg.http_concurrency or 2)))
+        except SQLiteUnavailable as e:
+            raise RuntimeError(f"SQLite 不可用：{e}") from e
+
+        ddl_path = os.path.join(os.path.dirname(__file__), "db", "ddl_sqlite.sql")
+        await run_ddl(pool, ddl_path)
+
+        _GLOBAL_POOL = pool
+        if app_state is not None:
+            try:
+                app_state.crawler_db_pool = pool
+            except Exception as e:
+                suppress(site="crawler/runtime:expose_db_pool", exc=e, logger=biz, fallback=None)
+        return pool
+
+
+# Backward-compatible alias
+async def _ensure_pool(app_state: Any) -> SQLitePool:
+    return await ensure_pool(app_state)
+
+
+def _build_ctx(cfg) -> dict[str, Any]:
+    # Minimal runtime context for plugins/pipeline.
+    ctx: dict[str, Any] = {
+        "t66y_sections": cfg.t66y_sections,
+        "x1080x_sections": cfg.x1080x_sections,
+        "x1080x_base_url": cfg.x1080x_base_url,
+        "x1080x_fid": cfg.x1080x_fid,
+        "x1080x_page_limit": cfg.x1080x_page_limit,
+        "web_access_enabled": bool(cfg.web_access_enabled),
+        "web_access_timeout_s": float(cfg.web_access_timeout_s),
+        "web_access_max_attempts": int(cfg.web_access_max_attempts),
+        "web_access_session_ttl_s": float(cfg.web_access_session_ttl_s),
+        "web_access_preheat_enabled": bool(cfg.web_access_preheat_enabled),
+        "web_access_preheat_interval_s": float(cfg.web_access_preheat_interval_s),
+        "crawler_circuit_fail_threshold": int(cfg.circuit_fail_threshold),
+        "crawler_circuit_cool_down_s": float(cfg.circuit_cool_down_s),
+        "crawler_circuit_cool_down_jitter_s": float(cfg.circuit_cool_down_jitter_s),
+        "network_user_agent": cfg.network_user_agent,
+        "network_proxy_url": cfg.network_proxy_url,
+        "network_timeout_s": int(cfg.network_timeout_s),
+        "network_locale": cfg.network_locale,
+        "network_timezone_id": cfg.network_timezone_id,
+        "browser_type": cfg.browser_type,
+        "heartbeat_interval_s": int(cfg.heartbeat_interval_s),
+        "job_stale_timeout_s": int(cfg.job_stale_timeout_s),
+        "delivery_stale_timeout_s": int(cfg.delivery_stale_timeout_s),
+        "reaper_interval_s": int(cfg.reaper_interval_s),
+        "sehuatang_page_limit": int(cfg.sehuatang_page_limit),
+        "sehuatang_discover_mode": str(cfg.sehuatang_discover_mode or "").strip() or "stop_tid",
+        # cover download
+        "cover_download_enabled": True,
+        "cover_dir": os.environ.get("CRAWLER_COVER_DIR", "data/crawler/covers"),
+        # base urls (can be overridden by env)
+        "sehuatang_domain": os.environ.get("CRAWLER_SEHUATANG_DOMAIN", "https://sehuatang.org").strip(),
+        "sehuatang_section_map": {},
+        "t66y_base_url": os.environ.get("CRAWLER_T66Y_BASE_URL", "https://t66y.com").strip(),
+    }
+    get_or_create_page_service(ctx)
+    get_or_create_asset_service(ctx)
+    return ctx
+
+
+async def run_once(app_state: Any | None = None) -> dict[str, Any]:
+    """Run one crawler round immediately (admin UI button).
+
+    Behavior:
+    1) Plan discover jobs once (idempotent).
+    2) Execute pending jobs until queues are empty or budget reached.
+
+    This does NOT require the background CrawlerService to be running.
+    """
+    cfg = load_crawler_config()
+
+    # ---- 0) entry ----
+    worker_id = f"run_once:{socket.gethostname()}:{os.getpid()}"
+    max_jobs = int(os.environ.get("CRAWLER_RUN_ONCE_MAX_JOBS", "60"))
+    max_seconds = float(os.environ.get("CRAWLER_RUN_ONCE_MAX_SECONDS", "120"))
+    start_ts = asyncio.get_event_loop().time()
+
+    planned = 0
+    processed = 0
+    failed = 0
+    stop_reason = "unknown"
+
+    with biz.entry(
+        domain="NSFW",
+        action="立即执行",
+        group_title="run_once",
+        worker_id=worker_id,
+        max_jobs=max_jobs,
+        max_seconds=max_seconds,
+    ):
+        biz.step("加载配置")
+        biz.detail(
+            "当前立即执行参数",
+            sources=list(getattr(cfg, "sources", []) or []),
+            planner_enabled=bool(getattr(cfg, "planner_enabled", False)),
+            db_path_configured=bool(str(getattr(cfg, "db_path", "") or "").strip()),
+        )
+
+        biz.step("连接数据库")
+        pool = await ensure_pool(app_state)
+        ctx = _build_ctx(cfg)
+
+        # 1) Plan jobs once
+        biz.step("规划本轮任务")
+        if getattr(cfg, "sources", None):
+            planned = int(await planner_tick(pool, cfg) or 0)
+            biz.ok("已规划发现任务", planned=planned, sources=list(cfg.sources))
+        else:
+            planned = 0
+            biz.warn(
+                "未配置任务来源：本次不会自动新增发现任务。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
+                tip="请在【管理页-NSFW-总览】里设置 crawler.sources 或通过环境变量 CRAWLER_SOURCES 配置。",
+            )
+
+        # 2) Execute jobs
+        biz.step("开始执行队列任务")
+        while processed < max_jobs and (asyncio.get_event_loop().time() - start_ts) < max_seconds:
+            job = await pick_one_job(pool, "http", worker_id)
+            if job is None:
+                stop_reason = "queue_empty"
+                break
+
+            # 对管理员来说：知道“我现在在跑哪个任务”很重要
+            biz.step(
+                "领取并执行任务",
+                job_id=str(job.id),
+                kind=str(job.kind),
+                source=str(job.source),
+                attempt=int(job.attempt or 0),
+            )
+            try:
+                await mark_heartbeat(pool, job.id, progress_done=0, progress_total=0)
+                result = await run_job(pool, job, ctx)
+                await mark_done(pool, job.id, result)
+                processed += 1
+                biz.ok("任务完成", job_id=str(job.id), kind=str(job.kind), source=str(job.source))
+            except Exception as e:
+                failed += 1
+                try:
+                    delay = next_backoff_sec(int(job.attempt or 0))
+                except Exception as backoff_error:
+                    delay = 30
+                    biz.warn(
+                        "⚠️ 任务退避时间计算失败：已回退到 30 秒默认重试间隔，请检查 attempt 数据或 next_backoff_sec 入参。",
+                        job_id=str(job.id),
+                        尝试次数=int(job.attempt or 0),
+                        默认秒数=delay,
+                        影响="任务仍会继续重试，但本次不会使用预期的退避曲线。",
+                        建议="请检查 attempt 数据是否异常，或排查 next_backoff_sec 的入参范围。",
+                        exc=backoff_error,
+                    )
+                await mark_failed(pool, job.id, attempt=int(job.attempt or 0), next_delay_sec=int(delay), error=str(e))
+                biz.warn(
+                    "任务失败（已回退重试）：详情见字段。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
+                    job_id=str(job.id),
+                    kind=str(job.kind),
+                    source=str(job.source),
+                    error=str(e),
+                    next_delay_sec=int(delay),
+                )
+
+        if stop_reason == "unknown":
+            if processed >= max_jobs:
+                stop_reason = "budget_jobs"
+            elif (asyncio.get_event_loop().time() - start_ts) >= max_seconds:
+                stop_reason = "budget_time"
+            else:
+                stop_reason = "stopped"
+
+        duration_s = round(asyncio.get_event_loop().time() - start_ts, 3)
+        biz.ok(
+            "立即执行结束",
+            planned=planned,
+            processed=processed,
+            failed=failed,
+            duration_s=duration_s,
+            stop_reason=stop_reason,
+        )
+
+    return {
+        "ok": True,
+        "planned": planned,
+        "processed": processed,
+        "failed": failed,
+        "max_jobs": max_jobs,
+        "max_seconds": max_seconds,
+        "stop_reason": stop_reason,
+        "duration_s": round(asyncio.get_event_loop().time() - start_ts, 3),
+    }
+
+
+async def run_plan_once(app_state: Any | None = None, *, plan_id: str) -> dict[str, Any]:
+    """Step2 PR2: run one specific plan once.
+
+    Behavior:
+    1) Create a run record.
+    2) Plan discover jobs for the plan (tagged with run_id).
+    3) Execute pending jobs for that run until empty or budget reached.
+
+    This does NOT require the background CrawlerService to be running.
+    """
+
+    cfg = load_crawler_config()
+
+    worker_id = f"run_once:{socket.gethostname()}:{os.getpid()}"
+    max_jobs = int(os.environ.get("CRAWLER_RUN_ONCE_MAX_JOBS", "60"))
+    max_seconds = float(os.environ.get("CRAWLER_RUN_ONCE_MAX_SECONDS", "120"))
+    start_ts = asyncio.get_event_loop().time()
+
+    planned = 0
+    processed = 0
+    failed = 0
+    stop_reason = "unknown"
+
+    with biz.entry(domain="NSFW", action="计划立即执行(PR2)", plan_id=str(plan_id), worker_id=worker_id):
+        biz.step("连接数据库")
+        pool = await ensure_pool(app_state)
+
+        biz.step("读取采集计划")
+        plan = await get_plan(pool, plan_id=plan_id)
+        if not plan:
+            raise ValueError(f"plan not found: {plan_id}")
+        biz.detail(
+            "计划信息",
+            plan_name=str(plan.get("name") or ""),
+            sources=list(plan.get("sources") or []),
+            cron_enabled=bool(plan.get("cron_enabled")),
+            cron_expr=str(plan.get("cron_expr") or ""),
+        )
+
+        ctx = _build_ctx(cfg)
+
+        biz.step("创建 Run 记录")
+        run_id = await create_run(pool, plan=plan, trigger="manual", scheduled_for=None, trace_id=get_trace_id() or "")
+        if not run_id:
+            raise RuntimeError("failed to create run")
+        biz.ok("Run 已创建", run_id=run_id)
+
+        # 1) Plan jobs
+        biz.step("规划本轮任务(PR2)")
+        planned = int(await plan_tick(pool, plan=plan, run_id=run_id) or 0)
+        biz.ok("已规划发现任务(PR2)", planned=planned, run_id=run_id)
+
+        # 2) Execute jobs
+        biz.step("开始执行队列任务(PR2,按 run_id 过滤)")
+        while processed < max_jobs and (asyncio.get_event_loop().time() - start_ts) < max_seconds:
+            job = await pick_one_job_for_run(pool, queue="http", worker_id=worker_id, run_id=run_id)
+
+            if job is None:
+                stop_reason = "queue_empty"
+                break
+
+            biz.step(
+                "领取并执行任务",
+                job_id=str(job.id),
+                kind=str(job.kind),
+                source=str(job.source),
+                attempt=int(job.attempt or 0),
+                run_id=run_id,
+            )
+            try:
+                await mark_heartbeat(pool, job.id, progress_done=0, progress_total=0)
+                result = await run_job(pool, job, ctx)
+                await mark_done(pool, job.id, result)
+                processed += 1
+                biz.ok("任务完成", job_id=str(job.id), kind=str(job.kind), source=str(job.source))
+            except Exception as e:
+                failed += 1
+                try:
+                    delay = next_backoff_sec(int(job.attempt or 0))
+                except Exception as backoff_error:
+                    delay = 30
+                    biz.warn(
+                        "⚠️ 任务退避时间计算失败：已回退到 30 秒默认重试间隔，请检查 attempt 数据或 next_backoff_sec 入参。",
+                        job_id=str(job.id),
+                        尝试次数=int(job.attempt or 0),
+                        默认秒数=delay,
+                        影响="任务仍会继续重试，但本次不会使用预期的退避曲线。",
+                        建议="请检查 attempt 数据是否异常，或排查 next_backoff_sec 的入参范围。",
+                        exc=backoff_error,
+                    )
+                await mark_failed(
+                    pool,
+                    job.id,
+                    attempt=int(job.attempt or 0),
+                    next_delay_sec=int(delay),
+                    error=f"{type(e).__name__}: {e}",
+                )
+                biz.warn(
+                    "任务失败（已回退重试）：详情见字段。建议：查看异常堆栈定位具体错误点。",
+                    job_id=str(job.id),
+                    kind=str(job.kind),
+                    source=str(job.source),
+                    error=str(e),
+                    next_delay_sec=int(delay),
+                    run_id=run_id,
+                    exc_info=True,
+                )
+
+            # Update run progress/finalization snapshot.
+            try:
+                await try_finalize_run(pool, run_id=run_id)
+            except Exception as e:
+                biz.warn(
+                    "⚠️ Run 汇总更新失败：不影响采集结果，但会影响运行记录展示。",
+                    run_id=run_id,
+                    reason=str(e),
+                    exc_info=True,
+                )
+
+        if stop_reason == "unknown":
+            if processed >= max_jobs:
+                stop_reason = "budget_jobs"
+            elif (asyncio.get_event_loop().time() - start_ts) >= max_seconds:
+                stop_reason = "budget_time"
+            else:
+                stop_reason = "stopped"
+
+        duration_s = round(asyncio.get_event_loop().time() - start_ts, 3)
+        biz.ok(
+            "计划立即执行结束(PR2)",
+            run_id=run_id,
+            planned=planned,
+            processed=processed,
+            failed=failed,
+            duration_s=duration_s,
+            stop_reason=stop_reason,
+        )
+
+        # Final snapshot
+        try:
+            await try_finalize_run(pool, run_id=run_id)
+        except Exception as e:
+            biz.warn(
+                "⚠️ Run 最终汇总更新失败：已忽略该异常，不影响本次执行结果返回。建议：检查 DB 连接/权限或稍后重试。", run_id=run_id, reason=str(e), exc_info=True
+            )
+
+        return {
+            "ok": True,
+            "plan_id": str(plan_id),
+            "run_id": run_id,
+            "planned": planned,
+            "processed": processed,
+            "failed": failed,
+            "max_jobs": max_jobs,
+            "max_seconds": max_seconds,
+            "stop_reason": stop_reason,
+            "duration_s": round(asyncio.get_event_loop().time() - start_ts, 3),
+        }

@@ -1,0 +1,172 @@
+"""Admin routes: Douban hotlist subscriptions (Web Admin tab)."""
+
+from __future__ import annotations
+
+import asyncio
+from typing import Any, Dict, Optional
+
+from fastapi.responses import HTMLResponse
+
+from douban_hotlist.default_rules_store import load_default_rules, save_default_rules
+from services.hotlist.usecases import HotlistUsecase
+
+from . import routes_base as _routes_base
+
+router = _routes_base.APIRouter()
+
+Request = _routes_base.Request
+JSONResponse = _routes_base.JSONResponse
+Depends = _routes_base.Depends
+HTTPException = _routes_base.HTTPException
+
+get_admin_user = _routes_base.get_admin_user
+log_fetch = _routes_base.log_fetch
+log_run = _routes_base.log_run
+log_ok = _routes_base.log_ok
+logger = _routes_base.logger
+
+_uc = HotlistUsecase()
+
+
+@router.get("/admin/hotlist", response_class=HTMLResponse)
+def admin_hotlist_page(request: Request, user: str = Depends(get_admin_user)):
+    """热榜管理页。"""
+    from settings import get_settings
+
+    cur_settings = get_settings()
+    pref_chat_id = getattr(cur_settings, "TG_CHAT_ID", "") or ""
+    return _routes_base.templates.TemplateResponse(
+        request,
+        "pages/admin_hotlist.html",
+        {"request": request, "user": user, "active_nav": "hotlist", "pref_chat_id": pref_chat_id},
+    )
+
+
+@router.get("/admin/api/hotlist/list", response_class=JSONResponse)
+async def admin_hotlist_json(
+    request: Request,
+    user: str = Depends(get_admin_user),
+    chat_id: Optional[int] = None,
+) -> Dict[str, Any]:
+    """Return hotlist admin data: builtins + subscriptions + snapshots."""
+    log_fetch(logger, "获取热榜订阅列表")
+    try:
+        from douban_hotlist.builtins import get_builtin_lists
+        from douban_hotlist.store import count_ignores_bulk, get_snapshot, list_subscriptions
+        from settings import get_settings
+    except Exception as e:
+        logger.fail("热榜：模块导入失败（将返回错误）。建议：请查看 traceback 定位原因并修复后重试；如是升级引入请考虑回滚。", exc=e)
+        raise HTTPException(status_code=500, detail="IMPORT_FAILED") from e
+
+    cur_settings = get_settings()
+    pref_chat_id = getattr(cur_settings, "TG_CHAT_ID", "") or ""
+
+    degraded = False
+    degraded_reason = ""
+    subs: list[dict[str, Any]] = []
+    try:
+        subs = await asyncio.to_thread(list_subscriptions, chat_id=chat_id)
+    except Exception as e:
+        degraded = True
+        degraded_reason = "热榜数据源暂不可用，已降级返回空列表。请检查 SQLite 路径与权限后重试。"
+        logger.warn_once(
+            "热榜：加载订阅列表失败（已降级为空列表）。建议：请检查 TG_BOT_DB_PATH/SQLite 文件权限与磁盘状态。",
+            key=f"hotlist_list_subscriptions_degraded:{int(chat_id or 0)}",
+            chat_id=int(chat_id or 0),
+            detail=str(e),
+            exc=e,
+        )
+
+    snaps: Dict[str, Any] = {}
+    ignores: Dict[str, int] = {}
+    try:
+        for s in subs:
+            lk = str(s.get("list_key") or "")
+            if not lk:
+                continue
+            snaps[lk] = await asyncio.to_thread(get_snapshot, list_key=lk)
+        pairs = [
+            (int(s.get("chat_id") or 0), str(s.get("list_key") or "").strip())
+            for s in subs
+            if int(s.get("chat_id") or 0) and str(s.get("list_key") or "").strip()
+        ]
+        ignores = await asyncio.to_thread(count_ignores_bulk, pairs=pairs)
+    except Exception as e:
+        degraded = True
+        if not degraded_reason:
+            degraded_reason = "热榜快照/忽略数加载失败，已返回基础数据。"
+        # best-effort: allow UI to render without these enrichments
+        logger.warn_once("热榜：快照/忽略数补充失败（已忽略）。建议：如需排查请查看 traceback；必要时可设置 BIZ_DETAIL=1 输出更多调试细节。", exc=e)
+
+    log_ok(logger, "获取热榜订阅列表成功")
+    payload: Dict[str, Any] = {
+        "builtins": get_builtin_lists(),
+        "subscriptions": subs,
+        "snapshots": snaps,
+        "ignores": ignores,
+        "pref_chat_id": pref_chat_id,
+        "default_rules": load_default_rules(),
+    }
+    if degraded:
+        payload["degraded"] = True
+        payload["detail"] = degraded_reason or "热榜数据降级返回"
+    return payload
+
+
+@router.post("/admin/api/hotlist/add", response_class=JSONResponse)
+async def admin_hotlist_add(request: Request, user: str = Depends(get_admin_user)) -> Dict[str, Any]:
+    body = await request.json()
+    chat_id = int(body.get("chat_id") or 0)
+    if not chat_id:
+        raise HTTPException(status_code=400, detail="BAD_REQUEST: missing chat_id")
+    list_url = str(body.get("url") or body.get("list_url") or body.get("list_key") or "")
+    mode = str(body.get("mode") or "incremental")
+    filters = body.get("filters") if isinstance(body.get("filters"), dict) else None
+    return await _uc.add_subscription(chat_id=chat_id, list_url=list_url, mode=mode, filters=filters)
+
+
+@router.post("/admin/api/hotlist/delete", response_class=JSONResponse)
+async def admin_hotlist_delete(request: Request, user: str = Depends(get_admin_user)) -> Dict[str, Any]:
+    body = await request.json()
+    chat_id = int(body.get("chat_id") or 0)
+    list_key = str(body.get("list_key") or body.get("url") or "")
+    if not chat_id or not list_key:
+        raise HTTPException(status_code=400, detail="BAD_REQUEST")
+    return await _uc.delete_subscription(chat_id=chat_id, list_key=list_key)
+
+
+@router.post("/admin/api/hotlist/patch", response_class=JSONResponse)
+async def admin_hotlist_patch(request: Request, user: str = Depends(get_admin_user)) -> Dict[str, Any]:
+    body = await request.json()
+    chat_id = int(body.get("chat_id") or 0)
+    list_key = str(body.get("list_key") or "")
+    patch = body.get("patch") if isinstance(body.get("patch"), dict) else {}
+    if not chat_id or not list_key:
+        raise HTTPException(status_code=400, detail="BAD_REQUEST")
+    return await _uc.patch_subscription(chat_id=chat_id, list_key=list_key, patch=patch)
+
+
+@router.post("/admin/api/hotlist/backfill-next", response_class=JSONResponse)
+async def admin_hotlist_backfill_next(request: Request, user: str = Depends(get_admin_user)) -> Dict[str, Any]:
+    body = await request.json()
+    chat_id = int(body.get("chat_id") or 0)
+    list_key = str(body.get("list_key") or "")
+    if not chat_id or not list_key:
+        raise HTTPException(status_code=400, detail="BAD_REQUEST")
+    return await _uc.backfill_next(chat_id=chat_id, list_key=list_key)
+
+
+@router.get("/admin/api/hotlist/default-rules", response_class=JSONResponse)
+async def admin_hotlist_default_rules(request: Request, user: str = Depends(get_admin_user)) -> Dict[str, Any]:
+    """Return global default rules used as the template for new subscriptions."""
+    log_fetch(logger, "获取热榜默认规则")
+    return {"rules": load_default_rules()}
+
+
+@router.put("/admin/api/hotlist/default-rules", response_class=JSONResponse)
+async def admin_hotlist_default_rules_save(request: Request, user: str = Depends(get_admin_user)) -> Dict[str, Any]:
+    body = await request.json()
+    rules = body.get("rules") if isinstance(body, dict) else {}
+    saved = save_default_rules(rules if isinstance(rules, dict) else {})
+    log_ok(logger, "保存热榜默认规则成功")
+    return {"ok": True, "rules": saved}

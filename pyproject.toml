@@ -1,0 +1,20 @@
+[project]
+name = "subnotifyhub"
+version = "1.6.1.2"
+requires-python = ">=3.12"
+
+[tool.ruff]
+line-length = 160
+target-version = "py312"
+exclude = [".git", ".venv", "venv", "__pycache__", ".ruff_cache", ".tmp", ".tmp_e2e", ".hypothesis", "build", "dist"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B"]
+[tool.ruff.lint.isort]
+known-first-party = ["api", "admin", "core", "domain", "integrations", "notifier", "tg_bot", "forward_bridge", "settings", "web_access"]
+
+[tool.mypy]
+python_version = "3.12"
+ignore_missing_imports = true
+warn_unused_ignores = true
+no_implicit_optional = true

@@ -1,0 +1,95 @@
+# ============================================
+# Stage 1: Builder - 安装依赖
+# ============================================
+ARG PYTHON_VERSION=3.12
+FROM python:${PYTHON_VERSION}-slim AS builder
+
+WORKDIR /build
+
+# 安装 pip 依赖到独立目录
+COPY requirements/requirements.txt requirements.txt
+RUN pip install --no-cache-dir --target=/build/deps -r requirements.txt
+
+# ============================================
+# Stage 2: Runtime Lite - 最小运行环境（不含浏览器）
+# ============================================
+FROM python:${PYTHON_VERSION}-slim AS runtime-lite
+
+ARG APP_PORT=8000
+
+# 创建非 root 用户
+RUN groupadd --gid 1000 appgroup && \
+    useradd --uid 1000 --gid appgroup --shell /bin/bash --create-home appuser
+
+WORKDIR /app
+
+# 仅安装基础运行依赖；不在 lite 镜像中安装浏览器运行库或浏览器本体
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    ca-certificates \
+    curl \
+    && rm -rf /var/lib/apt/lists/*
+
+# 创建默认数据目录并授予运行用户权限（避免首次启动因 /data 不可写而失败）
+RUN mkdir -p /data /data/logs /data/poster_cache /data/deadletter /data/blob_store \
+    && chown -R appuser:appgroup /data
+
+# 从 builder 复制 Python 依赖（包含 console_scripts，例如 uvicorn）
+COPY --from=builder /build/deps /opt/deps
+
+# 让 --target 安装的依赖可被 Python/命令行找到
+ENV PYTHONPATH=/opt/deps
+ENV PATH=/opt/deps/bin:$PATH
+
+# 复制应用代码（设置所有权）
+COPY --chown=appuser:appgroup . .
+
+COPY docker-entrypoint.sh /docker-entrypoint.sh
+RUN chmod +x /docker-entrypoint.sh
+
+# 暴露端口
+EXPOSE ${APP_PORT}
+
+# 健康检查：api 角色使用完整 /health；worker 角色使用最小 /health
+HEALTHCHECK --interval=30s --timeout=10s --start-period=5s --retries=3 \
+    CMD curl -f http://localhost:${APP_PORT}/health || exit 1
+
+# 入口：先修复 /data（卷挂载会覆盖镜像内权限），再降权启动
+ENTRYPOINT ["/docker-entrypoint.sh"]
+
+# ============================================
+# Stage 3: Runtime Browser - 浏览器 worker 运行环境
+# ============================================
+FROM runtime-lite AS runtime-browser
+
+# NOTE: 新网关已移除官方 Playwright stealth backend，这里只保留
+# CloakBrowser / UC 运行时需要的 Chromium 依赖和常用字体。
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    libnss3 \
+    libnspr4 \
+    libatk1.0-0 \
+    libatk-bridge2.0-0 \
+    libcups2 \
+    libdrm2 \
+    libxkbcommon0 \
+    libxcomposite1 \
+    libxdamage1 \
+    libxfixes3 \
+    libxrandr2 \
+    libgbm1 \
+    libasound2 \
+    libatspi2.0-0 \
+    libpango-1.0-0 \
+    libpangocairo-1.0-0 \
+    libcairo2 \
+    libx11-6 \
+    libxext6 \
+    libxshmfence1 \
+    fonts-liberation \
+    fonts-noto-color-emoji \
+    fonts-unifont \
+    && rm -rf /var/lib/apt/lists/*
+
+# ============================================
+# Stage 4: Runtime (兼容别名，默认仍提供全量镜像)
+# ============================================
+FROM runtime-browser AS runtime

@@ -1,0 +1,381 @@
+from __future__ import annotations
+
+import uuid
+from datetime import datetime
+from typing import Any, Optional
+
+from core.logging import get_biz_logger
+
+biz = get_biz_logger(__name__)
+
+
+async def has_running_run(pool, *, plan_id: str) -> bool:
+    row = await pool.fetchone_optional(
+        """
+        SELECT 1
+        FROM crawler.crawler_runs
+        WHERE plan_id=$1::uuid AND status='running'
+        LIMIT 1
+        """,
+        plan_id,
+    )
+    return bool(row)
+
+
+async def create_run(
+    pool,
+    *,
+    plan: dict[str, Any],
+    trigger: str,
+    scheduled_for: Optional[datetime],
+    trace_id: str | None = None,
+) -> str | None:
+    """Create a run record.
+
+    Returns run_id when created; returns None when conflict (cron de-dup).
+    """
+
+    plan_id = str(plan.get("id") or "").strip()
+    if not plan_id:
+        raise ValueError("plan.id is required")
+
+    run_id = str(uuid.uuid4())
+    plan_name = str(plan.get("name") or "").strip() or "未命名计划"
+    trig = str(trigger or "manual").strip() or "manual"
+
+    # Use ON CONFLICT to de-dup cron runs per (plan_id, scheduled_for).
+    row = await pool.fetchone_optional(
+        """
+        INSERT INTO crawler.crawler_runs (
+          id, plan_id, plan_name_snapshot,
+          trigger, scheduled_for,
+          status, summary, trace_id,
+          started_at, finished_at,
+          created_at, updated_at
+        ) VALUES (
+          $1::uuid, $2::uuid, $3::text,
+          $4::text, $5::timestamptz,
+          'running', '{}'::jsonb, $6::text,
+          now(), NULL,
+          now(), now()
+        )
+        ON CONFLICT (plan_id, scheduled_for) WHERE scheduled_for IS NOT NULL
+        DO NOTHING
+        RETURNING id::text AS id
+        """,
+        run_id,
+        plan_id,
+        plan_name,
+        trig,
+        scheduled_for,
+        (trace_id or "")[:200] if trace_id else None,
+    )
+    if not row:
+        return None
+    return str(row.get("id"))
+
+
+async def get_run(pool, run_id: str) -> dict[str, Any] | None:
+    row = await pool.fetchone_optional(
+        """
+        SELECT
+          id::text AS id,
+          plan_id::text AS plan_id,
+          plan_name_snapshot,
+          trigger,
+          scheduled_for,
+          status,
+          summary,
+          trace_id,
+          started_at,
+          finished_at,
+          created_at,
+          updated_at
+        FROM crawler.crawler_runs
+        WHERE id=$1::uuid
+        """,
+        run_id,
+    )
+    if not row:
+        return None
+
+    def _ts(k: str) -> str | None:
+        v = row.get(k)
+        return v.isoformat() if v else None
+
+    return {
+        "id": str(row.get("id")),
+        "plan_id": str(row.get("plan_id")),
+        "plan_name_snapshot": str(row.get("plan_name_snapshot") or ""),
+        "trigger": str(row.get("trigger") or ""),
+        "scheduled_for": _ts("scheduled_for"),
+        "status": str(row.get("status") or ""),
+        "summary": row.get("summary") or {},
+        "trace_id": str(row.get("trace_id") or ""),
+        "started_at": _ts("started_at"),
+        "finished_at": _ts("finished_at"),
+        "created_at": _ts("created_at"),
+        "updated_at": _ts("updated_at"),
+    }
+
+
+async def list_runs(
+    pool,
+    *,
+    plan_id: str | None = None,
+    limit: int = 50,
+    offset: int = 0,
+) -> list[dict[str, Any]]:
+    limit = max(1, min(200, int(limit or 50)))
+    offset = max(0, int(offset or 0))
+
+    if plan_id:
+        rows = await pool.fetchall(
+            """
+            SELECT id::text AS id,
+                   plan_id::text AS plan_id,
+                   plan_name_snapshot,
+                   trigger,
+                   scheduled_for,
+                   status,
+                   summary,
+                   trace_id,
+                   started_at,
+                   finished_at,
+                   created_at,
+                   updated_at
+            FROM crawler.crawler_runs
+            WHERE plan_id=$1::uuid
+            ORDER BY started_at DESC
+            LIMIT $2 OFFSET $3
+            """,
+            plan_id,
+            limit,
+            offset,
+        )
+    else:
+        rows = await pool.fetchall(
+            """
+            SELECT id::text AS id,
+                   plan_id::text AS plan_id,
+                   plan_name_snapshot,
+                   trigger,
+                   scheduled_for,
+                   status,
+                   summary,
+                   trace_id,
+                   started_at,
+                   finished_at,
+                   created_at,
+                   updated_at
+            FROM crawler.crawler_runs
+            ORDER BY started_at DESC
+            LIMIT $1 OFFSET $2
+            """,
+            limit,
+            offset,
+        )
+
+    out: list[dict[str, Any]] = []
+    for r in rows or []:
+
+        def _ts(v: Any) -> str | None:
+            return v.isoformat() if v else None
+
+        out.append(
+            {
+                "id": str(r.get("id")),
+                "plan_id": str(r.get("plan_id")),
+                "plan_name_snapshot": str(r.get("plan_name_snapshot") or ""),
+                "trigger": str(r.get("trigger") or ""),
+                "scheduled_for": _ts(r.get("scheduled_for")),
+                "status": str(r.get("status") or ""),
+                "summary": r.get("summary") or {},
+                "trace_id": str(r.get("trace_id") or ""),
+                "started_at": _ts(r.get("started_at")),
+                "finished_at": _ts(r.get("finished_at")),
+                "created_at": _ts(r.get("created_at")),
+                "updated_at": _ts(r.get("updated_at")),
+            }
+        )
+    return out
+
+
+async def list_run_jobs(
+    pool,
+    *,
+    run_id: str,
+    limit: int = 200,
+    offset: int = 0,
+) -> list[dict[str, Any]]:
+    limit = max(1, min(500, int(limit or 200)))
+    offset = max(0, int(offset or 0))
+    rows = await pool.fetchall(
+        """
+        SELECT
+          id::text AS id,
+          queue,
+          source,
+          kind,
+          status,
+          params,
+          attempt,
+          max_attempt,
+          last_error,
+          meta,
+          run_after,
+          created_at,
+          updated_at
+        FROM crawler.crawler_jobs
+        WHERE run_id=$1::uuid
+        ORDER BY created_at ASC
+        LIMIT $2 OFFSET $3
+        """,
+        run_id,
+        limit,
+        offset,
+    )
+    out: list[dict[str, Any]] = []
+    for r in rows or []:
+
+        def _ts(v: Any) -> str | None:
+            return v.isoformat() if v else None
+
+        out.append(
+            {
+                "id": str(r.get("id")),
+                "queue": str(r.get("queue") or ""),
+                "source": str(r.get("source") or ""),
+                "kind": str(r.get("kind") or ""),
+                "status": str(r.get("status") or ""),
+                "params": r.get("params") or {},
+                "attempt": int(r.get("attempt") or 0),
+                "max_attempt": int(r.get("max_attempt") or 0),
+                "last_error": str(r.get("last_error") or ""),
+                "meta": r.get("meta") or {},
+                "run_after": _ts(r.get("run_after")),
+                "created_at": _ts(r.get("created_at")),
+                "updated_at": _ts(r.get("updated_at")),
+            }
+        )
+    return out
+
+
+async def _compute_run_summary(pool, *, run_id: str) -> dict[str, Any]:
+    row = await pool.fetchone_optional(
+        """
+        SELECT
+          COUNT(*) AS jobs_total,
+          SUM(CASE WHEN status='pending' THEN 1 ELSE 0 END) AS jobs_pending,
+          SUM(CASE WHEN status='running' THEN 1 ELSE 0 END) AS jobs_running,
+          SUM(CASE WHEN status='done' THEN 1 ELSE 0 END) AS jobs_done,
+          SUM(CASE WHEN status='failed' THEN 1 ELSE 0 END) AS jobs_failed,
+
+          COALESCE(SUM(CASE
+            WHEN status='done' AND CAST(COALESCE(json_extract(meta, '$.result.saved'), '0') AS INTEGER) >= 0
+            THEN CAST(COALESCE(json_extract(meta, '$.result.saved'), '0') AS INTEGER)
+            ELSE 0
+          END), 0) AS saved,
+          COALESCE(SUM(CASE
+            WHEN status='done' AND CAST(COALESCE(json_extract(meta, '$.result.detail_enqueued'), '0') AS INTEGER) >= 0
+            THEN CAST(COALESCE(json_extract(meta, '$.result.detail_enqueued'), '0') AS INTEGER)
+            ELSE 0
+          END), 0) AS detail_enqueued,
+          COALESCE(SUM(CASE
+            WHEN status='done' AND CAST(COALESCE(json_extract(meta, '$.result.offline_enqueued'), '0') AS INTEGER) >= 0
+            THEN CAST(COALESCE(json_extract(meta, '$.result.offline_enqueued'), '0') AS INTEGER)
+            ELSE 0
+          END), 0) AS offline_enqueued,
+          COALESCE(SUM(CASE
+            WHEN status='done' AND CAST(COALESCE(json_extract(meta, '$.result.errors'), '0') AS INTEGER) >= 0
+            THEN CAST(COALESCE(json_extract(meta, '$.result.errors'), '0') AS INTEGER)
+            ELSE 0
+          END), 0) AS errors
+        FROM crawler.crawler_jobs
+        WHERE run_id=$1::uuid
+        """,
+        run_id,
+    )
+    base = row or {}
+    return {
+        "jobs_total": int(base.get("jobs_total") or 0),
+        "jobs_pending": int(base.get("jobs_pending") or 0),
+        "jobs_running": int(base.get("jobs_running") or 0),
+        "jobs_done": int(base.get("jobs_done") or 0),
+        "jobs_failed": int(base.get("jobs_failed") or 0),
+        "saved": int(base.get("saved") or 0),
+        "detail_enqueued": int(base.get("detail_enqueued") or 0),
+        "offline_enqueued": int(base.get("offline_enqueued") or 0),
+        "errors": int(base.get("errors") or 0),
+    }
+
+
+async def update_run_summary(pool, *, run_id: str, summary: dict[str, Any]) -> None:
+    await pool.execute(
+        """
+        UPDATE crawler.crawler_runs
+        SET summary=$2::jsonb,
+            updated_at=now()
+        WHERE id=$1::uuid
+        """,
+        run_id,
+        summary or {},
+    )
+
+
+async def try_finalize_run(pool, *, run_id: str) -> bool:
+    """Finalize run when all jobs are terminal.
+
+    Returns True when run is finalized by this call.
+    """
+
+    run = await get_run(pool, run_id)
+    if not run:
+        return False
+    if str(run.get("status")) != "running":
+        return False
+
+    summary = await _compute_run_summary(pool, run_id=run_id)
+
+    # Still in progress
+    if int(summary.get("jobs_pending") or 0) > 0 or int(summary.get("jobs_running") or 0) > 0:
+        await update_run_summary(pool, run_id=run_id, summary=summary)
+        return False
+
+    final_status = "failed" if int(summary.get("jobs_failed") or 0) > 0 else "success"
+
+    # Write run terminal state (idempotent via WHERE status='running').
+    row = await pool.fetchone_optional(
+        """
+        UPDATE crawler.crawler_runs
+        SET status=$2::text,
+            summary=$3::jsonb,
+            finished_at=now(),
+            updated_at=now()
+        WHERE id=$1::uuid AND status='running'
+        RETURNING plan_id::text AS plan_id
+        """,
+        run_id,
+        final_status,
+        summary,
+    )
+    if not row:
+        return False
+
+    plan_id = str(row.get("plan_id") or "").strip()
+    if plan_id:
+        # Update plan last_run_* for UI display.
+        await pool.execute(
+            """
+            UPDATE crawler.crawler_plans
+            SET last_run_at=now(),
+                last_run_summary=$2::jsonb,
+                updated_at=now()
+            WHERE id=$1::uuid
+            """,
+            plan_id,
+            summary,
+        )
+
+    biz.ok("✅ Run 已完成并写入汇总", run_id=run_id, status=final_status, **summary)
+    return True

@@ -1,0 +1,438 @@
+"""Lifecycle hook registry for FastAPI lifespan.
+
+Each hook is responsible for a single subsystem. Heavy dependencies are imported
+inside hook functions to avoid a "god module" import graph and reduce merge
+conflicts.
+"""
+
+from __future__ import annotations
+
+import asyncio
+from datetime import datetime, timezone
+from types import SimpleNamespace
+from typing import Any, List
+
+from fastapi import FastAPI
+
+from core.logging import get_biz_logger_adapter
+from core.roles import is_worker_role
+
+from .hooks import Hook
+
+logger = get_biz_logger_adapter("emby_notifier.bootstrap")
+
+
+def build_bag(
+    *,
+    settings: Any,
+    poster_cache_dir: Any,
+    recent_store_path: Any,
+    store_max: int,
+    display_max: int,
+    api_max: int,
+) -> SimpleNamespace:
+    return SimpleNamespace(
+        settings=settings,
+        poster_cache_dir=poster_cache_dir,
+        recent_store_path=recent_store_path,
+        store_max=int(store_max or 0),
+        display_max=int(display_max or 0),
+        api_max=int(api_max or 0),
+        # Filled during startup
+        poster_cache=None,
+        recent_store=None,
+        history=None,
+        deduper=None,
+        notifier=None,
+        handler=None,
+        on_sent=None,
+        worker=None,
+        task_registry=None,
+        service_manager=None,
+    )
+
+
+# ---------------------------------------------------------------------------
+# Startup hooks
+# ---------------------------------------------------------------------------
+
+
+async def _init_http_client(app: FastAPI, bag: Any) -> None:
+    from core.http import create_http_client
+
+    await create_http_client()
+
+
+async def _init_mediahelp_runtime(app: FastAPI, bag: Any) -> None:
+    # Init MediaHelp runtime (lazy token restore) after logging is ready.
+    from forward_bridge.http_client import init_mediahelp_runtime
+
+    await asyncio.to_thread(init_mediahelp_runtime, load_disk=True, load_settings=True)
+
+
+async def _inject_telegram_port(app: FastAPI, bag: Any) -> None:
+    from ports.tg_bot_api import set_tg_bot_api
+    from tg_bot.infra.telegram_api_adapter import TelegramBotApiAdapter
+
+    set_tg_bot_api(TelegramBotApiAdapter())
+
+
+async def _init_build_info_metric(app: FastAPI, bag: Any) -> None:
+    from core.metrics import metrics
+
+    metrics.set_gauge("app_build_info", 1.0, labels={"version": str(getattr(bag.settings, "APP_VERSION", "unknown"))})
+
+
+async def _selfcheck(app: FastAPI, bag: Any) -> None:
+    from core.selfcheck import run_selfcheck
+
+    run_selfcheck()
+
+
+async def _preflight(app: FastAPI, bag: Any) -> None:
+    from bootstrap.bootstrap_preflight import run_preflight_checks
+
+    run_preflight_checks(
+        app=app,
+        settings=bag.settings,
+        poster_cache_dir=bag.poster_cache_dir,
+        recent_store_path=bag.recent_store_path,
+    )
+
+
+async def _init_persistence(app: FastAPI, bag: Any) -> None:
+    from bootstrap.bootstrap_wiring import init_persistence
+
+    poster_cache, recent_store, history = await init_persistence(
+        app=app,
+        settings=bag.settings,
+        poster_cache_dir=bag.poster_cache_dir,
+        recent_store_path=bag.recent_store_path,
+        store_max=bag.store_max,
+        display_max=bag.display_max,
+        api_max=bag.api_max,
+    )
+    bag.poster_cache = poster_cache
+    bag.recent_store = recent_store
+    bag.history = history
+
+
+async def _init_admin_credentials(app: FastAPI, bag: Any) -> None:
+    from bootstrap.bootstrap_wiring import init_admin_credentials_or_raise
+
+    init_admin_credentials_or_raise(app=app, settings=bag.settings)
+
+
+async def _init_deduper(app: FastAPI, bag: Any) -> None:
+    from bootstrap.bootstrap_wiring import init_deduper
+
+    bag.deduper = init_deduper(app=app, settings=bag.settings)
+
+
+async def _wire_core_context(app: FastAPI, bag: Any) -> None:
+    """Build notifier/handler/worker + expose runtime ctx."""
+
+    from bootstrap.bootstrap_wiring import (
+        build_context_and_expose,
+        build_handler,
+        build_notifier_chain,
+        build_on_sent,
+        start_worker,
+    )
+    from core.task_registry import TaskRegistry
+
+    # Health counters helpers
+    def _push_recent_notify() -> None:
+        try:
+            app.state._recent_notify_times.append(datetime.now(timezone.utc).timestamp())
+        except Exception as e:
+            logger.fail("发生未预期异常：recent_notify_times 写入失败。建议：请查看错误堆栈与日志字段中的关键参数，修复后重试或回滚变更。", exc=e)
+
+    def _push_recent_notify_attempt() -> None:
+        try:
+            app.state._recent_notify_attempt_times.append(datetime.now(timezone.utc).timestamp())
+        except Exception as e:
+            logger.fail("发生未预期异常：recent_notify_attempt_times 写入失败。建议：请查看错误堆栈与日志字段中的关键参数，修复后重试或回滚变更。", exc=e)
+
+    on_sent = build_on_sent(
+        app=app,
+        recent_store=bag.recent_store,
+        history=bag.history,
+        push_notify=_push_recent_notify,
+    )
+    bag.on_sent = on_sent
+
+    # Background tasks (aggregator flush etc.)
+    task_registry = TaskRegistry()
+    app.state.task_registry = task_registry
+    bag.task_registry = task_registry
+
+    # Expose TaskRegistry for feature layers (e.g. TG bot background jobs).
+    # Fail-safe: injection failure should never block app startup.
+    try:
+        from ports.task_registry import set_task_registry
+
+        set_task_registry(task_registry)
+        logger.ok(
+            "✅ 后台任务注册器已注入：业务层可创建后台任务，并在退出时统一回收。",
+            step="bootstrap",
+            phase="task_registry.inject",
+        )
+    except Exception:
+        logger.warn(
+            "⚠️ 注入 TaskRegistry 失败：将降级为直接 create_task（不影响主流程）。"
+            "影响：退出时可能存在悬挂任务。建议：检查 ports.task_registry 是否可导入、以及引导流程是否完整。",
+            exc_info=True,
+            step="bootstrap",
+            phase="task_registry.inject",
+        )
+
+    notifier = build_notifier_chain(app=app, settings=bag.settings, task_registry=task_registry, on_sent=on_sent)
+    handler = build_handler(app=app, push_attempt=_push_recent_notify_attempt)
+    worker = await start_worker(app=app, handler=handler)
+
+    bag.notifier = notifier
+    bag.handler = handler
+    bag.worker = worker
+
+    # Central runtime context (preferred)
+    build_context_and_expose(
+        app=app,
+        settings=bag.settings,
+        poster_cache=bag.poster_cache,
+        recent_store=bag.recent_store,
+        deduper=bag.deduper,
+        notifier=notifier,
+        worker=worker,
+        handler=handler,
+        on_sent=on_sent,
+        display_max=bag.display_max,
+        history=bag.history,
+    )
+
+
+async def _plugin_startup_hooks(app: FastAPI, bag: Any) -> None:
+    reg = getattr(app.state, "plugin_registry", None)
+    if reg is None:
+        return
+    await reg.run_startup(app=app, settings=bag.settings)
+
+
+async def _set_forward_bridge_enqueue(app: FastAPI, bag: Any) -> None:
+    from notifier.mediahelp_notify import set_enqueue_func
+
+    if bag.worker is None:
+        return
+    set_enqueue_func(bag.worker.enqueue)
+
+
+async def _register_services(app: FastAPI, bag: Any) -> None:
+    from core.services import PosterCacheEvictService, ServiceManager
+
+    svc_mgr = ServiceManager()
+    app.state.service_manager = svc_mgr
+    bag.service_manager = svc_mgr
+
+    # Cache eviction is non-critical (degrade if it fails).
+    svc_mgr.add(PosterCacheEvictService(poster_cache=bag.poster_cache, registry=bag.task_registry), critical=False)
+
+    # Dashboard health is optional and should never block startup.
+    try:
+        from core.services import DashboardHealthService
+
+        svc_mgr.add(DashboardHealthService(app=app, registry=bag.task_registry, interval_sec=60.0), critical=False)
+    except Exception:
+        logger.warn(
+            "⚠️ 初始化 Dashboard 健康检查服务失败：已降级继续启动。影响：管理页健康状态可能不更新。建议：检查依赖注入/配置并修复后重启。",
+            exc_info=True,
+            step="bootstrap",
+            phase="services.register",
+        )
+
+    # Worker-only services
+    if not is_worker_role():
+        return
+
+    from core.services import Cloud115HealthService, HDHiveCheckinService, HotlistService
+    from tg_bot.services import TgPollingService
+
+    # Telegram health client is optional (used by Cloud115 health service)
+    tg_health = None
+    try:
+        from integrations.telegram_client import TelegramBotCaller
+        from settings.runtime import get_settings
+
+        token = str(getattr(get_settings(), "TG_BOT_TOKEN", "") or "").strip()
+        if token:
+            tg_health = TelegramBotCaller(token=token, timeout=20.0)
+    except Exception:
+        logger.warn_once(
+            "⚠️ 初始化 Telegram 健康检查客户端失败：已忽略并继续启动。影响：部分健康检查可能不可用。建议：检查 TG_BOT_TOKEN/网络/代理配置。",
+            key="bootstrap.telegram_health.init",
+            exc_info=True,
+            step="bootstrap",
+            phase="services.register",
+        )
+        tg_health = None
+
+    svc_mgr.add(TgPollingService(registry=bag.task_registry), critical=False)
+    svc_mgr.add(HotlistService(registry=bag.task_registry), critical=False)
+    svc_mgr.add(Cloud115HealthService(app=app, registry=bag.task_registry, tg=tg_health), critical=False)
+    # Optional: HDHive daily check-in (multi-account)
+    svc_mgr.add(HDHiveCheckinService(registry=bag.task_registry, tg=tg_health), critical=False)
+
+    # Optional crawler (isolated feature)
+    try:
+        from crawler.config import load_crawler_config
+
+        cfg = load_crawler_config()
+        if cfg.enabled:
+            from crawler.service import CrawlerService
+
+            svc_mgr.add(CrawlerService(app=app, registry=bag.task_registry), critical=False)
+            logger.ok(
+                "采集服务已启用：Crawler 服务已注册并将按配置运行。无需操作。",
+                step="bootstrap",
+                phase="crawler.enabled",
+            )
+        else:
+            logger.ok(
+                "采集服务未启用：Crawler 未开启，将跳过注册。无需操作。",
+                step="bootstrap",
+                phase="crawler.disabled",
+            )
+    except Exception:
+        logger.warn(
+            "⚠️ 初始化采集服务失败：已降级继续启动。影响：采集/爬虫相关功能不可用。建议：检查 crawler 配置/依赖并修复后重启。",
+            exc_info=True,
+            step="bootstrap",
+            phase="crawler.init",
+        )
+
+
+async def _ensure_tg_webhook_if_needed(app: FastAPI, bag: Any) -> None:
+    # TG Bot inbound: webhook mode bootstrap (one-shot, not a loop)
+    from settings.runtime import get_settings
+
+    cur = get_settings()
+    mode = str(getattr(cur, "TG_BOT_MODE", "polling") or "polling").strip().lower()
+    if mode != "webhook":
+        return
+
+    from tg_bot.infra.webhook_setup import ensure_webhook
+
+    await ensure_webhook()
+
+
+async def _start_services(app: FastAPI, bag: Any) -> None:
+    svc_mgr = getattr(bag, "service_manager", None)
+    if svc_mgr is None:
+        return
+    # Start optional services with continue_on_error=True; critical services (if any)
+    # will still fail-fast inside ServiceManager.
+    await svc_mgr.start_all(continue_on_error=True)
+
+
+def startup_hooks() -> List[Hook]:
+    return [
+        Hook("http_client: init", _init_http_client, critical=True, title="初始化 HTTP 客户端"),
+        Hook("mediahelp runtime: init", _init_mediahelp_runtime, critical=False, title="初始化 MediaHelp 运行时"),
+        Hook("telegram_api: inject", _inject_telegram_port, critical=True, title="注入 Telegram 客户端"),
+        Hook("metrics: build_info", _init_build_info_metric, critical=False, title="初始化构建信息指标"),
+        Hook("selfcheck", _selfcheck, critical=True, title="启动自检"),
+        Hook("preflight", _preflight, critical=True, title="启动前检查"),
+        Hook("persistence: init", _init_persistence, critical=True, title="初始化持久化"),
+        Hook("admin_credentials: init", _init_admin_credentials, critical=True, title="初始化管理员凭证"),
+        Hook("deduper: init", _init_deduper, critical=True, title="初始化去重器"),
+        Hook("core_context: wire", _wire_core_context, critical=True, title="装配核心上下文"),
+        Hook("plugins: startup", _plugin_startup_hooks, critical=False, title="启动插件"),
+        Hook("forward_bridge: enqueue", _set_forward_bridge_enqueue, critical=False, title="启用转发桥"),
+        Hook("services: register", _register_services, critical=True, title="注册服务"),
+        Hook("tg_webhook: ensure", _ensure_tg_webhook_if_needed, critical=False, when=lambda _a, _b: is_worker_role(), title="确保 TG Webhook"),
+        Hook("services: start", _start_services, critical=True, title="启动服务"),
+    ]
+
+
+# ---------------------------------------------------------------------------
+# Shutdown hooks
+# ---------------------------------------------------------------------------
+
+
+async def _plugin_shutdown_hooks(app: FastAPI, bag: Any) -> None:
+    reg = getattr(app.state, "plugin_registry", None)
+    if reg is None:
+        return
+    await reg.run_shutdown(app=app, settings=bag.settings)
+
+
+async def _stop_services(app: FastAPI, bag: Any) -> None:
+    sm = getattr(app.state, "service_manager", None)
+    if sm is None:
+        return
+    await sm.stop_all()
+
+
+async def _recent_store_stop_accepting(app: FastAPI, bag: Any) -> None:
+    try:
+        if bag.recent_store is not None:
+            bag.recent_store.stop_accepting()
+    except Exception as e:
+        logger.warn_once(
+            "⚠️ 非关键异常已忽略：最近入库记录：stop_accepting 失败（已忽略）。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。", exc=e
+        )
+
+
+async def _stop_worker(app: FastAPI, bag: Any) -> None:
+    worker = getattr(app.state, "notifier_worker", None)
+    if worker is None:
+        return
+    await worker.stop()
+
+
+async def _shutdown_task_registry(app: FastAPI, bag: Any) -> None:
+    tr = getattr(app.state, "task_registry", None)
+    if tr is None:
+        return
+    await tr.shutdown(timeout=25)
+
+
+async def _close_recent_store(app: FastAPI, bag: Any) -> None:
+    if bag.recent_store is None:
+        return
+    await bag.recent_store.close()
+
+
+async def _close_http(app: FastAPI, bag: Any) -> None:
+    from core.http import close_http_client
+
+    await close_http_client()
+
+    # Close shared MediaHelp http client (forward_bridge)
+    try:
+        from forward_bridge.http_client import close_client as close_mediahelp_client
+
+        await close_mediahelp_client()
+    except Exception:
+        logger.warn_once(
+            "⚠️ 非关键异常已忽略：mediahelp client close 失败（已忽略）。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。", exc_info=True
+        )
+
+
+async def _close_db_pools(app: FastAPI, bag: Any) -> None:
+    from core.db.pool_manager import close_all_async_pools, close_all_pools
+
+    close_all_pools(timeout=5.0)
+    await close_all_async_pools(timeout=5.0)
+
+
+def shutdown_hooks() -> List[Hook]:
+    return [
+        Hook("plugins: shutdown", _plugin_shutdown_hooks, critical=False),
+        Hook("services: stop", _stop_services, critical=False),
+        Hook("recent_store: stop_accepting", _recent_store_stop_accepting, critical=False),
+        Hook("worker: stop", _stop_worker, critical=False),
+        Hook("task_registry: shutdown", _shutdown_task_registry, critical=False),
+        Hook("recent_store: close", _close_recent_store, critical=False),
+        Hook("http_client: close", _close_http, critical=False),
+        Hook("db_pools: close", _close_db_pools, critical=False),
+    ]

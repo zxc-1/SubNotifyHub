@@ -1,0 +1,36 @@
+from __future__ import annotations
+
+from fastapi import Request
+from fastapi.testclient import TestClient
+
+from admin.routes_base import get_admin_user
+from core.bootstrap import create_app
+
+
+def _make_client() -> TestClient:
+    app = create_app()
+
+    def _admin_user(_request: Request) -> str:
+        return "admin"
+
+    app.dependency_overrides[get_admin_user] = _admin_user
+    return TestClient(app)
+
+
+def test_legacy_pages_redirect_to_admin_config():
+    with _make_client() as c:
+        r = c.get("/admin/settings", follow_redirects=False)
+        assert r.status_code in (301, 302, 307, 308)
+        assert r.headers.get("location") == "/admin/config#settings"
+
+        r = c.get("/admin/forward", follow_redirects=False)
+        assert r.status_code in (301, 302, 307, 308)
+        assert r.headers.get("location") == "/admin/config#forward"
+
+        r = c.get("/admin/tgbot", follow_redirects=False)
+        assert r.status_code in (301, 302, 307, 308)
+        assert r.headers.get("location") == "/admin/config#telegram"
+
+        r = c.get("/admin/bot", follow_redirects=False)
+        assert r.status_code in (301, 302, 307, 308)
+        assert r.headers.get("location") == "/admin/config#telegram"

@@ -1,0 +1,55 @@
+{
+  "cookies": [
+    {
+      "name": "cPNj_2132_saltkey",
+      "value": "caS3U5a6",
+      "domain": "sehuatang.org",
+      "path": "/",
+      "expires": 1776001201.368099,
+      "httpOnly": true,
+      "secure": true,
+      "sameSite": "Lax"
+    },
+    {
+      "name": "cPNj_2132_lastvisit",
+      "value": "1773405601",
+      "domain": "sehuatang.org",
+      "path": "/",
+      "expires": 1776001201.368233,
+      "httpOnly": false,
+      "secure": true,
+      "sameSite": "Lax"
+    },
+    {
+      "name": "cf_clearance",
+      "value": "9scCPH0vs5cj8p6RvE2BvLXn0.RnUylgYUUwQV_mQVs-1773409202-1.2.1.1-Eox7xwAjIysyCxx.m00ws9wr5cvNkkSWRPsIpcPiK.e_8meGKzZMLTLl5R9aafl2ZhbSE0FNaID9NXyZyfl2trrtMny25L_gX8CMFhN8SZahm8OQMAyF_UF9D1EtIBdDt_m0zJzIAbADBO.lBUkmACVu_VX7C1aUXmCWlWvK4h88jhdBm7z_vdIAq4.NuRrFDZJ9rwyJXvIk37PVyyd53qnqN1v8sfu54XCT9j2tpO4",
+      "domain": ".sehuatang.org",
+      "path": "/",
+      "expires": 1804945202.382201,
+      "httpOnly": true,
+      "secure": true,
+      "sameSite": "None"
+    },
+    {
+      "name": "_safe",
+      "value": "WYYx8W8muEcRC8Xr",
+      "domain": "sehuatang.org",
+      "path": "/",
+      "expires": -1,
+      "httpOnly": false,
+      "secure": false,
+      "sameSite": "Lax"
+    }
+  ],
+  "origins": [
+    {
+      "origin": "https://challenges.cloudflare.com",
+      "localStorage": [
+        {
+          "name": "cf.turnstile.u",
+          "value": "gc0.md9JUXmmsXeex_nE5tQlPpcSf2YQ6tMBmS.0gFU-1773409228-1.3.1.1-3b8u04jnhPW5583W6Ik.UVv3BsJ6naq_qr_cI0ZW6LnplA.S7_3fbddvXkg_xKfjbyNXCgakWShsI1tA59UekQ"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,189 @@
+"""Telegram progress message helper.
+
+Goal
+----
+For heavy operations (20s/60s), users must see continuous progress instead of a
+stuck spinner.
+
+Rules
+-----
+- No silent swallow: any edit/send failure should be logged.
+- Keep traffic reasonable: throttle edits to avoid 429.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import time
+from dataclasses import dataclass
+from typing import Optional
+
+from core.logging import get_biz_logger
+from ports.tg_bot_api import tg_edit_message_clear_kb, tg_edit_message_kb, tg_send_message_ret
+
+biz = get_biz_logger(__name__)
+
+
+def _now_ms() -> int:
+    return int(time.time() * 1000)
+
+
+@dataclass
+class TgProgressMessage:
+    chat_id: int
+    message_id: int
+    job_id: str
+    title: str
+
+    _created_ms: int
+    _last_edit_ms: int
+    _last_text: str
+    _lock: asyncio.Lock
+
+    @classmethod
+    async def ensure(
+        cls,
+        *,
+        chat_id: int,
+        message_id: Optional[int],
+        job_id: str,
+        title: str,
+        initial: str,
+    ) -> "TgProgressMessage":
+        """Ensure a placeholder message exists.
+
+        If message_id is provided, try to edit it. Otherwise, send a new one.
+        """
+
+        text0 = cls._fmt(title=title, job_id=job_id, body=initial)
+        mid = int(message_id or 0)
+        if mid:
+            try:
+                await tg_edit_message_clear_kb(int(chat_id), int(mid), text0)
+                return cls(int(chat_id), int(mid), str(job_id), str(title), _now_ms(), _now_ms(), text0, asyncio.Lock())
+            except Exception:
+                biz.warn(
+                    "⚠️ 复用会话消息失败：将改为发送新消息（不影响主流程）。建议：检查消息是否已删除/权限是否不足/是否触发 429。",
+                    chat_id=int(chat_id),
+                    message_id=int(mid),
+                    exc_info=True,
+                )
+
+        try:
+            mid2 = await tg_send_message_ret(int(chat_id), text0)
+        except Exception:
+            biz.fail(
+                "❌ 发送进度消息失败：无法向 Telegram 发送占位消息。影响：用户看不到进度提示。建议：检查 "
+                "TG_BOT_TOKEN 是否配置、出网网络/代理是否可用、以及机器人是否有发言权限。",
+                chat_id=int(chat_id),
+                exc_info=True,
+            )
+            # No message id; return a dummy object to keep callers running.
+            return cls(int(chat_id), 0, str(job_id), str(title), _now_ms(), 0, "", asyncio.Lock())
+
+        return cls(int(chat_id), int(mid2 or 0), str(job_id), str(title), _now_ms(), _now_ms(), text0, asyncio.Lock())
+
+    @staticmethod
+    def _fmt(*, title: str, job_id: str, body: str) -> str:
+        ttl = str(title or "处理中").strip() or "处理中"
+        body2 = str(body or "").strip()
+        # User-facing progress messages should stay clean. Job IDs live in logs.
+        if body2:
+            return f"{ttl}\n\n{body2}".strip()
+        return ttl
+
+    def _elapsed_s(self) -> int:
+        return max(0, int((_now_ms() - int(self._created_ms)) / 1000))
+
+    async def set(self, body: str, *, throttle_ms: int = 900) -> None:
+        """Edit progress message (throttled)."""
+
+        if not self.message_id:
+            # Can't edit; already logged during ensure.
+            return
+
+        text0 = self._fmt(title=self.title, job_id=self.job_id, body=body)
+        if text0 == (self._last_text or ""):
+            return
+
+        async with self._lock:
+            now = _now_ms()
+            if throttle_ms and self._last_edit_ms and (now - int(self._last_edit_ms)) < int(throttle_ms):
+                return
+            self._last_edit_ms = now
+            self._last_text = text0
+            try:
+                await tg_edit_message_clear_kb(int(self.chat_id), int(self.message_id), text0)
+            except Exception:
+                biz.warn(
+                    "⚠️ 更新进度消息失败：已忽略并继续执行。影响：用户可能暂时看不到最新进度。建议："
+                    "检查消息是否已删除、机器人权限是否足够、以及是否触发 429 限流。",
+                    chat_id=int(self.chat_id),
+                    message_id=int(self.message_id),
+                    exc_info=True,
+                )
+
+    async def set_with_kb(self, body: str, reply_markup: dict | None, *, throttle_ms: int = 900) -> None:
+        """Edit progress message with keyboard (throttled)."""
+
+        if not self.message_id:
+            return
+
+        text0 = self._fmt(title=self.title, job_id=self.job_id, body=body)
+        async with self._lock:
+            now = _now_ms()
+            if throttle_ms and self._last_edit_ms and (now - int(self._last_edit_ms)) < int(throttle_ms):
+                return
+            self._last_edit_ms = now
+            self._last_text = text0
+            try:
+                await tg_edit_message_kb(int(self.chat_id), int(self.message_id), text0, reply_markup=reply_markup)
+            except Exception:
+                biz.warn(
+                    "⚠️ 更新进度消息键盘失败：已忽略并继续执行。影响：用户可能看不到按钮/最新进度。建议："
+                    "检查消息是否已删除、机器人权限是否足够、以及是否触发 429 限流。",
+                    chat_id=int(self.chat_id),
+                    message_id=int(self.message_id),
+                    exc_info=True,
+                )
+
+    async def step(self, idx: int, total: int, desc: str, *, ok: bool | None = None) -> None:
+        mark = "✅" if ok is True else ("❌" if ok is False else "⏳")
+        body = f"第{int(idx)}/{int(total)}步：{str(desc).strip()} {mark}\n已耗时：{self._elapsed_s()}s"
+        await self.set(body)
+
+    async def info(self, desc: str) -> None:
+        body = f"{str(desc).strip()}\n已耗时：{self._elapsed_s()}s"
+        await self.set(body)
+
+    async def done_ok(self, desc: str) -> None:
+        body = f"✅ {str(desc).strip()}\n总耗时：{self._elapsed_s()}s"
+        await self.set(body, throttle_ms=0)
+
+    async def done_fail(self, desc: str) -> None:
+        body = f"❌ {str(desc).strip()}\n总耗时：{self._elapsed_s()}s"
+        await self.set(body, throttle_ms=0)
+
+    def start_heartbeat(self, *, interval_sec: float = 4.0, hint: str = "仍在处理中…") -> tuple[asyncio.Task, asyncio.Event]:
+        """Start a heartbeat task that periodically refreshes the message."""
+
+        stop = asyncio.Event()
+
+        async def _beat() -> None:
+            try:
+                while not stop.is_set():
+                    await asyncio.sleep(float(interval_sec))
+                    if stop.is_set():
+                        break
+                    await self.info(hint)
+            except asyncio.CancelledError:
+                return
+            except Exception:
+                biz.warn_once(
+                    "⚠️ 进度心跳异常：已忽略（不影响主流程）。建议：检查进度更新逻辑与 Telegram API 调用。",
+                    key=f"tg_progress:heartbeat:{self.chat_id}:{self.message_id}",
+                    exc_info=True,
+                )
+
+        t = asyncio.create_task(_beat(), name=f"tg_progress_heartbeat:{self.chat_id}:{self.message_id}")
+        return t, stop

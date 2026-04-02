@@ -1,0 +1,154 @@
+# 治理台账（Skills 优化版）
+
+## 目标
+
+这份台账用来约束“屎山修正计划”在实施期的边界，防止每个 PR 借治理名义顺手扩大范围，最后把兼容契约、strict alignment 和历史稳定性一块儿带沟里去。
+
+## PR 申报规则
+
+每个 PR 必须声明以下内容，缺一项都不算治理 PR：
+
+- 本 PR 清理的`风险类型`是什么。
+- 本 PR 涉及的模块范围是什么。
+- 本 PR 冻结的外部契约是什么。
+- 本 PR 的失败测试、门禁命令、定向验证是什么。
+- 本 PR 的回滚边界是什么。
+
+禁止出现“顺手再改一点”的模糊表述。超出申报范围的改动，要么拆到下一 PR，要么在台账里补充并重新说明风险。
+
+## 风险类型字典
+
+当前治理只允许按以下风险类型切片推进：
+
+- `工程护栏`：CI、pre-commit、contract test、strict hotspot、基线命令。
+- `兼容层退场`：内部主干不再依赖旧 shim / legacy import，但外部兼容入口继续保留。
+- `热点瘦身`：把 God function / God module 拆成薄入口 + 阶段模块。
+- `明确错误行为校正`：只修已有确定性错误，且必须先有失败测试。
+- `数据模型治理`：关键查询字段升列、旧 JSON 只保留弹性数据。
+
+## 兼容层分类规则
+
+compatibility shim 默认不能直接删，必须先分类：
+
+- `keep`：仍承担真实外部兼容职责，现阶段只允许继续变薄。
+- `remove-later`：当前还有调用链或契约依赖，但已不建议新代码继续使用。
+- `dead-candidate`：已有充分证据证明无真实调用、无兼容职责、无契约要求，可进入删除候选。
+
+任何模块若想从 `dead-candidate` 进入真正删除，还必须补足“真实调用链为空 + 契约测试不依赖 + 回归验证通过”的证据。
+
+## 删除准入阶段
+
+本轮治理统一采用三段式删除流程，禁止跳步硬删：
+
+- `dead-candidate`：先记录候选与证据，不动代码。
+- `verified-dead`：补齐“未注册 / 无兼容职责 / 无真实调用链”三条证据，并确认契约测试不依赖。
+- `remove`：只有在定向回归、contract test 和门禁全绿后，才允许真正删除。
+
+一句人话：没证据别装懂，证据没齐别动刀。
+
+## 门禁执行策略
+
+### Git 基线正常时
+
+- 可以使用 `tools.scan_swallowed_exceptions --changed-only --brief`。
+- 可以使用默认 `tools.check_modularity` 的 diff/staged 模式。
+
+### Git 基线异常时
+
+只要出现以下任一现象，就视为`Git 基线异常`：
+
+- `git status` 大面积出现与真实改动不符的 `??`。
+- `git ls-files` 结果明显异常。
+- linked worktree 路径与仓库元数据对不上，导致 changed-files 检测不可信。
+
+此时不得把 `changed-only` 结果当唯一依据，必须切到显式路径门禁：
+
+- 运行 strict hotspot `tools.check_modularity --paths ...`。
+- 对静默异常扫描使用 `tools.scan_swallowed_exceptions --paths <显式目录>`。
+- 用定向 `pytest` / `contract` 测试证明 live path 和兼容层没回归。
+
+## strict hotspot bundle
+
+当前 strict hotspot 路径固定为：
+
+- `tg_bot/features/cloud115`
+- `douban_hotlist`
+- `crawler/config.py`
+- `services/crawler/usecases.py`
+- `crawler/pipeline/run_job.py`
+- `crawler/service_loops.py`
+- `crawler/service.py`
+- `crawler/subscriptions/loop.py`
+- `tg_bot/features/hdhive/action_discovery.py`
+- `tg_bot/infra/telegram_api.py`
+- `services/dedup/services/scanner.py`
+- `integrations/cd2_client.py`
+- `integrations/cloud115/client.py`
+- `api/webhook.py`
+- `core/middleware/response_envelope.py`
+- `application/usecases/share_resolver`
+- `integrations/share115`
+- `notifier/mediahelp/format.py`
+- `notifier/notifiers/aggregator.py`
+- `notifier/telegram`
+- `notifier/worker.py`
+- `services/tgbot/usecases.py`
+
+这组路径必须与以下位置保持同步：
+
+- `.github/workflows/ci.yml`
+- `.pre-commit-config.yaml`
+- `docs/CI_LAYERED_STRATEGY.md`
+- `tests/contract/test_governance_guardrails_contract.py`
+- `tests/contract/test_hotspot_guardrails_phase2_contract.py`
+
+## PR-18：Guardrails 2.0 扩容（2026-03-24）
+
+这轮把下一阶段刚治理过、但最容易重新长胖的运行时热点，正式纳入 strict hotspot bundle：
+
+- `services/crawler/usecases.py`
+- `crawler/service_loops.py`
+- `tg_bot/features/hdhive/action_discovery.py`
+- `tg_bot/infra/telegram_api.py`
+- `services/dedup/services/scanner.py`
+- `integrations/cd2_client.py`
+- `integrations/cloud115/client.py`
+
+执行规则不变，但锁门要求加码：
+
+- CI 里的 contract step 必须显式运行 `test_governance_guardrails_contract.py` 与 `test_hotspot_guardrails_phase2_contract.py`。
+- `.pre-commit-config.yaml` 的 strict hotspot hook 必须与上面的 bundle 完全同步。
+- 文档、CI、pre-commit、contract 四处只要有一处漏了这些路径，就算 guardrail 失效。
+
+## PR-8：数据模型治理落点（2026-03-23）
+
+本轮显式列治理先收口到 dedup 历史扫描存储，不全仓乱开刀：
+
+- `services/dedup/stores/scan_store.py`
+  - `scan_results.duplicate_groups`
+  - `scan_results.reclaimable_size`
+- 上述两个字段现在属于`关键查询列`，用于统计与清理筛选。
+- `summary_json` 继续保留，但职责降级为兼容快照与弹性载荷，不再承担统计/筛选查询主路径。
+- 升级要求是：
+  - 建表即带显式列；
+  - 旧库自动补列；
+  - 历史数据自动回填；
+  - 查询不再使用 `json_extract(summary_json, ...)`。
+
+## 当前 dead code / compat 台账（2026-03-23）
+
+| 对象 | 分类 | 证据 | 当前动作 |
+|------|------|------|----------|
+| `crawler/plugins/_template.py` | `keep` | `crawler/README.md` 仍明确要求以该文件为插件脚手架，不属于运行时入口，但属于开发模板资产 | 保留，不纳入删除候选 |
+| `crawler/plugins/__pycache__/sehua.cpython-312.pyc` | `dead-candidate` | 工作树内存在孤儿字节码；对应源码 `crawler/plugins/sehua.py` 不存在；`crawler/plugins/__init__.py` 只注册 `sehuatang/t66y/x1080x`；全仓搜索未发现运行时导入链 | 先记台账，不在 Git 基线异常场景下硬删 |
+
+补充说明：
+
+- 旧 findings 里提过的 `sehua.py`，当前工作树已经没有这个源码文件，所以不能继续把它当成“现存死代码”证据。
+- 证据不足的对象一律不进 `dead-candidate`，最多记成 `remove-later` 或直接不立案，别拿猜测当治理。
+
+## 当前执行备注（2026-03-23）
+
+- 当前仓库存在 `Git 基线异常`，所以本轮治理默认优先信任 strict hotspot 与显式 `--paths` 校验。
+- `changed-only` 结果仅作辅助手段，不得单独作为“没有问题”的证明。
+- 三期 exact-name contract、兼容导出、旧入口 live path 都属于冻结资产，任何治理不得回退。

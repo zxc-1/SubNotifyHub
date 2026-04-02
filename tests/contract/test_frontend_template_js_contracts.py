@@ -1,0 +1,157 @@
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def _manifest() -> dict[str, str]:
+    import json
+
+    return json.loads((ROOT / "static" / "asset-manifest.json").read_text(encoding="utf-8"))
+
+
+def _active_js_path(alias: str) -> Path:
+    hashed = _manifest().get(alias, alias)
+    return ROOT / "static" / hashed
+
+
+def _read_text(path: Path) -> str:
+    return path.read_text(encoding="utf-8", errors="ignore")
+
+
+def _extract_ids(html: str) -> set[str]:
+    return set(re.findall(r'id=["\']([^"\']+)["\']', html))
+
+
+def _extract_data_srcs(html: str) -> set[str]:
+    return set(re.findall(r'data-src=["\']([^"\']+)["\']', html))
+
+
+@pytest.mark.contract
+def test_dashboard_shell_keeps_iframe_model_and_not_inline_nav_loader() -> None:
+    html = _read_text(ROOT / "templates" / "dashboard.html")
+
+    expected_pages = {
+        "/admin/hotlist",
+        "/admin/config",
+        "/admin/dedup",
+        "/admin/crawler",
+    }
+    assert expected_pages.issubset(_extract_data_srcs(html))
+
+    forbidden_inline_markers = [
+        "document.createElement('iframe')",
+        'document.createElement("iframe")',
+        ".nav a[data-page]",
+        "ensureSubpageLoaded(",
+        "switchPage(",
+    ]
+    offenders = [marker for marker in forbidden_inline_markers if marker in html]
+    assert not offenders, "dashboard.html should remain a shell-only template; move nav/iframe behavior into dashboard.js"
+
+
+@pytest.mark.contract
+@pytest.mark.parametrize(
+    ("template_rel", "required_ids"),
+    [
+        (
+            "templates/pages/admin_dedup.html",
+            {
+                "adultDirs",
+                "cleanTargetDir",
+                "duplicateGroupsList",
+                "pagination",
+                "monitorEnabled",
+                "monitorStrategy",
+                "scoreThreshold",
+                "monitorLogsList",
+            },
+        ),
+        (
+            "templates/pages/admin_hotlist.html",
+            {
+                "addSubUrl",
+                "addSubPolicy",
+                "addSubChatId",
+                "subsGrid",
+                "builtinsGrid",
+                "globalRulesDisplay",
+                "globalTopN",
+                "addSubUseDefaultRules",
+                "addSubModal",
+            },
+        ),
+    ],
+)
+def test_repaired_active_page_templates_keep_runtime_hook_ids(template_rel: str, required_ids: set[str]) -> None:
+    html = _read_text(ROOT / template_rel)
+    ids = _extract_ids(html)
+    missing = sorted(required_ids - ids)
+    assert not missing, f"{template_rel} is missing runtime hook ids: {missing}"
+
+
+@pytest.mark.contract
+def test_dedup_js_keeps_hard_dom_contract_on_critical_nodes() -> None:
+    js = _read_text(_active_js_path("js/dedup.js"))
+    expected_must_el = {
+        "duplicateGroupsList",
+        "pagination",
+        "monitorEnabled",
+        "monitorStrategy",
+        "scoreThreshold",
+        "monitorLogsList",
+        "cleanTargetDir",
+    }
+    missing = [node_id for node_id in sorted(expected_must_el) if f"mustEl('{node_id}')" not in js and f'mustEl("{node_id}")' not in js]
+    assert not missing, f"dedup.js lost hard DOM contract checks for: {missing}"
+    assert "score_threshold: scorePoints / 10" in js
+
+
+@pytest.mark.contract
+def test_hotlist_template_and_js_keep_chat_id_bootstrap_contract() -> None:
+    html = _read_text(ROOT / "templates" / "pages" / "admin_hotlist.html")
+    js = _read_text(_active_js_path("js/hotlist.js"))
+
+    assert "__HOTLIST_BOOTSTRAP__" in html
+    assert "addSubChatId" in html
+    assert "state.prefChatId" in js
+    assert "chat_id: chatId" in js
+    assert "缺少 Chat ID" in js
+    assert "adminApi.hotlist.fetchDefaultRules" in js
+    assert "renderGlobalRules" in js
+
+
+@pytest.mark.contract
+def test_config_template_keeps_forward_and_hdhive_runtime_hooks() -> None:
+    html = _read_text(ROOT / "templates" / "pages" / "admin_config.html")
+    ids = _extract_ids(html)
+    expected = {
+        "forward_mediahelp_username",
+        "forward_mediahelp_password",
+        "hdhive_checkin_schedule_mode",
+        "hdhiveRandomWindowGroup",
+        "hdhiveCronGroup",
+        "hdhive_checkin_cron",
+    }
+    missing = sorted(expected - ids)
+    assert not missing, f"admin_config.html missing runtime hook ids: {missing}"
+
+
+@pytest.mark.contract
+def test_crawler_js_no_longer_references_removed_legacy_dom_hooks() -> None:
+    js = _read_text(_active_js_path("js/crawler.js"))
+    forbidden = [
+        "cfg_cron_source",
+        "cfg_cron_section",
+        "cfg_cron_mode",
+        "logLevel",
+        "logSearch",
+        "logBox",
+        "logAutoScroll",
+    ]
+    offenders = [marker for marker in forbidden if marker in js]
+    assert not offenders, f"crawler.js still references removed legacy DOM hooks: {offenders}"

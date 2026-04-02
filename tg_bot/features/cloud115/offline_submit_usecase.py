@@ -1,0 +1,108 @@
+"""Cloud115 offline submit flow.
+
+Responsibilities:
+- offline URL dedup logic
+- submit tasks to Cloud115
+- compose receipt messages
+
+This module keeps the public entrypoint stable while delegating the heavy
+lifting to focused internal helpers.
+"""
+
+from __future__ import annotations
+
+from importlib import import_module
+from typing import List, Optional
+
+from core.logging import get_biz_logger
+from tg_bot.common.outmsg import TgOutMessage
+
+from .flow_types import Cloud115OfflineCommand
+from .offline_prepare import normalize_offline_urls, prepare_offline_command
+from .offline_receipts import build_offline_receipts
+from .offline_submit_flow import maybe_poll_submit_confirmation, resolve_target_directory, submit_filtered_urls
+from .persistence import _current_dir_label
+
+biz = get_biz_logger(__name__)
+
+
+def _offline_dedup_flow_module():
+    return import_module("tg_bot.features.cloud115.offline_dedup_flow")
+
+
+def _dup_cb_prefix() -> str:
+    return str(import_module("tg_bot.callbacks.prefixes").CBPrefix.C115_DUP)
+
+
+def _copy_cb_prefix():
+    return str(import_module("tg_bot.callbacks.prefixes").CBPrefix.C115_COPY)
+
+
+async def handle_cloud115_offline(
+    chat_id: int,
+    urls: List[str],
+    *,
+    wp_path_id_override: Optional[int] = None,
+    user_id: int = 0,
+) -> List[TgOutMessage]:
+    """Create offline tasks in 115 and return user-facing message(s)."""
+    command = Cloud115OfflineCommand(
+        chat_id=chat_id,
+        urls=normalize_offline_urls(urls),
+        wp_path_id_override=wp_path_id_override,
+        user_id=user_id,
+    )
+    if not command.urls:
+        return [TgOutMessage.plain("❌ 未识别到离线链接（magnet/ed2k/http(s)/ftp/thunder/qqdl/flashget）")]
+
+    state, early_msgs = await prepare_offline_command(command)
+    if early_msgs is not None:
+        return early_msgs
+    if not state.cookie:
+        return [TgOutMessage.plain("❌ 未配置 CLOUD115_COOKIE，请先 /lixian → 115 扫码登录")]
+
+    state.dedup_result = await _offline_dedup_flow_module().apply_dedup(
+        urls=command.urls,
+        chat_id=command.chat_id,
+        user_id=command.user_id,
+        label=state.label or _current_dir_label(),
+        dup_persistent=state.dup_persistent,
+        dup_window_min=state.dup_window_min,
+        dup_cb_prefix=_dup_cb_prefix(),
+        wp_path_id_override=command.wp_path_id_override,
+    )
+    if state.dedup_result.early_msgs:
+        return list(state.dedup_result.early_msgs)
+
+    client = None
+    try:
+        from integrations.cloud115.client import Cloud115Client
+
+        client = Cloud115Client(state.cookie)
+        await resolve_target_directory(client, command=command, state=state)
+        await submit_filtered_urls(client, command=command, state=state)
+        await maybe_poll_submit_confirmation(client, state=state)
+        return build_offline_receipts(command, state)
+    finally:
+        if client is not None:
+            try:
+                await client.close()
+            except Exception:
+                biz.warn_once(
+                    "⚠️ 非关键异常已忽略：异常已抑制。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
+                    exc_info=True,
+                )
+
+
+def __getattr__(name: str):
+    if name == "offline_dedup_flow":
+        return _offline_dedup_flow_module()
+    if name == "_DUP_CB_PREFIX":
+        return _dup_cb_prefix()
+    if name == "COPY_CB_PREFIX":
+        return _copy_cb_prefix()
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+def __dir__() -> list[str]:
+    return sorted(set(globals()) | {"offline_dedup_flow", "_DUP_CB_PREFIX", "COPY_CB_PREFIX"})

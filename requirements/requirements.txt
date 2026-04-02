@@ -1,0 +1,39 @@
+# Runtime dependencies
+#
+# 目标：只维护稳定、偶尔修 bug。
+# 为了降低“上游小版本漂移 -> 随机回归”的概率，这里改为 pin 版本。
+#
+# 升级策略：
+# - 需要升级时，一次性在 PR 中更新这里的版本号
+# - 跑 CI（lint/tests + guardrails）
+# - 如涉及行为变化，在 PATCH_NOTES.md 记录
+
+fastapi==0.118.0
+uvicorn[standard]==0.40.0
+httpx==0.28.1
+cloakbrowser==0.3.18
+selenium==4.38.0
+undetected-chromedriver==3.5.5
+pydantic==2.12.5
+pydantic-settings==2.12.0
+python-multipart==0.0.21
+itsdangerous==2.2.0
+jinja2==3.1.6
+
+# SQLite (async pool)
+aiosqlite==0.20.0
+
+
+# 115 SDK (for offline magnet + QR login)
+p115client==0.0.8.3.3
+
+# Release name parser (optional but recommended for robust TMDB matching)
+guessit==3.8.0
+opencc-python-reimplemented>=0.1.7
+
+# SSE (Server-Sent Events) for real-time progress updates
+sse-starlette==2.1.3
+beautifulsoup4==4.12.3
+
+# CloudDrive2 (CD2) gRPC/CloudAPI client
+python-clouddrive2==2.0.8.1.2

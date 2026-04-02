@@ -1,0 +1,188 @@
+# CI 分层执行策略（SubNotifyHub）
+
+## 目标
+
+在保证主干稳定的前提下，缩短 PR 反馈时间。
+
+## 分层设计
+
+### 1) PR Gate：`.github/workflows/ci.yml`
+
+触发条件：
+
+- `pull_request`
+- `merge_group`
+
+执行内容：
+
+- 变更分类（基于 `git diff` 的内置检测，不依赖第三方 Action）
+- `lint / format / compile`
+- `tests/unit`（快速门禁）
+- `tests/integration`（目标集成）
+- `tools.check_modularity`（默认只扫描增量 Python 改动）
+- `tools.check_layering --baseline`
+- `tools.scan_swallowed_exceptions --changed-only`
+
+说明：
+
+- 文档类改动默认跳过测试。
+- `lint / format / compile` 现在是全仓 `ruff check .` + `ruff format --check .`，不再只兜局部目录。
+- 推荐将以下检查设为 Required：
+  - `lint / format / compile`
+  - `tests / unit-fast`
+  - `tests / targeted-integration`
+
+## 本地提交护栏
+
+推荐在本地启用 `pre-commit`，把最容易回归的静态问题挡在提交前：
+
+```bash
+python -m pip install pre-commit
+pre-commit install
+pre-commit run --all-files
+```
+
+说明：
+
+- 本地 hook 默认复用仓库内的 `.venv/bin/python`。
+- `ruff` / `ruff-format` 也通过 local hook 复用仓库内的 `.venv/bin/ruff`，避免首次提交时再额外拉一套 pre-commit 隔离环境。
+- 首次启用前请先准备好项目开发环境（例如安装 `requirements/requirements-dev.txt` 并创建 `.venv`）。
+
+当前本地 hook 会执行：
+
+- `ruff --fix`
+- `ruff format`
+- `python -m compileall -q .`
+- `PYTHONPATH=. python -m tools.check_layering --baseline tools/baselines/check_layering.txt`
+- `PYTHONPATH=. python -m tools.check_modularity --paths <staged python files>`
+- `PYTHONPATH=. python -m tools.check_modularity --paths <strict hotspot bundle>`（仅当命中热点模块时触发）
+- `PYTHONPATH=. python -m tools.scan_swallowed_exceptions --paths <staged python files> --brief`
+
+设计原则：
+
+- `ruff` 与 `compileall` 负责基础代码质量与语法兜底。
+- `check_layering` 负责阻止分层回归。
+- `check_modularity` 只检查当前暂存的 Python 文件，避免把历史债整锅端到单次提交里。
+- `check_modularity (strict hotspots)` 只盯高频回归热点；一旦碰这些模块，就强制把整组关联路径一起扫，防止“只改了入口，复杂度债躲在旁支里”。
+- `scan_swallowed_exceptions` 只扫当前暂存的 Python 文件，优先阻止新增静默异常模式。
+
+### Git 基线异常时的本地回退策略
+
+如果你发现 `git status` 大面积 `??`、`git ls-files` 结果明显不对、或者 linked worktree 路径和 Git 元数据对不上，就别再拿 diff/staged 模式当真相源了。这属于 `Git 基线异常`，此时建议直接切到显式路径门禁：
+
+- `PYTHONPATH=. python -m tools.check_modularity --paths <strict hotspot bundle>`
+- `PYTHONPATH=. python -m tools.scan_swallowed_exceptions --brief --paths <显式目录>`
+- 再配合定向 `pytest` / `contract` 测试确认 live path 没回归
+
+一句人话：Git 基线都歪了，`changed-only` 只能当参考，不能当免死金牌。
+
+## 本地热点治理
+
+`tools.check_modularity` 默认只检查当前 Git diff 命中的 Python 文件，适合日常增量门禁。
+
+对历史热点模块做定点治理时，使用显式路径模式，避免受当前 Git 基线是否干净影响：
+
+```bash
+PYTHONPATH=. python -m tools.check_modularity --paths \
+  tg_bot/features/cloud115 \
+  douban_hotlist \
+  crawler/config.py \
+  services/crawler/usecases.py \
+  crawler/pipeline/run_job.py \
+  crawler/service_loops.py \
+  crawler/service.py \
+  crawler/subscriptions/loop.py \
+  tg_bot/features/hdhive/action_discovery.py \
+  tg_bot/infra/telegram_api.py \
+  services/dedup/services/scanner.py \
+  integrations/cd2_client.py \
+  integrations/cloud115/client.py \
+  api/webhook.py \
+  core/middleware/response_envelope.py \
+  application/usecases/share_resolver \
+  integrations/share115 \
+  notifier/mediahelp/format.py \
+  notifier/notifiers/aggregator.py \
+  notifier/telegram \
+  notifier/worker.py \
+  services/tgbot/usecases.py
+```
+
+维护约定：
+
+- 这组路径与 `.pre-commit-config.yaml` 里的 `check-modularity (strict hotspots)` 必须保持同步。
+- 这组路径也必须和 `tests/contract/test_governance_guardrails_contract.py`、`tests/contract/test_hotspot_guardrails_phase2_contract.py` 保持同步。
+- 当热点模块继续拆分、迁移或下沉到新目录时，更新路径时要一并改 `docs` 和 `pre-commit`，别只改一个地方。
+- 新模块只有在满足“高频修改 + 易回归 + 单文件复杂度容易失控”这三个条件时，才建议加入 strict hotspot bundle，别啥都往里塞，不然门禁会越来越像城门楼子。
+
+### 2) Main Full：`.github/workflows/ci-full.yml`
+
+触发条件：
+
+- `push` 到 `main`
+- 手动触发（`workflow_dispatch`）
+
+执行内容：
+
+- 全量 `pytest -q`
+- 失败时上传 `.pytest_cache`
+
+### 3) Nightly Regression：`.github/workflows/ci-nightly.yml`
+
+触发条件：
+
+- 每日定时（UTC 18:00）
+- 手动触发（`workflow_dispatch`）
+
+执行内容：
+
+- `tests/integration`
+- `tests/contract`
+- `tests/property`
+
+## 三期对齐锁门
+
+为防止三期 exact-name 对齐在后续重构中被悄悄打回原形，CI 需要同时守三层：
+
+- 子系统定向测试：继续验证 live path 真实经过新模块/新 helper chain，而不是只保留名字。
+- 总契约测试：`tests/contract/test_plan3_alignment_contract.py` 负责检查 exact-name 模块、exact-name 类型、旧入口/旧导出仍然存在。
+- strict hotspot bundle：继续通过 `tools.check_modularity --paths ...` 盯住 `douban_hotlist`、`share_resolver`、`share115`、`notifier`、`crawler`、`cloud115`、`services/tgbot/usecases.py` 这些易反弹路径。
+- Guardrails 2.0：把 `services/crawler/usecases.py`、`crawler/service_loops.py`、`tg_bot/features/hdhive/action_discovery.py`、`tg_bot/infra/telegram_api.py`、`services/dedup/services/scanner.py`、`integrations/cd2_client.py`、`integrations/cloud115/client.py` 一起纳入 strict hotspot bundle，避免刚瘦完又回弹。
+
+维护要求：
+
+- 不额外新增平行 CI；把 alignment contract 纳入现有 `tests/contract` 流程即可。
+- `tests/contract/test_governance_guardrails_contract.py` 与 `tests/contract/test_hotspot_guardrails_phase2_contract.py` 也要挂进现有 PR gate contract step，不额外加新 job。
+- 只要删掉 exact-name 模块、删掉 exact-name 类型、或者把旧入口绕开 live path，CI 应该能直接报红。
+- 文档、测试、strict path 三处必须同步维护，别只改一头。
+
+人工复核清单：
+
+- 新增 exact-name 文件不是空壳，确实承接了真实调用链。
+- 旧入口可以保留，但只能继续变薄，不能重新长胖。
+- 没有引入第二套长期真相源状态对象。
+
+## 子计划 D 锁门（数据模型治理 + dead code 台账）
+
+这轮不额外新增平行 CI，还是挂在现有 `tests/unit` 和 `tests/contract` 流程里，但要明确守住两层：
+
+- `tests/unit/test_dedup_scan_store_pr8.py`
+  - 锁定 `scan_results` 的显式列迁移、旧库自动回填、幂等初始化。
+  - 锁定 `get_stats / get_cleanable_results` 不再走 `json_extract(summary_json, ...)`。
+- `tests/contract/test_governance_phase_d_contract.py`
+  - 锁定 `docs/GOVERNANCE_LEDGER.md`、`docs/MODULE_STRUCTURE.md`、本文件三者对 Phase D 规则的同步描述。
+  - 锁定 `dead-candidate -> verified-dead -> remove` 流程和 dedup 显式列契约没有被文档层面悄悄删掉。
+
+维护要求：
+
+- 改动 dedup 扫描历史 schema 时，先补失败测试，再动实现。
+- 如果后续要继续删 dead-candidate，对应证据链和 contract test 必须一并更新。
+- Git 基线异常时，继续优先使用显式 `--paths` 和定向测试，不准拿 `changed-only` 当护身符。
+
+## 配置建议
+
+1. 启用 GitHub Branch protection。  
+2. 打开 Require status checks to pass before merging。  
+3. 至少将 PR Gate 的 3 个作业设为 Required。  
+4. 开启 Merge queue，确保 `merge_group` 流程生效。  
+5. 定期查看 Nightly 失败趋势，按模块修复 flaky tests。

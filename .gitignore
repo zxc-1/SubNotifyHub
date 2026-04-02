@@ -1,0 +1,15 @@
+.worktrees/
+.DS_Store
+.git.broken-worktree-pointer
+.codex/
+.hypothesis/
+.kiro/
+.pytest_cache/
+.ruff_cache/
+.serena/
+.shared/
+.tmp/
+.tmp_e2e/
+__pycache__/
+dist/
+.venv/

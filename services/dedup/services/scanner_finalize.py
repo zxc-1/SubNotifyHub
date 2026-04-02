@@ -1,0 +1,110 @@
+from __future__ import annotations
+
+import asyncio
+from typing import Any, Callable, Optional
+
+from . import scanner as core
+from . import scanner_collect, scanner_grouping
+
+
+async def get_results(scanner: Any, task_id: str) -> Any:
+    return await scanner._task_store.get_results(task_id)
+
+
+async def get_duplicate_groups(scanner: Any, task_id: str | None = None) -> Any:
+    if task_id:
+        return await scanner._task_store.get_results(task_id)
+
+    latest_task = await scanner._task_store.get_latest_completed_task()
+    if latest_task:
+        return await scanner._task_store.get_results(latest_task.task_id)
+    return None
+
+
+def _summarize_groups(groups: list[Any]) -> tuple[int, int, int]:
+    total_groups = len(groups)
+    total_files = sum(group.file_count for group in groups)
+    total_reclaimable = sum(group.reclaimable_size for group in groups)
+    return total_groups, total_files, total_reclaimable
+
+
+def _cleanup_runtime_state(scanner: Any, task_id: str) -> None:
+    scanner._running_tasks.pop(task_id, None)
+    scanner._cancel_flags.pop(task_id, None)
+    scanner._pause_flags.pop(task_id, None)
+    scanner._pause_events.pop(task_id, None)
+    scanner._scan_stats.pop(task_id, None)
+
+
+async def _notify_completion(
+    scanner: Any,
+    task_id: str,
+    progress_callback: Optional[Callable[[Any], None]],
+) -> None:
+    if not progress_callback:
+        return
+    task = await scanner._task_store.get_task(task_id)
+    if task:
+        progress_callback(task)
+
+
+async def run_scan(
+    scanner: Any,
+    task_id: str,
+    options: Any,
+    progress_callback: Optional[Callable[[Any], None]] = None,
+) -> None:
+    try:
+        await scanner._task_store.start_task(task_id)
+
+        files, incremental_result = await scanner_collect.collect_files(
+            scanner,
+            task_id,
+            options,
+            progress_callback,
+        )
+        if scanner._cancel_flags.get(task_id):
+            return
+
+        if options.incremental and incremental_result:
+            core.logger.detail(
+                "增量扫描统计 - 新增=%d 修改=%d 已存在=%d 已删除=%d",
+                incremental_result.total_new,
+                incremental_result.total_modified,
+                incremental_result.total_existing,
+                incremental_result.total_deleted,
+            )
+
+        groups = await scanner_grouping.group_duplicates(
+            scanner,
+            task_id,
+            files,
+            options,
+            progress_callback,
+        )
+        if scanner._cancel_flags.get(task_id):
+            return
+
+        total_groups, total_files, total_reclaimable = _summarize_groups(groups)
+        await scanner._task_store.set_results(task_id, groups)
+        await scanner_collect.update_incremental_state(scanner, task_id, options.target, files)
+        await scanner._task_store.complete_task(
+            task_id,
+            duplicate_groups=total_groups,
+            duplicate_files=total_files,
+            reclaimable_size=total_reclaimable,
+        )
+        await _notify_completion(scanner, task_id, progress_callback)
+    except asyncio.CancelledError:
+        core.logger.warn("⚠️ 扫描任务已取消：检测到取消标志，已停止后续扫描。建议如需继续请重新创建任务。", 任务ID=task_id)
+        await scanner._task_store.cancel_task(task_id)
+    except Exception as exc:
+        core.logger.fail(
+            "❌ 扫描任务失败：扫描过程中发生未处理异常。建议查看错误堆栈并检查数据源连通性。",
+            任务ID=task_id,
+            错误=type(exc).__name__,
+            exc_info=True,
+        )
+        await scanner._task_store.fail_task(task_id, str(exc))
+    finally:
+        _cleanup_runtime_state(scanner, task_id)

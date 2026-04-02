@@ -1,0 +1,14 @@
+{
+  "cookies": [],
+  "origins": [
+    {
+      "origin": "https://challenges.cloudflare.com",
+      "localStorage": [
+        {
+          "name": "cf.turnstile.u",
+          "value": "EZoElEJZXy.YQBjBRej.bcjg_d0OcrpV0oSkY.io9N0-1773568018-1.3.1.1-iKO3HHJQNqQsa0lML7q52b7nxI2Nx2c9Q6XlAItrptjNUZkqaXW.uJ7_QDkHb4VmA8pC2vkLeAFAEg5uqOj9lw"
+        }
+      ]
+    }
+  ]
+}

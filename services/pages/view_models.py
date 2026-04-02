@@ -1,0 +1,383 @@
+"""Admin UI view-models and dashboard context builder.
+
+The dashboard template (dashboard.html) expects several objects to always exist
+in the render context (notably `services`, `stats`, and `weekly`). If any are
+missing, Jinja2 will raise `UndefinedError` and the admin page will 500.
+
+This module makes the template context a contract:
+- View-model dataclasses provide safe defaults.
+- A single async builder is used by routes so both authenticated and
+  unauthenticated paths always provide the same shape.
+"""
+
+from __future__ import annotations
+
+import asyncio
+from dataclasses import asdict, dataclass, field
+from datetime import datetime, timezone
+from typing import Any, Dict, List, Optional
+
+from core.logging import best_effort_log, get_biz_logger_adapter
+
+logger = get_biz_logger_adapter("emby_notifier.admin")
+
+# ---------- Home dashboard (Overview) view-models ----------
+
+
+@dataclass
+class FeaturedPickVM:
+    """ "今日精选"（首页右侧）"""
+
+    name: str = ""
+    desc: str = ""
+
+
+@dataclass
+class UpcomingItemVM:
+    """ "即将更新"条目"""
+
+    name: str = ""
+    time_label: str = ""
+    is_today: bool = False
+
+
+@dataclass
+class WatchingItemVM:
+    """ "正在追剧"条目"""
+
+    name: str = ""
+    progress: int = 0  # 0-100
+    ep_label: str = ""
+
+
+@dataclass
+class PushLogItemVM:
+    """推送记录条目"""
+
+    text: str = ""
+    ago: str = ""
+
+
+DEFAULT_POSTERS: List[str] = [
+    # Same set as static/js/dashboard-api.js (w342)
+    "https://image.tmdb.org/t/p/w342/8b8R8l88Qje9dn9OE8PY05Nxl1X.jpg",
+    "https://image.tmdb.org/t/p/w342/qhb1qOilapbapxWQn9jtRCMwXJF.jpg",
+    "https://image.tmdb.org/t/p/w342/mBaXZ95R2OxueZhvQbcEWy2DqyO.jpg",
+    "https://image.tmdb.org/t/p/w342/vZloFAK7NmvMGKE7VkF5UHaz0I.jpg",
+    "https://image.tmdb.org/t/p/w342/ncKCQVXgk4BcQV6XbvesgZ2zLvZ.jpg",
+    "https://image.tmdb.org/t/p/w342/lkgNfnbLRGweoEJbKeTsIhSRo4E.jpg",
+    "https://image.tmdb.org/t/p/w342/cSf0pdLiLOFvaJRgVTgkXGHKWaA.jpg",
+    "https://image.tmdb.org/t/p/w342/zb0j31D0bYCu2uLZbBG1C3sQi5f.jpg",
+    "https://image.tmdb.org/t/p/w342/A4j8S6moJS2zNtRR8oWF08gRnL5.jpg",
+    "https://image.tmdb.org/t/p/w342/t6HIqrRAclMCA60NsSmeqe9RmNV.jpg",
+    "https://image.tmdb.org/t/p/w342/gPbM0MK8CP8A174rmUwGsADNYKD.jpg",
+    "https://image.tmdb.org/t/p/w342/vpnVM9B6NMmQpWeZvzLvDESb2QY.jpg",
+]
+
+HOMEPAGE_PROVIDER_TIMEOUT_SEC = 1.8
+
+
+def _normalize_title(raw: Any) -> str:
+    if isinstance(raw, str):
+        return raw.strip()
+    if isinstance(raw, dict):
+        for k in ("name", "title", "name_cn", "original_name", "original_title"):
+            v = raw.get(k)
+            if isinstance(v, str) and v.strip():
+                return v.strip()
+    return ""
+
+
+async def _safe_await(coro: Any, *, timeout_sec: float, default: Any) -> Any:
+    try:
+        return await asyncio.wait_for(coro, timeout=timeout_sec)
+    except Exception:
+        return default
+
+
+async def _fetch_douban_trending(http: Any) -> Dict[str, Any]:
+    try:
+        resp = await http.get(
+            "https://movie.douban.com/j/search_subjects",
+            params={"type": "tv", "tag": "热门", "page_limit": 8, "page_start": 0},
+            timeout=HOMEPAGE_PROVIDER_TIMEOUT_SEC,
+        )
+        if int(getattr(resp, "status_code", 0) or 0) >= 400:
+            return {}
+        data = resp.json() or {}
+        items = data.get("subjects") or []
+        if not isinstance(items, list):
+            return {}
+        normalized: List[Dict[str, str]] = []
+        for item in items[:8]:
+            if not isinstance(item, dict):
+                continue
+            name = _normalize_title(item)
+            if not name:
+                continue
+            normalized.append(
+                {
+                    "name": name,
+                    "overview": str(item.get("rate") or "豆瓣热榜")[:120],
+                }
+            )
+        return {"results": normalized}
+    except Exception:
+        return {}
+
+
+async def _fetch_imdb_trending(http: Any) -> Dict[str, Any]:
+    try:
+        # Lightweight unofficial endpoint used by IMDb web suggestions.
+        resp = await http.get(
+            "https://v2.sg.media-imdb.com/suggestion/h/hot.json",
+            timeout=HOMEPAGE_PROVIDER_TIMEOUT_SEC,
+        )
+        if int(getattr(resp, "status_code", 0) or 0) >= 400:
+            return {}
+        data = resp.json() or {}
+        items = data.get("d") or []
+        if not isinstance(items, list):
+            return {}
+        normalized: List[Dict[str, str]] = []
+        for item in items[:8]:
+            if not isinstance(item, dict):
+                continue
+            name = _normalize_title(item)
+            if not name:
+                continue
+            normalized.append(
+                {
+                    "name": name,
+                    "overview": str(item.get("s") or "IMDb 热门")[:120],
+                }
+            )
+        return {"results": normalized}
+    except Exception:
+        return {}
+
+
+async def _fetch_bangumi_calendar(http: Any) -> Dict[str, Any]:
+    try:
+        resp = await http.get("https://api.bgm.tv/calendar", timeout=HOMEPAGE_PROVIDER_TIMEOUT_SEC)
+        if int(getattr(resp, "status_code", 0) or 0) >= 400:
+            return {}
+        payload = resp.json() or []
+        if not isinstance(payload, list):
+            return {}
+        out: List[Dict[str, str]] = []
+        for day in payload:
+            if not isinstance(day, dict):
+                continue
+            day_items = day.get("items") or []
+            if not isinstance(day_items, list):
+                continue
+            for item in day_items[:3]:
+                if not isinstance(item, dict):
+                    continue
+                name = _normalize_title(item)
+                if not name:
+                    continue
+                out.append({"name": name, "overview": "Bangumi 新番日历"})
+                if len(out) >= 8:
+                    return {"results": out}
+        return {"results": out}
+    except Exception:
+        return {}
+
+
+def _fill_posters(urls: List[str], target: int = 24) -> List[str]:
+    try:
+        target_n = int(target)
+    except Exception:
+        target_n = 24
+    if target_n <= 0:
+        return []
+
+    out: List[str] = []
+    seen: set[str] = set()
+    for raw in urls or []:
+        u = str(raw or "").strip()
+        if not u or u in seen:
+            continue
+        seen.add(u)
+        out.append(u)
+        if len(out) >= target_n:
+            return out[:target_n]
+
+    # Fill with unique defaults first (bounded, no unbounded loops).
+    for poster in DEFAULT_POSTERS:
+        if poster in seen:
+            continue
+        seen.add(poster)
+        out.append(poster)
+        if len(out) >= target_n:
+            return out[:target_n]
+
+    # If still not enough, repeat from the existing pool to reach target.
+    pool = list(out) if out else list(DEFAULT_POSTERS)
+    if not pool:
+        return []
+    need = target_n - len(out)
+    for i in range(need):
+        out.append(pool[i % len(pool)])
+
+    return out[:target_n]
+
+
+def _ago_label(dt: datetime) -> str:
+    try:
+        now = datetime.now(timezone.utc)
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        sec = int((now - dt).total_seconds())
+        if sec < 60:
+            return "刚刚"
+        if sec < 3600:
+            return f"{sec // 60}分钟前"
+        if sec < 86400:
+            return f"{sec // 3600}小时前"
+        return f"{sec // 86400}天前"
+    except Exception:
+        best_effort_log(logger, "格式化时间失败（已降级）", throttle_key="vm_time_fmt")
+        return "--"
+
+
+@dataclass
+class ServicesVM:
+    # Backward-compatible booleans used by dashboard.html for CSS classes.
+    emby: bool = False
+    telegram: bool = False
+    telegram_mode: str = "Polling"
+    mediahelp: bool = False
+    cloud115: bool = False
+
+    # Human-readable status lines shown on dashboard (real connectivity).
+    emby_label: str = "未配置"
+    emby_detail: str = ""
+
+    telegram_label: str = "未配置"
+    telegram_detail: str = ""
+
+    cloud115_label: str = "未配置"
+    cloud115_detail: str = ""
+
+    mediahelp_label: str = "未配置"
+    mediahelp_detail: str = ""
+
+
+@dataclass
+class StatsVM:
+    recent_count: int = 0
+    recent_change: str = ""
+    hotlist_count: int = 0
+    active_lists: int = 0
+    pending_count: int = 0
+    cloud_status: str = "未配置"
+    cloud_detail: str = ""
+
+
+@dataclass
+class WeeklyVM:
+    movie: int = 0
+    series: int = 0
+    other: int = 0
+    total: int = 0
+
+
+@dataclass
+class DashboardContext:
+    services: ServicesVM = field(default_factory=ServicesVM)
+    stats: StatsVM = field(default_factory=StatsVM)
+    weekly: WeeklyVM = field(default_factory=WeeklyVM)
+
+    # Home panels (non-critical; safe defaults prevent template 500)
+    featured_pick: FeaturedPickVM = field(default_factory=FeaturedPickVM)
+    upcoming_items: List[UpcomingItemVM] = field(default_factory=list)
+    watching_items: List[WatchingItemVM] = field(default_factory=list)
+    push_items: List[PushLogItemVM] = field(default_factory=list)
+    poster_wall_urls: List[str] = field(default_factory=list)
+
+    def to_dict(self) -> Dict[str, Any]:
+        # Jinja likes plain dicts.
+        return {
+            "services": asdict(self.services),
+            "stats": asdict(self.stats),
+            "weekly": asdict(self.weekly),
+            "featured_pick": asdict(self.featured_pick),
+            "upcoming_items": [asdict(x) for x in (self.upcoming_items or [])],
+            "watching_items": [asdict(x) for x in (self.watching_items or [])],
+            "push_items": [asdict(x) for x in (self.push_items or [])],
+            "poster_wall_urls": list(self.poster_wall_urls or []),
+        }
+
+
+async def build_dashboard_context(
+    *,
+    is_authed: bool,
+    app: Optional[Any] = None,
+    cur_settings: Optional[Any] = None,
+    store: Optional[Any] = None,
+    runtime_mediahelp: Optional[Dict[str, Any]] = None,
+    recent_total: int = 0,
+) -> DashboardContext:
+    """Build the dashboard data model.
+
+    Contract: always return a fully-populated DashboardContext with safe defaults.
+
+    For unauthenticated users we intentionally avoid reading runtime state.
+    """
+
+    from services.pages.dashboard_discovery_loader import load_dashboard_discovery_context
+    from services.pages.dashboard_recent_loader import load_dashboard_recent_context
+    from services.pages.dashboard_service_loader import load_dashboard_service_context
+    from services.pages.dashboard_watch_loader import load_dashboard_watch_context
+
+    ctx = DashboardContext()
+    try:
+        ctx.stats.recent_count = int(recent_total or 0)
+    except Exception:
+        ctx.stats.recent_count = 0
+
+    if not is_authed:
+        return ctx
+
+    try:
+        health = getattr(app.state, "dashboard_health", None) if app is not None else None
+    except Exception:
+        health = None
+
+    recent_task = asyncio.create_task(load_dashboard_recent_context(store=store, recent_total=recent_total))
+    patches = await asyncio.gather(
+        recent_task,
+        load_dashboard_watch_context(app=app, cur_settings=cur_settings, recent_context_task=recent_task),
+        load_dashboard_discovery_context(app=app, recent_context_task=recent_task),
+        load_dashboard_service_context(
+            app=app,
+            cur_settings=cur_settings,
+            runtime_mediahelp=runtime_mediahelp,
+            health=health,
+            recent_context_task=recent_task,
+            recent_total=recent_total,
+        ),
+        return_exceptions=True,
+    )
+
+    for patch in patches:
+        if isinstance(patch, Exception) or not isinstance(patch, dict):
+            continue
+        _merge_dashboard_patch(ctx, patch)
+    return ctx
+
+
+def _merge_dashboard_patch(ctx: DashboardContext, patch: Dict[str, Any]) -> None:
+    for key, value in (patch or {}).items():
+        if key == "recent_items":
+            continue
+        if key in {"services", "stats", "weekly"} and isinstance(value, dict):
+            target = getattr(ctx, key)
+            for field_name, field_value in value.items():
+                setattr(target, field_name, field_value)
+            continue
+        if value is not None:
+            setattr(ctx, key, value)

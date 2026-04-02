@@ -1,0 +1,53 @@
+{
+  "package_name": "SubNotifyHub_1.6.1.14_PR5_revert_single_container_clean.tar.gz",
+  "based_on": "SubNotifyHub_1.6.1.14_PR5_1_log_hardening_clean.tar.gz",
+  "generated_at_utc": "2026-03-13T12:20:00Z",
+  "scope": "PR5 revert to default single-container deployment while keeping PR1-PR5.1 code changes",
+  "changes": [
+    "默认 docker-compose.yaml 恢复为单容器部署，避免升级后自动新增 worker 容器。",
+    "新增 docker-compose.split.yaml 作为可选拆分部署方案，保留 runtime-lite/runtime-browser 的使用方式。",
+    "docs/docker-build.md 改为默认单容器说明，并明确告知单容器不会减小浏览器依赖体积。",
+    "静态测试改为校验默认单容器 compose，同时保留可选 split compose 校验。"
+  ],
+  "checks": {
+    "compileall": "passed",
+    "ci_ban_patterns": "passed",
+    "scan_swallowed_exceptions": {
+      "status": "passed",
+      "paths": [
+        "crawler/plugins/sehuatang.py",
+        "crawler/utils/page_signals.py",
+        "crawler/runtime.py",
+        "crawler/service.py"
+      ],
+      "silent_exception_count": 0
+    },
+    "pytest": {
+      "status": "passed",
+      "selected_tests": [
+        "tests/unit/crawler/test_anti_bot_signals.py",
+        "tests/unit/crawler/test_sehuatang_discover_parse.py",
+        "tests/unit/crawler/test_sehuatang_detail_parse.py",
+        "tests/unit/crawler/test_crawler_config_browser_profile.py",
+        "tests/unit/crawler/test_sehuatang_fetch_chain_logging.py",
+        "tests/unit/crawler/test_pr51_no_silent_fallbacks.py",
+        "tests/unit/test_docker_split_deployment_static.py",
+        "tests/unit/test_worker_health_route_pr5.py",
+        "tests/contract/test_warn_fail_has_next_steps.py",
+        "tests/contract/test_no_legacy_warning_error_calls.py",
+        "tests/contract/test_human_readable_logs_static.py",
+        "tests/test_crawler_state_contract.py",
+        "tests/unit/test_crawler_admin_chains_pr123.py",
+        "tests/unit/test_crawler_runs_endpoints_pr2.py"
+      ]
+    }
+  },
+  "clean_package": {
+    "pyc_removed": true,
+    "pycache_removed": true,
+    "pytest_cache_removed": true
+  },
+  "not_run": [
+    "full/nightly/property 全量套件未作为本次打包门禁运行。"
+  ]
+}

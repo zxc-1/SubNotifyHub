@@ -1,0 +1,306 @@
+"""Cloud115: confirm-submit flow for offline links extracted from a Telegram document.
+
+Design goals (per user request):
+- File ingestion (download + parse) is handled in dispatcher.
+- This module only handles the inline-keyboard confirmation callbacks.
+- User-facing messages are *edited in place* (no additional chat spam for the confirm step).
+- Offline submission logic reuses the existing Cloud115 offline flow (dir picker + receipts).
+"""
+
+from __future__ import annotations
+
+import asyncio
+from importlib import import_module
+from typing import Any, Dict, List
+
+import httpx
+
+from core.logging import get_biz_logger
+from core.metrics import metrics
+from ports.settings_provider import get_settings
+from ports.tg_bot_api import (
+    tg_answer_callback,
+    tg_clear_keyboard,
+    tg_edit_message,
+    tg_edit_message_clear_kb,
+    tg_edit_message_kb,
+    tg_send_message_ret,
+)
+from tg_bot.common.outmsg import TgOutMessage
+from tg_bot.common.session_manager import SESSION_MANAGER
+
+biz = get_biz_logger(__name__)
+
+
+def _prefixes_module():
+    return import_module("tg_bot.callbacks.prefixes")
+
+
+def _offdir_picker_module():
+    return import_module("tg_bot.features.cloud115.offdir_picker")
+
+
+def _offline_submit_module():
+    return import_module("tg_bot.features.cloud115.offline_submit")
+
+
+FILE_SCOPE = "115file"
+FILE_CB_PREFIX: str
+
+
+def _user_settings_module():
+    return import_module("tg_bot.storage.tables.user_settings")
+
+
+def get_lixian_dir_pick_mode(user_id: int) -> str:
+    return str(_user_settings_module().get_lixian_dir_pick_mode(int(user_id or 0)) or "default")
+
+
+def _file_cb_prefix() -> str:
+    return str(_prefixes_module().CBPrefix.C115_FILE)
+
+
+def _parse_cb(data: str) -> tuple[str, str] | tuple[None, None]:
+    d = str(data or "")
+    prefix = _file_cb_prefix()
+    if not d.startswith(prefix):
+        return None, None
+    rest = d[len(prefix) :]
+    if ":" not in rest:
+        return None, None
+    action, token = rest.split(":", 1)
+    return (str(action or "").strip().lower(), str(token or "").strip())
+
+
+def _kb_disabled() -> dict:
+    # After a click is handled, we remove the keyboard to prevent double-submit.
+    return {"inline_keyboard": []}
+
+
+async def _should_ask_each_dir(user_id: int) -> bool:
+    try:
+        return await asyncio.to_thread(get_lixian_dir_pick_mode, int(user_id)) == "ask"
+    except (ValueError, TypeError, KeyError, OSError):
+        biz.detail(
+            "ℹ️ 获取离线目录选择模式失败：将按默认目录直接提交。可能原因：数据库不可用或数据格式异常。影响：本次不会弹出目录选择",
+            exc_info=True,
+        )
+        return False
+
+
+def _load_offline_flow_timeout() -> float:
+    try:
+        s = get_settings()
+        return float(getattr(s, "CLOUD115_OFFLINE_FLOW_TIMEOUT", 30.0) or 30.0)
+    except (ValueError, TypeError, AttributeError):
+        biz.detail(
+            "ℹ️ 获取离线提交超时配置失败：将使用默认超时 30 秒。可能原因：配置格式错误。影响：超时保护仍然生效",
+            exc_info=True,
+        )
+        return 30.0
+
+
+async def _run_offline_submit_flow(*, chat_id: int, user_id: int, urls: List[str]) -> List[TgOutMessage]:
+    flow_timeout = _load_offline_flow_timeout()
+    if flow_timeout and flow_timeout > 0:
+        return await asyncio.wait_for(
+            _offline_submit_module().handle_cloud115_offline(
+                chat_id=chat_id,
+                urls=urls,
+                wp_path_id_override=None,
+                user_id=user_id,
+            ),
+            timeout=flow_timeout,
+        )
+    msgs = await _offline_submit_module().handle_cloud115_offline(
+        chat_id=chat_id,
+        urls=urls,
+        wp_path_id_override=None,
+        user_id=user_id,
+    )
+    return msgs
+
+
+async def _submit_offline_with_placeholder(*, chat_id: int, user_id: int, urls: List[str], message_id: int) -> None:
+    """Reuse dispatcher offline submission behavior while keeping the confirm step edit-only."""
+    urls = [str(u or "").strip() for u in (urls or []) if str(u or "").strip()]
+    if not urls:
+        return
+
+    # Mode: ask directory every time
+    ask_each = await _should_ask_each_dir(user_id)
+
+    if ask_each:
+        try:
+            await tg_edit_message(chat_id, message_id, f"📥 ⏳ 已收到 {len(urls)} 条离线任务，正在加载目录…")
+        except (httpx.HTTPError, asyncio.TimeoutError, OSError) as e:
+            biz.warn_once(
+                "ℹ️ 编辑目录加载提示失败：将继续执行目录选择流程。影响：用户可能看不到进度提示。建议："
+                "如需排查请查看 traceback；必要时可设置 BIZ_DETAIL=1 输出更多调试细节。",
+                exc=e,
+            )
+        await _offdir_picker_module().start_offdir_picker(
+            chat_id=chat_id,
+            user_id=user_id,
+            urls=urls,
+            edit_message_id=(message_id or None),
+        )
+        return
+
+    # Default: submit to current configured directory
+    try:
+        await tg_edit_message(chat_id, message_id, f"📥 ⏳ 已收到 {len(urls)} 条离线任务，正在提交到 115…")
+    except (httpx.HTTPError, asyncio.TimeoutError, OSError) as e:
+        biz.warn_once(
+            "ℹ️ 编辑离线提交提示失败：将继续提交。影响：用户可能看不到进度提示。建议：如需排查请查看 traceback；必要时可设置 BIZ_DETAIL=1 输出更多调试细节。",
+            exc=e,
+        )
+
+    try:
+        msgs = await _run_offline_submit_flow(chat_id=chat_id, user_id=user_id, urls=urls)
+    except asyncio.TimeoutError:
+        msgs = [TgOutMessage.plain("❌ 提交离线任务超时（30s+）。可能是 DB 锁/网络问题；请稍后重试或查看日志。")]
+    except Exception:
+        # Never leak raw Python exception text; keep user-facing msg stable.
+        biz.fail(
+            "❌ 提交离线任务失败：发生未预期异常（任务可能已部分提交到 115）。建议：请查看错误堆栈与日志字段中的关键参数，修复后重试或回滚变更。",
+            exc_info=True,
+        )
+        metrics.inc("cloud115_offline_error")
+        msgs = [
+            TgOutMessage.plain(
+                "❌ 离线任务处理失败：内部错误（已记录日志）。\n"
+                "可能影响：部分任务可能已提交到 115。\n"
+                "建议：请先用 /queue 查看离线队列；如需排查请联系管理员并提供发生时间与截图。"
+            )
+        ]
+
+    if not msgs:
+        msgs = [TgOutMessage.plain("ℹ️ 已处理（无回执输出）")]
+
+    # Edit placeholder with the first message, then send the rest (preserve legacy behavior)
+    first, rest = msgs[0], msgs[1:]
+    if first.reply_markup:
+        await tg_edit_message_kb(chat_id, message_id, first.text, reply_markup=first.reply_markup)
+    else:
+        await tg_edit_message(chat_id, message_id, first.text)
+    for m in rest or []:
+        await tg_send_message_ret(chat_id, m.text, reply_markup=m.reply_markup)
+
+
+async def _handle_file_cancel(*, chat_id: int, message_id: int, qid: str, user_id: int, total: int) -> None:
+    try:
+        await tg_edit_message_clear_kb(chat_id, message_id, "已取消提交。你可以修改文件内容后重新发送。")
+    except (httpx.HTTPError, asyncio.TimeoutError, OSError) as e:
+        biz.warn_once(
+            "ℹ️ 编辑取消消息失败：可能是消息已被删除。影响：用户可能看不到取消提示。建议：如需排查请查看 "
+            "traceback；必要时可设置 BIZ_DETAIL=1 输出更多调试细节。",
+            exc=e,
+        )
+    if qid:
+        await tg_answer_callback(qid, "已取消")
+    biz.ok("✅ 已取消文件离线提交：用户已确认取消，本次不会提交任何离线任务。无需操作。", 聊天ID=chat_id, 用户ID=user_id, 总数=total)
+
+
+async def _handle_file_empty_urls(*, chat_id: int, message_id: int, user_id: int) -> None:
+    try:
+        await tg_edit_message_clear_kb(
+            chat_id,
+            message_id,
+            "⚠️ 未识别到可提交的离线链接（magnet/ed2k/thunder）。\n建议：确认链接完整，磁力不要被换行截断。",
+        )
+    except (httpx.HTTPError, asyncio.TimeoutError, OSError) as e:
+        biz.warn_once(
+            "ℹ️ 编辑空链接提示失败：可能是消息已被删除。影响：用户可能看不到提示。建议：如需排查请查看 traceback；必要时可设置 BIZ_DETAIL=1 输出更多调试细节。",
+            exc=e,
+        )
+    biz.warn("⚠️ 未发现可提交链接：文件解析后未识别到 magnet/ed2k 等离线链接。建议检查文件内容是否包含完整链接。", 聊天ID=chat_id, 用户ID=user_id)
+
+
+async def _handle_file_submit(*, chat_id: int, message_id: int, qid: str, user_id: int, urls: List[str]) -> None:
+    if qid:
+        await tg_answer_callback(qid, "开始提交")
+    if not urls:
+        await _handle_file_empty_urls(chat_id=chat_id, message_id=message_id, user_id=user_id)
+        return
+    try:
+        await tg_edit_message_clear_kb(chat_id, message_id, f"🚀 开始提交离线任务：共 {len(urls)} 条（将自动去重）")
+    except (httpx.HTTPError, asyncio.TimeoutError, OSError) as e:
+        biz.warn_once(
+            "ℹ️ 编辑开始提交提示失败：将继续提交。影响：用户可能看不到开始提示。建议：如需排查请查看 traceback；必要时可设置 BIZ_DETAIL=1 输出更多调试细节。",
+            exc=e,
+        )
+    biz.ok("✅ 已确认提交文件离线任务：将按去重规则提交到 115。无需操作。", 聊天ID=chat_id, 用户ID=user_id, 总数=len(urls))
+    await _submit_offline_with_placeholder(chat_id=chat_id, user_id=user_id, urls=urls, message_id=message_id)
+
+
+async def _process_115file_callback(cb: Dict[str, Any]) -> None:
+    """Handle confirm buttons for file->offline flow."""
+    data = str(cb.get("data") or "")
+    qid = str(cb.get("id") or "")
+    msg = cb.get("message") or {}
+    chat = (msg.get("chat") or {}) if isinstance(msg, dict) else {}
+    chat_id = int(chat.get("id") or 0)
+    message_id = int(msg.get("message_id") or 0)
+    user = cb.get("from") or {}
+    user_id = int(user.get("id") or 0) if isinstance(user, dict) else 0
+
+    action, token = _parse_cb(data)
+    if not action or not token:
+        if qid:
+            await tg_answer_callback(qid, "无效操作")
+        return
+
+    meta = await SESSION_MANAGER.require_callback(
+        FILE_SCOPE,
+        token,
+        chat_id=chat_id,
+        user_id=user_id,
+        message_id=message_id,
+        qid=qid,
+        answer_cb=tg_answer_callback,
+        clear_keyboard=tg_clear_keyboard,
+        expire_text="会话已过期，请重新发送文件",
+        forbid_text="无权限",
+        clear_on_expire=True,
+        touch=True,
+    )
+    if not meta:
+        # require_callback already answered and cleared kb.
+        return
+
+    # Prevent double click: pop session early (best-effort)
+    SESSION_MANAGER.pop(FILE_SCOPE, token)
+
+    urls = list(meta.get("urls") or []) if isinstance(meta, dict) else []
+    try:
+        total = int(meta.get("total") or 0)
+    except (ValueError, TypeError):
+        total = len(urls)
+
+    if action == "cancel":
+        await _handle_file_cancel(chat_id=chat_id, message_id=message_id, qid=qid, user_id=user_id, total=total)
+        return
+
+    if action != "submit":
+        if qid:
+            await tg_answer_callback(qid, "无效操作")
+        return
+    await _handle_file_submit(chat_id=chat_id, message_id=message_id, qid=qid, user_id=user_id, urls=urls)
+
+
+__all__ = [
+    "FILE_CB_PREFIX",
+    "FILE_SCOPE",
+    "_process_115file_callback",
+]
+
+
+def __getattr__(name: str):
+    if name == "FILE_CB_PREFIX":
+        return _file_cb_prefix()
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+def __dir__() -> list[str]:
+    return sorted(set(globals()) | set(__all__))

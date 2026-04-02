@@ -1,0 +1,146 @@
+from __future__ import annotations
+
+import re
+import uuid
+from typing import Any, Callable, List, Optional
+
+from . import scanner as core
+
+
+def _score_group_files(scanner: Any, files: List[Any]) -> List[Any]:
+    scored_files = []
+    for media_file in files:
+        is_adult = media_file.is_adult or core.is_av_style(media_file.path, media_file.name)
+        media_file.is_adult = is_adult
+        score, _detail = scanner._quality_scorer.score(media_file)
+        media_file.quality_score = score
+        scored_files.append(media_file)
+    return scored_files
+
+
+def _recommend_keep(scanner: Any, files: List[Any]) -> Any:
+    temp_group = core.DuplicateGroup(
+        group_id=str(uuid.uuid4()),
+        media_title="",
+        media_id="",
+        media_type="movie",
+        files=files,
+    )
+    return scanner._quality_scorer.recommend_keep(temp_group)
+
+
+def _apply_recommendation(files: List[Any], recommended: Any) -> None:
+    for media_file in files:
+        media_file.is_recommended = media_file.file_id == recommended.file_id
+
+
+def extract_media_title(scanner: Any, files: List[Any]) -> str:
+    del scanner
+    if not files:
+        return "未知"
+
+    name = files[0].name or ""
+    if "." in name:
+        name = name.rsplit(".", 1)[0]
+
+    for pattern in (r"\[.*?\]", r"\(.*?\)", r"\{.*?\}", r"\.(?:mkv|mp4|avi|wmv|mov|flv|m4v|ts|m2ts|webm|rmvb|rm|iso|bdmv)"):
+        name = re.sub(pattern, "", name, flags=re.IGNORECASE)
+    return name.strip() or "未知"
+
+
+def create_duplicate_group(
+    scanner: Any,
+    files: List[Any],
+    match_type: str = "exact",
+    is_exact_duplicate: bool = False,
+) -> Any:
+    scored_files = _score_group_files(scanner, files)
+    recommended = _recommend_keep(scanner, scored_files)
+    _apply_recommendation(scored_files, recommended)
+
+    total_size = sum(media_file.size for media_file in scored_files)
+    reclaimable_size = total_size - recommended.size
+    media_title = extract_media_title(scanner, scored_files)
+    media_id = scored_files[0].media_id or core.extract_media_id_from_path(scored_files[0].path) or ""
+    media_type = "adult" if scored_files[0].is_adult else "movie"
+
+    return core.DuplicateGroup(
+        group_id=str(uuid.uuid4()),
+        media_title=media_title,
+        media_id=media_id,
+        media_type=media_type,
+        file_count=len(scored_files),
+        total_size=total_size,
+        reclaimable_size=reclaimable_size,
+        files=scored_files,
+        recommended_file_id=recommended.file_id,
+        match_type=match_type,
+        is_exact_duplicate=is_exact_duplicate,
+    )
+
+
+def _split_sha1_groups(files: List[Any]) -> tuple[dict[str, List[Any]], List[Any]]:
+    sha1_groups: dict[str, List[Any]] = {}
+    remaining_files: List[Any] = []
+    for media_file in files:
+        if media_file.sha1:
+            sha1_groups.setdefault(media_file.sha1, []).append(media_file)
+        else:
+            remaining_files.append(media_file)
+    return sha1_groups, remaining_files
+
+
+def _apply_sha1_groups(scanner: Any, sha1_groups: dict[str, List[Any]], remaining_files: List[Any], groups: List[Any]) -> List[Any]:
+    next_remaining = list(remaining_files)
+    for _sha1, group_files in sha1_groups.items():
+        if len(group_files) >= 2:
+            groups.append(create_duplicate_group(scanner, group_files, match_type="exact", is_exact_duplicate=True))
+        else:
+            next_remaining.extend(group_files)
+    return next_remaining
+
+
+def _split_media_id_groups(files: List[Any]) -> tuple[dict[str, List[Any]], List[Any]]:
+    media_id_groups: dict[str, List[Any]] = {}
+    remaining: List[Any] = []
+    for media_file in files:
+        media_id = media_file.media_id or core.extract_media_id_from_path(media_file.path)
+        if media_id:
+            media_id_groups.setdefault(media_id, []).append(media_file)
+        else:
+            remaining.append(media_file)
+    return media_id_groups, remaining
+
+
+def _apply_media_id_groups(scanner: Any, media_id_groups: dict[str, List[Any]], groups: List[Any]) -> None:
+    for _media_id, group_files in media_id_groups.items():
+        if len(group_files) >= 2:
+            groups.append(create_duplicate_group(scanner, group_files, match_type="media_id", is_exact_duplicate=False))
+
+
+async def _notify_grouping_progress(scanner: Any, task_id: str, progress_callback: Optional[Callable[[Any], None]]) -> None:
+    await scanner._task_store.update_task(task_id, progress=90.0, current_path="分组完成")
+    if progress_callback:
+        task = await scanner._task_store.get_task(task_id)
+        if task:
+            progress_callback(task)
+
+
+async def group_duplicates(
+    scanner: Any,
+    task_id: str,
+    files: List[Any],
+    options: Any,
+    progress_callback: Optional[Callable[[Any], None]] = None,
+) -> List[Any]:
+    del options
+    if not files:
+        return []
+
+    groups: List[Any] = []
+    sha1_groups, remaining_files = _split_sha1_groups(files)
+    remaining_after_sha1 = _apply_sha1_groups(scanner, sha1_groups, remaining_files, groups)
+    media_id_groups, _still_remaining = _split_media_id_groups(remaining_after_sha1)
+    _apply_media_id_groups(scanner, media_id_groups, groups)
+    await _notify_grouping_progress(scanner, task_id, progress_callback)
+    return groups

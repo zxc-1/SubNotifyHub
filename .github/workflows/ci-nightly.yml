@@ -1,0 +1,75 @@
+name: CI / Nightly Regression
+
+on:
+  schedule:
+    - cron: "0 18 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: ci-nightly-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  regression:
+    name: tests / regression
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Python + deps
+        uses: ./.github/actions/setup-python-deps
+        with:
+          python-version: "3.12"
+          requirements-file: "requirements/requirements-dev.txt"
+
+      - name: Compile sanity
+        run: python -m compileall -q .
+
+      - name: Ban patterns (static gate)
+        run: bash scripts/ci_ban_patterns.sh
+
+      - name: Setup Node (for pyright)
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: "npm"
+
+      - name: Pyright (type gate)
+        run: |
+          npm i -D pyright
+          npx pyright
+
+      - name: Run unit tests (STRICT safe_context + STRICT logs)
+        env:
+          SAFE_CONTEXT_STRICT: "1"
+          CI_LOG_STRICT: "1"
+        run: |
+          mkdir -p artifacts
+          pytest -q tests/unit --junitxml=artifacts/junit-nightly-unit-strict.xml
+
+      - name: Run integration and contract suites (STRICT safe_context + STRICT logs)
+        env:
+          SAFE_CONTEXT_STRICT: "1"
+          CI_LOG_STRICT: "1"
+        run: |
+          mkdir -p artifacts
+          pytest -q tests/integration tests/contract --junitxml=artifacts/junit-nightly-integration-contract-strict.xml
+
+      - name: Run property tests (STRICT safe_context + STRICT logs)
+        env:
+          SAFE_CONTEXT_STRICT: "1"
+          CI_LOG_STRICT: "1"
+        run: |
+          mkdir -p artifacts
+          pytest -q tests/property --junitxml=artifacts/junit-nightly-property-strict.xml
+
+      - name: Upload test artifacts on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: nightly-test-artifacts
+          path: artifacts
+          if-no-files-found: ignore

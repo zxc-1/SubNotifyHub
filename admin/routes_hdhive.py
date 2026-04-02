@@ -1,0 +1,279 @@
+"""Admin routes: HDHive utilities (manual check-in).
+
+This router adds lightweight admin actions that are not part of the unified
+config save flow.
+
+- POST /admin/api/hdhive/checkin/run
+    * {"scope":"all"}   -> run check-in for all accounts
+    * {"username":"..."} -> run check-in for a single account
+
+Design notes:
+- Only multi-account (HDHIVE_ACCOUNTS) is supported.
+- No silent swallow: all abnormal cases return an error payload and also log.
+"""
+
+from __future__ import annotations
+
+import asyncio
+from datetime import datetime
+from typing import Any, Dict
+
+from settings.parsers import parse_env_int_list
+
+from . import routes_base as _routes_base
+
+router = _routes_base.APIRouter()
+Request = _routes_base.Request
+JSONResponse = _routes_base.JSONResponse
+Depends = _routes_base.Depends
+get_admin_user = _routes_base.get_admin_user
+logger = _routes_base.logger
+get_trace_id = _routes_base.get_trace_id
+get_settings = _routes_base.get_settings
+
+
+def _get_tg_notify_chat_ids() -> list[int]:
+    """Resolve Telegram notification targets.
+
+    Prefer TG_CHAT_ID (can be a single id or a list).
+    对“签到通知”我们不再回退到 TG_BOT_ALLOWED_USER_IDS（那是私聊/授权用途），
+    以避免把通知发到机器人私聊里。
+    """
+
+    s = get_settings()
+
+    raw_chat = str(getattr(s, "TG_CHAT_ID", "") or "").strip()
+    if raw_chat:
+        try:
+            ids = parse_env_int_list(raw_chat, field="TG_CHAT_ID")
+        except Exception:
+            ids = []
+        if ids:
+            return ids
+        logger.warn_once(
+            "⚠️ Telegram 通知目标无效：TG_CHAT_ID 无法解析为整数列表，将跳过通知。建议：修正 TG_CHAT_ID（支持单个整数或逗号分隔列表，群/频道通常为 -100xxxx）。",
+            key="tg:notify:bad_chat_id",
+            raw=raw_chat[:120],
+            trace_id=get_trace_id(),
+        )
+
+    return []
+
+
+def _mask_username(u: str) -> str:
+    u0 = str(u or "").strip()
+    if not u0:
+        return "未知"
+    if len(u0) <= 3:
+        return u0[0] + "***"
+    return u0[:3] + "***"
+
+
+def _build_manual_checkin_summary(results: list[dict[str, Any]]) -> str:
+    ok_n = sum(1 for r in results if r.get("ok") is True and r.get("kind") == "success")
+    already_n = sum(1 for r in results if r.get("ok") is True and r.get("kind") == "already")
+    fail_n = sum(1 for r in results if r.get("ok") is not True)
+
+    ts = datetime.now().strftime("%Y-%m-%d %H:%M")
+    lines = [
+        f"🧾 HDHive 手动签到（{ts}）",
+        f"✅ 成功 {ok_n}  💤 已签 {already_n}  ❌ 失败 {fail_n}",
+        "────────",
+    ]
+    for r in results:
+        u = str(r.get("remark") or "").strip() or _mask_username(str(r.get("username") or "").strip())
+        kind = str(r.get("kind") or "")
+        if r.get("ok") is True:
+            if kind == "already":
+                lines.append(f"💤 {u} 已签到")
+            else:
+                msg = str(r.get("message") or "成功")
+                pts = r.get("points")
+                tail = f" +{pts}分" if isinstance(pts, int) and pts > 0 else ""
+                lines.append(f"✅ {u} {msg}{tail}")
+            continue
+        msg = str(r.get("message") or "failed")
+        desc = str(r.get("description") or "")
+        tail = (" - " + desc) if desc else ""
+        lines.append(f"❌ {u} {msg}{tail}")
+    return "\n".join(lines)
+
+
+async def _notify_manual_checkin(text: str) -> None:
+    """Send Telegram notification for manual check-in (scheme A).
+
+    Best-effort: failures are logged but do not break the admin API.
+    """
+
+    ids = _get_tg_notify_chat_ids()
+    if not ids:
+        logger.warn_once(
+            "⚠️ 手动签到通知已跳过：未配置有效的 TG_CHAT_ID（群/频道 chat_id 列表）。建议：在 .env 或后台配置 TG_CHAT_ID=-100xxxx 以启用通知；否则可忽略。",
+            key="hdhive:manual_checkin:notify_no_chat_ids",
+            trace_id=get_trace_id(),
+        )
+        return
+
+    from tg_bot.infra.telegram_api import tg_send_message_ret
+
+    for uid in ids:
+        try:
+            await tg_send_message_ret(int(uid), str(text or ""))
+        except Exception:
+            logger.warn("⚠️ 手动签到通知发送失败：已忽略（不影响签到结果）。", uid=str(uid), trace_id=get_trace_id(), exc_info=True)
+
+
+@router.post("/admin/api/hdhive/checkin/run", response_class=JSONResponse)
+async def admin_hdhive_checkin_run(request: Request, user: str = Depends(get_admin_user)) -> Dict[str, Any]:
+    """Run HDHive check-in now."""
+
+    try:
+        payload = await request.json()
+    except Exception:
+        payload = {}
+
+    username = ""
+    scope = ""
+    if isinstance(payload, dict):
+        username = str(payload.get("username") or "").strip()
+        scope = str(payload.get("scope") or "").strip()
+
+    from tg_bot.features.hdhive.checkin import _parse_accounts_from_settings, checkin_account, checkin_all_accounts
+
+    # Single account
+    if username:
+        accounts = await asyncio.to_thread(_parse_accounts_from_settings)
+        acc = next((a for a in accounts if a.username == username), None)
+        if not acc:
+            logger.warn(
+                "⚠️ 立即签到失败：未找到指定账号（可能已被删除或未保存）。建议：刷新页面后重试，或先在“配置”中保存该账号。",
+                用户=user or None,
+                用户名=username,
+                trace_id=get_trace_id(),
+            )
+            return {"ok": False, "detail": "未找到该账号，请刷新页面后重试"}
+
+        logger.info(
+            "🔁 触发 HDHive 立即签到（单账号）。",
+            用户=user or None,
+            目标账号=username,
+            trace_id=get_trace_id(),
+        )
+
+        try:
+            r = await asyncio.to_thread(checkin_account, username=acc.username, password=acc.password)
+        except Exception as e:
+            logger.fail(
+                "❌ 立即签到异常：执行过程中发生未处理异常。建议：查看堆栈并检查网络/账号密码后重试。",
+                用户=user or None,
+                目标账号=username,
+                trace_id=get_trace_id(),
+                exc=e,
+            )
+            return {"ok": False, "detail": f"签到异常：{type(e).__name__}"}
+
+        # persist last checkin cache + ts (async KV; avoid blocking event loop)
+        try:
+            from core.storage.blob_store import get_kv_store_async
+            from tg_bot.features.hdhive.checkin import _LAST_CHECKIN_TTL_SEC
+
+            ts = datetime.now().isoformat(timespec="seconds")
+            payload_last = {
+                "kind": str(r.get("kind") or ""),
+                "ok": bool(r.get("ok") is True),
+                "message": str(r.get("message") or ""),
+                "description": str(r.get("description") or ""),
+                "points": r.get("points", None),
+                "ts": ts,
+            }
+            store = get_kv_store_async()
+            await store.set_json(f"hdhive:checkin:last:{username}", payload_last, ttl_sec=int(_LAST_CHECKIN_TTL_SEC))
+            r["ts"] = ts
+        except Exception:
+            logger.warn(
+                "⚠️ 写入签到结果缓存失败：已忽略该异常，不影响本次签到返回。建议：检查 KV 存储/权限；如需展示上次签到状态请修复后重试。",
+                用户=user or None,
+                目标账号=username,
+                trace_id=get_trace_id(),
+                exc_info=True,
+            )
+
+        r["username"] = username
+        try:
+            r["remark"] = str(getattr(acc, "remark", "") or "")
+        except Exception:
+            r["remark"] = ""
+
+        # Human-readable final summary log (always print the conclusion).
+        try:
+            kind = str(r.get("kind") or "")
+            if r.get("ok") is True and kind == "success":
+                logger.info(
+                    "✅ 立即签到完成（单账号）。",
+                    用户=user or None,
+                    目标账号=username,
+                    结果="成功",
+                    提示=str(r.get("message") or "") or None,
+                    积分=r.get("points") or None,
+                    trace_id=get_trace_id(),
+                )
+            elif r.get("ok") is True and kind == "already":
+                logger.info(
+                    "✅ 立即签到完成（单账号）。",
+                    用户=user or None,
+                    目标账号=username,
+                    结果="已签到",
+                    提示=str(r.get("description") or r.get("message") or "") or None,
+                    trace_id=get_trace_id(),
+                )
+            else:
+                logger.warn(
+                    "❌ 立即签到完成（单账号）：失败。建议：检查账号/密码是否正确，并查看 message/description 字段定位原因。",
+                    用户=user or None,
+                    目标账号=username,
+                    提示=str(r.get("description") or r.get("message") or "") or None,
+                    trace_id=get_trace_id(),
+                )
+        except Exception:
+            logger.warn("⚠️ 记录立即签到总结日志失败：已忽略该异常，不影响接口返回。建议：检查日志字段序列化/输出通道。", trace_id=get_trace_id(), exc_info=True)
+
+        # Scheme A: manual trigger also sends Telegram notification.
+        try:
+            await _notify_manual_checkin(_build_manual_checkin_summary([r]))
+        except Exception:
+            logger.warn("⚠️ 手动签到通知失败：已忽略（不影响接口返回）。", trace_id=get_trace_id(), exc_info=True)
+
+        return {"ok": True, "results": [r]}
+
+    # All accounts (default)
+    logger.info(
+        "🔁 触发 HDHive 立即签到（全部账号）。",
+        用户=user or None,
+        mode=(scope or "all"),
+        trace_id=get_trace_id(),
+    )
+
+    results = await asyncio.to_thread(checkin_all_accounts)
+
+    # Human-readable summary log + notify
+    try:
+        logger.info(
+            "✅ 立即签到完成（全部账号）。",
+            用户=user or None,
+            成功=sum(1 for r in results if r.get("ok") is True and r.get("kind") == "success"),
+            已签到=sum(1 for r in results if r.get("ok") is True and r.get("kind") == "already"),
+            失败=sum(1 for r in results if r.get("ok") is not True),
+            trace_id=get_trace_id(),
+        )
+    except Exception:
+        logger.warn("⚠️ 记录立即签到汇总日志失败：已忽略该异常，不影响接口返回。建议：检查日志字段序列化/输出通道。", trace_id=get_trace_id(), exc_info=True)
+
+    try:
+        await _notify_manual_checkin(_build_manual_checkin_summary(results))
+    except Exception:
+        logger.warn("⚠️ 手动签到通知失败：已忽略（不影响接口返回）。", trace_id=get_trace_id(), exc_info=True)
+
+    return {"ok": True, "results": results}
+
+
+__all__ = ["router"]

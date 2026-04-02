@@ -1,0 +1,13 @@
+PR5 revert packaging summary
+==========================
+
+Passed checks:
+- python -m compileall -q crawler tests core application integrations tg_bot notifier settings services apps bootstrap api admin
+- bash scripts/ci_ban_patterns.sh
+- pytest -q selected crawler/contracts/deployment tests (see build_manifest.json)
+
+Notes:
+- This package keeps PR1-PR5.1 code changes, but reverts the default compose deployment back to a single container.
+- docker-compose.yaml is now single-container by default.
+- docker-compose.split.yaml keeps the optional api + worker split deployment.
+- Default single-container mode still requires browser dependencies and will not reduce image size.
