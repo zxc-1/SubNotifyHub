@@ -98,12 +98,20 @@ def _scanner_collect_module():
     return import_module("services.dedup.services.scanner_collect")
 
 
+def _scanner_control_module():
+    return import_module("services.dedup.services.scanner_control")
+
+
 def _scanner_finalize_module():
     return import_module("services.dedup.services.scanner_finalize")
 
 
 def _scanner_grouping_module():
     return import_module("services.dedup.services.scanner_grouping")
+
+
+def _scanner_progress_module():
+    return import_module("services.dedup.services.scanner_progress")
 
 
 def detect_resolution(path: str) -> Optional[str]:
@@ -199,39 +207,27 @@ class MediaScanner:
         progress_callback: Optional[Callable[[ScanTaskStatus], None]] = None,
     ) -> str:
         """启动扫描任务。"""
-        from . import scanner_control
-
-        return await scanner_control.start_scan(self, options, progress_callback)
+        return await _scanner_control_module().start_scan(self, options, progress_callback)
 
     async def get_task_status(self, task_id: str) -> Optional[ScanTaskStatus]:
         """获取任务状态。"""
-        from . import scanner_control
-
-        return await scanner_control.get_task_status(self, task_id)
+        return await _scanner_control_module().get_task_status(self, task_id)
 
     async def cancel_task(self, task_id: str) -> bool:
         """取消任务。"""
-        from . import scanner_control
-
-        return await scanner_control.cancel_task(self, task_id)
+        return await _scanner_control_module().cancel_task(self, task_id)
 
     async def pause_task(self, task_id: str) -> bool:
         """暂停任务。"""
-        from . import scanner_control
-
-        return await scanner_control.pause_task(self, task_id)
+        return await _scanner_control_module().pause_task(self, task_id)
 
     async def resume_task(self, task_id: str) -> bool:
         """恢复任务。"""
-        from . import scanner_control
-
-        return await scanner_control.resume_task(self, task_id)
+        return await _scanner_control_module().resume_task(self, task_id)
 
     def get_estimated_remaining_time(self, task_id: str) -> Optional[float]:
         """获取预估剩余时间。"""
-        from . import scanner_progress
-
-        return scanner_progress.get_estimated_remaining_time(self, task_id)
+        return _scanner_progress_module().get_estimated_remaining_time(self, task_id)
 
     def _update_estimated_time(
         self,
@@ -240,36 +236,26 @@ class MediaScanner:
         total_count: int,
     ) -> Optional[float]:
         """更新预估剩余时间。"""
-        from . import scanner_progress
-
-        return scanner_progress.update_estimated_time(self, task_id, processed_count, total_count)
+        return _scanner_progress_module().update_estimated_time(self, task_id, processed_count, total_count)
 
     async def _check_pause(self, task_id: str) -> None:
         """检查并等待暂停状态。"""
-        from . import scanner_progress
-
-        await scanner_progress.check_pause(self, task_id)
+        await _scanner_progress_module().check_pause(self, task_id)
 
     async def get_results(self, task_id: str) -> Optional[List[DuplicateGroup]]:
         """获取扫描结果。"""
-        from . import scanner_finalize
-
-        return await scanner_finalize.get_results(self, task_id)
+        return await _scanner_finalize_module().get_results(self, task_id)
 
     async def get_duplicate_groups(
         self,
         task_id: Optional[str] = None,
     ) -> Optional[List[DuplicateGroup]]:
         """获取重复组列表。"""
-        from . import scanner_finalize
-
-        return await scanner_finalize.get_duplicate_groups(self, task_id=task_id)
+        return await _scanner_finalize_module().get_duplicate_groups(self, task_id=task_id)
 
     async def get_last_scan_time(self, target: str) -> Optional[str]:
         """获取上次扫描时间。"""
-        from . import scanner_control
-
-        return await scanner_control.get_last_scan_time(self, target)
+        return await _scanner_control_module().get_last_scan_time(self, target)
 
     async def _run_scan(
         self,

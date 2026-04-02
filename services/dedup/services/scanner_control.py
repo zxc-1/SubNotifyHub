@@ -1,10 +1,15 @@
 from __future__ import annotations
 
 import asyncio
+from importlib import import_module
 import time
 from typing import Any, Callable, Optional
 
 from . import scanner as core
+
+
+def _scanner_finalize_module():
+    return import_module("services.dedup.services.scanner_finalize")
 
 
 async def start_scan(
@@ -12,8 +17,6 @@ async def start_scan(
     options: Any,
     progress_callback: Optional[Callable[[Any], None]] = None,
 ) -> str:
-    from . import scanner_finalize
-
     task = await scanner._task_store.create_task(scan_target=options.scan_target, scan_paths=options.scan_paths)
     task_id = task.task_id
 
@@ -29,7 +32,7 @@ async def start_scan(
     }
 
     async_task = core.create_task_logged(
-        scanner_finalize.run_scan(scanner, task_id, options, progress_callback),
+        _scanner_finalize_module().run_scan(scanner, task_id, options, progress_callback),
         name=f"dedup_scan:{task_id}",
         log=core.logger,
     )

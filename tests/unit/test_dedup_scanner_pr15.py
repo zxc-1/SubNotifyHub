@@ -262,6 +262,33 @@ async def test_media_scanner_collect_wrappers_use_live_scanner_collect_module(mo
 
 
 @pytest.mark.asyncio
+async def test_media_scanner_start_scan_uses_live_scanner_control_module(monkeypatch: pytest.MonkeyPatch) -> None:
+    scanner = _make_scanner()
+    control_module = importlib.import_module("services.dedup.services.scanner_control")
+    services_package = importlib.import_module("services.dedup.services")
+    seen: dict[str, Any] = {}
+    options = SimpleNamespace(scan_target="all", scan_paths=["/tmp/demo"])
+
+    async def _fake_start_scan(*call_args: Any, **call_kwargs: Any) -> str:
+        seen["args"] = call_args
+        seen["kwargs"] = call_kwargs
+        return "task-start"
+
+    stale_control = ModuleType("services.dedup.services.scanner_control")
+    stale_control.start_scan = _raise_stale_async("scanner_control.start_scan")
+
+    with monkeypatch.context() as scoped:
+        scoped.setattr(control_module, "start_scan", _fake_start_scan)
+        scoped.setattr(services_package, "scanner_control", stale_control)
+
+        result = await scanner.start_scan(options, progress_callback="cb-start")
+
+    assert result == "task-start"
+    assert seen["args"] == (scanner, options, "cb-start")
+    assert seen["kwargs"] == {}
+
+
+@pytest.mark.asyncio
 async def test_media_scanner_run_scan_uses_live_scanner_finalize_module(monkeypatch: pytest.MonkeyPatch) -> None:
     scanner = _make_scanner()
     finalize_module = importlib.import_module("services.dedup.services.scanner_finalize")
@@ -286,6 +313,66 @@ async def test_media_scanner_run_scan_uses_live_scanner_finalize_module(monkeypa
     assert result is marker
     assert seen["args"] == (scanner, "task-run", "options-run")
     assert seen["kwargs"] == {"progress_callback": "cb-run"}
+
+
+@pytest.mark.asyncio
+async def test_scanner_control_start_scan_uses_live_scanner_finalize_module(monkeypatch: pytest.MonkeyPatch) -> None:
+    control_module = importlib.import_module("services.dedup.services.scanner_control")
+    finalize_module = importlib.import_module("services.dedup.services.scanner_finalize")
+    services_package = importlib.import_module("services.dedup.services")
+    seen: dict[str, Any] = {}
+    marker_task = object()
+
+    class _FakeTaskStore:
+        async def create_task(self, *, scan_target: str, scan_paths: list[str]) -> Any:
+            seen["create_task"] = {"scan_target": scan_target, "scan_paths": scan_paths}
+            return SimpleNamespace(task_id="task-control")
+
+    def _fake_run_scan(*call_args: Any, **call_kwargs: Any) -> Any:
+        seen["run_scan_args"] = call_args
+        seen["run_scan_kwargs"] = call_kwargs
+
+        async def _dummy() -> None:
+            return None
+
+        return _dummy()
+
+    def _fake_create_task_logged(coro: Any, *, name: str, log: Any) -> object:
+        seen["task_name"] = name
+        seen["task_log"] = log
+        coro.close()
+        return marker_task
+
+    stale_finalize = ModuleType("services.dedup.services.scanner_finalize")
+
+    def _stale_run_scan(*_args: Any, **_kwargs: Any) -> Any:
+        raise AssertionError("stale alias should not be used: scanner_finalize.run_scan")
+
+    stale_finalize.run_scan = _stale_run_scan
+
+    options = SimpleNamespace(scan_target="all", scan_paths=["/tmp/a"])
+    scanner = SimpleNamespace(
+        _task_store=_FakeTaskStore(),
+        _cancel_flags={},
+        _pause_flags={},
+        _pause_events={},
+        _scan_stats={},
+        _running_tasks={},
+    )
+
+    with monkeypatch.context() as scoped:
+        scoped.setattr(finalize_module, "run_scan", _fake_run_scan)
+        scoped.setattr(control_module.core, "create_task_logged", _fake_create_task_logged)
+        scoped.setattr(services_package, "scanner_finalize", stale_finalize)
+
+        task_id = await control_module.start_scan(scanner, options, progress_callback="cb-control")
+
+    assert task_id == "task-control"
+    assert seen["create_task"] == {"scan_target": "all", "scan_paths": ["/tmp/a"]}
+    assert seen["run_scan_args"] == (scanner, "task-control", options, "cb-control")
+    assert seen["run_scan_kwargs"] == {}
+    assert seen["task_name"] == "dedup_scan:task-control"
+    assert scanner._running_tasks == {"task-control": marker_task}
 
 
 @pytest.mark.asyncio
