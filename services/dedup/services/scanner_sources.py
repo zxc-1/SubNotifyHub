@@ -1,12 +1,19 @@
 from __future__ import annotations
 
+from importlib import import_module
 import os
 from typing import Any, Callable, List, Optional, Tuple
 
 from . import scanner as core
 from . import scanner_progress
-from . import scanner_sources_cloud115 as scanner_sources_cloud115_module
-from . import scanner_sources_emby as scanner_sources_emby_module
+
+
+def _scanner_sources_cloud115_module():
+    return import_module("services.dedup.services.scanner_sources_cloud115")
+
+
+def _scanner_sources_emby_module():
+    return import_module("services.dedup.services.scanner_sources_emby")
 
 
 def _resolve_start_cid(options: Any) -> int:
@@ -146,7 +153,7 @@ async def scan_cloud115(
     options: Any,
     progress_callback: Optional[Callable[[Any], None]] = None,
 ) -> List[Any]:
-    return await scanner_sources_cloud115_module.scan_cloud115_source(
+    return await _scanner_sources_cloud115_module().scan_cloud115_source(
         scanner,
         task_id,
         options,
@@ -281,7 +288,7 @@ async def scan_emby(
     options: Any,
     progress_callback: Optional[Callable[[Any], None]] = None,
 ) -> List[Any]:
-    return await scanner_sources_emby_module.scan_emby_source(
+    return await _scanner_sources_emby_module().scan_emby_source(
         scanner,
         task_id,
         options,

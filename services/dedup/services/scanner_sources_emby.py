@@ -1,9 +1,14 @@
 from __future__ import annotations
 
+from importlib import import_module
 from typing import Any, Callable, List, Optional
 
 from . import scanner as core
 from . import scanner_progress
+
+
+def _scanner_sources_helpers_module():
+    return import_module("services.dedup.services.scanner_sources")
 
 
 async def scan_emby_source(
@@ -12,8 +17,7 @@ async def scan_emby_source(
     options: Any,
     progress_callback: Optional[Callable[[Any], None]] = None,
 ) -> List[Any]:
-    from . import scanner_sources as source_helpers
-
+    source_helpers = _scanner_sources_helpers_module()
     files: List[Any] = []
     try:
         http, base, api_key, locations, parent_id = await source_helpers._load_emby_context(options)
