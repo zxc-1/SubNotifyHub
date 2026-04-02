@@ -124,3 +124,12 @@ def test_forward_routes_imports_background_jobs() -> None:
     assert "async def _bg_ensure_unsub" not in text
     assert routes.ensure_sub_job is jobs.ensure_sub_job
     assert routes.ensure_unsub_job is jobs.ensure_unsub_job
+
+
+def test_forward_routes_imports_presenter() -> None:
+    presenters = importlib.import_module("forward_bridge.presenters")
+    text = Path("forward_bridge/routes.py").read_text(encoding="utf-8")
+
+    assert "from forward_bridge.presenters import build_forward_response" in text
+    assert "def _resp(" not in text
+    assert routes._resp is presenters.build_forward_response

@@ -8,9 +8,10 @@ from urllib.parse import unquote
 
 from fastapi import Depends, FastAPI, HTTPException
 
-from core.logging import get_biz_logger, get_trace_id
+from core.logging import get_biz_logger
 from core.task_registry import create_task_logged
 from forward_bridge.jobs import ensure_sub_job, ensure_unsub_job
+from forward_bridge.presenters import build_forward_response
 from forward_bridge.routes_auth import auth_router
 from forward_bridge.routes_auth import handle_login_access_token as auth_handle_login_access_token
 from forward_bridge.routes_auth import login_access_token as auth_login_access_token
@@ -34,7 +35,7 @@ from .config import (
     verify_forward_token,
 )
 from .http_client import login_mediahelp, persist_mediahelp_token_to_env
-from .models import ForwardDataResponse, ForwardResponse
+from .models import ForwardDataResponse
 from .notifications import notify_mediahelp
 from .route_dependencies import ensure_enabled
 from .state import ForwardState
@@ -84,6 +85,7 @@ app = FastAPI(lifespan=_lifespan)
 _ROUTE_SHARED_EXPORTS = (
     asyncio,
     create_task_logged,
+    build_forward_response,
     ensure_sub_job,
     ensure_unsub_job,
     ensure_mediahelp_subscription_from_payload,
@@ -101,25 +103,6 @@ _ROUTE_SHARED_EXPORTS = (
     unsubscribe_with_season,
 )
 
-
-def _resp(ok: bool, message: str = "", data: Any | None = None, *, code: str | None = None) -> dict:
-    """Stable response shape with trace_id (and optional code)."""
-    trace_id = ""
-    try:
-        trace_id = get_trace_id()
-    except (AttributeError, ValueError) as e:
-        biz.warn_once(
-            "⚠️ 非关键异常已忽略：获取 trace_id 失败（已忽略）。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。", 原因=type(e).__name__
-        )
-        trace_id = ""
-    base = dict(ok=bool(ok), message=str(message or ""), trace_id=trace_id)
-    if code:
-        base["code"] = str(code)
-    if data is None:
-        return ForwardResponse(**base).model_dump()
-    return ForwardDataResponse(**base, data=data).model_dump()
-
-
 def _pending_key(tmdb_id: int, season: Optional[int]) -> Tuple[int, Optional[int]]:
     return _STATE.key(int(tmdb_id), season)
 
@@ -131,6 +114,7 @@ def _pending_active(tmdb_id: int, season: Optional[int]) -> bool:
 def _pending_unsub_active(tmdb_id: int, season: Optional[int]) -> bool:
     return _STATE.pending_active(_pending_key(tmdb_id, season), kind="unsub")
 
+_resp = build_forward_response
 handle_login_access_token = auth_handle_login_access_token
 login_access_token = auth_login_access_token
 forward_user_subscribe_list = subscription_forward_user_subscribe_list
