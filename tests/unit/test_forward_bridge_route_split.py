@@ -1,3 +1,4 @@
+import importlib
 from pathlib import Path
 
 from fastapi.routing import APIRoute
@@ -112,3 +113,14 @@ def test_forward_routes_imports_subscription_router() -> None:
     assert routes.forward_unsubscribe_by_mediaid is routes_subscription.forward_unsubscribe_by_mediaid
     assert routes.handle_forward_subscribe_status is routes_subscription.handle_forward_subscribe_status
     assert routes.forward_subscribe_status is routes_subscription.forward_subscribe_status
+
+
+def test_forward_routes_imports_background_jobs() -> None:
+    jobs = importlib.import_module("forward_bridge.jobs")
+    text = Path("forward_bridge/routes.py").read_text(encoding="utf-8")
+
+    assert "from forward_bridge.jobs import ensure_sub_job, ensure_unsub_job" in text
+    assert "async def _bg_ensure_sub" not in text
+    assert "async def _bg_ensure_unsub" not in text
+    assert routes.ensure_sub_job is jobs.ensure_sub_job
+    assert routes.ensure_unsub_job is jobs.ensure_unsub_job

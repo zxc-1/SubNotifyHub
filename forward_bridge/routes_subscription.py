@@ -181,7 +181,7 @@ async def handle_forward_subscribe(payload: ForwardSubscribePayload):
     routes_module.biz.step("调度后台任务：创建后台订阅任务并维护 pending 心跳。失败将返回 500。", i=3, total=4, action="subscribe")
     try:
         task = routes_module.create_task_logged(
-            routes_module._bg_ensure_sub(payload, tmdb_id, season),
+            routes_module.ensure_sub_job(payload, tmdb_id, season),
             name=f"forward_bg_sub:{tmdb_id}:{season}",
             log=routes_module.biz,
         )
@@ -324,7 +324,7 @@ async def handle_forward_unsubscribe(payload: ForwardSubscribePayload):
     routes_module.biz.step("调度后台任务：创建后台取消订阅任务并维护 pending 心跳。失败将返回 500。", i=3, total=4, action="unsubscribe")
     try:
         task = routes_module.create_task_logged(
-            routes_module._bg_ensure_unsub(tmdb_id, season),
+            routes_module.ensure_unsub_job(tmdb_id, season),
             name=f"forward_bg_unsub:{tmdb_id}:{season}",
             log=routes_module.biz,
         )
@@ -450,7 +450,7 @@ async def handle_forward_unsubscribe_by_mediaid(
 
     try:
         task = routes_module.create_task_logged(
-            routes_module._bg_ensure_unsub(int(tmdb_id), season),
+            routes_module.ensure_unsub_job(int(tmdb_id), season),
             name=f"forward_bg_unsub:{tmdb_id}:{season}",
             log=routes_module.biz,
         )

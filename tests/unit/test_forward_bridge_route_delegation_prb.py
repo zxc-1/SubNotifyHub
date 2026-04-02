@@ -27,6 +27,27 @@ def _patch_subscribe_list_dependencies(monkeypatch):
     monkeypatch.setattr(routes, "get_subscriptions_snapshot", lambda: {})
 
 
+def _patch_background_job_dispatch_dependencies(monkeypatch):
+    seen = {}
+    marker_task = object()
+
+    monkeypatch.setattr(routes._STATE, "pending_active", lambda *args, **kwargs: False)
+    monkeypatch.setattr(routes._STATE, "task_kind", lambda *args, **kwargs: None)
+    monkeypatch.setattr(routes._STATE, "mark_pending", AsyncMock(return_value=None))
+    monkeypatch.setattr(routes._STATE, "register_task", AsyncMock(return_value=None))
+    monkeypatch.setattr(routes._STATE, "cancel_task", AsyncMock(return_value=None))
+    monkeypatch.setattr(routes._STATE, "clear_pending", AsyncMock(return_value=None))
+
+    def _fake_create_task_logged(coro, *, name, log):
+        seen["task_name"] = name
+        seen["task_log"] = log
+        coro.close()
+        return marker_task
+
+    monkeypatch.setattr(routes, "create_task_logged", _fake_create_task_logged)
+    return seen, marker_task
+
+
 def test_login_access_token_delegates_to_canonical_handler(monkeypatch):
     _patch_login_route_dependencies(monkeypatch)
     request = MagicMock()
@@ -97,6 +118,53 @@ def test_forward_subscribe_status_delegates_to_canonical_handler(monkeypatch):
 
     assert result is sentinel
     handler.assert_awaited_once_with("bad-mediaid", season=1, refresh=True)
+
+
+def test_handle_forward_subscribe_dispatches_via_routes_job_facade(monkeypatch):
+    seen, marker_task = _patch_background_job_dispatch_dependencies(monkeypatch)
+    payload = ForwardSubscribePayload(tmdbid="123", season=2)
+    job = AsyncMock(return_value=None)
+    monkeypatch.setattr(routes, "ensure_sub_job", job, raising=False)
+
+    result = run_async(routes.handle_forward_subscribe(payload))
+
+    assert result["ok"] is True
+    assert result["message"] == "accepted"
+    job.assert_called_once_with(payload, 123, 2)
+    assert seen["task_name"] == "forward_bg_sub:123:2"
+    routes._STATE.register_task.assert_awaited_once()
+    assert routes._STATE.register_task.await_args.args[2] is marker_task
+
+
+def test_handle_forward_unsubscribe_dispatches_via_routes_job_facade(monkeypatch):
+    seen, marker_task = _patch_background_job_dispatch_dependencies(monkeypatch)
+    payload = ForwardSubscribePayload(tmdbid="321", season=1)
+    job = AsyncMock(return_value=None)
+    monkeypatch.setattr(routes, "ensure_unsub_job", job, raising=False)
+
+    result = run_async(routes.handle_forward_unsubscribe(payload))
+
+    assert result["ok"] is True
+    assert result["message"] == "accepted"
+    job.assert_called_once_with(321, 1)
+    assert seen["task_name"] == "forward_bg_unsub:321:1"
+    routes._STATE.register_task.assert_awaited_once()
+    assert routes._STATE.register_task.await_args.args[2] is marker_task
+
+
+def test_handle_forward_unsubscribe_by_mediaid_dispatches_via_routes_job_facade(monkeypatch):
+    seen, marker_task = _patch_background_job_dispatch_dependencies(monkeypatch)
+    job = AsyncMock(return_value=None)
+    monkeypatch.setattr(routes, "ensure_unsub_job", job, raising=False)
+
+    result = run_async(routes.handle_forward_unsubscribe_by_mediaid("tmdb:456", season=3))
+
+    assert result["ok"] is True
+    assert result["message"] == "accepted"
+    job.assert_called_once_with(456, 3)
+    assert seen["task_name"] == "forward_bg_unsub:456:3"
+    routes._STATE.register_task.assert_awaited_once()
+    assert routes._STATE.register_task.await_args.args[2] is marker_task
 
 
 class _FakeResponse:
