@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from dataclasses import asdict, is_dataclass
 import logging
 from typing import Any, Mapping, Optional
 
@@ -16,6 +17,7 @@ def best_effort_log(
     throttle_seconds: int = 60,
     extra: Optional[Mapping[str, Any]] = None,
     exc_info: bool = True,
+    **fields: Any,
 ) -> None:
     """Log a best-effort failure with sane defaults.
 
@@ -35,8 +37,23 @@ def best_effort_log(
         key = throttle_key or f"best_effort:{message}"
         if throttle_seconds and (not _throttle_allow(key, seconds=int(throttle_seconds))):
             return
-        kv = dict(extra or {})
+        kv = dict(fields)
+        kv.update(dict(extra or {}))
         degraded = kv.pop("degraded", None)
+        if isinstance(degraded, Mapping):
+            degraded = dict(degraded)
+        elif degraded is not None and is_dataclass(degraded):
+            degraded = asdict(degraded)
+        elif degraded is not None:
+            attrs = ("source", "reason", "recovered_by", "impact_scope")
+            if all(hasattr(degraded, attr) for attr in attrs):
+                degraded = {
+                    "source": getattr(degraded, "source", None),
+                    "reason": getattr(degraded, "reason", None),
+                    "recovered_by": getattr(degraded, "recovered_by", None),
+                    "impact_scope": getattr(degraded, "impact_scope", None),
+                }
+
         if isinstance(degraded, Mapping):
             kv.setdefault("degraded_source", degraded.get("source"))
             kv.setdefault("degraded_reason", degraded.get("reason"))

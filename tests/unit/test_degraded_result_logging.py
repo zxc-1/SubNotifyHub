@@ -74,6 +74,88 @@ def test_best_effort_log_emits_degraded_fields(caplog, monkeypatch, biz_detail: 
     assert getattr(record, "degraded_scope", None) == "dashboard"
 
 
+def test_best_effort_log_accepts_degraded_context_object(caplog, monkeypatch) -> None:
+    monkeypatch.delenv("BIZ_DETAIL", raising=False)
+
+    logger_name = "test.degraded_result_logging.object"
+    logger = get_biz_logger_adapter(logger_name)
+    caplog.set_level(logging.INFO, logger=logger_name)
+
+    ctx = build_degraded_context(
+        source="dashboard_emby_recent",
+        reason="http_timeout",
+        recovered_by="load_dashboard_service_context",
+        impact_scope="dashboard",
+    )
+
+    best_effort_log(
+        logger,
+        "获取 Emby recent 失败（已降级）",
+        throttle_key="degraded-context-object",
+        extra={"degraded": ctx},
+        exc_info=False,
+    )
+
+    assert len(caplog.records) == 1
+    record = caplog.records[-1]
+    assert getattr(record, "degraded_source", None) == "dashboard_emby_recent"
+    assert getattr(record, "degraded_reason", None) == "http_timeout"
+    assert getattr(record, "degraded_recovered_by", None) == "load_dashboard_service_context"
+    assert getattr(record, "degraded_scope", None) == "dashboard"
+
+
+def test_best_effort_log_accepts_extra_keyword_fields(caplog, monkeypatch) -> None:
+    monkeypatch.delenv("BIZ_DETAIL", raising=False)
+
+    logger_name = "test.degraded_result_logging.kwargs"
+    logger = get_biz_logger_adapter(logger_name)
+    caplog.set_level(logging.INFO, logger=logger_name)
+
+    best_effort_log(
+        logger,
+        "管理员状态读取失败（已降级）",
+        throttle_key="degraded-extra-keyword-fields",
+        component="admin_auth",
+        site="admin_auth.session_probe",
+        exc_info=False,
+    )
+
+    assert len(caplog.records) == 1
+    record = caplog.records[-1]
+    assert getattr(record, "component", None) == "admin_auth"
+    assert getattr(record, "site", None) == "admin_auth.session_probe"
+
+
+def test_best_effort_log_accepts_degraded_keyword_object(caplog, monkeypatch) -> None:
+    monkeypatch.delenv("BIZ_DETAIL", raising=False)
+
+    logger_name = "test.degraded_result_logging.degraded_kwarg"
+    logger = get_biz_logger_adapter(logger_name)
+    caplog.set_level(logging.INFO, logger=logger_name)
+
+    ctx = build_degraded_context(
+        source="dashboard_emby_recent",
+        reason="http_timeout",
+        recovered_by="load_dashboard_service_context",
+        impact_scope="dashboard",
+    )
+
+    best_effort_log(
+        logger,
+        "获取 Emby recent 失败（已降级）",
+        throttle_key="degraded-keyword-object",
+        degraded=ctx,
+        exc_info=False,
+    )
+
+    assert len(caplog.records) == 1
+    record = caplog.records[-1]
+    assert getattr(record, "degraded_source", None) == "dashboard_emby_recent"
+    assert getattr(record, "degraded_reason", None) == "http_timeout"
+    assert getattr(record, "degraded_recovered_by", None) == "load_dashboard_service_context"
+    assert getattr(record, "degraded_scope", None) == "dashboard"
+
+
 def test_best_effort_log_preserves_request_context_and_throttling(caplog, monkeypatch) -> None:
     monkeypatch.delenv("BIZ_DETAIL", raising=False)
 

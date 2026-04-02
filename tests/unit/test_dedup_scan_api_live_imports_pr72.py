@@ -135,3 +135,100 @@ async def test_scan_status_uses_live_scanner_getter_when_root_export_is_stale(
     assert body["status"] == "completed"
     assert body["progress"] == 100.0
     assert seen["task_id"] == "task-live"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("method_name", "handler_name", "path", "flag_name"),
+    [
+        ("cancel_task", "cancel_scan", "/admin/api/dedup/scan/task-live/cancel", "cancelled"),
+        ("pause_task", "pause_scan", "/admin/api/dedup/scan/task-live/pause", "paused"),
+        ("resume_task", "resume_scan", "/admin/api/dedup/scan/task-live/resume", "resumed"),
+    ],
+)
+async def test_scan_control_handlers_use_live_scanner_getter_when_root_export_is_stale(
+    monkeypatch: pytest.MonkeyPatch,
+    method_name: str,
+    handler_name: str,
+    path: str,
+    flag_name: str,
+) -> None:
+    scan_api = importlib.import_module("services.dedup.api.scan")
+    scanner_module = importlib.import_module("services.dedup.services.scanner")
+    seen: dict[str, Any] = {}
+
+    class _Scanner:
+        async def cancel_task(self, task_id: str) -> bool:
+            seen["task_id"] = task_id
+            seen["method"] = "cancel_task"
+            return True
+
+        async def pause_task(self, task_id: str) -> bool:
+            seen["task_id"] = task_id
+            seen["method"] = "pause_task"
+            return True
+
+        async def resume_task(self, task_id: str) -> bool:
+            seen["task_id"] = task_id
+            seen["method"] = "resume_task"
+            return True
+
+    monkeypatch.setattr(scanner_module, "get_media_scanner", lambda: _Scanner())
+    monkeypatch.setattr(dedup_module, "get_media_scanner", _raise_stale("services.dedup.get_media_scanner"))
+
+    result = await getattr(scan_api, handler_name)(
+        _make_request(path),
+        "task-live",
+        user="admin",
+    )
+
+    assert isinstance(result, dict)
+    body = result["data"]
+    assert body["task_id"] == "task-live"
+    assert body[flag_name] is True
+    assert seen["task_id"] == "task-live"
+    assert seen["method"] == method_name
+
+
+@pytest.mark.asyncio
+async def test_scan_sse_uses_live_scanner_getter_when_root_export_is_stale(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    scan_api = importlib.import_module("services.dedup.api.scan")
+    scanner_module = importlib.import_module("services.dedup.services.scanner")
+    seen: dict[str, Any] = {}
+
+    class _Request:
+        async def is_disconnected(self) -> bool:
+            return False
+
+    class _Scanner:
+        async def get_task_status(self, task_id: str) -> Any:
+            seen["task_id"] = task_id
+            return SimpleNamespace(
+                task_id=task_id,
+                status="completed",
+                progress=100.0,
+                scanned_count=12,
+                total_count=12,
+                current_path="/media/demo/file.mkv",
+                duplicate_groups=2,
+                duplicate_files=3,
+                reclaimable_size=4096,
+                error_message=None,
+            )
+
+    monkeypatch.setattr(scanner_module, "get_media_scanner", lambda: _Scanner())
+    monkeypatch.setattr(dedup_module, "get_media_scanner", _raise_stale("services.dedup.get_media_scanner"))
+    monkeypatch.setattr(scan_api, "EventSourceResponse", None)
+
+    response = await scan_api.scan_progress_sse(_Request(), "task-live", user="admin")
+    chunks: list[str] = []
+    async for chunk in response.body_iterator:
+        chunks.append(chunk.decode("utf-8"))
+
+    payload = "".join(chunks)
+    assert "event: progress" in payload
+    assert '"task_id": "task-live"' in payload
+    assert "event: complete" in payload
+    assert seen["task_id"] == "task-live"
