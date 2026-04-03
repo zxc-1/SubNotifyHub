@@ -1903,3 +1903,13 @@
 
 - `PR-A9 / PR-A10`：`settings/runtime.py` 现在已经收成 facade，binding / reload / rescue / health 四类 owner 分别落在独立模块里，运行时 public 入口保留不变。
 - `PR-A9 / PR-A10`：这刀真正值钱的是把“contextvar 绑定、reload bus、best-effort rescue、health state”从一个混编文件里拆散，后面再动 settings runtime，不至于每次都像在接高压电。
+
+## 2026-04-03：PR-A4 dashboard loader split
+
+- `PR-A4`：`services/pages/dashboard_service_loader.py` 已经退成 thin orchestration，Emby recent provider、service health/label helper 和 weekly assembler 都已经拆到独立 owner 模块。
+- `PR-A4`：这条线真正收掉的是 dashboard loader 那种“取数、拼 label、聚合 weekly 统计全堆一起”的混编写法；现在后续改 provider 或 assembler，不会再把 loader 整体拖下水。
+
+## 2026-04-03：PR-A5 / PR-A6 dedup scanner source split
+
+- `PR-A5 / PR-A6`：`services/dedup/services/scanner_sources.py` 现在已经收成 source orchestrator / selector 外观，cloud115、emby、progress、enrich、filter 这些 owner 都已经拆到各自模块。
+- `PR-A5 / PR-A6`：这刀值钱的点在于 scanner source 主文件不再又扫源、又报进度、又做 enrich/filter；后面想改某个 adapter 或过滤规则，终于不用进一个超长 orchestrator 里刨坑。

@@ -27,7 +27,7 @@
 - Create: `services/dedup/services/scanner_sources_cloud115.py`
 - Create: `tests/unit/test_scanner_sources_refactor.py`
 
-- [ ] **Step 1: 写失败测试，锁定 `scan_cloud115(...)` 变成 thin wrapper**
+- [x] **Step 1: 写失败测试，锁定 `scan_cloud115(...)` 变成 thin wrapper**
 
 ```python
 from pathlib import Path
@@ -39,12 +39,12 @@ def test_scanner_sources_imports_cloud115_adapter() -> None:
     assert "async def scan_cloud115(" in text
 ```
 
-- [ ] **Step 2: 跑定向测试确认现在会红**
+- [x] **Step 2: 跑定向测试确认现在会红**
 
 Run: `pytest -q tests/unit/test_scanner_sources_refactor.py`
 Expected: FAIL
 
-- [ ] **Step 3: 写最小实现**
+- [x] **Step 3: 写最小实现**
 
 ```python
 # services/dedup/services/scanner_sources_cloud115.py
@@ -74,12 +74,12 @@ async def scan_cloud115(scanner: Any, task_id: str, options: Any, progress_callb
 
 保持 `_resolve_start_cid(...)`、`_scan_115_directory(...)` 和 `_consume_115_items(...)` 的行为不变，只改 owner 文件。
 
-- [ ] **Step 4: 复跑 dedup 定向测试**
+- [x] **Step 4: 复跑 dedup 定向测试**
 
 Run: `pytest -q tests/unit/test_scanner_sources_refactor.py tests/property/test_parallel_scan_properties.py`
 Expected: PASS
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```bash
 git add services/dedup/services/scanner_sources.py services/dedup/services/scanner_sources_cloud115.py tests/unit/test_scanner_sources_refactor.py
@@ -93,7 +93,7 @@ git commit -m "refactor: extract cloud115 scanner adapter"
 - Create: `services/dedup/services/scanner_sources_emby.py`
 - Modify: `tests/unit/test_scanner_sources_refactor.py`
 
-- [ ] **Step 1: 写失败测试，锁定 `scan_emby(...)` 变成 thin wrapper**
+- [x] **Step 1: 写失败测试，锁定 `scan_emby(...)` 变成 thin wrapper**
 
 ```python
 from pathlib import Path
@@ -105,12 +105,12 @@ def test_scanner_sources_imports_emby_adapter() -> None:
     assert "async def scan_emby(" in text
 ```
 
-- [ ] **Step 2: 跑定向测试确认现在会红**
+- [x] **Step 2: 跑定向测试确认现在会红**
 
 Run: `pytest -q tests/unit/test_scanner_sources_refactor.py`
 Expected: FAIL
 
-- [ ] **Step 3: 写最小实现**
+- [x] **Step 3: 写最小实现**
 
 ```python
 # services/dedup/services/scanner_sources_emby.py
@@ -140,12 +140,12 @@ async def scan_emby(scanner: Any, task_id: str, options: Any, progress_callback:
 
 不要顺手改 `_load_emby_context(...)`、`_build_emby_params(...)` 的参数形状。
 
-- [ ] **Step 4: 复跑 dedup source 回归**
+- [x] **Step 4: 复跑 dedup source 回归**
 
 Run: `pytest -q tests/unit/test_scanner_sources_refactor.py tests/property/test_parallel_scan_properties.py`
 Expected: PASS
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```bash
 git add services/dedup/services/scanner_sources.py services/dedup/services/scanner_sources_emby.py tests/unit/test_scanner_sources_refactor.py
@@ -159,7 +159,7 @@ git commit -m "refactor: extract emby scanner adapter"
 - Create: `services/dedup/services/scanner_source_progress.py`
 - Modify: `tests/unit/test_scanner_sources_refactor.py`
 
-- [ ] **Step 1: 写失败测试，锁定 `_notify_source_progress(...)` 不再留在 orchestrator**
+- [x] **Step 1: 写失败测试，锁定 `_notify_source_progress(...)` 不再留在 orchestrator**
 
 ```python
 from pathlib import Path
@@ -171,12 +171,12 @@ def test_scanner_sources_imports_progress_notifier() -> None:
     assert "async def _notify_source_progress" not in text
 ```
 
-- [ ] **Step 2: 跑定向测试确认当前未拆分**
+- [x] **Step 2: 跑定向测试确认当前未拆分**
 
 Run: `pytest -q tests/unit/test_scanner_sources_refactor.py tests/property/test_incremental_scan.py`
 Expected: FAIL
 
-- [ ] **Step 3: 写最小实现**
+- [x] **Step 3: 写最小实现**
 
 ```python
 # services/dedup/services/scanner_source_progress.py
@@ -206,12 +206,12 @@ async def notify_source_progress(
 
 `scanner_sources.py` 里所有 `_notify_source_progress(...)` 调用都改成 `notify_source_progress(...)`。
 
-- [ ] **Step 4: 复跑 progress 相关回归**
+- [x] **Step 4: 复跑 progress 相关回归**
 
 Run: `pytest -q tests/unit/test_scanner_sources_refactor.py tests/property/test_incremental_scan.py`
 Expected: PASS
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```bash
 git add services/dedup/services/scanner_sources.py services/dedup/services/scanner_source_progress.py tests/unit/test_scanner_sources_refactor.py
@@ -226,7 +226,7 @@ git commit -m "refactor: extract scanner source progress notifier"
 - Create: `services/dedup/services/scanner_source_filters.py`
 - Modify: `tests/unit/test_scanner_sources_refactor.py`
 
-- [ ] **Step 1: 写失败测试，锁定 `_enrich_media_file(...)` 与 `_should_keep_115_file(...)` 不再留在 orchestrator**
+- [x] **Step 1: 写失败测试，锁定 `_enrich_media_file(...)` 与 `_should_keep_115_file(...)` 不再留在 orchestrator**
 
 ```python
 from pathlib import Path
@@ -240,12 +240,12 @@ def test_scanner_sources_imports_enrich_and_filter_helpers() -> None:
     assert "def _should_keep_115_file" not in text
 ```
 
-- [ ] **Step 2: 跑定向测试确认当前会红**
+- [x] **Step 2: 跑定向测试确认当前会红**
 
 Run: `pytest -q tests/unit/test_scanner_sources_refactor.py tests/property/test_incremental_scan.py`
 Expected: FAIL
 
-- [ ] **Step 3: 写最小实现**
+- [x] **Step 3: 写最小实现**
 
 ```python
 # services/dedup/services/scanner_source_enrich.py
@@ -283,12 +283,12 @@ def should_keep_115_file(options: Any, file_info: Any) -> bool:
 
 然后把 `_consume_115_items(...)` 中对应调用改成新 helper。
 
-- [ ] **Step 4: 复跑 enrich/filter 相关回归**
+- [x] **Step 4: 复跑 enrich/filter 相关回归**
 
 Run: `pytest -q tests/unit/test_scanner_sources_refactor.py tests/property/test_incremental_scan.py tests/unit/test_dedup_scan_store_pr8.py`
 Expected: PASS
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```bash
 git add services/dedup/services/scanner_sources.py services/dedup/services/scanner_source_enrich.py services/dedup/services/scanner_source_filters.py tests/unit/test_scanner_sources_refactor.py
@@ -301,7 +301,7 @@ git commit -m "refactor: extract scanner source enrich and filter helpers"
 - Modify: `services/dedup/services/scanner_sources.py`
 - Modify: `tests/unit/test_scanner_sources_refactor.py`
 
-- [ ] **Step 1: 写失败测试，锁定 orchestrator 只保留 wrapper / selector**
+- [x] **Step 1: 写失败测试，锁定 orchestrator 只保留 wrapper / selector**
 
 ```python
 from pathlib import Path
@@ -313,12 +313,12 @@ def test_scanner_sources_file_is_only_adapter_selector() -> None:
     assert "_load_emby_context" not in text
 ```
 
-- [ ] **Step 2: 跑定向测试确认文件仍然过胖**
+- [x] **Step 2: 跑定向测试确认文件仍然过胖**
 
 Run: `pytest -q tests/unit/test_scanner_sources_refactor.py`
 Expected: FAIL
 
-- [ ] **Step 3: 写最小实现**
+- [x] **Step 3: 写最小实现**
 
 ```python
 from .scanner_source_enrich import enrich_media_file
@@ -332,12 +332,12 @@ __all__ = ["scan_cloud115", "scan_emby", "parse_115_item"]
 
 `scanner_sources.py` 最终只保留 import、对外导出的 wrapper、以及 `parse_115_item(...)` 这种短兼容入口。
 
-- [ ] **Step 4: 复跑 dedup 全链回归**
+- [x] **Step 4: 复跑 dedup 全链回归**
 
 Run: `pytest -q tests/unit/test_scanner_sources_refactor.py tests/property/test_parallel_scan_properties.py tests/property/test_incremental_scan.py tests/unit/test_dedup_scan_store_pr8.py`
 Expected: PASS
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```bash
 git add services/dedup/services/scanner_sources.py tests/unit/test_scanner_sources_refactor.py

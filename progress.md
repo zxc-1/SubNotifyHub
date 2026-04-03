@@ -3120,3 +3120,48 @@
 |---------|--------|--------|
 | `PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/unit/test_forward_bridge_route_split.py tests/property/test_forward_properties.py tests/contract/test_forward_bridge_legacy_attr_boundary.py` | passed | ✓ |
 | `PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/unit/test_settings_runtime_split.py tests/contract/test_settings_runtime_validity.py tests/unit/test_compat_observability.py` | passed | ✓ |
+
+## Session: 2026-04-03（PR-A4 dashboard loader split）
+
+### Phase 1: 复核 dashboard provider / helper / assembler 已完成拆分
+- **Status:** complete
+- Actions taken:
+  - 复核 `docs/superpowers/plans/2026-04-02-solution-a-dashboard.md`
+    - 确认 `PR-A4` 目标是抽出 Emby provider、health/label helper 与 weekly assembler，并把 loader 收成 thin orchestration
+  - 复核当前分支提交：
+    - `84b7351` `refactor: extract dashboard emby provider`
+    - `0829ea2` `refactor: extract dashboard health and label helpers`
+    - `ab234b0` `refactor: thin dashboard loader orchestration`
+    - `17a42df` `test: lock dashboard loader delegation`
+  - 复跑 dashboard 定向验证：
+    - `tests/unit/test_dashboard_view_models_pr3.py`
+- Current outcome:
+  - `PR-A4`：dashboard loader 拆分目标已达成
+  - `services/pages/dashboard_service_loader.py` 已回退成薄 orchestrator
+
+## Session: 2026-04-03（PR-A5 / PR-A6 dedup scanner source split）
+
+### Phase 1: 复核 dedup scanner source owner 已完成切分
+- **Status:** complete
+- Actions taken:
+  - 复核 `docs/superpowers/plans/2026-04-02-solution-a-dedup-scanner.md`
+    - 确认 `PR-A5` 目标是抽出 cloud115 / emby adapter
+    - 确认 `PR-A6` 目标是抽出 progress、enrich/filter helper 与 selector 外观
+  - 复核当前分支提交：
+    - `db336c5` `fix: keep dedup scanner sources live end-to-end`
+    - `007d485` `fix: keep dedup scan startup on live modules`
+  - 复跑 dedup scanner 定向验证：
+    - `tests/unit/test_scanner_sources_refactor.py`
+    - `tests/property/test_parallel_scan_properties.py`
+    - `tests/property/test_incremental_scan.py`
+    - `tests/unit/test_dedup_scan_store_pr8.py`
+    - `tests/unit/test_dedup_scanner_pr15.py`
+- Current outcome:
+  - `PR-A5 / PR-A6`：dedup scanner source 拆分目标已达成
+  - `scanner_sources.py` 现在只保留 orchestrator / selector 外观，adapter 与 helper owner 已回到子模块
+
+## Test / Command Results（2026-04-03 PR-A4 ~ PR-A6 plan sync）
+| Command | Actual | Status |
+|---------|--------|--------|
+| `PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/unit/test_dashboard_view_models_pr3.py` | passed | ✓ |
+| `PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/unit/test_scanner_sources_refactor.py tests/property/test_parallel_scan_properties.py tests/property/test_incremental_scan.py tests/unit/test_dedup_scan_store_pr8.py tests/unit/test_dedup_scanner_pr15.py` | passed | ✓ |
