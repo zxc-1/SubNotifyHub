@@ -1858,3 +1858,18 @@
 
 - `PR-A16`：`web_access/executors/stealth_backends/cloak_backend.py` 里的 adult gate 与 `run(...)` 不再裸吞 `Exception`，现在只处理 `ExternalServiceError / OSError / TimeoutError / ValueError` 这类可预期运行时故障。
 - `PR-A16`：broad-exception baseline 已删除 `web_access/executors/stealth_backends/cloak_backend.py::run`，Solution A 这轮 boundary-only broad catch 热点已经收口闭合。
+
+## 2026-04-03：PR-A11 storage migration registry skeleton
+
+- `PR-A11`：`tg_bot/storage/migrations/__init__.py` 现在正式承接 `share_map / offline / hotlist / failed_updates` 这 4 个 migration 域的 registry 骨架，`schema.py` 不再继续独占“所有迁移 owner 都写我这儿”的单点真相。
+- `PR-A11`：这一步先建域边界、后拆具体 SQL，值钱的地方在于把后续 `share_map / offline / hotlist / failed_updates` 的迁移 owner 都钉进同一张表，避免 `schema.py` 越拆越乱、最后又变回散装 refactor。
+
+## 2026-04-03：PR-A12 share-map migrations
+
+- `PR-A12`：`tg_bot/storage/migrations/share_map.py` 已收走 `SHARE_MAP_COLUMN_MIGRATIONS`、`SHARE_TMDB_MAP_V2_*`、`SHARE_CONTENT_HASH_BACKFILL_*` 以及 `_backfill_share_content_hash(...) / _rebuild_share_tmdb_map_if_needed(...)`，`schema.py` 只保留 import + 编排。
+- `PR-A12`：`share_map` 这刀真正稳住的不是“模块拆得好看”，而是把 `content_hash` 回填、复合主键重建、最小迁移降级这些历史兼容语义锁回同一个 owner，后面再改 share-map 行为就不用去入口文件里翻垃圾堆。
+
+## 2026-04-03：PR-A12 offline migrations
+
+- `PR-A12`：`tg_bot/storage/migrations/offline.py` 现在接管 `_ensure_legacy_offline_seen_index(...)`、`_migrate_offline_seen_columns(...)`、`_migrate_pending_offline_dup_columns(...)`，`schema.py` 已退回为 import + 调度入口。
+- `PR-A12`：这刀保住了 3 个最容易被拆丢的老兼容细节：`offline_seen.ts -> first_ts/last_ts` 的回填、`pending_offline_dup.key -> k` 的兜底迁移，以及 `time.time()` 对空时间戳的补值；看着都不起眼，真丢了线上历史库就容易闹脾气。

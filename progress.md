@@ -2889,3 +2889,71 @@
 - Current outcome:
   - `PR-A16`：web_access broad-exception 热点已从 baseline 退场
   - Solution A 这轮 boundary-only broad catch cleanup 已完成闭环
+
+## Session: 2026-04-03（PR-A11 / PR-A12 storage migrations）
+
+### Phase 1: 建立 storage migration registry skeleton
+- **Status:** complete
+- Actions taken:
+  - 新增 `tg_bot/storage/migrations/__init__.py`
+    - 建立 `MigrationFn` 与 `MIGRATION_REGISTRY`
+    - 先暴露 `share_map / offline / hotlist / failed_updates` 4 个域键
+  - 新增 `tests/unit/test_storage_migration_registry.py`
+    - 锁定 registry 至少包含上述 4 个 storage migration 域
+  - 更新 `tg_bot/storage/schema.py`
+    - 引入 registry 骨架，为后续分域迁移拆分预留聚合入口
+- Current outcome:
+  - `PR-A11`：storage migration 域边界已集中到 `MIGRATION_REGISTRY`
+  - `schema.py` 从“所有迁移 owner 的唯一仓库”开始回退为聚合入口
+
+### Phase 2: 抽出 `share_map` migrations
+- **Status:** complete
+- Actions taken:
+  - 新增 `tg_bot/storage/migrations/share_map.py`
+    - 收走 `SHARE_MAP_COLUMN_MIGRATIONS`
+    - 收走 `SHARE_TMDB_MAP_V2_*`、`SHARE_CONTENT_HASH_BACKFILL_*`
+    - 收走 `_backfill_share_content_hash(...) / _rebuild_share_tmdb_map_if_needed(...)`
+  - 更新 `tg_bot/storage/schema.py`
+    - 改成从 `tg_bot.storage.migrations.share_map` import 并调用 share-map owner
+  - 更新 `tests/unit/test_storage_migration_registry.py`
+    - 锁定 `schema.py` 必须显式 import `share_map` 子模块，且 `_backfill_share_content_hash` owner 已切到子模块
+  - 更新 `tests/unit/test_share_map_compatibility_observability_prc.py`
+    - 让 monkeypatch 面改为新的 `share_map` owner 模块
+- Current outcome:
+  - `PR-A12 Task 2`：share-map 迁移 SQL、content-hash 回填与表重建逻辑已独立成域模块
+  - `schema.py` 不再继续直接持有 share-map 迁移实现细节
+
+### Phase 3: 抽出 `offline` migrations
+- **Status:** complete
+- Actions taken:
+  - 更新 `tests/unit/test_storage_migration_registry.py`
+    - 先补 `test_schema_module_imports_offline_migrations()`，锁定 `schema.py` 必须 import `tg_bot.storage.migrations.offline`
+    - 锁定 `def _migrate_offline_seen_columns` / `def _migrate_pending_offline_dup_columns` 不得继续留在 `schema.py`
+    - 锁定 `schema._migrate_offline_seen_columns.__module__` 与 `schema._migrate_pending_offline_dup_columns.__module__` 必须指向 `tg_bot.storage.migrations.offline`
+  - 新增 `tg_bot/storage/migrations/offline.py`
+    - 收走 `_ensure_legacy_offline_seen_index(...)`
+    - 收走 `_migrate_offline_seen_columns(...)`
+    - 收走 `_migrate_pending_offline_dup_columns(...)`
+    - 保留 `offline_seen.ts` 回填、`pending_offline_dup.key -> k` 兼容与 `time.time()` 补值语义
+  - 更新 `tg_bot/storage/migrations/__init__.py`
+    - 将 offline 3 个 owner 注册到 `MIGRATION_REGISTRY["offline"]`
+  - 更新 `tg_bot/storage/schema.py`
+    - 改成只 import + 调用 offline owner，移除本地实现与多余 `time` import
+  - 更新 `docs/superpowers/plans/2026-04-02-solution-a-storage-migrations.md`
+    - 将 `PR-A11`、`PR-A12 Task 2`、`PR-A12 Task 3` 的 5 步执行循环全部勾为完成
+- Current outcome:
+  - `PR-A12 Task 3`：offline migration owner 已从 `schema.py` 收口到 `tg_bot/storage/migrations/offline.py`
+  - `schema.py` 继续变薄，但离线历史库兼容语义保持不变
+
+## Test / Command Results（2026-04-03 PR-A11 / PR-A12 storage migrations）
+| Command | Actual | Status |
+|---------|--------|--------|
+| `PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/unit/test_storage_migration_registry.py` | passed | ✓ |
+| `PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/unit/test_storage_migration_registry.py tests/unit/test_share_map_compatibility_observability_prc.py tests/unit/test_storage_schema_pr5.py` | passed | ✓ |
+| `PYTHONPATH=. .venv/bin/python3.12 -m ruff check tg_bot/storage/schema.py tg_bot/storage/migrations/__init__.py tg_bot/storage/migrations/share_map.py tests/unit/test_storage_migration_registry.py tests/unit/test_share_map_compatibility_observability_prc.py` | passed | ✓ |
+| `PYTHONPATH=. .venv/bin/python3.12 -m py_compile tg_bot/storage/schema.py tg_bot/storage/migrations/__init__.py tg_bot/storage/migrations/share_map.py tests/unit/test_storage_migration_registry.py tests/unit/test_share_map_compatibility_observability_prc.py` | passed | ✓ |
+| `git diff --check` | passed | ✓ |
+| `PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/unit/test_storage_migration_registry.py tests/unit/test_storage_schema_pr5.py` | failed（先红后绿；红灯命中 `schema.py` 尚未 import offline 子模块） / passed | ✓ |
+| `PYTHONPATH=. .venv/bin/python3.12 -m ruff check tg_bot/storage/schema.py tg_bot/storage/migrations/__init__.py tg_bot/storage/migrations/offline.py tests/unit/test_storage_migration_registry.py` | passed | ✓ |
+| `PYTHONPATH=. .venv/bin/python3.12 -m py_compile tg_bot/storage/schema.py tg_bot/storage/migrations/__init__.py tg_bot/storage/migrations/offline.py tests/unit/test_storage_migration_registry.py` | passed | ✓ |
+| `git diff --check` | passed | ✓ |
