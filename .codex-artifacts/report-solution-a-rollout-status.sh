@@ -7,6 +7,7 @@ ARTIFACT_DIR="${ROOT_DIR}/.codex-artifacts"
 BRANCH="codex/solution-a-rollout-finish"
 BUNDLE_FILE="${ARTIFACT_DIR}/solution-a-rollout-finish.bundle"
 ARCHIVE_FILE="${ARTIFACT_DIR}/solution-a-rollout-delivery.tar.gz"
+MANIFEST_FILE="${ARTIFACT_DIR}/solution-a-rollout-manifest.json"
 
 file_size() {
   local path="$1"
@@ -38,5 +39,6 @@ bundle 大小(字节): $(file_size "${BUNDLE_FILE}")
 整包大小(字节): $(file_size "${ARCHIVE_FILE}")
 远端状态: ${remote_summary}
 校验清单: ${ARTIFACT_DIR}/SHA256SUMS
+机器清单: ${MANIFEST_FILE}
 交付说明: ${ARTIFACT_DIR}/DELIVERY.md
 EOF

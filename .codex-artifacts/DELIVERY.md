@@ -36,6 +36,11 @@
    - 脚本：`.codex-artifacts/report-solution-a-rollout-status.sh`
    - 动作：输出当前分支头、bundle 头、附件大小、远端配置状态
 
+9. 机器清单
+   - 生成脚本：`.codex-artifacts/generate-solution-a-rollout-manifest.sh`
+   - 输出文件：`.codex-artifacts/solution-a-rollout-manifest.json`
+   - 动作：输出机器可读的 JSON 元数据，便于脚本集成或二次分发
+
 ## 方案 1：直接推送当前本地分支
 
 ```bash
@@ -104,6 +109,12 @@ git push -u origin codex/solution-a-rollout-finish
 
 ```bash
 /Users/dala/Desktop/项目/0322/SubNotifyHub/.codex-artifacts/report-solution-a-rollout-status.sh
+```
+
+如果需要把当前交付元数据给别的脚本消费，可以直接生成机器清单：
+
+```bash
+/Users/dala/Desktop/项目/0322/SubNotifyHub/.codex-artifacts/generate-solution-a-rollout-manifest.sh
 ```
 
 ## PR 建议

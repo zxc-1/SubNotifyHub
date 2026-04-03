@@ -16,3 +16,4 @@ dist/
 .codex-artifacts/*.bundle
 .codex-artifacts/*.bundle.lock
 .codex-artifacts/*.tar.gz
+.codex-artifacts/solution-a-rollout-manifest.json
