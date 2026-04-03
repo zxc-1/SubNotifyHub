@@ -13,6 +13,7 @@ CHECKSUM_TARGETS=(
   ".codex-artifacts/solution-a-rollout-finish-pr.md"
   ".codex-artifacts/push-solution-a-rollout-finish.sh"
   ".codex-artifacts/import-solution-a-rollout-finish.sh"
+  ".codex-artifacts/report-solution-a-rollout-status.sh"
   ".codex-artifacts/smoke-test-solution-a-rollout-import.sh"
   ".codex-artifacts/verify-solution-a-rollout-artifacts.sh"
   ".codex-artifacts/pack-solution-a-rollout-delivery.sh"

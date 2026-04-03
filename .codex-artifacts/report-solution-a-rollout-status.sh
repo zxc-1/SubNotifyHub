@@ -1,0 +1,42 @@
+#!/usr/bin/env bash
+
+set -euo pipefail
+
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+ARTIFACT_DIR="${ROOT_DIR}/.codex-artifacts"
+BRANCH="codex/solution-a-rollout-finish"
+BUNDLE_FILE="${ARTIFACT_DIR}/solution-a-rollout-finish.bundle"
+ARCHIVE_FILE="${ARTIFACT_DIR}/solution-a-rollout-delivery.tar.gz"
+
+file_size() {
+  local path="$1"
+  if [[ -f "${path}" ]]; then
+    wc -c < "${path}" | tr -d ' '
+  else
+    echo "missing"
+  fi
+}
+
+bundle_head="missing"
+if [[ -f "${BUNDLE_FILE}" ]]; then
+  bundle_head="$(git bundle list-heads "${BUNDLE_FILE}" | awk 'NR==1 {print $1}')"
+fi
+
+remote_summary="未配置远端"
+if git -C "${ROOT_DIR}" remote | grep -q .; then
+  remote_summary="$(git -C "${ROOT_DIR}" remote -v | paste -sd ';' -)"
+fi
+
+cat <<EOF
+仓库路径: ${ROOT_DIR}
+当前分支: $(git -C "${ROOT_DIR}" rev-parse --abbrev-ref HEAD)
+当前提交: $(git -C "${ROOT_DIR}" rev-parse HEAD)
+核心 rollout 提交: 9799621
+bundle 分支: ${BRANCH}
+bundle 提交: ${bundle_head}
+bundle 大小(字节): $(file_size "${BUNDLE_FILE}")
+整包大小(字节): $(file_size "${ARCHIVE_FILE}")
+远端状态: ${remote_summary}
+校验清单: ${ARTIFACT_DIR}/SHA256SUMS
+交付说明: ${ARTIFACT_DIR}/DELIVERY.md
+EOF

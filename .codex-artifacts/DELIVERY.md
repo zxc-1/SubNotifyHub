@@ -32,6 +32,10 @@
    - 脚本：`.codex-artifacts/smoke-test-solution-a-rollout-import.sh`
    - 动作：导入 bundle 到临时目录，并核对导入后的分支与提交头
 
+8. 状态报告
+   - 脚本：`.codex-artifacts/report-solution-a-rollout-status.sh`
+   - 动作：输出当前分支头、bundle 头、附件大小、远端配置状态
+
 ## 方案 1：直接推送当前本地分支
 
 ```bash
@@ -94,6 +98,12 @@ git push -u origin codex/solution-a-rollout-finish
 
 ```bash
 /Users/dala/Desktop/项目/0322/SubNotifyHub/.codex-artifacts/refresh-solution-a-rollout-artifacts.sh
+```
+
+如果要先看当前交付到底刷新到了哪一步，可以直接看状态报告：
+
+```bash
+/Users/dala/Desktop/项目/0322/SubNotifyHub/.codex-artifacts/report-solution-a-rollout-status.sh
 ```
 
 ## PR 建议
