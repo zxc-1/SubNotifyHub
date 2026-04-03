@@ -8,11 +8,11 @@ from typing import Dict, List, Optional
 from core.logging import get_biz_logger
 from core.task_registry import TaskRegistry, create_task_logged
 from domain.events import NotificationJob
+from domain.models import NotificationContent
 from settings.runtime import get_settings
 
 from ..episode_agg import format_episode_keys
 from ..metrics import metrics
-from domain.models import NotificationContent
 from .base import Notifier
 
 biz = get_biz_logger(__name__)

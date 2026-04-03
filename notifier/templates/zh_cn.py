@@ -3,6 +3,7 @@ from __future__ import annotations
 from typing import Optional
 
 from domain.models import LocalMeta, MediaInfo, NfoMeta, TmdbMeta
+
 from .zh_cn_av import render_av_notification
 from .zh_cn_movie import render_movie_notification
 from .zh_cn_series import render_series_notification

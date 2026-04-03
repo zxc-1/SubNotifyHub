@@ -11,12 +11,12 @@ import httpx
 from core.exceptions.base import ExternalServiceError
 from core.logging import get_biz_logger
 from core.suppress import suppress
+from domain.models import NotificationContent
 from ports.telegram import TelegramCaller
 from settings.runtime import get_settings
 from settings.timeouts import TimeoutCategory, get_timeout
 from settings.urls import get_telegram_api_url
 
-from domain.models import NotificationContent
 from ..notifiers.base import Notifier
 from ..notifiers.registry import register
 from .flow_types import TelegramSendContext
