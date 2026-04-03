@@ -11,8 +11,13 @@ refactor: complete solution a rollout
 ## Branch / Commit
 
 - Branch: `codex/solution-a-rollout-finish`
-- Deliverable HEAD: `d47f766` `docs: trim delivery guide formatting`
 - Core rollout commit: `9799621` `refactor: complete solution a rollout`
+- Local delivery follow-up commits:
+  - `0f9bc38` `chore: ignore local rollout bundles`
+  - `e549d3a` `docs: add local rollout import guide`
+  - `d47f766` `docs: trim delivery guide formatting`
+  - `f9eb8a4` `docs: refresh local rollout artifacts`
+- 当前分支头提交可用 `git rev-parse --short HEAD` 查询
 
 ## Test Plan
 
