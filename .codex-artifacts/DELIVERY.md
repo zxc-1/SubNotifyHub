@@ -24,6 +24,10 @@
    - 打包脚本：`.codex-artifacts/pack-solution-a-rollout-delivery.sh`
    - 输出文件：`.codex-artifacts/solution-a-rollout-delivery.tar.gz`
 
+6. 一键刷新
+   - 刷新脚本：`.codex-artifacts/refresh-solution-a-rollout-artifacts.sh`
+   - 动作：重算 `SHA256SUMS`、重建 bundle、执行完整性校验、重新生成整包交付
+
 ## 方案 1：直接推送当前本地分支
 
 ```bash
@@ -74,6 +78,12 @@ git push -u origin codex/solution-a-rollout-finish
 
 ```bash
 /Users/dala/Desktop/项目/0322/SubNotifyHub/.codex-artifacts/pack-solution-a-rollout-delivery.sh
+```
+
+如果本地又补了新的交付说明或脚本，建议直接一键刷新：
+
+```bash
+/Users/dala/Desktop/项目/0322/SubNotifyHub/.codex-artifacts/refresh-solution-a-rollout-artifacts.sh
 ```
 
 ## PR 建议

@@ -1,5 +1,7 @@
+756fd80fe3945f6d252724938b494a565cf6aff82aa8852de47a02517aa443cd  .codex-artifacts/DELIVERY.md
 31cb4dbbad544304eed9498a9036d1bf71437341a3e1e965692ac38d5074d15c  .codex-artifacts/solution-a-rollout-finish-pr.md
 a4f489d3972b2651d623b1c5dc5552bffa9d99979a6b66942ff0f3e0cc1e5cc9  .codex-artifacts/push-solution-a-rollout-finish.sh
 899f076a59cc297a84c19e2610e7160caea55380e8ccb25ebef309f9c577d768  .codex-artifacts/import-solution-a-rollout-finish.sh
-a9dcbbe8d4fe5b7c83baa0f72ac4eaacaa70aa4255e9d2bf0de51ffe05f857af  .codex-artifacts/DELIVERY.md
 9c90780d33bdc60289cd557b1bbf9754c17b97839f815ac6da0f25ec4f43feb7  .codex-artifacts/verify-solution-a-rollout-artifacts.sh
+ae6d7e83b451080cf8e1e6383f2c9da62ba2f70b42d5da92215581b1114337b7  .codex-artifacts/pack-solution-a-rollout-delivery.sh
+f7c320e648d8770d9f4cbe7a7671f35956b4c3eee9b81401603029d90d473556  .codex-artifacts/refresh-solution-a-rollout-artifacts.sh
