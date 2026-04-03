@@ -4,7 +4,10 @@
 
 1. 代码分支
    - Branch: `codex/solution-a-rollout-finish`
-   - Commits:
+   - 当前 HEAD: `d47f766` `docs: trim delivery guide formatting`
+   - 最近提交:
+     - `d47f766` `docs: trim delivery guide formatting`
+     - `e549d3a` `docs: add local rollout import guide`
      - `0f9bc38` `chore: ignore local rollout bundles`
      - `76a58d0` `docs: add local rollout delivery artifacts`
      - `9799621` `refactor: complete solution a rollout`
@@ -14,6 +17,7 @@
 
 3. 可搬运 bundle
    - 文件：`.codex-artifacts/solution-a-rollout-finish.bundle`
+   - 目标提交：`d47f766`
 
 ## 方案 1：直接推送当前本地分支
 

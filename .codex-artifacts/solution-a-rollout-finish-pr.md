@@ -11,7 +11,8 @@ refactor: complete solution a rollout
 ## Branch / Commit
 
 - Branch: `codex/solution-a-rollout-finish`
-- Commit: `9799621` `refactor: complete solution a rollout`
+- Deliverable HEAD: `d47f766` `docs: trim delivery guide formatting`
+- Core rollout commit: `9799621` `refactor: complete solution a rollout`
 
 ## Test Plan
 
@@ -23,3 +24,6 @@ refactor: complete solution a rollout
 
 - 当前仓库尚未配置 `origin`，因此本轮未执行远端推送与 PR 创建
 - 已额外导出本地 bundle：`.codex-artifacts/solution-a-rollout-finish.bundle`
+- 交付附件补充提交：
+  - `e549d3a` `docs: add local rollout import guide`
+  - `d47f766` `docs: trim delivery guide formatting`
