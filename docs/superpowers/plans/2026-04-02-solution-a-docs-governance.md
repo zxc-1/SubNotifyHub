@@ -26,7 +26,7 @@
 - Modify: `findings.md`
 - Modify: `progress.md`
 
-- [ ] **Step 1: 写失败测试，锁定 active ledger 不得继续列出已退场 shim**
+- [x] **Step 1: 写失败测试，锁定 active ledger 不得继续列出已退场 shim**
 
 ```python
 from pathlib import Path
@@ -39,12 +39,12 @@ def test_active_ledger_does_not_list_removed_shims_as_active() -> None:
     assert "notifier/config.py" not in active
 ```
 
-- [ ] **Step 2: 跑定向测试确认现在会红**
+- [x] **Step 2: 跑定向测试确认现在会红**
 
 Run: `pytest -q tests/contract/test_removed_deprecated_shims.py`
 Expected: FAIL，active ledger 仍把 `CD-004 / CD-005 / CD-006` 记在 active 区
 
-- [ ] **Step 3: 写最小实现**
+- [x] **Step 3: 写最小实现**
 
 ```markdown
 ## docs/compatibility-debt-ledger.md
@@ -60,12 +60,12 @@ Expected: FAIL，active ledger 仍把 `CD-004 / CD-005 / CD-006` 记在 active �
 - 追加一条 `PR-A0` 记录，说明这次只修文档真相源，不触碰 shim 运行时边界
 ```
 
-- [ ] **Step 4: 复跑定向测试**
+- [x] **Step 4: 复跑定向测试**
 
 Run: `pytest -q tests/contract/test_removed_deprecated_shims.py`
 Expected: PASS
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```bash
 git add tests/contract/test_removed_deprecated_shims.py docs/compatibility-debt-ledger.md findings.md progress.md
@@ -80,7 +80,7 @@ git commit -m "docs: align active compatibility ledger with removed shims"
 - Modify: `findings.md`
 - Modify: `progress.md`
 
-- [ ] **Step 1: 写失败测试，锁定 active / archive / removed 文案边界**
+- [x] **Step 1: 写失败测试，锁定 active / archive / removed 文案边界**
 
 ```python
 from pathlib import Path
@@ -100,12 +100,12 @@ def test_active_ledger_does_not_re_describe_removed_entries_as_active() -> None:
         assert marker not in active
 ```
 
-- [ ] **Step 2: 跑定向测试确认边界尚未锁死**
+- [x] **Step 2: 跑定向测试确认边界尚未锁死**
 
 Run: `pytest -q tests/contract/test_docs_compat_ledger_consistency.py`
 Expected: FAIL
 
-- [ ] **Step 3: 写最小实现**
+- [x] **Step 3: 写最小实现**
 
 ```python
 from pathlib import Path
@@ -123,12 +123,12 @@ def test_active_ledger_does_not_re_describe_removed_entries_as_active() -> None:
 
 同时把 `docs/compatibility-debt-ledger.md` 里的 active 文案统一成“当前仍保留的 compat / fallback / alias 风险”，不要再混入 archive/retired 语义。
 
-- [ ] **Step 4: 复跑 docs contract**
+- [x] **Step 4: 复跑 docs contract**
 
 Run: `pytest -q tests/contract/test_docs_compat_ledger_consistency.py tests/contract/test_removed_deprecated_shims.py`
 Expected: PASS
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```bash
 git add tests/contract/test_docs_compat_ledger_consistency.py docs/compatibility-debt-ledger.md findings.md progress.md
