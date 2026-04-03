@@ -28,9 +28,7 @@ Design note (重要)
 from __future__ import annotations
 
 from functools import lru_cache
-from typing import Any, Optional
-
-from pydantic import ValidationError as PydanticValidationError
+from typing import Optional
 
 from core.logging import get_biz_logger
 from settings.runtime_binding import (
@@ -40,7 +38,9 @@ from settings.runtime_binding import (
     get_settings_optional,
     reset_settings,
 )
+from settings.runtime_health import get_settings_load_errors, in_safe_mode, record_settings_build_failure, record_settings_build_success
 from settings.runtime_reload import SettingsBus, get_settings_bus
+from settings.runtime_rescue import build_settings_best_effort, build_settings_or_raise, construct_rescue_settings, format_settings_error
 
 from .all import Settings
 from .env_sources import invalidate_dotenv_cache
@@ -49,133 +49,21 @@ biz = get_biz_logger(__name__)
 
 _RUNTIME_BINDING_EXPORTS = (SettingsProxy, bind_settings, reset_settings, get_settings_optional)
 _RUNTIME_RELOAD_EXPORTS = (SettingsBus, get_settings_bus)
+_RUNTIME_HEALTH_EXPORTS = (get_settings_load_errors, in_safe_mode)
+_RUNTIME_RESCUE_EXPORTS = (
+    construct_rescue_settings,
+    build_settings_best_effort,
+    build_settings_or_raise,
+    format_settings_error,
+)
 _SETTINGS_SINGLETON: Optional[SettingsProxy] = None
-
-
-# ---------------------------------------------------------------------------
-# Safe-mode / last-known-good tracking (for UI/health)
-# ---------------------------------------------------------------------------
-
-_SETTINGS_LAST_GOOD: Settings | None = None
-_SETTINGS_LOAD_ERRORS: list[str] = []
-_SETTINGS_SAFE_MODE: bool = False
-
-
-def get_settings_load_errors() -> list[str]:
-    """Return latest settings load/validation errors (for /health)."""
-    return list(_SETTINGS_LOAD_ERRORS)
-
-
-def in_safe_mode() -> bool:
-    """Whether we are currently using last-known-good/rescue settings."""
-    return bool(_SETTINGS_SAFE_MODE)
-
-
-def _clip(s: Any, *, max_len: int = 220) -> str:
-    raw = str(s or "")
-    raw = raw.replace("\n", "\\n")
-    if len(raw) <= max_len:
-        return raw
-    return raw[: max(0, max_len - 1)] + "…"
-
-
-def _format_settings_error(e: Exception, *, limit: int = 10) -> list[str]:
-    """Convert exceptions into human-friendly error strings."""
-    if isinstance(e, PydanticValidationError):
-        out: list[str] = []
-        try:
-            for it in (e.errors() or [])[:limit]:
-                loc = ".".join(str(x) for x in (it.get("loc") or []) if x not in ("__root__",))
-                msg = str(it.get("msg") or "").strip()
-                if loc:
-                    out.append(f"{loc}: {msg}")
-                else:
-                    out.append(msg or str(it))
-        except Exception:
-            # fall back to repr
-            out = [str(e)]
-        return out or [str(e)]
-    return [f"{type(e).__name__}: {e}"]
-
-
-def _construct_rescue_settings(*, overrides: dict[str, Any] | None = None) -> Settings:
-    """Construct a Settings object filled with defaults, bypassing validation.
-
-    用于“配置完全无法解析”的救援模式，保证进程能启动、UI 可用。
-    """
-
-    data: dict[str, Any] = {}
-    try:
-        for name, f in getattr(Settings, "model_fields", {}).items():  # pydantic v2
-            try:
-                data[name] = f.get_default(call_default_factory=True)
-            except Exception as exc:
-                biz.warn_once(
-                    "⚠️ 获取 Settings 默认值失败：该字段将跳过并继续构建救援配置。",
-                    key=f"runtime:rescue_default:{name}",
-                    site="settings.runtime._construct_rescue_settings",
-                    field=name,
-                    exc=exc,
-                )
-    except Exception:
-        # As a last resort, construct empty (still better than crashloop)
-        data = {}
-
-    if overrides:
-        data.update(dict(overrides))
-
-    try:
-        return Settings.model_construct(**data)
-    except Exception as e:
-        biz.fail("构建救援 Settings 失败（将返回空 model_construct）。建议：请查看 traceback 定位原因并修复后重试；如是升级引入请考虑回滚。", exc=e)
-        return Settings.model_construct()  # type: ignore[call-arg]
-
-
-def _build_settings_or_raise() -> Settings:
-    """Strict build: may raise (used by admin save for rollback)."""
-    s = Settings()
-    s.validate_required()
-    return s
-
-
-def _build_settings_best_effort() -> Settings:
-    """Best-effort build: never raises; returns last-good/rescue on failure."""
-
-    global _SETTINGS_LAST_GOOD, _SETTINGS_LOAD_ERRORS, _SETTINGS_SAFE_MODE
-
-    try:
-        s = _build_settings_or_raise()
-        _SETTINGS_LAST_GOOD = s
-        _SETTINGS_LOAD_ERRORS = []
-        _SETTINGS_SAFE_MODE = False
-        return s
-    except Exception as e:
-        errs = _format_settings_error(e)
-        _SETTINGS_LOAD_ERRORS = errs
-        _SETTINGS_SAFE_MODE = True
-
-        if _SETTINGS_LAST_GOOD is not None:
-            biz.warn(
-                "⚠️ 配置加载失败：已自动回退到最后一次成功配置（last-known-good），应用不会退出。"
-                "建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。"
-                "请进入管理后台检查并修复配置项格式（尤其是列表/URL/数字类型）。",
-                错误预览=errs[:5],
-            )
-            return _SETTINGS_LAST_GOOD
-
-        biz.warn(
-            "⚠️ 配置加载失败：当前没有可用的历史配置，已进入救援模式（仅保证管理页面可用）。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。"
-            "请尽快通过管理后台修复配置并保存。",
-            错误预览=errs[:5],
-        )
-        return _construct_rescue_settings(overrides={"APP_ROLE": "api", "CONFIG_STRICT": False})
 
 
 @lru_cache()
 def _load_settings() -> Settings:
     """Build Settings (best-effort)."""
 
-    return _build_settings_best_effort()
+    return build_settings_best_effort()
 
 
 def set_settings(settings: Settings | SettingsProxy | None) -> None:
@@ -244,17 +132,16 @@ def reload_settings_strict() -> None:
     - 不会影响进程存活：异常应由调用方捕获并返回给用户
     """
 
-    global _SETTINGS_SINGLETON, _SETTINGS_LAST_GOOD, _SETTINGS_LOAD_ERRORS, _SETTINGS_SAFE_MODE
+    global _SETTINGS_SINGLETON
 
     _load_settings.cache_clear()
     invalidate_dotenv_cache()
 
     try:
-        s = _build_settings_or_raise()
+        s = build_settings_or_raise()
     except Exception as e:
-        errs = _format_settings_error(e)
-        _SETTINGS_LOAD_ERRORS = errs
-        _SETTINGS_SAFE_MODE = True
+        errs = format_settings_error(e)
+        record_settings_build_failure(errs)
         biz.fail(
             "❌ 配置校验失败：新配置无法生效（请修复后再保存）。"
             "常见原因：列表字段格式错误、数字字段非数字、URL 缺少协议等。"
@@ -264,9 +151,7 @@ def reload_settings_strict() -> None:
         )
         raise
 
-    _SETTINGS_LAST_GOOD = s
-    _SETTINGS_LOAD_ERRORS = []
-    _SETTINGS_SAFE_MODE = False
+    record_settings_build_success(s)
 
     if _SETTINGS_SINGLETON is None:
         _SETTINGS_SINGLETON = SettingsProxy(s)

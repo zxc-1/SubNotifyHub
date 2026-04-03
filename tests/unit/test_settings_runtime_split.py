@@ -28,6 +28,29 @@ def test_runtime_module_imports_reload_bus() -> None:
     assert runtime.get_settings_bus.__module__ == "settings.runtime_reload"
 
 
+def test_runtime_module_imports_rescue_builder() -> None:
+    text = Path("settings/runtime.py").read_text(encoding="utf-8")
+
+    assert "from settings.runtime_rescue import" in text
+    assert "construct_rescue_settings" in text
+    assert "build_settings_best_effort" in text
+    assert "def _construct_rescue_settings" not in text
+    assert "def _build_settings_best_effort" not in text
+    assert "def _build_settings_or_raise" not in text
+    assert runtime.construct_rescue_settings.__module__ == "settings.runtime_rescue"
+    assert runtime.build_settings_best_effort.__module__ == "settings.runtime_rescue"
+
+
+def test_runtime_module_imports_health_state() -> None:
+    text = Path("settings/runtime.py").read_text(encoding="utf-8")
+
+    assert "from settings.runtime_health import get_settings_load_errors, in_safe_mode" in text
+    assert "def get_settings_load_errors" not in text
+    assert "def in_safe_mode" not in text
+    assert runtime.get_settings_load_errors.__module__ == "settings.runtime_health"
+    assert runtime.in_safe_mode.__module__ == "settings.runtime_health"
+
+
 def test_runtime_get_settings_prefers_bound_settings() -> None:
     original = runtime.get_settings()
     injected = SettingsProxy(original.unwrap())
