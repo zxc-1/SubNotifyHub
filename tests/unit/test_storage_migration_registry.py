@@ -37,3 +37,13 @@ def test_schema_module_imports_hotlist_migrations() -> None:
     assert "HOTLIST_AUTO_STATE_BACKFILL" not in text
     assert "def _migrate_hotlist_auto_state" not in text
     assert schema._migrate_hotlist_auto_state.__module__ == "tg_bot.storage.migrations.hotlist"
+
+
+def test_schema_module_imports_failed_update_migrations() -> None:
+    from pathlib import Path
+
+    text = Path("tg_bot/storage/schema.py").read_text(encoding="utf-8")
+
+    assert "from tg_bot.storage.migrations.failed_updates import" in text
+    assert "def _migrate_failed_update_columns" not in text
+    assert schema._migrate_failed_update_columns.__module__ == "tg_bot.storage.migrations.failed_updates"

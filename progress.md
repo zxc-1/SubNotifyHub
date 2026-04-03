@@ -2966,6 +2966,26 @@
   - `PR-A13 Task 4`：hotlist migration owner 已从 `schema.py` 收口到 `tg_bot/storage/migrations/hotlist.py`
   - `schema.py` 不再继续承载 hotlist 的回填 SQL 与迁移实现
 
+### Phase 5: 抽出 `failed_updates` migration
+- **Status:** complete
+- Actions taken:
+  - 更新 `tests/unit/test_storage_migration_registry.py`
+    - 先补 `test_schema_module_imports_failed_update_migrations()`，锁定 `schema.py` 必须 import `tg_bot.storage.migrations.failed_updates`
+    - 锁定 `def _migrate_failed_update_columns` 不得继续留在 `schema.py`
+    - 锁定 `schema._migrate_failed_update_columns.__module__` 必须指向 `tg_bot.storage.migrations.failed_updates`
+  - 新增 `tg_bot/storage/migrations/failed_updates.py`
+    - 收走 `_migrate_failed_update_columns(...)`
+    - 保留 `failed_update.trace` 补列逻辑与原有 `biz.warn_once(...)` 文案
+  - 更新 `tg_bot/storage/migrations/__init__.py`
+    - 将 `failed_updates` owner 注册到 `MIGRATION_REGISTRY["failed_updates"]`
+  - 更新 `tg_bot/storage/schema.py`
+    - 改成只 import + 调用 failed-update owner，移除本地实现
+  - 更新 `docs/superpowers/plans/2026-04-02-solution-a-storage-migrations.md`
+    - 将 `PR-A13 Task 5` 的 5 步执行循环全部勾为完成
+- Current outcome:
+  - `PR-A13 Task 5`：failed-update migration owner 已从 `schema.py` 收口到 `tg_bot/storage/migrations/failed_updates.py`
+  - `failed_update.trace` 历史迁移与 warning 文案继续保持原语义
+
 ## Test / Command Results（2026-04-03 PR-A11 / PR-A12 storage migrations）
 | Command | Actual | Status |
 |---------|--------|--------|
@@ -2981,4 +3001,8 @@
 | `PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/unit/test_storage_migration_registry.py tests/unit/test_webhook_outbox_shadow_migration.py` | failed（先红后绿；红灯命中 `schema.py` 尚未 import hotlist 子模块） / passed | ✓ |
 | `PYTHONPATH=. .venv/bin/python3.12 -m ruff check tg_bot/storage/schema.py tg_bot/storage/migrations/__init__.py tg_bot/storage/migrations/hotlist.py tests/unit/test_storage_migration_registry.py` | passed | ✓ |
 | `PYTHONPATH=. .venv/bin/python3.12 -m py_compile tg_bot/storage/schema.py tg_bot/storage/migrations/__init__.py tg_bot/storage/migrations/hotlist.py tests/unit/test_storage_migration_registry.py` | passed | ✓ |
+| `git diff --check` | passed | ✓ |
+| `PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/unit/test_storage_migration_registry.py tests/unit/test_storage_schema_pr5.py tests/unit/test_webhook_outbox_shadow_migration.py` | failed（先红后绿；红灯命中 `schema.py` 尚未 import failed_updates 子模块） / passed | ✓ |
+| `PYTHONPATH=. .venv/bin/python3.12 -m ruff check tg_bot/storage/schema.py tg_bot/storage/migrations/__init__.py tg_bot/storage/migrations/failed_updates.py tests/unit/test_storage_migration_registry.py` | passed | ✓ |
+| `PYTHONPATH=. .venv/bin/python3.12 -m py_compile tg_bot/storage/schema.py tg_bot/storage/migrations/__init__.py tg_bot/storage/migrations/failed_updates.py tests/unit/test_storage_migration_registry.py` | passed | ✓ |
 | `git diff --check` | passed | ✓ |

@@ -9,6 +9,7 @@ import sqlite3
 
 from core.logging import get_biz_logger
 from tg_bot.storage.migrations import MIGRATION_REGISTRY
+from tg_bot.storage.migrations.failed_updates import _migrate_failed_update_columns
 from tg_bot.storage.migrations.hotlist import _migrate_hotlist_auto_state
 from tg_bot.storage.migrations.offline import (
     _ensure_legacy_offline_seen_index,
@@ -38,6 +39,7 @@ _OFFLINE_MIGRATION_EXPORTS = (
     _migrate_pending_offline_dup_columns,
 )
 _HOTLIST_MIGRATION_EXPORTS = (_migrate_hotlist_auto_state,)
+_FAILED_UPDATE_MIGRATION_EXPORTS = (_migrate_failed_update_columns,)
 
 CORE_TABLE_STATEMENTS = (
     """
@@ -428,17 +430,3 @@ def _ensure_columns(
 
 def _table_columns(conn: sqlite3.Connection, table: str) -> set[str]:
     return {row[1] for row in conn.execute(f"PRAGMA table_info({table})").fetchall()}
-
-
-def _migrate_failed_update_columns(conn: sqlite3.Connection) -> None:
-    try:
-        cols = _table_columns(conn, "failed_update")
-        if "trace" not in cols:
-            conn.execute("ALTER TABLE failed_update ADD COLUMN trace TEXT")
-    except Exception:
-        biz.warn_once(
-            "⚠️ 非关键异常已忽略：ℹ️ failed_update trace 列迁移已抑制：无法添加堆栈跟踪列。"
-            "可能原因：列已存在或数据库被锁定。"
-            "影响：失败更新记录将不包含完整堆栈信息。"
-            "建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
-        )

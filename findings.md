@@ -1878,3 +1878,8 @@
 
 - `PR-A13`：`tg_bot/storage/migrations/hotlist.py` 已接管 `HOTLIST_AUTO_STATE_BACKFILL` 和 `_migrate_hotlist_auto_state(...)`，`schema.py` 只保留 import + 调度，不再继续兼任 hotlist 回填 owner。
 - `PR-A13`：这刀真正保住的是 `douban_hotlist_auto_state -> douban_hotlist_auto_state_v2` 的历史回填语义和原有 `biz.warn_once(...)` 降级口径，后面谁要改自动订阅重试状态迁移，不用再去入口模块里翻 SQL 常量。
+
+## 2026-04-03：PR-A13 failed-update migrations
+
+- `PR-A13`：`tg_bot/storage/migrations/failed_updates.py` 已接管 `_migrate_failed_update_columns(...)`，`schema.py` 不再继续持有 `failed_update.trace` 的补列实现。
+- `PR-A13`：这刀虽然小，但它把 `failed_update` 的 warning 文案和 trace 列兜底迁移从入口模块里剥出来了，后面再改失败更新表迁移，不会顺手把 `schema.py` 又养回大胖子。
