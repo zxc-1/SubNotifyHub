@@ -1883,3 +1883,8 @@
 
 - `PR-A13`：`tg_bot/storage/migrations/failed_updates.py` 已接管 `_migrate_failed_update_columns(...)`，`schema.py` 不再继续持有 `failed_update.trace` 的补列实现。
 - `PR-A13`：这刀虽然小，但它把 `failed_update` 的 warning 文案和 trace 列兜底迁移从入口模块里剥出来了，后面再改失败更新表迁移，不会顺手把 `schema.py` 又养回大胖子。
+
+## 2026-04-03：PR-A13 thin tg storage schema migration entrypoint
+
+- `PR-A13`：`tg_bot/storage/schema.py` 现在只保留核心建表 / 建索引、`pending_choice` 本地列迁移、连接初始化入口，以及 `for migration_group in MIGRATION_REGISTRY.values()` 这层统一编排；`share_map / offline / hotlist / failed_updates` 已不再通过入口模块直连 import。
+- `PR-A13`：这一步真正收掉的是“虽然模块拆了，但 `schema.py` 还偷偷半持有 owner”的假瘦身状态；现在迁移真相源已经回到 registry + 子模块，测试也同步改成直接盯 registry 和真实 owner，不再对旧 façade 产生依赖幻觉。

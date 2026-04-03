@@ -318,7 +318,7 @@ git commit -m "refactor: extract failed-update migrations"
 - Modify: `tg_bot/storage/schema.py`
 - Modify: `tests/unit/test_storage_migration_registry.py`
 
-- [ ] **Step 1: 写失败测试，锁定 `schema.py` 只保留 registry 调用**
+- [x] **Step 1: 写失败测试，锁定 `schema.py` 只保留 registry 调用**
 
 ```python
 from pathlib import Path
@@ -330,12 +330,12 @@ def test_schema_module_only_wires_migration_registry() -> None:
     assert "for migration in MIGRATION_REGISTRY" in text
 ```
 
-- [ ] **Step 2: 跑定向测试确认 `schema.py` 仍然过胖**
+- [x] **Step 2: 跑定向测试确认 `schema.py` 仍然过胖**
 
 Run: `pytest -q tests/unit/test_storage_migration_registry.py`
 Expected: FAIL
 
-- [ ] **Step 3: 写最小实现**
+- [x] **Step 3: 写最小实现**
 
 ```python
 from tg_bot.storage.migrations import MIGRATION_REGISTRY
@@ -349,12 +349,12 @@ def ensure_migration_markers(conn: sqlite3.Connection) -> None:
 
 `schema.py` 最终只保留 core table/index 建表逻辑、registry 调用和连接初始化入口。
 
-- [ ] **Step 4: 复跑 storage 全链回归**
+- [x] **Step 4: 复跑 storage 全链回归**
 
 Run: `pytest -q tests/unit/test_storage_migration_registry.py tests/unit/test_storage_schema_pr5.py tests/unit/test_share_map_compatibility_observability_prc.py tests/unit/test_webhook_outbox_shadow_migration.py`
 Expected: PASS
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```bash
 git add tg_bot/storage/schema.py tests/unit/test_storage_migration_registry.py

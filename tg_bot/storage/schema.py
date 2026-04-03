@@ -9,37 +9,11 @@ import sqlite3
 
 from core.logging import get_biz_logger
 from tg_bot.storage.migrations import MIGRATION_REGISTRY
-from tg_bot.storage.migrations.failed_updates import _migrate_failed_update_columns
-from tg_bot.storage.migrations.hotlist import _migrate_hotlist_auto_state
-from tg_bot.storage.migrations.offline import (
-    _ensure_legacy_offline_seen_index,
-    _migrate_offline_seen_columns,
-    _migrate_pending_offline_dup_columns,
-)
-from tg_bot.storage.migrations.share_map import (
-    _backfill_share_content_hash,
-    _rebuild_share_tmdb_map_if_needed,
-    ensure_share_map_columns,
-)
 
 from . import db as _db
 from .db import _release_conn
 
 biz = get_biz_logger(__name__)
-
-_MIGRATION_REGISTRY = MIGRATION_REGISTRY
-_SHARE_MAP_MIGRATION_EXPORTS = (
-    ensure_share_map_columns,
-    _backfill_share_content_hash,
-    _rebuild_share_tmdb_map_if_needed,
-)
-_OFFLINE_MIGRATION_EXPORTS = (
-    _ensure_legacy_offline_seen_index,
-    _migrate_offline_seen_columns,
-    _migrate_pending_offline_dup_columns,
-)
-_HOTLIST_MIGRATION_EXPORTS = (_migrate_hotlist_auto_state,)
-_FAILED_UPDATE_MIGRATION_EXPORTS = (_migrate_failed_update_columns,)
 
 CORE_TABLE_STATEMENTS = (
     """
@@ -355,8 +329,8 @@ def init_db() -> None:
         try:
             ensure_core_tables(conn)
             ensure_optional_columns(conn)
-            ensure_indexes(conn)
             ensure_migration_markers(conn)
+            ensure_indexes(conn)
             conn.commit()
             _db._DB_INITIALIZED = True
             _db._DB_INITIALIZED_FOR = db_path
@@ -379,11 +353,9 @@ def ensure_core_tables(conn: sqlite3.Connection) -> None:
 def ensure_indexes(conn: sqlite3.Connection) -> None:
     for statement in CORE_INDEX_STATEMENTS:
         conn.execute(statement)
-    _ensure_legacy_offline_seen_index(conn)
 
 
 def ensure_optional_columns(conn: sqlite3.Connection) -> None:
-    ensure_share_map_columns(conn)
     _ensure_columns(
         conn,
         table="pending_choice",
@@ -396,15 +368,12 @@ def ensure_optional_columns(conn: sqlite3.Connection) -> None:
         ),
         detail_message=("ℹ️ pending_choice 迁移已跳过：无法读取表结构信息。可能原因：表不存在或数据库文件损坏。影响：选择面板功能可能受限"),
     )
-    _migrate_offline_seen_columns(conn)
-    _migrate_pending_offline_dup_columns(conn)
-    _migrate_failed_update_columns(conn)
 
 
 def ensure_migration_markers(conn: sqlite3.Connection) -> None:
-    _backfill_share_content_hash(conn)
-    _rebuild_share_tmdb_map_if_needed(conn)
-    _migrate_hotlist_auto_state(conn)
+    for migration_group in MIGRATION_REGISTRY.values():
+        for migration in migration_group:
+            migration(conn)
 
 
 def _ensure_columns(

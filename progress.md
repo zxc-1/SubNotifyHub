@@ -2986,6 +2986,28 @@
   - `PR-A13 Task 5`：failed-update migration owner 已从 `schema.py` 收口到 `tg_bot/storage/migrations/failed_updates.py`
   - `failed_update.trace` 历史迁移与 warning 文案继续保持原语义
 
+### Phase 6: 薄化 `schema.py` 聚合入口
+- **Status:** complete
+- Actions taken:
+  - 重写 `tests/unit/test_storage_migration_registry.py`
+    - 保留 registry 域键断言
+    - 新增 registry 必须指向各子模块真实 owner 的断言
+    - 新增 `test_schema_module_only_wires_migration_registry()`，锁定 `schema.py` 必须通过 `for migration_group in MIGRATION_REGISTRY.values()` 做统一编排
+    - 同时锁定 `schema.py` 不得继续直连 import `share_map / offline / hotlist / failed_updates` 子模块
+  - 更新 `tg_bot/storage/schema.py`
+    - 移除对子模块 owner 的直接 import
+    - 移除 `_SHARE_MAP_MIGRATION_EXPORTS / _OFFLINE_MIGRATION_EXPORTS / _HOTLIST_MIGRATION_EXPORTS / _FAILED_UPDATE_MIGRATION_EXPORTS`
+    - 将 `ensure_migration_markers(conn)` 改为统一遍历 `MIGRATION_REGISTRY.values()`
+    - 将执行顺序调整为“core tables -> pending_choice 本地列迁移 -> registry migrations -> indexes”，避免旧库在 `last_ts` 索引处先炸
+  - 更新 `tests/unit/test_share_map_compatibility_observability_prc.py`
+    - share-map 观测测试改为直接调用 `share_map_migrations` 真实 owner，不再依赖 `schema` 过渡导出
+  - 更新 `docs/superpowers/plans/2026-04-02-solution-a-storage-migrations.md`
+    - 将 `PR-A13 Task 6` 的 5 步执行循环全部勾为完成
+- Current outcome:
+  - `PR-A13 Task 6`：`schema.py` 已收口为 storage migration 的薄编排入口
+  - `MIGRATION_REGISTRY` 现在成为 `share_map / offline / hotlist / failed_updates` 迁移执行的唯一聚合真相
+  - `2026-04-02-solution-a-storage-migrations.md` 的 6 个 task 已全部完成
+
 ## Test / Command Results（2026-04-03 PR-A11 / PR-A12 storage migrations）
 | Command | Actual | Status |
 |---------|--------|--------|
@@ -3005,4 +3027,9 @@
 | `PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/unit/test_storage_migration_registry.py tests/unit/test_storage_schema_pr5.py tests/unit/test_webhook_outbox_shadow_migration.py` | failed（先红后绿；红灯命中 `schema.py` 尚未 import failed_updates 子模块） / passed | ✓ |
 | `PYTHONPATH=. .venv/bin/python3.12 -m ruff check tg_bot/storage/schema.py tg_bot/storage/migrations/__init__.py tg_bot/storage/migrations/failed_updates.py tests/unit/test_storage_migration_registry.py` | passed | ✓ |
 | `PYTHONPATH=. .venv/bin/python3.12 -m py_compile tg_bot/storage/schema.py tg_bot/storage/migrations/__init__.py tg_bot/storage/migrations/failed_updates.py tests/unit/test_storage_migration_registry.py` | passed | ✓ |
+| `git diff --check` | passed | ✓ |
+| `PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/unit/test_storage_migration_registry.py` | failed（红灯命中 `schema.py` 仍未改成 registry 循环编排） | ✓ |
+| `PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/unit/test_storage_migration_registry.py tests/unit/test_storage_schema_pr5.py tests/unit/test_share_map_compatibility_observability_prc.py tests/unit/test_webhook_outbox_shadow_migration.py` | passed | ✓ |
+| `PYTHONPATH=. .venv/bin/python3.12 -m ruff check tg_bot/storage/schema.py tests/unit/test_storage_migration_registry.py tests/unit/test_share_map_compatibility_observability_prc.py` | passed | ✓ |
+| `PYTHONPATH=. .venv/bin/python3.12 -m py_compile tg_bot/storage/schema.py tests/unit/test_storage_migration_registry.py tests/unit/test_share_map_compatibility_observability_prc.py` | passed | ✓ |
 | `git diff --check` | passed | ✓ |
