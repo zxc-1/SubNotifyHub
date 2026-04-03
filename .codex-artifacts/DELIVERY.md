@@ -20,6 +20,10 @@
    - 校验脚本：`.codex-artifacts/verify-solution-a-rollout-artifacts.sh`
    - bundle 使用 `git bundle verify` 校验，不写死 SHA256，避免和分支最新提交互相套娃
 
+5. 一键打包
+   - 打包脚本：`.codex-artifacts/pack-solution-a-rollout-delivery.sh`
+   - 输出文件：`.codex-artifacts/solution-a-rollout-delivery.tar.gz`
+
 ## 方案 1：直接推送当前本地分支
 
 ```bash
@@ -64,6 +68,12 @@ git push -u origin codex/solution-a-rollout-finish
 
 ```bash
 /Users/dala/Desktop/项目/0322/SubNotifyHub/.codex-artifacts/verify-solution-a-rollout-artifacts.sh
+```
+
+如果要把整套交付附件一次性发走，可以直接打包：
+
+```bash
+/Users/dala/Desktop/项目/0322/SubNotifyHub/.codex-artifacts/pack-solution-a-rollout-delivery.sh
 ```
 
 ## PR 建议

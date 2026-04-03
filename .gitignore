@@ -14,3 +14,5 @@ __pycache__/
 dist/
 .venv/
 .codex-artifacts/*.bundle
+.codex-artifacts/*.bundle.lock
+.codex-artifacts/*.tar.gz
