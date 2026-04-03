@@ -1,6 +1,6 @@
 # Solution A Storage Migrations Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use Markdown checkboxes for tracking.
 
 **Goal:** 把 `tg_bot/storage/schema.py` 里堆成一锅的 migration 常量和函数拆成 registry + 分域模块，让 `schema.py` 回退为聚合入口。
 

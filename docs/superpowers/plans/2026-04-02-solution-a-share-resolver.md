@@ -1,6 +1,6 @@
 # Solution A Share Resolver Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use Markdown checkboxes for tracking.
 
 **Goal:** 继续把 share resolver 的 compat facade owner 从 `decide.py` 收回 `decision_rules.py` / `flow_types.py`，让 facade 只做 thin delegate。
 

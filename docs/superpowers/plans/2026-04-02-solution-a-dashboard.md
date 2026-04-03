@@ -1,6 +1,6 @@
 # Solution A Dashboard Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use Markdown checkboxes for tracking.
 
 **Goal:** 把 dashboard 的 Emby 拉取、service health 读取和 weekly assembler 从 `dashboard_service_loader.py` 拆出去，让 loader 只保留 orchestration。
 
