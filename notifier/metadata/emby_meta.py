@@ -5,7 +5,7 @@ from typing import List, Optional
 
 from core.logging import get_biz_logger
 
-from ..models import EmbyItem, LocalMeta
+from domain.models import EmbyItem, LocalMeta
 
 biz = get_biz_logger(__name__)
 

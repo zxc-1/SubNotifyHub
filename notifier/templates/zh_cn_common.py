@@ -4,7 +4,7 @@ from typing import List, Optional
 
 from settings.urls import get_imdb_url, get_tmdb_detail_url
 
-from ..models import MediaInfo, TmdbMeta
+from domain.models import MediaInfo, TmdbMeta
 from ..utils import fmt_size
 
 LINE = "-" * 40

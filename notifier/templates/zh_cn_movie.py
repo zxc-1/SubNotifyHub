@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import List, Optional
 
-from ..models import LocalMeta, MediaInfo, NfoMeta, TmdbMeta
+from domain.models import LocalMeta, MediaInfo, NfoMeta, TmdbMeta
 from .zh_cn_common import (
     LINE,
     build_imdb_url,

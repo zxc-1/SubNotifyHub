@@ -7,7 +7,7 @@ from typing import List, Optional
 
 from core.logging import get_biz_logger
 
-from ..models import NfoMeta, NfoRating
+from domain.models import NfoMeta, NfoRating
 
 biz = get_biz_logger(__name__)
 

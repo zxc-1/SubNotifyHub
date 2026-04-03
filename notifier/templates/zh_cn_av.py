@@ -4,7 +4,7 @@ import re
 from datetime import datetime
 from typing import List, Optional, Tuple
 
-from ..models import LocalMeta, MediaInfo, NfoMeta, NfoRating, TmdbMeta
+from domain.models import LocalMeta, MediaInfo, NfoMeta, NfoRating, TmdbMeta
 from .zh_cn_common import LINE, format_actors, truncate
 
 

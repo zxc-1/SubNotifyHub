@@ -11,7 +11,7 @@ from settings.runtime import get_settings
 from settings.urls import get_tmdb_image_url
 
 from ..metrics import metrics
-from ..models import EmbyItem, LocalMeta, TmdbMeta
+from domain.models import EmbyItem, LocalMeta, TmdbMeta
 
 biz = get_biz_logger(__name__)
 

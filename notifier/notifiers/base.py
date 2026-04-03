@@ -4,7 +4,7 @@ from abc import ABC, abstractmethod
 
 from core.logging import get_biz_logger
 
-from ..models import NotificationContent
+from domain.models import NotificationContent
 from .registry import register
 
 

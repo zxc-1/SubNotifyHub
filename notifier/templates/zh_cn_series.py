@@ -5,7 +5,7 @@ from typing import List, Optional
 
 from core.logging import get_biz_logger
 
-from ..models import LocalMeta, MediaInfo, NfoMeta, TmdbMeta
+from domain.models import LocalMeta, MediaInfo, NfoMeta, TmdbMeta
 from .zh_cn_common import (
     LINE,
     build_imdb_url,

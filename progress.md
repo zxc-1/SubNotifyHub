@@ -3165,3 +3165,37 @@
 |---------|--------|--------|
 | `PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/unit/test_dashboard_view_models_pr3.py` | passed | ✓ |
 | `PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/unit/test_scanner_sources_refactor.py tests/property/test_parallel_scan_properties.py tests/property/test_incremental_scan.py tests/unit/test_dedup_scan_store_pr8.py tests/unit/test_dedup_scanner_pr15.py` | passed | ✓ |
+
+## Session: 2026-04-03（deprecated shim 相对导入漏检补修）
+
+### Phase 1: 补齐相对导入 guardrail 并清理 notifier 内部残留旧入口
+- **Status:** complete
+- Actions taken:
+  - 先跑全量 `PYTHONPATH=. .venv/bin/python3.12 -m pytest -q`
+    - 红灯命中 `tests/contract / tests/integration / tests/property / tests/unit` 共 `19` 个 collection error
+    - 根因统一收口为：`notifier.models` 这个已删除 shim 仍被 `notifier` 包内部若干真实运行路径通过 `from .models ...` / `from ..models ...` 相对导入命中
+  - 先补红灯用例到 `tests/contract/test_no_deprecated_imports.py`
+    - 新增 `test_relative_deprecated_imports_are_detected(...)`
+    - 明确锁定 `notifier/hooked_notifier.py` 的 `from .models ...`
+    - 明确锁定 `notifier/telegram/telegram_notifier.py` 的 `from ..models ...`
+  - 再补 guardrail 根因修复
+    - 给 `check_file_for_deprecated_imports(...)` 新增相对导入解析，`ImportFrom(level>0)` 现在会还原成真实模块名再比对 deprecated 黑名单
+    - 违规输出现在会额外带上解析后的模块名，避免只看到源码行还得人工猜它到底命中了哪个旧入口
+  - 清理 `notifier` 包内部残留旧入口
+    - 将 `hooked_notifier.py`、`utils.py`、`metadata/*`、`notifiers/*`、`templates/*`、`telegram/telegram_notifier.py` 里仍指向已删除 `notifier.models` shim 的相对导入，统一切回 `domain.models`
+  - 复跑回归
+    - `tests/contract/test_no_deprecated_imports.py` 新增相对导入场景转绿
+    - 复跑 `tests/contract/test_removed_deprecated_shims.py`、`tests/contract/test_frontend_route_exists.py`、`tests/property/test_mask_sensitive_properties.py`
+    - 复跑 `tests/unit/test_delivery_notify_defaults.py`、`tests/unit/test_dispatch_pr5.py`、`tests/unit/test_mediainfo_pr_e3.py`、`tests/unit/test_notifier_pipeline_pr6.py`、`tests/unit/test_step_runner.py`
+    - 最后再跑一遍全量 `pytest -q`
+- Current outcome:
+  - `notifier.models` 这批 post-retire 残留相对导入已从真实运行路径清空
+  - `tests/contract/test_no_deprecated_imports.py` 现在不再只会抓字面量旧入口，也能抓住 `from .models` / `from ..models` 这类相对导入命中的 deleted shim
+  - deprecated shim 退场这条线从“字面量审计为 0”补到了“全量 `pytest` 也重新跑通”
+
+## Test / Command Results（2026-04-03 deprecated shim 相对导入漏检补修）
+| Command | Actual | Status |
+|---------|--------|--------|
+| `PYTHONPATH=. .venv/bin/python3.12 -m pytest -q` | failed（预期红灯；`19` 个 collection error，统一命中已删除 `notifier.models` shim 的相对导入残留） / passed（补修后复跑全绿，附带 `integration.py` 既有 `DeprecationWarning` 2 条） | ✓ |
+| `PYTHONPATH=. .venv/bin/python3.12 -m pytest tests/contract/test_no_deprecated_imports.py -k 'relative_deprecated_imports_are_detected or dynamic_deprecated_imports_are_detected' -vv` | failed（预期红灯；新增相对导入场景最初未被抓住） / passed | ✓ |
+| `PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/contract/test_no_deprecated_imports.py tests/contract/test_removed_deprecated_shims.py tests/contract/test_frontend_route_exists.py tests/property/test_mask_sensitive_properties.py tests/unit/test_delivery_notify_defaults.py tests/unit/test_dispatch_pr5.py tests/unit/test_mediainfo_pr_e3.py tests/unit/test_notifier_pipeline_pr6.py tests/unit/test_step_runner.py` | passed | ✓ |

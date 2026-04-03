@@ -20,6 +20,7 @@
   - [tools/audit_deprecated_shim_surface.py](/Users/dala/Desktop/项目/0322/SubNotifyHub/tools/audit_deprecated_shim_surface.py)
   - `2026-04-02` 退场后当前 `actual_imports` 已为 `0`
   - `runtime / tools / scripts` 为 `0`
+  - `2026-04-03` 补修说明：此前 audit / guardrail 只覆盖字面量旧入口，没有覆盖 `notifier` 包内 `from .models` / `from ..models` 这类相对导入；现已补齐相对导入解析，并将残留运行时导入统一切回 `domain.models`，全量 `pytest -q` 已重新通过
 - shim import 观测已统一：
   - [core/compat_observability.py](/Users/dala/Desktop/项目/0322/SubNotifyHub/core/compat_observability.py)
   - 统一事件名：`deprecated_shim_import_hit`
@@ -35,7 +36,7 @@
   - 本机可见范围未检出新的 `deprecated_shim_import_hit` 运行日志样本
   - tracker 已补齐 `dala` 的临时 owner 认领、首轮 import-hit 留档、`2026-04-02` 中期复核记录，以及直接退场后的 `已关闭` 状态回填
 
-换句话说，仓内旧路已经锁住了，外部确认也已经完成；且 `2026-04-02` 已按仓库维护人明确指令跳过观察窗口，直接删除 8 个 deprecated shim，后续只剩历史台账留痕。
+换句话说，仓内旧路已经锁住了，外部确认也已经完成；且 `2026-04-02` 已按仓库维护人明确指令跳过观察窗口，直接删除 8 个 deprecated shim。`2026-04-03` 又补修了 delete 之后才暴露出来的相对导入漏检口子，现在后续主要剩历史台账留痕与防回归门禁维护。
 
 ### 2.1 建议首轮排期（起点：2026-03-31）
 

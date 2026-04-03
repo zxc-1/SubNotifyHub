@@ -12,7 +12,7 @@ from settings.runtime import get_settings
 
 from ..episode_agg import format_episode_keys
 from ..metrics import metrics
-from ..models import NotificationContent
+from domain.models import NotificationContent
 from .base import Notifier
 
 biz = get_biz_logger(__name__)

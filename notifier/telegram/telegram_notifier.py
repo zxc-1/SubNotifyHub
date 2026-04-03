@@ -16,7 +16,7 @@ from settings.runtime import get_settings
 from settings.timeouts import TimeoutCategory, get_timeout
 from settings.urls import get_telegram_api_url
 
-from ..models import NotificationContent
+from domain.models import NotificationContent
 from ..notifiers.base import Notifier
 from ..notifiers.registry import register
 from .flow_types import TelegramSendContext

@@ -11,7 +11,7 @@ from domain.utils.code import (
 from settings.runtime import get_settings
 from settings.urls import get_douban_search_url
 
-from .models import LocalMeta, NfoMeta
+from domain.models import LocalMeta, NfoMeta
 
 __all__ = [
     "CODE_PATTERN",

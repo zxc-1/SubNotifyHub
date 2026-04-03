@@ -4,7 +4,7 @@ from typing import Awaitable, Callable, Optional
 
 from core.logging import get_biz_logger
 
-from .models import NotificationContent
+from domain.models import NotificationContent
 from .notifiers.base import Notifier
 
 biz = get_biz_logger(__name__)

@@ -1913,3 +1913,12 @@
 
 - `PR-A5 / PR-A6`：`services/dedup/services/scanner_sources.py` 现在已经收成 source orchestrator / selector 外观，cloud115、emby、progress、enrich、filter 这些 owner 都已经拆到各自模块。
 - `PR-A5 / PR-A6`：这刀值钱的点在于 scanner source 主文件不再又扫源、又报进度、又做 enrich/filter；后面想改某个 adapter 或过滤规则，终于不用进一个超长 orchestrator 里刨坑。
+
+## 2026-04-03：deprecated shim 相对导入漏检补修
+
+- `notifier.models` 这批 shim 虽然已在 `2026-04-02` 删除，但仓内真实运行路径里还残留了一串 `from .models ...` / `from ..models ...` 的相对导入；这不是“文档没同步”，而是全量 `pytest -q` 会直接在 collection 阶段炸出 `19` 个 `ModuleNotFoundError`。
+- 根因不只在业务代码，还在 guardrail：`tests/contract/test_no_deprecated_imports.py` 之前只会比对字面量模块名，对 `ImportFrom(level>0)` 的相对导入没有做模块还原，所以 `from .models import ...` 这种旧入口残留根本扫不出来。
+- 当前已补齐两层修复：
+  - `tests/contract/test_no_deprecated_imports.py` 已新增相对导入红灯用例，并把 `ImportFrom(level>0)` 解析回真实模块名后再比对 deprecated 黑名单；
+  - `notifier/hooked_notifier.py`、`notifier/utils.py`、`notifier/metadata/*`、`notifier/notifiers/*`、`notifier/templates/*`、`notifier/telegram/telegram_notifier.py` 中残留的 `notifier.models` 相对导入已统一切回 `domain.models`。
+- 这次值钱的地方不是“把 import 改对了”，而是把 deprecated shim 退场的门也焊死了：后面谁再往 `notifier` 包里塞 `from .models` / `from ..models` 这种旧入口，contract 会先炸，不会等到全量 `pytest` 收集阶段再翻车。
