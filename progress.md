@@ -2945,6 +2945,27 @@
   - `PR-A12 Task 3`：offline migration owner 已从 `schema.py` 收口到 `tg_bot/storage/migrations/offline.py`
   - `schema.py` 继续变薄，但离线历史库兼容语义保持不变
 
+### Phase 4: 抽出 `hotlist` migration
+- **Status:** complete
+- Actions taken:
+  - 更新 `tests/unit/test_storage_migration_registry.py`
+    - 先补 `test_schema_module_imports_hotlist_migrations()`，锁定 `schema.py` 必须 import `tg_bot.storage.migrations.hotlist`
+    - 锁定 `HOTLIST_AUTO_STATE_BACKFILL` 与 `def _migrate_hotlist_auto_state` 不得继续留在 `schema.py`
+    - 锁定 `schema._migrate_hotlist_auto_state.__module__` 必须指向 `tg_bot.storage.migrations.hotlist`
+  - 新增 `tg_bot/storage/migrations/hotlist.py`
+    - 收走 `HOTLIST_AUTO_STATE_BACKFILL`
+    - 收走 `_migrate_hotlist_auto_state(...)`
+    - 保留 `auto_state_v2` 回填与原有 `biz.warn_once(...)` 降级文案
+  - 更新 `tg_bot/storage/migrations/__init__.py`
+    - 将 `hotlist` owner 注册到 `MIGRATION_REGISTRY["hotlist"]`
+  - 更新 `tg_bot/storage/schema.py`
+    - 改成只 import + 调用 hotlist owner，移除本地回填常量与本地实现
+  - 更新 `docs/superpowers/plans/2026-04-02-solution-a-storage-migrations.md`
+    - 将 `PR-A13 Task 4` 的 5 步执行循环全部勾为完成
+- Current outcome:
+  - `PR-A13 Task 4`：hotlist migration owner 已从 `schema.py` 收口到 `tg_bot/storage/migrations/hotlist.py`
+  - `schema.py` 不再继续承载 hotlist 的回填 SQL 与迁移实现
+
 ## Test / Command Results（2026-04-03 PR-A11 / PR-A12 storage migrations）
 | Command | Actual | Status |
 |---------|--------|--------|
@@ -2956,4 +2977,8 @@
 | `PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/unit/test_storage_migration_registry.py tests/unit/test_storage_schema_pr5.py` | failed（先红后绿；红灯命中 `schema.py` 尚未 import offline 子模块） / passed | ✓ |
 | `PYTHONPATH=. .venv/bin/python3.12 -m ruff check tg_bot/storage/schema.py tg_bot/storage/migrations/__init__.py tg_bot/storage/migrations/offline.py tests/unit/test_storage_migration_registry.py` | passed | ✓ |
 | `PYTHONPATH=. .venv/bin/python3.12 -m py_compile tg_bot/storage/schema.py tg_bot/storage/migrations/__init__.py tg_bot/storage/migrations/offline.py tests/unit/test_storage_migration_registry.py` | passed | ✓ |
+| `git diff --check` | passed | ✓ |
+| `PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/unit/test_storage_migration_registry.py tests/unit/test_webhook_outbox_shadow_migration.py` | failed（先红后绿；红灯命中 `schema.py` 尚未 import hotlist 子模块） / passed | ✓ |
+| `PYTHONPATH=. .venv/bin/python3.12 -m ruff check tg_bot/storage/schema.py tg_bot/storage/migrations/__init__.py tg_bot/storage/migrations/hotlist.py tests/unit/test_storage_migration_registry.py` | passed | ✓ |
+| `PYTHONPATH=. .venv/bin/python3.12 -m py_compile tg_bot/storage/schema.py tg_bot/storage/migrations/__init__.py tg_bot/storage/migrations/hotlist.py tests/unit/test_storage_migration_registry.py` | passed | ✓ |
 | `git diff --check` | passed | ✓ |

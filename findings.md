@@ -1873,3 +1873,8 @@
 
 - `PR-A12`：`tg_bot/storage/migrations/offline.py` 现在接管 `_ensure_legacy_offline_seen_index(...)`、`_migrate_offline_seen_columns(...)`、`_migrate_pending_offline_dup_columns(...)`，`schema.py` 已退回为 import + 调度入口。
 - `PR-A12`：这刀保住了 3 个最容易被拆丢的老兼容细节：`offline_seen.ts -> first_ts/last_ts` 的回填、`pending_offline_dup.key -> k` 的兜底迁移，以及 `time.time()` 对空时间戳的补值；看着都不起眼，真丢了线上历史库就容易闹脾气。
+
+## 2026-04-03：PR-A13 hotlist migrations
+
+- `PR-A13`：`tg_bot/storage/migrations/hotlist.py` 已接管 `HOTLIST_AUTO_STATE_BACKFILL` 和 `_migrate_hotlist_auto_state(...)`，`schema.py` 只保留 import + 调度，不再继续兼任 hotlist 回填 owner。
+- `PR-A13`：这刀真正保住的是 `douban_hotlist_auto_state -> douban_hotlist_auto_state_v2` 的历史回填语义和原有 `biz.warn_once(...)` 降级口径，后面谁要改自动订阅重试状态迁移，不用再去入口模块里翻 SQL 常量。

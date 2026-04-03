@@ -209,7 +209,7 @@ git commit -m "refactor: extract offline migrations"
 - Create: `tg_bot/storage/migrations/hotlist.py`
 - Modify: `tests/unit/test_storage_migration_registry.py`
 
-- [ ] **Step 1: 写失败测试，锁定 hotlist backfill 不再留在 `schema.py`**
+- [x] **Step 1: 写失败测试，锁定 hotlist backfill 不再留在 `schema.py`**
 
 ```python
 from pathlib import Path
@@ -222,12 +222,12 @@ def test_schema_module_imports_hotlist_migrations() -> None:
     assert "def _migrate_hotlist_auto_state" not in text
 ```
 
-- [ ] **Step 2: 跑定向测试确认当前会红**
+- [x] **Step 2: 跑定向测试确认当前会红**
 
 Run: `pytest -q tests/unit/test_storage_migration_registry.py tests/unit/test_webhook_outbox_shadow_migration.py`
 Expected: FAIL
 
-- [ ] **Step 3: 写最小实现**
+- [x] **Step 3: 写最小实现**
 
 ```python
 # tg_bot/storage/migrations/hotlist.py
@@ -249,12 +249,12 @@ def migrate_hotlist_auto_state(conn) -> None:
         conn.execute(HOTLIST_AUTO_STATE_BACKFILL)
 ```
 
-- [ ] **Step 4: 复跑 hotlist 相关回归**
+- [x] **Step 4: 复跑 hotlist 相关回归**
 
 Run: `pytest -q tests/unit/test_storage_migration_registry.py tests/unit/test_webhook_outbox_shadow_migration.py`
 Expected: PASS
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```bash
 git add tg_bot/storage/schema.py tg_bot/storage/migrations/hotlist.py tests/unit/test_storage_migration_registry.py
