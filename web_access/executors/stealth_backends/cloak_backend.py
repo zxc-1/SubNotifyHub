@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any, Callable
 from urllib.parse import urlparse
 
+from core.exceptions.base import ExternalServiceError
 from core.suppress import suppress
 from crawler.utils.anti_bot import looks_like_challenge
 from web_access.internal_stealth import apply_internal_stealth_defaults, artifact_path
@@ -1022,12 +1023,12 @@ class CloakBrowserStealthBackend(BaseStealthBackend):
                 timeout_ms=self._challenge_timeout_ms(request, policy),
             )
             cookies, storage_state, user_agent = await self._capture_context_state(context=context, page=page)
-        except Exception as exc:
+        except (ExternalServiceError, TimeoutError, OSError, ValueError, RuntimeError) as exc:
             shot = artifact_path("screenshot", self.name, session_ctx.session_key)
             if shot and hasattr(page, "screenshot"):
                 try:
                     await _maybe_await(page.screenshot(path=shot))
-                except Exception:
+                except (OSError, RuntimeError):
                     shot = None
             detail = f"; screenshot={shot}" if shot else ""
             raise RuntimeError(f"CloakBrowser navigation failed{detail}") from exc

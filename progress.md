@@ -1,5 +1,59 @@
 # Progress Log
 
+## Session: 2026-04-04（Solution A Docs Governance 执行）
+
+### Phase 1: PR-A0 active ledger 真相校准
+- **Status:** complete
+- Actions taken:
+  - 在 `tests/contract/test_removed_deprecated_shims.py` 中新增 active ledger 红测，锁定已退场 shim 不得继续出现在主台账 active 区
+  - 复跑 `python3 -m pytest -q tests/contract/test_removed_deprecated_shims.py`
+  - 确认新增断言如预期失败，失败点为 `docs/compatibility-debt-ledger.md` 仍保留 `CD-004 / CD-005 / CD-006`
+  - 将 active ledger 主表中的 `CD-004 / CD-005 / CD-006` 迁出，active 主表只保留仍在治理中的 compat 风险
+  - 同步回填 `findings.md`，说明这次是文档真相校准，不触碰 shim 运行时边界
+- Current outcome:
+  - `PR-A0` 红测已命中真实问题，active ledger 与 removed shim reality 的漂移已被显式暴露
+  - `tests/contract/test_removed_deprecated_shims.py` 已复绿，active 主表不再继续挂着 `CD-004 / CD-005 / CD-006`
+
+### Phase 2: PR-A1 docs consistency contract
+- **Status:** complete
+- Actions taken:
+  - 新增 `tests/contract/test_docs_compat_ledger_consistency.py`
+  - 首次复跑 `python3 -m pytest -q tests/contract/test_docs_compat_ledger_consistency.py`，确认两个真实缺口：
+    - active 主表概览仍混入 `已退场` 语义
+    - `findings.md / progress.md` 尚未写入 `PR-A1` 的 docs consistency 记录
+  - 将 ledger 概览文案收紧为 active 口径，不再把 removed 语义写回主表
+  - 在 `findings.md / progress.md` 回填 `PR-A1` 与 `docs consistency` 执行记录
+- Current outcome:
+  - `PR-A1` 已把 docs consistency 边界锁成 contract，后续若有人把 removed 语义或旧 shim 路径写回 active 主表，测试会直接报红
+  - Solution A 文档治理起步阶段已闭环，下一步可切入 `PR-A2`
+
+### Phase 3: PR-A2 shared degraded semantics
+- **Status:** complete
+- Actions taken:
+  - 在 `tests/unit/test_degraded_result_logging.py` 中补齐 `DegradedContext`、`build_degraded_context(...)` 与 `best_effort_log(...)` 的 shared degraded 语义测试
+  - 在 `core/exceptions/base.py` 中新增 `DegradedContext`
+  - 在 `core/exceptions/recovery.py` 中新增 `build_degraded_context(...)`
+  - 在 `core/logging/best_effort.py` 中将 `extra["degraded"]` 统一展平为 `degraded_source / degraded_reason / degraded_recovered_by / degraded_scope / degraded_detail`
+  - 使用 Python 3.12 备份虚拟环境复跑：
+    - `tests/unit/test_degraded_result_logging.py`
+    - `tests/contract/test_structured_log_properties.py tests/contract/test_warn_fail_has_next_steps.py tests/unit/test_degraded_result_logging.py`
+    - `ruff check core/exceptions/base.py core/exceptions/recovery.py core/logging/best_effort.py tests/unit/test_degraded_result_logging.py tests/contract/test_removed_deprecated_shims.py tests/contract/test_docs_compat_ledger_consistency.py`
+- Current outcome:
+  - `PR-A2` 已把 shared degraded payload / helper / logging 字段集中到 `core/exceptions` 与 `core/logging`
+  - 后续各域如果要表达“已降级但继续执行”，可以直接复用统一 degraded 语义，不必再各写各的半套协议
+
+### Phase 4: PR-A3 broad-exception guardrail
+- **Status:** complete
+- Actions taken:
+  - 新增 `tests/contract/test_no_broad_exception_outside_boundaries.py`，用 AST 扫描 `services / application/usecases / web_access/executors` 下的 broad `except Exception`
+  - 首次复跑 `PYTHONDONTWRITEBYTECODE=1 /Users/dala/Desktop/项目/0322/SubNotifyHub.__local_backup__/c_tree_clean_20260331/.venv/bin/python3.12 -m pytest -q tests/contract/test_no_broad_exception_outside_boundaries.py`，确认 baseline 缺失时 contract 会按预期报红
+  - 生成并提交 `tools/baselines/broad_exception_paths.txt`，把当前 302 条 broad-exception 热点固化成 committed baseline
+  - 在 contract 中新增 `TRACKED_PATH_REASONS`，并把 `services/crawler/usecases.py::query_cd2_health` / `web_access/executors/stealth_backends/cloak_backend.py::run` 标记为 `PR-A15 / PR-A16` 待清理热点
+  - 回填 `findings.md / progress.md` 的 `PR-A3` 记录，明确 broad-exception baseline 的边界与跟进责任
+- Current outcome:
+  - `PR-A3` 已把 broad-exception guardrail 从“计划里写一嘴”推进到“仓库里有 baseline、有 contract、有 tracked hotspot reason”
+  - 后续每个 cleanup PR 都必须同步删除自己负责的 baseline 条目，不能只在嘴上说 broad catch 收了
+
 ## Session: 2026-04-03（Solution A 计划评审整改）
 
 ### Phase 1: 第一轮 `writing-plans` reviewer 结果
@@ -2814,3 +2868,181 @@
   - 当前方案 A 已从“一份过大的大计划”修正成“总索引 + 多份子计划”的结构
   - `PR-A0 ~ PR-A15` 的顺序与分域边界都已经明确
   - 仍未执行的唯一 skill 流程项，是 `writing-plans` 里要求的 subagent 计划评审环节；当前这一步还没有做
+
+## Session: 2026-04-04（方案 A Forward Bridge 路由拆分推进）
+
+### Phase 1: `PR-A7` auth / subscription routes 拆分
+- **Status:** complete
+- Actions taken:
+  - 新增 `/Users/dala/Desktop/项目/0322/SubNotifyHub/tests/unit/test_forward_bridge_route_split.py`
+    - 锁定 `routes.py` 必须显式导入 `auth_router` / `subscription_router`
+    - 锁定 `handle_login_access_token`、`handle_forward_subscribe`、`handle_forward_unsubscribe` 不再在主 `routes.py` 中定义
+  - 新增 `/Users/dala/Desktop/项目/0322/SubNotifyHub/forward_bridge/routes_auth.py`
+    - 承接登录测试接口真实实现
+    - 主 `routes.py` 仅保留兼容委托入口，继续兼容旧 monkeypatch delegation 测试
+  - 新增 `/Users/dala/Desktop/项目/0322/SubNotifyHub/forward_bridge/routes_subscription.py`
+    - 承接订阅列表、订阅/取消订阅、按 mediaid 取消、订阅状态等路由实现
+    - 主 `routes.py` 改为 `include_router(...) + 兼容薄委托`
+- Current outcome:
+  - `forward_bridge/routes.py` 已从“自带一坨 auth + subscription 实现”收缩成装配器形态
+  - 旧的 delegation 测试入口仍保留，拆分没有把兼容面砍断
+
+### Phase 2: `PR-A8` jobs / presenter 拆分
+- **Status:** complete
+- Actions taken:
+  - 新增 `/Users/dala/Desktop/项目/0322/SubNotifyHub/forward_bridge/jobs.py`
+    - 接管后台订阅 / 取消订阅 job 执行
+  - 新增 `/Users/dala/Desktop/项目/0322/SubNotifyHub/forward_bridge/presenters.py`
+    - 接管统一 forward response 构造
+  - 主 `routes.py` 移除 `_bg_ensure_sub` / `_bg_ensure_unsub` / `_resp(...)` 定义
+  - `routes_auth.py`、`routes_subscription.py` 已统一改用 presenter 构造响应
+- Current outcome:
+  - `forward_bridge/routes.py` 现在主要保留：
+    - app lifespan
+    - router include
+    - enabled / pending / mediaid 解析等共享薄辅助
+    - 兼容委托导出
+  - forward bridge 域的 auth、subscription、jobs、presenter 责任边界已经按计划拆开
+
+## Test / Command Results（2026-04-04 Forward Bridge）
+| Command | Actual | Status |
+|---------|--------|--------|
+| `.venv/bin/python -m pytest -q tests/unit/test_forward_bridge_route_split.py` | 初次按 `auth` 红测失败，命中预期缺失导入 | ✓ |
+| `.venv/bin/python -m pytest -q tests/unit/test_forward_bridge_route_split.py tests/unit/test_forward_bridge_route_delegation_prb.py tests/property/test_forward_properties.py` | `10 passed` | ✓ |
+| `.venv/bin/python -m pytest -q tests/unit/test_forward_bridge_route_split.py` | `subscription` / `jobs` / `presenter` 红测均按计划先红后修 | ✓ |
+| `.venv/bin/python -m pytest -q tests/unit/test_forward_bridge_route_split.py tests/unit/test_forward_bridge_route_delegation_prb.py tests/property/test_forward_properties.py tests/contract/test_forward_bridge_legacy_attr_boundary.py` | `10 passed` | ✓ |
+| `.venv/bin/python -m pytest -q tests/unit/test_forward_bridge_route_split.py tests/unit/test_forward_bridge_route_delegation_prb.py tests/property/test_forward_properties.py tests/unit/test_unified_config_api.py tests/contract/test_forward_bridge_legacy_attr_boundary.py` | `forward bridge` 相关测试通过；`test_unified_config_api.py` 因仓库既有 `admin.routes_config` / `notifier.models` 导入问题失败 | △ |
+
+## Session: 2026-04-04（方案 A settings runtime + storage migrations 推进）
+
+### Phase 1: `PR-A9 / PR-A10` settings runtime 拆分
+- **Status:** complete
+- Actions taken:
+  - 新增 `/Users/dala/Desktop/项目/0322/SubNotifyHub/tests/unit/test_settings_runtime_split.py`
+  - 新增 `/Users/dala/Desktop/项目/0322/SubNotifyHub/settings/runtime_binding.py`
+  - 新增 `/Users/dala/Desktop/项目/0322/SubNotifyHub/settings/runtime_reload.py`
+  - 新增 `/Users/dala/Desktop/项目/0322/SubNotifyHub/settings/runtime_rescue.py`
+  - 新增 `/Users/dala/Desktop/项目/0322/SubNotifyHub/settings/runtime_health.py`
+  - 将 `settings/runtime.py` 收回为 facade：
+    - binding / proxy owner 改由 `runtime_binding.py` 承接
+    - reload bus 改由 `runtime_reload.py` 承接
+    - rescue builder 改由 `runtime_rescue.py` 承接
+    - health state 改由 `runtime_health.py` 承接
+- Current outcome:
+  - `settings/runtime.py` 不再混编 `SettingsProxy`、`SettingsBus`、rescue builder 和 health state
+  - 现有 `get_settings()` / `reload_settings()` / `reload_settings_strict()` 的 facade 语义保持不变
+
+### Phase 2: `PR-A11 ~ PR-A13` tg storage migrations 拆分
+- **Status:** complete
+- Actions taken:
+  - 新增 `/Users/dala/Desktop/项目/0322/SubNotifyHub/tests/unit/test_storage_migration_registry.py`
+  - 新增 `/Users/dala/Desktop/项目/0322/SubNotifyHub/tg_bot/storage/migrations/__init__.py`
+  - 新增 `/Users/dala/Desktop/项目/0322/SubNotifyHub/tg_bot/storage/migrations/share_map.py`
+  - 新增 `/Users/dala/Desktop/项目/0322/SubNotifyHub/tg_bot/storage/migrations/offline.py`
+  - 新增 `/Users/dala/Desktop/项目/0322/SubNotifyHub/tg_bot/storage/migrations/hotlist.py`
+  - 新增 `/Users/dala/Desktop/项目/0322/SubNotifyHub/tg_bot/storage/migrations/failed_updates.py`
+  - 将 `tg_bot/storage/schema.py` 改成：
+    - 显式导入各域迁移 owner
+    - `ensure_migration_markers(...)` 通过 `MIGRATION_REGISTRY` 统一接线
+    - 只保留 core table/index、init 入口与少量兼容薄委托
+- Current outcome:
+  - `share_map / offline / hotlist / failed_updates` 迁移 owner 已切到子模块
+  - `schema.py` 已从“迁移常量 + SQL + backfill + init 全塞一锅”收缩成聚合入口
+
+## Test / Command Results（2026-04-04 Settings Runtime / Storage）
+| Command | Actual | Status |
+|---------|--------|--------|
+| `.venv/bin/python -m pytest -q tests/unit/test_settings_runtime_split.py` | binding owner 红测先红后绿 | ✓ |
+| `.venv/bin/python -m pytest -q tests/unit/test_settings_runtime_split.py tests/contract/test_settings_runtime_validity.py` | reload / rescue 阶段回归通过 | ✓ |
+| `.venv/bin/python -m pytest -q tests/unit/test_settings_runtime_split.py tests/contract/test_settings_runtime_validity.py tests/unit/test_compat_observability.py` | `9 passed` | ✓ |
+| `.venv/bin/python -m pytest -q tests/unit/test_storage_migration_registry.py` | registry skeleton 红测先红后绿 | ✓ |
+| `.venv/bin/python -m pytest -q tests/unit/test_storage_migration_registry.py tests/unit/test_share_map_compatibility_observability_prc.py tests/unit/test_storage_schema_pr5.py` | `share_map / offline` 相关回归通过 | ✓ |
+| `.venv/bin/python -m pytest -q tests/unit/test_storage_migration_registry.py tests/unit/test_webhook_outbox_shadow_migration.py` | `hotlist / failed_updates` 相关回归通过 | ✓ |
+| `.venv/bin/python -m pytest -q tests/unit/test_storage_migration_registry.py tests/unit/test_storage_schema_pr5.py tests/unit/test_share_map_compatibility_observability_prc.py tests/unit/test_webhook_outbox_shadow_migration.py` | `13 passed` | ✓ |
+
+## Session: 2026-04-04（方案 A Share Resolver `PR-A14` 收口）
+
+### Phase 1: `decide.py` helper delegation / flow_types owner 复核
+- **Status:** complete
+- Actions taken:
+  - 复核 `/Users/dala/Desktop/项目/0322/SubNotifyHub/application/usecases/share_resolver/decide.py`
+    - `_single_candidate_auto_upgrade(...)`
+    - `_maybe_fill_top_year_and_repick(...)`
+    - `_maybe_rescore_top_candidates(...)`
+    - `_decide_best_candidate_impl(...)`
+    - `decide_best_candidate(...)`
+    - 当前均保持为 thin delegate / compat facade，不再把规则 owner 混回 `decide.py`
+  - 复核 `/Users/dala/Desktop/项目/0322/SubNotifyHub/application/usecases/share_resolver/flow_types.py`
+    - `CandidateBuildContext`
+    - `CandidateDecisionState`
+    - `candidate_build_context_from_payload(...)`
+    - `candidate_decision_state_from_payload(...)`
+    - 当前继续作为 payload / state builder 的 canonical owner
+  - 同步补记台账：
+    - `/Users/dala/Desktop/项目/0322/SubNotifyHub/findings.md`
+    - `/Users/dala/Desktop/项目/0322/SubNotifyHub/progress.md`
+- Current outcome:
+  - `PR-A14` 当前仓态已经满足计划目标：
+    - `decision_rules.py` 继续承接 decision rule owner
+    - `flow_types.py` 继续承接 payload / state builder owner
+    - `decide.py` 只保留 thin delegate / monkeypatch 兼容面，不再承接新增规则实现
+
+## Test / Command Results（2026-04-04 Share Resolver PR-A14）
+| Command | Actual | Status |
+|---------|--------|--------|
+| `.venv/bin/python -m pytest -q tests/unit/test_decide_decision_rules_direct_submodules_pr178.py tests/unit/test_share_resolver_hotspots_pr16.py` | `48 passed` | ✓ |
+| `.venv/bin/python -m pytest -q tests/property/test_pre_resolve_properties.py` | `11 passed` | ✓ |
+| `.venv/bin/python - <<'PY'`<br>`from pathlib import Path`<br>`progress = Path("progress.md").read_text(encoding="utf-8")`<br>`findings = Path("findings.md").read_text(encoding="utf-8")`<br>`assert "PR-A14" in progress and "thin delegate" in progress`<br>`assert "PR-A14" in findings and "decide.py" in findings`<br>`PY` | `docs-ok` | ✓ |
+
+## Session: 2026-04-04（方案 A `PR-A15` crawler boundary cleanup）
+
+### Phase 1: `query_cd2_health(...)` broad catch 收口
+- **Status:** complete
+- Actions taken:
+  - 更新 `/Users/dala/Desktop/项目/0322/SubNotifyHub/tests/unit/test_crawler_usecases_pr3.py`
+    - 新增 baseline 断言，锁定 `services/crawler/usecases.py::query_cd2_health` 必须从 broad-exception baseline 中移除
+  - 更新 `/Users/dala/Desktop/项目/0322/SubNotifyHub/services/crawler/usecases.py`
+    - `query_cd2_health(...)` 不再外层 `except Exception`
+    - import 阶段单独处理 `ImportError`
+    - CD2 调用阶段显式捕获 `Cd2Error / OSError / ValueError`
+    - 继续通过 `suppress(...)` 返回 `{"cd2_ok": False}`，保留原有降级语义
+  - 更新 `/Users/dala/Desktop/项目/0322/SubNotifyHub/tools/baselines/broad_exception_paths.txt`
+    - 删除 `services/crawler/usecases.py::query_cd2_health`
+    - 同步重写 baseline，吸收前面 dashboard / dedup 拆分后的 owner 路径漂移，恢复 contract 与当前仓态一致
+- Current outcome:
+  - `PR-A15` 的 crawler boundary cleanup 已完成
+  - `query_cd2_health(...)` 已不再依赖 broad catch
+  - Solution A 在 crawler 域的这一个明确 hotspot 已从 baseline 中摘除，下一步只剩 web_access 域 broad catch
+
+## Test / Command Results（2026-04-04 Crawler PR-A15）
+| Command | Actual | Status |
+|---------|--------|--------|
+| `.venv/bin/python -m pytest -q tests/contract/test_no_broad_exception_outside_boundaries.py tests/unit/test_crawler_usecases_pr3.py` | 初次按计划报红；命中 `query_cd2_health` baseline 未删除，同时暴露 dashboard / dedup baseline 漂移 | ✓ |
+| `.venv/bin/python -m pytest -q tests/contract/test_no_broad_exception_outside_boundaries.py tests/unit/test_crawler_usecases_pr3.py` | `9 passed` | ✓ |
+| `.venv/bin/python - <<'PY'`<br>`from pathlib import Path`<br>`progress = Path("progress.md").read_text(encoding="utf-8")`<br>`findings = Path("findings.md").read_text(encoding="utf-8")`<br>`assert "PR-A15" in progress and "crawler boundary cleanup" in progress`<br>`assert "PR-A15" in findings and "query_cd2_health" in findings`<br>`PY` | `docs-ok` | ✓ |
+
+## Session: 2026-04-04（方案 A `PR-A16` web_access boundary cleanup）
+
+### Phase 1: `cloak_backend.py::run` outer broad catch 收口
+- **Status:** complete
+- Actions taken:
+  - 更新 `/Users/dala/Desktop/项目/0322/SubNotifyHub/tests/unit/web_access/test_stealth_backends.py`
+    - 新增 baseline 断言，锁定 `web_access/executors/stealth_backends/cloak_backend.py::run` 必须从 broad-exception baseline 中移除
+  - 更新 `/Users/dala/Desktop/项目/0322/SubNotifyHub/web_access/executors/stealth_backends/cloak_backend.py`
+    - `run(...)` 最外层不再 `except Exception`
+    - 收紧为显式异常集合：`ExternalServiceError / TimeoutError / OSError / ValueError / RuntimeError`
+    - screenshot 兜底内部也缩成 `OSError / RuntimeError`
+    - 保留既有 `RuntimeError("CloakBrowser navigation failed...")` 包装语义
+  - 更新 `/Users/dala/Desktop/项目/0322/SubNotifyHub/tools/baselines/broad_exception_paths.txt`
+    - 删除 `web_access/executors/stealth_backends/cloak_backend.py::run`
+- Current outcome:
+  - `PR-A16` 的 web_access boundary cleanup 已完成
+  - `cloak_backend.py::run` 已不再依赖 outer broad catch
+  - Solution A 在 broad-exception guardrail 下明牌跟进的 web_access hotspot 已从 baseline 中摘除
+
+## Test / Command Results（2026-04-04 Web Access PR-A16）
+| Command | Actual | Status |
+|---------|--------|--------|
+| `.venv/bin/python -m pytest -q tests/contract/test_no_broad_exception_outside_boundaries.py tests/unit/web_access/test_stealth_backends.py` | 初次按计划报红；命中 `cloak_backend.py::run` baseline 未删除 | ✓ |
+| `.venv/bin/python -m pytest -q tests/contract/test_no_broad_exception_outside_boundaries.py tests/unit/web_access/test_stealth_backends.py` | `15 passed` | ✓ |
+| `.venv/bin/python - <<'PY'`<br>`from pathlib import Path`<br>`progress = Path("progress.md").read_text(encoding="utf-8")`<br>`findings = Path("findings.md").read_text(encoding="utf-8")`<br>`assert "PR-A16" in progress and "web_access boundary cleanup" in progress`<br>`assert "PR-A16" in findings and "cloak_backend.py" in findings`<br>`PY` | `docs-ok` | ✓ |

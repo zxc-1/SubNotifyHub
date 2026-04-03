@@ -8,6 +8,7 @@ Requirements: 2.1
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from typing import Any, Optional
 
 
@@ -93,3 +94,14 @@ class ExternalServiceError(AppException):
     """
 
     category = "external_service"
+
+
+@dataclass(frozen=True, slots=True)
+class DegradedContext:
+    """共享降级语义的标准上下文载体。"""
+
+    source: str
+    reason: str
+    recovered_by: str
+    impact_scope: str
+    detail: str = ""

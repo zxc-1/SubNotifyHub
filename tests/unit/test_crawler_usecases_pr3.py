@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -32,6 +33,11 @@ def test_items_helper_functions_exist() -> None:
     ]
     for helper_name in helper_names:
         assert callable(getattr(crawler_usecases, helper_name, None)), helper_name
+
+
+def test_crawler_usecases_removed_from_broad_exception_baseline() -> None:
+    baseline = Path("tools/baselines/broad_exception_paths.txt").read_text(encoding="utf-8").splitlines()
+    assert "services/crawler/usecases.py::query_cd2_health" not in baseline
 
 
 def test_parse_items_query_normalizes_values() -> None:

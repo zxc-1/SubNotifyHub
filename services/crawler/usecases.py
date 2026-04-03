@@ -549,8 +549,12 @@ async def query_cd2_health(config_snapshot: dict[str, Any], *, db_health: dict[s
     if not bool(config_snapshot.get("enabled_cd2")) or not bool(db_health.get("ok")):
         return {"cd2_ok": False}
     try:
-        from integrations.cd2_client import Cd2Client, Cd2Config
+        from integrations.cd2_client import Cd2Client, Cd2Config, Cd2Error
+    except ImportError as exc:
+        suppress(site="services/crawler/usecases:query_cd2_health", exc=exc, logger=biz, fallback=None)
+        return {"cd2_ok": False}
 
+    try:
         ccfg = config_snapshot.get("ccfg")
         if ccfg is None:
             return {"cd2_ok": False}
@@ -567,7 +571,7 @@ async def query_cd2_health(config_snapshot: dict[str, Any], *, db_health: dict[s
         )
         result = await cli.verify()
         return {"cd2_ok": bool(result.get("ok")) if isinstance(result, dict) else True}
-    except Exception as exc:
+    except (Cd2Error, OSError, ValueError) as exc:
         suppress(site="services/crawler/usecases:query_cd2_health", exc=exc, logger=biz, fallback=None)
         return {"cd2_ok": False}
 

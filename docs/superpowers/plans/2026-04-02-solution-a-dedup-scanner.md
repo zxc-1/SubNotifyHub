@@ -7,6 +7,7 @@
 **Architecture:** 本计划只处理 dedup scanner source 域。`PR-A5` 先拆 cloud115 / emby adapter，`PR-A6` 再拆 progress、enrich、filter 和 selector wrapper。执行时配合 @superpowers:test-driven-development 和 @superpowers:verification-before-completion。
 
 **Tech Stack:** Python 3.12, pytest, property tests, existing dedup pipeline
+**Execution Environment:** 先在仓库根目录执行 `python3.12 -m venv .venv && source .venv/bin/activate && python -m pip install -r requirements/requirements-dev.txt`。下文所有 `python3 -m pytest -q ...` 与 `python3 - <<'PY'` 命令都默认在这个已激活的 Python 3.12 dev 环境里运行，不要直接用系统默认 `python3`。
 
 ---
 
@@ -41,7 +42,7 @@ def test_scanner_sources_imports_cloud115_adapter() -> None:
 
 - [ ] **Step 2: 跑定向测试确认现在会红**
 
-Run: `pytest -q tests/unit/test_scanner_sources_refactor.py`
+Run: `python3 -m pytest -q tests/unit/test_scanner_sources_refactor.py`
 Expected: FAIL
 
 - [ ] **Step 3: 写最小实现**
@@ -76,7 +77,7 @@ async def scan_cloud115(scanner: Any, task_id: str, options: Any, progress_callb
 
 - [ ] **Step 4: 复跑 dedup 定向测试**
 
-Run: `pytest -q tests/unit/test_scanner_sources_refactor.py tests/property/test_parallel_scan_properties.py`
+Run: `python3 -m pytest -q tests/unit/test_scanner_sources_refactor.py tests/property/test_parallel_scan_properties.py`
 Expected: PASS
 
 - [ ] **Step 5: 提交**
@@ -107,7 +108,7 @@ def test_scanner_sources_imports_emby_adapter() -> None:
 
 - [ ] **Step 2: 跑定向测试确认现在会红**
 
-Run: `pytest -q tests/unit/test_scanner_sources_refactor.py`
+Run: `python3 -m pytest -q tests/unit/test_scanner_sources_refactor.py`
 Expected: FAIL
 
 - [ ] **Step 3: 写最小实现**
@@ -142,7 +143,7 @@ async def scan_emby(scanner: Any, task_id: str, options: Any, progress_callback:
 
 - [ ] **Step 4: 复跑 dedup source 回归**
 
-Run: `pytest -q tests/unit/test_scanner_sources_refactor.py tests/property/test_parallel_scan_properties.py`
+Run: `python3 -m pytest -q tests/unit/test_scanner_sources_refactor.py tests/property/test_parallel_scan_properties.py`
 Expected: PASS
 
 - [ ] **Step 5: 提交**
@@ -173,7 +174,7 @@ def test_scanner_sources_imports_progress_notifier() -> None:
 
 - [ ] **Step 2: 跑定向测试确认当前未拆分**
 
-Run: `pytest -q tests/unit/test_scanner_sources_refactor.py tests/property/test_incremental_scan.py`
+Run: `python3 -m pytest -q tests/unit/test_scanner_sources_refactor.py tests/property/test_incremental_scan.py`
 Expected: FAIL
 
 - [ ] **Step 3: 写最小实现**
@@ -208,7 +209,7 @@ async def notify_source_progress(
 
 - [ ] **Step 4: 复跑 progress 相关回归**
 
-Run: `pytest -q tests/unit/test_scanner_sources_refactor.py tests/property/test_incremental_scan.py`
+Run: `python3 -m pytest -q tests/unit/test_scanner_sources_refactor.py tests/property/test_incremental_scan.py`
 Expected: PASS
 
 - [ ] **Step 5: 提交**
@@ -242,7 +243,7 @@ def test_scanner_sources_imports_enrich_and_filter_helpers() -> None:
 
 - [ ] **Step 2: 跑定向测试确认当前会红**
 
-Run: `pytest -q tests/unit/test_scanner_sources_refactor.py tests/property/test_incremental_scan.py`
+Run: `python3 -m pytest -q tests/unit/test_scanner_sources_refactor.py tests/property/test_incremental_scan.py`
 Expected: FAIL
 
 - [ ] **Step 3: 写最小实现**
@@ -285,7 +286,7 @@ def should_keep_115_file(options: Any, file_info: Any) -> bool:
 
 - [ ] **Step 4: 复跑 enrich/filter 相关回归**
 
-Run: `pytest -q tests/unit/test_scanner_sources_refactor.py tests/property/test_incremental_scan.py tests/unit/test_dedup_scan_store_pr8.py`
+Run: `python3 -m pytest -q tests/unit/test_scanner_sources_refactor.py tests/property/test_incremental_scan.py tests/unit/test_dedup_scan_store_pr8.py`
 Expected: PASS
 
 - [ ] **Step 5: 提交**
@@ -315,7 +316,7 @@ def test_scanner_sources_file_is_only_adapter_selector() -> None:
 
 - [ ] **Step 2: 跑定向测试确认文件仍然过胖**
 
-Run: `pytest -q tests/unit/test_scanner_sources_refactor.py`
+Run: `python3 -m pytest -q tests/unit/test_scanner_sources_refactor.py`
 Expected: FAIL
 
 - [ ] **Step 3: 写最小实现**
@@ -334,7 +335,7 @@ __all__ = ["scan_cloud115", "scan_emby", "parse_115_item"]
 
 - [ ] **Step 4: 复跑 dedup 全链回归**
 
-Run: `pytest -q tests/unit/test_scanner_sources_refactor.py tests/property/test_parallel_scan_properties.py tests/property/test_incremental_scan.py tests/unit/test_dedup_scan_store_pr8.py`
+Run: `python3 -m pytest -q tests/unit/test_scanner_sources_refactor.py tests/property/test_parallel_scan_properties.py tests/property/test_incremental_scan.py tests/unit/test_dedup_scan_store_pr8.py`
 Expected: PASS
 
 - [ ] **Step 5: 提交**
@@ -350,6 +351,7 @@ git commit -m "refactor: thin scanner source orchestrator surface"
 - Spec: `/Users/dala/Desktop/项目/0322/SubNotifyHub/docs/superpowers/specs/2026-04-02-solution-a-refactor-spec.md`
 - Iteration 1 (`2026-04-03`): Issues Found，旧版 `PR-A5 / PR-A6` 每个 PR 都只有一个大 Task。
 - Iteration 2 (`2026-04-03`): Approved，active plan set reviewer 已确认无阻塞性问题。
+- Iteration 3 (`2026-04-03`): Approved，统一补齐 Python 3.12 dev 环境前置与 buildability 约束后，active plan set reviewer 已确认无新的阻塞性问题。
 
 ## Execution Handoff
 

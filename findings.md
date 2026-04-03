@@ -2,6 +2,86 @@
 
 # Findings & Decisions
 
+## 2026-04-04：PR-A0 active ledger 真相校准结论
+
+### 这刀真正干了什么
+- `docs/compatibility-debt-ledger.md` 的 active 主表不再继续把 `CD-004 / CD-005 / CD-006` 当活跃 compat 对象养着。
+- 这三组 deprecated shim 的运行时事实，已经由 `tests/contract/test_removed_deprecated_shims.py` 锁成“必须不可导入”；外部确认和退场证据也已经沉到 external consumer tracker 与 evidence 文档里。
+- 所以这刀本质上不是“再删一次 shim”，而是把主台账从过期叙事里拽出来，避免后面的人继续把已退场对象当在途治理项。
+
+### 为什么这刀只改文档，不改运行时
+- 仓库当前真正的问题不是 shim 还活着，而是 active ledger 还在拿旧条目吓人。
+- 运行时 contract 已经证明这些旧入口应保持不可导入；如果这时候还把它们留在 active 主表里，后续方案 A 的起点就天然带偏。
+- 这种债最恶心的地方就在这儿：代码已经收口，文档还在放烟雾弹。先把烟散了，后面的 PR-A1 才有资格锁 docs consistency。
+
+### 定向验证结果
+- `tests/contract/test_removed_deprecated_shims.py`
+
+### 当前主线判断
+- `PR-A0` 的目标就是纠正 active ledger 真相源，而不是重做 deprecated shim 退场。
+- 下一步应继续补 `PR-A1` 的 docs consistency contract，把 active 主表和 removed 语义彻底锁开。
+
+## 2026-04-04：PR-A1 docs consistency contract 收口结论
+
+### 这刀真正干了什么
+- 新增 `/Users/dala/Desktop/项目/0322/SubNotifyHub/tests/contract/test_docs_compat_ledger_consistency.py`，把 “active 主表不得混入 removed 语义” 这件事正式收成 docs consistency contract。
+- contract 现在同时锁两件事：
+  - `docs/compatibility-debt-ledger.md` 里不能重新出现 removed shim 路径，也不能把 active 主表写成 `已删除 / 已退场` 叙事。
+  - `findings.md / progress.md` 必须明确留下 `PR-A1` 与 `docs consistency` 的执行记录，不能只改文档不留治理痕迹。
+
+### 为什么这刀值得单独立 contract
+- 文档漂移这玩意儿最烦人的地方就在于，它不会像代码报错那样当场扇你一巴掌，但会让后面每一刀都从错误前提起步。
+- `PR-A0` 只是把错账改正，`PR-A1` 才是把“以后别再写回去”这件事锁成机器可检查的边界。
+- 这种 contract 价值不在于花哨，而在于省脑子：后面谁再把 removed 语义抹回 active 主表，测试会第一时间把人拽住。
+
+### 定向验证结果
+- `tests/contract/test_docs_compat_ledger_consistency.py`
+- `tests/contract/test_removed_deprecated_shims.py`
+
+### 当前主线判断
+- `PR-A1` 完成后，方案 A 的文档治理起步阶段就算闭环了：主表只留 active 风险，退场事实留给 evidence / tracker / findings / progress。
+- 后续再往下推进，就可以切到 `PR-A2` 的 shared degraded 语义，而不是继续在文档口径上打转。
+
+## 2026-04-04：PR-A2 shared degraded semantics 收口结论
+
+### 这刀真正干了什么
+- 在 [core/exceptions/base.py](/Users/dala/Desktop/项目/0322/SubNotifyHub/core/exceptions/base.py) 里补上 `DegradedContext`，把 shared degraded 语义从“各域自己凑字段”收回到统一载体。
+- 在 [core/exceptions/recovery.py](/Users/dala/Desktop/项目/0322/SubNotifyHub/core/exceptions/recovery.py) 里补上 `build_degraded_context(...)`，让 recovery 层负责构造 degraded payload，不再逼业务层重复手搓。
+- 在 [core/logging/best_effort.py](/Users/dala/Desktop/项目/0322/SubNotifyHub/core/logging/best_effort.py) 里把 `extra["degraded"]` 展平成 `degraded_source / degraded_reason / degraded_recovered_by / degraded_scope / degraded_detail`，让 best-effort 日志的降级语义终于有统一字段口径。
+
+### 为什么这刀值钱
+- 以前这类“吞异常但继续跑”的语义最大的问题，不是有没有日志，而是每个地方写法都不一样，后面想做 contract、排查告警、按字段聚合，脑壳都得裂开。
+- `PR-A2` 把降级语义收成 shared payload 之后，后续各域只需要复用统一 context / helper / log 字段，不用再重复发明半套 degraded 协议。
+- 这玩意儿看着像小基础设施，实际是在给后面的 `PR-A3 / PR-A15 / PR-A16` 铺路：没有统一 degraded 语义，broad catch 收口就很容易越改越散。
+
+### 定向验证结果
+- `PYTHONDONTWRITEBYTECODE=1 /Users/dala/Desktop/项目/0322/SubNotifyHub.__local_backup__/c_tree_clean_20260331/.venv/bin/python3.12 -m pytest -q tests/unit/test_degraded_result_logging.py`
+- `PYTHONDONTWRITEBYTECODE=1 /Users/dala/Desktop/项目/0322/SubNotifyHub.__local_backup__/c_tree_clean_20260331/.venv/bin/python3.12 -m pytest -q tests/contract/test_structured_log_properties.py tests/contract/test_warn_fail_has_next_steps.py tests/unit/test_degraded_result_logging.py`
+- `PYTHONDONTWRITEBYTECODE=1 /Users/dala/Desktop/项目/0322/SubNotifyHub.__local_backup__/c_tree_clean_20260331/.venv/bin/python3.12 -m ruff check core/exceptions/base.py core/exceptions/recovery.py core/logging/best_effort.py tests/unit/test_degraded_result_logging.py tests/contract/test_removed_deprecated_shims.py tests/contract/test_docs_compat_ledger_consistency.py`
+
+### 当前主线判断
+- `PR-A2` 已把 shared degraded semantics 收成可复用基础设施。
+- 下一步继续推进时，可以把 `PR-A3` 的 broad-exception baseline 和 `PR-A4` 的 dashboard 拆分作为两条独立支线并行推进，但共享台账仍由主线程统一收口。
+
+## 2026-04-04：PR-A3 broad-exception guardrail 收口结论
+
+### 这刀真正干了什么
+- 新增 [tests/contract/test_no_broad_exception_outside_boundaries.py](/Users/dala/Desktop/项目/0322/SubNotifyHub/tests/contract/test_no_broad_exception_outside_boundaries.py)，把 `services / application/usecases / web_access/executors` 里的 broad `except Exception` 热点锁成 committed baseline contract。
+- 新增 [tools/baselines/broad_exception_paths.txt](/Users/dala/Desktop/项目/0322/SubNotifyHub/tools/baselines/broad_exception_paths.txt)，把当前 302 个热点函数按 `path::function` 记账，后续 cleanup 只能靠显式删 baseline 条目来证明真清掉了。
+- 在 contract 里补上 `TRACKED_PATH_REASONS`，把 `services/crawler/usecases.py::query_cd2_health` 和 `web_access/executors/stealth_backends/cloak_backend.py::run` 明确标成 `PR-A15 / PR-A16` 待清理热点，不让 baseline 变成一张只会吓人、不会说明白的黑名单。
+
+### 为什么这刀先做 baseline，不直接清业务
+- 这批 broad catch 分布太散，直接一口气硬拔，特别容易把 boundary、best-effort 和真正欠债的地方一锅端了，最后不是收口，是把锅砸自己脚上。
+- 先把现状锁成 baseline，价值在于给后续 cleanup 建“删账即证明”的硬边界：谁宣称自己收掉了 broad catch，就得顺手把 baseline 条目删掉，机器当场验。
+- `query_cd2_health` 和 `cloak_backend.run` 这两个点先写死人话 reason，也是在防另一个坑：别让后面的人只看到 broad catch 还在，却不知道它们已经被计划分派给 `PR-A15 / PR-A16`。
+
+### 定向验证结果
+- `PYTHONDONTWRITEBYTECODE=1 /Users/dala/Desktop/项目/0322/SubNotifyHub.__local_backup__/c_tree_clean_20260331/.venv/bin/python3.12 -m pytest -q tests/contract/test_no_broad_exception_outside_boundaries.py`
+
+### 当前主线判断
+- `PR-A3` 已完成 baseline contract + tracked hotspot rationale。
+- 下一步继续推进 `方案 A` 时，`PR-A4` 可以接着拆 dashboard，而 `PR-A15 / PR-A16` 负责各自删掉 crawler / web_access 里的 baseline 条目，别再让 broad catch 赖着不走。
+
 ## 2026-03-31：PR-F / CD-002 admin legacy alias boundary 收口结论
 
 ### 这刀真正干了什么
@@ -1827,3 +1907,134 @@
 - 它让 `CC Switch` 继续当唯一事实源，但没有粗暴地把 `~/.codex/skills` 整个目录直接软链到 `~/.cc-switch/skills`。
 - 这样做保住了“按 app 粒度启用/禁用 skill”的能力；不然未来某个只给 `Claude` 或 `Gemini` 开的 skill，也会被 `Codex` 一锅端进去。
 - 当前会话的技能白名单不会热更新；要让 `Codex` 新线程吃到新的 skills，仍然需要新开线程，必要时重开 App。
+
+## 2026-04-04：Forward Bridge 路由拆分阶段结论
+
+### 真正难拆的不是路由本身，而是 `routes.py` 顶层兼容面已经被测试钉住了
+- `tests/unit/test_forward_bridge_route_delegation_prb.py` 直接 monkeypatch `forward_bridge.routes.handle_login_access_token`、`handle_forward_subscribe`、`handle_forward_unsubscribe` 这些顶层名字。
+- 所以这轮 refactor 不能粗暴删除旧名字，不然看起来“拆干净了”，实际上是把现有兼容测试一铲子拍没。
+- 本轮采取的做法是：
+  - 真实现迁去 `routes_auth.py` / `routes_subscription.py` / `jobs.py` / `presenters.py`
+  - 主 `routes.py` 保留薄委托导出，继续兜住历史 monkeypatch 面
+- 这套办法挺土，但好使，属于“先把楼承重梁换出来，再拆旧隔断”，不整那些一把梭的玄学活。
+
+### `test_unified_config_api.py` 当前红灯不是 forward bridge 拆分带出来的
+- 在 Python 3.12 dev 环境下复跑 forward bridge 计划建议的扩展回归时，`tests/unit/test_unified_config_api.py` 失败点集中在两类仓库现有问题：
+  - `admin.routes_config` 模块解析阶段异常
+  - `notifier.hooked_notifier` 导入 `notifier.models` 失败
+- 这些失败栈没有落在本轮新增的 `forward_bridge/*` 文件上，也不是本轮拆分引入的路径漂移。
+- 换句话说，forward bridge 这轮代码是绿的；红的是仓库别处本来就不稳的线。这个账得记清楚，不然后面特容易被误会成“拆路由把统一配置接口拆挂了”，那可就冤大发了。
+
+## 2026-04-04：Settings Runtime / Storage Migrations 阶段结论
+
+### `settings/runtime.py` 真正该拆的不是“函数多少”，而是“状态 owner 混得太瓷实”
+- 这个文件原来把四类责任焊死在一起：
+  - `SettingsProxy` 和 context binding
+  - `SettingsBus` 热重载总线
+  - rescue builder / strict build
+  - safe mode / load errors health state
+- 真问题不只是文件大，而是谁改一处都得顺手理解另外三处。像这种“谁都沾点边”的文件，读起来最费脑子，改起来最容易把保命逻辑带崩。
+- 这轮拆完之后：
+  - `runtime_binding.py` 管 proxy / contextvar
+  - `runtime_reload.py` 管总线
+  - `runtime_rescue.py` 管 best-effort / strict build
+  - `runtime_health.py` 管状态
+  - `runtime.py` 只做 facade 和 singleton orchestration
+- 这才像回事，不然之前那种写法，活像把配电箱、总闸、保险丝和报警器全焊在同一个铁盒里，谁手滑一下都可能全楼跳闸。
+
+### `tg_bot/storage/schema.py` 最大的脏点，是 migration owner 根本没分域
+- 原来 `schema.py` 里既有：
+  - share_map 的列迁移和重建 SQL
+  - offline 时间戳补列
+  - hotlist backfill
+  - failed_update 补列
+  - 再加 init / index / release_conn 等总入口逻辑
+- 这类文件最恶心的地方，不是行数大，而是“每一种迁移都长得像临时补丁，最后谁也说不清 owner 到底是谁”。
+- 这轮把 `share_map / offline / hotlist / failed_updates` 都拆到 `tg_bot/storage/migrations/` 下面以后，`MIGRATION_REGISTRY` 才终于有了实际意义，不再只是个空架子。
+- 顺手还修了一个挺隐蔽但很真实的坑：
+  - 如果先建索引再跑 registry 迁移，旧库里的 `offline_seen` 还没补出 `last_ts`，索引先去建就会直接炸。
+  - 所以现在顺序改成了先跑 migration registry，再建依赖新列的索引。这个不是“代码洁癖”，这叫别拿旧库当沙袋。
+
+## 2026-04-04：Share Resolver `PR-A14` compat owner 收口结论
+
+### 这刀收的不是“把文件再拆一遍”，而是把 `decide.py` 的 owner 身份彻底摁回 facade
+- `application/usecases/share_resolver/decide.py` 现在保留的核心职责很克制：
+  - 对 `_single_candidate_auto_upgrade(...)`、`_maybe_fill_top_year_and_repick(...)`、`_maybe_rescore_top_candidates(...)` 做 thin delegate
+  - 对 `_decide_best_candidate_impl(...)`、`decide_best_candidate(...)` 保留兼容 facade / monkeypatch 面
+- 真正的规则 owner 已经继续固定在：
+  - `application/usecases/share_resolver/decision_rules.py`
+  - `application/usecases/share_resolver/flow_types.py`
+- 这区别挺要命。以前最容易把人绕进去的，就是 facade 文件名看着像入口，里头还偷偷混着规则真身；现在这层歪脖树算是又给掰正了一截。
+
+### payload / state builder 的 canonical owner 已经稳在 `flow_types.py`
+- `CandidateBuildContext`
+- `CandidateDecisionState`
+- `candidate_build_context_from_payload(...)`
+- `candidate_decision_state_from_payload(...)`
+- 这几个 payload/state builder 现在都留在 `flow_types.py`，`decide.py` 不再重新养一套本地副本。
+- 这么收口的价值很现实：
+  - 一处做 payload 正规化
+  - 一处定义 state 语义
+  - 后面再补字段，不用担心 facade 和 owner 两边各长一套、最后互相打脸
+
+### 这轮验证说明 share resolver 主链已经认 canonical owner，不再把 compat 壳子当真身
+- 复跑定向测试：
+  - `tests/unit/test_decide_decision_rules_direct_submodules_pr178.py`
+  - `tests/unit/test_share_resolver_hotspots_pr16.py`
+- 复跑 property：
+  - `tests/property/test_pre_resolve_properties.py`
+- 当前结果都通过，说明 `PR-A14` 这轮至少把三件事锁住了：
+  - `decide.py` 的热点 helper 继续只是 thin delegate
+  - `flow_types.py` 继续是 payload / state builder owner
+  - facade 收薄后，没有把 pre-resolve 这条性质链给搞崩
+
+## 2026-04-04：Crawler `PR-A15` boundary cleanup 结论
+
+### 这刀收的是 `query_cd2_health(...)` 的裸吞异常，不是把整份 crawler usecase 再掀一遍
+- `services/crawler/usecases.py::query_cd2_health` 之前外层直接 `except Exception`，属于很典型的“业务读取失败就一把闷掉”的老写法。
+- 这轮把它收成显式异常集合以后，保留的降级语义还是原来的：
+  - 出问题就 `suppress(...)`
+  - 返回 `{\"cd2_ok\": False}`
+- 但边界已经更干净了，不再拿 broad catch 把所有编程错误、类型错误和意外状态一锅扣成“CD2 不健康”。
+
+### `PR-A15` 真正交付的是 boundary 清理 + baseline 删除
+- 当前 `query_cd2_health(...)` 已改成：
+  - 单独处理 `ImportError`
+  - 业务执行阶段只捕获 `Cd2Error / OSError / ValueError`
+- `tools/baselines/broad_exception_paths.txt` 里对应的
+  - `services/crawler/usecases.py::query_cd2_health`
+  已经删除。
+- 这才叫“真的把 broad catch 热点收掉了”，不是只改文案、baseline 还赖着不走。
+
+### 顺手补掉的 guardrail 漂移要单独记账
+- 在复跑 `tests/contract/test_no_broad_exception_outside_boundaries.py` 时，还撞见前面 dashboard / dedup 拆分后的 baseline 路径漂移。
+- 这不是 `PR-A15` 新制造的问题，而是 guardrail 台账没跟随 owner 迁移同步。
+- 这轮已经把 baseline 按当前扫描结果重写对齐，避免 contract 继续拿旧路径闹鬼。
+
+## 2026-04-04：Web Access `PR-A16` boundary cleanup 结论
+
+### 这刀收的是 `cloak_backend.py::run` 的 outer broad catch
+- `web_access/executors/stealth_backends/cloak_backend.py::run` 原来最外层直接 `except Exception`，里头无论是 timeout、导航失败还是浏览器运行时异常，最后都被包成同一种 `RuntimeError`。
+- 这轮没改它的对外结果形状，也没去碰 `ChallengeResolutionState`、`StealthRunResult` 这些契约，只把最外层边界改成显式异常集合：
+  - `ExternalServiceError`
+  - `TimeoutError`
+  - `OSError`
+  - `ValueError`
+  - `RuntimeError`
+
+### `PR-A16` 交付的是“只收边界，不动行为壳”
+- screenshot 兜底逻辑还在，但内部降级也不再继续 `except Exception`，而是缩成 `OSError / RuntimeError`。
+- 对外仍保持：
+  - 失败时尝试截图
+  - 若拿到截图就在报错消息里带上路径
+  - 最终抛出 `RuntimeError("CloakBrowser navigation failed...")`
+- 这么干的价值就在于，boundary 语义还在，但 broad catch 不再把所有非预期编程错误一锅焖掉。
+
+### baseline 现在只给真正剩下的热点记账
+- `tools/baselines/broad_exception_paths.txt` 里对应的
+  - `web_access/executors/stealth_backends/cloak_backend.py::run`
+  已经删除。
+- 到这一步，`PR-A3` 当时明牌挂出来的两个 follow-up hotspot：
+  - `query_cd2_health`
+  - `cloak_backend.py::run`
+  都已经从 baseline 摘掉，方案 A 这条 boundary-only broad catch 主线算是真闭环了。

@@ -1,0 +1,552 @@
+from __future__ import annotations
+
+import json
+from typing import Any, Dict, Optional
+
+from fastapi import APIRouter, Depends, HTTPException
+from fastapi.responses import JSONResponse
+
+from core.logging import get_biz_logger
+from core.task_registry import create_task_logged
+
+from .config import get_forward_bridge_enabled, log, verify_forward_token
+from .jobs import ensure_sub_job, ensure_unsub_job
+from .models import ForwardDataResponse, ForwardResponse, ForwardSubscribePayload
+from .presenters import build_forward_response
+from .subscriptions_core import get_sub_entry, get_subscriptions_snapshot, is_season_subscribed_from_cache, refresh_sub_cache
+
+subscription_router = APIRouter()
+biz = get_biz_logger(__name__)
+
+
+def _legacy_routes():
+    """延迟导入主 routes，复用共享状态与兼容辅助函数。"""
+    from . import routes as legacy_routes
+
+    return legacy_routes
+
+
+def ensure_enabled() -> None:
+    """FastAPI dependency: reject requests when forward-bridge is disabled."""
+    if not bool(get_forward_bridge_enabled()):
+        raise HTTPException(status_code=503, detail="forward bridge disabled")
+
+
+async def handle_forward_user_subscribe_list(username: str, refresh: bool = False):
+    with biz.entry(
+        domain="转发桥",
+        action="订阅列表",
+        group_title="转发桥 查询订阅",
+        username=username,
+        refresh=bool(refresh),
+    ):
+        log(f"📥 Forward 查询用户订阅列表: username={username}")
+        biz.step(
+            f"▶️ 刷新订阅缓存：按需刷新订阅快照（refresh={bool(refresh)}）。如无 refresh 将使用 TTL 缓存。",
+            i=1,
+            total=2,
+            refresh=bool(refresh),
+            username=username,
+        )
+        await refresh_sub_cache(force=bool(refresh))
+        items = []
+        for tmdb_id, entry in get_subscriptions_snapshot().items():
+            try:
+                items.append(
+                    {
+                        "tmdb_id": tmdb_id,
+                        "name": entry.get("name"),
+                        "uuid": entry.get("uuid"),
+                        "cron": entry.get("cron"),
+                        "selected_seasons": entry.get("selected_seasons") or [],
+                        "full_season": not bool(entry.get("selected_seasons") or []),
+                    }
+                )
+            except (ValueError, TypeError, KeyError) as e:
+                biz.detail(
+                    "ℹ️ 订阅列表项构造失败：该条记录已跳过（%s）。建议检查订阅缓存数据结构。",
+                    type(e).__name__,
+                    reason=type(e).__name__,
+                )
+                continue
+        items.sort(key=lambda x: int(x.get("tmdb_id") or 0))
+        biz.ok(
+            "✅ 返回订阅列表：已生成用户订阅快照（items=%s）。无需操作。",
+            len(items),
+            username=username,
+            items=len(items),
+        )
+        biz.step("▶️ HTTP 返回：返回订阅列表响应。无需操作。", i=2, total=2)
+        return build_forward_response(True, "ok", data={"username": username, "items": items})
+
+
+@subscription_router.get(
+    "/api/v1/subscribe/user/{username}",
+    response_model=ForwardDataResponse,
+    dependencies=[Depends(verify_forward_token), Depends(ensure_enabled)],
+)
+async def forward_user_subscribe_list(username: str, refresh: bool = False):
+    return await handle_forward_user_subscribe_list(username, refresh=refresh)
+
+
+async def handle_forward_subscribe(payload: ForwardSubscribePayload):
+    legacy = _legacy_routes()
+    biz.detail(
+        "📩 收到 Forward 订阅请求：已接收订阅请求并准备解析参数。无需操作。",
+        stage="forward_bridge",
+        tmdbid=getattr(payload, "tmdbid", None),
+        season=getattr(payload, "season", None),
+    )
+    biz.step(
+        "▶️ 解析订阅请求：校验 tmdbid/season 并进行轻量解析。失败将返回 422。",
+        i=1,
+        total=4,
+        tmdbid=getattr(payload, "tmdbid", None),
+        season=getattr(payload, "season", None),
+    )
+    log("📩 Forward 订阅请求:")
+    try:
+        log("  payload = " + json.dumps(payload.model_dump(), ensure_ascii=False))
+    except (ValueError, TypeError) as e:
+        biz.warn(
+            "⚠️ 订阅请求参数打印失败：无法序列化 payload（%s），已跳过打印但不影响处理。建议检查 payload 字段类型。",
+            type(e).__name__,
+            reason=type(e).__name__,
+        )
+        log("  payload = <print failed>")
+
+    if payload.tmdbid == "-1":
+        biz.info("ℹ️ 测试订阅请求已忽略：tmdbid=-1 为 dry_run，不创建 MediaHelp 任务。无需操作。", stage="forward_bridge", 原因="dry_run")
+        log("  tmdbid=-1，测试请求，不创建 MediaHelp 任务")
+        return build_forward_response(True, "test only, no action")
+
+    try:
+        tmdb_id = int(payload.tmdbid)
+    except (ValueError, TypeError):
+        biz.warn(
+            "⚠️ TMDB ID 解析失败：tmdbid=%s 无法解析为整数。建议检查 Forward 传参。",
+            repr(payload.tmdbid),
+            输入=repr(payload.tmdbid),
+        )
+        detail = f"invalid tmdbid: {payload.tmdbid}"
+        return JSONResponse(build_forward_response(False, "tmdbid 无法解析为整数", data={"detail": detail}, code="INVALID_TMDBID"), status_code=422)
+
+    season: Optional[int] = None
+    try:
+        season = int(payload.season) if payload.season is not None else None
+    except (ValueError, TypeError) as e:
+        biz.info(
+            "ℹ️ 季数解析已忽略：season=%s 无法解析为整数，将按不指定季处理。无需操作。",
+            repr(payload.season),
+            input=repr(payload.season),
+            reason=type(e).__name__,
+        )
+        season = None
+
+    key = legacy._pending_key(tmdb_id, season)
+
+    biz.step("pending 去重/互斥：避免同一 tmdb/season 并发重复订阅。失败将继续处理但可能重复。", i=2, total=4)
+
+    if legacy._STATE.pending_active(key, kind="sub") and (legacy._STATE.task_kind(key) == "sub"):
+        try:
+            await legacy._STATE.mark_pending(key, "sub")
+        except (ValueError, KeyError) as e:
+            biz.warn(
+                "⚠️ pending TTL 延长失败：无法刷新 pending 状态（%s），不影响订阅处理。建议检查 KV 缓存/状态管理。",
+                type(e).__name__,
+                key=str(key),
+                reason=type(e).__name__,
+            )
+        biz.info(
+            "ℹ️ 重复订阅请求已合并：同一 tmdb_id/season 任务已在处理中，仅延长 pending TTL。无需操作。",
+            tmdb_id=tmdb_id,
+            season=season,
+        )
+        biz.step("HTTP 返回：返回 Forward 端响应并提示任务是否已受理。无需操作。", i=4, total=4)
+        return build_forward_response(True, "accepted")
+
+    if legacy._STATE.task_kind(key) == "unsub":
+        try:
+            await legacy._STATE.cancel_task(key)
+        except (ValueError, KeyError) as e:
+            biz.warn(
+                "⚠️ 取消反向任务失败：无法取消正在执行的反向任务（%s），将继续按当前操作处理。建议检查任务状态管理。",
+                type(e).__name__,
+                key=str(key),
+                reason=type(e).__name__,
+            )
+
+    try:
+        await legacy._STATE.mark_pending(key, "sub")
+    except (ValueError, KeyError) as e:
+        biz.warn(
+            "⚠️ 标记 pending 失败：无法写入 pending 状态（%s），Forward 端可能短暂显示不同步。建议检查 KV 缓存/状态管理。",
+            type(e).__name__,
+            key=str(key),
+            reason=type(e).__name__,
+        )
+
+    biz.step("调度后台任务：创建后台订阅任务并维护 pending 心跳。失败将返回 500。", i=3, total=4, action="subscribe")
+    try:
+        task = create_task_logged(
+            ensure_sub_job(payload, tmdb_id, season),
+            name=f"forward_bg_sub:{tmdb_id}:{season}",
+            log=biz,
+        )
+        try:
+            await legacy._STATE.register_task(key, "sub", task)
+        except (ValueError, KeyError) as e:
+            biz.warn(
+                "⚠️ 后台任务注册失败：无法登记任务到状态表（%s），不影响后台任务执行。建议检查状态管理实现。",
+                type(e).__name__,
+                key=str(key),
+                reason=type(e).__name__,
+            )
+        biz.ok(
+            "✅ 已受理订阅请求：订阅任务已进入后台处理（tmdb_id=%s season=%s）。无需操作。",
+            tmdb_id,
+            season,
+            tmdb_id=tmdb_id,
+            season=season,
+        )
+    except (RuntimeError, ValueError) as e:
+        try:
+            await legacy._STATE.clear_pending(key)
+        except (ValueError, KeyError):
+            pass
+        biz.fail(
+            "❌ 创建订阅后台任务失败：无法调度订阅后台任务（%s）。建议检查事件循环/任务队列容量。",
+            str(e)[:80],
+            tmdb_id=tmdb_id,
+            season=season,
+            error=str(e)[:80],
+        )
+
+    return build_forward_response(True, "accepted")
+
+
+@subscription_router.post(
+    "/api/v1/subscribe/",
+    response_model=ForwardResponse,
+    dependencies=[Depends(verify_forward_token), Depends(ensure_enabled)],
+)
+async def forward_subscribe(payload: ForwardSubscribePayload):
+    return await handle_forward_subscribe(payload)
+
+
+async def handle_forward_unsubscribe(payload: ForwardSubscribePayload):
+    legacy = _legacy_routes()
+    biz.detail(
+        "📩 收到 Forward 取消订阅请求：已接收取消订阅请求并准备解析参数。无需操作。",
+        stage="forward_bridge",
+        tmdbid=getattr(payload, "tmdbid", None),
+        season=getattr(payload, "season", None),
+    )
+    biz.step(
+        "▶️ 解析取消订阅请求：校验 tmdbid/season 并进行轻量解析。失败将返回 422。",
+        i=1,
+        total=4,
+        tmdbid=getattr(payload, "tmdbid", None),
+        season=getattr(payload, "season", None),
+    )
+    log("📩 Forward 取消订阅请求(body):")
+    try:
+        log("  payload = " + json.dumps(payload.model_dump(), ensure_ascii=False))
+    except (ValueError, TypeError) as e:
+        biz.warn(
+            "⚠️ 取消订阅请求参数打印失败：无法序列化 payload（%s），已跳过打印但不影响处理。建议检查 payload 字段类型。",
+            type(e).__name__,
+            reason=type(e).__name__,
+        )
+        log("  payload = <print failed>")
+
+    try:
+        tmdb_id = int(payload.tmdbid)
+    except (ValueError, TypeError):
+        biz.warn(
+            "⚠️ TMDB ID 解析失败：tmdbid=%s 无法解析为整数。建议检查 Forward 传参。",
+            repr(payload.tmdbid),
+            输入=repr(payload.tmdbid),
+        )
+        msg = f"invalid tmdbid in unsubscribe: {payload.tmdbid}"
+        log(f"❌ {msg}")
+        return JSONResponse(build_forward_response(False, msg, data={"detail": msg}, code="INVALID_TMDBID"), status_code=422)
+
+    season: Optional[int] = None
+    try:
+        season = int(payload.season) if payload.season is not None else None
+    except (ValueError, TypeError) as e:
+        biz.info(
+            "ℹ️ 季数解析已忽略：season=%s 无法解析为整数，将按不指定季处理。无需操作。",
+            repr(payload.season),
+            input=repr(payload.season),
+            reason=type(e).__name__,
+        )
+        season = None
+
+    biz.ok(
+        "✅ 解析 tmdb_id：已解析订阅参数（tmdb_id=%s season=%s）。无需操作。",
+        tmdb_id,
+        season,
+        tmdb_id=tmdb_id,
+        season=season,
+    )
+    biz.step("pending 去重/互斥：避免同一 tmdb/season 并发重复取消订阅。失败将继续处理但可能重复。", i=2, total=4, action="unsubscribe")
+
+    key = legacy._pending_key(tmdb_id, season)
+
+    if legacy._STATE.pending_active(key, kind="unsub") and (legacy._STATE.task_kind(key) == "unsub"):
+        try:
+            await legacy._STATE.mark_pending(key, "unsub")
+        except (ValueError, KeyError, RuntimeError):
+            biz.warn(
+                "⚠️ pending TTL 延长失败：无法刷新 pending 状态，不影响取消订阅处理。建议检查 KV 缓存/状态管理。",
+                key=str(key),
+            )
+        biz.info(
+            "ℹ️ 重复取消订阅请求已合并：同一 tmdb_id/season 任务已在处理中，仅延长 pending TTL。无需操作。",
+            tmdb_id=tmdb_id,
+            season=season,
+        )
+        biz.step("HTTP 返回：返回 Forward 端响应并提示任务是否已受理。无需操作。", i=4, total=4)
+        return build_forward_response(True, "accepted")
+
+    if legacy._STATE.task_kind(key) == "sub":
+        try:
+            await legacy._STATE.cancel_task(key)
+        except (ValueError, KeyError, RuntimeError):
+            biz.warn(
+                "⚠️ 取消反向任务失败：无法取消正在执行的反向任务，将继续按当前操作处理。建议检查任务状态管理。",
+                key=str(key),
+            )
+
+    try:
+        await legacy._STATE.mark_pending(key, "unsub")
+    except (ValueError, KeyError, RuntimeError):
+        biz.warn(
+            "⚠️ 标记 pending 失败：无法写入 pending 状态，Forward 端可能短暂显示不同步。建议检查 KV 缓存/状态管理。",
+            key=str(key),
+        )
+
+    biz.step("调度后台任务：创建后台取消订阅任务并维护 pending 心跳。失败将返回 500。", i=3, total=4, action="unsubscribe")
+    try:
+        task = create_task_logged(
+            ensure_unsub_job(tmdb_id, season),
+            name=f"forward_bg_unsub:{tmdb_id}:{season}",
+            log=biz,
+        )
+        try:
+            await legacy._STATE.register_task(key, "unsub", task)
+        except (ValueError, KeyError) as e:
+            biz.warn(
+                "⚠️ 后台任务注册失败：无法登记任务到状态表（%s），不影响后台任务执行。建议检查状态管理实现。",
+                type(e).__name__,
+                key=str(key),
+                reason=type(e).__name__,
+            )
+        biz.ok(
+            "✅ 已受理取消订阅：取消订阅任务已进入后台处理（tmdb_id=%s season=%s）。无需操作。",
+            tmdb_id,
+            season,
+            tmdb_id=tmdb_id,
+            season=season,
+        )
+    except (RuntimeError, ValueError) as e:
+        try:
+            await legacy._STATE.clear_pending(key)
+        except (ValueError, KeyError):
+            pass
+        biz.fail(
+            "❌ 创建取消订阅后台任务失败：无法调度取消订阅后台任务（%s）。建议检查事件循环/任务队列容量。",
+            str(e)[:80],
+            tmdb_id=tmdb_id,
+            season=season,
+            error=str(e)[:80],
+        )
+
+    return build_forward_response(True, "accepted")
+
+
+@subscription_router.delete(
+    "/api/v1/subscribe/",
+    response_model=ForwardResponse,
+    dependencies=[Depends(verify_forward_token), Depends(ensure_enabled)],
+)
+async def forward_unsubscribe(payload: ForwardSubscribePayload):
+    return await handle_forward_unsubscribe(payload)
+
+
+async def handle_forward_unsubscribe_by_mediaid(
+    mediaid: str,
+    season: Optional[int] = None,
+):
+    legacy = _legacy_routes()
+    biz.detail("📩 收到 Forward mediaid 取消订阅请求", stage="forward_bridge", mediaid=mediaid, season=season)
+    biz.step("解析 mediaid 取消订阅：解析 mediaid 并决定取消订阅范围（电影/剧集/季）。失败将返回 422。", i=1, total=4, mediaid=mediaid, season=season)
+    log(f"📩 Forward 取消订阅请求(mediaid): {mediaid} season={season}")
+
+    tmdb_id = legacy._parse_tmdb_from_mediaid(mediaid)
+    if tmdb_id is not None:
+        biz.ok(
+            "✅ 解析 tmdb_id：已解析 mediaid 对应 tmdb_id（tmdb_id=%s season=%s）。无需操作。",
+            tmdb_id,
+            season,
+            tmdb_id=tmdb_id,
+            season=season,
+        )
+    biz.step("pending 去重/互斥：避免同一 mediaid 并发重复取消订阅。失败将继续处理但可能重复。", i=2, total=4)
+    if tmdb_id is None:
+        msg = f"invalid mediaid in unsubscribe: {mediaid}"
+        log(f"❌ {msg}")
+        return JSONResponse(build_forward_response(False, msg, data={"detail": msg}, code="INVALID_MEDIAID"), status_code=422)
+
+    key = legacy._pending_key(tmdb_id, season)
+
+    if legacy._STATE.pending_active(key, kind="unsub") and (legacy._STATE.task_kind(key) == "unsub"):
+        try:
+            await legacy._STATE.mark_pending(key, "unsub")
+        except (ValueError, KeyError) as e:
+            biz.warn(
+                "⚠️ pending TTL 延长失败：无法刷新 pending 状态（%s），不影响取消订阅处理。建议检查 KV 缓存/状态管理。",
+                type(e).__name__,
+                key=str(key),
+                reason=type(e).__name__,
+            )
+        biz.info(
+            "ℹ️ 重复取消订阅请求已合并：同一 tmdb_id/season 任务已在处理中，仅延长 pending TTL。无需操作。",
+            tmdb_id=tmdb_id,
+            season=season,
+        )
+        biz.step("HTTP 返回：返回 Forward 端响应并提示任务是否已受理。无需操作。", i=4, total=4)
+        return build_forward_response(True, "accepted")
+
+    if legacy._STATE.task_kind(key) == "sub":
+        try:
+            await legacy._STATE.cancel_task(key)
+        except (ValueError, KeyError) as e:
+            biz.warn(
+                "⚠️ 取消反向任务失败：无法取消正在执行的反向任务（%s），将继续按当前操作处理。建议检查任务状态管理。",
+                type(e).__name__,
+                key=str(key),
+                reason=type(e).__name__,
+            )
+
+    try:
+        await legacy._STATE.mark_pending(key, "unsub")
+    except (ValueError, KeyError) as e:
+        biz.warn(
+            "⚠️ 标记 pending 失败：无法写入 pending 状态（%s），Forward 端可能短暂显示不同步。建议检查 KV 缓存/状态管理。",
+            type(e).__name__,
+            key=str(key),
+            reason=type(e).__name__,
+        )
+
+    biz.step("调度后台任务：创建后台取消订阅任务并维护 pending 心跳。失败将返回 500。", i=3, total=4, action="unsubscribe")
+
+    try:
+        task = create_task_logged(
+            ensure_unsub_job(int(tmdb_id), season),
+            name=f"forward_bg_unsub:{tmdb_id}:{season}",
+            log=biz,
+        )
+        try:
+            await legacy._STATE.register_task(key, "unsub", task)
+        except (ValueError, KeyError) as e:
+            biz.warn(
+                "⚠️ 后台任务注册失败：无法登记任务到状态表（%s），不影响后台任务执行。建议检查状态管理实现。",
+                type(e).__name__,
+                key=str(key),
+                reason=type(e).__name__,
+            )
+        biz.ok(
+            "✅ 已受理取消订阅：取消订阅任务已进入后台处理（tmdb_id=%s season=%s）。无需操作。",
+            tmdb_id,
+            season,
+            tmdb_id=tmdb_id,
+            season=season,
+        )
+    except (RuntimeError, ValueError) as e:
+        try:
+            await legacy._STATE.clear_pending(key)
+        except (ValueError, KeyError):
+            pass
+        biz.fail(
+            "❌ 创建取消订阅后台任务失败：无法调度取消订阅后台任务（%s）。建议检查事件循环/任务队列容量。",
+            str(e)[:80],
+            tmdb_id=tmdb_id,
+            season=season,
+            error=str(e)[:80],
+        )
+
+    return build_forward_response(True, "accepted")
+
+
+@subscription_router.delete(
+    "/api/v1/subscribe/media/{mediaid}",
+    response_model=ForwardDataResponse,
+    dependencies=[Depends(verify_forward_token), Depends(ensure_enabled)],
+)
+async def forward_unsubscribe_by_mediaid(
+    mediaid: str,
+    season: Optional[int] = None,
+):
+    return await handle_forward_unsubscribe_by_mediaid(mediaid, season=season)
+
+
+async def handle_forward_subscribe_status(
+    mediaid: str,
+    season: Optional[int] = None,
+    refresh: bool = False,
+):
+    legacy = _legacy_routes()
+    log(f"🔍 Forward 查询订阅状态: {mediaid} season={season} refresh={refresh}")
+
+    tmdb_id = legacy._parse_tmdb_from_mediaid(mediaid)
+    if tmdb_id is None:
+        log(f"⚠️ mediaid 解析 tmdb 失败: {mediaid}")
+        return build_forward_response(True, "ok", data={"subscribed": False, "mediaid": mediaid})
+
+    if legacy._pending_unsub_active(tmdb_id, season):
+        return build_forward_response(True, "ok", data={"subscribed": False, "mediaid": mediaid})
+    if legacy._pending_active(tmdb_id, season):
+        return build_forward_response(True, "ok", data={"subscribed": True, "mediaid": mediaid})
+
+    if refresh:
+        await refresh_sub_cache(force=True)
+    else:
+        await refresh_sub_cache()
+
+    subscribed = is_season_subscribed_from_cache(tmdb_id, season)
+    entry = get_sub_entry(tmdb_id)
+
+    log(f"🔎 状态: mediaid={mediaid} tmdb_id={tmdb_id} season={season} subscribed={subscribed}")
+
+    data: Dict[str, Any] = {
+        "subscribed": subscribed,
+        "mediaid": mediaid,
+    }
+
+    if entry:
+        seasons = entry.get("selected_seasons") or []
+        data.update(
+            name=entry.get("name"),
+            uuid=entry.get("uuid"),
+            cron=entry.get("cron"),
+            seasons=seasons,
+            full_season=not bool(seasons),
+        )
+
+    return build_forward_response(True, "ok", data=data)
+
+
+@subscription_router.get(
+    "/api/v1/subscribe/media/{mediaid}",
+    response_model=ForwardDataResponse,
+    dependencies=[Depends(verify_forward_token), Depends(ensure_enabled)],
+)
+async def forward_subscribe_status(
+    mediaid: str,
+    season: Optional[int] = None,
+    refresh: bool = False,
+):
+    return await handle_forward_subscribe_status(mediaid, season=season, refresh=refresh)

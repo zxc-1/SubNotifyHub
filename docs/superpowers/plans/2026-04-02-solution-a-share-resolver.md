@@ -7,6 +7,7 @@
 **Architecture:** 本计划只处理 share resolver 的 `decide.py`、`decision_rules.py`、`flow_types.py`。先锁定 delegation contract，再清 payload/state builder owner，最后把 facade 暴露面收薄。执行时配合 @superpowers:test-driven-development 和 @superpowers:verification-before-completion。
 
 **Tech Stack:** Python 3.12, pytest, property tests, share-resolver contracts
+**Execution Environment:** 先在仓库根目录执行 `python3.12 -m venv .venv && source .venv/bin/activate && python -m pip install -r requirements/requirements-dev.txt`。下文所有 `python3 -m pytest -q ...` 与 `python3 - <<'PY'` 命令都默认在这个已激活的 Python 3.12 dev 环境里运行，不要直接用系统默认 `python3`。
 
 ---
 
@@ -42,7 +43,7 @@ def test_decide_module_keeps_private_helpers_as_thin_delegates() -> None:
 
 - [ ] **Step 2: 跑定向测试确认当前 contract 不完整**
 
-Run: `pytest -q tests/unit/test_decide_decision_rules_direct_submodules_pr178.py tests/unit/test_share_resolver_hotspots_pr16.py`
+Run: `python3 -m pytest -q tests/unit/test_decide_decision_rules_direct_submodules_pr178.py tests/unit/test_share_resolver_hotspots_pr16.py`
 Expected: FAIL
 
 - [ ] **Step 3: 写最小实现**
@@ -110,7 +111,7 @@ async def _maybe_rescore_top_candidates(
 
 - [ ] **Step 4: 复跑 share resolver 定向回归**
 
-Run: `pytest -q tests/unit/test_decide_decision_rules_direct_submodules_pr178.py tests/unit/test_share_resolver_hotspots_pr16.py`
+Run: `python3 -m pytest -q tests/unit/test_decide_decision_rules_direct_submodules_pr178.py tests/unit/test_share_resolver_hotspots_pr16.py`
 Expected: PASS
 
 - [ ] **Step 5: 提交**
@@ -144,7 +145,7 @@ def test_flow_types_remains_payload_state_owner() -> None:
 
 - [ ] **Step 2: 跑定向测试确认当前 owner 边界没锁死**
 
-Run: `pytest -q tests/unit/test_share_resolver_hotspots_pr16.py`
+Run: `python3 -m pytest -q tests/unit/test_share_resolver_hotspots_pr16.py`
 Expected: FAIL
 
 - [ ] **Step 3: 写最小实现**
@@ -184,7 +185,7 @@ from application.usecases.share_resolver.flow_types import (
 
 - [ ] **Step 4: 复跑 payload/state owner 回归**
 
-Run: `pytest -q tests/unit/test_share_resolver_hotspots_pr16.py tests/unit/test_decide_decision_rules_direct_submodules_pr178.py`
+Run: `python3 -m pytest -q tests/unit/test_share_resolver_hotspots_pr16.py tests/unit/test_decide_decision_rules_direct_submodules_pr178.py`
 Expected: PASS
 
 - [ ] **Step 5: 提交**
@@ -214,7 +215,7 @@ def test_decide_best_candidate_impl_is_only_delegate() -> None:
 
 - [ ] **Step 2: 跑定向测试确认现有 facade 仍可能夹带本地逻辑**
 
-Run: `pytest -q tests/unit/test_decide_decision_rules_direct_submodules_pr178.py tests/property/test_pre_resolve_properties.py`
+Run: `python3 -m pytest -q tests/unit/test_decide_decision_rules_direct_submodules_pr178.py tests/property/test_pre_resolve_properties.py`
 Expected: FAIL
 
 - [ ] **Step 3: 写最小实现**
@@ -310,7 +311,7 @@ async def decide_best_candidate(
 
 - [ ] **Step 4: 复跑 share resolver 全链回归**
 
-Run: `pytest -q tests/unit/test_decide_decision_rules_direct_submodules_pr178.py tests/unit/test_share_resolver_hotspots_pr16.py tests/property/test_pre_resolve_properties.py`
+Run: `python3 -m pytest -q tests/unit/test_decide_decision_rules_direct_submodules_pr178.py tests/unit/test_share_resolver_hotspots_pr16.py tests/property/test_pre_resolve_properties.py`
 Expected: PASS
 
 - [ ] **Step 5: 提交**
@@ -333,14 +334,15 @@ from pathlib import Path
 
 
 def test_progress_mentions_pr_a14_owner_cutover() -> None:
-    text = Path("progress.md").read_text(encoding="utf-8")
-    assert "PR-A14" in text
-    assert "thin delegate" in text
+    progress = Path("progress.md").read_text(encoding="utf-8")
+    findings = Path("findings.md").read_text(encoding="utf-8")
+    assert "PR-A14" in progress and "thin delegate" in progress
+    assert "PR-A14" in findings and "decide.py" in findings
 ```
 
 - [ ] **Step 2: 跑检查确认当前台账缺失**
 
-Run: `python - <<'PY'\nfrom pathlib import Path\ntext = Path('progress.md').read_text(encoding='utf-8')\nassert 'PR-A14' in text and 'thin delegate' in text\nPY`
+Run: `python3 - <<'PY'\nfrom pathlib import Path\nprogress = Path('progress.md').read_text(encoding='utf-8')\nfindings = Path('findings.md').read_text(encoding='utf-8')\nassert 'PR-A14' in progress and 'thin delegate' in progress\nassert 'PR-A14' in findings and 'decide.py' in findings\nPY`
 Expected: FAIL
 
 - [ ] **Step 3: 写最小实现**
@@ -355,7 +357,7 @@ Expected: FAIL
 
 - [ ] **Step 4: 复跑台账检查**
 
-Run: `python - <<'PY'\nfrom pathlib import Path\ntext = Path('progress.md').read_text(encoding='utf-8')\nassert 'PR-A14' in text and 'thin delegate' in text\nPY`
+Run: `python3 - <<'PY'\nfrom pathlib import Path\nprogress = Path('progress.md').read_text(encoding='utf-8')\nfindings = Path('findings.md').read_text(encoding='utf-8')\nassert 'PR-A14' in progress and 'thin delegate' in progress\nassert 'PR-A14' in findings and 'decide.py' in findings\nPY`
 Expected: PASS
 
 - [ ] **Step 5: 提交**
@@ -372,6 +374,7 @@ git commit -m "docs: record share resolver compat owner cutover"
 - Iteration 1 (`2026-04-03`): Issues Found，旧版只有一个“大而全”的 compat owner cleanup task。
 - Iteration 2 (`2026-04-03`): Issues Found，缺 `findings.md / progress.md` 的 compat 台账同步步骤。
 - Iteration 3 (`2026-04-03`): Approved，share-resolver docs-sync blocker 已修复，active plan set reviewer 已确认无阻塞性问题。
+- Iteration 4 (`2026-04-03`): Approved，统一补齐 Python 3.12 dev 环境前置与 buildability 约束后，active plan set reviewer 已确认无新的阻塞性问题。
 
 ## Execution Handoff
 

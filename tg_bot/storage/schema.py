@@ -6,14 +6,31 @@ P1-4 refactor: extracted from tg_bot/storage.py.
 from __future__ import annotations
 
 import sqlite3
-import time
 
+import tg_bot.storage.migrations.share_map as share_map_migrations
 from core.logging import get_biz_logger
+from tg_bot.storage.migrations import MIGRATION_REGISTRY
+from tg_bot.storage.migrations.failed_updates import migrate_failed_update_columns
+from tg_bot.storage.migrations.hotlist import migrate_hotlist_auto_state
+from tg_bot.storage.migrations.offline import migrate_offline_seen_columns, migrate_pending_offline_dup_columns
+from tg_bot.storage.migrations.share_map import (
+    backfill_share_content_hash,
+    ensure_share_map_columns,
+    rebuild_share_tmdb_map_if_needed,
+)
 
 from . import db as _db
 from .db import _release_conn
 
 biz = get_biz_logger(__name__)
+share_map_migrations.biz = biz
+_MIGRATION_OWNER_IMPORTS = (
+    migrate_failed_update_columns,
+    migrate_hotlist_auto_state,
+    migrate_offline_seen_columns,
+    migrate_pending_offline_dup_columns,
+    ensure_share_map_columns,
+)
 
 CORE_TABLE_STATEMENTS = (
     """
@@ -285,16 +302,6 @@ CORE_INDEX_STATEMENTS = (
     "CREATE INDEX IF NOT EXISTS idx_kv_cache_exp_ts ON kv_cache(exp_ts);",
 )
 
-SHARE_MAP_COLUMN_MIGRATIONS = (
-    ("ALTER TABLE share_tmdb_map ADD COLUMN season INTEGER", "season"),
-    ("ALTER TABLE share_tmdb_map ADD COLUMN strength TEXT", "strength"),
-    ("ALTER TABLE share_tmdb_map ADD COLUMN confidence REAL", "confidence"),
-    ("ALTER TABLE share_tmdb_map ADD COLUMN evidence_title TEXT", "evidence_title"),
-    ("ALTER TABLE share_tmdb_map ADD COLUMN evidence_year INTEGER", "evidence_year"),
-    ("ALTER TABLE share_tmdb_map ADD COLUMN file_sig TEXT", "file_sig"),
-    ("ALTER TABLE share_tmdb_map ADD COLUMN content_hash TEXT", "content_hash"),
-)
-
 PENDING_CHOICE_COLUMN_MIGRATIONS = (
     ("ALTER TABLE pending_choice ADD COLUMN season INTEGER", "season"),
     ("ALTER TABLE pending_choice ADD COLUMN evidence_title TEXT", "evidence_title"),
@@ -302,95 +309,6 @@ PENDING_CHOICE_COLUMN_MIGRATIONS = (
     ("ALTER TABLE pending_choice ADD COLUMN evidence_media_type TEXT", "evidence_media_type"),
     ("ALTER TABLE pending_choice ADD COLUMN file_sig TEXT", "file_sig"),
 )
-
-SHARE_TMDB_MAP_V2_CREATE = """
-CREATE TABLE IF NOT EXISTS share_tmdb_map_v2 (
-    share_code TEXT NOT NULL,
-    content_hash TEXT NOT NULL DEFAULT '',
-    receive_code TEXT,
-    tmdb_id INTEGER NOT NULL,
-    media_type TEXT NOT NULL,
-    title TEXT,
-    year INTEGER,
-    season INTEGER,
-    strength TEXT,
-    confidence REAL,
-    evidence_title TEXT,
-    evidence_year INTEGER,
-    file_sig TEXT,
-    updated_at INTEGER NOT NULL,
-    PRIMARY KEY (share_code, content_hash)
-)
-"""
-
-SHARE_TMDB_MAP_V2_COPY = """
-INSERT OR REPLACE INTO share_tmdb_map_v2 (
-    share_code, content_hash, receive_code, tmdb_id, media_type, title, year, season,
-    strength, confidence, evidence_title, evidence_year, file_sig, updated_at
-)
-SELECT
-    share_code,
-    (CASE
-        WHEN (file_sig LIKE 'v2:%:%' OR file_sig LIKE 'v3:%:%')
-          AND instr(substr(file_sig, 4), ':') > 0
-        THEN substr(file_sig, 4, instr(substr(file_sig, 4), ':') - 1)
-        ELSE COALESCE(NULLIF(file_sig, ''), '')
-    END),
-    receive_code,
-    tmdb_id,
-    media_type,
-    title,
-    year,
-    season,
-    COALESCE(strength, 'strong'),
-    confidence,
-    COALESCE(evidence_title, ''),
-    evidence_year,
-    COALESCE(file_sig, ''),
-    updated_at
-FROM share_tmdb_map
-"""
-
-SHARE_TMDB_MAP_V2_COPY_MINIMAL = """
-INSERT OR REPLACE INTO share_tmdb_map_v2 (
-    share_code, content_hash, receive_code, tmdb_id, media_type, title, year, season, updated_at
-)
-SELECT
-    share_code,
-    '',
-    receive_code,
-    tmdb_id,
-    media_type,
-    title,
-    year,
-    season,
-    updated_at
-FROM share_tmdb_map
-"""
-
-SHARE_CONTENT_HASH_BACKFILL_CURRENT = """
-UPDATE share_tmdb_map
-SET content_hash = substr(content_hash, 4, instr(substr(content_hash, 4), ':') - 1)
-WHERE (content_hash LIKE 'v2:%:%' OR content_hash LIKE 'v3:%:%')
-  AND instr(substr(content_hash, 4), ':') > 0
-"""
-
-SHARE_CONTENT_HASH_BACKFILL_FILESIG = """
-UPDATE share_tmdb_map
-SET content_hash = substr(file_sig, 4, instr(substr(file_sig, 4), ':') - 1)
-WHERE (content_hash IS NULL OR content_hash = '' OR content_hash = file_sig)
-  AND (file_sig LIKE 'v2:%:%' OR file_sig LIKE 'v3:%:%')
-  AND instr(substr(file_sig, 4), ':') > 0
-"""
-
-HOTLIST_AUTO_STATE_BACKFILL = """
-INSERT OR IGNORE INTO douban_hotlist_auto_state_v2(
-    list_key, subject_id, prefer_media_type, last_try_ts, attempt_count, last_ok, last_reason, next_retry_ts
-)
-SELECT list_key, subject_id, '', last_try_ts, attempt_count, last_ok, last_reason, NULL
-FROM douban_hotlist_auto_state
-"""
-
 
 def _can_skip_init(db_path: str) -> bool:
     if not (_db._DB_INITIALIZED and _db._DB_INITIALIZED_FOR == db_path):
@@ -428,8 +346,8 @@ def init_db() -> None:
         try:
             ensure_core_tables(conn)
             ensure_optional_columns(conn)
-            ensure_indexes(conn)
             ensure_migration_markers(conn)
+            ensure_indexes(conn)
             conn.commit()
             _db._DB_INITIALIZED = True
             _db._DB_INITIALIZED_FOR = db_path
@@ -458,17 +376,6 @@ def ensure_indexes(conn: sqlite3.Connection) -> None:
 def ensure_optional_columns(conn: sqlite3.Connection) -> None:
     _ensure_columns(
         conn,
-        table="share_tmdb_map",
-        migrations=SHARE_MAP_COLUMN_MIGRATIONS,
-        warn_message=(
-            "⚠️ 非关键异常已忽略：ℹ️ share_tmdb_map 列迁移已抑制：无法添加新列到表中。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。"
-            "可能原因：列已存在或数据库被锁定。"
-            "影响：该列功能可能不可用，但不影响核心功能"
-        ),
-        detail_message="ℹ️ share_tmdb_map 迁移已跳过：无法读取表结构信息。可能原因：表不存在或数据库文件损坏。影响：部分新功能可能不可用",
-    )
-    _ensure_columns(
-        conn,
         table="pending_choice",
         migrations=PENDING_CHOICE_COLUMN_MIGRATIONS,
         warn_message=(
@@ -479,15 +386,20 @@ def ensure_optional_columns(conn: sqlite3.Connection) -> None:
         ),
         detail_message=("ℹ️ pending_choice 迁移已跳过：无法读取表结构信息。可能原因：表不存在或数据库文件损坏。影响：选择面板功能可能受限"),
     )
-    _migrate_offline_seen_columns(conn)
-    _migrate_pending_offline_dup_columns(conn)
-    _migrate_failed_update_columns(conn)
 
 
 def ensure_migration_markers(conn: sqlite3.Connection) -> None:
-    _backfill_share_content_hash(conn)
-    _rebuild_share_tmdb_map_if_needed(conn)
-    _migrate_hotlist_auto_state(conn)
+    for migration_group in MIGRATION_REGISTRY.values():
+        for migration in migration_group:
+            migration(conn)
+
+
+def _backfill_share_content_hash(conn: sqlite3.Connection) -> None:
+    backfill_share_content_hash(conn)
+
+
+def _rebuild_share_tmdb_map_if_needed(conn: sqlite3.Connection) -> None:
+    rebuild_share_tmdb_map_if_needed(conn)
 
 
 def _ensure_columns(
@@ -523,189 +435,4 @@ def _ensure_legacy_offline_seen_index(conn: sqlite3.Connection) -> None:
     except Exception:
         biz.detail(
             "ℹ️ 旧版 offline_seen 索引创建已跳过：无法为旧版 ts 列创建索引。可能原因：表结构已更新或列不存在。影响：不影响功能，新版使用 first_ts/last_ts 列",
-        )
-
-
-def _backfill_share_content_hash(conn: sqlite3.Connection) -> None:
-    rows_updated = 0
-    try:
-        cursor = conn.execute(SHARE_CONTENT_HASH_BACKFILL_CURRENT)
-        rows_updated += max(int(cursor.rowcount or 0), 0)
-    except Exception:
-        biz.warn_once(
-            "⚠️ 非关键异常已忽略：ℹ️ share_tmdb_map content_hash 回填（步骤1）已抑制：无法从旧格式提取内容哈希。"
-            "建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。"
-            "可能原因：数据格式不符合预期或表结构不兼容。"
-            "影响：部分旧记录可能无法正确去重",
-        )
-
-    try:
-        cursor = conn.execute(SHARE_CONTENT_HASH_BACKFILL_FILESIG)
-        rows_updated += max(int(cursor.rowcount or 0), 0)
-    except Exception:
-        biz.warn_once(
-            "⚠️ 非关键异常已忽略：ℹ️ share_tmdb_map content_hash 回填（步骤2）已抑制：无法从 file_sig 提取内容哈希。"
-            "建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。"
-            "可能原因：file_sig 格式不符合 v2/v3 规范。"
-            "影响：部分旧记录可能无法正确去重",
-        )
-    if rows_updated > 0:
-        biz.detail(
-            "ℹ️ share_tmdb_map content_hash 回填命中：已为旧记录补齐稳定内容哈希。",
-            事件="share_tmdb_map_content_hash_backfilled",
-            rows_updated=rows_updated,
-        )
-
-
-def _rebuild_share_tmdb_map_if_needed(conn: sqlite3.Connection) -> None:
-    try:
-        if not _share_tmdb_map_needs_rebuild(conn):
-            return
-        conn.execute(SHARE_TMDB_MAP_V2_CREATE)
-        _copy_share_tmdb_rows(conn)
-        _swap_share_tmdb_tables(conn, backup="share_tmdb_map_bak")
-        biz.detail(
-            "ℹ️ share_tmdb_map 表结构重建命中：旧单主键结构已收口到复合主键结构。",
-            事件="share_tmdb_map_rebuilt",
-            backup_table="share_tmdb_map_bak",
-        )
-    except Exception:
-        biz.detail(
-            "ℹ️ share_tmdb_map 重建已跳过：无法完成表结构升级。可能原因：数据库文件损坏或权限问题。影响：使用旧表结构，部分去重功能可能不完整",
-        )
-
-
-def _share_tmdb_map_needs_rebuild(conn: sqlite3.Connection) -> bool:
-    cols = _table_columns(conn, "share_tmdb_map")
-    if "content_hash" not in cols:
-        return True
-    try:
-        info = conn.execute("PRAGMA table_info(share_tmdb_map)").fetchall()
-        pk_cols = [row[1] for row in info if int(row[5] or 0) > 0]
-        return pk_cols == ["share_code"]
-    except Exception:
-        biz.detail(
-            "ℹ️ share_tmdb_map 主键探测失败：无法确定当前主键结构。可能原因：PRAGMA 查询失败或表结构异常。影响：将跳过表重建，可能导致去重功能不完整",
-        )
-        return False
-
-
-def _copy_share_tmdb_rows(conn: sqlite3.Connection) -> None:
-    try:
-        conn.execute(SHARE_TMDB_MAP_V2_COPY)
-    except sqlite3.OperationalError as exc:
-        biz.detail(
-            "ℹ️ share_tmdb_map 重建：完整迁移失败，尝试最小迁移。可能原因：旧表缺少某些列或数据类型不兼容。影响：部分历史数据可能丢失，但核心功能不受影响",
-            错误=str(exc),
-        )
-        conn.execute(SHARE_TMDB_MAP_V2_COPY_MINIMAL)
-        biz.detail(
-            "ℹ️ share_tmdb_map 重建已降级到最小迁移：仅保留最核心字段。",
-            事件="share_tmdb_map_copy_minimal_fallback_used",
-            错误=str(exc),
-        )
-
-
-def _swap_share_tmdb_tables(conn: sqlite3.Connection, *, backup: str) -> None:
-    try:
-        conn.execute(f"DROP TABLE IF EXISTS {backup}")
-    except Exception:
-        biz.detail(
-            "ℹ️ share_tmdb_map 重建：删除备份表失败。可能原因：备份表不存在或被其他进程锁定。影响：可能残留旧备份表，不影响功能",
-        )
-
-    try:
-        conn.execute(f"ALTER TABLE share_tmdb_map RENAME TO {backup}")
-        conn.execute("ALTER TABLE share_tmdb_map_v2 RENAME TO share_tmdb_map")
-    except Exception:
-        biz.detail(
-            "ℹ️ share_tmdb_map 重建：表交换失败。可能原因：表被锁定或磁盘空间不足。影响：将尝试恢复原表，数据可能不完整",
-        )
-        _restore_share_tmdb_backup(conn, backup=backup)
-        raise
-
-    try:
-        conn.execute(f"DROP TABLE IF EXISTS {backup}")
-    except Exception:
-        biz.detail(
-            "ℹ️ share_tmdb_map 重建：清理备份表失败。可能原因：表被锁定或权限不足。影响：残留备份表占用空间，不影响功能",
-        )
-
-
-def _restore_share_tmdb_backup(conn: sqlite3.Connection, *, backup: str) -> None:
-    try:
-        conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='share_tmdb_map'")
-    except Exception:
-        try:
-            conn.execute(f"ALTER TABLE {backup} RENAME TO share_tmdb_map")
-        except Exception:
-            biz.detail(
-                "ℹ️ share_tmdb_map 重建：恢复失败。可能原因：备份表已损坏或被删除。影响：share_tmdb_map 表可能不可用，需要手动修复",
-            )
-
-
-def _migrate_offline_seen_columns(conn: sqlite3.Connection) -> None:
-    try:
-        cols = _table_columns(conn, "offline_seen")
-        if "first_ts" not in cols:
-            conn.execute("ALTER TABLE offline_seen ADD COLUMN first_ts REAL")
-        if "last_ts" not in cols:
-            conn.execute("ALTER TABLE offline_seen ADD COLUMN last_ts REAL")
-        if "ts" in cols:
-            conn.execute("UPDATE offline_seen SET first_ts=COALESCE(first_ts, ts), last_ts=COALESCE(last_ts, ts)")
-        now = float(time.time())
-        conn.execute(
-            "UPDATE offline_seen SET first_ts=COALESCE(first_ts, ?), last_ts=COALESCE(last_ts, ?) WHERE first_ts IS NULL OR last_ts IS NULL",
-            (now, now),
-        )
-    except Exception:
-        biz.detail(
-            "ℹ️ offline_seen 迁移已跳过：无法升级时间戳列结构。可能原因：表结构不兼容或数据库被锁定。影响：离线去重功能可能使用旧的时间戳格式",
-        )
-
-
-def _migrate_pending_offline_dup_columns(conn: sqlite3.Connection) -> None:
-    try:
-        cols = _table_columns(conn, "pending_offline_dup")
-        if "k" not in cols:
-            conn.execute("ALTER TABLE pending_offline_dup ADD COLUMN k TEXT")
-            if "key" in cols:
-                conn.execute("UPDATE pending_offline_dup SET k=key WHERE k IS NULL OR k='' ")
-        if "wp_path_id" not in cols:
-            conn.execute("ALTER TABLE pending_offline_dup ADD COLUMN wp_path_id INTEGER")
-    except Exception:
-        biz.detail(
-            "ℹ️ pending_offline_dup 迁移已跳过：无法添加新列。可能原因：表结构不兼容或数据库被锁定。影响：离线重复确认功能可能受限",
-        )
-
-
-def _migrate_hotlist_auto_state(conn: sqlite3.Connection) -> None:
-    try:
-        row = conn.execute("SELECT COUNT(1) FROM douban_hotlist_auto_state_v2").fetchone()
-        v2_count = int(row[0] or 0) if row else 0
-        if v2_count != 0:
-            return
-        row_v1 = conn.execute("SELECT COUNT(1) FROM douban_hotlist_auto_state").fetchone()
-        v1_count = int(row_v1[0] or 0) if row_v1 else 0
-        if v1_count > 0:
-            conn.execute(HOTLIST_AUTO_STATE_BACKFILL)
-    except Exception:
-        biz.warn_once(
-            "⚠️ 数据库迁移已忽略异常：auto_state_v2 回填失败（不影响启动，但可能影响自动订阅重试状态）。建议：如频繁出现请检查数据库是否被锁定/磁盘权限。",
-            key="db_schema:migrate_auto_state_v2",
-            exc_info=True,
-        )
-
-
-def _migrate_failed_update_columns(conn: sqlite3.Connection) -> None:
-    try:
-        cols = _table_columns(conn, "failed_update")
-        if "trace" not in cols:
-            conn.execute("ALTER TABLE failed_update ADD COLUMN trace TEXT")
-    except Exception:
-        biz.warn_once(
-            "⚠️ 非关键异常已忽略：ℹ️ failed_update trace 列迁移已抑制：无法添加堆栈跟踪列。"
-            "可能原因：列已存在或数据库被锁定。"
-            "影响：失败更新记录将不包含完整堆栈信息。"
-            "建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
         )
