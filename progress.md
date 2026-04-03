@@ -2813,7 +2813,7 @@
 - Current outcome:
   - 当前方案 A 已从“一份过大的大计划”修正成“总索引 + 多份子计划”的结构
   - `PR-A0 ~ PR-A15` 的顺序与分域边界都已经明确
-  - 仍未执行的唯一 skill 流程项，是 `writing-plans` 里要求的 subagent 计划评审环节；当前这一步还没有做
+  - 这一步当时尚未完成的 `writing-plans` reviewer / subagent plan 评审，已在后续 Phase 4 补齐并通过
 
 ## Session: 2026-04-03（PR-A0 active ledger 真相校准）
 
