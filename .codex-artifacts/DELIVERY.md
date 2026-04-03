@@ -26,7 +26,11 @@
 
 6. 一键刷新
    - 刷新脚本：`.codex-artifacts/refresh-solution-a-rollout-artifacts.sh`
-   - 动作：重算 `SHA256SUMS`、重建 bundle、执行完整性校验、重新生成整包交付
+   - 动作：重算 `SHA256SUMS`、重建 bundle、执行完整性校验、执行导入冒烟测试、重新生成整包交付
+
+7. 导入冒烟测试
+   - 脚本：`.codex-artifacts/smoke-test-solution-a-rollout-import.sh`
+   - 动作：导入 bundle 到临时目录，并核对导入后的分支与提交头
 
 ## 方案 1：直接推送当前本地分支
 
@@ -72,6 +76,12 @@ git push -u origin codex/solution-a-rollout-finish
 
 ```bash
 /Users/dala/Desktop/项目/0322/SubNotifyHub/.codex-artifacts/verify-solution-a-rollout-artifacts.sh
+```
+
+如果想单独验证 bundle 真的能导入，不想只看静态校验：
+
+```bash
+/Users/dala/Desktop/项目/0322/SubNotifyHub/.codex-artifacts/smoke-test-solution-a-rollout-import.sh
 ```
 
 如果要把整套交付附件一次性发走，可以直接打包：

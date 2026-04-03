@@ -14,6 +14,7 @@ tar -czf "${ARCHIVE_PATH}" \
   .codex-artifacts/solution-a-rollout-finish-pr.md \
   .codex-artifacts/push-solution-a-rollout-finish.sh \
   .codex-artifacts/import-solution-a-rollout-finish.sh \
+  .codex-artifacts/smoke-test-solution-a-rollout-import.sh \
   .codex-artifacts/verify-solution-a-rollout-artifacts.sh \
   .codex-artifacts/solution-a-rollout-finish.bundle
 
