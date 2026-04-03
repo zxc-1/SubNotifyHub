@@ -1888,3 +1888,8 @@
 
 - `PR-A13`：`tg_bot/storage/schema.py` 现在只保留核心建表 / 建索引、`pending_choice` 本地列迁移、连接初始化入口，以及 `for migration_group in MIGRATION_REGISTRY.values()` 这层统一编排；`share_map / offline / hotlist / failed_updates` 已不再通过入口模块直连 import。
 - `PR-A13`：这一步真正收掉的是“虽然模块拆了，但 `schema.py` 还偷偷半持有 owner”的假瘦身状态；现在迁移真相源已经回到 registry + 子模块，测试也同步改成直接盯 registry 和真实 owner，不再对旧 façade 产生依赖幻觉。
+
+## 2026-04-03：PR-A14 share resolver compat owner cutover
+
+- `PR-A14`：`application/usecases/share_resolver/decide.py` 目前已经稳定收成 thin delegate / monkeypatch 面，`_single_candidate_auto_upgrade(...)`、`_maybe_fill_top_year_and_repick(...)`、`_maybe_rescore_top_candidates(...)` 和 `decide_best_candidate(...)` 都继续委托给 `decision_rules.py`，不再夹带本地规则实现。
+- `PR-A14`：`CandidateBuildContext` 等 payload/state owner 继续留在 `flow_types.py`，share-resolver 的真正决策真相源还是 `decision_rules.py + flow_types.py`，`decide.py` 只剩 facade 责任；这次补的是 Solution A 台账，不是再去重复抛光已经到位的代码边界。

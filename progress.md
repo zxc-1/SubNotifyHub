@@ -3033,3 +3033,45 @@
 | `PYTHONPATH=. .venv/bin/python3.12 -m ruff check tg_bot/storage/schema.py tests/unit/test_storage_migration_registry.py tests/unit/test_share_map_compatibility_observability_prc.py` | passed | ✓ |
 | `PYTHONPATH=. .venv/bin/python3.12 -m py_compile tg_bot/storage/schema.py tests/unit/test_storage_migration_registry.py tests/unit/test_share_map_compatibility_observability_prc.py` | passed | ✓ |
 | `git diff --check` | passed | ✓ |
+
+## Session: 2026-04-03（PR-A14 share resolver compat owner cutover）
+
+### Phase 1: 复核 `decide.py` thin delegate 与 `flow_types.py` owner 边界
+- **Status:** complete
+- Actions taken:
+  - 复核 `docs/superpowers/plans/2026-04-02-solution-a-share-resolver.md`
+    - 确认 `PR-A14` 计划要求的 4 个 task 里，代码侧目标是 `decide.py` 继续做 thin delegate，`decision_rules.py / flow_types.py` 继续作为 canonical owner
+  - 复核源码现状：
+    - `application/usecases/share_resolver/decide.py`
+    - `application/usecases/share_resolver/decision_rules.py`
+    - `application/usecases/share_resolver/flow_types.py`
+  - 复核 share-resolver 定向回归：
+    - `tests/unit/test_decide_decision_rules_direct_submodules_pr178.py`
+    - `tests/unit/test_share_resolver_hotspots_pr16.py`
+    - `tests/property/test_pre_resolve_properties.py`
+- Current outcome:
+  - `PR-A14`：代码边界已满足计划目标，`decide.py` 继续只保留 thin delegate / monkeypatch 面
+  - `decision_rules.py` 与 `flow_types.py` 继续承接 share-resolver 的 canonical owner 职责
+
+### Phase 2: 同步 Solution A 台账与计划状态
+- **Status:** complete
+- Actions taken:
+  - 先跑失败检查：
+    - `python3 - <<'PY' ... assert 'PR-A14' in text and 'thin delegate' in text ... PY`
+    - 红灯确认 `progress.md` 尚未记录 `PR-A14`
+  - 更新 `findings.md`
+    - 补入 `PR-A14` 收口结论，明确 `decide.py` 只保留 thin delegate / monkeypatch 面
+  - 更新 `progress.md`
+    - 补入 `PR-A14` 的执行记录与验证结果
+  - 更新 `docs/superpowers/plans/2026-04-02-solution-a-share-resolver.md`
+    - 将 4 个 task 的 5 步执行循环全部勾为完成
+- Current outcome:
+  - `PR-A14`：share resolver compat owner 收口事实已同步进 Solution A 的计划与交付台账
+  - `2026-04-02-solution-a-share-resolver.md` 现在与仓库实际状态一致，不再是假待办
+
+## Test / Command Results（2026-04-03 PR-A14 share resolver compat owner cutover）
+| Command | Actual | Status |
+|---------|--------|--------|
+| `PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/unit/test_decide_decision_rules_direct_submodules_pr178.py tests/unit/test_share_resolver_hotspots_pr16.py` | passed（含 `integration.py` 预期 `DeprecationWarning`） | ✓ |
+| `PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/property/test_pre_resolve_properties.py` | passed | ✓ |
+| `python3 - <<'PY' ... assert 'PR-A14' in text and 'thin delegate' in text ... PY` | failed（预期红灯；命中 `progress.md` 漏记） | ✓ |

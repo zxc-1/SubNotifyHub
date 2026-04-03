@@ -27,7 +27,7 @@
 - Modify: `tests/unit/test_decide_decision_rules_direct_submodules_pr178.py`
 - Modify: `application/usecases/share_resolver/decide.py`
 
-- [ ] **Step 1: 写失败测试，锁定 `_single_candidate_auto_upgrade(...)`、`_maybe_fill_top_year_and_repick(...)`、`_maybe_rescore_top_candidates(...)` 都委托给 `decision_rules`**
+- [x] **Step 1: 写失败测试，锁定 `_single_candidate_auto_upgrade(...)`、`_maybe_fill_top_year_and_repick(...)`、`_maybe_rescore_top_candidates(...)` 都委托给 `decision_rules`**
 
 ```python
 from pathlib import Path
@@ -40,12 +40,12 @@ def test_decide_module_keeps_private_helpers_as_thin_delegates() -> None:
     assert "return await _decision_rules_module()._maybe_rescore_top_candidates(" in text
 ```
 
-- [ ] **Step 2: 跑定向测试确认当前 contract 不完整**
+- [x] **Step 2: 跑定向测试确认当前 contract 不完整**
 
 Run: `pytest -q tests/unit/test_decide_decision_rules_direct_submodules_pr178.py tests/unit/test_share_resolver_hotspots_pr16.py`
 Expected: FAIL
 
-- [ ] **Step 3: 写最小实现**
+- [x] **Step 3: 写最小实现**
 
 ```python
 async def _single_candidate_auto_upgrade(
@@ -108,12 +108,12 @@ async def _maybe_rescore_top_candidates(
 
 不要新增本地 shadow 逻辑；如果 `decide.py` 里还残留规则分支，直接下沉到 `decision_rules.py`。
 
-- [ ] **Step 4: 复跑 share resolver 定向回归**
+- [x] **Step 4: 复跑 share resolver 定向回归**
 
 Run: `pytest -q tests/unit/test_decide_decision_rules_direct_submodules_pr178.py tests/unit/test_share_resolver_hotspots_pr16.py`
 Expected: PASS
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```bash
 git add application/usecases/share_resolver/decide.py tests/unit/test_decide_decision_rules_direct_submodules_pr178.py tests/unit/test_share_resolver_hotspots_pr16.py
@@ -127,7 +127,7 @@ git commit -m "refactor: keep share resolver decide helpers as thin delegates"
 - Modify: `application/usecases/share_resolver/decide.py`
 - Modify: `tests/unit/test_share_resolver_hotspots_pr16.py`
 
-- [ ] **Step 1: 写失败测试，锁定 `CandidateBuildContext` / `CandidateDecisionState` 只能从 `flow_types.py` 取**
+- [x] **Step 1: 写失败测试，锁定 `CandidateBuildContext` / `CandidateDecisionState` 只能从 `flow_types.py` 取**
 
 ```python
 from pathlib import Path
@@ -142,12 +142,12 @@ def test_flow_types_remains_payload_state_owner() -> None:
     assert "class CandidateDecisionState" in flow_text
 ```
 
-- [ ] **Step 2: 跑定向测试确认当前 owner 边界没锁死**
+- [x] **Step 2: 跑定向测试确认当前 owner 边界没锁死**
 
 Run: `pytest -q tests/unit/test_share_resolver_hotspots_pr16.py`
 Expected: FAIL
 
-- [ ] **Step 3: 写最小实现**
+- [x] **Step 3: 写最小实现**
 
 ```python
 # application/usecases/share_resolver/flow_types.py
@@ -182,12 +182,12 @@ from application.usecases.share_resolver.flow_types import (
 
 如果 `decide.py` 里还有重复的 payload 正规化逻辑，删除本地副本，只保留 import 使用。
 
-- [ ] **Step 4: 复跑 payload/state owner 回归**
+- [x] **Step 4: 复跑 payload/state owner 回归**
 
 Run: `pytest -q tests/unit/test_share_resolver_hotspots_pr16.py tests/unit/test_decide_decision_rules_direct_submodules_pr178.py`
 Expected: PASS
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```bash
 git add application/usecases/share_resolver/decide.py application/usecases/share_resolver/flow_types.py tests/unit/test_share_resolver_hotspots_pr16.py
@@ -201,7 +201,7 @@ git commit -m "refactor: keep share resolver payload state in flow types"
 - Modify: `application/usecases/share_resolver/decision_rules.py`
 - Modify: `tests/property/test_pre_resolve_properties.py`
 
-- [ ] **Step 1: 写失败测试，锁定 `decide_best_candidate(...)` 仍然只是 thin facade**
+- [x] **Step 1: 写失败测试，锁定 `decide_best_candidate(...)` 仍然只是 thin facade**
 
 ```python
 from pathlib import Path
@@ -212,12 +212,12 @@ def test_decide_best_candidate_impl_is_only_delegate() -> None:
     assert "return await _decision_rules_module().decide_best_candidate(" in text
 ```
 
-- [ ] **Step 2: 跑定向测试确认现有 facade 仍可能夹带本地逻辑**
+- [x] **Step 2: 跑定向测试确认现有 facade 仍可能夹带本地逻辑**
 
 Run: `pytest -q tests/unit/test_decide_decision_rules_direct_submodules_pr178.py tests/property/test_pre_resolve_properties.py`
 Expected: FAIL
 
-- [ ] **Step 3: 写最小实现**
+- [x] **Step 3: 写最小实现**
 
 ```python
 async def _decide_best_candidate_impl(
@@ -308,12 +308,12 @@ async def decide_best_candidate(
 
 把 `decide.py` 留成 monkeypatch / compat facade，不再接受新增 rule owner。
 
-- [ ] **Step 4: 复跑 share resolver 全链回归**
+- [x] **Step 4: 复跑 share resolver 全链回归**
 
 Run: `pytest -q tests/unit/test_decide_decision_rules_direct_submodules_pr178.py tests/unit/test_share_resolver_hotspots_pr16.py tests/property/test_pre_resolve_properties.py`
 Expected: PASS
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```bash
 git add application/usecases/share_resolver/decide.py application/usecases/share_resolver/decision_rules.py tests/property/test_pre_resolve_properties.py
@@ -326,7 +326,7 @@ git commit -m "refactor: thin share resolver decide facade"
 - Modify: `findings.md`
 - Modify: `progress.md`
 
-- [ ] **Step 1: 写失败检查，锁定 `PR-A14` 必须被写入交付记录**
+- [x] **Step 1: 写失败检查，锁定 `PR-A14` 必须被写入交付记录**
 
 ```python
 from pathlib import Path
@@ -338,12 +338,12 @@ def test_progress_mentions_pr_a14_owner_cutover() -> None:
     assert "thin delegate" in text
 ```
 
-- [ ] **Step 2: 跑检查确认当前台账缺失**
+- [x] **Step 2: 跑检查确认当前台账缺失**
 
 Run: `python - <<'PY'\nfrom pathlib import Path\ntext = Path('progress.md').read_text(encoding='utf-8')\nassert 'PR-A14' in text and 'thin delegate' in text\nPY`
 Expected: FAIL
 
-- [ ] **Step 3: 写最小实现**
+- [x] **Step 3: 写最小实现**
 
 ```markdown
 ## findings.md
@@ -353,12 +353,12 @@ Expected: FAIL
 - `PR-A14`: `decision_rules.py` 与 `flow_types.py` 继续作为 canonical owner，`decide.py` 只保留 thin delegate / monkeypatch 面，不再承接新增规则实现
 ```
 
-- [ ] **Step 4: 复跑台账检查**
+- [x] **Step 4: 复跑台账检查**
 
 Run: `python - <<'PY'\nfrom pathlib import Path\ntext = Path('progress.md').read_text(encoding='utf-8')\nassert 'PR-A14' in text and 'thin delegate' in text\nPY`
 Expected: PASS
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```bash
 git add findings.md progress.md
