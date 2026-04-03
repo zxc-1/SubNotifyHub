@@ -27,137 +27,29 @@ Design note (重要)
 
 from __future__ import annotations
 
-import asyncio
-import contextvars
 from functools import lru_cache
 from typing import Any, Optional
 
 from pydantic import ValidationError as PydanticValidationError
 
 from core.logging import get_biz_logger
+from settings.runtime_binding import (
+    SettingsProxy,
+    _get_settings_optional_unchecked,
+    bind_settings,
+    get_settings_optional,
+    reset_settings,
+)
+from settings.runtime_reload import SettingsBus, get_settings_bus
 
 from .all import Settings
 from .env_sources import invalidate_dotenv_cache
 
 biz = get_biz_logger(__name__)
 
-
-# ---------------------------------------------------------------------------
-# Settings proxy (stable reference)
-# ---------------------------------------------------------------------------
-
-
-class SettingsProxy:
-    """A stable reference that delegates attribute access to a current Settings instance."""
-
-    __slots__ = ("_current",)
-
-    def __init__(self, current: Settings) -> None:
-        object.__setattr__(self, "_current", current)
-
-    def swap(self, new_settings: Settings) -> None:
-        object.__setattr__(self, "_current", new_settings)
-
-    def unwrap(self) -> Settings:
-        return object.__getattribute__(self, "_current")
-
-    def __getattr__(self, name: str):
-        return getattr(self.unwrap(), name)
-
-    def __setattr__(self, name: str, value):
-        setattr(self.unwrap(), name, value)
-
-    def __repr__(self) -> str:
-        try:
-            v = getattr(self.unwrap(), "APP_VERSION", None)
-        except Exception as e:
-            biz.fail("获取 APP_VERSION 失败（将返回 version=None）。建议：请查看 traceback 定位原因并修复后重试；如是升级引入请考虑回滚。", exc=e)
-            v = None
-        return f"<SettingsProxy version={v!r}>"
-
-
-_SETTINGS_CVAR: contextvars.ContextVar[Optional[object]] = contextvars.ContextVar("emby_notifier_settings", default=None)
-
-
-def bind_settings(settings: Settings | SettingsProxy | None) -> contextvars.Token:
-    """Bind Settings for the current async context (request/task)."""
-    return _SETTINGS_CVAR.set(settings)
-
-
-def reset_settings(token: contextvars.Token) -> None:
-    try:
-        _SETTINGS_CVAR.reset(token)
-    except Exception:
-        biz.warn_once("⚠️ 非关键异常已忽略：重置 settings 绑定失败（已忽略）。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。", exc_info=True)
-
-
-def get_settings_optional() -> Optional[Settings | SettingsProxy]:
-    try:
-        v = _SETTINGS_CVAR.get()
-        return v  # type: ignore[return-value]
-    except Exception as e:
-        biz.fail("获取注入的 settings 失败（将返回 None）。建议：请查看 traceback 定位原因并修复后重试；如是升级引入请考虑回滚。", exc=e)
-        return None
-
-
-# ---------------------------------------------------------------------------
-# Hot reload pub/sub bus
-# ---------------------------------------------------------------------------
-
-
-class SettingsBus:
-    """A tiny pub/sub helper for settings hot-reload."""
-
-    __slots__ = ("_version", "_event")
-
-    def __init__(self) -> None:
-        self._version = 0
-        self._event: Optional[asyncio.Event] = None
-
-    def version(self) -> int:
-        return int(self._version)
-
-    def _ensure_event(self) -> Optional[asyncio.Event]:
-        try:
-            asyncio.get_running_loop()
-        except RuntimeError:
-            return None
-        if self._event is None:
-            self._event = asyncio.Event()
-        return self._event
-
-    def publish(self) -> int:
-        """Publish an update and return the new version."""
-
-        self._version += 1
-        evt = self._ensure_event()
-        if evt is None:
-            return int(self._version)
-
-        try:
-            evt.set()
-        finally:
-            self._event = asyncio.Event()
-        return int(self._version)
-
-    async def wait_for_update(self, since_version: int, *, timeout: Optional[float] = None) -> int:
-        """Wait until settings version changes; returns latest version."""
-
-        target = int(since_version)
-        while self._version <= target:
-            evt = self._ensure_event()
-            if evt is None:
-                await asyncio.sleep(0.2)
-                continue
-            if timeout is None:
-                await evt.wait()
-            else:
-                await asyncio.wait_for(evt.wait(), timeout=timeout)
-        return int(self._version)
-
-
+_RUNTIME_BINDING_EXPORTS = (SettingsProxy, bind_settings, reset_settings, get_settings_optional)
+_RUNTIME_RELOAD_EXPORTS = (SettingsBus, get_settings_bus)
 _SETTINGS_SINGLETON: Optional[SettingsProxy] = None
-_SETTINGS_BUS = SettingsBus()
 
 
 # ---------------------------------------------------------------------------
@@ -308,9 +200,9 @@ def get_settings() -> SettingsProxy:
     """
 
     try:
-        injected = _SETTINGS_CVAR.get()
+        injected = _get_settings_optional_unchecked()
         if injected is not None:
-            return injected  # type: ignore[return-value]
+            return injected
     except Exception as e:
         biz.warn_once("获取注入的 settings 失败（将使用全局 settings）。建议：如需排查请查看 traceback；必要时可设置 BIZ_DETAIL=1 输出更多调试细节。", exc=e)
 
@@ -336,12 +228,12 @@ def reload_settings() -> None:
 
     if _SETTINGS_SINGLETON is None:
         _SETTINGS_SINGLETON = SettingsProxy(new_settings)
-        v = _SETTINGS_BUS.publish()
+        v = get_settings_bus().publish()
         biz.ok("✅ 配置加载完成（新单例已生效）", 版本=v, safe_mode=in_safe_mode())
         return
 
     _SETTINGS_SINGLETON.swap(new_settings)
-    v = _SETTINGS_BUS.publish()
+    v = get_settings_bus().publish()
     biz.ok("✅ 配置热重载完成，新设置已生效（无需重启）", 版本=v, safe_mode=in_safe_mode())
 
 
@@ -381,11 +273,5 @@ def reload_settings_strict() -> None:
     else:
         _SETTINGS_SINGLETON.swap(s)
 
-    v = _SETTINGS_BUS.publish()
+    v = get_settings_bus().publish()
     biz.ok("✅ 配置热重载完成（严格模式），新设置已生效", 版本=v)
-
-
-def get_settings_bus() -> SettingsBus:
-    """Return the process-wide settings update bus."""
-
-    return _SETTINGS_BUS
