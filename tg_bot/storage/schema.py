@@ -12,8 +12,11 @@ from core.logging import get_biz_logger
 
 from . import db as _db
 from .db import _release_conn
+from .migrations import MIGRATION_REGISTRY
 
 biz = get_biz_logger(__name__)
+
+_MIGRATION_REGISTRY = MIGRATION_REGISTRY
 
 CORE_TABLE_STATEMENTS = (
     """
