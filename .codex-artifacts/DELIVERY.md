@@ -5,11 +5,7 @@
 1. 代码分支
    - Branch: `codex/solution-a-rollout-finish`
    - 核心 rollout 提交: `9799621` `refactor: complete solution a rollout`
-   - 本地交付附件提交:
-     - `0f9bc38` `chore: ignore local rollout bundles`
-     - `e549d3a` `docs: add local rollout import guide`
-     - `d47f766` `docs: trim delivery guide formatting`
-     - `f9eb8a4` `docs: refresh local rollout artifacts`
+   - 本地交付补充提交可用 `git log --oneline 9799621..HEAD` 查询
    - 当前分支头提交可用 `git rev-parse --short HEAD` 查询
 
 2. PR 草稿
@@ -22,6 +18,7 @@
 4. 完整性校验
    - 校验清单：`.codex-artifacts/SHA256SUMS`
    - 校验脚本：`.codex-artifacts/verify-solution-a-rollout-artifacts.sh`
+   - bundle 使用 `git bundle verify` 校验，不写死 SHA256，避免和分支最新提交互相套娃
 
 ## 方案 1：直接推送当前本地分支
 
