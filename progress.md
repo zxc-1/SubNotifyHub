@@ -3199,3 +3199,34 @@
 | `PYTHONPATH=. .venv/bin/python3.12 -m pytest -q` | failed（预期红灯；`19` 个 collection error，统一命中已删除 `notifier.models` shim 的相对导入残留） / passed（补修后复跑全绿，附带 `integration.py` 既有 `DeprecationWarning` 2 条） | ✓ |
 | `PYTHONPATH=. .venv/bin/python3.12 -m pytest tests/contract/test_no_deprecated_imports.py -k 'relative_deprecated_imports_are_detected or dynamic_deprecated_imports_are_detected' -vv` | failed（预期红灯；新增相对导入场景最初未被抓住） / passed | ✓ |
 | `PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/contract/test_no_deprecated_imports.py tests/contract/test_removed_deprecated_shims.py tests/contract/test_frontend_route_exists.py tests/property/test_mask_sensitive_properties.py tests/unit/test_delivery_notify_defaults.py tests/unit/test_dispatch_pr5.py tests/unit/test_mediainfo_pr_e3.py tests/unit/test_notifier_pipeline_pr6.py tests/unit/test_step_runner.py` | passed | ✓ |
+
+## Session: 2026-04-03（repo-wide import hygiene follow-up）
+
+### Phase 1: 补齐全仓 `ruff` 暴露的 import hygiene 尾巴
+- **Status:** complete
+- Actions taken:
+  - 在 `deprecated shim` 相对导入补修已经转绿后，继续跑全仓 `PYTHONPATH=. .venv/bin/python3.12 -m ruff check .`
+    - 红灯命中 `core/logging/best_effort.py`
+    - 红灯命中 `services/dedup/api/scan.py`
+    - 红灯命中 `services/dedup/services/scanner.py`
+    - 红灯命中 `services/dedup/services/scanner_control.py`
+    - 红灯命中 `services/dedup/services/scanner_sources.py`
+  - 根因复核：
+    - 前 4 个文件都是 import block 顺序未按 `ruff` 期望整理
+    - `scanner_sources.py` 额外残留 1 个未使用的 `scanner_progress` import
+    - 未发现运行时副作用依赖，只属于 repo-wide import hygiene 尾巴
+  - 用 `ruff --fix` 做最小收口
+    - 统一整理上述 5 个文件的 import block
+    - 删除 `services/dedup/services/scanner_sources.py` 中未使用的 `scanner_progress` import
+  - 复跑仓级验证
+    - `PYTHONPATH=. .venv/bin/python3.12 -m ruff check .`
+    - `PYTHONPATH=. .venv/bin/python3.12 -m pytest -q`
+- Current outcome:
+  - 当前分支已经不只是定向 contract / 定向 pytest 转绿，而是全仓 `ruff` 与全量 `pytest` 都 fresh 通过
+  - 这轮 follow-up 清掉的是仓级静态检查尾巴，不涉及新的业务逻辑改动
+
+## Test / Command Results（2026-04-03 repo-wide import hygiene follow-up）
+| Command | Actual | Status |
+|---------|--------|--------|
+| `PYTHONPATH=. .venv/bin/python3.12 -m ruff check .` | failed（预期红灯；命中 5 个 import hygiene hotspot，共 6 个问题） / passed | ✓ |
+| `PYTHONPATH=. .venv/bin/python3.12 -m pytest -q` | passed（附带 `integration.py` 既有 `DeprecationWarning` 2 条） | ✓ |

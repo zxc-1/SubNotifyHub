@@ -1922,3 +1922,10 @@
   - `tests/contract/test_no_deprecated_imports.py` 已新增相对导入红灯用例，并把 `ImportFrom(level>0)` 解析回真实模块名后再比对 deprecated 黑名单；
   - `notifier/hooked_notifier.py`、`notifier/utils.py`、`notifier/metadata/*`、`notifier/notifiers/*`、`notifier/templates/*`、`notifier/telegram/telegram_notifier.py` 中残留的 `notifier.models` 相对导入已统一切回 `domain.models`。
 - 这次值钱的地方不是“把 import 改对了”，而是把 deprecated shim 退场的门也焊死了：后面谁再往 `notifier` 包里塞 `from .models` / `from ..models` 这种旧入口，contract 会先炸，不会等到全量 `pytest` 收集阶段再翻车。
+
+## 2026-04-03：repo-wide import hygiene follow-up
+
+- 在 `deprecated shim` 补修已经转绿之后，再跑全仓 `ruff check .` 又捞出了另一层仓级静态检查尾巴：`core/logging/best_effort.py`、`services/dedup/api/scan.py`、`services/dedup/services/scanner.py`、`services/dedup/services/scanner_control.py` 这 4 个文件是 import block 排序问题，`services/dedup/services/scanner_sources.py` 还额外留了 1 个未使用的 `scanner_progress` import。
+- 这批问题和前一轮 `notifier.models` 漏口不是一回事，值钱的结论是：当前分支当时虽然已经能过全量 `pytest`，但还没真正达到“仓级静态检查全绿”；如果不继续往前收，这条线依旧算不上彻底收口。
+- 当前已把这 5 个 repo-wide import hygiene hotspot 用最小修改清干净，没有引入新的业务逻辑；随后复跑 `PYTHONPATH=. .venv/bin/python3.12 -m ruff check .` 与 `PYTHONPATH=. .venv/bin/python3.12 -m pytest -q`，两者都 fresh 通过。
+- 这意味着 `codex/solution-a-pr-a0-r2` 现在不只是“定向 contract + 定向 pytest”稳住了，而是连全仓 `ruff` 和全量 `pytest` 也一起收口，仓级交付可信度才算真正站稳。
