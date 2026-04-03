@@ -2876,3 +2876,16 @@
 - Current outcome:
   - `PR-A15`：crawler broad-exception 热点已从 baseline 退场
   - broad-exception 治理主线当前只剩 `web_access/executors/stealth_backends/cloak_backend.py::run` 这条 `PR-A16` 热点
+
+## Session: 2026-04-03（PR-A16 web_access boundary cleanup）
+
+### Phase 1: 收窄 `cloak_backend.py` 的非 boundary broad catch
+- **Status:** complete
+- Actions taken:
+  - 更新 `web_access/executors/stealth_backends/cloak_backend.py`，将 `_maybe_handle_adult_gate(...)` 与 `run(...)` 的异常集合收窄为 `ExternalServiceError / OSError / TimeoutError / ValueError`
+  - 更新 `tests/contract/test_no_broad_exception_outside_boundaries.py`，移除 `cloak_backend.py::run` 的 tracked hotspot 理由
+  - 更新 `tools/baselines/broad_exception_paths.txt`，删除 web_access 这条旧 allowlist 条目
+  - 更新 `tests/unit/web_access/test_cloak_backend_pr3.py`，锁定已知 adult gate 故障会降级，未知运行时异常会继续向上抛出
+- Current outcome:
+  - `PR-A16`：web_access broad-exception 热点已从 baseline 退场
+  - Solution A 这轮 boundary-only broad catch cleanup 已完成闭环

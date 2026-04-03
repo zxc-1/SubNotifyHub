@@ -9,6 +9,8 @@ from pathlib import Path
 from typing import Any, Callable
 from urllib.parse import urlparse
 
+from core.exceptions.base import ExternalServiceError
+from core.logging import get_biz_logger
 from core.suppress import suppress
 from crawler.utils.anti_bot import looks_like_challenge
 from web_access.internal_stealth import apply_internal_stealth_defaults, artifact_path
@@ -24,6 +26,8 @@ from .cloak_support import (
     coerce_bool,
 )
 from .common import ADULT_GATE_SELECTORS, looks_like_adult_gate_payload
+
+biz = get_biz_logger(__name__)
 
 
 def _call_with_supported_kwargs(fn: Callable[..., Any], **kwargs: Any) -> Any:
@@ -914,10 +918,19 @@ class CloakBrowserStealthBackend(BaseStealthBackend):
         adult_gate_passed = False
         adult_gate_selector: str | None = None
         if adult_gate_detected:
-            adult_gate_passed, adult_gate_selector = await self._maybe_pass_adult_gate(
-                page,
-                timeout_ms=self._challenge_timeout_ms(request, policy),
-            )
+            try:
+                adult_gate_passed, adult_gate_selector = await self._maybe_pass_adult_gate(
+                    page,
+                    timeout_ms=self._challenge_timeout_ms(request, policy),
+                )
+            except (ExternalServiceError, OSError, TimeoutError, ValueError) as exc:
+                biz.warn_once(
+                    "⚠️ adult gate 处理已降级：验证页处理失败，已返回未通过状态。",
+                    key="web_access:adult_gate_degraded",
+                    site="cloak_backend._maybe_handle_adult_gate",
+                    reason=type(exc).__name__,
+                )
+                return html, text, title, True, False, None
             if adult_gate_passed:
                 html, text, title = await self._read_page_payload(page, timeout_ms=self._challenge_timeout_ms(request, policy))
         return html, text, title, adult_gate_detected, adult_gate_passed, adult_gate_selector
@@ -1022,12 +1035,12 @@ class CloakBrowserStealthBackend(BaseStealthBackend):
                 timeout_ms=self._challenge_timeout_ms(request, policy),
             )
             cookies, storage_state, user_agent = await self._capture_context_state(context=context, page=page)
-        except Exception as exc:
+        except (ExternalServiceError, OSError, TimeoutError, ValueError) as exc:
             shot = artifact_path("screenshot", self.name, session_ctx.session_key)
             if shot and hasattr(page, "screenshot"):
                 try:
                     await _maybe_await(page.screenshot(path=shot))
-                except Exception:
+                except (OSError, RuntimeError, TimeoutError, ValueError):
                     shot = None
             detail = f"; screenshot={shot}" if shot else ""
             raise RuntimeError(f"CloakBrowser navigation failed{detail}") from exc

@@ -288,7 +288,6 @@ web_access/executors/stealth_backends/cloak_backend.py::_read_page_payload
 web_access/executors/stealth_backends/cloak_backend.py::_turnstile_iframe_seen
 web_access/executors/stealth_backends/cloak_backend.py::_wait_for_challenge_poll
 web_access/executors/stealth_backends/cloak_backend.py::_wait_for_selector_if_needed
-web_access/executors/stealth_backends/cloak_backend.py::run
 web_access/executors/stealth_backends/cloak_support.py::_attach_trace_handler
 web_access/executors/stealth_backends/cloak_support.py::_attr_as_string
 web_access/executors/stealth_backends/cloak_support.py::_request_failure_text

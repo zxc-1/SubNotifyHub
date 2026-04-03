@@ -1853,3 +1853,8 @@
 
 - `PR-A15`：`services/crawler/usecases.py::query_cd2_health` 不再裸吞 `Exception`，现在只 suppress `ExternalServiceError / OSError / ValueError` 这类健康探测可预期失败。
 - `PR-A15`：broad-exception baseline 已删除 `services/crawler/usecases.py::query_cd2_health`，crawler 这颗待清理热点已经从 allowlist 退场，后面只剩 `PR-A16` 处理 web-access 那条线。
+
+## 2026-04-03：PR-A16 web_access boundary cleanup
+
+- `PR-A16`：`web_access/executors/stealth_backends/cloak_backend.py` 里的 adult gate 与 `run(...)` 不再裸吞 `Exception`，现在只处理 `ExternalServiceError / OSError / TimeoutError / ValueError` 这类可预期运行时故障。
+- `PR-A16`：broad-exception baseline 已删除 `web_access/executors/stealth_backends/cloak_backend.py::run`，Solution A 这轮 boundary-only broad catch 热点已经收口闭合。
