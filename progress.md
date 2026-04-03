@@ -2863,3 +2863,16 @@
   - 同步 `findings.md`，说明 shared degraded / best-effort boundary 不在本轮 broad-exception 扫描范围内
 - Current outcome:
   - `PR-A3`：broad-exception baseline 已建立，后续每个 cleanup PR 都必须同步删除对应 baseline 条目
+
+## Session: 2026-04-03（PR-A15 crawler boundary cleanup）
+
+### Phase 1: 收窄 `query_cd2_health(...)` 的 broad catch
+- **Status:** complete
+- Actions taken:
+  - 更新 `services/crawler/usecases.py`，将 `query_cd2_health(...)` 的异常集合收窄为 `ExternalServiceError / OSError / ValueError`
+  - 更新 `tests/contract/test_no_broad_exception_outside_boundaries.py`，移除 `services/crawler/usecases.py::query_cd2_health` 的 tracked hotspot 理由
+  - 更新 `tools/baselines/broad_exception_paths.txt`，删除 crawler 这条旧 allowlist 条目
+  - 更新 `tests/unit/test_crawler_usecases_pr3.py`，锁定显式异常仍会 suppress，非白名单异常会继续向上抛出
+- Current outcome:
+  - `PR-A15`：crawler broad-exception 热点已从 baseline 退场
+  - broad-exception 治理主线当前只剩 `web_access/executors/stealth_backends/cloak_backend.py::run` 这条 `PR-A16` 热点

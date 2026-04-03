@@ -10,7 +10,6 @@ SCAN_ROOTS = (
 )
 
 TRACKED_PATH_REASONS = {
-    "services/crawler/usecases.py::query_cd2_health": "PR-A15 待清理 broad catch 热点",
     "web_access/executors/stealth_backends/cloak_backend.py::run": "PR-A16 待清理 broad catch 热点",
 }
 
@@ -99,11 +98,12 @@ def test_tracked_broad_exception_paths_have_human_reason() -> None:
 
 def test_tracked_broad_exception_paths_keep_exact_reason_mapping() -> None:
     baseline = set(_load_baseline())
-    assert "services/crawler/usecases.py::query_cd2_health" in baseline
-    assert _reason_for_path("services/crawler/usecases.py::query_cd2_health") == "PR-A15 待清理 broad catch 热点"
-
     assert "web_access/executors/stealth_backends/cloak_backend.py::run" in baseline
     assert _reason_for_path("web_access/executors/stealth_backends/cloak_backend.py::run") == "PR-A16 待清理 broad catch 热点"
+
+
+def test_crawler_usecases_is_not_boundary_allowlist_target() -> None:
+    assert "services/crawler/usecases.py::query_cd2_health" not in _load_baseline()
 
 
 def test_broad_exception_baseline_entries_have_reason_coverage() -> None:

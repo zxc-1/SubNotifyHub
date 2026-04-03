@@ -117,7 +117,6 @@ services/crawler/usecases.py::_load_web_access_report
 services/crawler/usecases.py::_parse_item_id
 services/crawler/usecases.py::_pool_table_exists
 services/crawler/usecases.py::load_crawler_config_snapshot
-services/crawler/usecases.py::query_cd2_health
 services/crawler/usecases.py::query_circuit_status
 services/crawler/usecases.py::status
 services/dashboard/usecases.py::_emby_cfg

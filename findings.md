@@ -1848,3 +1848,8 @@
 - `PR-A3`：broad-exception guardrail 先把 `services / application/usecases / web_access/executors` 的现存 broad catch 固化成 committed baseline，后续 `PR-A15 / PR-A16` 继续删 crawler / web_access 条目。
 - `PR-A3`：`core/exceptions/recovery.py` 与 `core/logging/best_effort.py` 仍是 shared degraded / best-effort boundary，但当前 contract 扫描范围只覆盖 `services / application/usecases / web_access/executors`。
 - `PR-A3`：baseline 里的 `services/crawler/usecases.py::query_cd2_health` 与 `web_access/executors/stealth_backends/cloak_backend.py::run` 是明确待清理热点，分别由 `PR-A15 / PR-A16` 删除。
+
+## 2026-04-03：PR-A15 crawler boundary cleanup
+
+- `PR-A15`：`services/crawler/usecases.py::query_cd2_health` 不再裸吞 `Exception`，现在只 suppress `ExternalServiceError / OSError / ValueError` 这类健康探测可预期失败。
+- `PR-A15`：broad-exception baseline 已删除 `services/crawler/usecases.py::query_cd2_health`，crawler 这颗待清理热点已经从 allowlist 退场，后面只剩 `PR-A16` 处理 web-access 那条线。
