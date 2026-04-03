@@ -19,6 +19,10 @@
    - 文件：`.codex-artifacts/solution-a-rollout-finish.bundle`
    - 每次交付前按当前分支最新提交重新导出
 
+4. 完整性校验
+   - 校验清单：`.codex-artifacts/SHA256SUMS`
+   - 校验脚本：`.codex-artifacts/verify-solution-a-rollout-artifacts.sh`
+
 ## 方案 1：直接推送当前本地分支
 
 ```bash
@@ -58,6 +62,12 @@ git push -u origin codex/solution-a-rollout-finish
 - Git 仓库
 - 分支 `codex/solution-a-rollout-finish`
 - 指向 bundle 里的完整提交历史
+
+导入或传输完成后，建议先校验附件完整性：
+
+```bash
+/Users/dala/Desktop/项目/0322/SubNotifyHub/.codex-artifacts/verify-solution-a-rollout-artifacts.sh
+```
 
 ## PR 建议
 
