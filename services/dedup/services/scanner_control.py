@@ -1,8 +1,8 @@
 from __future__ import annotations
 
 import asyncio
-from importlib import import_module
 import time
+from importlib import import_module
 from typing import Any, Callable, Optional
 
 from . import scanner as core

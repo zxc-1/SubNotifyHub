@@ -1,11 +1,10 @@
 from __future__ import annotations
 
-from importlib import import_module
 import os
+from importlib import import_module
 from typing import Any, Callable, List, Optional, Tuple
 
 from . import scanner as core
-from . import scanner_progress
 
 
 def _scanner_sources_cloud115_module():

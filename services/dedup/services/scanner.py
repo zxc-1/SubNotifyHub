@@ -9,8 +9,8 @@ Validates: Requirements 1.1-1.12, 16.1-16.6
 from __future__ import annotations
 
 import asyncio
-from importlib import import_module
 import re
+from importlib import import_module
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from core.logging import get_biz_logger_adapter

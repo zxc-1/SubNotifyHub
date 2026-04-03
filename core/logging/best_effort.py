@@ -1,7 +1,7 @@
 from __future__ import annotations
 
-from dataclasses import asdict, is_dataclass
 import logging
+from dataclasses import asdict, is_dataclass
 from typing import Any, Mapping, Optional
 
 from .bizlog import _throttle_allow, is_detail_enabled
