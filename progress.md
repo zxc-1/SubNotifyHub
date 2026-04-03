@@ -3075,3 +3075,48 @@
 | `PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/unit/test_decide_decision_rules_direct_submodules_pr178.py tests/unit/test_share_resolver_hotspots_pr16.py` | passed（含 `integration.py` 预期 `DeprecationWarning`） | ✓ |
 | `PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/property/test_pre_resolve_properties.py` | passed | ✓ |
 | `python3 - <<'PY' ... assert 'PR-A14' in text and 'thin delegate' in text ... PY` | failed（预期红灯；命中 `progress.md` 漏记） | ✓ |
+
+## Session: 2026-04-03（PR-A7 / PR-A8 forward bridge split）
+
+### Phase 1: 复核 forward bridge 路由、jobs 与 presenter 已完成拆分
+- **Status:** complete
+- Actions taken:
+  - 复核 `docs/superpowers/plans/2026-04-02-solution-a-forward-bridge.md`
+    - 确认 `PR-A7` 目标是抽出 auth / subscription routes
+    - 确认 `PR-A8` 目标是抽出后台 jobs 与 response presenter，并把 `routes.py` 收薄
+  - 复核当前分支提交：
+    - `dae9e16` `refactor: preserve forward bridge route dependency order`
+    - `7ee13b6` `refactor: extract forward bridge background jobs`
+    - `1814952` `refactor: extract forward bridge presenter and thin routes`
+  - 复跑 forward bridge 定向验证：
+    - `tests/unit/test_forward_bridge_route_split.py`
+    - `tests/property/test_forward_properties.py`
+    - `tests/contract/test_forward_bridge_legacy_attr_boundary.py`
+- Current outcome:
+  - `PR-A7 / PR-A8`：forward bridge 的路由 owner、后台 jobs 和 presenter 已按计划拆开
+  - `forward_bridge/routes.py` 已回退成薄 router 装配入口
+
+## Session: 2026-04-03（PR-A9 / PR-A10 settings runtime split）
+
+### Phase 1: 复核 settings runtime facade 收薄与 owner 切分
+- **Status:** complete
+- Actions taken:
+  - 复核 `docs/superpowers/plans/2026-04-02-solution-a-settings-runtime.md`
+    - 确认 `PR-A9` 目标是抽出 binding / reload owner
+    - 确认 `PR-A10` 目标是抽出 rescue / health owner，并把 `runtime.py` 收成 facade
+  - 复核当前分支提交：
+    - `6366505` `refactor: split settings runtime binding and reload owners`
+    - `37a0eee` `refactor: split settings runtime rescue and health owners`
+  - 复跑 settings runtime 定向验证：
+    - `tests/unit/test_settings_runtime_split.py`
+    - `tests/contract/test_settings_runtime_validity.py`
+    - `tests/unit/test_compat_observability.py`
+- Current outcome:
+  - `PR-A9 / PR-A10`：settings runtime 的 binding / reload / rescue / health owner 已全部切到独立模块
+  - `settings/runtime.py` 现在只保留 facade 与运行时公共入口
+
+## Test / Command Results（2026-04-03 PR-A7 ~ PR-A10 plan sync）
+| Command | Actual | Status |
+|---------|--------|--------|
+| `PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/unit/test_forward_bridge_route_split.py tests/property/test_forward_properties.py tests/contract/test_forward_bridge_legacy_attr_boundary.py` | passed | ✓ |
+| `PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/unit/test_settings_runtime_split.py tests/contract/test_settings_runtime_validity.py tests/unit/test_compat_observability.py` | passed | ✓ |

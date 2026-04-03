@@ -1893,3 +1893,13 @@
 
 - `PR-A14`：`application/usecases/share_resolver/decide.py` 目前已经稳定收成 thin delegate / monkeypatch 面，`_single_candidate_auto_upgrade(...)`、`_maybe_fill_top_year_and_repick(...)`、`_maybe_rescore_top_candidates(...)` 和 `decide_best_candidate(...)` 都继续委托给 `decision_rules.py`，不再夹带本地规则实现。
 - `PR-A14`：`CandidateBuildContext` 等 payload/state owner 继续留在 `flow_types.py`，share-resolver 的真正决策真相源还是 `decision_rules.py + flow_types.py`，`decide.py` 只剩 facade 责任；这次补的是 Solution A 台账，不是再去重复抛光已经到位的代码边界。
+
+## 2026-04-03：PR-A7 / PR-A8 forward bridge split
+
+- `PR-A7 / PR-A8`：`forward_bridge/routes.py` 现在已经退回为 router 装配入口，auth / subscription 路由、后台 jobs、response presenter 都各归各位，不再继续在主 routes 文件里混编。
+- `PR-A7 / PR-A8`：这条线最关键的不是“拆了几个文件”，而是把 forward bridge 的路由依赖顺序、后台任务触发和响应包装分开了；后面要改登录、订阅或 presenter，不用再去主 routes 里拧麻花。
+
+## 2026-04-03：PR-A9 / PR-A10 settings runtime split
+
+- `PR-A9 / PR-A10`：`settings/runtime.py` 现在已经收成 facade，binding / reload / rescue / health 四类 owner 分别落在独立模块里，运行时 public 入口保留不变。
+- `PR-A9 / PR-A10`：这刀真正值钱的是把“contextvar 绑定、reload bus、best-effort rescue、health state”从一个混编文件里拆散，后面再动 settings runtime，不至于每次都像在接高压电。

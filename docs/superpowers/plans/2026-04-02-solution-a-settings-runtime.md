@@ -26,7 +26,7 @@
 - Create: `settings/runtime_binding.py`
 - Create: `tests/unit/test_settings_runtime_split.py`
 
-- [ ] **Step 1: 写失败测试，锁定 `SettingsProxy` 和 binding helper 不再留在 `runtime.py`**
+- [x] **Step 1: 写失败测试，锁定 `SettingsProxy` 和 binding helper 不再留在 `runtime.py`**
 
 ```python
 from pathlib import Path
@@ -38,12 +38,12 @@ def test_runtime_module_imports_binding_owner() -> None:
     assert "class SettingsProxy" not in text
 ```
 
-- [ ] **Step 2: 跑定向测试确认会红**
+- [x] **Step 2: 跑定向测试确认会红**
 
 Run: `pytest -q tests/unit/test_settings_runtime_split.py`
 Expected: FAIL
 
-- [ ] **Step 3: 写最小实现**
+- [x] **Step 3: 写最小实现**
 
 ```python
 # settings/runtime_binding.py
@@ -72,12 +72,12 @@ class SettingsProxy:
 
 把 `bind_settings(...)`、`reset_settings(...)`、`get_settings_optional(...)` 一并迁过去，`runtime.py` 改成 import + re-export。
 
-- [ ] **Step 4: 复跑定向测试**
+- [x] **Step 4: 复跑定向测试**
 
 Run: `pytest -q tests/unit/test_settings_runtime_split.py`
 Expected: PASS
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```bash
 git add settings/runtime.py settings/runtime_binding.py tests/unit/test_settings_runtime_split.py
@@ -91,7 +91,7 @@ git commit -m "refactor: extract settings runtime binding owner"
 - Create: `settings/runtime_reload.py`
 - Modify: `tests/unit/test_settings_runtime_split.py`
 
-- [ ] **Step 1: 写失败测试，锁定 `SettingsBus` 不再留在 `runtime.py`**
+- [x] **Step 1: 写失败测试，锁定 `SettingsBus` 不再留在 `runtime.py`**
 
 ```python
 from pathlib import Path
@@ -103,12 +103,12 @@ def test_runtime_module_imports_reload_bus() -> None:
     assert "class SettingsBus" not in text
 ```
 
-- [ ] **Step 2: 跑定向测试确认会红**
+- [x] **Step 2: 跑定向测试确认会红**
 
 Run: `pytest -q tests/unit/test_settings_runtime_split.py tests/contract/test_settings_runtime_validity.py`
 Expected: FAIL
 
-- [ ] **Step 3: 写最小实现**
+- [x] **Step 3: 写最小实现**
 
 ```python
 # settings/runtime_reload.py
@@ -131,12 +131,12 @@ class SettingsBus:
 
 把 `_ensure_event(...)`、`publish(...)`、`wait_for_update(...)` 和 `get_settings_bus(...)` 一起迁出，保持现有异步语义不变。
 
-- [ ] **Step 4: 复跑 reload 相关回归**
+- [x] **Step 4: 复跑 reload 相关回归**
 
 Run: `pytest -q tests/unit/test_settings_runtime_split.py tests/contract/test_settings_runtime_validity.py`
 Expected: PASS
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```bash
 git add settings/runtime.py settings/runtime_reload.py tests/unit/test_settings_runtime_split.py
@@ -150,7 +150,7 @@ git commit -m "refactor: extract settings runtime reload bus"
 - Create: `settings/runtime_rescue.py`
 - Modify: `tests/unit/test_settings_runtime_split.py`
 
-- [ ] **Step 1: 写失败测试，锁定 `_construct_rescue_settings(...)` 不再留在 facade 文件**
+- [x] **Step 1: 写失败测试，锁定 `_construct_rescue_settings(...)` 不再留在 facade 文件**
 
 ```python
 from pathlib import Path
@@ -162,12 +162,12 @@ def test_runtime_module_imports_rescue_builder() -> None:
     assert "def _construct_rescue_settings" not in text
 ```
 
-- [ ] **Step 2: 跑定向测试确认会红**
+- [x] **Step 2: 跑定向测试确认会红**
 
 Run: `pytest -q tests/unit/test_settings_runtime_split.py tests/contract/test_settings_runtime_validity.py`
 Expected: FAIL
 
-- [ ] **Step 3: 写最小实现**
+- [x] **Step 3: 写最小实现**
 
 ```python
 # settings/runtime_rescue.py
@@ -187,12 +187,12 @@ def construct_rescue_settings(*, overrides: dict[str, Any] | None = None) -> Set
 
 把 `_build_settings_or_raise(...)`、`_build_settings_best_effort(...)` 一起迁到 `runtime_rescue.py`，`runtime.py` 只保留 facade 调用。
 
-- [ ] **Step 4: 复跑 rescue 相关回归**
+- [x] **Step 4: 复跑 rescue 相关回归**
 
 Run: `pytest -q tests/unit/test_settings_runtime_split.py tests/contract/test_settings_runtime_validity.py`
 Expected: PASS
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```bash
 git add settings/runtime.py settings/runtime_rescue.py tests/unit/test_settings_runtime_split.py
@@ -206,7 +206,7 @@ git commit -m "refactor: extract settings runtime rescue builder"
 - Create: `settings/runtime_health.py`
 - Modify: `tests/unit/test_settings_runtime_split.py`
 
-- [ ] **Step 1: 写失败测试，锁定 `get_settings_load_errors()` / `in_safe_mode()` 不再留在 facade**
+- [x] **Step 1: 写失败测试，锁定 `get_settings_load_errors()` / `in_safe_mode()` 不再留在 facade**
 
 ```python
 from pathlib import Path
@@ -219,12 +219,12 @@ def test_runtime_module_imports_health_state() -> None:
     assert "def in_safe_mode" not in text
 ```
 
-- [ ] **Step 2: 跑定向测试确认会红**
+- [x] **Step 2: 跑定向测试确认会红**
 
 Run: `pytest -q tests/unit/test_settings_runtime_split.py tests/unit/test_compat_observability.py`
 Expected: FAIL
 
-- [ ] **Step 3: 写最小实现**
+- [x] **Step 3: 写最小实现**
 
 ```python
 # settings/runtime_health.py
@@ -244,12 +244,12 @@ def in_safe_mode() -> bool:
 
 `runtime.py` 最终只保留 import、singleton 管理、`reload_settings(...)` / `reload_settings_strict(...)` facade。
 
-- [ ] **Step 4: 复跑 settings 全链回归**
+- [x] **Step 4: 复跑 settings 全链回归**
 
 Run: `pytest -q tests/unit/test_settings_runtime_split.py tests/contract/test_settings_runtime_validity.py tests/unit/test_compat_observability.py`
 Expected: PASS
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```bash
 git add settings/runtime.py settings/runtime_health.py tests/unit/test_settings_runtime_split.py
