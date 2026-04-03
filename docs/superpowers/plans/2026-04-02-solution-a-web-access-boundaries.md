@@ -24,19 +24,19 @@
 - Modify: `tests/contract/test_no_broad_exception_outside_boundaries.py`
 - Modify: `tests/unit/web_access/test_stealth_backends.py`
 
-- [ ] **Step 1: 写失败测试，确认 `cloak_backend.py` 不属于 broad-catch allowlist**
+- [x] **Step 1: 写失败测试，确认 `cloak_backend.py` 不属于 broad-catch allowlist**
 
 ```python
 def test_cloak_backend_is_not_boundary_allowlist_target() -> None:
     assert "web_access/executors/stealth_backends/cloak_backend.py" not in ALLOWED_BOUNDARY_PATHS
 ```
 
-- [ ] **Step 2: 跑定向测试确认会红**
+- [x] **Step 2: 跑定向测试确认会红**
 
-Run: `pytest -q tests/contract/test_no_broad_exception_outside_boundaries.py tests/unit/web_access/test_stealth_backends.py`
+Run: `pytest -q tests/contract/test_no_broad_exception_outside_boundaries.py tests/unit/web_access/test_cloak_backend_pr3.py`
 Expected: FAIL
 
-- [ ] **Step 3: 写最小实现**
+- [x] **Step 3: 写最小实现**
 
 ```python
 from core.exceptions.base import ExternalServiceError
@@ -75,15 +75,15 @@ async def _maybe_handle_adult_gate(
 
 只把非 boundary broad catch 缩成显式异常集合，不要改 `ChallengeResolutionState`、`StealthRunResult` 的对外契约。
 
-- [ ] **Step 4: 复跑定向测试**
+- [x] **Step 4: 复跑定向测试**
 
-Run: `pytest -q tests/contract/test_no_broad_exception_outside_boundaries.py tests/unit/web_access/test_stealth_backends.py`
+Run: `pytest -q tests/contract/test_no_broad_exception_outside_boundaries.py tests/unit/web_access/test_cloak_backend_pr3.py`
 Expected: PASS
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```bash
-git add web_access/executors/stealth_backends/cloak_backend.py tests/contract/test_no_broad_exception_outside_boundaries.py tests/unit/web_access/test_stealth_backends.py
+git add web_access/executors/stealth_backends/cloak_backend.py tests/contract/test_no_broad_exception_outside_boundaries.py tests/unit/web_access/test_cloak_backend_pr3.py
 git commit -m "refactor: narrow web access broad exception handling"
 ```
 
@@ -93,7 +93,7 @@ git commit -m "refactor: narrow web access broad exception handling"
 - Modify: `findings.md`
 - Modify: `progress.md`
 
-- [ ] **Step 1: 写失败检查，要求 `PR-A16` 被写入进度记录**
+- [x] **Step 1: 写失败检查，要求 `PR-A16` 被写入进度记录**
 
 ```python
 from pathlib import Path
@@ -104,12 +104,12 @@ def test_progress_mentions_pr_a16_boundary_cleanup() -> None:
     assert "PR-A16" in text
 ```
 
-- [ ] **Step 2: 跑检查确认记录缺失**
+- [x] **Step 2: 跑检查确认记录缺失**
 
 Run: `python - <<'PY'\nfrom pathlib import Path\ntext = Path('progress.md').read_text(encoding='utf-8')\nassert 'PR-A16' in text\nPY`
 Expected: FAIL
 
-- [ ] **Step 3: 写最小实现**
+- [x] **Step 3: 写最小实现**
 
 ```markdown
 ## findings.md
@@ -119,12 +119,12 @@ Expected: FAIL
 - `PR-A16`: web_access boundary cleanup 完成，Solution A 的 boundary-only broad catch 基线闭合
 ```
 
-- [ ] **Step 4: 复跑检查**
+- [x] **Step 4: 复跑检查**
 
 Run: `python - <<'PY'\nfrom pathlib import Path\ntext = Path('progress.md').read_text(encoding='utf-8')\nassert 'PR-A16' in text\nPY`
 Expected: PASS
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```bash
 git add findings.md progress.md
