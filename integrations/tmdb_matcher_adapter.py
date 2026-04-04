@@ -22,11 +22,12 @@ class DefaultTmdbMatcher(TmdbMatcher):
     def normalize_title(self, title: str) -> str:
         return self._tm.normalize_title(title)
 
-    def parse_title_year_from_filename(self, name: str) -> tuple[str, Optional[int]]:
+    def parse_title_year_from_filename(self, name: str) -> tuple[str, Optional[int], Optional[int]]:
         raw = self._tm.parse_title_year_from_filename(name)
         title = str(raw[0] if len(raw) >= 1 else "")
         year = raw[1] if len(raw) >= 2 else None
-        return title, year
+        season = raw[2] if len(raw) >= 3 else None
+        return title, year, season
 
     def detect_tv_hint(self, name: str) -> Optional[int]:
         return self._tm.detect_tv_hint(name)

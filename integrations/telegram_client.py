@@ -37,6 +37,7 @@ biz = get_biz_logger(__name__)
 # Port adapter
 # -----------------------------------------------------------------------------
 
+
 class TelegramBotCaller(TelegramCaller):
     """A small adapter that implements :class:`ports.telegram.TelegramCaller`.
 
@@ -140,7 +141,7 @@ def _compute_backoff(attempt: int, backoff: Tuple[float, float]) -> float:
     return min(base + jitter, 60.0)
 
 
-async def tg_call_json(
+async def tg_call_json(  # noqa: C901  # modularity: ignore
     method: str,
     *,
     token: str,

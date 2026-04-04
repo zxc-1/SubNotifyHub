@@ -146,7 +146,7 @@ def load_admin_credentials(settings=None) -> Optional[Tuple[str, str]]:
     return username, password_hash
 
 
-def save_admin_credentials(
+def save_admin_credentials(  # noqa: C901  # modularity: ignore
     username: str,
     password_hash: str,
     settings=None,

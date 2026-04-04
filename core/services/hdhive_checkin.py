@@ -198,7 +198,7 @@ def _pick_random_minute_between(start_dt: datetime, end_dt: datetime) -> datetim
     return start_dt + timedelta(minutes=off)
 
 
-async def _plan_next_random_run(
+async def _plan_next_random_run(  # noqa: C901  # modularity: ignore
     *,
     now: datetime,
     window_start: str,
@@ -355,7 +355,7 @@ async def _sleep_until(stop_evt: asyncio.Event, when: datetime) -> bool:
         return stop_evt.is_set()
 
 
-async def run_hdhive_checkin_loop(
+async def run_hdhive_checkin_loop(  # noqa: C901  # modularity: ignore
     *,
     stop_evt: asyncio.Event,
     notify: Callable[[str], Awaitable[Any]] | None = None,

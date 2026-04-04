@@ -30,4 +30,3 @@ def register_commands(
     args: list[str],
     arg_text: str,
 ) -> None: ...
-

@@ -5,4 +5,3 @@ from .callbacks import process_http_other_callback as process_http_other_callbac
 from .handlers import send_http_other_summary as send_http_other_summary
 
 def register_callbacks(reg: Any) -> None: ...
-

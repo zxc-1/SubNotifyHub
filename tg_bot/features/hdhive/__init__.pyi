@@ -9,4 +9,3 @@ from .handlers import is_hdhive_url as is_hdhive_url
 HDHIVE_CB_PREFIX = _CBPrefix.HDHIVE
 
 def register_callbacks(reg: Any) -> None: ...
-

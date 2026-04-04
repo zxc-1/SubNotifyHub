@@ -15,4 +15,3 @@ def register_commands(
     args: Any,
     arg_text: str,
 ) -> None: ...
-

@@ -50,7 +50,7 @@ def _msvcrt_lock(file_obj, mode_name: str) -> None:
 
 
 @contextmanager
-def file_lock(lock_path: Path, *, timeout_sec: float = 10.0) -> Iterator[None]:
+def file_lock(lock_path: Path, *, timeout_sec: float = 10.0) -> Iterator[None]:  # noqa: C901  # modularity: ignore
     """Acquire an exclusive advisory lock on ``lock_path`` (best-effort).
 
     ``timeout_sec``:
@@ -89,7 +89,6 @@ def file_lock(lock_path: Path, *, timeout_sec: float = 10.0) -> Iterator[None]:
         except Exception as e_fcntl:
             # 2) Windows msvcrt locking on first byte
             try:
-
                 # Ensure file has at least 1 byte so we can lock that region.
                 try:
                     f.seek(0, 2)

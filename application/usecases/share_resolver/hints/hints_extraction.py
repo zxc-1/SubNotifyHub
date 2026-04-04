@@ -154,7 +154,7 @@ def _extract_batch_title(video_file_names: List[str]) -> str:
 
     for nm in video_file_names[:50]:  # Limit to first 50 files
         try:
-            t0, _y0 = m.parse_title_year_from_filename(str(nm or ""))
+            t0, _y0, _ = m.parse_title_year_from_filename(str(nm or ""))
         except (ValueError, TypeError, AttributeError, KeyError) as e:
             logger.warn_once(
                 f"⚠️ 非关键异常已忽略：批量标题解析失败（已忽略） - nm={nm}, 原因={type(e).__name__}。"

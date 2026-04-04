@@ -12,4 +12,3 @@ from .share115_url import (
 from .share115_url import (
     pick_share_host_from_url as pick_share_host_from_url,
 )
-

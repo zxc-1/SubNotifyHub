@@ -15,10 +15,9 @@ from importlib import import_module
 from typing import TYPE_CHECKING, Any, Optional
 
 if TYPE_CHECKING:
+    import tg_bot.features.cloud115.extract as _extract
+    import tg_bot.features.cloud115.persistence as _persistence
     from tg_bot.callbacks import prefixes as _prefixes
-
-    from . import extract as _extract
-    from . import persistence as _persistence
 
     _decode_wrapped_link = _extract._decode_wrapped_link
     _extract_cloud115_offline_urls = _extract._extract_cloud115_offline_urls

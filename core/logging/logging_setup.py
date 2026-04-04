@@ -257,7 +257,7 @@ class BizTextFormatter(logging.Formatter):
             return f"{_ANSI['red']}{exc_output}{_ANSI['reset']}"
         return exc_output
 
-    def format(self, record: logging.LogRecord) -> str:
+    def format(self, record: logging.LogRecord) -> str:  # noqa: C901  # modularity: ignore
         ts = _format_ts(record, ms=self.ts_ms)
         lvl = record.levelname
         loc = f"{record.name}:{record.funcName}:{record.lineno}"

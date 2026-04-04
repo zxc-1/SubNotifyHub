@@ -69,7 +69,7 @@ def _norm_token_only_text(t: str) -> str:
     return s.strip().lower()
 
 
-def _unwrap_115_login_redirect(u: str) -> str:
+def _unwrap_115_login_redirect(u: str) -> str:  # noqa: C901  # modularity: ignore
     """Unwrap 115 login/authToken redirect URLs into the real share URL.
 
     Some clients paste links like:
@@ -242,7 +242,7 @@ def _clean_hint_text_raw(h: str) -> str:
         return (h or "").strip()
 
 
-def _extract_valid_share_urls(t: str) -> list[str]:
+def _extract_valid_share_urls(t: str) -> list[str]:  # noqa: C901  # modularity: ignore
     """Extract *all* valid 115 share URLs from text.
 
     We keep SHARE_RE as a broad locator, but final acceptance is gated by

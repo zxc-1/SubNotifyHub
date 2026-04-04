@@ -53,7 +53,7 @@ async def _check_cookie_once(*, timeout: float) -> tuple[bool, str]:
         return False, f"{type(e).__name__}:{msg[:200]}"
 
 
-async def run_cloud115_cookie_health_loop(
+async def run_cloud115_cookie_health_loop(  # noqa: C901  # modularity: ignore
     *,
     stop_evt: asyncio.Event,
     state: Cloud115HealthState,

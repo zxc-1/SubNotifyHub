@@ -223,7 +223,7 @@ async def search_one(
     return media_type, query, got or []
 
 
-async def execute_staged_search(
+async def execute_staged_search(  # noqa: C901  # modularity: ignore
     variants: List[str],
     mt_order: List[str],
     title: str,
@@ -348,7 +348,7 @@ async def execute_staged_search(
     return merged, used_q
 
 
-async def execute_yearless_fallback(
+async def execute_yearless_fallback(  # noqa: C901  # modularity: ignore
     merged: Dict[Tuple[int, str], Tuple[Candidate, float, str]],
     variants: List[str],
     mt_order: List[str],

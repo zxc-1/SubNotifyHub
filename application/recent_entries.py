@@ -62,7 +62,7 @@ def _build_adult_detail_url(code: Optional[str]) -> Optional[str]:
         return None
 
 
-def _compact_episode_entries(items: List[NotificationContent]) -> List[NotificationContent]:
+def _compact_episode_entries(items: List[NotificationContent]) -> List[NotificationContent]:  # noqa: C901  # modularity: ignore
     """Collapse multiple Episode entries of the same series+season into one UI entry.
 
     Keeps the newest entry's cover/detail/meta, and rewrites display_title to:

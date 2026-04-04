@@ -57,4 +57,3 @@ from .hints_validation import (
 from .hints_validation import (
     pick_best_hint as pick_best_hint,
 )
-

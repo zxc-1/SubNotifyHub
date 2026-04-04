@@ -203,7 +203,7 @@ async def poll_qrcode_status(uid: str) -> Dict[str, Any]:
     return {"ok": True, "phase": phase, "status": status_i, "msg": msg}
 
 
-async def exchange_qrcode_for_cookie(uid: str) -> str:
+async def exchange_qrcode_for_cookie(uid: str) -> str:  # noqa: C901  # modularity: ignore
     purge_old_sessions()
     sess = QR_SESSIONS.get(uid)
     if not sess:

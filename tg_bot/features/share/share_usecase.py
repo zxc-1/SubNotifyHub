@@ -562,4 +562,3 @@ async def handle_share_link(
         file_sig=file_sig,
         auto_matched=auto_matched,
     )
-

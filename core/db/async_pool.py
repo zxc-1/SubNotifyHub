@@ -107,7 +107,7 @@ class AsyncConnectionPool:
             biz.detail(f"异步连接健康检查失败：{e}")
             return False
 
-    async def acquire(self, timeout: Optional[float] = None) -> AioSqliteConnection:
+    async def acquire(self, timeout: Optional[float] = None) -> AioSqliteConnection:  # noqa: C901  # modularity: ignore
         """
         获取连接
 

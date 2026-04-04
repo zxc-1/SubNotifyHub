@@ -130,4 +130,3 @@ from .logging_setup import (
 logctx: None
 
 def get_logger(name: str | None = None) -> _logging.Logger: ...
-

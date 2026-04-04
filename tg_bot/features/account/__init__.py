@@ -12,10 +12,14 @@ from types import ModuleType
 from typing import TYPE_CHECKING, Optional
 
 if TYPE_CHECKING:
-    from .callbacks import ACC_CB_PREFIX as ACC_CB_PREFIX
-    from .callbacks import process_account_callback as process_account_callback
-    from .handlers import send_account_panel as send_account_panel
-    from .views import mediahelp_need_config_or_relogin_msg as mediahelp_need_config_or_relogin_msg
+    import tg_bot.features.account.callbacks as _callbacks
+    import tg_bot.features.account.handlers as _handlers
+    import tg_bot.features.account.views as _views
+
+    ACC_CB_PREFIX = _callbacks.ACC_CB_PREFIX
+    process_account_callback = _callbacks.process_account_callback
+    send_account_panel = _handlers.send_account_panel
+    mediahelp_need_config_or_relogin_msg = _views.mediahelp_need_config_or_relogin_msg
 
 
 def _callbacks_module() -> ModuleType:

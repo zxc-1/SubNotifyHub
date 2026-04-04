@@ -56,6 +56,7 @@ if TYPE_CHECKING:
     from integrations.tmdb_match import (
         should_auto_pick as should_auto_pick,
     )
+
     __all__ = [
         "Candidate",
         "detect_tv_hint",

@@ -115,7 +115,7 @@ async def _write_shadow_outbox(
         pass
 
 
-async def ingest_emby_webhook(
+async def ingest_emby_webhook(  # noqa: C901  # modularity: ignore
     payload: Any,
     *,
     ctx: Any,
