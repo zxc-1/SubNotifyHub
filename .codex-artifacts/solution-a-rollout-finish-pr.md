@@ -10,7 +10,7 @@ refactor: complete solution a rollout
 
 ## Branch / Commit
 
-- Branch: `codex/solution-a-rollout-finish`
+- 当前分支：以生成交付附件时所在的本地分支为准（通常是 `main`）
 - Core rollout commit: `9799621` `refactor: complete solution a rollout`
 - Local delivery follow-up commits: 可用 `git log --oneline 9799621..HEAD` 查询
 - 当前分支头提交可用 `git rev-parse --short HEAD` 查询
@@ -23,7 +23,7 @@ refactor: complete solution a rollout
 
 ## Notes
 
-- 当前仓库尚未配置 `origin`，因此本轮未执行远端推送与 PR 创建
+- 如果仓库还没配置 `origin`，可直接用 `.codex-artifacts/push-solution-a-rollout-finish.sh <remote-url>` 补远端并推送；若已配置，则更新远端 URL 后复用同一脚本即可
 - 已额外导出本地 bundle：`.codex-artifacts/solution-a-rollout-finish.bundle`
 - 交付附件补充提交：
   - `e549d3a` `docs: add local rollout import guide`

@@ -4,7 +4,6 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 ARTIFACT_DIR="${ROOT_DIR}/.codex-artifacts"
-BRANCH="codex/solution-a-rollout-finish"
 BUNDLE_FILE="${ARTIFACT_DIR}/solution-a-rollout-finish.bundle"
 ARCHIVE_FILE="${ARTIFACT_DIR}/solution-a-rollout-delivery.tar.gz"
 MANIFEST_FILE="${ARTIFACT_DIR}/solution-a-rollout-manifest.json"
@@ -19,8 +18,10 @@ file_size() {
 }
 
 bundle_head="missing"
+bundle_ref="HEAD"
 if [[ -f "${BUNDLE_FILE}" ]]; then
   bundle_head="$(git bundle list-heads "${BUNDLE_FILE}" | awk 'NR==1 {print $1}')"
+  bundle_ref="$(git bundle list-heads "${BUNDLE_FILE}" | awk 'NR==1 {print $2}')"
 fi
 
 remote_summary="未配置远端"
@@ -33,7 +34,7 @@ cat <<EOF
 当前分支: $(git -C "${ROOT_DIR}" rev-parse --abbrev-ref HEAD)
 当前提交: $(git -C "${ROOT_DIR}" rev-parse HEAD)
 核心 rollout 提交: 9799621
-bundle 分支: ${BRANCH}
+bundle 引用: ${bundle_ref}
 bundle 提交: ${bundle_head}
 bundle 大小(字节): $(file_size "${BUNDLE_FILE}")
 整包大小(字节): $(file_size "${ARCHIVE_FILE}")

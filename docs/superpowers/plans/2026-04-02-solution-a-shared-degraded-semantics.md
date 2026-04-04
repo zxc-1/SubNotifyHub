@@ -217,7 +217,7 @@ git commit -m "refactor: unify degraded fields in best effort logging"
 - Modify: `findings.md`
 - Modify: `progress.md`
 
-- [ ] **Step 1: 写失败检查，要求 `PR-A2` degraded 语义被记录进台账**
+- [x] **Step 1: 写失败检查，要求 `PR-A2` degraded 语义被记录进台账**
 
 ```python
 from pathlib import Path
@@ -230,12 +230,12 @@ def test_progress_mentions_pr_a2_shared_degraded_semantics() -> None:
     assert "PR-A2" in findings and "DegradedContext" in findings
 ```
 
-- [ ] **Step 2: 跑检查确认台账还没同步**
+- [x] **Step 2: 跑检查确认台账还没同步**
 
 Run: `python3 - <<'PY'\nfrom pathlib import Path\nprogress = Path('progress.md').read_text(encoding='utf-8')\nfindings = Path('findings.md').read_text(encoding='utf-8')\nassert 'PR-A2' in progress and 'shared degraded semantics' in progress\nassert 'PR-A2' in findings and 'DegradedContext' in findings\nPY`
 Expected: FAIL
 
-- [ ] **Step 3: 写最小实现**
+- [x] **Step 3: 写最小实现**
 
 ```markdown
 ## findings.md
@@ -245,12 +245,12 @@ Expected: FAIL
 - `PR-A2`: shared degraded semantics 已集中到 `core/exceptions` 与 `core/logging`，后续各域只复用统一 degraded payload / helper / logging 字段
 ```
 
-- [ ] **Step 4: 复跑检查**
+- [x] **Step 4: 复跑检查**
 
 Run: `python3 - <<'PY'\nfrom pathlib import Path\nprogress = Path('progress.md').read_text(encoding='utf-8')\nfindings = Path('findings.md').read_text(encoding='utf-8')\nassert 'PR-A2' in progress and 'shared degraded semantics' in progress\nassert 'PR-A2' in findings and 'DegradedContext' in findings\nPY`
 Expected: PASS
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```bash
 git add findings.md progress.md

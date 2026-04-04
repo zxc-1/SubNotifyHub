@@ -27,7 +27,7 @@ cd "${ROOT_DIR}"
 
 shasum -a 256 "${CHECKSUM_TARGETS[@]}" > "${CHECKSUM_FILE}"
 rm -f "${BUNDLE_FILE}.lock" "${BUNDLE_FILE}" "${ARCHIVE_FILE}" "${MANIFEST_FILE}"
-git bundle create "${BUNDLE_FILE}" codex/solution-a-rollout-finish
+git bundle create "${BUNDLE_FILE}" HEAD
 "${ARTIFACT_DIR}/verify-solution-a-rollout-artifacts.sh"
 "${ARTIFACT_DIR}/smoke-test-solution-a-rollout-import.sh"
 "${ARTIFACT_DIR}/generate-solution-a-rollout-manifest.sh"

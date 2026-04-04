@@ -49,7 +49,7 @@ data = json.loads(pathlib.Path(sys.argv[1]).read_text(encoding="utf-8"))
 print(data["head_commit"])
 PY
 )"
-IMPORTED_HEAD="$(git -C "${IMPORT_DIR}" rev-parse codex/solution-a-rollout-finish)"
+IMPORTED_HEAD="$(git -C "${IMPORT_DIR}" rev-parse HEAD)"
 
 if [[ "${ARCHIVE_HEAD}" != "${IMPORTED_HEAD}" ]]; then
   echo "压缩包导入后的提交头不一致: archive=${ARCHIVE_HEAD} imported=${IMPORTED_HEAD}" >&2

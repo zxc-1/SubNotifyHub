@@ -5,11 +5,10 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 ARTIFACT_DIR="${ROOT_DIR}/.codex-artifacts"
 MANIFEST_FILE="${ARTIFACT_DIR}/solution-a-rollout-manifest.json"
-BRANCH="codex/solution-a-rollout-finish"
 BUNDLE_FILE="${ARTIFACT_DIR}/solution-a-rollout-finish.bundle"
 ARCHIVE_FILE="${ARTIFACT_DIR}/solution-a-rollout-delivery.tar.gz"
 
-python3 - <<'PY' "${ROOT_DIR}" "${ARTIFACT_DIR}" "${MANIFEST_FILE}" "${BRANCH}" "${BUNDLE_FILE}" "${ARCHIVE_FILE}"
+python3 - <<'PY' "${ROOT_DIR}" "${ARTIFACT_DIR}" "${MANIFEST_FILE}" "${BUNDLE_FILE}" "${ARCHIVE_FILE}"
 import json
 import pathlib
 import subprocess
@@ -18,9 +17,8 @@ import sys
 root_dir = pathlib.Path(sys.argv[1])
 artifact_dir = pathlib.Path(sys.argv[2])
 manifest_file = pathlib.Path(sys.argv[3])
-branch = sys.argv[4]
-bundle_file = pathlib.Path(sys.argv[5])
-archive_file = pathlib.Path(sys.argv[6])
+bundle_file = pathlib.Path(sys.argv[4])
+archive_file = pathlib.Path(sys.argv[5])
 
 
 def git(*args: str) -> str:
@@ -39,13 +37,16 @@ remote_lines = subprocess.run(
 ).stdout.splitlines()
 
 bundle_head = None
+bundle_ref = None
 if bundle_file.exists():
     bundle_lines = subprocess.check_output(
         ["git", "bundle", "list-heads", str(bundle_file)],
         text=True,
     ).splitlines()
     if bundle_lines:
-        bundle_head = bundle_lines[0].split()[0]
+        parts = bundle_lines[0].split()
+        bundle_head = parts[0]
+        bundle_ref = parts[1] if len(parts) > 1 else None
 
 artifacts = [
     {
@@ -141,7 +142,7 @@ manifest = {
     "branch": git("rev-parse", "--abbrev-ref", "HEAD"),
     "head_commit": git("rev-parse", "HEAD"),
     "core_rollout_commit": "9799621",
-    "bundle_branch": branch,
+    "bundle_ref": bundle_ref,
     "bundle_head_commit": bundle_head,
     "remote_configured": bool(remote_lines),
     "remote_entries": remote_lines,

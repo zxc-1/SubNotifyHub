@@ -3,7 +3,7 @@
 当前本地交付包含三部分：
 
 1. 代码分支
-   - Branch: `codex/solution-a-rollout-finish`
+   - 当前分支：以执行刷新脚本时所在的本地分支为准（通常是 `main`）
    - 核心 rollout 提交: `9799621` `refactor: complete solution a rollout`
    - 本地交付补充提交可用 `git log --oneline 9799621..HEAD` 查询
    - 当前分支头提交可用 `git rev-parse --short HEAD` 查询
@@ -13,7 +13,7 @@
 
 3. 可搬运 bundle
    - 文件：`.codex-artifacts/solution-a-rollout-finish.bundle`
-   - 每次交付前按当前分支最新提交重新导出
+   - 每次交付前按当前 `HEAD` 最新提交重新导出
 
 4. 完整性校验
    - 校验清单：`.codex-artifacts/SHA256SUMS`
@@ -30,11 +30,11 @@
 
 7. 导入冒烟测试
    - 脚本：`.codex-artifacts/smoke-test-solution-a-rollout-import.sh`
-   - 动作：导入 bundle 到临时目录，并核对导入后的分支与提交头
+   - 动作：导入 bundle 到临时目录，并核对导入后的本地导入分支与提交头
 
 8. 状态报告
    - 脚本：`.codex-artifacts/report-solution-a-rollout-status.sh`
-   - 动作：输出当前分支头、bundle 头、附件大小、远端配置状态
+   - 动作：输出当前分支头、bundle 引用、附件大小、远端配置状态
 
 9. 机器清单
    - 生成脚本：`.codex-artifacts/generate-solution-a-rollout-manifest.sh`
@@ -50,7 +50,7 @@
 ```bash
 cd /Users/dala/Desktop/项目/0322/SubNotifyHub
 git remote add origin <remote-url>
-git push -u origin codex/solution-a-rollout-finish
+git push -u origin "$(git branch --show-current)"
 ```
 
 如果已经有 `origin`：
@@ -58,7 +58,7 @@ git push -u origin codex/solution-a-rollout-finish
 ```bash
 cd /Users/dala/Desktop/项目/0322/SubNotifyHub
 git remote set-url origin <remote-url>
-git push -u origin codex/solution-a-rollout-finish
+git push -u origin "$(git branch --show-current)"
 ```
 
 也可以直接用现成脚本：
@@ -82,7 +82,7 @@ git push -u origin codex/solution-a-rollout-finish
 导入后会得到：
 
 - Git 仓库
-- 分支 `codex/solution-a-rollout-finish`
+- 本地导入分支 `solution-a-rollout-import`
 - 指向 bundle 里的完整提交历史
 
 导入或传输完成后，建议先校验附件完整性：

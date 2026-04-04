@@ -3,7 +3,7 @@ set -euo pipefail
 
 BUNDLE_PATH="/Users/dala/Desktop/项目/0322/SubNotifyHub/.codex-artifacts/solution-a-rollout-finish.bundle"
 TARGET_DIR="${1:-}"
-BRANCH="codex/solution-a-rollout-finish"
+IMPORT_BRANCH="solution-a-rollout-import"
 
 if [[ -z "${TARGET_DIR}" ]]; then
   echo "用法: $0 <target-dir>"
@@ -23,9 +23,9 @@ if [[ ! -d .git ]]; then
   git init
 fi
 
-git fetch "${BUNDLE_PATH}" "${BRANCH}"
-git switch -C "${BRANCH}" FETCH_HEAD
+git fetch "${BUNDLE_PATH}" HEAD
+git switch -C "${IMPORT_BRANCH}" FETCH_HEAD
 
 echo
-echo "已导入分支: ${BRANCH}"
+echo "已导入分支: ${IMPORT_BRANCH}"
 echo "当前目录: ${TARGET_DIR}"
