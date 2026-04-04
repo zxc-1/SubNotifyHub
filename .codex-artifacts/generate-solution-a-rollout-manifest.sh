@@ -85,6 +85,12 @@ artifacts = [
         "size_bytes": file_size(artifact_dir / "report-solution-a-rollout-status.sh"),
     },
     {
+        "path": ".codex-artifacts/smoke-test-solution-a-rollout-archive.sh",
+        "kind": "archive_smoke_test",
+        "verification": "sha256",
+        "size_bytes": file_size(artifact_dir / "smoke-test-solution-a-rollout-archive.sh"),
+    },
+    {
         "path": ".codex-artifacts/smoke-test-solution-a-rollout-import.sh",
         "kind": "smoke_test",
         "verification": "sha256",

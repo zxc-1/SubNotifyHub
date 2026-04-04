@@ -41,6 +41,10 @@
    - 输出文件：`.codex-artifacts/solution-a-rollout-manifest.json`
    - 动作：输出机器可读的 JSON 元数据，便于脚本集成或二次分发
 
+10. 整包冒烟测试
+   - 脚本：`.codex-artifacts/smoke-test-solution-a-rollout-archive.sh`
+   - 动作：解压 `solution-a-rollout-delivery.tar.gz`，校验附件并执行一次归档内导入测试
+
 ## 方案 1：直接推送当前本地分支
 
 ```bash
@@ -91,6 +95,12 @@ git push -u origin codex/solution-a-rollout-finish
 
 ```bash
 /Users/dala/Desktop/项目/0322/SubNotifyHub/.codex-artifacts/smoke-test-solution-a-rollout-import.sh
+```
+
+如果想直接验证整包压缩产物能不能独立交付：
+
+```bash
+/Users/dala/Desktop/项目/0322/SubNotifyHub/.codex-artifacts/smoke-test-solution-a-rollout-archive.sh
 ```
 
 如果要把整套交付附件一次性发走，可以直接打包：

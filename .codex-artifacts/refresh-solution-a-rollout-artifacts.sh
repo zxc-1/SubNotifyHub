@@ -16,6 +16,7 @@ CHECKSUM_TARGETS=(
   ".codex-artifacts/import-solution-a-rollout-finish.sh"
   ".codex-artifacts/generate-solution-a-rollout-manifest.sh"
   ".codex-artifacts/report-solution-a-rollout-status.sh"
+  ".codex-artifacts/smoke-test-solution-a-rollout-archive.sh"
   ".codex-artifacts/smoke-test-solution-a-rollout-import.sh"
   ".codex-artifacts/verify-solution-a-rollout-artifacts.sh"
   ".codex-artifacts/pack-solution-a-rollout-delivery.sh"
@@ -31,5 +32,6 @@ git bundle create "${BUNDLE_FILE}" codex/solution-a-rollout-finish
 "${ARTIFACT_DIR}/smoke-test-solution-a-rollout-import.sh"
 "${ARTIFACT_DIR}/generate-solution-a-rollout-manifest.sh"
 "${ARTIFACT_DIR}/pack-solution-a-rollout-delivery.sh"
+"${ARTIFACT_DIR}/smoke-test-solution-a-rollout-archive.sh"
 
 echo "当前分支头: $(git rev-parse --short HEAD)"
