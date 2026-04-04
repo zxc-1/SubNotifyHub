@@ -1,6 +1,6 @@
 # Solution A Storage Migrations Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use Markdown checkboxes for tracking.
 
 **Goal:** 把 `tg_bot/storage/schema.py` 里堆成一锅的 migration 常量和函数拆成 registry + 分域模块，让 `schema.py` 回退为聚合入口。
 
@@ -27,7 +27,7 @@
 - Create: `tg_bot/storage/migrations/__init__.py`
 - Create: `tests/unit/test_storage_migration_registry.py`
 
-- [ ] **Step 1: 写失败测试，锁定 migration registry 暴露域键**
+- [x] **Step 1: 写失败测试，锁定 migration registry 暴露域键**
 
 ```python
 from tg_bot.storage.migrations import MIGRATION_REGISTRY
@@ -37,12 +37,12 @@ def test_storage_migration_registry_has_domain_keys() -> None:
     assert set(MIGRATION_REGISTRY) >= {"share_map", "offline", "hotlist", "failed_updates"}
 ```
 
-- [ ] **Step 2: 跑定向测试确认当前会红**
+- [x] **Step 2: 跑定向测试确认当前会红**
 
 Run: `pytest -q tests/unit/test_storage_migration_registry.py`
 Expected: FAIL
 
-- [ ] **Step 3: 写最小实现**
+- [x] **Step 3: 写最小实现**
 
 ```python
 # tg_bot/storage/migrations/__init__.py
@@ -63,12 +63,12 @@ MIGRATION_REGISTRY: dict[str, tuple[MigrationFn, ...]] = {
 
 `schema.py` 里只先引入 registry，不要在这一 task 就拆具体 SQL。
 
-- [ ] **Step 4: 复跑 registry skeleton 测试**
+- [x] **Step 4: 复跑 registry skeleton 测试**
 
 Run: `pytest -q tests/unit/test_storage_migration_registry.py`
 Expected: PASS
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```bash
 git add tg_bot/storage/schema.py tg_bot/storage/migrations/__init__.py tests/unit/test_storage_migration_registry.py
@@ -82,7 +82,7 @@ git commit -m "refactor: bootstrap tg storage migration registry"
 - Create: `tg_bot/storage/migrations/share_map.py`
 - Modify: `tests/unit/test_storage_migration_registry.py`
 
-- [ ] **Step 1: 写失败测试，锁定 share_map 域不再留在 `schema.py`**
+- [x] **Step 1: 写失败测试，锁定 share_map 域不再留在 `schema.py`**
 
 ```python
 from pathlib import Path
@@ -94,12 +94,12 @@ def test_schema_module_imports_share_map_migrations() -> None:
     assert "SHARE_MAP_COLUMN_MIGRATIONS" not in text
 ```
 
-- [ ] **Step 2: 跑定向测试确认当前会红**
+- [x] **Step 2: 跑定向测试确认当前会红**
 
 Run: `pytest -q tests/unit/test_storage_migration_registry.py tests/unit/test_share_map_compatibility_observability_prc.py`
 Expected: FAIL
 
-- [ ] **Step 3: 写最小实现**
+- [x] **Step 3: 写最小实现**
 
 ```python
 # tg_bot/storage/migrations/share_map.py
@@ -126,12 +126,12 @@ def ensure_share_map_columns(conn) -> None:
 
 同步把 `SHARE_TMDB_MAP_V2_*`、`SHARE_CONTENT_HASH_BACKFILL_*` 和 `_backfill_share_content_hash(...)` / `_rebuild_share_tmdb_map_if_needed(...)` 收到 `share_map.py`。
 
-- [ ] **Step 4: 复跑 share_map 相关回归**
+- [x] **Step 4: 复跑 share_map 相关回归**
 
 Run: `pytest -q tests/unit/test_storage_migration_registry.py tests/unit/test_share_map_compatibility_observability_prc.py tests/unit/test_storage_schema_pr5.py`
 Expected: PASS
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```bash
 git add tg_bot/storage/schema.py tg_bot/storage/migrations/share_map.py tests/unit/test_storage_migration_registry.py
@@ -145,7 +145,7 @@ git commit -m "refactor: extract share-map migrations"
 - Create: `tg_bot/storage/migrations/offline.py`
 - Modify: `tests/unit/test_storage_migration_registry.py`
 
-- [ ] **Step 1: 写失败测试，锁定 offline 迁移 owner 已切到子模块**
+- [x] **Step 1: 写失败测试，锁定 offline 迁移 owner 已切到子模块**
 
 ```python
 from pathlib import Path
@@ -158,12 +158,12 @@ def test_schema_module_imports_offline_migrations() -> None:
     assert "def _migrate_pending_offline_dup_columns" not in text
 ```
 
-- [ ] **Step 2: 跑定向测试确认当前会红**
+- [x] **Step 2: 跑定向测试确认当前会红**
 
 Run: `pytest -q tests/unit/test_storage_migration_registry.py tests/unit/test_storage_schema_pr5.py`
 Expected: FAIL
 
-- [ ] **Step 3: 写最小实现**
+- [x] **Step 3: 写最小实现**
 
 ```python
 # tg_bot/storage/migrations/offline.py
@@ -190,12 +190,12 @@ def migrate_pending_offline_dup_columns(conn) -> None:
 
 把 `time.time()` 回填和 warn/detail 文案一并迁过去，`schema.py` 只保留调用入口。
 
-- [ ] **Step 4: 复跑 offline 相关回归**
+- [x] **Step 4: 复跑 offline 相关回归**
 
 Run: `pytest -q tests/unit/test_storage_migration_registry.py tests/unit/test_storage_schema_pr5.py`
 Expected: PASS
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```bash
 git add tg_bot/storage/schema.py tg_bot/storage/migrations/offline.py tests/unit/test_storage_migration_registry.py
@@ -209,7 +209,7 @@ git commit -m "refactor: extract offline migrations"
 - Create: `tg_bot/storage/migrations/hotlist.py`
 - Modify: `tests/unit/test_storage_migration_registry.py`
 
-- [ ] **Step 1: 写失败测试，锁定 hotlist backfill 不再留在 `schema.py`**
+- [x] **Step 1: 写失败测试，锁定 hotlist backfill 不再留在 `schema.py`**
 
 ```python
 from pathlib import Path
@@ -222,12 +222,12 @@ def test_schema_module_imports_hotlist_migrations() -> None:
     assert "def _migrate_hotlist_auto_state" not in text
 ```
 
-- [ ] **Step 2: 跑定向测试确认当前会红**
+- [x] **Step 2: 跑定向测试确认当前会红**
 
 Run: `pytest -q tests/unit/test_storage_migration_registry.py tests/unit/test_webhook_outbox_shadow_migration.py`
 Expected: FAIL
 
-- [ ] **Step 3: 写最小实现**
+- [x] **Step 3: 写最小实现**
 
 ```python
 # tg_bot/storage/migrations/hotlist.py
@@ -249,12 +249,12 @@ def migrate_hotlist_auto_state(conn) -> None:
         conn.execute(HOTLIST_AUTO_STATE_BACKFILL)
 ```
 
-- [ ] **Step 4: 复跑 hotlist 相关回归**
+- [x] **Step 4: 复跑 hotlist 相关回归**
 
 Run: `pytest -q tests/unit/test_storage_migration_registry.py tests/unit/test_webhook_outbox_shadow_migration.py`
 Expected: PASS
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```bash
 git add tg_bot/storage/schema.py tg_bot/storage/migrations/hotlist.py tests/unit/test_storage_migration_registry.py
@@ -268,7 +268,7 @@ git commit -m "refactor: extract hotlist migrations"
 - Create: `tg_bot/storage/migrations/failed_updates.py`
 - Modify: `tests/unit/test_storage_migration_registry.py`
 
-- [ ] **Step 1: 写失败测试，锁定 failed_update migration owner 已切到子模块**
+- [x] **Step 1: 写失败测试，锁定 failed_update migration owner 已切到子模块**
 
 ```python
 from pathlib import Path
@@ -280,12 +280,12 @@ def test_schema_module_imports_failed_update_migrations() -> None:
     assert "def _migrate_failed_update_columns" not in text
 ```
 
-- [ ] **Step 2: 跑定向测试确认当前会红**
+- [x] **Step 2: 跑定向测试确认当前会红**
 
 Run: `pytest -q tests/unit/test_storage_migration_registry.py tests/unit/test_webhook_outbox_shadow_migration.py`
 Expected: FAIL
 
-- [ ] **Step 3: 写最小实现**
+- [x] **Step 3: 写最小实现**
 
 ```python
 # tg_bot/storage/migrations/failed_updates.py
@@ -300,12 +300,12 @@ def migrate_failed_update_columns(conn) -> None:
 
 保留现有 `biz.warn_once(...)` 文案，不要改 warning key / 文本级别。
 
-- [ ] **Step 4: 复跑 failed_update 相关回归**
+- [x] **Step 4: 复跑 failed_update 相关回归**
 
 Run: `pytest -q tests/unit/test_storage_migration_registry.py tests/unit/test_webhook_outbox_shadow_migration.py`
 Expected: PASS
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```bash
 git add tg_bot/storage/schema.py tg_bot/storage/migrations/failed_updates.py tests/unit/test_storage_migration_registry.py
@@ -318,7 +318,7 @@ git commit -m "refactor: extract failed-update migrations"
 - Modify: `tg_bot/storage/schema.py`
 - Modify: `tests/unit/test_storage_migration_registry.py`
 
-- [ ] **Step 1: 写失败测试，锁定 `schema.py` 只保留 registry 调用**
+- [x] **Step 1: 写失败测试，锁定 `schema.py` 只保留 registry 调用**
 
 ```python
 from pathlib import Path
@@ -330,12 +330,12 @@ def test_schema_module_only_wires_migration_registry() -> None:
     assert "for migration in MIGRATION_REGISTRY" in text
 ```
 
-- [ ] **Step 2: 跑定向测试确认 `schema.py` 仍然过胖**
+- [x] **Step 2: 跑定向测试确认 `schema.py` 仍然过胖**
 
 Run: `pytest -q tests/unit/test_storage_migration_registry.py`
 Expected: FAIL
 
-- [ ] **Step 3: 写最小实现**
+- [x] **Step 3: 写最小实现**
 
 ```python
 from tg_bot.storage.migrations import MIGRATION_REGISTRY
@@ -349,12 +349,12 @@ def ensure_migration_markers(conn: sqlite3.Connection) -> None:
 
 `schema.py` 最终只保留 core table/index 建表逻辑、registry 调用和连接初始化入口。
 
-- [ ] **Step 4: 复跑 storage 全链回归**
+- [x] **Step 4: 复跑 storage 全链回归**
 
 Run: `pytest -q tests/unit/test_storage_migration_registry.py tests/unit/test_storage_schema_pr5.py tests/unit/test_share_map_compatibility_observability_prc.py tests/unit/test_webhook_outbox_shadow_migration.py`
 Expected: PASS
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```bash
 git add tg_bot/storage/schema.py tests/unit/test_storage_migration_registry.py

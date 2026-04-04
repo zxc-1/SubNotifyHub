@@ -14,6 +14,7 @@ Feature: compat-layer-cleanup, Property 2: No Deprecated Import Usage
 from __future__ import annotations
 
 import ast
+import sys
 from pathlib import Path
 from typing import Generator
 
@@ -117,7 +118,28 @@ def check_file_for_deprecated_imports(filepath: Path) -> list[str]:
             return
         if module_name in DEPRECATED_MODULES or module_name in DEPRECATED_BOOTSTRAP_MODULES:
             source_line = lines[lineno - 1].strip() if 0 < lineno <= len(lines) else module_name
-            violations.append(f"Line {lineno}: {source_line}")
+            violations.append(f"Line {lineno}: {source_line} [{module_name}]")
+
+    def resolve_import_from_modules(node: ast.ImportFrom) -> list[str]:
+        if node.level == 0:
+            if node.module:
+                return [node.module]
+            return [alias.name for alias in node.names]
+
+        rel_str = _project_relative_string(filepath)
+        if rel_str is None:
+            return []
+
+        package_parts = list(Path(rel_str).with_suffix("").parts[:-1])
+        parent_count = len(package_parts) - node.level + 1
+        if parent_count <= 0:
+            return []
+
+        resolved_prefix = package_parts[:parent_count]
+        if node.module:
+            return [".".join(resolved_prefix + node.module.split("."))]
+
+        return [".".join(resolved_prefix + alias.name.split(".")) for alias in node.names]
 
     def extract_string_literal(node: ast.AST | None) -> str | None:
         if isinstance(node, ast.Constant) and isinstance(node.value, str):
@@ -147,7 +169,8 @@ def check_file_for_deprecated_imports(filepath: Path) -> list[str]:
             for alias in node.names:
                 record_if_deprecated(alias.name, node.lineno)
         elif isinstance(node, ast.ImportFrom):
-            record_if_deprecated(node.module, node.lineno)
+            for module_name in resolve_import_from_modules(node):
+                record_if_deprecated(module_name, node.lineno)
         elif isinstance(node, ast.Call):
             record_if_deprecated(get_dynamic_import_target(node), node.lineno)
 
@@ -250,6 +273,33 @@ def test_dynamic_deprecated_imports_are_detected(
 ):
     """动态导入旧入口也应被 guardrail 抓住。"""
     sample = tmp_path / "deprecated_dynamic_import.py"
+    sample.write_text(statement, encoding="utf-8")
+
+    violations = check_file_for_deprecated_imports(sample)
+
+    assert len(violations) == 1
+    assert expected_module in violations[0]
+
+
+@pytest.mark.parametrize(
+    ("relative_path", "statement", "expected_module"),
+    [
+        ("notifier/hooked_notifier.py", "from .models import NotificationContent\n", "notifier.models"),
+        ("notifier/telegram/telegram_notifier.py", "from ..models import NotificationContent\n", "notifier.models"),
+    ],
+)
+def test_relative_deprecated_imports_are_detected(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    relative_path: str,
+    statement: str,
+    expected_module: str,
+):
+    """相对导入命中的旧 shim 也应被 guardrail 抓住。"""
+    monkeypatch.setattr(sys.modules[__name__], "PROJECT_ROOT", tmp_path)
+
+    sample = tmp_path / relative_path
+    sample.parent.mkdir(parents=True, exist_ok=True)
     sample.write_text(statement, encoding="utf-8")
 
     violations = check_file_for_deprecated_imports(sample)

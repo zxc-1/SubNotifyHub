@@ -1,6 +1,6 @@
 # Solution A Shared Degraded Semantics Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use Markdown checkboxes for tracking.
 
 **Goal:** 给 shared exception / recovery / logging 基础设施补统一的 degraded 语义，避免各域继续手搓“吞异常后继续执行”的半成品。
 
@@ -23,7 +23,7 @@
 - Modify: `core/exceptions/base.py`
 - Create: `tests/unit/test_degraded_result_logging.py`
 
-- [ ] **Step 1: 写失败测试，锁定 degraded context 的标准字段**
+- [x] **Step 1: 写失败测试，锁定 degraded context 的标准字段**
 
 ```python
 from core.exceptions.base import DegradedContext
@@ -42,12 +42,12 @@ def test_degraded_context_exposes_standard_fields() -> None:
     assert ctx.impact_scope == "dashboard"
 ```
 
-- [ ] **Step 2: 跑定向测试确认会红**
+- [x] **Step 2: 跑定向测试确认会红**
 
 Run: `pytest -q tests/unit/test_degraded_result_logging.py`
 Expected: FAIL，`DegradedContext` 尚不存在
 
-- [ ] **Step 3: 写最小实现**
+- [x] **Step 3: 写最小实现**
 
 ```python
 from dataclasses import dataclass
@@ -64,12 +64,12 @@ class DegradedContext:
 
 把这段定义加到 `core/exceptions/base.py`，放在 `ExternalServiceError` 后面，作为 shared degraded payload。
 
-- [ ] **Step 4: 复跑定向测试**
+- [x] **Step 4: 复跑定向测试**
 
 Run: `pytest -q tests/unit/test_degraded_result_logging.py`
 Expected: PASS
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```bash
 git add core/exceptions/base.py tests/unit/test_degraded_result_logging.py
@@ -82,7 +82,7 @@ git commit -m "refactor: add shared degraded context type"
 - Modify: `core/exceptions/recovery.py`
 - Modify: `tests/unit/test_degraded_result_logging.py`
 
-- [ ] **Step 1: 写失败测试，锁定 recovery 层暴露 degraded helper**
+- [x] **Step 1: 写失败测试，锁定 recovery 层暴露 degraded helper**
 
 ```python
 from core.exceptions.recovery import build_degraded_context
@@ -99,12 +99,12 @@ def test_build_degraded_context_sets_recovered_by_and_scope() -> None:
     assert ctx.impact_scope == "settings"
 ```
 
-- [ ] **Step 2: 跑定向测试确认 helper 不存在**
+- [x] **Step 2: 跑定向测试确认 helper 不存在**
 
 Run: `pytest -q tests/unit/test_degraded_result_logging.py`
 Expected: FAIL
 
-- [ ] **Step 3: 写最小实现**
+- [x] **Step 3: 写最小实现**
 
 ```python
 from core.exceptions.base import DegradedContext
@@ -129,12 +129,12 @@ def build_degraded_context(
 
 把 helper 放到 `CircuitBreakerOpenError` 之后、`with_retry(...)` 之前，避免新 helper 又被塞回业务模块里。
 
-- [ ] **Step 4: 复跑定向测试**
+- [x] **Step 4: 复跑定向测试**
 
 Run: `pytest -q tests/unit/test_degraded_result_logging.py`
 Expected: PASS
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```bash
 git add core/exceptions/recovery.py tests/unit/test_degraded_result_logging.py
@@ -147,7 +147,7 @@ git commit -m "refactor: add degraded context builder"
 - Modify: `core/logging/best_effort.py`
 - Modify: `tests/unit/test_degraded_result_logging.py`
 
-- [ ] **Step 1: 写失败测试，锁定 best_effort_log 会输出 degraded 字段**
+- [x] **Step 1: 写失败测试，锁定 best_effort_log 会输出 degraded 字段**
 
 ```python
 from core.exceptions.recovery import build_degraded_context
@@ -166,12 +166,12 @@ def test_best_effort_log_emits_degraded_fields(caplog, fake_biz_logger) -> None:
     assert "http_timeout" in caplog.text
 ```
 
-- [ ] **Step 2: 跑定向测试确认现有日志字段不完整**
+- [x] **Step 2: 跑定向测试确认现有日志字段不完整**
 
 Run: `pytest -q tests/unit/test_degraded_result_logging.py tests/contract/test_structured_log_properties.py`
 Expected: FAIL
 
-- [ ] **Step 3: 写最小实现**
+- [x] **Step 3: 写最小实现**
 
 ```python
 def best_effort_log(
@@ -194,12 +194,12 @@ def best_effort_log(
 
 保留 `trace_id / req_path / req_method` 的现有默认字段，不要改现有 throttling 行为。
 
-- [ ] **Step 4: 复跑共享基础设施回归**
+- [x] **Step 4: 复跑共享基础设施回归**
 
 Run: `pytest -q tests/unit/test_degraded_result_logging.py tests/contract/test_structured_log_properties.py tests/contract/test_warn_fail_has_next_steps.py`
 Expected: PASS
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```bash
 git add core/logging/best_effort.py tests/unit/test_degraded_result_logging.py

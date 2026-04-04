@@ -1,6 +1,6 @@
 # Solution A Forward Bridge Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use Markdown checkboxes for tracking.
 
 **Goal:** 把 `forward_bridge/routes.py` 里的 auth、subscription、jobs、presenter 责任拆开，让主 routes 文件只保留 router 装配。
 
@@ -26,7 +26,7 @@
 - Create: `forward_bridge/routes_auth.py`
 - Create: `tests/unit/test_forward_bridge_route_split.py`
 
-- [ ] **Step 1: 写失败测试，锁定 `login_access_token` 与 `handle_login_access_token` 不再留在主 routes**
+- [x] **Step 1: 写失败测试，锁定 `login_access_token` 与 `handle_login_access_token` 不再留在主 routes**
 
 ```python
 from pathlib import Path
@@ -39,12 +39,12 @@ def test_forward_routes_imports_auth_router() -> None:
     assert "async def login_access_token" not in text
 ```
 
-- [ ] **Step 2: 跑定向测试确认当前会红**
+- [x] **Step 2: 跑定向测试确认当前会红**
 
 Run: `pytest -q tests/unit/test_forward_bridge_route_split.py`
 Expected: FAIL
 
-- [ ] **Step 3: 写最小实现**
+- [x] **Step 3: 写最小实现**
 
 ```python
 # forward_bridge/routes_auth.py
@@ -87,12 +87,12 @@ router.include_router(auth_router)
 
 把 auth 路由相关 import 一并迁到 `routes_auth.py`，主文件只保留 `include_router(...)`。
 
-- [ ] **Step 4: 复跑 auth 定向回归**
+- [x] **Step 4: 复跑 auth 定向回归**
 
 Run: `pytest -q tests/unit/test_forward_bridge_route_split.py tests/property/test_forward_properties.py`
 Expected: PASS
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```bash
 git add forward_bridge/routes.py forward_bridge/routes_auth.py tests/unit/test_forward_bridge_route_split.py
@@ -106,7 +106,7 @@ git commit -m "refactor: extract forward bridge auth routes"
 - Create: `forward_bridge/routes_subscription.py`
 - Modify: `tests/unit/test_forward_bridge_route_split.py`
 
-- [ ] **Step 1: 写失败测试，锁定 subscribe/unsubscribe handler 不再留在主 routes**
+- [x] **Step 1: 写失败测试，锁定 subscribe/unsubscribe handler 不再留在主 routes**
 
 ```python
 from pathlib import Path
@@ -119,12 +119,12 @@ def test_forward_routes_imports_subscription_router() -> None:
     assert "async def handle_forward_unsubscribe" not in text
 ```
 
-- [ ] **Step 2: 跑定向测试确认当前会红**
+- [x] **Step 2: 跑定向测试确认当前会红**
 
 Run: `pytest -q tests/unit/test_forward_bridge_route_split.py`
 Expected: FAIL
 
-- [ ] **Step 3: 写最小实现**
+- [x] **Step 3: 写最小实现**
 
 ```python
 # forward_bridge/routes_subscription.py
@@ -170,12 +170,12 @@ async def handle_forward_subscribe(payload: ForwardSubscribePayload):
 
 同一轮里一并迁 `handle_forward_unsubscribe(...)`、`handle_forward_unsubscribe_by_mediaid(...)`、`handle_forward_subscribe_status(...)`，但不要动它们的 URL / payload 契约。
 
-- [ ] **Step 4: 复跑 subscription 回归**
+- [x] **Step 4: 复跑 subscription 回归**
 
 Run: `pytest -q tests/unit/test_forward_bridge_route_split.py tests/property/test_forward_properties.py tests/contract/test_forward_bridge_legacy_attr_boundary.py`
 Expected: PASS
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```bash
 git add forward_bridge/routes.py forward_bridge/routes_subscription.py tests/unit/test_forward_bridge_route_split.py
@@ -189,7 +189,7 @@ git commit -m "refactor: extract forward bridge subscription routes"
 - Create: `forward_bridge/jobs.py`
 - Modify: `tests/unit/test_forward_bridge_route_split.py`
 
-- [ ] **Step 1: 写失败测试，锁定 `_bg_ensure_sub` / `_bg_ensure_unsub` 不再留在主 routes**
+- [x] **Step 1: 写失败测试，锁定 `_bg_ensure_sub` / `_bg_ensure_unsub` 不再留在主 routes**
 
 ```python
 from pathlib import Path
@@ -202,12 +202,12 @@ def test_forward_routes_imports_background_jobs() -> None:
     assert "async def _bg_ensure_unsub" not in text
 ```
 
-- [ ] **Step 2: 跑定向测试确认会红**
+- [x] **Step 2: 跑定向测试确认会红**
 
 Run: `pytest -q tests/unit/test_forward_bridge_route_split.py`
 Expected: FAIL
 
-- [ ] **Step 3: 写最小实现**
+- [x] **Step 3: 写最小实现**
 
 ```python
 # forward_bridge/jobs.py
@@ -245,12 +245,12 @@ async def ensure_unsub_job(tmdb_id: int, season: Optional[int]) -> None:
 
 `routes.py` 只负责 `create_task_logged(...)` 或等价调度调用，不再直接拥有后台任务实现。
 
-- [ ] **Step 4: 复跑 forward job 相关回归**
+- [x] **Step 4: 复跑 forward job 相关回归**
 
 Run: `pytest -q tests/unit/test_forward_bridge_route_split.py tests/property/test_forward_properties.py`
 Expected: PASS
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```bash
 git add forward_bridge/routes.py forward_bridge/jobs.py tests/unit/test_forward_bridge_route_split.py
@@ -264,7 +264,7 @@ git commit -m "refactor: extract forward bridge background jobs"
 - Create: `forward_bridge/presenters.py`
 - Modify: `tests/unit/test_forward_bridge_route_split.py`
 
-- [ ] **Step 1: 写失败测试，锁定 `_resp(...)` 不再留在主 routes**
+- [x] **Step 1: 写失败测试，锁定 `_resp(...)` 不再留在主 routes**
 
 ```python
 from pathlib import Path
@@ -276,12 +276,12 @@ def test_forward_routes_imports_presenter() -> None:
     assert "def _resp(" not in text
 ```
 
-- [ ] **Step 2: 跑定向测试确认当前会红**
+- [x] **Step 2: 跑定向测试确认当前会红**
 
 Run: `pytest -q tests/unit/test_forward_bridge_route_split.py`
 Expected: FAIL
 
-- [ ] **Step 3: 写最小实现**
+- [x] **Step 3: 写最小实现**
 
 ```python
 # forward_bridge/presenters.py
@@ -307,12 +307,12 @@ def build_forward_response(ok: bool, message: str = "", data: Any | None = None,
 
 主 `routes.py` 最终只保留 router include、enabled check 和对 jobs/presenter 的调用。
 
-- [ ] **Step 4: 复跑 forward 全量相关回归**
+- [x] **Step 4: 复跑 forward 全量相关回归**
 
 Run: `pytest -q tests/unit/test_forward_bridge_route_split.py tests/property/test_forward_properties.py tests/unit/test_unified_config_api.py tests/contract/test_forward_bridge_legacy_attr_boundary.py`
 Expected: PASS
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```bash
 git add forward_bridge/routes.py forward_bridge/presenters.py tests/unit/test_forward_bridge_route_split.py

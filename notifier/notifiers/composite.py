@@ -7,8 +7,8 @@ from typing import Iterable, List, Optional, Tuple
 from core.logging import get_biz_logger
 from core.metrics import metrics
 from core.task_registry import create_task_logged
+from domain.models import NotificationContent
 
-from ..models import NotificationContent
 from .base import Notifier
 
 biz = get_biz_logger(__name__)

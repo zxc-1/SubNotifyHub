@@ -2813,4 +2813,420 @@
 - Current outcome:
   - 当前方案 A 已从“一份过大的大计划”修正成“总索引 + 多份子计划”的结构
   - `PR-A0 ~ PR-A15` 的顺序与分域边界都已经明确
-  - 仍未执行的唯一 skill 流程项，是 `writing-plans` 里要求的 subagent 计划评审环节；当前这一步还没有做
+  - 这一步当时尚未完成的 `writing-plans` reviewer / subagent plan 评审，已在后续 Phase 4 补齐并通过
+
+## Session: 2026-04-03（PR-A0 active ledger 真相校准）
+
+### Phase 1: 从 active ledger 主表移除已退场 shim
+- **Status:** in_progress
+- Actions taken:
+  - 在 `tests/contract/test_removed_deprecated_shims.py` 补充 `test_active_ledger_does_not_list_removed_shims_as_active()`，先锁定 active ledger 不得继续列出 `settings/_legacy_all.py`、`core/logging_setup.py`、`notifier/config.py`
+  - 确认红灯命中真实问题：`docs/compatibility-debt-ledger.md` 仍把 `CD-004 / CD-005 / CD-006` 留在 active ledger 主表
+  - 已从 active ledger 主表与对应“下一步建议 / 暂时别删”旧叙述中移除这批已退场 shim 的活动债务记录
+- Current outcome:
+  - `PR-A0`：active ledger 主表不再继续把已退场 shim 伪装成“当前仍需治理中的 active debt”
+  - 这次只修文档真相源，不触碰 shim 运行时边界
+
+## Session: 2026-04-03（PR-A1 docs consistency contract）
+
+### Phase 1: 锁死 active / archive / removed 文案边界
+- **Status:** in_progress
+- Actions taken:
+  - 新增 `tests/contract/test_docs_compat_ledger_consistency.py`
+  - 先看见红灯：active ledger 概览里仍残留 `已退场` 文案，说明主表和 archive 语义还没彻底分开
+  - 已把 active ledger 概览改成“当前无 active compat / re-export 债务”口径，并补 `PR-A1` 文档记账
+- Current outcome:
+  - `PR-A1`：active ledger 主表不再回写 removed / retired 语义
+  - 后续只要有人把 `已删除 / 已退场` 或已退场 shim 路径重新塞回主表，contract 就会直接报警
+
+## Session: 2026-04-03（PR-A2 shared degraded semantics）
+
+### Phase 1: 统一 degraded payload / helper / logging 字段
+- **Status:** complete
+- Actions taken:
+  - 在 `core/exceptions/base.py` 新增 `DegradedContext`
+  - 在 `core/exceptions/recovery.py` 新增 `build_degraded_context(...)`
+  - 在 `core/logging/best_effort.py` 把 `degraded` payload 展开为统一的 `degraded_*` 字段，并保留 `trace_id / req_path / req_method` 与 throttling 行为
+  - 新增 `tests/unit/test_degraded_result_logging.py`，按 red-green 锁定 shared degraded semantics 的标准字段、helper 与 logging 行为
+- Current outcome:
+  - `PR-A2`：shared degraded semantics 已集中到 `core/exceptions` 与 `core/logging`
+  - 后续业务域只需复用统一 degraded payload / helper / logging 字段，不再各自手搓 fallback 语义
+
+## Session: 2026-04-03（PR-A3 broad-exception guardrail）
+
+### Phase 1: broad-exception baseline 与边界理由固化
+- **Status:** complete
+- Actions taken:
+  - 新增 `tests/contract/test_no_broad_exception_outside_boundaries.py`
+  - 生成 `tools/baselines/broad_exception_paths.txt`，把 `services / application/usecases / web_access/executors` 当前扫描到的 broad catch 热点固化成 committed baseline
+  - 为 `services/crawler/usecases.py::query_cd2_health` 与 `web_access/executors/stealth_backends/cloak_backend.py::run` 补充 human reason，明确后续分别由 `PR-A15 / PR-A16` 清理
+  - 同步 `findings.md`，说明 shared degraded / best-effort boundary 不在本轮 broad-exception 扫描范围内
+- Current outcome:
+  - `PR-A3`：broad-exception baseline 已建立，后续每个 cleanup PR 都必须同步删除对应 baseline 条目
+
+## Session: 2026-04-03（PR-A15 crawler boundary cleanup）
+
+### Phase 1: 收窄 `query_cd2_health(...)` 的 broad catch
+- **Status:** complete
+- Actions taken:
+  - 更新 `services/crawler/usecases.py`，将 `query_cd2_health(...)` 的异常集合收窄为 `ExternalServiceError / OSError / ValueError`
+  - 更新 `tests/contract/test_no_broad_exception_outside_boundaries.py`，移除 `services/crawler/usecases.py::query_cd2_health` 的 tracked hotspot 理由
+  - 更新 `tools/baselines/broad_exception_paths.txt`，删除 crawler 这条旧 allowlist 条目
+  - 更新 `tests/unit/test_crawler_usecases_pr3.py`，锁定显式异常仍会 suppress，非白名单异常会继续向上抛出
+- Current outcome:
+  - `PR-A15`：crawler broad-exception 热点已从 baseline 退场
+  - broad-exception 治理主线当前只剩 `web_access/executors/stealth_backends/cloak_backend.py::run` 这条 `PR-A16` 热点
+
+## Session: 2026-04-03（PR-A16 web_access boundary cleanup）
+
+### Phase 1: 收窄 `cloak_backend.py` 的非 boundary broad catch
+- **Status:** complete
+- Actions taken:
+  - 更新 `web_access/executors/stealth_backends/cloak_backend.py`，将 `_maybe_handle_adult_gate(...)` 与 `run(...)` 的异常集合收窄为 `ExternalServiceError / OSError / TimeoutError / ValueError`
+  - 更新 `tests/contract/test_no_broad_exception_outside_boundaries.py`，移除 `cloak_backend.py::run` 的 tracked hotspot 理由
+  - 更新 `tools/baselines/broad_exception_paths.txt`，删除 web_access 这条旧 allowlist 条目
+  - 更新 `tests/unit/web_access/test_cloak_backend_pr3.py`，锁定已知 adult gate 故障会降级，未知运行时异常会继续向上抛出
+- Current outcome:
+  - `PR-A16`：web_access broad-exception 热点已从 baseline 退场
+  - Solution A 这轮 boundary-only broad catch cleanup 已完成闭环
+
+## Session: 2026-04-03（PR-A11 / PR-A12 storage migrations）
+
+### Phase 1: 建立 storage migration registry skeleton
+- **Status:** complete
+- Actions taken:
+  - 新增 `tg_bot/storage/migrations/__init__.py`
+    - 建立 `MigrationFn` 与 `MIGRATION_REGISTRY`
+    - 先暴露 `share_map / offline / hotlist / failed_updates` 4 个域键
+  - 新增 `tests/unit/test_storage_migration_registry.py`
+    - 锁定 registry 至少包含上述 4 个 storage migration 域
+  - 更新 `tg_bot/storage/schema.py`
+    - 引入 registry 骨架，为后续分域迁移拆分预留聚合入口
+- Current outcome:
+  - `PR-A11`：storage migration 域边界已集中到 `MIGRATION_REGISTRY`
+  - `schema.py` 从“所有迁移 owner 的唯一仓库”开始回退为聚合入口
+
+### Phase 2: 抽出 `share_map` migrations
+- **Status:** complete
+- Actions taken:
+  - 新增 `tg_bot/storage/migrations/share_map.py`
+    - 收走 `SHARE_MAP_COLUMN_MIGRATIONS`
+    - 收走 `SHARE_TMDB_MAP_V2_*`、`SHARE_CONTENT_HASH_BACKFILL_*`
+    - 收走 `_backfill_share_content_hash(...) / _rebuild_share_tmdb_map_if_needed(...)`
+  - 更新 `tg_bot/storage/schema.py`
+    - 改成从 `tg_bot.storage.migrations.share_map` import 并调用 share-map owner
+  - 更新 `tests/unit/test_storage_migration_registry.py`
+    - 锁定 `schema.py` 必须显式 import `share_map` 子模块，且 `_backfill_share_content_hash` owner 已切到子模块
+  - 更新 `tests/unit/test_share_map_compatibility_observability_prc.py`
+    - 让 monkeypatch 面改为新的 `share_map` owner 模块
+- Current outcome:
+  - `PR-A12 Task 2`：share-map 迁移 SQL、content-hash 回填与表重建逻辑已独立成域模块
+  - `schema.py` 不再继续直接持有 share-map 迁移实现细节
+
+### Phase 3: 抽出 `offline` migrations
+- **Status:** complete
+- Actions taken:
+  - 更新 `tests/unit/test_storage_migration_registry.py`
+    - 先补 `test_schema_module_imports_offline_migrations()`，锁定 `schema.py` 必须 import `tg_bot.storage.migrations.offline`
+    - 锁定 `def _migrate_offline_seen_columns` / `def _migrate_pending_offline_dup_columns` 不得继续留在 `schema.py`
+    - 锁定 `schema._migrate_offline_seen_columns.__module__` 与 `schema._migrate_pending_offline_dup_columns.__module__` 必须指向 `tg_bot.storage.migrations.offline`
+  - 新增 `tg_bot/storage/migrations/offline.py`
+    - 收走 `_ensure_legacy_offline_seen_index(...)`
+    - 收走 `_migrate_offline_seen_columns(...)`
+    - 收走 `_migrate_pending_offline_dup_columns(...)`
+    - 保留 `offline_seen.ts` 回填、`pending_offline_dup.key -> k` 兼容与 `time.time()` 补值语义
+  - 更新 `tg_bot/storage/migrations/__init__.py`
+    - 将 offline 3 个 owner 注册到 `MIGRATION_REGISTRY["offline"]`
+  - 更新 `tg_bot/storage/schema.py`
+    - 改成只 import + 调用 offline owner，移除本地实现与多余 `time` import
+  - 更新 `docs/superpowers/plans/2026-04-02-solution-a-storage-migrations.md`
+    - 将 `PR-A11`、`PR-A12 Task 2`、`PR-A12 Task 3` 的 5 步执行循环全部勾为完成
+- Current outcome:
+  - `PR-A12 Task 3`：offline migration owner 已从 `schema.py` 收口到 `tg_bot/storage/migrations/offline.py`
+  - `schema.py` 继续变薄，但离线历史库兼容语义保持不变
+
+### Phase 4: 抽出 `hotlist` migration
+- **Status:** complete
+- Actions taken:
+  - 更新 `tests/unit/test_storage_migration_registry.py`
+    - 先补 `test_schema_module_imports_hotlist_migrations()`，锁定 `schema.py` 必须 import `tg_bot.storage.migrations.hotlist`
+    - 锁定 `HOTLIST_AUTO_STATE_BACKFILL` 与 `def _migrate_hotlist_auto_state` 不得继续留在 `schema.py`
+    - 锁定 `schema._migrate_hotlist_auto_state.__module__` 必须指向 `tg_bot.storage.migrations.hotlist`
+  - 新增 `tg_bot/storage/migrations/hotlist.py`
+    - 收走 `HOTLIST_AUTO_STATE_BACKFILL`
+    - 收走 `_migrate_hotlist_auto_state(...)`
+    - 保留 `auto_state_v2` 回填与原有 `biz.warn_once(...)` 降级文案
+  - 更新 `tg_bot/storage/migrations/__init__.py`
+    - 将 `hotlist` owner 注册到 `MIGRATION_REGISTRY["hotlist"]`
+  - 更新 `tg_bot/storage/schema.py`
+    - 改成只 import + 调用 hotlist owner，移除本地回填常量与本地实现
+  - 更新 `docs/superpowers/plans/2026-04-02-solution-a-storage-migrations.md`
+    - 将 `PR-A13 Task 4` 的 5 步执行循环全部勾为完成
+- Current outcome:
+  - `PR-A13 Task 4`：hotlist migration owner 已从 `schema.py` 收口到 `tg_bot/storage/migrations/hotlist.py`
+  - `schema.py` 不再继续承载 hotlist 的回填 SQL 与迁移实现
+
+### Phase 5: 抽出 `failed_updates` migration
+- **Status:** complete
+- Actions taken:
+  - 更新 `tests/unit/test_storage_migration_registry.py`
+    - 先补 `test_schema_module_imports_failed_update_migrations()`，锁定 `schema.py` 必须 import `tg_bot.storage.migrations.failed_updates`
+    - 锁定 `def _migrate_failed_update_columns` 不得继续留在 `schema.py`
+    - 锁定 `schema._migrate_failed_update_columns.__module__` 必须指向 `tg_bot.storage.migrations.failed_updates`
+  - 新增 `tg_bot/storage/migrations/failed_updates.py`
+    - 收走 `_migrate_failed_update_columns(...)`
+    - 保留 `failed_update.trace` 补列逻辑与原有 `biz.warn_once(...)` 文案
+  - 更新 `tg_bot/storage/migrations/__init__.py`
+    - 将 `failed_updates` owner 注册到 `MIGRATION_REGISTRY["failed_updates"]`
+  - 更新 `tg_bot/storage/schema.py`
+    - 改成只 import + 调用 failed-update owner，移除本地实现
+  - 更新 `docs/superpowers/plans/2026-04-02-solution-a-storage-migrations.md`
+    - 将 `PR-A13 Task 5` 的 5 步执行循环全部勾为完成
+- Current outcome:
+  - `PR-A13 Task 5`：failed-update migration owner 已从 `schema.py` 收口到 `tg_bot/storage/migrations/failed_updates.py`
+  - `failed_update.trace` 历史迁移与 warning 文案继续保持原语义
+
+### Phase 6: 薄化 `schema.py` 聚合入口
+- **Status:** complete
+- Actions taken:
+  - 重写 `tests/unit/test_storage_migration_registry.py`
+    - 保留 registry 域键断言
+    - 新增 registry 必须指向各子模块真实 owner 的断言
+    - 新增 `test_schema_module_only_wires_migration_registry()`，锁定 `schema.py` 必须通过 `for migration_group in MIGRATION_REGISTRY.values()` 做统一编排
+    - 同时锁定 `schema.py` 不得继续直连 import `share_map / offline / hotlist / failed_updates` 子模块
+  - 更新 `tg_bot/storage/schema.py`
+    - 移除对子模块 owner 的直接 import
+    - 移除 `_SHARE_MAP_MIGRATION_EXPORTS / _OFFLINE_MIGRATION_EXPORTS / _HOTLIST_MIGRATION_EXPORTS / _FAILED_UPDATE_MIGRATION_EXPORTS`
+    - 将 `ensure_migration_markers(conn)` 改为统一遍历 `MIGRATION_REGISTRY.values()`
+    - 将执行顺序调整为“core tables -> pending_choice 本地列迁移 -> registry migrations -> indexes”，避免旧库在 `last_ts` 索引处先炸
+  - 更新 `tests/unit/test_share_map_compatibility_observability_prc.py`
+    - share-map 观测测试改为直接调用 `share_map_migrations` 真实 owner，不再依赖 `schema` 过渡导出
+  - 更新 `docs/superpowers/plans/2026-04-02-solution-a-storage-migrations.md`
+    - 将 `PR-A13 Task 6` 的 5 步执行循环全部勾为完成
+- Current outcome:
+  - `PR-A13 Task 6`：`schema.py` 已收口为 storage migration 的薄编排入口
+  - `MIGRATION_REGISTRY` 现在成为 `share_map / offline / hotlist / failed_updates` 迁移执行的唯一聚合真相
+  - `2026-04-02-solution-a-storage-migrations.md` 的 6 个 task 已全部完成
+
+## Test / Command Results（2026-04-03 PR-A11 / PR-A12 storage migrations）
+| Command | Actual | Status |
+|---------|--------|--------|
+| `PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/unit/test_storage_migration_registry.py` | passed | ✓ |
+| `PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/unit/test_storage_migration_registry.py tests/unit/test_share_map_compatibility_observability_prc.py tests/unit/test_storage_schema_pr5.py` | passed | ✓ |
+| `PYTHONPATH=. .venv/bin/python3.12 -m ruff check tg_bot/storage/schema.py tg_bot/storage/migrations/__init__.py tg_bot/storage/migrations/share_map.py tests/unit/test_storage_migration_registry.py tests/unit/test_share_map_compatibility_observability_prc.py` | passed | ✓ |
+| `PYTHONPATH=. .venv/bin/python3.12 -m py_compile tg_bot/storage/schema.py tg_bot/storage/migrations/__init__.py tg_bot/storage/migrations/share_map.py tests/unit/test_storage_migration_registry.py tests/unit/test_share_map_compatibility_observability_prc.py` | passed | ✓ |
+| `git diff --check` | passed | ✓ |
+| `PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/unit/test_storage_migration_registry.py tests/unit/test_storage_schema_pr5.py` | failed（先红后绿；红灯命中 `schema.py` 尚未 import offline 子模块） / passed | ✓ |
+| `PYTHONPATH=. .venv/bin/python3.12 -m ruff check tg_bot/storage/schema.py tg_bot/storage/migrations/__init__.py tg_bot/storage/migrations/offline.py tests/unit/test_storage_migration_registry.py` | passed | ✓ |
+| `PYTHONPATH=. .venv/bin/python3.12 -m py_compile tg_bot/storage/schema.py tg_bot/storage/migrations/__init__.py tg_bot/storage/migrations/offline.py tests/unit/test_storage_migration_registry.py` | passed | ✓ |
+| `git diff --check` | passed | ✓ |
+| `PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/unit/test_storage_migration_registry.py tests/unit/test_webhook_outbox_shadow_migration.py` | failed（先红后绿；红灯命中 `schema.py` 尚未 import hotlist 子模块） / passed | ✓ |
+| `PYTHONPATH=. .venv/bin/python3.12 -m ruff check tg_bot/storage/schema.py tg_bot/storage/migrations/__init__.py tg_bot/storage/migrations/hotlist.py tests/unit/test_storage_migration_registry.py` | passed | ✓ |
+| `PYTHONPATH=. .venv/bin/python3.12 -m py_compile tg_bot/storage/schema.py tg_bot/storage/migrations/__init__.py tg_bot/storage/migrations/hotlist.py tests/unit/test_storage_migration_registry.py` | passed | ✓ |
+| `git diff --check` | passed | ✓ |
+| `PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/unit/test_storage_migration_registry.py tests/unit/test_storage_schema_pr5.py tests/unit/test_webhook_outbox_shadow_migration.py` | failed（先红后绿；红灯命中 `schema.py` 尚未 import failed_updates 子模块） / passed | ✓ |
+| `PYTHONPATH=. .venv/bin/python3.12 -m ruff check tg_bot/storage/schema.py tg_bot/storage/migrations/__init__.py tg_bot/storage/migrations/failed_updates.py tests/unit/test_storage_migration_registry.py` | passed | ✓ |
+| `PYTHONPATH=. .venv/bin/python3.12 -m py_compile tg_bot/storage/schema.py tg_bot/storage/migrations/__init__.py tg_bot/storage/migrations/failed_updates.py tests/unit/test_storage_migration_registry.py` | passed | ✓ |
+| `git diff --check` | passed | ✓ |
+| `PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/unit/test_storage_migration_registry.py` | failed（红灯命中 `schema.py` 仍未改成 registry 循环编排） | ✓ |
+| `PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/unit/test_storage_migration_registry.py tests/unit/test_storage_schema_pr5.py tests/unit/test_share_map_compatibility_observability_prc.py tests/unit/test_webhook_outbox_shadow_migration.py` | passed | ✓ |
+| `PYTHONPATH=. .venv/bin/python3.12 -m ruff check tg_bot/storage/schema.py tests/unit/test_storage_migration_registry.py tests/unit/test_share_map_compatibility_observability_prc.py` | passed | ✓ |
+| `PYTHONPATH=. .venv/bin/python3.12 -m py_compile tg_bot/storage/schema.py tests/unit/test_storage_migration_registry.py tests/unit/test_share_map_compatibility_observability_prc.py` | passed | ✓ |
+| `git diff --check` | passed | ✓ |
+
+## Session: 2026-04-03（PR-A14 share resolver compat owner cutover）
+
+### Phase 1: 复核 `decide.py` thin delegate 与 `flow_types.py` owner 边界
+- **Status:** complete
+- Actions taken:
+  - 复核 `docs/superpowers/plans/2026-04-02-solution-a-share-resolver.md`
+    - 确认 `PR-A14` 计划要求的 4 个 task 里，代码侧目标是 `decide.py` 继续做 thin delegate，`decision_rules.py / flow_types.py` 继续作为 canonical owner
+  - 复核源码现状：
+    - `application/usecases/share_resolver/decide.py`
+    - `application/usecases/share_resolver/decision_rules.py`
+    - `application/usecases/share_resolver/flow_types.py`
+  - 复核 share-resolver 定向回归：
+    - `tests/unit/test_decide_decision_rules_direct_submodules_pr178.py`
+    - `tests/unit/test_share_resolver_hotspots_pr16.py`
+    - `tests/property/test_pre_resolve_properties.py`
+- Current outcome:
+  - `PR-A14`：代码边界已满足计划目标，`decide.py` 继续只保留 thin delegate / monkeypatch 面
+  - `decision_rules.py` 与 `flow_types.py` 继续承接 share-resolver 的 canonical owner 职责
+
+### Phase 2: 同步 Solution A 台账与计划状态
+- **Status:** complete
+- Actions taken:
+  - 先跑失败检查：
+    - `python3 - <<'PY' ... assert 'PR-A14' in text and 'thin delegate' in text ... PY`
+    - 红灯确认 `progress.md` 尚未记录 `PR-A14`
+  - 更新 `findings.md`
+    - 补入 `PR-A14` 收口结论，明确 `decide.py` 只保留 thin delegate / monkeypatch 面
+  - 更新 `progress.md`
+    - 补入 `PR-A14` 的执行记录与验证结果
+  - 更新 `docs/superpowers/plans/2026-04-02-solution-a-share-resolver.md`
+    - 将 4 个 task 的 5 步执行循环全部勾为完成
+- Current outcome:
+  - `PR-A14`：share resolver compat owner 收口事实已同步进 Solution A 的计划与交付台账
+  - `2026-04-02-solution-a-share-resolver.md` 现在与仓库实际状态一致，不再是假待办
+
+## Test / Command Results（2026-04-03 PR-A14 share resolver compat owner cutover）
+| Command | Actual | Status |
+|---------|--------|--------|
+| `PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/unit/test_decide_decision_rules_direct_submodules_pr178.py tests/unit/test_share_resolver_hotspots_pr16.py` | passed（含 `integration.py` 预期 `DeprecationWarning`） | ✓ |
+| `PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/property/test_pre_resolve_properties.py` | passed | ✓ |
+| `python3 - <<'PY' ... assert 'PR-A14' in text and 'thin delegate' in text ... PY` | failed（预期红灯；命中 `progress.md` 漏记） | ✓ |
+
+## Session: 2026-04-03（PR-A7 / PR-A8 forward bridge split）
+
+### Phase 1: 复核 forward bridge 路由、jobs 与 presenter 已完成拆分
+- **Status:** complete
+- Actions taken:
+  - 复核 `docs/superpowers/plans/2026-04-02-solution-a-forward-bridge.md`
+    - 确认 `PR-A7` 目标是抽出 auth / subscription routes
+    - 确认 `PR-A8` 目标是抽出后台 jobs 与 response presenter，并把 `routes.py` 收薄
+  - 复核当前分支提交：
+    - `dae9e16` `refactor: preserve forward bridge route dependency order`
+    - `7ee13b6` `refactor: extract forward bridge background jobs`
+    - `1814952` `refactor: extract forward bridge presenter and thin routes`
+  - 复跑 forward bridge 定向验证：
+    - `tests/unit/test_forward_bridge_route_split.py`
+    - `tests/property/test_forward_properties.py`
+    - `tests/contract/test_forward_bridge_legacy_attr_boundary.py`
+- Current outcome:
+  - `PR-A7 / PR-A8`：forward bridge 的路由 owner、后台 jobs 和 presenter 已按计划拆开
+  - `forward_bridge/routes.py` 已回退成薄 router 装配入口
+
+## Session: 2026-04-03（PR-A9 / PR-A10 settings runtime split）
+
+### Phase 1: 复核 settings runtime facade 收薄与 owner 切分
+- **Status:** complete
+- Actions taken:
+  - 复核 `docs/superpowers/plans/2026-04-02-solution-a-settings-runtime.md`
+    - 确认 `PR-A9` 目标是抽出 binding / reload owner
+    - 确认 `PR-A10` 目标是抽出 rescue / health owner，并把 `runtime.py` 收成 facade
+  - 复核当前分支提交：
+    - `6366505` `refactor: split settings runtime binding and reload owners`
+    - `37a0eee` `refactor: split settings runtime rescue and health owners`
+  - 复跑 settings runtime 定向验证：
+    - `tests/unit/test_settings_runtime_split.py`
+    - `tests/contract/test_settings_runtime_validity.py`
+    - `tests/unit/test_compat_observability.py`
+- Current outcome:
+  - `PR-A9 / PR-A10`：settings runtime 的 binding / reload / rescue / health owner 已全部切到独立模块
+  - `settings/runtime.py` 现在只保留 facade 与运行时公共入口
+
+## Test / Command Results（2026-04-03 PR-A7 ~ PR-A10 plan sync）
+| Command | Actual | Status |
+|---------|--------|--------|
+| `PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/unit/test_forward_bridge_route_split.py tests/property/test_forward_properties.py tests/contract/test_forward_bridge_legacy_attr_boundary.py` | passed | ✓ |
+| `PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/unit/test_settings_runtime_split.py tests/contract/test_settings_runtime_validity.py tests/unit/test_compat_observability.py` | passed | ✓ |
+
+## Session: 2026-04-03（PR-A4 dashboard loader split）
+
+### Phase 1: 复核 dashboard provider / helper / assembler 已完成拆分
+- **Status:** complete
+- Actions taken:
+  - 复核 `docs/superpowers/plans/2026-04-02-solution-a-dashboard.md`
+    - 确认 `PR-A4` 目标是抽出 Emby provider、health/label helper 与 weekly assembler，并把 loader 收成 thin orchestration
+  - 复核当前分支提交：
+    - `84b7351` `refactor: extract dashboard emby provider`
+    - `0829ea2` `refactor: extract dashboard health and label helpers`
+    - `ab234b0` `refactor: thin dashboard loader orchestration`
+    - `17a42df` `test: lock dashboard loader delegation`
+  - 复跑 dashboard 定向验证：
+    - `tests/unit/test_dashboard_view_models_pr3.py`
+- Current outcome:
+  - `PR-A4`：dashboard loader 拆分目标已达成
+  - `services/pages/dashboard_service_loader.py` 已回退成薄 orchestrator
+
+## Session: 2026-04-03（PR-A5 / PR-A6 dedup scanner source split）
+
+### Phase 1: 复核 dedup scanner source owner 已完成切分
+- **Status:** complete
+- Actions taken:
+  - 复核 `docs/superpowers/plans/2026-04-02-solution-a-dedup-scanner.md`
+    - 确认 `PR-A5` 目标是抽出 cloud115 / emby adapter
+    - 确认 `PR-A6` 目标是抽出 progress、enrich/filter helper 与 selector 外观
+  - 复核当前分支提交：
+    - `db336c5` `fix: keep dedup scanner sources live end-to-end`
+    - `007d485` `fix: keep dedup scan startup on live modules`
+  - 复跑 dedup scanner 定向验证：
+    - `tests/unit/test_scanner_sources_refactor.py`
+    - `tests/property/test_parallel_scan_properties.py`
+    - `tests/property/test_incremental_scan.py`
+    - `tests/unit/test_dedup_scan_store_pr8.py`
+    - `tests/unit/test_dedup_scanner_pr15.py`
+- Current outcome:
+  - `PR-A5 / PR-A6`：dedup scanner source 拆分目标已达成
+  - `scanner_sources.py` 现在只保留 orchestrator / selector 外观，adapter 与 helper owner 已回到子模块
+
+## Test / Command Results（2026-04-03 PR-A4 ~ PR-A6 plan sync）
+| Command | Actual | Status |
+|---------|--------|--------|
+| `PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/unit/test_dashboard_view_models_pr3.py` | passed | ✓ |
+| `PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/unit/test_scanner_sources_refactor.py tests/property/test_parallel_scan_properties.py tests/property/test_incremental_scan.py tests/unit/test_dedup_scan_store_pr8.py tests/unit/test_dedup_scanner_pr15.py` | passed | ✓ |
+
+## Session: 2026-04-03（deprecated shim 相对导入漏检补修）
+
+### Phase 1: 补齐相对导入 guardrail 并清理 notifier 内部残留旧入口
+- **Status:** complete
+- Actions taken:
+  - 先跑全量 `PYTHONPATH=. .venv/bin/python3.12 -m pytest -q`
+    - 红灯命中 `tests/contract / tests/integration / tests/property / tests/unit` 共 `19` 个 collection error
+    - 根因统一收口为：`notifier.models` 这个已删除 shim 仍被 `notifier` 包内部若干真实运行路径通过 `from .models ...` / `from ..models ...` 相对导入命中
+  - 先补红灯用例到 `tests/contract/test_no_deprecated_imports.py`
+    - 新增 `test_relative_deprecated_imports_are_detected(...)`
+    - 明确锁定 `notifier/hooked_notifier.py` 的 `from .models ...`
+    - 明确锁定 `notifier/telegram/telegram_notifier.py` 的 `from ..models ...`
+  - 再补 guardrail 根因修复
+    - 给 `check_file_for_deprecated_imports(...)` 新增相对导入解析，`ImportFrom(level>0)` 现在会还原成真实模块名再比对 deprecated 黑名单
+    - 违规输出现在会额外带上解析后的模块名，避免只看到源码行还得人工猜它到底命中了哪个旧入口
+  - 清理 `notifier` 包内部残留旧入口
+    - 将 `hooked_notifier.py`、`utils.py`、`metadata/*`、`notifiers/*`、`templates/*`、`telegram/telegram_notifier.py` 里仍指向已删除 `notifier.models` shim 的相对导入，统一切回 `domain.models`
+  - 复跑回归
+    - `tests/contract/test_no_deprecated_imports.py` 新增相对导入场景转绿
+    - 复跑 `tests/contract/test_removed_deprecated_shims.py`、`tests/contract/test_frontend_route_exists.py`、`tests/property/test_mask_sensitive_properties.py`
+    - 复跑 `tests/unit/test_delivery_notify_defaults.py`、`tests/unit/test_dispatch_pr5.py`、`tests/unit/test_mediainfo_pr_e3.py`、`tests/unit/test_notifier_pipeline_pr6.py`、`tests/unit/test_step_runner.py`
+    - 最后再跑一遍全量 `pytest -q`
+- Current outcome:
+  - `notifier.models` 这批 post-retire 残留相对导入已从真实运行路径清空
+  - `tests/contract/test_no_deprecated_imports.py` 现在不再只会抓字面量旧入口，也能抓住 `from .models` / `from ..models` 这类相对导入命中的 deleted shim
+  - deprecated shim 退场这条线从“字面量审计为 0”补到了“全量 `pytest` 也重新跑通”
+
+## Test / Command Results（2026-04-03 deprecated shim 相对导入漏检补修）
+| Command | Actual | Status |
+|---------|--------|--------|
+| `PYTHONPATH=. .venv/bin/python3.12 -m pytest -q` | failed（预期红灯；`19` 个 collection error，统一命中已删除 `notifier.models` shim 的相对导入残留） / passed（补修后复跑全绿，附带 `integration.py` 既有 `DeprecationWarning` 2 条） | ✓ |
+| `PYTHONPATH=. .venv/bin/python3.12 -m pytest tests/contract/test_no_deprecated_imports.py -k 'relative_deprecated_imports_are_detected or dynamic_deprecated_imports_are_detected' -vv` | failed（预期红灯；新增相对导入场景最初未被抓住） / passed | ✓ |
+| `PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/contract/test_no_deprecated_imports.py tests/contract/test_removed_deprecated_shims.py tests/contract/test_frontend_route_exists.py tests/property/test_mask_sensitive_properties.py tests/unit/test_delivery_notify_defaults.py tests/unit/test_dispatch_pr5.py tests/unit/test_mediainfo_pr_e3.py tests/unit/test_notifier_pipeline_pr6.py tests/unit/test_step_runner.py` | passed | ✓ |
+
+## Session: 2026-04-03（repo-wide import hygiene follow-up）
+
+### Phase 1: 补齐全仓 `ruff` 暴露的 import hygiene 尾巴
+- **Status:** complete
+- Actions taken:
+  - 在 `deprecated shim` 相对导入补修已经转绿后，继续跑全仓 `PYTHONPATH=. .venv/bin/python3.12 -m ruff check .`
+    - 红灯命中 `core/logging/best_effort.py`
+    - 红灯命中 `services/dedup/api/scan.py`
+    - 红灯命中 `services/dedup/services/scanner.py`
+    - 红灯命中 `services/dedup/services/scanner_control.py`
+    - 红灯命中 `services/dedup/services/scanner_sources.py`
+  - 根因复核：
+    - 前 4 个文件都是 import block 顺序未按 `ruff` 期望整理
+    - `scanner_sources.py` 额外残留 1 个未使用的 `scanner_progress` import
+    - 未发现运行时副作用依赖，只属于 repo-wide import hygiene 尾巴
+  - 用 `ruff --fix` 做最小收口
+    - 统一整理上述 5 个文件的 import block
+    - 删除 `services/dedup/services/scanner_sources.py` 中未使用的 `scanner_progress` import
+  - 复跑仓级验证
+    - `PYTHONPATH=. .venv/bin/python3.12 -m ruff check .`
+    - `PYTHONPATH=. .venv/bin/python3.12 -m pytest -q`
+- Current outcome:
+  - 当前分支已经不只是定向 contract / 定向 pytest 转绿，而是全仓 `ruff` 与全量 `pytest` 都 fresh 通过
+  - 这轮 follow-up 清掉的是仓级静态检查尾巴，不涉及新的业务逻辑改动
+
+## Test / Command Results（2026-04-03 repo-wide import hygiene follow-up）
+| Command | Actual | Status |
+|---------|--------|--------|
+| `PYTHONPATH=. .venv/bin/python3.12 -m ruff check .` | failed（预期红灯；命中 5 个 import hygiene hotspot，共 6 个问题） / passed | ✓ |
+| `PYTHONPATH=. .venv/bin/python3.12 -m pytest -q` | passed（附带 `integration.py` 既有 `DeprecationWarning` 2 条） | ✓ |

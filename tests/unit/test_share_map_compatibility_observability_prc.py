@@ -8,7 +8,7 @@ import pytest
 
 from settings.runtime import reload_settings, set_settings
 from tg_bot.storage import db as storage_db
-from tg_bot.storage import schema
+from tg_bot.storage.migrations import share_map as share_map_migrations
 from tg_bot.storage.tables import share_map
 
 
@@ -176,9 +176,9 @@ def test_backfill_share_content_hash_emits_observation(monkeypatch: pytest.Monke
     )
     conn.commit()
 
-    events = _capture_detail_events(monkeypatch, schema)
+    events = _capture_detail_events(monkeypatch, share_map_migrations)
 
-    schema._backfill_share_content_hash(conn)
+    share_map_migrations._backfill_share_content_hash(conn)
 
     row = conn.execute("SELECT content_hash FROM share_tmdb_map WHERE share_code = 'demo'").fetchone()
 
@@ -233,9 +233,9 @@ def test_rebuild_share_tmdb_map_emits_observation(monkeypatch: pytest.MonkeyPatc
     )
     conn.commit()
 
-    events = _capture_detail_events(monkeypatch, schema)
+    events = _capture_detail_events(monkeypatch, share_map_migrations)
 
-    schema._rebuild_share_tmdb_map_if_needed(conn)
+    share_map_migrations._rebuild_share_tmdb_map_if_needed(conn)
 
     pk_cols = [row[1] for row in conn.execute("PRAGMA table_info(share_tmdb_map)").fetchall() if int(row[5] or 0) > 0]
     row = conn.execute(

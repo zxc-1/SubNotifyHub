@@ -1,0 +1,114 @@
+import ast
+from pathlib import Path
+
+BASELINE_PATH = Path("tools/baselines/broad_exception_paths.txt")
+
+SCAN_ROOTS = (
+    Path("services"),
+    Path("application/usecases"),
+    Path("web_access/executors"),
+)
+
+TRACKED_PATH_REASONS = {
+}
+
+PATH_REASON_PREFIXES = (
+    ("application/usecases/ingest_emby_webhook.py::", "入库 webhook shadow-outbox 容错边界"),
+    ("application/usecases/share_resolver/", "share resolver 兼容/候选恢复热点"),
+    ("services/admin_auth/usecases.py::", "管理员认证 best-effort 边界"),
+    ("services/admin_config/usecases.py::", "管理员配置读写边界"),
+    ("services/cloud115/usecases.py::", "Cloud115 服务边界恢复点"),
+    ("services/crawler/", "crawler 编排/查询容错边界"),
+    ("services/dashboard/usecases.py::", "dashboard 聚合 fallback 边界"),
+    ("services/dedup/api/", "dedup API 展示层兼容边界"),
+    ("services/dedup/factory.py::", "dedup 外部依赖工厂边界"),
+    ("services/dedup/integrations/", "dedup 集成适配边界"),
+    ("services/dedup/services/", "dedup 服务恢复/适配边界"),
+    ("services/dedup/stores/", "dedup 存储兼容边界"),
+    ("services/dedup/utils/", "dedup 重试/工具边界"),
+    ("services/forward/usecases.py::", "forward 状态探测边界"),
+    ("services/hdhive/checkin_runner.py::", "HDHive 签到执行边界"),
+    ("services/hotlist/usecases.py::", "热榜 usecase fallback 边界"),
+    ("services/mediahelp/usecases.py::", "mediahelp usecase fallback 边界"),
+    ("services/pages/dashboard/", "dashboard provider/assembler 降级边界"),
+    ("services/pages/dashboard_discovery_loader.py::", "dashboard discovery 降级边界"),
+    ("services/pages/dashboard_recent_loader.py::", "dashboard recent 降级边界"),
+    ("services/pages/dashboard_service_loader.py::", "dashboard service 聚合降级边界"),
+    ("services/pages/dashboard_watch_loader.py::", "dashboard watch 降级边界"),
+    ("services/pages/usecases.py::", "页面 usecase 展示层降级边界"),
+    ("services/pages/view_models.py::", "页面 view-model best-effort 边界"),
+    ("services/runtime/usecases.py::", "runtime 配置恢复边界"),
+    ("services/settings/usecases.py::", "settings 读取/写入边界"),
+    ("services/tgbot/usecases.py::", "TG Bot 服务编排边界"),
+    ("services/ui_prefs/usecases.py::", "UI 偏好 fallback 边界"),
+    ("web_access/executors/http_executor.py::", "web-access HTTP executor 边界"),
+    ("web_access/executors/stealth_backends/", "stealth backend 容错边界"),
+    ("web_access/executors/stealth_executor.py::", "stealth executor 编排边界"),
+)
+
+
+def _owner_name(parents: dict[ast.AST, ast.AST], node: ast.AST) -> str:
+    current = node
+    while current in parents:
+        current = parents[current]
+        if isinstance(current, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            return current.name
+    return "<module>"
+
+
+def _scan_broad_exception_blocks() -> list[str]:
+    offenders: list[str] = []
+    for root in SCAN_ROOTS:
+        for path in root.rglob("*.py"):
+            tree = ast.parse(path.read_text(encoding="utf-8"))
+            parents: dict[ast.AST, ast.AST] = {}
+            for parent in ast.walk(tree):
+                for child in ast.iter_child_nodes(parent):
+                    parents[child] = parent
+            for node in ast.walk(tree):
+                if isinstance(node, ast.ExceptHandler) and node.type is not None and getattr(node.type, "id", "") == "Exception":
+                    offenders.append(f"{path.as_posix()}::{_owner_name(parents, node)}")
+    return sorted(set(offenders))
+
+
+def _load_baseline() -> list[str]:
+    if not BASELINE_PATH.exists():
+        return []
+    return [line.strip() for line in BASELINE_PATH.read_text(encoding="utf-8").splitlines() if line.strip()]
+
+
+def _reason_for_path(path: str) -> str | None:
+    if path in TRACKED_PATH_REASONS:
+        return TRACKED_PATH_REASONS[path]
+    for prefix, reason in PATH_REASON_PREFIXES:
+        if path.startswith(prefix):
+            return reason
+    return None
+
+
+def test_broad_exception_scan_matches_committed_baseline() -> None:
+    assert _scan_broad_exception_blocks() == _load_baseline()
+
+
+def test_tracked_broad_exception_paths_have_human_reason() -> None:
+    assert all(reason.strip() for reason in TRACKED_PATH_REASONS.values())
+    assert all(reason.strip() for _, reason in PATH_REASON_PREFIXES)
+
+
+def test_tracked_broad_exception_paths_keep_exact_reason_mapping() -> None:
+    baseline = set(_load_baseline())
+    assert "web_access/executors/stealth_backends/cloak_backend.py::run" not in baseline
+    assert TRACKED_PATH_REASONS == {}
+
+
+def test_crawler_usecases_is_not_boundary_allowlist_target() -> None:
+    assert "services/crawler/usecases.py::query_cd2_health" not in _load_baseline()
+
+
+def test_cloak_backend_is_not_boundary_allowlist_target() -> None:
+    assert "web_access/executors/stealth_backends/cloak_backend.py::run" not in _load_baseline()
+
+
+def test_broad_exception_baseline_entries_have_reason_coverage() -> None:
+    missing = [path for path in _load_baseline() if not _reason_for_path(path)]
+    assert missing == []

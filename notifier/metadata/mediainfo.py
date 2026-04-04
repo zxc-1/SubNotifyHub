@@ -6,10 +6,10 @@ from pathlib import Path
 from typing import Iterable, Optional
 
 from core.logging import get_biz_logger
+from domain.models import MediaInfo, MediaInfoAudio, MediaInfoVideo
 from settings.runtime import get_settings
 
 from ..metrics import metrics
-from ..models import MediaInfo, MediaInfoAudio, MediaInfoVideo
 from ..utils import _to_int
 
 biz = get_biz_logger(__name__)

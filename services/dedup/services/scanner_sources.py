@@ -1,10 +1,18 @@
 from __future__ import annotations
 
 import os
+from importlib import import_module
 from typing import Any, Callable, List, Optional, Tuple
 
 from . import scanner as core
-from . import scanner_progress
+
+
+def _scanner_sources_cloud115_module():
+    return import_module("services.dedup.services.scanner_sources_cloud115")
+
+
+def _scanner_sources_emby_module():
+    return import_module("services.dedup.services.scanner_sources_emby")
 
 
 def _resolve_start_cid(options: Any) -> int:
@@ -144,54 +152,12 @@ async def scan_cloud115(
     options: Any,
     progress_callback: Optional[Callable[[Any], None]] = None,
 ) -> List[Any]:
-    files: List[Any] = []
-    try:
-        from ..factory import get_cloud115_client
-
-        client = get_cloud115_client()
-        if client is None:
-            core.logger.warn("⚠️ 115 扫描已跳过：未配置 CLOUD115_COOKIE，无法访问 115 网盘。建议在设置中配置 Cookie 后重试。")
-            return files
-
-        core.logger.run("▶️ 开始扫描 115 网盘：将遍历目录并收集媒体文件用于去重。失败将自动记录原因。", 任务ID=task_id)
-        directories_to_scan = [_resolve_start_cid(options)]
-        scanned_count = 0
-
-        while directories_to_scan:
-            if scanner._cancel_flags.get(task_id):
-                core.logger.warn("⚠️ 扫描任务已取消：检测到取消标志，已停止后续扫描。建议如需继续请重新创建任务。", 任务ID=task_id)
-                break
-            await scanner_progress.check_pause(scanner, task_id)
-
-            current_cid = directories_to_scan.pop(0)
-            try:
-                scanned_count = await _scan_115_directory(
-                    scanner,
-                    task_id,
-                    client,
-                    current_cid,
-                    options,
-                    directories_to_scan,
-                    files,
-                    scanned_count,
-                    progress_callback,
-                )
-            except Exception as e:
-                core.logger.warn(
-                    "⚠️ 115 目录扫描失败：当前目录遍历失败，将跳过该目录继续后续扫描。建议检查 115 接口是否风控/限流并稍后重试。",
-                    cid=current_cid,
-                    错误=type(e).__name__,
-                )
-
-        core.logger.ok("✅ 115 扫描完成：已收集媒体文件列表。无需操作。", 任务ID=task_id, 文件数=len(files))
-    except Exception as e:
-        core.logger.fail(
-            "❌ 115 扫描失败：扫描 115 网盘过程中发生异常。建议检查 Cookie/网络/风控状态并重试。",
-            任务ID=task_id,
-            错误=type(e).__name__,
-            exc_info=True,
-        )
-    return files
+    return await _scanner_sources_cloud115_module().scan_cloud115_source(
+        scanner,
+        task_id,
+        options,
+        progress_callback,
+    )
 
 
 async def _load_emby_context(options: Any) -> Tuple[Any, str, str, list[str], str | None]:
@@ -321,65 +287,12 @@ async def scan_emby(
     options: Any,
     progress_callback: Optional[Callable[[Any], None]] = None,
 ) -> List[Any]:
-    files: List[Any] = []
-    try:
-        http, base, api_key, locations, parent_id = await _load_emby_context(options)
-        if http is None or not base or not api_key:
-            core.logger.warn("⚠️ Emby 扫描已跳过：未配置 EMBY_BASE_URL/EMBY_API_KEY。建议在设置中配置后重试。")
-            return files
-
-        core.logger.run("▶️ 开始扫描 Emby：将从 Emby 获取媒体库条目用于去重。失败将自动记录原因。", 任务ID=task_id)
-        start = 0
-        limit = 200
-        scanned = 0
-
-        while True:
-            if scanner._cancel_flags.get(task_id):
-                core.logger.warn("⚠️ 扫描任务已取消：检测到取消标志，已停止后续扫描。建议如需继续请重新创建任务。", 任务ID=task_id)
-                break
-            await scanner_progress.check_pause(scanner, task_id)
-
-            params = _build_emby_params(api_key, start, limit, parent_id)
-            resp = await http.get(f"{base}/Items", params=params, timeout=60.0)
-            if int(resp.status_code) >= 400:
-                core.logger.warn(
-                    "⚠️ 获取 Emby Items 失败：Emby 返回非 2xx 状态码，将跳过本次请求并继续。建议检查 Emby 服务状态与 API Key 权限。",
-                    状态码=int(resp.status_code),
-                )
-                break
-
-            payload = resp.json() or {}
-            items = payload.get("Items") or []
-            if not items:
-                break
-
-            scanned = await _consume_emby_items(
-                scanner,
-                task_id,
-                options,
-                items,
-                locations,
-                parent_id,
-                files,
-                scanned,
-                progress_callback,
-            )
-            start += len(items)
-            total_count = int(payload.get("TotalRecordCount") or 0)
-            if total_count and start >= total_count:
-                break
-            if len(items) < limit:
-                break
-
-        core.logger.ok("✅ Emby 扫描完成：已收集媒体文件列表。无需操作。", 任务ID=task_id, 文件数=len(files))
-    except Exception as e:
-        core.logger.fail(
-            "❌ Emby 扫描失败：扫描 Emby 过程中发生异常。建议检查 Emby 连接/网络/限流并重试。",
-            任务ID=task_id,
-            错误=type(e).__name__,
-            exc_info=True,
-        )
-    return files
+    return await _scanner_sources_emby_module().scan_emby_source(
+        scanner,
+        task_id,
+        options,
+        progress_callback,
+    )
 
 
 def parse_115_item(scanner: Any, item: dict, parent_cid: int = 0) -> Any:

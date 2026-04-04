@@ -1827,3 +1827,105 @@
 - 它让 `CC Switch` 继续当唯一事实源，但没有粗暴地把 `~/.codex/skills` 整个目录直接软链到 `~/.cc-switch/skills`。
 - 这样做保住了“按 app 粒度启用/禁用 skill”的能力；不然未来某个只给 `Claude` 或 `Gemini` 开的 skill，也会被 `Codex` 一锅端进去。
 - 当前会话的技能白名单不会热更新；要让 `Codex` 新线程吃到新的 skills，仍然需要新开线程，必要时重开 App。
+
+## 2026-04-03：PR-A0 active ledger 真相校准
+
+- `PR-A0`：`docs/compatibility-debt-ledger.md` 不再把已退场的 deprecated shim 继续记在 active ledger 主表里，`CD-004 / CD-005 / CD-006` 已从 active 视图移除。
+- `PR-A0`：这批 shim 的退场事实以后只在 `findings.md / progress.md` 与 archive / evidence 材料里留痕，不再让 active ledger 继续冒充“仍需治理中的活动债务”。
+
+## 2026-04-03：PR-A1 docs consistency contract
+
+- `PR-A1`：active ledger 主表只保留当前仍在治理中的 compat / fallback / alias 风险，不再混入 removed / retired 语义。
+- `PR-A1`：`tests/contract/test_docs_compat_ledger_consistency.py` 已锁定 active ledger 不得重新写回 `已删除 / 已退场` 文案，也不得把已退场 shim 路径重新塞回主表。
+
+## 2026-04-03：PR-A2 shared degraded semantics
+
+- `PR-A2`：`DegradedContext / build_degraded_context / best_effort_log` 已统一 shared degraded semantics 口径，降级来源、原因、恢复责任与影响范围都收口到共享 payload / helper / logging 字段。
+- `PR-A2`：`best_effort_log` 现在会把 `degraded` payload 展开为 `degraded_source / degraded_reason / degraded_recovered_by / degraded_scope`，避免各业务链路继续手搓不一致的 fallback 字段。
+
+## 2026-04-03：PR-A3 broad-exception baseline rationale
+
+- `PR-A3`：broad-exception guardrail 先把 `services / application/usecases / web_access/executors` 的现存 broad catch 固化成 committed baseline，后续 `PR-A15 / PR-A16` 继续删 crawler / web_access 条目。
+- `PR-A3`：`core/exceptions/recovery.py` 与 `core/logging/best_effort.py` 仍是 shared degraded / best-effort boundary，但当前 contract 扫描范围只覆盖 `services / application/usecases / web_access/executors`。
+- `PR-A3`：baseline 里的 `services/crawler/usecases.py::query_cd2_health` 与 `web_access/executors/stealth_backends/cloak_backend.py::run` 是明确待清理热点，分别由 `PR-A15 / PR-A16` 删除。
+
+## 2026-04-03：PR-A15 crawler boundary cleanup
+
+- `PR-A15`：`services/crawler/usecases.py::query_cd2_health` 不再裸吞 `Exception`，现在只 suppress `ExternalServiceError / OSError / ValueError` 这类健康探测可预期失败。
+- `PR-A15`：broad-exception baseline 已删除 `services/crawler/usecases.py::query_cd2_health`，crawler 这颗待清理热点已经从 allowlist 退场，后面只剩 `PR-A16` 处理 web-access 那条线。
+
+## 2026-04-03：PR-A16 web_access boundary cleanup
+
+- `PR-A16`：`web_access/executors/stealth_backends/cloak_backend.py` 里的 adult gate 与 `run(...)` 不再裸吞 `Exception`，现在只处理 `ExternalServiceError / OSError / TimeoutError / ValueError` 这类可预期运行时故障。
+- `PR-A16`：broad-exception baseline 已删除 `web_access/executors/stealth_backends/cloak_backend.py::run`，Solution A 这轮 boundary-only broad catch 热点已经收口闭合。
+
+## 2026-04-03：PR-A11 storage migration registry skeleton
+
+- `PR-A11`：`tg_bot/storage/migrations/__init__.py` 现在正式承接 `share_map / offline / hotlist / failed_updates` 这 4 个 migration 域的 registry 骨架，`schema.py` 不再继续独占“所有迁移 owner 都写我这儿”的单点真相。
+- `PR-A11`：这一步先建域边界、后拆具体 SQL，值钱的地方在于把后续 `share_map / offline / hotlist / failed_updates` 的迁移 owner 都钉进同一张表，避免 `schema.py` 越拆越乱、最后又变回散装 refactor。
+
+## 2026-04-03：PR-A12 share-map migrations
+
+- `PR-A12`：`tg_bot/storage/migrations/share_map.py` 已收走 `SHARE_MAP_COLUMN_MIGRATIONS`、`SHARE_TMDB_MAP_V2_*`、`SHARE_CONTENT_HASH_BACKFILL_*` 以及 `_backfill_share_content_hash(...) / _rebuild_share_tmdb_map_if_needed(...)`，`schema.py` 只保留 import + 编排。
+- `PR-A12`：`share_map` 这刀真正稳住的不是“模块拆得好看”，而是把 `content_hash` 回填、复合主键重建、最小迁移降级这些历史兼容语义锁回同一个 owner，后面再改 share-map 行为就不用去入口文件里翻垃圾堆。
+
+## 2026-04-03：PR-A12 offline migrations
+
+- `PR-A12`：`tg_bot/storage/migrations/offline.py` 现在接管 `_ensure_legacy_offline_seen_index(...)`、`_migrate_offline_seen_columns(...)`、`_migrate_pending_offline_dup_columns(...)`，`schema.py` 已退回为 import + 调度入口。
+- `PR-A12`：这刀保住了 3 个最容易被拆丢的老兼容细节：`offline_seen.ts -> first_ts/last_ts` 的回填、`pending_offline_dup.key -> k` 的兜底迁移，以及 `time.time()` 对空时间戳的补值；看着都不起眼，真丢了线上历史库就容易闹脾气。
+
+## 2026-04-03：PR-A13 hotlist migrations
+
+- `PR-A13`：`tg_bot/storage/migrations/hotlist.py` 已接管 `HOTLIST_AUTO_STATE_BACKFILL` 和 `_migrate_hotlist_auto_state(...)`，`schema.py` 只保留 import + 调度，不再继续兼任 hotlist 回填 owner。
+- `PR-A13`：这刀真正保住的是 `douban_hotlist_auto_state -> douban_hotlist_auto_state_v2` 的历史回填语义和原有 `biz.warn_once(...)` 降级口径，后面谁要改自动订阅重试状态迁移，不用再去入口模块里翻 SQL 常量。
+
+## 2026-04-03：PR-A13 failed-update migrations
+
+- `PR-A13`：`tg_bot/storage/migrations/failed_updates.py` 已接管 `_migrate_failed_update_columns(...)`，`schema.py` 不再继续持有 `failed_update.trace` 的补列实现。
+- `PR-A13`：这刀虽然小，但它把 `failed_update` 的 warning 文案和 trace 列兜底迁移从入口模块里剥出来了，后面再改失败更新表迁移，不会顺手把 `schema.py` 又养回大胖子。
+
+## 2026-04-03：PR-A13 thin tg storage schema migration entrypoint
+
+- `PR-A13`：`tg_bot/storage/schema.py` 现在只保留核心建表 / 建索引、`pending_choice` 本地列迁移、连接初始化入口，以及 `for migration_group in MIGRATION_REGISTRY.values()` 这层统一编排；`share_map / offline / hotlist / failed_updates` 已不再通过入口模块直连 import。
+- `PR-A13`：这一步真正收掉的是“虽然模块拆了，但 `schema.py` 还偷偷半持有 owner”的假瘦身状态；现在迁移真相源已经回到 registry + 子模块，测试也同步改成直接盯 registry 和真实 owner，不再对旧 façade 产生依赖幻觉。
+
+## 2026-04-03：PR-A14 share resolver compat owner cutover
+
+- `PR-A14`：`application/usecases/share_resolver/decide.py` 目前已经稳定收成 thin delegate / monkeypatch 面，`_single_candidate_auto_upgrade(...)`、`_maybe_fill_top_year_and_repick(...)`、`_maybe_rescore_top_candidates(...)` 和 `decide_best_candidate(...)` 都继续委托给 `decision_rules.py`，不再夹带本地规则实现。
+- `PR-A14`：`CandidateBuildContext` 等 payload/state owner 继续留在 `flow_types.py`，share-resolver 的真正决策真相源还是 `decision_rules.py + flow_types.py`，`decide.py` 只剩 facade 责任；这次补的是 Solution A 台账，不是再去重复抛光已经到位的代码边界。
+
+## 2026-04-03：PR-A7 / PR-A8 forward bridge split
+
+- `PR-A7 / PR-A8`：`forward_bridge/routes.py` 现在已经退回为 router 装配入口，auth / subscription 路由、后台 jobs、response presenter 都各归各位，不再继续在主 routes 文件里混编。
+- `PR-A7 / PR-A8`：这条线最关键的不是“拆了几个文件”，而是把 forward bridge 的路由依赖顺序、后台任务触发和响应包装分开了；后面要改登录、订阅或 presenter，不用再去主 routes 里拧麻花。
+
+## 2026-04-03：PR-A9 / PR-A10 settings runtime split
+
+- `PR-A9 / PR-A10`：`settings/runtime.py` 现在已经收成 facade，binding / reload / rescue / health 四类 owner 分别落在独立模块里，运行时 public 入口保留不变。
+- `PR-A9 / PR-A10`：这刀真正值钱的是把“contextvar 绑定、reload bus、best-effort rescue、health state”从一个混编文件里拆散，后面再动 settings runtime，不至于每次都像在接高压电。
+
+## 2026-04-03：PR-A4 dashboard loader split
+
+- `PR-A4`：`services/pages/dashboard_service_loader.py` 已经退成 thin orchestration，Emby recent provider、service health/label helper 和 weekly assembler 都已经拆到独立 owner 模块。
+- `PR-A4`：这条线真正收掉的是 dashboard loader 那种“取数、拼 label、聚合 weekly 统计全堆一起”的混编写法；现在后续改 provider 或 assembler，不会再把 loader 整体拖下水。
+
+## 2026-04-03：PR-A5 / PR-A6 dedup scanner source split
+
+- `PR-A5 / PR-A6`：`services/dedup/services/scanner_sources.py` 现在已经收成 source orchestrator / selector 外观，cloud115、emby、progress、enrich、filter 这些 owner 都已经拆到各自模块。
+- `PR-A5 / PR-A6`：这刀值钱的点在于 scanner source 主文件不再又扫源、又报进度、又做 enrich/filter；后面想改某个 adapter 或过滤规则，终于不用进一个超长 orchestrator 里刨坑。
+
+## 2026-04-03：deprecated shim 相对导入漏检补修
+
+- `notifier.models` 这批 shim 虽然已在 `2026-04-02` 删除，但仓内真实运行路径里还残留了一串 `from .models ...` / `from ..models ...` 的相对导入；这不是“文档没同步”，而是全量 `pytest -q` 会直接在 collection 阶段炸出 `19` 个 `ModuleNotFoundError`。
+- 根因不只在业务代码，还在 guardrail：`tests/contract/test_no_deprecated_imports.py` 之前只会比对字面量模块名，对 `ImportFrom(level>0)` 的相对导入没有做模块还原，所以 `from .models import ...` 这种旧入口残留根本扫不出来。
+- 当前已补齐两层修复：
+  - `tests/contract/test_no_deprecated_imports.py` 已新增相对导入红灯用例，并把 `ImportFrom(level>0)` 解析回真实模块名后再比对 deprecated 黑名单；
+  - `notifier/hooked_notifier.py`、`notifier/utils.py`、`notifier/metadata/*`、`notifier/notifiers/*`、`notifier/templates/*`、`notifier/telegram/telegram_notifier.py` 中残留的 `notifier.models` 相对导入已统一切回 `domain.models`。
+- 这次值钱的地方不是“把 import 改对了”，而是把 deprecated shim 退场的门也焊死了：后面谁再往 `notifier` 包里塞 `from .models` / `from ..models` 这种旧入口，contract 会先炸，不会等到全量 `pytest` 收集阶段再翻车。
+
+## 2026-04-03：repo-wide import hygiene follow-up
+
+- 在 `deprecated shim` 补修已经转绿之后，再跑全仓 `ruff check .` 又捞出了另一层仓级静态检查尾巴：`core/logging/best_effort.py`、`services/dedup/api/scan.py`、`services/dedup/services/scanner.py`、`services/dedup/services/scanner_control.py` 这 4 个文件是 import block 排序问题，`services/dedup/services/scanner_sources.py` 还额外留了 1 个未使用的 `scanner_progress` import。
+- 这批问题和前一轮 `notifier.models` 漏口不是一回事，值钱的结论是：当前分支当时虽然已经能过全量 `pytest`，但还没真正达到“仓级静态检查全绿”；如果不继续往前收，这条线依旧算不上彻底收口。
+- 当前已把这 5 个 repo-wide import hygiene hotspot 用最小修改清干净，没有引入新的业务逻辑；随后复跑 `PYTHONPATH=. .venv/bin/python3.12 -m ruff check .` 与 `PYTHONPATH=. .venv/bin/python3.12 -m pytest -q`，两者都 fresh 通过。
+- 这意味着 `codex/solution-a-pr-a0-r2` 现在不只是“定向 contract + 定向 pytest”稳住了，而是连全仓 `ruff` 和全量 `pytest` 也一起收口，仓级交付可信度才算真正站稳。

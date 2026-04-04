@@ -9,6 +9,7 @@ from fastapi import HTTPException, Request
 
 from core.data_paths import resolve_file_with_data_fallback
 from core.env_utils import env_bool, env_float, env_int, env_str
+from core.exceptions.base import ExternalServiceError
 from core.logging import get_biz_logger
 from core.suppress import suppress
 from core.time_utils import utc_now
@@ -567,7 +568,7 @@ async def query_cd2_health(config_snapshot: dict[str, Any], *, db_health: dict[s
         )
         result = await cli.verify()
         return {"cd2_ok": bool(result.get("ok")) if isinstance(result, dict) else True}
-    except Exception as exc:
+    except (ExternalServiceError, OSError, ValueError) as exc:
         suppress(site="services/crawler/usecases:query_cd2_health", exc=exc, logger=biz, fallback=None)
         return {"cd2_ok": False}
 

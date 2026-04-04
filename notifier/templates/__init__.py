@@ -17,7 +17,7 @@ from importlib import import_module
 from typing import TYPE_CHECKING, Optional
 
 if TYPE_CHECKING:
-    from ..models import LocalMeta, MediaInfo, NfoMeta, TmdbMeta
+    from domain.models import LocalMeta, MediaInfo, NfoMeta, TmdbMeta
 
 
 def _exceptions_module():

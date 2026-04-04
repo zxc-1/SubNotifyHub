@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import re
+from importlib import import_module
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from core.logging import get_biz_logger_adapter
@@ -87,6 +88,30 @@ def extract_media_id_from_path(path: str) -> Optional[str]:
         return f"imdb:{imdb_match.group(1)}"
 
     return None
+
+
+def _scanner_sources_module():
+    return import_module("services.dedup.services.scanner_sources")
+
+
+def _scanner_collect_module():
+    return import_module("services.dedup.services.scanner_collect")
+
+
+def _scanner_control_module():
+    return import_module("services.dedup.services.scanner_control")
+
+
+def _scanner_finalize_module():
+    return import_module("services.dedup.services.scanner_finalize")
+
+
+def _scanner_grouping_module():
+    return import_module("services.dedup.services.scanner_grouping")
+
+
+def _scanner_progress_module():
+    return import_module("services.dedup.services.scanner_progress")
 
 
 def detect_resolution(path: str) -> Optional[str]:
@@ -182,39 +207,27 @@ class MediaScanner:
         progress_callback: Optional[Callable[[ScanTaskStatus], None]] = None,
     ) -> str:
         """启动扫描任务。"""
-        from . import scanner_control
-
-        return await scanner_control.start_scan(self, options, progress_callback)
+        return await _scanner_control_module().start_scan(self, options, progress_callback)
 
     async def get_task_status(self, task_id: str) -> Optional[ScanTaskStatus]:
         """获取任务状态。"""
-        from . import scanner_control
-
-        return await scanner_control.get_task_status(self, task_id)
+        return await _scanner_control_module().get_task_status(self, task_id)
 
     async def cancel_task(self, task_id: str) -> bool:
         """取消任务。"""
-        from . import scanner_control
-
-        return await scanner_control.cancel_task(self, task_id)
+        return await _scanner_control_module().cancel_task(self, task_id)
 
     async def pause_task(self, task_id: str) -> bool:
         """暂停任务。"""
-        from . import scanner_control
-
-        return await scanner_control.pause_task(self, task_id)
+        return await _scanner_control_module().pause_task(self, task_id)
 
     async def resume_task(self, task_id: str) -> bool:
         """恢复任务。"""
-        from . import scanner_control
-
-        return await scanner_control.resume_task(self, task_id)
+        return await _scanner_control_module().resume_task(self, task_id)
 
     def get_estimated_remaining_time(self, task_id: str) -> Optional[float]:
         """获取预估剩余时间。"""
-        from . import scanner_progress
-
-        return scanner_progress.get_estimated_remaining_time(self, task_id)
+        return _scanner_progress_module().get_estimated_remaining_time(self, task_id)
 
     def _update_estimated_time(
         self,
@@ -223,36 +236,26 @@ class MediaScanner:
         total_count: int,
     ) -> Optional[float]:
         """更新预估剩余时间。"""
-        from . import scanner_progress
-
-        return scanner_progress.update_estimated_time(self, task_id, processed_count, total_count)
+        return _scanner_progress_module().update_estimated_time(self, task_id, processed_count, total_count)
 
     async def _check_pause(self, task_id: str) -> None:
         """检查并等待暂停状态。"""
-        from . import scanner_progress
-
-        await scanner_progress.check_pause(self, task_id)
+        await _scanner_progress_module().check_pause(self, task_id)
 
     async def get_results(self, task_id: str) -> Optional[List[DuplicateGroup]]:
         """获取扫描结果。"""
-        from . import scanner_finalize
-
-        return await scanner_finalize.get_results(self, task_id)
+        return await _scanner_finalize_module().get_results(self, task_id)
 
     async def get_duplicate_groups(
         self,
         task_id: Optional[str] = None,
     ) -> Optional[List[DuplicateGroup]]:
         """获取重复组列表。"""
-        from . import scanner_finalize
-
-        return await scanner_finalize.get_duplicate_groups(self, task_id=task_id)
+        return await _scanner_finalize_module().get_duplicate_groups(self, task_id=task_id)
 
     async def get_last_scan_time(self, target: str) -> Optional[str]:
         """获取上次扫描时间。"""
-        from . import scanner_control
-
-        return await scanner_control.get_last_scan_time(self, target)
+        return await _scanner_control_module().get_last_scan_time(self, target)
 
     async def _run_scan(
         self,
@@ -261,9 +264,12 @@ class MediaScanner:
         progress_callback: Optional[Callable[[ScanTaskStatus], None]] = None,
     ) -> None:
         """执行扫描任务。"""
-        from . import scanner_finalize
-
-        return await scanner_finalize.run_scan(self, task_id, options, progress_callback=progress_callback)
+        return await _scanner_finalize_module().run_scan(
+            self,
+            task_id,
+            options,
+            progress_callback=progress_callback,
+        )
 
     async def _update_incremental_state(
         self,
@@ -272,9 +278,12 @@ class MediaScanner:
         files: List[MediaFile],
     ) -> None:
         """更新增量扫描状态。"""
-        from . import scanner_collect
-
-        return await scanner_collect.update_incremental_state(self, task_id, target, files)
+        return await _scanner_collect_module().update_incremental_state(
+            self,
+            task_id,
+            target,
+            files,
+        )
 
     async def _collect_files(
         self,
@@ -283,9 +292,12 @@ class MediaScanner:
         progress_callback: Optional[Callable[[ScanTaskStatus], None]] = None,
     ) -> Tuple[List[MediaFile], Optional[IncrementalScanResult]]:
         """收集媒体文件。"""
-        from . import scanner_collect
-
-        return await scanner_collect.collect_files(self, task_id, options, progress_callback=progress_callback)
+        return await _scanner_collect_module().collect_files(
+            self,
+            task_id,
+            options,
+            progress_callback=progress_callback,
+        )
 
     async def _group_duplicates(
         self,
@@ -295,9 +307,13 @@ class MediaScanner:
         progress_callback: Optional[Callable[[ScanTaskStatus], None]] = None,
     ) -> List[DuplicateGroup]:
         """分组重复文件。"""
-        from . import scanner_grouping
-
-        return await scanner_grouping.group_duplicates(self, task_id, files, options, progress_callback=progress_callback)
+        return await _scanner_grouping_module().group_duplicates(
+            self,
+            task_id,
+            files,
+            options,
+            progress_callback=progress_callback,
+        )
 
     def _create_duplicate_group(
         self,
@@ -306,9 +322,7 @@ class MediaScanner:
         is_exact_duplicate: bool = False,
     ) -> DuplicateGroup:
         """创建重复组。"""
-        from . import scanner_grouping
-
-        return scanner_grouping.create_duplicate_group(
+        return _scanner_grouping_module().create_duplicate_group(
             self,
             files,
             match_type=match_type,
@@ -317,9 +331,7 @@ class MediaScanner:
 
     def _extract_media_title(self, files: List[MediaFile]) -> str:
         """从文件列表提取媒体标题。"""
-        from . import scanner_grouping
-
-        return scanner_grouping.extract_media_title(self, files)
+        return _scanner_grouping_module().extract_media_title(self, files)
 
     async def _scan_cloud115(
         self,
@@ -328,9 +340,12 @@ class MediaScanner:
         progress_callback: Optional[Callable[[ScanTaskStatus], None]] = None,
     ) -> List[MediaFile]:
         """扫描 115 网盘文件。"""
-        from . import scanner_sources
-
-        return await scanner_sources.scan_cloud115(self, task_id, options, progress_callback=progress_callback)
+        return await _scanner_sources_module().scan_cloud115(
+            self,
+            task_id,
+            options,
+            progress_callback=progress_callback,
+        )
 
     async def _scan_emby(
         self,
@@ -339,15 +354,16 @@ class MediaScanner:
         progress_callback: Optional[Callable[[ScanTaskStatus], None]] = None,
     ) -> List[MediaFile]:
         """扫描 Emby 媒体库。"""
-        from . import scanner_sources
-
-        return await scanner_sources.scan_emby(self, task_id, options, progress_callback=progress_callback)
+        return await _scanner_sources_module().scan_emby(
+            self,
+            task_id,
+            options,
+            progress_callback=progress_callback,
+        )
 
     def _parse_115_item(self, item: dict, parent_cid: int = 0) -> MediaFile:
         """解析 115 API 返回的文件项。"""
-        from . import scanner_sources
-
-        return scanner_sources.parse_115_item(self, item, parent_cid=parent_cid)
+        return _scanner_sources_module().parse_115_item(self, item, parent_cid=parent_cid)
 
 
 # 全局单例

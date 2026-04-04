@@ -1,10 +1,18 @@
 from __future__ import annotations
 
 import asyncio
+from importlib import import_module
 from typing import Any, Callable, Optional
 
 from . import scanner as core
-from . import scanner_collect, scanner_grouping
+
+
+def _scanner_collect_module():
+    return import_module("services.dedup.services.scanner_collect")
+
+
+def _scanner_grouping_module():
+    return import_module("services.dedup.services.scanner_grouping")
 
 
 async def get_results(scanner: Any, task_id: str) -> Any:
@@ -55,6 +63,8 @@ async def run_scan(
     progress_callback: Optional[Callable[[Any], None]] = None,
 ) -> None:
     try:
+        scanner_collect = _scanner_collect_module()
+        scanner_grouping = _scanner_grouping_module()
         await scanner._task_store.start_task(task_id)
 
         files, incremental_result = await scanner_collect.collect_files(

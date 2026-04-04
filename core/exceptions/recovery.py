@@ -21,7 +21,7 @@ from functools import wraps
 from threading import Lock
 from typing import Any, Callable, Optional, Tuple, Type, TypeVar
 
-from core.exceptions.base import ExternalServiceError
+from core.exceptions.base import DegradedContext, ExternalServiceError
 from core.logging import get_biz_logger, get_biz_logger_adapter
 
 T = TypeVar("T")
@@ -145,6 +145,23 @@ class CircuitBreakerOpenError(Exception):
     def __init__(self, circuit_name: str):
         super().__init__(f"Circuit breaker '{circuit_name}' is open")
         self.circuit_name = circuit_name
+
+
+def build_degraded_context(
+    *,
+    source: str,
+    reason: str,
+    recovered_by: str,
+    impact_scope: str,
+    detail: str = "",
+) -> DegradedContext:
+    return DegradedContext(
+        source=source,
+        reason=reason,
+        recovered_by=recovered_by,
+        impact_scope=impact_scope,
+        detail=detail,
+    )
 
 
 def with_retry(

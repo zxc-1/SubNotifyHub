@@ -25,6 +25,7 @@ from core.exceptions.base import (
     AppException,
     ConfigurationError,
     DatabaseError,
+    DegradedContext,
     ExternalServiceError,
     NetworkError,
     ValidationError,
@@ -57,6 +58,7 @@ from core.exceptions.recovery import (
     CircuitBreakerOpenError,
     CircuitState,
     RetryStrategy,
+    build_degraded_context,
     with_retry,
 )
 from core.exceptions.safe_call import (
@@ -80,6 +82,7 @@ __all__ = [
     "ValidationError",
     "ConfigurationError",
     "ExternalServiceError",
+    "DegradedContext",
     # mapping
     "EXCEPTION_MAPPING",
     "map_exception",
@@ -106,6 +109,7 @@ __all__ = [
     "RetryStrategy",
     "CircuitBreaker",
     "CircuitBreakerOpenError",
+    "build_degraded_context",
     "with_retry",
     # db_handler
     "RETRYABLE_DB_EXCEPTIONS",

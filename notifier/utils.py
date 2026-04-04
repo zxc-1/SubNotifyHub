@@ -4,14 +4,13 @@ import re
 import threading
 from typing import Any, List, Optional
 
+from domain.models import LocalMeta, NfoMeta
 from domain.utils.code import (
     CODE_PATTERN,  # re-export for backward compat
     extract_code,  # re-export for backward compat
 )
 from settings.runtime import get_settings
 from settings.urls import get_douban_search_url
-
-from .models import LocalMeta, NfoMeta
 
 __all__ = [
     "CODE_PATTERN",

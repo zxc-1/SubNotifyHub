@@ -1,10 +1,13 @@
 from __future__ import annotations
 
+import sys
+import types
 from datetime import datetime
 from types import SimpleNamespace
 
 import pytest
 
+from core.exceptions.base import ExternalServiceError
 from services.crawler import usecases as crawler_usecases
 from services.crawler.usecases import CrawlerAdminUsecase
 
@@ -192,3 +195,73 @@ async def test_status_uses_split_helpers(monkeypatch: pytest.MonkeyPatch) -> Non
     assert resp["ok"] is True
     assert resp["data"]["snapshot"]["crawler_enabled"] is True
     assert resp["data"]["subs"]["total"] == 1
+
+
+@pytest.mark.asyncio
+async def test_query_cd2_health_suppresses_expected_external_errors(monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: list[tuple[str, str]] = []
+
+    class FakeExternalServiceError(ExternalServiceError):
+        pass
+
+    class FakeCd2Config:
+        def __init__(self, **kwargs) -> None:
+            self.kwargs = kwargs
+
+    class FakeCd2Client:
+        def __init__(self, _config) -> None:
+            pass
+
+        async def verify(self):
+            raise FakeExternalServiceError("downstream boom")
+
+    fake_module = types.ModuleType("integrations.cd2_client")
+    fake_module.Cd2Client = FakeCd2Client
+    fake_module.Cd2Config = FakeCd2Config
+
+    monkeypatch.setitem(sys.modules, "integrations.cd2_client", fake_module)
+    monkeypatch.setattr(
+        crawler_usecases,
+        "suppress",
+        lambda *, site, exc, logger, fallback=None: seen.append((site, type(exc).__name__)),
+    )
+
+    result = await crawler_usecases.query_cd2_health(
+        {
+            "enabled_cd2": True,
+            "ccfg": SimpleNamespace(deliver_cd2_base_url="http://cd2.local"),
+        },
+        db_health={"ok": True},
+    )
+
+    assert result == {"cd2_ok": False}
+    assert seen == [("services/crawler/usecases:query_cd2_health", "FakeExternalServiceError")]
+
+
+@pytest.mark.asyncio
+async def test_query_cd2_health_propagates_unexpected_errors(monkeypatch: pytest.MonkeyPatch) -> None:
+    class FakeCd2Config:
+        def __init__(self, **kwargs) -> None:
+            self.kwargs = kwargs
+
+    class FakeCd2Client:
+        def __init__(self, _config) -> None:
+            pass
+
+        async def verify(self):
+            raise RuntimeError("unexpected bug")
+
+    fake_module = types.ModuleType("integrations.cd2_client")
+    fake_module.Cd2Client = FakeCd2Client
+    fake_module.Cd2Config = FakeCd2Config
+
+    monkeypatch.setitem(sys.modules, "integrations.cd2_client", fake_module)
+
+    with pytest.raises(RuntimeError, match="unexpected bug"):
+        await crawler_usecases.query_cd2_health(
+            {
+                "enabled_cd2": True,
+                "ccfg": SimpleNamespace(deliver_cd2_base_url="http://cd2.local"),
+            },
+            db_health={"ok": True},
+        )

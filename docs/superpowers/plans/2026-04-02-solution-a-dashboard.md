@@ -1,6 +1,6 @@
 # Solution A Dashboard Implementation Plan
 
-> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use Markdown checkboxes for tracking.
 
 **Goal:** 把 dashboard 的 Emby 拉取、service health 读取和 weekly assembler 从 `dashboard_service_loader.py` 拆出去，让 loader 只保留 orchestration。
 
@@ -25,7 +25,7 @@
 - Create: `services/pages/dashboard/providers_emby.py`
 - Create: `tests/unit/test_dashboard_service_loader_refactor.py`
 
-- [ ] **Step 1: 写失败测试，锁定 loader 不再自带 `_load_emby_recent_added` 函数体**
+- [x] **Step 1: 写失败测试，锁定 loader 不再自带 `_load_emby_recent_added` 函数体**
 
 ```python
 from pathlib import Path
@@ -37,12 +37,12 @@ def test_dashboard_loader_imports_emby_provider() -> None:
     assert "async def _load_emby_recent_added" not in text
 ```
 
-- [ ] **Step 2: 跑定向测试确认当前会红**
+- [x] **Step 2: 跑定向测试确认当前会红**
 
 Run: `pytest -q tests/unit/test_dashboard_service_loader_refactor.py`
 Expected: FAIL
 
-- [ ] **Step 3: 写最小实现**
+- [x] **Step 3: 写最小实现**
 
 ```python
 # services/pages/dashboard/providers_emby.py
@@ -66,12 +66,12 @@ from services.pages.dashboard.providers_emby import load_emby_recent_added
 
 在 `load_dashboard_service_context(...)` 里把原来的 `_load_emby_recent_added(...)` 调用替换成 `load_emby_recent_added(...)`，不要顺手改返回结构。
 
-- [ ] **Step 4: 复跑 dashboard 定向测试**
+- [x] **Step 4: 复跑 dashboard 定向测试**
 
 Run: `pytest -q tests/unit/test_dashboard_service_loader_refactor.py tests/unit/test_admin_dashboard_api.py`
 Expected: PASS
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```bash
 git add services/pages/dashboard_service_loader.py services/pages/dashboard/providers_emby.py tests/unit/test_dashboard_service_loader_refactor.py
@@ -86,7 +86,7 @@ git commit -m "refactor: extract dashboard emby provider"
 - Create: `services/pages/dashboard/assemblers.py`
 - Modify: `tests/unit/test_dashboard_service_loader_refactor.py`
 
-- [ ] **Step 1: 写失败测试，锁定 `_get_service_health` 与 `_label` 不再留在 loader**
+- [x] **Step 1: 写失败测试，锁定 `_get_service_health` 与 `_label` 不再留在 loader**
 
 ```python
 from pathlib import Path
@@ -98,12 +98,12 @@ def test_dashboard_loader_no_longer_owns_health_and_label_helpers() -> None:
     assert "def _label" not in text
 ```
 
-- [ ] **Step 2: 跑定向测试确认未拆分前会红**
+- [x] **Step 2: 跑定向测试确认未拆分前会红**
 
 Run: `pytest -q tests/unit/test_dashboard_service_loader_refactor.py`
 Expected: FAIL
 
-- [ ] **Step 3: 写最小实现**
+- [x] **Step 3: 写最小实现**
 
 ```python
 # services/pages/dashboard/providers_health.py
@@ -154,12 +154,12 @@ def build_service_label(*, configured: bool, ok: bool, latency_ms: int = 0, err:
 
 然后在 `dashboard_service_loader.py` 中只保留 import 和调用，不再定义这两个 helper。
 
-- [ ] **Step 4: 复跑 dashboard health 回归**
+- [x] **Step 4: 复跑 dashboard health 回归**
 
 Run: `pytest -q tests/unit/test_dashboard_service_loader_refactor.py tests/unit/test_dashboard_health_service.py`
 Expected: PASS
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```bash
 git add services/pages/dashboard_service_loader.py services/pages/dashboard/providers_health.py services/pages/dashboard/assemblers.py tests/unit/test_dashboard_service_loader_refactor.py
@@ -173,7 +173,7 @@ git commit -m "refactor: extract dashboard health and label helpers"
 - Modify: `services/pages/dashboard/assemblers.py`
 - Modify: `tests/unit/test_dashboard_service_loader_refactor.py`
 
-- [ ] **Step 1: 写失败测试，锁定 weekly assembler 不再留在 loader**
+- [x] **Step 1: 写失败测试，锁定 weekly assembler 不再留在 loader**
 
 ```python
 from pathlib import Path
@@ -184,12 +184,12 @@ def test_dashboard_loader_no_longer_owns_weekly_assembler() -> None:
     assert "def _build_weekly_from_recent_items" not in text
 ```
 
-- [ ] **Step 2: 跑定向测试确认当前会红**
+- [x] **Step 2: 跑定向测试确认当前会红**
 
 Run: `pytest -q tests/unit/test_dashboard_service_loader_refactor.py`
 Expected: FAIL
 
-- [ ] **Step 3: 写最小实现**
+- [x] **Step 3: 写最小实现**
 
 ```python
 # services/pages/dashboard/assemblers.py
@@ -225,12 +225,12 @@ def build_weekly_from_recent_items(recent_items: list[Any]) -> WeeklyVM:
 
 `load_dashboard_service_context(...)` 里只保留取数顺序、stats patch 聚合和 assembler 调用，不再内嵌 helper 定义。
 
-- [ ] **Step 4: 复跑 dashboard 全量相关回归**
+- [x] **Step 4: 复跑 dashboard 全量相关回归**
 
 Run: `pytest -q tests/unit/test_dashboard_service_loader_refactor.py tests/unit/test_admin_dashboard_api.py tests/unit/test_dashboard_health_service.py`
 Expected: PASS
 
-- [ ] **Step 5: 提交**
+- [x] **Step 5: 提交**
 
 ```bash
 git add services/pages/dashboard_service_loader.py services/pages/dashboard/assemblers.py tests/unit/test_dashboard_service_loader_refactor.py

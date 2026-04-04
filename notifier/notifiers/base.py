@@ -3,8 +3,8 @@ from __future__ import annotations
 from abc import ABC, abstractmethod
 
 from core.logging import get_biz_logger
+from domain.models import NotificationContent
 
-from ..models import NotificationContent
 from .registry import register
 
 

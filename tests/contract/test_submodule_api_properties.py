@@ -180,6 +180,13 @@ class TestExceptionsSubmoduleAPI:
         assert RetryStrategy is not None
         assert callable(with_retry)
 
+    def test_exceptions_submodule_exports_degraded_helpers(self):
+        """验证 core.exceptions 导出 degraded shared primitives。"""
+        from core.exceptions import DegradedContext, build_degraded_context
+
+        assert DegradedContext is not None
+        assert callable(build_degraded_context)
+
 
 class TestBackwardCompatibilityImports:
     """测试向后兼容导入。"""

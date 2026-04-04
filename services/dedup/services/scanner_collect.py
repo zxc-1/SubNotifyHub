@@ -1,9 +1,13 @@
 from __future__ import annotations
 
+from importlib import import_module
 from typing import Any, Callable, List, Optional, Tuple
 
 from . import scanner as core
-from . import scanner_sources
+
+
+def _scanner_sources_module():
+    return import_module("services.dedup.services.scanner_sources")
 
 
 def _serialize_files(files: List[Any]) -> List[dict[str, Any]]:
@@ -30,6 +34,7 @@ async def update_incremental_state(scanner: Any, task_id: str, target: str, file
 async def _scan_by_target(scanner: Any, task_id: str, options: Any, progress_callback: Optional[Callable[[Any], None]]) -> List[Any]:
     files: List[Any] = []
     target = options.target.lower() if options.target else "all"
+    scanner_sources = _scanner_sources_module()
     if target in ("115", "all"):
         files.extend(await scanner_sources.scan_cloud115(scanner, task_id, options, progress_callback))
     if target in ("emby", "all"):

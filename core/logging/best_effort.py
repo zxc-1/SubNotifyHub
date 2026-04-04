@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+import logging
+from dataclasses import asdict, is_dataclass
 from typing import Any, Mapping, Optional
 
 from .bizlog import _throttle_allow, is_detail_enabled
-from .bizlogger_adapter import BizLoggerAdapter
+from .bizlogger_adapter import BizLoggerAdapter, _prefix_if_needed
 from .logctx import get_req_method, get_req_path, get_trace_id
 
 
@@ -15,6 +17,7 @@ def best_effort_log(
     throttle_seconds: int = 60,
     extra: Optional[Mapping[str, Any]] = None,
     exc_info: bool = True,
+    **fields: Any,
 ) -> None:
     """Log a best-effort failure with sane defaults.
 
@@ -34,18 +37,43 @@ def best_effort_log(
         key = throttle_key or f"best_effort:{message}"
         if throttle_seconds and (not _throttle_allow(key, seconds=int(throttle_seconds))):
             return
-        kv = dict(extra or {})
+        kv = dict(fields)
+        kv.update(dict(extra or {}))
+        degraded = kv.pop("degraded", None)
+        if isinstance(degraded, Mapping):
+            degraded = dict(degraded)
+        elif degraded is not None and is_dataclass(degraded):
+            degraded = asdict(degraded)
+        elif degraded is not None:
+            attrs = ("source", "reason", "recovered_by", "impact_scope")
+            if all(hasattr(degraded, attr) for attr in attrs):
+                degraded = {
+                    "source": getattr(degraded, "source", None),
+                    "reason": getattr(degraded, "reason", None),
+                    "recovered_by": getattr(degraded, "recovered_by", None),
+                    "impact_scope": getattr(degraded, "impact_scope", None),
+                }
+
+        if isinstance(degraded, Mapping):
+            kv.setdefault("degraded_source", degraded.get("source"))
+            kv.setdefault("degraded_reason", degraded.get("reason"))
+            kv.setdefault("degraded_recovered_by", degraded.get("recovered_by"))
+            kv.setdefault("degraded_scope", degraded.get("impact_scope"))
         kv.setdefault("trace_id", get_trace_id())
         kv.setdefault("req_path", get_req_path())
         kv.setdefault("req_method", get_req_method())
+        log_extra = dict(getattr(logger, "extra", {}) or {})
+        log_extra.update(kv)
 
         # 重要：best-effort 也必须可观测，避免“静默吞没”。
         # - 当 BIZ_DETAIL=1 时，输出 detail（含更多上下文）
         # - 否则至少输出 warning，默认日志级别下也能看到问题
         if is_detail_enabled():
-            logger.detail(message, exc_info=exc_info, **kv)
+            log_extra.setdefault("kind", "detail")
+            logger.logger.log(logging.INFO, message, exc_info=exc_info, extra=log_extra)
         else:
-            logger.warning(message, exc_info=exc_info, **kv)
+            log_extra.setdefault("kind", "warn")
+            logger.logger.warning(_prefix_if_needed(message, "⚠️ "), exc_info=exc_info, extra=log_extra)
     except Exception:
         # never break caller
         return
