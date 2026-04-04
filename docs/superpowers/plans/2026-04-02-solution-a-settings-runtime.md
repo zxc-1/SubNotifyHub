@@ -7,6 +7,7 @@
 **Architecture:** 本计划只处理 settings runtime 域。`PR-A9` 先拆 binding / reload，`PR-A10` 再拆 rescue / health，并把 `runtime.py` 收回为 facade。执行时配合 @superpowers:test-driven-development 和 @superpowers:verification-before-completion。
 
 **Tech Stack:** Python 3.12, contextvars, asyncio, pydantic settings, pytest
+**Execution Environment:** 先在仓库根目录执行 `python3.12 -m venv .venv && source .venv/bin/activate && python -m pip install -r requirements/requirements-dev.txt`。下文所有 `python3 -m pytest -q ...` 与 `python3 - <<'PY'` 命令都默认在这个已激活的 Python 3.12 dev 环境里运行，不要直接用系统默认 `python3`。
 
 ---
 
@@ -40,7 +41,7 @@ def test_runtime_module_imports_binding_owner() -> None:
 
 - [x] **Step 2: 跑定向测试确认会红**
 
-Run: `pytest -q tests/unit/test_settings_runtime_split.py`
+Run: `python3 -m pytest -q tests/unit/test_settings_runtime_split.py`
 Expected: FAIL
 
 - [x] **Step 3: 写最小实现**
@@ -74,7 +75,7 @@ class SettingsProxy:
 
 - [x] **Step 4: 复跑定向测试**
 
-Run: `pytest -q tests/unit/test_settings_runtime_split.py`
+Run: `python3 -m pytest -q tests/unit/test_settings_runtime_split.py`
 Expected: PASS
 
 - [x] **Step 5: 提交**
@@ -105,7 +106,7 @@ def test_runtime_module_imports_reload_bus() -> None:
 
 - [x] **Step 2: 跑定向测试确认会红**
 
-Run: `pytest -q tests/unit/test_settings_runtime_split.py tests/contract/test_settings_runtime_validity.py`
+Run: `python3 -m pytest -q tests/unit/test_settings_runtime_split.py tests/contract/test_settings_runtime_validity.py`
 Expected: FAIL
 
 - [x] **Step 3: 写最小实现**
@@ -133,7 +134,7 @@ class SettingsBus:
 
 - [x] **Step 4: 复跑 reload 相关回归**
 
-Run: `pytest -q tests/unit/test_settings_runtime_split.py tests/contract/test_settings_runtime_validity.py`
+Run: `python3 -m pytest -q tests/unit/test_settings_runtime_split.py tests/contract/test_settings_runtime_validity.py`
 Expected: PASS
 
 - [x] **Step 5: 提交**
@@ -164,7 +165,7 @@ def test_runtime_module_imports_rescue_builder() -> None:
 
 - [x] **Step 2: 跑定向测试确认会红**
 
-Run: `pytest -q tests/unit/test_settings_runtime_split.py tests/contract/test_settings_runtime_validity.py`
+Run: `python3 -m pytest -q tests/unit/test_settings_runtime_split.py tests/contract/test_settings_runtime_validity.py`
 Expected: FAIL
 
 - [x] **Step 3: 写最小实现**
@@ -189,7 +190,7 @@ def construct_rescue_settings(*, overrides: dict[str, Any] | None = None) -> Set
 
 - [x] **Step 4: 复跑 rescue 相关回归**
 
-Run: `pytest -q tests/unit/test_settings_runtime_split.py tests/contract/test_settings_runtime_validity.py`
+Run: `python3 -m pytest -q tests/unit/test_settings_runtime_split.py tests/contract/test_settings_runtime_validity.py`
 Expected: PASS
 
 - [x] **Step 5: 提交**
@@ -221,7 +222,7 @@ def test_runtime_module_imports_health_state() -> None:
 
 - [x] **Step 2: 跑定向测试确认会红**
 
-Run: `pytest -q tests/unit/test_settings_runtime_split.py tests/unit/test_compat_observability.py`
+Run: `python3 -m pytest -q tests/unit/test_settings_runtime_split.py tests/unit/test_compat_observability.py`
 Expected: FAIL
 
 - [x] **Step 3: 写最小实现**
@@ -246,7 +247,7 @@ def in_safe_mode() -> bool:
 
 - [x] **Step 4: 复跑 settings 全链回归**
 
-Run: `pytest -q tests/unit/test_settings_runtime_split.py tests/contract/test_settings_runtime_validity.py tests/unit/test_compat_observability.py`
+Run: `python3 -m pytest -q tests/unit/test_settings_runtime_split.py tests/contract/test_settings_runtime_validity.py tests/unit/test_compat_observability.py`
 Expected: PASS
 
 - [x] **Step 5: 提交**
@@ -262,6 +263,7 @@ git commit -m "refactor: extract settings runtime health state"
 - Spec: `/Users/dala/Desktop/项目/0322/SubNotifyHub/docs/superpowers/specs/2026-04-02-solution-a-refactor-spec.md`
 - Iteration 1 (`2026-04-03`): Issues Found，旧版把 binding/reload 和 rescue/health 都塞成各一个大 Task。
 - Iteration 2 (`2026-04-03`): Approved，active plan set reviewer 已确认无阻塞性问题。
+- Iteration 3 (`2026-04-03`): Approved，统一补齐 Python 3.12 dev 环境前置与 buildability 约束后，active plan set reviewer 已确认无新的阻塞性问题。
 
 ## Execution Handoff
 

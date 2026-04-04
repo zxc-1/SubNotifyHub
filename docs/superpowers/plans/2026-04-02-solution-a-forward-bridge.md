@@ -7,6 +7,7 @@
 **Architecture:** 本计划只处理 forward bridge 域。`PR-A7` 先拆 auth / subscription routers，`PR-A8` 再拆后台 jobs 与 response presenter。执行时配合 @superpowers:test-driven-development 和 @superpowers:verification-before-completion。
 
 **Tech Stack:** Python 3.12, FastAPI, pytest, forward properties tests
+**Execution Environment:** 先在仓库根目录执行 `python3.12 -m venv .venv && source .venv/bin/activate && python -m pip install -r requirements/requirements-dev.txt`。下文所有 `python3 -m pytest -q ...` 与 `python3 - <<'PY'` 命令都默认在这个已激活的 Python 3.12 dev 环境里运行，不要直接用系统默认 `python3`。
 
 ---
 
@@ -41,7 +42,7 @@ def test_forward_routes_imports_auth_router() -> None:
 
 - [x] **Step 2: 跑定向测试确认当前会红**
 
-Run: `pytest -q tests/unit/test_forward_bridge_route_split.py`
+Run: `python3 -m pytest -q tests/unit/test_forward_bridge_route_split.py`
 Expected: FAIL
 
 - [x] **Step 3: 写最小实现**
@@ -89,7 +90,7 @@ router.include_router(auth_router)
 
 - [x] **Step 4: 复跑 auth 定向回归**
 
-Run: `pytest -q tests/unit/test_forward_bridge_route_split.py tests/property/test_forward_properties.py`
+Run: `python3 -m pytest -q tests/unit/test_forward_bridge_route_split.py tests/property/test_forward_properties.py`
 Expected: PASS
 
 - [x] **Step 5: 提交**
@@ -121,7 +122,7 @@ def test_forward_routes_imports_subscription_router() -> None:
 
 - [x] **Step 2: 跑定向测试确认当前会红**
 
-Run: `pytest -q tests/unit/test_forward_bridge_route_split.py`
+Run: `python3 -m pytest -q tests/unit/test_forward_bridge_route_split.py`
 Expected: FAIL
 
 - [x] **Step 3: 写最小实现**
@@ -172,7 +173,7 @@ async def handle_forward_subscribe(payload: ForwardSubscribePayload):
 
 - [x] **Step 4: 复跑 subscription 回归**
 
-Run: `pytest -q tests/unit/test_forward_bridge_route_split.py tests/property/test_forward_properties.py tests/contract/test_forward_bridge_legacy_attr_boundary.py`
+Run: `python3 -m pytest -q tests/unit/test_forward_bridge_route_split.py tests/property/test_forward_properties.py tests/contract/test_forward_bridge_legacy_attr_boundary.py`
 Expected: PASS
 
 - [x] **Step 5: 提交**
@@ -204,7 +205,7 @@ def test_forward_routes_imports_background_jobs() -> None:
 
 - [x] **Step 2: 跑定向测试确认会红**
 
-Run: `pytest -q tests/unit/test_forward_bridge_route_split.py`
+Run: `python3 -m pytest -q tests/unit/test_forward_bridge_route_split.py`
 Expected: FAIL
 
 - [x] **Step 3: 写最小实现**
@@ -247,7 +248,7 @@ async def ensure_unsub_job(tmdb_id: int, season: Optional[int]) -> None:
 
 - [x] **Step 4: 复跑 forward job 相关回归**
 
-Run: `pytest -q tests/unit/test_forward_bridge_route_split.py tests/property/test_forward_properties.py`
+Run: `python3 -m pytest -q tests/unit/test_forward_bridge_route_split.py tests/property/test_forward_properties.py`
 Expected: PASS
 
 - [x] **Step 5: 提交**
@@ -278,7 +279,7 @@ def test_forward_routes_imports_presenter() -> None:
 
 - [x] **Step 2: 跑定向测试确认当前会红**
 
-Run: `pytest -q tests/unit/test_forward_bridge_route_split.py`
+Run: `python3 -m pytest -q tests/unit/test_forward_bridge_route_split.py`
 Expected: FAIL
 
 - [x] **Step 3: 写最小实现**
@@ -309,7 +310,7 @@ def build_forward_response(ok: bool, message: str = "", data: Any | None = None,
 
 - [x] **Step 4: 复跑 forward 全量相关回归**
 
-Run: `pytest -q tests/unit/test_forward_bridge_route_split.py tests/property/test_forward_properties.py tests/unit/test_unified_config_api.py tests/contract/test_forward_bridge_legacy_attr_boundary.py`
+Run: `python3 -m pytest -q tests/unit/test_forward_bridge_route_split.py tests/property/test_forward_properties.py tests/unit/test_unified_config_api.py tests/contract/test_forward_bridge_legacy_attr_boundary.py`
 Expected: PASS
 
 - [x] **Step 5: 提交**
@@ -325,6 +326,7 @@ git commit -m "refactor: extract forward bridge presenter and thin routes"
 - Spec: `/Users/dala/Desktop/项目/0322/SubNotifyHub/docs/superpowers/specs/2026-04-02-solution-a-refactor-spec.md`
 - Iteration 1 (`2026-04-03`): Issues Found，旧版每个 PR 只有一个大 Task，route / jobs / presenter 一锅端。
 - Iteration 2 (`2026-04-03`): Approved，active plan set reviewer 已确认无阻塞性问题。
+- Iteration 3 (`2026-04-03`): Approved，统一补齐 Python 3.12 dev 环境前置与 buildability 约束后，active plan set reviewer 已确认无新的阻塞性问题。
 
 ## Execution Handoff
 

@@ -7,6 +7,7 @@
 **Architecture:** 本计划只处理 dashboard 域。先单独抽 `load_emby_recent_added(...)`，再拆 `service health + label` helper，最后把 weekly assembler 和 loader 入口收薄。执行时配合 @superpowers:test-driven-development 和 @superpowers:verification-before-completion。
 
 **Tech Stack:** Python 3.12, pytest, FastAPI-side services, structured bizlog
+**Execution Environment:** 先在仓库根目录执行 `python3.12 -m venv .venv && source .venv/bin/activate && python -m pip install -r requirements/requirements-dev.txt`。下文所有 `python3 -m pytest -q ...` 与 `python3 - <<'PY'` 命令都默认在这个已激活的 Python 3.12 dev 环境里运行，不要直接用系统默认 `python3`。
 
 ---
 
@@ -39,7 +40,7 @@ def test_dashboard_loader_imports_emby_provider() -> None:
 
 - [x] **Step 2: 跑定向测试确认当前会红**
 
-Run: `pytest -q tests/unit/test_dashboard_service_loader_refactor.py`
+Run: `python3 -m pytest -q tests/unit/test_dashboard_service_loader_refactor.py`
 Expected: FAIL
 
 - [x] **Step 3: 写最小实现**
@@ -68,7 +69,7 @@ from services.pages.dashboard.providers_emby import load_emby_recent_added
 
 - [x] **Step 4: 复跑 dashboard 定向测试**
 
-Run: `pytest -q tests/unit/test_dashboard_service_loader_refactor.py tests/unit/test_admin_dashboard_api.py`
+Run: `python3 -m pytest -q tests/unit/test_dashboard_service_loader_refactor.py tests/unit/test_dashboard_view_models_pr3.py`
 Expected: PASS
 
 - [x] **Step 5: 提交**
@@ -100,7 +101,7 @@ def test_dashboard_loader_no_longer_owns_health_and_label_helpers() -> None:
 
 - [x] **Step 2: 跑定向测试确认未拆分前会红**
 
-Run: `pytest -q tests/unit/test_dashboard_service_loader_refactor.py`
+Run: `python3 -m pytest -q tests/unit/test_dashboard_service_loader_refactor.py`
 Expected: FAIL
 
 - [x] **Step 3: 写最小实现**
@@ -111,25 +112,11 @@ from __future__ import annotations
 
 from typing import Any
 
-from core.logging import get_logger
-
-logger = get_logger(__name__)
-
-
 def get_service_health(services: Any, name: str) -> dict[str, Any]:
-    try:
-        if isinstance(services, dict):
-            value = services.get(name)
-            if isinstance(value, dict):
-                return value
-    except Exception:
-        logger.warn_once(
-            "⚠️ 已忽略异常并继续执行：service health 读取发生异常，已降级继续（不影响主流程）。建议：如频繁出现请检查 dashboard_health 结构。",
-            key=f"ignored:dashboard_service_health:{name}",
-            site="dashboard.providers_health.get_service_health",
-            exc_info=True,
-        )
-    return {}
+    if not isinstance(services, dict):
+        return {}
+    value = services.get(name)
+    return value if isinstance(value, dict) else {}
 
 
 # services/pages/dashboard/assemblers.py
@@ -156,7 +143,7 @@ def build_service_label(*, configured: bool, ok: bool, latency_ms: int = 0, err:
 
 - [x] **Step 4: 复跑 dashboard health 回归**
 
-Run: `pytest -q tests/unit/test_dashboard_service_loader_refactor.py tests/unit/test_dashboard_health_service.py`
+Run: `python3 -m pytest -q tests/unit/test_dashboard_service_loader_refactor.py tests/unit/test_dashboard_view_models_pr3.py tests/unit/test_dashboard_services_usecase.py`
 Expected: PASS
 
 - [x] **Step 5: 提交**
@@ -186,7 +173,7 @@ def test_dashboard_loader_no_longer_owns_weekly_assembler() -> None:
 
 - [x] **Step 2: 跑定向测试确认当前会红**
 
-Run: `pytest -q tests/unit/test_dashboard_service_loader_refactor.py`
+Run: `python3 -m pytest -q tests/unit/test_dashboard_service_loader_refactor.py`
 Expected: FAIL
 
 - [x] **Step 3: 写最小实现**
@@ -196,8 +183,8 @@ Expected: FAIL
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from core.time import parse_iso_datetime_utc
-from services.pages.dashboard.vm_types import WeeklyVM
+from core.time_utils import parse_iso_datetime_utc
+from services.pages.view_models import WeeklyVM
 
 
 def build_weekly_from_recent_items(recent_items: list[Any]) -> WeeklyVM:
@@ -227,7 +214,7 @@ def build_weekly_from_recent_items(recent_items: list[Any]) -> WeeklyVM:
 
 - [x] **Step 4: 复跑 dashboard 全量相关回归**
 
-Run: `pytest -q tests/unit/test_dashboard_service_loader_refactor.py tests/unit/test_admin_dashboard_api.py tests/unit/test_dashboard_health_service.py`
+Run: `python3 -m pytest -q tests/unit/test_dashboard_service_loader_refactor.py tests/unit/test_dashboard_view_models_pr3.py tests/unit/test_dashboard_services_usecase.py`
 Expected: PASS
 
 - [x] **Step 5: 提交**
@@ -243,6 +230,7 @@ git commit -m "refactor: thin dashboard loader orchestration"
 - Spec: `/Users/dala/Desktop/项目/0322/SubNotifyHub/docs/superpowers/specs/2026-04-02-solution-a-refactor-spec.md`
 - Iteration 1 (`2026-04-03`): Issues Found，旧版只有一个大 Task，Step 3 同时拆 provider、health、assembler。
 - Iteration 2 (`2026-04-03`): Approved，active plan set reviewer 已确认无阻塞性问题。
+- Iteration 3 (`2026-04-03`): Approved，统一补齐 Python 3.12 dev 环境前置与 buildability 约束后，active plan set reviewer 已确认无新的阻塞性问题。
 
 ## Execution Handoff
 

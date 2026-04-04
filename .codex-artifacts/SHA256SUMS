@@ -1,0 +1,11 @@
+54df0a4b2d48f9d0a6d05aa5f35fb76a9465556487f1bb9963992423ed4ed942  .codex-artifacts/DELIVERY.md
+31cb4dbbad544304eed9498a9036d1bf71437341a3e1e965692ac38d5074d15c  .codex-artifacts/solution-a-rollout-finish-pr.md
+a4f489d3972b2651d623b1c5dc5552bffa9d99979a6b66942ff0f3e0cc1e5cc9  .codex-artifacts/push-solution-a-rollout-finish.sh
+899f076a59cc297a84c19e2610e7160caea55380e8ccb25ebef309f9c577d768  .codex-artifacts/import-solution-a-rollout-finish.sh
+52b6817bd134668735a38238c6a912959ad132abef2821f323e2f36ca120e26c  .codex-artifacts/generate-solution-a-rollout-manifest.sh
+3b2f14edd4206d2905e2ee72acb25873836cd27d3e32340d0341752a59a73750  .codex-artifacts/report-solution-a-rollout-status.sh
+1000ed663348b10cd5dfdb7586e2d6b1d0b527f6d79d0a8de62f6516831108d2  .codex-artifacts/smoke-test-solution-a-rollout-archive.sh
+e0a2c059daf9918d8d723faa47df8c786890e084516b705c96d56d6707b473a0  .codex-artifacts/smoke-test-solution-a-rollout-import.sh
+9c90780d33bdc60289cd557b1bbf9754c17b97839f815ac6da0f25ec4f43feb7  .codex-artifacts/verify-solution-a-rollout-artifacts.sh
+e91e8dcd41006ba93270aa40171f42a54662504ba45d36539c7beab45fb76882  .codex-artifacts/pack-solution-a-rollout-delivery.sh
+6675db6baf60e1dda69ca39af4dce5201a46b65527ff22b0f66ffeb839f883f0  .codex-artifacts/refresh-solution-a-rollout-artifacts.sh

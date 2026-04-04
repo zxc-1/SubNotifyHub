@@ -7,6 +7,7 @@
 **Architecture:** 本计划只处理 storage migration 域。`PR-A11` 先建 registry 骨架，`PR-A12` 拆 `share_map / offline`，`PR-A13` 拆 `hotlist / failed_updates` 并收薄 `schema.py`。执行时配合 @superpowers:test-driven-development 和 @superpowers:verification-before-completion。
 
 **Tech Stack:** Python 3.12, SQLite, pytest, migration regression tests
+**Execution Environment:** 先在仓库根目录执行 `python3.12 -m venv .venv && source .venv/bin/activate && python -m pip install -r requirements/requirements-dev.txt`。下文所有 `python3 -m pytest -q ...` 与 `python3 - <<'PY'` 命令都默认在这个已激活的 Python 3.12 dev 环境里运行，不要直接用系统默认 `python3`。
 
 ---
 
@@ -39,7 +40,7 @@ def test_storage_migration_registry_has_domain_keys() -> None:
 
 - [x] **Step 2: 跑定向测试确认当前会红**
 
-Run: `pytest -q tests/unit/test_storage_migration_registry.py`
+Run: `python3 -m pytest -q tests/unit/test_storage_migration_registry.py`
 Expected: FAIL
 
 - [x] **Step 3: 写最小实现**
@@ -65,7 +66,7 @@ MIGRATION_REGISTRY: dict[str, tuple[MigrationFn, ...]] = {
 
 - [x] **Step 4: 复跑 registry skeleton 测试**
 
-Run: `pytest -q tests/unit/test_storage_migration_registry.py`
+Run: `python3 -m pytest -q tests/unit/test_storage_migration_registry.py`
 Expected: PASS
 
 - [x] **Step 5: 提交**
@@ -96,7 +97,7 @@ def test_schema_module_imports_share_map_migrations() -> None:
 
 - [x] **Step 2: 跑定向测试确认当前会红**
 
-Run: `pytest -q tests/unit/test_storage_migration_registry.py tests/unit/test_share_map_compatibility_observability_prc.py`
+Run: `python3 -m pytest -q tests/unit/test_storage_migration_registry.py tests/unit/test_share_map_compatibility_observability_prc.py`
 Expected: FAIL
 
 - [x] **Step 3: 写最小实现**
@@ -128,7 +129,7 @@ def ensure_share_map_columns(conn) -> None:
 
 - [x] **Step 4: 复跑 share_map 相关回归**
 
-Run: `pytest -q tests/unit/test_storage_migration_registry.py tests/unit/test_share_map_compatibility_observability_prc.py tests/unit/test_storage_schema_pr5.py`
+Run: `python3 -m pytest -q tests/unit/test_storage_migration_registry.py tests/unit/test_share_map_compatibility_observability_prc.py tests/unit/test_storage_schema_pr5.py`
 Expected: PASS
 
 - [x] **Step 5: 提交**
@@ -160,7 +161,7 @@ def test_schema_module_imports_offline_migrations() -> None:
 
 - [x] **Step 2: 跑定向测试确认当前会红**
 
-Run: `pytest -q tests/unit/test_storage_migration_registry.py tests/unit/test_storage_schema_pr5.py`
+Run: `python3 -m pytest -q tests/unit/test_storage_migration_registry.py tests/unit/test_storage_schema_pr5.py`
 Expected: FAIL
 
 - [x] **Step 3: 写最小实现**
@@ -192,7 +193,7 @@ def migrate_pending_offline_dup_columns(conn) -> None:
 
 - [x] **Step 4: 复跑 offline 相关回归**
 
-Run: `pytest -q tests/unit/test_storage_migration_registry.py tests/unit/test_storage_schema_pr5.py`
+Run: `python3 -m pytest -q tests/unit/test_storage_migration_registry.py tests/unit/test_storage_schema_pr5.py`
 Expected: PASS
 
 - [x] **Step 5: 提交**
@@ -224,7 +225,7 @@ def test_schema_module_imports_hotlist_migrations() -> None:
 
 - [x] **Step 2: 跑定向测试确认当前会红**
 
-Run: `pytest -q tests/unit/test_storage_migration_registry.py tests/unit/test_webhook_outbox_shadow_migration.py`
+Run: `python3 -m pytest -q tests/unit/test_storage_migration_registry.py tests/unit/test_webhook_outbox_shadow_migration.py`
 Expected: FAIL
 
 - [x] **Step 3: 写最小实现**
@@ -251,7 +252,7 @@ def migrate_hotlist_auto_state(conn) -> None:
 
 - [x] **Step 4: 复跑 hotlist 相关回归**
 
-Run: `pytest -q tests/unit/test_storage_migration_registry.py tests/unit/test_webhook_outbox_shadow_migration.py`
+Run: `python3 -m pytest -q tests/unit/test_storage_migration_registry.py tests/unit/test_webhook_outbox_shadow_migration.py`
 Expected: PASS
 
 - [x] **Step 5: 提交**
@@ -282,7 +283,7 @@ def test_schema_module_imports_failed_update_migrations() -> None:
 
 - [x] **Step 2: 跑定向测试确认当前会红**
 
-Run: `pytest -q tests/unit/test_storage_migration_registry.py tests/unit/test_webhook_outbox_shadow_migration.py`
+Run: `python3 -m pytest -q tests/unit/test_storage_migration_registry.py tests/unit/test_webhook_outbox_shadow_migration.py`
 Expected: FAIL
 
 - [x] **Step 3: 写最小实现**
@@ -302,7 +303,7 @@ def migrate_failed_update_columns(conn) -> None:
 
 - [x] **Step 4: 复跑 failed_update 相关回归**
 
-Run: `pytest -q tests/unit/test_storage_migration_registry.py tests/unit/test_webhook_outbox_shadow_migration.py`
+Run: `python3 -m pytest -q tests/unit/test_storage_migration_registry.py tests/unit/test_webhook_outbox_shadow_migration.py`
 Expected: PASS
 
 - [x] **Step 5: 提交**
@@ -327,12 +328,13 @@ from pathlib import Path
 def test_schema_module_only_wires_migration_registry() -> None:
     text = Path("tg_bot/storage/schema.py").read_text(encoding="utf-8")
     assert "ensure_migration_markers" in text
-    assert "for migration in MIGRATION_REGISTRY" in text
+    assert "for migration_group in MIGRATION_REGISTRY.values()" in text
+    assert "for migration in migration_group" in text
 ```
 
 - [x] **Step 2: 跑定向测试确认 `schema.py` 仍然过胖**
 
-Run: `pytest -q tests/unit/test_storage_migration_registry.py`
+Run: `python3 -m pytest -q tests/unit/test_storage_migration_registry.py`
 Expected: FAIL
 
 - [x] **Step 3: 写最小实现**
@@ -351,7 +353,7 @@ def ensure_migration_markers(conn: sqlite3.Connection) -> None:
 
 - [x] **Step 4: 复跑 storage 全链回归**
 
-Run: `pytest -q tests/unit/test_storage_migration_registry.py tests/unit/test_storage_schema_pr5.py tests/unit/test_share_map_compatibility_observability_prc.py tests/unit/test_webhook_outbox_shadow_migration.py`
+Run: `python3 -m pytest -q tests/unit/test_storage_migration_registry.py tests/unit/test_storage_schema_pr5.py tests/unit/test_share_map_compatibility_observability_prc.py tests/unit/test_webhook_outbox_shadow_migration.py`
 Expected: PASS
 
 - [x] **Step 5: 提交**
@@ -367,6 +369,7 @@ git commit -m "refactor: thin tg storage schema migration entrypoint"
 - Spec: `/Users/dala/Desktop/项目/0322/SubNotifyHub/docs/superpowers/specs/2026-04-02-solution-a-refactor-spec.md`
 - Iteration 1 (`2026-04-03`): Issues Found，旧版一次 task 同时拆 `share_map / offline` 或 `hotlist / failed_updates`，颗粒度仍然过粗。
 - Iteration 2 (`2026-04-03`): Approved，active plan set reviewer 已确认无阻塞性问题。
+- Iteration 3 (`2026-04-03`): Approved，统一补齐 Python 3.12 dev 环境前置、Task 6 wiring 断言与 buildability 约束后，active plan set reviewer 已确认无新的阻塞性问题。
 
 ## Execution Handoff
 

@@ -2,12 +2,18 @@ from __future__ import annotations
 
 import sys
 import types
+from pathlib import Path
 
 import pytest
 
 from web_access.executors.stealth_backends import build_stealth_backend
 from web_access.models import AccessPolicy, PageRequest
 from web_access.sessions import SessionContext
+
+
+def test_cloak_backend_removed_from_broad_exception_baseline() -> None:
+    baseline = Path("tools/baselines/broad_exception_paths.txt").read_text(encoding="utf-8").splitlines()
+    assert "web_access/executors/stealth_backends/cloak_backend.py::run" not in baseline
 
 
 class _FakeLocator:
