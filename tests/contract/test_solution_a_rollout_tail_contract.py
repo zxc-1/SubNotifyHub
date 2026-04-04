@@ -1,11 +1,7 @@
 from pathlib import Path
 
-
 ROOT_DIR = Path(__file__).resolve().parents[2]
-PR_A2_PLAN = (
-    ROOT_DIR
-    / "docs/superpowers/plans/2026-04-02-solution-a-shared-degraded-semantics.md"
-)
+PR_A2_PLAN = ROOT_DIR / "docs/superpowers/plans/2026-04-02-solution-a-shared-degraded-semantics.md"
 PR_DRAFT = ROOT_DIR / ".codex-artifacts/solution-a-rollout-finish-pr.md"
 REFRESH_SCRIPT = ROOT_DIR / ".codex-artifacts/refresh-solution-a-rollout-artifacts.sh"
 IMPORT_SCRIPT = ROOT_DIR / ".codex-artifacts/import-solution-a-rollout-finish.sh"
@@ -46,7 +42,7 @@ def test_import_script_fetches_head_into_local_import_branch() -> None:
 
     assert 'git fetch "${BUNDLE_PATH}" HEAD' in script_text
     assert 'git switch -C "${IMPORT_BRANCH}" FETCH_HEAD' in script_text
-    assert 'codex/solution-a-rollout-finish' not in script_text
+    assert "codex/solution-a-rollout-finish" not in script_text
 
 
 def test_push_script_pushes_current_branch_instead_of_rollout_alias() -> None:
@@ -54,7 +50,7 @@ def test_push_script_pushes_current_branch_instead_of_rollout_alias() -> None:
 
     assert 'CURRENT_BRANCH="$(git rev-parse --abbrev-ref HEAD)"' in script_text
     assert 'git push -u origin "${CURRENT_BRANCH}"' in script_text
-    assert 'codex/solution-a-rollout-finish' not in script_text
+    assert "codex/solution-a-rollout-finish" not in script_text
 
 
 def test_delivery_artifacts_doc_no_longer_requires_rollout_alias_branch() -> None:

@@ -1,9 +1,13 @@
 from __future__ import annotations
 
 import asyncio
+from pathlib import Path
 from types import ModuleType
 
 from tests.unit.test_app_dispatch_message_live_helpers_pr106 import _load_dispatch_message_with_fake_helper_modules
+
+ROOT = Path(__file__).resolve().parents[2]
+MODULE_PATH = ROOT / "tg_bot/app/dispatch_message.py"
 
 
 def test_dispatch_message_pending_rule_input_uses_direct_storage_submodule(monkeypatch) -> None:
@@ -111,7 +115,7 @@ def test_dispatch_message_pending_rule_input_uses_direct_storage_submodule(monke
 
 
 def test_dispatch_message_source_does_not_keep_storage_package_root_import_for_pending_rule_input() -> None:
-    source = __import__("pathlib").Path("/Users/dala/Desktop/项目/0322/SubNotifyHub/tg_bot/app/dispatch_message.py").read_text(encoding="utf-8")
+    source = MODULE_PATH.read_text(encoding="utf-8")
 
     assert "from tg_bot.storage import delete_pending_rule_input, get_pending_rule_input" not in source
     assert "from tg_bot.storage import delete_pending_rule_input" not in source
