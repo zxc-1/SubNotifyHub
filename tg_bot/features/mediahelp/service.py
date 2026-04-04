@@ -10,7 +10,9 @@ from types import ModuleType
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    kb_back_to_link = None
+    from .ui import kb_back_to_link as kb_back_to_link
+
+    __all__: list[str] = []
 
 
 def _handlers_module() -> ModuleType:
@@ -28,7 +30,8 @@ def _handler_exports() -> list[str]:
     return [name for name in dir(_handlers_module()) if not name.startswith("_")]
 
 
-__all__ = [*_handler_exports(), "kb_back_to_link"]
+if not TYPE_CHECKING:
+    __all__ = [*_handler_exports(), "kb_back_to_link"]
 
 
 def __getattr__(name: str):

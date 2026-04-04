@@ -384,8 +384,8 @@ async def process_http_other_callback(cb: Dict[str, Any]) -> None:
 
     if action == "plan":
         await tg_answer_callback(cbid, "")
-        sel_now: Set[int] = set(meta.get("sel") or set())
-        text = build_plan_text(urls, sel_now)
+        selected_now: Set[int] = set(meta.get("sel") or set())
+        text = build_plan_text(urls, selected_now)
         kb = build_plan_keyboard(tok)
         try:
             await tg_edit_message_kb(chat_id, message_id, text, reply_markup=kb)

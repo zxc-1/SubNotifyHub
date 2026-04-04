@@ -471,14 +471,15 @@ class ContextIndentFilter(logging.Filter):
     """Inject business indentation level into every log record."""
 
     def filter(self, record: logging.LogRecord) -> bool:
-        if not hasattr(record, "indent") or getattr(record, "indent", None) is None:
-            record.indent = get_indent()
+        record_any = record
+        if not hasattr(record_any, "indent") or getattr(record_any, "indent", None) is None:
+            record_any.__dict__["indent"] = get_indent()
         else:
             try:
-                if int(record.indent or 0) == 0:
-                    record.indent = get_indent()
+                if int(getattr(record_any, "indent", 0) or 0) == 0:
+                    record_any.__dict__["indent"] = get_indent()
             except Exception:
-                record.indent = get_indent()
+                record_any.__dict__["indent"] = get_indent()
         return True
 
 

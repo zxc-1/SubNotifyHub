@@ -139,7 +139,11 @@ def load_admin_credentials(settings=None) -> Optional[Tuple[str, str]]:
     rec = load_admin_record(settings=settings)
     if not rec:
         return None
-    return rec.get("username"), rec.get("password_hash")
+    username = str(rec.get("username") or "")
+    password_hash = str(rec.get("password_hash") or "")
+    if not username or not password_hash:
+        return None
+    return username, password_hash
 
 
 def save_admin_credentials(

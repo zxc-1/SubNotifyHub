@@ -14,7 +14,7 @@ import hashlib
 import json
 import re
 from collections import deque
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple, cast
 
 from core.cache import TTLCache
 from core.logging import get_biz_logger
@@ -232,8 +232,8 @@ def _get_share115_semaphore() -> asyncio.Semaphore:
         biz.detail("获取并发限制失败", 错误=type(e).__name__)
         n = 4
     n = max(1, min(32, int(n)))
-    st = loop_local("share115:global_sem", lambda: {"sem": None, "n": 0})
-    sem = st.get("sem")
+    st = cast(dict[str, Any], loop_local("share115:global_sem", lambda: {"sem": None, "n": 0}))
+    sem = cast(asyncio.Semaphore | None, st.get("sem"))
     if sem is None or int(st.get("n", 0) or 0) != n:
         sem = asyncio.Semaphore(n)
         st["sem"] = sem
@@ -249,8 +249,8 @@ def _get_share115_rate_limiter() -> AsyncRateLimiter:
         biz.detail("获取速率限制间隔失败", 错误=type(e).__name__)
         ms = 0
     ms = max(0, min(2000, int(ms)))
-    st = loop_local("share115:min_interval", lambda: {"rl": None, "ms": 0})
-    rl = st.get("rl")
+    st = cast(dict[str, Any], loop_local("share115:min_interval", lambda: {"rl": None, "ms": 0}))
+    rl = cast(AsyncRateLimiter | None, st.get("rl"))
     if rl is None or int(st.get("ms", 0) or 0) != ms:
         rl = AsyncRateLimiter(ms)
         st["rl"] = rl

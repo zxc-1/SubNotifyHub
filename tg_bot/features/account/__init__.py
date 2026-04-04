@@ -9,7 +9,13 @@ from __future__ import annotations
 
 from importlib import import_module
 from types import ModuleType
-from typing import Optional
+from typing import TYPE_CHECKING, Optional
+
+if TYPE_CHECKING:
+    from .callbacks import ACC_CB_PREFIX as ACC_CB_PREFIX
+    from .callbacks import process_account_callback as process_account_callback
+    from .handlers import send_account_panel as send_account_panel
+    from .views import mediahelp_need_config_or_relogin_msg as mediahelp_need_config_or_relogin_msg
 
 
 def _callbacks_module() -> ModuleType:

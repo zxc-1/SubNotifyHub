@@ -12,6 +12,11 @@ Prefer importing from the specific submodule for clarity.
 from __future__ import annotations
 
 from importlib import import_module
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from .client import Cloud115Client as Cloud115Client
+    from .client import Cloud115Item as Cloud115Item
 
 __all__ = ["Cloud115Client", "Cloud115Item"]
 

@@ -15,6 +15,37 @@ All public functions are re-exported here for backward compatibility.
 from __future__ import annotations
 
 from importlib import import_module
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from . import hints_core as _hints_core
+    from . import hints_detection as _hints_detection
+    from . import hints_episode as _hints_episode
+    from . import hints_extraction as _hints_extraction
+    from . import hints_subtitle as _hints_subtitle
+    from . import hints_validation as _hints_validation
+
+    _is_garbage_hint = _hints_validation._is_garbage_hint
+    _is_generic_share_title = _hints_validation._is_generic_share_title
+    _fast_hint_strong = _hints_validation._fast_hint_strong
+    clean_hints = _hints_validation.clean_hints
+    pick_best_hint = _hints_validation.pick_best_hint
+    _detect_multi_season_markers = _hints_detection._detect_multi_season_markers
+    _detect_mixed_content = _hints_detection._detect_mixed_content
+    _detect_part_markers = _hints_detection._detect_part_markers
+    _detect_regional_version = _hints_detection._detect_regional_version
+    _extract_share_fragment_hint = _hints_extraction._extract_share_fragment_hint
+    _extract_batch_title = _hints_extraction._extract_batch_title
+    _extract_strict_year = _hints_extraction._extract_strict_year
+    _prioritize_video_samples = _hints_extraction._prioritize_video_samples
+    _extract_episode_set = _hints_episode._extract_episode_set
+    SubtitleGroupInfo = _hints_subtitle.SubtitleGroupInfo
+    SUBTITLE_GROUPS = _hints_subtitle.SUBTITLE_GROUPS
+    detect_subtitle_group = _hints_subtitle.detect_subtitle_group
+    extract_all_subtitle_groups = _hints_subtitle.extract_all_subtitle_groups
+    get_subtitle_group_quality_score = _hints_subtitle.get_subtitle_group_quality_score
+    is_anime_subtitle_group = _hints_subtitle.is_anime_subtitle_group
+    build_hint_pack = _hints_core.build_hint_pack
 
 __all__ = [
     # Validation

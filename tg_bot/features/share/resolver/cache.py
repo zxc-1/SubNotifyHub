@@ -8,6 +8,10 @@ from __future__ import annotations
 
 from importlib import import_module
 from types import ModuleType
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    __all__: list[str] = []
 
 
 def _impl_module() -> ModuleType:
@@ -22,7 +26,8 @@ def _impl_exports() -> list[str]:
     return [name for name in dir(impl) if not name.startswith("__")]
 
 
-__all__ = _impl_exports()
+if not TYPE_CHECKING:
+    __all__ = _impl_exports()
 
 
 def __getattr__(name: str):

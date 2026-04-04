@@ -158,10 +158,11 @@ jobs:
         with:
           node-version: "20"
           cache: "npm"
+          cache-dependency-path: package-lock.json
 
       - name: Pyright (type gate)
         run: |
-          npm i -D pyright
+          npm ci
           npx pyright
 
   tests_fast:

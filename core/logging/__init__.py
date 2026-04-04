@@ -17,6 +17,59 @@ from __future__ import annotations
 
 import logging
 from importlib import import_module
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from . import best_effort as _best_effort
+    from . import bizlog as _bizlog
+    from . import bizlogger_adapter as _bizlogger_adapter
+    from . import logctx as _logctx
+    from . import logging_setup as _logging_setup
+
+    best_effort_log = _best_effort.best_effort_log
+    BizLogger = _bizlog.BizLogger
+    _should_log_item = _bizlog._should_log_item
+    _stack_var = _bizlog._stack_var
+    _throttle_map = _bizlog._throttle_map
+    _top = _bizlog._top
+    get_biz_logger = _bizlog.get_biz_logger
+    is_detail_enabled = _bizlog.is_detail_enabled
+    BizLoggerAdapter = _bizlogger_adapter.BizLoggerAdapter
+    get_biz_logger_adapter = _bizlogger_adapter.get_biz_logger_adapter
+    get_indent = _logctx.get_indent
+    get_kind = _logctx.get_kind
+    get_parent_span_id = _logctx.get_parent_span_id
+    get_phase = _logctx.get_phase
+    get_req_method = _logctx.get_req_method
+    get_req_path = _logctx.get_req_path
+    get_span_id = _logctx.get_span_id
+    get_step = _logctx.get_step
+    get_trace_id = _logctx.get_trace_id
+    inc_indent = _logctx.inc_indent
+    is_user_path = _logctx.is_user_path
+    set_indent = _logctx.set_indent
+    set_kind = _logctx.set_kind
+    set_phase = _logctx.set_phase
+    set_request = _logctx.set_request
+    set_span = _logctx.set_span
+    set_step = _logctx.set_step
+    set_trace_id = _logctx.set_trace_id
+    _ANSI = _logging_setup._ANSI
+    _KIND_COLORS = _logging_setup._KIND_COLORS
+    AutoKVFilter = _logging_setup.AutoKVFilter
+    BizTextFormatter = _logging_setup.BizTextFormatter
+    ContextFlowFilter = _logging_setup.ContextFlowFilter
+    ContextIndentFilter = _logging_setup.ContextIndentFilter
+    ContextKindFilter = _logging_setup.ContextKindFilter
+    ContextSpanFilter = _logging_setup.ContextSpanFilter
+    ContextTraceFilter = _logging_setup.ContextTraceFilter
+    JsonLineFormatter = _logging_setup.JsonLineFormatter
+    _style = _logging_setup._style
+    get_kind_colors = _logging_setup.get_kind_colors
+    init_logging = _logging_setup.init_logging
+    log_fetch = _logging_setup.log_fetch
+    log_ok = _logging_setup.log_ok
+    log_run = _logging_setup.log_run
 
 # Alias for convenience
 logctx = None  # Module-level marker, actual functions are exported above

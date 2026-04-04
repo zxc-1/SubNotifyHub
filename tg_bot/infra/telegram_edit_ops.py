@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from importlib import import_module
-from typing import Any, Dict, Optional
+from typing import TYPE_CHECKING, Any, Dict, Optional
 
 from core.logging import get_biz_logger
 
@@ -15,13 +15,20 @@ core_api = _TelegramApiProxy()
 
 biz = get_biz_logger(__name__)
 
+if TYPE_CHECKING:
+    from tg_bot.infra.telegram_api import TextLike as TelegramTextLike
+    from tg_bot.infra.telegram_api import _EditMessageInput as EditMessageInput
+else:
+    TelegramTextLike = Any
+    EditMessageInput = Any
+
 
 def normalize_edit_input(
     chat_id: int,
     message_id: int,
-    text: core_api.TextLike,
+    text: TelegramTextLike,
     reply_markup: Optional[Dict[str, Any]] = None,
-) -> core_api._EditMessageInput:
+) -> EditMessageInput:
     text2, rm2 = core_api._coerce_text_and_markup(text, reply_markup)
     return core_api._EditMessageInput(
         chat_id=int(chat_id or 0),
@@ -31,7 +38,7 @@ def normalize_edit_input(
     )
 
 
-def edit_text_payload(request: core_api._EditMessageInput) -> Dict[str, Any]:
+def edit_text_payload(request: EditMessageInput) -> Dict[str, Any]:
     payload: Dict[str, Any] = {
         "chat_id": request.chat_id,
         "message_id": request.message_id,
@@ -45,7 +52,7 @@ def edit_text_payload(request: core_api._EditMessageInput) -> Dict[str, Any]:
     return payload
 
 
-def edit_caption_payload(request: core_api._EditMessageInput) -> Dict[str, Any]:
+def edit_caption_payload(request: EditMessageInput) -> Dict[str, Any]:
     payload: Dict[str, Any] = {
         "chat_id": request.chat_id,
         "message_id": request.message_id,
@@ -64,7 +71,7 @@ def edit_completed(response: Optional[Dict[str, Any]]) -> bool:
     return "message is not modified" in str(response.get("description") or "").lower()
 
 
-async def try_primary_edit(request: core_api._EditMessageInput) -> Optional[Dict[str, Any]]:
+async def try_primary_edit(request: EditMessageInput) -> Optional[Dict[str, Any]]:
     return await core_api._tg_call_json_ordered(
         request.chat_id,
         "editMessageText",
@@ -72,7 +79,7 @@ async def try_primary_edit(request: core_api._EditMessageInput) -> Optional[Dict
     )
 
 
-async def try_markup_edit(request: core_api._EditMessageInput, *, detail_message: str) -> bool:
+async def try_markup_edit(request: EditMessageInput, *, detail_message: str) -> bool:
     try:
         response = await core_api._tg_call_json_ordered(
             request.chat_id,
@@ -85,11 +92,11 @@ async def try_markup_edit(request: core_api._EditMessageInput, *, detail_message
     return edit_completed(response)
 
 
-async def fallback_send_new_message(request: core_api._EditMessageInput) -> None:
+async def fallback_send_new_message(request: EditMessageInput) -> None:
     await core_api.tg_send_message(request.chat_id, request.text, reply_markup=request.reply_markup)
 
 
-async def tg_edit_message(chat_id: int, message_id: int, text: core_api.TextLike) -> None:
+async def tg_edit_message(chat_id: int, message_id: int, text: TelegramTextLike) -> None:
     if not chat_id:
         return
     request = normalize_edit_input(chat_id, message_id, text)
@@ -119,7 +126,7 @@ async def tg_edit_message(chat_id: int, message_id: int, text: core_api.TextLike
 async def tg_edit_message_kb(
     chat_id: int,
     message_id: int,
-    text: core_api.TextLike,
+    text: TelegramTextLike,
     reply_markup: Optional[Dict[str, Any]] = None,
 ) -> None:
     if not chat_id:
@@ -146,7 +153,7 @@ async def tg_edit_message_kb(
 async def tg_edit_message_caption_kb(
     chat_id: int,
     message_id: int,
-    text: core_api.TextLike,
+    text: TelegramTextLike,
     reply_markup: Optional[Dict[str, Any]] = None,
 ) -> None:
     if not chat_id:
@@ -214,7 +221,7 @@ async def tg_edit_message_caption_kb(
     await core_api.tg_send_message(chat_id, text2, reply_markup=rm2)
 
 
-async def tg_edit_message_caption_clear_kb(chat_id: int, message_id: int, text: core_api.TextLike) -> None:
+async def tg_edit_message_caption_clear_kb(chat_id: int, message_id: int, text: TelegramTextLike) -> None:
     try:
         await tg_clear_keyboard(chat_id, message_id)
     except Exception:
@@ -222,7 +229,7 @@ async def tg_edit_message_caption_clear_kb(chat_id: int, message_id: int, text: 
     await tg_edit_message_caption_kb(chat_id, message_id, text, reply_markup={"inline_keyboard": []})
 
 
-async def tg_edit_message_clear_kb(chat_id: int, message_id: int, text: core_api.TextLike) -> None:
+async def tg_edit_message_clear_kb(chat_id: int, message_id: int, text: TelegramTextLike) -> None:
     try:
         await tg_clear_keyboard(chat_id, message_id)
     except Exception:

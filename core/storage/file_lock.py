@@ -39,6 +39,16 @@ def _warn_no_lock_once(reason: str) -> None:
         )
 
 
+def _msvcrt_lock(file_obj, mode_name: str) -> None:
+    import msvcrt  # type: ignore
+
+    locking = getattr(msvcrt, "locking", None)
+    mode = getattr(msvcrt, mode_name, None)
+    if not callable(locking) or not isinstance(mode, int):
+        raise AttributeError(f"msvcrt.{mode_name} unavailable")
+    locking(file_obj.fileno(), mode, 1)
+
+
 @contextmanager
 def file_lock(lock_path: Path, *, timeout_sec: float = 10.0) -> Iterator[None]:
     """Acquire an exclusive advisory lock on ``lock_path`` (best-effort).
@@ -79,7 +89,6 @@ def file_lock(lock_path: Path, *, timeout_sec: float = 10.0) -> Iterator[None]:
         except Exception as e_fcntl:
             # 2) Windows msvcrt locking on first byte
             try:
-                import msvcrt  # type: ignore
 
                 # Ensure file has at least 1 byte so we can lock that region.
                 try:
@@ -103,12 +112,12 @@ def file_lock(lock_path: Path, *, timeout_sec: float = 10.0) -> Iterator[None]:
                 start = time.monotonic()
                 while True:
                     try:
-                        msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+                        _msvcrt_lock(f, "LK_NBLCK")
                         mode = "msvcrt"
                         break
                     except OSError:
                         if (time.monotonic() - start) >= float(timeout_sec):
-                            msvcrt.locking(f.fileno(), msvcrt.LK_LOCK, 1)
+                            _msvcrt_lock(f, "LK_LOCK")
                             mode = "msvcrt"
                             break
                         time.sleep(0.05)
@@ -133,8 +142,6 @@ def file_lock(lock_path: Path, *, timeout_sec: float = 10.0) -> Iterator[None]:
                     )
             elif mode == "msvcrt":
                 try:
-                    import msvcrt  # type: ignore
-
                     try:
                         f.seek(0)
                     except (OSError, ValueError) as e:
@@ -142,7 +149,7 @@ def file_lock(lock_path: Path, *, timeout_sec: float = 10.0) -> Iterator[None]:
                             f"⚠️ 非关键异常已忽略：msvcrt 文件指针重置失败（已忽略）：路径={lock_path}，原因={type(e).__name__}。"
                             "建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。"
                         )
-                    msvcrt.locking(f.fileno(), msvcrt.LK_UNLCK, 1)
+                    _msvcrt_lock(f, "LK_UNLCK")
                 except (OSError, ValueError) as e:
                     biz.warn_once(
                         f"⚠️ 非关键异常已忽略：msvcrt 文件锁释放失败（已忽略）：路径={lock_path}，原因={type(e).__name__}。"

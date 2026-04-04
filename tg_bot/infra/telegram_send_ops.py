@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from importlib import import_module
-from typing import Any, Dict, Optional
+from typing import TYPE_CHECKING, Any, Dict, Optional
 
 from core.logging import get_biz_logger
 
@@ -15,10 +15,15 @@ core_api = _TelegramApiProxy()
 
 biz = get_biz_logger(__name__)
 
+if TYPE_CHECKING:
+    from tg_bot.infra.telegram_api import TextLike as TelegramTextLike
+else:
+    TelegramTextLike = Any
+
 
 async def tg_send_message_with_token(
     chat_id: int,
-    text: core_api.TextLike,
+    text: TelegramTextLike,
     *,
     token: str,
     reply_markup: Optional[Dict[str, Any]] = None,
@@ -65,7 +70,7 @@ async def tg_send_message_with_token(
 
 async def tg_send_message_ret(
     chat_id: int,
-    text: core_api.TextLike,
+    text: TelegramTextLike,
     reply_markup: Optional[Dict[str, Any]] = None,
 ) -> Optional[int]:
     if not chat_id:
@@ -124,13 +129,13 @@ async def tg_send_message_ret(
 
 async def tg_send_message(
     chat_id: int,
-    text: core_api.TextLike,
+    text: TelegramTextLike,
     reply_markup: Optional[Dict[str, Any]] = None,
 ) -> None:
     await tg_send_message_ret(chat_id, text, reply_markup=reply_markup)
 
 
-async def tg_answer_callback(callback_query_id: str, text: core_api.TextLike) -> None:
+async def tg_answer_callback(callback_query_id: str, text: TelegramTextLike) -> None:
     payload = {
         "callback_query_id": callback_query_id,
         "text": core_api._coerce_text_and_markup(text, None)[0],

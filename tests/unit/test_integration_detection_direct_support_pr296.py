@@ -3,6 +3,8 @@ from __future__ import annotations
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[2]
 INTEGRATION_PATH = ROOT / "application/usecases/share_resolver/integration.py"
 
@@ -74,7 +76,8 @@ def _load_integration_with_live_detection_support(monkeypatch) -> tuple[ModuleTy
     }.items():
         monkeypatch.setitem(sys_modules, name, mod)
 
-    exec(compile(INTEGRATION_PATH.read_text(encoding="utf-8"), str(INTEGRATION_PATH), "exec"), module.__dict__)
+    with pytest.warns(DeprecationWarning, match=r"integration\.py is deprecated\. Use tmdb_lookup\.py directly instead"):
+        exec(compile(INTEGRATION_PATH.read_text(encoding="utf-8"), str(INTEGRATION_PATH), "exec"), module.__dict__)
     return module, seen
 
 

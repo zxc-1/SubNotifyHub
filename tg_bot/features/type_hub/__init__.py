@@ -8,8 +8,16 @@ Policy (v8):
 from __future__ import annotations
 
 from importlib import import_module
+from typing import TYPE_CHECKING
 
 from core.logging import get_biz_logger
+
+if TYPE_CHECKING:
+    from tg_bot.callbacks import prefixes as _prefixes
+    from tg_bot.features.type_hub import callbacks as _callbacks
+
+    process_type_hub_callback = _callbacks.process_type_hub_callback
+    TYPE_HUB_CB_PREFIX = _prefixes.CBPrefix.TYPE_HUB
 
 biz = get_biz_logger(__name__)
 

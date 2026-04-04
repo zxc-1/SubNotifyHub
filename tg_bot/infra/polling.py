@@ -157,7 +157,7 @@ async def ensure_polling_mode(token: Optional[str] = None) -> None:
             token=token,
             json_payload={"drop_pending_updates": bool(getattr(s, "TG_BOT_POLL_DROP_PENDING_UPDATES", True))},
         )
-        if data.get("ok") is True:
+        if isinstance(data, dict) and data.get("ok") is True:
             biz.ok(
                 "✅ 切换 Telegram 轮询模式：deleteWebhook 调用成功，后续将通过 getUpdates 主动拉取新消息。无需操作。",
                 stage="tg_polling",

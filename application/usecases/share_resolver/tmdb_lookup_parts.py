@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import re
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Awaitable, Callable, Dict, List, Optional, Tuple, cast
 
 from core.logging import get_biz_logger_adapter
 
@@ -726,7 +726,8 @@ async def _apply_episode_scores_if_needed(
         try:
             fn = getattr(tmdb_matcher, "fetch_tv_season_episode_count", None)
             if callable(fn):
-                value = await fn(int(tid), int(season_no))
+                fetcher = cast(Callable[..., Awaitable[Any]], fn)
+                value = await fetcher(int(tid), int(season_no))
                 return int(value) if value not in (None, "") else None
         except Exception as e:
             logger.warn_once("fetch_tv_season_episode_count 失败。建议：如需排查请查看 traceback；必要时可设置 BIZ_DETAIL=1 输出更多调试细节。", exc=e)

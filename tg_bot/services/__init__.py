@@ -7,6 +7,12 @@ on bot internals (tg_bot.*). They must NOT live under :mod:`core`.
 from __future__ import annotations
 
 from importlib import import_module
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from . import tg_polling_service as _tg_polling_service
+
+    TgPollingService = _tg_polling_service.TgPollingService
 
 __all__ = ["TgPollingService"]
 

@@ -13,6 +13,19 @@ Canonical locations:
 from __future__ import annotations
 
 from importlib import import_module
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from . import all as _all
+    from . import runtime as _runtime
+
+    Settings = _all.Settings
+    bind_settings = _runtime.bind_settings
+    get_settings = _runtime.get_settings
+    get_settings_optional = _runtime.get_settings_optional
+    reload_settings = _runtime.reload_settings
+    reset_settings = _runtime.reset_settings
+    set_settings = _runtime.set_settings
 
 __all__ = [
     "Settings",

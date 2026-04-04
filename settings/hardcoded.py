@@ -22,13 +22,32 @@ from __future__ import annotations
 
 import math
 import urllib.parse
-from typing import Any
+from typing import Any, cast
 
 from pydantic import Field, field_validator
 
 from core.logging import get_biz_logger
 
 biz = get_biz_logger(__name__)
+
+
+def _model_field_default(cls: type[Any], name: str, fallback: Any) -> Any:
+    """Best-effort read of pydantic field defaults for mixin classes.
+
+    These settings mixins are combined into a concrete BaseSettings subclass at
+    runtime, so pyright cannot prove the synthetic ``model_fields`` attribute is
+    present on the mixin class object. Runtime still provides it via pydantic.
+    """
+
+    try:
+        model_fields = cast(Any, cls).model_fields
+        field_info = model_fields.get(name)
+        if field_info is None:
+            return fallback
+        default = getattr(field_info, "default", fallback)
+        return fallback if default is None else default
+    except Exception:
+        return fallback
 
 
 def _is_valid_url(url: str) -> bool:
@@ -80,11 +99,7 @@ class TimeoutSettings:
     @classmethod
     def _parse_timeout(cls, v: Any, info):
         name = str(getattr(info, "field_name", "") or "")
-        default = None
-        try:
-            default = cls.model_fields[name].default
-        except Exception:
-            default = 10.0
+        default = float(_model_field_default(cls, name, 10.0))
 
         if v is None:
             return default
@@ -143,10 +158,7 @@ class CacheSettings:
     @classmethod
     def _parse_positive_int(cls, v: Any, info):
         name = str(getattr(info, "field_name", "") or "")
-        try:
-            default = int(cls.model_fields[name].default)
-        except Exception:
-            default = 1
+        default = int(_model_field_default(cls, name, 1))
 
         if v is None:
             return default
@@ -219,10 +231,7 @@ class RetrySettings:
     @classmethod
     def _parse_nonneg_int(cls, v: Any, info):
         name = str(getattr(info, "field_name", "") or "")
-        try:
-            default = int(cls.model_fields[name].default)
-        except Exception:
-            default = 0
+        default = int(_model_field_default(cls, name, 0))
 
         if v is None:
             return default
@@ -274,10 +283,7 @@ class RetrySettings:
     @classmethod
     def _parse_nonneg_float(cls, v: Any, info):
         name = str(getattr(info, "field_name", "") or "")
-        try:
-            default = float(cls.model_fields[name].default)
-        except Exception:
-            default = 0.0
+        default = float(_model_field_default(cls, name, 0.0))
 
         if v is None:
             return default
@@ -343,10 +349,7 @@ class UrlSettings:
     @classmethod
     def _parse_url(cls, v: Any, info):
         name = str(getattr(info, "field_name", "") or "")
-        try:
-            default = str(cls.model_fields[name].default or "")
-        except Exception:
-            default = ""
+        default = str(_model_field_default(cls, name, "") or "")
 
         if v is None:
             return default.rstrip("/")
@@ -370,10 +373,7 @@ class DatabaseSettings:
     @classmethod
     def _parse_nonneg_db_int(cls, v: Any, info):
         name = str(getattr(info, "field_name", "") or "")
-        try:
-            default = int(cls.model_fields[name].default)
-        except Exception:
-            default = 0
+        default = int(_model_field_default(cls, name, 0))
 
         if v is None:
             return default
@@ -416,9 +416,7 @@ class DatabaseSettings:
         if isinstance(v, bool):
             return v
         if v is None:
-            try:
-                return bool(cls.model_fields[str(getattr(info, "field_name", "") or "")].default)
-            except Exception:
-                return False
+            field_name = str(getattr(info, "field_name", "") or "")
+            return bool(_model_field_default(cls, field_name, False))
         raw = str(v).strip().lower()
         return raw in ("1", "true", "yes", "on")

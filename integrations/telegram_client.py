@@ -26,6 +26,7 @@ from core.http import async_request_with_retry_json, get_http_client
 from core.logging import get_biz_logger
 from core.rate_limiter import get_telegram_limiter
 from core.text_split import split_text
+from ports.telegram import TelegramCaller
 
 from .telegram_runtime import build_telegram_api_url
 
@@ -35,12 +36,6 @@ biz = get_biz_logger(__name__)
 # -----------------------------------------------------------------------------
 # Port adapter
 # -----------------------------------------------------------------------------
-
-try:
-    from ports.telegram import TelegramCaller
-except Exception:  # pragma: no cover
-    TelegramCaller = Any  # type: ignore
-
 
 class TelegramBotCaller(TelegramCaller):
     """A small adapter that implements :class:`ports.telegram.TelegramCaller`.

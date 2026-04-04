@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from importlib import import_module
+from typing import Any, cast
 
 from .flow_types import build_candidate_build_context_payload, candidate_build_context_from_payload
 
@@ -14,7 +15,7 @@ def _ports_access_module():
 
 
 async def build_candidate_sets(**kwargs):
-    lookup_flow = _tmdb_lookup_flow_module()
+    lookup_flow = cast(Any, _tmdb_lookup_flow_module())
     lookup_flow.tmdb = kwargs.pop("tmdb_factory", None) or _ports_access_module().tmdb
     context_payload = build_candidate_build_context_payload(
         q_title=kwargs.get("q_title"),

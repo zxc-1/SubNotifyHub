@@ -484,11 +484,13 @@ async def _resolve_from_series_cache(
         )
         if ok:
             _trace("pre:series_cache")
+            cand_title = getattr(cand, "title", "")
+            cand_year = getattr(cand, "year", None)
             return {
                 "picked": {
                     "tmdb_id": mid,
-                    "title": cand.title,
-                    "year": cand.year,
+                    "title": cand_title,
+                    "year": cand_year,
                     "media_type": "tv",
                     "score": float(score),
                     "coverage": float(coverage),

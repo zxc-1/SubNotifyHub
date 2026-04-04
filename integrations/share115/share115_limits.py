@@ -8,6 +8,7 @@ This file exists to avoid circular imports (share115_resolve imports Share115Cli
 from __future__ import annotations
 
 import asyncio
+from typing import Any, cast
 
 from core.logging import get_biz_logger_adapter
 from core.loop_local import loop_local
@@ -27,8 +28,8 @@ def _get_share115_semaphore() -> asyncio.Semaphore:
         n = 4
     n = max(1, min(32, int(n)))
 
-    st = loop_local("share115:global_sem", lambda: {"sem": None, "n": 0})
-    sem = st.get("sem")
+    st = cast(dict[str, Any], loop_local("share115:global_sem", lambda: {"sem": None, "n": 0}))
+    sem = cast(asyncio.Semaphore | None, st.get("sem"))
     if sem is None or int(st.get("n", 0) or 0) != n:
         sem = asyncio.Semaphore(n)
         st["sem"] = sem
@@ -46,8 +47,8 @@ def _get_share115_rate_limiter() -> AsyncRateLimiter:
         ms = 0
     ms = max(0, min(2000, int(ms)))
 
-    st = loop_local("share115:min_interval", lambda: {"rl": None, "ms": 0})
-    rl = st.get("rl")
+    st = cast(dict[str, Any], loop_local("share115:min_interval", lambda: {"rl": None, "ms": 0}))
+    rl = cast(AsyncRateLimiter | None, st.get("rl"))
     if rl is None or int(st.get("ms", 0) or 0) != ms:
         rl = AsyncRateLimiter(ms)
         st["rl"] = rl

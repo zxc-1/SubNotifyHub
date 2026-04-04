@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 import random
 from datetime import date, datetime, timedelta
-from typing import Any, Callable, List, Tuple
+from typing import Any, Awaitable, Callable, List, Tuple
 
 from core.cache.persist_cache import kv_cache_get_json_async, kv_cache_set_json_async, kv_cache_set_json_if_absent_async
 from core.logging import get_biz_logger
@@ -358,7 +358,7 @@ async def _sleep_until(stop_evt: asyncio.Event, when: datetime) -> bool:
 async def run_hdhive_checkin_loop(
     *,
     stop_evt: asyncio.Event,
-    notify: Callable[[str], "asyncio.Future[Any]"] | None = None,
+    notify: Callable[[str], Awaitable[Any]] | None = None,
 ) -> None:
     """Run scheduled HDHive check-ins.
 
@@ -367,7 +367,10 @@ async def run_hdhive_checkin_loop(
     - cron: fixed schedule via HDHIVE_CHECKIN_CRON
     """
 
-    notify = notify or (lambda _t: asyncio.sleep(0))
+    async def _noop_notify(_text: str) -> None:
+        await asyncio.sleep(0)
+
+    notify_cb = notify or _noop_notify
 
     while not stop_evt.is_set():
         s = get_settings()
@@ -526,7 +529,7 @@ async def run_hdhive_checkin_loop(
             recovered=recovered,
         )
         try:
-            await notify(text)
+            await notify_cb(text)
         except Exception:
             biz.warn("⚠️ HDHive 自动签到：推送通知失败，已忽略（不影响签到结果）。建议：检查 TG_BOT_TOKEN/chat_id/网络连通性。", exc_info=True)
 

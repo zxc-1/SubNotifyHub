@@ -12,7 +12,32 @@ Public behavior (prefixes, callback_data formats, command semantics) is preserve
 from __future__ import annotations
 
 from importlib import import_module
-from typing import Any, Optional
+from typing import TYPE_CHECKING, Any, Optional
+
+if TYPE_CHECKING:
+    from tg_bot.callbacks import prefixes as _prefixes
+
+    from . import extract as _extract
+    from . import persistence as _persistence
+
+    _decode_wrapped_link = _extract._decode_wrapped_link
+    _extract_cloud115_offline_urls = _extract._extract_cloud115_offline_urls
+    extract_cloud115_offline_urls = _extract.extract_cloud115_offline_urls
+    _persist_cloud115_cookie = _persistence._persist_cloud115_cookie
+    _persist_cloud115_dir = _persistence._persist_cloud115_dir
+
+    QR_CB_PREFIX = _prefixes.CBPrefix.C115_QR
+    QRSEL_CB_PREFIX = _prefixes.CBPrefix.C115_QRSEL
+    DIR_CB_PREFIX = _prefixes.CBPrefix.C115_DIR
+    OFFDIR_CB_PREFIX = _prefixes.CBPrefix.C115_OFFDIR
+    DUP_CB_PREFIX = _prefixes.CBPrefix.C115_DUP
+    COPY_CB_PREFIX = _prefixes.CBPrefix.C115_COPY
+    _QR_CB_PREFIX = _prefixes.CBPrefix.C115_QR
+    _QRSEL_CB_PREFIX = _prefixes.CBPrefix.C115_QRSEL
+    _DIR_CB_PREFIX = _prefixes.CBPrefix.C115_DIR
+    _OFFDIR_CB_PREFIX = _prefixes.CBPrefix.C115_OFFDIR
+    _DUP_CB_PREFIX = _prefixes.CBPrefix.C115_DUP
+    _COPY_CB_PREFIX = _prefixes.CBPrefix.C115_COPY
 
 _EXTRACT_EXPORTS = {
     "_decode_wrapped_link",

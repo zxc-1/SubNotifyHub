@@ -54,8 +54,9 @@ def suppress(
         if hasattr(lg, "warn"):
             try:
                 msg = "⚠️ 已忽略异常并继续执行：非关键步骤发生异常，已降级继续（不影响主流程）。建议：如频繁出现请根据 site 定位代码路径并修复。"
-                if hasattr(lg, "warn_once"):
-                    lg.warn_once(
+                warn_once = getattr(lg, "warn_once", None)
+                if callable(warn_once):
+                    warn_once(
                         msg,
                         key=f"suppressed:{site}",
                         stage="suppressed",
@@ -80,8 +81,9 @@ def suppress(
                 # Some adapters may not accept exc_info keyword.
                 try:
                     msg = "⚠️ 已忽略异常并继续执行：非关键步骤发生异常，已降级继续（不影响主流程）。建议：如频繁出现请根据 site 定位代码路径并修复。"
-                    if hasattr(lg, "warn_once"):
-                        lg.warn_once(
+                    warn_once = getattr(lg, "warn_once", None)
+                    if callable(warn_once):
+                        warn_once(
                             msg,
                             key=f"suppressed:{site}",
                             stage="suppressed",

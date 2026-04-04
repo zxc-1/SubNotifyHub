@@ -57,8 +57,8 @@ async def run_cloud115_cookie_health_loop(
     *,
     stop_evt: asyncio.Event,
     state: Cloud115HealthState,
-    add_warning: callable,
-    remove_warning: callable,
+    add_warning: Callable[[str], None],
+    remove_warning: Callable[[str], None],
     notify: Callable[[str], Awaitable[None]] | None = None,
 ) -> None:
     """Background loop: periodically validate CLOUD115_COOKIE and notify on state changes."""

@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 import time
 from contextlib import asynccontextmanager
-from typing import Any, AsyncGenerator, Optional
+from typing import TYPE_CHECKING, Any, AsyncGenerator, Optional
 
 from core.db.pool_config import PoolConfig
 from core.exceptions.base import ConfigurationError, DatabaseError
@@ -20,6 +20,13 @@ try:
     import aiosqlite  # type: ignore
 except ModuleNotFoundError:  # pragma: no cover
     aiosqlite = None  # type: ignore
+
+if TYPE_CHECKING:
+    import aiosqlite as _aiosqlite
+
+    AioSqliteConnection = _aiosqlite.Connection
+else:
+    AioSqliteConnection = Any
 
 
 biz = get_biz_logger("core.db.async_pool")
@@ -39,7 +46,7 @@ class AsyncConnectionPool:
             raise ConfigurationError("缺少依赖 aiosqlite：无法使用异步连接池。请安装 requirements 中的 aiosqlite，或避免调用 get_async_pool().")
         self._db_path = db_path
         self._config = config or PoolConfig()
-        self._pool: asyncio.Queue[tuple[aiosqlite.Connection, float]] = asyncio.Queue()
+        self._pool: asyncio.Queue[tuple[AioSqliteConnection, float]] = asyncio.Queue()
         self._lock = asyncio.Lock()
         self._active_count = 0
         self._in_use: set[int] = set()
@@ -70,8 +77,10 @@ class AsyncConnectionPool:
                 max_size=self._config.max_size,
             )
 
-    async def _create_connection(self) -> aiosqlite.Connection:
+    async def _create_connection(self) -> AioSqliteConnection:
         """创建新连接"""
+        if aiosqlite is None:
+            raise ConfigurationError("aiosqlite 未安装")
         conn = await aiosqlite.connect(self._db_path)
         # 设置 pragmas
         await conn.execute("PRAGMA journal_mode=WAL;")
@@ -89,7 +98,7 @@ class AsyncConnectionPool:
         )
         return conn
 
-    async def _is_healthy(self, conn: aiosqlite.Connection) -> bool:
+    async def _is_healthy(self, conn: AioSqliteConnection) -> bool:
         """检查连接是否健康"""
         try:
             await conn.execute("SELECT 1")
@@ -98,7 +107,7 @@ class AsyncConnectionPool:
             biz.detail(f"异步连接健康检查失败：{e}")
             return False
 
-    async def acquire(self, timeout: Optional[float] = None) -> aiosqlite.Connection:
+    async def acquire(self, timeout: Optional[float] = None) -> AioSqliteConnection:
         """
         获取连接
 
@@ -206,7 +215,7 @@ class AsyncConnectionPool:
                 # 继续循环等待
                 continue
 
-    async def release(self, conn: aiosqlite.Connection, *, discard: bool = False) -> None:
+    async def release(self, conn: AioSqliteConnection, *, discard: bool = False) -> None:
         """
         释放连接回池
 
@@ -254,7 +263,7 @@ class AsyncConnectionPool:
         await self._pool.put((conn, time.time()))
 
     @asynccontextmanager
-    async def connection(self, *, auto_commit: bool = True) -> AsyncGenerator[aiosqlite.Connection, None]:
+    async def connection(self, *, auto_commit: bool = True) -> AsyncGenerator[AioSqliteConnection, None]:
         """
         异步上下文管理器获取连接
 

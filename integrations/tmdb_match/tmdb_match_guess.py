@@ -688,13 +688,13 @@ async def _alias_seeded_recall(merged, title, variants, media_type, key_tokens_f
             tasks_s = [create_task_logged(_search_seed(t)) for _ov, t in seeds]
             res_s = await asyncio.gather(*tasks_s, return_exceptions=True)
             for _r in res_s:
-                if isinstance(_r, Exception):
+                if isinstance(_r, BaseException):
                     biz.warn_once(
                         f"⚠️ 非关键异常已忽略：并行任务失败（已忽略）：{type(_r).__name__}。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
                         错误=str(_r),
                     )
             for idx_s, got_s in enumerate(res_s):
-                if isinstance(got_s, Exception):
+                if isinstance(got_s, BaseException):
                     biz.detail(
                         "ℹ️ [TMDB匹配]seed 并行召回失败：召回任务返回异常。"
                         "可能原因：TMDB API 超时/限流、网络异常、或响应解析失败。"

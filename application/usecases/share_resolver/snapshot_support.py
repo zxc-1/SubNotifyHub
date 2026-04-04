@@ -74,7 +74,6 @@ def _set_cache(key: tuple[str, str], val: dict[str, Any]) -> None:
     try:
         if len(_EVIDENCE_CACHE) > 2048:
             now = time.monotonic()
-            now - 3600.0
             stale_keys = [k for k, (ts, _v) in _EVIDENCE_CACHE.items() if (now - float(ts)) > 3600.0]
             for k in stale_keys[:512]:
                 _EVIDENCE_CACHE.pop(k, None)
@@ -303,7 +302,7 @@ async def _await_fast_scan(
     fast_ok = False
     try:
         fast_result = await fast_task
-        fast_ok = isinstance(fast_result, dict) and fast_result.get("ok") and fast_result.get("best_file")
+        fast_ok = bool(isinstance(fast_result, dict) and fast_result.get("ok") and fast_result.get("best_file"))
         if not (fast_ok and _is_strong_evidence(fast_result)):
             return {}, "unknown", fast_ok, fast_result
         if trace is not None:

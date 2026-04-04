@@ -71,8 +71,9 @@ async def handle_cloud115_offline(
         dup_cb_prefix=_dup_cb_prefix(),
         wp_path_id_override=command.wp_path_id_override,
     )
-    if state.dedup_result.early_msgs:
-        return list(state.dedup_result.early_msgs)
+    dedup_result = state.dedup_result
+    if dedup_result and dedup_result.early_msgs:
+        return list(dedup_result.early_msgs)
 
     client = None
     try:

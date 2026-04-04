@@ -1,8 +1,7 @@
 from __future__ import annotations
 
 import asyncio
-import logging
-from typing import Awaitable, Optional, Set
+from typing import Any, Awaitable, Optional, Set
 
 from core.exceptions.base import ConfigurationError
 from core.logging import get_biz_logger, get_kind, get_trace_id
@@ -111,7 +110,7 @@ class TaskRegistry:
             self._tasks.clear()
 
 
-def create_task_logged(coro: Awaitable, *, name: Optional[str] = None, log: Optional[logging.Logger] = None) -> asyncio.Task:
+def create_task_logged(coro: Awaitable, *, name: Optional[str] = None, log: Any | None = None) -> asyncio.Task:
     """Create a background task with exception logging.
 
     Use this for fire-and-forget tasks when you don't have easy access to a
@@ -136,7 +135,7 @@ def create_task_logged(coro: Awaitable, *, name: Optional[str] = None, log: Opti
         return await coro
 
     task = asyncio.create_task(_runner(), name=name)
-    _log = log or biz
+    _log: Any = log or biz
 
     def _done_cb(t: asyncio.Task) -> None:
         try:

@@ -55,6 +55,7 @@ async def download_image_bytes(
                 return None
 
             # content-length upper bound
+            cl = None
             try:
                 cl = resp.headers.get("content-length")
                 if cl:

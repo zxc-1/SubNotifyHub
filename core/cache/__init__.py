@@ -14,6 +14,38 @@ Usage:
 from __future__ import annotations
 
 from importlib import import_module
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from . import persist_cache as _persist_cache
+    from . import poster_cache as _poster_cache
+    from . import poster_cache_evict as _poster_cache_evict
+    from . import poster_cache_fetch as _poster_cache_fetch
+    from . import poster_cache_fs as _poster_cache_fs
+    from . import poster_cache_keys as _poster_cache_keys
+    from . import ttl_cache as _ttl_cache
+
+    TTLCache = _ttl_cache.TTLCache
+    get_or_set = _ttl_cache.get_or_set
+    aget_or_set = _ttl_cache.aget_or_set
+    kv_cache_get_json = _persist_cache.kv_cache_get_json
+    kv_cache_set_json = _persist_cache.kv_cache_set_json
+    kv_cache_get_json_async = _persist_cache.kv_cache_get_json_async
+    kv_cache_set_json_async = _persist_cache.kv_cache_set_json_async
+    kv_cache_delete = _persist_cache.kv_cache_delete
+    kv_cache_purge_expired = _persist_cache.kv_cache_purge_expired
+    PosterCache = _poster_cache.PosterCache
+    PosterCacheConfig = _poster_cache.PosterCacheConfig
+    safe_url_for_log = _poster_cache_keys.safe_url_for_log
+    sha1_text = _poster_cache_keys.sha1_text
+    normalize_url_for_key = _poster_cache_keys.normalize_url_for_key
+    guess_image_ext = _poster_cache_keys.guess_image_ext
+    meta_path = _poster_cache_fs.meta_path
+    load_meta = _poster_cache_fs.load_meta
+    save_meta = _poster_cache_fs.save_meta
+    probe_cached_hit_sync = _poster_cache_fs.probe_cached_hit_sync
+    evict_cache = _poster_cache_evict.evict_cache
+    download_image_bytes = _poster_cache_fetch.download_image_bytes
 
 __all__ = [
     # ttl_cache

@@ -9,7 +9,7 @@ This module does not touch database persistence.
 from __future__ import annotations
 
 from importlib import import_module
-from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple
+from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple, cast
 
 from core.exceptions.base import ConfigurationError
 from core.logging import get_biz_logger_adapter
@@ -58,7 +58,7 @@ def _resolve_tmdb_matcher():
 
 
 def _decision_rules_module():
-    mod = import_module("application.usecases.share_resolver.decision_rules")
+    mod = cast(Any, import_module("application.usecases.share_resolver.decision_rules"))
     mod.tmdb_detail_safe = tmdb_detail_safe
     mod._tmdb_matcher = _resolve_tmdb_matcher
     return mod

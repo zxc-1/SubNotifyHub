@@ -225,7 +225,9 @@ class BaseSettingsCore(BaseSettings):
 
     @property
     def is_telegram_configured(self) -> bool:
-        return bool(self.TG_BOT_TOKEN and self.TG_CHAT_ID)
+        tg_token = str(getattr(self, "TG_BOT_TOKEN", "") or "").strip()
+        tg_chat_id = str(getattr(self, "TG_CHAT_ID", "") or "").strip()
+        return bool(tg_token and tg_chat_id)
 
     def validate_required(self) -> None:
         """Validate required settings at runtime.
@@ -283,7 +285,7 @@ class BaseSettingsCore(BaseSettings):
         return StorageSettingsView(
             KV_STORE_BACKEND=self.KV_STORE_BACKEND,
             BLOB_STORE_DIR=self.BLOB_STORE_DIR,
-            TG_BOT_DB_PATH=self.TG_BOT_DB_PATH,
+            TG_BOT_DB_PATH=str(getattr(self, "TG_BOT_DB_PATH", "") or ""),
         )
 
 

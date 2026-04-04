@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import base64
+import binascii
 import re
 import unicodedata
 from typing import Any, Dict, List, Optional, Set, Tuple
@@ -247,7 +248,7 @@ def _decode_wrapped_link(u: str) -> str:
         s = s.strip()
         if s.lower().startswith(("http://", "https://", "ftp://", "magnet:?", "magnet:", "ed2k://")):
             return s
-    except (ValueError, TypeError, UnicodeDecodeError, base64.binascii.Error) as e:
+    except (ValueError, TypeError, UnicodeDecodeError, binascii.Error) as e:
         logger.warn_once("_decode_wrapped_link 失败。建议：如需排查请查看 traceback；必要时可设置 BIZ_DETAIL=1 输出更多调试细节。", exc=e)
         return ""
     return ""

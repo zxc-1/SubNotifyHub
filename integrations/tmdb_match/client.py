@@ -280,6 +280,7 @@ async def _http_get_json_with_retry(
     async with st.inflight_lock:
         fut = st.inflight.get(cache_key)
         if fut is not None and not fut.done():
+            r = None
             try:
                 r = await fut
                 if isinstance(r, tuple) and len(r) == 3:

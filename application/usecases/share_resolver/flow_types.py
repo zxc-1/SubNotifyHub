@@ -459,7 +459,8 @@ def build_share_evidence_result_payload(**kwargs: Any) -> dict[str, Any]:
 
 def share_evidence_state_from_payload(payload: dict[str, Any]) -> ShareEvidenceState:
     data = payload if isinstance(payload, dict) else {}
-    best = data.get("best") if isinstance(data.get("best"), dict) else {}
+    best_payload = data.get("best")
+    best: dict[str, Any] = best_payload if isinstance(best_payload, dict) else {}
     try:
         video_count = int(best.get("video_count") or 0)
     except (TypeError, ValueError):

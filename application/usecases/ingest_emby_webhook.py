@@ -4,7 +4,7 @@ import asyncio
 import time
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from typing import Any, Optional
+from typing import Any, Awaitable, Callable, Optional, cast
 
 from core.dedup_key import compute_enqueue_dedup
 from core.logging import get_biz_logger_adapter, get_trace_id
@@ -94,7 +94,8 @@ async def _write_shadow_outbox(
 
     try:
         if callable(record_async):
-            ok = bool(await record_async(**call_kwargs))
+            record_async_fn = cast(Callable[..., Awaitable[Any]], record_async)
+            ok = bool(await record_async_fn(**call_kwargs))
         else:
             ok = bool(await asyncio.to_thread(record_sync, **call_kwargs))
     except Exception as e:

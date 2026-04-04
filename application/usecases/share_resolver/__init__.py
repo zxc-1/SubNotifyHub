@@ -7,6 +7,12 @@ Public API (compat): `_resolve_tmdb_for_share`.
 from __future__ import annotations
 
 from importlib import import_module
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from . import usecase as _usecase
+
+    _resolve_tmdb_for_share = _usecase._resolve_tmdb_for_share
 
 __all__ = ["_resolve_tmdb_for_share"]
 

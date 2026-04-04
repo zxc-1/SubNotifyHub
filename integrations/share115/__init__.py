@@ -17,6 +17,19 @@ A legacy `core.py` remains as a compatibility import path.
 from __future__ import annotations
 
 from importlib import import_module
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from . import share115_client as _share115_client
+    from . import share115_resolve as _share115_resolve
+    from . import share115_url as _share115_url
+
+    Share115Client = _share115_client.Share115Client
+    parse_share_url = _share115_url.parse_share_url
+    build_share_url = _share115_url.build_share_url
+    pick_share_host_from_url = _share115_url.pick_share_host_from_url
+    normalize_share_host = _share115_url.normalize_share_host
+    resolve_best_video_for_share = _share115_resolve.resolve_best_video_for_share
 
 __all__ = [
     "Share115Client",

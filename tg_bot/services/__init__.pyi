@@ -1,0 +1,1 @@
+from .tg_polling_service import TgPollingService as TgPollingService

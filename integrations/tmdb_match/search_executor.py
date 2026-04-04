@@ -319,7 +319,7 @@ async def execute_staged_search(
                 )
 
         for res in results:
-            if isinstance(res, Exception):
+            if isinstance(res, BaseException):
                 biz.detail(
                     "ℹ️ [TMDB搜索]并行搜索任务失败：并行搜索返回异常。"
                     "可能原因：TMDB API 连接失败、请求超时、响应解析异常。"
@@ -408,13 +408,13 @@ async def execute_yearless_fallback(
         tasks2 = [create_task_logged(_search_one_yearless(mt, q)) for mt, q in batch2]
         results2 = await asyncio.gather(*tasks2, return_exceptions=True)
         for _r in results2:
-            if isinstance(_r, Exception):
+            if isinstance(_r, BaseException):
                 biz.warn_once(
                     f"⚠️ 非关键异常已忽略：并行任务失败（已忽略）：{type(_r).__name__}。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
                     错误=str(_r),
                 )
         for res2 in results2:
-            if isinstance(res2, Exception):
+            if isinstance(res2, BaseException):
                 biz.detail(
                     "ℹ️ [TMDB搜索]yearless 并行搜索任务失败：并行回退搜索返回异常。"
                     "可能原因：TMDB API 连接失败、请求超时、响应解析异常。"

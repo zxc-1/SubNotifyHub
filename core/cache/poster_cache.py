@@ -6,7 +6,7 @@ import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Optional
+from typing import Any, Optional
 
 import httpx
 
@@ -270,7 +270,7 @@ class PosterCache:
             )
             return None
 
-    async def ensure_web_cover(self, content: object) -> None:
+    async def ensure_web_cover(self, content: Any) -> None:
         """Ensure content.web_cover_url is set for admin UI (never raises)."""
         try:
             # Already prepared

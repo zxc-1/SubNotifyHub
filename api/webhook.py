@@ -264,7 +264,7 @@ async def parse_webhook_request(request: Request) -> Cd2WebhookContext | JSONRes
             "建议检查 CD2 回调 payload 是否包含 task_id/id 字段。",
             reason="cd2_task_id_missing",
         )
-        return JSONResponse({"code": ErrorCodes.BAD_REQUEST, "message": "task_id_required"}, status_code=400)
+        return JSONResponse({"code": ErrorCodes.VALIDATION_ERROR, "message": "task_id_required"}, status_code=400)
 
     pool = getattr(request.app.state, "crawler_db_pool", None)
     if not pool:

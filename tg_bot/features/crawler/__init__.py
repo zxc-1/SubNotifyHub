@@ -12,8 +12,20 @@ used by the crawler/admin pages.
 from __future__ import annotations
 
 from importlib import import_module
+from typing import TYPE_CHECKING
 
 from tg_bot.app.feature_registry import CallbackRegistry, CommandRegistry
+
+if TYPE_CHECKING:
+    from tg_bot.callbacks import prefixes as _prefixes
+    from tg_bot.features.crawler import handlers as _handlers
+
+    handle_cmd_cdeliver = _handlers.handle_cmd_cdeliver
+    handle_cmd_crawler = _handlers.handle_cmd_crawler
+    handle_cmd_crun = _handlers.handle_cmd_crun
+    handle_cmd_csearch = _handlers.handle_cmd_csearch
+    process_crawler_callback = _handlers.process_crawler_callback
+    CB_PREFIX = _prefixes.CBPrefix.CRAWLER
 
 
 def _prefixes_module():

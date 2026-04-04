@@ -32,6 +32,12 @@ layer so ``core`` can remain infrastructure-only.
 logger = get_biz_logger_adapter(__name__)
 
 
+@dataclass
+class _EpisodeGroup:
+    base: NotificationContent
+    eps: list[tuple[int, int]]
+
+
 def _build_adult_detail_url(code: Optional[str]) -> Optional[str]:
     """Build adult detail URL in a structured way.
 
@@ -66,26 +72,26 @@ def _compact_episode_entries(items: List[NotificationContent]) -> List[Notificat
     """
 
     # First pass: collect episodes per (series_name, season, library)
-    groups: dict[tuple[str, int, str], dict[str, object]] = {}
-    for e in items:
+    groups: dict[tuple[str, int, str], _EpisodeGroup] = {}
+    for item in items:
         try:
-            mt = str(getattr(e, "media_type", "") or "").lower()
+            mt = str(getattr(item, "media_type", "") or "").lower()
             if mt != "episode":
                 continue
-            series = (getattr(e, "series_name", None) or "").strip()
+            series = (getattr(item, "series_name", None) or "").strip()
             if not series:
                 continue
-            sn = getattr(e, "season_number", None)
-            en = getattr(e, "episode_number", None)
+            sn = getattr(item, "season_number", None)
+            en = getattr(item, "episode_number", None)
             if sn is None or en is None:
                 continue
-            key = (series, int(sn), str(getattr(e, "library_name", "") or ""))
+            key = (series, int(sn), str(getattr(item, "library_name", "") or ""))
             g = groups.get(key)
             if g is None:
                 # base uses the first (newest) occurrence
-                groups[key] = {"base": e, "eps": [(int(sn), int(en))]}
+                groups[key] = _EpisodeGroup(base=item, eps=[(int(sn), int(en))])
             else:
-                g["eps"].append((int(sn), int(en)))
+                g.eps.append((int(sn), int(en)))
         except (ValueError, TypeError, AttributeError) as e_inner:
             logger.detail(f"剧集分组失败（跳过） - 原因={type(e_inner).__name__}")
             continue
@@ -93,48 +99,48 @@ def _compact_episode_entries(items: List[NotificationContent]) -> List[Notificat
     # Second pass: build a compacted list preserving original order (newest-first)
     out: List[NotificationContent] = []
     emitted: set[tuple[str, int, str]] = set()
-    for e in items:
+    for item in items:
         try:
-            mt = str(getattr(e, "media_type", "") or "").lower()
+            mt = str(getattr(item, "media_type", "") or "").lower()
             if mt != "episode":
-                out.append(e)
+                out.append(item)
                 continue
 
-            series = (getattr(e, "series_name", None) or "").strip()
-            sn = getattr(e, "season_number", None)
-            en = getattr(e, "episode_number", None)
+            series = (getattr(item, "series_name", None) or "").strip()
+            sn = getattr(item, "season_number", None)
+            en = getattr(item, "episode_number", None)
             if not series or sn is None or en is None:
-                out.append(e)
+                out.append(item)
                 continue
 
-            key = (series, int(sn), str(getattr(e, "library_name", "") or ""))
+            key = (series, int(sn), str(getattr(item, "library_name", "") or ""))
             if key in emitted:
                 continue
             emitted.add(key)
 
             g = groups.get(key)
             if not g:
-                out.append(e)
+                out.append(item)
                 continue
 
-            base = g["base"]  # newest entry
-            eps = g["eps"]
+            base = g.base  # newest entry
+            eps = g.eps
             details = format_episode_keys(eps)
             if not details:
                 # fallback to current one
                 details = f"S{int(sn):02d}E{int(en):02d}"
 
             try:
-                data = base.model_dump() if hasattr(base, "model_dump") else base.dict()
+                data = base.model_dump()
                 data["display_title"] = f"{series} {details}"
                 out.append(NotificationContent(**data))
-            except (ValueError, TypeError, AttributeError) as e:
-                logger.detail(f"剧集条目合并失败（使用原始条目） - series={series}, details={details}, 原因={type(e).__name__}")
+            except (ValueError, TypeError, AttributeError) as exc:
+                logger.detail(f"剧集条目合并失败（使用原始条目） - series={series}, details={details}, 原因={type(exc).__name__}")
                 base.display_title = f"{series} {details}"
                 out.append(base)
-        except (ValueError, TypeError, AttributeError, KeyError) as e:
-            logger.detail(f"剧集条目处理失败（保留原始条目） - 原因={type(e).__name__}")
-            out.append(e)
+        except (ValueError, TypeError, AttributeError, KeyError) as exc:
+            logger.detail(f"剧集条目处理失败（保留原始条目） - 原因={type(exc).__name__}")
+            out.append(item)
 
     return out
 
@@ -390,23 +396,23 @@ class RecentEntriesStore:
 
         # Enrich UI fields.
         out: List[NotificationContent] = []
-        for e in items:
+        for item in items:
             try:
                 # Fill adult_detail_url if absent.
-                if not getattr(e, "adult_detail_url", None):
-                    # `extract_code` expects a string. `e` is a NotificationContent.
+                if not getattr(item, "adult_detail_url", None):
+                    # `extract_code` expects a string. `item` is a NotificationContent.
                     # Prefer item_path (most precise), then display_title/text as fallbacks.
-                    src = getattr(e, "item_path", None) or getattr(e, "display_title", None) or getattr(e, "text", None) or ""
+                    src = getattr(item, "item_path", None) or getattr(item, "display_title", None) or getattr(item, "text", None) or ""
                     code = extract_code(src)
                     url = _build_adult_detail_url(code)
                     if url:
-                        e.adult_detail_url = url
-            except (ValueError, TypeError, AttributeError) as e:
+                        item.adult_detail_url = url
+            except (ValueError, TypeError, AttributeError) as exc:
                 logger.warn_once(
-                    f"⚠️ 非关键异常已忽略：成人详情 URL 填充失败（已忽略） - 原因={type(e).__name__}。"
+                    f"⚠️ 非关键异常已忽略：成人详情 URL 填充失败（已忽略） - 原因={type(exc).__name__}。"
                     "建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。"
                 )
-            out.append(e)
+            out.append(item)
         return out
 
     async def list_for_api(self) -> List[NotificationContent]:

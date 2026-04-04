@@ -396,6 +396,7 @@ def _extract_valid_share_urls(t: str) -> list[str]:
             exc_info=True,
         )
         _build_share_url = None
+        _pick_share_host = None
 
     # Preserve first-seen order of share_code keys.
     order_sc: list[str] = []
@@ -433,7 +434,7 @@ def _extract_valid_share_urls(t: str) -> list[str]:
         rc_s = str(rc or "").strip()
         # Canonicalize to stable URL to avoid downstream parsing issues.
         try:
-            if _build_share_url is not None:
+            if _build_share_url is not None and _pick_share_host is not None:
                 u2 = _build_share_url(str(sc), (rc_s or None), _pick_share_host(str(u2))) or u2
         except Exception:
             biz.detail(

@@ -14,6 +14,31 @@ Usage:
 from __future__ import annotations
 
 from importlib import import_module
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from . import clients as _clients
+    from . import exception_handler as _exception_handler
+    from . import retry as _retry
+
+    close_http_client = _clients.close_http_client
+    create_http_client = _clients.create_http_client
+    get_http_client = _clients.get_http_client
+    NON_RETRYABLE_HTTP_EXCEPTIONS = _exception_handler.NON_RETRYABLE_HTTP_EXCEPTIONS
+    RETRYABLE_HTTP_EXCEPTIONS = _exception_handler.RETRYABLE_HTTP_EXCEPTIONS
+    HttpRetryStrategy = _exception_handler.HttpRetryStrategy
+    async_http_safe_context = _exception_handler.async_http_safe_context
+    http_safe_context = _exception_handler.http_safe_context
+    is_client_error = _exception_handler.is_client_error
+    is_connection_error = _exception_handler.is_connection_error
+    is_retryable_http_exception = _exception_handler.is_retryable_http_exception
+    is_server_error = _exception_handler.is_server_error
+    is_timeout_error = _exception_handler.is_timeout_error
+    with_http_retry = _exception_handler.with_http_retry
+    async_request_with_retry = _retry.async_request_with_retry
+    async_request_with_retry_bytes = _retry.async_request_with_retry_bytes
+    async_request_with_retry_json = _retry.async_request_with_retry_json
+    async_request_with_retry_text = _retry.async_request_with_retry_text
 
 __all__ = [
     # clients

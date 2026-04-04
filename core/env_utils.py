@@ -25,9 +25,9 @@ def _detail(msg: str, *args, **kwargs) -> None:
     depend on it. We degrade gracefully to stdlib logging.
     """
     try:
-        if hasattr(logger, "detail"):
-            # type: ignore[attr-defined]
-            logger.detail(msg, *args, **kwargs)
+        detail = getattr(logger, "detail", None)
+        if callable(detail):
+            detail(msg, *args, **kwargs)
             return
         exc_info = bool(kwargs.pop("exc_info", False))
         logger.debug(msg, *args, exc_info=exc_info)

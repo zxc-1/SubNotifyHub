@@ -120,7 +120,8 @@ async def start_qrcode_login(*, app: str = "windows") -> Dict[str, Any]:
 
     data = await _get_json(client, token_url, headers=headers)
     root = data if isinstance(data, dict) else {}
-    d = root.get("data") if isinstance(root.get("data"), dict) else root
+    root_data = root.get("data")
+    d: Dict[str, Any] = root_data if isinstance(root_data, dict) else root
     uid = str(d.get("uid") or "").strip()
     t = str(d.get("time") or "").strip()
     sign = str(d.get("sign") or "").strip()
@@ -176,8 +177,9 @@ async def poll_qrcode_status(uid: str) -> Dict[str, Any]:
     )
 
     root = data if isinstance(data, dict) else {}
-    d = root.get("data") if isinstance(root.get("data"), dict) else root
-    status = d.get("status") if isinstance(d, dict) else None
+    root_data = root.get("data")
+    d: Dict[str, Any] = root_data if isinstance(root_data, dict) else root
+    status = d.get("status")
     msg = str(d.get("msg") or root.get("msg") or root.get("message") or root.get("error") or "").strip()
     try:
         status_i = int(status) if status is not None else None

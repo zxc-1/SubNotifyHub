@@ -77,8 +77,7 @@ class AsyncKVStore(Protocol):
 class BlobStore(Protocol):
     """Blob store for bytes payloads (posters, attachments, etc.)."""
 
-    def put_bytes(self, key: str, data: bytes) -> str:
-        """Store bytes and return a stable identifier/path."""
+    def put_bytes(self, key: str, data: bytes) -> str: ...
 
     def get_bytes(self, key: str) -> Optional[bytes]: ...
 

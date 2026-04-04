@@ -1,8 +1,19 @@
 """HDHive feature slice."""
 
 from importlib import import_module
+from typing import TYPE_CHECKING
 
 from core.logging import get_biz_logger
+
+if TYPE_CHECKING:
+    from tg_bot.callbacks import prefixes as _prefixes
+    from tg_bot.features.hdhive import callbacks as _callbacks
+    from tg_bot.features.hdhive import handlers as _handlers
+
+    process_hdhive_callback = _callbacks.process_hdhive_callback
+    handle_hdhive_link = _handlers.handle_hdhive_link
+    is_hdhive_url = _handlers.is_hdhive_url
+    HDHIVE_CB_PREFIX = _prefixes.CBPrefix.HDHIVE
 
 biz = get_biz_logger(__name__)
 

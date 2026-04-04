@@ -38,11 +38,12 @@ def _normalize_args(args: Tuple[Any, ...]) -> Tuple[str, dict]:
     """Normalize (message, extra) from legacy/new call styles."""
     if not args:
         return "", {}
+    first = args[0]
     # Legacy: (logger, message, **extra)
-    if len(args) >= 2 and hasattr(args[0], "detail") and isinstance(args[1], str):
+    if len(args) >= 2 and hasattr(first, "detail") and isinstance(args[1], str):
         return str(args[1]), {}
     # New: (message,)
-    return str(args[0]), {}
+    return str(first), {}
 
 
 def log_fetch(*args: Any, **extra: Any) -> None:

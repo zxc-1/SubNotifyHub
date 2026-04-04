@@ -90,7 +90,9 @@ def get_settings() -> SettingsProxy:
     try:
         injected = _get_settings_optional_unchecked()
         if injected is not None:
-            return injected
+            if isinstance(injected, SettingsProxy):
+                return injected
+            return SettingsProxy(injected)
     except Exception as e:
         biz.warn_once("获取注入的 settings 失败（将使用全局 settings）。建议：如需排查请查看 traceback；必要时可设置 BIZ_DETAIL=1 输出更多调试细节。", exc=e)
 

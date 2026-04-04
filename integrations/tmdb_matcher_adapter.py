@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Any, Dict, Optional, Pattern, Sequence
+from typing import Any, Awaitable, Callable, Dict, Optional, Pattern, Sequence, cast
 
 from core.logging import get_biz_logger_adapter
 from ports.tmdb_matcher import CandidateLike, TmdbMatcher
@@ -16,18 +16,17 @@ class DefaultTmdbMatcher(TmdbMatcher):
         import integrations.tmdb_match as tm
 
         self._tm = tm
-
-    # Pattern
-    @property
-    def IMDB_ID_RE(self) -> Pattern[str]:
-        return self._tm.IMDB_ID_RE  # type: ignore[return-value]
+        self.IMDB_ID_RE: Pattern[str] = cast(Pattern[str], tm.IMDB_ID_RE)
 
     # Pure-ish helpers (delegate)
     def normalize_title(self, title: str) -> str:
         return self._tm.normalize_title(title)
 
     def parse_title_year_from_filename(self, name: str) -> tuple[str, Optional[int]]:
-        return self._tm.parse_title_year_from_filename(name)
+        raw = self._tm.parse_title_year_from_filename(name)
+        title = str(raw[0] if len(raw) >= 1 else "")
+        year = raw[1] if len(raw) >= 2 else None
+        return title, year
 
     def detect_tv_hint(self, name: str) -> Optional[int]:
         return self._tm.detect_tv_hint(name)
@@ -87,7 +86,8 @@ class DefaultTmdbMatcher(TmdbMatcher):
         fn = getattr(self._tm, "fetch_tv_season_episode_count", None)
         if not callable(fn):
             return None
-        v = await fn(int(tv_id), int(season_number), language=language, region=region)
+        fetcher = cast(Callable[..., Awaitable[Any]], fn)
+        v = await fetcher(int(tv_id), int(season_number), language=language, region=region)
         try:
             return int(v) if v not in (None, "") else None
         except Exception:

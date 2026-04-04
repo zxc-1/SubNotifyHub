@@ -9,6 +9,8 @@ from importlib import import_module
 from types import ModuleType
 from typing import Any, Dict, List, Optional
 
+HTTP_OTHER_CB_PREFIX: str
+
 
 def _callbacks_module() -> ModuleType:
     return import_module("tg_bot.features.http_other.callbacks")
