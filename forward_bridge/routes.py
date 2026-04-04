@@ -103,6 +103,7 @@ _ROUTE_SHARED_EXPORTS = (
     unsubscribe_with_season,
 )
 
+
 def _pending_key(tmdb_id: int, season: Optional[int]) -> Tuple[int, Optional[int]]:
     return _STATE.key(int(tmdb_id), season)
 
@@ -113,6 +114,7 @@ def _pending_active(tmdb_id: int, season: Optional[int]) -> bool:
 
 def _pending_unsub_active(tmdb_id: int, season: Optional[int]) -> bool:
     return _STATE.pending_active(_pending_key(tmdb_id, season), kind="unsub")
+
 
 _resp = build_forward_response
 handle_login_access_token = auth_handle_login_access_token

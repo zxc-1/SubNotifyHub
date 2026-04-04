@@ -73,8 +73,7 @@ def build_settings_or_raise() -> Settings:
     return s
 
 
-def build_settings_best_effort(
-) -> Settings:
+def build_settings_best_effort() -> Settings:
     """Best-effort build: never raises; returns last-good/rescue on failure."""
 
     last_good = get_last_good_settings()

@@ -8,10 +8,7 @@ def test_storage_migration_registry_has_domain_keys() -> None:
 
 
 def test_storage_migration_registry_points_to_domain_owners() -> None:
-    modules_by_domain = {
-        domain: tuple(migration.__module__ for migration in migrations)
-        for domain, migrations in MIGRATION_REGISTRY.items()
-    }
+    modules_by_domain = {domain: tuple(migration.__module__ for migration in migrations) for domain, migrations in MIGRATION_REGISTRY.items()}
 
     assert modules_by_domain["share_map"] == (
         "tg_bot.storage.migrations.share_map",

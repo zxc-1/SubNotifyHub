@@ -21,10 +21,7 @@ def _actual_imports():
 
 
 def _render_records(records) -> str:
-    return "\n".join(
-        f"  - [{item.category}] {item.path}:{item.line} {item.module} ({item.mechanism}) :: {item.snippet}"
-        for item in records
-    )
+    return "\n".join(f"  - [{item.category}] {item.path}:{item.line} {item.module} ({item.mechanism}) :: {item.snippet}" for item in records)
 
 
 def test_deprecated_shim_actual_imports_stay_out_of_runtime_tooling() -> None:

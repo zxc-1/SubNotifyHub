@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import asyncio
+import os
 import time
 from typing import Type
 
@@ -117,6 +118,94 @@ CONTEXT_NAMES = [
     "process_request",
 ]
 
+STRICT_ENV_VALUES = {"1", "true", "yes", "on"}
+
+
+def _env_flag_enabled(name: str) -> bool:
+    return os.getenv(name, "").strip().lower() in STRICT_ENV_VALUES
+
+
+def _safe_context_strict_enabled() -> bool:
+    return _env_flag_enabled("SAFE_CONTEXT_STRICT")
+
+
+@pytest.fixture(autouse=True)
+def _clear_expected_safe_context_logs(_ci_log_gate, caplog):
+    """清理本文件预期产生的 safe_context 日志，避免 CI 日志闸门误伤。"""
+
+    yield
+
+    if _env_flag_enabled("CI_LOG_STRICT"):
+        caplog.clear()
+
+
+def _run_safe_context_failure(
+    exc_type: Type[Exception],
+    message: str,
+    *,
+    default=None,
+    on_error=None,
+    context_name: str = "unknown",
+) -> SafeContextResult:
+    result: SafeContextResult | None = None
+
+    if _safe_context_strict_enabled():
+        with pytest.raises(exc_type):
+            with safe_context(
+                catch=(exc_type,),
+                default=default,
+                on_error=on_error,
+                context_name=context_name,
+            ) as current_result:
+                result = current_result
+                raise exc_type(message)
+    else:
+        with safe_context(
+            catch=(exc_type,),
+            default=default,
+            on_error=on_error,
+            context_name=context_name,
+        ) as current_result:
+            result = current_result
+            raise exc_type(message)
+
+    assert result is not None
+    return result
+
+
+async def _run_async_safe_context_failure(
+    exc_type: Type[Exception],
+    message: str,
+    *,
+    default=None,
+    on_error=None,
+    context_name: str = "unknown",
+) -> SafeContextResult:
+    result: SafeContextResult | None = None
+
+    if _safe_context_strict_enabled():
+        with pytest.raises(exc_type):
+            async with async_safe_context(
+                catch=(exc_type,),
+                default=default,
+                on_error=on_error,
+                context_name=context_name,
+            ) as current_result:
+                result = current_result
+                raise exc_type(message)
+    else:
+        async with async_safe_context(
+            catch=(exc_type,),
+            default=default,
+            on_error=on_error,
+            context_name=context_name,
+        ) as current_result:
+            result = current_result
+            raise exc_type(message)
+
+    assert result is not None
+    return result
+
 
 # === Unit Tests ===
 
@@ -126,8 +215,7 @@ class TestSafeContextBasic:
 
     def test_safe_context_catches_exception_returns_default(self):
         """safe_context should catch exception and set default value."""
-        with safe_context(catch=(ValueError,), default="fallback") as result:
-            raise ValueError("error")
+        result = _run_safe_context_failure(ValueError, "error", default="fallback")
 
         assert result.value == "fallback"
         assert not result.success
@@ -150,8 +238,7 @@ class TestSafeContextBasic:
 
     def test_safe_context_error_context_is_set(self):
         """safe_context should set error_context when exception occurs."""
-        with safe_context(catch=(ValueError,), context_name="test_ctx") as result:
-            raise ValueError("test error")
+        result = _run_safe_context_failure(ValueError, "test error", context_name="test_ctx")
 
         assert result.error_context is not None
         assert result.error_context.function == "test_ctx"
@@ -171,13 +258,7 @@ class TestAsyncSafeContext:
 
     def test_async_safe_context_catches_exception(self):
         """async_safe_context should catch exception."""
-
-        async def test():
-            async with async_safe_context(catch=(ValueError,), default="fallback") as result:
-                raise ValueError("error")
-            return result
-
-        result = asyncio.run(test())
+        result = asyncio.run(_run_async_safe_context_failure(ValueError, "error", default="fallback"))
         assert result.value == "fallback"
         assert not result.success
 
@@ -251,8 +332,7 @@ class TestSafeContextCallback:
         def callback(exc):
             callback_calls.append(exc)
 
-        with safe_context(catch=(ValueError,), on_error=callback):
-            raise ValueError("error")
+        _run_safe_context_failure(ValueError, "error", on_error=callback)
 
         assert len(callback_calls) == 1
         assert isinstance(callback_calls[0], ValueError)
@@ -334,8 +414,7 @@ if HAS_HYPOTHESIS:
             """
             assume(msg.strip())
 
-            with safe_context(catch=(exc_type,), context_name=context_name) as result:
-                raise exc_type(msg)
+            result = _run_safe_context_failure(exc_type, msg, context_name=context_name)
 
             ctx = result.error_context
             assert ctx is not None, "error_context should be set"
@@ -364,8 +443,7 @@ if HAS_HYPOTHESIS:
             """
             assume(msg.strip())
 
-            with safe_context(catch=(exc_type,), context_name=context_name) as result:
-                raise exc_type(msg)
+            result = _run_safe_context_failure(exc_type, msg, context_name=context_name)
 
             ctx = result.error_context
             assert ctx is not None
@@ -391,8 +469,7 @@ if HAS_HYPOTHESIS:
             """
             assume(msg.strip())
 
-            with safe_context(catch=(exc_type,), context_name=context_name) as result:
-                raise exc_type(msg)
+            result = _run_safe_context_failure(exc_type, msg, context_name=context_name)
 
             ctx = result.error_context
             assert ctx is not None
@@ -415,8 +492,7 @@ if HAS_HYPOTHESIS:
             # KeyError 的 str() 会包含引号
             assume(exc_type is not KeyError)
 
-            with safe_context(catch=(exc_type,), context_name="test") as result:
-                raise exc_type(msg)
+            result = _run_safe_context_failure(exc_type, msg, context_name="test")
 
             ctx = result.error_context
             assert ctx is not None
@@ -438,8 +514,7 @@ if HAS_HYPOTHESIS:
             assume(msg.strip())
 
             before = time.time()
-            with safe_context(catch=(exc_type,), context_name="test") as result:
-                raise exc_type(msg)
+            result = _run_safe_context_failure(exc_type, msg, context_name="test")
             after = time.time()
 
             ctx = result.error_context
@@ -461,8 +536,7 @@ if HAS_HYPOTHESIS:
             """
             assume(msg.strip())
 
-            with safe_context(catch=(exc_type,), context_name="test") as result:
-                raise exc_type(msg)
+            result = _run_safe_context_failure(exc_type, msg, context_name="test")
 
             ctx = result.error_context
             assert ctx is not None
@@ -486,8 +560,7 @@ if HAS_HYPOTHESIS:
 
             error_ids = []
             for _ in range(5):
-                with safe_context(catch=(exc_type,), context_name="test") as result:
-                    raise exc_type(msg)
+                result = _run_safe_context_failure(exc_type, msg, context_name="test")
                 error_ids.append(result.error_context.error_id)
 
             assert len(set(error_ids)) == 5, f"All error_ids should be unique, got {error_ids}"
@@ -508,8 +581,7 @@ if HAS_HYPOTHESIS:
             """
             assume(msg.strip())
 
-            with safe_context(catch=(exc_type,), context_name=context_name) as result:
-                raise exc_type(msg)
+            result = _run_safe_context_failure(exc_type, msg, context_name=context_name)
 
             ctx = result.error_context
             assert ctx is not None
@@ -534,13 +606,7 @@ if HAS_HYPOTHESIS:
             Validates: Requirements 3.1, 3.2, 3.3
             """
             assume(msg.strip())
-
-            async def test():
-                async with async_safe_context(catch=(exc_type,), context_name=context_name) as result:
-                    raise exc_type(msg)
-                return result
-
-            result = asyncio.run(test())
+            result = asyncio.run(_run_async_safe_context_failure(exc_type, msg, context_name=context_name))
             ctx = result.error_context
 
             assert ctx is not None, "error_context should be set"

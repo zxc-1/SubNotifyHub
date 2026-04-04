@@ -9,8 +9,7 @@ SCAN_ROOTS = (
     Path("web_access/executors"),
 )
 
-TRACKED_PATH_REASONS = {
-}
+TRACKED_PATH_REASONS = {}
 
 PATH_REASON_PREFIXES = (
     ("application/usecases/ingest_emby_webhook.py::", "入库 webhook shadow-outbox 容错边界"),

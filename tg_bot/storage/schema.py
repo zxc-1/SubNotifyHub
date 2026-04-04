@@ -293,6 +293,7 @@ PENDING_CHOICE_COLUMN_MIGRATIONS = (
     ("ALTER TABLE pending_choice ADD COLUMN file_sig TEXT", "file_sig"),
 )
 
+
 def _can_skip_init(db_path: str) -> bool:
     if not (_db._DB_INITIALIZED and _db._DB_INITIALIZED_FOR == db_path):
         return False

@@ -358,10 +358,7 @@ def render_tracker_markdown(
     owner_groups: Sequence[dict[str, object]] | None = None,
 ) -> str:
     selected_groups = tuple(owner_groups or OWNER_GROUPS)
-    command = (
-        "python -m tools.sweep_external_deprecated_shims "
-        + " ".join(surface["roots"])
-    )
+    command = "python -m tools.sweep_external_deprecated_shims " + " ".join(surface["roots"])
     if surface["exclude_paths"]:
         command += " " + " ".join(f"--exclude-path {path}" for path in surface["exclude_paths"])
     if len(selected_groups) == 1:
@@ -378,10 +375,7 @@ def render_tracker_markdown(
         hits = _collect_group_hits(surface, group["modules"])
         if hits:
             sample = hits[0]
-            summary = (
-                f"{as_of}：发现 {len(hits)} 处命中；首个样本 {sample.module} @ "
-                f"{sample.path}:{sample.line}"
-            )
+            summary = f"{as_of}：发现 {len(hits)} 处命中；首个样本 {sample.module} @ {sample.path}:{sample.line}"
             next_step = "补 owner 认领、确认 caller 来源与迁移日期"
         else:
             summary = f"{as_of}：统一脚本复核未发现命中（scanned_files={surface['scanned_files']}）"
@@ -403,11 +397,7 @@ def render_tracker_markdown(
         if actual_count == 0 and text_count == 0
         else f"发现命中；actual_imports={actual_count}，text_references={text_count}"
     )
-    unresolved = (
-        "deploy / cron / 私仓范围仍未确认"
-        if actual_count == 0 and text_count == 0
-        else "命中来源仍待 owner 确认和迁移排期"
-    )
+    unresolved = "deploy / cron / 私仓范围仍未确认" if actual_count == 0 and text_count == 0 else "命中来源仍待 owner 确认和迁移排期"
     next_action = (
         "补 owner 认领；按 runbook 拉 import-hit；继续盘 deploy / cron / 私仓"
         if actual_count == 0 and text_count == 0
@@ -421,10 +411,7 @@ def render_tracker_markdown(
             "",
             "| 周期 | owner | 新增 caller_file / caller_module | 未迁移调用方 | 下周动作 | 风险级别 |",
             "| --- | --- | --- | --- | --- | --- |",
-            (
-                f"| `{as_of}（脚本基线）` | `仓库维护人（待转交 owner）` | "
-                f"`{caller_summary}` | `{unresolved}` | `{next_action}` | `中` |"
-            ),
+            (f"| `{as_of}（脚本基线）` | `仓库维护人（待转交 owner）` | `{caller_summary}` | `{unresolved}` | `{next_action}` | `中` |"),
         ]
     )
     return "\n".join(lines)
