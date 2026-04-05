@@ -5,6 +5,8 @@ from typing import Any
 
 import pytest
 
+from services.crawler.config_service import CrawlerConfigService
+from services.crawler.handler_context import CrawlerConfigHandlerContext
 from services.crawler.usecases import CrawlerAdminUsecase
 
 
@@ -252,7 +254,9 @@ async def test_config_update_delegates_to_config_handler(monkeypatch: pytest.Mon
 
     assert resp is marker
     assert seen["patch"] == patch
-    assert callable(seen["read_overrides"])
-    assert callable(seen["write_overrides"])
-    assert callable(seen["deep_merge"])
-    assert callable(seen["sanitize_ui_config_tree"])
+    assert isinstance(seen["context"], CrawlerConfigHandlerContext)
+    assert isinstance(seen["service"], CrawlerConfigService)
+    assert "read_overrides" not in seen
+    assert "write_overrides" not in seen
+    assert "deep_merge" not in seen
+    assert "sanitize_ui_config_tree" not in seen

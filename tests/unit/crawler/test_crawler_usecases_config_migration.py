@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+import inspect
 from types import SimpleNamespace
 
 import pytest
 
 from crawler import config as crawler_config
+from services.crawler import config_handlers as crawler_config_handlers
 from services.crawler import usecases as crawler_usecases
 
 PUBLIC_CONFIG_TOP_LEVEL_KEYS = {
@@ -38,6 +40,17 @@ def test_config_handler_deps_exposes_typed_context_and_service() -> None:
     assert "deep_merge" not in deps
     assert "sanitize_ui_config_tree" not in deps
     assert "load_ui_config" not in deps
+
+
+def test_config_handlers_signature_uses_only_typed_config_seam() -> None:
+    get_params = inspect.signature(crawler_config_handlers.config_get).parameters
+    update_params = inspect.signature(crawler_config_handlers.config_update).parameters
+
+    assert {"context", "service", "resp_ok"} <= set(get_params.keys())
+    assert {"patch", "context", "service", "resp_ok"} <= set(update_params.keys())
+    for legacy in ("read_overrides", "write_overrides", "deep_merge", "sanitize_ui_config_tree", "load_ui_config"):
+        assert legacy not in get_params
+        assert legacy not in update_params
 
 
 def test_default_ui_config_exposes_web_access_block(monkeypatch) -> None:
