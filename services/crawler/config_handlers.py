@@ -2,23 +2,23 @@ from __future__ import annotations
 
 from typing import Any
 
+from services.crawler.config_service import CrawlerConfigService
 
-async def config_get(*, load_ui_config: Any, resp_ok: Any, **_unused: Any) -> dict[str, Any]:
-    return resp_ok(load_ui_config())
+# Step 5 decision: config_handlers 保留为薄适配层；配置 owner 逻辑继续下沉到
+# CrawlerConfigService，不再让 usecases 回流 function bag 或内联配置拼装。
+
+async def config_get(
+    *,
+    config_service: CrawlerConfigService,
+    **_unused: Any,
+) -> dict[str, Any]:
+    return await config_service.config_get()
 
 
 async def config_update(
     *,
+    config_service: CrawlerConfigService,
     patch: dict[str, Any],
-    read_overrides: Any,
-    write_overrides: Any,
-    deep_merge: Any,
-    sanitize_ui_config_tree: Any,
-    load_ui_config: Any,
-    resp_ok: Any,
     **_unused: Any,
 ) -> dict[str, Any]:
-    current = read_overrides()
-    merged = sanitize_ui_config_tree(deep_merge(current, patch or {}))
-    write_overrides(merged)
-    return resp_ok(load_ui_config())
+    return await config_service.config_update(patch)

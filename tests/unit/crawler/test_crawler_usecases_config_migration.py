@@ -152,6 +152,25 @@ async def test_config_update_writes_web_access_patch_as_is(monkeypatch) -> None:
 
 
 @pytest.mark.asyncio
+async def test_config_update_preserves_public_keys(monkeypatch) -> None:
+    request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace()))
+    uc = crawler_usecases.CrawlerAdminUsecase(request)
+    written: dict[str, object] = {}
+
+    monkeypatch.setattr(crawler_usecases, "_read_overrides", lambda: {})
+    monkeypatch.setattr(crawler_usecases, "_write_overrides", lambda payload: written.update(payload))
+    monkeypatch.setattr(crawler_usecases, "_load_ui_config", lambda: {"browser": {"type": "firefox"}})
+
+    resp = await uc.config_update({"browser": {"type": "firefox"}})
+
+    assert resp["ok"] is True
+    assert "crawler" in resp["data"]
+    assert isinstance(resp["data"]["crawler"], dict)
+    assert resp["data"]["browser"]["type"] == "firefox"
+    assert written["browser"]["type"] == "firefox"
+
+
+@pytest.mark.asyncio
 async def test_config_update_drops_legacy_browser_backend_override(monkeypatch) -> None:
     request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace()))
     uc = crawler_usecases.CrawlerAdminUsecase(request)

@@ -38,6 +38,7 @@
 - Modify: `services/crawler/usecases.py`
 - Modify: `admin/routes_crawler.py`
 - Modify: `services/crawler/config_handlers.py`
+- Modify: `services/crawler/delivery_handlers.py`
 - Modify: `services/crawler/plan_handlers.py`
 - Modify: `services/crawler/status_query_handlers.py`
 - Modify: `services/crawler/item_query_handlers.py`
@@ -46,6 +47,7 @@
 - Modify: `services/crawler/item_handlers.py`
 - Create: `services/crawler/handler_context.py`
 - Create: `services/crawler/config_service.py`
+- Create: `services/crawler/plan_service.py`
 - Create: `services/crawler/status_service.py`
 - Create: `services/crawler/query_service.py`
 - Create: `services/crawler/runtime_bootstrap.py`
@@ -251,7 +253,7 @@ git commit -m "test(governance): 加固 broad exception 门禁"
 - Test: `tests/unit/test_crawler_admin_chains_pr123.py`
 - Test: `tests/unit/test_crawler_runs_endpoints_pr2.py`
 
-- [ ] **Step 1: Write failing tests for stable response shapes**
+- [x] **Step 1: Write failing tests for stable response shapes**
 
 ```python
 def test_status_preserves_response_shape():
@@ -268,7 +270,7 @@ def test_config_update_preserves_public_keys():
 Run: `PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/unit/test_crawler_usecases_pr3.py tests/unit/crawler/test_crawler_usecases_config_migration.py`
 Expected: FAIL once the new shape-lock tests are added and before refactor begins.
 
-- [ ] **Step 3: Introduce a typed handler context instead of function bags**
+- [x] **Step 3: Introduce a typed handler context instead of function bags**
 
 ```python
 @dataclass(slots=True)
@@ -278,7 +280,7 @@ class CrawlerHandlerContext:
     resp_err: Callable[..., dict[str, Any]]
 ```
 
-- [ ] **Step 4: Extract runtime bootstrap and config service**
+- [x] **Step 4: Extract runtime bootstrap and config service**
 
 ```python
 class CrawlerRuntimeBootstrap:
@@ -288,7 +290,7 @@ class CrawlerConfigService:
     def load_snapshot(self) -> dict[str, Any]: ...
 ```
 
-- [ ] **Step 5: Declare how existing downshifted handlers are treated**
+- [x] **Step 5: Declare how existing downshifted handlers are treated**
 
 Record one explicit decision in the PR description and code comments:
 
@@ -297,7 +299,7 @@ config_handlers.py / status_query_handlers.py / item_query_handlers.py
 = reuse as owner modules, or continue thinning after the facade split
 ```
 
-- [ ] **Step 6: Extract status and query services**
+- [x] **Step 6: Extract status and query services**
 
 ```python
 class CrawlerStatusService:
@@ -307,26 +309,44 @@ class CrawlerQueryService:
     def items(self, ...) -> dict[str, Any]: ...
 ```
 
-- [ ] **Step 7: Collapse `usecases.py` into a thin facade**
+- [x] **Step 7: Collapse `usecases.py` into a thin facade**
 
 Run: keep the public entrypoints, but make them delegate to typed services instead of inline helpers.
 
-- [ ] **Step 8: Run crawler tests**
+- [x] **Step 8: Run crawler tests**
 
 Run: `PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/unit/test_crawler_usecases_pr3.py tests/unit/crawler/test_crawler_usecases_config_migration.py tests/unit/test_crawler_admin_handlers_pr10.py tests/unit/test_crawler_admin_chains_pr123.py tests/unit/test_crawler_runs_endpoints_pr2.py tests/contract/test_no_broad_exception_outside_boundaries.py`
 Expected: PASS
 
-- [ ] **Step 9: Run strict hotspot modularity**
+- [x] **Step 9: Run strict hotspot modularity**
 
 Run: `PYTHONPATH=. .venv/bin/python3.12 -m tools.check_modularity --paths services/crawler/usecases.py`
 Expected: PASS
 
-- [ ] **Step 10: Commit**
+- [x] **Step 10: Commit**
 
 ```bash
 git add services/crawler/usecases.py services/crawler/handler_context.py services/crawler/config_service.py services/crawler/status_service.py services/crawler/query_service.py services/crawler/runtime_bootstrap.py admin/routes_crawler.py services/crawler/config_handlers.py services/crawler/plan_handlers.py services/crawler/status_query_handlers.py services/crawler/item_query_handlers.py services/crawler/subscription_handlers.py services/crawler/run_handlers.py services/crawler/item_handlers.py tests/unit/test_crawler_usecases_pr3.py tests/unit/crawler/test_crawler_usecases_config_migration.py tests/unit/test_crawler_admin_handlers_pr10.py tests/unit/test_crawler_admin_chains_pr123.py tests/unit/test_crawler_runs_endpoints_pr2.py
 git commit -m "refactor(crawler): 收口 usecases 边界与上下文传递"
 ```
+
+Task 2 execution note (2026-04-06):
+
+- added stable response-shape coverage in `tests/unit/test_crawler_usecases_pr3.py`
+  for `status()` and `config_update()` public envelopes
+- takeover note: this pass verified the post-refactor crawler acceptance suite on the
+  in-flight implementation, but did not replay the historical pre-refactor red phase
+  from Step 2
+- introduced `CrawlerHandlerContext`, `CrawlerRuntimeBootstrap`,
+  `CrawlerConfigService`, `CrawlerPlanService`, `CrawlerStatusService`,
+  `CrawlerQueryService`
+- kept `config_handlers.py` as thin adapter and retained
+  `status_query_handlers.py` / `item_query_handlers.py` as owner modules after
+  the facade split; recorded this decision in code comments
+- verified crawler task bundle:
+  `PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/unit/test_crawler_usecases_pr3.py tests/unit/crawler/test_crawler_usecases_config_migration.py tests/unit/test_crawler_admin_handlers_pr10.py tests/unit/test_crawler_admin_chains_pr123.py tests/unit/test_crawler_runs_endpoints_pr2.py tests/contract/test_no_broad_exception_outside_boundaries.py`
+- verified hotspot modularity:
+  `PYTHONPATH=. .venv/bin/python3.12 -m tools.check_modularity --paths services/crawler/usecases.py`
 
 ### Task 3: Lock the Parser Contract Before Splitting Heuristics
 

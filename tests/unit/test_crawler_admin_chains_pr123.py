@@ -11,6 +11,7 @@
 
 from __future__ import annotations
 
+import sqlite3
 from typing import Any
 
 import pytest
@@ -349,16 +350,25 @@ def test_tasks_list_and_retry_chain(client: TestClient, monkeypatch):
     # usecases.tasks uses pool queries; patch the method instead for a stable chain smoke test
     import services.crawler.usecases as uc
 
+    calls: dict[str, list[Any]] = {"retry_task": [], "retry_failed": []}
+
     async def _fake_tasks(self, limit=50, offset=0, status="", deliver_to=""):
         assert limit == 1
         return {"ok": True, "data": {"tasks": [{"id": "t1", "status": "failed"}]}, "meta": {}, "error": None}
 
     async def _fake_retry_task(self, task_id: str):
+        calls["retry_task"].append(task_id)
         assert task_id == "t1"
         return {"ok": True, "data": {"retried": True}, "meta": {}, "error": None}
 
+    async def _fake_retry_failed(self, limit: int = 200):
+        calls["retry_failed"].append(limit)
+        assert limit == 7
+        return {"ok": True, "data": {"retried": limit}, "meta": {}, "error": None}
+
     monkeypatch.setattr(uc.CrawlerAdminUsecase, "tasks", _fake_tasks)
     monkeypatch.setattr(uc.CrawlerAdminUsecase, "retry_task", _fake_retry_task)
+    monkeypatch.setattr(uc.CrawlerAdminUsecase, "retry_failed", _fake_retry_failed)
 
     r = client.get("/admin/crawler/tasks?limit=1&offset=0")
     assert r.status_code == 200
@@ -370,6 +380,38 @@ def test_tasks_list_and_retry_chain(client: TestClient, monkeypatch):
     assert r.status_code == 200
     body = _unwrap_success(r.json())
     assert body.get("error") is None
+    assert calls["retry_task"] == ["t1"]
+
+    r = client.post("/admin/crawler/tasks/retry_failed?limit=7")
+    assert r.status_code == 200
+    body = _unwrap_success(r.json())
+    assert body.get("error") is None
+    assert body["data"]["retried"] == 7
+    assert calls["retry_task"] == ["t1"]
+    assert calls["retry_failed"] == [7]
+
+
+def test_retry_failed_returns_controlled_error_envelope_when_store_raises(client: TestClient, monkeypatch):
+    _patch_get_pool_ok(monkeypatch)
+
+    import crawler.subscriptions.store as subscription_store
+
+    async def _boom_retry_failed_tasks(_pool, limit: int = 200):
+        assert limit == 7
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(subscription_store, "retry_failed_tasks", _boom_retry_failed_tasks)
+
+    r = client.post("/admin/crawler/tasks/retry_failed?limit=7")
+    assert r.status_code == 200
+    body = r.json()
+    assert body["success"] is False
+    assert body["data"] is None
+    assert body["error"]["code"] == "HTTP_ERROR"
+    assert "DB_ERROR" in body["error"]["message"]
+    assert "retry_failed_tasks_failed" in body["error"]["message"]
+    assert body["error"]["details"]["http_status"] == 200
+    assert body["error"]["details"]["payload"]["meta"]["hint"] == "Check DB schema/permissions and ensure crawler.crawler_delivery_tasks exists."
 
 
 def test_meta_hides_source_mode_switches(client: TestClient):

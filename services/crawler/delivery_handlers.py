@@ -1,10 +1,16 @@
 from __future__ import annotations
 
-from typing import Any
+import sqlite3
+from dataclasses import dataclass
+from typing import Any, Callable
 
 from core.logging import get_biz_logger
+from crawler.db.sqlite import SQLiteUnavailable
+from services.crawler.handler_context import CrawlerHandlerContext
 
 biz = get_biz_logger(__name__)
+_DELIVERY_TASKS_HINT = "Check DB schema/permissions and ensure crawler.crawler_delivery_tasks exists."
+_RETRY_DB_EXCEPTIONS = (sqlite3.Error, SQLiteUnavailable)
 
 
 def _resolve_delivery_target(*, body: dict[str, Any], cfg: Any, resp_err: Any) -> tuple[str, str, bool | None, bool, dict[str, Any] | None]:
@@ -140,84 +146,179 @@ async def _enqueue_delivery(
         return resp_err(
             "ENQUEUE_FAILED",
             "deliver_enqueue_failed",
-            meta={"hint": "Check DB schema/permissions and ensure crawler.crawler_delivery_tasks exists."},
+            meta={"hint": _DELIVERY_TASKS_HINT},
             details=str(e),
         )
     return None
 
 
+def _retry_delivery_error(
+    *,
+    resp_err: Any,
+    error_message: str,
+    log_message: str,
+    exc: Exception,
+    **extra: Any,
+) -> dict[str, Any]:
+    biz.fail(log_message, exc=exc, **extra)
+    return resp_err(
+        "DB_ERROR",
+        error_message,
+        meta={"hint": _DELIVERY_TASKS_HINT},
+        details=str(exc),
+    )
+
+
+@dataclass(slots=True)
+class CrawlerDeliveryService:
+    context: CrawlerHandlerContext
+    delivery_tasks_table_exists: Callable[[Any], Any]
+    parse_item_id: Callable[[Any], int]
+
+    async def deliver_item(self, *, item_id: int | str, body: dict[str, Any]) -> dict[str, Any]:
+        """管理员手动投递（快速投递）。"""
+        from crawler.config import load_crawler_config
+
+        pool = await self.context.get_pool(self.context.request)
+        cfg = load_crawler_config()
+        deliver_to, save_path, notify_enabled, cfg_global_deliver_notify, early_resp = _resolve_delivery_target(
+            body=body,
+            cfg=cfg,
+            resp_err=self.context.resp_err,
+        )
+        if early_resp is not None:
+            return early_resp
+
+        biz.info(
+            "👤 用户触发投递（HTTP）：将写入投递任务队列",
+            item_id=str(item_id),
+            deliver_to=deliver_to,
+            save_path=save_path or "(空)",
+        )
+
+        biz.step(
+            "收到管理员投递请求：准备将条目加入投递队列",
+            item_id=str(item_id),
+            deliver_to=deliver_to,
+            save_path=save_path or "(空)",
+        )
+
+        column_error = await _ensure_item_id_column(
+            pool=pool,
+            item_id=item_id,
+            deliver_to=deliver_to,
+            resp_err=self.context.resp_err,
+        )
+        if column_error is not None:
+            return column_error
+
+        table_error = await _ensure_delivery_table_ready(
+            pool=pool,
+            delivery_tasks_table_exists=self.delivery_tasks_table_exists,
+            resp_err=self.context.resp_err,
+        )
+        if table_error is not None:
+            return table_error
+
+        row, row_error = await _load_delivery_row(
+            pool=pool,
+            item_id=item_id,
+            parse_item_id=self.parse_item_id,
+            resp_err=self.context.resp_err,
+        )
+        if row_error is not None:
+            return row_error
+
+        if not save_path:
+            biz.fail(
+                "❌ 投递失败：未填写保存路径(save_path)。建议：请查看错误堆栈与日志字段中的关键参数，修复后重试或回滚变更。"
+                "可能原因：未设置默认路径或表单未提交该字段。"
+                "建议：在页面填写保存路径，或先在配置中设置 115/CD2 默认路径后再投递。",
+                item_id=str(row["id"]),
+                deliver_to=deliver_to,
+            )
+            return self.context.resp_err(
+                "MISSING_SAVE_PATH",
+                "save_path_required",
+                meta={"hint": "请在投递时填写 save_path，或先在配置中设置 115/CD2 默认路径。"},
+            )
+
+        enqueue_error = await _enqueue_delivery(
+            pool=pool,
+            row=row,
+            deliver_to=deliver_to,
+            save_path=save_path,
+            notify_enabled=notify_enabled,
+            cfg_global_deliver_notify=bool(cfg_global_deliver_notify),
+            resp_err=self.context.resp_err,
+        )
+        if enqueue_error is not None:
+            return enqueue_error
+
+        biz.ok("✅ 投递请求已受理：任务已入队，稍后由 Worker 执行", item_id=str(row["id"]), deliver_to=deliver_to)
+        return self.context.resp_ok({"item_id": str(row["id"]), "deliver_to": deliver_to})
+
+    async def retry_task(self, *, task_id: str) -> dict[str, Any]:
+        from crawler.subscriptions.store import retry_delivery_task
+
+        pool = await self.context.get_pool(self.context.request)
+        try:
+            await retry_delivery_task(pool, task_id=task_id)
+        except _RETRY_DB_EXCEPTIONS as e:
+            return _retry_delivery_error(
+                resp_err=self.context.resp_err,
+                error_message="retry_delivery_task_failed",
+                log_message=(
+                    "❌ 重试投递任务失败。：详情见字段。建议：请查看错误堆栈与日志字段中的关键参数，修复后重试或回滚变更。"
+                    "可能原因：数据库 schema/权限异常，或投递任务表/索引缺失。"
+                    "建议：检查数据库迁移是否完成、是否有写权限，并确认 crawler.crawler_delivery_tasks 存在。"
+                ),
+                exc=e,
+                task_id=task_id,
+            )
+        return self.context.resp_ok()
+
+    async def retry_failed(self, *, limit: int = 200) -> dict[str, Any]:
+        from crawler.subscriptions.store import retry_failed_tasks
+
+        pool = await self.context.get_pool(self.context.request)
+        try:
+            retried = await retry_failed_tasks(pool, limit=limit)
+        except _RETRY_DB_EXCEPTIONS as e:
+            return _retry_delivery_error(
+                resp_err=self.context.resp_err,
+                error_message="retry_failed_tasks_failed",
+                log_message=(
+                    "❌ 批量重试失败投递任务失败。：详情见字段。建议：请查看错误堆栈与日志字段中的关键参数，修复后重试或回滚变更。"
+                    "可能原因：数据库 schema/权限异常，或投递任务表/索引缺失。"
+                    "建议：检查数据库迁移是否完成、是否有写权限，并确认 crawler.crawler_delivery_tasks 存在。"
+                ),
+                exc=e,
+                limit=limit,
+            )
+        return self.context.resp_ok({"retried": int(retried or 0)})
+
+
 async def deliver_item(
     *,
-    request: Any,
+    delivery_service: CrawlerDeliveryService,
     item_id: int | str,
     body: dict[str, Any],
-    get_pool: Any,
-    resp_ok: Any,
-    resp_err: Any,
-    delivery_tasks_table_exists: Any,
-    parse_item_id: Any,
-    **_unused: Any,
 ) -> dict[str, Any]:
-    """管理员手动投递（快速投递）。"""
-    from crawler.config import load_crawler_config
+    return await delivery_service.deliver_item(item_id=item_id, body=body)
 
-    pool = await get_pool(request)
-    cfg = load_crawler_config()
-    deliver_to, save_path, notify_enabled, cfg_global_deliver_notify, early_resp = _resolve_delivery_target(body=body, cfg=cfg, resp_err=resp_err)
-    if early_resp is not None:
-        return early_resp
 
-    biz.info(
-        "👤 用户触发投递（HTTP）：将写入投递任务队列",
-        item_id=str(item_id),
-        deliver_to=deliver_to,
-        save_path=save_path or "(空)",
-    )
+async def retry_task(
+    *,
+    delivery_service: CrawlerDeliveryService,
+    task_id: str,
+) -> dict[str, Any]:
+    return await delivery_service.retry_task(task_id=task_id)
 
-    biz.step(
-        "收到管理员投递请求：准备将条目加入投递队列",
-        item_id=str(item_id),
-        deliver_to=deliver_to,
-        save_path=save_path or "(空)",
-    )
 
-    column_error = await _ensure_item_id_column(pool=pool, item_id=item_id, deliver_to=deliver_to, resp_err=resp_err)
-    if column_error is not None:
-        return column_error
-
-    table_error = await _ensure_delivery_table_ready(pool=pool, delivery_tasks_table_exists=delivery_tasks_table_exists, resp_err=resp_err)
-    if table_error is not None:
-        return table_error
-
-    row, row_error = await _load_delivery_row(pool=pool, item_id=item_id, parse_item_id=parse_item_id, resp_err=resp_err)
-    if row_error is not None:
-        return row_error
-
-    if not save_path:
-        biz.fail(
-            "❌ 投递失败：未填写保存路径(save_path)。建议：请查看错误堆栈与日志字段中的关键参数，修复后重试或回滚变更。"
-            "可能原因：未设置默认路径或表单未提交该字段。"
-            "建议：在页面填写保存路径，或先在配置中设置 115/CD2 默认路径后再投递。",
-            item_id=str(row["id"]),
-            deliver_to=deliver_to,
-        )
-        return resp_err(
-            "MISSING_SAVE_PATH",
-            "save_path_required",
-            meta={"hint": "请在投递时填写 save_path，或先在配置中设置 115/CD2 默认路径。"},
-        )
-
-    enqueue_error = await _enqueue_delivery(
-        pool=pool,
-        row=row,
-        deliver_to=deliver_to,
-        save_path=save_path,
-        notify_enabled=notify_enabled,
-        cfg_global_deliver_notify=bool(cfg_global_deliver_notify),
-        resp_err=resp_err,
-    )
-    if enqueue_error is not None:
-        return enqueue_error
-
-    biz.ok("✅ 投递请求已受理：任务已入队，稍后由 Worker 执行", item_id=str(row["id"]), deliver_to=deliver_to)
-    return resp_ok({"item_id": str(row["id"]), "deliver_to": deliver_to})
+async def retry_failed(
+    *,
+    delivery_service: CrawlerDeliveryService,
+    limit: int = 200,
+) -> dict[str, Any]:
+    return await delivery_service.retry_failed(limit=limit)

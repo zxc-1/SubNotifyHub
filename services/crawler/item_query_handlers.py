@@ -4,6 +4,9 @@ import json
 from datetime import datetime
 from typing import Any, Callable
 
+# Step 5 decision: item_query_handlers 继续复用为 owner module，收口列表查询与
+# shape helper；usecases 只保留 facade，不再重新拼接 function bag。
+
 
 class ItemsQueryError(ValueError):
     def __init__(self, message: str, *, field: str, value: Any):
