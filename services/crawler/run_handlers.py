@@ -99,35 +99,47 @@ async def test_115(*, request: Any, cookie: str, resp_err: Any, **_unused: Any) 
     return await uc.test_cookie(cookie=cookie)
 
 
+def _build_test_cd2_config(*, cfg: dict[str, Any] | None, current_cfg: Any, cd2_config_cls: Any) -> Any:
+    deliver = (cfg or {}) or {}
+    mode = (deliver.get("mode") or current_cfg.deliver_cd2_mode or "cloudapi").strip() or "cloudapi"
+    base_url = (
+        str(deliver.get("base_url") or "").strip()
+        or str(deliver.get("url") or "").strip()
+        or str(current_cfg.deliver_cd2_base_url or "").strip()
+        or str(current_cfg.deliver_cd2_url or "").strip()
+    )
+    token = (
+        str(deliver.get("token") or "").strip()
+        or str(deliver.get("api_key") or "").strip()
+        or str(current_cfg.deliver_cd2_token or "").strip()
+        or str(current_cfg.deliver_cd2_api_key or "").strip()
+    )
+
+    return cd2_config_cls(
+        mode=mode,
+        base_url=base_url,
+        username=(deliver.get("username") or current_cfg.deliver_cd2_username or "").strip(),
+        password=(deliver.get("password") or current_cfg.deliver_cd2_password or "").strip(),
+        grpc_addr=(deliver.get("grpc_addr") or current_cfg.deliver_cd2_grpc_addr or "").strip(),
+        token=token,
+        default_dir=(current_cfg.deliver_cd2_save_path or "").strip(),
+        auto_mkdir=bool(deliver.get("auto_mkdir") if "auto_mkdir" in deliver else current_cfg.deliver_cd2_auto_mkdir),
+        cloud_name=str(deliver.get("cloud_name") or deliver.get("cloudName") or current_cfg.deliver_cd2_cloud_name or "").strip(),
+        cloud_account_id=str(deliver.get("cloud_account_id") or deliver.get("cloudAccountId") or current_cfg.deliver_cd2_cloud_account_id or "").strip(),
+    )
+
+
 async def test_cd2(*, cfg: dict[str, Any] | None = None, resp_ok: Any, resp_err: Any, **_unused: Any) -> dict[str, Any]:
     try:
         from crawler.config import load_crawler_config
         from integrations.cd2_client import Cd2Client, Cd2Config, Cd2Error
 
         cur = load_crawler_config()
-        d = (cfg or {}) or {}
-        deliver = d or {}
-
-        base_url = (deliver.get("base_url") or deliver.get("url") or cur.deliver_cd2_base_url or cur.deliver_cd2_url or "").strip()
-        mode = (deliver.get("mode") or cur.deliver_cd2_mode or "cloudapi").strip() or "cloudapi"
-
-        cli = Cd2Client(
-            Cd2Config(
-                mode=mode,
-                base_url=base_url,
-                username=(deliver.get("username") or cur.deliver_cd2_username or "").strip(),
-                password=(deliver.get("password") or cur.deliver_cd2_password or "").strip(),
-                grpc_addr=(deliver.get("grpc_addr") or cur.deliver_cd2_grpc_addr or "").strip(),
-                token=(deliver.get("token") or deliver.get("api_key") or cur.deliver_cd2_token or cur.deliver_cd2_api_key or "").strip(),
-                default_dir=(cur.deliver_cd2_save_path or "").strip(),
-                auto_mkdir=bool(deliver.get("auto_mkdir") if "auto_mkdir" in deliver else cur.deliver_cd2_auto_mkdir),
-                cloud_name=str(deliver.get("cloud_name") or deliver.get("cloudName") or cur.deliver_cd2_cloud_name or "").strip(),
-                cloud_account_id=str(deliver.get("cloud_account_id") or deliver.get("cloudAccountId") or cur.deliver_cd2_cloud_account_id or "").strip(),
-            )
-        )
+        cd2_config = _build_test_cd2_config(cfg=cfg, current_cfg=cur, cd2_config_cls=Cd2Config)
+        cli = Cd2Client(cd2_config)
 
         await cli.verify()
-        return resp_ok("OK", "✅ CD2 可用：已成功连接并读取根目录")
+        return resp_ok({"status": "OK", "message": "✅ CD2 可用：已成功连接并读取根目录"})
     except Cd2Error as e:
         return resp_err("CD2_INVALID", str(e))
     except Exception as e:

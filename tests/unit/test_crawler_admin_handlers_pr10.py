@@ -163,6 +163,33 @@ async def test_run_once_delegates_to_run_handler(monkeypatch: pytest.MonkeyPatch
 
 
 @pytest.mark.asyncio
+async def test_test_cd2_delegates_to_run_handler(monkeypatch: pytest.MonkeyPatch) -> None:
+    import services.crawler.run_handlers as run_handlers
+
+    request = _make_request()
+    uc = CrawlerAdminUsecase(request)
+    cfg = {"base_url": "https://cd2.example", "token": "token-1"}
+    marker = {"ok": True, "data": {"delegated": "test_cd2"}}
+    seen: dict[str, Any] = {}
+
+    async def _fake_handler(**kwargs: Any) -> dict[str, Any]:
+        seen.update(kwargs)
+        return marker
+
+    monkeypatch.setattr(run_handlers, "test_cd2", _fake_handler)
+
+    resp = await uc.test_cd2(cfg=cfg)
+
+    assert resp is marker
+    assert seen["request"] is request
+    assert seen["cfg"] is cfg
+    assert callable(seen["get_pool"])
+    assert callable(seen["read_overrides"])
+    assert callable(seen["resp_ok"])
+    assert callable(seen["resp_err"])
+
+
+@pytest.mark.asyncio
 async def test_list_runs_delegates_to_run_query_handler(monkeypatch: pytest.MonkeyPatch) -> None:
     import services.crawler.run_query_handlers as run_query_handlers
 
