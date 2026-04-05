@@ -26,6 +26,7 @@ def test_parser_exports_live_pattern_objects(monkeypatch: pytest.MonkeyPatch) ->
 
 
 def test_parser_uses_live_patterns_for_hint_text_and_tmdb(monkeypatch: pytest.MonkeyPatch) -> None:
+    from tg_bot.common import message_normalizer as message_normalizer_module
     from tg_bot.common import parser as m
     from tg_bot.common import parser_cloud115 as parser_cloud115_module
     from tg_bot.common import parser_share as parser_share_module
@@ -41,7 +42,7 @@ def test_parser_uses_live_patterns_for_hint_text_and_tmdb(monkeypatch: pytest.Mo
     monkeypatch.setattr(patterns_module, "TMDB_EXPLICIT_RE", live_tmdb_explicit_re)
     monkeypatch.setattr(patterns_module, "TMDB_RE", live_tmdb_re)
 
-    monkeypatch.setattr(parser_urls_module, "_normalize_for_extract", lambda text: text)
+    monkeypatch.setattr(message_normalizer_module, "normalize_message_text", lambda text: text)
     monkeypatch.setattr(parser_urls_module, "_extract_telegra_urls", lambda _text: [])
     monkeypatch.setattr(parser_urls_module, "_extract_http_urls_with_context", lambda _raw: [])
     monkeypatch.setattr(parser_share_module, "_extract_valid_share_urls", lambda _text: ["https://115.com/s/abcd"])

@@ -350,6 +350,7 @@ git commit -m "refactor(crawler): 收口 usecases 边界与上下文传递"
 - Test: `tests/unit/test_app_parse_urls_live_parser_share_helpers_pr126.py`
 - Test: `tests/unit/test_common_parser_live_share_helpers_pr116.py`
 - Test: `tests/unit/test_common_parser_live_parser_urls_helpers_pr118.py`
+- Test: `tests/unit/test_common_parser_live_patterns_pr120.py`
 - Test: `tests/unit/test_common_message_normalizer_live_owner_pr126.py`
 
 - [x] **Step 1: Write failing corpus tests from real message samples**
@@ -396,7 +397,7 @@ Use the new parse model instead of relying on implicit dict shape and helper sid
 
 - [x] **Step 7: Run parser regression tests**
 
-Run: `PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/unit/tg_bot/test_parser_corpus.py tests/unit/test_share115_parse.py tests/unit/test_hint_text_raw_and_tv_hint.py tests/unit/test_app_parse_urls_live_hdhive_helper_pr111.py tests/unit/test_app_parse_urls_live_telegra_helpers_pr125.py tests/unit/test_app_parse_urls_live_parser_share_helpers_pr126.py tests/unit/test_common_parser_live_share_helpers_pr116.py tests/unit/test_common_parser_live_parser_urls_helpers_pr118.py tests/unit/test_common_message_normalizer_live_owner_pr126.py`
+Run: `PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/unit/tg_bot/test_parser_corpus.py tests/unit/test_share115_parse.py tests/unit/test_hint_text_raw_and_tv_hint.py tests/unit/test_app_parse_urls_live_hdhive_helper_pr111.py tests/unit/test_app_parse_urls_live_telegra_helpers_pr125.py tests/unit/test_app_parse_urls_live_parser_share_helpers_pr126.py tests/unit/test_common_parser_live_share_helpers_pr116.py tests/unit/test_common_parser_live_parser_urls_helpers_pr118.py tests/unit/test_common_parser_live_patterns_pr120.py tests/unit/test_common_message_normalizer_live_owner_pr126.py`
 Expected: PASS
 
 - [x] **Step 8: Run strict hotspot modularity for parser paths**
@@ -407,7 +408,7 @@ Expected: PASS
 - [x] **Step 9: Commit**
 
 ```bash
-git add docs/superpowers/plans/2026-04-05-hotspot-governance-rollout.md tg_bot/common/parser.py tg_bot/common/parser_share.py tg_bot/common/parser_commands.py tg_bot/common/parser_urls.py tg_bot/common/parse_models.py tg_bot/common/message_normalizer.py tg_bot/common/url_classifier.py tg_bot/app/dispatch_message.py tg_bot/app/parse_urls.py tests/unit/tg_bot/test_parser_corpus.py tests/unit/test_share115_parse.py tests/unit/test_hint_text_raw_and_tv_hint.py tests/unit/test_app_parse_urls_live_hdhive_helper_pr111.py tests/unit/test_app_parse_urls_live_telegra_helpers_pr125.py tests/unit/test_app_parse_urls_live_parser_share_helpers_pr126.py tests/unit/test_common_parser_live_share_helpers_pr116.py tests/unit/test_common_parser_live_parser_urls_helpers_pr118.py tests/unit/test_common_message_normalizer_live_owner_pr126.py
+git add docs/superpowers/plans/2026-04-05-hotspot-governance-rollout.md tg_bot/common/parser.py tg_bot/common/parser_share.py tg_bot/common/parser_commands.py tg_bot/common/parser_urls.py tg_bot/common/parse_models.py tg_bot/common/message_normalizer.py tg_bot/common/url_classifier.py tg_bot/app/dispatch_message.py tg_bot/app/parse_urls.py tests/unit/tg_bot/test_parser_corpus.py tests/unit/test_share115_parse.py tests/unit/test_hint_text_raw_and_tv_hint.py tests/unit/test_app_parse_urls_live_hdhive_helper_pr111.py tests/unit/test_app_parse_urls_live_telegra_helpers_pr125.py tests/unit/test_app_parse_urls_live_parser_share_helpers_pr126.py tests/unit/test_common_parser_live_share_helpers_pr116.py tests/unit/test_common_parser_live_parser_urls_helpers_pr118.py tests/unit/test_common_parser_live_patterns_pr120.py tests/unit/test_common_message_normalizer_live_owner_pr126.py
 git commit -m "refactor(tg_bot): 固化解析契约并拆分启发式链路"
 ```
 
