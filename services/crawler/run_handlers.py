@@ -47,15 +47,26 @@ async def run_once(
 
 
 async def run_plan_once(*, request: Any, plan_id: str, resp_ok: Any, **_unused: Any) -> dict[str, Any]:
+    crawler_runtime: Any | None = None
     with biz.entry(domain="NSFW", action="用户触发/plan_run_once(PR2)", plan_id=str(plan_id)):
         try:
-            from crawler.runtime import run_plan_once
+            from crawler import runtime as crawler_runtime
 
             biz.step("收到请求：对单个计划立即执行一次(PR2)")
-            res = await run_plan_once(request.app.state, plan_id=str(plan_id))
+            res = await crawler_runtime.run_plan_once(request.app.state, plan_id=str(plan_id))
             biz.ok("✅ 已完成：计划已执行一次(PR2)", plan_id=str(plan_id), run_id=str(res.get("run_id") or ""))
             return resp_ok(res)
+        except HTTPException:
+            raise
         except Exception as e:
+            if crawler_runtime is not None and isinstance(e, crawler_runtime.PlanNotFoundError):
+                biz.fail(
+                    "❌ 计划立即执行失败(PR2)：采集计划不存在。建议：检查 plan_id 是否有效，或先重新同步计划列表。",
+                    plan_id=str(plan_id),
+                    exc_info=True,
+                    exc=e,
+                )
+                raise HTTPException(status_code=404, detail={"error": "plan_not_found", "message": str(e)}) from e
             biz.fail(
                 "❌ 计划立即执行失败(PR2)：详情见字段。建议：查看异常堆栈与 run_id/plan_id 相关字段定位原因。",
                 plan_id=str(plan_id),

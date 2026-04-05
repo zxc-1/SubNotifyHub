@@ -25,6 +25,10 @@ _GLOBAL_POOL: SQLitePool | None = None
 _GLOBAL_POOL_LOCK: asyncio.Lock | None = None
 
 
+class PlanNotFoundError(RuntimeError):
+    """`run_plan_once` 在采集计划不存在时抛出的显式异常。"""
+
+
 async def ensure_pool(app_state: Any | None = None) -> SQLitePool:
     """Ensure crawler DB pool.
 
@@ -296,7 +300,7 @@ async def run_plan_once(app_state: Any | None = None, *, plan_id: str) -> dict[s
         biz.step("读取采集计划")
         plan = await get_plan(pool, plan_id=plan_id)
         if not plan:
-            raise ValueError(f"plan not found: {plan_id}")
+            raise PlanNotFoundError(f"plan not found: {plan_id}")
         biz.detail(
             "计划信息",
             plan_name=str(plan.get("name") or ""),
