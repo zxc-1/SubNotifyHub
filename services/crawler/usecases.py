@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import json
-from inspect import isawaitable
 from pathlib import Path
 from typing import Any
 
@@ -30,6 +29,7 @@ from services.crawler.item_query_handlers import (
 from services.crawler.item_query_handlers import (
     query_items_page as _query_items_page,
 )
+from services.crawler.status_service import CrawlerStatusService
 from services.crawler.status_query_handlers import (
     build_status_response as _build_status_response,
 )
@@ -361,10 +361,6 @@ async def _get_pool(request: Request):
             hint = {"tip": "crawler DB pool 未就绪：请检查是否启动了 worker 角色，以及 CRAWLER_DB_PATH / SQLite 文件权限是否可用。"}
         raise HTTPException(status_code=503, detail={"error": "crawler DB pool not ready", "hint": hint})
     return pool
-
-
-async def _maybe_await(value: Any) -> Any:
-    return await value if isawaitable(value) else value
 
 
 async def _pool_table_exists(pool: Any, *, schema: str, table: str) -> bool:
@@ -780,6 +776,19 @@ class CrawlerAdminUsecase:
             "resp_ok": _resp_ok,
         }
 
+    def _status_service(self) -> CrawlerStatusService:
+        return CrawlerStatusService(
+            load_crawler_config_snapshot=load_crawler_config_snapshot,
+            query_db_health=query_db_health,
+            get_pool=_get_pool,
+            load_web_access_report=_load_web_access_report,
+            query_cd2_health=query_cd2_health,
+            query_circuit_status=query_circuit_status,
+            query_subscription_status=query_subscription_status,
+            query_queue_status=query_queue_status,
+            build_status_response=build_status_response,
+        )
+
     # -------- plans (Step2 PR1) --------
     async def list_plans(self) -> dict[str, Any]:
         from services.crawler import plan_handlers
@@ -825,30 +834,7 @@ class CrawlerAdminUsecase:
         返回管理页状态卡片所需信息：采集服务可用性、数据库、Cron、投递、熔断统计。
         """
         biz.info("🧭 查询采集服务状态（UI）")
-        config_snapshot = await _maybe_await(load_crawler_config_snapshot())
-        db_health = await _maybe_await(query_db_health(config_snapshot))
-        pool = getattr(self.request.app.state, "crawler_db_pool", None)
-        if pool is None and bool(db_health.get("ok")):
-            try:
-                pool = await _get_pool(self.request)
-            except Exception:
-                pool = None
-
-        cron_expr = str(config_snapshot.get("cron_expr") or env_str("CRAWLER_SUBS_CRON", "*/2 * * * *").strip() or "*/2 * * * *")
-        web_access_report = _load_web_access_report(self.request)
-        cd2_health = await _maybe_await(query_cd2_health(config_snapshot, db_health=db_health))
-        circuit_status = await _maybe_await(query_circuit_status())
-        subscription_status = await _maybe_await(query_subscription_status(pool, cron_expr=cron_expr))
-        queue_status = await _maybe_await(query_queue_status(pool))
-        return build_status_response(
-            config_snapshot=config_snapshot,
-            db_health=db_health,
-            cd2_health=cd2_health,
-            circuit_status=circuit_status,
-            web_access_report=web_access_report,
-            subscription_status=subscription_status,
-            queue_status=queue_status,
-        )
+        return await self._status_service().status(request=self.request)
 
     async def health(self) -> dict[str, Any]:
         """Health info for admin crawler page.

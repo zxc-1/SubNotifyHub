@@ -150,6 +150,147 @@ def test_build_status_response_keeps_json_shape() -> None:
 
 
 @pytest.mark.asyncio
+async def test_status_delegates_to_typed_status_service(monkeypatch: pytest.MonkeyPatch) -> None:
+    request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace()))
+    uc = CrawlerAdminUsecase(request)
+    expected = crawler_usecases._resp_ok({"delegated": True})
+    seen: dict[str, object] = {}
+
+    class FakeStatusService:
+        async def status(self, *, request) -> dict[str, object]:
+            seen["request"] = request
+            return expected
+
+    monkeypatch.setattr(CrawlerAdminUsecase, "_status_service", lambda self: FakeStatusService(), raising=False)
+
+    resp = await uc.status()
+
+    assert resp == expected
+    assert seen["request"] is request
+
+
+@pytest.mark.asyncio
+async def test_status_service_keeps_status_json_shape() -> None:
+    service_cls = getattr(crawler_usecases, "CrawlerStatusService", None)
+    assert callable(service_cls)
+
+    request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace()))
+    seen: dict[str, object] = {}
+
+    def _load_config_snapshot() -> dict[str, object]:
+        return {
+            "crawler_enabled": True,
+            "cron_enabled": True,
+            "cron_expr": "*/5 * * * *",
+            "enabled115": True,
+            "enabled_cd2": False,
+            "notify_enabled": True,
+            "browser_type": "firefox",
+            "web_access_enabled": True,
+            "web_access_timeout_s": 17.0,
+            "web_access_max_attempts": 3,
+            "web_access_session_ttl_s": 900.0,
+            "web_access_preheat_enabled": True,
+            "web_access_preheat_interval_s": 120.0,
+            "circuit_fail_threshold": 4,
+            "circuit_cool_down_s": 60.0,
+            "circuit_cool_down_jitter_s": 30.0,
+        }
+
+    def _query_db_health(snapshot: dict[str, object]) -> dict[str, object]:
+        seen["db_snapshot"] = snapshot
+        return {"ok": True, "path_masked": "/tmp/crawler.db", "path": "/tmp/crawler.db"}
+
+    async def _fake_get_pool(req) -> object:
+        seen["pool_request"] = req
+        return "pool-1"
+
+    def _load_web_access_report(req) -> dict[str, object]:
+        seen["web_access_request"] = req
+        return {
+            "metrics": {"rows": [{"source": "x1080x"}], "totals": {"all": 1}},
+            "health": [{"mode": "stealth"}],
+            "sessions": [{"session_key": "x1080x:agaghhh.cc"}],
+            "domain_governance": [{"name": "x1080x-default"}],
+        }
+
+    async def _query_cd2_health(snapshot: dict[str, object], *, db_health: dict[str, object]) -> dict[str, object]:
+        seen["cd2_snapshot"] = snapshot
+        seen["cd2_db_health"] = db_health
+        return {"cd2_ok": False}
+
+    async def _query_circuit_status() -> dict[str, object]:
+        return {
+            "rows": [{"key": "k", "host": "h", "fails": 3, "is_open": True, "cool_down_left_s": 2.5}],
+            "hosts": [{"key": "k", "host": "h", "fails": 3, "is_open": True, "cool_down_left_s": 2.5}],
+            "open_hosts": 1,
+            "max_failures": 3,
+            "max_cool_down_left_s": 2.5,
+        }
+
+    async def _query_subscription_status(pool, *, cron_expr: str) -> dict[str, object]:
+        seen["subs_pool"] = pool
+        seen["subs_cron_expr"] = cron_expr
+        return {
+            "ok": True,
+            "total": 4,
+            "enabled": 3,
+            "running_scans": 1,
+            "last_status": "success",
+            "last_scan_at": "",
+            "last_scan_id": "",
+            "cron_expr": cron_expr,
+        }
+
+    async def _query_queue_status(pool) -> dict[str, object]:
+        seen["queue_pool"] = pool
+        return {
+            "ok": True,
+            "jobs": {
+                "pending": 2,
+                "running": 0,
+                "failed": 0,
+                "http_pending": 2,
+                "http_running": 0,
+                "browser_pending": 0,
+                "browser_running": 0,
+            },
+            "delivery": {"pending": 0, "running": 0, "submitted": 0, "failed": 0},
+        }
+
+    service = service_cls(
+        load_crawler_config_snapshot=_load_config_snapshot,
+        query_db_health=_query_db_health,
+        get_pool=_fake_get_pool,
+        load_web_access_report=_load_web_access_report,
+        query_cd2_health=_query_cd2_health,
+        query_circuit_status=_query_circuit_status,
+        query_subscription_status=_query_subscription_status,
+        query_queue_status=_query_queue_status,
+        build_status_response=crawler_usecases.build_status_response,
+    )
+
+    resp = await service.status(request=request)
+
+    assert seen["db_snapshot"]["crawler_enabled"] is True
+    assert seen["pool_request"] is request
+    assert seen["web_access_request"] is request
+    assert seen["subs_pool"] == "pool-1"
+    assert seen["queue_pool"] == "pool-1"
+    assert seen["subs_cron_expr"] == "*/5 * * * *"
+    assert resp["ok"] is True
+    data = resp["data"]
+    assert data["crawler"]["enabled"] is True
+    assert data["db"]["path_masked"] == "/tmp/crawler.db"
+    assert data["deliver"]["to115"] is True
+    assert data["web_access"]["browser_type"] == "firefox"
+    assert data["web_access"]["metrics"]["rows"][0]["source"] == "x1080x"
+    assert data["subs"]["running_scans"] == 1
+    assert data["queue"]["jobs"]["http_pending"] == 2
+    assert data["circuit"]["stats"]["open_hosts"] == 1
+
+
+@pytest.mark.asyncio
 async def test_status_uses_split_helpers(monkeypatch: pytest.MonkeyPatch) -> None:
     request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace()))
     uc = CrawlerAdminUsecase(request)
