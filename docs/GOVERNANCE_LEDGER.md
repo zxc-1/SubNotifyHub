@@ -116,7 +116,7 @@ compatibility shim 默认不能直接删，必须先分类：
 
 执行规则不变，但锁门要求加码：
 
-- CI 里的 contract step 必须显式运行 `test_governance_guardrails_contract.py` 与 `test_hotspot_guardrails_phase2_contract.py`。
+- 现行 PR gate 的 CI contract step 必须显式运行 `test_governance_guardrails_contract.py`、`test_hotspot_guardrails_phase2_contract.py`、`tests/contract/test_no_broad_exception_outside_boundaries.py`。
 - `.pre-commit-config.yaml` 的 strict hotspot hook 必须与上面的 bundle 完全同步。
 - 文档、CI、pre-commit、contract 四处只要有一处漏了这些路径，就算 guardrail 失效。
 
