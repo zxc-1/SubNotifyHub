@@ -7,6 +7,20 @@ import pytest
 from crawler import config as crawler_config
 from services.crawler import usecases as crawler_usecases
 
+PUBLIC_CONFIG_TOP_LEVEL_KEYS = {
+    "crawler",
+    "planner",
+    "network",
+    "browser",
+    "deliver_115",
+    "deliver",
+    "deliver_cd2",
+    "x1080x",
+    "deliver_defaults",
+    "storage",
+    "advanced",
+}
+
 
 def test_config_handler_deps_exposes_typed_context_and_service() -> None:
     from services.crawler.config_service import CrawlerConfigService
@@ -174,24 +188,12 @@ async def test_config_get_response_shape_keeps_crawler_and_browser(monkeypatch) 
     request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace()))
     uc = crawler_usecases.CrawlerAdminUsecase(request)
 
-    monkeypatch.setattr(
-        crawler_usecases,
-        "_load_ui_config",
-        lambda: {
-            "crawler": {"enabled": True, "web_access": {"enabled": True}},
-            "browser": {"type": "chromium"},
-            "deliver_115": {"enabled": False},
-            "deliver_cd2": {"enabled": False},
-            "deliver": {"notify_enabled": True},
-            "planner": {"enabled": False, "cron": ""},
-        },
-    )
+    monkeypatch.setattr(crawler_usecases, "_read_overrides", lambda: {})
 
     resp = await uc.config_get()
 
     assert resp["ok"] is True
-    assert "crawler" in resp["data"]
-    assert "browser" in resp["data"]
+    assert PUBLIC_CONFIG_TOP_LEVEL_KEYS <= set(resp["data"].keys())
 
 
 @pytest.mark.asyncio
@@ -202,23 +204,11 @@ async def test_config_update_response_shape_keeps_public_blocks(monkeypatch) -> 
 
     monkeypatch.setattr(crawler_usecases, "_read_overrides", lambda: {})
     monkeypatch.setattr(crawler_usecases, "_write_overrides", lambda payload: written.update(payload))
-    monkeypatch.setattr(
-        crawler_usecases,
-        "_load_ui_config",
-        lambda: {
-            "crawler": {"enabled": True, "web_access": {"enabled": True}},
-            "browser": {"type": "firefox"},
-            "deliver_115": {"enabled": False},
-            "deliver_cd2": {"enabled": False},
-            "deliver": {"notify_enabled": True},
-            "planner": {"enabled": False, "cron": ""},
-        },
-    )
 
     resp = await uc.config_update({"browser": {"type": "firefox"}})
 
     assert resp["ok"] is True
-    assert {"crawler", "browser", "deliver_115", "deliver_cd2", "deliver", "planner"} <= set(resp["data"].keys())
+    assert PUBLIC_CONFIG_TOP_LEVEL_KEYS <= set(resp["data"].keys())
     assert written["browser"]["type"] == "firefox"
 
 
