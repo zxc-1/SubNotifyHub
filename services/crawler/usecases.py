@@ -13,9 +13,9 @@ from core.logging import get_biz_logger
 from core.suppress import suppress
 from core.time_utils import utc_now
 from services.crawler import query_service as crawler_query_service
+from services.crawler import runtime_bootstrap as crawler_runtime_bootstrap
 from services.crawler.config_service import CrawlerConfigService
 from services.crawler.handler_context import CrawlerConfigHandlerContext
-from services.crawler.query_service import CrawlerQueryService
 from services.crawler.item_query_handlers import (
     ItemsQueryError,
 )
@@ -31,7 +31,7 @@ from services.crawler.item_query_handlers import (
 from services.crawler.item_query_handlers import (
     query_items_page as _query_items_page,
 )
-from services.crawler.status_service import CrawlerStatusService
+from services.crawler.query_service import CrawlerQueryService
 from services.crawler.status_query_handlers import (
     build_status_response as _build_status_response,
 )
@@ -41,6 +41,7 @@ from services.crawler.status_query_handlers import (
 from services.crawler.status_query_handlers import (
     query_subscription_status as _query_subscription_status,
 )
+from services.crawler.status_service import CrawlerStatusService
 
 biz = get_biz_logger(__name__)
 
@@ -307,62 +308,11 @@ def _write_overrides(new_overrides: dict[str, Any]) -> None:
 
 
 async def _get_pool(request: Request):
-    pool = getattr(request.app.state, "crawler_db_pool", None)
-    if pool is None:
-        # Lazy-init DB pool for admin API (so crawler can be 'disabled' by default).
-        try:
-            from crawler.config import load_crawler_config
-            from crawler.db.sqlite import SQLiteUnavailable, create_sqlite_pool, run_ddl
-
-            cfg = load_crawler_config()
-            db_path = str(getattr(cfg, "db_path", "") or "").strip()
-            if db_path:
-                try:
-                    pool = await create_sqlite_pool(db_path, min_size=1, max_size=4)
-                    # 只做一次幂等的 schema 初始化：用于订阅/投递/任务等功能。
-                    try:
-                        from pathlib import Path
-
-                        from crawler.db.sqlite import run_ddl
-
-                        ddl_path = Path(__file__).resolve().parents[2] / "crawler" / "db" / "ddl_sqlite.sql"
-                        await run_ddl(pool, ddl_path)
-                    except Exception as e:
-                        # DDL 失败不应阻断读取 article（管理页）等只读功能；但会影响订阅/投递/任务。
-                        biz.warn(
-                            (
-                                "⚠️ crawler DDL 初始化失败（已忽略，部分功能可能不可用）。：详情见字段。"
-                                "建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。"
-                            ),
-                            建议="若需要订阅/投递/任务功能，请确保 SQLite 数据目录可写。",
-                            exc=e,
-                        )
-                    request.app.state.crawler_db_pool = pool
-                except SQLiteUnavailable:
-                    pool = None
-        except Exception:
-            pool = None
-        try:
-            from crawler.config import load_crawler_config
-            from settings.runtime import get_settings
-
-            s = get_settings()
-            cfg = load_crawler_config()
-            hint = {
-                "APP_ROLE": str(getattr(s, "APP_ROLE", "") or ""),
-                "CRAWLER_ENABLED": bool(getattr(cfg, "enabled", False)),
-                "CRAWLER_DB_PATH_set": bool(str(getattr(cfg, "db_path", "") or "").strip()),
-                "tip": "确保 APP_ROLE=all/worker 且 CRAWLER_DB_PATH 指向可写 SQLite 文件；否则 crawler 无法创建连接池。",
-            }
-        except Exception as e:
-            biz.warn(
-                "⚠️ crawler DB pool 未就绪：无法读取详细自检信息。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
-                建议="请检查是否启动了 worker 角色，以及 CRAWLER_DB_PATH / SQLite 文件权限是否可用。",
-                exc=e,
-            )
-            hint = {"tip": "crawler DB pool 未就绪：请检查是否启动了 worker 角色，以及 CRAWLER_DB_PATH / SQLite 文件权限是否可用。"}
-        raise HTTPException(status_code=503, detail={"error": "crawler DB pool not ready", "hint": hint})
-    return pool
+    bootstrap = crawler_runtime_bootstrap.build_crawler_runtime_bootstrap()
+    try:
+        return await bootstrap.get_pool(request=request)
+    except crawler_runtime_bootstrap.CrawlerRuntimeNotReadyError as e:
+        raise HTTPException(status_code=503, detail={"error": "crawler DB pool not ready", "hint": e.hint}) from e
 
 
 async def _pool_table_exists(pool: Any, *, schema: str, table: str) -> bool:

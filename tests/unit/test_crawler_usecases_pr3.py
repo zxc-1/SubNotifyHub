@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import importlib
 import sys
 import types
 from datetime import datetime
@@ -7,6 +8,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from fastapi import HTTPException
 
 from core.exceptions.base import ExternalServiceError
 from services.crawler import usecases as crawler_usecases
@@ -614,3 +616,168 @@ async def test_query_cd2_health_propagates_unexpected_errors(monkeypatch: pytest
             },
             db_health={"ok": True},
         )
+
+
+def _runtime_bootstrap_module():
+    return importlib.import_module("services.crawler.runtime_bootstrap")
+
+
+@pytest.mark.asyncio
+async def test_runtime_bootstrap_returns_cached_pool_without_reinitializing() -> None:
+    runtime_bootstrap = _runtime_bootstrap_module()
+    request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(crawler_db_pool="pool-1")))
+    seen = {"load_config": 0, "create_pool": 0, "run_ddl": 0}
+
+    def _load_crawler_config():
+        seen["load_config"] += 1
+        raise AssertionError("cached pool should bypass config loading")
+
+    async def _create_sqlite_pool(_db_path: str, *, min_size: int, max_size: int) -> object:
+        seen["create_pool"] += 1
+        raise AssertionError("cached pool should bypass pool creation")
+
+    async def _run_ddl(_pool: object, _ddl_path: Path) -> None:
+        seen["run_ddl"] += 1
+        raise AssertionError("cached pool should bypass ddl init")
+
+    bootstrap = runtime_bootstrap.CrawlerRuntimeBootstrap(
+        load_crawler_config=_load_crawler_config,
+        get_settings=lambda: SimpleNamespace(APP_ROLE="worker"),
+        sqlite_unavailable_error_cls=RuntimeError,
+        create_sqlite_pool=_create_sqlite_pool,
+        run_ddl=_run_ddl,
+        warn=lambda message, **kwargs: None,
+        ddl_path=Path("/tmp/crawler-ddl.sql"),
+    )
+
+    pool = await bootstrap.get_pool(request=request)
+
+    assert pool == "pool-1"
+    assert seen == {"load_config": 0, "create_pool": 0, "run_ddl": 0}
+
+
+@pytest.mark.asyncio
+async def test_runtime_bootstrap_lazy_init_runs_ddl_and_caches_pool() -> None:
+    runtime_bootstrap = _runtime_bootstrap_module()
+    request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace()))
+    created_pool = object()
+    seen: dict[str, object] = {}
+
+    async def _create_sqlite_pool(db_path: str, *, min_size: int, max_size: int) -> object:
+        seen["create_pool"] = (db_path, min_size, max_size)
+        return created_pool
+
+    async def _run_ddl(pool: object, ddl_path: Path) -> None:
+        seen["run_ddl"] = (pool, ddl_path)
+
+    bootstrap = runtime_bootstrap.CrawlerRuntimeBootstrap(
+        load_crawler_config=lambda: SimpleNamespace(db_path="/tmp/crawler.db", enabled=True),
+        get_settings=lambda: SimpleNamespace(APP_ROLE="worker"),
+        sqlite_unavailable_error_cls=RuntimeError,
+        create_sqlite_pool=_create_sqlite_pool,
+        run_ddl=_run_ddl,
+        warn=lambda message, **kwargs: None,
+        ddl_path=Path("/tmp/crawler-ddl.sql"),
+    )
+
+    pool = await bootstrap.get_pool(request=request)
+
+    assert pool is created_pool
+    assert request.app.state.crawler_db_pool is created_pool
+    assert seen["create_pool"] == ("/tmp/crawler.db", 1, 4)
+    assert seen["run_ddl"] == (created_pool, Path("/tmp/crawler-ddl.sql"))
+
+
+@pytest.mark.asyncio
+async def test_runtime_bootstrap_warns_on_ddl_failure_but_keeps_pool() -> None:
+    runtime_bootstrap = _runtime_bootstrap_module()
+    request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace()))
+    created_pool = object()
+    warnings: list[tuple[str, dict[str, object]]] = []
+
+    async def _create_sqlite_pool(_db_path: str, *, min_size: int, max_size: int) -> object:
+        return created_pool
+
+    async def _run_ddl(_pool: object, _ddl_path: Path) -> None:
+        raise RuntimeError("ddl boom")
+
+    bootstrap = runtime_bootstrap.CrawlerRuntimeBootstrap(
+        load_crawler_config=lambda: SimpleNamespace(db_path="/tmp/crawler.db", enabled=True),
+        get_settings=lambda: SimpleNamespace(APP_ROLE="worker"),
+        sqlite_unavailable_error_cls=RuntimeError,
+        create_sqlite_pool=_create_sqlite_pool,
+        run_ddl=_run_ddl,
+        warn=lambda message, **kwargs: warnings.append((message, kwargs)),
+        ddl_path=Path("/tmp/crawler-ddl.sql"),
+    )
+
+    pool = await bootstrap.get_pool(request=request)
+
+    assert pool is created_pool
+    assert request.app.state.crawler_db_pool is created_pool
+    assert len(warnings) == 1
+    assert "DDL 初始化失败" in warnings[0][0]
+    assert warnings[0][1]["建议"] == "若需要订阅/投递/任务功能，请确保 SQLite 数据目录可写。"
+    assert isinstance(warnings[0][1]["exc"], RuntimeError)
+
+
+@pytest.mark.asyncio
+async def test_runtime_bootstrap_raises_neutral_not_ready_error_with_hint() -> None:
+    runtime_bootstrap = _runtime_bootstrap_module()
+    request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace()))
+    seen = {"create_pool": 0}
+
+    async def _create_sqlite_pool(_db_path: str, *, min_size: int, max_size: int) -> object:
+        seen["create_pool"] += 1
+        return object()
+
+    bootstrap = runtime_bootstrap.CrawlerRuntimeBootstrap(
+        load_crawler_config=lambda: SimpleNamespace(db_path="", enabled=False),
+        get_settings=lambda: SimpleNamespace(APP_ROLE="api"),
+        sqlite_unavailable_error_cls=RuntimeError,
+        create_sqlite_pool=_create_sqlite_pool,
+        run_ddl=lambda pool, ddl_path: None,
+        warn=lambda message, **kwargs: None,
+        ddl_path=Path("/tmp/crawler-ddl.sql"),
+    )
+
+    with pytest.raises(runtime_bootstrap.CrawlerRuntimeNotReadyError) as ei:
+        await bootstrap.get_pool(request=request)
+
+    assert seen["create_pool"] == 0
+    assert ei.value.hint["APP_ROLE"] == "api"
+    assert ei.value.hint["CRAWLER_ENABLED"] is False
+    assert ei.value.hint["CRAWLER_DB_PATH_set"] is False
+    assert "tip" in ei.value.hint
+
+
+@pytest.mark.asyncio
+async def test_get_pool_maps_runtime_not_ready_to_http_503(monkeypatch: pytest.MonkeyPatch) -> None:
+    runtime_bootstrap = _runtime_bootstrap_module()
+    request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace()))
+    seen = {"builder": 0, "bootstrap": 0}
+
+    class FakeBootstrap:
+        async def get_pool(self, *, request) -> object:
+            seen["bootstrap"] += 1
+            raise runtime_bootstrap.CrawlerRuntimeNotReadyError(
+                hint={"APP_ROLE": "api", "CRAWLER_ENABLED": False, "CRAWLER_DB_PATH_set": False, "tip": "check db path"}
+            )
+
+    monkeypatch.setattr(
+        crawler_usecases,
+        "crawler_runtime_bootstrap",
+        SimpleNamespace(
+            build_crawler_runtime_bootstrap=lambda: seen.__setitem__("builder", seen["builder"] + 1) or FakeBootstrap(),
+            CrawlerRuntimeNotReadyError=runtime_bootstrap.CrawlerRuntimeNotReadyError,
+        ),
+        raising=False,
+    )
+
+    with pytest.raises(HTTPException) as ei:
+        await crawler_usecases._get_pool(request)
+
+    assert seen == {"builder": 1, "bootstrap": 1}
+    assert ei.value.status_code == 503
+    assert ei.value.detail["error"] == "crawler DB pool not ready"
+    assert ei.value.detail["hint"]["tip"] == "check db path"
