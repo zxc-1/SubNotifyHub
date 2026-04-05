@@ -1,0 +1,258 @@
+from __future__ import annotations
+
+import importlib
+import importlib.util
+from dataclasses import dataclass, field
+from typing import Any
+
+import pytest
+
+from forward_bridge.models import ForwardSubscribePayload
+
+
+def _load_workflow_module():
+    spec = importlib.util.find_spec("forward_bridge.subscription_workflow")
+    assert spec is not None, "缺少 forward_bridge.subscription_workflow，Task 4 Step 3 尚未落地"
+    return importlib.import_module("forward_bridge.subscription_workflow")
+
+
+def _payload(*, tmdbid: str = "101", name: str = "Demo Show", media_type: str = "tv", season: int | None = 2) -> ForwardSubscribePayload:
+    return ForwardSubscribePayload(
+        tmdbid=tmdbid,
+        name=name,
+        type=media_type,
+        year="2024",
+        season=season,
+        source_tag="测试来源",
+        source_label="用例",
+        source_value="workflow-matrix",
+    )
+
+
+@dataclass(slots=True)
+class _CaseSpec:
+    name: str
+    payload: ForwardSubscribePayload
+    entry: dict[str, Any] | None
+    season_filter_enabled: bool = True
+    update_result: tuple[bool, str] = (True, "updated seasons")
+    create_result: tuple[str, str, dict[str, Any]] | None = None
+    expected_result: tuple[bool, str] = (True, "")
+    expected_success_event: str = ""
+    expected_success_fields: dict[str, Any] = field(default_factory=dict)
+    expected_update_seasons: list[int] | None = None
+    expected_create_selected_seasons: list[int] | None = None
+    expected_execute_uuid: str | None = None
+
+
+class _FakePayloadNormalizer:
+    def __init__(self) -> None:
+        self.calls: list[ForwardSubscribePayload] = []
+
+    def normalize(self, payload: ForwardSubscribePayload) -> ForwardSubscribePayload:
+        self.calls.append(payload)
+        return payload
+
+
+class _FakeCatalogResolver:
+    def __init__(self) -> None:
+        self.calls: list[ForwardSubscribePayload] = []
+
+    async def enrich_payload(self, payload: ForwardSubscribePayload) -> ForwardSubscribePayload:
+        self.calls.append(payload)
+        return payload
+
+
+class _FakeSubscriptionStateRepo:
+    def __init__(self, entry: dict[str, Any] | None) -> None:
+        self.entry = entry
+        self.calls: list[int] = []
+
+    async def get_entry(self, tmdb_id: int) -> dict[str, Any] | None:
+        self.calls.append(tmdb_id)
+        return self.entry
+
+
+class _FakeGateway:
+    def __init__(
+        self,
+        *,
+        update_result: tuple[bool, str],
+        create_result: tuple[str, str, dict[str, Any]] | None,
+    ) -> None:
+        self.update_result = update_result
+        self.create_result = create_result
+        self.update_calls: list[dict[str, Any]] = []
+        self.create_calls: list[dict[str, Any]] = []
+        self.execute_calls: list[str] = []
+
+    async def update_seasons(
+        self,
+        tmdb_id: int,
+        seasons: list[int],
+        *,
+        ctx_notify: dict[str, Any],
+    ) -> tuple[bool, str]:
+        self.update_calls.append(
+            {
+                "tmdb_id": tmdb_id,
+                "seasons": list(seasons),
+                "ctx_notify": dict(ctx_notify),
+            }
+        )
+        return self.update_result
+
+    async def create_subscription(
+        self,
+        payload: ForwardSubscribePayload,
+        *,
+        tmdb_id: int,
+        media_type: str,
+        selected_seasons: list[int],
+        ctx_notify: dict[str, Any],
+    ) -> tuple[str, str, dict[str, Any]]:
+        self.create_calls.append(
+            {
+                "payload": payload,
+                "tmdb_id": tmdb_id,
+                "media_type": media_type,
+                "selected_seasons": list(selected_seasons),
+                "ctx_notify": dict(ctx_notify),
+            }
+        )
+        assert self.create_result is not None
+        return self.create_result
+
+    async def execute_subscription(self, uuid: str) -> None:
+        self.execute_calls.append(uuid)
+
+
+class _FakeEvents:
+    def __init__(self) -> None:
+        self.successes: list[dict[str, Any]] = []
+        self.failures: list[dict[str, Any]] = []
+
+    async def emit_success(self, event: str, payload: ForwardSubscribePayload, **kwargs: Any) -> None:
+        self.successes.append(
+            {
+                "event": event,
+                "payload": payload,
+                "kwargs": kwargs,
+            }
+        )
+
+    async def emit_failure(self, event: str, payload: ForwardSubscribePayload, **kwargs: Any) -> None:
+        self.failures.append(
+            {
+                "event": event,
+                "payload": payload,
+                "kwargs": kwargs,
+            }
+        )
+
+
+def _patch_settings(module, *, season_filter_enabled: bool) -> None:
+    class _Settings:
+        ENABLE_SEASON_FILTER = season_filter_enabled
+
+    module.get_settings = lambda: _Settings()
+
+
+def _build_workflow(module, case: _CaseSpec):
+    normalizer = _FakePayloadNormalizer()
+    resolver = _FakeCatalogResolver()
+    repo = _FakeSubscriptionStateRepo(case.entry)
+    gateway = _FakeGateway(update_result=case.update_result, create_result=case.create_result)
+    events = _FakeEvents()
+    _patch_settings(module, season_filter_enabled=case.season_filter_enabled)
+    workflow = module.SubscriptionWorkflow(
+        payload_normalizer=normalizer,
+        catalog_resolver=resolver,
+        state_repo=repo,
+        gateway=gateway,
+        events=events,
+    )
+    return workflow, normalizer, resolver, repo, gateway, events
+
+
+_CASES = [
+    _CaseSpec(
+        name="already_subscribed",
+        payload=_payload(),
+        entry={"uuid": "sub-all", "name": "Demo Show", "selected_seasons": []},
+        season_filter_enabled=False,
+        expected_result=(True, "already subscribed"),
+        expected_success_event="already_subscribed",
+        expected_success_fields={"reason": "not_season_mode_or_not_tv"},
+    ),
+    _CaseSpec(
+        name="append_season",
+        payload=_payload(),
+        entry={"uuid": "sub-append", "name": "Demo Show", "selected_seasons": [1]},
+        expected_result=(True, "updated seasons"),
+        expected_success_event="updated_seasons",
+        expected_success_fields={"selected_seasons": [1, 2]},
+        expected_update_seasons=[1, 2],
+        expected_execute_uuid="sub-append",
+    ),
+    _CaseSpec(
+        name="create_new",
+        payload=_payload(),
+        entry=None,
+        create_result=("created", "created", {"title": "Demo Show", "selected_seasons": [2]}),
+        expected_result=(True, "created"),
+        expected_success_event="created",
+        expected_success_fields={"title": "Demo Show", "selected_seasons": [2]},
+        expected_create_selected_seasons=[2],
+    ),
+    _CaseSpec(
+        name="mh_400_exists",
+        payload=_payload(),
+        entry=None,
+        create_result=("exists", '{"code":400,"message":"已存在相同配置"}', {"title": "Demo Show", "selected_seasons": [2]}),
+        expected_result=(True, '{"code":400,"message":"已存在相同配置"}'),
+        expected_success_event="already_subscribed",
+        expected_success_fields={"reason": "mh_400_exists"},
+        expected_create_selected_seasons=[2],
+    ),
+]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("case", _CASES, ids=lambda case: case.name)
+async def test_subscription_workflow_cases(case: _CaseSpec) -> None:
+    module = _load_workflow_module()
+    workflow, normalizer, resolver, repo, gateway, events = _build_workflow(module, case)
+
+    ok, detail = await workflow.ensure_subscription(case.payload)
+
+    assert (ok, detail) == case.expected_result
+    assert normalizer.calls == [case.payload]
+    assert resolver.calls == [case.payload]
+    assert repo.calls == [int(case.payload.tmdbid)]
+    assert events.failures == []
+    assert len(events.successes) == 1
+    assert events.successes[0]["event"] == case.expected_success_event
+
+    for key, expected in case.expected_success_fields.items():
+        assert events.successes[0]["kwargs"][key] == expected
+
+    if case.expected_update_seasons is None:
+        assert gateway.update_calls == []
+    else:
+        assert len(gateway.update_calls) == 1
+        assert gateway.update_calls[0]["tmdb_id"] == int(case.payload.tmdbid)
+        assert gateway.update_calls[0]["seasons"] == case.expected_update_seasons
+
+    if case.expected_create_selected_seasons is None:
+        assert gateway.create_calls == []
+    else:
+        assert len(gateway.create_calls) == 1
+        assert gateway.create_calls[0]["tmdb_id"] == int(case.payload.tmdbid)
+        assert gateway.create_calls[0]["media_type"] == "tv"
+        assert gateway.create_calls[0]["selected_seasons"] == case.expected_create_selected_seasons
+
+    if case.expected_execute_uuid is None:
+        assert gateway.execute_calls == []
+    else:
+        assert gateway.execute_calls == [case.expected_execute_uuid]

@@ -21,9 +21,12 @@ This file intentionally keeps the old import surface working.
 
 from __future__ import annotations
 
+import warnings
+
 from core.http import async_request_with_retry
 from core.logging import get_biz_logger_adapter
 from core.metrics import metrics
+from core.runtime_env import debug_imports_enabled
 from notifier.errors import categorize_exc
 from settings.runtime import get_settings
 
@@ -73,6 +76,17 @@ logger = get_biz_logger_adapter(__name__)
 # Shared config/logger helper
 
 # Focused modules
+
+if debug_imports_enabled():
+    warnings.warn(
+        (
+            "forward_bridge.subscriptions_core is a compatibility facade; "
+            "new code should import focused modules such as subscription_api, "
+            "subscription_workflow, sub_cache, sub_ops, mh_api, or tmdb_lookup."
+        ),
+        DeprecationWarning,
+        stacklevel=2,
+    )
 
 __all__ = [
     # Core misc
