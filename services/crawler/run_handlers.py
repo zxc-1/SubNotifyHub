@@ -146,14 +146,22 @@ async def test_cd2(*, cfg: dict[str, Any] | None = None, resp_ok: Any, resp_err:
         return resp_err("CD2_TEST_FAILED", f"CD2 测试失败：{e}")
 
 
+async def _delete_old_articles(*, pool: Any, days: int) -> None:
+    await pool.execute("DELETE FROM public.article WHERE create_time < datetime('now', '-' || $1 || ' days')", days)
+
+
+async def _probe_pool(*, pool: Any) -> None:
+    await pool.execute("SELECT 1")
+
+
 async def cleanup(*, request: Any, days: int = 30, get_pool: Any, resp_ok: Any, **_unused: Any) -> dict[str, Any]:
     pool = await get_pool(request)
     try:
-        await pool.execute("DELETE FROM public.article WHERE create_time < datetime('now', '-' || $1 || ' days')", days)
+        await _delete_old_articles(pool=pool, days=days)
     except Exception as exc:
         suppress(site="services/crawler/usecases:cleanup:delete_articles", exc=exc, logger=biz, fallback=None)
     try:
-        await pool.execute("SELECT 1")
+        await _probe_pool(pool=pool)
     except Exception as exc:
         suppress(site="services/crawler/usecases:cleanup:pool_probe", exc=exc, logger=biz, fallback=None)
     return resp_ok()

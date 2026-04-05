@@ -687,6 +687,9 @@ class CrawlerAdminUsecase:
         deps.update({"read_overrides": _read_overrides})
         return deps
 
+    def _cleanup_handler_deps(self) -> dict[str, Any]:
+        return self._handler_common()
+
     def _run_query_handler_deps(self) -> dict[str, Any]:
         return {
             "request": self.request,
@@ -870,7 +873,7 @@ class CrawlerAdminUsecase:
     async def cleanup(self, days: int = 30) -> dict[str, Any]:
         from services.crawler import run_handlers
 
-        return await run_handlers.cleanup(days=days, **self._run_handler_deps())
+        return await run_handlers.cleanup(days=days, **self._cleanup_handler_deps())
 
     # -------- data queries --------
     async def list_subscriptions(self) -> dict[str, Any]:

@@ -5,6 +5,7 @@ from typing import Any
 
 import pytest
 
+from services.crawler import usecases as crawler_usecases
 from services.crawler.config_service import CrawlerConfigService
 from services.crawler.handler_context import CrawlerConfigHandlerContext
 from services.crawler.usecases import CrawlerAdminUsecase
@@ -187,6 +188,31 @@ async def test_test_cd2_delegates_to_run_handler(monkeypatch: pytest.MonkeyPatch
     assert callable(seen["read_overrides"])
     assert callable(seen["resp_ok"])
     assert callable(seen["resp_err"])
+
+
+@pytest.mark.asyncio
+async def test_cleanup_delegates_to_run_handler(monkeypatch: pytest.MonkeyPatch) -> None:
+    import services.crawler.run_handlers as run_handlers
+
+    request = _make_request()
+    uc = CrawlerAdminUsecase(request)
+    marker = {"ok": True, "data": {"delegated": "cleanup"}}
+    seen: dict[str, Any] = {}
+
+    async def _fake_handler(**kwargs: Any) -> dict[str, Any]:
+        seen.update(kwargs)
+        return marker
+
+    monkeypatch.setattr(run_handlers, "cleanup", _fake_handler)
+
+    resp = await uc.cleanup(days=17)
+
+    assert resp is marker
+    assert seen["request"] is request
+    assert seen["days"] == 17
+    assert seen["get_pool"] is crawler_usecases._get_pool
+    assert seen["resp_ok"] is crawler_usecases._resp_ok
+    assert "read_overrides" not in seen
 
 
 @pytest.mark.asyncio
