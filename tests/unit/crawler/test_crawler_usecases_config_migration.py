@@ -193,7 +193,7 @@ async def test_config_get_response_shape_keeps_crawler_and_browser(monkeypatch) 
     resp = await uc.config_get()
 
     assert resp["ok"] is True
-    assert PUBLIC_CONFIG_TOP_LEVEL_KEYS <= set(resp["data"].keys())
+    assert set(resp["data"].keys()) == PUBLIC_CONFIG_TOP_LEVEL_KEYS
 
 
 @pytest.mark.asyncio
@@ -208,7 +208,7 @@ async def test_config_update_response_shape_keeps_public_blocks(monkeypatch) -> 
     resp = await uc.config_update({"browser": {"type": "firefox"}})
 
     assert resp["ok"] is True
-    assert PUBLIC_CONFIG_TOP_LEVEL_KEYS <= set(resp["data"].keys())
+    assert set(resp["data"].keys()) == PUBLIC_CONFIG_TOP_LEVEL_KEYS
     assert written["browser"]["type"] == "firefox"
 
 
