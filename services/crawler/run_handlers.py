@@ -65,25 +65,38 @@ async def run_plan_once(*, request: Any, plan_id: str, resp_ok: Any, **_unused: 
             raise HTTPException(status_code=500, detail={"error": "plan_run_once_failed", "message": str(e)}) from e
 
 
-async def validate_cron(*, expr: str, resp_ok: Any, resp_err: Any, **_unused: Any) -> dict[str, Any]:
-    from datetime import datetime
-
-    from crawler.scheduler.cron import next_run_after, validate_cron_expr
+def _validate_cron_expr_message(expr: str) -> str | None:
+    from crawler.scheduler.cron import validate_cron_expr
 
     ok, err = validate_cron_expr(expr)
-    if not ok:
-        return resp_err("INVALID_CRON", err or "invalid_cron")
+    return None if ok else err or "invalid_cron"
 
+
+def _preview_next_runs(expr: str, *, count: int = 5, now_fn: Any | None = None) -> list[str]:
+    from datetime import datetime
+
+    from crawler.scheduler.cron import next_run_after
+
+    current_now = now_fn or datetime.now
     runs: list[str] = []
-    try:
-        cur = datetime.now().replace(second=0, microsecond=0)
-        for _ in range(5):
-            cur = next_run_after(expr, after=cur)
-            runs.append(cur.isoformat())
-    except Exception:
-        runs = []
+    cur = current_now().replace(second=0, microsecond=0)
+    for _ in range(count):
+        cur = next_run_after(expr, after=cur)
+        runs.append(cur.isoformat())
+    return runs
 
-    return resp_ok({"next_runs": runs})
+
+async def validate_cron(*, expr: str, resp_ok: Any, resp_err: Any, **_unused: Any) -> dict[str, Any]:
+    err = _validate_cron_expr_message(expr)
+    if err is not None:
+        return resp_err("INVALID_CRON", err)
+
+    try:
+        next_runs = _preview_next_runs(expr)
+    except ValueError:
+        next_runs = []
+
+    return resp_ok({"next_runs": next_runs})
 
 
 async def test_115(*, request: Any, cookie: str, resp_err: Any, **_unused: Any) -> dict[str, Any]:

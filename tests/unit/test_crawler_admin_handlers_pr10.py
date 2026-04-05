@@ -191,6 +191,30 @@ async def test_test_cd2_delegates_to_run_handler(monkeypatch: pytest.MonkeyPatch
 
 
 @pytest.mark.asyncio
+async def test_validate_cron_delegates_to_run_handler(monkeypatch: pytest.MonkeyPatch) -> None:
+    import services.crawler.run_handlers as run_handlers
+
+    request = _make_request()
+    uc = CrawlerAdminUsecase(request)
+    marker = {"ok": True, "data": {"delegated": "validate_cron"}}
+    seen: dict[str, Any] = {}
+
+    async def _fake_handler(**kwargs: Any) -> dict[str, Any]:
+        seen.update(kwargs)
+        return marker
+
+    monkeypatch.setattr(run_handlers, "validate_cron", _fake_handler)
+
+    resp = await uc.validate_cron(expr="*/10 * * * *")
+
+    assert resp is marker
+    assert seen["request"] is request
+    assert seen["expr"] == "*/10 * * * *"
+    assert callable(seen["resp_ok"])
+    assert callable(seen["resp_err"])
+
+
+@pytest.mark.asyncio
 async def test_cleanup_delegates_to_run_handler(monkeypatch: pytest.MonkeyPatch) -> None:
     import services.crawler.run_handlers as run_handlers
 

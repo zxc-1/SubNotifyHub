@@ -100,7 +100,6 @@ services/crawler/run_handlers.py::cleanup
 services/crawler/run_handlers.py::run_once
 services/crawler/run_handlers.py::run_plan_once
 services/crawler/run_handlers.py::test_cd2
-services/crawler/run_handlers.py::validate_cron
 services/crawler/run_once_plan_selection.py::resolve_run_once_plan_id
 services/crawler/run_query_handlers.py::get_run
 services/crawler/run_query_handlers.py::list_run_jobs
