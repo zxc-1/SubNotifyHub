@@ -190,7 +190,7 @@ def test_ci_contract_step_runs_broad_exception_baseline() -> None:
 
 - [x] **Step 2: Run test to verify it fails**
 
-Run: `PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/contract/test_no_broad_exception_outside_boundaries.py tests/contract/test_governance_guardrails_contract.py`
+Run: `PYTHONPATH=. $(test -x .venv/bin/python3.12 && echo .venv/bin/python3.12 || echo ../../.venv/bin/python3.12) -m pytest -q tests/contract/test_no_broad_exception_outside_boundaries.py tests/contract/test_governance_guardrails_contract.py`
 Expected: FAIL because PR gate does not yet include the broad-exception contract path.
 
 - [x] **Step 3: Wire the broad-exception contract into PR gate and governance docs**
@@ -215,12 +215,12 @@ check_layering_imports.py stays offline until its rules match the live gate.
 
 - [x] **Step 5: Run guardrail verification**
 
-Run: `PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/contract/test_governance_guardrails_contract.py tests/contract/test_hotspot_guardrails_phase2_contract.py tests/contract/test_no_broad_exception_outside_boundaries.py`
+Run: `PYTHONPATH=. $(test -x .venv/bin/python3.12 && echo .venv/bin/python3.12 || echo ../../.venv/bin/python3.12) -m pytest -q tests/contract/test_governance_guardrails_contract.py tests/contract/test_hotspot_guardrails_phase2_contract.py tests/contract/test_no_broad_exception_outside_boundaries.py`
 Expected: PASS
 
 - [x] **Step 6: Run static guardrail commands**
 
-Run: `PYTHONPATH=. .venv/bin/python3.12 -m tools.check_layering --baseline tools/baselines/check_layering.txt`
+Run: `PYTHONPATH=. $(test -x .venv/bin/python3.12 && echo .venv/bin/python3.12 || echo ../../.venv/bin/python3.12) -m tools.check_layering --baseline tools/baselines/check_layering.txt`
 Expected: `check_layering: OK`
 
 - [x] **Step 7: Commit**
@@ -267,7 +267,7 @@ def test_config_update_preserves_public_keys():
 
 - [ ] **Step 2: Run targeted crawler tests to capture the current contract**
 
-Run: `PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/unit/test_crawler_usecases_pr3.py tests/unit/crawler/test_crawler_usecases_config_migration.py`
+Run: `PYTHONPATH=. $(test -x .venv/bin/python3.12 && echo .venv/bin/python3.12 || echo ../../.venv/bin/python3.12) -m pytest -q tests/unit/test_crawler_usecases_pr3.py tests/unit/crawler/test_crawler_usecases_config_migration.py`
 Expected: FAIL once the new shape-lock tests are added and before refactor begins.
 
 - [x] **Step 3: Introduce a typed handler context instead of function bags**
@@ -315,12 +315,12 @@ Run: keep the public entrypoints, but make them delegate to typed services inste
 
 - [x] **Step 8: Run crawler tests**
 
-Run: `PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/unit/test_crawler_usecases_pr3.py tests/unit/crawler/test_crawler_usecases_config_migration.py tests/unit/test_crawler_admin_handlers_pr10.py tests/unit/test_crawler_admin_chains_pr123.py tests/unit/test_crawler_runs_endpoints_pr2.py tests/contract/test_no_broad_exception_outside_boundaries.py`
+Run: `PYTHONPATH=. $(test -x .venv/bin/python3.12 && echo .venv/bin/python3.12 || echo ../../.venv/bin/python3.12) -m pytest -q tests/unit/test_crawler_usecases_pr3.py tests/unit/crawler/test_crawler_usecases_config_migration.py tests/unit/test_crawler_admin_handlers_pr10.py tests/unit/test_crawler_admin_chains_pr123.py tests/unit/test_crawler_runs_endpoints_pr2.py tests/contract/test_no_broad_exception_outside_boundaries.py`
 Expected: PASS
 
 - [x] **Step 9: Run strict hotspot modularity**
 
-Run: `PYTHONPATH=. .venv/bin/python3.12 -m tools.check_modularity --paths services/crawler/usecases.py`
+Run: `PYTHONPATH=. $(test -x .venv/bin/python3.12 && echo .venv/bin/python3.12 || echo ../../.venv/bin/python3.12) -m tools.check_modularity --paths services/crawler/usecases.py`
 Expected: PASS
 
 - [x] **Step 10: Commit**
@@ -344,9 +344,9 @@ Task 2 execution note (2026-04-06):
   `status_query_handlers.py` / `item_query_handlers.py` as owner modules after
   the facade split; recorded this decision in code comments
 - verified crawler task bundle:
-  `PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/unit/test_crawler_usecases_pr3.py tests/unit/crawler/test_crawler_usecases_config_migration.py tests/unit/test_crawler_admin_handlers_pr10.py tests/unit/test_crawler_admin_chains_pr123.py tests/unit/test_crawler_runs_endpoints_pr2.py tests/contract/test_no_broad_exception_outside_boundaries.py`
+  `PYTHONPATH=. $(test -x .venv/bin/python3.12 && echo .venv/bin/python3.12 || echo ../../.venv/bin/python3.12) -m pytest -q tests/unit/test_crawler_usecases_pr3.py tests/unit/crawler/test_crawler_usecases_config_migration.py tests/unit/test_crawler_admin_handlers_pr10.py tests/unit/test_crawler_admin_chains_pr123.py tests/unit/test_crawler_runs_endpoints_pr2.py tests/contract/test_no_broad_exception_outside_boundaries.py`
 - verified hotspot modularity:
-  `PYTHONPATH=. .venv/bin/python3.12 -m tools.check_modularity --paths services/crawler/usecases.py`
+  `PYTHONPATH=. $(test -x .venv/bin/python3.12 && echo .venv/bin/python3.12 || echo ../../.venv/bin/python3.12) -m tools.check_modularity --paths services/crawler/usecases.py`
 
 ### Task 3: Lock the Parser Contract Before Splitting Heuristics
 
@@ -384,7 +384,7 @@ def test_parse_incoming_text_corpus(text, expected_kind):
 
 - [x] **Step 2: Run parser tests to capture the live contract**
 
-Run: `PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/unit/tg_bot/test_parser_corpus.py tests/unit/test_share115_parse.py tests/unit/test_hint_text_raw_and_tv_hint.py`
+Run: `PYTHONPATH=. $(test -x .venv/bin/python3.12 && echo .venv/bin/python3.12 || echo ../../.venv/bin/python3.12) -m pytest -q tests/unit/tg_bot/test_parser_corpus.py tests/unit/test_share115_parse.py tests/unit/test_hint_text_raw_and_tv_hint.py`
 Expected: FAIL until corpus expectations are fully encoded.
 
 - [x] **Step 3: Introduce `ParsedInboundMessage` and warning/result types**
@@ -417,12 +417,12 @@ Use the new parse model instead of relying on implicit dict shape and helper sid
 
 - [x] **Step 7: Run parser regression tests**
 
-Run: `PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/unit/tg_bot/test_parser_corpus.py tests/unit/test_share115_parse.py tests/unit/test_hint_text_raw_and_tv_hint.py tests/unit/test_app_parse_urls_live_hdhive_helper_pr111.py tests/unit/test_app_parse_urls_live_telegra_helpers_pr125.py tests/unit/test_app_parse_urls_live_parser_share_helpers_pr126.py tests/unit/test_common_parser_live_share_helpers_pr116.py tests/unit/test_common_parser_live_parser_urls_helpers_pr118.py tests/unit/test_common_parser_live_patterns_pr120.py tests/unit/test_common_message_normalizer_live_owner_pr126.py`
+Run: `PYTHONPATH=. $(test -x .venv/bin/python3.12 && echo .venv/bin/python3.12 || echo ../../.venv/bin/python3.12) -m pytest -q tests/unit/tg_bot/test_parser_corpus.py tests/unit/test_share115_parse.py tests/unit/test_hint_text_raw_and_tv_hint.py tests/unit/test_app_parse_urls_live_hdhive_helper_pr111.py tests/unit/test_app_parse_urls_live_telegra_helpers_pr125.py tests/unit/test_app_parse_urls_live_parser_share_helpers_pr126.py tests/unit/test_common_parser_live_share_helpers_pr116.py tests/unit/test_common_parser_live_parser_urls_helpers_pr118.py tests/unit/test_common_parser_live_patterns_pr120.py tests/unit/test_common_message_normalizer_live_owner_pr126.py`
 Expected: PASS
 
 - [x] **Step 8: Run strict hotspot modularity for parser paths**
 
-Run: `PYTHONPATH=. .venv/bin/python3.12 -m tools.check_modularity --paths tg_bot/common/parser.py tg_bot/common/parser_share.py`
+Run: `PYTHONPATH=. $(test -x .venv/bin/python3.12 && echo .venv/bin/python3.12 || echo ../../.venv/bin/python3.12) -m tools.check_modularity --paths tg_bot/common/parser.py tg_bot/common/parser_share.py`
 Expected: PASS
 
 - [x] **Step 9: Commit**
@@ -465,7 +465,7 @@ async def test_subscription_workflow_cases(case):
 
 - [x] **Step 2: Run the workflow tests and confirm they fail**
 
-Run: `PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/unit/test_forward_bridge_subscription_workflow.py`
+Run: `PYTHONPATH=. $(test -x .venv/bin/python3.12 && echo .venv/bin/python3.12 || echo ../../.venv/bin/python3.12) -m pytest -q tests/unit/test_forward_bridge_subscription_workflow.py`
 Expected: FAIL because the behavior matrix is not yet encoded.
 
 - [x] **Step 3: Extract payload normalizer, subscription state repo, and catalog resolver**
@@ -506,12 +506,12 @@ It should delegate to `SubscriptionWorkflow.ensure_subscription(...)`.
 
 - [x] **Step 8: Run forward-bridge tests**
 
-Run: `PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/unit/test_forward_bridge_subscription_workflow.py tests/unit/test_forward_bridge_route_split.py tests/unit/test_forward_bridge_route_delegation_prb.py tests/contract/test_forward_bridge_legacy_attr_boundary.py`
+Run: `PYTHONPATH=. $(test -x .venv/bin/python3.12 && echo .venv/bin/python3.12 || echo ../../.venv/bin/python3.12) -m pytest -q tests/unit/test_forward_bridge_subscription_workflow.py tests/unit/test_forward_bridge_route_split.py tests/unit/test_forward_bridge_route_delegation_prb.py tests/contract/test_forward_bridge_legacy_attr_boundary.py`
 Expected: PASS
 
 - [x] **Step 9: Run broad-exception baseline contract**
 
-Run: `PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/contract/test_no_broad_exception_outside_boundaries.py`
+Run: `PYTHONPATH=. $(test -x .venv/bin/python3.12 && echo .venv/bin/python3.12 || echo ../../.venv/bin/python3.12) -m pytest -q tests/contract/test_no_broad_exception_outside_boundaries.py`
 Expected: PASS with no accidental non-boundary catch-all additions.
 
 - [x] **Step 10: Commit**
@@ -579,9 +579,9 @@ Pre-window exploratory note (2026-04-06, not counted toward Step 2 completion):
   for `reset_clients()`, `get_cloud115_client(force_new=True)`,
   `get_cloud115_file_ops(force_new=True)`, `get_emby_ops(force_new=True)`
 - verified prep-only test bundle:
-  `PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/unit/test_dedup_factory_lifecycle.py tests/unit/test_scanner_sources_refactor.py tests/unit/test_dedup_scan_api_live_imports_pr72.py tests/unit/test_dedup_root_and_inner_package_live_exports_pr71.py`
+  `PYTHONPATH=. $(test -x .venv/bin/python3.12 && echo .venv/bin/python3.12 || echo ../../.venv/bin/python3.12) -m pytest -q tests/unit/test_dedup_factory_lifecycle.py tests/unit/test_scanner_sources_refactor.py tests/unit/test_dedup_scan_api_live_imports_pr72.py tests/unit/test_dedup_root_and_inner_package_live_exports_pr71.py`
 - verified lint:
-  `PYTHONPATH=. .venv/bin/python3.12 -m ruff check tests/unit/test_dedup_factory_lifecycle.py`
+  `PYTHONPATH=. $(test -x .venv/bin/python3.12 && echo .venv/bin/python3.12 || echo ../../.venv/bin/python3.12) -m ruff check tests/unit/test_dedup_factory_lifecycle.py`
 - refreshed broad-exception baseline notes without editing the shared baseline file:
   current baseline already covers `services/dedup/factory.py` entries for
   `_get_cloud115_cookie`, `get_cloud115_client`, `get_cloud115_file_ops`,
@@ -604,7 +604,7 @@ def test_force_new_rebuilds_cloud115_client():
 
 - [ ] **Step 4: Run lifecycle tests and confirm they fail**
 
-Run: `PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/unit/test_dedup_factory_lifecycle.py`
+Run: `PYTHONPATH=. $(test -x .venv/bin/python3.12 && echo .venv/bin/python3.12 || echo ../../.venv/bin/python3.12) -m pytest -q tests/unit/test_dedup_factory_lifecycle.py`
 Expected: FAIL before the lifecycle contract is made explicit.
 
 - [ ] **Step 5: Extract config provider and client registry**
@@ -633,12 +633,12 @@ Remove private helper consumption from API modules; route them through public bo
 
 - [ ] **Step 8: Run dedup lifecycle and consumer tests**
 
-Run: `PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/unit/test_dedup_factory_lifecycle.py tests/unit/test_scanner_sources_refactor.py tests/unit/test_dedup_scan_api_live_imports_pr72.py tests/unit/test_dedup_root_and_inner_package_live_exports_pr71.py`
+Run: `PYTHONPATH=. $(test -x .venv/bin/python3.12 && echo .venv/bin/python3.12 || echo ../../.venv/bin/python3.12) -m pytest -q tests/unit/test_dedup_factory_lifecycle.py tests/unit/test_scanner_sources_refactor.py tests/unit/test_dedup_scan_api_live_imports_pr72.py tests/unit/test_dedup_root_and_inner_package_live_exports_pr71.py`
 Expected: PASS
 
 - [ ] **Step 9: Run hotspot modularity and broad-exception checks**
 
-Run: `PYTHONPATH=. .venv/bin/python3.12 -m tools.check_modularity --paths services/dedup/factory.py`
+Run: `PYTHONPATH=. $(test -x .venv/bin/python3.12 && echo .venv/bin/python3.12 || echo ../../.venv/bin/python3.12) -m tools.check_modularity --paths services/dedup/factory.py`
 Expected: PASS
 
 - [ ] **Step 10: Commit**
