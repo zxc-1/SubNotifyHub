@@ -18,8 +18,8 @@
 
 1. 收紧 `run_plan_once` 的异常语义边界，让“计划不存在”和“未知错误”不再混成同一类 500。
 2. 收口 `test_115` 的输入解析和探测编排边界，消掉 cloud115 probe 链路的签名失配风险。
-3. 为这两刀分别补齐 handler 级测试和 usecase delegation 测试。
-4. 在确实消掉 broad catch 时同步更新 broad-exception baseline。
+3. 为这两刀分别补齐 handler 级测试、usecase delegation 测试，以及 `test_115` 真实调用链的回归测试。
+4. 明确本轮 `run_plan_once` 的 baseline 口径，避免实现阶段出现“保留 broad catch 却误删 baseline”的歧义。
 
 ## 非目标
 
@@ -34,12 +34,12 @@
 
 - 第一刀：`run_plan_once`
   - 在 `crawler.runtime` 明确“计划不存在”异常语义。
-  - 在 `run_handlers.run_plan_once` 做显式异常映射：`HTTPException` 直通、计划不存在映射为 404、未知错误映射为 500。
-  - 删除该函数 broad catch baseline。
+  - 在 `run_handlers.run_plan_once` 做显式异常映射：`HTTPException` 直通、计划不存在映射为 404、未知错误仍映射为 500。
+  - 本轮保留兜底 500 fallback，因此不更新该函数 broad-exception baseline。
 - 第二刀：`test_115`
   - 在 `run_handlers` 中抽一个只负责 cookie 解析/fallback 的 helper。
   - 修掉 cloud115 probe 调用链的签名失配。
-  - 补齐 direct handler test 和 delegation test。
+  - 补齐 direct handler test、delegation test，以及真实 probe 调用链的回归测试。
 
 优点：
 - 每刀都足够窄，失败时容易回滚。
@@ -88,9 +88,9 @@
 - `run_handlers.run_plan_once` 只做边界映射：
   - `HTTPException` 直接透传
   - 计划不存在 -> 404
-  - 其他未知异常 -> 500
+  - 其他未知异常 -> 500（保留当前 fallback 500 detail 语义）
 - 函数内部对 runtime 的导入应避免和 handler 同名遮蔽，提升可读性。
-- 若 broad catch 被消掉，更新 baseline。
+- 本轮明确不移除 `run_plan_once` 的 broad-exception baseline；目标是先把“计划不存在”和“未知错误”分开，而不是在这一刀里同时重写所有 500 fallback 语义。
 
 ### 2. `test_115`：再收输入解析与 probe 编排边界
 
@@ -108,6 +108,7 @@
   - 调 probe
   - 返回 probe 结果
 - 修掉 `services.cloud115.usecases` 里的 probe 调用签名失配，避免运行时 `TypeError`。
+- cloud115 probe 接口必须接收“已解析 cookie”作为唯一输入；一旦进入这条链路，内部不再重复读取环境变量或 settings。
 - 这一刀不要求统一 crawler 的 envelope 语义，只要求边界清晰、调用稳定。
 
 ### 3. 执行顺序
@@ -142,19 +143,19 @@
 - 缺参返回 `MISSING_COOKIE`
 - probe 结果原样透传
 - `CrawlerAdminUsecase.test_115()` delegation 锁定
+- `Cloud115Usecase.test_cookie(cookie=...)` 或等价真实调用链的 service-level regression test，直接锁住当前签名失配风险不再回归
 
 ## 影响范围
 
 ### 预计修改文件
 
 - `services/crawler/run_handlers.py`
-- `services/crawler/usecases.py`（仅 delegation 行为需要最小修复时；默认不动）
+- `services/crawler/usecases.py`（默认不动）
 - `crawler/runtime.py`
 - `services/cloud115/usecases.py`
 - `tests/unit/test_crawler_run_handlers_run_plan_once.py`（新增）
 - `tests/unit/test_crawler_run_handlers_115.py`（新增）
 - `tests/unit/test_crawler_admin_handlers_pr10.py`
-- `tools/baselines/broad_exception_paths.txt`
 
 ### 不应修改
 
@@ -164,8 +165,9 @@
 
 ## 验收标准
 
-1. `run_plan_once` 不再用 broad catch 把“计划不存在”和“未知错误”混成同一类 500。
+1. `run_plan_once` 不再把“计划不存在”和“未知错误”混成同一类 500。
 2. `test_115` 的 cookie 解析/fallback 与 probe 编排边界明确分开。
-3. cloud115 probe 链路不再存在当前这条显式签名失配风险。
-4. 两刀都补齐 direct handler test + delegation test。
-5. 所有变更按共享写集串行实现，不出现同文件并行写冲突。
+3. cloud115 probe 链路不再存在当前这条显式签名失配风险，且有 service-level regression test 锁定。
+4. `run_plan_once` 本轮 baseline 口径明确：保留 broad-exception baseline，不在本 spec 对它做删基线动作。
+5. 两刀都补齐 direct handler test + delegation test。
+6. 所有变更按共享写集串行实现，不出现同文件并行写冲突。
