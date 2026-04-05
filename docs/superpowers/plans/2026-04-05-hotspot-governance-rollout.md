@@ -529,7 +529,13 @@ Task 5 is unlocked only after Guardrails / Crawler / Parser / Forward Bridge are
 and after the 90-day milestone allows full Dedup boundary work.
 ```
 
-- [ ] **Step 2: During days 61-90, do preparation only**
+Gate status note (2026-04-06):
+
+- verified current gate is still closed for full Dedup boundary work
+- earliest unlock date for formal factory governance remains `2026-07-04`
+- this pass is restricted to Step 2 prep-only actions only
+
+- [x] **Step 2: During days 61-90, do preparation only**
 
 Allowed prep checklist:
 
@@ -539,6 +545,32 @@ Allowed prep checklist:
 - refresh broad-exception baseline notes
 - do not split services/dedup/factory.py yet
 ```
+
+Prep-only progress note (2026-04-06):
+
+- inventoried current lifecycle consumers and private-helper leak points:
+  `services/dedup/api/config.py`,
+  `services/dedup/api/scan.py`,
+  `services/dedup/api/sources.py`,
+  `services/dedup/services/file_ops.py`,
+  `services/dedup/services/scanner_sources_cloud115.py`,
+  `services/dedup/services/cleaner.py`
+- added lifecycle characterization coverage in `tests/unit/test_dedup_factory_lifecycle.py`
+  for `reset_clients()`, `get_cloud115_client(force_new=True)`,
+  `get_cloud115_file_ops(force_new=True)`, `get_emby_ops(force_new=True)`
+- verified prep-only test bundle:
+  `PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/unit/test_dedup_factory_lifecycle.py tests/unit/test_scanner_sources_refactor.py tests/unit/test_dedup_scan_api_live_imports_pr72.py tests/unit/test_dedup_root_and_inner_package_live_exports_pr71.py`
+- verified lint:
+  `PYTHONPATH=. .venv/bin/python3.12 -m ruff check tests/unit/test_dedup_factory_lifecycle.py`
+- refreshed broad-exception baseline notes without editing the shared baseline file:
+  current baseline already covers `services/dedup/factory.py` entries for
+  `_get_cloud115_cookie`, `get_cloud115_client`, `get_cloud115_file_ops`,
+  `move_files`, `delete_files`, `_get_http_client`, `get_library_stats`,
+  `_get_total_size_fast`, `_get_libraries`, `_get_item_counts`, `_get_total_size`,
+  `_get_emby_config`
+- `tools/baselines/broad_exception_paths.txt` has unrelated in-flight crawler edits in this workspace,
+  so this prep-only pass intentionally avoided direct baseline file edits to prevent mixing write sets
+- `services/dedup/factory.py` remains unsplit in this prep-only pass
 
 - [ ] **Step 3: After the 90-day gate opens, write failing lifecycle tests**
 
