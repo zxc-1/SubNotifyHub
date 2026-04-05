@@ -13,6 +13,8 @@ from core.exceptions.base import ExternalServiceError
 from core.logging import get_biz_logger
 from core.suppress import suppress
 from core.time_utils import utc_now
+from services.crawler.config_service import CrawlerConfigService
+from services.crawler.handler_context import CrawlerConfigHandlerContext
 from services.crawler.item_query_handlers import (
     ItemsQueryError,
 )
@@ -765,12 +767,16 @@ class CrawlerAdminUsecase:
         return deps
 
     def _config_handler_deps(self) -> dict[str, Any]:
+        context = CrawlerConfigHandlerContext(
+            read_overrides=_read_overrides,
+            write_overrides=_write_overrides,
+            deep_merge=_deep_merge,
+            sanitize_ui_config_tree=_sanitize_ui_config_tree,
+            load_ui_config=_load_ui_config,
+        )
         return {
-            "read_overrides": _read_overrides,
-            "write_overrides": _write_overrides,
-            "deep_merge": _deep_merge,
-            "sanitize_ui_config_tree": _sanitize_ui_config_tree,
-            "load_ui_config": _load_ui_config,
+            "context": context,
+            "service": CrawlerConfigService(context=context),
             "resp_ok": _resp_ok,
         }
 
