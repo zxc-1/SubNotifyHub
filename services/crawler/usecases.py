@@ -687,6 +687,13 @@ class CrawlerAdminUsecase:
         deps.update({"read_overrides": _read_overrides})
         return deps
 
+    def _run_query_handler_deps(self) -> dict[str, Any]:
+        return {
+            "request": self.request,
+            "get_pool": _get_pool,
+            "resp_ok": _resp_ok,
+        }
+
     def _delivery_handler_deps(self) -> dict[str, Any]:
         deps = self._handler_common()
         deps.update(
@@ -831,19 +838,19 @@ class CrawlerAdminUsecase:
         return await run_handlers.run_plan_once(plan_id=plan_id, **self._run_handler_deps())
 
     async def list_runs(self, *, plan_id: str | None = None, limit: int = 50, offset: int = 0) -> dict[str, Any]:
-        from services.crawler import run_handlers
+        from services.crawler import run_query_handlers
 
-        return await run_handlers.list_runs(plan_id=plan_id, limit=limit, offset=offset, **self._run_handler_deps())
+        return await run_query_handlers.list_runs(plan_id=plan_id, limit=limit, offset=offset, **self._run_query_handler_deps())
 
     async def get_run(self, *, run_id: str) -> dict[str, Any]:
-        from services.crawler import run_handlers
+        from services.crawler import run_query_handlers
 
-        return await run_handlers.get_run(run_id=run_id, **self._run_handler_deps())
+        return await run_query_handlers.get_run(run_id=run_id, **self._run_query_handler_deps())
 
     async def list_run_jobs(self, *, run_id: str, limit: int = 200, offset: int = 0) -> dict[str, Any]:
-        from services.crawler import run_handlers
+        from services.crawler import run_query_handlers
 
-        return await run_handlers.list_run_jobs(run_id=run_id, limit=limit, offset=offset, **self._run_handler_deps())
+        return await run_query_handlers.list_run_jobs(run_id=run_id, limit=limit, offset=offset, **self._run_query_handler_deps())
 
     async def validate_cron(self, expr: str) -> dict[str, Any]:
         from services.crawler import run_handlers
