@@ -208,19 +208,31 @@ async def test_meta_delegates_to_item_handler(monkeypatch: pytest.MonkeyPatch) -
 
 
 @pytest.mark.asyncio
-async def test_items_delegates_to_item_handler(monkeypatch: pytest.MonkeyPatch) -> None:
-    import services.crawler.item_handlers as item_handlers
-
+async def test_items_delegates_to_typed_query_service(monkeypatch: pytest.MonkeyPatch) -> None:
     request = _make_request()
     uc = CrawlerAdminUsecase(request)
     marker = {"ok": True, "data": {"delegated": "items"}}
     seen: dict[str, Any] = {}
 
-    async def _fake_handler(**kwargs: Any) -> dict[str, Any]:
-        seen.update(kwargs)
-        return marker
+    class FakeQueryService:
+        async def items(self, *, request, limit, offset, cursor, q, source, section, status, range, sort) -> dict[str, Any]:
+            seen.update(
+                {
+                    "request": request,
+                    "limit": limit,
+                    "offset": offset,
+                    "cursor": cursor,
+                    "q": q,
+                    "source": source,
+                    "section": section,
+                    "status": status,
+                    "range": range,
+                    "sort": sort,
+                }
+            )
+            return marker
 
-    monkeypatch.setattr(item_handlers, "items", _fake_handler)
+    monkeypatch.setattr(CrawlerAdminUsecase, "_query_service", lambda self: FakeQueryService(), raising=False)
 
     resp = await uc.items(limit=10, offset=3, cursor="next", q="hello", source="sehuatang", section="高清", status="delivered", range="7d", sort="oldest")
 
@@ -230,8 +242,45 @@ async def test_items_delegates_to_item_handler(monkeypatch: pytest.MonkeyPatch) 
     assert seen["offset"] == 3
     assert seen["cursor"] == "next"
     assert seen["q"] == "hello"
-    assert callable(seen["get_pool"])
-    assert callable(seen["delivery_tasks_table_exists"])
+    assert seen["source"] == "sehuatang"
+    assert seen["section"] == "高清"
+    assert seen["status"] == "delivered"
+    assert seen["range"] == "7d"
+    assert seen["sort"] == "oldest"
+
+
+@pytest.mark.asyncio
+async def test_item_handler_items_wraps_passed_service() -> None:
+    import services.crawler.item_handlers as item_handlers
+
+    marker = {"ok": True, "data": {"delegated": "wrapper"}}
+    seen: dict[str, Any] = {}
+
+    class FakeQueryService:
+        async def items(self, **kwargs: Any) -> dict[str, Any]:
+            seen["items_kwargs"] = kwargs
+            return marker
+
+    resp = await item_handlers.items(
+        request=_make_request(),
+        service=FakeQueryService(),
+        limit=10,
+        offset=2,
+        cursor="next",
+        q="hello",
+        source="sehuatang",
+        section="高清",
+        status="delivered",
+        range="7d",
+        sort="oldest",
+    )
+
+    assert resp is marker
+    assert seen["items_kwargs"]["request"].app.state is not None
+    assert seen["items_kwargs"]["limit"] == 10
+    assert seen["items_kwargs"]["offset"] == 2
+    assert seen["items_kwargs"]["cursor"] == "next"
+    assert seen["items_kwargs"]["range"] == "7d"
 
 
 @pytest.mark.asyncio

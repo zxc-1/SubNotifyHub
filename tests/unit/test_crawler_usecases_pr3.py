@@ -291,6 +291,208 @@ async def test_status_service_keeps_status_json_shape() -> None:
 
 
 @pytest.mark.asyncio
+async def test_query_service_keeps_items_json_shape() -> None:
+    service_cls = getattr(crawler_usecases, "CrawlerQueryService", None)
+    assert callable(service_cls)
+
+    request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace()))
+    seen: dict[str, object] = {}
+    stamps = iter([datetime(2026, 3, 22, 12, 0, 0), datetime(2026, 3, 22, 12, 0, 1)])
+
+    async def _fake_get_pool(req) -> object:
+        seen["pool_request"] = req
+        return "pool-1"
+
+    async def _delivery_tasks_table_exists(pool) -> bool:
+        seen["tasks_pool"] = pool
+        return True
+
+    def _parse_items_query(**kwargs) -> dict[str, object]:
+        seen["query_input"] = kwargs
+        return {
+            "limit": kwargs["limit"],
+            "offset": kwargs["offset"],
+            "cursor": kwargs["cursor"],
+            "cursor_time": None,
+            "cursor_tid": None,
+            "q": str(kwargs["q"]).strip(),
+            "source": kwargs["source"],
+            "section": kwargs["section"],
+            "status": kwargs["status"],
+            "range": kwargs["range"],
+            "sort": kwargs["sort"],
+        }
+
+    async def _query_items_page(pool, *, query: dict[str, object], has_tasks: bool) -> dict[str, object]:
+        seen["query_pool"] = pool
+        seen["query"] = query
+        seen["has_tasks"] = has_tasks
+        return {
+            "rows": [
+                {
+                    "id": "101",
+                    "title": "演示条目",
+                    "preview_images": "https://img.example/a.jpg,https://img.example/b.jpg",
+                    "delivered": 1,
+                    "failed": 0,
+                }
+            ],
+            "sources": ["sehuatang"],
+            "sections": ["高清"],
+            "next_cursor": "cursor-1",
+        }
+
+    def _map_item_row(row: dict[str, object]) -> dict[str, object]:
+        seen["mapped_row_input"] = dict(row)
+        return {
+            **row,
+            "cover_url": "https://img.example/a.jpg",
+            "delivered": True,
+            "failed": False,
+            "status": "delivered",
+        }
+
+    def _build_items_response(page: dict[str, object], *, query: dict[str, object]) -> dict[str, object]:
+        seen["response_page"] = page
+        seen["response_query"] = query
+        return crawler_usecases._resp_ok(
+            page["rows"],
+            meta={
+                "sources": page["sources"],
+                "sections": page["sections"],
+                "next_cursor": page["next_cursor"],
+                "range": query["range"],
+                "sort": query["sort"],
+            },
+        )
+
+    service = service_cls(
+        get_pool=_fake_get_pool,
+        resp_err=crawler_usecases._resp_err,
+        delivery_tasks_table_exists=_delivery_tasks_table_exists,
+        parse_items_query=_parse_items_query,
+        items_query_error_cls=crawler_usecases.ItemsQueryError,
+        query_items_page=_query_items_page,
+        map_item_row=_map_item_row,
+        build_items_response=_build_items_response,
+        utc_now=lambda: next(stamps),
+    )
+
+    resp = await service.items(
+        request=request,
+        limit=10,
+        offset=3,
+        cursor="cursor-0",
+        q=" hello ",
+        source="sehuatang",
+        section="高清",
+        status="delivered",
+        range="7d",
+        sort="oldest",
+    )
+
+    assert seen["pool_request"] is request
+    assert seen["tasks_pool"] == "pool-1"
+    assert seen["query_pool"] == "pool-1"
+    assert seen["has_tasks"] is True
+    assert seen["query_input"] == {
+        "limit": 10,
+        "offset": 3,
+        "cursor": "cursor-0",
+        "q": " hello ",
+        "source": "sehuatang",
+        "section": "高清",
+        "status": "delivered",
+        "range": "7d",
+        "sort": "oldest",
+    }
+    assert seen["mapped_row_input"]["id"] == "101"
+    assert seen["response_query"]["range"] == "7d"
+    assert resp["ok"] is True
+    assert resp["data"][0]["cover_url"] == "https://img.example/a.jpg"
+    assert resp["data"][0]["status"] == "delivered"
+    assert resp["meta"] == {
+        "sources": ["sehuatang"],
+        "sections": ["高清"],
+        "next_cursor": "cursor-1",
+        "range": "7d",
+        "sort": "oldest",
+    }
+
+
+@pytest.mark.asyncio
+async def test_query_service_parse_error_keeps_failure_contract() -> None:
+    service_cls = getattr(crawler_usecases, "CrawlerQueryService", None)
+    assert callable(service_cls)
+
+    request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace()))
+    seen = {"get_pool": 0, "tasks_exists": 0, "query_items_page": 0}
+
+    async def _fake_get_pool(_request) -> object:
+        seen["get_pool"] += 1
+        return "pool-1"
+
+    async def _delivery_tasks_table_exists(_pool) -> bool:
+        seen["tasks_exists"] += 1
+        return True
+
+    def _parse_items_query(**_kwargs):
+        raise crawler_usecases.ItemsQueryError("range must be one of all/24h/7d", field="range", value="bad")
+
+    async def _query_items_page(_pool, *, query, has_tasks: bool) -> dict[str, object]:
+        seen["query_items_page"] += 1
+        return {"rows": [], "sources": [], "sections": [], "next_cursor": ""}
+
+    service = service_cls(
+        get_pool=_fake_get_pool,
+        resp_err=crawler_usecases._resp_err,
+        delivery_tasks_table_exists=_delivery_tasks_table_exists,
+        parse_items_query=_parse_items_query,
+        items_query_error_cls=crawler_usecases.ItemsQueryError,
+        query_items_page=_query_items_page,
+        map_item_row=lambda row: row,
+        build_items_response=lambda page, *, query: crawler_usecases._resp_ok(page["rows"], meta={"range": query["range"]}),
+        utc_now=lambda: datetime(2026, 3, 22, 12, 0, 0),
+    )
+
+    resp = await service.items(request=request, range="bad")
+
+    assert resp["ok"] is False
+    assert resp["error"] == {
+        "code": "INVALID_PARAM",
+        "message": "range must be one of all/24h/7d",
+        "details": {"range": "bad"},
+    }
+    assert seen == {"get_pool": 0, "tasks_exists": 0, "query_items_page": 0}
+
+
+def test_usecase_query_service_uses_shared_factory(monkeypatch: pytest.MonkeyPatch) -> None:
+    request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace()))
+    uc = CrawlerAdminUsecase(request)
+    marker = object()
+    seen: dict[str, object] = {}
+
+    def _fake_factory(**kwargs):
+        seen.update(kwargs)
+        return marker
+
+    monkeypatch.setattr(crawler_usecases.crawler_query_service, "build_crawler_query_service", _fake_factory)
+
+    service = uc._query_service()
+
+    assert service is marker
+    assert seen["get_pool"] is crawler_usecases._get_pool
+    assert seen["resp_err"] is crawler_usecases._resp_err
+    assert seen["parse_items_query"] is crawler_usecases.parse_items_query
+    assert seen["query_items_page"] is crawler_usecases.query_items_page
+    assert seen["map_item_row"] is crawler_usecases.map_item_row
+    assert seen["build_items_response"] is crawler_usecases.build_items_response
+    assert seen["utc_now"] is crawler_usecases.utc_now
+    assert seen["items_query_error_cls"] is crawler_usecases.ItemsQueryError
+    assert callable(seen["delivery_tasks_table_exists"])
+
+
+@pytest.mark.asyncio
 async def test_status_uses_split_helpers(monkeypatch: pytest.MonkeyPatch) -> None:
     request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace()))
     uc = CrawlerAdminUsecase(request)

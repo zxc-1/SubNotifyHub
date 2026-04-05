@@ -12,8 +12,10 @@ from core.exceptions.base import ExternalServiceError
 from core.logging import get_biz_logger
 from core.suppress import suppress
 from core.time_utils import utc_now
+from services.crawler import query_service as crawler_query_service
 from services.crawler.config_service import CrawlerConfigService
 from services.crawler.handler_context import CrawlerConfigHandlerContext
+from services.crawler.query_service import CrawlerQueryService
 from services.crawler.item_query_handlers import (
     ItemsQueryError,
 )
@@ -789,6 +791,19 @@ class CrawlerAdminUsecase:
             build_status_response=build_status_response,
         )
 
+    def _query_service(self) -> CrawlerQueryService:
+        return crawler_query_service.build_crawler_query_service(
+            get_pool=_get_pool,
+            resp_err=_resp_err,
+            delivery_tasks_table_exists=self._delivery_tasks_table_exists,
+            parse_items_query=parse_items_query,
+            items_query_error_cls=ItemsQueryError,
+            query_items_page=query_items_page,
+            map_item_row=map_item_row,
+            build_items_response=build_items_response,
+            utc_now=utc_now,
+        )
+
     # -------- plans (Step2 PR1) --------
     async def list_plans(self) -> dict[str, Any]:
         from services.crawler import plan_handlers
@@ -998,9 +1013,8 @@ class CrawlerAdminUsecase:
         range: str = "all",
         sort: str = "newest",
     ) -> dict[str, Any]:
-        from services.crawler import item_handlers
-
-        return await item_handlers.items(
+        return await self._query_service().items(
+            request=self.request,
             limit=limit,
             offset=offset,
             cursor=cursor,
@@ -1010,7 +1024,6 @@ class CrawlerAdminUsecase:
             status=status,
             range=range,
             sort=sort,
-            **self._item_handler_deps(),
         )
 
     async def item_detail(self, item_id: int | str) -> dict[str, Any]:
