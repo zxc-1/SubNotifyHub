@@ -187,6 +187,29 @@ async def test_run_plan_once_delegates_to_run_handler(monkeypatch: pytest.Monkey
 
 
 @pytest.mark.asyncio
+async def test_test_115_delegates_to_run_handler(monkeypatch: pytest.MonkeyPatch) -> None:
+    import services.crawler.run_handlers as run_handlers
+
+    request = _make_request()
+    uc = CrawlerAdminUsecase(request)
+    marker = {"ok": True, "data": {"delegated": "test_115"}}
+    seen: dict[str, Any] = {}
+
+    async def _fake_handler(**kwargs: Any) -> dict[str, Any]:
+        seen.update(kwargs)
+        return marker
+
+    monkeypatch.setattr(run_handlers, "test_115", _fake_handler)
+
+    resp = await uc.test_115("cookie-1")
+
+    assert resp is marker
+    assert seen["request"] is request
+    assert seen["cookie"] == "cookie-1"
+    assert callable(seen["resp_err"])
+
+
+@pytest.mark.asyncio
 async def test_test_cd2_delegates_to_run_handler(monkeypatch: pytest.MonkeyPatch) -> None:
     import services.crawler.run_handlers as run_handlers
 

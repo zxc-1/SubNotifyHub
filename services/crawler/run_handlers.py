@@ -110,17 +110,24 @@ async def validate_cron(*, expr: str, resp_ok: Any, resp_err: Any, **_unused: An
     return resp_ok({"next_runs": next_runs})
 
 
-async def test_115(*, request: Any, cookie: str, resp_err: Any, **_unused: Any) -> dict[str, Any]:
+def _resolve_test_115_cookie(cookie: str) -> str:
     from os import getenv
 
+    explicit_cookie = str(cookie or "").strip()
+    if explicit_cookie:
+        return explicit_cookie
+    return str(getenv("CLOUD115_COOKIE") or "").strip()
+
+
+async def test_115(*, request: Any, cookie: str, resp_err: Any, **_unused: Any) -> dict[str, Any]:
     from services.cloud115.usecases import Cloud115Usecase
 
-    cookie = (cookie or "").strip() or (getenv("CLOUD115_COOKIE") or "").strip()
-    if not cookie:
+    resolved_cookie = _resolve_test_115_cookie(cookie)
+    if not resolved_cookie:
         return resp_err("MISSING_COOKIE", "未配置 115 cookie：请设置环境变量 CLOUD115_COOKIE")
 
     uc = Cloud115Usecase(request)
-    return await uc.test_cookie(cookie=cookie)
+    return await uc.test_cookie(cookie=resolved_cookie)
 
 
 def _build_test_cd2_config(*, cfg: dict[str, Any] | None, current_cfg: Any, cd2_config_cls: Any) -> Any:
