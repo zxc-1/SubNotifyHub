@@ -163,8 +163,8 @@ async def test_run_once_delegates_to_run_handler(monkeypatch: pytest.MonkeyPatch
 
 
 @pytest.mark.asyncio
-async def test_list_runs_delegates_to_run_handler(monkeypatch: pytest.MonkeyPatch) -> None:
-    import services.crawler.run_handlers as run_handlers
+async def test_list_runs_delegates_to_run_query_handler(monkeypatch: pytest.MonkeyPatch) -> None:
+    import services.crawler.run_query_handlers as run_query_handlers
 
     request = _make_request()
     uc = CrawlerAdminUsecase(request)
@@ -175,7 +175,7 @@ async def test_list_runs_delegates_to_run_handler(monkeypatch: pytest.MonkeyPatc
         seen.update(kwargs)
         return marker
 
-    monkeypatch.setattr(run_handlers, "list_runs", _fake_handler)
+    monkeypatch.setattr(run_query_handlers, "list_runs", _fake_handler)
 
     resp = await uc.list_runs(plan_id="plan-1", limit=20, offset=5)
 
