@@ -6,10 +6,15 @@ Pure functions used by ``tg_bot.common.parser``.
 from __future__ import annotations
 
 import re
+from importlib import import_module
 
 from core.logging import get_biz_logger
 
 biz = get_biz_logger(__name__)
+
+
+def _message_normalizer_module():
+    return import_module("tg_bot.common.message_normalizer")
 
 
 def _normalize_for_extract(s: str) -> str:
@@ -18,13 +23,7 @@ def _normalize_for_extract(s: str) -> str:
     - Strip common zero-width chars injected by clients
     - Collapse newlines/tabs into spaces
     """
-    if not s:
-        return ""
-    # zero width space/joiner/non-joiner/BOM
-    for ch in ("\u200b", "\u200c", "\u200d", "\ufeff"):
-        s = s.replace(ch, "")
-    s = s.replace("\r", " ").replace("\n", " ").replace("\t", " ")
-    return s
+    return _message_normalizer_module().normalize_message_text(s)
 
 
 # Trailing punctuation frequently glued to URLs in chat text

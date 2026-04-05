@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import re
 from importlib import import_module
+from types import SimpleNamespace
 from typing import Dict, List, Optional
 
 from core.http import async_request_with_retry, get_http_client
@@ -24,8 +25,8 @@ def _parser_module():
     return import_module("tg_bot.common.parser")
 
 
-def _extract_valid_share_urls(*args, **kwargs):
-    return _parser_module()._extract_valid_share_urls(*args, **kwargs)
+def _parser_share_module():
+    return import_module("tg_bot.common.parser_share")
 
 
 def _parser_cloud115_module():
@@ -40,97 +41,36 @@ def _parser_urls_module():
     return import_module("tg_bot.common.parser_urls")
 
 
+def _url_classifier_module():
+    try:
+        return import_module("tg_bot.common.url_classifier")
+    except ModuleNotFoundError:
+        return None
+
+
 def _extract_http_urls_with_context(*args, **kwargs):
     return _parser_urls_module()._extract_http_urls_with_context(*args, **kwargs)
 
 
-def _dedup_share_urls_prefer_password(urls: List[str]) -> List[str]:
-    """Dedup share URLs by share_code, preferring URLs that include password.
+def resolve_page_share_urls(*args, **kwargs):
+    return _parser_share_module().resolve_page_share_urls(*args, **kwargs)
 
-    This is a pure helper used by router: keep order stable and prefer the
-    URL that contains password if multiple share URLs point to the same code.
-    """
-    urls = [str(u or "").strip() for u in (urls or []) if str(u or "").strip()]
-    if not urls:
-        return []
-    if len(urls) == 1:
-        return list(urls)
-    try:
-        from integrations.share115 import build_share_url, parse_share_url, pick_share_host_from_url
-    except Exception:
-        # best-effort fallback
-        biz.detail(
-            "ℹ️ [URL解析]导入 share115 模块失败：无法加载分享链接解析模块。"
-            "可能原因：模块文件缺失、导入路径错误、或模块初始化失败。"
-            "影响：使用简单去重逻辑,可能无法正确处理带密码的分享链接",
-            exc_info=True,
-        )
-        out: List[str] = []
-        seen: set[str] = set()
-        for u in urls:
-            if u not in seen:
-                seen.add(u)
-                out.append(u)
-        return out
 
-    def _host_rank(h: str) -> int:
-        hh = str(h or "").lower()
-        if hh.endswith("115cdn.com"):
-            return 3
-        if hh.endswith("115.com"):
-            return 2
-        if hh.endswith("anxia.com"):
-            return 1
-        return 0
+def normalize_share_url_set(*args, **kwargs):
+    return _parser_share_module().normalize_share_url_set(*args, **kwargs)
 
-    best: dict[str, dict[str, str]] = {}
-    order: List[str] = []
-    misc: List[str] = []
-    seen_misc: set[str] = set()
 
-    for u in urls:
-        sc, rc = parse_share_url(u)
-        if sc:
-            sc2 = str(sc).strip()
-            rc2 = str(rc or "").strip()
-            host2 = pick_share_host_from_url(u)
-            if sc2 not in best:
-                order.append(sc2)
-                best[sc2] = {"rc": rc2, "host": host2, "url": build_share_url(sc2, rc2 or None, host2)}
-            else:
-                cur = best[sc2] or {}
-                old_rc = str(cur.get("rc") or "").strip()
-                old_host = str(cur.get("host") or "").strip() or "115.com"
+def _classify_http_urls(http_ctx: list[tuple[str, str]]):
+    module = _url_classifier_module()
+    if module is not None and hasattr(module, "classify_http_urls"):
+        return module.classify_http_urls(http_ctx, hdhive_extractor=extract_hdhive_url)
 
-                if _host_rank(host2) > _host_rank(old_host):
-                    old_host = host2
-                    cur["host"] = old_host
-                if (not old_rc and rc2) or (old_rc and rc2 and old_rc != rc2):
-                    old_rc = rc2
-                    cur["rc"] = old_rc
-
-                cur["url"] = build_share_url(sc2, old_rc or None, old_host)
-                best[sc2] = cur
-        else:
-            if u not in seen_misc:
-                seen_misc.add(u)
-                misc.append(u)
-
-    out: List[str] = []
-    for sc in order:
-        try:
-            out.append(best[sc]["url"])
-        except Exception:
-            biz.detail(
-                "ℹ️ [URL解析]构建分享 URL 失败：无法重新组装分享链接。"
-                "可能原因：share_code 格式异常、URL 构建函数逻辑错误、或参数缺失。"
-                "影响：该分享链接会被跳过,用户需要检查链接格式",
-                share_code=sc,
-                exc_info=True,
-            )
-            continue
-    out.extend(misc)
-    return out
+    hdhive_urls: list[str] = []
+    for url, _ctx in http_ctx:
+        ex = extract_hdhive_url(url)
+        if ex and ex not in hdhive_urls:
+            hdhive_urls.append(ex)
+    return SimpleNamespace(hdhive_urls=hdhive_urls, http_other_urls=[], http_other_ctx={})
 
 
 async def _resolve_telegra_share_urls(urls: List[str]) -> tuple[List[str], List[str], List[str], Dict[str, int]]:
@@ -273,14 +213,13 @@ async def _resolve_telegra_share_urls(urls: List[str]) -> tuple[List[str], List[
         # HDHive extractor: scan both hrefs and plain text.
         # This enables "telegra -> HDHive" routing.
         try:
-            for u3, _ctx in list(_extract_http_urls_with_context(txt_plain) or []):
-                ex = extract_hdhive_url(u3)
-                if ex and ex not in out_hdhive:
-                    out_hdhive.append(ex)
-            for u3, _ctx in list(_extract_http_urls_with_context(html) or []):
-                ex = extract_hdhive_url(u3)
-                if ex and ex not in out_hdhive:
-                    out_hdhive.append(ex)
+            for classified in (
+                _classify_http_urls(list(_extract_http_urls_with_context(txt_plain) or [])),
+                _classify_http_urls(list(_extract_http_urls_with_context(html) or [])),
+            ):
+                for ex in list(getattr(classified, "hdhive_urls", []) or []):
+                    if ex and ex not in out_hdhive:
+                        out_hdhive.append(ex)
         except Exception:
             biz.warn(
                 "⚠️ [URL解析]提取 HDHive 链接失败：无法从 telegra 页面内容中识别 HDHive 链接。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。"
@@ -290,78 +229,16 @@ async def _resolve_telegra_share_urls(urls: List[str]) -> tuple[List[str], List[
                 exc_info=True,
             )
 
-        share_urls: list[str] = []
         try:
-            share_urls = list(_extract_valid_share_urls(html) or [])
+            share_urls = list(resolve_page_share_urls(html=html, plain_text=txt_plain) or [])
         except Exception:
             biz.detail(
-                "ℹ️ [URL解析]从 HTML 提取分享 URL 失败：无法从 HTML 内容中提取分享链接。"
-                "可能原因：HTML 格式异常、提取器逻辑错误、或正则表达式匹配失败。"
+                "ℹ️ [URL解析]解析页面分享链接失败：无法从 telegra 页面内容中生成规范化分享链接集合。"
+                "可能原因：分享解析 helper 异常、页面内容格式异常、或链接规范化失败。"
                 "影响：该页面的分享链接无法被识别,返回空列表",
                 exc_info=True,
             )
             share_urls = []
-        # Fallback: extract from plain text as well (covers <wbr>-split URLs and non-href text)
-        try:
-            for u2 in list(_extract_valid_share_urls(txt_plain) or []):
-                if u2 and u2 not in share_urls:
-                    share_urls.append(u2)
-        except Exception:
-            biz.detail(
-                "ℹ️ [URL解析]从纯文本提取分享 URL 失败：无法从纯文本内容中提取分享链接。"
-                "可能原因：文本格式异常、提取器逻辑错误、或正则表达式匹配失败。"
-                "影响：部分被 HTML 标签拆分的链接无法被识别",
-                exc_info=True,
-            )
-            pass
-        if not share_urls:
-            # try href links
-            for href in _extract_href_links(html):
-                if "115" in href and "s/" in href:
-                    share_urls.append(href)
-
-        # Try to infer a receive_code/password from the page text (common pattern: link + "提取码: xxxx")
-        try:
-            pwd_hint = ""
-            m = re.search(r"(?i)[?&](?:password|pwd|receive_code)=([A-Za-z0-9]{3,16})", txt_plain or "")
-            if not m:
-                m = re.search(r"(?i)(?:提取码|密码|password|pwd)\s*[:：= ]\s*([A-Za-z0-9]{3,16})", txt_plain or "")
-            if m:
-                pwd_hint = str(m.group(1) or "").strip()
-            if pwd_hint and len(share_urls) == 1:
-                try:
-                    from integrations.share115 import build_share_url, parse_share_url, pick_share_host_from_url
-
-                    sc, rc = parse_share_url(share_urls[0])
-                    if sc and not rc:
-                        host = None
-                        try:
-                            host = pick_share_host_from_url(share_urls[0])
-                        except Exception:
-                            biz.detail(
-                                "ℹ️ [URL解析]获取分享主机失败：无法从分享链接中提取主机名。"
-                                "可能原因：URL 格式异常、解析函数逻辑错误、或主机名缺失。"
-                                "影响：使用默认主机名构建分享链接",
-                                exc_info=True,
-                            )
-                            host = None
-                        share_urls[0] = build_share_url(sc, pwd_hint, host) or share_urls[0]
-                except Exception:
-                    biz.detail(
-                        "ℹ️ [URL解析]构建带密码的分享 URL 失败：无法将提取码添加到分享链接中。"
-                        "可能原因：share_code 格式异常、密码包含非法字符、或 URL 构建函数逻辑错误。"
-                        "影响：使用原始链接继续处理,可能缺少提取码",
-                        exc_info=True,
-                    )
-                    pass
-        except Exception:
-            biz.detail(
-                "ℹ️ [URL解析]解析密码提示失败：无法从页面文本中提取分享链接的提取码。"
-                "可能原因：正则表达式匹配失败、文本格式不符合预期、或提取码格式异常。"
-                "影响：分享链接可能缺少提取码,用户需要手动输入密码",
-                exc_info=True,
-            )
-            pass
 
         # Offline extractor: allow both href links and plain text
         offline_urls: list[str] = []
@@ -474,7 +351,7 @@ async def resolve_telegra_and_normalize_url_sets(
     hdhive_urls: List[str] = []
     if telegra_urls:
         resolved, resolved_offline, resolved_hdhive, stats = await _resolve_telegra_share_urls(list(telegra_urls))
-        share_urls = _dedup_share_urls_prefer_password(list(share_urls or []) + list(resolved or []))
+        share_urls = normalize_share_url_set(list(share_urls or []) + list(resolved or []))
         for u in resolved_offline or []:
             if u and u not in offline_urls:
                 offline_urls.append(u)
@@ -500,5 +377,5 @@ async def resolve_telegra_and_normalize_url_sets(
                 int(stats.get("ok", 0) or 0),
             )
 
-    share_urls = _dedup_share_urls_prefer_password(list(share_urls or []))
+    share_urls = normalize_share_url_set(list(share_urls or []))
     return share_urls, offline_urls, hdhive_urls, tip

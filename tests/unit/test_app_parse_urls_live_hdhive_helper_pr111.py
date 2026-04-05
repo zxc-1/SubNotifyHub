@@ -52,10 +52,13 @@ def _load_parse_urls_with_fake_modules(monkeypatch) -> tuple[ModuleType, dict[st
     url_patterns_module.extract_hdhive_url = lambda url: url if "hdhive.com" in str(url or "") else None
 
     parser_module = ModuleType("tg_bot.common.parser")
-    parser_module._extract_valid_share_urls = lambda _text: []
 
     parser_cloud115_module = ModuleType("tg_bot.common.parser_cloud115")
     parser_cloud115_module.extract_cloud115_offline_urls = lambda _text: []
+
+    parser_share_module = ModuleType("tg_bot.common.parser_share")
+    parser_share_module.resolve_page_share_urls = lambda *, html, plain_text: []
+    parser_share_module.normalize_share_url_set = lambda urls: list(urls)
 
     parser_urls_module = ModuleType("tg_bot.common.parser_urls")
     parser_urls_module._extract_http_urls_with_context = lambda text: [("https://hdhive.com/tv/abc-123", {"source": str(text or "")})]
@@ -75,6 +78,7 @@ def _load_parse_urls_with_fake_modules(monkeypatch) -> tuple[ModuleType, dict[st
         "ports.settings_provider": settings_provider_module,
         "tg_bot.common.url_patterns": url_patterns_module,
         "tg_bot.common.parser": parser_module,
+        "tg_bot.common.parser_share": parser_share_module,
         "tg_bot.common.parser_cloud115": parser_cloud115_module,
         "tg_bot.common.parser_urls": parser_urls_module,
         "tg_bot.app.parse_urls": parse_urls_module,
