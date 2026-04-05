@@ -27,10 +27,16 @@
 
 - 文档类改动默认跳过测试。
 - `lint / format / compile` 现在是全仓 `ruff check .` + `ruff format --check .`，不再只兜局部目录。
+- `Run contract guardrail tests (PR gate)` 需要显式覆盖 `tests/contract/test_governance_guardrails_contract.py`、`tests/contract/test_hotspot_guardrails_phase2_contract.py`、`tests/contract/test_no_broad_exception_outside_boundaries.py`，把治理护栏同步和 broad-exception baseline 一起锁进现行 PR gate。
 - 推荐将以下检查设为 Required：
   - `lint / format / compile`
   - `tests / unit-fast`
   - `tests / targeted-integration`
+
+### Layering truth source
+
+`check_layering.py is the only active merge gate.`
+`check_layering_imports.py stays offline until its rules match the live gate.`
 
 ## 本地提交护栏
 
@@ -153,6 +159,7 @@ PYTHONPATH=. python -m tools.check_modularity --paths \
 
 - 不额外新增平行 CI；把 alignment contract 纳入现有 `tests/contract` 流程即可。
 - `tests/contract/test_governance_guardrails_contract.py` 与 `tests/contract/test_hotspot_guardrails_phase2_contract.py` 也要挂进现有 PR gate contract step，不额外加新 job。
+- `tests/contract/test_no_broad_exception_outside_boundaries.py` 也要挂进现有 PR gate contract step，broad-exception baseline 不能只停留在离线 contract。
 - 只要删掉 exact-name 模块、删掉 exact-name 类型、或者把旧入口绕开 live path，CI 应该能直接报红。
 - 文档、测试、strict path 三处必须同步维护，别只改一头。
 

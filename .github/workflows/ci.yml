@@ -203,6 +203,7 @@ jobs:
             tests/contract/test_governance_guardrails_contract.py \
             tests/contract/test_governance_phase_d_contract.py \
             tests/contract/test_hotspot_guardrails_phase2_contract.py \
+            tests/contract/test_no_broad_exception_outside_boundaries.py \
             --junitxml=artifacts/junit-contract-guardrails.xml
 
       - name: Upload test reports on failure

@@ -42,6 +42,7 @@ def test_ci_contract_step_mentions_phase2_guardrails() -> None:
         "Run contract guardrail tests (PR gate)",
         "tests/contract/test_governance_guardrails_contract.py",
         "tests/contract/test_hotspot_guardrails_phase2_contract.py",
+        "tests/contract/test_no_broad_exception_outside_boundaries.py",
     ]
 
     missing = [item for item in required if item not in content]

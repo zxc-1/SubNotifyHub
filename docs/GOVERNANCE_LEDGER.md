@@ -4,6 +4,15 @@
 
 这份台账用来约束“屎山修正计划”在实施期的边界，防止每个 PR 借治理名义顺手扩大范围，最后把兼容契约、strict alignment 和历史稳定性一块儿带沟里去。
 
+## Hotspot Governance 总纲对齐（2026-04-05）
+
+- 本台账受 `docs/superpowers/specs/2026-04-05-hotspot-governance-design.md` 约束。
+- 若本台账、旧 spec、rollout plan 与该总纲在热点簇划分、治理顺序、边界判定上冲突，以该总纲为准。
+- 但“当前已生效门禁”仍以本台账和仓库现行 CI / pre-commit / contract 配置为准，不能把 rollout 目标态当成现状。
+- 当前 active merge gate 仍是 strict hotspot bundle、复杂度门禁、分层门禁、静默吞异常门、broad-exception contract 和热点同步 contract。
+- `tests/contract/test_no_broad_exception_outside_boundaries.py` 与 `tools/baselines/broad_exception_paths.txt` 仍是 broad-exception 的机器真相源，且该 contract 已进入 PR gate。
+- 新总纲定义的 `Crawler / Parser / Forward Bridge / Dedup Factory` 热点簇顺序，是后续治理 rollout 的主口径；它不会直接替代当前 strict hotspot bundle 的现行门禁职责。
+
 ## PR 申报规则
 
 每个 PR 必须声明以下内容，缺一项都不算治理 PR：
@@ -101,6 +110,11 @@ compatibility shim 默认不能直接删，必须先分类：
 - `docs/CI_LAYERED_STRATEGY.md`
 - `tests/contract/test_governance_guardrails_contract.py`
 - `tests/contract/test_hotspot_guardrails_phase2_contract.py`
+
+补充说明：
+
+- 这里记录的是当前 active merge gate 的热点路径，不等于 2026-04-05 总纲中的热点簇清单。
+- 热点簇用于决定治理 rollout 顺序；strict hotspot bundle 用于约束当前复杂度门禁，两者职责不同，不能混写。
 
 ## PR-18：Guardrails 2.0 扩容（2026-03-24）
 

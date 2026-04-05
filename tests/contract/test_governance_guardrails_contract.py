@@ -53,6 +53,8 @@ def test_governance_ledger_exists_and_defines_required_rules() -> None:
         "strict hotspot",
         "Git 基线异常",
         "changed-only",
+        "broad-exception contract",
+        "已进入 PR gate",
     ]
 
     missing = [marker for marker in required_markers if marker not in content]
@@ -83,3 +85,16 @@ def test_exception_doc_explains_git_baseline_anomaly_fallback() -> None:
 
     missing = [marker for marker in required_markers if marker not in content]
     assert not missing, f"异常处理文档缺少 Git 基线异常时的执行指引: {missing}"
+
+
+def test_ci_strategy_declares_single_active_layering_truth_source() -> None:
+    content = _read(CI_DOC)
+
+    required_markers = [
+        "check_layering.py is the only active merge gate.",
+        "check_layering_imports.py stays offline until its rules match the live gate.",
+        "tests/contract/test_no_broad_exception_outside_boundaries.py",
+    ]
+
+    missing = [marker for marker in required_markers if marker not in content]
+    assert not missing, f"CI 分层策略文档缺少 Task 1 护栏说明: {missing}"
