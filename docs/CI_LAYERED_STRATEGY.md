@@ -29,7 +29,8 @@
 - `lint / format / compile` 现在是全仓 `ruff check .` + `ruff format --check .`，不再只兜局部目录。
 - `check_layering.py 是唯一 active merge gate`，当前只以 `PYTHONPATH=. python -m tools.check_layering --baseline tools/baselines/check_layering.txt` 作为合并门禁真相源。
 - `check_layering_imports.py 仍保持 offline`，在规则与 live gate 完全对齐前，不进入 merge gate。
-- 现行 PR gate 的 contract step 已显式纳入 `tests/contract/test_no_broad_exception_outside_boundaries.py`，broad-exception baseline 回归会直接阻断合并。
+- 现行 PR gate 的 contract step 已显式纳入 `tests/contract/test_no_broad_exception_outside_boundaries.py`，但该 step 仅在 `python_code || ci_files` 条件命中时执行。
+- `docs-only`（含被 `pull_request.paths-ignore` 吃掉的文档改动）与 `baseline-only`（例如仅改 `tools/baselines/broad_exception_paths.txt`）不保证自动触发上述 contract step，这两类改动必须做显式验证，不能把“已纳入 PR gate”误读成“任何改动都会自动锁门”。
 - 推荐将以下检查设为 Required：
   - `lint / format / compile`
   - `tests / unit-fast`
