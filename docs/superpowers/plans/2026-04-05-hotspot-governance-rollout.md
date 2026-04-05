@@ -435,7 +435,7 @@ git commit -m "refactor(tg_bot): 固化解析契约并拆分启发式链路"
 - Test: `tests/unit/test_forward_bridge_route_delegation_prb.py`
 - Test: `tests/contract/test_forward_bridge_legacy_attr_boundary.py`
 
-- [ ] **Step 1: Write failing workflow-matrix tests**
+- [x] **Step 1: Write failing workflow-matrix tests**
 
 ```python
 @pytest.mark.parametrize("case", ["already_subscribed", "append_season", "create_new", "mh_400_exists"])
@@ -443,12 +443,12 @@ async def test_subscription_workflow_cases(case):
     ...
 ```
 
-- [ ] **Step 2: Run the workflow tests and confirm they fail**
+- [x] **Step 2: Run the workflow tests and confirm they fail**
 
 Run: `PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/unit/test_forward_bridge_subscription_workflow.py`
 Expected: FAIL because the behavior matrix is not yet encoded.
 
-- [ ] **Step 3: Extract payload normalizer, subscription state repo, and catalog resolver**
+- [x] **Step 3: Extract payload normalizer, subscription state repo, and catalog resolver**
 
 ```python
 class PayloadNormalizer:
@@ -461,7 +461,7 @@ class CatalogResolver:
     async def enrich_payload(self, payload: ForwardSubscribePayload) -> ForwardSubscribePayload: ...
 ```
 
-- [ ] **Step 4: Extract MediaHelp gateway and workflow side-effects from business branching**
+- [x] **Step 4: Extract MediaHelp gateway and workflow side-effects from business branching**
 
 ```python
 class MediaHelpSubscriptionGateway:
@@ -472,29 +472,29 @@ class SubscriptionEvents:
     async def emit_failure(...): ...
 ```
 
-- [ ] **Step 5: Downgrade `subscriptions_core.py` to compat facade only**
+- [x] **Step 5: Downgrade `subscriptions_core.py` to compat facade only**
 
 Keep exports and migration warnings there; move live logic out.
 
-- [ ] **Step 6: Update compat re-export surfaces explicitly**
+- [x] **Step 6: Update compat re-export surfaces explicitly**
 
 Ensure `routes.py` and `subscriptions.py` only re-export stable public entrypoints and never absorb new workflow logic.
 
-- [ ] **Step 7: Make `subscriptions_tasks.py` a narrow orchestration entry**
+- [x] **Step 7: Make `subscriptions_tasks.py` a narrow orchestration entry**
 
 It should delegate to `SubscriptionWorkflow.ensure_subscription(...)`.
 
-- [ ] **Step 8: Run forward-bridge tests**
+- [x] **Step 8: Run forward-bridge tests**
 
 Run: `PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/unit/test_forward_bridge_subscription_workflow.py tests/unit/test_forward_bridge_route_split.py tests/unit/test_forward_bridge_route_delegation_prb.py tests/contract/test_forward_bridge_legacy_attr_boundary.py`
 Expected: PASS
 
-- [ ] **Step 9: Run broad-exception baseline contract**
+- [x] **Step 9: Run broad-exception baseline contract**
 
 Run: `PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/contract/test_no_broad_exception_outside_boundaries.py`
 Expected: PASS with no accidental non-boundary catch-all additions.
 
-- [ ] **Step 10: Commit**
+- [x] **Step 10: Commit**
 
 ```bash
 git add forward_bridge/subscriptions_tasks.py forward_bridge/subscriptions_core.py forward_bridge/subscription_api.py forward_bridge/sub_cache.py forward_bridge/sub_ops.py forward_bridge/jobs.py forward_bridge/routes.py forward_bridge/routes_subscription.py forward_bridge/subscriptions.py forward_bridge/payload_normalizer.py forward_bridge/mediahelp_subscription_gateway.py forward_bridge/subscription_state_repo.py forward_bridge/subscription_workflow.py forward_bridge/subscription_events.py forward_bridge/catalog_resolver.py tests/unit/test_forward_bridge_subscription_workflow.py tests/unit/test_forward_bridge_route_split.py tests/unit/test_forward_bridge_route_delegation_prb.py tests/contract/test_forward_bridge_legacy_attr_boundary.py
