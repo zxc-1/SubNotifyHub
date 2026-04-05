@@ -126,12 +126,12 @@ async def _test_crawler_list_run_jobs_happy_path(monkeypatch):
     assert len(r["data"]["jobs"]) == 2
 
 
-def test_crawler_run_once_uses_pool_and_can_select_default_plan(monkeypatch):
-    asyncio.run(_test_crawler_run_once_uses_pool_and_can_select_default_plan(monkeypatch))
+def test_crawler_run_once_prefers_active_plan_id_when_it_exists(monkeypatch):
+    asyncio.run(_test_crawler_run_once_prefers_active_plan_id_when_it_exists(monkeypatch))
 
 
-async def _test_crawler_run_once_uses_pool_and_can_select_default_plan(monkeypatch):
-    """Make sure run_once uses _get_pool (not a missing ensure_pool import) and can call runtime.run_plan_once."""
+async def _test_crawler_run_once_prefers_active_plan_id_when_it_exists(monkeypatch):
+    """Make sure run_once uses _get_pool and forwards the active plan id to runtime."""
 
     from services.crawler import usecases as uc_mod
     from services.crawler.usecases import CrawlerAdminUsecase
@@ -146,13 +146,16 @@ async def _test_crawler_run_once_uses_pool_and_can_select_default_plan(monkeypat
         return [{"id": "p1", "enabled": True, "name": "默认计划"}]
 
     async def fake_get_plan(_pool, *, plan_id: str):
-        return {"id": plan_id, "enabled": True, "name": "默认计划"}
+        if plan_id == "p-active":
+            return {"id": plan_id, "enabled": False, "name": "激活计划"}
+        return None
 
     async def fake_run_plan_once(_app_state, *, plan_id: str):
-        assert plan_id == "p1"
+        assert plan_id == "p-active"
         return {"run_id": "r123", "planned": 0}
 
     monkeypatch.setattr(uc_mod, "_get_pool", fake_get_pool)
+    monkeypatch.setattr(uc_mod, "_read_overrides", lambda: {"ui": {"active_plan_id": "p-active"}})
 
     import crawler.plans.store as plans_store
 

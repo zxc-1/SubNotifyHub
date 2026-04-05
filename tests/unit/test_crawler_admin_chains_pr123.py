@@ -426,3 +426,19 @@ def test_returns_503_with_hint_when_db_pool_not_ready(client: TestClient, monkey
             msg = str((obj.get("error") or {}).get("message") or "")
             assert "crawler DB pool not ready" in msg
             assert "hint" in msg
+
+
+def test_run_once_returns_503_with_hint_when_db_pool_not_ready(client: TestClient, monkeypatch):
+    _patch_get_pool_503(monkeypatch)
+
+    r = client.post("/admin/crawler/run_once")
+    assert r.status_code == 503, (r.status_code, r.text)
+
+    obj = r.json()
+    if "detail" in obj and isinstance(obj.get("detail"), dict):
+        assert "hint" in obj["detail"]
+    else:
+        assert obj.get("success") is False
+        msg = str((obj.get("error") or {}).get("message") or "")
+        assert "crawler DB pool not ready" in msg
+        assert "hint" in msg

@@ -20,40 +20,23 @@ async def run_once(
 ) -> dict[str, Any]:
     with biz.entry(domain="NSFW", action="用户触发/run_once(PR2)", group_title="crawler_run_once"):
         try:
-            from crawler.plans.store import get_plan, list_plans
             from crawler.runtime import run_plan_once
+            from services.crawler.run_once_plan_selection import resolve_run_once_plan_id
 
             biz.step("收到请求：立即执行一轮采集（PR2：计划维度）")
             pool = await get_pool(request)
-
-            plan_id = None
-            try:
-                overrides = read_overrides()
-                cand = str((overrides or {}).get("ui", {}).get("active_plan_id") or "").strip()
-                if cand:
-                    p = await get_plan(pool, plan_id=cand)
-                    if p:
-                        plan_id = cand
-            except Exception as e:
-                biz.warn(
-                    "⚠️ 读取 active_plan_id 失败：将自动回退到默认启用计划。建议：检查 overrides.json/数据库连接与权限。",
-                    exc=e,
-                )
-
-            if not plan_id:
-                plans = await list_plans(pool)
-                for p in plans:
-                    if bool(p.get("enabled")):
-                        plan_id = str(p.get("id"))
-                        break
-
-            if not plan_id:
-                raise RuntimeError("no enabled plan found")
-
+            plan_id = await resolve_run_once_plan_id(pool=pool, read_overrides=read_overrides)
             biz.step("触发计划立即执行(PR2)", plan_id=str(plan_id))
             res = await run_plan_once(request.app.state, plan_id=str(plan_id))
             biz.ok("✅ 已完成：计划已执行一次(PR2)", plan_id=str(plan_id), run_id=str(res.get("run_id") or ""))
             return resp_ok(res)
+        except HTTPException as e:
+            biz.fail(
+                "❌ 立即执行失败(PR2)：计划 run_once 未完成。建议：请查看错误堆栈与日志字段中的关键参数，修复后重试或回滚变更。",
+                exc_info=True,
+                exc=e,
+            )
+            raise
         except Exception as e:
             biz.fail(
                 "❌ 立即执行失败(PR2)：计划 run_once 未完成。建议：请查看错误堆栈与日志字段中的关键参数，修复后重试或回滚变更。",
