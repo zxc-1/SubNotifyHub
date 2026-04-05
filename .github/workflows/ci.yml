@@ -22,6 +22,7 @@ jobs:
       docs_only: ${{ steps.detect.outputs.docs_only }}
       python_code: ${{ steps.detect.outputs.python_code }}
       ci_files: ${{ steps.detect.outputs.ci_files }}
+      guardrail_truth_sources: ${{ steps.detect.outputs.guardrail_truth_sources }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -38,6 +39,7 @@ jobs:
             echo "docs_only=false" >> "$GITHUB_OUTPUT"
             echo "python_code=true" >> "$GITHUB_OUTPUT"
             echo "ci_files=true" >> "$GITHUB_OUTPUT"
+            echo "guardrail_truth_sources=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
 
@@ -50,12 +52,14 @@ jobs:
             echo "docs_only=false" >> "$GITHUB_OUTPUT"
             echo "python_code=false" >> "$GITHUB_OUTPUT"
             echo "ci_files=false" >> "$GITHUB_OUTPUT"
+            echo "guardrail_truth_sources=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
 
           docs_only=true
           python_code=false
           ci_files=false
+          guardrail_truth_sources=false
 
           for f in "${changed_files[@]}"; do
             case "$f" in
@@ -77,11 +81,18 @@ jobs:
                 ci_files=true
                 ;;
             esac
+
+            case "$f" in
+              tools/baselines/broad_exception_paths.txt)
+                guardrail_truth_sources=true
+                ;;
+            esac
           done
 
           echo "docs_only=$docs_only" >> "$GITHUB_OUTPUT"
           echo "python_code=$python_code" >> "$GITHUB_OUTPUT"
           echo "ci_files=$ci_files" >> "$GITHUB_OUTPUT"
+          echo "guardrail_truth_sources=$guardrail_truth_sources" >> "$GITHUB_OUTPUT"
 
   lint:
     name: lint / format / compile
@@ -170,7 +181,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     needs: changes
-    if: needs.changes.outputs.docs_only != 'true' && (needs.changes.outputs.python_code == 'true' || needs.changes.outputs.ci_files == 'true')
+    if: needs.changes.outputs.docs_only != 'true' && (needs.changes.outputs.python_code == 'true' || needs.changes.outputs.ci_files == 'true' || needs.changes.outputs.guardrail_truth_sources == 'true')
 
     steps:
       - name: Checkout

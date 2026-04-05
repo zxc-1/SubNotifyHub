@@ -11,6 +11,7 @@
 - 但“当前已生效门禁”仍以本台账和仓库现行 CI / pre-commit / contract 配置为准，不能把 rollout 目标态当成现状。
 - 当前 active merge gate 仍是 strict hotspot bundle、复杂度门禁、分层门禁、静默吞异常门、broad-exception contract 和热点同步 contract。
 - `tests/contract/test_no_broad_exception_outside_boundaries.py` 与 `tools/baselines/broad_exception_paths.txt` 仍是 broad-exception 的机器真相源，且该 contract 已进入 PR gate。
+- `tools/baselines/broad_exception_paths.txt` 属于 guardrail truth source；即便 PR 只改这个 baseline 文件，`tests / unit-fast` 里的 contract guardrail step 也必须照常运行。
 - 新总纲定义的 `Crawler / Parser / Forward Bridge / Dedup Factory` 热点簇顺序，是后续治理 rollout 的主口径；它不会直接替代当前 strict hotspot bundle 的现行门禁职责。
 
 ## PR 申报规则

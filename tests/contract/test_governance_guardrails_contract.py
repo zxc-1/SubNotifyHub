@@ -1,6 +1,9 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
+
+import yaml
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
@@ -40,6 +43,28 @@ def _read(path: Path) -> str:
     return path.read_text(encoding="utf-8")
 
 
+def _load_ci_workflow() -> dict[str, Any]:
+    return yaml.safe_load(_read(CI_WORKFLOW))
+
+
+def _job(workflow: dict[str, Any], name: str) -> dict[str, Any]:
+    return workflow["jobs"][name]
+
+
+def _step_by_id(job: dict[str, Any], step_id: str) -> dict[str, Any]:
+    for step in job["steps"]:
+        if step.get("id") == step_id:
+            return step
+    raise AssertionError(f"未找到 step id={step_id}")
+
+
+def _evaluate_github_if(condition: str, outputs: dict[str, str]) -> bool:
+    expression = condition.replace("&&", " and ").replace("||", " or ")
+    for key, value in outputs.items():
+        expression = expression.replace(f"needs.changes.outputs.{key}", repr(value))
+    return bool(eval(expression, {"__builtins__": {}}, {}))
+
+
 def test_governance_ledger_exists_and_defines_required_rules() -> None:
     assert GOVERNANCE_LEDGER.exists(), "docs/GOVERNANCE_LEDGER.md 必须存在，用于记录本轮治理台账规则"
     content = _read(GOVERNANCE_LEDGER)
@@ -55,6 +80,8 @@ def test_governance_ledger_exists_and_defines_required_rules() -> None:
         "changed-only",
         "broad-exception contract",
         "已进入 PR gate",
+        "guardrail truth source",
+        "tests / unit-fast",
     ]
 
     missing = [marker for marker in required_markers if marker not in content]
@@ -94,7 +121,49 @@ def test_ci_strategy_declares_single_active_layering_truth_source() -> None:
         "check_layering.py is the only active merge gate.",
         "check_layering_imports.py stays offline until its rules match the live gate.",
         "tests/contract/test_no_broad_exception_outside_boundaries.py",
+        "tools/baselines/broad_exception_paths.txt",
+        "docs-only PR 仍按现有策略跳过",
     ]
 
     missing = [marker for marker in required_markers if marker not in content]
     assert not missing, f"CI 分层策略文档缺少 Task 1 护栏说明: {missing}"
+
+
+def test_broad_exception_truth_source_changes_are_classified_for_guardrail_jobs() -> None:
+    workflow = _load_ci_workflow()
+    changes_job = _job(workflow, "changes")
+    detect_step = _step_by_id(changes_job, "detect")
+
+    assert "guardrail_truth_sources" in changes_job["outputs"]
+
+    run_script = detect_step["run"]
+    required_markers = [
+        'echo "guardrail_truth_sources=false" >> "$GITHUB_OUTPUT"',
+        "tools/baselines/broad_exception_paths.txt",
+        "guardrail_truth_sources=true",
+    ]
+
+    missing = [marker for marker in required_markers if marker not in run_script]
+    assert not missing, f"CI changed-file 分类没有把 broad-exception 真相源接进 guardrail 输出: {missing}"
+
+
+def test_tests_fast_job_stays_reachable_for_baseline_only_guardrail_changes() -> None:
+    workflow = _load_ci_workflow()
+    tests_fast = _job(workflow, "tests_fast")
+    condition = tests_fast["if"]
+
+    baseline_only_outputs = {
+        "docs_only": "false",
+        "python_code": "false",
+        "ci_files": "false",
+        "guardrail_truth_sources": "true",
+    }
+    assert _evaluate_github_if(condition, baseline_only_outputs) is True
+
+    docs_only_outputs = {
+        "docs_only": "true",
+        "python_code": "false",
+        "ci_files": "false",
+        "guardrail_truth_sources": "false",
+    }
+    assert _evaluate_github_if(condition, docs_only_outputs) is False
