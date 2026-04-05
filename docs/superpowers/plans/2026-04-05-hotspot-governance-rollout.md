@@ -553,9 +553,9 @@ Gate status note (2026-04-06):
 
 - verified current gate is still closed for full Dedup boundary work
 - earliest unlock date for formal factory governance remains `2026-07-04`
-- this pass is restricted to Step 2 prep-only actions only
+- this pass happened before the `61-90 天` prep-only window and must not be counted as Task 5 progress
 
-- [x] **Step 2: During days 61-90, do preparation only**
+- [ ] **Step 2: During days 61-90, do preparation only**
 
 Allowed prep checklist:
 
@@ -566,7 +566,7 @@ Allowed prep checklist:
 - do not split services/dedup/factory.py yet
 ```
 
-Prep-only progress note (2026-04-06):
+Pre-window exploratory note (2026-04-06, not counted toward Step 2 completion):
 
 - inventoried current lifecycle consumers and private-helper leak points:
   `services/dedup/api/config.py`,

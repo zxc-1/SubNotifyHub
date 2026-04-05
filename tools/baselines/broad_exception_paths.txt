@@ -88,14 +88,13 @@ services/cloud115/usecases.py::test_cookie
 services/crawler/delivery_handlers.py::_enqueue_delivery
 services/crawler/delivery_handlers.py::_ensure_delivery_table_ready
 services/crawler/delivery_handlers.py::_ensure_item_id_column
-services/crawler/item_handlers.py::_parse_preview_images
 services/crawler/item_handlers.py::home_json
-services/crawler/item_handlers.py::item_detail
-services/crawler/item_handlers.py::logs
 services/crawler/item_query_handlers.py::_build_next_cursor
 services/crawler/item_query_handlers.py::_fetch_distinct_filters
 services/crawler/item_query_handlers.py::_parse_preview_images
 services/crawler/item_query_handlers.py::parse_items_query
+services/crawler/query_service.py::item_detail
+services/crawler/query_service.py::logs
 services/crawler/run_handlers.py::cleanup
 services/crawler/run_handlers.py::get_run
 services/crawler/run_handlers.py::list_run_jobs
@@ -118,7 +117,6 @@ services/crawler/usecases.py::_parse_item_id
 services/crawler/usecases.py::_pool_table_exists
 services/crawler/usecases.py::load_crawler_config_snapshot
 services/crawler/usecases.py::query_circuit_status
-services/crawler/usecases.py::status
 services/dashboard/usecases.py::_emby_cfg
 services/dashboard/usecases.py::_get_recent_store
 services/dashboard/usecases.py::get_chart
