@@ -720,8 +720,9 @@ async def test_cloakbrowser_backend_resolves_challenge_via_verify_click_and_clea
 
 
 @pytest.mark.asyncio
-async def test_cloakbrowser_backend_tracks_failed_challenge_resolution_attempt(monkeypatch) -> None:
+async def test_cloakbrowser_backend_raises_challenge_blocked_when_resolution_exhausted(monkeypatch) -> None:
     context = _ChallengeContext()
+    context.cookie_jar = [{"name": "session", "value": "persist", "domain": ".example.com"}]
     page = _ChallengePage(context, resolve_after_click=False)
     context._pages = [page]
 
@@ -751,14 +752,22 @@ async def test_cloakbrowser_backend_tracks_failed_challenge_resolution_attempt(m
     )
     session_ctx = SessionContext(session_key="x1080x:list:example.com", mode="stealth", backend_name="cloakbrowser")
 
-    result = await backend.run(request=request, session_ctx=session_ctx, policy=policy)
+    with pytest.raises(RuntimeError, match="challenge blocked") as excinfo:
+        await backend.run(request=request, session_ctx=session_ctx, policy=policy)
 
-    assert result.title == "Just a moment..."
-    assert result.metadata["challenge_detected"] is True
-    assert result.metadata["challenge_resolved"] is False
-    assert result.metadata["challenge_clearance_seen"] is False
-    assert result.metadata["challenge_click_attempts"] >= 1
-    assert result.metadata["challenge_reload_attempted"] is False
+    exc = excinfo.value
+    assert getattr(exc, "error_code", None) == "challenge_blocked"
+    assert getattr(exc, "metadata", {}).get("error_code") == "challenge_blocked"
+    assert getattr(exc, "metadata", {}).get("challenge_detected") is True
+    assert getattr(exc, "metadata", {}).get("challenge_resolved") is False
+    assert getattr(exc, "metadata", {}).get("challenge_clearance_seen") is False
+    assert getattr(exc, "metadata", {}).get("challenge_click_attempts", 0) >= 1
+    assert getattr(exc, "metadata", {}).get("challenge_reload_attempted") is False
+    assert session_ctx.client["cookies"] == [{"name": "session", "value": "persist", "domain": ".example.com"}]
+    assert session_ctx.client["storage_state"] == {"origins": []}
+    assert session_ctx.client["user_agent"] == "UA/1.0"
+    assert session_ctx.state["storage_state"] == {"origins": []}
+    assert session_ctx.state["user_agent"] == "UA/1.0"
 
 
 @pytest.mark.asyncio
