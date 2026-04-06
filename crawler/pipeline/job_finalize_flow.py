@@ -5,6 +5,7 @@ from typing import Any
 from core.logging import get_biz_logger
 from core.suppress import suppress
 from crawler.models.types import Item
+from crawler.pipeline import job_persist_flow
 from crawler.pipeline.job_prepare_flow import DetailJobContext
 
 biz = get_biz_logger(__name__)
@@ -19,11 +20,9 @@ def max_candidate_tid(candidates: list[Any]) -> int:
 
 
 async def finalize_detail_job_success(context: DetailJobContext, item: Item, tid_str: str) -> None:
-    from crawler.pipeline import run_job as run_job_module
-
     try:
-        materialized_fetch_meta = run_job_module._extract_fetch_meta(item.raw if isinstance(item.raw, dict) else {}) or context.fetch_meta_candidate
-        await run_job_module.upsert_discovered(
+        materialized_fetch_meta = job_persist_flow.extract_fetch_meta(item.raw if isinstance(item.raw, dict) else {}) or context.fetch_meta_candidate
+        await job_persist_flow.upsert_discovered(
             context.pool,
             key=context.discovered_key,
             detail_url=str(context.candidate.detail_url or "").strip() or None,
@@ -36,7 +35,7 @@ async def finalize_detail_job_success(context: DetailJobContext, item: Item, tid
             preview_images=None,
             raw={
                 "source": context.job.source,
-                "candidate_meta": run_job_module._clean_meta_for_detail(context.candidate_meta),
+                "candidate_meta": job_persist_flow.clean_meta_for_detail(context.candidate_meta),
                 "fetch_meta": materialized_fetch_meta,
             },
             status="materialized",
@@ -47,10 +46,8 @@ async def finalize_detail_job_success(context: DetailJobContext, item: Item, tid
 
 
 async def finalize_detail_job_failure(context: DetailJobContext, exc: Exception) -> None:
-    from crawler.pipeline import run_job as run_job_module
-
     try:
-        await run_job_module.upsert_discovered(
+        await job_persist_flow.upsert_discovered(
             context.pool,
             key=context.discovered_key,
             detail_url=str(context.candidate.detail_url or "").strip() or None,
