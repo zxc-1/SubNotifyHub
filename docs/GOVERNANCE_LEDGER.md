@@ -26,6 +26,67 @@
 
 禁止出现“顺手再改一点”的模糊表述。超出申报范围的改动，要么拆到下一 PR，要么在台账里补充并重新说明风险。
 
+## 0406 Follow-up Exceptions（模板）
+
+`0406` follow-up 的例外启动、standalone 例外和 conflict resolution 一律记在这一节；没有台账记录就视为没获批。
+
+每条记录至少包含：
+
+- `task id / task name`
+- `approval type`
+- `approved by`
+- `approval date`
+- `owner code write set`
+- `ancillary write set`
+- `stop condition / rollback trigger`
+- `evidence link`
+
+记录模板：
+
+```markdown
+### [task-id]-[short-name]
+
+- approval type:
+- approved by:
+- approval date:
+- owner code write set:
+- ancillary write set:
+- stop condition / rollback trigger:
+- evidence link:
+```
+
+plan 内的 `Approval record:` 统一回填这里的条目标题；若审批依据来自 review 结论、PR 或 commit，具体锚点统一写进该条记录的 `evidence link`。
+
+### task-5-cloak-backend-failure-semantics
+
+- approval type: `Gate A exception`
+- approved by: `用户（当前线程 owner）`
+- approval date: `2026-04-06`
+- owner code write set: `web_access/executors/stealth_backends/cloak_backend.py`
+- ancillary write set: `tests/unit/web_access/test_stealth_backends.py`、`tests/unit/web_access/test_cloak_backend_pr3.py`、`tests/integration/test_web_access_cloak_backend_flow.py`、`docs/GOVERNANCE_LEDGER.md`、`docs/superpowers/plans/2026-04-06-hotspot-governance-rollout.md`
+- stop condition / rollback trigger: `一旦 owner code write set 扩张到 web_access/executors/stealth_backends/* 之外，或为补失败语义测试而引入新的 parser / forward_bridge / dedup / shared bootstrap 业务逻辑，立即停止并退回 follow-up review。`
+- evidence link: `当前线程内，用户于 2026-04-06 在明确知晓 Task 5 需要 Gate A exception 台账后回复“继续”，据此批准继续推进。`
+
+### task-6-cloak-backend-entry-thinning
+
+- approval type: `Gate A exception`
+- approved by: `用户（当前线程 owner）`
+- approval date: `2026-04-06`
+- owner code write set: `web_access/executors/stealth_backends/cloak_backend.py`、`web_access/executors/stealth_backends/cloak_support.py`、`web_access/executors/stealth_backends/cloak_navigation.py`、`web_access/executors/stealth_backends/cloak_challenge_state.py`、`web_access/executors/stealth_backends/cloak_session_runtime.py`
+- ancillary write set: `tests/unit/web_access/test_stealth_backends.py`、`tests/unit/web_access/test_cloak_backend_pr3.py`、`tests/integration/test_web_access_cloak_backend_flow.py`、`tests/unit/crawler/test_runtime_web_access_only.py`、`docs/GOVERNANCE_LEDGER.md`、`docs/superpowers/plans/2026-04-06-hotspot-governance-rollout.md`
+- stop condition / rollback trigger: `一旦写集扩张到 web_access/executors/stealth_backends/* 之外，或为收薄入口而顺手改 shared runtime / parser / forward_bridge / dedup 逻辑，立即停止并退回 follow-up review。`
+- evidence link: `当前线程内，用户在 Task 5 闭环后继续要求“继续”推进；结合本轮同一 Cloak Backend 子域串行施工语境，批准继续进入 Task 6。`
+
+### task-9-exception-runtime-template
+
+- approval type: `Gate A exception`
+- approved by: `用户（当前线程 owner）`
+- approval date: `2026-04-06`
+- owner code write set: `core/http/exception_handler.py`、`core/exceptions/db_handler.py`、`core/exceptions/runtime_template.py`
+- ancillary write set: `tests/unit/test_exception_runtime_template_parity.py`、`tests/contract/test_exception_runtime_policy_contract.py`、`docs/GOVERNANCE_LEDGER.md`、`docs/superpowers/plans/2026-04-06-hotspot-governance-rollout.md`
+- stop condition / rollback trigger: `一旦写集扩张到 HTTP / DB 异常 runtime 模板子域之外，或为收口 runtime template 而顺手改 shared bootstrap / parser / forward_bridge / dedup / tg 入口业务逻辑，立即停止并退回 follow-up review。`
+- evidence link: `当前线程内，主代理已明确告知 Task 7 / 8 仍受 Gate B 限制、下一个可执行项是 Task 9 且需新的 Gate A exception；用户随后于 2026-04-06 回复“继续”，据此批准进入 Task 9。`
+
 ## 风险类型字典
 
 当前治理只允许按以下风险类型切片推进：
