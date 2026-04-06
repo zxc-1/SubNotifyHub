@@ -11,9 +11,7 @@ from tests.unit.test_app_parse_urls_live_hdhive_helper_pr111 import (
 def test_parse_urls_uses_live_telegra_helpers_from_module_globals(monkeypatch) -> None:
     parse_urls_module, modules = _load_parse_urls_with_fake_modules(monkeypatch)
 
-    modules["tg_bot.common.parser_share"].resolve_page_share_urls = (
-        lambda *, html, plain_text: ["https://115.com/s/live-v2?password=pppp"]
-    )
+    modules["tg_bot.common.parser_share"].resolve_page_share_urls = lambda *, html, plain_text: ["https://115.com/s/live-v2?password=pppp"]
     modules["tg_bot.common.parser_share"].normalize_share_url_set = lambda urls: list(urls)
     parse_urls_module.extract_cloud115_offline_urls = lambda _text: ["magnet:?xt=urn:btih:live-v2"]
     parse_urls_module._extract_http_urls_with_context = lambda _text: [("https://hdhive.com/tv/live-v2", {"source": "module-globals"})]

@@ -473,6 +473,7 @@ async def test_deliver_item_delegates_typed_delivery_service_to_delivery_handler
     assert "parse_item_id" not in seen
     assert seen == {"delivery_service": seen["delivery_service"], "item_id": "101", "body": body}
 
+
 def test_item_handlers_no_longer_exports_legacy_delivery_retry_side_doors() -> None:
     import services.crawler.item_handlers as item_handlers
 

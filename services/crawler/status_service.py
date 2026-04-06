@@ -33,7 +33,7 @@ class CrawlerStatusService:
                 pool = await self.maybe_await(self.context.get_pool(request))
             except HTTPException as exc:
                 self.logger.warn(
-                    "crawler status 降级：连接池未就绪，继续返回无池状态。",
+                    "crawler status 已降级：连接池未就绪，已回退为无池状态，状态查询将继续返回结果。无需操作。",
                     status_code=exc.status_code,
                     detail=getattr(exc, "detail", None),
                 )

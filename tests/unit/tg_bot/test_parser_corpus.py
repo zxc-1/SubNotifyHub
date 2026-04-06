@@ -38,13 +38,7 @@ CASES = [
     ),
     ParserCorpusCase(
         name="forwarded-card-share-keeps-raw-hint",
-        text=(
-            "https://115cdn.com/s/swfdibe3wrb?password=l9c6\n"
-            "🎥 斗牛 (2009)\n"
-            "⭐ 评分：7.1\n"
-            "📢 频道：@Lsp115\n"
-            "🔖 标签: #斗牛 #电影\n"
-        ),
+        text=("https://115cdn.com/s/swfdibe3wrb?password=l9c6\n🎥 斗牛 (2009)\n⭐ 评分：7.1\n📢 频道：@Lsp115\n🔖 标签: #斗牛 #电影\n"),
         expected_kind="url_sets",
         expected_share_urls=("https://115.com/s/swfdibe3wrb?password=l9c6",),
         require_hint_text_raw=True,
