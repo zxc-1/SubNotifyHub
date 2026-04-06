@@ -4,7 +4,6 @@ from types import SimpleNamespace
 
 import pytest
 
-
 pytestmark = pytest.mark.no_state_isolation
 
 

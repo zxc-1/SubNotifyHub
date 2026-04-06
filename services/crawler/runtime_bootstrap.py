@@ -107,10 +107,7 @@ class CrawlerRuntimeBootstrap:
             await self.context.run_ddl(pool, self.context.ddl_path)
         except Exception as e:
             self.context.warn(
-                (
-                    "⚠️ crawler DDL 初始化失败（已忽略，部分功能可能不可用）。：详情见字段。"
-                    "建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。"
-                ),
+                ("⚠️ crawler DDL 初始化失败（已忽略，部分功能可能不可用）。：详情见字段。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。"),
                 建议="若需要订阅/投递/任务功能，请确保 SQLite 数据目录可写。",
                 exc=e,
             )
