@@ -265,7 +265,7 @@ def test_config_update_preserves_public_keys():
     assert "crawler" in data["data"]
 ```
 
-- [ ] **Step 2: Run targeted crawler tests to capture the current contract**
+- [x] **Step 2: Run targeted crawler tests to capture the current contract**
 
 Run: `PYTHONPATH=. $(test -x .venv/bin/python3.12 && echo .venv/bin/python3.12 || echo ../../.venv/bin/python3.12) -m pytest -q tests/unit/test_crawler_usecases_pr3.py tests/unit/crawler/test_crawler_usecases_config_migration.py`
 Expected: FAIL once the new shape-lock tests are added and before refactor begins.
@@ -334,9 +334,11 @@ Task 2 execution note (2026-04-06):
 
 - added stable response-shape coverage in `tests/unit/test_crawler_usecases_pr3.py`
   for `status()` and `config_update()` public envelopes
-- takeover note: this pass verified the post-refactor crawler acceptance suite on the
-  in-flight implementation, but did not replay the historical pre-refactor red phase
-  from Step 2
+- replayed the historical pre-refactor red phase in isolated worktree
+  `.worktrees/task2-step2-red-replay` at detached `f511b21` by grafting only
+  `test_status_preserves_response_shape` and
+  `test_config_update_preserves_public_keys`; the same Step 2 command now reports
+  `14 passed, 2 failed`, and the only failures are exactly those two shape-lock tests
 - introduced `CrawlerHandlerContext`, `CrawlerRuntimeBootstrap`,
   `CrawlerConfigService`, `CrawlerPlanService`, `CrawlerStatusService`,
   `CrawlerQueryService`
