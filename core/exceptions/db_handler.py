@@ -15,16 +15,22 @@ Requirements: 7.1, 7.2, 7.3, 7.4
 
 from __future__ import annotations
 
-import asyncio
 import inspect
 import sqlite3
-import time
 from contextlib import asynccontextmanager, contextmanager
 from functools import wraps
 from typing import Any, Callable, Generator, Optional, Tuple, Type, TypeVar
 
 from core.exceptions.base import DatabaseError, ExternalServiceError
 from core.exceptions.recovery import RetryStrategy
+from core.exceptions.runtime_template import (
+    SafeContextHandler,
+    async_safe_context_template,
+    execute_retry_async,
+    execute_retry_sync,
+    is_runtime_template_handled_exception,
+    safe_context_template,
+)
 from core.logging import get_biz_logger, get_biz_logger_adapter
 
 T = TypeVar("T")
@@ -113,140 +119,86 @@ def with_db_retry(
     def decorator(func: F) -> F:
         func_name = getattr(func, "__name__", "<unknown>")
 
+        def _pre_retry_check(exc: Exception) -> None:
+            if not is_integrity_error(exc):
+                return
+
+            _logger.fail(
+                f"数据库写入失败：{func_name} 触发完整性错误（{type(exc).__name__}），已停止重试。"
+                "建议：请查看错误堆栈与日志字段中的关键参数，修复后重试或回滚变更。"
+                "建议：检查唯一约束/外键约束与写入数据是否合法。",
+                function=func_name,
+                exc_type=type(exc).__name__,
+                exc=exc,
+            )
+            raise DatabaseError(str(exc), cause=exc) from exc
+
+        def _log_retry_attempt(exc: Exception, attempt: int, total_attempts: int, delay: float) -> None:
+            _logger.warn(
+                f"数据库操作将重试：{func_name} 第 {attempt}/{total_attempts} 次失败（{type(exc).__name__}），{delay:.2f}s 后重试。"
+                "建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。"
+                "建议：如频繁出现 database is locked，请检查并发写入或加大超时/退避。",
+                function=func_name,
+                attempt=attempt,
+                total=total_attempts,
+                delay=delay,
+                exc_type=type(exc).__name__,
+            )
+
+        def _raise_final_failure(exc: Exception, total_attempts: int) -> Exception:
+            _logger.fail(
+                f"数据库操作重试耗尽：{func_name} 连续失败 {total_attempts} 次，已放弃。建议：请查看错误堆栈与日志字段中的关键参数，修复后重试或回滚变更。"
+                "建议：检查数据库连接/磁盘/锁竞争，并考虑降级或重启服务。",
+                function=func_name,
+                max_retries=strategy.max_retries,
+                last_exc_type=type(exc).__name__,
+                exc=exc,
+            )
+            return DatabaseError(str(exc), cause=exc)
+
         if inspect.iscoroutinefunction(func):
 
             @wraps(func)
             async def async_wrapper(*args: Any, **kwargs: Any) -> Any:
-                last_exception: Optional[Exception] = None
-                total_attempts = strategy.max_retries + 1
-
-                for attempt0 in range(total_attempts):
-                    attempt = attempt0 + 1
-                    try:
-                        return await func(*args, **kwargs)
-                    except Exception as e:
-                        last_exception = e
-
-                        if is_integrity_error(e):
-                            _logger.fail(
-                                f"数据库写入失败：{func_name} 触发完整性错误（{type(e).__name__}），已停止重试。"
-                                "建议：请查看错误堆栈与日志字段中的关键参数，修复后重试或回滚变更。"
-                                "建议：检查唯一约束/外键约束与写入数据是否合法。",
-                                function=func_name,
-                                exc_type=type(e).__name__,
-                                exc=e,
-                            )
-                            raise DatabaseError(str(e), cause=e) from e
-
-                        if not strategy.should_retry(e, attempt0):
-                            break
-
-                        delay = strategy.get_delay(attempt0)
-                        _logger.warn(
-                            f"数据库操作将重试：{func_name} 第 {attempt}/{total_attempts} 次失败（{type(e).__name__}），{delay:.2f}s 后重试。"
-                            "建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。"
-                            "建议：如频繁出现 database is locked，请检查并发写入或加大超时/退避。",
-                            function=func_name,
-                            attempt=attempt,
-                            total=total_attempts,
-                            delay=delay,
-                            exc_type=type(e).__name__,
-                        )
-
-                        if on_retry is not None:
-                            try:
-                                on_retry(e, attempt0)
-                            except Exception as cb_exc:
-                                _warn_callback_once("on_retry", func_name=func_name, callback_exc=cb_exc)
-
-                        await asyncio.sleep(delay)
-
-                if last_exception is not None:
-                    if on_failure is not None:
-                        try:
-                            on_failure(last_exception)
-                        except Exception as cb_exc:
-                            _warn_callback_once("on_failure", func_name=func_name, callback_exc=cb_exc)
-
-                    _logger.fail(
-                        f"数据库操作重试耗尽：{func_name} 连续失败 {total_attempts} 次，已放弃。"
-                        "建议：请查看错误堆栈与日志字段中的关键参数，修复后重试或回滚变更。"
-                        "建议：检查数据库连接/磁盘/锁竞争，并考虑降级或重启服务。",
-                        function=func_name,
-                        max_retries=strategy.max_retries,
-                        last_exc_type=type(last_exception).__name__,
-                        exc=last_exception,
-                    )
-                    raise DatabaseError(str(last_exception), cause=last_exception)
-
-                raise ExternalServiceError("Unexpected state in db retry logic")
+                return await execute_retry_async(
+                    lambda: func(*args, **kwargs),
+                    max_retries=strategy.max_retries,
+                    should_retry=strategy.should_retry,
+                    get_delay=strategy.get_delay,
+                    log_retry=_log_retry_attempt,
+                    warn_callback_failure=lambda label, callback_exc: _warn_callback_once(
+                        label,
+                        func_name=func_name,
+                        callback_exc=callback_exc,
+                    ),
+                    raise_final_failure=_raise_final_failure,
+                    on_retry=on_retry,
+                    on_failure=on_failure,
+                    pre_retry_hook=_pre_retry_check,
+                    unexpected_state_factory=lambda: ExternalServiceError("Unexpected state in db retry logic"),
+                )
 
             return async_wrapper  # type: ignore[return-value]
 
         @wraps(func)
         def sync_wrapper(*args: Any, **kwargs: Any) -> Any:
-            last_exception: Optional[Exception] = None
-            total_attempts = strategy.max_retries + 1
-
-            for attempt0 in range(total_attempts):
-                attempt = attempt0 + 1
-                try:
-                    return func(*args, **kwargs)
-                except Exception as e:
-                    last_exception = e
-
-                    if is_integrity_error(e):
-                        _logger.fail(
-                            f"数据库写入失败：{func_name} 触发完整性错误（{type(e).__name__}），已停止重试。"
-                            "建议：请查看错误堆栈与日志字段中的关键参数，修复后重试或回滚变更。"
-                            "建议：检查唯一约束/外键约束与写入数据是否合法。",
-                            function=func_name,
-                            exc_type=type(e).__name__,
-                            exc=e,
-                        )
-                        raise DatabaseError(str(e), cause=e) from e
-
-                    if not strategy.should_retry(e, attempt0):
-                        break
-
-                    delay = strategy.get_delay(attempt0)
-                    _logger.warn(
-                        f"数据库操作将重试：{func_name} 第 {attempt}/{total_attempts} 次失败（{type(e).__name__}），{delay:.2f}s 后重试。"
-                        "建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。"
-                        "建议：如频繁出现 database is locked，请检查并发写入或加大超时/退避。",
-                        function=func_name,
-                        attempt=attempt,
-                        total=total_attempts,
-                        delay=delay,
-                        exc_type=type(e).__name__,
-                    )
-
-                    if on_retry is not None:
-                        try:
-                            on_retry(e, attempt0)
-                        except Exception as cb_exc:
-                            _warn_callback_once("on_retry", func_name=func_name, callback_exc=cb_exc)
-
-                    time.sleep(delay)
-
-            if last_exception is not None:
-                if on_failure is not None:
-                    try:
-                        on_failure(last_exception)
-                    except Exception as cb_exc:
-                        _warn_callback_once("on_failure", func_name=func_name, callback_exc=cb_exc)
-
-                _logger.fail(
-                    f"数据库操作重试耗尽：{func_name} 连续失败 {total_attempts} 次，已放弃。建议：请查看错误堆栈与日志字段中的关键参数，修复后重试或回滚变更。"
-                    "建议：检查数据库连接/磁盘/锁竞争，并考虑降级或重启服务。",
-                    function=func_name,
-                    max_retries=strategy.max_retries,
-                    last_exc_type=type(last_exception).__name__,
-                    exc=last_exception,
-                )
-                raise DatabaseError(str(last_exception), cause=last_exception)
-
-            raise ExternalServiceError("Unexpected state in db retry logic")
+            return execute_retry_sync(
+                lambda: func(*args, **kwargs),
+                max_retries=strategy.max_retries,
+                should_retry=strategy.should_retry,
+                get_delay=strategy.get_delay,
+                log_retry=_log_retry_attempt,
+                warn_callback_failure=lambda label, callback_exc: _warn_callback_once(
+                    label,
+                    func_name=func_name,
+                    callback_exc=callback_exc,
+                ),
+                raise_final_failure=_raise_final_failure,
+                on_retry=on_retry,
+                on_failure=on_failure,
+                pre_retry_hook=_pre_retry_check,
+                unexpected_state_factory=lambda: ExternalServiceError("Unexpected state in db retry logic"),
+            )
 
         return sync_wrapper  # type: ignore[return-value]
 
@@ -265,6 +217,60 @@ def _warn_close_once(context_name: str, close_err: Exception) -> None:
     )
 
 
+def _close_db_connection_sync(connection: Any) -> None:
+    connection.close()
+
+
+async def _close_db_connection_async(connection: Any) -> None:
+    if hasattr(connection, "close"):
+        close_result = connection.close()
+        if inspect.isawaitable(close_result):
+            await close_result
+
+
+def _build_db_safe_context_handlers(*, context_name: str) -> tuple[SafeContextHandler[Any], ...]:
+    def _log_integrity_error(exc: Exception) -> None:
+        _logger.fail(
+            f"数据库操作失败：{context_name} 触发完整性错误（{type(exc).__name__}）。建议：请查看错误堆栈与日志字段中的关键参数，修复后重试或回滚变更。"
+            "建议：检查唯一约束/外键约束与写入数据是否合法。",
+            context=context_name,
+            exc_type=type(exc).__name__,
+            exc=exc,
+        )
+
+    def _log_recoverable_error(exc: Exception) -> None:
+        _logger.fail(
+            f"数据库操作失败：{context_name} 发生可恢复错误（{type(exc).__name__}）。建议：请查看错误堆栈与日志字段中的关键参数，修复后重试或回滚变更。"
+            "建议：检查锁竞争/磁盘 I/O/连接可用性。",
+            context=context_name,
+            exc_type=type(exc).__name__,
+            exc=exc,
+        )
+
+    return (
+        SafeContextHandler(
+            predicate=lambda exc: isinstance(exc, sqlite3.IntegrityError),
+            map_exception=lambda exc: DatabaseError(str(exc), cause=exc),
+            on_exception=_log_integrity_error,
+        ),
+        SafeContextHandler(
+            predicate=lambda exc: is_retryable_db_exception(exc) or isinstance(exc, sqlite3.DatabaseError),
+            map_exception=lambda exc: DatabaseError(str(exc), cause=exc),
+            on_exception=_log_recoverable_error,
+        ),
+    )
+
+
+def _log_db_safe_context_unexpected(exc: Exception, *, context_name: str) -> None:
+    _logger.fail(
+        f"数据库操作失败：{context_name} 发生未预期异常（{type(exc).__name__}）。建议：请查看错误堆栈与日志字段中的关键参数，修复后重试或回滚变更。"
+        "建议：查看 error traceback 并定位上游调用参数。",
+        context=context_name,
+        exc_type=type(exc).__name__,
+        exc=exc,
+    )
+
+
 @contextmanager
 def db_safe_context(
     connection: Optional[Any] = None,
@@ -275,51 +281,18 @@ def db_safe_context(
     """数据库安全上下文管理器。"""
 
     try:
-        yield
-
-    except sqlite3.IntegrityError as e:
-        _logger.fail(
-            f"数据库操作失败：{context_name} 触发完整性错误（{type(e).__name__}）。建议：请查看错误堆栈与日志字段中的关键参数，修复后重试或回滚变更。"
-            "建议：检查唯一约束/外键约束与写入数据是否合法。",
-            context=context_name,
-            exc_type=type(e).__name__,
-            exc=e,
-        )
-        if close_on_error and connection is not None:
-            try:
-                connection.close()
-            except Exception as close_err:
-                _warn_close_once(context_name, close_err)
-        raise DatabaseError(str(e), cause=e) from e
-
-    except (sqlite3.OperationalError, sqlite3.DatabaseError) as e:
-        _logger.fail(
-            f"数据库操作失败：{context_name} 发生可恢复错误（{type(e).__name__}）。建议：请查看错误堆栈与日志字段中的关键参数，修复后重试或回滚变更。"
-            "建议：检查锁竞争/磁盘 I/O/连接可用性。",
-            context=context_name,
-            exc_type=type(e).__name__,
-            exc=e,
-        )
-        if close_on_error and connection is not None:
-            try:
-                connection.close()
-            except Exception as close_err:
-                _warn_close_once(context_name, close_err)
-        raise DatabaseError(str(e), cause=e) from e
-
-    except Exception as e:
-        _logger.fail(
-            f"数据库操作失败：{context_name} 发生未预期异常（{type(e).__name__}）。建议：请查看错误堆栈与日志字段中的关键参数，修复后重试或回滚变更。"
-            "建议：查看 error traceback 并定位上游调用参数。",
-            context=context_name,
-            exc_type=type(e).__name__,
-            exc=e,
-        )
-        if close_on_error and connection is not None:
-            try:
-                connection.close()
-            except Exception as close_err:
-                _warn_close_once(context_name, close_err)
+        with safe_context_template(
+            resource=connection,
+            close_on_error=close_on_error,
+            close_resource=_close_db_connection_sync,
+            warn_close_failure=lambda close_err: _warn_close_once(context_name, close_err),
+            handlers=_build_db_safe_context_handlers(context_name=context_name),
+        ):
+            yield
+    except Exception as exc:
+        if is_runtime_template_handled_exception(exc):
+            raise
+        _log_db_safe_context_unexpected(exc, context_name=context_name)
         raise
 
 
@@ -333,58 +306,16 @@ async def async_db_safe_context(
     """异步数据库安全上下文管理器。"""
 
     try:
-        yield
-
-    except sqlite3.IntegrityError as e:
-        _logger.fail(
-            f"数据库操作失败：{context_name} 触发完整性错误（{type(e).__name__}）。建议：请查看错误堆栈与日志字段中的关键参数，修复后重试或回滚变更。"
-            "建议：检查唯一约束/外键约束与写入数据是否合法。",
-            context=context_name,
-            exc_type=type(e).__name__,
-            exc=e,
-        )
-        if close_on_error and connection is not None:
-            try:
-                if hasattr(connection, "close"):
-                    close_result = connection.close()
-                    if asyncio.iscoroutine(close_result):
-                        await close_result
-            except Exception as close_err:
-                _warn_close_once(context_name, close_err)
-        raise DatabaseError(str(e), cause=e) from e
-
-    except (sqlite3.OperationalError, sqlite3.DatabaseError) as e:
-        _logger.fail(
-            f"数据库操作失败：{context_name} 发生可恢复错误（{type(e).__name__}）。建议：请查看错误堆栈与日志字段中的关键参数，修复后重试或回滚变更。"
-            "建议：检查锁竞争/磁盘 I/O/连接可用性。",
-            context=context_name,
-            exc_type=type(e).__name__,
-            exc=e,
-        )
-        if close_on_error and connection is not None:
-            try:
-                if hasattr(connection, "close"):
-                    close_result = connection.close()
-                    if asyncio.iscoroutine(close_result):
-                        await close_result
-            except Exception as close_err:
-                _warn_close_once(context_name, close_err)
-        raise DatabaseError(str(e), cause=e) from e
-
-    except Exception as e:
-        _logger.fail(
-            f"数据库操作失败：{context_name} 发生未预期异常（{type(e).__name__}）。建议：请查看错误堆栈与日志字段中的关键参数，修复后重试或回滚变更。"
-            "建议：查看 error traceback 并定位上游调用参数。",
-            context=context_name,
-            exc_type=type(e).__name__,
-            exc=e,
-        )
-        if close_on_error and connection is not None:
-            try:
-                if hasattr(connection, "close"):
-                    close_result = connection.close()
-                    if asyncio.iscoroutine(close_result):
-                        await close_result
-            except Exception as close_err:
-                _warn_close_once(context_name, close_err)
+        async with async_safe_context_template(
+            resource=connection,
+            close_on_error=close_on_error,
+            close_resource=_close_db_connection_async,
+            warn_close_failure=lambda close_err: _warn_close_once(context_name, close_err),
+            handlers=_build_db_safe_context_handlers(context_name=context_name),
+        ):
+            yield
+    except Exception as exc:
+        if is_runtime_template_handled_exception(exc):
+            raise
+        _log_db_safe_context_unexpected(exc, context_name=context_name)
         raise
