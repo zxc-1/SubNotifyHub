@@ -111,3 +111,8 @@ def test_cloak_backend_is_not_boundary_allowlist_target() -> None:
 def test_broad_exception_baseline_entries_have_reason_coverage() -> None:
     missing = [path for path in _load_baseline() if not _reason_for_path(path)]
     assert missing == []
+
+
+def test_ci_contract_step_runs_broad_exception_baseline() -> None:
+    content = Path(".github/workflows/ci.yml").read_text(encoding="utf-8")
+    assert "tests/contract/test_no_broad_exception_outside_boundaries.py" in content

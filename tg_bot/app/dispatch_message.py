@@ -76,6 +76,14 @@ def parse_incoming_text(*args, **kwargs):
     return _parser_module().parse_incoming_text(*args, **kwargs)
 
 
+def parse_incoming_message(*args, **kwargs):
+    parser_module = _parser_module()
+    fn = getattr(parser_module, "parse_incoming_message", None)
+    if callable(fn):
+        return fn(*args, **kwargs)
+    return parse_incoming_text(*args, **kwargs)
+
+
 def _get_pending_rule_input(*args, **kwargs):
     return _pending_rule_input_module().get_pending_rule_input(*args, **kwargs)
 
@@ -104,6 +112,33 @@ def __dir__() -> list[str]:
 
 def _c115_file_cb_prefix() -> str:
     return str(import_module("tg_bot.callbacks.prefixes").CBPrefix.C115_FILE)
+
+
+def _parsed_get(parsed: Any, field: str, default: Any = None) -> Any:
+    if isinstance(parsed, dict):
+        return parsed.get(field, default)
+    return getattr(parsed, field, default)
+
+
+def _parsed_str_list(parsed: Any, field: str) -> list[str]:
+    raw = _parsed_get(parsed, field, [])
+    if not isinstance(raw, list):
+        return []
+    return [str(item).strip() for item in raw if str(item).strip()]
+
+
+def _parsed_to_legacy_dict(parsed: Any) -> dict[str, Any]:
+    if isinstance(parsed, dict):
+        return parsed
+    to_legacy = getattr(parsed, "to_legacy_dict", None)
+    if callable(to_legacy):
+        try:
+            data = to_legacy()
+            if isinstance(data, dict):
+                return data
+        except Exception:
+            return {}
+    return {}
 
 
 def _decode_text_bytes(data: bytes) -> str | None:
@@ -267,12 +302,12 @@ async def _handle_document_message(*, msg: dict, text: str, chat_id: int, user_i
     if text:
         merged_text = (merged_text + "\n" + text).strip()
 
-    parsed = parse_incoming_text(merged_text)
+    parsed = parse_incoming_message(merged_text)
     urls: list[str] = []
-    if isinstance(parsed, dict) and parsed.get("kind") == "url_sets":
-        raw_urls = parsed.get("offline_urls")
+    if str(_parsed_get(parsed, "kind", "") or "") == "url_sets":
+        raw_urls = _parsed_get(parsed, "offline_urls")
         if not isinstance(raw_urls, list):
-            url_sets = parsed.get("url_sets")
+            url_sets = _parsed_get(parsed, "url_sets")
             if isinstance(url_sets, dict):
                 raw_urls = url_sets.get("offline_urls")
         if isinstance(raw_urls, list):
@@ -460,13 +495,13 @@ async def _handle_pending_rule_input(*, text: str, chat_id: int, user_id: int, c
 
 
 async def dispatch_message_payload(*, msg: dict, text: str, chat_id: int, user_id: int, chat_type: str, update_id: str) -> None:
-    parsed = parse_incoming_text(text)
-    kind = parsed.get("kind")
+    parsed = parse_incoming_message(text)
+    kind = _parsed_get(parsed, "kind")
     max_len = tg_audit_max_len()
     if kind == "cmd":
-        cmd = str(parsed.get("cmd") or "").strip().lstrip("/").lower()
-        args = list(parsed.get("args") or [])
-        arg_text = str(parsed.get("arg_text") or "")
+        cmd = str(_parsed_get(parsed, "cmd") or "").strip().lstrip("/").lower()
+        args = _parsed_str_list(parsed, "args")
+        arg_text = str(_parsed_get(parsed, "arg_text") or "")
         try:
             biz.step("命令路由：开始解析 / 命令并匹配处理器。无需操作。", cmd=cmd, args_count=len(args))
         except Exception:
@@ -534,7 +569,12 @@ async def dispatch_message_payload(*, msg: dict, text: str, chat_id: int, user_i
             site="text_audit_log",
             exc_info=True,
         )
-    await _text_router_module().handle_text(chat_id=chat_id, user_id=user_id, chat_type=chat_type, parsed=parsed)
+    await _text_router_module().handle_text(
+        chat_id=chat_id,
+        user_id=user_id,
+        chat_type=chat_type,
+        parsed=_parsed_to_legacy_dict(parsed),
+    )
 
 
 async def process_message_update(*, update: dict, ctx: UpdateContext) -> None:

@@ -6,6 +6,9 @@ from core.logging import get_biz_logger
 
 biz = get_biz_logger(__name__)
 
+# Step 5 decision: status_query_handlers 继续复用为 owner module，承载状态聚合所需
+# 的纯查询/组装 helper；facade split 之后由 typed service 调用，不再回灌 usecases。
+
 
 def _logger_or_default(logger: Any) -> Any:
     return logger or biz

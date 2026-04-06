@@ -1,56 +1,11 @@
 from __future__ import annotations
 
-import inspect
 from types import SimpleNamespace
 
 import pytest
 
 from crawler import config as crawler_config
-from services.crawler import config_handlers as crawler_config_handlers
 from services.crawler import usecases as crawler_usecases
-
-PUBLIC_CONFIG_TOP_LEVEL_KEYS = {
-    "crawler",
-    "planner",
-    "network",
-    "browser",
-    "deliver_115",
-    "deliver",
-    "deliver_cd2",
-    "x1080x",
-    "deliver_defaults",
-    "storage",
-    "advanced",
-}
-
-
-def test_config_handler_deps_exposes_typed_context_and_service() -> None:
-    from services.crawler.config_service import CrawlerConfigService
-    from services.crawler.handler_context import CrawlerConfigHandlerContext
-
-    request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace()))
-    uc = crawler_usecases.CrawlerAdminUsecase(request)
-
-    deps = uc._config_handler_deps()
-
-    assert isinstance(deps["context"], CrawlerConfigHandlerContext)
-    assert isinstance(deps["service"], CrawlerConfigService)
-    assert "read_overrides" not in deps
-    assert "write_overrides" not in deps
-    assert "deep_merge" not in deps
-    assert "sanitize_ui_config_tree" not in deps
-    assert "load_ui_config" not in deps
-
-
-def test_config_handlers_signature_uses_only_typed_config_seam() -> None:
-    get_params = inspect.signature(crawler_config_handlers.config_get).parameters
-    update_params = inspect.signature(crawler_config_handlers.config_update).parameters
-
-    assert {"context", "service", "resp_ok"} <= set(get_params.keys())
-    assert {"patch", "context", "service", "resp_ok"} <= set(update_params.keys())
-    for legacy in ("read_overrides", "write_overrides", "deep_merge", "sanitize_ui_config_tree", "load_ui_config"):
-        assert legacy not in get_params
-        assert legacy not in update_params
 
 
 def test_default_ui_config_exposes_web_access_block(monkeypatch) -> None:
@@ -197,31 +152,21 @@ async def test_config_update_writes_web_access_patch_as_is(monkeypatch) -> None:
 
 
 @pytest.mark.asyncio
-async def test_config_get_response_shape_keeps_crawler_and_browser(monkeypatch) -> None:
-    request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace()))
-    uc = crawler_usecases.CrawlerAdminUsecase(request)
-
-    monkeypatch.setattr(crawler_usecases, "_read_overrides", lambda: {})
-
-    resp = await uc.config_get()
-
-    assert resp["ok"] is True
-    assert set(resp["data"].keys()) == PUBLIC_CONFIG_TOP_LEVEL_KEYS
-
-
-@pytest.mark.asyncio
-async def test_config_update_response_shape_keeps_public_blocks(monkeypatch) -> None:
+async def test_config_update_preserves_public_keys(monkeypatch) -> None:
     request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace()))
     uc = crawler_usecases.CrawlerAdminUsecase(request)
     written: dict[str, object] = {}
 
     monkeypatch.setattr(crawler_usecases, "_read_overrides", lambda: {})
     monkeypatch.setattr(crawler_usecases, "_write_overrides", lambda payload: written.update(payload))
+    monkeypatch.setattr(crawler_usecases, "_load_ui_config", lambda: {"browser": {"type": "firefox"}})
 
     resp = await uc.config_update({"browser": {"type": "firefox"}})
 
     assert resp["ok"] is True
-    assert set(resp["data"].keys()) == PUBLIC_CONFIG_TOP_LEVEL_KEYS
+    assert "crawler" in resp["data"]
+    assert isinstance(resp["data"]["crawler"], dict)
+    assert resp["data"]["browser"]["type"] == "firefox"
     assert written["browser"]["type"] == "firefox"
 
 

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from inspect import isawaitable
 from pathlib import Path
 from typing import Any
 
@@ -15,7 +16,7 @@ from core.time_utils import utc_now
 from services.crawler import query_service as crawler_query_service
 from services.crawler import runtime_bootstrap as crawler_runtime_bootstrap
 from services.crawler.config_service import CrawlerConfigService
-from services.crawler.handler_context import CrawlerConfigHandlerContext
+from services.crawler.handler_context import CrawlerConfigHandlerContext, CrawlerHandlerContext
 from services.crawler.item_query_handlers import (
     ItemsQueryError,
 )
@@ -313,6 +314,10 @@ async def _get_pool(request: Request):
         return await bootstrap.get_pool(request=request)
     except crawler_runtime_bootstrap.CrawlerRuntimeNotReadyError as e:
         raise HTTPException(status_code=503, detail={"error": "crawler DB pool not ready", "hint": e.hint}) from e
+
+
+async def _maybe_await(value: Any) -> Any:
+    return await value if isawaitable(value) else value
 
 
 async def _pool_table_exists(pool: Any, *, schema: str, table: str) -> bool:
@@ -660,41 +665,22 @@ class CrawlerAdminUsecase:
         """
         return await _pool_table_exists(pool, schema="crawler", table="crawler_delivery_tasks")
 
-    def _handler_common(self) -> dict[str, Any]:
-        return {
-            "request": self.request,
-            "get_pool": _get_pool,
-            "resp_ok": _resp_ok,
-            "resp_err": _resp_err,
-        }
-
-    def _plan_handler_deps(self) -> dict[str, Any]:
-        deps = self._handler_common()
-        deps.update(
-            {
-                "read_overrides": _read_overrides,
-                "write_overrides": _write_overrides,
-                "deep_merge": _deep_merge,
-            }
+    def _handler_context(self) -> CrawlerHandlerContext:
+        return CrawlerHandlerContext(
+            request=self.request,
+            get_pool=_get_pool,
+            resp_ok=_resp_ok,
+            resp_err=_resp_err,
         )
-        return deps
 
-    def _subscription_handler_deps(self) -> dict[str, Any]:
-        return self._handler_common()
-
-    def _run_handler_deps(self) -> dict[str, Any]:
-        deps = self._handler_common()
-        deps.update({"read_overrides": _read_overrides})
-        return deps
-
-    def _cleanup_handler_deps(self) -> dict[str, Any]:
-        return self._handler_common()
-
-    def _run_query_handler_deps(self) -> dict[str, Any]:
+    def _handler_common(self) -> dict[str, Any]:
+        context = self._handler_context()
         return {
-            "request": self.request,
-            "get_pool": _get_pool,
-            "resp_ok": _resp_ok,
+            "context": context,
+            "request": context.request,
+            "get_pool": context.get_pool,
+            "resp_ok": context.resp_ok,
+            "resp_err": context.resp_err,
         }
 
     def _delivery_handler_deps(self) -> dict[str, Any]:
@@ -707,19 +693,14 @@ class CrawlerAdminUsecase:
         )
         return deps
 
-    def _item_handler_deps(self) -> dict[str, Any]:
-        deps = self._delivery_handler_deps()
+    def _home_handler_deps(self) -> dict[str, Any]:
+        deps = self._handler_common()
         deps.update(
             {
-                "parse_items_query": parse_items_query,
-                "items_query_error_cls": ItemsQueryError,
-                "query_items_page": query_items_page,
-                "map_item_row": map_item_row,
-                "build_items_response": build_items_response,
-                "utc_now": utc_now,
                 "now_ts": _now_ts,
                 "home_cache": _HOME_CACHE,
                 "home_cache_ttl_s": _HOME_CACHE_TTL_S,
+                "utc_now": utc_now,
             }
         )
         return deps
@@ -732,74 +713,133 @@ class CrawlerAdminUsecase:
             sanitize_ui_config_tree=_sanitize_ui_config_tree,
             load_ui_config=_load_ui_config,
         )
+        service = CrawlerConfigService(
+            context=context,
+            default_config_from_env=_default_config_from_env,
+            resp_ok=_resp_ok,
+        )
         return {
             "context": context,
-            "service": CrawlerConfigService(context=context),
-            "resp_ok": _resp_ok,
+            "service": service,
+            "config_service": service,
         }
 
     def _status_service(self) -> CrawlerStatusService:
         return CrawlerStatusService(
+            context=self._handler_context(),
+            maybe_await=_maybe_await,
             load_crawler_config_snapshot=load_crawler_config_snapshot,
             query_db_health=query_db_health,
-            get_pool=_get_pool,
             load_web_access_report=_load_web_access_report,
             query_cd2_health=query_cd2_health,
             query_circuit_status=query_circuit_status,
             query_subscription_status=query_subscription_status,
             query_queue_status=query_queue_status,
             build_status_response=build_status_response,
+            fallback_cron_expr=lambda: env_str("CRAWLER_SUBS_CRON", "*/2 * * * *").strip() or "*/2 * * * *",
+            logger=biz,
         )
 
     def _query_service(self) -> CrawlerQueryService:
         return crawler_query_service.build_crawler_query_service(
+            request=self.request,
             get_pool=_get_pool,
+            resp_ok=_resp_ok,
             resp_err=_resp_err,
             delivery_tasks_table_exists=self._delivery_tasks_table_exists,
+            parse_item_id=self._parse_item_id,
             parse_items_query=parse_items_query,
             items_query_error_cls=ItemsQueryError,
             query_items_page=query_items_page,
             map_item_row=map_item_row,
             build_items_response=build_items_response,
             utc_now=utc_now,
+            logger=biz,
         )
+
+    def _plan_service(self):
+        from services.crawler.plan_service import CrawlerPlanService
+
+        return CrawlerPlanService(
+            context=self._handler_context(),
+            read_overrides=_read_overrides,
+            write_overrides=_write_overrides,
+            deep_merge=_deep_merge,
+        )
+
+    def _subscription_service(self):
+        from services.crawler.subscription_handlers import CrawlerSubscriptionService
+
+        return CrawlerSubscriptionService(context=self._handler_context())
+
+    def _delivery_service(self):
+        from services.crawler.delivery_handlers import CrawlerDeliveryService
+
+        return CrawlerDeliveryService(
+            context=self._handler_context(),
+            delivery_tasks_table_exists=self._delivery_tasks_table_exists,
+            parse_item_id=self._parse_item_id,
+        )
+
+    def _run_service(self):
+        from services.crawler.run_handlers import CrawlerRunService
+
+        return CrawlerRunService(
+            context=self._handler_context(),
+            read_overrides=_read_overrides,
+        )
+
+    def _query_handler_deps(self) -> dict[str, Any]:
+        service = self._query_service()
+        return {
+            "request": self.request,
+            "service": service,
+            "query_service": service,
+        }
+
+    def _run_query_handler_deps(self) -> dict[str, Any]:
+        return {
+            "request": self.request,
+            "get_pool": _get_pool,
+            "resp_ok": _resp_ok,
+        }
 
     # -------- plans (Step2 PR1) --------
     async def list_plans(self) -> dict[str, Any]:
         from services.crawler import plan_handlers
 
-        return await plan_handlers.list_plans(**self._plan_handler_deps())
+        return await plan_handlers.list_plans(plan_service=self._plan_service())
 
     async def create_plan(self, body: dict[str, Any]) -> dict[str, Any]:
         from services.crawler import plan_handlers
 
-        return await plan_handlers.create_plan(body=body, **self._plan_handler_deps())
+        return await plan_handlers.create_plan(plan_service=self._plan_service(), body=body)
 
     async def update_plan(self, plan_id: str, patch: dict[str, Any]) -> dict[str, Any]:
         from services.crawler import plan_handlers
 
-        return await plan_handlers.update_plan(plan_id=plan_id, patch=patch, **self._plan_handler_deps())
+        return await plan_handlers.update_plan(plan_service=self._plan_service(), plan_id=plan_id, patch=patch)
 
     async def delete_plan(self, plan_id: str) -> dict[str, Any]:
         from services.crawler import plan_handlers
 
-        return await plan_handlers.delete_plan(plan_id=plan_id, **self._plan_handler_deps())
+        return await plan_handlers.delete_plan(plan_service=self._plan_service(), plan_id=plan_id)
 
     async def apply_plan(self, plan_id: str) -> dict[str, Any]:
         from services.crawler import plan_handlers
 
-        return await plan_handlers.apply_plan(plan_id=plan_id, **self._plan_handler_deps())
+        return await plan_handlers.apply_plan(plan_service=self._plan_service(), plan_id=plan_id)
 
     # -------- subscriptions --------
     async def subscribe(self, *, user: str, body: dict[str, Any]) -> dict[str, Any]:
         from services.crawler import subscription_handlers
 
-        return await subscription_handlers.subscribe(user=user, body=body, **self._subscription_handler_deps())
+        return await subscription_handlers.subscribe(subscription_service=self._subscription_service(), user=user, body=body)
 
     async def deliver_item(self, *, item_id: int | str, body: dict[str, Any]) -> dict[str, Any]:
         from services.crawler import delivery_handlers
 
-        return await delivery_handlers.deliver_item(item_id=item_id, body=body, **self._delivery_handler_deps())
+        return await delivery_handlers.deliver_item(delivery_service=self._delivery_service(), item_id=item_id, body=body)
 
     # -------- status/health/home --------
 
@@ -809,7 +849,7 @@ class CrawlerAdminUsecase:
         返回管理页状态卡片所需信息：采集服务可用性、数据库、Cron、投递、熔断统计。
         """
         biz.info("🧭 查询采集服务状态（UI）")
-        return await self._status_service().status(request=self.request)
+        return await self._status_service().status()
 
     async def health(self) -> dict[str, Any]:
         """Health info for admin crawler page.
@@ -827,18 +867,18 @@ class CrawlerAdminUsecase:
     async def home_json(self, range: str = "all") -> dict[str, Any]:
         from services.crawler import item_handlers
 
-        return await item_handlers.home_json(range=range, **self._item_handler_deps())
+        return await item_handlers.home_json(range=range, **self._home_handler_deps())
 
     # -------- controls/tests --------
     async def run_once(self) -> dict[str, Any]:
         from services.crawler import run_handlers
 
-        return await run_handlers.run_once(**self._run_handler_deps())
+        return await run_handlers.run_once(run_service=self._run_service())
 
     async def run_plan_once(self, *, plan_id: str) -> dict[str, Any]:
         from services.crawler import run_handlers
 
-        return await run_handlers.run_plan_once(plan_id=plan_id, **self._run_handler_deps())
+        return await run_handlers.run_plan_once(run_service=self._run_service(), plan_id=plan_id)
 
     async def list_runs(self, *, plan_id: str | None = None, limit: int = 50, offset: int = 0) -> dict[str, Any]:
         from services.crawler import run_query_handlers
@@ -858,33 +898,33 @@ class CrawlerAdminUsecase:
     async def validate_cron(self, expr: str) -> dict[str, Any]:
         from services.crawler import run_handlers
 
-        return await run_handlers.validate_cron(expr=expr, **self._run_handler_deps())
+        return await run_handlers.validate_cron(run_service=self._run_service(), expr=expr)
 
     async def test_115(self, cookie: str) -> dict[str, Any]:
         from services.crawler import run_handlers
 
-        return await run_handlers.test_115(cookie=cookie, **self._run_handler_deps())
+        return await run_handlers.test_115(run_service=self._run_service(), cookie=cookie)
 
     async def test_cd2(self, cfg: dict[str, Any] | None = None) -> dict[str, Any]:
         from services.crawler import run_handlers
 
-        return await run_handlers.test_cd2(cfg=cfg, **self._run_handler_deps())
+        return await run_handlers.test_cd2(run_service=self._run_service(), cfg=cfg)
 
     async def cleanup(self, days: int = 30) -> dict[str, Any]:
         from services.crawler import run_handlers
 
-        return await run_handlers.cleanup(days=days, **self._cleanup_handler_deps())
+        return await run_handlers.cleanup(run_service=self._run_service(), days=days)
 
     # -------- data queries --------
     async def list_subscriptions(self) -> dict[str, Any]:
         from services.crawler import subscription_handlers
 
-        return await subscription_handlers.list_subscriptions(**self._subscription_handler_deps())
+        return await subscription_handlers.list_subscriptions(subscription_service=self._subscription_service())
 
     async def delete_subscription(self, sub_id: str) -> dict[str, Any]:
         from services.crawler import subscription_handlers
 
-        return await subscription_handlers.delete_subscription(sub_id=sub_id, **self._subscription_handler_deps())
+        return await subscription_handlers.delete_subscription(subscription_service=self._subscription_service(), sub_id=sub_id)
 
     async def update_subscription(
         self,
@@ -902,6 +942,7 @@ class CrawlerAdminUsecase:
         from services.crawler import subscription_handlers
 
         return await subscription_handlers.update_subscription(
+            subscription_service=self._subscription_service(),
             sub_id=sub_id,
             name=name,
             deliver_to=deliver_to,
@@ -911,54 +952,53 @@ class CrawlerAdminUsecase:
             notify_enabled=notify_enabled,
             rule=rule,
             enabled=enabled,
-            **self._subscription_handler_deps(),
         )
 
     # -------- subscription scans (PR3) --------
     async def subscription_scan_status(self) -> dict[str, Any]:
         from services.crawler import subscription_handlers
 
-        return await subscription_handlers.subscription_scan_status(**self._subscription_handler_deps())
+        return await subscription_handlers.subscription_scan_status(subscription_service=self._subscription_service())
 
     async def subscription_scan_now(self) -> dict[str, Any]:
         from services.crawler import subscription_handlers
 
-        return await subscription_handlers.subscription_scan_now(**self._subscription_handler_deps())
+        return await subscription_handlers.subscription_scan_now(subscription_service=self._subscription_service())
 
     async def subscription_run_now(self, *, sub_id: str) -> dict[str, Any]:
         from services.crawler import subscription_handlers
 
-        return await subscription_handlers.subscription_run_now(sub_id=sub_id, **self._subscription_handler_deps())
+        return await subscription_handlers.subscription_run_now(subscription_service=self._subscription_service(), sub_id=sub_id)
 
     async def list_subscription_scans(self, *, subscription_id: str | None = None, limit: int = 50, offset: int = 0) -> dict[str, Any]:
         from services.crawler import subscription_handlers
 
         return await subscription_handlers.list_subscription_scans(
+            subscription_service=self._subscription_service(),
             subscription_id=subscription_id,
             limit=limit,
             offset=offset,
-            **self._subscription_handler_deps(),
         )
 
     async def get_subscription_scan(self, *, scan_id: str) -> dict[str, Any]:
         from services.crawler import subscription_handlers
 
-        return await subscription_handlers.get_subscription_scan(scan_id=scan_id, **self._subscription_handler_deps())
+        return await subscription_handlers.get_subscription_scan(subscription_service=self._subscription_service(), scan_id=scan_id)
 
     async def list_subscription_scan_tasks(self, *, scan_id: str, limit: int = 200, offset: int = 0) -> dict[str, Any]:
         from services.crawler import subscription_handlers
 
         return await subscription_handlers.list_subscription_scan_tasks(
+            subscription_service=self._subscription_service(),
             scan_id=scan_id,
             limit=limit,
             offset=offset,
-            **self._subscription_handler_deps(),
         )
 
     async def meta(self) -> dict[str, Any]:
         from services.crawler import item_handlers
 
-        return await item_handlers.meta(**self._item_handler_deps())
+        return await item_handlers.meta(**self._query_handler_deps())
 
     async def items(
         self,
@@ -973,8 +1013,9 @@ class CrawlerAdminUsecase:
         range: str = "all",
         sort: str = "newest",
     ) -> dict[str, Any]:
-        return await self._query_service().items(
-            request=self.request,
+        from services.crawler import item_handlers
+
+        return await item_handlers.items(
             limit=limit,
             offset=offset,
             cursor=cursor,
@@ -984,37 +1025,38 @@ class CrawlerAdminUsecase:
             status=status,
             range=range,
             sort=sort,
+            **self._query_handler_deps(),
         )
 
     async def item_detail(self, item_id: int | str) -> dict[str, Any]:
         from services.crawler import item_handlers
 
-        return await item_handlers.item_detail(item_id=item_id, **self._item_handler_deps())
+        return await item_handlers.item_detail(item_id=item_id, **self._query_handler_deps())
 
     async def cover(self, item_id: int | str) -> Any:
         from services.crawler import item_handlers
 
-        return await item_handlers.cover(item_id=item_id, **self._item_handler_deps())
+        return await item_handlers.cover(item_id=item_id, **self._query_handler_deps())
 
     async def tasks(self, limit: int = 50, offset: int = 0, status: str = "", deliver_to: str = "") -> dict[str, Any]:
         from services.crawler import item_handlers
 
-        return await item_handlers.tasks(limit=limit, offset=offset, status=status, deliver_to=deliver_to, **self._item_handler_deps())
+        return await item_handlers.tasks(limit=limit, offset=offset, status=status, deliver_to=deliver_to, **self._query_handler_deps())
 
     async def retry_task(self, task_id: str) -> dict[str, Any]:
-        from services.crawler import item_handlers
+        from services.crawler import delivery_handlers
 
-        return await item_handlers.retry_task(task_id=task_id, **self._item_handler_deps())
+        return await delivery_handlers.retry_task(delivery_service=self._delivery_service(), task_id=task_id)
 
     async def retry_failed(self, limit: int = 200) -> dict[str, Any]:
-        from services.crawler import item_handlers
+        from services.crawler import delivery_handlers
 
-        return await item_handlers.retry_failed(limit=limit, **self._item_handler_deps())
+        return await delivery_handlers.retry_failed(delivery_service=self._delivery_service(), limit=limit)
 
     async def logs(self, limit: int = 200) -> dict[str, Any]:
         from services.crawler import item_handlers
 
-        return await item_handlers.logs(limit=limit, **self._item_handler_deps())
+        return await item_handlers.logs(limit=limit, **self._query_handler_deps())
 
     # -------- config --------
     async def config_get(self) -> dict[str, Any]:

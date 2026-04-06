@@ -50,6 +50,17 @@ def test_parser_can_attach_longer_passwords_up_to_16() -> None:
     assert any("password=abc123def456gh78" in u for u in share_urls)
 
 
+def test_parser_does_not_treat_plain_code_word_as_password_hint() -> None:
+    samples = [
+        "https://115.com/s/abcd Code Geass S01",
+        "https://115.com/s/abcd source code abc123",
+    ]
+
+    for text in samples:
+        parsed = parse_incoming_text(text)
+        assert (parsed.get("share_urls") or []) == ["https://115.com/s/abcd"], text
+
+
 def test_parser_strips_fullwidth_colon_from_share_url() -> None:
     parsed = parse_incoming_text("https://115.com/s/abcd?password=y909：")
     share_urls = parsed.get("share_urls") or []
@@ -85,3 +96,21 @@ def test_offline_extractor_excludes_bare_domain_share_links() -> None:
     # Bare-domain share links must be excluded from offline extraction too.
     off = extract_cloud115_offline_urls("115.com/s/abcd?password=y909")
     assert off == []
+
+
+def test_resolve_page_share_urls_pairs_multiline_passwords_like_parser_entry() -> None:
+    from tg_bot.common import parser_share
+
+    text = "\n".join(
+        [
+            "https://115.com/s/sw1111111",
+            "提取码:a111",
+            "https://115.com/s/sw2222222",
+            "提取码:b222",
+        ]
+    )
+
+    assert parser_share.resolve_page_share_urls(html=text, plain_text=text) == [
+        "https://115.com/s/sw1111111?password=a111",
+        "https://115.com/s/sw2222222?password=b222",
+    ]

@@ -20,10 +20,17 @@ _SHARE115_TOKEN_RE = re.compile(r"(?i)(?:^|[^0-9A-Za-z])/?(sw[0-9A-Za-z]{6,32})-
 
 # Bare share_code without URL/token wrapper, e.g. "sw60op83nuc".
 _SHARE115_CODE_ONLY_RE = re.compile(r"(?i)(?:^|[^0-9A-Za-z])/?(sw[0-9A-Za-z]{6,32})/?(?:$|[^0-9A-Za-z])")
+_PASSWORD_HINT_RE = re.compile(
+    r"(?i)(?:提取码|提取碼|取码|访问码|接收码|密码|password|pwd|receive[\s_-]*code|access[\s_-]*code)\s*[:：=\-]?\s*([0-9A-Za-z]{3,16})"
+)
 
 
 def _parser_urls_module():
     return import_module("tg_bot.common.parser_urls")
+
+
+def _message_normalizer_module():
+    return import_module("tg_bot.common.message_normalizer")
 
 
 def _patterns_module():
@@ -198,48 +205,410 @@ def _clean_share_url(u: str) -> str:
 
 
 def _clean_hint_text(h: str) -> str:
-    """Normalize hint text for TMDB matching without losing key tokens."""
-    h = (h or "").strip()
-    if not h:
-        return ""
-    # Drop common wrappers/brackets; keep numbers/letters/Chinese.
-    h = re.sub(r"[\[\]【】()（）<>《》{}]", " ", h)
-    h = re.sub(r"\s+", " ", h).strip()
-    return h
+    return _message_normalizer_module().clean_hint_text(h)
 
 
 def _clean_hint_text_raw(h: str) -> str:
-    """Normalize hint text for TMDB matching **while preserving line breaks**.
+    return _message_normalizer_module().clean_hint_text_raw(h)
 
-    This is used for clean-title extraction on forwarded cards, where the first
-    line often contains the real title/year and later lines are noisy metadata.
 
-    Rules:
-      - Remove common wrappers/brackets (EN + CJK)
-      - Collapse spaces/tabs within each line (DO NOT remove '\n')
-      - Strip each line and drop empty lines
-    """
-    h = (h or "").strip()
-    if not h:
-        return ""
+def _resolve_share_urls(*, raw_text: str | None, normalized_text: str) -> list[str]:
+    share_urls = _extract_valid_share_urls(normalized_text)
+    return _finalize_share_urls(
+        raw_text=raw_text,
+        normalized_text=normalized_text,
+        share_urls=share_urls,
+    )
+
+
+def _merge_multiline_share_passwords(*, raw_text: str | None, share_urls: list[str]) -> list[str]:
     try:
-        # Normalize newlines first
-        h = h.replace("\r\n", "\n").replace("\r", "\n")
-        # Drop common wrappers/brackets; keep numbers/letters/Chinese.
-        h = re.sub(r"[\[\]【】()（）<>《》{}]", " ", h)
-        lines: list[str] = []
-        for ln in h.split("\n"):
-            ln2 = re.sub(r"[ \t]+", " ", str(ln or "")).strip()
-            if ln2:
-                lines.append(ln2)
-        return "\n".join(lines)
+        if ("\n" not in (raw_text or "")) or not share_urls:
+            return share_urls
+
+        from integrations.share115 import build_share_url as _bsu
+        from integrations.share115 import parse_share_url as _psu
+
+        best_by_sc: dict[str, str] = {}
+        order_sc: list[str] = []
+        pending_sc: str | None = None
+
+        for line in str(raw_text or "").splitlines():
+            pending_sc = _scan_share_password_line(
+                line=line,
+                pending_sc=pending_sc,
+                best_by_sc=best_by_sc,
+                order_sc=order_sc,
+                build_share_url=_bsu,
+                parse_share_url=_psu,
+            )
+
+        if not best_by_sc:
+            return share_urls
+
+        return _merge_scanned_share_urls(share_urls, best_by_sc, order_sc, _psu)
     except Exception:
-        # Best-effort only: never break share parsing
         biz.detail(
-            "ℹ️ 提示文本(raw)清洗失败：无法在保留换行的情况下规范化提示文本。可能原因：正则处理异常或文本编码异常。影响：清洗标题/年份提取可能降级",
+            "ℹ️ 解析分享链接密码时出错：无法从多行文本中匹配分享链接和密码。可能原因：文本格式不符合预期或正则匹配失败。影响：密码可能未能自动附加到分享链接",
+        )
+        return share_urls
+
+
+def _attach_single_share_password_hint(*, normalized_text: str, share_urls: list[str]) -> list[str]:
+    try:
+        if len(share_urls) != 1:
+            return share_urls
+
+        from integrations.share115 import parse_share_url as _psu
+
+        share_code, receive_code = _psu(share_urls[0])
+        if not share_code or str(receive_code or "").strip():
+            return share_urls
+
+        code = _extract_password_hint(normalized_text)
+        if not code:
+            return share_urls
+        return [get_115_share_url(share_code, code)]
+    except Exception:
+        biz.detail(
+            "ℹ️ 自动附加提取码时出错：无法将单独的提取码附加到分享链接。可能原因：分享链接解析失败或提取码格式不正确。影响：用户可能需要手动输入提取码",
+        )
+        return share_urls
+
+
+def _finalize_share_urls(*, raw_text: str | None, normalized_text: str, share_urls: list[str]) -> list[str]:
+    share_urls = _merge_multiline_share_passwords(raw_text=raw_text, share_urls=share_urls)
+    share_urls = _attach_single_share_password_hint(normalized_text=normalized_text, share_urls=share_urls)
+    return normalize_share_url_set(share_urls)
+
+
+def _extract_password_hint(text: str) -> str:
+    match = _PASSWORD_HINT_RE.search(text or "")
+    return str(match.group(1) or "").strip() if match else ""
+
+
+def _record_line_scanned_share(
+    *,
+    best_by_sc: dict[str, str],
+    order_sc: list[str],
+    build_share_url,
+    parse_share_url,
+    share_code: str,
+    pwd: str | None,
+) -> None:
+    if not share_code:
+        return
+
+    url = build_share_url(share_code, pwd) if pwd else build_share_url(share_code, None)
+    if not url:
+        return
+
+    if share_code not in best_by_sc:
+        best_by_sc[share_code] = url
+        order_sc.append(share_code)
+        return
+
+    existing = best_by_sc.get(share_code) or ""
+    _existing_sc, existing_pwd = parse_share_url(existing)
+    existing_pwd_s = str(existing_pwd or "").strip()
+    pwd_s = str(pwd or "").strip()
+    if (not existing_pwd_s and pwd_s) or (existing_pwd_s and pwd_s and existing_pwd_s != pwd_s):
+        best_by_sc[share_code] = url
+
+
+def _find_missing_share_codes(urls_in_line: list[str], parse_share_url) -> list[str]:
+    missing: list[str] = []
+    for url in urls_in_line:
+        share_code, receive_code = parse_share_url(url)
+        if share_code and (not str(receive_code or "").strip()):
+            missing.append(share_code)
+    return missing
+
+
+def _record_urls_in_line(
+    *,
+    urls_in_line: list[str],
+    pending_sc: str | None,
+    best_by_sc: dict[str, str],
+    order_sc: list[str],
+    build_share_url,
+    parse_share_url,
+) -> str | None:
+    next_pending = pending_sc
+    for url in urls_in_line:
+        share_code, receive_code = parse_share_url(url)
+        if not share_code:
+            continue
+        receive_code_s = str(receive_code or "").strip()
+        _record_line_scanned_share(
+            best_by_sc=best_by_sc,
+            order_sc=order_sc,
+            build_share_url=build_share_url,
+            parse_share_url=parse_share_url,
+            share_code=share_code,
+            pwd=receive_code_s or None,
+        )
+        if receive_code_s:
+            if next_pending == share_code:
+                next_pending = None
+        else:
+            next_pending = share_code
+    return next_pending
+
+
+def _scan_share_password_line(
+    *,
+    line: str,
+    pending_sc: str | None,
+    best_by_sc: dict[str, str],
+    order_sc: list[str],
+    build_share_url,
+    parse_share_url,
+) -> str | None:
+    line_normalized = _message_normalizer_module().normalize_message_text(line).strip()
+    if not line_normalized:
+        return pending_sc
+
+    urls_in_line = _extract_valid_share_urls(line_normalized)
+    code_in_line = _extract_password_hint(line_normalized)
+    if urls_in_line:
+        if code_in_line:
+            missing = _find_missing_share_codes(urls_in_line, parse_share_url)
+            if len(missing) == 1:
+                _record_line_scanned_share(
+                    best_by_sc=best_by_sc,
+                    order_sc=order_sc,
+                    build_share_url=build_share_url,
+                    parse_share_url=parse_share_url,
+                    share_code=missing[0],
+                    pwd=code_in_line,
+                )
+                if pending_sc == missing[0]:
+                    pending_sc = None
+        return _record_urls_in_line(
+            urls_in_line=urls_in_line,
+            pending_sc=pending_sc,
+            best_by_sc=best_by_sc,
+            order_sc=order_sc,
+            build_share_url=build_share_url,
+            parse_share_url=parse_share_url,
+        )
+
+    if code_in_line and pending_sc:
+        _record_line_scanned_share(
+            best_by_sc=best_by_sc,
+            order_sc=order_sc,
+            build_share_url=build_share_url,
+            parse_share_url=parse_share_url,
+            share_code=str(pending_sc),
+            pwd=code_in_line,
+        )
+        return None
+    return pending_sc
+
+
+def _merge_scanned_share_urls(share_urls: list[str], best_by_sc: dict[str, str], order_sc: list[str], parse_share_url) -> list[str]:
+    merged: list[str] = []
+    for url in share_urls:
+        share_code, _receive_code = parse_share_url(url)
+        if share_code and share_code in best_by_sc:
+            upgraded = best_by_sc.get(share_code) or url
+            if upgraded not in merged:
+                merged.append(upgraded)
+        elif url not in merged:
+            merged.append(url)
+    for share_code in order_sc:
+        upgraded = best_by_sc.get(share_code)
+        if upgraded and upgraded not in merged:
+            merged.append(upgraded)
+    return merged
+
+
+def _share_host_rank(host: str) -> int:
+    host_l = str(host or "").lower()
+    if host_l.endswith("115cdn.com"):
+        return 3
+    if host_l.endswith("115.com"):
+        return 2
+    if host_l.endswith("anxia.com"):
+        return 1
+    return 0
+
+
+def _fallback_unique_share_urls(urls: list[str]) -> list[str]:
+    out: list[str] = []
+    seen: set[str] = set()
+    for url in urls:
+        if url not in seen:
+            seen.add(url)
+            out.append(url)
+    return out
+
+
+def _load_share_url_helpers():
+    try:
+        from integrations.share115 import build_share_url, parse_share_url, pick_share_host_from_url
+    except Exception:
+        biz.detail(
+            "ℹ️ 导入 share115 模块失败：无法加载分享链接规范化模块。影响：回退为字符串级去重",
             exc_info=True,
         )
-        return (h or "").strip()
+        return None
+    return build_share_url, parse_share_url, pick_share_host_from_url
+
+
+def _parse_share_url_entry(url: str, *, parse_share_url, pick_share_host_from_url):
+    share_code, receive_code = parse_share_url(url)
+    if not share_code:
+        return None
+    return (
+        str(share_code).strip(),
+        str(receive_code or "").strip(),
+        str(pick_share_host_from_url(url) or "").strip(),
+    )
+
+
+def _build_share_url_entry(*, share_code: str, receive_code: str, host: str, build_share_url) -> dict[str, str]:
+    return {
+        "rc": receive_code,
+        "host": host,
+        "url": build_share_url(share_code, receive_code or None, host or None),
+    }
+
+
+def _merge_share_url_entry(
+    *,
+    share_code: str,
+    current: dict[str, str],
+    receive_code: str,
+    host: str,
+    build_share_url,
+) -> dict[str, str]:
+    old_rc = str(current.get("rc") or "").strip()
+    old_host = str(current.get("host") or "").strip()
+    if _share_host_rank(host) > _share_host_rank(old_host):
+        old_host = host
+    if (not old_rc and receive_code) or (old_rc and receive_code and old_rc != receive_code):
+        old_rc = receive_code
+    current["host"] = old_host
+    current["rc"] = old_rc
+    current["url"] = build_share_url(share_code, old_rc or None, old_host or None)
+    return current
+
+
+def _render_share_url_set(best: dict[str, dict[str, str]], order: list[str], misc: list[str]) -> list[str]:
+    out: list[str] = []
+    for share_code in order:
+        url = str((best.get(share_code) or {}).get("url") or "").strip()
+        if url:
+            out.append(url)
+    for url in misc:
+        if url not in out:
+            out.append(url)
+    return out
+
+
+def normalize_share_url_set(urls: list[str]) -> list[str]:
+    urls = [_clean_share_url(str(u or "")) for u in (urls or [])]
+    urls = [u for u in urls if u]
+    if not urls:
+        return []
+    if len(urls) == 1:
+        return list(urls)
+
+    helpers = _load_share_url_helpers()
+    if helpers is None:
+        return _fallback_unique_share_urls(urls)
+    build_share_url, parse_share_url, pick_share_host_from_url = helpers
+
+    best: dict[str, dict[str, str]] = {}
+    order: list[str] = []
+    misc: list[str] = []
+    seen_misc: set[str] = set()
+
+    for url in urls:
+        parsed = _parse_share_url_entry(
+            url,
+            parse_share_url=parse_share_url,
+            pick_share_host_from_url=pick_share_host_from_url,
+        )
+        if parsed is None:
+            if url not in seen_misc:
+                seen_misc.add(url)
+                misc.append(url)
+            continue
+
+        share_code_s, receive_code_s, host_s = parsed
+        if share_code_s not in best:
+            order.append(share_code_s)
+            best[share_code_s] = _build_share_url_entry(
+                share_code=share_code_s,
+                receive_code=receive_code_s,
+                host=host_s,
+                build_share_url=build_share_url,
+            )
+            continue
+
+        best[share_code_s] = _merge_share_url_entry(
+            share_code=share_code_s,
+            current=best[share_code_s],
+            receive_code=receive_code_s,
+            host=host_s,
+            build_share_url=build_share_url,
+        )
+
+    return _render_share_url_set(best, order, misc)
+
+
+def _extract_href_links(html_text: str) -> list[str]:
+    try:
+        hrefs = re.findall(r"(?is)href\s*=\s*[\"']([^\"']+)[\"']", html_text or "") or []
+        out: list[str] = []
+        for href in hrefs:
+            href_s = html.unescape(str(href or "").strip())
+            if href_s:
+                out.append(href_s)
+        return out
+    except Exception:
+        biz.detail(
+            "ℹ️ 从页面 HTML 提取 href 失败：无法提取分享链接候选地址。影响：href 回退路径失效",
+            exc_info=True,
+        )
+        return []
+
+
+def resolve_page_share_urls(*, html: str, plain_text: str) -> list[str]:
+    share_urls: list[str] = []
+    try:
+        share_urls = list(_extract_valid_share_urls(html) or [])
+    except Exception:
+        biz.detail(
+            "ℹ️ 从页面 HTML 提取分享链接失败：无法识别页面中的 115 分享链接。影响：回退到纯文本路径",
+            exc_info=True,
+        )
+        share_urls = []
+
+    try:
+        for url in list(_extract_valid_share_urls(plain_text) or []):
+            if url and url not in share_urls:
+                share_urls.append(url)
+    except Exception:
+        biz.detail(
+            "ℹ️ 从页面纯文本提取分享链接失败：无法识别被标签拆分的 115 分享链接。影响：部分链接可能遗漏",
+            exc_info=True,
+        )
+
+    if not share_urls:
+        for href in _extract_href_links(html):
+            if "115" in href and "s/" in href:
+                share_urls.append(href)
+
+    normalized_text = _message_normalizer_module().normalize_message_text(plain_text)
+    return _finalize_share_urls(
+        raw_text=plain_text,
+        normalized_text=normalized_text,
+        share_urls=share_urls,
+    )
 
 
 def _extract_valid_share_urls(t: str) -> list[str]:  # noqa: C901  # modularity: ignore
