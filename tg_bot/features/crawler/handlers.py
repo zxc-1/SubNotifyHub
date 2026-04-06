@@ -13,6 +13,14 @@ biz = get_biz_logger(__name__)
 _PAGE_SIZE = 5
 
 
+def build_crawler_panel_trace() -> dict[str, object]:
+    return {
+        "route": "crawler_panel",
+        # workflow trace 锁定高层语义，不暴露 run 完成后返回面板的具体 callback op。
+        "steps": ["panel", "search", "deliver", "run", "callback"],
+    }
+
+
 def _kb(rows: List[List[Dict[str, Any]]]) -> Dict[str, Any]:
     return {"inline_keyboard": rows}
 
