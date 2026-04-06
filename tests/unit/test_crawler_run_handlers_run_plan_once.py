@@ -1,0 +1,127 @@
+from __future__ import annotations
+
+import builtins
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+from fastapi import HTTPException
+
+from services.crawler import run_handlers
+from services.crawler.usecases import _resp_ok
+
+
+def _make_request() -> SimpleNamespace:
+    return SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace()))
+
+
+@pytest.mark.asyncio
+async def test_run_plan_once_returns_resp_ok_when_runtime_succeeds(monkeypatch: pytest.MonkeyPatch) -> None:
+    import crawler.runtime as crawler_runtime
+
+    payload = {"run_id": "run-1", "plan_id": "plan-1"}
+    seen: dict[str, Any] = {}
+
+    async def _fake_run_plan_once(app_state: Any, *, plan_id: str) -> dict[str, Any]:
+        seen["app_state"] = app_state
+        seen["plan_id"] = plan_id
+        return payload
+
+    monkeypatch.setattr(crawler_runtime, "run_plan_once", _fake_run_plan_once)
+
+    request = _make_request()
+    resp = await run_handlers.run_plan_once(request=request, plan_id="plan-1", resp_ok=_resp_ok)
+
+    assert resp == _resp_ok(payload)
+    assert seen == {
+        "app_state": request.app.state,
+        "plan_id": "plan-1",
+    }
+
+
+@pytest.mark.asyncio
+async def test_run_plan_once_propagates_http_exception_without_wrapping(monkeypatch: pytest.MonkeyPatch) -> None:
+    import crawler.runtime as crawler_runtime
+
+    detail = {"error": "upstream_http", "message": "plan rejected"}
+
+    async def _fake_run_plan_once(_app_state: Any, *, plan_id: str) -> dict[str, Any]:
+        raise HTTPException(status_code=409, detail=detail)
+
+    monkeypatch.setattr(crawler_runtime, "run_plan_once", _fake_run_plan_once)
+
+    with pytest.raises(HTTPException) as exc_info:
+        await run_handlers.run_plan_once(request=_make_request(), plan_id="plan-409", resp_ok=_resp_ok)
+
+    assert exc_info.value.status_code == 409
+    assert exc_info.value.detail == detail
+
+
+@pytest.mark.asyncio
+async def test_run_plan_once_maps_plan_not_found_to_404(monkeypatch: pytest.MonkeyPatch) -> None:
+    import crawler.runtime as crawler_runtime
+
+    request = _make_request()
+    pool = object()
+    seen: dict[str, Any] = {}
+
+    async def _fake_ensure_pool(app_state: Any) -> Any:
+        seen["app_state"] = app_state
+        return pool
+
+    async def _fake_get_plan(current_pool: Any, *, plan_id: str) -> Any:
+        seen["pool"] = current_pool
+        seen["plan_id"] = plan_id
+        return None
+
+    monkeypatch.setattr(crawler_runtime, "load_crawler_config", lambda: SimpleNamespace())
+    monkeypatch.setattr(crawler_runtime, "ensure_pool", _fake_ensure_pool)
+    monkeypatch.setattr(crawler_runtime, "get_plan", _fake_get_plan)
+
+    with pytest.raises(HTTPException) as exc_info:
+        await run_handlers.run_plan_once(request=request, plan_id="missing-plan", resp_ok=_resp_ok)
+
+    assert exc_info.value.status_code == 404
+    assert exc_info.value.detail["error"] == "plan_not_found"
+    assert "missing-plan" in str(exc_info.value.detail.get("message") or "")
+    assert seen == {
+        "app_state": request.app.state,
+        "pool": pool,
+        "plan_id": "missing-plan",
+    }
+
+
+@pytest.mark.asyncio
+async def test_run_plan_once_maps_runtime_import_failure_to_500(monkeypatch: pytest.MonkeyPatch) -> None:
+    original_import = builtins.__import__
+
+    def _broken_import(name: str, globals=None, locals=None, fromlist=(), level: int = 0):
+        if name == "crawler" and tuple(fromlist or ()) == ("runtime",):
+            raise ImportError("runtime import boom")
+        return original_import(name, globals, locals, fromlist, level)
+
+    monkeypatch.setattr(builtins, "__import__", _broken_import)
+
+    with pytest.raises(HTTPException) as exc_info:
+        await run_handlers.run_plan_once(request=_make_request(), plan_id="plan-import", resp_ok=_resp_ok)
+
+    assert exc_info.value.status_code == 500
+    assert exc_info.value.detail["error"] == "plan_run_once_failed"
+    assert "runtime import boom" in exc_info.value.detail["message"]
+
+
+@pytest.mark.asyncio
+async def test_run_plan_once_maps_unexpected_errors_to_500(monkeypatch: pytest.MonkeyPatch) -> None:
+    import crawler.runtime as crawler_runtime
+
+    async def _fake_run_plan_once(_app_state: Any, *, plan_id: str) -> dict[str, Any]:
+        raise RuntimeError("unexpected boom")
+
+    monkeypatch.setattr(crawler_runtime, "run_plan_once", _fake_run_plan_once)
+
+    with pytest.raises(HTTPException) as exc_info:
+        await run_handlers.run_plan_once(request=_make_request(), plan_id="plan-500", resp_ok=_resp_ok)
+
+    assert exc_info.value.status_code == 500
+    assert exc_info.value.detail["error"] == "plan_run_once_failed"
+    assert exc_info.value.detail["message"] == "unexpected boom"

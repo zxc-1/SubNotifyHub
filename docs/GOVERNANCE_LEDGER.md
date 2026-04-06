@@ -116,7 +116,9 @@ compatibility shim 默认不能直接删，必须先分类：
 
 执行规则不变，但锁门要求加码：
 
-- CI 里的 contract step 必须显式运行 `test_governance_guardrails_contract.py` 与 `test_hotspot_guardrails_phase2_contract.py`。
+- 现行 PR gate 的 CI contract step 必须显式运行 `test_governance_guardrails_contract.py`、`test_hotspot_guardrails_phase2_contract.py`、`tests/contract/test_no_broad_exception_outside_boundaries.py`。
+- 上述 broad-exception contract 虽已进入现行 PR gate contract step，但该 step 只在 `python_code || ci_files` 命中时运行；`docs-only` 与 `baseline-only` 变更不能默认享受这道自动锁门。
+- 涉及 `docs-only` 或 `baseline-only`（如 `tools/baselines/broad_exception_paths.txt`）的 PR，必须补做显式验证并在 PR 申报里写明验证命令与结果。
 - `.pre-commit-config.yaml` 的 strict hotspot hook 必须与上面的 bundle 完全同步。
 - 文档、CI、pre-commit、contract 四处只要有一处漏了这些路径，就算 guardrail 失效。
 

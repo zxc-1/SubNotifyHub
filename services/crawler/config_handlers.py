@@ -2,23 +2,44 @@ from __future__ import annotations
 
 from typing import Any
 
+from services.crawler.config_service import CrawlerConfigService
+from services.crawler.handler_context import CrawlerConfigHandlerContext
 
-async def config_get(*, load_ui_config: Any, resp_ok: Any, **_unused: Any) -> dict[str, Any]:
-    return resp_ok(load_ui_config())
+
+def _resolve_config_service(
+    *,
+    context: CrawlerConfigHandlerContext | None,
+    service: CrawlerConfigService | None,
+) -> CrawlerConfigService:
+    if service is not None:
+        return service
+    if context is None:
+        raise TypeError("context or service is required")
+    return CrawlerConfigService(context=context)
+
+
+async def config_get(
+    *,
+    resp_ok: Any,
+    context: CrawlerConfigHandlerContext | None = None,
+    service: CrawlerConfigService | None = None,
+) -> dict[str, Any]:
+    cfg_service = _resolve_config_service(
+        context=context,
+        service=service,
+    )
+    return resp_ok(cfg_service.get_ui_config())
 
 
 async def config_update(
     *,
     patch: dict[str, Any],
-    read_overrides: Any,
-    write_overrides: Any,
-    deep_merge: Any,
-    sanitize_ui_config_tree: Any,
-    load_ui_config: Any,
     resp_ok: Any,
-    **_unused: Any,
+    context: CrawlerConfigHandlerContext | None = None,
+    service: CrawlerConfigService | None = None,
 ) -> dict[str, Any]:
-    current = read_overrides()
-    merged = sanitize_ui_config_tree(deep_merge(current, patch or {}))
-    write_overrides(merged)
-    return resp_ok(load_ui_config())
+    cfg_service = _resolve_config_service(
+        context=context,
+        service=service,
+    )
+    return resp_ok(cfg_service.update_ui_config(patch))

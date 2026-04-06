@@ -42,6 +42,7 @@ def test_ci_contract_step_mentions_phase2_guardrails() -> None:
         "Run contract guardrail tests (PR gate)",
         "tests/contract/test_governance_guardrails_contract.py",
         "tests/contract/test_hotspot_guardrails_phase2_contract.py",
+        "tests/contract/test_no_broad_exception_outside_boundaries.py",
     ]
 
     missing = [item for item in required if item not in content]
@@ -59,3 +60,32 @@ def test_docs_record_guardrails_20_expansion() -> None:
     for label, content in docs.items():
         missing = [item for item in required if item not in content]
         assert not missing, f"{label} 缺少 Guardrails 2.0 说明: {missing}"
+
+
+def test_docs_lock_current_layering_gate_and_broad_exception_contract() -> None:
+    ci_strategy = _read(CI_STRATEGY)
+    ci_required_markers = [
+        "check_layering.py",
+        "active merge gate",
+        "check_layering_imports.py",
+        "offline",
+        "现行 PR gate",
+        "contract step",
+        "tests/contract/test_no_broad_exception_outside_boundaries.py",
+        "docs-only",
+        "baseline-only",
+        "显式验证",
+    ]
+    ci_missing = [item for item in ci_required_markers if item not in ci_strategy]
+    assert not ci_missing, f"docs/CI_LAYERED_STRATEGY.md 缺少当前分层门禁与 broad-exception contract 关键事实: {ci_missing}"
+
+    governance_ledger = _read(GOVERNANCE_LEDGER)
+    ledger_required_markers = [
+        "tests/contract/test_no_broad_exception_outside_boundaries.py",
+        "现行 PR gate",
+        "docs-only",
+        "baseline-only",
+        "显式验证",
+    ]
+    ledger_missing = [item for item in ledger_required_markers if item not in governance_ledger]
+    assert not ledger_missing, f"docs/GOVERNANCE_LEDGER.md 缺少 broad-exception contract 的现行门禁事实台账: {ledger_missing}"

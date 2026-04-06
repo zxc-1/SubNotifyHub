@@ -103,6 +103,7 @@ async def meta(*, request: Any, **_unused: Any) -> dict[str, Any]:
 async def items(
     *,
     request: Any,
+    service: Any,
     limit: int = 50,
     offset: int = 0,
     cursor: str = "",
@@ -112,50 +113,20 @@ async def items(
     status: str = "",
     range: str = "all",
     sort: str = "newest",
-    get_pool: Any,
-    resp_err: Any,
-    delivery_tasks_table_exists: Any,
-    parse_items_query: Any,
-    items_query_error_cls: type[Exception],
-    query_items_page: Any,
-    map_item_row: Any,
-    build_items_response: Any,
-    utc_now: Any,
     **_unused: Any,
 ) -> dict[str, Any]:
-    try:
-        query = parse_items_query(
-            limit=limit,
-            offset=offset,
-            cursor=cursor,
-            q=q,
-            source=source,
-            section=section,
-            status=status,
-            range=range,
-            sort=sort,
-        )
-    except items_query_error_cls as e:
-        return resp_err("INVALID_PARAM", str(e), details={e.field: e.value})
-
-    pool = await get_pool(request)
-    has_tasks = await delivery_tasks_table_exists(pool)
-    t0 = utc_now()
-    page = await query_items_page(pool, query=query, has_tasks=has_tasks)
-    page["rows"] = [map_item_row(row) for row in page["rows"]]
-    dt_ms = int((utc_now() - t0).total_seconds() * 1000)
-    biz.info(
-        "ℹ️ 爬虫文章列表：查询完成。",
-        range=query["range"],
-        q=bool(query["q"]),
-        source=query["source"],
-        section=query["section"],
-        status=query["status"],
-        cursor=bool(query["cursor"]),
-        rows=len(page["rows"] or []),
-        duration_ms=dt_ms,
+    return await service.items(
+        request=request,
+        limit=limit,
+        offset=offset,
+        cursor=cursor,
+        q=q,
+        source=source,
+        section=section,
+        status=status,
+        range=range,
+        sort=sort,
     )
-    return build_items_response(page, query=query)
 
 
 async def item_detail(
