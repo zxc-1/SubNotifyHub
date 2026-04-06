@@ -21,6 +21,7 @@ def test_changed_python_files_uses_worktree_diff_when_base_revision_is_unavailab
 
     monkeypatch.setattr(check_modularity, "REPO_ROOT", tmp_path)
     monkeypatch.setattr(check_modularity, "_git_available", lambda: True)
+    monkeypatch.delenv("GITHUB_BASE_REF", raising=False)
 
     def fake_run(cmd: list[str], *, cwd: Path = tmp_path) -> subprocess.CompletedProcess[str]:
         if cmd[:3] == ["git", "rev-parse", "HEAD~1"]:
@@ -48,6 +49,7 @@ def test_changed_python_files_includes_untracked_python_files_before_fallback(tm
 
     monkeypatch.setattr(check_modularity, "REPO_ROOT", tmp_path)
     monkeypatch.setattr(check_modularity, "_git_available", lambda: True)
+    monkeypatch.delenv("GITHUB_BASE_REF", raising=False)
 
     def fake_run(cmd: list[str], *, cwd: Path = tmp_path) -> subprocess.CompletedProcess[str]:
         if cmd[:3] == ["git", "rev-parse", "HEAD~1"]:
@@ -88,6 +90,7 @@ def test_changed_python_files_can_force_include_untracked_when_git_snapshot_is_s
     monkeypatch.setattr(check_modularity, "REPO_ROOT", tmp_path)
     monkeypatch.setattr(check_modularity, "_git_available", lambda: True)
     monkeypatch.setattr(check_modularity, "MAX_UNTRACKED_FILES", 0)
+    monkeypatch.delenv("GITHUB_BASE_REF", raising=False)
     monkeypatch.setenv("MODULARITY_INCLUDE_UNTRACKED", "1")
 
     def fake_run(cmd: list[str], *, cwd: Path = tmp_path) -> subprocess.CompletedProcess[str]:

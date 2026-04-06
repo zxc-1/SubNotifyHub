@@ -11,6 +11,17 @@ from services.crawler.handler_context import CrawlerHandlerContext
 biz = get_biz_logger(__name__)
 
 
+def _default_resp_ok(data: Any = None, *, meta: dict[str, Any] | None = None) -> dict[str, Any]:
+    return {"ok": True, "data": data, "meta": meta or {}, "error": None}
+
+
+def _resolve_request(*, request: Any | None, fallback: Any | None) -> Any:
+    request_obj = request or fallback
+    if request_obj is None:
+        raise TypeError("request is required")
+    return request_obj
+
+
 @dataclass(slots=True)
 class CrawlerQueryService:
     context: CrawlerHandlerContext
@@ -24,7 +35,8 @@ class CrawlerQueryService:
     utc_now: Any
     logger: Any
 
-    async def meta(self) -> dict[str, Any]:
+    async def meta(self, *, request: Any | None = None) -> dict[str, Any]:
+        del request
         from crawler.config import load_crawler_config
 
         cfg = load_crawler_config()
@@ -52,6 +64,7 @@ class CrawlerQueryService:
     async def items(
         self,
         *,
+        request: Any | None = None,
         limit: int = 50,
         offset: int = 0,
         cursor: str = "",
@@ -75,9 +88,12 @@ class CrawlerQueryService:
                 sort=sort,
             )
         except self.items_query_error_cls as e:
-            return self.context.resp_err("INVALID_PARAM", str(e), details={e.field: e.value})
+            field = getattr(e, "field", "query")
+            value = getattr(e, "value", None)
+            return self.context.resp_err("INVALID_PARAM", str(e), details={field: value})
 
-        pool = await self.context.get_pool(self.context.request)
+        request_obj = _resolve_request(request=request, fallback=self.context.request)
+        pool = await self.context.get_pool(request_obj)
         has_tasks = await self.delivery_tasks_table_exists(pool)
         t0 = self.utc_now()
         page = await self.query_items_page(pool, query=query, has_tasks=has_tasks)
@@ -96,8 +112,14 @@ class CrawlerQueryService:
         )
         return self.build_items_response(page, query=query)
 
-    async def item_detail(self, *, item_id: int | str) -> dict[str, Any]:
-        pool = await self.context.get_pool(self.context.request)
+    async def item_detail(
+        self,
+        *,
+        request: Any | None = None,
+        item_id: int | str,
+    ) -> dict[str, Any]:
+        request_obj = _resolve_request(request=request, fallback=self.context.request)
+        pool = await self.context.get_pool(request_obj)
         item_id_int = self.parse_item_id(item_id)
 
         row = await pool.fetchone_optional(
@@ -175,10 +197,11 @@ class CrawlerQueryService:
         out["status"] = "delivered" if delivered else ("failed" if failed else "undelivered")
         return self.context.resp_ok(out)
 
-    async def cover(self, *, item_id: int | str) -> Any:
+    async def cover(self, *, request: Any | None = None, item_id: int | str) -> Any:
         from crawler.cover_cache import get_or_build_cover
 
-        pool = await self.context.get_pool(self.context.request)
+        request_obj = _resolve_request(request=request, fallback=self.context.request)
+        pool = await self.context.get_pool(request_obj)
         static_dir = (Path(__file__).resolve().parents[2] / "static").resolve()
         item_id_int = self.parse_item_id(item_id)
         res = await get_or_build_cover(pool=pool, item_id=item_id_int, w=360, h=540, static_dir=static_dir)
@@ -187,12 +210,14 @@ class CrawlerQueryService:
     async def tasks(
         self,
         *,
+        request: Any | None = None,
         limit: int = 50,
         offset: int = 0,
         status: str = "",
         deliver_to: str = "",
     ) -> dict[str, Any]:
-        pool = await self.context.get_pool(self.context.request)
+        request_obj = _resolve_request(request=request, fallback=self.context.request)
+        pool = await self.context.get_pool(request_obj)
 
         if not await self.delivery_tasks_table_exists(pool):
             return self.context.resp_ok(
@@ -225,8 +250,9 @@ class CrawlerQueryService:
         rows = await pool.fetchall(sql, *args)
         return self.context.resp_ok(rows)
 
-    async def logs(self, *, limit: int = 200) -> dict[str, Any]:
-        buf = getattr(self.context.request.app.state, "recent_logs", None)
+    async def logs(self, *, request: Any | None = None, limit: int = 200) -> dict[str, Any]:
+        request_obj = _resolve_request(request=request, fallback=self.context.request)
+        buf = getattr(request_obj.app.state, "recent_logs", None)
         if not buf or not hasattr(buf, "tail"):
             return self.context.resp_ok([])
         try:
@@ -257,3 +283,38 @@ class CrawlerQueryService:
                 urls = [part.strip() for part in stripped.split() if part.strip()]
         cover = urls[0] if urls else ""
         return cover, urls
+
+
+def build_crawler_query_service(
+    *,
+    request: Any | None = None,
+    get_pool: Callable[[Any], Any],
+    resp_err: Callable[..., dict[str, Any]],
+    delivery_tasks_table_exists: Callable[[Any], Any],
+    parse_items_query: Callable[..., dict[str, Any]],
+    items_query_error_cls: type[Exception],
+    query_items_page: Callable[..., Any],
+    map_item_row: Callable[[dict[str, Any]], dict[str, Any]],
+    build_items_response: Callable[..., dict[str, Any]],
+    utc_now: Any,
+    resp_ok: Callable[..., dict[str, Any]] | None = None,
+    logger: Any | None = None,
+    parse_item_id: Callable[[Any], int] | None = None,
+) -> CrawlerQueryService:
+    return CrawlerQueryService(
+        context=CrawlerHandlerContext(
+            request=request,
+            get_pool=get_pool,
+            resp_ok=resp_ok or _default_resp_ok,
+            resp_err=resp_err,
+        ),
+        parse_item_id=parse_item_id or (lambda value: int(value)),
+        delivery_tasks_table_exists=delivery_tasks_table_exists,
+        parse_items_query=parse_items_query,
+        items_query_error_cls=items_query_error_cls,
+        query_items_page=query_items_page,
+        map_item_row=map_item_row,
+        build_items_response=build_items_response,
+        utc_now=utc_now,
+        logger=logger or biz,
+    )

@@ -625,3 +625,53 @@ Phase 2
 | 总计划降格为 rollout index | `writing-plans` 不适合用一份 plan 覆盖所有独立子系统 |
 | 子计划按子系统拆成 8 份 | 这样每份计划都能独立交付、独立回归、独立回滚 |
 | PR 重新细化到 `PR-A0 ~ PR-A15` | 之前压成 `A7` 只是为了读起来顺，但不符合 bite-sized 要求 |
+
+---
+
+# Task Plan: Crawler Run Handler Follow-Ups（2026-04-05）
+
+## Goal
+在已完成 `validate_cron` 收口的基础上，继续串行治理 `services/crawler/run_handlers.py` 中剩余的两个热点：`run_plan_once` 和 `test_115`，要求异常语义更清晰、cookie 解析与 probe 边界可测试，且每刀都遵守 `implementer -> spec review -> code quality review -> fresh verification -> commit`。
+
+## Current Phase
+Phase 3（Task 1 / Task 2 已完成，本轮串行收口完成）
+
+## Phases
+
+### Phase 1: 联合 plan 定稿与 review loop
+- [x] 读取现有 spec、worktree 状态与 planning files
+- [x] 新建联合 implementation plan：
+  - `docs/superpowers/plans/2026-04-05-crawler-run-handler-followups.md`
+- [x] 派发只读 reviewer 子代理审计划
+- [x] 修复 reviewer 指出的 cloud115 无参兼容缺口
+- [x] 复审通过并关闭闲置 reviewer 子代理
+- **Status:** complete
+
+### Phase 2: Task 1 `run_plan_once` 异常语义收口
+- [x] 补 direct handler test：成功 / 404 / 500 / `HTTPException` 直通
+- [x] 补 `CrawlerAdminUsecase.run_plan_once()` delegation test
+- [x] 引入显式“计划不存在”异常并更新 handler 映射
+- [x] 修复 review 发现的导入异常覆盖与 404 回归锁定缺口
+- [x] 跑 task-level fresh verification
+- [x] 完成 Task 1 review loop 与提交（`2081f4a`）
+- **Status:** complete
+
+### Phase 3: Task 2 `test_115` 输入解析与 probe 边界收口
+- [x] 补 direct handler test：显式 cookie 优先、env fallback、缺参错误、probe 透传
+- [x] 补 `CrawlerAdminUsecase.test_115()` delegation test
+- [x] 补 cloud115 service-level regression：
+  - 显式 cookie 链路不回退 settings
+  - 无参 wrapper 继续兼容 admin route 调用面
+- [x] 补取消语义 / `close()` warning / probe 失败场景回归
+- [x] 引入显式 cookie probe helper，并保留无参兼容 wrapper
+- [x] 跑 task-level fresh verification
+- [x] 完成 Task 2 review loop 与提交（`dde18b4`）
+- **Status:** complete
+
+## Decisions Made
+| Decision | Rationale |
+|----------|-----------|
+| 两个热点共用 `services/crawler/run_handlers.py`，实现必须串行 | 避免同文件并行写冲突与 review 结果互相踩踏 |
+| `run_plan_once` 本轮保留 broad-exception baseline | 本刀目标是先分清 404 与 500，不在这一刀里强拆全部 fallback |
+| `test_115` 采用“显式 probe helper + 无参兼容 wrapper” | 既满足已解析 cookie 的新边界，又不改炸现有 `admin/routes_config.py` / `admin/routes_cloud115.py` 无参调用面 |
+| plan 必须先 review 通过再进实现 | 用户要求按 superpowers 标准执行，不能拿未过审计划直接开刀 |

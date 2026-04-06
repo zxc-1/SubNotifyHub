@@ -8,18 +8,37 @@ from services.crawler.config_service import CrawlerConfigService
 # CrawlerConfigService，不再让 usecases 回流 function bag 或内联配置拼装。
 
 
+def _resolve_config_service(
+    *,
+    config_service: CrawlerConfigService | None = None,
+    service: CrawlerConfigService | None = None,
+) -> CrawlerConfigService:
+    resolved = config_service or service
+    if resolved is None:
+        raise TypeError("config_service or service is required")
+    return resolved
+
+
 async def config_get(
     *,
-    config_service: CrawlerConfigService,
+    config_service: CrawlerConfigService | None = None,
+    service: CrawlerConfigService | None = None,
     **_unused: Any,
 ) -> dict[str, Any]:
-    return await config_service.config_get()
+    return await _resolve_config_service(
+        config_service=config_service,
+        service=service,
+    ).config_get()
 
 
 async def config_update(
     *,
-    config_service: CrawlerConfigService,
     patch: dict[str, Any],
+    config_service: CrawlerConfigService | None = None,
+    service: CrawlerConfigService | None = None,
     **_unused: Any,
 ) -> dict[str, Any]:
-    return await config_service.config_update(patch)
+    return await _resolve_config_service(
+        config_service=config_service,
+        service=service,
+    ).config_update(patch)

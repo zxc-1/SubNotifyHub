@@ -11,6 +11,13 @@ from core.logging import get_biz_logger_adapter
 logger = get_biz_logger_adapter(__name__)
 
 
+def pytest_configure(config):  # type: ignore[override]
+    config.addinivalue_line(
+        "markers",
+        "no_state_isolation: 跳过 tests.conftest 中依赖 settings.runtime 的全局状态隔离夹具",
+    )
+
+
 # 配置 hypothesis（可选：dev 依赖）
 try:
     from hypothesis import HealthCheck
@@ -73,6 +80,10 @@ warnings.filterwarnings(
 
 @pytest.fixture(autouse=True)
 def _isolate_state(request):
+    if request.node.get_closest_marker("no_state_isolation") is not None:
+        yield
+        return
+
     # 跳过 hypothesis 属性测试，避免与 function-scoped fixture 冲突
     if "test_db_pool_properties" in request.fspath.basename:
         yield

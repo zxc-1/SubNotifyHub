@@ -299,14 +299,27 @@ def normalize_app(app: str, fallback: str = "alipaymini") -> str:
     return fb if fb in allowed else "alipaymini"
 
 
-async def test_cookie() -> Dict[str, Any]:
-    """测试 115 Cookie 是否可用（SDK 版）"""
-    settings = get_settings()
-    cookie = (getattr(settings, "CLOUD115_COOKIE", "") or "").strip()
+async def _test_cookie_with_cookie(*, cookie: str) -> Dict[str, Any]:
+    cookie = str(cookie or "").strip()
     if not cookie:
         return {"ok": False, "detail": "CLOUD115_COOKIE 未设置"}
 
-    timeout = float(getattr(settings, "CLOUD115_API_TIMEOUT_SEC", 30.0) or 30.0)
+    return await _test_cookie_probe_result(cookie=cookie)
+
+
+async def _test_cookie_probe_result(*, cookie: str) -> Dict[str, Any]:
+    result = (await asyncio.gather(_test_cookie_probe(cookie=cookie), return_exceptions=True))[0]
+    if isinstance(result, asyncio.CancelledError):
+        raise result
+    if isinstance(result, Exception):
+        return {"ok": False, "detail": str(result)}
+    if isinstance(result, BaseException):
+        raise result
+    return result
+
+
+async def _test_cookie_probe(*, cookie: str) -> Dict[str, Any]:
+    timeout = float(getattr(get_settings(), "CLOUD115_API_TIMEOUT_SEC", 30.0) or 30.0)
     cl = Cloud115Client(cookie, timeout=timeout)
     try:
         items = await cl.list_downpath(force_refresh=True)
@@ -321,15 +334,28 @@ async def test_cookie() -> Dict[str, Any]:
             "downpath_count": len(items),
             "selected": (None if selected is None else {"name": selected.name, "file_id": selected.file_id}),
         }
-    except Exception as e:
-        return {"ok": False, "detail": str(e)}
     finally:
         try:
             await cl.close()
-        except Exception:
-            biz.warn_once(
-                "⚠️ 非关键异常已忽略：关闭 Cloud115Client 失败（已忽略）。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。", exc_info=True
-            )
+        except BaseException as exc:
+            if isinstance(exc, asyncio.CancelledError):
+                raise
+            if isinstance(exc, Exception):
+                biz.warn_once(
+                    "⚠️ 非关键异常已忽略：关闭 Cloud115Client 失败（已忽略）。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。", exc_info=True
+                )
+            else:
+                raise
+
+
+async def test_cookie() -> Dict[str, Any]:
+    """测试 115 Cookie 是否可用（SDK 版）"""
+    settings = get_settings()
+    cookie = (getattr(settings, "CLOUD115_COOKIE", "") or "").strip()
+    try:
+        return await _test_cookie_with_cookie(cookie=cookie)
+    except Exception as e:
+        return {"ok": False, "detail": str(e)}
 
 
 async def qrcode_start(payload: Dict[str, Any] | None) -> Dict[str, Any]:
@@ -491,7 +517,7 @@ class Cloud115Usecase:
         self.request = request
 
     async def test_cookie(self, *, cookie: str) -> Dict[str, Any]:
-        return await test_cookie(cookie=cookie)
+        return await _test_cookie_with_cookie(cookie=cookie)
 
     async def qrcode_start(self) -> Dict[str, Any]:
         return await qrcode_start()

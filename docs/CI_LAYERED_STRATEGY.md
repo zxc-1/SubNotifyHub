@@ -27,7 +27,7 @@
 
 - 文档类改动默认跳过测试。
 - `lint / format / compile` 现在是全仓 `ruff check .` + `ruff format --check .`，不再只兜局部目录。
-- changed-file detect 会把 `tools/baselines/broad_exception_paths.txt` 标成 `guardrail_truth_sources`，因此 broad-exception baseline-only 变更也会命中 `tests / unit-fast` 的 contract guardrail step；纯 docs-only PR 仍按现有策略跳过。
+- changed-file detect 会把 `tools/baselines/broad_exception_paths.txt` 标成 `guardrail_truth_sources`，因此 broad-exception baseline-only 变更也会命中 `tests / unit-fast` 的 contract guardrail step；纯 docs-only PR 仍按现有策略跳过。若本地 Git 基线异常或命中条件不确定，必须做显式验证。
 - `Run contract guardrail tests (PR gate)` 需要显式覆盖 `tests/contract/test_governance_guardrails_contract.py`、`tests/contract/test_hotspot_guardrails_phase2_contract.py`、`tests/contract/test_no_broad_exception_outside_boundaries.py`，把治理护栏同步和 broad-exception baseline 一起锁进现行 PR gate。
 - 推荐将以下检查设为 Required：
   - `lint / format / compile`

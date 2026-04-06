@@ -1929,3 +1929,50 @@
 - 这批问题和前一轮 `notifier.models` 漏口不是一回事，值钱的结论是：当前分支当时虽然已经能过全量 `pytest`，但还没真正达到“仓级静态检查全绿”；如果不继续往前收，这条线依旧算不上彻底收口。
 - 当前已把这 5 个 repo-wide import hygiene hotspot 用最小修改清干净，没有引入新的业务逻辑；随后复跑 `PYTHONPATH=. .venv/bin/python3.12 -m ruff check .` 与 `PYTHONPATH=. .venv/bin/python3.12 -m pytest -q`，两者都 fresh 通过。
 - 这意味着 `codex/solution-a-pr-a0-r2` 现在不只是“定向 contract + 定向 pytest”稳住了，而是连全仓 `ruff` 和全量 `pytest` 也一起收口，仓级交付可信度才算真正站稳。
+
+## 2026-04-05：Crawler run handler follow-ups 联合计划定稿
+
+- `run_plan_once` 和 `test_115` 这两个后续热点虽然都在 `services/crawler/run_handlers.py`，但本质问题不一样：
+  - `run_plan_once` 主要是 transport 异常语义糊，当前“计划不存在”和“未知异常”都被糊成 500。
+  - `test_115` 主要是输入解析、env fallback、usecase 调用和 cloud115 probe 链路糊成一团，而且还有真实签名失配。
+- 这俩点共享同一个写文件，所以 implementer 不能并行；只能并行只读分析和 review。这个约束已经固化进联合计划，不允许“两个子代理一起改一个热点文件”这种野路子。
+- plan reviewer 提出的唯一阻塞问题很关键：`services/cloud115/usecases.py` 之外，`admin/routes_config.py:704` 和 `admin/routes_cloud115.py:20` 还在走无参 `cloud115_uc.test_cookie()`。如果计划里只写“把模块级 `test_cookie` 改成强制显式 cookie”，那就是给 implementer 埋公开入口回归雷。
+- 当前定稿的兼容策略是：
+  - 新增显式 cookie probe helper，专门承接 `Cloud115Usecase.test_cookie(cookie=...)`
+  - 保留模块级无参 `test_cookie()` 作为兼容 wrapper，继续服务现有 admin route
+  - 新增测试必须同时证明“显式链路不回退 settings cookie”和“无参兼容入口还活着”
+- 联合计划已写入：
+  - `/Users/dala/Desktop/项目/0322/SubNotifyHub/.worktrees/hotspot-governance-t1t2/docs/superpowers/plans/2026-04-05-crawler-run-handler-followups.md`
+  - reviewer 复审结论：`Approved`
+
+## 2026-04-05：Task 1 / `run_plan_once` 异常语义收口结论
+
+- `crawler/runtime.py` 现在正式提供 `PlanNotFoundError`，`run_plan_once` 读取不到计划时不再抛裸 `ValueError`。这一步值钱的地方不在“新建了个异常类”，而在于 handler 终于不用再靠异常文案猜业务语义。
+- `services/crawler/run_handlers.py::run_plan_once` 已收成明确三段：
+  - `HTTPException` 直通
+  - `PlanNotFoundError` -> 404 / `plan_not_found`
+  - 其他异常 -> 500 / `plan_run_once_failed`
+- code quality review 额外捞出的两个坑也已经补上：
+  - 导入 `crawler.runtime` 失败时，不会再因为 `except crawler_runtime.PlanNotFoundError` 的局部变量绑定问题被 `UnboundLocalError` 盖掉
+  - 404 回归现在走真实 `crawler.runtime.run_plan_once -> get_plan() -> None` 链路，不再只是测试里手搓异常自娱自乐
+- 这一刀明确保留 broad-exception baseline，没有误删：
+  - `tools/baselines/broad_exception_paths.txt` 中 `services/crawler/run_handlers.py::run_plan_once` 继续存在
+- fresh verification 已由主代理复跑通过，随后提交：
+  - `2081f4a` `refactor(crawler): 收口 run_plan_once 异常语义边界`
+
+## 2026-04-05：Task 2 / `test_115` cookie 解析与 probe 边界收口结论
+
+- `services/crawler/run_handlers.py::test_115` 现在终于不再把“输入解析 + env fallback + usecase 调用”糊成一坨，cookie 解析被收口到 `_resolve_test_115_cookie(...)`，主函数只剩：
+  - 解析 cookie
+  - 缺参返回 `MISSING_COOKIE`
+  - 实例化 `Cloud115Usecase`
+  - 调 probe 并返回结果
+- `services/cloud115/usecases.py` 现在明确分成两条入口：
+  - 显式 probe 链：`Cloud115Usecase.test_cookie(cookie=...)` -> 内部显式 helper，只吃传入 cookie，不再回退 settings/env
+  - 兼容 wrapper：模块级 `test_cookie()` 继续服务 `admin/routes_config.py` / `admin/routes_cloud115.py` 的无参调用面
+- 这一刀真正拆掉的雷，不只是签名失配：
+  - `Cloud115Usecase.test_cookie(cookie=...)` 不会再把显式 cookie 丢回 settings fallback
+  - `probe/list_downpath` 抛错、client 构造失败、`close()` 失败 warning、`CancelledError` 取消语义，都已经被测试锁住
+- broad-exception contract 最终保持通过，且没有修改 baseline；中途踩到的新 helper 守卫问题，最终通过修实现和补测试解决，没有靠台账作弊糊过去。
+- fresh verification 已由主代理复跑通过，随后提交：
+  - `dde18b4` `fix(crawler): 收口 test_115 cookie 解析与 probe 边界`

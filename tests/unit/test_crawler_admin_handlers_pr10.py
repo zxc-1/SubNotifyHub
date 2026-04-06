@@ -83,7 +83,6 @@ async def test_plan_endpoints_delegate_typed_plan_service_to_plan_handler(
     ("factory_name", "factory"),
     [
         ("usecase._plan_service", lambda uc: uc._plan_service()),
-        ("bootstrap.plan_service", lambda uc: uc._runtime_bootstrap().plan_service()),
     ],
 )
 def test_plan_service_factories_wire_request_and_override_helpers(
@@ -300,7 +299,6 @@ async def test_subscription_endpoints_delegate_typed_subscription_service_to_sub
     ("factory_name", "factory"),
     [
         ("usecase._subscription_service", lambda uc: uc._subscription_service()),
-        ("bootstrap.subscription_service", lambda uc: uc._runtime_bootstrap().subscription_service()),
     ],
 )
 def test_subscription_service_factories_wire_request_context(
@@ -526,7 +524,6 @@ async def test_delivery_retry_endpoints_delegate_typed_delivery_service_to_deliv
     ("factory_name", "factory"),
     [
         ("usecase._delivery_service", lambda uc: uc._delivery_service()),
-        ("bootstrap.delivery_service", lambda uc: uc._runtime_bootstrap().delivery_service()),
     ],
 )
 def test_delivery_service_factories_wire_request_context_and_helpers(
@@ -779,9 +776,6 @@ async def test_delivery_retry_wrappers_delegate_to_matching_service_method(
     [
         ("run_once", lambda uc: uc.run_once(), {}),
         ("run_plan_once", lambda uc: uc.run_plan_once(plan_id="plan-1"), {"plan_id": "plan-1"}),
-        ("list_runs", lambda uc: uc.list_runs(plan_id="plan-1", limit=20, offset=5), {"plan_id": "plan-1", "limit": 20, "offset": 5}),
-        ("get_run", lambda uc: uc.get_run(run_id="run-1"), {"run_id": "run-1"}),
-        ("list_run_jobs", lambda uc: uc.list_run_jobs(run_id="run-1", limit=30, offset=2), {"run_id": "run-1", "limit": 30, "offset": 2}),
         ("validate_cron", lambda uc: uc.validate_cron("*/5 * * * *"), {"expr": "*/5 * * * *"}),
         ("test_115", lambda uc: uc.test_115("cookie-1"), {"cookie": "cookie-1"}),
         ("test_cd2", lambda uc: uc.test_cd2({"base_url": "https://cd2.example"}), {"cfg": {"base_url": "https://cd2.example"}}),
@@ -899,11 +893,104 @@ async def test_run_endpoints_delegate_typed_run_service_to_run_handler(
     assert seen == {"run_service": seen["run_service"], **expected}
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("handler_name", "invoke", "expected"),
+    [
+        ("list_runs", lambda uc: uc.list_runs(plan_id="plan-1", limit=20, offset=5), {"plan_id": "plan-1", "limit": 20, "offset": 5}),
+        ("get_run", lambda uc: uc.get_run(run_id="run-1"), {"run_id": "run-1"}),
+        ("list_run_jobs", lambda uc: uc.list_run_jobs(run_id="run-1", limit=30, offset=2), {"run_id": "run-1", "limit": 30, "offset": 2}),
+    ],
+)
+async def test_run_query_endpoints_delegate_to_run_query_handlers(
+    monkeypatch: pytest.MonkeyPatch,
+    handler_name: str,
+    invoke: Any,
+    expected: dict[str, Any],
+) -> None:
+    import services.crawler.run_query_handlers as run_query_handlers
+
+    request = _make_request()
+    uc = CrawlerAdminUsecase(request)
+    marker = {"ok": True, "data": {"delegated": handler_name}}
+    seen: dict[str, Any] = {}
+
+    async def _list_runs(
+        *,
+        request: Any,
+        get_pool: Any,
+        resp_ok: Any,
+        plan_id: str | None = None,
+        limit: int = 50,
+        offset: int = 0,
+        **_unused: Any,
+    ) -> dict[str, Any]:
+        seen["request"] = request
+        seen["get_pool"] = get_pool
+        seen["resp_ok"] = resp_ok
+        seen["plan_id"] = plan_id
+        seen["limit"] = limit
+        seen["offset"] = offset
+        return marker
+
+    async def _get_run(
+        *,
+        request: Any,
+        get_pool: Any,
+        resp_ok: Any,
+        run_id: str,
+        **_unused: Any,
+    ) -> dict[str, Any]:
+        seen["request"] = request
+        seen["get_pool"] = get_pool
+        seen["resp_ok"] = resp_ok
+        seen["run_id"] = run_id
+        return marker
+
+    async def _list_run_jobs(
+        *,
+        request: Any,
+        get_pool: Any,
+        resp_ok: Any,
+        run_id: str,
+        limit: int = 200,
+        offset: int = 0,
+        **_unused: Any,
+    ) -> dict[str, Any]:
+        seen["request"] = request
+        seen["get_pool"] = get_pool
+        seen["resp_ok"] = resp_ok
+        seen["run_id"] = run_id
+        seen["limit"] = limit
+        seen["offset"] = offset
+        return marker
+
+    strict_handlers = {
+        "list_runs": _list_runs,
+        "get_run": _get_run,
+        "list_run_jobs": _list_run_jobs,
+    }
+
+    monkeypatch.setattr(run_query_handlers, handler_name, strict_handlers[handler_name])
+
+    resp = await invoke(uc)
+
+    assert resp is marker
+    assert seen["request"] is request
+    assert seen["get_pool"] is uc_mod._get_pool
+    assert seen["resp_ok"] is uc_mod._resp_ok
+    assert seen == {
+        "request": request,
+        "get_pool": uc_mod._get_pool,
+        "resp_ok": uc_mod._resp_ok,
+        **expected,
+    }
+
+
 @pytest.mark.parametrize(
     ("factory_name", "factory"),
     [
         ("usecase._run_service", lambda uc: uc._run_service()),
-        ("bootstrap.run_service", lambda uc: uc._runtime_bootstrap().run_service()),
     ],
 )
 def test_run_service_factories_wire_request_and_read_overrides(

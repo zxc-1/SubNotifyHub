@@ -1,119 +1,148 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, Callable
+from pathlib import Path
+from typing import Any, Protocol
 
-from services.crawler.config_service import CrawlerConfigService
-from services.crawler.delivery_handlers import CrawlerDeliveryService
-from services.crawler.handler_context import CrawlerHandlerContext
-from services.crawler.plan_service import CrawlerPlanService
-from services.crawler.query_service import CrawlerQueryService
-from services.crawler.run_handlers import CrawlerRunService
-from services.crawler.status_service import CrawlerStatusService
-from services.crawler.subscription_handlers import CrawlerSubscriptionService
+from fastapi import Request
+
+from core.logging import get_biz_logger
+
+biz = get_biz_logger(__name__)
 
 
-@dataclass(slots=True)
+class LoadCrawlerConfigFn(Protocol):
+    def __call__(self) -> Any: ...
+
+
+class GetSettingsFn(Protocol):
+    def __call__(self) -> Any: ...
+
+
+class CreateSQLitePoolFn(Protocol):
+    async def __call__(self, db_path: str, *, min_size: int, max_size: int) -> Any: ...
+
+
+class RunDdlFn(Protocol):
+    async def __call__(self, pool: Any, ddl_path: str | Path) -> None: ...
+
+
+class WarnFn(Protocol):
+    def __call__(self, message: str, **kwargs: Any) -> Any: ...
+
+
+@dataclass(frozen=True, slots=True)
+class CrawlerRuntimeBootstrapContext:
+    load_crawler_config: LoadCrawlerConfigFn
+    get_settings: GetSettingsFn
+    sqlite_unavailable_error_cls: type[Exception]
+    create_sqlite_pool: CreateSQLitePoolFn
+    run_ddl: RunDdlFn
+    warn: WarnFn
+    ddl_path: Path
+
+
+class CrawlerRuntimeNotReadyError(RuntimeError):
+    def __init__(self, *, hint: dict[str, Any]) -> None:
+        super().__init__("crawler DB pool not ready")
+        self.hint = hint
+
+
 class CrawlerRuntimeBootstrap:
-    request: Any
-    get_pool: Callable[[Any], Any]
-    resp_ok: Callable[..., dict[str, Any]]
-    resp_err: Callable[..., dict[str, Any]]
-    maybe_await: Callable[[Any], Any]
-    read_overrides: Callable[[], dict[str, Any]]
-    write_overrides: Callable[[dict[str, Any]], None]
-    deep_merge: Callable[[dict[str, Any], dict[str, Any]], dict[str, Any]]
-    sanitize_ui_config_tree: Callable[[dict[str, Any]], dict[str, Any]]
-    load_ui_config: Callable[[], dict[str, Any]]
-    default_config_from_env: Callable[[], dict[str, Any]]
-    load_crawler_config_snapshot: Callable[[], Any]
-    query_db_health: Callable[[dict[str, Any]], Any]
-    load_web_access_report: Callable[[Any], Any]
-    query_cd2_health: Callable[..., Any]
-    query_circuit_status: Callable[[], Any]
-    query_subscription_status: Callable[..., Any]
-    query_queue_status: Callable[[Any], Any]
-    build_status_response: Callable[..., dict[str, Any]]
-    fallback_cron_expr: Callable[[], str]
-    logger: Any
-    parse_item_id: Callable[[Any], int]
-    delivery_tasks_table_exists: Callable[[Any], Any]
-    parse_items_query: Callable[..., dict[str, Any]]
-    items_query_error_cls: type[Exception]
-    query_items_page: Callable[..., Any]
-    map_item_row: Callable[[dict[str, Any]], dict[str, Any]]
-    build_items_response: Callable[..., dict[str, Any]]
-    utc_now: Any
+    """收口 crawler runtime 的 pool bootstrap / 自检提示。"""
 
-    def handler_context(self) -> CrawlerHandlerContext:
-        return CrawlerHandlerContext(
-            request=self.request,
-            get_pool=self.get_pool,
-            resp_ok=self.resp_ok,
-            resp_err=self.resp_err,
+    def __init__(
+        self,
+        *,
+        load_crawler_config: LoadCrawlerConfigFn,
+        get_settings: GetSettingsFn,
+        sqlite_unavailable_error_cls: type[Exception],
+        create_sqlite_pool: CreateSQLitePoolFn,
+        run_ddl: RunDdlFn,
+        warn: WarnFn,
+        ddl_path: Path,
+    ) -> None:
+        self.context = CrawlerRuntimeBootstrapContext(
+            load_crawler_config=load_crawler_config,
+            get_settings=get_settings,
+            sqlite_unavailable_error_cls=sqlite_unavailable_error_cls,
+            create_sqlite_pool=create_sqlite_pool,
+            run_ddl=run_ddl,
+            warn=warn,
+            ddl_path=ddl_path,
         )
 
-    def config_service(self) -> CrawlerConfigService:
-        return CrawlerConfigService(
-            read_overrides=self.read_overrides,
-            write_overrides=self.write_overrides,
-            deep_merge=self.deep_merge,
-            sanitize_ui_config_tree=self.sanitize_ui_config_tree,
-            load_ui_config=self.load_ui_config,
-            default_config_from_env=self.default_config_from_env,
-            resp_ok=self.resp_ok,
-        )
+    async def get_pool(self, *, request: Request) -> Any:
+        pool = getattr(request.app.state, "crawler_db_pool", None)
+        if pool is not None:
+            return pool
 
-    def status_service(self) -> CrawlerStatusService:
-        return CrawlerStatusService(
-            context=self.handler_context(),
-            maybe_await=self.maybe_await,
-            load_crawler_config_snapshot=self.load_crawler_config_snapshot,
-            query_db_health=self.query_db_health,
-            load_web_access_report=self.load_web_access_report,
-            query_cd2_health=self.query_cd2_health,
-            query_circuit_status=self.query_circuit_status,
-            query_subscription_status=self.query_subscription_status,
-            query_queue_status=self.query_queue_status,
-            build_status_response=self.build_status_response,
-            fallback_cron_expr=self.fallback_cron_expr,
-            logger=self.logger,
-        )
+        pool = await self._lazy_init_pool(request=request)
+        if pool is not None:
+            return pool
 
-    def query_service(self) -> CrawlerQueryService:
-        return CrawlerQueryService(
-            context=self.handler_context(),
-            parse_item_id=self.parse_item_id,
-            delivery_tasks_table_exists=self.delivery_tasks_table_exists,
-            parse_items_query=self.parse_items_query,
-            items_query_error_cls=self.items_query_error_cls,
-            query_items_page=self.query_items_page,
-            map_item_row=self.map_item_row,
-            build_items_response=self.build_items_response,
-            utc_now=self.utc_now,
-            logger=self.logger,
-        )
+        raise CrawlerRuntimeNotReadyError(hint=self._build_not_ready_hint())
 
-    def plan_service(self) -> CrawlerPlanService:
-        return CrawlerPlanService(
-            context=self.handler_context(),
-            read_overrides=self.read_overrides,
-            write_overrides=self.write_overrides,
-            deep_merge=self.deep_merge,
-        )
+    async def _lazy_init_pool(self, *, request: Request) -> Any:
+        pool = None
+        try:
+            cfg = self.context.load_crawler_config()
+            db_path = str(getattr(cfg, "db_path", "") or "").strip()
+            if not db_path:
+                return None
 
-    def subscription_service(self) -> CrawlerSubscriptionService:
-        return CrawlerSubscriptionService(context=self.handler_context())
+            try:
+                pool = await self.context.create_sqlite_pool(db_path, min_size=1, max_size=4)
+            except self.context.sqlite_unavailable_error_cls:
+                return None
 
-    def delivery_service(self) -> CrawlerDeliveryService:
-        return CrawlerDeliveryService(
-            context=self.handler_context(),
-            delivery_tasks_table_exists=self.delivery_tasks_table_exists,
-            parse_item_id=self.parse_item_id,
-        )
+            await self._run_ddl_best_effort(pool)
+            request.app.state.crawler_db_pool = pool
+            return pool
+        except Exception:
+            return None
 
-    def run_service(self) -> CrawlerRunService:
-        return CrawlerRunService(
-            context=self.handler_context(),
-            read_overrides=self.read_overrides,
-        )
+    async def _run_ddl_best_effort(self, pool: Any) -> None:
+        try:
+            await self.context.run_ddl(pool, self.context.ddl_path)
+        except Exception as e:
+            self.context.warn(
+                "⚠️ crawler DDL 初始化失败（已忽略，部分功能可能不可用）。：详情见字段。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
+                建议="若需要订阅/投递/任务功能，请确保 SQLite 数据目录可写。",
+                exc=e,
+            )
+
+    def _build_not_ready_hint(self) -> dict[str, Any]:
+        try:
+            settings = self.context.get_settings()
+            cfg = self.context.load_crawler_config()
+            return {
+                "APP_ROLE": str(getattr(settings, "APP_ROLE", "") or ""),
+                "CRAWLER_ENABLED": bool(getattr(cfg, "enabled", False)),
+                "CRAWLER_DB_PATH_set": bool(str(getattr(cfg, "db_path", "") or "").strip()),
+                "tip": "确保 APP_ROLE=all/worker 且 CRAWLER_DB_PATH 指向可写 SQLite 文件；否则 crawler 无法创建连接池。",
+            }
+        except Exception as e:
+            self.context.warn(
+                "⚠️ crawler DB pool 未就绪：无法读取详细自检信息。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
+                建议="请检查是否启动了 worker 角色，以及 CRAWLER_DB_PATH / SQLite 文件权限是否可用。",
+                exc=e,
+            )
+            return {"tip": "crawler DB pool 未就绪：请检查是否启动了 worker 角色，以及 CRAWLER_DB_PATH / SQLite 文件权限是否可用。"}
+
+
+def build_crawler_runtime_bootstrap() -> CrawlerRuntimeBootstrap:
+    from crawler.config import load_crawler_config
+    from crawler.db.sqlite import SQLiteUnavailable, create_sqlite_pool, run_ddl
+    from settings.runtime import get_settings
+
+    ddl_path = Path(__file__).resolve().parents[2] / "crawler" / "db" / "ddl_sqlite.sql"
+    return CrawlerRuntimeBootstrap(
+        load_crawler_config=load_crawler_config,
+        get_settings=get_settings,
+        sqlite_unavailable_error_cls=SQLiteUnavailable,
+        create_sqlite_pool=create_sqlite_pool,
+        run_ddl=run_ddl,
+        warn=biz.warn,
+        ddl_path=ddl_path,
+    )

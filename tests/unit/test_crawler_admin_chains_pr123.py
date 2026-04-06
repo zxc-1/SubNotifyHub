@@ -237,6 +237,30 @@ def test_runs_list_detail_jobs_chain(client: TestClient, monkeypatch):
     assert body["data"]["jobs"][0]["id"] == "j1"
 
 
+def test_run_detail_returns_404_when_missing(client: TestClient, monkeypatch):
+    _patch_get_pool_ok(monkeypatch)
+
+    import crawler.runs.store as run_store
+
+    async def _get_run(_pool, run_id: str):
+        assert run_id == "missing"
+        return None
+
+    monkeypatch.setattr(run_store, "get_run", _get_run)
+
+    r = client.get("/admin/crawler/runs/missing")
+    assert r.status_code == 404
+    obj = r.json()
+    if "detail" in obj and isinstance(obj.get("detail"), dict):
+        assert obj["detail"]["error"] == "RUN_NOT_FOUND"
+        assert obj["detail"]["run_id"] == "missing"
+    else:
+        assert obj.get("success") is False
+        msg = str((obj.get("error") or {}).get("message") or "")
+        assert "RUN_NOT_FOUND" in msg
+        assert "missing" in msg
+
+
 def test_subscriptions_crud_and_scan_chain(client: TestClient, monkeypatch):
     _patch_get_pool_ok(monkeypatch)
 
@@ -444,3 +468,19 @@ def test_returns_503_with_hint_when_db_pool_not_ready(client: TestClient, monkey
             msg = str((obj.get("error") or {}).get("message") or "")
             assert "crawler DB pool not ready" in msg
             assert "hint" in msg
+
+
+def test_run_once_returns_503_with_hint_when_db_pool_not_ready(client: TestClient, monkeypatch):
+    _patch_get_pool_503(monkeypatch)
+
+    r = client.post("/admin/crawler/run_once")
+    assert r.status_code == 503, (r.status_code, r.text)
+
+    obj = r.json()
+    if "detail" in obj and isinstance(obj.get("detail"), dict):
+        assert "hint" in obj["detail"]
+    else:
+        assert obj.get("success") is False
+        msg = str((obj.get("error") or {}).get("message") or "")
+        assert "crawler DB pool not ready" in msg
+        assert "hint" in msg

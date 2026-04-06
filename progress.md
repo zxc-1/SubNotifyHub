@@ -3230,3 +3230,104 @@
 |---------|--------|--------|
 | `PYTHONPATH=. .venv/bin/python3.12 -m ruff check .` | failed（预期红灯；命中 5 个 import hygiene hotspot，共 6 个问题） / passed | ✓ |
 | `PYTHONPATH=. .venv/bin/python3.12 -m pytest -q` | passed（附带 `integration.py` 既有 `DeprecationWarning` 2 条） | ✓ |
+
+## Session: 2026-04-05（Crawler run handler follow-ups 联合计划）
+
+### Phase 1: Skills / 上下文 / worktree 对齐
+- **Status:** complete
+- Actions taken:
+  - 读取并按当前任务使用相关 skills：
+    - `using-superpowers`
+    - `brainstorming`
+    - `planning-with-files`
+    - `writing-plans`
+    - `subagent-driven-development`
+    - `dispatching-parallel-agents`
+  - 确认本轮工作目录：
+    - `/Users/dala/Desktop/项目/0322/SubNotifyHub/.worktrees/hotspot-governance-t1t2`
+  - 确认分支：
+    - `codex/hotspot-governance-t1t2`
+  - 确认 worktree 干净
+  - 读取现有 `task_plan.md / findings.md / progress.md`
+  - 读取联合 spec：
+    - `docs/superpowers/specs/2026-04-05-crawler-run-handler-followups-design.md`
+- Current outcome:
+  - 本轮实现前置条件已对齐，可以按既有 approved spec 写联合计划
+
+### Phase 2: 联合 implementation plan 编写与 review loop
+- **Status:** complete
+- Actions taken:
+  - 新建联合计划：
+    - `docs/superpowers/plans/2026-04-05-crawler-run-handler-followups.md`
+  - 自检计划颗粒度、文件边界、验证命令与 review 顺序
+  - 派发只读 reviewer 子代理审查计划与 spec
+  - 第一轮 reviewer 指出阻塞问题：
+    - `services/cloud115/usecases.py` 的无参 `test_cookie()` 仍被 `admin/routes_config.py:704`、`admin/routes_cloud115.py:20` 调用
+    - 计划如果直接把模块级 `test_cookie` 改成强制显式 cookie，会让现有 admin route 兼容策略失焦
+  - 按 reviewer 反馈修计划：
+    - 明确采用“显式 probe helper + 无参兼容 wrapper”方案
+    - 将 `admin/routes_config.py`、`admin/routes_cloud115.py` 列为只读参考文件
+    - 在 Task 2 中补写：
+      - 显式 cookie 链路不回退 settings 的 service-level regression
+      - 无参 wrapper 继续兼容 admin route 的 regression
+  - 使用同一 reviewer 做整份计划复审
+  - reviewer 结论：`Approved`
+  - 关闭已完成 reviewer 子代理，避免闲置
+- Current outcome:
+  - 联合计划已按 superpowers 标准通过 review
+  - 下一步可以正式进入 Task 1 `run_plan_once`
+
+## Test / Command Results（2026-04-05 Crawler run handler follow-ups / planning）
+| Command | Actual | Status |
+|---------|--------|--------|
+| `git status --short --branch` | `## codex/hotspot-governance-t1t2` | ✓ |
+| `$(command -v python3 || command -v python) ~/.codex/skills/planning-with-files/scripts/session-catchup.py "$PWD"` | skipped（Codex session catchup 未实现原生解析） | ✓ |
+
+### Phase 3: Task 1 `run_plan_once` 实现、复审与提交
+- **Status:** complete
+- Actions taken:
+  - 派发 implementer 子代理按 TDD 落地 Task 1
+  - 第一轮实现完成后，派发 spec reviewer 与 code quality reviewer
+  - code quality reviewer 指出 2 个 Important 问题：
+    - `crawler.runtime` 局部导入在 `except crawler_runtime.PlanNotFoundError` 场景下可能把原始导入异常盖成 `UnboundLocalError`
+    - 404 用例只手工伪造异常，没有锁住真实 `get_plan() -> None` 执行路径
+  - 将 review 问题回同一个 implementer 修复
+  - 修复后重新跑 spec re-review 与 code quality re-review，二者均通过
+  - 主代理 fresh verification 复跑通过后，仅 stage 本刀 4 个代码/测试文件并提交
+- Current outcome:
+  - `Task 1` 已完成并提交：
+    - `2081f4a` `refactor(crawler): 收口 run_plan_once 异常语义边界`
+  - 当前进入 `Task 2 test_115`
+
+## Test / Command Results（2026-04-05 Task 1 / run_plan_once）
+| Command | Actual | Status |
+|---------|--------|--------|
+| `uv run --no-project --python /opt/homebrew/bin/python3.12 --with-requirements requirements/requirements-dev.txt pytest tests/unit/test_crawler_run_handlers_run_plan_once.py tests/unit/test_crawler_admin_handlers_pr10.py -k 'run_plan_once' -q` | `6 passed` | ✓ |
+| `uv run --no-project --python /opt/homebrew/bin/python3.12 --with-requirements requirements/requirements-dev.txt pytest tests/unit/test_crawler_runs_endpoints_pr2.py tests/unit/test_crawler_admin_chains_pr123.py -k 'run_once' -q` | `3 passed` | ✓ |
+| `uv run --no-project --python /opt/homebrew/bin/python3.12 --with-requirements requirements/requirements-dev.txt pytest tests/contract/test_no_broad_exception_outside_boundaries.py -q` | `6 passed` | ✓ |
+| `git diff --check` | passed | ✓ |
+
+### Phase 4: Task 2 `test_115` 实现、复审与提交
+- **Status:** complete
+- Actions taken:
+  - 派发 implementer 子代理按 TDD 落地 Task 2
+  - 第一轮实现完成后，派发 spec reviewer 与 code quality reviewer
+  - code quality reviewer 指出 3 个问题：
+    - `asyncio.gather(..., return_exceptions=True)` 在 Python 3.12 下可能把 `CancelledError` 漏成返回值
+    - `close()` 失败 warning 被静默 suppress，丢失可观测性
+    - service-level 测试只锁 happy path，没有锁住真正变更的失败/取消语义
+  - 将 review 问题回同一个 implementer 修复
+  - 修复后重新跑 spec re-review 与 code quality re-review，二者均通过
+  - 主代理 fresh verification 复跑通过后，仅 stage 本刀 5 个代码/测试文件并提交
+- Current outcome:
+  - `Task 2` 已完成并提交：
+    - `dde18b4` `fix(crawler): 收口 test_115 cookie 解析与 probe 边界`
+  - 本轮联合计划中的两刀代码收口已全部完成
+
+## Test / Command Results（2026-04-05 Task 2 / test_115）
+| Command | Actual | Status |
+|---------|--------|--------|
+| `uv run --no-project --python /opt/homebrew/bin/python3.12 --with-requirements requirements/requirements-dev.txt pytest tests/unit/test_crawler_run_handlers_115.py tests/unit/test_crawler_admin_handlers_pr10.py tests/unit/test_cloud115_usecases_test_cookie.py -k 'test_115 or test_cookie' -q` | `..`（命令退出码 `0`） | ✓ |
+| `uv run --no-project --python /opt/homebrew/bin/python3.12 --with-requirements requirements/requirements-dev.txt pytest tests/unit/test_crawler_run_handlers_115.py tests/unit/test_cloud115_usecases_test_cookie.py tests/unit/test_cloud115_template_and_usecase_live_prefixes_pr82.py -q` | `..`（命令退出码 `0`） | ✓ |
+| `uv run --no-project --python /opt/homebrew/bin/python3.12 --with-requirements requirements/requirements-dev.txt pytest tests/contract/test_no_broad_exception_outside_boundaries.py -q` | `6 passed` | ✓ |
+| `git diff --check` | passed | ✓ |

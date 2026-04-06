@@ -23,14 +23,17 @@ class CrawlerStatusService:
     fallback_cron_expr: Callable[[], str]
     logger: Any
 
-    async def status(self) -> dict[str, Any]:
-        request = self.context.request
+    async def status(self, *, request: Any | None = None) -> dict[str, Any]:
+        request_obj = request or self.context.request
+        if request_obj is None:
+            raise TypeError("request is required")
+
         config_snapshot = await self.maybe_await(self.load_crawler_config_snapshot())
         db_health = await self.maybe_await(self.query_db_health(config_snapshot))
-        pool = getattr(request.app.state, "crawler_db_pool", None)
+        pool = getattr(request_obj.app.state, "crawler_db_pool", None)
         if pool is None and bool(db_health.get("ok")):
             try:
-                pool = await self.maybe_await(self.context.get_pool(request))
+                pool = await self.maybe_await(self.context.get_pool(request_obj))
             except HTTPException as exc:
                 self.logger.warn(
                     "crawler status 已降级：连接池未就绪，已回退为无池状态，状态查询将继续返回结果。无需操作。",
@@ -38,9 +41,15 @@ class CrawlerStatusService:
                     detail=getattr(exc, "detail", None),
                 )
                 pool = None
+            except Exception as exc:
+                self.logger.warn(
+                    "crawler status 已降级：连接池初始化失败，已回退为无池状态，状态查询将继续返回结果。无需操作。",
+                    exc=exc,
+                )
+                pool = None
 
         cron_expr = str(config_snapshot.get("cron_expr") or self.fallback_cron_expr()).strip() or "*/2 * * * *"
-        web_access_report = await self.maybe_await(self.load_web_access_report(request))
+        web_access_report = await self.maybe_await(self.load_web_access_report(request_obj))
         cd2_health = await self.maybe_await(self.query_cd2_health(config_snapshot, db_health=db_health))
         circuit_status = await self.maybe_await(self.query_circuit_status())
         subscription_status = await self.maybe_await(self.query_subscription_status(pool, cron_expr=cron_expr))

@@ -13,6 +13,10 @@ from core.exceptions.base import ExternalServiceError
 from core.logging import get_biz_logger
 from core.suppress import suppress
 from core.time_utils import utc_now
+from services.crawler import query_service as crawler_query_service
+from services.crawler import runtime_bootstrap as crawler_runtime_bootstrap
+from services.crawler.config_service import CrawlerConfigService
+from services.crawler.handler_context import CrawlerConfigHandlerContext, CrawlerHandlerContext
 from services.crawler.item_query_handlers import (
     ItemsQueryError,
 )
@@ -28,7 +32,7 @@ from services.crawler.item_query_handlers import (
 from services.crawler.item_query_handlers import (
     query_items_page as _query_items_page,
 )
-from services.crawler.runtime_bootstrap import CrawlerRuntimeBootstrap
+from services.crawler.query_service import CrawlerQueryService
 from services.crawler.status_query_handlers import (
     build_status_response as _build_status_response,
 )
@@ -38,6 +42,7 @@ from services.crawler.status_query_handlers import (
 from services.crawler.status_query_handlers import (
     query_subscription_status as _query_subscription_status,
 )
+from services.crawler.status_service import CrawlerStatusService
 
 biz = get_biz_logger(__name__)
 
@@ -304,62 +309,11 @@ def _write_overrides(new_overrides: dict[str, Any]) -> None:
 
 
 async def _get_pool(request: Request):
-    pool = getattr(request.app.state, "crawler_db_pool", None)
-    if pool is None:
-        # Lazy-init DB pool for admin API (so crawler can be 'disabled' by default).
-        try:
-            from crawler.config import load_crawler_config
-            from crawler.db.sqlite import SQLiteUnavailable, create_sqlite_pool, run_ddl
-
-            cfg = load_crawler_config()
-            db_path = str(getattr(cfg, "db_path", "") or "").strip()
-            if db_path:
-                try:
-                    pool = await create_sqlite_pool(db_path, min_size=1, max_size=4)
-                    # 只做一次幂等的 schema 初始化：用于订阅/投递/任务等功能。
-                    try:
-                        from pathlib import Path
-
-                        from crawler.db.sqlite import run_ddl
-
-                        ddl_path = Path(__file__).resolve().parents[2] / "crawler" / "db" / "ddl_sqlite.sql"
-                        await run_ddl(pool, ddl_path)
-                    except Exception as e:
-                        # DDL 失败不应阻断读取 article（管理页）等只读功能；但会影响订阅/投递/任务。
-                        biz.warn(
-                            (
-                                "⚠️ crawler DDL 初始化失败（已忽略，部分功能可能不可用）。：详情见字段。"
-                                "建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。"
-                            ),
-                            建议="若需要订阅/投递/任务功能，请确保 SQLite 数据目录可写。",
-                            exc=e,
-                        )
-                    request.app.state.crawler_db_pool = pool
-                except SQLiteUnavailable:
-                    pool = None
-        except Exception:
-            pool = None
-        try:
-            from crawler.config import load_crawler_config
-            from settings.runtime import get_settings
-
-            s = get_settings()
-            cfg = load_crawler_config()
-            hint = {
-                "APP_ROLE": str(getattr(s, "APP_ROLE", "") or ""),
-                "CRAWLER_ENABLED": bool(getattr(cfg, "enabled", False)),
-                "CRAWLER_DB_PATH_set": bool(str(getattr(cfg, "db_path", "") or "").strip()),
-                "tip": "确保 APP_ROLE=all/worker 且 CRAWLER_DB_PATH 指向可写 SQLite 文件；否则 crawler 无法创建连接池。",
-            }
-        except Exception as e:
-            biz.warn(
-                "⚠️ crawler DB pool 未就绪：无法读取详细自检信息。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
-                建议="请检查是否启动了 worker 角色，以及 CRAWLER_DB_PATH / SQLite 文件权限是否可用。",
-                exc=e,
-            )
-            hint = {"tip": "crawler DB pool 未就绪：请检查是否启动了 worker 角色，以及 CRAWLER_DB_PATH / SQLite 文件权限是否可用。"}
-        raise HTTPException(status_code=503, detail={"error": "crawler DB pool not ready", "hint": hint})
-    return pool
+    bootstrap = crawler_runtime_bootstrap.build_crawler_runtime_bootstrap()
+    try:
+        return await bootstrap.get_pool(request=request)
+    except crawler_runtime_bootstrap.CrawlerRuntimeNotReadyError as e:
+        raise HTTPException(status_code=503, detail={"error": "crawler DB pool not ready", "hint": e.hint}) from e
 
 
 async def _maybe_await(value: Any) -> Any:
@@ -711,40 +665,12 @@ class CrawlerAdminUsecase:
         """
         return await _pool_table_exists(pool, schema="crawler", table="crawler_delivery_tasks")
 
-    def _handler_context(self):
-        return self._runtime_bootstrap().handler_context()
-
-    def _runtime_bootstrap(self) -> CrawlerRuntimeBootstrap:
-        return CrawlerRuntimeBootstrap(
+    def _handler_context(self) -> CrawlerHandlerContext:
+        return CrawlerHandlerContext(
             request=self.request,
             get_pool=_get_pool,
             resp_ok=_resp_ok,
             resp_err=_resp_err,
-            maybe_await=_maybe_await,
-            read_overrides=_read_overrides,
-            write_overrides=_write_overrides,
-            deep_merge=_deep_merge,
-            sanitize_ui_config_tree=_sanitize_ui_config_tree,
-            load_ui_config=_load_ui_config,
-            default_config_from_env=_default_config_from_env,
-            load_crawler_config_snapshot=load_crawler_config_snapshot,
-            query_db_health=query_db_health,
-            load_web_access_report=_load_web_access_report,
-            query_cd2_health=query_cd2_health,
-            query_circuit_status=query_circuit_status,
-            query_subscription_status=query_subscription_status,
-            query_queue_status=query_queue_status,
-            build_status_response=build_status_response,
-            fallback_cron_expr=lambda: env_str("CRAWLER_SUBS_CRON", "*/2 * * * *").strip() or "*/2 * * * *",
-            logger=biz,
-            parse_item_id=self._parse_item_id,
-            delivery_tasks_table_exists=self._delivery_tasks_table_exists,
-            parse_items_query=parse_items_query,
-            items_query_error_cls=ItemsQueryError,
-            query_items_page=query_items_page,
-            map_item_row=map_item_row,
-            build_items_response=build_items_response,
-            utc_now=utc_now,
         )
 
     def _handler_common(self) -> dict[str, Any]:
@@ -780,34 +706,102 @@ class CrawlerAdminUsecase:
         return deps
 
     def _config_handler_deps(self) -> dict[str, Any]:
-        bootstrap = self._runtime_bootstrap()
+        context = CrawlerConfigHandlerContext(
+            read_overrides=_read_overrides,
+            write_overrides=_write_overrides,
+            deep_merge=_deep_merge,
+            sanitize_ui_config_tree=_sanitize_ui_config_tree,
+            load_ui_config=_load_ui_config,
+        )
+        service = CrawlerConfigService(
+            context=context,
+            default_config_from_env=_default_config_from_env,
+            resp_ok=_resp_ok,
+        )
         return {
-            "context": bootstrap.handler_context(),
-            "config_service": bootstrap.config_service(),
+            "context": context,
+            "service": service,
+            "config_service": service,
         }
 
-    def _status_service(self):
-        return self._runtime_bootstrap().status_service()
+    def _status_service(self) -> CrawlerStatusService:
+        return CrawlerStatusService(
+            context=self._handler_context(),
+            maybe_await=_maybe_await,
+            load_crawler_config_snapshot=load_crawler_config_snapshot,
+            query_db_health=query_db_health,
+            load_web_access_report=_load_web_access_report,
+            query_cd2_health=query_cd2_health,
+            query_circuit_status=query_circuit_status,
+            query_subscription_status=query_subscription_status,
+            query_queue_status=query_queue_status,
+            build_status_response=build_status_response,
+            fallback_cron_expr=lambda: env_str("CRAWLER_SUBS_CRON", "*/2 * * * *").strip() or "*/2 * * * *",
+            logger=biz,
+        )
 
-    def _query_service(self):
-        return self._runtime_bootstrap().query_service()
+    def _query_service(self) -> CrawlerQueryService:
+        return crawler_query_service.build_crawler_query_service(
+            request=self.request,
+            get_pool=_get_pool,
+            resp_ok=_resp_ok,
+            resp_err=_resp_err,
+            delivery_tasks_table_exists=self._delivery_tasks_table_exists,
+            parse_item_id=self._parse_item_id,
+            parse_items_query=parse_items_query,
+            items_query_error_cls=ItemsQueryError,
+            query_items_page=query_items_page,
+            map_item_row=map_item_row,
+            build_items_response=build_items_response,
+            utc_now=utc_now,
+            logger=biz,
+        )
 
     def _plan_service(self):
-        return self._runtime_bootstrap().plan_service()
+        from services.crawler.plan_service import CrawlerPlanService
+
+        return CrawlerPlanService(
+            context=self._handler_context(),
+            read_overrides=_read_overrides,
+            write_overrides=_write_overrides,
+            deep_merge=_deep_merge,
+        )
 
     def _subscription_service(self):
-        return self._runtime_bootstrap().subscription_service()
+        from services.crawler.subscription_handlers import CrawlerSubscriptionService
+
+        return CrawlerSubscriptionService(context=self._handler_context())
 
     def _delivery_service(self):
-        return self._runtime_bootstrap().delivery_service()
+        from services.crawler.delivery_handlers import CrawlerDeliveryService
+
+        return CrawlerDeliveryService(
+            context=self._handler_context(),
+            delivery_tasks_table_exists=self._delivery_tasks_table_exists,
+            parse_item_id=self._parse_item_id,
+        )
 
     def _run_service(self):
-        return self._runtime_bootstrap().run_service()
+        from services.crawler.run_handlers import CrawlerRunService
+
+        return CrawlerRunService(
+            context=self._handler_context(),
+            read_overrides=_read_overrides,
+        )
 
     def _query_handler_deps(self) -> dict[str, Any]:
+        service = self._query_service()
         return {
             "request": self.request,
-            "query_service": self._query_service(),
+            "service": service,
+            "query_service": service,
+        }
+
+    def _run_query_handler_deps(self) -> dict[str, Any]:
+        return {
+            "request": self.request,
+            "get_pool": _get_pool,
+            "resp_ok": _resp_ok,
         }
 
     # -------- plans (Step2 PR1) --------
@@ -887,19 +881,19 @@ class CrawlerAdminUsecase:
         return await run_handlers.run_plan_once(run_service=self._run_service(), plan_id=plan_id)
 
     async def list_runs(self, *, plan_id: str | None = None, limit: int = 50, offset: int = 0) -> dict[str, Any]:
-        from services.crawler import run_handlers
+        from services.crawler import run_query_handlers
 
-        return await run_handlers.list_runs(run_service=self._run_service(), plan_id=plan_id, limit=limit, offset=offset)
+        return await run_query_handlers.list_runs(plan_id=plan_id, limit=limit, offset=offset, **self._run_query_handler_deps())
 
     async def get_run(self, *, run_id: str) -> dict[str, Any]:
-        from services.crawler import run_handlers
+        from services.crawler import run_query_handlers
 
-        return await run_handlers.get_run(run_service=self._run_service(), run_id=run_id)
+        return await run_query_handlers.get_run(run_id=run_id, **self._run_query_handler_deps())
 
     async def list_run_jobs(self, *, run_id: str, limit: int = 200, offset: int = 0) -> dict[str, Any]:
-        from services.crawler import run_handlers
+        from services.crawler import run_query_handlers
 
-        return await run_handlers.list_run_jobs(run_service=self._run_service(), run_id=run_id, limit=limit, offset=offset)
+        return await run_query_handlers.list_run_jobs(run_id=run_id, limit=limit, offset=offset, **self._run_query_handler_deps())
 
     async def validate_cron(self, expr: str) -> dict[str, Any]:
         from services.crawler import run_handlers
