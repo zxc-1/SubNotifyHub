@@ -1,675 +1,263 @@
-# SubNotifyHub Hotspot Governance Rollout Plan
+# Hotspot Governance 0406 Follow-up Implementation Plan
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** 在不打破现有兼容契约、admin/API 返回 shape、strict hotspot 和 live-path 的前提下，把热点治理从“文档约束”推进为“可合并、可回滚、可验收的 15 个 PR 波次”。
+**Goal:** 在不改写 `0405` 主线总纲的前提下，把 `0406` 的两段代码修正内容收进一份正式 plan：第一执行带处理 `Crawler Pipeline`、`TG 分享入口`、`Cloak Backend`，第二执行带处理 `NQ-01 ~ NQ-10` next-wave 修正包。
 
-**Architecture:** 先收紧 merge gate，再为每个热点补“测试锁”，最后做“薄 façade + 明确边界 + 新模块承接”拆分。执行顺序以文末 `Merge Order` 为准，固定为 `Guardrails -> Crawler -> Crawler Pipeline -> Parser -> TG Share Entry -> Forward Bridge -> Dedup Factory -> Cloak Backend`；Task 编号保留原始主线连续性，Top 20 深读新增波次增补在文末。跨波次排队和下一轮扩展治理项统一转移到独立文档 `docs/superpowers/plans/2026-04-06-hotspot-governance-overall-roadmap.md`。
+**Architecture:** 本计划只保留一个正式执行入口，但内部明确分成两段。第一段处理已升格的 follow-up 热点，统一采用“先行为锁、再 owner 收口”的两步法；第二段吸收原 `NQ-01 ~ NQ-10` consolidated rollout，把影子实现清退、交互工作流测试锁、TMDB 深水区治理、dashboard degraded-path 和后台任务拆分继续保留在同一份正式 plan 里。执行时统一配合 `@superpowers:test-driven-development` 与 `@superpowers:verification-before-completion`；合并的是入口，不是写集，代码仍必须按子域拆分 PR。
 
-**Tech Stack:** Python 3.12, FastAPI, pytest, Ruff, pyright, repo-local guardrails scripts
-**Execution Environment:** 先在仓库根目录准备开发环境：`python3.12 -m venv .venv && source .venv/bin/activate && python -m pip install -r requirements/requirements-dev.txt`。下文默认命令都在该环境中执行。
+**Tech Stack:** Python 3.12, FastAPI, pytest, Ruff, Pyright, repo-local guardrails scripts
 
 ---
 
-## Baseline
+## Scope
 
-- 仓库当前约 `807` 个 Python 文件、约 `148168` 行 Python 代码。
-- `tools/baselines/broad_exception_paths.txt` 当前有 `298` 条 broad-exception 基线。
-- 现有热点一手量化信号：
-  - `services/crawler/usecases.py`：`1063` 行、`12` 处 broad catch。
-  - `tg_bot/common/parser.py::parse_incoming_text`：`338` 行、复杂度 `66`。
-  - `tg_bot/common/parser_share.py::_extract_valid_share_urls`：`232` 行、文件内 `20` 处 broad catch。
-  - `forward_bridge/subscriptions_tasks.py::_create_mediahelp_sub_task_impl`：`531` 行、复杂度 `50`。
-  - `services/dedup/factory.py`：`513` 行、`17` 处 broad catch。
-- 已有治理资产并不弱：`.github/workflows/ci.yml`、`.pre-commit-config.yaml`、`tools/check_modularity.py`、`tools/check_layering.py`、`tools/scan_swallowed_exceptions.py`、`tests/contract/test_no_broad_exception_outside_boundaries.py`、`docs/GOVERNANCE_LEDGER.md`、`docs/CI_LAYERED_STRATEGY.md` 都已存在。
-- 当前最大流程缺口：
-  - `docs/**` / `*.md` 改动会绕过 PR workflow。
-  - broad-exception contract 存在，但还没进现行 PR contract gate。
-  - `tools/check_layering_imports.py` 已有脚本，但没接进 CI / pre-commit。
+- 主线真相源仍然是：
+  - `docs/superpowers/specs/2026-04-05-hotspot-governance-design.md`
+  - `docs/superpowers/plans/2026-04-05-hotspot-governance-rollout.md`
+- 本计划是合法的 follow-up implementation plan，不是第二套主计划。
+- 默认在仓库根目录执行，命令默认使用 `.venv/bin/python3.12`。
+- 本计划统一收口 `0406` 的两段代码修正内容：
+  - 升格热点波次：`Crawler Pipeline`、`TG 分享入口`、`Cloak Backend`
+  - next-wave 修正包：`NQ-01 ~ NQ-10`
+- 所有任务都必须遵守：
+  - 先红测，再最小实现，再回归，再提交
+  - 不借拆分之名把新逻辑继续灌回旧热点
+  - 同一轮不要跨子域混写
+  - 开工前先核对下文 `Gate Alignment` 与 `Shared Write-Set Serialization`；不满足启动条件时，必须停回 review
 
-## Top 20 Deep-Read Delta
+## 当前状态快照
 
-- 新晋主计划热点：
-  - `crawler/pipeline/run_job.py`：从 crawler 子模块上升为独立治理波次，重点是阶段编排、游标一致性、失败回滚语义。
-  - `tg_bot/features/share/callbacks.py`：从 share 辅助热点上升为主计划，必须与 `tg_bot/app/router.py`、`tg_bot/features/share/resolve_no_tmdb.py` 作为同一 `TG 分享入口` 簇治理。
-  - `web_access/executors/stealth_backends/cloak_backend.py`：从 deferred candidate 上升为主计划，不能继续放到下一轮。
-- 现有阶段必须扩围：
-  - `Parser` 波次必须显式覆盖 `tg_bot/app/parse_urls.py`，把 `telegra`、离线直达、`HDHive` 辅助入口都纳入 corpus 和 split 范围。
-  - `Crawler` 主线之外，需要单列 `crawler/pipeline/run_job.py` 的测试锁与拆分波次，避免 `services/crawler/usecases.py` 变薄后，编排泥球转移到 pipeline。
-- `TG 分享入口` 结论：
-  - `tg_bot/app/router.py`、`tg_bot/features/share/resolve_no_tmdb.py`、`tg_bot/features/share/callbacks.py` 共享一条提交流程与订阅回流链路，必须成簇治理，不能各拆各的。
-  - `tg_bot/common/parser_share.py` 仍算 parser helper 级热点，保持并入 parser 波次，不单独插队。
-- 二级观察结论：
-  - `application/usecases/share_resolver/tmdb_lookup_parts.py`、`application/usecases/share_resolver/flow_candidate_helpers.py` 继续挂在既有 `share_resolver / TMDB` 热点簇下，不单开新阶段。
-  - `tg_bot/features/crawler/handlers.py`、`tg_bot/features/mediahelp/handlers.py`、`tg_bot/app/dispatcher.py`、`tg_bot/app/handlers_cloud115.py`、`services/dashboard/usecases.py` 维持 backlog/watchlist 管理。
-- 护栏盲区必须入账：
-  - 当前 broad-exception contract 的扫描根只覆盖 `services/`、`application/usecases/`、`web_access/executors/`，对 `tg_bot/app/*` 与 `core/*` 仍是盲区。
-  - 本轮不强行扩大扫描面，但必须在 `docs/GOVERNANCE_LEDGER.md` / 相关治理文档里明确记录这个限制，避免出现“contract 绿了就等于全仓干净”的误判。
+> 本节记录 `2026-04-06` 基于仓库静态核对得到的当前状态，用于避免把本计划的目标态误读成“已修复现状”。状态标签仅表示当前落地程度，不改变 gate、审批或执行顺序要求。
 
-## Gate Persistence Rule
+| Task | 当前状态 | 当前结论 |
+| --- | --- | --- |
+| `Task 1` | `部分存在` | 已有 discover helper 单测，但未补 `stage trace / cursor snapshot / rollback` integration 行为锁。 |
+| `Task 2` | `部分存在` | detail stage flow 已拆到独立文件，但 `run_job.py` 仍持有 runtime / cursor owner，新增 owner 文件未创建。 |
+| `Task 3` | `存在` | 分享入口 workflow contract 测试未补，`router.py` / `callbacks.py` / `resolve_no_tmdb.py` 仍共持主流程。 |
+| `Task 4` | `存在` | `share_submit_workflow.py`、`share_subscription_gateway.py`、`share_entry_context.py` 均未创建。 |
+| `Task 5` | `部分存在` | 已有部分 cloak unit tests，但 integration flow test 未落，失败语义锁仍不完整。 |
+| `Task 6` | `存在` | `cloak_backend.py` 仍同时承担 challenge / session / navigation 细节，3 个 owner 文件未创建。 |
+| `Task 7` | `存在` | `handlers_cloud115.py` 与 `dispatcher.py` 仍双轨持有 offline submit 流程，contract / integration test 未建。 |
+| `Task 8` | `部分存在` | `dispatch_*` 已拆分，但 `dispatcher.py` 仍保留下载、审计和 runner 细节，入口 contract test 未建。 |
+| `Task 9` | `存在` | HTTP / DB handler 仍各自维护 runtime template，共享模板与 parity / policy 测试未创建。 |
+| `Task 10` | `存在` | TG crawler workflow contract 测试缺失，现有测试仍以 package / delegate 取向为主。 |
+| `Task 11` | `存在` | MediaHelp workflow contract 测试缺失，菜单 / detail / execute 编排仍集中在 `handlers.py`。 |
+| `Task 12` | `部分存在` | 已有 hint budget / short-circuit 机制，但缺专用 detail budget 与 contract 测试。 |
+| `Task 13` | `部分存在` | payload builder / parser 已部分落地，但调用方仍广泛传递 `dict[str, Any]`，contract test 未建。 |
+| `Task 14` | `基本已缓解` | `partial / degraded_components` 主体已存在，仍缺 `stats / chart` 两组测试矩阵。 |
+| `Task 15` | `存在` | `HDHive` 仍是单文件长循环编排，planner / lock / executor 文件与 workflow test 未建。 |
+| `Task 16` | `部分存在` | `logging_setup.py` 已有 fail-open warn，但 diagnostics owner 与专用 fallback test 未建。 |
 
-- `Task 1` 不只负责把治理 gate 接进 PR，还要建立 promoted hotspot registry，把以下热点纳入 repo-local strict hotspot bundle / 台账追踪：
-  - `services/crawler/usecases.py`
-  - `crawler/pipeline/run_job.py`
-  - `tg_bot/common/parser.py`
-  - `tg_bot/common/parser_share.py`
-  - `tg_bot/app/parse_urls.py`
-  - `tg_bot/app/router.py`
-  - `tg_bot/features/share/callbacks.py`
-  - `tg_bot/features/share/resolve_no_tmdb.py`
-  - `forward_bridge/subscriptions_tasks.py`
-  - `services/dedup/factory.py`
-  - `web_access/executors/stealth_backends/cloak_backend.py`
-- promoted hotspot 在对应拆分波次完成前可以先以 advisory / baseline 方式挂账，但不能游离在 CI / pre-commit / ledger 之外。
-- 每个“拆分类 PR”（`PR-G3`、`PR-G5`、`PR-G7`、`PR-G9`、`PR-G11`、`PR-G13`、`PR-G15`）都必须同步刷新 strict hotspot bundle 与治理台账，把对应热点从 advisory 提升为 hard-fail 或等价强约束，避免治理完成后下一轮回潮。
+## Execution Bands
+
+1. 第一执行带：`Task 1 ~ Task 6`
+2. 第二执行带：`Task 7 ~ Task 16`
+
+说明：`执行带` 只表示文档组织顺序，不等于“当前默认可立即开工”；实际开工资格以 `Gate Alignment`、显式例外批准和共享写集串行关系为准。
+
+## Gate Alignment
+
+| Tasks | 范围 | gate / 例外 | 启动条件 |
+| --- | --- | --- | --- |
+| `Task 1 ~ Task 2` | `Crawler Pipeline` | `Gate A` | 当前波次默认可执行；必须先补行为锁，再收口 owner。 |
+| `Task 10` | `TG Crawler` workflow 锁 | `Gate A` | 只允许锁 crawler 交互工作流，不得扩写到 parser / dispatcher 主入口。 |
+| `Task 5 ~ Task 6`、`Task 9`、`Task 15 ~ Task 16` | `Cloak Backend` 与隔离 infra 子域 | `Gate A exception` | 仅当 `owner code write set` 保持在各自隔离子域内，且不触碰 `parser / forward_bridge / dedup` 热点文件时允许开工；`ancillary write set` 仅允许测试文件、审批记录文件与必要文档锚点，一旦 `owner code write set` 扩张，必须停回 review。 |
+| `Task 3 ~ Task 4`、`Task 7 ~ Task 8`、`Task 11 ~ Task 13` | TG 入口 / dispatcher / share resolver / mediahelp | `Gate B` | 不得早于 `Parser` gate 解锁；若需提前执行，必须有显式 follow-up exception。 |
+| `Task 14` | dashboard degraded-path | `Gate C opportunistic only` | 只允许在 `Forward Bridge` 阶段已解锁、且相关工作已触碰 dashboard 路径时顺带补齐；不得 standalone kickoff。 |
+| dedup 主治理 | 无 | `Gate D` | 本 plan 不包含任何 `Dedup Factory` 主治理 task；若写集扩展到 dedup 主体，必须回到 `0405` 主线 review。 |
+
+## Exception Record Requirement
+
+- 所有 `Gate A exception`、在当前 `0405` 真相源未明示解锁前的 `early Gate B execution`、`Task 14 standalone` 以及 conflict resolution，都必须先落一条仓库内可追溯记录，不能靠口头同意。
+- 记录位置：
+  - `docs/GOVERNANCE_LEDGER.md` 的 `## 0406 Follow-up Exceptions（模板）` 区段
+  - 对应 task 下必须补一行 `Approval record:`，回填 ledger 条目标题；若审批依据来自 review 结论、PR 或 commit，则统一写进该 ledger 条目的 `evidence link`
+- 最小字段：
+  - `task id / task name`
+  - `approval type`
+  - `approved by`
+  - `approval date`
+  - `owner code write set`
+  - `ancillary write set`
+  - `stop condition / rollback trigger`
+  - `evidence link`
+- 没有记录时，执行者必须视为“未获批”，不得启动对应 task。
+- 对 `Gate A exception`，测试文件、`docs/GOVERNANCE_LEDGER.md` 记录与必要文档锚点属于允许的 `ancillary write set`；它们可以越出 owner 子域，但不得承载新业务逻辑。
+
+## Shared Write-Set Serialization
+
+- `Task 3 / 4 / 7` 共享 `tg_bot/app/router.py`；必须串行推进，不能并行切 PR。
+- `Task 3 -> Task 4 -> Task 7 -> Task 8` 是 TG 入口主链的强制串行顺序：必须先锁分享入口工作流，再收口分享入口 owner，再稳定离线提交 contract，最后才能收紧 dispatcher 入口。
+- `Task 7 / 8` 共享 `tg_bot/app/dispatcher.py` 与 `tg_bot/app/dispatch_*`；`Task 8` 不得早于 `Task 4` 与 `Task 7` 开工或并行切 PR。
+- `Task 12 / 13` 共享 `application/usecases/share_resolver/tmdb_lookup_parts.py`；必须先锁 detail 调用预算，再做 payload builder 显式化。
+- `Task 14` 是机会式 piggyback task；不得用“当前没人改 dashboard”当成提前开工理由。
+- 任一 task 一旦把写集扩展到 `parser / forward_bridge / dedup factory` 主热点，当前 task 视为超界，必须停回 plan review。
 
 ## File Map
 
-- Modify: `.github/workflows/ci.yml`
-- Modify: `.pre-commit-config.yaml`
-- Modify: `docs/CI_LAYERED_STRATEGY.md`
-- Modify: `docs/GOVERNANCE_LEDGER.md`
-- Modify: `docs/MODULE_STRUCTURE.md`
-- Modify: `tests/contract/test_governance_guardrails_contract.py`
-- Modify: `tests/contract/test_docs_compat_ledger_consistency.py`
-- Modify: `tests/unit/test_crawler_usecases_pr3.py`
-- Modify: `tests/unit/crawler/test_crawler_usecases_config_migration.py`
-- Create: `tests/integration/test_crawler_admin_degraded_paths.py`
-- Modify: `tests/unit/crawler/test_run_job_pr3.py`
-- Modify: `tests/unit/crawler/test_run_job_stage_flow_pr11.py`
-- Create: `tests/integration/test_crawler_pipeline_consistency.py`
-- Modify: `services/crawler/usecases.py`
-- Modify: `admin/routes_crawler.py`
-- Modify: `services/crawler/config_handlers.py`
-- Modify: `services/crawler/plan_handlers.py`
-- Modify: `services/crawler/run_handlers.py`
-- Modify: `services/crawler/item_handlers.py`
-- Modify: `services/crawler/subscription_handlers.py`
+### Crawler Pipeline
+
 - Modify: `crawler/pipeline/run_job.py`
-- Create: `tests/unit/test_crawler_usecases_split_guard.py`
 - Modify: `crawler/pipeline/job_prepare_flow.py`
 - Modify: `crawler/pipeline/job_persist_flow.py`
 - Modify: `crawler/pipeline/job_finalize_flow.py`
 - Create: `crawler/pipeline/job_cursor_state.py`
 - Create: `crawler/pipeline/job_stage_runtime.py`
-- Create: `services/crawler/config_service.py`
-- Create: `services/crawler/runtime_bootstrap.py`
-- Create: `services/crawler/status_service.py`
-- Create: `services/crawler/handler_context.py`
-- Modify: `tests/unit/test_share115_parse.py`
-- Modify: `tests/unit/test_hint_text_raw_and_tv_hint.py`
-- Modify: `tests/unit/test_tg_link_routing_policy_v8.py`
-- Modify: `tests/unit/test_common_parser_live_offline_helper_pr117.py`
-- Modify: `tests/unit/test_common_parser_live_hdhive_helper_pr112.py`
-- Modify: `tests/unit/test_common_parser_live_parser_urls_helpers_pr118.py`
-- Create: `tests/contract/test_parser_inbound_corpus_contract.py`
-- Create: `tests/property/test_parser_share_urls_properties.py`
-- Create: `tests/fixtures/parser_inbound_cases.json`
-- Modify: `tg_bot/common/parser.py`
-- Modify: `tg_bot/common/parser_share.py`
-- Modify: `tg_bot/app/dispatch_message.py`
-- Modify: `tg_bot/app/parse_urls.py`
-- Create: `tg_bot/common/inbound_message.py`
-- Create: `tg_bot/common/message_normalizer.py`
-- Create: `tg_bot/common/command_parser.py`
-- Create: `tg_bot/common/share_url_resolver.py`
-- Create: `tg_bot/common/url_classifier.py`
-- Create: `tg_bot/common/hint_extractor.py`
-- Modify: `tests/unit/test_share_callbacks_pr2.py`
-- Create: `tests/unit/test_tg_share_entry_workflow.py`
-- Create: `tests/integration/test_tg_share_entry_flow.py`
+- Test: `tests/unit/crawler/test_run_job_pr3.py`
+- Test: `tests/unit/crawler/test_run_job_stage_flow_pr11.py`
+- Test: `tests/integration/test_crawler_pipeline_consistency.py`
+
+### TG 分享入口
+
 - Modify: `tg_bot/features/share/callbacks.py`
 - Modify: `tg_bot/app/router.py`
 - Modify: `tg_bot/features/share/resolve_no_tmdb.py`
 - Create: `tg_bot/features/share/share_submit_workflow.py`
 - Create: `tg_bot/features/share/share_subscription_gateway.py`
 - Create: `tg_bot/features/share/share_entry_context.py`
-- Modify: `tests/unit/test_forward_bridge_route_delegation_prb.py`
-- Create: `tests/unit/test_forward_bridge_subscription_workflow.py`
-- Create: `tests/integration/test_forward_bridge_subscription_flow.py`
-- Modify: `forward_bridge/subscription_api.py`
-- Modify: `forward_bridge/routes.py`
-- Modify: `forward_bridge/jobs.py`
-- Modify: `forward_bridge/routes_subscription.py`
-- Modify: `forward_bridge/subscriptions_tasks.py`
-- Modify: `forward_bridge/subscriptions_core.py`
-- Modify: `forward_bridge/subscriptions.py`
-- Create: `forward_bridge/payload_normalizer.py`
-- Create: `forward_bridge/mediahelp_gateway.py`
-- Create: `forward_bridge/subscription_repo.py`
-- Create: `forward_bridge/subscription_events.py`
-- Create: `forward_bridge/subscription_workflow.py`
-- Modify: `tests/unit/test_scanner_sources_refactor.py`
-- Create: `tests/unit/test_dedup_factory_lifecycle.py`
-- Create: `tests/integration/test_dedup_factory_consumers.py`
-- Modify: `services/dedup/factory.py`
-- Modify: `services/dedup/api/config.py`
-- Modify: `services/dedup/api/scan.py`
-- Modify: `services/dedup/api/sources.py`
-- Create: `services/dedup/config_provider.py`
-- Create: `services/dedup/client_registry.py`
-- Create: `services/dedup/cloud115_gateway.py`
-- Create: `services/dedup/emby_gateway.py`
-- Create: `services/dedup/bootstrap.py`
-- Modify: `tests/unit/web_access/test_stealth_backends.py`
-- Modify: `tests/unit/web_access/test_cloak_backend_pr3.py`
-- Create: `tests/integration/test_web_access_cloak_backend_flow.py`
+- Test: `tests/unit/test_share_callbacks_pr2.py`
+- Test: `tests/unit/test_tg_share_entry_workflow.py`
+- Test: `tests/integration/test_tg_share_entry_flow.py`
+
+### Cloak Backend
+
 - Modify: `web_access/executors/stealth_backends/cloak_backend.py`
 - Modify: `web_access/executors/stealth_backends/cloak_support.py`
 - Create: `web_access/executors/stealth_backends/cloak_navigation.py`
 - Create: `web_access/executors/stealth_backends/cloak_challenge_state.py`
 - Create: `web_access/executors/stealth_backends/cloak_session_runtime.py`
+- Test: `tests/unit/web_access/test_stealth_backends.py`
+- Test: `tests/unit/web_access/test_cloak_backend_pr3.py`
+- Test: `tests/integration/test_web_access_cloak_backend_flow.py`
 
-### Task 1: PR-G1 Guardrails 收紧
+### NQ-01 Cloud115 Offline Submit
 
-**Files:**
-- Modify: `.github/workflows/ci.yml`
-- Modify: `.pre-commit-config.yaml`
-- Modify: `docs/CI_LAYERED_STRATEGY.md`
-- Modify: `docs/GOVERNANCE_LEDGER.md`
-- Modify: `docs/MODULE_STRUCTURE.md`
-- Modify: `tests/contract/test_governance_guardrails_contract.py`
-- Modify: `tests/contract/test_docs_compat_ledger_consistency.py`
+- Modify: `tg_bot/app/handlers_cloud115.py`
+- Modify: `tg_bot/app/dispatcher.py`
+- Modify: `tg_bot/app/router.py`
+- Modify: `tg_bot/features/type_hub/type_hub_usecase.py`
+- Test: `tests/unit/test_cloud115_offline_submit_contract.py`
+- Test: `tests/integration/test_cloud115_offline_submit_flow.py`
 
-- [ ] **Step 1: 先补失败 contract，锁住新门禁要求**
+### NQ-02 Dispatcher Entry Thinning
 
-```python
-def test_ci_contract_gate_includes_broad_exception_contract() -> None:
-    text = Path(".github/workflows/ci.yml").read_text(encoding="utf-8")
-    assert "tests/contract/test_no_broad_exception_outside_boundaries.py" in text
-
-
-def test_pre_commit_includes_check_layering_imports() -> None:
-    text = Path(".pre-commit-config.yaml").read_text(encoding="utf-8")
-    assert "check-layering-imports" in text
-
-
-def test_governance_docs_do_not_bypass_pr_gate() -> None:
-    text = Path(".github/workflows/ci.yml").read_text(encoding="utf-8")
-    assert "docs/GOVERNANCE_LEDGER.md" not in text.split("paths-ignore:")[-1]
-    assert "docs/CI_LAYERED_STRATEGY.md" not in text.split("paths-ignore:")[-1]
-
-
-def test_governance_docs_flip_change_detection_and_job_conditions() -> None:
-    text = Path(".github/workflows/ci.yml").read_text(encoding="utf-8")
-    assert "docs_only" in text
-    assert "ci_files" in text or "governance_docs" in text
-    assert "tests_fast" in text
-    assert "contract" in text
-
-
-def test_promoted_hotspots_are_registered_for_persistent_tracking() -> None:
-    text = Path("docs/GOVERNANCE_LEDGER.md").read_text(encoding="utf-8")
-    assert "crawler/pipeline/run_job.py" in text
-    assert "tg_bot/app/parse_urls.py" in text
-    assert "tg_bot/app/router.py" in text
-    assert "tg_bot/features/share/callbacks.py" in text
-    assert "tg_bot/features/share/resolve_no_tmdb.py" in text
-    assert "web_access/executors/stealth_backends/cloak_backend.py" in text
-```
-
-- [ ] **Step 2: 跑定向 contract，确认当前会红**
-
-Run: `PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/contract/test_governance_guardrails_contract.py tests/contract/test_docs_compat_ledger_consistency.py`
-Expected: FAIL，原因应指向缺少 `broad-exception contract` 或 `check_layering_imports` 接线。
-
-- [ ] **Step 3: 更新 CI / pre-commit / docs**
-
-要求：
-- `docs/GOVERNANCE_LEDGER.md`、`docs/CI_LAYERED_STRATEGY.md`、`docs/MODULE_STRUCTURE.md` 变更不能再绕过治理 gate。
-- 不能只改 `paths-ignore`；还要一并改 `docs_only` 判定，让治理文档变更能跑 PR contract step。
-- 不能只改 `paths-ignore`；还要一并改 change-detection 输出与 `tests_fast` / contract job 的 `if` 条件。治理文档改动至少要让 `ci_files=true` 或等价的 `governance_docs=true`，保证 PR contract step 真的会跑。
-- PR contract step 增加 `tests/contract/test_no_broad_exception_outside_boundaries.py`。
-- `lint` 与 `pre-commit` 都要接入 `tools.check_layering_imports.py`。
-- promoted hotspot registry 要落到 `docs/GOVERNANCE_LEDGER.md` / `docs/MODULE_STRUCTURE.md` 等可追踪位置，并把 `crawler/pipeline/run_job.py`、`tg_bot/app/parse_urls.py`、`tg_bot/app/router.py`、`tg_bot/features/share/callbacks.py`、`tg_bot/features/share/resolve_no_tmdb.py`、`web_access/executors/stealth_backends/cloak_backend.py` 纳入 repo-local strict hotspot bundle；未完成拆分前允许 advisory / baseline，完成拆分后切到 hard-fail。
-- 不要把 `tools.run_guardrails` 整包塞进 PR gate；只接明确、稳定、不会误伤工作树洁净度的子检查。
-- 在 `docs/GOVERNANCE_LEDGER.md` 或等价治理文档里明确记录 broad-exception contract 目前仍未覆盖 `tg_bot/app/*` 与 `core/*`，把盲区先入账，再决定下一轮是否扩扫描根。
-
-- [ ] **Step 4: 复跑 Guardrails 定向验证**
-
-Run: `PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/contract/test_governance_guardrails_contract.py tests/contract/test_docs_compat_ledger_consistency.py tests/contract/test_no_broad_exception_outside_boundaries.py`
-Expected: PASS
-
-- [ ] **Step 5: 跑静态护栏命令**
-
-Run: `PYTHONPATH=. .venv/bin/python3.12 -m tools.check_layering_imports`
-Expected: PASS
-
-- [ ] **Step 6: 提交**
-
-```bash
-git add .github/workflows/ci.yml .pre-commit-config.yaml docs/CI_LAYERED_STRATEGY.md docs/GOVERNANCE_LEDGER.md docs/MODULE_STRUCTURE.md tests/contract/test_governance_guardrails_contract.py tests/contract/test_docs_compat_ledger_consistency.py
-git commit -m "ci(governance): 收紧热点治理门禁"
-```
-
-### Task 2: PR-G2 Crawler 治理前测试加固
-
-**Files:**
-- Modify: `tests/unit/test_crawler_usecases_pr3.py`
-- Modify: `tests/unit/crawler/test_crawler_usecases_config_migration.py`
-- Create: `tests/integration/test_crawler_admin_degraded_paths.py`
-- Modify: `services/crawler/usecases.py`（仅允许为了测试 seam 做最小调整）
-
-- [ ] **Step 1: 写失败测试，补齐 Crawler IO / degraded 面**
-
-补的场景至少包括：
-- `overrides JSON` 损坏时回退空配置。
-- `_write_overrides` 写失败时保留明确错误语义。
-- `_get_pool` lazy-init / DDL 失败时不把状态接口整崩。
-- `web_access report` 文件缺失或坏 JSON 时走 degraded fallback。
-
-- [ ] **Step 2: 跑定向测试确认会红**
-
-Run: `PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/unit/test_crawler_usecases_pr3.py tests/unit/crawler/test_crawler_usecases_config_migration.py tests/integration/test_crawler_admin_degraded_paths.py`
-Expected: FAIL
-
-- [ ] **Step 3: 只做最小实现修补，不提前大拆**
-
-要求：
-- 允许补 seam、提纯 helper、修正明确 bug。
-- 禁止在这个 PR 里大面积搬模块。
-- 保持 `CrawlerAdminUsecase` 对外返回 shape 不变。
-
-- [ ] **Step 4: 复跑 Crawler 定向测试**
-
-Run: `PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/unit/test_crawler_usecases_pr3.py tests/unit/crawler/test_crawler_usecases_config_migration.py tests/integration/test_crawler_admin_degraded_paths.py`
-Expected: PASS
-
-- [ ] **Step 5: 跑 strict hotspot 静态检查**
-
-Run: `PYTHONPATH=. .venv/bin/python3.12 -m tools.check_modularity --paths services/crawler/usecases.py`
-Expected: 若仍有历史债，可暂存；但不得新增复杂度/体积回归。
-
-- [ ] **Step 6: 提交**
-
-```bash
-git add tests/unit/test_crawler_usecases_pr3.py tests/unit/crawler/test_crawler_usecases_config_migration.py tests/integration/test_crawler_admin_degraded_paths.py services/crawler/usecases.py
-git commit -m "test(crawler): 补齐治理前降级与 IO 行为锁"
-```
-
-### Task 3: PR-G3 Crawler 薄 Façade 拆分
-
-**Files:**
-- Modify: `services/crawler/usecases.py`
-- Modify: `admin/routes_crawler.py`
-- Modify: `services/crawler/config_handlers.py`
-- Modify: `services/crawler/plan_handlers.py`
-- Modify: `services/crawler/run_handlers.py`
-- Modify: `services/crawler/item_handlers.py`
-- Modify: `services/crawler/subscription_handlers.py`
-- Create: `tests/unit/test_crawler_usecases_split_guard.py`
-- Create: `services/crawler/config_service.py`
-- Create: `services/crawler/runtime_bootstrap.py`
-- Create: `services/crawler/status_service.py`
-- Create: `services/crawler/handler_context.py`
-
-- [ ] **Step 1: 先写结构性回归测试**
-
-Create: `tests/unit/test_crawler_usecases_split_guard.py`
-
-```python
-def test_crawler_usecases_keeps_thin_facade() -> None:
-    text = Path("services/crawler/usecases.py").read_text(encoding="utf-8")
-    assert "from services.crawler.config_service import" in text
-    assert "class CrawlerHandlerContext" in Path("services/crawler/handler_context.py").read_text(encoding="utf-8")
-```
-
-- [ ] **Step 2: 让 `usecases.py` 退回 façade**
-
-要求：
-- 配置读取与合并逻辑迁到 `config_service.py`。
-- 运行时 pool / health / circuit 相关逻辑迁到 `runtime_bootstrap.py` 与 `status_service.py`。
-- 把 dict-of-callables 依赖包替换成 typed `CrawlerHandlerContext`。
-- `config_handlers.py`、`plan_handlers.py`、`run_handlers.py`、`item_handlers.py`、`subscription_handlers.py` 同步改成显式吃 `CrawlerHandlerContext` 或明确 typed 依赖。
-- 保留 `CrawlerAdminUsecase`、`admin/routes_crawler.py` 的外部 URL / response shape。
-
-- [ ] **Step 3: 复跑 Crawler 行为锁**
-
-Run: `PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/unit/test_crawler_usecases_pr3.py tests/unit/test_crawler_admin_handlers_pr10.py tests/unit/test_crawler_admin_chains_pr123.py tests/unit/test_crawler_runs_endpoints_pr2.py tests/integration/test_crawler_admin_degraded_paths.py`
-Expected: PASS
-
-- [ ] **Step 4: 跑 strict hotspot 与定向 lint**
-
-Run: `PYTHONPATH=. .venv/bin/python3.12 -m tools.check_modularity --paths services/crawler/usecases.py services/crawler/config_service.py services/crawler/runtime_bootstrap.py services/crawler/status_service.py`
-Expected: PASS
-- 同步更新 repo-local strict hotspot bundle / `docs/GOVERNANCE_LEDGER.md`，把 `services/crawler/usecases.py` 从“热点入账”推进到稳定 hard-fail 约束。
-
-- [ ] **Step 5: 提交**
-
-```bash
-git add services/crawler/usecases.py admin/routes_crawler.py services/crawler/config_handlers.py services/crawler/plan_handlers.py services/crawler/run_handlers.py services/crawler/item_handlers.py services/crawler/subscription_handlers.py services/crawler/config_service.py services/crawler/runtime_bootstrap.py services/crawler/status_service.py services/crawler/handler_context.py tests/unit/test_crawler_usecases_split_guard.py
-git commit -m "refactor(crawler): 收薄 admin usecase 热点"
-```
-
-### Task 4: PR-G4 Parser 语料与契约锁定
-
-**Files:**
-- Modify: `tests/unit/test_share115_parse.py`
-- Modify: `tests/unit/test_hint_text_raw_and_tv_hint.py`
-- Modify: `tests/unit/test_tg_link_routing_policy_v8.py`
-- Modify: `tests/unit/test_common_parser_live_offline_helper_pr117.py`
-- Modify: `tests/unit/test_common_parser_live_hdhive_helper_pr112.py`
-- Modify: `tests/unit/test_common_parser_live_parser_urls_helpers_pr118.py`
-- Create: `tests/contract/test_parser_inbound_corpus_contract.py`
-- Create: `tests/property/test_parser_share_urls_properties.py`
-- Create: `tests/fixtures/parser_inbound_cases.json`
-
-- [ ] **Step 1: 先建 parser corpus**
-
-语料至少覆盖：
-- 多行分享链接 + 提取码配对
-- `hnpassportapi` redirect 解包
-- token-only / bare share code
-- `wp_path_id`
-- `season / tmdb_id / hint_text_raw`
-- `telegra` 页面解包后的分享入口
-- `HDHive` 辅助入口与 hint 提取
-- 离线直达 / `parse_urls.py` 旁路入口
-- `http_other_ctx`
-- plain-text fallback
-
-- [ ] **Step 2: 先让 corpus contract 失败**
-
-Run: `PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/contract/test_parser_inbound_corpus_contract.py tests/property/test_parser_share_urls_properties.py`
-Expected: FAIL
-
-- [ ] **Step 3: 只冻结行为，不顺手大改 parser 结构**
-
-规则：
-- 当前 PR 只修明显错误或补齐缺失样本。
-- `tg_bot/app/parse_urls.py` 的 `telegra` / 离线 / `HDHive` 旁路行为要以语料方式冻结，不能留到拆分 PR 再“顺手改”。
-- 如果发现争议行为，先在 corpus 里写明“当前行为”与“目标行为”，把语义分离到后续重构 PR。
-
-- [ ] **Step 4: 复跑 parser 行为锁**
-
-Run: `PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/unit/test_share115_parse.py tests/unit/test_hint_text_raw_and_tv_hint.py tests/unit/test_tg_link_routing_policy_v8.py tests/unit/test_common_parser_live_offline_helper_pr117.py tests/unit/test_common_parser_live_hdhive_helper_pr112.py tests/unit/test_common_parser_live_parser_urls_helpers_pr118.py tests/contract/test_parser_inbound_corpus_contract.py tests/property/test_parser_share_urls_properties.py`
-Expected: PASS
-
-- [ ] **Step 5: 提交**
-
-```bash
-git add tests/unit/test_share115_parse.py tests/unit/test_hint_text_raw_and_tv_hint.py tests/unit/test_tg_link_routing_policy_v8.py tests/unit/test_common_parser_live_offline_helper_pr117.py tests/unit/test_common_parser_live_hdhive_helper_pr112.py tests/unit/test_common_parser_live_parser_urls_helpers_pr118.py tests/contract/test_parser_inbound_corpus_contract.py tests/property/test_parser_share_urls_properties.py tests/fixtures/parser_inbound_cases.json
-git commit -m "test(parser): 冻结入站解析语料契约"
-```
-
-### Task 5: PR-G5 Parser 模块化拆分
-
-**Files:**
-- Modify: `tg_bot/common/parser.py`
-- Modify: `tg_bot/common/parser_share.py`
+- Modify: `tg_bot/app/dispatcher.py`
 - Modify: `tg_bot/app/dispatch_message.py`
-- Modify: `tg_bot/app/parse_urls.py`
-- Modify: `tests/unit/test_common_parser_live_offline_helper_pr117.py`
-- Modify: `tests/unit/test_common_parser_live_hdhive_helper_pr112.py`
-- Modify: `tests/unit/test_common_parser_live_parser_urls_helpers_pr118.py`
-- Create: `tg_bot/common/inbound_message.py`
-- Create: `tg_bot/common/message_normalizer.py`
-- Create: `tg_bot/common/command_parser.py`
-- Create: `tg_bot/common/share_url_resolver.py`
-- Create: `tg_bot/common/url_classifier.py`
-- Create: `tg_bot/common/hint_extractor.py`
+- Modify: `tg_bot/app/dispatch_audit.py`
+- Modify: `tg_bot/app/dispatch_callback.py`
+- Test: `tests/unit/test_app_dispatcher_entry_contract.py`
 
-- [ ] **Step 1: 维持 `parse_incoming_text` 作为稳定入口**
+### NQ-03 Exception Runtime Template
 
-要求：
-- `parser.py` 只做组装与兼容导出。
-- 新逻辑分别进入 `MessageNormalizer`、`CommandParser`、`ShareUrlResolver`、`UrlClassifier`、`HintExtractor`。
-- `tg_bot/app/parse_urls.py` 必须显式退回 side-entry façade，`telegra`、离线直达、`HDHive` 相关 helper 不允许继续糊在单函数里。
-- 纯规则 helper 禁止继续 broad catch；边界 catch 只留在真正需要容错的 resolver/gateway。
+- Modify: `core/http/exception_handler.py`
+- Modify: `core/exceptions/db_handler.py`
+- Create: `core/exceptions/runtime_template.py`
+- Test: `tests/unit/test_exception_runtime_template_parity.py`
+- Test: `tests/contract/test_exception_runtime_policy_contract.py`
 
-- [ ] **Step 2: 用现有 corpus 测试驱动拆分**
+### NQ-04 TG Crawler Handlers Workflow
 
-Run: `PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/contract/test_parser_inbound_corpus_contract.py tests/unit/test_common_parser_live_share_helpers_pr116.py tests/unit/test_common_parser_share_live_helpers_pr119.py tests/unit/test_common_parser_live_offline_helper_pr117.py tests/unit/test_common_parser_live_hdhive_helper_pr112.py tests/unit/test_common_parser_live_parser_urls_helpers_pr118.py tests/unit/test_app_dispatch_message_live_parser_pr121.py`
-Expected: 先红后绿
+- Modify: `tg_bot/features/crawler/handlers.py`
+- Test: `tests/unit/test_tg_crawler_handlers_workflow.py`
+- Test: `tests/integration/test_tg_crawler_panel_flow.py`
 
-- [ ] **Step 3: 跑 parser 全套定向回归**
+### NQ-05 MediaHelp Handlers Workflow
 
-Run: `PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/unit/test_share115_parse.py tests/unit/test_hint_text_raw_and_tv_hint.py tests/unit/test_tg_link_routing_policy_v8.py tests/unit/test_common_parser_live_offline_helper_pr117.py tests/unit/test_common_parser_live_hdhive_helper_pr112.py tests/unit/test_common_parser_live_parser_urls_helpers_pr118.py tests/contract/test_parser_inbound_corpus_contract.py tests/property/test_parser_share_urls_properties.py`
-Expected: PASS
+- Modify: `tg_bot/features/mediahelp/handlers.py`
+- Test: `tests/unit/test_mediahelp_handlers_workflow.py`
+- Test: `tests/integration/test_mediahelp_menu_flow.py`
 
-- [ ] **Step 4: 跑热点静态门禁**
+### NQ-06 TMDB Detail Budget
 
-Run: `PYTHONPATH=. .venv/bin/python3.12 -m tools.check_modularity --paths tg_bot/common/parser.py tg_bot/common/parser_share.py tg_bot/app/parse_urls.py`
-Expected: `parse_incoming_text`、`_extract_valid_share_urls`、`_resolve_telegra_share_urls` 明显收缩，不再是单函数大泥球。
-- 同步刷新 strict hotspot bundle / 台账，把 `tg_bot/app/parse_urls.py` 和 parser 主入口一起纳入持续 hard-fail 约束。
+- Modify: `application/usecases/share_resolver/tmdb_lookup_parts.py`
+- Test: `tests/unit/test_tmdb_lookup_detail_budget.py`
+- Test: `tests/contract/test_tmdb_lookup_short_circuit_contract.py`
 
-- [ ] **Step 5: 提交**
+### NQ-07 TMDB Payload Contract
 
-```bash
-git add tg_bot/common/parser.py tg_bot/common/parser_share.py tg_bot/app/dispatch_message.py tg_bot/app/parse_urls.py tests/unit/test_common_parser_live_offline_helper_pr117.py tests/unit/test_common_parser_live_hdhive_helper_pr112.py tests/unit/test_common_parser_live_parser_urls_helpers_pr118.py tg_bot/common/inbound_message.py tg_bot/common/message_normalizer.py tg_bot/common/command_parser.py tg_bot/common/share_url_resolver.py tg_bot/common/url_classifier.py tg_bot/common/hint_extractor.py
-git commit -m "refactor(parser): 拆分入站解析主流程"
-```
+- Modify: `application/usecases/share_resolver/tmdb_lookup_parts.py`
+- Modify: `application/usecases/share_resolver/flow_candidate_helpers.py`
+- Modify: `application/usecases/share_resolver/tmdb_candidate_flow.py`
+- Modify: `application/usecases/share_resolver/flow_types.py`
+- Test: `tests/unit/test_share_resolver_tmdb_payload_contract.py`
 
-### Task 6: PR-G6 Forward Bridge Workflow 行为锁
+### NQ-08 Dashboard Degraded-Path
 
-**Files:**
-- Modify: `tests/unit/test_forward_bridge_route_delegation_prb.py`
-- Create: `tests/unit/test_forward_bridge_subscription_workflow.py`
-- Create: `tests/integration/test_forward_bridge_subscription_flow.py`
-- Modify: `forward_bridge/subscription_api.py`
-- Modify: `forward_bridge/subscriptions_tasks.py`
+- Modify: `services/dashboard/usecases.py`
+- Modify: `tests/unit/test_dashboard_services_usecase.py`
+- Test: `tests/unit/test_dashboard_stats_usecase.py`
+- Test: `tests/unit/test_dashboard_chart_usecase.py`
 
-- [ ] **Step 1: 先把 workflow 当被测对象，而不是只测 route 壳**
+### NQ-09 HDHive Checkin Workflow
 
-至少覆盖：
-- invalid `tmdbid`
-- 已存在订阅
-- 全季订阅
-- 补季更新
-- `400 duplicate`
-- 非 `200`
-- 非 JSON
-- metadata fallback
-- unsubscribe with season
-- unsubscribe all
+- Modify: `core/services/hdhive_checkin.py`
+- Create: `core/services/hdhive_checkin_planner.py`
+- Create: `core/services/hdhive_checkin_lock.py`
+- Create: `core/services/hdhive_checkin_executor.py`
+- Test: `tests/unit/test_hdhive_checkin_workflow.py`
 
-- [ ] **Step 2: 跑定向测试确认当前缺口会暴露**
+### NQ-10 Logging Fail-Open Diagnostics
 
-Run: `PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/unit/test_forward_bridge_subscription_workflow.py tests/integration/test_forward_bridge_subscription_flow.py`
-Expected: FAIL
+- Modify: `core/logging/logging_setup.py`
+- Test: `tests/unit/test_logging_setup_fallbacks.py`
 
-- [ ] **Step 3: 只加 seam / observability，不提前拆 workflow**
+### Task 1: 冻结 Crawler Pipeline 行为契约
 
-要求：
-- 允许补 `subscription_api.py` 的 payload 规范化 seam。
-- 允许把难 mock 的请求/缓存/通知入口包到 helper。
-- 禁止这个 PR 顺手把 `subscriptions_tasks.py` 大拆。
-
-- [ ] **Step 4: 复跑 Forward Bridge 定向回归**
-
-Run: `PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/unit/test_forward_bridge_route_delegation_prb.py tests/unit/test_forward_bridge_subscription_workflow.py tests/integration/test_forward_bridge_subscription_flow.py`
-Expected: PASS
-
-- [ ] **Step 5: 提交**
-
-```bash
-git add tests/unit/test_forward_bridge_route_delegation_prb.py tests/unit/test_forward_bridge_subscription_workflow.py tests/integration/test_forward_bridge_subscription_flow.py forward_bridge/subscription_api.py forward_bridge/subscriptions_tasks.py
-git commit -m "test(forward_bridge): 补齐订阅工作流行为锁"
-```
-
-### Task 7: PR-G7 Forward Bridge Workflow 拆分
+**当前状态（2026-04-06 仓库静态核对）：** `部分存在`。`tests/unit/crawler/test_run_job_pr3.py` 与 `tests/unit/crawler/test_run_job_stage_flow_pr11.py` 已存在，但 `stage trace / cursor snapshot / rollback reason` 行为锁与 `tests/integration/test_crawler_pipeline_consistency.py` 仍未落地。
 
 **Files:**
-- Modify: `forward_bridge/subscription_api.py`
-- Modify: `forward_bridge/routes.py`
-- Modify: `forward_bridge/jobs.py`
-- Modify: `forward_bridge/routes_subscription.py`
-- Modify: `forward_bridge/subscriptions_tasks.py`
-- Modify: `forward_bridge/subscriptions_core.py`
-- Modify: `forward_bridge/subscriptions.py`
-- Create: `forward_bridge/payload_normalizer.py`
-- Create: `forward_bridge/mediahelp_gateway.py`
-- Create: `forward_bridge/subscription_repo.py`
-- Create: `forward_bridge/subscription_events.py`
-- Create: `forward_bridge/subscription_workflow.py`
-
-- [ ] **Step 1: 固定 `subscription_api.py` 为唯一稳定入口**
-
-规则：
-- 新代码禁止再直接 import `subscriptions_tasks` / `subscriptions_core` 承担业务主链。
-- `routes.py`、`jobs.py`、`routes_subscription.py` 同步改走 `subscription_api.py` / `subscription_workflow.py`，不再直接绕回旧 surface。
-- `subscriptions.py` 只保留 compat façade，不再吸入新逻辑。
-
-- [ ] **Step 2: 把 `_create_mediahelp_sub_task_impl` 切到 workflow**
-
-拆分边界：
-- `PayloadNormalizer`
-- `MediaHelpGateway`
-- `SubscriptionRepo`
-- `SubscriptionEvents`
-- `SubscriptionWorkflow`
-
-- [ ] **Step 3: 复跑行为锁**
-
-Run: `PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/unit/test_forward_bridge_route_split.py tests/unit/test_forward_bridge_route_delegation_prb.py tests/unit/test_forward_bridge_subscription_workflow.py tests/integration/test_forward_bridge_subscription_flow.py tests/property/test_forward_properties.py`
-Expected: PASS
-
-- [ ] **Step 4: 跑热点静态门禁**
-
-Run: `PYTHONPATH=. .venv/bin/python3.12 -m tools.check_modularity --paths forward_bridge/subscriptions_tasks.py forward_bridge/subscription_workflow.py`
-Expected: `_create_mediahelp_sub_task_impl` 不再维持 500+ 行单函数。
-- 同步刷新 strict hotspot bundle / 台账，把 `forward_bridge/subscriptions_tasks.py` 的治理结果固化到后续 PR merge gate。
-
-- [ ] **Step 5: 提交**
-
-```bash
-git add forward_bridge/subscription_api.py forward_bridge/routes.py forward_bridge/jobs.py forward_bridge/routes_subscription.py forward_bridge/subscriptions_tasks.py forward_bridge/subscriptions_core.py forward_bridge/subscriptions.py forward_bridge/payload_normalizer.py forward_bridge/mediahelp_gateway.py forward_bridge/subscription_repo.py forward_bridge/subscription_events.py forward_bridge/subscription_workflow.py
-git commit -m "refactor(forward_bridge): 收口订阅工作流与兼容层"
-```
-
-### Task 8: PR-G8 Dedup Factory 生命周期行为锁
-
-**Files:**
-- Modify: `tests/unit/test_scanner_sources_refactor.py`
-- Create: `tests/unit/test_dedup_factory_lifecycle.py`
-- Create: `tests/integration/test_dedup_factory_consumers.py`
-- Modify: `services/dedup/factory.py`
-
-- [ ] **Step 1: 先补 factory 自身行为测试**
-
-至少覆盖：
-- `get_cloud115_client` 有配置 / 无配置
-- `force_new`
-- `reset`
-- `Cloud115ClientAdapter` 异常降级
-- `EmbySpaceOps` 部分失败返回默认值
-- consumer 真正拿到 registry 生命周期产物
-
-- [ ] **Step 2: 跑定向测试确认当前会红**
-
-Run: `PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/unit/test_dedup_factory_lifecycle.py tests/integration/test_dedup_factory_consumers.py`
-Expected: FAIL
-
-- [ ] **Step 3: 只补 seam，不大拆**
-
-要求：
-- 可以增加 reset / registry seam。
-- 禁止这个 PR 提前改 API consumer 结构。
-
-- [ ] **Step 4: 复跑 Dedup Factory 定向回归**
-
-Run: `PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/unit/test_scanner_sources_refactor.py tests/unit/test_dedup_factory_lifecycle.py tests/integration/test_dedup_factory_consumers.py`
-Expected: PASS
-
-- [ ] **Step 5: 提交**
-
-```bash
-git add tests/unit/test_scanner_sources_refactor.py tests/unit/test_dedup_factory_lifecycle.py tests/integration/test_dedup_factory_consumers.py services/dedup/factory.py
-git commit -m "test(dedup): 补齐工厂生命周期行为锁"
-```
-
-### Task 9: PR-G9 Dedup Factory 退回真实工厂
-
-**Files:**
-- Modify: `services/dedup/factory.py`
-- Modify: `services/dedup/api/config.py`
-- Modify: `services/dedup/api/scan.py`
-- Modify: `services/dedup/api/sources.py`
-- Create: `services/dedup/config_provider.py`
-- Create: `services/dedup/client_registry.py`
-- Create: `services/dedup/cloud115_gateway.py`
-- Create: `services/dedup/emby_gateway.py`
-- Create: `services/dedup/bootstrap.py`
-
-- [ ] **Step 1: API consumer 不再碰私有 helper**
-
-规则：
-- API 层禁止再 import `_get_cloud115_cookie`、`_get_emby_config` 等私有 helper。
-- API 层禁止再直调 `_get_http_client()`、`_get_libraries()` 之类 `_` 方法。
-
-- [ ] **Step 2: 拆成配置、注册表、gateway、bootstrap**
-
-目标：
-- `config_provider.py`：只负责配置读取。
-- `client_registry.py`：只负责单例 / 生命周期。
-- `cloud115_gateway.py` / `emby_gateway.py`：只负责外部能力封装。
-- `bootstrap.py`：只负责装配。
-- `factory.py`：退回薄兼容入口。
-
-- [ ] **Step 3: 复跑行为锁**
-
-Run: `PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/unit/test_scanner_sources_refactor.py tests/unit/test_dedup_factory_lifecycle.py tests/integration/test_dedup_factory_consumers.py tests/property/test_dedup_api.py`
-Expected: PASS
-
-- [ ] **Step 4: 跑定向静态门禁**
-
-Run: `PYTHONPATH=. .venv/bin/python3.12 -m tools.check_modularity --paths services/dedup/factory.py services/dedup/client_registry.py services/dedup/cloud115_gateway.py services/dedup/emby_gateway.py`
-Expected: PASS
-- 同步刷新 strict hotspot bundle / 台账，把 `services/dedup/factory.py` 从人工检查升级为持续 hard-fail 约束。
-
-- [ ] **Step 5: 提交**
-
-```bash
-git add services/dedup/factory.py services/dedup/api/config.py services/dedup/api/scan.py services/dedup/api/sources.py services/dedup/config_provider.py services/dedup/client_registry.py services/dedup/cloud115_gateway.py services/dedup/emby_gateway.py services/dedup/bootstrap.py
-git commit -m "refactor(dedup): 收口工厂与外部依赖边界"
-```
-
-### Task 10: PR-G10 Crawler Pipeline 编排行为锁
-
-**Files:**
+- Modify: `crawler/pipeline/run_job.py`
 - Modify: `tests/unit/crawler/test_run_job_pr3.py`
 - Modify: `tests/unit/crawler/test_run_job_stage_flow_pr11.py`
 - Create: `tests/integration/test_crawler_pipeline_consistency.py`
-- Modify: `crawler/pipeline/run_job.py`（仅允许为了测试 seam / observability 做最小调整）
+- Test: `tests/unit/crawler/test_run_job_pr3.py`
+- Test: `tests/unit/crawler/test_run_job_stage_flow_pr11.py`
+- Test: `tests/integration/test_crawler_pipeline_consistency.py`
 
-- [ ] **Step 1: 先补 pipeline 行为测试**
+- [ ] **Step 1: 写失败测试**
 
-至少覆盖：
-- stage 顺序固定，不允许 `prepare / persist / finalize` 串线。
-- cursor 写入失败时不能伪装整条 job 成功。
-- partial item failure 与 finalize failure 要保留可观测状态，而不是被 broad catch 吃平。
-- 重试同一 job 时，已有阶段产物与游标状态要满足幂等 / 一致性约束。
+```python
+def test_pipeline_stage_order_is_stable() -> None:
+    trace = run_job_with_trace(...)
+    assert trace.stage_names == ["prepare", "persist", "finalize"]
 
-- [ ] **Step 2: 跑定向测试确认当前会红**
+
+def test_pipeline_rollback_preserves_cursor_reason() -> None:
+    result = run_job_with_failure(...)
+    assert result.error_code == "persist_failed"
+    assert result.cursor_snapshot["stage"] == "persist"
+```
+
+- [ ] **Step 2: 跑测试确认先红**
 
 Run: `PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/unit/crawler/test_run_job_pr3.py tests/unit/crawler/test_run_job_stage_flow_pr11.py tests/integration/test_crawler_pipeline_consistency.py`
-Expected: FAIL
+Expected: FAIL，失败点集中在阶段 trace、cursor snapshot 或 rollback 语义缺少稳定 seam。
 
-- [ ] **Step 3: 只补 seam，不提前拆编排层**
+- [ ] **Step 3: 写最小实现**
 
-要求：
-- 允许增加 stage trace、cursor snapshot、错误分类 seam。
-- 禁止这个 PR 顺手把 `run_job.py` 拆成一堆新模块。
-- 保持现有 crawler pipeline 对调度方的调用入口与返回语义兼容。
+```python
+@dataclass(slots=True)
+class JobStageTrace:
+    stage_names: list[str]
+    cursor_snapshot: dict[str, object]
+```
 
-- [ ] **Step 4: 复跑 pipeline 行为锁**
+- [ ] **Step 4: 复跑行为锁**
 
 Run: `PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/unit/crawler/test_run_job_pr3.py tests/unit/crawler/test_run_job_stage_flow_pr11.py tests/integration/test_crawler_pipeline_consistency.py`
 Expected: PASS
 
-- [ ] **Step 5: 跑热点静态检查**
-
-Run: `PYTHONPATH=. .venv/bin/python3.12 -m tools.check_modularity --paths crawler/pipeline/run_job.py`
-Expected: 若仍有历史债可暂存，但不得新增复杂度 / 体积回归。
-
-- [ ] **Step 6: 提交**
+- [ ] **Step 5: 提交**
 
 ```bash
-git add tests/unit/crawler/test_run_job_pr3.py tests/unit/crawler/test_run_job_stage_flow_pr11.py tests/integration/test_crawler_pipeline_consistency.py crawler/pipeline/run_job.py
-git commit -m "test(crawler): 补齐 pipeline 编排行为锁"
+git add crawler/pipeline/run_job.py tests/unit/crawler/test_run_job_pr3.py tests/unit/crawler/test_run_job_stage_flow_pr11.py tests/integration/test_crawler_pipeline_consistency.py
+git commit -m "test(crawler): 锁定 pipeline 行为契约"
 ```
 
-### Task 11: PR-G11 Crawler Pipeline 薄编排拆分
+### Task 2: 收薄 Crawler Pipeline 入口
+
+**当前状态（2026-04-06 仓库静态核对）：** `部分存在`。detail flow 已拆到 `job_prepare_flow.py`、`job_persist_flow.py`、`job_finalize_flow.py`，但 `crawler/pipeline/run_job.py` 仍集中持有 runtime / cursor / result owner，`job_cursor_state.py` 与 `job_stage_runtime.py` 尚未创建。
 
 **Files:**
 - Modify: `crawler/pipeline/run_job.py`
@@ -678,81 +266,113 @@ git commit -m "test(crawler): 补齐 pipeline 编排行为锁"
 - Modify: `crawler/pipeline/job_finalize_flow.py`
 - Create: `crawler/pipeline/job_cursor_state.py`
 - Create: `crawler/pipeline/job_stage_runtime.py`
+- Test: `tests/unit/crawler/test_run_job_pr3.py`
+- Test: `tests/unit/crawler/test_run_job_stage_flow_pr11.py`
+- Test: `tests/integration/test_crawler_pipeline_consistency.py`
 
-- [ ] **Step 1: 让 `run_job.py` 退回 orchestration façade**
+**Start condition:** 必须在 `Task 1` 行为锁稳定、并已创建 `tests/integration/test_crawler_pipeline_consistency.py` 后执行。
 
-要求：
-- `run_job.py` 只保留阶段编排、依赖装配、兼容导出。
-- 游标推进 / rollback 规则迁到 `job_cursor_state.py`。
-- stage runtime / trace / fail-fast 判定迁到 `job_stage_runtime.py`。
-- `job_prepare_flow.py`、`job_persist_flow.py`、`job_finalize_flow.py` 不再反向吸入编排细节。
+- [ ] **Step 1: 写失败测试**
 
-- [ ] **Step 2: 用 Task 10 的行为锁驱动拆分**
+```python
+def test_run_job_only_orchestrates_stages() -> None:
+    result = run_job(...)
+    assert result.trace_owner == "JobStageRuntime"
+```
+
+- [ ] **Step 2: 跑测试确认先红**
 
 Run: `PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/unit/crawler/test_run_job_pr3.py tests/unit/crawler/test_run_job_stage_flow_pr11.py tests/integration/test_crawler_pipeline_consistency.py`
-Expected: 先红后绿
+Expected: FAIL，失败点集中在 `run_job.py` 仍然持有状态 owner 与阶段细节。
 
-- [ ] **Step 3: 跑 pipeline 定向回归**
+- [ ] **Step 3: 写最小实现**
 
-Run: `PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/unit/crawler/test_run_job_pr3.py tests/unit/crawler/test_run_job_stage_flow_pr11.py tests/integration/test_crawler_pipeline_consistency.py tests/contract/test_crawler_run_timeouts_contract.py`
+```python
+@dataclass(slots=True)
+class JobCursorState:
+    current_stage: str
+    last_persisted_offset: int | None
+
+
+@dataclass(slots=True)
+class JobStageRuntime:
+    trace_id: str
+    started_at: float
+```
+
+- [ ] **Step 4: 复跑行为锁与邻接回归**
+
+Run: `PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/unit/crawler/test_run_job_pr3.py tests/unit/crawler/test_run_job_stage_flow_pr11.py tests/integration/test_crawler_pipeline_consistency.py tests/unit/test_crawler_runs_endpoints_pr2.py`
 Expected: PASS
-
-- [ ] **Step 4: 跑热点静态门禁**
-
-Run: `PYTHONPATH=. .venv/bin/python3.12 -m tools.check_modularity --paths crawler/pipeline/run_job.py crawler/pipeline/job_cursor_state.py crawler/pipeline/job_stage_runtime.py`
-Expected: `run_job.py` 不再承担游标管理、阶段失败语义和状态拼装三种职责。
-- 同步刷新 strict hotspot bundle / 台账，把 `crawler/pipeline/run_job.py` 从 advisory 提升为持续 hard-fail 约束。
 
 - [ ] **Step 5: 提交**
 
 ```bash
 git add crawler/pipeline/run_job.py crawler/pipeline/job_prepare_flow.py crawler/pipeline/job_persist_flow.py crawler/pipeline/job_finalize_flow.py crawler/pipeline/job_cursor_state.py crawler/pipeline/job_stage_runtime.py
-git commit -m "refactor(crawler): 收薄 pipeline 编排入口"
+git commit -m "refactor(crawler): 收薄 pipeline 入口"
 ```
 
-### Task 12: PR-G12 TG 分享入口行为锁
+### Task 3: 冻结 TG 分享入口工作流
+
+**当前状态（2026-04-06 仓库静态核对）：** `存在`。`tests/unit/test_share_callbacks_pr2.py` 已存在，但专用 workflow / integration 行为锁文件未创建，分享入口 route 与 fallback 语义仍分散在 `router.py`、`callbacks.py`、`resolve_no_tmdb.py`。
 
 **Files:**
-- Modify: `tests/unit/test_share_callbacks_pr2.py`
-- Create: `tests/unit/test_tg_share_entry_workflow.py`
-- Create: `tests/integration/test_tg_share_entry_flow.py`
 - Modify: `tg_bot/features/share/callbacks.py`
 - Modify: `tg_bot/app/router.py`
 - Modify: `tg_bot/features/share/resolve_no_tmdb.py`
+- Modify: `tests/unit/test_share_callbacks_pr2.py`
+- Create: `tests/unit/test_tg_share_entry_workflow.py`
+- Create: `tests/integration/test_tg_share_entry_flow.py`
+- Test: `tests/unit/test_share_callbacks_pr2.py`
+- Test: `tests/unit/test_tg_share_entry_workflow.py`
+- Test: `tests/integration/test_tg_share_entry_flow.py`
 
-- [ ] **Step 1: 先把分享入口整条链路当被测对象**
+**Start condition:** `Gate B`；不得早于 `Parser` gate 解锁。若需提前执行，必须有显式 follow-up exception。
+**Approval record:** 仅在当前 `0405` 真相源未明示 `Gate B` 已对本波次开放时必填。记录位置固定为 `docs/GOVERNANCE_LEDGER.md` 的 `## 0406 Follow-up Exceptions（模板）` 区段，并在此处回填对应条目标题。
 
-至少覆盖：
-- `router -> resolve_no_tmdb -> callbacks` 的提交流程。
-- 已存在订阅 / 重复提交 / 缺少上下文时的回退语义。
-- callback 确认、取消、重试时 pending state 与 UI 响应一致。
-- 非 TMDB 路径与分享提交路径不能互相吞错、互相覆盖上下文。
+- [ ] **Step 1: 写失败测试**
 
-- [ ] **Step 2: 跑定向测试确认当前会红**
+```python
+def test_share_entry_routes_submit_flow() -> None:
+    result = route_share_update(...)
+    assert result.owner == "share_submit_workflow"
+
+
+def test_share_entry_preserves_no_tmdb_fallback() -> None:
+    result = submit_without_tmdb(...)
+    assert result.reply_code == "share_no_tmdb_fallback"
+```
+
+- [ ] **Step 2: 跑测试确认先红**
 
 Run: `PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/unit/test_share_callbacks_pr2.py tests/unit/test_tg_share_entry_workflow.py tests/integration/test_tg_share_entry_flow.py`
-Expected: FAIL
+Expected: FAIL，失败点集中在 route selection、callback 回流或 fallback 语义缺少稳定 owner。
 
-- [ ] **Step 3: 只补 seam / 状态可观测性，不提前大拆**
+- [ ] **Step 3: 写最小实现**
 
-要求：
-- 允许增加 callback payload 规范化、pending state seam、显式 workflow trace。
-- 禁止这个 PR 顺手把 `callbacks.py`、`router.py`、`resolve_no_tmdb.py` 同时做结构性拆分。
-- 保持 Telegram callback data、用户提示文案和外部入口兼容。
+```python
+@dataclass(slots=True)
+class ShareEntryTrace:
+    route_name: str
+    submit_owner: str
+    fallback_reason: str | None
+```
 
-- [ ] **Step 4: 复跑 TG 分享入口行为锁**
+- [ ] **Step 4: 复跑行为锁**
 
-Run: `PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/unit/test_share_callbacks_pr2.py tests/unit/test_tg_share_entry_workflow.py tests/integration/test_tg_share_entry_flow.py tests/unit/test_share_flow_pr6.py tests/unit/test_share_resolve_no_tmdb_direct_canonical_modules_pr251.py`
+Run: `PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/unit/test_share_callbacks_pr2.py tests/unit/test_tg_share_entry_workflow.py tests/integration/test_tg_share_entry_flow.py`
 Expected: PASS
 
 - [ ] **Step 5: 提交**
 
 ```bash
-git add tests/unit/test_share_callbacks_pr2.py tests/unit/test_tg_share_entry_workflow.py tests/integration/test_tg_share_entry_flow.py tg_bot/features/share/callbacks.py tg_bot/app/router.py tg_bot/features/share/resolve_no_tmdb.py
-git commit -m "test(share): 补齐 TG 分享入口行为锁"
+git add tg_bot/features/share/callbacks.py tg_bot/app/router.py tg_bot/features/share/resolve_no_tmdb.py tests/unit/test_share_callbacks_pr2.py tests/unit/test_tg_share_entry_workflow.py tests/integration/test_tg_share_entry_flow.py
+git commit -m "test(tg_bot): 锁定分享入口工作流"
 ```
 
-### Task 13: PR-G13 TG 分享入口拆分
+### Task 4: 收口 TG 分享入口 owner
+
+**当前状态（2026-04-06 仓库静态核对）：** `存在`。`callbacks.py` 与 `resolve_no_tmdb.py` 仍共持主流程，`share_submit_workflow.py`、`share_subscription_gateway.py`、`share_entry_context.py` 均未创建。
 
 **Files:**
 - Modify: `tg_bot/features/share/callbacks.py`
@@ -761,85 +381,108 @@ git commit -m "test(share): 补齐 TG 分享入口行为锁"
 - Create: `tg_bot/features/share/share_submit_workflow.py`
 - Create: `tg_bot/features/share/share_subscription_gateway.py`
 - Create: `tg_bot/features/share/share_entry_context.py`
+- Test: `tests/unit/test_share_callbacks_pr2.py`
+- Test: `tests/unit/test_tg_share_entry_workflow.py`
+- Test: `tests/integration/test_tg_share_entry_flow.py`
 
-- [ ] **Step 1: 固定 `router.py` 和 `callbacks.py` 为薄入口**
+**Start condition:** `Gate B`，且应在 `Task 3` 行为锁稳定后执行；与 `Task 7` 共享 `tg_bot/app/router.py`，不得并行切 PR。
+**Approval record:** 仅在当前 `0405` 真相源未明示 `Gate B` 已对本波次开放时必填。记录位置固定为 `docs/GOVERNANCE_LEDGER.md` 的 `## 0406 Follow-up Exceptions（模板）` 区段，并在此处回填对应条目标题。
 
-规则：
-- `router.py` 只保留路由判定与入口分发，不再内联分享提交 workflow。
-- `callbacks.py` 只保留 callback 解码、鉴权、兼容导出，不再独占提交流程和订阅回流。
-- `resolve_no_tmdb.py` 退回无 TMDB 分支协调层，不再自己管理 pending state / callback state。
+- [ ] **Step 1: 写失败测试**
 
-- [ ] **Step 2: 把提交流程收口到显式 workflow / gateway**
+```python
+def test_share_entry_owner_is_not_callbacks_module() -> None:
+    result = run_share_submit(...)
+    assert result.owner == "ShareSubmitWorkflow"
+```
 
-目标：
-- `share_submit_workflow.py`：只负责分享提交主链。
-- `share_subscription_gateway.py`：只负责订阅 / callback 交互。
-- `share_entry_context.py`：只负责上下文、pending state、依赖装配。
+- [ ] **Step 2: 跑测试确认先红**
 
-- [ ] **Step 3: 复跑行为锁**
+Run: `PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/unit/test_share_callbacks_pr2.py tests/unit/test_tg_share_entry_workflow.py tests/integration/test_tg_share_entry_flow.py`
+Expected: FAIL，失败点集中在 `callbacks.py`、`router.py`、`resolve_no_tmdb.py` 仍共持主流程。
 
-Run: `PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/unit/test_share_callbacks_pr2.py tests/unit/test_tg_share_entry_workflow.py tests/integration/test_tg_share_entry_flow.py tests/unit/test_app_router_live_delegates_pr100.py tests/unit/test_app_router_direct_submodules_pr132.py`
+- [ ] **Step 3: 写最小实现**
+
+```python
+class ShareSubmitWorkflow:
+    async def handle_submit(self, ctx: ShareEntryContext) -> ShareWorkflowResult: ...
+
+
+class ShareSubscriptionGateway:
+    async def sync_subscription(self, ctx: ShareEntryContext) -> SubscriptionResult: ...
+```
+
+- [ ] **Step 4: 复跑行为锁与邻接回归**
+
+Run: `PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/unit/test_share_callbacks_pr2.py tests/unit/test_tg_share_entry_workflow.py tests/integration/test_tg_share_entry_flow.py tests/unit/test_tg_link_routing_policy_v8.py`
 Expected: PASS
-
-- [ ] **Step 4: 跑热点静态门禁**
-
-Run: `PYTHONPATH=. .venv/bin/python3.12 -m tools.check_modularity --paths tg_bot/features/share/callbacks.py tg_bot/app/router.py tg_bot/features/share/resolve_no_tmdb.py tg_bot/features/share/share_submit_workflow.py`
-Expected: `callbacks.py`、`router.py`、`resolve_no_tmdb.py` 不再共持分享入口主链职责。
-- 同步刷新 strict hotspot bundle / 台账，把 `router.py`、`resolve_no_tmdb.py`、`callbacks.py` 作为同一簇持续纳入 hard-fail 约束。
 
 - [ ] **Step 5: 提交**
 
 ```bash
 git add tg_bot/features/share/callbacks.py tg_bot/app/router.py tg_bot/features/share/resolve_no_tmdb.py tg_bot/features/share/share_submit_workflow.py tg_bot/features/share/share_subscription_gateway.py tg_bot/features/share/share_entry_context.py
-git commit -m "refactor(share): 收口 TG 分享入口工作流"
+git commit -m "refactor(tg_bot): 收口分享入口 owner"
 ```
 
-### Task 14: PR-G14 Cloak Backend 行为锁
+### Task 5: 冻结 Cloak Backend 失败语义
+
+**当前状态（2026-04-06 仓库静态核对）：** `部分存在`。`tests/unit/web_access/test_stealth_backends.py` 与 `tests/unit/web_access/test_cloak_backend_pr3.py` 已覆盖部分失败语义，但 `tests/integration/test_web_access_cloak_backend_flow.py` 未创建，错误分类与 degraded fallback 仍未被完整冻结。
 
 **Files:**
+- Modify: `web_access/executors/stealth_backends/cloak_backend.py`
 - Modify: `tests/unit/web_access/test_stealth_backends.py`
 - Modify: `tests/unit/web_access/test_cloak_backend_pr3.py`
 - Create: `tests/integration/test_web_access_cloak_backend_flow.py`
-- Modify: `web_access/executors/stealth_backends/cloak_backend.py`（仅允许为了测试 seam / observability 做最小调整）
+- Test: `tests/unit/web_access/test_stealth_backends.py`
+- Test: `tests/unit/web_access/test_cloak_backend_pr3.py`
+- Test: `tests/integration/test_web_access_cloak_backend_flow.py`
 
-- [ ] **Step 1: 先把 cloak challenge / navigation 真行为锁住**
+**Start condition:** `Gate A exception`；仅当 `owner code write set` 保持在 `web_access/executors/stealth_backends/*` 子域内时允许开工；测试文件、审批记录与必要文档锚点可作为 `ancillary write set` 越出子域，但不得承载新业务逻辑。
+**Approval record:** `task-5-cloak-backend-failure-semantics`
 
-至少覆盖：
-- challenge 未解决时，不能伪装成功页继续返回 `ok`。
-- session 创建失败、navigation 超时、state capture 缺失时，要保留明确错误语义。
-- degraded fallback 只能在明确允许的站点 / 条件下触发，不能兜底吞掉 challenge。
-- 结果对象要能区分 `challenge_blocked`、`navigation_failed`、`session_failed`、`content_empty`。
+- [ ] **Step 1: 写失败测试**
 
-- [ ] **Step 2: 跑定向测试确认当前会红**
+```python
+def test_cloak_backend_distinguishes_challenge_blocked() -> None:
+    result = run_cloak_backend(...)
+    assert result.error_code == "challenge_blocked"
+
+
+def test_cloak_backend_distinguishes_navigation_failed() -> None:
+    result = run_cloak_backend(...)
+    assert result.error_code == "navigation_failed"
+```
+
+- [ ] **Step 2: 跑测试确认先红**
 
 Run: `PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/unit/web_access/test_stealth_backends.py tests/unit/web_access/test_cloak_backend_pr3.py tests/integration/test_web_access_cloak_backend_flow.py`
-Expected: FAIL
+Expected: FAIL，失败点集中在错误分类、degraded fallback 或 content-empty 语义不稳定。
 
-- [ ] **Step 3: 只补 seam，不提前拆 backend**
+- [ ] **Step 3: 写最小实现**
 
-要求：
-- 允许增加 challenge state、session trace、state capture seam。
-- 禁止这个 PR 顺手把 `cloak_backend.py` 全量拆模块。
-- 保持 `stealth_backends` 对外选择逻辑和返回 shape 兼容。
+```python
+@dataclass(slots=True)
+class CloakExecutionTrace:
+    challenge_state: str
+    session_state: str
+    navigation_state: str
+```
 
-- [ ] **Step 4: 复跑 Cloak 行为锁**
+- [ ] **Step 4: 复跑行为锁**
 
 Run: `PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/unit/web_access/test_stealth_backends.py tests/unit/web_access/test_cloak_backend_pr3.py tests/integration/test_web_access_cloak_backend_flow.py`
 Expected: PASS
 
-- [ ] **Step 5: 跑热点静态检查**
-
-Run: `PYTHONPATH=. .venv/bin/python3.12 -m tools.check_modularity --paths web_access/executors/stealth_backends/cloak_backend.py`
-Expected: 若仍有历史债可暂存，但不得新增 broad catch / 复杂度回归。
-
-- [ ] **Step 6: 提交**
+- [ ] **Step 5: 提交**
 
 ```bash
-git add tests/unit/web_access/test_stealth_backends.py tests/unit/web_access/test_cloak_backend_pr3.py tests/integration/test_web_access_cloak_backend_flow.py web_access/executors/stealth_backends/cloak_backend.py
-git commit -m "test(web_access): 补齐 cloak backend 行为锁"
+git add web_access/executors/stealth_backends/cloak_backend.py tests/unit/web_access/test_stealth_backends.py tests/unit/web_access/test_cloak_backend_pr3.py tests/integration/test_web_access_cloak_backend_flow.py
+git commit -m "test(web_access): 锁定 cloak backend 失败语义"
 ```
 
-### Task 15: PR-G15 Cloak Backend 拆分
+### Task 6: 收薄 Cloak Backend 入口
+
+**当前状态（2026-04-06 仓库静态核对）：** `存在`。`web_access/executors/stealth_backends/cloak_backend.py` 仍同时承担 challenge、session、navigation 与 context state capture，`cloak_navigation.py`、`cloak_challenge_state.py`、`cloak_session_runtime.py` 均未创建。
 
 **Files:**
 - Modify: `web_access/executors/stealth_backends/cloak_backend.py`
@@ -847,30 +490,41 @@ git commit -m "test(web_access): 补齐 cloak backend 行为锁"
 - Create: `web_access/executors/stealth_backends/cloak_navigation.py`
 - Create: `web_access/executors/stealth_backends/cloak_challenge_state.py`
 - Create: `web_access/executors/stealth_backends/cloak_session_runtime.py`
+- Test: `tests/unit/web_access/test_stealth_backends.py`
+- Test: `tests/unit/web_access/test_cloak_backend_pr3.py`
+- Test: `tests/integration/test_web_access_cloak_backend_flow.py`
 
-- [ ] **Step 1: 固定 `cloak_backend.py` 为兼容 façade**
+**Start condition:** `Gate A exception`，且应在 `Task 5` 失败语义锁稳定后执行；`owner code write set` 必须留在 `web_access/executors/stealth_backends/*`，测试文件、审批记录与必要文档锚点按 `ancillary write set` 处理。
+**Approval record:** `task-6-cloak-backend-entry-thinning`
 
-规则：
-- `cloak_backend.py` 只保留 backend 装配、兼容导出、边界错误映射。
-- challenge 状态判定迁到 `cloak_challenge_state.py`。
-- browser session / async session 组装迁到 `cloak_session_runtime.py`。
-- navigation / state capture / content 提取迁到 `cloak_navigation.py`。
+- [ ] **Step 1: 写失败测试**
 
-- [ ] **Step 2: 用 Task 14 行为锁驱动拆分**
+```python
+def test_cloak_backend_only_maps_boundary_errors() -> None:
+    result = run_cloak_backend(...)
+    assert result.owner == "CloakNavigation"
+```
+
+- [ ] **Step 2: 跑测试确认先红**
 
 Run: `PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/unit/web_access/test_stealth_backends.py tests/unit/web_access/test_cloak_backend_pr3.py tests/integration/test_web_access_cloak_backend_flow.py`
-Expected: 先红后绿
+Expected: FAIL，失败点集中在 `cloak_backend.py` 仍同时承担 challenge、session 和 navigation 细节。
 
-- [ ] **Step 3: 跑 stealth backend 定向回归**
+- [ ] **Step 3: 写最小实现**
+
+```python
+class CloakChallengeState:
+    def classify(self, page_state: dict[str, object]) -> str: ...
+
+
+class CloakSessionRuntime:
+    async def open(self) -> BrowserSession: ...
+```
+
+- [ ] **Step 4: 复跑行为锁与邻接回归**
 
 Run: `PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/unit/web_access/test_stealth_backends.py tests/unit/web_access/test_cloak_backend_pr3.py tests/integration/test_web_access_cloak_backend_flow.py tests/unit/crawler/test_runtime_web_access_only.py`
 Expected: PASS
-
-- [ ] **Step 4: 跑热点静态门禁**
-
-Run: `PYTHONPATH=. .venv/bin/python3.12 -m tools.check_modularity --paths web_access/executors/stealth_backends/cloak_backend.py web_access/executors/stealth_backends/cloak_navigation.py web_access/executors/stealth_backends/cloak_challenge_state.py web_access/executors/stealth_backends/cloak_session_runtime.py`
-Expected: `cloak_backend.py` 不再同时承担 challenge 判定、session 创建、navigation 和状态抽取。
-- 同步刷新 strict hotspot bundle / 台账，把 `web_access/executors/stealth_backends/cloak_backend.py` 从 advisory 提升为持续 hard-fail 约束。
 
 - [ ] **Step 5: 提交**
 
@@ -879,43 +533,506 @@ git add web_access/executors/stealth_backends/cloak_backend.py web_access/execut
 git commit -m "refactor(web_access): 收薄 cloak backend 入口"
 ```
 
-## Related Roadmap
+### Task 7: NQ-01 Cloud115 离线提交收口
 
-- 当前文档只负责主执行序列 `PR-G1` 到 `PR-G15`。
-- 跨波次排队、下一轮扩展治理项、以及主波次之外的优先级关系，统一转移到：
-  - `docs/superpowers/plans/2026-04-06-hotspot-governance-overall-roadmap.md`
-- 如果要启动 `Cloud115 / Dispatcher / Infra / TMDB / Dashboard / HDHive / Logging` 这类下一轮治理项，应先在该路线图里确认排位，再单独起新的执行计划，不要直接把它们塞回本执行文档。
+**当前状态（2026-04-06 仓库静态核对）：** `存在`。`tg_bot/app/handlers_cloud115.py` 与 `tg_bot/app/dispatcher.py` 仍双轨持有 offline submit 流程，`job_id / error_code` contract 与 integration test 未落地。
 
-## Merge Order
+**Files:**
+- Modify: `tg_bot/app/handlers_cloud115.py`
+- Modify: `tg_bot/app/dispatcher.py`
+- Modify: `tg_bot/app/router.py`
+- Modify: `tg_bot/features/type_hub/type_hub_usecase.py`
+- Create: `tests/unit/test_cloud115_offline_submit_contract.py`
+- Create: `tests/integration/test_cloud115_offline_submit_flow.py`
+- Test: `tests/unit/test_cloud115_offline_submit_contract.py`
+- Test: `tests/integration/test_cloud115_offline_submit_flow.py`
 
-1. `PR-G1` Guardrails
-2. `PR-G2` Crawler tests
-3. `PR-G3` Crawler split
-4. `PR-G10` Crawler pipeline tests
-5. `PR-G11` Crawler pipeline split
-6. `PR-G4` Parser corpus
-7. `PR-G5` Parser split
-8. `PR-G12` TG share entry tests
-9. `PR-G13` TG share entry split
-10. `PR-G6` Forward Bridge tests
-11. `PR-G7` Forward Bridge split
-12. `PR-G8` Dedup tests
-13. `PR-G9` Dedup split
-14. `PR-G14` Cloak tests
-15. `PR-G15` Cloak split
+**Start condition:** `Gate B`；与 `Task 3 / 4` 共享 `tg_bot/app/router.py`，必须串行推进。
+**Approval record:** 仅在当前 `0405` 真相源未明示 `Gate B` 已对本波次开放时必填。记录位置固定为 `docs/GOVERNANCE_LEDGER.md` 的 `## 0406 Follow-up Exceptions（模板）` 区段，并在此处回填对应条目标题。
 
-## Exit Criteria
+- [ ] **Step 1: 写失败测试**
 
-- `docs/GOVERNANCE_LEDGER.md`、`docs/CI_LAYERED_STRATEGY.md`、`docs/MODULE_STRUCTURE.md` 的治理性改动不再绕过 PR gate。
-- broad-exception contract 已进入 PR gate。
-- broad-exception contract 对 `tg_bot/app/*`、`core/*` 的盲区已经被明确写入治理台账，不再制造“全仓已覆盖”的错觉。
-- `services/crawler/usecases.py` 不再承担 God-module 角色。
-- `crawler/pipeline/run_job.py` 不再承担万能编排器角色。
-- `tg_bot/common/parser.py` 不再维持 300+ 行单函数主流程。
-- `tg_bot/app/parse_urls.py` 不再维持 `telegra` / 离线 / `HDHive` 旁路 helper 大泥球。
-- `tg_bot/app/router.py`、`tg_bot/features/share/resolve_no_tmdb.py`、`tg_bot/features/share/callbacks.py` 已按同一 `TG 分享入口` 簇治理并进入持续门禁。
-- `tg_bot/features/share/callbacks.py` 不再独占分享提交 / 订阅回流主流程。
-- `forward_bridge/subscriptions_tasks.py` 不再维持 500+ 行单函数 workflow。
-- `services/dedup/factory.py` 不再被外围直接当 registry/gateway/lifecycle manager 使用。
-- `web_access/executors/stealth_backends/cloak_backend.py` 不再允许 unresolved challenge 伪装成功页。
-- 每个热点簇至少新增一组“治理前测试锁 + 治理后结构锁”。
+```python
+def test_offline_submit_preserves_job_id_and_error_shape() -> None:
+    result = run_offline_submit(...)
+    assert result["job_id"] == "job-1"
+    assert result["error_code"] in {"timeout", "internal_error", "empty_receipt"}
+```
+
+- [ ] **Step 2: 跑测试确认先红**
+
+Run: `PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/unit/test_cloud115_offline_submit_contract.py tests/integration/test_cloud115_offline_submit_flow.py tests/unit/test_cloud115_offline_submit_flow_poll_direct_submodules_pr162.py`
+Expected: FAIL，失败点集中在双轨实现的回执 shape、超时语义或 `job_id` 透传不一致。
+
+- [ ] **Step 3: 写最小实现**
+
+```python
+async def run_cloud115_offline_submit(...):
+    return await type_hub_usecase.submit_cloud115(...)
+```
+
+- [ ] **Step 4: 复跑 contract 与邻接回归**
+
+Run: `PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/unit/test_cloud115_offline_submit_contract.py tests/integration/test_cloud115_offline_submit_flow.py tests/unit/test_cloud115_offline_submit_usecase_direct_dedup_flow_pr163.py tests/unit/test_cloud115_offline_submit_helpers_delegate_pr52.py`
+Expected: PASS
+
+- [ ] **Step 5: 提交**
+
+```bash
+git add tg_bot/app/handlers_cloud115.py tg_bot/app/dispatcher.py tg_bot/app/router.py tg_bot/features/type_hub/type_hub_usecase.py tests/unit/test_cloud115_offline_submit_contract.py tests/integration/test_cloud115_offline_submit_flow.py
+git commit -m "refactor(cloud115): 收口离线提交单入口"
+```
+
+### Task 8: NQ-02 Dispatcher 入口瘦身
+
+**当前状态（2026-04-06 仓库静态核对）：** `部分存在`。`dispatch_message.py`、`dispatch_audit.py`、`dispatch_callback.py` 已拆出，但 `tg_bot/app/dispatcher.py` 仍保留下载、审计、route runner 等细节，`tests/unit/test_app_dispatcher_entry_contract.py` 未创建。
+
+**Files:**
+- Modify: `tg_bot/app/dispatcher.py`
+- Modify: `tg_bot/app/dispatch_message.py`
+- Modify: `tg_bot/app/dispatch_audit.py`
+- Modify: `tg_bot/app/dispatch_callback.py`
+- Create: `tests/unit/test_app_dispatcher_entry_contract.py`
+- Test: `tests/unit/test_app_dispatcher_entry_contract.py`
+
+**Start condition:** `Gate B`，且必须在 `Task 7` 稳定离线提交 contract 后执行；与 `Task 7` 共享 `tg_bot/app/dispatcher.py` / `dispatch_*` 写集。
+**Approval record:** 仅在当前 `0405` 真相源未明示 `Gate B` 已对本波次开放时必填。记录位置固定为 `docs/GOVERNANCE_LEDGER.md` 的 `## 0406 Follow-up Exceptions（模板）` 区段，并在此处回填对应条目标题。
+
+- [ ] **Step 1: 写失败测试**
+
+```python
+def test_dispatcher_only_keeps_process_update_and_delegation() -> None:
+    exports = inspect_dispatcher_symbols()
+    assert exports == {"process_update", "build_update_context", "route_update"}
+```
+
+- [ ] **Step 2: 跑测试确认先红**
+
+Run: `PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/unit/test_app_dispatcher_entry_contract.py tests/unit/test_app_dispatcher_live_modules_pr103.py`
+Expected: FAIL，失败点集中在 `dispatcher.py` 仍包含下载、审计或 callback helper。
+
+- [ ] **Step 3: 写最小实现**
+
+```python
+async def process_update(update, context):
+    return await dispatch_message.route_update(update, context)
+```
+
+- [ ] **Step 4: 复跑入口 contract 与分发邻接回归**
+
+Run: `PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/unit/test_app_dispatcher_entry_contract.py tests/unit/test_app_dispatcher_live_prefixes_pr94.py tests/unit/test_app_dispatcher_live_common_helpers_pr127.py tests/unit/test_tg_dispatcher_pr2.py`
+Expected: PASS
+
+- [ ] **Step 5: 提交**
+
+```bash
+git add tg_bot/app/dispatcher.py tg_bot/app/dispatch_message.py tg_bot/app/dispatch_audit.py tg_bot/app/dispatch_callback.py tests/unit/test_app_dispatcher_entry_contract.py
+git commit -m "refactor(dispatcher): 收紧入口并清退影子 helper"
+```
+
+### Task 9: NQ-03 HTTP / DB 异常 runtime template 收口
+
+**当前状态（2026-04-06 仓库静态核对）：** `存在`。`core/http/exception_handler.py` 与 `core/exceptions/db_handler.py` 仍各自维护 retry / safe_context 模板，`core/exceptions/runtime_template.py` 与 parity / policy 测试均未创建。
+
+**Files:**
+- Modify: `core/http/exception_handler.py`
+- Modify: `core/exceptions/db_handler.py`
+- Create: `core/exceptions/runtime_template.py`
+- Create: `tests/unit/test_exception_runtime_template_parity.py`
+- Create: `tests/contract/test_exception_runtime_policy_contract.py`
+- Test: `tests/unit/test_exception_runtime_template_parity.py`
+- Test: `tests/contract/test_exception_runtime_policy_contract.py`
+
+**Start condition:** `Gate A exception`；`owner code write set` 不得扩展出异常 runtime 模板子域，测试文件、审批记录与必要文档锚点按 `ancillary write set` 处理。
+**Approval record:** `task-9-exception-runtime-template`
+
+- [ ] **Step 1: 写失败测试**
+
+```python
+def test_sync_async_runtime_template_share_same_error_policy() -> None:
+    assert build_sync_result(...) == build_async_result(...)
+```
+
+- [ ] **Step 2: 跑测试确认先红**
+
+Run: `PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/unit/test_exception_runtime_template_parity.py tests/contract/test_exception_runtime_policy_contract.py tests/contract/test_http_exception_handler_properties.py tests/contract/test_db_exception_handler_properties.py`
+Expected: FAIL，失败点集中在 sync / async 或 HTTP / DB 两侧策略不一致。
+
+- [ ] **Step 3: 写最小实现**
+
+```python
+def run_with_runtime_template(...): ...
+async def run_with_runtime_template_async(...): ...
+```
+
+- [ ] **Step 4: 复跑 parity / policy / 邻接回归**
+
+Run: `PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/unit/test_exception_runtime_template_parity.py tests/contract/test_exception_runtime_policy_contract.py tests/contract/test_exception_mapping_properties.py tests/contract/test_exception_metrics.py`
+Expected: PASS
+
+- [ ] **Step 5: 提交**
+
+```bash
+git add core/http/exception_handler.py core/exceptions/db_handler.py core/exceptions/runtime_template.py tests/unit/test_exception_runtime_template_parity.py tests/contract/test_exception_runtime_policy_contract.py
+git commit -m "refactor(exceptions): 收口共享运行时模板"
+```
+
+### Task 10: NQ-04 TG Crawler 交互工作流测试锁
+
+**当前状态（2026-04-06 仓库静态核对）：** `存在`。`tg_bot/features/crawler/handlers.py` 仍直接承载 `panel -> search -> deliver -> run -> callback` 主链，计划中的 workflow / integration test 文件尚未创建。
+
+**Files:**
+- Modify: `tg_bot/features/crawler/handlers.py`
+- Create: `tests/unit/test_tg_crawler_handlers_workflow.py`
+- Create: `tests/integration/test_tg_crawler_panel_flow.py`
+- Test: `tests/unit/test_tg_crawler_handlers_workflow.py`
+- Test: `tests/integration/test_tg_crawler_panel_flow.py`
+
+- [ ] **Step 1: 写失败测试**
+
+```python
+def test_crawler_panel_workflow_covers_search_deliver_run() -> None:
+    result = run_crawler_panel_flow(...)
+    assert result.steps == ["panel", "search", "deliver", "run", "callback"]
+```
+
+- [ ] **Step 2: 跑测试确认先红**
+
+Run: `PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/unit/test_tg_crawler_handlers_workflow.py tests/integration/test_tg_crawler_panel_flow.py`
+Expected: FAIL，失败点集中在真实 workflow contract 仍缺失。
+
+- [ ] **Step 3: 写最小实现**
+
+```python
+def build_crawler_panel_trace(...) -> dict[str, object]:
+    return {"route": "crawler_panel"}
+```
+
+- [ ] **Step 4: 复跑 workflow 与 crawler 邻接回归**
+
+Run: `PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/unit/test_tg_crawler_handlers_workflow.py tests/integration/test_tg_crawler_panel_flow.py tests/unit/test_crawler_admin_handlers_pr10.py tests/unit/test_crawler_service_stage_flow_pr11.py`
+Expected: PASS
+
+- [ ] **Step 5: 提交**
+
+```bash
+git add tg_bot/features/crawler/handlers.py tests/unit/test_tg_crawler_handlers_workflow.py tests/integration/test_tg_crawler_panel_flow.py
+git commit -m "test(crawler): 锁定 tg crawler 交互工作流"
+```
+
+### Task 11: NQ-05 MediaHelp 交互编排测试锁
+
+**当前状态（2026-04-06 仓库静态核对）：** `存在`。`tg_bot/features/mediahelp/handlers.py` 仍集中承载菜单、detail、目录选择与执行编排，专用 workflow / integration test 文件尚未创建。
+
+**Files:**
+- Modify: `tg_bot/features/mediahelp/handlers.py`
+- Create: `tests/unit/test_mediahelp_handlers_workflow.py`
+- Create: `tests/integration/test_mediahelp_menu_flow.py`
+- Test: `tests/unit/test_mediahelp_handlers_workflow.py`
+- Test: `tests/integration/test_mediahelp_menu_flow.py`
+
+**Start condition:** 默认按 `Gate B` 执行；若写集严格限制在 `tg_bot/features/mediahelp/handlers.py + tests`，可走显式例外审批。
+**Approval record:** 若按显式例外提前执行，或当前 `0405` 真相源未明示 `Gate B` 已对本波次开放，则必填。记录位置固定为 `docs/GOVERNANCE_LEDGER.md` 的 `## 0406 Follow-up Exceptions（模板）` 区段，并在此处回填对应条目标题。
+
+- [ ] **Step 1: 写失败测试**
+
+```python
+def test_mediahelp_menu_workflow_covers_detail_select_and_execute() -> None:
+    result = run_mediahelp_flow(...)
+    assert result.steps == ["menu", "detail", "select_dir", "execute"]
+```
+
+- [ ] **Step 2: 跑测试确认先红**
+
+Run: `PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/unit/test_mediahelp_handlers_workflow.py tests/integration/test_mediahelp_menu_flow.py`
+Expected: FAIL，失败点集中在菜单 callback、目录选择或 115 交叉操作没有真实 workflow 锁。
+
+- [ ] **Step 3: 写最小实现**
+
+```python
+def build_mediahelp_trace(...) -> dict[str, object]:
+    return {"route": "mediahelp_menu"}
+```
+
+- [ ] **Step 4: 复跑 workflow 与 mediahelp 邻接回归**
+
+Run: `PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/unit/test_mediahelp_handlers_workflow.py tests/integration/test_mediahelp_menu_flow.py tests/unit/test_mediahelp_handlers_live_helpers_pr95.py tests/unit/test_mediahelp_handlers_direct_cloud115_persistence_pr217.py`
+Expected: PASS
+
+- [ ] **Step 5: 提交**
+
+```bash
+git add tg_bot/features/mediahelp/handlers.py tests/unit/test_mediahelp_handlers_workflow.py tests/integration/test_mediahelp_menu_flow.py
+git commit -m "test(mediahelp): 锁定菜单与执行工作流"
+```
+
+### Task 12: NQ-06 TMDB Detail 调用预算收缩
+
+**当前状态（2026-04-06 仓库静态核对）：** `部分存在`。仓库已有 `compute_adaptive_hint_budget` 与部分 short-circuit 测试，但 `tests/unit/test_tmdb_lookup_detail_budget.py`、`tests/contract/test_tmdb_lookup_short_circuit_contract.py` 尚未创建，detail 调用预算仍未被单独锁定。
+
+**Files:**
+- Modify: `application/usecases/share_resolver/tmdb_lookup_parts.py`
+- Create: `tests/unit/test_tmdb_lookup_detail_budget.py`
+- Create: `tests/contract/test_tmdb_lookup_short_circuit_contract.py`
+- Test: `tests/unit/test_tmdb_lookup_detail_budget.py`
+- Test: `tests/contract/test_tmdb_lookup_short_circuit_contract.py`
+
+**Start condition:** `Gate B`；必须先稳定 detail budget，再进入 `Task 13` 的 payload builder 显式化。
+**Approval record:** 仅在当前 `0405` 真相源未明示 `Gate B` 已对本波次开放时必填。记录位置固定为 `docs/GOVERNANCE_LEDGER.md` 的 `## 0406 Follow-up Exceptions（模板）` 区段，并在此处回填对应条目标题。
+
+- [ ] **Step 1: 写失败测试**
+
+```python
+def test_tmdb_detail_is_not_called_when_stage_a_is_locked() -> None:
+    assert lookup_with_locked_seed(...).detail_calls == 0
+```
+
+- [ ] **Step 2: 跑测试确认先红**
+
+Run: `PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/unit/test_tmdb_lookup_detail_budget.py tests/contract/test_tmdb_lookup_short_circuit_contract.py`
+Expected: FAIL，失败点集中在热路径仍会提前打 detail。
+
+- [ ] **Step 3: 写最小实现**
+
+```python
+if locked_payload or seed_hit_without_merge:
+    return locked_payload
+```
+
+- [ ] **Step 4: 复跑预算 contract 与 TMDB 邻接回归**
+
+Run: `PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/unit/test_tmdb_lookup_detail_budget.py tests/contract/test_tmdb_lookup_short_circuit_contract.py tests/unit/test_tmdb_autopick_year_guard.py tests/unit/test_share_resolver_e2e_external_id_lock.py`
+Expected: PASS
+
+- [ ] **Step 5: 提交**
+
+```bash
+git add application/usecases/share_resolver/tmdb_lookup_parts.py tests/unit/test_tmdb_lookup_detail_budget.py tests/contract/test_tmdb_lookup_short_circuit_contract.py
+git commit -m "perf(share-resolver): 收缩 tmdb detail 调用预算"
+```
+
+### Task 13: NQ-07 TMDB Payload 契约显式化
+
+**当前状态（2026-04-06 仓库静态核对）：** `部分存在`。`application/usecases/share_resolver/flow_types.py` 已有 payload builder / parser，但 `flow_candidate_helpers.py` 等调用方仍广泛传递原始 `dict[str, Any]`，`tests/unit/test_share_resolver_tmdb_payload_contract.py` 未创建。
+
+**Files:**
+- Modify: `application/usecases/share_resolver/tmdb_lookup_parts.py`
+- Modify: `application/usecases/share_resolver/flow_candidate_helpers.py`
+- Modify: `application/usecases/share_resolver/tmdb_candidate_flow.py`
+- Modify: `application/usecases/share_resolver/flow_types.py`
+- Create: `tests/unit/test_share_resolver_tmdb_payload_contract.py`
+- Test: `tests/unit/test_share_resolver_tmdb_payload_contract.py`
+
+**Start condition:** `Gate B`，且必须在 `Task 12` 稳定后串行执行；与 `Task 12` 共享 `tmdb_lookup_parts.py` 写集。
+**Approval record:** 仅在当前 `0405` 真相源未明示 `Gate B` 已对本波次开放时必填。记录位置固定为 `docs/GOVERNANCE_LEDGER.md` 的 `## 0406 Follow-up Exceptions（模板）` 区段，并在此处回填对应条目标题。
+
+- [ ] **Step 1: 写失败测试**
+
+```python
+def test_tmdb_payload_builder_exposes_stable_shape() -> None:
+    payload = build_candidate_payload(...)
+    assert {"kind", "id", "title", "year"} <= set(payload)
+```
+
+- [ ] **Step 2: 跑测试确认先红**
+
+Run: `PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/unit/test_share_resolver_tmdb_payload_contract.py`
+Expected: FAIL，失败点集中在调用方仍有手拼 dict 的漂移点。
+
+- [ ] **Step 3: 写最小实现**
+
+```python
+class TmdbPayloadBuilder:
+    @staticmethod
+    def build_candidate(...): ...
+```
+
+- [ ] **Step 4: 复跑 payload contract 与 share resolver 邻接回归**
+
+Run: `PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/unit/test_share_resolver_tmdb_payload_contract.py tests/unit/test_share_resolver_flow_types.py tests/unit/test_share_resolver_usecase_direct_decision_rules_pr285.py`
+Expected: PASS
+
+- [ ] **Step 5: 提交**
+
+```bash
+git add application/usecases/share_resolver/tmdb_lookup_parts.py application/usecases/share_resolver/flow_candidate_helpers.py application/usecases/share_resolver/tmdb_candidate_flow.py application/usecases/share_resolver/flow_types.py tests/unit/test_share_resolver_tmdb_payload_contract.py
+git commit -m "refactor(share-resolver): 显式化 tmdb payload builder"
+```
+
+### Task 14: NQ-08 Dashboard degraded-path 测试矩阵
+
+**当前状态（2026-04-06 仓库静态核对）：** `基本已缓解`。`services/dashboard/usecases.py` 已返回 `partial / degraded_components`，`tests/unit/test_dashboard_services_usecase.py` 也已有部分覆盖；但 `tests/unit/test_dashboard_stats_usecase.py` 与 `tests/unit/test_dashboard_chart_usecase.py` 仍未创建，矩阵尚未补齐。
+
+**Files:**
+- Modify: `services/dashboard/usecases.py`
+- Modify: `tests/unit/test_dashboard_services_usecase.py`
+- Create: `tests/unit/test_dashboard_stats_usecase.py`
+- Create: `tests/unit/test_dashboard_chart_usecase.py`
+- Test: `tests/unit/test_dashboard_stats_usecase.py`
+- Test: `tests/unit/test_dashboard_chart_usecase.py`
+
+**Start condition:** `Gate C opportunistic only`；只有当同一已批准执行批次或同一 PR 中已有非 `Task 14` 工作先触碰 `services/dashboard/usecases.py` 或 `tests/unit/test_dashboard_services_usecase.py` 时才可 piggyback；否则必须先补一条 `standalone Task 14 exception` 批准记录。
+**Approval record:** 若 standalone 启动则必填。记录位置固定为 `docs/GOVERNANCE_LEDGER.md` 的 `## 0406 Follow-up Exceptions（模板）` 区段，并在此处回填对应条目标题。
+
+- [ ] **Step 1: 写失败测试**
+
+```python
+def test_dashboard_chart_keeps_partial_when_fallback_runs() -> None:
+    result = get_chart(...)
+    assert result["partial"] is True
+    assert "emby_chart" in result["degraded_components"]
+```
+
+- [ ] **Step 2: 跑测试确认先红**
+
+Run: `PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/unit/test_dashboard_stats_usecase.py tests/unit/test_dashboard_chart_usecase.py tests/unit/test_dashboard_services_usecase.py`
+Expected: FAIL，失败点集中在 `partial` 与 `degraded_components` 还没被稳定锁住。
+
+- [ ] **Step 3: 写最小实现**
+
+```python
+def _record_degraded(target: set[str], component: str) -> None:
+    target.add(component)
+```
+
+- [ ] **Step 4: 复跑 dashboard 契约与页面层烟雾**
+
+Run: `PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/unit/test_dashboard_stats_usecase.py tests/unit/test_dashboard_chart_usecase.py tests/unit/test_dashboard_services_usecase.py tests/unit/test_dashboard_view_models_pr3.py`
+Expected: PASS
+
+- [ ] **Step 5: 提交**
+
+```bash
+git add services/dashboard/usecases.py tests/unit/test_dashboard_services_usecase.py tests/unit/test_dashboard_stats_usecase.py tests/unit/test_dashboard_chart_usecase.py
+git commit -m "test(dashboard): 锁定 degraded-path 契约"
+```
+
+### Task 15: NQ-09 HDHive 自动签到编排拆分
+
+**当前状态（2026-04-06 仓库静态核对）：** `存在`。`core/services/hdhive_checkin.py` 仍是单文件长循环编排，`hdhive_checkin_planner.py`、`hdhive_checkin_lock.py`、`hdhive_checkin_executor.py` 与 workflow test 尚未创建。
+
+**Files:**
+- Modify: `core/services/hdhive_checkin.py`
+- Create: `core/services/hdhive_checkin_planner.py`
+- Create: `core/services/hdhive_checkin_lock.py`
+- Create: `core/services/hdhive_checkin_executor.py`
+- Create: `tests/unit/test_hdhive_checkin_workflow.py`
+- Test: `tests/unit/test_hdhive_checkin_workflow.py`
+
+**Start condition:** `Gate A exception`；`owner code write set` 仅限 `HDHive` 子域，测试文件、审批记录与必要文档锚点按 `ancillary write set` 处理。
+**Approval record:** 必填。执行前在 `docs/GOVERNANCE_LEDGER.md` 的 `## 0406 Follow-up Exceptions（模板）` 区段补一条 `Gate A exception` 记录，并在此处回填对应条目标题。
+
+- [ ] **Step 1: 写失败测试**
+
+```python
+def test_hdhive_workflow_separates_planner_lock_and_executor() -> None:
+    result = run_hdhive_checkin(...)
+    assert result.owner_chain == ["planner", "lock", "executor"]
+```
+
+- [ ] **Step 2: 跑测试确认先红**
+
+Run: `PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/unit/test_hdhive_checkin_workflow.py`
+Expected: FAIL，失败点集中在长循环服务还不便直接验证。
+
+- [ ] **Step 3: 写最小实现**
+
+```python
+class HDHiveCheckinPlanner: ...
+class HDHiveCheckinLock: ...
+class HDHiveCheckinExecutor: ...
+```
+
+- [ ] **Step 4: 复跑 workflow 与 HDHive 邻接回归**
+
+Run: `PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/unit/test_hdhive_checkin_workflow.py tests/unit/test_hdhive_service_pr_e2.py tests/unit/test_hdhive_action_discovery_pr12.py`
+Expected: PASS
+
+- [ ] **Step 5: 提交**
+
+```bash
+git add core/services/hdhive_checkin.py core/services/hdhive_checkin_planner.py core/services/hdhive_checkin_lock.py core/services/hdhive_checkin_executor.py tests/unit/test_hdhive_checkin_workflow.py
+git commit -m "refactor(hdhive): 拆分签到调度与执行链"
+```
+
+### Task 16: NQ-10 Logging fail-open 自诊断补强
+
+**当前状态（2026-04-06 仓库静态核对）：** `部分存在`。`core/logging/logging_setup.py` 已在文件 handler 创建失败时 fail-open 并发出 warning，但 diagnostics owner 与 `tests/unit/test_logging_setup_fallbacks.py` 仍未创建。
+
+**Files:**
+- Modify: `core/logging/logging_setup.py`
+- Create: `tests/unit/test_logging_setup_fallbacks.py`
+- Test: `tests/unit/test_logging_setup_fallbacks.py`
+
+**Start condition:** `Gate A exception`；`owner code write set` 仅限 logging 初始化子域，不得顺手扩写 shared bootstrap，测试文件、审批记录与必要文档锚点按 `ancillary write set` 处理。
+**Approval record:** 必填。执行前在 `docs/GOVERNANCE_LEDGER.md` 的 `## 0406 Follow-up Exceptions（模板）` 区段补一条 `Gate A exception` 记录，并在此处回填对应条目标题。
+
+- [ ] **Step 1: 写失败测试**
+
+```python
+def test_logging_fallback_reports_formatter_error_once() -> None:
+    result = run_logging_formatter_failure(...)
+    assert result.stderr_count == 1
+```
+
+- [ ] **Step 2: 跑测试确认先红**
+
+Run: `PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/unit/test_logging_setup_fallbacks.py`
+Expected: FAIL，失败点集中在 silent-open 分支虽然不中断调用，但仍不可观测。
+
+- [ ] **Step 3: 写最小实现**
+
+```python
+def report_logging_diagnostic(site_key: str, exc: Exception) -> None:
+    ...
+```
+
+- [ ] **Step 4: 复跑 fallback 与 logging 邻接回归**
+
+Run: `PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/unit/test_logging_setup_fallbacks.py tests/contract/test_logging_color_properties.py tests/unit/test_core_logging_package_live_exports_pr76.py`
+Expected: PASS
+
+- [ ] **Step 5: 提交**
+
+```bash
+git add core/logging/logging_setup.py tests/unit/test_logging_setup_fallbacks.py
+git commit -m "test(logging): 锁定 fail-open 自诊断"
+```
+
+## Review Loop
+
+- Reviewer prompt: `/Users/dala/.codex/superpowers/skills/writing-plans/plan-document-reviewer-prompt.md`
+- Review inputs:
+  - `docs/superpowers/plans/2026-04-06-hotspot-governance-rollout.md`
+  - `docs/superpowers/specs/2026-04-06-hotspot-governance-next-wave-design.md`
+  - `docs/superpowers/specs/2026-04-05-hotspot-governance-design.md`
+  - `docs/superpowers/plans/2026-04-05-hotspot-governance-rollout.md`
+  - `docs/GOVERNANCE_LEDGER.md`
+- Reviewer must check:
+  - 本计划是否同时保留了 `0406` 的两段代码修正内容，而不是只剩一半
+  - 是否仍保持正式 implementation plan 应有的 `File Map / Task / 5-step loop / Review Loop / Execution Handoff`
+  - 是否把 `NQ-01 ~ NQ-10` 合法并入同一 plan，而不是又回退成独立 roadmap / next-wave 入口
+  - `Gate Alignment`、`Shared Write-Set Serialization` 与 `0405` 主线 gate 是否一致
+  - 每个 `Step 2` 红测命令是否覆盖了该 task 新建的行为锁测试
+  - 各 task 的 owner 边界、回归命令和提交粒度是否足够让零上下文执行者直接开工
+
+## Execution Handoff
+
+默认执行模式仍为 `Subagent-Driven`：
+
+- 优先使用 `@superpowers:subagent-driven-development`，一次只执行一个 task，task 间强制复审。
+- 只有人类 owner 在 implementation 开始前明确要求 inline execution 时，才切到 `@superpowers:executing-plans`，并在每个子域完成后做 checkpoint。
+
+当前 gate 状态核验规则：
+
+- `Gate A`: 可直接按本 plan 执行。
+- `Gate B` / `Gate C`: 不在本文件里单方面宣告“已解锁”；执行前必须以 `0405` 真相源、当前仓库现状和必要的 approval record 为准。
+- `Gate D`: 仍视为关闭；`Dedup Factory` 主治理不在本 plan 当前范围内。
+
+执行建议：
+
+- 当前默认可启动：`Task 1 ~ Task 2`、`Task 10`。
+- 需要先验证 `Gate A exception` 写集约束并补齐批准记录再启动：`Task 5 ~ Task 6`、`Task 9`、`Task 15 ~ Task 16`。
+- `Task 3 ~ Task 4`、`Task 7 ~ Task 8`、`Task 11 ~ Task 13` 只有在 `0405` 当前真相源已明确允许本波次进入 `Gate B`，或已补齐对应 approval record 时才能启动。
+- `Task 14` 只有在 `0405` 当前真相源允许进入 `Gate C` 且满足宿主条件时才能 piggyback；否则默认仍不开工，需走 `standalone Task 14 exception`。
+- 若进入 TG 入口链，严格按 `Task 3 -> Task 4 -> Task 7 -> Task 8` 串行执行；不要按执行带顺推，更不要跨子域混写。
