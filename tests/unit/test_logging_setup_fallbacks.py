@@ -36,7 +36,7 @@ def _restore_logging_state():
             try:
                 handler.close()
             except Exception:
-                pass
+                continue
     for handler in root_handlers:
         root.addHandler(handler)
     root.setLevel(root_level)

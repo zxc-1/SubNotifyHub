@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import asdict
 from datetime import datetime, timedelta, timezone
+from importlib import import_module
 from typing import Any, Dict, List, Optional, Set
 
 from core.logging.best_effort import best_effort_log
@@ -76,7 +77,7 @@ class DashboardUsecase:
 
         if refresh:
             try:
-                from core.services import dashboard_health as _dh
+                _dh = import_module("core.services.dashboard_health")
 
                 await _dh.run_once(app)
             except Exception:

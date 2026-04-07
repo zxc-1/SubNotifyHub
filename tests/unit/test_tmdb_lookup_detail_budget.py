@@ -27,9 +27,7 @@ class _LockedStageAMatcher:
             "year": 2024,
             "media_type": "movie",
             "season": None,
-            "candidates": [
-                {"tmdb_id": 1001, "title": "Dune", "year": 2024, "media_type": "movie", "score": 0.999, "_locked": True}
-            ],
+            "candidates": [{"tmdb_id": 1001, "title": "Dune", "year": 2024, "media_type": "movie", "score": 0.999, "_locked": True}],
             "picked": {"tmdb_id": 1001, "title": "Dune", "year": 2024, "media_type": "movie", "score": 0.999, "_locked": True},
         }
 

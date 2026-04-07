@@ -58,7 +58,11 @@ def test_0406_followup_task14_exception_record_keeps_governance_evidence_fields(
         "- approval type: `standalone Task 14 exception`",
         "- approved by: `用户（当前线程 owner）`",
         "- approval date: `2026-04-07`",
-        "- evidence link: `当前线程内，review 已指出 Task 14 缺少 Gate C 证明链；用户随后明确要求“解决以上三个问题”，据此补齐 standalone Task 14 exception 台账，作为 dashboard degraded-path 收口的可追溯依据。`",
+        (
+            "- evidence link: `当前线程内，review 已指出 Task 14 缺少 Gate C 证明链；"
+            "用户随后明确要求“解决以上三个问题”，据此补齐 standalone Task 14 exception 台账，"
+            "作为 dashboard degraded-path 收口的可追溯依据。`"
+        ),
     ]
 
     missing = [marker for marker in required if marker not in content]

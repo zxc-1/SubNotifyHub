@@ -134,9 +134,7 @@ async def run_cloud115_offline_submit(
                     "⚠️ Cloud115 离线任务取消失败：已忽略（不影响超时兜底返回）。建议：检查后台任务状态/事件循环是否已关闭。",
                     exc=exc,
                 )
-            return [
-                _outmsg_cls().plain(_fmt(f"❌ 提交离线任务超时（>{int(hard_sec)}s）。可能是网络/DB 锁/115 服务异常；请稍后重试并查看日志。"))
-            ], "timeout"
+            return [_outmsg_cls().plain(_fmt(f"❌ 提交离线任务超时（>{int(hard_sec)}s）。可能是网络/DB 锁/115 服务异常；请稍后重试并查看日志。"))], "timeout"
 
     if wp_path_id_override:
         error_code: Optional[str] = None

@@ -208,8 +208,7 @@ def with_http_retry(
 
         def _raise_final_failure(exc: Exception, total_attempts: int) -> Exception:
             _logger.fail(
-                f"HTTP 请求重试耗尽：{func_name} 连续失败 {total_attempts} 次，已放弃。"
-                "建议：检查网络/代理/目标服务状态，并考虑降级或调大超时/重试次数。",
+                f"HTTP 请求重试耗尽：{func_name} 连续失败 {total_attempts} 次，已放弃。建议：检查网络/代理/目标服务状态，并考虑降级或调大超时/重试次数。",
                 function=func_name,
                 max_retries=strategy.max_retries,
                 last_exc_type=type(exc).__name__,

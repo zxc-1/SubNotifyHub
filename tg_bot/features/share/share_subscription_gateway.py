@@ -95,16 +95,20 @@ class ShareSubscriptionGateway:
         share_title_hint: str | None = None,
         auto_matched: bool = False,
     ) -> Any:
-        return await _resolve_no_tmdb_module()._share_usecase_module().handle_share_link(
-            chat_id,
-            tmdb_id,
-            share_url,
-            season=season,
-            media_type=media_type,
-            file_sig=file_sig,
-            picked=picked,
-            share_title_hint=share_title_hint,
-            auto_matched=auto_matched,
+        return (
+            await _resolve_no_tmdb_module()
+            ._share_usecase_module()
+            .handle_share_link(
+                chat_id,
+                tmdb_id,
+                share_url,
+                season=season,
+                media_type=media_type,
+                file_sig=file_sig,
+                picked=picked,
+                share_title_hint=share_title_hint,
+                auto_matched=auto_matched,
+            )
         )
 
     async def augment_success_reply(

@@ -31,6 +31,7 @@ def _find_button(
         return button
     raise AssertionError(f"未找到回调按钮: {op}")
 
+
 def _build_callback(data: str, *, cb_id: str, message_id: int = 501) -> dict[str, Any]:
     return {
         "id": cb_id,

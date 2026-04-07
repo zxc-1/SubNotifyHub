@@ -468,6 +468,40 @@ class CloakBrowserStealthBackend(BaseStealthBackend):
         return self._challenge_owner.challenge_state_name(challenge_state)
 
     @staticmethod
+    def _build_run_metadata(
+        *,
+        client: dict[str, Any],
+        cfg: dict[str, Any],
+        strategies: list[str],
+        user_agent: str | None,
+        context_headers: dict[str, str],
+        selector_found: bool,
+        selector_wait_error: str | None,
+        selector_wait_attempted: bool,
+        network_idle_wait_attempted: bool,
+        network_idle_wait_timed_out: bool,
+        warmup_performed: bool,
+        warmup_error: str | None,
+    ) -> dict[str, Any]:
+        return {
+            "engine": "cloakbrowser",
+            "internal_strategies": strategies,
+            "configured_user_agent": cfg.get("user_agent"),
+            "use_network_user_agent": bool(cfg.get("use_network_user_agent", True)),
+            "resolved_user_agent": user_agent,
+            "applied_headers": sorted(key for key in ("Accept-Language", "DNT", "Upgrade-Insecure-Requests") if key in context_headers),
+            "selector_found": selector_found,
+            "selector_wait_error": selector_wait_error,
+            "selector_wait_attempted": selector_wait_attempted,
+            "network_idle_wait_attempted": network_idle_wait_attempted,
+            "network_idle_wait_timed_out": network_idle_wait_timed_out,
+            "persistent_context": bool(client.get("persistent_context")),
+            "launch_args": list(client.get("launch_args") or []),
+            "warmup_performed": warmup_performed,
+            "warmup_error": warmup_error,
+        }
+
+    @staticmethod
     def _build_failure_metadata(
         *,
         error_code: str,
@@ -489,6 +523,136 @@ class CloakBrowserStealthBackend(BaseStealthBackend):
         if extra_metadata:
             metadata.update(extra_metadata)
         return metadata
+
+    def _build_challenge_blocked_result(
+        self,
+        *,
+        page: Any,
+        request: PageRequest,
+        client: dict[str, Any],
+        cfg: dict[str, Any],
+        strategies: list[str],
+        user_agent: str | None,
+        context_headers: dict[str, str],
+        warmup_performed: bool,
+        warmup_error: str | None,
+        network_idle_wait_attempted: bool,
+        network_idle_wait_timed_out: bool,
+        html: str | None,
+        text: str | None,
+        title: str | None,
+        execution_trace: CloakExecutionTrace,
+        challenge_trace: ChallengeTraceState,
+        challenge_state: ChallengeResolutionState,
+    ) -> StealthRunResult:
+        metadata = self._build_run_metadata(
+            client=client,
+            cfg=cfg,
+            strategies=strategies,
+            user_agent=user_agent,
+            context_headers=context_headers,
+            selector_found=False,
+            selector_wait_error=None,
+            selector_wait_attempted=False,
+            network_idle_wait_attempted=network_idle_wait_attempted,
+            network_idle_wait_timed_out=network_idle_wait_timed_out,
+            warmup_performed=warmup_performed,
+            warmup_error=warmup_error,
+        )
+        metadata.update(
+            {
+                "adult_gate_detected": False,
+                "adult_gate_passed": False,
+                "adult_gate_selector": None,
+                "cf_mitigated": "challenge",
+            }
+        )
+        metadata.update(
+            self._build_failure_metadata(
+                error_code="challenge_blocked",
+                failure_stage="challenge",
+                execution_trace=execution_trace,
+                extra_metadata=self._page_failure_diagnostics(
+                    page=page,
+                    request=request,
+                    html=html,
+                    text=text,
+                    title=title,
+                ),
+            )
+        )
+        metadata.update(challenge_trace.to_metadata())
+        metadata.update(challenge_state.to_metadata())
+        return StealthRunResult(
+            final_url=getattr(page, "url", request.url),
+            status=403,
+            html=html,
+            text=text,
+            title=title,
+            transport_ok=False,
+            raw=client,
+            metadata=metadata,
+        )
+
+    def _build_success_result(
+        self,
+        *,
+        page: Any,
+        request: PageRequest,
+        client: dict[str, Any],
+        cfg: dict[str, Any],
+        strategies: list[str],
+        user_agent: str | None,
+        context_headers: dict[str, str],
+        warmup_performed: bool,
+        warmup_error: str | None,
+        network_idle_wait_attempted: bool,
+        network_idle_wait_timed_out: bool,
+        selector_found: bool,
+        selector_wait_error: str | None,
+        selector_wait_attempted: bool,
+        adult_gate_detected: bool,
+        adult_gate_passed: bool,
+        adult_gate_selector: str | None,
+        html: str | None,
+        text: str | None,
+        title: str | None,
+        challenge_trace: ChallengeTraceState,
+        challenge_state: ChallengeResolutionState,
+    ) -> StealthRunResult:
+        metadata = self._build_run_metadata(
+            client=client,
+            cfg=cfg,
+            strategies=strategies,
+            user_agent=user_agent,
+            context_headers=context_headers,
+            selector_found=selector_found,
+            selector_wait_error=selector_wait_error,
+            selector_wait_attempted=selector_wait_attempted,
+            network_idle_wait_attempted=network_idle_wait_attempted,
+            network_idle_wait_timed_out=network_idle_wait_timed_out,
+            warmup_performed=warmup_performed,
+            warmup_error=warmup_error,
+        )
+        metadata.update(
+            {
+                "adult_gate_detected": adult_gate_detected,
+                "adult_gate_passed": adult_gate_passed,
+                "adult_gate_selector": adult_gate_selector,
+            }
+        )
+        metadata.update(challenge_trace.to_metadata())
+        metadata.update(challenge_state.to_metadata())
+        return StealthRunResult(
+            final_url=getattr(page, "url", request.url),
+            status=None,
+            html=html,
+            text=text,
+            title=title,
+            transport_ok=True,
+            raw=client,
+            metadata=metadata,
+        )
 
     async def run(
         self,
@@ -547,51 +711,24 @@ class CloakBrowserStealthBackend(BaseStealthBackend):
                     storage_state=storage_state,
                     user_agent=user_agent,
                 )
-                return StealthRunResult(
-                    final_url=getattr(page, "url", request.url),
-                    status=403,
+                return self._build_challenge_blocked_result(
+                    page=page,
+                    request=request,
+                    client=client,
+                    cfg=cfg,
+                    strategies=strategies,
+                    user_agent=user_agent,
+                    context_headers=context_headers,
+                    warmup_performed=warmup_performed,
+                    warmup_error=warmup_error,
+                    network_idle_wait_attempted=network_idle_wait_attempted,
+                    network_idle_wait_timed_out=network_idle_wait_timed_out,
                     html=html,
                     text=text,
                     title=title,
-                    transport_ok=False,
-                    raw=client,
-                    metadata={
-                        "engine": "cloakbrowser",
-                        "internal_strategies": strategies,
-                        "configured_user_agent": cfg.get("user_agent"),
-                        "use_network_user_agent": bool(cfg.get("use_network_user_agent", True)),
-                        "resolved_user_agent": user_agent,
-                        "applied_headers": sorted(
-                            key for key in ("Accept-Language", "DNT", "Upgrade-Insecure-Requests") if key in context_headers
-                        ),
-                        "selector_found": False,
-                        "selector_wait_error": None,
-                        "selector_wait_attempted": False,
-                        "network_idle_wait_attempted": network_idle_wait_attempted,
-                        "network_idle_wait_timed_out": network_idle_wait_timed_out,
-                        "persistent_context": bool(client.get("persistent_context")),
-                        "launch_args": list(client.get("launch_args") or []),
-                        "warmup_performed": warmup_performed,
-                        "warmup_error": warmup_error,
-                        "adult_gate_detected": False,
-                        "adult_gate_passed": False,
-                        "adult_gate_selector": None,
-                        "cf_mitigated": "challenge",
-                        **self._build_failure_metadata(
-                            error_code="challenge_blocked",
-                            failure_stage="challenge",
-                            execution_trace=execution_trace,
-                            extra_metadata=self._page_failure_diagnostics(
-                                page=page,
-                                request=request,
-                                html=html,
-                                text=text,
-                                title=title,
-                            ),
-                        ),
-                        **challenge_trace.to_metadata(),
-                        **challenge_state.to_metadata(),
-                    },
+                    execution_trace=execution_trace,
+                    challenge_trace=challenge_trace,
+                    challenge_state=challenge_state,
                 )
             html, text, title, adult_gate_detected, adult_gate_passed, adult_gate_selector = await self._maybe_handle_adult_gate(
                 page=page,
@@ -649,38 +786,29 @@ class CloakBrowserStealthBackend(BaseStealthBackend):
             user_agent=user_agent,
         )
 
-        return StealthRunResult(
-            final_url=getattr(page, "url", request.url),
-            status=None,
+        return self._build_success_result(
+            page=page,
+            request=request,
+            client=client,
+            cfg=cfg,
+            strategies=strategies,
+            user_agent=user_agent,
+            context_headers=context_headers,
+            warmup_performed=warmup_performed,
+            warmup_error=warmup_error,
+            network_idle_wait_attempted=network_idle_wait_attempted,
+            network_idle_wait_timed_out=network_idle_wait_timed_out,
+            selector_found=selector_found,
+            selector_wait_error=selector_wait_error,
+            selector_wait_attempted=selector_wait_attempted,
+            adult_gate_detected=adult_gate_detected,
+            adult_gate_passed=adult_gate_passed,
+            adult_gate_selector=adult_gate_selector,
             html=html,
             text=text,
             title=title,
-            transport_ok=True,
-            raw=client,
-            metadata={
-                "engine": "cloakbrowser",
-                "internal_strategies": strategies,
-                "configured_user_agent": cfg.get("user_agent"),
-                "use_network_user_agent": bool(cfg.get("use_network_user_agent", True)),
-                "resolved_user_agent": user_agent,
-                "applied_headers": sorted(
-                    key for key in ("Accept-Language", "DNT", "Upgrade-Insecure-Requests") if key in context_headers
-                ),
-                "selector_found": selector_found,
-                "selector_wait_error": selector_wait_error,
-                "selector_wait_attempted": selector_wait_attempted,
-                "network_idle_wait_attempted": network_idle_wait_attempted,
-                "network_idle_wait_timed_out": network_idle_wait_timed_out,
-                "persistent_context": bool(client.get("persistent_context")),
-                "launch_args": list(client.get("launch_args") or []),
-                "warmup_performed": warmup_performed,
-                "warmup_error": warmup_error,
-                "adult_gate_detected": adult_gate_detected,
-                "adult_gate_passed": adult_gate_passed,
-                "adult_gate_selector": adult_gate_selector,
-                **challenge_trace.to_metadata(),
-                **challenge_state.to_metadata(),
-            },
+            challenge_trace=challenge_trace,
+            challenge_state=challenge_state,
         )
 
     async def preheat(

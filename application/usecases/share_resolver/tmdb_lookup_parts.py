@@ -73,31 +73,28 @@ def _gmap_contains_tmdb_id(
 
     target = int(tmdb_id)
     for guess in (gmap or {}).values():
-        if not isinstance(guess, dict):
-            continue
-        try:
-            if int(guess.get("tmdb_id") or 0) == target:
-                return True
-        except (TypeError, ValueError):
-            pass
-
-        picked = guess.get("picked")
-        if isinstance(picked, dict):
-            try:
-                if int(picked.get("tmdb_id") or 0) == target:
-                    return True
-            except (TypeError, ValueError):
-                pass
-
-        for candidate in guess.get("candidates") or []:
-            if not isinstance(candidate, dict):
-                continue
-            try:
-                if int(candidate.get("tmdb_id") or 0) == target:
-                    return True
-            except (TypeError, ValueError):
-                continue
+        if _guess_contains_tmdb_id(guess=guess, target=target):
+            return True
     return False
+
+
+def _guess_contains_tmdb_id(*, guess: Any, target: int) -> bool:
+    if not isinstance(guess, dict):
+        return False
+    if _tmdb_id_matches(payload=guess, target=target):
+        return True
+    if _tmdb_id_matches(payload=guess.get("picked"), target=target):
+        return True
+    return any(_tmdb_id_matches(payload=candidate, target=target) for candidate in guess.get("candidates") or [])
+
+
+def _tmdb_id_matches(*, payload: Any, target: int) -> bool:
+    if not isinstance(payload, dict):
+        return False
+    try:
+        return int(payload.get("tmdb_id") or 0) == target
+    except (TypeError, ValueError):
+        return False
 
 
 async def _append_cached_fp_seed_if_needed(

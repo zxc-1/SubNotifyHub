@@ -156,10 +156,7 @@ class CloakSessionRuntimeOwner:
             cfg["locale"] = locale
         if timezone_id:
             cfg["timezone_id"] = timezone_id
-        cfg["proxy"] = (
-            str(runtime_ctx.get("network_proxy_url") or self.base_ctx.get("network_proxy_url") or cfg.get("proxy") or "").strip()
-            or None
-        )
+        cfg["proxy"] = str(runtime_ctx.get("network_proxy_url") or self.base_ctx.get("network_proxy_url") or cfg.get("proxy") or "").strip() or None
 
     def apply_runtime_viewport_overrides(self, cfg: dict[str, Any], *, runtime_ctx: dict[str, Any]) -> None:
         viewport = dict(cfg.get("viewport") or {})

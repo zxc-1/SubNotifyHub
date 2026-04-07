@@ -75,6 +75,38 @@ def test_dashboard_services_marks_degraded_when_configured_but_not_online():
 def test_dashboard_services_refresh_failure_marks_partial_component(monkeypatch):
     set_settings_provider(lambda: _DummySettings())
 
+    import core.services as core_services
+    import core.services.dashboard_health  # noqa: F401
+
+    dashboard_health_module = types.ModuleType("core.services.dashboard_health")
+
+    async def _boom(_app):
+        raise RuntimeError("refresh failed")
+
+    dashboard_health_module.run_once = _boom
+    # 包对象可能已经缓存了子模块属性，光改 sys.modules 在某些执行顺序下不生效。
+    monkeypatch.setitem(sys.modules, "core.services.dashboard_health", dashboard_health_module)
+    monkeypatch.setattr(core_services, "dashboard_health", dashboard_health_module, raising=False)
+
+    app = types.SimpleNamespace(state=types.SimpleNamespace(dashboard_health=None))
+    logger = types.SimpleNamespace(
+        detail=lambda *a, **k: None,
+        info=lambda *a, **k: None,
+        warning=lambda *a, **k: None,
+    )
+    uc = get_dashboard_usecase(logger=logger)
+
+    r = asyncio.run(uc.get_services(app=app, refresh=True, trace_id="t3"))
+
+    assert r["partial"] is True
+    assert "dashboard_health.refresh" in (r["degraded_components"] or [])
+
+
+def test_dashboard_services_refresh_failure_marks_partial_component_when_submodule_preloaded(monkeypatch):
+    set_settings_provider(lambda: _DummySettings())
+
+    from core.services import dashboard_health as live_dashboard_health
+
     dashboard_health_module = types.ModuleType("core.services.dashboard_health")
 
     async def _boom(_app):
@@ -91,7 +123,8 @@ def test_dashboard_services_refresh_failure_marks_partial_component(monkeypatch)
     )
     uc = get_dashboard_usecase(logger=logger)
 
-    r = asyncio.run(uc.get_services(app=app, refresh=True, trace_id="t3"))
+    r = asyncio.run(uc.get_services(app=app, refresh=True, trace_id="t4"))
 
+    assert live_dashboard_health is not dashboard_health_module
     assert r["partial"] is True
     assert "dashboard_health.refresh" in (r["degraded_components"] or [])

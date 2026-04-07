@@ -1727,7 +1727,7 @@ async def test_tmdb_candidate_flow_build_candidate_sets_uses_shared_candidate_co
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from application.usecases.share_resolver import tmdb_candidate_flow
-    from application.usecases.share_resolver.flow_types import CandidateBuildContext
+    from application.usecases.share_resolver.flow_types import CandidateBuildContext, build_tmdb_candidate_payload
 
     marker = CandidateBuildContext(q_title="共享上下文", used_mt="tv")
     context_payload = {"q_title": "共享 payload", "used_mt": "tv"}
@@ -1807,7 +1807,7 @@ async def test_tmdb_candidate_flow_build_candidate_sets_uses_shared_candidate_co
         "seed_candidates": [{"tmdb_id": 1}],
     }
     assert result == {
-        "cands_all": [{"tmdb_id": 1}],
+        **build_tmdb_candidate_payload(cands_all=[{"tmdb_id": 1}]),
         "_candidate_context": marker,
     }
 
