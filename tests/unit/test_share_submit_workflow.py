@@ -3,7 +3,10 @@ from __future__ import annotations
 import ast
 import importlib
 import importlib.util
+from contextlib import asynccontextmanager
 from pathlib import Path
+
+import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -58,3 +61,62 @@ def test_share_entry_helpers_delegate_to_submit_workflow_owner() -> None:
     assert "return _share_submit_workflow_module().build_share_entry_trace(tmdb_id)" in callbacks_source
     assert "_submit_workflow_module()" in resolve_source
     assert "return await _submit_workflow_module().handle_share_without_tmdb(" in resolve_source
+
+
+@pytest.mark.asyncio
+async def test_share_submit_workflow_holds_singleflight_guard_through_resolution() -> None:
+    workflow_module = importlib.import_module("tg_bot.features.share.share_submit_workflow")
+    context_module = importlib.import_module("tg_bot.features.share.share_entry_context")
+
+    class _Gateway:
+        def __init__(self) -> None:
+            self.guard_active = False
+            self.run_resolution_guard_state: bool | None = None
+            self.emitted_messages: list[str] = []
+
+        def extract_guard_share_code(self, share_url: str) -> str:
+            assert share_url == "https://115.example/share"
+            return "sc123"
+
+        @asynccontextmanager
+        async def singleflight_guard(self, guard_key: str, *, ttl_sec: float):
+            assert guard_key == "share_resolve:sc123"
+            assert ttl_sec == 600.0
+            self.guard_active = True
+            try:
+                yield True
+            finally:
+                self.guard_active = False
+
+        async def notify_merged_request(self, *, ctx, share_code: str) -> None:
+            raise AssertionError(f"不应走 merged request 分支: {ctx=} {share_code=}")
+
+        async def prepare_processing_message(self, *, ctx) -> int | None:
+            assert ctx.chat_id == 1001
+            return 88
+
+        async def run_share_resolution(self, *, ctx) -> dict[str, object]:
+            assert ctx.user_id == 2002
+            self.run_resolution_guard_state = self.guard_active
+            return {"ok": False, "reason": "no_tmdb_api_key"}
+
+        def build_no_tmdb_fallback_payload(self, reason: str, res: dict[str, object]) -> dict[str, str]:
+            assert reason == "no_tmdb_api_key"
+            assert res["ok"] is False
+            return {"message": "fallback-message", "reply_code": "share_no_tmdb_fallback"}
+
+        async def emit_share_message(self, *, chat_id: int, processing_id: int | None, msg, reply_markup=None, final: bool = False) -> None:
+            assert chat_id == 1001
+            assert processing_id == 88
+            assert reply_markup is None
+            assert final is False
+            self.emitted_messages.append(str(msg))
+
+    gateway = _Gateway()
+    workflow = workflow_module.ShareSubmitWorkflow(gateway=gateway)
+    ctx = context_module.ShareEntryContext(chat_id=1001, user_id=2002, share_url="https://115.example/share")
+
+    await workflow.handle_submit(ctx)
+
+    assert gateway.run_resolution_guard_state is True
+    assert gateway.emitted_messages == ["fallback-message"]

@@ -547,26 +547,51 @@ class CloakBrowserStealthBackend(BaseStealthBackend):
                     storage_state=storage_state,
                     user_agent=user_agent,
                 )
-                raise CloakBackendRunError(
-                    "CloakBrowser challenge blocked",
-                    error_code="challenge_blocked",
-                    metadata=self._build_failure_metadata(
-                        error_code="challenge_blocked",
-                        failure_stage="challenge",
-                        execution_trace=execution_trace,
-                        extra_metadata={
-                            "engine": "cloakbrowser",
-                            **self._page_failure_diagnostics(
+                return StealthRunResult(
+                    final_url=getattr(page, "url", request.url),
+                    status=403,
+                    html=html,
+                    text=text,
+                    title=title,
+                    transport_ok=False,
+                    raw=client,
+                    metadata={
+                        "engine": "cloakbrowser",
+                        "internal_strategies": strategies,
+                        "configured_user_agent": cfg.get("user_agent"),
+                        "use_network_user_agent": bool(cfg.get("use_network_user_agent", True)),
+                        "resolved_user_agent": user_agent,
+                        "applied_headers": sorted(
+                            key for key in ("Accept-Language", "DNT", "Upgrade-Insecure-Requests") if key in context_headers
+                        ),
+                        "selector_found": False,
+                        "selector_wait_error": None,
+                        "selector_wait_attempted": False,
+                        "network_idle_wait_attempted": network_idle_wait_attempted,
+                        "network_idle_wait_timed_out": network_idle_wait_timed_out,
+                        "persistent_context": bool(client.get("persistent_context")),
+                        "launch_args": list(client.get("launch_args") or []),
+                        "warmup_performed": warmup_performed,
+                        "warmup_error": warmup_error,
+                        "adult_gate_detected": False,
+                        "adult_gate_passed": False,
+                        "adult_gate_selector": None,
+                        "cf_mitigated": "challenge",
+                        **self._build_failure_metadata(
+                            error_code="challenge_blocked",
+                            failure_stage="challenge",
+                            execution_trace=execution_trace,
+                            extra_metadata=self._page_failure_diagnostics(
                                 page=page,
                                 request=request,
                                 html=html,
                                 text=text,
                                 title=title,
                             ),
-                            **challenge_trace.to_metadata(),
-                            **challenge_state.to_metadata(),
-                        },
-                    ),
+                        ),
+                        **challenge_trace.to_metadata(),
+                        **challenge_state.to_metadata(),
+                    },
                 )
             html, text, title, adult_gate_detected, adult_gate_passed, adult_gate_selector = await self._maybe_handle_adult_gate(
                 page=page,

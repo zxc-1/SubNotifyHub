@@ -154,7 +154,7 @@ def _request(**overrides: Any) -> PageRequest:
 
 
 @pytest.mark.asyncio
-async def test_cloakbrowser_flow_marks_unresolved_challenge_as_blocked(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_cloakbrowser_flow_returns_blocked_challenge_snapshot(monkeypatch: pytest.MonkeyPatch) -> None:
     context = _FlowContext(_FlowPage(mode="challenge_blocked"))
 
     async def _fake_persistent_launch(user_data_dir, **kwargs):
@@ -170,21 +170,20 @@ async def test_cloakbrowser_flow_marks_unresolved_challenge_as_blocked(monkeypat
     backend = build_stealth_backend("cloakbrowser")
     session_ctx = SessionContext(session_key="x1080x:list:example.com", mode="stealth", backend_name="cloakbrowser")
 
-    with pytest.raises(RuntimeError, match="challenge blocked") as excinfo:
-        await backend.run(
-            request=_request(runtime_hints={"challenge_wait_ms": 1200}),
-            session_ctx=session_ctx,
-            policy=_policy(),
-        )
+    result = await backend.run(
+        request=_request(runtime_hints={"challenge_wait_ms": 1200}),
+        session_ctx=session_ctx,
+        policy=_policy(),
+    )
 
-    exc = excinfo.value
-    assert getattr(exc, "error_code", None) == "challenge_blocked"
-    assert getattr(exc, "metadata", {}).get("challenge_detected") is True
-    assert getattr(exc, "metadata", {}).get("challenge_resolved") is False
-    assert getattr(exc, "metadata", {}).get("final_url") == "https://example.com/forum"
-    assert getattr(exc, "metadata", {}).get("title") == "Just a moment..."
-    assert "Verify you are human" in str(getattr(exc, "metadata", {}).get("text"))
-    assert "challenge-spinner" in str(getattr(exc, "metadata", {}).get("html"))
+    assert result.status == 403
+    assert result.transport_ok is False
+    assert result.metadata.get("challenge_detected") is True
+    assert result.metadata.get("challenge_resolved") is False
+    assert result.metadata.get("final_url") == "https://example.com/forum"
+    assert result.metadata.get("title") == "Just a moment..."
+    assert "Verify you are human" in str(result.metadata.get("text"))
+    assert "challenge-spinner" in str(result.metadata.get("html"))
     assert session_ctx.client["cookies"] == [{"name": "session", "value": "persist", "domain": ".example.com"}]
     assert session_ctx.client["storage_state"] == {"origins": []}
     assert session_ctx.client["user_agent"] == "UA/1.0"

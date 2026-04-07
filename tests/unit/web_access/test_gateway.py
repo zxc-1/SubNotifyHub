@@ -427,6 +427,50 @@ async def test_gateway_short_circuits_on_cf_hard_challenge_without_stealth_fallb
 
 
 @pytest.mark.asyncio
+async def test_gateway_keeps_cloak_challenge_semantics_when_backend_returns_blocked_snapshot() -> None:
+    blocked = PageSnapshot(
+        ok=False,
+        url="https://agaghhh.cc/forum.php?mod=forumdisplay&fid=244&page=1",
+        final_url="https://agaghhh.cc/forum.php?mod=forumdisplay&fid=244&page=1",
+        mode=STEALTH_MODE,
+        status=403,
+        html="<html><title>Just a moment...</title><body><div id='challenge-spinner'></div></body></html>",
+        text="Just a moment... Verify you are human Cloudflare",
+        title="Just a moment...",
+        metadata={
+            "transport_ok": False,
+            "stealth_backend": "cloakbrowser",
+            "challenge_detected": True,
+            "challenge_resolved": False,
+            "challenge_clearance_seen": False,
+            "cf_mitigated": "challenge",
+        },
+        errors=[],
+    )
+    executor = _FakeExecutorManager({STEALTH_MODE: [blocked]})
+    gateway = PageGateway(
+        base_ctx={"network_timeout_s": 25},
+        policy_resolver=_FakePolicyResolver(_policy(primary_mode=STEALTH_MODE, allow_stealth_fallback=False)),
+        executor_manager=executor,
+    )
+
+    snapshot = await gateway.open(
+        PageRequest(
+            source="x1080x",
+            url=blocked.url,
+            purpose="list",
+            session_key="x1080x:cloak-challenge",
+        )
+    )
+
+    assert snapshot.ok is False
+    assert snapshot.page_state == PAGE_STATE_CF_HARD_CHALLENGE
+    assert snapshot.metadata["challenge_seen_in_chain"] is True
+    assert snapshot.metadata["failure_reasons_in_chain"] == [PAGE_STATE_CF_HARD_CHALLENGE]
+    assert [call["reused"] for call in executor.calls] == [False]
+
+
+@pytest.mark.asyncio
 async def test_gateway_schedules_periodic_preheat_without_blocking_request() -> None:
     success = PageSnapshot(
         ok=True,

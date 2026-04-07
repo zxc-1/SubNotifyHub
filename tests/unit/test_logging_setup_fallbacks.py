@@ -103,3 +103,24 @@ def test_logging_fallback_reports_file_handler_error_once(monkeypatch: pytest.Mo
     assert "site=file.handler" in output
     assert "error=PermissionError" in output
     assert len(logging.getLogger().handlers) == 2
+
+
+def test_logging_fallback_reports_file_formatter_error_once(monkeypatch: pytest.MonkeyPatch, tmp_path) -> None:
+    stderr = _capture_stdio(monkeypatch)
+    monkeypatch.setattr(logging_setup, "_wants_color", lambda: False)
+    monkeypatch.setattr(logging_setup, "get_log_file", lambda: str(tmp_path / "app.log"))
+    monkeypatch.setattr(logging_setup, "_file_format", lambda: "json")
+
+    def _raise_json_formatter(*args, **kwargs):
+        raise RuntimeError("json formatter exploded")
+
+    monkeypatch.setattr(logging_setup, "JsonLineFormatter", _raise_json_formatter)
+
+    logging_setup.init_logging("INFO")
+    logging_setup.init_logging("INFO")
+
+    output = stderr.getvalue()
+    assert output.count("core.logging.setup.diagnostics") == 1
+    assert "site=file.formatter.json" in output
+    assert "error=RuntimeError" in output
+    assert len(logging.getLogger().handlers) == 3
