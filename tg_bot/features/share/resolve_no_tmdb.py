@@ -11,6 +11,7 @@ from types import ModuleType
 from typing import TYPE_CHECKING, Any, Dict, Optional
 
 from core.logging import get_biz_logger
+from core.singleflight import SINGLEFLIGHT
 from core.suppress import safe_hash8
 from integrations.share115 import build_share_url, pick_share_host_from_url
 
@@ -116,6 +117,9 @@ async def handle_share_without_tmdb(
         season_hint=season_hint,
         edit_message_id=edit_message_id,
     )
+
+
+__all__ = ["handle_share_without_tmdb", "SINGLEFLIGHT"]
 
 
 def _extract_guard_share_code(share_url: str) -> str:
