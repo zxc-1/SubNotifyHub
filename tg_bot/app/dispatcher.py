@@ -8,19 +8,12 @@ import uuid
 from typing import TYPE_CHECKING, Any, Dict, List, Optional
 from urllib.parse import urlparse
 
-import httpx
-
 from core.logging import get_biz_logger
 from core.logging import set_kind as set_kind_global
 from core.logging import set_trace_id as set_trace_id_global
 from core.metrics import metrics
 from ports.settings_provider import get_settings
-from ports.tg_bot_api import (
-    tg_call_json,
-    tg_edit_message,
-    tg_edit_message_kb,
-    tg_send_message_ret,
-)
+from ports.tg_bot_api import tg_send_message_ret
 
 if TYPE_CHECKING:
     from tg_bot.common.context import UpdateContext
@@ -32,8 +25,8 @@ def _share_feature_module():
     return importlib.import_module("tg_bot.features.share")
 
 
-def _cloud115_feature_module():
-    return importlib.import_module("tg_bot.features.cloud115")
+def _handlers_cloud115_module():
+    return importlib.import_module("tg_bot.app.handlers_cloud115")
 
 
 def _storage_module():
@@ -72,31 +65,31 @@ def _dispatcher_cb_routes_module():
     return importlib.import_module("tg_bot.app.dispatcher_cb_routes")
 
 
-async def process_callback_update(*args, **kwargs):
+async def _process_callback_update(*args, **kwargs):
     return await _dispatch_callback_module().process_callback_update(*args, **kwargs)
 
 
-async def process_message_update(*args, **kwargs):
+async def _process_message_update(*args, **kwargs):
     return await _dispatch_message_module().process_message_update(*args, **kwargs)
 
 
-def build_callback_routes():
+def _build_callback_routes():
     return _dispatcher_cb_routes_module().build_callback_routes()
 
 
-def extract_inline_keyboard_urls(msg: dict) -> list[str]:
+def _extract_inline_keyboard_urls_delegate(msg: dict) -> list[str]:
     return _dispatch_text_enrichment_module().extract_inline_keyboard_urls(msg)
 
 
-def build_log_prefix(*args, **kwargs):
+def _build_log_prefix(*args, **kwargs):
     return _log_ctx_module().build_log_prefix(*args, **kwargs)
 
 
-def get_lixian_dir_pick_mode(user_id: int):
+def _get_lixian_dir_pick_mode(user_id: int):
     return _storage_module().get_lixian_dir_pick_mode(user_id)
 
 
-def init_db():
+def _init_db():
     return _storage_module().init_db()
 
 
@@ -131,106 +124,39 @@ def __getattr__(name: str):
         return _update_context_cls()
     if name == "TgOutMessage":
         return _outmsg_cls()
+    if name == "process_callback_update":
+        return _process_callback_update
+    if name == "process_message_update":
+        return _process_message_update
+    if name == "build_callback_routes":
+        return _build_callback_routes
+    if name == "extract_inline_keyboard_urls":
+        return _extract_inline_keyboard_urls_delegate
+    if name == "build_log_prefix":
+        return _build_log_prefix
+    if name == "get_lixian_dir_pick_mode":
+        return _get_lixian_dir_pick_mode
+    if name == "init_db":
+        return _init_db
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 def __dir__() -> list[str]:
-    return sorted(set(globals()) | {"SESSION_MANAGER", "TgOutMessage", "UpdateContext"})
-
-
-def _decode_text_bytes(data: bytes) -> str | None:
-    """Decode common text encodings for user-uploaded files.
-
-    We keep it simple and robust: utf-8 (with BOM), utf-16, gb18030.
-    """
-
-    b = data or b""
-    for enc in ("utf-8-sig", "utf-16", "gb18030"):
-        try:
-            return b.decode(enc)
-        except UnicodeDecodeError:
-            continue
-        except Exception:
-            # Unexpected decode issue; treat as non-text.
-            return None
-    return None
-
-
-async def _download_tg_file_bytes(*, file_id: str) -> bytes | None:
-    """Download Telegram document bytes via getFile + /file/bot... endpoint."""
-
-    fid = str(file_id or "").strip()
-    if not fid:
-        return None
-
-    try:
-        resp = await tg_call_json("getFile", json_payload={"file_id": fid})
-    except Exception:
-        biz.warn(
-            "⚠️ 获取 Telegram 文件信息失败：无法调用 getFile。"
-            "可能原因：网络异常、Token 无效或 Telegram 限流。"
-            "影响：本次文件解析无法继续。"
-            "建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
-            文件ID=fid[:12] + "…" if len(fid) > 12 else fid,
-            exc_info=True,
-        )
-        return None
-
-    file_path = ""
-    try:
-        if isinstance(resp, dict):
-            r = resp.get("result")
-            if isinstance(r, dict):
-                file_path = str(r.get("file_path") or "").strip()
-    except Exception:
-        file_path = ""
-
-    if not file_path:
-        biz.warn(
-            "⚠️ 获取 Telegram 文件路径失败：getFile 返回缺少 file_path。"
-            "可能原因：Telegram API 异常或文件已过期。"
-            "影响：本次文件解析无法继续。"
-            "建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
-            文件ID=fid[:12] + "…" if len(fid) > 12 else fid,
-        )
-        return None
-
-    # Build download URL: {TELEGRAM_API}/file/bot{token}/{file_path}
-    try:
-        from settings.urls import URLCategory, get_url
-
-        base = str(get_url(URLCategory.TELEGRAM_API) or "https://api.telegram.org").rstrip("/")
-    except Exception:
-        base = "https://api.telegram.org"
-
-    tok = str(getattr(get_settings(), "TG_BOT_TOKEN", "") or "").strip()
-    if not tok:
-        biz.warn(
-            "⚠️ 无法下载 Telegram 文件：未配置 TG_BOT_TOKEN。"
-            "可能原因：环境变量缺失或配置未加载。"
-            "影响：本次文件解析无法继续。"
-            "建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
-        )
-        return None
-
-    url = f"{base}/file/bot{tok}/{file_path.lstrip('/')}"
-    try:
-        from core.http import get_http_client
-
-        client = await get_http_client()
-        r2 = await client.get(url)
-        r2.raise_for_status()
-        return bytes(r2.content or b"")
-    except Exception:
-        biz.warn(
-            "⚠️ 下载 Telegram 文件失败：无法从 Telegram 文件服务器获取内容。"
-            "可能原因：网络不可达、代理问题或 Telegram 限流。"
-            "影响：本次文件解析无法继续。"
-            "建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
-            地址=url[:120] + "…" if len(url) > 120 else url,
-            exc_info=True,
-        )
-        return None
+    return sorted(
+        set(globals())
+        | {
+            "SESSION_MANAGER",
+            "TgOutMessage",
+            "UpdateContext",
+            "process_callback_update",
+            "process_message_update",
+            "build_callback_routes",
+            "extract_inline_keyboard_urls",
+            "build_log_prefix",
+            "get_lixian_dir_pick_mode",
+            "init_db",
+        }
+    )
 
 
 def _tg_audit_max_len() -> int:
@@ -454,12 +380,12 @@ _CB_ROUTES = None
 def _get_cb_routes():
     global _CB_ROUTES
     if _CB_ROUTES is None:
-        _CB_ROUTES = build_callback_routes()
+        _CB_ROUTES = _build_callback_routes()
     return _CB_ROUTES
 
 
 def _extract_inline_keyboard_urls(msg: dict) -> list[str]:
-    return extract_inline_keyboard_urls(msg)
+    return _extract_inline_keyboard_urls_delegate(msg)
 
 
 # NOTE: Telegra URL resolving logic lives in tg_bot.app.text_handlers.
@@ -530,225 +456,29 @@ async def _run_cloud115_offline_submit(
     urls: List[str],
     wp_path_id_override: Optional[int],
     edit_message_id: Optional[int] = None,
-) -> None:
-    """Submit offline urls to 115, preserving v14 behavior (dir pick / edit processing)."""
-    urls = list(urls or [])
-    if not urls:
-        return
-    cloud115_feature = _cloud115_feature_module()
-
-    # Mode 0: forced override (dir=...)
-    if wp_path_id_override:
-        # Use the existing message as the processing placeholder when provided.
-        mid = int(edit_message_id or 0)
-        if mid:
-            try:
-                await tg_edit_message(chat_id, mid, f"📥 ⏳ 已收到 {len(urls)} 条离线任务，正在提交到 115…")
-            except (httpx.HTTPError, asyncio.TimeoutError, OSError) as e:
-                biz.warn_once("⚠️ 编辑离线任务消息失败。建议：如需排查请查看 traceback；必要时可设置 BIZ_DETAIL=1 输出更多调试细节。", exc=e)
-                mid = 0
-        if not mid:
-            processing = await tg_send_message_ret(chat_id, f"📥 ⏳ 已收到 {len(urls)} 条离线任务，正在提交到 115…")
-            mid = int(processing or 0)
-
-        # Same guard as default mode: never hang forever on placeholder.
-        try:
-            try:
-                s = get_settings()
-                flow_timeout = float(getattr(s, "CLOUD115_OFFLINE_FLOW_TIMEOUT", 30.0) or 30.0)
-            except (ValueError, TypeError, AttributeError) as e:
-                biz.warn_once("⚠️ 获取离线任务超时配置失败。建议：如需排查请查看 traceback；必要时可设置 BIZ_DETAIL=1 输出更多调试细节。", exc=e)
-                flow_timeout = 30.0
-            msgs = await asyncio.wait_for(
-                cloud115_feature.handle_cloud115_offline(
-                    chat_id=chat_id,
-                    urls=urls,
-                    wp_path_id_override=wp_path_id_override,
-                    user_id=user_id,
-                ),
-                timeout=flow_timeout if flow_timeout and flow_timeout > 0 else None,
-            )
-        except asyncio.TimeoutError:
-            msgs = [_outmsg_cls().plain("❌ 提交离线任务超时（30s+）。可能是 DB 锁/网络问题；请稍后重试或查看日志。")]
-        except Exception as e:
-            # Unknown error: do not leak raw Python exception text to users.
-            biz.fail(
-                "❌ 提交离线任务失败：发生未预期异常（任务可能已部分提交到 115）。建议：请查看错误堆栈与日志字段中的关键参数，修复后重试或回滚变更。",
-                exc_info=True,
-            )
-            metrics.inc("cloud115_offline_error")
-
-            try:
-                reason = str(e).strip()
-            except (ValueError, TypeError, AttributeError):
-                reason = ""
-
-            internal_markers = ("Traceback", "too many values to unpack", "AssertionError", "KeyError")
-            if (not reason) or any(m in reason for m in internal_markers):
-                msgs = [
-                    _outmsg_cls().plain(
-                        "❌ 离线任务处理失败：内部错误（已记录日志）。\n"
-                        "可能影响：部分任务可能已提交到 115。\n"
-                        "建议：请先用 /queue 查看离线队列；如需排查请联系管理员并提供发生时间与截图。"
-                    )
-                ]
-            else:
-                if len(reason) > 180:
-                    reason = reason[:178] + "…"
-                msgs = [_outmsg_cls().plain(f"❌ 提交离线任务失败：{reason}")]
-
-        if not msgs:
-            msgs = [_outmsg_cls().plain("ℹ️ 已处理（无回执输出）")]
-        if mid and msgs:
-            first, rest = msgs[0], msgs[1:]
-            if first.reply_markup:
-                await tg_edit_message_kb(chat_id, mid, first.text, reply_markup=first.reply_markup)
-            else:
-                await tg_edit_message(chat_id, mid, first.text)
-            msgs = rest
-        for m in msgs or []:
-            await tg_send_message_ret(chat_id, m.text, reply_markup=m.reply_markup)
-        return
-
-    # Mode 1: ask directory every time
-    try:
-        ask_each = await asyncio.to_thread(get_lixian_dir_pick_mode, int(user_id)) == "ask"
-    except (ValueError, TypeError, KeyError, OSError) as e:
-        biz.warn_once("⚠️ 获取离线目录选择模式失败。建议：如需排查请查看 traceback；必要时可设置 BIZ_DETAIL=1 输出更多调试细节。", exc=e)
-        ask_each = False
-
-    if ask_each and urls:
-        # If a directory picker is already open for this user in this chat,
-        # append URLs to that same picker instead of creating a new one.
-        try:
-            it0 = _session_manager().find_active_by_owner("115offdir", chat_id=int(chat_id), user_id=int(user_id))
-        except Exception:
-            biz.detail(
-                "ℹ️ 查找目录选择会话失败：无法检测是否已有目录选择界面。影响：可能会重复弹出目录选择界面",
-                exc_info=True,
-            )
-            it0 = None
-        if it0 and int(getattr(it0, "message_id", 0) or 0) > 0:
-            biz.ok(
-                "✅ 检测到已有目录选择界面：将本次离线链接追加到同一会话",
-                本次新增条数=len(urls),
-            )
-            await cloud115_feature.start_offdir_picker(
-                chat_id=chat_id,
-                user_id=user_id,
-                urls=urls,
-                edit_message_id=int(it0.message_id),
-            )
-            return
-
-        mid = int(edit_message_id or 0)
-        if mid:
-            try:
-                await tg_edit_message(chat_id, mid, f"📥 ⏳ 已收到 {len(urls)} 条离线任务，正在加载目录…")
-            except (httpx.HTTPError, asyncio.TimeoutError, OSError) as e:
-                biz.warn_once("⚠️ 编辑加载目录消息失败。建议：如需排查请查看 traceback；必要时可设置 BIZ_DETAIL=1 输出更多调试细节。", exc=e)
-                mid = 0
-        if not mid:
-            processing = await tg_send_message_ret(chat_id, f"📥 ⏳ 已收到 {len(urls)} 条离线任务，正在加载目录…")
-            mid = int(processing or 0)
-        await cloud115_feature.start_offdir_picker(
-            chat_id=chat_id,
-            user_id=user_id,
-            urls=urls,
-            edit_message_id=(mid or None),
-        )
-        return
-
-    # Default: submit to current configured directory
-    mid = int(edit_message_id or 0)
-    if mid:
-        try:
-            await tg_edit_message(chat_id, mid, f"📥 ⏳ 已收到 {len(urls)} 条离线任务，正在提交到 115…")
-        except (httpx.HTTPError, asyncio.TimeoutError, OSError) as e:
-            biz.warn_once("⚠️ 编辑提交任务消息失败。建议：如需排查请查看 traceback；必要时可设置 BIZ_DETAIL=1 输出更多调试细节。", exc=e)
-            mid = 0
-
-    if not mid:
-        processing = await tg_send_message_ret(chat_id, f"📥 ⏳ 已收到 {len(urls)} 条离线任务，正在提交到 115…")
-        mid = int(processing or 0)
-
-    # Guard against a "stuck" offline flow:
-    # - SQLite contention (locked/busy) inside to_thread DB ops
-    # - Network / SDK stalls
-    # Ensure the user never gets stuck on the placeholder "正在提交…" message.
-    try:
-        # Default 30s; can be overridden via env CLOUD115_OFFLINE_FLOW_TIMEOUT
-        try:
-            s = get_settings()
-            flow_timeout = float(getattr(s, "CLOUD115_OFFLINE_FLOW_TIMEOUT", 30.0) or 30.0)
-        except (ValueError, TypeError, AttributeError) as e:
-            biz.warn_once("⚠️ 获取离线任务超时配置失败。建议：如需排查请查看 traceback；必要时可设置 BIZ_DETAIL=1 输出更多调试细节。", exc=e)
-            flow_timeout = 30.0
-        msgs = await asyncio.wait_for(
-            cloud115_feature.handle_cloud115_offline(
-                chat_id=chat_id,
-                urls=urls,
-                wp_path_id_override=None,
-                user_id=user_id,
-            ),
-            timeout=flow_timeout if flow_timeout and flow_timeout > 0 else None,
-        )
-    except asyncio.TimeoutError:
-        msgs = [_outmsg_cls().plain("❌ 提交离线任务超时（30s+）。可能是 DB 锁/网络问题；请稍后重试或查看日志。")]
-    except Exception as e:
-        # Best-effort: surface error to user instead of silently hanging.
-        # Never leak raw Python exception text to users for internal bugs.
-        biz.fail(
-            "❌ 提交离线任务失败：发生未预期异常（任务可能已部分提交到 115）。建议：请查看错误堆栈与日志字段中的关键参数，修复后重试或回滚变更。",
-            exc_info=True,
-        )
-        metrics.inc("cloud115_offline_error")
-
-        try:
-            reason = str(e).strip()
-        except (ValueError, TypeError, AttributeError):
-            reason = ""
-
-        internal_markers = ("Traceback", "too many values to unpack", "AssertionError", "KeyError")
-        if (not reason) or any(m in reason for m in internal_markers):
-            msgs = [
-                _outmsg_cls().plain(
-                    "❌ 离线任务处理失败：内部错误（已记录日志）。\n"
-                    "可能影响：部分任务可能已提交到 115。\n"
-                    "建议：请先用 /queue 查看离线队列；如需排查请联系管理员并提供发生时间与截图。"
-                )
-            ]
-        else:
-            if len(reason) > 180:
-                reason = reason[:178] + "…"
-            msgs = [_outmsg_cls().plain(f"❌ 提交离线任务失败：{reason}")]
-
-    if not msgs:
-        # Never leave placeholder message unedited.
-        msgs = [_outmsg_cls().plain("ℹ️ 已处理（无回执输出）")]
-
-    if mid and msgs:
-        first, rest = msgs[0], msgs[1:]
-        if first.reply_markup:
-            await tg_edit_message_kb(chat_id, mid, first.text, reply_markup=first.reply_markup)
-        else:
-            await tg_edit_message(chat_id, mid, first.text)
-        msgs = rest
-
-    for m in msgs or []:
-        await tg_send_message_ret(chat_id, m.text, reply_markup=m.reply_markup)
+    job_id: Optional[str] = None,
+) -> Any:
+    """Backward-compatible thin shim to the single Cloud115 submit owner."""
+    return await _handlers_cloud115_module().run_cloud115_offline_submit(
+        chat_id=chat_id,
+        user_id=user_id,
+        urls=list(urls or []),
+        wp_path_id_override=wp_path_id_override,
+        edit_message_id=edit_message_id,
+        job_id=job_id,
+    )
 
 
 async def process_update(update: Dict[str, Any]) -> None:
     """Telegram webhook/polling entry."""
-    await asyncio.to_thread(init_db)
+    await asyncio.to_thread(_init_db)
 
     if not isinstance(update, dict):
         return
 
     update_id = str(update.get("update_id") or "").strip()
     trace_id = f"tg{update_id}" if update_id else uuid.uuid4().hex[:12]
-    _log_pfx = build_log_prefix(update_id=update_id, chat_id=None, user_id=None)
+    _log_pfx = _build_log_prefix(update_id=update_id, chat_id=None, user_id=None)
 
     # Treat TG inbound as a user flow: enable biz-style coloring + trace correlation.
     with set_trace_id_global(trace_id), set_kind_global("user"):
@@ -759,7 +489,15 @@ async def process_update(update: Dict[str, Any]) -> None:
             update_id=update_id or None,
             trace_id=trace_id,
         ):
-            await _process_update_inner(update=update, _log_pfx=_log_pfx, update_id=update_id, trace_id=trace_id)
+            await route_update(update=update, _log_pfx=_log_pfx, update_id=update_id, trace_id=trace_id)
+
+
+def build_update_context(*, update: Dict[str, Any], update_id: str) -> UpdateContext:
+    return _build_update_context(update=update, update_id=update_id)
+
+
+async def route_update(*, update: Dict[str, Any], _log_pfx: str, update_id: str, trace_id: str) -> None:
+    await _process_update_inner(update=update, _log_pfx=_log_pfx, update_id=update_id, trace_id=trace_id)
 
 
 def _build_update_context(*, update: Dict[str, Any], update_id: str) -> UpdateContext:
@@ -799,8 +537,10 @@ def _build_update_context(*, update: Dict[str, Any], update_id: str) -> UpdateCo
 
 
 async def _process_update_inner(*, update: Dict[str, Any], _log_pfx: str, update_id: str, trace_id: str) -> None:
-    ctx = _build_update_context(update=update, update_id=update_id)
+    ctx = build_update_context(update=update, update_id=update_id)
     if isinstance(update.get("callback_query"), dict):
-        await process_callback_update(update=update, ctx=ctx, get_cb_routes=_get_cb_routes)
+        callback_runner = globals().get("process_callback_update", _process_callback_update)
+        await callback_runner(update=update, ctx=ctx, get_cb_routes=_get_cb_routes)
         return
-    await process_message_update(update=update, ctx=ctx)
+    message_runner = globals().get("process_message_update", _process_message_update)
+    await message_runner(update=update, ctx=ctx)

@@ -172,8 +172,8 @@ async def _run_offline_flow(
     urls: List[str],
     wp_path_id: Optional[int],
     edit_message_id: Optional[int] = None,
-) -> None:
-    await run_cloud115_offline_submit(
+) -> Dict[str, Any]:
+    return await run_cloud115_offline_submit(
         chat_id=chat_id,
         user_id=user_id,
         urls=list(urls or []),
@@ -253,7 +253,7 @@ async def _run_action_job(
         elif action == "offline":
             t1 = time.perf_counter()
             await pm.step(2, 3, "正在提交离线任务到 115（会持续更新回执）")
-            await run_cloud115_offline_submit(
+            result = await run_cloud115_offline_submit(
                 chat_id=chat_id,
                 user_id=user_id,
                 urls=list(offline_urls or []),
@@ -262,7 +262,34 @@ async def _run_action_job(
                 job_id=str(job_id),
             )
             st.mark("offline", t1)
-            await pm.done_ok("离线提交流程已结束（如上方显示了提交回执，则以回执为准）。")
+            if not bool(result.get("terminal", True)):
+                biz.info(
+                    "ℹ️ [类型汇总]离线提交流程已转入用户后续操作：当前等待目录选择，不追加完成提示。",
+                    stage="type_hub",
+                    job_id=job_id,
+                    terminal=False,
+                )
+            elif not result.get("error_code"):
+                await pm.done_ok("离线提交流程已结束（如上方显示了提交回执，则以回执为准）。")
+                biz.ok(
+                    "✅ [类型汇总]离线后台任务已完成",
+                    stage="type_hub",
+                    action=action,
+                    job_id=job_id,
+                    chat_id=chat_id,
+                    user_id=user_id,
+                    error_code=result.get("error_code"),
+                    terminal=True,
+                    elapsed_ms=st.total_ms(),
+                    top_slow_stages=st.top_slow(),
+                )
+            else:
+                biz.warn(
+                    "⚠️ [类型汇总]离线提交流程返回非空错误码：保留底层回执，不再追加成功提示。",
+                    stage="type_hub",
+                    job_id=job_id,
+                    error_code=result.get("error_code"),
+                )
 
         else:
             await pm.done_fail("不支持的操作类型（已记录日志）。建议：请重新发送链接并重试。")
@@ -275,16 +302,17 @@ async def _run_action_job(
             )
             return
 
-        biz.ok(
-            "✅ [类型汇总]后台任务已完成",
-            stage="type_hub",
-            action=action,
-            job_id=job_id,
-            chat_id=chat_id,
-            user_id=user_id,
-            elapsed_ms=st.total_ms(),
-            top_slow_stages=st.top_slow(),
-        )
+        if action != "offline":
+            biz.ok(
+                "✅ [类型汇总]后台任务已完成",
+                stage="type_hub",
+                action=action,
+                job_id=job_id,
+                chat_id=chat_id,
+                user_id=user_id,
+                elapsed_ms=st.total_ms(),
+                top_slow_stages=st.top_slow(),
+            )
 
     except Exception as e:
         biz.fail(

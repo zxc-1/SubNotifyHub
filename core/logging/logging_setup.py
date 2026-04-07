@@ -11,7 +11,6 @@ from typing import Any, Dict, Optional
 from core.env_utils import env_bool, env_int, env_str
 from core.runtime_env import get_access_log_flag_raw, get_log_file, should_use_log_color
 
-from .bizlog import get_biz_logger
 from .logctx import (
     get_indent,
     get_kind,
@@ -73,6 +72,10 @@ _KIND_COLORS: dict[str, str] = {
     # 蓝色：元信息
     "meta": "blue",
 }
+
+_LOGGING_DIAGNOSTICS_OWNER = "core.logging.setup.diagnostics"
+_LOGGING_DIAGNOSTIC_SITES: set[str] = set()
+_PLAIN_FALLBACK_FORMAT = "%(levelname)s:%(name)s:%(message)s"
 
 
 def _load_color_scheme() -> dict[str, str]:
@@ -154,6 +157,60 @@ def _clip(s: str, n: int = 220) -> str:
     if len(t) <= n:
         return t
     return t[: max(1, n - 1)] + "…"
+
+
+def report_logging_diagnostic(site_key: str, exc: BaseException) -> None:
+    """向 stderr 报告一次性的 logging fail-open 自诊断。"""
+    site = str(site_key or "").strip() or "unknown"
+    try:
+        if site in _LOGGING_DIAGNOSTIC_SITES:
+            return
+        _LOGGING_DIAGNOSTIC_SITES.add(site)
+        if len(_LOGGING_DIAGNOSTIC_SITES) > 4096:
+            _LOGGING_DIAGNOSTIC_SITES.clear()
+            _LOGGING_DIAGNOSTIC_SITES.add(site)
+    except Exception:
+        pass
+
+    stream = getattr(sys, "__stderr__", None) or sys.stderr
+    detail = _clip(exc, 160)
+    line = f"WARNING {_LOGGING_DIAGNOSTICS_OWNER} fail-open site={site} error={type(exc).__name__}"
+    if detail:
+        line = f"{line} detail={detail}"
+    try:
+        stream.write(line + "\n")
+        flush = getattr(stream, "flush", None)
+        if callable(flush):
+            flush()
+    except Exception:
+        return
+
+
+def _plain_fallback_formatter() -> logging.Formatter:
+    """最小文本 formatter，避免 formatter 构建失败把初始化链带崩。"""
+    try:
+        return logging.Formatter(_PLAIN_FALLBACK_FORMAT)
+    except Exception:
+        return logging.Formatter()
+
+
+def _build_console_formatter(*, style: str, use_color: bool) -> logging.Formatter:
+    try:
+        return BizTextFormatter(style=style, use_color=use_color)
+    except Exception as exc:
+        report_logging_diagnostic("console.formatter", exc)
+        return _plain_fallback_formatter()
+
+
+def _build_file_formatter(*, style: str) -> logging.Formatter:
+    fmt = _file_format()
+    try:
+        if fmt == "json":
+            return JsonLineFormatter()
+        return BizTextFormatter(style=style, use_color=False)
+    except Exception as exc:
+        report_logging_diagnostic(f"file.formatter.{fmt or 'text'}", exc)
+        return _plain_fallback_formatter()
 
 
 def _format_kv(kv: Optional[Dict[str, Any]]) -> str:
@@ -527,7 +584,7 @@ def init_logging(level_name: str) -> None:
         root.removeHandler(h)
 
     style = _style()
-    text_formatter = BizTextFormatter(style=style, use_color=use_color)
+    text_formatter = _build_console_formatter(style=style, use_color=use_color)
 
     # Console handlers (human-friendly):
     # - INFO/DEBUG -> stdout (good for "业务回显")
@@ -568,10 +625,7 @@ def init_logging(level_name: str) -> None:
                 encoding="utf-8",
             )
             fh.setLevel(level)
-            if _file_format() == "json":
-                fh.setFormatter(JsonLineFormatter())
-            else:
-                fh.setFormatter(BizTextFormatter(style=style, use_color=False))
+            fh.setFormatter(_build_file_formatter(style=style))
             fh.addFilter(ContextKindFilter())
             fh.addFilter(ContextTraceFilter())
             fh.addFilter(ContextFlowFilter())
@@ -580,10 +634,7 @@ def init_logging(level_name: str) -> None:
             fh.addFilter(AutoKVFilter())
             root.addHandler(fh)
         except Exception as e:
-            # Best-effort; never crash on logging setup, but make it visible.
-            get_biz_logger("core.logging.setup").warn(
-                "⚠️ 文件日志已禁用：无法创建日志文件句柄，将继续仅输出到控制台。建议：检查 LOG_FILE 路径权限与磁盘空间。", 路径=log_file, 原因=type(e).__name__
-            )
+            report_logging_diagnostic("file.handler", e)
 
     # Quiet some noisy third-party loggers to avoid leaking secrets.
     for name in ("httpx", "httpcore"):

@@ -21,6 +21,7 @@ from .candidate_merge_parts import (
     sort_by_fused_score,
 )
 from .episode_scoring import enrich_episode_scores, normalize_episode_set
+from .flow_types import build_tmdb_candidate_payload
 from .hint_selection import (
     compute_adaptive_hint_budget,
     extract_strict_year,
@@ -45,16 +46,11 @@ biz = get_biz_logger_adapter(__name__)
 logger = get_biz_logger_adapter(__name__)
 
 
-async def _collect_seed_candidates(
+def _normalize_seed_candidates(
     *,
     seed_candidates: Optional[List[Dict[str, Any]]],
-    cached_fp_tid: Optional[int],
-    force_mt: Optional[str],
-    q_title: str,
-    q_year: Optional[int],
-    tmdb_matcher: Any,
 ) -> List[Dict[str, Any]]:
-    """Normalize incoming seeds and optionally promote cached title mapping."""
+    """Normalize incoming seed payloads without spending TMDB detail budget."""
     seeds: List[Dict[str, Any]] = []
     try:
         for item in seed_candidates or []:
@@ -62,12 +58,65 @@ async def _collect_seed_candidates(
                 seeds.append(dict(item))
     except (ValueError, TypeError, KeyError):
         logger.warn_once("⚠️ 非关键异常已忽略：seed candidates 处理失败（已忽略）。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。")
-        seeds = []
+        return []
+    return seeds
 
+
+def _gmap_contains_tmdb_id(
+    *,
+    gmap: Dict[str, Dict[str, Any]],
+    tmdb_id: Optional[int],
+) -> bool:
+    """Check whether stage guesses already cover the cached TMDB id."""
+    if not (tmdb_id and int(tmdb_id) > 0):
+        return False
+
+    target = int(tmdb_id)
+    for guess in (gmap or {}).values():
+        if not isinstance(guess, dict):
+            continue
+        try:
+            if int(guess.get("tmdb_id") or 0) == target:
+                return True
+        except (TypeError, ValueError):
+            pass
+
+        picked = guess.get("picked")
+        if isinstance(picked, dict):
+            try:
+                if int(picked.get("tmdb_id") or 0) == target:
+                    return True
+            except (TypeError, ValueError):
+                pass
+
+        for candidate in guess.get("candidates") or []:
+            if not isinstance(candidate, dict):
+                continue
+            try:
+                if int(candidate.get("tmdb_id") or 0) == target:
+                    return True
+            except (TypeError, ValueError):
+                continue
+    return False
+
+
+async def _append_cached_fp_seed_if_needed(
+    *,
+    cached_fp_tid: Optional[int],
+    force_mt: Optional[str],
+    q_title: str,
+    q_year: Optional[int],
+    seeds: List[Dict[str, Any]],
+    gmap: Dict[str, Dict[str, Any]],
+    tmdb_matcher: Any,
+) -> List[Dict[str, Any]]:
+    """Promote cached title mapping only when merge still needs that seed."""
     try:
         if not (cached_fp_tid and int(cached_fp_tid) > 0):
             return seeds
         if any(int(item.get("tmdb_id") or 0) == int(cached_fp_tid) for item in seeds):
+            return seeds
+        if _gmap_contains_tmdb_id(gmap=gmap, tmdb_id=cached_fp_tid):
             return seeds
 
         prefer_mt = str(force_mt or "").strip().lower() or None
@@ -188,23 +237,23 @@ def _build_locked_pack(
     used_year = (picked or {}).get("year") if isinstance(picked, dict) else guess.get("year")
     used_mt = str((picked or {}).get("media_type") or guess.get("media_type") or (force_mt or "")).strip().lower()
     used_season = guess.get("season") if guess.get("season") is not None else season_hint_eff
-    return {
-        "cands_all": list(candidates),
-        "cands_show": list(candidates),
-        "used_title": used_title,
-        "used_year": used_year,
-        "used_mt": used_mt,
-        "used_season": used_season,
-        "selected_hints": [str(hint or "").strip()] if hint else [],
-        "hint_src": dict(hint_src or {}),
-        "has_main_hint": bool(has_main_hint),
-        "locked": True,
-        "locked_tmdb_id": locked_tid,
-        "lock_reason": str(guess.get("lock_reason") or "external_id_find"),
-        "lock_external_id": str(guess.get("lock_external_id") or ""),
-        "lock_provider": str(guess.get("lock_provider") or ""),
-        "lock_stage": str(lock_stage),
-    }
+    return build_tmdb_candidate_payload(
+        cands_all=list(candidates),
+        cands_show=list(candidates),
+        used_title=used_title,
+        used_year=used_year,
+        used_mt=used_mt,
+        used_season=used_season,
+        selected_hints=[str(hint or "").strip()] if hint else [],
+        hint_src=dict(hint_src or {}),
+        has_main_hint=bool(has_main_hint),
+        locked=True,
+        locked_tmdb_id=locked_tid,
+        lock_reason=str(guess.get("lock_reason") or "external_id_find"),
+        lock_external_id=str(guess.get("lock_external_id") or ""),
+        lock_provider=str(guess.get("lock_provider") or ""),
+        lock_stage=str(lock_stage),
+    )
 
 
 def _year_guard_matches(
@@ -796,14 +845,7 @@ async def build_candidate_sets_flow(
     force_mt = str(force_mt or "").strip().lower() or None
     factory = tmdb_factory or tmdb
     tmdb_matcher = factory()
-    seeds = await _collect_seed_candidates(
-        seed_candidates=seed_candidates,
-        cached_fp_tid=cached_fp_tid,
-        force_mt=force_mt,
-        q_title=q_title,
-        q_year=q_year,
-        tmdb_matcher=tmdb_matcher,
-    )
+    seeds = _normalize_seed_candidates(seed_candidates=seed_candidates)
     hint_state = _prepare_hint_selection(
         hints_main=hints_main,
         hints_msg=hints_msg,
@@ -854,6 +896,16 @@ async def build_candidate_sets_flow(
     if locked_pack:
         return locked_pack
 
+    seeds = await _append_cached_fp_seed_if_needed(
+        cached_fp_tid=cached_fp_tid,
+        force_mt=force_mt,
+        q_title=q_title,
+        q_year=q_year,
+        seeds=seeds,
+        gmap=gmap,
+        tmdb_matcher=tmdb_matcher,
+    )
+
     selected_hints = _finalize_selected_hints(
         selected_hints=hint_state["selected_hints"],
         primary_hint=hint_state["primary_hint"],
@@ -890,15 +942,15 @@ async def build_candidate_sets_flow(
     )
     cands_show = filter_for_ui(cands_all)
     _log_search_cache_stats()
-    return {
-        "cands_all": cands_all,
-        "cands_show": cands_show,
-        "used_season": used_season,
-        "used_title": used_title,
-        "used_year": used_year,
-        "used_mt": used_mt,
-        "selected_hints": selected_hints,
-        "hint_src": hint_state["hint_src"],
-        "has_main_hint": bool(hint_state["has_main_hint"]),
-        "skip_stage_b_reason": str(skip_stage_b_reason or ""),
-    }
+    return build_tmdb_candidate_payload(
+        cands_all=cands_all,
+        cands_show=cands_show,
+        used_season=used_season,
+        used_title=used_title,
+        used_year=used_year,
+        used_mt=used_mt,
+        selected_hints=selected_hints,
+        hint_src=hint_state["hint_src"],
+        has_main_hint=bool(hint_state["has_main_hint"]),
+        skip_stage_b_reason=str(skip_stage_b_reason or ""),
+    )

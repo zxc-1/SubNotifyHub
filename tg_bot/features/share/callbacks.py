@@ -26,6 +26,14 @@ biz = get_biz_logger(__name__)
 T = TypeVar("T")
 
 
+def _share_submit_workflow_module() -> ModuleType:
+    return import_module("tg_bot.features.share.share_submit_workflow")
+
+
+def build_share_entry_trace(tmdb_id: int | None) -> dict[str, Any]:
+    return _share_submit_workflow_module().build_share_entry_trace(tmdb_id)
+
+
 def _pick_ui_module() -> ModuleType:
     return import_module("tg_bot.common.pick_ui")
 

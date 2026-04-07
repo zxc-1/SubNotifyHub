@@ -20,6 +20,10 @@ def _handlers_cloud115_module():
     return import_module("tg_bot.app.handlers_cloud115")
 
 
+def _share_callbacks_module():
+    return import_module("tg_bot.features.share.callbacks")
+
+
 def _hdhive_handlers_module():
     return import_module("tg_bot.features.hdhive.handlers")
 
@@ -88,6 +92,10 @@ def __dir__() -> list[str]:
 
 def _new_job_id() -> str:
     return uuid.uuid4().hex[:12]
+
+
+def build_share_route_trace(tmdb_id: Optional[int]) -> dict[str, Any]:
+    return _share_callbacks_module().build_share_entry_trace(tmdb_id)
 
 
 async def handle_plain_text(*, chat_id: int, user_id: int, text: str) -> None:
@@ -345,7 +353,7 @@ async def handle_url_sets(*, chat_id: int, user_id: int, chat_type: str, parsed:
             try:
                 await pm.step(2, 2, "正在后台提交（重活不阻塞 update）")
                 t1 = time.perf_counter()
-                await _handlers_cloud115_module().run_cloud115_offline_submit(
+                result = await _handlers_cloud115_module().run_cloud115_offline_submit(
                     chat_id=chat_id,
                     user_id=user_id,
                     urls=list(offline_urls),
@@ -354,18 +362,42 @@ async def handle_url_sets(*, chat_id: int, user_id: int, chat_type: str, parsed:
                     job_id=jid,
                 )
                 st.mark("offline_flow", t1)
-                # run_cloud115_offline_submit 会自己把消息编辑成最终结果；这里再补一条 OK 只做兜底。
-                await pm.done_ok("离线提交流程已结束（如上方显示了提交回执，则以回执为准）。")
-                biz.ok(
-                    "✅ [URL路由]离线后台任务完成",
-                    stage="url_route",
-                    job_id=jid,
-                    chat_id=chat_id,
-                    user_id=user_id,
-                    elapsed_ms=st.total_ms(),
-                    top_slow_stages=st.top_slow(),
-                    stage_ms=st.stage_ms,
-                )
+                if not bool(result.get("terminal", True)):
+                    biz.info(
+                        "ℹ️ [URL路由]离线提交流程已转入用户后续操作：当前等待目录选择，不追加完成提示。",
+                        stage="url_route",
+                        job_id=jid,
+                        chat_id=chat_id,
+                        user_id=user_id,
+                        terminal=False,
+                        elapsed_ms=st.total_ms(),
+                        top_slow_stages=st.top_slow(),
+                        stage_ms=st.stage_ms,
+                    )
+                elif not result.get("error_code"):
+                    # run_cloud115_offline_submit 会自己把消息编辑成最终结果；这里再补一条 OK 只做兜底。
+                    await pm.done_ok("离线提交流程已结束（如上方显示了提交回执，则以回执为准）。")
+                    biz.ok(
+                        "✅ [URL路由]离线后台任务完成",
+                        stage="url_route",
+                        job_id=jid,
+                        chat_id=chat_id,
+                        user_id=user_id,
+                        error_code=result.get("error_code"),
+                        terminal=True,
+                        elapsed_ms=st.total_ms(),
+                        top_slow_stages=st.top_slow(),
+                        stage_ms=st.stage_ms,
+                    )
+                else:
+                    biz.warn(
+                        "⚠️ [URL路由]离线提交流程返回非空错误码：保留底层回执，不再追加成功提示。",
+                        stage="url_route",
+                        job_id=jid,
+                        chat_id=chat_id,
+                        user_id=user_id,
+                        error_code=result.get("error_code"),
+                    )
             except Exception as e:
                 biz.fail(
                     "❌ [URL路由]离线后台任务失败：后台提交离线任务时发生异常。建议：查看日志字段定位失败点。",

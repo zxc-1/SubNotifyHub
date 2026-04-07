@@ -31,6 +31,7 @@ def _load_tmdb_candidate_flow_with_stale_facade(monkeypatch) -> ModuleType:
     flow_types_module = ModuleType("application.usecases.share_resolver.flow_types")
     flow_types_module.build_candidate_build_context_payload = lambda **kwargs: {"payload": kwargs["q_title"], "used_mt": kwargs["force_mt"]}
     flow_types_module.candidate_build_context_from_payload = lambda payload: {"context": payload["payload"], "used_mt": payload["used_mt"]}
+    flow_types_module.build_tmdb_candidate_payload = lambda **kwargs: dict(kwargs)
 
     live_ports_access = ModuleType("application.usecases.share_resolver.ports_access")
     live_ports_access.tmdb = lambda: "live-ports-tmdb"

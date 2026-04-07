@@ -1,0 +1,105 @@
+from __future__ import annotations
+
+import io
+import logging
+
+import pytest
+
+from core.logging import logging_setup
+
+_TRACKED_LOGGERS = ("httpx", "httpcore", "uvicorn", "uvicorn.error", "uvicorn.access")
+
+
+@pytest.fixture(autouse=True)
+def _restore_logging_state():
+    root = logging.getLogger()
+    root_handlers = list(root.handlers)
+    root_level = root.level
+    tracked = {}
+    for name in _TRACKED_LOGGERS:
+        logger = logging.getLogger(name)
+        tracked[name] = {
+            "handlers": list(logger.handlers),
+            "level": logger.level,
+            "propagate": logger.propagate,
+        }
+
+    diagnostic_sites = getattr(logging_setup, "_LOGGING_DIAGNOSTIC_SITES", None)
+    if isinstance(diagnostic_sites, set):
+        diagnostic_sites.clear()
+
+    yield
+
+    for handler in list(root.handlers):
+        root.removeHandler(handler)
+        if handler not in root_handlers:
+            try:
+                handler.close()
+            except Exception:
+                pass
+    for handler in root_handlers:
+        root.addHandler(handler)
+    root.setLevel(root_level)
+
+    for name, state in tracked.items():
+        logger = logging.getLogger(name)
+        logger.handlers.clear()
+        for handler in state["handlers"]:
+            logger.addHandler(handler)
+        logger.setLevel(state["level"])
+        logger.propagate = state["propagate"]
+
+    diagnostic_sites = getattr(logging_setup, "_LOGGING_DIAGNOSTIC_SITES", None)
+    if isinstance(diagnostic_sites, set):
+        diagnostic_sites.clear()
+
+
+def _capture_stdio(monkeypatch: pytest.MonkeyPatch) -> io.StringIO:
+    stderr = io.StringIO()
+    monkeypatch.setattr(logging_setup.sys, "stdout", io.StringIO())
+    monkeypatch.setattr(logging_setup.sys, "stderr", stderr)
+    monkeypatch.setattr(logging_setup.sys, "__stderr__", stderr)
+    return stderr
+
+
+def test_logging_fallback_reports_console_formatter_error_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    stderr = _capture_stdio(monkeypatch)
+    monkeypatch.setattr(logging_setup, "_wants_color", lambda: False)
+    monkeypatch.setattr(logging_setup, "get_log_file", lambda: None)
+
+    def _raise_formatter(*args, **kwargs):
+        raise RuntimeError("console formatter exploded")
+
+    monkeypatch.setattr(logging_setup, "BizTextFormatter", _raise_formatter)
+
+    try:
+        logging_setup.init_logging("INFO")
+        logging_setup.init_logging("INFO")
+    except Exception as exc:  # pragma: no cover - red 阶段会走这里
+        pytest.fail(f"init_logging 应在 formatter 创建失败时保持 fail-open，而不是抛出异常：{exc!r}")
+
+    output = stderr.getvalue()
+    assert output.count("core.logging.setup.diagnostics") == 1
+    assert "site=console.formatter" in output
+    assert "error=RuntimeError" in output
+    assert len(logging.getLogger().handlers) == 2
+
+
+def test_logging_fallback_reports_file_handler_error_once(monkeypatch: pytest.MonkeyPatch, tmp_path) -> None:
+    stderr = _capture_stdio(monkeypatch)
+    monkeypatch.setattr(logging_setup, "_wants_color", lambda: False)
+    monkeypatch.setattr(logging_setup, "get_log_file", lambda: str(tmp_path / "app.log"))
+
+    def _raise_handler(*args, **kwargs):
+        raise PermissionError("disk denied")
+
+    monkeypatch.setattr(logging_setup.logging.handlers, "RotatingFileHandler", _raise_handler)
+
+    logging_setup.init_logging("INFO")
+    logging_setup.init_logging("INFO")
+
+    output = stderr.getvalue()
+    assert output.count("core.logging.setup.diagnostics") == 1
+    assert "site=file.handler" in output
+    assert "error=PermissionError" in output
+    assert len(logging.getLogger().handlers) == 2

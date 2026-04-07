@@ -24,6 +24,14 @@ from ...storage import create_pending_choice, init_db, toggle_lixian_dir_pick_mo
 biz = get_biz_logger(__name__)
 
 
+def build_mediahelp_workflow_trace() -> dict[str, object]:
+    return {
+        "route": "mediahelp_menu",
+        "steps": ["menu", "detail"],
+        "detail_actions": ["change_default_dir", "execute"],
+    }
+
+
 def _menu_module() -> ModuleType:
     return import_module("tg_bot.common.menu")
 
@@ -528,7 +536,10 @@ async def send_sub_detail(
     kb = {
         "inline_keyboard": [
             [
+                {"text": "📁 修改默认目录", "callback_data": f"{prefix}act:dir"},
                 {"text": "▶️ 执行订阅", "callback_data": f"{prefix}run:{tid}"},
+            ],
+            [
                 {"text": "⬅️ 返回列表", "callback_data": f"{prefix}act:sub:{int(back_page or 1)}"},
             ],
             [{"text": "⬅️ 返回", "callback_data": f"{prefix}go:link"}],

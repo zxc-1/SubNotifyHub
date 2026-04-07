@@ -87,6 +87,106 @@ plan 内的 `Approval record:` 统一回填这里的条目标题；若审批依�
 - stop condition / rollback trigger: `一旦写集扩张到 HTTP / DB 异常 runtime 模板子域之外，或为收口 runtime template 而顺手改 shared bootstrap / parser / forward_bridge / dedup / tg 入口业务逻辑，立即停止并退回 follow-up review。`
 - evidence link: `当前线程内，主代理已明确告知 Task 7 / 8 仍受 Gate B 限制、下一个可执行项是 Task 9 且需新的 Gate A exception；用户随后于 2026-04-06 回复“继续”，据此批准进入 Task 9。`
 
+### task-11-mediahelp-workflow-lock
+
+- approval type: `early Gate B execution`
+- approved by: `用户（当前线程 owner）`
+- approval date: `2026-04-07`
+- owner code write set: `tg_bot/features/mediahelp/handlers.py`
+- ancillary write set: `tests/unit/test_mediahelp_handlers_workflow.py`、`tests/integration/test_mediahelp_menu_flow.py`、`docs/GOVERNANCE_LEDGER.md`、`docs/superpowers/plans/2026-04-06-hotspot-governance-rollout.md`
+- stop condition / rollback trigger: `一旦写集扩张到 tg_bot/features/mediahelp/handlers.py 之外，或为补 workflow 锁而顺手改 router / dispatcher / share resolver / shared bootstrap 逻辑，立即停止并退回 follow-up review。`
+- evidence link: `当前线程内，用户于 2026-04-07 明确要求“没做完的接着做，可以使用多子代理完成各自并行任务”，据此批准在写集限制为 handlers + tests 的前提下提前执行 Task 11。`
+
+### task-12-tmdb-detail-budget
+
+- approval type: `early Gate B execution`
+- approved by: `用户（当前线程 owner）`
+- approval date: `2026-04-07`
+- owner code write set: `application/usecases/share_resolver/tmdb_lookup_parts.py`
+- ancillary write set: `tests/unit/test_tmdb_lookup_detail_budget.py`、`tests/contract/test_tmdb_lookup_short_circuit_contract.py`、`docs/GOVERNANCE_LEDGER.md`、`docs/superpowers/plans/2026-04-06-hotspot-governance-rollout.md`
+- stop condition / rollback trigger: `一旦写集扩张到 tmdb lookup parts 子域之外，或在 detail budget 稳定前提前改 payload builder / tg 入口 / parser 逻辑，立即停止并退回 follow-up review。`
+- evidence link: `当前线程内，用户于 2026-04-07 明确要求继续推进未完成 task；结合本轮按 Task 12 -> Task 13 串行执行的计划，批准先进入 Task 12。`
+
+### task-13-tmdb-payload-contract
+
+- approval type: `early Gate B execution`
+- approved by: `用户（当前线程 owner）`
+- approval date: `2026-04-07`
+- owner code write set: `application/usecases/share_resolver/tmdb_lookup_parts.py`、`application/usecases/share_resolver/flow_candidate_helpers.py`、`application/usecases/share_resolver/tmdb_candidate_flow.py`、`application/usecases/share_resolver/flow_types.py`
+- ancillary write set: `tests/unit/test_share_resolver_tmdb_payload_contract.py`、`docs/GOVERNANCE_LEDGER.md`、`docs/superpowers/plans/2026-04-06-hotspot-governance-rollout.md`
+- stop condition / rollback trigger: `只有在 Task 12 稳定后才允许启动；一旦写集扩张到 share resolver payload 子域之外，或顺手改 dispatcher / parser / tg 入口逻辑，立即停止并退回 follow-up review。`
+- evidence link: `当前线程内，用户于 2026-04-07 明确要求继续推进未完成 task；结合本轮把 share resolver 主链限定为 Task 12 -> Task 13 串行施工的安排，批准在 Task 12 收口后进入 Task 13。`
+
+### task-14-dashboard-degraded-path
+
+- approval type: `standalone Task 14 exception`
+- approved by: `用户（当前线程 owner）`
+- approval date: `2026-04-07`
+- owner code write set: `services/dashboard/usecases.py`
+- ancillary write set: `tests/unit/test_dashboard_services_usecase.py`、`tests/unit/test_dashboard_stats_usecase.py`、`tests/unit/test_dashboard_chart_usecase.py`、`docs/GOVERNANCE_LEDGER.md`、`docs/superpowers/plans/2026-04-06-hotspot-governance-rollout.md`
+- stop condition / rollback trigger: `一旦写集扩张到 dashboard degraded-path 子域之外，或借补矩阵之名顺手改 forward bridge / parser / tg 入口 / shared bootstrap 逻辑，立即停止并退回 follow-up review。`
+- evidence link: `当前线程内，review 已指出 Task 14 缺少 Gate C 证明链；用户随后明确要求“解决以上三个问题”，据此补齐 standalone Task 14 exception 台账，作为 dashboard degraded-path 收口的可追溯依据。`
+
+### task-15-hdhive-checkin-split
+
+- approval type: `Gate A exception`
+- approved by: `用户（当前线程 owner）`
+- approval date: `2026-04-07`
+- owner code write set: `core/services/hdhive_checkin.py`、`core/services/hdhive_checkin_planner.py`、`core/services/hdhive_checkin_lock.py`、`core/services/hdhive_checkin_executor.py`
+- ancillary write set: `tests/unit/test_hdhive_checkin_workflow.py`、`docs/GOVERNANCE_LEDGER.md`、`docs/superpowers/plans/2026-04-06-hotspot-governance-rollout.md`
+- stop condition / rollback trigger: `一旦写集扩张到 HDHive 自动签到子域之外，或为拆分 owner 链顺手改 tg 入口 / parser / forward_bridge / shared bootstrap 逻辑，立即停止并退回 follow-up review。`
+- evidence link: `当前线程内，用户于 2026-04-07 明确要求继续推进未完成 task，并允许使用多子代理处理独立子域；据此批准在 HDHive 子域内执行 Task 15。`
+
+### task-16-logging-fail-open-diagnostics
+
+- approval type: `Gate A exception`
+- approved by: `用户（当前线程 owner）`
+- approval date: `2026-04-07`
+- owner code write set: `core/logging/logging_setup.py`
+- ancillary write set: `tests/unit/test_logging_setup_fallbacks.py`、`docs/GOVERNANCE_LEDGER.md`、`docs/superpowers/plans/2026-04-06-hotspot-governance-rollout.md`
+- stop condition / rollback trigger: `一旦写集扩张到 logging 初始化子域之外，或为补 diagnostics 顺手改 shared bootstrap / service runtime / tg 入口逻辑，立即停止并退回 follow-up review。`
+- evidence link: `当前线程内，用户于 2026-04-07 明确要求继续推进未完成 task，并允许使用多子代理处理独立子域；据此批准在 logging 初始化子域内执行 Task 16。`
+
+### task-3-share-entry-workflow
+
+- approval type: `early Gate B execution`
+- approved by: `用户（当前线程 owner）`
+- approval date: `2026-04-07`
+- owner code write set: `tg_bot/features/share/callbacks.py`、`tg_bot/app/router.py`、`tg_bot/features/share/resolve_no_tmdb.py`
+- ancillary write set: `tests/unit/test_share_callbacks_pr2.py`、`tests/unit/test_tg_share_entry_workflow.py`、`tests/integration/test_tg_share_entry_flow.py`、`docs/GOVERNANCE_LEDGER.md`、`docs/superpowers/plans/2026-04-06-hotspot-governance-rollout.md`
+- stop condition / rollback trigger: `一旦写集扩张到 TG 分享入口工作流子域之外，或为补 workflow 锁顺手改 dispatcher / cloud115 / share resolver / shared bootstrap 逻辑，立即停止并退回 follow-up review。`
+- evidence link: `当前线程内，用户于 2026-04-07 明确要求继续推进未完成 task；结合本轮严格遵守 Task 3 -> Task 4 -> Task 7 -> Task 8 串行链的安排，批准先进入 Task 3。`
+
+### task-4-share-entry-owner
+
+- approval type: `early Gate B execution`
+- approved by: `用户（当前线程 owner）`
+- approval date: `2026-04-07`
+- owner code write set: `tg_bot/features/share/callbacks.py`、`tg_bot/app/router.py`、`tg_bot/features/share/resolve_no_tmdb.py`、`tg_bot/features/share/share_submit_workflow.py`、`tg_bot/features/share/share_subscription_gateway.py`、`tg_bot/features/share/share_entry_context.py`
+- ancillary write set: `tests/unit/test_share_callbacks_pr2.py`、`tests/unit/test_tg_share_entry_workflow.py`、`tests/integration/test_tg_share_entry_flow.py`、`docs/GOVERNANCE_LEDGER.md`、`docs/superpowers/plans/2026-04-06-hotspot-governance-rollout.md`
+- stop condition / rollback trigger: `只有在 Task 3 稳定后才允许启动；一旦写集扩张到 TG 分享入口 owner 子域之外，或顺手改 cloud115 / dispatcher / parser / shared bootstrap 逻辑，立即停止并退回 follow-up review。`
+- evidence link: `当前线程内，用户于 2026-04-07 明确要求继续推进未完成 task；结合本轮把 TG 入口主链限定为 Task 3 -> Task 4 -> Task 7 -> Task 8 串行施工的安排，批准在 Task 3 收口后进入 Task 4。`
+
+### task-7-cloud115-offline-submit
+
+- approval type: `early Gate B execution`
+- approved by: `用户（当前线程 owner）`
+- approval date: `2026-04-07`
+- owner code write set: `tg_bot/app/handlers_cloud115.py`、`tg_bot/app/dispatcher.py`、`tg_bot/app/router.py`、`tg_bot/features/type_hub/type_hub_usecase.py`
+- ancillary write set: `tests/unit/test_cloud115_offline_submit_contract.py`、`tests/integration/test_cloud115_offline_submit_flow.py`、`docs/GOVERNANCE_LEDGER.md`、`docs/superpowers/plans/2026-04-06-hotspot-governance-rollout.md`
+- stop condition / rollback trigger: `只有在 Task 4 稳定后才允许启动；一旦写集扩张到 cloud115 offline submit 子域之外，或顺手改 share resolver / mediahelp / shared bootstrap 逻辑，立即停止并退回 follow-up review。`
+- evidence link: `当前线程内，用户于 2026-04-07 明确要求继续推进未完成 task；结合本轮把 TG 入口主链限定为 Task 3 -> Task 4 -> Task 7 -> Task 8 串行施工的安排，批准在 Task 4 收口后进入 Task 7。`
+
+### task-8-dispatcher-entry-thinning
+
+- approval type: `early Gate B execution`
+- approved by: `用户（当前线程 owner）`
+- approval date: `2026-04-07`
+- owner code write set: `tg_bot/app/dispatcher.py`、`tg_bot/app/dispatch_message.py`、`tg_bot/app/dispatch_audit.py`、`tg_bot/app/dispatch_callback.py`
+- ancillary write set: `tests/unit/test_app_dispatcher_entry_contract.py`、`docs/GOVERNANCE_LEDGER.md`、`docs/superpowers/plans/2026-04-06-hotspot-governance-rollout.md`
+- stop condition / rollback trigger: `只有在 Task 7 稳定后才允许启动；一旦写集扩张到 dispatcher 入口子域之外，或顺手改 share 入口 / cloud115 业务 owner / shared bootstrap 逻辑，立即停止并退回 follow-up review。`
+- evidence link: `当前线程内，用户于 2026-04-07 明确要求继续推进未完成 task；结合本轮把 TG 入口主链限定为 Task 3 -> Task 4 -> Task 7 -> Task 8 串行施工的安排，批准在 Task 7 收口后进入 Task 8。`
+
 ## 风险类型字典
 
 当前治理只允许按以下风险类型切片推进：

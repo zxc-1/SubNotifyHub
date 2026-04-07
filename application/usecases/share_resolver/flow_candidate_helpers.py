@@ -10,6 +10,7 @@ from .flow_types import (
     build_finalize_branch_payload,
     hint_pack_state_from_payload,
     share_evidence_state_from_payload,
+    tmdb_candidate_pack_from_payload,
 )
 
 
@@ -721,13 +722,31 @@ async def _build_candidate_pack(
         seed_candidates=pre0.get("seed_candidates"),
     )
     state.timer.mark("tmdb_candidates", t_cand)
-    state.cands_all = list(cand_pack.get("cands_all") or [])
-    state.cands_show = list(cand_pack.get("cands_show") or [])
-    state.used_season = cand_pack.get("used_season")
-    state.used_title = str(cand_pack.get("used_title") or "")
-    state.used_year = cand_pack.get("used_year")
-    state.used_mt = str(cand_pack.get("used_mt") or "")
-    return cand_pack
+    cand_state = tmdb_candidate_pack_from_payload(cand_pack if isinstance(cand_pack, dict) else {})
+    state.cands_all = list(cand_state.cands_all)
+    state.cands_show = list(cand_state.cands_show)
+    state.used_season = cand_state.used_season
+    state.used_title = cand_state.used_title
+    state.used_year = cand_state.used_year
+    state.used_mt = cand_state.used_mt
+    return {
+        "cands_all": list(cand_state.cands_all),
+        "cands_show": list(cand_state.cands_show),
+        "used_season": cand_state.used_season,
+        "used_title": cand_state.used_title,
+        "used_year": cand_state.used_year,
+        "used_mt": cand_state.used_mt,
+        "selected_hints": list(cand_state.selected_hints),
+        "hint_src": dict(cand_state.hint_src),
+        "has_main_hint": cand_state.has_main_hint,
+        "skip_stage_b_reason": cand_state.skip_stage_b_reason,
+        "locked": cand_state.locked,
+        "locked_tmdb_id": cand_state.locked_tmdb_id,
+        "lock_reason": cand_state.lock_reason,
+        "lock_external_id": cand_state.lock_external_id,
+        "lock_provider": cand_state.lock_provider,
+        "lock_stage": cand_state.lock_stage,
+    }
 
 
 async def _run_decision_stage(

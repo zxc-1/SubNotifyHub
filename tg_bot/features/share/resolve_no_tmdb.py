@@ -21,6 +21,10 @@ if TYPE_CHECKING:
 biz = get_biz_logger(__name__)
 
 
+def _submit_workflow_module() -> ModuleType:
+    return import_module("tg_bot.features.share.share_submit_workflow")
+
+
 def _outmsg_module() -> ModuleType:
     return import_module("tg_bot.common.outmsg")
 
@@ -104,7 +108,7 @@ async def handle_share_without_tmdb(
     edit_message_id: Optional[int] = None,
 ) -> None:
     """Public wrapper (used by tg_bot.service)."""
-    await _handle_share_without_tmdb(
+    return await _submit_workflow_module().handle_share_without_tmdb(
         chat_id,
         user_id,
         share_url,
@@ -443,6 +447,16 @@ def _message_for_resolution_reason(reason: str, res: Dict[str, Any]) -> Optional
     return _STATIC_REASON_MESSAGES.get(reason) or _dynamic_reason_message(reason, res)
 
 
+def build_share_no_tmdb_fallback_payload(reason: str, res: Dict[str, Any]) -> dict[str, str]:
+    message = _message_for_resolution_reason(reason, res) or (
+        "⚠️ 识别到 115 分享链接，但无法自动匹配 TMDB。\n请在消息里附带 tmdb:12345，或用 /bind <tmdb_id> <分享链接>"
+    )
+    return {
+        "reply_code": "share_no_tmdb_fallback",
+        "message": str(message),
+    }
+
+
 async def _try_auto_subscribe_need_pick_single(
     *,
     chat_id: int,
@@ -592,98 +606,12 @@ async def _handle_share_without_tmdb(
     season_hint: Optional[int] = None,
     edit_message_id: Optional[int] = None,
 ) -> None:
-    """Handle share link when tmdb_id is not explicitly provided (v1.7.19 behavior)."""
-    share_code = _extract_guard_share_code(share_url)
-    guard_key = f"share_resolve:{share_code}" if share_code else ""
-    async with SINGLEFLIGHT.guard(guard_key, ttl_sec=600.0) as ok:
-        if (not ok) and share_code:
-            await _notify_merged_request(
-                chat_id=chat_id,
-                user_id=user_id,
-                share_code=share_code,
-                edit_message_id=edit_message_id,
-            )
-            return
-
-    processing_id = await _prepare_processing_message(chat_id, edit_message_id)
-
-    try:
-        res = await _run_share_resolution(
-            chat_id=chat_id,
-            user_id=user_id,
-            share_url=share_url,
-            hint_text=hint_text,
-            hint_text_raw=hint_text_raw,
-            season_hint=season_hint,
-        )
-    except Exception as exc:
-        biz.fail(
-            "❌ [分享解析]处理流程崩溃：分享链接解析过程中发生未预期的异常。建议：请查看错误堆栈与日志字段中的关键参数，修复后重试或回滚变更。"
-            "可能原因：网络连接中断、115 API 返回异常数据、TMDB 搜索服务不可用、或代码逻辑错误。"
-            "影响：用户无法完成分享订阅,需要重新尝试或联系管理员",
-            exc_info=True,
-        )
-        try:
-            reason = str(exc).strip() or type(exc).__name__
-        except Exception as exc2:
-            biz.detail(
-                "ℹ️ [分享解析]获取异常信息失败：无法提取异常对象的字符串表示。"
-                "可能原因：异常对象的 __str__ 方法本身抛出异常、或异常对象包含不可序列化的数据。"
-                "影响：用户会看到异常类型名而非详细错误信息,但不影响错误处理流程",
-                error=type(exc2).__name__,
-            )
-            reason = type(exc).__name__
-        if len(reason) > 160:
-            reason = reason[:158] + "…"
-        await _emit_share_message(chat_id=chat_id, processing_id=processing_id, msg=f"❌ 解析失败：{reason}（已记录日志）", final=True)
-        return
-
-    if res.get("ok") and res.get("tmdb_id"):
-        share_url_eff = _build_resolved_share_url(share_url, res)
-        tmdb_id = int(res["tmdb_id"])
-        season = res.get("season")
-        mt = res.get("media_type") or (res.get("picked") or {}).get("media_type") or ""
-        picked = res.get("picked") if isinstance(res.get("picked"), dict) else None
-        share_title_hint = str(res.get("share_title") or res.get("hint_name") or res.get("filename") or "").strip()
-        file_sig_hint = str(res.get("file_sig") or "").strip() or None
-
-        if await _emit_weak_confirmation_if_needed(chat_id=chat_id, processing_id=processing_id, res=res):
-            return
-
-        reply = await _share_usecase_module().handle_share_link(
-            chat_id,
-            tmdb_id,
-            share_url_eff,
-            season=int(season) if season is not None else None,
-            media_type=str(mt or ""),
-            file_sig=file_sig_hint,
-            picked=picked,
-            share_title_hint=share_title_hint,
-            auto_matched=bool(res.get("from") == "auto"),
-        )
-        reply = await _augment_success_reply(
-            reply=reply,
-            res=res,
-            tmdb_id=tmdb_id,
-            season=season,
-            mt=str(mt or ""),
-            picked=picked,
-            file_sig_hint=file_sig_hint,
-        )
-        await _emit_share_message(chat_id=chat_id, processing_id=processing_id, msg=reply, final=True)
-        return
-
-    reason = str(res.get("reason") or "")
-    if reason == "need_pick":
-        await _handle_need_pick_result(
-            chat_id=chat_id,
-            processing_id=processing_id,
-            share_url=share_url,
-            res=res,
-        )
-        return
-
-    message = _message_for_resolution_reason(reason, res) or (
-        "⚠️ 识别到 115 分享链接，但无法自动匹配 TMDB。\n请在消息里附带 tmdb:12345，或用 /bind <tmdb_id> <分享链接>"
+    return await _submit_workflow_module().handle_share_without_tmdb(
+        chat_id,
+        user_id,
+        share_url,
+        hint_text=hint_text,
+        hint_text_raw=hint_text_raw,
+        season_hint=season_hint,
+        edit_message_id=edit_message_id,
     )
-    await _emit_share_message(chat_id=chat_id, processing_id=processing_id, msg=message)

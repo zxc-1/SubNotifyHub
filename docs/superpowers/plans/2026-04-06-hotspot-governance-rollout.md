@@ -328,7 +328,7 @@ git commit -m "refactor(crawler): 收薄 pipeline 入口"
 - Test: `tests/integration/test_tg_share_entry_flow.py`
 
 **Start condition:** `Gate B`；不得早于 `Parser` gate 解锁。若需提前执行，必须有显式 follow-up exception。
-**Approval record:** 仅在当前 `0405` 真相源未明示 `Gate B` 已对本波次开放时必填。记录位置固定为 `docs/GOVERNANCE_LEDGER.md` 的 `## 0406 Follow-up Exceptions（模板）` 区段，并在此处回填对应条目标题。
+**Approval record:** `task-3-share-entry-workflow`
 
 - [ ] **Step 1: 写失败测试**
 
@@ -386,7 +386,7 @@ git commit -m "test(tg_bot): 锁定分享入口工作流"
 - Test: `tests/integration/test_tg_share_entry_flow.py`
 
 **Start condition:** `Gate B`，且应在 `Task 3` 行为锁稳定后执行；与 `Task 7` 共享 `tg_bot/app/router.py`，不得并行切 PR。
-**Approval record:** 仅在当前 `0405` 真相源未明示 `Gate B` 已对本波次开放时必填。记录位置固定为 `docs/GOVERNANCE_LEDGER.md` 的 `## 0406 Follow-up Exceptions（模板）` 区段，并在此处回填对应条目标题。
+**Approval record:** `task-4-share-entry-owner`
 
 - [ ] **Step 1: 写失败测试**
 
@@ -548,7 +548,7 @@ git commit -m "refactor(web_access): 收薄 cloak backend 入口"
 - Test: `tests/integration/test_cloud115_offline_submit_flow.py`
 
 **Start condition:** `Gate B`；与 `Task 3 / 4` 共享 `tg_bot/app/router.py`，必须串行推进。
-**Approval record:** 仅在当前 `0405` 真相源未明示 `Gate B` 已对本波次开放时必填。记录位置固定为 `docs/GOVERNANCE_LEDGER.md` 的 `## 0406 Follow-up Exceptions（模板）` 区段，并在此处回填对应条目标题。
+**Approval record:** `task-7-cloud115-offline-submit`
 
 - [ ] **Step 1: 写失败测试**
 
@@ -596,7 +596,7 @@ git commit -m "refactor(cloud115): 收口离线提交单入口"
 - Test: `tests/unit/test_app_dispatcher_entry_contract.py`
 
 **Start condition:** `Gate B`，且必须在 `Task 7` 稳定离线提交 contract 后执行；与 `Task 7` 共享 `tg_bot/app/dispatcher.py` / `dispatch_*` 写集。
-**Approval record:** 仅在当前 `0405` 真相源未明示 `Gate B` 已对本波次开放时必填。记录位置固定为 `docs/GOVERNANCE_LEDGER.md` 的 `## 0406 Follow-up Exceptions（模板）` 区段，并在此处回填对应条目标题。
+**Approval record:** `task-8-dispatcher-entry-thinning`
 
 - [ ] **Step 1: 写失败测试**
 
@@ -732,7 +732,7 @@ git commit -m "test(crawler): 锁定 tg crawler 交互工作流"
 - Test: `tests/integration/test_mediahelp_menu_flow.py`
 
 **Start condition:** 默认按 `Gate B` 执行；若写集严格限制在 `tg_bot/features/mediahelp/handlers.py + tests`，可走显式例外审批。
-**Approval record:** 若按显式例外提前执行，或当前 `0405` 真相源未明示 `Gate B` 已对本波次开放，则必填。记录位置固定为 `docs/GOVERNANCE_LEDGER.md` 的 `## 0406 Follow-up Exceptions（模板）` 区段，并在此处回填对应条目标题。
+**Approval record:** `task-11-mediahelp-workflow-lock`
 
 - [ ] **Step 1: 写失败测试**
 
@@ -778,7 +778,7 @@ git commit -m "test(mediahelp): 锁定菜单与执行工作流"
 - Test: `tests/contract/test_tmdb_lookup_short_circuit_contract.py`
 
 **Start condition:** `Gate B`；必须先稳定 detail budget，再进入 `Task 13` 的 payload builder 显式化。
-**Approval record:** 仅在当前 `0405` 真相源未明示 `Gate B` 已对本波次开放时必填。记录位置固定为 `docs/GOVERNANCE_LEDGER.md` 的 `## 0406 Follow-up Exceptions（模板）` 区段，并在此处回填对应条目标题。
+**Approval record:** `task-12-tmdb-detail-budget`
 
 - [ ] **Step 1: 写失败测试**
 
@@ -824,7 +824,7 @@ git commit -m "perf(share-resolver): 收缩 tmdb detail 调用预算"
 - Test: `tests/unit/test_share_resolver_tmdb_payload_contract.py`
 
 **Start condition:** `Gate B`，且必须在 `Task 12` 稳定后串行执行；与 `Task 12` 共享 `tmdb_lookup_parts.py` 写集。
-**Approval record:** 仅在当前 `0405` 真相源未明示 `Gate B` 已对本波次开放时必填。记录位置固定为 `docs/GOVERNANCE_LEDGER.md` 的 `## 0406 Follow-up Exceptions（模板）` 区段，并在此处回填对应条目标题。
+**Approval record:** `task-13-tmdb-payload-contract`
 
 - [ ] **Step 1: 写失败测试**
 
@@ -872,7 +872,7 @@ git commit -m "refactor(share-resolver): 显式化 tmdb payload builder"
 - Test: `tests/unit/test_dashboard_chart_usecase.py`
 
 **Start condition:** `Gate C opportunistic only`；只有当同一已批准执行批次或同一 PR 中已有非 `Task 14` 工作先触碰 `services/dashboard/usecases.py` 或 `tests/unit/test_dashboard_services_usecase.py` 时才可 piggyback；否则必须先补一条 `standalone Task 14 exception` 批准记录。
-**Approval record:** 若 standalone 启动则必填。记录位置固定为 `docs/GOVERNANCE_LEDGER.md` 的 `## 0406 Follow-up Exceptions（模板）` 区段，并在此处回填对应条目标题。
+**Approval record:** `task-14-dashboard-degraded-path`
 
 - [ ] **Step 1: 写失败测试**
 
@@ -920,7 +920,7 @@ git commit -m "test(dashboard): 锁定 degraded-path 契约"
 - Test: `tests/unit/test_hdhive_checkin_workflow.py`
 
 **Start condition:** `Gate A exception`；`owner code write set` 仅限 `HDHive` 子域，测试文件、审批记录与必要文档锚点按 `ancillary write set` 处理。
-**Approval record:** 必填。执行前在 `docs/GOVERNANCE_LEDGER.md` 的 `## 0406 Follow-up Exceptions（模板）` 区段补一条 `Gate A exception` 记录，并在此处回填对应条目标题。
+**Approval record:** `task-15-hdhive-checkin-split`
 
 - [ ] **Step 1: 写失败测试**
 
@@ -965,7 +965,7 @@ git commit -m "refactor(hdhive): 拆分签到调度与执行链"
 - Test: `tests/unit/test_logging_setup_fallbacks.py`
 
 **Start condition:** `Gate A exception`；`owner code write set` 仅限 logging 初始化子域，不得顺手扩写 shared bootstrap，测试文件、审批记录与必要文档锚点按 `ancillary write set` 处理。
-**Approval record:** 必填。执行前在 `docs/GOVERNANCE_LEDGER.md` 的 `## 0406 Follow-up Exceptions（模板）` 区段补一条 `Gate A exception` 记录，并在此处回填对应条目标题。
+**Approval record:** `task-16-logging-fail-open-diagnostics`
 
 - [ ] **Step 1: 写失败测试**
 

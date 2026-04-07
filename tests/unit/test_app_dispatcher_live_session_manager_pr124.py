@@ -98,6 +98,9 @@ def _load_dispatcher_with_fake_modules(monkeypatch) -> tuple[ModuleType, dict[st
     cloud115_module.handle_cloud115_offline = _noop_async
     cloud115_module.start_offdir_picker = _noop_async
 
+    handlers_cloud115_module = ModuleType("tg_bot.app.handlers_cloud115")
+    handlers_cloud115_module.run_cloud115_offline_submit = _noop_async
+
     storage_module = ModuleType("tg_bot.storage")
     storage_module.get_lixian_dir_pick_mode = lambda _user_id: "ask"
     storage_module.init_db = lambda: None
@@ -131,6 +134,7 @@ def _load_dispatcher_with_fake_modules(monkeypatch) -> tuple[ModuleType, dict[st
         "tg_bot.common.session_manager": session_manager_module,
         "tg_bot.features.share": share_module,
         "tg_bot.features.cloud115": cloud115_module,
+        "tg_bot.app.handlers_cloud115": handlers_cloud115_module,
         "tg_bot.storage": storage_module,
         "tg_bot.app.dispatch_callback": dispatch_callback_module,
         "tg_bot.app.dispatch_message": dispatch_message_module,
@@ -150,11 +154,11 @@ def test_dispatcher_reuses_live_session_manager_picker(monkeypatch) -> None:
     dispatcher, modules = _load_dispatcher_with_fake_modules(monkeypatch)
     calls: list[dict] = []
 
-    async def _start_picker_v2(**kwargs):
+    async def _handler_v2(**kwargs):
         calls.append(kwargs)
+        return {"job_id": "", "error_code": None, "messages": [], "processing_message_id": 99, "terminal": False}
 
-    modules["tg_bot.common.session_manager"].SESSION_MANAGER = SimpleNamespace(find_active_by_owner=lambda *args, **kwargs: SimpleNamespace(message_id=99))
-    modules["tg_bot.features.cloud115"].start_offdir_picker = _start_picker_v2
+    modules["tg_bot.app.handlers_cloud115"].run_cloud115_offline_submit = _handler_v2
 
     asyncio.run(
         dispatcher._run_cloud115_offline_submit(
@@ -162,7 +166,7 @@ def test_dispatcher_reuses_live_session_manager_picker(monkeypatch) -> None:
             user_id=40,
             urls=["magnet:?xt=urn:btih:abc"],
             wp_path_id_override=None,
-            edit_message_id=None,
+            edit_message_id=99,
         )
     )
 
@@ -171,7 +175,9 @@ def test_dispatcher_reuses_live_session_manager_picker(monkeypatch) -> None:
             "chat_id": 30,
             "user_id": 40,
             "urls": ["magnet:?xt=urn:btih:abc"],
+            "wp_path_id_override": None,
             "edit_message_id": 99,
+            "job_id": None,
         }
     ]
 

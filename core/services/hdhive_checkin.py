@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import random
+from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from typing import Any, Awaitable, Callable, List, Tuple
 
@@ -13,7 +14,70 @@ from crawler.scheduler.cron import next_run_after, validate_cron_expr
 from settings.parsers import parse_env_int_list
 from settings.runtime import get_settings
 
+from .hdhive_checkin_executor import HDHiveCheckinExecutionResult, HDHiveCheckinExecutor
+from .hdhive_checkin_lock import HDHiveCheckinLock, HDHiveCheckinLockDecision
+from .hdhive_checkin_planner import HDHiveCheckinPlan, HDHiveCheckinPlanner
+
 biz = get_biz_logger(__name__)
+
+
+@dataclass(slots=True)
+class HDHiveCheckinWorkflowResult:
+    owner_chain: list[str]
+    mode: str
+    should_continue_loop: bool
+    executed: bool
+    results: list[dict[str, Any]]
+
+
+async def run_hdhive_checkin_workflow(
+    *,
+    planner: Any,
+    lock_owner: Any,
+    executor: Any,
+) -> HDHiveCheckinWorkflowResult:
+    plan: HDHiveCheckinPlan = await planner.plan()
+    mode = str(plan.mode or "random")
+    owner_chain = [str(getattr(plan, "owner", "planner") or "planner")]
+
+    if not plan.should_continue_loop:
+        return HDHiveCheckinWorkflowResult(
+            owner_chain=owner_chain,
+            mode=mode,
+            should_continue_loop=False,
+            executed=False,
+            results=[],
+        )
+
+    if not plan.should_execute:
+        return HDHiveCheckinWorkflowResult(
+            owner_chain=owner_chain,
+            mode=mode,
+            should_continue_loop=True,
+            executed=False,
+            results=[],
+        )
+
+    lock_decision: HDHiveCheckinLockDecision = await lock_owner.acquire(plan=plan)
+    owner_chain.append(str(getattr(lock_decision, "owner", "lock") or "lock"))
+    if not lock_decision.should_execute:
+        return HDHiveCheckinWorkflowResult(
+            owner_chain=owner_chain,
+            mode=mode,
+            should_continue_loop=True,
+            executed=False,
+            results=[],
+        )
+
+    execution: HDHiveCheckinExecutionResult = await executor.execute(plan=plan)
+    owner_chain.append(str(getattr(execution, "owner", "executor") or "executor"))
+    return HDHiveCheckinWorkflowResult(
+        owner_chain=owner_chain,
+        mode=mode,
+        should_continue_loop=True,
+        executed=True,
+        results=list(execution.results),
+    )
 
 
 def _mask_username(u: str) -> str:
@@ -355,7 +419,7 @@ async def _sleep_until(stop_evt: asyncio.Event, when: datetime) -> bool:
         return stop_evt.is_set()
 
 
-async def run_hdhive_checkin_loop(  # noqa: C901  # modularity: ignore
+async def run_hdhive_checkin_loop(
     *,
     stop_evt: asyncio.Event,
     notify: Callable[[str], Awaitable[Any]] | None = None,
@@ -372,166 +436,58 @@ async def run_hdhive_checkin_loop(  # noqa: C901  # modularity: ignore
 
     notify_cb = notify or _noop_notify
 
-    while not stop_evt.is_set():
-        s = get_settings()
-        mode = str(getattr(s, "HDHIVE_CHECKIN_SCHEDULE_MODE", "random") or "random").strip().lower()
+    async def _set_schedule_cache(payload: dict[str, Any]) -> None:
+        await kv_cache_set_json_async(_SCHEDULE_CACHE_KEY, payload)
 
-        now = datetime.now()
+    async def _mark_random_run(run_ts: datetime) -> None:
+        settings = get_settings()
+        window_start = str(getattr(settings, "HDHIVE_CHECKIN_RANDOM_WINDOW_START", "08:00") or "08:00").strip() or "08:00"
+        window_end = str(getattr(settings, "HDHIVE_CHECKIN_RANDOM_WINDOW_END", "22:00") or "22:00").strip() or "22:00"
+        await _mark_random_ran_today(now=run_ts, window_start=window_start, window_end=window_end)
 
-        if mode == "cron":
-            cron_expr = str(getattr(s, "HDHIVE_CHECKIN_CRON", "") or "").strip() or "5 9 * * *"
-            ok, err = validate_cron_expr(cron_expr)
-            if not ok:
-                biz.warn(
-                    "⚠️ HDHive 自动签到 cron 无效：将禁用本轮服务。请修复 cron 或改用随机模式。",
-                    cron=cron_expr,
-                    error=err,
-                )
-                return
-            try:
-                nxt = next_run_after(cron_expr, after=now)
-            except Exception as e:
-                biz.warn(
-                    "⚠️ HDHive 自动签到 cron 解析失败：将在 10 分钟后重试。建议：检查 cron 表达式格式（5 段）或改用随机模式。",
-                    cron=cron_expr,
-                    exc=e,
-                )
-                try:
-                    await asyncio.wait_for(stop_evt.wait(), timeout=600)
-                except asyncio.TimeoutError:
-                    pass
-                continue
+    async def _try_write_lock(lock_key: str, payload: dict[str, Any]) -> bool:
+        return await kv_cache_set_json_if_absent_async(lock_key, payload, ttl_sec=36 * 3600)
 
-            biz.info("ℹ️ HDHive 自动签到：已计算下一次执行时间（cron）。", next_run=nxt.isoformat(), cron=cron_expr)
-            stopped = await _sleep_until(stop_evt, nxt)
-            if stopped:
-                break
-
-            schedule_kv = {"mode": "cron", "cron": cron_expr, "next_run_at": nxt.isoformat(), "updated_at": now.isoformat()}
-            try:
-                await kv_cache_set_json_async(_SCHEDULE_CACHE_KEY, schedule_kv)
-            except Exception:
-                biz.warn_once(
-                    "⚠️ HDHive 自动签到：写入调度缓存失败（不影响本轮执行）。影响：管理页可能看不到下一次执行时间。",
-                    key="hdhive:checkin_schedule_cache_write_failed",
-                    mode="cron",
-                    cron=cron_expr,
-                    next_run=nxt.isoformat(),
-                    exc_info=True,
-                )
-
-        else:
-            # default: random
-            window_start = str(getattr(s, "HDHIVE_CHECKIN_RANDOM_WINDOW_START", "08:00") or "08:00").strip() or "08:00"
-            window_end = str(getattr(s, "HDHIVE_CHECKIN_RANDOM_WINDOW_END", "22:00") or "22:00").strip() or "22:00"
-
-            try:
-                nxt = await _plan_next_random_run(now=now, window_start=window_start, window_end=window_end)
-            except Exception:
-                # Invalid schedule/window: backoff and retry (do not spam)
-                biz.warn(
-                    "⚠️ HDHive 自动签到：无法安排下一次随机执行时间，将在 10 分钟后重试。"
-                    "建议：检查 HDHIVE_CHECKIN_RANDOM_WINDOW_START/END 是否为 HH:MM 且开始早于结束。",
-                    开始=window_start,
-                    结束=window_end,
-                )
-                try:
-                    await asyncio.wait_for(stop_evt.wait(), timeout=600)
-                except asyncio.TimeoutError:
-                    pass
-                continue
-
-            biz.info(
-                "ℹ️ HDHive 自动签到：已在时间窗口内随机安排下一次执行时间。",
-                next_run=nxt.isoformat(),
-                时间窗口=f"{window_start}-{window_end}",
-            )
-
-            stopped = await _sleep_until(stop_evt, nxt)
-            if stopped:
-                break
-
-        # ---- 每日执行锁：确保同一天只运行一次（多实例/多进程/重启防重）----
-        run_ts = datetime.now()
-        lock_key = f"hdhive:checkin:runlock:{run_ts.date().isoformat()}"
-        got_lock = False
-        try:
-            got_lock = await kv_cache_set_json_if_absent_async(
-                lock_key,
-                {"started_at": run_ts.isoformat(timespec="seconds"), "mode": mode},
-                ttl_sec=36 * 3600,
-            )
-        except Exception:
-            # 不要静默吞没：记录完整堆栈，随后继续执行以避免漏签
-            biz.warn(
-                "⚠️ HDHive 自动签到：写入“每日执行锁”时发生异常，"
-                "无法确认是否会重复运行。为避免漏签，本次仍将继续执行。"
-                "建议：检查 TG_BOT_DB_PATH/磁盘空间/SQLite 权限。",
-                执行锁=lock_key,
-                exc_info=True,
-            )
-            got_lock = True
-
-        if not got_lock:
-            # 再读一次锁值：区分“已由其他实例执行” vs “写入失败/不可读”
-            existing = await kv_cache_get_json_async(lock_key)
-            if existing:
-                biz.info(
-                    "ℹ️ HDHive 自动签到：检测到今日已由其他实例执行，本次跳过（避免重复签到）。",
-                    执行锁=lock_key,
-                    已执行=existing,
-                )
-                if mode != "cron":
-                    # 让当前实例也标记“今日已跑过”，避免同一天重新规划
-                    s_skip = get_settings()
-                    ws_skip = str(getattr(s_skip, "HDHIVE_CHECKIN_RANDOM_WINDOW_START", "08:00") or "08:00").strip() or "08:00"
-                    we_skip = str(getattr(s_skip, "HDHIVE_CHECKIN_RANDOM_WINDOW_END", "22:00") or "22:00").strip() or "22:00"
-                    await _mark_random_ran_today(now=run_ts, window_start=ws_skip, window_end=we_skip)
-                continue
-
-            biz.warn(
-                "⚠️ HDHive 自动签到：未能写入“每日执行锁”，"
-                "也无法读取现有锁（可能是数据库异常）。为避免漏签，"
-                "本次仍将继续执行，但可能会出现重复运行。"
-                "建议：检查 TG_BOT_DB_PATH/磁盘空间/权限。",
-                执行锁=lock_key,
-            )
-
-        # Run once
+    async def _run_checkin(mode: str) -> list[dict[str, Any]]:
         from services.hdhive.checkin_runner import checkin_all_accounts
 
         with biz.entry(domain="HDHive", action="自动签到(定时)", mode=mode):
-            results = await asyncio.to_thread(checkin_all_accounts)
+            return await asyncio.to_thread(checkin_all_accounts)
 
-        # 随机模式：无论是否发送通知，都要标记“今日已执行”并立即规划明天（避免同一天重复运行）
-        if mode != "cron":
-            s2 = get_settings()
-            ws2 = str(getattr(s2, "HDHIVE_CHECKIN_RANDOM_WINDOW_START", "08:00") or "08:00").strip() or "08:00"
-            we2 = str(getattr(s2, "HDHIVE_CHECKIN_RANDOM_WINDOW_END", "22:00") or "22:00").strip() or "22:00"
-            await _mark_random_ran_today(now=datetime.now(), window_start=ws2, window_end=we2)
+    planner = HDHiveCheckinPlanner(
+        stop_evt=stop_evt,
+        get_settings=get_settings,
+        validate_cron_expr=validate_cron_expr,
+        next_run_after=next_run_after,
+        plan_next_random_run=_plan_next_random_run,
+        sleep_until=_sleep_until,
+        set_schedule_cache=_set_schedule_cache,
+        logger=biz,
+    )
+    lock_owner = HDHiveCheckinLock(
+        try_write_lock=_try_write_lock,
+        cache_get=kv_cache_get_json_async,
+        on_random_skip=_mark_random_run,
+        logger=biz,
+    )
+    executor = HDHiveCheckinExecutor(
+        run_checkin=_run_checkin,
+        mark_random_ran=_mark_random_run,
+        apply_notify_policy=_apply_notify_policy,
+        build_notify_text=_build_checkin_notify_text,
+        notify=notify_cb,
+        get_settings=get_settings,
+        logger=biz,
+    )
 
-        if not results:
-            continue
-
-        # Notify policy: suppress transient failures and only escalate after threshold.
-        suppressed_fail_n, alert_failures, recovered = await _apply_notify_policy(results)
-
-        s3 = get_settings()
-        notify_always = bool(getattr(s3, "HDHIVE_CHECKIN_NOTIFY_ALWAYS", True))
-        if (not notify_always) and (not alert_failures) and (not recovered):
-            # No need to spam group with a routine message.
-            continue
-
-        text = _build_checkin_notify_text(
-            results,
-            suppressed_fail_n=suppressed_fail_n,
-            alert_failures=alert_failures,
-            recovered=recovered,
+    while not stop_evt.is_set():
+        workflow = await run_hdhive_checkin_workflow(
+            planner=planner,
+            lock_owner=lock_owner,
+            executor=executor,
         )
-        try:
-            await notify_cb(text)
-        except Exception:
-            biz.warn("⚠️ HDHive 自动签到：推送通知失败，已忽略（不影响签到结果）。建议：检查 TG_BOT_TOKEN/chat_id/网络连通性。", exc_info=True)
+        if not workflow.should_continue_loop:
+            break
 
 
 class HDHiveCheckinService:
