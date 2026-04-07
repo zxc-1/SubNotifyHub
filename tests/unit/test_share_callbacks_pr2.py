@@ -254,6 +254,17 @@ async def test_process_pick_callback_delegates_to_route_helper(monkeypatch: pyte
     assert calls == ["parse", "route"]
 
 
+def test_build_share_entry_trace_exposes_submit_owner_and_fallback() -> None:
+    trace = callbacks.build_share_entry_trace(tmdb_id=None)
+
+    assert trace == {
+        "route": "share_entry",
+        "submit_owner": "share_submit_workflow",
+        "fallback_reply_code": "share_no_tmdb_fallback",
+        "steps": ["route", "submit", "fallback"],
+    }
+
+
 @pytest.mark.asyncio
 async def test_parse_and_authorize_callback_delegates_invalid_response_helper(monkeypatch: pytest.MonkeyPatch) -> None:
     calls: list[str] = []

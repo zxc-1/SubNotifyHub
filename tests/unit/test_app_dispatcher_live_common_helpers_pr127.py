@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import asyncio
-from types import SimpleNamespace
 
 from tests.unit.test_app_dispatcher_live_modules_pr103 import MODULE_PATH, _load_dispatcher_with_fake_modules
 
@@ -45,38 +44,35 @@ def test_dispatcher_process_update_follows_live_log_prefix_helper(monkeypatch) -
 
 def test_dispatcher_timeout_messages_follow_live_outmsg_module(monkeypatch) -> None:
     dispatcher, modules = _load_dispatcher_with_fake_modules(monkeypatch)
-    edited: list[str] = []
+    seen: list[dict[str, object]] = []
 
-    class _OutMessageV2:
-        @staticmethod
-        def plain(text: str):
-            return SimpleNamespace(text=f"v2::{text}", reply_markup=None)
+    async def _handler_v2(**kwargs):
+        seen.append(dict(kwargs))
+        return {"job_id": "", "error_code": None, "messages": [], "processing_message_id": 99, "terminal": False}
 
-    async def _raise_timeout(*args, **kwargs):
-        raise asyncio.TimeoutError()
+    modules["tg_bot.app.handlers_cloud115"].run_cloud115_offline_submit = _handler_v2
 
-    async def _fake_send_message_ret(chat_id: int, text: str, reply_markup=None):
-        return 99
-
-    async def _fake_edit_message(chat_id: int, message_id: int, text: str):
-        edited.append(text)
-
-    modules["tg_bot.common.outmsg"].TgOutMessage = _OutMessageV2
-    modules["tg_bot.features.cloud115"].handle_cloud115_offline = _raise_timeout
-    dispatcher.tg_send_message_ret = _fake_send_message_ret
-    dispatcher.tg_edit_message = _fake_edit_message
-
-    asyncio.run(
+    result = asyncio.run(
         dispatcher._run_cloud115_offline_submit(
             chat_id=30,
             user_id=40,
             urls=["magnet:?xt=urn:btih:abc"],
             wp_path_id_override=None,
-            edit_message_id=None,
+            edit_message_id=99,
         )
     )
 
-    assert edited[-1].startswith("v2::❌ 提交离线任务超时")
+    assert result["processing_message_id"] == 99
+    assert seen == [
+        {
+            "chat_id": 30,
+            "user_id": 40,
+            "urls": ["magnet:?xt=urn:btih:abc"],
+            "wp_path_id_override": None,
+            "edit_message_id": 99,
+            "job_id": None,
+        }
+    ]
 
 
 def test_dispatcher_source_does_not_keep_static_common_helper_imports() -> None:

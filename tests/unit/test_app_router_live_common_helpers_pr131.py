@@ -98,3 +98,155 @@ def test_router_source_does_not_keep_static_common_helper_imports() -> None:
 
     assert "from tg_bot.common.bg_tasks import spawn_bg_task" not in source
     assert "from tg_bot.common.progress import TgProgressMessage" not in source
+
+
+def test_router_offline_branch_keeps_progress_message_when_submit_is_non_terminal(monkeypatch) -> None:
+    router, modules, state = _load_router_with_fake_modules(monkeypatch)
+    seen: list[tuple[str, object]] = []
+
+    class _Task:
+        def cancel(self) -> None:
+            seen.append(("cancel", None))
+
+    class _Stop:
+        def set(self) -> None:
+            seen.append(("stop", None))
+
+    class _ProgressV2:
+        def __init__(self) -> None:
+            self.message_id = 88
+
+        @classmethod
+        async def ensure(cls, *args, **kwargs):
+            return cls()
+
+        async def step(self, *args, **kwargs) -> None:
+            seen.append(("step", (args, kwargs)))
+
+        async def done_ok(self, *args, **kwargs) -> None:
+            seen.append(("done_ok", args[0] if args else None))
+
+        async def done_fail(self, *args, **kwargs) -> None:
+            seen.append(("done_fail", args[0] if args else None))
+
+        def start_heartbeat(self, *, hint: str):
+            seen.append(("heartbeat", hint))
+            return _Task(), _Stop()
+
+    async def _offline_v2(**kwargs):
+        seen.append(("offline_submit", dict(kwargs)))
+        return {
+            "job_id": "job-1",
+            "error_code": None,
+            "messages": [],
+            "processing_message_id": 88,
+            "terminal": False,
+        }
+
+    modules["tg_bot.common.progress"].TgProgressMessage = _ProgressV2
+    modules["tg_bot.app.handlers_cloud115"].run_cloud115_offline_submit = _offline_v2
+    state["summary"] = SimpleNamespace(
+        share_n=0,
+        offline_n=1,
+        hdhive_n=0,
+        type_count=1,
+        has_share=False,
+        has_offline=True,
+        has_hdhive=False,
+    )
+    router.biz = SimpleNamespace(
+        detail=lambda *args, **kwargs: None,
+        info=lambda *args, **kwargs: seen.append(("info", args[0] if args else None)),
+        warn_once=lambda *args, **kwargs: None,
+        warn=lambda *args, **kwargs: seen.append(("warn", args[0] if args else None)),
+        ok=lambda *args, **kwargs: seen.append(("ok", args[0] if args else None)),
+        fail=lambda *args, **kwargs: seen.append(("fail", args[0] if args else None)),
+    )
+
+    asyncio.run(
+        router.handle_url_sets(
+            chat_id=31,
+            user_id=32,
+            chat_type="private",
+            parsed={"offline_urls": ["magnet:?xt=urn:btih:abc"]},
+        )
+    )
+
+    assert ("done_ok", "离线提交流程已结束（如上方显示了提交回执，则以回执为准）。") not in seen
+    assert ("ok", "✅ [URL路由]离线后台任务完成") not in seen
+    assert ("info", "ℹ️ [URL路由]离线提交流程已转入用户后续操作：当前等待目录选择，不追加完成提示。") in seen
+
+
+def test_router_offline_branch_does_not_log_ok_when_submit_returns_error_code(monkeypatch) -> None:
+    router, modules, state = _load_router_with_fake_modules(monkeypatch)
+    seen: list[tuple[str, object]] = []
+
+    class _Task:
+        def cancel(self) -> None:
+            return None
+
+    class _Stop:
+        def set(self) -> None:
+            return None
+
+    class _ProgressV2:
+        def __init__(self) -> None:
+            self.message_id = 99
+
+        @classmethod
+        async def ensure(cls, *args, **kwargs):
+            return cls()
+
+        async def step(self, *args, **kwargs) -> None:
+            return None
+
+        async def done_ok(self, *args, **kwargs) -> None:
+            seen.append(("done_ok", args[0] if args else None))
+
+        async def done_fail(self, *args, **kwargs) -> None:
+            seen.append(("done_fail", args[0] if args else None))
+
+        def start_heartbeat(self, *, hint: str):
+            return _Task(), _Stop()
+
+    async def _offline_v2(**kwargs):
+        return {
+            "job_id": "job-2",
+            "error_code": "timeout",
+            "messages": [],
+            "processing_message_id": 99,
+            "terminal": True,
+        }
+
+    modules["tg_bot.common.progress"].TgProgressMessage = _ProgressV2
+    modules["tg_bot.app.handlers_cloud115"].run_cloud115_offline_submit = _offline_v2
+    state["summary"] = SimpleNamespace(
+        share_n=0,
+        offline_n=1,
+        hdhive_n=0,
+        type_count=1,
+        has_share=False,
+        has_offline=True,
+        has_hdhive=False,
+    )
+    router.biz = SimpleNamespace(
+        detail=lambda *args, **kwargs: None,
+        info=lambda *args, **kwargs: seen.append(("info", args[0] if args else None)),
+        warn_once=lambda *args, **kwargs: None,
+        warn=lambda *args, **kwargs: seen.append(("warn", args[0] if args else None)),
+        ok=lambda *args, **kwargs: seen.append(("ok", args[0] if args else None)),
+        fail=lambda *args, **kwargs: seen.append(("fail", args[0] if args else None)),
+    )
+
+    asyncio.run(
+        router.handle_url_sets(
+            chat_id=41,
+            user_id=42,
+            chat_type="private",
+            parsed={"offline_urls": ["magnet:?xt=urn:btih:abc"]},
+        )
+    )
+
+    assert ("done_ok", "离线提交流程已结束（如上方显示了提交回执，则以回执为准）。") not in seen
+    assert ("ok", "✅ [URL路由]离线后台任务完成") not in seen
+    assert ("warn", "⚠️ [URL路由]离线提交流程返回非空错误码：保留底层回执，不再追加成功提示。") in seen

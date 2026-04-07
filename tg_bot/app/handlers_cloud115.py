@@ -59,6 +59,23 @@ def __dir__() -> list[str]:
     return sorted(set(globals()) | {"SESSION_MANAGER", "TgOutMessage"})
 
 
+def _build_submit_contract(
+    *,
+    job_id: Optional[str],
+    error_code: Optional[str],
+    messages: List[Any],
+    processing_message_id: Optional[int],
+    terminal: bool,
+) -> Dict[str, Any]:
+    return {
+        "job_id": str(job_id or ""),
+        "error_code": error_code,
+        "messages": list(messages or []),
+        "processing_message_id": int(processing_message_id) if processing_message_id else None,
+        "terminal": bool(terminal),
+    }
+
+
 async def run_cloud115_offline_submit(
     *,
     chat_id: int,
@@ -67,11 +84,11 @@ async def run_cloud115_offline_submit(
     wp_path_id_override: Optional[int],
     edit_message_id: Optional[int] = None,
     job_id: Optional[str] = None,
-) -> None:
+) -> Dict[str, Any]:
     """Submit offline urls to 115, preserving v14 behavior (dir pick / edit processing)."""
     urls = list(urls or [])
     if not urls:
-        return
+        return _build_submit_contract(job_id=job_id, error_code="empty_receipt", messages=[], processing_message_id=None, terminal=True)
 
     def _fmt(text: str) -> str:
         # Keep user messages clean. Correlation IDs live in logs.
@@ -88,7 +105,7 @@ async def run_cloud115_offline_submit(
         # 1) Try soft budget first (do not cancel on timeout).
         if soft_sec and soft_sec > 0:
             try:
-                return await asyncio.wait_for(asyncio.shield(task), timeout=float(soft_sec))
+                return await asyncio.wait_for(asyncio.shield(task), timeout=float(soft_sec)), None
             except asyncio.TimeoutError:
                 if mid:
                     try:
@@ -107,8 +124,8 @@ async def run_cloud115_offline_submit(
         # 2) Hard budget (safety cap)
         try:
             if hard_sec and hard_sec > 0:
-                return await asyncio.wait_for(task, timeout=float(hard_sec))
-            return await task
+                return await asyncio.wait_for(task, timeout=float(hard_sec)), None
+            return await task, None
         except asyncio.TimeoutError:
             try:
                 task.cancel()
@@ -117,9 +134,10 @@ async def run_cloud115_offline_submit(
                     "⚠️ Cloud115 离线任务取消失败：已忽略（不影响超时兜底返回）。建议：检查后台任务状态/事件循环是否已关闭。",
                     exc=exc,
                 )
-            return [_outmsg_cls().plain(_fmt(f"❌ 提交离线任务超时（>{int(hard_sec)}s）。可能是网络/DB 锁/115 服务异常；请稍后重试并查看日志。"))]
+            return [_outmsg_cls().plain(_fmt(f"❌ 提交离线任务超时（>{int(hard_sec)}s）。可能是网络/DB 锁/115 服务异常；请稍后重试并查看日志。"))], "timeout"
 
     if wp_path_id_override:
+        error_code: Optional[str] = None
         mid = int(edit_message_id or 0)
         if mid:
             try:
@@ -144,7 +162,7 @@ async def run_cloud115_offline_submit(
                 flow_timeout = 60.0
                 soft_budget = 20.0
 
-            msgs = await _await_with_soft_budget(
+            msgs, error_code = await _await_with_soft_budget(
                 _cloud115_feature_module().handle_cloud115_offline(
                     chat_id=chat_id,
                     urls=urls,
@@ -156,8 +174,10 @@ async def run_cloud115_offline_submit(
                 hard_sec=flow_timeout,
             )
         except asyncio.TimeoutError:
+            error_code = "timeout"
             msgs = [_outmsg_cls().plain(_fmt("❌ 提交离线任务超时。可能是 DB 锁/网络问题；请稍后重试或查看日志。"))]
         except Exception as e:
+            error_code = "internal_error"
             try:
                 reason = str(e).strip() or type(e).__name__
             except Exception as e:
@@ -168,7 +188,9 @@ async def run_cloud115_offline_submit(
             msgs = [_outmsg_cls().plain(_fmt(f"❌ 提交离线任务失败：{reason}"))]
 
         if not msgs:
+            error_code = error_code or "empty_receipt"
             msgs = [_outmsg_cls().plain(_fmt("ℹ️ 已处理（无回执输出）"))]
+        result_msgs = list(msgs or [])
         if mid and msgs:
             first, rest = msgs[0], msgs[1:]
             if first.reply_markup:
@@ -178,7 +200,13 @@ async def run_cloud115_offline_submit(
             msgs = rest
         for m in msgs or []:
             await tg_send_message_ret(chat_id, _fmt(m.text), reply_markup=m.reply_markup)
-        return
+        return _build_submit_contract(
+            job_id=job_id,
+            error_code=error_code,
+            messages=result_msgs,
+            processing_message_id=(mid or None),
+            terminal=True,
+        )
 
     try:
         ask_each = await asyncio.to_thread(get_lixian_dir_pick_mode, int(user_id)) == "ask"
@@ -208,7 +236,13 @@ async def run_cloud115_offline_submit(
                 urls=urls,
                 edit_message_id=int(it0.message_id),
             )
-            return
+            return _build_submit_contract(
+                job_id=job_id,
+                error_code=None,
+                messages=[],
+                processing_message_id=int(it0.message_id),
+                terminal=False,
+            )
 
         mid = int(edit_message_id or 0)
         if mid:
@@ -226,7 +260,13 @@ async def run_cloud115_offline_submit(
             urls=urls,
             edit_message_id=(mid or None),
         )
-        return
+        return _build_submit_contract(
+            job_id=job_id,
+            error_code=None,
+            messages=[],
+            processing_message_id=(mid or None),
+            terminal=False,
+        )
 
     mid = int(edit_message_id or 0)
     if mid:
@@ -239,6 +279,7 @@ async def run_cloud115_offline_submit(
         processing = await tg_send_message_ret(chat_id, _fmt(f"📥 ⏳ 已收到 {len(urls)} 条离线任务，正在提交到 115…"))
         mid = int(processing or 0)
 
+    error_code: Optional[str] = None
     try:
         try:
             s = get_settings()
@@ -251,7 +292,7 @@ async def run_cloud115_offline_submit(
             flow_timeout = 60.0
             soft_budget = 20.0
 
-        msgs = await _await_with_soft_budget(
+        msgs, error_code = await _await_with_soft_budget(
             _cloud115_feature_module().handle_cloud115_offline(
                 chat_id=chat_id,
                 urls=urls,
@@ -263,8 +304,10 @@ async def run_cloud115_offline_submit(
             hard_sec=flow_timeout,
         )
     except asyncio.TimeoutError:
+        error_code = "timeout"
         msgs = [_outmsg_cls().plain(_fmt("❌ 提交离线任务超时。可能是 DB 锁/网络问题；请稍后重试或查看日志。"))]
     except Exception as e:
+        error_code = "internal_error"
         try:
             reason = str(e).strip() or type(e).__name__
         except Exception as e:
@@ -275,8 +318,10 @@ async def run_cloud115_offline_submit(
         msgs = [_outmsg_cls().plain(_fmt(f"❌ 提交离线任务失败：{reason}"))]
 
     if not msgs:
+        error_code = error_code or "empty_receipt"
         msgs = [_outmsg_cls().plain(_fmt("ℹ️ 已处理（无回执输出）"))]
 
+    result_msgs = list(msgs or [])
     if mid and msgs:
         first, rest = msgs[0], msgs[1:]
         if first.reply_markup:
@@ -286,6 +331,13 @@ async def run_cloud115_offline_submit(
         msgs = rest
     for m in msgs or []:
         await tg_send_message_ret(chat_id, _fmt(m.text), reply_markup=m.reply_markup)
+    return _build_submit_contract(
+        job_id=job_id,
+        error_code=error_code,
+        messages=result_msgs,
+        processing_message_id=(mid or None),
+        terminal=True,
+    )
 
 
 async def handle_cloud115_offline(*, chat_id: int, user_id: int, chat_type: str, parsed: Dict[str, Any]) -> None:

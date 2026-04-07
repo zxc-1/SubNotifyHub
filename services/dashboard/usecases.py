@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import asdict
 from datetime import datetime, timedelta, timezone
+from importlib import import_module
 from typing import Any, Dict, List, Optional, Set
 
 from core.logging.best_effort import best_effort_log
@@ -76,7 +77,7 @@ class DashboardUsecase:
 
         if refresh:
             try:
-                from core.services import dashboard_health as _dh
+                _dh = import_module("core.services.dashboard_health")
 
                 await _dh.run_once(app)
             except Exception:
@@ -305,6 +306,7 @@ class DashboardUsecase:
 
         days = 7 if time_range == "week" else 30
         store = self._get_recent_store(app)
+        degraded: Set[str] = set()
 
         today = datetime.now(timezone.utc).date()
         labels: List[str] = []
@@ -336,7 +338,7 @@ class DashboardUsecase:
                         continue
             except Exception:
                 self._degrade(
-                    set(),
+                    degraded,
                     "emby.chart",
                     "读取 Emby 趋势图数据失败（已忽略）",
                     throttle_key="emby_chart",
@@ -361,7 +363,7 @@ class DashboardUsecase:
                         continue
             except Exception:
                 self._degrade(
-                    set(),
+                    degraded,
                     "recent_store.chart",
                     "读取趋势图数据失败（已忽略）",
                     throttle_key="store_chart",
@@ -370,8 +372,8 @@ class DashboardUsecase:
 
         return {
             "payload": {"labels": labels, "values": values, "range": time_range, "total": int(sum(values))},
-            "partial": False,
-            "degraded_components": [],
+            "partial": bool(degraded),
+            "degraded_components": sorted(degraded),
         }
 
 

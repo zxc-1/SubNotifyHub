@@ -1,0 +1,127 @@
+from __future__ import annotations
+
+from types import SimpleNamespace
+
+import pytest
+
+from tests.unit.test_type_hub_usecase_live_prefix_pr85 import _load_type_hub_usecase_with_fake_prefix_modules
+
+
+class _Task:
+    def cancel(self) -> None:
+        return None
+
+
+class _Stop:
+    def set(self) -> None:
+        return None
+
+
+class _FakeProgress:
+    def __init__(self, *, message_id: int, seen: list[tuple[str, object]]) -> None:
+        self.message_id = message_id
+        self._seen = seen
+
+    async def step(self, *args, **kwargs) -> None:
+        self._seen.append(("step", (args, kwargs)))
+
+    async def done_ok(self, *args, **kwargs) -> None:
+        self._seen.append(("done_ok", args[0] if args else None))
+
+    async def done_fail(self, *args, **kwargs) -> None:
+        self._seen.append(("done_fail", args[0] if args else None))
+
+    def start_heartbeat(self, *, hint: str):
+        self._seen.append(("heartbeat", hint))
+        return _Task(), _Stop()
+
+
+def _make_logger(seen: list[tuple[str, object]]) -> SimpleNamespace:
+    return SimpleNamespace(
+        warn_once=lambda *args, **kwargs: None,
+        ok=lambda *args, **kwargs: seen.append(("ok", args[0] if args else None)),
+        warn=lambda *args, **kwargs: seen.append(("warn", args[0] if args else None)),
+        fail=lambda *args, **kwargs: seen.append(("fail", args[0] if args else None)),
+        info=lambda *args, **kwargs: seen.append(("info", args[0] if args else None)),
+    )
+
+
+@pytest.mark.asyncio
+async def test_type_hub_offline_flow_keeps_progress_message_when_submit_is_non_terminal(monkeypatch) -> None:
+    usecase, _prefixes, _answers, _sent, _cleared, _edited, _popped, _sessions = _load_type_hub_usecase_with_fake_prefix_modules(monkeypatch)
+    seen: list[tuple[str, object]] = []
+
+    async def _offline_submit(**kwargs):
+        seen.append(("offline_submit", dict(kwargs)))
+        return {
+            "job_id": "job-1",
+            "error_code": None,
+            "messages": [],
+            "processing_message_id": 88,
+            "terminal": False,
+        }
+
+    monkeypatch.setattr(usecase, "run_cloud115_offline_submit", _offline_submit)
+    usecase.biz = _make_logger(seen)
+
+    await usecase._run_action_job(
+        action="offline",
+        pm=_FakeProgress(message_id=88, seen=seen),
+        chat_id=1,
+        user_id=2,
+        chat_type="private",
+        share_urls=[],
+        offline_urls=["magnet:?xt=urn:btih:abc"],
+        hdhive_urls=[],
+        wp_path_id=None,
+        tmdb_id=None,
+        season=None,
+        hint_text=None,
+        hint_text_raw=None,
+        job_id="job-1",
+        tok="tok-1",
+    )
+
+    assert ("done_ok", "离线提交流程已结束（如上方显示了提交回执，则以回执为准）。") not in seen
+    assert ("ok", "✅ [类型汇总]离线后台任务已完成") not in seen
+    assert ("info", "ℹ️ [类型汇总]离线提交流程已转入用户后续操作：当前等待目录选择，不追加完成提示。") in seen
+
+
+@pytest.mark.asyncio
+async def test_type_hub_offline_flow_does_not_log_ok_when_submit_returns_error_code(monkeypatch) -> None:
+    usecase, _prefixes, _answers, _sent, _cleared, _edited, _popped, _sessions = _load_type_hub_usecase_with_fake_prefix_modules(monkeypatch)
+    seen: list[tuple[str, object]] = []
+
+    async def _offline_submit(**kwargs):
+        return {
+            "job_id": "job-2",
+            "error_code": "timeout",
+            "messages": [],
+            "processing_message_id": 99,
+            "terminal": True,
+        }
+
+    monkeypatch.setattr(usecase, "run_cloud115_offline_submit", _offline_submit)
+    usecase.biz = _make_logger(seen)
+
+    await usecase._run_action_job(
+        action="offline",
+        pm=_FakeProgress(message_id=99, seen=seen),
+        chat_id=3,
+        user_id=4,
+        chat_type="private",
+        share_urls=[],
+        offline_urls=["magnet:?xt=urn:btih:def"],
+        hdhive_urls=[],
+        wp_path_id=None,
+        tmdb_id=None,
+        season=None,
+        hint_text=None,
+        hint_text_raw=None,
+        job_id="job-2",
+        tok="tok-2",
+    )
+
+    assert ("done_ok", "离线提交流程已结束（如上方显示了提交回执，则以回执为准）。") not in seen
+    assert ("ok", "✅ [类型汇总]离线后台任务已完成") not in seen
+    assert ("warn", "⚠️ [类型汇总]离线提交流程返回非空错误码：保留底层回执，不再追加成功提示。") in seen

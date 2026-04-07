@@ -182,6 +182,26 @@ class CandidateBuildContext:
     count_mismatch: bool = False
 
 
+@dataclass(slots=True)
+class TmdbCandidatePackState:
+    cands_all: list[dict[str, Any]] = field(default_factory=list)
+    cands_show: list[dict[str, Any]] = field(default_factory=list)
+    used_season: int | None = None
+    used_title: str = ""
+    used_year: int | None = None
+    used_mt: str = ""
+    selected_hints: list[Any] = field(default_factory=list)
+    hint_src: dict[str, str] = field(default_factory=dict)
+    has_main_hint: bool = False
+    skip_stage_b_reason: str = ""
+    locked: bool = False
+    locked_tmdb_id: int | None = None
+    lock_reason: str = ""
+    lock_external_id: str = ""
+    lock_provider: str = ""
+    lock_stage: str = ""
+
+
 def candidate_build_context_from_payload(payload: dict[str, Any]) -> CandidateBuildContext:
     data = payload if isinstance(payload, dict) else {}
     force_mt = str(data.get("force_mt") or "").strip() or None
@@ -237,6 +257,52 @@ def build_candidate_build_context_payload(**kwargs: Any) -> dict[str, Any]:
         "evidence_level": state.evidence_level,
         "evidence_level_desc": state.evidence_level_desc,
         "count_mismatch": state.count_mismatch,
+    }
+
+
+def tmdb_candidate_pack_from_payload(payload: dict[str, Any]) -> TmdbCandidatePackState:
+    data = payload if isinstance(payload, dict) else {}
+    hint_src_payload = data.get("hint_src")
+
+    return TmdbCandidatePackState(
+        cands_all=list(data.get("cands_all") or []),
+        cands_show=list(data.get("cands_show") or []),
+        used_season=_safe_int_or_none(data.get("used_season")),
+        used_title=str(data.get("used_title") or ""),
+        used_year=_safe_int_or_none(data.get("used_year")),
+        used_mt=str(data.get("used_mt") or ""),
+        selected_hints=list(data.get("selected_hints") or []),
+        hint_src=dict(hint_src_payload) if isinstance(hint_src_payload, dict) else {},
+        has_main_hint=bool(data.get("has_main_hint")),
+        skip_stage_b_reason=str(data.get("skip_stage_b_reason") or ""),
+        locked=bool(data.get("locked")),
+        locked_tmdb_id=_safe_int_or_none(data.get("locked_tmdb_id")),
+        lock_reason=str(data.get("lock_reason") or ""),
+        lock_external_id=str(data.get("lock_external_id") or ""),
+        lock_provider=str(data.get("lock_provider") or ""),
+        lock_stage=str(data.get("lock_stage") or ""),
+    )
+
+
+def build_tmdb_candidate_payload(**kwargs: Any) -> dict[str, Any]:
+    state = tmdb_candidate_pack_from_payload(kwargs)
+    return {
+        "cands_all": list(state.cands_all),
+        "cands_show": list(state.cands_show),
+        "used_season": state.used_season,
+        "used_title": state.used_title,
+        "used_year": state.used_year,
+        "used_mt": state.used_mt,
+        "selected_hints": list(state.selected_hints),
+        "hint_src": dict(state.hint_src),
+        "has_main_hint": state.has_main_hint,
+        "skip_stage_b_reason": state.skip_stage_b_reason,
+        "locked": state.locked,
+        "locked_tmdb_id": state.locked_tmdb_id,
+        "lock_reason": state.lock_reason,
+        "lock_external_id": state.lock_external_id,
+        "lock_provider": state.lock_provider,
+        "lock_stage": state.lock_stage,
     }
 
 
@@ -496,14 +562,17 @@ __all__ = [
     "ResolveShareCommand",
     "ResolveShareState",
     "ShareEvidenceState",
+    "TmdbCandidatePackState",
     "build_candidate_build_context_payload",
     "build_candidate_decision_payload",
     "build_finalize_branch_payload",
     "build_hint_pack_result_payload",
     "build_share_evidence_result_payload",
+    "build_tmdb_candidate_payload",
     "candidate_build_context_from_payload",
     "candidate_decision_state_from_payload",
     "finalize_branch_state_from_payload",
     "hint_pack_state_from_payload",
     "share_evidence_state_from_payload",
+    "tmdb_candidate_pack_from_payload",
 ]

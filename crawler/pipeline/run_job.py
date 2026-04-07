@@ -1,12 +1,9 @@
 from __future__ import annotations
 
-import hashlib
 import json
 import random
 import re
-import uuid
 from dataclasses import dataclass, field
-from datetime import date, datetime
 from typing import Any
 
 from core.logging import get_biz_logger
@@ -15,6 +12,7 @@ from core.time_utils import utc_now_iso_z
 from crawler.db.sqlite import SQLitePool
 from crawler.db.state import get_source_cursor, merge_source_cursor, update_source_cursor_max_int
 from crawler.models.types import Candidate, CrawlJob
+from crawler.pipeline import job_cursor_state, job_persist_flow, job_stage_runtime
 from crawler.pipeline.item_upsert import upsert_item
 from crawler.plugins import get_plugins
 
@@ -64,238 +62,9 @@ def _clean_section_name(name: str) -> str:
     return s
 
 
-def _coerce_date(v: Any) -> date | None:
-    if v is None:
-        return None
-    if isinstance(v, date):
-        return v
-    if isinstance(v, datetime):
-        return v.date()
-    s = str(v).strip()
-    if not s:
-        return None
-    try:
-        return date.fromisoformat(s[:10])
-    except Exception:
-        return None
-
-
-def _stop_tid_scope(source: str, params: dict[str, Any]) -> str:
-    """Build a stable cursor scope for stop_tid mode."""
-    if source == "sehuatang":
-        sec = params.get("section")
-        if sec is not None and str(sec).strip():
-            return f"section:{str(sec).strip()}"
-    return ""
-
-
-def _clean_meta_for_detail(meta: Any) -> dict[str, Any]:
-    if not isinstance(meta, dict):
-        return {}
-    # Remove volatile/huge keys which would otherwise break dedup_key stability.
-    drop = {"page", "time_field", "raw"}
-    out: dict[str, Any] = {}
-    for k, v in meta.items():
-        if k in drop:
-            continue
-        out[k] = v
-    return out
-
-
-def _json_safe(value: Any) -> Any:
-    try:
-        json.dumps(value, ensure_ascii=False)
-        return value
-    except Exception:
-        return str(value)
-
-
-def _extract_fetch_meta(payload: Any) -> dict[str, Any]:
-    if not isinstance(payload, dict):
-        return {}
-
-    raw_fetch_meta = payload.get("fetch_meta")
-    if isinstance(raw_fetch_meta, dict):
-        return {str(k): _json_safe(v) for k, v in raw_fetch_meta.items() if str(k)}
-
-    out: dict[str, Any] = {}
-    for key in (
-        "fetcher",
-        "chain",
-        "fallback",
-        "fallback_reason",
-        "reason",
-        "challenge_seen",
-        "blocker",
-        "signals",
-        "success",
-        "final_url",
-        "status",
-        "attempt",
-        "latency_ms",
-        "session_id",
-        "circuit_host",
-        "circuit_waited_s",
-        "circuit_open_before",
-        "circuit_open_after",
-        "circuit_failures",
-        "circuit_cool_down_left_s",
-    ):
-        if key in payload:
-            out[key] = _json_safe(payload.get(key))
-    return out
-
-
-def _dedup_key(queue: str, source: str, kind: str, params: dict[str, Any], *, run_id: str | None = None) -> str:
-    # Step2 PR2: include run_id so the same logical job can appear in different runs.
-    payload = json.dumps(
-        {"q": queue, "s": source, "k": kind, "p": params, "r": str(run_id or "")},
-        ensure_ascii=False,
-        sort_keys=True,
-    )
-    return hashlib.sha1(payload.encode("utf-8")).hexdigest()
-
-
-async def enqueue_job(
-    pool: SQLitePool,
-    *,
-    queue: str,
-    source: str,
-    kind: str,
-    params: dict[str, Any],
-    plan_id: str | None = None,
-    run_id: str | None = None,
-    plan_name_snapshot: str | None = None,
-) -> None:
-    dk = _dedup_key(queue, source, kind, params, run_id=run_id)
-    job_id = uuid.uuid4()
-    await pool.execute(
-        """
-        INSERT INTO crawler.crawler_jobs (
-          id, queue, source, kind, params, dedup_key, status,
-          plan_id, run_id, plan_name_snapshot
-        )
-        VALUES (
-          $1::uuid, $2::text, $3::text, $4::text, $5::jsonb, $6::text, 'pending',
-          $7::uuid, $8::uuid, $9::text
-        )
-        ON CONFLICT (dedup_key) DO NOTHING
-        """,
-        job_id,
-        queue,
-        source,
-        kind,
-        params,
-        dk,
-        plan_id,
-        run_id,
-        (plan_name_snapshot or "")[:200] if plan_name_snapshot else None,
-    )
-
-
-async def ensure_discovered_table(pool: SQLitePool) -> None:
-    """Staging table for discovered-but-not-yet-materialized items.
-
-    设计目标：public.article 只存终态（magnet 已获取）。discover 阶段发现的候选（可能缺 magnet）
-    先写入 crawler.discovered_items，便于：去重、重试、可观测。
-    """
-
-    # Execute separately for SQLite compatibility (single statement per execute).
-    await pool.execute(
-        """
-        CREATE TABLE IF NOT EXISTS crawler.discovered_items (
-          key text PRIMARY KEY,
-          detail_url text,
-          external_id text,
-          title text NOT NULL,
-          publish_date date,
-          website text,
-          section text,
-          category text,
-          preview_images text,
-          raw jsonb NOT NULL DEFAULT '{}'::jsonb,
-          status text NOT NULL DEFAULT 'discovered',
-          last_error text,
-          tid bigint,
-          discovered_at timestamptz NOT NULL DEFAULT now(),
-          updated_at timestamptz NOT NULL DEFAULT now()
-        )
-        """
-    )
-    # SQLite index creation must target the attached db name in the statement.
-    await pool.execute("CREATE INDEX IF NOT EXISTS crawler.idx_discovered_status ON discovered_items(status)")
-    await pool.execute("CREATE INDEX IF NOT EXISTS crawler.idx_discovered_updated ON discovered_items(updated_at)")
-
-
-def _discovered_key(*, detail_url: str | None, website: str | None, external_id: str | None, title: str, publish_date: Any) -> str:
-    base = detail_url or f"{website or ''}|{external_id or ''}|{title}|{publish_date or ''}"
-    return hashlib.sha1(base.encode("utf-8")).hexdigest()
-
-
-async def upsert_discovered(
-    pool: SQLitePool,
-    *,
-    key: str,
-    detail_url: str | None,
-    external_id: str | None,
-    title: str,
-    publish_date: Any,
-    website: str | None,
-    section: str | None,
-    category: str | None,
-    preview_images: str | None,
-    raw: dict[str, Any] | None,
-    status: str,
-    tid: int | None = None,
-    last_error: str | None = None,
-) -> None:
-    publish_date = _coerce_date(publish_date)
-    await pool.execute(
-        """
-        INSERT INTO crawler.discovered_items
-          (key, detail_url, external_id, title, publish_date, website, section, category,
-           preview_images, raw, status, last_error, tid, discovered_at, updated_at)
-        VALUES
-          ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::jsonb,$11,$12,$13, now(), now())
-        ON CONFLICT (key) DO UPDATE SET
-          detail_url = COALESCE(EXCLUDED.detail_url, crawler.discovered_items.detail_url),
-          external_id = COALESCE(EXCLUDED.external_id, crawler.discovered_items.external_id),
-          title = EXCLUDED.title,
-          publish_date = COALESCE(EXCLUDED.publish_date, crawler.discovered_items.publish_date),
-          website = COALESCE(EXCLUDED.website, crawler.discovered_items.website),
-          section = COALESCE(NULLIF(EXCLUDED.section,''), crawler.discovered_items.section),
-          category = COALESCE(NULLIF(EXCLUDED.category,''), crawler.discovered_items.category),
-          preview_images = COALESCE(NULLIF(EXCLUDED.preview_images,''), crawler.discovered_items.preview_images),
-          raw = json_patch(COALESCE(crawler.discovered_items.raw, '{}'), COALESCE(EXCLUDED.raw, '{}')),
-          status = EXCLUDED.status,
-          last_error = EXCLUDED.last_error,
-          tid = COALESCE(EXCLUDED.tid, crawler.discovered_items.tid),
-          updated_at = now()
-        """,
-        key,
-        detail_url,
-        external_id,
-        title,
-        publish_date,
-        website,
-        section,
-        category,
-        preview_images,
-        raw or {},
-        status,
-        (last_error or None),
-        tid,
-    )
-
-
 def next_backoff_sec(attempt: int) -> int:
     base = min(3600, int(10 * (2 ** max(0, attempt))))
     return base + random.randint(0, 3)
-
-
-def _normalize_discover_params(job: CrawlJob) -> dict[str, Any]:
-    raw_params = job.params or {}
-    return raw_params if isinstance(raw_params, dict) else {"_raw": raw_params}
 
 
 async def _inject_stop_tid_cursor(
@@ -334,8 +103,8 @@ def _build_discover_plugin_ctx(pool: SQLitePool, job: CrawlJob, ctx: dict[str, A
     plugin_ctx = dict(ctx)
     plugin_ctx["job"] = job
     plugin_ctx["params"] = params
-    plugin_ctx["enqueue_job"] = lambda **kwargs: enqueue_job(
-        pool,
+    plugin_ctx["enqueue_job"] = lambda **kwargs: job_persist_flow.enqueue_job(
+        pool=pool,
         plan_id=job.plan_id or None,
         run_id=job.run_id or None,
         plan_name_snapshot=job.plan_name_snapshot or None,
@@ -353,13 +122,11 @@ async def prepare_discover_job(
     if not plugin:
         return {"skipped": True, "reason": "plugin not found", "source": job.source}
 
-    params = _normalize_discover_params(job)
-    discover_mode = str(params.get("discover_mode") or "stop_tid").strip()
-    scope = _stop_tid_scope(job.source, params)
+    params, discover_mode, scope = job_cursor_state.resolve_discover_cursor_inputs(job)
     await _inject_stop_tid_cursor(pool, job, params, discover_mode=discover_mode, scope=scope)
 
     try:
-        await ensure_discovered_table(pool)
+        await job_persist_flow.ensure_discovered_table(pool)
     except Exception as exc:
         suppress(site="crawler/run_job:ensure_discovered_table", exc=exc, logger=biz, fallback=None)
 
@@ -404,8 +171,8 @@ async def _mark_discover_heartbeat(
 
 def _build_candidate_record(job: CrawlJob, cand: Candidate) -> dict[str, Any]:
     meta = cand.meta or {}
-    meta_clean = _clean_meta_for_detail(meta)
-    fetch_meta = _extract_fetch_meta(meta)
+    meta_clean = job_persist_flow.clean_meta_for_detail(meta)
+    fetch_meta = job_persist_flow.extract_fetch_meta(meta)
     title = str(meta.get("title") or meta.get("name") or meta.get("subject") or cand.external_id or "").strip() or str(cand.external_id or "")
     publish_date = meta.get("publish_date") or meta.get("date") or None
     website = str(meta.get("website") or job.source or "").strip() or None
@@ -431,7 +198,7 @@ def _build_candidate_record(job: CrawlJob, cand: Candidate) -> dict[str, Any]:
         "section": section,
         "category": category,
         "preview_images": preview_images,
-        "dkey": _discovered_key(
+        "dkey": job_persist_flow.build_discovered_key(
             detail_url=detail_url,
             website=website,
             external_id=external_id,
@@ -465,7 +232,7 @@ async def _upsert_candidate_stage(
     include_candidate_meta: bool = True,
     use_record_preview: bool = True,
 ) -> None:
-    await upsert_discovered(
+    await job_persist_flow.upsert_discovered(
         context.pool,
         key=record["dkey"],
         detail_url=record["detail_url"],
@@ -552,7 +319,7 @@ async def _materialize_candidate(context: DiscoverJobContext, record: dict[str, 
         tid_str = await upsert_item(context.pool, item)
 
         try:
-            materialized_fetch_meta = _extract_fetch_meta(item.raw if isinstance(item.raw, dict) else {}) or record["fetch_meta"]
+            materialized_fetch_meta = job_persist_flow.extract_fetch_meta(item.raw if isinstance(item.raw, dict) else {}) or record["fetch_meta"]
             await _upsert_candidate_stage(
                 context,
                 record,
@@ -758,15 +525,42 @@ async def build_discover_result(context: DiscoverJobContext, state: DiscoverJobS
 
 
 async def run_discover_job(pool: SQLitePool, job: CrawlJob, ctx: dict[str, Any]) -> dict[str, Any]:
-    prepared = await prepare_discover_job(pool, job, ctx)
-    if isinstance(prepared, dict):
-        return prepared
+    runtime = job_stage_runtime.create_discover_runtime()
+    prepared_context: DiscoverJobContext | None = None
+    state: DiscoverJobState | None = None
 
-    state = DiscoverJobState()
-    state.candidates = await run_plugin_discover(prepared)
-    await persist_discovered_candidates(prepared, state)
-    await schedule_detail_jobs(prepared, state)
-    return await build_discover_result(prepared, state)
+    try:
+        job_stage_runtime.mark_discover_stage(runtime, job, stage="prepare")
+        prepared = await prepare_discover_job(pool, job, ctx)
+        if isinstance(prepared, dict):
+            return job_stage_runtime.augment_discover_result(prepared, runtime)
+
+        prepared_context = prepared
+        job_stage_runtime.refresh_discover_cursor(runtime, job, context=prepared_context)
+
+        state = DiscoverJobState()
+
+        job_stage_runtime.mark_discover_stage(runtime, job, stage="discover", context=prepared_context, state=state)
+        state.candidates = await run_plugin_discover(prepared_context)
+
+        job_stage_runtime.mark_discover_stage(runtime, job, stage="persist", context=prepared_context, state=state)
+        await persist_discovered_candidates(prepared_context, state)
+
+        job_stage_runtime.mark_discover_stage(runtime, job, stage="schedule", context=prepared_context, state=state)
+        await schedule_detail_jobs(prepared_context, state)
+
+        job_stage_runtime.mark_discover_stage(runtime, job, stage="result", context=prepared_context, state=state)
+        result = await build_discover_result(prepared_context, state)
+        return job_stage_runtime.augment_discover_result(result, runtime)
+    except Exception as exc:
+        job_stage_runtime.attach_discover_failure(
+            exc,
+            runtime,
+            job,
+            context=prepared_context,
+            state=state,
+        )
+        raise
 
 
 async def run_detail_job(pool: SQLitePool, job: CrawlJob, ctx: dict[str, Any]) -> dict[str, Any]:

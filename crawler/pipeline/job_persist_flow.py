@@ -2,16 +2,233 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
-from datetime import datetime
+import json
+import uuid
+from datetime import date, datetime
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from core.logging import get_biz_logger
+from crawler.db.sqlite import SQLitePool
 from crawler.models.types import Item
 from crawler.pipeline.item_upsert import upsert_item
-from crawler.pipeline.job_prepare_flow import DetailJobContext
+
+if TYPE_CHECKING:
+    from crawler.pipeline.job_prepare_flow import DetailJobContext
 
 biz = get_biz_logger(__name__)
+
+
+def _json_safe(value: Any) -> Any:
+    try:
+        json.dumps(value, ensure_ascii=False)
+        return value
+    except Exception:
+        return str(value)
+
+
+def clean_meta_for_detail(meta: Any) -> dict[str, Any]:
+    if not isinstance(meta, dict):
+        return {}
+    drop = {"page", "time_field", "raw"}
+    out: dict[str, Any] = {}
+    for key, value in meta.items():
+        if key in drop:
+            continue
+        out[key] = value
+    return out
+
+
+def extract_fetch_meta(payload: Any) -> dict[str, Any]:
+    if not isinstance(payload, dict):
+        return {}
+
+    raw_fetch_meta = payload.get("fetch_meta")
+    if isinstance(raw_fetch_meta, dict):
+        return {str(key): _json_safe(value) for key, value in raw_fetch_meta.items() if str(key)}
+
+    out: dict[str, Any] = {}
+    for key in (
+        "fetcher",
+        "chain",
+        "fallback",
+        "fallback_reason",
+        "reason",
+        "challenge_seen",
+        "blocker",
+        "signals",
+        "success",
+        "final_url",
+        "status",
+        "attempt",
+        "latency_ms",
+        "session_id",
+        "circuit_host",
+        "circuit_waited_s",
+        "circuit_open_before",
+        "circuit_open_after",
+        "circuit_failures",
+        "circuit_cool_down_left_s",
+    ):
+        if key in payload:
+            out[key] = _json_safe(payload.get(key))
+    return out
+
+
+def _coerce_date(value: Any) -> date | None:
+    if value is None:
+        return None
+    if isinstance(value, date):
+        return value
+    if isinstance(value, datetime):
+        return value.date()
+    text = str(value).strip()
+    if not text:
+        return None
+    try:
+        return date.fromisoformat(text[:10])
+    except Exception:
+        return None
+
+
+def build_discovered_key(
+    *,
+    detail_url: str | None,
+    website: str | None,
+    external_id: str | None,
+    title: str,
+    publish_date: Any,
+) -> str:
+    base = detail_url or f"{website or ''}|{external_id or ''}|{title}|{publish_date or ''}"
+    return hashlib.sha1(base.encode("utf-8")).hexdigest()
+
+
+def _dedup_key(queue: str, source: str, kind: str, params: dict[str, Any], *, run_id: str | None = None) -> str:
+    payload = json.dumps(
+        {"q": queue, "s": source, "k": kind, "p": params, "r": str(run_id or "")},
+        ensure_ascii=False,
+        sort_keys=True,
+    )
+    return hashlib.sha1(payload.encode("utf-8")).hexdigest()
+
+
+async def enqueue_job(
+    pool: SQLitePool,
+    *,
+    queue: str,
+    source: str,
+    kind: str,
+    params: dict[str, Any],
+    plan_id: str | None = None,
+    run_id: str | None = None,
+    plan_name_snapshot: str | None = None,
+) -> None:
+    dedup_key = _dedup_key(queue, source, kind, params, run_id=run_id)
+    job_id = uuid.uuid4()
+    await pool.execute(
+        """
+        INSERT INTO crawler.crawler_jobs (
+          id, queue, source, kind, params, dedup_key, status,
+          plan_id, run_id, plan_name_snapshot
+        )
+        VALUES (
+          $1::uuid, $2::text, $3::text, $4::text, $5::jsonb, $6::text, 'pending',
+          $7::uuid, $8::uuid, $9::text
+        )
+        ON CONFLICT (dedup_key) DO NOTHING
+        """,
+        job_id,
+        queue,
+        source,
+        kind,
+        params,
+        dedup_key,
+        plan_id,
+        run_id,
+        (plan_name_snapshot or "")[:200] if plan_name_snapshot else None,
+    )
+
+
+async def ensure_discovered_table(pool: SQLitePool) -> None:
+    await pool.execute(
+        """
+        CREATE TABLE IF NOT EXISTS crawler.discovered_items (
+          key text PRIMARY KEY,
+          detail_url text,
+          external_id text,
+          title text NOT NULL,
+          publish_date date,
+          website text,
+          section text,
+          category text,
+          preview_images text,
+          raw jsonb NOT NULL DEFAULT '{}'::jsonb,
+          status text NOT NULL DEFAULT 'discovered',
+          last_error text,
+          tid bigint,
+          discovered_at timestamptz NOT NULL DEFAULT now(),
+          updated_at timestamptz NOT NULL DEFAULT now()
+        )
+        """
+    )
+    await pool.execute("CREATE INDEX IF NOT EXISTS crawler.idx_discovered_status ON discovered_items(status)")
+    await pool.execute("CREATE INDEX IF NOT EXISTS crawler.idx_discovered_updated ON discovered_items(updated_at)")
+
+
+async def upsert_discovered(
+    pool: SQLitePool,
+    *,
+    key: str,
+    detail_url: str | None,
+    external_id: str | None,
+    title: str,
+    publish_date: Any,
+    website: str | None,
+    section: str | None,
+    category: str | None,
+    preview_images: str | None,
+    raw: dict[str, Any] | None,
+    status: str,
+    tid: int | None = None,
+    last_error: str | None = None,
+) -> None:
+    publish_date = _coerce_date(publish_date)
+    await pool.execute(
+        """
+        INSERT INTO crawler.discovered_items
+          (key, detail_url, external_id, title, publish_date, website, section, category,
+           preview_images, raw, status, last_error, tid, discovered_at, updated_at)
+        VALUES
+          ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::jsonb,$11,$12,$13, now(), now())
+        ON CONFLICT (key) DO UPDATE SET
+          detail_url = COALESCE(EXCLUDED.detail_url, crawler.discovered_items.detail_url),
+          external_id = COALESCE(EXCLUDED.external_id, crawler.discovered_items.external_id),
+          title = EXCLUDED.title,
+          publish_date = COALESCE(EXCLUDED.publish_date, crawler.discovered_items.publish_date),
+          website = COALESCE(EXCLUDED.website, crawler.discovered_items.website),
+          section = COALESCE(NULLIF(EXCLUDED.section,''), crawler.discovered_items.section),
+          category = COALESCE(NULLIF(EXCLUDED.category,''), crawler.discovered_items.category),
+          preview_images = COALESCE(NULLIF(EXCLUDED.preview_images,''), crawler.discovered_items.preview_images),
+          raw = json_patch(COALESCE(crawler.discovered_items.raw, '{}'), COALESCE(EXCLUDED.raw, '{}')),
+          status = EXCLUDED.status,
+          last_error = EXCLUDED.last_error,
+          tid = COALESCE(EXCLUDED.tid, crawler.discovered_items.tid),
+          updated_at = now()
+        """,
+        key,
+        detail_url,
+        external_id,
+        title,
+        publish_date,
+        website,
+        section,
+        category,
+        preview_images,
+        raw or {},
+        status,
+        (last_error or None),
+        tid,
+    )
 
 
 async def download_cover_if_needed(ctx: dict[str, Any], item: Item) -> None:

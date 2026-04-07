@@ -98,6 +98,9 @@ def _load_dispatcher_with_fake_modules(monkeypatch) -> tuple[ModuleType, dict[st
     cloud115_module.handle_cloud115_offline = _noop_async
     cloud115_module.start_offdir_picker = _noop_async
 
+    handlers_cloud115_module = ModuleType("tg_bot.app.handlers_cloud115")
+    handlers_cloud115_module.run_cloud115_offline_submit = _noop_async
+
     storage_module = ModuleType("tg_bot.storage")
     storage_module.get_lixian_dir_pick_mode = lambda _user_id: "direct"
     storage_module.init_db = lambda: None
@@ -131,6 +134,7 @@ def _load_dispatcher_with_fake_modules(monkeypatch) -> tuple[ModuleType, dict[st
         "tg_bot.common.session_manager": session_manager_module,
         "tg_bot.features.share": share_module,
         "tg_bot.features.cloud115": cloud115_module,
+        "tg_bot.app.handlers_cloud115": handlers_cloud115_module,
         "tg_bot.storage": storage_module,
         "tg_bot.app.dispatch_callback": dispatch_callback_module,
         "tg_bot.app.dispatch_message": dispatch_message_module,
@@ -187,10 +191,10 @@ def test_dispatcher_feature_and_storage_helpers_follow_live_modules(monkeypatch)
 
     async def _cloud115_v2(*args, **kwargs):
         seen.append(("cloud115", args, kwargs))
+        return {"job_id": "", "error_code": None, "messages": [], "processing_message_id": 55, "terminal": True}
 
     modules["tg_bot.features.share"].handle_share_without_tmdb = _share_v2
-    modules["tg_bot.features.cloud115"].start_offdir_picker = _cloud115_v2
-    modules["tg_bot.storage"].get_lixian_dir_pick_mode = lambda _user_id: "ask"
+    modules["tg_bot.app.handlers_cloud115"].run_cloud115_offline_submit = _cloud115_v2
     modules["tg_bot.storage"].init_db = lambda: init_calls.append("init")
 
     async def _fake_send_message_ret(chat_id: int, text: str):
@@ -238,7 +242,9 @@ def test_dispatcher_feature_and_storage_helpers_follow_live_modules(monkeypatch)
             "chat_id": 30,
             "user_id": 40,
             "urls": ["magnet:?xt=urn:btih:abc"],
-            "edit_message_id": 55,
+            "wp_path_id_override": None,
+            "edit_message_id": None,
+            "job_id": None,
         },
     )
     assert init_calls == ["init"]

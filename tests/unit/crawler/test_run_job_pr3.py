@@ -99,4 +99,15 @@ async def test_run_discover_job_uses_split_helpers(monkeypatch: pytest.MonkeyPat
         "detail_enqueued": 1,
         "offline_enqueued": 0,
         "errors": 0,
+        "stage_trace": {
+            "stage_names": ["prepare", "discover", "persist", "schedule", "result"],
+            "failed_stage": None,
+            "rollback_reason": None,
+        },
+        "cursor_snapshot": {
+            "source": "demo",
+            "stage": "result",
+            "discover_mode": "stop_tid",
+            "scope": "section:精品",
+        },
     }

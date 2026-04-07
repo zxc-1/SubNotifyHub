@@ -7,6 +7,7 @@ from core.logging import get_biz_logger
 from core.suppress import suppress
 from crawler.db.sqlite import SQLitePool
 from crawler.models.types import Candidate, CrawlJob
+from crawler.pipeline import job_persist_flow
 from crawler.plugins import get_plugins
 
 biz = get_biz_logger(__name__)
@@ -30,8 +31,6 @@ class DetailJobContext:
 
 
 async def prepare_detail_job(pool: SQLitePool, job: CrawlJob, ctx: dict[str, Any]) -> DetailJobContext | dict[str, Any]:
-    from crawler.pipeline import run_job as run_job_module
-
     plugins = get_plugins(ctx)
     plugin = plugins.get(job.source)
     if not plugin:
@@ -57,8 +56,8 @@ async def prepare_detail_job(pool: SQLitePool, job: CrawlJob, ctx: dict[str, Any
     plan_id = job.plan_id or None
     run_id = job.run_id or None
     plan_name = job.plan_name_snapshot or None
-    plugin_ctx["enqueue_job"] = lambda **kwargs: run_job_module.enqueue_job(
-        pool,
+    plugin_ctx["enqueue_job"] = lambda **kwargs: job_persist_flow.enqueue_job(
+        pool=pool,
         plan_id=plan_id,
         run_id=run_id,
         plan_name_snapshot=plan_name,
@@ -66,18 +65,18 @@ async def prepare_detail_job(pool: SQLitePool, job: CrawlJob, ctx: dict[str, Any
     )
 
     try:
-        await run_job_module.ensure_discovered_table(pool)
+        await job_persist_flow.ensure_discovered_table(pool)
     except Exception as exc:
         suppress(site="crawler/detail_job:ensure_discovered_table", exc=exc, logger=biz, fallback=None)
 
     candidate_meta = candidate.meta or {}
-    fetch_meta_candidate = run_job_module._extract_fetch_meta(candidate_meta)
+    fetch_meta_candidate = job_persist_flow.extract_fetch_meta(candidate_meta)
     title = str(candidate_meta.get("title") or candidate_meta.get("name") or candidate_meta.get("subject") or candidate.external_id or "").strip() or str(
         candidate.external_id or ""
     )
     publish_date = candidate_meta.get("publish_date") or candidate_meta.get("date") or None
     website = str(candidate_meta.get("website") or job.source or "").strip() or None
-    discovered_key = run_job_module._discovered_key(
+    discovered_key = job_persist_flow.build_discovered_key(
         detail_url=str(candidate.detail_url or "").strip() or None,
         website=website,
         external_id=str(candidate.external_id or "").strip() or None,

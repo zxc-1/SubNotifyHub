@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import sys
 import types
+from importlib import import_module
 from typing import Any
 
 import pytest
@@ -146,6 +147,306 @@ def test_cloakbrowser_effective_config_merges_runtime_overrides() -> None:
 
 
 @pytest.mark.asyncio
+async def test_cloakbrowser_backend_navigation_helpers_delegate_to_owner() -> None:
+    backend = build_stealth_backend("cloakbrowser")
+    page = _AdultGatePage()
+    request = PageRequest(source="x1080x", url="https://example.com/forum", purpose="list")
+    policy = AccessPolicy(name="x1080x", primary_mode="http", allow_stealth_fallback=True, timeout_ms=1500)
+    challenge_state = types.SimpleNamespace(challenge_detected=False, challenge_resolved=True)
+    calls: list[tuple[str, object]] = []
+
+    async def _navigate_page(**kwargs):
+        calls.append(("navigate_page", kwargs["page"]))
+        return "delegated-navigation", "delegated-timeout"
+
+    async def _maybe_handle_adult_gate(**kwargs):
+        calls.append(("maybe_handle_adult_gate", kwargs["page"]))
+        return "adult-html", "adult-text", "adult-title", True, True, "#adult"
+
+    async def _wait_for_selector_if_needed(**kwargs):
+        calls.append(("wait_for_selector_if_needed", kwargs["page"]))
+        return True, "delegated-error", True
+
+    backend._navigation_owner = types.SimpleNamespace(
+        navigate_page=_navigate_page,
+        maybe_handle_adult_gate=_maybe_handle_adult_gate,
+        wait_for_selector_if_needed=_wait_for_selector_if_needed,
+    )
+
+    assert await backend._navigate_page(page=page, request=request, policy=policy, cfg={}) == (
+        "delegated-navigation",
+        "delegated-timeout",
+    )
+    assert await backend._maybe_handle_adult_gate(
+        page=page,
+        request=request,
+        policy=policy,
+        html="<html></html>",
+        text="adult text",
+        title="adult title",
+    ) == ("adult-html", "adult-text", "adult-title", True, True, "#adult")
+    assert await backend._wait_for_selector_if_needed(
+        page=page,
+        request=request,
+        policy=policy,
+        challenge_state=challenge_state,
+    ) == (True, "delegated-error", True)
+    assert [name for name, _ in calls] == [
+        "navigate_page",
+        "maybe_handle_adult_gate",
+        "wait_for_selector_if_needed",
+    ]
+
+
+@pytest.mark.asyncio
+async def test_cloakbrowser_backend_post_navigation_settle_and_payload_delegate_to_owner() -> None:
+    backend = build_stealth_backend("cloakbrowser")
+    page = _AdultGatePage()
+    request = PageRequest(source="x1080x", url="https://example.com/forum", purpose="list")
+    policy = AccessPolicy(name="x1080x", primary_mode="http", allow_stealth_fallback=True, timeout_ms=1500)
+    calls: list[tuple[str, object]] = []
+
+    async def _settle_and_read_page(**kwargs):
+        calls.append(("settle_and_read_page", kwargs["page"]))
+        return "final-html", "final-text", "final-title"
+
+    backend._navigation_owner = types.SimpleNamespace(settle_and_read_page=_settle_and_read_page)
+
+    assert await backend._settle_and_read_page(page=page, request=request, policy=policy, cfg={"settle_delay_ms": 300}) == (
+        "final-html",
+        "final-text",
+        "final-title",
+    )
+    assert calls == [("settle_and_read_page", page)]
+
+
+@pytest.mark.asyncio
+async def test_cloakbrowser_backend_challenge_helpers_delegate_to_owner() -> None:
+    backend = build_stealth_backend("cloakbrowser")
+    page = _AdultGatePage()
+    request = PageRequest(source="x1080x", url="https://example.com/forum", purpose="list")
+    policy = AccessPolicy(name="x1080x", primary_mode="http", allow_stealth_fallback=True, timeout_ms=1500)
+    state = types.SimpleNamespace(challenge_detected=True, challenge_resolved=False)
+    calls: list[tuple[str, object]] = []
+
+    async def _resolve_challenge(**kwargs):
+        calls.append(("resolve_challenge", kwargs["page"]))
+        return "challenge-html", "challenge-text", "challenge-title", state
+
+    def _build_challenge_trace(page_obj):
+        calls.append(("build_challenge_trace", page_obj))
+        return {"trace": "delegated"}
+
+    def _challenge_state_name(state_obj):
+        calls.append(("challenge_state_name", state_obj))
+        return "delegated-state"
+
+    backend._challenge_owner = types.SimpleNamespace(
+        resolve_challenge=_resolve_challenge,
+        build_challenge_trace=_build_challenge_trace,
+        challenge_state_name=_challenge_state_name,
+    )
+
+    assert backend._build_challenge_trace(page) == {"trace": "delegated"}
+    assert await backend._resolve_challenge(
+        page=page,
+        context=_AdultGateContext(),
+        request=request,
+        policy=policy,
+        cfg={},
+    ) == ("challenge-html", "challenge-text", "challenge-title", state)
+    assert backend._challenge_state_name(state) == "delegated-state"
+    assert [name for name, _ in calls] == [
+        "build_challenge_trace",
+        "resolve_challenge",
+        "challenge_state_name",
+    ]
+
+
+@pytest.mark.asyncio
+async def test_cloakbrowser_backend_session_runtime_helpers_delegate_to_owner() -> None:
+    backend = build_stealth_backend("cloakbrowser")
+    context = _AdultGateContext()
+    page = context.page
+    session_ctx = SessionContext(session_key="x1080x:list:example.com", mode="stealth", backend_name="cloakbrowser")
+    client = {"cookies": [], "storage_state": None, "user_agent": None}
+    calls: list[tuple[str, object]] = []
+
+    async def _capture_context_state(**kwargs):
+        calls.append(("capture_context_state", kwargs["context"]))
+        return [{"name": "session", "value": "delegated"}], {"origins": ["delegated"]}, "UA/delegated"
+
+    def _sync_client_snapshot(**kwargs):
+        calls.append(("sync_client_snapshot", kwargs["client"]))
+        kwargs["client"]["cookies"] = [{"name": "session", "value": "delegated"}]
+        kwargs["client"]["storage_state"] = {"origins": ["delegated"]}
+        kwargs["client"]["user_agent"] = "UA/delegated"
+        kwargs["session_ctx"].state["storage_state"] = {"origins": ["delegated"]}
+        kwargs["session_ctx"].state["user_agent"] = "UA/delegated"
+
+    backend._session_runtime_owner = types.SimpleNamespace(
+        capture_context_state=_capture_context_state,
+        sync_client_snapshot=_sync_client_snapshot,
+    )
+
+    assert await backend._capture_context_state(context=context, page=page) == (
+        [{"name": "session", "value": "delegated"}],
+        {"origins": ["delegated"]},
+        "UA/delegated",
+    )
+    backend._sync_client_snapshot(
+        client=client,
+        session_ctx=session_ctx,
+        cookies=[],
+        storage_state=None,
+        user_agent=None,
+    )
+    assert client["cookies"] == [{"name": "session", "value": "delegated"}]
+    assert client["storage_state"] == {"origins": ["delegated"]}
+    assert client["user_agent"] == "UA/delegated"
+    assert session_ctx.state["storage_state"] == {"origins": ["delegated"]}
+    assert session_ctx.state["user_agent"] == "UA/delegated"
+    assert [name for name, _ in calls] == [
+        "capture_context_state",
+        "sync_client_snapshot",
+    ]
+
+
+def test_cloakbrowser_backend_apply_client_config_prefers_live_client_session_config() -> None:
+    backend = build_stealth_backend("cloakbrowser")
+    session_ctx = SessionContext(session_key="x1080x:list:example.com", mode="stealth", backend_name="cloakbrowser")
+    cfg = {
+        "user_data_dir": "/tmp/stale-profile",
+        "locale": "zh-CN",
+        "timezone_id": "UTC",
+        "proxy": "http://stale-proxy",
+        "user_agent": "UA/stale",
+    }
+    client = {
+        "stealth_config": {
+            "user_data_dir": "/tmp/live-profile",
+            "locale": "en-US",
+            "timezone_id": "Asia/Shanghai",
+            "proxy": "http://live-proxy",
+            "user_agent": "UA/live",
+        },
+        "internal_strategies": ["live-strategy"],
+    }
+
+    merged_cfg, strategies = backend._apply_client_config(
+        session_ctx=session_ctx,
+        client=client,
+        cfg=cfg,
+        strategies=["fallback-strategy"],
+    )
+
+    assert merged_cfg["user_data_dir"] == "/tmp/live-profile"
+    assert merged_cfg["locale"] == "en-US"
+    assert merged_cfg["timezone_id"] == "Asia/Shanghai"
+    assert merged_cfg["proxy"] == "http://live-proxy"
+    assert merged_cfg["user_agent"] == "UA/live"
+    assert strategies == ["live-strategy"]
+    assert session_ctx.state["profile_dir"] == "/tmp/live-profile"
+    assert session_ctx.state["locale"] == "en-US"
+    assert session_ctx.state["timezone"] == "Asia/Shanghai"
+    assert session_ctx.state["proxy"] == "http://live-proxy"
+    assert session_ctx.state["user_agent"] == "UA/live"
+
+
+def test_cloakbrowser_backend_apply_client_config_keeps_request_scoped_values_for_reused_session() -> None:
+    backend = build_stealth_backend("cloakbrowser")
+    session_ctx = SessionContext(session_key="x1080x:list:example.com", mode="stealth", backend_name="cloakbrowser")
+    cfg = {
+        "user_data_dir": "/tmp/request-profile",
+        "locale": "zh-CN",
+        "timezone_id": "UTC",
+        "proxy": "http://request-proxy",
+        "user_agent": "UA/request",
+        "wait_until": "networkidle",
+        "network_idle": True,
+        "settle_delay_ms": 450,
+        "post_challenge_wait_ms": 900,
+        "challenge_wait_ms": 2200,
+    }
+    client = {
+        "stealth_config": {
+            "user_data_dir": "/tmp/live-profile",
+            "locale": "en-US",
+            "timezone_id": "Asia/Shanghai",
+            "proxy": "http://live-proxy",
+            "user_agent": "UA/live",
+            "wait_until": "domcontentloaded",
+            "network_idle": False,
+            "settle_delay_ms": 50,
+            "post_challenge_wait_ms": 0,
+            "challenge_wait_ms": 6000,
+        },
+        "internal_strategies": ["live-strategy"],
+    }
+
+    merged_cfg, strategies = backend._apply_client_config(
+        session_ctx=session_ctx,
+        client=client,
+        cfg=cfg,
+        strategies=["fallback-strategy"],
+    )
+
+    assert merged_cfg["user_data_dir"] == "/tmp/live-profile"
+    assert merged_cfg["locale"] == "en-US"
+    assert merged_cfg["timezone_id"] == "Asia/Shanghai"
+    assert merged_cfg["proxy"] == "http://live-proxy"
+    assert merged_cfg["user_agent"] == "UA/live"
+    assert merged_cfg["wait_until"] == "networkidle"
+    assert merged_cfg["network_idle"] is True
+    assert merged_cfg["settle_delay_ms"] == 450
+    assert merged_cfg["post_challenge_wait_ms"] == 900
+    assert merged_cfg["challenge_wait_ms"] == 2200
+    assert strategies == ["live-strategy"]
+    assert session_ctx.state["profile_dir"] == "/tmp/live-profile"
+    assert session_ctx.state["locale"] == "en-US"
+    assert session_ctx.state["timezone"] == "Asia/Shanghai"
+    assert session_ctx.state["proxy"] == "http://live-proxy"
+    assert session_ctx.state["user_agent"] == "UA/live"
+
+
+@pytest.mark.asyncio
+async def test_cloakbrowser_backend_preheat_delegates_to_session_runtime_owner() -> None:
+    backend = build_stealth_backend("cloakbrowser")
+    context = _AdultGateContext()
+    session_ctx = SessionContext(session_key="x1080x:list:example.com", mode="stealth", backend_name="cloakbrowser")
+    session_ctx.client = {"context": context}
+    calls: list[tuple[str, object]] = []
+
+    async def _preheat_context(**kwargs):
+        calls.append(("preheat_context", kwargs["context"]))
+        return True
+
+    backend._session_runtime_owner = types.SimpleNamespace(
+        preheat_context=_preheat_context,
+        build_backend_config=lambda **kwargs: {},
+        effective_config=lambda **kwargs: types.SimpleNamespace(values={"warmup_url": "https://example.com/home"}),
+        resolve_warmup_url=lambda request, cfg: cfg.get("warmup_url"),
+    )
+
+    result = await backend.preheat(
+        request=PageRequest(source="x1080x", url="https://example.com/forum", purpose="list"),
+        session_ctx=session_ctx,
+        policy=AccessPolicy(name="x1080x", primary_mode="http", allow_stealth_fallback=True, timeout_ms=1500),
+    )
+
+    assert result is True
+    assert calls == [("preheat_context", context)]
+
+
+def test_cloak_support_does_not_export_owner_specific_helpers() -> None:
+    support = import_module("web_access.executors.stealth_backends.cloak_support")
+
+    assert not hasattr(support, "append_recent")
+    assert not hasattr(support, "call_with_supported_kwargs")
+    assert not hasattr(support, "coerce_bool")
+
+
+@pytest.mark.asyncio
 async def test_cloakbrowser_backend_passes_adult_gate_and_preserves_metadata_shape(monkeypatch: pytest.MonkeyPatch) -> None:
     context = _AdultGateContext()
 
@@ -214,6 +515,62 @@ async def test_cloakbrowser_backend_degrades_known_adult_gate_errors(monkeypatch
 
 
 @pytest.mark.asyncio
+async def test_cloak_navigation_owner_degrades_playwright_timeout_for_network_idle_wait() -> None:
+    from playwright.async_api import TimeoutError as PlaywrightTimeoutError
+
+    from web_access.executors.stealth_backends.cloak_navigation import CloakNavigationOwner
+
+    class _PlaywrightTimeoutPage(_AdultGatePage):
+        async def goto(self, url, timeout=None, wait_until=None, referer=None) -> None:
+            self.url = url
+            self.goto_calls.append((url, timeout, wait_until, referer))
+
+        async def wait_for_load_state(self, state, timeout=None) -> None:
+            self.wait_calls.append((state, timeout))
+            if state == "networkidle":
+                raise PlaywrightTimeoutError("network never idles")
+
+    owner = CloakNavigationOwner()
+    page = _PlaywrightTimeoutPage()
+
+    attempted, timed_out = await owner.navigate_page(
+        page=page,
+        request=PageRequest(source="x1080x", url="https://example.com/forum", purpose="list"),
+        policy=AccessPolicy(name="x1080x", primary_mode="http", allow_stealth_fallback=True, timeout_ms=1500),
+        cfg={"wait_until": "domcontentloaded", "network_idle": True},
+    )
+
+    assert attempted is True
+    assert timed_out is True
+
+
+@pytest.mark.asyncio
+async def test_cloak_navigation_owner_records_playwright_timeout_for_wait_selector() -> None:
+    from playwright.async_api import TimeoutError as PlaywrightTimeoutError
+
+    from web_access.executors.stealth_backends.cloak_navigation import CloakNavigationOwner
+
+    class _PlaywrightSelectorTimeoutPage(_AdultGatePage):
+        async def wait_for_selector(self, selector, timeout=None) -> None:
+            self.wait_calls.append((selector, timeout))
+            raise PlaywrightTimeoutError(selector)
+
+    owner = CloakNavigationOwner()
+    page = _PlaywrightSelectorTimeoutPage()
+
+    found, wait_error, attempted = await owner.wait_for_selector_if_needed(
+        page=page,
+        request=PageRequest(source="x1080x", url="https://example.com/forum", purpose="list", wait_selector="#threadlist"),
+        policy=AccessPolicy(name="x1080x", primary_mode="http", allow_stealth_fallback=True, timeout_ms=1500),
+        challenge_state=types.SimpleNamespace(challenge_detected=False, challenge_resolved=True),
+    )
+
+    assert found is False
+    assert wait_error == "TimeoutError"
+    assert attempted is True
+
+
+@pytest.mark.asyncio
 async def test_cloakbrowser_backend_run_propagates_unexpected_errors(monkeypatch: pytest.MonkeyPatch) -> None:
     backend = build_stealth_backend("cloakbrowser")
     context = _AdultGateContext()
@@ -247,3 +604,95 @@ async def test_cloakbrowser_backend_run_propagates_unexpected_errors(monkeypatch
             session_ctx=SessionContext(session_key="x1080x:list:example.com", mode="stealth", backend_name="cloakbrowser"),
             policy=AccessPolicy(name="x1080x", primary_mode="http", allow_stealth_fallback=True, timeout_ms=1500),
         )
+
+
+@pytest.mark.asyncio
+async def test_cloakbrowser_backend_marks_timeout_navigation_as_navigation_failed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    backend = build_stealth_backend("cloakbrowser")
+    context = _AdultGateContext()
+
+    async def _fake_ensure_client_session(*, request, session_ctx, policy):
+        del request, session_ctx, policy
+        return {"context": context}, {}, {}, []
+
+    async def _fake_apply_context_headers(*args, **kwargs):
+        del args, kwargs
+        return {}
+
+    async def _fake_maybe_run_warmup(**kwargs):
+        del kwargs
+        return False, None
+
+    monkeypatch.setattr(backend, "_ensure_client_session", _fake_ensure_client_session)
+    monkeypatch.setattr(backend, "_apply_client_config", lambda **kwargs: (kwargs["cfg"], kwargs["strategies"]))
+    monkeypatch.setattr(backend, "_apply_context_headers", _fake_apply_context_headers)
+    monkeypatch.setattr(backend, "_maybe_run_warmup", _fake_maybe_run_warmup)
+
+    async def _timeout(*args, **kwargs):
+        del args, kwargs
+        raise TimeoutError("network never idles")
+
+    monkeypatch.setattr(backend, "_navigate_page", _timeout)
+
+    with pytest.raises(RuntimeError, match="CloakBrowser navigation failed") as excinfo:
+        await backend.run(
+            request=PageRequest(source="x1080x", url="https://example.com/forum", purpose="list"),
+            session_ctx=SessionContext(session_key="x1080x:list:example.com", mode="stealth", backend_name="cloakbrowser"),
+            policy=AccessPolicy(name="x1080x", primary_mode="http", allow_stealth_fallback=True, timeout_ms=1500),
+        )
+
+    exc = excinfo.value
+    assert isinstance(exc.__cause__, TimeoutError)
+    assert getattr(exc, "error_code", None) == "navigation_failed"
+    assert getattr(exc, "metadata", {}).get("error_code") == "navigation_failed"
+    assert getattr(exc, "metadata", {}).get("failure_stage") == "navigation"
+    assert getattr(exc, "metadata", {}).get("failure_reason") == "TimeoutError"
+
+
+@pytest.mark.asyncio
+async def test_cloakbrowser_backend_marks_playwright_timeout_navigation_as_navigation_failed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from playwright.async_api import TimeoutError as PlaywrightTimeoutError
+
+    backend = build_stealth_backend("cloakbrowser")
+    context = _AdultGateContext()
+
+    async def _fake_ensure_client_session(*, request, session_ctx, policy):
+        del request, session_ctx, policy
+        return {"context": context}, {}, {}, []
+
+    async def _fake_apply_context_headers(*args, **kwargs):
+        del args, kwargs
+        return {}
+
+    async def _fake_maybe_run_warmup(**kwargs):
+        del kwargs
+        return False, None
+
+    monkeypatch.setattr(backend, "_ensure_client_session", _fake_ensure_client_session)
+    monkeypatch.setattr(backend, "_apply_client_config", lambda **kwargs: (kwargs["cfg"], kwargs["strategies"]))
+    monkeypatch.setattr(backend, "_apply_context_headers", _fake_apply_context_headers)
+    monkeypatch.setattr(backend, "_maybe_run_warmup", _fake_maybe_run_warmup)
+
+    async def _timeout(*args, **kwargs):
+        del args, kwargs
+        raise PlaywrightTimeoutError("network never idles")
+
+    monkeypatch.setattr(backend, "_navigate_page", _timeout)
+
+    with pytest.raises(RuntimeError, match="CloakBrowser navigation failed") as excinfo:
+        await backend.run(
+            request=PageRequest(source="x1080x", url="https://example.com/forum", purpose="list"),
+            session_ctx=SessionContext(session_key="x1080x:list:example.com", mode="stealth", backend_name="cloakbrowser"),
+            policy=AccessPolicy(name="x1080x", primary_mode="http", allow_stealth_fallback=True, timeout_ms=1500),
+        )
+
+    exc = excinfo.value
+    assert isinstance(exc.__cause__, PlaywrightTimeoutError)
+    assert getattr(exc, "error_code", None) == "navigation_failed"
+    assert getattr(exc, "metadata", {}).get("error_code") == "navigation_failed"
+    assert getattr(exc, "metadata", {}).get("failure_stage") == "navigation"
+    assert getattr(exc, "metadata", {}).get("failure_reason") == "TimeoutError"

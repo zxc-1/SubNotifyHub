@@ -3,7 +3,11 @@ from __future__ import annotations
 from importlib import import_module
 from typing import Any, cast
 
-from .flow_types import build_candidate_build_context_payload, candidate_build_context_from_payload
+from .flow_types import (
+    build_candidate_build_context_payload,
+    build_tmdb_candidate_payload,
+    candidate_build_context_from_payload,
+)
 
 
 def _tmdb_lookup_flow_module():
@@ -26,6 +30,7 @@ async def build_candidate_sets(**kwargs):
     context = candidate_build_context_from_payload(context_payload)
     payload = await lookup_flow.build_candidate_sets_flow(**kwargs)
     if isinstance(payload, dict):
+        payload = build_tmdb_candidate_payload(**payload)
         payload.setdefault("_candidate_context", context)
     return payload
 

@@ -720,8 +720,9 @@ async def test_cloakbrowser_backend_resolves_challenge_via_verify_click_and_clea
 
 
 @pytest.mark.asyncio
-async def test_cloakbrowser_backend_tracks_failed_challenge_resolution_attempt(monkeypatch) -> None:
+async def test_cloakbrowser_backend_returns_challenge_snapshot_when_resolution_exhausted(monkeypatch) -> None:
     context = _ChallengeContext()
+    context.cookie_jar = [{"name": "session", "value": "persist", "domain": ".example.com"}]
     page = _ChallengePage(context, resolve_after_click=False)
     context._pages = [page]
 
@@ -753,12 +754,21 @@ async def test_cloakbrowser_backend_tracks_failed_challenge_resolution_attempt(m
 
     result = await backend.run(request=request, session_ctx=session_ctx, policy=policy)
 
+    assert result.status == 403
+    assert result.transport_ok is False
     assert result.title == "Just a moment..."
+    assert "challenge-spinner" in str(result.html)
+    assert "Verify you are human" in str(result.text)
     assert result.metadata["challenge_detected"] is True
     assert result.metadata["challenge_resolved"] is False
     assert result.metadata["challenge_clearance_seen"] is False
     assert result.metadata["challenge_click_attempts"] >= 1
     assert result.metadata["challenge_reload_attempted"] is False
+    assert session_ctx.client["cookies"] == [{"name": "session", "value": "persist", "domain": ".example.com"}]
+    assert session_ctx.client["storage_state"] == {"origins": []}
+    assert session_ctx.client["user_agent"] == "UA/1.0"
+    assert session_ctx.state["storage_state"] == {"origins": []}
+    assert session_ctx.state["user_agent"] == "UA/1.0"
 
 
 @pytest.mark.asyncio
