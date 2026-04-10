@@ -1,10 +1,7 @@
 name: CI / PR Gate (layered)
 
 on:
-  pull_request:
-    paths-ignore:
-      - "docs/**"
-      - "**/*.md"
+  pull_request: {}
   merge_group:
 
 permissions:
@@ -61,6 +58,24 @@ jobs:
           ci_files=false
           guardrail_truth_sources=false
 
+          mark_guardrail_truth_source_from_doc_patch() {
+            local doc_path="$1"
+            local doc_patch
+            shift
+
+            doc_patch="$(git diff --unified=0 "$base_sha" "$head_sha" -- "$doc_path")"
+
+            for marker in "$@"; do
+              if printf '%s\n' "$doc_patch" | grep -Fq -- "$marker"; then
+                docs_only=false
+                guardrail_truth_sources=true
+                return 0
+              fi
+            done
+
+            return 1
+          }
+
           for f in "${changed_files[@]}"; do
             case "$f" in
               docs/*|*.md)
@@ -83,6 +98,26 @@ jobs:
             esac
 
             case "$f" in
+              docs/CI_LAYERED_STRATEGY.md)
+                mark_guardrail_truth_source_from_doc_patch "$f" \
+                  '### 1) PR Gate：`.github/workflows/ci.yml`' \
+                  '## 本地提交护栏' \
+                  '## 本地热点治理' \
+                  '### 2) Main Full：`.github/workflows/ci-full.yml`' \
+                  '### 3) Nightly Regression：`.github/workflows/ci-nightly.yml`' \
+                  '当前 active' \
+                  '现行' \
+                  'truth source'
+                ;;
+              docs/GOVERNANCE_LEDGER.md)
+                mark_guardrail_truth_source_from_doc_patch "$f" \
+                  '## strict hotspot bundle' \
+                  '当前已生效门禁' \
+                  '现行 PR gate' \
+                  'guardrail truth source' \
+                  'broad-exception baseline' \
+                  '现行例外审批事实'
+                ;;
               tools/baselines/broad_exception_paths.txt)
                 guardrail_truth_sources=true
                 ;;
@@ -212,6 +247,7 @@ jobs:
           pytest -q \
             tests/contract/test_plan3_alignment_contract.py \
             tests/contract/test_governance_guardrails_contract.py \
+            tests/contract/test_engineering_guardrails_rollout_contract.py \
             tests/contract/test_governance_phase_d_contract.py \
             tests/contract/test_hotspot_guardrails_phase2_contract.py \
             tests/contract/test_no_broad_exception_outside_boundaries.py \
