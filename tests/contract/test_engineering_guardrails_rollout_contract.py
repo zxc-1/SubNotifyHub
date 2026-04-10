@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+import os
+import subprocess
 from pathlib import Path
+from tempfile import TemporaryDirectory
 from typing import Any
 
 import pytest
@@ -24,31 +27,30 @@ ACTIVE_DOC_SECTION_MATRIX = {
 
 CONTROLLED_DOC_FALLBACK_MARKERS = {
     "docs/CI_LAYERED_STRATEGY.md": [
-        "当前 active",
-        "现行",
-        "truth source",
+        "### Layering truth source",
+        "`check_layering.py is the only active merge gate.`",
+        "`check_layering_imports.py stays offline until its rules match the live gate.`",
     ],
     "docs/GOVERNANCE_LEDGER.md": [
-        "当前已生效门禁",
-        "现行 PR gate",
-        "guardrail truth source",
-        "broad-exception baseline",
-        "现行例外审批事实",
+        "- 但“当前已生效门禁”仍以本台账和仓库现行 CI / pre-commit / contract 配置为准，不能把 rollout 目标态当成现状。",
+        "- `tools/baselines/broad_exception_paths.txt` 属于 guardrail truth source；即便 PR 只改这个 baseline 文件，`tests / unit-fast` 里的 contract guardrail step 也必须照常运行。",
+        "- 现行 PR gate 的 CI contract step 必须显式运行 `test_governance_guardrails_contract.py`、`test_hotspot_guardrails_phase2_contract.py`、`tests/contract/test_no_broad_exception_outside_boundaries.py`。",
+        "- 上述 broad-exception contract 虽已进入现行 PR gate contract step，但该 step 只在 `python_code || ci_files` 命中时运行；`docs-only` 与 `baseline-only` 变更不能默认享受这道自动锁门。",
     ],
 }
 
-UNCONTROLLED_DOC_PATCH_CASES = [
+GENERIC_FALSE_POSITIVE_CASES = [
     pytest.param(
         "docs/CI_LAYERED_STRATEGY.md",
         "普通说明：这里先放一段背景。\n",
-        "普通说明：这里先放一段背景。\n补一行普通文字，不碰受控章节。\n",
-        id="ci-strategy-uncontrolled-text",
+        "普通说明：这里先放一段背景。\n这里是现行流程的历史说明，只是提到 truth source，不代表受控条款。\n",
+        id="ci-strategy-generic-terms-do-not-upgrade",
     ),
     pytest.param(
         "docs/GOVERNANCE_LEDGER.md",
         "历史台账：这里先放一段背景。\n",
-        "历史台账：这里先放一段背景。\n补一行普通说明，不碰现行门禁事实。\n",
-        id="governance-ledger-uncontrolled-text",
+        "历史台账：这里先放一段背景。\n这里补一段当前已生效门禁和 guardrail truth source 的历史背景，不是现行事实条目。\n",
+        id="governance-ledger-generic-terms-do-not-upgrade",
     ),
 ]
 
@@ -57,15 +59,43 @@ CONTROLLED_DOC_PATCH_CASES = [
         "docs/CI_LAYERED_STRATEGY.md",
         "普通说明：这里先放一段背景。\n",
         "普通说明：这里先放一段背景。\n### 1) PR Gate：`.github/workflows/ci.yml`\n",
-        id="ci-strategy-controlled-heading",
+        id="ci-strategy-controlled-heading-upgrades",
+    ),
+    pytest.param(
+        "docs/CI_LAYERED_STRATEGY.md",
+        "普通说明：这里先放一段背景。\n",
+        "普通说明：这里先放一段背景。\n`check_layering.py is the only active merge gate.`\n",
+        id="ci-strategy-controlled-fallback-upgrades",
     ),
     pytest.param(
         "docs/GOVERNANCE_LEDGER.md",
         "历史台账：这里先放一段背景。\n",
         "历史台账：这里先放一段背景。\n## strict hotspot bundle\n",
-        id="governance-ledger-controlled-heading",
+        id="governance-ledger-controlled-heading-upgrades",
+    ),
+    pytest.param(
+        "docs/GOVERNANCE_LEDGER.md",
+        "历史台账：这里先放一段背景。\n",
+        "历史台账：这里先放一段背景。\n- `tools/baselines/broad_exception_paths.txt` 属于 guardrail truth source；即便 PR 只改这个 baseline 文件，`tests / unit-fast` 里的 contract guardrail step 也必须照常运行。\n",
+        id="governance-ledger-controlled-fallback-upgrades",
     ),
 ]
+
+MAPFILE_COMPAT_SHIM = """
+mapfile() {
+  if [[ "${1:-}" == "-t" ]]; then
+    shift
+  fi
+
+  local array_name="$1"
+  local line
+  eval "$array_name=()"
+
+  while IFS= read -r line; do
+    eval "$array_name+=(\\"$line\\")"
+  done
+}
+"""
 
 
 def _read(path: Path) -> str:
@@ -137,9 +167,75 @@ def _function_body(run_script: str, name: str) -> str:
     raise AssertionError(f"未找到函数: {name}")
 
 
-def _patch_hits_controlled_markers(doc_path: str, diff_patch: str) -> bool:
-    markers = ACTIVE_DOC_SECTION_MATRIX[doc_path] + CONTROLLED_DOC_FALLBACK_MARKERS[doc_path]
-    return any(marker in diff_patch for marker in markers)
+def _git(repo: Path, *args: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        ["git", *args],
+        cwd=repo,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+
+
+def _render_detect_script(base_sha: str, head_sha: str) -> str:
+    run_script = _detect_run_script()
+    return (
+        MAPFILE_COMPAT_SHIM
+        + "\n"
+        + run_script.replace("${{ github.event.pull_request.base.sha }}", base_sha).replace(
+            "${{ github.event.pull_request.head.sha }}",
+            head_sha,
+        )
+    )
+
+
+def _run_detect_step_for_doc_patch(
+    doc_path: str,
+    base_text: str,
+    head_text: str,
+) -> tuple[subprocess.CompletedProcess[str], dict[str, str]]:
+    with TemporaryDirectory() as tmpdir:
+        repo = Path(tmpdir)
+        target = repo / doc_path
+        output_file = repo / "github_output.txt"
+
+        _git(repo, "init")
+        _git(repo, "config", "user.name", "Contract Bot")
+        _git(repo, "config", "user.email", "contract-bot@example.com")
+
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(base_text, encoding="utf-8")
+        _git(repo, "add", doc_path)
+        _git(repo, "commit", "-m", "base")
+        base_sha = _git(repo, "rev-parse", "HEAD").stdout.strip()
+
+        target.write_text(head_text, encoding="utf-8")
+        _git(repo, "add", doc_path)
+        _git(repo, "commit", "-m", "head")
+        head_sha = _git(repo, "rev-parse", "HEAD").stdout.strip()
+
+        output_file.write_text("", encoding="utf-8")
+        env = os.environ.copy()
+        env.update(
+            {
+                "GITHUB_EVENT_NAME": "pull_request",
+                "GITHUB_OUTPUT": str(output_file),
+            }
+        )
+        result = subprocess.run(
+            ["bash", "-c", _render_detect_script(base_sha, head_sha)],
+            cwd=repo,
+            capture_output=True,
+            text=True,
+            env=env,
+        )
+
+        outputs = {}
+        for line in output_file.read_text(encoding="utf-8").splitlines():
+            key, value = line.split("=", 1)
+            outputs[key] = value
+
+    return result, outputs
 
 
 def test_pr_gate_does_not_skip_active_guardrail_docs_at_trigger_level() -> None:
@@ -148,10 +244,15 @@ def test_pr_gate_does_not_skip_active_guardrail_docs_at_trigger_level() -> None:
     assert "paths-ignore" not in pull_request
 
 
-def test_pr_gate_detect_step_binds_active_doc_rules_to_matching_doc_branches() -> None:
+def test_pr_gate_detect_step_uses_exact_changed_lines_for_active_doc_truth_sources() -> None:
     run_script = _detect_run_script()
+    helper_body = _function_body(run_script, "mark_guardrail_truth_source_from_doc_patch")
 
-    assert "git diff --unified=0" in run_script or "git diff -U0" in run_script
+    assert "git diff --unified=0" in helper_body or "git diff -U0" in helper_body
+    assert "grep -E '^[+-]'" in helper_body
+    assert "grep -Ev '^(---|\\+\\+\\+)'" in helper_body
+    assert 'grep -Fqx -- "+$marker"' in helper_body
+    assert 'grep -Fqx -- "-$marker"' in helper_body
 
     for path, sections in ACTIVE_DOC_SECTION_MATRIX.items():
         branch_body = _case_branch(run_script, path)
@@ -164,30 +265,30 @@ def test_pr_gate_detect_step_binds_active_doc_rules_to_matching_doc_branches() -
         assert not missing_markers, (path, missing_markers)
 
 
-@pytest.mark.parametrize(("doc_path", "base_text", "head_text"), UNCONTROLLED_DOC_PATCH_CASES)
-def test_pr_gate_detect_step_treats_no_marker_match_as_normal_branch(
+@pytest.mark.parametrize(("doc_path", "base_text", "head_text"), GENERIC_FALSE_POSITIVE_CASES)
+def test_pr_gate_detect_step_keeps_docs_only_for_generic_active_doc_terms(
     doc_path: str,
     base_text: str,
     head_text: str,
 ) -> None:
-    run_script = _detect_run_script()
-    branch_body = _case_branch(run_script, doc_path)
-    helper_body = _function_body(run_script, "mark_guardrail_truth_source_from_doc_patch")
+    result, outputs = _run_detect_step_for_doc_patch(doc_path, base_text, head_text)
 
-    assert 'mark_guardrail_truth_source_from_doc_patch "$f"' in branch_body, doc_path
-    assert "return 1" not in helper_body
-    assert "return 0" in helper_body
-    assert _patch_hits_controlled_markers(doc_path, head_text.removeprefix(base_text)) is False
+    assert result.returncode == 0, result.stderr or result.stdout
+    assert outputs["docs_only"] == "true"
+    assert outputs["guardrail_truth_sources"] == "false"
 
 
 @pytest.mark.parametrize(("doc_path", "base_text", "head_text"), CONTROLLED_DOC_PATCH_CASES)
-def test_pr_gate_detect_step_upgrades_only_controlled_doc_sections_to_guardrail_truth_sources(
+def test_pr_gate_detect_step_upgrades_controlled_active_doc_changes_to_truth_sources(
     doc_path: str,
     base_text: str,
     head_text: str,
 ) -> None:
-    diff_patch = head_text.removeprefix(base_text)
-    assert _patch_hits_controlled_markers(doc_path, diff_patch) is True
+    result, outputs = _run_detect_step_for_doc_patch(doc_path, base_text, head_text)
+
+    assert result.returncode == 0, result.stderr or result.stdout
+    assert outputs["docs_only"] == "false"
+    assert outputs["guardrail_truth_sources"] == "true"
 
 
 def test_pr_gate_contract_step_includes_engineering_rollout_contract() -> None:

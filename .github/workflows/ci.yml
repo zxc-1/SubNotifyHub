@@ -61,12 +61,20 @@ jobs:
           mark_guardrail_truth_source_from_doc_patch() {
             local doc_path="$1"
             local doc_patch
+            local changed_doc_lines
             shift
 
             doc_patch="$(git diff --unified=0 "$base_sha" "$head_sha" -- "$doc_path")"
+            changed_doc_lines="$(
+              printf '%s\n' "$doc_patch" \
+                | grep -E '^[+-]' \
+                | grep -Ev '^(---|\+\+\+)' \
+                || true
+            )"
 
             for marker in "$@"; do
-              if printf '%s\n' "$doc_patch" | grep -Fq -- "$marker"; then
+              if printf '%s\n' "$changed_doc_lines" | grep -Fqx -- "+$marker" || \
+                 printf '%s\n' "$changed_doc_lines" | grep -Fqx -- "-$marker"; then
                 docs_only=false
                 guardrail_truth_sources=true
                 return 0
@@ -105,18 +113,17 @@ jobs:
                   '## 本地热点治理' \
                   '### 2) Main Full：`.github/workflows/ci-full.yml`' \
                   '### 3) Nightly Regression：`.github/workflows/ci-nightly.yml`' \
-                  '当前 active' \
-                  '现行' \
-                  'truth source'
+                  '### Layering truth source' \
+                  '`check_layering.py is the only active merge gate.`' \
+                  '`check_layering_imports.py stays offline until its rules match the live gate.`'
                 ;;
               docs/GOVERNANCE_LEDGER.md)
                 mark_guardrail_truth_source_from_doc_patch "$f" \
                   '## strict hotspot bundle' \
-                  '当前已生效门禁' \
-                  '现行 PR gate' \
-                  'guardrail truth source' \
-                  'broad-exception baseline' \
-                  '现行例外审批事实'
+                  '- 但“当前已生效门禁”仍以本台账和仓库现行 CI / pre-commit / contract 配置为准，不能把 rollout 目标态当成现状。' \
+                  '- `tools/baselines/broad_exception_paths.txt` 属于 guardrail truth source；即便 PR 只改这个 baseline 文件，`tests / unit-fast` 里的 contract guardrail step 也必须照常运行。' \
+                  '- 现行 PR gate 的 CI contract step 必须显式运行 `test_governance_guardrails_contract.py`、`test_hotspot_guardrails_phase2_contract.py`、`tests/contract/test_no_broad_exception_outside_boundaries.py`。' \
+                  '- 上述 broad-exception contract 虽已进入现行 PR gate contract step，但该 step 只在 `python_code || ci_files` 命中时运行；`docs-only` 与 `baseline-only` 变更不能默认享受这道自动锁门。'
                 ;;
               tools/baselines/broad_exception_paths.txt)
                 guardrail_truth_sources=true
