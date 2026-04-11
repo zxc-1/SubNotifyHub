@@ -20,6 +20,8 @@
 - 现行裁决不是主标签裁决，而是按“触碰到的 truth-source surface 累积最低必跑验证”收口：命中 workflow / pre-commit / guardrail scripts / baselines / contract / active docs 哪一面，就累积那一面的最低验证。
 - 现行 PR gate 的 fast guardrail 链只要命中 `python_code`、`ci_files` 或 `guardrail_truth_sources` 就必须保持可达；`baseline-only`、`workflow-only`、`pre-commit-only` 与受控 active docs 同步面都不能再按普通 docs-only 放过。
 - 当前 `ci.yml` 的 changed-file detect 会显式识别 workflow、pre-commit、guardrail scripts、baselines、contract 与 active docs surface，并把这些命中统一汇总到 `guardrail_truth_sources`。
+- 当前 active gate 的异常回退边界只允许回到 repo-local smoke；`workflow-only`、`pre-commit-only` 仍属于 truth-source surface，不允许重新降成普通 `docs-only`。
+- 命中 `workflow-only`、`pre-commit-only`，或出现 `Git 基线异常` / `本地环境异常` 时，最低 smoke 至少要显式执行 `PYTHONPATH=. .venv/bin/python -m tools.check_layering --baseline tools/baselines/check_layering.txt`、`PYTHONPATH=. .venv/bin/python -m tools.check_modularity --paths services/tgbot/usecases.py`、`PYTHONPATH=. .venv/bin/python -m tools.scan_swallowed_exceptions --brief --paths services/crawler/usecases.py`，并验证 `.venv/bin/pre-commit run check-layering-baseline --all-files` 可达。
 
 ## PR 申报规则
 
@@ -228,8 +230,8 @@ compatibility shim 默认不能直接删，必须先分类：
 
 ### Git 基线正常时
 
-- 可以使用 `tools.scan_swallowed_exceptions --changed-only --brief`。
-- 可以使用默认 `tools.check_modularity` 的 diff/staged 模式。
+- 可以使用 `PYTHONPATH=. .venv/bin/python -m tools.scan_swallowed_exceptions --changed-only --brief`。
+- 可以使用默认 `PYTHONPATH=. .venv/bin/python -m tools.check_modularity` 的 diff/staged 模式。
 
 ### Git 基线异常时
 
@@ -241,8 +243,8 @@ compatibility shim 默认不能直接删，必须先分类：
 
 此时不得把 `changed-only` 结果当唯一依据，必须切到显式路径门禁：
 
-- 运行 strict hotspot `tools.check_modularity --paths ...`。
-- 对静默异常扫描使用 `tools.scan_swallowed_exceptions --paths <显式目录>`。
+- 运行 strict hotspot `PYTHONPATH=. .venv/bin/python -m tools.check_modularity --paths ...`。
+- 对静默异常扫描使用 `PYTHONPATH=. .venv/bin/python -m tools.scan_swallowed_exceptions --paths <显式目录>`。
 - 用定向 `pytest` / `contract` 测试证明 live path 和兼容层没回归。
 
 ## strict hotspot bundle

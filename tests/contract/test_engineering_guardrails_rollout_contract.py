@@ -15,6 +15,7 @@ CI_WORKFLOW = PROJECT_ROOT / ".github" / "workflows" / "ci.yml"
 CI_FULL_WORKFLOW = PROJECT_ROOT / ".github" / "workflows" / "ci-full.yml"
 CI_DOC = PROJECT_ROOT / "docs" / "CI_LAYERED_STRATEGY.md"
 GOVERNANCE_LEDGER = PROJECT_ROOT / "docs" / "GOVERNANCE_LEDGER.md"
+EXCEPTION_HANDLING = PROJECT_ROOT / "docs" / "EXCEPTION_HANDLING.md"
 
 CI_BACKGROUND_TEXT = "普通说明：这里先放一段背景。\n"
 GOVERNANCE_BACKGROUND_TEXT = "历史台账：这里先放一段背景。\n"
@@ -113,6 +114,53 @@ REQUIRED_GUARDRAIL_VOCABULARY = [
     "pre-commit-only",
     "触碰到的 truth-source surface 累积最低必跑验证",
 ]
+
+REQUIRED_FALLBACK_MARKERS = [
+    "Git 基线异常",
+    "本地环境异常",
+    ".venv/bin",
+    "python -m",
+    "不允许临时降级到任意系统 Python",
+]
+
+CI_REPO_LOCAL_PRECOMMIT_ENTRY_LINE = (
+    "- 本地 pre-commit 示例统一使用 `.venv/bin/pre-commit ...` 这种 repo-local 可执行口径；"
+    "不要再把裸 `pre-commit ...` 当成现行入口。"
+)
+CI_LOCAL_ENV_FALLBACK_LINE = (
+    "- `.venv/bin/...` 目前只是 repo-local hook 的过渡实现细节；现行约束是命令必须落在仓库"
+    "自己的 `.venv` 里。若遇到 `本地环境异常`，先恢复 `.venv` / bootstrap，"
+    "不允许临时降级到任意系统 Python。"
+)
+CI_GIT_BASELINE_PATHS_FALLBACK_LINE = (
+    "- 遇到 `Git 基线异常` 时优先显式传 `--paths`，不要继续拿 diff / staged 模式当唯一依据。"
+)
+GOVERNANCE_ACTIVE_GATE_FALLBACK_BOUNDARY_LINE = (
+    "- 当前 active gate 的异常回退边界只允许回到 repo-local smoke；`workflow-only`、"
+    "`pre-commit-only` 仍属于 truth-source surface，不允许重新降成普通 `docs-only`。"
+)
+GOVERNANCE_WORKFLOW_PRECOMMIT_SMOKE_LINE = (
+    "- 命中 `workflow-only`、`pre-commit-only`，或出现 `Git 基线异常` / `本地环境异常` 时，"
+    "最低 smoke 至少要显式执行 `PYTHONPATH=. .venv/bin/python -m "
+    "tools.check_layering --baseline tools/baselines/check_layering.txt`、"
+    "`PYTHONPATH=. .venv/bin/python -m tools.check_modularity --paths "
+    "services/tgbot/usecases.py`、`PYTHONPATH=. .venv/bin/python -m "
+    "tools.scan_swallowed_exceptions --brief --paths services/crawler/usecases.py`，"
+    "并验证 `.venv/bin/pre-commit run check-layering-baseline --all-files` 可达。"
+)
+EXCEPTION_LOCAL_ENV_SECTION_HEADING = "### 本地环境异常与 repo-local fallback"
+EXCEPTION_VENV_MISSING_LINE = (
+    "- `.venv` 缺失属于 `本地环境异常`；这里只能显式失败并提示先执行 bootstrap，"
+    "不允许临时降级到任意系统 Python。"
+)
+EXCEPTION_PYTHON_M_FALLBACK_LINE = (
+    "- 如果 `.venv` 已存在但某个 hook 二进制暂时不可用，可以继续使用 "
+    "`PYTHONPATH=. .venv/bin/python -m ...` 临时直调对应护栏命令排查。"
+)
+EXCEPTION_FALLBACK_BOUNDARY_LINE = (
+    "- 这种 `python -m` 直调只算 fallback，不得扩散成新的长期入口；现行 repo-local 入口仍以 "
+    "`.venv/bin/...` 和 `.venv/bin/pre-commit ...` 为准。"
+)
 
 REQUIRED_GUARDRAIL_SURFACE_OUTPUTS = [
     "workflow_surface",
@@ -993,6 +1041,38 @@ def test_engineering_docs_publish_accumulated_truth_source_surface_rule() -> Non
         assert (
             "不是主标签裁决" in content or "不是先挑一个主标签拍板" in content
         ), doc_path.name
+
+
+def test_docs_publish_git_and_local_env_fallback_rules() -> None:
+    combined = "\n".join(_read(doc_path) for doc_path in (CI_DOC, GOVERNANCE_LEDGER, EXCEPTION_HANDLING))
+    missing = [marker for marker in REQUIRED_FALLBACK_MARKERS if marker not in combined]
+    assert not missing, missing
+
+
+def test_ci_strategy_uses_repo_local_pre_commit_examples_and_paths_fallback() -> None:
+    content = _read(CI_DOC)
+    assert CI_REPO_LOCAL_PRECOMMIT_ENTRY_LINE in content
+    assert CI_LOCAL_ENV_FALLBACK_LINE in content
+    assert CI_GIT_BASELINE_PATHS_FALLBACK_LINE in content
+    assert "\npre-commit install\n" not in content
+    assert "\npre-commit run --all-files\n" not in content
+    assert "PYTHONPATH=. python -m tools.check_layering" not in content
+    assert "PYTHONPATH=. python -m tools.check_modularity" not in content
+    assert "PYTHONPATH=. python -m tools.scan_swallowed_exceptions" not in content
+
+
+def test_governance_ledger_publishes_active_gate_fallback_smoke_boundary() -> None:
+    content = _read(GOVERNANCE_LEDGER)
+    assert GOVERNANCE_ACTIVE_GATE_FALLBACK_BOUNDARY_LINE in content
+    assert GOVERNANCE_WORKFLOW_PRECOMMIT_SMOKE_LINE in content
+
+
+def test_exception_handling_publishes_repo_local_env_failure_boundary() -> None:
+    content = _read(EXCEPTION_HANDLING)
+    assert EXCEPTION_LOCAL_ENV_SECTION_HEADING in content
+    assert EXCEPTION_VENV_MISSING_LINE in content
+    assert EXCEPTION_PYTHON_M_FALLBACK_LINE in content
+    assert EXCEPTION_FALLBACK_BOUNDARY_LINE in content
 
 
 def test_ci_strategy_publishes_main_full_suite_routing_contract() -> None:

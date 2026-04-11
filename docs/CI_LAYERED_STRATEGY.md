@@ -51,26 +51,28 @@
 推荐在本地启用 `pre-commit`，把最容易回归的静态问题挡在提交前：
 
 ```bash
-python -m pip install pre-commit
-pre-commit install
-pre-commit run --all-files
+.venv/bin/python -m pip install pre-commit
+.venv/bin/pre-commit install
+.venv/bin/pre-commit run --all-files
 ```
 
 说明：
 
 - 本地 hook 默认复用仓库内的 `.venv/bin/python`。
 - `ruff` / `ruff-format` 也通过 local hook 复用仓库内的 `.venv/bin/ruff`，避免首次提交时再额外拉一套 pre-commit 隔离环境。
+- `.venv/bin/...` 目前只是 repo-local hook 的过渡实现细节；现行约束是命令必须落在仓库自己的 `.venv` 里。若遇到 `本地环境异常`，先恢复 `.venv` / bootstrap，不允许临时降级到任意系统 Python。
+- 本地 pre-commit 示例统一使用 `.venv/bin/pre-commit ...` 这种 repo-local 可执行口径；不要再把裸 `pre-commit ...` 当成现行入口。
 - 首次启用前请先准备好项目开发环境（例如安装 `requirements/requirements-dev.txt` 并创建 `.venv`）。
 
 当前本地 hook 会执行：
 
-- `ruff --fix`
-- `ruff format`
-- `python -m compileall -q .`
-- `PYTHONPATH=. python -m tools.check_layering --baseline tools/baselines/check_layering.txt`
-- `PYTHONPATH=. python -m tools.check_modularity --paths <staged python files>`
-- `PYTHONPATH=. python -m tools.check_modularity --paths <strict hotspot bundle>`（仅当命中热点模块时触发）
-- `PYTHONPATH=. python -m tools.scan_swallowed_exceptions --paths <staged python files> --brief`
+- `.venv/bin/ruff check --fix`
+- `.venv/bin/ruff format`
+- `PYTHONPATH=. .venv/bin/python -m compileall -q .`
+- `PYTHONPATH=. .venv/bin/python -m tools.check_layering --baseline tools/baselines/check_layering.txt`
+- `PYTHONPATH=. .venv/bin/python -m tools.check_modularity --paths <staged python files>`
+- `PYTHONPATH=. .venv/bin/python -m tools.check_modularity --paths <strict hotspot bundle>`（仅当命中热点模块时触发）
+- `PYTHONPATH=. .venv/bin/python -m tools.scan_swallowed_exceptions --paths <staged python files> --brief`
 
 设计原则：
 
@@ -84,8 +86,9 @@ pre-commit run --all-files
 
 如果你发现 `git status` 大面积 `??`、`git ls-files` 结果明显不对、或者 linked worktree 路径和 Git 元数据对不上，就别再拿 diff/staged 模式当真相源了。这属于 `Git 基线异常`，此时建议直接切到显式路径门禁：
 
-- `PYTHONPATH=. python -m tools.check_modularity --paths <strict hotspot bundle>`
-- `PYTHONPATH=. python -m tools.scan_swallowed_exceptions --brief --paths <显式目录>`
+- 遇到 `Git 基线异常` 时优先显式传 `--paths`，不要继续拿 diff / staged 模式当唯一依据。
+- `PYTHONPATH=. .venv/bin/python -m tools.check_modularity --paths <strict hotspot bundle>`
+- `PYTHONPATH=. .venv/bin/python -m tools.scan_swallowed_exceptions --brief --paths <显式目录>`
 - 再配合定向 `pytest` / `contract` 测试确认 live path 没回归
 
 一句人话：Git 基线都歪了，`changed-only` 只能当参考，不能当免死金牌。
@@ -97,7 +100,7 @@ pre-commit run --all-files
 对历史热点模块做定点治理时，使用显式路径模式，避免受当前 Git 基线是否干净影响：
 
 ```bash
-PYTHONPATH=. python -m tools.check_modularity --paths \
+PYTHONPATH=. .venv/bin/python -m tools.check_modularity --paths \
   tg_bot/features/cloud115 \
   douban_hotlist \
   crawler/config.py \
