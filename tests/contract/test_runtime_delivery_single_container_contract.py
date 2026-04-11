@@ -28,7 +28,7 @@ def test_split_compose_is_marked_as_historical_only() -> None:
     ), "docker-compose.split.yaml 必须明确声明不属于当前正式交付目标"
 
 
-def test_runtime_baseline_assets_exist_and_use_single_container_naming() -> None:
+def test_runtime_baseline_assets_exist() -> None:
     runtime_baseline_script = PROJECT_ROOT / "scripts" / "runtime_baseline.py"
     runtime_baseline_doc = PROJECT_ROOT / "docs" / "runtime_baseline.md"
     missing = [str(path.relative_to(PROJECT_ROOT)) for path in (runtime_baseline_script, runtime_baseline_doc) if not path.exists()]
