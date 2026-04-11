@@ -16,6 +16,7 @@ CI_FULL_WORKFLOW = PROJECT_ROOT / ".github" / "workflows" / "ci-full.yml"
 CI_DOC = PROJECT_ROOT / "docs" / "CI_LAYERED_STRATEGY.md"
 GOVERNANCE_LEDGER = PROJECT_ROOT / "docs" / "GOVERNANCE_LEDGER.md"
 EXCEPTION_HANDLING = PROJECT_ROOT / "docs" / "EXCEPTION_HANDLING.md"
+PRE_COMMIT_CONFIG = PROJECT_ROOT / ".pre-commit-config.yaml"
 
 CI_BACKGROUND_TEXT = "普通说明：这里先放一段背景。\n"
 GOVERNANCE_BACKGROUND_TEXT = "历史台账：这里先放一段背景。\n"
@@ -123,6 +124,32 @@ REQUIRED_FALLBACK_MARKERS = [
     "不允许临时降级到任意系统 Python",
 ]
 
+CI_PRECOMMIT_BOOTSTRAP_INTRO_LINE = "推荐在本地启用 `pre-commit`，把最容易回归的静态问题挡在提交前："
+CI_PRECOMMIT_BOOTSTRAP_COMMANDS = [
+    ".venv/bin/python -m pip install pre-commit",
+    ".venv/bin/pre-commit install",
+    ".venv/bin/pre-commit run --all-files",
+]
+
+REPO_LOCAL_HOOK_ENTRY_CONTRACT = {
+    "check-layering-baseline": "env PYTHONPATH=. .venv/bin/python -m tools.check_layering --baseline tools/baselines/check_layering.txt",
+    "check-modularity-staged": "env PYTHONPATH=. .venv/bin/python -m tools.check_modularity --paths",
+    "scan-swallowed-exceptions-staged": "env PYTHONPATH=. .venv/bin/python -m tools.scan_swallowed_exceptions --brief --paths",
+}
+
+CHECK_LAYERING_BASELINE_COMMAND = REPO_LOCAL_HOOK_ENTRY_CONTRACT["check-layering-baseline"].removeprefix(
+    "env "
+)
+CHECK_MODULARITY_STAGED_COMMAND = REPO_LOCAL_HOOK_ENTRY_CONTRACT["check-modularity-staged"].removeprefix(
+    "env "
+)
+SCAN_SWALLOWED_EXCEPTIONS_STAGED_COMMAND = REPO_LOCAL_HOOK_ENTRY_CONTRACT[
+    "scan-swallowed-exceptions-staged"
+].removeprefix("env ")
+SCAN_SWALLOWED_EXCEPTIONS_BASE_COMMAND = SCAN_SWALLOWED_EXCEPTIONS_STAGED_COMMAND.removesuffix(
+    " --brief --paths"
+)
+
 CI_REPO_LOCAL_PRECOMMIT_ENTRY_LINE = (
     "- 本地 pre-commit 示例统一使用 `.venv/bin/pre-commit ...` 这种 repo-local 可执行口径；"
     "不要再把裸 `pre-commit ...` 当成现行入口。"
@@ -138,6 +165,13 @@ CI_GIT_BASELINE_PATHS_FALLBACK_LINE = (
 GOVERNANCE_ACTIVE_GATE_FALLBACK_BOUNDARY_LINE = (
     "- 当前 active gate 的异常回退边界只允许回到 repo-local smoke；`workflow-only`、"
     "`pre-commit-only` 仍属于 truth-source surface，不允许重新降成普通 `docs-only`。"
+)
+GOVERNANCE_SCAN_CHANGED_ONLY_LINE = (
+    "- 可以使用 `PYTHONPATH=. .venv/bin/python -m tools.scan_swallowed_exceptions --changed-only --brief`。"
+)
+GOVERNANCE_SCAN_EXPLICIT_PATHS_LINE = (
+    "- 对静默异常扫描使用 `PYTHONPATH=. .venv/bin/python -m "
+    "tools.scan_swallowed_exceptions --paths <显式目录>`。"
 )
 GOVERNANCE_WORKFLOW_PRECOMMIT_SMOKE_LINE = (
     "- 命中 `workflow-only`、`pre-commit-only`，或出现 `Git 基线异常` / `本地环境异常` 时，"
@@ -161,6 +195,40 @@ EXCEPTION_FALLBACK_BOUNDARY_LINE = (
     "- 这种 `python -m` 直调只算 fallback，不得扩散成新的长期入口；现行 repo-local 入口仍以 "
     "`.venv/bin/...` 和 `.venv/bin/pre-commit ...` 为准。"
 )
+GOVERNANCE_SMOKE_EXPECTED_LINE = (
+    "- 命中 `workflow-only`、`pre-commit-only`，或出现 `Git 基线异常` / `本地环境异常` 时，"
+    f"最低 smoke 至少要显式执行 `{CHECK_LAYERING_BASELINE_COMMAND}`、"
+    f"`{CHECK_MODULARITY_STAGED_COMMAND} services/tgbot/usecases.py`、"
+    f"`{SCAN_SWALLOWED_EXCEPTIONS_STAGED_COMMAND} services/crawler/usecases.py`，"
+    "并验证 `.venv/bin/pre-commit run check-layering-baseline --all-files` 可达。"
+)
+GOVERNANCE_SCAN_CHANGED_ONLY_EXPECTED_LINE = (
+    f"- 可以使用 `{SCAN_SWALLOWED_EXCEPTIONS_BASE_COMMAND} --changed-only --brief`。"
+)
+GOVERNANCE_SCAN_EXPLICIT_PATHS_EXPECTED_LINE = (
+    f"- 对静默异常扫描使用 `{SCAN_SWALLOWED_EXCEPTIONS_BASE_COMMAND} --paths <显式目录>`。"
+)
+EXCEPTION_SCAN_TOOLING_INTRO_LINE = "使用扫描工具查找需要迁移的代码："
+EXCEPTION_SCAN_CHANGED_ONLY_INTRO_LINE = "只检查当前改动文件时，推荐使用："
+EXCEPTION_SCAN_GIT_BASELINE_INTRO_LINE = (
+    "如果出现 `git status` 大面积 `??`、`git ls-files` 明显异常、或者 linked worktree "
+    "元数据错位等`Git 基线异常`，就不要迷信 `--changed-only` 了。这时应该切到显式路径模式，"
+    "并优先覆盖 strict hotspot："
+)
+SCAN_SWALLOWED_EXCEPTIONS_CHANGED_ONLY_COMMAND = (
+    f"{SCAN_SWALLOWED_EXCEPTIONS_BASE_COMMAND} --changed-only --brief"
+)
+EXCEPTION_SCAN_PATHS_BLOCK_LINES = [
+    f"{SCAN_SWALLOWED_EXCEPTIONS_STAGED_COMMAND} \\",
+    "  tg_bot/features/cloud115 \\",
+    "  douban_hotlist \\",
+    "  application/usecases/share_resolver \\",
+    "  integrations/share115 \\",
+    "  notifier \\",
+    "  services/tgbot \\",
+    "  crawler \\",
+    "  admin",
+]
 
 REQUIRED_GUARDRAIL_SURFACE_OUTPUTS = [
     "workflow_surface",
@@ -344,6 +412,23 @@ def _read(path: Path) -> str:
 
 def _read_active_doc(doc_path: str) -> str:
     return _read(PROJECT_ROOT / doc_path)
+
+
+def _bash_block_lines_after(doc_path: Path, anchor_line: str) -> list[str]:
+    content = _read(doc_path)
+    anchor_index = content.index(anchor_line)
+    block_start = content.index("```bash", anchor_index)
+    block_end = content.index("```", block_start + len("```bash"))
+    block = content[block_start + len("```bash") : block_end]
+    return [line for line in block.strip().splitlines()]
+
+
+def _local_repo_hooks() -> dict[str, dict[str, Any]]:
+    config = _load_yaml(PRE_COMMIT_CONFIG)
+    for repo in config["repos"]:
+        if repo.get("repo") == "local":
+            return {hook["id"]: hook for hook in repo["hooks"]}
+    raise AssertionError("未找到 local hooks")
 
 
 def _doc_bound_controlled_markers() -> dict[str, list[str]]:
@@ -1054,6 +1139,10 @@ def test_ci_strategy_uses_repo_local_pre_commit_examples_and_paths_fallback() ->
     assert CI_REPO_LOCAL_PRECOMMIT_ENTRY_LINE in content
     assert CI_LOCAL_ENV_FALLBACK_LINE in content
     assert CI_GIT_BASELINE_PATHS_FALLBACK_LINE in content
+    assert _bash_block_lines_after(
+        CI_DOC,
+        CI_PRECOMMIT_BOOTSTRAP_INTRO_LINE,
+    ) == CI_PRECOMMIT_BOOTSTRAP_COMMANDS
     assert "\npre-commit install\n" not in content
     assert "\npre-commit run --all-files\n" not in content
     assert "PYTHONPATH=. python -m tools.check_layering" not in content
@@ -1065,6 +1154,11 @@ def test_governance_ledger_publishes_active_gate_fallback_smoke_boundary() -> No
     content = _read(GOVERNANCE_LEDGER)
     assert GOVERNANCE_ACTIVE_GATE_FALLBACK_BOUNDARY_LINE in content
     assert GOVERNANCE_WORKFLOW_PRECOMMIT_SMOKE_LINE in content
+    assert GOVERNANCE_SCAN_CHANGED_ONLY_LINE in content
+    assert GOVERNANCE_SCAN_EXPLICIT_PATHS_LINE in content
+    assert GOVERNANCE_WORKFLOW_PRECOMMIT_SMOKE_LINE == GOVERNANCE_SMOKE_EXPECTED_LINE
+    assert GOVERNANCE_SCAN_CHANGED_ONLY_LINE == GOVERNANCE_SCAN_CHANGED_ONLY_EXPECTED_LINE
+    assert GOVERNANCE_SCAN_EXPLICIT_PATHS_LINE == GOVERNANCE_SCAN_EXPLICIT_PATHS_EXPECTED_LINE
 
 
 def test_exception_handling_publishes_repo_local_env_failure_boundary() -> None:
@@ -1073,6 +1167,24 @@ def test_exception_handling_publishes_repo_local_env_failure_boundary() -> None:
     assert EXCEPTION_VENV_MISSING_LINE in content
     assert EXCEPTION_PYTHON_M_FALLBACK_LINE in content
     assert EXCEPTION_FALLBACK_BOUNDARY_LINE in content
+    assert _bash_block_lines_after(
+        EXCEPTION_HANDLING,
+        EXCEPTION_SCAN_TOOLING_INTRO_LINE,
+    ) == [SCAN_SWALLOWED_EXCEPTIONS_BASE_COMMAND]
+    assert _bash_block_lines_after(
+        EXCEPTION_HANDLING,
+        EXCEPTION_SCAN_CHANGED_ONLY_INTRO_LINE,
+    ) == [SCAN_SWALLOWED_EXCEPTIONS_CHANGED_ONLY_COMMAND]
+    assert _bash_block_lines_after(
+        EXCEPTION_HANDLING,
+        EXCEPTION_SCAN_GIT_BASELINE_INTRO_LINE,
+    ) == EXCEPTION_SCAN_PATHS_BLOCK_LINES
+
+
+def test_repo_local_hook_entries_match_task4_contract_truth_source() -> None:
+    hooks = _local_repo_hooks()
+    for hook_id, expected_entry in REPO_LOCAL_HOOK_ENTRY_CONTRACT.items():
+        assert hooks[hook_id]["entry"] == expected_entry, (hook_id, hooks[hook_id]["entry"])
 
 
 def test_ci_strategy_publishes_main_full_suite_routing_contract() -> None:
