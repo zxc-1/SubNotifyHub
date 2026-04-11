@@ -12,6 +12,48 @@ import yaml
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 CI_WORKFLOW = PROJECT_ROOT / ".github" / "workflows" / "ci.yml"
 
+CI_BACKGROUND_TEXT = "普通说明：这里先放一段背景。\n"
+GOVERNANCE_BACKGROUND_TEXT = "历史台账：这里先放一段背景。\n"
+
+CI_BASELINE_TRUTH_SOURCE_LINE = (
+    "- changed-file detect 会把 `tools/baselines/broad_exception_paths.txt` 标成 "
+    "`guardrail_truth_sources`，因此 broad-exception baseline-only 变更也会命中 "
+    "`tests / unit-fast` 的 contract guardrail step；纯 docs-only PR 仍按现有策略跳过。"
+    "若本地 Git 基线异常或命中条件不确定，必须做显式验证。"
+)
+CI_CONTRACT_GUARDRAIL_LINE = (
+    "- `Run contract guardrail tests (PR gate)` 需要显式覆盖 "
+    "`tests/contract/test_governance_guardrails_contract.py`、"
+    "`tests/contract/test_hotspot_guardrails_phase2_contract.py`、"
+    "`tests/contract/test_no_broad_exception_outside_boundaries.py`，"
+    "把治理护栏同步和 broad-exception baseline 一起锁进现行 PR gate。"
+)
+GOVERNANCE_ACTIVE_MERGE_GATE_LINE = (
+    "- 当前 active merge gate 仍是 strict hotspot bundle、复杂度门禁、分层门禁、"
+    "静默吞异常门、broad-exception contract 和热点同步 contract。"
+)
+GOVERNANCE_MACHINE_TRUTH_SOURCE_LINE = (
+    "- `tests/contract/test_no_broad_exception_outside_boundaries.py` 与 "
+    "`tools/baselines/broad_exception_paths.txt` 仍是 broad-exception 的机器真相源，"
+    "且该 contract 已进入 PR gate。"
+)
+GOVERNANCE_BASELINE_TRUTH_SOURCE_LINE = (
+    "- `tools/baselines/broad_exception_paths.txt` 属于 guardrail truth source；"
+    "即便 PR 只改这个 baseline 文件，`tests / unit-fast` 里的 contract "
+    "guardrail step 也必须照常运行。"
+)
+GOVERNANCE_CONTRACT_STEP_LINE = (
+    "- 现行 PR gate 的 CI contract step 必须显式运行 "
+    "`test_governance_guardrails_contract.py`、"
+    "`test_hotspot_guardrails_phase2_contract.py`、"
+    "`tests/contract/test_no_broad_exception_outside_boundaries.py`。"
+)
+GOVERNANCE_DOCS_ONLY_LOCK_LINE = (
+    "- 上述 broad-exception contract 虽已进入现行 PR gate contract step，"
+    "但该 step 只在 `python_code || ci_files` 命中时运行；`docs-only` 与 "
+    "`baseline-only` 变更不能默认享受这道自动锁门。"
+)
+
 ACTIVE_DOC_SECTION_MATRIX = {
     "docs/CI_LAYERED_STRATEGY.md": [
         "### 1) PR Gate：`.github/workflows/ci.yml`",
@@ -28,48 +70,32 @@ ACTIVE_DOC_SECTION_MATRIX = {
 CONTROLLED_DOC_FALLBACK_MARKERS = {
     "docs/CI_LAYERED_STRATEGY.md": [
         "### Layering truth source",
-        (
-            "- changed-file detect 会把 `tools/baselines/broad_exception_paths.txt` 标成 "
-            "`guardrail_truth_sources`，因此 broad-exception baseline-only 变更也会命中 "
-            "`tests / unit-fast` 的 contract guardrail step；纯 docs-only PR 仍按现有策略跳过。"
-            "若本地 Git 基线异常或命中条件不确定，必须做显式验证。"
-        ),
+        CI_BASELINE_TRUTH_SOURCE_LINE,
+        CI_CONTRACT_GUARDRAIL_LINE,
         "`check_layering.py is the only active merge gate.`",
         "`check_layering_imports.py stays offline until its rules match the live gate.`",
     ],
     "docs/GOVERNANCE_LEDGER.md": [
         "- 但“当前已生效门禁”仍以本台账和仓库现行 CI / pre-commit / contract 配置为准，不能把 rollout 目标态当成现状。",
-        "- 当前 active merge gate 仍是 strict hotspot bundle、复杂度门禁、分层门禁、静默吞异常门、broad-exception contract 和热点同步 contract。",
-        (
-            "- `tools/baselines/broad_exception_paths.txt` 属于 guardrail truth source；"
-            "即便 PR 只改这个 baseline 文件，`tests / unit-fast` 里的 contract "
-            "guardrail step 也必须照常运行。"
-        ),
-        (
-            "- 现行 PR gate 的 CI contract step 必须显式运行 "
-            "`test_governance_guardrails_contract.py`、"
-            "`test_hotspot_guardrails_phase2_contract.py`、"
-            "`tests/contract/test_no_broad_exception_outside_boundaries.py`。"
-        ),
-        (
-            "- 上述 broad-exception contract 虽已进入现行 PR gate contract step，"
-            "但该 step 只在 `python_code || ci_files` 命中时运行；`docs-only` 与 "
-            "`baseline-only` 变更不能默认享受这道自动锁门。"
-        ),
+        GOVERNANCE_ACTIVE_MERGE_GATE_LINE,
+        GOVERNANCE_MACHINE_TRUTH_SOURCE_LINE,
+        GOVERNANCE_BASELINE_TRUTH_SOURCE_LINE,
+        GOVERNANCE_CONTRACT_STEP_LINE,
+        GOVERNANCE_DOCS_ONLY_LOCK_LINE,
     ],
 }
 
 GENERIC_FALSE_POSITIVE_CASES = [
     pytest.param(
         "docs/CI_LAYERED_STRATEGY.md",
-        "普通说明：这里先放一段背景。\n",
-        "普通说明：这里先放一段背景。\n这里是现行流程的历史说明，只是提到 truth source，不代表受控条款。\n",
+        CI_BACKGROUND_TEXT,
+        CI_BACKGROUND_TEXT + "这里是现行流程的历史说明，只是提到 truth source，不代表受控条款。\n",
         id="ci-strategy-generic-terms-do-not-upgrade",
     ),
     pytest.param(
         "docs/GOVERNANCE_LEDGER.md",
-        "历史台账：这里先放一段背景。\n",
-        "历史台账：这里先放一段背景。\n这里补一段当前已生效门禁和 guardrail truth source 的历史背景，不是现行事实条目。\n",
+        GOVERNANCE_BACKGROUND_TEXT,
+        GOVERNANCE_BACKGROUND_TEXT + "这里补一段当前已生效门禁和 guardrail truth source 的历史背景，不是现行事实条目。\n",
         id="governance-ledger-generic-terms-do-not-upgrade",
     ),
 ]
@@ -77,54 +103,63 @@ GENERIC_FALSE_POSITIVE_CASES = [
 CONTROLLED_DOC_PATCH_CASES = [
     pytest.param(
         "docs/CI_LAYERED_STRATEGY.md",
-        "普通说明：这里先放一段背景。\n",
-        "普通说明：这里先放一段背景。\n### 1) PR Gate：`.github/workflows/ci.yml`\n",
+        CI_BACKGROUND_TEXT,
+        CI_BACKGROUND_TEXT + "### 1) PR Gate：`.github/workflows/ci.yml`\n",
         id="ci-strategy-controlled-heading-upgrades",
     ),
     pytest.param(
         "docs/CI_LAYERED_STRATEGY.md",
-        "普通说明：这里先放一段背景。\n",
-        (
-            "普通说明：这里先放一段背景。\n"
-            "- changed-file detect 会把 `tools/baselines/broad_exception_paths.txt` 标成 "
-            "`guardrail_truth_sources`，因此 broad-exception baseline-only 变更也会命中 "
-            "`tests / unit-fast` 的 contract guardrail step；纯 docs-only PR 仍按现有策略跳过。"
-            "若本地 Git 基线异常或命中条件不确定，必须做显式验证。\n"
-        ),
+        CI_BACKGROUND_TEXT,
+        CI_BACKGROUND_TEXT + CI_BASELINE_TRUTH_SOURCE_LINE + "\n",
         id="ci-strategy-live-truth-source-line-upgrades",
     ),
     pytest.param(
         "docs/CI_LAYERED_STRATEGY.md",
-        "普通说明：这里先放一段背景。\n",
-        "普通说明：这里先放一段背景。\n`check_layering.py is the only active merge gate.`\n",
+        CI_BACKGROUND_TEXT,
+        CI_BACKGROUND_TEXT + CI_CONTRACT_GUARDRAIL_LINE + "\n",
+        id="ci-strategy-contract-step-line-upgrades",
+    ),
+    pytest.param(
+        "docs/CI_LAYERED_STRATEGY.md",
+        CI_BACKGROUND_TEXT,
+        CI_BACKGROUND_TEXT + "`check_layering.py is the only active merge gate.`\n",
         id="ci-strategy-controlled-fallback-upgrades",
     ),
     pytest.param(
         "docs/GOVERNANCE_LEDGER.md",
-        "历史台账：这里先放一段背景。\n",
-        "历史台账：这里先放一段背景。\n## strict hotspot bundle\n",
+        GOVERNANCE_BACKGROUND_TEXT,
+        GOVERNANCE_BACKGROUND_TEXT + "## strict hotspot bundle\n",
         id="governance-ledger-controlled-heading-upgrades",
     ),
     pytest.param(
         "docs/GOVERNANCE_LEDGER.md",
-        "历史台账：这里先放一段背景。\n",
-        (
-            "历史台账：这里先放一段背景。\n"
-            "- 当前 active merge gate 仍是 strict hotspot bundle、复杂度门禁、分层门禁、"
-            "静默吞异常门、broad-exception contract 和热点同步 contract。\n"
-        ),
+        GOVERNANCE_BACKGROUND_TEXT,
+        GOVERNANCE_BACKGROUND_TEXT + GOVERNANCE_ACTIVE_MERGE_GATE_LINE + "\n",
         id="governance-ledger-live-fact-line-upgrades",
     ),
     pytest.param(
         "docs/GOVERNANCE_LEDGER.md",
-        "历史台账：这里先放一段背景。\n",
-        (
-            "历史台账：这里先放一段背景。\n"
-            "- `tools/baselines/broad_exception_paths.txt` 属于 guardrail truth source；"
-            "即便 PR 只改这个 baseline 文件，`tests / unit-fast` 里的 contract "
-            "guardrail step 也必须照常运行。\n"
-        ),
+        GOVERNANCE_BACKGROUND_TEXT,
+        GOVERNANCE_BACKGROUND_TEXT + GOVERNANCE_MACHINE_TRUTH_SOURCE_LINE + "\n",
+        id="governance-ledger-machine-truth-source-line-upgrades",
+    ),
+    pytest.param(
+        "docs/GOVERNANCE_LEDGER.md",
+        GOVERNANCE_BACKGROUND_TEXT,
+        GOVERNANCE_BACKGROUND_TEXT + GOVERNANCE_BASELINE_TRUTH_SOURCE_LINE + "\n",
         id="governance-ledger-controlled-fallback-upgrades",
+    ),
+    pytest.param(
+        "docs/CI_LAYERED_STRATEGY.md",
+        CI_BACKGROUND_TEXT + CI_CONTRACT_GUARDRAIL_LINE + "\n",
+        CI_BACKGROUND_TEXT,
+        id="ci-strategy-delete-controlled-line-upgrades",
+    ),
+    pytest.param(
+        "docs/GOVERNANCE_LEDGER.md",
+        GOVERNANCE_BACKGROUND_TEXT + GOVERNANCE_MACHINE_TRUTH_SOURCE_LINE + "\n",
+        GOVERNANCE_BACKGROUND_TEXT + "这里补一条普通备注，不属于受控条款。\n",
+        id="governance-ledger-replace-controlled-line-upgrades",
     ),
 ]
 
