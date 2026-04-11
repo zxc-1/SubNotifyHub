@@ -138,8 +138,14 @@ PYTHONPATH=. python -m tools.check_modularity --paths \
 
 执行内容：
 
-- 全量 `pytest -q`
+- merge 后按 changed-file detect 生成的目标集运行 `pytest`
+- `tests-only` 场景会按 suite 粒度路由：只改 `tests/unit/*` 跑 unit，只改 `tests/integration/*` 跑 integration，只改 `tests/contract/*` 跑 contract，只改 `tests/property/*` 跑 property。
+- `workflow_dispatch` 且 `force_full=true` 时才提升为更广覆盖的全量回归
 - 失败时上传 `.pytest_cache`
+
+说明：
+
+- Main Full 只是 merge 后的广覆盖回归，不是第二套 merge gate；PR 是否可合并仍以 `CI / PR Gate` 为准。
 
 ### 3) Nightly Regression：`.github/workflows/ci-nightly.yml`
 

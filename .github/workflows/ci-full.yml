@@ -88,6 +88,8 @@ jobs:
           touched_integration_surface=false
           touched_core=false
 
+          touched_unit_tests=false
+          touched_integration_tests=false
           touched_contract_tests=false
           touched_property_tests=false
 
@@ -117,6 +119,12 @@ jobs:
 
             case "$f" in
               tests/*) touched_tests=true ;;
+            esac
+
+            case "$f" in
+              tests/integration/*) touched_integration_tests=true ;;
+              tests/contract/*|tests/property/*|tests/test_*properties*.py) ;;
+              tests/*) touched_unit_tests=true ;;
             esac
 
             case "$f" in
@@ -165,9 +173,10 @@ jobs:
             else
               # tests-only change: run the relevant suite(s)
               if [[ "$tests_only" == "true" ]]; then
-                run_unit=true
-                # run integration if integration tests touched
-                if [[ "$touched_tests" == "true" && "$touched_integration_surface" == "true" ]]; then
+                if [[ "$touched_unit_tests" == "true" ]]; then
+                  run_unit=true
+                fi
+                if [[ "$touched_integration_tests" == "true" ]]; then
                   run_integration=true
                 fi
                 if [[ "$touched_contract_tests" == "true" ]]; then

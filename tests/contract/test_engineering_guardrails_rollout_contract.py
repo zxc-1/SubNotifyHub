@@ -11,6 +11,7 @@ import yaml
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 CI_WORKFLOW = PROJECT_ROOT / ".github" / "workflows" / "ci.yml"
+CI_FULL_WORKFLOW = PROJECT_ROOT / ".github" / "workflows" / "ci-full.yml"
 CI_DOC = PROJECT_ROOT / "docs" / "CI_LAYERED_STRATEGY.md"
 GOVERNANCE_LEDGER = PROJECT_ROOT / "docs" / "GOVERNANCE_LEDGER.md"
 
@@ -85,6 +86,15 @@ GOVERNANCE_LEGACY_PYTHON_OR_CI_FILES_RULE_LINE = (
     "- 上述 broad-exception contract 虽已进入现行 PR gate contract step，"
     "但该 step 只在 `python_code || ci_files` 命中时运行；`docs-only` 与 "
     "`baseline-only` 变更不能默认享受这道自动锁门。"
+)
+MAIN_FULL_SUITE_ROUTING_LINE = (
+    "- `tests-only` 场景会按 suite 粒度路由：只改 `tests/unit/*` 跑 unit，"
+    "只改 `tests/integration/*` 跑 integration，只改 `tests/contract/*` 跑 contract，"
+    "只改 `tests/property/*` 跑 property。"
+)
+MAIN_FULL_NOT_A_MERGE_GATE_LINE = (
+    "- Main Full 只是 merge 后的广覆盖回归，不是第二套 merge gate；PR 是否可合并仍以 "
+    "`CI / PR Gate` 为准。"
 )
 
 REQUIRED_GUARDRAIL_VOCABULARY = [
@@ -317,6 +327,10 @@ def _detect_run_script() -> str:
     return _detect_step(_load_yaml(CI_WORKFLOW))["run"]
 
 
+def _ci_full_detect_run_script() -> str:
+    return _detect_step(_load_yaml(CI_FULL_WORKFLOW))["run"]
+
+
 def _case_branch(run_script: str, path: str) -> str:
     lines = run_script.splitlines()
     branch_lines: list[str] = []
@@ -372,6 +386,18 @@ def _render_detect_script(base_sha: str, head_sha: str) -> str:
         + "\n"
         + run_script.replace("${{ github.event.pull_request.base.sha }}", base_sha).replace(
             "${{ github.event.pull_request.head.sha }}",
+            head_sha,
+        )
+    )
+
+
+def _render_ci_full_detect_script(before_sha: str, head_sha: str) -> str:
+    run_script = _ci_full_detect_run_script()
+    return (
+        MAPFILE_COMPAT_SHIM
+        + "\n"
+        + run_script.replace("${{ github.event.before }}", before_sha).replace(
+            "${{ github.sha }}",
             head_sha,
         )
     )
@@ -436,6 +462,153 @@ def _run_detect_step_for_doc_patch(
     head_text: str,
 ) -> tuple[subprocess.CompletedProcess[str], dict[str, str]]:
     return _run_detect_step_for_changed_files({doc_path: (base_text, head_text)})
+
+
+def _run_ci_full_detect_step_for_changed_files(
+    file_changes: dict[str, tuple[str, str]],
+) -> tuple[subprocess.CompletedProcess[str], dict[str, str]]:
+    with TemporaryDirectory() as tmpdir:
+        repo = Path(tmpdir)
+        output_file = repo / "github_output.txt"
+
+        _git(repo, "init")
+        _git(repo, "config", "user.name", "Contract Bot")
+        _git(repo, "config", "user.email", "contract-bot@example.com")
+
+        for relative_path, (base_text, _) in file_changes.items():
+            target = repo / relative_path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(base_text, encoding="utf-8")
+
+        _git(repo, "add", "--all")
+        _git(repo, "commit", "-m", "base")
+        before_sha = _git(repo, "rev-parse", "HEAD").stdout.strip()
+
+        for relative_path, (_, head_text) in file_changes.items():
+            target = repo / relative_path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(head_text, encoding="utf-8")
+
+        _git(repo, "add", "--all")
+        _git(repo, "commit", "-m", "head")
+        head_sha = _git(repo, "rev-parse", "HEAD").stdout.strip()
+
+        output_file.write_text("", encoding="utf-8")
+        env = os.environ.copy()
+        env.update(
+            {
+                "GITHUB_EVENT_NAME": "push",
+                "GITHUB_OUTPUT": str(output_file),
+            }
+        )
+        result = subprocess.run(
+            ["bash", "-c", _render_ci_full_detect_script(before_sha, head_sha)],
+            cwd=repo,
+            capture_output=True,
+            text=True,
+            env=env,
+        )
+
+        outputs = {}
+        for line in output_file.read_text(encoding="utf-8").splitlines():
+            key, value = line.split("=", 1)
+            outputs[key] = value
+
+    return result, outputs
+
+
+CI_FULL_TESTS_ONLY_ROUTING_CASES = [
+    pytest.param(
+        {"tests/unit/test_main_full_unit_only.py": ("def test_old():\n    assert True\n", "def test_new():\n    assert True\n")},
+        {
+            "docs_only": "false",
+            "ci_only": "false",
+            "tests_only": "true",
+            "run_lint": "true",
+            "run_unit": "true",
+            "run_integration": "false",
+            "run_contract": "false",
+            "run_property": "false",
+        },
+        id="unit-suite-only",
+    ),
+    pytest.param(
+        {
+            "tests/test_main_full_root_level.py": (
+                "def test_old():\n    assert True\n",
+                "def test_new():\n    assert True\n",
+            )
+        },
+        {
+            "docs_only": "false",
+            "ci_only": "false",
+            "tests_only": "true",
+            "run_lint": "true",
+            "run_unit": "true",
+            "run_integration": "false",
+            "run_contract": "false",
+            "run_property": "false",
+        },
+        id="root-level-tests-default-to-unit",
+    ),
+    pytest.param(
+        {
+            "tests/integration/test_main_full_integration_only.py": (
+                "def test_old():\n    assert True\n",
+                "def test_new():\n    assert True\n",
+            )
+        },
+        {
+            "docs_only": "false",
+            "ci_only": "false",
+            "tests_only": "true",
+            "run_lint": "true",
+            "run_unit": "false",
+            "run_integration": "true",
+            "run_contract": "false",
+            "run_property": "false",
+        },
+        id="integration-suite-only",
+    ),
+    pytest.param(
+        {
+            "tests/contract/test_main_full_contract_only.py": (
+                "def test_old():\n    assert True\n",
+                "def test_new():\n    assert True\n",
+            )
+        },
+        {
+            "docs_only": "false",
+            "ci_only": "false",
+            "tests_only": "true",
+            "run_lint": "true",
+            "run_unit": "false",
+            "run_integration": "false",
+            "run_contract": "true",
+            "run_property": "false",
+        },
+        id="contract-suite-only",
+    ),
+    pytest.param(
+        {
+            "tests/property/test_main_full_property_only.py": (
+                "def test_old():\n    assert True\n",
+                "def test_new():\n    assert True\n",
+            )
+        },
+        {
+            "docs_only": "false",
+            "ci_only": "false",
+            "tests_only": "true",
+            "run_lint": "true",
+            "run_unit": "false",
+            "run_integration": "false",
+            "run_contract": "false",
+            "run_property": "true",
+        },
+        id="property-suite-only",
+    ),
+]
 
 
 GUARDRAIL_SURFACE_EXECUTION_CASES = [
@@ -570,6 +743,12 @@ def test_engineering_docs_publish_accumulated_truth_source_surface_rule() -> Non
         ), doc_path.name
 
 
+def test_ci_strategy_publishes_main_full_suite_routing_contract() -> None:
+    content = _read(CI_DOC)
+    assert MAIN_FULL_NOT_A_MERGE_GATE_LINE in content
+    assert MAIN_FULL_SUITE_ROUTING_LINE in content
+
+
 def test_governance_ledger_does_not_publish_legacy_python_or_ci_files_rule() -> None:
     content = _read(GOVERNANCE_LEDGER)
     assert GOVERNANCE_LEGACY_PYTHON_OR_CI_FILES_RULE_LINE not in content
@@ -664,3 +843,16 @@ def test_pr_gate_contract_step_includes_engineering_rollout_contract() -> None:
         "Run contract guardrail tests (PR gate)",
     )["run"]
     assert "tests/contract/test_engineering_guardrails_rollout_contract.py" in run_script
+
+
+@pytest.mark.parametrize(("file_changes", "expected_outputs"), CI_FULL_TESTS_ONLY_ROUTING_CASES)
+def test_ci_full_routes_tests_only_changes_to_the_correct_suite(
+    file_changes: dict[str, tuple[str, str]],
+    expected_outputs: dict[str, str],
+) -> None:
+    result, outputs = _run_ci_full_detect_step_for_changed_files(file_changes)
+
+    assert result.returncode == 0, result.stderr or result.stdout
+
+    for key, expected in expected_outputs.items():
+        assert outputs[key] == expected, (key, expected, outputs)
