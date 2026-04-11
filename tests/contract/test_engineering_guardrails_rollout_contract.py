@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import shlex
 import subprocess
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -91,6 +92,10 @@ MAIN_FULL_SUITE_ROUTING_LINE = (
     "- `tests-only` 场景会按 suite 粒度路由：只改 `tests/unit/*` 跑 unit，"
     "只改 `tests/integration/*` 跑 integration，只改 `tests/contract/*` 跑 contract，"
     "只改 `tests/property/*` 跑 property。"
+)
+MAIN_FULL_ROOT_LEVEL_TESTS_LINE = (
+    "- 根级 `tests/*.py` 默认按 unit 文件直跑；根级 `tests/test_*properties*.py` "
+    "按 property 文件直跑。"
 )
 MAIN_FULL_NOT_A_MERGE_GATE_LINE = (
     "- Main Full 只是 merge 后的广覆盖回归，不是第二套 merge gate；PR 是否可合并仍以 "
@@ -331,6 +336,10 @@ def _ci_full_detect_run_script() -> str:
     return _detect_step(_load_yaml(CI_FULL_WORKFLOW))["run"]
 
 
+def _ci_full_build_command_run_script() -> str:
+    return _named_step(_job(_load_yaml(CI_FULL_WORKFLOW), "tests"), "Build pytest command")["run"]
+
+
 def _case_branch(run_script: str, path: str) -> str:
     lines = run_script.splitlines()
     branch_lines: list[str] = []
@@ -401,6 +410,30 @@ def _render_ci_full_detect_script(before_sha: str, head_sha: str) -> str:
             head_sha,
         )
     )
+
+
+def _render_ci_full_build_command_script(detect_outputs: dict[str, str]) -> str:
+    run_script = _ci_full_build_command_run_script()
+    replacements = {
+        "${{ needs.changes.outputs.tests_only }}": detect_outputs["tests_only"],
+        "${{ needs.changes.outputs.run_unit }}": detect_outputs["run_unit"],
+        "${{ needs.changes.outputs.run_integration }}": detect_outputs["run_integration"],
+        "${{ needs.changes.outputs.run_contract }}": detect_outputs["run_contract"],
+        "${{ needs.changes.outputs.run_property }}": detect_outputs["run_property"],
+        "${{ needs.changes.outputs.unit_pytest_targets }}": detect_outputs.get("unit_pytest_targets", ""),
+        "${{ needs.changes.outputs.integration_pytest_targets }}": detect_outputs.get(
+            "integration_pytest_targets", ""
+        ),
+        "${{ needs.changes.outputs.contract_pytest_targets }}": detect_outputs.get(
+            "contract_pytest_targets", ""
+        ),
+        "${{ needs.changes.outputs.property_pytest_targets }}": detect_outputs.get(
+            "property_pytest_targets", ""
+        ),
+    }
+    for source, target in replacements.items():
+        run_script = run_script.replace(source, target)
+    return run_script
 
 
 def _run_detect_step_for_changed_files(
@@ -517,6 +550,88 @@ def _run_ci_full_detect_step_for_changed_files(
     return result, outputs
 
 
+def _run_ci_full_detect_and_build_steps_for_changed_files(
+    file_changes: dict[str, tuple[str, str]],
+) -> tuple[
+    subprocess.CompletedProcess[str],
+    dict[str, str],
+    subprocess.CompletedProcess[str],
+    dict[str, str],
+]:
+    with TemporaryDirectory() as tmpdir:
+        repo = Path(tmpdir)
+        detect_output_file = repo / "github_detect_output.txt"
+        plan_output_file = repo / "github_plan_output.txt"
+
+        _git(repo, "init")
+        _git(repo, "config", "user.name", "Contract Bot")
+        _git(repo, "config", "user.email", "contract-bot@example.com")
+
+        for relative_path, (base_text, _) in file_changes.items():
+            target = repo / relative_path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(base_text, encoding="utf-8")
+
+        _git(repo, "add", "--all")
+        _git(repo, "commit", "-m", "base")
+        before_sha = _git(repo, "rev-parse", "HEAD").stdout.strip()
+
+        for relative_path, (_, head_text) in file_changes.items():
+            target = repo / relative_path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(head_text, encoding="utf-8")
+
+        _git(repo, "add", "--all")
+        _git(repo, "commit", "-m", "head")
+        head_sha = _git(repo, "rev-parse", "HEAD").stdout.strip()
+
+        detect_output_file.write_text("", encoding="utf-8")
+        detect_env = os.environ.copy()
+        detect_env.update(
+            {
+                "GITHUB_EVENT_NAME": "push",
+                "GITHUB_OUTPUT": str(detect_output_file),
+            }
+        )
+        detect_result = subprocess.run(
+            ["bash", "-c", _render_ci_full_detect_script(before_sha, head_sha)],
+            cwd=repo,
+            capture_output=True,
+            text=True,
+            env=detect_env,
+        )
+        detect_outputs = {}
+        for line in detect_output_file.read_text(encoding="utf-8").splitlines():
+            key, value = line.split("=", 1)
+            detect_outputs[key] = value
+
+        plan_output_file.write_text("", encoding="utf-8")
+        plan_env = os.environ.copy()
+        plan_env.update(
+            {
+                "FORCE_FULL": "false",
+                "GITHUB_OUTPUT": str(plan_output_file),
+            }
+        )
+        plan_result = subprocess.run(
+            ["bash", "-c", _render_ci_full_build_command_script(detect_outputs)],
+            cwd=repo,
+            capture_output=True,
+            text=True,
+            env=plan_env,
+        )
+        plan_outputs = {}
+        for line in plan_output_file.read_text(encoding="utf-8").splitlines():
+            key, value = line.split("=", 1)
+            plan_outputs[key] = value
+
+    return detect_result, detect_outputs, plan_result, plan_outputs
+
+
+def _pytest_targets_from_command(command: str) -> list[str]:
+    return [token for token in shlex.split(command) if token == "pytest" or not token.startswith("-")][1:]
+
+
 CI_FULL_TESTS_ONLY_ROUTING_CASES = [
     pytest.param(
         {"tests/unit/test_main_full_unit_only.py": ("def test_old():\n    assert True\n", "def test_new():\n    assert True\n")},
@@ -530,11 +645,12 @@ CI_FULL_TESTS_ONLY_ROUTING_CASES = [
             "run_contract": "false",
             "run_property": "false",
         },
+        ["tests/unit"],
         id="unit-suite-only",
     ),
     pytest.param(
         {
-            "tests/test_main_full_root_level.py": (
+            "tests/test_crawler_state_contract.py": (
                 "def test_old():\n    assert True\n",
                 "def test_new():\n    assert True\n",
             )
@@ -549,7 +665,8 @@ CI_FULL_TESTS_ONLY_ROUTING_CASES = [
             "run_contract": "false",
             "run_property": "false",
         },
-        id="root-level-tests-default-to-unit",
+        ["tests/test_crawler_state_contract.py"],
+        id="root-level-unit-file-runs-directly",
     ),
     pytest.param(
         {
@@ -568,6 +685,7 @@ CI_FULL_TESTS_ONLY_ROUTING_CASES = [
             "run_contract": "false",
             "run_property": "false",
         },
+        ["tests/integration"],
         id="integration-suite-only",
     ),
     pytest.param(
@@ -587,6 +705,7 @@ CI_FULL_TESTS_ONLY_ROUTING_CASES = [
             "run_contract": "true",
             "run_property": "false",
         },
+        ["tests/contract"],
         id="contract-suite-only",
     ),
     pytest.param(
@@ -606,7 +725,28 @@ CI_FULL_TESTS_ONLY_ROUTING_CASES = [
             "run_contract": "false",
             "run_property": "true",
         },
+        ["tests/property"],
         id="property-suite-only",
+    ),
+    pytest.param(
+        {
+            "tests/test_api_response_properties.py": (
+                "def test_old():\n    assert True\n",
+                "def test_new():\n    assert True\n",
+            )
+        },
+        {
+            "docs_only": "false",
+            "ci_only": "false",
+            "tests_only": "true",
+            "run_lint": "true",
+            "run_unit": "false",
+            "run_integration": "false",
+            "run_contract": "false",
+            "run_property": "true",
+        },
+        ["tests/test_api_response_properties.py"],
+        id="root-level-property-file-runs-directly",
     ),
 ]
 
@@ -747,6 +887,7 @@ def test_ci_strategy_publishes_main_full_suite_routing_contract() -> None:
     content = _read(CI_DOC)
     assert MAIN_FULL_NOT_A_MERGE_GATE_LINE in content
     assert MAIN_FULL_SUITE_ROUTING_LINE in content
+    assert MAIN_FULL_ROOT_LEVEL_TESTS_LINE in content
 
 
 def test_governance_ledger_does_not_publish_legacy_python_or_ci_files_rule() -> None:
@@ -845,14 +986,34 @@ def test_pr_gate_contract_step_includes_engineering_rollout_contract() -> None:
     assert "tests/contract/test_engineering_guardrails_rollout_contract.py" in run_script
 
 
-@pytest.mark.parametrize(("file_changes", "expected_outputs"), CI_FULL_TESTS_ONLY_ROUTING_CASES)
+@pytest.mark.parametrize(
+    ("file_changes", "expected_outputs", "expected_targets"),
+    CI_FULL_TESTS_ONLY_ROUTING_CASES,
+)
 def test_ci_full_routes_tests_only_changes_to_the_correct_suite(
     file_changes: dict[str, tuple[str, str]],
     expected_outputs: dict[str, str],
+    expected_targets: list[str],
 ) -> None:
-    result, outputs = _run_ci_full_detect_step_for_changed_files(file_changes)
+    detect_result, outputs, plan_result, plan_outputs = _run_ci_full_detect_and_build_steps_for_changed_files(
+        file_changes
+    )
 
-    assert result.returncode == 0, result.stderr or result.stdout
+    assert detect_result.returncode == 0, detect_result.stderr or detect_result.stdout
 
     for key, expected in expected_outputs.items():
         assert outputs[key] == expected, (key, expected, outputs)
+
+    assert plan_result.returncode == 0, plan_result.stderr or plan_result.stdout
+    assert "cmd" in plan_outputs, plan_outputs
+    assert "cmd_strict" in plan_outputs, plan_outputs
+
+    cmd_targets = _pytest_targets_from_command(plan_outputs["cmd"])
+    strict_targets = _pytest_targets_from_command(plan_outputs["cmd_strict"])
+
+    assert cmd_targets == expected_targets, (cmd_targets, expected_targets, plan_outputs["cmd"])
+    assert strict_targets == expected_targets, (
+        strict_targets,
+        expected_targets,
+        plan_outputs["cmd_strict"],
+    )

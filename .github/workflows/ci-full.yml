@@ -30,6 +30,10 @@ jobs:
       run_integration: ${{ steps.detect.outputs.run_integration }}
       run_contract: ${{ steps.detect.outputs.run_contract }}
       run_property: ${{ steps.detect.outputs.run_property }}
+      unit_pytest_targets: ${{ steps.detect.outputs.unit_pytest_targets }}
+      integration_pytest_targets: ${{ steps.detect.outputs.integration_pytest_targets }}
+      contract_pytest_targets: ${{ steps.detect.outputs.contract_pytest_targets }}
+      property_pytest_targets: ${{ steps.detect.outputs.property_pytest_targets }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -52,6 +56,10 @@ jobs:
             echo "run_integration=true" >> "$GITHUB_OUTPUT"
             echo "run_contract=true" >> "$GITHUB_OUTPUT"
             echo "run_property=true" >> "$GITHUB_OUTPUT"
+            echo "unit_pytest_targets=tests/unit" >> "$GITHUB_OUTPUT"
+            echo "integration_pytest_targets=tests/integration" >> "$GITHUB_OUTPUT"
+            echo "contract_pytest_targets=tests/contract" >> "$GITHUB_OUTPUT"
+            echo "property_pytest_targets=tests/property" >> "$GITHUB_OUTPUT"
             exit 0
           fi
 
@@ -74,6 +82,10 @@ jobs:
             echo "run_integration=true" >> "$GITHUB_OUTPUT"
             echo "run_contract=true" >> "$GITHUB_OUTPUT"
             echo "run_property=true" >> "$GITHUB_OUTPUT"
+            echo "unit_pytest_targets=tests/unit" >> "$GITHUB_OUTPUT"
+            echo "integration_pytest_targets=tests/integration" >> "$GITHUB_OUTPUT"
+            echo "contract_pytest_targets=tests/contract" >> "$GITHUB_OUTPUT"
+            echo "property_pytest_targets=tests/property" >> "$GITHUB_OUTPUT"
             exit 0
           fi
 
@@ -92,6 +104,12 @@ jobs:
           touched_integration_tests=false
           touched_contract_tests=false
           touched_property_tests=false
+
+          touched_unit_suite_dir=false
+          touched_property_suite_dir=false
+
+          root_level_unit_targets=()
+          root_level_property_targets=()
 
           for f in "${changed_files[@]}"; do
             # docs only
@@ -122,9 +140,27 @@ jobs:
             esac
 
             case "$f" in
-              tests/integration/*) touched_integration_tests=true ;;
-              tests/contract/*|tests/property/*|tests/test_*properties*.py) ;;
-              tests/*) touched_unit_tests=true ;;
+              tests/integration/*)
+                touched_integration_tests=true
+                ;;
+              tests/contract/*)
+                touched_contract_tests=true
+                ;;
+              tests/property/*)
+                touched_property_tests=true
+                touched_property_suite_dir=true
+                ;;
+              tests/test_*properties*.py)
+                touched_property_tests=true
+                root_level_property_targets+=("$f")
+                ;;
+              tests/*)
+                touched_unit_tests=true
+                case "$f" in
+                  tests/unit/*) touched_unit_suite_dir=true ;;
+                  *) root_level_unit_targets+=("$f") ;;
+                esac
+                ;;
             esac
 
             case "$f" in
@@ -133,11 +169,6 @@ jobs:
 
             case "$f" in
               pyproject.toml|requirements/*|Dockerfile|docker-compose.yaml) touched_deps=true ;;
-            esac
-
-            case "$f" in
-              tests/contract/*) touched_contract_tests=true ;;
-              tests/property/*|tests/test_*properties*.py) touched_property_tests=true ;;
             esac
 
             # "integration surface": areas that typically need integration coverage
@@ -214,6 +245,49 @@ jobs:
           echo "run_integration=$run_integration" >> "$GITHUB_OUTPUT"
           echo "run_contract=$run_contract" >> "$GITHUB_OUTPUT"
           echo "run_property=$run_property" >> "$GITHUB_OUTPUT"
+          unit_pytest_targets=()
+          integration_pytest_targets=()
+          contract_pytest_targets=()
+          property_pytest_targets=()
+
+          if [[ "$run_unit" == "true" ]]; then
+            if [[ "$tests_only" == "true" ]]; then
+              if [[ "$touched_unit_suite_dir" == "true" ]]; then
+                unit_pytest_targets+=(tests/unit)
+              fi
+              unit_pytest_targets+=("${root_level_unit_targets[@]-}")
+            else
+              unit_pytest_targets+=(tests/unit)
+            fi
+          fi
+
+          if [[ "$run_integration" == "true" ]]; then
+            integration_pytest_targets+=(tests/integration)
+          fi
+
+          if [[ "$run_contract" == "true" ]]; then
+            contract_pytest_targets+=(tests/contract)
+          fi
+
+          if [[ "$run_property" == "true" ]]; then
+            if [[ "$tests_only" == "true" ]]; then
+              if [[ "$touched_property_suite_dir" == "true" ]]; then
+                property_pytest_targets+=(tests/property)
+              fi
+              property_pytest_targets+=("${root_level_property_targets[@]-}")
+            else
+              property_pytest_targets+=(tests/property)
+            fi
+          fi
+
+          printf -v unit_targets_str '%s ' "${unit_pytest_targets[@]-}"
+          printf -v integration_targets_str '%s ' "${integration_pytest_targets[@]-}"
+          printf -v contract_targets_str '%s ' "${contract_pytest_targets[@]-}"
+          printf -v property_targets_str '%s ' "${property_pytest_targets[@]-}"
+          echo "unit_pytest_targets=${unit_targets_str% }" >> "$GITHUB_OUTPUT"
+          echo "integration_pytest_targets=${integration_targets_str% }" >> "$GITHUB_OUTPUT"
+          echo "contract_pytest_targets=${contract_targets_str% }" >> "$GITHUB_OUTPUT"
+          echo "property_pytest_targets=${property_targets_str% }" >> "$GITHUB_OUTPUT"
 
   lint:
     name: lint / format
@@ -289,17 +363,25 @@ jobs:
           args=(pytest -ra --durations=20)
           targets=()
 
+          append_targets() {
+            local raw_targets="$1"
+            local target
+            for target in $raw_targets; do
+              targets+=("$target")
+            done
+          }
+
           if [[ "${{ needs.changes.outputs.run_unit }}" == "true" ]]; then
-            targets+=(tests/unit)
+            append_targets "${{ needs.changes.outputs.unit_pytest_targets }}"
           fi
           if [[ "${{ needs.changes.outputs.run_integration }}" == "true" ]]; then
-            targets+=(tests/integration)
+            append_targets "${{ needs.changes.outputs.integration_pytest_targets }}"
           fi
           if [[ "${{ needs.changes.outputs.run_contract }}" == "true" ]]; then
-            targets+=(tests/contract)
+            append_targets "${{ needs.changes.outputs.contract_pytest_targets }}"
           fi
           if [[ "${{ needs.changes.outputs.run_property }}" == "true" ]]; then
-            targets+=(tests/property)
+            append_targets "${{ needs.changes.outputs.property_pytest_targets }}"
           fi
 
           if [[ ${#targets[@]} -eq 0 ]]; then
