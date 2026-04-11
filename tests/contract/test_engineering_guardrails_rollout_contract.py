@@ -184,6 +184,21 @@ def _read(path: Path) -> str:
     return path.read_text(encoding="utf-8")
 
 
+def _read_active_doc(doc_path: str) -> str:
+    return _read(PROJECT_ROOT / doc_path)
+
+
+def _doc_bound_controlled_markers() -> dict[str, list[str]]:
+    doc_paths = dict.fromkeys([*ACTIVE_DOC_SECTION_MATRIX, *CONTROLLED_DOC_FALLBACK_MARKERS])
+    return {
+        doc_path: [
+            *ACTIVE_DOC_SECTION_MATRIX.get(doc_path, []),
+            *CONTROLLED_DOC_FALLBACK_MARKERS.get(doc_path, []),
+        ]
+        for doc_path in doc_paths
+    }
+
+
 def _load_yaml(path: Path) -> dict[str, Any]:
     return yaml.safe_load(_read(path))
 
@@ -345,6 +360,13 @@ def test_pr_gate_detect_step_uses_exact_changed_lines_for_active_doc_truth_sourc
         branch_body = _case_branch(run_script, path)
         missing_markers = [marker for marker in markers if marker not in branch_body]
         assert not missing_markers, (path, missing_markers)
+
+
+def test_active_doc_controlled_markers_stay_bound_to_real_docs_content() -> None:
+    for doc_path, markers in _doc_bound_controlled_markers().items():
+        doc_body = _read_active_doc(doc_path)
+        missing_markers = [marker for marker in markers if marker not in doc_body]
+        assert not missing_markers, (doc_path, missing_markers)
 
 
 @pytest.mark.parametrize(("doc_path", "base_text", "head_text"), GENERIC_FALSE_POSITIVE_CASES)
