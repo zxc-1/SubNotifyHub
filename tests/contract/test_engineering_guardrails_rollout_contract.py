@@ -81,6 +81,11 @@ GOVERNANCE_FAST_GUARDRAIL_CHAIN_LINE = (
     "`guardrail_truth_sources` 就必须保持可达；`baseline-only`、`workflow-only`、"
     "`pre-commit-only` 与受控 active docs 同步面都不能再按普通 docs-only 放过。"
 )
+GOVERNANCE_LEGACY_PYTHON_OR_CI_FILES_RULE_LINE = (
+    "- 上述 broad-exception contract 虽已进入现行 PR gate contract step，"
+    "但该 step 只在 `python_code || ci_files` 命中时运行；`docs-only` 与 "
+    "`baseline-only` 变更不能默认享受这道自动锁门。"
+)
 
 REQUIRED_GUARDRAIL_VOCABULARY = [
     "guardrail-truth-source-only",
@@ -526,6 +531,20 @@ GUARDRAIL_SURFACE_EXECUTION_CASES = [
         },
         id="active-docs-surface",
     ),
+    pytest.param(
+        {
+            "docs/GOVERNANCE_LEDGER.md": (
+                GOVERNANCE_BACKGROUND_TEXT,
+                GOVERNANCE_BACKGROUND_TEXT + GOVERNANCE_CLASSIFICATION_SECTION_HEADING + "\n",
+            )
+        },
+        {
+            "docs_only": "false",
+            "guardrail_truth_sources": "true",
+            "active_guardrail_docs_surface": "true",
+        },
+        id="governance-ledger-active-docs-surface",
+    ),
 ]
 
 
@@ -549,6 +568,11 @@ def test_engineering_docs_publish_accumulated_truth_source_surface_rule() -> Non
         assert (
             "不是主标签裁决" in content or "不是先挑一个主标签拍板" in content
         ), doc_path.name
+
+
+def test_governance_ledger_does_not_publish_legacy_python_or_ci_files_rule() -> None:
+    content = _read(GOVERNANCE_LEDGER)
+    assert GOVERNANCE_LEGACY_PYTHON_OR_CI_FILES_RULE_LINE not in content
 
 
 def test_pr_gate_detect_step_publishes_guardrail_surface_outputs() -> None:
