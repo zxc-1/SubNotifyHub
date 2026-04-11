@@ -141,6 +141,7 @@ PYTHONPATH=. python -m tools.check_modularity --paths \
 - merge 后按 changed-file detect 生成的目标集运行 `pytest`
 - `tests-only` 场景会按 suite 粒度路由：只改 `tests/unit/*` 跑 unit，只改 `tests/integration/*` 跑 integration，只改 `tests/contract/*` 跑 contract，只改 `tests/property/*` 跑 property。
 - 根级 `tests/*.py` 默认按 unit 文件直跑；根级 `tests/test_*properties*.py` 按 property 文件直跑。
+- `tests/conftest.py`、`tests/__init__.py`、`tests/snapshot_utils.py` 这类 helper/support 文件不会作为 pytest 文件直跑；命中时退回到四套 suite 的更宽回归。
 - `workflow_dispatch` 且 `force_full=true` 时才提升为更广覆盖的全量回归
 - 失败时上传 `.pytest_cache`
 

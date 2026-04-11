@@ -104,6 +104,7 @@ jobs:
           touched_integration_tests=false
           touched_contract_tests=false
           touched_property_tests=false
+          touched_test_support=false
 
           touched_unit_suite_dir=false
           touched_property_suite_dir=false
@@ -150,16 +151,20 @@ jobs:
                 touched_property_tests=true
                 touched_property_suite_dir=true
                 ;;
+              tests/unit/*)
+                touched_unit_tests=true
+                touched_unit_suite_dir=true
+                ;;
               tests/test_*properties*.py)
                 touched_property_tests=true
                 root_level_property_targets+=("$f")
                 ;;
-              tests/*)
+              tests/test_*.py)
                 touched_unit_tests=true
-                case "$f" in
-                  tests/unit/*) touched_unit_suite_dir=true ;;
-                  *) root_level_unit_targets+=("$f") ;;
-                esac
+                root_level_unit_targets+=("$f")
+                ;;
+              tests/*)
+                touched_test_support=true
                 ;;
             esac
 
@@ -234,6 +239,13 @@ jobs:
                   run_property=true
                 fi
               fi
+
+              if [[ "$touched_test_support" == "true" ]]; then
+                run_unit=true
+                run_integration=true
+                run_contract=true
+                run_property=true
+              fi
             fi
           fi
 
@@ -251,14 +263,14 @@ jobs:
           property_pytest_targets=()
 
           if [[ "$run_unit" == "true" ]]; then
-            if [[ "$tests_only" == "true" ]]; then
+            if [[ "$tests_only" == "true" && "$touched_test_support" != "true" ]]; then
               if [[ "$touched_unit_suite_dir" == "true" ]]; then
                 unit_pytest_targets+=(tests/unit)
               fi
-              unit_pytest_targets+=("${root_level_unit_targets[@]-}")
             else
               unit_pytest_targets+=(tests/unit)
             fi
+            unit_pytest_targets+=("${root_level_unit_targets[@]-}")
           fi
 
           if [[ "$run_integration" == "true" ]]; then
@@ -270,14 +282,14 @@ jobs:
           fi
 
           if [[ "$run_property" == "true" ]]; then
-            if [[ "$tests_only" == "true" ]]; then
+            if [[ "$tests_only" == "true" && "$touched_test_support" != "true" ]]; then
               if [[ "$touched_property_suite_dir" == "true" ]]; then
                 property_pytest_targets+=(tests/property)
               fi
-              property_pytest_targets+=("${root_level_property_targets[@]-}")
             else
               property_pytest_targets+=(tests/property)
             fi
+            property_pytest_targets+=("${root_level_property_targets[@]-}")
           fi
 
           printf -v unit_targets_str '%s ' "${unit_pytest_targets[@]-}"

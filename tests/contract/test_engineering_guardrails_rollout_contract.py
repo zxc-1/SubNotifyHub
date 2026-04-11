@@ -97,6 +97,10 @@ MAIN_FULL_ROOT_LEVEL_TESTS_LINE = (
     "- 根级 `tests/*.py` 默认按 unit 文件直跑；根级 `tests/test_*properties*.py` "
     "按 property 文件直跑。"
 )
+MAIN_FULL_TEST_SUPPORT_LINE = (
+    "- `tests/conftest.py`、`tests/__init__.py`、`tests/snapshot_utils.py` 这类 helper/support 文件"
+    "不会作为 pytest 文件直跑；命中时退回到四套 suite 的更宽回归。"
+)
 MAIN_FULL_NOT_A_MERGE_GATE_LINE = (
     "- Main Full 只是 merge 后的广覆盖回归，不是第二套 merge gate；PR 是否可合并仍以 "
     "`CI / PR Gate` 为准。"
@@ -751,6 +755,114 @@ CI_FULL_TESTS_ONLY_ROUTING_CASES = [
 ]
 
 
+CI_FULL_BUILD_COMMAND_EDGE_CASES = [
+    pytest.param(
+        {
+            "core/main_full_mixed_unit.py": ("VALUE = 1\n", "VALUE = 2\n"),
+            "tests/test_crawler_state_contract.py": (
+                "def test_old():\n    assert True\n",
+                "def test_new():\n    assert True\n",
+            ),
+        },
+        {
+            "docs_only": "false",
+            "ci_only": "false",
+            "tests_only": "false",
+            "run_lint": "true",
+            "run_unit": "true",
+            "run_integration": "true",
+            "run_contract": "true",
+            "run_property": "true",
+        },
+        [
+            "tests/unit",
+            "tests/test_crawler_state_contract.py",
+            "tests/integration",
+            "tests/contract",
+            "tests/property",
+        ],
+        [],
+        id="mixed-code-and-root-level-unit-keep-direct-target",
+    ),
+    pytest.param(
+        {
+            "core/main_full_mixed_property.py": ("VALUE = 1\n", "VALUE = 2\n"),
+            "tests/test_api_response_properties.py": (
+                "def test_old():\n    assert True\n",
+                "def test_new():\n    assert True\n",
+            ),
+        },
+        {
+            "docs_only": "false",
+            "ci_only": "false",
+            "tests_only": "false",
+            "run_lint": "true",
+            "run_unit": "true",
+            "run_integration": "true",
+            "run_contract": "true",
+            "run_property": "true",
+        },
+        [
+            "tests/unit",
+            "tests/integration",
+            "tests/contract",
+            "tests/property",
+            "tests/test_api_response_properties.py",
+        ],
+        [],
+        id="mixed-code-and-root-level-property-keep-direct-target",
+    ),
+    pytest.param(
+        {"tests/conftest.py": ("VALUE = 1\n", "VALUE = 2\n")},
+        {
+            "docs_only": "false",
+            "ci_only": "false",
+            "tests_only": "true",
+            "run_lint": "true",
+            "run_unit": "true",
+            "run_integration": "true",
+            "run_contract": "true",
+            "run_property": "true",
+        },
+        ["tests/unit", "tests/integration", "tests/contract", "tests/property"],
+        ["tests/conftest.py"],
+        id="helper-only-conftest-falls-back-to-broad-suite",
+    ),
+    pytest.param(
+        {"tests/__init__.py": ("VALUE = 1\n", "VALUE = 2\n")},
+        {
+            "docs_only": "false",
+            "ci_only": "false",
+            "tests_only": "true",
+            "run_lint": "true",
+            "run_unit": "true",
+            "run_integration": "true",
+            "run_contract": "true",
+            "run_property": "true",
+        },
+        ["tests/unit", "tests/integration", "tests/contract", "tests/property"],
+        ["tests/__init__.py"],
+        id="helper-only-package-init-falls-back-to-broad-suite",
+    ),
+    pytest.param(
+        {"tests/snapshot_utils.py": ("VALUE = 1\n", "VALUE = 2\n")},
+        {
+            "docs_only": "false",
+            "ci_only": "false",
+            "tests_only": "true",
+            "run_lint": "true",
+            "run_unit": "true",
+            "run_integration": "true",
+            "run_contract": "true",
+            "run_property": "true",
+        },
+        ["tests/unit", "tests/integration", "tests/contract", "tests/property"],
+        ["tests/snapshot_utils.py"],
+        id="helper-only-snapshot-utils-falls-back-to-broad-suite",
+    ),
+]
+
+
 GUARDRAIL_SURFACE_EXECUTION_CASES = [
     pytest.param(
         {".github/workflows/ci-extra.yml": ("name: old\n", "name: new\n")},
@@ -888,6 +1000,7 @@ def test_ci_strategy_publishes_main_full_suite_routing_contract() -> None:
     assert MAIN_FULL_NOT_A_MERGE_GATE_LINE in content
     assert MAIN_FULL_SUITE_ROUTING_LINE in content
     assert MAIN_FULL_ROOT_LEVEL_TESTS_LINE in content
+    assert MAIN_FULL_TEST_SUPPORT_LINE in content
 
 
 def test_governance_ledger_does_not_publish_legacy_python_or_ci_files_rule() -> None:
@@ -1017,3 +1130,31 @@ def test_ci_full_routes_tests_only_changes_to_the_correct_suite(
         expected_targets,
         plan_outputs["cmd_strict"],
     )
+
+
+@pytest.mark.parametrize(
+    ("file_changes", "expected_outputs", "expected_targets", "forbidden_targets"),
+    CI_FULL_BUILD_COMMAND_EDGE_CASES,
+)
+def test_ci_full_build_command_handles_mixed_and_helper_root_level_files(
+    file_changes: dict[str, tuple[str, str]],
+    expected_outputs: dict[str, str],
+    expected_targets: list[str],
+    forbidden_targets: list[str],
+) -> None:
+    detect_result, outputs, plan_result, plan_outputs = _run_ci_full_detect_and_build_steps_for_changed_files(
+        file_changes
+    )
+
+    assert detect_result.returncode == 0, detect_result.stderr or detect_result.stdout
+    for key, expected in expected_outputs.items():
+        assert outputs[key] == expected, (key, expected, outputs)
+
+    assert plan_result.returncode == 0, plan_result.stderr or plan_result.stdout
+
+    for command_key in ("cmd", "cmd_strict"):
+        command = plan_outputs[command_key]
+        targets = _pytest_targets_from_command(command)
+        assert targets == expected_targets, (command_key, targets, expected_targets, command)
+        for forbidden in forbidden_targets:
+            assert forbidden not in targets, (command_key, forbidden, targets, command)
