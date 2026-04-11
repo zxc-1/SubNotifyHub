@@ -14,6 +14,13 @@
 - `tools/baselines/broad_exception_paths.txt` 属于 guardrail truth source；即便 PR 只改这个 baseline 文件，`tests / unit-fast` 里的 contract guardrail step 也必须照常运行。
 - 新总纲定义的 `Crawler / Parser / Forward Bridge / Dedup Factory` 热点簇顺序，是后续治理 rollout 的主口径；它不会直接替代当前 strict hotspot bundle 的现行门禁职责。
 
+## 当前工程门禁分类词表与累积验证
+
+- 当前工程门禁统一使用 `docs-only`、`guardrail-truth-source-only`、`baseline-only`、`workflow-only`、`pre-commit-only`、`tests-only` 这套词表，不再另起主标签名。
+- 现行裁决不是主标签裁决，而是按“触碰到的 truth-source surface 累积最低必跑验证”收口：命中 workflow / pre-commit / guardrail scripts / baselines / contract / active docs 哪一面，就累积那一面的最低验证。
+- 现行 PR gate 的 fast guardrail 链只要命中 `python_code`、`ci_files` 或 `guardrail_truth_sources` 就必须保持可达；`baseline-only`、`workflow-only`、`pre-commit-only` 与受控 active docs 同步面都不能再按普通 docs-only 放过。
+- 当前 `ci.yml` 的 changed-file detect 会显式识别 workflow、pre-commit、guardrail scripts、baselines、contract 与 active docs surface，并把这些命中统一汇总到 `guardrail_truth_sources`。
+
 ## PR 申报规则
 
 每个 PR 必须声明以下内容，缺一项都不算治理 PR：

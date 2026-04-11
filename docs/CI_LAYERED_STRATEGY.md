@@ -34,6 +34,13 @@
   - `tests / unit-fast`
   - `tests / targeted-integration`
 
+### 当前分类词表与累积验证规则
+
+- 当前工程门禁统一使用 `docs-only`、`guardrail-truth-source-only`、`baseline-only`、`workflow-only`、`pre-commit-only`、`tests-only` 这套词表。
+- 现行裁决不是先挑一个主标签拍板，而是按“触碰到的 truth-source surface 累积最低必跑验证”收口。
+- changed-file detect 会显式识别 `.github/workflows/*`、`.pre-commit-config.yaml`、`tools/check_layering.py`、`tools/check_modularity.py`、`tools/scan_swallowed_exceptions.py`、`tools/baselines/*`、`tests/contract/*` 和受控 active docs surface，并统一汇总到 `guardrail_truth_sources`。
+- `workflow-only`、`pre-commit-only`、`baseline-only`、`guardrail-truth-source-only` 这些分类描述的是命中的 truth-source surface，不是再额外挑一个“主标签”当裁决器。
+
 ### Layering truth source
 
 `check_layering.py is the only active merge gate.`
