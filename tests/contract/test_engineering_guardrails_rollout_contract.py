@@ -173,6 +173,9 @@ GOVERNANCE_SCAN_EXPLICIT_PATHS_LINE = (
     "- 对静默异常扫描使用 `PYTHONPATH=. .venv/bin/python -m "
     "tools.scan_swallowed_exceptions --paths <显式目录>`。"
 )
+GOVERNANCE_STRICT_HOTSPOT_COMMAND_LINE = (
+    "- 运行 strict hotspot `PYTHONPATH=. .venv/bin/python -m tools.check_modularity --paths ...`。"
+)
 GOVERNANCE_WORKFLOW_PRECOMMIT_SMOKE_LINE = (
     "- 命中 `workflow-only`、`pre-commit-only`，或出现 `Git 基线异常` / `本地环境异常` 时，"
     "最低 smoke 至少要显式执行 `PYTHONPATH=. .venv/bin/python -m "
@@ -207,6 +210,9 @@ GOVERNANCE_SCAN_CHANGED_ONLY_EXPECTED_LINE = (
 )
 GOVERNANCE_SCAN_EXPLICIT_PATHS_EXPECTED_LINE = (
     f"- 对静默异常扫描使用 `{SCAN_SWALLOWED_EXCEPTIONS_BASE_COMMAND} --paths <显式目录>`。"
+)
+GOVERNANCE_STRICT_HOTSPOT_EXPECTED_LINE = (
+    f"- 运行 strict hotspot `{CHECK_MODULARITY_STAGED_COMMAND} ...`。"
 )
 EXCEPTION_SCAN_TOOLING_INTRO_LINE = "使用扫描工具查找需要迁移的代码："
 EXCEPTION_SCAN_CHANGED_ONLY_INTRO_LINE = "只检查当前改动文件时，推荐使用："
@@ -1159,6 +1165,12 @@ def test_governance_ledger_publishes_active_gate_fallback_smoke_boundary() -> No
     assert GOVERNANCE_WORKFLOW_PRECOMMIT_SMOKE_LINE == GOVERNANCE_SMOKE_EXPECTED_LINE
     assert GOVERNANCE_SCAN_CHANGED_ONLY_LINE == GOVERNANCE_SCAN_CHANGED_ONLY_EXPECTED_LINE
     assert GOVERNANCE_SCAN_EXPLICIT_PATHS_LINE == GOVERNANCE_SCAN_EXPLICIT_PATHS_EXPECTED_LINE
+
+
+def test_governance_ledger_publishes_strict_hotspot_repo_local_command() -> None:
+    content = _read(GOVERNANCE_LEDGER)
+    assert GOVERNANCE_STRICT_HOTSPOT_COMMAND_LINE in content
+    assert GOVERNANCE_STRICT_HOTSPOT_COMMAND_LINE == GOVERNANCE_STRICT_HOTSPOT_EXPECTED_LINE
 
 
 def test_exception_handling_publishes_repo_local_env_failure_boundary() -> None:
