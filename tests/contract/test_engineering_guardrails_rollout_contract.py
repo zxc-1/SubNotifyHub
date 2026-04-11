@@ -28,14 +28,34 @@ ACTIVE_DOC_SECTION_MATRIX = {
 CONTROLLED_DOC_FALLBACK_MARKERS = {
     "docs/CI_LAYERED_STRATEGY.md": [
         "### Layering truth source",
+        (
+            "- changed-file detect 会把 `tools/baselines/broad_exception_paths.txt` 标成 "
+            "`guardrail_truth_sources`，因此 broad-exception baseline-only 变更也会命中 "
+            "`tests / unit-fast` 的 contract guardrail step；纯 docs-only PR 仍按现有策略跳过。"
+            "若本地 Git 基线异常或命中条件不确定，必须做显式验证。"
+        ),
         "`check_layering.py is the only active merge gate.`",
         "`check_layering_imports.py stays offline until its rules match the live gate.`",
     ],
     "docs/GOVERNANCE_LEDGER.md": [
         "- 但“当前已生效门禁”仍以本台账和仓库现行 CI / pre-commit / contract 配置为准，不能把 rollout 目标态当成现状。",
-        "- `tools/baselines/broad_exception_paths.txt` 属于 guardrail truth source；即便 PR 只改这个 baseline 文件，`tests / unit-fast` 里的 contract guardrail step 也必须照常运行。",
-        "- 现行 PR gate 的 CI contract step 必须显式运行 `test_governance_guardrails_contract.py`、`test_hotspot_guardrails_phase2_contract.py`、`tests/contract/test_no_broad_exception_outside_boundaries.py`。",
-        "- 上述 broad-exception contract 虽已进入现行 PR gate contract step，但该 step 只在 `python_code || ci_files` 命中时运行；`docs-only` 与 `baseline-only` 变更不能默认享受这道自动锁门。",
+        "- 当前 active merge gate 仍是 strict hotspot bundle、复杂度门禁、分层门禁、静默吞异常门、broad-exception contract 和热点同步 contract。",
+        (
+            "- `tools/baselines/broad_exception_paths.txt` 属于 guardrail truth source；"
+            "即便 PR 只改这个 baseline 文件，`tests / unit-fast` 里的 contract "
+            "guardrail step 也必须照常运行。"
+        ),
+        (
+            "- 现行 PR gate 的 CI contract step 必须显式运行 "
+            "`test_governance_guardrails_contract.py`、"
+            "`test_hotspot_guardrails_phase2_contract.py`、"
+            "`tests/contract/test_no_broad_exception_outside_boundaries.py`。"
+        ),
+        (
+            "- 上述 broad-exception contract 虽已进入现行 PR gate contract step，"
+            "但该 step 只在 `python_code || ci_files` 命中时运行；`docs-only` 与 "
+            "`baseline-only` 变更不能默认享受这道自动锁门。"
+        ),
     ],
 }
 
@@ -64,6 +84,18 @@ CONTROLLED_DOC_PATCH_CASES = [
     pytest.param(
         "docs/CI_LAYERED_STRATEGY.md",
         "普通说明：这里先放一段背景。\n",
+        (
+            "普通说明：这里先放一段背景。\n"
+            "- changed-file detect 会把 `tools/baselines/broad_exception_paths.txt` 标成 "
+            "`guardrail_truth_sources`，因此 broad-exception baseline-only 变更也会命中 "
+            "`tests / unit-fast` 的 contract guardrail step；纯 docs-only PR 仍按现有策略跳过。"
+            "若本地 Git 基线异常或命中条件不确定，必须做显式验证。\n"
+        ),
+        id="ci-strategy-live-truth-source-line-upgrades",
+    ),
+    pytest.param(
+        "docs/CI_LAYERED_STRATEGY.md",
+        "普通说明：这里先放一段背景。\n",
         "普通说明：这里先放一段背景。\n`check_layering.py is the only active merge gate.`\n",
         id="ci-strategy-controlled-fallback-upgrades",
     ),
@@ -76,7 +108,22 @@ CONTROLLED_DOC_PATCH_CASES = [
     pytest.param(
         "docs/GOVERNANCE_LEDGER.md",
         "历史台账：这里先放一段背景。\n",
-        "历史台账：这里先放一段背景。\n- `tools/baselines/broad_exception_paths.txt` 属于 guardrail truth source；即便 PR 只改这个 baseline 文件，`tests / unit-fast` 里的 contract guardrail step 也必须照常运行。\n",
+        (
+            "历史台账：这里先放一段背景。\n"
+            "- 当前 active merge gate 仍是 strict hotspot bundle、复杂度门禁、分层门禁、"
+            "静默吞异常门、broad-exception contract 和热点同步 contract。\n"
+        ),
+        id="governance-ledger-live-fact-line-upgrades",
+    ),
+    pytest.param(
+        "docs/GOVERNANCE_LEDGER.md",
+        "历史台账：这里先放一段背景。\n",
+        (
+            "历史台账：这里先放一段背景。\n"
+            "- `tools/baselines/broad_exception_paths.txt` 属于 guardrail truth source；"
+            "即便 PR 只改这个 baseline 文件，`tests / unit-fast` 里的 contract "
+            "guardrail step 也必须照常运行。\n"
+        ),
         id="governance-ledger-controlled-fallback-upgrades",
     ),
 ]
