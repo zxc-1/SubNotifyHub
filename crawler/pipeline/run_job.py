@@ -18,14 +18,24 @@ DiscoverJobState = candidate_stage.DiscoverJobState
 prepare_discover_job = discover_stage.prepare_discover_job
 run_plugin_discover = discover_stage.run_plugin_discover
 persist_discovered_candidates = candidate_stage.persist_discovered_candidates
-schedule_detail_jobs = lambda context, state: detail_stage.schedule_detail_jobs(context, state)
-build_discover_result = lambda context, state: result_summary.build_discover_result(
-    context,
-    state,
-    update_source_cursor_max_int_func=update_source_cursor_max_int,
-    merge_source_cursor_func=merge_source_cursor,
-    utc_now_iso_z_func=utc_now_iso_z,
-)
+
+
+async def _schedule_detail_jobs_alias(context, state):
+    return await detail_stage.schedule_detail_jobs(context, state)
+
+
+async def _build_discover_result_alias(context, state):
+    return await result_summary.build_discover_result(
+        context,
+        state,
+        update_source_cursor_max_int_func=update_source_cursor_max_int,
+        merge_source_cursor_func=merge_source_cursor,
+        utc_now_iso_z_func=utc_now_iso_z,
+    )
+
+
+schedule_detail_jobs = _schedule_detail_jobs_alias
+build_discover_result = _build_discover_result_alias
 
 
 def next_backoff_sec(attempt: int) -> int:

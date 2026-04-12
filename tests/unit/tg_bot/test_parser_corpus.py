@@ -138,3 +138,58 @@ def test_parse_incoming_text_stays_in_sync_with_explicit_contract(case: ParserCo
     assert legacy == parsed.to_legacy_dict()
     if parsed.kind == "url_sets":
         assert set(legacy) == EXPECTED_URL_SETS_KEYS
+
+
+def test_parsed_inbound_message_to_legacy_dict_keeps_legacy_field_contract() -> None:
+    from tg_bot.common.parse_models import ParsedInboundMessage
+
+    parsed = ParsedInboundMessage.from_legacy_dict(
+        {
+            "kind": "cmd",
+            "cmd": "bind",
+            "args": [" 1 ", "", "2"],
+            "arg_text": "",
+            "share_url": "https://115.com/s/demo?password=abcd",
+        }
+    )
+
+    assert parsed.to_legacy_dict() == {
+        "kind": "cmd",
+        "cmd": "bind",
+        "args": ["1", "2"],
+        "arg_text": "",
+        "share_url": "https://115.com/s/demo?password=abcd",
+    }
+
+
+def test_parsed_inbound_message_to_legacy_dict_keeps_url_sets_keys_even_when_empty() -> None:
+    from tg_bot.common.parse_models import ParsedInboundMessage
+
+    parsed = ParsedInboundMessage.url_sets(
+        share_urls=[],
+        telegra_urls=[],
+        offline_urls=[],
+        hdhive_urls=[],
+        http_other_urls=[],
+        http_other_ctx=None,
+        wp_path_id=None,
+        hint_text=None,
+        hint_text_raw=None,
+        tmdb_id=None,
+        season=None,
+    )
+
+    assert parsed.to_legacy_dict() == {
+        "kind": "url_sets",
+        "share_urls": [],
+        "telegra_urls": [],
+        "offline_urls": [],
+        "hdhive_urls": [],
+        "http_other_urls": [],
+        "http_other_ctx": {},
+        "wp_path_id": None,
+        "hint_text": None,
+        "hint_text_raw": None,
+        "tmdb_id": None,
+        "season": None,
+    }

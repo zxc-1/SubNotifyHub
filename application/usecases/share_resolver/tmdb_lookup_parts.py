@@ -35,9 +35,9 @@ from .ports_access import tmdb
 from .pre_resolve_support import CandidateShim
 from .search_cache import get_search_cache
 from .sequel_detection import compute_sequel_mismatch_penalty
+from .title_alias import boost_candidates_with_aliases as _boost_with_aliases
 from .tmdb_stage_a import decide_stage_b, run_stage_a
 from .tmdb_stage_b import dedupe_stage_b_hints, locked_pack_from_gmap, run_stage_b
-from .title_alias import boost_candidates_with_aliases as _boost_with_aliases
 from .ui_filter import filter_for_ui
 
 biz = get_biz_logger_adapter(__name__)

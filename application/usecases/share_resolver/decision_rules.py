@@ -41,6 +41,8 @@ from .constants import (
 )
 from .decision_result_builder import (
     build_decision_result as _build_decision_result,
+)
+from .decision_result_builder import (
     empty_decision_result as _empty_decision_result,
 )
 from .flow_types import build_candidate_decision_payload
@@ -439,6 +441,7 @@ async def _single_candidate_auto_upgrade(
     except Exception:
         logger.warn_once("⚠️ 非关键异常已忽略：单候选自动升级失败（已忽略）。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。", exc_info=True)
         return result
+
 
 def _build_auto_pick_context(
     *,

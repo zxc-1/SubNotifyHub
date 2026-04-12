@@ -1,28 +1,16 @@
 from __future__ import annotations
 
-import json
 import logging
 import logging.handlers
 import os
 import sys
 from datetime import datetime
-from typing import Any, Dict, Optional
+from typing import Any
 
 from core.env_utils import env_bool, env_int, env_str
 from core.runtime_env import get_access_log_flag_raw, get_log_file, should_use_log_color
 
 from . import context_filters, formatter_builders, logging_bootstrap
-from .logctx import (
-    get_indent,
-    get_kind,
-    get_parent_span_id,
-    get_phase,
-    get_req_method,
-    get_req_path,
-    get_span_id,
-    get_step,
-    get_trace_id,
-)
 
 
 def _format_ts(record: logging.LogRecord, *, ms: bool) -> str:
@@ -171,7 +159,7 @@ def report_logging_diagnostic(site_key: str, exc: BaseException) -> None:
             _LOGGING_DIAGNOSTIC_SITES.clear()
             _LOGGING_DIAGNOSTIC_SITES.add(site)
     except Exception:
-        pass
+        return
 
     stream = getattr(sys, "__stderr__", None) or sys.stderr
     detail = _clip(exc, 160)
@@ -207,53 +195,63 @@ MaxLevelFilter = context_filters.MaxLevelFilter
 MinLevelFilter = context_filters.MinLevelFilter
 
 
-_build_console_formatter = lambda *, style, use_color: formatter_builders.build_console_formatter(
-    style=style,
-    use_color=use_color,
-    text_formatter_cls=BizTextFormatter,
-    report_diagnostic=report_logging_diagnostic,
-    fallback_factory=_plain_fallback_formatter,
-)
+def _console_formatter_builder(*, style, use_color):
+    return formatter_builders.build_console_formatter(
+        style=style,
+        use_color=use_color,
+        text_formatter_cls=BizTextFormatter,
+        report_diagnostic=report_logging_diagnostic,
+        fallback_factory=_plain_fallback_formatter,
+    )
 
 
-_build_file_formatter = lambda *, style: formatter_builders.build_file_formatter(
-    style=style,
-    file_format=_file_format(),
-    text_formatter_cls=BizTextFormatter,
-    json_formatter_cls=JsonLineFormatter,
-    report_diagnostic=report_logging_diagnostic,
-    fallback_factory=_plain_fallback_formatter,
-)
+def _file_formatter_builder(*, style):
+    return formatter_builders.build_file_formatter(
+        style=style,
+        file_format=_file_format(),
+        text_formatter_cls=BizTextFormatter,
+        json_formatter_cls=JsonLineFormatter,
+        report_diagnostic=report_logging_diagnostic,
+        fallback_factory=_plain_fallback_formatter,
+    )
 
 
-_attach_common_filters = lambda handler: context_filters.attach_common_filters(
-    handler,
-    context_kind_filter_cls=ContextKindFilter,
-    context_trace_filter_cls=ContextTraceFilter,
-    context_flow_filter_cls=ContextFlowFilter,
-    context_span_filter_cls=ContextSpanFilter,
-    context_indent_filter_cls=ContextIndentFilter,
-    auto_kv_filter_cls=AutoKVFilter,
-)
+def _common_filters_attacher(handler):
+    return context_filters.attach_common_filters(
+        handler,
+        context_kind_filter_cls=ContextKindFilter,
+        context_trace_filter_cls=ContextTraceFilter,
+        context_flow_filter_cls=ContextFlowFilter,
+        context_span_filter_cls=ContextSpanFilter,
+        context_indent_filter_cls=ContextIndentFilter,
+        auto_kv_filter_cls=AutoKVFilter,
+    )
 
 
-init_logging = lambda level_name: logging_bootstrap.init_logging(
-    level_name,
-    logging_module=logging,
-    os_module=os,
-    sys_module=sys,
-    env_int_func=env_int,
-    get_log_file_func=get_log_file,
-    get_access_log_flag_raw_func=get_access_log_flag_raw,
-    style_func=_style,
-    wants_color_func=_wants_color,
-    console_formatter_builder=_build_console_formatter,
-    file_formatter_builder=_build_file_formatter,
-    attach_common_filters_func=_attach_common_filters,
-    max_level_filter_cls=MaxLevelFilter,
-    min_level_filter_cls=MinLevelFilter,
-    report_diagnostic_func=report_logging_diagnostic,
-)
+def _init_logging_delegate(level_name):
+    return logging_bootstrap.init_logging(
+        level_name,
+        logging_module=logging,
+        os_module=os,
+        sys_module=sys,
+        env_int_func=env_int,
+        get_log_file_func=get_log_file,
+        get_access_log_flag_raw_func=get_access_log_flag_raw,
+        style_func=_style,
+        wants_color_func=_wants_color,
+        console_formatter_builder=_build_console_formatter,
+        file_formatter_builder=_build_file_formatter,
+        attach_common_filters_func=_attach_common_filters,
+        max_level_filter_cls=MaxLevelFilter,
+        min_level_filter_cls=MinLevelFilter,
+        report_diagnostic_func=report_logging_diagnostic,
+    )
+
+
+_build_console_formatter = _console_formatter_builder
+_build_file_formatter = _file_formatter_builder
+_attach_common_filters = _common_filters_attacher
+init_logging = _init_logging_delegate
 
 
 def log_run(logger: logging.Logger, message: str, **extra: Any) -> None:

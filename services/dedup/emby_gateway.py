@@ -55,7 +55,8 @@ class EmbyGateway:
                         adult_count = adult_count or 0
             except Exception:
                 logger.warn_once(
-                    "⚠️ 已忽略异常并继续执行：__init__ 内部发生异常，已降级继续（不影响主流程）。建议：如频繁出现请检查该函数实现或上游输入，并结合日志堆栈定位。",
+                    "⚠️ 已忽略异常并继续执行：__init__ 内部发生异常，"
+                    "已降级继续（不影响主流程）。建议：如频繁出现请检查该函数实现或上游输入，并结合日志堆栈定位。",
                     key="ignored:__init__",
                     site="__init__",
                     exc_info=True,
@@ -123,7 +124,8 @@ class EmbyGateway:
                         total += int(item.get("Size") or 0)
                     except Exception:
                         logger.warn_once(
-                            "⚠️ 已忽略异常并继续执行：__init__ 内部发生异常，已降级继续（不影响主流程）。建议：如频繁出现请检查该函数实现或上游输入，并结合日志堆栈定位。",
+                            "⚠️ 已忽略异常并继续执行：__init__ 内部发生异常，"
+                            "已降级继续（不影响主流程）。建议：如频繁出现请检查该函数实现或上游输入，并结合日志堆栈定位。",
                             key="ignored:__init__",
                             site="__init__",
                             exc_info=True,
@@ -235,7 +237,8 @@ class EmbyGateway:
                 self._size_cache_value = int(total or 0) if "total" in locals() else int(self._size_cache_value or 0)
             except Exception:
                 logger.warn_once(
-                    "⚠️ 已忽略异常并继续执行：__init__ 内部发生异常，已降级继续（不影响主流程）。建议：如频繁出现请检查该函数实现或上游输入，并结合日志堆栈定位。",
+                    "⚠️ 已忽略异常并继续执行：__init__ 内部发生异常，"
+                    "已降级继续（不影响主流程）。建议：如频繁出现请检查该函数实现或上游输入，并结合日志堆栈定位。",
                     key="ignored:__init__",
                     site="__init__",
                     exc_info=True,

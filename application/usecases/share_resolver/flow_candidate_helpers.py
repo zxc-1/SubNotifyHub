@@ -6,6 +6,8 @@ from typing import Any
 
 from .candidate_locking import (
     external_lock_branch as _external_lock_branch,
+)
+from .candidate_locking import (
     locked_branch_payload as _locked_branch_payload,
 )
 from .flow_types import (

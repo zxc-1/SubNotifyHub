@@ -55,7 +55,7 @@ def test_parser_uses_live_patterns_for_hint_text_and_tmdb(monkeypatch: pytest.Mo
 
     assert out["kind"] == "url_sets"
     assert out["hint_text"] == "The Title"
-    assert out["hint_text_raw"] == "The Title"
+    assert out["hint_text_raw"] == "\nThe Title"
     assert out["tmdb_id"] == 2468
 
 

@@ -3,6 +3,8 @@ from __future__ import annotations
 import asyncio
 from types import SimpleNamespace
 
+import pytest
+
 
 def test_process_update_inner_delegates_callback_path(monkeypatch) -> None:
     from tg_bot.app import dispatcher as dispatcher_mod
@@ -94,6 +96,43 @@ def test_resolve_callback_route_returns_matched_route_name() -> None:
     matched = resolve_callback_route(data="dbl:sub:1", routes=routes)
     assert matched == "hotlist"
     assert resolve_callback_route(data="unknown:1", routes=routes) is None
+
+
+@pytest.mark.parametrize(
+    ("data", "cb_meta", "matched_route", "expected"),
+    [
+        ("tgm:go:lixian", {"cb_prefix": "tgm:"}, None, "打开离线下载"),
+        ("tgm:go:unknown:extra", {"cb_prefix": "tgm:"}, None, "菜单操作"),
+        ("tgp:anything", {"cb_prefix": "tgp:"}, None, "选择项"),
+        ("acc:bind", {"cb_prefix": "acc:"}, None, "账号操作"),
+        ("115dir:1", {"cb_prefix": "115dir:"}, None, "选择 115 目录"),
+        ("115qrs:1", {"cb_prefix": "115qrs:"}, None, "115 扫码登录"),
+        ("115dup:1", {"cb_prefix": "115dup:"}, None, "115 去重操作"),
+        ("dbl:sub:1", {"cb_prefix": "dbl:"}, None, "热榜订阅操作"),
+        ("unknown:1", {"cb_prefix": "unknown:"}, "offline_submit", "离线下载操作"),
+        ("unknown:1", {"cb_prefix": "unknown:"}, "share_link_bind", "分享链接操作"),
+        ("unknown:1", {"cb_prefix": "unknown:"}, "account_settings", "账号操作"),
+        ("unknown:1", {"cb_prefix": "unknown:"}, "config_panel", "设置操作"),
+        ("unknown:1", {"cb_prefix": "unknown:"}, "dir_choose_once", "选择目录"),
+        ("unknown:1", {"cb_prefix": "unknown:"}, None, "按钮操作"),
+    ],
+)
+def test_tg_semantic_action_from_callback_keeps_existing_labels(
+    data: str,
+    cb_meta: dict[str, str],
+    matched_route: str | None,
+    expected: str,
+) -> None:
+    from tg_bot.app.dispatcher import _tg_semantic_action_from_callback
+
+    assert (
+        _tg_semantic_action_from_callback(
+            data=data,
+            cb_meta=cb_meta,
+            matched_route=matched_route,
+        )
+        == expected
+    )
 
 
 def test_process_callback_update_gracefully_answers_inline_callback_without_message(monkeypatch) -> None:

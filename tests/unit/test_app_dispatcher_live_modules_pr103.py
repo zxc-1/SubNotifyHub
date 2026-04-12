@@ -188,6 +188,7 @@ def test_dispatcher_feature_and_storage_helpers_follow_live_modules(monkeypatch)
 
     async def _process_v2(*args, **kwargs):
         seen.append(("process", args, kwargs))
+
     modules["tg_bot.storage"].init_db = lambda: init_calls.append("init")
 
     dispatcher._process_update_inner = lambda **kwargs: _process_v2(**kwargs)  # type: ignore[assignment]

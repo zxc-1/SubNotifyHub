@@ -5,19 +5,19 @@ import hashlib
 import importlib
 import re
 import uuid
-from typing import TYPE_CHECKING, Any, Dict, List, Optional
+from typing import TYPE_CHECKING, Any, Dict
 from urllib.parse import urlparse
 
 from core.logging import get_biz_logger
 from core.logging import set_kind as set_kind_global
 from core.logging import set_trace_id as set_trace_id_global
-from core.metrics import metrics
 from ports.settings_provider import get_settings
 
 if TYPE_CHECKING:
     from tg_bot.common.context import UpdateContext
 
 biz = get_biz_logger(__name__)
+
 
 def _handlers_cloud115_module():
     return importlib.import_module("tg_bot.app.handlers_cloud115")
@@ -312,58 +312,55 @@ _MENU_ACTION_MAP = {
     "act:runmenu": "执行订阅",
 }
 
+_CALLBACK_PREFIX_ACTION_MAP = {
+    "tgp:": "选择项",
+    "acc:": "账号操作",
+    "115dir:": "选择 115 目录",
+    "115offdir:": "选择 115 目录",
+    "115qr:": "115 扫码登录",
+    "115qrs:": "115 扫码登录",
+    "115dup:": "115 去重操作",
+    "dbl:": "热榜订阅操作",
+}
+
+_CALLBACK_ROUTE_ACTION_RULES = (
+    (("hotlist", "douban"), "热榜订阅操作"),
+    (("lixian", "offline"), "离线下载操作"),
+    (("share", "link"), "分享链接操作"),
+    (("account", "acc"), "账号操作"),
+    (("settings", "config"), "设置操作"),
+)
+
+
+def _normalize_menu_action_key(data: str) -> str:
+    rest = data[len("tgm:") :].strip()
+    parts = rest.split(":")
+    if len(parts) < 2:
+        return rest
+    return f"{parts[0]}:{parts[1]}"
+
+
+def _tg_menu_action_from_callback(data: str) -> str:
+    return _MENU_ACTION_MAP.get(_normalize_menu_action_key(data), "菜单操作")
+
+
+def _tg_semantic_action_from_route(matched_route: str | None) -> str | None:
+    route = str(matched_route or "").lower()
+    if not route:
+        return None
+    for keywords, action in _CALLBACK_ROUTE_ACTION_RULES:
+        if any(keyword in route for keyword in keywords):
+            return action
+    if "dir" in route and ("pick" in route or "choose" in route):
+        return "选择目录"
+    return None
+
 
 def _tg_semantic_action_from_callback(*, data: str, cb_meta: Dict[str, Any], matched_route: str | None = None) -> str:
-    d = str(data or "")
     pref = cb_meta.get("cb_prefix")
-    # Menu buttons
     if pref == "tgm:":
-        rest = d[len("tgm:") :]
-        rest.split(":", 1)
-        k = rest.strip()
-        # normalize: first two segments, e.g. go:lixian
-        parts = rest.split(":")
-        if len(parts) >= 2:
-            k2 = f"{parts[0]}:{parts[1]}"
-        else:
-            k2 = k
-        return _MENU_ACTION_MAP.get(k2, "菜单操作")
-
-    # Pick UI
-    if pref == "tgp:":
-        return "选择项"
-
-    if pref == "acc:":
-        return "账号操作"
-
-    if pref in ("115dir:", "115offdir:"):
-        return "选择 115 目录"
-
-    if pref in ("115qr:", "115qrs:"):
-        return "115 扫码登录"
-
-    if pref == "115dup:":
-        return "115 去重操作"
-
-    if pref == "dbl:":
-        return "热榜订阅操作"
-
-    # Route name fallback mapping
-    r = (matched_route or "").lower()
-    if r:
-        if "hotlist" in r or "douban" in r:
-            return "热榜订阅操作"
-        if "lixian" in r or "offline" in r:
-            return "离线下载操作"
-        if "share" in r or "link" in r:
-            return "分享链接操作"
-        if "account" in r or "acc" in r:
-            return "账号操作"
-        if "settings" in r or "config" in r:
-            return "设置操作"
-        if "dir" in r and ("pick" in r or "choose" in r):
-            return "选择目录"
-    return "按钮操作"
+        return _tg_menu_action_from_callback(str(data or ""))
+    return _CALLBACK_PREFIX_ACTION_MAP.get(pref) or _tg_semantic_action_from_route(matched_route) or "按钮操作"
 
 
 # Lazily build ordered callback route table (order defines priority).
@@ -384,6 +381,7 @@ def _extract_inline_keyboard_urls(msg: dict) -> list[str]:
 
 # NOTE: Telegra URL resolving logic lives in tg_bot.app.text_handlers.
 # Dispatcher intentionally stays thin and does not duplicate resolver code.
+
 
 async def process_update(update: Dict[str, Any]) -> None:
     """Telegram webhook/polling entry."""

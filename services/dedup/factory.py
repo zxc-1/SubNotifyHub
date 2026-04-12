@@ -17,3 +17,14 @@ from .bootstrap import (
 )
 from .cloud115_gateway import Cloud115Gateway as Cloud115ClientAdapter
 from .emby_gateway import EmbyGateway as EmbySpaceOps
+
+__all__ = [
+    "create_cleaner_with_client",
+    "get_client_registry",
+    "get_cloud115_client",
+    "get_cloud115_file_ops",
+    "get_emby_ops",
+    "reset_clients",
+    "Cloud115ClientAdapter",
+    "EmbySpaceOps",
+]

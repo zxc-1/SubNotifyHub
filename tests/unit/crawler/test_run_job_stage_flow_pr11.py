@@ -200,7 +200,7 @@ async def test_run_discover_job_refreshes_prepare_cursor_via_stage_runtime_helpe
 
 
 @pytest.mark.asyncio
-async def test_run_discover_job_routes_failure_metadata_via_stage_runtime_helper(
+async def test_run_discover_job_routes_failure_metadata_via_stage_runtime_helper(  # noqa: C901
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from crawler.pipeline import job_stage_runtime

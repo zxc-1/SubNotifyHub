@@ -11,8 +11,8 @@ from core.exceptions.base import ExternalServiceError
 from core.logging import get_biz_logger
 from core.suppress import suppress
 from core.time_utils import utc_now
-from services.crawler.admin_service_factory import CrawlerAdminServiceFactory
 from services.crawler import admin_runtime_snapshot as crawler_admin_runtime_snapshot
+from services.crawler import runtime_bootstrap as crawler_runtime_bootstrap
 from services.crawler.admin_runtime_snapshot import (
     _as_float,
     _as_int,
@@ -21,10 +21,12 @@ from services.crawler.admin_runtime_snapshot import (
     _read_overrides,
     _sanitize_ui_config_tree,
     _write_overrides,
-    load_web_access_report as _load_web_access_report,
     query_db_health,
 )
-from services.crawler import runtime_bootstrap as crawler_runtime_bootstrap
+from services.crawler.admin_runtime_snapshot import (
+    load_web_access_report as _load_web_access_report,
+)
+from services.crawler.admin_service_factory import CrawlerAdminServiceFactory
 from services.crawler.config_service import CrawlerConfigService
 from services.crawler.handler_context import CrawlerConfigHandlerContext, CrawlerHandlerContext
 from services.crawler.item_query_handlers import (
@@ -100,8 +102,12 @@ def _load_ui_config() -> dict[str, Any]:
     return _sanitize_ui_config_tree(_deep_merge(_default_config_from_env(), _read_overrides()))
 
 
+def _load_crawler_config_snapshot_alias():
+    return crawler_admin_runtime_snapshot.load_crawler_config_snapshot(load_ui_config=_load_ui_config)
+
+
 # 保留 usecases 模块上的 monkeypatch seam，同时把真实 owner 下沉到 admin_runtime_snapshot。
-load_crawler_config_snapshot = lambda: crawler_admin_runtime_snapshot.load_crawler_config_snapshot(load_ui_config=_load_ui_config)
+load_crawler_config_snapshot = _load_crawler_config_snapshot_alias
 
 
 async def _get_pool(request: Request):

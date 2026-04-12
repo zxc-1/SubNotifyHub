@@ -8,7 +8,8 @@ from typing import Optional
 from core.logging import get_biz_logger_adapter
 
 from .client_registry import ClientRegistry
-from .config_provider import DedupConfigProvider, get_config_provider as _get_default_config_provider
+from .config_provider import DedupConfigProvider
+from .config_provider import get_config_provider as _get_default_config_provider
 
 logger = get_biz_logger_adapter(__name__)
 
