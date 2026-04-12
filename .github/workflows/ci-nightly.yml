@@ -67,6 +67,41 @@ jobs:
           mkdir -p artifacts
           pytest -q tests/property --junitxml=artifacts/junit-nightly-property-strict.xml
 
+      - name: Run single-container runtime baseline
+        run: |
+          PYTHONPATH=. python scripts/runtime_baseline.py
+
+      - name: Validate and stage runtime baseline artifact
+        run: |
+          mkdir -p artifacts
+          python - <<'PY'
+          import json
+          import shutil
+          from pathlib import Path
+
+          candidates = sorted(Path("data/baseline").glob("runtime-single-container-all-*.json"))
+          if not candidates:
+              raise SystemExit("未找到 runtime-single-container-all baseline 产物")
+
+          latest = candidates[-1]
+          payload = json.loads(latest.read_text(encoding="utf-8"))
+          required_keys = ("compose_config", "executed_commands", "summary")
+          missing = [key for key in required_keys if key not in payload]
+          if missing:
+              raise SystemExit(f"baseline 缺少关键字段: {', '.join(missing)}")
+
+          shutil.copyfile(latest, Path("artifacts/runtime-baseline-single-container-all.json"))
+          print(f"runtime baseline staged: {latest}")
+          PY
+
+      - name: Upload runtime baseline artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: runtime-baseline-single-container-all
+          path: artifacts/runtime-baseline-single-container-all.json
+          if-no-files-found: ignore
+
       - name: Upload test artifacts on failure
         if: failure()
         uses: actions/upload-artifact@v4

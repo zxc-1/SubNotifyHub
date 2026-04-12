@@ -34,6 +34,13 @@
   - `tests / unit-fast`
   - `tests / targeted-integration`
 
+### 当前分类词表与累积验证规则
+
+- 当前工程门禁统一使用 `docs-only`、`guardrail-truth-source-only`、`baseline-only`、`workflow-only`、`pre-commit-only`、`tests-only` 这套词表。
+- 现行裁决不是先挑一个主标签拍板，而是按“触碰到的 truth-source surface 累积最低必跑验证”收口。
+- changed-file detect 会显式识别 `.github/workflows/*`、`.pre-commit-config.yaml`、`tools/check_layering.py`、`tools/check_modularity.py`、`tools/scan_swallowed_exceptions.py`、`tools/baselines/*`、`tests/contract/*` 和受控 active docs surface，并统一汇总到 `guardrail_truth_sources`。
+- `workflow-only`、`pre-commit-only`、`baseline-only`、`guardrail-truth-source-only` 这些分类描述的是命中的 truth-source surface，不是再额外挑一个“主标签”当裁决器。
+
 ### Layering truth source
 
 `check_layering.py is the only active merge gate.`
@@ -44,26 +51,28 @@
 推荐在本地启用 `pre-commit`，把最容易回归的静态问题挡在提交前：
 
 ```bash
-python -m pip install pre-commit
-pre-commit install
-pre-commit run --all-files
+.venv/bin/python -m pip install pre-commit
+.venv/bin/pre-commit install
+.venv/bin/pre-commit run --all-files
 ```
 
 说明：
 
 - 本地 hook 默认复用仓库内的 `.venv/bin/python`。
 - `ruff` / `ruff-format` 也通过 local hook 复用仓库内的 `.venv/bin/ruff`，避免首次提交时再额外拉一套 pre-commit 隔离环境。
+- `.venv/bin/...` 目前只是 repo-local hook 的过渡实现细节；现行约束是命令必须落在仓库自己的 `.venv` 里。若遇到 `本地环境异常`，先恢复 `.venv` / bootstrap，不允许临时降级到任意系统 Python。
+- 本地 pre-commit 示例统一使用 `.venv/bin/pre-commit ...` 这种 repo-local 可执行口径；不要再把裸 `pre-commit ...` 当成现行入口。
 - 首次启用前请先准备好项目开发环境（例如安装 `requirements/requirements-dev.txt` 并创建 `.venv`）。
 
 当前本地 hook 会执行：
 
-- `ruff --fix`
-- `ruff format`
-- `python -m compileall -q .`
-- `PYTHONPATH=. python -m tools.check_layering --baseline tools/baselines/check_layering.txt`
-- `PYTHONPATH=. python -m tools.check_modularity --paths <staged python files>`
-- `PYTHONPATH=. python -m tools.check_modularity --paths <strict hotspot bundle>`（仅当命中热点模块时触发）
-- `PYTHONPATH=. python -m tools.scan_swallowed_exceptions --paths <staged python files> --brief`
+- `.venv/bin/ruff check --fix`
+- `.venv/bin/ruff format`
+- `PYTHONPATH=. .venv/bin/python -m compileall -q .`
+- `PYTHONPATH=. .venv/bin/python -m tools.check_layering --baseline tools/baselines/check_layering.txt`
+- `PYTHONPATH=. .venv/bin/python -m tools.check_modularity --paths <staged python files>`
+- `PYTHONPATH=. .venv/bin/python -m tools.check_modularity --paths <strict hotspot bundle>`（仅当命中热点模块时触发）
+- `PYTHONPATH=. .venv/bin/python -m tools.scan_swallowed_exceptions --paths <staged python files> --brief`
 
 设计原则：
 
@@ -77,8 +86,9 @@ pre-commit run --all-files
 
 如果你发现 `git status` 大面积 `??`、`git ls-files` 结果明显不对、或者 linked worktree 路径和 Git 元数据对不上，就别再拿 diff/staged 模式当真相源了。这属于 `Git 基线异常`，此时建议直接切到显式路径门禁：
 
-- `PYTHONPATH=. python -m tools.check_modularity --paths <strict hotspot bundle>`
-- `PYTHONPATH=. python -m tools.scan_swallowed_exceptions --brief --paths <显式目录>`
+- 遇到 `Git 基线异常` 时优先显式传 `--paths`，不要继续拿 diff / staged 模式当唯一依据。
+- `PYTHONPATH=. .venv/bin/python -m tools.check_modularity --paths <strict hotspot bundle>`
+- `PYTHONPATH=. .venv/bin/python -m tools.scan_swallowed_exceptions --brief --paths <显式目录>`
 - 再配合定向 `pytest` / `contract` 测试确认 live path 没回归
 
 一句人话：Git 基线都歪了，`changed-only` 只能当参考，不能当免死金牌。
@@ -90,7 +100,7 @@ pre-commit run --all-files
 对历史热点模块做定点治理时，使用显式路径模式，避免受当前 Git 基线是否干净影响：
 
 ```bash
-PYTHONPATH=. python -m tools.check_modularity --paths \
+PYTHONPATH=. .venv/bin/python -m tools.check_modularity --paths \
   tg_bot/features/cloud115 \
   douban_hotlist \
   crawler/config.py \
@@ -131,8 +141,16 @@ PYTHONPATH=. python -m tools.check_modularity --paths \
 
 执行内容：
 
-- 全量 `pytest -q`
+- merge 后按 changed-file detect 生成的目标集运行 `pytest`
+- `tests-only` 场景会按 suite 粒度路由：只改 `tests/unit/*` 跑 unit，只改 `tests/integration/*` 跑 integration，只改 `tests/contract/*` 跑 contract，只改 `tests/property/*` 跑 property。
+- 根级 `tests/*.py` 默认按 unit 文件直跑；根级 `tests/test_*properties*.py` 按 property 文件直跑。
+- `tests/conftest.py`、`tests/__init__.py`、`tests/snapshot_utils.py` 这类 helper/support 文件不会作为 pytest 文件直跑；命中时退回到四套 suite 的更宽回归。
+- `workflow_dispatch` 且 `force_full=true` 时才提升为更广覆盖的全量回归
 - 失败时上传 `.pytest_cache`
+
+说明：
+
+- Main Full 只是 merge 后的广覆盖回归，不是第二套 merge gate；PR 是否可合并仍以 `CI / PR Gate` 为准。
 
 ### 3) Nightly Regression：`.github/workflows/ci-nightly.yml`
 

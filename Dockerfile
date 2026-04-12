@@ -49,9 +49,9 @@ RUN chmod +x /docker-entrypoint.sh
 # 暴露端口
 EXPOSE ${APP_PORT}
 
-# 健康检查：api 角色使用完整 /health；worker 角色使用最小 /health
+# 健康检查：正式单容器交付固定以 /readyz 作为就绪判定入口
 HEALTHCHECK --interval=30s --timeout=10s --start-period=5s --retries=3 \
-    CMD curl -f http://localhost:${APP_PORT}/health || exit 1
+    CMD curl -fsS http://localhost:${APP_PORT}/readyz || exit 1
 
 # 入口：先修复 /data（卷挂载会覆盖镜像内权限），再降权启动
 ENTRYPOINT ["/docker-entrypoint.sh"]

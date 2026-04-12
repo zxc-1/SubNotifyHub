@@ -1,4 +1,10 @@
-# Day 1 Baseline（2026-03-20）
+# Day 1 功能基线（2026-03-20）
+
+## 定位说明
+
+- 这份文档记录的是通知主链的“功能基线”，方便后续 Day 2 ~ Day 10 迭代做相对对比。
+- 它**不是 runtime baseline**；完整的单容器运行交付基线请看 `docs/runtime_baseline.md`。
+- Day 1 关注的是“Webhook 回放 + 重启演练 + 通知链路指标”，不是 `docker compose`、formal probes、`/metrics` 与 restart recovery 的完整运行交付留证。
 
 ## 目标
 
@@ -66,6 +72,7 @@
 - 回放脚本默认使用 `NOTIFIER_DRY_RUN=1`，并注入 `FakeNotifier`，避免外部 Telegram 依赖影响基线稳定性。
 - 脚本默认设置 `CRAWLER_ENABLED=0`、`FORWARD_BRIDGE_ENABLED=0`，只测通知主链，不把爬虫/转发桥噪声算进去。
 - 该基线用于“相对对比”，不是线上真实峰值压测结果。
+- 该基线是功能基线，不覆盖 `single-container + all` 的完整 runtime delivery 合同；运行交付基线请转到 `docs/runtime_baseline.md`。
 
 ## Day 2 准入门槛
 

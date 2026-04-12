@@ -14,6 +14,15 @@
 - `tools/baselines/broad_exception_paths.txt` 属于 guardrail truth source；即便 PR 只改这个 baseline 文件，`tests / unit-fast` 里的 contract guardrail step 也必须照常运行。
 - 新总纲定义的 `Crawler / Parser / Forward Bridge / Dedup Factory` 热点簇顺序，是后续治理 rollout 的主口径；它不会直接替代当前 strict hotspot bundle 的现行门禁职责。
 
+## 当前工程门禁分类词表与累积验证
+
+- 当前工程门禁统一使用 `docs-only`、`guardrail-truth-source-only`、`baseline-only`、`workflow-only`、`pre-commit-only`、`tests-only` 这套词表，不再另起主标签名。
+- 现行裁决不是主标签裁决，而是按“触碰到的 truth-source surface 累积最低必跑验证”收口：命中 workflow / pre-commit / guardrail scripts / baselines / contract / active docs 哪一面，就累积那一面的最低验证。
+- 现行 PR gate 的 fast guardrail 链只要命中 `python_code`、`ci_files` 或 `guardrail_truth_sources` 就必须保持可达；`baseline-only`、`workflow-only`、`pre-commit-only` 与受控 active docs 同步面都不能再按普通 docs-only 放过。
+- 当前 `ci.yml` 的 changed-file detect 会显式识别 workflow、pre-commit、guardrail scripts、baselines、contract 与 active docs surface，并把这些命中统一汇总到 `guardrail_truth_sources`。
+- 当前 active gate 的异常回退边界只允许回到 repo-local smoke；`workflow-only`、`pre-commit-only` 仍属于 truth-source surface，不允许重新降成普通 `docs-only`。
+- 命中 `workflow-only`、`pre-commit-only`，或出现 `Git 基线异常` / `本地环境异常` 时，最低 smoke 至少要显式执行 `PYTHONPATH=. .venv/bin/python -m tools.check_layering --baseline tools/baselines/check_layering.txt`、`PYTHONPATH=. .venv/bin/python -m tools.check_modularity --paths services/tgbot/usecases.py`、`PYTHONPATH=. .venv/bin/python -m tools.scan_swallowed_exceptions --brief --paths services/crawler/usecases.py`，并验证 `.venv/bin/pre-commit run check-layering-baseline --all-files` 可达。
+
 ## PR 申报规则
 
 每个 PR 必须声明以下内容，缺一项都不算治理 PR：
@@ -221,8 +230,8 @@ compatibility shim 默认不能直接删，必须先分类：
 
 ### Git 基线正常时
 
-- 可以使用 `tools.scan_swallowed_exceptions --changed-only --brief`。
-- 可以使用默认 `tools.check_modularity` 的 diff/staged 模式。
+- 可以使用 `PYTHONPATH=. .venv/bin/python -m tools.scan_swallowed_exceptions --changed-only --brief`。
+- 可以使用默认 `PYTHONPATH=. .venv/bin/python -m tools.check_modularity` 的 diff/staged 模式。
 
 ### Git 基线异常时
 
@@ -234,8 +243,8 @@ compatibility shim 默认不能直接删，必须先分类：
 
 此时不得把 `changed-only` 结果当唯一依据，必须切到显式路径门禁：
 
-- 运行 strict hotspot `tools.check_modularity --paths ...`。
-- 对静默异常扫描使用 `tools.scan_swallowed_exceptions --paths <显式目录>`。
+- 运行 strict hotspot `PYTHONPATH=. .venv/bin/python -m tools.check_modularity --paths ...`。
+- 对静默异常扫描使用 `PYTHONPATH=. .venv/bin/python -m tools.scan_swallowed_exceptions --paths <显式目录>`。
 - 用定向 `pytest` / `contract` 测试证明 live path 和兼容层没回归。
 
 ## strict hotspot bundle
@@ -293,7 +302,7 @@ compatibility shim 默认不能直接删，必须先分类：
 执行规则不变，但锁门要求加码：
 
 - 现行 PR gate 的 CI contract step 必须显式运行 `test_governance_guardrails_contract.py`、`test_hotspot_guardrails_phase2_contract.py`、`tests/contract/test_no_broad_exception_outside_boundaries.py`。
-- 上述 broad-exception contract 虽已进入现行 PR gate contract step，但该 step 只在 `python_code || ci_files` 命中时运行；`docs-only` 与 `baseline-only` 变更不能默认享受这道自动锁门。
+- 上述 broad-exception contract 已并入现行 guardrail truth source 累积裁决；只要命中 `baseline-only`、`workflow-only`、`pre-commit-only`、contract surface 或受控 active docs surface，就不能再按普通 `docs-only` 放过。
 - 涉及 `docs-only` 或 `baseline-only`（如 `tools/baselines/broad_exception_paths.txt`）的 PR，必须补做显式验证并在 PR 申报里写明验证命令与结果。
 - `.pre-commit-config.yaml` 的 strict hotspot hook 必须与上面的 bundle 完全同步。
 - 文档、CI、pre-commit、contract 四处只要有一处漏了这些路径，就算 guardrail 失效。

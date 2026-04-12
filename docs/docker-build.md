@@ -5,7 +5,7 @@
 本项目当前**默认提供单容器部署**，避免升级后自动多出一个 worker 容器：
 
 - 默认 `docker-compose.yaml`：单容器，`APP_ROLE=all`，使用 `runtime-browser`
-- 可选 `docker-compose.split.yaml`：双容器拆分（`api + worker`）
+- 历史样例 `docker-compose.split.yaml`：保留旧的双容器拆分示例（`api + worker`），**不属于当前正式交付目标**
 - `runtime-lite`：轻量镜像，不包含浏览器运行依赖
 - `runtime-browser`：包含 CloakBrowser / UC 需要的 Chromium 运行依赖
 - `runtime`：兼容别名，当前等价于 `runtime-browser`
@@ -13,7 +13,7 @@
 请注意：
 
 - **单容器默认方案不会减小浏览器依赖体积**，因为 browser 抓取仍然需要 Chromium 运行依赖
-- 如果目标是减小主服务镜像，必须使用可选的拆分部署方案，而不是默认单容器方案
+- 当前正式交付路径只有单容器；若未来要重新启用拆分部署或围绕减体积做拓扑调整，必须先回到 runtime delivery spec review，而不是把历史样例直接当现行推荐方案
 
 ## 快速开始
 
@@ -31,7 +31,9 @@ docker compose up -d
 
 - `CRAWLER_DB_PATH=/data/crawler/crawler.db`（SQLite 文件路径）
 
-### 可选：拆分 api + worker
+### 历史样例：拆分 api + worker
+
+以下内容仅作为仓内保留的历史样例，便于排查旧环境或人工实验；它**不是**当前正式交付路径，也**不是**默认推荐方案。
 
 ```bash
 docker compose -f docker-compose.split.yaml up -d
@@ -48,10 +50,10 @@ docker compose -f docker-compose.split.yaml up -d
 # 兼容旧方式：默认构建全量镜像（等价于 runtime-browser）
 docker build -t subnotifyhub:latest .
 
-# 构建轻量镜像（仅适合 API / 不跑 browser 采集）
+# 构建轻量镜像（仅适合非默认、非正式交付的 API-only 兼容/实验场景）
 docker build --target runtime-lite -t subnotifyhub:lite .
 
-# 构建带浏览器镜像（单容器默认 / worker 模式）
+# 构建带浏览器镜像（当前正式单容器默认）
 docker build --target runtime-browser -t subnotifyhub:browser .
 ```
 
@@ -63,7 +65,7 @@ docker build --target runtime-browser -t subnotifyhub:browser .
 docker run -d -p 8000:8000   -e APP_ROLE=all   -v /path/to/media:/media   -v subnotifyhub_data:/data   --shm-size=1g   --name subnotifyhub   subnotifyhub:browser
 ```
 
-### 可选拆分模式
+### 历史样例：拆分模式
 
 ```bash
 # API
@@ -79,15 +81,15 @@ docker run -d   -e APP_ROLE=worker   -v /path/to/media:/media   -v subnotifyhub_
 
 - 不安装 Chromium 运行库
 - 不安装浏览器运行依赖
-- 适合 API-only 场景
+- 仅适合非默认、非正式交付的 API-only 兼容/实验场景
 
 ### Runtime Browser
 
 - 基于 `runtime-lite`
 - 额外安装 Chromium 运行依赖和常用字体
-- 适合单容器默认模式，或拆分部署中的 worker
+- 适合当前正式单容器默认模式
 
-## 默认与可选方案的区别
+## 默认单容器与历史样例的区别
 
 ### 默认单容器
 
@@ -98,19 +100,48 @@ docker run -d   -e APP_ROLE=worker   -v /path/to/media:/media   -v subnotifyhub_
 - **优点**：部署方式与之前一致，不会自动多容器
 - **缺点**：镜像体积不会明显下降
 
-### 可选拆分部署
+### 历史拆分样例
 
 - 使用 `docker-compose.split.yaml`
 - API 和 worker 分开
 - API 可使用 `runtime-lite`
-- **优点**：只有这个模式才能真正把主服务镜像减下来
-- **缺点**：会多一个 worker 容器
+- **定位**：仅保留为历史样例或人工实验，不属于当前正式交付目标
+- **限制**：不能拿它冒充默认方案、正式 release gate 或当前推荐部署路径
 
 ## 健康检查
 
-- 端点：`/health`
-- 单容器 / API / worker 都可用
-- worker 角色默认仅保留最小 `/health`
+- 正式 probe 列表：`/livez`、`/readyz`、`/startupz`、`/health`
+- `docker-compose.yaml` 的 healthcheck 固定打 `http://localhost:8000/readyz`
+- 镜像内 `HEALTHCHECK` 固定打 `http://localhost:${APP_PORT}/readyz`
+- `/health` 继续保留为兼容聚合视图，但正式就绪判定以 `/readyz` 为准
+
+## Runtime Baseline
+
+正式单容器运行留证统一使用 runtime baseline，而不是复用 Day 1 功能基线。
+
+本地执行命令：
+
+```bash
+PYTHONPATH=. .venv/bin/python scripts/runtime_baseline.py
+```
+
+如需手工指定产物路径，命名必须保持单容器正式格式：
+
+```bash
+PYTHONPATH=. .venv/bin/python scripts/runtime_baseline.py \
+  --report-file data/baseline/runtime-single-container-all-<timestamp>.json
+```
+
+runtime baseline 产物至少包含以下顶层字段：
+
+- `compose_config`
+- `executed_commands`
+- `summary`
+
+nightly regression 会在测试后执行 `scripts/runtime_baseline.py`，把最新的
+`data/baseline/runtime-single-container-all-*.json` 校验后复制为
+`artifacts/runtime-baseline-single-container-all.json`，再以
+`runtime-baseline-single-container-all` artifact 名称上传。
 
 ## 常见说明
 
@@ -120,8 +151,8 @@ docker run -d   -e APP_ROLE=worker   -v /path/to/media:/media   -v subnotifyhub_
 
 ### 2. 为什么默认单容器还是很大？
 
-因为 browser 抓取还在，Chromium 运行依赖仍然必须存在。想减体积只能走可选拆分部署。
+因为 browser 抓取还在，Chromium 运行依赖仍然必须存在。当前正式交付先优先保证单容器一致性；如果未来要为了减体积重新讨论拆分拓扑，需要先更新 runtime delivery spec，而不是直接把历史样例升格成推荐路径。
 
 ### 3. 什么时候用 `runtime-lite`？
 
-只有在明确不承担 browser 抓取的 API-only 场景下才建议使用。
+只有在明确不承担 browser 抓取的非默认、非正式交付 API-only 兼容/实验场景下才建议使用。

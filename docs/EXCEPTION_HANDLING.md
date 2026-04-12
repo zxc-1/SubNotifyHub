@@ -307,19 +307,19 @@ def safe_operation():
 使用扫描工具查找需要迁移的代码：
 
 ```bash
-python -m tools.scan_swallowed_exceptions
+PYTHONPATH=. .venv/bin/python -m tools.scan_swallowed_exceptions
 ```
 
 只检查当前改动文件时，推荐使用：
 
 ```bash
-python -m tools.scan_swallowed_exceptions --changed-only --brief
+PYTHONPATH=. .venv/bin/python -m tools.scan_swallowed_exceptions --changed-only --brief
 ```
 
 如果出现 `git status` 大面积 `??`、`git ls-files` 明显异常、或者 linked worktree 元数据错位等`Git 基线异常`，就不要迷信 `--changed-only` 了。这时应该切到显式路径模式，并优先覆盖 strict hotspot：
 
 ```bash
-python -m tools.scan_swallowed_exceptions --brief --paths \
+PYTHONPATH=. .venv/bin/python -m tools.scan_swallowed_exceptions --brief --paths \
   tg_bot/features/cloud115 \
   douban_hotlist \
   application/usecases/share_resolver \
@@ -338,6 +338,12 @@ python -m tools.scan_swallowed_exceptions --brief --paths \
 如果本地已启用 `pre-commit`，提交前会自动对当前暂存的 Python 文件执行一遍
 `tools.scan_swallowed_exceptions --paths <staged python files> --brief`，
 专门阻止新增的 `except Exception: pass` / `except: pass` 一类静默异常模式。
+
+### 本地环境异常与 repo-local fallback
+
+- `.venv` 缺失属于 `本地环境异常`；这里只能显式失败并提示先执行 bootstrap，不允许临时降级到任意系统 Python。
+- 如果 `.venv` 已存在但某个 hook 二进制暂时不可用，可以继续使用 `PYTHONPATH=. .venv/bin/python -m ...` 临时直调对应护栏命令排查。
+- 这种 `python -m` 直调只算 fallback，不得扩散成新的长期入口；现行 repo-local 入口仍以 `.venv/bin/...` 和 `.venv/bin/pre-commit ...` 为准。
 
 输出示例：
 ```

@@ -1,10 +1,7 @@
 name: CI / PR Gate (layered)
 
 on:
-  pull_request:
-    paths-ignore:
-      - "docs/**"
-      - "**/*.md"
+  pull_request: {}
   merge_group:
 
 permissions:
@@ -23,6 +20,12 @@ jobs:
       python_code: ${{ steps.detect.outputs.python_code }}
       ci_files: ${{ steps.detect.outputs.ci_files }}
       guardrail_truth_sources: ${{ steps.detect.outputs.guardrail_truth_sources }}
+      workflow_surface: ${{ steps.detect.outputs.workflow_surface }}
+      pre_commit_surface: ${{ steps.detect.outputs.pre_commit_surface }}
+      guardrail_script_surface: ${{ steps.detect.outputs.guardrail_script_surface }}
+      baseline_surface: ${{ steps.detect.outputs.baseline_surface }}
+      contract_surface: ${{ steps.detect.outputs.contract_surface }}
+      active_guardrail_docs_surface: ${{ steps.detect.outputs.active_guardrail_docs_surface }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -40,6 +43,12 @@ jobs:
             echo "python_code=true" >> "$GITHUB_OUTPUT"
             echo "ci_files=true" >> "$GITHUB_OUTPUT"
             echo "guardrail_truth_sources=true" >> "$GITHUB_OUTPUT"
+            echo "workflow_surface=false" >> "$GITHUB_OUTPUT"
+            echo "pre_commit_surface=false" >> "$GITHUB_OUTPUT"
+            echo "guardrail_script_surface=false" >> "$GITHUB_OUTPUT"
+            echo "baseline_surface=false" >> "$GITHUB_OUTPUT"
+            echo "contract_surface=false" >> "$GITHUB_OUTPUT"
+            echo "active_guardrail_docs_surface=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
 
@@ -53,6 +62,12 @@ jobs:
             echo "python_code=false" >> "$GITHUB_OUTPUT"
             echo "ci_files=false" >> "$GITHUB_OUTPUT"
             echo "guardrail_truth_sources=false" >> "$GITHUB_OUTPUT"
+            echo "workflow_surface=false" >> "$GITHUB_OUTPUT"
+            echo "pre_commit_surface=false" >> "$GITHUB_OUTPUT"
+            echo "guardrail_script_surface=false" >> "$GITHUB_OUTPUT"
+            echo "baseline_surface=false" >> "$GITHUB_OUTPUT"
+            echo "contract_surface=false" >> "$GITHUB_OUTPUT"
+            echo "active_guardrail_docs_surface=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
 
@@ -60,6 +75,45 @@ jobs:
           python_code=false
           ci_files=false
           guardrail_truth_sources=false
+          workflow_surface=false
+          pre_commit_surface=false
+          guardrail_script_surface=false
+          baseline_surface=false
+          contract_surface=false
+          active_guardrail_docs_surface=false
+
+          mark_guardrail_truth_source_surface() {
+            local surface_flag="$1"
+            printf -v "$surface_flag" '%s' true
+            guardrail_truth_sources=true
+          }
+
+          mark_guardrail_truth_source_from_doc_patch() {
+            local surface_flag="$1"
+            local doc_path="$2"
+            local doc_patch
+            local changed_doc_lines
+            shift 2
+
+            doc_patch="$(git diff --unified=0 "$base_sha" "$head_sha" -- "$doc_path")"
+            changed_doc_lines="$(
+              printf '%s\n' "$doc_patch" \
+                | grep -E '^[+-]' \
+                | grep -Ev '^(---|\+\+\+)' \
+                || true
+            )"
+
+            for marker in "$@"; do
+              if printf '%s\n' "$changed_doc_lines" | grep -Fqx -- "+$marker" || \
+                 printf '%s\n' "$changed_doc_lines" | grep -Fqx -- "-$marker"; then
+                docs_only=false
+                mark_guardrail_truth_source_surface "$surface_flag"
+                return 0
+              fi
+            done
+
+            return 0
+          }
 
           for f in "${changed_files[@]}"; do
             case "$f" in
@@ -79,12 +133,55 @@ jobs:
             case "$f" in
               .github/workflows/*)
                 ci_files=true
+                mark_guardrail_truth_source_surface workflow_surface
                 ;;
             esac
 
             case "$f" in
-              tools/baselines/broad_exception_paths.txt)
-                guardrail_truth_sources=true
+              .pre-commit-config.yaml)
+                mark_guardrail_truth_source_surface pre_commit_surface
+                ;;
+              tools/check_layering.py|tools/check_modularity.py|tools/scan_swallowed_exceptions.py)
+                mark_guardrail_truth_source_surface guardrail_script_surface
+                ;;
+              tools/baselines/*)
+                mark_guardrail_truth_source_surface baseline_surface
+                ;;
+              tests/contract/*)
+                mark_guardrail_truth_source_surface contract_surface
+                ;;
+            esac
+
+            case "$f" in
+              docs/CI_LAYERED_STRATEGY.md)
+                mark_guardrail_truth_source_from_doc_patch active_guardrail_docs_surface "$f" \
+                  '### 1) PR Gate：`.github/workflows/ci.yml`' \
+                  '### 当前分类词表与累积验证规则' \
+                  '## 本地提交护栏' \
+                  '## 本地热点治理' \
+                  '### 2) Main Full：`.github/workflows/ci-full.yml`' \
+                  '### 3) Nightly Regression：`.github/workflows/ci-nightly.yml`' \
+                  '### Layering truth source' \
+                  '- changed-file detect 会把 `tools/baselines/broad_exception_paths.txt` 标成 `guardrail_truth_sources`，因此 broad-exception baseline-only 变更也会命中 `tests / unit-fast` 的 contract guardrail step；纯 docs-only PR 仍按现有策略跳过。若本地 Git 基线异常或命中条件不确定，必须做显式验证。' \
+                  '- `Run contract guardrail tests (PR gate)` 需要显式覆盖 `tests/contract/test_governance_guardrails_contract.py`、`tests/contract/test_hotspot_guardrails_phase2_contract.py`、`tests/contract/test_no_broad_exception_outside_boundaries.py`，把治理护栏同步和 broad-exception baseline 一起锁进现行 PR gate。' \
+                  '- 当前工程门禁统一使用 `docs-only`、`guardrail-truth-source-only`、`baseline-only`、`workflow-only`、`pre-commit-only`、`tests-only` 这套词表。' \
+                  '- 现行裁决不是先挑一个主标签拍板，而是按“触碰到的 truth-source surface 累积最低必跑验证”收口。' \
+                  '- changed-file detect 会显式识别 `.github/workflows/*`、`.pre-commit-config.yaml`、`tools/check_layering.py`、`tools/check_modularity.py`、`tools/scan_swallowed_exceptions.py`、`tools/baselines/*`、`tests/contract/*` 和受控 active docs surface，并统一汇总到 `guardrail_truth_sources`。' \
+                  '`check_layering.py is the only active merge gate.`' \
+                  '`check_layering_imports.py stays offline until its rules match the live gate.`'
+                ;;
+              docs/GOVERNANCE_LEDGER.md)
+                mark_guardrail_truth_source_from_doc_patch active_guardrail_docs_surface "$f" \
+                  '## 当前工程门禁分类词表与累积验证' \
+                  '## strict hotspot bundle' \
+                  '- 但“当前已生效门禁”仍以本台账和仓库现行 CI / pre-commit / contract 配置为准，不能把 rollout 目标态当成现状。' \
+                  '- 当前 active merge gate 仍是 strict hotspot bundle、复杂度门禁、分层门禁、静默吞异常门、broad-exception contract 和热点同步 contract。' \
+                  '- `tests/contract/test_no_broad_exception_outside_boundaries.py` 与 `tools/baselines/broad_exception_paths.txt` 仍是 broad-exception 的机器真相源，且该 contract 已进入 PR gate。' \
+                  '- `tools/baselines/broad_exception_paths.txt` 属于 guardrail truth source；即便 PR 只改这个 baseline 文件，`tests / unit-fast` 里的 contract guardrail step 也必须照常运行。' \
+                  '- 现行 PR gate 的 CI contract step 必须显式运行 `test_governance_guardrails_contract.py`、`test_hotspot_guardrails_phase2_contract.py`、`tests/contract/test_no_broad_exception_outside_boundaries.py`。' \
+                  '- 当前工程门禁统一使用 `docs-only`、`guardrail-truth-source-only`、`baseline-only`、`workflow-only`、`pre-commit-only`、`tests-only` 这套词表，不再另起主标签名。' \
+                  '- 现行裁决不是主标签裁决，而是按“触碰到的 truth-source surface 累积最低必跑验证”收口：命中 workflow / pre-commit / guardrail scripts / baselines / contract / active docs 哪一面，就累积那一面的最低验证。' \
+                  '- 现行 PR gate 的 fast guardrail 链只要命中 `python_code`、`ci_files` 或 `guardrail_truth_sources` 就必须保持可达；`baseline-only`、`workflow-only`、`pre-commit-only` 与受控 active docs 同步面都不能再按普通 docs-only 放过。'
                 ;;
             esac
           done
@@ -93,6 +190,12 @@ jobs:
           echo "python_code=$python_code" >> "$GITHUB_OUTPUT"
           echo "ci_files=$ci_files" >> "$GITHUB_OUTPUT"
           echo "guardrail_truth_sources=$guardrail_truth_sources" >> "$GITHUB_OUTPUT"
+          echo "workflow_surface=$workflow_surface" >> "$GITHUB_OUTPUT"
+          echo "pre_commit_surface=$pre_commit_surface" >> "$GITHUB_OUTPUT"
+          echo "guardrail_script_surface=$guardrail_script_surface" >> "$GITHUB_OUTPUT"
+          echo "baseline_surface=$baseline_surface" >> "$GITHUB_OUTPUT"
+          echo "contract_surface=$contract_surface" >> "$GITHUB_OUTPUT"
+          echo "active_guardrail_docs_surface=$active_guardrail_docs_surface" >> "$GITHUB_OUTPUT"
 
   lint:
     name: lint / format / compile
@@ -212,6 +315,7 @@ jobs:
           pytest -q \
             tests/contract/test_plan3_alignment_contract.py \
             tests/contract/test_governance_guardrails_contract.py \
+            tests/contract/test_engineering_guardrails_rollout_contract.py \
             tests/contract/test_governance_phase_d_contract.py \
             tests/contract/test_hotspot_guardrails_phase2_contract.py \
             tests/contract/test_no_broad_exception_outside_boundaries.py \
