@@ -54,13 +54,13 @@ export PYTHONUNBUFFERED=1
 log_info "▶️ 容器启动准备完成：当前 APP_ROLE=${APP_ROLE}，APP_MODULE=${APP_MODULE}，APP_PORT=${APP_PORT}。"
 case "${APP_ROLE}" in
   api)
-    log_info "ℹ️ 当前角色为 API：建议使用 runtime-lite 镜像；将暴露完整管理后台和 API 路由。"
+    log_info "ℹ️ 当前角色为 API：这是非默认的兼容 / 实验路径；如需正式交付，请使用单容器 APP_ROLE=all。"
     ;;
   worker)
-    log_info "ℹ️ 当前角色为 Worker：建议使用 runtime-browser 镜像；默认仅保留 /health 用于健康检查。"
+    log_info "ℹ️ 当前角色为 Worker：这是非默认的兼容 / 实验路径；默认仅保留 /health 用于健康检查。"
     ;;
   all)
-    log_info "ℹ️ 当前角色为 All：建议仅用于兼容场景；若需减小镜像和降低互相影响，建议拆分为 api + worker。"
+    log_info "ℹ️ 当前角色为 All：这是当前正式交付角色；默认单容器即以 APP_ROLE=all 运行。"
     ;;
   *)
     log_warn "⚠️ APP_ROLE=${APP_ROLE} 不是受支持的角色值：应用将按自身配置继续启动。请检查环境变量是否拼写正确。"
