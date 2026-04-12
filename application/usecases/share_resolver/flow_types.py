@@ -1,9 +1,15 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, TypedDict
 
 from core.stage_timer import StageTimer
+
+
+class ShareResolverDecisionPayload(TypedDict):
+    decision_name: str
+    auto_pick: bool
+    used_match_context: dict[str, Any]
 
 
 @dataclass(slots=True)
@@ -200,6 +206,26 @@ class TmdbCandidatePackState:
     lock_external_id: str = ""
     lock_provider: str = ""
     lock_stage: str = ""
+    decision_name: str = ""
+    auto_pick: bool = False
+    used_match_context: dict[str, Any] = field(default_factory=dict)
+
+
+def _normalize_used_match_context(
+    value: Any,
+    *,
+    used_title: str,
+    used_year: int | None,
+    used_mt: str,
+    used_season: int | None,
+) -> dict[str, Any]:
+    data = value if isinstance(value, dict) else {}
+    return {
+        "used_title": str(data.get("used_title") or used_title or ""),
+        "used_year": (_safe_int_or_none(data.get("used_year")) if data.get("used_year") is not None else used_year),
+        "used_mt": str(data.get("used_mt") or used_mt or ""),
+        "used_season": (_safe_int_or_none(data.get("used_season")) if data.get("used_season") is not None else used_season),
+    }
 
 
 def candidate_build_context_from_payload(payload: dict[str, Any]) -> CandidateBuildContext:
@@ -263,14 +289,18 @@ def build_candidate_build_context_payload(**kwargs: Any) -> dict[str, Any]:
 def tmdb_candidate_pack_from_payload(payload: dict[str, Any]) -> TmdbCandidatePackState:
     data = payload if isinstance(payload, dict) else {}
     hint_src_payload = data.get("hint_src")
+    used_season = _safe_int_or_none(data.get("used_season"))
+    used_title = str(data.get("used_title") or "")
+    used_year = _safe_int_or_none(data.get("used_year"))
+    used_mt = str(data.get("used_mt") or "")
 
     return TmdbCandidatePackState(
         cands_all=list(data.get("cands_all") or []),
         cands_show=list(data.get("cands_show") or []),
-        used_season=_safe_int_or_none(data.get("used_season")),
-        used_title=str(data.get("used_title") or ""),
-        used_year=_safe_int_or_none(data.get("used_year")),
-        used_mt=str(data.get("used_mt") or ""),
+        used_season=used_season,
+        used_title=used_title,
+        used_year=used_year,
+        used_mt=used_mt,
         selected_hints=list(data.get("selected_hints") or []),
         hint_src=dict(hint_src_payload) if isinstance(hint_src_payload, dict) else {},
         has_main_hint=bool(data.get("has_main_hint")),
@@ -281,11 +311,25 @@ def tmdb_candidate_pack_from_payload(payload: dict[str, Any]) -> TmdbCandidatePa
         lock_external_id=str(data.get("lock_external_id") or ""),
         lock_provider=str(data.get("lock_provider") or ""),
         lock_stage=str(data.get("lock_stage") or ""),
+        decision_name=str(data.get("decision_name") or ""),
+        auto_pick=bool(data.get("auto_pick")),
+        used_match_context=_normalize_used_match_context(
+            data.get("used_match_context"),
+            used_title=used_title,
+            used_year=used_year,
+            used_mt=used_mt,
+            used_season=used_season,
+        ),
     )
 
 
 def build_tmdb_candidate_payload(**kwargs: Any) -> dict[str, Any]:
     state = tmdb_candidate_pack_from_payload(kwargs)
+    decision_payload: ShareResolverDecisionPayload = {
+        "decision_name": state.decision_name,
+        "auto_pick": state.auto_pick,
+        "used_match_context": dict(state.used_match_context),
+    }
     return {
         "cands_all": list(state.cands_all),
         "cands_show": list(state.cands_show),
@@ -303,6 +347,9 @@ def build_tmdb_candidate_payload(**kwargs: Any) -> dict[str, Any]:
         "lock_external_id": state.lock_external_id,
         "lock_provider": state.lock_provider,
         "lock_stage": state.lock_stage,
+        "decision_name": decision_payload["decision_name"],
+        "auto_pick": decision_payload["auto_pick"],
+        "used_match_context": dict(decision_payload["used_match_context"]),
     }
 
 

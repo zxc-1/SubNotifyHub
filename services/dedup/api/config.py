@@ -9,6 +9,7 @@ Endpoints:
 
 from __future__ import annotations
 
+from importlib import import_module
 from typing import Any, Dict
 
 from fastapi import APIRouter, Depends, Request
@@ -17,6 +18,10 @@ from fastapi.responses import JSONResponse
 from .base import _error_response, _success_response, get_admin_user, log_fetch, logger
 
 router = APIRouter(tags=["config"])
+
+
+def _bootstrap_module():
+    return import_module("services.dedup.bootstrap")
 
 
 @router.get("/config/status", response_class=JSONResponse)
@@ -28,12 +33,8 @@ async def get_integration_status(
     log_fetch(logger, "获取集成状态")
 
     try:
-        from services.dedup.factory import (
-            _get_cloud115_cookie,
-            _get_emby_config,
-            get_cloud115_client,
-            get_emby_ops,
-        )
+        bootstrap = _bootstrap_module()
+        config_provider = bootstrap.get_config_provider()
 
         # 检查 115 配置状态
         cloud115_status = {
@@ -42,14 +43,14 @@ async def get_integration_status(
             "message": "未配置 CLOUD115_COOKIE",
         }
 
-        cookie = _get_cloud115_cookie()
+        cookie = config_provider.get_cloud115_cookie()
         if cookie:
             cloud115_status["configured"] = True
             cloud115_status["message"] = "Cookie 已配置"
 
             # 尝试连接测试
             try:
-                client = get_cloud115_client()
+                client = bootstrap.get_cloud115_client()
                 if client:
                     # 简单测试：获取存储信息
                     storage = await client.get_storage_info()
@@ -66,14 +67,14 @@ async def get_integration_status(
             "message": "未配置 EMBY_BASE_URL 或 EMBY_API_KEY",
         }
 
-        base_url, api_key = _get_emby_config()
+        base_url, api_key = config_provider.get_emby_config()
         if base_url and api_key:
             emby_status["configured"] = True
             emby_status["message"] = "已配置"
 
             # 尝试连接测试
             try:
-                emby_ops = get_emby_ops()
+                emby_ops = bootstrap.get_emby_ops()
                 if emby_ops:
                     stats = await emby_ops.get_library_stats()
                     # 如果能获取到任何数据，说明连接成功

@@ -26,18 +26,24 @@ def clean_hint_text(text: str) -> str:
     return text
 
 
-def clean_hint_text_raw(text: str) -> str:
-    text = (text or "").strip()
-    if not text:
+def clean_hint_text_raw(text: str, *, preserve_structural_blanks: bool = False) -> str:
+    text = text or ""
+    if not text.strip():
         return ""
     try:
         text = text.replace("\r\n", "\n").replace("\r", "\n")
         text = re.sub(r"[\[\]【】()（）<>《》{}]", " ", text)
         lines: list[str] = []
+        blank_pending = False
         for line in text.split("\n"):
             cleaned = re.sub(r"[ \t]+", " ", str(line or "")).strip()
             if cleaned:
+                if preserve_structural_blanks and blank_pending:
+                    lines.append("")
+                    blank_pending = False
                 lines.append(cleaned)
+            elif preserve_structural_blanks:
+                blank_pending = True
         return "\n".join(lines)
     except Exception:
         biz.detail(
@@ -60,12 +66,11 @@ def extract_hint_texts(
         base_norm = tmdb_explicit_re.sub(" ", base_norm)
         base_norm = tmdb_re.sub(" ", base_norm)
 
-        base_raw = url_re.sub(" ", raw)
+        # raw hint 需要保住 URL 剥离后留下的结构性换行，避免 URL-first/title-next 被压平成一行
+        base_raw = url_re.sub("\n", raw)
         base_raw = tmdb_explicit_re.sub(" ", base_raw)
         base_raw = tmdb_re.sub(" ", base_raw)
-
-        raw0 = re.sub(r"[ \t]+", " ", base_raw).strip()
-        hint_text_raw = clean_hint_text_raw(raw0)
+        hint_text_raw = clean_hint_text_raw(base_raw, preserve_structural_blanks=True)
 
         hint_text = re.sub(r"\s+", " ", base_norm).strip()
         hint_text = clean_hint_text(hint_text)

@@ -6,7 +6,7 @@ from fastapi import APIRouter, Body, Depends, Request
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
 
-from services.crawler.usecases import CrawlerAdminUsecase
+from services.crawler.admin_usecase_factory import build_crawler_admin_usecase
 
 from .routes_base import get_admin_user
 
@@ -16,8 +16,8 @@ router = APIRouter(prefix="/admin/crawler", tags=["crawler"])
 _PATCH_BODY = Body(default_factory=dict)
 
 
-def _uc(request: Request) -> CrawlerAdminUsecase:
-    return CrawlerAdminUsecase(request)
+def _uc(request: Request):
+    return build_crawler_admin_usecase(request)
 
 
 class SubscribeBody(BaseModel):
@@ -234,19 +234,19 @@ async def crawler_delete_subscription(request: Request, sub_id: str, _user: str 
 
 @router.get("/subscriptions/scan_status")
 async def subscription_scan_status(request: Request):
-    uc = CrawlerAdminUsecase(request)
+    uc = _uc(request)
     return await uc.subscription_scan_status()
 
 
 @router.post("/subscriptions/scan_now")
 async def subscription_scan_now(request: Request):
-    uc = CrawlerAdminUsecase(request)
+    uc = _uc(request)
     return await uc.subscription_scan_now()
 
 
 @router.post("/subscriptions/{sub_id}/run_now")
 async def subscription_run_now(sub_id: str, request: Request):
-    uc = CrawlerAdminUsecase(request)
+    uc = _uc(request)
     return await uc.subscription_run_now(sub_id=sub_id)
 
 
@@ -257,19 +257,19 @@ async def list_subscription_scans(
     limit: int = 50,
     offset: int = 0,
 ):
-    uc = CrawlerAdminUsecase(request)
+    uc = _uc(request)
     return await uc.list_subscription_scans(subscription_id=subscription_id, limit=limit, offset=offset)
 
 
 @router.get("/subscription_scans/{scan_id}")
 async def get_subscription_scan(scan_id: str, request: Request):
-    uc = CrawlerAdminUsecase(request)
+    uc = _uc(request)
     return await uc.get_subscription_scan(scan_id=scan_id)
 
 
 @router.get("/subscription_scans/{scan_id}/tasks")
 async def list_subscription_scan_tasks(scan_id: str, request: Request, limit: int = 200, offset: int = 0):
-    uc = CrawlerAdminUsecase(request)
+    uc = _uc(request)
     return await uc.list_subscription_scan_tasks(scan_id=scan_id, limit=limit, offset=offset)
 
 

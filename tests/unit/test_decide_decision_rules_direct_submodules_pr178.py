@@ -8,6 +8,7 @@ from types import ModuleType, SimpleNamespace
 ROOT = Path(__file__).resolve().parents[2]
 DECIDE_PATH = ROOT / "application/usecases/share_resolver/decide.py"
 DECISION_RULES_PATH = ROOT / "application/usecases/share_resolver/decision_rules.py"
+DECISION_RESULT_BUILDER_PATH = ROOT / "application/usecases/share_resolver/decision_result_builder.py"
 
 
 def _make_package(name: str) -> ModuleType:
@@ -170,6 +171,22 @@ def _load_decision_rules_with_stale_decide_alias(monkeypatch) -> ModuleType:
 
     flow_types_module = ModuleType("application.usecases.share_resolver.flow_types")
     flow_types_module.build_candidate_decision_payload = lambda **kwargs: kwargs
+    decision_result_builder_module = ModuleType("application.usecases.share_resolver.decision_result_builder")
+    decision_result_builder_module.build_decision_result = lambda **kwargs: kwargs
+    decision_result_builder_module.empty_decision_result = lambda cands_all: {
+        "ok_pick": False,
+        "picked": None,
+        "auto_strength": "weak",
+        "cands_all": list(cands_all or []),
+        "auto_score": 0.0,
+        "auto_cov": 0.0,
+        "auto_gap": 0.0,
+        "decision": "need_manual_pick",
+        "decision_code": "",
+        "gated": False,
+        "evidence_level": 0,
+        "evidence_level_desc": "",
+    }
 
     module = ModuleType("application.usecases.share_resolver.decision_rules")
     module.__file__ = str(DECISION_RULES_PATH)
@@ -184,6 +201,7 @@ def _load_decision_rules_with_stale_decide_alias(monkeypatch) -> ModuleType:
         "application.usecases.share_resolver.ports_access": ports_access_module,
         "application.usecases.share_resolver.pre_resolve_support": pre_resolve_support_module,
         "application.usecases.share_resolver.decide": live_decide,
+        "application.usecases.share_resolver.decision_result_builder": decision_result_builder_module,
         "application.usecases.share_resolver.flow_types": flow_types_module,
         "application.usecases.share_resolver.decision_rules": module,
     }.items():
@@ -711,6 +729,7 @@ def test_decide_private_helper_wrappers_use_live_decision_rules_submodule(monkey
 def test_decide_and_decision_rules_sources_use_direct_submodule_imports() -> None:
     decide_source = DECIDE_PATH.read_text(encoding="utf-8")
     decision_rules_source = DECISION_RULES_PATH.read_text(encoding="utf-8")
+    decision_result_builder_source = DECISION_RESULT_BUILDER_PATH.read_text(encoding="utf-8")
 
     assert "from . import decision_rules" not in decide_source
     assert 'import_module("application.usecases.share_resolver.decision_rules")' in decide_source
@@ -746,10 +765,11 @@ def test_decide_and_decision_rules_sources_use_direct_submodule_imports() -> Non
     assert 'import_module("application.usecases.share_resolver.ports_access")' in decision_rules_source
     assert "get_biz_logger_adapter(__name__)" in decision_rules_source
     assert "def _build_auto_pick_context(" in decision_rules_source
-    assert "def _empty_decision_result(" in decision_rules_source
+    assert "from .decision_result_builder import (" in decision_rules_source
+    assert "def _empty_decision_result(" not in decision_rules_source
     assert "def _pick_auto_candidate(" in decision_rules_source
     assert "def _ui_candidate_count(" in decision_rules_source
-    assert "def _build_decision_result(" in decision_rules_source
+    assert "def _build_decision_result(" not in decision_rules_source
     assert "def _apply_auto_strength_rules(" in decision_rules_source
     assert "def _apply_evidence_gate(" in decision_rules_source
     assert "def _compute_auto_metrics(" in decision_rules_source
@@ -762,6 +782,8 @@ def test_decide_and_decision_rules_sources_use_direct_submodule_imports() -> Non
     assert "def _maybe_apply_strong_eq(" in decision_rules_source
     assert "def _maybe_enable_weak_single_auto_subscribe(" in decision_rules_source
     assert "def _resolve_decision_name(" in decision_rules_source
+    assert "def empty_decision_result(" in decision_result_builder_source
+    assert "def build_decision_result(" in decision_result_builder_source
 
 
 def test_decide_live_private_exports_follow_decision_rules_runtime() -> None:

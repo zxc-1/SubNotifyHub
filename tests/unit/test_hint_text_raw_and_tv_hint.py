@@ -74,3 +74,24 @@ def test_build_hint_pack_uses_hint_text_raw_for_clean_extraction() -> None:
     assert hp.get("q_title") == "斗牛"
     assert hp.get("q_year") == 2009
     assert hp.get("force_mt") == "movie"
+
+
+def test_parse_incoming_text_magnet_case_keeps_same_url_sets_shape() -> None:
+    from tg_bot.common.parser import parse_incoming_text
+
+    legacy = parse_incoming_text("magnet:?xt=urn:btih:1234567890ABCDEF1234567890ABCDEF12345678")
+
+    assert set(legacy) == {
+        "kind",
+        "share_urls",
+        "telegra_urls",
+        "offline_urls",
+        "hdhive_urls",
+        "http_other_urls",
+        "http_other_ctx",
+        "hint_text",
+        "hint_text_raw",
+        "tmdb_id",
+        "wp_path_id",
+        "season",
+    }

@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import asyncio
 from contextlib import nullcontext
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
@@ -150,36 +149,11 @@ def _load_dispatcher_with_fake_modules(monkeypatch) -> tuple[ModuleType, dict[st
     return dispatcher, modules
 
 
-def test_dispatcher_reuses_live_session_manager_picker(monkeypatch) -> None:
+def test_dispatcher_no_longer_keeps_live_session_manager_offline_helper(monkeypatch) -> None:
     dispatcher, modules = _load_dispatcher_with_fake_modules(monkeypatch)
-    calls: list[dict] = []
+    modules["tg_bot.common.session_manager"].SESSION_MANAGER = SimpleNamespace(find_active_by_owner=lambda *args, **kwargs: "live-picker")
 
-    async def _handler_v2(**kwargs):
-        calls.append(kwargs)
-        return {"job_id": "", "error_code": None, "messages": [], "processing_message_id": 99, "terminal": False}
-
-    modules["tg_bot.app.handlers_cloud115"].run_cloud115_offline_submit = _handler_v2
-
-    asyncio.run(
-        dispatcher._run_cloud115_offline_submit(
-            chat_id=30,
-            user_id=40,
-            urls=["magnet:?xt=urn:btih:abc"],
-            wp_path_id_override=None,
-            edit_message_id=99,
-        )
-    )
-
-    assert calls == [
-        {
-            "chat_id": 30,
-            "user_id": 40,
-            "urls": ["magnet:?xt=urn:btih:abc"],
-            "wp_path_id_override": None,
-            "edit_message_id": 99,
-            "job_id": None,
-        }
-    ]
+    assert not hasattr(dispatcher, "_run_cloud115_offline_submit")
 
 
 def test_dispatcher_source_does_not_keep_static_session_manager_import() -> None:

@@ -3,6 +3,44 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, Iterable, Mapping
 
+URL_SETS_LEGACY_FIELDS = frozenset(
+    {
+        "kind",
+        "share_urls",
+        "telegra_urls",
+        "offline_urls",
+        "hdhive_urls",
+        "http_other_urls",
+        "http_other_ctx",
+        "wp_path_id",
+        "hint_text",
+        "hint_text_raw",
+        "tmdb_id",
+        "season",
+    }
+)
+
+_LEGACY_FIELD_EXPORTERS = {
+    "cmd": lambda message: message.cmd,
+    "args": lambda message: list(message.args),
+    "arg_text": lambda message: message.arg_text,
+    "text": lambda message: message.text,
+    "share_url": lambda message: message.share_url,
+    "share_urls": lambda message: list(message.share_urls),
+    "telegra_urls": lambda message: list(message.telegra_urls),
+    "offline_urls": lambda message: list(message.offline_urls),
+    "hdhive_urls": lambda message: list(message.hdhive_urls),
+    "http_other_urls": lambda message: list(message.http_other_urls),
+    "http_other_ctx": lambda message: dict(message.http_other_ctx),
+    "wp_path_id": lambda message: message.wp_path_id,
+    "hint_text": lambda message: message.hint_text,
+    "hint_text_raw": lambda message: message.hint_text_raw,
+    "tmdb_id": lambda message: message.tmdb_id,
+    "season": lambda message: message.season,
+}
+
+_LEGACY_NONE_SKIP_FIELDS = frozenset({"cmd", "arg_text", "text", "share_url"})
+
 
 @dataclass(frozen=True, slots=True)
 class ParseWarning:
@@ -35,6 +73,8 @@ class ParsedInboundMessage:
     @classmethod
     def from_legacy_dict(cls, data: Mapping[str, Any]) -> "ParsedInboundMessage":
         keys = frozenset(str(key) for key in data.keys())
+        if str(data.get("kind") or "") == "url_sets":
+            keys = URL_SETS_LEGACY_FIELDS
         return cls(
             kind=str(data.get("kind") or "unknown"),
             cmd=_as_optional_str(data.get("cmd")),
@@ -72,26 +112,6 @@ class ParsedInboundMessage:
         tmdb_id: int | None = None,
         season: int | None = None,
     ) -> "ParsedInboundMessage":
-        fields = {
-            "kind",
-            "share_urls",
-            "telegra_urls",
-            "offline_urls",
-            "hdhive_urls",
-            "http_other_urls",
-        }
-        if http_other_ctx:
-            fields.add("http_other_ctx")
-        if wp_path_id is not None:
-            fields.add("wp_path_id")
-        if hint_text:
-            fields.add("hint_text")
-        if hint_text_raw:
-            fields.add("hint_text_raw")
-        if tmdb_id is not None:
-            fields.add("tmdb_id")
-        if season is not None:
-            fields.add("season")
         return cls(
             kind="url_sets",
             share_urls=list(share_urls),
@@ -105,7 +125,7 @@ class ParsedInboundMessage:
             hint_text_raw=_as_optional_str(hint_text_raw),
             tmdb_id=tmdb_id,
             season=season,
-            _legacy_fields=frozenset(fields),
+            _legacy_fields=URL_SETS_LEGACY_FIELDS,
         )
 
     @classmethod
@@ -113,41 +133,18 @@ class ParsedInboundMessage:
         return cls(kind="text", text=str(text or ""), _legacy_fields=frozenset({"kind", "text"}))
 
     def to_legacy_dict(self) -> dict[str, Any]:
-        fields = set(self._legacy_fields) if self._legacy_fields else {"kind"}
+        fields = self._legacy_fields or frozenset({"kind"})
         out: dict[str, Any] = {"kind": self.kind}
-
-        if "cmd" in fields and self.cmd is not None:
-            out["cmd"] = self.cmd
-        if "args" in fields:
-            out["args"] = list(self.args)
-        if "arg_text" in fields and self.arg_text is not None:
-            out["arg_text"] = self.arg_text
-        if "text" in fields and self.text is not None:
-            out["text"] = self.text
-        if "share_url" in fields and self.share_url is not None:
-            out["share_url"] = self.share_url
-        if "share_urls" in fields:
-            out["share_urls"] = list(self.share_urls)
-        if "telegra_urls" in fields:
-            out["telegra_urls"] = list(self.telegra_urls)
-        if "offline_urls" in fields:
-            out["offline_urls"] = list(self.offline_urls)
-        if "hdhive_urls" in fields:
-            out["hdhive_urls"] = list(self.hdhive_urls)
-        if "http_other_urls" in fields:
-            out["http_other_urls"] = list(self.http_other_urls)
-        if "http_other_ctx" in fields:
-            out["http_other_ctx"] = dict(self.http_other_ctx)
-        if "wp_path_id" in fields and self.wp_path_id is not None:
-            out["wp_path_id"] = self.wp_path_id
-        if "hint_text" in fields and self.hint_text is not None:
-            out["hint_text"] = self.hint_text
-        if "hint_text_raw" in fields and self.hint_text_raw is not None:
-            out["hint_text_raw"] = self.hint_text_raw
-        if "tmdb_id" in fields and self.tmdb_id is not None:
-            out["tmdb_id"] = self.tmdb_id
-        if "season" in fields and self.season is not None:
-            out["season"] = self.season
+        for field_name in fields:
+            if field_name == "kind":
+                continue
+            exporter = _LEGACY_FIELD_EXPORTERS.get(field_name)
+            if exporter is None:
+                continue
+            value = exporter(self)
+            if value is None and field_name in _LEGACY_NONE_SKIP_FIELDS:
+                continue
+            out[field_name] = value
         return out
 
 

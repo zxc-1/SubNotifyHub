@@ -1,18 +1,29 @@
 from __future__ import annotations
 
 import sqlite3
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
 import services.crawler.usecases as uc_mod
+from services.crawler.query_service import CrawlerQueryService
 from services.crawler.run_handlers import CrawlerRunService
+from services.crawler.status_service import CrawlerStatusService
 from services.crawler.usecases import CrawlerAdminUsecase
 
 
 def _make_request() -> SimpleNamespace:
     return SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace()))
+
+
+def test_crawler_usecases_delegates_service_builders_to_factory() -> None:
+    source = Path("services/crawler/usecases.py").read_text(encoding="utf-8")
+
+    assert "def _status_service(" not in source
+    assert "def _query_service(" not in source
+    assert "def _run_service(" not in source
 
 
 @pytest.mark.asyncio
@@ -988,15 +999,18 @@ async def test_run_query_endpoints_delegate_to_run_query_handlers(
 
 
 @pytest.mark.parametrize(
-    ("factory_name", "factory"),
+    ("factory_name", "factory", "expected_type"),
     [
-        ("usecase._run_service", lambda uc: uc._run_service()),
+        ("usecase._service_factory().status_service", lambda uc: uc._service_factory().status_service(), CrawlerStatusService),
+        ("usecase._service_factory().query_service", lambda uc: uc._service_factory().query_service(), CrawlerQueryService),
+        ("usecase._service_factory().run_service", lambda uc: uc._service_factory().run_service(), CrawlerRunService),
     ],
 )
-def test_run_service_factories_wire_request_and_read_overrides(
+def test_admin_service_factory_wires_core_services(
     monkeypatch: pytest.MonkeyPatch,
     factory_name: str,
     factory: Any,
+    expected_type: type[Any],
 ) -> None:
     request = _make_request()
     expected_overrides = {"ui": {"active_plan_id": "plan-2"}}
@@ -1007,11 +1021,22 @@ def test_run_service_factories_wire_request_and_read_overrides(
     monkeypatch.setattr(uc_mod, "_read_overrides", read_overrides_stub)
 
     uc = CrawlerAdminUsecase(request)
-    run_service = factory(uc)
+    service = factory(uc)
 
-    assert isinstance(run_service, CrawlerRunService), factory_name
-    assert run_service.context.request is request, factory_name
-    assert run_service.read_overrides is read_overrides_stub, factory_name
+    assert isinstance(service, expected_type), factory_name
+    assert service.context.request is request, factory_name
+
+    if expected_type is CrawlerStatusService:
+        assert service.load_crawler_config_snapshot is uc_mod.load_crawler_config_snapshot, factory_name
+        assert service.query_db_health is uc_mod.query_db_health, factory_name
+        return
+
+    if expected_type is CrawlerQueryService:
+        assert service.items_query_error_cls is uc_mod.ItemsQueryError, factory_name
+        assert service.build_items_response is uc_mod.build_items_response, factory_name
+        return
+
+    assert service.read_overrides is read_overrides_stub, factory_name
 
 
 @pytest.mark.asyncio

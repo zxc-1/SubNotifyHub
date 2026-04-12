@@ -18,6 +18,14 @@ from services.crawler.query_service import CrawlerQueryService
 from services.crawler.usecases import CrawlerAdminUsecase
 
 
+def test_crawler_usecases_no_longer_owns_runtime_snapshot_helpers() -> None:
+    source = Path("services/crawler/usecases.py").read_text(encoding="utf-8")
+
+    assert "def _default_config_from_env" not in source
+    assert "def load_crawler_config_snapshot" not in source
+    assert "def query_db_health" not in source
+
+
 def test_status_helper_functions_exist() -> None:
     helper_names = [
         "load_crawler_config_snapshot",

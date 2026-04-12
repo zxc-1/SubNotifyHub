@@ -5,24 +5,18 @@ import hashlib
 import importlib
 import re
 import uuid
-from typing import TYPE_CHECKING, Any, Dict, List, Optional
+from typing import TYPE_CHECKING, Any, Dict
 from urllib.parse import urlparse
 
 from core.logging import get_biz_logger
 from core.logging import set_kind as set_kind_global
 from core.logging import set_trace_id as set_trace_id_global
-from core.metrics import metrics
 from ports.settings_provider import get_settings
-from ports.tg_bot_api import tg_send_message_ret
 
 if TYPE_CHECKING:
     from tg_bot.common.context import UpdateContext
 
 biz = get_biz_logger(__name__)
-
-
-def _share_feature_module():
-    return importlib.import_module("tg_bot.features.share")
 
 
 def _handlers_cloud115_module():
@@ -318,58 +312,55 @@ _MENU_ACTION_MAP = {
     "act:runmenu": "执行订阅",
 }
 
+_CALLBACK_PREFIX_ACTION_MAP = {
+    "tgp:": "选择项",
+    "acc:": "账号操作",
+    "115dir:": "选择 115 目录",
+    "115offdir:": "选择 115 目录",
+    "115qr:": "115 扫码登录",
+    "115qrs:": "115 扫码登录",
+    "115dup:": "115 去重操作",
+    "dbl:": "热榜订阅操作",
+}
+
+_CALLBACK_ROUTE_ACTION_RULES = (
+    (("hotlist", "douban"), "热榜订阅操作"),
+    (("lixian", "offline"), "离线下载操作"),
+    (("share", "link"), "分享链接操作"),
+    (("account", "acc"), "账号操作"),
+    (("settings", "config"), "设置操作"),
+)
+
+
+def _normalize_menu_action_key(data: str) -> str:
+    rest = data[len("tgm:") :].strip()
+    parts = rest.split(":")
+    if len(parts) < 2:
+        return rest
+    return f"{parts[0]}:{parts[1]}"
+
+
+def _tg_menu_action_from_callback(data: str) -> str:
+    return _MENU_ACTION_MAP.get(_normalize_menu_action_key(data), "菜单操作")
+
+
+def _tg_semantic_action_from_route(matched_route: str | None) -> str | None:
+    route = str(matched_route or "").lower()
+    if not route:
+        return None
+    for keywords, action in _CALLBACK_ROUTE_ACTION_RULES:
+        if any(keyword in route for keyword in keywords):
+            return action
+    if "dir" in route and ("pick" in route or "choose" in route):
+        return "选择目录"
+    return None
+
 
 def _tg_semantic_action_from_callback(*, data: str, cb_meta: Dict[str, Any], matched_route: str | None = None) -> str:
-    d = str(data or "")
     pref = cb_meta.get("cb_prefix")
-    # Menu buttons
     if pref == "tgm:":
-        rest = d[len("tgm:") :]
-        rest.split(":", 1)
-        k = rest.strip()
-        # normalize: first two segments, e.g. go:lixian
-        parts = rest.split(":")
-        if len(parts) >= 2:
-            k2 = f"{parts[0]}:{parts[1]}"
-        else:
-            k2 = k
-        return _MENU_ACTION_MAP.get(k2, "菜单操作")
-
-    # Pick UI
-    if pref == "tgp:":
-        return "选择项"
-
-    if pref == "acc:":
-        return "账号操作"
-
-    if pref in ("115dir:", "115offdir:"):
-        return "选择 115 目录"
-
-    if pref in ("115qr:", "115qrs:"):
-        return "115 扫码登录"
-
-    if pref == "115dup:":
-        return "115 去重操作"
-
-    if pref == "dbl:":
-        return "热榜订阅操作"
-
-    # Route name fallback mapping
-    r = (matched_route or "").lower()
-    if r:
-        if "hotlist" in r or "douban" in r:
-            return "热榜订阅操作"
-        if "lixian" in r or "offline" in r:
-            return "离线下载操作"
-        if "share" in r or "link" in r:
-            return "分享链接操作"
-        if "account" in r or "acc" in r:
-            return "账号操作"
-        if "settings" in r or "config" in r:
-            return "设置操作"
-        if "dir" in r and ("pick" in r or "choose" in r):
-            return "选择目录"
-    return "按钮操作"
+        return _tg_menu_action_from_callback(str(data or ""))
+    return _CALLBACK_PREFIX_ACTION_MAP.get(pref) or _tg_semantic_action_from_route(matched_route) or "按钮操作"
 
 
 # Lazily build ordered callback route table (order defines priority).
@@ -390,83 +381,6 @@ def _extract_inline_keyboard_urls(msg: dict) -> list[str]:
 
 # NOTE: Telegra URL resolving logic lives in tg_bot.app.text_handlers.
 # Dispatcher intentionally stays thin and does not duplicate resolver code.
-
-
-async def _run_share_urls(
-    *,
-    chat_id: int,
-    user_id: int,
-    share_urls: List[str],
-    tmdb_id: Optional[int],
-    season: Optional[int],
-    hint_text: Optional[str],
-) -> None:
-    """Run share flow for multiple share links."""
-    share_feature = _share_feature_module()
-    for share_url in share_urls or []:
-        share_url = str(share_url or "").strip()
-        if not share_url:
-            continue
-
-        try:
-            if tmdb_id:
-                season_i: Optional[int] = None
-                if season is not None:
-                    try:
-                        season_i = int(season)
-                    except (ValueError, TypeError) as e:
-                        biz.warn_once("⚠️ 解析季数失败。建议：如需排查请查看 traceback；必要时可设置 BIZ_DETAIL=1 输出更多调试细节。", exc=e)
-                        season_i = None
-
-                reply_raw = await share_feature.handle_share_link(
-                    chat_id,
-                    int(tmdb_id),
-                    share_url,
-                    season=season_i,
-                    media_type=("tv" if season_i is not None else None),
-                )
-                await tg_send_message_ret(chat_id, reply_raw.text, reply_markup=reply_raw.reply_markup)
-                continue
-
-            await share_feature.handle_share_without_tmdb(
-                chat_id=chat_id,
-                user_id=user_id,
-                share_url=share_url,
-                hint_text=hint_text,
-                season_hint=(int(season) if season is not None else None),
-            )
-        except Exception as e:
-            # Avoid silent "hang" (progress message without a final response) if resolver crashes.
-            biz.fail("❌ 分享处理流程崩溃：分享解析/识别流程发生未捕获异常，已向用户返回失败提示。建议查看 traceback 并用同一条消息复现。", exc_info=True)
-            metrics.inc("share_flow_error")
-            try:
-                reason = str(e).strip() or type(e).__name__
-            except (ValueError, TypeError, AttributeError):
-                reason = type(e).__name__
-            if len(reason) > 160:
-                reason = reason[:158] + "…"
-            await tg_send_message_ret(chat_id, f"❌ 分享处理失败：{reason}（已记录日志）")
-            continue
-
-
-async def _run_cloud115_offline_submit(
-    *,
-    chat_id: int,
-    user_id: int,
-    urls: List[str],
-    wp_path_id_override: Optional[int],
-    edit_message_id: Optional[int] = None,
-    job_id: Optional[str] = None,
-) -> Any:
-    """Backward-compatible thin shim to the single Cloud115 submit owner."""
-    return await _handlers_cloud115_module().run_cloud115_offline_submit(
-        chat_id=chat_id,
-        user_id=user_id,
-        urls=list(urls or []),
-        wp_path_id_override=wp_path_id_override,
-        edit_message_id=edit_message_id,
-        job_id=job_id,
-    )
 
 
 async def process_update(update: Dict[str, Any]) -> None:

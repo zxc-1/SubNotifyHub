@@ -42,37 +42,11 @@ def test_dispatcher_process_update_follows_live_log_prefix_helper(monkeypatch) -
     assert seen == [("pfx-v2", "123")]
 
 
-def test_dispatcher_timeout_messages_follow_live_outmsg_module(monkeypatch) -> None:
+def test_dispatcher_no_longer_keeps_live_common_helper_offline_shim(monkeypatch) -> None:
     dispatcher, modules = _load_dispatcher_with_fake_modules(monkeypatch)
-    seen: list[dict[str, object]] = []
+    modules["tg_bot.common.outmsg"].TgOutMessage = type("FreshOutMessage", (), {"plain": staticmethod(lambda text: {"text": text})})
 
-    async def _handler_v2(**kwargs):
-        seen.append(dict(kwargs))
-        return {"job_id": "", "error_code": None, "messages": [], "processing_message_id": 99, "terminal": False}
-
-    modules["tg_bot.app.handlers_cloud115"].run_cloud115_offline_submit = _handler_v2
-
-    result = asyncio.run(
-        dispatcher._run_cloud115_offline_submit(
-            chat_id=30,
-            user_id=40,
-            urls=["magnet:?xt=urn:btih:abc"],
-            wp_path_id_override=None,
-            edit_message_id=99,
-        )
-    )
-
-    assert result["processing_message_id"] == 99
-    assert seen == [
-        {
-            "chat_id": 30,
-            "user_id": 40,
-            "urls": ["magnet:?xt=urn:btih:abc"],
-            "wp_path_id_override": None,
-            "edit_message_id": 99,
-            "job_id": None,
-        }
-    ]
+    assert not hasattr(dispatcher, "_run_cloud115_offline_submit")
 
 
 def test_dispatcher_source_does_not_keep_static_common_helper_imports() -> None:

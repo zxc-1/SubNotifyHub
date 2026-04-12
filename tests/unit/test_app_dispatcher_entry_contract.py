@@ -38,6 +38,8 @@ def test_dispatcher_only_keeps_process_update_and_delegation() -> None:
 
 def test_dispatcher_does_not_keep_legacy_private_helpers() -> None:
     assert "_download_tg_file_bytes" not in _all_defined_function_names()
+    assert "_run_share_urls" not in _all_defined_function_names()
+    assert "_run_cloud115_offline_submit" not in _all_defined_function_names()
 
 
 def test_dispatcher_source_does_not_keep_cloud115_submit_owner_details() -> None:

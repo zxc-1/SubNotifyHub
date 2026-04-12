@@ -1238,6 +1238,23 @@ class TestJsonFormatBasic:
         parsed = json.loads(output)
         assert "kv" in parsed
 
+    def test_json_uses_biz_raw_message_and_respects_log_ts_ms(self, monkeypatch: pytest.MonkeyPatch):
+        """JsonLineFormatter 应继续保留旧 raw message 与时间精度语义。"""
+        logger = logging.getLogger("test.basic.json_raw_message")
+        logger.setLevel(logging.INFO)
+        formatter = JsonLineFormatter()
+        capture = LogCapture("test.basic.json_raw_message", formatter)
+
+        monkeypatch.setenv("LOG_TS_MS", "0")
+
+        with capture:
+            logger.info("原始消息", extra={"__biz_raw_message__": "去前缀消息"})
+
+        output = capture.get_output().strip()
+        parsed = json.loads(output)
+        assert parsed["message"] == "去前缀消息"
+        assert "." not in parsed["ts"]
+
 
 class TestContextInjectionBasic:
     """Basic tests for context auto-injection."""

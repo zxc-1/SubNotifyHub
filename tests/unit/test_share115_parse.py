@@ -98,6 +98,25 @@ def test_offline_extractor_excludes_bare_domain_share_links() -> None:
     assert off == []
 
 
+def test_parse_incoming_text_url_sets_keep_full_phase_b_shape() -> None:
+    legacy = parse_incoming_text("/bind 24680 https://115.com/s/demo?password=abcd")
+
+    assert set(legacy) == {
+        "kind",
+        "share_urls",
+        "telegra_urls",
+        "offline_urls",
+        "hdhive_urls",
+        "http_other_urls",
+        "http_other_ctx",
+        "hint_text",
+        "hint_text_raw",
+        "tmdb_id",
+        "wp_path_id",
+        "season",
+    }
+
+
 def test_resolve_page_share_urls_pairs_multiline_passwords_like_parser_entry() -> None:
     from tg_bot.common import parser_share
 

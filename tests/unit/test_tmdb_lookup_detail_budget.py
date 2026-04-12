@@ -96,6 +96,14 @@ async def test_tmdb_detail_is_not_called_when_stage_a_is_locked(monkeypatch: pyt
 
     assert result["locked"] is True
     assert result["locked_tmdb_id"] == 1001
+    assert result["decision_name"] == ""
+    assert result["auto_pick"] is False
+    assert result["used_match_context"] == {
+        "used_title": "Dune",
+        "used_year": 2024,
+        "used_mt": "movie",
+        "used_season": None,
+    }
     assert fake.detail_calls == 0
     assert [mode for _hint, mode, _force in fake.guess_calls] == ["full"]
 
@@ -124,3 +132,11 @@ async def test_tmdb_detail_is_not_called_when_cached_fp_candidate_is_already_pre
     assert fake.detail_calls == 0
     assert result["skip_stage_b_reason"] == "full_high_conf_unique"
     assert result["cands_all"][0]["tmdb_id"] == 7
+    assert result["decision_name"] == ""
+    assert result["auto_pick"] is False
+    assert result["used_match_context"] == {
+        "used_title": "Dune",
+        "used_year": 2024,
+        "used_mt": "movie",
+        "used_season": None,
+    }

@@ -12,6 +12,7 @@
 from __future__ import annotations
 
 import sqlite3
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -64,6 +65,59 @@ def _patch_get_pool_503(monkeypatch):
         raise HTTPException(status_code=503, detail={"error": "crawler DB pool not ready", "hint": {"tip": "check db path"}})
 
     monkeypatch.setattr(uc, "_get_pool", _fake_get_pool)
+
+
+@pytest.mark.asyncio
+async def test_usecase_status_query_run_delegate_via_admin_service_factory(monkeypatch: pytest.MonkeyPatch) -> None:
+    import services.crawler.item_handlers as item_handlers
+    import services.crawler.run_handlers as run_handlers
+    import services.crawler.usecases as uc
+
+    request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace()))
+    admin_usecase = uc.CrawlerAdminUsecase(request)
+    status_marker = {"ok": True, "data": {"delegated": "status"}}
+    meta_marker = {"ok": True, "data": {"delegated": "meta"}}
+    run_marker = {"ok": True, "data": {"delegated": "run_once"}}
+    stub_query_service = object()
+    stub_run_service = object()
+    seen: dict[str, Any] = {}
+
+    class StubStatusService:
+        async def status(self) -> dict[str, Any]:
+            seen["status_service_used"] = True
+            return status_marker
+
+    class StubFactory:
+        def status_service(self) -> StubStatusService:
+            seen["status_factory_used"] = True
+            return StubStatusService()
+
+        def query_service(self) -> object:
+            seen["query_factory_used"] = True
+            return stub_query_service
+
+        def run_service(self) -> object:
+            seen["run_factory_used"] = True
+            return stub_run_service
+
+    async def _meta(*, query_service: Any, **_kwargs: Any) -> dict[str, Any]:
+        seen["query_service"] = query_service
+        return meta_marker
+
+    async def _run_once(*, run_service: Any) -> dict[str, Any]:
+        seen["run_service"] = run_service
+        return run_marker
+
+    monkeypatch.setattr(uc.CrawlerAdminUsecase, "_service_factory", lambda self: StubFactory())
+    monkeypatch.setattr(item_handlers, "meta", _meta)
+    monkeypatch.setattr(run_handlers, "run_once", _run_once)
+
+    assert await admin_usecase.status() is status_marker
+    assert await admin_usecase.meta() is meta_marker
+    assert await admin_usecase.run_once() is run_marker
+    assert seen["status_service_used"] is True
+    assert seen["query_service"] is stub_query_service
+    assert seen["run_service"] is stub_run_service
 
 
 def test_plans_crud_apply_and_run_once_chain(client: TestClient, monkeypatch):

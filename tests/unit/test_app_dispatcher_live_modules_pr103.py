@@ -186,67 +186,21 @@ def test_dispatcher_feature_and_storage_helpers_follow_live_modules(monkeypatch)
     seen: list[tuple[str, tuple, dict]] = []
     init_calls: list[str] = []
 
-    async def _share_v2(*args, **kwargs):
-        seen.append(("share", args, kwargs))
+    async def _process_v2(*args, **kwargs):
+        seen.append(("process", args, kwargs))
 
-    async def _cloud115_v2(*args, **kwargs):
-        seen.append(("cloud115", args, kwargs))
-        return {"job_id": "", "error_code": None, "messages": [], "processing_message_id": 55, "terminal": True}
-
-    modules["tg_bot.features.share"].handle_share_without_tmdb = _share_v2
-    modules["tg_bot.app.handlers_cloud115"].run_cloud115_offline_submit = _cloud115_v2
     modules["tg_bot.storage"].init_db = lambda: init_calls.append("init")
 
-    async def _fake_send_message_ret(chat_id: int, text: str):
-        return 55
-
-    dispatcher.tg_send_message_ret = _fake_send_message_ret
-    dispatcher._process_update_inner = lambda **kwargs: _share_v2(**kwargs)  # type: ignore[assignment]
-
-    asyncio.run(
-        dispatcher._run_share_urls(
-            chat_id=10,
-            user_id=20,
-            share_urls=["https://115.com/s/abc?password=def"],
-            tmdb_id=None,
-            season=None,
-            hint_text="hint",
-        )
-    )
-    asyncio.run(
-        dispatcher._run_cloud115_offline_submit(
-            chat_id=30,
-            user_id=40,
-            urls=["magnet:?xt=urn:btih:abc"],
-            wp_path_id_override=None,
-            edit_message_id=None,
-        )
-    )
+    dispatcher._process_update_inner = lambda **kwargs: _process_v2(**kwargs)  # type: ignore[assignment]
     asyncio.run(dispatcher.process_update({}))
 
     assert seen[0] == (
-        "share",
+        "process",
         (),
-        {
-            "chat_id": 10,
-            "user_id": 20,
-            "share_url": "https://115.com/s/abc?password=def",
-            "hint_text": "hint",
-            "season_hint": None,
-        },
+        {"update": {}, "_log_pfx": "", "update_id": "", "trace_id": seen[0][2]["trace_id"]},
     )
-    assert seen[1] == (
-        "cloud115",
-        (),
-        {
-            "chat_id": 30,
-            "user_id": 40,
-            "urls": ["magnet:?xt=urn:btih:abc"],
-            "wp_path_id_override": None,
-            "edit_message_id": None,
-            "job_id": None,
-        },
-    )
+    assert isinstance(seen[0][2]["trace_id"], str)
+    assert seen[0][2]["trace_id"]
     assert init_calls == ["init"]
 
 

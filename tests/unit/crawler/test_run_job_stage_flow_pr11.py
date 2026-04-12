@@ -26,7 +26,7 @@ def test_detail_job_stage_modules_exist() -> None:
 
 
 def test_discover_job_runtime_modules_exist() -> None:
-    from crawler.pipeline import job_cursor_state, job_stage_runtime
+    from crawler.pipeline import candidate_stage, detail_stage, discover_stage, job_cursor_state, job_stage_runtime, result_summary
 
     assert callable(getattr(job_cursor_state, "DiscoverCursorState", None))
     assert callable(getattr(job_cursor_state, "build_discover_cursor_snapshot", None))
@@ -35,6 +35,10 @@ def test_discover_job_runtime_modules_exist() -> None:
     assert callable(getattr(job_stage_runtime, "refresh_discover_cursor", None))
     assert callable(getattr(job_stage_runtime, "augment_discover_result", None))
     assert callable(getattr(job_stage_runtime, "attach_discover_failure", None))
+    assert callable(getattr(discover_stage, "prepare_discover_job", None))
+    assert callable(getattr(candidate_stage, "persist_discovered_candidates", None))
+    assert callable(getattr(detail_stage, "schedule_detail_jobs", None))
+    assert callable(getattr(result_summary, "build_discover_result", None))
 
 
 def test_run_job_module_no_longer_owns_discover_runtime_types() -> None:
@@ -113,6 +117,14 @@ async def test_run_discover_job_refreshes_prepare_cursor_via_stage_runtime_helpe
         assert context is discover_ctx
         assert state.candidates == []
         return {
+            "ok": True,
+            "run_id": context.job.run_id or context.job.id,
+            "discover_count": len(state.candidates),
+            "pending_detail_jobs": list(state.pending_detail_jobs),
+            "cursor": {
+                "source": context.job.source,
+                "stage": "result",
+            },
             "source": context.job.source,
             "candidates": len(state.candidates),
             "saved": 0,
@@ -178,12 +190,17 @@ async def test_run_discover_job_refreshes_prepare_cursor_via_stage_runtime_helpe
 
     assert stage_names == ["prepare", "discover", "persist", "schedule", "result"]
     assert refresh_calls == [(discover_ctx, None)]
+    assert result["ok"] is True
+    assert result["run_id"] == "discover-prepare-2"
+    assert result["discover_count"] == 0
+    assert result["pending_detail_jobs"] == []
+    assert result["cursor"]["stage"] == "result"
     assert result["stage_trace"]["stage_names"] == ["prepare", "discover", "persist", "schedule", "result"]
     assert result["cursor_snapshot"]["stage"] == "result"
 
 
 @pytest.mark.asyncio
-async def test_run_discover_job_routes_failure_metadata_via_stage_runtime_helper(
+async def test_run_discover_job_routes_failure_metadata_via_stage_runtime_helper(  # noqa: C901
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     from crawler.pipeline import job_stage_runtime

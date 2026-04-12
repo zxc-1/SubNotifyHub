@@ -150,3 +150,26 @@ def test_handlers_cloud115_offline_submit_returns_non_terminal_contract_when_wai
             "edit_message_id": 77,
         }
     ]
+
+
+def test_handlers_cloud115_offline_submit_returns_empty_input_contract(monkeypatch) -> None:
+    handlers_module, _modules = _load_handlers_cloud115_with_fake_modules(monkeypatch)
+
+    result = asyncio.run(
+        handlers_module.run_cloud115_offline_submit(
+            chat_id=10,
+            user_id=20,
+            urls=[],
+            wp_path_id_override=None,
+            edit_message_id=None,
+            job_id="job-empty",
+        )
+    )
+
+    assert result == {
+        "job_id": "job-empty",
+        "error_code": "empty_receipt",
+        "messages": [],
+        "processing_message_id": None,
+        "terminal": True,
+    }

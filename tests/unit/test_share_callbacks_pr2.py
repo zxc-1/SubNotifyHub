@@ -265,6 +265,17 @@ def test_build_share_entry_trace_exposes_submit_owner_and_fallback() -> None:
     }
 
 
+def test_build_share_entry_trace_omits_fallback_when_tmdb_id_exists() -> None:
+    trace = callbacks.build_share_entry_trace(tmdb_id=2024)
+
+    assert trace == {
+        "route": "share_entry",
+        "submit_owner": "share_submit_workflow",
+        "fallback_reply_code": None,
+        "steps": ["route", "submit"],
+    }
+
+
 @pytest.mark.asyncio
 async def test_parse_and_authorize_callback_delegates_invalid_response_helper(monkeypatch: pytest.MonkeyPatch) -> None:
     calls: list[str] = []

@@ -125,3 +125,50 @@ async def test_type_hub_offline_flow_does_not_log_ok_when_submit_returns_error_c
     assert ("done_ok", "离线提交流程已结束（如上方显示了提交回执，则以回执为准）。") not in seen
     assert ("ok", "✅ [类型汇总]离线后台任务已完成") not in seen
     assert ("warn", "⚠️ [类型汇总]离线提交流程返回非空错误码：保留底层回执，不再追加成功提示。") in seen
+
+
+@pytest.mark.asyncio
+async def test_type_hub_offline_flow_passes_progress_message_and_job_id_to_submit_entry(monkeypatch) -> None:
+    usecase, _prefixes, _answers, _sent, _cleared, _edited, _popped, _sessions = _load_type_hub_usecase_with_fake_prefix_modules(monkeypatch)
+    seen: list[tuple[str, object]] = []
+    observed: dict[str, object] = {}
+
+    async def _offline_submit(**kwargs):
+        observed.update(dict(kwargs))
+        return {
+            "job_id": "job-3",
+            "error_code": None,
+            "messages": [],
+            "processing_message_id": 66,
+            "terminal": False,
+        }
+
+    monkeypatch.setattr(usecase, "run_cloud115_offline_submit", _offline_submit)
+    usecase.biz = _make_logger(seen)
+
+    await usecase._run_action_job(
+        action="offline",
+        pm=_FakeProgress(message_id=66, seen=seen),
+        chat_id=5,
+        user_id=6,
+        chat_type="private",
+        share_urls=[],
+        offline_urls=["magnet:?xt=urn:btih:ghi"],
+        hdhive_urls=[],
+        wp_path_id=7,
+        tmdb_id=None,
+        season=None,
+        hint_text=None,
+        hint_text_raw=None,
+        job_id="job-3",
+        tok="tok-3",
+    )
+
+    assert observed == {
+        "chat_id": 5,
+        "user_id": 6,
+        "urls": ["magnet:?xt=urn:btih:ghi"],
+        "wp_path_id_override": 7,
+        "edit_message_id": 66,
+        "job_id": "job-3",
+    }

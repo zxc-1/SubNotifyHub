@@ -1,9 +1,21 @@
 from __future__ import annotations
 
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
 import pytest
+
+
+def test_share_resolver_sources_no_longer_keep_lock_and_result_builders() -> None:
+    flow_source = Path("application/usecases/share_resolver/flow_candidate_helpers.py").read_text(encoding="utf-8")
+    decision_source = Path("application/usecases/share_resolver/decision_rules.py").read_text(encoding="utf-8")
+
+    assert "def _extract_locked_candidate" not in flow_source
+    assert "def _external_lock_branch" not in flow_source
+    assert "def _locked_branch_payload" not in flow_source
+    assert "def _build_decision_result" not in decision_source
+    assert "def _empty_decision_result" not in decision_source
 
 
 def test_tmdb_candidate_pack_parser_normalizes_payload() -> None:
@@ -26,6 +38,9 @@ def test_tmdb_candidate_pack_parser_normalizes_payload() -> None:
             "skip_stage_b_reason": None,
             "locked": 1,
             "locked_tmdb_id": "7",
+            "decision_name": None,
+            "auto_pick": 1,
+            "used_match_context": {"used_title": "Dune", "used_year": "2024", "used_mt": "movie", "used_season": "2"},
         }
     )
 
@@ -41,6 +56,14 @@ def test_tmdb_candidate_pack_parser_normalizes_payload() -> None:
     assert state.skip_stage_b_reason == ""
     assert state.locked is True
     assert state.locked_tmdb_id == 7
+    assert state.decision_name == ""
+    assert state.auto_pick is True
+    assert state.used_match_context == {
+        "used_title": "Dune",
+        "used_year": 2024,
+        "used_mt": "movie",
+        "used_season": 2,
+    }
 
 
 def test_tmdb_candidate_payload_builder_normalizes_shape() -> None:
@@ -62,6 +85,9 @@ def test_tmdb_candidate_payload_builder_normalizes_shape() -> None:
         skip_stage_b_reason=None,
         locked=1,
         locked_tmdb_id="7",
+        decision_name=None,
+        auto_pick=1,
+        used_match_context={"used_title": "Dune", "used_year": "2024", "used_mt": "movie", "used_season": "2"},
     )
 
     assert payload == {
@@ -81,6 +107,14 @@ def test_tmdb_candidate_payload_builder_normalizes_shape() -> None:
         "lock_external_id": "",
         "lock_provider": "",
         "lock_stage": "",
+        "decision_name": "",
+        "auto_pick": True,
+        "used_match_context": {
+            "used_title": "Dune",
+            "used_year": 2024,
+            "used_mt": "movie",
+            "used_season": 2,
+        },
     }
 
 

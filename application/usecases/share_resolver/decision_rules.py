@@ -39,6 +39,12 @@ from .constants import (
     DECIDE_STRONG_EQ_MIN_SCORE,
     DECIDE_WEAK_SINGLE_AUTO_SUBSCRIBE_MIN_SCORE,
 )
+from .decision_result_builder import (
+    build_decision_result as _build_decision_result,
+)
+from .decision_result_builder import (
+    empty_decision_result as _empty_decision_result,
+)
 from .flow_types import build_candidate_decision_payload
 from .gateways import tmdb_detail_safe
 from .pre_resolve_support import CandidateShim
@@ -437,18 +443,6 @@ async def _single_candidate_auto_upgrade(
         return result
 
 
-def _empty_decision_result(cands_all):
-    return {
-        "ok_pick": False,
-        "picked": None,
-        "auto_strength": "weak",
-        "cands_all": cands_all,
-        "auto_score": 0.0,
-        "auto_cov": 0.0,
-        "auto_gap": 0.0,
-    }
-
-
 def _build_auto_pick_context(
     *,
     q_title,
@@ -661,37 +655,6 @@ def _resolve_decision_name(
             exc_info=True,
         )
     return "need_manual_pick"
-
-
-def _build_decision_result(
-    *,
-    ok_pick,
-    picked,
-    auto_strength,
-    decision,
-    decision_code,
-    cands_all,
-    auto_score,
-    auto_cov,
-    auto_gap,
-    gated,
-    evidence_level,
-    evidence_level_desc,
-):
-    return {
-        "ok_pick": bool(ok_pick),
-        "picked": picked,
-        "auto_strength": str(auto_strength or "weak"),
-        "decision": str(decision),
-        "decision_code": str(decision_code or ""),
-        "cands_all": cands_all,
-        "auto_score": float(auto_score),
-        "auto_cov": float(auto_cov),
-        "auto_gap": float(auto_gap),
-        "gated": bool(gated),
-        "evidence_level": int(evidence_level),
-        "evidence_level_desc": str(evidence_level_desc or ""),
-    }
 
 
 def _run_initial_decision_rules(

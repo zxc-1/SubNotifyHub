@@ -11,18 +11,20 @@ def _scanner_sources_helpers_module():
     return import_module("services.dedup.services.scanner_sources")
 
 
+def _bootstrap_module():
+    return import_module("services.dedup.bootstrap")
+
+
 async def scan_cloud115_source(
     scanner: Any,
     task_id: str,
     options: Any,
     progress_callback: Optional[Callable[[Any], None]] = None,
 ) -> List[Any]:
-    from ..factory import get_cloud115_client
-
     source_helpers = _scanner_sources_helpers_module()
     files: List[Any] = []
     try:
-        client = get_cloud115_client()
+        client = _bootstrap_module().get_cloud115_client()
         if client is None:
             core.logger.warn("⚠️ 115 扫描已跳过：未配置 CLOUD115_COOKIE，无法访问 115 网盘。建议在设置中配置 Cookie 后重试。")
             return files

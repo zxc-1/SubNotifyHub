@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
 from unittest.mock import ANY
 
@@ -7,6 +8,20 @@ import pytest
 
 from crawler.models.types import Candidate, CrawlJob
 from crawler.pipeline import run_job as run_job_module
+
+
+def test_run_job_source_moves_discover_candidate_owner_to_stage_modules() -> None:
+    source = Path("crawler/pipeline/run_job.py").read_text(encoding="utf-8")
+
+    assert "async def prepare_discover_job" not in source
+    assert "async def persist_discovered_candidates" not in source
+
+
+def test_run_job_source_moves_detail_schedule_and_result_owner_to_stage_modules() -> None:
+    source = Path("crawler/pipeline/run_job.py").read_text(encoding="utf-8")
+
+    assert "async def schedule_detail_jobs" not in source
+    assert "async def build_discover_result" not in source
 
 
 @pytest.mark.asyncio
