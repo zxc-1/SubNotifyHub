@@ -31,6 +31,10 @@ except Exception:  # optional dependency in some runtimes/tests
 router = APIRouter(tags=["scan"])
 
 
+def _bootstrap_module() -> Any:
+    return import_module("services.dedup.bootstrap")
+
+
 def _scan_options_class() -> Any:
     return import_module("services.dedup.models.scan").ScanOptions
 
@@ -57,11 +61,9 @@ async def start_scan(
     log_fetch(logger, f"启动扫描任务 - 目标={target}")
 
     try:
-        from services.dedup.factory import get_cloud115_client
-
         # 检查 115 客户端是否可用（如果扫描目标包含 115）
         if target in ("115", "all"):
-            client = get_cloud115_client()
+            client = _bootstrap_module().get_cloud115_client()
             if client is None:
                 return JSONResponse(
                     status_code=400,

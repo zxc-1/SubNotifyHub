@@ -13,17 +13,11 @@ from core.logging import set_kind as set_kind_global
 from core.logging import set_trace_id as set_trace_id_global
 from core.metrics import metrics
 from ports.settings_provider import get_settings
-from ports.tg_bot_api import tg_send_message_ret
 
 if TYPE_CHECKING:
     from tg_bot.common.context import UpdateContext
 
 biz = get_biz_logger(__name__)
-
-
-def _share_feature_module():
-    return importlib.import_module("tg_bot.features.share")
-
 
 def _handlers_cloud115_module():
     return importlib.import_module("tg_bot.app.handlers_cloud115")
@@ -390,84 +384,6 @@ def _extract_inline_keyboard_urls(msg: dict) -> list[str]:
 
 # NOTE: Telegra URL resolving logic lives in tg_bot.app.text_handlers.
 # Dispatcher intentionally stays thin and does not duplicate resolver code.
-
-
-async def _run_share_urls(
-    *,
-    chat_id: int,
-    user_id: int,
-    share_urls: List[str],
-    tmdb_id: Optional[int],
-    season: Optional[int],
-    hint_text: Optional[str],
-) -> None:
-    """Run share flow for multiple share links."""
-    share_feature = _share_feature_module()
-    for share_url in share_urls or []:
-        share_url = str(share_url or "").strip()
-        if not share_url:
-            continue
-
-        try:
-            if tmdb_id:
-                season_i: Optional[int] = None
-                if season is not None:
-                    try:
-                        season_i = int(season)
-                    except (ValueError, TypeError) as e:
-                        biz.warn_once("⚠️ 解析季数失败。建议：如需排查请查看 traceback；必要时可设置 BIZ_DETAIL=1 输出更多调试细节。", exc=e)
-                        season_i = None
-
-                reply_raw = await share_feature.handle_share_link(
-                    chat_id,
-                    int(tmdb_id),
-                    share_url,
-                    season=season_i,
-                    media_type=("tv" if season_i is not None else None),
-                )
-                await tg_send_message_ret(chat_id, reply_raw.text, reply_markup=reply_raw.reply_markup)
-                continue
-
-            await share_feature.handle_share_without_tmdb(
-                chat_id=chat_id,
-                user_id=user_id,
-                share_url=share_url,
-                hint_text=hint_text,
-                season_hint=(int(season) if season is not None else None),
-            )
-        except Exception as e:
-            # Avoid silent "hang" (progress message without a final response) if resolver crashes.
-            biz.fail("❌ 分享处理流程崩溃：分享解析/识别流程发生未捕获异常，已向用户返回失败提示。建议查看 traceback 并用同一条消息复现。", exc_info=True)
-            metrics.inc("share_flow_error")
-            try:
-                reason = str(e).strip() or type(e).__name__
-            except (ValueError, TypeError, AttributeError):
-                reason = type(e).__name__
-            if len(reason) > 160:
-                reason = reason[:158] + "…"
-            await tg_send_message_ret(chat_id, f"❌ 分享处理失败：{reason}（已记录日志）")
-            continue
-
-
-async def _run_cloud115_offline_submit(
-    *,
-    chat_id: int,
-    user_id: int,
-    urls: List[str],
-    wp_path_id_override: Optional[int],
-    edit_message_id: Optional[int] = None,
-    job_id: Optional[str] = None,
-) -> Any:
-    """Backward-compatible thin shim to the single Cloud115 submit owner."""
-    return await _handlers_cloud115_module().run_cloud115_offline_submit(
-        chat_id=chat_id,
-        user_id=user_id,
-        urls=list(urls or []),
-        wp_path_id_override=wp_path_id_override,
-        edit_message_id=edit_message_id,
-        job_id=job_id,
-    )
-
 
 async def process_update(update: Dict[str, Any]) -> None:
     """Telegram webhook/polling entry."""

@@ -3,6 +3,23 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, Iterable, Mapping
 
+URL_SETS_LEGACY_FIELDS = frozenset(
+    {
+        "kind",
+        "share_urls",
+        "telegra_urls",
+        "offline_urls",
+        "hdhive_urls",
+        "http_other_urls",
+        "http_other_ctx",
+        "wp_path_id",
+        "hint_text",
+        "hint_text_raw",
+        "tmdb_id",
+        "season",
+    }
+)
+
 
 @dataclass(frozen=True, slots=True)
 class ParseWarning:
@@ -35,6 +52,8 @@ class ParsedInboundMessage:
     @classmethod
     def from_legacy_dict(cls, data: Mapping[str, Any]) -> "ParsedInboundMessage":
         keys = frozenset(str(key) for key in data.keys())
+        if str(data.get("kind") or "") == "url_sets":
+            keys = URL_SETS_LEGACY_FIELDS
         return cls(
             kind=str(data.get("kind") or "unknown"),
             cmd=_as_optional_str(data.get("cmd")),
@@ -72,26 +91,6 @@ class ParsedInboundMessage:
         tmdb_id: int | None = None,
         season: int | None = None,
     ) -> "ParsedInboundMessage":
-        fields = {
-            "kind",
-            "share_urls",
-            "telegra_urls",
-            "offline_urls",
-            "hdhive_urls",
-            "http_other_urls",
-        }
-        if http_other_ctx:
-            fields.add("http_other_ctx")
-        if wp_path_id is not None:
-            fields.add("wp_path_id")
-        if hint_text:
-            fields.add("hint_text")
-        if hint_text_raw:
-            fields.add("hint_text_raw")
-        if tmdb_id is not None:
-            fields.add("tmdb_id")
-        if season is not None:
-            fields.add("season")
         return cls(
             kind="url_sets",
             share_urls=list(share_urls),
@@ -105,7 +104,7 @@ class ParsedInboundMessage:
             hint_text_raw=_as_optional_str(hint_text_raw),
             tmdb_id=tmdb_id,
             season=season,
-            _legacy_fields=frozenset(fields),
+            _legacy_fields=URL_SETS_LEGACY_FIELDS,
         )
 
     @classmethod
@@ -138,15 +137,15 @@ class ParsedInboundMessage:
             out["http_other_urls"] = list(self.http_other_urls)
         if "http_other_ctx" in fields:
             out["http_other_ctx"] = dict(self.http_other_ctx)
-        if "wp_path_id" in fields and self.wp_path_id is not None:
+        if "wp_path_id" in fields:
             out["wp_path_id"] = self.wp_path_id
-        if "hint_text" in fields and self.hint_text is not None:
+        if "hint_text" in fields:
             out["hint_text"] = self.hint_text
-        if "hint_text_raw" in fields and self.hint_text_raw is not None:
+        if "hint_text_raw" in fields:
             out["hint_text_raw"] = self.hint_text_raw
-        if "tmdb_id" in fields and self.tmdb_id is not None:
+        if "tmdb_id" in fields:
             out["tmdb_id"] = self.tmdb_id
-        if "season" in fields and self.season is not None:
+        if "season" in fields:
             out["season"] = self.season
         return out
 

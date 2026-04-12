@@ -1439,6 +1439,7 @@ def test_snapshot_and_persist_wrappers_use_runtime_module_delegate() -> None:
 def test_decide_and_decision_rules_wrappers_use_runtime_module_delegate() -> None:
     decide_source = _read_source("application/usecases/share_resolver/decide.py")
     decision_rules_source = _read_source("application/usecases/share_resolver/decision_rules.py")
+    decision_result_builder_source = _read_source("application/usecases/share_resolver/decision_result_builder.py")
 
     assert "from . import decision_rules" not in decide_source
     assert 'import_module("application.usecases.share_resolver.decision_rules")' in decide_source
@@ -1459,10 +1460,11 @@ def test_decide_and_decision_rules_wrappers_use_runtime_module_delegate() -> Non
     assert 'import_module("application.usecases.share_resolver.decide")' not in decision_rules_source
     assert 'import_module("application.usecases.share_resolver.ports_access")' in decision_rules_source
     assert "def _build_auto_pick_context(" in decision_rules_source
-    assert "def _empty_decision_result(" in decision_rules_source
+    assert "from .decision_result_builder import (" in decision_rules_source
+    assert "def _empty_decision_result(" not in decision_rules_source
     assert "def _pick_auto_candidate(" in decision_rules_source
     assert "def _ui_candidate_count(" in decision_rules_source
-    assert "def _build_decision_result(" in decision_rules_source
+    assert "def _build_decision_result(" not in decision_rules_source
     assert "ok_pick = _tmdb_matcher().should_auto_pick(" in _get_function_source(
         "application/usecases/share_resolver/decision_rules.py",
         "_run_initial_decision_rules",
@@ -1554,6 +1556,8 @@ def test_decide_and_decision_rules_wrappers_use_runtime_module_delegate() -> Non
     assert "def _maybe_apply_strong_eq(" in decision_rules_source
     assert "def _maybe_enable_weak_single_auto_subscribe(" in decision_rules_source
     assert "def _resolve_decision_name(" in decision_rules_source
+    assert "def empty_decision_result(" in decision_result_builder_source
+    assert "def build_decision_result(" in decision_result_builder_source
 
 
 @pytest.mark.asyncio

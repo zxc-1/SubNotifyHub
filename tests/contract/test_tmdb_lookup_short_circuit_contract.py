@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
 
@@ -42,6 +44,13 @@ class _ShortCircuitMatcher:
     async def fetch_tmdb_detail(self, *_args, **_kwargs):
         self.detail_calls += 1
         return {"title": "Dune", "year": 2024, "media_type": "movie"}
+
+
+def test_tmdb_lookup_parts_no_longer_keeps_stage_a_and_stage_b_owner() -> None:
+    source = Path("application/usecases/share_resolver/tmdb_lookup_parts.py").read_text(encoding="utf-8")
+
+    assert "async def _run_stage_a" not in source
+    assert "async def _run_stage_b" not in source
 
 
 @pytest.mark.asyncio

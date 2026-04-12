@@ -1,100 +1,42 @@
 from __future__ import annotations
 
 import asyncio
-from types import ModuleType
 
-from tests.unit.test_app_dispatcher_live_modules_pr103 import _load_dispatcher_with_fake_modules
+from tests.unit.test_app_dispatcher_live_modules_pr103 import MODULE_PATH, _load_dispatcher_with_fake_modules
 
 
-def test_dispatcher_cloud115_submit_with_job_id_delegates_to_handlers_entry(monkeypatch) -> None:
+def test_dispatcher_source_does_not_keep_cloud115_submit_shim() -> None:
+    source = MODULE_PATH.read_text(encoding="utf-8")
+
+    assert "_run_cloud115_offline_submit" not in source
+
+
+def test_dispatcher_process_update_still_runs_after_cloud115_shim_removal(monkeypatch) -> None:
     dispatcher, modules = _load_dispatcher_with_fake_modules(monkeypatch)
-    observed: list[dict[str, object]] = []
+    seen: list[tuple[str, dict[str, object]]] = []
 
-    handlers_module = ModuleType("tg_bot.app.handlers_cloud115")
-
-    async def _fake_run_cloud115_offline_submit(**kwargs):
-        observed.append(dict(kwargs))
-        return {
-            "job_id": "job-1",
-            "error_code": "timeout",
-            "messages": [],
-        }
-
-    handlers_module.run_cloud115_offline_submit = _fake_run_cloud115_offline_submit
-    monkeypatch.setitem(__import__("sys").modules, "tg_bot.app.handlers_cloud115", handlers_module)
-
-    result = asyncio.run(
-        dispatcher._run_cloud115_offline_submit(
-            chat_id=30,
-            user_id=40,
-            urls=["magnet:?xt=urn:btih:abc"],
-            wp_path_id_override=7,
-            edit_message_id=99,
-            job_id="job-1",
+    async def _record_inner(*, update, _log_pfx, update_id, trace_id):
+        seen.append(
+            (
+                "inner",
+                {
+                    "update": update,
+                    "_log_pfx": _log_pfx,
+                    "update_id": update_id,
+                    "trace_id": trace_id,
+                },
+            )
         )
-    )
 
-    assert result == {
-        "job_id": "job-1",
-        "error_code": "timeout",
-        "messages": [],
-    }
-    assert observed == [
-        {
-            "chat_id": 30,
-            "user_id": 40,
-            "urls": ["magnet:?xt=urn:btih:abc"],
-            "wp_path_id_override": 7,
-            "edit_message_id": 99,
-            "job_id": "job-1",
-        }
-    ]
+    modules["tg_bot.storage"].init_db = lambda: seen.append(("init", {}))
+    dispatcher._process_update_inner = _record_inner  # type: ignore[assignment]
 
+    asyncio.run(dispatcher.process_update({"update_id": 123}))
 
-def test_dispatcher_cloud115_submit_without_job_id_still_delegates_to_handlers_entry(monkeypatch) -> None:
-    dispatcher, modules = _load_dispatcher_with_fake_modules(monkeypatch)
-    observed: list[dict[str, object]] = []
-
-    handlers_module = ModuleType("tg_bot.app.handlers_cloud115")
-
-    async def _fake_run_cloud115_offline_submit(**kwargs):
-        observed.append(dict(kwargs))
-        return {
-            "job_id": "",
-            "error_code": None,
-            "messages": [],
-            "processing_message_id": 88,
-            "terminal": False,
-        }
-
-    handlers_module.run_cloud115_offline_submit = _fake_run_cloud115_offline_submit
-    monkeypatch.setitem(__import__("sys").modules, "tg_bot.app.handlers_cloud115", handlers_module)
-
-    result = asyncio.run(
-        dispatcher._run_cloud115_offline_submit(
-            chat_id=30,
-            user_id=40,
-            urls=["magnet:?xt=urn:btih:abc"],
-            wp_path_id_override=None,
-            edit_message_id=88,
-            job_id=None,
-        )
-    )
-
-    assert result == {
-        "job_id": "",
-        "error_code": None,
-        "messages": [],
-        "processing_message_id": 88,
-        "terminal": False,
-    }
-    assert observed == [
-        {
-            "chat_id": 30,
-            "user_id": 40,
-            "urls": ["magnet:?xt=urn:btih:abc"],
-            "wp_path_id_override": None,
-            "edit_message_id": 88,
-            "job_id": None,
-        }
-    ]
+    assert seen[0] == ("init", {})
+    assert seen[1][0] == "inner"
+    assert seen[1][1]["update"] == {"update_id": 123}
+    assert seen[1][1]["_log_pfx"] == ""
+    assert seen[1][1]["update_id"] == "123"
+    assert isinstance(seen[1][1]["trace_id"], str)
+    assert seen[1][1]["trace_id"]

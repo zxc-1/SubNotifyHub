@@ -9,10 +9,10 @@ import pytest
 
 @pytest.fixture(autouse=True)
 def _reset_factory_clients() -> None:
-    factory = importlib.import_module("services.dedup.factory")
-    factory.reset_clients()
+    bootstrap = importlib.import_module("services.dedup.bootstrap")
+    bootstrap.reset_clients()
     yield
-    factory.reset_clients()
+    bootstrap.reset_clients()
 
 
 def _install_cloud115_client_module(monkeypatch: pytest.MonkeyPatch):
@@ -52,46 +52,63 @@ def _install_cloud115_ops_module(monkeypatch: pytest.MonkeyPatch):
     return FakeBatchConfig, FakeCloud115FileOps
 
 
-def test_reset_clients_clears_registry(monkeypatch: pytest.MonkeyPatch) -> None:
-    factory = importlib.import_module("services.dedup.factory")
+class _FakeConfigProvider:
+    def __init__(self, cookie: str | None = None, emby: tuple[str | None, str | None] = ("", "")) -> None:
+        self._cookie = cookie
+        self._emby = emby
 
-    monkeypatch.setattr(factory, "_cloud115_client", object())
-    monkeypatch.setattr(factory, "_cloud115_ops", object())
-    monkeypatch.setattr(factory, "_emby_ops", object())
+    def get_cloud115_cookie(self) -> str | None:
+        return self._cookie
 
-    factory.reset_clients()
-
-    assert factory._cloud115_client is None
-    assert factory._cloud115_ops is None
-    assert factory._emby_ops is None
+    def get_emby_config(self) -> tuple[str | None, str | None]:
+        return self._emby
 
 
-def test_force_new_rebuilds_cloud115_client(monkeypatch: pytest.MonkeyPatch) -> None:
-    factory = importlib.import_module("services.dedup.factory")
+def test_reset_clients_clears_public_registry(monkeypatch: pytest.MonkeyPatch) -> None:
+    bootstrap = importlib.import_module("services.dedup.bootstrap")
+    registry = bootstrap.get_client_registry()
+
+    monkeypatch.setattr(registry, "_cloud115_client", object())
+    monkeypatch.setattr(registry, "_cloud115_ops", object())
+    monkeypatch.setattr(registry, "_emby_ops", object())
+
+    bootstrap.reset_clients()
+
+    assert registry._cloud115_client is None
+    assert registry._cloud115_ops is None
+    assert registry._emby_ops is None
+
+
+def test_force_new_lifecycle_rebuilds_public_registry_only(monkeypatch: pytest.MonkeyPatch) -> None:
+    bootstrap = importlib.import_module("services.dedup.bootstrap")
+    registry = bootstrap.get_client_registry()
     fake_client_cls = _install_cloud115_client_module(monkeypatch)
-    monkeypatch.setattr(factory, "_get_cloud115_cookie", lambda: "cookie-demo")
+    monkeypatch.setattr(registry, "_config_provider", _FakeConfigProvider(cookie="cookie-demo"))
 
-    first = factory.get_cloud115_client()
-    cached = factory.get_cloud115_client()
-    rebuilt = factory.get_cloud115_client(force_new=True)
+    first = bootstrap.get_cloud115_client()
+    cached = bootstrap.get_cloud115_client()
+    rebuilt = bootstrap.get_cloud115_client(force_new=True)
+    public_registry = bootstrap.get_client_registry()
 
     assert first is cached
     assert rebuilt is not None
     assert rebuilt is not first
     assert fake_client_cls.instances == [first, rebuilt]
     assert [client.cookie for client in fake_client_cls.instances] == ["cookie-demo", "cookie-demo"]
-    assert factory._cloud115_client is rebuilt
+    assert registry._cloud115_client is rebuilt
+    assert public_registry is registry
 
 
 def test_force_new_rebuilds_cloud115_file_ops_with_new_client(monkeypatch: pytest.MonkeyPatch) -> None:
-    factory = importlib.import_module("services.dedup.factory")
+    bootstrap = importlib.import_module("services.dedup.bootstrap")
+    registry = bootstrap.get_client_registry()
     fake_client_cls = _install_cloud115_client_module(monkeypatch)
     fake_batch_cls, fake_ops_cls = _install_cloud115_ops_module(monkeypatch)
-    monkeypatch.setattr(factory, "_get_cloud115_cookie", lambda: "cookie-demo")
+    monkeypatch.setattr(registry, "_config_provider", _FakeConfigProvider(cookie="cookie-demo"))
 
-    first = factory.get_cloud115_file_ops()
-    cached = factory.get_cloud115_file_ops()
-    rebuilt = factory.get_cloud115_file_ops(force_new=True)
+    first = bootstrap.get_cloud115_file_ops()
+    cached = bootstrap.get_cloud115_file_ops()
+    rebuilt = bootstrap.get_cloud115_file_ops(force_new=True)
 
     assert first is cached
     assert rebuilt is not None
@@ -101,15 +118,17 @@ def test_force_new_rebuilds_cloud115_file_ops_with_new_client(monkeypatch: pytes
     assert isinstance(rebuilt.config, fake_batch_cls)
     assert first.client._client is fake_client_cls.instances[0]
     assert rebuilt.client._client is fake_client_cls.instances[1]
-    assert factory._cloud115_client is fake_client_cls.instances[1]
-    assert factory._cloud115_ops is rebuilt
+    assert registry._cloud115_client is fake_client_cls.instances[1]
+    assert registry._cloud115_ops is rebuilt
 
 
 def test_force_new_rebuilds_emby_ops(monkeypatch: pytest.MonkeyPatch) -> None:
-    factory = importlib.import_module("services.dedup.factory")
+    bootstrap = importlib.import_module("services.dedup.bootstrap")
+    registry = bootstrap.get_client_registry()
+    client_registry_module = importlib.import_module("services.dedup.client_registry")
 
-    class FakeEmbySpaceOps:
-        instances: list["FakeEmbySpaceOps"] = []
+    class FakeEmbyGateway:
+        instances: list["FakeEmbyGateway"] = []
 
         def __init__(self, base_url: str, api_key: str):
             self.base_url = base_url
@@ -117,19 +136,19 @@ def test_force_new_rebuilds_emby_ops(monkeypatch: pytest.MonkeyPatch) -> None:
             self.instance_id = len(self.instances) + 1
             self.__class__.instances.append(self)
 
-    monkeypatch.setattr(factory, "_get_emby_config", lambda: ("http://emby.local", "api-key"))
-    monkeypatch.setattr(factory, "EmbySpaceOps", FakeEmbySpaceOps)
+    monkeypatch.setattr(registry, "_config_provider", _FakeConfigProvider(emby=("http://emby.local", "api-key")))
+    monkeypatch.setattr(client_registry_module.emby_gateway, "build_emby_gateway", FakeEmbyGateway)
 
-    first = factory.get_emby_ops()
-    cached = factory.get_emby_ops()
-    rebuilt = factory.get_emby_ops(force_new=True)
+    first = bootstrap.get_emby_ops()
+    cached = bootstrap.get_emby_ops()
+    rebuilt = bootstrap.get_emby_ops(force_new=True)
 
     assert first is cached
     assert rebuilt is not None
     assert rebuilt is not first
-    assert FakeEmbySpaceOps.instances == [first, rebuilt]
-    assert [(item.base_url, item.api_key) for item in FakeEmbySpaceOps.instances] == [
+    assert FakeEmbyGateway.instances == [first, rebuilt]
+    assert [(item.base_url, item.api_key) for item in FakeEmbyGateway.instances] == [
         ("http://emby.local", "api-key"),
         ("http://emby.local", "api-key"),
     ]
-    assert factory._emby_ops is rebuilt
+    assert registry._emby_ops is rebuilt

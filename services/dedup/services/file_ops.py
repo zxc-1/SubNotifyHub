@@ -12,16 +12,20 @@ Validates: Requirements 23.1, 23.2, 23.3, 23.4, 23.5
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from importlib import import_module
 from typing import Any, Dict, Optional
 
 from core.logging import get_biz_logger_adapter
 
 from ..core.quality_scorer import QualityScorer, get_scorer
-from ..factory import get_cloud115_file_ops
 from ..models import DuplicateGroup, MediaFile
 from ..stores.task_store import TaskStore, get_task_store
 
 logger = get_biz_logger_adapter(__name__)
+
+
+def _bootstrap_module():
+    return import_module("services.dedup.bootstrap")
 
 
 @dataclass
@@ -261,7 +265,7 @@ class FileOpsService:
             )
 
         # Execute real clean operation via Cloud115FileOps when available.
-        ops = get_cloud115_file_ops()
+        ops = _bootstrap_module().get_cloud115_file_ops()
         if ops is None:
             # In unit/property tests (and some dry-run deployments) we don't
             # have a real 115 client. Treat the operation as a best-effort

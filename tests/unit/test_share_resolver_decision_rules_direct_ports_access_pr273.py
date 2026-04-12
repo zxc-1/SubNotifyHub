@@ -131,6 +131,22 @@ def _load_decision_rules_with_live_ports_access(monkeypatch) -> ModuleType:
 
     flow_types_module = ModuleType("application.usecases.share_resolver.flow_types")
     flow_types_module.build_candidate_decision_payload = lambda **kwargs: kwargs
+    decision_result_builder_module = ModuleType("application.usecases.share_resolver.decision_result_builder")
+    decision_result_builder_module.build_decision_result = lambda **kwargs: kwargs
+    decision_result_builder_module.empty_decision_result = lambda cands_all: {
+        "ok_pick": False,
+        "picked": None,
+        "auto_strength": "weak",
+        "cands_all": list(cands_all or []),
+        "auto_score": 0.0,
+        "auto_cov": 0.0,
+        "auto_gap": 0.0,
+        "decision": "need_manual_pick",
+        "decision_code": "",
+        "gated": False,
+        "evidence_level": 0,
+        "evidence_level_desc": "",
+    }
 
     module = ModuleType("application.usecases.share_resolver.decision_rules")
     module.__file__ = str(DECISION_RULES_PATH)
@@ -145,6 +161,7 @@ def _load_decision_rules_with_live_ports_access(monkeypatch) -> ModuleType:
         "application.usecases.share_resolver.ports_access": live_ports_access,
         "application.usecases.share_resolver.pre_resolve_support": pre_resolve_support_module,
         "application.usecases.share_resolver.decide": live_decide,
+        "application.usecases.share_resolver.decision_result_builder": decision_result_builder_module,
         "application.usecases.share_resolver.flow_types": flow_types_module,
         "application.usecases.share_resolver.decision_rules": module,
     }.items():
@@ -241,3 +258,4 @@ def test_decision_rules_source_uses_ports_access_only_for_tmdb_matcher() -> None
 
     assert 'import_module("application.usecases.share_resolver.ports_access")' in source
     assert 'import_module("application.usecases.share_resolver.decide")' not in source
+    assert "from .decision_result_builder import (" in source

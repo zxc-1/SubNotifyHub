@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import json
 from datetime import datetime, timezone
+from importlib import import_module
 from typing import TYPE_CHECKING, Any, Dict, List, Optional, Set, Tuple
 
 from core.logging import get_biz_logger_adapter
@@ -23,6 +24,10 @@ if TYPE_CHECKING:
     from .whitelist import WhitelistManager
 
 logger = get_biz_logger_adapter(__name__)
+
+
+def _bootstrap_module():
+    return import_module("services.dedup.bootstrap")
 
 
 class Cleaner:
@@ -451,9 +456,7 @@ def get_cleaner() -> Cleaner:
     global _cleaner
     if _cleaner is None:
         try:
-            from ..factory import create_cleaner_with_client
-
-            _cleaner = create_cleaner_with_client()
+            _cleaner = _bootstrap_module().create_cleaner_with_client()
         except Exception as e:
             logger.warn(
                 "⚠️ 清理服务已降级：创建带客户端的 Cleaner 失败，将使用默认实例（可能仅模拟执行）。建议检查 CLOUD115_COOKIE 与依赖注入。",

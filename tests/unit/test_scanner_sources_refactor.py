@@ -116,8 +116,8 @@ async def test_scan_cloud115_source_uses_live_scanner_sources_helpers(monkeypatc
     adapter_module = importlib.import_module("services.dedup.services.scanner_sources_cloud115")
     helper_module = importlib.import_module("services.dedup.services.scanner_sources")
     services_package = importlib.import_module("services.dedup.services")
+    bootstrap_module = importlib.import_module("services.dedup.bootstrap")
     progress_module = importlib.import_module("services.dedup.services.scanner_progress")
-    factory_module = importlib.import_module("services.dedup.factory")
     seen: dict[str, Any] = {}
 
     async def _fake_scan_115_directory(
@@ -153,7 +153,7 @@ async def test_scan_cloud115_source_uses_live_scanner_sources_helpers(monkeypatc
     with monkeypatch.context() as scoped:
         scoped.setattr(helper_module, "_resolve_start_cid", lambda _options: 123)
         scoped.setattr(helper_module, "_scan_115_directory", _fake_scan_115_directory)
-        scoped.setattr(factory_module, "get_cloud115_client", lambda: fake_client)
+        scoped.setattr(bootstrap_module, "get_cloud115_client", lambda: fake_client)
         scoped.setattr(progress_module, "check_pause", _noop_check_pause)
         scoped.setattr(services_package, "scanner_sources", stale_helpers)
 

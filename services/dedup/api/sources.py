@@ -6,6 +6,7 @@ Currently used by the dedup scan UI to provide a directory tree browser for 115.
 
 from __future__ import annotations
 
+from importlib import import_module
 from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Depends, Query, Request
@@ -14,6 +15,10 @@ from fastapi.responses import JSONResponse
 from .base import _error_response, _success_response, get_admin_user, log_fetch, logger
 
 router = APIRouter(tags=["sources"])
+
+
+def _bootstrap_module():
+    return import_module("services.dedup.bootstrap")
 
 
 def _pick_name(item: Dict[str, Any]) -> str:
@@ -64,9 +69,7 @@ async def list_115_downpaths(
     """
     log_fetch(logger, "115 下载路径浏览：开始获取 115 离线下载路径列表。失败将返回错误提示给前端。")
     try:
-        from services.dedup.factory import get_cloud115_client
-
-        client = get_cloud115_client()
+        client = _bootstrap_module().get_cloud115_client()
         if client is None:
             return JSONResponse(
                 status_code=400,
@@ -111,9 +114,7 @@ async def list_115_folders(
         logger, "115 目录浏览：开始列出目录子文件夹（仅文件夹）。失败将提示前端稍后重试。", cid=int(cid or 0), offset=int(offset or 0), limit=int(limit or 200)
     )
     try:
-        from services.dedup.factory import get_cloud115_client
-
-        client = get_cloud115_client()
+        client = _bootstrap_module().get_cloud115_client()
         if client is None:
             return JSONResponse(
                 status_code=400,
@@ -183,16 +184,16 @@ async def list_emby_libraries(
     """
     log_fetch(logger, "获取 Emby 媒体库列表：开始从 Emby 拉取媒体库信息供 UI 选择。失败将返回错误提示给前端。")
     try:
-        from services.dedup.factory import _get_emby_config, get_emby_ops
-
-        base_url, api_key = _get_emby_config()
+        bootstrap = _bootstrap_module()
+        config_provider = bootstrap.get_config_provider()
+        base_url, api_key = config_provider.get_emby_config()
         if not base_url or not api_key:
             return JSONResponse(
                 status_code=400,
                 content=_error_response("EMBY_NOT_CONFIGURED", "未配置 EMBY_BASE_URL / EMBY_API_KEY"),
             )
 
-        ops = get_emby_ops()
+        ops = bootstrap.get_emby_ops()
         if ops is None:
             return JSONResponse(
                 status_code=500,

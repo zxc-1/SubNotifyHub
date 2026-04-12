@@ -32,3 +32,11 @@ def test_parser_share_source_does_not_keep_direct_parser_urls_normalize_call() -
     source = PARSER_SHARE_PATH.read_text(encoding="utf-8")
 
     assert "_parser_urls_module()._normalize_for_extract" not in source
+
+
+def test_clean_hint_text_raw_can_preserve_structural_blank_lines() -> None:
+    from tg_bot.common.message_normalizer import clean_hint_text_raw
+
+    text = "\n\n🎥 斗牛 (2009)"
+
+    assert clean_hint_text_raw(text, preserve_structural_blanks=True) == "\n🎥 斗牛 2009"

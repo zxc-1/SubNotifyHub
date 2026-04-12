@@ -3,6 +3,8 @@ from __future__ import annotations
 import asyncio
 from types import SimpleNamespace
 
+import pytest
+
 from tests.unit.test_app_router_live_delegates_pr100 import (
     MODULE_PATH,
     _load_router_with_fake_modules,
@@ -136,3 +138,143 @@ def test_router_source_does_not_keep_package_root_submodule_imports() -> None:
     assert "from . import handlers_cloud115" not in source
     assert "from tg_bot.features.hdhive import handlers" not in source
     assert "from tg_bot.features.type_hub import type_hub_usecase" not in source
+
+
+class _SeenTask:
+    def cancel(self) -> None:
+        return None
+
+
+class _SeenStop:
+    def set(self) -> None:
+        return None
+
+
+class _SeenProgress:
+    def __init__(self, *, seen: list[tuple[str, object]]) -> None:
+        self.message_id = 91
+        self._seen = seen
+
+    @classmethod
+    async def ensure(cls, *args, **kwargs):
+        seen = kwargs.pop("seen")
+        return cls(seen=seen)
+
+    async def step(self, *args, **kwargs) -> None:
+        self._seen.append(("step", (args, kwargs)))
+
+    async def done_ok(self, *args, **kwargs) -> None:
+        self._seen.append(("done_ok", args[0] if args else None))
+
+    async def done_fail(self, *args, **kwargs) -> None:
+        self._seen.append(("done_fail", args[0] if args else None))
+
+    def start_heartbeat(self, *, hint: str):
+        self._seen.append(("heartbeat", hint))
+        return _SeenTask(), _SeenStop()
+
+
+def _make_router_logger(seen: list[tuple[str, object]]) -> SimpleNamespace:
+    return SimpleNamespace(
+        detail=lambda *args, **kwargs: None,
+        info=lambda *args, **kwargs: seen.append(("info", args[0] if args else None)),
+        warn_once=lambda *args, **kwargs: None,
+        warn=lambda *args, **kwargs: seen.append(("warn", args[0] if args else None)),
+        ok=lambda *args, **kwargs: seen.append(("ok", args[0] if args else None)),
+        fail=lambda *args, **kwargs: seen.append(("fail", args[0] if args else None)),
+    )
+
+
+@pytest.mark.asyncio
+async def test_router_offline_branch_reuses_handlers_entry_contract(monkeypatch) -> None:
+    router, modules, state = _load_router_with_fake_modules(monkeypatch)
+    seen: list[tuple[str, object]] = []
+
+    async def _live_offline(**kwargs):
+        seen.append(("offline_submit", dict(kwargs)))
+        return {
+            "job_id": "job-router",
+            "error_code": None,
+            "messages": [],
+            "processing_message_id": 91,
+            "terminal": False,
+        }
+
+    async def _ensure(*args, **kwargs):
+        return await _SeenProgress.ensure(*args, seen=seen, **kwargs)
+
+    modules["tg_bot.app.handlers_cloud115"].run_cloud115_offline_submit = _live_offline
+    router.TgProgressMessage = SimpleNamespace(ensure=_ensure)
+    router.biz = _make_router_logger(seen)
+    state["summary"] = SimpleNamespace(
+        share_n=0,
+        offline_n=1,
+        hdhive_n=0,
+        type_count=1,
+        has_share=False,
+        has_offline=True,
+        has_hdhive=False,
+    )
+
+    await router.handle_url_sets(
+        chat_id=11,
+        user_id=22,
+        chat_type="private",
+        parsed={"offline_urls": ["magnet:?xt=urn:btih:abc"], "wp_path_id": 7},
+    )
+
+    assert ("step", ((1, 2, "已收到离线链接"), {"ok": True})) in seen
+    assert ("done_ok", "离线提交流程已结束（如上方显示了提交回执，则以回执为准）。") not in seen
+    assert ("ok", "✅ [URL路由]离线后台任务完成") not in seen
+    assert ("info", "ℹ️ [URL路由]离线提交流程已转入用户后续操作：当前等待目录选择，不追加完成提示。") in seen
+    offline_submit = next(value for kind, value in seen if kind == "offline_submit")
+    assert offline_submit["chat_id"] == 11
+    assert offline_submit["user_id"] == 22
+    assert offline_submit["urls"] == ["magnet:?xt=urn:btih:abc"]
+    assert offline_submit["wp_path_id_override"] == 7
+    assert offline_submit["edit_message_id"] == 91
+    assert isinstance(offline_submit["job_id"], str)
+    assert offline_submit["job_id"]
+
+
+@pytest.mark.asyncio
+async def test_router_offline_branch_does_not_append_success_when_error_code_exists(monkeypatch) -> None:
+    router, modules, state = _load_router_with_fake_modules(monkeypatch)
+    seen: list[tuple[str, object]] = []
+
+    async def _live_offline(**kwargs):
+        seen.append(("offline_submit", dict(kwargs)))
+        return {
+            "job_id": "job-timeout",
+            "error_code": "timeout",
+            "messages": [],
+            "processing_message_id": 91,
+            "terminal": True,
+        }
+
+    async def _ensure(*args, **kwargs):
+        return await _SeenProgress.ensure(*args, seen=seen, **kwargs)
+
+    modules["tg_bot.app.handlers_cloud115"].run_cloud115_offline_submit = _live_offline
+    router.TgProgressMessage = SimpleNamespace(ensure=_ensure)
+    router.biz = _make_router_logger(seen)
+    state["summary"] = SimpleNamespace(
+        share_n=0,
+        offline_n=1,
+        hdhive_n=0,
+        type_count=1,
+        has_share=False,
+        has_offline=True,
+        has_hdhive=False,
+    )
+
+    await router.handle_url_sets(
+        chat_id=31,
+        user_id=32,
+        chat_type="private",
+        parsed={"offline_urls": ["magnet:?xt=urn:btih:def"]},
+    )
+
+    assert ("done_ok", "离线提交流程已结束（如上方显示了提交回执，则以回执为准）。") not in seen
+    assert ("ok", "✅ [URL路由]离线后台任务完成") not in seen
+    assert ("warn", "⚠️ [URL路由]离线提交流程返回非空错误码：保留底层回执，不再追加成功提示。") in seen

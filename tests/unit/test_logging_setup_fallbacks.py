@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import io
 import logging
+from pathlib import Path
 
 import pytest
 
@@ -60,6 +61,35 @@ def _capture_stdio(monkeypatch: pytest.MonkeyPatch) -> io.StringIO:
     monkeypatch.setattr(logging_setup.sys, "stderr", stderr)
     monkeypatch.setattr(logging_setup.sys, "__stderr__", stderr)
     return stderr
+
+
+def test_logging_setup_source_no_longer_keeps_formatter_builders() -> None:
+    source = Path("core/logging/logging_setup.py").read_text(encoding="utf-8")
+    assert "def _build_console_formatter" not in source
+    assert "def _build_file_formatter" not in source
+
+
+def test_logging_setup_source_no_longer_keeps_filters_or_init_logging() -> None:
+    source = Path("core/logging/logging_setup.py").read_text(encoding="utf-8")
+    assert "class ContextKindFilter" not in source
+    assert "class ContextTraceFilter" not in source
+    assert "class ContextFlowFilter" not in source
+    assert "class ContextSpanFilter" not in source
+    assert "class ContextIndentFilter" not in source
+    assert "class AutoKVFilter" not in source
+    assert "class MaxLevelFilter" not in source
+    assert "class MinLevelFilter" not in source
+    assert "def init_logging(" not in source
+
+
+def test_logging_setup_source_no_longer_keeps_legacy_runtime_owners() -> None:
+    source = Path("core/logging/logging_setup.py").read_text(encoding="utf-8")
+    assert "_legacy_build_console_formatter" not in source
+    assert "_legacy_build_file_formatter" not in source
+    assert "_legacy_init_logging" not in source
+    assert "_LegacyBizTextFormatter" not in source
+    assert "_LegacyJsonLineFormatter" not in source
+    assert "_LegacyContextKindFilter" not in source
 
 
 def test_logging_fallback_reports_console_formatter_error_once(monkeypatch: pytest.MonkeyPatch) -> None:
