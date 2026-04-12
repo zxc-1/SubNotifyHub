@@ -252,6 +252,9 @@ def main() -> int:
 
     report = {
         "generated_at_utc": datetime.now(timezone.utc).isoformat(),
+        "baseline_kind": "day1_functional",
+        "posture": "single-container",
+        "role": "all",
         "env_defaults_applied": defaults,
         "inputs": {
             "events": args.events,

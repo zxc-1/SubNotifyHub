@@ -1,3 +1,6 @@
+# 历史样例：此文件不属于当前正式交付目标。
+# 当前正式交付请使用 docker-compose.yaml + APP_ROLE=all。
+# 若未来要恢复拆分部署为正式方案，必须先回到 runtime delivery spec review。
 services:
   subnotifyhub:
     container_name: subnotifyhub
