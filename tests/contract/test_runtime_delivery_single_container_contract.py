@@ -11,21 +11,15 @@ def test_docker_compose_default_is_single_container_all() -> None:
     compose = yaml.safe_load((PROJECT_ROOT / "docker-compose.yaml").read_text(encoding="utf-8"))
     service = compose["services"]["subnotifyhub"]
 
-    assert (
-        service["environment"]["APP_ROLE"] == "all"
-    ), "docker-compose.yaml 必须把正式交付姿势固定为 single-container + APP_ROLE=all"
-    assert (
-        service["build"]["target"] == "runtime-browser"
-    ), "docker-compose.yaml 必须继续把 runtime-browser 作为正式单容器镜像目标"
+    assert service["environment"]["APP_ROLE"] == "all", "docker-compose.yaml 必须把正式交付姿势固定为 single-container + APP_ROLE=all"
+    assert service["build"]["target"] == "runtime-browser", "docker-compose.yaml 必须继续把 runtime-browser 作为正式单容器镜像目标"
 
 
 def test_split_compose_is_marked_as_historical_only() -> None:
     text = (PROJECT_ROOT / "docker-compose.split.yaml").read_text(encoding="utf-8")
 
     assert "历史样例" in text, "docker-compose.split.yaml 必须明确标成历史样例，避免误当正式交付姿势"
-    assert (
-        "不属于当前正式交付目标" in text
-    ), "docker-compose.split.yaml 必须明确声明不属于当前正式交付目标"
+    assert "不属于当前正式交付目标" in text, "docker-compose.split.yaml 必须明确声明不属于当前正式交付目标"
 
 
 def test_runtime_baseline_assets_exist() -> None:
@@ -40,15 +34,9 @@ def test_runtime_baseline_doc_and_script_use_single_container_artifact_naming() 
     runtime_baseline_doc = (PROJECT_ROOT / "docs" / "runtime_baseline.md").read_text(encoding="utf-8")
     runtime_baseline_script = (PROJECT_ROOT / "scripts" / "runtime_baseline.py").read_text(encoding="utf-8")
 
-    assert (
-        "runtime-single-container-all-" in runtime_baseline_doc
-    ), "docs/runtime_baseline.md 必须锁定 runtime-single-container-all-<timestamp>.json 命名"
-    assert (
-        "runtime-single-container-all-" in runtime_baseline_script
-    ), "scripts/runtime_baseline.py 必须输出 runtime-single-container-all-<timestamp>.json"
-    assert (
-        "single-container + all" in runtime_baseline_doc
-    ), "docs/runtime_baseline.md 必须明确 runtime baseline 只服务 single-container + all"
+    assert "runtime-single-container-all-" in runtime_baseline_doc, "docs/runtime_baseline.md 必须锁定 runtime-single-container-all-<timestamp>.json 命名"
+    assert "runtime-single-container-all-" in runtime_baseline_script, "scripts/runtime_baseline.py 必须输出 runtime-single-container-all-<timestamp>.json"
+    assert "single-container + all" in runtime_baseline_doc, "docs/runtime_baseline.md 必须明确 runtime baseline 只服务 single-container + all"
 
 
 def test_day1_baseline_is_scoped_as_functional_baseline_only() -> None:
@@ -72,8 +60,6 @@ def test_runtime_truth_sources_use_formal_single_container_probe_and_baseline() 
     assert "/readyz" in compose, "docker-compose.yaml 的 healthcheck 必须切到 /readyz"
     assert "/readyz" in dockerfile, "Dockerfile 的 HEALTHCHECK 必须切到 /readyz"
     assert "scripts/runtime_baseline.py" in nightly, "ci-nightly.yml 必须执行 scripts/runtime_baseline.py"
-    assert (
-        "runtime-baseline-single-container-all" in nightly
-    ), "ci-nightly.yml 必须上传 runtime-baseline-single-container-all artifact"
+    assert "runtime-baseline-single-container-all" in nightly, "ci-nightly.yml 必须上传 runtime-baseline-single-container-all artifact"
     assert "runtime baseline" in docs.lower(), "docs/docker-build.md 必须说明 runtime baseline 执行方式"
     assert "runtime-baseline-single-container-all" in docs, "docs/docker-build.md 必须说明 nightly baseline artifact 名称"

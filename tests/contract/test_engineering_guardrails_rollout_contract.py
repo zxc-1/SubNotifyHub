@@ -36,13 +36,9 @@ CI_CONTRACT_GUARDRAIL_LINE = (
 )
 CI_CLASSIFICATION_SECTION_HEADING = "### 当前分类词表与累积验证规则"
 CI_GUARDRAIL_VOCAB_LINE = (
-    "- 当前工程门禁统一使用 `docs-only`、`guardrail-truth-source-only`、"
-    "`baseline-only`、`workflow-only`、`pre-commit-only`、`tests-only` 这套词表。"
+    "- 当前工程门禁统一使用 `docs-only`、`guardrail-truth-source-only`、`baseline-only`、`workflow-only`、`pre-commit-only`、`tests-only` 这套词表。"
 )
-CI_ACCUMULATED_VALIDATION_LINE = (
-    '- 现行裁决不是先挑一个主标签拍板，而是按“触碰到的 truth-source surface '
-    '累积最低必跑验证”收口。'
-)
+CI_ACCUMULATED_VALIDATION_LINE = "- 现行裁决不是先挑一个主标签拍板，而是按“触碰到的 truth-source surface 累积最低必跑验证”收口。"
 CI_SURFACE_DETECT_LINE = (
     "- changed-file detect 会显式识别 `.github/workflows/*`、"
     "`.pre-commit-config.yaml`、`tools/check_layering.py`、"
@@ -51,8 +47,7 @@ CI_SURFACE_DETECT_LINE = (
     "`guardrail_truth_sources`。"
 )
 GOVERNANCE_ACTIVE_MERGE_GATE_LINE = (
-    "- 当前 active merge gate 仍是 strict hotspot bundle、复杂度门禁、分层门禁、"
-    "静默吞异常门、broad-exception contract 和热点同步 contract。"
+    "- 当前 active merge gate 仍是 strict hotspot bundle、复杂度门禁、分层门禁、静默吞异常门、broad-exception contract 和热点同步 contract。"
 )
 GOVERNANCE_MACHINE_TRUTH_SOURCE_LINE = (
     "- `tests/contract/test_no_broad_exception_outside_boundaries.py` 与 "
@@ -76,8 +71,8 @@ GOVERNANCE_GUARDRAIL_VOCAB_LINE = (
     "`baseline-only`、`workflow-only`、`pre-commit-only`、`tests-only` 这套词表，不再另起主标签名。"
 )
 GOVERNANCE_ACCUMULATED_VALIDATION_LINE = (
-    '- 现行裁决不是主标签裁决，而是按“触碰到的 truth-source surface '
-    '累积最低必跑验证”收口：命中 workflow / pre-commit / guardrail scripts / '
+    "- 现行裁决不是主标签裁决，而是按“触碰到的 truth-source surface "
+    "累积最低必跑验证”收口：命中 workflow / pre-commit / guardrail scripts / "
     "baselines / contract / active docs 哪一面，就累积那一面的最低验证。"
 )
 GOVERNANCE_FAST_GUARDRAIL_CHAIN_LINE = (
@@ -95,18 +90,12 @@ MAIN_FULL_SUITE_ROUTING_LINE = (
     "只改 `tests/integration/*` 跑 integration，只改 `tests/contract/*` 跑 contract，"
     "只改 `tests/property/*` 跑 property。"
 )
-MAIN_FULL_ROOT_LEVEL_TESTS_LINE = (
-    "- 根级 `tests/*.py` 默认按 unit 文件直跑；根级 `tests/test_*properties*.py` "
-    "按 property 文件直跑。"
-)
+MAIN_FULL_ROOT_LEVEL_TESTS_LINE = "- 根级 `tests/*.py` 默认按 unit 文件直跑；根级 `tests/test_*properties*.py` 按 property 文件直跑。"
 MAIN_FULL_TEST_SUPPORT_LINE = (
     "- `tests/conftest.py`、`tests/__init__.py`、`tests/snapshot_utils.py` 这类 helper/support 文件"
     "不会作为 pytest 文件直跑；命中时退回到四套 suite 的更宽回归。"
 )
-MAIN_FULL_NOT_A_MERGE_GATE_LINE = (
-    "- Main Full 只是 merge 后的广覆盖回归，不是第二套 merge gate；PR 是否可合并仍以 "
-    "`CI / PR Gate` 为准。"
-)
+MAIN_FULL_NOT_A_MERGE_GATE_LINE = "- Main Full 只是 merge 后的广覆盖回归，不是第二套 merge gate；PR 是否可合并仍以 `CI / PR Gate` 为准。"
 
 REQUIRED_GUARDRAIL_VOCABULARY = [
     "guardrail-truth-source-only",
@@ -137,45 +126,27 @@ REPO_LOCAL_HOOK_ENTRY_CONTRACT = {
     "scan-swallowed-exceptions-staged": "env PYTHONPATH=. .venv/bin/python -m tools.scan_swallowed_exceptions --brief --paths",
 }
 
-CHECK_LAYERING_BASELINE_COMMAND = REPO_LOCAL_HOOK_ENTRY_CONTRACT["check-layering-baseline"].removeprefix(
-    "env "
-)
-CHECK_MODULARITY_STAGED_COMMAND = REPO_LOCAL_HOOK_ENTRY_CONTRACT["check-modularity-staged"].removeprefix(
-    "env "
-)
-SCAN_SWALLOWED_EXCEPTIONS_STAGED_COMMAND = REPO_LOCAL_HOOK_ENTRY_CONTRACT[
-    "scan-swallowed-exceptions-staged"
-].removeprefix("env ")
-SCAN_SWALLOWED_EXCEPTIONS_BASE_COMMAND = SCAN_SWALLOWED_EXCEPTIONS_STAGED_COMMAND.removesuffix(
-    " --brief --paths"
-)
+CHECK_LAYERING_BASELINE_COMMAND = REPO_LOCAL_HOOK_ENTRY_CONTRACT["check-layering-baseline"].removeprefix("env ")
+CHECK_MODULARITY_STAGED_COMMAND = REPO_LOCAL_HOOK_ENTRY_CONTRACT["check-modularity-staged"].removeprefix("env ")
+SCAN_SWALLOWED_EXCEPTIONS_STAGED_COMMAND = REPO_LOCAL_HOOK_ENTRY_CONTRACT["scan-swallowed-exceptions-staged"].removeprefix("env ")
+SCAN_SWALLOWED_EXCEPTIONS_BASE_COMMAND = SCAN_SWALLOWED_EXCEPTIONS_STAGED_COMMAND.removesuffix(" --brief --paths")
 
 CI_REPO_LOCAL_PRECOMMIT_ENTRY_LINE = (
-    "- 本地 pre-commit 示例统一使用 `.venv/bin/pre-commit ...` 这种 repo-local 可执行口径；"
-    "不要再把裸 `pre-commit ...` 当成现行入口。"
+    "- 本地 pre-commit 示例统一使用 `.venv/bin/pre-commit ...` 这种 repo-local 可执行口径；不要再把裸 `pre-commit ...` 当成现行入口。"
 )
 CI_LOCAL_ENV_FALLBACK_LINE = (
     "- `.venv/bin/...` 目前只是 repo-local hook 的过渡实现细节；现行约束是命令必须落在仓库"
     "自己的 `.venv` 里。若遇到 `本地环境异常`，先恢复 `.venv` / bootstrap，"
     "不允许临时降级到任意系统 Python。"
 )
-CI_GIT_BASELINE_PATHS_FALLBACK_LINE = (
-    "- 遇到 `Git 基线异常` 时优先显式传 `--paths`，不要继续拿 diff / staged 模式当唯一依据。"
-)
+CI_GIT_BASELINE_PATHS_FALLBACK_LINE = "- 遇到 `Git 基线异常` 时优先显式传 `--paths`，不要继续拿 diff / staged 模式当唯一依据。"
 GOVERNANCE_ACTIVE_GATE_FALLBACK_BOUNDARY_LINE = (
     "- 当前 active gate 的异常回退边界只允许回到 repo-local smoke；`workflow-only`、"
     "`pre-commit-only` 仍属于 truth-source surface，不允许重新降成普通 `docs-only`。"
 )
-GOVERNANCE_SCAN_CHANGED_ONLY_LINE = (
-    "- 可以使用 `PYTHONPATH=. .venv/bin/python -m tools.scan_swallowed_exceptions --changed-only --brief`。"
-)
-GOVERNANCE_SCAN_EXPLICIT_PATHS_LINE = (
-    "- 对静默异常扫描使用 `PYTHONPATH=. .venv/bin/python -m "
-    "tools.scan_swallowed_exceptions --paths <显式目录>`。"
-)
-GOVERNANCE_STRICT_HOTSPOT_COMMAND_LINE = (
-    "- 运行 strict hotspot `PYTHONPATH=. .venv/bin/python -m tools.check_modularity --paths ...`。"
-)
+GOVERNANCE_SCAN_CHANGED_ONLY_LINE = "- 可以使用 `PYTHONPATH=. .venv/bin/python -m tools.scan_swallowed_exceptions --changed-only --brief`。"
+GOVERNANCE_SCAN_EXPLICIT_PATHS_LINE = "- 对静默异常扫描使用 `PYTHONPATH=. .venv/bin/python -m tools.scan_swallowed_exceptions --paths <显式目录>`。"
+GOVERNANCE_STRICT_HOTSPOT_COMMAND_LINE = "- 运行 strict hotspot `PYTHONPATH=. .venv/bin/python -m tools.check_modularity --paths ...`。"
 GOVERNANCE_WORKFLOW_PRECOMMIT_SMOKE_LINE = (
     "- 命中 `workflow-only`、`pre-commit-only`，或出现 `Git 基线异常` / `本地环境异常` 时，"
     "最低 smoke 至少要显式执行 `PYTHONPATH=. .venv/bin/python -m "
@@ -186,17 +157,12 @@ GOVERNANCE_WORKFLOW_PRECOMMIT_SMOKE_LINE = (
     "并验证 `.venv/bin/pre-commit run check-layering-baseline --all-files` 可达。"
 )
 EXCEPTION_LOCAL_ENV_SECTION_HEADING = "### 本地环境异常与 repo-local fallback"
-EXCEPTION_VENV_MISSING_LINE = (
-    "- `.venv` 缺失属于 `本地环境异常`；这里只能显式失败并提示先执行 bootstrap，"
-    "不允许临时降级到任意系统 Python。"
-)
+EXCEPTION_VENV_MISSING_LINE = "- `.venv` 缺失属于 `本地环境异常`；这里只能显式失败并提示先执行 bootstrap，不允许临时降级到任意系统 Python。"
 EXCEPTION_PYTHON_M_FALLBACK_LINE = (
-    "- 如果 `.venv` 已存在但某个 hook 二进制暂时不可用，可以继续使用 "
-    "`PYTHONPATH=. .venv/bin/python -m ...` 临时直调对应护栏命令排查。"
+    "- 如果 `.venv` 已存在但某个 hook 二进制暂时不可用，可以继续使用 `PYTHONPATH=. .venv/bin/python -m ...` 临时直调对应护栏命令排查。"
 )
 EXCEPTION_FALLBACK_BOUNDARY_LINE = (
-    "- 这种 `python -m` 直调只算 fallback，不得扩散成新的长期入口；现行 repo-local 入口仍以 "
-    "`.venv/bin/...` 和 `.venv/bin/pre-commit ...` 为准。"
+    "- 这种 `python -m` 直调只算 fallback，不得扩散成新的长期入口；现行 repo-local 入口仍以 `.venv/bin/...` 和 `.venv/bin/pre-commit ...` 为准。"
 )
 GOVERNANCE_SMOKE_EXPECTED_LINE = (
     "- 命中 `workflow-only`、`pre-commit-only`，或出现 `Git 基线异常` / `本地环境异常` 时，"
@@ -205,15 +171,9 @@ GOVERNANCE_SMOKE_EXPECTED_LINE = (
     f"`{SCAN_SWALLOWED_EXCEPTIONS_STAGED_COMMAND} services/crawler/usecases.py`，"
     "并验证 `.venv/bin/pre-commit run check-layering-baseline --all-files` 可达。"
 )
-GOVERNANCE_SCAN_CHANGED_ONLY_EXPECTED_LINE = (
-    f"- 可以使用 `{SCAN_SWALLOWED_EXCEPTIONS_BASE_COMMAND} --changed-only --brief`。"
-)
-GOVERNANCE_SCAN_EXPLICIT_PATHS_EXPECTED_LINE = (
-    f"- 对静默异常扫描使用 `{SCAN_SWALLOWED_EXCEPTIONS_BASE_COMMAND} --paths <显式目录>`。"
-)
-GOVERNANCE_STRICT_HOTSPOT_EXPECTED_LINE = (
-    f"- 运行 strict hotspot `{CHECK_MODULARITY_STAGED_COMMAND} ...`。"
-)
+GOVERNANCE_SCAN_CHANGED_ONLY_EXPECTED_LINE = f"- 可以使用 `{SCAN_SWALLOWED_EXCEPTIONS_BASE_COMMAND} --changed-only --brief`。"
+GOVERNANCE_SCAN_EXPLICIT_PATHS_EXPECTED_LINE = f"- 对静默异常扫描使用 `{SCAN_SWALLOWED_EXCEPTIONS_BASE_COMMAND} --paths <显式目录>`。"
+GOVERNANCE_STRICT_HOTSPOT_EXPECTED_LINE = f"- 运行 strict hotspot `{CHECK_MODULARITY_STAGED_COMMAND} ...`。"
 EXCEPTION_SCAN_TOOLING_INTRO_LINE = "使用扫描工具查找需要迁移的代码："
 EXCEPTION_SCAN_CHANGED_ONLY_INTRO_LINE = "只检查当前改动文件时，推荐使用："
 EXCEPTION_SCAN_GIT_BASELINE_INTRO_LINE = (
@@ -221,9 +181,7 @@ EXCEPTION_SCAN_GIT_BASELINE_INTRO_LINE = (
     "元数据错位等`Git 基线异常`，就不要迷信 `--changed-only` 了。这时应该切到显式路径模式，"
     "并优先覆盖 strict hotspot："
 )
-SCAN_SWALLOWED_EXCEPTIONS_CHANGED_ONLY_COMMAND = (
-    f"{SCAN_SWALLOWED_EXCEPTIONS_BASE_COMMAND} --changed-only --brief"
-)
+SCAN_SWALLOWED_EXCEPTIONS_CHANGED_ONLY_COMMAND = f"{SCAN_SWALLOWED_EXCEPTIONS_BASE_COMMAND} --changed-only --brief"
 EXCEPTION_SCAN_PATHS_BLOCK_LINES = [
     f"{SCAN_SWALLOWED_EXCEPTIONS_STAGED_COMMAND} \\",
     "  tg_bot/features/cloud115 \\",
@@ -564,15 +522,9 @@ def _render_ci_full_build_command_script(detect_outputs: dict[str, str]) -> str:
         "${{ needs.changes.outputs.run_contract }}": detect_outputs["run_contract"],
         "${{ needs.changes.outputs.run_property }}": detect_outputs["run_property"],
         "${{ needs.changes.outputs.unit_pytest_targets }}": detect_outputs.get("unit_pytest_targets", ""),
-        "${{ needs.changes.outputs.integration_pytest_targets }}": detect_outputs.get(
-            "integration_pytest_targets", ""
-        ),
-        "${{ needs.changes.outputs.contract_pytest_targets }}": detect_outputs.get(
-            "contract_pytest_targets", ""
-        ),
-        "${{ needs.changes.outputs.property_pytest_targets }}": detect_outputs.get(
-            "property_pytest_targets", ""
-        ),
+        "${{ needs.changes.outputs.integration_pytest_targets }}": detect_outputs.get("integration_pytest_targets", ""),
+        "${{ needs.changes.outputs.contract_pytest_targets }}": detect_outputs.get("contract_pytest_targets", ""),
+        "${{ needs.changes.outputs.property_pytest_targets }}": detect_outputs.get("property_pytest_targets", ""),
     }
     for source, target in replacements.items():
         run_script = run_script.replace(source, target)
@@ -1129,9 +1081,7 @@ def test_engineering_docs_publish_accumulated_truth_source_surface_rule() -> Non
     for doc_path in (CI_DOC, GOVERNANCE_LEDGER):
         content = _read(doc_path)
         assert "触碰到的 truth-source surface 累积最低必跑验证" in content, doc_path.name
-        assert (
-            "不是主标签裁决" in content or "不是先挑一个主标签拍板" in content
-        ), doc_path.name
+        assert "不是主标签裁决" in content or "不是先挑一个主标签拍板" in content, doc_path.name
 
 
 def test_docs_publish_git_and_local_env_fallback_rules() -> None:
@@ -1145,10 +1095,13 @@ def test_ci_strategy_uses_repo_local_pre_commit_examples_and_paths_fallback() ->
     assert CI_REPO_LOCAL_PRECOMMIT_ENTRY_LINE in content
     assert CI_LOCAL_ENV_FALLBACK_LINE in content
     assert CI_GIT_BASELINE_PATHS_FALLBACK_LINE in content
-    assert _bash_block_lines_after(
-        CI_DOC,
-        CI_PRECOMMIT_BOOTSTRAP_INTRO_LINE,
-    ) == CI_PRECOMMIT_BOOTSTRAP_COMMANDS
+    assert (
+        _bash_block_lines_after(
+            CI_DOC,
+            CI_PRECOMMIT_BOOTSTRAP_INTRO_LINE,
+        )
+        == CI_PRECOMMIT_BOOTSTRAP_COMMANDS
+    )
     assert "\npre-commit install\n" not in content
     assert "\npre-commit run --all-files\n" not in content
     assert "PYTHONPATH=. python -m tools.check_layering" not in content
@@ -1187,10 +1140,13 @@ def test_exception_handling_publishes_repo_local_env_failure_boundary() -> None:
         EXCEPTION_HANDLING,
         EXCEPTION_SCAN_CHANGED_ONLY_INTRO_LINE,
     ) == [SCAN_SWALLOWED_EXCEPTIONS_CHANGED_ONLY_COMMAND]
-    assert _bash_block_lines_after(
-        EXCEPTION_HANDLING,
-        EXCEPTION_SCAN_GIT_BASELINE_INTRO_LINE,
-    ) == EXCEPTION_SCAN_PATHS_BLOCK_LINES
+    assert (
+        _bash_block_lines_after(
+            EXCEPTION_HANDLING,
+            EXCEPTION_SCAN_GIT_BASELINE_INTRO_LINE,
+        )
+        == EXCEPTION_SCAN_PATHS_BLOCK_LINES
+    )
 
 
 def test_repo_local_hook_entries_match_task4_contract_truth_source() -> None:
@@ -1312,9 +1268,7 @@ def test_ci_full_routes_tests_only_changes_to_the_correct_suite(
     expected_outputs: dict[str, str],
     expected_targets: list[str],
 ) -> None:
-    detect_result, outputs, plan_result, plan_outputs = _run_ci_full_detect_and_build_steps_for_changed_files(
-        file_changes
-    )
+    detect_result, outputs, plan_result, plan_outputs = _run_ci_full_detect_and_build_steps_for_changed_files(file_changes)
 
     assert detect_result.returncode == 0, detect_result.stderr or detect_result.stdout
 
@@ -1346,9 +1300,7 @@ def test_ci_full_build_command_handles_mixed_and_helper_root_level_files(
     expected_targets: list[str],
     forbidden_targets: list[str],
 ) -> None:
-    detect_result, outputs, plan_result, plan_outputs = _run_ci_full_detect_and_build_steps_for_changed_files(
-        file_changes
-    )
+    detect_result, outputs, plan_result, plan_outputs = _run_ci_full_detect_and_build_steps_for_changed_files(file_changes)
 
     assert detect_result.returncode == 0, detect_result.stderr or detect_result.stdout
     for key, expected in expected_outputs.items():

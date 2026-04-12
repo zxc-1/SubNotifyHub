@@ -64,9 +64,7 @@ def default_report_path() -> Path:
 
 
 def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(
-        description="为 single-container + APP_ROLE=all 生成 runtime baseline 报告。"
-    )
+    parser = argparse.ArgumentParser(description="为 single-container + APP_ROLE=all 生成 runtime baseline 报告。")
     parser.add_argument(
         "--report-file",
         default="",
@@ -109,8 +107,7 @@ def resolve_report_path(raw: str) -> Path:
         if not BASELINE_FILE_RE.match(path.name):
             raise BaselineFailure(
                 "validate_report_path",
-                "runtime baseline 产物文件名必须固定为 "
-                f"{BASELINE_PREFIX}<timestamp>.json，实际收到：{path.name}",
+                f"runtime baseline 产物文件名必须固定为 {BASELINE_PREFIX}<timestamp>.json，实际收到：{path.name}",
             )
         return path
     return default_report_path()
@@ -234,7 +231,7 @@ def compose_command(compose_file: Path, project_name: str, *parts: str) -> list[
 
 def build_compose_summary(config_stdout: str, metadata: dict[str, Any]) -> dict[str, Any]:
     parsed = yaml.safe_load(config_stdout) or {}
-    service = ((parsed.get("services") or {}).get(DEFAULT_SERVICE_NAME) or {})
+    service = (parsed.get("services") or {}).get(DEFAULT_SERVICE_NAME) or {}
     build = service.get("build") or {}
     ports = service.get("ports") or []
     environment = service.get("environment") or {}

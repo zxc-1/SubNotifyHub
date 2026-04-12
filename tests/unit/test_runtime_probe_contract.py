@@ -51,11 +51,7 @@ def _make_api_only_client(monkeypatch: pytest.MonkeyPatch) -> TestClient:
 
 
 def _collect_compat_probe_failures(statuses: dict[str, int]) -> dict[str, int]:
-    return {
-        path: status
-        for path, status in statuses.items()
-        if path in COMPAT_PROBE_ALLOWED_STATUSES and status not in COMPAT_PROBE_ALLOWED_STATUSES[path]
-    }
+    return {path: status for path, status in statuses.items() if path in COMPAT_PROBE_ALLOWED_STATUSES and status not in COMPAT_PROBE_ALLOWED_STATUSES[path]}
 
 
 def _iso_now() -> str:
@@ -68,10 +64,7 @@ def _normalize_reasons(payload: dict[str, object]) -> list[str]:
         return []
     assert isinstance(reasons, list), f"reasons 必须是列表: {reasons!r}"
     assert all(isinstance(item, str) and item.strip() for item in reasons), f"reasons 必须是非空字符串列表: {reasons!r}"
-    assert all(reason in FORMAL_PROBE_ALLOWED_REASON_CODES for reason in reasons), (
-        "正式 probes 的 reasons 只能是稳定 machine codes，"
-        f"实际收到: {reasons!r}"
-    )
+    assert all(reason in FORMAL_PROBE_ALLOWED_REASON_CODES for reason in reasons), f"正式 probes 的 reasons 只能是稳定 machine codes，实际收到: {reasons!r}"
     return reasons
 
 
@@ -88,16 +81,12 @@ def _assert_formal_probe_contract(path: str, response) -> dict[str, object]:
     payload = _extract_success_payload(response)
     assert payload["role"] == "all", f"{path} 在单容器正式姿势下 data.role 必须固定为 all: {payload!r}"
     status = payload["status"]
-    assert status in FORMAL_PROBE_ALLOWED_STATUSES[path], (
-        f"{path} data.status 不在正式合同枚举里: {status!r}, payload={payload!r}"
-    )
+    assert status in FORMAL_PROBE_ALLOWED_STATUSES[path], f"{path} data.status 不在正式合同枚举里: {status!r}, payload={payload!r}"
     reasons = _normalize_reasons(payload)
     if status != "ok":
         assert reasons, f"{path} 非 ok 状态必须携带 reasons: {payload!r}"
     if path == "/readyz":
-        assert payload.get("degraded") is (status == "degraded"), (
-            "/readyz.degraded 必须严格等于 readyz.status == 'degraded'"
-        )
+        assert payload.get("degraded") is (status == "degraded"), "/readyz.degraded 必须严格等于 readyz.status == 'degraded'"
     if path == "/startupz":
         phase = payload.get("phase")
         assert phase in STARTUP_ALLOWED_PHASES, f"/startupz.data.phase 不在正式合同枚举里: {phase!r}, payload={payload!r}"
@@ -110,17 +99,11 @@ def _assert_health_aligns_with_readyz(health_response, ready_response) -> tuple[
     ready_payload = _assert_formal_probe_contract("/readyz", ready_response)
     health_payload = _extract_success_payload(health_response)
 
-    assert health_response.status_code == ready_response.status_code, (
-        "/health 的 HTTP status 必须与 /readyz 同级，不能更宽松"
-    )
+    assert health_response.status_code == ready_response.status_code, "/health 的 HTTP status 必须与 /readyz 同级，不能更宽松"
     assert health_payload["role"] == ready_payload["role"] == "all"
     assert health_payload["status"] == ready_payload["status"], "/health 必须复用 shared readiness contract，不允许另起炉灶"
-    assert _normalize_reasons(health_payload) == _normalize_reasons(ready_payload), (
-        "/health 的 reasons 必须与 /readyz 对齐"
-    )
-    assert health_payload["degraded"] is (ready_payload["status"] == "degraded"), (
-        "/health.degraded 必须严格等于 readyz.status == 'degraded'"
-    )
+    assert _normalize_reasons(health_payload) == _normalize_reasons(ready_payload), "/health 的 reasons 必须与 /readyz 对齐"
+    assert health_payload["degraded"] is (ready_payload["status"] == "degraded"), "/health.degraded 必须严格等于 readyz.status == 'degraded'"
     return health_payload, ready_payload
 
 
@@ -154,33 +137,20 @@ def test_metrics_probe_contract_does_not_allow_503() -> None:
 
 def test_single_container_all_exposes_formal_probe_routes(monkeypatch: pytest.MonkeyPatch) -> None:
     with _make_single_container_all_client(monkeypatch) as client:
-        statuses = {
-            path: client.get(path).status_code
-            for path in [*FORMAL_PROBE_PATHS, *COMPAT_PROBE_PATHS]
-        }
+        statuses = {path: client.get(path).status_code for path in [*FORMAL_PROBE_PATHS, *COMPAT_PROBE_PATHS]}
 
     compat_failures = _collect_compat_probe_failures(statuses)
-    unexpected_formal_statuses = {
-        path: status
-        for path, status in statuses.items()
-        if path in FORMAL_PROBE_PATHS and status not in {200, 503, 404}
-    }
+    unexpected_formal_statuses = {path: status for path, status in statuses.items() if path in FORMAL_PROBE_PATHS and status not in {200, 503, 404}}
     missing_formal_probes = [path for path, status in statuses.items() if path in FORMAL_PROBE_PATHS and status == 404]
 
     assert not compat_failures, f"兼容探针/观测出口被误伤：{compat_failures}"
-    assert not unexpected_formal_statuses, (
-        "正式 probe 已挂出但合同/状态不对："
-        f"{unexpected_formal_statuses}"
-    )
+    assert not unexpected_formal_statuses, f"正式 probe 已挂出但合同/状态不对：{unexpected_formal_statuses}"
     assert not missing_formal_probes, f"正式 probe 尚未挂出：{missing_formal_probes}"
 
 
 def test_single_container_all_runtime_probes_follow_formal_contract(monkeypatch: pytest.MonkeyPatch) -> None:
     with _make_single_container_all_client(monkeypatch) as client:
-        responses = {
-            path: client.get(path)
-            for path in [*FORMAL_PROBE_PATHS, "/health"]
-        }
+        responses = {path: client.get(path) for path in [*FORMAL_PROBE_PATHS, "/health"]}
 
     livez = _assert_formal_probe_contract("/livez", responses["/livez"])
     readyz = _assert_formal_probe_contract("/readyz", responses["/readyz"])
@@ -303,10 +273,7 @@ def test_single_container_formal_probes_canonicalize_free_text_reasons(monkeypat
 
 def test_api_role_does_not_expose_formal_runtime_probes(monkeypatch: pytest.MonkeyPatch) -> None:
     with _make_api_only_client(monkeypatch) as client:
-        responses = {
-            path: client.get(path)
-            for path in [*FORMAL_PROBE_PATHS, *COMPAT_PROBE_PATHS]
-        }
+        responses = {path: client.get(path) for path in [*FORMAL_PROBE_PATHS, *COMPAT_PROBE_PATHS]}
 
     statuses = {path: response.status_code for path, response in responses.items()}
 
@@ -326,11 +293,7 @@ def test_readyz_treats_metrics_as_optional_observability_surface(monkeypatch: py
     with _make_single_container_all_client(monkeypatch) as client:
         _stamp_all_role_ready_state(client.app)
         client.app.state.service_manager = None
-        client.app.router.routes[:] = [
-            route
-            for route in client.app.router.routes
-            if getattr(route, "path", None) != "/metrics"
-        ]
+        client.app.router.routes[:] = [route for route in client.app.router.routes if getattr(route, "path", None) != "/metrics"]
 
         ready_response = client.get("/readyz")
         health_response = client.get("/health")
