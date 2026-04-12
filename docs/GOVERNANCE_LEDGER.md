@@ -7,7 +7,7 @@
 ## Hotspot Governance 总纲对齐（2026-04-05）
 
 - 本台账受 `docs/superpowers/specs/2026-04-05-hotspot-governance-design.md` 约束。
-- 若本台账、旧 spec、rollout plan 与该总纲在热点簇划分、治理顺序、边界判定上冲突，以该总纲为准。
+- 若本台账、旧 spec、rollout plan 与 `docs/superpowers/specs/2026-04-08-hotspot-governance-master-spec.md` 在热点簇划分、治理顺序、边界判定上冲突，以该总纲为准。
 - 但“当前已生效门禁”仍以本台账和仓库现行 CI / pre-commit / contract 配置为准，不能把 rollout 目标态当成现状。
 - 当前 active merge gate 仍是 strict hotspot bundle、复杂度门禁、分层门禁、静默吞异常门、broad-exception contract 和热点同步 contract。
 - `tests/contract/test_no_broad_exception_outside_boundaries.py` 与 `tools/baselines/broad_exception_paths.txt` 仍是 broad-exception 的机器真相源，且该 contract 已进入 PR gate。
