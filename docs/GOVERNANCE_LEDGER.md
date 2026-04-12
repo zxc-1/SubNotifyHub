@@ -262,9 +262,11 @@ compatibility shim 默认不能直接删，必须先分类：
 - `tg_bot/features/hdhive/action_discovery.py`
 - `tg_bot/infra/telegram_api.py`
 - `services/dedup/services/scanner.py`
+- `services/dedup/factory.py`
 - `integrations/cd2_client.py`
 - `integrations/cloud115/client.py`
 - `api/webhook.py`
+- `core/logging/logging_setup.py`
 - `core/middleware/response_envelope.py`
 - `application/usecases/share_resolver`
 - `integrations/share115`
@@ -273,6 +275,8 @@ compatibility shim 默认不能直接删，必须先分类：
 - `notifier/telegram`
 - `notifier/worker.py`
 - `services/tgbot/usecases.py`
+- `tg_bot/features/share/callbacks.py`
+- `tg_bot/common/parser_share.py`
 
 这组路径必须与以下位置保持同步：
 

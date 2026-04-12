@@ -173,6 +173,7 @@ PYTHONPATH=. .venv/bin/python -m tools.check_modularity --paths \
 - 总契约测试：`tests/contract/test_plan3_alignment_contract.py` 负责检查 exact-name 模块、exact-name 类型、旧入口/旧导出仍然存在。
 - strict hotspot bundle：继续通过 `tools.check_modularity --paths ...` 盯住 `douban_hotlist`、`share_resolver`、`share115`、`notifier`、`crawler`、`cloud115`、`services/tgbot/usecases.py` 这些易反弹路径。
 - Guardrails 2.0：把 `services/crawler/usecases.py`、`crawler/service_loops.py`、`tg_bot/features/hdhive/action_discovery.py`、`tg_bot/infra/telegram_api.py`、`services/dedup/services/scanner.py`、`integrations/cd2_client.py`、`integrations/cloud115/client.py` 一起纳入 strict hotspot bundle，避免刚瘦完又回弹。
+- 真实热区补锁：把 `tg_bot/features/share/callbacks.py`、`tg_bot/common/parser_share.py`、`core/logging/logging_setup.py`、`services/dedup/factory.py` 一起纳入 active strict hotspot bundle，避免入口链、解析链、日志初始化和 dedup 装配层悄悄回胖。
 
 维护要求：
 

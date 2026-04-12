@@ -38,6 +38,13 @@ STRICT_HOTSPOT_PATHS = [
     "services/tgbot/usecases.py",
 ]
 
+REAL_HEAT_HOTSPOTS = [
+    "tg_bot/features/share/callbacks.py",
+    "tg_bot/common/parser_share.py",
+    "core/logging/logging_setup.py",
+    "services/dedup/factory.py",
+]
+
 
 def _read(path: Path) -> str:
     return path.read_text(encoding="utf-8")
@@ -63,6 +70,13 @@ def _evaluate_github_if(condition: str, outputs: dict[str, str]) -> bool:
     for key, value in outputs.items():
         expression = expression.replace(f"needs.changes.outputs.{key}", repr(value))
     return bool(eval(expression, {"__builtins__": {}}, {}))
+
+
+def _markdown_section(content: str, heading: str) -> str:
+    anchor = content.index(heading)
+    tail = content[anchor:]
+    next_heading = tail.find("\n## ", len(heading))
+    return tail if next_heading == -1 else tail[:next_heading]
 
 
 def test_governance_ledger_exists_and_defines_required_rules() -> None:
@@ -98,6 +112,21 @@ def test_strict_hotspot_bundle_stays_in_sync_across_ci_docs_and_precommit() -> N
     for label, content in sources.items():
         missing = [path for path in STRICT_HOTSPOT_PATHS if path not in content]
         assert not missing, f"{label} 缺少 strict hotspot 路径: {missing}"
+
+
+def test_real_heat_hotspots_are_synced_across_guardrail_surfaces() -> None:
+    ci_doc_section = _markdown_section(_read(CI_DOC), "## 三期对齐锁门")
+    ledger_section = _markdown_section(_read(GOVERNANCE_LEDGER), "## strict hotspot bundle")
+    sources = {
+        ".github/workflows/ci.yml": _read(CI_WORKFLOW),
+        ".pre-commit-config.yaml": _read(PRECOMMIT),
+        "docs/CI_LAYERED_STRATEGY.md#三期对齐锁门": ci_doc_section,
+        "docs/GOVERNANCE_LEDGER.md#strict hotspot bundle": ledger_section,
+    }
+
+    for label, content in sources.items():
+        missing = [path for path in REAL_HEAT_HOTSPOTS if path not in content]
+        assert not missing, f"{label} 缺少真实热区热点路径: {missing}"
 
 
 def test_exception_doc_explains_git_baseline_anomaly_fallback() -> None:
