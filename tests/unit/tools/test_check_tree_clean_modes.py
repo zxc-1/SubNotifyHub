@@ -50,6 +50,34 @@ def test_release_surface_ignores_untracked_virtualenv(tmp_path: Path) -> None:
     assert ".venv/" not in result.bad
 
 
+def test_release_surface_flags_tracked_virtualenv_content(tmp_path: Path) -> None:
+    repo = _make_repo(
+        tmp_path,
+        tracked_files={
+            ".venv/lib/site.py": "tracked\n",
+            "app.py": "print('ok')\n",
+        },
+    )
+
+    result = check_tree_clean.scan(repo, mode="release-surface")
+
+    assert ".venv/" in result.bad
+
+
+def test_release_surface_flags_tracked_cache_directory_content(tmp_path: Path) -> None:
+    repo = _make_repo(
+        tmp_path,
+        tracked_files={
+            "__pycache__/app.pyc.keep": "tracked\n",
+            "app.py": "print('ok')\n",
+        },
+    )
+
+    result = check_tree_clean.scan(repo, mode="release-surface")
+
+    assert "__pycache__/" in result.bad
+
+
 def test_worktree_hygiene_flags_virtualenv_and_caches(tmp_path: Path) -> None:
     repo = _make_repo(
         tmp_path,

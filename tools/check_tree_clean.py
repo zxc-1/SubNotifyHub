@@ -92,8 +92,7 @@ def _record_forbidden_path(bad: set[str], rel: Path, *, include_local_dirs: bool
     for index, part in enumerate(parts[:-1]):
         if part not in FORBIDDEN_DIRNAMES:
             continue
-        if include_local_dirs or part not in {".venv", "__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache"}:
-            bad.add(str(Path(*parts[: index + 1])) + "/")
+        bad.add(str(Path(*parts[: index + 1])) + "/")
 
     if rel.name in FORBIDDEN_FILENAMES:
         bad.add(str(rel))
