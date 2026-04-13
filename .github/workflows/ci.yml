@@ -239,33 +239,7 @@ jobs:
 
       - name: Modularity guardrail (strict hotspots)
         run: |
-          PYTHONPATH=. python -m tools.check_modularity --paths \
-            tg_bot/features/cloud115 \
-            tg_bot/features/share/callbacks.py \
-            douban_hotlist \
-            crawler/config.py \
-            services/crawler/usecases.py \
-            crawler/pipeline/run_job.py \
-            crawler/service_loops.py \
-            crawler/service.py \
-            crawler/subscriptions/loop.py \
-            tg_bot/features/hdhive/action_discovery.py \
-            tg_bot/common/parser_share.py \
-            tg_bot/infra/telegram_api.py \
-            services/dedup/services/scanner.py \
-            services/dedup/factory.py \
-            integrations/cd2_client.py \
-            integrations/cloud115/client.py \
-            api/webhook.py \
-            core/logging/logging_setup.py \
-            core/middleware/response_envelope.py \
-            application/usecases/share_resolver \
-            integrations/share115 \
-            notifier/mediahelp/format.py \
-            notifier/notifiers/aggregator.py \
-            notifier/telegram \
-            notifier/worker.py \
-            services/tgbot/usecases.py
+          PYTHONPATH=. python -m tools.guardrail_targets check-modularity
 
       - name: Swallowed exception gate (changed files)
         run: |

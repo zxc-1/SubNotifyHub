@@ -395,6 +395,10 @@ def _local_repo_hooks() -> dict[str, dict[str, Any]]:
     raise AssertionError("未找到 local hooks")
 
 
+def _strict_hotspot_ci_step() -> dict[str, Any]:
+    return _named_step(_job(_load_yaml(CI_WORKFLOW), "lint"), "Modularity guardrail (strict hotspots)")
+
+
 def _doc_bound_controlled_markers() -> dict[str, list[str]]:
     doc_paths = dict.fromkeys([*ACTIVE_DOC_SECTION_MATRIX, *CONTROLLED_DOC_FALLBACK_MARKERS])
     return {
@@ -1153,6 +1157,18 @@ def test_repo_local_hook_entries_match_task4_contract_truth_source() -> None:
     hooks = _local_repo_hooks()
     for hook_id, expected_entry in REPO_LOCAL_HOOK_ENTRY_CONTRACT.items():
         assert hooks[hook_id]["entry"] == expected_entry, (hook_id, hooks[hook_id]["entry"])
+
+
+def test_strict_hotspot_registry_is_shared_by_ci_and_pre_commit() -> None:
+    strict_step = _strict_hotspot_ci_step()
+    hooks = _local_repo_hooks()
+    strict_hook = hooks["check-modularity-strict-hotspots"]
+
+    assert "python -m tools.guardrail_targets check-modularity" in strict_step["run"]
+    assert "tools.check_modularity --paths" not in strict_step["run"]
+    assert strict_hook["entry"] == "env PYTHONPATH=. .venv/bin/python -m tools.guardrail_targets pre-commit-check-modularity"
+    assert "files" not in strict_hook
+    assert "args" not in strict_hook
 
 
 def test_ci_strategy_publishes_main_full_suite_routing_contract() -> None:
