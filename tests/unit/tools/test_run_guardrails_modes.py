@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import pytest
 
 import tools.run_guardrails as run_guardrails
@@ -35,3 +37,66 @@ def test_run_guardrails_uses_shared_hotspot_registry() -> None:
 def test_run_guardrails_rejects_unknown_mode() -> None:
     with pytest.raises(ValueError, match="Unsupported guardrail mode"):
         run_guardrails.resolve_checks(mode="wat")
+
+
+@pytest.mark.parametrize("mode", ["local", "ci", "full"])
+def test_run_guardrails_main_dispatches_specs_for_mode(monkeypatch: pytest.MonkeyPatch, mode: str) -> None:
+    seen: list[str] = []
+
+    def fake_run(spec: str) -> int:
+        seen.append(spec)
+        return 0
+
+    monkeypatch.setattr(run_guardrails, "_run", fake_run)
+
+    assert run_guardrails.main(["--mode", mode]) == 0
+    assert seen == list(run_guardrails.resolve_checks(mode=mode))
+
+
+def test_run_guardrails_main_returns_non_zero_when_any_check_fails(monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: list[str] = []
+
+    def fake_run(spec: str) -> int:
+        seen.append(spec)
+        return 1 if spec == "tools.guardrail_targets:check-modularity" else 0
+
+    monkeypatch.setattr(run_guardrails, "_run", fake_run)
+
+    assert run_guardrails.main(["--mode", "ci"]) == 2
+    assert seen == list(run_guardrails.resolve_checks(mode="ci"))
+
+
+def test_run_dispatches_selector_arguments_to_main(monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: list[list[str]] = []
+
+    def fake_import_module(name: str) -> SimpleNamespace:
+        assert name == "tools.guardrail_targets"
+
+        def main(argv: list[str]) -> int:
+            seen.append(argv)
+            return 0
+
+        return SimpleNamespace(main=main, __file__="guardrail_targets.py")
+
+    monkeypatch.setattr(run_guardrails.importlib, "import_module", fake_import_module)
+
+    assert run_guardrails._run("tools.guardrail_targets:check-modularity") == 0
+    assert seen == [["check-modularity"]]
+
+
+def test_run_supports_zero_arg_main(monkeypatch: pytest.MonkeyPatch) -> None:
+    called: list[str] = []
+
+    def fake_import_module(name: str) -> SimpleNamespace:
+        assert name == "tools.check_config_access"
+
+        def main() -> int:
+            called.append("ok")
+            return 0
+
+        return SimpleNamespace(main=main, __file__="check_config_access.py")
+
+    monkeypatch.setattr(run_guardrails.importlib, "import_module", fake_import_module)
+
+    assert run_guardrails._run("tools.check_config_access") == 0
+    assert called == ["ok"]

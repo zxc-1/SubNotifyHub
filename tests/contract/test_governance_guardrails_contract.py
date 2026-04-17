@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from typing import Any
 
@@ -62,6 +63,12 @@ def _markdown_section(content: str, heading: str) -> str:
     return tail if next_heading == -1 else tail[:next_heading]
 
 
+def _ledger_strict_hotspot_paths() -> list[str]:
+    section = _markdown_section(_read(GOVERNANCE_LEDGER), "## strict hotspot bundle")
+    bundle_block = section.split("这组路径必须与以下位置保持同步：", maxsplit=1)[0]
+    return re.findall(r"^- `([^`]+)`$", bundle_block, flags=re.MULTILINE)
+
+
 def _local_repo_hooks() -> dict[str, dict[str, Any]]:
     config = yaml.safe_load(_read(PRECOMMIT))
     for repo in config["repos"]:
@@ -106,15 +113,17 @@ def test_strict_hotspot_machine_truth_source_is_shared_by_ci_and_precommit() -> 
     assert "args" not in strict_hook
 
 
-def test_strict_hotspot_bundle_stays_in_sync_across_registry_and_human_docs() -> None:
-    sources = {
-        "docs/CI_LAYERED_STRATEGY.md": _read(CI_DOC),
-        "docs/GOVERNANCE_LEDGER.md": _read(GOVERNANCE_LEDGER),
-    }
+def test_governance_ledger_strict_hotspot_bundle_exactly_matches_shared_registry() -> None:
+    ledger_paths = _ledger_strict_hotspot_paths()
 
-    for label, content in sources.items():
-        missing = [path for path in STRICT_HOTSPOT_PATHS if path not in content]
-        assert not missing, f"{label} 缺少 strict hotspot 路径: {missing}"
+    assert len(ledger_paths) == len(STRICT_HOTSPOT_PATHS)
+    assert set(ledger_paths) == set(STRICT_HOTSPOT_PATHS)
+
+
+def test_ci_strategy_mentions_every_shared_strict_hotspot_path() -> None:
+    content = _read(CI_DOC)
+    missing = [path for path in STRICT_HOTSPOT_PATHS if path not in content]
+    assert not missing, f"docs/CI_LAYERED_STRATEGY.md 缺少 strict hotspot 路径: {missing}"
 
 
 def test_real_heat_hotspots_are_synced_across_guardrail_surfaces() -> None:
