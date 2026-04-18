@@ -118,11 +118,11 @@ def _jsonable_cursor(v: Any) -> Any:
 
 
 def _load_ui_config() -> dict[str, Any]:
-    return build_ui_config()
+    return overrides_store().build_ui_config()
 
 
 def _load_crawler_config_snapshot_alias():
-    return crawler_admin_runtime_snapshot.load_crawler_config_snapshot(load_ui_config=_load_ui_config)
+    return crawler_admin_runtime_snapshot.load_crawler_config_snapshot(load_ui_config=overrides_store().build_ui_config)
 
 
 # 保留 usecases 模块上的 monkeypatch seam，同时把真实 owner 下沉到 admin_runtime_snapshot。
@@ -378,7 +378,7 @@ class CrawlerAdminUsecase:
             write_overrides=runtime_boundary.write,
             deep_merge=runtime_boundary.deep_merge,
             sanitize_ui_config_tree=runtime_boundary.sanitize_ui_config_tree,
-            load_ui_config=_load_ui_config,
+            load_ui_config=runtime_boundary.build_ui_config,
         )
         service = CrawlerConfigService(
             context=context,
@@ -399,7 +399,9 @@ class CrawlerAdminUsecase:
             resp_ok=_resp_ok,
             resp_err=_resp_err,
             maybe_await=_maybe_await,
-            load_crawler_config_snapshot=load_crawler_config_snapshot,
+            load_crawler_config_snapshot=lambda: crawler_admin_runtime_snapshot.load_crawler_config_snapshot(
+                load_ui_config=runtime_boundary.build_ui_config
+            ),
             query_db_health=query_db_health,
             load_web_access_report=_load_web_access_report,
             query_cd2_health=query_cd2_health,

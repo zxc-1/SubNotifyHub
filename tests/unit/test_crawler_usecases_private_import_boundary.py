@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import ast
 from pathlib import Path
 from types import SimpleNamespace
@@ -52,7 +53,7 @@ def test_crawler_usecases_load_ui_config_uses_public_builder_only() -> None:
     load_ui_config = _function_node("_load_ui_config")
     names = _names_in(load_ui_config)
 
-    assert "build_ui_config" in names
+    assert "overrides_store" in names
     assert {"_read_overrides", "_deep_merge", "_default_config_from_env", "_sanitize_ui_config_tree"}.isdisjoint(names)
     assert {"deep_merge", "default_config_from_env", "sanitize_ui_config_tree"}.isdisjoint(names)
 
@@ -71,8 +72,17 @@ def test_crawler_usecases_runtime_wiring_uses_public_overrides_store_only() -> N
 
 def test_load_ui_config_ignores_legacy_helper_monkeypatch(monkeypatch) -> None:
     sentinel = {"browser": {"type": "firefox"}, "marker": "public-builder"}
+    public_store = SimpleNamespace(
+        read=lambda: {},
+        write=lambda _payload: None,
+        deep_merge=lambda base, patch: {**base, **patch},
+        sanitize_ui_config_tree=lambda cfg: cfg,
+        default_config_from_env=lambda: {},
+        build_ui_config=lambda: sentinel,
+    )
 
-    monkeypatch.setattr(crawler_usecases, "build_ui_config", lambda: sentinel)
+    monkeypatch.setattr(crawler_usecases, "overrides_store", lambda: public_store)
+    monkeypatch.setattr(crawler_usecases, "build_ui_config", _fail_on_legacy_runtime_helper_access)
     monkeypatch.setattr(crawler_usecases, "_read_overrides", lambda: {"browser": {"type": "chromium"}})
 
     assert crawler_usecases._load_ui_config() == sentinel
@@ -105,6 +115,7 @@ def test_plan_service_ignores_legacy_helper_monkeypatch_and_uses_public_store(mo
 
 
 def test_config_handler_deps_ignores_legacy_helper_monkeypatch_and_uses_public_store(monkeypatch) -> None:
+    public_ui_config = {"ui": {"active_plan_id": "plan-public"}}
     public_read = lambda: {"ui": {"active_plan_id": "plan-public"}}
     public_write = lambda _payload: None
     public_merge = lambda base, patch: {"merged_by": "public", **base, **patch}
@@ -116,10 +127,11 @@ def test_config_handler_deps_ignores_legacy_helper_monkeypatch_and_uses_public_s
         deep_merge=public_merge,
         sanitize_ui_config_tree=public_sanitize,
         default_config_from_env=public_default,
-        build_ui_config=lambda: {},
+        build_ui_config=lambda: public_ui_config,
     )
 
     monkeypatch.setattr(crawler_usecases, "overrides_store", lambda: public_store)
+    monkeypatch.setattr(crawler_usecases, "build_ui_config", _fail_on_legacy_runtime_helper_access)
     monkeypatch.setattr(crawler_usecases, "_read_overrides", _fail_on_legacy_runtime_helper_access)
     monkeypatch.setattr(crawler_usecases, "_write_overrides", _fail_on_legacy_runtime_helper_access)
     monkeypatch.setattr(crawler_usecases, "_deep_merge", _fail_on_legacy_runtime_helper_access)
@@ -136,16 +148,25 @@ def test_config_handler_deps_ignores_legacy_helper_monkeypatch_and_uses_public_s
     assert context.write_overrides is public_write
     assert context.deep_merge is public_merge
     assert context.sanitize_ui_config_tree is public_sanitize
-    assert context.load_ui_config is crawler_usecases._load_ui_config
+    assert context.load_ui_config is public_store.build_ui_config
     assert service.read_overrides is public_read
     assert service.write_overrides is public_write
     assert service.deep_merge is public_merge
     assert service.sanitize_ui_config_tree is public_sanitize
-    assert service.load_ui_config is crawler_usecases._load_ui_config
+    assert service.load_ui_config is public_store.build_ui_config
     assert service.default_config_from_env is public_default
+    assert service.get_ui_config() == public_ui_config
+
+    payload = asyncio.run(service.config_get())
+    assert payload["data"]["ui"]["active_plan_id"] == "plan-public"
+    assert payload["data"]["crawler"]["source"] == "public-default"
 
 
 def test_service_factory_ignores_legacy_helper_monkeypatch_and_uses_public_store(monkeypatch) -> None:
+    public_ui_config = {
+        "planner": {"enabled": True, "cron": "7 8 * * *"},
+        "browser": {"type": "firefox"},
+    }
     public_read = lambda: {"ui": {"active_plan_id": "plan-public"}}
     public_store = SimpleNamespace(
         read=public_read,
@@ -153,19 +174,31 @@ def test_service_factory_ignores_legacy_helper_monkeypatch_and_uses_public_store
         deep_merge=lambda base, patch: {**base, **patch},
         sanitize_ui_config_tree=lambda cfg: cfg,
         default_config_from_env=lambda: {},
-        build_ui_config=lambda: {},
+        build_ui_config=lambda: public_ui_config,
     )
 
     monkeypatch.setattr(crawler_usecases, "overrides_store", lambda: public_store)
+    monkeypatch.setattr(crawler_usecases, "build_ui_config", _fail_on_legacy_runtime_helper_access)
     monkeypatch.setattr(crawler_usecases, "_read_overrides", _fail_on_legacy_runtime_helper_access)
     monkeypatch.setattr(crawler_usecases, "_write_overrides", _fail_on_legacy_runtime_helper_access)
     monkeypatch.setattr(crawler_usecases, "_deep_merge", _fail_on_legacy_runtime_helper_access)
     monkeypatch.setattr(crawler_usecases, "_default_config_from_env", _fail_on_legacy_runtime_helper_access)
     monkeypatch.setattr(crawler_usecases, "_sanitize_ui_config_tree", _fail_on_legacy_runtime_helper_access)
+    monkeypatch.setattr(crawler_usecases, "query_db_health", lambda config_snapshot: {"ok": False, "snapshot": config_snapshot})
+    monkeypatch.setattr(crawler_usecases, "_load_web_access_report", lambda _request: {})
+    monkeypatch.setattr(crawler_usecases, "query_cd2_health", lambda *_args, **_kwargs: {"cd2_ok": False})
+    monkeypatch.setattr(crawler_usecases, "query_circuit_status", lambda: {"rows": []})
+    monkeypatch.setattr(crawler_usecases, "query_subscription_status", lambda *_args, **_kwargs: {"rows": []})
+    monkeypatch.setattr(crawler_usecases, "query_queue_status", lambda *_args, **_kwargs: {"rows": []})
+    monkeypatch.setattr(crawler_usecases, "build_status_response", lambda **kwargs: kwargs["config_snapshot"])
 
     request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace()))
     factory = crawler_usecases.CrawlerAdminUsecase(request)._service_factory()
     run_service = factory.run_service()
+    status_service = factory.status_service()
 
     assert factory.read_overrides is public_read
     assert run_service.read_overrides is public_read
+
+    payload = asyncio.run(status_service.status(request=request))
+    assert payload["data"]["cron_expr"] == "7 8 * * *"

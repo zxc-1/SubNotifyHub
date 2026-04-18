@@ -24,6 +24,7 @@ def _patch_public_runtime_boundary(
     read_overrides=lambda: {},
     write_overrides=lambda _data: None,
     deep_merge=lambda base, patch: {**base, **patch},
+    build_ui_config=lambda: {},
 ) -> None:
     monkeypatch.setattr(
         uc_mod,
@@ -34,7 +35,7 @@ def _patch_public_runtime_boundary(
             deep_merge=deep_merge,
             sanitize_ui_config_tree=lambda cfg: cfg,
             default_config_from_env=lambda: {},
-            build_ui_config=lambda: {},
+            build_ui_config=build_ui_config,
         ),
     )
 
@@ -834,7 +835,11 @@ async def test_run_endpoints_delegate_typed_run_service_to_run_handler(
     def read_overrides_stub() -> dict[str, Any]:
         return expected_overrides
 
-    _patch_public_runtime_boundary(monkeypatch, read_overrides=read_overrides_stub)
+    _patch_public_runtime_boundary(
+        monkeypatch,
+        read_overrides=read_overrides_stub,
+        build_ui_config=lambda: {"planner": {"enabled": True, "cron": "9 10 * * *"}},
+    )
     uc = CrawlerAdminUsecase(request)
     marker = {"ok": True, "data": {"delegated": handler_name}}
     seen: dict[str, Any] = {}
@@ -1045,7 +1050,11 @@ def test_admin_service_factory_wires_core_services(
     def read_overrides_stub() -> dict[str, Any]:
         return expected_overrides
 
-    _patch_public_runtime_boundary(monkeypatch, read_overrides=read_overrides_stub)
+    _patch_public_runtime_boundary(
+        monkeypatch,
+        read_overrides=read_overrides_stub,
+        build_ui_config=lambda: {"planner": {"enabled": True, "cron": "9 10 * * *"}},
+    )
 
     uc = CrawlerAdminUsecase(request)
     service = factory(uc)
@@ -1054,7 +1063,7 @@ def test_admin_service_factory_wires_core_services(
     assert service.context.request is request, factory_name
 
     if expected_type is CrawlerStatusService:
-        assert service.load_crawler_config_snapshot is uc_mod.load_crawler_config_snapshot, factory_name
+        assert service.load_crawler_config_snapshot()["cron_expr"] == "9 10 * * *", factory_name
         assert service.query_db_health is uc_mod.query_db_health, factory_name
         return
 
