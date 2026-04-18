@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import json
-from typing import Any, Mapping
+from typing import Any, Iterable, Mapping
 
 from core.secret_mask import mask_sensitive
 from services.admin_config.field_registry import FIELD_REGISTRY, AdminConfigField
@@ -50,15 +50,19 @@ class AdminConfigEnvCodec:
         settings: Any,
         *,
         overrides: Mapping[str, Mapping[str, Any]] | None = None,
+        projection_fields: Mapping[str, Iterable[str]] | None = None,
     ) -> dict[str, dict[str, Any]]:
         config: dict[str, dict[str, Any]] = {}
         overrides0 = overrides or {}
+        projection_fields0 = projection_fields or {
+            section: tuple(fields.keys()) for section, fields in self._field_registry.items()
+        }
 
-        for section, fields in self._field_registry.items():
+        for section, field_names in projection_fields0.items():
             section_overrides = overrides0.get(section, {})
             section_values: dict[str, Any] = {}
 
-            for field_name in fields:
+            for field_name in field_names:
                 if field_name in section_overrides:
                     section_values[field_name] = self._resolve_override(section_overrides[field_name], settings)
                     continue

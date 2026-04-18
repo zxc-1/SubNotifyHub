@@ -16,6 +16,84 @@ async def _maybe_await(value: Any) -> Any:
     return await value if isawaitable(value) else value
 
 
+DEFAULT_PUBLIC_CONFIG_FIELDS: dict[str, tuple[str, ...]] = {
+    "settings": (
+        "emby_base_url",
+        "emby_api_key",
+        "emby_wait_image",
+        "emby_wait_image_max",
+        "emby_cover_probe_images",
+        "covers_fast_probe",
+        "covers_fast_probe_budget_ms",
+        "tmdb_api_key",
+        "webhook_secret",
+        "webhook_allowed_ips",
+        "webhook_trust_proxy",
+    ),
+    "notifier": (
+        "notifier_types",
+        "notifier_queue_size",
+        "notifier_concurrency",
+        "notifier_timeout",
+        "notifier_enqueue_timeout",
+        "notifier_parallel",
+        "notifier_require_all",
+        "notifier_dry_run",
+        "notifier_max_retry",
+        "notifier_backoff_base",
+        "notifier_backoff_max",
+        "notifier_jitter",
+        "notifier_agg_window",
+        "notifier_agg_max",
+        "episode_dedup_strategy",
+        "dedup_ttl",
+        "dedup_max_size",
+        "dedup_persistent",
+    ),
+    "telegram": (
+        "bot_token",
+        "chat_id",
+        "bot_mode",
+        "poll_timeout",
+        "inbound_enabled",
+        "outbox_enabled",
+        "allowed_user_ids",
+        "webhook_secret",
+    ),
+    "cloud115": (
+        "cookie",
+        "qr_app",
+        "dup_mode",
+        "dup_window",
+        "health_enabled",
+        "poll_on_submit",
+    ),
+    "forward": (
+        "enabled",
+        "sub_cache_ttl",
+        "debug",
+        "season_filter",
+        "allow_public_notify",
+        "token",
+        "allow_no_token",
+        "mediahelp_base",
+        "mediahelp_username",
+        "mediahelp_password",
+    ),
+    "hdhive": (
+        "hdhive_accounts",
+        "checkin_enabled",
+        "checkin_schedule_mode",
+        "checkin_random_window_start",
+        "checkin_random_window_end",
+        "checkin_cron",
+        "checkin_discovery_enabled",
+        "checkin_action_id_override",
+        "checkin_discovery_ttl_sec",
+    ),
+}
+
+
 @dataclass(slots=True)
 class AdminConfigSaveResult:
     updated_keys: list[str] = field(default_factory=list)
@@ -47,6 +125,7 @@ class AdminConfigUsecase:
         strict_reload_settings_fn: Callable[[], Any] = reload_settings_strict,
         runtime_applicator: Callable[..., Any] | None = None,
         iter_payload_fields: Callable[[dict[str, Any]], Iterable[tuple[str, str, Any]]] | None = None,
+        config_projection_fields: Mapping[str, Iterable[str]] | None = None,
         config_projection_overrides: Mapping[str, Mapping[str, Any]] | None = None,
         config_key_mapping: Mapping[str, Mapping[str, str]] | None = None,
         codec: AdminConfigEnvCodec | None = None,
@@ -67,6 +146,7 @@ class AdminConfigUsecase:
         self.strict_reload_settings_fn = strict_reload_settings_fn
         self.runtime_applicator = runtime_applicator
         self.iter_payload_fields = iter_payload_fields or self._iter_payload_fields
+        self.config_projection_fields = config_projection_fields or DEFAULT_PUBLIC_CONFIG_FIELDS
         self.config_projection_overrides = config_projection_overrides or {}
         self.config_key_mapping = config_key_mapping or {}
         self.codec = codec or AdminConfigEnvCodec()
@@ -96,6 +176,7 @@ class AdminConfigUsecase:
     def _build_default_config(self, settings: Any) -> dict[str, Any]:
         return self.codec.build_public_config(
             settings,
+            projection_fields=self.config_projection_fields,
             overrides=self.config_projection_overrides,
         )
 

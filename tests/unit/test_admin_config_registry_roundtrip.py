@@ -36,3 +36,22 @@ def test_build_config_consumes_registry_defaults_for_known_drift_fields() -> Non
 
     assert config["forward"]["enabled"] == FIELD_REGISTRY["forward"]["enabled"].default
     assert config["hdhive"]["checkin_cron"] == FIELD_REGISTRY["hdhive"]["checkin_cron"].default
+
+
+def test_default_public_projection_keeps_hdhive_contract_shape() -> None:
+    from services.admin_config.usecases import AdminConfigUsecase
+
+    usecase = AdminConfigUsecase(settings_provider=lambda: SimpleNamespace())
+    config = usecase.config_builder(SimpleNamespace())
+
+    assert set(config["hdhive"].keys()) == {
+        "hdhive_accounts",
+        "checkin_enabled",
+        "checkin_schedule_mode",
+        "checkin_random_window_start",
+        "checkin_random_window_end",
+        "checkin_cron",
+        "checkin_discovery_enabled",
+        "checkin_action_id_override",
+        "checkin_discovery_ttl_sec",
+    }

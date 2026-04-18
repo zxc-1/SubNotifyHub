@@ -134,6 +134,21 @@ class TestGetConfigEndpoint:
             assert "telegram" in config
             assert "cloud115" in config
             assert "forward" in config
+            assert "hdhive" in config
+
+            assert set(config["hdhive"].keys()) == {
+                "hdhive_accounts",
+                "checkin_enabled",
+                "checkin_schedule_mode",
+                "checkin_random_window_start",
+                "checkin_random_window_end",
+                "checkin_cron",
+                "checkin_next_run_at",
+                "checkin_planned_for_date",
+                "checkin_discovery_enabled",
+                "checkin_action_id_override",
+                "checkin_discovery_ttl_sec",
+            }
 
     def test_get_config_masks_sensitive_fields(self, mock_settings):
         """GET endpoint should mask sensitive fields.
