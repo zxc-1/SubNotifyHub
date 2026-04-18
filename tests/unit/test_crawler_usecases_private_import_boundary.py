@@ -25,6 +25,10 @@ def _function_node(name: str) -> ast.FunctionDef:
     return next(node for node in ast.walk(tree) if isinstance(node, ast.FunctionDef) and node.name == name)
 
 
+def _fail_on_legacy_runtime_helper_access(*_args, **_kwargs):
+    raise AssertionError("legacy runtime helper 不该被当前 boundary test 命中")
+
+
 def test_crawler_usecases_uses_only_boundary_snapshot_imports() -> None:
     tree = _load_usecases_tree()
 
@@ -98,3 +102,70 @@ def test_plan_service_ignores_legacy_helper_monkeypatch_and_uses_public_store(mo
     assert service.read_overrides is public_read
     assert service.write_overrides is public_write
     assert service.deep_merge is public_merge
+
+
+def test_config_handler_deps_ignores_legacy_helper_monkeypatch_and_uses_public_store(monkeypatch) -> None:
+    public_read = lambda: {"ui": {"active_plan_id": "plan-public"}}
+    public_write = lambda _payload: None
+    public_merge = lambda base, patch: {"merged_by": "public", **base, **patch}
+    public_sanitize = lambda cfg: {"sanitized_by": "public", **cfg}
+    public_default = lambda: {"crawler": {"source": "public-default"}}
+    public_store = SimpleNamespace(
+        read=public_read,
+        write=public_write,
+        deep_merge=public_merge,
+        sanitize_ui_config_tree=public_sanitize,
+        default_config_from_env=public_default,
+        build_ui_config=lambda: {},
+    )
+
+    monkeypatch.setattr(crawler_usecases, "overrides_store", lambda: public_store)
+    monkeypatch.setattr(crawler_usecases, "_read_overrides", _fail_on_legacy_runtime_helper_access)
+    monkeypatch.setattr(crawler_usecases, "_write_overrides", _fail_on_legacy_runtime_helper_access)
+    monkeypatch.setattr(crawler_usecases, "_deep_merge", _fail_on_legacy_runtime_helper_access)
+    monkeypatch.setattr(crawler_usecases, "_default_config_from_env", _fail_on_legacy_runtime_helper_access)
+    monkeypatch.setattr(crawler_usecases, "_sanitize_ui_config_tree", _fail_on_legacy_runtime_helper_access)
+
+    request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace()))
+    deps = crawler_usecases.CrawlerAdminUsecase(request)._config_handler_deps()
+    context = deps["context"]
+    service = deps["service"]
+
+    assert deps["config_service"] is service
+    assert context.read_overrides is public_read
+    assert context.write_overrides is public_write
+    assert context.deep_merge is public_merge
+    assert context.sanitize_ui_config_tree is public_sanitize
+    assert context.load_ui_config is crawler_usecases._load_ui_config
+    assert service.read_overrides is public_read
+    assert service.write_overrides is public_write
+    assert service.deep_merge is public_merge
+    assert service.sanitize_ui_config_tree is public_sanitize
+    assert service.load_ui_config is crawler_usecases._load_ui_config
+    assert service.default_config_from_env is public_default
+
+
+def test_service_factory_ignores_legacy_helper_monkeypatch_and_uses_public_store(monkeypatch) -> None:
+    public_read = lambda: {"ui": {"active_plan_id": "plan-public"}}
+    public_store = SimpleNamespace(
+        read=public_read,
+        write=lambda _payload: None,
+        deep_merge=lambda base, patch: {**base, **patch},
+        sanitize_ui_config_tree=lambda cfg: cfg,
+        default_config_from_env=lambda: {},
+        build_ui_config=lambda: {},
+    )
+
+    monkeypatch.setattr(crawler_usecases, "overrides_store", lambda: public_store)
+    monkeypatch.setattr(crawler_usecases, "_read_overrides", _fail_on_legacy_runtime_helper_access)
+    monkeypatch.setattr(crawler_usecases, "_write_overrides", _fail_on_legacy_runtime_helper_access)
+    monkeypatch.setattr(crawler_usecases, "_deep_merge", _fail_on_legacy_runtime_helper_access)
+    monkeypatch.setattr(crawler_usecases, "_default_config_from_env", _fail_on_legacy_runtime_helper_access)
+    monkeypatch.setattr(crawler_usecases, "_sanitize_ui_config_tree", _fail_on_legacy_runtime_helper_access)
+
+    request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace()))
+    factory = crawler_usecases.CrawlerAdminUsecase(request)._service_factory()
+    run_service = factory.run_service()
+
+    assert factory.read_overrides is public_read
+    assert run_service.read_overrides is public_read
