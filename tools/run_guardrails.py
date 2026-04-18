@@ -3,7 +3,8 @@
 This is meant for environments without GitHub Actions.
 
 Usage:
-  python -m tools.run_guardrails --mode local
+  bash scripts/dev_verify.sh
+  PYTHONPATH=. ./.venv/bin/python3.12 -m tools.run_guardrails --mode local
 
 Exit code:
   0 if all checks pass; otherwise non-zero.
@@ -65,10 +66,8 @@ def _run(spec: str) -> int:
     main = getattr(mod, "main", None)
     if callable(main):
         parameters = inspect.signature(main).parameters
-        if argv and parameters:
+        if parameters:
             return int(main(argv))
-        if not argv and parameters:
-            return int(main())
         return int(main())
     # fallback: emulate `python -m module`
     if hasattr(mod, "__file__"):

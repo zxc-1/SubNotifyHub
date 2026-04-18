@@ -61,6 +61,7 @@
 - 本地 hook 默认复用仓库内的 `.venv/bin/python`。
 - `ruff` / `ruff-format` 也通过 local hook 复用仓库内的 `.venv/bin/ruff`，避免首次提交时再额外拉一套 pre-commit 隔离环境。
 - `.venv/bin/...` 目前只是 repo-local hook 的过渡实现细节；现行约束是命令必须落在仓库自己的 `.venv` 里。若遇到 `本地环境异常`，先恢复 `.venv` / bootstrap，不允许临时降级到任意系统 Python。
+- `scripts/dev_verify.sh` 是当前 repo-local 的单一本地验证入口；它的 canonical 口径是 `./.venv/bin/python3.12`，linked worktree 只能回落到同仓共享的 repo-local `.venv`，不允许回退到系统 Python。
 - 本地 pre-commit 示例统一使用 `.venv/bin/pre-commit ...` 这种 repo-local 可执行口径；不要再把裸 `pre-commit ...` 当成现行入口。
 - 首次启用前请先准备好项目开发环境（例如安装 `requirements/requirements-dev.txt` 并创建 `.venv`）。
 

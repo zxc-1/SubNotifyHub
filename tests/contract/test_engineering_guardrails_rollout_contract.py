@@ -17,6 +17,8 @@ CI_DOC = PROJECT_ROOT / "docs" / "CI_LAYERED_STRATEGY.md"
 GOVERNANCE_LEDGER = PROJECT_ROOT / "docs" / "GOVERNANCE_LEDGER.md"
 EXCEPTION_HANDLING = PROJECT_ROOT / "docs" / "EXCEPTION_HANDLING.md"
 PRE_COMMIT_CONFIG = PROJECT_ROOT / ".pre-commit-config.yaml"
+DEV_VERIFY_SCRIPT = PROJECT_ROOT / "scripts" / "dev_verify.sh"
+RUN_GUARDRAILS = PROJECT_ROOT / "tools" / "run_guardrails.py"
 
 CI_BACKGROUND_TEXT = "普通说明：这里先放一段背景。\n"
 GOVERNANCE_BACKGROUND_TEXT = "历史台账：这里先放一段背景。\n"
@@ -1273,6 +1275,31 @@ def test_pr_gate_contract_step_includes_engineering_rollout_contract() -> None:
         "Run contract guardrail tests (PR gate)",
     )["run"]
     assert "tests/contract/test_engineering_guardrails_rollout_contract.py" in run_script
+
+
+def test_local_verify_entry_uses_repo_python_312_and_local_guardrails_mode() -> None:
+    assert DEV_VERIFY_SCRIPT.exists(), DEV_VERIFY_SCRIPT
+    script = DEV_VERIFY_SCRIPT.read_text(encoding="utf-8")
+
+    assert "./.venv/bin/python3.12" in script
+    assert "git -C \"$ROOT_DIR\" rev-parse --git-common-dir" in script
+    assert "../../.venv/bin/python3.12" not in script
+    assert 'PYTHONPATH=. "$PY" -m tools.run_guardrails --mode local' in script
+
+
+def test_ci_strategy_doc_mentions_single_local_verify_entry() -> None:
+    text = CI_DOC.read_text(encoding="utf-8")
+
+    assert "scripts/dev_verify.sh" in text
+    assert "单一本地验证入口" in text
+
+
+def test_run_guardrails_usage_documents_repo_local_python312_entry() -> None:
+    text = RUN_GUARDRAILS.read_text(encoding="utf-8")
+
+    assert "bash scripts/dev_verify.sh" in text
+    assert "PYTHONPATH=. ./.venv/bin/python3.12 -m tools.run_guardrails --mode local" in text
+    assert "python -m tools.run_guardrails --mode local" not in text
 
 
 @pytest.mark.parametrize(

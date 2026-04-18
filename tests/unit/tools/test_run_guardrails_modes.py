@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import argparse
 from types import SimpleNamespace
 
 import pytest
@@ -100,3 +101,25 @@ def test_run_supports_zero_arg_main(monkeypatch: pytest.MonkeyPatch) -> None:
 
     assert run_guardrails._run("tools.check_config_access") == 0
     assert called == ["ok"]
+
+
+def test_run_passes_empty_argv_to_optional_main(monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: list[list[str] | None] = []
+
+    def fake_import_module(name: str) -> SimpleNamespace:
+        assert name == "tools.check_modularity"
+
+        def main(argv: list[str] | None = None) -> int:
+            parser = argparse.ArgumentParser()
+            parser.add_argument("--expected", action="store_true")
+            parser.parse_args(argv)
+            seen.append(argv)
+            return 0
+
+        return SimpleNamespace(main=main, __file__="check_modularity.py")
+
+    monkeypatch.setattr(run_guardrails.importlib, "import_module", fake_import_module)
+    monkeypatch.setattr(run_guardrails.sys, "argv", ["run_guardrails.py", "--mode", "local"])
+
+    assert run_guardrails._run("tools.check_modularity") == 0
+    assert seen == [[]]
