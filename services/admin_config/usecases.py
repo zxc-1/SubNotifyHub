@@ -4,6 +4,7 @@ from dataclasses import dataclass, field
 from inspect import isawaitable
 from typing import Any, Callable, Iterable, Mapping
 
+import forward_bridge.http_client
 from core.admin_settings import ENV_PATH
 from core.logging.admin_ops import log_fetch, log_ok, log_run, logger
 from core.storage import load_env_file, update_env_file
@@ -46,6 +47,7 @@ class AdminConfigUsecase:
         strict_reload_settings_fn: Callable[[], Any] = reload_settings_strict,
         runtime_applicator: Callable[..., Any] | None = None,
         iter_payload_fields: Callable[[dict[str, Any]], Iterable[tuple[str, str, Any]]] | None = None,
+        config_projection_overrides: Mapping[str, Mapping[str, Any]] | None = None,
         config_key_mapping: Mapping[str, Mapping[str, str]] | None = None,
         codec: AdminConfigEnvCodec | None = None,
         value_encoder: Callable[..., str | None] | None = None,
@@ -56,15 +58,16 @@ class AdminConfigUsecase:
         route_logger: Any = logger,
     ) -> None:
         self.settings_provider = settings_provider
-        self.config_builder = config_builder
-        self.status_builder = status_builder
+        self.config_builder = config_builder or self._build_default_config
+        self.status_builder = status_builder or self._build_default_status
         self.next_run_fetcher = next_run_fetcher
         self.env_loader = env_loader or (lambda: load_env_file(env_path) or {})
         self.env_updater = env_updater
         self.reload_settings_fn = reload_settings_fn
         self.strict_reload_settings_fn = strict_reload_settings_fn
         self.runtime_applicator = runtime_applicator
-        self.iter_payload_fields = iter_payload_fields or self._iter_settings_fields
+        self.iter_payload_fields = iter_payload_fields or self._iter_payload_fields
+        self.config_projection_overrides = config_projection_overrides or {}
         self.config_key_mapping = config_key_mapping or {}
         self.codec = codec or AdminConfigEnvCodec()
         self.value_encoder = value_encoder or self._default_value_encoder
@@ -75,25 +78,63 @@ class AdminConfigUsecase:
         self.logger = route_logger
 
     @staticmethod
-    def _iter_settings_fields(payload: dict[str, Any]) -> Iterable[tuple[str, str, Any]]:
-        settings_patch = payload.get("settings") if isinstance(payload, dict) else {}
-        if not isinstance(settings_patch, dict):
+    def _iter_payload_fields(payload: dict[str, Any]) -> Iterable[tuple[str, str, Any]]:
+        if not isinstance(payload, dict):
             return []
-        return [("settings", str(key), value) for key, value in settings_patch.items() if isinstance(key, str)]
+        fields: list[tuple[str, str, Any]] = []
+        for group, group_data in payload.items():
+            if not isinstance(group, str) or not isinstance(group_data, dict):
+                continue
+            for field_name, value in group_data.items():
+                if isinstance(field_name, str):
+                    fields.append((group, field_name, value))
+        return fields
 
     def _default_value_encoder(self, value: Any, *, env_key: str) -> str | None:
         return self.codec.to_env_value(value, env_key=env_key)
 
+    def _build_default_config(self, settings: Any) -> dict[str, Any]:
+        return self.codec.build_public_config(
+            settings,
+            overrides=self.config_projection_overrides,
+        )
+
+    @staticmethod
+    def _read_setting_text(settings: Any, env_key: str) -> str:
+        try:
+            return str(getattr(settings, env_key, "") or "")
+        except (AttributeError, TypeError):
+            return ""
+
+    def _build_default_status(self, settings: Any) -> dict[str, bool]:
+        emby_url = self._read_setting_text(settings, "EMBY_BASE_URL").strip()
+        emby_key = self._read_setting_text(settings, "EMBY_API_KEY").strip()
+        tg_token = self._read_setting_text(settings, "TG_BOT_TOKEN").strip()
+        tg_chat = self._read_setting_text(settings, "TG_CHAT_ID").strip()
+        tmdb_key = self._read_setting_text(settings, "TMDB_API_KEY").strip()
+        cloud115_cookie = self._read_setting_text(settings, "CLOUD115_COOKIE").strip()
+
+        try:
+            forward_ok = bool(forward_bridge.http_client.have_token())
+        except Exception:
+            forward_ok = False
+
+        return {
+            "emby_connected": bool(emby_url and emby_key),
+            "tg_connected": bool(tg_token and tg_chat),
+            "tmdb_configured": bool(tmdb_key),
+            "cloud115_configured": bool(cloud115_cookie),
+            "forward_ok": forward_ok,
+        }
+
     async def build_unified_config(self) -> dict[str, Any]:
         log_fetch("📥 统一配置：读取当前配置")
         settings = self.settings_provider()
-        if callable(self.config_builder) and callable(self.status_builder):
-            config = dict(await _maybe_await(self.config_builder(settings)) or {})
-            status = dict(await _maybe_await(self.status_builder(settings)) or {})
-        else:
-            raw_settings = settings.to_dict() if hasattr(settings, "to_dict") else dict(getattr(settings, "__dict__", {}))
-            config = {"settings": self.codec.mask_env_mapping(raw_settings)}
-            status = {}
+        config = dict(await _maybe_await(self.config_builder(settings)) or {})
+        status = dict(await _maybe_await(self.status_builder(settings)) or {})
+        if isinstance(config.get("hdhive"), dict):
+            config["hdhive"].setdefault("checkin_next_run_at", "")
+            config["hdhive"].setdefault("checkin_planned_for_date", "")
 
         if callable(self.next_run_fetcher):
             try:

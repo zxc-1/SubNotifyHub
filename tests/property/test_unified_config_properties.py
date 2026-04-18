@@ -164,6 +164,11 @@ class TestAdminConfigEnvCodecProperty:
 
         assert "def _to_env_value(" not in source
         assert "def _mask_if_needed(" not in source
+        assert "def _get_str(" not in source
+        assert "def _get_int(" not in source
+        assert "def _get_float(" not in source
+        assert "def _get_bool(" not in source
+        assert "def _build_config(" not in source
 
 
 # ============================================================================

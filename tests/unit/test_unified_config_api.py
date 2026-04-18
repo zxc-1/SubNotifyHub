@@ -271,6 +271,52 @@ def test_routes_config_no_longer_owns_env_codec_helpers() -> None:
 
     assert "def _to_env_value(" not in source
     assert "def _mask_if_needed(" not in source
+    assert "def _get_str(" not in source
+    assert "def _get_int(" not in source
+    assert "def _get_float(" not in source
+    assert "def _get_bool(" not in source
+    assert "def _build_config(" not in source
+
+
+def test_admin_config_env_codec_mask_if_needed_masks_sensitive_field() -> None:
+    from services.admin_config.env_codec import AdminConfigEnvCodec
+
+    codec = AdminConfigEnvCodec()
+
+    masked = codec.mask_if_needed("settings", "emby_api_key", "test_api_key_12345678")
+
+    assert masked != "test_api_key_12345678"
+    assert "****" in masked
+
+
+def test_admin_config_env_codec_mask_if_needed_keeps_non_sensitive_field() -> None:
+    from services.admin_config.env_codec import AdminConfigEnvCodec
+
+    codec = AdminConfigEnvCodec()
+
+    value = codec.mask_if_needed("settings", "emby_base_url", "http://emby.local:8096")
+
+    assert value == "http://emby.local:8096"
+
+
+def test_admin_config_env_codec_mask_env_mapping_masks_sensitive_env_keys() -> None:
+    from services.admin_config.env_codec import AdminConfigEnvCodec
+
+    codec = AdminConfigEnvCodec()
+
+    masked = codec.mask_env_mapping(
+        {
+            "EMBY_API_KEY": "test_api_key_12345678",
+            "emby_base_url": "http://emby.local:8096",
+            "TG_BOT_TOKEN": "123456789:ABCdefGHIjklMNOpqrsTUVwxyz",
+        }
+    )
+
+    assert masked["EMBY_API_KEY"] != "test_api_key_12345678"
+    assert "****" in masked["EMBY_API_KEY"]
+    assert masked["emby_base_url"] == "http://emby.local:8096"
+    assert masked["TG_BOT_TOKEN"] != "123456789:ABCdefGHIjklMNOpqrsTUVwxyz"
+    assert "****" in masked["TG_BOT_TOKEN"]
 
 
 def test_build_admin_config_usecase_injects_admin_env_codec(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -289,6 +335,9 @@ def test_build_admin_config_usecase_injects_admin_env_codec(monkeypatch: pytest.
     codec = captured.get("codec")
     assert codec is not None
     assert codec.__class__.__module__ == "services.admin_config.env_codec"
+    assert "config_builder" not in captured
+    assert "status_builder" not in captured
+    assert "iter_payload_fields" not in captured
 
 
 def test_post_config_requires_auth() -> None:

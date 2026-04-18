@@ -7,6 +7,7 @@ from core.secret_mask import mask_sensitive
 from services.admin_config.field_registry import FIELD_REGISTRY, AdminConfigField
 
 _INT_LIST_ENV_KEYS = frozenset({"TG_BOT_ALLOWED_USER_IDS"})
+_COMPLEX_LIST_ENV_KEYS = frozenset({"HDHIVE_ACCOUNTS"})
 
 
 def _is_list_default(value: Any) -> bool:
@@ -43,6 +44,57 @@ class AdminConfigEnvCodec:
             for field in fields.values()
             if _is_list_default(field.default)
         }
+
+    def build_public_config(
+        self,
+        settings: Any,
+        *,
+        overrides: Mapping[str, Mapping[str, Any]] | None = None,
+    ) -> dict[str, dict[str, Any]]:
+        config: dict[str, dict[str, Any]] = {}
+        overrides0 = overrides or {}
+
+        for section, fields in self._field_registry.items():
+            section_overrides = overrides0.get(section, {})
+            section_values: dict[str, Any] = {}
+
+            for field_name in fields:
+                if field_name in section_overrides:
+                    section_values[field_name] = self._resolve_override(section_overrides[field_name], settings)
+                    continue
+                section_values[field_name] = self.read_field_value(settings, section=section, field_name=field_name)
+
+            for field_name, value in section_overrides.items():
+                if field_name in section_values:
+                    continue
+                section_values[field_name] = self._resolve_override(value, settings)
+
+            config[section] = section_values
+
+        for section, fields in overrides0.items():
+            config.setdefault(section, {})
+            for field_name, value in fields.items():
+                if field_name in config[section]:
+                    continue
+                config[section][field_name] = self._resolve_override(value, settings)
+
+        return config
+
+    def read_field_value(self, settings: Any, *, section: str, field_name: str) -> Any:
+        field = self._field_registry.get(section, {}).get(field_name)
+        if field is None:
+            return None
+
+        raw = getattr(settings, field.env_key, field.default)
+        if field.env_key in _COMPLEX_LIST_ENV_KEYS:
+            return []
+        if field.env_key in self._list_env_keys:
+            return self.decode_list_value(raw, env_key=field.env_key)
+
+        value = self._coerce_scalar(raw, default=field.default)
+        if field.sensitive:
+            return self.mask_if_needed(section, field_name, value)
+        return value
 
     def is_sensitive_field(self, section: str, field_name: str) -> bool:
         return (str(section or ""), str(field_name or "")) in self._sensitive_fields
@@ -83,6 +135,35 @@ class AdminConfigEnvCodec:
         if isinstance(value, (list, tuple, set)):
             return json.dumps(list(value), ensure_ascii=False)
         return str(value)
+
+    @staticmethod
+    def _resolve_override(value: Any, settings: Any) -> Any:
+        return value(settings) if callable(value) else value
+
+    @staticmethod
+    def _coerce_scalar(raw: Any, *, default: Any) -> Any:
+        if isinstance(default, bool):
+            try:
+                return bool(raw)
+            except (AttributeError, TypeError):
+                return default
+
+        if isinstance(default, int) and not isinstance(default, bool):
+            try:
+                return int(raw or default)
+            except (AttributeError, TypeError, ValueError):
+                return default
+
+        if isinstance(default, float):
+            try:
+                return float(raw or default)
+            except (AttributeError, TypeError, ValueError):
+                return default
+
+        try:
+            return str(raw or default)
+        except (AttributeError, TypeError):
+            return default
 
     @staticmethod
     def _decode_int_list(raw: Any) -> list[int]:
