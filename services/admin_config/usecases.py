@@ -4,12 +4,11 @@ from dataclasses import dataclass, field
 from inspect import isawaitable
 from typing import Any, Callable, Iterable, Mapping
 
-from core.admin_settings import ADMIN_LIST_KEYS, ENV_PATH
-from core.env_codec import to_env_value
+from core.admin_settings import ENV_PATH
 from core.logging.admin_ops import log_fetch, log_ok, log_run, logger
-from core.secret_mask import mask_sensitive
 from core.storage import load_env_file, update_env_file
 from ports.settings_provider import get_settings, reload_settings, reload_settings_strict
+from services.admin_config.env_codec import AdminConfigEnvCodec
 
 
 async def _maybe_await(value: Any) -> Any:
@@ -48,6 +47,7 @@ class AdminConfigUsecase:
         runtime_applicator: Callable[..., Any] | None = None,
         iter_payload_fields: Callable[[dict[str, Any]], Iterable[tuple[str, str, Any]]] | None = None,
         config_key_mapping: Mapping[str, Mapping[str, str]] | None = None,
+        codec: AdminConfigEnvCodec | None = None,
         value_encoder: Callable[..., str | None] | None = None,
         inline_hint_checker: Callable[[str], bool] | None = None,
         hdhive_merger: Callable[..., str | None] | None = None,
@@ -66,6 +66,7 @@ class AdminConfigUsecase:
         self.runtime_applicator = runtime_applicator
         self.iter_payload_fields = iter_payload_fields or self._iter_settings_fields
         self.config_key_mapping = config_key_mapping or {}
+        self.codec = codec or AdminConfigEnvCodec()
         self.value_encoder = value_encoder or self._default_value_encoder
         self.inline_hint_checker = inline_hint_checker or (lambda value: False)
         self.hdhive_merger = hdhive_merger
@@ -80,11 +81,8 @@ class AdminConfigUsecase:
             return []
         return [("settings", str(key), value) for key, value in settings_patch.items() if isinstance(key, str)]
 
-    @staticmethod
-    def _default_value_encoder(value: Any, *, env_key: str) -> str | None:
-        if env_key in ADMIN_LIST_KEYS:
-            return to_env_value(env_key, value, list_keys=ADMIN_LIST_KEYS)
-        return None if value is None else str(value)
+    def _default_value_encoder(self, value: Any, *, env_key: str) -> str | None:
+        return self.codec.to_env_value(value, env_key=env_key)
 
     async def build_unified_config(self) -> dict[str, Any]:
         log_fetch("📥 统一配置：读取当前配置")
@@ -93,7 +91,8 @@ class AdminConfigUsecase:
             config = dict(await _maybe_await(self.config_builder(settings)) or {})
             status = dict(await _maybe_await(self.status_builder(settings)) or {})
         else:
-            config = {"settings": mask_sensitive(settings.to_dict() if hasattr(settings, "to_dict") else dict(getattr(settings, "__dict__", {})))}
+            raw_settings = settings.to_dict() if hasattr(settings, "to_dict") else dict(getattr(settings, "__dict__", {}))
+            config = {"settings": self.codec.mask_env_mapping(raw_settings)}
             status = {}
 
         if callable(self.next_run_fetcher):
@@ -249,7 +248,7 @@ class AdminConfigUsecase:
             key0 = str(key or "").strip()
             if not key0:
                 continue
-            changes[key0] = self._default_value_encoder(value, env_key=key0)
+            changes[key0] = self.value_encoder(value, env_key=key0)
 
         try:
             ok = update_env_file(changes, verify=True)

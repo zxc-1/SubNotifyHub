@@ -15,16 +15,16 @@ symbols from admin.routes_base and reference them via this module namespace.
 from __future__ import annotations
 
 import json
-from typing import Any, Dict, Iterable, List, Optional
+from typing import Any, Dict, Iterable, Optional
 
 import core.storage as storage
 import forward_bridge.http_client
 from core.cache.persist_cache import kv_cache_get_json
 from core.http import get_http_client
+from services.admin_config.env_codec import AdminConfigEnvCodec
 from services.admin_config.field_registry import (
     build_default_mapping,
     build_env_key_mapping,
-    build_sensitive_field_pairs,
     resolve_restart_required_keys,
 )
 from services.admin_config.usecases import AdminConfigUsecase
@@ -65,7 +65,7 @@ restart_required_keys = _routes_base.restart_required_keys
 
 _field_env_key_mapping: Dict[str, Dict[str, str]] = build_env_key_mapping()
 _field_default_mapping: Dict[str, Dict[str, Any]] = build_default_mapping()
-_sensitive_field_pairs = build_sensitive_field_pairs()
+_env_codec = AdminConfigEnvCodec()
 
 
 # ---------------------------------------------------------------------------
@@ -99,32 +99,6 @@ def _get_bool(s: Any, attr: str, default: bool = False) -> bool:
         return bool(getattr(s, attr, default))
     except (AttributeError, TypeError):
         return default
-
-
-def _parse_int_list(v: Any) -> List[int]:
-    if v is None:
-        return []
-    if isinstance(v, list):
-        out: List[int] = []
-        for x in v:
-            try:
-                out.append(int(x))
-            except (TypeError, ValueError):
-                continue
-        return out
-    s = str(v).strip()
-    if not s:
-        return []
-    out2: List[int] = []
-    for part in s.replace(";", ",").split(","):
-        part = part.strip()
-        if not part:
-            continue
-        try:
-            out2.append(int(part))
-        except (TypeError, ValueError):
-            continue
-    return out2
 
 
 def _field_default(section: str, field_name: str, fallback: Any) -> Any:
@@ -321,81 +295,7 @@ def _merge_hdhive_accounts(*, old_raw: str, incoming: Any, user: str = "") -> Op
     return json.dumps(out, ensure_ascii=False)
 
 
-# Env keys that should be stored as JSON arrays (canonical form).
-_LIST_ENV_KEYS_INT = {"TG_BOT_ALLOWED_USER_IDS"}
-_LIST_ENV_KEYS_STR = {"WEBHOOK_ALLOWED_IPS"}
-
-
-def _to_env_value(value: Any, *, env_key: str) -> Optional[str]:
-    """Convert JSON payload values into .env string values.
-
-    - bool -> "1"/"0"
-    - list/tuple -> JSON array string (canonical)
-    - int/float -> normalized string
-    - None -> None (delete key)
-    """
-    if value is None:
-        return None
-    if isinstance(value, bool):
-        return "1" if value else "0"
-    if isinstance(value, int):
-        return str(value)
-    if isinstance(value, float):
-        if value.is_integer():
-            return str(int(value))
-        return str(value)
-    # Canonical list storage: JSON array string.
-    if env_key in _LIST_ENV_KEYS_INT:
-        return json.dumps(_parse_int_list(value), ensure_ascii=False)
-
-    if env_key in _LIST_ENV_KEYS_STR:
-        if isinstance(value, (list, tuple, set)):
-            items = [str(x).strip() for x in value if str(x).strip()]
-        else:
-            raw = str(value or "").strip()
-            items = [s.strip() for s in raw.split(",") if s.strip()] if raw else []
-        return json.dumps(items, ensure_ascii=False)
-
-    if isinstance(value, (list, tuple, set)):
-        return json.dumps(list(value), ensure_ascii=False)
-    return str(value)
-
-
-def _mask_if_needed(group: str, field: str, raw: str) -> str:
-    if (group, field) in _sensitive_field_pairs:
-        return mask_sensitive(raw)
-    return raw
-
-
 def _build_config(settings: Any) -> Dict[str, Dict[str, Any]]:
-    def _get_list_str(s: Any, attr: str) -> list[str]:
-        v = getattr(s, attr, None)
-        if v is None:
-            return []
-        if isinstance(v, (list, tuple, set)):
-            return [str(x).strip() for x in v if str(x).strip()]
-        raw = str(v).strip()
-        if not raw:
-            return []
-        # Prefer JSON array
-        try:
-            data = json.loads(raw)
-            if isinstance(data, list):
-                return [str(x).strip() for x in data if str(x).strip()]
-        except Exception:
-            # 兼容：不是 JSON 数组时回退为逗号分隔（旧格式）。
-            logger.warn_once(
-                "⚠️ 配置列表解析：值不是 JSON 数组，将按逗号分隔解析（兼容旧格式）。无需操作。",
-                key=f"admin:config_list_non_json:{attr}",
-                配置项=attr,
-                exc_info=True,
-            )
-        # Legacy: comma-separated
-        return [p.strip() for p in raw.split(",") if p.strip()]
-
-    def _get_list_int(s: Any, attr: str) -> list[int]:
-        return _parse_int_list(getattr(s, attr, None))
-
     return {
         "settings": {
             "emby_base_url": _get_str(
@@ -403,7 +303,7 @@ def _build_config(settings: Any) -> Dict[str, Dict[str, Any]]:
                 "EMBY_BASE_URL",
                 _field_default("settings", "emby_base_url", ""),
             ),
-            "emby_api_key": _mask_if_needed(
+            "emby_api_key": _env_codec.mask_if_needed(
                 "settings",
                 "emby_api_key",
                 _get_str(settings, "EMBY_API_KEY", _field_default("settings", "emby_api_key", "")),
@@ -433,17 +333,20 @@ def _build_config(settings: Any) -> Dict[str, Dict[str, Any]]:
                 "COVERS_FAST_PROBE_BUDGET_MS",
                 _field_default("settings", "covers_fast_probe_budget_ms", 350),
             ),
-            "tmdb_api_key": _mask_if_needed(
+            "tmdb_api_key": _env_codec.mask_if_needed(
                 "settings",
                 "tmdb_api_key",
                 _get_str(settings, "TMDB_API_KEY", _field_default("settings", "tmdb_api_key", "")),
             ),
-            "webhook_secret": _mask_if_needed(
+            "webhook_secret": _env_codec.mask_if_needed(
                 "settings",
                 "webhook_secret",
                 _get_str(settings, "WEBHOOK_SECRET", _field_default("settings", "webhook_secret", "")),
             ),
-            "webhook_allowed_ips": _get_list_str(settings, "WEBHOOK_ALLOWED_IPS"),
+            "webhook_allowed_ips": _env_codec.decode_list_value(
+                getattr(settings, "WEBHOOK_ALLOWED_IPS", None),
+                env_key="WEBHOOK_ALLOWED_IPS",
+            ),
             "webhook_trust_proxy": _get_bool(
                 settings,
                 "WEBHOOK_TRUST_PROXY_HEADERS",
@@ -543,7 +446,7 @@ def _build_config(settings: Any) -> Dict[str, Dict[str, Any]]:
             ),
         },
         "telegram": {
-            "bot_token": _mask_if_needed(
+            "bot_token": _env_codec.mask_if_needed(
                 "telegram",
                 "bot_token",
                 _get_str(settings, "TG_BOT_TOKEN", _field_default("telegram", "bot_token", "")),
@@ -565,15 +468,18 @@ def _build_config(settings: Any) -> Dict[str, Dict[str, Any]]:
                 "TG_BOT_OUTBOX_ENABLED",
                 _field_default("telegram", "outbox_enabled", True),
             ),
-            "allowed_user_ids": _get_list_int(settings, "TG_BOT_ALLOWED_USER_IDS"),
-            "webhook_secret": _mask_if_needed(
+            "allowed_user_ids": _env_codec.decode_list_value(
+                getattr(settings, "TG_BOT_ALLOWED_USER_IDS", None),
+                env_key="TG_BOT_ALLOWED_USER_IDS",
+            ),
+            "webhook_secret": _env_codec.mask_if_needed(
                 "telegram",
                 "webhook_secret",
                 _get_str(settings, "TG_BOT_WEBHOOK_SECRET", _field_default("telegram", "webhook_secret", "")),
             ),
         },
         "cloud115": {
-            "cookie": _mask_if_needed(
+            "cookie": _env_codec.mask_if_needed(
                 "cloud115",
                 "cookie",
                 _get_str(settings, "CLOUD115_COOKIE", _field_default("cloud115", "cookie", "")),
@@ -622,7 +528,7 @@ def _build_config(settings: Any) -> Dict[str, Dict[str, Any]]:
                 "FORWARD_BRIDGE_ALLOW_PUBLIC_NOTIFY",
                 _field_default("forward", "allow_public_notify", False),
             ),
-            "token": _mask_if_needed(
+            "token": _env_codec.mask_if_needed(
                 "forward",
                 "token",
                 _get_str(settings, "FORWARD_BRIDGE_TOKEN", _field_default("forward", "token", "")),
@@ -642,7 +548,7 @@ def _build_config(settings: Any) -> Dict[str, Dict[str, Any]]:
                 "MEDIAHELP_LOGIN_USERNAME",
                 _field_default("forward", "mediahelp_username", ""),
             ),
-            "mediahelp_password": _mask_if_needed(
+            "mediahelp_password": _env_codec.mask_if_needed(
                 "forward",
                 "mediahelp_password",
                 _get_str(
@@ -760,7 +666,7 @@ def _build_admin_config_usecase() -> AdminConfigUsecase:
         runtime_applicator=_apply_runtime_settings,
         iter_payload_fields=_iter_payload_fields,
         config_key_mapping=_field_env_key_mapping,
-        value_encoder=_to_env_value,
+        codec=_env_codec,
         inline_hint_checker=_is_ui_inline_hint_text,
         hdhive_merger=_merge_hdhive_accounts,
         restart_keys_resolver=resolve_restart_required_keys,

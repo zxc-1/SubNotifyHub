@@ -10,6 +10,7 @@ Tests for:
 """
 
 import asyncio
+from pathlib import Path
 from typing import Dict
 from unittest.mock import MagicMock, patch
 
@@ -116,6 +117,53 @@ class TestMaskSensitiveProperty:
         assert mask_sensitive(None) == ""
         assert mask_sensitive("") == ""
         assert mask_sensitive("   ") == ""
+
+
+class TestAdminConfigEnvCodecProperty:
+    """Task 2: codec 负责列表字段和敏感字段策略."""
+
+    @given(st.lists(st.integers(min_value=0, max_value=10**6), max_size=10))
+    @hyp_settings(max_examples=50, deadline=None)
+    def test_codec_roundtrip_integer_list_fields(self, values: list[int]) -> None:
+        from services.admin_config.env_codec import AdminConfigEnvCodec
+
+        codec = AdminConfigEnvCodec()
+
+        encoded = codec.to_env_value(values, env_key="TG_BOT_ALLOWED_USER_IDS")
+        decoded = codec.decode_list_value(encoded, env_key="TG_BOT_ALLOWED_USER_IDS")
+
+        assert decoded == values
+
+    @given(
+        st.lists(
+            st.text(
+                min_size=1,
+                max_size=20,
+                alphabet=st.characters(
+                    blacklist_characters=",;\n\r\t[]\"'",
+                    min_codepoint=33,
+                    max_codepoint=126,
+                ),
+            ).filter(lambda item: item.strip()),
+            max_size=10,
+        )
+    )
+    @hyp_settings(max_examples=50, deadline=None)
+    def test_codec_roundtrip_string_list_fields(self, values: list[str]) -> None:
+        from services.admin_config.env_codec import AdminConfigEnvCodec
+
+        codec = AdminConfigEnvCodec()
+
+        encoded = codec.to_env_value(values, env_key="WEBHOOK_ALLOWED_IPS")
+        decoded = codec.decode_list_value(encoded, env_key="WEBHOOK_ALLOWED_IPS")
+
+        assert decoded == [item.strip() for item in values]
+
+    def test_routes_config_no_longer_owns_env_codec_helpers(self) -> None:
+        source = Path("admin/routes_config.py").read_text(encoding="utf-8")
+
+        assert "def _to_env_value(" not in source
+        assert "def _mask_if_needed(" not in source
 
 
 # ============================================================================

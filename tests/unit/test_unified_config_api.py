@@ -9,6 +9,8 @@ Tests for:
 """
 
 import asyncio
+import importlib.util
+from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -259,15 +261,45 @@ class TestConfigApiAuthorization:
         params = list(sig.parameters.keys())
         assert "user" in params, "Endpoint should have user parameter for auth"
 
-    def test_post_config_requires_auth(self):
-        """POST endpoint should require authentication.
 
-        **Validates: Requirements 9.2**
-        """
-        import inspect
+def test_services_admin_config_env_codec_module_exists() -> None:
+    assert importlib.util.find_spec("services.admin_config.env_codec") is not None
 
-        from admin.routes_config import save_admin_config
 
-        sig = inspect.signature(save_admin_config)
-        params = list(sig.parameters.keys())
-        assert "user" in params, "Endpoint should have user parameter for auth"
+def test_routes_config_no_longer_owns_env_codec_helpers() -> None:
+    source = Path("admin/routes_config.py").read_text(encoding="utf-8")
+
+    assert "def _to_env_value(" not in source
+    assert "def _mask_if_needed(" not in source
+
+
+def test_build_admin_config_usecase_injects_admin_env_codec(monkeypatch: pytest.MonkeyPatch) -> None:
+    import admin.routes_config as routes_config
+
+    captured: dict[str, object] = {}
+
+    class _FakeUsecase:
+        def __init__(self, **kwargs) -> None:
+            captured.update(kwargs)
+
+    monkeypatch.setattr(routes_config, "AdminConfigUsecase", _FakeUsecase)
+
+    routes_config._build_admin_config_usecase()
+
+    codec = captured.get("codec")
+    assert codec is not None
+    assert codec.__class__.__module__ == "services.admin_config.env_codec"
+
+
+def test_post_config_requires_auth() -> None:
+    """POST endpoint should require authentication.
+
+    **Validates: Requirements 9.2**
+    """
+    import inspect
+
+    from admin.routes_config import save_admin_config
+
+    sig = inspect.signature(save_admin_config)
+    params = list(sig.parameters.keys())
+    assert "user" in params, "Endpoint should have user parameter for auth"
