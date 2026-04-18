@@ -38,11 +38,11 @@ def test_build_config_consumes_registry_defaults_for_known_drift_fields() -> Non
     assert config["hdhive"]["checkin_cron"] == FIELD_REGISTRY["hdhive"]["checkin_cron"].default
 
 
-def test_default_public_projection_keeps_hdhive_contract_shape() -> None:
-    from services.admin_config.usecases import AdminConfigUsecase
+def test_codec_public_projection_defaults_to_hdhive_contract_shape() -> None:
+    from services.admin_config.env_codec import AdminConfigEnvCodec
 
-    usecase = AdminConfigUsecase(settings_provider=lambda: SimpleNamespace())
-    config = usecase.config_builder(SimpleNamespace())
+    codec = AdminConfigEnvCodec()
+    config = codec.build_public_config(SimpleNamespace())
 
     assert set(config["hdhive"].keys()) == {
         "hdhive_accounts",

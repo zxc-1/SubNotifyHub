@@ -172,6 +172,21 @@ class TestGetConfigEndpoint:
             if config["telegram"].get("bot_token"):
                 assert "****" in config["telegram"]["bot_token"]
 
+    def test_get_config_projects_hdhive_accounts_for_ui(self, mock_settings):
+        mock_settings.HDHIVE_ACCOUNTS = '[{"username":"alice","password":"secret_12345678","remark":"主账号"}]'
+
+        with (
+            patch("admin.routes_config.get_settings", return_value=mock_settings),
+            patch("forward_bridge.http_client.have_token", return_value=False),
+            patch("admin.routes_config.kv_cache_get_json", return_value=None),
+        ):
+            from admin.routes_config import admin_config_all
+
+            result = run_async(admin_config_all(MagicMock(), user="admin"))
+            accounts = result["config"]["hdhive"]["hdhive_accounts"]
+
+            assert accounts == [{"username": "alice", "remark": "主账号", "has_password": True}]
+
     def test_get_config_returns_status(self, mock_settings):
         """GET endpoint should return status information.
 
@@ -353,6 +368,7 @@ def test_build_admin_config_usecase_injects_admin_env_codec(monkeypatch: pytest.
     assert "config_builder" not in captured
     assert "status_builder" not in captured
     assert "iter_payload_fields" not in captured
+    assert captured["config_projection_overrides"]["hdhive"]["hdhive_accounts"] is routes_config._hdhive_accounts_for_ui
 
 
 def test_post_config_requires_auth() -> None:
