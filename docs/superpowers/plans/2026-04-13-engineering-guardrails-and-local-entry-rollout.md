@@ -105,8 +105,13 @@ git commit -m "test(guardrails): 锁定 tree clean 双模式"
 - Modify: `.github/workflows/ci.yml`
 - Modify: `.pre-commit-config.yaml`
 - Modify: `tests/contract/test_engineering_guardrails_rollout_contract.py`
+- Modify: `tests/contract/test_governance_guardrails_contract.py`
+- Modify: `tests/contract/test_hotspot_guardrails_phase2_contract.py`
 - Test: `tests/unit/tools/test_run_guardrails_modes.py`
+- Create/Test: `tests/unit/tools/test_guardrail_targets.py`
 - Test: `tests/contract/test_engineering_guardrails_rollout_contract.py`
+- Test: `tests/contract/test_governance_guardrails_contract.py`
+- Test: `tests/contract/test_hotspot_guardrails_phase2_contract.py`
 
 - [ ] **Step 1: 写失败测试，锁 `run_guardrails` 支持 `local / ci / full` 三种模式**
 
@@ -150,6 +155,8 @@ STRICT_HOTSPOT_PATHS = (
 要求：
 - `run_guardrails.py` 通过共享 registry 决定 strict hotspot
 - CI 和 pre-commit 不再各自复制一份路径清单
+- CI / pre-commit 改为调用 `tools.guardrail_targets` 作为 strict hotspot 的机器真相源
+- 旧 contract 同步切到“CI / pre-commit 调共享入口，docs / ledger 保留人类可读路径面”的口径
 
 - [ ] **Step 4: 复跑测试与 contract**
 
@@ -158,7 +165,10 @@ Run:
 ```bash
 PYTHONPATH=. .venv/bin/python3.12 -m pytest -q \
   tests/unit/tools/test_run_guardrails_modes.py \
-  tests/contract/test_engineering_guardrails_rollout_contract.py
+  tests/unit/tools/test_guardrail_targets.py \
+  tests/contract/test_engineering_guardrails_rollout_contract.py \
+  tests/contract/test_governance_guardrails_contract.py \
+  tests/contract/test_hotspot_guardrails_phase2_contract.py
 ```
 
 Expected:
@@ -167,7 +177,7 @@ Expected:
 - [ ] **Step 5: 提交**
 
 ```bash
-git add tools/guardrail_targets.py tools/run_guardrails.py .github/workflows/ci.yml .pre-commit-config.yaml tests/unit/tools/test_run_guardrails_modes.py tests/contract/test_engineering_guardrails_rollout_contract.py
+git add tools/guardrail_targets.py tools/run_guardrails.py .github/workflows/ci.yml .pre-commit-config.yaml tests/unit/tools/test_run_guardrails_modes.py tests/unit/tools/test_guardrail_targets.py tests/contract/test_engineering_guardrails_rollout_contract.py tests/contract/test_governance_guardrails_contract.py tests/contract/test_hotspot_guardrails_phase2_contract.py
 git commit -m "refactor(guardrails): 收口本地与CI热点真相源"
 ```
 
