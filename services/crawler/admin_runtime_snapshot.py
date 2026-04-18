@@ -19,6 +19,10 @@ biz = get_biz_logger(__name__)
 class CrawlerOverridesStore:
     read: Callable[[], dict[str, Any]]
     write: Callable[[dict[str, Any]], None]
+    deep_merge: Callable[[dict[str, Any], dict[str, Any]], dict[str, Any]]
+    sanitize_ui_config_tree: Callable[[dict[str, Any]], dict[str, Any]]
+    default_config_from_env: Callable[[], dict[str, Any]]
+    build_ui_config: Callable[[], dict[str, Any]]
 
 
 def _overrides_path() -> Path:
@@ -256,7 +260,14 @@ def _as_float(value: Any, default: float = 0.0) -> float:
 
 
 def overrides_store() -> CrawlerOverridesStore:
-    return CrawlerOverridesStore(read=_read_overrides, write=_write_overrides)
+    return CrawlerOverridesStore(
+        read=_read_overrides,
+        write=_write_overrides,
+        deep_merge=_deep_merge,
+        sanitize_ui_config_tree=_sanitize_ui_config_tree,
+        default_config_from_env=_default_config_from_env,
+        build_ui_config=_load_ui_config,
+    )
 
 
 def deep_merge(base: dict[str, Any], patch: dict[str, Any]) -> dict[str, Any]:
