@@ -14,14 +14,13 @@ from core.time_utils import utc_now
 from services.crawler import admin_runtime_snapshot as crawler_admin_runtime_snapshot
 from services.crawler import runtime_bootstrap as crawler_runtime_bootstrap
 from services.crawler.admin_runtime_snapshot import (
-    _as_float,
-    _as_int,
-    _deep_merge,
-    _default_config_from_env,
-    _read_overrides,
-    _sanitize_ui_config_tree,
-    _write_overrides,
+    as_float,
+    as_int,
+    deep_merge,
+    default_config_from_env,
+    overrides_store,
     query_db_health,
+    sanitize_ui_config_tree,
 )
 from services.crawler.admin_runtime_snapshot import (
     load_web_access_report as _load_web_access_report,
@@ -55,6 +54,15 @@ from services.crawler.status_query_handlers import (
 )
 
 biz = get_biz_logger(__name__)
+
+_overrides_store = overrides_store()
+_as_float = as_float
+_as_int = as_int
+_deep_merge = deep_merge
+_default_config_from_env = default_config_from_env
+_read_overrides = _overrides_store.read
+_sanitize_ui_config_tree = sanitize_ui_config_tree
+_write_overrides = _overrides_store.write
 
 
 def _resp_ok(data: Any = None, *, meta: dict[str, Any] | None = None) -> dict[str, Any]:

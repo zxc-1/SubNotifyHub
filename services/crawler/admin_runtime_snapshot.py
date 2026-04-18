@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from dataclasses import dataclass
 import json
 from pathlib import Path
 from typing import Any, Callable
@@ -12,6 +13,12 @@ from core.logging import get_biz_logger
 from core.suppress import suppress
 
 biz = get_biz_logger(__name__)
+
+
+@dataclass(frozen=True, slots=True)
+class CrawlerOverridesStore:
+    read: Callable[[], dict[str, Any]]
+    write: Callable[[dict[str, Any]], None]
 
 
 def _overrides_path() -> Path:
@@ -246,6 +253,34 @@ def _as_float(value: Any, default: float = 0.0) -> float:
         return float(value or 0.0)
     except Exception:
         return default
+
+
+def overrides_store() -> CrawlerOverridesStore:
+    return CrawlerOverridesStore(read=_read_overrides, write=_write_overrides)
+
+
+def deep_merge(base: dict[str, Any], patch: dict[str, Any]) -> dict[str, Any]:
+    return _deep_merge(base, patch)
+
+
+def sanitize_ui_config_tree(cfg: dict[str, Any]) -> dict[str, Any]:
+    return _sanitize_ui_config_tree(cfg)
+
+
+def default_config_from_env() -> dict[str, Any]:
+    return _default_config_from_env()
+
+
+def build_ui_config() -> dict[str, Any]:
+    return _load_ui_config()
+
+
+def as_int(value: Any, default: int = 0) -> int:
+    return _as_int(value, default)
+
+
+def as_float(value: Any, default: float = 0.0) -> float:
+    return _as_float(value, default)
 
 
 def _mask_db_path(path: str) -> str:
