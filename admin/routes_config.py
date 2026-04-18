@@ -21,6 +21,7 @@ import core.storage as storage
 import forward_bridge.http_client
 from core.cache.persist_cache import kv_cache_get_json
 from core.http import get_http_client
+from services.admin_config.field_registry import build_env_key_mapping, build_sensitive_field_pairs
 from services.admin_config.usecases import AdminConfigUsecase
 from services.cloud115 import usecases as cloud115_uc
 from services.mediahelp import usecases as mediahelp_uc
@@ -57,114 +58,8 @@ _is_ui_inline_hint_text = _routes_base._is_ui_inline_hint_text
 restart_required_keys = _routes_base.restart_required_keys
 
 
-# ---------------------------------------------------------------------------
-# Field mapping (UI field name -> ENV key)
-# ---------------------------------------------------------------------------
-
-CONFIG_KEY_MAPPING: Dict[str, Dict[str, str]] = {
-    "settings": {
-        "emby_base_url": "EMBY_BASE_URL",
-        "emby_api_key": "EMBY_API_KEY",
-        "emby_wait_image": "EMBY_WAIT_FOR_IMAGE_ENABLED",
-        "emby_wait_image_max": "EMBY_WAIT_FOR_IMAGE_MAX_WAIT",
-        "emby_cover_probe_images": "EMBY_COVER_PROBE_IMAGES_ENABLED",
-        "covers_fast_probe": "COVERS_FAST_PROBE_ENABLED",
-        "covers_fast_probe_budget_ms": "COVERS_FAST_PROBE_BUDGET_MS",
-        "tmdb_api_key": "TMDB_API_KEY",
-        "webhook_secret": "WEBHOOK_SECRET",
-        "webhook_allowed_ips": "WEBHOOK_ALLOWED_IPS",
-        "webhook_trust_proxy": "WEBHOOK_TRUST_PROXY_HEADERS",
-    },
-    "notifier": {
-        "notifier_types": "NOTIFIER_TYPES",
-        "notifier_queue_size": "NOTIFIER_MAX_QUEUE_SIZE",
-        "notifier_concurrency": "NOTIFIER_WORKER_CONCURRENCY",
-        "notifier_timeout": "NOTIFIER_TIMEOUT",
-        "notifier_enqueue_timeout": "NOTIFIER_ENQUEUE_TIMEOUT",
-        "notifier_parallel": "NOTIFIER_PARALLEL",
-        "notifier_require_all": "NOTIFIER_REQUIRE_ALL",
-        "notifier_dry_run": "NOTIFIER_DRY_RUN",
-        "notifier_max_retry": "NOTIFIER_MAX_RETRY",
-        "notifier_backoff_base": "NOTIFIER_RETRY_BACKOFF_BASE",
-        "notifier_backoff_max": "NOTIFIER_RETRY_BACKOFF_MAX",
-        "notifier_jitter": "NOTIFIER_RETRY_JITTER",
-        "notifier_agg_window": "NOTIFIER_AGGREGATE_WINDOW",
-        "notifier_agg_max": "NOTIFIER_AGGREGATE_MAX_ITEMS",
-        "episode_dedup_strategy": "EPISODE_DEDUP_STRATEGY",
-        "dedup_ttl": "DEDUP_TTL_SECONDS",
-        "dedup_max_size": "DEDUP_MAX_SIZE",
-        "dedup_persistent": "DEDUP_PERSISTENT",
-    },
-    "telegram": {
-        "bot_token": "TG_BOT_TOKEN",
-        "chat_id": "TG_CHAT_ID",
-        "bot_mode": "TG_BOT_MODE",
-        "poll_timeout": "TG_BOT_POLL_TIMEOUT",
-        "inbound_enabled": "TG_BOT_INBOUND_ENABLED",
-        "outbox_enabled": "TG_BOT_OUTBOX_ENABLED",
-        "allowed_user_ids": "TG_BOT_ALLOWED_USER_IDS",
-        "webhook_secret": "TG_BOT_WEBHOOK_SECRET",
-    },
-    "cloud115": {
-        "cookie": "CLOUD115_COOKIE",
-        "qr_app": "CLOUD115_QR_APP",
-        "dup_mode": "CLOUD115_DUP_MODE",
-        "dup_window": "CLOUD115_DUP_WINDOW_MINUTES",
-        "health_enabled": "CLOUD115_HEALTHCHECK_ENABLED",
-        "poll_on_submit": "CLOUD115_POLL_ON_SUBMIT",
-    },
-    "forward": {
-        "enabled": "FORWARD_BRIDGE_ENABLED",
-        "debug": "FORWARD_BRIDGE_DEBUG",
-        "season_filter": "ENABLE_SEASON_FILTER",
-        "sub_cache_ttl": "FORWARD_BRIDGE_SUB_CACHE_TTL",
-        "mediahelp_base": "MEDIAHELP_BASE",
-        "mediahelp_username": "MEDIAHELP_LOGIN_USERNAME",
-        "mediahelp_password": "MEDIAHELP_LOGIN_PASSWORD",
-        "token": "FORWARD_BRIDGE_TOKEN",
-        "allow_no_token": "FORWARD_BRIDGE_ALLOW_NO_TOKEN",
-        "allow_public_notify": "FORWARD_BRIDGE_ALLOW_PUBLIC_NOTIFY",
-    },
-    "hdhive": {
-        "hdhive_accounts": "HDHIVE_ACCOUNTS",
-        "login_discovery_enabled": "HDHIVE_LOGIN_DISCOVERY_ENABLED",
-        "login_action_id_override": "HDHIVE_LOGIN_ACTION_ID_OVERRIDE",
-        "login_discovery_ttl_sec": "HDHIVE_LOGIN_DISCOVERY_TTL_SEC",
-        "resource_unlock_discovery_enabled": "HDHIVE_RESOURCE_UNLOCK_DISCOVERY_ENABLED",
-        "resource_unlock_action_id_override": "HDHIVE_RESOURCE_UNLOCK_ACTION_ID_OVERRIDE",
-        "resource_unlock_discovery_ttl_sec": "HDHIVE_RESOURCE_UNLOCK_DISCOVERY_TTL_SEC",
-        "resource_url_discovery_enabled": "HDHIVE_RESOURCE_URL_DISCOVERY_ENABLED",
-        "resource_url_action_id_override": "HDHIVE_RESOURCE_URL_ACTION_ID_OVERRIDE",
-        "resource_url_discovery_ttl_sec": "HDHIVE_RESOURCE_URL_DISCOVERY_TTL_SEC",
-        "encrypt_discovery_enabled": "HDHIVE_ENCRYPT_DISCOVERY_ENABLED",
-        "encrypt_action_id_override": "HDHIVE_ENCRYPT_ACTION_ID_OVERRIDE",
-        "encrypt_discovery_ttl_sec": "HDHIVE_ENCRYPT_DISCOVERY_TTL_SEC",
-        "decrypt_discovery_enabled": "HDHIVE_DECRYPT_DISCOVERY_ENABLED",
-        "decrypt_action_id_override": "HDHIVE_DECRYPT_ACTION_ID_OVERRIDE",
-        "decrypt_discovery_ttl_sec": "HDHIVE_DECRYPT_DISCOVERY_TTL_SEC",
-        "checkin_enabled": "HDHIVE_CHECKIN_ENABLED",
-        "checkin_schedule_mode": "HDHIVE_CHECKIN_SCHEDULE_MODE",
-        "checkin_random_window_start": "HDHIVE_CHECKIN_RANDOM_WINDOW_START",
-        "checkin_random_window_end": "HDHIVE_CHECKIN_RANDOM_WINDOW_END",
-        "checkin_cron": "HDHIVE_CHECKIN_CRON",
-        "checkin_discovery_enabled": "HDHIVE_CHECKIN_DISCOVERY_ENABLED",
-        "checkin_action_id_override": "HDHIVE_CHECKIN_ACTION_ID_OVERRIDE",
-        "checkin_discovery_ttl_sec": "HDHIVE_CHECKIN_DISCOVERY_TTL_SEC",
-    },
-}
-
-
-SENSITIVE_FIELDS: set[tuple[str, str]] = {
-    ("settings", "emby_api_key"),
-    ("settings", "tmdb_api_key"),
-    ("settings", "webhook_secret"),
-    ("telegram", "bot_token"),
-    ("telegram", "webhook_secret"),
-    ("cloud115", "cookie"),
-    ("forward", "mediahelp_password"),
-    ("hdhive", "hdhive_accounts"),
-    ("forward", "token"),
-}
+_field_env_key_mapping: Dict[str, Dict[str, str]] = build_env_key_mapping()
+_sensitive_field_pairs = build_sensitive_field_pairs()
 
 
 # ---------------------------------------------------------------------------
@@ -457,7 +352,7 @@ def _to_env_value(value: Any, *, env_key: str) -> Optional[str]:
 
 
 def _mask_if_needed(group: str, field: str, raw: str) -> str:
-    if (group, field) in SENSITIVE_FIELDS:
+    if (group, field) in _sensitive_field_pairs:
         return mask_sensitive(raw)
     return raw
 
@@ -494,14 +389,14 @@ def _build_config(settings: Any) -> Dict[str, Dict[str, Any]]:
     return {
         "settings": {
             "emby_base_url": _get_str(settings, "EMBY_BASE_URL"),
-            "emby_api_key": mask_sensitive(_get_str(settings, "EMBY_API_KEY")),
+            "emby_api_key": _mask_if_needed("settings", "emby_api_key", _get_str(settings, "EMBY_API_KEY")),
             "emby_wait_image": _get_bool(settings, "EMBY_WAIT_FOR_IMAGE_ENABLED", True),
             "emby_wait_image_max": _get_int(settings, "EMBY_WAIT_FOR_IMAGE_MAX_WAIT", 15),
             "emby_cover_probe_images": _get_bool(settings, "EMBY_COVER_PROBE_IMAGES_ENABLED", True),
             "covers_fast_probe": _get_bool(settings, "COVERS_FAST_PROBE_ENABLED", True),
             "covers_fast_probe_budget_ms": _get_int(settings, "COVERS_FAST_PROBE_BUDGET_MS", 350),
-            "tmdb_api_key": mask_sensitive(_get_str(settings, "TMDB_API_KEY")),
-            "webhook_secret": mask_sensitive(_get_str(settings, "WEBHOOK_SECRET")),
+            "tmdb_api_key": _mask_if_needed("settings", "tmdb_api_key", _get_str(settings, "TMDB_API_KEY")),
+            "webhook_secret": _mask_if_needed("settings", "webhook_secret", _get_str(settings, "WEBHOOK_SECRET")),
             "webhook_allowed_ips": _get_list_str(settings, "WEBHOOK_ALLOWED_IPS"),
             "webhook_trust_proxy": _get_bool(settings, "WEBHOOK_TRUST_PROXY_HEADERS"),
         },
@@ -526,17 +421,17 @@ def _build_config(settings: Any) -> Dict[str, Dict[str, Any]]:
             "dedup_persistent": _get_bool(settings, "DEDUP_PERSISTENT"),
         },
         "telegram": {
-            "bot_token": mask_sensitive(_get_str(settings, "TG_BOT_TOKEN")),
+            "bot_token": _mask_if_needed("telegram", "bot_token", _get_str(settings, "TG_BOT_TOKEN")),
             "chat_id": _get_str(settings, "TG_CHAT_ID"),
             "bot_mode": _get_str(settings, "TG_BOT_MODE", "polling"),
             "poll_timeout": _get_int(settings, "TG_BOT_POLL_TIMEOUT", 20),
             "inbound_enabled": _get_bool(settings, "TG_BOT_INBOUND_ENABLED"),
             "outbox_enabled": _get_bool(settings, "TG_BOT_OUTBOX_ENABLED", True),
             "allowed_user_ids": _get_list_int(settings, "TG_BOT_ALLOWED_USER_IDS"),
-            "webhook_secret": mask_sensitive(_get_str(settings, "TG_BOT_WEBHOOK_SECRET")),
+            "webhook_secret": _mask_if_needed("telegram", "webhook_secret", _get_str(settings, "TG_BOT_WEBHOOK_SECRET")),
         },
         "cloud115": {
-            "cookie": mask_sensitive(_get_str(settings, "CLOUD115_COOKIE")),
+            "cookie": _mask_if_needed("cloud115", "cookie", _get_str(settings, "CLOUD115_COOKIE")),
             "qr_app": _get_str(settings, "CLOUD115_QR_APP"),
             "dup_mode": _get_str(settings, "CLOUD115_DUP_MODE"),
             "dup_window": _get_int(settings, "CLOUD115_DUP_WINDOW_MINUTES", 60),
@@ -549,11 +444,15 @@ def _build_config(settings: Any) -> Dict[str, Dict[str, Any]]:
             "debug": _get_bool(settings, "FORWARD_BRIDGE_DEBUG"),
             "season_filter": _get_bool(settings, "ENABLE_SEASON_FILTER"),
             "allow_public_notify": _get_bool(settings, "FORWARD_BRIDGE_ALLOW_PUBLIC_NOTIFY"),
-            "token": mask_sensitive(_get_str(settings, "FORWARD_BRIDGE_TOKEN")),
+            "token": _mask_if_needed("forward", "token", _get_str(settings, "FORWARD_BRIDGE_TOKEN")),
             "allow_no_token": _get_bool(settings, "FORWARD_BRIDGE_ALLOW_NO_TOKEN", True),
             "mediahelp_base": _get_str(settings, "MEDIAHELP_BASE"),
             "mediahelp_username": _get_str(settings, "MEDIAHELP_LOGIN_USERNAME"),
-            "mediahelp_password": mask_sensitive(_get_str(settings, "MEDIAHELP_LOGIN_PASSWORD")),
+            "mediahelp_password": _mask_if_needed(
+                "forward",
+                "mediahelp_password",
+                _get_str(settings, "MEDIAHELP_LOGIN_PASSWORD"),
+            ),
         },
         "hdhive": {
             "hdhive_accounts": _hdhive_accounts_for_ui(settings),
@@ -630,7 +529,7 @@ def _build_admin_config_usecase() -> AdminConfigUsecase:
         reload_settings_fn=reload_settings,
         runtime_applicator=_apply_runtime_settings,
         iter_payload_fields=_iter_payload_fields,
-        config_key_mapping=CONFIG_KEY_MAPPING,
+        config_key_mapping=_field_env_key_mapping,
         value_encoder=_to_env_value,
         inline_hint_checker=_is_ui_inline_hint_text,
         hdhive_merger=_merge_hdhive_accounts,

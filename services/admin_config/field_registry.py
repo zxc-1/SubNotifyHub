@@ -1,0 +1,180 @@
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Any
+
+
+@dataclass(frozen=True, slots=True)
+class AdminConfigField:
+    env_key: str
+    sensitive: bool = False
+    default: Any = None
+    restart_required: bool = False
+
+
+def _field(
+    env_key: str,
+    *,
+    sensitive: bool = False,
+    default: Any = None,
+    restart_required: bool = False,
+) -> AdminConfigField:
+    return AdminConfigField(
+        env_key=env_key,
+        sensitive=sensitive,
+        default=default,
+        restart_required=restart_required,
+    )
+
+
+FIELD_REGISTRY: dict[str, dict[str, AdminConfigField]] = {
+    "settings": {
+        "emby_base_url": _field("EMBY_BASE_URL", default="", restart_required=True),
+        "emby_api_key": _field("EMBY_API_KEY", sensitive=True, default="", restart_required=True),
+        "emby_wait_image": _field("EMBY_WAIT_FOR_IMAGE_ENABLED", default=True, restart_required=True),
+        "emby_wait_image_max": _field("EMBY_WAIT_FOR_IMAGE_MAX_WAIT", default=15, restart_required=True),
+        "emby_cover_probe_images": _field(
+            "EMBY_COVER_PROBE_IMAGES_ENABLED",
+            default=True,
+            restart_required=True,
+        ),
+        "covers_fast_probe": _field("COVERS_FAST_PROBE_ENABLED", default=True, restart_required=True),
+        "covers_fast_probe_budget_ms": _field("COVERS_FAST_PROBE_BUDGET_MS", default=350, restart_required=True),
+        "tmdb_api_key": _field("TMDB_API_KEY", sensitive=True, default="", restart_required=True),
+        "webhook_secret": _field("WEBHOOK_SECRET", sensitive=True, default="", restart_required=True),
+        "webhook_allowed_ips": _field("WEBHOOK_ALLOWED_IPS", default=(), restart_required=True),
+        "webhook_trust_proxy": _field("WEBHOOK_TRUST_PROXY_HEADERS", default=False, restart_required=True),
+    },
+    "notifier": {
+        "notifier_types": _field("NOTIFIER_TYPES", default="", restart_required=False),
+        "notifier_queue_size": _field("NOTIFIER_MAX_QUEUE_SIZE", default=800, restart_required=False),
+        "notifier_concurrency": _field("NOTIFIER_WORKER_CONCURRENCY", default=3, restart_required=False),
+        "notifier_timeout": _field("NOTIFIER_TIMEOUT", default=15.0, restart_required=False),
+        "notifier_enqueue_timeout": _field("NOTIFIER_ENQUEUE_TIMEOUT", default=2.0, restart_required=False),
+        "notifier_parallel": _field("NOTIFIER_PARALLEL", default=False, restart_required=False),
+        "notifier_require_all": _field("NOTIFIER_REQUIRE_ALL", default=True, restart_required=False),
+        "notifier_dry_run": _field("NOTIFIER_DRY_RUN", default=False, restart_required=False),
+        "notifier_max_retry": _field("NOTIFIER_MAX_RETRY", default=3, restart_required=False),
+        "notifier_backoff_base": _field("NOTIFIER_RETRY_BACKOFF_BASE", default=2.0, restart_required=False),
+        "notifier_backoff_max": _field("NOTIFIER_RETRY_BACKOFF_MAX", default=60.0, restart_required=True),
+        "notifier_jitter": _field("NOTIFIER_RETRY_JITTER", default=0.1, restart_required=True),
+        "notifier_agg_window": _field("NOTIFIER_AGGREGATE_WINDOW", default=30.0, restart_required=True),
+        "notifier_agg_max": _field("NOTIFIER_AGGREGATE_MAX_ITEMS", default=20, restart_required=True),
+        "episode_dedup_strategy": _field("EPISODE_DEDUP_STRATEGY", default="series", restart_required=True),
+        "dedup_ttl": _field("DEDUP_TTL_SECONDS", default=600, restart_required=False),
+        "dedup_max_size": _field("DEDUP_MAX_SIZE", default=5000, restart_required=False),
+        "dedup_persistent": _field("DEDUP_PERSISTENT", default=False, restart_required=False),
+    },
+    "telegram": {
+        "bot_token": _field("TG_BOT_TOKEN", sensitive=True, default="", restart_required=False),
+        "chat_id": _field("TG_CHAT_ID", default="", restart_required=True),
+        "bot_mode": _field("TG_BOT_MODE", default="polling", restart_required=False),
+        "poll_timeout": _field("TG_BOT_POLL_TIMEOUT", default=20, restart_required=True),
+        "inbound_enabled": _field("TG_BOT_INBOUND_ENABLED", default=False, restart_required=False),
+        "outbox_enabled": _field("TG_BOT_OUTBOX_ENABLED", default=True, restart_required=True),
+        "allowed_user_ids": _field("TG_BOT_ALLOWED_USER_IDS", default=(), restart_required=True),
+        "webhook_secret": _field("TG_BOT_WEBHOOK_SECRET", sensitive=True, default="", restart_required=True),
+    },
+    "cloud115": {
+        "cookie": _field("CLOUD115_COOKIE", sensitive=True, default="", restart_required=True),
+        "qr_app": _field("CLOUD115_QR_APP", default="", restart_required=True),
+        "dup_mode": _field("CLOUD115_DUP_MODE", default="", restart_required=True),
+        "dup_window": _field("CLOUD115_DUP_WINDOW_MINUTES", default=60, restart_required=True),
+        "health_enabled": _field("CLOUD115_HEALTHCHECK_ENABLED", default=False, restart_required=True),
+        "poll_on_submit": _field("CLOUD115_POLL_ON_SUBMIT", default=False, restart_required=True),
+    },
+    "forward": {
+        "enabled": _field("FORWARD_BRIDGE_ENABLED", default=True, restart_required=True),
+        "debug": _field("FORWARD_BRIDGE_DEBUG", default=False, restart_required=True),
+        "season_filter": _field("ENABLE_SEASON_FILTER", default=False, restart_required=True),
+        "sub_cache_ttl": _field("FORWARD_BRIDGE_SUB_CACHE_TTL", default=300, restart_required=True),
+        "mediahelp_base": _field("MEDIAHELP_BASE", default="", restart_required=False),
+        "mediahelp_username": _field("MEDIAHELP_LOGIN_USERNAME", default="", restart_required=True),
+        "mediahelp_password": _field("MEDIAHELP_LOGIN_PASSWORD", sensitive=True, default="", restart_required=True),
+        "token": _field("FORWARD_BRIDGE_TOKEN", sensitive=True, default="", restart_required=True),
+        "allow_no_token": _field("FORWARD_BRIDGE_ALLOW_NO_TOKEN", default=True, restart_required=True),
+        "allow_public_notify": _field("FORWARD_BRIDGE_ALLOW_PUBLIC_NOTIFY", default=False, restart_required=True),
+    },
+    "hdhive": {
+        "hdhive_accounts": _field("HDHIVE_ACCOUNTS", sensitive=True, default=(), restart_required=True),
+        "login_discovery_enabled": _field("HDHIVE_LOGIN_DISCOVERY_ENABLED", default=True, restart_required=True),
+        "login_action_id_override": _field("HDHIVE_LOGIN_ACTION_ID_OVERRIDE", default="", restart_required=True),
+        "login_discovery_ttl_sec": _field("HDHIVE_LOGIN_DISCOVERY_TTL_SEC", default=30 * 86400, restart_required=True),
+        "resource_unlock_discovery_enabled": _field(
+            "HDHIVE_RESOURCE_UNLOCK_DISCOVERY_ENABLED",
+            default=True,
+            restart_required=True,
+        ),
+        "resource_unlock_action_id_override": _field(
+            "HDHIVE_RESOURCE_UNLOCK_ACTION_ID_OVERRIDE",
+            default="",
+            restart_required=True,
+        ),
+        "resource_unlock_discovery_ttl_sec": _field(
+            "HDHIVE_RESOURCE_UNLOCK_DISCOVERY_TTL_SEC",
+            default=30 * 86400,
+            restart_required=True,
+        ),
+        "resource_url_discovery_enabled": _field(
+            "HDHIVE_RESOURCE_URL_DISCOVERY_ENABLED",
+            default=True,
+            restart_required=True,
+        ),
+        "resource_url_action_id_override": _field(
+            "HDHIVE_RESOURCE_URL_ACTION_ID_OVERRIDE",
+            default="",
+            restart_required=True,
+        ),
+        "resource_url_discovery_ttl_sec": _field(
+            "HDHIVE_RESOURCE_URL_DISCOVERY_TTL_SEC",
+            default=30 * 86400,
+            restart_required=True,
+        ),
+        "encrypt_discovery_enabled": _field("HDHIVE_ENCRYPT_DISCOVERY_ENABLED", default=True, restart_required=True),
+        "encrypt_action_id_override": _field("HDHIVE_ENCRYPT_ACTION_ID_OVERRIDE", default="", restart_required=True),
+        "encrypt_discovery_ttl_sec": _field("HDHIVE_ENCRYPT_DISCOVERY_TTL_SEC", default=30 * 86400, restart_required=True),
+        "decrypt_discovery_enabled": _field("HDHIVE_DECRYPT_DISCOVERY_ENABLED", default=True, restart_required=True),
+        "decrypt_action_id_override": _field("HDHIVE_DECRYPT_ACTION_ID_OVERRIDE", default="", restart_required=True),
+        "decrypt_discovery_ttl_sec": _field("HDHIVE_DECRYPT_DISCOVERY_TTL_SEC", default=30 * 86400, restart_required=True),
+        "checkin_enabled": _field("HDHIVE_CHECKIN_ENABLED", default=False, restart_required=True),
+        "checkin_schedule_mode": _field("HDHIVE_CHECKIN_SCHEDULE_MODE", default="random", restart_required=True),
+        "checkin_random_window_start": _field(
+            "HDHIVE_CHECKIN_RANDOM_WINDOW_START",
+            default="08:00",
+            restart_required=True,
+        ),
+        "checkin_random_window_end": _field(
+            "HDHIVE_CHECKIN_RANDOM_WINDOW_END",
+            default="22:00",
+            restart_required=True,
+        ),
+        "checkin_cron": _field("HDHIVE_CHECKIN_CRON", default="5 9 * * *", restart_required=True),
+        "checkin_discovery_enabled": _field("HDHIVE_CHECKIN_DISCOVERY_ENABLED", default=True, restart_required=True),
+        "checkin_action_id_override": _field("HDHIVE_CHECKIN_ACTION_ID_OVERRIDE", default="", restart_required=True),
+        "checkin_discovery_ttl_sec": _field("HDHIVE_CHECKIN_DISCOVERY_TTL_SEC", default=30 * 86400, restart_required=True),
+    },
+}
+
+
+def build_env_key_mapping() -> dict[str, dict[str, str]]:
+    return {
+        section: {field_name: field.env_key for field_name, field in fields.items()}
+        for section, fields in FIELD_REGISTRY.items()
+    }
+
+
+def build_sensitive_field_pairs() -> set[tuple[str, str]]:
+    return {
+        (section, field_name)
+        for section, fields in FIELD_REGISTRY.items()
+        for field_name, field in fields.items()
+        if field.sensitive
+    }
+
+
+__all__ = [
+    "AdminConfigField",
+    "FIELD_REGISTRY",
+    "build_env_key_mapping",
+    "build_sensitive_field_pairs",
+]
