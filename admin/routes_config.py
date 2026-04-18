@@ -21,7 +21,12 @@ import core.storage as storage
 import forward_bridge.http_client
 from core.cache.persist_cache import kv_cache_get_json
 from core.http import get_http_client
-from services.admin_config.field_registry import build_env_key_mapping, build_sensitive_field_pairs
+from services.admin_config.field_registry import (
+    build_default_mapping,
+    build_env_key_mapping,
+    build_sensitive_field_pairs,
+    resolve_restart_required_keys,
+)
 from services.admin_config.usecases import AdminConfigUsecase
 from services.cloud115 import usecases as cloud115_uc
 from services.mediahelp import usecases as mediahelp_uc
@@ -59,6 +64,7 @@ restart_required_keys = _routes_base.restart_required_keys
 
 
 _field_env_key_mapping: Dict[str, Dict[str, str]] = build_env_key_mapping()
+_field_default_mapping: Dict[str, Dict[str, Any]] = build_default_mapping()
 _sensitive_field_pairs = build_sensitive_field_pairs()
 
 
@@ -119,6 +125,10 @@ def _parse_int_list(v: Any) -> List[int]:
         except (TypeError, ValueError):
             continue
     return out2
+
+
+def _field_default(section: str, field_name: str, fallback: Any) -> Any:
+    return _field_default_mapping.get(section, {}).get(field_name, fallback)
 
 
 # ---------------------------------------------------------------------------
@@ -388,85 +398,305 @@ def _build_config(settings: Any) -> Dict[str, Dict[str, Any]]:
 
     return {
         "settings": {
-            "emby_base_url": _get_str(settings, "EMBY_BASE_URL"),
-            "emby_api_key": _mask_if_needed("settings", "emby_api_key", _get_str(settings, "EMBY_API_KEY")),
-            "emby_wait_image": _get_bool(settings, "EMBY_WAIT_FOR_IMAGE_ENABLED", True),
-            "emby_wait_image_max": _get_int(settings, "EMBY_WAIT_FOR_IMAGE_MAX_WAIT", 15),
-            "emby_cover_probe_images": _get_bool(settings, "EMBY_COVER_PROBE_IMAGES_ENABLED", True),
-            "covers_fast_probe": _get_bool(settings, "COVERS_FAST_PROBE_ENABLED", True),
-            "covers_fast_probe_budget_ms": _get_int(settings, "COVERS_FAST_PROBE_BUDGET_MS", 350),
-            "tmdb_api_key": _mask_if_needed("settings", "tmdb_api_key", _get_str(settings, "TMDB_API_KEY")),
-            "webhook_secret": _mask_if_needed("settings", "webhook_secret", _get_str(settings, "WEBHOOK_SECRET")),
+            "emby_base_url": _get_str(
+                settings,
+                "EMBY_BASE_URL",
+                _field_default("settings", "emby_base_url", ""),
+            ),
+            "emby_api_key": _mask_if_needed(
+                "settings",
+                "emby_api_key",
+                _get_str(settings, "EMBY_API_KEY", _field_default("settings", "emby_api_key", "")),
+            ),
+            "emby_wait_image": _get_bool(
+                settings,
+                "EMBY_WAIT_FOR_IMAGE_ENABLED",
+                _field_default("settings", "emby_wait_image", True),
+            ),
+            "emby_wait_image_max": _get_int(
+                settings,
+                "EMBY_WAIT_FOR_IMAGE_MAX_WAIT",
+                _field_default("settings", "emby_wait_image_max", 15),
+            ),
+            "emby_cover_probe_images": _get_bool(
+                settings,
+                "EMBY_COVER_PROBE_IMAGES_ENABLED",
+                _field_default("settings", "emby_cover_probe_images", True),
+            ),
+            "covers_fast_probe": _get_bool(
+                settings,
+                "COVERS_FAST_PROBE_ENABLED",
+                _field_default("settings", "covers_fast_probe", True),
+            ),
+            "covers_fast_probe_budget_ms": _get_int(
+                settings,
+                "COVERS_FAST_PROBE_BUDGET_MS",
+                _field_default("settings", "covers_fast_probe_budget_ms", 350),
+            ),
+            "tmdb_api_key": _mask_if_needed(
+                "settings",
+                "tmdb_api_key",
+                _get_str(settings, "TMDB_API_KEY", _field_default("settings", "tmdb_api_key", "")),
+            ),
+            "webhook_secret": _mask_if_needed(
+                "settings",
+                "webhook_secret",
+                _get_str(settings, "WEBHOOK_SECRET", _field_default("settings", "webhook_secret", "")),
+            ),
             "webhook_allowed_ips": _get_list_str(settings, "WEBHOOK_ALLOWED_IPS"),
-            "webhook_trust_proxy": _get_bool(settings, "WEBHOOK_TRUST_PROXY_HEADERS"),
+            "webhook_trust_proxy": _get_bool(
+                settings,
+                "WEBHOOK_TRUST_PROXY_HEADERS",
+                _field_default("settings", "webhook_trust_proxy", False),
+            ),
         },
         "notifier": {
-            "notifier_types": _get_str(settings, "NOTIFIER_TYPES"),
-            "notifier_queue_size": _get_int(settings, "NOTIFIER_MAX_QUEUE_SIZE", 800),
-            "notifier_concurrency": _get_int(settings, "NOTIFIER_WORKER_CONCURRENCY", 3),
-            "notifier_timeout": _get_float(settings, "NOTIFIER_TIMEOUT", 15.0),
-            "notifier_enqueue_timeout": _get_float(settings, "NOTIFIER_ENQUEUE_TIMEOUT", 2.0),
-            "notifier_parallel": _get_bool(settings, "NOTIFIER_PARALLEL"),
-            "notifier_require_all": _get_bool(settings, "NOTIFIER_REQUIRE_ALL", True),
-            "notifier_dry_run": _get_bool(settings, "NOTIFIER_DRY_RUN"),
-            "notifier_max_retry": _get_int(settings, "NOTIFIER_MAX_RETRY", 3),
-            "notifier_backoff_base": _get_float(settings, "NOTIFIER_RETRY_BACKOFF_BASE", 2.0),
-            "notifier_backoff_max": _get_float(settings, "NOTIFIER_RETRY_BACKOFF_MAX", 60.0),
-            "notifier_jitter": _get_float(settings, "NOTIFIER_RETRY_JITTER", 0.1),
-            "notifier_agg_window": _get_float(settings, "NOTIFIER_AGGREGATE_WINDOW", 30.0),
-            "notifier_agg_max": _get_int(settings, "NOTIFIER_AGGREGATE_MAX_ITEMS", 20),
-            "episode_dedup_strategy": _get_str(settings, "EPISODE_DEDUP_STRATEGY", "series"),
-            "dedup_ttl": _get_int(settings, "DEDUP_TTL_SECONDS", 600),
-            "dedup_max_size": _get_int(settings, "DEDUP_MAX_SIZE", 5000),
-            "dedup_persistent": _get_bool(settings, "DEDUP_PERSISTENT"),
+            "notifier_types": _get_str(
+                settings,
+                "NOTIFIER_TYPES",
+                _field_default("notifier", "notifier_types", ""),
+            ),
+            "notifier_queue_size": _get_int(
+                settings,
+                "NOTIFIER_MAX_QUEUE_SIZE",
+                _field_default("notifier", "notifier_queue_size", 800),
+            ),
+            "notifier_concurrency": _get_int(
+                settings,
+                "NOTIFIER_WORKER_CONCURRENCY",
+                _field_default("notifier", "notifier_concurrency", 3),
+            ),
+            "notifier_timeout": _get_float(
+                settings,
+                "NOTIFIER_TIMEOUT",
+                _field_default("notifier", "notifier_timeout", 15.0),
+            ),
+            "notifier_enqueue_timeout": _get_float(
+                settings,
+                "NOTIFIER_ENQUEUE_TIMEOUT",
+                _field_default("notifier", "notifier_enqueue_timeout", 2.0),
+            ),
+            "notifier_parallel": _get_bool(
+                settings,
+                "NOTIFIER_PARALLEL",
+                _field_default("notifier", "notifier_parallel", False),
+            ),
+            "notifier_require_all": _get_bool(
+                settings,
+                "NOTIFIER_REQUIRE_ALL",
+                _field_default("notifier", "notifier_require_all", True),
+            ),
+            "notifier_dry_run": _get_bool(
+                settings,
+                "NOTIFIER_DRY_RUN",
+                _field_default("notifier", "notifier_dry_run", False),
+            ),
+            "notifier_max_retry": _get_int(
+                settings,
+                "NOTIFIER_MAX_RETRY",
+                _field_default("notifier", "notifier_max_retry", 3),
+            ),
+            "notifier_backoff_base": _get_float(
+                settings,
+                "NOTIFIER_RETRY_BACKOFF_BASE",
+                _field_default("notifier", "notifier_backoff_base", 2.0),
+            ),
+            "notifier_backoff_max": _get_float(
+                settings,
+                "NOTIFIER_RETRY_BACKOFF_MAX",
+                _field_default("notifier", "notifier_backoff_max", 60.0),
+            ),
+            "notifier_jitter": _get_float(
+                settings,
+                "NOTIFIER_RETRY_JITTER",
+                _field_default("notifier", "notifier_jitter", 0.1),
+            ),
+            "notifier_agg_window": _get_float(
+                settings,
+                "NOTIFIER_AGGREGATE_WINDOW",
+                _field_default("notifier", "notifier_agg_window", 30.0),
+            ),
+            "notifier_agg_max": _get_int(
+                settings,
+                "NOTIFIER_AGGREGATE_MAX_ITEMS",
+                _field_default("notifier", "notifier_agg_max", 20),
+            ),
+            "episode_dedup_strategy": _get_str(
+                settings,
+                "EPISODE_DEDUP_STRATEGY",
+                _field_default("notifier", "episode_dedup_strategy", "series"),
+            ),
+            "dedup_ttl": _get_int(
+                settings,
+                "DEDUP_TTL_SECONDS",
+                _field_default("notifier", "dedup_ttl", 600),
+            ),
+            "dedup_max_size": _get_int(
+                settings,
+                "DEDUP_MAX_SIZE",
+                _field_default("notifier", "dedup_max_size", 5000),
+            ),
+            "dedup_persistent": _get_bool(
+                settings,
+                "DEDUP_PERSISTENT",
+                _field_default("notifier", "dedup_persistent", False),
+            ),
         },
         "telegram": {
-            "bot_token": _mask_if_needed("telegram", "bot_token", _get_str(settings, "TG_BOT_TOKEN")),
-            "chat_id": _get_str(settings, "TG_CHAT_ID"),
-            "bot_mode": _get_str(settings, "TG_BOT_MODE", "polling"),
-            "poll_timeout": _get_int(settings, "TG_BOT_POLL_TIMEOUT", 20),
-            "inbound_enabled": _get_bool(settings, "TG_BOT_INBOUND_ENABLED"),
-            "outbox_enabled": _get_bool(settings, "TG_BOT_OUTBOX_ENABLED", True),
+            "bot_token": _mask_if_needed(
+                "telegram",
+                "bot_token",
+                _get_str(settings, "TG_BOT_TOKEN", _field_default("telegram", "bot_token", "")),
+            ),
+            "chat_id": _get_str(settings, "TG_CHAT_ID", _field_default("telegram", "chat_id", "")),
+            "bot_mode": _get_str(settings, "TG_BOT_MODE", _field_default("telegram", "bot_mode", "polling")),
+            "poll_timeout": _get_int(
+                settings,
+                "TG_BOT_POLL_TIMEOUT",
+                _field_default("telegram", "poll_timeout", 20),
+            ),
+            "inbound_enabled": _get_bool(
+                settings,
+                "TG_BOT_INBOUND_ENABLED",
+                _field_default("telegram", "inbound_enabled", False),
+            ),
+            "outbox_enabled": _get_bool(
+                settings,
+                "TG_BOT_OUTBOX_ENABLED",
+                _field_default("telegram", "outbox_enabled", True),
+            ),
             "allowed_user_ids": _get_list_int(settings, "TG_BOT_ALLOWED_USER_IDS"),
-            "webhook_secret": _mask_if_needed("telegram", "webhook_secret", _get_str(settings, "TG_BOT_WEBHOOK_SECRET")),
+            "webhook_secret": _mask_if_needed(
+                "telegram",
+                "webhook_secret",
+                _get_str(settings, "TG_BOT_WEBHOOK_SECRET", _field_default("telegram", "webhook_secret", "")),
+            ),
         },
         "cloud115": {
-            "cookie": _mask_if_needed("cloud115", "cookie", _get_str(settings, "CLOUD115_COOKIE")),
-            "qr_app": _get_str(settings, "CLOUD115_QR_APP"),
-            "dup_mode": _get_str(settings, "CLOUD115_DUP_MODE"),
-            "dup_window": _get_int(settings, "CLOUD115_DUP_WINDOW_MINUTES", 60),
-            "health_enabled": _get_bool(settings, "CLOUD115_HEALTHCHECK_ENABLED"),
-            "poll_on_submit": _get_bool(settings, "CLOUD115_POLL_ON_SUBMIT"),
+            "cookie": _mask_if_needed(
+                "cloud115",
+                "cookie",
+                _get_str(settings, "CLOUD115_COOKIE", _field_default("cloud115", "cookie", "")),
+            ),
+            "qr_app": _get_str(settings, "CLOUD115_QR_APP", _field_default("cloud115", "qr_app", "")),
+            "dup_mode": _get_str(settings, "CLOUD115_DUP_MODE", _field_default("cloud115", "dup_mode", "")),
+            "dup_window": _get_int(
+                settings,
+                "CLOUD115_DUP_WINDOW_MINUTES",
+                _field_default("cloud115", "dup_window", 60),
+            ),
+            "health_enabled": _get_bool(
+                settings,
+                "CLOUD115_HEALTHCHECK_ENABLED",
+                _field_default("cloud115", "health_enabled", False),
+            ),
+            "poll_on_submit": _get_bool(
+                settings,
+                "CLOUD115_POLL_ON_SUBMIT",
+                _field_default("cloud115", "poll_on_submit", False),
+            ),
         },
         "forward": {
-            "enabled": _get_bool(settings, "FORWARD_BRIDGE_ENABLED"),
-            "sub_cache_ttl": _get_int(settings, "FORWARD_BRIDGE_SUB_CACHE_TTL", 300),
-            "debug": _get_bool(settings, "FORWARD_BRIDGE_DEBUG"),
-            "season_filter": _get_bool(settings, "ENABLE_SEASON_FILTER"),
-            "allow_public_notify": _get_bool(settings, "FORWARD_BRIDGE_ALLOW_PUBLIC_NOTIFY"),
-            "token": _mask_if_needed("forward", "token", _get_str(settings, "FORWARD_BRIDGE_TOKEN")),
-            "allow_no_token": _get_bool(settings, "FORWARD_BRIDGE_ALLOW_NO_TOKEN", True),
-            "mediahelp_base": _get_str(settings, "MEDIAHELP_BASE"),
-            "mediahelp_username": _get_str(settings, "MEDIAHELP_LOGIN_USERNAME"),
+            "enabled": _get_bool(
+                settings,
+                "FORWARD_BRIDGE_ENABLED",
+                _field_default("forward", "enabled", True),
+            ),
+            "sub_cache_ttl": _get_int(
+                settings,
+                "FORWARD_BRIDGE_SUB_CACHE_TTL",
+                _field_default("forward", "sub_cache_ttl", 300),
+            ),
+            "debug": _get_bool(
+                settings,
+                "FORWARD_BRIDGE_DEBUG",
+                _field_default("forward", "debug", False),
+            ),
+            "season_filter": _get_bool(
+                settings,
+                "ENABLE_SEASON_FILTER",
+                _field_default("forward", "season_filter", False),
+            ),
+            "allow_public_notify": _get_bool(
+                settings,
+                "FORWARD_BRIDGE_ALLOW_PUBLIC_NOTIFY",
+                _field_default("forward", "allow_public_notify", False),
+            ),
+            "token": _mask_if_needed(
+                "forward",
+                "token",
+                _get_str(settings, "FORWARD_BRIDGE_TOKEN", _field_default("forward", "token", "")),
+            ),
+            "allow_no_token": _get_bool(
+                settings,
+                "FORWARD_BRIDGE_ALLOW_NO_TOKEN",
+                _field_default("forward", "allow_no_token", True),
+            ),
+            "mediahelp_base": _get_str(
+                settings,
+                "MEDIAHELP_BASE",
+                _field_default("forward", "mediahelp_base", ""),
+            ),
+            "mediahelp_username": _get_str(
+                settings,
+                "MEDIAHELP_LOGIN_USERNAME",
+                _field_default("forward", "mediahelp_username", ""),
+            ),
             "mediahelp_password": _mask_if_needed(
                 "forward",
                 "mediahelp_password",
-                _get_str(settings, "MEDIAHELP_LOGIN_PASSWORD"),
+                _get_str(
+                    settings,
+                    "MEDIAHELP_LOGIN_PASSWORD",
+                    _field_default("forward", "mediahelp_password", ""),
+                ),
             ),
         },
         "hdhive": {
             "hdhive_accounts": _hdhive_accounts_for_ui(settings),
-            "checkin_enabled": _get_bool(settings, "HDHIVE_CHECKIN_ENABLED", False),
-            "checkin_schedule_mode": _get_str(settings, "HDHIVE_CHECKIN_SCHEDULE_MODE", "random"),
-            "checkin_random_window_start": _get_str(settings, "HDHIVE_CHECKIN_RANDOM_WINDOW_START", "08:00"),
-            "checkin_random_window_end": _get_str(settings, "HDHIVE_CHECKIN_RANDOM_WINDOW_END", "22:00"),
-            "checkin_cron": _get_str(settings, "HDHIVE_CHECKIN_CRON"),
+            "checkin_enabled": _get_bool(
+                settings,
+                "HDHIVE_CHECKIN_ENABLED",
+                _field_default("hdhive", "checkin_enabled", False),
+            ),
+            "checkin_schedule_mode": _get_str(
+                settings,
+                "HDHIVE_CHECKIN_SCHEDULE_MODE",
+                _field_default("hdhive", "checkin_schedule_mode", "random"),
+            ),
+            "checkin_random_window_start": _get_str(
+                settings,
+                "HDHIVE_CHECKIN_RANDOM_WINDOW_START",
+                _field_default("hdhive", "checkin_random_window_start", "08:00"),
+            ),
+            "checkin_random_window_end": _get_str(
+                settings,
+                "HDHIVE_CHECKIN_RANDOM_WINDOW_END",
+                _field_default("hdhive", "checkin_random_window_end", "22:00"),
+            ),
+            "checkin_cron": _get_str(
+                settings,
+                "HDHIVE_CHECKIN_CRON",
+                _field_default("hdhive", "checkin_cron", "5 9 * * *"),
+            ),
             # runtime computed info (best-effort, may be empty)
             "checkin_next_run_at": "",
             "checkin_planned_for_date": "",
-            "checkin_discovery_enabled": _get_bool(settings, "HDHIVE_CHECKIN_DISCOVERY_ENABLED", True),
-            "checkin_action_id_override": _get_str(settings, "HDHIVE_CHECKIN_ACTION_ID_OVERRIDE"),
-            "checkin_discovery_ttl_sec": _get_int(settings, "HDHIVE_CHECKIN_DISCOVERY_TTL_SEC", 30 * 86400),
+            "checkin_discovery_enabled": _get_bool(
+                settings,
+                "HDHIVE_CHECKIN_DISCOVERY_ENABLED",
+                _field_default("hdhive", "checkin_discovery_enabled", True),
+            ),
+            "checkin_action_id_override": _get_str(
+                settings,
+                "HDHIVE_CHECKIN_ACTION_ID_OVERRIDE",
+                _field_default("hdhive", "checkin_action_id_override", ""),
+            ),
+            "checkin_discovery_ttl_sec": _get_int(
+                settings,
+                "HDHIVE_CHECKIN_DISCOVERY_TTL_SEC",
+                _field_default("hdhive", "checkin_discovery_ttl_sec", 30 * 86400),
+            ),
         },
     }
 
@@ -533,7 +763,7 @@ def _build_admin_config_usecase() -> AdminConfigUsecase:
         value_encoder=_to_env_value,
         inline_hint_checker=_is_ui_inline_hint_text,
         hdhive_merger=_merge_hdhive_accounts,
-        restart_keys_resolver=restart_required_keys,
+        restart_keys_resolver=resolve_restart_required_keys,
         env_path=ENV_PATH,
         route_logger=logger,
     )

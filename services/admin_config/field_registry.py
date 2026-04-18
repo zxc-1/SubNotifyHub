@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Iterable
 
 
 @dataclass(frozen=True, slots=True)
@@ -163,6 +163,13 @@ def build_env_key_mapping() -> dict[str, dict[str, str]]:
     }
 
 
+def build_default_mapping() -> dict[str, dict[str, Any]]:
+    return {
+        section: {field_name: field.default for field_name, field in fields.items()}
+        for section, fields in FIELD_REGISTRY.items()
+    }
+
+
 def build_sensitive_field_pairs() -> set[tuple[str, str]]:
     return {
         (section, field_name)
@@ -172,9 +179,31 @@ def build_sensitive_field_pairs() -> set[tuple[str, str]]:
     }
 
 
+def build_restart_required_env_keys() -> set[str]:
+    return {
+        field.env_key
+        for fields in FIELD_REGISTRY.values()
+        for field in fields.values()
+        if field.restart_required
+    }
+
+
+def resolve_restart_required_keys(changed_keys: Iterable[str]) -> list[str]:
+    restart_required_env_keys = build_restart_required_env_keys()
+    resolved: list[str] = []
+    for key in changed_keys or ():
+        env_key = str(key or "").strip().upper()
+        if env_key and env_key in restart_required_env_keys:
+            resolved.append(env_key)
+    return resolved
+
+
 __all__ = [
     "AdminConfigField",
     "FIELD_REGISTRY",
+    "build_default_mapping",
     "build_env_key_mapping",
+    "build_restart_required_env_keys",
     "build_sensitive_field_pairs",
+    "resolve_restart_required_keys",
 ]

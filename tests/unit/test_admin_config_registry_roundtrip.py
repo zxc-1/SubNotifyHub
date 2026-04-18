@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from types import SimpleNamespace
 
 from services.admin_config.field_registry import FIELD_REGISTRY
 
@@ -25,3 +26,12 @@ def test_routes_config_no_longer_owns_config_key_mapping_literal() -> None:
 
     assert "CONFIG_KEY_MAPPING" not in source
     assert "SENSITIVE_FIELDS" not in source
+
+
+def test_build_config_consumes_registry_defaults_for_known_drift_fields() -> None:
+    import admin.routes_config as routes_config
+
+    config = routes_config._build_config(SimpleNamespace())
+
+    assert config["forward"]["enabled"] == FIELD_REGISTRY["forward"]["enabled"].default
+    assert config["hdhive"]["checkin_cron"] == FIELD_REGISTRY["hdhive"]["checkin_cron"].default

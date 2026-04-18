@@ -5,6 +5,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
+from services.admin_config.field_registry import build_env_key_mapping, resolve_restart_required_keys
 from services.admin_config.usecases import AdminConfigUsecase
 
 
@@ -143,3 +144,32 @@ async def test_save_admin_config_route_delegates_to_usecase(monkeypatch: pytest.
     assert captured["payload"] == {"settings": {"emby_base_url": "http://new.local"}}
     assert captured["app"] == "app"
     assert captured["user"] == "admin"
+
+
+def test_build_admin_config_usecase_uses_registry_derived_mapping_and_restart_resolver(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import admin.routes_config as routes_config
+
+    captured: dict[str, object] = {}
+
+    class _FakeUsecase:
+        def __init__(self, **kwargs) -> None:
+            captured.update(kwargs)
+
+    monkeypatch.setattr(routes_config, "AdminConfigUsecase", _FakeUsecase)
+
+    routes_config._build_admin_config_usecase()
+
+    assert captured["config_key_mapping"] == build_env_key_mapping()
+    assert captured["restart_keys_resolver"] is resolve_restart_required_keys
+    assert captured["restart_keys_resolver"](
+        [
+            "FORWARD_BRIDGE_ENABLED",
+            "NOTIFIER_TYPES",
+            "HDHIVE_CHECKIN_CRON",
+        ]
+    ) == [
+        "FORWARD_BRIDGE_ENABLED",
+        "HDHIVE_CHECKIN_CRON",
+    ]
