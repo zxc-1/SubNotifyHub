@@ -53,42 +53,27 @@ from services.crawler.status_query_handlers import (
 
 biz = get_biz_logger(__name__)
 
-UI_RUNTIME_BOUNDARY = overrides_store()
 _as_float = as_float
 _as_int = as_int
 
-_DEFAULT_READ_OVERRIDES = UI_RUNTIME_BOUNDARY.read
-_DEFAULT_WRITE_OVERRIDES = UI_RUNTIME_BOUNDARY.write
-_DEFAULT_DEEP_MERGE = UI_RUNTIME_BOUNDARY.deep_merge
-_DEFAULT_CONFIG_FROM_ENV = UI_RUNTIME_BOUNDARY.default_config_from_env
-_DEFAULT_SANITIZE_UI_CONFIG_TREE = UI_RUNTIME_BOUNDARY.sanitize_ui_config_tree
+def _read_overrides() -> dict[str, Any]:
+    return overrides_store().read()
 
 
-def _compat_read_overrides() -> dict[str, Any]:
-    return UI_RUNTIME_BOUNDARY.read()
+def _write_overrides(payload: dict[str, Any]) -> None:
+    overrides_store().write(payload)
 
 
-def _compat_write_overrides(payload: dict[str, Any]) -> None:
-    UI_RUNTIME_BOUNDARY.write(payload)
+def _deep_merge(base: dict[str, Any], patch: dict[str, Any]) -> dict[str, Any]:
+    return overrides_store().deep_merge(base, patch)
 
 
-def _compat_deep_merge(base: dict[str, Any], patch: dict[str, Any]) -> dict[str, Any]:
-    return UI_RUNTIME_BOUNDARY.deep_merge(base, patch)
+def _default_config_from_env() -> dict[str, Any]:
+    return overrides_store().default_config_from_env()
 
 
-def _compat_sanitize_ui_config_tree(cfg: dict[str, Any]) -> dict[str, Any]:
-    return UI_RUNTIME_BOUNDARY.sanitize_ui_config_tree(cfg)
-
-
-globals().update(
-    {
-        "_read_overrides": _compat_read_overrides,
-        "_write_overrides": _compat_write_overrides,
-        "_deep_merge": _compat_deep_merge,
-        "_default_config_from_env": UI_RUNTIME_BOUNDARY.default_config_from_env,
-        "_sanitize_ui_config_tree": _compat_sanitize_ui_config_tree,
-    }
-)
+def _sanitize_ui_config_tree(cfg: dict[str, Any]) -> dict[str, Any]:
+    return overrides_store().sanitize_ui_config_tree(cfg)
 
 
 def _resp_ok(data: Any = None, *, meta: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -132,54 +117,8 @@ def _jsonable_cursor(v: Any) -> Any:
     return {}
 
 
-def _legacy_ui_runtime_functions() -> dict[str, Any]:
-    return {
-        "read_overrides": globals().get("_read_overrides", _DEFAULT_READ_OVERRIDES),
-        "write_overrides": globals().get("_write_overrides", _DEFAULT_WRITE_OVERRIDES),
-        "deep_merge": globals().get("_deep_merge", _DEFAULT_DEEP_MERGE),
-        "default_config_from_env": globals().get("_default_config_from_env", _DEFAULT_CONFIG_FROM_ENV),
-        "sanitize_ui_config_tree": globals().get("_sanitize_ui_config_tree", _DEFAULT_SANITIZE_UI_CONFIG_TREE),
-    }
-
-
-def _legacy_ui_runtime_seam_active() -> bool:
-    funcs = _legacy_ui_runtime_functions()
-    return any(
-        (
-            funcs["read_overrides"] is not _DEFAULT_READ_OVERRIDES,
-            funcs["write_overrides"] is not _DEFAULT_WRITE_OVERRIDES,
-            funcs["deep_merge"] is not _DEFAULT_DEEP_MERGE,
-            funcs["default_config_from_env"] is not _DEFAULT_CONFIG_FROM_ENV,
-            funcs["sanitize_ui_config_tree"] is not _DEFAULT_SANITIZE_UI_CONFIG_TREE,
-        )
-    )
-
-
-def _build_ui_config_from_legacy_seams() -> dict[str, Any]:
-    funcs = _legacy_ui_runtime_functions()
-    return funcs["sanitize_ui_config_tree"](
-        funcs["deep_merge"](funcs["default_config_from_env"](), funcs["read_overrides"]())
-    )
-
-
-def _resolve_ui_runtime_boundary() -> crawler_admin_runtime_snapshot.CrawlerOverridesStore:
-    if not _legacy_ui_runtime_seam_active():
-        return overrides_store()
-
-    funcs = _legacy_ui_runtime_functions()
-    return crawler_admin_runtime_snapshot.CrawlerOverridesStore(
-        read=funcs["read_overrides"],
-        write=funcs["write_overrides"],
-        deep_merge=funcs["deep_merge"],
-        sanitize_ui_config_tree=funcs["sanitize_ui_config_tree"],
-        default_config_from_env=funcs["default_config_from_env"],
-        build_ui_config=_build_ui_config_from_legacy_seams,
-    )
-
-
 def _load_ui_config() -> dict[str, Any]:
-    builder = _build_ui_config_from_legacy_seams if _legacy_ui_runtime_seam_active() else build_ui_config
-    return builder()
+    return build_ui_config()
 
 
 def _load_crawler_config_snapshot_alias():
@@ -433,7 +372,7 @@ class CrawlerAdminUsecase:
         return deps
 
     def _config_handler_deps(self) -> dict[str, Any]:
-        runtime_boundary = _resolve_ui_runtime_boundary()
+        runtime_boundary = overrides_store()
         context = CrawlerConfigHandlerContext(
             read_overrides=runtime_boundary.read,
             write_overrides=runtime_boundary.write,
@@ -453,7 +392,7 @@ class CrawlerAdminUsecase:
         }
 
     def _service_factory(self) -> CrawlerAdminServiceFactory:
-        runtime_boundary = _resolve_ui_runtime_boundary()
+        runtime_boundary = overrides_store()
         return CrawlerAdminServiceFactory(
             request=self.request,
             get_pool=_get_pool,
@@ -484,7 +423,7 @@ class CrawlerAdminUsecase:
     def _plan_service(self):
         from services.crawler.plan_service import CrawlerPlanService
 
-        runtime_boundary = _resolve_ui_runtime_boundary()
+        runtime_boundary = overrides_store()
         return CrawlerPlanService(
             context=self._handler_context(),
             read_overrides=runtime_boundary.read,

@@ -18,6 +18,27 @@ def _make_request() -> SimpleNamespace:
     return SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace()))
 
 
+def _patch_public_runtime_boundary(
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    read_overrides=lambda: {},
+    write_overrides=lambda _data: None,
+    deep_merge=lambda base, patch: {**base, **patch},
+) -> None:
+    monkeypatch.setattr(
+        uc_mod,
+        "overrides_store",
+        lambda: SimpleNamespace(
+            read=read_overrides,
+            write=write_overrides,
+            deep_merge=deep_merge,
+            sanitize_ui_config_tree=lambda cfg: cfg,
+            default_config_from_env=lambda: {},
+            build_ui_config=lambda: {},
+        ),
+    )
+
+
 def test_crawler_usecases_delegates_service_builders_to_factory() -> None:
     source = Path("services/crawler/usecases.py").read_text(encoding="utf-8")
 
@@ -59,9 +80,12 @@ async def test_plan_endpoints_delegate_typed_plan_service_to_plan_handler(
     def deep_merge_stub(base: dict[str, Any], patch: dict[str, Any]) -> dict[str, Any]:
         return {**base, **patch}
 
-    monkeypatch.setattr(uc_mod, "_read_overrides", read_overrides_stub)
-    monkeypatch.setattr(uc_mod, "_write_overrides", write_overrides_stub)
-    monkeypatch.setattr(uc_mod, "_deep_merge", deep_merge_stub)
+    _patch_public_runtime_boundary(
+        monkeypatch,
+        read_overrides=read_overrides_stub,
+        write_overrides=write_overrides_stub,
+        deep_merge=deep_merge_stub,
+    )
 
     uc = CrawlerAdminUsecase(request)
     marker = {"ok": True, "data": {"delegated": handler_name}}
@@ -115,9 +139,12 @@ def test_plan_service_factories_wire_request_and_override_helpers(
     def deep_merge_stub(base: dict[str, Any], patch: dict[str, Any]) -> dict[str, Any]:
         return {**base, **patch}
 
-    monkeypatch.setattr(uc_mod, "_read_overrides", read_overrides_stub)
-    monkeypatch.setattr(uc_mod, "_write_overrides", write_overrides_stub)
-    monkeypatch.setattr(uc_mod, "_deep_merge", deep_merge_stub)
+    _patch_public_runtime_boundary(
+        monkeypatch,
+        read_overrides=read_overrides_stub,
+        write_overrides=write_overrides_stub,
+        deep_merge=deep_merge_stub,
+    )
 
     uc = CrawlerAdminUsecase(request)
     plan_service = factory(uc)
@@ -807,7 +834,7 @@ async def test_run_endpoints_delegate_typed_run_service_to_run_handler(
     def read_overrides_stub() -> dict[str, Any]:
         return expected_overrides
 
-    monkeypatch.setattr(uc_mod, "_read_overrides", read_overrides_stub)
+    _patch_public_runtime_boundary(monkeypatch, read_overrides=read_overrides_stub)
     uc = CrawlerAdminUsecase(request)
     marker = {"ok": True, "data": {"delegated": handler_name}}
     seen: dict[str, Any] = {}
@@ -1018,7 +1045,7 @@ def test_admin_service_factory_wires_core_services(
     def read_overrides_stub() -> dict[str, Any]:
         return expected_overrides
 
-    monkeypatch.setattr(uc_mod, "_read_overrides", read_overrides_stub)
+    _patch_public_runtime_boundary(monkeypatch, read_overrides=read_overrides_stub)
 
     uc = CrawlerAdminUsecase(request)
     service = factory(uc)

@@ -2,6 +2,9 @@ from __future__ import annotations
 
 import ast
 from pathlib import Path
+from types import SimpleNamespace
+
+from services.crawler import usecases as crawler_usecases
 
 
 def _load_usecases_tree() -> ast.Module:
@@ -11,6 +14,15 @@ def _load_usecases_tree() -> ast.Module:
 
 def _names_in(node: ast.AST) -> set[str]:
     return {child.id for child in ast.walk(node) if isinstance(child, ast.Name)}
+
+
+def _calls_named(node: ast.AST, func_name: str) -> bool:
+    return any(isinstance(child, ast.Call) and isinstance(child.func, ast.Name) and child.func.id == func_name for child in ast.walk(node))
+
+
+def _function_node(name: str) -> ast.FunctionDef:
+    tree = _load_usecases_tree()
+    return next(node for node in ast.walk(tree) if isinstance(node, ast.FunctionDef) and node.name == name)
 
 
 def test_crawler_usecases_uses_only_boundary_snapshot_imports() -> None:
@@ -27,29 +39,62 @@ def test_crawler_usecases_uses_only_boundary_snapshot_imports() -> None:
     assert {"deep_merge", "default_config_from_env", "sanitize_ui_config_tree"}.isdisjoint(imported_snapshot_symbols)
 
 
-def test_crawler_usecases_does_not_create_legacy_snapshot_aliases() -> None:
+def test_crawler_usecases_does_not_call_globals_for_runtime_boundary() -> None:
     tree = _load_usecases_tree()
-
-    legacy_alias_targets: set[str] = set()
-    for node in tree.body:
-        if isinstance(node, ast.Assign):
-            for target in node.targets:
-                if isinstance(target, ast.Name) and target.id.startswith("_"):
-                    legacy_alias_targets.add(target.id)
-
-    assert {"_read_overrides", "_write_overrides", "_deep_merge", "_default_config_from_env", "_sanitize_ui_config_tree"}.isdisjoint(
-        legacy_alias_targets
-    )
+    assert _calls_named(tree, "globals") is False
 
 
 def test_crawler_usecases_load_ui_config_uses_public_builder_only() -> None:
-    tree = _load_usecases_tree()
-
-    load_ui_config = next(
-        node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name == "_load_ui_config"
-    )
+    load_ui_config = _function_node("_load_ui_config")
     names = _names_in(load_ui_config)
 
     assert "build_ui_config" in names
     assert {"_read_overrides", "_deep_merge", "_default_config_from_env", "_sanitize_ui_config_tree"}.isdisjoint(names)
     assert {"deep_merge", "default_config_from_env", "sanitize_ui_config_tree"}.isdisjoint(names)
+
+
+def test_crawler_usecases_runtime_wiring_uses_public_overrides_store_only() -> None:
+    for func_name in ("_config_handler_deps", "_service_factory", "_plan_service"):
+        func_node = _function_node(func_name)
+        names = _names_in(func_node)
+
+        assert "overrides_store" in names, func_name
+        assert "_resolve_ui_runtime_boundary" not in names, func_name
+        assert {"_read_overrides", "_write_overrides", "_deep_merge", "_default_config_from_env", "_sanitize_ui_config_tree"}.isdisjoint(
+            names
+        ), func_name
+
+
+def test_load_ui_config_ignores_legacy_helper_monkeypatch(monkeypatch) -> None:
+    sentinel = {"browser": {"type": "firefox"}, "marker": "public-builder"}
+
+    monkeypatch.setattr(crawler_usecases, "build_ui_config", lambda: sentinel)
+    monkeypatch.setattr(crawler_usecases, "_read_overrides", lambda: {"browser": {"type": "chromium"}})
+
+    assert crawler_usecases._load_ui_config() == sentinel
+
+
+def test_plan_service_ignores_legacy_helper_monkeypatch_and_uses_public_store(monkeypatch) -> None:
+    public_read = lambda: {"ui": {"active_plan_id": "plan-public"}}
+    public_write = lambda _payload: None
+    public_merge = lambda base, patch: {**base, **patch}
+    public_store = SimpleNamespace(
+        read=public_read,
+        write=public_write,
+        deep_merge=public_merge,
+        sanitize_ui_config_tree=lambda cfg: cfg,
+        default_config_from_env=lambda: {},
+        build_ui_config=lambda: {},
+    )
+
+    monkeypatch.setattr(crawler_usecases, "overrides_store", lambda: public_store)
+    monkeypatch.setattr(crawler_usecases, "_read_overrides", lambda: {"ui": {"active_plan_id": "legacy"}})
+    monkeypatch.setattr(crawler_usecases, "_write_overrides", lambda _payload: None)
+    monkeypatch.setattr(crawler_usecases, "_deep_merge", lambda base, patch: {"legacy": True, **base, **patch})
+
+    request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace()))
+    service = crawler_usecases.CrawlerAdminUsecase(request)._plan_service()
+
+    assert service.read_overrides is public_read
+    assert service.write_overrides is public_write
+    assert service.deep_merge is public_merge

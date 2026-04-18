@@ -67,6 +67,29 @@ def _patch_get_pool_503(monkeypatch):
     monkeypatch.setattr(uc, "_get_pool", _fake_get_pool)
 
 
+def _patch_public_runtime_boundary(
+    monkeypatch,
+    *,
+    read_overrides=lambda: {},
+    write_overrides=lambda _data: None,
+):
+    import services.crawler.usecases as uc
+    from services.crawler import admin_runtime_snapshot as crawler_admin_runtime_snapshot
+
+    monkeypatch.setattr(
+        uc,
+        "overrides_store",
+        lambda: SimpleNamespace(
+            read=read_overrides,
+            write=write_overrides,
+            deep_merge=crawler_admin_runtime_snapshot.deep_merge,
+            sanitize_ui_config_tree=crawler_admin_runtime_snapshot.sanitize_ui_config_tree,
+            default_config_from_env=crawler_admin_runtime_snapshot.default_config_from_env,
+            build_ui_config=crawler_admin_runtime_snapshot.build_ui_config,
+        ),
+    )
+
+
 @pytest.mark.asyncio
 async def test_usecase_status_query_run_delegate_via_admin_service_factory(monkeypatch: pytest.MonkeyPatch) -> None:
     import services.crawler.item_handlers as item_handlers
@@ -129,6 +152,9 @@ def test_plans_crud_apply_and_run_once_chain(client: TestClient, monkeypatch):
 
     calls: dict[str, Any] = {"ensure_default_plan": 0, "write_overrides": None}
 
+    def _write_overrides(data: dict[str, Any]):
+        calls["write_overrides"] = data
+
     async def _ensure_default_plan(_pool, name: str, defaults: dict[str, Any]):
         calls["ensure_default_plan"] += 1
         assert name
@@ -151,7 +177,11 @@ def test_plans_crud_apply_and_run_once_chain(client: TestClient, monkeypatch):
     monkeypatch.setattr(plan_store, "list_plans", _list_plans)
 
     # Make overrides deterministic
-    monkeypatch.setattr(uc, "_read_overrides", lambda: {"crawler": {"sources": ["sehuatang"]}, "planner": {"enabled": False}})
+    _patch_public_runtime_boundary(
+        monkeypatch,
+        read_overrides=lambda: {"crawler": {"sources": ["sehuatang"]}, "planner": {"enabled": False}},
+        write_overrides=_write_overrides,
+    )
 
     r = client.get("/admin/crawler/plans")
     assert r.status_code == 200
@@ -194,11 +224,6 @@ def test_plans_crud_apply_and_run_once_chain(client: TestClient, monkeypatch):
     assert body.get("error") is None
 
     # --- apply plan ---
-    def _write_overrides(data: dict[str, Any]):
-        calls["write_overrides"] = data
-
-    monkeypatch.setattr(uc, "_write_overrides", _write_overrides)
-
     # apply_plan reads plan by id; return a full plan shape
     async def _get_plan_for_apply(_pool, plan_id: str):
         assert plan_id == "p1"
