@@ -29,9 +29,10 @@ def test_routes_config_no_longer_owns_config_key_mapping_literal() -> None:
 
 
 def test_build_config_consumes_registry_defaults_for_known_drift_fields() -> None:
-    import admin.routes_config as routes_config
+    from services.admin_config.usecases import AdminConfigUsecase
 
-    config = routes_config._build_config(SimpleNamespace())
+    usecase = AdminConfigUsecase(settings_provider=lambda: SimpleNamespace())
+    config = usecase.config_builder(SimpleNamespace())
 
     assert config["forward"]["enabled"] == FIELD_REGISTRY["forward"]["enabled"].default
     assert config["hdhive"]["checkin_cron"] == FIELD_REGISTRY["hdhive"]["checkin_cron"].default
