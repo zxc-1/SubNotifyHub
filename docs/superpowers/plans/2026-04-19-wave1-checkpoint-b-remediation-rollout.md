@@ -26,7 +26,10 @@
 - Modify: `tests/unit/test_crawler_admin_chains_pr123.py`
 - Modify: `tests/unit/test_crawler_admin_handlers_pr10.py`
 - Modify: `tests/unit/test_crawler_runs_endpoints_pr2.py`
-- Create: `tests/unit/test_crawler_admin_handlers_pr10_*.py`
+- Create: `tests/unit/test_crawler_admin_handlers_pr10_plan.py`
+- Create: `tests/unit/test_crawler_admin_handlers_pr10_subscription.py`
+- Create: `tests/unit/test_crawler_admin_handlers_pr10_run.py`
+- Create: `tests/unit/test_crawler_admin_handlers_pr10_factory.py`
 
 ### Task 1: 修正 Admin Config notifier 真相源映射，别再围着 dead env key 打转
 
@@ -42,7 +45,7 @@
 - Test: `tests/property/test_unified_config_properties.py`
 - Test: `tests/unit/test_admin_config_usecases_pr4.py`
 
-- [ ] **Step 1: 写失败测试，锁 notifier 字段必须对齐运行时真实 Settings env key**
+- [ ] **Step 1: 写失败测试，锁 notifier 配置链路必须使用运行时真实字段名**
 
 ```python
 from services.admin_config.field_registry import FIELD_REGISTRY
@@ -56,6 +59,35 @@ def test_notifier_registry_uses_runtime_env_keys() -> None:
     assert notifier["notifier_require_all"].env_key == "NOTIFIER_SEND_REQUIRE_ALL"
     assert notifier["notifier_backoff_max"].env_key == "NOTIFIER_RETRY_BACKOFF_MAX_SEC"
     assert notifier["notifier_jitter"].env_key == "NOTIFIER_RETRY_JITTER_RATIO"
+
+
+def test_notifier_codec_reads_runtime_field_names() -> None:
+    settings = SimpleNamespace(
+        NOTIFIER_CHANNEL_TIMEOUT_SEC=17.5,
+        NOTIFIER_SEND_PARALLEL=True,
+        NOTIFIER_SEND_REQUIRE_ALL=False,
+        NOTIFIER_RETRY_BACKOFF_MAX_SEC=88.0,
+        NOTIFIER_RETRY_JITTER_RATIO=0.25,
+    )
+
+    codec = AdminConfigEnvCodec()
+    config = codec.build_public_config(settings, projection_fields={"notifier": (
+        "notifier_timeout",
+        "notifier_parallel",
+        "notifier_require_all",
+        "notifier_backoff_max",
+        "notifier_jitter",
+    )})
+
+    assert config["notifier"]["notifier_timeout"] == 17.5
+    assert config["notifier"]["notifier_parallel"] is True
+    assert config["notifier"]["notifier_require_all"] is False
+    assert config["notifier"]["notifier_backoff_max"] == 88.0
+    assert config["notifier"]["notifier_jitter"] == 0.25
+
+
+async def test_save_unified_config_writes_runtime_notifier_env_keys() -> None:
+    ...
 ```
 
 - [ ] **Step 2: 跑测试确认当前先红**
@@ -70,7 +102,7 @@ PYTHONPATH=. .venv/bin/python3.12 -m pytest -q \
 ```
 
 Expected:
-- FAIL，且失败点明确落在 notifier env key 漂移
+- FAIL，且失败点明确落在 `registry -> codec -> usecase/save` 链路仍使用错误 notifier env key
 
 - [ ] **Step 3: 写最小实现，修正 registry / codec / tests 契约**
 
@@ -109,7 +141,10 @@ git commit -m "fix(admin_config): 修正 notifier 配置真相源映射"
 - Modify: `tests/unit/test_crawler_admin_chains_pr123.py`
 - Modify: `tests/unit/test_crawler_admin_handlers_pr10.py`
 - Modify: `tests/unit/test_crawler_runs_endpoints_pr2.py`
-- Create: `tests/unit/test_crawler_admin_handlers_pr10_*.py`
+- Create: `tests/unit/test_crawler_admin_handlers_pr10_plan.py`
+- Create: `tests/unit/test_crawler_admin_handlers_pr10_subscription.py`
+- Create: `tests/unit/test_crawler_admin_handlers_pr10_run.py`
+- Create: `tests/unit/test_crawler_admin_handlers_pr10_factory.py`
 - Test: `tests/unit/crawler/test_crawler_usecases_config_migration.py`
 - Test: `tests/unit/test_crawler_admin_chains_pr123.py`
 - Test: `tests/unit/test_crawler_admin_handlers_pr10.py`
@@ -124,18 +159,32 @@ git commit -m "fix(admin_config): 修正 notifier 配置真相源映射"
   - `tests/unit/test_crawler_admin_chains_pr123.py`
   - `tests/unit/test_crawler_admin_handlers_pr10.py`
   - `tests/unit/test_crawler_runs_endpoints_pr2.py`
-  - `tests/unit/test_crawler_admin_handlers_pr10_*.py`
+  - `tests/unit/test_crawler_admin_handlers_pr10_plan.py`
+  - `tests/unit/test_crawler_admin_handlers_pr10_subscription.py`
+  - `tests/unit/test_crawler_admin_handlers_pr10_run.py`
+  - `tests/unit/test_crawler_admin_handlers_pr10_factory.py`
 - 不扩展生产代码写集
 
-- [ ] **Step 2: 写失败测试，锁 `test_crawler_admin_handlers_pr10.py` 不再继续突破 modularity 阈值**
+- [ ] **Step 2: 写失败测试，锁 Crawler handlers 测试必须通过真实 modularity 门禁**
 
 ```python
-from pathlib import Path
+import subprocess
+import sys
 
 
-def test_crawler_admin_handlers_pr10_file_stays_within_modularity_budget() -> None:
-    line_count = len(Path("tests/unit/test_crawler_admin_handlers_pr10.py").read_text(encoding="utf-8").splitlines())
-    assert line_count <= 1200
+def test_crawler_admin_handlers_tests_pass_modularity_gate() -> None:
+    cmd = [
+        sys.executable,
+        "-m",
+        "tools.check_modularity",
+        "--paths",
+        "tests/unit/crawler/test_crawler_usecases_config_migration.py",
+        "tests/unit/test_crawler_admin_chains_pr123.py",
+        "tests/unit/test_crawler_admin_handlers_pr10.py",
+        "tests/unit/test_crawler_runs_endpoints_pr2.py",
+    ]
+    result = subprocess.run(cmd, capture_output=True, text=True)
+    assert result.returncode == 0, result.stdout + result.stderr
 ```
 
 - [ ] **Step 3: 跑测试与 modularity 检查，确认当前先红**
@@ -156,13 +205,16 @@ PYTHONPATH=. .venv/bin/python3.12 -m tools.check_modularity --paths \
 ```
 
 Expected:
-- pytest 可能有通过有失败，但 modularity 当前因 `test_crawler_admin_handlers_pr10.py` 超线而 FAIL
+- FAIL，且 `tools.check_modularity` 当前因为 `test_crawler_admin_handlers_pr10.py` 超线而 FAIL
 
 - [ ] **Step 4: 写最小实现，拆分 `test_crawler_admin_handlers_pr10.py` 并保留当前行为锁**
 
 要求：
-- 只允许拆到 `tests/unit/test_crawler_admin_handlers_pr10_*.py`
-- 拆分按当前关注域进行，例如 `plan` / `subscription` / `run` / `factory`
+- 只允许拆到以下文件：
+  - `tests/unit/test_crawler_admin_handlers_pr10_plan.py`
+  - `tests/unit/test_crawler_admin_handlers_pr10_subscription.py`
+  - `tests/unit/test_crawler_admin_handlers_pr10_run.py`
+  - `tests/unit/test_crawler_admin_handlers_pr10_factory.py`
 - 原断言语义、mock seam、测试收集结果都必须保持
 - 只在必要范围修正 4 个已改测试文件的导入或共用 helper
 
@@ -175,13 +227,19 @@ PYTHONPATH=. .venv/bin/python3.12 -m pytest -q \
   tests/unit/crawler/test_crawler_usecases_config_migration.py \
   tests/unit/test_crawler_admin_chains_pr123.py \
   tests/unit/test_crawler_admin_handlers_pr10.py \
-  tests/unit/test_crawler_admin_handlers_pr10_*.py \
+  tests/unit/test_crawler_admin_handlers_pr10_plan.py \
+  tests/unit/test_crawler_admin_handlers_pr10_subscription.py \
+  tests/unit/test_crawler_admin_handlers_pr10_run.py \
+  tests/unit/test_crawler_admin_handlers_pr10_factory.py \
   tests/unit/test_crawler_runs_endpoints_pr2.py
 PYTHONPATH=. .venv/bin/python3.12 -m tools.check_modularity --paths \
   tests/unit/crawler/test_crawler_usecases_config_migration.py \
   tests/unit/test_crawler_admin_chains_pr123.py \
   tests/unit/test_crawler_admin_handlers_pr10.py \
-  tests/unit/test_crawler_admin_handlers_pr10_*.py \
+  tests/unit/test_crawler_admin_handlers_pr10_plan.py \
+  tests/unit/test_crawler_admin_handlers_pr10_subscription.py \
+  tests/unit/test_crawler_admin_handlers_pr10_run.py \
+  tests/unit/test_crawler_admin_handlers_pr10_factory.py \
   tests/unit/test_crawler_runs_endpoints_pr2.py
 ```
 
@@ -191,7 +249,7 @@ Expected:
 - [ ] **Step 6: 提交**
 
 ```bash
-git add docs/superpowers/plans/2026-04-13-crawler-admin-facade-followup-rollout.md tests/unit/crawler/test_crawler_usecases_config_migration.py tests/unit/test_crawler_admin_chains_pr123.py tests/unit/test_crawler_admin_handlers_pr10.py tests/unit/test_crawler_admin_handlers_pr10_*.py tests/unit/test_crawler_runs_endpoints_pr2.py
+git add docs/superpowers/plans/2026-04-13-crawler-admin-facade-followup-rollout.md tests/unit/crawler/test_crawler_usecases_config_migration.py tests/unit/test_crawler_admin_chains_pr123.py tests/unit/test_crawler_admin_handlers_pr10.py tests/unit/test_crawler_admin_handlers_pr10_plan.py tests/unit/test_crawler_admin_handlers_pr10_subscription.py tests/unit/test_crawler_admin_handlers_pr10_run.py tests/unit/test_crawler_admin_handlers_pr10_factory.py tests/unit/test_crawler_runs_endpoints_pr2.py
 git commit -m "test(crawler): 收口 checkpoint b 测试写集与门禁"
 ```
 
@@ -205,7 +263,10 @@ git commit -m "test(crawler): 收口 checkpoint b 测试写集与门禁"
 - Test: `tests/unit/crawler/test_crawler_usecases_config_migration.py`
 - Test: `tests/unit/test_crawler_admin_chains_pr123.py`
 - Test: `tests/unit/test_crawler_admin_handlers_pr10.py`
-- Test: `tests/unit/test_crawler_admin_handlers_pr10_*.py`
+- Test: `tests/unit/test_crawler_admin_handlers_pr10_plan.py`
+- Test: `tests/unit/test_crawler_admin_handlers_pr10_subscription.py`
+- Test: `tests/unit/test_crawler_admin_handlers_pr10_run.py`
+- Test: `tests/unit/test_crawler_admin_handlers_pr10_factory.py`
 - Test: `tests/unit/test_crawler_runs_endpoints_pr2.py`
 
 - [ ] **Step 1: 运行 remediation 子集测试，确认两条问题都已收口**
@@ -220,7 +281,10 @@ PYTHONPATH=. .venv/bin/python3.12 -m pytest -q \
   tests/unit/crawler/test_crawler_usecases_config_migration.py \
   tests/unit/test_crawler_admin_chains_pr123.py \
   tests/unit/test_crawler_admin_handlers_pr10.py \
-  tests/unit/test_crawler_admin_handlers_pr10_*.py \
+  tests/unit/test_crawler_admin_handlers_pr10_plan.py \
+  tests/unit/test_crawler_admin_handlers_pr10_subscription.py \
+  tests/unit/test_crawler_admin_handlers_pr10_run.py \
+  tests/unit/test_crawler_admin_handlers_pr10_factory.py \
   tests/unit/test_crawler_runs_endpoints_pr2.py
 ```
 
@@ -236,14 +300,25 @@ PYTHONPATH=. .venv/bin/python3.12 -m tools.check_modularity --paths \
   tests/unit/crawler/test_crawler_usecases_config_migration.py \
   tests/unit/test_crawler_admin_chains_pr123.py \
   tests/unit/test_crawler_admin_handlers_pr10.py \
-  tests/unit/test_crawler_admin_handlers_pr10_*.py \
+  tests/unit/test_crawler_admin_handlers_pr10_plan.py \
+  tests/unit/test_crawler_admin_handlers_pr10_subscription.py \
+  tests/unit/test_crawler_admin_handlers_pr10_run.py \
+  tests/unit/test_crawler_admin_handlers_pr10_factory.py \
   tests/unit/test_crawler_runs_endpoints_pr2.py
 ```
 
 Expected:
 - PASS
 
-- [ ] **Step 3: 跑本地完整门禁，确认当前已知阻断不再出现**
+- [ ] **Step 3: 更新旧 rollout plan 的勾选状态与 Checkpoint B 备注**
+
+要求：
+- 在 `docs/superpowers/plans/2026-04-13-crawler-admin-facade-followup-rollout.md` 中回填：
+  - 本次 remediation 接管了哪些测试文件
+  - modularity 拆分后的显式文件名
+  - 当前已完成 `Checkpoint B remediation` 的说明
+
+- [ ] **Step 4: 跑本地完整门禁，确认当前已知阻断不再出现**
 
 Run:
 
@@ -254,7 +329,14 @@ PYTHONPATH=. .venv/bin/python3.12 -m tools.run_guardrails --mode local
 Expected:
 - PASS
 
-- [ ] **Step 4: 提交**
+- [ ] **Step 5: 重新执行 Checkpoint B 的 spec review 与 code quality review**
+
+要求：
+- 以当前 remediation spec / plan 和实现结果为范围
+- 先做 spec review，再做 code quality review
+- 任一 reviewer 提出 blocker，都必须回到对应任务修正
+
+- [ ] **Step 6: 提交**
 
 ```bash
 git add docs/superpowers/plans/2026-04-13-crawler-admin-facade-followup-rollout.md
