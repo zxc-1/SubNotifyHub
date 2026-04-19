@@ -11,6 +11,7 @@ Tests for:
 import asyncio
 import importlib.util
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -35,63 +36,58 @@ class TestGetConfigEndpoint:
     @pytest.fixture
     def mock_settings(self):
         """Create a mock settings object."""
-        settings = MagicMock()
-        # Settings
-        settings.EMBY_BASE_URL = "http://emby.local:8096"
-        settings.EMBY_API_KEY = "test_api_key_12345678"
-        settings.EMBY_WAIT_FOR_IMAGE_ENABLED = True
-        settings.EMBY_WAIT_FOR_IMAGE_MAX_WAIT = 15
-        settings.TMDB_API_KEY = "tmdb_key_12345678"
-        settings.WEBHOOK_SECRET = "webhook_secret"
-        settings.WEBHOOK_ALLOWED_IPS = "127.0.0.1"
-        settings.WEBHOOK_TRUST_PROXY_HEADERS = False
-        # Notifier
-        settings.NOTIFIER_TYPES = "telegram"
-        settings.NOTIFIER_MAX_QUEUE_SIZE = 100
-        settings.NOTIFIER_WORKER_CONCURRENCY = 3
-        settings.NOTIFIER_TIMEOUT = 15.0
-        settings.NOTIFIER_ENQUEUE_TIMEOUT = 2.0
-        settings.NOTIFIER_PARALLEL = False
-        settings.NOTIFIER_REQUIRE_ALL = True
-        settings.NOTIFIER_DRY_RUN = False
-        settings.NOTIFIER_MAX_RETRY = 3
-        settings.NOTIFIER_RETRY_BACKOFF_BASE = 2.0
-        settings.NOTIFIER_RETRY_BACKOFF_MAX = 60.0
-        settings.NOTIFIER_RETRY_JITTER = 0.1
-        settings.NOTIFIER_AGGREGATE_WINDOW = 30.0
-        settings.NOTIFIER_AGGREGATE_MAX_ITEMS = 20
-        settings.EPISODE_DEDUP_STRATEGY = "series"
-        settings.DEDUP_TTL_SECONDS = 600
-        settings.DEDUP_MAX_SIZE = 5000
-        settings.DEDUP_PERSISTENT = False
-        # Telegram
-        settings.TG_BOT_TOKEN = "123456789:ABCdefGHIjklMNOpqrsTUVwxyz"
-        settings.TG_CHAT_ID = "-1001234567890"
-        settings.TG_BOT_MODE = "polling"
-        settings.TG_BOT_POLL_TIMEOUT = 25
-        settings.TG_BOT_INBOUND_ENABLED = True
-        settings.TG_BOT_OUTBOX_ENABLED = True
-        settings.TG_BOT_ALLOWED_USER_IDS = [123456789]
-        settings.TG_BOT_WEBHOOK_SECRET = "tg_webhook_secret"
-        # Cloud115
-        settings.CLOUD115_COOKIE = "cloud115_cookie_12345678"
-        settings.CLOUD115_QR_APP = "alipaymini"
-        settings.CLOUD115_DUP_MODE = "count"
-        settings.CLOUD115_DUP_WINDOW_MINUTES = 10
-        settings.CLOUD115_HEALTHCHECK_ENABLED = True
-        settings.CLOUD115_POLL_ON_SUBMIT = True
-        # Forward
-        settings.FORWARD_BRIDGE_ENABLED = True
-        settings.FORWARD_BRIDGE_SUB_CACHE_TTL = 600
-        settings.FORWARD_BRIDGE_DEBUG = False
-        settings.ENABLE_SEASON_FILTER = True
-        settings.FORWARD_BRIDGE_ALLOW_PUBLIC_NOTIFY = False
-        settings.FORWARD_BRIDGE_TOKEN = "forward_token"
-        settings.FORWARD_BRIDGE_ALLOW_NO_TOKEN = True
-        settings.MEDIAHELP_BASE = "http://mediahelp.local"
-        settings.MEDIAHELP_LOGIN_USERNAME = "admin"
-        settings.MEDIAHELP_LOGIN_PASSWORD = "password_12345678"
-        return settings
+        return SimpleNamespace(
+            EMBY_BASE_URL="http://emby.local:8096",
+            EMBY_API_KEY="test_api_key_12345678",
+            EMBY_WAIT_FOR_IMAGE_ENABLED=True,
+            EMBY_WAIT_FOR_IMAGE_MAX_WAIT=15,
+            TMDB_API_KEY="tmdb_key_12345678",
+            WEBHOOK_SECRET="webhook_secret",
+            WEBHOOK_ALLOWED_IPS="127.0.0.1",
+            WEBHOOK_TRUST_PROXY_HEADERS=False,
+            NOTIFIER_TYPES="telegram",
+            NOTIFIER_MAX_QUEUE_SIZE=100,
+            NOTIFIER_WORKER_CONCURRENCY=3,
+            NOTIFIER_CHANNEL_TIMEOUT_SEC=17.5,
+            NOTIFIER_ENQUEUE_TIMEOUT=2.0,
+            NOTIFIER_SEND_PARALLEL=True,
+            NOTIFIER_SEND_REQUIRE_ALL=False,
+            NOTIFIER_DRY_RUN=False,
+            NOTIFIER_MAX_RETRY=3,
+            NOTIFIER_RETRY_BACKOFF_BASE=2.0,
+            NOTIFIER_RETRY_BACKOFF_MAX_SEC=88.0,
+            NOTIFIER_RETRY_JITTER_RATIO=0.25,
+            NOTIFIER_AGGREGATE_WINDOW=30.0,
+            NOTIFIER_AGGREGATE_MAX_ITEMS=20,
+            EPISODE_DEDUP_STRATEGY="series",
+            DEDUP_TTL_SECONDS=600,
+            DEDUP_MAX_SIZE=5000,
+            DEDUP_PERSISTENT=False,
+            TG_BOT_TOKEN="123456789:ABCdefGHIjklMNOpqrsTUVwxyz",
+            TG_CHAT_ID="-1001234567890",
+            TG_BOT_MODE="polling",
+            TG_BOT_POLL_TIMEOUT=25,
+            TG_BOT_INBOUND_ENABLED=True,
+            TG_BOT_OUTBOX_ENABLED=True,
+            TG_BOT_ALLOWED_USER_IDS=[123456789],
+            TG_BOT_WEBHOOK_SECRET="tg_webhook_secret",
+            CLOUD115_COOKIE="cloud115_cookie_12345678",
+            CLOUD115_QR_APP="alipaymini",
+            CLOUD115_DUP_MODE="count",
+            CLOUD115_DUP_WINDOW_MINUTES=10,
+            CLOUD115_HEALTHCHECK_ENABLED=True,
+            CLOUD115_POLL_ON_SUBMIT=True,
+            FORWARD_BRIDGE_ENABLED=True,
+            FORWARD_BRIDGE_SUB_CACHE_TTL=600,
+            FORWARD_BRIDGE_DEBUG=False,
+            ENABLE_SEASON_FILTER=True,
+            FORWARD_BRIDGE_ALLOW_PUBLIC_NOTIFY=False,
+            FORWARD_BRIDGE_TOKEN="forward_token",
+            FORWARD_BRIDGE_ALLOW_NO_TOKEN=True,
+            MEDIAHELP_BASE="http://mediahelp.local",
+            MEDIAHELP_LOGIN_USERNAME="admin",
+            MEDIAHELP_LOGIN_PASSWORD="password_12345678",
+        )
 
     def test_get_config_returns_ok_true(self, mock_settings):
         """GET endpoint should return ok: true.
@@ -207,6 +203,22 @@ class TestGetConfigEndpoint:
             assert "tmdb_configured" in status
             assert "cloud115_configured" in status
             assert "forward_ok" in status
+
+    def test_get_config_reads_runtime_notifier_field_names(self, mock_settings):
+        with (
+            patch("admin.routes_config.get_settings", return_value=mock_settings),
+            patch("forward_bridge.http_client.have_token", return_value=False),
+        ):
+            from admin.routes_config import admin_config_all
+
+            result = run_async(admin_config_all(MagicMock(), user="admin"))
+
+            notifier = result["config"]["notifier"]
+            assert notifier["notifier_timeout"] == 17.5
+            assert notifier["notifier_parallel"] is True
+            assert notifier["notifier_require_all"] is False
+            assert notifier["notifier_backoff_max"] == 88.0
+            assert notifier["notifier_jitter"] == 0.25
 
 
 class TestPostConfigEndpoint:

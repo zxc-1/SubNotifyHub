@@ -5,6 +5,7 @@ from unittest.mock import AsyncMock
 
 import pytest
 
+from services.admin_config.env_codec import AdminConfigEnvCodec
 from services.admin_config.field_registry import build_env_key_mapping, resolve_restart_required_keys
 from services.admin_config.usecases import AdminConfigUsecase
 
@@ -116,6 +117,71 @@ async def test_save_unified_config_falls_back_to_apply_app_only_on_type_error() 
     assert result["ok"] is True
     assert result["restart_required_keys"] == ["EMBY_BASE_URL"]
     assert applied == [("app", ["EMBY_BASE_URL"]), ("app", None)]
+
+
+@pytest.mark.asyncio
+async def test_save_unified_config_writes_runtime_notifier_env_keys() -> None:
+    codec = AdminConfigEnvCodec()
+    updates: list[tuple[dict[str, str | None], bool]] = []
+    applied: list[tuple[object, list[str] | None]] = []
+
+    async def _apply_runtime_settings(app, changed_keys=None) -> None:
+        applied.append((app, None if changed_keys is None else list(changed_keys)))
+
+    uc = AdminConfigUsecase(
+        env_loader=lambda: {
+            "NOTIFIER_CHANNEL_TIMEOUT_SEC": "15.0",
+            "NOTIFIER_SEND_PARALLEL": "0",
+            "NOTIFIER_SEND_REQUIRE_ALL": "1",
+            "NOTIFIER_RETRY_BACKOFF_MAX_SEC": "60.0",
+            "NOTIFIER_RETRY_JITTER_RATIO": "0.1",
+        },
+        env_updater=lambda changes, verify: updates.append((dict(changes), bool(verify))) or True,
+        reload_settings_fn=lambda: None,
+        runtime_applicator=_apply_runtime_settings,
+        config_key_mapping=build_env_key_mapping(),
+        codec=codec,
+        inline_hint_checker=lambda value: False,
+        restart_keys_resolver=lambda changed_keys: [],
+    )
+
+    payload = {
+        "notifier": {
+            "notifier_timeout": 17.5,
+            "notifier_parallel": True,
+            "notifier_require_all": False,
+            "notifier_backoff_max": 88.0,
+            "notifier_jitter": 0.25,
+        }
+    }
+
+    result = await uc.save_unified_config(payload, app="app", user="admin")
+
+    assert result["ok"] is True
+    assert updates == [
+        (
+            {
+                "NOTIFIER_CHANNEL_TIMEOUT_SEC": "17.5",
+                "NOTIFIER_SEND_PARALLEL": "1",
+                "NOTIFIER_SEND_REQUIRE_ALL": "0",
+                "NOTIFIER_RETRY_BACKOFF_MAX_SEC": "88",
+                "NOTIFIER_RETRY_JITTER_RATIO": "0.25",
+            },
+            True,
+        )
+    ]
+    assert applied == [
+        (
+            "app",
+            [
+                "NOTIFIER_CHANNEL_TIMEOUT_SEC",
+                "NOTIFIER_SEND_PARALLEL",
+                "NOTIFIER_SEND_REQUIRE_ALL",
+                "NOTIFIER_RETRY_BACKOFF_MAX_SEC",
+                "NOTIFIER_RETRY_JITTER_RATIO",
+            ],
+        )
+    ]
 
 
 @pytest.mark.asyncio

@@ -18,9 +18,17 @@
 - Create: `services/crawler/usecase_runtime.py`
 - Create: `services/crawler/usecase_deps.py`
 - Create: `tests/unit/test_crawler_usecases_private_import_boundary.py`
+- Create: `tests/unit/test_crawler_admin_handlers_pr10_plan.py`
+- Create: `tests/unit/test_crawler_admin_handlers_pr10_subscription.py`
+- Create: `tests/unit/test_crawler_admin_handlers_pr10_run.py`
+- Create: `tests/unit/test_crawler_admin_handlers_pr10_factory.py`
 - Modify: `services/crawler/usecases.py`
 - Modify: `services/crawler/admin_runtime_snapshot.py`
 - Modify: `services/crawler/admin_service_factory.py`
+- Modify: `tests/unit/crawler/test_crawler_usecases_config_migration.py`
+- Modify: `tests/unit/test_crawler_admin_chains_pr123.py`
+- Modify: `tests/unit/test_crawler_admin_handlers_pr10.py`
+- Modify: `tests/unit/test_crawler_runs_endpoints_pr2.py`
 - Modify: `tests/unit/test_crawler_usecases_pr3.py`
 - Modify: `tests/unit/test_crawler_admin_factory_contract.py`
 - Modify: `tests/contract/test_crawler_admin_facade_contract.py`
@@ -97,8 +105,12 @@ git commit -m "refactor(crawler): 去除 usecases 私有符号耦合"
 - Create: `services/crawler/usecase_response.py`
 - Create: `services/crawler/usecase_runtime.py`
 - Modify: `services/crawler/usecases.py`
+- Modify: `tests/unit/test_crawler_admin_chains_pr123.py`
+- Modify: `tests/unit/test_crawler_runs_endpoints_pr2.py`
 - Test: `tests/contract/test_crawler_admin_facade_contract.py`
 - Test: `tests/unit/test_crawler_admin_factory_contract.py`
+- Test: `tests/unit/test_crawler_admin_chains_pr123.py`
+- Test: `tests/unit/test_crawler_runs_endpoints_pr2.py`
 
 - [ ] **Step 1: 写失败测试，锁 `usecases.py` 不再持有 `_resp_ok/_resp_err/_get_pool/_maybe_await`**
 
@@ -167,9 +179,20 @@ git commit -m "refactor(crawler): 拆分 admin facade runtime 与 response owner
 - Create: `services/crawler/usecase_deps.py`
 - Modify: `services/crawler/usecases.py`
 - Modify: `services/crawler/admin_service_factory.py`
+- Modify: `tests/unit/crawler/test_crawler_usecases_config_migration.py`
 - Modify: `tests/unit/test_crawler_admin_factory_contract.py`
+- Modify: `tests/unit/test_crawler_admin_handlers_pr10.py`
+- Create: `tests/unit/test_crawler_admin_handlers_pr10_plan.py`
+- Create: `tests/unit/test_crawler_admin_handlers_pr10_subscription.py`
+- Create: `tests/unit/test_crawler_admin_handlers_pr10_run.py`
+- Create: `tests/unit/test_crawler_admin_handlers_pr10_factory.py`
 - Test: `tests/unit/test_crawler_admin_factory_contract.py`
 - Test: `tests/unit/test_crawler_admin_handlers_pr10.py`
+- Test: `tests/unit/crawler/test_crawler_usecases_config_migration.py`
+- Test: `tests/unit/test_crawler_admin_handlers_pr10_plan.py`
+- Test: `tests/unit/test_crawler_admin_handlers_pr10_subscription.py`
+- Test: `tests/unit/test_crawler_admin_handlers_pr10_run.py`
+- Test: `tests/unit/test_crawler_admin_handlers_pr10_factory.py`
 
 - [ ] **Step 1: 写失败测试，锁 `usecases.py` 不再返回无类型 deps dict**
 
@@ -219,6 +242,11 @@ Run:
 PYTHONPATH=. .venv/bin/python3.12 -m pytest -q \
   tests/unit/test_crawler_admin_factory_contract.py \
   tests/unit/test_crawler_admin_handlers_pr10.py \
+  tests/unit/test_crawler_admin_handlers_pr10_plan.py \
+  tests/unit/test_crawler_admin_handlers_pr10_subscription.py \
+  tests/unit/test_crawler_admin_handlers_pr10_run.py \
+  tests/unit/test_crawler_admin_handlers_pr10_factory.py \
+  tests/unit/crawler/test_crawler_usecases_config_migration.py \
   tests/unit/test_crawler_usecases_pr3.py
 PYTHONPATH=. .venv/bin/python3.12 -m tools.check_modularity --paths \
   services/crawler/usecases.py \
@@ -233,6 +261,30 @@ Expected:
 - [ ] **Step 5: 提交**
 
 ```bash
-git add services/crawler/usecase_deps.py services/crawler/usecases.py services/crawler/admin_service_factory.py tests/unit/test_crawler_admin_factory_contract.py tests/unit/test_crawler_admin_handlers_pr10.py
+git add services/crawler/usecase_deps.py services/crawler/usecases.py services/crawler/admin_service_factory.py tests/unit/crawler/test_crawler_usecases_config_migration.py tests/unit/test_crawler_admin_factory_contract.py tests/unit/test_crawler_admin_handlers_pr10.py tests/unit/test_crawler_admin_handlers_pr10_plan.py tests/unit/test_crawler_admin_handlers_pr10_subscription.py tests/unit/test_crawler_admin_handlers_pr10_run.py tests/unit/test_crawler_admin_handlers_pr10_factory.py
 git commit -m "refactor(crawler): 用 typed deps 收口 admin facade"
 ```
+
+### Checkpoint B 显式测试边界补记
+
+**Task 2 / Task 3 关联测试写集：**
+- `tests/unit/crawler/test_crawler_usecases_config_migration.py`
+- `tests/unit/test_crawler_admin_chains_pr123.py`
+- `tests/unit/test_crawler_admin_handlers_pr10.py`
+- `tests/unit/test_crawler_runs_endpoints_pr2.py`
+
+**允许的 modularity 最小拆分落点：**
+- `tests/unit/test_crawler_admin_handlers_pr10_plan.py`
+- `tests/unit/test_crawler_admin_handlers_pr10_subscription.py`
+- `tests/unit/test_crawler_admin_handlers_pr10_run.py`
+- `tests/unit/test_crawler_admin_handlers_pr10_factory.py`
+
+要求：
+- 上述 4 个已修改测试文件属于本 rollout 的显式任务边界，不得再以“相关测试”概括带过。
+- 如果后续为通过 `tools.check_modularity` 必须拆分 `tests/unit/test_crawler_admin_handlers_pr10.py`，只能落到以上 4 个文件，且必须保持原断言语义、mock seam 与测试收集结果。
+
+**Checkpoint B remediation 状态：**
+- `2026-04-19` 已完成当前批次 remediation：
+  - `tests/unit/test_crawler_admin_handlers_pr10.py` 已按 `plan / subscription / run / factory` 4 个显式文件拆分
+  - remediation 子集 `pytest` 已保持 `93` 个测试项收集稳定
+  - `tools.check_modularity` 与 `tools.run_guardrails --mode local` 已恢复通过
