@@ -15,6 +15,16 @@ def test_admin_config_usecase_exposes_pr4_methods() -> None:
     assert callable(getattr(AdminConfigUsecase, "save_unified_config", None))
 
 
+def test_resolve_restart_required_keys_excludes_runtime_notifier_retry_tuning() -> None:
+    assert resolve_restart_required_keys(
+        [
+            "NOTIFIER_RETRY_BACKOFF_MAX_SEC",
+            "NOTIFIER_RETRY_JITTER_RATIO",
+            "EPISODE_DEDUP_STRATEGY",
+        ]
+    ) == ["EPISODE_DEDUP_STRATEGY"]
+
+
 @pytest.mark.asyncio
 async def test_build_unified_config_includes_hdhive_next_run() -> None:
     settings = SimpleNamespace()
