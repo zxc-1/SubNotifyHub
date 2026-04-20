@@ -219,6 +219,218 @@ def test_notification_worker_enqueue_delegates_to_new_helper_chain(monkeypatch) 
     assert calls == ["build", "reserve", "persist", "finalize:True"]
 
 
+def test_notification_worker_build_worker_state_delegates_to_context_owner(monkeypatch) -> None:
+    from notifier import worker_context
+
+    worker = NotificationWorker(handler=lambda payload: None)  # type: ignore[arg-type]
+    called: dict[str, object] = {}
+
+    def fake_build(payload):  # type: ignore[no-untyped-def]
+        called["payload"] = payload
+        return "state"
+
+    monkeypatch.setattr(worker_context, "build_worker_state", fake_build)
+
+    assert worker.build_worker_state({"event": "demo"}) == "state"
+    assert called == {"payload": {"event": "demo"}}
+
+
+def test_worker_context_build_worker_state_keeps_trace_kind_and_dedup_fields(monkeypatch) -> None:
+    from notifier import worker_context
+
+    monkeypatch.setattr(worker_context, "get_trace_id", lambda: "trace-cv")
+    monkeypatch.setattr(worker_context, "get_kind", lambda: "kind-cv")
+    monkeypatch.setattr(
+        worker_context,
+        "compute_enqueue_dedup",
+        lambda payload, *, episode_strategy: ("dedup-1", "library.new", "sig-1"),  # type: ignore[no-untyped-def]
+    )
+
+    state = worker_context.build_worker_state({"event": "demo"})
+
+    assert state.trace_id == "trace-cv"
+    assert state.kind == "kind-cv"
+    assert state.envelope is not None
+    assert state.envelope.trace_id == "trace-cv"
+    assert state.envelope.kind == "kind-cv"
+    assert state.envelope.dedup_key == "dedup-1"
+    assert state.envelope.event == "library.new"
+    assert state.envelope.media_sig == "sig-1"
+    assert state.dedup_key == "dedup-1"
+    assert state.event == "library.new"
+    assert state.media_sig == "sig-1"
+
+
+def test_notification_worker_start_delegates_to_lifecycle_owner(monkeypatch) -> None:
+    from notifier import worker_lifecycle
+
+    worker = NotificationWorker(handler=lambda payload: None)  # type: ignore[arg-type]
+    called: dict[str, object] = {}
+
+    async def fake_start(worker_arg):  # type: ignore[no-untyped-def]
+        called["worker"] = worker_arg
+
+    monkeypatch.setattr(worker_lifecycle, "start", fake_start)
+
+    asyncio.run(worker.start())
+
+    assert called == {"worker": worker}
+
+
+@pytest.mark.asyncio
+async def test_worker_lifecycle_start_prunes_deadletters_and_spawns_workers(monkeypatch) -> None:
+    from notifier import worker_lifecycle
+
+    calls: list[str] = []
+
+    async def fake_run_loop(_worker_id: int) -> None:
+        return None
+
+    class _DummyTask:
+        def done(self) -> bool:
+            return False
+
+    def fake_create_task_logged(coro, *, name, log):  # type: ignore[no-untyped-def]
+        del log
+        calls.append(name)
+        coro.close()
+        return _DummyTask()
+
+    monkeypatch.setattr(worker_lifecycle, "prune_deadletter_files", lambda: calls.append("prune"))
+    monkeypatch.setattr(worker_lifecycle, "create_task_logged", fake_create_task_logged)
+    monkeypatch.setattr(worker_lifecycle, "get_settings", lambda: SimpleNamespace(NOTIFIER_WORKER_CONCURRENCY=2))
+
+    worker = SimpleNamespace(
+        _workers=[],
+        _stopped=True,
+        _queue=SimpleNamespace(maxsize=8),
+        _run_loop=fake_run_loop,
+    )
+
+    await worker_lifecycle.start(worker)
+
+    assert worker._stopped is False
+    assert len(worker._workers) == 2
+    assert calls == ["prune", "notifier-worker-0", "notifier-worker-1"]
+
+
+def test_notification_worker_stop_delegates_to_lifecycle_owner(monkeypatch) -> None:
+    from notifier import worker_lifecycle
+
+    worker = NotificationWorker(handler=lambda payload: None)  # type: ignore[arg-type]
+    called: dict[str, object] = {}
+
+    async def fake_stop(worker_arg):  # type: ignore[no-untyped-def]
+        called["worker"] = worker_arg
+
+    monkeypatch.setattr(worker_lifecycle, "stop", fake_stop)
+
+    asyncio.run(worker.stop())
+
+    assert called == {"worker": worker}
+
+
+@pytest.mark.asyncio
+async def test_worker_lifecycle_stop_cancels_workers_when_queue_full_and_cleans_delayed_tasks() -> None:
+    from notifier import worker_lifecycle
+
+    class _QueueFullStub:
+        def put_nowait(self, _item) -> None:
+            raise asyncio.QueueFull
+
+        async def put(self, _item) -> None:
+            raise RuntimeError("queue full")
+
+    worker_task = asyncio.create_task(asyncio.sleep(60))
+    delayed_task = asyncio.create_task(asyncio.sleep(60))
+    worker = SimpleNamespace(
+        _stopped=False,
+        _queue=_QueueFullStub(),
+        _sentinel=object(),
+        _workers=[worker_task],
+        _delayed_tasks={delayed_task},
+    )
+
+    await worker_lifecycle.stop(worker)
+
+    assert worker._stopped is True
+    assert worker._workers == []
+    assert worker._delayed_tasks == set()
+    assert worker_task.cancelled()
+    assert delayed_task.cancelled()
+
+
+@pytest.mark.asyncio
+async def test_notification_worker_enqueue_with_backpressure_writes_deadletter_when_no_wait(monkeypatch) -> None:
+    from notifier.worker_types import TaskEnvelope
+
+    worker = NotificationWorker(handler=lambda payload: None)  # type: ignore[arg-type]
+    env = TaskEnvelope(payload={"event": "demo"}, trace_id="trace-1", kind="kind-1")
+    deadletters: list[tuple[str, TaskEnvelope]] = []
+
+    class _QueueFullStub:
+        def put_nowait(self, _item) -> None:
+            raise asyncio.QueueFull
+
+        def qsize(self) -> int:
+            return 3
+
+        maxsize = 3
+
+    async def fake_write_deadletter_async(*, reason, env, exc=None):  # type: ignore[no-untyped-def]
+        del exc
+        deadletters.append((reason, env))
+
+    monkeypatch.setattr(worker, "_queue", _QueueFullStub())
+    monkeypatch.setattr("notifier.worker.get_settings", lambda: SimpleNamespace(NOTIFIER_ENQUEUE_TIMEOUT=0))
+    monkeypatch.setattr("notifier.worker.write_deadletter_async", fake_write_deadletter_async)
+
+    result, success = await worker._enqueue_with_backpressure(env)
+
+    assert success is False
+    assert result.ok is False
+    assert result.status == EnqueueStatus.QUEUE_FULL
+    assert result.reason == "queue_full_no_wait"
+    assert deadletters == [("queue_full_no_wait", env)]
+
+
+@pytest.mark.asyncio
+async def test_notification_worker_enqueue_with_backpressure_writes_deadletter_when_wait_times_out(monkeypatch) -> None:
+    from notifier.worker_types import TaskEnvelope
+
+    worker = NotificationWorker(handler=lambda payload: None)  # type: ignore[arg-type]
+    env = TaskEnvelope(payload={"event": "demo"}, trace_id="trace-1", kind="kind-1")
+    deadletters: list[tuple[str, TaskEnvelope]] = []
+
+    class _QueueTimeoutStub:
+        def put_nowait(self, _item) -> None:
+            raise asyncio.QueueFull
+
+        async def put(self, _item) -> None:
+            await asyncio.sleep(60)
+
+        def qsize(self) -> int:
+            return 3
+
+        maxsize = 3
+
+    async def fake_write_deadletter_async(*, reason, env, exc=None):  # type: ignore[no-untyped-def]
+        del exc
+        deadletters.append((reason, env))
+
+    monkeypatch.setattr(worker, "_queue", _QueueTimeoutStub())
+    monkeypatch.setattr("notifier.worker.get_settings", lambda: SimpleNamespace(NOTIFIER_ENQUEUE_TIMEOUT=0.01))
+    monkeypatch.setattr("notifier.worker.write_deadletter_async", fake_write_deadletter_async)
+
+    result, success = await worker._enqueue_with_backpressure(env)
+
+    assert success is False
+    assert result.ok is False
+    assert result.status == EnqueueStatus.QUEUE_FULL
+    assert result.reason == "queue_full_timeout"
+    assert deadletters == [("queue_full_timeout", env)]
+
+
 def test_notification_worker_run_loop_delegates_to_new_helper_chain(monkeypatch) -> None:
     worker = NotificationWorker(handler=lambda payload: None)  # type: ignore[arg-type]
     calls: list[str] = []

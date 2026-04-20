@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import time
 from typing import Any, Optional
 
 from core.logging import get_biz_logger
@@ -8,23 +7,6 @@ from notifier.worker_types import NotifierWorkerState
 from ports.worker import EnqueueResult, EnqueueStatus
 
 biz = get_biz_logger(__name__)
-
-
-def build_worker_state(worker, payload: Any) -> NotifierWorkerState:
-    created_at = time.monotonic()
-    trace_id, kind = worker._inherit_context(payload)
-    envelope = worker._prepare_task_envelope(payload, trace_id=trace_id, kind=kind, created_at=created_at)
-    dedup_key, event, media_sig = worker._attach_enqueue_dedup(envelope, payload, kind)
-    return NotifierWorkerState(
-        payload=payload,
-        trace_id=trace_id,
-        kind=kind,
-        created_at=created_at,
-        envelope=envelope,
-        dedup_key=dedup_key,
-        event=event,
-        media_sig=media_sig,
-    )
 
 
 async def reserve_enqueue_dedup(worker, state: NotifierWorkerState) -> Optional[EnqueueResult]:

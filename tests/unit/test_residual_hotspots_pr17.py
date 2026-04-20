@@ -19,7 +19,7 @@ def test_pr17_residual_hotspot_modules_are_importable() -> None:
         store_subscription_ops,
     )
     from integrations.share115 import share115_resolve_helpers
-    from notifier import worker_enqueue_flow, worker_runtime_flow
+    from notifier import worker_context, worker_enqueue_flow, worker_lifecycle, worker_runtime_flow
     from notifier.service import enrich_covers_local_ops, enrich_covers_probe_ops, enrich_covers_remote_ops
 
     assert parser_subject_ops is not None
@@ -32,7 +32,9 @@ def test_pr17_residual_hotspot_modules_are_importable() -> None:
     assert store_seen_auto_ops is not None
     assert store_snapshot_ops is not None
     assert share115_resolve_helpers is not None
+    assert worker_context is not None
     assert worker_enqueue_flow is not None
+    assert worker_lifecycle is not None
     assert worker_runtime_flow is not None
     assert enrich_covers_local_ops is not None
     assert enrich_covers_remote_ops is not None

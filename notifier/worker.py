@@ -4,17 +4,15 @@ import asyncio
 import time
 from typing import Any, List, Optional
 
-from core.logging import get_biz_logger, get_kind, get_trace_id, set_kind, set_trace_id
+from core.logging import get_biz_logger, set_kind, set_trace_id
 from core.task_registry import create_task_logged
-from domain.models import NotificationContent
-from notifier.dedup_key import compute_enqueue_dedup
-from notifier.worker_deadletter import prune_deadletter_files, write_deadletter_async
+from notifier.worker_deadletter import write_deadletter_async
 from notifier.worker_retry import compute_backoff_seconds, get_retry_after_seconds
 from notifier.worker_types import Handler, NotifierWorkerState, TaskEnvelope
 from ports.worker import EnqueueResult, EnqueueStatus
 from settings.runtime import get_settings
 
-from . import worker_enqueue_flow, worker_runtime_flow
+from . import worker_context, worker_enqueue_flow, worker_lifecycle, worker_runtime_flow
 from .dedup import Deduper
 from .errors import categorize_exc
 from .metrics import metrics
@@ -75,164 +73,7 @@ class NotificationWorker:
 
     # ---------------------- 生命周期 ----------------------
 
-    async def start(self) -> None:
-        if self._workers:
-            return
-        self._stopped = False
-
-        with biz.entry(domain="通知Worker", action="启动", group_title="通知 Worker 启动"):
-            biz.step("清理死信文件", i=1, total=3)
-            # Best-effort: prune dead-letter files on startup (retention/cap).
-            try:
-                await asyncio.to_thread(prune_deadletter_files)
-                biz.ok("✅ 死信文件清理完成：已按保留策略清理旧死信文件。无需操作。")
-            except (OSError, RuntimeError) as e:
-                biz.warn(
-                    "⚠️ 死信文件清理失败：本次启动将跳过清理（不影响推送）。建议检查死信目录权限/磁盘状态。",
-                    stage="worker_start",
-                    错误=type(e).__name__,
-                    原因=str(e)[:100],
-                )
-
-            biz.step("初始化 Worker 池", i=2, total=3)
-            concurrency = get_settings().NOTIFIER_WORKER_CONCURRENCY
-            biz.detail("Worker 配置已加载", stage="worker_start", concurrency=concurrency, max_queue=self._queue.maxsize)
-
-            biz.step("启动 Worker 协程", i=3, total=3)
-            for i in range(concurrency):
-                task = create_task_logged(
-                    self._run_loop(i),
-                    name=f"notifier-worker-{i}",
-                    log=biz,
-                )
-                self._workers.append(task)
-            biz.ok(f"✅ Worker 启动成功：已启动 {concurrency} 个消费者协程。无需操作。")
-
-    async def stop(self) -> None:
-        if self._stopped:
-            return
-        self._stopped = True
-
-        with biz.entry(domain="通知Worker", action="停止", group_title="通知 Worker 停止"):
-            biz.step("发送停止信号", i=1, total=3)
-            # 为每个 worker 投递一个哨兵，优先 non-blocking。
-            # 队列满时若直接 await put() 可能导致 shutdown 卡死。
-            sentinel_sent = 0
-            for _ in self._workers:
-                try:
-                    self._queue.put_nowait(self._sentinel)
-                    sentinel_sent += 1
-                    continue
-                except asyncio.QueueFull:
-                    pass
-
-                # 兜底：给一次短超时机会；再失败就取消 worker（宁可不优雅也不能卡死）
-                try:
-                    await asyncio.wait_for(self._queue.put(self._sentinel), timeout=1.0)
-                    sentinel_sent += 1
-                except Exception:
-                    biz.warn(
-                        "⚠️ Worker 停止降级：队列已满无法投递停止信号，将强制取消 Worker。建议检查队列堆积原因或提高队列容量。",
-                        stage="worker_stop",
-                        原因="queue_full_stop",
-                    )
-                    for t in self._workers:
-                        t.cancel()
-                    break
-
-            biz.detail("已发送停止信号", stage="worker_stop", sent=sentinel_sent, total=len(self._workers))
-
-            biz.step("清理延迟重试任务", i=2, total=3)
-            # Cancel any pending delayed-retry tasks (sleep+requeue) so shutdown won't leak.
-            try:
-                delayed_count = len(getattr(self, "_delayed_tasks", set()))
-                for t in list(getattr(self, "_delayed_tasks", set())):
-                    try:
-                        t.cancel()
-                    except (RuntimeError, ValueError):
-                        pass
-                if getattr(self, "_delayed_tasks", None):
-                    await asyncio.gather(*list(self._delayed_tasks), return_exceptions=True)
-                    self._delayed_tasks.clear()
-                if delayed_count > 0:
-                    biz.ok(f"✅ 延迟任务清理完成：已取消并回收 {delayed_count} 个延迟重试任务。无需操作。")
-            except (RuntimeError, ValueError) as e:
-                biz.warn(
-                    "⚠️ 清理延迟任务失败：部分延迟重试任务可能未释放（不影响本次停止）。建议检查事件循环状态/任务取消情况。",
-                    stage="worker_stop",
-                    错误=type(e).__name__,
-                    原因=str(e)[:100],
-                )
-
-            biz.step("等待 Worker 退出", i=3, total=3)
-            await asyncio.gather(*self._workers, return_exceptions=True)
-            worker_count = len(self._workers)
-            self._workers.clear()
-            biz.ok(f"✅ Worker 停止完成：已停止 {worker_count} 个 Worker 协程。无需操作。")
-
     # ---------------------- 任务入口 ----------------------
-
-    def _inherit_context(self, payload: Any) -> tuple[str, str]:
-        """Derive (trace_id, kind) for this task.
-
-        Priority:
-          1) explicit payload fields (_trace_id/_kind) when payload is dict
-          2) current contextvars (request/user context)
-        """
-        tid = ""
-        k = ""
-        if isinstance(payload, dict):
-            tid = str(payload.get("_trace_id") or "")
-            k = str(payload.get("_kind") or "")
-        if not tid:
-            tid = str(get_trace_id() or "")
-        if not k:
-            k = str(get_kind() or "")
-        return tid, k
-
-    def _prepare_task_envelope(self, payload: Any, *, trace_id: str, kind: str, created_at: float) -> TaskEnvelope:
-        if isinstance(payload, dict):
-            payload.setdefault("_trace_id", trace_id)
-            payload.setdefault("_kind", kind)
-        return TaskEnvelope(payload=payload, trace_id=trace_id, kind=kind, created_at=created_at)
-
-    def _first_payload_line(self, payload: Any) -> str:
-        if not isinstance(payload, NotificationContent) or not getattr(payload, "text", None):
-            return ""
-        first = (str(getattr(payload, "text", "") or "").splitlines()[0]).strip()
-        return first[:120] + "…" if len(first) > 120 else first
-
-    def _attach_enqueue_dedup(self, env: TaskEnvelope, payload: Any, kind: str) -> tuple[str, str, str]:
-        key = ""
-        event = ""
-        media_sig = ""
-        try:
-            key, event, media_sig = compute_enqueue_dedup(
-                payload,
-                episode_strategy=str(get_settings().EPISODE_DEDUP_STRATEGY or "default"),
-            )
-        except (ValueError, TypeError, AttributeError, KeyError):
-            biz.warn(
-                "⚠️ 构建入队去重键失败：payload 格式异常或缺少必要字段，任务将继续入队但可能产生重复通知。建议检查上游事件 payload 字段与类型。",
-                payload_type=type(payload).__name__,
-                reason="enqueue_dedup_key_build_failed",
-            )
-        env.dedup_key = str(key or "")
-        env.media_sig = str(media_sig or "")
-        env.event = str(event or "")
-        try:
-            if key and isinstance(payload, NotificationContent):
-                biz.detail(
-                    "dedup_key 已构建",
-                    kind=kind,
-                    event=event,
-                    media_sig=media_sig,
-                    key=key,
-                    first=self._first_payload_line(payload),
-                )
-        except (AttributeError, TypeError, IndexError):
-            pass
-        return key, event, media_sig
 
     async def _reserve_enqueue_dedup(
         self,
@@ -254,7 +95,7 @@ class NotificationWorker:
                             key=key,
                             event=event,
                             media_sig=media_sig,
-                            first=self._first_payload_line(payload),
+                            first=worker_context.first_payload_line(payload),
                         )
                     except (AttributeError, TypeError, IndexError):
                         biz.detail("重复任务已丢弃", key=key)
@@ -338,21 +179,14 @@ class NotificationWorker:
             )
             return EnqueueResult.fail(status=EnqueueStatus.QUEUE_FULL, reason="queue_full_timeout"), False
 
+    def start(self):
+        return worker_lifecycle.start(self)
+
+    def stop(self):
+        return worker_lifecycle.stop(self)
+
     def build_worker_state(self, payload: Any) -> NotifierWorkerState:
-        created_at = time.monotonic()
-        trace_id, kind = self._inherit_context(payload)
-        envelope = self._prepare_task_envelope(payload, trace_id=trace_id, kind=kind, created_at=created_at)
-        dedup_key, event, media_sig = self._attach_enqueue_dedup(envelope, payload, kind)
-        return NotifierWorkerState(
-            payload=payload,
-            trace_id=trace_id,
-            kind=kind,
-            created_at=created_at,
-            envelope=envelope,
-            dedup_key=dedup_key,
-            event=event,
-            media_sig=media_sig,
-        )
+        return worker_context.build_worker_state(payload)
 
     async def reserve_enqueue_dedup(self, state: NotifierWorkerState) -> Optional[EnqueueResult]:
         return await self._reserve_enqueue_dedup(
