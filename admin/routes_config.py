@@ -89,7 +89,7 @@ def _parse_hdhive_accounts_raw(raw: str) -> list[dict]:
 
     try:
         data = json.loads(raw0)
-    except Exception as e:
+    except json.JSONDecodeError as e:
         logger.warn_once(
             "⚠️ HDHive 多账号解析失败：HDHIVE_ACCOUNTS 不是合法 JSON，将按未配置处理（仅支持多账号；这会导致签到无法运行）。建议：检查是否是 JSON 数组格式。",
             key="admin:hdhive_accounts_parse_error",
@@ -147,7 +147,8 @@ def _hdhive_accounts_for_ui(settings: Any) -> list[dict]:
         item = {"username": u, "remark": remark, "has_password": bool(p)}
         try:
             lc = kv_cache_get_json(f"hdhive:checkin:last:{u}")
-        except Exception:
+        except Exception as e:
+            logger.detail(f"读取 HDHive 最近签到缓存失败（按未签到处理） - 用户名={u}, 原因={type(e).__name__}")
             lc = None
         if isinstance(lc, dict) and lc:
             # best-effort: include last check-in info for UI
@@ -301,7 +302,12 @@ async def admin_config_all(request: Request, user: str = Depends(get_admin_user)
 async def save_admin_config(request: Request, user: str = Depends(get_admin_user)) -> Dict[str, Any]:
     """Persist unified config changes into .env and hot-reload runtime."""
 
-    payload = await request.json()
+    try:
+        payload = await request.json()
+    except ValueError as e:
+        raise _routes_base.HTTPException(status_code=400, detail="请求体必须是 JSON 对象") from e
+    if not isinstance(payload, dict):
+        raise _routes_base.HTTPException(status_code=400, detail="请求体必须是 JSON 对象")
     return await _build_admin_config_usecase().save_unified_config(payload, app=getattr(request, "app", None), user=user)
 
 
@@ -313,9 +319,11 @@ admin_config_save = save_admin_config
 async def test_emby_connection(request: Request, user: str = Depends(get_admin_user)) -> Dict[str, Any]:
     try:
         payload = await request.json()
-    except Exception:
-        payload = None
-    body = payload if isinstance(payload, dict) else {}
+    except ValueError as e:
+        raise _routes_base.HTTPException(status_code=400, detail="请求体必须是 JSON 对象") from e
+    if not isinstance(payload, dict):
+        raise _routes_base.HTTPException(status_code=400, detail="请求体必须是 JSON 对象")
+    body = payload
     url = str(body.get("url") or "").strip().rstrip("/")
     key = str(body.get("key") or "").strip()
     if not url or not key:

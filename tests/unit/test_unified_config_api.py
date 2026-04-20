@@ -361,6 +361,28 @@ def test_admin_config_env_codec_mask_env_mapping_masks_sensitive_env_keys() -> N
     assert "****" in masked["TG_BOT_TOKEN"]
 
 
+def test_admin_config_env_codec_int_list_only_falls_back_for_json_decode_error() -> None:
+    import services.admin_config.env_codec as env_codec
+    from services.admin_config.env_codec import AdminConfigEnvCodec
+
+    codec = AdminConfigEnvCodec()
+
+    with patch.object(env_codec.json, "loads", side_effect=RuntimeError("boom")):
+        with pytest.raises(RuntimeError, match="boom"):
+            codec.decode_list_value("[1,2]", env_key="TG_BOT_ALLOWED_USER_IDS")
+
+
+def test_admin_config_env_codec_string_list_only_falls_back_for_json_decode_error() -> None:
+    import services.admin_config.env_codec as env_codec
+    from services.admin_config.env_codec import AdminConfigEnvCodec
+
+    codec = AdminConfigEnvCodec()
+
+    with patch.object(env_codec.json, "loads", side_effect=RuntimeError("boom")):
+        with pytest.raises(RuntimeError, match="boom"):
+            codec.decode_list_value("[\"a\",\"b\"]", env_key="WEBHOOK_ALLOWED_IPS")
+
+
 def test_build_admin_config_usecase_injects_admin_env_codec(monkeypatch: pytest.MonkeyPatch) -> None:
     import admin.routes_config as routes_config
 

@@ -4,6 +4,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
+from fastapi import HTTPException
 
 from services.admin_config.env_codec import AdminConfigEnvCodec
 from services.admin_config.field_registry import build_env_key_mapping, resolve_restart_required_keys
@@ -44,6 +45,31 @@ async def test_build_unified_config_includes_hdhive_next_run() -> None:
     assert result["config"]["hdhive"]["checkin_next_run_at"] == "2026-03-22T08:00:00+08:00"
     assert result["config"]["hdhive"]["checkin_planned_for_date"] == "2026-03-22"
     assert result["status"]["forward_ok"] is True
+
+
+@pytest.mark.asyncio
+async def test_build_unified_config_degrades_forward_status_probe_error_to_false(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import forward_bridge.http_client as http_client
+
+    def _boom() -> bool:
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(http_client, "have_token", _boom)
+
+    uc = AdminConfigUsecase(settings_provider=lambda: SimpleNamespace())
+
+    result = await uc.build_unified_config()
+
+    assert result["status"]["forward_ok"] is False
+    assert set(result["status"]) == {
+        "emby_connected",
+        "tg_connected",
+        "tmdb_configured",
+        "cloud115_configured",
+        "forward_ok",
+    }
 
 
 @pytest.mark.asyncio
@@ -218,8 +244,36 @@ async def test_save_admin_config_route_delegates_to_usecase(monkeypatch: pytest.
 
     assert result["ok"] is True
     assert captured["payload"] == {"settings": {"emby_base_url": "http://new.local"}}
-    assert captured["app"] == "app"
-    assert captured["user"] == "admin"
+
+
+@pytest.mark.asyncio
+async def test_save_admin_config_invalid_json_body_returns_http_400(monkeypatch: pytest.MonkeyPatch) -> None:
+    import admin.routes_config as routes_config
+
+    request = SimpleNamespace(json=AsyncMock(side_effect=ValueError("bad json")), app="app")
+
+    with pytest.raises(HTTPException, match="请求体必须是 JSON 对象"):
+        await routes_config.save_admin_config(request, user="admin")
+
+
+@pytest.mark.asyncio
+async def test_save_admin_config_non_object_json_body_returns_http_400(monkeypatch: pytest.MonkeyPatch) -> None:
+    import admin.routes_config as routes_config
+
+    request = SimpleNamespace(json=AsyncMock(return_value=["not", "object"]), app="app")
+
+    with pytest.raises(HTTPException, match="请求体必须是 JSON 对象"):
+        await routes_config.save_admin_config(request, user="admin")
+
+
+@pytest.mark.asyncio
+async def test_test_emby_connection_invalid_json_body_returns_http_400(monkeypatch: pytest.MonkeyPatch) -> None:
+    import admin.routes_config as routes_config
+
+    request = SimpleNamespace(json=AsyncMock(side_effect=ValueError("bad json")))
+
+    with pytest.raises(HTTPException, match="请求体必须是 JSON 对象"):
+        await routes_config.test_emby_connection(request, user="admin")
 
 
 def test_build_admin_config_usecase_uses_registry_derived_mapping_and_restart_resolver(

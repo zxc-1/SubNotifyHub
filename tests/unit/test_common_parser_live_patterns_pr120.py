@@ -63,3 +63,11 @@ def test_parser_source_does_not_keep_static_pattern_imports() -> None:
     source = MODULE_PATH.read_text(encoding="utf-8")
 
     assert "from .patterns import TMDB_EXPLICIT_RE, TMDB_RE, URL_RE" not in source
+
+
+def test_parser_share_source_does_not_keep_broad_exception_for_pure_cleanup_paths() -> None:
+    source = (Path(__file__).resolve().parents[2] / "tg_bot/common/parser_share.py").read_text(encoding="utf-8")
+
+    assert "except Exception:\n        biz.detail(\n            \"ℹ️ HTML 实体解码失败" not in source
+    assert "except Exception:\n        biz.detail(\n            \"ℹ️ 分享链接包装符清理失败" not in source
+    assert "except Exception:\n        biz.detail(\n            \"ℹ️ 分享链接尾部清理失败" not in source

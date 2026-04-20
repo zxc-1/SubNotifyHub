@@ -90,26 +90,12 @@ def _unwrap_115_login_redirect(u: str) -> str:  # noqa: C901  # modularity: igno
         return ""
     # Unwrap up to a few layers to avoid infinite loops on malformed inputs.
     for _ in range(5):
-        try:
-            p = urlparse(s)
-        except Exception:
-            biz.detail(
-                "ℹ️ URL 解析失败：无法解析 115 登录重定向 URL。可能原因：URL 格式不正确。影响：将使用原始 URL",
-                exc_info=True,
-            )
-            break
+        p = urlparse(s)
         host = (p.netloc or "").lower().strip()
         path = (p.path or "").lower().strip()
         if host.endswith("hnpassportapi.115.com") and "authtoken" in path:
-            try:
-                q = parse_qs(p.query or "")
-                goto = (q.get("goto") or [""])[0]
-            except Exception:
-                biz.detail(
-                    "ℹ️ 解析 goto 参数失败：无法从 URL 查询字符串中提取重定向目标。可能原因：查询字符串格式异常。影响：将停止解包",
-                    exc_info=True,
-                )
-                goto = ""
+            q = parse_qs(p.query or "")
+            goto = (q.get("goto") or [""])[0]
             if not goto:
                 break
             # Multi-level percent-encoding is common; decode until stable.
@@ -122,15 +108,8 @@ def _unwrap_115_login_redirect(u: str) -> str:  # noqa: C901  # modularity: igno
             s = g.strip()
             continue
         # Also unwrap nested ?goto=... patterns (sometimes the decoded URL is another redirect).
-        try:
-            q = parse_qs(p.query or "")
-            goto2 = (q.get("goto") or [""])[0]
-        except Exception:
-            biz.detail(
-                "ℹ️ 解析嵌套 goto 参数失败：无法从 URL 查询字符串中提取重定向目标。可能原因：查询字符串格式异常。影响：将停止解包",
-                exc_info=True,
-            )
-            goto2 = ""
+        q = parse_qs(p.query or "")
+        goto2 = (q.get("goto") or [""])[0]
         if goto2 and ("115cdn.com" in goto2 or "115.com" in goto2):
             g = str(goto2)
             for _j in range(5):
@@ -155,41 +134,13 @@ def _clean_share_url(u: str) -> str:
     if not u:
         return ""
     # Unescape common HTML entities (e.g. "&amp;") so query parsing works.
-    try:
-        u = html.unescape(u)
-    except Exception:
-        biz.detail(
-            "ℹ️ HTML 实体解码失败：无法解码分享链接中的 HTML 实体。可能原因：字符串包含无效的 HTML 实体。影响：链接可能包含未解码的实体",
-            exc_info=True,
-        )
-        pass
+    u = html.unescape(u)
     # Unwrap hnpassportapi.115.com authToken redirects into a real share URL.
-    try:
-        u = _unwrap_115_login_redirect(u)
-    except Exception:
-        biz.detail(
-            "ℹ️ 解包 115 登录重定向失败：无法从登录 URL 中提取真实分享链接。可能原因：URL 格式不符合预期。影响：将使用原始 URL",
-            exc_info=True,
-        )
-        pass
+    u = _unwrap_115_login_redirect(u)
     # Trim common wrappers on both ends, e.g. "<https://...>", "《...》".
-    try:
-        u = u.strip(" \t\r\n￥$[](){}<>《》【】（）\"'“”‘’")
-    except Exception:
-        biz.detail(
-            "ℹ️ 分享链接包装符清理失败：无法移除链接两端的包装符号。可能原因：字符串操作异常。影响：链接可能包含多余的符号",
-            exc_info=True,
-        )
-        pass
-    try:
-        while u and u[-1] in _url_trail_chars():
-            u = u[:-1]
-    except Exception:
-        biz.detail(
-            "ℹ️ 分享链接尾部清理失败：无法移除链接末尾的标点符号。可能原因：字符串操作异常。影响：链接可能包含多余的标点",
-            exc_info=True,
-        )
-        pass
+    u = u.strip(" \t\r\n￥$[](){}<>《》【】（）\"'“”‘’")
+    while u and u[-1] in _url_trail_chars():
+        u = u[:-1]
     u = u.strip()
     low = u.lower()
     # Protocol-relative form: //115.com/s/...
@@ -563,18 +514,18 @@ def normalize_share_url_set(urls: list[str]) -> list[str]:
 def _extract_href_links(html_text: str) -> list[str]:
     try:
         hrefs = re.findall(r"(?is)href\s*=\s*[\"']([^\"']+)[\"']", html_text or "") or []
-        out: list[str] = []
-        for href in hrefs:
-            href_s = html.unescape(str(href or "").strip())
-            if href_s:
-                out.append(href_s)
-        return out
-    except Exception:
+    except re.error:
         biz.detail(
             "ℹ️ 从页面 HTML 提取 href 失败：无法提取分享链接候选地址。影响：href 回退路径失效",
             exc_info=True,
         )
         return []
+    out: list[str] = []
+    for href in hrefs:
+        href_s = html.unescape(str(href or "").strip())
+        if href_s:
+            out.append(href_s)
+    return out
 
 
 def resolve_page_share_urls(*, html: str, plain_text: str) -> list[str]:

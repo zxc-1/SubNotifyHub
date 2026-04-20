@@ -133,3 +133,14 @@ def test_resolve_page_share_urls_pairs_multiline_passwords_like_parser_entry() -
         "https://115.com/s/sw1111111?password=a111",
         "https://115.com/s/sw2222222?password=b222",
     ]
+
+
+def test_resolve_page_share_urls_unwraps_115_login_redirect_candidates() -> None:
+    from tg_bot.common import parser_share
+
+    inner = "https%3A%2F%2F115.com%2Fs%2Fabcd%3Fpassword%3Dy909"
+    wrapped = f"https://hnpassportapi.115.com/app/1.0/web/1.0/login/authToken?goto={inner}"
+
+    assert parser_share.resolve_page_share_urls(html=wrapped, plain_text=wrapped) == [
+        "https://115.com/s/abcd?password=y909"
+    ]

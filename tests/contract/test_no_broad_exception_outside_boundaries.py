@@ -8,6 +8,10 @@ SCAN_ROOTS = (
     Path("application/usecases"),
     Path("web_access/executors"),
 )
+SCAN_FILES = (
+    Path("admin/routes_config.py"),
+    Path("tg_bot/common/parser_share.py"),
+)
 
 TRACKED_PATH_REASONS = {}
 
@@ -16,6 +20,7 @@ PATH_REASON_PREFIXES = (
     ("application/usecases/share_resolver/", "share resolver 兼容/候选恢复热点"),
     ("services/admin_auth/usecases.py::", "管理员认证 best-effort 边界"),
     ("services/admin_config/usecases.py::", "管理员配置读写边界"),
+    ("admin/routes_config.py::", "管理员配置路由兼容/状态探测边界"),
     ("services/cloud115/usecases.py::", "Cloud115 服务边界恢复点"),
     ("services/crawler/", "crawler 编排/查询容错边界"),
     ("services/dashboard/usecases.py::", "dashboard 聚合 fallback 边界"),
@@ -42,6 +47,7 @@ PATH_REASON_PREFIXES = (
     ("services/runtime/usecases.py::", "runtime 配置恢复边界"),
     ("services/settings/usecases.py::", "settings 读取/写入边界"),
     ("services/tgbot/usecases.py::", "TG Bot 服务编排边界"),
+    ("tg_bot/common/parser_share.py::", "分享链接解析兼容/降级边界"),
     ("services/ui_prefs/usecases.py::", "UI 偏好 fallback 边界"),
     ("web_access/executors/http_executor.py::", "web-access HTTP executor 边界"),
     ("web_access/executors/stealth_backends/", "stealth backend 容错边界"),
@@ -60,16 +66,20 @@ def _owner_name(parents: dict[ast.AST, ast.AST], node: ast.AST) -> str:
 
 def _scan_broad_exception_blocks() -> list[str]:
     offenders: list[str] = []
+    paths: list[Path] = []
     for root in SCAN_ROOTS:
-        for path in root.rglob("*.py"):
-            tree = ast.parse(path.read_text(encoding="utf-8"))
-            parents: dict[ast.AST, ast.AST] = {}
-            for parent in ast.walk(tree):
-                for child in ast.iter_child_nodes(parent):
-                    parents[child] = parent
-            for node in ast.walk(tree):
-                if isinstance(node, ast.ExceptHandler) and node.type is not None and getattr(node.type, "id", "") == "Exception":
-                    offenders.append(f"{path.as_posix()}::{_owner_name(parents, node)}")
+        paths.extend(root.rglob("*.py"))
+    paths.extend(path for path in SCAN_FILES if path.exists())
+
+    for path in paths:
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        parents: dict[ast.AST, ast.AST] = {}
+        for parent in ast.walk(tree):
+            for child in ast.iter_child_nodes(parent):
+                parents[child] = parent
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ExceptHandler) and node.type is not None and getattr(node.type, "id", "") == "Exception":
+                offenders.append(f"{path.as_posix()}::{_owner_name(parents, node)}")
     return sorted(set(offenders))
 
 

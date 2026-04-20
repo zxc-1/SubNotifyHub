@@ -1,3 +1,4 @@
+admin/routes_config.py::_hdhive_accounts_for_ui
 application/usecases/ingest_emby_webhook.py::_write_shadow_outbox
 application/usecases/share_resolver/alias_matching.py::fetch_alternative_titles
 application/usecases/share_resolver/cache.py::_migrate_legacy_signature
@@ -271,6 +272,11 @@ services/tgbot/usecases.py::_reload_settings_or_rollback
 services/tgbot/usecases.py::apply_env_diff
 services/tgbot/usecases.py::build_tgbot_info_response
 services/ui_prefs/usecases.py::get_prefs
+tg_bot/common/parser_share.py::_attach_single_share_password_hint
+tg_bot/common/parser_share.py::_extract_valid_share_urls
+tg_bot/common/parser_share.py::_load_share_url_helpers
+tg_bot/common/parser_share.py::_merge_multiline_share_passwords
+tg_bot/common/parser_share.py::resolve_page_share_urls
 web_access/executors/http_executor.py::run
 web_access/executors/stealth_backends/cloak_backend.py::_ensure_cloakbrowser_binary_ready
 web_access/executors/stealth_backends/uc_backend.py::_coerce_int

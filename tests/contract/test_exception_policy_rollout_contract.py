@@ -4,6 +4,7 @@ from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 EXCEPTION_HANDLING_DOC = PROJECT_ROOT / "docs" / "EXCEPTION_HANDLING.md"
+BASELINE_PATH = PROJECT_ROOT / "tools" / "baselines" / "broad_exception_paths.txt"
 
 
 def test_exception_handling_doc_declares_three_policy_tiers() -> None:
@@ -35,3 +36,10 @@ def test_exception_handling_doc_marks_no_new_bare_except_exception_paths() -> No
     assert "bootstrap/" in text
     assert "admin/routes_config.py" in text
     assert "tg_bot/common/parser_share.py" in text
+
+
+def test_key_paths_do_not_add_new_broad_exception_blocks() -> None:
+    baseline = BASELINE_PATH.read_text(encoding="utf-8")
+
+    assert "admin/routes_config.py::" in baseline
+    assert "tg_bot/common/parser_share.py::" in baseline

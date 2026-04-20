@@ -257,7 +257,7 @@ class AdminConfigEnvCodec:
                 try:
                     data = json.loads(text)
                     iterable = data if isinstance(data, list) else [data]
-                except Exception:
+                except json.JSONDecodeError:
                     iterable = _split_legacy_list(text.strip("[]"))
             else:
                 iterable = _split_legacy_list(text)
@@ -284,7 +284,7 @@ class AdminConfigEnvCodec:
                 try:
                     data = json.loads(text)
                     iterable = data if isinstance(data, list) else [data]
-                except Exception:
+                except json.JSONDecodeError:
                     iterable = _split_legacy_list(text.strip("[]"))
             else:
                 iterable = _split_legacy_list(text)

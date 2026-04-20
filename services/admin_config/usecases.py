@@ -9,7 +9,7 @@ from core.admin_settings import ENV_PATH
 from core.logging.admin_ops import log_fetch, log_ok, log_run, logger
 from core.storage import load_env_file, update_env_file
 from ports.settings_provider import get_settings, reload_settings, reload_settings_strict
-from services.admin_config.env_codec import AdminConfigEnvCodec, DEFAULT_PUBLIC_CONFIG_FIELDS
+from services.admin_config.env_codec import DEFAULT_PUBLIC_CONFIG_FIELDS, AdminConfigEnvCodec
 
 
 async def _maybe_await(value: Any) -> Any:
@@ -117,10 +117,7 @@ class AdminConfigUsecase:
         tmdb_key = self._read_setting_text(settings, "TMDB_API_KEY").strip()
         cloud115_cookie = self._read_setting_text(settings, "CLOUD115_COOKIE").strip()
 
-        try:
-            forward_ok = bool(forward_bridge.http_client.have_token())
-        except Exception:
-            forward_ok = False
+        forward_ok = bool(forward_bridge.http_client.have_token())
 
         return {
             "emby_connected": bool(emby_url and emby_key),
@@ -134,7 +131,23 @@ class AdminConfigUsecase:
         log_fetch("📥 统一配置：读取当前配置")
         settings = self.settings_provider()
         config = dict(await _maybe_await(self.config_builder(settings)) or {})
-        status = dict(await _maybe_await(self.status_builder(settings)) or {})
+        try:
+            status = dict(await _maybe_await(self.status_builder(settings)) or {})
+        except Exception as e:
+            if hasattr(self.logger, "warn_once"):
+                self.logger.warn_once(
+                    "⚠️ 读取统一配置状态探测失败：页面将按降级状态继续返回。建议：检查 forward/status 相关依赖与日志字段中的错误类型。",
+                    key="admin:config_status_probe_failed",
+                    错误=type(e).__name__,
+                    exc_info=True,
+                )
+            status = {
+                "emby_connected": False,
+                "tg_connected": False,
+                "tmdb_configured": False,
+                "cloud115_configured": False,
+                "forward_ok": False,
+            }
         if isinstance(config.get("hdhive"), dict):
             config["hdhive"].setdefault("checkin_next_run_at", "")
             config["hdhive"].setdefault("checkin_planned_for_date", "")
