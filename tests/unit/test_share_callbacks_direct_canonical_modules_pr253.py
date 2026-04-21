@@ -123,14 +123,10 @@ def _make_core_modules() -> dict[str, ModuleType]:
 def _make_pick_ui_module(seen: list[str]) -> ModuleType:
     pick_ui_module = ModuleType("tg_bot.common.pick_ui")
     pick_ui_module.CB_PREFIX = "tgp:live:"
-    pick_ui_module.build_pick_keyboard = (
-        lambda token, candidates: seen.append(f"live-kb:{token}:{len(candidates)}")
-        or {"inline_keyboard": [[{"text": "pick", "callback_data": f"tgp:live:{token}:0"}]]}
-    )
-    pick_ui_module.format_candidate_line = (
-        lambda idx, candidate: seen.append(f"live-line:{idx}:{candidate.get('title')}")
-        or f"{idx}:{candidate.get('title')}"
-    )
+    pick_ui_module.build_pick_keyboard = lambda token, candidates: seen.append(f"live-kb:{token}:{len(candidates)}") or {
+        "inline_keyboard": [[{"text": "pick", "callback_data": f"tgp:live:{token}:0"}]]
+    }
+    pick_ui_module.format_candidate_line = lambda idx, candidate: seen.append(f"live-line:{idx}:{candidate.get('title')}") or f"{idx}:{candidate.get('title')}"
     return pick_ui_module
 
 
@@ -253,9 +249,7 @@ def _make_callback_support_modules(seen: list[str]) -> dict[str, ModuleType]:
 
 def _make_share_runtime_modules(seen: list[str]) -> dict[str, ModuleType]:
     share_format_module = ModuleType("tg_bot.features.share.share_format")
-    share_format_module._to_int = (
-        lambda value, default=0: seen.append(f"live-to-int:{value}") or (int(value) if value is not None else default)
-    )
+    share_format_module._to_int = lambda value, default=0: seen.append(f"live-to-int:{value}") or (int(value) if value is not None else default)
 
     share_signatures_module = ModuleType("tg_bot.features.share.share_signatures")
     share_signatures_module.compute_share_file_sig_v2 = lambda *args, **kwargs: seen.append("live-sig") or {
@@ -302,9 +296,7 @@ def _make_share_runtime_modules(seen: list[str]) -> dict[str, ModuleType]:
     storage_schema_module.init_db = lambda: seen.append("live-init-db") or None
 
     fingerprint_module = ModuleType("domain.tmdb_match.fingerprint")
-    fingerprint_module.make_series_fingerprints = (
-        lambda title, year: seen.append(f"live-series-fp:{title}:{year}") or [f"series:{title}:{year}"]
-    )
+    fingerprint_module.make_series_fingerprints = lambda title, year: seen.append(f"live-series-fp:{title}:{year}") or [f"series:{title}:{year}"]
 
     def _make_title_fingerprint(title, year, media_type, season=None):  # type: ignore[no-untyped-def]
         seen.append(f"live-title-fp:{title}:{year}:{media_type}:{season}")
@@ -444,12 +436,7 @@ def _load_callback_compat_module(monkeypatch: pytest.MonkeyPatch) -> tuple[Modul
 def _assert_direct_canonical_module_behavior(module: ModuleType, seen: list[str]) -> None:
     assert module.CB_PREFIX == "tgp:live:"
     assert module._to_int("5") == 5
-    assert (
-        module.compute_share_file_sig(share_code="sc", receive_code="rc", best={"best_file_id": "f1"})["kwargs"][
-            "share_code"
-        ]
-        == "sc"
-    )
+    assert module.compute_share_file_sig(share_code="sc", receive_code="rc", best={"best_file_id": "f1"})["kwargs"]["share_code"] == "sc"
     assert module.delete_pending_choice("tok") is None
     assert module.get_pending_choice("tok") == {"token": "tok"}
     assert asyncio.run(module.fetch_tmdb_detail(1001, language="zh-CN"))["args"] == (1001,)

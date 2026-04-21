@@ -330,7 +330,7 @@ async def prepare_commit_context(ctx: SharePickCallbackContext, index: int, item
     candidates = item.get("candidates") or []
     if not isinstance(candidates, list) or index < 0 or index >= len(candidates):
         await _await_best_effort(
-                _deps().tg_edit_message_kb(
+            _deps().tg_edit_message_kb(
                 ctx.chat_id,
                 ctx.message_id,
                 "⚠️ 选项不存在：请重新发送分享链接并选择（已记录日志）",
@@ -352,7 +352,7 @@ async def prepare_commit_context(ctx: SharePickCallbackContext, index: int, item
             message_id=ctx.message_id,
         )
         await _await_best_effort(
-                _deps().tg_edit_message_kb(
+            _deps().tg_edit_message_kb(
                 ctx.chat_id,
                 ctx.message_id,
                 "❌ 选项无效：TMDB ID 不可用（已记录日志）",
@@ -412,7 +412,7 @@ async def handle_commit_action(ctx: SharePickCallbackContext) -> None:
             message_id=route_ctx.message_id,
         )
         await _await_best_effort(
-                _deps().tg_edit_message_kb(
+            _deps().tg_edit_message_kb(
                 route_ctx.chat_id,
                 route_ctx.message_id,
                 "❌ 参数错误：回调索引无效（已记录日志）",

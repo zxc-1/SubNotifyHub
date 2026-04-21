@@ -380,7 +380,7 @@ def test_admin_config_env_codec_string_list_only_falls_back_for_json_decode_erro
 
     with patch.object(env_codec.json, "loads", side_effect=RuntimeError("boom")):
         with pytest.raises(RuntimeError, match="boom"):
-            codec.decode_list_value("[\"a\",\"b\"]", env_key="WEBHOOK_ALLOWED_IPS")
+            codec.decode_list_value('["a","b"]', env_key="WEBHOOK_ALLOWED_IPS")
 
 
 def test_build_admin_config_usecase_injects_admin_env_codec(monkeypatch: pytest.MonkeyPatch) -> None:

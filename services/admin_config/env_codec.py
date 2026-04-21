@@ -27,24 +27,9 @@ class AdminConfigEnvCodec:
     ) -> None:
         registry = field_registry or FIELD_REGISTRY
         self._field_registry = registry
-        self._sensitive_fields = {
-            (section, field_name)
-            for section, fields in registry.items()
-            for field_name, field in fields.items()
-            if field.sensitive
-        }
-        self._sensitive_env_keys = {
-            field.env_key
-            for fields in registry.values()
-            for field in fields.values()
-            if field.sensitive
-        }
-        self._list_env_keys = {
-            field.env_key
-            for fields in registry.values()
-            for field in fields.values()
-            if _is_list_default(field.default)
-        }
+        self._sensitive_fields = {(section, field_name) for section, fields in registry.items() for field_name, field in fields.items() if field.sensitive}
+        self._sensitive_env_keys = {field.env_key for fields in registry.values() for field in fields.values() if field.sensitive}
+        self._list_env_keys = {field.env_key for fields in registry.values() for field in fields.values() if _is_list_default(field.default)}
 
     def build_public_config(
         self,

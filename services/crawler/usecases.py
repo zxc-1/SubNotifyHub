@@ -338,9 +338,7 @@ class CrawlerAdminUsecase:
             resp_ok=_resp_ok,
             resp_err=_resp_err,
             maybe_await=_maybe_await,
-            load_crawler_config_snapshot=lambda: crawler_admin_runtime_snapshot.load_crawler_config_snapshot(
-                load_ui_config=runtime_boundary.build_ui_config
-            ),
+            load_crawler_config_snapshot=lambda: crawler_admin_runtime_snapshot.load_crawler_config_snapshot(load_ui_config=runtime_boundary.build_ui_config),
             query_db_health=query_db_health,
             load_web_access_report=_load_web_access_report,
             query_cd2_health=query_cd2_health,

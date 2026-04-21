@@ -157,35 +157,19 @@ FIELD_REGISTRY: dict[str, dict[str, AdminConfigField]] = {
 
 
 def build_env_key_mapping() -> dict[str, dict[str, str]]:
-    return {
-        section: {field_name: field.env_key for field_name, field in fields.items()}
-        for section, fields in FIELD_REGISTRY.items()
-    }
+    return {section: {field_name: field.env_key for field_name, field in fields.items()} for section, fields in FIELD_REGISTRY.items()}
 
 
 def build_default_mapping() -> dict[str, dict[str, Any]]:
-    return {
-        section: {field_name: field.default for field_name, field in fields.items()}
-        for section, fields in FIELD_REGISTRY.items()
-    }
+    return {section: {field_name: field.default for field_name, field in fields.items()} for section, fields in FIELD_REGISTRY.items()}
 
 
 def build_sensitive_field_pairs() -> set[tuple[str, str]]:
-    return {
-        (section, field_name)
-        for section, fields in FIELD_REGISTRY.items()
-        for field_name, field in fields.items()
-        if field.sensitive
-    }
+    return {(section, field_name) for section, fields in FIELD_REGISTRY.items() for field_name, field in fields.items() if field.sensitive}
 
 
 def build_restart_required_env_keys() -> set[str]:
-    return {
-        field.env_key
-        for fields in FIELD_REGISTRY.values()
-        for field in fields.values()
-        if field.restart_required
-    }
+    return {field.env_key for fields in FIELD_REGISTRY.values() for field in fields.values() if field.restart_required}
 
 
 def resolve_restart_required_keys(changed_keys: Iterable[str]) -> list[str]:

@@ -20,13 +20,9 @@ def _require_run_service(
 ) -> "CrawlerRunService":
     if legacy_kwargs:
         legacy_keys = ", ".join(sorted(legacy_kwargs))
-        raise TypeError(
-            f"{handler_name}() 仅接受 run_service；旧参数 {legacy_keys} 已移除，请先构造 CrawlerRunService 再调用。"
-        )
+        raise TypeError(f"{handler_name}() 仅接受 run_service；旧参数 {legacy_keys} 已移除，请先构造 CrawlerRunService 再调用。")
     if run_service is None:
-        raise TypeError(
-            f"{handler_name}() 缺少必需参数 run_service；请先构造 CrawlerRunService 再调用。"
-        )
+        raise TypeError(f"{handler_name}() 缺少必需参数 run_service；请先构造 CrawlerRunService 再调用。")
     return run_service
 
 

@@ -171,9 +171,7 @@ def _build_feature_modules(_noop_async) -> dict[str, ModuleType]:
         ),
         "tg_bot.features.type_hub.type_hub_ui": _make_module(
             "tg_bot.features.type_hub.type_hub_ui",
-            build_type_hub_keyboard=lambda prefix, tok: {
-                "inline_keyboard": [[{"text": "share", "callback_data": f"{prefix}share:{tok}"}]]
-            },
+            build_type_hub_keyboard=lambda prefix, tok: {"inline_keyboard": [[{"text": "share", "callback_data": f"{prefix}share:{tok}"}]]},
             build_type_hub_text=lambda *args, **kwargs: "type-hub",
         ),
     }
@@ -219,8 +217,8 @@ def _load_type_hub_usecase_with_fake_prefix_modules(monkeypatch):
 
 
 def test_type_hub_usecase_summary_keyboard_follows_live_prefix_module(monkeypatch) -> None:
-    usecase, prefixes_module, _answers, sent_keyboards, _cleared, _edited, _popped, _session_items = (
-        _load_type_hub_usecase_with_fake_prefix_modules(monkeypatch)
+    usecase, prefixes_module, _answers, sent_keyboards, _cleared, _edited, _popped, _session_items = _load_type_hub_usecase_with_fake_prefix_modules(
+        monkeypatch
     )
 
     prefixes_module.CBPrefix = SimpleNamespace(TYPE_HUB="type_hub_new:")
@@ -241,8 +239,8 @@ def test_type_hub_usecase_summary_keyboard_follows_live_prefix_module(monkeypatc
 
 
 def test_type_hub_usecase_gate_follows_live_prefix_module(monkeypatch) -> None:
-    usecase, prefixes_module, answers, _sent_keyboards, _cleared, edited, popped_tokens, session_items = (
-        _load_type_hub_usecase_with_fake_prefix_modules(monkeypatch)
+    usecase, prefixes_module, answers, _sent_keyboards, _cleared, edited, popped_tokens, session_items = _load_type_hub_usecase_with_fake_prefix_modules(
+        monkeypatch
     )
 
     prefixes_module.CBPrefix = SimpleNamespace(TYPE_HUB="type_hub_new:")

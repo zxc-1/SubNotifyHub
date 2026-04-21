@@ -171,9 +171,7 @@ def _build_dependency_modules(session_manager: _FakeSessionManager) -> dict[str,
         "tg_bot.features.cloud115.browser_flow": _make_module(
             "tg_bot.features.cloud115.browser_flow",
             build_path_text=lambda stack: " / ".join(
-                str((item or {}).get("name") or "").strip()
-                for item in stack
-                if str((item or {}).get("name") or "").strip()
+                str((item or {}).get("name") or "").strip() for item in stack if str((item or {}).get("name") or "").strip()
             ),
             cache_visible_folder_names=lambda *args, **kwargs: None,
             fetch_child_folders=lambda *args, **kwargs: _fetch_child_folders(*args, **kwargs),

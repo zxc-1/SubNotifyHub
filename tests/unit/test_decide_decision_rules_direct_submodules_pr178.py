@@ -238,9 +238,7 @@ def _make_decision_policy_module(decision_ports_module: ModuleType) -> ModuleTyp
     module._infer_year_from_title = lambda _title: None
     module._is_collision_risky = lambda _text: (False, 0)
     module._maybe_apply_strong_eq = lambda **_kwargs: False
-    module._maybe_enable_weak_single_auto_subscribe = lambda **kwargs: (
-        (not kwargs["ok_pick"]) and kwargs["ui_n"] == 1 and kwargs["ev_level"] >= 1
-    )
+    module._maybe_enable_weak_single_auto_subscribe = lambda **kwargs: ((not kwargs["ok_pick"]) and kwargs["ui_n"] == 1 and kwargs["ev_level"] >= 1)
     module._maybe_fill_top_year_and_repick = _decision_policy_identity_async
     module._maybe_rescore_top_candidates = _decision_policy_rescore_async
     module._mk_scored_candidates = lambda cands_all: cands_all
@@ -277,6 +275,7 @@ def _make_decision_result_module() -> ModuleType:
     module._resolve_decision_name = lambda **_kwargs: "need_pick"
     module._ui_candidate_count = lambda cands_show_count, cands_all: cands_show_count or len(cands_all or [])
     return module
+
 
 def _load_decision_rules_with_stale_decide_alias(monkeypatch) -> ModuleType:
     sys_modules = __import__("sys").modules
@@ -692,6 +691,7 @@ def test_decision_rules_single_candidate_upgrade_uses_live_local_submodule_befor
             score_candidate_meta=lambda *_args, **_kwargs: module._seen.append("ports_access.score_candidate_meta") or (0.95, 0.85, None),  # type: ignore[attr-defined]
         ),
     )
+
     async def _tmdb_detail_safe(*_args, **_kwargs):  # type: ignore[no-untyped-def]
         return {
             "media_type": "movie",
@@ -874,4 +874,3 @@ def test_decide_private_helper_wrappers_use_live_decision_rules_submodule(monkey
     assert fill_top_year is module._marker_fill_top_year  # type: ignore[attr-defined]
     assert rescored == module._marker_rescore  # type: ignore[attr-defined]
     assert upgraded == module._marker_upgrade  # type: ignore[attr-defined]
-

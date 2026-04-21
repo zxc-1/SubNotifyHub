@@ -769,15 +769,15 @@ def _extract_valid_share_urls(t: str) -> list[str]:  # noqa: C901  # modularity:
         rc_s = str(rc or "").strip()
         # Canonicalize to stable URL to avoid downstream parsing issues.
         try:
-            if (
-                getattr(share115_module, "build_share_url", None) is not None
-                and getattr(share115_module, "pick_share_host_from_url", None) is not None
-            ):
-                u2 = share115_module.build_share_url(
-                    str(sc),
-                    (rc_s or None),
-                    share115_module.pick_share_host_from_url(str(u2)),
-                ) or u2
+            if getattr(share115_module, "build_share_url", None) is not None and getattr(share115_module, "pick_share_host_from_url", None) is not None:
+                u2 = (
+                    share115_module.build_share_url(
+                        str(sc),
+                        (rc_s or None),
+                        share115_module.pick_share_host_from_url(str(u2)),
+                    )
+                    or u2
+                )
         except Exception:
             biz.detail(
                 "ℹ️ 规范化分享链接失败：无法将分享链接转换为标准格式。可能原因：构建函数执行异常。影响：将使用原始 URL",

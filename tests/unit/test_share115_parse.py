@@ -141,6 +141,4 @@ def test_resolve_page_share_urls_unwraps_115_login_redirect_candidates() -> None
     inner = "https%3A%2F%2F115.com%2Fs%2Fabcd%3Fpassword%3Dy909"
     wrapped = f"https://hnpassportapi.115.com/app/1.0/web/1.0/login/authToken?goto={inner}"
 
-    assert parser_share.resolve_page_share_urls(html=wrapped, plain_text=wrapped) == [
-        "https://115.com/s/abcd?password=y909"
-    ]
+    assert parser_share.resolve_page_share_urls(html=wrapped, plain_text=wrapped) == ["https://115.com/s/abcd?password=y909"]

@@ -10,7 +10,7 @@ from .constants import (
     DECIDE_STRENGTH_MAX_YEAR_DIFF,
     DECIDE_STRENGTH_SHORT_TITLE_MAX_LEN,
 )
-from .decision_policy import _infer_year_from_title, _score_eff
+from .decision_policy import _infer_year_from_title
 from .decision_result_builder import (
     build_decision_result as _build_decision_result,
 )

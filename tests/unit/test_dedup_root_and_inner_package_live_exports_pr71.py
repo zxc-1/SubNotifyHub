@@ -171,10 +171,7 @@ def _build_stub_module(module_name: str, export_names: tuple[str, ...]) -> Modul
 
 
 def _build_extra_modules() -> dict[str, ModuleType]:
-    return {
-        module_name: _build_stub_module(module_name, export_names)
-        for module_name, export_names in STUB_EXPORTS.items()
-    }
+    return {module_name: _build_stub_module(module_name, export_names) for module_name, export_names in STUB_EXPORTS.items()}
 
 
 def _load_root_and_inner_packages(monkeypatch, extra_modules: dict[str, ModuleType]) -> tuple[ModuleType, ModuleType, ModuleType]:

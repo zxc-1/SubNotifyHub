@@ -65,9 +65,7 @@ def test_crawler_usecases_runtime_wiring_uses_public_overrides_store_only() -> N
 
         assert "overrides_store" in names, func_name
         assert "_resolve_ui_runtime_boundary" not in names, func_name
-        assert {"_read_overrides", "_write_overrides", "_deep_merge", "_default_config_from_env", "_sanitize_ui_config_tree"}.isdisjoint(
-            names
-        ), func_name
+        assert {"_read_overrides", "_write_overrides", "_deep_merge", "_default_config_from_env", "_sanitize_ui_config_tree"}.isdisjoint(names), func_name
 
 
 def test_load_ui_config_ignores_legacy_helper_monkeypatch(monkeypatch) -> None:

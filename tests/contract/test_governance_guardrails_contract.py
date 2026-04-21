@@ -4,8 +4,9 @@ import re
 from pathlib import Path
 from typing import Any
 
-from tools.guardrail_targets import STRICT_HOTSPOT_PATHS
 import yaml
+
+from tools.guardrail_targets import STRICT_HOTSPOT_PATHS
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 

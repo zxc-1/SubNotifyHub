@@ -191,16 +191,11 @@ def _build_support_modules(
         "tg_bot.features.cloud115.browser_flow": _make_module(
             "tg_bot.features.cloud115.browser_flow",
             build_path_text=lambda stack: " / ".join(
-                str((item or {}).get("name") or "").strip()
-                for item in stack
-                if str((item or {}).get("name") or "").strip()
+                str((item or {}).get("name") or "").strip() for item in stack if str((item or {}).get("name") or "").strip()
             ),
             cache_visible_folder_names=lambda meta, folders: meta.setdefault(
                 "name_map",
-                {
-                    str(getattr(folder, "file_id", 0)): str(getattr(folder, "name", "") or "")
-                    for folder in folders
-                },
+                {str(getattr(folder, "file_id", 0)): str(getattr(folder, "name", "") or "") for folder in folders},
             ),
             fetch_child_folders=partial(_fetch_child_folders, events),
         ),

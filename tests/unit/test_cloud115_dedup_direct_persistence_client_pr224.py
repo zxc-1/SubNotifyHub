@@ -177,9 +177,7 @@ def _build_dedup_test_modules(events: list[tuple[str, object]]) -> dict[str, Mod
         ),
         "tg_bot.features.cloud115.templates": _make_module(
             "tg_bot.features.cloud115.templates",
-            _copy_link_kb=lambda url, chat_id, user_id: {
-                "inline_keyboard": [[{"text": f"{chat_id}:{user_id}", "callback_data": url}]]
-            },
+            _copy_link_kb=lambda url, chat_id, user_id: {"inline_keyboard": [[{"text": f"{chat_id}:{user_id}", "callback_data": url}]]},
             _render_magnet_receipt_card=lambda **kwargs: f"{kwargs['top1']}|{kwargs['top2']}|{kwargs['title_or_guess']}",
         ),
         "tg_bot.features.cloud115.offline_submit_resp": _make_module(

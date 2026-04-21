@@ -58,9 +58,8 @@ def _load_decision_rules_with_live_decision_ports(monkeypatch) -> ModuleType:
     resolver_pkg = _make_package("application.usecases.share_resolver")
 
     live_decision_ports = ModuleType("application.usecases.share_resolver.decision_ports")
-    live_decision_ports._tmdb_matcher = lambda: SimpleNamespace(
-        should_auto_pick=lambda *_args, **_kwargs: seen.append("decision_ports") or False
-    )
+    live_decision_ports._tmdb_matcher = lambda: SimpleNamespace(should_auto_pick=lambda *_args, **_kwargs: seen.append("decision_ports") or False)
+
     async def _tmdb_detail_safe(*_args, **_kwargs):  # type: ignore[no-untyped-def]
         return {}
 

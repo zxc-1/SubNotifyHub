@@ -11,6 +11,7 @@ settings = shared.settings
 st = shared.st
 
 if HAS_HYPOTHESIS:
+
     class TestConcurrentContextIsolationPropertyBased:
         """Property 20: 并发上下文隔离
 

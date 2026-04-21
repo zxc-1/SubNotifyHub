@@ -127,7 +127,7 @@ def test_local_verify_entry_uses_repo_python_312_and_local_guardrails_mode() -> 
     script = DEV_VERIFY_SCRIPT.read_text(encoding="utf-8")
 
     assert "./.venv/bin/python3.12" in script
-    assert "git -C \"$ROOT_DIR\" rev-parse --git-common-dir" in script
+    assert 'git -C "$ROOT_DIR" rev-parse --git-common-dir' in script
     assert "../../.venv/bin/python3.12" not in script
     assert 'PYTHONPATH=. "$PY" -m tools.run_guardrails --mode local' in script
 

@@ -20,6 +20,7 @@ PATH_REASON_PREFIXES = (
     ("application/usecases/share_resolver/", "share resolver 兼容/候选恢复热点"),
     ("services/admin_auth/usecases.py::", "管理员认证 best-effort 边界"),
     ("services/admin_config/usecases.py::", "管理员配置读写边界"),
+    ("services/admin_config/hdhive_accounts.py::", "管理员配置 HDHive 账户展示边界"),
     ("admin/routes_config.py::", "管理员配置路由兼容/状态探测边界"),
     ("services/cloud115/usecases.py::", "Cloud115 服务边界恢复点"),
     ("services/crawler/", "crawler 编排/查询容错边界"),
