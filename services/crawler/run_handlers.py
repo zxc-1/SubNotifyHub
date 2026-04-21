@@ -12,52 +12,6 @@ from services.crawler.handler_context import CrawlerHandlerContext
 biz = get_biz_logger(__name__)
 
 
-def _default_resp_ok(data: Any = None, *, meta: dict[str, Any] | None = None) -> dict[str, Any]:
-    return {"ok": True, "data": data, "meta": meta or {}, "error": None}
-
-
-def _default_resp_err(
-    code: str,
-    message: str = "",
-    *,
-    meta: dict[str, Any] | None = None,
-    details: Any = None,
-) -> dict[str, Any]:
-    return {
-        "ok": False,
-        "data": None,
-        "meta": meta or {},
-        "error": {"code": code, "message": message or code, "details": details},
-    }
-
-
-async def _missing_get_pool(_request: Any) -> Any:
-    raise RuntimeError("get_pool is required")
-
-
-def _coerce_run_service(
-    *,
-    run_service: "CrawlerRunService" | None = None,
-    request: Any | None = None,
-    get_pool: Any | None = None,
-    resp_ok: Any | None = None,
-    resp_err: Any | None = None,
-    read_overrides: Any | None = None,
-) -> "CrawlerRunService":
-    if run_service is not None:
-        return run_service
-
-    return CrawlerRunService(
-        context=CrawlerHandlerContext(
-            request=request,
-            get_pool=get_pool or _missing_get_pool,
-            resp_ok=resp_ok or _default_resp_ok,
-            resp_err=resp_err or _default_resp_err,
-        ),
-        read_overrides=read_overrides or (lambda: {}),
-    )
-
-
 def _validate_cron_expr_message(expr: str) -> str | None:
     from crawler.scheduler.cron import validate_cron_expr
 
@@ -259,39 +213,17 @@ class CrawlerRunService:
 
 async def run_once(
     *,
-    run_service: CrawlerRunService | None = None,
-    request: Any | None = None,
-    get_pool: Any | None = None,
-    read_overrides: Any | None = None,
-    resp_ok: Any | None = None,
-    resp_err: Any | None = None,
-    **_unused: Any,
+    run_service: CrawlerRunService,
 ) -> dict[str, Any]:
-    return await _coerce_run_service(
-        run_service=run_service,
-        request=request,
-        get_pool=get_pool,
-        read_overrides=read_overrides,
-        resp_ok=resp_ok,
-        resp_err=resp_err,
-    ).run_once()
+    return await run_service.run_once()
 
 
 async def run_plan_once(
     *,
-    run_service: CrawlerRunService | None = None,
-    request: Any | None = None,
-    resp_ok: Any | None = None,
-    resp_err: Any | None = None,
+    run_service: CrawlerRunService,
     plan_id: str,
-    **_unused: Any,
 ) -> dict[str, Any]:
-    return await _coerce_run_service(
-        run_service=run_service,
-        request=request,
-        resp_ok=resp_ok,
-        resp_err=resp_err,
-    ).run_plan_once(plan_id=plan_id)
+    return await run_service.run_plan_once(plan_id=plan_id)
 
 
 async def list_runs(
@@ -320,69 +252,31 @@ async def list_run_jobs(
 
 async def validate_cron(
     *,
-    run_service: CrawlerRunService | None = None,
-    request: Any | None = None,
-    resp_ok: Any | None = None,
-    resp_err: Any | None = None,
+    run_service: CrawlerRunService,
     expr: str,
-    **_unused: Any,
 ) -> dict[str, Any]:
-    return await _coerce_run_service(
-        run_service=run_service,
-        request=request,
-        resp_ok=resp_ok,
-        resp_err=resp_err,
-    ).validate_cron(expr=expr)
+    return await run_service.validate_cron(expr=expr)
 
 
 async def test_115(
     *,
-    run_service: CrawlerRunService | None = None,
-    request: Any | None = None,
-    resp_ok: Any | None = None,
-    resp_err: Any | None = None,
+    run_service: CrawlerRunService,
     cookie: str,
-    **_unused: Any,
 ) -> dict[str, Any]:
-    return await _coerce_run_service(
-        run_service=run_service,
-        request=request,
-        resp_ok=resp_ok,
-        resp_err=resp_err,
-    ).test_115(cookie=cookie)
+    return await run_service.test_115(cookie=cookie)
 
 
 async def test_cd2(
     *,
-    run_service: CrawlerRunService | None = None,
-    request: Any | None = None,
-    resp_ok: Any | None = None,
-    resp_err: Any | None = None,
+    run_service: CrawlerRunService,
     cfg: dict[str, Any] | None = None,
-    **_unused: Any,
 ) -> dict[str, Any]:
-    return await _coerce_run_service(
-        run_service=run_service,
-        request=request,
-        resp_ok=resp_ok,
-        resp_err=resp_err,
-    ).test_cd2(cfg=cfg)
+    return await run_service.test_cd2(cfg=cfg)
 
 
 async def cleanup(
     *,
-    run_service: CrawlerRunService | None = None,
-    request: Any | None = None,
-    get_pool: Any | None = None,
-    resp_ok: Any | None = None,
-    resp_err: Any | None = None,
+    run_service: CrawlerRunService,
     days: int = 30,
-    **_unused: Any,
 ) -> dict[str, Any]:
-    return await _coerce_run_service(
-        run_service=run_service,
-        request=request,
-        get_pool=get_pool,
-        resp_ok=resp_ok,
-        resp_err=resp_err,
-    ).cleanup(days=days)
+    return await run_service.cleanup(days=days)

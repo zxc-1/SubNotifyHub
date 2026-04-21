@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -8,6 +9,18 @@ import services.crawler.usecases as uc_mod
 from services.crawler.run_handlers import CrawlerRunService
 from services.crawler.usecases import CrawlerAdminUsecase
 from tests.unit.test_crawler_admin_handlers_pr10 import _make_request, _patch_public_runtime_boundary
+
+
+def test_run_handlers_no_longer_keep_raw_kwargs_coercion_shim() -> None:
+    source = Path("services/crawler/run_handlers.py").read_text(encoding="utf-8")
+
+    assert "def _coerce_run_service" not in source
+    assert "request: Any | None = None" not in source
+    assert "get_pool: Any | None = None" not in source
+    assert "read_overrides: Any | None = None" not in source
+    assert "resp_ok: Any | None = None" not in source
+    assert "resp_err: Any | None = None" not in source
+    assert "**_unused" not in source
 
 
 @pytest.mark.asyncio
