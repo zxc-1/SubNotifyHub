@@ -127,7 +127,9 @@ def _relative_import_prefix(filepath: Path, level: int) -> list[str]:
 def _resolve_import_from_modules(filepath: Path, node: ast.ImportFrom) -> list[str]:
     if node.level == 0:
         if node.module:
-            return [node.module]
+            resolved = [node.module]
+            resolved.extend(f"{node.module}.{alias.name}" for alias in node.names if alias.name != "*")
+            return resolved
         return [alias.name for alias in node.names]
 
     resolved_prefix = _relative_import_prefix(filepath, node.level)
@@ -295,6 +297,28 @@ def test_core_deprecated_imports_are_detected(tmp_path: Path, statement: str):
     violations = check_file_for_deprecated_imports(sample)
 
     assert len(violations) == 1
+
+
+@pytest.mark.parametrize(
+    ("statement", "expected_module"),
+    [
+        ("from notifier import models\n", "notifier.models"),
+        ("from core import logging_setup\n", "core.logging_setup"),
+    ],
+)
+def test_absolute_import_from_deprecated_modules_are_detected(
+    tmp_path: Path,
+    statement: str,
+    expected_module: str,
+):
+    """绝对 ImportFrom 形式的旧 shim 入口也应被 guardrail 抓住。"""
+    sample = tmp_path / "deprecated_absolute_import_from.py"
+    sample.write_text(statement, encoding="utf-8")
+
+    violations = check_file_for_deprecated_imports(sample)
+
+    assert len(violations) == 1
+    assert expected_module in violations[0]
 
 
 @pytest.mark.parametrize(

@@ -3,6 +3,8 @@ from __future__ import annotations
 import ast
 from pathlib import Path
 
+import pytest
+
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 ADMIN_DEDUP_API_PATH = PROJECT_ROOT / "admin" / "routes_dedup_api.py"
 IGNORED_ENV_LOCAL_PATH_SCAN_TARGETS = {
@@ -98,8 +100,14 @@ def _iter_project_python_files(root: Path) -> list[tuple[Path, str]]:
     return python_files
 
 
+def _is_routes_base_import_from(node: ast.ImportFrom) -> bool:
+    if node.module == "admin.routes_base":
+        return True
+    return bool(node.level and node.module == "routes_base")
+
+
 def _extract_direct_env_local_imports(node: ast.ImportFrom) -> set[str]:
-    if node.module != "admin.routes_base":
+    if not _is_routes_base_import_from(node):
         return set()
     return {alias.asname or alias.name for alias in node.names if alias.name == "ENV_LOCAL_PATH"}
 
@@ -199,3 +207,15 @@ def test_project_does_not_reintroduce_env_local_path_symbol_usage() -> None:
         offenders.extend(_collect_env_local_path_offenders(tree, rel_str))
 
     assert offenders == []
+
+
+@pytest.mark.no_state_isolation
+def test_relative_routes_base_import_of_env_local_path_is_detected() -> None:
+    tree = ast.parse(
+        "from .routes_base import ENV_LOCAL_PATH\nENV_LOCAL_PATH\n",
+        filename="admin/demo.py",
+    )
+
+    assert _collect_env_local_path_offenders(tree, "admin/demo.py") == [
+        "admin/demo.py:2:direct_import",
+    ]
