@@ -9,18 +9,16 @@ Tests:
 
 from __future__ import annotations
 
+import ast
 import asyncio
-import warnings
+from pathlib import Path
 
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
-# Suppress deprecation warning for this legacy test module
-with warnings.catch_warnings():
-    warnings.filterwarnings("ignore", message="integration.py is deprecated")
-    from application.usecases.share_resolver.integration import (
-        resolve_share_to_tmdb_optimized,
-    )
+from application.usecases.share_resolver.integration_support import (
+    resolve_share_to_tmdb_optimized,
+)
 
 # =============================================================================
 # Strategies
@@ -37,6 +35,29 @@ share_code_strategy = st.text(
 title_strategy = st.text(min_size=1, max_size=100)
 year_strategy = st.integers(min_value=1900, max_value=2030)
 score_strategy = st.floats(min_value=0.0, max_value=1.0, allow_nan=False)
+
+
+def test_property_module_does_not_depend_on_deprecated_integration_warning_suppression() -> None:
+    tree = ast.parse(Path(__file__).read_text(encoding="utf-8"))
+
+    deprecated_imports = [
+        alias.name
+        for node in ast.walk(tree)
+        if isinstance(node, ast.ImportFrom) and node.module == "application.usecases.share_resolver.integration"
+        for alias in node.names
+    ]
+    warning_suppression_calls = [
+        node
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and isinstance(node.func.value, ast.Name)
+        and node.func.value.id == "warnings"
+        and node.func.attr == "filterwarnings"
+    ]
+
+    assert deprecated_imports == []
+    assert warning_suppression_calls == []
 
 
 def make_hint_pack(
