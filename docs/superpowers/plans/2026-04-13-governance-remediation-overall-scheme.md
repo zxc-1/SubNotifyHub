@@ -39,6 +39,14 @@
 | Notifier Runtime Hotspot | `2026-04-13-notifier-runtime-hotspot-rollout.md` | `notifier/worker.py`、`telegram_notifier.py` 仍过胖，阶段态与 transport/pipeline 边界不够清晰 | `Wave 3` |
 | Test Asset Rationalization | `2026-04-13-test-asset-rationalization-rollout.md` | 超长 contract / unit 文件开始变成新的维护热点 | `Wave 4` |
 
+## Status Snapshot (2026-04-22)
+
+- [x] `Wave 0` 已完成：`tools.check_tree_clean.py`、`tools.run_guardrails.py` 与本地统一入口已落地，fresh 验证 `PYTHONPATH=. .venv/bin/python3.12 -m tools.run_guardrails --mode local` 退出 `0`。
+- [x] `Wave 1` 已完成：`Crawler Admin` 与 `Admin Config` owner 收口已落地，且 `2026-04-19` 的 `Checkpoint B remediation` 已回填到原 rollout 边界说明。
+- [x] `Wave 2` 已完成：异常策略矩阵、关键路径 contract 与 broad-exception baseline 已对齐；fresh 验证 `tests/contract/test_exception_policy_rollout_contract.py` 与 `tests/contract/test_no_broad_exception_outside_boundaries.py` 通过。
+- [x] `Wave 3` 已完成：`phase-b-parser-gate-unlock` 已在 ledger 落账，`Share Hotpath` 与 `Notifier Runtime` owner 收口完成；fresh 验证 parser gate / share phase-c contract 通过。
+- [x] `Wave 4` 已完成：测试 helper 下沉、热点测试拆分与剩余 contract complexity 收口后，fresh 验证 `pytest --collect-only -q` 收集稳定为 `595` 行，`tools.check_modularity --paths tests/contract tests/unit` 退出 `0`。
+
 ## Shared Write-Set Rules
 
 - `docs/GOVERNANCE_LEDGER.md`、`docs/CI_LAYERED_STRATEGY.md`、`.github/workflows/ci.yml`、`.pre-commit-config.yaml` 一律视为全局共享写集。
@@ -63,7 +71,7 @@
 
 ### Wave 0: 恢复门禁可信度
 
-- [ ] **Step 1: 完成 Engineering plan 的 Task 1**
+- [x] **Step 1: 完成 Engineering plan 的 Task 1**
 
 Run:
 
@@ -77,14 +85,14 @@ PYTHONPATH=. .venv/bin/python3.12 -m pytest -q \
 Expected:
 - 当前红灯被显式锁定
 
-- [ ] **Step 2: 完成 Engineering plan 的 Task 2-4**
+- [x] **Step 2: 完成 Engineering plan 的 Task 2-4**
 
 结果要求：
 - `tools/check_tree_clean.py` 支持 `release-surface` 与 `worktree-hygiene`
 - `tools/run_guardrails.py` 支持本地模式与 CI 模式
 - 本地统一入口脚本存在且文档说明完成
 
-- [ ] **Step 3: Wave 0 结束条件**
+- [x] **Step 3: Wave 0 结束条件**
 
 Run:
 
@@ -98,19 +106,19 @@ Expected:
 
 ### Wave 1: 收口管理面 owner
 
-- [ ] **Step 1: 并行启动 Crawler Admin 与 Admin Config 两条 plan**
+- [x] **Step 1: 并行启动 Crawler Admin 与 Admin Config 两条 plan**
 
 限制：
 - Crawler Admin implementer 不得修改 `admin/routes_config.py`
 - Admin Config implementer 不得修改 `services/crawler/*`
 
-- [ ] **Step 2: 每条 plan 只先做 Task 1**
+- [x] **Step 2: 每条 plan 只先做 Task 1**
 
 目的：
 - 先补 contract / route boundary 红灯
 - 不在第一步就直接搬大段逻辑
 
-- [ ] **Step 3: Wave 1 结束条件**
+- [x] **Step 3: Wave 1 结束条件**
 
 Expected:
 - `services/crawler/usecases.py` 不再直接 import sibling private symbols
@@ -119,13 +127,13 @@ Expected:
 
 ### Wave 2: 统一异常策略，再清关键 fail-open
 
-- [ ] **Step 1: 执行 Exception Policy plan 的 Task 1**
+- [x] **Step 1: 执行 Exception Policy plan 的 Task 1**
 
 要求：
 - 先写矩阵与 contract
 - 不直接全仓清 `except Exception`
 
-- [ ] **Step 2: 只清第一批关键路径**
+- [x] **Step 2: 只清第一批关键路径**
 
 范围：
 - `bootstrap/bootstrap_app_factory.py`
@@ -133,7 +141,7 @@ Expected:
 - `admin/routes_config.py`
 - `tg_bot/common/parser_share.py`
 
-- [ ] **Step 3: Wave 2 结束条件**
+- [x] **Step 3: Wave 2 结束条件**
 
 Expected:
 - fail-fast / degrade-with-log / best-effort 三档已成文
@@ -141,7 +149,7 @@ Expected:
 
 ### Wave 3: 处理主业务热点
 
-- [ ] **Step 1: 先确认 `Parser gate` 已解锁，再并行启动 Share Hotpath 与 Notifier Runtime**
+- [x] **Step 1: 先确认 `Parser gate` 已解锁，再并行启动 Share Hotpath 与 Notifier Runtime**
 
 Run:
 
@@ -161,13 +169,13 @@ Expected:
 - Share implementer 不得修改 `notifier/*`
 - Notifier implementer 不得修改 `tg_bot/*`、`application/usecases/share_resolver/*`
 
-- [ ] **Step 2: 每条 plan 按对象内 task 串行推进**
+- [x] **Step 2: 每条 plan 按对象内 task 串行推进**
 
 要求：
 - Share 先去代理层，再拆 parser，再收 decision owner
 - Notifier 先锁 worker 边界，再拆 telegram notifier pipeline
 
-- [ ] **Step 3: Wave 3 结束条件**
+- [x] **Step 3: Wave 3 结束条件**
 
 Expected:
 - `callbacks.py` 不再承担模块级依赖代理
@@ -175,13 +183,13 @@ Expected:
 
 ### Wave 4: 测试资产瘦身
 
-- [ ] **Step 1: 执行 Test Asset plan**
+- [x] **Step 1: 执行 Test Asset plan**
 
 要求：
 - 先抽 helper，再拆超长文件
 - 不改变测试语义与收集数
 
-- [ ] **Step 2: Wave 4 结束条件**
+- [x] **Step 2: Wave 4 结束条件**
 
 Run:
 

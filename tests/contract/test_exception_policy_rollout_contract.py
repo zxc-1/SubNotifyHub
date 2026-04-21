@@ -39,7 +39,8 @@ def test_exception_handling_doc_marks_no_new_bare_except_exception_paths() -> No
 
 
 def test_key_paths_do_not_add_new_broad_exception_blocks() -> None:
-    baseline = BASELINE_PATH.read_text(encoding="utf-8")
+    baseline_lines = [line.strip() for line in BASELINE_PATH.read_text(encoding="utf-8").splitlines() if line.strip()]
 
-    assert "admin/routes_config.py::" in baseline
-    assert "tg_bot/common/parser_share.py::" in baseline
+    assert all(not line.startswith("admin/routes_config.py::") for line in baseline_lines)
+    assert any(line.startswith("services/admin_config/") for line in baseline_lines)
+    assert any(line.startswith("tg_bot/common/parser_share.py::") for line in baseline_lines)
