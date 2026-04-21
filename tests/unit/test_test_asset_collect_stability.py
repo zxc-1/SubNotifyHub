@@ -43,3 +43,17 @@ def test_structured_log_basic_sibling_file_exists() -> None:
     sibling_test = project_root / "tests" / "contract" / "test_structured_log_properties_basic.py"
 
     assert sibling_test.exists()
+
+
+def test_bizlog_property_sibling_files_exist() -> None:
+    project_root = Path(__file__).resolve().parents[2]
+    expected_files = [
+        "test_bizlog_properties_behavior.py",
+        "test_bizlog_properties_context.py",
+        "test_bizlog_properties_runtime.py",
+        "test_bizlog_properties_concurrency_sampling.py",
+    ]
+
+    for file_name in expected_files:
+        sibling_test = project_root / "tests" / "contract" / file_name
+        assert sibling_test.exists(), file_name
