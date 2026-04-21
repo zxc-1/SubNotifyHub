@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import html
 import re
+from dataclasses import dataclass
 from importlib import import_module
 from urllib.parse import parse_qs, unquote, urlparse
 
@@ -37,12 +38,40 @@ def _patterns_module():
     return import_module("tg_bot.common.patterns")
 
 
+@dataclass(frozen=True)
+class ParserShareDeps:
+    url_trail_chars: str
+    share_re: object
+    normalize_message_text: object
+    clean_hint_text: object
+    clean_hint_text_raw: object
+
+
+def _load_share115_module():
+    from integrations import share115
+
+    return share115
+
+
+def _load_parser_share_deps() -> ParserShareDeps:
+    parser_urls_module = _parser_urls_module()
+    patterns_module = _patterns_module()
+    message_normalizer_module = _message_normalizer_module()
+    return ParserShareDeps(
+        url_trail_chars=parser_urls_module._URL_TRAIL_CHARS,
+        share_re=patterns_module.SHARE_RE,
+        normalize_message_text=message_normalizer_module.normalize_message_text,
+        clean_hint_text=message_normalizer_module.clean_hint_text,
+        clean_hint_text_raw=message_normalizer_module.clean_hint_text_raw,
+    )
+
+
 def _url_trail_chars():
-    return _parser_urls_module()._URL_TRAIL_CHARS
+    return _load_parser_share_deps().url_trail_chars
 
 
 def _share_re():
-    return _patterns_module().SHARE_RE
+    return _load_parser_share_deps().share_re
 
 
 def __getattr__(name: str):
@@ -156,11 +185,11 @@ def _clean_share_url(u: str) -> str:
 
 
 def _clean_hint_text(h: str) -> str:
-    return _message_normalizer_module().clean_hint_text(h)
+    return _load_parser_share_deps().clean_hint_text(h)
 
 
 def _clean_hint_text_raw(h: str) -> str:
-    return _message_normalizer_module().clean_hint_text_raw(h)
+    return _load_parser_share_deps().clean_hint_text_raw(h)
 
 
 def _resolve_share_urls(*, raw_text: str | None, normalized_text: str) -> list[str]:
@@ -177,8 +206,7 @@ def _merge_multiline_share_passwords(*, raw_text: str | None, share_urls: list[s
         if ("\n" not in (raw_text or "")) or not share_urls:
             return share_urls
 
-        from integrations.share115 import build_share_url as _bsu
-        from integrations.share115 import parse_share_url as _psu
+        share115_module = _load_share115_module()
 
         best_by_sc: dict[str, str] = {}
         order_sc: list[str] = []
@@ -190,14 +218,14 @@ def _merge_multiline_share_passwords(*, raw_text: str | None, share_urls: list[s
                 pending_sc=pending_sc,
                 best_by_sc=best_by_sc,
                 order_sc=order_sc,
-                build_share_url=_bsu,
-                parse_share_url=_psu,
+                build_share_url=share115_module.build_share_url,
+                parse_share_url=share115_module.parse_share_url,
             )
 
         if not best_by_sc:
             return share_urls
 
-        return _merge_scanned_share_urls(share_urls, best_by_sc, order_sc, _psu)
+        return _merge_scanned_share_urls(share_urls, best_by_sc, order_sc, share115_module.parse_share_url)
     except Exception:
         biz.detail(
             "ℹ️ 解析分享链接密码时出错：无法从多行文本中匹配分享链接和密码。可能原因：文本格式不符合预期或正则匹配失败。影响：密码可能未能自动附加到分享链接",
@@ -210,9 +238,8 @@ def _attach_single_share_password_hint(*, normalized_text: str, share_urls: list
         if len(share_urls) != 1:
             return share_urls
 
-        from integrations.share115 import parse_share_url as _psu
-
-        share_code, receive_code = _psu(share_urls[0])
+        share115_module = _load_share115_module()
+        share_code, receive_code = share115_module.parse_share_url(share_urls[0])
         if not share_code or str(receive_code or "").strip():
             return share_urls
 
@@ -316,7 +343,7 @@ def _scan_share_password_line(
     build_share_url,
     parse_share_url,
 ) -> str | None:
-    line_normalized = _message_normalizer_module().normalize_message_text(line).strip()
+    line_normalized = _load_parser_share_deps().normalize_message_text(line).strip()
     if not line_normalized:
         return pending_sc
 
@@ -398,14 +425,14 @@ def _fallback_unique_share_urls(urls: list[str]) -> list[str]:
 
 def _load_share_url_helpers():
     try:
-        from integrations.share115 import build_share_url, parse_share_url, pick_share_host_from_url
+        share115_module = _load_share115_module()
     except Exception:
         biz.detail(
             "ℹ️ 导入 share115 模块失败：无法加载分享链接规范化模块。影响：回退为字符串级去重",
             exc_info=True,
         )
         return None
-    return build_share_url, parse_share_url, pick_share_host_from_url
+    return share115_module.build_share_url, share115_module.parse_share_url, share115_module.pick_share_host_from_url
 
 
 def _parse_share_url_entry(url: str, *, parse_share_url, pick_share_host_from_url):
@@ -554,7 +581,7 @@ def resolve_page_share_urls(*, html: str, plain_text: str) -> list[str]:
             if "115" in href and "s/" in href:
                 share_urls.append(href)
 
-    normalized_text = _message_normalizer_module().normalize_message_text(plain_text)
+    normalized_text = _load_parser_share_deps().normalize_message_text(plain_text)
     return _finalize_share_urls(
         raw_text=plain_text,
         normalized_text=normalized_text,
@@ -614,9 +641,7 @@ def _extract_valid_share_urls(t: str) -> list[str]:  # noqa: C901  # modularity:
 
             if token_only or ctx_ok:
                 try:
-                    from integrations.share115 import build_share_url as _bsu
-
-                    cands.append(_bsu(sc, rc, None))
+                    cands.append(_load_share115_module().build_share_url(sc, rc, None))
                 except Exception:
                     biz.detail(
                         "ℹ️ 构建分享链接失败：无法将口令转换为标准分享 URL。可能原因：integrations.share115 模块不可用。影响：将使用默认 URL 格式",
@@ -656,9 +681,7 @@ def _extract_valid_share_urls(t: str) -> list[str]:  # noqa: C901  # modularity:
                 ctx_ok = ("115" in ctx) or ("口令" in ctx) or ("提取码" in ctx) or ("提取碼" in ctx) or ("分享" in ctx)
             if code_only or ctx_ok:
                 try:
-                    from integrations.share115 import build_share_url as _bsu
-
-                    cands.append(_bsu(sc, None, None))
+                    cands.append(_load_share115_module().build_share_url(sc, None, None))
                 except Exception:
                     biz.detail(
                         "ℹ️ 构建分享链接失败：无法将分享码转换为标准分享 URL。可能原因：integrations.share115 模块不可用。影响：将使用默认 URL 格式",
@@ -699,24 +722,13 @@ def _extract_valid_share_urls(t: str) -> list[str]:  # noqa: C901  # modularity:
         return []
 
     try:
-        from integrations.share115 import parse_share_url as _parse_share_url
+        share115_module = _load_share115_module()
     except Exception:
         biz.detail(
             "ℹ️ 导入分享链接解析模块失败：无法加载 integrations.share115.parse_share_url。可能原因：模块不存在或依赖缺失。影响：将使用简单字符串去重",
             exc_info=True,
         )
-        _parse_share_url = None
-
-    try:
-        from integrations.share115 import build_share_url as _build_share_url
-        from integrations.share115 import pick_share_host_from_url as _pick_share_host
-    except Exception:
-        biz.detail(
-            "ℹ️ 导入分享链接构建模块失败：无法加载 integrations.share115.build_share_url。可能原因：模块不存在或依赖缺失。影响：将使用原始 URL 格式",
-            exc_info=True,
-        )
-        _build_share_url = None
-        _pick_share_host = None
+        share115_module = None
 
     # Preserve first-seen order of share_code keys.
     order_sc: list[str] = []
@@ -730,7 +742,7 @@ def _extract_valid_share_urls(t: str) -> list[str]:  # noqa: C901  # modularity:
         if not u2:
             continue
 
-        if _parse_share_url is None:
+        if share115_module is None:
             # Fallback: de-dup by string
             if u2 in seen_misc:
                 continue
@@ -739,7 +751,7 @@ def _extract_valid_share_urls(t: str) -> list[str]:  # noqa: C901  # modularity:
             continue
 
         try:
-            sc, rc = _parse_share_url(u2)
+            sc, rc = share115_module.parse_share_url(u2)
         except Exception:
             biz.detail(
                 "ℹ️ 解析分享链接失败：无法从 URL 中提取分享码和接收码。可能原因：URL 格式不符合预期。影响：该链接将被跳过",
@@ -754,8 +766,15 @@ def _extract_valid_share_urls(t: str) -> list[str]:  # noqa: C901  # modularity:
         rc_s = str(rc or "").strip()
         # Canonicalize to stable URL to avoid downstream parsing issues.
         try:
-            if _build_share_url is not None and _pick_share_host is not None:
-                u2 = _build_share_url(str(sc), (rc_s or None), _pick_share_host(str(u2))) or u2
+            if (
+                getattr(share115_module, "build_share_url", None) is not None
+                and getattr(share115_module, "pick_share_host_from_url", None) is not None
+            ):
+                u2 = share115_module.build_share_url(
+                    str(sc),
+                    (rc_s or None),
+                    share115_module.pick_share_host_from_url(str(u2)),
+                ) or u2
         except Exception:
             biz.detail(
                 "ℹ️ 规范化分享链接失败：无法将分享链接转换为标准格式。可能原因：构建函数执行异常。影响：将使用原始 URL",
