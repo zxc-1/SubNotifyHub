@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import ast
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -9,6 +11,20 @@ from tests.helpers.share_resolver_builders import (
     build_finalize_branch_payload_expectation,
 )
 from tests.unit.share_resolver_hotspots_pr16_support import _get_function_source, _read_source
+
+
+def test_helper_source_does_not_import_deprecated_integration_facade() -> None:
+    tree = ast.parse(Path(__file__).read_text(encoding="utf-8"))
+
+    deprecated_imports = [
+        alias.name
+        for node in ast.walk(tree)
+        if isinstance(node, ast.ImportFrom) and node.module == "application.usecases.share_resolver"
+        for alias in node.names
+        if alias.name == "integration"
+    ]
+
+    assert deprecated_imports == []
 
 
 @pytest.mark.asyncio
@@ -70,7 +86,6 @@ async def test_integration_resolve_share_to_tmdb_optimized_uses_shared_autopick_
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     import application.usecases.share_resolver.integration_support as integration_support
-    from application.usecases.share_resolver import integration
 
     seen: dict[str, Any] = {}
 
@@ -95,7 +110,7 @@ async def test_integration_resolve_share_to_tmdb_optimized_uses_shared_autopick_
         raising=False,
     )
 
-    result = await integration.resolve_share_to_tmdb_optimized(
+    result = await integration_support.resolve_share_to_tmdb_optimized(
         share_code="demo",
         receive_code="",
         hint_pack={
