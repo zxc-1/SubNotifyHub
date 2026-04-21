@@ -1,7 +1,7 @@
 from __future__ import annotations
 
-import asyncio
 import ast
+import asyncio
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -72,39 +72,73 @@ def test_crawler_usecases_runtime_wiring_uses_public_overrides_store_only() -> N
 
 def test_load_ui_config_ignores_legacy_helper_monkeypatch(monkeypatch) -> None:
     sentinel = {"browser": {"type": "firefox"}, "marker": "public-builder"}
+
+    def _public_read() -> dict[str, object]:
+        return {}
+
+    def _public_write(_payload: object) -> None:
+        return None
+
+    def _public_merge(base: dict[str, object], patch: dict[str, object]) -> dict[str, object]:
+        return {**base, **patch}
+
+    def _public_sanitize(cfg: dict[str, object]) -> dict[str, object]:
+        return cfg
+
+    def _public_default() -> dict[str, object]:
+        return {}
+
+    def _public_ui_config() -> dict[str, object]:
+        return sentinel
+
     public_store = SimpleNamespace(
-        read=lambda: {},
-        write=lambda _payload: None,
-        deep_merge=lambda base, patch: {**base, **patch},
-        sanitize_ui_config_tree=lambda cfg: cfg,
-        default_config_from_env=lambda: {},
-        build_ui_config=lambda: sentinel,
+        read=_public_read,
+        write=_public_write,
+        deep_merge=_public_merge,
+        sanitize_ui_config_tree=_public_sanitize,
+        default_config_from_env=_public_default,
+        build_ui_config=_public_ui_config,
     )
 
     monkeypatch.setattr(crawler_usecases, "overrides_store", lambda: public_store)
-    monkeypatch.setattr(crawler_usecases, "build_ui_config", _fail_on_legacy_runtime_helper_access)
-    monkeypatch.setattr(crawler_usecases, "_read_overrides", lambda: {"browser": {"type": "chromium"}})
+    monkeypatch.setattr(crawler_usecases, "build_ui_config", _fail_on_legacy_runtime_helper_access, raising=False)
+    monkeypatch.setattr(crawler_usecases, "_read_overrides", lambda: {"browser": {"type": "chromium"}}, raising=False)
 
     assert crawler_usecases._load_ui_config() == sentinel
 
 
 def test_plan_service_ignores_legacy_helper_monkeypatch_and_uses_public_store(monkeypatch) -> None:
-    public_read = lambda: {"ui": {"active_plan_id": "plan-public"}}
-    public_write = lambda _payload: None
-    public_merge = lambda base, patch: {**base, **patch}
+    def public_read() -> dict[str, dict[str, str]]:
+        return {"ui": {"active_plan_id": "plan-public"}}
+
+    def public_write(_payload: object) -> None:
+        return None
+
+    def public_merge(base: dict[str, object], patch: dict[str, object]) -> dict[str, object]:
+        return {**base, **patch}
+
+    def _public_sanitize(cfg: dict[str, object]) -> dict[str, object]:
+        return cfg
+
+    def _public_default() -> dict[str, object]:
+        return {}
+
+    def _public_ui_config() -> dict[str, object]:
+        return {}
+
     public_store = SimpleNamespace(
         read=public_read,
         write=public_write,
         deep_merge=public_merge,
-        sanitize_ui_config_tree=lambda cfg: cfg,
-        default_config_from_env=lambda: {},
-        build_ui_config=lambda: {},
+        sanitize_ui_config_tree=_public_sanitize,
+        default_config_from_env=_public_default,
+        build_ui_config=_public_ui_config,
     )
 
     monkeypatch.setattr(crawler_usecases, "overrides_store", lambda: public_store)
-    monkeypatch.setattr(crawler_usecases, "_read_overrides", lambda: {"ui": {"active_plan_id": "legacy"}})
-    monkeypatch.setattr(crawler_usecases, "_write_overrides", lambda _payload: None)
-    monkeypatch.setattr(crawler_usecases, "_deep_merge", lambda base, patch: {"legacy": True, **base, **patch})
+    monkeypatch.setattr(crawler_usecases, "_read_overrides", lambda: {"ui": {"active_plan_id": "legacy"}}, raising=False)
+    monkeypatch.setattr(crawler_usecases, "_write_overrides", lambda _payload: None, raising=False)
+    monkeypatch.setattr(crawler_usecases, "_deep_merge", lambda base, patch: {"legacy": True, **base, **patch}, raising=False)
 
     request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace()))
     service = crawler_usecases.CrawlerAdminUsecase(request)._plan_service()
@@ -116,34 +150,48 @@ def test_plan_service_ignores_legacy_helper_monkeypatch_and_uses_public_store(mo
 
 def test_config_handler_deps_ignores_legacy_helper_monkeypatch_and_uses_public_store(monkeypatch) -> None:
     public_ui_config = {"ui": {"active_plan_id": "plan-public"}}
-    public_read = lambda: {"ui": {"active_plan_id": "plan-public"}}
-    public_write = lambda _payload: None
-    public_merge = lambda base, patch: {"merged_by": "public", **base, **patch}
-    public_sanitize = lambda cfg: {"sanitized_by": "public", **cfg}
-    public_default = lambda: {"crawler": {"source": "public-default"}}
+
+    def public_read() -> dict[str, dict[str, str]]:
+        return {"ui": {"active_plan_id": "plan-public"}}
+
+    def public_write(_payload: object) -> None:
+        return None
+
+    def public_merge(base: dict[str, object], patch: dict[str, object]) -> dict[str, object]:
+        return {"merged_by": "public", **base, **patch}
+
+    def public_sanitize(cfg: dict[str, object]) -> dict[str, object]:
+        return {"sanitized_by": "public", **cfg}
+
+    def public_default() -> dict[str, dict[str, str]]:
+        return {"crawler": {"source": "public-default"}}
+
+    def _public_ui_config() -> dict[str, object]:
+        return public_ui_config
+
     public_store = SimpleNamespace(
         read=public_read,
         write=public_write,
         deep_merge=public_merge,
         sanitize_ui_config_tree=public_sanitize,
         default_config_from_env=public_default,
-        build_ui_config=lambda: public_ui_config,
+        build_ui_config=_public_ui_config,
     )
 
     monkeypatch.setattr(crawler_usecases, "overrides_store", lambda: public_store)
-    monkeypatch.setattr(crawler_usecases, "build_ui_config", _fail_on_legacy_runtime_helper_access)
-    monkeypatch.setattr(crawler_usecases, "_read_overrides", _fail_on_legacy_runtime_helper_access)
-    monkeypatch.setattr(crawler_usecases, "_write_overrides", _fail_on_legacy_runtime_helper_access)
-    monkeypatch.setattr(crawler_usecases, "_deep_merge", _fail_on_legacy_runtime_helper_access)
-    monkeypatch.setattr(crawler_usecases, "_default_config_from_env", _fail_on_legacy_runtime_helper_access)
-    monkeypatch.setattr(crawler_usecases, "_sanitize_ui_config_tree", _fail_on_legacy_runtime_helper_access)
+    monkeypatch.setattr(crawler_usecases, "build_ui_config", _fail_on_legacy_runtime_helper_access, raising=False)
+    monkeypatch.setattr(crawler_usecases, "_read_overrides", _fail_on_legacy_runtime_helper_access, raising=False)
+    monkeypatch.setattr(crawler_usecases, "_write_overrides", _fail_on_legacy_runtime_helper_access, raising=False)
+    monkeypatch.setattr(crawler_usecases, "_deep_merge", _fail_on_legacy_runtime_helper_access, raising=False)
+    monkeypatch.setattr(crawler_usecases, "_default_config_from_env", _fail_on_legacy_runtime_helper_access, raising=False)
+    monkeypatch.setattr(crawler_usecases, "_sanitize_ui_config_tree", _fail_on_legacy_runtime_helper_access, raising=False)
 
     request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace()))
     deps = crawler_usecases.CrawlerAdminUsecase(request)._config_handler_deps()
-    context = deps["context"]
-    service = deps["service"]
+    context = deps.context
+    service = deps.service
 
-    assert deps["config_service"] is service
+    assert deps.config_service is service
     assert context.read_overrides is public_read
     assert context.write_overrides is public_write
     assert context.deep_merge is public_merge
@@ -167,23 +215,41 @@ def test_service_factory_ignores_legacy_helper_monkeypatch_and_uses_public_store
         "planner": {"enabled": True, "cron": "7 8 * * *"},
         "browser": {"type": "firefox"},
     }
-    public_read = lambda: {"ui": {"active_plan_id": "plan-public"}}
+
+    def public_read() -> dict[str, dict[str, str]]:
+        return {"ui": {"active_plan_id": "plan-public"}}
+
+    def _public_write(_payload: object) -> None:
+        return None
+
+    def _public_merge(base: dict[str, object], patch: dict[str, object]) -> dict[str, object]:
+        return {**base, **patch}
+
+    def _public_sanitize(cfg: dict[str, object]) -> dict[str, object]:
+        return cfg
+
+    def _public_default() -> dict[str, object]:
+        return {}
+
+    def _public_ui_config() -> dict[str, object]:
+        return public_ui_config
+
     public_store = SimpleNamespace(
         read=public_read,
-        write=lambda _payload: None,
-        deep_merge=lambda base, patch: {**base, **patch},
-        sanitize_ui_config_tree=lambda cfg: cfg,
-        default_config_from_env=lambda: {},
-        build_ui_config=lambda: public_ui_config,
+        write=_public_write,
+        deep_merge=_public_merge,
+        sanitize_ui_config_tree=_public_sanitize,
+        default_config_from_env=_public_default,
+        build_ui_config=_public_ui_config,
     )
 
     monkeypatch.setattr(crawler_usecases, "overrides_store", lambda: public_store)
-    monkeypatch.setattr(crawler_usecases, "build_ui_config", _fail_on_legacy_runtime_helper_access)
-    monkeypatch.setattr(crawler_usecases, "_read_overrides", _fail_on_legacy_runtime_helper_access)
-    monkeypatch.setattr(crawler_usecases, "_write_overrides", _fail_on_legacy_runtime_helper_access)
-    monkeypatch.setattr(crawler_usecases, "_deep_merge", _fail_on_legacy_runtime_helper_access)
-    monkeypatch.setattr(crawler_usecases, "_default_config_from_env", _fail_on_legacy_runtime_helper_access)
-    monkeypatch.setattr(crawler_usecases, "_sanitize_ui_config_tree", _fail_on_legacy_runtime_helper_access)
+    monkeypatch.setattr(crawler_usecases, "build_ui_config", _fail_on_legacy_runtime_helper_access, raising=False)
+    monkeypatch.setattr(crawler_usecases, "_read_overrides", _fail_on_legacy_runtime_helper_access, raising=False)
+    monkeypatch.setattr(crawler_usecases, "_write_overrides", _fail_on_legacy_runtime_helper_access, raising=False)
+    monkeypatch.setattr(crawler_usecases, "_deep_merge", _fail_on_legacy_runtime_helper_access, raising=False)
+    monkeypatch.setattr(crawler_usecases, "_default_config_from_env", _fail_on_legacy_runtime_helper_access, raising=False)
+    monkeypatch.setattr(crawler_usecases, "_sanitize_ui_config_tree", _fail_on_legacy_runtime_helper_access, raising=False)
     monkeypatch.setattr(crawler_usecases, "query_db_health", lambda config_snapshot: {"ok": False, "snapshot": config_snapshot})
     monkeypatch.setattr(crawler_usecases, "_load_web_access_report", lambda _request: {})
     monkeypatch.setattr(crawler_usecases, "query_cd2_health", lambda *_args, **_kwargs: {"cd2_ok": False})
