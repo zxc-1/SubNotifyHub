@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -9,6 +10,22 @@ from fastapi import HTTPException
 from services.admin_config.env_codec import AdminConfigEnvCodec
 from services.admin_config.field_registry import build_env_key_mapping, resolve_restart_required_keys
 from services.admin_config.usecases import AdminConfigUsecase
+
+
+def test_routes_config_no_longer_owns_hdhive_account_merge_logic() -> None:
+    source = Path("admin/routes_config.py").read_text(encoding="utf-8")
+
+    assert "def _parse_hdhive_accounts_raw(" not in source
+    assert "def _hdhive_accounts_for_ui(" not in source
+    assert "def _merge_hdhive_accounts(" not in source
+
+
+def test_admin_config_schema_exposes_hdhive_projection_fields() -> None:
+    from services.admin_config.schema import DEFAULT_PUBLIC_CONFIG_FIELDS
+
+    assert "hdhive" in DEFAULT_PUBLIC_CONFIG_FIELDS
+    assert "hdhive_accounts" in DEFAULT_PUBLIC_CONFIG_FIELDS["hdhive"]
+    assert "checkin_cron" in DEFAULT_PUBLIC_CONFIG_FIELDS["hdhive"]
 
 
 def test_admin_config_usecase_exposes_pr4_methods() -> None:

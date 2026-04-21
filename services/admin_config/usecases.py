@@ -9,7 +9,8 @@ from core.admin_settings import ENV_PATH
 from core.logging.admin_ops import log_fetch, log_ok, log_run, logger
 from core.storage import load_env_file, update_env_file
 from ports.settings_provider import get_settings, reload_settings, reload_settings_strict
-from services.admin_config.env_codec import DEFAULT_PUBLIC_CONFIG_FIELDS, AdminConfigEnvCodec
+from services.admin_config.env_codec import AdminConfigEnvCodec
+from services.admin_config.schema import DEFAULT_PUBLIC_CONFIG_FIELDS
 
 
 async def _maybe_await(value: Any) -> Any:
@@ -172,22 +173,30 @@ class AdminConfigUsecase:
         log_ok("✅ 统一配置：读取完成")
         return {"config": config, "status": status}
 
-    async def save_unified_config(self, payload: dict[str, Any], *, app: Any | None, user: str) -> dict[str, Any]:
-        log_run("▶️ 统一配置：保存并热重载")
-        if not isinstance(payload, dict):
-            return {"ok": False, "detail": "invalid payload"}
-
+    async def _load_old_env_snapshot(self) -> dict[str, str]:
         try:
-            old_env = dict(await _maybe_await(self.env_loader()) or {})
-        except Exception as e:
-            old_env = {}
+            return dict(await _maybe_await(self.env_loader()) or {})
+        except Exception as exc:
             if hasattr(self.logger, "warn"):
                 self.logger.warn(
                     "⚠️ 读取当前配置快照失败：回滚能力受限（仍将继续保存）。建议：检查 .env 是否可读；如需可靠回滚请先修复后重试。",
                     文件=str(self.env_path),
-                    错误=type(e).__name__,
+                    错误=type(exc).__name__,
                 )
+            return {}
 
+    def _resolve_env_value(self, *, env_key: str, value: Any, old_env: Mapping[str, str], user: str) -> str | None:
+        if env_key == "HDHIVE_ACCOUNTS" and callable(self.hdhive_merger):
+            return self.hdhive_merger(old_raw=old_env.get(env_key, ""), incoming=value, user=user)
+        return self.value_encoder(value, env_key=env_key)
+
+    def _collect_env_changes(
+        self,
+        *,
+        payload: dict[str, Any],
+        old_env: Mapping[str, str],
+        user: str,
+    ) -> tuple[dict[str, str | None], list[str]]:
         changes: dict[str, str | None] = {}
         changed_keys: list[str] = []
         for group, field_name, value in self.iter_payload_fields(payload):
@@ -197,42 +206,36 @@ class AdminConfigUsecase:
             env_key = mapping.get(field_name)
             if not env_key:
                 continue
-
             if isinstance(value, str):
                 value0 = value.strip()
                 if value0 and (self.inline_hint_checker(value0) or "*" in value0):
                     continue
 
-            if env_key == "HDHIVE_ACCOUNTS" and callable(self.hdhive_merger):
-                env_value = self.hdhive_merger(old_raw=old_env.get(env_key, ""), incoming=value, user=user)
-            else:
-                env_value = self.value_encoder(value, env_key=env_key)
-
+            env_value = self._resolve_env_value(env_key=env_key, value=value, old_env=old_env, user=user)
             old_value = old_env.get(env_key)
             if (old_value is None and env_value is None) or (str(old_value or "") == str(env_value or "")):
                 continue
-
             changes[env_key] = env_value
             changed_keys.append(env_key)
+        return changes, changed_keys
 
-        if not changed_keys:
-            return {"ok": True, "flash": {"title": "无变更", "body": "未检测到配置变更"}}
-
+    async def _persist_env_changes(self, changes: Mapping[str, str | None]) -> dict[str, Any] | None:
         try:
             persisted = bool(await _maybe_await(self.env_updater(changes, verify=True)))
-        except Exception as e:
+        except Exception as exc:
             if hasattr(self.logger, "fail"):
                 self.logger.fail(
                     "❌ 写入配置失败：无法更新 .env，配置未生效。建议：检查 ENV 挂载路径写权限/磁盘空间/文件是否被占用后重试。",
                     文件=str(self.env_path),
-                    错误=type(e).__name__,
+                    错误=type(exc).__name__,
                     exc_info=True,
                 )
-            return {"ok": False, "detail": f"写入配置失败: {type(e).__name__}: {e}"}
-
+            return {"ok": False, "detail": f"写入配置失败: {type(exc).__name__}: {exc}"}
         if not persisted:
             return {"ok": False, "detail": "写入配置失败: update_env_file returned false"}
+        return None
 
+    async def _apply_runtime_changes(self, *, app: Any | None, changed_keys: list[str]) -> dict[str, Any] | None:
         try:
             await _maybe_await(self.reload_settings_fn())
             if callable(self.runtime_applicator):
@@ -240,36 +243,40 @@ class AdminConfigUsecase:
                     await _maybe_await(self.runtime_applicator(app, changed_keys))
                 except TypeError:
                     await _maybe_await(self.runtime_applicator(app))
-        except Exception as e:
+        except Exception as exc:
             if hasattr(self.logger, "fail"):
                 self.logger.fail(
                     "❌ 保存配置后校验失败：新配置无法生效，正在回滚到旧配置。建议：请查看错误堆栈与日志字段中的关键参数，修复后重试或回滚变更。"
                     "可能原因：配置格式错误（列表/数字/URL 等）或缺少必需项。"
                     "建议：检查刚修改的字段并重新保存。",
-                    错误类型=type(e).__name__,
+                    错误类型=type(exc).__name__,
                     exc_info=True,
                 )
-            rollback = {key: old_env.get(key) for key in changed_keys}
-            try:
-                await _maybe_await(self.env_updater(rollback, verify=False))
-            except Exception:
-                if hasattr(self.logger, "warn"):
-                    self.logger.warn(
-                        "⚠️ 配置回滚失败：无法恢复 .env 旧值。建议：手动恢复 .env 或从备份回滚；然后重启服务以确保一致性。",
-                        文件=str(self.env_path),
-                        exc_info=True,
-                    )
-            try:
-                await _maybe_await(self.reload_settings_fn())
-            except Exception as reload_error:
-                if hasattr(self.logger, "warn"):
-                    self.logger.warn(
-                        "⚠️ 回滚后重新加载配置失败：服务可能仍处于异常配置状态。建议：检查 .env 内容并手动修复后重启；必要时进入救援模式排查。",
-                        错误类型=type(reload_error).__name__,
-                        exc_info=True,
-                    )
-            return {"ok": False, "detail": f"配置校验失败: {type(e).__name__}: {e}"}
+            return {"ok": False, "detail": f"配置校验失败: {type(exc).__name__}: {exc}"}
+        return None
 
+    async def _rollback_env_changes(self, *, old_env: Mapping[str, str], changed_keys: list[str]) -> None:
+        rollback = {key: old_env.get(key) for key in changed_keys}
+        try:
+            await _maybe_await(self.env_updater(rollback, verify=False))
+        except Exception:
+            if hasattr(self.logger, "warn"):
+                self.logger.warn(
+                    "⚠️ 配置回滚失败：无法恢复 .env 旧值。建议：手动恢复 .env 或从备份回滚；然后重启服务以确保一致性。",
+                    文件=str(self.env_path),
+                    exc_info=True,
+                )
+        try:
+            await _maybe_await(self.reload_settings_fn())
+        except Exception as reload_error:
+            if hasattr(self.logger, "warn"):
+                self.logger.warn(
+                    "⚠️ 回滚后重新加载配置失败：服务可能仍处于异常配置状态。建议：检查 .env 内容并手动修复后重启；必要时进入救援模式排查。",
+                    错误类型=type(reload_error).__name__,
+                    exc_info=True,
+                )
+
+    async def _build_save_success_response(self, changed_keys: list[str]) -> dict[str, Any]:
         restart_keys = list(await _maybe_await(self.restart_keys_resolver(changed_keys)) or [])
         flash_body = f"配置已保存（更新 {len(changed_keys)} 项）"
         if restart_keys:
@@ -284,6 +291,27 @@ class AdminConfigUsecase:
             flash_body=flash_body,
         )
         return result.to_response()
+
+    async def save_unified_config(self, payload: dict[str, Any], *, app: Any | None, user: str) -> dict[str, Any]:
+        log_run("▶️ 统一配置：保存并热重载")
+        if not isinstance(payload, dict):
+            return {"ok": False, "detail": "invalid payload"}
+
+        old_env = await self._load_old_env_snapshot()
+        changes, changed_keys = self._collect_env_changes(payload=payload, old_env=old_env, user=user)
+        if not changed_keys:
+            return {"ok": True, "flash": {"title": "无变更", "body": "未检测到配置变更"}}
+
+        persist_error = await self._persist_env_changes(changes)
+        if persist_error is not None:
+            return persist_error
+
+        apply_error = await self._apply_runtime_changes(app=app, changed_keys=changed_keys)
+        if apply_error is not None:
+            await self._rollback_env_changes(old_env=old_env, changed_keys=changed_keys)
+            return apply_error
+
+        return await self._build_save_success_response(changed_keys)
 
     async def get_config_json(self) -> dict[str, Any]:
         """Backward-compatible legacy API."""

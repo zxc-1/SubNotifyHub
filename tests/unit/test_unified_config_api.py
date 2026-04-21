@@ -174,7 +174,7 @@ class TestGetConfigEndpoint:
         with (
             patch("admin.routes_config.get_settings", return_value=mock_settings),
             patch("forward_bridge.http_client.have_token", return_value=False),
-            patch("admin.routes_config.kv_cache_get_json", return_value=None),
+            patch("services.admin_config.hdhive_accounts.kv_cache_get_json", return_value=None),
         ):
             from admin.routes_config import admin_config_all
 
@@ -385,6 +385,7 @@ def test_admin_config_env_codec_string_list_only_falls_back_for_json_decode_erro
 
 def test_build_admin_config_usecase_injects_admin_env_codec(monkeypatch: pytest.MonkeyPatch) -> None:
     import admin.routes_config as routes_config
+    from services.admin_config.hdhive_accounts import hdhive_accounts_for_ui, merge_hdhive_accounts
 
     captured: dict[str, object] = {}
 
@@ -402,7 +403,8 @@ def test_build_admin_config_usecase_injects_admin_env_codec(monkeypatch: pytest.
     assert "config_builder" not in captured
     assert "status_builder" not in captured
     assert "iter_payload_fields" not in captured
-    assert captured["config_projection_overrides"]["hdhive"]["hdhive_accounts"] is routes_config._hdhive_accounts_for_ui
+    assert captured["config_projection_overrides"]["hdhive"]["hdhive_accounts"] is hdhive_accounts_for_ui
+    assert captured["hdhive_merger"] is merge_hdhive_accounts
 
 
 def test_post_config_requires_auth() -> None:
