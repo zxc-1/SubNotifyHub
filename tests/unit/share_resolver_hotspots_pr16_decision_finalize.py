@@ -424,27 +424,101 @@ async def test_tmdb_lookup_flow_build_candidate_sets_flow_delegates(monkeypatch:
     }
 
 
-def test_tmdb_lookup_flow_wrapper_uses_runtime_module_delegate() -> None:
-    source = _read_source("application/usecases/share_resolver/tmdb_lookup_flow.py")
-    function_source = _get_function_source(
-        "application/usecases/share_resolver/tmdb_lookup_flow.py",
-        "build_candidate_sets_flow",
+@pytest.mark.asyncio
+async def test_tmdb_lookup_flow_wrapper_reads_parts_module_from_sys_modules_at_call_time(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import sys
+    from types import ModuleType
+
+    from application.usecases.share_resolver import tmdb_lookup_flow, tmdb_lookup_parts
+
+    seen: dict[str, Any] = {}
+    module_name = "application.usecases.share_resolver.tmdb_lookup_parts"
+    marker_a = {"delegate": "A"}
+    marker_b = {"delegate": "B"}
+
+    assert sys.modules[module_name] is tmdb_lookup_parts
+
+    async def _stale_impl(**_kwargs: Any) -> dict[str, Any]:
+        raise AssertionError("wrapper 使用了旧的 tmdb_lookup_parts 绑定，而不是调用时从 sys.modules 晚绑定")
+
+    def _make_fake_module(tag: str, marker: dict[str, Any]) -> ModuleType:
+        fake_module = ModuleType(module_name)
+
+        async def _fake_impl(**kwargs: Any) -> dict[str, Any]:
+            seen[f"kwargs_{tag}"] = kwargs
+            return marker
+
+        fake_module.build_candidate_sets_flow = _fake_impl  # type: ignore[attr-defined]
+        return fake_module
+
+    monkeypatch.setattr(tmdb_lookup_parts, "build_candidate_sets_flow", _stale_impl)
+    monkeypatch.setitem(sys.modules, module_name, _make_fake_module("a", marker_a))
+
+    result_a = await tmdb_lookup_flow.build_candidate_sets_flow(
+        hints_main=["late-main"],
+        hints_msg=["late-msg"],
+        hints_extra=["late-extra"],
+        hints2=["late-hints2"],
+        q_title="late-title",
+        q_year=2025,
+        force_mt="movie",
+        season_hint_eff=3,
+        episode_set=[4, 5],
+        cached_fp_tid=12,
+        seed_candidates=[{"tmdb_id": 12}],
     )
 
-    assert "from . import tmdb_lookup_parts" not in source
-    assert 'import_module("application.usecases.share_resolver.tmdb_lookup_parts")' in source
-    assert "return await _tmdb_lookup_parts_module().build_candidate_sets_flow(" in function_source
+    monkeypatch.setitem(sys.modules, module_name, _make_fake_module("b", marker_b))
+
+    result_b = await tmdb_lookup_flow.build_candidate_sets_flow(
+        hints_main=["late-main"],
+        hints_msg=["late-msg"],
+        hints_extra=["late-extra"],
+        hints2=["late-hints2"],
+        q_title="late-title",
+        q_year=2025,
+        force_mt="movie",
+        season_hint_eff=3,
+        episode_set=[4, 5],
+        cached_fp_tid=12,
+        seed_candidates=[{"tmdb_id": 12}],
+    )
+
+    expected_kwargs = {
+        "hints_main": ["late-main"],
+        "hints_msg": ["late-msg"],
+        "hints_extra": ["late-extra"],
+        "hints2": ["late-hints2"],
+        "q_title": "late-title",
+        "q_year": 2025,
+        "force_mt": "movie",
+        "season_hint_eff": 3,
+        "episode_set": [4, 5],
+        "cached_fp_tid": 12,
+        "seed_candidates": [{"tmdb_id": 12}],
+        "tmdb_factory": tmdb_lookup_flow.tmdb,
+    }
+    assert result_a is marker_a
+    assert result_b is marker_b
+    assert seen["kwargs_a"] == expected_kwargs
+    assert seen["kwargs_b"] == expected_kwargs
 
 
 @pytest.mark.asyncio
 async def test_tmdb_candidate_flow_build_candidate_sets_uses_shared_candidate_context_builder(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    import sys
+
     from application.usecases.share_resolver import tmdb_candidate_flow
     from application.usecases.share_resolver.flow_types import CandidateBuildContext, build_tmdb_candidate_payload
 
     marker = CandidateBuildContext(q_title="共享上下文", used_mt="tv")
     context_payload = {"q_title": "共享 payload", "used_mt": "tv"}
+    stale_tmdb = object()
+    tmdb_marker = object()
     seen: dict[str, Any] = {}
 
     def _fake_build_candidate_build_context_payload(**kwargs: Any) -> dict[str, Any]:
@@ -457,6 +531,7 @@ async def test_tmdb_candidate_flow_build_candidate_sets_uses_shared_candidate_co
 
     async def _fake_build_candidate_sets_flow(**kwargs: Any) -> dict[str, Any]:
         seen["kwargs"] = kwargs
+        seen["tmdb_seen_by_delegate"] = _LookupFlow.tmdb
         return {"cands_all": [{"tmdb_id": 1}]}
 
     monkeypatch.setattr(
@@ -473,7 +548,7 @@ async def test_tmdb_candidate_flow_build_candidate_sets_uses_shared_candidate_co
     )
 
     class _LookupFlow:
-        tmdb: Any = None
+        tmdb: Any = stale_tmdb
 
         @staticmethod
         async def build_candidate_sets_flow(**kwargs: Any) -> dict[str, Any]:
@@ -486,13 +561,11 @@ async def test_tmdb_candidate_flow_build_candidate_sets_uses_shared_candidate_co
         raising=False,
     )
 
-    import sys
-
     monkeypatch.setitem(sys.modules, "application.usecases.share_resolver.tmdb_lookup_flow", _LookupFlow)
     monkeypatch.setitem(
         sys.modules,
         "application.usecases.share_resolver.ports_access",
-        type("_PortsAccessModule", (), {"tmdb": object()}),
+        type("_PortsAccessModule", (), {"tmdb": tmdb_marker}),
     )
     from application.usecases import share_resolver as share_resolver_pkg
 
@@ -520,25 +593,13 @@ async def test_tmdb_candidate_flow_build_candidate_sets_uses_shared_candidate_co
         "season_hint_eff": 2,
         "seed_candidates": [{"tmdb_id": 1}],
     }
+    assert seen["tmdb_seen_by_delegate"] is tmdb_marker
+    assert _LookupFlow.tmdb is tmdb_marker
+    assert _LookupFlow.tmdb is not stale_tmdb
     assert result == {
         **build_tmdb_candidate_payload(cands_all=[{"tmdb_id": 1}]),
         "_candidate_context": marker,
     }
-
-
-def test_tmdb_candidate_flow_wrapper_uses_runtime_module_delegate() -> None:
-    source = _read_source("application/usecases/share_resolver/tmdb_candidate_flow.py")
-    function_source = _get_function_source(
-        "application/usecases/share_resolver/tmdb_candidate_flow.py",
-        "build_candidate_sets",
-    )
-
-    assert "from . import tmdb_lookup_flow as lookup_flow" not in source
-    assert 'import_module("application.usecases.share_resolver.tmdb_lookup_flow")' in source
-    assert "from .tmdb_lookup import tmdb" not in source
-    assert 'import_module("application.usecases.share_resolver.ports_access")' in source
-    assert "_tmdb_lookup_flow_module()" in function_source
-    assert 'lookup_flow.tmdb = kwargs.pop("tmdb_factory", None) or _ports_access_module().tmdb' in function_source
 
 
 def test_flow_candidate_helpers_pre_resolve_branch_uses_shared_finalize_builder(
