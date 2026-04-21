@@ -4,6 +4,10 @@ from typing import Any
 
 import pytest
 
+from tests.helpers.share_resolver_builders import (
+    build_autopick_context_payload,
+    build_finalize_branch_payload_expectation,
+)
 from tests.unit.share_resolver_hotspots_pr16_support import _get_function_source, _read_source
 
 
@@ -52,15 +56,13 @@ async def test_flow_explicit_resolve_explicit_flow_uses_shared_finalize_builder(
     )
 
     assert result is marker
-    assert seen["kwargs"] == {
-        "kind": "explicit",
-        "tmdb_id": 123,
-        "media_type": "movie",
-        "from_source": "explicit",
-        "note": "✅ 分享识别流程结束（显式 TMDB 分支）",
-        "finish_tmdb_id": 123,
-        "finish_media_type": "movie",
-    }
+    assert seen["kwargs"] == build_finalize_branch_payload_expectation(
+        kind="explicit",
+        tmdb_id=123,
+        media_type="movie",
+        from_source="explicit",
+        note="✅ 分享识别流程结束（显式 TMDB 分支）",
+    )
 
 
 @pytest.mark.asyncio
@@ -112,22 +114,22 @@ async def test_integration_resolve_share_to_tmdb_optimized_uses_shared_autopick_
     )
 
     assert result["context"] == {"context": "shared"}
-    assert seen["ctx_dict"] == {
-        "evidence_level": result["evidence_level"],
-        "selected_hints_count": 2,
-        "has_main_hint": True,
-        "support_count": 2,
-        "support_main": 1,
-        "support_weight": 3,
-        "standard_rate": 0.8,
-        "episode_count": 2,
-        "episode_score": 0.0,
-        "count_mismatch": True,
-        "query_title": "Dune",
-        "query_year": 2024,
-        "force_media_type": None,
-        "video_samples": ["Dune.S01E01.mkv", "Dune.S01E02.mkv"],
-    }
+    assert seen["ctx_dict"] == build_autopick_context_payload(
+        evidence_level=result["evidence_level"],
+        selected_hints_count=2,
+        has_main_hint=True,
+        support_count=2,
+        support_main=1,
+        support_weight=3,
+        standard_rate=0.8,
+        episode_count=2,
+        episode_score=0.0,
+        count_mismatch=True,
+        query_title="Dune",
+        query_year=2024,
+        force_media_type=None,
+        video_samples=["Dune.S01E01.mkv", "Dune.S01E02.mkv"],
+    )
 
 
 @pytest.mark.asyncio

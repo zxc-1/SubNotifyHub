@@ -15,3 +15,10 @@ def test_logging_contracts_use_shared_assertion_helpers() -> None:
     bizlog_contract = project_root / "tests" / "contract" / "test_bizlog_properties.py"
 
     assert "tests.helpers.log_assertions" in bizlog_contract.read_text(encoding="utf-8")
+
+
+def test_share_resolver_hotspot_test_uses_helper_builder() -> None:
+    project_root = Path(__file__).resolve().parents[2]
+    hotspot_test = project_root / "tests" / "unit" / "share_resolver_hotspots_pr16_decision_finalize.py"
+
+    assert "tests.helpers.share_resolver_builders" in hotspot_test.read_text(encoding="utf-8")
