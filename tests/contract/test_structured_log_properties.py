@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import json
 import logging
-from io import StringIO
 from typing import Any, Dict
 
 import pytest
@@ -26,6 +25,7 @@ from core.logging import (
     JsonLineFormatter,
     get_biz_logger,
 )
+from tests.helpers.log_assertions import LogCapture
 
 try:
     from hypothesis import assume, given, settings
@@ -78,43 +78,6 @@ except ImportError:
         @staticmethod
         def none():
             return None
-
-
-# === Test Fixtures and Helpers ===
-
-
-class LogCapture:
-    """Capture log output for testing."""
-
-    def __init__(self, logger_name: str, formatter: logging.Formatter = None):
-        self.logger_name = logger_name
-        self.stream = StringIO()
-        self.handler = logging.StreamHandler(self.stream)
-        self.handler.setLevel(logging.DEBUG)
-        if formatter:
-            self.handler.setFormatter(formatter)
-        else:
-            # Simple formatter to capture raw messages
-            self.handler.setFormatter(logging.Formatter("%(message)s"))
-        self._logger = logging.getLogger(logger_name)
-        self._original_level = self._logger.level
-        self._original_handlers = self._logger.handlers[:]
-
-    def __enter__(self):
-        self._logger.setLevel(logging.DEBUG)
-        self._logger.handlers = [self.handler]
-        return self
-
-    def __exit__(self, *args):
-        self._logger.setLevel(self._original_level)
-        self._logger.handlers = self._original_handlers
-
-    def get_output(self) -> str:
-        return self.stream.getvalue()
-
-    def clear(self):
-        self.stream.truncate(0)
-        self.stream.seek(0)
 
 
 class RecordCapture:
