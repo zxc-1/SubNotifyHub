@@ -54,11 +54,11 @@ def test_share_subscription_gateway_preserves_no_tmdb_fallback_reply_code() -> N
 
 
 def test_share_entry_helpers_delegate_to_submit_workflow_owner() -> None:
-    callbacks_source = _get_function_source("tg_bot/features/share/callbacks.py", "build_share_entry_trace")
+    compat_source = _get_function_source("tg_bot/features/share/callback_compat.py", "build_share_entry_trace")
     resolve_source = _get_function_source("tg_bot/features/share/resolve_no_tmdb.py", "handle_share_without_tmdb")
 
-    assert "_share_submit_workflow_module()" in callbacks_source
-    assert "return _share_submit_workflow_module().build_share_entry_trace(tmdb_id)" in callbacks_source
+    assert "_share_submit_workflow_module()" in compat_source
+    assert "return _share_submit_workflow_module().build_share_entry_trace(tmdb_id)" in compat_source
     assert "_submit_workflow_module()" in resolve_source
     assert "return await _submit_workflow_module().handle_share_without_tmdb(" in resolve_source
 

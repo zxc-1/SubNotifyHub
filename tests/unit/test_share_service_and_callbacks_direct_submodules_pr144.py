@@ -6,7 +6,7 @@ from types import ModuleType
 import pytest
 
 from tg_bot.features import share as share_pkg
-from tg_bot.features.share import callbacks, service
+from tg_bot.features.share import callback_compat, service
 
 
 def test_share_service_uses_direct_share_submodules(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -77,9 +77,9 @@ def test_share_callbacks_use_direct_canonical_submodules(monkeypatch: pytest.Mon
     monkeypatch.setitem(sys_modules, "tg_bot.features.share.share_format", live_share_format)
     monkeypatch.setitem(sys_modules, "ports.tg_bot_api", live_tg_api)
 
-    assert callbacks.CB_PREFIX == "tgp:live:"
-    assert callbacks._to_int("5") == 2005
-    answer_result = asyncio.run(callbacks.tg_answer_callback("cb-1", "收到"))
+    assert callback_compat.CB_PREFIX == "tgp:live:"
+    assert callback_compat._to_int("5") == 2005
+    answer_result = asyncio.run(callback_compat.tg_answer_callback("cb-1", "收到"))
 
     assert answer_result == {
         "args": ("cb-1", "收到"),

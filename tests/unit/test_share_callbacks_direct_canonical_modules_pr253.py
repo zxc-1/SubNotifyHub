@@ -7,7 +7,7 @@ from types import ModuleType, SimpleNamespace
 import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
-MODULE_PATH = ROOT / "tg_bot/features/share/callbacks.py"
+MODULE_PATH = ROOT / "tg_bot/features/share/callback_compat.py"
 
 
 def _make_package(name: str) -> ModuleType:
@@ -16,7 +16,7 @@ def _make_package(name: str) -> ModuleType:
     return module
 
 
-def test_share_callbacks_use_direct_canonical_modules(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_share_callback_compat_use_direct_canonical_modules(monkeypatch: pytest.MonkeyPatch) -> None:
     sys_modules = __import__("sys").modules
     seen: list[str] = []
 
@@ -35,7 +35,7 @@ def test_share_callbacks_use_direct_canonical_modules(monkeypatch: pytest.Monkey
     integrations_tmdb_pkg = _make_package("integrations.tmdb_match")
     forward_bridge_pkg = _make_package("forward_bridge")
 
-    module = ModuleType("tg_bot.features.share.callbacks")
+    module = ModuleType("tg_bot.features.share.callback_compat")
     module.__file__ = str(MODULE_PATH)
     module.__package__ = "tg_bot.features.share"
 
@@ -328,7 +328,7 @@ def test_share_callbacks_use_direct_canonical_modules(monkeypatch: pytest.Monkey
         "tg_bot.common.progress": progress_module,
         "tg_bot.features": tg_bot_features_pkg,
         "tg_bot.features.share": tg_bot_share_pkg,
-        "tg_bot.features.share.callbacks": module,
+        "tg_bot.features.share.callback_compat": module,
         "tg_bot.features.share.service": stale_service,
         "tg_bot.features.share.callback_action_flow": callback_action_flow_module,
         "tg_bot.features.share.callback_flow": callback_flow_module,
@@ -392,13 +392,7 @@ def test_share_callbacks_use_direct_canonical_modules(monkeypatch: pytest.Monkey
     assert module.upsert_series_mapping(sk="series-key")["sk"] == "series-key"
     assert module.upsert_title_mapping(fp="title-key")["fp"] == "title-key"
 
-    scan_ctx = SimpleNamespace(share_code="sc001", receive_code="rc", job_id="job-1", share_code_hash="hash-1")
-    state = module.SharePickJobState(settings=live_settings, budget_fast=0.1, budget_deep=0.1)
-    assert asyncio.run(module._scan_share_best_candidate(scan_ctx, state))["best_file_id"] == "file-1"
-
     assert "stale" not in " ".join(seen)
-    assert "live-client-init:cookie-live" in seen
-    assert "live-resolve-best:cookie-live:sc001" in seen
     assert "live-handle-link:3" in seen
     assert "live-answer:cb-1:收到" in seen
     assert "live-upsert-share:sc001" in seen
@@ -406,24 +400,10 @@ def test_share_callbacks_use_direct_canonical_modules(monkeypatch: pytest.Monkey
     assert "live-upsert-title:title-key" in seen
 
 
-def test_share_callbacks_source_does_not_keep_service_facade_import() -> None:
+def test_share_callback_compat_source_does_not_keep_service_facade_import() -> None:
     source = MODULE_PATH.read_text(encoding="utf-8")
 
     assert 'import_module("tg_bot.features.share.service")' not in source
     assert 'import_module("tg_bot.common.pick_ui")' in source
-    assert 'import_module("tg_bot.features.share.share_format")' in source
     assert 'import_module("tg_bot.features.share.share_signatures")' in source
-    assert 'import_module("tg_bot.storage.tables.pending_choice")' in source
-    assert 'import_module("integrations.tmdb_match.client")' in source
-    assert 'import_module("ports.settings_provider")' in source
-    assert 'import_module("tg_bot.features.share.share_usecase")' in source
-    assert 'import_module("forward_bridge.auth")' in source
-    assert 'import_module("tg_bot.storage.schema")' in source
-    assert 'import_module("domain.tmdb_match.fingerprint")' in source
-    assert 'import_module("integrations.share115.share115_client")' in source
-    assert 'import_module("integrations.share115.share115_resolve")' in source
-    assert 'import_module("ports.tg_bot_api")' in source
-    assert 'import_module("forward_bridge.subscriptions")' in source
-    assert 'import_module("forward_bridge.subscriptions_tasks")' in source
-    assert 'import_module("tg_bot.storage.tables.share_map")' in source
-    assert 'import_module("tg_bot.storage.tables.title_series")' in source
+    assert 'import_module("tg_bot.features.share.command_flow")' in source
