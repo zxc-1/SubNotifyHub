@@ -443,15 +443,40 @@ def test_decide_and_decision_rules_wrappers_use_runtime_module_delegate() -> Non
 
     assert "from . import decision_rules" not in decide_source
     assert 'import_module("application.usecases.share_resolver.decision_rules")' in decide_source
-    assert "return _decision_rules_module().run_initial_decision_rules(" in _get_function_source(
+    assert "compat_decision_ports_runtime" not in decide_source
+    assert "tmdb_matcher_factory=_resolve_tmdb_matcher" in _get_function_source(
         "application/usecases/share_resolver/decide.py",
         "_run_initial_decision_rules",
     )
-    assert "return await _decision_rules_module().decide_best_candidate(" in _get_function_source(
+    assert "mod = _decision_rules_module()" in _get_function_source(
+        "application/usecases/share_resolver/decide.py",
+        "_run_initial_decision_rules",
+    )
+    assert "return mod.run_initial_decision_rules(" in _get_function_source(
+        "application/usecases/share_resolver/decide.py",
+        "_run_initial_decision_rules",
+    )
+    assert "return await mod.decide_best_candidate(" in _get_function_source(
         "application/usecases/share_resolver/decide.py",
         "_decide_best_candidate_impl",
     )
-    assert "return await _decision_rules_module().decide_best_candidate(" in _get_function_source(
+    assert "tmdb_matcher_factory=_resolve_tmdb_matcher" in _get_function_source(
+        "application/usecases/share_resolver/decide.py",
+        "_decide_best_candidate_impl",
+    )
+    assert "tmdb_detail_fetcher=tmdb_detail_safe" in _get_function_source(
+        "application/usecases/share_resolver/decide.py",
+        "_decide_best_candidate_impl",
+    )
+    assert "return await mod.decide_best_candidate(" in _get_function_source(
+        "application/usecases/share_resolver/decide.py",
+        "decide_best_candidate",
+    )
+    assert "tmdb_matcher_factory=_resolve_tmdb_matcher" in _get_function_source(
+        "application/usecases/share_resolver/decide.py",
+        "decide_best_candidate",
+    )
+    assert "tmdb_detail_fetcher=tmdb_detail_safe" in _get_function_source(
         "application/usecases/share_resolver/decide.py",
         "decide_best_candidate",
     )
@@ -462,7 +487,7 @@ def test_decide_and_decision_rules_wrappers_use_runtime_module_delegate() -> Non
     assert "from .decision_policy import (" in decision_rules_source
     assert "from .decision_ports import _tmdb_matcher" in decision_rules_source
     assert "from .decision_result import (" in decision_rules_source
-    assert "ok_pick = _tmdb_matcher().should_auto_pick(" in _get_function_source(
+    assert "ok_pick = tmdb_matcher_factory().should_auto_pick(" in _get_function_source(
         "application/usecases/share_resolver/decision_rules.py",
         "_run_initial_decision_rules",
     )
@@ -498,7 +523,7 @@ def test_decide_and_decision_rules_wrappers_use_runtime_module_delegate() -> Non
         "application/usecases/share_resolver/decide.py",
         "_compute_auto_metrics",
     )
-    assert "return _decision_rules_module()._episode_aware_fastpass(" in _get_function_source(
+    assert "return mod._episode_aware_fastpass(" in _get_function_source(
         "application/usecases/share_resolver/decide.py",
         "_episode_aware_fastpass",
     )
@@ -506,15 +531,39 @@ def test_decide_and_decision_rules_wrappers_use_runtime_module_delegate() -> Non
         "application/usecases/share_resolver/decide.py",
         "_mk_scored_candidates",
     )
-    assert "return await _decision_rules_module()._maybe_fill_top_year_and_repick(" in _get_function_source(
+    assert "return await mod._maybe_fill_top_year_and_repick(" in _get_function_source(
         "application/usecases/share_resolver/decide.py",
         "_maybe_fill_top_year_and_repick",
     )
-    assert "return await _decision_rules_module()._maybe_rescore_top_candidates(" in _get_function_source(
+    assert "tmdb_matcher_factory=_resolve_tmdb_matcher" in _get_function_source(
+        "application/usecases/share_resolver/decide.py",
+        "_maybe_fill_top_year_and_repick",
+    )
+    assert "tmdb_detail_fetcher=tmdb_detail_safe" in _get_function_source(
+        "application/usecases/share_resolver/decide.py",
+        "_maybe_fill_top_year_and_repick",
+    )
+    assert "return await mod._maybe_rescore_top_candidates(" in _get_function_source(
         "application/usecases/share_resolver/decide.py",
         "_maybe_rescore_top_candidates",
     )
-    assert "return await _decision_rules_module()._single_candidate_auto_upgrade(" in _get_function_source(
+    assert "tmdb_matcher_factory=_resolve_tmdb_matcher" in _get_function_source(
+        "application/usecases/share_resolver/decide.py",
+        "_maybe_rescore_top_candidates",
+    )
+    assert "tmdb_detail_fetcher=tmdb_detail_safe" in _get_function_source(
+        "application/usecases/share_resolver/decide.py",
+        "_maybe_rescore_top_candidates",
+    )
+    assert "return await mod._single_candidate_auto_upgrade(" in _get_function_source(
+        "application/usecases/share_resolver/decide.py",
+        "_single_candidate_auto_upgrade",
+    )
+    assert "tmdb_matcher_factory=_resolve_tmdb_matcher" in _get_function_source(
+        "application/usecases/share_resolver/decide.py",
+        "_single_candidate_auto_upgrade",
+    )
+    assert "tmdb_detail_fetcher=tmdb_detail_safe" in _get_function_source(
         "application/usecases/share_resolver/decide.py",
         "_single_candidate_auto_upgrade",
     )

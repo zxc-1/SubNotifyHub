@@ -235,7 +235,12 @@ async def _maybe_fill_top_year_and_repick(
     q_year,
     cands_all,
     ctx,
+    tmdb_matcher_factory=None,
+    tmdb_detail_fetcher=None,
 ):
+    tmdb_matcher_factory = tmdb_matcher_factory or _tmdb_matcher
+    tmdb_detail_fetcher = tmdb_detail_fetcher or tmdb_detail_safe
+
     if (not ok_pick) or q_year is None or (not cands_all):
         return ok_pick
 
@@ -250,7 +255,7 @@ async def _maybe_fill_top_year_and_repick(
         if tid0 <= 0:
             return ok_pick
 
-        det = await tmdb_detail_safe(tid0, prefer_media_type=mt0, timeout=3.0)
+        det = await tmdb_detail_fetcher(tid0, prefer_media_type=mt0, timeout=3.0)
         if not (isinstance(det, dict) and det):
             return ok_pick
 
@@ -258,7 +263,7 @@ async def _maybe_fill_top_year_and_repick(
             top0["year"] = det.get("year")
         if det.get("title"):
             top0["title"] = str(det.get("title")).strip()
-        return _tmdb_matcher().should_auto_pick(_mk_scored_candidates(cands_all), ctx=ctx)
+        return tmdb_matcher_factory().should_auto_pick(_mk_scored_candidates(cands_all), ctx=ctx)
     except Exception:
         logger.warn_once(
             "⚠️ 非关键异常已忽略：Top1 详情补年份失败（已忽略）。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
@@ -274,7 +279,12 @@ async def _maybe_rescore_top_candidates(
     q_year,
     ctx,
     ok_pick,
+    tmdb_matcher_factory=None,
+    tmdb_detail_fetcher=None,
 ):
+    tmdb_matcher_factory = tmdb_matcher_factory or _tmdb_matcher
+    tmdb_detail_fetcher = tmdb_detail_fetcher or tmdb_detail_safe
+
     if (not q_title) or len(cands_all) < 2:
         return cands_all, ok_pick
 
@@ -294,7 +304,7 @@ async def _maybe_rescore_top_candidates(
             mt0 = str(d0.get("media_type") or "").strip().lower() or None
             if tid0 <= 0:
                 continue
-            det = await tmdb_detail_safe(tid0, prefer_media_type=mt0, timeout=3.0)
+            det = await tmdb_detail_fetcher(tid0, prefer_media_type=mt0, timeout=3.0)
             if not det:
                 continue
             cand0 = CandidateShim(
@@ -307,13 +317,13 @@ async def _maybe_rescore_top_candidates(
                 score=1.0,
                 extra=det,
             )
-            ns, nc, _ = _tmdb_matcher().score_candidate_meta(q_title, q_year, cand0)
+            ns, nc, _ = tmdb_matcher_factory().score_candidate_meta(q_title, q_year, cand0)
             d0["score"] = round(max(float(d0.get("score") or 0.0), float(ns)), 3)
             d0["coverage"] = round(max(float(d0.get("coverage") or 0.0), float(nc)), 3)
             d0["_details_checked"] = True
 
         cands_all = sorted(cands_all, key=_score_eff, reverse=True)
-        return cands_all, _tmdb_matcher().should_auto_pick(_mk_scored_candidates(cands_all), ctx=ctx)
+        return cands_all, tmdb_matcher_factory().should_auto_pick(_mk_scored_candidates(cands_all), ctx=ctx)
     except Exception:
         logger.warn_once(
             "⚠️ 非关键异常已忽略：详情重评分失败（已忽略）。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
@@ -334,7 +344,12 @@ async def _single_candidate_auto_upgrade(
     current_score,
     current_cov,
     current_gap,
+    tmdb_matcher_factory=None,
+    tmdb_detail_fetcher=None,
 ):
+    tmdb_matcher_factory = tmdb_matcher_factory or _tmdb_matcher
+    tmdb_detail_fetcher = tmdb_detail_fetcher or tmdb_detail_safe
+
     result = SingleCandidateUpgradeResult(
         upgraded=False,
         auto_score=current_score,
@@ -357,7 +372,7 @@ async def _single_candidate_auto_upgrade(
         if tid0 <= 0:
             return result
 
-        det = await tmdb_detail_safe(tid0, prefer_media_type=mt0, timeout=3.0)
+        det = await tmdb_detail_fetcher(tid0, prefer_media_type=mt0, timeout=3.0)
         if not isinstance(det, dict) or not det:
             return result
 
@@ -374,7 +389,7 @@ async def _single_candidate_auto_upgrade(
             extra=det,
         )
 
-        ns, nc, _ = _tmdb_matcher().score_candidate_meta(q_eff, q_year, cand0)
+        ns, nc, _ = tmdb_matcher_factory().score_candidate_meta(q_eff, q_year, cand0)
         result.auto_score = float(max(float(current_score), float(ns)))
         result.auto_cov = float(max(float(current_cov), float(nc)))
 

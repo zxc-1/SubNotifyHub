@@ -3,8 +3,8 @@ from __future__ import annotations
 from core.logging import get_biz_logger_adapter
 
 from .decision_policy import (
-    SingleCandidateUpgradeResult,
     _COLLISION_TOKENS,
+    SingleCandidateUpgradeResult,
     _episode_aware_fastpass,
     _get_coverage,
     _infer_year_from_title,
@@ -17,7 +17,7 @@ from .decision_policy import (
     _score_eff,
     _single_candidate_auto_upgrade,
 )
-from .decision_ports import _tmdb_matcher
+from .decision_ports import _tmdb_matcher, tmdb_detail_safe
 from .decision_result import (
     _apply_auto_strength_rules,
     _apply_evidence_gate,
@@ -53,7 +53,10 @@ def _run_initial_decision_rules(
     episode_best_files,
     episode_dup_count,
     count_mismatch,
+    tmdb_matcher_factory=None,
 ):
+    tmdb_matcher_factory = tmdb_matcher_factory or _tmdb_matcher
+
     try:
         ev_level = int(evidence_level)
     except (ValueError, TypeError) as exc:
@@ -75,7 +78,7 @@ def _run_initial_decision_rules(
         count_mismatch=count_mismatch,
     )
     ui_n = _ui_candidate_count(cands_show_count, cands_all)
-    ok_pick = _tmdb_matcher().should_auto_pick(_mk_scored_candidates(cands_all), ctx=ctx)
+    ok_pick = tmdb_matcher_factory().should_auto_pick(_mk_scored_candidates(cands_all), ctx=ctx)
     if not ok_pick:
         ok_pick = _episode_aware_fastpass(
             cands_all=cands_all,
@@ -137,6 +140,8 @@ async def decide_best_candidate(**kwargs):
     episode_best_files = kwargs.get("episode_best_files")
     episode_dup_count = kwargs.get("episode_dup_count", 0)
     count_mismatch = kwargs.get("count_mismatch", False)
+    tmdb_matcher_factory = kwargs.get("tmdb_matcher_factory", _tmdb_matcher)
+    tmdb_detail_fetcher = kwargs.get("tmdb_detail_fetcher", tmdb_detail_safe)
 
     if not isinstance(cands_all, list) or not cands_all:
         payload = _empty_decision_result(cands_all)
@@ -159,12 +164,15 @@ async def decide_best_candidate(**kwargs):
             episode_best_files=episode_best_files,
             episode_dup_count=episode_dup_count,
             count_mismatch=count_mismatch,
+            tmdb_matcher_factory=tmdb_matcher_factory,
         )
         ok_pick = await _maybe_fill_top_year_and_repick(
             ok_pick=ok_pick,
             q_year=q_year,
             cands_all=cands_all,
             ctx=ctx,
+            tmdb_matcher_factory=tmdb_matcher_factory,
+            tmdb_detail_fetcher=tmdb_detail_fetcher,
         )
         cands_all, ok_pick = await _maybe_rescore_top_candidates(
             cands_all=cands_all,
@@ -172,6 +180,8 @@ async def decide_best_candidate(**kwargs):
             q_year=q_year,
             ctx=ctx,
             ok_pick=ok_pick,
+            tmdb_matcher_factory=tmdb_matcher_factory,
+            tmdb_detail_fetcher=tmdb_detail_fetcher,
         )
         picked = _pick_auto_candidate(ok_pick=ok_pick, cands_all=cands_all)
         if not picked or not picked.get("tmdb_id"):
@@ -206,6 +216,8 @@ async def decide_best_candidate(**kwargs):
                     current_score=auto_score,
                     current_cov=auto_cov,
                     current_gap=auto_gap,
+                    tmdb_matcher_factory=tmdb_matcher_factory,
+                    tmdb_detail_fetcher=tmdb_detail_fetcher,
                 )
                 auto_score = upgrade_result.auto_score
                 auto_cov = upgrade_result.auto_cov
@@ -247,4 +259,13 @@ async def decide_best_candidate(**kwargs):
     return build_candidate_decision_payload(**payload)
 
 
-__all__ = ["decide_best_candidate", "run_initial_decision_rules"]
+__all__ = [
+    "SingleCandidateUpgradeResult",
+    "_COLLISION_TOKENS",
+    "_get_coverage",
+    "_infer_year_from_title",
+    "_is_collision_risky",
+    "_score_eff",
+    "decide_best_candidate",
+    "run_initial_decision_rules",
+]

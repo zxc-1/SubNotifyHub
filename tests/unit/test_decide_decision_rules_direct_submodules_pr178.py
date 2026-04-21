@@ -8,6 +8,9 @@ from types import ModuleType, SimpleNamespace
 ROOT = Path(__file__).resolve().parents[2]
 DECIDE_PATH = ROOT / "application/usecases/share_resolver/decide.py"
 DECISION_RULES_PATH = ROOT / "application/usecases/share_resolver/decision_rules.py"
+DECISION_POLICY_PATH = ROOT / "application/usecases/share_resolver/decision_policy.py"
+DECISION_RESULT_PATH = ROOT / "application/usecases/share_resolver/decision_result.py"
+DECISION_PORTS_PATH = ROOT / "application/usecases/share_resolver/decision_ports.py"
 DECISION_RESULT_BUILDER_PATH = ROOT / "application/usecases/share_resolver/decision_result_builder.py"
 
 
@@ -187,6 +190,88 @@ def _load_decision_rules_with_stale_decide_alias(monkeypatch) -> ModuleType:
         "evidence_level": 0,
         "evidence_level_desc": "",
     }
+    decision_ports_module = ModuleType("application.usecases.share_resolver.decision_ports")
+    decision_ports_module.__file__ = str(DECISION_PORTS_PATH)
+    decision_ports_module.__package__ = "application.usecases.share_resolver"
+    decision_ports_module._tmdb_matcher = lambda: SimpleNamespace(
+        should_auto_pick=_ports_should_auto_pick,
+        score_candidate_meta=_ports_score_candidate_meta,
+    )
+    decision_ports_module.tmdb_detail_safe = _tmdb_detail_safe
+
+    decision_policy_module = ModuleType("application.usecases.share_resolver.decision_policy")
+    decision_policy_module.__file__ = str(DECISION_POLICY_PATH)
+    decision_policy_module.__package__ = "application.usecases.share_resolver"
+    decision_policy_module.SingleCandidateUpgradeResult = SimpleNamespace
+    decision_policy_module._COLLISION_TOKENS = set()
+    decision_policy_module._episode_aware_fastpass = lambda **_kwargs: False
+    decision_policy_module._get_coverage = lambda cand: float((cand or {}).get("coverage") or 0.0)
+    decision_policy_module._infer_year_from_title = lambda _title: None
+    decision_policy_module._is_collision_risky = lambda _text: (False, 0)
+    decision_policy_module._maybe_apply_strong_eq = lambda **_kwargs: False
+    decision_policy_module._maybe_enable_weak_single_auto_subscribe = lambda **kwargs: (
+        (not kwargs["ok_pick"]) and kwargs["ui_n"] == 1 and kwargs["ev_level"] >= 1
+    )
+
+    async def _identity_async(**kwargs):  # type: ignore[no-untyped-def]
+        return kwargs.get("ok_pick", False)
+
+    async def _rescore_async(**kwargs):  # type: ignore[no-untyped-def]
+        return kwargs["cands_all"], kwargs["ok_pick"]
+
+    async def _upgrade_async(**_kwargs):  # type: ignore[no-untyped-def]
+        return SimpleNamespace(
+            upgraded=False,
+            auto_score=0.0,
+            auto_cov=0.0,
+            auto_gap=0.0,
+        )
+
+    decision_policy_module._maybe_fill_top_year_and_repick = _identity_async
+    decision_policy_module._maybe_rescore_top_candidates = _rescore_async
+    decision_policy_module._mk_scored_candidates = lambda cands_all: cands_all
+    decision_policy_module._score_eff = lambda _cand: 0.0
+    decision_policy_module._single_candidate_auto_upgrade = _upgrade_async
+    decision_policy_module._tmdb_matcher = decision_ports_module._tmdb_matcher
+    decision_policy_module.tmdb_detail_safe = _tmdb_detail_safe
+
+    decision_result_module = ModuleType("application.usecases.share_resolver.decision_result")
+    decision_result_module.__file__ = str(DECISION_RESULT_PATH)
+    decision_result_module.__package__ = "application.usecases.share_resolver"
+    decision_result_module._apply_auto_strength_rules = lambda **_kwargs: "weak"
+    decision_result_module._apply_evidence_gate = lambda **_kwargs: (False, None, "weak", 0.0, 0.0, 0.0, False)
+    decision_result_module._build_auto_pick_context = lambda **kwargs: {
+        "selected_hints_count": kwargs["selected_hints_count"],
+        "has_main_hint": kwargs["has_main_hint"],
+        "require_consensus": False,
+        "force_media_type": kwargs["force_mt"],
+        "query_title": kwargs["q_title"],
+        "query_year": kwargs["q_year"],
+        "standard_rate": kwargs["standard_rate"],
+        "episode_count": len(kwargs["episode_set"] or []),
+        "episode_best_count": len(kwargs["episode_best_files"] or []),
+        "episode_dup_count": kwargs["episode_dup_count"],
+        "count_mismatch": kwargs["count_mismatch"],
+    }
+    decision_result_module._build_decision_result = lambda **kwargs: kwargs
+    decision_result_module._compute_auto_metrics = lambda **_kwargs: (0.0, 0.0, 0.0, None)
+    decision_result_module._empty_decision_result = lambda cands_all: {
+        "ok_pick": False,
+        "picked": None,
+        "auto_strength": "weak",
+        "cands_all": list(cands_all or []),
+        "auto_score": 0.0,
+        "auto_cov": 0.0,
+        "auto_gap": 0.0,
+        "decision": "need_manual_pick",
+        "decision_code": "",
+        "gated": False,
+        "evidence_level": 0,
+        "evidence_level_desc": "",
+    }
+    decision_result_module._pick_auto_candidate = lambda **_kwargs: None
+    decision_result_module._resolve_decision_name = lambda **_kwargs: "need_pick"
+    decision_result_module._ui_candidate_count = lambda cands_show_count, cands_all: cands_show_count or len(cands_all or [])
 
     module = ModuleType("application.usecases.share_resolver.decision_rules")
     module.__file__ = str(DECISION_RULES_PATH)
@@ -201,6 +286,9 @@ def _load_decision_rules_with_stale_decide_alias(monkeypatch) -> ModuleType:
         "application.usecases.share_resolver.ports_access": ports_access_module,
         "application.usecases.share_resolver.pre_resolve_support": pre_resolve_support_module,
         "application.usecases.share_resolver.decide": live_decide,
+        "application.usecases.share_resolver.decision_policy": decision_policy_module,
+        "application.usecases.share_resolver.decision_ports": decision_ports_module,
+        "application.usecases.share_resolver.decision_result": decision_result_module,
         "application.usecases.share_resolver.decision_result_builder": decision_result_builder_module,
         "application.usecases.share_resolver.flow_types": flow_types_module,
         "application.usecases.share_resolver.decision_rules": module,
@@ -208,6 +296,13 @@ def _load_decision_rules_with_stale_decide_alias(monkeypatch) -> ModuleType:
         monkeypatch.setitem(sys_modules, name, mod)
 
     resolver_pkg.decide = stale_decide
+    resolver_pkg.decision_policy = decision_policy_module
+    resolver_pkg.decision_ports = decision_ports_module
+    resolver_pkg.decision_result = decision_result_module
+
+    exec(compile(DECISION_PORTS_PATH.read_text(encoding="utf-8"), str(DECISION_PORTS_PATH), "exec"), decision_ports_module.__dict__)
+    exec(compile(DECISION_POLICY_PATH.read_text(encoding="utf-8"), str(DECISION_POLICY_PATH), "exec"), decision_policy_module.__dict__)
+    exec(compile(DECISION_RESULT_PATH.read_text(encoding="utf-8"), str(DECISION_RESULT_PATH), "exec"), decision_result_module.__dict__)
 
     exec(compile(DECISION_RULES_PATH.read_text(encoding="utf-8"), str(DECISION_RULES_PATH), "exec"), module.__dict__)
     module._seen = seen  # type: ignore[attr-defined]
@@ -291,6 +386,13 @@ def _load_decide_with_stale_decision_rules_alias(monkeypatch) -> ModuleType:
     )
     live_decision_rules._resolve_decision_name = lambda **kwargs: f"decision::{kwargs['auto_strength']}::{kwargs['ui_n']}"
 
+    decision_policy_module = ModuleType("application.usecases.share_resolver.decision_policy")
+    decision_policy_module._tmdb_matcher = lambda: SimpleNamespace(
+        should_auto_pick=lambda *_args, **_kwargs: False,
+        score_candidate_meta=lambda *_args, **_kwargs: (0.0, 0.0, None),
+    )
+    decision_policy_module.tmdb_detail_safe = gateways_module.tmdb_detail_safe
+
     stale_decision_rules = ModuleType("stale_decision_rules")
     stale_decision_rules.run_initial_decision_rules = _raise_stale("decision_rules.run_initial_decision_rules")
     stale_decision_rules.decide_best_candidate = _raise_stale("decision_rules.decide_best_candidate")
@@ -306,12 +408,14 @@ def _load_decide_with_stale_decision_rules_alias(monkeypatch) -> ModuleType:
         "application.usecases.share_resolver.constants": _constants_module(),
         "application.usecases.share_resolver.gateways": gateways_module,
         "application.usecases.share_resolver.ports_access": ports_access_module,
+        "application.usecases.share_resolver.decision_policy": decision_policy_module,
         "application.usecases.share_resolver.decision_rules": live_decision_rules,
         "application.usecases.share_resolver.decide": module,
     }.items():
         monkeypatch.setitem(sys_modules, name, mod)
 
     resolver_pkg.decision_rules = stale_decision_rules
+    resolver_pkg.decision_policy = decision_policy_module
 
     exec(compile(DECIDE_PATH.read_text(encoding="utf-8"), str(DECIDE_PATH), "exec"), module.__dict__)
     module._marker_run_initial = marker_run_initial  # type: ignore[attr-defined]
@@ -422,10 +526,11 @@ def test_decide_wrappers_use_direct_live_decision_rules_submodule(monkeypatch) -
 
 def test_decision_rules_async_helpers_use_live_local_submodule_before_stale_decide_alias(monkeypatch) -> None:
     module = _load_decision_rules_with_stale_decide_alias(monkeypatch)
+    decision_policy = importlib.import_module("application.usecases.share_resolver.decision_policy")
 
-    module.DECIDE_RESCORE_MIN_SCORE = 0.0
-    module.DECIDE_RESCORE_MAX_GAP = 1.0
-    module.DECIDE_RESCORE_MIN_COVERAGE = 0.0
+    monkeypatch.setattr(decision_policy, "DECIDE_RESCORE_MIN_SCORE", 0.0)
+    monkeypatch.setattr(decision_policy, "DECIDE_RESCORE_MAX_GAP", 1.0)
+    monkeypatch.setattr(decision_policy, "DECIDE_RESCORE_MIN_COVERAGE", 0.0)
 
     seen = module._seen  # type: ignore[attr-defined]
 
@@ -552,6 +657,24 @@ def test_decision_rules_single_candidate_upgrade_uses_live_local_submodule_befor
     )
     monkeypatch.setattr(module, "_resolve_decision_name", lambda **kwargs: "auto_bind" if kwargs["auto_strength"] == "strong" else "need_manual_pick")
     monkeypatch.setattr(module, "_build_decision_result", lambda **kwargs: kwargs)
+    monkeypatch.setattr(
+        module,
+        "_tmdb_matcher",
+        lambda: SimpleNamespace(
+            should_auto_pick=lambda *_args, **_kwargs: module._seen.append("ports_access.should_auto_pick") or False,  # type: ignore[attr-defined]
+            score_candidate_meta=lambda *_args, **_kwargs: module._seen.append("ports_access.score_candidate_meta") or (0.95, 0.85, None),  # type: ignore[attr-defined]
+        ),
+    )
+    async def _tmdb_detail_safe(*_args, **_kwargs):  # type: ignore[no-untyped-def]
+        return {
+            "media_type": "movie",
+            "title": "Dune",
+            "year": 2024,
+            "rating": 8.5,
+            "vote_count": 1000,
+        }
+
+    monkeypatch.setattr(module, "tmdb_detail_safe", _tmdb_detail_safe)
 
     result = asyncio.run(
         module.decide_best_candidate(
@@ -733,6 +856,7 @@ def test_decide_and_decision_rules_sources_use_direct_submodule_imports() -> Non
 
     assert "from . import decision_rules" not in decide_source
     assert 'import_module("application.usecases.share_resolver.decision_rules")' in decide_source
+    assert "compat_decision_ports_runtime" not in decide_source
     assert "return _decision_rules_module()._build_auto_pick_context(" in decide_source
     assert "return _decision_rules_module()._empty_decision_result(cands_all)" in decide_source
     assert "return _decision_rules_module()._pick_auto_candidate(" in decide_source
@@ -741,11 +865,14 @@ def test_decide_and_decision_rules_sources_use_direct_submodule_imports() -> Non
     assert "return _decision_rules_module()._apply_auto_strength_rules(" in decide_source
     assert "return _decision_rules_module()._apply_evidence_gate(" in decide_source
     assert "return _decision_rules_module()._compute_auto_metrics(" in decide_source
-    assert "return _decision_rules_module()._episode_aware_fastpass(" in decide_source
+    assert "mod = _decision_rules_module()" in decide_source
+    assert "return mod._episode_aware_fastpass(" in decide_source
     assert "return _decision_rules_module()._mk_scored_candidates(" in decide_source
-    assert "return await _decision_rules_module()._maybe_fill_top_year_and_repick(" in decide_source
-    assert "return await _decision_rules_module()._maybe_rescore_top_candidates(" in decide_source
-    assert "return await _decision_rules_module()._single_candidate_auto_upgrade(" in decide_source
+    assert "return await mod._maybe_fill_top_year_and_repick(" in decide_source
+    assert "return await mod._maybe_rescore_top_candidates(" in decide_source
+    assert "return await mod._single_candidate_auto_upgrade(" in decide_source
+    assert "tmdb_matcher_factory=_resolve_tmdb_matcher" in decide_source
+    assert "tmdb_detail_fetcher=tmdb_detail_safe" in decide_source
     assert "return _decision_rules_module()._maybe_apply_strong_eq(" in decide_source
     assert "return _decision_rules_module()._maybe_enable_weak_single_auto_subscribe(" in decide_source
     assert "return _decision_rules_module()._resolve_decision_name(" in decide_source
@@ -762,26 +889,28 @@ def test_decide_and_decision_rules_sources_use_direct_submodule_imports() -> Non
     assert "from . import decide as decide_module" not in decision_rules_source
     assert "from .decide import logger" not in decision_rules_source
     assert 'import_module("application.usecases.share_resolver.decide")' not in decision_rules_source
-    assert 'import_module("application.usecases.share_resolver.ports_access")' in decision_rules_source
+    assert 'import_module("application.usecases.share_resolver.ports_access")' not in decision_rules_source
     assert "get_biz_logger_adapter(__name__)" in decision_rules_source
-    assert "def _build_auto_pick_context(" in decision_rules_source
-    assert "from .decision_result_builder import (" in decision_rules_source
+    assert "from .decision_policy import (" in decision_rules_source
+    assert "from .decision_result import (" in decision_rules_source
+    assert "from .decision_ports import _tmdb_matcher" in decision_rules_source
+    assert "from .decision_result_builder import (" not in decision_rules_source
     assert "def _empty_decision_result(" not in decision_rules_source
-    assert "def _pick_auto_candidate(" in decision_rules_source
-    assert "def _ui_candidate_count(" in decision_rules_source
+    assert "def _pick_auto_candidate(" not in decision_rules_source
+    assert "def _ui_candidate_count(" not in decision_rules_source
     assert "def _build_decision_result(" not in decision_rules_source
-    assert "def _apply_auto_strength_rules(" in decision_rules_source
-    assert "def _apply_evidence_gate(" in decision_rules_source
-    assert "def _compute_auto_metrics(" in decision_rules_source
-    assert "def _episode_aware_fastpass(" in decision_rules_source
-    assert "def _mk_scored_candidates(" in decision_rules_source
-    assert "async def _maybe_fill_top_year_and_repick(" in decision_rules_source
-    assert "async def _maybe_rescore_top_candidates(" in decision_rules_source
-    assert "class SingleCandidateUpgradeResult" in decision_rules_source
-    assert "async def _single_candidate_auto_upgrade(" in decision_rules_source
-    assert "def _maybe_apply_strong_eq(" in decision_rules_source
-    assert "def _maybe_enable_weak_single_auto_subscribe(" in decision_rules_source
-    assert "def _resolve_decision_name(" in decision_rules_source
+    assert "def _apply_auto_strength_rules(" not in decision_rules_source
+    assert "def _apply_evidence_gate(" not in decision_rules_source
+    assert "def _compute_auto_metrics(" not in decision_rules_source
+    assert "def _episode_aware_fastpass(" not in decision_rules_source
+    assert "def _mk_scored_candidates(" not in decision_rules_source
+    assert "async def _maybe_fill_top_year_and_repick(" not in decision_rules_source
+    assert "async def _maybe_rescore_top_candidates(" not in decision_rules_source
+    assert "class SingleCandidateUpgradeResult" not in decision_rules_source
+    assert "async def _single_candidate_auto_upgrade(" not in decision_rules_source
+    assert "def _maybe_apply_strong_eq(" not in decision_rules_source
+    assert "def _maybe_enable_weak_single_auto_subscribe(" not in decision_rules_source
+    assert "def _resolve_decision_name(" not in decision_rules_source
     assert "def empty_decision_result(" in decision_result_builder_source
     assert "def build_decision_result(" in decision_result_builder_source
 
@@ -798,3 +927,395 @@ def test_decide_live_private_exports_follow_decision_rules_runtime() -> None:
     assert decide._get_coverage is decision_rules._get_coverage
     assert decide._score_eff is decision_rules._score_eff
     assert decide._is_collision_risky is decision_rules._is_collision_risky
+
+
+def test_decide_async_helpers_keep_local_tmdb_fallback_for_decision_policy(monkeypatch) -> None:
+    from application.usecases.share_resolver import decide as decide_module
+    from core.exceptions.base import ConfigurationError
+    seen: list[str] = []
+
+    class _FallbackMatcher:
+        def should_auto_pick(self, *_args, **_kwargs):  # type: ignore[no-untyped-def]
+            seen.append("decide.tmdb.should_auto_pick")
+            return True
+
+        def score_candidate_meta(self, *_args, **_kwargs):  # type: ignore[no-untyped-def]
+            seen.append("decide.tmdb.score_candidate_meta")
+            return 0.97, 0.93, None
+
+    monkeypatch.setattr(
+        decide_module,
+        "tmdb",
+        lambda: (_ for _ in ()).throw(ConfigurationError("boom")),
+    )
+    monkeypatch.setattr(decide_module, "_LOCAL_DECISION_TMDB", _FallbackMatcher())
+
+    async def _tmdb_detail_safe(*_args, **_kwargs):  # type: ignore[no-untyped-def]
+        return {
+            "media_type": "movie",
+            "title": "Dune",
+            "year": 2024,
+            "rating": 8.5,
+            "vote_count": 1000,
+        }
+
+    monkeypatch.setattr(decide_module, "tmdb_detail_safe", _tmdb_detail_safe)
+
+    fill_top_year = asyncio.run(
+        decide_module._maybe_fill_top_year_and_repick(
+            ok_pick=True,
+            q_year=2024,
+            cands_all=[{"tmdb_id": 1, "media_type": "movie", "title": "Dune", "year": None}],
+            ctx={"ctx": "live"},
+        )
+    )
+    upgraded = asyncio.run(
+        decide_module._single_candidate_auto_upgrade(
+            picked={"tmdb_id": 1, "media_type": "movie", "title": "Dune"},
+            cands_all=[{"tmdb_id": 1, "media_type": "movie", "title": "Dune"}],
+            q_title="Dune",
+            used_title="Dune",
+            q_year=2024,
+            force_mt="movie",
+            has_main_hint=True,
+            current_score=0.2,
+            current_cov=0.1,
+            current_gap=0.0,
+        )
+    )
+
+    assert fill_top_year is True
+    assert upgraded.upgraded is True
+    assert upgraded.auto_score == 0.97
+    assert upgraded.auto_cov == 0.93
+    assert upgraded.auto_gap > 0.0
+    assert seen == [
+        "decide.tmdb.should_auto_pick",
+        "decide.tmdb.score_candidate_meta",
+    ]
+
+
+def test_decide_compat_fallback_does_not_pollute_direct_decision_rules_runtime(monkeypatch) -> None:
+    from application.usecases.share_resolver import decide as decide_module
+    from application.usecases.share_resolver import decision_ports, decision_rules
+    from core.exceptions.base import ConfigurationError
+
+    seen: list[str] = []
+
+    class _FallbackMatcher:
+        def should_auto_pick(self, *_args, **_kwargs):  # type: ignore[no-untyped-def]
+            seen.append("fallback.should_auto_pick")
+            return True
+
+        def score_candidate_meta(self, *_args, **_kwargs):  # type: ignore[no-untyped-def]
+            seen.append("fallback.score_candidate_meta")
+            return 0.97, 0.93, None
+
+    class _DirectMatcher:
+        def should_auto_pick(self, *_args, **_kwargs):  # type: ignore[no-untyped-def]
+            seen.append("direct.should_auto_pick")
+            return False
+
+        def score_candidate_meta(self, *_args, **_kwargs):  # type: ignore[no-untyped-def]
+            seen.append("direct.score_candidate_meta")
+            return 0.91, 0.84, None
+
+    async def _tmdb_detail_safe(*_args, **_kwargs):  # type: ignore[no-untyped-def]
+        return {
+            "media_type": "movie",
+            "title": "Dune",
+            "year": 2024,
+            "rating": 8.5,
+            "vote_count": 1000,
+        }
+
+    monkeypatch.setattr(
+        decide_module,
+        "tmdb",
+        lambda: (_ for _ in ()).throw(ConfigurationError("boom")),
+    )
+    monkeypatch.setattr(decide_module, "_LOCAL_DECISION_TMDB", _FallbackMatcher())
+    monkeypatch.setattr(decide_module, "tmdb_detail_safe", _tmdb_detail_safe)
+
+    monkeypatch.setattr(decision_ports, "_ports_tmdb", lambda: _DirectMatcher())
+    monkeypatch.setattr(decision_rules, "tmdb_detail_safe", _tmdb_detail_safe)
+    monkeypatch.setattr(
+        decision_rules,
+        "_run_initial_decision_rules",
+        lambda **_kwargs: (3, "movie", {"ctx": "live"}, 1, True, "", False, False),
+    )
+    monkeypatch.setattr(
+        decision_rules,
+        "_pick_auto_candidate",
+        lambda **kwargs: {
+            "tmdb_id": kwargs["cands_all"][0]["tmdb_id"],
+            "title": kwargs["cands_all"][0].get("title"),
+            "year": kwargs["cands_all"][0].get("year"),
+            "media_type": kwargs["cands_all"][0].get("media_type"),
+            "score": kwargs["cands_all"][0].get("score", 0.0),
+            "coverage": kwargs["cands_all"][0].get("coverage", 0.0),
+            "gap": kwargs["cands_all"][0].get("gap", 0.0),
+        },
+    )
+    monkeypatch.setattr(decision_rules, "_compute_auto_metrics", lambda **_kwargs: (0.2, 0.1, 0.0, 2024))
+    monkeypatch.setattr(decision_rules, "_apply_auto_strength_rules", lambda **_kwargs: "weak")
+    monkeypatch.setattr(
+        decision_rules,
+        "_apply_evidence_gate",
+        lambda **kwargs: (
+            kwargs["ok_pick"],
+            kwargs["picked"],
+            kwargs["auto_strength"],
+            kwargs["auto_score"],
+            kwargs["auto_cov"],
+            kwargs["auto_gap"],
+            False,
+        ),
+    )
+    monkeypatch.setattr(
+        decision_rules,
+        "_resolve_decision_name",
+        lambda **kwargs: "auto_bind" if kwargs["auto_strength"] == "strong" else "need_manual_pick",
+    )
+    monkeypatch.setattr(decision_rules, "_build_decision_result", lambda **kwargs: kwargs)
+
+    compat_upgrade = asyncio.run(
+        decide_module._single_candidate_auto_upgrade(
+            picked={"tmdb_id": 1, "media_type": "movie", "title": "Dune"},
+            cands_all=[{"tmdb_id": 1, "media_type": "movie", "title": "Dune"}],
+            q_title="Dune",
+            used_title="Dune",
+            q_year=2024,
+            force_mt="movie",
+            has_main_hint=True,
+            current_score=0.2,
+            current_cov=0.1,
+            current_gap=0.0,
+        )
+    )
+    direct_result = asyncio.run(
+        decision_rules.decide_best_candidate(
+            cands_all=[{"tmdb_id": 1, "title": "Dune", "score": 0.2, "coverage": 0.1, "media_type": "movie"}],
+            q_title="Dune",
+            q_year=2024,
+            used_title="Dune",
+            used_year=2024,
+            used_mt="movie",
+            used_season=None,
+            force_mt="movie",
+            has_main_hint=True,
+            selected_hints_count=1,
+            cands_show_count=1,
+            evidence_level=3,
+            evidence_level_desc="L3",
+        )
+    )
+
+    assert compat_upgrade.upgraded is True
+    assert compat_upgrade.auto_score == 0.97
+    assert direct_result["auto_score"] == 0.91
+    assert direct_result["auto_cov"] == 0.84
+    assert "fallback.score_candidate_meta" in seen
+    assert "direct.should_auto_pick" in seen
+    assert "direct.score_candidate_meta" in seen
+    assert seen.count("fallback.score_candidate_meta") == 1
+
+
+def test_decide_public_entry_keeps_local_tmdb_fallback_without_runtime_proxy(monkeypatch) -> None:
+    from application.usecases.share_resolver import decide as decide_module
+    from application.usecases.share_resolver import decision_ports, decision_rules
+    from core.exceptions.base import ConfigurationError
+
+    seen: list[str] = []
+
+    class _FallbackMatcher:
+        def should_auto_pick(self, *_args, **_kwargs):  # type: ignore[no-untyped-def]
+            seen.append("fallback.should_auto_pick")
+            return True
+
+        def score_candidate_meta(self, *_args, **_kwargs):  # type: ignore[no-untyped-def]
+            seen.append("fallback.score_candidate_meta")
+            return 0.97, 0.93, None
+
+    class _DirectMatcher:
+        def should_auto_pick(self, *_args, **_kwargs):  # type: ignore[no-untyped-def]
+            seen.append("direct.should_auto_pick")
+            return False
+
+        def score_candidate_meta(self, *_args, **_kwargs):  # type: ignore[no-untyped-def]
+            seen.append("direct.score_candidate_meta")
+            return 0.91, 0.84, None
+
+    async def _tmdb_detail_safe(*_args, **_kwargs):  # type: ignore[no-untyped-def]
+        return {
+            "media_type": "movie",
+            "title": "Dune",
+            "year": 2024,
+            "rating": 8.5,
+            "vote_count": 1000,
+        }
+
+    monkeypatch.setattr(
+        decide_module,
+        "tmdb",
+        lambda: (_ for _ in ()).throw(ConfigurationError("boom")),
+    )
+    monkeypatch.setattr(decide_module, "_LOCAL_DECISION_TMDB", _FallbackMatcher())
+    monkeypatch.setattr(decide_module, "tmdb_detail_safe", _tmdb_detail_safe)
+
+    monkeypatch.setattr(decision_ports, "_ports_tmdb", lambda: _DirectMatcher())
+    monkeypatch.setattr(
+        decision_rules,
+        "_run_initial_decision_rules",
+        lambda **_kwargs: (3, "movie", {"ctx": "live"}, 1, True, "", False, False),
+    )
+    monkeypatch.setattr(
+        decision_rules,
+        "_pick_auto_candidate",
+        lambda **kwargs: {
+            "tmdb_id": kwargs["cands_all"][0]["tmdb_id"],
+            "title": kwargs["cands_all"][0].get("title"),
+            "year": kwargs["cands_all"][0].get("year"),
+            "media_type": kwargs["cands_all"][0].get("media_type"),
+            "score": kwargs["cands_all"][0].get("score", 0.0),
+            "coverage": kwargs["cands_all"][0].get("coverage", 0.0),
+            "gap": kwargs["cands_all"][0].get("gap", 0.0),
+        },
+    )
+    monkeypatch.setattr(decision_rules, "_compute_auto_metrics", lambda **_kwargs: (0.2, 0.1, 0.0, 2024))
+    monkeypatch.setattr(decision_rules, "_apply_auto_strength_rules", lambda **_kwargs: "weak")
+    monkeypatch.setattr(
+        decision_rules,
+        "_apply_evidence_gate",
+        lambda **kwargs: (
+            kwargs["ok_pick"],
+            kwargs["picked"],
+            kwargs["auto_strength"],
+            kwargs["auto_score"],
+            kwargs["auto_cov"],
+            kwargs["auto_gap"],
+            False,
+        ),
+    )
+    monkeypatch.setattr(
+        decision_rules,
+        "_resolve_decision_name",
+        lambda **kwargs: "auto_bind" if kwargs["auto_strength"] == "strong" else "need_manual_pick",
+    )
+    monkeypatch.setattr(decision_rules, "_build_decision_result", lambda **kwargs: kwargs)
+
+    decide_result = asyncio.run(
+        decide_module.decide_best_candidate(
+            cands_all=[{"tmdb_id": 1, "title": "Dune", "score": 0.2, "coverage": 0.1, "media_type": "movie"}],
+            q_title="Dune",
+            q_year=2024,
+            used_title="Dune",
+            used_year=2024,
+            used_mt="movie",
+            used_season=None,
+            force_mt="movie",
+            has_main_hint=True,
+            selected_hints_count=1,
+            cands_show_count=1,
+            evidence_level=3,
+            evidence_level_desc="L3",
+        )
+    )
+
+    assert decide_result["auto_score"] == 0.97
+    assert decide_result["auto_cov"] == 0.93
+    assert "fallback.score_candidate_meta" in seen
+    assert "direct.should_auto_pick" not in seen
+    assert "direct.score_candidate_meta" not in seen
+
+
+def test_decide_compat_runtime_does_not_pollute_direct_initial_path_during_overlap(monkeypatch) -> None:
+    from application.usecases.share_resolver import decide as decide_module
+    from application.usecases.share_resolver import decision_ports, decision_rules
+    from core.exceptions.base import ConfigurationError
+
+    seen: list[str] = []
+    compat_entered = asyncio.Event()
+    release_compat = asyncio.Event()
+
+    class _FallbackMatcher:
+        def should_auto_pick(self, *_args, **_kwargs):  # type: ignore[no-untyped-def]
+            seen.append("fallback.should_auto_pick")
+            return True
+
+        def score_candidate_meta(self, *_args, **_kwargs):  # type: ignore[no-untyped-def]
+            seen.append("fallback.score_candidate_meta")
+            return 0.97, 0.93, None
+
+    class _DirectMatcher:
+        def should_auto_pick(self, *_args, **_kwargs):  # type: ignore[no-untyped-def]
+            seen.append("direct.should_auto_pick")
+            return False
+
+        def score_candidate_meta(self, *_args, **_kwargs):  # type: ignore[no-untyped-def]
+            seen.append("direct.score_candidate_meta")
+            return 0.91, 0.84, None
+
+    async def _blocked_detail(*_args, **_kwargs):  # type: ignore[no-untyped-def]
+        compat_entered.set()
+        await release_compat.wait()
+        return {
+            "media_type": "movie",
+            "title": "Dune",
+            "year": 2024,
+            "rating": 8.5,
+            "vote_count": 1000,
+        }
+
+    monkeypatch.setattr(
+        decide_module,
+        "tmdb",
+        lambda: (_ for _ in ()).throw(ConfigurationError("boom")),
+    )
+    monkeypatch.setattr(decide_module, "_LOCAL_DECISION_TMDB", _FallbackMatcher())
+    monkeypatch.setattr(decide_module, "tmdb_detail_safe", _blocked_detail)
+    monkeypatch.setattr(decision_ports, "_ports_tmdb", lambda: _DirectMatcher())
+
+    async def _compat_task():
+        return await decide_module._maybe_fill_top_year_and_repick(
+            ok_pick=True,
+            q_year=2024,
+            cands_all=[{"tmdb_id": 1, "media_type": "movie", "title": "Dune", "year": None}],
+            ctx={"ctx": "compat"},
+        )
+
+    async def _run_overlap():
+        compat_task = asyncio.create_task(_compat_task())
+        await compat_entered.wait()
+        direct_result = decision_rules.run_initial_decision_rules(
+            cands_all=[
+                {"tmdb_id": 1, "score": 0.91, "coverage": 0.71, "media_type": "movie", "title": "Dune"},
+                {"tmdb_id": 2, "score": 0.89, "coverage": 0.69, "media_type": "movie", "title": "Dune Part Two"},
+            ],
+            q_title="Dune",
+            q_year=2024,
+            used_title="Dune",
+            used_year=2024,
+            used_mt="movie",
+            used_season=None,
+            force_mt="movie",
+            has_main_hint=True,
+            selected_hints_count=1,
+            cands_show_count=2,
+            evidence_level=3,
+            standard_rate=0.0,
+            episode_set=[],
+            episode_best_files=[],
+            episode_dup_count=0,
+            count_mismatch=False,
+        )
+        release_compat.set()
+        compat_result = await compat_task
+        return direct_result, compat_result
+
+    direct_result, compat_result = asyncio.run(_run_overlap())
+
+    assert direct_result[4] is False
+    assert compat_result is True
+    assert seen[0] == "direct.should_auto_pick"
+    assert "fallback.should_auto_pick" in seen
