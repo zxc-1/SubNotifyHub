@@ -12,6 +12,24 @@ from services.crawler.handler_context import CrawlerHandlerContext
 biz = get_biz_logger(__name__)
 
 
+def _require_run_service(
+    *,
+    handler_name: str,
+    run_service: "CrawlerRunService" | None,
+    legacy_kwargs: dict[str, Any],
+) -> "CrawlerRunService":
+    if legacy_kwargs:
+        legacy_keys = ", ".join(sorted(legacy_kwargs))
+        raise TypeError(
+            f"{handler_name}() 仅接受 run_service；旧参数 {legacy_keys} 已移除，请先构造 CrawlerRunService 再调用。"
+        )
+    if run_service is None:
+        raise TypeError(
+            f"{handler_name}() 缺少必需参数 run_service；请先构造 CrawlerRunService 再调用。"
+        )
+    return run_service
+
+
 def _validate_cron_expr_message(expr: str) -> str | None:
     from crawler.scheduler.cron import validate_cron_expr
 
@@ -213,17 +231,27 @@ class CrawlerRunService:
 
 async def run_once(
     *,
-    run_service: CrawlerRunService,
+    run_service: CrawlerRunService | None = None,
+    **legacy_kwargs: Any,
 ) -> dict[str, Any]:
-    return await run_service.run_once()
+    return await _require_run_service(
+        handler_name="run_once",
+        run_service=run_service,
+        legacy_kwargs=legacy_kwargs,
+    ).run_once()
 
 
 async def run_plan_once(
     *,
-    run_service: CrawlerRunService,
+    run_service: CrawlerRunService | None = None,
     plan_id: str,
+    **legacy_kwargs: Any,
 ) -> dict[str, Any]:
-    return await run_service.run_plan_once(plan_id=plan_id)
+    return await _require_run_service(
+        handler_name="run_plan_once",
+        run_service=run_service,
+        legacy_kwargs=legacy_kwargs,
+    ).run_plan_once(plan_id=plan_id)
 
 
 async def list_runs(
@@ -252,31 +280,51 @@ async def list_run_jobs(
 
 async def validate_cron(
     *,
-    run_service: CrawlerRunService,
+    run_service: CrawlerRunService | None = None,
     expr: str,
+    **legacy_kwargs: Any,
 ) -> dict[str, Any]:
-    return await run_service.validate_cron(expr=expr)
+    return await _require_run_service(
+        handler_name="validate_cron",
+        run_service=run_service,
+        legacy_kwargs=legacy_kwargs,
+    ).validate_cron(expr=expr)
 
 
 async def test_115(
     *,
-    run_service: CrawlerRunService,
+    run_service: CrawlerRunService | None = None,
     cookie: str,
+    **legacy_kwargs: Any,
 ) -> dict[str, Any]:
-    return await run_service.test_115(cookie=cookie)
+    return await _require_run_service(
+        handler_name="test_115",
+        run_service=run_service,
+        legacy_kwargs=legacy_kwargs,
+    ).test_115(cookie=cookie)
 
 
 async def test_cd2(
     *,
-    run_service: CrawlerRunService,
+    run_service: CrawlerRunService | None = None,
     cfg: dict[str, Any] | None = None,
+    **legacy_kwargs: Any,
 ) -> dict[str, Any]:
-    return await run_service.test_cd2(cfg=cfg)
+    return await _require_run_service(
+        handler_name="test_cd2",
+        run_service=run_service,
+        legacy_kwargs=legacy_kwargs,
+    ).test_cd2(cfg=cfg)
 
 
 async def cleanup(
     *,
-    run_service: CrawlerRunService,
+    run_service: CrawlerRunService | None = None,
     days: int = 30,
+    **legacy_kwargs: Any,
 ) -> dict[str, Any]:
-    return await run_service.cleanup(days=days)
+    return await _require_run_service(
+        handler_name="cleanup",
+        run_service=run_service,
+        legacy_kwargs=legacy_kwargs,
+    ).cleanup(days=days)

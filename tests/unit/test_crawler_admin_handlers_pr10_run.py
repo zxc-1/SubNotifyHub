@@ -25,6 +25,38 @@ def test_run_handlers_no_longer_keep_raw_kwargs_coercion_shim() -> None:
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
+    ("wrapper_name", "kwargs", "legacy_keys"),
+    [
+        ("run_once", {"request": object(), "resp_ok": object()}, ["request", "resp_ok"]),
+        ("run_plan_once", {"plan_id": "plan-1", "request": object(), "resp_err": object()}, ["request", "resp_err"]),
+        ("validate_cron", {"expr": "*/5 * * * *", "resp_ok": object()}, ["resp_ok"]),
+        ("test_115", {"cookie": "cookie-1", "request": object()}, ["request"]),
+        ("test_cd2", {"cfg": {"base_url": "https://cd2.example"}, "resp_err": object()}, ["resp_err"]),
+        ("cleanup", {"days": 7, "get_pool": object(), "resp_ok": object()}, ["get_pool", "resp_ok"]),
+    ],
+)
+async def test_run_handler_wrappers_reject_legacy_raw_kwargs_with_migration_error(
+    wrapper_name: str,
+    kwargs: dict[str, Any],
+    legacy_keys: list[str],
+) -> None:
+    import services.crawler.run_handlers as run_handlers
+
+    wrapper = getattr(run_handlers, wrapper_name)
+
+    with pytest.raises(TypeError) as exc_info:
+        await wrapper(**kwargs)
+
+    message = str(exc_info.value)
+    assert f"{wrapper_name}()" in message
+    assert "run_service" in message
+    assert "CrawlerRunService" in message
+    for key in legacy_keys:
+        assert key in message
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
     ("handler_name", "invoke", "expected"),
     [
         ("run_once", lambda uc: uc.run_once(), {}),
