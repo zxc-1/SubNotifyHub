@@ -8,9 +8,32 @@ Requirements: 1.2, 2.2, 3.2, 4.3, 5.2, 6.2, 7.2, 8.1, 8.2
 from __future__ import annotations
 
 import importlib
-import warnings
+import sys
+from pathlib import Path
 
 import pytest
+
+
+def _load_compat_module(module_name: str):
+    """按兼容导入路径加载模块，必要时通过 reload 重新触发模块级行为。"""
+    if module_name in sys.modules:
+        return importlib.reload(sys.modules[module_name])
+    return importlib.import_module(module_name)
+
+
+def _import_compat_symbol(
+    module_name: str,
+    symbol: str,
+    *,
+    expects_deprecation_warning: bool = True,
+):
+    """导入兼容路径符号，并按需验证 deprecated shim 的告警契约。"""
+    if expects_deprecation_warning:
+        with pytest.warns(DeprecationWarning, match=module_name):
+            module = _load_compat_module(module_name)
+    else:
+        module = _load_compat_module(module_name)
+    return getattr(module, symbol)
 
 
 class TestLoggingSubmoduleAPI:
@@ -201,16 +224,9 @@ class TestBackwardCompatibilityImports:
     )
     def test_logging_backward_compat(self, old_path: str, symbol: str):
         """验证 logging 旧路径导入仍然有效。"""
-        with warnings.catch_warnings(record=True):
-            warnings.simplefilter("always")
-            # 强制重新加载模块以触发警告
-            if old_path in importlib.sys.modules:
-                importlib.reload(importlib.sys.modules[old_path])
-            else:
-                mod = importlib.import_module(old_path)
-            mod = importlib.sys.modules[old_path]
-            obj = getattr(mod, symbol)
-            assert obj is not None
+        obj = _import_compat_symbol(old_path, symbol)
+
+        assert obj is not None
 
     @pytest.mark.parametrize(
         "old_path,symbol",
@@ -222,16 +238,9 @@ class TestBackwardCompatibilityImports:
     )
     def test_http_backward_compat(self, old_path: str, symbol: str):
         """验证 http 旧路径导入仍然有效。"""
-        with warnings.catch_warnings(record=True):
-            warnings.simplefilter("always")
-            # 强制重新加载模块以触发警告
-            if old_path in importlib.sys.modules:
-                importlib.reload(importlib.sys.modules[old_path])
-            else:
-                mod = importlib.import_module(old_path)
-            mod = importlib.sys.modules[old_path]
-            obj = getattr(mod, symbol)
-            assert obj is not None
+        obj = _import_compat_symbol(old_path, symbol)
+
+        assert obj is not None
 
     @pytest.mark.parametrize(
         "old_path,symbol",
@@ -244,16 +253,13 @@ class TestBackwardCompatibilityImports:
     )
     def test_storage_backward_compat(self, old_path: str, symbol: str):
         """验证 storage 旧路径导入仍然有效。"""
-        with warnings.catch_warnings(record=True):
-            warnings.simplefilter("always")
-            # 强制重新加载模块以触发警告
-            if old_path in importlib.sys.modules:
-                importlib.reload(importlib.sys.modules[old_path])
-            else:
-                mod = importlib.import_module(old_path)
-            mod = importlib.sys.modules[old_path]
-            obj = getattr(mod, symbol)
-            assert obj is not None
+        obj = _import_compat_symbol(
+            old_path,
+            symbol,
+            expects_deprecation_warning=old_path != "core.fs",
+        )
+
+        assert obj is not None
 
     @pytest.mark.parametrize(
         "old_path,symbol",
@@ -265,53 +271,53 @@ class TestBackwardCompatibilityImports:
     )
     def test_plugins_backward_compat(self, old_path: str, symbol: str):
         """验证 plugins 旧路径导入仍然有效。"""
-        with warnings.catch_warnings(record=True):
-            warnings.simplefilter("always")
-            # 强制重新加载模块以触发警告
-            if old_path in importlib.sys.modules:
-                importlib.reload(importlib.sys.modules[old_path])
-            else:
-                mod = importlib.import_module(old_path)
-            mod = importlib.sys.modules[old_path]
-            obj = getattr(mod, symbol)
-            assert obj is not None
+        obj = _import_compat_symbol(old_path, symbol)
+
+        assert obj is not None
 
 
 class TestSymbolEquivalence:
     """测试新旧路径导入的符号等价性。"""
 
+    def test_symbol_equivalence_contract_uses_real_legacy_imports(self):
+        """验证等价性测试真实比较新旧路径，而不是忽略告警后重复导入新路径。"""
+        source = Path(__file__).read_text(encoding="utf-8")
+        equivalence_section = source.split("\n    def test_bizlogger_equivalence", 1)[1]
+
+        assert '_import_compat_symbol("core.bizlog", "BizLogger")' in equivalence_section
+        assert '_import_compat_symbol("core.http_clients", "get_http_client")' in equivalence_section
+        assert '_import_compat_symbol("core.stores", "BlobStore")' in equivalence_section
+        assert '_import_compat_symbol("core.plugin_registry", "PluginRegistry")' in equivalence_section
+        assert 'simplefilter("ignore", DeprecationWarning)' not in equivalence_section
+
     def test_bizlogger_equivalence(self):
         """验证 BizLogger 从新旧路径导入是同一个类。"""
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore", DeprecationWarning)
-            from core.logging import BizLogger as NewBizLogger
-            from core.logging import BizLogger as OldBizLogger
+        from core.logging import BizLogger as NewBizLogger
 
-            assert NewBizLogger is OldBizLogger
+        OldBizLogger = _import_compat_symbol("core.bizlog", "BizLogger")
+
+        assert NewBizLogger is OldBizLogger
 
     def test_http_client_equivalence(self):
         """验证 get_http_client 从新旧路径导入是同一个函数。"""
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore", DeprecationWarning)
-            from core.http import get_http_client as new_func
-            from core.http import get_http_client as old_func
+        from core.http import get_http_client as new_func
 
-            assert new_func is old_func
+        old_func = _import_compat_symbol("core.http_clients", "get_http_client")
+
+        assert new_func is old_func
 
     def test_blob_store_equivalence(self):
         """验证 BlobStore 从新旧路径导入是同一个类。"""
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore", DeprecationWarning)
-            from core.storage import BlobStore as NewBlobStore
-            from core.storage import BlobStore as OldBlobStore
+        from core.storage import BlobStore as NewBlobStore
 
-            assert NewBlobStore is OldBlobStore
+        OldBlobStore = _import_compat_symbol("core.stores", "BlobStore")
+
+        assert NewBlobStore is OldBlobStore
 
     def test_plugin_registry_equivalence(self):
         """验证 PluginRegistry 从新旧路径导入是同一个类。"""
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore", DeprecationWarning)
-            from core.plugins import PluginRegistry as NewPluginRegistry
-            from core.plugins import PluginRegistry as OldPluginRegistry
+        from core.plugins import PluginRegistry as NewPluginRegistry
 
-            assert NewPluginRegistry is OldPluginRegistry
+        OldPluginRegistry = _import_compat_symbol("core.plugin_registry", "PluginRegistry")
+
+        assert NewPluginRegistry is OldPluginRegistry
