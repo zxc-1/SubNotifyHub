@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import re
+from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
@@ -143,160 +144,179 @@ def _route_path_matches(route_path: str, candidate: str) -> bool:
     return True
 
 
+@dataclass
+class _JsScanState:
+    depth_paren: int = 0
+    depth_brace: int = 0
+    depth_bracket: int = 0
+    quote: str | None = None
+    escape: bool = False
+
+
+def _is_top_level_js(state: _JsScanState) -> bool:
+    return state.depth_paren == 0 and state.depth_brace == 0 and state.depth_bracket == 0
+
+
+def _consume_quoted_js_char(state: _JsScanState, ch: str, buf: list[str]) -> bool:
+    if not state.quote:
+        return False
+    buf.append(ch)
+    if state.escape:
+        state.escape = False
+    elif ch == "\\":
+        state.escape = True
+    elif ch == state.quote:
+        state.quote = None
+    return True
+
+
+def _start_js_quote(state: _JsScanState, ch: str, buf: list[str]) -> bool:
+    if ch not in {"'", '"', "`"}:
+        return False
+    state.quote = ch
+    buf.append(ch)
+    return True
+
+
+def _decrement_depth(depth: int) -> int:
+    return max(depth - 1, 0)
+
+
+def _track_js_grouping(state: _JsScanState, ch: str, buf: list[str]) -> None:
+    if ch == "(":
+        state.depth_paren += 1
+    elif ch == ")":
+        state.depth_paren = _decrement_depth(state.depth_paren)
+    elif ch == "{":
+        state.depth_brace += 1
+    elif ch == "}":
+        state.depth_brace = _decrement_depth(state.depth_brace)
+    elif ch == "[":
+        state.depth_bracket += 1
+    elif ch == "]":
+        state.depth_bracket = _decrement_depth(state.depth_bracket)
+    buf.append(ch)
+
+
+def _should_stop_first_arg(state: _JsScanState, ch: str) -> bool:
+    if not _is_top_level_js(state):
+        return False
+    return ch in {",", ")"}
+
+
 def _extract_first_arg(text: str, start: int) -> tuple[str | None, int]:
     buf: list[str] = []
-    depth_paren = 0
-    depth_brace = 0
-    depth_bracket = 0
-    quote: str | None = None
-    escape = False
+    state = _JsScanState()
     i = start
     while i < len(text):
         ch = text[i]
-        if quote:
-            buf.append(ch)
-            if escape:
-                escape = False
-            elif ch == "\\":
-                escape = True
-            elif ch == quote:
-                quote = None
+        if _consume_quoted_js_char(state, ch, buf):
             i += 1
             continue
-
-        if ch in {"'", '"', "`"}:
-            quote = ch
-            buf.append(ch)
+        if _start_js_quote(state, ch, buf):
             i += 1
             continue
-        if ch == "(":
-            depth_paren += 1
-            buf.append(ch)
-            i += 1
-            continue
-        if ch == ")":
-            if depth_paren == 0 and depth_brace == 0 and depth_bracket == 0:
-                break
-            depth_paren = max(depth_paren - 1, 0)
-            buf.append(ch)
-            i += 1
-            continue
-        if ch == "{":
-            depth_brace += 1
-            buf.append(ch)
-            i += 1
-            continue
-        if ch == "}":
-            depth_brace = max(depth_brace - 1, 0)
-            buf.append(ch)
-            i += 1
-            continue
-        if ch == "[":
-            depth_bracket += 1
-            buf.append(ch)
-            i += 1
-            continue
-        if ch == "]":
-            depth_bracket = max(depth_bracket - 1, 0)
-            buf.append(ch)
-            i += 1
-            continue
-        if ch == "," and depth_paren == 0 and depth_brace == 0 and depth_bracket == 0:
+        if _should_stop_first_arg(state, ch):
             break
-        buf.append(ch)
+        _track_js_grouping(state, ch, buf)
         i += 1
     expr = "".join(buf).strip()
     return (expr or None), i
 
 
-def _split_top_level_plus(expr: str) -> list[str]:
-    parts: list[str] = []
-    buf: list[str] = []
-    depth_paren = 0
-    depth_brace = 0
-    depth_bracket = 0
-    quote: str | None = None
-    escape = False
-    i = 0
-    while i < len(expr):
-        ch = expr[i]
-        if quote:
-            buf.append(ch)
-            if escape:
-                escape = False
-            elif ch == "\\":
-                escape = True
-            elif ch == quote:
-                quote = None
-            i += 1
-            continue
-        if ch in {"'", '"', "`"}:
-            quote = ch
-            buf.append(ch)
-            i += 1
-            continue
-        if ch == "(":
-            depth_paren += 1
-        elif ch == ")":
-            depth_paren = max(depth_paren - 1, 0)
-        elif ch == "{":
-            depth_brace += 1
-        elif ch == "}":
-            depth_brace = max(depth_brace - 1, 0)
-        elif ch == "[":
-            depth_bracket += 1
-        elif ch == "]":
-            depth_bracket = max(depth_bracket - 1, 0)
-        elif ch == "+" and depth_paren == 0 and depth_brace == 0 and depth_bracket == 0:
-            part = "".join(buf).strip()
-            if part:
-                parts.append(part)
-            buf = []
-            i += 1
-            continue
-        buf.append(ch)
-        i += 1
+def _flush_js_part(parts: list[str], buf: list[str]) -> None:
     part = "".join(buf).strip()
     if part:
         parts.append(part)
+    buf.clear()
+
+
+def _split_top_level_plus(expr: str) -> list[str]:
+    parts: list[str] = []
+    buf: list[str] = []
+    state = _JsScanState()
+    for ch in expr:
+        if _consume_quoted_js_char(state, ch, buf):
+            continue
+        if _start_js_quote(state, ch, buf):
+            continue
+        if ch == "+" and _is_top_level_js(state):
+            _flush_js_part(parts, buf)
+            continue
+        _track_js_grouping(state, ch, buf)
+    _flush_js_part(parts, buf)
     return parts
 
 
-def _normalize_js_path_expr(expr: str | None, api_base: str = "") -> str | None:
-    if not expr:
-        return None
-    expr = expr.strip()
-    if expr.startswith("withQuery("):
-        nested, _ = _extract_first_arg(expr, len("withQuery("))
-        expr = nested or ""
+def _unwrap_with_query_expr(expr: str) -> str:
+    if not expr.startswith("withQuery("):
+        return expr
+    nested, _ = _extract_first_arg(expr, len("withQuery("))
+    return nested or ""
+
+
+def _replace_js_path_tokens(expr: str, api_base: str) -> str:
     expr = re.sub(r"encodeURIComponent\([^)]*\)", "{param}", expr)
     expr = re.sub(r"\$\{[^}]+\}", "{param}", expr)
     if api_base:
         expr = re.sub(r"\bAPI_BASE\b", repr(api_base), expr)
-    parts = _split_top_level_plus(expr)
+    return expr
+
+
+def _extract_js_literal(token: str) -> str | None:
+    if len(token) < 2:
+        return None
+    if token[0] not in {"'", '"', "`"}:
+        return None
+    if token[-1] != token[0]:
+        return None
+    return token[1:-1]
+
+
+def _should_skip_js_path_token(token: str) -> bool:
+    return "toString()" in token or "URLSearchParams" in token or token.startswith("String(")
+
+
+def _assemble_js_path(parts: list[str]) -> str:
     assembled = ""
     for part in parts:
         token = part.strip()
         if not token:
             continue
-        if len(token) >= 2 and token[0] in {"'", '"', "`"} and token[-1] == token[0]:
-            assembled += token[1:-1]
+        literal = _extract_js_literal(token)
+        if literal is not None:
+            assembled += literal
             continue
         if token == "{param}":
             assembled += "{param}"
             continue
-        if "toString()" in token or "URLSearchParams" in token:
-            continue
-        if token.startswith("String("):
+        if _should_skip_js_path_token(token):
             continue
         if assembled.endswith("/") or assembled.endswith("?"):
             assembled += "{param}"
-    assembled = _normalize_path(assembled)
+    return assembled
+
+
+def _is_api_candidate(path: str) -> bool:
+    return path.startswith("/admin") or path.startswith("/api")
+
+
+def _apply_api_base_prefix(path: str, api_base: str) -> str:
+    if api_base and path.startswith("/") and not _is_api_candidate(path):
+        return _normalize_path(f"{api_base}{path}")
+    return path
+
+
+def _normalize_js_path_expr(expr: str | None, api_base: str = "") -> str | None:
+    if not expr:
+        return None
+    expr = _unwrap_with_query_expr(expr.strip())
+    expr = _replace_js_path_tokens(expr, api_base)
+    assembled = _normalize_path(_assemble_js_path(_split_top_level_plus(expr)))
     if not assembled:
         return None
-    if api_base and assembled.startswith("/") and not assembled.startswith("/admin") and not assembled.startswith("/api"):
-        assembled = _normalize_path(f"{api_base}{assembled}")
-    if assembled.startswith("/admin") or assembled.startswith("/api"):
+    assembled = _apply_api_base_prefix(assembled, api_base)
+    if _is_api_candidate(assembled):
         return assembled
     return None
 

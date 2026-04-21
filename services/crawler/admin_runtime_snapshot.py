@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
 
@@ -12,6 +13,16 @@ from core.logging import get_biz_logger
 from core.suppress import suppress
 
 biz = get_biz_logger(__name__)
+
+
+@dataclass(frozen=True, slots=True)
+class CrawlerOverridesStore:
+    read: Callable[[], dict[str, Any]]
+    write: Callable[[dict[str, Any]], None]
+    deep_merge: Callable[[dict[str, Any], dict[str, Any]], dict[str, Any]]
+    sanitize_ui_config_tree: Callable[[dict[str, Any]], dict[str, Any]]
+    default_config_from_env: Callable[[], dict[str, Any]]
+    build_ui_config: Callable[[], dict[str, Any]]
 
 
 def _overrides_path() -> Path:
@@ -246,6 +257,41 @@ def _as_float(value: Any, default: float = 0.0) -> float:
         return float(value or 0.0)
     except Exception:
         return default
+
+
+def overrides_store() -> CrawlerOverridesStore:
+    return CrawlerOverridesStore(
+        read=_read_overrides,
+        write=_write_overrides,
+        deep_merge=_deep_merge,
+        sanitize_ui_config_tree=_sanitize_ui_config_tree,
+        default_config_from_env=_default_config_from_env,
+        build_ui_config=_load_ui_config,
+    )
+
+
+def deep_merge(base: dict[str, Any], patch: dict[str, Any]) -> dict[str, Any]:
+    return _deep_merge(base, patch)
+
+
+def sanitize_ui_config_tree(cfg: dict[str, Any]) -> dict[str, Any]:
+    return _sanitize_ui_config_tree(cfg)
+
+
+def default_config_from_env() -> dict[str, Any]:
+    return _default_config_from_env()
+
+
+def build_ui_config() -> dict[str, Any]:
+    return _load_ui_config()
+
+
+def as_int(value: Any, default: int = 0) -> int:
+    return _as_int(value, default)
+
+
+def as_float(value: Any, default: float = 0.0) -> float:
+    return _as_float(value, default)
 
 
 def _mask_db_path(path: str) -> str:

@@ -2,7 +2,8 @@ from __future__ import annotations
 
 import asyncio
 import json
-from types import SimpleNamespace
+import sys
+from types import ModuleType, SimpleNamespace
 
 import pytest
 
@@ -113,6 +114,178 @@ def test_telegram_send_delegates_to_new_helper_chain(monkeypatch) -> None:
     assert calls == ["normalize", "chunks", "image", "primary", "degraded", "finalize"]
 
 
+def test_telegram_notifier_ensure_caller_delegates_to_fallback_owner(monkeypatch) -> None:
+    from notifier.telegram import telegram_fallback_caller
+
+    notifier = TelegramNotifier(settings=SimpleNamespace(TG_BOT_TOKEN="token", TG_CHAT_ID="42", TG_PARSE_MODE="Markdown"))
+    created: dict[str, object] = {}
+
+    class _FakeCaller:
+        def __init__(self, token: str, *, timeout: float) -> None:
+            created["token"] = token
+            created["timeout"] = timeout
+
+    monkeypatch.setattr(telegram_fallback_caller, "LocalTelegramFallbackCaller", _FakeCaller)
+    monkeypatch.setattr("notifier.telegram.telegram_notifier.get_timeout", lambda _category: 12.5)
+
+    assert notifier._ensure_caller() is True
+    assert isinstance(notifier._tg, _FakeCaller)
+    assert created == {"token": "token", "timeout": 12.5}
+
+
+@pytest.mark.asyncio
+async def test_local_telegram_fallback_caller_falls_back_to_local_httpx_and_closes_client(monkeypatch) -> None:
+    from notifier.telegram.telegram_fallback_caller import LocalTelegramFallbackCaller
+
+    calls: list[tuple[str, object]] = []
+
+    class _FakeResponse:
+        status_code = 200
+        text = ""
+
+        def json(self) -> dict[str, object]:
+            return {"ok": True, "result": {"message_id": 1}}
+
+    class _FakeLocalClient:
+        async def post(self, url, *, json=None, data=None, files=None, timeout=None):  # type: ignore[no-untyped-def]
+            calls.append(("post", {"url": url, "json": json, "data": data, "files": files, "timeout": timeout}))
+            return _FakeResponse()
+
+        async def aclose(self) -> None:
+            calls.append(("aclose", None))
+
+    async def fake_get_http_client():  # type: ignore[no-untyped-def]
+        raise RuntimeError("shared unavailable")
+
+    monkeypatch.setitem(sys.modules, "core.http", ModuleType("core.http"))
+    monkeypatch.setattr(sys.modules["core.http"], "get_http_client", fake_get_http_client, raising=False)
+    monkeypatch.setattr(
+        "notifier.telegram.telegram_fallback_caller.httpx.AsyncClient",
+        lambda **kwargs: _FakeLocalClient(),  # type: ignore[no-untyped-def]
+    )
+
+    caller = LocalTelegramFallbackCaller("token-1", timeout=9.5)
+
+    result = await caller.call_json("sendMessage", params={"text": "hello"})
+
+    assert result == {"ok": True, "result": {"message_id": 1}}
+    assert calls[0][0] == "post"
+    assert calls[1] == ("aclose", None)
+
+
+@pytest.mark.asyncio
+async def test_local_telegram_fallback_caller_returns_text_fragment_when_response_is_not_json(monkeypatch) -> None:
+    from notifier.telegram.telegram_fallback_caller import LocalTelegramFallbackCaller
+
+    class _FakeResponse:
+        status_code = 502
+        text = "<html>bad gateway</html>"
+
+        def json(self):  # type: ignore[no-untyped-def]
+            raise ValueError("not json")
+
+    class _FakeSharedClient:
+        async def post(self, url, *, json=None, data=None, files=None, timeout=None):  # type: ignore[no-untyped-def]
+            del url, json, data, files, timeout
+            return _FakeResponse()
+
+    async def fake_get_http_client():  # type: ignore[no-untyped-def]
+        return _FakeSharedClient()
+
+    monkeypatch.setitem(sys.modules, "core.http", ModuleType("core.http"))
+    monkeypatch.setattr(sys.modules["core.http"], "get_http_client", fake_get_http_client, raising=False)
+
+    caller = LocalTelegramFallbackCaller("token-2")
+
+    result = await caller.call_json("sendMessage", params={"text": "hello"})
+
+    assert result["ok"] is False
+    assert result["_status"] == 502
+    assert result["description"] == "<html>bad gateway</html>"
+
+
+@pytest.mark.asyncio
+async def test_local_telegram_fallback_caller_retries_without_parse_mode_when_tg_cannot_parse(monkeypatch) -> None:
+    from notifier.telegram.telegram_fallback_caller import LocalTelegramFallbackCaller
+
+    payloads: list[dict[str, object]] = []
+
+    class _FakeResponse:
+        def __init__(self, payload: dict[str, object], *, status_code: int = 200) -> None:
+            self._payload = payload
+            self.status_code = status_code
+            self.text = json.dumps(payload)
+
+        def json(self) -> dict[str, object]:
+            return self._payload
+
+    class _FakeSharedClient:
+        def __init__(self) -> None:
+            self._responses = [
+                _FakeResponse({"ok": False, "description": "can't parse entities"}, status_code=400),
+                _FakeResponse({"ok": True, "result": {"message_id": 2}}, status_code=200),
+            ]
+
+        async def post(self, url, *, json=None, data=None, files=None, timeout=None):  # type: ignore[no-untyped-def]
+            del url, data, files, timeout
+            payloads.append(dict(json or {}))
+            return self._responses.pop(0)
+
+    async def fake_get_http_client():  # type: ignore[no-untyped-def]
+        return _FakeSharedClient()
+
+    monkeypatch.setitem(sys.modules, "core.http", ModuleType("core.http"))
+    monkeypatch.setattr(sys.modules["core.http"], "get_http_client", fake_get_http_client, raising=False)
+
+    caller = LocalTelegramFallbackCaller("token-3")
+
+    result = await caller.call_json("sendMessage", params={"text": "hello", "parse_mode": "Markdown"})
+
+    assert result == {"ok": True, "result": {"message_id": 2}}
+    assert payloads == [
+        {"text": "hello", "parse_mode": "Markdown"},
+        {"text": "hello"},
+    ]
+
+
+def test_telegram_notifier_build_send_chunks_delegates_to_pipeline_owner(monkeypatch) -> None:
+    from notifier.telegram import telegram_send_pipeline
+
+    notifier = TelegramNotifier(settings=SimpleNamespace(TG_BOT_TOKEN="token", TG_CHAT_ID="42", TG_PARSE_MODE="Markdown"))
+    ctx = TelegramSendContext()
+    called: dict[str, object] = {}
+
+    def fake_build(context):  # type: ignore[no-untyped-def]
+        called["ctx"] = context
+        return "pipeline-ctx"
+
+    monkeypatch.setattr(telegram_send_pipeline, "build_send_chunks", fake_build)
+
+    assert notifier.build_send_chunks(ctx) == "pipeline-ctx"
+    assert called == {"ctx": ctx}
+
+
+def test_telegram_notifier_normalize_send_input_delegates_to_pipeline_owner(monkeypatch) -> None:
+    from notifier.telegram import telegram_send_pipeline
+
+    notifier = TelegramNotifier(settings=SimpleNamespace(TG_BOT_TOKEN="token", TG_CHAT_ID="42", TG_PARSE_MODE="Markdown"))
+    called: dict[str, object] = {}
+
+    def fake_normalize(instance, content):  # type: ignore[no-untyped-def]
+        called["instance"] = instance
+        called["content"] = content
+        return "normalized-ctx"
+
+    monkeypatch.setattr(notifier, "_has_required_config", lambda: True)
+    monkeypatch.setattr(notifier, "_ensure_caller", lambda: True)
+    monkeypatch.setattr(telegram_send_pipeline, "normalize_send_input", fake_normalize)
+
+    content = NotificationContent(text="demo")
+
+    assert notifier.normalize_send_input(content) == "normalized-ctx"
+    assert called == {"instance": notifier, "content": content}
+
+
 def test_telegram_build_send_chunks_populates_context_snapshot(monkeypatch) -> None:
     notifier = TelegramNotifier(settings=SimpleNamespace(TG_BOT_TOKEN="token", TG_CHAT_ID="42", TG_PARSE_MODE="Markdown"))
     formatted = FormattedText(
@@ -129,11 +302,11 @@ def test_telegram_build_send_chunks_populates_context_snapshot(monkeypatch) -> N
     )
 
     monkeypatch.setattr(
-        "notifier.telegram.telegram_notifier.build_text_chunks",
+        "notifier.telegram.telegram_send_pipeline.build_text_chunks",
         lambda text, *, entities_char: [TextChunk(text="hello"), TextChunk(text="world")],  # type: ignore[no-untyped-def]
     )
     monkeypatch.setattr(
-        "notifier.telegram.telegram_notifier._build_image_candidates",
+        "notifier.telegram.telegram_send_pipeline._build_image_candidates",
         lambda content: ["cover"],  # type: ignore[no-untyped-def]
     )
 
@@ -184,6 +357,77 @@ async def test_telegram_resolve_send_image_sets_send_mode_and_fallback_reason() 
     assert photo_ctx.fallback_reason == ""
 
 
+@pytest.mark.asyncio
+async def test_telegram_notifier_try_primary_send_consumes_ctx_image_candidates(monkeypatch) -> None:
+    from notifier.telegram import telegram_send_pipeline
+
+    notifier = TelegramNotifier(settings=SimpleNamespace(TG_BOT_TOKEN="token", TG_CHAT_ID="42", TG_PARSE_MODE="Markdown"))
+    ctx = TelegramSendContext(
+        content=NotificationContent(text="hello"),
+        formatted_text=FormattedText(
+            plain_full_text="hello",
+            entities_char_full=[],
+            caption="hello",
+            overflow="",
+            caption_entities_char=[],
+            overflow_entities_char=[],
+        ),
+        transport="transport",
+        caption_entities=[],
+        image_candidates=["snapshot-cover"],
+        emby_host="emby.local",
+    )
+    called: dict[str, object] = {}
+
+    async def fake_try_primary_send(instance, context):  # type: ignore[no-untyped-def]
+        called["instance"] = instance
+        called["context"] = context
+        return True
+
+    monkeypatch.setattr(telegram_send_pipeline, "try_primary_send", fake_try_primary_send)
+
+    assert await notifier.try_primary_send(ctx) is True
+    assert called == {"instance": notifier, "context": ctx}
+
+
+@pytest.mark.asyncio
+async def test_telegram_send_pipeline_try_primary_send_uses_ctx_image_candidate_snapshot(monkeypatch) -> None:
+    from notifier.telegram import telegram_send_pipeline
+
+    notifier = TelegramNotifier(settings=SimpleNamespace(TG_BOT_TOKEN="token", TG_CHAT_ID="42", TG_PARSE_MODE="Markdown"))
+    ctx = TelegramSendContext(
+        content=NotificationContent(text="hello", cover_url="https://img.example/real-cover.jpg"),
+        formatted_text=FormattedText(
+            plain_full_text="hello",
+            entities_char_full=[],
+            caption="hello",
+            overflow="",
+            caption_entities_char=[],
+            overflow_entities_char=[],
+        ),
+        transport="transport",
+        caption_entities=[],
+        image_candidates=["snapshot-cover"],
+        emby_host="emby.local",
+    )
+    seen: list[object] = []
+
+    async def fake_try_send_candidate(instance, candidate, transport, formatted_text, caption_entities, *, emby_host):  # type: ignore[no-untyped-def]
+        assert instance is notifier
+        assert transport == "transport"
+        assert formatted_text is ctx.formatted_text
+        assert caption_entities == []
+        assert emby_host == "emby.local"
+        seen.append(candidate)
+        return True
+
+    monkeypatch.setattr(telegram_send_pipeline, "_try_send_candidate", fake_try_send_candidate)
+
+    assert await telegram_send_pipeline.try_primary_send(notifier, ctx) is True
+    assert seen == ["snapshot-cover"]
+    assert ctx.sent_via == "photo"
+
+
 def test_notification_worker_enqueue_delegates_to_new_helper_chain(monkeypatch) -> None:
     worker = NotificationWorker(handler=lambda payload: None)  # type: ignore[arg-type]
     calls: list[str] = []
@@ -217,6 +461,218 @@ def test_notification_worker_enqueue_delegates_to_new_helper_chain(monkeypatch) 
 
     assert result.status == EnqueueStatus.OK
     assert calls == ["build", "reserve", "persist", "finalize:True"]
+
+
+def test_notification_worker_build_worker_state_delegates_to_context_owner(monkeypatch) -> None:
+    from notifier import worker_context
+
+    worker = NotificationWorker(handler=lambda payload: None)  # type: ignore[arg-type]
+    called: dict[str, object] = {}
+
+    def fake_build(payload):  # type: ignore[no-untyped-def]
+        called["payload"] = payload
+        return "state"
+
+    monkeypatch.setattr(worker_context, "build_worker_state", fake_build)
+
+    assert worker.build_worker_state({"event": "demo"}) == "state"
+    assert called == {"payload": {"event": "demo"}}
+
+
+def test_worker_context_build_worker_state_keeps_trace_kind_and_dedup_fields(monkeypatch) -> None:
+    from notifier import worker_context
+
+    monkeypatch.setattr(worker_context, "get_trace_id", lambda: "trace-cv")
+    monkeypatch.setattr(worker_context, "get_kind", lambda: "kind-cv")
+    monkeypatch.setattr(
+        worker_context,
+        "compute_enqueue_dedup",
+        lambda payload, *, episode_strategy: ("dedup-1", "library.new", "sig-1"),  # type: ignore[no-untyped-def]
+    )
+
+    state = worker_context.build_worker_state({"event": "demo"})
+
+    assert state.trace_id == "trace-cv"
+    assert state.kind == "kind-cv"
+    assert state.envelope is not None
+    assert state.envelope.trace_id == "trace-cv"
+    assert state.envelope.kind == "kind-cv"
+    assert state.envelope.dedup_key == "dedup-1"
+    assert state.envelope.event == "library.new"
+    assert state.envelope.media_sig == "sig-1"
+    assert state.dedup_key == "dedup-1"
+    assert state.event == "library.new"
+    assert state.media_sig == "sig-1"
+
+
+def test_notification_worker_start_delegates_to_lifecycle_owner(monkeypatch) -> None:
+    from notifier import worker_lifecycle
+
+    worker = NotificationWorker(handler=lambda payload: None)  # type: ignore[arg-type]
+    called: dict[str, object] = {}
+
+    async def fake_start(worker_arg):  # type: ignore[no-untyped-def]
+        called["worker"] = worker_arg
+
+    monkeypatch.setattr(worker_lifecycle, "start", fake_start)
+
+    asyncio.run(worker.start())
+
+    assert called == {"worker": worker}
+
+
+@pytest.mark.asyncio
+async def test_worker_lifecycle_start_prunes_deadletters_and_spawns_workers(monkeypatch) -> None:
+    from notifier import worker_lifecycle
+
+    calls: list[str] = []
+
+    async def fake_run_loop(_worker_id: int) -> None:
+        return None
+
+    class _DummyTask:
+        def done(self) -> bool:
+            return False
+
+    def fake_create_task_logged(coro, *, name, log):  # type: ignore[no-untyped-def]
+        del log
+        calls.append(name)
+        coro.close()
+        return _DummyTask()
+
+    monkeypatch.setattr(worker_lifecycle, "prune_deadletter_files", lambda: calls.append("prune"))
+    monkeypatch.setattr(worker_lifecycle, "create_task_logged", fake_create_task_logged)
+    monkeypatch.setattr(worker_lifecycle, "get_settings", lambda: SimpleNamespace(NOTIFIER_WORKER_CONCURRENCY=2))
+
+    worker = SimpleNamespace(
+        _workers=[],
+        _stopped=True,
+        _queue=SimpleNamespace(maxsize=8),
+        _run_loop=fake_run_loop,
+    )
+
+    await worker_lifecycle.start(worker)
+
+    assert worker._stopped is False
+    assert len(worker._workers) == 2
+    assert calls == ["prune", "notifier-worker-0", "notifier-worker-1"]
+
+
+def test_notification_worker_stop_delegates_to_lifecycle_owner(monkeypatch) -> None:
+    from notifier import worker_lifecycle
+
+    worker = NotificationWorker(handler=lambda payload: None)  # type: ignore[arg-type]
+    called: dict[str, object] = {}
+
+    async def fake_stop(worker_arg):  # type: ignore[no-untyped-def]
+        called["worker"] = worker_arg
+
+    monkeypatch.setattr(worker_lifecycle, "stop", fake_stop)
+
+    asyncio.run(worker.stop())
+
+    assert called == {"worker": worker}
+
+
+@pytest.mark.asyncio
+async def test_worker_lifecycle_stop_cancels_workers_when_queue_full_and_cleans_delayed_tasks() -> None:
+    from notifier import worker_lifecycle
+
+    class _QueueFullStub:
+        def put_nowait(self, _item) -> None:
+            raise asyncio.QueueFull
+
+        async def put(self, _item) -> None:
+            raise RuntimeError("queue full")
+
+    worker_task = asyncio.create_task(asyncio.sleep(60))
+    delayed_task = asyncio.create_task(asyncio.sleep(60))
+    worker = SimpleNamespace(
+        _stopped=False,
+        _queue=_QueueFullStub(),
+        _sentinel=object(),
+        _workers=[worker_task],
+        _delayed_tasks={delayed_task},
+    )
+
+    await worker_lifecycle.stop(worker)
+
+    assert worker._stopped is True
+    assert worker._workers == []
+    assert worker._delayed_tasks == set()
+    assert worker_task.cancelled()
+    assert delayed_task.cancelled()
+
+
+@pytest.mark.asyncio
+async def test_notification_worker_enqueue_with_backpressure_writes_deadletter_when_no_wait(monkeypatch) -> None:
+    from notifier.worker_types import TaskEnvelope
+
+    worker = NotificationWorker(handler=lambda payload: None)  # type: ignore[arg-type]
+    env = TaskEnvelope(payload={"event": "demo"}, trace_id="trace-1", kind="kind-1")
+    deadletters: list[tuple[str, TaskEnvelope]] = []
+
+    class _QueueFullStub:
+        def put_nowait(self, _item) -> None:
+            raise asyncio.QueueFull
+
+        def qsize(self) -> int:
+            return 3
+
+        maxsize = 3
+
+    async def fake_write_deadletter_async(*, reason, env, exc=None):  # type: ignore[no-untyped-def]
+        del exc
+        deadletters.append((reason, env))
+
+    monkeypatch.setattr(worker, "_queue", _QueueFullStub())
+    monkeypatch.setattr("notifier.worker.get_settings", lambda: SimpleNamespace(NOTIFIER_ENQUEUE_TIMEOUT=0))
+    monkeypatch.setattr("notifier.worker.write_deadletter_async", fake_write_deadletter_async)
+
+    result, success = await worker._enqueue_with_backpressure(env)
+
+    assert success is False
+    assert result.ok is False
+    assert result.status == EnqueueStatus.QUEUE_FULL
+    assert result.reason == "queue_full_no_wait"
+    assert deadletters == [("queue_full_no_wait", env)]
+
+
+@pytest.mark.asyncio
+async def test_notification_worker_enqueue_with_backpressure_writes_deadletter_when_wait_times_out(monkeypatch) -> None:
+    from notifier.worker_types import TaskEnvelope
+
+    worker = NotificationWorker(handler=lambda payload: None)  # type: ignore[arg-type]
+    env = TaskEnvelope(payload={"event": "demo"}, trace_id="trace-1", kind="kind-1")
+    deadletters: list[tuple[str, TaskEnvelope]] = []
+
+    class _QueueTimeoutStub:
+        def put_nowait(self, _item) -> None:
+            raise asyncio.QueueFull
+
+        async def put(self, _item) -> None:
+            await asyncio.sleep(60)
+
+        def qsize(self) -> int:
+            return 3
+
+        maxsize = 3
+
+    async def fake_write_deadletter_async(*, reason, env, exc=None):  # type: ignore[no-untyped-def]
+        del exc
+        deadletters.append((reason, env))
+
+    monkeypatch.setattr(worker, "_queue", _QueueTimeoutStub())
+    monkeypatch.setattr("notifier.worker.get_settings", lambda: SimpleNamespace(NOTIFIER_ENQUEUE_TIMEOUT=0.01))
+    monkeypatch.setattr("notifier.worker.write_deadletter_async", fake_write_deadletter_async)
+
+    result, success = await worker._enqueue_with_backpressure(env)
+
+    assert success is False
+    assert result.ok is False
+    assert result.status == EnqueueStatus.QUEUE_FULL
+    assert result.reason == "queue_full_timeout"
+    assert deadletters == [("queue_full_timeout", env)]
 
 
 def test_notification_worker_run_loop_delegates_to_new_helper_chain(monkeypatch) -> None:

@@ -1,9 +1,12 @@
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from typing import Any
 
 import yaml
+
+from tools.guardrail_targets import STRICT_HOTSPOT_PATHS
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
@@ -12,31 +15,6 @@ PRECOMMIT = PROJECT_ROOT / ".pre-commit-config.yaml"
 CI_DOC = PROJECT_ROOT / "docs/CI_LAYERED_STRATEGY.md"
 EXCEPTION_DOC = PROJECT_ROOT / "docs/EXCEPTION_HANDLING.md"
 GOVERNANCE_LEDGER = PROJECT_ROOT / "docs/GOVERNANCE_LEDGER.md"
-
-STRICT_HOTSPOT_PATHS = [
-    "tg_bot/features/cloud115",
-    "douban_hotlist",
-    "crawler/config.py",
-    "services/crawler/usecases.py",
-    "crawler/pipeline/run_job.py",
-    "crawler/service_loops.py",
-    "crawler/service.py",
-    "crawler/subscriptions/loop.py",
-    "tg_bot/features/hdhive/action_discovery.py",
-    "tg_bot/infra/telegram_api.py",
-    "services/dedup/services/scanner.py",
-    "integrations/cd2_client.py",
-    "integrations/cloud115/client.py",
-    "api/webhook.py",
-    "core/middleware/response_envelope.py",
-    "application/usecases/share_resolver",
-    "integrations/share115",
-    "notifier/mediahelp/format.py",
-    "notifier/notifiers/aggregator.py",
-    "notifier/telegram",
-    "notifier/worker.py",
-    "services/tgbot/usecases.py",
-]
 
 REAL_HEAT_HOTSPOTS = [
     "tg_bot/features/share/callbacks.py",
@@ -58,6 +36,13 @@ def _job(workflow: dict[str, Any], name: str) -> dict[str, Any]:
     return workflow["jobs"][name]
 
 
+def _named_step(job: dict[str, Any], name: str) -> dict[str, Any]:
+    for step in job["steps"]:
+        if step.get("name") == name:
+            return step
+    raise AssertionError(f"未找到 step: {name}")
+
+
 def _step_by_id(job: dict[str, Any], step_id: str) -> dict[str, Any]:
     for step in job["steps"]:
         if step.get("id") == step_id:
@@ -77,6 +62,20 @@ def _markdown_section(content: str, heading: str) -> str:
     tail = content[anchor:]
     next_heading = tail.find("\n## ", len(heading))
     return tail if next_heading == -1 else tail[:next_heading]
+
+
+def _ledger_strict_hotspot_paths() -> list[str]:
+    section = _markdown_section(_read(GOVERNANCE_LEDGER), "## strict hotspot bundle")
+    bundle_block = section.split("这组路径必须与以下位置保持同步：", maxsplit=1)[0]
+    return re.findall(r"^- `([^`]+)`$", bundle_block, flags=re.MULTILINE)
+
+
+def _local_repo_hooks() -> dict[str, dict[str, Any]]:
+    config = yaml.safe_load(_read(PRECOMMIT))
+    for repo in config["repos"]:
+        if repo.get("repo") == "local":
+            return {hook["id"]: hook for hook in repo["hooks"]}
+    raise AssertionError("未找到 local hooks")
 
 
 def test_governance_ledger_exists_and_defines_required_rules() -> None:
@@ -102,24 +101,39 @@ def test_governance_ledger_exists_and_defines_required_rules() -> None:
     assert not missing, f"GOVERNANCE_LEDGER 缺少关键治理规则: {missing}"
 
 
-def test_strict_hotspot_bundle_stays_in_sync_across_ci_docs_and_precommit() -> None:
-    sources = {
-        ".github/workflows/ci.yml": _read(CI_WORKFLOW),
-        ".pre-commit-config.yaml": _read(PRECOMMIT),
-        "docs/CI_LAYERED_STRATEGY.md": _read(CI_DOC),
-    }
+def test_strict_hotspot_machine_truth_source_is_shared_by_ci_and_precommit() -> None:
+    lint_job = _job(_load_ci_workflow(), "lint")
+    strict_step = _named_step(lint_job, "Modularity guardrail (strict hotspots)")
+    hooks = _local_repo_hooks()
+    strict_hook = hooks["check-modularity-strict-hotspots"]
 
-    for label, content in sources.items():
-        missing = [path for path in STRICT_HOTSPOT_PATHS if path not in content]
-        assert not missing, f"{label} 缺少 strict hotspot 路径: {missing}"
+    assert "python -m tools.guardrail_targets check-modularity" in strict_step["run"]
+    assert "tools.check_modularity --paths" not in strict_step["run"]
+    assert strict_hook["entry"] == "env PYTHONPATH=. .venv/bin/python -m tools.guardrail_targets pre-commit-check-modularity"
+    assert "files" not in strict_hook
+    assert "args" not in strict_hook
+
+
+def test_governance_ledger_strict_hotspot_bundle_exactly_matches_shared_registry() -> None:
+    ledger_paths = _ledger_strict_hotspot_paths()
+
+    assert len(ledger_paths) == len(STRICT_HOTSPOT_PATHS)
+    assert set(ledger_paths) == set(STRICT_HOTSPOT_PATHS)
+
+
+def test_ci_strategy_mentions_every_shared_strict_hotspot_path() -> None:
+    content = _read(CI_DOC)
+    missing = [path for path in STRICT_HOTSPOT_PATHS if path not in content]
+    assert not missing, f"docs/CI_LAYERED_STRATEGY.md 缺少 strict hotspot 路径: {missing}"
 
 
 def test_real_heat_hotspots_are_synced_across_guardrail_surfaces() -> None:
+    missing_in_registry = [path for path in REAL_HEAT_HOTSPOTS if path not in STRICT_HOTSPOT_PATHS]
+    assert not missing_in_registry, f"共享 strict hotspot registry 缺少真实热区路径: {missing_in_registry}"
+
     ci_doc_section = _markdown_section(_read(CI_DOC), "## 三期对齐锁门")
     ledger_section = _markdown_section(_read(GOVERNANCE_LEDGER), "## strict hotspot bundle")
     sources = {
-        ".github/workflows/ci.yml": _read(CI_WORKFLOW),
-        ".pre-commit-config.yaml": _read(PRECOMMIT),
         "docs/CI_LAYERED_STRATEGY.md#三期对齐锁门": ci_doc_section,
         "docs/GOVERNANCE_LEDGER.md#strict hotspot bundle": ledger_section,
     }

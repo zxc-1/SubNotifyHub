@@ -1,5 +1,7 @@
 from pathlib import Path
 
+from tools.guardrail_targets import STRICT_HOTSPOT_PATHS
+
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 CI_WORKFLOW = PROJECT_ROOT / ".github" / "workflows" / "ci.yml"
 PRECOMMIT = PROJECT_ROOT / ".pre-commit-config.yaml"
@@ -22,10 +24,11 @@ def _read(path: Path) -> str:
     return path.read_text(encoding="utf-8")
 
 
-def test_phase2_hotspots_are_locked_in_all_guardrail_surfaces() -> None:
+def test_phase2_hotspots_are_locked_in_shared_registry_and_human_docs() -> None:
+    missing_in_registry = [path for path in PHASE2_HOTSPOT_PATHS if path not in STRICT_HOTSPOT_PATHS]
+    assert not missing_in_registry, f"共享 strict hotspot registry 缺少 PR-18 Guardrails 2.0 热点路径: {missing_in_registry}"
+
     sources = {
-        ".github/workflows/ci.yml": _read(CI_WORKFLOW),
-        ".pre-commit-config.yaml": _read(PRECOMMIT),
         "docs/CI_LAYERED_STRATEGY.md": _read(CI_STRATEGY),
         "docs/GOVERNANCE_LEDGER.md": _read(GOVERNANCE_LEDGER),
     }

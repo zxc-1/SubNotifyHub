@@ -43,11 +43,30 @@ Hook = Callable[..., Any]
 
 
 @dataclass
+class PluginHookSpec:
+    fn: Hook
+    module: Optional[str] = None
+    optional: bool = False
+
+    @property
+    def name(self) -> str:
+        return getattr(self.fn, "__name__", str(self.fn))
+
+
+@dataclass
+class _PluginRegistrationContext:
+    module: Optional[str] = None
+    optional: bool = False
+
+
+@dataclass
 class RouterSpec:
     router: APIRouter
     kwargs: dict[str, Any] = field(default_factory=dict)
     # By default, extra HTTP endpoints should only be exposed in API role.
     api_only: bool = True
+    # Optional plugin routers may degrade-with-log when include fails.
+    optional: bool = False
 
 
 @dataclass
@@ -124,11 +143,12 @@ class PluginRegistry:
 
     def __init__(self) -> None:
         self.routers: List[RouterSpec] = []
-        self.startup_hooks: List[Hook] = []
-        self.shutdown_hooks: List[Hook] = []
+        self.startup_hooks: List[PluginHookSpec] = []
+        self.shutdown_hooks: List[PluginHookSpec] = []
         self.data: dict[str, Any] = {}
         # module -> PluginInfo
         self.plugin_infos: dict[str, PluginInfo] = {}
+        self._registration_context_stack: list[_PluginRegistrationContext] = []
 
     # --- plugin meta ------------------------------------------------------
     def set_plugin_info(self, module: str, info: PluginInfo) -> None:
@@ -138,28 +158,78 @@ class PluginRegistry:
         self.plugin_infos[str(module)] = info
 
     # --- router -----------------------------------------------------------
-    def add_router(self, router: APIRouter, *, api_only: bool = True, **include_router_kwargs: Any) -> None:
+    def add_router(
+        self,
+        router: APIRouter,
+        *,
+        api_only: bool = True,
+        optional: bool | None = None,
+        **include_router_kwargs: Any,
+    ) -> None:
         """Register a router to be included in the main app.
 
         api_only=True means the router will not be exposed when running in
         worker-only role.
         """
-        self.routers.append(RouterSpec(router=router, kwargs=dict(include_router_kwargs), api_only=bool(api_only)))
+        context = self._current_registration_context()
+        self.routers.append(
+            RouterSpec(
+                router=router,
+                kwargs=dict(include_router_kwargs),
+                api_only=bool(api_only),
+                optional=bool(context.optional if optional is None and context is not None else optional),
+            )
+        )
 
     # --- hooks ------------------------------------------------------------
-    def on_startup(self, fn: Hook) -> Hook:
-        self.startup_hooks.append(fn)
-        return fn
+    def on_startup(self, fn: Hook | None = None, *, optional: bool | None = None):
+        def _decorator(hook_fn: Hook) -> Hook:
+            self.startup_hooks.append(self._make_hook_spec(hook_fn, optional=optional))
+            return hook_fn
 
-    def on_shutdown(self, fn: Hook) -> Hook:
-        self.shutdown_hooks.append(fn)
-        return fn
+        if fn is None:
+            return _decorator
+        return _decorator(fn)
+
+    def on_shutdown(self, fn: Hook | None = None, *, optional: bool | None = None):
+        def _decorator(hook_fn: Hook) -> Hook:
+            self.shutdown_hooks.append(self._make_hook_spec(hook_fn, optional=optional))
+            return hook_fn
+
+        if fn is None:
+            return _decorator
+        return _decorator(fn)
+
+    def begin_plugin_registration(self, module: str | None, *, optional: bool) -> None:
+        self._registration_context_stack.append(
+            _PluginRegistrationContext(
+                module=str(module).strip() or None if module is not None else None,
+                optional=bool(optional),
+            )
+        )
+
+    def end_plugin_registration(self) -> None:
+        if self._registration_context_stack:
+            self._registration_context_stack.pop()
 
     async def run_startup(self, *, app: FastAPI, settings: Any | None = None) -> None:
         await _run_hooks(self.startup_hooks, app=app, settings=settings, phase="startup")
 
     async def run_shutdown(self, *, app: FastAPI, settings: Any | None = None) -> None:
         await _run_hooks(self.shutdown_hooks, app=app, settings=settings, phase="shutdown")
+
+    def _current_registration_context(self) -> _PluginRegistrationContext | None:
+        if not self._registration_context_stack:
+            return None
+        return self._registration_context_stack[-1]
+
+    def _make_hook_spec(self, fn: Hook, *, optional: bool | None) -> PluginHookSpec:
+        context = self._current_registration_context()
+        return PluginHookSpec(
+            fn=fn,
+            module=context.module if context is not None else None,
+            optional=bool(context.optional if optional is None and context is not None else optional),
+        )
 
 
 async def _maybe_await(v: Any) -> Any:
@@ -168,18 +238,39 @@ async def _maybe_await(v: Any) -> Any:
     return v
 
 
-async def _run_hooks(hooks: Iterable[Hook], *, app: FastAPI, settings: Any | None, phase: str) -> None:
-    for fn in hooks:
+def _normalize_hook_spec(hook: Hook | PluginHookSpec) -> PluginHookSpec:
+    if isinstance(hook, PluginHookSpec):
+        return hook
+    return PluginHookSpec(fn=hook)
+
+
+async def _run_hooks(hooks: Iterable[Hook | PluginHookSpec], *, app: FastAPI, settings: Any | None, phase: str) -> None:
+    for hook in hooks:
+        spec = _normalize_hook_spec(hook)
+        fn = spec.fn
+        hook_name = spec.name
+        module_suffix = f" [{spec.module}]" if spec.module else ""
         try:
             # Prefer keyword injection; hooks can accept any subset of these.
             kwargs: dict[str, Any] = {"app": app, "settings": settings}
             sig = inspect.signature(fn)
             call_kwargs = {k: v for k, v in kwargs.items() if k in sig.parameters}
             await _maybe_await(fn(**call_kwargs))
-            biz.ok(f"插件钩子执行成功：{getattr(fn, '__name__', str(fn))}（{phase}）")
-        except Exception:
+            biz.ok(f"插件钩子执行成功：{hook_name}（{phase}）{module_suffix}")
+        except Exception as exc:
+            if spec.optional:
+                biz.warn(
+                    (
+                        f"可选插件钩子执行失败：{hook_name}（{phase}）{module_suffix}。"
+                        "已按 optional 策略降级继续。建议：请检查对应插件实现是否抛异常，"
+                        "必要时暂时禁用该插件或回滚更新。"
+                    ),
+                    exc=exc,
+                )
+                continue
+
             biz.fail(
-                f"插件钩子执行失败：{getattr(fn, '__name__', str(fn))}（{phase}）。建议：请检查对应插件实现是否抛异常，必要时暂时禁用该插件或回滚更新。",
+                f"必需插件钩子执行失败：{hook_name}（{phase}）{module_suffix}。建议：请检查对应插件实现是否抛异常，修复后重试或回滚更新。",
                 exc_info=True,
             )
-            # Do not raise here; strictness is controlled by the loader / settings.
+            raise

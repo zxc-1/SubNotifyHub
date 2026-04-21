@@ -4,6 +4,7 @@
 
 ## 目录
 
+- [策略矩阵（0413 治理补记）](#策略矩阵0413-治理补记)
 - [异常类别](#异常类别)
 - [处理工具](#处理工具)
 - [恢复策略](#恢复策略)
@@ -11,6 +12,42 @@
 - [异常指标](#异常指标)
 - [最佳实践](#最佳实践)
 - [迁移指南](#迁移指南)
+
+## 策略矩阵（0413 治理补记）
+
+`2026-04-13` 这轮治理不再接受“看心情 broad catch”。关键链路统一落到三档策略：
+
+- `fail-fast`：关键对象初始化、关键配置保存、认证与权限判定失败时，必须显式失败，不能假装继续跑。
+- `degrade-with-log`：允许降级，但必须带结构化日志，并且调用方能明确知道当前走了降级路径。
+- `best-effort`：纯辅助能力可以在记录日志后跳过，但不能吞掉结构性错误继续冒充成功。
+
+| 场景 | 默认策略 | 约束 |
+| --- | --- | --- |
+| 启动链路 | `fail-fast` | `bootstrap/*` 中关键对象装配、凭据初始化、依赖 wiring 失败时必须终止启动。 |
+| 配置保存 | `fail-fast` | 配置写入、严格 reload、运行时应用校验失败时必须回滚并显式报错。 |
+| 认证 | `fail-fast` | 默认密码、权限校验、管理员身份判定失败不能静默放过。 |
+| 缓存 | `degrade-with-log` | cache miss、短期回源失败可以降级，但必须记录可检索日志并保留失败上下文。 |
+| UI 辅助 | `best-effort` | 状态探测、只读展示、提示性信息允许跳过，但不能伪造“成功”。 |
+| parser 纯辅助路径 | `degrade-with-log` | 文本清洗、轻量模式探测可降级；结构性解析错误不得吞掉后继续装没事。 |
+
+策略快照（供 contract 锁定）：
+
+```text
+启动链路=fail-fast
+配置保存=fail-fast
+认证=fail-fast
+缓存=degrade-with-log
+UI 辅助=best-effort
+parser 纯辅助路径=degrade-with-log
+```
+
+### 裸 `except Exception` 边界
+
+以下关键路径不允许新增裸 `except Exception`，必须先按上面的策略矩阵说明为什么还能成立：
+
+- `bootstrap/`：关键启动链路默认只接受 `fail-fast`，不能用最后一道宽泛兜底把启动失败吃掉。
+- `admin/routes_config.py`：配置保存与配置探测要明确区分 `fail-fast`、`degrade-with-log` 和 `best-effort`，禁止再新增无差别裸 catch。
+- `tg_bot/common/parser_share.py`：parser 纯辅助路径最多允许 `degrade-with-log`，不允许新增吞结构性错误的裸 `except Exception`。
 
 ## 异常类别
 

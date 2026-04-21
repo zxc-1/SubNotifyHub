@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+from functools import partial
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
 
@@ -41,163 +42,217 @@ class _FakeSessionManager:
         return None if item is None else item.data
 
 
-def _load_dir_browser_with_live_tg_api(monkeypatch) -> tuple[ModuleType, _FakeSessionManager, list[tuple[str, object]], ModuleType]:
-    sys_modules = __import__("sys").modules
-    events: list[tuple[str, object]] = []
+def _make_module(name: str, **attrs: object) -> ModuleType:
+    module = ModuleType(name)
+    for attr_name, attr_value in attrs.items():
+        setattr(module, attr_name, attr_value)
+    return module
 
-    core_pkg = _make_package("core")
-    tg_bot_pkg = _make_package("tg_bot")
-    common_pkg = _make_package("tg_bot.common")
-    callbacks_pkg = _make_package("tg_bot.callbacks")
-    features_pkg = _make_package("tg_bot.features")
-    cloud115_pkg = _make_package("tg_bot.features.cloud115")
-    ports_pkg = _make_package("ports")
 
-    logging_module = ModuleType("core.logging")
-    logging_module.get_biz_logger = lambda _name: SimpleNamespace(
-        warn_once=lambda *args, **kwargs: None,
+def _make_feature_module(name: str) -> ModuleType:
+    module = ModuleType(name)
+    module.__file__ = str(DIR_BROWSER_PATH)
+    module.__package__ = "tg_bot.features.cloud115"
+    return module
+
+
+class _Guard:
+    async def __aenter__(self) -> bool:
+        return True
+
+    async def __aexit__(self, exc_type, exc, tb) -> bool:  # type: ignore[no-untyped-def]
+        return False
+
+
+class _Cloud115DirCallbackContext:
+    def __init__(self, **kwargs):  # type: ignore[no-untyped-def]
+        self.__dict__.update(kwargs)
+
+
+def _record_event(events: list[tuple[str, object]], name: str, payload: object) -> None:
+    events.append((name, payload))
+
+
+async def _fetch_child_folders(
+    events: list[tuple[str, object]],
+    *,
+    cookie: str,
+    current_cid: int,
+    offset: int,
+    page: int,
+):  # type: ignore[no-untyped-def]
+    _record_event(
+        events,
+        "fetch-child-folders",
+        {
+            "cookie": cookie,
+            "current_cid": current_cid,
+            "offset": offset,
+            "page": page,
+        },
     )
+    return [SimpleNamespace(file_id=42, name="电影")], 1
 
-    callback_guard_module = ModuleType("tg_bot.common.callback_guard")
 
-    class _Guard:
-        async def __aenter__(self) -> bool:
-            return True
+async def _stale_answer_callback(*_args, **_kwargs):
+    raise AssertionError("不应命中 stale cloud115.service.tg_answer_callback")
 
-        async def __aexit__(self, exc_type, exc, tb) -> bool:  # type: ignore[no-untyped-def]
-            return False
 
-    callback_guard_module.CALLBACK_GUARD = SimpleNamespace(guard=lambda *args, **kwargs: _Guard())
+async def _stale_clear_keyboard(*_args, **_kwargs):
+    raise AssertionError("不应命中 stale cloud115.service.tg_clear_keyboard")
 
-    session_manager = _FakeSessionManager()
-    session_manager_module = ModuleType("tg_bot.common.session_manager")
-    session_manager_module.SESSION_MANAGER = session_manager
 
-    prefixes_module = ModuleType("tg_bot.callbacks.prefixes")
-    prefixes_module.CBPrefix = SimpleNamespace(C115_DIR="live-dir:")
+async def _stale_edit_message_kb(*_args, **_kwargs):
+    raise AssertionError("不应命中 stale cloud115.service.tg_edit_message_kb")
 
-    browser_flow_module = ModuleType("tg_bot.features.cloud115.browser_flow")
-    browser_flow_module.build_path_text = lambda stack: " / ".join(
-        str((item or {}).get("name") or "").strip() for item in stack if str((item or {}).get("name") or "").strip()
+
+async def _stale_send_message(*_args, **_kwargs):
+    raise AssertionError("不应命中 stale cloud115.service.tg_send_message")
+
+
+async def _answer_callback(events: list[tuple[str, object]], *args):  # type: ignore[no-untyped-def]
+    _record_event(events, "answer", args)
+    return None
+
+
+async def _clear_keyboard(events: list[tuple[str, object]], *args):  # type: ignore[no-untyped-def]
+    _record_event(events, "clear", args)
+    return None
+
+
+async def _edit_message_kb(
+    events: list[tuple[str, object]],
+    chat_id: int,
+    message_id: int,
+    text: str,
+    *,
+    reply_markup=None,
+):  # type: ignore[no-untyped-def]
+    _record_event(
+        events,
+        "edit",
+        {
+            "chat_id": chat_id,
+            "message_id": message_id,
+            "text": text,
+            "reply_markup": reply_markup,
+        },
     )
-    browser_flow_module.cache_visible_folder_names = lambda meta, folders: meta.setdefault(
-        "name_map",
-        {str(getattr(folder, "file_id", 0)): str(getattr(folder, "name", "") or "") for folder in folders},
-    )
+    return None
 
-    async def _fetch_child_folders(*, cookie: str, current_cid: int, offset: int, page: int):  # type: ignore[no-untyped-def]
-        events.append(
-            (
-                "fetch-child-folders",
-                {
-                    "cookie": cookie,
-                    "current_cid": current_cid,
-                    "offset": offset,
-                    "page": page,
-                },
-            )
-        )
-        return [SimpleNamespace(file_id=42, name="电影")], 1
 
-    browser_flow_module.fetch_child_folders = _fetch_child_folders
+async def _send_message(
+    events: list[tuple[str, object]],
+    chat_id: int,
+    text: str,
+    *,
+    reply_markup=None,
+):  # type: ignore[no-untyped-def]
+    _record_event(events, "send", {"chat_id": chat_id, "text": text, "reply_markup": reply_markup})
+    return None
 
-    flow_types_module = ModuleType("tg_bot.features.cloud115.flow_types")
 
-    class _Cloud115DirCallbackContext:
-        def __init__(self, **kwargs):  # type: ignore[no-untyped-def]
-            self.__dict__.update(kwargs)
-
-    flow_types_module.Cloud115DirCallbackContext = _Cloud115DirCallbackContext
-
-    stale_service = ModuleType("stale_service")
-
-    async def _stale_answer_callback(*_args, **_kwargs):
-        raise AssertionError("不应命中 stale cloud115.service.tg_answer_callback")
-
-    async def _stale_clear_keyboard(*_args, **_kwargs):
-        raise AssertionError("不应命中 stale cloud115.service.tg_clear_keyboard")
-
-    async def _stale_edit_message_kb(*_args, **_kwargs):
-        raise AssertionError("不应命中 stale cloud115.service.tg_edit_message_kb")
-
-    async def _stale_send_message(*_args, **_kwargs):
-        raise AssertionError("不应命中 stale cloud115.service.tg_send_message")
-
-    stale_service.tg_answer_callback = _stale_answer_callback
-    stale_service.tg_clear_keyboard = _stale_clear_keyboard
-    stale_service.tg_edit_message_kb = _stale_edit_message_kb
-    stale_service.tg_send_message = _stale_send_message
-
-    live_service = ModuleType("tg_bot.features.cloud115.service")
-
-    persistence_module = ModuleType("tg_bot.features.cloud115.persistence")
-    persistence_module.current_cloud115_cookie = lambda: "cookie-live"
-    persistence_module._current_dir_label = lambda: "当前目录-v2"
-    persistence_module.persist_cloud115_dir_async = _stale_send_message
-
-    menu_module = ModuleType("tg_bot.common.menu")
-    menu_module._send_lixian_menu = _stale_send_message
-
-    tg_bot_api = ModuleType("ports.tg_bot_api")
-
-    async def _answer_callback(*args):  # type: ignore[no-untyped-def]
-        events.append(("answer", args))
-        return None
-
-    async def _clear_keyboard(*args):  # type: ignore[no-untyped-def]
-        events.append(("clear", args))
-        return None
-
-    async def _edit_message_kb(chat_id: int, message_id: int, text: str, *, reply_markup=None):  # type: ignore[no-untyped-def]
-        events.append(
-            (
-                "edit",
-                {
-                    "chat_id": chat_id,
-                    "message_id": message_id,
-                    "text": text,
-                    "reply_markup": reply_markup,
-                },
-            )
-        )
-        return None
-
-    async def _send_message(chat_id: int, text: str, *, reply_markup=None):  # type: ignore[no-untyped-def]
-        events.append(("send", {"chat_id": chat_id, "text": text, "reply_markup": reply_markup}))
-        return None
-
-    tg_bot_api.tg_answer_callback = _answer_callback
-    tg_bot_api.tg_clear_keyboard = _clear_keyboard
-    tg_bot_api.tg_edit_message_kb = _edit_message_kb
-    tg_bot_api.tg_send_message = _send_message
-
-    dir_browser = ModuleType("tg_bot.features.cloud115.dir_browser")
-    dir_browser.__file__ = str(DIR_BROWSER_PATH)
-    dir_browser.__package__ = "tg_bot.features.cloud115"
-
-    for name, module in {
-        "core": core_pkg,
-        "core.logging": logging_module,
-        "tg_bot": tg_bot_pkg,
-        "tg_bot.common": common_pkg,
-        "tg_bot.common.callback_guard": callback_guard_module,
-        "tg_bot.common.menu": menu_module,
-        "tg_bot.common.session_manager": session_manager_module,
-        "tg_bot.callbacks": callbacks_pkg,
-        "tg_bot.callbacks.prefixes": prefixes_module,
-        "tg_bot.features": features_pkg,
-        "tg_bot.features.cloud115": cloud115_pkg,
-        "tg_bot.features.cloud115.browser_flow": browser_flow_module,
-        "tg_bot.features.cloud115.flow_types": flow_types_module,
-        "tg_bot.features.cloud115.service": live_service,
-        "tg_bot.features.cloud115.persistence": persistence_module,
+def _build_package_modules(dir_browser: ModuleType) -> dict[str, ModuleType]:
+    return {
+        "core": _make_package("core"),
+        "tg_bot": _make_package("tg_bot"),
+        "tg_bot.common": _make_package("tg_bot.common"),
+        "tg_bot.callbacks": _make_package("tg_bot.callbacks"),
+        "tg_bot.features": _make_package("tg_bot.features"),
+        "tg_bot.features.cloud115": _make_package("tg_bot.features.cloud115"),
+        "ports": _make_package("ports"),
         "tg_bot.features.cloud115.dir_browser": dir_browser,
-        "ports": ports_pkg,
+    }
+
+
+def _build_support_modules(
+    events: list[tuple[str, object]],
+    session_manager: _FakeSessionManager,
+) -> dict[str, ModuleType]:
+    return {
+        "core.logging": _make_module(
+            "core.logging",
+            get_biz_logger=lambda _name: SimpleNamespace(
+                warn_once=lambda *args, **kwargs: None,
+            ),
+        ),
+        "tg_bot.common.callback_guard": _make_module(
+            "tg_bot.common.callback_guard",
+            CALLBACK_GUARD=SimpleNamespace(guard=lambda *args, **kwargs: _Guard()),
+        ),
+        "tg_bot.common.session_manager": _make_module(
+            "tg_bot.common.session_manager",
+            SESSION_MANAGER=session_manager,
+        ),
+        "tg_bot.callbacks.prefixes": _make_module(
+            "tg_bot.callbacks.prefixes",
+            CBPrefix=SimpleNamespace(C115_DIR="live-dir:"),
+        ),
+        "tg_bot.features.cloud115.browser_flow": _make_module(
+            "tg_bot.features.cloud115.browser_flow",
+            build_path_text=lambda stack: " / ".join(
+                str((item or {}).get("name") or "").strip() for item in stack if str((item or {}).get("name") or "").strip()
+            ),
+            cache_visible_folder_names=lambda meta, folders: meta.setdefault(
+                "name_map",
+                {str(getattr(folder, "file_id", 0)): str(getattr(folder, "name", "") or "") for folder in folders},
+            ),
+            fetch_child_folders=partial(_fetch_child_folders, events),
+        ),
+        "tg_bot.features.cloud115.flow_types": _make_module(
+            "tg_bot.features.cloud115.flow_types",
+            Cloud115DirCallbackContext=_Cloud115DirCallbackContext,
+        ),
+    }
+
+
+def _build_live_modules(events: list[tuple[str, object]]) -> tuple[dict[str, ModuleType], ModuleType, ModuleType]:
+    stale_service = _make_module(
+        "stale_service",
+        tg_answer_callback=_stale_answer_callback,
+        tg_clear_keyboard=_stale_clear_keyboard,
+        tg_edit_message_kb=_stale_edit_message_kb,
+        tg_send_message=_stale_send_message,
+    )
+    tg_bot_api = _make_module(
+        "ports.tg_bot_api",
+        tg_answer_callback=partial(_answer_callback, events),
+        tg_clear_keyboard=partial(_clear_keyboard, events),
+        tg_edit_message_kb=partial(_edit_message_kb, events),
+        tg_send_message=partial(_send_message, events),
+    )
+    modules = {
+        "tg_bot.features.cloud115.service": _make_module("tg_bot.features.cloud115.service"),
+        "tg_bot.features.cloud115.persistence": _make_module(
+            "tg_bot.features.cloud115.persistence",
+            current_cloud115_cookie=lambda: "cookie-live",
+            _current_dir_label=lambda: "当前目录-v2",
+            persist_cloud115_dir_async=_stale_send_message,
+        ),
+        "tg_bot.common.menu": _make_module(
+            "tg_bot.common.menu",
+            _send_lixian_menu=_stale_send_message,
+        ),
         "ports.tg_bot_api": tg_bot_api,
-    }.items():
+    }
+    return modules, stale_service, tg_bot_api
+
+
+def _install_modules(monkeypatch, modules: dict[str, ModuleType]) -> None:
+    sys_modules = __import__("sys").modules
+    for name, module in modules.items():
         monkeypatch.setitem(sys_modules, name, module)
 
-    cloud115_pkg.service = stale_service
+
+def _load_dir_browser_with_live_tg_api(monkeypatch) -> tuple[ModuleType, _FakeSessionManager, list[tuple[str, object]], ModuleType]:
+    events: list[tuple[str, object]] = []
+    session_manager = _FakeSessionManager()
+    dir_browser = _make_feature_module("tg_bot.features.cloud115.dir_browser")
+    package_modules = _build_package_modules(dir_browser)
+    support_modules = _build_support_modules(events, session_manager)
+    live_modules, stale_service, tg_bot_api = _build_live_modules(events)
+    _install_modules(monkeypatch, {**package_modules, **support_modules, **live_modules})
+    package_modules["tg_bot.features.cloud115"].service = stale_service
 
     exec(compile(DIR_BROWSER_PATH.read_text(encoding="utf-8"), str(DIR_BROWSER_PATH), "exec"), dir_browser.__dict__)
     return dir_browser, session_manager, events, tg_bot_api

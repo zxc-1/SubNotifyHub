@@ -345,7 +345,7 @@ def startup_hooks() -> List[Hook]:
         Hook("admin_credentials: init", _init_admin_credentials, critical=True, title="初始化管理员凭证"),
         Hook("deduper: init", _init_deduper, critical=True, title="初始化去重器"),
         Hook("core_context: wire", _wire_core_context, critical=True, title="装配核心上下文"),
-        Hook("plugins: startup", _plugin_startup_hooks, critical=False, title="启动插件"),
+        Hook("plugins: startup", _plugin_startup_hooks, critical=True, title="启动插件"),
         Hook("forward_bridge: enqueue", _set_forward_bridge_enqueue, critical=False, title="启用转发桥"),
         Hook("services: register", _register_services, critical=True, title="注册服务"),
         Hook("tg_webhook: ensure", _ensure_tg_webhook_if_needed, critical=False, when=lambda _a, _b: is_worker_role(), title="确保 TG Webhook"),

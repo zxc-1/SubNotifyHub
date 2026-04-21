@@ -1,0 +1,92 @@
+from __future__ import annotations
+
+from typing import Any
+
+from services.admin_config.hdhive_accounts import hdhive_accounts_for_ui
+
+DEFAULT_PUBLIC_CONFIG_FIELDS: dict[str, tuple[str, ...]] = {
+    "settings": (
+        "emby_base_url",
+        "emby_api_key",
+        "emby_wait_image",
+        "emby_wait_image_max",
+        "emby_cover_probe_images",
+        "covers_fast_probe",
+        "covers_fast_probe_budget_ms",
+        "tmdb_api_key",
+        "webhook_secret",
+        "webhook_allowed_ips",
+        "webhook_trust_proxy",
+    ),
+    "notifier": (
+        "notifier_types",
+        "notifier_queue_size",
+        "notifier_concurrency",
+        "notifier_timeout",
+        "notifier_enqueue_timeout",
+        "notifier_parallel",
+        "notifier_require_all",
+        "notifier_dry_run",
+        "notifier_max_retry",
+        "notifier_backoff_base",
+        "notifier_backoff_max",
+        "notifier_jitter",
+        "notifier_agg_window",
+        "notifier_agg_max",
+        "episode_dedup_strategy",
+        "dedup_ttl",
+        "dedup_max_size",
+        "dedup_persistent",
+    ),
+    "telegram": (
+        "bot_token",
+        "chat_id",
+        "bot_mode",
+        "poll_timeout",
+        "inbound_enabled",
+        "outbox_enabled",
+        "allowed_user_ids",
+        "webhook_secret",
+    ),
+    "cloud115": (
+        "cookie",
+        "qr_app",
+        "dup_mode",
+        "dup_window",
+        "health_enabled",
+        "poll_on_submit",
+    ),
+    "forward": (
+        "enabled",
+        "sub_cache_ttl",
+        "debug",
+        "season_filter",
+        "allow_public_notify",
+        "token",
+        "allow_no_token",
+        "mediahelp_base",
+        "mediahelp_username",
+        "mediahelp_password",
+    ),
+    "hdhive": (
+        "hdhive_accounts",
+        "checkin_enabled",
+        "checkin_schedule_mode",
+        "checkin_random_window_start",
+        "checkin_random_window_end",
+        "checkin_cron",
+        "checkin_discovery_enabled",
+        "checkin_action_id_override",
+        "checkin_discovery_ttl_sec",
+    ),
+}
+
+
+def build_default_projection_overrides() -> dict[str, dict[str, Any]]:
+    return {"hdhive": {"hdhive_accounts": hdhive_accounts_for_ui}}
+
+
+__all__ = [
+    "DEFAULT_PUBLIC_CONFIG_FIELDS",
+    "build_default_projection_overrides",
+]

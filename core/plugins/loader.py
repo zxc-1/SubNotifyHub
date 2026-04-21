@@ -38,6 +38,96 @@ Strictness
 biz = get_biz_logger(__name__)
 
 
+def _snapshot_registry_container(value: Any) -> Any:
+    if isinstance(value, dict):
+        return {
+            "__kind__": "dict",
+            "ref": value,
+            "items": {key: _snapshot_registry_container(item) for key, item in value.items()},
+        }
+    if isinstance(value, list):
+        return {
+            "__kind__": "list",
+            "ref": value,
+            "items": [_snapshot_registry_container(item) for item in value],
+        }
+    if isinstance(value, set):
+        return {
+            "__kind__": "set",
+            "ref": value,
+            "items": [_snapshot_registry_container(item) for item in value],
+        }
+    if isinstance(value, tuple):
+        return {
+            "__kind__": "tuple",
+            "items": [_snapshot_registry_container(item) for item in value],
+        }
+    return value
+
+
+def _snapshot_registry_data(value: Any) -> Any:
+    return _snapshot_registry_container(value)
+
+
+def _restore_registry_data(target: dict[str, Any], snapshot: dict[str, Any]) -> None:
+    restored = _restore_registry_value(target, snapshot)
+    if restored is not target:
+        target.clear()
+        target.update(restored)
+
+
+def _restore_registry_value(current: Any, snapshot: Any) -> Any:
+    if isinstance(snapshot, dict) and snapshot.get("__kind__") == "dict":
+        target = snapshot.get("ref")
+        if not isinstance(target, dict):
+            target = {}
+        items = snapshot.get("items", {})
+        current_items = set(target.keys())
+        snapshot_items = set(items.keys())
+        for key in current_items - snapshot_items:
+            target.pop(key, None)
+        for key, snap_value in items.items():
+            if key in target:
+                restored = _restore_registry_value(target[key], snap_value)
+                if restored is not target[key]:
+                    target[key] = restored
+            else:
+                target[key] = _materialize_registry_data(snap_value)
+        return target
+
+    if isinstance(snapshot, dict) and snapshot.get("__kind__") == "list":
+        target = snapshot.get("ref")
+        if not isinstance(target, list):
+            target = []
+        target[:] = [_materialize_registry_data(value) for value in snapshot.get("items", [])]
+        return target
+
+    if isinstance(snapshot, dict) and snapshot.get("__kind__") == "set":
+        target = snapshot.get("ref")
+        if not isinstance(target, set):
+            target = set()
+        target.clear()
+        target.update(_materialize_registry_data(value) for value in snapshot.get("items", []))
+        return target
+
+    if isinstance(snapshot, dict) and snapshot.get("__kind__") == "tuple":
+        return tuple(_materialize_registry_data(value) for value in snapshot.get("items", []))
+
+    return snapshot
+
+
+def _materialize_registry_data(value: Any) -> Any:
+    if isinstance(value, dict) and value.get("__kind__") == "dict":
+        return {key: _materialize_registry_data(item) for key, item in value.get("items", {}).items()}
+    if isinstance(value, dict) and value.get("__kind__") == "list":
+        return [_materialize_registry_data(item) for item in value.get("items", [])]
+    if isinstance(value, dict) and value.get("__kind__") == "set":
+        return {_materialize_registry_data(item) for item in value.get("items", [])}
+    if isinstance(value, dict) and value.get("__kind__") == "tuple":
+        return tuple(_materialize_registry_data(item) for item in value.get("items", []))
+    return value
+
+
 def _parse_plugins(raw: Any) -> list[str]:
     if raw is None:
         return []
@@ -134,6 +224,11 @@ def load_plugins(
 
     loaded: list[str] = []
     for mod in modules:
+        before_router_count = len(getattr(registry, "routers", []))
+        before_startup_hook_count = len(getattr(registry, "startup_hooks", []))
+        before_shutdown_hook_count = len(getattr(registry, "shutdown_hooks", []))
+        before_data_snapshot = _snapshot_registry_data(getattr(registry, "data", {}))
+        had_plugin_info = mod in getattr(registry, "plugin_infos", {})
         try:
             m = importlib.import_module(mod)
             # Version gate (optional but recommended)
@@ -155,7 +250,6 @@ def load_plugins(
                         raise ConfigurationError(msg)
                     biz.warn(msg, stage="plugin_load", module=mod, strict=strict)
                     continue
-            loaded.append(mod)
             # Best-effort plugin metadata for /debug/plugins.
             try:
                 raw_info = getattr(m, "PLUGIN_INFO", None)
@@ -179,11 +273,28 @@ def load_plugins(
             # Preferred: explicit register() hook.
             reg_fn = getattr(m, "register", None)
             if callable(reg_fn):
-                _invoke_register(reg_fn, registry=registry, app=app, settings=settings, module_name=mod)
+                registry.begin_plugin_registration(mod, optional=not strict)
+                try:
+                    _invoke_register(reg_fn, registry=registry, app=app, settings=settings, module_name=mod)
+                finally:
+                    registry.end_plugin_registration()
                 biz.ok(f"插件已注册：{mod}")
             else:
                 biz.ok(f"插件已加载（副作用模式）：{mod}")
+            loaded.append(mod)
         except Exception:
+            if len(getattr(registry, "routers", [])) > before_router_count:
+                del registry.routers[before_router_count:]
+            if len(getattr(registry, "startup_hooks", [])) > before_startup_hook_count:
+                del registry.startup_hooks[before_startup_hook_count:]
+            if len(getattr(registry, "shutdown_hooks", [])) > before_shutdown_hook_count:
+                del registry.shutdown_hooks[before_shutdown_hook_count:]
+            current_data = getattr(registry, "data", {})
+            restored_data = _restore_registry_value(current_data, before_data_snapshot)
+            if restored_data is not current_data:
+                registry.data = restored_data
+            if not had_plugin_info:
+                getattr(registry, "plugin_infos", {}).pop(mod, None)
             biz.fail(f"插件加载失败：{mod}。建议：请查看错误堆栈与日志字段中的关键参数，修复后重试或回滚变更。", exc_info=True)
             if strict:
                 raise

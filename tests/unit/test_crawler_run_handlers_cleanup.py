@@ -6,6 +6,8 @@ from typing import Any
 import pytest
 
 from services.crawler import run_handlers
+from services.crawler.handler_context import CrawlerHandlerContext
+from services.crawler.run_handlers import CrawlerRunService
 from services.crawler.usecases import _resp_ok
 
 DELETE_OLD_ARTICLES_SQL = "DELETE FROM public.article WHERE create_time < datetime('now', '-' || $1 || ' days')"
@@ -27,6 +29,28 @@ def _make_request() -> SimpleNamespace:
     return SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace()))
 
 
+def _build_run_service(
+    *,
+    request: Any,
+    get_pool: Any,
+    resp_ok: Any = _resp_ok,
+) -> CrawlerRunService:
+    return CrawlerRunService(
+        context=CrawlerHandlerContext(
+            request=request,
+            get_pool=get_pool,
+            resp_ok=resp_ok,
+            resp_err=lambda code, message="", *, meta=None, details=None: {
+                "ok": False,
+                "data": None,
+                "meta": meta or {},
+                "error": {"code": code, "message": message or code, "details": details},
+            },
+        ),
+        read_overrides=lambda: {},
+    )
+
+
 @pytest.mark.asyncio
 async def test_cleanup_happy_path_calls_get_pool_and_keeps_delete_then_probe_order() -> None:
     request = _make_request()
@@ -37,7 +61,10 @@ async def test_cleanup_happy_path_calls_get_pool_and_keeps_delete_then_probe_ord
         seen["request"] = req
         return pool
 
-    resp = await run_handlers.cleanup(request=request, days=7, get_pool=_fake_get_pool, resp_ok=_resp_ok)
+    resp = await run_handlers.cleanup(
+        run_service=_build_run_service(request=request, get_pool=_fake_get_pool, resp_ok=_resp_ok),
+        days=7,
+    )
 
     assert resp == _resp_ok()
     assert seen["request"] is request
@@ -66,7 +93,10 @@ async def test_cleanup_calls_io_helpers_in_order(monkeypatch: pytest.MonkeyPatch
     monkeypatch.setattr(run_handlers, "_delete_old_articles", _fake_delete_old_articles, raising=False)
     monkeypatch.setattr(run_handlers, "_probe_pool", _fake_probe_pool, raising=False)
 
-    resp = await run_handlers.cleanup(request=request, days=11, get_pool=_fake_get_pool, resp_ok=_resp_ok)
+    resp = await run_handlers.cleanup(
+        run_service=_build_run_service(request=request, get_pool=_fake_get_pool, resp_ok=_resp_ok),
+        days=11,
+    )
 
     assert resp == _resp_ok()
     assert seen == [
@@ -91,7 +121,10 @@ async def test_cleanup_delete_failure_is_suppressed_and_probe_still_runs(monkeyp
 
     monkeypatch.setattr(run_handlers, "suppress", _fake_suppress)
 
-    resp = await run_handlers.cleanup(request=request, days=30, get_pool=_fake_get_pool, resp_ok=_resp_ok)
+    resp = await run_handlers.cleanup(
+        run_service=_build_run_service(request=request, get_pool=_fake_get_pool, resp_ok=_resp_ok),
+        days=30,
+    )
 
     assert resp == _resp_ok()
     assert pool.calls == [
@@ -116,7 +149,10 @@ async def test_cleanup_probe_failure_is_suppressed_but_overall_still_success(mon
 
     monkeypatch.setattr(run_handlers, "suppress", _fake_suppress)
 
-    resp = await run_handlers.cleanup(request=request, days=3, get_pool=_fake_get_pool, resp_ok=_resp_ok)
+    resp = await run_handlers.cleanup(
+        run_service=_build_run_service(request=request, get_pool=_fake_get_pool, resp_ok=_resp_ok),
+        days=3,
+    )
 
     assert resp == _resp_ok()
     assert pool.calls == [
@@ -141,6 +177,9 @@ async def test_cleanup_propagates_get_pool_failure_without_suppress(monkeypatch:
     monkeypatch.setattr(run_handlers, "suppress", _fake_suppress)
 
     with pytest.raises(RuntimeError, match="pool boom"):
-        await run_handlers.cleanup(request=request, days=5, get_pool=_fake_get_pool, resp_ok=_resp_ok)
+        await run_handlers.cleanup(
+            run_service=_build_run_service(request=request, get_pool=_fake_get_pool, resp_ok=_resp_ok),
+            days=5,
+        )
 
     assert suppressed == []

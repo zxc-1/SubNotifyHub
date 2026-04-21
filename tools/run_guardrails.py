@@ -3,7 +3,8 @@
 This is meant for environments without GitHub Actions.
 
 Usage:
-  python -m tools.run_guardrails
+  bash scripts/dev_verify.sh
+  PYTHONPATH=. ./.venv/bin/python3.12 -m tools.run_guardrails --mode local
 
 Exit code:
   0 if all checks pass; otherwise non-zero.
@@ -11,23 +12,62 @@ Exit code:
 
 from __future__ import annotations
 
+import argparse
 import importlib
+import inspect
+import sys
 
-CHECK_MODULES = [
+LOCAL_MODE = "local"
+CI_MODE = "ci"
+FULL_MODE = "full"
+VALID_MODES = (LOCAL_MODE, CI_MODE, FULL_MODE)
+
+COMMON_CHECKS = (
     "tools.check_asyncio_globals",
     "tools.check_config_access",
     "tools.check_layering",
     "tools.check_layering_imports",
     "tools.check_modularity",
-    "tools.check_tree_clean",
-]
+    "tools.check_tree_clean:release-surface",
+)
+
+MODE_EXTRA_CHECKS = {
+    LOCAL_MODE: (),
+    CI_MODE: ("tools.guardrail_targets:check-modularity",),
+    FULL_MODE: (
+        "tools.guardrail_targets:check-modularity",
+        "tools.check_tree_clean:worktree-hygiene",
+    ),
+}
+
+CHECK_ARG_BUILDERS = {
+    "tools.check_tree_clean": lambda selector: ["--mode", selector],
+    "tools.guardrail_targets": lambda selector: [selector],
+}
 
 
-def _run(mod_name: str) -> int:
+def resolve_checks(*, mode: str) -> tuple[str, ...]:
+    if mode not in VALID_MODES:
+        raise ValueError(f"Unsupported guardrail mode: {mode}")
+    return COMMON_CHECKS + MODE_EXTRA_CHECKS[mode]
+
+
+def _resolve_module_and_args(spec: str) -> tuple[str, list[str]]:
+    mod_name, separator, selector = spec.partition(":")
+    if not separator:
+        return mod_name, []
+    return mod_name, CHECK_ARG_BUILDERS.get(mod_name, lambda value: [value])(selector)
+
+
+def _run(spec: str) -> int:
+    mod_name, argv = _resolve_module_and_args(spec)
     mod = importlib.import_module(mod_name)
     # each module is runnable via -m; prefer a main() if present
     main = getattr(mod, "main", None)
     if callable(main):
+        parameters = inspect.signature(main).parameters
+        if parameters:
+            return int(main(argv))
         return int(main())
     # fallback: emulate `python -m module`
     if hasattr(mod, "__file__"):
@@ -37,9 +77,16 @@ def _run(mod_name: str) -> int:
     return 0
 
 
-def main() -> int:
+def _build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description="Run repository guardrails.")
+    parser.add_argument("--mode", choices=VALID_MODES, default=LOCAL_MODE)
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = _build_parser().parse_args([] if argv is None else argv)
     codes = []
-    for name in CHECK_MODULES:
+    for name in resolve_checks(mode=args.mode):
         try:
             code = _run(name)
         except SystemExit as e:
@@ -58,4 +105,4 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(main(sys.argv[1:]))

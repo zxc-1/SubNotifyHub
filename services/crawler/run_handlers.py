@@ -12,50 +12,18 @@ from services.crawler.handler_context import CrawlerHandlerContext
 biz = get_biz_logger(__name__)
 
 
-def _default_resp_ok(data: Any = None, *, meta: dict[str, Any] | None = None) -> dict[str, Any]:
-    return {"ok": True, "data": data, "meta": meta or {}, "error": None}
-
-
-def _default_resp_err(
-    code: str,
-    message: str = "",
+def _require_run_service(
     *,
-    meta: dict[str, Any] | None = None,
-    details: Any = None,
-) -> dict[str, Any]:
-    return {
-        "ok": False,
-        "data": None,
-        "meta": meta or {},
-        "error": {"code": code, "message": message or code, "details": details},
-    }
-
-
-async def _missing_get_pool(_request: Any) -> Any:
-    raise RuntimeError("get_pool is required")
-
-
-def _coerce_run_service(
-    *,
-    run_service: "CrawlerRunService" | None = None,
-    request: Any | None = None,
-    get_pool: Any | None = None,
-    resp_ok: Any | None = None,
-    resp_err: Any | None = None,
-    read_overrides: Any | None = None,
+    handler_name: str,
+    run_service: "CrawlerRunService" | None,
+    legacy_kwargs: dict[str, Any],
 ) -> "CrawlerRunService":
-    if run_service is not None:
-        return run_service
-
-    return CrawlerRunService(
-        context=CrawlerHandlerContext(
-            request=request,
-            get_pool=get_pool or _missing_get_pool,
-            resp_ok=resp_ok or _default_resp_ok,
-            resp_err=resp_err or _default_resp_err,
-        ),
-        read_overrides=read_overrides or (lambda: {}),
-    )
+    if legacy_kwargs:
+        legacy_keys = ", ".join(sorted(legacy_kwargs))
+        raise TypeError(f"{handler_name}() 仅接受 run_service；旧参数 {legacy_keys} 已移除，请先构造 CrawlerRunService 再调用。")
+    if run_service is None:
+        raise TypeError(f"{handler_name}() 缺少必需参数 run_service；请先构造 CrawlerRunService 再调用。")
+    return run_service
 
 
 def _validate_cron_expr_message(expr: str) -> str | None:
@@ -260,37 +228,25 @@ class CrawlerRunService:
 async def run_once(
     *,
     run_service: CrawlerRunService | None = None,
-    request: Any | None = None,
-    get_pool: Any | None = None,
-    read_overrides: Any | None = None,
-    resp_ok: Any | None = None,
-    resp_err: Any | None = None,
-    **_unused: Any,
+    **legacy_kwargs: Any,
 ) -> dict[str, Any]:
-    return await _coerce_run_service(
+    return await _require_run_service(
+        handler_name="run_once",
         run_service=run_service,
-        request=request,
-        get_pool=get_pool,
-        read_overrides=read_overrides,
-        resp_ok=resp_ok,
-        resp_err=resp_err,
+        legacy_kwargs=legacy_kwargs,
     ).run_once()
 
 
 async def run_plan_once(
     *,
     run_service: CrawlerRunService | None = None,
-    request: Any | None = None,
-    resp_ok: Any | None = None,
-    resp_err: Any | None = None,
     plan_id: str,
-    **_unused: Any,
+    **legacy_kwargs: Any,
 ) -> dict[str, Any]:
-    return await _coerce_run_service(
+    return await _require_run_service(
+        handler_name="run_plan_once",
         run_service=run_service,
-        request=request,
-        resp_ok=resp_ok,
-        resp_err=resp_err,
+        legacy_kwargs=legacy_kwargs,
     ).run_plan_once(plan_id=plan_id)
 
 
@@ -321,68 +277,50 @@ async def list_run_jobs(
 async def validate_cron(
     *,
     run_service: CrawlerRunService | None = None,
-    request: Any | None = None,
-    resp_ok: Any | None = None,
-    resp_err: Any | None = None,
     expr: str,
-    **_unused: Any,
+    **legacy_kwargs: Any,
 ) -> dict[str, Any]:
-    return await _coerce_run_service(
+    return await _require_run_service(
+        handler_name="validate_cron",
         run_service=run_service,
-        request=request,
-        resp_ok=resp_ok,
-        resp_err=resp_err,
+        legacy_kwargs=legacy_kwargs,
     ).validate_cron(expr=expr)
 
 
 async def test_115(
     *,
     run_service: CrawlerRunService | None = None,
-    request: Any | None = None,
-    resp_ok: Any | None = None,
-    resp_err: Any | None = None,
     cookie: str,
-    **_unused: Any,
+    **legacy_kwargs: Any,
 ) -> dict[str, Any]:
-    return await _coerce_run_service(
+    return await _require_run_service(
+        handler_name="test_115",
         run_service=run_service,
-        request=request,
-        resp_ok=resp_ok,
-        resp_err=resp_err,
+        legacy_kwargs=legacy_kwargs,
     ).test_115(cookie=cookie)
 
 
 async def test_cd2(
     *,
     run_service: CrawlerRunService | None = None,
-    request: Any | None = None,
-    resp_ok: Any | None = None,
-    resp_err: Any | None = None,
     cfg: dict[str, Any] | None = None,
-    **_unused: Any,
+    **legacy_kwargs: Any,
 ) -> dict[str, Any]:
-    return await _coerce_run_service(
+    return await _require_run_service(
+        handler_name="test_cd2",
         run_service=run_service,
-        request=request,
-        resp_ok=resp_ok,
-        resp_err=resp_err,
+        legacy_kwargs=legacy_kwargs,
     ).test_cd2(cfg=cfg)
 
 
 async def cleanup(
     *,
     run_service: CrawlerRunService | None = None,
-    request: Any | None = None,
-    get_pool: Any | None = None,
-    resp_ok: Any | None = None,
-    resp_err: Any | None = None,
     days: int = 30,
-    **_unused: Any,
+    **legacy_kwargs: Any,
 ) -> dict[str, Any]:
-    return await _coerce_run_service(
+    return await _require_run_service(
+        handler_name="cleanup",
         run_service=run_service,
-        request=request,
-        get_pool=get_pool,
-        resp_ok=resp_ok,
-        resp_err=resp_err,
+        legacy_kwargs=legacy_kwargs,
     ).cleanup(days=days)

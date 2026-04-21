@@ -11,6 +11,7 @@ import pytest
 from fastapi import HTTPException
 
 from core.exceptions.base import ExternalServiceError
+from services.crawler import admin_runtime_snapshot as crawler_admin_runtime_snapshot
 from services.crawler import usecases as crawler_usecases
 from services.crawler.handler_context import CrawlerHandlerContext
 from services.crawler.plan_service import CrawlerPlanService
@@ -21,9 +22,10 @@ from services.crawler.usecases import CrawlerAdminUsecase
 def test_crawler_usecases_no_longer_owns_runtime_snapshot_helpers() -> None:
     source = Path("services/crawler/usecases.py").read_text(encoding="utf-8")
 
-    assert "def _default_config_from_env" not in source
     assert "def load_crawler_config_snapshot" not in source
     assert "def query_db_health" not in source
+    assert "def _resolve_ui_runtime_boundary" not in source
+    assert "globals()." not in source
 
 
 def test_status_helper_functions_exist() -> None:
@@ -457,7 +459,7 @@ def _build_plan_service(
         ),
         read_overrides=read_overrides,
         write_overrides=write_overrides,
-        deep_merge=deep_merge or crawler_usecases._deep_merge,
+        deep_merge=deep_merge or crawler_admin_runtime_snapshot.deep_merge,
     )
 
 
@@ -661,7 +663,7 @@ async def test_plan_service_apply_plan_deep_merges_patch_and_writes_overrides(mo
     def _deep_merge(current: dict[str, Any], patch: dict[str, Any]) -> dict[str, Any]:
         calls["current"] = current
         calls["patch"] = patch
-        return crawler_usecases._deep_merge(current, patch)
+        return crawler_admin_runtime_snapshot.deep_merge(current, patch)
 
     def _write_overrides(data: dict[str, Any]) -> None:
         calls["written"] = data

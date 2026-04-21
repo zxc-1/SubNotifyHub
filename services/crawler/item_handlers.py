@@ -7,13 +7,6 @@ from core.logging import get_biz_logger
 biz = get_biz_logger(__name__)
 
 
-def _resolve_query_service(*, query_service: Any = None, service: Any = None) -> Any:
-    resolved = query_service or service
-    if resolved is None:
-        raise TypeError("query_service or service is required")
-    return resolved
-
-
 async def home_json(
     *,
     request: Any,
@@ -83,11 +76,9 @@ async def home_json(
 async def meta(
     *,
     request: Any | None = None,
-    query_service: Any = None,
-    service: Any = None,
-    **_unused: Any,
+    query_service: Any,
 ) -> dict[str, Any]:
-    return await _resolve_query_service(query_service=query_service, service=service).meta(request=request)
+    return await query_service.meta(request=request)
 
 
 async def items(
@@ -102,12 +93,9 @@ async def items(
     status: str = "",
     range: str = "all",
     sort: str = "newest",
-    query_service: Any = None,
-    service: Any = None,
-    **_unused: Any,
+    query_service: Any,
 ) -> dict[str, Any]:
-    resolved = _resolve_query_service(query_service=query_service, service=service)
-    return await resolved.items(
+    return await query_service.items(
         request=request,
         limit=limit,
         offset=offset,
@@ -125,24 +113,18 @@ async def item_detail(
     *,
     request: Any | None = None,
     item_id: int | str,
-    query_service: Any = None,
-    service: Any = None,
-    **_unused: Any,
+    query_service: Any,
 ) -> dict[str, Any]:
-    resolved = _resolve_query_service(query_service=query_service, service=service)
-    return await resolved.item_detail(request=request, item_id=item_id)
+    return await query_service.item_detail(request=request, item_id=item_id)
 
 
 async def cover(
     *,
     request: Any | None = None,
     item_id: int | str,
-    query_service: Any = None,
-    service: Any = None,
-    **_unused: Any,
+    query_service: Any,
 ) -> Any:
-    resolved = _resolve_query_service(query_service=query_service, service=service)
-    return await resolved.cover(request=request, item_id=item_id)
+    return await query_service.cover(request=request, item_id=item_id)
 
 
 async def tasks(
@@ -152,12 +134,9 @@ async def tasks(
     offset: int = 0,
     status: str = "",
     deliver_to: str = "",
-    query_service: Any = None,
-    service: Any = None,
-    **_unused: Any,
+    query_service: Any,
 ) -> dict[str, Any]:
-    resolved = _resolve_query_service(query_service=query_service, service=service)
-    return await resolved.tasks(
+    return await query_service.tasks(
         request=request,
         limit=limit,
         offset=offset,
@@ -170,9 +149,6 @@ async def logs(
     *,
     request: Any | None = None,
     limit: int = 200,
-    query_service: Any = None,
-    service: Any = None,
-    **_unused: Any,
+    query_service: Any,
 ) -> dict[str, Any]:
-    resolved = _resolve_query_service(query_service=query_service, service=service)
-    return await resolved.logs(request=request, limit=limit)
+    return await query_service.logs(request=request, limit=limit)

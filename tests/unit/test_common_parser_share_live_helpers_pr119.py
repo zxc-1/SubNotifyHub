@@ -23,6 +23,24 @@ def test_parser_share_uses_live_parser_urls_trail_chars(monkeypatch: pytest.Monk
     assert m._clean_share_url("https://115.com/s/abcd~~~") == "https://115.com/s/abcd"
 
 
+def test_clean_share_url_propagates_unexpected_unwrap_failure(monkeypatch: pytest.MonkeyPatch) -> None:
+    from tg_bot.common import parser_share as m
+
+    monkeypatch.setattr(m, "_unwrap_115_login_redirect", lambda _url: (_ for _ in ()).throw(RuntimeError("boom")))
+
+    with pytest.raises(RuntimeError, match="boom"):
+        m._clean_share_url("https://115.com/s/abcd")
+
+
+def test_unwrap_115_login_redirect_propagates_unexpected_urlparse_failure(monkeypatch: pytest.MonkeyPatch) -> None:
+    from tg_bot.common import parser_share as m
+
+    monkeypatch.setattr(m, "urlparse", lambda _url: (_ for _ in ()).throw(RuntimeError("boom")))
+
+    with pytest.raises(RuntimeError, match="boom"):
+        m._unwrap_115_login_redirect("https://hnpassportapi.115.com/app/1.0/web/1.0/login/authToken?goto=https%3A%2F%2F115.com%2Fs%2Fabcd")
+
+
 def test_parser_share_uses_live_share_pattern_and_exports(monkeypatch: pytest.MonkeyPatch) -> None:
     from tg_bot.common import parser_share as m
     from tg_bot.common import patterns as patterns_module

@@ -7,48 +7,73 @@ ROOT = Path(__file__).resolve().parents[2]
 SERVICE_PATH = ROOT / "tg_bot/features/cloud115/service.py"
 
 
-def _load_cloud115_service_with_fake_modules(monkeypatch) -> tuple[ModuleType, dict[str, ModuleType]]:
-    core_pkg = ModuleType("core")
-    core_pkg.__path__ = []  # type: ignore[attr-defined]
-    integrations_pkg = ModuleType("integrations")
-    integrations_pkg.__path__ = []  # type: ignore[attr-defined]
-    integrations_cloud115_pkg = ModuleType("integrations.cloud115")
-    integrations_cloud115_pkg.__path__ = []  # type: ignore[attr-defined]
-    ports_pkg = ModuleType("ports")
-    ports_pkg.__path__ = []  # type: ignore[attr-defined]
-    settings_pkg = ModuleType("settings")
-    settings_pkg.__path__ = []  # type: ignore[attr-defined]
-    tg_bot_pkg = ModuleType("tg_bot")
-    tg_bot_pkg.__path__ = []  # type: ignore[attr-defined]
-    tg_bot_common_pkg = ModuleType("tg_bot.common")
-    tg_bot_common_pkg.__path__ = []  # type: ignore[attr-defined]
-    tg_bot_storage_pkg = ModuleType("tg_bot.storage")
-    tg_bot_storage_pkg.__path__ = []  # type: ignore[attr-defined]
-    tg_bot_storage_tables_pkg = ModuleType("tg_bot.storage.tables")
-    tg_bot_storage_tables_pkg.__path__ = []  # type: ignore[attr-defined]
-    tg_bot_features_pkg = ModuleType("tg_bot.features")
-    tg_bot_features_pkg.__path__ = []  # type: ignore[attr-defined]
-    cloud115_pkg = ModuleType("tg_bot.features.cloud115")
-    cloud115_pkg.__path__ = []  # type: ignore[attr-defined]
+TG_BOT_API_EXPORTS = [
+    "tg_answer_callback",
+    "tg_clear_keyboard",
+    "tg_edit_message",
+    "tg_edit_message_caption_clear_kb",
+    "tg_edit_message_caption_kb",
+    "tg_edit_message_clear_kb",
+    "tg_edit_message_kb",
+    "tg_send_message",
+    "tg_send_message_ret",
+    "tg_send_photo_ret",
+]
+STORAGE_EXPORTS = [
+    "cleanup_pending_offline_dup",
+    "create_pending_offline_dup",
+    "delete_pending_offline_dup",
+    "get_pending_offline_dup",
+    "init_db",
+    "offline_dedup_filter_new",
+    "offline_dedup_purge",
+    "offline_seen_bump",
+]
+EXTRACT_EXPORTS = [
+    "_extract_task_hint_from_resp",
+    "_magnet_min_url",
+    "_offline_key",
+    "_offline_title_and_brief",
+]
+PERSISTENCE_EXPORTS = [
+    "_cloud115_resolve_wp_path_id",
+    "_current_dir_label",
+    "_persist_cloud115_cookie",
+    "_persist_cloud115_dir",
+    "_persist_env_local",
+    "_pick_dir_wp_path_id",
+    "persist_cloud115_cookie_async",
+    "persist_cloud115_dir_async",
+]
 
+
+def _make_package(name: str) -> ModuleType:
+    module = ModuleType(name)
+    module.__path__ = []  # type: ignore[attr-defined]
+    return module
+
+
+def _make_module(name: str, **attrs: object) -> ModuleType:
+    module = ModuleType(name)
+    for attr_name, attr_value in attrs.items():
+        setattr(module, attr_name, attr_value)
+    return module
+
+
+def _assign_object_exports(module: ModuleType, names: list[str]) -> ModuleType:
+    for export_name in names:
+        setattr(module, export_name, object())
+    return module
+
+
+def _make_service_module() -> ModuleType:
     service = ModuleType("tg_bot.features.cloud115.service")
     service.__file__ = str(SERVICE_PATH)
     service.__package__ = "tg_bot.features.cloud115"
+    return service
 
-    core_logging = ModuleType("core.logging")
-    core_logging.get_biz_logger = lambda name: {"logger": name}
-    core_logging.log_ok = object()
-    core_logging.log_run = object()
 
-    cloud115_client = ModuleType("integrations.cloud115.client")
-    cloud115_client.Cloud115Client = object()
-
-    cloud115_qrcode = ModuleType("integrations.cloud115.qrcode")
-    cloud115_qrcode.QR_SESSIONS = object()
-    cloud115_qrcode.exchange_qrcode_for_cookie = object()
-    cloud115_qrcode.poll_qrcode_status = object()
-    cloud115_qrcode.start_qrcode_login = object()
-
+def _make_runtime_config_module() -> ModuleType:
     runtime_config = ModuleType("integrations.cloud115.runtime_config")
     runtime_config.calls: list[dict[str, object]] = []
 
@@ -56,183 +81,181 @@ def _load_cloud115_service_with_fake_modules(monkeypatch) -> tuple[ModuleType, d
         runtime_config.calls.append(kwargs)
 
     runtime_config.configure_cloud115_runtime = _configure_cloud115_runtime
+    return runtime_config
 
-    settings_provider = ModuleType("ports.settings_provider")
-    settings_provider.get_settings = object()
 
-    tg_bot_api = ModuleType("ports.tg_bot_api")
-    for name in [
-        "tg_answer_callback",
-        "tg_clear_keyboard",
-        "tg_edit_message",
-        "tg_edit_message_caption_clear_kb",
-        "tg_edit_message_caption_kb",
-        "tg_edit_message_clear_kb",
-        "tg_edit_message_kb",
-        "tg_send_message",
-        "tg_send_message_ret",
-        "tg_send_photo_ret",
-    ]:
-        setattr(tg_bot_api, name, object())
-
-    retries = ModuleType("settings.retries")
-    retries.RetryCategory = SimpleNamespace(EXTERNAL_SERVICE="external")
-    retries.get_retry_config = lambda category: SimpleNamespace(max_retries=3, backoff=0.5)
-
-    runtime = ModuleType("settings.runtime")
-    runtime.reload_settings = object()
-
-    timeouts = ModuleType("settings.timeouts")
-    timeouts.TimeoutCategory = SimpleNamespace(CLOUD115_API="cloud115", HTTP_DEFAULT="http_default")
-    timeouts.get_timeout = lambda category: 12.0
-
-    urls = ModuleType("settings.urls")
-    urls.URLCategory = SimpleNamespace(
-        CLOUD115_QRCODE="cloud115_qrcode",
-        CLOUD115_PASSPORT="cloud115_passport",
-        CLOUD115_REFERER="cloud115_referer",
-    )
-    urls.get_url = lambda category: f"https://example.invalid/{category}"
-
-    callbacks_prefixes = ModuleType("tg_bot.callbacks.prefixes")
-    callbacks_prefixes.CBPrefix = SimpleNamespace(
-        C115_QR="115qr:",
-        C115_QRSEL="115qrsel:",
-        C115_DIR="115dir:",
-        C115_OFFDIR="115offdir:",
-        C115_DUP="115dup:",
-        C115_FILE="115file:",
-    )
-
-    menu = ModuleType("tg_bot.common.menu")
-    menu._send_lixian_menu = object()
-
-    outmsg = ModuleType("tg_bot.common.outmsg")
-    outmsg.TgOutMessage = type("FakeTgOutMessage", (), {})
-
-    patterns = ModuleType("tg_bot.common.patterns")
-    patterns.ED2K_RE = object()
-    patterns.MAGNET_RE = object()
-    patterns.SHARE_RE = object()
-    patterns.URL_RE = object()
-
-    session_manager = ModuleType("tg_bot.common.session_manager")
-    session_manager.SESSION_MANAGER = object()
-
-    storage = ModuleType("tg_bot.storage")
-    storage.__path__ = []  # type: ignore[attr-defined]
-    for name in [
-        "cleanup_pending_offline_dup",
-        "create_pending_offline_dup",
-        "delete_pending_offline_dup",
-        "get_pending_offline_dup",
-        "init_db",
-        "offline_dedup_filter_new",
-        "offline_dedup_purge",
-        "offline_seen_bump",
-    ]:
-        setattr(storage, name, object())
-
-    storage_schema = ModuleType("tg_bot.storage.schema")
-    storage_schema.init_db = object()
-
-    storage_offline = ModuleType("tg_bot.storage.tables.offline")
-    for name in [
-        "cleanup_pending_offline_dup",
-        "create_pending_offline_dup",
-        "delete_pending_offline_dup",
-        "get_pending_offline_dup",
-        "offline_dedup_filter_new",
-        "offline_dedup_purge",
-        "offline_seen_bump",
-    ]:
-        setattr(storage_offline, name, object())
-
-    extract = ModuleType("tg_bot.features.cloud115.extract")
-    for name in [
-        "_extract_task_hint_from_resp",
-        "_magnet_min_url",
-        "_offline_key",
-        "_offline_title_and_brief",
-    ]:
-        setattr(extract, name, object())
-
-    login = ModuleType("tg_bot.features.cloud115.login")
-    login.start_qrcode_login = object()
-    login.poll_qrcode_status = object()
-    login.exchange_qrcode_for_cookie = object()
-
-    offline_submit = ModuleType("tg_bot.features.cloud115.offline_submit")
-    offline_submit._extract_title_from_resp = object()
-    offline_submit.handle_cloud115_offline = object()
-
-    offline_submit_resp = ModuleType("tg_bot.features.cloud115.offline_submit_resp")
-    offline_submit_resp.extract_title_from_resp = object()
-
-    offline_submit_usecase = ModuleType("tg_bot.features.cloud115.offline_submit_usecase")
-    offline_submit_usecase.handle_cloud115_offline = object()
-
-    persistence = ModuleType("tg_bot.features.cloud115.persistence")
-    for name in [
-        "_cloud115_resolve_wp_path_id",
-        "_current_dir_label",
-        "_persist_cloud115_cookie",
-        "_persist_cloud115_dir",
-        "_persist_env_local",
-        "_pick_dir_wp_path_id",
-        "persist_cloud115_cookie_async",
-        "persist_cloud115_dir_async",
-    ]:
-        setattr(persistence, name, object())
-
-    templates = ModuleType("tg_bot.features.cloud115.templates")
-    templates._COPY_CB_PREFIX = object()
-    templates._copy_link_kb = object()
-    templates._render_magnet_receipt_card = object()
-
-    modules = {
-        "core": core_pkg,
-        "core.logging": core_logging,
-        "integrations": integrations_pkg,
-        "integrations.cloud115": integrations_cloud115_pkg,
-        "integrations.cloud115.client": cloud115_client,
-        "integrations.cloud115.qrcode": cloud115_qrcode,
-        "integrations.cloud115.runtime_config": runtime_config,
-        "ports": ports_pkg,
-        "ports.settings_provider": settings_provider,
-        "ports.tg_bot_api": tg_bot_api,
-        "settings": settings_pkg,
-        "settings.retries": retries,
-        "settings.runtime": runtime,
-        "settings.timeouts": timeouts,
-        "settings.urls": urls,
-        "tg_bot": tg_bot_pkg,
-        "tg_bot.callbacks.prefixes": callbacks_prefixes,
-        "tg_bot.common": tg_bot_common_pkg,
-        "tg_bot.common.menu": menu,
-        "tg_bot.common.outmsg": outmsg,
-        "tg_bot.common.patterns": patterns,
-        "tg_bot.common.session_manager": session_manager,
-        "tg_bot.storage": storage,
-        "tg_bot.storage.schema": storage_schema,
-        "tg_bot.storage.tables": tg_bot_storage_tables_pkg,
-        "tg_bot.storage.tables.offline": storage_offline,
-        "tg_bot.features": tg_bot_features_pkg,
-        "tg_bot.features.cloud115": cloud115_pkg,
-        "tg_bot.features.cloud115.extract": extract,
-        "tg_bot.features.cloud115.login": login,
-        "tg_bot.features.cloud115.offline_submit": offline_submit,
-        "tg_bot.features.cloud115.offline_submit_resp": offline_submit_resp,
-        "tg_bot.features.cloud115.offline_submit_usecase": offline_submit_usecase,
-        "tg_bot.features.cloud115.persistence": persistence,
-        "tg_bot.features.cloud115.templates": templates,
+def _build_package_modules(service: ModuleType) -> dict[str, ModuleType]:
+    return {
+        "core": _make_package("core"),
+        "integrations": _make_package("integrations"),
+        "integrations.cloud115": _make_package("integrations.cloud115"),
+        "ports": _make_package("ports"),
+        "settings": _make_package("settings"),
+        "tg_bot": _make_package("tg_bot"),
+        "tg_bot.common": _make_package("tg_bot.common"),
+        "tg_bot.storage.tables": _make_package("tg_bot.storage.tables"),
+        "tg_bot.features": _make_package("tg_bot.features"),
+        "tg_bot.features.cloud115": _make_package("tg_bot.features.cloud115"),
         "tg_bot.features.cloud115.service": service,
     }
 
+
+def _build_core_and_integration_modules() -> dict[str, ModuleType]:
+    return {
+        "core.logging": _make_module(
+            "core.logging",
+            get_biz_logger=lambda name: {"logger": name},
+            log_ok=object(),
+            log_run=object(),
+        ),
+        "integrations.cloud115.client": _make_module(
+            "integrations.cloud115.client",
+            Cloud115Client=object(),
+        ),
+        "integrations.cloud115.qrcode": _make_module(
+            "integrations.cloud115.qrcode",
+            QR_SESSIONS=object(),
+            exchange_qrcode_for_cookie=object(),
+            poll_qrcode_status=object(),
+            start_qrcode_login=object(),
+        ),
+        "integrations.cloud115.runtime_config": _make_runtime_config_module(),
+    }
+
+
+def _build_ports_and_settings_modules() -> dict[str, ModuleType]:
+    tg_bot_api = _assign_object_exports(
+        ModuleType("ports.tg_bot_api"),
+        TG_BOT_API_EXPORTS,
+    )
+    return {
+        "ports.settings_provider": _make_module(
+            "ports.settings_provider",
+            get_settings=object(),
+        ),
+        "ports.tg_bot_api": tg_bot_api,
+        "settings.retries": _make_module(
+            "settings.retries",
+            RetryCategory=SimpleNamespace(EXTERNAL_SERVICE="external"),
+            get_retry_config=lambda category: SimpleNamespace(max_retries=3, backoff=0.5),
+        ),
+        "settings.runtime": _make_module(
+            "settings.runtime",
+            reload_settings=object(),
+        ),
+        "settings.timeouts": _make_module(
+            "settings.timeouts",
+            TimeoutCategory=SimpleNamespace(CLOUD115_API="cloud115", HTTP_DEFAULT="http_default"),
+            get_timeout=lambda category: 12.0,
+        ),
+        "settings.urls": _make_module(
+            "settings.urls",
+            URLCategory=SimpleNamespace(
+                CLOUD115_QRCODE="cloud115_qrcode",
+                CLOUD115_PASSPORT="cloud115_passport",
+                CLOUD115_REFERER="cloud115_referer",
+            ),
+            get_url=lambda category: f"https://example.invalid/{category}",
+        ),
+    }
+
+
+def _build_tg_bot_modules() -> dict[str, ModuleType]:
+    storage = _assign_object_exports(_make_package("tg_bot.storage"), STORAGE_EXPORTS)
+    storage_offline = _assign_object_exports(
+        ModuleType("tg_bot.storage.tables.offline"),
+        STORAGE_EXPORTS[:-1],
+    )
+    storage_offline.offline_seen_bump = object()
+    extract = _assign_object_exports(
+        ModuleType("tg_bot.features.cloud115.extract"),
+        EXTRACT_EXPORTS,
+    )
+    persistence = _assign_object_exports(
+        ModuleType("tg_bot.features.cloud115.persistence"),
+        PERSISTENCE_EXPORTS,
+    )
+    return {
+        "tg_bot.callbacks.prefixes": _make_module(
+            "tg_bot.callbacks.prefixes",
+            CBPrefix=SimpleNamespace(
+                C115_QR="115qr:",
+                C115_QRSEL="115qrsel:",
+                C115_DIR="115dir:",
+                C115_OFFDIR="115offdir:",
+                C115_DUP="115dup:",
+                C115_FILE="115file:",
+            ),
+        ),
+        "tg_bot.common.menu": _make_module(
+            "tg_bot.common.menu",
+            _send_lixian_menu=object(),
+        ),
+        "tg_bot.common.outmsg": _make_module(
+            "tg_bot.common.outmsg",
+            TgOutMessage=type("FakeTgOutMessage", (), {}),
+        ),
+        "tg_bot.common.patterns": _make_module(
+            "tg_bot.common.patterns",
+            ED2K_RE=object(),
+            MAGNET_RE=object(),
+            SHARE_RE=object(),
+            URL_RE=object(),
+        ),
+        "tg_bot.common.session_manager": _make_module(
+            "tg_bot.common.session_manager",
+            SESSION_MANAGER=object(),
+        ),
+        "tg_bot.storage": storage,
+        "tg_bot.storage.schema": _make_module(
+            "tg_bot.storage.schema",
+            init_db=object(),
+        ),
+        "tg_bot.storage.tables.offline": storage_offline,
+        "tg_bot.features.cloud115.extract": extract,
+        "tg_bot.features.cloud115.login": _make_module(
+            "tg_bot.features.cloud115.login",
+            start_qrcode_login=object(),
+            poll_qrcode_status=object(),
+            exchange_qrcode_for_cookie=object(),
+        ),
+        "tg_bot.features.cloud115.offline_submit": _make_module(
+            "tg_bot.features.cloud115.offline_submit",
+            _extract_title_from_resp=object(),
+            handle_cloud115_offline=object(),
+        ),
+        "tg_bot.features.cloud115.offline_submit_resp": _make_module(
+            "tg_bot.features.cloud115.offline_submit_resp",
+            extract_title_from_resp=object(),
+        ),
+        "tg_bot.features.cloud115.offline_submit_usecase": _make_module(
+            "tg_bot.features.cloud115.offline_submit_usecase",
+            handle_cloud115_offline=object(),
+        ),
+        "tg_bot.features.cloud115.persistence": persistence,
+        "tg_bot.features.cloud115.templates": _make_module(
+            "tg_bot.features.cloud115.templates",
+            _COPY_CB_PREFIX=object(),
+            _copy_link_kb=object(),
+            _render_magnet_receipt_card=object(),
+        ),
+    }
+
+
+def _install_modules(monkeypatch, modules: dict[str, ModuleType]) -> None:
     sys_modules = __import__("sys").modules
     for name, module in modules.items():
         monkeypatch.setitem(sys_modules, name, module)
 
+
+def _load_cloud115_service_with_fake_modules(monkeypatch) -> tuple[ModuleType, dict[str, ModuleType]]:
+    service = _make_service_module()
+    modules: dict[str, ModuleType] = {}
+    modules.update(_build_package_modules(service))
+    modules.update(_build_core_and_integration_modules())
+    modules.update(_build_ports_and_settings_modules())
+    modules.update(_build_tg_bot_modules())
+    _install_modules(monkeypatch, modules)
     exec(compile(SERVICE_PATH.read_text(encoding="utf-8"), str(SERVICE_PATH), "exec"), service.__dict__)
     return service, modules
 

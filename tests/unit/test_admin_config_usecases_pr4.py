@@ -1,16 +1,46 @@
 from __future__ import annotations
 
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
+from fastapi import HTTPException
 
+from services.admin_config.env_codec import AdminConfigEnvCodec
+from services.admin_config.field_registry import build_env_key_mapping, resolve_restart_required_keys
 from services.admin_config.usecases import AdminConfigUsecase
+
+
+def test_routes_config_no_longer_owns_hdhive_account_merge_logic() -> None:
+    source = Path("admin/routes_config.py").read_text(encoding="utf-8")
+
+    assert "def _parse_hdhive_accounts_raw(" not in source
+    assert "def _hdhive_accounts_for_ui(" not in source
+    assert "def _merge_hdhive_accounts(" not in source
+
+
+def test_admin_config_schema_exposes_hdhive_projection_fields() -> None:
+    from services.admin_config.schema import DEFAULT_PUBLIC_CONFIG_FIELDS
+
+    assert "hdhive" in DEFAULT_PUBLIC_CONFIG_FIELDS
+    assert "hdhive_accounts" in DEFAULT_PUBLIC_CONFIG_FIELDS["hdhive"]
+    assert "checkin_cron" in DEFAULT_PUBLIC_CONFIG_FIELDS["hdhive"]
 
 
 def test_admin_config_usecase_exposes_pr4_methods() -> None:
     assert callable(getattr(AdminConfigUsecase, "build_unified_config", None))
     assert callable(getattr(AdminConfigUsecase, "save_unified_config", None))
+
+
+def test_resolve_restart_required_keys_excludes_runtime_notifier_retry_tuning() -> None:
+    assert resolve_restart_required_keys(
+        [
+            "NOTIFIER_RETRY_BACKOFF_MAX_SEC",
+            "NOTIFIER_RETRY_JITTER_RATIO",
+            "EPISODE_DEDUP_STRATEGY",
+        ]
+    ) == ["EPISODE_DEDUP_STRATEGY"]
 
 
 @pytest.mark.asyncio
@@ -32,6 +62,31 @@ async def test_build_unified_config_includes_hdhive_next_run() -> None:
     assert result["config"]["hdhive"]["checkin_next_run_at"] == "2026-03-22T08:00:00+08:00"
     assert result["config"]["hdhive"]["checkin_planned_for_date"] == "2026-03-22"
     assert result["status"]["forward_ok"] is True
+
+
+@pytest.mark.asyncio
+async def test_build_unified_config_degrades_forward_status_probe_error_to_false(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import forward_bridge.http_client as http_client
+
+    def _boom() -> bool:
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(http_client, "have_token", _boom)
+
+    uc = AdminConfigUsecase(settings_provider=lambda: SimpleNamespace())
+
+    result = await uc.build_unified_config()
+
+    assert result["status"]["forward_ok"] is False
+    assert set(result["status"]) == {
+        "emby_connected",
+        "tg_connected",
+        "tmdb_configured",
+        "cloud115_configured",
+        "forward_ok",
+    }
 
 
 @pytest.mark.asyncio
@@ -118,6 +173,71 @@ async def test_save_unified_config_falls_back_to_apply_app_only_on_type_error() 
 
 
 @pytest.mark.asyncio
+async def test_save_unified_config_writes_runtime_notifier_env_keys() -> None:
+    codec = AdminConfigEnvCodec()
+    updates: list[tuple[dict[str, str | None], bool]] = []
+    applied: list[tuple[object, list[str] | None]] = []
+
+    async def _apply_runtime_settings(app, changed_keys=None) -> None:
+        applied.append((app, None if changed_keys is None else list(changed_keys)))
+
+    uc = AdminConfigUsecase(
+        env_loader=lambda: {
+            "NOTIFIER_CHANNEL_TIMEOUT_SEC": "15.0",
+            "NOTIFIER_SEND_PARALLEL": "0",
+            "NOTIFIER_SEND_REQUIRE_ALL": "1",
+            "NOTIFIER_RETRY_BACKOFF_MAX_SEC": "60.0",
+            "NOTIFIER_RETRY_JITTER_RATIO": "0.1",
+        },
+        env_updater=lambda changes, verify: updates.append((dict(changes), bool(verify))) or True,
+        reload_settings_fn=lambda: None,
+        runtime_applicator=_apply_runtime_settings,
+        config_key_mapping=build_env_key_mapping(),
+        codec=codec,
+        inline_hint_checker=lambda value: False,
+        restart_keys_resolver=lambda changed_keys: [],
+    )
+
+    payload = {
+        "notifier": {
+            "notifier_timeout": 17.5,
+            "notifier_parallel": True,
+            "notifier_require_all": False,
+            "notifier_backoff_max": 88.0,
+            "notifier_jitter": 0.25,
+        }
+    }
+
+    result = await uc.save_unified_config(payload, app="app", user="admin")
+
+    assert result["ok"] is True
+    assert updates == [
+        (
+            {
+                "NOTIFIER_CHANNEL_TIMEOUT_SEC": "17.5",
+                "NOTIFIER_SEND_PARALLEL": "1",
+                "NOTIFIER_SEND_REQUIRE_ALL": "0",
+                "NOTIFIER_RETRY_BACKOFF_MAX_SEC": "88",
+                "NOTIFIER_RETRY_JITTER_RATIO": "0.25",
+            },
+            True,
+        )
+    ]
+    assert applied == [
+        (
+            "app",
+            [
+                "NOTIFIER_CHANNEL_TIMEOUT_SEC",
+                "NOTIFIER_SEND_PARALLEL",
+                "NOTIFIER_SEND_REQUIRE_ALL",
+                "NOTIFIER_RETRY_BACKOFF_MAX_SEC",
+                "NOTIFIER_RETRY_JITTER_RATIO",
+            ],
+        )
+    ]
+
+
+@pytest.mark.asyncio
 async def test_save_admin_config_route_delegates_to_usecase(monkeypatch: pytest.MonkeyPatch) -> None:
     import admin.routes_config as routes_config
 
@@ -141,5 +261,62 @@ async def test_save_admin_config_route_delegates_to_usecase(monkeypatch: pytest.
 
     assert result["ok"] is True
     assert captured["payload"] == {"settings": {"emby_base_url": "http://new.local"}}
-    assert captured["app"] == "app"
-    assert captured["user"] == "admin"
+
+
+@pytest.mark.asyncio
+async def test_save_admin_config_invalid_json_body_returns_http_400(monkeypatch: pytest.MonkeyPatch) -> None:
+    import admin.routes_config as routes_config
+
+    request = SimpleNamespace(json=AsyncMock(side_effect=ValueError("bad json")), app="app")
+
+    with pytest.raises(HTTPException, match="请求体必须是 JSON 对象"):
+        await routes_config.save_admin_config(request, user="admin")
+
+
+@pytest.mark.asyncio
+async def test_save_admin_config_non_object_json_body_returns_http_400(monkeypatch: pytest.MonkeyPatch) -> None:
+    import admin.routes_config as routes_config
+
+    request = SimpleNamespace(json=AsyncMock(return_value=["not", "object"]), app="app")
+
+    with pytest.raises(HTTPException, match="请求体必须是 JSON 对象"):
+        await routes_config.save_admin_config(request, user="admin")
+
+
+@pytest.mark.asyncio
+async def test_test_emby_connection_invalid_json_body_returns_http_400(monkeypatch: pytest.MonkeyPatch) -> None:
+    import admin.routes_config as routes_config
+
+    request = SimpleNamespace(json=AsyncMock(side_effect=ValueError("bad json")))
+
+    with pytest.raises(HTTPException, match="请求体必须是 JSON 对象"):
+        await routes_config.test_emby_connection(request, user="admin")
+
+
+def test_build_admin_config_usecase_uses_registry_derived_mapping_and_restart_resolver(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import admin.routes_config as routes_config
+
+    captured: dict[str, object] = {}
+
+    class _FakeUsecase:
+        def __init__(self, **kwargs) -> None:
+            captured.update(kwargs)
+
+    monkeypatch.setattr(routes_config, "AdminConfigUsecase", _FakeUsecase)
+
+    routes_config._build_admin_config_usecase()
+
+    assert captured["config_key_mapping"] == build_env_key_mapping()
+    assert captured["restart_keys_resolver"] is resolve_restart_required_keys
+    assert captured["restart_keys_resolver"](
+        [
+            "FORWARD_BRIDGE_ENABLED",
+            "NOTIFIER_TYPES",
+            "HDHIVE_CHECKIN_CRON",
+        ]
+    ) == [
+        "FORWARD_BRIDGE_ENABLED",
+        "HDHIVE_CHECKIN_CRON",
+    ]

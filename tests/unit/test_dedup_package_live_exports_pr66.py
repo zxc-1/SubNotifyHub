@@ -9,7 +9,26 @@ STORES_INIT = ROOT / "services/dedup/stores/__init__.py"
 MODELS_INIT = ROOT / "services/dedup/models/__init__.py"
 
 
-def _load_module(module_name: str, file_path: Path, package_name: str, monkeypatch, extra_modules: dict[str, ModuleType]) -> ModuleType:
+def _make_package(name: str) -> ModuleType:
+    module = ModuleType(name)
+    module.__path__ = []  # type: ignore[attr-defined]
+    return module
+
+
+def _make_module(name: str, **attrs: object) -> ModuleType:
+    module = ModuleType(name)
+    for attr_name, attr_value in attrs.items():
+        setattr(module, attr_name, attr_value)
+    return module
+
+
+def _load_module(
+    module_name: str,
+    file_path: Path,
+    package_name: str,
+    monkeypatch,
+    extra_modules: dict[str, ModuleType],
+) -> ModuleType:
     module = ModuleType(module_name)
     module.__file__ = str(file_path)
     module.__package__ = package_name
@@ -23,188 +42,230 @@ def _load_module(module_name: str, file_path: Path, package_name: str, monkeypat
     return module
 
 
-def test_dedup_packages_follow_live_exports(monkeypatch) -> None:
-    services_pkg = ModuleType("services")
-    services_pkg.__path__ = []  # type: ignore[attr-defined]
-    dedup_pkg = ModuleType("services.dedup")
-    dedup_pkg.__path__ = []  # type: ignore[attr-defined]
-
-    dedup_services_pkg = ModuleType("services.dedup.services")
-    dedup_services_pkg.__path__ = []  # type: ignore[attr-defined]
-    batch_ops = ModuleType("services.dedup.services.batch_ops")
-    batch_ops.BatchCleanRequest = object()
-    batch_ops.BatchCleanResult = object()
-    batch_ops.BatchOpsService = object()
-    batch_ops.BatchSelectCriteria = object()
-    batch_ops.BatchSelectResult = object()
-    batch_ops.get_batch_ops_service = object()
-    cleaner = ModuleType("services.dedup.services.cleaner")
-    cleaner.Cleaner = object()
-    cleaner.get_cleaner = object()
-    cleaner.reset_cleaner = object()
-    file_ops = ModuleType("services.dedup.services.file_ops")
-    file_ops.CleanFileResult = object()
-    file_ops.FileDetail = object()
-    file_ops.FileOpsService = object()
-    file_ops.SetRecommendResult = object()
-    file_ops.get_file_ops_service = object()
-    ingest_monitor = ModuleType("services.dedup.services.ingest_monitor")
-    ingest_monitor.BatchLogActionResult = object()
-    ingest_monitor.IngestMonitor = object()
-    ingest_monitor.LogActionResult = object()
-    ingest_monitor.get_ingest_monitor = object()
-    notifier = ModuleType("services.dedup.services.notifier")
-    notifier.DedupNotifier = object()
-    notifier.NotifyConfig = object()
-    notifier.get_dedup_notifier = object()
-    scanner = ModuleType("services.dedup.services.scanner")
-    scanner.MediaScanner = object()
-    scanner.get_media_scanner = object()
-    scheduler = ModuleType("services.dedup.services.scheduler")
-    scheduler.CronParser = object()
-    scheduler.DedupScheduler = object()
-    scheduler.ScheduleConfig = object()
-    scheduler.ScheduleStatus = object()
-    scheduler.get_scheduler = object()
-    whitelist = ModuleType("services.dedup.services.whitelist")
-    whitelist.WhitelistManager = object()
-    whitelist.get_whitelist_manager = object()
-
-    dedup_stores_pkg = ModuleType("services.dedup.stores")
-    dedup_stores_pkg.__path__ = []  # type: ignore[attr-defined]
-    config_store = ModuleType("services.dedup.stores.config_store")
-    config_store.ConfigStore = object()
-    config_store.ConfigValidationError = object()
-    config_store.get_config_store = object()
-    incremental_store = ModuleType("services.dedup.stores.incremental_store")
-    incremental_store.FileState = object()
-    incremental_store.IncrementalScanResult = object()
-    incremental_store.IncrementalStore = object()
-    incremental_store.ScanState = object()
-    incremental_store.get_incremental_store = object()
-    operation_log = ModuleType("services.dedup.stores.operation_log")
-    operation_log.OperationLogStore = object()
-    operation_log.get_operation_log_store = object()
-    pending_queue = ModuleType("services.dedup.stores.pending_queue")
-    pending_queue.PendingQueue = object()
-    pending_queue.PendingQueueError = object()
-    pending_queue.get_pending_queue = object()
-    pending_queue.reset_pending_queue = object()
-    scan_store = ModuleType("services.dedup.stores.scan_store")
-    scan_store.ScanHistoryEntry = object()
-    scan_store.ScanResult = object()
-    scan_store.ScanStore = object()
-    scan_store.ScanStoreError = object()
-    scan_store.ScanSummary = object()
-    scan_store.get_scan_store = object()
-    scan_store.reset_scan_store = object()
-    task_store = ModuleType("services.dedup.stores.task_store")
-    task_store.TaskStore = object()
-    task_store.get_task_store = object()
-    template_store = ModuleType("services.dedup.stores.template_store")
-    template_store.BUILTIN_TEMPLATES = object()
-    template_store.RuleTemplate = object()
-    template_store.TemplateStore = object()
-    template_store.TemplateStoreError = object()
-    template_store.get_template_store = object()
-    template_store.reset_template_store = object()
-
-    dedup_models_pkg = ModuleType("services.dedup.models")
-    dedup_models_pkg.__path__ = []  # type: ignore[attr-defined]
-    batch = ModuleType("services.dedup.models.batch")
-    batch.BatchCleanRequest = object()
-    batch.BatchCleanResult = object()
-    batch.BatchSelectCriteria = object()
-    batch.BatchSelectRequest = object()
-    batch.BatchSelectResult = object()
-    chart = ModuleType("services.dedup.models.chart")
-    chart.BAR_COLORS = object()
-    chart.PIE_COLORS = object()
-    chart.ChartData = object()
-    chart.ChartDataset = object()
-    chart.create_bar_chart = object()
-    chart.create_horizontal_bar_chart = object()
-    chart.create_pie_chart = object()
-    clean = ModuleType("services.dedup.models.clean")
-    clean.CleanFileDetail = object()
-    clean.CleanRequest = object()
-    clean.CleanResult = object()
-    config = ModuleType("services.dedup.models.config")
-    config.DedupConfig = object()
-    constants = ModuleType("services.dedup.models.constants")
-    constants.VIDEO_EXTENSIONS = object()
-    constants.is_video_file = object()
-    media = ModuleType("services.dedup.models.media")
-    media.DetectorConfig = object()
-    media.DuplicateGroup = object()
-    media.MediaFile = object()
-    monitor = ModuleType("services.dedup.models.monitor")
-    monitor.DuplicateMatch = object()
-    monitor.MonitorConfig = object()
-    monitor.MonitorLog = object()
-    operation = ModuleType("services.dedup.models.operation")
-    operation.OperationFile = object()
-    operation.OperationLogEntry = object()
-    operation.UndoResult = object()
-    pending = ModuleType("services.dedup.models.pending")
-    pending.PendingItem = object()
-    pending.PendingList = object()
-    scan = ModuleType("services.dedup.models.scan")
-    scan.ScanOptions = object()
-    scan.ScanTaskStatus = object()
-    schedule_model = ModuleType("services.dedup.models.schedule")
-    schedule_model.ScheduleConfig = object()
-    schedule_model.ScheduleStatus = object()
-    scoring = ModuleType("services.dedup.models.scoring")
-    scoring.AdultScoringWeights = object()
-    scoring.NormalScoringWeights = object()
-    scoring.ScoreBreakdown = object()
-    scoring.ScoringConfig = object()
-    template = ModuleType("services.dedup.models.template")
-    template.BUILTIN_TEMPLATES = object()
-    template.RuleTemplate = object()
-    template.TemplateWeights = object()
-    template.get_builtin_template = object()
-    whitelist_model = ModuleType("services.dedup.models.whitelist")
-    whitelist_model.WhitelistData = object()
-    whitelist_model.WhitelistItem = object()
-
-    extra = {
-        "services": services_pkg,
-        "services.dedup": dedup_pkg,
-        "services.dedup.services": dedup_services_pkg,
-        "services.dedup.services.batch_ops": batch_ops,
-        "services.dedup.services.cleaner": cleaner,
-        "services.dedup.services.file_ops": file_ops,
-        "services.dedup.services.ingest_monitor": ingest_monitor,
-        "services.dedup.services.notifier": notifier,
-        "services.dedup.services.scanner": scanner,
-        "services.dedup.services.scheduler": scheduler,
-        "services.dedup.services.whitelist": whitelist,
-        "services.dedup.stores": dedup_stores_pkg,
-        "services.dedup.stores.config_store": config_store,
-        "services.dedup.stores.incremental_store": incremental_store,
-        "services.dedup.stores.operation_log": operation_log,
-        "services.dedup.stores.pending_queue": pending_queue,
-        "services.dedup.stores.scan_store": scan_store,
-        "services.dedup.stores.task_store": task_store,
-        "services.dedup.stores.template_store": template_store,
-        "services.dedup.models": dedup_models_pkg,
-        "services.dedup.models.batch": batch,
-        "services.dedup.models.chart": chart,
-        "services.dedup.models.clean": clean,
-        "services.dedup.models.config": config,
-        "services.dedup.models.constants": constants,
-        "services.dedup.models.media": media,
-        "services.dedup.models.monitor": monitor,
-        "services.dedup.models.operation": operation,
-        "services.dedup.models.pending": pending,
-        "services.dedup.models.scan": scan,
-        "services.dedup.models.schedule": schedule_model,
-        "services.dedup.models.scoring": scoring,
-        "services.dedup.models.template": template,
-        "services.dedup.models.whitelist": whitelist_model,
+def _build_root_modules() -> dict[str, ModuleType]:
+    return {
+        "services": _make_package("services"),
+        "services.dedup": _make_package("services.dedup"),
     }
+
+
+def _build_service_modules() -> dict[str, ModuleType]:
+    return {
+        "services.dedup.services": _make_package("services.dedup.services"),
+        "services.dedup.services.batch_ops": _make_module(
+            "services.dedup.services.batch_ops",
+            BatchCleanRequest=object(),
+            BatchCleanResult=object(),
+            BatchOpsService=object(),
+            BatchSelectCriteria=object(),
+            BatchSelectResult=object(),
+            get_batch_ops_service=object(),
+        ),
+        "services.dedup.services.cleaner": _make_module(
+            "services.dedup.services.cleaner",
+            Cleaner=object(),
+            get_cleaner=object(),
+            reset_cleaner=object(),
+        ),
+        "services.dedup.services.file_ops": _make_module(
+            "services.dedup.services.file_ops",
+            CleanFileResult=object(),
+            FileDetail=object(),
+            FileOpsService=object(),
+            SetRecommendResult=object(),
+            get_file_ops_service=object(),
+        ),
+        "services.dedup.services.ingest_monitor": _make_module(
+            "services.dedup.services.ingest_monitor",
+            BatchLogActionResult=object(),
+            IngestMonitor=object(),
+            LogActionResult=object(),
+            get_ingest_monitor=object(),
+        ),
+        "services.dedup.services.notifier": _make_module(
+            "services.dedup.services.notifier",
+            DedupNotifier=object(),
+            NotifyConfig=object(),
+            get_dedup_notifier=object(),
+        ),
+        "services.dedup.services.scanner": _make_module(
+            "services.dedup.services.scanner",
+            MediaScanner=object(),
+            get_media_scanner=object(),
+        ),
+        "services.dedup.services.scheduler": _make_module(
+            "services.dedup.services.scheduler",
+            CronParser=object(),
+            DedupScheduler=object(),
+            ScheduleConfig=object(),
+            ScheduleStatus=object(),
+            get_scheduler=object(),
+        ),
+        "services.dedup.services.whitelist": _make_module(
+            "services.dedup.services.whitelist",
+            WhitelistManager=object(),
+            get_whitelist_manager=object(),
+        ),
+    }
+
+
+def _build_store_modules() -> dict[str, ModuleType]:
+    return {
+        "services.dedup.stores": _make_package("services.dedup.stores"),
+        "services.dedup.stores.config_store": _make_module(
+            "services.dedup.stores.config_store",
+            ConfigStore=object(),
+            ConfigValidationError=object(),
+            get_config_store=object(),
+        ),
+        "services.dedup.stores.incremental_store": _make_module(
+            "services.dedup.stores.incremental_store",
+            FileState=object(),
+            IncrementalScanResult=object(),
+            IncrementalStore=object(),
+            ScanState=object(),
+            get_incremental_store=object(),
+        ),
+        "services.dedup.stores.operation_log": _make_module(
+            "services.dedup.stores.operation_log",
+            OperationLogStore=object(),
+            get_operation_log_store=object(),
+        ),
+        "services.dedup.stores.pending_queue": _make_module(
+            "services.dedup.stores.pending_queue",
+            PendingQueue=object(),
+            PendingQueueError=object(),
+            get_pending_queue=object(),
+            reset_pending_queue=object(),
+        ),
+        "services.dedup.stores.scan_store": _make_module(
+            "services.dedup.stores.scan_store",
+            ScanHistoryEntry=object(),
+            ScanResult=object(),
+            ScanStore=object(),
+            ScanStoreError=object(),
+            ScanSummary=object(),
+            get_scan_store=object(),
+            reset_scan_store=object(),
+        ),
+        "services.dedup.stores.task_store": _make_module(
+            "services.dedup.stores.task_store",
+            TaskStore=object(),
+            get_task_store=object(),
+        ),
+        "services.dedup.stores.template_store": _make_module(
+            "services.dedup.stores.template_store",
+            BUILTIN_TEMPLATES=object(),
+            RuleTemplate=object(),
+            TemplateStore=object(),
+            TemplateStoreError=object(),
+            get_template_store=object(),
+            reset_template_store=object(),
+        ),
+    }
+
+
+def _build_model_modules() -> dict[str, ModuleType]:
+    return {
+        "services.dedup.models": _make_package("services.dedup.models"),
+        "services.dedup.models.batch": _make_module(
+            "services.dedup.models.batch",
+            BatchCleanRequest=object(),
+            BatchCleanResult=object(),
+            BatchSelectCriteria=object(),
+            BatchSelectRequest=object(),
+            BatchSelectResult=object(),
+        ),
+        "services.dedup.models.chart": _make_module(
+            "services.dedup.models.chart",
+            BAR_COLORS=object(),
+            PIE_COLORS=object(),
+            ChartData=object(),
+            ChartDataset=object(),
+            create_bar_chart=object(),
+            create_horizontal_bar_chart=object(),
+            create_pie_chart=object(),
+        ),
+        "services.dedup.models.clean": _make_module(
+            "services.dedup.models.clean",
+            CleanFileDetail=object(),
+            CleanRequest=object(),
+            CleanResult=object(),
+        ),
+        "services.dedup.models.config": _make_module(
+            "services.dedup.models.config",
+            DedupConfig=object(),
+        ),
+        "services.dedup.models.constants": _make_module(
+            "services.dedup.models.constants",
+            VIDEO_EXTENSIONS=object(),
+            is_video_file=object(),
+        ),
+        "services.dedup.models.media": _make_module(
+            "services.dedup.models.media",
+            DetectorConfig=object(),
+            DuplicateGroup=object(),
+            MediaFile=object(),
+        ),
+        "services.dedup.models.monitor": _make_module(
+            "services.dedup.models.monitor",
+            DuplicateMatch=object(),
+            MonitorConfig=object(),
+            MonitorLog=object(),
+        ),
+        "services.dedup.models.operation": _make_module(
+            "services.dedup.models.operation",
+            OperationFile=object(),
+            OperationLogEntry=object(),
+            UndoResult=object(),
+        ),
+        "services.dedup.models.pending": _make_module(
+            "services.dedup.models.pending",
+            PendingItem=object(),
+            PendingList=object(),
+        ),
+        "services.dedup.models.scan": _make_module(
+            "services.dedup.models.scan",
+            ScanOptions=object(),
+            ScanTaskStatus=object(),
+        ),
+        "services.dedup.models.schedule": _make_module(
+            "services.dedup.models.schedule",
+            ScheduleConfig=object(),
+            ScheduleStatus=object(),
+        ),
+        "services.dedup.models.scoring": _make_module(
+            "services.dedup.models.scoring",
+            AdultScoringWeights=object(),
+            NormalScoringWeights=object(),
+            ScoreBreakdown=object(),
+            ScoringConfig=object(),
+        ),
+        "services.dedup.models.template": _make_module(
+            "services.dedup.models.template",
+            BUILTIN_TEMPLATES=object(),
+            RuleTemplate=object(),
+            TemplateWeights=object(),
+            get_builtin_template=object(),
+        ),
+        "services.dedup.models.whitelist": _make_module(
+            "services.dedup.models.whitelist",
+            WhitelistData=object(),
+            WhitelistItem=object(),
+        ),
+    }
+
+
+def _build_extra_modules() -> dict[str, ModuleType]:
+    modules = _build_root_modules()
+    modules.update(_build_service_modules())
+    modules.update(_build_store_modules())
+    modules.update(_build_model_modules())
+    return modules
+
+
+def test_dedup_packages_follow_live_exports(monkeypatch) -> None:
+    extra = _build_extra_modules()
 
     services_init = _load_module("services.dedup.services", SERVICES_INIT, "services.dedup.services", monkeypatch, extra)
     stores_init = _load_module("services.dedup.stores", STORES_INIT, "services.dedup.stores", monkeypatch, extra)
@@ -212,18 +273,18 @@ def test_dedup_packages_follow_live_exports(monkeypatch) -> None:
 
     new_cleaner = object()
     new_file_ops_service = object()
-    cleaner.Cleaner = new_cleaner
-    file_ops.FileOpsService = new_file_ops_service
+    extra["services.dedup.services.cleaner"].Cleaner = new_cleaner
+    extra["services.dedup.services.file_ops"].FileOpsService = new_file_ops_service
 
     new_config_store = object()
     new_scan_store = object()
-    config_store.ConfigStore = new_config_store
-    scan_store.ScanStore = new_scan_store
+    extra["services.dedup.stores.config_store"].ConfigStore = new_config_store
+    extra["services.dedup.stores.scan_store"].ScanStore = new_scan_store
 
     new_media_file = object()
     new_template_weights = object()
-    media.MediaFile = new_media_file
-    template.TemplateWeights = new_template_weights
+    extra["services.dedup.models.media"].MediaFile = new_media_file
+    extra["services.dedup.models.template"].TemplateWeights = new_template_weights
 
     assert services_init.Cleaner is new_cleaner
     assert services_init.FileOpsService is new_file_ops_service

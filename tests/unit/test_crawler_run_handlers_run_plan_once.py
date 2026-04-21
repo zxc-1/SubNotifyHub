@@ -8,11 +8,37 @@ import pytest
 from fastapi import HTTPException
 
 from services.crawler import run_handlers
+from services.crawler.handler_context import CrawlerHandlerContext
+from services.crawler.run_handlers import CrawlerRunService
 from services.crawler.usecases import _resp_ok
 
 
 def _make_request() -> SimpleNamespace:
     return SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace()))
+
+
+def _build_run_service(
+    *,
+    request: Any,
+    resp_ok: Any = _resp_ok,
+) -> CrawlerRunService:
+    async def _unexpected_get_pool(_request: Any) -> Any:
+        raise AssertionError("run_plan_once 不该直接请求 pool")
+
+    return CrawlerRunService(
+        context=CrawlerHandlerContext(
+            request=request,
+            get_pool=_unexpected_get_pool,
+            resp_ok=resp_ok,
+            resp_err=lambda code, message="", *, meta=None, details=None: {
+                "ok": False,
+                "data": None,
+                "meta": meta or {},
+                "error": {"code": code, "message": message or code, "details": details},
+            },
+        ),
+        read_overrides=lambda: {},
+    )
 
 
 @pytest.mark.asyncio
@@ -30,7 +56,10 @@ async def test_run_plan_once_returns_resp_ok_when_runtime_succeeds(monkeypatch: 
     monkeypatch.setattr(crawler_runtime, "run_plan_once", _fake_run_plan_once)
 
     request = _make_request()
-    resp = await run_handlers.run_plan_once(request=request, plan_id="plan-1", resp_ok=_resp_ok)
+    resp = await run_handlers.run_plan_once(
+        run_service=_build_run_service(request=request, resp_ok=_resp_ok),
+        plan_id="plan-1",
+    )
 
     assert resp == _resp_ok(payload)
     assert seen == {
@@ -51,7 +80,10 @@ async def test_run_plan_once_propagates_http_exception_without_wrapping(monkeypa
     monkeypatch.setattr(crawler_runtime, "run_plan_once", _fake_run_plan_once)
 
     with pytest.raises(HTTPException) as exc_info:
-        await run_handlers.run_plan_once(request=_make_request(), plan_id="plan-409", resp_ok=_resp_ok)
+        await run_handlers.run_plan_once(
+            run_service=_build_run_service(request=_make_request(), resp_ok=_resp_ok),
+            plan_id="plan-409",
+        )
 
     assert exc_info.value.status_code == 409
     assert exc_info.value.detail == detail
@@ -79,7 +111,10 @@ async def test_run_plan_once_maps_plan_not_found_to_404(monkeypatch: pytest.Monk
     monkeypatch.setattr(crawler_runtime, "get_plan", _fake_get_plan)
 
     with pytest.raises(HTTPException) as exc_info:
-        await run_handlers.run_plan_once(request=request, plan_id="missing-plan", resp_ok=_resp_ok)
+        await run_handlers.run_plan_once(
+            run_service=_build_run_service(request=request, resp_ok=_resp_ok),
+            plan_id="missing-plan",
+        )
 
     assert exc_info.value.status_code == 404
     assert exc_info.value.detail["error"] == "plan_not_found"
@@ -103,7 +138,10 @@ async def test_run_plan_once_maps_runtime_import_failure_to_500(monkeypatch: pyt
     monkeypatch.setattr(builtins, "__import__", _broken_import)
 
     with pytest.raises(HTTPException) as exc_info:
-        await run_handlers.run_plan_once(request=_make_request(), plan_id="plan-import", resp_ok=_resp_ok)
+        await run_handlers.run_plan_once(
+            run_service=_build_run_service(request=_make_request(), resp_ok=_resp_ok),
+            plan_id="plan-import",
+        )
 
     assert exc_info.value.status_code == 500
     assert exc_info.value.detail["error"] == "plan_run_once_failed"
@@ -120,7 +158,10 @@ async def test_run_plan_once_maps_unexpected_errors_to_500(monkeypatch: pytest.M
     monkeypatch.setattr(crawler_runtime, "run_plan_once", _fake_run_plan_once)
 
     with pytest.raises(HTTPException) as exc_info:
-        await run_handlers.run_plan_once(request=_make_request(), plan_id="plan-500", resp_ok=_resp_ok)
+        await run_handlers.run_plan_once(
+            run_service=_build_run_service(request=_make_request(), resp_ok=_resp_ok),
+            plan_id="plan-500",
+        )
 
     assert exc_info.value.status_code == 500
     assert exc_info.value.detail["error"] == "plan_run_once_failed"

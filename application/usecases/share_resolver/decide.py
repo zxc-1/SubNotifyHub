@@ -58,10 +58,7 @@ def _resolve_tmdb_matcher():
 
 
 def _decision_rules_module():
-    mod = cast(Any, import_module("application.usecases.share_resolver.decision_rules"))
-    mod.tmdb_detail_safe = tmdb_detail_safe
-    mod._tmdb_matcher = _resolve_tmdb_matcher
-    return mod
+    return cast(Any, import_module("application.usecases.share_resolver.decision_rules"))
 
 
 def _pre_resolve_support_module():
@@ -105,7 +102,8 @@ def _episode_aware_fastpass(
     episode_best_files: Optional[List[Dict[str, Any]]],
 ) -> bool:
     """兼容旧私有入口，实际逻辑委托给 decision_rules。"""
-    return _decision_rules_module()._episode_aware_fastpass(
+    mod = _decision_rules_module()
+    return mod._episode_aware_fastpass(
         cands_all=cands_all,
         used_season=used_season,
         ev_level=ev_level,
@@ -129,7 +127,8 @@ async def _single_candidate_auto_upgrade(
     current_gap: float,
 ) -> "SingleCandidateUpgradeResult":
     """兼容旧私有入口，实际逻辑委托给 decision_rules。"""
-    return await _decision_rules_module()._single_candidate_auto_upgrade(
+    mod = _decision_rules_module()
+    return await mod._single_candidate_auto_upgrade(
         picked=picked,
         cands_all=cands_all,
         q_title=q_title,
@@ -140,6 +139,8 @@ async def _single_candidate_auto_upgrade(
         current_score=current_score,
         current_cov=current_cov,
         current_gap=current_gap,
+        tmdb_matcher_factory=_resolve_tmdb_matcher,
+        tmdb_detail_fetcher=tmdb_detail_safe,
     )
 
 
@@ -239,11 +240,14 @@ async def _maybe_fill_top_year_and_repick(
     ctx: Dict[str, Any],
 ) -> bool:
     """兼容旧私有入口，实际逻辑委托给 decision_rules。"""
-    return await _decision_rules_module()._maybe_fill_top_year_and_repick(
+    mod = _decision_rules_module()
+    return await mod._maybe_fill_top_year_and_repick(
         ok_pick=ok_pick,
         q_year=q_year,
         cands_all=cands_all,
         ctx=ctx,
+        tmdb_matcher_factory=_resolve_tmdb_matcher,
+        tmdb_detail_fetcher=tmdb_detail_safe,
     )
 
 
@@ -256,12 +260,15 @@ async def _maybe_rescore_top_candidates(
     ok_pick: bool,
 ) -> Tuple[List[Dict[str, Any]], bool]:
     """兼容旧私有入口，实际逻辑委托给 decision_rules。"""
-    return await _decision_rules_module()._maybe_rescore_top_candidates(
+    mod = _decision_rules_module()
+    return await mod._maybe_rescore_top_candidates(
         cands_all=cands_all,
         q_title=q_title,
         q_year=q_year,
         ctx=ctx,
         ok_pick=ok_pick,
+        tmdb_matcher_factory=_resolve_tmdb_matcher,
+        tmdb_detail_fetcher=tmdb_detail_safe,
     )
 
 
@@ -382,7 +389,8 @@ def _run_initial_decision_rules(
     count_mismatch: bool,
 ) -> Tuple[int, Optional[str], Dict[str, Any], int, bool, str, bool, bool]:
     """兼容旧私有入口，实际逻辑委托给 decision_rules。"""
-    return _decision_rules_module().run_initial_decision_rules(
+    mod = _decision_rules_module()
+    return mod.run_initial_decision_rules(
         cands_all=cands_all,
         q_title=q_title,
         q_year=q_year,
@@ -400,6 +408,7 @@ def _run_initial_decision_rules(
         episode_best_files=episode_best_files,
         episode_dup_count=episode_dup_count,
         count_mismatch=count_mismatch,
+        tmdb_matcher_factory=_resolve_tmdb_matcher,
     )
 
 
@@ -459,7 +468,8 @@ async def _decide_best_candidate_impl(
     count_mismatch: bool = False,
 ) -> Dict[str, Any]:
     """兼容旧私有入口，实际逻辑委托给 decision_rules。"""
-    return await _decision_rules_module().decide_best_candidate(
+    mod = _decision_rules_module()
+    return await mod.decide_best_candidate(
         cands_all=cands_all,
         q_title=q_title,
         q_year=q_year,
@@ -478,6 +488,8 @@ async def _decide_best_candidate_impl(
         episode_best_files=episode_best_files,
         episode_dup_count=episode_dup_count,
         count_mismatch=count_mismatch,
+        tmdb_matcher_factory=_resolve_tmdb_matcher,
+        tmdb_detail_fetcher=tmdb_detail_safe,
     )
 
 
@@ -502,7 +514,8 @@ async def decide_best_candidate(
     episode_dup_count: int = 0,
     count_mismatch: bool = False,
 ) -> Dict[str, Any]:
-    return await _decision_rules_module().decide_best_candidate(
+    mod = _decision_rules_module()
+    return await mod.decide_best_candidate(
         cands_all=cands_all,
         q_title=q_title,
         q_year=q_year,
@@ -521,4 +534,6 @@ async def decide_best_candidate(
         episode_best_files=episode_best_files,
         episode_dup_count=episode_dup_count,
         count_mismatch=count_mismatch,
+        tmdb_matcher_factory=_resolve_tmdb_matcher,
+        tmdb_detail_fetcher=tmdb_detail_safe,
     )

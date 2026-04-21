@@ -6,6 +6,7 @@ from typing import Any
 
 import pytest
 
+from tg_bot.common import pick_ui
 from tg_bot.features.share import callbacks
 
 
@@ -92,10 +93,10 @@ async def test_process_pick_callback_rejects_invalid_callback_data(monkeypatch: 
     async def fake_edit(chat_id: int, message_id: int, text: str, reply_markup: dict[str, Any] | None = None) -> None:
         edits.append((chat_id, message_id, text, reply_markup))
 
-    monkeypatch.setattr(callbacks, "tg_answer_callback", fake_answer)
-    monkeypatch.setattr(callbacks, "tg_edit_message_kb", fake_edit)
+    monkeypatch.setattr(callbacks._deps(), "tg_answer_callback", fake_answer, raising=False)
+    monkeypatch.setattr(callbacks._deps(), "tg_edit_message_kb", fake_edit, raising=False)
 
-    await callbacks.process_pick_callback(_make_callback(f"{callbacks.CB_PREFIX}broken"))
+    await callbacks.process_pick_callback(_make_callback(f"{pick_ui.CB_PREFIX}broken"))
 
     assert answers == [("cb-1", "参数错误")]
     assert edits == [(42, 11, "❌ 参数错误：回调数据无效（已记录日志）", {"inline_keyboard": []})]
@@ -111,12 +112,12 @@ async def test_process_pick_callback_cancel_rejects_unauthorized_user(monkeypatc
 
     monkeypatch.setattr(callbacks, "CALLBACK_GUARD", guard)
     monkeypatch.setattr(callbacks.asyncio, "to_thread", _run_to_thread)
-    monkeypatch.setattr(callbacks, "init_db", lambda: None)
-    monkeypatch.setattr(callbacks, "get_pending_choice", lambda tok: {"chat_id": 42, "user_id": 99})
-    monkeypatch.setattr(callbacks, "tg_edit_message_kb", fake_edit)
-    monkeypatch.setattr(callbacks, "tg_answer_callback", lambda cbid, text: asyncio.sleep(0))
+    monkeypatch.setattr(callbacks._deps(), "init_db", lambda: None, raising=False)
+    monkeypatch.setattr(callbacks._deps(), "get_pending_choice", lambda tok: {"chat_id": 42, "user_id": 99}, raising=False)
+    monkeypatch.setattr(callbacks._deps(), "tg_edit_message_kb", fake_edit, raising=False)
+    monkeypatch.setattr(callbacks._deps(), "tg_answer_callback", lambda cbid, text: asyncio.sleep(0), raising=False)
 
-    await callbacks.process_pick_callback(_make_callback(f"{callbacks.CB_PREFIX}tok:x"))
+    await callbacks.process_pick_callback(_make_callback(f"{pick_ui.CB_PREFIX}tok:x"))
 
     assert guard.calls == [("sharepick_cancel:42:11:tok", 30.0)]
     assert edits == ["❌ 无权限"]
@@ -130,22 +131,23 @@ async def test_process_pick_callback_renders_correction_choices(monkeypatch: pyt
         edits.append((text, reply_markup))
 
     monkeypatch.setattr(callbacks.asyncio, "to_thread", _run_to_thread)
-    monkeypatch.setattr(callbacks, "init_db", lambda: None)
+    monkeypatch.setattr(callbacks._deps(), "init_db", lambda: None, raising=False)
     monkeypatch.setattr(
-        callbacks,
+        callbacks._deps(),
         "get_pending_choice",
         lambda tok: {
             "chat_id": 42,
             "user_id": 7,
             "candidates": [{"title": "Foo"}, {"title": "Bar"}],
         },
+        raising=False,
     )
     monkeypatch.setattr(callbacks, "format_candidate_line", lambda idx, cand: f"{idx}. {cand['title']}")
     monkeypatch.setattr(callbacks, "build_pick_keyboard", lambda tok, cands: {"inline_keyboard": [[{"text": "pick"}]]})
-    monkeypatch.setattr(callbacks, "tg_edit_message_kb", fake_edit)
-    monkeypatch.setattr(callbacks, "tg_answer_callback", lambda cbid, text: asyncio.sleep(0))
+    monkeypatch.setattr(callbacks._deps(), "tg_edit_message_kb", fake_edit, raising=False)
+    monkeypatch.setattr(callbacks._deps(), "tg_answer_callback", lambda cbid, text: asyncio.sleep(0), raising=False)
 
-    await callbacks.process_pick_callback(_make_callback(f"{callbacks.CB_PREFIX}tok:e"))
+    await callbacks.process_pick_callback(_make_callback(f"{pick_ui.CB_PREFIX}tok:e"))
 
     assert edits == [
         (
@@ -182,9 +184,9 @@ async def test_process_pick_callback_commit_enqueues_background_job(monkeypatch:
 
     monkeypatch.setattr(callbacks, "CALLBACK_GUARD", guard)
     monkeypatch.setattr(callbacks.asyncio, "to_thread", _run_to_thread)
-    monkeypatch.setattr(callbacks, "init_db", lambda: None)
+    monkeypatch.setattr(callbacks._deps(), "init_db", lambda: None, raising=False)
     monkeypatch.setattr(
-        callbacks,
+        callbacks._deps(),
         "get_pending_choice",
         lambda tok: {
             "chat_id": 42,
@@ -195,14 +197,15 @@ async def test_process_pick_callback_commit_enqueues_background_job(monkeypatch:
             "season": 1,
             "candidates": [{"tmdb_id": 1001, "title": "Foo", "media_type": "tv", "year": 2024}],
         },
+        raising=False,
     )
-    monkeypatch.setattr(callbacks, "delete_pending_choice", lambda tok: deleted_tokens.append(tok))
+    monkeypatch.setattr(callbacks._deps(), "delete_pending_choice", lambda tok: deleted_tokens.append(tok), raising=False)
     monkeypatch.setattr(callbacks, "spawn_bg_task", fake_spawn)
     monkeypatch.setattr(callbacks, "_new_job_id", lambda: "job123")
-    monkeypatch.setattr(callbacks, "tg_answer_callback", fake_answer)
+    monkeypatch.setattr(callbacks._deps(), "tg_answer_callback", fake_answer, raising=False)
     monkeypatch.setattr(callbacks.TgProgressMessage, "ensure", staticmethod(fake_ensure))
 
-    await callbacks.process_pick_callback(_make_callback(f"{callbacks.CB_PREFIX}tok:0"))
+    await callbacks.process_pick_callback(_make_callback(f"{pick_ui.CB_PREFIX}tok:0"))
 
     assert deleted_tokens == ["tok"]
     assert progress.steps == [(1, 5, "已收到选择，开始处理", True)]
@@ -221,12 +224,12 @@ async def test_process_pick_callback_commit_clears_keyboard_when_pending_missing
 
     monkeypatch.setattr(callbacks, "CALLBACK_GUARD", guard)
     monkeypatch.setattr(callbacks.asyncio, "to_thread", _run_to_thread)
-    monkeypatch.setattr(callbacks, "init_db", lambda: None)
-    monkeypatch.setattr(callbacks, "get_pending_choice", lambda tok: None)
-    monkeypatch.setattr(callbacks, "tg_clear_keyboard", fake_clear)
-    monkeypatch.setattr(callbacks, "tg_answer_callback", lambda cbid, text: asyncio.sleep(0))
+    monkeypatch.setattr(callbacks._deps(), "init_db", lambda: None, raising=False)
+    monkeypatch.setattr(callbacks._deps(), "get_pending_choice", lambda tok: None, raising=False)
+    monkeypatch.setattr(callbacks._deps(), "tg_clear_keyboard", fake_clear, raising=False)
+    monkeypatch.setattr(callbacks._deps(), "tg_answer_callback", lambda cbid, text: asyncio.sleep(0), raising=False)
 
-    await callbacks.process_pick_callback(_make_callback(f"{callbacks.CB_PREFIX}tok:0"))
+    await callbacks.process_pick_callback(_make_callback(f"{pick_ui.CB_PREFIX}tok:0"))
 
     assert cleared == [(42, 11)]
 
@@ -238,7 +241,7 @@ async def test_process_pick_callback_delegates_to_route_helper(monkeypatch: pyte
 
     async def fake_parse(cb):  # type: ignore[no-untyped-def]
         calls.append("parse")
-        assert cb["data"] == f"{callbacks.CB_PREFIX}tok:x"
+        assert cb["data"] == f"{pick_ui.CB_PREFIX}tok:x"
         return ctx
 
     async def fake_route(route_ctx, **kwargs):  # type: ignore[no-untyped-def]
@@ -249,7 +252,7 @@ async def test_process_pick_callback_delegates_to_route_helper(monkeypatch: pyte
     monkeypatch.setattr(callbacks, "parse_and_authorize_callback", fake_parse)
     monkeypatch.setattr(callbacks, "route_pick_callback", fake_route, raising=False)
 
-    await callbacks.process_pick_callback(_make_callback(f"{callbacks.CB_PREFIX}tok:x"))
+    await callbacks.process_pick_callback(_make_callback(f"{pick_ui.CB_PREFIX}tok:x"))
 
     assert calls == ["parse", "route"]
 
@@ -276,6 +279,13 @@ def test_build_share_entry_trace_omits_fallback_when_tmdb_id_exists() -> None:
     }
 
 
+def test_callbacks_owner_reads_live_cb_prefix_from_pick_ui(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(pick_ui, "CB_PREFIX", "owner-live:", raising=False)
+
+    cb = _make_callback("owner-live:tok:x")
+    assert cb["data"].startswith(pick_ui.CB_PREFIX)
+
+
 @pytest.mark.asyncio
 async def test_parse_and_authorize_callback_delegates_invalid_response_helper(monkeypatch: pytest.MonkeyPatch) -> None:
     calls: list[str] = []
@@ -285,11 +295,11 @@ async def test_parse_and_authorize_callback_delegates_invalid_response_helper(mo
         assert kwargs["callback_id"] == "cb-1"
         assert kwargs["chat_id"] == 42
         assert kwargs["message_id"] == 11
-        assert kwargs["data"] == f"{callbacks.CB_PREFIX}broken"
+        assert kwargs["data"] == f"{pick_ui.CB_PREFIX}broken"
 
     monkeypatch.setattr(callbacks, "respond_invalid_callback_data", fake_response, raising=False)
 
-    result = await callbacks.parse_and_authorize_callback(_make_callback(f"{callbacks.CB_PREFIX}broken"))
+    result = await callbacks.parse_and_authorize_callback(_make_callback(f"{pick_ui.CB_PREFIX}broken"))
 
     assert result is None
     assert calls == ["respond"]
@@ -313,7 +323,7 @@ async def test_share_pick_commit_job_quick_sub_success_cleans_up_runtime(monkeyp
     monkeypatch.setattr(callbacks.asyncio, "to_thread", _run_to_thread)
     monkeypatch.setattr(callbacks.asyncio, "create_task", fake_create_task)
     monkeypatch.setattr(
-        callbacks,
+        callbacks._deps(),
         "get_settings",
         lambda: SimpleNamespace(
             CLOUD115_COOKIE="",
@@ -323,13 +333,14 @@ async def test_share_pick_commit_job_quick_sub_success_cleans_up_runtime(monkeyp
             TG_BUDGET_TMDB_DETAIL_SEC=0.1,
             MEDIAHELP_TOKEN="token",
         ),
+        raising=False,
     )
-    monkeypatch.setattr(callbacks, "build_subscribe_payload", fake_build_subscribe_payload)
-    monkeypatch.setattr(callbacks, "create_mediahelp_sub_task", fake_create_mediahelp_sub_task)
-    monkeypatch.setattr(callbacks, "have_token", lambda: False)
-    monkeypatch.setattr(callbacks, "upsert_mapping", lambda **kwargs: None)
-    monkeypatch.setattr(callbacks, "upsert_title_mapping", lambda **kwargs: None)
-    monkeypatch.setattr(callbacks, "upsert_series_mapping", lambda **kwargs: None)
+    monkeypatch.setattr(callbacks._deps(), "build_subscribe_payload", fake_build_subscribe_payload, raising=False)
+    monkeypatch.setattr(callbacks._deps(), "create_mediahelp_sub_task", fake_create_mediahelp_sub_task, raising=False)
+    monkeypatch.setattr(callbacks._deps(), "have_token", lambda: False, raising=False)
+    monkeypatch.setattr(callbacks._deps(), "upsert_mapping", lambda **kwargs: None, raising=False)
+    monkeypatch.setattr(callbacks._deps(), "upsert_title_mapping", lambda **kwargs: None, raising=False)
+    monkeypatch.setattr(callbacks._deps(), "upsert_series_mapping", lambda **kwargs: None, raising=False)
 
     await callbacks._share_pick_commit_job(
         pm=progress,
@@ -354,11 +365,65 @@ async def test_share_pick_commit_job_quick_sub_success_cleans_up_runtime(monkeyp
 
 
 @pytest.mark.asyncio
+async def test_scan_share_best_candidate_uses_live_share115_client_from_dependency_registry(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    seen: list[str] = []
+
+    class _LiveClient:
+        def __init__(self, *, cookie: str) -> None:
+            seen.append(f"init:{cookie}")
+            self.cookie = cookie
+
+        async def __aenter__(self):
+            seen.append("enter")
+            return self
+
+        async def __aexit__(self, exc_type, exc, tb) -> bool:
+            del exc_type, exc, tb
+            seen.append("exit")
+            return False
+
+    async def fake_resolve(client, **kwargs):  # type: ignore[no-untyped-def]
+        seen.append(f"resolve:{client.cookie}:{kwargs['share_code']}")
+        return {"ok": True, "best_file_id": "file-1"}
+
+    monkeypatch.setattr(callbacks._deps(), "share115_client_cls", lambda: _LiveClient, raising=False)
+    monkeypatch.setattr(callbacks._deps(), "resolve_best_video_for_share", fake_resolve, raising=False)
+
+    ctx = callbacks.SharePickCommitContext(
+        pm=_FakeProgress(),
+        chat_id=42,
+        message_id=11,
+        user_id=7,
+        item_snapshot={},
+        candidate={"title": "Foo", "media_type": "movie", "year": 2024},
+        tmdb_id=1001,
+        share_url="https://115.com/s/demo",
+        share_code="sc001",
+        receive_code="rc001",
+        season=None,
+        job_id="job123",
+        share_code_hash="hash123",
+    )
+    state = callbacks.SharePickJobState(
+        settings=SimpleNamespace(CLOUD115_COOKIE="cookie-live"),
+        budget_fast=0.1,
+        budget_deep=0.1,
+    )
+
+    best = await callbacks._scan_share_best_candidate(ctx, state)
+
+    assert best == {"ok": True, "best_file_id": "file-1"}
+    assert seen == ["init:cookie-live", "enter", "resolve:cookie-live:sc001", "exit"]
+
+
+@pytest.mark.asyncio
 async def test_handle_correction_action_delegates_to_render_helper(monkeypatch: pytest.MonkeyPatch) -> None:
     calls: list[str] = []
     ctx = callbacks.SharePickCallbackContext(
         callback_id="cb-1",
-        raw_data=f"{callbacks.CB_PREFIX}tok:e",
+        raw_data=f"{pick_ui.CB_PREFIX}tok:e",
         token="tok",
         action="e",
         chat_id=42,
@@ -367,15 +432,16 @@ async def test_handle_correction_action_delegates_to_render_helper(monkeypatch: 
     )
 
     monkeypatch.setattr(callbacks.asyncio, "to_thread", _run_to_thread)
-    monkeypatch.setattr(callbacks, "init_db", lambda: None)
+    monkeypatch.setattr(callbacks._deps(), "init_db", lambda: None, raising=False)
     monkeypatch.setattr(
-        callbacks,
+        callbacks._deps(),
         "get_pending_choice",
         lambda tok: {
             "chat_id": 42,
             "user_id": 7,
             "candidates": [{"title": "Foo"}, {"title": "Bar"}],
         },
+        raising=False,
     )
 
     async def fake_render(route_ctx, item, **kwargs):  # type: ignore[no-untyped-def]
@@ -396,7 +462,7 @@ async def test_handle_cancel_action_delegates_to_action_flow(monkeypatch: pytest
     calls: list[str] = []
     ctx = callbacks.SharePickCallbackContext(
         callback_id="cb-1",
-        raw_data=f"{callbacks.CB_PREFIX}tok:x",
+        raw_data=f"{pick_ui.CB_PREFIX}tok:x",
         token="tok",
         action="x",
         chat_id=42,
@@ -426,7 +492,7 @@ async def test_handle_correction_action_delegates_to_action_flow(monkeypatch: py
     calls: list[str] = []
     ctx = callbacks.SharePickCallbackContext(
         callback_id="cb-1",
-        raw_data=f"{callbacks.CB_PREFIX}tok:e",
+        raw_data=f"{pick_ui.CB_PREFIX}tok:e",
         token="tok",
         action="e",
         chat_id=42,
@@ -458,7 +524,7 @@ async def test_handle_commit_action_delegates_to_action_flow(monkeypatch: pytest
     calls: list[str] = []
     ctx = callbacks.SharePickCallbackContext(
         callback_id="cb-1",
-        raw_data=f"{callbacks.CB_PREFIX}tok:0",
+        raw_data=f"{pick_ui.CB_PREFIX}tok:0",
         token="tok",
         action="0",
         chat_id=42,
@@ -493,10 +559,11 @@ async def test_handle_cmd_map_delegates_to_command_flow(monkeypatch: pytest.Monk
         assert args == "demo"
         assert set(kwargs) == {"logger"}
 
+    monkeypatch.setattr(callbacks._deps(), "run_map_command", fake_run, raising=False)
     monkeypatch.setattr(
         callbacks,
-        "_command_flow_module",
-        lambda: SimpleNamespace(run_map_command=fake_run),
+        "run_map_command",
+        lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("owner 不应绕过 _DEPS.run_map_command")),
         raising=False,
     )
 
@@ -515,10 +582,11 @@ async def test_handle_cmd_unbind_delegates_to_command_flow(monkeypatch: pytest.M
         assert args == "demo"
         assert set(kwargs) == {"logger"}
 
+    monkeypatch.setattr(callbacks._deps(), "run_unbind_command", fake_run, raising=False)
     monkeypatch.setattr(
         callbacks,
-        "_command_flow_module",
-        lambda: SimpleNamespace(run_unbind_command=fake_run),
+        "run_unbind_command",
+        lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("owner 不应绕过 _DEPS.run_unbind_command")),
         raising=False,
     )
 
@@ -536,7 +604,7 @@ async def test_share_pick_commit_job_reports_visible_failure(monkeypatch: pytest
 
     monkeypatch.setattr(callbacks.asyncio, "to_thread", _run_to_thread)
     monkeypatch.setattr(
-        callbacks,
+        callbacks._deps(),
         "get_settings",
         lambda: SimpleNamespace(
             CLOUD115_COOKIE="",
@@ -546,11 +614,36 @@ async def test_share_pick_commit_job_reports_visible_failure(monkeypatch: pytest
             TG_BUDGET_TMDB_DETAIL_SEC=0.1,
             MEDIAHELP_TOKEN="",
         ),
+        raising=False,
     )
-    monkeypatch.setattr(callbacks, "upsert_mapping", lambda **kwargs: None)
-    monkeypatch.setattr(callbacks, "upsert_title_mapping", lambda **kwargs: None)
-    monkeypatch.setattr(callbacks, "upsert_series_mapping", lambda **kwargs: None)
-    monkeypatch.setattr(callbacks, "handle_share_link", fake_handle_share_link)
+    monkeypatch.setattr(callbacks._deps(), "upsert_mapping", lambda **kwargs: None, raising=False)
+    monkeypatch.setattr(callbacks._deps(), "upsert_title_mapping", lambda **kwargs: None, raising=False)
+    monkeypatch.setattr(callbacks._deps(), "upsert_series_mapping", lambda **kwargs: None, raising=False)
+    monkeypatch.setattr(callbacks._deps(), "handle_share_link", fake_handle_share_link, raising=False)
+    monkeypatch.setattr(
+        callbacks,
+        "upsert_mapping",
+        lambda **kwargs: (_ for _ in ()).throw(AssertionError("owner 不应绕过 _DEPS.upsert_mapping")),
+        raising=False,
+    )
+    monkeypatch.setattr(
+        callbacks,
+        "upsert_title_mapping",
+        lambda **kwargs: (_ for _ in ()).throw(AssertionError("owner 不应绕过 _DEPS.upsert_title_mapping")),
+        raising=False,
+    )
+    monkeypatch.setattr(
+        callbacks,
+        "upsert_series_mapping",
+        lambda **kwargs: (_ for _ in ()).throw(AssertionError("owner 不应绕过 _DEPS.upsert_series_mapping")),
+        raising=False,
+    )
+    monkeypatch.setattr(
+        callbacks,
+        "handle_share_link",
+        lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("owner 不应绕过 _DEPS.handle_share_link")),
+        raising=False,
+    )
 
     await callbacks._share_pick_commit_job(
         pm=progress,
@@ -618,3 +711,53 @@ async def test_share_pick_commit_job_delegates_to_stage_runner(monkeypatch: pyte
     )
 
     assert calls == ["prepare", "runner", "cleanup"]
+
+
+@pytest.mark.asyncio
+async def test_persist_mapping_stage_keeps_zero_year_fallback_for_manual_pick(monkeypatch: pytest.MonkeyPatch) -> None:
+    observed: dict[str, list[dict[str, Any]]] = {"share": [], "title": [], "series": []}
+
+    async def _run_to_thread_capture(func, /, *args, **kwargs):  # type: ignore[no-untyped-def]
+        return func(*args, **kwargs)
+
+    monkeypatch.setattr(callbacks.asyncio, "to_thread", _run_to_thread_capture)
+    monkeypatch.setattr(callbacks._deps(), "upsert_mapping", lambda **kwargs: observed["share"].append(kwargs), raising=False)
+    monkeypatch.setattr(callbacks._deps(), "upsert_title_mapping", lambda **kwargs: observed["title"].append(kwargs), raising=False)
+    monkeypatch.setattr(callbacks._deps(), "upsert_series_mapping", lambda **kwargs: observed["series"].append(kwargs), raising=False)
+    monkeypatch.setattr(
+        callbacks._deps(),
+        "make_title_fingerprint",
+        lambda title, year, media_type, season: f"{title}|{year}|{media_type}|{season}",
+        raising=False,
+    )
+    monkeypatch.setattr(callbacks._deps(), "make_series_fingerprints", lambda title, year: [f"{title}|{year}"], raising=False)
+
+    ctx = callbacks.SharePickCommitContext(
+        pm=_FakeProgress(),
+        chat_id=42,
+        message_id=11,
+        user_id=7,
+        item_snapshot={"evidence_title": "Foo"},
+        candidate={"title": "Foo", "media_type": "tv", "year": "N/A"},
+        tmdb_id=1001,
+        share_url="https://115.com/s/demo",
+        share_code="sc001",
+        receive_code="rc001",
+        season=1,
+        job_id="job123",
+        share_code_hash="hash123",
+    )
+    state = callbacks.SharePickJobState(
+        season_i=1,
+        evidence_media_type="tv",
+        det_zh=None,
+        det_en=None,
+    )
+
+    await callbacks.persist_mapping_stage(ctx, state)
+
+    assert observed["share"] and observed["share"][0]["year"] == 0
+    assert observed["share"][0]["evidence_year"] == 0
+    assert observed["title"] and observed["title"][0]["year"] == 0
+    assert observed["title"][0]["fp"] == "Foo|0|tv|1"
+    assert observed["series"] and observed["series"][0]["year"] == 0

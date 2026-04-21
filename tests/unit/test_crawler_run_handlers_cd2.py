@@ -3,11 +3,33 @@ from __future__ import annotations
 import sys
 import types
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 
 from services.crawler import run_handlers
+from services.crawler.handler_context import CrawlerHandlerContext
+from services.crawler.run_handlers import CrawlerRunService
 from services.crawler.usecases import _resp_err, _resp_ok
+
+
+def _build_run_service(
+    *,
+    resp_ok: Any = _resp_ok,
+    resp_err: Any = _resp_err,
+) -> CrawlerRunService:
+    async def _unexpected_get_pool(_request: Any) -> Any:
+        raise AssertionError("test_cd2 不该请求 pool")
+
+    return CrawlerRunService(
+        context=CrawlerHandlerContext(
+            request=None,
+            get_pool=_unexpected_get_pool,
+            resp_ok=resp_ok,
+            resp_err=resp_err,
+        ),
+        read_overrides=lambda: {},
+    )
 
 
 def _install_fake_cd2_module(
@@ -66,6 +88,7 @@ async def test_test_cd2_builds_config_with_request_priority_and_success_envelope
     monkeypatch.setattr("crawler.config.load_crawler_config", lambda: cur)
 
     resp = await run_handlers.test_cd2(
+        run_service=_build_run_service(resp_ok=_resp_ok, resp_err=_resp_err),
         cfg={
             "url": " https://request-url.example ",
             "api_key": " request-api-key ",
@@ -75,8 +98,6 @@ async def test_test_cd2_builds_config_with_request_priority_and_success_envelope
             "cloudName": " request-cloud ",
             "cloudAccountId": " request-account ",
         },
-        resp_ok=_resp_ok,
-        resp_err=_resp_err,
     )
 
     assert seen["verify_called"] is True
@@ -116,6 +137,7 @@ async def test_test_cd2_prefers_primary_keys_and_preserves_auto_mkdir_override_s
     monkeypatch.setattr("crawler.config.load_crawler_config", lambda: cur)
 
     await run_handlers.test_cd2(
+        run_service=_build_run_service(resp_ok=_resp_ok, resp_err=_resp_err),
         cfg={
             "base_url": " https://request-base.example ",
             "url": " https://request-url.example ",
@@ -129,8 +151,6 @@ async def test_test_cd2_prefers_primary_keys_and_preserves_auto_mkdir_override_s
             "cloudAccountId": " request-account-alias ",
             "default_dir": " /request/ignored ",
         },
-        resp_ok=_resp_ok,
-        resp_err=_resp_err,
     )
 
     assert seen["config_kwargs"] == {
@@ -168,9 +188,8 @@ async def test_test_cd2_prefers_global_primary_base_url_and_token_when_request_o
     monkeypatch.setattr("crawler.config.load_crawler_config", lambda: cur)
 
     await run_handlers.test_cd2(
+        run_service=_build_run_service(resp_ok=_resp_ok, resp_err=_resp_err),
         cfg={"username": "request-user"},
-        resp_ok=_resp_ok,
-        resp_err=_resp_err,
     )
 
     assert seen["config_kwargs"]["base_url"] == "https://global-primary-base.example"
@@ -198,9 +217,8 @@ async def test_test_cd2_falls_back_to_global_alias_url_and_api_key_when_primary_
     monkeypatch.setattr("crawler.config.load_crawler_config", lambda: cur)
 
     await run_handlers.test_cd2(
+        run_service=_build_run_service(resp_ok=_resp_ok, resp_err=_resp_err),
         cfg=None,
-        resp_ok=_resp_ok,
-        resp_err=_resp_err,
     )
 
     assert seen["config_kwargs"]["base_url"] == "https://global-alias-base.example"
@@ -227,9 +245,8 @@ async def test_test_cd2_maps_cd2_error_to_invalid(monkeypatch: pytest.MonkeyPatc
     seen = _install_fake_cd2_module(monkeypatch, verify_cd2_error_message="bad config")
 
     resp = await run_handlers.test_cd2(
+        run_service=_build_run_service(resp_ok=_resp_ok, resp_err=_resp_err),
         cfg={"base_url": "https://request-base.example"},
-        resp_ok=_resp_ok,
-        resp_err=_resp_err,
     )
 
     assert seen["verify_called"] is True
@@ -257,9 +274,8 @@ async def test_test_cd2_maps_unexpected_exception_to_test_failed(monkeypatch: py
     monkeypatch.setattr("crawler.config.load_crawler_config", lambda: cur)
 
     resp = await run_handlers.test_cd2(
+        run_service=_build_run_service(resp_ok=_resp_ok, resp_err=_resp_err),
         cfg={"base_url": "https://request-base.example"},
-        resp_ok=_resp_ok,
-        resp_err=_resp_err,
     )
 
     assert seen["verify_called"] is True

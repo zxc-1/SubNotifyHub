@@ -8,6 +8,7 @@ from typing import Any, Optional, Tuple
 
 from application.recent_entries import RecentEntriesConfig, RecentEntriesStore
 from core.admin_auth import (
+    generate_random_password,
     hash_password,
     load_admin_credentials,
     save_admin_credentials,
@@ -18,7 +19,6 @@ from core.env_utils import env_str
 from core.exceptions.base import ConfigurationError
 from core.logging import get_biz_logger, get_biz_logger_adapter, log_ok, log_run
 from core.media_identity import normalize_event
-from core.runtime_env import get_data_fallback_root
 from core.state_compat import expose_ctx
 from core.task_registry import TaskRegistry
 from domain.models import NotificationContent
@@ -35,6 +35,44 @@ logger = get_biz_logger_adapter(__name__)
 
 def _ignored_warning(detail: str) -> str:
     return f"⚠️ 非关键异常已忽略：{detail}。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。"
+
+
+def _resolve_initial_admin_password() -> str:
+    configured = env_str("ADMIN_INITIAL_PASSWORD", "").strip()
+    if configured:
+        return configured
+
+    generated = generate_random_password()
+    biz.warn(
+        "⚠️ 未显式配置 ADMIN_INITIAL_PASSWORD：已生成一次性随机初始密码，并写入本地文件供首次登录使用。建议：请尽快登录后台并修改密码。",
+        stage="bootstrap",
+        module="admin_auth",
+        policy="generated-on-first-run",
+    )
+    return generated
+
+
+def _resolve_initial_admin_password_path(settings: Any) -> Path:
+    configured = env_str("ADMIN_INIT_PASSWORD_PATH", "").strip()
+    if configured:
+        return Path(configured)
+
+    admin_password_file = str(getattr(settings, "ADMIN_PASSWORD_FILE", "") or "").strip()
+    if admin_password_file:
+        return Path(admin_password_file).resolve().parent / ".admin_init_password"
+
+    return Path("/data/.admin_init_password")
+
+
+def _remove_admin_credentials_file_best_effort(settings: Any) -> None:
+    path = str(getattr(settings, "ADMIN_PASSWORD_FILE", "") or "").strip()
+    if not path:
+        return
+
+    try:
+        Path(path).unlink(missing_ok=True)
+    except OSError as e:
+        logger.warn_once(_ignored_warning(f"管理员凭据回滚失败（已忽略） - 路径={path}, 原因={type(e).__name__}"))
 
 
 async def init_persistence(
@@ -103,42 +141,17 @@ def init_admin_credentials_or_raise(*, app: Any, settings: Any) -> None:
         creds = load_admin_credentials(settings)
         if creds is None:
             log_run(biz, "▶️ 管理后台：初始化管理员账号（首次启动）。")
-            pw = env_str("ADMIN_INITIAL_PASSWORD", "admin").strip() or "admin"
-            try:
-                save_admin_credentials(
-                    settings.ADMIN_USERNAME,
-                    hash_password(pw),
-                    settings=settings,
-                    must_change_password=True,
-                )
-            except Exception:
-                fallback_admin_file = get_data_fallback_root() / "emby_notifier_admin.json"
-                fallback_admin_file.parent.mkdir(parents=True, exist_ok=True)
-
-                class _FallbackAdminSettings:
-                    ADMIN_PASSWORD_FILE = str(fallback_admin_file)
-
-                save_admin_credentials(
-                    settings.ADMIN_USERNAME,
-                    hash_password(pw),
-                    settings=_FallbackAdminSettings(),
-                    must_change_password=True,
-                )
-                try:
-                    settings.ADMIN_PASSWORD_FILE = str(fallback_admin_file)
-                except Exception:
-                    biz.warn_once(
-                        _ignored_warning("管理员凭据路径回退：更新 settings 失败（已忽略）"),
-                        exc_info=True,
-                    )
-                biz.warn(
-                    ("⚠️ 管理员凭据已写入备用路径：详情见字段。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。"),
-                    路径=str(fallback_admin_file),
-                )
+            pw = _resolve_initial_admin_password()
+            save_admin_credentials(
+                settings.ADMIN_USERNAME,
+                hash_password(pw),
+                settings=settings,
+                must_change_password=True,
+            )
             biz.ok("✅ 管理员账号初始化完成", 用户名=settings.ADMIN_USERNAME)
             # Write initial password to a local file (avoid logs)
+            p = _resolve_initial_admin_password_path(settings)
             try:
-                p = Path(env_str("ADMIN_INIT_PASSWORD_PATH", "/data/.admin_init_password"))
                 p.parent.mkdir(parents=True, exist_ok=True)
                 p.write_text(pw + "\n", encoding="utf-8")
                 try:
@@ -149,19 +162,16 @@ def init_admin_credentials_or_raise(*, app: Any, settings: Any) -> None:
                 biz.ok("✅ 初始密码已写入本地文件（请尽快登录并修改密码）", 文件路径=str(p))
             except (OSError, ValueError, UnicodeEncodeError) as e:
                 logger.detail(f"初始密码文件写入失败 - 路径={p}, 原因={type(e).__name__}")
-                biz.warn(
-                    "⚠️ 初始密码生成成功，但写入本地文件失败：详情见字段。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
-                    stage="bootstrap",
-                    module="admin_auth",
-                    path="/data",
-                    reason="write_failed",
-                )
+                _remove_admin_credentials_file_best_effort(settings)
+                raise ConfigurationError(f"admin init password file write failed: {p}") from e
             log_ok(biz, "✅ 管理员账号已初始化完成。")
         app.state.admin_credentials_ready = True
     except Exception as exc:
         app.state.admin_credentials_ready = False
         biz.fail(
-            "❌ 管理员账号初始化失败：服务启动已中止。建议：请检查 ADMIN_USERNAME/ADMIN_PASSWORD 配置或凭据文件权限，并查看 traceback 定位原因。",
+            "❌ 管理员账号初始化失败：服务启动已中止。"
+            "建议：请检查 ADMIN_USERNAME/ADMIN_INITIAL_PASSWORD/ADMIN_PASSWORD_FILE 配置或凭据文件权限，"
+            "并查看 traceback 定位原因。",
             exc=exc,
         )
         raise ConfigurationError("admin credentials not initialized") from exc

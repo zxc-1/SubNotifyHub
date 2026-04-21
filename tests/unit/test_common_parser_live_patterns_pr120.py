@@ -63,3 +63,52 @@ def test_parser_source_does_not_keep_static_pattern_imports() -> None:
     source = MODULE_PATH.read_text(encoding="utf-8")
 
     assert "from .patterns import TMDB_EXPLICIT_RE, TMDB_RE, URL_RE" not in source
+
+
+def test_parser_share_source_does_not_keep_broad_exception_for_pure_cleanup_paths() -> None:
+    source = (Path(__file__).resolve().parents[2] / "tg_bot/common/parser_share.py").read_text(encoding="utf-8")
+
+    assert 'except Exception:\n        biz.detail(\n            "ℹ️ HTML 实体解码失败' not in source
+    assert 'except Exception:\n        biz.detail(\n            "ℹ️ 分享链接包装符清理失败' not in source
+    assert 'except Exception:\n        biz.detail(\n            "ℹ️ 分享链接尾部清理失败' not in source
+
+
+def test_parser_share_uses_live_message_normalizer_owner_in_password_merge(monkeypatch: pytest.MonkeyPatch) -> None:
+    from tg_bot.common import message_normalizer as message_normalizer_module
+    from tg_bot.common import parser_share as m
+
+    calls: list[str] = []
+
+    def _normalize(text: str) -> str:
+        calls.append(text)
+        return text
+
+    monkeypatch.setattr(message_normalizer_module, "normalize_message_text", _normalize)
+
+    class _Deps:
+        @staticmethod
+        def build_share_url(share_code: str, receive_code: str | None, host: str | None = None) -> str:
+            del host
+            if receive_code:
+                return f"https://115.com/s/{share_code}?password={receive_code}"
+            return f"https://115.com/s/{share_code}"
+
+        @staticmethod
+        def parse_share_url(url: str) -> tuple[str | None, str | None]:
+            prefix = "https://115.com/s/"
+            if not url.startswith(prefix):
+                return None, None
+            tail = url[len(prefix) :]
+            share_code, _, query = tail.partition("?password=")
+            return share_code or None, query or None
+
+    monkeypatch.setattr(m, "_load_share115_module", lambda: _Deps)
+    monkeypatch.setattr(m, "_extract_valid_share_urls", lambda _text: ["https://115.com/s/sw1111111"])
+
+    out = m._merge_multiline_share_passwords(
+        raw_text="https://115.com/s/sw1111111\n提取码:a111",
+        share_urls=["https://115.com/s/sw1111111"],
+    )
+
+    assert out == ["https://115.com/s/sw1111111?password=a111"]
+    assert calls == ["https://115.com/s/sw1111111", "提取码:a111"]

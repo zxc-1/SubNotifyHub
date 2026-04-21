@@ -2,8 +2,26 @@ from __future__ import annotations
 
 import asyncio
 import types
+from types import SimpleNamespace
 
 import pytest
+
+
+def _patch_public_runtime_boundary(monkeypatch, *, read_overrides=lambda: {}) -> None:
+    from services.crawler import usecases as uc_mod
+
+    monkeypatch.setattr(
+        uc_mod,
+        "overrides_store",
+        lambda: SimpleNamespace(
+            read=read_overrides,
+            write=lambda _payload: None,
+            deep_merge=lambda base, patch: {**base, **patch},
+            sanitize_ui_config_tree=lambda cfg: cfg,
+            default_config_from_env=lambda: {},
+            build_ui_config=lambda: {},
+        ),
+    )
 
 
 def test_crawler_list_runs_does_not_import_missing_ensure_pool(monkeypatch):
@@ -127,7 +145,7 @@ async def _test_crawler_run_once_uses_pool_and_can_select_default_plan(monkeypat
         return {"run_id": "r123", "planned": 0}
 
     monkeypatch.setattr(uc_mod, "_get_pool", fake_get_pool)
-    monkeypatch.setattr(uc_mod, "_read_overrides", lambda: {})
+    _patch_public_runtime_boundary(monkeypatch, read_overrides=lambda: {})
 
     import crawler.plans.store as plans_store
 

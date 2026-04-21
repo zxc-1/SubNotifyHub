@@ -14,13 +14,17 @@ symbols from admin.routes_base and reference them via this module namespace.
 
 from __future__ import annotations
 
-import json
-from typing import Any, Dict, Iterable, List, Optional
+from typing import Any, Dict
 
 import core.storage as storage
-import forward_bridge.http_client
-from core.cache.persist_cache import kv_cache_get_json
 from core.http import get_http_client
+from services.admin_config.env_codec import AdminConfigEnvCodec
+from services.admin_config.field_registry import (
+    build_env_key_mapping,
+    resolve_restart_required_keys,
+)
+from services.admin_config.hdhive_accounts import merge_hdhive_accounts
+from services.admin_config.schema import build_default_projection_overrides
 from services.admin_config.usecases import AdminConfigUsecase
 from services.cloud115 import usecases as cloud115_uc
 from services.mediahelp import usecases as mediahelp_uc
@@ -52,566 +56,15 @@ get_settings = _routes_base.get_settings
 reload_settings = _routes_base.reload_settings
 load_env_file = _routes_base.load_env_file
 _apply_runtime_settings = _routes_base._apply_runtime_settings
-mask_sensitive = _routes_base.mask_sensitive
 _is_ui_inline_hint_text = _routes_base._is_ui_inline_hint_text
 restart_required_keys = _routes_base.restart_required_keys
 
 
-# ---------------------------------------------------------------------------
-# Field mapping (UI field name -> ENV key)
-# ---------------------------------------------------------------------------
-
-CONFIG_KEY_MAPPING: Dict[str, Dict[str, str]] = {
-    "settings": {
-        "emby_base_url": "EMBY_BASE_URL",
-        "emby_api_key": "EMBY_API_KEY",
-        "emby_wait_image": "EMBY_WAIT_FOR_IMAGE_ENABLED",
-        "emby_wait_image_max": "EMBY_WAIT_FOR_IMAGE_MAX_WAIT",
-        "emby_cover_probe_images": "EMBY_COVER_PROBE_IMAGES_ENABLED",
-        "covers_fast_probe": "COVERS_FAST_PROBE_ENABLED",
-        "covers_fast_probe_budget_ms": "COVERS_FAST_PROBE_BUDGET_MS",
-        "tmdb_api_key": "TMDB_API_KEY",
-        "webhook_secret": "WEBHOOK_SECRET",
-        "webhook_allowed_ips": "WEBHOOK_ALLOWED_IPS",
-        "webhook_trust_proxy": "WEBHOOK_TRUST_PROXY_HEADERS",
-    },
-    "notifier": {
-        "notifier_types": "NOTIFIER_TYPES",
-        "notifier_queue_size": "NOTIFIER_MAX_QUEUE_SIZE",
-        "notifier_concurrency": "NOTIFIER_WORKER_CONCURRENCY",
-        "notifier_timeout": "NOTIFIER_TIMEOUT",
-        "notifier_enqueue_timeout": "NOTIFIER_ENQUEUE_TIMEOUT",
-        "notifier_parallel": "NOTIFIER_PARALLEL",
-        "notifier_require_all": "NOTIFIER_REQUIRE_ALL",
-        "notifier_dry_run": "NOTIFIER_DRY_RUN",
-        "notifier_max_retry": "NOTIFIER_MAX_RETRY",
-        "notifier_backoff_base": "NOTIFIER_RETRY_BACKOFF_BASE",
-        "notifier_backoff_max": "NOTIFIER_RETRY_BACKOFF_MAX",
-        "notifier_jitter": "NOTIFIER_RETRY_JITTER",
-        "notifier_agg_window": "NOTIFIER_AGGREGATE_WINDOW",
-        "notifier_agg_max": "NOTIFIER_AGGREGATE_MAX_ITEMS",
-        "episode_dedup_strategy": "EPISODE_DEDUP_STRATEGY",
-        "dedup_ttl": "DEDUP_TTL_SECONDS",
-        "dedup_max_size": "DEDUP_MAX_SIZE",
-        "dedup_persistent": "DEDUP_PERSISTENT",
-    },
-    "telegram": {
-        "bot_token": "TG_BOT_TOKEN",
-        "chat_id": "TG_CHAT_ID",
-        "bot_mode": "TG_BOT_MODE",
-        "poll_timeout": "TG_BOT_POLL_TIMEOUT",
-        "inbound_enabled": "TG_BOT_INBOUND_ENABLED",
-        "outbox_enabled": "TG_BOT_OUTBOX_ENABLED",
-        "allowed_user_ids": "TG_BOT_ALLOWED_USER_IDS",
-        "webhook_secret": "TG_BOT_WEBHOOK_SECRET",
-    },
-    "cloud115": {
-        "cookie": "CLOUD115_COOKIE",
-        "qr_app": "CLOUD115_QR_APP",
-        "dup_mode": "CLOUD115_DUP_MODE",
-        "dup_window": "CLOUD115_DUP_WINDOW_MINUTES",
-        "health_enabled": "CLOUD115_HEALTHCHECK_ENABLED",
-        "poll_on_submit": "CLOUD115_POLL_ON_SUBMIT",
-    },
-    "forward": {
-        "enabled": "FORWARD_BRIDGE_ENABLED",
-        "debug": "FORWARD_BRIDGE_DEBUG",
-        "season_filter": "ENABLE_SEASON_FILTER",
-        "sub_cache_ttl": "FORWARD_BRIDGE_SUB_CACHE_TTL",
-        "mediahelp_base": "MEDIAHELP_BASE",
-        "mediahelp_username": "MEDIAHELP_LOGIN_USERNAME",
-        "mediahelp_password": "MEDIAHELP_LOGIN_PASSWORD",
-        "token": "FORWARD_BRIDGE_TOKEN",
-        "allow_no_token": "FORWARD_BRIDGE_ALLOW_NO_TOKEN",
-        "allow_public_notify": "FORWARD_BRIDGE_ALLOW_PUBLIC_NOTIFY",
-    },
-    "hdhive": {
-        "hdhive_accounts": "HDHIVE_ACCOUNTS",
-        "login_discovery_enabled": "HDHIVE_LOGIN_DISCOVERY_ENABLED",
-        "login_action_id_override": "HDHIVE_LOGIN_ACTION_ID_OVERRIDE",
-        "login_discovery_ttl_sec": "HDHIVE_LOGIN_DISCOVERY_TTL_SEC",
-        "resource_unlock_discovery_enabled": "HDHIVE_RESOURCE_UNLOCK_DISCOVERY_ENABLED",
-        "resource_unlock_action_id_override": "HDHIVE_RESOURCE_UNLOCK_ACTION_ID_OVERRIDE",
-        "resource_unlock_discovery_ttl_sec": "HDHIVE_RESOURCE_UNLOCK_DISCOVERY_TTL_SEC",
-        "resource_url_discovery_enabled": "HDHIVE_RESOURCE_URL_DISCOVERY_ENABLED",
-        "resource_url_action_id_override": "HDHIVE_RESOURCE_URL_ACTION_ID_OVERRIDE",
-        "resource_url_discovery_ttl_sec": "HDHIVE_RESOURCE_URL_DISCOVERY_TTL_SEC",
-        "encrypt_discovery_enabled": "HDHIVE_ENCRYPT_DISCOVERY_ENABLED",
-        "encrypt_action_id_override": "HDHIVE_ENCRYPT_ACTION_ID_OVERRIDE",
-        "encrypt_discovery_ttl_sec": "HDHIVE_ENCRYPT_DISCOVERY_TTL_SEC",
-        "decrypt_discovery_enabled": "HDHIVE_DECRYPT_DISCOVERY_ENABLED",
-        "decrypt_action_id_override": "HDHIVE_DECRYPT_ACTION_ID_OVERRIDE",
-        "decrypt_discovery_ttl_sec": "HDHIVE_DECRYPT_DISCOVERY_TTL_SEC",
-        "checkin_enabled": "HDHIVE_CHECKIN_ENABLED",
-        "checkin_schedule_mode": "HDHIVE_CHECKIN_SCHEDULE_MODE",
-        "checkin_random_window_start": "HDHIVE_CHECKIN_RANDOM_WINDOW_START",
-        "checkin_random_window_end": "HDHIVE_CHECKIN_RANDOM_WINDOW_END",
-        "checkin_cron": "HDHIVE_CHECKIN_CRON",
-        "checkin_discovery_enabled": "HDHIVE_CHECKIN_DISCOVERY_ENABLED",
-        "checkin_action_id_override": "HDHIVE_CHECKIN_ACTION_ID_OVERRIDE",
-        "checkin_discovery_ttl_sec": "HDHIVE_CHECKIN_DISCOVERY_TTL_SEC",
-    },
-}
-
-
-SENSITIVE_FIELDS: set[tuple[str, str]] = {
-    ("settings", "emby_api_key"),
-    ("settings", "tmdb_api_key"),
-    ("settings", "webhook_secret"),
-    ("telegram", "bot_token"),
-    ("telegram", "webhook_secret"),
-    ("cloud115", "cookie"),
-    ("forward", "mediahelp_password"),
-    ("hdhive", "hdhive_accounts"),
-    ("forward", "token"),
-}
+_field_env_key_mapping: Dict[str, Dict[str, str]] = build_env_key_mapping()
+_env_codec = AdminConfigEnvCodec()
 
 
 # ---------------------------------------------------------------------------
-# Helpers
-# ---------------------------------------------------------------------------
-
-
-def _get_str(s: Any, attr: str, default: str = "") -> str:
-    try:
-        return str(getattr(s, attr, default) or default)
-    except (AttributeError, TypeError):
-        return default
-
-
-def _get_int(s: Any, attr: str, default: int = 0) -> int:
-    try:
-        return int(getattr(s, attr, default) or default)
-    except (AttributeError, TypeError, ValueError):
-        return default
-
-
-def _get_float(s: Any, attr: str, default: float = 0.0) -> float:
-    try:
-        return float(getattr(s, attr, default) or default)
-    except (AttributeError, TypeError, ValueError):
-        return default
-
-
-def _get_bool(s: Any, attr: str, default: bool = False) -> bool:
-    try:
-        return bool(getattr(s, attr, default))
-    except (AttributeError, TypeError):
-        return default
-
-
-def _parse_int_list(v: Any) -> List[int]:
-    if v is None:
-        return []
-    if isinstance(v, list):
-        out: List[int] = []
-        for x in v:
-            try:
-                out.append(int(x))
-            except (TypeError, ValueError):
-                continue
-        return out
-    s = str(v).strip()
-    if not s:
-        return []
-    out2: List[int] = []
-    for part in s.replace(";", ",").split(","):
-        part = part.strip()
-        if not part:
-            continue
-        try:
-            out2.append(int(part))
-        except (TypeError, ValueError):
-            continue
-    return out2
-
-
-# ---------------------------------------------------------------------------
-# HDHive accounts helpers (UI friendly; password never returned)
-# ---------------------------------------------------------------------------
-
-
-def _parse_hdhive_accounts_raw(raw: str) -> list[dict]:
-    """Parse HDHIVE_ACCOUNTS raw JSON.
-
-    - Accepts JSON list or dict.
-    - Returns list[dict] (best-effort).
-
-    Any parse error will be logged (no silent swallow).
-    """
-
-    raw0 = str(raw or "").strip()
-    if not raw0:
-        return []
-
-    try:
-        data = json.loads(raw0)
-    except Exception as e:
-        logger.warn_once(
-            "⚠️ HDHive 多账号解析失败：HDHIVE_ACCOUNTS 不是合法 JSON，将按未配置处理（仅支持多账号；这会导致签到无法运行）。建议：检查是否是 JSON 数组格式。",
-            key="admin:hdhive_accounts_parse_error",
-            配置项="HDHIVE_ACCOUNTS",
-            样例=(raw0[:120] + ("…" if len(raw0) > 120 else "")),
-            错误类型=type(e).__name__,
-            trace_id=get_trace_id(),
-            exc_info=True,
-        )
-        return []
-
-    if isinstance(data, dict):
-        return [data]
-    if isinstance(data, list):
-        bad = [x for x in data if not isinstance(x, dict)]
-        if bad:
-            logger.warn_once(
-                "⚠️ HDHive 多账号解析：账号列表中存在非对象条目，已跳过（不影响其他账号）。建议：确保每个条目都是 {username,password,remark}。",
-                key="admin:hdhive_accounts_list_item_not_object",
-                配置项="HDHIVE_ACCOUNTS",
-                实际条目数=len(data),
-                非对象条目数=len(bad),
-                trace_id=get_trace_id(),
-            )
-        return [x for x in data if isinstance(x, dict)]
-
-    logger.warn_once(
-        "⚠️ HDHive 多账号解析失败：HDHIVE_ACCOUNTS 的 JSON 结构不是对象/数组，将按未配置处理。建议：使用 JSON 数组，例如 [{'username': 'a', 'password': 'b'}]。",
-        key="admin:hdhive_accounts_bad_shape",
-        配置项="HDHIVE_ACCOUNTS",
-        实际类型=type(data).__name__,
-        trace_id=get_trace_id(),
-    )
-    return []
-
-
-def _hdhive_accounts_for_ui(settings: Any) -> list[dict]:
-    """Return HDHive accounts for UI rendering (never include password)."""
-
-    raw = _get_str(settings, "HDHIVE_ACCOUNTS")
-    items = _parse_hdhive_accounts_raw(raw)
-    out: list[dict] = []
-    for it in items:
-        u = str(it.get("username") or it.get("user") or "").strip()
-        if not u:
-            logger.warn_once(
-                "⚠️ HDHive 多账号解析：发现缺少用户名的账号条目，已跳过。建议：每个条目必须包含 username 字段。",
-                key="admin:hdhive_accounts_missing_username_ui",
-                配置项="HDHIVE_ACCOUNTS",
-                trace_id=get_trace_id(),
-            )
-            continue
-        remark = str(it.get("remark") or it.get("note") or "").strip()
-        p = str(it.get("password") or it.get("pass") or "").strip()
-        item = {"username": u, "remark": remark, "has_password": bool(p)}
-        try:
-            lc = kv_cache_get_json(f"hdhive:checkin:last:{u}")
-        except Exception:
-            lc = None
-        if isinstance(lc, dict) and lc:
-            # best-effort: include last check-in info for UI
-            item["last_checkin"] = lc
-        out.append(item)
-    return out
-
-
-def _merge_hdhive_accounts(*, old_raw: str, incoming: Any, user: str = "") -> Optional[str]:
-    """Merge UI accounts payload into stored HDHIVE_ACCOUNTS.
-
-    UI payload shape (recommended):
-      - list[dict] with fields: username, remark(optional), password(optional)
-
-    Merge rules:
-      - username is the identity key
-      - if incoming.password is empty/missing: keep old password (if exists)
-      - if after merge an account still has no password: drop it and log warning
-      - if incoming list is empty: store []（清空账号列表=禁用签到）
-
-    This function logs any abnormal situation (no silent swallow).
-    """
-
-    old_items = _parse_hdhive_accounts_raw(old_raw)
-    old_map: dict[str, dict[str, str]] = {}
-    for it in old_items:
-        u = str(it.get("username") or it.get("user") or "").strip()
-        if not u:
-            continue
-        old_map[u] = {
-            "password": str(it.get("password") or it.get("pass") or "").strip(),
-            "remark": str(it.get("remark") or it.get("note") or "").strip(),
-        }
-
-    # Accept dict as a convenience (treat as single item)
-    if isinstance(incoming, dict):
-        incoming_items = [incoming]
-    elif isinstance(incoming, list):
-        incoming_items = incoming
-    elif incoming is None:
-        incoming_items = []
-    else:
-        logger.warn(
-            "⚠️ 保存 HDHive 多账号失败：提交的数据结构不正确，将忽略本次多账号更新。建议：刷新页面后重试。",
-            用户=user or None,
-            实际类型=type(incoming).__name__,
-            trace_id=get_trace_id(),
-        )
-        return str(old_raw or "").strip() or None
-
-    if len(incoming_items) == 0:
-        # Clear accounts -> disable all accounts
-        return "[]"
-
-    out: list[dict] = []
-    seen: set[str] = set()
-
-    for it in incoming_items:
-        if not isinstance(it, dict):
-            logger.warn_once(
-                "⚠️ 保存 HDHive 多账号：发现非对象条目，已跳过。建议：检查导入/编辑数据格式。",
-                key="admin:hdhive_accounts_item_not_dict",
-                trace_id=get_trace_id(),
-                实际类型=type(it).__name__,
-            )
-            continue
-        u = str(it.get("username") or "").strip()
-        if not u:
-            logger.warn_once(
-                "⚠️ 保存 HDHive 多账号：发现缺少用户名的条目，已跳过。建议：每个账号必须填写用户名。",
-                key="admin:hdhive_accounts_missing_username",
-                trace_id=get_trace_id(),
-            )
-            continue
-        if u in seen:
-            logger.warn_once(
-                "⚠️ 保存 HDHive 多账号：发现重复用户名条目，将保留第一条并忽略后续重复。建议：检查是否重复导入/粘贴；如确实需要多账号请确保用户名唯一。",
-                key="admin:hdhive_accounts_duplicate_username",
-                用户名=u,
-                trace_id=get_trace_id(),
-            )
-            continue
-        seen.add(u)
-
-        remark = str(it.get("remark") or "").strip()
-        new_p = str(it.get("password") or "").strip()
-        if not new_p:
-            new_p = str((old_map.get(u) or {}).get("password") or "").strip()
-
-        if not new_p:
-            logger.warn(
-                "⚠️ 保存 HDHive 多账号：账号缺少密码，已跳过该账号（避免运行时签到失败）。建议：编辑账号补充密码后再保存。",
-                用户=user or None,
-                用户名=u,
-                trace_id=get_trace_id(),
-            )
-            continue
-
-        out.append({"username": u, "password": new_p, "remark": remark})
-
-    if not out:
-        logger.fail(
-            "❌ 保存 HDHive 多账号失败：提交的账号列表全部无效（可能缺少用户名/密码），已保持原多账号配置不变。建议：检查每个账号是否都有用户名+密码后再保存。",
-            用户=user or None,
-            trace_id=get_trace_id(),
-        )
-        return str(old_raw or "").strip()
-
-    return json.dumps(out, ensure_ascii=False)
-
-
-# Env keys that should be stored as JSON arrays (canonical form).
-_LIST_ENV_KEYS_INT = {"TG_BOT_ALLOWED_USER_IDS"}
-_LIST_ENV_KEYS_STR = {"WEBHOOK_ALLOWED_IPS"}
-
-
-def _to_env_value(value: Any, *, env_key: str) -> Optional[str]:
-    """Convert JSON payload values into .env string values.
-
-    - bool -> "1"/"0"
-    - list/tuple -> JSON array string (canonical)
-    - int/float -> normalized string
-    - None -> None (delete key)
-    """
-    if value is None:
-        return None
-    if isinstance(value, bool):
-        return "1" if value else "0"
-    if isinstance(value, int):
-        return str(value)
-    if isinstance(value, float):
-        if value.is_integer():
-            return str(int(value))
-        return str(value)
-    # Canonical list storage: JSON array string.
-    if env_key in _LIST_ENV_KEYS_INT:
-        return json.dumps(_parse_int_list(value), ensure_ascii=False)
-
-    if env_key in _LIST_ENV_KEYS_STR:
-        if isinstance(value, (list, tuple, set)):
-            items = [str(x).strip() for x in value if str(x).strip()]
-        else:
-            raw = str(value or "").strip()
-            items = [s.strip() for s in raw.split(",") if s.strip()] if raw else []
-        return json.dumps(items, ensure_ascii=False)
-
-    if isinstance(value, (list, tuple, set)):
-        return json.dumps(list(value), ensure_ascii=False)
-    return str(value)
-
-
-def _mask_if_needed(group: str, field: str, raw: str) -> str:
-    if (group, field) in SENSITIVE_FIELDS:
-        return mask_sensitive(raw)
-    return raw
-
-
-def _build_config(settings: Any) -> Dict[str, Dict[str, Any]]:
-    def _get_list_str(s: Any, attr: str) -> list[str]:
-        v = getattr(s, attr, None)
-        if v is None:
-            return []
-        if isinstance(v, (list, tuple, set)):
-            return [str(x).strip() for x in v if str(x).strip()]
-        raw = str(v).strip()
-        if not raw:
-            return []
-        # Prefer JSON array
-        try:
-            data = json.loads(raw)
-            if isinstance(data, list):
-                return [str(x).strip() for x in data if str(x).strip()]
-        except Exception:
-            # 兼容：不是 JSON 数组时回退为逗号分隔（旧格式）。
-            logger.warn_once(
-                "⚠️ 配置列表解析：值不是 JSON 数组，将按逗号分隔解析（兼容旧格式）。无需操作。",
-                key=f"admin:config_list_non_json:{attr}",
-                配置项=attr,
-                exc_info=True,
-            )
-        # Legacy: comma-separated
-        return [p.strip() for p in raw.split(",") if p.strip()]
-
-    def _get_list_int(s: Any, attr: str) -> list[int]:
-        return _parse_int_list(getattr(s, attr, None))
-
-    return {
-        "settings": {
-            "emby_base_url": _get_str(settings, "EMBY_BASE_URL"),
-            "emby_api_key": mask_sensitive(_get_str(settings, "EMBY_API_KEY")),
-            "emby_wait_image": _get_bool(settings, "EMBY_WAIT_FOR_IMAGE_ENABLED", True),
-            "emby_wait_image_max": _get_int(settings, "EMBY_WAIT_FOR_IMAGE_MAX_WAIT", 15),
-            "emby_cover_probe_images": _get_bool(settings, "EMBY_COVER_PROBE_IMAGES_ENABLED", True),
-            "covers_fast_probe": _get_bool(settings, "COVERS_FAST_PROBE_ENABLED", True),
-            "covers_fast_probe_budget_ms": _get_int(settings, "COVERS_FAST_PROBE_BUDGET_MS", 350),
-            "tmdb_api_key": mask_sensitive(_get_str(settings, "TMDB_API_KEY")),
-            "webhook_secret": mask_sensitive(_get_str(settings, "WEBHOOK_SECRET")),
-            "webhook_allowed_ips": _get_list_str(settings, "WEBHOOK_ALLOWED_IPS"),
-            "webhook_trust_proxy": _get_bool(settings, "WEBHOOK_TRUST_PROXY_HEADERS"),
-        },
-        "notifier": {
-            "notifier_types": _get_str(settings, "NOTIFIER_TYPES"),
-            "notifier_queue_size": _get_int(settings, "NOTIFIER_MAX_QUEUE_SIZE", 800),
-            "notifier_concurrency": _get_int(settings, "NOTIFIER_WORKER_CONCURRENCY", 3),
-            "notifier_timeout": _get_float(settings, "NOTIFIER_TIMEOUT", 15.0),
-            "notifier_enqueue_timeout": _get_float(settings, "NOTIFIER_ENQUEUE_TIMEOUT", 2.0),
-            "notifier_parallel": _get_bool(settings, "NOTIFIER_PARALLEL"),
-            "notifier_require_all": _get_bool(settings, "NOTIFIER_REQUIRE_ALL", True),
-            "notifier_dry_run": _get_bool(settings, "NOTIFIER_DRY_RUN"),
-            "notifier_max_retry": _get_int(settings, "NOTIFIER_MAX_RETRY", 3),
-            "notifier_backoff_base": _get_float(settings, "NOTIFIER_RETRY_BACKOFF_BASE", 2.0),
-            "notifier_backoff_max": _get_float(settings, "NOTIFIER_RETRY_BACKOFF_MAX", 60.0),
-            "notifier_jitter": _get_float(settings, "NOTIFIER_RETRY_JITTER", 0.1),
-            "notifier_agg_window": _get_float(settings, "NOTIFIER_AGGREGATE_WINDOW", 30.0),
-            "notifier_agg_max": _get_int(settings, "NOTIFIER_AGGREGATE_MAX_ITEMS", 20),
-            "episode_dedup_strategy": _get_str(settings, "EPISODE_DEDUP_STRATEGY", "series"),
-            "dedup_ttl": _get_int(settings, "DEDUP_TTL_SECONDS", 600),
-            "dedup_max_size": _get_int(settings, "DEDUP_MAX_SIZE", 5000),
-            "dedup_persistent": _get_bool(settings, "DEDUP_PERSISTENT"),
-        },
-        "telegram": {
-            "bot_token": mask_sensitive(_get_str(settings, "TG_BOT_TOKEN")),
-            "chat_id": _get_str(settings, "TG_CHAT_ID"),
-            "bot_mode": _get_str(settings, "TG_BOT_MODE", "polling"),
-            "poll_timeout": _get_int(settings, "TG_BOT_POLL_TIMEOUT", 20),
-            "inbound_enabled": _get_bool(settings, "TG_BOT_INBOUND_ENABLED"),
-            "outbox_enabled": _get_bool(settings, "TG_BOT_OUTBOX_ENABLED", True),
-            "allowed_user_ids": _get_list_int(settings, "TG_BOT_ALLOWED_USER_IDS"),
-            "webhook_secret": mask_sensitive(_get_str(settings, "TG_BOT_WEBHOOK_SECRET")),
-        },
-        "cloud115": {
-            "cookie": mask_sensitive(_get_str(settings, "CLOUD115_COOKIE")),
-            "qr_app": _get_str(settings, "CLOUD115_QR_APP"),
-            "dup_mode": _get_str(settings, "CLOUD115_DUP_MODE"),
-            "dup_window": _get_int(settings, "CLOUD115_DUP_WINDOW_MINUTES", 60),
-            "health_enabled": _get_bool(settings, "CLOUD115_HEALTHCHECK_ENABLED"),
-            "poll_on_submit": _get_bool(settings, "CLOUD115_POLL_ON_SUBMIT"),
-        },
-        "forward": {
-            "enabled": _get_bool(settings, "FORWARD_BRIDGE_ENABLED"),
-            "sub_cache_ttl": _get_int(settings, "FORWARD_BRIDGE_SUB_CACHE_TTL", 300),
-            "debug": _get_bool(settings, "FORWARD_BRIDGE_DEBUG"),
-            "season_filter": _get_bool(settings, "ENABLE_SEASON_FILTER"),
-            "allow_public_notify": _get_bool(settings, "FORWARD_BRIDGE_ALLOW_PUBLIC_NOTIFY"),
-            "token": mask_sensitive(_get_str(settings, "FORWARD_BRIDGE_TOKEN")),
-            "allow_no_token": _get_bool(settings, "FORWARD_BRIDGE_ALLOW_NO_TOKEN", True),
-            "mediahelp_base": _get_str(settings, "MEDIAHELP_BASE"),
-            "mediahelp_username": _get_str(settings, "MEDIAHELP_LOGIN_USERNAME"),
-            "mediahelp_password": mask_sensitive(_get_str(settings, "MEDIAHELP_LOGIN_PASSWORD")),
-        },
-        "hdhive": {
-            "hdhive_accounts": _hdhive_accounts_for_ui(settings),
-            "checkin_enabled": _get_bool(settings, "HDHIVE_CHECKIN_ENABLED", False),
-            "checkin_schedule_mode": _get_str(settings, "HDHIVE_CHECKIN_SCHEDULE_MODE", "random"),
-            "checkin_random_window_start": _get_str(settings, "HDHIVE_CHECKIN_RANDOM_WINDOW_START", "08:00"),
-            "checkin_random_window_end": _get_str(settings, "HDHIVE_CHECKIN_RANDOM_WINDOW_END", "22:00"),
-            "checkin_cron": _get_str(settings, "HDHIVE_CHECKIN_CRON"),
-            # runtime computed info (best-effort, may be empty)
-            "checkin_next_run_at": "",
-            "checkin_planned_for_date": "",
-            "checkin_discovery_enabled": _get_bool(settings, "HDHIVE_CHECKIN_DISCOVERY_ENABLED", True),
-            "checkin_action_id_override": _get_str(settings, "HDHIVE_CHECKIN_ACTION_ID_OVERRIDE"),
-            "checkin_discovery_ttl_sec": _get_int(settings, "HDHIVE_CHECKIN_DISCOVERY_TTL_SEC", 30 * 86400),
-        },
-    }
-
-
-def _build_status(settings: Any) -> Dict[str, bool]:
-    emby_url = _get_str(settings, "EMBY_BASE_URL").strip()
-    emby_key = _get_str(settings, "EMBY_API_KEY").strip()
-    tg_token = _get_str(settings, "TG_BOT_TOKEN").strip()
-    tg_chat = _get_str(settings, "TG_CHAT_ID").strip()
-    tmdb_key = _get_str(settings, "TMDB_API_KEY").strip()
-    cloud115_cookie = _get_str(settings, "CLOUD115_COOKIE").strip()
-
-    emby_connected = bool(emby_url and emby_key)
-    tg_connected = bool(tg_token and tg_chat)
-    tmdb_configured = bool(tmdb_key)
-    cloud115_configured = bool(cloud115_cookie)
-
-    try:
-        forward_ok = bool(forward_bridge.http_client.have_token())
-    except Exception:
-        forward_ok = False
-
-    return {
-        "emby_connected": emby_connected,
-        "tg_connected": tg_connected,
-        "tmdb_configured": tmdb_configured,
-        "cloud115_configured": cloud115_configured,
-        "forward_ok": forward_ok,
-    }
-
-
-def _iter_payload_fields(payload: Dict[str, Any]) -> Iterable[tuple[str, str, Any]]:
-    """Yield (group, field, value) from payload; ignores invalid shapes."""
-    for group, group_data in (payload or {}).items():
-        if not isinstance(group, str):
-            continue
-        if not isinstance(group_data, dict):
-            continue
-        for field, value in group_data.items():
-            if not isinstance(field, str):
-                continue
-            yield group, field, value
-
-
 async def _fetch_hdhive_next_run() -> dict[str, Any] | None:
     from core.cache.persist_cache import kv_cache_get_json_async
 
@@ -622,19 +75,17 @@ async def _fetch_hdhive_next_run() -> dict[str, Any] | None:
 def _build_admin_config_usecase() -> AdminConfigUsecase:
     return AdminConfigUsecase(
         settings_provider=get_settings,
-        config_builder=_build_config,
-        status_builder=_build_status,
         next_run_fetcher=_fetch_hdhive_next_run,
         env_loader=lambda: load_env_file(ENV_PATH) or {},
         env_updater=lambda changes, verify: storage.update_env_file(changes, verify=verify),
         reload_settings_fn=reload_settings,
         runtime_applicator=_apply_runtime_settings,
-        iter_payload_fields=_iter_payload_fields,
-        config_key_mapping=CONFIG_KEY_MAPPING,
-        value_encoder=_to_env_value,
+        config_projection_overrides=build_default_projection_overrides(),
+        config_key_mapping=_field_env_key_mapping,
+        codec=_env_codec,
         inline_hint_checker=_is_ui_inline_hint_text,
-        hdhive_merger=_merge_hdhive_accounts,
-        restart_keys_resolver=restart_required_keys,
+        hdhive_merger=merge_hdhive_accounts,
+        restart_keys_resolver=resolve_restart_required_keys,
         env_path=ENV_PATH,
         route_logger=logger,
     )
@@ -656,7 +107,12 @@ async def admin_config_all(request: Request, user: str = Depends(get_admin_user)
 async def save_admin_config(request: Request, user: str = Depends(get_admin_user)) -> Dict[str, Any]:
     """Persist unified config changes into .env and hot-reload runtime."""
 
-    payload = await request.json()
+    try:
+        payload = await request.json()
+    except ValueError as e:
+        raise _routes_base.HTTPException(status_code=400, detail="请求体必须是 JSON 对象") from e
+    if not isinstance(payload, dict):
+        raise _routes_base.HTTPException(status_code=400, detail="请求体必须是 JSON 对象")
     return await _build_admin_config_usecase().save_unified_config(payload, app=getattr(request, "app", None), user=user)
 
 
@@ -668,9 +124,11 @@ admin_config_save = save_admin_config
 async def test_emby_connection(request: Request, user: str = Depends(get_admin_user)) -> Dict[str, Any]:
     try:
         payload = await request.json()
-    except Exception:
-        payload = None
-    body = payload if isinstance(payload, dict) else {}
+    except ValueError as e:
+        raise _routes_base.HTTPException(status_code=400, detail="请求体必须是 JSON 对象") from e
+    if not isinstance(payload, dict):
+        raise _routes_base.HTTPException(status_code=400, detail="请求体必须是 JSON 对象")
+    body = payload
     url = str(body.get("url") or "").strip().rstrip("/")
     key = str(body.get("key") or "").strip()
     if not url or not key:

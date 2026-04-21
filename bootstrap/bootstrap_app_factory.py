@@ -18,6 +18,7 @@ from bootstrap.bootstrap_preflight import compute_runtime_paths
 from bootstrap.http_errors import register_exception_handlers
 from bootstrap.request_logging import add_request_logging_middleware
 from core.env_utils import env_int
+from core.exceptions.base import ConfigurationError
 from core.legacy_migrations import migrate_env_local_to_env
 from core.logging import get_biz_logger, init_logging, log_ok, log_run
 from core.middleware.response_envelope import add_response_envelope_middleware
@@ -44,6 +45,131 @@ class NoCacheStaticFiles(StaticFiles):
             resp.headers["Pragma"] = "no-cache"
             resp.headers["Expires"] = "0"
         return resp
+
+
+class _PluginLoadSettingsView:
+    def __init__(self, base_settings: object, modules: list[str], *, strict: bool) -> None:
+        self._base_settings = base_settings
+        self.PLUGINS = ",".join(modules)
+        self.CONFIG_STRICT = strict
+        self.PLUGINS_STRICT = strict
+
+    def __getattr__(self, name: str) -> object:
+        return getattr(self._base_settings, name)
+
+
+def _parse_plugin_module_names(raw: object) -> list[str]:
+    if raw is None:
+        return []
+    if isinstance(raw, (list, tuple, set)):
+        return [text for item in raw if (text := str(item).strip())]
+
+    text = str(raw or "").strip()
+    if not text:
+        return []
+
+    modules: list[str] = []
+    current = ""
+    for ch in text:
+        if ch in ",;\n\t ":
+            if current.strip():
+                modules.append(current.strip())
+            current = ""
+            continue
+        current += ch
+
+    if current.strip():
+        modules.append(current.strip())
+
+    deduped: list[str] = []
+    seen: set[str] = set()
+    for module in modules:
+        if module in seen:
+            continue
+        seen.add(module)
+        deduped.append(module)
+    return deduped
+
+
+def _load_plugins_with_optional_policy(*, settings: object, plugin_registry: object, app: FastAPI) -> list[str]:
+    configured_plugins = _parse_plugin_module_names(getattr(settings, "PLUGINS", ""))
+    optional_plugins = set(_parse_plugin_module_names(os.getenv("OPTIONAL_PLUGINS", "")))
+    required_plugins = [module for module in configured_plugins if module not in optional_plugins]
+    explicitly_optional_plugins = [module for module in configured_plugins if module in optional_plugins]
+
+    loaded_plugins: list[str] = []
+
+    if required_plugins:
+        try:
+            required_settings = _PluginLoadSettingsView(settings, required_plugins, strict=True)
+            loaded_plugins.extend(load_plugins(required_settings, registry=plugin_registry, app=app))
+        except Exception as exc:
+            biz.fail(
+                "❌ 必需插件加载失败：服务启动已中止。建议：请检查 PLUGINS / OPTIONAL_PLUGINS 配置与插件依赖，并查看 traceback 定位原因。",
+                模块=",".join(required_plugins),
+                exc=exc,
+            )
+            raise ConfigurationError("required plugins failed to load: " + ", ".join(required_plugins)) from exc
+
+    if explicitly_optional_plugins:
+        try:
+            before_router_count = len(getattr(plugin_registry, "routers", []))
+            optional_settings = _PluginLoadSettingsView(settings, explicitly_optional_plugins, strict=False)
+            loaded_plugins.extend(load_plugins(optional_settings, registry=plugin_registry, app=app))
+            for spec in getattr(plugin_registry, "routers", [])[before_router_count:]:
+                spec.optional = True
+        except Exception as exc:
+            biz.warn_once(
+                "⚠️ 可选插件加载失败：已按 optional 策略降级，不影响主服务启动。建议：请检查 OPTIONAL_PLUGINS 中对应插件的依赖与版本。",
+                key="optional_plugins:load_failed",
+                exc=exc,
+                模块=",".join(explicitly_optional_plugins),
+            )
+
+    missing_required_plugins = [module for module in required_plugins if module not in loaded_plugins]
+    if missing_required_plugins:
+        biz.fail(
+            "❌ 必需插件未完成加载：服务启动已中止。建议：请检查 PLUGINS / OPTIONAL_PLUGINS 配置、插件 API 兼容性与启动日志。",
+            模块=",".join(missing_required_plugins),
+        )
+        raise ConfigurationError("required plugins failed to load: " + ", ".join(missing_required_plugins))
+
+    missing_optional_plugins = [module for module in explicitly_optional_plugins if module not in loaded_plugins]
+    if missing_optional_plugins:
+        biz.warn_once(
+            "⚠️ 可选插件未完成加载：已按 optional 策略降级，不影响主服务启动。建议：请检查 OPTIONAL_PLUGINS 中对应插件的依赖与版本。",
+            key="optional_plugins:missing",
+            模块=",".join(missing_optional_plugins),
+        )
+
+    return loaded_plugins
+
+
+def _include_plugin_router_or_raise(*, app: FastAPI, spec: object, worker_mode: bool = False) -> None:
+    router = spec.router
+    prefix = getattr(router, "prefix", "")
+    warn_key = "plugin_router_include_failed_worker" if worker_mode else "plugin_router_include_failed"
+    worker_suffix = "（worker）" if worker_mode else ""
+
+    try:
+        app.include_router(router, **(getattr(spec, "kwargs", None) or {}))
+        biz.ok(f"✅ 插件路由已加载{worker_suffix}", 前缀=prefix)
+    except Exception as exc:
+        if bool(getattr(spec, "optional", False)):
+            biz.warn_once(
+                f"⚠️ 插件路由加载失败{worker_suffix}：该插件的 HTTP 路由将不可用（不影响其余服务）。建议：请检查插件版本/依赖，并查看 traceback 定位具体原因。",
+                key=f"{warn_key}:{prefix}",
+                前缀=prefix,
+                exc=exc,
+            )
+            return
+
+        biz.fail(
+            f"❌ 必需插件路由加载失败{worker_suffix}：服务启动已中止。建议：请检查对应插件路由实现与依赖，并查看 traceback 定位原因。",
+            前缀=prefix,
+            exc=exc,
+        )
+        raise ConfigurationError(f"required plugin router failed: {prefix or '<unknown>'}") from exc
 
 
 def _get_or_create_admin_session_secret() -> str:
@@ -171,19 +297,7 @@ def create_app() -> FastAPI:
     plugin_registry = PluginRegistry()
     app.state.plugin_registry = plugin_registry
 
-    # Load optional plugins (registry extensions, extra routes, etc.)
-    loaded_plugins = []
-    try:
-        loaded_plugins = load_plugins(s, registry=plugin_registry, app=app)
-    except Exception:
-        # Do not silently swallow: plugin failures are a common "隐形 bug" source.
-        biz.fail(
-            "❌ 插件加载失败：部分功能可能不可用。建议：请检查插件配置/依赖版本，并查看 traceback 定位具体插件。",
-            exc_info=True,
-        )
-        if getattr(s, "CONFIG_STRICT", False):
-            raise
-    app.state.loaded_plugins = loaded_plugins
+    app.state.loaded_plugins = _load_plugins_with_optional_policy(settings=s, plugin_registry=plugin_registry, app=app)
 
     # Consistent error responses + safe trace_id propagation
     register_exception_handlers(app=app, settings=s)
@@ -241,18 +355,8 @@ def create_app() -> FastAPI:
         # Include routers contributed by plugins (API role only by default).
         # Add these AFTER core/admin routers so built-in routes take precedence.
         for spec in getattr(plugin_registry, "routers", []):
-            try:
-                if getattr(spec, "api_only", True) is False or is_api_role():
-                    app.include_router(spec.router, **(spec.kwargs or {}))
-                    biz.ok("✅ 插件路由已加载", 前缀=getattr(spec.router, "prefix", ""))
-            except Exception:
-                prefix = getattr(getattr(spec, "router", None), "prefix", "")
-                biz.warn_once(
-                    "⚠️ 插件路由加载失败：该插件的 HTTP 路由将不可用（不影响其余服务）。建议：请检查插件版本/依赖，并查看 traceback 定位具体原因。",
-                    key=f"plugin_router_include_failed:{prefix}",
-                    前缀=prefix,
-                    exc_info=True,
-                )
+            if getattr(spec, "api_only", True) is False or is_api_role():
+                _include_plugin_router_or_raise(app=app, spec=spec)
     else:
         if forward_app_local is not None:
             app.mount("/forward", forward_app_local)
@@ -279,17 +383,7 @@ def create_app() -> FastAPI:
         # In worker-only role we avoid exposing extra HTTP endpoints by default.
         # Plugins can override via registry.add_router(..., api_only=False).
         for spec in getattr(plugin_registry, "routers", []):
-            try:
-                if getattr(spec, "api_only", True) is False:
-                    app.include_router(spec.router, **(spec.kwargs or {}))
-                    biz.ok("✅ 插件路由已加载（worker）", 前缀=getattr(spec.router, "prefix", ""))
-            except Exception:
-                prefix = getattr(getattr(spec, "router", None), "prefix", "")
-                biz.warn_once(
-                    "⚠️ 插件路由加载失败（worker）：该插件的 HTTP 路由将不可用（不影响其余服务）。建议：请检查插件版本/依赖，并查看 traceback 定位具体原因。",
-                    key=f"plugin_router_include_failed_worker:{prefix}",
-                    前缀=prefix,
-                    exc_info=True,
-                )
+            if getattr(spec, "api_only", True) is False:
+                _include_plugin_router_or_raise(app=app, spec=spec, worker_mode=True)
 
     return app

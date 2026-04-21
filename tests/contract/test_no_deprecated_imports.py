@@ -62,6 +62,8 @@ DEPRECATED_BOOTSTRAP_MODULES = {
     "core.bootstrap_wiring",
 }
 
+ALL_DEPRECATED_MODULES = DEPRECATED_MODULES | DEPRECATED_BOOTSTRAP_MODULES
+
 
 def _project_relative_string(path: Path) -> str | None:
     try:
@@ -95,86 +97,125 @@ def get_all_python_files() -> Generator[Path, None, None]:
         yield p
 
 
+def _read_file_content(filepath: Path) -> tuple[str | None, list[str]]:
+    try:
+        return filepath.read_text(encoding="utf-8", errors="ignore"), []
+    except Exception as exc:
+        return None, [f"Could not read file: {exc}"]
+
+
+def _parse_python_source(content: str, filepath: Path) -> tuple[ast.AST | None, list[str]]:
+    try:
+        return ast.parse(content, filename=str(filepath)), []
+    except SyntaxError as exc:
+        return None, [f"Could not parse file: {exc.msg} (line {exc.lineno})"]
+
+
+def _relative_import_prefix(filepath: Path, level: int) -> list[str]:
+    rel_str = _project_relative_string(filepath)
+    if rel_str is None:
+        return []
+
+    package_parts = list(Path(rel_str).with_suffix("").parts[:-1])
+    parent_count = len(package_parts) - level + 1
+    if parent_count <= 0:
+        return []
+
+    return package_parts[:parent_count]
+
+
+def _resolve_import_from_modules(filepath: Path, node: ast.ImportFrom) -> list[str]:
+    if node.level == 0:
+        if node.module:
+            resolved = [node.module]
+            resolved.extend(f"{node.module}.{alias.name}" for alias in node.names if alias.name != "*")
+            return resolved
+        return [alias.name for alias in node.names]
+
+    resolved_prefix = _relative_import_prefix(filepath, node.level)
+    if not resolved_prefix:
+        return []
+
+    if node.module:
+        return [".".join(resolved_prefix + node.module.split("."))]
+
+    return [".".join(resolved_prefix + alias.name.split(".")) for alias in node.names]
+
+
+def _extract_string_literal(node: ast.AST | None) -> str | None:
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return node.value
+    return None
+
+
+def _get_dynamic_import_target(node: ast.Call) -> str | None:
+    if not node.args:
+        return None
+
+    first_arg = _extract_string_literal(node.args[0])
+    if first_arg is None:
+        return None
+
+    if isinstance(node.func, ast.Name) and node.func.id == "__import__":
+        return first_arg
+
+    if isinstance(node.func, ast.Attribute):
+        if isinstance(node.func.value, ast.Name) and node.func.value.id == "importlib" and node.func.attr == "import_module":
+            return first_arg
+    return None
+
+
+def _iter_import_targets(filepath: Path, tree: ast.AST) -> Generator[tuple[str, int], None, None]:
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                yield alias.name, node.lineno
+            continue
+
+        if isinstance(node, ast.ImportFrom):
+            for module_name in _resolve_import_from_modules(filepath, node):
+                yield module_name, node.lineno
+            continue
+
+        if isinstance(node, ast.Call):
+            module_name = _get_dynamic_import_target(node)
+            if module_name:
+                yield module_name, node.lineno
+
+
+def _build_violation_message(module_name: str, lineno: int, lines: list[str]) -> str:
+    source_line = lines[lineno - 1].strip() if 0 < lineno <= len(lines) else module_name
+    return f"Line {lineno}: {source_line} [{module_name}]"
+
+
+def _collect_deprecated_import_violations(
+    filepath: Path,
+    tree: ast.AST,
+    lines: list[str],
+) -> list[str]:
+    return [
+        _build_violation_message(module_name, lineno, lines)
+        for module_name, lineno in _iter_import_targets(filepath, tree)
+        if module_name in ALL_DEPRECATED_MODULES
+    ]
+
+
 def check_file_for_deprecated_imports(filepath: Path) -> list[str]:
     """Check a file for deprecated imports and return list of violations."""
     if _is_excluded_path(filepath):
         return []
 
-    try:
-        content = filepath.read_text(encoding="utf-8", errors="ignore")
-    except Exception as e:
-        return [f"Could not read file: {e}"]
+    content, read_errors = _read_file_content(filepath)
+    if read_errors:
+        return read_errors
 
-    try:
-        tree = ast.parse(content, filename=str(filepath))
-    except SyntaxError as e:
-        return [f"Could not parse file: {e.msg} (line {e.lineno})"]
+    assert content is not None
+    tree, parse_errors = _parse_python_source(content, filepath)
+    if parse_errors:
+        return parse_errors
 
-    violations: list[str] = []
-    lines = content.splitlines()
-
-    def record_if_deprecated(module_name: str | None, lineno: int) -> None:
-        if not module_name:
-            return
-        if module_name in DEPRECATED_MODULES or module_name in DEPRECATED_BOOTSTRAP_MODULES:
-            source_line = lines[lineno - 1].strip() if 0 < lineno <= len(lines) else module_name
-            violations.append(f"Line {lineno}: {source_line} [{module_name}]")
-
-    def resolve_import_from_modules(node: ast.ImportFrom) -> list[str]:
-        if node.level == 0:
-            if node.module:
-                return [node.module]
-            return [alias.name for alias in node.names]
-
-        rel_str = _project_relative_string(filepath)
-        if rel_str is None:
-            return []
-
-        package_parts = list(Path(rel_str).with_suffix("").parts[:-1])
-        parent_count = len(package_parts) - node.level + 1
-        if parent_count <= 0:
-            return []
-
-        resolved_prefix = package_parts[:parent_count]
-        if node.module:
-            return [".".join(resolved_prefix + node.module.split("."))]
-
-        return [".".join(resolved_prefix + alias.name.split(".")) for alias in node.names]
-
-    def extract_string_literal(node: ast.AST | None) -> str | None:
-        if isinstance(node, ast.Constant) and isinstance(node.value, str):
-            return node.value
-        return None
-
-    def get_dynamic_import_target(node: ast.Call) -> str | None:
-        if not node.args:
-            return None
-
-        first_arg = extract_string_literal(node.args[0])
-        if first_arg is None:
-            return None
-
-        if isinstance(node.func, ast.Attribute):
-            if isinstance(node.func.value, ast.Name) and node.func.value.id == "importlib" and node.func.attr == "import_module":
-                return first_arg
-            return None
-
-        if isinstance(node.func, ast.Name) and node.func.id == "__import__":
-            return first_arg
-
-        return None
-
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Import):
-            for alias in node.names:
-                record_if_deprecated(alias.name, node.lineno)
-        elif isinstance(node, ast.ImportFrom):
-            for module_name in resolve_import_from_modules(node):
-                record_if_deprecated(module_name, node.lineno)
-        elif isinstance(node, ast.Call):
-            record_if_deprecated(get_dynamic_import_target(node), node.lineno)
-
-    return violations
+    assert tree is not None
+    return _collect_deprecated_import_violations(filepath, tree, content.splitlines())
 
 
 # Collect all Python files for parametrization
@@ -256,6 +297,28 @@ def test_core_deprecated_imports_are_detected(tmp_path: Path, statement: str):
     violations = check_file_for_deprecated_imports(sample)
 
     assert len(violations) == 1
+
+
+@pytest.mark.parametrize(
+    ("statement", "expected_module"),
+    [
+        ("from notifier import models\n", "notifier.models"),
+        ("from core import logging_setup\n", "core.logging_setup"),
+    ],
+)
+def test_absolute_import_from_deprecated_modules_are_detected(
+    tmp_path: Path,
+    statement: str,
+    expected_module: str,
+):
+    """绝对 ImportFrom 形式的旧 shim 入口也应被 guardrail 抓住。"""
+    sample = tmp_path / "deprecated_absolute_import_from.py"
+    sample.write_text(statement, encoding="utf-8")
+
+    violations = check_file_for_deprecated_imports(sample)
+
+    assert len(violations) == 1
+    assert expected_module in violations[0]
 
 
 @pytest.mark.parametrize(

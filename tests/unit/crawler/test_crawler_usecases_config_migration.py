@@ -5,14 +5,47 @@ from types import SimpleNamespace
 import pytest
 
 from crawler import config as crawler_config
+from services.crawler import admin_runtime_snapshot as crawler_admin_runtime_snapshot
 from services.crawler import usecases as crawler_usecases
+
+
+def _patch_public_runtime_boundary(
+    monkeypatch,
+    *,
+    read_overrides=lambda: {},
+    write_overrides=lambda _payload: None,
+    deep_merge=None,
+    sanitize_ui_config_tree=None,
+    default_config_from_env=None,
+    build_ui_config=None,
+) -> None:
+    monkeypatch.setattr(
+        crawler_usecases,
+        "overrides_store",
+        lambda: SimpleNamespace(
+            read=read_overrides,
+            write=write_overrides,
+            deep_merge=deep_merge or crawler_admin_runtime_snapshot.deep_merge,
+            sanitize_ui_config_tree=sanitize_ui_config_tree or crawler_admin_runtime_snapshot.sanitize_ui_config_tree,
+            default_config_from_env=default_config_from_env or crawler_admin_runtime_snapshot.default_config_from_env,
+            build_ui_config=build_ui_config or (lambda: {}),
+        ),
+    )
 
 
 def test_default_ui_config_exposes_web_access_block(monkeypatch) -> None:
     monkeypatch.setenv("CRAWLER_WEB_ACCESS_TIMEOUT_S", "17")
     monkeypatch.setenv("CRAWLER_BROWSER_TYPE", "firefox")
+    monkeypatch.setattr(
+        crawler_config,
+        "load_crawler_config",
+        lambda: SimpleNamespace(
+            web_access_timeout_s=17.0,
+            browser_type="firefox",
+        ),
+    )
 
-    cfg = crawler_usecases._default_config_from_env()
+    cfg = crawler_usecases.overrides_store().default_config_from_env()
 
     assert "web_access" in cfg["crawler"]
     assert cfg["crawler"]["web_access"]["timeout_s"] == 17.0
@@ -20,10 +53,9 @@ def test_default_ui_config_exposes_web_access_block(monkeypatch) -> None:
 
 
 def test_load_ui_config_keeps_only_web_access_override_block(monkeypatch) -> None:
-    monkeypatch.setattr(
-        crawler_usecases,
-        "_read_overrides",
-        lambda: {"crawler": {"web_access": {"timeout_s": 19.0, "preheat_enabled": True}}},
+    _patch_public_runtime_boundary(
+        monkeypatch,
+        build_ui_config=lambda: {"crawler": {"web_access": {"timeout_s": 19.0, "preheat_enabled": True}}},
     )
 
     cfg = crawler_usecases._load_ui_config()
@@ -52,10 +84,9 @@ async def test_status_returns_web_access_block_from_page_service_report(monkeypa
     )
     uc = crawler_usecases.CrawlerAdminUsecase(request)
 
-    monkeypatch.setattr(
-        crawler_usecases,
-        "_load_ui_config",
-        lambda: {
+    _patch_public_runtime_boundary(
+        monkeypatch,
+        build_ui_config=lambda: {
             "crawler": {
                 "enabled": True,
                 "web_access": {
@@ -120,12 +151,12 @@ async def test_config_update_writes_web_access_patch_as_is(monkeypatch) -> None:
     uc = crawler_usecases.CrawlerAdminUsecase(request)
     written: dict[str, object] = {}
 
-    monkeypatch.setattr(crawler_usecases, "_read_overrides", lambda: {})
-    monkeypatch.setattr(crawler_usecases, "_write_overrides", lambda payload: written.update(payload))
-    monkeypatch.setattr(
-        crawler_usecases,
-        "_load_ui_config",
-        lambda: {
+    _patch_public_runtime_boundary(
+        monkeypatch,
+        read_overrides=lambda: {},
+        write_overrides=lambda payload: written.update(payload),
+        default_config_from_env=lambda: {"crawler": {}, "browser": {}},
+        build_ui_config=lambda: {
             "crawler": {
                 "web_access": {
                     "timeout_s": 19.0,
@@ -157,9 +188,13 @@ async def test_config_update_preserves_public_keys(monkeypatch) -> None:
     uc = crawler_usecases.CrawlerAdminUsecase(request)
     written: dict[str, object] = {}
 
-    monkeypatch.setattr(crawler_usecases, "_read_overrides", lambda: {})
-    monkeypatch.setattr(crawler_usecases, "_write_overrides", lambda payload: written.update(payload))
-    monkeypatch.setattr(crawler_usecases, "_load_ui_config", lambda: {"browser": {"type": "firefox"}})
+    _patch_public_runtime_boundary(
+        monkeypatch,
+        read_overrides=lambda: {},
+        write_overrides=lambda payload: written.update(payload),
+        default_config_from_env=lambda: {"crawler": {}, "browser": {}},
+        build_ui_config=lambda: {"browser": {"type": "firefox"}},
+    )
 
     resp = await uc.config_update({"browser": {"type": "firefox"}})
 
@@ -176,12 +211,12 @@ async def test_config_update_drops_legacy_browser_backend_override(monkeypatch) 
     uc = crawler_usecases.CrawlerAdminUsecase(request)
     written: dict[str, object] = {}
 
-    monkeypatch.setattr(crawler_usecases, "_read_overrides", lambda: {"browser": {"backend": "playwright_chromium"}})
-    monkeypatch.setattr(crawler_usecases, "_write_overrides", lambda payload: written.update(payload))
-    monkeypatch.setattr(
-        crawler_usecases,
-        "_load_ui_config",
-        lambda: {
+    _patch_public_runtime_boundary(
+        monkeypatch,
+        read_overrides=lambda: {"browser": {"backend": "playwright_chromium"}},
+        write_overrides=lambda payload: written.update(payload),
+        default_config_from_env=lambda: {"crawler": {}, "browser": {}},
+        build_ui_config=lambda: {
             "crawler": {"web_access": {"timeout_s": 25.0}},
             "browser": {"type": "chromium"},
         },
