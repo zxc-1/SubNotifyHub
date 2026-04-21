@@ -49,7 +49,6 @@ from services.crawler.status_query_handlers import (
 )
 from services.crawler.usecase_deps import (
     CrawlerConfigHandlerDeps,
-    CrawlerDeliveryHandlerDeps,
     CrawlerHomeHandlerDeps,
     CrawlerQueryHandlerDeps,
     CrawlerRouteDeps,
@@ -64,26 +63,6 @@ biz = get_biz_logger(__name__)
 
 _as_float = as_float
 _as_int = as_int
-
-def _read_overrides() -> dict[str, Any]:
-    return overrides_store().read()
-
-
-def _write_overrides(payload: dict[str, Any]) -> None:
-    overrides_store().write(payload)
-
-
-def _deep_merge(base: dict[str, Any], patch: dict[str, Any]) -> dict[str, Any]:
-    return overrides_store().deep_merge(base, patch)
-
-
-def _default_config_from_env() -> dict[str, Any]:
-    return overrides_store().default_config_from_env()
-
-
-def _sanitize_ui_config_tree(cfg: dict[str, Any]) -> dict[str, Any]:
-    return overrides_store().sanitize_ui_config_tree(cfg)
-
 
 _HOME_CACHE: dict[str, tuple[float, dict[str, Any]]] = {}
 _HOME_CACHE_TTL_S = 60
@@ -325,13 +304,6 @@ class CrawlerAdminUsecase:
 
     def _route_deps(self) -> CrawlerRouteDeps:
         return CrawlerRouteDeps(context=self._handler_context())
-
-    def _delivery_handler_deps(self) -> CrawlerDeliveryHandlerDeps:
-        return CrawlerDeliveryHandlerDeps(
-            route=self._route_deps(),
-            delivery_tasks_table_exists=self._delivery_tasks_table_exists,
-            parse_item_id=self._parse_item_id,
-        )
 
     def _home_handler_deps(self) -> CrawlerHomeHandlerDeps:
         return CrawlerHomeHandlerDeps(

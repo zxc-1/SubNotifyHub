@@ -22,20 +22,6 @@ class CrawlerRouteDeps:
 
 
 @dataclass(slots=True)
-class CrawlerDeliveryHandlerDeps:
-    route: CrawlerRouteDeps
-    delivery_tasks_table_exists: Callable[[Any], Any]
-    parse_item_id: Callable[[Any], int]
-
-    def as_kwargs(self) -> dict[str, Any]:
-        return {
-            **self.route.as_kwargs(),
-            "delivery_tasks_table_exists": self.delivery_tasks_table_exists,
-            "parse_item_id": self.parse_item_id,
-        }
-
-
-@dataclass(slots=True)
 class CrawlerHomeHandlerDeps:
     route: CrawlerRouteDeps
     now_ts: Callable[[], float]

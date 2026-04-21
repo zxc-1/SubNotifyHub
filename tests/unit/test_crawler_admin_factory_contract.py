@@ -25,3 +25,15 @@ def test_crawler_usecases_builds_typed_dep_objects_instead_of_raw_dicts() -> Non
     assert "def _config_handler_deps(self) -> dict[str, Any]" not in source
     assert "def _query_handler_deps(self) -> dict[str, Any]" not in source
     assert "def _run_query_handler_deps(self) -> dict[str, Any]" not in source
+
+
+def test_crawler_usecases_does_not_keep_runtime_wrapper_helpers_or_dead_delivery_deps() -> None:
+    source = Path("services/crawler/usecases.py").read_text(encoding="utf-8")
+
+    assert "def _read_overrides(" not in source
+    assert "def _write_overrides(" not in source
+    assert "def _deep_merge(" not in source
+    assert "def _default_config_from_env(" not in source
+    assert "def _sanitize_ui_config_tree(" not in source
+    assert "def _delivery_handler_deps(" not in source
+    assert "CrawlerDeliveryHandlerDeps" not in source
