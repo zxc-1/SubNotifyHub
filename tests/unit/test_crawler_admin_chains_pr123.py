@@ -148,7 +148,6 @@ def test_plans_crud_apply_and_run_once_chain(client: TestClient, monkeypatch):
 
     # --- list plans (ensure default plan + list) ---
     import crawler.plans.store as plan_store
-    import services.crawler.usecases as uc
 
     calls: dict[str, Any] = {"ensure_default_plan": 0, "write_overrides": None}
 

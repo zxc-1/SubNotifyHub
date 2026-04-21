@@ -1,10 +1,9 @@
 from __future__ import annotations
 
 import json
-from inspect import isawaitable
 from typing import Any
 
-from fastapi import HTTPException, Request
+from fastapi import Request
 
 from core.env_utils import env_str
 from core.exceptions.base import ExternalServiceError
@@ -12,11 +11,9 @@ from core.logging import get_biz_logger
 from core.suppress import suppress
 from core.time_utils import utc_now
 from services.crawler import admin_runtime_snapshot as crawler_admin_runtime_snapshot
-from services.crawler import runtime_bootstrap as crawler_runtime_bootstrap
 from services.crawler.admin_runtime_snapshot import (
     as_float,
     as_int,
-    build_ui_config,
     overrides_store,
     query_db_health,
 )
@@ -50,6 +47,10 @@ from services.crawler.status_query_handlers import (
 from services.crawler.status_query_handlers import (
     query_subscription_status as _query_subscription_status,
 )
+from services.crawler.usecase_response import resp_err as _resp_err
+from services.crawler.usecase_response import resp_ok as _resp_ok
+from services.crawler.usecase_runtime import get_pool as _get_pool
+from services.crawler.usecase_runtime import maybe_await as _maybe_await
 
 biz = get_biz_logger(__name__)
 
@@ -74,19 +75,6 @@ def _default_config_from_env() -> dict[str, Any]:
 
 def _sanitize_ui_config_tree(cfg: dict[str, Any]) -> dict[str, Any]:
     return overrides_store().sanitize_ui_config_tree(cfg)
-
-
-def _resp_ok(data: Any = None, *, meta: dict[str, Any] | None = None) -> dict[str, Any]:
-    return {"ok": True, "data": data, "meta": meta or {}, "error": None}
-
-
-def _resp_err(code: str, message: str = "", *, meta: dict[str, Any] | None = None, details: Any = None) -> dict[str, Any]:
-    return {
-        "ok": False,
-        "data": None,
-        "meta": meta or {},
-        "error": {"code": code, "message": message or code, "details": details},
-    }
 
 
 _HOME_CACHE: dict[str, tuple[float, dict[str, Any]]] = {}
@@ -127,18 +115,6 @@ def _load_crawler_config_snapshot_alias():
 
 # 保留 usecases 模块上的 monkeypatch seam，同时把真实 owner 下沉到 admin_runtime_snapshot。
 load_crawler_config_snapshot = _load_crawler_config_snapshot_alias
-
-
-async def _get_pool(request: Request):
-    bootstrap = crawler_runtime_bootstrap.build_crawler_runtime_bootstrap()
-    try:
-        return await bootstrap.get_pool(request=request)
-    except crawler_runtime_bootstrap.CrawlerRuntimeNotReadyError as e:
-        raise HTTPException(status_code=503, detail={"error": "crawler DB pool not ready", "hint": e.hint}) from e
-
-
-async def _maybe_await(value: Any) -> Any:
-    return await value if isawaitable(value) else value
 
 
 async def _pool_table_exists(pool: Any, *, schema: str, table: str) -> bool:
