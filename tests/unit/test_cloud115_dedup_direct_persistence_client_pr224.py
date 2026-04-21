@@ -14,27 +14,25 @@ def _make_package(name: str) -> ModuleType:
     return module
 
 
-def _load_dedup_with_live_persistence_and_client(monkeypatch) -> tuple[ModuleType, list[tuple[str, object]]]:
-    sys_modules = __import__("sys").modules
-    events: list[tuple[str, object]] = []
+def _make_module(name: str, **attrs: object) -> ModuleType:
+    module = ModuleType(name)
+    for attr_name, attr_value in attrs.items():
+        setattr(module, attr_name, attr_value)
+    return module
 
-    core_pkg = _make_package("core")
-    integrations_pkg = _make_package("integrations")
-    integrations_cloud115_pkg = _make_package("integrations.cloud115")
-    tg_bot_pkg = _make_package("tg_bot")
-    common_pkg = _make_package("tg_bot.common")
-    callbacks_pkg = _make_package("tg_bot.callbacks")
-    features_pkg = _make_package("tg_bot.features")
-    cloud115_pkg = _make_package("tg_bot.features.cloud115")
-    ports_pkg = _make_package("ports")
 
-    logging_module = ModuleType("core.logging")
-    logging_module.get_biz_logger = lambda _name: SimpleNamespace(
-        warn_once=lambda *args, **kwargs: None,
-        detail=lambda *args, **kwargs: None,
-        ok=lambda *args, **kwargs: None,
+def _make_logging_module() -> ModuleType:
+    return _make_module(
+        "core.logging",
+        get_biz_logger=lambda _name: SimpleNamespace(
+            warn_once=lambda *args, **kwargs: None,
+            detail=lambda *args, **kwargs: None,
+            ok=lambda *args, **kwargs: None,
+        ),
     )
 
+
+def _make_callback_guard_module() -> ModuleType:
     callback_guard_module = ModuleType("tg_bot.common.callback_guard")
 
     class _Guard:
@@ -45,7 +43,10 @@ def _load_dedup_with_live_persistence_and_client(monkeypatch) -> tuple[ModuleTyp
             return False
 
     callback_guard_module.CALLBACK_GUARD = SimpleNamespace(guard=lambda *args, **kwargs: _Guard())
+    return callback_guard_module
 
+
+def _make_flow_types_module() -> ModuleType:
     flow_types_module = ModuleType("tg_bot.features.cloud115.flow_types")
 
     class _Cloud115DupCallbackContext:
@@ -53,15 +54,10 @@ def _load_dedup_with_live_persistence_and_client(monkeypatch) -> tuple[ModuleTyp
             self.__dict__.update(kwargs)
 
     flow_types_module.Cloud115DupCallbackContext = _Cloud115DupCallbackContext
+    return flow_types_module
 
-    stale_service = ModuleType("stale_service")
-    stale_service._DUP_CB_PREFIX = "package-stale-dup:"
 
-    live_service = ModuleType("tg_bot.features.cloud115.service")
-    live_service._DUP_CB_PREFIX = "service-stale-dup:"
-    live_service.tg_answer_callback = lambda *_args, **_kwargs: None
-    live_service.tg_edit_message_kb = lambda *_args, **_kwargs: None
-
+def _make_tg_bot_api_module(events: list[tuple[str, object]]) -> ModuleType:
     tg_bot_api = ModuleType("ports.tg_bot_api")
 
     async def _answer_callback(*args):  # type: ignore[no-untyped-def]
@@ -84,31 +80,24 @@ def _load_dedup_with_live_persistence_and_client(monkeypatch) -> tuple[ModuleTyp
 
     tg_bot_api.tg_answer_callback = _answer_callback
     tg_bot_api.tg_edit_message_kb = _edit_message_kb
+    return tg_bot_api
 
-    prefixes_module = ModuleType("tg_bot.callbacks.prefixes")
-    prefixes_module.CBPrefix = SimpleNamespace(C115_DUP="live-dup:")
 
-    extract_module = ModuleType("tg_bot.features.cloud115.extract")
-    extract_module._offline_title_and_brief = lambda url: ("live-title", f"live:{url}")
-    extract_module._extract_task_hint_from_resp = lambda _response: "任务 7"
+def _make_offline_table_module(events: list[tuple[str, object]]) -> ModuleType:
+    return _make_module(
+        "tg_bot.storage.tables.offline",
+        get_pending_offline_dup=lambda token: {
+            "chat_id": 11,
+            "user_id": 33,
+            "url": "magnet:?xt=urn:btih:demo",
+            "cnt": 4,
+            "wp_path_id": None,
+        },
+        delete_pending_offline_dup=lambda token: events.append(("delete-pending", token)),
+    )
 
-    templates_module = ModuleType("tg_bot.features.cloud115.templates")
-    templates_module._copy_link_kb = lambda url, chat_id, user_id: {"inline_keyboard": [[{"text": f"{chat_id}:{user_id}", "callback_data": url}]]}
-    templates_module._render_magnet_receipt_card = lambda **kwargs: f"{kwargs['top1']}|{kwargs['top2']}|{kwargs['title_or_guess']}"
 
-    offline_submit_resp_module = ModuleType("tg_bot.features.cloud115.offline_submit_resp")
-    offline_submit_resp_module.extract_title_from_resp = lambda _response: "响应标题"
-
-    offline_table_module = ModuleType("tg_bot.storage.tables.offline")
-    offline_table_module.get_pending_offline_dup = lambda token: {
-        "chat_id": 11,
-        "user_id": 33,
-        "url": "magnet:?xt=urn:btih:demo",
-        "cnt": 4,
-        "wp_path_id": None,
-    }
-    offline_table_module.delete_pending_offline_dup = lambda token: events.append(("delete-pending", token))
-
+def _make_live_persistence_module(events: list[tuple[str, object]]) -> ModuleType:
     live_persistence = ModuleType("tg_bot.features.cloud115.persistence")
 
     def _current_cookie():
@@ -121,7 +110,10 @@ def _load_dedup_with_live_persistence_and_client(monkeypatch) -> tuple[ModuleTyp
 
     live_persistence.current_cloud115_cookie = _current_cookie
     live_persistence._cloud115_resolve_wp_path_id = _resolve_wp_path_id
+    return live_persistence
 
+
+def _make_client_module(events: list[tuple[str, object]]) -> ModuleType:
     client_module = ModuleType("integrations.cloud115.client")
 
     class _LiveCloud115Client:
@@ -137,42 +129,81 @@ def _load_dedup_with_live_persistence_and_client(monkeypatch) -> tuple[ModuleTyp
             return None
 
     client_module.Cloud115Client = _LiveCloud115Client
+    return client_module
 
+
+def _make_dedup_module() -> ModuleType:
     dedup = ModuleType("tg_bot.features.cloud115.dedup")
     dedup.__file__ = str(DEDUP_PATH)
     dedup.__package__ = "tg_bot.features.cloud115"
+    return dedup
 
-    for name, module in {
-        "core": core_pkg,
-        "core.logging": logging_module,
-        "integrations": integrations_pkg,
-        "integrations.cloud115": integrations_cloud115_pkg,
-        "integrations.cloud115.client": client_module,
-        "tg_bot": tg_bot_pkg,
-        "tg_bot.storage": _make_package("tg_bot.storage"),
-        "tg_bot.storage.tables": _make_package("tg_bot.storage.tables"),
-        "tg_bot.storage.tables.offline": offline_table_module,
-        "tg_bot.common": common_pkg,
-        "tg_bot.common.callback_guard": callback_guard_module,
-        "tg_bot.callbacks": callbacks_pkg,
-        "tg_bot.callbacks.prefixes": prefixes_module,
-        "tg_bot.features": features_pkg,
-        "tg_bot.features.cloud115": cloud115_pkg,
-        "tg_bot.features.cloud115.flow_types": flow_types_module,
-        "tg_bot.features.cloud115.service": live_service,
-        "tg_bot.features.cloud115.extract": extract_module,
-        "tg_bot.features.cloud115.templates": templates_module,
-        "tg_bot.features.cloud115.offline_submit_resp": offline_submit_resp_module,
-        "tg_bot.features.cloud115.persistence": live_persistence,
-        "tg_bot.features.cloud115.dedup": dedup,
-        "ports": ports_pkg,
-        "ports.tg_bot_api": tg_bot_api,
-    }.items():
-        monkeypatch.setitem(sys_modules, name, module)
 
-    cloud115_pkg.service = stale_service
+def _build_dedup_test_modules(events: list[tuple[str, object]]) -> dict[str, ModuleType]:
+    cloud115_pkg = _make_package("tg_bot.features.cloud115")
+    cloud115_pkg.service = _make_module("stale_service", _DUP_CB_PREFIX="package-stale-dup:")
     cloud115_pkg.persistence = ModuleType("stale_persistence_alias")
 
+    return {
+        "core": _make_package("core"),
+        "core.logging": _make_logging_module(),
+        "integrations": _make_package("integrations"),
+        "integrations.cloud115": _make_package("integrations.cloud115"),
+        "integrations.cloud115.client": _make_client_module(events),
+        "tg_bot": _make_package("tg_bot"),
+        "tg_bot.storage": _make_package("tg_bot.storage"),
+        "tg_bot.storage.tables": _make_package("tg_bot.storage.tables"),
+        "tg_bot.storage.tables.offline": _make_offline_table_module(events),
+        "tg_bot.common": _make_package("tg_bot.common"),
+        "tg_bot.common.callback_guard": _make_callback_guard_module(),
+        "tg_bot.callbacks": _make_package("tg_bot.callbacks"),
+        "tg_bot.callbacks.prefixes": _make_module(
+            "tg_bot.callbacks.prefixes",
+            CBPrefix=SimpleNamespace(C115_DUP="live-dup:"),
+        ),
+        "tg_bot.features": _make_package("tg_bot.features"),
+        "tg_bot.features.cloud115": cloud115_pkg,
+        "tg_bot.features.cloud115.flow_types": _make_flow_types_module(),
+        "tg_bot.features.cloud115.service": _make_module(
+            "tg_bot.features.cloud115.service",
+            _DUP_CB_PREFIX="service-stale-dup:",
+            tg_answer_callback=lambda *_args, **_kwargs: None,
+            tg_edit_message_kb=lambda *_args, **_kwargs: None,
+        ),
+        "tg_bot.features.cloud115.extract": _make_module(
+            "tg_bot.features.cloud115.extract",
+            _offline_title_and_brief=lambda url: ("live-title", f"live:{url}"),
+            _extract_task_hint_from_resp=lambda _response: "任务 7",
+        ),
+        "tg_bot.features.cloud115.templates": _make_module(
+            "tg_bot.features.cloud115.templates",
+            _copy_link_kb=lambda url, chat_id, user_id: {
+                "inline_keyboard": [[{"text": f"{chat_id}:{user_id}", "callback_data": url}]]
+            },
+            _render_magnet_receipt_card=lambda **kwargs: f"{kwargs['top1']}|{kwargs['top2']}|{kwargs['title_or_guess']}",
+        ),
+        "tg_bot.features.cloud115.offline_submit_resp": _make_module(
+            "tg_bot.features.cloud115.offline_submit_resp",
+            extract_title_from_resp=lambda _response: "响应标题",
+        ),
+        "tg_bot.features.cloud115.persistence": _make_live_persistence_module(events),
+        "tg_bot.features.cloud115.dedup": _make_dedup_module(),
+        "ports": _make_package("ports"),
+        "ports.tg_bot_api": _make_tg_bot_api_module(events),
+    }
+
+
+def _install_modules(monkeypatch, modules: dict[str, ModuleType]) -> None:
+    sys_modules = __import__("sys").modules
+    for name, module in modules.items():
+        monkeypatch.setitem(sys_modules, name, module)
+
+
+def _load_dedup_with_live_persistence_and_client(monkeypatch) -> tuple[ModuleType, list[tuple[str, object]]]:
+    events: list[tuple[str, object]] = []
+    modules = _build_dedup_test_modules(events)
+    dedup = modules["tg_bot.features.cloud115.dedup"]
+    _install_modules(monkeypatch, modules)
     exec(compile(DEDUP_PATH.read_text(encoding="utf-8"), str(DEDUP_PATH), "exec"), dedup.__dict__)
     return dedup, events
 

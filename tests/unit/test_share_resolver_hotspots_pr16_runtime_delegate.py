@@ -8,42 +8,19 @@ from tests.helpers.share_resolver_builders import build_autopick_context_payload
 from tests.unit.share_resolver_hotspots_pr16_support import _get_function_source, _read_source
 
 
-@pytest.mark.asyncio
-async def test_integration_resolve_share_to_tmdb_optimized_uses_shared_hint_pack_state_parser(
+def _install_integration_support_stubs(
     monkeypatch: pytest.MonkeyPatch,
+    integration_support: Any,
+    seen: dict[str, Any],
+    marker: Any,
 ) -> None:
-    import application.usecases.share_resolver.integration_support as integration_support
-    from application.usecases.share_resolver import integration
-    from application.usecases.share_resolver.flow_types import HintPackState
-
-    seen: dict[str, Any] = {}
-    marker = HintPackState(
-        hints_main=["shared-main"],
-        hints_msg=["shared-msg"],
-        q_title="共享标题",
-        q_year=2025,
-        standard_rate=0.75,
-        episode_set=[1, 2, 3],
-        count_mismatch=True,
-        share_title="共享分享标题",
-        filename="shared-file.mkv",
-        video_samples=["shared-1.mkv", "shared-2.mkv"],
-    )
-
-    def _fake_hint_pack_state_from_payload(payload: dict[str, Any]) -> HintPackState:
-        seen["payload"] = payload
-        return marker
-
     class _MarkerContext:
         def to_dict(self) -> dict[str, Any]:
             return {"context": "shared-state"}
 
-    monkeypatch.setattr(
-        integration_support,
-        "hint_pack_state_from_payload",
-        _fake_hint_pack_state_from_payload,
-        raising=False,
-    )
+    def _fake_hint_pack_state_from_payload(payload: dict[str, Any]) -> Any:
+        seen["payload"] = payload
+        return marker
 
     def _fake_compute_evidence_level(**kwargs: Any) -> tuple[int, str]:
         seen["evidence_kwargs"] = kwargs
@@ -73,42 +50,13 @@ async def test_integration_resolve_share_to_tmdb_optimized_uses_shared_hint_pack
         seen["ctx_dict"] = ctx_dict
         return _MarkerContext()
 
-    monkeypatch.setattr(
-        integration_support,
-        "compute_evidence_level",
-        _fake_compute_evidence_level,
-        raising=False,
-    )
-    monkeypatch.setattr(
-        integration_support,
-        "detect_multi_season_markers",
-        _fake_detect_multi_season_markers,
-        raising=False,
-    )
-    monkeypatch.setattr(
-        integration_support,
-        "detect_mixed_content",
-        _fake_detect_mixed_content,
-        raising=False,
-    )
-    monkeypatch.setattr(
-        integration_support,
-        "detect_part_markers",
-        _fake_detect_part_markers,
-        raising=False,
-    )
-    monkeypatch.setattr(
-        integration_support,
-        "compute_collision_risk",
-        _fake_compute_collision_risk,
-        raising=False,
-    )
-    monkeypatch.setattr(
-        integration_support,
-        "detect_bilingual_evidence",
-        _fake_detect_bilingual_evidence,
-        raising=False,
-    )
+    monkeypatch.setattr(integration_support, "hint_pack_state_from_payload", _fake_hint_pack_state_from_payload, raising=False)
+    monkeypatch.setattr(integration_support, "compute_evidence_level", _fake_compute_evidence_level, raising=False)
+    monkeypatch.setattr(integration_support, "detect_multi_season_markers", _fake_detect_multi_season_markers, raising=False)
+    monkeypatch.setattr(integration_support, "detect_mixed_content", _fake_detect_mixed_content, raising=False)
+    monkeypatch.setattr(integration_support, "detect_part_markers", _fake_detect_part_markers, raising=False)
+    monkeypatch.setattr(integration_support, "compute_collision_risk", _fake_compute_collision_risk, raising=False)
+    monkeypatch.setattr(integration_support, "detect_bilingual_evidence", _fake_detect_bilingual_evidence, raising=False)
     monkeypatch.setattr(
         integration_support,
         "build_autopick_context_from_dict",
@@ -116,24 +64,8 @@ async def test_integration_resolve_share_to_tmdb_optimized_uses_shared_hint_pack
         raising=False,
     )
 
-    result = await integration.resolve_share_to_tmdb_optimized(
-        share_code="demo",
-        receive_code="",
-        hint_pack={
-            "hints_main": ["raw-main"],
-            "hints_msg": ["raw-msg"],
-            "q_title": "原始标题",
-            "q_year": 1999,
-            "share_title": "raw-share",
-            "filename": "raw-file.mkv",
-            "standard_rate": 0.1,
-            "episode_set": [9],
-            "count_mismatch": False,
-            "video_samples": ["raw-1.mkv"],
-        },
-        debug_mode=False,
-    )
 
+def _assert_integration_support_seen(seen: dict[str, Any], result: dict[str, Any]) -> None:
     assert result["context"] == {"context": "shared-state"}
     assert seen["payload"] == {
         "hints_main": ["raw-main"],
@@ -189,12 +121,155 @@ async def test_integration_resolve_share_to_tmdb_optimized_uses_shared_hint_pack
     )
 
 
-def test_decide_and_decision_rules_wrappers_use_runtime_module_delegate() -> None:
+def _install_finalize_branch_stubs(
+    monkeypatch: pytest.MonkeyPatch,
+    flow_finalize: Any,
+    seen: dict[str, Any],
+    marker: Any,
+) -> tuple[Any, Any]:
+    def _fake_finalize_branch_state_from_payload(payload: dict[str, Any]) -> Any:
+        seen["payload"] = payload
+        return marker
+
+    async def _fake_finalize_func(**kwargs: Any) -> dict[str, Any]:
+        seen["finalize_kwargs"] = kwargs
+        return {"ok": True, "tmdb_id": 42, "media_type": "tv"}
+
+    def _fake_emit_finish(*_args: Any, **kwargs: Any) -> None:
+        seen["emit_kwargs"] = kwargs
+
+    class _Biz:
+        def step(self, *_args: Any, **kwargs: Any) -> None:
+            seen["biz_step"] = kwargs
+
+    monkeypatch.setattr(
+        flow_finalize,
+        "finalize_branch_state_from_payload",
+        _fake_finalize_branch_state_from_payload,
+        raising=False,
+    )
+    monkeypatch.setattr(flow_finalize, "_emit_finish", _fake_emit_finish, raising=False)
+    return _fake_finalize_func, _Biz()
+
+
+def _build_raw_branch_result() -> dict[str, Any]:
+    return {
+        "kind": "persist",
+        "from_source": "raw-source",
+        "used_title": "raw-title",
+        "used_year": 2001,
+        "used_mt": "movie",
+        "used_season": 9,
+        "cands_all": [],
+        "cands_show": [],
+        "picked": None,
+        "ok_pick": False,
+        "auto_strength": "weak",
+        "decision": "need_manual_pick",
+        "decision_code": "RAW",
+        "note": "raw-note",
+        "finish_tmdb_id": 9,
+        "finish_media_type": "movie",
+    }
+
+
+def _assert_finalize_branch_seen(seen: dict[str, Any], result: dict[str, Any]) -> None:
+    assert seen["payload"] == _build_raw_branch_result()
+    assert seen["biz_step"] == {
+        "i": 7,
+        "total": 7,
+        "已自动选择": True,
+        "自动强度": "strong",
+        "决策": "auto_bind",
+    }
+    assert seen["finalize_kwargs"] == {
+        "from_source": "shared-source",
+        "chat_id": 1,
+        "user_id": 2,
+        "share_url": "https://115.com/s/demo",
+        "share_code": "demo",
+        "receive_code": "pw",
+        "file_sig": "sig-demo",
+        "share_title": "原始分享标题",
+        "filename": "raw.mkv",
+        "hint_name": "raw-hint",
+        "q_title": "原始查询",
+        "q_year": 1999,
+        "used_title": "共享标题",
+        "used_year": 2024,
+        "used_mt": "tv",
+        "used_season": 2,
+        "force_mt": "tv",
+        "evidence_temp_unavailable": True,
+        "evidence_weak": True,
+        "evidence_level": 3,
+        "evidence_level_desc": "L3",
+        "has_msg_hints": True,
+        "decision_trace": [],
+        "cands_all": [{"tmdb_id": 42}],
+        "cands_show": [{"tmdb_id": 42}],
+        "picked": {"tmdb_id": 42, "media_type": "tv"},
+        "ok_pick": True,
+        "auto_strength": "strong",
+        "decision": "auto_bind",
+        "decision_code": "AUTO_BIND_STRONG_EQ",
+    }
+    assert seen["emit_kwargs"] == {
+        "note": "共享收尾说明",
+        "biz": seen["emit_kwargs"]["biz"],
+        "tmdb_id": 42,
+        "media_type": "tv",
+        "decision": "auto_bind",
+        "decision_code": "AUTO_BIND_STRONG_EQ",
+    }
+    assert result == {"ok": True, "tmdb_id": 42, "media_type": "tv"}
+
+
+@pytest.mark.asyncio
+async def test_integration_resolve_share_to_tmdb_optimized_uses_shared_hint_pack_state_parser(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import application.usecases.share_resolver.integration_support as integration_support
+    from application.usecases.share_resolver import integration
+    from application.usecases.share_resolver.flow_types import HintPackState
+
+    seen: dict[str, Any] = {}
+    marker = HintPackState(
+        hints_main=["shared-main"],
+        hints_msg=["shared-msg"],
+        q_title="共享标题",
+        q_year=2025,
+        standard_rate=0.75,
+        episode_set=[1, 2, 3],
+        count_mismatch=True,
+        share_title="共享分享标题",
+        filename="shared-file.mkv",
+        video_samples=["shared-1.mkv", "shared-2.mkv"],
+    )
+    _install_integration_support_stubs(monkeypatch, integration_support, seen, marker)
+
+    result = await integration.resolve_share_to_tmdb_optimized(
+        share_code="demo",
+        receive_code="",
+        hint_pack={
+            "hints_main": ["raw-main"],
+            "hints_msg": ["raw-msg"],
+            "q_title": "原始标题",
+            "q_year": 1999,
+            "share_title": "raw-share",
+            "filename": "raw-file.mkv",
+            "standard_rate": 0.1,
+            "episode_set": [9],
+            "count_mismatch": False,
+            "video_samples": ["raw-1.mkv"],
+        },
+        debug_mode=False,
+    )
+    _assert_integration_support_seen(seen, result)
+
+
+def test_decide_entry_wrappers_use_runtime_module_delegate() -> None:
     decide_source = _read_source("application/usecases/share_resolver/decide.py")
-    decision_rules_source = _read_source("application/usecases/share_resolver/decision_rules.py")
-    decision_policy_source = _read_source("application/usecases/share_resolver/decision_policy.py")
-    decision_ports_source = _read_source("application/usecases/share_resolver/decision_ports.py")
-    decision_result_source = _read_source("application/usecases/share_resolver/decision_result.py")
 
     assert "from . import decision_rules" not in decide_source
     assert 'import_module("application.usecases.share_resolver.decision_rules")' in decide_source
@@ -236,16 +311,10 @@ def test_decide_and_decision_rules_wrappers_use_runtime_module_delegate() -> Non
         "decide_best_candidate",
     )
 
-    assert "from . import decide as decide_module" not in decision_rules_source
-    assert 'import_module("application.usecases.share_resolver.decide")' not in decision_rules_source
-    assert "import_module(" not in decision_rules_source
-    assert "from .decision_policy import (" in decision_rules_source
-    assert "from .decision_ports import _tmdb_matcher" in decision_rules_source
-    assert "from .decision_result import (" in decision_rules_source
-    assert "ok_pick = tmdb_matcher_factory().should_auto_pick(" in _get_function_source(
-        "application/usecases/share_resolver/decision_rules.py",
-        "_run_initial_decision_rules",
-    )
+
+def test_decide_helper_wrappers_forward_to_runtime_module_exports() -> None:
+    decide_source = _read_source("application/usecases/share_resolver/decide.py")
+
     assert "return _decision_rules_module()._build_auto_pick_context(" in _get_function_source(
         "application/usecases/share_resolver/decide.py",
         "_build_auto_pick_context",
@@ -334,15 +403,30 @@ def test_decide_and_decision_rules_wrappers_use_runtime_module_delegate() -> Non
         "application/usecases/share_resolver/decide.py",
         "_resolve_decision_name",
     )
-    assert "def __getattr__(name: str):" in _read_source("application/usecases/share_resolver/decide.py")
-    assert "_DECISION_RULES_EXPORTS" in _read_source("application/usecases/share_resolver/decide.py")
-    assert "_COLLISION_TOKENS = {" not in _read_source("application/usecases/share_resolver/decide.py")
-    assert "class CandidateShim" not in _read_source("application/usecases/share_resolver/decide.py")
-    assert "def _infer_year_from_title(" not in _read_source("application/usecases/share_resolver/decide.py")
-    assert "def _get_coverage(" not in _read_source("application/usecases/share_resolver/decide.py")
-    assert "def _score_eff(" not in _read_source("application/usecases/share_resolver/decide.py")
-    assert "def _is_collision_risky(" not in _read_source("application/usecases/share_resolver/decide.py")
-    assert "class SingleCandidateUpgradeResult" not in _read_source("application/usecases/share_resolver/decide.py")
+    assert "def __getattr__(name: str):" in decide_source
+    assert "_DECISION_RULES_EXPORTS" in decide_source
+    assert "_COLLISION_TOKENS = {" not in decide_source
+    assert "class CandidateShim" not in decide_source
+    assert "def _infer_year_from_title(" not in decide_source
+    assert "def _get_coverage(" not in decide_source
+    assert "def _score_eff(" not in decide_source
+    assert "def _is_collision_risky(" not in decide_source
+    assert "class SingleCandidateUpgradeResult" not in decide_source
+
+
+def test_decision_rules_runtime_module_keeps_owner_boundaries() -> None:
+    decision_rules_source = _read_source("application/usecases/share_resolver/decision_rules.py")
+
+    assert "from . import decide as decide_module" not in decision_rules_source
+    assert 'import_module("application.usecases.share_resolver.decide")' not in decision_rules_source
+    assert "import_module(" not in decision_rules_source
+    assert "from .decision_policy import (" in decision_rules_source
+    assert "from .decision_ports import _tmdb_matcher" in decision_rules_source
+    assert "from .decision_result import (" in decision_rules_source
+    assert "ok_pick = tmdb_matcher_factory().should_auto_pick(" in _get_function_source(
+        "application/usecases/share_resolver/decision_rules.py",
+        "_run_initial_decision_rules",
+    )
     assert "from .decide import logger" not in decision_rules_source
     assert "get_biz_logger_adapter(__name__)" in decision_rules_source
     assert "def _build_auto_pick_context(" not in decision_rules_source
@@ -359,6 +443,13 @@ def test_decide_and_decision_rules_wrappers_use_runtime_module_delegate() -> Non
     assert "def _maybe_enable_weak_single_auto_subscribe(" not in decision_rules_source
     assert "def _resolve_decision_name(" not in decision_rules_source
     assert "def _tmdb_matcher(" not in decision_rules_source
+
+
+def test_runtime_delegate_owner_modules_keep_extracted_implementations() -> None:
+    decision_policy_source = _read_source("application/usecases/share_resolver/decision_policy.py")
+    decision_ports_source = _read_source("application/usecases/share_resolver/decision_ports.py")
+    decision_result_source = _read_source("application/usecases/share_resolver/decision_result.py")
+
     assert "def _episode_aware_fastpass(" in decision_policy_source
     assert "def _mk_scored_candidates(" in decision_policy_source
     assert "async def _maybe_fill_top_year_and_repick(" in decision_policy_source
@@ -401,29 +492,7 @@ async def test_flow_finalize_finalize_share_resolution_uses_shared_branch_state_
         finish_media_type="tv",
     )
     seen: dict[str, Any] = {}
-
-    def _fake_finalize_branch_state_from_payload(payload: dict[str, Any]) -> FinalizeBranchState:
-        seen["payload"] = payload
-        return marker
-
-    async def _fake_finalize_func(**kwargs: Any) -> dict[str, Any]:
-        seen["finalize_kwargs"] = kwargs
-        return {"ok": True, "tmdb_id": 42, "media_type": "tv"}
-
-    def _fake_emit_finish(*_args: Any, **kwargs: Any) -> None:
-        seen["emit_kwargs"] = kwargs
-
-    class _Biz:
-        def step(self, *_args: Any, **kwargs: Any) -> None:
-            seen["biz_step"] = kwargs
-
-    monkeypatch.setattr(
-        flow_finalize,
-        "finalize_branch_state_from_payload",
-        _fake_finalize_branch_state_from_payload,
-        raising=False,
-    )
-    monkeypatch.setattr(flow_finalize, "_emit_finish", _fake_emit_finish, raising=False)
+    finalize_func, biz = _install_finalize_branch_stubs(monkeypatch, flow_finalize, seen, marker)
 
     command = ResolveShareCommand(chat_id=1, user_id=2, share_url="https://115.com/s/demo")
     state = ResolveShareState(
@@ -452,92 +521,9 @@ async def test_flow_finalize_finalize_share_resolution_uses_shared_branch_state_
     result = await flow_finalize.finalize_share_resolution(
         command,
         state,
-        branch_result={
-            "kind": "persist",
-            "from_source": "raw-source",
-            "used_title": "raw-title",
-            "used_year": 2001,
-            "used_mt": "movie",
-            "used_season": 9,
-            "cands_all": [],
-            "cands_show": [],
-            "picked": None,
-            "ok_pick": False,
-            "auto_strength": "weak",
-            "decision": "need_manual_pick",
-            "decision_code": "RAW",
-            "note": "raw-note",
-            "finish_tmdb_id": 9,
-            "finish_media_type": "movie",
-        },
-        finalize_func=_fake_finalize_func,
+        branch_result=_build_raw_branch_result(),
+        finalize_func=finalize_func,
         upsert_mapping_func=lambda **_kwargs: None,
-        biz=_Biz(),
+        biz=biz,
     )
-
-    assert seen["payload"] == {
-        "kind": "persist",
-        "from_source": "raw-source",
-        "used_title": "raw-title",
-        "used_year": 2001,
-        "used_mt": "movie",
-        "used_season": 9,
-        "cands_all": [],
-        "cands_show": [],
-        "picked": None,
-        "ok_pick": False,
-        "auto_strength": "weak",
-        "decision": "need_manual_pick",
-        "decision_code": "RAW",
-        "note": "raw-note",
-        "finish_tmdb_id": 9,
-        "finish_media_type": "movie",
-    }
-    assert seen["biz_step"] == {
-        "i": 7,
-        "total": 7,
-        "已自动选择": True,
-        "自动强度": "strong",
-        "决策": "auto_bind",
-    }
-    assert seen["finalize_kwargs"] == {
-        "from_source": "shared-source",
-        "chat_id": 1,
-        "user_id": 2,
-        "share_url": "https://115.com/s/demo",
-        "share_code": "demo",
-        "receive_code": "pw",
-        "file_sig": "sig-demo",
-        "share_title": "原始分享标题",
-        "filename": "raw.mkv",
-        "hint_name": "raw-hint",
-        "q_title": "原始查询",
-        "q_year": 1999,
-        "used_title": "共享标题",
-        "used_year": 2024,
-        "used_mt": "tv",
-        "used_season": 2,
-        "force_mt": "tv",
-        "evidence_temp_unavailable": True,
-        "evidence_weak": True,
-        "evidence_level": 3,
-        "evidence_level_desc": "L3",
-        "has_msg_hints": True,
-        "decision_trace": [],
-        "cands_all": [{"tmdb_id": 42}],
-        "cands_show": [{"tmdb_id": 42}],
-        "picked": {"tmdb_id": 42, "media_type": "tv"},
-        "ok_pick": True,
-        "auto_strength": "strong",
-        "decision": "auto_bind",
-        "decision_code": "AUTO_BIND_STRONG_EQ",
-    }
-    assert seen["emit_kwargs"] == {
-        "note": "共享收尾说明",
-        "biz": seen["emit_kwargs"]["biz"],
-        "tmdb_id": 42,
-        "media_type": "tv",
-        "decision": "auto_bind",
-        "decision_code": "AUTO_BIND_STRONG_EQ",
-    }
-    assert result == {"ok": True, "tmdb_id": 42, "media_type": "tv"}
+    _assert_finalize_branch_seen(seen, result)

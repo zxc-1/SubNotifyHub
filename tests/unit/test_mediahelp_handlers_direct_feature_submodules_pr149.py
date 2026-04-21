@@ -1,11 +1,26 @@
 from __future__ import annotations
 
 import asyncio
+import sys
 from pathlib import Path
 from types import ModuleType, SimpleNamespace
 
 ROOT = Path(__file__).resolve().parents[2]
 HANDLERS_PATH = ROOT / "tg_bot/features/mediahelp/handlers.py"
+PACKAGE_NAMES = (
+    "tg_bot",
+    "tg_bot.features",
+    "tg_bot.features.mediahelp",
+    "tg_bot.features.account",
+    "tg_bot.features.cloud115",
+    "tg_bot.features.share",
+    "tg_bot.common",
+    "core",
+    "forward_bridge",
+    "integrations",
+    "settings",
+    "ports",
+)
 
 
 def _make_package(name: str) -> ModuleType:
@@ -14,187 +29,187 @@ def _make_package(name: str) -> ModuleType:
     return module
 
 
-def test_mediahelp_handlers_use_direct_feature_submodules(monkeypatch) -> None:
-    sys_modules = __import__("sys").modules
+def _make_module(name: str, **attrs) -> ModuleType:
+    module = ModuleType(name)
+    for attr, value in attrs.items():
+        setattr(module, attr, value)
+    return module
 
-    async def _noop_async(*args, **kwargs):
-        return None
 
-    tg_bot_pkg = _make_package("tg_bot")
-    features_pkg = _make_package("tg_bot.features")
-    mediahelp_pkg = _make_package("tg_bot.features.mediahelp")
-    account_pkg = _make_package("tg_bot.features.account")
-    cloud115_pkg = _make_package("tg_bot.features.cloud115")
-    share_pkg = _make_package("tg_bot.features.share")
-    common_pkg = _make_package("tg_bot.common")
-    core_pkg = _make_package("core")
-    forward_bridge_pkg = _make_package("forward_bridge")
-    integrations_pkg = _make_package("integrations")
-    settings_pkg = _make_package("settings")
-    ports_pkg = _make_package("ports")
+async def _noop_async(*args, **kwargs):
+    return None
 
-    logging_module = ModuleType("core.logging")
-    logging_module.get_biz_logger = lambda _name: SimpleNamespace(
-        warn=lambda *args, **kwargs: None,
-        detail=lambda *args, **kwargs: None,
-        fail=lambda *args, **kwargs: None,
-        warn_once=lambda *args, **kwargs: None,
+
+def _async_result(tag: str):
+    async def _impl(*args, **kwargs):
+        return (tag, args, kwargs)
+
+    return _impl
+
+
+def _sync_result(tag: str):
+    return lambda *args, **kwargs: (tag, args, kwargs)
+
+
+def _build_package_modules() -> dict[str, ModuleType]:
+    return {name: _make_package(name) for name in PACKAGE_NAMES}
+
+
+def _build_support_modules() -> dict[str, ModuleType]:
+    return {
+        "core.logging": _make_module(
+            "core.logging",
+            get_biz_logger=lambda _name: SimpleNamespace(
+                warn=lambda *args, **kwargs: None,
+                detail=lambda *args, **kwargs: None,
+                fail=lambda *args, **kwargs: None,
+                warn_once=lambda *args, **kwargs: None,
+            ),
+        ),
+        "forward_bridge.http_client": _make_module(
+            "forward_bridge.http_client",
+            have_token=lambda: True,
+            mh_execute_subscription=_noop_async,
+            mh_request_text=_noop_async,
+        ),
+        "forward_bridge.subscriptions": _make_module(
+            "forward_bridge.subscriptions",
+            SUB_CACHE={},
+            build_subscribe_payload=lambda **kwargs: SimpleNamespace(**kwargs),
+            create_mediahelp_sub_task=_noop_async,
+            refresh_sub_cache=_noop_async,
+        ),
+        "integrations.tmdb_match": _make_module(
+            "integrations.tmdb_match",
+            fetch_tmdb_detail=_noop_async,
+            search_candidates_via_tmdb=_noop_async,
+        ),
+        "ports.tg_bot_api": _make_module(
+            "ports.tg_bot_api",
+            tg_answer_callback=_noop_async,
+            tg_edit_message_kb=_noop_async,
+            tg_send_message=_noop_async,
+        ),
+        "settings.timeouts": _make_module(
+            "settings.timeouts",
+            TimeoutCategory=SimpleNamespace(MH_API="mh_api"),
+            get_timeout=lambda _category: 5,
+        ),
+        "tg_bot.common.menu": _make_module(
+            "tg_bot.common.menu",
+            _MENU_CB_PREFIX="live:",
+            _send_help_view=_noop_async,
+            _send_link_menu=_noop_async,
+            _send_lixian_menu=_noop_async,
+            _send_main_menu=_noop_async,
+        ),
+        "tg_bot.common.pick_ui": _make_module(
+            "tg_bot.common.pick_ui",
+            build_pick_keyboard=lambda *args, **kwargs: {"inline_keyboard": []},
+            format_candidate_line=lambda *args, **kwargs: "candidate",
+        ),
+        "tg_bot.storage": _make_module(
+            "tg_bot.storage",
+            create_pending_choice=lambda *args, **kwargs: "token",
+            init_db=lambda *args, **kwargs: None,
+            toggle_lixian_dir_pick_mode=lambda *args, **kwargs: "ask",
+        ),
+    }
+
+
+def _attach_stale_package_modules(packages: dict[str, ModuleType]) -> None:
+    stale_async = _async_result("stale")
+    packages["tg_bot.common"].menu = _make_module("stale_menu", _MENU_CB_PREFIX="stale:")
+    packages["tg_bot.features.account"].handlers = _make_module(
+        "stale_account_handlers",
+        send_account_panel=stale_async,
+    )
+    packages["tg_bot.features.account"].views = _make_module(
+        "stale_account_views",
+        mediahelp_need_config_or_relogin_msg=_sync_result("stale"),
+    )
+    packages["tg_bot.features.cloud115"].commands = _make_module(
+        "stale_cloud115_commands",
+        _handle_cmd_queue=stale_async,
+    )
+    packages["tg_bot.features.cloud115"].dir_browser = _make_module(
+        "stale_cloud115_dir_browser",
+        _start_dir_browser=stale_async,
+    )
+    packages["tg_bot.features.cloud115"].qr_login = _make_module(
+        "stale_cloud115_qr_login",
+        handle_cloud115_qrcode_login=stale_async,
+    )
+    packages["tg_bot.features.cloud115"].service = _make_module("stale_cloud115_service")
+    packages["tg_bot.features.cloud115"].persistence = _make_module(
+        "stale_cloud115_persistence",
+        persist_cloud115_dir_async=stale_async,
+    )
+    packages["tg_bot.features.share"].views = _make_module(
+        "stale_share_views",
+        render_link_help_view=stale_async,
     )
 
-    http_client_module = ModuleType("forward_bridge.http_client")
-    http_client_module.have_token = lambda: True
-    http_client_module.mh_execute_subscription = _noop_async
-    http_client_module.mh_request_text = _noop_async
 
-    subscriptions_module = ModuleType("forward_bridge.subscriptions")
-    subscriptions_module.SUB_CACHE = {}
-    subscriptions_module.build_subscribe_payload = lambda **kwargs: SimpleNamespace(**kwargs)
-    subscriptions_module.create_mediahelp_sub_task = _noop_async
-    subscriptions_module.refresh_sub_cache = _noop_async
+def _build_live_feature_modules() -> dict[str, ModuleType]:
+    return {
+        "tg_bot.features.account.handlers": _make_module(
+            "tg_bot.features.account.handlers",
+            send_account_panel=_async_result("account-panel-v2"),
+        ),
+        "tg_bot.features.account.views": _make_module(
+            "tg_bot.features.account.views",
+            mediahelp_need_config_or_relogin_msg=_sync_result("account-msg-v2"),
+        ),
+        "tg_bot.features.cloud115.commands": _make_module(
+            "tg_bot.features.cloud115.commands",
+            _handle_cmd_queue=_async_result("queue-v2"),
+        ),
+        "tg_bot.features.cloud115.dir_browser": _make_module(
+            "tg_bot.features.cloud115.dir_browser",
+            _start_dir_browser=_async_result("dir-v2"),
+        ),
+        "tg_bot.features.cloud115.qr_login": _make_module(
+            "tg_bot.features.cloud115.qr_login",
+            handle_cloud115_qrcode_login=_async_result("qr-v2"),
+        ),
+        "tg_bot.features.cloud115.service": _make_module("tg_bot.features.cloud115.service"),
+        "tg_bot.features.cloud115.persistence": _make_module(
+            "tg_bot.features.cloud115.persistence",
+            persist_cloud115_dir_async=_async_result("persist-v2"),
+        ),
+        "tg_bot.features.share.views": _make_module(
+            "tg_bot.features.share.views",
+            render_link_help_view=_async_result("share-view-v2"),
+        ),
+        "tg_bot.features.mediahelp.ui": _make_module(
+            "tg_bot.features.mediahelp.ui",
+            _fmt_season_brief=lambda *_args, **_kwargs: "",
+        ),
+    }
 
-    tmdb_match_module = ModuleType("integrations.tmdb_match")
-    tmdb_match_module.fetch_tmdb_detail = _noop_async
-    tmdb_match_module.search_candidates_via_tmdb = _noop_async
 
-    tg_bot_api_module = ModuleType("ports.tg_bot_api")
-    tg_bot_api_module.tg_answer_callback = _noop_async
-    tg_bot_api_module.tg_edit_message_kb = _noop_async
-    tg_bot_api_module.tg_send_message = _noop_async
-
-    timeouts_module = ModuleType("settings.timeouts")
-    timeouts_module.TimeoutCategory = SimpleNamespace(MH_API="mh_api")
-    timeouts_module.get_timeout = lambda _category: 5
-
-    stale_menu = ModuleType("stale_menu")
-    stale_menu._MENU_CB_PREFIX = "stale:"
-
-    live_menu = ModuleType("tg_bot.common.menu")
-    live_menu._MENU_CB_PREFIX = "live:"
-    live_menu._send_help_view = _noop_async
-    live_menu._send_link_menu = _noop_async
-    live_menu._send_lixian_menu = _noop_async
-    live_menu._send_main_menu = _noop_async
-
-    pick_ui_module = ModuleType("tg_bot.common.pick_ui")
-    pick_ui_module.build_pick_keyboard = lambda *args, **kwargs: {"inline_keyboard": []}
-    pick_ui_module.format_candidate_line = lambda *args, **kwargs: "candidate"
-
-    storage_module = ModuleType("tg_bot.storage")
-    storage_module.create_pending_choice = lambda *args, **kwargs: "token"
-    storage_module.init_db = lambda *args, **kwargs: None
-    storage_module.toggle_lixian_dir_pick_mode = lambda *args, **kwargs: "ask"
-
-    stale_account_handlers = ModuleType("stale_account_handlers")
-    stale_account_views = ModuleType("stale_account_views")
-    stale_cloud115_commands = ModuleType("stale_cloud115_commands")
-    stale_cloud115_dir_browser = ModuleType("stale_cloud115_dir_browser")
-    stale_cloud115_qr_login = ModuleType("stale_cloud115_qr_login")
-    stale_cloud115_service = ModuleType("stale_cloud115_service")
-    stale_cloud115_persistence = ModuleType("stale_cloud115_persistence")
-    stale_share_views = ModuleType("stale_share_views")
-
-    async def _stale_async(*args, **kwargs):
-        return ("stale", args, kwargs)
-
-    stale_account_handlers.send_account_panel = _stale_async
-    stale_account_views.mediahelp_need_config_or_relogin_msg = lambda *args, **kwargs: ("stale", args, kwargs)
-    stale_cloud115_commands._handle_cmd_queue = _stale_async
-    stale_cloud115_dir_browser._start_dir_browser = _stale_async
-    stale_cloud115_qr_login.handle_cloud115_qrcode_login = _stale_async
-    stale_cloud115_service.persist_cloud115_dir_async = _stale_async
-    stale_cloud115_persistence.persist_cloud115_dir_async = _stale_async
-    stale_share_views.render_link_help_view = _stale_async
-
-    live_account_handlers = ModuleType("tg_bot.features.account.handlers")
-    live_account_views = ModuleType("tg_bot.features.account.views")
-    live_cloud115_commands = ModuleType("tg_bot.features.cloud115.commands")
-    live_cloud115_dir_browser = ModuleType("tg_bot.features.cloud115.dir_browser")
-    live_cloud115_qr_login = ModuleType("tg_bot.features.cloud115.qr_login")
-    live_cloud115_persistence = ModuleType("tg_bot.features.cloud115.persistence")
-    live_share_views = ModuleType("tg_bot.features.share.views")
-    live_ui = ModuleType("tg_bot.features.mediahelp.ui")
-
-    async def _account_panel_v2(*args, **kwargs):
-        return ("account-panel-v2", args, kwargs)
-
-    def _account_msg_v2(*args, **kwargs):
-        return ("account-msg-v2", args, kwargs)
-
-    async def _queue_v2(*args, **kwargs):
-        return ("queue-v2", args, kwargs)
-
-    async def _dir_v2(*args, **kwargs):
-        return ("dir-v2", args, kwargs)
-
-    async def _qr_v2(*args, **kwargs):
-        return ("qr-v2", args, kwargs)
-
-    async def _persist_v2(*args, **kwargs):
-        return ("persist-v2", args, kwargs)
-
-    async def _share_view_v2(*args, **kwargs):
-        return ("share-view-v2", args, kwargs)
-
-    live_account_handlers.send_account_panel = _account_panel_v2
-    live_account_views.mediahelp_need_config_or_relogin_msg = _account_msg_v2
-    live_cloud115_commands._handle_cmd_queue = _queue_v2
-    live_cloud115_dir_browser._start_dir_browser = _dir_v2
-    live_cloud115_qr_login.handle_cloud115_qrcode_login = _qr_v2
-    live_cloud115_persistence.persist_cloud115_dir_async = _persist_v2
-    live_share_views.render_link_help_view = _share_view_v2
-    live_ui._fmt_season_brief = lambda *_args, **_kwargs: ""
-
+def _make_handlers_module() -> ModuleType:
     handlers = ModuleType("tg_bot.features.mediahelp.handlers")
     handlers.__file__ = str(HANDLERS_PATH)
     handlers.__package__ = "tg_bot.features.mediahelp"
+    return handlers
 
-    for name, value in {
-        "tg_bot": tg_bot_pkg,
-        "tg_bot.features": features_pkg,
-        "tg_bot.features.mediahelp": mediahelp_pkg,
-        "tg_bot.features.account": account_pkg,
-        "tg_bot.features.cloud115": cloud115_pkg,
-        "tg_bot.features.share": share_pkg,
-        "tg_bot.common": common_pkg,
-        "core": core_pkg,
-        "forward_bridge": forward_bridge_pkg,
-        "integrations": integrations_pkg,
-        "settings": settings_pkg,
-        "ports": ports_pkg,
-        "core.logging": logging_module,
-        "forward_bridge.http_client": http_client_module,
-        "forward_bridge.subscriptions": subscriptions_module,
-        "integrations.tmdb_match": tmdb_match_module,
-        "ports.tg_bot_api": tg_bot_api_module,
-        "settings.timeouts": timeouts_module,
-        "tg_bot.common.menu": live_menu,
-        "tg_bot.common.pick_ui": pick_ui_module,
-        "tg_bot.storage": storage_module,
-        "tg_bot.features.account.handlers": live_account_handlers,
-        "tg_bot.features.account.views": live_account_views,
-        "tg_bot.features.cloud115.commands": live_cloud115_commands,
-        "tg_bot.features.cloud115.dir_browser": live_cloud115_dir_browser,
-        "tg_bot.features.cloud115.qr_login": live_cloud115_qr_login,
-        "tg_bot.features.cloud115.service": ModuleType("tg_bot.features.cloud115.service"),
-        "tg_bot.features.cloud115.persistence": live_cloud115_persistence,
-        "tg_bot.features.share.views": live_share_views,
-        "tg_bot.features.mediahelp.ui": live_ui,
+
+def _install_handler_test_modules(monkeypatch, handlers: ModuleType) -> None:
+    packages = _build_package_modules()
+    registry = {
+        **packages,
+        **_build_support_modules(),
+        **_build_live_feature_modules(),
         "tg_bot.features.mediahelp.handlers": handlers,
-    }.items():
-        monkeypatch.setitem(sys_modules, name, value)
+    }
+    for name, module in registry.items():
+        monkeypatch.setitem(sys.modules, name, module)
+    _attach_stale_package_modules(packages)
 
-    common_pkg.menu = stale_menu
-    account_pkg.handlers = stale_account_handlers
-    account_pkg.views = stale_account_views
-    cloud115_pkg.commands = stale_cloud115_commands
-    cloud115_pkg.dir_browser = stale_cloud115_dir_browser
-    cloud115_pkg.qr_login = stale_cloud115_qr_login
-    cloud115_pkg.service = stale_cloud115_service
-    cloud115_pkg.persistence = stale_cloud115_persistence
-    share_pkg.views = stale_share_views
 
-    exec(compile(HANDLERS_PATH.read_text(encoding="utf-8"), str(HANDLERS_PATH), "exec"), handlers.__dict__)
-
+def _assert_live_submodule_bindings(handlers: ModuleType) -> None:
     assert handlers._menu_cb_prefix() == "live:"
     assert asyncio.run(handlers.send_account_panel(chat_id=1)) == ("account-panel-v2", (), {"chat_id": 1})
     assert handlers.mediahelp_need_config_or_relogin_msg() == ("account-msg-v2", (), {})
@@ -207,6 +222,13 @@ def test_mediahelp_handlers_use_direct_feature_submodules(monkeypatch) -> None:
         (),
         {"chat_id": 7, "user_id": 8, "message_id": 9, "act": "bind_help"},
     )
+
+
+def test_mediahelp_handlers_use_direct_feature_submodules(monkeypatch) -> None:
+    handlers = _make_handlers_module()
+    _install_handler_test_modules(monkeypatch, handlers)
+    exec(compile(HANDLERS_PATH.read_text(encoding="utf-8"), str(HANDLERS_PATH), "exec"), handlers.__dict__)
+    _assert_live_submodule_bindings(handlers)
 
 
 def test_mediahelp_handlers_source_uses_direct_feature_submodules() -> None:

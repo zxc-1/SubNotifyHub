@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import importlib
 from pathlib import Path
 
 
@@ -29,6 +30,26 @@ def test_crawler_admin_hotspot_test_uses_helper_builder() -> None:
     hotspot_test = project_root / "tests" / "unit" / "test_crawler_admin_handlers_pr10.py"
 
     assert "tests.helpers.share_resolver_builders" in hotspot_test.read_text(encoding="utf-8")
+
+
+def test_crawler_admin_split_sibling_modules_import_cleanly() -> None:
+    sibling_modules = [
+        "tests.unit.test_crawler_admin_handlers_pr10_plan",
+        "tests.unit.test_crawler_admin_handlers_pr10_subscription",
+        "tests.unit.test_crawler_admin_handlers_pr10_run",
+        "tests.unit.test_crawler_admin_handlers_pr10_factory",
+    ]
+
+    for module_name in sibling_modules:
+        importlib.import_module(module_name)
+
+
+def test_engineering_guardrails_contract_split_sibling_module_imports_cleanly() -> None:
+    importlib.import_module("tests.contract.test_engineering_guardrails_rollout_contract_surface_outputs")
+
+
+def test_decide_pr178_split_sibling_module_imports_cleanly() -> None:
+    importlib.import_module("tests.unit.test_decide_decision_rules_direct_submodules_pr178_runtime_contract")
 
 
 def test_share_resolver_runtime_hotspot_sibling_file_exists() -> None:

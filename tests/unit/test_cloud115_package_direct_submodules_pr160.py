@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+from functools import partial
 from pathlib import Path
 from types import ModuleType
 
@@ -22,16 +23,98 @@ class _FakeReg:
         self.calls.append((prefix, handler, name))
 
 
-def _load_cloud115_package_with_stale_package_aliases(monkeypatch) -> tuple[ModuleType, dict[str, ModuleType]]:
-    sys_modules = __import__("sys").modules
+CLOUD115_CALLBACK_EXPORTS = [
+    "_process_115qr_callback",
+    "_process_115qrsel_callback",
+    "_process_115dir_callback",
+    "_process_115offdir_callback",
+    "_process_115dup_callback",
+    "_process_115copy_callback",
+]
+LIVE_CALLBACK_RESULTS = {
+    "_process_115qr_callback": "live-qr-callback",
+    "_process_115qrsel_callback": "live-qrsel-callback",
+    "_process_115dir_callback": "live-dir-callback",
+    "_process_115offdir_callback": "live-offdir-callback",
+    "_process_115dup_callback": "live-dup-callback",
+    "_process_115copy_callback": "live-copy-callback",
+}
 
-    tg_bot_pkg = _make_package("tg_bot")
-    features_pkg = _make_package("tg_bot.features")
+
+def _make_module(name: str, **attrs: object) -> ModuleType:
+    module = ModuleType(name)
+    for attr_name, attr_value in attrs.items():
+        setattr(module, attr_name, attr_value)
+    return module
+
+
+def _assign_same_callable(module: ModuleType, names: list[str], value: object) -> ModuleType:
+    for attr_name in names:
+        setattr(module, attr_name, value)
+    return module
+
+
+def _make_cloud115_package_module() -> ModuleType:
     cloud115_pkg = _make_package("tg_bot.features.cloud115")
     cloud115_pkg.__file__ = str(PACKAGE_PATH)
     cloud115_pkg.__package__ = "tg_bot.features.cloud115"
+    return cloud115_pkg
 
-    callbacks_prefixes = ModuleType("tg_bot.callbacks.prefixes")
+
+async def _stale_callback(_cb):  # type: ignore[no-untyped-def]
+    return "stale-callback"
+
+
+async def _callback_result(label: str, cb):  # type: ignore[no-untyped-def]
+    return (label, cb)
+
+
+async def _unexpected_callback(*_args, **_kwargs):  # type: ignore[no-untyped-def]
+    raise AssertionError("不应命中 live cloud115.callbacks facade")
+
+
+async def _tuple_result(label: str, *args, **kwargs):  # type: ignore[no-untyped-def]
+    return (label, args, kwargs)
+
+
+async def _unexpected_handler(*_args, **_kwargs):  # type: ignore[no-untyped-def]
+    raise AssertionError("不应命中 live cloud115.handlers facade")
+
+
+async def _unexpected_command(*_args, **_kwargs):  # type: ignore[no-untyped-def]
+    raise AssertionError("不应命中 live cloud115.commands facade")
+
+
+async def _handle_offline(chat_id, urls, *, wp_path_id_override=None, user_id=0):  # type: ignore[no-untyped-def]
+    return ("live-offline", chat_id, list(urls), wp_path_id_override, user_id)
+
+
+async def _start_offdir_picker(chat_id, user_id, urls, *, edit_message_id=None):  # type: ignore[no-untyped-def]
+    return ("live-start-offdir", chat_id, user_id, list(urls), edit_message_id)
+
+
+async def _start_dir_browser(chat_id, user_id, *, edit_message_id=None):  # type: ignore[no-untyped-def]
+    return ("live-start-dir", chat_id, user_id, edit_message_id)
+
+
+async def _show_queue_overview(chat_id):  # type: ignore[no-untyped-def]
+    return ("live-queue-overview", chat_id)
+
+
+async def _handle_qrcode_login(chat_id, user_id, *, edit_message_id=None):  # type: ignore[no-untyped-def]
+    return ("live-qr-login", chat_id, user_id, edit_message_id)
+
+
+def _build_package_modules() -> dict[str, ModuleType]:
+    return {
+        "tg_bot": _make_package("tg_bot"),
+        "tg_bot.features": _make_package("tg_bot.features"),
+        "tg_bot.features.cloud115": _make_cloud115_package_module(),
+    }
+
+
+def _build_live_base_modules() -> dict[str, ModuleType]:
+    callbacks_prefixes = _make_module("tg_bot.callbacks.prefixes")
     callbacks_prefixes.CBPrefix = type(
         "CBPrefix",
         (),
@@ -45,221 +128,192 @@ def _load_cloud115_package_with_stale_package_aliases(monkeypatch) -> tuple[Modu
             "C115_FILE": "live-file:",
         },
     )
-
-    stale_extract = ModuleType("stale_extract")
-    stale_extract._decode_wrapped_link = "stale-decode"
-    stale_extract._extract_cloud115_offline_urls = "stale-private-extract"
-    stale_extract.extract_cloud115_offline_urls = "stale-public-extract"
-
-    live_extract = ModuleType("tg_bot.features.cloud115.extract")
-    live_extract._decode_wrapped_link = "live-decode"
-    live_extract._extract_cloud115_offline_urls = "live-private-extract"
-    live_extract.extract_cloud115_offline_urls = "live-public-extract"
-
-    stale_offline_file_confirm = ModuleType("stale_offline_file_confirm")
-    stale_offline_file_confirm._process_115file_callback = "stale-file-callback"
-
-    live_offline_file_confirm = ModuleType("tg_bot.features.cloud115.offline_file_confirm")
-    live_offline_file_confirm._process_115file_callback = "live-file-callback"
-
-    stale_service = ModuleType("stale_service")
-    stale_service._QR_CB_PREFIX = "stale-qr:"
-    stale_service._QRSEL_CB_PREFIX = "stale-qrsel:"
-    stale_service._DIR_CB_PREFIX = "stale-dir:"
-    stale_service._OFFDIR_CB_PREFIX = "stale-offdir:"
-    stale_service._DUP_CB_PREFIX = "stale-dup:"
-    stale_service._COPY_CB_PREFIX = "stale-copy:"
-
-    stale_persistence = ModuleType("stale_persistence")
-    stale_persistence._persist_cloud115_cookie = "stale-cookie"
-    stale_persistence._persist_cloud115_dir = "stale-dir-persist"
-
-    live_persistence = ModuleType("tg_bot.features.cloud115.persistence")
-    live_persistence._persist_cloud115_cookie = "live-cookie"
-    live_persistence._persist_cloud115_dir = "live-dir-persist"
-
-    stale_callbacks = ModuleType("stale_callbacks")
-    stale_callback_flows = ModuleType("stale_callback_flows")
-
-    async def _stale_callback(_cb):  # type: ignore[no-untyped-def]
-        return "stale-callback"
-
-    stale_callbacks._process_115qr_callback = _stale_callback
-    stale_callbacks._process_115qrsel_callback = _stale_callback
-    stale_callbacks._process_115dir_callback = _stale_callback
-    stale_callbacks._process_115offdir_callback = _stale_callback
-    stale_callbacks._process_115dup_callback = _stale_callback
-    stale_callbacks._process_115copy_callback = _stale_callback
-    stale_callback_flows._process_115qr_callback = _stale_callback
-    stale_callback_flows._process_115qrsel_callback = _stale_callback
-    stale_callback_flows._process_115dir_callback = _stale_callback
-    stale_callback_flows._process_115offdir_callback = _stale_callback
-    stale_callback_flows._process_115dup_callback = _stale_callback
-    stale_callback_flows._process_115copy_callback = _stale_callback
-
-    live_callbacks = ModuleType("tg_bot.features.cloud115.callbacks")
-    live_callback_flows = ModuleType("tg_bot.features.cloud115.callback_flows")
-
-    async def _qr(cb):  # type: ignore[no-untyped-def]
-        return ("live-qr-callback", cb)
-
-    async def _qrsel(cb):  # type: ignore[no-untyped-def]
-        return ("live-qrsel-callback", cb)
-
-    async def _dir(cb):  # type: ignore[no-untyped-def]
-        return ("live-dir-callback", cb)
-
-    async def _offdir(cb):  # type: ignore[no-untyped-def]
-        return ("live-offdir-callback", cb)
-
-    async def _dup(cb):  # type: ignore[no-untyped-def]
-        return ("live-dup-callback", cb)
-
-    async def _copy(cb):  # type: ignore[no-untyped-def]
-        return ("live-copy-callback", cb)
-
-    async def _unexpected_callback(*_args, **_kwargs):  # type: ignore[no-untyped-def]
-        raise AssertionError("不应命中 live cloud115.callbacks facade")
-
-    live_callbacks._process_115qr_callback = _unexpected_callback
-    live_callbacks._process_115qrsel_callback = _unexpected_callback
-    live_callbacks._process_115dir_callback = _unexpected_callback
-    live_callbacks._process_115offdir_callback = _unexpected_callback
-    live_callbacks._process_115dup_callback = _unexpected_callback
-    live_callbacks._process_115copy_callback = _unexpected_callback
-    live_callback_flows._process_115qr_callback = _qr
-    live_callback_flows._process_115qrsel_callback = _qrsel
-    live_callback_flows._process_115dir_callback = _dir
-    live_callback_flows._process_115offdir_callback = _offdir
-    live_callback_flows._process_115dup_callback = _dup
-    live_callback_flows._process_115copy_callback = _copy
-
-    stale_handlers = ModuleType("stale_handlers")
-
-    async def _stale_handler(*args, **kwargs):  # type: ignore[no-untyped-def]
-        return ("stale-handler", args, kwargs)
-
-    stale_handlers.handle_cloud115_offline = _stale_handler
-
-    live_handlers = ModuleType("tg_bot.features.cloud115.handlers")
-
-    async def _unexpected_handler(*_args, **_kwargs):  # type: ignore[no-untyped-def]
-        raise AssertionError("不应命中 live cloud115.handlers facade")
-
-    live_handlers.handle_cloud115_offline = _unexpected_handler
-    live_handlers.handle_cmd_dir = _unexpected_handler
-    live_handlers.handle_cmd_queue = _unexpected_handler
-
-    stale_views = ModuleType("stale_views")
-    stale_dir_browser = ModuleType("stale_dir_browser")
-    stale_offdir_picker = ModuleType("stale_offdir_picker")
-    stale_queue = ModuleType("stale_queue")
-
-    async def _stale_view(*args, **kwargs):  # type: ignore[no-untyped-def]
-        return ("stale-view", args, kwargs)
-
-    stale_views.start_offdir_picker = _stale_view
-    stale_views._start_dir_browser = _stale_view
-    stale_dir_browser._start_dir_browser = _stale_view
-    stale_offdir_picker.start_offdir_picker = _stale_view
-
-    live_views = ModuleType("tg_bot.features.cloud115.views")
-    live_dir_browser = ModuleType("tg_bot.features.cloud115.dir_browser")
-    live_offdir_picker = ModuleType("tg_bot.features.cloud115.offdir_picker")
-    live_queue = ModuleType("tg_bot.features.cloud115.queue")
-
-    async def _start_offdir_picker(chat_id, user_id, urls, *, edit_message_id=None):  # type: ignore[no-untyped-def]
-        return ("live-start-offdir", chat_id, user_id, list(urls), edit_message_id)
-
-    async def _start_dir_browser(chat_id, user_id, *, edit_message_id=None):  # type: ignore[no-untyped-def]
-        return ("live-start-dir", chat_id, user_id, edit_message_id)
-
-    live_views.start_offdir_picker = _stale_view
-    live_views._start_dir_browser = _stale_view
-    live_dir_browser._start_dir_browser = _start_dir_browser
-    live_offdir_picker.start_offdir_picker = _start_offdir_picker
-
-    async def _show_queue_overview(chat_id):  # type: ignore[no-untyped-def]
-        return ("live-queue-overview", chat_id)
-
-    live_queue.show_queue_overview = _show_queue_overview
-
-    stale_qr_login = ModuleType("stale_qr_login")
-
-    async def _stale_qr_login(*args, **kwargs):  # type: ignore[no-untyped-def]
-        return ("stale-qr-login", args, kwargs)
-
-    stale_qr_login.handle_cloud115_qrcode_login = _stale_qr_login
-
-    live_qr_login = ModuleType("tg_bot.features.cloud115.qr_login")
-
-    async def _handle_qrcode_login(chat_id, user_id, *, edit_message_id=None):  # type: ignore[no-untyped-def]
-        return ("live-qr-login", chat_id, user_id, edit_message_id)
-
-    live_qr_login.handle_cloud115_qrcode_login = _handle_qrcode_login
-
-    stale_commands = ModuleType("stale_commands")
-
-    async def _stale_cmd(*args, **kwargs):  # type: ignore[no-untyped-def]
-        return ("stale-cmd", args, kwargs)
-
-    stale_commands._handle_cmd_dir = _stale_cmd
-    stale_commands._handle_cmd_queue = _stale_cmd
-
-    live_commands = ModuleType("tg_bot.features.cloud115.commands")
-    stale_offline_submit = ModuleType("stale_offline_submit")
-    live_offline_submit = ModuleType("tg_bot.features.cloud115.offline_submit")
-
-    async def _unexpected_command(*_args, **_kwargs):  # type: ignore[no-untyped-def]
-        raise AssertionError("不应命中 live cloud115.commands facade")
-
-    async def _handle_offline(chat_id, urls, *, wp_path_id_override=None, user_id=0):  # type: ignore[no-untyped-def]
-        return ("live-offline", chat_id, list(urls), wp_path_id_override, user_id)
-
-    live_commands._handle_cmd_dir = _unexpected_command
-    live_commands._handle_cmd_queue = _unexpected_command
-    live_offline_submit.handle_cloud115_offline = _handle_offline
-
-    modules = {
+    return {
         "tg_bot.callbacks.prefixes": callbacks_prefixes,
-        "tg_bot.features.cloud115.extract": live_extract,
-        "tg_bot.features.cloud115.offline_file_confirm": live_offline_file_confirm,
-        "tg_bot.features.cloud115.persistence": live_persistence,
-        "tg_bot.features.cloud115.offline_submit": live_offline_submit,
-        "tg_bot.features.cloud115.callbacks": live_callbacks,
-        "tg_bot.features.cloud115.callback_flows": live_callback_flows,
-        "tg_bot.features.cloud115.handlers": live_handlers,
-        "tg_bot.features.cloud115.views": live_views,
-        "tg_bot.features.cloud115.dir_browser": live_dir_browser,
-        "tg_bot.features.cloud115.offdir_picker": live_offdir_picker,
-        "tg_bot.features.cloud115.queue": live_queue,
-        "tg_bot.features.cloud115.qr_login": live_qr_login,
-        "tg_bot.features.cloud115.commands": live_commands,
+        "tg_bot.features.cloud115.extract": _make_module(
+            "tg_bot.features.cloud115.extract",
+            _decode_wrapped_link="live-decode",
+            _extract_cloud115_offline_urls="live-private-extract",
+            extract_cloud115_offline_urls="live-public-extract",
+        ),
+        "tg_bot.features.cloud115.offline_file_confirm": _make_module(
+            "tg_bot.features.cloud115.offline_file_confirm",
+            _process_115file_callback="live-file-callback",
+        ),
+        "tg_bot.features.cloud115.persistence": _make_module(
+            "tg_bot.features.cloud115.persistence",
+            _persist_cloud115_cookie="live-cookie",
+            _persist_cloud115_dir="live-dir-persist",
+        ),
     }
 
-    monkeypatch.setitem(sys_modules, "tg_bot", tg_bot_pkg)
-    monkeypatch.setitem(sys_modules, "tg_bot.features", features_pkg)
-    monkeypatch.setitem(sys_modules, "tg_bot.features.cloud115", cloud115_pkg)
+
+def _build_live_callback_modules() -> dict[str, ModuleType]:
+    live_callbacks = _assign_same_callable(
+        ModuleType("tg_bot.features.cloud115.callbacks"),
+        CLOUD115_CALLBACK_EXPORTS,
+        _unexpected_callback,
+    )
+    live_callback_flows = ModuleType("tg_bot.features.cloud115.callback_flows")
+    for attr_name, label in LIVE_CALLBACK_RESULTS.items():
+        setattr(live_callback_flows, attr_name, partial(_callback_result, label))
+    return {
+        "tg_bot.features.cloud115.callbacks": live_callbacks,
+        "tg_bot.features.cloud115.callback_flows": live_callback_flows,
+    }
+
+
+def _build_live_handler_modules() -> dict[str, ModuleType]:
+    live_handlers = _assign_same_callable(
+        ModuleType("tg_bot.features.cloud115.handlers"),
+        ["handle_cloud115_offline", "handle_cmd_dir", "handle_cmd_queue"],
+        _unexpected_handler,
+    )
+    return {
+        "tg_bot.features.cloud115.handlers": live_handlers,
+    }
+
+
+def _build_live_view_modules() -> dict[str, ModuleType]:
+    stale_view = partial(_tuple_result, "stale-view")
+    return {
+        "tg_bot.features.cloud115.views": _make_module(
+            "tg_bot.features.cloud115.views",
+            start_offdir_picker=stale_view,
+            _start_dir_browser=stale_view,
+        ),
+        "tg_bot.features.cloud115.dir_browser": _make_module(
+            "tg_bot.features.cloud115.dir_browser",
+            _start_dir_browser=_start_dir_browser,
+        ),
+        "tg_bot.features.cloud115.offdir_picker": _make_module(
+            "tg_bot.features.cloud115.offdir_picker",
+            start_offdir_picker=_start_offdir_picker,
+        ),
+        "tg_bot.features.cloud115.queue": _make_module(
+            "tg_bot.features.cloud115.queue",
+            show_queue_overview=_show_queue_overview,
+        ),
+    }
+
+
+def _build_live_command_modules() -> dict[str, ModuleType]:
+    live_commands = _assign_same_callable(
+        ModuleType("tg_bot.features.cloud115.commands"),
+        ["_handle_cmd_dir", "_handle_cmd_queue"],
+        _unexpected_command,
+    )
+    return {
+        "tg_bot.features.cloud115.commands": live_commands,
+        "tg_bot.features.cloud115.offline_submit": _make_module(
+            "tg_bot.features.cloud115.offline_submit",
+            handle_cloud115_offline=_handle_offline,
+        ),
+        "tg_bot.features.cloud115.qr_login": _make_module(
+            "tg_bot.features.cloud115.qr_login",
+            handle_cloud115_qrcode_login=_handle_qrcode_login,
+        ),
+    }
+
+
+def _build_live_modules() -> dict[str, ModuleType]:
+    modules: dict[str, ModuleType] = {}
+    modules.update(_build_live_base_modules())
+    modules.update(_build_live_callback_modules())
+    modules.update(_build_live_handler_modules())
+    modules.update(_build_live_view_modules())
+    modules.update(_build_live_command_modules())
+    return modules
+
+
+def _build_stale_package_aliases() -> dict[str, ModuleType]:
+    stale_view = partial(_tuple_result, "stale-view")
+    stale_handler = partial(_tuple_result, "stale-handler")
+    stale_qr_login = partial(_tuple_result, "stale-qr-login")
+    stale_command = partial(_tuple_result, "stale-cmd")
+    stale_callbacks = _assign_same_callable(ModuleType("stale_callbacks"), CLOUD115_CALLBACK_EXPORTS, _stale_callback)
+    stale_callback_flows = _assign_same_callable(
+        ModuleType("stale_callback_flows"),
+        CLOUD115_CALLBACK_EXPORTS,
+        _stale_callback,
+    )
+    return {
+        "extract": _make_module(
+            "stale_extract",
+            _decode_wrapped_link="stale-decode",
+            _extract_cloud115_offline_urls="stale-private-extract",
+            extract_cloud115_offline_urls="stale-public-extract",
+        ),
+        "offline_file_confirm": _make_module(
+            "stale_offline_file_confirm",
+            _process_115file_callback="stale-file-callback",
+        ),
+        "service": _make_module(
+            "stale_service",
+            _QR_CB_PREFIX="stale-qr:",
+            _QRSEL_CB_PREFIX="stale-qrsel:",
+            _DIR_CB_PREFIX="stale-dir:",
+            _OFFDIR_CB_PREFIX="stale-offdir:",
+            _DUP_CB_PREFIX="stale-dup:",
+            _COPY_CB_PREFIX="stale-copy:",
+        ),
+        "persistence": _make_module(
+            "stale_persistence",
+            _persist_cloud115_cookie="stale-cookie",
+            _persist_cloud115_dir="stale-dir-persist",
+        ),
+        "offline_submit": _make_module("stale_offline_submit"),
+        "callbacks": stale_callbacks,
+        "callback_flows": stale_callback_flows,
+        "handlers": _make_module(
+            "stale_handlers",
+            handle_cloud115_offline=stale_handler,
+        ),
+        "views": _make_module(
+            "stale_views",
+            start_offdir_picker=stale_view,
+            _start_dir_browser=stale_view,
+        ),
+        "dir_browser": _make_module(
+            "stale_dir_browser",
+            _start_dir_browser=stale_view,
+        ),
+        "offdir_picker": _make_module(
+            "stale_offdir_picker",
+            start_offdir_picker=stale_view,
+        ),
+        "queue": _make_module("stale_queue"),
+        "qr_login": _make_module(
+            "stale_qr_login",
+            handle_cloud115_qrcode_login=stale_qr_login,
+        ),
+        "commands": _make_module(
+            "stale_commands",
+            _handle_cmd_dir=stale_command,
+            _handle_cmd_queue=stale_command,
+        ),
+    }
+
+
+def _install_modules(monkeypatch, modules: dict[str, ModuleType]) -> None:
+    sys_modules = __import__("sys").modules
     for name, module in modules.items():
         monkeypatch.setitem(sys_modules, name, module)
 
-    cloud115_pkg.extract = stale_extract
-    cloud115_pkg.offline_file_confirm = stale_offline_file_confirm
-    cloud115_pkg.persistence = stale_persistence
-    cloud115_pkg.service = stale_service
-    cloud115_pkg.offline_submit = stale_offline_submit
-    cloud115_pkg.callbacks = stale_callbacks
-    cloud115_pkg.callback_flows = stale_callback_flows
-    cloud115_pkg.handlers = stale_handlers
-    cloud115_pkg.views = stale_views
-    cloud115_pkg.dir_browser = stale_dir_browser
-    cloud115_pkg.offdir_picker = stale_offdir_picker
-    cloud115_pkg.queue = stale_queue
-    cloud115_pkg.qr_login = stale_qr_login
-    cloud115_pkg.commands = stale_commands
 
+def _attach_stale_package_aliases(cloud115_pkg: ModuleType, stale_modules: dict[str, ModuleType]) -> None:
+    for attr_name, module in stale_modules.items():
+        setattr(cloud115_pkg, attr_name, module)
+
+
+def _load_cloud115_package_with_stale_package_aliases(monkeypatch) -> tuple[ModuleType, dict[str, ModuleType]]:
+    package_modules = _build_package_modules()
+    cloud115_pkg = package_modules["tg_bot.features.cloud115"]
+    live_modules = _build_live_modules()
+    _install_modules(monkeypatch, {**package_modules, **live_modules})
+    _attach_stale_package_aliases(cloud115_pkg, _build_stale_package_aliases())
     exec(compile(PACKAGE_PATH.read_text(encoding="utf-8"), str(PACKAGE_PATH), "exec"), cloud115_pkg.__dict__)
-    return cloud115_pkg, modules
+    return cloud115_pkg, live_modules
 
 
 def test_cloud115_package_uses_direct_live_submodules(monkeypatch) -> None:

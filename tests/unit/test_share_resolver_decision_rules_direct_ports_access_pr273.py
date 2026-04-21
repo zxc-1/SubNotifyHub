@@ -15,6 +15,40 @@ def _make_package(name: str) -> ModuleType:
     return module
 
 
+async def _identity_async(**kwargs):  # type: ignore[no-untyped-def]
+    return kwargs.get("ok_pick", False)
+
+
+async def _rescore_async(**kwargs):  # type: ignore[no-untyped-def]
+    return kwargs["cands_all"], kwargs["ok_pick"]
+
+
+async def _upgrade_async(**_kwargs):  # type: ignore[no-untyped-def]
+    return SimpleNamespace(
+        upgraded=False,
+        auto_score=0.0,
+        auto_cov=0.0,
+        auto_gap=0.0,
+    )
+
+
+class SingleCandidateUpgradeResult:
+    def __init__(
+        self,
+        *,
+        upgraded: bool,
+        auto_score: float,
+        auto_cov: float,
+        auto_gap: float,
+        detail_fetched: bool = False,
+    ) -> None:
+        self.upgraded = upgraded
+        self.auto_score = auto_score
+        self.auto_cov = auto_cov
+        self.auto_gap = auto_gap
+        self.detail_fetched = detail_fetched
+
+
 def _load_decision_rules_with_live_decision_ports(monkeypatch) -> ModuleType:
     sys_modules = __import__("sys").modules
     seen: list[str] = []
@@ -102,41 +136,11 @@ def _load_decision_rules_with_live_decision_ports(monkeypatch) -> ModuleType:
     decision_policy_module._maybe_apply_strong_eq = lambda **_kwargs: False
     decision_policy_module._maybe_enable_weak_single_auto_subscribe = lambda **_kwargs: True
 
-    async def _identity_async(**kwargs):  # type: ignore[no-untyped-def]
-        return kwargs.get("ok_pick", False)
-
-    async def _rescore_async(**kwargs):  # type: ignore[no-untyped-def]
-        return kwargs["cands_all"], kwargs["ok_pick"]
-
-    async def _upgrade_async(**_kwargs):  # type: ignore[no-untyped-def]
-        return SimpleNamespace(
-            upgraded=False,
-            auto_score=0.0,
-            auto_cov=0.0,
-            auto_gap=0.0,
-        )
-
     decision_policy_module._maybe_fill_top_year_and_repick = _identity_async
     decision_policy_module._maybe_rescore_top_candidates = _rescore_async
     decision_policy_module._mk_scored_candidates = lambda cands_all: cands_all
     decision_policy_module._score_eff = lambda d: float((d or {}).get("score") or 0.0)
     decision_policy_module._single_candidate_auto_upgrade = _upgrade_async
-
-    class SingleCandidateUpgradeResult:  # type: ignore[no-redef]
-        def __init__(
-            self,
-            *,
-            upgraded: bool,
-            auto_score: float,
-            auto_cov: float,
-            auto_gap: float,
-            detail_fetched: bool = False,
-        ) -> None:
-            self.upgraded = upgraded
-            self.auto_score = auto_score
-            self.auto_cov = auto_cov
-            self.auto_gap = auto_gap
-            self.detail_fetched = detail_fetched
 
     decision_policy_module.SingleCandidateUpgradeResult = SingleCandidateUpgradeResult
 

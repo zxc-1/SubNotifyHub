@@ -12,6 +12,10 @@ from services.crawler.usecases import CrawlerAdminUsecase
 from tests.helpers.share_resolver_builders import build_crawler_admin_request
 
 
+def _make_request() -> SimpleNamespace:
+    return build_crawler_admin_request()
+
+
 def _patch_public_runtime_boundary(
     monkeypatch: pytest.MonkeyPatch,
     *,
@@ -371,6 +375,62 @@ async def test_delivery_retry_wrappers_delegate_to_matching_service_method(
 
     assert resp is marker
     assert seen["call"] == (wrapper_name, kwargs)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("wrapper_name", "kwargs"),
+    [
+        ("run_once", {"request": object(), "get_pool": object()}),
+        ("run_plan_once", {"plan_id": "plan-1", "request": object(), "get_pool": object()}),
+        ("validate_cron", {"expr": "*/5 * * * *", "request": object()}),
+        ("test_115", {"cookie": "cookie-live", "request": object()}),
+        ("test_cd2", {"cfg": {"mode": "cloudapi"}, "request": object()}),
+        ("cleanup", {"days": 7, "request": object()}),
+    ],
+)
+async def test_run_handler_wrappers_reject_legacy_kwargs_with_migration_hint(
+    wrapper_name: str,
+    kwargs: dict[str, Any],
+) -> None:
+    import services.crawler.run_handlers as run_handlers
+
+    wrapper = getattr(run_handlers, wrapper_name)
+
+    with pytest.raises(TypeError) as exc_info:
+        await wrapper(**kwargs)
+
+    message = str(exc_info.value)
+    assert f"{wrapper_name}() 仅接受 run_service" in message
+    for key in kwargs:
+        if key not in {"plan_id", "expr", "cookie", "cfg", "days"}:
+            assert key in message
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("wrapper_name", "kwargs"),
+    [
+        ("run_once", {}),
+        ("run_plan_once", {"plan_id": "plan-1"}),
+        ("validate_cron", {"expr": "*/5 * * * *"}),
+        ("test_115", {"cookie": "cookie-live"}),
+        ("test_cd2", {"cfg": {"mode": "cloudapi"}}),
+        ("cleanup", {"days": 7}),
+    ],
+)
+async def test_run_handler_wrappers_reject_missing_run_service_with_explicit_hint(
+    wrapper_name: str,
+    kwargs: dict[str, Any],
+) -> None:
+    import services.crawler.run_handlers as run_handlers
+
+    wrapper = getattr(run_handlers, wrapper_name)
+
+    with pytest.raises(TypeError) as exc_info:
+        await wrapper(**kwargs)
+
+    assert str(exc_info.value) == f"{wrapper_name}() 缺少必需参数 run_service；请先构造 CrawlerRunService 再调用。"
 
 
 @pytest.mark.asyncio
