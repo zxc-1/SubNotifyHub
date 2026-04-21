@@ -437,7 +437,9 @@ def test_snapshot_and_persist_wrappers_use_runtime_module_delegate() -> None:
 def test_decide_and_decision_rules_wrappers_use_runtime_module_delegate() -> None:
     decide_source = _read_source("application/usecases/share_resolver/decide.py")
     decision_rules_source = _read_source("application/usecases/share_resolver/decision_rules.py")
-    decision_result_builder_source = _read_source("application/usecases/share_resolver/decision_result_builder.py")
+    decision_policy_source = _read_source("application/usecases/share_resolver/decision_policy.py")
+    decision_ports_source = _read_source("application/usecases/share_resolver/decision_ports.py")
+    decision_result_source = _read_source("application/usecases/share_resolver/decision_result.py")
 
     assert "from . import decision_rules" not in decide_source
     assert 'import_module("application.usecases.share_resolver.decision_rules")' in decide_source
@@ -456,13 +458,10 @@ def test_decide_and_decision_rules_wrappers_use_runtime_module_delegate() -> Non
 
     assert "from . import decide as decide_module" not in decision_rules_source
     assert 'import_module("application.usecases.share_resolver.decide")' not in decision_rules_source
-    assert 'import_module("application.usecases.share_resolver.ports_access")' in decision_rules_source
-    assert "def _build_auto_pick_context(" in decision_rules_source
-    assert "from .decision_result_builder import (" in decision_rules_source
-    assert "def _empty_decision_result(" not in decision_rules_source
-    assert "def _pick_auto_candidate(" in decision_rules_source
-    assert "def _ui_candidate_count(" in decision_rules_source
-    assert "def _build_decision_result(" not in decision_rules_source
+    assert "import_module(" not in decision_rules_source
+    assert "from .decision_policy import (" in decision_rules_source
+    assert "from .decision_ports import _tmdb_matcher" in decision_rules_source
+    assert "from .decision_result import (" in decision_rules_source
     assert "ok_pick = _tmdb_matcher().should_auto_pick(" in _get_function_source(
         "application/usecases/share_resolver/decision_rules.py",
         "_run_initial_decision_rules",
@@ -542,20 +541,34 @@ def test_decide_and_decision_rules_wrappers_use_runtime_module_delegate() -> Non
     assert "class SingleCandidateUpgradeResult" not in _read_source("application/usecases/share_resolver/decide.py")
     assert "from .decide import logger" not in decision_rules_source
     assert "get_biz_logger_adapter(__name__)" in decision_rules_source
-    assert "def _apply_auto_strength_rules(" in decision_rules_source
-    assert "def _apply_evidence_gate(" in decision_rules_source
-    assert "def _compute_auto_metrics(" in decision_rules_source
-    assert "def _episode_aware_fastpass(" in decision_rules_source
-    assert "def _mk_scored_candidates(" in decision_rules_source
-    assert "async def _maybe_fill_top_year_and_repick(" in decision_rules_source
-    assert "async def _maybe_rescore_top_candidates(" in decision_rules_source
-    assert "class SingleCandidateUpgradeResult" in decision_rules_source
-    assert "async def _single_candidate_auto_upgrade(" in decision_rules_source
-    assert "def _maybe_apply_strong_eq(" in decision_rules_source
-    assert "def _maybe_enable_weak_single_auto_subscribe(" in decision_rules_source
-    assert "def _resolve_decision_name(" in decision_rules_source
-    assert "def empty_decision_result(" in decision_result_builder_source
-    assert "def build_decision_result(" in decision_result_builder_source
+    assert "def _build_auto_pick_context(" not in decision_rules_source
+    assert "def _apply_auto_strength_rules(" not in decision_rules_source
+    assert "def _apply_evidence_gate(" not in decision_rules_source
+    assert "def _compute_auto_metrics(" not in decision_rules_source
+    assert "def _episode_aware_fastpass(" not in decision_rules_source
+    assert "def _mk_scored_candidates(" not in decision_rules_source
+    assert "async def _maybe_fill_top_year_and_repick(" not in decision_rules_source
+    assert "async def _maybe_rescore_top_candidates(" not in decision_rules_source
+    assert "class SingleCandidateUpgradeResult" not in decision_rules_source
+    assert "async def _single_candidate_auto_upgrade(" not in decision_rules_source
+    assert "def _maybe_apply_strong_eq(" not in decision_rules_source
+    assert "def _maybe_enable_weak_single_auto_subscribe(" not in decision_rules_source
+    assert "def _resolve_decision_name(" not in decision_rules_source
+    assert "def _tmdb_matcher(" not in decision_rules_source
+    assert "def _episode_aware_fastpass(" in decision_policy_source
+    assert "def _mk_scored_candidates(" in decision_policy_source
+    assert "async def _maybe_fill_top_year_and_repick(" in decision_policy_source
+    assert "async def _maybe_rescore_top_candidates(" in decision_policy_source
+    assert "class SingleCandidateUpgradeResult" in decision_policy_source
+    assert "async def _single_candidate_auto_upgrade(" in decision_policy_source
+    assert "def _maybe_apply_strong_eq(" in decision_policy_source
+    assert "def _maybe_enable_weak_single_auto_subscribe(" in decision_policy_source
+    assert "def _build_auto_pick_context(" in decision_result_source
+    assert "def _apply_auto_strength_rules(" in decision_result_source
+    assert "def _apply_evidence_gate(" in decision_result_source
+    assert "def _compute_auto_metrics(" in decision_result_source
+    assert "def _resolve_decision_name(" in decision_result_source
+    assert "def _tmdb_matcher(" in decision_ports_source
 
 
 @pytest.mark.asyncio
