@@ -9,10 +9,7 @@ import pytest
 
 import services.crawler.usecases as uc_mod
 from services.crawler.usecases import CrawlerAdminUsecase
-
-
-def _make_request() -> SimpleNamespace:
-    return SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace()))
+from tests.helpers.share_resolver_builders import build_crawler_admin_request
 
 
 def _patch_public_runtime_boundary(
@@ -42,7 +39,7 @@ async def test_deliver_item_delegates_typed_delivery_service_to_delivery_handler
     import services.crawler.delivery_handlers as delivery_handlers
     from services.crawler.delivery_handlers import CrawlerDeliveryService
 
-    request = _make_request()
+    request = build_crawler_admin_request()
     uc = CrawlerAdminUsecase(request)
     body = {"deliver_to": "115", "save_path": "/AV/demo"}
     marker = {"ok": True, "data": {"delegated": "deliver_item"}}
@@ -102,7 +99,7 @@ async def test_delivery_retry_endpoints_delegate_typed_delivery_service_to_deliv
     import services.crawler.delivery_handlers as delivery_handlers
     from services.crawler.delivery_handlers import CrawlerDeliveryService
 
-    request = _make_request()
+    request = build_crawler_admin_request()
     uc = CrawlerAdminUsecase(request)
     marker = {"ok": True, "data": {"delegated": handler_name}}
     seen: dict[str, Any] = {}
@@ -138,7 +135,7 @@ def test_delivery_service_factories_wire_request_context_and_helpers(
 ) -> None:
     from services.crawler.delivery_handlers import CrawlerDeliveryService
 
-    request = _make_request()
+    request = build_crawler_admin_request()
     uc = CrawlerAdminUsecase(request)
     delivery_service = factory(uc)
 
@@ -160,7 +157,7 @@ async def test_delivery_service_retry_task_uses_request_pool_store_and_ok_envelo
     from services.crawler.delivery_handlers import CrawlerDeliveryService
     from services.crawler.handler_context import CrawlerHandlerContext
 
-    request = _make_request()
+    request = build_crawler_admin_request()
     pool = object()
     seen: dict[str, Any] = {}
 
@@ -200,7 +197,7 @@ async def test_delivery_service_retry_task_translates_store_exception_to_resp_er
     from services.crawler.delivery_handlers import CrawlerDeliveryService
     from services.crawler.handler_context import CrawlerHandlerContext
 
-    request = _make_request()
+    request = build_crawler_admin_request()
     pool = object()
     seen: dict[str, Any] = {}
 
@@ -245,7 +242,7 @@ async def test_delivery_service_retry_failed_uses_request_pool_store_and_ok_enve
     from services.crawler.delivery_handlers import CrawlerDeliveryService
     from services.crawler.handler_context import CrawlerHandlerContext
 
-    request = _make_request()
+    request = build_crawler_admin_request()
     pool = object()
     seen: dict[str, Any] = {}
 
@@ -287,7 +284,7 @@ async def test_delivery_service_retry_failed_translates_store_exception_to_resp_
     from services.crawler.delivery_handlers import CrawlerDeliveryService
     from services.crawler.handler_context import CrawlerHandlerContext
 
-    request = _make_request()
+    request = build_crawler_admin_request()
     pool = object()
     seen: dict[str, Any] = {}
 
@@ -380,7 +377,7 @@ async def test_delivery_retry_wrappers_delegate_to_matching_service_method(
 async def test_meta_delegates_typed_query_service_to_item_handler(monkeypatch: pytest.MonkeyPatch) -> None:
     import services.crawler.item_handlers as item_handlers
 
-    request = _make_request()
+    request = build_crawler_admin_request()
     uc = CrawlerAdminUsecase(request)
     marker = {"ok": True, "data": {"delegated": "meta"}}
     seen: dict[str, Any] = {}
@@ -402,7 +399,7 @@ async def test_meta_delegates_typed_query_service_to_item_handler(monkeypatch: p
 async def test_meta_delegates_canonical_query_service_kwargs_only(monkeypatch: pytest.MonkeyPatch) -> None:
     import services.crawler.item_handlers as item_handlers
 
-    request = _make_request()
+    request = build_crawler_admin_request()
     uc = CrawlerAdminUsecase(request)
     marker = {"ok": True, "data": {"delegated": "meta"}}
     seen: dict[str, Any] = {}
@@ -425,7 +422,7 @@ async def test_meta_delegates_canonical_query_service_kwargs_only(monkeypatch: p
 async def test_items_delegates_typed_query_service_to_item_handler(monkeypatch: pytest.MonkeyPatch) -> None:
     import services.crawler.item_handlers as item_handlers
 
-    request = _make_request()
+    request = build_crawler_admin_request()
     uc = CrawlerAdminUsecase(request)
     marker = {"ok": True, "data": {"delegated": "items"}}
     seen: dict[str, Any] = {}
@@ -464,7 +461,7 @@ async def test_query_endpoints_delegate_typed_query_service_to_item_handler(
 ) -> None:
     import services.crawler.item_handlers as item_handlers
 
-    request = _make_request()
+    request = build_crawler_admin_request()
     uc = CrawlerAdminUsecase(request)
     marker = {"ok": True, "data": {"delegated": handler_name}}
     seen: dict[str, Any] = {}
@@ -488,7 +485,7 @@ async def test_query_endpoints_delegate_typed_query_service_to_item_handler(
 async def test_config_update_delegates_to_config_handler(monkeypatch: pytest.MonkeyPatch) -> None:
     import services.crawler.config_handlers as config_handlers
 
-    request = _make_request()
+    request = build_crawler_admin_request()
     uc = CrawlerAdminUsecase(request)
     patch = {"browser": {"type": "firefox"}}
     marker = {"ok": True, "data": {"delegated": "config_update"}}
@@ -516,7 +513,7 @@ async def test_config_update_delegates_to_config_handler(monkeypatch: pytest.Mon
 async def test_config_update_delegates_canonical_config_service_kwargs_only(monkeypatch: pytest.MonkeyPatch) -> None:
     import services.crawler.config_handlers as config_handlers
 
-    request = _make_request()
+    request = build_crawler_admin_request()
     uc = CrawlerAdminUsecase(request)
     patch = {"browser": {"type": "firefox"}}
     marker = {"ok": True, "data": {"delegated": "config_update"}}

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from types import SimpleNamespace
 from typing import Any
 
 
@@ -57,7 +58,12 @@ def build_autopick_context_payload(
     }
 
 
+def build_crawler_admin_request() -> SimpleNamespace:
+    return SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace()))
+
+
 __all__ = [
     "build_autopick_context_payload",
+    "build_crawler_admin_request",
     "build_finalize_branch_payload_expectation",
 ]
