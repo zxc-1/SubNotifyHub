@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import sqlite3
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
@@ -72,6 +73,16 @@ def test_item_handlers_no_longer_exports_legacy_delivery_retry_side_doors() -> N
 
     assert not hasattr(item_handlers, "retry_task")
     assert not hasattr(item_handlers, "retry_failed")
+
+
+def test_item_and_config_handlers_no_longer_keep_dual_service_name_shims() -> None:
+    item_source = Path("services/crawler/item_handlers.py").read_text(encoding="utf-8")
+    config_source = Path("services/crawler/config_handlers.py").read_text(encoding="utf-8")
+
+    assert "def _resolve_query_service" not in item_source
+    assert "service: Any = None" not in item_source
+    assert "service: CrawlerConfigService | None = None" not in config_source
+    assert "def _resolve_config_service" not in config_source
 
 
 @pytest.mark.asyncio
@@ -388,6 +399,29 @@ async def test_meta_delegates_typed_query_service_to_item_handler(monkeypatch: p
 
 
 @pytest.mark.asyncio
+async def test_meta_delegates_canonical_query_service_kwargs_only(monkeypatch: pytest.MonkeyPatch) -> None:
+    import services.crawler.item_handlers as item_handlers
+
+    request = _make_request()
+    uc = CrawlerAdminUsecase(request)
+    marker = {"ok": True, "data": {"delegated": "meta"}}
+    seen: dict[str, Any] = {}
+
+    async def _strict_handler(*, request: Any, query_service: Any) -> dict[str, Any]:
+        seen["request"] = request
+        seen["query_service"] = query_service
+        return marker
+
+    monkeypatch.setattr(item_handlers, "meta", _strict_handler)
+
+    resp = await uc.meta()
+
+    assert resp is marker
+    assert seen["request"] is request
+    assert hasattr(seen["query_service"], "meta")
+
+
+@pytest.mark.asyncio
 async def test_items_delegates_typed_query_service_to_item_handler(monkeypatch: pytest.MonkeyPatch) -> None:
     import services.crawler.item_handlers as item_handlers
 
@@ -476,3 +510,27 @@ async def test_config_update_delegates_to_config_handler(monkeypatch: pytest.Mon
     assert "write_overrides" not in seen
     assert "deep_merge" not in seen
     assert "sanitize_ui_config_tree" not in seen
+
+
+@pytest.mark.asyncio
+async def test_config_update_delegates_canonical_config_service_kwargs_only(monkeypatch: pytest.MonkeyPatch) -> None:
+    import services.crawler.config_handlers as config_handlers
+
+    request = _make_request()
+    uc = CrawlerAdminUsecase(request)
+    patch = {"browser": {"type": "firefox"}}
+    marker = {"ok": True, "data": {"delegated": "config_update"}}
+    seen: dict[str, Any] = {}
+
+    async def _strict_handler(*, patch: dict[str, Any], config_service: Any) -> dict[str, Any]:
+        seen["patch"] = patch
+        seen["config_service"] = config_service
+        return marker
+
+    monkeypatch.setattr(config_handlers, "config_update", _strict_handler)
+
+    resp = await uc.config_update(patch)
+
+    assert resp is marker
+    assert seen["patch"] == patch
+    assert hasattr(seen["config_service"], "config_get")

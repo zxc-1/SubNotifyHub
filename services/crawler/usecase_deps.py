@@ -49,11 +49,7 @@ class CrawlerConfigHandlerDeps:
         return self.service
 
     def as_kwargs(self) -> dict[str, Any]:
-        return {
-            "context": self.context,
-            "service": self.service,
-            "config_service": self.config_service,
-        }
+        return {"config_service": self.config_service}
 
 
 @dataclass(slots=True)
@@ -66,11 +62,7 @@ class CrawlerQueryHandlerDeps:
         return self.service
 
     def as_kwargs(self) -> dict[str, Any]:
-        return {
-            "request": self.request,
-            "service": self.service,
-            "query_service": self.query_service,
-        }
+        return {"request": self.request, "query_service": self.query_service}
 
 
 @dataclass(slots=True)
