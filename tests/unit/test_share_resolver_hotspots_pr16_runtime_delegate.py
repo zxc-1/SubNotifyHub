@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import ast
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -225,12 +227,25 @@ def _assert_finalize_branch_seen(seen: dict[str, Any], result: dict[str, Any]) -
     assert result == {"ok": True, "tmdb_id": 42, "media_type": "tv"}
 
 
+def test_runtime_delegate_source_does_not_import_deprecated_integration_facade() -> None:
+    tree = ast.parse(Path(__file__).read_text(encoding="utf-8"))
+
+    deprecated_imports = [
+        alias.name
+        for node in ast.walk(tree)
+        if isinstance(node, ast.ImportFrom) and node.module == "application.usecases.share_resolver"
+        for alias in node.names
+        if alias.name == "integration"
+    ]
+
+    assert deprecated_imports == []
+
+
 @pytest.mark.asyncio
 async def test_integration_resolve_share_to_tmdb_optimized_uses_shared_hint_pack_state_parser(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     import application.usecases.share_resolver.integration_support as integration_support
-    from application.usecases.share_resolver import integration
     from application.usecases.share_resolver.flow_types import HintPackState
 
     seen: dict[str, Any] = {}
@@ -248,7 +263,7 @@ async def test_integration_resolve_share_to_tmdb_optimized_uses_shared_hint_pack
     )
     _install_integration_support_stubs(monkeypatch, integration_support, seen, marker)
 
-    result = await integration.resolve_share_to_tmdb_optimized(
+    result = await integration_support.resolve_share_to_tmdb_optimized(
         share_code="demo",
         receive_code="",
         hint_pack={
