@@ -9,6 +9,7 @@ import html
 import re
 from dataclasses import dataclass
 from importlib import import_module
+from typing import Callable
 from urllib.parse import parse_qs, unquote, urlparse
 
 from core.logging import get_biz_logger
@@ -39,12 +40,10 @@ def _patterns_module():
 
 
 @dataclass(frozen=True)
-class ParserShareDeps:
-    url_trail_chars: str
-    share_re: object
-    normalize_message_text: object
-    clean_hint_text: object
-    clean_hint_text_raw: object
+class ParserShareTextDeps:
+    normalize_message_text: Callable[[str], str]
+    clean_hint_text: Callable[[str], str]
+    clean_hint_text_raw: Callable[[str], str]
 
 
 def _load_share115_module():
@@ -53,13 +52,9 @@ def _load_share115_module():
     return share115
 
 
-def _load_parser_share_deps() -> ParserShareDeps:
-    parser_urls_module = _parser_urls_module()
-    patterns_module = _patterns_module()
+def _load_parser_share_text_deps() -> ParserShareTextDeps:
     message_normalizer_module = _message_normalizer_module()
-    return ParserShareDeps(
-        url_trail_chars=parser_urls_module._URL_TRAIL_CHARS,
-        share_re=patterns_module.SHARE_RE,
+    return ParserShareTextDeps(
         normalize_message_text=message_normalizer_module.normalize_message_text,
         clean_hint_text=message_normalizer_module.clean_hint_text,
         clean_hint_text_raw=message_normalizer_module.clean_hint_text_raw,
@@ -67,11 +62,11 @@ def _load_parser_share_deps() -> ParserShareDeps:
 
 
 def _url_trail_chars():
-    return _load_parser_share_deps().url_trail_chars
+    return _parser_urls_module()._URL_TRAIL_CHARS
 
 
 def _share_re():
-    return _load_parser_share_deps().share_re
+    return _patterns_module().SHARE_RE
 
 
 def __getattr__(name: str):
@@ -185,11 +180,11 @@ def _clean_share_url(u: str) -> str:
 
 
 def _clean_hint_text(h: str) -> str:
-    return _load_parser_share_deps().clean_hint_text(h)
+    return _load_parser_share_text_deps().clean_hint_text(h)
 
 
 def _clean_hint_text_raw(h: str) -> str:
-    return _load_parser_share_deps().clean_hint_text_raw(h)
+    return _load_parser_share_text_deps().clean_hint_text_raw(h)
 
 
 def _resolve_share_urls(*, raw_text: str | None, normalized_text: str) -> list[str]:
@@ -343,7 +338,7 @@ def _scan_share_password_line(
     build_share_url,
     parse_share_url,
 ) -> str | None:
-    line_normalized = _load_parser_share_deps().normalize_message_text(line).strip()
+    line_normalized = _load_parser_share_text_deps().normalize_message_text(line).strip()
     if not line_normalized:
         return pending_sc
 
@@ -432,7 +427,15 @@ def _load_share_url_helpers():
             exc_info=True,
         )
         return None
-    return share115_module.build_share_url, share115_module.parse_share_url, share115_module.pick_share_host_from_url
+    build_share_url = getattr(share115_module, "build_share_url", None)
+    parse_share_url = getattr(share115_module, "parse_share_url", None)
+    pick_share_host_from_url = getattr(share115_module, "pick_share_host_from_url", None)
+    if not callable(build_share_url) or not callable(parse_share_url) or not callable(pick_share_host_from_url):
+        biz.detail(
+            "ℹ️ share115 规范化 helper 不完整：将回退为字符串级去重，避免在 URL 规范化阶段抛异常。",
+        )
+        return None
+    return build_share_url, parse_share_url, pick_share_host_from_url
 
 
 def _parse_share_url_entry(url: str, *, parse_share_url, pick_share_host_from_url):
@@ -581,7 +584,7 @@ def resolve_page_share_urls(*, html: str, plain_text: str) -> list[str]:
             if "115" in href and "s/" in href:
                 share_urls.append(href)
 
-    normalized_text = _load_parser_share_deps().normalize_message_text(plain_text)
+    normalized_text = _load_parser_share_text_deps().normalize_message_text(plain_text)
     return _finalize_share_urls(
         raw_text=plain_text,
         normalized_text=normalized_text,
