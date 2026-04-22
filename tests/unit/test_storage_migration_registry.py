@@ -25,7 +25,7 @@ def test_storage_migration_registry_points_to_domain_owners() -> None:
 
 
 def test_schema_module_only_wires_migration_registry() -> None:
-    text = Path("tg_bot/storage/schema.py").read_text(encoding="utf-8")
+    text = Path("tg_bot/storage/schema_runtime.py").read_text(encoding="utf-8")
 
     assert "from tg_bot.storage.migrations import MIGRATION_REGISTRY" in text
     assert "for migration_group in MIGRATION_REGISTRY.values()" in text

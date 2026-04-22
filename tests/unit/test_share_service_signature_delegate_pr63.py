@@ -95,6 +95,10 @@ def _load_share_service_with_fake_signature_module(monkeypatch) -> tuple[ModuleT
 
     share_format_module = ModuleType("tg_bot.features.share.share_format")
     share_format_module._to_int = object()
+    share_format_module._format_candidate_line = lambda *args, **kwargs: ("line-v1", args, kwargs)
+
+    share_ui_module = ModuleType("tg_bot.features.share.share_ui")
+    share_ui_module._build_pick_keyboard = lambda *args, **kwargs: ("kb-v1", args, kwargs)
 
     share_signatures_module = ModuleType("tg_bot.features.share.share_signatures")
     share_signatures_module.compute_share_file_sig_v2 = lambda *args, **kwargs: ("sig-v1", args, kwargs)
@@ -133,6 +137,7 @@ def _load_share_service_with_fake_signature_module(monkeypatch) -> tuple[ModuleT
     monkeypatch.setitem(sys_modules, "tg_bot.storage.tables.share_map", share_map_module)
     monkeypatch.setitem(sys_modules, "tg_bot.storage.tables.title_series", title_series_module)
     monkeypatch.setitem(sys_modules, "tg_bot.features.share.share_format", share_format_module)
+    monkeypatch.setitem(sys_modules, "tg_bot.features.share.share_ui", share_ui_module)
     monkeypatch.setitem(sys_modules, "tg_bot.features.share.share_signatures", share_signatures_module)
     monkeypatch.setitem(sys_modules, "tg_bot.features.share.service", service)
 
@@ -152,9 +157,62 @@ def test_share_service_compute_share_file_sig_uses_live_signature_module(monkeyp
     )
 
 
+def test_share_service_live_exports_follow_runtime_modules(monkeypatch) -> None:
+    service, _share_signatures = _load_share_service_with_fake_signature_module(monkeypatch)
+    sys_modules = __import__("sys").modules
+
+    new_init_db = object()
+    new_have_token = object()
+    new_get_mapping = object()
+    new_share_client = object()
+
+    sys_modules["tg_bot.storage.schema"].init_db = new_init_db
+    sys_modules["forward_bridge.auth"].have_token = new_have_token
+    sys_modules["tg_bot.storage.tables.share_map"].get_mapping = new_get_mapping
+    sys_modules["integrations.share115.share115_client"].Share115Client = new_share_client
+
+    assert service.init_db is new_init_db
+    assert service.have_token is new_have_token
+    assert service.get_mapping is new_get_mapping
+    assert service.Share115Client is new_share_client
+
+
+def test_share_service_compat_helpers_follow_runtime_modules(monkeypatch) -> None:
+    service, _share_signatures = _load_share_service_with_fake_signature_module(monkeypatch)
+    sys_modules = __import__("sys").modules
+
+    sys_modules["tg_bot.features.share.share_ui"]._build_pick_keyboard = lambda *args, **kwargs: ("kb-v2", args, kwargs)
+    sys_modules["tg_bot.features.share.share_format"]._format_candidate_line = lambda *args, **kwargs: ("line-v2", args, kwargs)
+
+    assert service._build_pick_keyboard("tok", [{"title": "Dune"}]) == (
+        "kb-v2",
+        ("tok", [{"title": "Dune"}]),
+        {},
+    )
+    assert service._format_candidate_line(0, {"title": "Dune"}) == (
+        "line-v2",
+        (0, {"title": "Dune"}),
+        {},
+    )
+
+
 def test_share_service_source_does_not_keep_static_signature_alias() -> None:
     source = SERVICE_PATH.read_text(encoding="utf-8")
 
     assert "from .share_signatures import compute_share_file_sig_v2 as compute_share_file_sig" not in source
     assert "from . import share_signatures" not in source
     assert "_share_signatures_module()" in source
+
+
+def test_share_service_source_does_not_keep_static_cross_module_exports() -> None:
+    source = SERVICE_PATH.read_text(encoding="utf-8")
+
+    assert "from forward_bridge.auth import have_token" not in source
+    assert "from integrations.share115.share115_client import Share115Client" not in source
+    assert "from tg_bot.storage.schema import init_db" not in source
+    assert "from tg_bot.storage.tables.share_map import (" not in source
+    assert "from .share_ui import _build_pick_keyboard" not in source
+    assert "from .share_format import _format_candidate_line" not in source
+    assert "_EXPORT_MAP = {" in source
+    assert "_share_ui_module()" in source
+    assert "_share_format_module()" in source
