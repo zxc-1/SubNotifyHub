@@ -123,8 +123,11 @@ def _parse_optional_int(value: Any, *, detail_message: str, positive_only: bool 
         if positive_only and parsed <= 0:
             return None
         return parsed
-    except Exception:
-        biz.detail(detail_message, exc_info=True)
+    except Exception as e:
+        biz.warn_once(
+            f"{detail_message}。建议：如需排查请查看 traceback；必要时可设置 BIZ_DETAIL=1 输出更多调试细节。",
+            exc=e,
+        )
         return None
 
 
