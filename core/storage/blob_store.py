@@ -102,22 +102,22 @@ class SQLiteKVStore:
     """KV store backed by core.persist_cache (SQLite table: kv_cache)."""
 
     def get_json(self, key: str) -> Optional[Any]:
-        from core.cache import kv_cache_get_json
+        from core.cache.persist_cache import kv_cache_get_json
 
         return kv_cache_get_json(str(key))
 
     def set_json(self, key: str, value: Any, *, ttl_sec: int | None = None) -> None:
-        from core.cache import kv_cache_set_json
+        from core.cache.persist_cache import kv_cache_set_json
 
         kv_cache_set_json(str(key), value, ttl_sec=ttl_sec)
 
     def delete(self, key: str) -> None:
-        from core.cache import kv_cache_delete
+        from core.cache.persist_cache import kv_cache_delete
 
         kv_cache_delete(str(key))
 
     def purge_expired(self, *, max_delete: int = 200) -> None:
-        from core.cache import kv_cache_purge_expired
+        from core.cache.persist_cache import kv_cache_purge_expired
 
         kv_cache_purge_expired(max_delete=int(max_delete))
 
@@ -139,12 +139,12 @@ class AsyncSQLiteKVStore:
         await kv_cache_set_json_async(str(key), value, ttl_sec=ttl_sec)
 
     async def delete(self, key: str) -> None:
-        from core.cache import kv_cache_delete
+        from core.cache.persist_cache import kv_cache_delete
 
         await asyncio.to_thread(kv_cache_delete, str(key))
 
     async def purge_expired(self, *, max_delete: int = 200) -> None:
-        from core.cache import kv_cache_purge_expired
+        from core.cache.persist_cache import kv_cache_purge_expired
 
         await asyncio.to_thread(kv_cache_purge_expired, max_delete=int(max_delete))
 

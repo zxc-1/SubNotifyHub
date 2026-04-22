@@ -20,6 +20,8 @@ from contextlib import asynccontextmanager, contextmanager
 from dataclasses import dataclass
 from typing import Awaitable, Callable, Generator, Generic, Optional, Sequence, TypeVar
 
+from core.logging import get_biz_logger
+
 T = TypeVar("T")
 R = TypeVar("R")
 
@@ -37,6 +39,7 @@ MapException = Callable[[Exception], Exception]
 LogException = Callable[[Exception], None]
 
 _HANDLED_MARKER = "__runtime_template_handled__"
+biz = get_biz_logger(__name__)
 
 
 @dataclass(frozen=True)
@@ -167,8 +170,12 @@ def is_runtime_template_handled_exception(exc: BaseException) -> bool:
 def _mark_handled_exception(exc: Exception) -> Exception:
     try:
         setattr(exc, _HANDLED_MARKER, True)
-    except Exception:
-        pass
+    except Exception as marker_exc:
+        biz.detail(
+            "ℹ️ runtime template handled marker 写入失败：异常对象不支持附加运行时标记，将继续按未标记路径处理。",
+            marker=_HANDLED_MARKER,
+            error=type(marker_exc).__name__,
+        )
     return exc
 
 
