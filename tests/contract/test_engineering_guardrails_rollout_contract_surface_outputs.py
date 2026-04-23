@@ -3,32 +3,139 @@ from __future__ import annotations
 import pytest
 
 from tests.contract.test_engineering_guardrails_rollout_contract import (
-    ACTIVE_DOC_SECTION_MATRIX,
     CI_DOC,
     CI_FULL_BUILD_COMMAND_EDGE_CASES,
     CI_FULL_TESTS_ONLY_ROUTING_CASES,
     CI_WORKFLOW,
-    CONTROLLED_DOC_FALLBACK_MARKERS,
-    CONTROLLED_DOC_PATCH_CASES,
     DEV_VERIFY_SCRIPT,
-    GENERIC_FALSE_POSITIVE_CASES,
-    GUARDRAIL_SURFACE_EXECUTION_CASES,
     REQUIRED_GUARDRAIL_SURFACE_OUTPUTS,
     REQUIRED_GUARDRAIL_SURFACE_PATTERNS,
     RUN_GUARDRAILS,
-    _case_branch,
     _detect_run_script,
-    _doc_bound_controlled_markers,
-    _function_body,
     _job,
     _load_yaml,
     _named_step,
     _pytest_targets_from_command,
-    _read_active_doc,
     _run_ci_full_detect_and_build_steps_for_changed_files,
     _run_detect_step_for_changed_files,
     _run_detect_step_for_doc_patch,
 )
+from tools.guardrail_targets import ACTIVE_GUARDRAIL_DOC_MARKERS
+
+CLI_GUARDRAIL_SURFACE_EXECUTION_CASES = [
+    pytest.param(
+        {".github/workflows/ci-extra.yml": ("name: old\n", "name: new\n")},
+        {
+            "docs_only": "false",
+            "ci_files": "true",
+            "guardrail_truth_sources": "true",
+            "workflow_surface": "true",
+        },
+        id="workflow-surface",
+    ),
+    pytest.param(
+        {".pre-commit-config.yaml": ("repos: []\n", "repos:\n- repo: local\n")},
+        {
+            "docs_only": "false",
+            "ci_files": "true",
+            "guardrail_truth_sources": "true",
+            "pre_commit_surface": "true",
+        },
+        id="pre-commit-surface",
+    ),
+    pytest.param(
+        {"tools/check_layering.py": ("def run():\n    return 1\n", "def run():\n    return 2\n")},
+        {
+            "docs_only": "false",
+            "python_code": "true",
+            "guardrail_truth_sources": "true",
+            "guardrail_script_surface": "true",
+        },
+        id="check-layering-surface",
+    ),
+    pytest.param(
+        {"tools/check_modularity.py": ("def run():\n    return 1\n", "def run():\n    return 2\n")},
+        {
+            "docs_only": "false",
+            "python_code": "true",
+            "guardrail_truth_sources": "true",
+            "guardrail_script_surface": "true",
+        },
+        id="check-modularity-surface",
+    ),
+    pytest.param(
+        {
+            "tools/scan_swallowed_exceptions.py": (
+                "def run():\n    return 1\n",
+                "def run():\n    return 2\n",
+            )
+        },
+        {
+            "docs_only": "false",
+            "python_code": "true",
+            "guardrail_truth_sources": "true",
+            "guardrail_script_surface": "true",
+        },
+        id="scan-swallowed-exceptions-surface",
+    ),
+    pytest.param(
+        {"tools/baselines/check_layering.txt": ("old\n", "new\n")},
+        {
+            "docs_only": "false",
+            "guardrail_truth_sources": "true",
+            "baseline_surface": "true",
+        },
+        id="baseline-surface",
+    ),
+    pytest.param(
+        {
+            "tests/contract/test_task2_surface_contract.py": (
+                "def test_surface():\n    assert True\n",
+                "def test_surface():\n    assert 1 == 1\n",
+            )
+        },
+        {
+            "docs_only": "false",
+            "python_code": "true",
+            "guardrail_truth_sources": "true",
+            "contract_surface": "true",
+        },
+        id="contract-surface",
+    ),
+    *[
+        pytest.param(
+            {doc_path: ("普通说明：这里先放一段背景。\n", f"普通说明：这里先放一段背景。\n{markers[0]}\n")},
+            {
+                "docs_only": "false",
+                "guardrail_truth_sources": "true",
+                "active_guardrail_docs_surface": "true",
+            },
+            id=f"{doc_path}-active-docs-surface",
+        )
+        for doc_path, markers in ACTIVE_GUARDRAIL_DOC_MARKERS.items()
+    ],
+]
+
+ACTIVE_DOC_GENERIC_CASES = [
+    pytest.param(
+        doc_path,
+        "普通说明：这里先放一段背景。\n",
+        "普通说明：这里先放一段背景。\n这里是普通补充说明，不触碰受控 marker。\n",
+        id=f"{doc_path}-generic-doc-change",
+    )
+    for doc_path in ACTIVE_GUARDRAIL_DOC_MARKERS
+]
+
+ACTIVE_DOC_MARKER_CASES = [
+    pytest.param(
+        doc_path,
+        "普通说明：这里先放一段背景。\n",
+        f"普通说明：这里先放一段背景。\n{marker}\n",
+        id=f"{doc_path}-{index}",
+    )
+    for doc_path, markers in ACTIVE_GUARDRAIL_DOC_MARKERS.items()
+    for index, marker in enumerate(markers)
+]
 
 
 def test_pr_gate_detect_step_publishes_guardrail_surface_outputs() -> None:
@@ -37,41 +144,29 @@ def test_pr_gate_detect_step_publishes_guardrail_surface_outputs() -> None:
     assert not missing, missing
 
 
-def test_pr_gate_detect_step_declares_all_guardrail_truth_source_surfaces() -> None:
+def test_pr_gate_detect_step_delegates_guardrail_surface_registry_to_cli() -> None:
     run_script = _detect_run_script()
-    missing = [pattern for pattern in REQUIRED_GUARDRAIL_SURFACE_PATTERNS if pattern not in run_script]
-    assert not missing, missing
+
+    assert "python -m tools.guardrail_targets classify-changes" in run_script
+    assert '--write-github-output "$GITHUB_OUTPUT"' in run_script
+    assert "_legacy_detect_changes_for_shadow_compare" in run_script
+    assert "GUARDRAIL_TRUTH_SOURCE_SURFACES" in run_script
+    assert "ACTIVE_GUARDRAIL_DOC_MARKERS" in run_script
+
+    copied_patterns = [pattern for pattern in REQUIRED_GUARDRAIL_SURFACE_PATTERNS if pattern in run_script]
+    assert not copied_patterns, copied_patterns
 
 
-def test_pr_gate_detect_step_uses_exact_changed_lines_for_active_doc_truth_sources() -> None:
+def test_pr_gate_detect_step_retires_inline_active_doc_marker_matching() -> None:
     run_script = _detect_run_script()
-    helper_body = _function_body(run_script, "mark_guardrail_truth_source_from_doc_patch")
 
-    assert "git diff --unified=0" in helper_body or "git diff -U0" in helper_body
-    assert "grep -E '^[+-]'" in helper_body
-    assert "grep -Ev '^(---|\\+\\+\\+)'" in helper_body
-    assert 'grep -Fqx -- "+$marker"' in helper_body
-    assert 'grep -Fqx -- "-$marker"' in helper_body
-
-    for path, sections in ACTIVE_DOC_SECTION_MATRIX.items():
-        branch_body = _case_branch(run_script, path)
-        missing_sections = [section for section in sections if section not in branch_body]
-        assert not missing_sections, (path, missing_sections)
-
-    for path, markers in CONTROLLED_DOC_FALLBACK_MARKERS.items():
-        branch_body = _case_branch(run_script, path)
-        missing_markers = [marker for marker in markers if marker not in branch_body]
-        assert not missing_markers, (path, missing_markers)
+    assert "mark_guardrail_truth_source_from_doc_patch" not in run_script
+    assert "grep -Fqx" not in run_script
+    copied_markers = [marker for markers in ACTIVE_GUARDRAIL_DOC_MARKERS.values() for marker in markers if marker in run_script]
+    assert not copied_markers, copied_markers
 
 
-def test_active_doc_controlled_markers_stay_bound_to_real_docs_content() -> None:
-    for doc_path, markers in _doc_bound_controlled_markers().items():
-        doc_body = _read_active_doc(doc_path)
-        missing_markers = [marker for marker in markers if marker not in doc_body]
-        assert not missing_markers, (doc_path, missing_markers)
-
-
-@pytest.mark.parametrize(("doc_path", "base_text", "head_text"), GENERIC_FALSE_POSITIVE_CASES)
+@pytest.mark.parametrize(("doc_path", "base_text", "head_text"), ACTIVE_DOC_GENERIC_CASES)
 def test_pr_gate_detect_step_keeps_docs_only_for_generic_active_doc_terms(
     doc_path: str,
     base_text: str,
@@ -84,8 +179,8 @@ def test_pr_gate_detect_step_keeps_docs_only_for_generic_active_doc_terms(
     assert outputs["guardrail_truth_sources"] == "false"
 
 
-@pytest.mark.parametrize(("doc_path", "base_text", "head_text"), CONTROLLED_DOC_PATCH_CASES)
-def test_pr_gate_detect_step_upgrades_controlled_active_doc_changes_to_truth_sources(
+@pytest.mark.parametrize(("doc_path", "base_text", "head_text"), ACTIVE_DOC_MARKER_CASES)
+def test_pr_gate_detect_step_upgrades_registry_active_doc_markers_to_truth_sources(
     doc_path: str,
     base_text: str,
     head_text: str,
@@ -97,7 +192,7 @@ def test_pr_gate_detect_step_upgrades_controlled_active_doc_changes_to_truth_sou
     assert outputs["guardrail_truth_sources"] == "true"
 
 
-@pytest.mark.parametrize(("file_changes", "expected_outputs"), GUARDRAIL_SURFACE_EXECUTION_CASES)
+@pytest.mark.parametrize(("file_changes", "expected_outputs"), CLI_GUARDRAIL_SURFACE_EXECUTION_CASES)
 def test_pr_gate_detect_step_marks_guardrail_truth_source_surfaces(
     file_changes: dict[str, tuple[str, str]],
     expected_outputs: dict[str, str],

@@ -6,6 +6,11 @@ from typing import Any
 
 import yaml
 
+from tests.contract.test_engineering_guardrails_rollout_contract import (
+    _extract_changes_job_detect_script,
+    _extract_cli_shadow_compare_record,
+    _run_detect_step_for_changed_files,
+)
 from tools.guardrail_targets import STRICT_HOTSPOT_PATHS
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
@@ -175,19 +180,67 @@ def test_ci_strategy_declares_single_active_layering_truth_source() -> None:
 def test_broad_exception_truth_source_changes_are_classified_for_guardrail_jobs() -> None:
     workflow = _load_ci_workflow()
     changes_job = _job(workflow, "changes")
-    detect_step = _step_by_id(changes_job, "detect")
 
     assert "guardrail_truth_sources" in changes_job["outputs"]
 
-    run_script = detect_step["run"]
-    required_markers = [
-        'echo "guardrail_truth_sources=false" >> "$GITHUB_OUTPUT"',
-        "tools/baselines/broad_exception_paths.txt",
-        "guardrail_truth_sources=true",
-    ]
+    result, outputs = _run_detect_step_for_changed_files(
+        {
+            "tools/baselines/broad_exception_paths.txt": ("old\n", "new\n"),
+        }
+    )
 
-    missing = [marker for marker in required_markers if marker not in run_script]
-    assert not missing, f"CI changed-file 分类没有把 broad-exception 真相源接进 guardrail 输出: {missing}"
+    assert result.returncode == 0, result.stderr or result.stdout
+    assert outputs["baseline_surface"] == "true"
+    assert outputs["guardrail_truth_sources"] == "true"
+
+
+def test_ci_detect_step_uses_guardrail_targets_classify_changes_cli() -> None:
+    result, outputs = _run_detect_step_for_changed_files(
+        {
+            ".github/workflows/ci.yml": ("name: old\n", "name: new\n"),
+        }
+    )
+    shadow_record = _extract_cli_shadow_compare_record(result.stdout + result.stderr)
+
+    assert result.returncode == 0, result.stderr or result.stdout
+    assert outputs["workflow_surface"] == "true"
+    assert outputs["guardrail_truth_sources"] == "true"
+    assert shadow_record["output_source"] == "classify-changes"
+    assert shadow_record["formal_output_writer"] == "classify-changes --write-github-output"
+    assert str(shadow_record["flags"]["workflow_surface"]).lower() == outputs["workflow_surface"]
+    assert str(shadow_record["flags"]["guardrail_truth_sources"]).lower() == outputs["guardrail_truth_sources"]
+
+
+def test_ci_detect_step_keeps_shadow_compare_before_cutover() -> None:
+    result, outputs = _run_detect_step_for_changed_files(
+        {
+            "docs/CI_LAYERED_STRATEGY.md": (
+                "旧文档\n",
+                "旧文档\n## 当前工程门禁分类词表与累积验证\n",
+            ),
+        }
+    )
+    shadow_record = _extract_cli_shadow_compare_record(result.stdout + result.stderr)
+
+    assert result.returncode in (0, 1)
+    assert outputs["guardrail_truth_sources"] == "true"
+    assert shadow_record["formal_output_writer"] == "classify-changes --write-github-output"
+    assert "flags" in shadow_record
+    assert "reasons" in shadow_record
+
+
+def test_ci_detect_step_does_not_hand_write_formal_outputs_in_shell() -> None:
+    workflow_text = CI_WORKFLOW.read_text(encoding="utf-8")
+    detect_script = _extract_changes_job_detect_script(workflow_text)
+
+    assert '--write-github-output "$GITHUB_OUTPUT"' in detect_script
+    assert 'echo "workflow_surface=' not in detect_script
+    assert 'echo "guardrail_truth_sources=' not in detect_script
+
+
+def test_pr_gate_contract_step_includes_truth_source_rollout_contract() -> None:
+    workflow_text = CI_WORKFLOW.read_text(encoding="utf-8")
+    assert "tests/contract/test_guardrail_truth_source_rollout_contract.py" in workflow_text
 
 
 def test_tests_fast_job_stays_reachable_for_baseline_only_guardrail_changes() -> None:

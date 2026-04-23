@@ -38,164 +38,181 @@ jobs:
         run: |
           set -euo pipefail
 
-          if [[ "${GITHUB_EVENT_NAME}" == "merge_group" ]]; then
-            echo "docs_only=false" >> "$GITHUB_OUTPUT"
-            echo "python_code=true" >> "$GITHUB_OUTPUT"
-            echo "ci_files=true" >> "$GITHUB_OUTPUT"
-            echo "guardrail_truth_sources=true" >> "$GITHUB_OUTPUT"
-            echo "workflow_surface=false" >> "$GITHUB_OUTPUT"
-            echo "pre_commit_surface=false" >> "$GITHUB_OUTPUT"
-            echo "guardrail_script_surface=false" >> "$GITHUB_OUTPUT"
-            echo "baseline_surface=false" >> "$GITHUB_OUTPUT"
-            echo "contract_surface=false" >> "$GITHUB_OUTPUT"
-            echo "active_guardrail_docs_surface=false" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-
           base_sha="${{ github.event.pull_request.base.sha }}"
           head_sha="${{ github.event.pull_request.head.sha }}"
+          guardrail_pythonpath="${PYTHONPATH:-.}"
 
-          mapfile -t changed_files < <(git diff --name-only "$base_sha" "$head_sha")
+          _guardrail_classify_changes() {
+            PYTHONPATH="$guardrail_pythonpath" python -m tools.guardrail_targets classify-changes \
+              --event-name "$GITHUB_EVENT_NAME" \
+              --base-sha "$base_sha" \
+              --head-sha "$head_sha" \
+              "$@"
+          }
 
-          if [[ ${#changed_files[@]} -eq 0 ]]; then
-            echo "docs_only=false" >> "$GITHUB_OUTPUT"
-            echo "python_code=false" >> "$GITHUB_OUTPUT"
-            echo "ci_files=false" >> "$GITHUB_OUTPUT"
-            echo "guardrail_truth_sources=false" >> "$GITHUB_OUTPUT"
-            echo "workflow_surface=false" >> "$GITHUB_OUTPUT"
-            echo "pre_commit_surface=false" >> "$GITHUB_OUTPUT"
-            echo "guardrail_script_surface=false" >> "$GITHUB_OUTPUT"
-            echo "baseline_surface=false" >> "$GITHUB_OUTPUT"
-            echo "contract_surface=false" >> "$GITHUB_OUTPUT"
-            echo "active_guardrail_docs_surface=false" >> "$GITHUB_OUTPUT"
-            exit 0
+          _legacy_detect_changes_for_shadow_compare() {
+            PYTHONPATH="$guardrail_pythonpath" python - "$GITHUB_EVENT_NAME" "$base_sha" "$head_sha" <<'PY'
+          from __future__ import annotations
+
+          import json
+          import subprocess
+          import sys
+          from pathlib import PurePosixPath
+          from typing import Any
+
+          from tools.guardrail_targets import (
+              ACTIVE_GUARDRAIL_DOC_MARKERS,
+              CLASSIFICATION_SURFACE_PRECEDENCE,
+              DOC_ONLY_PATTERNS,
+              GUARDRAIL_TRUTH_SOURCE_SURFACES,
+          )
+
+          event_name, base_sha, head_sha = sys.argv[1:4]
+          flag_keys = (
+              "docs_only",
+              "python_code",
+              "ci_files",
+              "guardrail_truth_sources",
+              *CLASSIFICATION_SURFACE_PRECEDENCE,
+          )
+
+          def normalize(raw_path: str) -> str:
+              normalized = str(PurePosixPath(str(raw_path).strip()))
+              while normalized.startswith("./"):
+                  normalized = normalized[2:]
+              return normalized
+
+          def new_result() -> dict[str, Any]:
+              result: dict[str, Any] = {key: False for key in flag_keys}
+              result["docs_only"] = True
+              result["reasons"] = {"docs_only_paths": [], "docs_only_blockers": []}
+              return result
+
+          def append_reason(result: dict[str, Any], key: str, value: str) -> None:
+              bucket = result["reasons"].setdefault(key, [])
+              if value not in bucket:
+                  bucket.append(value)
+
+          def matches_pattern(path: str, pattern: str) -> bool:
+              return path == pattern or path.startswith(pattern)
+
+          def is_docs_only_path(path: str) -> bool:
+              return any(path == pattern or path.startswith(pattern) for pattern in DOC_ONLY_PATTERNS)
+
+          def is_ci_file_path(path: str) -> bool:
+              workflow_patterns = GUARDRAIL_TRUTH_SOURCE_SURFACES["workflow_surface"]
+              pre_commit_patterns = GUARDRAIL_TRUTH_SOURCE_SURFACES["pre_commit_surface"]
+              return any(matches_pattern(path, pattern) for pattern in (*workflow_patterns, *pre_commit_patterns))
+
+          def conservative(reason: str) -> dict[str, Any]:
+              result = new_result()
+              result["docs_only"] = False
+              result["python_code"] = True
+              result["ci_files"] = True
+              result["guardrail_truth_sources"] = True
+              append_reason(result, "event_name", reason)
+              return result
+
+          def read_changed_paths() -> list[str]:
+              completed = subprocess.run(
+                  ["git", "diff", "--name-only", base_sha, head_sha],
+                  check=True,
+                  capture_output=True,
+                  text=True,
+              )
+              return [normalize(line) for line in completed.stdout.splitlines() if normalize(line)]
+
+          def read_patch(path: str) -> str:
+              completed = subprocess.run(
+                  ["git", "diff", "--unified=0", base_sha, head_sha, "--", path],
+                  check=True,
+                  capture_output=True,
+                  text=True,
+              )
+              return completed.stdout
+
+          if event_name == "merge_group":
+              result = conservative("merge_group")
+          else:
+              paths = read_changed_paths()
+              if not paths:
+                  result = conservative("empty_diff")
+              else:
+                  result = new_result()
+                  for path in paths:
+                      if is_docs_only_path(path):
+                          append_reason(result, "docs_only_paths", path)
+                      else:
+                          result["docs_only"] = False
+                          append_reason(result, "docs_only_blockers", path)
+
+                      if path.endswith(".py") and not matches_pattern(path, ".github/workflows/"):
+                          result["python_code"] = True
+                          append_reason(result, "python_code", path)
+
+                      if is_ci_file_path(path):
+                          result["ci_files"] = True
+                          append_reason(result, "ci_files", path)
+
+                      for surface, patterns in GUARDRAIL_TRUTH_SOURCE_SURFACES.items():
+                          if any(matches_pattern(path, pattern) for pattern in patterns):
+                              result[surface] = True
+                              result["guardrail_truth_sources"] = True
+                              append_reason(result, surface, path)
+
+                      markers = ACTIVE_GUARDRAIL_DOC_MARKERS.get(path)
+                      if markers:
+                          patch = read_patch(path)
+                          for marker in markers:
+                              if marker in patch:
+                                  result["active_guardrail_docs_surface"] = True
+                                  result["guardrail_truth_sources"] = True
+                                  result["docs_only"] = False
+                                  append_reason(result, "active_guardrail_docs_surface", path)
+                                  append_reason(result, "active_guardrail_doc_markers", f"{path}::{marker}")
+                                  append_reason(result, "docs_only_promoted_by_markers", path)
+                                  break
+
+          payload = {"flags": {key: bool(result[key]) for key in flag_keys}, "reasons": result["reasons"]}
+          print(json.dumps(payload, ensure_ascii=False, sort_keys=True))
+          PY
+          }
+
+          new_json="$(_guardrail_classify_changes \
+            --format json \
+            --include-reasons \
+            --write-github-output "$GITHUB_OUTPUT")"
+          legacy_json="$(_legacy_detect_changes_for_shadow_compare)"
+
+          shadow_record="$(
+            PYTHONPATH="$guardrail_pythonpath" python - "$new_json" "$legacy_json" <<'PY'
+          from __future__ import annotations
+
+          import json
+          import sys
+
+          new_payload = json.loads(sys.argv[1])
+          legacy_payload = json.loads(sys.argv[2])
+          record = {
+              "output_source": "classify-changes",
+              "formal_output_writer": "classify-changes --write-github-output",
+              "flags": new_payload["flags"],
+              "reasons": new_payload.get("reasons", {}),
+              "legacy_flags": legacy_payload["flags"],
+              "legacy_reasons": legacy_payload.get("reasons", {}),
+              "shadow_match": new_payload == legacy_payload,
+          }
+          print(json.dumps(record, ensure_ascii=False, sort_keys=True))
+          PY
+          )"
+          echo "guardrail-classify-shadow=$shadow_record"
+
+          if [[ "$legacy_json" != "$new_json" ]]; then
+            echo "guardrail classify shadow compare drift detected" >&2
+            echo "legacy_json=$legacy_json" >&2
+            echo "classify_changes_json=$new_json" >&2
+            exit 1
           fi
-
-          docs_only=true
-          python_code=false
-          ci_files=false
-          guardrail_truth_sources=false
-          workflow_surface=false
-          pre_commit_surface=false
-          guardrail_script_surface=false
-          baseline_surface=false
-          contract_surface=false
-          active_guardrail_docs_surface=false
-
-          mark_guardrail_truth_source_surface() {
-            local surface_flag="$1"
-            printf -v "$surface_flag" '%s' true
-            guardrail_truth_sources=true
-          }
-
-          mark_guardrail_truth_source_from_doc_patch() {
-            local surface_flag="$1"
-            local doc_path="$2"
-            local doc_patch
-            local changed_doc_lines
-            shift 2
-
-            doc_patch="$(git diff --unified=0 "$base_sha" "$head_sha" -- "$doc_path")"
-            changed_doc_lines="$(
-              printf '%s\n' "$doc_patch" \
-                | grep -E '^[+-]' \
-                | grep -Ev '^(---|\+\+\+)' \
-                || true
-            )"
-
-            for marker in "$@"; do
-              if printf '%s\n' "$changed_doc_lines" | grep -Fqx -- "+$marker" || \
-                 printf '%s\n' "$changed_doc_lines" | grep -Fqx -- "-$marker"; then
-                docs_only=false
-                mark_guardrail_truth_source_surface "$surface_flag"
-                return 0
-              fi
-            done
-
-            return 0
-          }
-
-          for f in "${changed_files[@]}"; do
-            case "$f" in
-              docs/*|*.md)
-                ;;
-              *)
-                docs_only=false
-                ;;
-            esac
-
-            case "$f" in
-              *.py|pyproject.toml|requirements/*|requirements/*/*|pytest.ini)
-                python_code=true
-                ;;
-            esac
-
-            case "$f" in
-              .github/workflows/*)
-                ci_files=true
-                mark_guardrail_truth_source_surface workflow_surface
-                ;;
-            esac
-
-            case "$f" in
-              .pre-commit-config.yaml)
-                mark_guardrail_truth_source_surface pre_commit_surface
-                ;;
-              tools/check_layering.py|tools/check_modularity.py|tools/scan_swallowed_exceptions.py)
-                mark_guardrail_truth_source_surface guardrail_script_surface
-                ;;
-              tools/baselines/*)
-                mark_guardrail_truth_source_surface baseline_surface
-                ;;
-              tests/contract/*)
-                mark_guardrail_truth_source_surface contract_surface
-                ;;
-            esac
-
-            case "$f" in
-              docs/CI_LAYERED_STRATEGY.md)
-                mark_guardrail_truth_source_from_doc_patch active_guardrail_docs_surface "$f" \
-                  '### 1) PR Gate：`.github/workflows/ci.yml`' \
-                  '### 当前分类词表与累积验证规则' \
-                  '## 本地提交护栏' \
-                  '## 本地热点治理' \
-                  '### 2) Main Full：`.github/workflows/ci-full.yml`' \
-                  '### 3) Nightly Regression：`.github/workflows/ci-nightly.yml`' \
-                  '### Layering truth source' \
-                  '- changed-file detect 会把 `tools/baselines/broad_exception_paths.txt` 标成 `guardrail_truth_sources`，因此 broad-exception baseline-only 变更也会命中 `tests / unit-fast` 的 contract guardrail step；纯 docs-only PR 仍按现有策略跳过。若本地 Git 基线异常或命中条件不确定，必须做显式验证。' \
-                  '- `Run contract guardrail tests (PR gate)` 需要显式覆盖 `tests/contract/test_governance_guardrails_contract.py`、`tests/contract/test_hotspot_guardrails_phase2_contract.py`、`tests/contract/test_no_broad_exception_outside_boundaries.py`，把治理护栏同步和 broad-exception baseline 一起锁进现行 PR gate。' \
-                  '- 当前工程门禁统一使用 `docs-only`、`guardrail-truth-source-only`、`baseline-only`、`workflow-only`、`pre-commit-only`、`tests-only` 这套词表。' \
-                  '- 现行裁决不是先挑一个主标签拍板，而是按“触碰到的 truth-source surface 累积最低必跑验证”收口。' \
-                  '- changed-file detect 会显式识别 `.github/workflows/*`、`.pre-commit-config.yaml`、`tools/check_layering.py`、`tools/check_modularity.py`、`tools/scan_swallowed_exceptions.py`、`tools/baselines/*`、`tests/contract/*` 和受控 active docs surface，并统一汇总到 `guardrail_truth_sources`。' \
-                  '`check_layering.py is the only active merge gate.`' \
-                  '`check_layering_imports.py stays offline until its rules match the live gate.`'
-                ;;
-              docs/GOVERNANCE_LEDGER.md)
-                mark_guardrail_truth_source_from_doc_patch active_guardrail_docs_surface "$f" \
-                  '## 当前工程门禁分类词表与累积验证' \
-                  '## strict hotspot bundle' \
-                  '- 但“当前已生效门禁”仍以本台账和仓库现行 CI / pre-commit / contract 配置为准，不能把 rollout 目标态当成现状。' \
-                  '- 当前 active merge gate 仍是 strict hotspot bundle、复杂度门禁、分层门禁、静默吞异常门、broad-exception contract 和热点同步 contract。' \
-                  '- `tests/contract/test_no_broad_exception_outside_boundaries.py` 与 `tools/baselines/broad_exception_paths.txt` 仍是 broad-exception 的机器真相源，且该 contract 已进入 PR gate。' \
-                  '- `tools/baselines/broad_exception_paths.txt` 属于 guardrail truth source；即便 PR 只改这个 baseline 文件，`tests / unit-fast` 里的 contract guardrail step 也必须照常运行。' \
-                  '- 现行 PR gate 的 CI contract step 必须显式运行 `test_governance_guardrails_contract.py`、`test_hotspot_guardrails_phase2_contract.py`、`tests/contract/test_no_broad_exception_outside_boundaries.py`。' \
-                  '- 当前工程门禁统一使用 `docs-only`、`guardrail-truth-source-only`、`baseline-only`、`workflow-only`、`pre-commit-only`、`tests-only` 这套词表，不再另起主标签名。' \
-                  '- 现行裁决不是主标签裁决，而是按“触碰到的 truth-source surface 累积最低必跑验证”收口：命中 workflow / pre-commit / guardrail scripts / baselines / contract / active docs 哪一面，就累积那一面的最低验证。' \
-                  '- 现行 PR gate 的 fast guardrail 链只要命中 `python_code`、`ci_files` 或 `guardrail_truth_sources` 就必须保持可达；`baseline-only`、`workflow-only`、`pre-commit-only` 与受控 active docs 同步面都不能再按普通 docs-only 放过。'
-                ;;
-            esac
-          done
-
-          echo "docs_only=$docs_only" >> "$GITHUB_OUTPUT"
-          echo "python_code=$python_code" >> "$GITHUB_OUTPUT"
-          echo "ci_files=$ci_files" >> "$GITHUB_OUTPUT"
-          echo "guardrail_truth_sources=$guardrail_truth_sources" >> "$GITHUB_OUTPUT"
-          echo "workflow_surface=$workflow_surface" >> "$GITHUB_OUTPUT"
-          echo "pre_commit_surface=$pre_commit_surface" >> "$GITHUB_OUTPUT"
-          echo "guardrail_script_surface=$guardrail_script_surface" >> "$GITHUB_OUTPUT"
-          echo "baseline_surface=$baseline_surface" >> "$GITHUB_OUTPUT"
-          echo "contract_surface=$contract_surface" >> "$GITHUB_OUTPUT"
-          echo "active_guardrail_docs_surface=$active_guardrail_docs_surface" >> "$GITHUB_OUTPUT"
 
   lint:
     name: lint / format / compile
@@ -294,6 +311,7 @@ jobs:
             tests/contract/test_plan3_alignment_contract.py \
             tests/contract/test_governance_guardrails_contract.py \
             tests/contract/test_engineering_guardrails_rollout_contract.py \
+            tests/contract/test_guardrail_truth_source_rollout_contract.py \
             tests/contract/test_governance_phase_d_contract.py \
             tests/contract/test_hotspot_guardrails_phase2_contract.py \
             tests/contract/test_no_broad_exception_outside_boundaries.py \
