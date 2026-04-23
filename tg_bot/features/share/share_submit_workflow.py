@@ -132,8 +132,9 @@ async def handle_share_without_tmdb(
     hint_text_raw: str | None = None,
     season_hint: int | None = None,
     edit_message_id: int | None = None,
+    share_submit_gateway: Any | None = None,
 ) -> None:
-    await ShareSubmitWorkflow().handle_submit(
+    await ShareSubmitWorkflow(gateway=share_submit_gateway).handle_submit(
         ShareEntryContext(
             chat_id=chat_id,
             user_id=user_id,
