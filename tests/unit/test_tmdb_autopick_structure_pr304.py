@@ -43,3 +43,13 @@ def test_autopick_source_is_split_into_named_helper_paths() -> None:
     assert "base_pick = _allow_base_rules(" in func_source
     assert "return _resolve_perfect_tie(" in func_source
     assert line_count <= 160, f"should_auto_pick 现在还有 {line_count} 行，拆分还没到位"
+
+
+def test_should_auto_pick_facade_order_is_stable() -> None:
+    func_source, _ = _get_function_source("should_auto_pick")
+
+    assert func_source.index("profile = _build_query_profile(") < func_source.index("share_flow = _build_share_flow_signals(")
+    assert func_source.index("share_flow = _build_share_flow_signals(") < func_source.index("if _should_block_share_flow_candidate(")
+    assert func_source.index("if _should_block_share_flow_candidate(") < func_source.index("fast_path = _allow_share_flow_fast_path(")
+    assert func_source.index("fast_path = _allow_share_flow_fast_path(") < func_source.index("base_pick = _allow_base_rules(")
+    assert func_source.index("base_pick = _allow_base_rules(") < func_source.index("return _resolve_perfect_tie(")

@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from .types import Candidate
 
@@ -78,6 +78,9 @@ class ShareFlowSignals:
     candidate_year: Optional[int]
     title_year: Optional[int]
     episode_score: float
+
+
+ShareFlowGate = Callable[[ShareFlowSignals, QueryProfile], bool]
 
 
 def _cov(c: Candidate) -> float:
@@ -215,27 +218,33 @@ def _build_share_flow_signals(
     )
 
 
-def _should_block_share_flow_candidate(
-    scores: List[Tuple[Candidate, float]],
-    *,
-    share_flow: Optional[ShareFlowSignals],
-    profile: QueryProfile,
-) -> bool:
-    if not share_flow:
-        return False
-    if share_flow.count_mismatch and (share_flow.best < 0.92 or share_flow.best_cov < 0.80):
-        return True
+def count_mismatch_guard(share_flow: ShareFlowSignals, profile: QueryProfile) -> bool:
+    del profile
+    return share_flow.count_mismatch and (share_flow.best < 0.92 or share_flow.best_cov < 0.80)
+
+
+def query_year_guard(share_flow: ShareFlowSignals, profile: QueryProfile) -> bool:
+    del profile
     if share_flow.query_year and share_flow.candidate_year is None:
         if share_flow.title_year and share_flow.title_year != share_flow.query_year:
-            if share_flow.best < 0.96 or share_flow.best_cov < 0.90:
-                return True
-        elif share_flow.best < 0.95 or share_flow.best_cov < 0.90:
-            return True
-    if share_flow.selected_hints_count >= 2 and share_flow.require_consensus:
-        if share_flow.effective_support < 2 and not (share_flow.best >= 0.97 and share_flow.best_cov >= 0.92):
-            return True
-        if share_flow.has_main_hint and share_flow.effective_main <= 0:
-            return True
+            return share_flow.best < 0.96 or share_flow.best_cov < 0.90
+        return share_flow.best < 0.95 or share_flow.best_cov < 0.90
+    if share_flow.query_year and share_flow.candidate_year and abs(share_flow.query_year - share_flow.candidate_year) >= 2:
+        return share_flow.best < 0.90 or share_flow.best_cov < 0.80
+    return False
+
+
+def consensus_guard(share_flow: ShareFlowSignals, profile: QueryProfile) -> bool:
+    del profile
+    if share_flow.selected_hints_count < 2 or not share_flow.require_consensus:
+        return False
+    if share_flow.effective_support < 2 and not (share_flow.best >= 0.97 and share_flow.best_cov >= 0.92):
+        return True
+    return share_flow.has_main_hint and share_flow.effective_main <= 0
+
+
+def main_hint_guard(share_flow: ShareFlowSignals, profile: QueryProfile) -> bool:
+    del profile
     if (
         share_flow.selected_hints_count >= 2
         and not share_flow.require_consensus
@@ -248,19 +257,62 @@ def _should_block_share_flow_candidate(
         min_weight = 2 if share_flow.require_consensus and share_flow.selected_hints_count >= 2 else 1
         if share_flow.effective_weight < min_weight:
             return True
-    if share_flow.force_media_type == "tv" and share_flow.media_type == "movie":
-        return True
-    if profile.token_count <= 1 and (share_flow.best < 0.93 or share_flow.best_cov < 0.90):
-        return True
-    if profile.collision_risky and (share_flow.best < 0.95 or share_flow.best_cov < 0.92):
-        return True
-    if share_flow.query_year and share_flow.candidate_year and abs(share_flow.query_year - share_flow.candidate_year) >= 2:
-        if share_flow.best < 0.90 or share_flow.best_cov < 0.80:
-            return True
     weak_only = (share_flow.has_main_hint and share_flow.support_main <= 0) or (
         not share_flow.has_main_hint and share_flow.support_main <= 0 and share_flow.selected_hints_count >= 2
     )
     return weak_only and share_flow.best < 0.86
+
+
+def media_type_guard(share_flow: ShareFlowSignals, profile: QueryProfile) -> bool:
+    del profile
+    return share_flow.force_media_type == "tv" and share_flow.media_type == "movie"
+
+
+def ambiguity_guard(share_flow: ShareFlowSignals, profile: QueryProfile) -> bool:
+    if profile.token_count <= 1 and (share_flow.best < 0.93 or share_flow.best_cov < 0.90):
+        return True
+    return profile.collision_risky and (share_flow.best < 0.95 or share_flow.best_cov < 0.92)
+
+
+SHARE_FLOW_BLOCK_GATES: tuple[ShareFlowGate, ...] = (
+    count_mismatch_guard,
+    query_year_guard,
+    consensus_guard,
+    main_hint_guard,
+    media_type_guard,
+    ambiguity_guard,
+)
+
+
+def collect_share_flow_gate_trace(
+    share_flow: Optional[ShareFlowSignals],
+    profile: QueryProfile,
+) -> dict[str, list[str] | str | None]:
+    if not share_flow:
+        return {"evaluated_gates": [], "blocked_by": None}
+    evaluated_gates: list[str] = []
+    blocked_by: str | None = None
+    for gate in SHARE_FLOW_BLOCK_GATES:
+        evaluated_gates.append(gate.__name__)
+        if gate(share_flow, profile):
+            blocked_by = gate.__name__
+            break
+    return {"evaluated_gates": evaluated_gates, "blocked_by": blocked_by}
+
+
+def _should_block_share_flow_candidate(
+    scores: List[Tuple[Candidate, float]],
+    *,
+    share_flow: Optional[ShareFlowSignals],
+    profile: QueryProfile,
+) -> bool:
+    del scores
+    if not share_flow:
+        return False
+    for gate in SHARE_FLOW_BLOCK_GATES:
+        if gate(share_flow, profile):
+            return True
+    return False
 
 
 def _allow_share_flow_fast_path(
