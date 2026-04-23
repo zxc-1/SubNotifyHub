@@ -139,7 +139,7 @@
 优点：
 
 - 不推翻当前 `P0` 主线。
-- 能为后续 2-4 份 follow-up spec / plan 提供共同上位口径。
+- 能为后续至少 `4` 份 follow-up spec / plan 提供共同上位口径。
 - 既控制风险，又把“彻底治理”的路线写实。
 
 缺点：
@@ -277,6 +277,45 @@
 2. 外部依赖、可选 provider、能力探测可 `degrade-with-log`。
 3. 回收、stop、cleanup、统计附加信息允许 `best-effort`。
 4. dashboard / bootstrap / callback 主链上的 broad catch 必须能直接回答“谁失败了、为什么还能继续、影响哪一层”。
+
+## 战区到波次映射
+
+下表是后续 planning 的硬约束。planner 不得自行脑补 “Battlefront 里提到的文件到底属于哪一波”，必须按表执行。
+
+| Battlefront | 主责波次 | 明确文件 / 模式 | 是否穷举 |
+|---|---|---|---|
+| A：`tg_bot` 入口链动态边界 | `R1` | `tg_bot/app/router.py`、`tg_bot/app/dispatcher.py`、`tg_bot/app/dispatch_message.py`、`tg_bot/app/feature_registry.py`、`tg_bot/app/url_handler_registry.py`、`tg_bot/common/parser.py`、`tg_bot/features/share/service.py`、`tg_bot/features/share/callback_compat.py` | 对“入口 root / share 直接入口 seam”是穷举；不自动扩展到整个 `tg_bot/features/*` |
+| A：`tg_bot` 入口链动态边界的 cross-feature 伪 facade 子簇 | `R2` | `tg_bot/features/cloud115/__init__.py`、`tg_bot/features/cloud115/service.py`、`tg_bot/features/cloud115/offline_file_confirm.py` | 对 Cloud115 cross-feature 子簇是穷举；不代表 `R2` 吞掉整个 Battlefront A |
+| B：包级 facade / lazy barrel | `R2` | `services/dedup/models/__init__.py`、`services/dedup/utils/__init__.py`、`domain/tmdb_match/__init__.py`、`web_access/__init__.py`、`notifier/templates/__init__.py`、`tg_bot/storage/__init__.py`、`core/logging/__init__.py`、选定的一批 `tg_bot/features/*/__init__.py` | 非全仓穷举；仅覆盖已被 design 明确点名的 barrel / facade |
+| C：`warn_once` owner 归因 | `R3` | `application/usecases/share_resolver/*`、`bootstrap/bootstrap_wiring.py`、`forward_bridge/*`、`integrations/tmdb_match/*`、`core/services/dashboard_health.py`、`tg_bot/features/http_other/http_other_usecase.py` | 对 owner 归因专项的主责文件是穷举；不自动授权修改 broad-exception 子簇 |
+| D：broad-exception 分档 | `R4` | `services/runtime/usecases.py`、`tg_bot/app/dispatch_message.py`、`tg_bot/app/parse_urls.py`、`application/usecases/share_resolver/pre_resolve.py`、`services/settings/usecases.py`、`services/dashboard/usecases.py`、`core/services/dashboard_health.py`、`tg_bot/features/share/callbacks.py`、`tg_bot/common/parser_share.py`、`crawler/db/sqlite.py` | 对当前 broad-exception 专项主责文件是穷举；新增文件必须先补 design / follow-up 例外说明 |
+| 当前 `P0` 主线遗留 | `R0` | `services/dedup/emby_gateway.py`、`services/pages/dashboard_service_loader.py`、`services/runtime/usecases.py` 等当前已在 `2026-04-23 dynamic-boundary-and-exception` 主线中的文件 | 由当前 `P0` rollout 优先处理；repo-wide backlog 不得抢跑重定义其主责 |
+
+补充规则：
+
+1. `R1` 只负责入口 root / share 直接入口 seam，不自动吞并 Cloud115 pseudo-facade 子簇。
+2. `R2` 可以承接 Battlefront A 的 Cloud115 子簇和 Battlefront B 的包级 facade，但前提是 `R1` 已先把 `tg_bot/app/*` 入口根收紧。
+3. `R3` 与 `R4` 对重叠文件采用“主责先行、次责 piggyback-only”规则，不允许 planner 把重叠文件重复展开成两个独立实现任务。
+
+## 共享文件主责规则
+
+以下文件横跨多个战区，必须显式规定主责波次：
+
+1. `bootstrap/bootstrap_wiring.py`
+   - `R3` 主责：收口 `warn_once` 的 `site / key / reason / degraded context`。
+   - `R4` 次责：只有在 `R3` 完成 owner 归因 contract 后，才允许继续做 broad-exception 分档和收窄。
+2. `core/services/dashboard_health.py`
+   - `R3` 主责：修正 generic `ignored:*` 类 owner 失真和 dashboard health 的降级语义。
+   - `R4` 次责：在 `R3` 后处理剩余 broad catch 分档；不得绕过 `R3` 直接单做 catch 收窄。
+3. `tg_bot/features/share/callbacks.py`
+   - `R4` 主责：处理 callback 主链的 broad catch / suppress / UI best-effort 分层。
+   - `R3` 仅可 piggyback：若 `R4` 已显式触碰该文件，才允许顺手统一 `warn_once` owner；不得为它单开 `R3` 实现任务。
+4. `tg_bot/app/dispatch_message.py`
+   - `R1` 主责：动态边界、依赖 seam、入口 owner 收口。
+   - `R4` 次责：在 `R1` 后处理 broad-exception 分档；不得与 `R1` 并行写。
+5. `tg_bot/common/parser.py` 与 `tg_bot/common/parser_share.py`
+   - `tg_bot/common/parser.py` 归 `R1`，处理动态边界与入口依赖。
+   - `tg_bot/common/parser_share.py` 归 `R4`，处理异常策略和 broad catch 分档。
 
 ## 四类问题的分档规则
 
