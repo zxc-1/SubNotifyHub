@@ -2,8 +2,34 @@ from __future__ import annotations
 
 import asyncio
 from pathlib import Path
+from types import SimpleNamespace
 
 import tg_bot.app.dispatch_message as message_module
+
+MESSAGE_PATH = Path(message_module.__file__)
+
+
+def _load_dispatch_message_with_fake_router_modules(monkeypatch):
+    async def _noop_async(*args, **kwargs):
+        return None
+
+    command_router_module = SimpleNamespace(handle_command=_noop_async)
+    text_router_module = SimpleNamespace(handle_text=_noop_async)
+    monkeypatch.setattr(message_module, "parse_incoming_text", lambda _text: {}, raising=False)
+
+    def _parse_via_compat(text):
+        return message_module.parse_incoming_text(text)
+
+    async def _dispatch_command(*args, **kwargs):
+        return await command_router_module.handle_command(*args, **kwargs)
+
+    async def _dispatch_text(*args, **kwargs):
+        return await text_router_module.handle_text(*args, **kwargs)
+
+    monkeypatch.setattr(message_module, "parse_incoming_message", _parse_via_compat)
+    monkeypatch.setattr(message_module, "handle_command", _dispatch_command)
+    monkeypatch.setattr(message_module, "handle_text", _dispatch_text)
+    return message_module, command_router_module, text_router_module
 
 
 def test_dispatch_message_command_and_text_routes_follow_owner_names(monkeypatch) -> None:
@@ -57,7 +83,7 @@ def test_dispatch_message_command_and_text_routes_follow_owner_names(monkeypatch
 
 
 def test_dispatch_message_source_uses_plain_router_contract() -> None:
-    source = Path(message_module.__file__).read_text(encoding="utf-8")
+    source = MESSAGE_PATH.read_text(encoding="utf-8")
 
     assert "dispatch_message_deps" not in source
     assert "def __getattr__(name: str):" not in source

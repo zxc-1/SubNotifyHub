@@ -10,6 +10,42 @@ import tg_bot.app.dispatcher as dispatcher_module
 MODULE_PATH = Path(dispatcher_module.__file__)
 
 
+def _load_dispatcher_with_fake_modules(monkeypatch):
+    async def _noop_async(*args, **kwargs):
+        return None
+
+    modules = {
+        "tg_bot.storage": SimpleNamespace(init_db=lambda: None),
+        "tg_bot.app.dispatch_callback": SimpleNamespace(process_callback_update=_noop_async),
+        "tg_bot.app.dispatch_message": SimpleNamespace(process_message_update=_noop_async),
+        "tg_bot.app.dispatch_text_enrichment": SimpleNamespace(extract_inline_keyboard_urls=lambda _msg: []),
+        "tg_bot.app.dispatcher_cb_routes": SimpleNamespace(build_callback_routes=lambda: ["route-v1"]),
+    }
+
+    def _init_db():
+        return modules["tg_bot.storage"].init_db()
+
+    async def _process_callback_update(*args, **kwargs):
+        return await modules["tg_bot.app.dispatch_callback"].process_callback_update(*args, **kwargs)
+
+    async def _process_message_update(*args, **kwargs):
+        return await modules["tg_bot.app.dispatch_message"].process_message_update(*args, **kwargs)
+
+    def _extract_inline_keyboard_urls(msg):
+        return modules["tg_bot.app.dispatch_text_enrichment"].extract_inline_keyboard_urls(msg)
+
+    def _build_callback_routes():
+        return modules["tg_bot.app.dispatcher_cb_routes"].build_callback_routes()
+
+    monkeypatch.setattr(dispatcher_module, "init_db", _init_db)
+    monkeypatch.setattr(dispatcher_module, "build_log_prefix", lambda **_kwargs: "")
+    monkeypatch.setattr(dispatcher_module, "process_callback_update", _process_callback_update)
+    monkeypatch.setattr(dispatcher_module, "process_message_update", _process_message_update)
+    monkeypatch.setattr(dispatcher_module, "extract_inline_keyboard_urls", _extract_inline_keyboard_urls)
+    monkeypatch.setattr(dispatcher_module, "build_callback_routes", _build_callback_routes)
+    return dispatcher_module, modules
+
+
 def test_dispatcher_routes_and_update_entrypoints_follow_owner_names(monkeypatch) -> None:
     seen: list[tuple[str, tuple, dict]] = []
 
