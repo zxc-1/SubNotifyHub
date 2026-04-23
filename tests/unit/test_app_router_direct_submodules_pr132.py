@@ -5,42 +5,32 @@ from types import SimpleNamespace
 
 import pytest
 
-from tests.unit.test_app_router_live_delegates_pr100 import (
-    MODULE_PATH,
-    _load_router_with_fake_modules,
-)
+import tg_bot.app.router as router
+from tests.unit.test_app_router_live_delegates_pr100 import MODULE_PATH, _patch_router_owner_names
 
 
-def test_router_handle_plain_text_uses_direct_handlers_share_submodule(monkeypatch) -> None:
-    router, modules, _state = _load_router_with_fake_modules(monkeypatch)
+def test_router_handle_plain_text_uses_owner_module_name_instead_of_submodule_seam(monkeypatch) -> None:
+    _patch_router_owner_names(monkeypatch)
     seen: list[str] = []
-
-    async def _stale_plain(*args, **kwargs):
-        seen.append("stale-share")
 
     async def _live_plain(*args, **kwargs):
         seen.append("live-share")
 
-    modules["tg_bot.app"].handlers_share = SimpleNamespace(handle_plain_text_pending_password=_stale_plain)
-    modules["tg_bot.app.handlers_share"].handle_plain_text_pending_password = _live_plain
+    monkeypatch.setattr(router, "handle_plain_text_pending_password", _live_plain)
 
     asyncio.run(router.handle_plain_text(chat_id=1, user_id=2, text="pwd"))
 
     assert seen == ["live-share"]
 
 
-def test_router_offline_branch_uses_direct_handlers_cloud115_submodule(monkeypatch) -> None:
-    router, modules, state = _load_router_with_fake_modules(monkeypatch)
+def test_router_offline_branch_uses_owner_module_name_instead_of_submodule_seam(monkeypatch) -> None:
+    state = _patch_router_owner_names(monkeypatch)
     seen: list[str] = []
-
-    async def _stale_offline(*args, **kwargs):
-        seen.append("stale-offline")
 
     async def _live_offline(*args, **kwargs):
         seen.append("live-offline")
 
-    modules["tg_bot.app"].handlers_cloud115 = SimpleNamespace(run_cloud115_offline_submit=_stale_offline)
-    modules["tg_bot.app.handlers_cloud115"].run_cloud115_offline_submit = _live_offline
+    monkeypatch.setattr(router, "run_cloud115_offline_submit", _live_offline)
     state["summary"] = SimpleNamespace(
         share_n=0,
         offline_n=1,
@@ -63,18 +53,14 @@ def test_router_offline_branch_uses_direct_handlers_cloud115_submodule(monkeypat
     assert seen == ["live-offline"]
 
 
-def test_router_multi_type_branch_uses_direct_type_hub_submodule(monkeypatch) -> None:
-    router, modules, state = _load_router_with_fake_modules(monkeypatch)
+def test_router_multi_type_branch_uses_owner_module_name_instead_of_submodule_seam(monkeypatch) -> None:
+    state = _patch_router_owner_names(monkeypatch)
     seen: list[str] = []
-
-    async def _stale_type_hub(*args, **kwargs):
-        seen.append("stale-type-hub")
 
     async def _live_type_hub(*args, **kwargs):
         seen.append("live-type-hub")
 
-    modules["tg_bot.features.type_hub"].type_hub_usecase = SimpleNamespace(send_type_hub_summary=_stale_type_hub)
-    modules["tg_bot.features.type_hub.type_hub_usecase"].send_type_hub_summary = _live_type_hub
+    monkeypatch.setattr(router, "send_type_hub_summary", _live_type_hub)
     state["summary"] = SimpleNamespace(
         share_n=1,
         offline_n=0,
@@ -97,18 +83,14 @@ def test_router_multi_type_branch_uses_direct_type_hub_submodule(monkeypatch) ->
     assert seen == ["live-type-hub"]
 
 
-def test_router_hdhive_branch_uses_direct_hdhive_handlers_submodule(monkeypatch) -> None:
-    router, modules, state = _load_router_with_fake_modules(monkeypatch)
+def test_router_hdhive_branch_uses_owner_module_name_instead_of_submodule_seam(monkeypatch) -> None:
+    state = _patch_router_owner_names(monkeypatch)
     seen: list[str] = []
-
-    async def _stale_hdhive(*args, **kwargs):
-        seen.append("stale-hdhive")
 
     async def _live_hdhive(*args, **kwargs):
         seen.append("live-hdhive")
 
-    modules["tg_bot.features.hdhive"].handlers = SimpleNamespace(handle_hdhive_link=_stale_hdhive)
-    modules["tg_bot.features.hdhive.handlers"].handle_hdhive_link = _live_hdhive
+    monkeypatch.setattr(router, "handle_hdhive_link", _live_hdhive)
     state["summary"] = SimpleNamespace(
         share_n=0,
         offline_n=0,
@@ -138,6 +120,7 @@ def test_router_source_does_not_keep_package_root_submodule_imports() -> None:
     assert "from . import handlers_cloud115" not in source
     assert "from tg_bot.features.hdhive import handlers" not in source
     assert "from tg_bot.features.type_hub import type_hub_usecase" not in source
+    assert "router_deps" not in source
 
 
 class _SeenTask:
@@ -186,8 +169,8 @@ def _make_router_logger(seen: list[tuple[str, object]]) -> SimpleNamespace:
 
 
 @pytest.mark.asyncio
-async def test_router_offline_branch_reuses_handlers_entry_contract(monkeypatch) -> None:
-    router, modules, state = _load_router_with_fake_modules(monkeypatch)
+async def test_router_offline_branch_reuses_owner_module_entry_contract(monkeypatch) -> None:
+    state = _patch_router_owner_names(monkeypatch)
     seen: list[tuple[str, object]] = []
 
     async def _live_offline(**kwargs):
@@ -203,9 +186,9 @@ async def test_router_offline_branch_reuses_handlers_entry_contract(monkeypatch)
     async def _ensure(*args, **kwargs):
         return await _SeenProgress.ensure(*args, seen=seen, **kwargs)
 
-    modules["tg_bot.app.handlers_cloud115"].run_cloud115_offline_submit = _live_offline
-    router.TgProgressMessage = SimpleNamespace(ensure=_ensure)
-    router.biz = _make_router_logger(seen)
+    monkeypatch.setattr(router, "run_cloud115_offline_submit", _live_offline)
+    monkeypatch.setattr(router, "TgProgressMessage", SimpleNamespace(ensure=_ensure))
+    monkeypatch.setattr(router, "biz", _make_router_logger(seen))
     state["summary"] = SimpleNamespace(
         share_n=0,
         offline_n=1,
@@ -238,8 +221,8 @@ async def test_router_offline_branch_reuses_handlers_entry_contract(monkeypatch)
 
 
 @pytest.mark.asyncio
-async def test_router_offline_branch_does_not_append_success_when_error_code_exists(monkeypatch) -> None:
-    router, modules, state = _load_router_with_fake_modules(monkeypatch)
+async def test_router_offline_branch_does_not_append_success_when_owner_module_error_code_exists(monkeypatch) -> None:
+    state = _patch_router_owner_names(monkeypatch)
     seen: list[tuple[str, object]] = []
 
     async def _live_offline(**kwargs):
@@ -255,9 +238,9 @@ async def test_router_offline_branch_does_not_append_success_when_error_code_exi
     async def _ensure(*args, **kwargs):
         return await _SeenProgress.ensure(*args, seen=seen, **kwargs)
 
-    modules["tg_bot.app.handlers_cloud115"].run_cloud115_offline_submit = _live_offline
-    router.TgProgressMessage = SimpleNamespace(ensure=_ensure)
-    router.biz = _make_router_logger(seen)
+    monkeypatch.setattr(router, "run_cloud115_offline_submit", _live_offline)
+    monkeypatch.setattr(router, "TgProgressMessage", SimpleNamespace(ensure=_ensure))
+    monkeypatch.setattr(router, "biz", _make_router_logger(seen))
     state["summary"] = SimpleNamespace(
         share_n=0,
         offline_n=1,

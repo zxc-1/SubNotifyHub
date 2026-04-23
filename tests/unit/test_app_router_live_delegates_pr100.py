@@ -2,10 +2,12 @@ from __future__ import annotations
 
 import asyncio
 from pathlib import Path
-from types import ModuleType, SimpleNamespace
+from types import SimpleNamespace
+from typing import Any
 
-ROOT = Path(__file__).resolve().parents[2]
-MODULE_PATH = ROOT / "tg_bot/app/router.py"
+import tg_bot.app.router as router
+
+MODULE_PATH = Path(router.__file__).resolve()
 
 
 class _FakeTask:
@@ -64,126 +66,55 @@ def _summary_box() -> dict[str, object]:
     }
 
 
-def _load_router_with_fake_modules(monkeypatch) -> tuple[ModuleType, dict[str, ModuleType], dict[str, object]]:
-    state = _summary_box()
+async def _noop_async(*args, **kwargs):
+    return None
 
-    tg_bot_pkg = ModuleType("tg_bot")
-    tg_bot_pkg.__path__ = []  # type: ignore[attr-defined]
-    app_pkg = ModuleType("tg_bot.app")
-    app_pkg.__path__ = []  # type: ignore[attr-defined]
-    features_pkg = ModuleType("tg_bot.features")
-    features_pkg.__path__ = []  # type: ignore[attr-defined]
-    hdhive_pkg = ModuleType("tg_bot.features.hdhive")
-    hdhive_pkg.__path__ = []  # type: ignore[attr-defined]
-    type_hub_pkg = ModuleType("tg_bot.features.type_hub")
-    type_hub_pkg.__path__ = []  # type: ignore[attr-defined]
-    common_pkg = ModuleType("tg_bot.common")
-    common_pkg.__path__ = []  # type: ignore[attr-defined]
-    core_pkg = ModuleType("core")
-    core_pkg.__path__ = []  # type: ignore[attr-defined]
-    ports_pkg = ModuleType("ports")
-    ports_pkg.__path__ = []  # type: ignore[attr-defined]
 
-    router = ModuleType("tg_bot.app.router")
-    router.__file__ = str(MODULE_PATH)
-    router.__package__ = "tg_bot.app"
-
-    logging_module = ModuleType("core.logging")
-    logging_module.get_biz_logger = lambda _name: _noop_logger()
-
-    stage_timer_module = ModuleType("core.stage_timer")
-    stage_timer_module.StageTimer = lambda: SimpleNamespace(
+def _stage_timer_factory() -> SimpleNamespace:
+    return SimpleNamespace(
         mark=lambda *args, **kwargs: None,
         total_ms=lambda: 0,
         top_slow=lambda: [],
         stage_ms={},
     )
 
-    tg_bot_api_module = ModuleType("ports.tg_bot_api")
 
-    async def _noop_async(*args, **kwargs):
-        return None
-
-    tg_bot_api_module.tg_send_message = _noop_async
-
-    bg_tasks_module = ModuleType("tg_bot.common.bg_tasks")
-
-    async def _spawn_bg_task(coro, *args, **kwargs):
-        return await coro
-
-    bg_tasks_module.spawn_bg_task = _spawn_bg_task
-
-    progress_module = ModuleType("tg_bot.common.progress")
-    progress_module.TgProgressMessage = _FakeProgress
-
-    hdhive_handlers = ModuleType("tg_bot.features.hdhive.handlers")
-    hdhive_handlers.handle_hdhive_link = _noop_async
-
-    type_hub_usecase = ModuleType("tg_bot.features.type_hub.type_hub_usecase")
-    type_hub_usecase.send_type_hub_summary = _noop_async
-
-    handlers_cloud115 = ModuleType("tg_bot.app.handlers_cloud115")
-    handlers_cloud115.run_cloud115_offline_submit = _noop_async
-
-    handlers_share = ModuleType("tg_bot.app.handlers_share")
-    handlers_share.handle_plain_text_pending_password = _noop_async
-    handlers_share.prepare_pending_password_assist = _noop_async
-    handlers_share.run_share_urls = _noop_async
-
-    parse_urls = ModuleType("tg_bot.app.parse_urls")
+def _patch_router_owner_names(monkeypatch) -> dict[str, object]:
+    state = _summary_box()
 
     async def _resolve_telegra_and_normalize_url_sets(*, share_urls, telegra_urls, offline_urls):
         return list(share_urls), list(offline_urls), [], None
 
-    parse_urls.resolve_telegra_and_normalize_url_sets = _resolve_telegra_and_normalize_url_sets
+    async def _spawn_bg_task(coro, *args, **kwargs):
+        return await coro
 
-    type_decision = ModuleType("tg_bot.app.type_decision")
-    type_decision.summarize_action_types = lambda **kwargs: state["summary"]
-
-    url_handler_registry = ModuleType("tg_bot.app.url_handler_registry")
-    url_handler_registry.build_url_handlers = lambda: []
-    url_handler_registry.dispatch_and_consume_urls = _noop_async
-
-    modules = {
-        "tg_bot": tg_bot_pkg,
-        "tg_bot.app": app_pkg,
-        "tg_bot.features": features_pkg,
-        "tg_bot.features.hdhive": hdhive_pkg,
-        "tg_bot.features.type_hub": type_hub_pkg,
-        "tg_bot.common": common_pkg,
-        "core": core_pkg,
-        "ports": ports_pkg,
-        "core.logging": logging_module,
-        "core.stage_timer": stage_timer_module,
-        "ports.tg_bot_api": tg_bot_api_module,
-        "tg_bot.common.bg_tasks": bg_tasks_module,
-        "tg_bot.common.progress": progress_module,
-        "tg_bot.features.hdhive.handlers": hdhive_handlers,
-        "tg_bot.features.type_hub.type_hub_usecase": type_hub_usecase,
-        "tg_bot.app.handlers_cloud115": handlers_cloud115,
-        "tg_bot.app.handlers_share": handlers_share,
-        "tg_bot.app.parse_urls": parse_urls,
-        "tg_bot.app.type_decision": type_decision,
-        "tg_bot.app.url_handler_registry": url_handler_registry,
-        "tg_bot.app.router": router,
-    }
-
-    for name, module in modules.items():
-        monkeypatch.setitem(__import__("sys").modules, name, module)
-
-    source = MODULE_PATH.read_text(encoding="utf-8")
-    exec(compile(source, str(MODULE_PATH), "exec"), router.__dict__)
-    return router, modules, state
+    monkeypatch.setattr(router, "biz", _noop_logger())
+    monkeypatch.setattr(router, "StageTimer", _stage_timer_factory)
+    monkeypatch.setattr(router, "_new_job_id", lambda: "job-test")
+    monkeypatch.setattr(router, "tg_send_message", _noop_async)
+    monkeypatch.setattr(router, "spawn_bg_task", _spawn_bg_task)
+    monkeypatch.setattr(router, "TgProgressMessage", _FakeProgress)
+    monkeypatch.setattr(router, "handle_plain_text_pending_password", _noop_async)
+    monkeypatch.setattr(router, "prepare_pending_password_assist", _noop_async)
+    monkeypatch.setattr(router, "run_share_urls", _noop_async)
+    monkeypatch.setattr(router, "run_cloud115_offline_submit", _noop_async)
+    monkeypatch.setattr(router, "resolve_telegra_and_normalize_url_sets", _resolve_telegra_and_normalize_url_sets)
+    monkeypatch.setattr(router, "summarize_action_types", lambda **kwargs: state["summary"])
+    monkeypatch.setattr(router, "build_url_handlers", lambda: [])
+    monkeypatch.setattr(router, "dispatch_and_consume_urls", _noop_async)
+    monkeypatch.setattr(router, "handle_hdhive_link", _noop_async)
+    monkeypatch.setattr(router, "send_type_hub_summary", _noop_async)
+    return state
 
 
-def test_router_handle_plain_text_uses_live_handlers_share_module(monkeypatch) -> None:
-    router, modules, _state = _load_router_with_fake_modules(monkeypatch)
-    calls: list[tuple[tuple, dict]] = []
+def test_router_handle_plain_text_uses_owner_module_handler_name(monkeypatch) -> None:
+    _patch_router_owner_names(monkeypatch)
+    calls: list[tuple[tuple[Any, ...], dict[str, Any]]] = []
 
     async def _plain_v2(*args, **kwargs):
         calls.append((args, kwargs))
 
-    modules["tg_bot.app.handlers_share"].handle_plain_text_pending_password = _plain_v2
+    monkeypatch.setattr(router, "handle_plain_text_pending_password", _plain_v2)
 
     asyncio.run(router.handle_plain_text(chat_id=1, user_id=2, text="pwd"))
 
@@ -195,14 +126,14 @@ def test_router_handle_plain_text_uses_live_handlers_share_module(monkeypatch) -
     ]
 
 
-def test_router_multi_type_branch_uses_live_type_hub_module(monkeypatch) -> None:
-    router, modules, state = _load_router_with_fake_modules(monkeypatch)
-    calls: list[tuple[tuple, dict]] = []
+def test_router_multi_type_branch_uses_owner_module_delegate_name(monkeypatch) -> None:
+    state = _patch_router_owner_names(monkeypatch)
+    calls: list[tuple[tuple[Any, ...], dict[str, Any]]] = []
 
     async def _type_hub_v2(*args, **kwargs):
         calls.append((args, kwargs))
 
-    modules["tg_bot.features.type_hub.type_hub_usecase"].send_type_hub_summary = _type_hub_v2
+    monkeypatch.setattr(router, "send_type_hub_summary", _type_hub_v2)
     state["summary"] = SimpleNamespace(
         share_n=1,
         offline_n=0,
@@ -229,14 +160,14 @@ def test_router_multi_type_branch_uses_live_type_hub_module(monkeypatch) -> None
     assert calls[0][1]["hdhive_urls"] == ["hd-1"]
 
 
-def test_router_hdhive_branch_uses_live_hdhive_handlers_module(monkeypatch) -> None:
-    router, modules, state = _load_router_with_fake_modules(monkeypatch)
-    calls: list[tuple[tuple, dict]] = []
+def test_router_hdhive_branch_uses_owner_module_delegate_name(monkeypatch) -> None:
+    state = _patch_router_owner_names(monkeypatch)
+    calls: list[tuple[tuple[Any, ...], dict[str, Any]]] = []
 
     async def _hdhive_v2(*args, **kwargs):
         calls.append((args, kwargs))
 
-    modules["tg_bot.features.hdhive.handlers"].handle_hdhive_link = _hdhive_v2
+    monkeypatch.setattr(router, "handle_hdhive_link", _hdhive_v2)
     state["summary"] = SimpleNamespace(
         share_n=0,
         offline_n=0,
@@ -273,7 +204,5 @@ def test_router_hdhive_branch_uses_live_hdhive_handlers_module(monkeypatch) -> N
 def test_router_source_does_not_keep_static_delegate_imports() -> None:
     source = MODULE_PATH.read_text(encoding="utf-8")
 
-    assert "from tg_bot.features.hdhive.handlers import handle_hdhive_link" not in source
-    assert "from tg_bot.features.type_hub.type_hub_usecase import send_type_hub_summary" not in source
-    assert "from .handlers_cloud115 import run_cloud115_offline_submit" not in source
-    assert "from .handlers_share import (" not in source
+    assert "router_deps" not in source
+    assert "def __getattr__(name: str):" not in source
