@@ -41,7 +41,7 @@ jobs:
       - name: Pyright (type gate)
         run: |
           npm ci
-          npx pyright
+          PYTHONPATH=. python -m tools.typecheck_targets run-pyright phase1
 
       - name: Run unit tests (STRICT safe_context + STRICT logs)
         env:

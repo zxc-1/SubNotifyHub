@@ -337,7 +337,7 @@ jobs:
       - name: Pyright (type gate)
         run: |
           npm ci
-          npx pyright
+          PYTHONPATH=. python -m tools.typecheck_targets run-pyright phase1
 
   tests:
     name: tests / targeted

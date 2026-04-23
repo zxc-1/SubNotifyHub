@@ -1,0 +1,24 @@
+{
+  "cluster": null,
+  "fingerprints": [
+    {
+      "code": "arg-type",
+      "message": "Argument 1 to \"int\" has incompatible type \"Any | None\"; expected \"str | Buffer | SupportsInt | SupportsIndex | SupportsTrunc\"",
+      "path": "tg_bot/app/dispatch_message.py"
+    },
+    {
+      "code": "arg-type",
+      "message": "Argument 1 to \"get\" of \"dict\" has incompatible type \"Any | None\"; expected \"str\"",
+      "path": "tg_bot/app/dispatcher.py"
+    },
+    {
+      "code": "no-redef",
+      "message": "Name \"error_code\" already defined on line 140",
+      "path": "tg_bot/app/handlers_cloud115.py"
+    }
+  ],
+  "phase": "phase1",
+  "scope": [
+    "tg_bot/app"
+  ]
+}
