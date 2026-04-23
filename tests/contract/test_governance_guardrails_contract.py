@@ -119,17 +119,25 @@ def test_strict_hotspot_machine_truth_source_is_shared_by_ci_and_precommit() -> 
     assert "args" not in strict_hook
 
 
-def test_governance_ledger_strict_hotspot_bundle_exactly_matches_shared_registry() -> None:
-    ledger_paths = _ledger_strict_hotspot_paths()
+def test_governance_ledger_declares_strict_hotspot_registry_ownership() -> None:
+    section = _markdown_section(_read(GOVERNANCE_LEDGER), "## strict hotspot bundle")
 
-    assert len(ledger_paths) == len(STRICT_HOTSPOT_PATHS)
-    assert set(ledger_paths) == set(STRICT_HOTSPOT_PATHS)
+    assert "tools/guardrail_targets.py::STRICT_HOTSPOT_PATHS" in section
+    assert "owner" in section
+    assert "CI" in section
+    assert "pre-commit" in section
+    assert "contract" in section
+    assert "不再要求 docs 保存路径副本" in section
+    assert not _ledger_strict_hotspot_paths()
 
 
-def test_ci_strategy_mentions_every_shared_strict_hotspot_path() -> None:
-    content = _read(CI_DOC)
-    missing = [path for path in STRICT_HOTSPOT_PATHS if path not in content]
-    assert not missing, f"docs/CI_LAYERED_STRATEGY.md 缺少 strict hotspot 路径: {missing}"
+def test_ci_strategy_points_strict_hotspot_docs_to_shared_registry() -> None:
+    section = _markdown_section(_read(CI_DOC), "## 本地热点治理")
+
+    assert "tools/guardrail_targets.py::STRICT_HOTSPOT_PATHS" in section
+    assert "registry" in section
+    assert "owner scope" in section
+    assert "不能另存路径副本" in section
 
 
 def test_real_heat_hotspots_are_synced_across_guardrail_surfaces() -> None:
@@ -144,8 +152,8 @@ def test_real_heat_hotspots_are_synced_across_guardrail_surfaces() -> None:
     }
 
     for label, content in sources.items():
-        missing = [path for path in REAL_HEAT_HOTSPOTS if path not in content]
-        assert not missing, f"{label} 缺少真实热区热点路径: {missing}"
+        assert "registry" in content or "tools/guardrail_targets.py::STRICT_HOTSPOT_PATHS" in content, label
+        assert "owner" in content or "真实热区补锁" in content, label
 
 
 def test_exception_doc_explains_git_baseline_anomaly_fallback() -> None:
@@ -168,7 +176,7 @@ def test_ci_strategy_declares_single_active_layering_truth_source() -> None:
     required_markers = [
         "check_layering.py is the only active merge gate.",
         "check_layering_imports.py stays offline until its rules match the live gate.",
-        "tests/contract/test_no_broad_exception_outside_boundaries.py",
+        "broad-exception",
         "tools/baselines/broad_exception_paths.txt",
         "docs-only PR 仍按现有策略跳过",
     ]

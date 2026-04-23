@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -98,3 +99,40 @@ def test_guardrail_targets_cli_can_write_github_output_file(tmp_path: Path) -> N
     assert result.returncode == 0
     text = output_file.read_text(encoding="utf-8")
     assert "workflow_surface=true" in text
+
+
+def test_guardrail_docs_point_to_registry_and_precedence_instead_of_copying_config() -> None:
+    docs = Path("docs/CI_LAYERED_STRATEGY.md").read_text(encoding="utf-8")
+    ledger = Path("docs/GOVERNANCE_LEDGER.md").read_text(encoding="utf-8")
+    active_text = "\n".join(
+        [
+            _markdown_section(docs, "### 当前分类词表与累积验证规则"),
+            _markdown_section(docs, "## 本地热点治理"),
+            _markdown_section(docs, "## 三期对齐锁门"),
+            _markdown_section(ledger, "## 当前工程门禁分类词表与累积验证"),
+            _markdown_section(ledger, "## strict hotspot bundle"),
+            _markdown_section(ledger, "## PR-18：Guardrails 2.0 扩容"),
+        ]
+    )
+
+    assert "tools/guardrail_targets.py" in active_text
+    assert "CLASSIFICATION_SURFACE_PRECEDENCE" in active_text
+    assert "回退" in active_text
+    assert "owner" in active_text or "ownership" in active_text or "职责" in active_text
+    assert "STRICT_HOTSPOT_PATHS = (" not in active_text
+    assert "tests/contract/test_governance_guardrails_contract.py" not in active_text
+    assert "tests/contract/test_hotspot_guardrails_phase2_contract.py" not in active_text
+    assert "tests/contract/test_no_broad_exception_outside_boundaries.py" not in active_text
+    assert "test_governance_guardrails_contract.py" not in active_text
+    assert "test_hotspot_guardrails_phase2_contract.py" not in active_text
+    assert "test_no_broad_exception_outside_boundaries.py" not in active_text
+    assert re.search(r"\btest_[a-z0-9_]+_contract\.py\b", active_text) is None
+    assert "services/crawler/usecases.py" not in active_text
+    assert "integrations/cloud115/client.py" not in active_text
+
+
+def _markdown_section(content: str, heading: str) -> str:
+    anchor = content.index(heading)
+    tail = content[anchor:]
+    next_heading = tail.find("\n## ", len(heading))
+    return tail if next_heading == -1 else tail[:next_heading]

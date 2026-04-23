@@ -24,7 +24,7 @@ def _read(path: Path) -> str:
     return path.read_text(encoding="utf-8")
 
 
-def test_phase2_hotspots_are_locked_in_shared_registry_and_human_docs() -> None:
+def test_phase2_hotspots_are_locked_in_shared_registry_and_docs_explain_ownership() -> None:
     missing_in_registry = [path for path in PHASE2_HOTSPOT_PATHS if path not in STRICT_HOTSPOT_PATHS]
     assert not missing_in_registry, f"共享 strict hotspot registry 缺少 PR-18 Guardrails 2.0 热点路径: {missing_in_registry}"
 
@@ -33,9 +33,10 @@ def test_phase2_hotspots_are_locked_in_shared_registry_and_human_docs() -> None:
         "docs/GOVERNANCE_LEDGER.md": _read(GOVERNANCE_LEDGER),
     }
 
-    for label, content in sources.items():
-        missing = [path for path in PHASE2_HOTSPOT_PATHS if path not in content]
-        assert not missing, f"{label} 缺少 PR-18 Guardrails 2.0 热点路径: {missing}"
+    for _label, content in sources.items():
+        assert "Guardrails 2.0" in content
+        assert "tools/guardrail_targets.py::STRICT_HOTSPOT_PATHS" in content
+        assert "registry" in content or "机器真相源" in content
 
 
 def test_ci_contract_step_mentions_phase2_guardrails() -> None:
@@ -58,7 +59,7 @@ def test_docs_record_guardrails_20_expansion() -> None:
         "docs/CI_LAYERED_STRATEGY.md": _read(CI_STRATEGY),
     }
 
-    required = ["Guardrails 2.0", "services/crawler/usecases.py", "integrations/cloud115/client.py"]
+    required = ["Guardrails 2.0", "tools/guardrail_targets.py::STRICT_HOTSPOT_PATHS", "owner"]
 
     for label, content in docs.items():
         missing = [item for item in required if item not in content]
@@ -74,7 +75,7 @@ def test_docs_lock_current_layering_gate_and_broad_exception_contract() -> None:
         "offline",
         "现行 PR gate",
         "contract step",
-        "tests/contract/test_no_broad_exception_outside_boundaries.py",
+        "broad-exception",
         "docs-only",
         "baseline-only",
         "显式验证",
@@ -84,7 +85,7 @@ def test_docs_lock_current_layering_gate_and_broad_exception_contract() -> None:
 
     governance_ledger = _read(GOVERNANCE_LEDGER)
     ledger_required_markers = [
-        "tests/contract/test_no_broad_exception_outside_boundaries.py",
+        "broad-exception",
         "现行 PR gate",
         "docs-only",
         "baseline-only",

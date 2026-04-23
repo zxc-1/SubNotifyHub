@@ -32,11 +32,8 @@ CI_BASELINE_TRUTH_SOURCE_LINE = (
     "若本地 Git 基线异常或命中条件不确定，必须做显式验证。"
 )
 CI_CONTRACT_GUARDRAIL_LINE = (
-    "- `Run contract guardrail tests (PR gate)` 需要显式覆盖 "
-    "`tests/contract/test_governance_guardrails_contract.py`、"
-    "`tests/contract/test_hotspot_guardrails_phase2_contract.py`、"
-    "`tests/contract/test_no_broad_exception_outside_boundaries.py`，"
-    "把治理护栏同步和 broad-exception baseline 一起锁进现行 PR gate。"
+    "- `Run contract guardrail tests (PR gate)` 的文件清单由 workflow 和 machine contract 消费，"
+    "不在本文档重复维护；本文档只说明 active gate 的职责、累计验证规则、回退边界与 ownership。"
 )
 CI_CLASSIFICATION_SECTION_HEADING = "### 当前分类词表与累积验证规则"
 CI_GUARDRAIL_VOCAB_LINE = (
@@ -54,9 +51,7 @@ GOVERNANCE_ACTIVE_MERGE_GATE_LINE = (
     "- 当前 active merge gate 仍是 strict hotspot bundle、复杂度门禁、分层门禁、静默吞异常门、broad-exception contract 和热点同步 contract。"
 )
 GOVERNANCE_MACHINE_TRUTH_SOURCE_LINE = (
-    "- `tests/contract/test_no_broad_exception_outside_boundaries.py` 与 "
-    "`tools/baselines/broad_exception_paths.txt` 仍是 broad-exception 的机器真相源，"
-    "且该 contract 已进入 PR gate。"
+    "- broad-exception contract bundle 与 `tools/baselines/broad_exception_paths.txt` 仍是 broad-exception 的机器真相源，且该 bundle 已进入 PR gate。"
 )
 GOVERNANCE_BASELINE_TRUTH_SOURCE_LINE = (
     "- `tools/baselines/broad_exception_paths.txt` 属于 guardrail truth source；"
@@ -64,10 +59,7 @@ GOVERNANCE_BASELINE_TRUTH_SOURCE_LINE = (
     "guardrail step 也必须照常运行。"
 )
 GOVERNANCE_CONTRACT_STEP_LINE = (
-    "- 现行 PR gate 的 CI contract step 必须显式运行 "
-    "`test_governance_guardrails_contract.py`、"
-    "`test_hotspot_guardrails_phase2_contract.py`、"
-    "`tests/contract/test_no_broad_exception_outside_boundaries.py`。"
+    "- 现行 PR gate 的 CI contract step 必须运行 guardrail contract bundle；具体文件清单由 workflow 和 contract 自身维护，台账不再复制。"
 )
 GOVERNANCE_CLASSIFICATION_SECTION_HEADING = "## 当前工程门禁分类词表与累积验证"
 GOVERNANCE_GUARDRAIL_VOCAB_LINE = (
@@ -153,11 +145,8 @@ GOVERNANCE_SCAN_EXPLICIT_PATHS_LINE = "- 对静默异常扫描使用 `PYTHONPATH
 GOVERNANCE_STRICT_HOTSPOT_COMMAND_LINE = "- 运行 strict hotspot `PYTHONPATH=. .venv/bin/python -m tools.check_modularity --paths ...`。"
 GOVERNANCE_WORKFLOW_PRECOMMIT_SMOKE_LINE = (
     "- 命中 `workflow-only`、`pre-commit-only`，或出现 `Git 基线异常` / `本地环境异常` 时，"
-    "最低 smoke 至少要显式执行 `PYTHONPATH=. .venv/bin/python -m "
-    "tools.check_layering --baseline tools/baselines/check_layering.txt`、"
-    "`PYTHONPATH=. .venv/bin/python -m tools.check_modularity --paths "
-    "services/tgbot/usecases.py`、`PYTHONPATH=. .venv/bin/python -m "
-    "tools.scan_swallowed_exceptions --brief --paths services/crawler/usecases.py`，"
+    "最低 smoke 至少要显式执行 repo-local layering、modularity 与 swallowed-exception smoke；"
+    "具体路径由对应 registry 或显式 owner scope 提供，"
     "并验证 `.venv/bin/pre-commit run check-layering-baseline --all-files` 可达。"
 )
 EXCEPTION_LOCAL_ENV_SECTION_HEADING = "### 本地环境异常与 repo-local fallback"
@@ -170,9 +159,8 @@ EXCEPTION_FALLBACK_BOUNDARY_LINE = (
 )
 GOVERNANCE_SMOKE_EXPECTED_LINE = (
     "- 命中 `workflow-only`、`pre-commit-only`，或出现 `Git 基线异常` / `本地环境异常` 时，"
-    f"最低 smoke 至少要显式执行 `{CHECK_LAYERING_BASELINE_COMMAND}`、"
-    f"`{CHECK_MODULARITY_STAGED_COMMAND} services/tgbot/usecases.py`、"
-    f"`{SCAN_SWALLOWED_EXCEPTIONS_STAGED_COMMAND} services/crawler/usecases.py`，"
+    "最低 smoke 至少要显式执行 repo-local layering、modularity 与 swallowed-exception smoke；"
+    "具体路径由对应 registry 或显式 owner scope 提供，"
     "并验证 `.venv/bin/pre-commit run check-layering-baseline --all-files` 可达。"
 )
 GOVERNANCE_SCAN_CHANGED_ONLY_EXPECTED_LINE = f"- 可以使用 `{SCAN_SWALLOWED_EXCEPTIONS_BASE_COMMAND} --changed-only --brief`。"

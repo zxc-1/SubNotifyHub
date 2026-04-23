@@ -10,7 +10,7 @@
 - 若本台账、旧 spec、rollout plan 与该总纲在热点簇划分、治理顺序、边界判定上冲突，以该总纲为准。
 - 但“当前已生效门禁”仍以本台账和仓库现行 CI / pre-commit / contract 配置为准，不能把 rollout 目标态当成现状。
 - 当前 active merge gate 仍是 strict hotspot bundle、复杂度门禁、分层门禁、静默吞异常门、broad-exception contract 和热点同步 contract。
-- `tests/contract/test_no_broad_exception_outside_boundaries.py` 与 `tools/baselines/broad_exception_paths.txt` 仍是 broad-exception 的机器真相源，且该 contract 已进入 PR gate。
+- broad-exception contract bundle 与 `tools/baselines/broad_exception_paths.txt` 仍是 broad-exception 的机器真相源，且该 bundle 已进入 PR gate。
 - `tools/baselines/broad_exception_paths.txt` 属于 guardrail truth source；即便 PR 只改这个 baseline 文件，`tests / unit-fast` 里的 contract guardrail step 也必须照常运行。
 - 新总纲定义的 `Crawler / Parser / Forward Bridge / Dedup Factory` 热点簇顺序，是后续治理 rollout 的主口径；它不会直接替代当前 strict hotspot bundle 的现行门禁职责。
 
@@ -20,8 +20,10 @@
 - 现行裁决不是主标签裁决，而是按“触碰到的 truth-source surface 累积最低必跑验证”收口：命中 workflow / pre-commit / guardrail scripts / baselines / contract / active docs 哪一面，就累积那一面的最低验证。
 - 现行 PR gate 的 fast guardrail 链只要命中 `python_code`、`ci_files` 或 `guardrail_truth_sources` 就必须保持可达；`baseline-only`、`workflow-only`、`pre-commit-only` 与受控 active docs 同步面都不能再按普通 docs-only 放过。
 - 当前 `ci.yml` 的 changed-file detect 会显式识别 workflow、pre-commit、guardrail scripts、baselines、contract 与 active docs surface，并把这些命中统一汇总到 `guardrail_truth_sources`。
+- changed-file classification 的机器真相源是 `tools/guardrail_targets.py`，surface 优先级由 `CLASSIFICATION_SURFACE_PRECEDENCE` 固定；docs 只解释治理原因和回退边界。
+- strict hotspot owner 是 `tools/guardrail_targets.py::STRICT_HOTSPOT_PATHS`，CI、pre-commit 与 contract 只能消费 registry，不能在台账里维护第二份配置。
 - 当前 active gate 的异常回退边界只允许回到 repo-local smoke；`workflow-only`、`pre-commit-only` 仍属于 truth-source surface，不允许重新降成普通 `docs-only`。
-- 命中 `workflow-only`、`pre-commit-only`，或出现 `Git 基线异常` / `本地环境异常` 时，最低 smoke 至少要显式执行 `PYTHONPATH=. .venv/bin/python -m tools.check_layering --baseline tools/baselines/check_layering.txt`、`PYTHONPATH=. .venv/bin/python -m tools.check_modularity --paths services/tgbot/usecases.py`、`PYTHONPATH=. .venv/bin/python -m tools.scan_swallowed_exceptions --brief --paths services/crawler/usecases.py`，并验证 `.venv/bin/pre-commit run check-layering-baseline --all-files` 可达。
+- 命中 `workflow-only`、`pre-commit-only`，或出现 `Git 基线异常` / `本地环境异常` 时，最低 smoke 至少要显式执行 repo-local layering、modularity 与 swallowed-exception smoke；具体路径由对应 registry 或显式 owner scope 提供，并验证 `.venv/bin/pre-commit run check-layering-baseline --all-files` 可达。
 
 ## PR 申报规则
 
@@ -92,7 +94,7 @@ plan 内的 `Approval record:` 统一回填这里的条目标题；若审批依�
 - approved by: `用户（当前线程 owner）`
 - approval date: `2026-04-06`
 - owner code write set: `core/http/exception_handler.py`、`core/exceptions/db_handler.py`、`core/exceptions/runtime_template.py`
-- ancillary write set: `tests/unit/test_exception_runtime_template_parity.py`、`tests/contract/test_exception_runtime_policy_contract.py`、`docs/GOVERNANCE_LEDGER.md`、`docs/superpowers/plans/2026-04-06-hotspot-governance-rollout.md`
+- ancillary write set: `tests/unit/test_exception_runtime_template_parity.py`、`相关 contract 测试`、`docs/GOVERNANCE_LEDGER.md`、`docs/superpowers/plans/2026-04-06-hotspot-governance-rollout.md`
 - stop condition / rollback trigger: `一旦写集扩张到 HTTP / DB 异常 runtime 模板子域之外，或为收口 runtime template 而顺手改 shared bootstrap / parser / forward_bridge / dedup / tg 入口业务逻辑，立即停止并退回 follow-up review。`
 - evidence link: `当前线程内，主代理已明确告知 Task 7 / 8 仍受 Gate B 限制、下一个可执行项是 Task 9 且需新的 Gate A exception；用户随后于 2026-04-06 回复“继续”，据此批准进入 Task 9。`
 
@@ -112,7 +114,7 @@ plan 内的 `Approval record:` 统一回填这里的条目标题；若审批依�
 - approved by: `用户（当前线程 owner）`
 - approval date: `2026-04-07`
 - owner code write set: `application/usecases/share_resolver/tmdb_lookup_parts.py`
-- ancillary write set: `tests/unit/test_tmdb_lookup_detail_budget.py`、`tests/contract/test_tmdb_lookup_short_circuit_contract.py`、`docs/GOVERNANCE_LEDGER.md`、`docs/superpowers/plans/2026-04-06-hotspot-governance-rollout.md`
+- ancillary write set: `tests/unit/test_tmdb_lookup_detail_budget.py`、`相关 contract 测试`、`docs/GOVERNANCE_LEDGER.md`、`docs/superpowers/plans/2026-04-06-hotspot-governance-rollout.md`
 - stop condition / rollback trigger: `一旦写集扩张到 tmdb lookup parts 子域之外，或在 detail budget 稳定前提前改 payload builder / tg 入口 / parser 逻辑，立即停止并退回 follow-up review。`
 - evidence link: `当前线程内，用户于 2026-04-07 明确要求继续推进未完成 task；结合本轮按 Task 12 -> Task 13 串行执行的计划，批准先进入 Task 12。`
 
@@ -122,7 +124,7 @@ plan 内的 `Approval record:` 统一回填这里的条目标题；若审批依�
 - approved by: `用户（当前线程 owner）`
 - approval date: `2026-04-07`
 - owner code write set: `application/usecases/share_resolver/tmdb_lookup_parts.py`、`application/usecases/share_resolver/flow_candidate_helpers.py`、`application/usecases/share_resolver/tmdb_candidate_flow.py`、`application/usecases/share_resolver/flow_types.py`
-- ancillary write set: `tests/unit/test_share_resolver_tmdb_payload_contract.py`、`docs/GOVERNANCE_LEDGER.md`、`docs/superpowers/plans/2026-04-06-hotspot-governance-rollout.md`
+- ancillary write set: `相关 unit 与 contract 测试`、`docs/GOVERNANCE_LEDGER.md`、`docs/superpowers/plans/2026-04-06-hotspot-governance-rollout.md`
 - stop condition / rollback trigger: `只有在 Task 12 稳定后才允许启动；一旦写集扩张到 share resolver payload 子域之外，或顺手改 dispatcher / parser / tg 入口逻辑，立即停止并退回 follow-up review。`
 - evidence link: `当前线程内，用户于 2026-04-07 明确要求继续推进未完成 task；结合本轮把 share resolver 主链限定为 Task 12 -> Task 13 串行施工的安排，批准在 Task 12 收口后进入 Task 13。`
 
@@ -182,7 +184,7 @@ plan 内的 `Approval record:` 统一回填这里的条目标题；若审批依�
 - approved by: `用户（当前线程 owner）`
 - approval date: `2026-04-07`
 - owner code write set: `tg_bot/app/handlers_cloud115.py`、`tg_bot/app/dispatcher.py`、`tg_bot/app/router.py`、`tg_bot/features/type_hub/type_hub_usecase.py`
-- ancillary write set: `tests/unit/test_cloud115_offline_submit_contract.py`、`tests/integration/test_cloud115_offline_submit_flow.py`、`docs/GOVERNANCE_LEDGER.md`、`docs/superpowers/plans/2026-04-06-hotspot-governance-rollout.md`
+- ancillary write set: `相关 unit 与 contract 测试`、`tests/integration/test_cloud115_offline_submit_flow.py`、`docs/GOVERNANCE_LEDGER.md`、`docs/superpowers/plans/2026-04-06-hotspot-governance-rollout.md`
 - stop condition / rollback trigger: `只有在 Task 4 稳定后才允许启动；一旦写集扩张到 cloud115 offline submit 子域之外，或顺手改 share resolver / mediahelp / shared bootstrap 逻辑，立即停止并退回 follow-up review。`
 - evidence link: `当前线程内，用户于 2026-04-07 明确要求继续推进未完成 task；结合本轮把 TG 入口主链限定为 Task 3 -> Task 4 -> Task 7 -> Task 8 串行施工的安排，批准在 Task 4 收口后进入 Task 7。`
 
@@ -192,7 +194,7 @@ plan 内的 `Approval record:` 统一回填这里的条目标题；若审批依�
 - approved by: `用户（当前线程 owner）`
 - approval date: `2026-04-07`
 - owner code write set: `tg_bot/app/dispatcher.py`、`tg_bot/app/dispatch_message.py`、`tg_bot/app/dispatch_audit.py`、`tg_bot/app/dispatch_callback.py`
-- ancillary write set: `tests/unit/test_app_dispatcher_entry_contract.py`、`docs/GOVERNANCE_LEDGER.md`、`docs/superpowers/plans/2026-04-06-hotspot-governance-rollout.md`
+- ancillary write set: `相关 unit 与 contract 测试`、`docs/GOVERNANCE_LEDGER.md`、`docs/superpowers/plans/2026-04-06-hotspot-governance-rollout.md`
 - stop condition / rollback trigger: `只有在 Task 7 稳定后才允许启动；一旦写集扩张到 dispatcher 入口子域之外，或顺手改 share 入口 / cloud115 业务 owner / shared bootstrap 逻辑，立即停止并退回 follow-up review。`
 - evidence link: `当前线程内，用户于 2026-04-07 明确要求继续推进未完成 task；结合本轮把 TG 入口主链限定为 Task 3 -> Task 4 -> Task 7 -> Task 8 串行施工的安排，批准在 Task 7 收口后进入 Task 8。`
 
@@ -202,11 +204,11 @@ plan 内的 `Approval record:` 统一回填这里的条目标题；若审批依�
 - approved by: `用户（当前线程 owner）`
 - approval date: `2026-04-12`
 - owner code write set: `tg_bot/common/parser.py`、`tg_bot/common/parse_models.py`、`tg_bot/common/message_normalizer.py`
-- ancillary write set: `tests/contract/test_parser_phase_b_gate_contract.py`、`tests/contract/test_parser_phase_b_gate_ledger_contract.py`、`tests/unit/tg_bot/test_parser_corpus.py`、`tests/unit/test_share115_parse.py`、`tests/unit/test_hint_text_raw_and_tv_hint.py`、`tests/unit/test_common_message_normalizer_live_owner_pr126.py`、`tests/unit/test_common_parser_live_parser_urls_helpers_pr118.py`、`docs/GOVERNANCE_LEDGER.md`
+- ancillary write set: `相关 contract 测试`、`相关 contract 测试`、`tests/unit/tg_bot/test_parser_corpus.py`、`tests/unit/test_share115_parse.py`、`tests/unit/test_hint_text_raw_and_tv_hint.py`、`tests/unit/test_common_message_normalizer_live_owner_pr126.py`、`tests/unit/test_common_parser_live_parser_urls_helpers_pr118.py`、`docs/GOVERNANCE_LEDGER.md`
 - stop condition / rollback trigger: `一旦问题定位扩张到 tg_bot/app/dispatcher.py、tg_bot/app/type_decision.py、tg_bot/features/share/*、tg_bot/app/handlers_cloud115.py 或 tg_bot/features/type_hub/type_hub_usecase.py，立即停止并退回对应 Phase C plan。`
 - evidence link: `2026-04-12 parser gate bundle PASS:
-  PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/contract/test_parser_phase_b_gate_ledger_contract.py
-  PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/contract/test_parser_phase_b_gate_contract.py
+  PYTHONPATH=. .venv/bin/python3.12 -m pytest -q 相关 contract 测试
+  PYTHONPATH=. .venv/bin/python3.12 -m pytest -q 相关 contract 测试
   PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/unit/tg_bot/test_parser_corpus.py tests/unit/test_share115_parse.py tests/unit/test_hint_text_raw_and_tv_hint.py
   PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/unit/test_common_message_normalizer_live_owner_pr126.py tests/unit/test_common_parser_live_parser_urls_helpers_pr118.py
   PYTHONPATH=. .venv/bin/python3.12 -m tools.check_modularity --paths tg_bot/common/parser.py tg_bot/common/parser_share.py`
@@ -216,10 +218,10 @@ plan 内的 `Approval record:` 统一回填这里的条目标题；若审批依�
 - approval type: `Phase C plan`
 - approved by: `用户（当前线程 owner）`
 - approval date: `2026-04-12`
-- owner code write set: `services/crawler/usecases.py`、`admin/routes_crawler.py`、`services/crawler/handler_context.py`、`services/crawler/config_service.py`、`services/crawler/status_service.py`、`services/crawler/query_service.py`、`services/crawler/runtime_bootstrap.py`、`services/crawler/config_handlers.py`、`services/crawler/plan_handlers.py`、`services/crawler/item_handlers.py`、`services/crawler/run_handlers.py`、`services/crawler/subscription_handlers.py`、`services/crawler/admin_runtime_snapshot.py`、`services/crawler/admin_service_factory.py`、`services/crawler/admin_usecase_factory.py`
-- ancillary write set: `tests/contract/test_crawler_admin_facade_contract.py`、`tests/unit/test_crawler_admin_factory_contract.py`、`tests/unit/test_crawler_usecases_pr3.py`、`tests/unit/test_crawler_admin_handlers_pr10.py`、`tests/unit/test_crawler_admin_chains_pr123.py`、`tests/unit/test_crawler_runs_endpoints_pr2.py`、`docs/GOVERNANCE_LEDGER.md`、`docs/superpowers/plans/2026-04-12-hotspot-governance-crawler-admin-entry-rollout.md`、`docs/superpowers/plans/2026-04-12-hotspot-governance-overall-execution-scheme.md`
+- owner code write set: `对应 owner 模块`、`admin/routes_crawler.py`、`services/crawler/handler_context.py`、`services/crawler/config_service.py`、`services/crawler/status_service.py`、`services/crawler/query_service.py`、`services/crawler/runtime_bootstrap.py`、`services/crawler/config_handlers.py`、`services/crawler/plan_handlers.py`、`services/crawler/item_handlers.py`、`services/crawler/run_handlers.py`、`services/crawler/subscription_handlers.py`、`services/crawler/admin_runtime_snapshot.py`、`services/crawler/admin_service_factory.py`、`services/crawler/admin_usecase_factory.py`
+- ancillary write set: `相关 contract 测试`、`相关 unit 与 contract 测试`、`tests/unit/test_crawler_usecases_pr3.py`、`tests/unit/test_crawler_admin_handlers_pr10.py`、`tests/unit/test_crawler_admin_chains_pr123.py`、`tests/unit/test_crawler_runs_endpoints_pr2.py`、`docs/GOVERNANCE_LEDGER.md`、`docs/superpowers/plans/2026-04-12-hotspot-governance-crawler-admin-entry-rollout.md`、`docs/superpowers/plans/2026-04-12-hotspot-governance-overall-execution-scheme.md`
 - stop condition / rollback trigger: `一旦写集扩张到 crawler/pipeline/*、services/dashboard/usecases.py、tg_bot/*、application/usecases/share_resolver/*、services/dedup/* 或 core/logging/*，立即停止并退回 Phase C spec review。`
-- evidence link: `当前线程内，用户已明确要求按 0412 总方案继续推进；Task 1 route/facade contract 证据：PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/contract/test_crawler_admin_facade_contract.py tests/unit/test_crawler_admin_factory_contract.py tests/unit/test_crawler_admin_chains_pr123.py。Task 2 runtime snapshot owner 证据：先跑红测 PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/unit/test_crawler_usecases_pr3.py 并确认因 services/crawler/usecases.py 仍声明 runtime snapshot helper 而失败；随后在 services/crawler/admin_runtime_snapshot.py 收口 owner、在 services/crawler/usecases.py 保留 monkeypatch seam 兼容转发，复跑 PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/unit/crawler/test_crawler_usecases_config_migration.py tests/unit/test_crawler_usecases_pr3.py tests/unit/test_crawler_admin_handlers_pr10.py tests/unit/test_crawler_runs_endpoints_pr2.py 通过。Task 3 service factory 证据：先跑红测 PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/unit/test_crawler_admin_handlers_pr10.py tests/unit/test_crawler_admin_chains_pr123.py 并确认因 services/crawler/usecases.py 仍声明 `_status_service / _query_service / _run_service` 且缺少 `_service_factory` 而失败；随后新增 services/crawler/admin_service_factory.py 并让 usecase 的 status/query/run 路径经由 factory 委派，复跑 PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/unit/crawler/test_crawler_usecases_config_migration.py tests/unit/test_crawler_usecases_pr3.py tests/unit/test_crawler_admin_handlers_pr10.py tests/unit/test_crawler_admin_chains_pr123.py tests/unit/test_crawler_runs_endpoints_pr2.py 通过，同时 PYTHONPATH=. .venv/bin/python3.12 -m tools.check_modularity --paths services/crawler/usecases.py 通过。后续已把 `tools/baselines/broad_exception_paths.txt` 中迁移到 `services/crawler/admin_runtime_snapshot.py` 的 broad-exception owner 路径补齐并按扫描器顺序重排；fresh 验证 `PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/contract/test_no_broad_exception_outside_boundaries.py` 显示 `7 passed`，Crawler Admin 的 final global contract 已通过。`
+- evidence link: `当前线程内，用户已明确要求按 0412 总方案继续推进；Task 1 route/facade contract 证据：PYTHONPATH=. .venv/bin/python3.12 -m pytest -q 相关 contract 测试 相关 unit 与 contract 测试 tests/unit/test_crawler_admin_chains_pr123.py。Task 2 runtime snapshot owner 证据：先跑红测 PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/unit/test_crawler_usecases_pr3.py 并确认因 对应 owner 模块 仍声明 runtime snapshot helper 而失败；随后在 services/crawler/admin_runtime_snapshot.py 收口 owner、在 对应 owner 模块 保留 monkeypatch seam 兼容转发，复跑 PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/unit/crawler/test_crawler_usecases_config_migration.py tests/unit/test_crawler_usecases_pr3.py tests/unit/test_crawler_admin_handlers_pr10.py tests/unit/test_crawler_runs_endpoints_pr2.py 通过。Task 3 service factory 证据：先跑红测 PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/unit/test_crawler_admin_handlers_pr10.py tests/unit/test_crawler_admin_chains_pr123.py 并确认因 对应 owner 模块 仍声明 `_status_service / _query_service / _run_service` 且缺少 `_service_factory` 而失败；随后新增 services/crawler/admin_service_factory.py 并让 usecase 的 status/query/run 路径经由 factory 委派，复跑 PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/unit/crawler/test_crawler_usecases_config_migration.py tests/unit/test_crawler_usecases_pr3.py tests/unit/test_crawler_admin_handlers_pr10.py tests/unit/test_crawler_admin_chains_pr123.py tests/unit/test_crawler_runs_endpoints_pr2.py 通过，同时 PYTHONPATH=. .venv/bin/python3.12 -m tools.check_modularity --paths 对应 owner 模块 通过。后续已把 `tools/baselines/broad_exception_paths.txt` 中迁移到 `services/crawler/admin_runtime_snapshot.py` 的 broad-exception owner 路径补齐并按扫描器顺序重排；fresh 验证 `PYTHONPATH=. .venv/bin/python3.12 -m pytest -q broad-exception contract bundle` 显示 `7 passed`，Crawler Admin 的 final global contract 已通过。`
 
 ### plan-crawler-pipeline-phase-c
 
@@ -227,9 +229,9 @@ plan 内的 `Approval record:` 统一回填这里的条目标题；若审批依�
 - approved by: `用户（当前线程 owner）`
 - approval date: `2026-04-12`
 - owner code write set: `crawler/pipeline/run_job.py`、`crawler/pipeline/discover_stage.py`、`crawler/pipeline/candidate_stage.py`、`crawler/pipeline/detail_stage.py`、`crawler/pipeline/result_summary.py`
-- ancillary write set: `tests/contract/test_crawler_pipeline_runtime_seam_contract.py`、`tests/unit/crawler/test_run_job_pr3.py`、`tests/unit/crawler/test_run_job_stage_flow_pr11.py`、`tests/integration/test_crawler_pipeline_consistency.py`、`docs/GOVERNANCE_LEDGER.md`、`docs/superpowers/plans/2026-04-12-hotspot-governance-crawler-pipeline-runtime-seam-rollout.md`、`docs/superpowers/plans/2026-04-12-hotspot-governance-overall-execution-scheme.md`
-- stop condition / rollback trigger: `一旦写集扩张到 services/crawler/usecases.py、tg_bot/*、application/usecases/share_resolver/*、services/dedup/* 或 core/logging/*，立即停止并退回 Phase C spec review。`
-- evidence link: `当前线程内，用户已明确要求按 0412 总方案继续推进；Task 1 runtime seam contract 证据：PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/contract/test_crawler_pipeline_runtime_seam_contract.py tests/unit/crawler/test_run_job_pr3.py tests/unit/crawler/test_run_job_stage_flow_pr11.py。Task 2 discover / candidate stage owner 证据：先跑红测 PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/unit/crawler/test_run_job_pr3.py tests/unit/crawler/test_run_job_stage_flow_pr11.py tests/integration/test_crawler_pipeline_consistency.py，并确认因 `run_job.py` 仍自持 `prepare_discover_job / persist_discovered_candidates` 而失败；随后新增 `crawler/pipeline/discover_stage.py`、`crawler/pipeline/candidate_stage.py`，让 `run_job.py` 通过 import seam 暴露旧 monkeypatch 入口并保留 coordinator 顺序，再复跑同一命令通过。Task 2 review 修正证据：spec review 首轮指出 detail enqueue fallback helper 提前越界到 `candidate_stage.py`，已收回 `run_job.py`；code quality review 指出 cold path 仍跨 owner 依赖私有 `_upsert_candidate_stage`，随后新增 `candidate_stage.mark_discovered_candidate_failed()` public seam，并补 `tests/unit/crawler/test_run_job_pr3.py::test_schedule_detail_jobs_marks_missing_magnet_failure_via_public_candidate_stage_seam` 与静态 alias seam 测试，fresh 验证 `PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/unit/crawler/test_run_job_pr3.py tests/unit/crawler/test_run_job_stage_flow_pr11.py tests/integration/test_crawler_pipeline_consistency.py` 显示 `19 passed`，且 `git diff --check -- crawler/pipeline/run_job.py crawler/pipeline/discover_stage.py crawler/pipeline/candidate_stage.py tests/unit/crawler/test_run_job_pr3.py tests/unit/crawler/test_run_job_stage_flow_pr11.py tests/integration/test_crawler_pipeline_consistency.py` 空输出。Task 3 detail / result owner 证据：implementer 子代理先跑红测 `PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/unit/crawler/test_run_job_pr3.py tests/unit/crawler/test_run_job_stage_flow_pr11.py tests/contract/test_crawler_pipeline_runtime_seam_contract.py`，失败点集中在 `run_job.py` 仍声明 `schedule_detail_jobs / build_discover_result` 且 `crawler.pipeline.detail_stage / crawler.pipeline.result_summary` 尚不存在；随后新增 `crawler/pipeline/detail_stage.py`、`crawler/pipeline/result_summary.py`，让 `run_job.py` 仅保留 coordinator 和 seam wrapper，spec review 通过、code quality review 未发现阻塞问题，并补 `tests/unit/crawler/test_run_job_pr3.py::test_run_job_detail_and_result_helpers_follow_stage_module_wrappers` 明确动态 wrapper 语义。fresh 验证 `PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/unit/crawler/test_run_job_pr3.py tests/unit/crawler/test_run_job_stage_flow_pr11.py tests/integration/test_crawler_pipeline_consistency.py tests/contract/test_crawler_pipeline_runtime_seam_contract.py` 显示 `23 passed`，`PYTHONPATH=. .venv/bin/python3.12 -m tools.check_modularity --paths crawler/pipeline/run_job.py` exit 0，且 `git diff --check -- crawler/pipeline/run_job.py crawler/pipeline/discover_stage.py crawler/pipeline/candidate_stage.py crawler/pipeline/detail_stage.py crawler/pipeline/result_summary.py tests/unit/crawler/test_run_job_pr3.py tests/unit/crawler/test_run_job_stage_flow_pr11.py tests/integration/test_crawler_pipeline_consistency.py tests/contract/test_crawler_pipeline_runtime_seam_contract.py docs/GOVERNANCE_LEDGER.md docs/superpowers/plans/2026-04-12-hotspot-governance-crawler-pipeline-runtime-seam-rollout.md docs/superpowers/plans/2026-04-12-hotspot-governance-overall-execution-scheme.md` 空输出。后续已把 `tools/baselines/broad_exception_paths.txt` 中由 `flow_candidate_helpers.py / tmdb_lookup_parts.py` 迁移到 `candidate_locking.py / tmdb_stage_a.py / tmdb_stage_b.py` 的 broad-exception owner 路径补齐并按扫描器顺序重排；fresh 验证 `PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/contract/test_no_broad_exception_outside_boundaries.py` 显示 `7 passed`，Crawler Pipeline 的 final global contract 已通过。`
+- ancillary write set: `相关 contract 测试`、`tests/unit/crawler/test_run_job_pr3.py`、`tests/unit/crawler/test_run_job_stage_flow_pr11.py`、`tests/integration/test_crawler_pipeline_consistency.py`、`docs/GOVERNANCE_LEDGER.md`、`docs/superpowers/plans/2026-04-12-hotspot-governance-crawler-pipeline-runtime-seam-rollout.md`、`docs/superpowers/plans/2026-04-12-hotspot-governance-overall-execution-scheme.md`
+- stop condition / rollback trigger: `一旦写集扩张到 对应 owner 模块、tg_bot/*、application/usecases/share_resolver/*、services/dedup/* 或 core/logging/*，立即停止并退回 Phase C spec review。`
+- evidence link: `当前线程内，用户已明确要求按 0412 总方案继续推进；Task 1 runtime seam contract 证据：PYTHONPATH=. .venv/bin/python3.12 -m pytest -q 相关 contract 测试 tests/unit/crawler/test_run_job_pr3.py tests/unit/crawler/test_run_job_stage_flow_pr11.py。Task 2 discover / candidate stage owner 证据：先跑红测 PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/unit/crawler/test_run_job_pr3.py tests/unit/crawler/test_run_job_stage_flow_pr11.py tests/integration/test_crawler_pipeline_consistency.py，并确认因 `run_job.py` 仍自持 `prepare_discover_job / persist_discovered_candidates` 而失败；随后新增 `crawler/pipeline/discover_stage.py`、`crawler/pipeline/candidate_stage.py`，让 `run_job.py` 通过 import seam 暴露旧 monkeypatch 入口并保留 coordinator 顺序，再复跑同一命令通过。Task 2 review 修正证据：spec review 首轮指出 detail enqueue fallback helper 提前越界到 `candidate_stage.py`，已收回 `run_job.py`；code quality review 指出 cold path 仍跨 owner 依赖私有 `_upsert_candidate_stage`，随后新增 `candidate_stage.mark_discovered_candidate_failed()` public seam，并补 `tests/unit/crawler/test_run_job_pr3.py::test_schedule_detail_jobs_marks_missing_magnet_failure_via_public_candidate_stage_seam` 与静态 alias seam 测试，fresh 验证 `PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/unit/crawler/test_run_job_pr3.py tests/unit/crawler/test_run_job_stage_flow_pr11.py tests/integration/test_crawler_pipeline_consistency.py` 显示 `19 passed`，且 `git diff --check -- crawler/pipeline/run_job.py crawler/pipeline/discover_stage.py crawler/pipeline/candidate_stage.py tests/unit/crawler/test_run_job_pr3.py tests/unit/crawler/test_run_job_stage_flow_pr11.py tests/integration/test_crawler_pipeline_consistency.py` 空输出。Task 3 detail / result owner 证据：implementer 子代理先跑红测 `PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/unit/crawler/test_run_job_pr3.py tests/unit/crawler/test_run_job_stage_flow_pr11.py 相关 contract 测试`，失败点集中在 `run_job.py` 仍声明 `schedule_detail_jobs / build_discover_result` 且 `crawler.pipeline.detail_stage / crawler.pipeline.result_summary` 尚不存在；随后新增 `crawler/pipeline/detail_stage.py`、`crawler/pipeline/result_summary.py`，让 `run_job.py` 仅保留 coordinator 和 seam wrapper，spec review 通过、code quality review 未发现阻塞问题，并补 `tests/unit/crawler/test_run_job_pr3.py::test_run_job_detail_and_result_helpers_follow_stage_module_wrappers` 明确动态 wrapper 语义。fresh 验证 `PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/unit/crawler/test_run_job_pr3.py tests/unit/crawler/test_run_job_stage_flow_pr11.py tests/integration/test_crawler_pipeline_consistency.py 相关 contract 测试` 显示 `23 passed`，`PYTHONPATH=. .venv/bin/python3.12 -m tools.check_modularity --paths crawler/pipeline/run_job.py` exit 0，且 `git diff --check -- crawler/pipeline/run_job.py crawler/pipeline/discover_stage.py crawler/pipeline/candidate_stage.py crawler/pipeline/detail_stage.py crawler/pipeline/result_summary.py tests/unit/crawler/test_run_job_pr3.py tests/unit/crawler/test_run_job_stage_flow_pr11.py tests/integration/test_crawler_pipeline_consistency.py 相关 contract 测试 docs/GOVERNANCE_LEDGER.md docs/superpowers/plans/2026-04-12-hotspot-governance-crawler-pipeline-runtime-seam-rollout.md docs/superpowers/plans/2026-04-12-hotspot-governance-overall-execution-scheme.md` 空输出。后续已把 `tools/baselines/broad_exception_paths.txt` 中由 `flow_candidate_helpers.py / tmdb_lookup_parts.py` 迁移到 `candidate_locking.py / tmdb_stage_a.py / tmdb_stage_b.py` 的 broad-exception owner 路径补齐并按扫描器顺序重排；fresh 验证 `PYTHONPATH=. .venv/bin/python3.12 -m pytest -q broad-exception contract bundle` 显示 `7 passed`，Crawler Pipeline 的 final global contract 已通过。`
 
 ### plan-share-resolver-phase-c
 
@@ -237,9 +239,9 @@ plan 内的 `Approval record:` 统一回填这里的条目标题；若审批依�
 - approved by: `用户（当前线程 owner）`
 - approval date: `2026-04-12`
 - owner code write set: `application/usecases/share_resolver/tmdb_lookup_parts.py`、`application/usecases/share_resolver/tmdb_stage_a.py`、`application/usecases/share_resolver/tmdb_stage_b.py`、`application/usecases/share_resolver/flow_candidate_helpers.py`、`application/usecases/share_resolver/candidate_locking.py`、`application/usecases/share_resolver/decision_rules.py`、`application/usecases/share_resolver/decision_result_builder.py`、`application/usecases/share_resolver/flow_types.py`
-- ancillary write set: `tests/contract/test_share_resolver_phase_c_payload_contract.py`、`tests/contract/test_tmdb_lookup_short_circuit_contract.py`、`tests/unit/test_tmdb_lookup_detail_budget.py`、`tests/unit/test_share_resolver_tmdb_payload_contract.py`、`tests/unit/test_decide_decision_rules_direct_submodules_pr178.py`、`tests/unit/test_share_resolver_hotspots_pr16.py`、`tests/unit/test_share_resolver_decision_rules_direct_ports_access_pr273.py`、`docs/GOVERNANCE_LEDGER.md`、`docs/superpowers/plans/2026-04-12-hotspot-governance-share-resolver-decision-owner-rollout.md`、`docs/superpowers/plans/2026-04-12-hotspot-governance-overall-execution-scheme.md`
+- ancillary write set: `相关 contract 测试`、`相关 contract 测试`、`tests/unit/test_tmdb_lookup_detail_budget.py`、`相关 unit 与 contract 测试`、`tests/unit/test_decide_decision_rules_direct_submodules_pr178.py`、`tests/unit/test_share_resolver_hotspots_pr16.py`、`tests/unit/test_share_resolver_decision_rules_direct_ports_access_pr273.py`、`docs/GOVERNANCE_LEDGER.md`、`docs/superpowers/plans/2026-04-12-hotspot-governance-share-resolver-decision-owner-rollout.md`、`docs/superpowers/plans/2026-04-12-hotspot-governance-overall-execution-scheme.md`
 - stop condition / rollback trigger: `一旦写集扩张到 tg_bot/common/parser.py、tg_bot/features/share/*、tg_bot/app/handlers_cloud115.py、tg_bot/features/type_hub/type_hub_usecase.py、services/dedup/* 或 core/logging/*，立即停止并退回 Phase C spec review。`
-- evidence link: `当前线程内，phase-b-parser-gate-unlock 已于 2026-04-12 落账并通过 dedicated contract；用户随后继续要求推进，批准进入 Share Resolver Phase C。Task 1 状态核对证据：PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/contract/test_share_resolver_phase_c_payload_contract.py tests/unit/test_tmdb_lookup_detail_budget.py tests/unit/test_share_resolver_tmdb_payload_contract.py。Task 2 owner 抽离证据：PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/unit/test_tmdb_lookup_detail_budget.py tests/contract/test_tmdb_lookup_short_circuit_contract.py tests/unit/test_share_resolver_tmdb_payload_contract.py。Task 3 decision owner 收口证据：PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/unit/test_tmdb_lookup_detail_budget.py tests/contract/test_tmdb_lookup_short_circuit_contract.py tests/unit/test_share_resolver_tmdb_payload_contract.py tests/contract/test_share_resolver_phase_c_payload_contract.py tests/unit/test_decide_decision_rules_direct_submodules_pr178.py tests/unit/test_share_resolver_hotspots_pr16.py tests/unit/test_share_resolver_decision_rules_direct_ports_access_pr273.py。结构门禁证据：PYTHONPATH=. .venv/bin/python3.12 -m tools.check_modularity --paths application/usecases/share_resolver/tmdb_lookup_parts.py application/usecases/share_resolver/flow_candidate_helpers.py application/usecases/share_resolver/decision_rules.py`
+- evidence link: `当前线程内，phase-b-parser-gate-unlock 已于 2026-04-12 落账并通过 dedicated contract；用户随后继续要求推进，批准进入 Share Resolver Phase C。Task 1 状态核对证据：PYTHONPATH=. .venv/bin/python3.12 -m pytest -q 相关 contract 测试 tests/unit/test_tmdb_lookup_detail_budget.py 相关 unit 与 contract 测试。Task 2 owner 抽离证据：PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/unit/test_tmdb_lookup_detail_budget.py 相关 contract 测试 相关 unit 与 contract 测试。Task 3 decision owner 收口证据：PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/unit/test_tmdb_lookup_detail_budget.py 相关 contract 测试 相关 unit 与 contract 测试 相关 contract 测试 tests/unit/test_decide_decision_rules_direct_submodules_pr178.py tests/unit/test_share_resolver_hotspots_pr16.py tests/unit/test_share_resolver_decision_rules_direct_ports_access_pr273.py。结构门禁证据：PYTHONPATH=. .venv/bin/python3.12 -m tools.check_modularity --paths application/usecases/share_resolver/tmdb_lookup_parts.py application/usecases/share_resolver/flow_candidate_helpers.py application/usecases/share_resolver/decision_rules.py`
 
 ### plan-tg-entry-chain-phase-c
 
@@ -247,9 +249,9 @@ plan 内的 `Approval record:` 统一回填这里的条目标题；若审批依�
 - approved by: `用户（当前线程 owner）`
 - approval date: `2026-04-12`
 - owner code write set: `tg_bot/app/router.py`、`tg_bot/app/dispatcher.py`、`tg_bot/app/dispatch_message.py`、`tg_bot/app/dispatch_callback.py`、`tg_bot/features/share/callbacks.py`、`tg_bot/features/share/resolve_no_tmdb.py`、`tg_bot/features/share/share_submit_workflow.py`、`tg_bot/features/share/share_subscription_gateway.py`、`tg_bot/features/share/share_entry_context.py`
-- ancillary write set: `tests/unit/test_share_callbacks_pr2.py`、`tests/unit/test_tg_share_entry_workflow.py`、`tests/integration/test_tg_share_entry_flow.py`、`tests/unit/test_app_dispatcher_entry_contract.py`、`tests/unit/test_app_dispatcher_live_modules_pr103.py`、`docs/GOVERNANCE_LEDGER.md`、`docs/superpowers/plans/2026-04-12-hotspot-governance-tg-entry-chain-rollout.md`、`docs/superpowers/plans/2026-04-12-hotspot-governance-overall-execution-scheme.md`
+- ancillary write set: `tests/unit/test_share_callbacks_pr2.py`、`tests/unit/test_tg_share_entry_workflow.py`、`tests/integration/test_tg_share_entry_flow.py`、`相关 unit 与 contract 测试`、`tests/unit/test_app_dispatcher_live_modules_pr103.py`、`docs/GOVERNANCE_LEDGER.md`、`docs/superpowers/plans/2026-04-12-hotspot-governance-tg-entry-chain-rollout.md`、`docs/superpowers/plans/2026-04-12-hotspot-governance-overall-execution-scheme.md`
 - stop condition / rollback trigger: `一旦写集扩张到 tg_bot/common/parser.py、application/usecases/share_resolver/*、tg_bot/app/handlers_cloud115.py、tg_bot/features/type_hub/type_hub_usecase.py、tg_bot/features/mediahelp/*、services/dedup/* 或 core/logging/*，立即停止并退回 Phase C spec review。`
-- evidence link: `当前线程内，phase-b-parser-gate-unlock 已于 2026-04-12 落账并通过 dedicated contract；用户随后继续要求推进 TG 分享入口链，批准进入 Phase C plan。Task 1 行为锁证据：PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/unit/test_share_callbacks_pr2.py tests/unit/test_tg_share_entry_workflow.py tests/integration/test_tg_share_entry_flow.py。Task 2 owner 合同证据：PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/unit/test_share_callbacks_pr2.py tests/unit/test_tg_share_entry_workflow.py tests/integration/test_tg_share_entry_flow.py tests/unit/test_tg_link_routing_policy_v8.py。Task 3 share-path 薄入口证据：PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/unit/test_app_dispatcher_entry_contract.py tests/unit/test_app_dispatcher_live_modules_pr103.py tests/unit/test_tg_dispatcher_pr2.py tests/unit/test_tg_link_routing_policy_v8.py。执行计划见 docs/superpowers/plans/2026-04-12-hotspot-governance-tg-entry-chain-rollout.md。`
+- evidence link: `当前线程内，phase-b-parser-gate-unlock 已于 2026-04-12 落账并通过 dedicated contract；用户随后继续要求推进 TG 分享入口链，批准进入 Phase C plan。Task 1 行为锁证据：PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/unit/test_share_callbacks_pr2.py tests/unit/test_tg_share_entry_workflow.py tests/integration/test_tg_share_entry_flow.py。Task 2 owner 合同证据：PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/unit/test_share_callbacks_pr2.py tests/unit/test_tg_share_entry_workflow.py tests/integration/test_tg_share_entry_flow.py tests/unit/test_tg_link_routing_policy_v8.py。Task 3 share-path 薄入口证据：PYTHONPATH=. .venv/bin/python3.12 -m pytest -q 相关 unit 与 contract 测试 tests/unit/test_app_dispatcher_live_modules_pr103.py tests/unit/test_tg_dispatcher_pr2.py tests/unit/test_tg_link_routing_policy_v8.py。执行计划见 docs/superpowers/plans/2026-04-12-hotspot-governance-tg-entry-chain-rollout.md。`
 
 ### plan-cloud115-offline-entry-phase-c
 
@@ -257,9 +259,9 @@ plan 内的 `Approval record:` 统一回填这里的条目标题；若审批依�
 - approved by: `用户（当前线程 owner）`
 - approval date: `2026-04-12`
 - owner code write set: `tg_bot/app/handlers_cloud115.py`、`tg_bot/features/type_hub/type_hub_usecase.py`、`tg_bot/app/router.py`、`tg_bot/app/dispatcher.py`、`tg_bot/app/dispatch_message.py`
-- ancillary write set: `tests/unit/test_cloud115_offline_submit_contract.py`、`tests/unit/test_type_hub_offline_submit_contract.py`、`tests/integration/test_cloud115_offline_submit_flow.py`、`tests/unit/test_app_router_direct_submodules_pr132.py`、`tests/unit/test_app_dispatcher_entry_contract.py`、`tests/unit/test_tg_dispatcher_pr2.py`、`tests/unit/test_app_dispatcher_live_modules_pr103.py`、`tests/unit/test_app_dispatcher_live_session_manager_pr124.py`、`tests/unit/test_app_dispatcher_live_common_helpers_pr127.py`、`docs/GOVERNANCE_LEDGER.md`、`docs/superpowers/plans/2026-04-12-hotspot-governance-cloud115-offline-entry-rollout.md`、`docs/superpowers/plans/2026-04-12-hotspot-governance-overall-execution-scheme.md`
+- ancillary write set: `相关 unit 与 contract 测试`、`相关 unit 与 contract 测试`、`tests/integration/test_cloud115_offline_submit_flow.py`、`tests/unit/test_app_router_direct_submodules_pr132.py`、`相关 unit 与 contract 测试`、`tests/unit/test_tg_dispatcher_pr2.py`、`tests/unit/test_app_dispatcher_live_modules_pr103.py`、`tests/unit/test_app_dispatcher_live_session_manager_pr124.py`、`tests/unit/test_app_dispatcher_live_common_helpers_pr127.py`、`docs/GOVERNANCE_LEDGER.md`、`docs/superpowers/plans/2026-04-12-hotspot-governance-cloud115-offline-entry-rollout.md`、`docs/superpowers/plans/2026-04-12-hotspot-governance-overall-execution-scheme.md`
 - stop condition / rollback trigger: `一旦写集扩张到 tg_bot/features/share/*、tg_bot/common/parser.py、tg_bot/common/parser_share.py、application/usecases/share_resolver/*、tg_bot/app/dispatch_callback.py、tg_bot/app/dispatch_audit.py、tg_bot/features/mediahelp/*、services/dedup/* 或 core/logging/*，立即停止并退回 Phase C spec review。`
-- evidence link: `当前线程内，phase-b-parser-gate-unlock 已于 2026-04-12 落账并通过 dedicated contract，且 plan-tg-entry-chain-phase-c 已回填 Task 1 ~ Task 3 全部通过的验证证据，满足 Cloud115 Offline Entry 启动前置。Task 1 回执 contract 证据：PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/unit/test_cloud115_offline_submit_contract.py tests/unit/test_type_hub_offline_submit_contract.py tests/integration/test_cloud115_offline_submit_flow.py。Task 2 offline 入口语义证据：PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/unit/test_app_router_direct_submodules_pr132.py tests/unit/test_type_hub_offline_submit_contract.py tests/integration/test_cloud115_offline_submit_flow.py。Task 3 dispatcher 清退证据：PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/unit/test_app_dispatcher_entry_contract.py tests/unit/test_tg_dispatcher_pr2.py tests/integration/test_cloud115_offline_submit_flow.py tests/unit/test_app_dispatcher_live_modules_pr103.py tests/unit/test_app_dispatcher_live_session_manager_pr124.py tests/unit/test_app_dispatcher_live_common_helpers_pr127.py。执行计划见 docs/superpowers/plans/2026-04-12-hotspot-governance-cloud115-offline-entry-rollout.md。`
+- evidence link: `当前线程内，phase-b-parser-gate-unlock 已于 2026-04-12 落账并通过 dedicated contract，且 plan-tg-entry-chain-phase-c 已回填 Task 1 ~ Task 3 全部通过的验证证据，满足 Cloud115 Offline Entry 启动前置。Task 1 回执 contract 证据：PYTHONPATH=. .venv/bin/python3.12 -m pytest -q 相关 unit 与 contract 测试 相关 unit 与 contract 测试 tests/integration/test_cloud115_offline_submit_flow.py。Task 2 offline 入口语义证据：PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/unit/test_app_router_direct_submodules_pr132.py 相关 unit 与 contract 测试 tests/integration/test_cloud115_offline_submit_flow.py。Task 3 dispatcher 清退证据：PYTHONPATH=. .venv/bin/python3.12 -m pytest -q 相关 unit 与 contract 测试 tests/unit/test_tg_dispatcher_pr2.py tests/integration/test_cloud115_offline_submit_flow.py tests/unit/test_app_dispatcher_live_modules_pr103.py tests/unit/test_app_dispatcher_live_session_manager_pr124.py tests/unit/test_app_dispatcher_live_common_helpers_pr127.py。执行计划见 docs/superpowers/plans/2026-04-12-hotspot-governance-cloud115-offline-entry-rollout.md。`
 
 ### phase-d-logging-fail-open-unlock
 
@@ -267,9 +269,9 @@ plan 内的 `Approval record:` 统一回填这里的条目标题；若审批依�
 - approved by: `用户（当前线程 owner）`
 - approval date: `2026-04-12`
 - owner code write set: `core/logging/logging_setup.py`、`core/logging/formatter_builders.py`、`core/logging/context_filters.py`、`core/logging/logging_bootstrap.py`
-- ancillary write set: `tests/contract/test_logging_phase_d_contract.py`、`tests/unit/test_logging_setup_fallbacks.py`、`tests/unit/test_core_logging_package_live_exports_pr76.py`、`tests/contract/test_structured_log_properties.py`、`tests/contract/test_logging_color_properties.py`、`docs/GOVERNANCE_LEDGER.md`、`docs/superpowers/plans/2026-04-12-hotspot-governance-logging-fail-open-runtime-rollout.md`、`docs/superpowers/plans/2026-04-12-hotspot-governance-overall-execution-scheme.md`
+- ancillary write set: `相关 contract 测试`、`tests/unit/test_logging_setup_fallbacks.py`、`tests/unit/test_core_logging_package_live_exports_pr76.py`、`tests/contract/test_structured_log_properties.py`、`tests/contract/test_logging_color_properties.py`、`docs/GOVERNANCE_LEDGER.md`、`docs/superpowers/plans/2026-04-12-hotspot-governance-logging-fail-open-runtime-rollout.md`、`docs/superpowers/plans/2026-04-12-hotspot-governance-overall-execution-scheme.md`
 - stop condition / rollback trigger: `若写集扩张到 tg_bot/*、services/dedup/*、services/crawler/* 或 application/usecases/share_resolver/*，立即停止并退回 Logging Phase D review；当前 owner 已完成 formatter/filter/bootstrap 拆分后，只允许做验证与文档收口，不再追加额外功能。`
-- evidence link: `当前线程内，用户明确要求“这两个卡住的现在做”并批准继续推进；Logging Phase D 已完成 formatter / filter / bootstrap owner 拆分，并追加清理 core/logging/logging_setup.py 内未再被引用的 _legacy_* dead code。fresh 验证：PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/unit/test_logging_setup_fallbacks.py tests/contract/test_logging_phase_d_contract.py tests/unit/test_core_logging_package_live_exports_pr76.py tests/contract/test_structured_log_properties.py tests/contract/test_logging_color_properties.py；PYTHONPATH=. .venv/bin/python3.12 -m tools.check_modularity --paths core/logging/logging_setup.py。`
+- evidence link: `当前线程内，用户明确要求“这两个卡住的现在做”并批准继续推进；Logging Phase D 已完成 formatter / filter / bootstrap owner 拆分，并追加清理 core/logging/logging_setup.py 内未再被引用的 _legacy_* dead code。fresh 验证：PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/unit/test_logging_setup_fallbacks.py 相关 contract 测试 tests/unit/test_core_logging_package_live_exports_pr76.py tests/contract/test_structured_log_properties.py tests/contract/test_logging_color_properties.py；PYTHONPATH=. .venv/bin/python3.12 -m tools.check_modularity --paths core/logging/logging_setup.py。`
 
 ### logging-phase-d-blocked
 
@@ -277,7 +279,7 @@ plan 内的 `Approval record:` 统一回填这里的条目标题；若审批依�
 - approved by: `主代理 gate 核查（当前线程）`
 - approval date: `2026-04-12`
 - owner code write set: `core/logging/logging_setup.py`
-- ancillary write set: `tests/contract/test_logging_phase_d_contract.py`、`tests/unit/test_logging_setup_fallbacks.py`、`docs/GOVERNANCE_LEDGER.md`、`docs/superpowers/plans/2026-04-12-hotspot-governance-logging-fail-open-runtime-rollout.md`、`docs/superpowers/plans/2026-04-12-hotspot-governance-overall-execution-scheme.md`
+- ancillary write set: `相关 contract 测试`、`tests/unit/test_logging_setup_fallbacks.py`、`docs/GOVERNANCE_LEDGER.md`、`docs/superpowers/plans/2026-04-12-hotspot-governance-logging-fail-open-runtime-rollout.md`、`docs/superpowers/plans/2026-04-12-hotspot-governance-overall-execution-scheme.md`
 - stop condition / rollback trigger: `历史 blocked 记录；已由 phase-d-logging-fail-open-unlock 取代，不再作为当前态裁决依据。`
 - evidence link: `2026-04-12 初次 gate 核查时，主代理曾先以 blocked 口径锁住 fallback contract；后续同线程已获得显式 unlock 并完成 Phase D 落地，本条仅保留作过程记录。`
 
@@ -287,9 +289,9 @@ plan 内的 `Approval record:` 统一回填这里的条目标题；若审批依�
 - approved by: `用户（当前线程 owner）`
 - approval date: `2026-04-12`
 - owner code write set: `services/dedup/factory.py`、`services/dedup/bootstrap.py`、`services/dedup/config_provider.py`、`services/dedup/client_registry.py`、`services/dedup/cloud115_gateway.py`、`services/dedup/emby_gateway.py`、`services/dedup/api/config.py`、`services/dedup/api/scan.py`、`services/dedup/api/sources.py`、`services/dedup/services/file_ops.py`、`services/dedup/services/scanner_sources_cloud115.py`、`services/dedup/services/cleaner.py`
-- ancillary write set: `tests/contract/test_dedup_factory_boundary_contract.py`、`tests/unit/test_dedup_factory_lifecycle.py`、`tests/unit/test_scanner_sources_refactor.py`、`tests/unit/test_dedup_scan_api_live_imports_pr72.py`、`tests/unit/test_dedup_root_and_inner_package_live_exports_pr71.py`、`tests/contract/test_no_broad_exception_outside_boundaries.py`、`tests/contract/test_governance_guardrails_contract.py`、`tools/baselines/broad_exception_paths.txt`、`docs/GOVERNANCE_LEDGER.md`、`docs/superpowers/plans/2026-04-12-hotspot-governance-dedup-factory-phase-d-rollout.md`、`docs/superpowers/plans/2026-04-12-hotspot-governance-overall-execution-scheme.md`
+- ancillary write set: `相关 contract 测试`、`tests/unit/test_dedup_factory_lifecycle.py`、`tests/unit/test_scanner_sources_refactor.py`、`tests/unit/test_dedup_scan_api_live_imports_pr72.py`、`tests/unit/test_dedup_root_and_inner_package_live_exports_pr71.py`、`broad-exception contract bundle`、`相关 contract 测试`、`tools/baselines/broad_exception_paths.txt`、`docs/GOVERNANCE_LEDGER.md`、`docs/superpowers/plans/2026-04-12-hotspot-governance-dedup-factory-phase-d-rollout.md`、`docs/superpowers/plans/2026-04-12-hotspot-governance-overall-execution-scheme.md`
 - stop condition / rollback trigger: `若写集扩张到 parser / share / logging / crawler 主线，立即停止并退回 master spec review；当前 Phase D 已完成 owner 抽离与消费者重布线后，只允许做 baseline、验证和文档收口。`
-- evidence link: `当前线程内，用户明确要求“这两个卡住的现在做”并批准继续推进；Dedup Factory Phase D 已完成 config provider / client registry / Cloud115 gateway / Emby gateway / bootstrap seam 抽离，以及直接消费者重布线。fresh 验证：PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/contract/test_dedup_factory_boundary_contract.py tests/unit/test_dedup_factory_lifecycle.py tests/unit/test_scanner_sources_refactor.py tests/unit/test_dedup_scan_api_live_imports_pr72.py tests/unit/test_dedup_root_and_inner_package_live_exports_pr71.py；PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/contract/test_no_broad_exception_outside_boundaries.py；PYTHONPATH=. .venv/bin/python3.12 -m tools.check_modularity --paths services/dedup/factory.py services/dedup/api/config.py services/dedup/api/scan.py services/dedup/api/sources.py services/dedup/services/file_ops.py services/dedup/services/scanner_sources_cloud115.py services/dedup/services/cleaner.py。broad-exception baseline 亦已迁移到新 owner 并补齐 reason coverage。`
+- evidence link: `当前线程内，用户明确要求“这两个卡住的现在做”并批准继续推进；Dedup Factory Phase D 已完成 config provider / client registry / Cloud115 gateway / Emby gateway / bootstrap seam 抽离，以及直接消费者重布线。fresh 验证：PYTHONPATH=. .venv/bin/python3.12 -m pytest -q 相关 contract 测试 tests/unit/test_dedup_factory_lifecycle.py tests/unit/test_scanner_sources_refactor.py tests/unit/test_dedup_scan_api_live_imports_pr72.py tests/unit/test_dedup_root_and_inner_package_live_exports_pr71.py；PYTHONPATH=. .venv/bin/python3.12 -m pytest -q broad-exception contract bundle；PYTHONPATH=. .venv/bin/python3.12 -m tools.check_modularity --paths services/dedup/factory.py services/dedup/api/config.py services/dedup/api/scan.py services/dedup/api/sources.py services/dedup/services/file_ops.py services/dedup/services/scanner_sources_cloud115.py services/dedup/services/cleaner.py。broad-exception baseline 亦已迁移到新 owner 并补齐 reason coverage。`
 
 ### dedup-phase-d-blocked
 
@@ -354,67 +356,31 @@ compatibility shim 默认不能直接删，必须先分类：
 
 ## strict hotspot bundle
 
-当前 strict hotspot 路径固定为：
+当前 strict hotspot 路径不在台账中手抄，机器真相源固定为 `tools/guardrail_targets.py::STRICT_HOTSPOT_PATHS`。这份 registry 是 active gate 的 owner；`.github/workflows/ci.yml`、`.pre-commit-config.yaml` 和 contract 只能消费它。
 
-- `tg_bot/features/cloud115`
-- `douban_hotlist`
-- `crawler/config.py`
-- `services/crawler/usecases.py`
-- `crawler/pipeline/run_job.py`
-- `crawler/service_loops.py`
-- `crawler/service.py`
-- `crawler/subscriptions/loop.py`
-- `tg_bot/features/hdhive/action_discovery.py`
-- `tg_bot/infra/telegram_api.py`
-- `services/dedup/services/scanner.py`
-- `services/dedup/factory.py`
-- `integrations/cd2_client.py`
-- `integrations/cloud115/client.py`
-- `api/webhook.py`
-- `core/logging/logging_setup.py`
-- `core/middleware/response_envelope.py`
-- `application/usecases/share_resolver`
-- `integrations/share115`
-- `notifier/mediahelp/format.py`
-- `notifier/notifiers/aggregator.py`
-- `notifier/telegram`
-- `notifier/worker.py`
-- `services/tgbot/usecases.py`
-- `tg_bot/features/share/callbacks.py`
-- `tg_bot/common/parser_share.py`
+同步职责：
 
-这组路径必须与以下位置保持同步：
-
-- `.github/workflows/ci.yml`
-- `.pre-commit-config.yaml`
-- `docs/CI_LAYERED_STRATEGY.md`
-- `tests/contract/test_governance_guardrails_contract.py`
-- `tests/contract/test_hotspot_guardrails_phase2_contract.py`
+- CI 通过 `python -m tools.guardrail_targets check-modularity` 消费 registry。
+- pre-commit 通过 `python -m tools.guardrail_targets pre-commit-check-modularity` 消费 registry。
+- contract 验证 active gate、registry ownership、fallback 和累计验证规则，不再要求 docs 保存路径副本。
+- docs 只解释为什么这些 owner scope 要进入 strict hotspot，不再复制配置。
 
 补充说明：
 
-- 这里记录的是当前 active merge gate 的热点路径，不等于 2026-04-05 总纲中的热点簇清单。
+- 这里记录的是当前 active merge gate 的 ownership 规则，不等于 2026-04-05 总纲中的热点簇清单。
 - 热点簇用于决定治理 rollout 顺序；strict hotspot bundle 用于约束当前复杂度门禁，两者职责不同，不能混写。
 
 ## PR-18：Guardrails 2.0 扩容（2026-03-24）
 
-这轮把下一阶段刚治理过、但最容易重新长胖的运行时热点，正式纳入 strict hotspot bundle：
-
-- `services/crawler/usecases.py`
-- `crawler/service_loops.py`
-- `tg_bot/features/hdhive/action_discovery.py`
-- `tg_bot/infra/telegram_api.py`
-- `services/dedup/services/scanner.py`
-- `integrations/cd2_client.py`
-- `integrations/cloud115/client.py`
+这轮把下一阶段刚治理过、但最容易重新长胖的运行时热点，正式纳入 strict hotspot bundle。具体 owner scope 由 `tools/guardrail_targets.py::STRICT_HOTSPOT_PATHS` 维护，台账只记录这条规则的治理目的和回退边界。
 
 执行规则不变，但锁门要求加码：
 
-- 现行 PR gate 的 CI contract step 必须显式运行 `test_governance_guardrails_contract.py`、`test_hotspot_guardrails_phase2_contract.py`、`tests/contract/test_no_broad_exception_outside_boundaries.py`。
+- 现行 PR gate 的 CI contract step 必须运行 guardrail contract bundle；具体文件清单由 workflow 和 contract 自身维护，台账不再复制。
 - 上述 broad-exception contract 已并入现行 guardrail truth source 累积裁决；只要命中 `baseline-only`、`workflow-only`、`pre-commit-only`、contract surface 或受控 active docs surface，就不能再按普通 `docs-only` 放过。
 - 涉及 `docs-only` 或 `baseline-only`（如 `tools/baselines/broad_exception_paths.txt`）的 PR，必须补做显式验证并在 PR 申报里写明验证命令与结果。
-- `.pre-commit-config.yaml` 的 strict hotspot hook 必须与上面的 bundle 完全同步。
-- 文档、CI、pre-commit、contract 四处只要有一处漏了这些路径，就算 guardrail 失效。
+- `.pre-commit-config.yaml` 的 strict hotspot hook 必须通过 registry 取 scope。
+- 文档、CI、pre-commit、contract 四处只要有一处重新维护路径副本，就算 guardrail 真相源分裂。
 
 ## PR-8：数据模型治理落点（2026-03-23）
 
