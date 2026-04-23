@@ -280,13 +280,13 @@
 
 ## 战区到波次映射
 
-下表是后续 planning 的硬约束。planner 不得自行脑补 “Battlefront 里提到的文件到底属于哪一波”，必须按表执行。
+下表是后续 planning 的唯一权威范围定义。planner 不得自行脑补 “Battlefront 里提到的文件到底属于哪一波”，必须按表执行；若后文 `Wave` 章节只列代表文件或目标说明，也不得覆盖本表。
 
 | Battlefront | 主责波次 | 明确文件 / 模式 | 是否穷举 |
 |---|---|---|---|
 | A：`tg_bot` 入口链动态边界 | `R1` | `tg_bot/app/router.py`、`tg_bot/app/dispatcher.py`、`tg_bot/app/dispatch_message.py`、`tg_bot/app/feature_registry.py`、`tg_bot/app/url_handler_registry.py`、`tg_bot/common/parser.py`、`tg_bot/features/share/service.py`、`tg_bot/features/share/callback_compat.py` | 对“入口 root / share 直接入口 seam”是穷举；不自动扩展到整个 `tg_bot/features/*` |
 | A：`tg_bot` 入口链动态边界的 cross-feature 伪 facade 子簇 | `R2` | `tg_bot/features/cloud115/__init__.py`、`tg_bot/features/cloud115/service.py`、`tg_bot/features/cloud115/offline_file_confirm.py` | 对 Cloud115 cross-feature 子簇是穷举；不代表 `R2` 吞掉整个 Battlefront A |
-| B：包级 facade / lazy barrel | `R2` | `services/dedup/models/__init__.py`、`services/dedup/utils/__init__.py`、`domain/tmdb_match/__init__.py`、`web_access/__init__.py`、`notifier/templates/__init__.py`、`tg_bot/storage/__init__.py`、`core/logging/__init__.py`、选定的一批 `tg_bot/features/*/__init__.py` | 非全仓穷举；仅覆盖已被 design 明确点名的 barrel / facade |
+| B：包级 facade / lazy barrel | `R2` | `services/dedup/models/__init__.py`、`services/dedup/utils/__init__.py`、`domain/tmdb_match/__init__.py`、`web_access/__init__.py`、`notifier/templates/__init__.py`、`tg_bot/storage/__init__.py`、`core/logging/__init__.py`；其他 `tg_bot/features/*/__init__.py` 只能通过后续 follow-up design 补录并单独列名 | 非全仓穷举；仅覆盖已被 design 明确点名或后续补录的 barrel / facade |
 | C：`warn_once` owner 归因 | `R3` | `application/usecases/share_resolver/*`、`bootstrap/bootstrap_wiring.py`、`forward_bridge/*`、`integrations/tmdb_match/*`、`core/services/dashboard_health.py`、`tg_bot/features/http_other/http_other_usecase.py` | 对 owner 归因专项的主责文件是穷举；不自动授权修改 broad-exception 子簇 |
 | D：broad-exception 分档 | `R4` | `services/runtime/usecases.py`、`tg_bot/app/dispatch_message.py`、`tg_bot/app/parse_urls.py`、`application/usecases/share_resolver/pre_resolve.py`、`services/settings/usecases.py`、`services/dashboard/usecases.py`、`core/services/dashboard_health.py`、`tg_bot/features/share/callbacks.py`、`tg_bot/common/parser_share.py`、`crawler/db/sqlite.py` | 对当前 broad-exception 专项主责文件是穷举；新增文件必须先补 design / follow-up 例外说明 |
 | 当前 `P0` 主线遗留 | `R0` | `services/dedup/emby_gateway.py`、`services/pages/dashboard_service_loader.py`、`services/runtime/usecases.py` 等当前已在 `2026-04-23 dynamic-boundary-and-exception` 主线中的文件 | 由当前 `P0` rollout 优先处理；repo-wide backlog 不得抢跑重定义其主责 |
@@ -296,6 +296,7 @@
 1. `R1` 只负责入口 root / share 直接入口 seam，不自动吞并 Cloud115 pseudo-facade 子簇。
 2. `R2` 可以承接 Battlefront A 的 Cloud115 子簇和 Battlefront B 的包级 facade，但前提是 `R1` 已先把 `tg_bot/app/*` 入口根收紧。
 3. `R3` 与 `R4` 对重叠文件采用“主责先行、次责 piggyback-only”规则，不允许 planner 把重叠文件重复展开成两个独立实现任务。
+4. 任何不在映射表中的新增文件，都不得因“与某个文件直接耦合”“看起来像同类问题”自动并入同一波次；只能通过新的 follow-up design / spec 补录。
 
 ## 共享文件主责规则
 
@@ -316,6 +317,12 @@
 5. `tg_bot/common/parser.py` 与 `tg_bot/common/parser_share.py`
    - `tg_bot/common/parser.py` 归 `R1`，处理动态边界与入口依赖。
    - `tg_bot/common/parser_share.py` 归 `R4`，处理异常策略和 broad catch 分档。
+6. `application/usecases/share_resolver/pre_resolve.py`
+   - `R3` 主责：先统一 `warn_once` 的 owner / reason / degraded context 语义，拆清启发式降级与缓存/IO 错误的边界。
+   - `R4` 次责：只有在 `R3` owner contract 落地后，才允许继续处理 broad-exception 分档和 catch 收窄。
+7. `services/runtime/usecases.py`
+   - `R0` 主责：当前 `dynamic-boundary-and-exception-governance` 主线优先处理，不允许 repo-wide backlog 抢跑重开。
+   - `R4` 次责：仅在 `R0` 对应 rollout 完成并显式 handoff 后，才允许把剩余 broad-exception 分档纳入 repo-wide follow-up；否则只能 piggyback，不得单开。
 
 ## 四类问题的分档规则
 
@@ -513,6 +520,12 @@
 
 ## 推荐波次
 
+说明：
+
+- 以下 `Wave` 章节只说明该波次的目标、代表文件和执行顺序。
+- 实际权威范围以上面的“战区到波次映射”为准。
+- 若 `Wave` 章节与映射表存在不一致，以映射表和“共享文件主责规则”为准。
+
 ### Wave R0：当前主线 `P0`
 
 说明：
@@ -529,12 +542,14 @@
 - `tg_bot/app/dispatch_message.py`
 - `tg_bot/app/feature_registry.py`
 - `tg_bot/app/url_handler_registry.py`
+- `tg_bot/common/parser.py`
+- `tg_bot/features/share/service.py`
 - `tg_bot/features/share/callback_compat.py`
-- 与其直接耦合的 `tg_bot/app/*`、`tg_bot/features/share/*`
 
 性质：
 
 - 下一阶段最高优先级 follow-up design / plan
+- 本节只列代表文件；完整范围以上方映射表为准，不授权自动扩展到其他 `tg_bot/app/*` 或 `tg_bot/features/share/*`
 
 前置：
 
@@ -551,13 +566,15 @@
 - `tg_bot/features/cloud115/__init__.py`
 - `tg_bot/features/cloud115/service.py`
 - `tg_bot/features/cloud115/offline_file_confirm.py`
-- 选定的一批 `tg_bot/features/*/__init__.py`
+- `tg_bot/storage/__init__.py`
+- `core/logging/__init__.py`
 - `web_access/__init__.py`
 - `notifier/templates/__init__.py`
 
 性质：
 
 - 必须拆成独立 follow-up，不与 `tg_bot` 入口链混做
+- 若要纳入其他 `tg_bot/features/*/__init__.py`，必须先通过新的 follow-up design 补录并单独列名
 
 ### Wave R3：`warn_once` owner 归因专项
 
@@ -568,11 +585,13 @@
 - `forward_bridge/*`
 - `integrations/tmdb_match/*`
 - `core/services/dashboard_health.py`
+- `tg_bot/features/http_other/http_other_usecase.py`
 
 性质：
 
 - 专项治理，不以“删除 warn_once 数量”为目标
 - 以 owner 语义统一、degraded context、恢复边界清晰为目标
+- 对重叠文件按“共享文件主责规则”执行，不得顺手扩成 broad-exception 清理波次
 
 ### Wave R4：broad-exception 分档专项
 
@@ -580,16 +599,19 @@
 
 - `services/runtime/usecases.py`
 - `tg_bot/app/dispatch_message.py`
+- `tg_bot/app/parse_urls.py`
 - `application/usecases/share_resolver/pre_resolve.py`
 - `services/settings/usecases.py`
 - `services/dashboard/usecases.py`
 - `core/services/dashboard_health.py`
+- `tg_bot/features/share/callbacks.py`
+- `tg_bot/common/parser_share.py`
 - `crawler/db/sqlite.py`
-- 其他已确认的关键边界 catch 文件
 
 性质：
 
 - 专项治理，不与 R3 混成单一 plan
+- 不授权新增“其他同类边界 catch 文件”；如需扩容，必须先补录到映射表
 
 ### Wave R5：条件收尾与 burn-down
 
@@ -614,7 +636,7 @@
    - 否则会先改 broad catch，再改 owner 语义，造成重复返工。
 4. `services/pages/dashboard_service_loader.py` 不再作为 repo-wide backlog 的单独主任务。
    - 若后续 dashboard 专项触碰到它，只能作为 dashboard 簇的机会式配套文件，避免与当前主线设计和历史 rollout 口径冲突。
-4. 以下仍视为全局共享写集：
+5. 以下仍视为全局共享写集：
    - `docs/GOVERNANCE_LEDGER.md`
    - `docs/CI_LAYERED_STRATEGY.md`
    - `docs/EXCEPTION_HANDLING.md`
