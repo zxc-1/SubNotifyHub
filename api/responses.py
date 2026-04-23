@@ -15,6 +15,8 @@ from typing import Any, Generic, Optional, TypeVar
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
+from core.exceptions.runtime_template import build_runtime_policy_details
+
 T = TypeVar("T")
 
 
@@ -105,9 +107,30 @@ def error_response(
     Returns:
         JSONResponse 对象
     """
+    normalized_details = details
+    if normalized_details and {
+        "error_code",
+        "error_category",
+        "error_class",
+        "handling_semantics",
+        "failure_stage",
+    } <= set(normalized_details):
+        runtime_policy_details = build_runtime_policy_details(
+            error_code=str(normalized_details["error_code"]),
+            error_category=str(normalized_details["error_category"]),
+            error_class=str(normalized_details["error_class"]),
+            handling_semantics=str(normalized_details["handling_semantics"]),
+            failure_stage=str(normalized_details["failure_stage"]),
+            trace_id=str(normalized_details.get("trace_id") or trace_id or ""),
+        )
+        normalized_details = {
+            **normalized_details,
+            **runtime_policy_details,
+        }
+
     body = ApiResponse(
         success=False,
-        error=ErrorDetail(code=code, message=message, details=details),
+        error=ErrorDetail(code=code, message=message, details=normalized_details),
         trace_id=trace_id,
     )
     resp = JSONResponse(content=body.model_dump(), status_code=status_code)

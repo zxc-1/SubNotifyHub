@@ -10,6 +10,23 @@ from core.exceptions.db_handler import DatabaseRetryStrategy, db_safe_context, w
 from core.http.exception_handler import HttpRetryStrategy, http_safe_context, with_http_retry
 
 
+def _assert_runtime_policy_fields(
+    payload: dict[str, object],
+    *,
+    error_code: str,
+    error_category: str,
+    error_class: str,
+    handling_semantics: str,
+    failure_stage: str,
+) -> None:
+    assert payload["error_code"] == error_code
+    assert payload["error_category"] == error_category
+    assert payload["error_class"] == error_class
+    assert payload["handling_semantics"] == handling_semantics
+    assert payload["failure_stage"] == failure_stage
+    assert "trace_id" in payload
+
+
 def test_http_retry_callback_fail_open_still_maps_timeout_to_network_error(monkeypatch: pytest.MonkeyPatch) -> None:
     warn_calls: list[dict[str, object]] = []
 
@@ -168,3 +185,137 @@ def test_db_safe_context_still_maps_retryable_connection_family_to_database_erro
     with pytest.raises(DatabaseError):
         with db_safe_context(context_name="db_contract_extra"):
             raise exc_type(message)
+
+
+def test_http_retry_boundary_logs_runtime_policy_fields(monkeypatch: pytest.MonkeyPatch) -> None:
+    fail_calls: list[dict[str, object]] = []
+
+    monkeypatch.setattr("core.http.exception_handler._logger.warn", lambda *args, **kwargs: None)
+    monkeypatch.setattr(
+        "core.http.exception_handler._logger.fail",
+        lambda *args, **kwargs: fail_calls.append(kwargs),
+    )
+
+    @with_http_retry(strategy=HttpRetryStrategy(max_retries=1, backoff_base=0.0))
+    def timeout_func() -> None:
+        raise httpx.TimeoutException("timeout")
+
+    with pytest.raises(NetworkError) as exc_info:
+        timeout_func()
+
+    assert fail_calls
+    _assert_runtime_policy_fields(
+        fail_calls[-1],
+        error_code="http.retry.exhausted",
+        error_category="http_api",
+        error_class="真故障异常",
+        handling_semantics="fail-fast",
+        failure_stage="http_retry",
+    )
+    _assert_runtime_policy_fields(
+        exc_info.value.__dict__,
+        error_code="http.retry.exhausted",
+        error_category="http_api",
+        error_class="真故障异常",
+        handling_semantics="fail-fast",
+        failure_stage="http_retry",
+    )
+
+
+def test_http_safe_context_logs_runtime_policy_fields(monkeypatch: pytest.MonkeyPatch) -> None:
+    fail_calls: list[dict[str, object]] = []
+
+    monkeypatch.setattr(
+        "core.http.exception_handler._logger.fail",
+        lambda *args, **kwargs: fail_calls.append(kwargs),
+    )
+
+    with pytest.raises(NetworkError) as exc_info:
+        with http_safe_context(context_name="http_contract_runtime", url="https://example.test", timeout=3.0):
+            raise httpx.TimeoutException("timeout")
+
+    assert fail_calls
+    _assert_runtime_policy_fields(
+        fail_calls[-1],
+        error_code="http.safe_context.timeout",
+        error_category="http_api",
+        error_class="真故障异常",
+        handling_semantics="fail-fast",
+        failure_stage="http_safe_context",
+    )
+    _assert_runtime_policy_fields(
+        exc_info.value.__dict__,
+        error_code="http.safe_context.timeout",
+        error_category="http_api",
+        error_class="真故障异常",
+        handling_semantics="fail-fast",
+        failure_stage="http_safe_context",
+    )
+    assert fail_calls[-1]["trace_id"] == exc_info.value.__dict__["trace_id"]
+
+
+def test_db_retry_boundary_logs_runtime_policy_fields(monkeypatch: pytest.MonkeyPatch) -> None:
+    fail_calls: list[dict[str, object]] = []
+
+    monkeypatch.setattr("core.exceptions.db_handler._logger.warn", lambda *args, **kwargs: None)
+    monkeypatch.setattr(
+        "core.exceptions.db_handler._logger.fail",
+        lambda *args, **kwargs: fail_calls.append(kwargs),
+    )
+
+    @with_db_retry(strategy=DatabaseRetryStrategy(max_retries=1, backoff_base=0.0))
+    def locked_func() -> None:
+        raise sqlite3.OperationalError("database is locked")
+
+    with pytest.raises(DatabaseError) as exc_info:
+        locked_func()
+
+    assert fail_calls
+    _assert_runtime_policy_fields(
+        fail_calls[-1],
+        error_code="db.retry.exhausted",
+        error_category="database",
+        error_class="真故障异常",
+        handling_semantics="fail-fast",
+        failure_stage="db_retry",
+    )
+    _assert_runtime_policy_fields(
+        exc_info.value.__dict__,
+        error_code="db.retry.exhausted",
+        error_category="database",
+        error_class="真故障异常",
+        handling_semantics="fail-fast",
+        failure_stage="db_retry",
+    )
+
+
+def test_db_safe_context_logs_runtime_policy_fields(monkeypatch: pytest.MonkeyPatch) -> None:
+    fail_calls: list[dict[str, object]] = []
+
+    monkeypatch.setattr(
+        "core.exceptions.db_handler._logger.fail",
+        lambda *args, **kwargs: fail_calls.append(kwargs),
+    )
+
+    with pytest.raises(DatabaseError) as exc_info:
+        with db_safe_context(context_name="db_contract_runtime"):
+            raise sqlite3.OperationalError("database is locked")
+
+    assert fail_calls
+    _assert_runtime_policy_fields(
+        fail_calls[-1],
+        error_code="db.safe_context.retryable_failed",
+        error_category="database",
+        error_class="真故障异常",
+        handling_semantics="fail-fast",
+        failure_stage="db_safe_context",
+    )
+    _assert_runtime_policy_fields(
+        exc_info.value.__dict__,
+        error_code="db.safe_context.retryable_failed",
+        error_category="database",
+        error_class="真故障异常",
+        handling_semantics="fail-fast",
+        failure_stage="db_safe_context",
+    )
+    assert fail_calls[-1]["trace_id"] == exc_info.value.__dict__["trace_id"]

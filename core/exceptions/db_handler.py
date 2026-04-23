@@ -26,6 +26,8 @@ from core.exceptions.recovery import RetryStrategy
 from core.exceptions.runtime_template import (
     SafeContextHandler,
     async_safe_context_template,
+    attach_runtime_policy_details,
+    build_runtime_policy_details,
     execute_retry_async,
     execute_retry_sync,
     is_runtime_template_handled_exception,
@@ -38,6 +40,44 @@ F = TypeVar("F", bound=Callable[..., Any])
 
 _logger = get_biz_logger(__name__)
 _biz = get_biz_logger_adapter(__name__)
+
+
+def _db_runtime_policy_details(
+    *,
+    error_code: str,
+    error_class: str = "真故障异常",
+    handling_semantics: str = "fail-fast",
+    failure_stage: str,
+    trace_id: Optional[str] = None,
+) -> dict[str, str]:
+    return build_runtime_policy_details(
+        error_code=error_code,
+        error_category="database",
+        error_class=error_class,
+        handling_semantics=handling_semantics,
+        failure_stage=failure_stage,
+        trace_id=trace_id,
+    )
+
+
+def _db_runtime_policy_details_for_exception(
+    exc: Exception,
+    *,
+    error_code: str,
+    failure_stage: str,
+) -> dict[str, str]:
+    cached = getattr(exc, "_runtime_policy_details", None)
+    if isinstance(cached, dict):
+        return {key: str(value) for key, value in cached.items()}
+    details = _db_runtime_policy_details(error_code=error_code, failure_stage=failure_stage)
+    try:
+        exc._runtime_policy_details = details
+    except Exception as marker_exc:
+        _biz.detail(
+            "ℹ️ 数据库异常 runtime policy 缓存失败：将继续使用当前字段。",
+            error=type(marker_exc).__name__,
+        )
+    return details
 
 
 RETRYABLE_DB_EXCEPTIONS: Tuple[Type[Exception], ...] = (
@@ -123,6 +163,10 @@ def with_db_retry(
             if not is_integrity_error(exc):
                 return
 
+            runtime_policy_details = _db_runtime_policy_details(
+                error_code="db.retry.integrity_failed",
+                failure_stage="db_retry",
+            )
             _logger.fail(
                 f"数据库写入失败：{func_name} 触发完整性错误（{type(exc).__name__}），已停止重试。"
                 "建议：请查看错误堆栈与日志字段中的关键参数，修复后重试或回滚变更。"
@@ -130,8 +174,12 @@ def with_db_retry(
                 function=func_name,
                 exc_type=type(exc).__name__,
                 exc=exc,
+                **runtime_policy_details,
             )
-            raise DatabaseError(str(exc), cause=exc) from exc
+            raise attach_runtime_policy_details(
+                DatabaseError(str(exc), cause=exc, error_code=runtime_policy_details["error_code"]),
+                **runtime_policy_details,
+            ) from exc
 
         def _log_retry_attempt(exc: Exception, attempt: int, total_attempts: int, delay: float) -> None:
             _logger.warn(
@@ -146,6 +194,10 @@ def with_db_retry(
             )
 
         def _raise_final_failure(exc: Exception, total_attempts: int) -> Exception:
+            runtime_policy_details = _db_runtime_policy_details(
+                error_code="db.retry.exhausted",
+                failure_stage="db_retry",
+            )
             _logger.fail(
                 f"数据库操作重试耗尽：{func_name} 连续失败 {total_attempts} 次，已放弃。建议：请查看错误堆栈与日志字段中的关键参数，修复后重试或回滚变更。"
                 "建议：检查数据库连接/磁盘/锁竞争，并考虑降级或重启服务。",
@@ -153,8 +205,12 @@ def with_db_retry(
                 max_retries=strategy.max_retries,
                 last_exc_type=type(exc).__name__,
                 exc=exc,
+                **runtime_policy_details,
             )
-            return DatabaseError(str(exc), cause=exc)
+            return attach_runtime_policy_details(
+                DatabaseError(str(exc), cause=exc, error_code=runtime_policy_details["error_code"]),
+                **runtime_policy_details,
+            )
 
         if inspect.iscoroutinefunction(func):
 
@@ -230,44 +286,75 @@ async def _close_db_connection_async(connection: Any) -> None:
 
 def _build_db_safe_context_handlers(*, context_name: str) -> tuple[SafeContextHandler[Any], ...]:
     def _log_integrity_error(exc: Exception) -> None:
+        runtime_policy_details = _db_runtime_policy_details_for_exception(
+            exc,
+            error_code="db.safe_context.integrity_failed",
+            failure_stage="db_safe_context",
+        )
         _logger.fail(
             f"数据库操作失败：{context_name} 触发完整性错误（{type(exc).__name__}）。建议：请查看错误堆栈与日志字段中的关键参数，修复后重试或回滚变更。"
             "建议：检查唯一约束/外键约束与写入数据是否合法。",
             context=context_name,
             exc_type=type(exc).__name__,
             exc=exc,
+            **runtime_policy_details,
         )
 
     def _log_recoverable_error(exc: Exception) -> None:
+        runtime_policy_details = _db_runtime_policy_details_for_exception(
+            exc,
+            error_code="db.safe_context.retryable_failed",
+            failure_stage="db_safe_context",
+        )
         _logger.fail(
             f"数据库操作失败：{context_name} 发生可恢复错误（{type(exc).__name__}）。建议：请查看错误堆栈与日志字段中的关键参数，修复后重试或回滚变更。"
             "建议：检查锁竞争/磁盘 I/O/连接可用性。",
             context=context_name,
             exc_type=type(exc).__name__,
             exc=exc,
+            **runtime_policy_details,
         )
 
     return (
         SafeContextHandler(
             predicate=lambda exc: isinstance(exc, sqlite3.IntegrityError),
-            map_exception=lambda exc: DatabaseError(str(exc), cause=exc),
+            map_exception=lambda exc: attach_runtime_policy_details(
+                DatabaseError(str(exc), cause=exc, error_code="db.safe_context.integrity_failed"),
+                **_db_runtime_policy_details_for_exception(
+                    exc,
+                    error_code="db.safe_context.integrity_failed",
+                    failure_stage="db_safe_context",
+                ),
+            ),
             on_exception=_log_integrity_error,
         ),
         SafeContextHandler(
             predicate=lambda exc: is_retryable_db_exception(exc) or isinstance(exc, sqlite3.DatabaseError),
-            map_exception=lambda exc: DatabaseError(str(exc), cause=exc),
+            map_exception=lambda exc: attach_runtime_policy_details(
+                DatabaseError(str(exc), cause=exc, error_code="db.safe_context.retryable_failed"),
+                **_db_runtime_policy_details_for_exception(
+                    exc,
+                    error_code="db.safe_context.retryable_failed",
+                    failure_stage="db_safe_context",
+                ),
+            ),
             on_exception=_log_recoverable_error,
         ),
     )
 
 
 def _log_db_safe_context_unexpected(exc: Exception, *, context_name: str) -> None:
+    runtime_policy_details = _db_runtime_policy_details(
+        error_code="db.safe_context.unexpected",
+        failure_stage="db_safe_context",
+    )
     _logger.fail(
         f"数据库操作失败：{context_name} 发生未预期异常（{type(exc).__name__}）。建议：请查看错误堆栈与日志字段中的关键参数，修复后重试或回滚变更。"
         "建议：查看 error traceback 并定位上游调用参数。",
         context=context_name,
         exc_type=type(exc).__name__,
         exc=exc,
+        **runtime_policy_details,
     )
 
 
