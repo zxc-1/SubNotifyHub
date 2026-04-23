@@ -2,155 +2,24 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
-import importlib
 import re
 import uuid
-from typing import TYPE_CHECKING, Any, Dict
+from typing import Any, Dict
 from urllib.parse import urlparse
 
 from core.logging import get_biz_logger
 from core.logging import set_kind as set_kind_global
 from core.logging import set_trace_id as set_trace_id_global
 from ports.settings_provider import get_settings
-
-if TYPE_CHECKING:
-    from tg_bot.common.context import UpdateContext
+from tg_bot.app.dispatch_callback import process_callback_update
+from tg_bot.app.dispatch_message import process_message_update
+from tg_bot.app.dispatch_text_enrichment import extract_inline_keyboard_urls
+from tg_bot.app.dispatcher_cb_routes import build_callback_routes
+from tg_bot.common.context import UpdateContext
+from tg_bot.common.log_ctx import build_log_prefix
+from tg_bot.storage import init_db
 
 biz = get_biz_logger(__name__)
-
-
-def _handlers_cloud115_module():
-    return importlib.import_module("tg_bot.app.handlers_cloud115")
-
-
-def _storage_module():
-    return importlib.import_module("tg_bot.storage")
-
-
-def _context_module():
-    return importlib.import_module("tg_bot.common.context")
-
-
-def _log_ctx_module():
-    return importlib.import_module("tg_bot.common.log_ctx")
-
-
-def _outmsg_module():
-    return importlib.import_module("tg_bot.common.outmsg")
-
-
-def _session_manager_module():
-    return importlib.import_module("tg_bot.common.session_manager")
-
-
-def _dispatch_callback_module():
-    return importlib.import_module("tg_bot.app.dispatch_callback")
-
-
-def _dispatch_message_module():
-    return importlib.import_module("tg_bot.app.dispatch_message")
-
-
-def _dispatch_text_enrichment_module():
-    return importlib.import_module("tg_bot.app.dispatch_text_enrichment")
-
-
-def _dispatcher_cb_routes_module():
-    return importlib.import_module("tg_bot.app.dispatcher_cb_routes")
-
-
-async def _process_callback_update(*args, **kwargs):
-    return await _dispatch_callback_module().process_callback_update(*args, **kwargs)
-
-
-async def _process_message_update(*args, **kwargs):
-    return await _dispatch_message_module().process_message_update(*args, **kwargs)
-
-
-def _build_callback_routes():
-    return _dispatcher_cb_routes_module().build_callback_routes()
-
-
-def _extract_inline_keyboard_urls_delegate(msg: dict) -> list[str]:
-    return _dispatch_text_enrichment_module().extract_inline_keyboard_urls(msg)
-
-
-def _build_log_prefix(*args, **kwargs):
-    return _log_ctx_module().build_log_prefix(*args, **kwargs)
-
-
-def _get_lixian_dir_pick_mode(user_id: int):
-    return _storage_module().get_lixian_dir_pick_mode(user_id)
-
-
-def _init_db():
-    return _storage_module().init_db()
-
-
-def _session_manager():
-    sentinel = object()
-    override = globals().get("SESSION_MANAGER", sentinel)
-    if override is not sentinel:
-        return override
-    return _session_manager_module().SESSION_MANAGER
-
-
-def _update_context_cls():
-    sentinel = object()
-    override = globals().get("UpdateContext", sentinel)
-    if override is not sentinel:
-        return override
-    return _context_module().UpdateContext
-
-
-def _outmsg_cls():
-    sentinel = object()
-    override = globals().get("TgOutMessage", sentinel)
-    if override is not sentinel:
-        return override
-    return _outmsg_module().TgOutMessage
-
-
-def __getattr__(name: str):
-    if name == "SESSION_MANAGER":
-        return _session_manager()
-    if name == "UpdateContext":
-        return _update_context_cls()
-    if name == "TgOutMessage":
-        return _outmsg_cls()
-    if name == "process_callback_update":
-        return _process_callback_update
-    if name == "process_message_update":
-        return _process_message_update
-    if name == "build_callback_routes":
-        return _build_callback_routes
-    if name == "extract_inline_keyboard_urls":
-        return _extract_inline_keyboard_urls_delegate
-    if name == "build_log_prefix":
-        return _build_log_prefix
-    if name == "get_lixian_dir_pick_mode":
-        return _get_lixian_dir_pick_mode
-    if name == "init_db":
-        return _init_db
-    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
-
-
-def __dir__() -> list[str]:
-    return sorted(
-        set(globals())
-        | {
-            "SESSION_MANAGER",
-            "TgOutMessage",
-            "UpdateContext",
-            "process_callback_update",
-            "process_message_update",
-            "build_callback_routes",
-            "extract_inline_keyboard_urls",
-            "build_log_prefix",
-            "get_lixian_dir_pick_mode",
-            "init_db",
-        }
-    )
 
 
 def _tg_audit_max_len() -> int:
@@ -371,12 +240,12 @@ _CB_ROUTES = None
 def _get_cb_routes():
     global _CB_ROUTES
     if _CB_ROUTES is None:
-        _CB_ROUTES = _build_callback_routes()
+        _CB_ROUTES = build_callback_routes()
     return _CB_ROUTES
 
 
 def _extract_inline_keyboard_urls(msg: dict) -> list[str]:
-    return _extract_inline_keyboard_urls_delegate(msg)
+    return extract_inline_keyboard_urls(msg)
 
 
 # NOTE: Telegra URL resolving logic lives in tg_bot.app.text_handlers.
@@ -385,14 +254,14 @@ def _extract_inline_keyboard_urls(msg: dict) -> list[str]:
 
 async def process_update(update: Dict[str, Any]) -> None:
     """Telegram webhook/polling entry."""
-    await asyncio.to_thread(_init_db)
+    await asyncio.to_thread(init_db)
 
     if not isinstance(update, dict):
         return
 
     update_id = str(update.get("update_id") or "").strip()
     trace_id = f"tg{update_id}" if update_id else uuid.uuid4().hex[:12]
-    _log_pfx = _build_log_prefix(update_id=update_id, chat_id=None, user_id=None)
+    _log_pfx = build_log_prefix(update_id=update_id, chat_id=None, user_id=None)
 
     # Treat TG inbound as a user flow: enable biz-style coloring + trace correlation.
     with set_trace_id_global(trace_id), set_kind_global("user"):
@@ -441,7 +310,7 @@ def _build_update_context(*, update: Dict[str, Any], update_id: str) -> UpdateCo
             raw_chat_type = str(chat.get("type") or "").lower()
             chat_type = raw_chat_type or None
 
-    return _update_context_cls()(
+    return UpdateContext(
         update_id=str(update.get("update_id") or update_id or ""),
         chat_id=chat_id,
         user_id=user_id,
@@ -453,8 +322,8 @@ def _build_update_context(*, update: Dict[str, Any], update_id: str) -> UpdateCo
 async def _process_update_inner(*, update: Dict[str, Any], _log_pfx: str, update_id: str, trace_id: str) -> None:
     ctx = build_update_context(update=update, update_id=update_id)
     if isinstance(update.get("callback_query"), dict):
-        callback_runner = globals().get("process_callback_update", _process_callback_update)
+        callback_runner = globals().get("process_callback_update", process_callback_update)
         await callback_runner(update=update, ctx=ctx, get_cb_routes=_get_cb_routes)
         return
-    message_runner = globals().get("process_message_update", _process_message_update)
+    message_runner = globals().get("process_message_update", process_message_update)
     await message_runner(update=update, ctx=ctx)

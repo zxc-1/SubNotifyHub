@@ -1,22 +1,24 @@
 from __future__ import annotations
 
 import asyncio
+from contextlib import nullcontext
+from pathlib import Path
+from types import SimpleNamespace
 
-from tests.unit.test_app_dispatcher_live_modules_pr103 import MODULE_PATH, _load_dispatcher_with_fake_modules
+import tg_bot.app.dispatcher as dispatcher_module
 
 
-def test_dispatcher_update_context_builder_follows_live_context_module(monkeypatch) -> None:
-    dispatcher, modules = _load_dispatcher_with_fake_modules(monkeypatch)
-
+def test_dispatcher_update_context_builder_uses_owner_update_context(monkeypatch) -> None:
     class _UpdateContextV2:
         def __init__(self, **kwargs) -> None:
             self.marker = "ctx-v2"
             for key, value in kwargs.items():
                 setattr(self, key, value)
 
-    modules["tg_bot.common.context"].UpdateContext = _UpdateContextV2
+    monkeypatch.setattr(dispatcher_module, "UpdateContext", _UpdateContextV2)
+    monkeypatch.setattr(dispatcher_module, "get_settings", lambda: "settings-v2")
 
-    ctx = dispatcher._build_update_context(
+    ctx = dispatcher_module._build_update_context(
         update={"update_id": 9, "message": {"chat": {"id": 12, "type": "private"}, "from": {"id": 34}}},
         update_id="9",
     )
@@ -25,35 +27,32 @@ def test_dispatcher_update_context_builder_follows_live_context_module(monkeypat
     assert ctx.marker == "ctx-v2"
     assert ctx.chat_id == 12
     assert ctx.user_id == 34
+    assert ctx.settings == "settings-v2"
 
 
-def test_dispatcher_process_update_follows_live_log_prefix_helper(monkeypatch) -> None:
-    dispatcher, modules = _load_dispatcher_with_fake_modules(monkeypatch)
+def test_dispatcher_process_update_uses_owner_log_prefix_helper(monkeypatch) -> None:
     seen: list[tuple[str, str]] = []
 
-    async def _record_inner(*, update, _log_pfx, update_id, trace_id):
+    async def _record_route(*, update, _log_pfx, update_id, trace_id):
         seen.append((_log_pfx, update_id))
 
-    modules["tg_bot.common.log_ctx"].build_log_prefix = lambda **_kwargs: "pfx-v2"
-    dispatcher._process_update_inner = _record_inner  # type: ignore[assignment]
+    monkeypatch.setattr(dispatcher_module, "init_db", lambda: None)
+    monkeypatch.setattr(dispatcher_module, "build_log_prefix", lambda **_kwargs: "pfx-v2")
+    monkeypatch.setattr(dispatcher_module, "route_update", _record_route)
+    monkeypatch.setattr(dispatcher_module, "set_trace_id_global", lambda *_args, **_kwargs: nullcontext())
+    monkeypatch.setattr(dispatcher_module, "set_kind_global", lambda *_args, **_kwargs: nullcontext())
+    monkeypatch.setattr(dispatcher_module, "biz", SimpleNamespace(entry=lambda **_kwargs: nullcontext()))
 
-    asyncio.run(dispatcher.process_update({"update_id": 123}))
+    asyncio.run(dispatcher_module.process_update({"update_id": 123}))
 
     assert seen == [("pfx-v2", "123")]
 
 
-def test_dispatcher_no_longer_keeps_live_common_helper_offline_shim(monkeypatch) -> None:
-    dispatcher, modules = _load_dispatcher_with_fake_modules(monkeypatch)
-    modules["tg_bot.common.outmsg"].TgOutMessage = type("FreshOutMessage", (), {"plain": staticmethod(lambda text: {"text": text})})
+def test_dispatcher_source_uses_plain_common_helper_contract() -> None:
+    source = Path(dispatcher_module.__file__).read_text(encoding="utf-8")
 
-    assert not hasattr(dispatcher, "_run_cloud115_offline_submit")
-
-
-def test_dispatcher_source_does_not_keep_static_common_helper_imports() -> None:
-    source = MODULE_PATH.read_text(encoding="utf-8")
-
-    assert "if TYPE_CHECKING:\n    from tg_bot.common.context import UpdateContext" in source
-    assert source.count("from tg_bot.common.context import UpdateContext") == 1
-    assert "from ..common.context import UpdateContext" not in source
-    assert "from ..common.log_ctx import build_log_prefix" not in source
-    assert "from ..common.outmsg import TgOutMessage" not in source
+    assert "dispatcher_deps" not in source
+    assert "def __getattr__(name: str):" not in source
+    assert "from tg_bot.common.outmsg import TgOutMessage" not in source
+    assert "from tg_bot.common.session_manager import SESSION_MANAGER" not in source
+    assert "from tg_bot.storage import get_lixian_dir_pick_mode, init_db" not in source

@@ -1,117 +1,30 @@
 from __future__ import annotations
 
 import re
-from importlib import import_module
-from typing import TYPE_CHECKING, Any
+from typing import Any
 
 from core.logging import get_biz_logger
 from core.metrics import metrics
 from ports.settings_provider import get_settings
 from ports.tg_bot_api import tg_edit_message, tg_edit_message_kb, tg_send_message, tg_send_message_ret
 from settings.urls import URLCategory, get_url
-
-if TYPE_CHECKING:
-    from ..common.context import UpdateContext
+from tg_bot.app.auth import _normalize_allowed_user_ids as normalize_allowed_user_ids
+from tg_bot.app.command_router import handle_command
+from tg_bot.app.dispatch_audit import emit_message_audit_logs, tg_audit_max_len, tg_audit_trim
+from tg_bot.app.dispatch_text_enrichment import enrich_message_text
+from tg_bot.app.text_router import handle_text
+from tg_bot.callbacks.prefixes import CBPrefix
+from tg_bot.common.context import UpdateContext
+from tg_bot.common.parser import parse_incoming_message
+from tg_bot.common.session_manager import SESSION_MANAGER
+from tg_bot.storage.tables.pending_rule_input import delete_pending_rule_input as _delete_pending_rule_input
+from tg_bot.storage.tables.pending_rule_input import get_pending_rule_input as _get_pending_rule_input
 
 biz = get_biz_logger(__name__)
 
 
-def _command_router_module():
-    return import_module("tg_bot.app.command_router")
-
-
-def _text_router_module():
-    return import_module("tg_bot.app.text_router")
-
-
-def _auth_module():
-    return import_module("tg_bot.app.auth")
-
-
-def _dispatch_audit_module():
-    return import_module("tg_bot.app.dispatch_audit")
-
-
-def _dispatch_text_enrichment_module():
-    return import_module("tg_bot.app.dispatch_text_enrichment")
-
-
-def _parser_module():
-    return import_module("tg_bot.common.parser")
-
-
-def _session_manager_module():
-    return import_module("tg_bot.common.session_manager")
-
-
-def _pending_rule_input_module():
-    return import_module("tg_bot.storage.tables.pending_rule_input")
-
-
-def _hotlist_ui_pages_module():
-    return import_module("tg_bot.features.hotlist.ui_pages")
-
-
-def _normalize_allowed_user_ids(*args, **kwargs):
-    return _auth_module()._normalize_allowed_user_ids(*args, **kwargs)
-
-
-def emit_message_audit_logs(*args, **kwargs):
-    return _dispatch_audit_module().emit_message_audit_logs(*args, **kwargs)
-
-
-def tg_audit_max_len():
-    return _dispatch_audit_module().tg_audit_max_len()
-
-
-def tg_audit_trim(*args, **kwargs):
-    return _dispatch_audit_module().tg_audit_trim(*args, **kwargs)
-
-
-def enrich_message_text(*args, **kwargs):
-    return _dispatch_text_enrichment_module().enrich_message_text(*args, **kwargs)
-
-
-def parse_incoming_text(*args, **kwargs):
-    return _parser_module().parse_incoming_text(*args, **kwargs)
-
-
-def parse_incoming_message(*args, **kwargs):
-    parser_module = _parser_module()
-    fn = getattr(parser_module, "parse_incoming_message", None)
-    if callable(fn):
-        return fn(*args, **kwargs)
-    return parse_incoming_text(*args, **kwargs)
-
-
-def _get_pending_rule_input(*args, **kwargs):
-    return _pending_rule_input_module().get_pending_rule_input(*args, **kwargs)
-
-
-def _delete_pending_rule_input(*args, **kwargs):
-    return _pending_rule_input_module().delete_pending_rule_input(*args, **kwargs)
-
-
-def _session_manager():
-    sentinel = object()
-    override = globals().get("SESSION_MANAGER", sentinel)
-    if override is not sentinel:
-        return override
-    return _session_manager_module().SESSION_MANAGER
-
-
-def __getattr__(name: str):
-    if name == "SESSION_MANAGER":
-        return _session_manager()
-    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
-
-
-def __dir__() -> list[str]:
-    return sorted(set(globals()) | {"SESSION_MANAGER"})
-
-
 def _c115_file_cb_prefix() -> str:
-    return str(import_module("tg_bot.callbacks.prefixes").CBPrefix.C115_FILE)
+    return str(CBPrefix.C115_FILE)
 
 
 def _parsed_get(parsed: Any, field: str, default: Any = None) -> Any:
@@ -235,7 +148,7 @@ async def authorize_message_user(*, chat_id: int, user_id: int, chat_type: str, 
         return False
     if not bool(getattr(settings, "TG_BOT_INBOUND_ENABLED", False)):
         return False
-    allowed_ids = _normalize_allowed_user_ids(getattr(settings, "TG_BOT_ALLOWED_USER_IDS", None))
+    allowed_ids = normalize_allowed_user_ids(getattr(settings, "TG_BOT_ALLOWED_USER_IDS", None))
     if allowed_ids and (user_id in allowed_ids):
         return True
     allow_preview = "(空)" if not allowed_ids else ",".join(str(x) for x in sorted(allowed_ids))
@@ -317,7 +230,7 @@ async def _handle_document_message(*, msg: dict, text: str, chat_id: int, user_i
     ed2k_n = sum(1 for url in urls if str(url).lower().startswith("ed2k://"))
     other_n = max(0, len(urls) - magnet_n - ed2k_n)
 
-    token = _session_manager().create(
+    token = SESSION_MANAGER.create(
         "115file",
         chat_id=chat_id,
         user_id=user_id,
@@ -363,8 +276,7 @@ async def _handle_pending_rule_input(*, text: str, chat_id: int, user_id: int, c
         from douban_hotlist.rules import normalize_keywords, read_auto_rules
         from douban_hotlist.store import get_subscription, patch_subscription_filters
         from douban_hotlist.utils import canonical_list_url
-
-        hotlist_ui_pages = _hotlist_ui_pages_module()
+        from tg_bot.features.hotlist import ui_pages as hotlist_ui_pages
 
         owner_id = int(pending.get("owner_chat_id") or hotlist_ui_pages._owner_chat_id(chat_id))
         list_key = str(pending.get("list_key") or "").strip()
@@ -533,7 +445,7 @@ async def dispatch_message_payload(*, msg: dict, text: str, chat_id: int, user_i
             metrics.inc("tg_command_total", labels={"cmd": cmd})
         except (ValueError, TypeError, AttributeError) as exc:
             biz.warn_once("⚠️ 记录命令指标失败。建议：如需排查请查看 traceback；必要时可设置 BIZ_DETAIL=1 输出更多调试细节。", exc=exc)
-        await _command_router_module().handle_command(
+        await handle_command(
             chat_id=chat_id,
             user_id=user_id,
             chat_type=chat_type,
@@ -569,7 +481,7 @@ async def dispatch_message_payload(*, msg: dict, text: str, chat_id: int, user_i
             site="text_audit_log",
             exc_info=True,
         )
-    await _text_router_module().handle_text(
+    await handle_text(
         chat_id=chat_id,
         user_id=user_id,
         chat_type=chat_type,
