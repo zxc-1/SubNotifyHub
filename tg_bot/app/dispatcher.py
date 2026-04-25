@@ -18,6 +18,12 @@ if TYPE_CHECKING:
 
 biz = get_biz_logger(__name__)
 
+__all__ = [
+    "build_update_context",
+    "process_update",
+    "route_update",
+]
+
 
 def _handlers_cloud115_module():
     return importlib.import_module("tg_bot.app.handlers_cloud115")
@@ -67,6 +73,12 @@ async def _process_message_update(*args, **kwargs):
     return await _dispatch_message_module().process_message_update(*args, **kwargs)
 
 
+# Legacy test seam: keep explicit module attributes for delegated update handlers,
+# but do not expose them as part of the official dispatcher public API.
+process_callback_update = _process_callback_update
+process_message_update = _process_message_update
+
+
 def _build_callback_routes():
     return _dispatcher_cb_routes_module().build_callback_routes()
 
@@ -109,48 +121,6 @@ def _outmsg_cls():
     if override is not sentinel:
         return override
     return _outmsg_module().TgOutMessage
-
-
-def __getattr__(name: str):
-    if name == "SESSION_MANAGER":
-        return _session_manager()
-    if name == "UpdateContext":
-        return _update_context_cls()
-    if name == "TgOutMessage":
-        return _outmsg_cls()
-    if name == "process_callback_update":
-        return _process_callback_update
-    if name == "process_message_update":
-        return _process_message_update
-    if name == "build_callback_routes":
-        return _build_callback_routes
-    if name == "extract_inline_keyboard_urls":
-        return _extract_inline_keyboard_urls_delegate
-    if name == "build_log_prefix":
-        return _build_log_prefix
-    if name == "get_lixian_dir_pick_mode":
-        return _get_lixian_dir_pick_mode
-    if name == "init_db":
-        return _init_db
-    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
-
-
-def __dir__() -> list[str]:
-    return sorted(
-        set(globals())
-        | {
-            "SESSION_MANAGER",
-            "TgOutMessage",
-            "UpdateContext",
-            "process_callback_update",
-            "process_message_update",
-            "build_callback_routes",
-            "extract_inline_keyboard_urls",
-            "build_log_prefix",
-            "get_lixian_dir_pick_mode",
-            "init_db",
-        }
-    )
 
 
 def _tg_audit_max_len() -> int:
