@@ -66,8 +66,10 @@ def test_nightly_workflow_promotes_completed_phase3_clusters_from_registry() -> 
     rendered = json.dumps(_load_yaml(Path(".github/workflows/ci-nightly.yml")))
 
     assert promoted
-    for cluster in promoted:
-        assert f"python -m tools.typecheck_targets run-pyright phase3 --cluster {cluster}" in rendered
+    assert promoted == ("runtime_config", "cloud115_cd2", "share115", "tmdb_match")
+    assert "python -m tools.typecheck_targets emit-promoted-phase3-clusters nightly" in rendered
+    assert "while IFS= read -r cluster; do" in rendered
+    assert "python -m tools.typecheck_targets run-pyright phase3 --cluster" in rendered
 
 
 def test_pr_gate_phase_promotion_matches_registry() -> None:

@@ -248,6 +248,34 @@ def _norm_task_info(resp: Any) -> dict[str, Any]:
     return cd2_task_flow.normalize_task_info(resp)
 
 
+def extract_btih(magnet: str) -> str:
+    return _extract_btih(magnet)
+
+
+def response_is_success(resp: Any) -> bool:
+    return _resp_is_success(resp)
+
+
+def normalize_path(path: str) -> str:
+    return _norm_path(path)
+
+
+def set_best_effort(msg: Any, field: str, value: Any) -> bool:
+    return _set_best_effort(msg, field, value)
+
+
+def get_pb2() -> tuple[Any, Any]:
+    return _get_pb2()
+
+
+def iter_public_callables(obj: Any) -> list[str]:
+    return _iter_public_callables(obj)
+
+
+def extract_attr(obj: Any, names: tuple[str, ...]) -> Any:
+    return _extract_attr(obj, names)
+
+
 class Cd2Client:
     def __init__(self, cfg: Cd2Config):
         self.cfg = cfg

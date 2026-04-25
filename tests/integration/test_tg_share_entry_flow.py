@@ -176,3 +176,39 @@ async def test_share_entry_chain_short_circuits_merged_request_via_public_entry(
             "edit_message_id": 501,
         }
     ]
+
+
+@pytest.mark.asyncio
+async def test_share_entry_chain_logs_runtime_policy_fields_on_unhandled_resolution_failure(monkeypatch: pytest.MonkeyPatch) -> None:
+    fail_calls: list[dict[str, Any]] = []
+    fake_ports = _ShareEntryFakePorts()
+
+    async def broken_resolution(*, ctx):  # type: ignore[no-untyped-def]
+        del ctx
+        raise RuntimeError("share resolution exploded")
+
+    monkeypatch.setattr(
+        "tg_bot.features.share.share_submit_workflow.biz.fail",
+        lambda *args, **kwargs: fail_calls.append(kwargs),
+    )
+    fake_ports.run_share_resolution = broken_resolution
+
+    await handlers_share.run_share_urls(
+        chat_id=1001,
+        user_id=2002,
+        share_urls=["https://115.com/s/demo"],
+        tmdb_id=None,
+        season=None,
+        hint_text="Dune",
+        hint_text_raw="https://115.com/s/demo\nDune",
+        share_submit_gateway=fake_ports,
+    )
+
+    assert fail_calls
+    assert fail_calls[-1]["error_code"] == "share.entry.runtime_failed"
+    assert fail_calls[-1]["error_category"] == "integration"
+    assert fail_calls[-1]["error_class"] == "真故障异常"
+    assert fail_calls[-1]["handling_semantics"] == "fail-fast"
+    assert fail_calls[-1]["failure_stage"] == "share_entry"
+    assert fake_ports.emitted_messages[-1]["final"] is True
+    assert "解析失败" in fake_ports.emitted_messages[-1]["text"]

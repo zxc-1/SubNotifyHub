@@ -5,6 +5,7 @@ import os
 import socket
 from typing import Any
 
+from core.exceptions.policy import build_runtime_policy_details
 from core.logging import get_biz_logger, get_trace_id
 from core.suppress import suppress
 from crawler.config import load_crawler_config
@@ -242,13 +243,28 @@ async def run_once(
                         建议="请检查 attempt 数据是否异常，或排查 next_backoff_sec 的入参范围。",
                         exc=backoff_error,
                     )
-                await mark_failed_fn(pool, job.id, attempt=int(job.attempt or 0), next_delay_sec=int(delay), error=str(e))
+                runtime_policy = build_runtime_policy_details("crawler.job.runtime_failed")
+                storage_runtime_policy = {
+                    key: value for key, value in runtime_policy.items() if key != "trace_id"
+                }
+                failure_payload = {
+                    "error": str(e),
+                    **runtime_policy,
+                }
+                await mark_failed_fn(
+                    pool,
+                    job.id,
+                    attempt=int(job.attempt or 0),
+                    next_delay_sec=int(delay),
+                    error=str(e),
+                    **storage_runtime_policy,
+                )
                 biz.warn(
                     "任务失败（已回退重试）：详情见字段。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
                     job_id=str(job.id),
                     kind=str(job.kind),
                     source=str(job.source),
-                    error=str(e),
+                    **failure_payload,
                     next_delay_sec=int(delay),
                 )
 

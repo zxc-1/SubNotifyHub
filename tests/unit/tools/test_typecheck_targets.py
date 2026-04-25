@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import json
+import subprocess
+import sys
 from pathlib import Path
 
 import tools.typecheck_targets as typecheck_targets
@@ -110,4 +113,29 @@ def test_lane_phase_promotions_upgrade_ci_full_to_phase2_and_nightly_to_phase3_c
     assert typecheck_targets.LANE_PHASE_PROMOTIONS["ci-full"] == ("phase1", "phase2")
     assert typecheck_targets.LANE_PHASE_PROMOTIONS["nightly"] == ("phase1", "phase2", "phase3")
     assert typecheck_targets.promoted_phase3_clusters("ci-full") == ()
-    assert typecheck_targets.promoted_phase3_clusters("nightly") == typecheck_targets.phase3_cluster_names()
+    assert typecheck_targets.completed_phase3_cluster_names() == ("runtime_config", "cloud115_cd2", "share115", "tmdb_match")
+    assert typecheck_targets.promoted_phase3_clusters("nightly") == ("runtime_config", "cloud115_cd2", "share115", "tmdb_match")
+
+
+def test_pyright_runner_contract_analyzes_targeted_files_for_phase3_cluster() -> None:
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "tools.typecheck_targets",
+            "run-pyright",
+            "phase3",
+            "--cluster",
+            "runtime_config",
+            "--report-json",
+        ],
+        cwd=typecheck_targets.ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    payload = json.loads(result.stdout)
+    assert payload["phase"] == "phase3"
+    assert payload["cluster"] == "runtime_config"
+    assert payload["summary"]["filesAnalyzed"] > 0

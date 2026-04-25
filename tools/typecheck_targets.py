@@ -34,6 +34,8 @@ PHASE3_CLUSTER_TARGETS: dict[str, tuple[str, ...]] = {
     ),
 }
 
+PHASE3_COMPLETED_CLUSTERS: tuple[str, ...] = ("runtime_config", "cloud115_cd2", "share115", "tmdb_match")
+
 BASELINE_FILE_MAP: dict[tuple[str, str | None], str] = {
     ("phase1", None): "tools/baselines/typecheck_tg_bot_app.txt",
     ("phase2", None): "tools/baselines/typecheck_share_resolver.txt",
@@ -58,9 +60,13 @@ def phase3_cluster_names() -> tuple[str, ...]:
     return tuple(PHASE3_CLUSTER_TARGETS)
 
 
+def completed_phase3_cluster_names() -> tuple[str, ...]:
+    return tuple(cluster for cluster in PHASE3_COMPLETED_CLUSTERS if cluster in PHASE3_CLUSTER_TARGETS)
+
+
 def promoted_phase3_clusters(lane: str) -> tuple[str, ...]:
     if "phase3" in LANE_PHASE_PROMOTIONS.get(lane, ()):
-        return phase3_cluster_names()
+        return completed_phase3_cluster_names()
     return ()
 
 
@@ -298,8 +304,10 @@ def _mypy_payload(phase: str, *, cluster: str | None = None) -> tuple[dict[str, 
 
 def _pyright_payload(phase: str, *, cluster: str | None = None) -> tuple[dict[str, Any], int]:
     plan = build_pyright_plan(phase, cluster=cluster)
-    with NamedTemporaryFile("w", encoding="utf-8", suffix=".json", delete=False) as handle:
-        json.dump(plan, handle, ensure_ascii=False, indent=2)
+    runner_plan = dict(plan)
+    runner_plan.pop("scope_only", None)
+    with NamedTemporaryFile("w", encoding="utf-8", suffix=".json", prefix=".pyright-targets-", dir=ROOT, delete=False) as handle:
+        json.dump(runner_plan, handle, ensure_ascii=False, indent=2)
         handle.flush()
         plan_path = Path(handle.name)
     try:
@@ -392,6 +400,9 @@ def _parse_args(argv: Sequence[str]) -> argparse.Namespace:
     add_phase_parser("run-pyright")
     add_phase_parser("check-baseline")
     add_phase_parser("snapshot-baseline")
+
+    promoted_phase_parser = subparsers.add_parser("emit-promoted-phase3-clusters")
+    promoted_phase_parser.add_argument("lane")
     return parser.parse_args(argv)
 
 
@@ -414,6 +425,10 @@ def main(argv: Sequence[str] | None = None) -> int:
         else:
             _print_json(payload)
         return exit_code
+    if args.command == "emit-promoted-phase3-clusters":
+        for cluster in promoted_phase3_clusters(args.lane):
+            print(cluster)
+        return 0
     if args.command == "check-baseline":
         payload, exit_code = check_baseline(args.phase, cluster=args.cluster)
         _print_json(payload)

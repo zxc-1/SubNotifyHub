@@ -50,6 +50,10 @@ def _is_video_name(name: str) -> bool:
     return ext in _VIDEO_EXTS
 
 
+def is_bad_video_name(name: str) -> bool:
+    return _BAD_VIDEO_NAME_RE.search(name or "") is not None
+
+
 # Backward-compat alias: older code paths used `is_video_filename()`.
 # A missing alias/call-site fix would make `video_samples` always empty,
 # hurting TMDB disambiguation and auto-pick.
@@ -84,7 +88,7 @@ def pick_best_video_file(files: List[ShareFile]) -> Optional[ShareFile]:
     def _goodness(f: ShareFile) -> int:
         # 1 = looks like a main feature, 0 = likely extra/trailer/sample
         n = f.name or ""
-        return 0 if (_BAD_VIDEO_NAME_RE.search(n) is not None) else 1
+        return 0 if is_bad_video_name(n) else 1
 
     return max(cand, key=lambda x: (_goodness(x), x.size or 0, len(x.name or "")))
 

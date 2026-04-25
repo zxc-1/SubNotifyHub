@@ -102,6 +102,11 @@ class _FakeCrawlerPorts:
         attempt: int,
         next_delay_sec: int,
         error: str,
+        error_code: str | None = None,
+        error_category: str | None = None,
+        error_class: str | None = None,
+        handling_semantics: str | None = None,
+        failure_stage: str | None = None,
     ) -> None:
         del pool
         self.stage_events.extend(["mark_failed", "schedule_retry"])
@@ -111,6 +116,11 @@ class _FakeCrawlerPorts:
                 "attempt": attempt,
                 "next_delay_sec": next_delay_sec,
                 "error": error,
+                "error_code": error_code,
+                "error_category": error_category,
+                "error_class": error_class,
+                "handling_semantics": handling_semantics,
+                "failure_stage": failure_stage,
             }
         )
 
@@ -180,5 +190,10 @@ async def test_crawler_main_loop_marks_failed_and_schedules_retry_on_runtime_err
             "attempt": 2,
             "next_delay_sec": 42,
             "error": "plugin boom",
+            "error_code": "crawler.job.runtime_failed",
+            "error_category": "integration",
+            "error_class": "真故障异常",
+            "handling_semantics": "fail-fast",
+            "failure_stage": "crawler_main_loop",
         }
     ]

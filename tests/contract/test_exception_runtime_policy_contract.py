@@ -371,6 +371,18 @@ def test_runtime_policy_registry_covers_plugin_bootstrap_and_worker_runtime_taxo
     assert rows["cfg.plugin.required_failed"].error_category == "configuration"
     assert rows["cfg.plugin.required_failed"].owner_group == "adapter / infrastructure"
 
+    assert rows["share.entry.runtime_failed"].failure_stage == "share_entry"
+    assert rows["share.entry.runtime_failed"].error_category == "integration"
+    assert rows["share.entry.runtime_failed"].owner_group == "entry / router"
+
+    assert rows["crawler.job.runtime_failed"].failure_stage == "crawler_main_loop"
+    assert rows["crawler.job.runtime_failed"].error_category == "integration"
+    assert rows["crawler.job.runtime_failed"].owner_group == "workflow / orchestrator"
+
+    assert rows["forward.bridge.subscribe_task_failed"].failure_stage == "forward_bridge"
+    assert rows["forward.bridge.subscribe_task_failed"].error_category == "integration"
+    assert rows["forward.bridge.subscribe_task_failed"].owner_group == "entry / router"
+
     assert rows["worker.notify.delivery_failed"].failure_stage == "notifier_worker"
     assert rows["worker.notify.delivery_failed"].error_category == "integration"
     assert rows["worker.notify.delivery_failed"].owner_group == "workflow / orchestrator"

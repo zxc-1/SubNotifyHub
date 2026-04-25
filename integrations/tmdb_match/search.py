@@ -7,7 +7,7 @@ from typing import Any, Dict, List, Optional
 from core.cache import TTLCache
 from core.logging import get_biz_logger
 
-from .client import _candidate_from_mapping, _db_cache_key, _db_get_json, _db_set_json, _http_get_json_with_retry
+from .client import candidate_from_mapping, db_cache_key, db_get_json, db_set_json, http_get_json_with_retry
 from .runtime_config import get_tmdb_match_runtime
 from .tmdb_match_core import Candidate, get_http_client, get_settings
 
@@ -17,7 +17,9 @@ _YEAR_IN_TITLE_RE = re.compile(r"[\(\[（【]\s*(\d{4})\s*[\)\]）】]")
 
 biz = get_biz_logger(__name__)
 
-_SEARCH_CACHE: TTLCache[tuple, object] = TTLCache(maxsize=2048, default_ttl=900)
+SearchCacheKey = tuple[Any, ...]
+
+_SEARCH_CACHE: TTLCache[SearchCacheKey, object] = TTLCache(maxsize=2048, default_ttl=900)
 
 
 _VIDEO_SEARCH_EXTS = {
@@ -36,6 +38,17 @@ _VIDEO_SEARCH_EXTS = {
 
 def _ignored_warning(detail: str) -> str:
     return f"⚠️ 非关键异常已忽略：{detail}。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。"
+
+
+def _dedupe_preserving_order(values: list[str]) -> list[str]:
+    seen: set[str] = set()
+    out: list[str] = []
+    for value in values:
+        if value in seen:
+            continue
+        seen.add(value)
+        out.append(value)
+    return out
 
 
 def _should_pass_year_hint(title: str, year: Optional[int]) -> bool:
@@ -151,8 +164,7 @@ async def _search_candidates_typed_via_tmdb(
             langs.append("en-US")
         if primary_lang.lower() != "zh-cn":
             langs.append("zh-CN")
-        seen = set()
-        langs = [x for x in langs if not (x in seen or seen.add(x))]
+        langs = _dedupe_preserving_order(langs)
 
     # 人话版业务日志：语言轮询属于细节，默认不刷屏（BIZ_DETAIL=1 才输出）
     biz.detail("· 详细：已生成查询变体并将按语言轮询", 语言=",".join(langs))
@@ -179,13 +191,13 @@ async def _search_candidates_typed_via_tmdb(
     if isinstance(cached, list):
         return list(cached)
 
-    db_key = _db_cache_key(kind, norm_title, year_norm, int(limit), primary_lang.lower(), bool(enable_dual))
+    db_key = db_cache_key(kind, norm_title, year_norm, int(limit), primary_lang.lower(), bool(enable_dual))
     try:
-        cached_db = await _db_get_json(db_key)
+        cached_db = await db_get_json(db_key)
         if isinstance(cached_db, list):
             out_db: List[Candidate] = []
             for it in cached_db:
-                c = _candidate_from_mapping(it)
+                c = candidate_from_mapping(it)
                 if c is not None:
                     out_db.append(c)
             if out_db or cached_db == []:
@@ -228,7 +240,7 @@ async def _search_candidates_typed_via_tmdb(
             params = _build_params(language=language, page=page)
             req_i += 1
             biz.detail("· 详细：发送搜索请求", 类型=kind, 语言=language, 页=page)
-            status, data, _ = await _http_get_json_with_retry(
+            status, data, _ = await http_get_json_with_retry(
                 client,
                 url,
                 params=params,
@@ -278,18 +290,20 @@ async def _search_candidates_typed_via_tmdb(
                             y0 = int(m.group(1))
                     except (ValueError, TypeError, AttributeError) as e:
                         biz.warn_once(_ignored_warning(f"标题中年份提取失败（已忽略） - title0={title0}, 原因={type(e).__name__}"))
+                rating_raw = it.get("vote_average")
                 try:
-                    rating0 = float(it.get("vote_average")) if it.get("vote_average") is not None else None
+                    rating0 = float(rating_raw) if rating_raw is not None else None
                 except (ValueError, TypeError) as e:
                     biz.detail(
-                        f"评分转换失败（已忽略） - vote_average={it.get('vote_average')}, 类型={type(it.get('vote_average')).__name__}, 原因={type(e).__name__}"
+                        f"评分转换失败（已忽略） - vote_average={rating_raw}, 类型={type(rating_raw).__name__}, 原因={type(e).__name__}"
                     )
                     rating0 = None
+                vote_count_raw = it.get("vote_count")
                 try:
-                    vc0 = int(it.get("vote_count")) if it.get("vote_count") is not None else None
+                    vc0 = int(vote_count_raw) if vote_count_raw is not None else None
                 except (ValueError, TypeError) as e:
                     biz.detail(
-                        f"投票数转换失败（已忽略） - vote_count={it.get('vote_count')}, 类型={type(it.get('vote_count')).__name__}, 原因={type(e).__name__}"
+                        f"投票数转换失败（已忽略） - vote_count={vote_count_raw}, 类型={type(vote_count_raw).__name__}, 原因={type(e).__name__}"
                     )
                     vc0 = None
                 out.append(
@@ -351,7 +365,7 @@ async def _search_candidates_typed_via_tmdb(
             }
             for c in out
         ]
-        await _db_set_json(db_key, payload, ttl=ttl_write)
+        await db_set_json(db_key, payload, ttl=ttl_write)
     except (ValueError, TypeError, KeyError, AttributeError) as e:
         biz.warn_once(_ignored_warning(f"数据库缓存写入失败（已忽略） - db_key={db_key}, ttl={ttl_write}, 原因={type(e).__name__}"))
         pass
@@ -464,8 +478,7 @@ async def search_candidates_multi_via_tmdb(
             langs.append("en-US")
         if primary_lang.lower() != "zh-cn":
             langs.append("zh-CN")
-        seen = set()
-        langs = [x for x in langs if not (x in seen or seen.add(x))]
+        langs = _dedupe_preserving_order(langs)
 
     # 人话版业务日志：语言轮询属于细节，默认不刷屏（BIZ_DETAIL=1 才输出）
     biz.detail("· 详细：已生成查询变体并将按语言轮询", 语言=",".join(langs))
@@ -497,13 +510,13 @@ async def search_candidates_multi_via_tmdb(
     if isinstance(cached, list):
         return list(cached)
 
-    db_key = _db_cache_key(*cache_key)
+    db_key = db_cache_key(*cache_key)
     try:
-        cached_db = await _db_get_json(db_key)
+        cached_db = await db_get_json(db_key)
         if isinstance(cached_db, list):
             out_db: List[Candidate] = []
             for it in cached_db:
-                c = _candidate_from_mapping(it)
+                c = candidate_from_mapping(it)
                 if c is not None:
                     out_db.append(c)
             if out_db or cached_db == []:
@@ -533,7 +546,7 @@ async def search_candidates_multi_via_tmdb(
             }
             req_i += 1
             biz.detail("· 详细：发送搜索请求", 类型="multi", 语言=language, 页=page)
-            status, data, _ = await _http_get_json_with_retry(
+            status, data, _ = await http_get_json_with_retry(
                 client,
                 url,
                 params=params,
@@ -598,18 +611,20 @@ async def search_candidates_multi_via_tmdb(
                             continue
                     except (ValueError, TypeError):
                         pass
+                rating_raw = it.get("vote_average")
                 try:
-                    rating0 = float(it.get("vote_average")) if it.get("vote_average") is not None else None
+                    rating0 = float(rating_raw) if rating_raw is not None else None
                 except (ValueError, TypeError) as e:
                     biz.detail(
-                        f"评分转换失败（已忽略） - vote_average={it.get('vote_average')}, 类型={type(it.get('vote_average')).__name__}, 原因={type(e).__name__}"
+                        f"评分转换失败（已忽略） - vote_average={rating_raw}, 类型={type(rating_raw).__name__}, 原因={type(e).__name__}"
                     )
                     rating0 = None
+                vote_count_raw = it.get("vote_count")
                 try:
-                    vc0 = int(it.get("vote_count")) if it.get("vote_count") is not None else None
+                    vc0 = int(vote_count_raw) if vote_count_raw is not None else None
                 except (ValueError, TypeError) as e:
                     biz.detail(
-                        f"投票数转换失败（已忽略） - vote_count={it.get('vote_count')}, 类型={type(it.get('vote_count')).__name__}, 原因={type(e).__name__}"
+                        f"投票数转换失败（已忽略） - vote_count={vote_count_raw}, 类型={type(vote_count_raw).__name__}, 原因={type(e).__name__}"
                     )
                     vc0 = None
                 out.append(
@@ -672,7 +687,7 @@ async def search_candidates_multi_via_tmdb(
             }
             for c in out
         ]
-        await _db_set_json(db_key, payload, ttl=ttl_write)
+        await db_set_json(db_key, payload, ttl=ttl_write)
     except (ValueError, TypeError, KeyError, AttributeError) as e:
         biz.warn_once(_ignored_warning(f"数据库缓存写入失败（已忽略） - db_key={db_key}, ttl={ttl_write}, 原因={type(e).__name__}"))
         pass

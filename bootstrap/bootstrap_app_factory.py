@@ -19,6 +19,7 @@ from bootstrap.http_errors import register_exception_handlers
 from bootstrap.request_logging import add_request_logging_middleware
 from core.env_utils import env_int
 from core.exceptions.base import ConfigurationError
+from core.exceptions.policy import build_runtime_policy_details, runtime_policy_log_kwargs
 from core.legacy_migrations import migrate_env_local_to_env
 from core.logging import get_biz_logger, init_logging, log_ok, log_run
 from core.middleware.response_envelope import add_response_envelope_middleware
@@ -108,8 +109,14 @@ def _load_plugins_with_optional_policy(*, settings: object, plugin_registry: obj
                 "❌ 必需插件加载失败：服务启动已中止。建议：请检查 PLUGINS / OPTIONAL_PLUGINS 配置与插件依赖，并查看 traceback 定位原因。",
                 模块=",".join(required_plugins),
                 exc=exc,
+                **runtime_policy_log_kwargs("cfg.plugin.required_failed"),
             )
-            raise ConfigurationError("required plugins failed to load: " + ", ".join(required_plugins)) from exc
+            raise ConfigurationError(
+                "required plugins failed to load: " + ", ".join(required_plugins),
+                cause=exc,
+                context=build_runtime_policy_details("cfg.plugin.required_failed"),
+                error_code="cfg.plugin.required_failed",
+            ) from exc
 
     if explicitly_optional_plugins:
         try:
@@ -131,8 +138,13 @@ def _load_plugins_with_optional_policy(*, settings: object, plugin_registry: obj
         biz.fail(
             "❌ 必需插件未完成加载：服务启动已中止。建议：请检查 PLUGINS / OPTIONAL_PLUGINS 配置、插件 API 兼容性与启动日志。",
             模块=",".join(missing_required_plugins),
+            **runtime_policy_log_kwargs("cfg.plugin.required_failed"),
         )
-        raise ConfigurationError("required plugins failed to load: " + ", ".join(missing_required_plugins))
+        raise ConfigurationError(
+            "required plugins failed to load: " + ", ".join(missing_required_plugins),
+            context=build_runtime_policy_details("cfg.plugin.required_failed"),
+            error_code="cfg.plugin.required_failed",
+        )
 
     missing_optional_plugins = [module for module in explicitly_optional_plugins if module not in loaded_plugins]
     if missing_optional_plugins:
@@ -168,8 +180,14 @@ def _include_plugin_router_or_raise(*, app: FastAPI, spec: object, worker_mode: 
             f"❌ 必需插件路由加载失败{worker_suffix}：服务启动已中止。建议：请检查对应插件路由实现与依赖，并查看 traceback 定位原因。",
             前缀=prefix,
             exc=exc,
+            **runtime_policy_log_kwargs("cfg.plugin.required_failed"),
         )
-        raise ConfigurationError(f"required plugin router failed: {prefix or '<unknown>'}") from exc
+        raise ConfigurationError(
+            f"required plugin router failed: {prefix or '<unknown>'}",
+            cause=exc,
+            context=build_runtime_policy_details("cfg.plugin.required_failed"),
+            error_code="cfg.plugin.required_failed",
+        ) from exc
 
 
 def _get_or_create_admin_session_secret() -> str:

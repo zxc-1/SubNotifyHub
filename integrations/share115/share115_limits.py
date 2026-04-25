@@ -37,6 +37,10 @@ def _get_share115_semaphore() -> asyncio.Semaphore:
     return sem
 
 
+def get_share115_semaphore() -> asyncio.Semaphore:
+    return _get_share115_semaphore()
+
+
 def _get_share115_rate_limiter() -> AsyncRateLimiter:
     """Min-interval limiter (ms) between 115 API calls, stored per event loop."""
     try:
@@ -54,3 +58,7 @@ def _get_share115_rate_limiter() -> AsyncRateLimiter:
         st["rl"] = rl
         st["ms"] = ms
     return rl
+
+
+def get_share115_rate_limiter() -> AsyncRateLimiter:
+    return _get_share115_rate_limiter()

@@ -10,7 +10,7 @@ from integrations.cloud115 import client as core
 
 def _downpath_cache_entry(client: Any) -> tuple[str, float, List[Dict[str, Any]]]:
     now = time.time()
-    key = core._cookie_cache_key(client.cookie_str)
+    key = core.cookie_cache_key(client.cookie_str)
     ts, cached = core._DOWNPATH_CACHE.get(key, (0.0, []))
     return key, now, cached
 
@@ -73,7 +73,7 @@ async def list_downpath(client: Any, selected_file_id: int = 0, force_refresh: b
 
 def _fs_cache_entry(client: Any, cid: int, offset: int, limit: int) -> tuple[tuple[Any, ...], float, Any, float]:
     now = time.time()
-    cache_key = (core._cookie_cache_key(client.cookie_str), cid, offset, limit)
+    cache_key = (core.cookie_cache_key(client.cookie_str), cid, offset, limit)
     ts, cached = core._FSLIST_CACHE.get(cache_key, (0.0, None))
     return cache_key, ts, cached, now
 
@@ -125,7 +125,7 @@ def _json_or_raise(response: Any) -> Dict[str, Any]:
         payload = response.json()
     except Exception as e:
         text = (getattr(response, "text", "") or "")[:1200]
-        if core._looks_like_html(text) or "text/html" in text.lower() or "method not allowed" in text.lower():
+        if core.looks_like_html(text) or "text/html" in text.lower() or "method not allowed" in text.lower():
             raise RuntimeError(f"115 风控/验证: HTTP {getattr(response, 'status_code', 0)} {text}") from e
         raise RuntimeError(f"115 文件列表返回非 JSON（可能 Cookie 失效或被风控）: {text[:200]}") from e
     if not isinstance(payload, dict):
@@ -240,7 +240,7 @@ def _log_paging_sample_once(client: Any, payload: Dict[str, Any], *, cid: int, o
 
 def _cache_fs_response(cache_key: tuple[Any, ...], payload: Dict[str, Any]) -> None:
     core._FSLIST_CACHE[cache_key] = (time.time(), payload)
-    core._prune_fslist_cache(now=time.time())
+    core.prune_fslist_cache(now=time.time())
 
 
 def _handle_cached_fs_fallback(cached: Any, last_error: Exception | None, *, now: float, ts: float, cid: int, offset: int, limit: int) -> Dict[str, Any]:
@@ -268,7 +268,7 @@ def _raise_final_fs_error(last_error: Exception | None) -> None:
         raise core.ExternalServiceError("cloud115 fs_list: unreachable")
     message = str(last_error)
     if any(keyword in message.lower() for keyword in ("method not allowed", "captcha", "text/html")) or "风控" in message:
-        core._raise_115_risk_control(0, message[:200])
+        core.raise_115_risk_control(0, message[:200])
     raise last_error
 
 
@@ -285,7 +285,7 @@ async def fs_list_folders(client: Any, cid: int = 0, *, offset: int = 0, limit: 
     last_error: Exception | None = None
 
     for attempt in range(int(core._FSLIST_RETRY or 0) + 1):
-        await core._cloud115_rate_limit()
+        await core.cloud115_rate_limit()
         try:
             payload = await _perform_fs_request(client, params, cid=cid, offset=offset, limit=limit)
             _raise_transient_api_error(payload)

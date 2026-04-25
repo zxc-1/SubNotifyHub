@@ -205,11 +205,11 @@ plan 内的 `Approval record:` 统一回填这里的条目标题；若审批依�
 - approved by: `用户（当前线程 owner）`
 - approval date: `2026-04-12`
 - owner code write set: `tg_bot/common/parser.py`、`tg_bot/common/parse_models.py`、`tg_bot/common/message_normalizer.py`
-- ancillary write set: `相关 contract 测试`、`相关 contract 测试`、`tests/unit/tg_bot/test_parser_corpus.py`、`tests/unit/test_share115_parse.py`、`tests/unit/test_hint_text_raw_and_tv_hint.py`、`tests/unit/test_common_message_normalizer_live_owner_pr126.py`、`tests/unit/test_common_parser_live_parser_urls_helpers_pr118.py`、`docs/GOVERNANCE_LEDGER.md`
+- ancillary write set: `tests/contract/test_parser_phase_b_gate_contract.py`、`tests/contract/test_parser_phase_b_gate_ledger_contract.py`、`tests/unit/tg_bot/test_parser_corpus.py`、`tests/unit/test_share115_parse.py`、`tests/unit/test_hint_text_raw_and_tv_hint.py`、`tests/unit/test_common_message_normalizer_live_owner_pr126.py`、`tests/unit/test_common_parser_live_parser_urls_helpers_pr118.py`、`docs/GOVERNANCE_LEDGER.md`
 - stop condition / rollback trigger: `一旦问题定位扩张到 tg_bot/app/dispatcher.py、tg_bot/app/type_decision.py、tg_bot/features/share/*、tg_bot/app/handlers_cloud115.py 或 tg_bot/features/type_hub/type_hub_usecase.py，立即停止并退回对应 Phase C plan。`
 - evidence link: `2026-04-12 parser gate bundle PASS:
-  PYTHONPATH=. .venv/bin/python3.12 -m pytest -q 相关 contract 测试
-  PYTHONPATH=. .venv/bin/python3.12 -m pytest -q 相关 contract 测试
+  PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/contract/test_parser_phase_b_gate_contract.py
+  PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/contract/test_parser_phase_b_gate_ledger_contract.py
   PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/unit/tg_bot/test_parser_corpus.py tests/unit/test_share115_parse.py tests/unit/test_hint_text_raw_and_tv_hint.py
   PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/unit/test_common_message_normalizer_live_owner_pr126.py tests/unit/test_common_parser_live_parser_urls_helpers_pr118.py
   PYTHONPATH=. .venv/bin/python3.12 -m tools.check_modularity --paths tg_bot/common/parser.py tg_bot/common/parser_share.py`

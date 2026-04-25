@@ -5,6 +5,8 @@ from typing import Any, Dict, Optional
 from fastapi import APIRouter, Depends
 from fastapi.responses import JSONResponse
 
+from core.exceptions.policy import build_runtime_policy_details, runtime_policy_log_kwargs
+
 from .config import verify_forward_token
 from .models import ForwardDataResponse, ForwardResponse, ForwardSubscribePayload
 from .route_dependencies import ensure_enabled
@@ -179,9 +181,10 @@ async def handle_forward_subscribe(payload: ForwardSubscribePayload):
         )
 
     routes_module.biz.step("调度后台任务：创建后台订阅任务并维护 pending 心跳。失败将返回 500。", i=3, total=4, action="subscribe")
+    task_coro = routes_module.ensure_sub_job(payload, tmdb_id, season)
     try:
         task = routes_module.create_task_logged(
-            routes_module.ensure_sub_job(payload, tmdb_id, season),
+            task_coro,
             name=f"forward_bg_sub:{tmdb_id}:{season}",
             log=routes_module.biz,
         )
@@ -204,7 +207,11 @@ async def handle_forward_subscribe(payload: ForwardSubscribePayload):
     except (RuntimeError, ValueError) as e:
         try:
             await routes_module._STATE.clear_pending(key)
-        except (ValueError, KeyError):
+        except (ValueError, KeyError, TypeError):
+            pass
+        try:
+            task_coro.close()
+        except (AttributeError, RuntimeError):
             pass
         routes_module.biz.fail(
             "❌ 创建订阅后台任务失败：无法调度订阅后台任务（%s）。建议检查事件循环/任务队列容量。",
@@ -212,6 +219,20 @@ async def handle_forward_subscribe(payload: ForwardSubscribePayload):
             tmdb_id=tmdb_id,
             season=season,
             error=str(e)[:80],
+            **runtime_policy_log_kwargs("forward.bridge.subscribe_task_failed"),
+        )
+        runtime_policy = build_runtime_policy_details("forward.bridge.subscribe_task_failed")
+        return JSONResponse(
+            routes_module._resp(
+                False,
+                "forward bridge 调度后台订阅任务失败",
+                data={
+                    "detail": str(e)[:80],
+                    **runtime_policy,
+                },
+                code="forward.bridge.subscribe_task_failed",
+            ),
+            status_code=500,
         )
 
     return routes_module._resp(True, "accepted")

@@ -6,6 +6,7 @@ import time
 from pathlib import Path
 from typing import Any, Dict
 
+from core.exceptions.policy import build_runtime_policy_details_if_known
 from core.logging import get_biz_logger
 from core.metrics import metrics
 from notifier.errors import categorize_exc
@@ -183,6 +184,9 @@ def write_deadletter(*, reason: str, env: TaskEnvelope, exc: BaseException | Non
                     "error": str(exc)[:500],
                 }
             )
+        runtime_policy = build_runtime_policy_details_if_known(getattr(exc, "error_code", None), trace_id=str(env.trace_id or ""))
+        if runtime_policy is not None:
+            record.update(runtime_policy)
         with path.open("a", encoding="utf-8") as f:
             f.write(json.dumps(record, ensure_ascii=False) + "\n")
         metrics.inc("notify_deadletter_written")
