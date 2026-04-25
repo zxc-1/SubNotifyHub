@@ -117,9 +117,7 @@ class _FakeCrawlerPorts:
 
 @pytest.mark.asyncio
 async def test_crawler_main_loop_processes_job_through_public_loop(monkeypatch: pytest.MonkeyPatch) -> None:
-    fake_ports = _FakeCrawlerPorts(
-        jobs=[CrawlJob(id="job-1", queue="http", source="demo", kind="discover", params={"section": "main"})]
-    )
+    fake_ports = _FakeCrawlerPorts(jobs=[CrawlJob(id="job-1", queue="http", source="demo", kind="discover", params={"section": "main"})])
 
     monkeypatch.setattr(crawler_runtime, "load_crawler_config", _build_runtime_cfg)
     monkeypatch.setattr(crawler_runtime, "ensure_pool", fake_ports.ensure_pool)

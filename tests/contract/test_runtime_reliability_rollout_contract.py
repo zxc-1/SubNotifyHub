@@ -113,14 +113,14 @@ def _emit_targets_for_lane(lane: str) -> list[str]:
 def test_runtime_policy_registry_cli_emits_pr_gate_targets_for_lane() -> None:
     assert _emit_targets_for_lane("pr_gate_smoke") == [
         "tests/integration/test_tg_share_entry_flow.py",
-        "tests/integration/test_integration_webhook_e2e.py",
+        "tests/integration/test_notifier_worker_runtime_flow.py",
     ]
 
 
 def test_runtime_policy_registry_cli_emits_cumulative_main_full_targets_for_lane() -> None:
     assert _emit_targets_for_lane("main_full") == [
         "tests/integration/test_tg_share_entry_flow.py",
-        "tests/integration/test_integration_webhook_e2e.py",
+        "tests/integration/test_notifier_worker_runtime_flow.py",
         "tests/integration/test_crawler_main_loop_flow.py",
         "tests/integration/test_plugin_bootstrap_flow.py",
         "tests/integration/test_forward_bridge_subscription_flow.py",
@@ -130,8 +130,18 @@ def test_runtime_policy_registry_cli_emits_cumulative_main_full_targets_for_lane
 def test_runtime_policy_registry_cli_emits_all_nightly_targets_for_lane() -> None:
     assert _emit_targets_for_lane("nightly_full") == [
         "tests/integration/test_tg_share_entry_flow.py",
-        "tests/integration/test_integration_webhook_e2e.py",
+        "tests/integration/test_notifier_worker_runtime_flow.py",
         "tests/integration/test_crawler_main_loop_flow.py",
         "tests/integration/test_plugin_bootstrap_flow.py",
         "tests/integration/test_forward_bridge_subscription_flow.py",
     ]
+
+
+def test_runtime_policy_workflows_consume_lane_registry_targets() -> None:
+    ci_text = Path(".github/workflows/ci.yml").read_text(encoding="utf-8")
+    ci_full_text = Path(".github/workflows/ci-full.yml").read_text(encoding="utf-8")
+    ci_nightly_text = Path(".github/workflows/ci-nightly.yml").read_text(encoding="utf-8")
+
+    assert "python -m tools.runtime_policy_targets emit-integration-targets pr_gate_smoke" in ci_text
+    assert "python -m tools.runtime_policy_targets emit-integration-targets main_full" in ci_full_text
+    assert "python -m tools.runtime_policy_targets emit-integration-targets nightly_full" in ci_nightly_text

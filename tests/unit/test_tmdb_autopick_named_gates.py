@@ -4,6 +4,7 @@ import ast
 from pathlib import Path
 
 from domain.tmdb_match.autopick import QueryProfile, ShareFlowSignals, collect_share_flow_gate_trace
+from domain.tmdb_match.autopick_rules import SHARE_FLOW_HOTSPOT_CHECKLIST
 
 ROOT = Path(__file__).resolve().parents[2]
 AUTOPICK_PATH = ROOT / "domain/tmdb_match/autopick.py"
@@ -97,3 +98,14 @@ def test_share_flow_gate_trace_surface_exposes_stable_gate_names() -> None:
         "media_type_guard",
         "ambiguity_guard",
     }
+
+
+def test_named_gates_are_reflected_in_minimal_hotspot_checklist() -> None:
+    assert SHARE_FLOW_HOTSPOT_CHECKLIST["gate_names"] == [
+        "count_mismatch_guard",
+        "query_year_guard",
+        "consensus_guard",
+        "main_hint_guard",
+        "media_type_guard",
+        "ambiguity_guard",
+    ]

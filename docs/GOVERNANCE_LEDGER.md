@@ -20,8 +20,9 @@
 - 现行裁决不是主标签裁决，而是按“触碰到的 truth-source surface 累积最低必跑验证”收口：命中 workflow / pre-commit / guardrail scripts / baselines / contract / active docs 哪一面，就累积那一面的最低验证。
 - 现行 PR gate 的 fast guardrail 链只要命中 `python_code`、`ci_files` 或 `guardrail_truth_sources` 就必须保持可达；`baseline-only`、`workflow-only`、`pre-commit-only` 与受控 active docs 同步面都不能再按普通 docs-only 放过。
 - 当前 `ci.yml` 的 changed-file detect 会显式识别 workflow、pre-commit、guardrail scripts、baselines、contract 与 active docs surface，并把这些命中统一汇总到 `guardrail_truth_sources`。
-- changed-file classification 的机器真相源是 `tools/guardrail_targets.py`，surface 优先级由 `CLASSIFICATION_SURFACE_PRECEDENCE` 固定；docs 只解释治理原因和回退边界。
-- strict hotspot owner 是 `tools/guardrail_targets.py::STRICT_HOTSPOT_PATHS`，CI、pre-commit 与 contract 只能消费 registry，不能在台账里维护第二份配置。
+- changed-file classification 的机器真相源是 `tools/guardrail_manifest.py`，surface 优先级由 `CLASSIFICATION_SURFACE_PRECEDENCE` 固定；`tools/guardrail_targets.py` 只负责 CLI / adapter，docs 只解释治理原因和回退边界。
+- contract guardrail bundle 的 machine manifest 是 `tools/guardrail_manifest.py::CONTRACT_GUARDRAIL_TESTS`；workflow 负责执行，contract 负责校验覆盖，台账不再复制测试文件清单。
+- strict hotspot owner 是 `tools/guardrail_manifest.py::STRICT_HOTSPOT_PATHS`，CI、pre-commit 与 contract 只能消费 registry，不能在台账里维护第二份配置。
 - 当前 active gate 的异常回退边界只允许回到 repo-local smoke；`workflow-only`、`pre-commit-only` 仍属于 truth-source surface，不允许重新降成普通 `docs-only`。
 - 命中 `workflow-only`、`pre-commit-only`，或出现 `Git 基线异常` / `本地环境异常` 时，最低 smoke 至少要显式执行 repo-local layering、modularity 与 swallowed-exception smoke；具体路径由对应 registry 或显式 owner scope 提供，并验证 `.venv/bin/pre-commit run check-layering-baseline --all-files` 可达。
 
@@ -356,7 +357,7 @@ compatibility shim 默认不能直接删，必须先分类：
 
 ## strict hotspot bundle
 
-当前 strict hotspot 路径不在台账中手抄，机器真相源固定为 `tools/guardrail_targets.py::STRICT_HOTSPOT_PATHS`。这份 registry 是 active gate 的 owner；`.github/workflows/ci.yml`、`.pre-commit-config.yaml` 和 contract 只能消费它。
+当前 strict hotspot 路径不在台账中手抄，机器真相源固定为 `tools/guardrail_manifest.py::STRICT_HOTSPOT_PATHS`。这份 registry 是 active gate 的 owner；`.github/workflows/ci.yml`、`.pre-commit-config.yaml` 和 contract 只能消费它。
 
 同步职责：
 
@@ -372,7 +373,7 @@ compatibility shim 默认不能直接删，必须先分类：
 
 ## PR-18：Guardrails 2.0 扩容（2026-03-24）
 
-这轮把下一阶段刚治理过、但最容易重新长胖的运行时热点，正式纳入 strict hotspot bundle。具体 owner scope 由 `tools/guardrail_targets.py::STRICT_HOTSPOT_PATHS` 维护，台账只记录这条规则的治理目的和回退边界。
+这轮把下一阶段刚治理过、但最容易重新长胖的运行时热点，正式纳入 strict hotspot bundle。具体 owner scope 由 `tools/guardrail_manifest.py::STRICT_HOTSPOT_PATHS` 维护，台账只记录这条规则的治理目的和回退边界。
 
 执行规则不变，但锁门要求加码：
 

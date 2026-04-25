@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-import json
+import importlib
 import os
 import shlex
 import subprocess
@@ -11,6 +11,8 @@ from typing import Any
 
 import pytest
 import yaml
+
+from tools.runtime_policy_targets import iter_integration_targets_for_lane
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 CI_WORKFLOW = PROJECT_ROOT / ".github" / "workflows" / "ci.yml"
@@ -32,7 +34,8 @@ CI_BASELINE_TRUTH_SOURCE_LINE = (
     "若本地 Git 基线异常或命中条件不确定，必须做显式验证。"
 )
 CI_CONTRACT_GUARDRAIL_LINE = (
-    "- `Run contract guardrail tests (PR gate)` 的文件清单由 workflow 和 machine contract 消费，"
+    "- `Run contract guardrail tests (PR gate)` 的文件清单由 workflow 消费、由 "
+    "`tools/guardrail_manifest.py::CONTRACT_GUARDRAIL_TESTS` 作为 machine manifest 校验，"
     "不在本文档重复维护；本文档只说明 active gate 的职责、累计验证规则、回退边界与 ownership。"
 )
 CI_CLASSIFICATION_SECTION_HEADING = "### 当前分类词表与累积验证规则"
@@ -83,7 +86,8 @@ GOVERNANCE_LEGACY_PYTHON_OR_CI_FILES_RULE_LINE = (
 )
 MAIN_FULL_SUITE_ROUTING_LINE = (
     "- `tests-only` 场景会按 suite 粒度路由：只改 `tests/unit/*` 跑 unit，"
-    "只改 `tests/integration/*` 跑 integration，只改 `tests/contract/*` 跑 contract，"
+    "只改 `tests/integration/*` 跑 `main_full` lane 的显式 integration target，"
+    "只改 `tests/contract/*` 跑 contract，"
     "只改 `tests/property/*` 跑 property。"
 )
 MAIN_FULL_ROOT_LEVEL_TESTS_LINE = "- 根级 `tests/*.py` 默认按 unit 文件直跑；根级 `tests/test_*properties*.py` 按 property 文件直跑。"
@@ -434,14 +438,6 @@ def _extract_changes_job_detect_script(workflow_text: str) -> str:
     return _detect_step(workflow)["run"]
 
 
-def _extract_cli_shadow_compare_record(output: str) -> dict[str, Any]:
-    prefix = "guardrail-classify-shadow="
-    for line in output.splitlines():
-        if line.startswith(prefix):
-            return json.loads(line.removeprefix(prefix))
-    raise AssertionError(f"未找到 classify-changes shadow compare 记录，输出为:\n{output}")
-
-
 def _ci_full_detect_run_script() -> str:
     return _detect_step(_load_yaml(CI_FULL_WORKFLOW))["run"]
 
@@ -638,6 +634,8 @@ def _run_ci_full_detect_step_for_changed_files(
             {
                 "GITHUB_EVENT_NAME": "push",
                 "GITHUB_OUTPUT": str(output_file),
+                "PATH": f"{Path(sys.executable).parent}{os.pathsep}{env.get('PATH', '')}",
+                "PYTHONPATH": str(PROJECT_ROOT),
             }
         )
         result = subprocess.run(
@@ -697,6 +695,8 @@ def _run_ci_full_detect_and_build_steps_for_changed_files(
             {
                 "GITHUB_EVENT_NAME": "push",
                 "GITHUB_OUTPUT": str(detect_output_file),
+                "PATH": f"{Path(sys.executable).parent}{os.pathsep}{detect_env.get('PATH', '')}",
+                "PYTHONPATH": str(PROJECT_ROOT),
             }
         )
         detect_result = subprocess.run(
@@ -717,6 +717,8 @@ def _run_ci_full_detect_and_build_steps_for_changed_files(
             {
                 "FORCE_FULL": "false",
                 "GITHUB_OUTPUT": str(plan_output_file),
+                "PATH": f"{Path(sys.executable).parent}{os.pathsep}{plan_env.get('PATH', '')}",
+                "PYTHONPATH": str(PROJECT_ROOT),
             }
         )
         plan_result = subprocess.run(
@@ -791,7 +793,7 @@ CI_FULL_TESTS_ONLY_ROUTING_CASES = [
             "run_contract": "false",
             "run_property": "false",
         },
-        ["tests/integration"],
+        list(iter_integration_targets_for_lane("main_full")),
         id="integration-suite-only",
     ),
     pytest.param(
@@ -879,7 +881,7 @@ CI_FULL_BUILD_COMMAND_EDGE_CASES = [
         [
             "tests/unit",
             "tests/test_crawler_state_contract.py",
-            "tests/integration",
+            *list(iter_integration_targets_for_lane("main_full")),
             "tests/contract",
             "tests/property",
         ],
@@ -906,7 +908,7 @@ CI_FULL_BUILD_COMMAND_EDGE_CASES = [
         },
         [
             "tests/unit",
-            "tests/integration",
+            *list(iter_integration_targets_for_lane("main_full")),
             "tests/contract",
             "tests/property",
             "tests/test_api_response_properties.py",
@@ -926,7 +928,7 @@ CI_FULL_BUILD_COMMAND_EDGE_CASES = [
             "run_contract": "true",
             "run_property": "true",
         },
-        ["tests/unit", "tests/integration", "tests/contract", "tests/property"],
+        ["tests/unit", *list(iter_integration_targets_for_lane("main_full")), "tests/contract", "tests/property"],
         ["tests/conftest.py"],
         id="helper-only-conftest-falls-back-to-broad-suite",
     ),
@@ -942,7 +944,7 @@ CI_FULL_BUILD_COMMAND_EDGE_CASES = [
             "run_contract": "true",
             "run_property": "true",
         },
-        ["tests/unit", "tests/integration", "tests/contract", "tests/property"],
+        ["tests/unit", *list(iter_integration_targets_for_lane("main_full")), "tests/contract", "tests/property"],
         ["tests/__init__.py"],
         id="helper-only-package-init-falls-back-to-broad-suite",
     ),
@@ -958,7 +960,7 @@ CI_FULL_BUILD_COMMAND_EDGE_CASES = [
             "run_contract": "true",
             "run_property": "true",
         },
-        ["tests/unit", "tests/integration", "tests/contract", "tests/property"],
+        ["tests/unit", *list(iter_integration_targets_for_lane("main_full")), "tests/contract", "tests/property"],
         ["tests/snapshot_utils.py"],
         id="helper-only-snapshot-utils-falls-back-to-broad-suite",
     ),
@@ -1197,18 +1199,18 @@ def test_ci_detect_step_uses_guardrail_targets_classify_changes_cli() -> None:
             ".github/workflows/ci.yml": ("name: old\n", "name: new\n"),
         }
     )
-    shadow_record = _extract_cli_shadow_compare_record(result.stdout + result.stderr)
 
     assert result.returncode == 0, result.stderr or result.stdout
     assert outputs["workflow_surface"] == "true"
     assert outputs["guardrail_truth_sources"] == "true"
-    assert shadow_record["output_source"] == "classify-changes"
-    assert shadow_record["formal_output_writer"] == "classify-changes --write-github-output"
-    assert str(shadow_record["flags"]["workflow_surface"]).lower() == outputs["workflow_surface"]
-    assert str(shadow_record["flags"]["guardrail_truth_sources"]).lower() == outputs["guardrail_truth_sources"]
+    detect_script = _extract_changes_job_detect_script(CI_WORKFLOW.read_text(encoding="utf-8"))
+    assert "python -m tools.guardrail_targets classify-changes" in detect_script
+    assert '--write-github-output "$GITHUB_OUTPUT"' in detect_script
+    assert "_legacy_detect_changes_for_shadow_compare" not in detect_script
+    assert "guardrail-classify-shadow=" not in detect_script
 
 
-def test_ci_detect_step_keeps_shadow_compare_before_cutover() -> None:
+def test_ci_detect_step_finishes_single_truth_source_cutover() -> None:
     result, outputs = _run_detect_step_for_changed_files(
         {
             "docs/CI_LAYERED_STRATEGY.md": (
@@ -1217,13 +1219,13 @@ def test_ci_detect_step_keeps_shadow_compare_before_cutover() -> None:
             ),
         }
     )
-    shadow_record = _extract_cli_shadow_compare_record(result.stdout + result.stderr)
 
-    assert result.returncode in (0, 1)
+    assert result.returncode == 0, result.stderr or result.stdout
     assert outputs["guardrail_truth_sources"] == "true"
-    assert shadow_record["formal_output_writer"] == "classify-changes --write-github-output"
-    assert "flags" in shadow_record
-    assert "reasons" in shadow_record
+    workflow_text = CI_WORKFLOW.read_text(encoding="utf-8")
+    assert "_legacy_detect_changes_for_shadow_compare" not in workflow_text
+    assert "guardrail-classify-shadow=" not in workflow_text
+    assert "shadow_match" not in workflow_text
 
 
 def test_ci_detect_step_does_not_hand_write_formal_outputs_in_shell() -> None:
@@ -1236,5 +1238,10 @@ def test_ci_detect_step_does_not_hand_write_formal_outputs_in_shell() -> None:
 
 
 def test_pr_gate_contract_step_includes_truth_source_rollout_contract() -> None:
-    workflow_text = CI_WORKFLOW.read_text(encoding="utf-8")
-    assert "tests/contract/test_guardrail_truth_source_rollout_contract.py" in workflow_text
+    contract_guardrail_tests = importlib.import_module("tools.guardrail_manifest").CONTRACT_GUARDRAIL_TESTS
+    run_script = _named_step(
+        _job(_load_yaml(CI_WORKFLOW), "tests_fast"),
+        "Run contract guardrail tests (PR gate)",
+    )["run"]
+    assert "tests/contract/test_guardrail_truth_source_rollout_contract.py" in contract_guardrail_tests
+    assert "from tools.guardrail_manifest import CONTRACT_GUARDRAIL_TESTS" in run_script

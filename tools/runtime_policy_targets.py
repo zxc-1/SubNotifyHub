@@ -86,7 +86,7 @@ INTEGRATION_LANE_MATRIX = {
 INTEGRATION_FILE_TARGETS = {
     "share-entry": "tests/integration/test_tg_share_entry_flow.py",
     "crawler-main-loop": "tests/integration/test_crawler_main_loop_flow.py",
-    "notifier-worker": "tests/integration/test_integration_webhook_e2e.py",
+    "notifier-worker": "tests/integration/test_notifier_worker_runtime_flow.py",
     "plugin-bootstrap": "tests/integration/test_plugin_bootstrap_flow.py",
     "forward-bridge": "tests/integration/test_forward_bridge_subscription_flow.py",
 }

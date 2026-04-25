@@ -149,9 +149,9 @@ def test_pr_gate_detect_step_delegates_guardrail_surface_registry_to_cli() -> No
 
     assert "python -m tools.guardrail_targets classify-changes" in run_script
     assert '--write-github-output "$GITHUB_OUTPUT"' in run_script
-    assert "_legacy_detect_changes_for_shadow_compare" in run_script
-    assert "GUARDRAIL_TRUTH_SOURCE_SURFACES" in run_script
-    assert "ACTIVE_GUARDRAIL_DOC_MARKERS" in run_script
+    assert "_legacy_detect_changes_for_shadow_compare" not in run_script
+    assert "GUARDRAIL_TRUTH_SOURCE_SURFACES" not in run_script
+    assert "ACTIVE_GUARDRAIL_DOC_MARKERS" not in run_script
 
     copied_patterns = [pattern for pattern in REQUIRED_GUARDRAIL_SURFACE_PATTERNS if pattern in run_script]
     assert not copied_patterns, copied_patterns

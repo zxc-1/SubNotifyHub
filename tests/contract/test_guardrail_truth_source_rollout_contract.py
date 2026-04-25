@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import json
-import re
 import subprocess
 import sys
 from pathlib import Path
@@ -9,18 +8,24 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 
 
-def test_guardrail_targets_module_owns_only_guardrail_classification_domain() -> None:
-    source = Path("tools/guardrail_targets.py").read_text(encoding="utf-8")
+def test_guardrail_manifest_module_owns_only_guardrail_classification_domain() -> None:
+    source = Path("tools/guardrail_manifest.py").read_text(encoding="utf-8")
     assert "CLASSIFICATION_SURFACE_PRECEDENCE" in source
     assert "ACTIVE_GUARDRAIL_DOC_MARKERS" in source
     assert "TYPECHECK_STRICT_TARGETS" not in source
     assert "handling_semantics" not in source
 
 
-def test_guardrail_registry_does_not_embed_contract_test_file_allowlist() -> None:
+def test_guardrail_targets_adapter_does_not_embed_contract_test_file_allowlist() -> None:
     source = Path("tools/guardrail_targets.py").read_text(encoding="utf-8")
     assert "CONTRACT_GUARDRAIL_TESTS" not in source
     assert "test_governance_guardrails_contract.py" not in source
+
+
+def test_guardrail_manifest_lists_contract_guardrail_bundle() -> None:
+    source = Path("tools/guardrail_manifest.py").read_text(encoding="utf-8")
+    assert "CONTRACT_GUARDRAIL_TESTS" in source
+    assert "test_governance_guardrails_contract.py" in source
 
 
 def test_guardrail_targets_cli_contract_covers_ci_cutover_inputs() -> None:
@@ -115,18 +120,12 @@ def test_guardrail_docs_point_to_registry_and_precedence_instead_of_copying_conf
         ]
     )
 
-    assert "tools/guardrail_targets.py" in active_text
+    assert "tools/guardrail_manifest.py" in active_text
     assert "CLASSIFICATION_SURFACE_PRECEDENCE" in active_text
+    assert "CONTRACT_GUARDRAIL_TESTS" in active_text
     assert "回退" in active_text
     assert "owner" in active_text or "ownership" in active_text or "职责" in active_text
     assert "STRICT_HOTSPOT_PATHS = (" not in active_text
-    assert "tests/contract/test_governance_guardrails_contract.py" not in active_text
-    assert "tests/contract/test_hotspot_guardrails_phase2_contract.py" not in active_text
-    assert "tests/contract/test_no_broad_exception_outside_boundaries.py" not in active_text
-    assert "test_governance_guardrails_contract.py" not in active_text
-    assert "test_hotspot_guardrails_phase2_contract.py" not in active_text
-    assert "test_no_broad_exception_outside_boundaries.py" not in active_text
-    assert re.search(r"\btest_[a-z0-9_]+_contract\.py\b", active_text) is None
     assert "services/crawler/usecases.py" not in active_text
     assert "integrations/cloud115/client.py" not in active_text
 

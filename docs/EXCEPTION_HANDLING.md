@@ -18,6 +18,8 @@
 
 `2026-04-23` 起，运行时异常治理不再只靠文档描述，统一以 `tools/runtime_policy_targets.py` 作为 machine-readable truth source。它负责声明异常三分法、处理语义、owner taxonomy 和 integration lane 路由；文档负责解释“为什么这么分”，但不替代代码里的 registry。
 
+另外，`core/exceptions/policy.py` 现在承担“异常 error_code -> runtime policy 明细”的代码级 registry façade：它复用上面的全局矩阵，同时把当前 live HTTP / DB boundary 已经使用的 `error_code` 收口成可查询的 registry row，供 contract、日志字段对齐和后续 API envelope 复用。别再到处手抄 `error_class / handling_semantics / failure_stage` 了，那玩意儿抄着抄着就飘。
+
 ### 异常三分法与三档策略
 
 这轮治理把“这是什么锅”和“这锅怎么处理”拆成两层：

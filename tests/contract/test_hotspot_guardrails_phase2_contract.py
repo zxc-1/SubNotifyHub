@@ -1,6 +1,5 @@
+import importlib
 from pathlib import Path
-
-from tools.guardrail_targets import STRICT_HOTSPOT_PATHS
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 CI_WORKFLOW = PROJECT_ROOT / ".github" / "workflows" / "ci.yml"
@@ -25,7 +24,8 @@ def _read(path: Path) -> str:
 
 
 def test_phase2_hotspots_are_locked_in_shared_registry_and_docs_explain_ownership() -> None:
-    missing_in_registry = [path for path in PHASE2_HOTSPOT_PATHS if path not in STRICT_HOTSPOT_PATHS]
+    strict_hotspot_paths = importlib.import_module("tools.guardrail_manifest").STRICT_HOTSPOT_PATHS
+    missing_in_registry = [path for path in PHASE2_HOTSPOT_PATHS if path not in strict_hotspot_paths]
     assert not missing_in_registry, f"共享 strict hotspot registry 缺少 PR-18 Guardrails 2.0 热点路径: {missing_in_registry}"
 
     sources = {
@@ -35,22 +35,18 @@ def test_phase2_hotspots_are_locked_in_shared_registry_and_docs_explain_ownershi
 
     for _label, content in sources.items():
         assert "Guardrails 2.0" in content
-        assert "tools/guardrail_targets.py::STRICT_HOTSPOT_PATHS" in content
+        assert "tools/guardrail_manifest.py::STRICT_HOTSPOT_PATHS" in content
         assert "registry" in content or "机器真相源" in content
 
 
 def test_ci_contract_step_mentions_phase2_guardrails() -> None:
     content = _read(CI_WORKFLOW)
+    contract_guardrail_tests = importlib.import_module("tools.guardrail_manifest").CONTRACT_GUARDRAIL_TESTS
 
-    required = [
-        "Run contract guardrail tests (PR gate)",
-        "tests/contract/test_governance_guardrails_contract.py",
-        "tests/contract/test_hotspot_guardrails_phase2_contract.py",
-        "tests/contract/test_no_broad_exception_outside_boundaries.py",
-    ]
-
-    missing = [item for item in required if item not in content]
-    assert not missing, f"CI workflow 缺少 PR-18 contract 锁门项: {missing}"
+    assert "Run contract guardrail tests (PR gate)" in content
+    assert "tests/contract/test_hotspot_guardrails_phase2_contract.py" in contract_guardrail_tests
+    assert "tests/contract/test_tmdb_hotspot_scorecard_contract.py" in contract_guardrail_tests
+    assert "from tools.guardrail_manifest import CONTRACT_GUARDRAIL_TESTS" in content
 
 
 def test_docs_record_guardrails_20_expansion() -> None:
@@ -59,7 +55,7 @@ def test_docs_record_guardrails_20_expansion() -> None:
         "docs/CI_LAYERED_STRATEGY.md": _read(CI_STRATEGY),
     }
 
-    required = ["Guardrails 2.0", "tools/guardrail_targets.py::STRICT_HOTSPOT_PATHS", "owner"]
+    required = ["Guardrails 2.0", "tools/guardrail_manifest.py::STRICT_HOTSPOT_PATHS", "owner"]
 
     for label, content in docs.items():
         missing = [item for item in required if item not in content]

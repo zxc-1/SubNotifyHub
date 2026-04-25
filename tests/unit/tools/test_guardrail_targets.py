@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import importlib
 import json
 import subprocess
 import sys
@@ -8,6 +9,10 @@ from pathlib import Path
 import tools.guardrail_targets as guardrail_targets
 
 ROOT = Path(__file__).resolve().parents[3]
+
+
+def _guardrail_manifest_module():
+    return importlib.import_module("tools.guardrail_manifest")
 
 
 def test_run_pre_commit_modularity_skips_non_hotspot_paths(monkeypatch) -> None:
@@ -73,14 +78,22 @@ def test_guardrail_targets_main_dispatches_pre_commit_check_modularity(monkeypat
 
 
 def test_classification_surface_precedence_is_ordered_and_explicit() -> None:
-    assert guardrail_targets.CLASSIFICATION_SURFACE_PRECEDENCE == (
-        "workflow_surface",
-        "pre_commit_surface",
-        "guardrail_script_surface",
-        "baseline_surface",
-        "contract_surface",
-        "active_guardrail_docs_surface",
-    )
+    assert guardrail_targets.CLASSIFICATION_SURFACE_PRECEDENCE == _guardrail_manifest_module().CLASSIFICATION_SURFACE_PRECEDENCE
+
+
+def test_guardrail_targets_reexports_shared_manifest_truth_sources() -> None:
+    manifest = _guardrail_manifest_module()
+    assert guardrail_targets.STRICT_HOTSPOT_PATHS is manifest.STRICT_HOTSPOT_PATHS
+    assert guardrail_targets.CLASSIFICATION_SURFACE_PRECEDENCE is manifest.CLASSIFICATION_SURFACE_PRECEDENCE
+    assert guardrail_targets.GUARDRAIL_TRUTH_SOURCE_SURFACES is manifest.GUARDRAIL_TRUTH_SOURCE_SURFACES
+    assert guardrail_targets.ACTIVE_GUARDRAIL_DOC_MARKERS is manifest.ACTIVE_GUARDRAIL_DOC_MARKERS
+
+
+def test_manifest_contract_bundle_stays_out_of_guardrail_targets_module() -> None:
+    source = Path(guardrail_targets.__file__).read_text(encoding="utf-8")
+    assert "CONTRACT_GUARDRAIL_TESTS" not in source
+    assert "test_governance_guardrails_contract.py" not in source
+    assert _guardrail_manifest_module().CONTRACT_GUARDRAIL_TESTS
 
 
 def test_classify_changes_promotes_active_docs_only_when_marker_changes() -> None:
@@ -147,18 +160,21 @@ def test_guardrail_targets_main_dispatches_classify_changes_json(monkeypatch) ->
 
     monkeypatch.setattr(guardrail_targets, "classify_changes", fake_classify_changes)
 
-    assert guardrail_targets.main(
-        [
-            "classify-changes",
-            "--event-name",
-            "pull_request",
-            "--changed-path",
-            ".github/workflows/ci.yml",
-            "--format",
-            "json",
-            "--include-reasons",
-        ]
-    ) == 0
+    assert (
+        guardrail_targets.main(
+            [
+                "classify-changes",
+                "--event-name",
+                "pull_request",
+                "--changed-path",
+                ".github/workflows/ci.yml",
+                "--format",
+                "json",
+                "--include-reasons",
+            ]
+        )
+        == 0
+    )
     assert calls == [([".github/workflows/ci.yml"], True)]
 
 

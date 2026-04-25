@@ -44,9 +44,9 @@ BASELINE_FILE_MAP: dict[tuple[str, str | None], str] = {
 }
 
 LANE_PHASE_PROMOTIONS: dict[str, tuple[str, ...]] = {
-    "ci": ("phase1",),
-    "ci-full": ("phase1",),
-    "nightly": ("phase1",),
+    "ci": ("phase1", "phase2"),
+    "ci-full": ("phase1", "phase2"),
+    "nightly": ("phase1", "phase2", "phase3"),
 }
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -59,7 +59,7 @@ def phase3_cluster_names() -> tuple[str, ...]:
 
 
 def promoted_phase3_clusters(lane: str) -> tuple[str, ...]:
-    if lane == "nightly":
+    if "phase3" in LANE_PHASE_PROMOTIONS.get(lane, ()):
         return phase3_cluster_names()
     return ()
 
@@ -140,10 +140,7 @@ def snapshot_payload(
     *,
     cluster: str | None = None,
 ) -> dict[str, Any]:
-    fingerprints = [
-        {"path": path, "code": code, "message": message}
-        for path, code, message in _normalize_diagnostics(diagnostics)
-    ]
+    fingerprints = [{"path": path, "code": code, "message": message} for path, code, message in _normalize_diagnostics(diagnostics)]
     return {
         "phase": phase,
         "cluster": _require_cluster(phase, cluster),

@@ -22,12 +22,12 @@ from functools import wraps
 from typing import Any, Callable, Generator, Optional, Tuple, Type, TypeVar
 
 from core.exceptions.base import DatabaseError, ExternalServiceError
+from core.exceptions.policy import build_runtime_policy_details as build_registry_runtime_policy_details
 from core.exceptions.recovery import RetryStrategy
 from core.exceptions.runtime_template import (
     SafeContextHandler,
     async_safe_context_template,
     attach_runtime_policy_details,
-    build_runtime_policy_details,
     execute_retry_async,
     execute_retry_sync,
     is_runtime_template_handled_exception,
@@ -50,14 +50,7 @@ def _db_runtime_policy_details(
     failure_stage: str,
     trace_id: Optional[str] = None,
 ) -> dict[str, str]:
-    return build_runtime_policy_details(
-        error_code=error_code,
-        error_category="database",
-        error_class=error_class,
-        handling_semantics=handling_semantics,
-        failure_stage=failure_stage,
-        trace_id=trace_id,
-    )
+    return build_registry_runtime_policy_details(error_code, trace_id=trace_id)
 
 
 def _db_runtime_policy_details_for_exception(

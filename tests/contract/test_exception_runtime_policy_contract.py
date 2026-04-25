@@ -1,12 +1,24 @@
 from __future__ import annotations
 
+import json
 import sqlite3
 
 import httpx
 import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
 
+from api.responses import error_response
+from bootstrap.http_errors import register_exception_handlers
 from core.exceptions import DatabaseError, NetworkError
+from core.exceptions.base import AppException
 from core.exceptions.db_handler import DatabaseRetryStrategy, db_safe_context, with_db_retry
+from core.exceptions.policy import (
+    build_runtime_policy_details as build_registry_runtime_policy_details,
+)
+from core.exceptions.policy import (
+    iter_runtime_policy_registry_rows,
+)
 from core.http.exception_handler import HttpRetryStrategy, http_safe_context, with_http_retry
 
 
@@ -25,6 +37,15 @@ def _assert_runtime_policy_fields(
     assert payload["handling_semantics"] == handling_semantics
     assert payload["failure_stage"] == failure_stage
     assert "trace_id" in payload
+
+
+class _SparseRuntimePolicyError(AppException):
+    category = "configuration"
+    error_code = "cfg.plugin.required_failed"
+    status_code = 500
+
+    def __init__(self) -> None:
+        Exception.__init__(self, "required plugin failed")
 
 
 def test_http_retry_callback_fail_open_still_maps_timeout_to_network_error(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -319,3 +340,87 @@ def test_db_safe_context_logs_runtime_policy_fields(monkeypatch: pytest.MonkeyPa
         failure_stage="db_safe_context",
     )
     assert fail_calls[-1]["trace_id"] == exc_info.value.__dict__["trace_id"]
+
+
+@pytest.mark.parametrize(
+    ("error_code", "failure_stage"),
+    [
+        ("http.retry.exhausted", "http_retry"),
+        ("http.safe_context.timeout", "http_safe_context"),
+        ("db.retry.exhausted", "db_retry"),
+        ("db.safe_context.retryable_failed", "db_safe_context"),
+    ],
+)
+def test_runtime_policy_registry_payload_matches_live_boundary_fields(
+    error_code: str,
+    failure_stage: str,
+) -> None:
+    payload = build_registry_runtime_policy_details(error_code, trace_id="trace-contract")
+
+    assert payload["error_code"] == error_code
+    assert payload["failure_stage"] == failure_stage
+    assert payload["error_class"] == "真故障异常"
+    assert payload["handling_semantics"] == "fail-fast"
+    assert payload["trace_id"] == "trace-contract"
+
+
+def test_runtime_policy_registry_covers_plugin_bootstrap_and_worker_runtime_taxonomy() -> None:
+    rows = {row.error_code: row for row in iter_runtime_policy_registry_rows()}
+
+    assert rows["cfg.plugin.required_failed"].failure_stage == "plugin_bootstrap"
+    assert rows["cfg.plugin.required_failed"].error_category == "configuration"
+    assert rows["cfg.plugin.required_failed"].owner_group == "adapter / infrastructure"
+
+    assert rows["worker.notify.delivery_failed"].failure_stage == "notifier_worker"
+    assert rows["worker.notify.delivery_failed"].error_category == "integration"
+    assert rows["worker.notify.delivery_failed"].owner_group == "workflow / orchestrator"
+
+
+def test_error_response_keeps_sparse_runtime_payload_without_fake_overwrite() -> None:
+    response = error_response(
+        code="cfg.plugin.required_failed",
+        message="required plugin failed",
+        trace_id="trace-sparse",
+        details={
+            "error_code": "cfg.plugin.required_failed",
+            "error_type": "RuntimeError",
+        },
+        status_code=500,
+    )
+
+    body = json.loads(response.body)
+    assert body["error"]["details"] == {
+        "error_code": "cfg.plugin.required_failed",
+        "error_category": "configuration",
+        "error_class": "真故障异常",
+        "handling_semantics": "fail-fast",
+        "failure_stage": "plugin_bootstrap",
+        "trace_id": "trace-sparse",
+        "error_type": "RuntimeError",
+    }
+
+
+def test_http_boundary_handler_normalizes_runtime_fields_from_exception_payload() -> None:
+    app = FastAPI()
+    register_exception_handlers(app=app, settings=type("S", (), {"DEBUG_ENABLE_DEBUG_API": False})())
+
+    @app.get("/_runtime_sparse_error")
+    async def _runtime_sparse_error() -> None:
+        exc = _SparseRuntimePolicyError()
+        exc.error_category = "configuration"
+        exc.trace_id = "stale-trace"
+        raise exc
+
+    with TestClient(app) as client:
+        response = client.get("/_runtime_sparse_error", headers={"X-Trace-Id": "trace-handler"})
+
+    assert response.status_code == 500
+    body = response.json()
+    assert body["error"]["details"] == {
+        "error_code": "cfg.plugin.required_failed",
+        "error_category": "configuration",
+        "error_class": "真故障异常",
+        "handling_semantics": "fail-fast",
+        "failure_stage": "plugin_bootstrap",
+        "trace_id": "trace-handler",
+    }

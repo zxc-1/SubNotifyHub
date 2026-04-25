@@ -41,178 +41,11 @@ jobs:
           base_sha="${{ github.event.pull_request.base.sha }}"
           head_sha="${{ github.event.pull_request.head.sha }}"
           guardrail_pythonpath="${PYTHONPATH:-.}"
-
-          _guardrail_classify_changes() {
-            PYTHONPATH="$guardrail_pythonpath" python -m tools.guardrail_targets classify-changes \
-              --event-name "$GITHUB_EVENT_NAME" \
-              --base-sha "$base_sha" \
-              --head-sha "$head_sha" \
-              "$@"
-          }
-
-          _legacy_detect_changes_for_shadow_compare() {
-            PYTHONPATH="$guardrail_pythonpath" python - "$GITHUB_EVENT_NAME" "$base_sha" "$head_sha" <<'PY'
-          from __future__ import annotations
-
-          import json
-          import subprocess
-          import sys
-          from pathlib import PurePosixPath
-          from typing import Any
-
-          from tools.guardrail_targets import (
-              ACTIVE_GUARDRAIL_DOC_MARKERS,
-              CLASSIFICATION_SURFACE_PRECEDENCE,
-              DOC_ONLY_PATTERNS,
-              GUARDRAIL_TRUTH_SOURCE_SURFACES,
-          )
-
-          event_name, base_sha, head_sha = sys.argv[1:4]
-          flag_keys = (
-              "docs_only",
-              "python_code",
-              "ci_files",
-              "guardrail_truth_sources",
-              *CLASSIFICATION_SURFACE_PRECEDENCE,
-          )
-
-          def normalize(raw_path: str) -> str:
-              normalized = str(PurePosixPath(str(raw_path).strip()))
-              while normalized.startswith("./"):
-                  normalized = normalized[2:]
-              return normalized
-
-          def new_result() -> dict[str, Any]:
-              result: dict[str, Any] = {key: False for key in flag_keys}
-              result["docs_only"] = True
-              result["reasons"] = {"docs_only_paths": [], "docs_only_blockers": []}
-              return result
-
-          def append_reason(result: dict[str, Any], key: str, value: str) -> None:
-              bucket = result["reasons"].setdefault(key, [])
-              if value not in bucket:
-                  bucket.append(value)
-
-          def matches_pattern(path: str, pattern: str) -> bool:
-              return path == pattern or path.startswith(pattern)
-
-          def is_docs_only_path(path: str) -> bool:
-              return any(path == pattern or path.startswith(pattern) for pattern in DOC_ONLY_PATTERNS)
-
-          def is_ci_file_path(path: str) -> bool:
-              workflow_patterns = GUARDRAIL_TRUTH_SOURCE_SURFACES["workflow_surface"]
-              pre_commit_patterns = GUARDRAIL_TRUTH_SOURCE_SURFACES["pre_commit_surface"]
-              return any(matches_pattern(path, pattern) for pattern in (*workflow_patterns, *pre_commit_patterns))
-
-          def conservative(reason: str) -> dict[str, Any]:
-              result = new_result()
-              result["docs_only"] = False
-              result["python_code"] = True
-              result["ci_files"] = True
-              result["guardrail_truth_sources"] = True
-              append_reason(result, "event_name", reason)
-              return result
-
-          def read_changed_paths() -> list[str]:
-              completed = subprocess.run(
-                  ["git", "diff", "--name-only", base_sha, head_sha],
-                  check=True,
-                  capture_output=True,
-                  text=True,
-              )
-              return [normalize(line) for line in completed.stdout.splitlines() if normalize(line)]
-
-          def read_patch(path: str) -> str:
-              completed = subprocess.run(
-                  ["git", "diff", "--unified=0", base_sha, head_sha, "--", path],
-                  check=True,
-                  capture_output=True,
-                  text=True,
-              )
-              return completed.stdout
-
-          if event_name == "merge_group":
-              result = conservative("merge_group")
-          else:
-              paths = read_changed_paths()
-              if not paths:
-                  result = conservative("empty_diff")
-              else:
-                  result = new_result()
-                  for path in paths:
-                      if is_docs_only_path(path):
-                          append_reason(result, "docs_only_paths", path)
-                      else:
-                          result["docs_only"] = False
-                          append_reason(result, "docs_only_blockers", path)
-
-                      if path.endswith(".py") and not matches_pattern(path, ".github/workflows/"):
-                          result["python_code"] = True
-                          append_reason(result, "python_code", path)
-
-                      if is_ci_file_path(path):
-                          result["ci_files"] = True
-                          append_reason(result, "ci_files", path)
-
-                      for surface, patterns in GUARDRAIL_TRUTH_SOURCE_SURFACES.items():
-                          if any(matches_pattern(path, pattern) for pattern in patterns):
-                              result[surface] = True
-                              result["guardrail_truth_sources"] = True
-                              append_reason(result, surface, path)
-
-                      markers = ACTIVE_GUARDRAIL_DOC_MARKERS.get(path)
-                      if markers:
-                          patch = read_patch(path)
-                          for marker in markers:
-                              if marker in patch:
-                                  result["active_guardrail_docs_surface"] = True
-                                  result["guardrail_truth_sources"] = True
-                                  result["docs_only"] = False
-                                  append_reason(result, "active_guardrail_docs_surface", path)
-                                  append_reason(result, "active_guardrail_doc_markers", f"{path}::{marker}")
-                                  append_reason(result, "docs_only_promoted_by_markers", path)
-                                  break
-
-          payload = {"flags": {key: bool(result[key]) for key in flag_keys}, "reasons": result["reasons"]}
-          print(json.dumps(payload, ensure_ascii=False, sort_keys=True))
-          PY
-          }
-
-          new_json="$(_guardrail_classify_changes \
-            --format json \
-            --include-reasons \
-            --write-github-output "$GITHUB_OUTPUT")"
-          legacy_json="$(_legacy_detect_changes_for_shadow_compare)"
-
-          shadow_record="$(
-            PYTHONPATH="$guardrail_pythonpath" python - "$new_json" "$legacy_json" <<'PY'
-          from __future__ import annotations
-
-          import json
-          import sys
-
-          new_payload = json.loads(sys.argv[1])
-          legacy_payload = json.loads(sys.argv[2])
-          record = {
-              "output_source": "classify-changes",
-              "formal_output_writer": "classify-changes --write-github-output",
-              "flags": new_payload["flags"],
-              "reasons": new_payload.get("reasons", {}),
-              "legacy_flags": legacy_payload["flags"],
-              "legacy_reasons": legacy_payload.get("reasons", {}),
-              "shadow_match": new_payload == legacy_payload,
-          }
-          print(json.dumps(record, ensure_ascii=False, sort_keys=True))
-          PY
-          )"
-          echo "guardrail-classify-shadow=$shadow_record"
-
-          if [[ "$legacy_json" != "$new_json" ]]; then
-            echo "guardrail classify shadow compare drift detected" >&2
-            echo "legacy_json=$legacy_json" >&2
-            echo "classify_changes_json=$new_json" >&2
-            exit 1
-          fi
+          PYTHONPATH="$guardrail_pythonpath" python -m tools.guardrail_targets classify-changes \
+            --event-name "$GITHUB_EVENT_NAME" \
+            --base-sha "$base_sha" \
+            --head-sha "$head_sha" \
+            --write-github-output "$GITHUB_OUTPUT"
 
   lint:
     name: lint / format / compile
@@ -273,6 +106,7 @@ jobs:
         run: |
           npm ci
           PYTHONPATH=. python -m tools.typecheck_targets run-pyright phase1
+          PYTHONPATH=. python -m tools.typecheck_targets run-pyright phase2
 
   tests_fast:
     name: tests / unit-fast
@@ -306,16 +140,43 @@ jobs:
 
       - name: Run contract guardrail tests (PR gate)
         run: |
+          mapfile() {
+            if [[ "${1:-}" == "-t" ]]; then
+              shift
+            fi
+
+            local array_name="$1"
+            local line
+            eval "$array_name=()"
+
+            while IFS= read -r line; do
+              eval "$array_name+=(\"$line\")"
+            done
+          }
+
           mkdir -p artifacts
-          pytest -q \
-            tests/contract/test_plan3_alignment_contract.py \
-            tests/contract/test_governance_guardrails_contract.py \
-            tests/contract/test_engineering_guardrails_rollout_contract.py \
-            tests/contract/test_guardrail_truth_source_rollout_contract.py \
-            tests/contract/test_governance_phase_d_contract.py \
-            tests/contract/test_hotspot_guardrails_phase2_contract.py \
-            tests/contract/test_no_broad_exception_outside_boundaries.py \
-            --junitxml=artifacts/junit-contract-guardrails.xml
+          mapfile -t guardrail_contract_targets < <(
+            PYTHONPATH=. python - <<'PY'
+          from tools.guardrail_manifest import CONTRACT_GUARDRAIL_TESTS
+
+          for target in CONTRACT_GUARDRAIL_TESTS:
+              print(target)
+          PY
+          )
+
+          args=(pytest -q)
+          args+=(
+            tests/contract/test_plan3_alignment_contract.py
+            tests/contract/test_engineering_guardrails_rollout_contract.py
+            tests/contract/test_governance_phase_d_contract.py
+          )
+
+          for target in "${guardrail_contract_targets[@]}"; do
+            args+=("$target")
+          done
+
+          args+=(--junitxml=artifacts/junit-contract-guardrails.xml)
+          "${args[@]}"
 
       - name: Upload test reports on failure
         if: failure()
@@ -344,16 +205,50 @@ jobs:
 
       - name: Run integration tests
         run: |
+          mapfile() {
+            if [[ "${1:-}" == "-t" ]]; then
+              shift
+            fi
+
+            local array_name="$1"
+            local line
+            eval "$array_name=()"
+
+            while IFS= read -r line; do
+              eval "$array_name+=(\"$line\")"
+            done
+          }
+
           mkdir -p artifacts
-          pytest -q tests/integration --junitxml=artifacts/junit-integration.xml
+          mapfile -t integration_targets < <(
+            PYTHONPATH=. python -m tools.runtime_policy_targets emit-integration-targets pr_gate_smoke
+          )
+          pytest -q "${integration_targets[@]}" --junitxml=artifacts/junit-integration.xml
 
       - name: Run integration tests (STRICT safe_context + STRICT logs)
         env:
           SAFE_CONTEXT_STRICT: "1"
           CI_LOG_STRICT: "1"
         run: |
+          mapfile() {
+            if [[ "${1:-}" == "-t" ]]; then
+              shift
+            fi
+
+            local array_name="$1"
+            local line
+            eval "$array_name=()"
+
+            while IFS= read -r line; do
+              eval "$array_name+=(\"$line\")"
+            done
+          }
+
           mkdir -p artifacts
-          pytest -q tests/integration --junitxml=artifacts/junit-integration-strict.xml
+          mapfile -t integration_targets < <(
+            PYTHONPATH=. python -m tools.runtime_policy_targets emit-integration-targets pr_gate_smoke
+          )
+          pytest -q "${integration_targets[@]}" --junitxml=artifacts/junit-integration-strict.xml
 
       - name: Upload test reports on failure
         if: failure()

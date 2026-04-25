@@ -19,12 +19,12 @@ from typing import Any, Callable, Generator, Optional, Tuple, Type, TypeVar
 import httpx
 
 from core.exceptions.base import ExternalServiceError, NetworkError
+from core.exceptions.policy import build_runtime_policy_details as build_registry_runtime_policy_details
 from core.exceptions.recovery import RetryStrategy
 from core.exceptions.runtime_template import (
     SafeContextHandler,
     async_safe_context_template,
     attach_runtime_policy_details,
-    build_runtime_policy_details,
     execute_retry_async,
     execute_retry_sync,
     is_runtime_template_handled_exception,
@@ -47,14 +47,7 @@ def _http_runtime_policy_details(
     failure_stage: str,
     trace_id: Optional[str] = None,
 ) -> dict[str, str]:
-    return build_runtime_policy_details(
-        error_code=error_code,
-        error_category="http_api",
-        error_class=error_class,
-        handling_semantics=handling_semantics,
-        failure_stage=failure_stage,
-        trace_id=trace_id,
-    )
+    return build_registry_runtime_policy_details(error_code, trace_id=trace_id)
 
 
 def _http_runtime_policy_details_for_exception(
@@ -447,19 +440,11 @@ def _build_http_safe_context_handlers(
                 ExternalServiceError(
                     str(exc),
                     cause=exc,
-                    error_code=(
-                        "http.safe_context.client_error"
-                        if is_client_error(exc)
-                        else "http.safe_context.server_error"
-                    ),
+                    error_code=("http.safe_context.client_error" if is_client_error(exc) else "http.safe_context.server_error"),
                 ),
                 **_http_runtime_policy_details_for_exception(
                     exc,
-                    error_code=(
-                        "http.safe_context.client_error"
-                        if is_client_error(exc)
-                        else "http.safe_context.server_error"
-                    ),
+                    error_code=("http.safe_context.client_error" if is_client_error(exc) else "http.safe_context.server_error"),
                     failure_stage="http_safe_context",
                 ),
             ),

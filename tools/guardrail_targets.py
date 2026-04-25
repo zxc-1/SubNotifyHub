@@ -1,4 +1,4 @@
-"""共享 strict hotspot 真相源。"""
+"""Guardrail manifest 的 CLI / 分类适配层。"""
 
 from __future__ import annotations
 
@@ -9,72 +9,12 @@ import sys
 from pathlib import Path, PurePosixPath
 from typing import Any, Callable, Sequence
 
-STRICT_HOTSPOT_PATHS = (
-    "tg_bot/features/cloud115",
-    "tg_bot/features/share/callbacks.py",
-    "douban_hotlist",
-    "crawler/config.py",
-    "services/crawler/usecases.py",
-    "crawler/pipeline/run_job.py",
-    "crawler/service_loops.py",
-    "crawler/service.py",
-    "crawler/subscriptions/loop.py",
-    "tg_bot/features/hdhive/action_discovery.py",
-    "tg_bot/common/parser_share.py",
-    "tg_bot/infra/telegram_api.py",
-    "services/dedup/services/scanner.py",
-    "services/dedup/factory.py",
-    "integrations/cd2_client.py",
-    "integrations/cloud115/client.py",
-    "api/webhook.py",
-    "core/logging/logging_setup.py",
-    "core/middleware/response_envelope.py",
-    "application/usecases/share_resolver",
-    "integrations/share115",
-    "notifier/mediahelp/format.py",
-    "notifier/notifiers/aggregator.py",
-    "notifier/telegram",
-    "notifier/worker.py",
-    "services/tgbot/usecases.py",
-)
-
-CLASSIFICATION_SURFACE_PRECEDENCE = (
-    "workflow_surface",
-    "pre_commit_surface",
-    "guardrail_script_surface",
-    "baseline_surface",
-    "contract_surface",
-    "active_guardrail_docs_surface",
-)
-
-GUARDRAIL_TRUTH_SOURCE_SURFACES = {
-    "workflow_surface": (".github/workflows/",),
-    "pre_commit_surface": (".pre-commit-config.yaml",),
-    "guardrail_script_surface": (
-        "tools/check_layering.py",
-        "tools/check_modularity.py",
-        "tools/scan_swallowed_exceptions.py",
-    ),
-    "baseline_surface": ("tools/baselines/",),
-    "contract_surface": ("tests/contract/",),
-}
-
-ACTIVE_GUARDRAIL_DOC_MARKERS = {
-    "docs/CI_LAYERED_STRATEGY.md": (
-        "当前工程门禁分类词表与累积验证",
-        "现行 PR gate",
-        "guardrail truth source",
-    ),
-    "docs/GOVERNANCE_LEDGER.md": (
-        "当前工程门禁分类词表与累积验证",
-        "现行口径",
-        "guardrail truth source",
-    ),
-}
-
-DOC_ONLY_PATTERNS = (
-    "docs/",
-    "README.md",
+from tools.guardrail_manifest import (
+    ACTIVE_GUARDRAIL_DOC_MARKERS,
+    CLASSIFICATION_SURFACE_PRECEDENCE,
+    DOC_ONLY_PATTERNS,
+    GUARDRAIL_TRUTH_SOURCE_SURFACES,
+    STRICT_HOTSPOT_PATHS,
 )
 
 FLAG_KEYS = (

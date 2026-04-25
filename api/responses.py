@@ -15,6 +15,7 @@ from typing import Any, Generic, Optional, TypeVar
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
+from core.exceptions.policy import normalize_runtime_policy_details
 from core.exceptions.runtime_template import build_runtime_policy_details
 
 T = TypeVar("T")
@@ -108,6 +109,11 @@ def error_response(
         JSONResponse 对象
     """
     normalized_details = details
+    if normalized_details:
+        normalized_details = normalize_runtime_policy_details(
+            {str(key): value for key, value in normalized_details.items()},
+            trace_id=trace_id,
+        )
     if normalized_details and {
         "error_code",
         "error_category",

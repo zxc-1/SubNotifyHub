@@ -43,9 +43,7 @@ def test_mypy_runner_contract_freezes_import_bleed_guard() -> None:
 def test_baseline_paths_and_snapshot_format_are_stable() -> None:
     assert typecheck_targets.baseline_path("phase1") == Path("tools/baselines/typecheck_tg_bot_app.txt")
     assert typecheck_targets.baseline_path("phase2") == Path("tools/baselines/typecheck_share_resolver.txt")
-    assert typecheck_targets.baseline_path("phase3", cluster="runtime_config") == Path(
-        "tools/baselines/typecheck_integrations_runtime_config.txt"
-    )
+    assert typecheck_targets.baseline_path("phase3", cluster="runtime_config") == Path("tools/baselines/typecheck_integrations_runtime_config.txt")
     payload = typecheck_targets.snapshot_payload(
         "phase1",
         diagnostics=[
@@ -105,3 +103,11 @@ def test_compare_against_baseline_reports_added_fingerprints() -> None:
         {"path": "tg_bot/app/dispatcher.py", "code": "arg-type", "message": "wrong key"},
     ]
     assert diff["removed"] == []
+
+
+def test_lane_phase_promotions_upgrade_ci_full_to_phase2_and_nightly_to_phase3_clusters() -> None:
+    assert typecheck_targets.LANE_PHASE_PROMOTIONS["ci"] == ("phase1", "phase2")
+    assert typecheck_targets.LANE_PHASE_PROMOTIONS["ci-full"] == ("phase1", "phase2")
+    assert typecheck_targets.LANE_PHASE_PROMOTIONS["nightly"] == ("phase1", "phase2", "phase3")
+    assert typecheck_targets.promoted_phase3_clusters("ci-full") == ()
+    assert typecheck_targets.promoted_phase3_clusters("nightly") == typecheck_targets.phase3_cluster_names()

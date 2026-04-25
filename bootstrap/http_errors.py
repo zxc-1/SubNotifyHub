@@ -30,6 +30,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from api.responses import ErrorCodes, error_response
 from core.exceptions.base import AppException
+from core.exceptions.policy import normalize_runtime_policy_details
 from core.exceptions.runtime_template import build_runtime_policy_details
 from core.logging import get_biz_logger, is_user_path, set_kind, set_request, set_trace_id
 from domain.errors import ConflictError, NotFoundError, ValidationError
@@ -48,6 +49,19 @@ def _get_trace_id(request: Request) -> str:
 
 
 def _build_exception_runtime_policy_details(exc: BaseException, *, trace_id: str, error_code: str) -> dict[str, str]:
+    sparse_details = normalize_runtime_policy_details(
+        {
+            "error_code": str(getattr(exc, "error_code", None) or error_code),
+            "error_category": str(getattr(exc, "error_category", None) or getattr(exc, "category", "unknown") or "unknown"),
+            "error_class": str(getattr(exc, "error_class", None) or "真故障异常"),
+            "handling_semantics": str(getattr(exc, "handling_semantics", None) or "fail-fast"),
+            "failure_stage": str(getattr(exc, "failure_stage", None) or "http_boundary"),
+            "trace_id": trace_id,
+        },
+        trace_id=trace_id,
+    )
+    if sparse_details is not None:
+        return sparse_details
     return build_runtime_policy_details(
         error_code=str(getattr(exc, "error_code", None) or error_code),
         error_category=str(getattr(exc, "error_category", None) or getattr(exc, "category", "unknown") or "unknown"),
