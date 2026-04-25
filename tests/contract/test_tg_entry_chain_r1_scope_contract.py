@@ -114,4 +114,6 @@ def test_r1_completion_gate_mentions_registry_root_parser_and_share_compat() -> 
     ci_section = _markdown_section(ci_doc, "## R1 入口链 Root Cure 执行闸门")
 
     assert "feature_registry/url_handler_registry policy contract" in ledger_section
+    assert "router/dispatcher/dispatch_message/parser/share compat" in ledger_section
+    assert "feature_registry/url_handler_registry policy contract" in ci_section
     assert "router/dispatcher/dispatch_message/parser/share compat" in ci_section
