@@ -16,14 +16,16 @@ from __future__ import annotations
 
 import asyncio
 import time
+import uuid
 from contextlib import asynccontextmanager, contextmanager
 from dataclasses import dataclass
-from typing import Awaitable, Callable, Generator, Generic, Optional, Sequence, TypeVar
+from typing import Any, Awaitable, Callable, Generator, Generic, Optional, Sequence, TypeVar
 
 from core.logging import get_biz_logger
 
 T = TypeVar("T")
 R = TypeVar("R")
+E = TypeVar("E", bound=Exception)
 
 ShouldRetry = Callable[[Exception, int], bool]
 GetDelay = Callable[[int], float]
@@ -39,6 +41,14 @@ MapException = Callable[[Exception], Exception]
 LogException = Callable[[Exception], None]
 
 _HANDLED_MARKER = "__runtime_template_handled__"
+RUNTIME_POLICY_FIELD_NAMES = (
+    "error_code",
+    "error_category",
+    "error_class",
+    "handling_semantics",
+    "failure_stage",
+    "trace_id",
+)
 biz = get_biz_logger(__name__)
 
 
@@ -49,6 +59,57 @@ class SafeContextHandler(Generic[R]):
     predicate: ExceptionPredicate
     map_exception: MapException
     on_exception: Optional[LogException] = None
+
+
+def build_runtime_policy_details(
+    *,
+    error_code: str,
+    error_category: str,
+    error_class: str,
+    handling_semantics: str,
+    failure_stage: str,
+    trace_id: Optional[str] = None,
+) -> dict[str, str]:
+    """构建稳定的 runtime policy 结构化字段。"""
+
+    resolved_trace_id = str(trace_id or uuid.uuid4().hex[:12])
+    return {
+        "error_code": str(error_code),
+        "error_category": str(error_category),
+        "error_class": str(error_class),
+        "handling_semantics": str(handling_semantics),
+        "failure_stage": str(failure_stage),
+        "trace_id": resolved_trace_id,
+    }
+
+
+def attach_runtime_policy_details(exc: E, **details: Any) -> E:
+    """把 runtime policy 字段挂到异常对象上，供日志/响应复用。"""
+
+    runtime_details = {key: value for key, value in details.items() if key in RUNTIME_POLICY_FIELD_NAMES}
+    for key, value in runtime_details.items():
+        try:
+            setattr(exc, key, value)
+        except Exception as marker_exc:
+            biz.detail(
+                "ℹ️ runtime policy 字段写入异常对象失败：将继续保留原始异常。",
+                field=key,
+                error=type(marker_exc).__name__,
+            )
+
+    context = getattr(exc, "context", None)
+    if isinstance(context, dict):
+        context.update(runtime_details)
+        return exc
+
+    try:
+        exc.context = dict(runtime_details)
+    except Exception as marker_exc:
+        biz.detail(
+            "ℹ️ runtime policy context 写入失败：异常对象不支持附加上下文。",
+            error=type(marker_exc).__name__,
+        )
+    return exc
 
 
 def execute_retry_sync(

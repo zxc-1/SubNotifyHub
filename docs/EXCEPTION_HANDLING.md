@@ -4,6 +4,7 @@
 
 ## 目录
 
+- [运行时可靠性口径（Wave 2）](#运行时可靠性口径wave-2)
 - [策略矩阵（0413 治理补记）](#策略矩阵0413-治理补记)
 - [异常类别](#异常类别)
 - [处理工具](#处理工具)
@@ -12,6 +13,99 @@
 - [异常指标](#异常指标)
 - [最佳实践](#最佳实践)
 - [迁移指南](#迁移指南)
+
+## 运行时可靠性口径（Wave 2）
+
+`2026-04-23` 起，运行时异常治理不再只靠文档描述，统一以 `tools/runtime_policy_targets.py` 作为 machine-readable truth source。它负责声明异常三分法、处理语义、owner taxonomy 和 integration lane 路由；文档负责解释“为什么这么分”，但不替代代码里的 registry。
+
+另外，`core/exceptions/policy.py` 现在承担“异常 error_code -> runtime policy 明细”的代码级 registry façade：它复用上面的全局矩阵，同时把当前 live HTTP / DB boundary 已经使用的 `error_code` 收口成可查询的 registry row，供 contract、日志字段对齐和后续 API envelope 复用。别再到处手抄 `error_class / handling_semantics / failure_stage` 了，那玩意儿抄着抄着就飘。
+
+### 异常三分法与三档策略
+
+这轮治理把“这是什么锅”和“这锅怎么处理”拆成两层：
+
+- `error_class` 回答锅的类型：
+  - `预期降级异常`：外部能力缺失、非关键 enrich 失败、已知 fallback 明确存在。
+  - `兼容层兜底异常`：旧 payload、第三方脏数据、兼容适配层兜底。
+  - `真故障异常`：启动失败、配置写入失败、状态持久化失败、认证授权失败。
+- `handling_semantics` 回答处理方式：
+  - `fail-fast`
+  - `degrade-with-log`
+  - `best-effort`
+
+默认关系如下：
+
+| `error_class` | 默认 `handling_semantics` | 说明 |
+| --- | --- | --- |
+| `预期降级异常` | `degrade-with-log` | 允许继续服务，但必须带结构化日志并显式记录 fallback。 |
+| `兼容层兜底异常` | `best-effort` 或受控 `degrade-with-log` | 只能停留在 adapter / boundary 层，不能扩散回核心 orchestrator。 |
+| `真故障异常` | `fail-fast` | 必须显式失败，不能吞掉、伪装成功或只打个日志装无事发生。 |
+
+别整混了：三分法是“锅的归因”，三档策略是“锅的处理动作”，这俩不是一回事。
+
+### 运行时分类与 fail-fast boundary
+
+当前 registry 固定支持以下高层 `error_category`：
+
+- `validation`
+- `network`
+- `database`
+- `configuration`
+- `http_api`
+- `integration`
+- `state`
+
+以下 boundary 默认必须 `fail-fast`，不允许偷渡成 `best-effort`：
+
+- `bootstrap`
+- `configuration_write`
+- `authentication`
+- `http_api`
+- `db_write`
+- `plugin_bootstrap`
+
+一句人话：启动、配置保存、鉴权、HTTP / DB 关键出口、required plugin 装配，这些地方炸了就得认，别拿“体验友好”当借口硬续命。
+
+### broad catch taxonomy 与 path baseline 的边界
+
+`ALLOWED_BROAD_CATCH_BOUNDARIES` 现在只表达“哪些高层 boundary 类型可以保留最后一道宽泛兜底”：
+
+- `transport`
+- `safe_context`
+- `http_catch_all`
+
+它只是 taxonomy，不是路径 allowlist，更不是免死金牌。path-level 的唯一裁决仍然在：
+
+- `tools/baselines/broad_exception_paths.txt`
+- `tests/contract/test_no_broad_exception_outside_boundaries.py`
+
+所以别犯虎，把“这个边界类型允许 broad catch”理解成“这个目录里随便写 `except Exception` 都行”。前者是治理分类，后者是直接摆烂。
+
+### 真 integration lane 归属
+
+Wave 2 先把 5 条真实 integration 链路按 lane 分层：
+
+| integration group | lane | 说明 |
+| --- | --- | --- |
+| `share-entry` | `pr_gate_smoke` | TG 分享入口的 targeted smoke，先卡住 public entry。 |
+| `notifier-worker` | `pr_gate_smoke` | worker retry / requeue / deadletter 的 targeted smoke。 |
+| `crawler-main-loop` | `main_full` | 主循环真实编排链，先不混进 PR gate。 |
+| `plugin-bootstrap` | `main_full` | app / plugin registry 运行时组装链。 |
+| `forward-bridge` | `main_full` | router / pending state / subscription boundary 链路。 |
+
+`emit-integration-targets <lane>` CLI 负责从 registry 输出显式测试文件列表，供 CI 消费。`nightly_full` 作为全量 lane，会汇总这 5 组真实 integration target。
+
+### 真 integration 的 owner taxonomy
+
+真实 integration 至少要跨 2 个 owner group，不允许只在一个模块里自娱自乐。当前 owner taxonomy 固定为：
+
+- `entry / router`
+- `workflow / orchestrator`
+- `domain policy`
+- `adapter / infrastructure`
+- `state / persistence`
+
+判断标准也别玄学化：如果测试从 public entry 启动，真实经过不同 owner group 的协作，并且没有 monkeypatch 私有 orchestrator helper，这才算真 integration。能 fake 外部 I/O port，不能 fake 内部流程骨头。
 
 ## 策略矩阵（0413 治理补记）
 

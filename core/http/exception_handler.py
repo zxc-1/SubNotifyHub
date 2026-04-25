@@ -19,10 +19,12 @@ from typing import Any, Callable, Generator, Optional, Tuple, Type, TypeVar
 import httpx
 
 from core.exceptions.base import ExternalServiceError, NetworkError
+from core.exceptions.policy import build_runtime_policy_details as build_registry_runtime_policy_details
 from core.exceptions.recovery import RetryStrategy
 from core.exceptions.runtime_template import (
     SafeContextHandler,
     async_safe_context_template,
+    attach_runtime_policy_details,
     execute_retry_async,
     execute_retry_sync,
     is_runtime_template_handled_exception,
@@ -35,6 +37,37 @@ F = TypeVar("F", bound=Callable[..., Any])
 
 _logger = get_biz_logger(__name__)
 _biz = get_biz_logger_adapter(__name__)
+
+
+def _http_runtime_policy_details(
+    *,
+    error_code: str,
+    error_class: str = "真故障异常",
+    handling_semantics: str = "fail-fast",
+    failure_stage: str,
+    trace_id: Optional[str] = None,
+) -> dict[str, str]:
+    return build_registry_runtime_policy_details(error_code, trace_id=trace_id)
+
+
+def _http_runtime_policy_details_for_exception(
+    exc: Exception,
+    *,
+    error_code: str,
+    failure_stage: str,
+) -> dict[str, str]:
+    cached = getattr(exc, "_runtime_policy_details", None)
+    if isinstance(cached, dict):
+        return {key: str(value) for key, value in cached.items()}
+    details = _http_runtime_policy_details(error_code=error_code, failure_stage=failure_stage)
+    try:
+        exc._runtime_policy_details = details
+    except Exception as marker_exc:
+        _biz.detail(
+            "ℹ️ HTTP 异常 runtime policy 缓存失败：将继续使用当前字段。",
+            error=type(marker_exc).__name__,
+        )
+    return details
 
 
 # 可重试的 HTTP 异常类型（网络/连接错误）
@@ -177,14 +210,22 @@ def with_http_retry(
                 return
 
             status_code = getattr(getattr(exc, "response", None), "status_code", None)
+            runtime_policy_details = _http_runtime_policy_details(
+                error_code="http.retry.client_error",
+                failure_stage="http_retry",
+            )
             _logger.fail(
                 f"HTTP 请求失败：{func_name} 返回 {status_code}（4xx 客户端错误），已停止重试。建议：检查请求参数/鉴权/URL 是否正确。",
                 function=func_name,
                 status_code=status_code,
                 exc_type=type(exc).__name__,
                 exc=exc,
+                **runtime_policy_details,
             )
-            raise ExternalServiceError(str(exc), cause=exc) from exc
+            raise attach_runtime_policy_details(
+                ExternalServiceError(str(exc), cause=exc, error_code=runtime_policy_details["error_code"]),
+                **runtime_policy_details,
+            ) from exc
 
         def _log_retry_attempt(exc: Exception, attempt: int, total_attempts: int, delay: float) -> None:
             status_code = getattr(getattr(exc, "response", None), "status_code", None)
@@ -207,17 +248,28 @@ def with_http_retry(
                 _log_retry("other", func_name=func_name, attempt=attempt, total=total_attempts, delay=delay, exc=exc)
 
         def _raise_final_failure(exc: Exception, total_attempts: int) -> Exception:
+            runtime_policy_details = _http_runtime_policy_details(
+                error_code="http.retry.exhausted",
+                failure_stage="http_retry",
+            )
             _logger.fail(
                 f"HTTP 请求重试耗尽：{func_name} 连续失败 {total_attempts} 次，已放弃。建议：检查网络/代理/目标服务状态，并考虑降级或调大超时/重试次数。",
                 function=func_name,
                 max_retries=strategy.max_retries,
                 last_exc_type=type(exc).__name__,
                 exc=exc,
+                **runtime_policy_details,
             )
 
             if is_timeout_error(exc) or is_connection_error(exc):
-                return NetworkError(str(exc), cause=exc)
-            return ExternalServiceError(str(exc), cause=exc)
+                return attach_runtime_policy_details(
+                    NetworkError(str(exc), cause=exc, error_code=runtime_policy_details["error_code"]),
+                    **runtime_policy_details,
+                )
+            return attach_runtime_policy_details(
+                ExternalServiceError(str(exc), cause=exc, error_code=runtime_policy_details["error_code"]),
+                **runtime_policy_details,
+            )
 
         if inspect.iscoroutinefunction(func):
 
@@ -292,6 +344,11 @@ def _build_http_safe_context_handlers(
     timeout: Optional[float],
 ) -> tuple[SafeContextHandler[Any], ...]:
     def _log_timeout(exc: Exception) -> None:
+        runtime_policy_details = _http_runtime_policy_details_for_exception(
+            exc,
+            error_code="http.safe_context.timeout",
+            failure_stage="http_safe_context",
+        )
         _logger.fail(
             f"HTTP 请求超时：{context_name} 访问 {url or '<unknown>'} 超时（timeout={timeout}）。建议：检查网络/代理/目标服务延迟，必要时调大超时。",
             context=context_name,
@@ -299,21 +356,33 @@ def _build_http_safe_context_handlers(
             timeout=timeout,
             exc_type=type(exc).__name__,
             exc=exc,
+            **runtime_policy_details,
         )
 
     def _log_connect(exc: Exception) -> None:
+        runtime_policy_details = _http_runtime_policy_details_for_exception(
+            exc,
+            error_code="http.safe_context.connect_failed",
+            failure_stage="http_safe_context",
+        )
         _logger.fail(
             f"HTTP 连接失败：{context_name} 访问 {url or '<unknown>'} 连接错误。建议：检查 DNS/代理/目标服务可达性。",
             context=context_name,
             url=url,
             exc_type=type(exc).__name__,
             exc=exc,
+            **runtime_policy_details,
         )
 
     def _log_status(exc: Exception) -> None:
         status_error = exc
         status_code = getattr(getattr(status_error, "response", None), "status_code", None)
         if status_code is not None and 400 <= status_code < 500:
+            runtime_policy_details = _http_runtime_policy_details_for_exception(
+                exc,
+                error_code="http.safe_context.client_error",
+                failure_stage="http_safe_context",
+            )
             _logger.fail(
                 f"HTTP 请求失败：{context_name} 访问 {url or '<unknown>'} 返回 {status_code}（4xx 客户端错误）。建议：检查请求参数/鉴权/URL 是否正确。",
                 context=context_name,
@@ -321,9 +390,15 @@ def _build_http_safe_context_handlers(
                 status_code=status_code,
                 exc_type=type(exc).__name__,
                 exc=exc,
+                **runtime_policy_details,
             )
             return
 
+        runtime_policy_details = _http_runtime_policy_details_for_exception(
+            exc,
+            error_code="http.safe_context.server_error",
+            failure_stage="http_safe_context",
+        )
         _logger.fail(
             f"HTTP 请求失败：{context_name} 访问 {url or '<unknown>'} 返回 {status_code}（5xx 服务器错误）。建议：检查目标服务状态或稍后再试。",
             context=context_name,
@@ -331,34 +406,65 @@ def _build_http_safe_context_handlers(
             status_code=status_code,
             exc_type=type(exc).__name__,
             exc=exc,
+            **runtime_policy_details,
         )
 
     return (
         SafeContextHandler(
             predicate=is_timeout_error,
-            map_exception=lambda exc: NetworkError(str(exc), cause=exc),
+            map_exception=lambda exc: attach_runtime_policy_details(
+                NetworkError(str(exc), cause=exc, error_code="http.safe_context.timeout"),
+                **_http_runtime_policy_details_for_exception(
+                    exc,
+                    error_code="http.safe_context.timeout",
+                    failure_stage="http_safe_context",
+                ),
+            ),
             on_exception=_log_timeout,
         ),
         SafeContextHandler(
             predicate=is_connection_error,
-            map_exception=lambda exc: NetworkError(str(exc), cause=exc),
+            map_exception=lambda exc: attach_runtime_policy_details(
+                NetworkError(str(exc), cause=exc, error_code="http.safe_context.connect_failed"),
+                **_http_runtime_policy_details_for_exception(
+                    exc,
+                    error_code="http.safe_context.connect_failed",
+                    failure_stage="http_safe_context",
+                ),
+            ),
             on_exception=_log_connect,
         ),
         SafeContextHandler(
             predicate=lambda exc: isinstance(exc, httpx.HTTPStatusError),
-            map_exception=lambda exc: ExternalServiceError(str(exc), cause=exc),
+            map_exception=lambda exc: attach_runtime_policy_details(
+                ExternalServiceError(
+                    str(exc),
+                    cause=exc,
+                    error_code=("http.safe_context.client_error" if is_client_error(exc) else "http.safe_context.server_error"),
+                ),
+                **_http_runtime_policy_details_for_exception(
+                    exc,
+                    error_code=("http.safe_context.client_error" if is_client_error(exc) else "http.safe_context.server_error"),
+                    failure_stage="http_safe_context",
+                ),
+            ),
             on_exception=_log_status,
         ),
     )
 
 
 def _log_http_safe_context_unexpected(exc: Exception, *, context_name: str, url: Optional[str]) -> None:
+    runtime_policy_details = _http_runtime_policy_details(
+        error_code="http.safe_context.unexpected",
+        failure_stage="http_safe_context",
+    )
     _logger.fail(
         f"HTTP 请求失败：{context_name} 访问 {url or '<unknown>'} 发生未预期异常（{type(exc).__name__}）。建议：查看 error traceback 并定位上游调用参数。",
         context=context_name,
         url=url,
         exc_type=type(exc).__name__,
         exc=exc,
+        **runtime_policy_details,
     )
 
 

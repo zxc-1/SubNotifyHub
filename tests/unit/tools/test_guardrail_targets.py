@@ -1,6 +1,18 @@
 from __future__ import annotations
 
+import importlib
+import json
+import subprocess
+import sys
+from pathlib import Path
+
 import tools.guardrail_targets as guardrail_targets
+
+ROOT = Path(__file__).resolve().parents[3]
+
+
+def _guardrail_manifest_module():
+    return importlib.import_module("tools.guardrail_manifest")
 
 
 def test_run_pre_commit_modularity_skips_non_hotspot_paths(monkeypatch) -> None:
@@ -63,3 +75,132 @@ def test_guardrail_targets_main_dispatches_pre_commit_check_modularity(monkeypat
 
     assert guardrail_targets.main(["pre-commit-check-modularity", "notifier/worker.py", "tests/unit/test_guardrail_targets.py"]) == 4
     assert seen == [["notifier/worker.py", "tests/unit/test_guardrail_targets.py"]]
+
+
+def test_classification_surface_precedence_is_ordered_and_explicit() -> None:
+    assert guardrail_targets.CLASSIFICATION_SURFACE_PRECEDENCE == _guardrail_manifest_module().CLASSIFICATION_SURFACE_PRECEDENCE
+
+
+def test_guardrail_targets_reexports_shared_manifest_truth_sources() -> None:
+    manifest = _guardrail_manifest_module()
+    assert guardrail_targets.STRICT_HOTSPOT_PATHS is manifest.STRICT_HOTSPOT_PATHS
+    assert guardrail_targets.CLASSIFICATION_SURFACE_PRECEDENCE is manifest.CLASSIFICATION_SURFACE_PRECEDENCE
+    assert guardrail_targets.GUARDRAIL_TRUTH_SOURCE_SURFACES is manifest.GUARDRAIL_TRUTH_SOURCE_SURFACES
+    assert guardrail_targets.ACTIVE_GUARDRAIL_DOC_MARKERS is manifest.ACTIVE_GUARDRAIL_DOC_MARKERS
+
+
+def test_manifest_contract_bundle_stays_out_of_guardrail_targets_module() -> None:
+    source = Path(guardrail_targets.__file__).read_text(encoding="utf-8")
+    assert "CONTRACT_GUARDRAIL_TESTS" not in source
+    assert "test_governance_guardrails_contract.py" not in source
+    assert _guardrail_manifest_module().CONTRACT_GUARDRAIL_TESTS
+
+
+def test_classify_changes_promotes_active_docs_only_when_marker_changes() -> None:
+    result = guardrail_targets.classify_changes(
+        ["docs/GOVERNANCE_LEDGER.md"],
+        read_patch=lambda _path: "+## 当前工程门禁分类词表与累积验证\n",
+    )
+    assert result["docs_only"] is False
+    assert result["active_guardrail_docs_surface"] is True
+    assert result["guardrail_truth_sources"] is True
+
+
+def test_classify_changes_keeps_plain_docs_change_outside_truth_source_surface() -> None:
+    result = guardrail_targets.classify_changes(
+        ["docs/GOVERNANCE_LEDGER.md"],
+        read_patch=lambda _path: "+这是一段普通补充说明\n",
+    )
+    assert result["docs_only"] is True
+    assert result["active_guardrail_docs_surface"] is False
+    assert result["guardrail_truth_sources"] is False
+
+
+def test_classify_changes_marks_machine_surfaces_and_reasons() -> None:
+    result = guardrail_targets.classify_changes(
+        [
+            ".github/workflows/ci.yml",
+            ".pre-commit-config.yaml",
+            "tools/check_modularity.py",
+            "tools/baselines/broad_exception_paths.txt",
+            "tests/contract/test_governance_guardrails_contract.py",
+        ],
+        read_patch=lambda _path: "",
+    )
+
+    assert result["docs_only"] is False
+    assert result["workflow_surface"] is True
+    assert result["pre_commit_surface"] is True
+    assert result["guardrail_script_surface"] is True
+    assert result["baseline_surface"] is True
+    assert result["contract_surface"] is True
+    assert result["guardrail_truth_sources"] is True
+    assert result["reasons"]["workflow_surface"] == [".github/workflows/ci.yml"]
+    assert result["reasons"]["pre_commit_surface"] == [".pre-commit-config.yaml"]
+
+
+def test_guardrail_targets_main_dispatches_classify_changes_json(monkeypatch) -> None:
+    calls: list[tuple[list[str], bool]] = []
+
+    def fake_classify_changes(paths: list[str], *, read_patch):  # type: ignore[no-untyped-def]
+        calls.append((paths, callable(read_patch)))
+        return {
+            "docs_only": False,
+            "python_code": False,
+            "ci_files": False,
+            "guardrail_truth_sources": True,
+            "workflow_surface": True,
+            "pre_commit_surface": False,
+            "guardrail_script_surface": False,
+            "baseline_surface": False,
+            "contract_surface": False,
+            "active_guardrail_docs_surface": False,
+            "reasons": {"workflow_surface": [".github/workflows/ci.yml"]},
+        }
+
+    monkeypatch.setattr(guardrail_targets, "classify_changes", fake_classify_changes)
+
+    assert (
+        guardrail_targets.main(
+            [
+                "classify-changes",
+                "--event-name",
+                "pull_request",
+                "--changed-path",
+                ".github/workflows/ci.yml",
+                "--format",
+                "json",
+                "--include-reasons",
+            ]
+        )
+        == 0
+    )
+    assert calls == [([".github/workflows/ci.yml"], True)]
+
+
+def test_guardrail_targets_cli_supports_merge_group_short_circuit() -> None:
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "tools.guardrail_targets",
+            "classify-changes",
+            "--event-name",
+            "merge_group",
+            "--format",
+            "json",
+            "--include-reasons",
+        ],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert result.returncode == 0
+    payload = json.loads(result.stdout)
+    assert payload["flags"]["docs_only"] is False
+    assert payload["flags"]["python_code"] is True
+    assert payload["flags"]["ci_files"] is True
+    assert payload["flags"]["guardrail_truth_sources"] is True
+    assert payload["reasons"]["event_name"] == ["merge_group"]

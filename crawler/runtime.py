@@ -139,7 +139,11 @@ def _build_ctx(cfg) -> dict[str, Any]:
     return ctx
 
 
-async def run_once(app_state: Any | None = None) -> dict[str, Any]:
+async def run_once(
+    app_state: Any | None = None,
+    *,
+    runtime_dependencies: dict[str, Any] | None = None,
+) -> dict[str, Any]:
     """Run one crawler round immediately (admin UI button).
 
     Behavior:
@@ -155,6 +159,14 @@ async def run_once(app_state: Any | None = None) -> dict[str, Any]:
     max_jobs = int(os.environ.get("CRAWLER_RUN_ONCE_MAX_JOBS", "60"))
     max_seconds = float(os.environ.get("CRAWLER_RUN_ONCE_MAX_SECONDS", "120"))
     start_ts = asyncio.get_event_loop().time()
+
+    deps = runtime_dependencies or {}
+    pick_one_job_fn = deps.get("pick_one_job", pick_one_job)
+    mark_heartbeat_fn = deps.get("mark_heartbeat", mark_heartbeat)
+    run_job_fn = deps.get("run_job", run_job)
+    mark_done_fn = deps.get("mark_done", mark_done)
+    mark_failed_fn = deps.get("mark_failed", mark_failed)
+    next_backoff_sec_fn = deps.get("next_backoff_sec", next_backoff_sec)
 
     planned = 0
     processed = 0
@@ -196,7 +208,7 @@ async def run_once(app_state: Any | None = None) -> dict[str, Any]:
         # 2) Execute jobs
         biz.step("开始执行队列任务")
         while processed < max_jobs and (asyncio.get_event_loop().time() - start_ts) < max_seconds:
-            job = await pick_one_job(pool, "http", worker_id)
+            job = await pick_one_job_fn(pool, "http", worker_id)
             if job is None:
                 stop_reason = "queue_empty"
                 break
@@ -210,15 +222,15 @@ async def run_once(app_state: Any | None = None) -> dict[str, Any]:
                 attempt=int(job.attempt or 0),
             )
             try:
-                await mark_heartbeat(pool, job.id, progress_done=0, progress_total=0)
-                result = await run_job(pool, job, ctx)
-                await mark_done(pool, job.id, result)
+                await mark_heartbeat_fn(pool, job.id, progress_done=0, progress_total=0)
+                result = await run_job_fn(pool, job, ctx)
+                await mark_done_fn(pool, job.id, result)
                 processed += 1
                 biz.ok("任务完成", job_id=str(job.id), kind=str(job.kind), source=str(job.source))
             except Exception as e:
                 failed += 1
                 try:
-                    delay = next_backoff_sec(int(job.attempt or 0))
+                    delay = next_backoff_sec_fn(int(job.attempt or 0))
                 except Exception as backoff_error:
                     delay = 30
                     biz.warn(
@@ -230,7 +242,7 @@ async def run_once(app_state: Any | None = None) -> dict[str, Any]:
                         建议="请检查 attempt 数据是否异常，或排查 next_backoff_sec 的入参范围。",
                         exc=backoff_error,
                     )
-                await mark_failed(pool, job.id, attempt=int(job.attempt or 0), next_delay_sec=int(delay), error=str(e))
+                await mark_failed_fn(pool, job.id, attempt=int(job.attempt or 0), next_delay_sec=int(delay), error=str(e))
                 biz.warn(
                     "任务失败（已回退重试）：详情见字段。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
                     job_id=str(job.id),

@@ -30,6 +30,8 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from api.responses import ErrorCodes, error_response
 from core.exceptions.base import AppException
+from core.exceptions.policy import normalize_runtime_policy_details
+from core.exceptions.runtime_template import build_runtime_policy_details
 from core.logging import get_biz_logger, is_user_path, set_kind, set_request, set_trace_id
 from domain.errors import ConflictError, NotFoundError, ValidationError
 
@@ -44,6 +46,30 @@ def _get_trace_id(request: Request) -> str:
             f"⚠️ 非关键异常已忽略：trace_id 读取失败（已忽略） - 原因={type(e).__name__}。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。"
         )
         return ""
+
+
+def _build_exception_runtime_policy_details(exc: BaseException, *, trace_id: str, error_code: str) -> dict[str, str]:
+    sparse_details = normalize_runtime_policy_details(
+        {
+            "error_code": str(getattr(exc, "error_code", None) or error_code),
+            "error_category": str(getattr(exc, "error_category", None) or getattr(exc, "category", "unknown") or "unknown"),
+            "error_class": str(getattr(exc, "error_class", None) or "真故障异常"),
+            "handling_semantics": str(getattr(exc, "handling_semantics", None) or "fail-fast"),
+            "failure_stage": str(getattr(exc, "failure_stage", None) or "http_boundary"),
+            "trace_id": trace_id,
+        },
+        trace_id=trace_id,
+    )
+    if sparse_details is not None:
+        return sparse_details
+    return build_runtime_policy_details(
+        error_code=str(getattr(exc, "error_code", None) or error_code),
+        error_category=str(getattr(exc, "error_category", None) or getattr(exc, "category", "unknown") or "unknown"),
+        error_class=str(getattr(exc, "error_class", None) or "真故障异常"),
+        handling_semantics=str(getattr(exc, "handling_semantics", None) or "fail-fast"),
+        failure_stage=str(getattr(exc, "failure_stage", None) or "http_boundary"),
+        trace_id=trace_id,
+    )
 
 
 def register_exception_handlers(*, app: FastAPI, settings: Any) -> None:
@@ -119,6 +145,7 @@ def register_exception_handlers(*, app: FastAPI, settings: Any) -> None:
     async def _app_exception_handler(request: Request, exc: AppException):
         trace_id = _get_trace_id(request) or uuid.uuid4().hex[:12]
         code, status_code, message = _map_app_exception(exc)
+        runtime_policy_details = _build_exception_runtime_policy_details(exc, trace_id=trace_id, error_code=code)
         with (
             set_trace_id(trace_id),
             set_kind("user" if is_user_path(request.url.path) else ""),
@@ -127,21 +154,20 @@ def register_exception_handlers(*, app: FastAPI, settings: Any) -> None:
             if status_code >= 500:
                 biz.fail(
                     f"❌ 应用异常：{message[:300]}。建议：请查看错误堆栈与日志字段中的关键参数，修复后重试或回滚变更。",
-                    trace_id=trace_id,
-                    error_code=code,
                     http_status=status_code,
+                    **runtime_policy_details,
                 )
             else:
                 biz.warn(
                     f"⚠️ 请求异常：{message[:300]}。",
-                    trace_id=trace_id,
-                    error_code=code,
                     http_status=status_code,
+                    **runtime_policy_details,
                 )
         return error_response(
             code=code,
             message=message,
             trace_id=trace_id,
+            details=runtime_policy_details,
             status_code=status_code,
         )
 
@@ -167,10 +193,16 @@ def register_exception_handlers(*, app: FastAPI, settings: Any) -> None:
             return RedirectResponse(url="/admin", status_code=303)
 
         trace_id = _get_trace_id(request) or uuid.uuid4().hex[:12]
+        runtime_policy_details = _build_exception_runtime_policy_details(
+            exc,
+            trace_id=trace_id,
+            error_code=ErrorCodes.HTTP_ERROR,
+        )
         return error_response(
             code=ErrorCodes.HTTP_ERROR,
             message=str(exc.detail),
             trace_id=trace_id,
+            details=runtime_policy_details,
             status_code=int(exc.status_code),
         )
 
@@ -212,6 +244,18 @@ def register_exception_handlers(*, app: FastAPI, settings: Any) -> None:
         details: dict[str, Any] | None = None
         if debug:
             details = {"error_type": type(exc).__name__, "error": str(exc)[:500]}
+        runtime_policy_details = _build_exception_runtime_policy_details(
+            exc,
+            trace_id=trace_id,
+            error_code=ErrorCodes.INTERNAL_ERROR,
+        )
+        if details is None:
+            details = runtime_policy_details
+        else:
+            details = {
+                **details,
+                **runtime_policy_details,
+            }
 
         return error_response(
             code=ErrorCodes.INTERNAL_ERROR,

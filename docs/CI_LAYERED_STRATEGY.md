@@ -27,8 +27,9 @@
 
 - 文档类改动默认跳过测试。
 - `lint / format / compile` 现在是全仓 `ruff check .` + `ruff format --check .`，不再只兜局部目录。
-- changed-file detect 会把 `tools/baselines/broad_exception_paths.txt` 标成 `guardrail_truth_sources`，因此 broad-exception baseline-only 变更也会命中 `tests / unit-fast` 的 contract guardrail step；纯 docs-only PR 仍按现有策略跳过。若本地 Git 基线异常或命中条件不确定，必须做显式验证。
-- `Run contract guardrail tests (PR gate)` 需要显式覆盖 `tests/contract/test_governance_guardrails_contract.py`、`tests/contract/test_hotspot_guardrails_phase2_contract.py`、`tests/contract/test_no_broad_exception_outside_boundaries.py`，把治理护栏同步和 broad-exception baseline 一起锁进现行 PR gate。
+- changed-file detect 会把 `tools/baselines/broad_exception_paths.txt` 标成 `guardrail_truth_sources`，因此 broad-exception baseline-only 变更也会命中 `tests / unit-fast` 的 contract guardrail bundle；纯 docs-only PR 仍按现有策略跳过。若本地 Git 基线异常或命中条件不确定，必须做显式验证。
+- `Run contract guardrail tests (PR gate)` 的文件清单由 workflow 消费、由 `tools/guardrail_manifest.py::CONTRACT_GUARDRAIL_TESTS` 作为 machine manifest 校验，不在本文档重复维护；本文档只说明 active gate 的职责、累计验证规则、回退边界与 ownership。
+- 现行 PR gate 只认 guardrail contract bundle 的执行结果，不从本文档读取具体测试文件名。
 - 推荐将以下检查设为 Required：
   - `lint / format / compile`
   - `tests / unit-fast`
@@ -40,6 +41,10 @@
 - 现行裁决不是先挑一个主标签拍板，而是按“触碰到的 truth-source surface 累积最低必跑验证”收口。
 - changed-file detect 会显式识别 `.github/workflows/*`、`.pre-commit-config.yaml`、`tools/check_layering.py`、`tools/check_modularity.py`、`tools/scan_swallowed_exceptions.py`、`tools/baselines/*`、`tests/contract/*` 和受控 active docs surface，并统一汇总到 `guardrail_truth_sources`。
 - `workflow-only`、`pre-commit-only`、`baseline-only`、`guardrail-truth-source-only` 这些分类描述的是命中的 truth-source surface，不是再额外挑一个“主标签”当裁决器。
+- changed-file classification 的机器真相源是 `tools/guardrail_manifest.py`；surface 输出顺序由 `CLASSIFICATION_SURFACE_PRECEDENCE` 定义，`tools/guardrail_targets.py` 只负责 CLI / adapter，docs 只解释为什么这些 surface 要累计验证。
+- contract guardrail bundle 的 machine manifest 是 `tools/guardrail_manifest.py::CONTRACT_GUARDRAIL_TESTS`；workflow 负责执行，contract 负责校验覆盖，不再让 docs 手抄测试文件名。
+- strict hotspot 的 owner 是 `tools/guardrail_manifest.py::STRICT_HOTSPOT_PATHS`；CI、pre-commit 与 contract 只能消费 registry，不再从 docs 抄路径。
+- contract guardrail bundle 的 owner 是 `tools/guardrail_manifest.py::CONTRACT_GUARDRAIL_TESTS`；workflow 负责消费这份 manifest，docs 只解释为什么这组 contract 属于 active gate。
 
 ### Layering truth source
 
@@ -98,39 +103,13 @@
 
 `tools.check_modularity` 默认只检查当前 Git diff 命中的 Python 文件，适合日常增量门禁。
 
-对历史热点模块做定点治理时，使用显式路径模式，避免受当前 Git 基线是否干净影响：
-
-```bash
-PYTHONPATH=. .venv/bin/python -m tools.check_modularity --paths \
-  tg_bot/features/cloud115 \
-  douban_hotlist \
-  crawler/config.py \
-  services/crawler/usecases.py \
-  crawler/pipeline/run_job.py \
-  crawler/service_loops.py \
-  crawler/service.py \
-  crawler/subscriptions/loop.py \
-  tg_bot/features/hdhive/action_discovery.py \
-  tg_bot/infra/telegram_api.py \
-  services/dedup/services/scanner.py \
-  integrations/cd2_client.py \
-  integrations/cloud115/client.py \
-  api/webhook.py \
-  core/middleware/response_envelope.py \
-  application/usecases/share_resolver \
-  integrations/share115 \
-  notifier/mediahelp/format.py \
-  notifier/notifiers/aggregator.py \
-  notifier/telegram \
-  notifier/worker.py \
-  services/tgbot/usecases.py
-```
+对历史热点模块做定点治理时，使用显式路径模式，避免受当前 Git 基线是否干净影响。显式路径集合不在文档里手抄，统一由 `tools/guardrail_manifest.py::STRICT_HOTSPOT_PATHS` 提供；本地需要复现时通过 registry 驱动的命令获取同一组 owner scope。
 
 维护约定：
 
-- 这组路径与 `.pre-commit-config.yaml` 里的 `check-modularity (strict hotspots)` 必须保持同步。
-- 这组路径也必须和 `tests/contract/test_governance_guardrails_contract.py`、`tests/contract/test_hotspot_guardrails_phase2_contract.py` 保持同步。
-- 当热点模块继续拆分、迁移或下沉到新目录时，更新路径时要一并改 `docs` 和 `pre-commit`，别只改一个地方。
+- `.pre-commit-config.yaml` 里的 `check-modularity (strict hotspots)` 必须调用 `tools.guardrail_targets`，不能另存路径副本。
+- contract 的职责是验证 CI / pre-commit / docs 都消费 registry ownership，不再要求 docs 保存路径副本。
+- 当热点模块继续拆分、迁移或下沉到新目录时，只更新 `tools/guardrail_manifest.py` 里的 registry，并用 contract 验证所有消费者同步。
 - 新模块只有在满足“高频修改 + 易回归 + 单文件复杂度容易失控”这三个条件时，才建议加入 strict hotspot bundle，别啥都往里塞，不然门禁会越来越像城门楼子。
 
 ### 2) Main Full：`.github/workflows/ci-full.yml`
@@ -143,7 +122,7 @@ PYTHONPATH=. .venv/bin/python -m tools.check_modularity --paths \
 执行内容：
 
 - merge 后按 changed-file detect 生成的目标集运行 `pytest`
-- `tests-only` 场景会按 suite 粒度路由：只改 `tests/unit/*` 跑 unit，只改 `tests/integration/*` 跑 integration，只改 `tests/contract/*` 跑 contract，只改 `tests/property/*` 跑 property。
+- `tests-only` 场景会按 suite 粒度路由：只改 `tests/unit/*` 跑 unit，只改 `tests/integration/*` 跑 `main_full` lane 的显式 integration target，只改 `tests/contract/*` 跑 contract，只改 `tests/property/*` 跑 property。
 - 根级 `tests/*.py` 默认按 unit 文件直跑；根级 `tests/test_*properties*.py` 按 property 文件直跑。
 - `tests/conftest.py`、`tests/__init__.py`、`tests/snapshot_utils.py` 这类 helper/support 文件不会作为 pytest 文件直跑；命中时退回到四套 suite 的更宽回归。
 - `workflow_dispatch` 且 `force_full=true` 时才提升为更广覆盖的全量回归
@@ -171,16 +150,16 @@ PYTHONPATH=. .venv/bin/python -m tools.check_modularity --paths \
 为防止三期 exact-name 对齐在后续重构中被悄悄打回原形，CI 需要同时守三层：
 
 - 子系统定向测试：继续验证 live path 真实经过新模块/新 helper chain，而不是只保留名字。
-- 总契约测试：`tests/contract/test_plan3_alignment_contract.py` 负责检查 exact-name 模块、exact-name 类型、旧入口/旧导出仍然存在。
-- strict hotspot bundle：继续通过 `tools.check_modularity --paths ...` 盯住 `douban_hotlist`、`share_resolver`、`share115`、`notifier`、`crawler`、`cloud115`、`services/tgbot/usecases.py` 这些易反弹路径。
-- Guardrails 2.0：把 `services/crawler/usecases.py`、`crawler/service_loops.py`、`tg_bot/features/hdhive/action_discovery.py`、`tg_bot/infra/telegram_api.py`、`services/dedup/services/scanner.py`、`integrations/cd2_client.py`、`integrations/cloud115/client.py` 一起纳入 strict hotspot bundle，避免刚瘦完又回弹。
-- 真实热区补锁：把 `tg_bot/features/share/callbacks.py`、`tg_bot/common/parser_share.py`、`core/logging/logging_setup.py`、`services/dedup/factory.py` 一起纳入 active strict hotspot bundle，避免入口链、解析链、日志初始化和 dedup 装配层悄悄回胖。
+- 总契约测试：继续检查 exact-name 模块、exact-name 类型、旧入口/旧导出仍然存在；具体文件由 contract 自身维护。
+- strict hotspot bundle：继续通过 registry 驱动的 `tools.guardrail_targets check-modularity` 盯住易反弹 owner scope，docs 不再抄完整路径。
+- Guardrails 2.0：下一阶段刚治理过、但最容易重新长胖的运行时热点已纳入 `tools/guardrail_manifest.py::STRICT_HOTSPOT_PATHS`，避免刚瘦完又回弹。
+- 真实热区补锁：入口链、解析链、日志初始化和 dedup 装配层的补锁也由同一个 registry 承担，避免 docs / CI / pre-commit 各写一份。
 
 维护要求：
 
 - 不额外新增平行 CI；把 alignment contract 纳入现有 `tests/contract` 流程即可。
-- `tests/contract/test_governance_guardrails_contract.py` 与 `tests/contract/test_hotspot_guardrails_phase2_contract.py` 也要挂进现有 PR gate contract step，不额外加新 job。
-- `tests/contract/test_no_broad_exception_outside_boundaries.py` 也要挂进现有 PR gate contract step，broad-exception baseline 不能只停留在离线 contract。
+- guardrail contract bundle 要挂进现有 PR gate contract step，不额外加新 job。
+- broad-exception baseline 不能只停留在离线 contract；命中 baseline / workflow / pre-commit / active docs surface 时都要走累计验证。
 - 只要删掉 exact-name 模块、删掉 exact-name 类型、或者把旧入口绕开 live path，CI 应该能直接报红。
 - 文档、测试、strict path 三处必须同步维护，别只改一头。
 
@@ -197,7 +176,7 @@ PYTHONPATH=. .venv/bin/python -m tools.check_modularity --paths \
 - `tests/unit/test_dedup_scan_store_pr8.py`
   - 锁定 `scan_results` 的显式列迁移、旧库自动回填、幂等初始化。
   - 锁定 `get_stats / get_cleanable_results` 不再走 `json_extract(summary_json, ...)`。
-- `tests/contract/test_governance_phase_d_contract.py`
+- dedup governance contract bundle：锁定治理台账、模块结构文档与本文件三者对 Phase D 规则的同步描述。
   - 锁定 `docs/GOVERNANCE_LEDGER.md`、`docs/MODULE_STRUCTURE.md`、本文件三者对 Phase D 规则的同步描述。
   - 锁定 `dead-candidate -> verified-dead -> remove` 流程和 dedup 显式列契约没有被文档层面悄悄删掉。
 
