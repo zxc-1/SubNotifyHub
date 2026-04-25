@@ -133,6 +133,54 @@ PYTHONPATH=. .venv/bin/python -m tools.check_modularity --paths \
 - 当热点模块继续拆分、迁移或下沉到新目录时，更新路径时要一并改 `docs` 和 `pre-commit`，别只改一个地方。
 - 新模块只有在满足“高频修改 + 易回归 + 单文件复杂度容易失控”这三个条件时，才建议加入 strict hotspot bundle，别啥都往里塞，不然门禁会越来越像城门楼子。
 
+## R1 入口链 Root Cure 执行闸门
+
+`Wave R1` 的 Stage 0 先锁 docs / guardrail truth source，不直接触碰 `tg_bot` 生产实现。当前 `R1` owner write set 固定为：
+
+- `tg_bot/app/router.py`
+- `tg_bot/app/dispatcher.py`
+- `tg_bot/app/dispatch_message.py`
+- `tg_bot/app/feature_registry.py`
+- `tg_bot/app/url_handler_registry.py`
+- `tg_bot/common/parser.py`
+- `tg_bot/features/share/service.py`
+- `tg_bot/features/share/callback_compat.py`
+
+当前 `R1` exclusion 固定为：
+
+- `tg_bot/features/cloud115/__init__.py`
+- `tg_bot/features/cloud115/service.py`
+- `tg_bot/features/cloud115/offline_file_confirm.py`
+- `tg_bot/app/parse_urls.py`
+- `tg_bot/common/parser_share.py`
+- `tg_bot/features/share/callbacks.py`
+
+`R1` 的 shared truth sources 固定为：
+
+- `docs/GOVERNANCE_LEDGER.md`
+- `docs/CI_LAYERED_STRATEGY.md`
+- `tools/guardrail_targets.py`
+- `tests/contract/test_tg_entry_chain_r1_scope_contract.py`
+- `tests/unit/tools/test_guardrail_targets.py`
+
+当前验证矩阵：
+
+- `PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/contract/test_tg_entry_chain_r1_scope_contract.py tests/unit/tools/test_guardrail_targets.py`
+- `PYTHONPATH=. .venv/bin/python3.12 -m ruff check tools/guardrail_targets.py tests/contract/test_tg_entry_chain_r1_scope_contract.py tests/unit/tools/test_guardrail_targets.py`
+
+当前停止条件：
+
+- 若执行需要把 `tg_bot/features/cloud115/__init__.py`、`tg_bot/features/cloud115/service.py`、`tg_bot/features/cloud115/offline_file_confirm.py` 拉进主实现，立即停止并转为 `R2 follow-up design`。
+- 若执行需要把 `tg_bot/app/parse_urls.py`、`tg_bot/common/parser_share.py`、`tg_bot/features/share/callbacks.py` 拉进主实现，立即停止并转为 `R4 follow-up design`。
+- 若执行为了统一 `warn_once`、suppress policy 或 broad-exception 分档触碰 `R3 / R4` 主责语义，立即停止。
+- `handlers_share.py`、`handlers_cloud115.py`、`command_router.py`、`dispatcher_cb_routes.py`、`text_handlers.py` 当前只允许作为只读证据，不得在 `R1 Stage 0` 升级为必改文件。
+
+历史口径说明：
+
+- `docs/GOVERNANCE_LEDGER.md` 中的 `plan-tg-entry-chain-phase-c`、`plan-cloud115-offline-entry-phase-c` 现在只保留历史证据，不再作为当前 active write authorization。
+- 当前入口 root 以 `plan-tg-entry-chain-r1-root-cure` 为准。
+- `tg_bot/features/share/callbacks.py` 当前归 `Wave R4` 主责，`tg_bot/features/cloud115/*` cross-feature 子簇当前归 `Wave R2` follow-up；不要再按旧 `Phase C` 台账直接施工。
+
 ### 2) Main Full：`.github/workflows/ci-full.yml`
 
 触发条件：

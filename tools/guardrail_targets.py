@@ -36,6 +36,26 @@ STRICT_HOTSPOT_PATHS = (
     "services/tgbot/usecases.py",
 )
 
+R1_TG_ENTRY_OWNER_WRITE_SET = (
+    "tg_bot/app/router.py",
+    "tg_bot/app/dispatcher.py",
+    "tg_bot/app/dispatch_message.py",
+    "tg_bot/app/feature_registry.py",
+    "tg_bot/app/url_handler_registry.py",
+    "tg_bot/common/parser.py",
+    "tg_bot/features/share/service.py",
+    "tg_bot/features/share/callback_compat.py",
+)
+
+R1_TG_ENTRY_EXCLUDED_PATHS = (
+    "tg_bot/features/cloud115/__init__.py",
+    "tg_bot/features/cloud115/service.py",
+    "tg_bot/features/cloud115/offline_file_confirm.py",
+    "tg_bot/app/parse_urls.py",
+    "tg_bot/common/parser_share.py",
+    "tg_bot/features/share/callbacks.py",
+)
+
 
 def _normalize_relpath(raw_path: str) -> str:
     return str(PurePosixPath(str(raw_path).strip())).lstrip("./")
