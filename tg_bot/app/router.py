@@ -12,6 +12,17 @@ from ports.tg_bot_api import tg_send_message
 
 biz = get_biz_logger(__name__)
 
+__all__ = [
+    "build_share_route_trace",
+    "build_url_handlers",
+    "dispatch_and_consume_urls",
+    "handle_plain_text",
+    "handle_url_sets",
+    "resolve_telegra_and_normalize_url_sets",
+    "spawn_bg_task",
+    "summarize_action_types",
+]
+
 
 def _handlers_share_module():
     return import_module("tg_bot.app.handlers_share")
@@ -88,7 +99,7 @@ def __getattr__(name: str):
 
 
 def __dir__() -> list[str]:
-    return sorted(set(globals()) | {"TgProgressMessage"})
+    return sorted(set(__all__) | {"TgProgressMessage"})
 
 
 def _new_job_id() -> str:
