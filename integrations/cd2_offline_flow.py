@@ -319,7 +319,7 @@ def _iter_cloudapi_candidates(client: Any) -> Iterable[tuple[str, Any]]:
 async def _call_cloudapi_payload_variants(fn: Any, payload: dict[str, Any]) -> Any | None:
     for kwargs in ({"async_": True}, {}):
         try:
-                return await fn(payload, **kwargs)
+            return await fn(payload, **kwargs)
         except TypeError:
             continue
     return None

@@ -294,17 +294,13 @@ async def _search_candidates_typed_via_tmdb(
                 try:
                     rating0 = float(rating_raw) if rating_raw is not None else None
                 except (ValueError, TypeError) as e:
-                    biz.detail(
-                        f"评分转换失败（已忽略） - vote_average={rating_raw}, 类型={type(rating_raw).__name__}, 原因={type(e).__name__}"
-                    )
+                    biz.detail(f"评分转换失败（已忽略） - vote_average={rating_raw}, 类型={type(rating_raw).__name__}, 原因={type(e).__name__}")
                     rating0 = None
                 vote_count_raw = it.get("vote_count")
                 try:
                     vc0 = int(vote_count_raw) if vote_count_raw is not None else None
                 except (ValueError, TypeError) as e:
-                    biz.detail(
-                        f"投票数转换失败（已忽略） - vote_count={vote_count_raw}, 类型={type(vote_count_raw).__name__}, 原因={type(e).__name__}"
-                    )
+                    biz.detail(f"投票数转换失败（已忽略） - vote_count={vote_count_raw}, 类型={type(vote_count_raw).__name__}, 原因={type(e).__name__}")
                     vc0 = None
                 out.append(
                     Candidate(
@@ -615,17 +611,13 @@ async def search_candidates_multi_via_tmdb(
                 try:
                     rating0 = float(rating_raw) if rating_raw is not None else None
                 except (ValueError, TypeError) as e:
-                    biz.detail(
-                        f"评分转换失败（已忽略） - vote_average={rating_raw}, 类型={type(rating_raw).__name__}, 原因={type(e).__name__}"
-                    )
+                    biz.detail(f"评分转换失败（已忽略） - vote_average={rating_raw}, 类型={type(rating_raw).__name__}, 原因={type(e).__name__}")
                     rating0 = None
                 vote_count_raw = it.get("vote_count")
                 try:
                     vc0 = int(vote_count_raw) if vote_count_raw is not None else None
                 except (ValueError, TypeError) as e:
-                    biz.detail(
-                        f"投票数转换失败（已忽略） - vote_count={vote_count_raw}, 类型={type(vote_count_raw).__name__}, 原因={type(e).__name__}"
-                    )
+                    biz.detail(f"投票数转换失败（已忽略） - vote_count={vote_count_raw}, 类型={type(vote_count_raw).__name__}, 原因={type(e).__name__}")
                     vc0 = None
                 out.append(
                     Candidate(

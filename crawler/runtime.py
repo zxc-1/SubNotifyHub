@@ -244,9 +244,7 @@ async def run_once(
                         exc=backoff_error,
                     )
                 runtime_policy = build_runtime_policy_details("crawler.job.runtime_failed")
-                storage_runtime_policy = {
-                    key: value for key, value in runtime_policy.items() if key != "trace_id"
-                }
+                storage_runtime_policy = {key: value for key, value in runtime_policy.items() if key != "trace_id"}
                 failure_payload = {
                     "error": str(e),
                     **runtime_policy,
