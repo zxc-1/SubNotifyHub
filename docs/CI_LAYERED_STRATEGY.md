@@ -168,6 +168,21 @@ PYTHONPATH=. .venv/bin/python -m tools.check_modularity --paths \
 - `PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/contract/test_tg_entry_chain_r1_scope_contract.py tests/unit/tools/test_guardrail_targets.py`
 - `PYTHONPATH=. .venv/bin/python3.12 -m ruff check tools/guardrail_targets.py tests/contract/test_tg_entry_chain_r1_scope_contract.py tests/unit/tools/test_guardrail_targets.py`
 
+当前 R1 完成态：
+
+- `feature_registry/url_handler_registry policy contract` 已由 Task 2 锁定，后续不得回退到宽松 registry import / register 语义。
+- `router/dispatcher/dispatch_message/parser/share compat` 已由 Task 3-6 锁定，后续不得把 `router.py`、`dispatcher.py`、`dispatch_message.py`、`parser.py`、`tg_bot/features/share/service.py`、`tg_bot/features/share/callback_compat.py` 再拉回动态 owner 或新主链依赖。
+
+`R1` 推荐验证顺序：
+
+- `Task 1`: `PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/contract/test_tg_entry_chain_r1_scope_contract.py tests/unit/tools/test_guardrail_targets.py`
+- `Task 2`: `PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/unit/test_feature_registry_r1_policy_contract.py tests/unit/test_url_handler_registry_r1_policy_contract.py tests/unit/test_app_callback_route_helpers_live_modules_pr110.py tests/unit/test_app_route_builders_live_registry_pr104.py tests/unit/test_app_router_live_helpers_pr109.py`
+- `Task 3`: `PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/unit/test_app_router_r1_entry_contract.py tests/unit/test_app_router_live_delegates_pr100.py tests/unit/test_app_router_live_helpers_pr109.py`
+- `Task 4`: `PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/unit/test_app_dispatcher_r1_entry_contract.py tests/unit/test_app_dispatcher_entry_contract.py tests/unit/test_app_dispatcher_live_modules_pr103.py tests/unit/test_app_dispatcher_live_prefixes_pr94.py`
+- `Task 5`: `PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/unit/test_app_dispatch_message_r1_parser_seam_contract.py tests/unit/test_common_parser_r1_root_contract.py tests/unit/test_app_dispatch_message_live_helpers_pr106.py tests/unit/test_app_dispatch_message_live_router_pr101.py tests/unit/test_app_dispatch_message_live_parser_pr121.py tests/unit/test_app_dispatch_message_live_session_manager_pr122.py tests/unit/test_common_parser_live_command_helper_pr115.py tests/unit/test_common_parser_live_share_helpers_pr116.py tests/unit/test_common_parser_live_parser_urls_helpers_pr118.py tests/unit/test_common_parser_live_patterns_pr120.py tests/contract/test_parser_phase_b_gate_contract.py`
+- `Task 6`: `PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/unit/test_share_service_r1_compat_contract.py tests/unit/test_share_callback_compat_r1_contract.py tests/unit/test_share_service_signature_delegate_pr63.py tests/unit/test_pick_share_ui_live_prefix_pr90.py tests/unit/test_share_service_and_callbacks_direct_submodules_pr144.py tests/unit/test_share_callbacks_service_delegate_pr55.py tests/unit/test_share_callbacks_direct_canonical_modules_pr253.py tests/unit/test_share_callbacks_dependency_registry.py tests/unit/test_share_submit_workflow.py`
+- `R1 final gate`: `PYTHONPATH=. .venv/bin/python3.12 -m tools.check_modularity --paths tg_bot/app/router.py tg_bot/app/dispatcher.py tg_bot/app/dispatch_message.py tg_bot/app/feature_registry.py tg_bot/app/url_handler_registry.py tg_bot/common/parser.py tg_bot/features/share/service.py tg_bot/features/share/callback_compat.py && PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/contract/test_tg_entry_chain_r1_scope_contract.py && PYTHONPATH=. .venv/bin/python3.12 -m ruff check tg_bot/app/router.py tg_bot/app/dispatcher.py tg_bot/app/dispatch_message.py tg_bot/app/feature_registry.py tg_bot/app/url_handler_registry.py tg_bot/common/parser.py tg_bot/features/share/service.py tg_bot/features/share/callback_compat.py`
+
 当前停止条件：
 
 - 若执行需要把 `tg_bot/features/cloud115/__init__.py`、`tg_bot/features/cloud115/service.py`、`tg_bot/features/cloud115/offline_file_confirm.py` 拉进主实现，立即停止并转为 `R2 follow-up design`。

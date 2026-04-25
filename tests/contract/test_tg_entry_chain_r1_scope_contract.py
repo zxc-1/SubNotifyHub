@@ -105,3 +105,13 @@ def test_historical_phase_c_entries_are_explicitly_inactive_for_current_r1_scope
     assert "plan-tg-entry-chain-phase-c" in ci_section
     assert "plan-cloud115-offline-entry-phase-c" in ci_section
     assert "不再作为当前 active write authorization" in ci_section
+
+
+def test_r1_completion_gate_mentions_registry_root_parser_and_share_compat() -> None:
+    ledger = _read("docs/GOVERNANCE_LEDGER.md")
+    ci_doc = _read("docs/CI_LAYERED_STRATEGY.md")
+    ledger_section = _markdown_section(ledger, "### plan-tg-entry-chain-r1-root-cure")
+    ci_section = _markdown_section(ci_doc, "## R1 入口链 Root Cure 执行闸门")
+
+    assert "feature_registry/url_handler_registry policy contract" in ledger_section
+    assert "router/dispatcher/dispatch_message/parser/share compat" in ci_section

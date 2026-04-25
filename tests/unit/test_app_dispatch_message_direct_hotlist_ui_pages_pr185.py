@@ -105,3 +105,140 @@ def test_dispatch_message_source_does_not_keep_hotlist_ui_facade_import_for_pend
 
     assert "from tg_bot.features.hotlist.ui import _owner_chat_id, _render_rules_panel_in_message" not in source
     assert 'import_module("tg_bot.features.hotlist.ui_pages")' in source
+
+
+def test_dispatch_message_pending_rule_cancel_keeps_success_even_if_panel_refresh_fails(monkeypatch) -> None:
+    message_module, _modules = _load_dispatch_message_with_fake_helper_modules(monkeypatch)
+    sent: list[tuple[int, str]] = []
+    sys_modules = __import__("sys").modules
+
+    message_module._get_pending_rule_input = lambda **_kwargs: {
+        "owner_chat_id": 0,
+        "list_key": "hk",
+        "list_url": "https://example.com/list",
+        "chat_type": "private",
+        "message_id": 88,
+        "panel_token": "panel-1",
+        "field": "kw_white",
+    }
+
+    douban_pkg = ModuleType("douban_hotlist")
+    douban_pkg.__path__ = []  # type: ignore[attr-defined]
+    douban_rules_module = ModuleType("douban_hotlist.rules")
+    douban_rules_module.normalize_keywords = lambda text: [text]
+    douban_rules_module.read_auto_rules = lambda filters: {}
+    douban_store_module = ModuleType("douban_hotlist.store")
+    douban_store_module.get_subscription = lambda **kwargs: {}
+    douban_store_module.patch_subscription_filters = lambda **kwargs: None
+    douban_utils_module = ModuleType("douban_hotlist.utils")
+    douban_utils_module.canonical_list_url = lambda list_key: f"https://example.com/{list_key}"
+
+    features_pkg = ModuleType("tg_bot.features")
+    features_pkg.__path__ = []  # type: ignore[attr-defined]
+    hotlist_pkg = ModuleType("tg_bot.features.hotlist")
+    hotlist_pkg.__path__ = []  # type: ignore[attr-defined]
+    hotlist_ui_pages_module = ModuleType("tg_bot.features.hotlist.ui_pages")
+    hotlist_ui_pages_module._owner_chat_id = lambda chat_id: chat_id
+
+    async def _boom_render_rules_panel_in_message(**_kwargs) -> None:
+        raise RuntimeError("render failed")
+
+    hotlist_ui_pages_module._render_rules_panel_in_message = _boom_render_rules_panel_in_message
+
+    for name, module in {
+        "douban_hotlist": douban_pkg,
+        "douban_hotlist.rules": douban_rules_module,
+        "douban_hotlist.store": douban_store_module,
+        "douban_hotlist.utils": douban_utils_module,
+        "tg_bot.features": features_pkg,
+        "tg_bot.features.hotlist": hotlist_pkg,
+        "tg_bot.features.hotlist.ui_pages": hotlist_ui_pages_module,
+    }.items():
+        monkeypatch.setitem(sys_modules, name, module)
+
+    async def _fake_send_message(chat_id: int, text: str) -> None:
+        sent.append((chat_id, text))
+
+    message_module.tg_send_message = _fake_send_message
+
+    handled = asyncio.run(
+        message_module._handle_pending_rule_input(
+            text="取消",
+            chat_id=10,
+            user_id=20,
+            chat_type="private",
+        )
+    )
+
+    assert handled is True
+    assert sent == [(10, "已取消输入")]
+
+
+def test_dispatch_message_pending_rule_update_keeps_success_even_if_panel_refresh_fails(monkeypatch) -> None:
+    message_module, _modules = _load_dispatch_message_with_fake_helper_modules(monkeypatch)
+    sent: list[tuple[int, str]] = []
+    patched: list[dict] = []
+    sys_modules = __import__("sys").modules
+    message_module._delete_pending_rule_input = lambda **_kwargs: 1
+
+    message_module._get_pending_rule_input = lambda **_kwargs: {
+        "owner_chat_id": 0,
+        "list_key": "hk",
+        "list_url": "https://example.com/list",
+        "chat_type": "private",
+        "message_id": 88,
+        "panel_token": "panel-1",
+        "field": "kw_white",
+    }
+
+    douban_pkg = ModuleType("douban_hotlist")
+    douban_pkg.__path__ = []  # type: ignore[attr-defined]
+    douban_rules_module = ModuleType("douban_hotlist.rules")
+    douban_rules_module.normalize_keywords = lambda text: [text]
+    douban_rules_module.read_auto_rules = lambda filters: {}
+    douban_store_module = ModuleType("douban_hotlist.store")
+    douban_store_module.get_subscription = lambda **kwargs: {"filters": {"auto_rules": {}}}
+    douban_store_module.patch_subscription_filters = lambda **kwargs: patched.append(kwargs)
+    douban_utils_module = ModuleType("douban_hotlist.utils")
+    douban_utils_module.canonical_list_url = lambda list_key: f"https://example.com/{list_key}"
+
+    features_pkg = ModuleType("tg_bot.features")
+    features_pkg.__path__ = []  # type: ignore[attr-defined]
+    hotlist_pkg = ModuleType("tg_bot.features.hotlist")
+    hotlist_pkg.__path__ = []  # type: ignore[attr-defined]
+    hotlist_ui_pages_module = ModuleType("tg_bot.features.hotlist.ui_pages")
+    hotlist_ui_pages_module._owner_chat_id = lambda chat_id: chat_id
+
+    async def _boom_render_rules_panel_in_message(**_kwargs) -> None:
+        raise RuntimeError("render failed")
+
+    hotlist_ui_pages_module._render_rules_panel_in_message = _boom_render_rules_panel_in_message
+
+    for name, module in {
+        "douban_hotlist": douban_pkg,
+        "douban_hotlist.rules": douban_rules_module,
+        "douban_hotlist.store": douban_store_module,
+        "douban_hotlist.utils": douban_utils_module,
+        "tg_bot.features": features_pkg,
+        "tg_bot.features.hotlist": hotlist_pkg,
+        "tg_bot.features.hotlist.ui_pages": hotlist_ui_pages_module,
+    }.items():
+        monkeypatch.setitem(sys_modules, name, module)
+
+    async def _fake_send_message(chat_id: int, text: str) -> None:
+        sent.append((chat_id, text))
+
+    message_module.tg_send_message = _fake_send_message
+
+    handled = asyncio.run(
+        message_module._handle_pending_rule_input(
+            text="drama",
+            chat_id=10,
+            user_id=20,
+            chat_type="private",
+        )
+    )
+
+    assert handled is True
+    assert patched == [{"chat_id": 10, "list_key": "hk", "patch": {"auto_rules": {"kw_white": ["drama"]}}}]
+    assert sent == [(10, "✅ 已更新规则")]
