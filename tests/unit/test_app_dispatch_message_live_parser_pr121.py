@@ -150,6 +150,57 @@ def test_dispatch_message_routes_follow_live_parser_module(monkeypatch) -> None:
     ]
 
 
+def test_dispatch_message_text_route_keeps_structured_parser_message_with_legacy_fallback(monkeypatch) -> None:
+    message_module, parser_module, _command_router_module, text_router_module = _load_dispatch_message_with_fake_parser_modules(monkeypatch)
+    calls: list[dict] = []
+
+    async def _text_v2(*args, **kwargs):
+        calls.append(kwargs["parsed"])
+
+    class _Parsed:
+        kind = "url_sets"
+        offline_urls = ["magnet:?xt=urn:btih:structured"]
+        http_other_ctx = {}
+        hint_text = None
+        hint_text_raw = None
+        wp_path_id = None
+        tmdb_id = None
+        season = None
+        telegra_urls = []
+        share_urls = []
+        hdhive_urls = []
+        http_other_urls = []
+
+        def to_legacy_dict(self):
+            raise RuntimeError("boom")
+
+    parser_module.parse_incoming_message = lambda _text: _Parsed()
+    text_router_module.handle_text = _text_v2
+
+    asyncio.run(
+        message_module.dispatch_message_payload(
+            update_id="u-structured",
+            msg={"message_id": 9},
+            text="structured parser payload",
+            chat_id=77,
+            user_id=88,
+            chat_type="private",
+        )
+    )
+
+    assert calls == [
+        {
+            "kind": "url_sets",
+            "share_urls": [],
+            "telegra_urls": [],
+            "offline_urls": ["magnet:?xt=urn:btih:structured"],
+            "hdhive_urls": [],
+            "http_other_urls": [],
+            "http_other_ctx": {},
+        }
+    ]
+
+
 def test_dispatch_message_source_does_not_keep_static_parser_import() -> None:
     source = MESSAGE_PATH.read_text(encoding="utf-8")
 

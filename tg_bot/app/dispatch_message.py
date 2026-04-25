@@ -56,32 +56,40 @@ def _normalize_allowed_user_ids(*args, **kwargs):
     return _auth_module()._normalize_allowed_user_ids(*args, **kwargs)
 
 
-def emit_message_audit_logs(*args, **kwargs):
+def _emit_message_audit_logs(*args, **kwargs):
     return _dispatch_audit_module().emit_message_audit_logs(*args, **kwargs)
 
 
-def tg_audit_max_len():
+def _tg_audit_max_len():
     return _dispatch_audit_module().tg_audit_max_len()
 
 
-def tg_audit_trim(*args, **kwargs):
+def _tg_audit_trim(*args, **kwargs):
     return _dispatch_audit_module().tg_audit_trim(*args, **kwargs)
 
 
-def enrich_message_text(*args, **kwargs):
+def _enrich_message_text(*args, **kwargs):
     return _dispatch_text_enrichment_module().enrich_message_text(*args, **kwargs)
 
 
-def parse_incoming_text(*args, **kwargs):
+def _parse_incoming_text(*args, **kwargs):
     return _parser_module().parse_incoming_text(*args, **kwargs)
 
 
-def parse_incoming_message(*args, **kwargs):
+def _module_override(name: str, default: Any) -> Any:
+    override = globals().get(name, default)
+    return default if override is default else override
+
+
+def _parse_incoming_message(*args, **kwargs):
+    override = _module_override("parse_incoming_text", _parse_incoming_text)
+    if callable(override) and override is not _parse_incoming_text:
+        return override(*args, **kwargs)
     parser_module = _parser_module()
     fn = getattr(parser_module, "parse_incoming_message", None)
     if callable(fn):
         return fn(*args, **kwargs)
-    return parse_incoming_text(*args, **kwargs)
+    return _parse_incoming_text(*args, **kwargs)
 
 
 def _get_pending_rule_input(*args, **kwargs):
@@ -92,22 +100,28 @@ def _delete_pending_rule_input(*args, **kwargs):
     return _pending_rule_input_module().delete_pending_rule_input(*args, **kwargs)
 
 
+emit_message_audit_logs = _emit_message_audit_logs
+tg_audit_max_len = _tg_audit_max_len
+tg_audit_trim = _tg_audit_trim
+enrich_message_text = _enrich_message_text
+parse_incoming_text = _parse_incoming_text
+parse_incoming_message = _parse_incoming_message
+
+
+class _SessionManagerProxy:
+    def __getattr__(self, name: str):
+        return getattr(_session_manager_module().SESSION_MANAGER, name)
+
+
+SESSION_MANAGER = _SessionManagerProxy()
+
+
 def _session_manager():
     sentinel = object()
     override = globals().get("SESSION_MANAGER", sentinel)
     if override is not sentinel:
         return override
     return _session_manager_module().SESSION_MANAGER
-
-
-def __getattr__(name: str):
-    if name == "SESSION_MANAGER":
-        return _session_manager()
-    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
-
-
-def __dir__() -> list[str]:
-    return sorted(set(globals()) | {"SESSION_MANAGER"})
 
 
 def _c115_file_cb_prefix() -> str:
@@ -137,8 +151,58 @@ def _parsed_to_legacy_dict(parsed: Any) -> dict[str, Any]:
             if isinstance(data, dict):
                 return data
         except Exception:
-            return {}
-    return {}
+            pass
+    kind = str(_parsed_get(parsed, "kind", "") or "")
+    if not kind:
+        return {}
+
+    out: dict[str, Any] = {"kind": kind}
+    if kind == "cmd":
+        cmd = _parsed_get(parsed, "cmd")
+        if cmd not in (None, ""):
+            out["cmd"] = str(cmd)
+        args = _parsed_get(parsed, "args", [])
+        if isinstance(args, list):
+            out["args"] = [str(item) for item in args]
+        arg_text = _parsed_get(parsed, "arg_text")
+        if arg_text not in (None, ""):
+            out["arg_text"] = str(arg_text)
+        return out
+    if kind == "text":
+        out["text"] = str(_parsed_get(parsed, "text") or "")
+        return out
+    if kind == "url_sets":
+        for field in (
+            "share_urls",
+            "telegra_urls",
+            "offline_urls",
+            "hdhive_urls",
+            "http_other_urls",
+        ):
+            out[field] = _parsed_str_list(parsed, field)
+        http_other_ctx = _parsed_get(parsed, "http_other_ctx", {})
+        out["http_other_ctx"] = dict(http_other_ctx) if isinstance(http_other_ctx, dict) else {}
+        for field in ("wp_path_id", "tmdb_id", "season"):
+            value = _parsed_get(parsed, field)
+            if value is not None:
+                out[field] = value
+        for field in ("hint_text", "hint_text_raw"):
+            value = _parsed_get(parsed, field)
+            if isinstance(value, str):
+                out[field] = value
+        return out
+    share_url = _parsed_get(parsed, "share_url")
+    if share_url not in (None, ""):
+        out["share_url"] = str(share_url)
+    for field in ("tmdb_id", "season"):
+        value = _parsed_get(parsed, field)
+        if value is not None:
+            out[field] = value
+    for field in ("hint_text", "hint_text_raw", "text"):
+        value = _parsed_get(parsed, field)
+        if isinstance(value, str):
+            out[field] = value
+    return out
 
 
 def _decode_text_bytes(data: bytes) -> str | None:

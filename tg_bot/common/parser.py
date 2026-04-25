@@ -7,6 +7,7 @@ from typing import Any, Dict
 from core.logging import get_biz_logger
 from integrations.tmdb_match import parse_title_year_from_filename
 from tg_bot.common.parse_models import ParsedInboundMessage
+from tg_bot.common.patterns import TMDB_EXPLICIT_RE, TMDB_RE, URL_RE
 
 biz = get_biz_logger(__name__)
 
@@ -98,36 +99,12 @@ def extract_hint_texts(*args, **kwargs):
 def classify_http_urls(*args, **kwargs):
     return _url_classifier_module().classify_http_urls(*args, **kwargs)
 
-
-def _url_re():
-    return _patterns_module().URL_RE
-
-
-def _tmdb_explicit_re():
-    return _patterns_module().TMDB_EXPLICIT_RE
-
-
-def _tmdb_re():
-    return _patterns_module().TMDB_RE
-
-
-def __getattr__(name: str):
-    if name == "URL_RE":
-        return _url_re()
-    if name == "TMDB_EXPLICIT_RE":
-        return _tmdb_explicit_re()
-    if name == "TMDB_RE":
-        return _tmdb_re()
-    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
-
-
-def __dir__() -> list[str]:
-    return sorted(set(globals()) | {"URL_RE", "TMDB_EXPLICIT_RE", "TMDB_RE"})
-
-
 __all__ = [
     "parse_incoming_text",
     "parse_incoming_message",
+    "URL_RE",
+    "TMDB_EXPLICIT_RE",
+    "TMDB_RE",
     # The following are intentionally re-exported for backward-compatibility.
     "_extract_valid_share_urls",
     "_extract_valid_share_url",
@@ -181,9 +158,9 @@ def parse_incoming_message(text: str) -> ParsedInboundMessage:
     hint_text, hint_text_raw = extract_hint_texts(
         raw=raw,
         normalized=t,
-        url_re=_url_re(),
-        tmdb_explicit_re=_tmdb_explicit_re(),
-        tmdb_re=_tmdb_re(),
+        url_re=URL_RE,
+        tmdb_explicit_re=TMDB_EXPLICIT_RE,
+        tmdb_re=TMDB_RE,
     )
     season = _extract_season_hint(hint_text, fallback=t)
     tmdb_id = _extract_tmdb_id(t)
@@ -241,7 +218,7 @@ def _extract_season_hint(text: str, *, fallback: str | None = None) -> int | Non
 
 
 def _extract_tmdb_id(text: str) -> int | None:
-    explicit = _tmdb_explicit_re().search(text)
+    explicit = TMDB_EXPLICIT_RE.search(text)
     if explicit:
         try:
             return int(explicit.group(1))
@@ -251,7 +228,7 @@ def _extract_tmdb_id(text: str) -> int | None:
             )
             return None
 
-    match = _tmdb_re().search(text)
+    match = TMDB_RE.search(text)
     if not match:
         return None
     try:

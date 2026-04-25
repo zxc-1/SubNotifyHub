@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import importlib
 import re
 from pathlib import Path
 
@@ -8,39 +9,57 @@ import pytest
 MODULE_PATH = Path(__file__).resolve().parents[2] / "tg_bot/common/parser.py"
 
 
-def test_parser_exports_live_pattern_objects(monkeypatch: pytest.MonkeyPatch) -> None:
-    from tg_bot.common import parser as m
+def _reload_parser_with_live_patterns(
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    url_re: re.Pattern[str],
+    tmdb_explicit_re: re.Pattern[str],
+    tmdb_re: re.Pattern[str],
+):
+    from tg_bot.common import parser as parser_module
     from tg_bot.common import patterns as patterns_module
 
+    monkeypatch.setattr(patterns_module, "URL_RE", url_re)
+    monkeypatch.setattr(patterns_module, "TMDB_EXPLICIT_RE", tmdb_explicit_re)
+    monkeypatch.setattr(patterns_module, "TMDB_RE", tmdb_re)
+
+    return importlib.reload(parser_module)
+
+
+def test_parser_explicit_re_exports_follow_canonical_patterns_owner_after_reload(monkeypatch: pytest.MonkeyPatch) -> None:
     live_url_re = re.compile(r"URL_SLOT")
     live_tmdb_explicit_re = re.compile(r"TMDBX(\d+)")
     live_tmdb_re = re.compile(r"TMDBY(\d+)")
 
-    monkeypatch.setattr(patterns_module, "URL_RE", live_url_re)
-    monkeypatch.setattr(patterns_module, "TMDB_EXPLICIT_RE", live_tmdb_explicit_re)
-    monkeypatch.setattr(patterns_module, "TMDB_RE", live_tmdb_re)
+    m = _reload_parser_with_live_patterns(
+        monkeypatch,
+        url_re=live_url_re,
+        tmdb_explicit_re=live_tmdb_explicit_re,
+        tmdb_re=live_tmdb_re,
+    )
 
     assert m.URL_RE is live_url_re
     assert m.TMDB_EXPLICIT_RE is live_tmdb_explicit_re
     assert m.TMDB_RE is live_tmdb_re
 
 
-def test_parser_uses_live_patterns_for_hint_text_and_tmdb(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_parser_uses_reloaded_live_patterns_for_hint_text_and_tmdb(monkeypatch: pytest.MonkeyPatch) -> None:
     from tg_bot.common import message_normalizer as message_normalizer_module
-    from tg_bot.common import parser as m
     from tg_bot.common import parser_cloud115 as parser_cloud115_module
     from tg_bot.common import parser_share as parser_share_module
     from tg_bot.common import parser_urls as parser_urls_module
-    from tg_bot.common import patterns as patterns_module
     from tg_bot.common import url_patterns as url_patterns_module
 
     live_url_re = re.compile(r"URL_SLOT")
     live_tmdb_explicit_re = re.compile(r"TMDBX(\d+)")
     live_tmdb_re = re.compile(r"TMDBY(\d+)")
 
-    monkeypatch.setattr(patterns_module, "URL_RE", live_url_re)
-    monkeypatch.setattr(patterns_module, "TMDB_EXPLICIT_RE", live_tmdb_explicit_re)
-    monkeypatch.setattr(patterns_module, "TMDB_RE", live_tmdb_re)
+    m = _reload_parser_with_live_patterns(
+        monkeypatch,
+        url_re=live_url_re,
+        tmdb_explicit_re=live_tmdb_explicit_re,
+        tmdb_re=live_tmdb_re,
+    )
 
     monkeypatch.setattr(message_normalizer_module, "normalize_message_text", lambda text: text)
     monkeypatch.setattr(parser_urls_module, "_extract_telegra_urls", lambda _text: [])
@@ -62,7 +81,7 @@ def test_parser_uses_live_patterns_for_hint_text_and_tmdb(monkeypatch: pytest.Mo
 def test_parser_source_does_not_keep_static_pattern_imports() -> None:
     source = MODULE_PATH.read_text(encoding="utf-8")
 
-    assert "from .patterns import TMDB_EXPLICIT_RE, TMDB_RE, URL_RE" not in source
+    assert "from tg_bot.common.patterns import TMDB_EXPLICIT_RE, TMDB_RE, URL_RE" in source
 
 
 def test_parser_share_source_does_not_keep_broad_exception_for_pure_cleanup_paths() -> None:

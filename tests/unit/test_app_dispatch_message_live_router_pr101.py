@@ -164,6 +164,35 @@ def test_dispatch_message_command_and_text_routes_follow_live_modules(monkeypatc
     assert calls[1][2]["parsed"] == {}
 
 
+def test_dispatch_message_parse_incoming_text_override_beats_parser_message_entry(monkeypatch) -> None:
+    message_module, _command_router_module, text_router_module = _load_dispatch_message_with_fake_router_modules(monkeypatch)
+    seen: list[dict] = []
+
+    async def _text_v2(*args, **kwargs):
+        seen.append(kwargs["parsed"])
+
+    parser_module = __import__("sys").modules["tg_bot.common.parser"]
+    parser_module.parse_incoming_message = lambda _text: SimpleNamespace(
+        kind="url_sets",
+        offline_urls=["magnet:?xt=urn:btih:from-parser-message"],
+    )
+    text_router_module.handle_text = _text_v2
+    message_module.parse_incoming_text = lambda _text: {"kind": "url_sets", "offline_urls": ["magnet:?xt=urn:btih:from-override"]}
+
+    asyncio.run(
+        message_module.dispatch_message_payload(
+            update_id="u-override",
+            msg={"message_id": 3},
+            text="override parser seam",
+            chat_id=505,
+            user_id=606,
+            chat_type="private",
+        )
+    )
+
+    assert seen == [{"kind": "url_sets", "offline_urls": ["magnet:?xt=urn:btih:from-override"]}]
+
+
 def test_dispatch_message_source_does_not_freeze_command_or_text_router_imports() -> None:
     source = MESSAGE_PATH.read_text(encoding="utf-8")
 
