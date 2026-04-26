@@ -80,3 +80,5 @@ def test_dispatch_message_source_does_not_keep_hotlist_ui_facade_import_for_pend
     assert "from tg_bot.features.hotlist.ui import _owner_chat_id, _render_rules_panel_in_message" not in source
     assert "dispatch_message_deps" not in source
     assert "from tg_bot.features.hotlist import ui_pages as hotlist_ui_pages" in source
+    assert "hotlist_ui_pages._owner_chat_id" not in source
+    assert "hotlist_ui_pages._render_rules_panel_in_message" not in source

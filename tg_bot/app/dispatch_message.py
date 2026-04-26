@@ -278,7 +278,7 @@ async def _handle_pending_rule_input(*, text: str, chat_id: int, user_id: int, c
         from douban_hotlist.utils import canonical_list_url
         from tg_bot.features.hotlist import ui_pages as hotlist_ui_pages
 
-        owner_id = int(pending.get("owner_chat_id") or hotlist_ui_pages._owner_chat_id(chat_id))
+        owner_id = int(pending.get("owner_chat_id") or hotlist_ui_pages.owner_chat_id(chat_id))
         list_key = str(pending.get("list_key") or "").strip()
         list_url = str(pending.get("list_url") or "").strip() or canonical_list_url(list_key)
         chat_type2 = str(pending.get("chat_type") or chat_type)
@@ -291,7 +291,7 @@ async def _handle_pending_rule_input(*, text: str, chat_id: int, user_id: int, c
             _delete_pending_rule_input(chat_id=chat_id, user_id=user_id)
             await tg_send_message(chat_id, "已取消输入")
             if message_id2 and token2 and list_key:
-                await hotlist_ui_pages._render_rules_panel_in_message(
+                await hotlist_ui_pages.render_rules_panel_in_message(
                     chat_id=chat_id,
                     user_id=user_id,
                     chat_type=chat_type2,
@@ -380,7 +380,7 @@ async def _handle_pending_rule_input(*, text: str, chat_id: int, user_id: int, c
         _delete_pending_rule_input(chat_id=chat_id, user_id=user_id)
         await tg_send_message(chat_id, "✅ 已更新规则")
         if message_id2 and token2 and list_key:
-            await hotlist_ui_pages._render_rules_panel_in_message(
+            await hotlist_ui_pages.render_rules_panel_in_message(
                 chat_id=chat_id,
                 user_id=user_id,
                 chat_type=chat_type2,
