@@ -93,6 +93,13 @@ class DashboardUsecase:
         try:
             health = getattr(getattr(app, "state", None), "dashboard_health", None)
         except Exception:
+            self._degrade(
+                degraded,
+                "dashboard_health.state",
+                "读取 Dashboard 健康状态失败（已降级）",
+                throttle_key="dashboard_services_state",
+                trace_id=trace_id,
+            )
             health = None
 
         sv = (health or {}).get("services", {}) if isinstance(health, dict) else {}

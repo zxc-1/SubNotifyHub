@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import os
 from collections import deque
+from dataclasses import asdict
 from pathlib import Path
 from typing import Any, Optional, Tuple
 
@@ -16,6 +17,7 @@ from core.admin_auth import (
 from core.cache import PosterCache
 from core.context import AppContext
 from core.env_utils import env_str
+from core.exceptions import build_degraded_context
 from core.exceptions.base import ConfigurationError
 from core.logging import get_biz_logger, get_biz_logger_adapter, log_ok, log_run
 from core.media_identity import normalize_event
@@ -33,8 +35,34 @@ biz = get_biz_logger(__name__)
 logger = get_biz_logger_adapter(__name__)
 
 
-def _ignored_warning(detail: str) -> str:
-    return f"⚠️ 非关键异常已忽略：{detail}。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。"
+def _warn_bootstrap(
+    message: str,
+    *,
+    key: str,
+    site: str,
+    reason: str,
+    exc: BaseException | None = None,
+    exc_info: Any = False,
+    **kwargs: Any,
+) -> None:
+    if exc is not None and exc_info is False:
+        exc_info = True
+    logger.warn_once(
+        message,
+        key=key,
+        site=site,
+        reason=reason,
+        degraded=asdict(
+            build_degraded_context(
+                source=site,
+                reason=reason,
+                recovered_by="bootstrap.bootstrap_wiring.warn_once",
+                impact_scope="bootstrap_wiring",
+            )
+        ),
+        exc_info=exc_info,
+        **kwargs,
+    )
 
 
 def _resolve_initial_admin_password() -> str:
@@ -72,7 +100,13 @@ def _remove_admin_credentials_file_best_effort(settings: Any) -> None:
     try:
         Path(path).unlink(missing_ok=True)
     except OSError as e:
-        logger.warn_once(_ignored_warning(f"管理员凭据回滚失败（已忽略） - 路径={path}, 原因={type(e).__name__}"))
+        _warn_bootstrap(
+            f"⚠️ 管理员凭据回滚失败：已忽略本地凭据文件清理失败，主流程将继续。建议：检查路径权限后手动清理。路径={path}，原因={type(e).__name__}",
+            key="bootstrap:admin_credentials_rollback_failed",
+            site="bootstrap._remove_admin_credentials_file_best_effort.unlink_credentials",
+            reason="admin_credentials_rollback_failed",
+            exc=e,
+        )
 
 
 async def init_persistence(
@@ -109,7 +143,14 @@ async def init_persistence(
             if size > 0:
                 history = deque(maxlen=size)
     except (ValueError, TypeError, AttributeError) as e:
-        logger.warn_once(_ignored_warning(f"调试历史初始化失败（已忽略） - 原因={type(e).__name__}"))
+        _warn_bootstrap(
+            "⚠️ 调试历史初始化失败：已忽略 debug history 初始化，服务主流程继续。"
+            f"建议：检查 DEBUG_ENABLE_DEBUG_API 与 DEBUG_NOTIFICATION_HISTORY_SIZE。原因={type(e).__name__}",
+            key="bootstrap:debug_history_init_failed",
+            site="bootstrap.init_persistence.debug_history",
+            reason="debug_history_init_failed",
+            exc=e,
+        )
         history = None
 
     return poster_cache, recent_store, history
@@ -126,7 +167,13 @@ def _register_share_resolver_repo_best_effort() -> Any:
 
         return register_default_share_resolver_repo()
     except Exception as e:
-        logger.warn_once("分享解析：注册仓库失败（已忽略）。建议：如需排查请查看 traceback；必要时可设置 BIZ_DETAIL=1 输出更多调试细节。", exc=e)
+        _warn_bootstrap(
+            "⚠️ 分享解析仓库注册失败：已忽略 repo adapter 注册失败，分享解析将继续使用降级路径。建议：检查 tg_bot 存储依赖与初始化顺序。",
+            key="bootstrap:share_resolver_repo_register_failed",
+            site="bootstrap._register_share_resolver_repo_best_effort.register_default_repo",
+            reason="share_resolver_repo_register_failed",
+            exc=e,
+        )
         return None
 
 
@@ -157,7 +204,13 @@ def init_admin_credentials_or_raise(*, app: Any, settings: Any) -> None:
                 try:
                     os.chmod(str(p), 0o600)
                 except (OSError, ValueError) as e:
-                    logger.warn_once(_ignored_warning(f"文件权限设置失败（已忽略） - 路径={p}, 原因={type(e).__name__}"))
+                    _warn_bootstrap(
+                        f"⚠️ 初始密码文件权限设置失败：已忽略 chmod 失败，凭据文件仍已写入。建议：手动检查文件权限。路径={p}，原因={type(e).__name__}",
+                        key="bootstrap:admin_init_password_chmod_failed",
+                        site="bootstrap.init_admin_credentials_or_raise.chmod_initial_password",
+                        reason="admin_init_password_chmod_failed",
+                        exc=e,
+                    )
                     pass
                 biz.ok("✅ 初始密码已写入本地文件（请尽快登录并修改密码）", 文件路径=str(p))
             except (OSError, ValueError, UnicodeEncodeError) as e:
@@ -188,7 +241,13 @@ def init_deduper(*, app: Any, settings: Any) -> Deduper:
     try:
         app.state.deduper = d
     except (ValueError, TypeError, AttributeError) as e:
-        logger.warn_once(_ignored_warning(f"deduper 状态设置失败（已忽略） - 原因={type(e).__name__}"))
+        _warn_bootstrap(
+            f"⚠️ 去重组件状态绑定失败：已忽略 app.state 绑定失败，返回的 deduper 实例仍可使用。建议：检查 app.state 是否可写。原因={type(e).__name__}",
+            key="bootstrap:deduper_state_bind_failed",
+            site="bootstrap.init_deduper.bind_state",
+            reason="deduper_state_bind_failed",
+            exc=e,
+        )
         pass
     return d
 
@@ -205,13 +264,25 @@ def build_on_sent(
             if history is not None:
                 history.append(content)
         except Exception as e:
-            logger.warn_once("_on_sent：append history 失败。建议：如需排查请查看 traceback；必要时可设置 BIZ_DETAIL=1 输出更多调试细节。", exc=e)
+            _warn_bootstrap(
+                "⚠️ 发送后历史记录追加失败：已忽略 notification history 写入失败，通知发送结果不受影响。建议：检查 debug history 容器状态。",
+                key="bootstrap:on_sent_history_append_failed",
+                site="bootstrap.build_on_sent.append_history",
+                reason="on_sent_history_append_failed",
+                exc=e,
+            )
 
         # Mark a successful send for health counters
         try:
             push_notify()
         except Exception as e:
-            logger.warn_once("_on_sent：push notify counter 失败。建议：如需排查请查看 traceback；必要时可设置 BIZ_DETAIL=1 输出更多调试细节。", exc=e)
+            _warn_bootstrap(
+                "⚠️ 发送后通知计数更新失败：已忽略健康计数更新失败，通知发送结果不受影响。建议：检查 runtime health counter 绑定。",
+                key="bootstrap:on_sent_push_notify_failed",
+                site="bootstrap.build_on_sent.push_notify",
+                reason="on_sent_push_notify_failed",
+                exc=e,
+            )
 
         try:
             mt = str(getattr(content, "media_type", "") or "").lower().strip()
@@ -222,7 +293,14 @@ def build_on_sent(
 
                 metrics.inc("notify_sent_total", labels={"event": ev, "media_type": (mt or "unknown")})
             except (ValueError, TypeError, AttributeError, ImportError) as e:
-                logger.warn_once(_ignored_warning(f"指标记录失败（已忽略） - event={ev}, media_type={mt}, 原因={type(e).__name__}"))
+                _warn_bootstrap(
+                    "⚠️ 发送后指标记录失败：已忽略 metrics 写入失败，最近入库判断将继续。"
+                    f"建议：检查 core.metrics 初始化。event={ev}，media_type={mt}，原因={type(e).__name__}",
+                    key="bootstrap:on_sent_metrics_record_failed",
+                    site="bootstrap.build_on_sent.record_metrics",
+                    reason="on_sent_metrics_record_failed",
+                    exc=e,
+                )
                 ev = ev or "unknown"
 
             # "最近入库" should ONLY contain real library media.
@@ -238,7 +316,13 @@ def build_on_sent(
                     logger.detail("_on_sent：跳过最近入库更新（来源=%s）", src)
                     return
             except Exception as e:
-                logger.warn_once("_on_sent：provenance 检查 失败。建议：如需排查请查看 traceback；必要时可设置 BIZ_DETAIL=1 输出更多调试细节。", exc=e)
+                _warn_bootstrap(
+                    "⚠️ 发送后来源检查失败：已忽略 provenance 检查失败，最近入库逻辑将继续使用保守判断。建议：检查通知内容 source_event 字段。",
+                    key="bootstrap:on_sent_provenance_check_failed",
+                    site="bootstrap.build_on_sent.check_provenance",
+                    reason="on_sent_provenance_check_failed",
+                    exc=e,
+                )
 
             if str(ev).startswith("mediahelp_"):
                 logger.detail("_on_sent：跳过最近入库更新（系统事件） ev=%s", ev)
@@ -250,7 +334,13 @@ def build_on_sent(
                 logger.detail("_on_sent：跳过最近入库更新（非媒体条目） mt=%s", mt)
 
         except Exception as e:
-            logger.warn_once("_on_sent：recent_entries update 失败。建议：如需排查请查看 traceback；必要时可设置 BIZ_DETAIL=1 输出更多调试细节。", exc=e)
+            _warn_bootstrap(
+                "⚠️ 发送后最近入库更新失败：已忽略 recent entries 更新失败，通知发送结果不受影响。建议：检查 recent store 写入链路。",
+                key="bootstrap:on_sent_recent_entries_update_failed",
+                site="bootstrap.build_on_sent.update_recent_entries",
+                reason="on_sent_recent_entries_update_failed",
+                exc=e,
+            )
 
     return _on_sent
 
@@ -270,11 +360,22 @@ def build_notifier_chain(*, app: Any, settings: Any, task_registry: TaskRegistry
                     if name and cls is not None:
                         reg.register(str(name))(cls)
                 except Exception as e:
-                    logger.warn_once(
-                        "插件通知器注册失败：已忽略 - 名称=%s。建议：如需排查请查看 traceback；必要时可设置 BIZ_DETAIL=1 输出更多调试细节。", name, exc=e
+                    _warn_bootstrap(
+                        "⚠️ 插件通知器注册失败：已忽略单个 notifier 注册失败，其余通知器将继续加载。建议：检查插件通知器类定义。",
+                        key="bootstrap:notifier_plugin_register_failed",
+                        site="bootstrap.build_notifier_chain.register_plugin_notifier",
+                        reason="notifier_plugin_register_failed",
+                        exc=e,
+                        plugin_name=name,
                     )
     except Exception as e:
-        logger.warn_once("读取插件通知器注册表失败（已忽略）。建议：如需排查请查看 traceback；必要时可设置 BIZ_DETAIL=1 输出更多调试细节。", exc=e)
+        _warn_bootstrap(
+            "⚠️ 读取插件通知器注册表失败：已忽略 plugin registry 读取失败，将继续加载内置通知器。建议：检查 app.state.plugin_registry。",
+            key="bootstrap:notifier_plugin_registry_read_failed",
+            site="bootstrap.build_notifier_chain.read_plugin_registry",
+            reason="notifier_plugin_registry_read_failed",
+            exc=e,
+        )
 
     # Backward compatible fallback: built-in channels via import side-effects.
     register_builtins(reg)
@@ -287,8 +388,14 @@ def build_notifier_chain(*, app: Any, settings: Any, task_registry: TaskRegistry
             caller = TelegramBotCaller(token=tok, timeout=20.0)
             # Provide multiple keys for compatibility with different notifiers.
             reg.set_deps(tg=caller, telegram=caller, telegram_caller=caller, tg_caller=caller)
-    except Exception:
-        biz.warn("⚠️ Telegram 适配器初始化失败：Telegram 通知功能可能不可用。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。", exc_info=True)
+    except Exception as e:
+        _warn_bootstrap(
+            "⚠️ Telegram 适配器初始化失败：已忽略 Telegram caller 依赖注入失败，Telegram 通知功能可能不可用。建议：检查 TG_BOT_TOKEN 与 telegram client 依赖。",
+            key="bootstrap:telegram_adapter_init_failed",
+            site="bootstrap.build_notifier_chain.init_telegram_adapter",
+            reason="telegram_adapter_init_failed",
+            exc=e,
+        )
 
     base_notifier = build_base_notifier(settings, registry=reg)
     hooked_base: Notifier = HookedNotifier(base_notifier, on_sent)
@@ -296,8 +403,12 @@ def build_notifier_chain(*, app: Any, settings: Any, task_registry: TaskRegistry
     try:
         app.state.notifier = notifier
     except (ValueError, TypeError, AttributeError) as e:
-        logger.warn_once(
-            f"⚠️ 非关键异常已忽略：notifier 状态设置失败（已忽略） - 原因={type(e).__name__}。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。"
+        _warn_bootstrap(
+            f"⚠️ 通知器状态绑定失败：已忽略 app.state 绑定失败，返回的 notifier 实例仍可使用。建议：检查 app.state 是否可写。原因={type(e).__name__}",
+            key="bootstrap:notifier_state_bind_failed",
+            site="bootstrap.build_notifier_chain.bind_state",
+            reason="notifier_state_bind_failed",
+            exc=e,
         )
         pass
     log_ok(biz, "✅ 通知器已就绪。")
@@ -311,7 +422,13 @@ def build_handler(*, app: Any, push_attempt: callable) -> callable:
     try:
         register_plugin_parsers_and_handlers(app)
     except Exception as e:
-        logger.warn_once("分发器：plugin 注册表 加载 失败。建议：如需排查请查看 traceback；必要时可设置 BIZ_DETAIL=1 输出更多调试细节。", exc=e)
+        _warn_bootstrap(
+            "⚠️ 分发器插件注册失败：已忽略 parser/handler 插件注册失败，内置分发链路继续可用。建议：检查插件注册表与入口模块。",
+            key="bootstrap:handler_plugin_registry_failed",
+            site="bootstrap.build_handler.register_plugin_parsers_and_handlers",
+            reason="handler_plugin_registry_failed",
+            exc=e,
+        )
 
     async def handler(payload: Any) -> None:
         with biz.entry(domain="回调", action="处理", group_title="处理并推送通知"):
@@ -394,8 +511,12 @@ async def start_worker(*, app: Any, handler: callable) -> NotificationWorker:
         app.state.notifier_worker = worker
         app.state.notifier_handler = handler
     except (ValueError, TypeError, AttributeError) as e:
-        logger.warn_once(
-            f"⚠️ 非关键异常已忽略：worker 状态设置失败（已忽略） - 原因={type(e).__name__}。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。"
+        _warn_bootstrap(
+            f"⚠️ 后台工作线程状态绑定失败：已忽略 app.state 绑定失败，worker 已启动并返回。建议：检查 app.state 是否可写。原因={type(e).__name__}",
+            key="bootstrap:worker_state_bind_failed",
+            site="bootstrap.start_worker.bind_state",
+            reason="worker_state_bind_failed",
+            exc=e,
         )
         pass
     return worker
@@ -428,8 +549,12 @@ def build_context_and_expose(
         kv_store = get_kv_store()
         blob_store = get_blob_store()
     except (ValueError, TypeError, AttributeError, ImportError) as e:
-        logger.warn_once(
-            f"⚠️ 非关键异常已忽略：存储适配器初始化失败（已忽略） - 原因={type(e).__name__}。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。"
+        _warn_bootstrap(
+            f"⚠️ 存储适配器初始化失败：已降级为空存储适配器，依赖存储的能力可能不可用。建议：检查 core.storage 配置。原因={type(e).__name__}",
+            key="bootstrap:storage_adapter_init_failed",
+            site="bootstrap.build_context_and_expose.init_storage_adapters",
+            reason="storage_adapter_init_failed",
+            exc=e,
         )
         kv_store = None
         blob_store = None
@@ -448,8 +573,13 @@ def build_context_and_expose(
         http_client = HttpxAsyncClientAdapter()
         configure_telegram_runtime(build_api_url=get_telegram_api_url)
     except (ValueError, TypeError, AttributeError, ImportError) as e:
-        logger.warn_once(
-            f"⚠️ 非关键异常已忽略：HTTP 客户端初始化失败（已忽略） - 原因={type(e).__name__}。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。"
+        _warn_bootstrap(
+            "⚠️ HTTP 客户端初始化失败：已降级为空 HTTP client，依赖外部请求的能力可能不可用。"
+            f"建议：检查 httpx adapter 与 Telegram runtime 配置。原因={type(e).__name__}",
+            key="bootstrap:http_client_init_failed",
+            site="bootstrap.build_context_and_expose.init_http_client",
+            reason="http_client_init_failed",
+            exc=e,
         )
         http_client = None
 
@@ -476,8 +606,12 @@ def build_context_and_expose(
                 timeout_s=get_timeout(TimeoutCategory.TMDB_API),
             )
     except (ValueError, TypeError, AttributeError, ImportError) as e:
-        logger.warn_once(
-            f"⚠️ 非关键异常已忽略：TMDB 网关初始化失败（已忽略） - 原因={type(e).__name__}。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。"
+        _warn_bootstrap(
+            f"⚠️ TMDB 网关初始化失败：已降级为空 TMDB gateway，TMDB 查询能力可能不可用。建议：检查 TMDB 配置与超时重试设置。原因={type(e).__name__}",
+            key="bootstrap:tmdb_gateway_init_failed",
+            site="bootstrap.build_context_and_expose.init_tmdb_gateway",
+            reason="tmdb_gateway_init_failed",
+            exc=e,
         )
         tmdb_gateway = None
 
@@ -489,8 +623,12 @@ def build_context_and_expose(
         tmdb_matcher = DefaultTmdbMatcher()
         set_tmdb_matcher(tmdb_matcher)
     except (ValueError, TypeError, AttributeError, ImportError) as e:
-        logger.warn_once(
-            f"⚠️ 非关键异常已忽略：TMDB 匹配器初始化失败（已忽略） - 原因={type(e).__name__}。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。"
+        _warn_bootstrap(
+            f"⚠️ TMDB 匹配器初始化失败：已降级为空 TMDB matcher，分享解析匹配能力可能受限。建议：检查 tmdb matcher adapter。原因={type(e).__name__}",
+            key="bootstrap:tmdb_matcher_init_failed",
+            site="bootstrap.build_context_and_expose.init_tmdb_matcher",
+            reason="tmdb_matcher_init_failed",
+            exc=e,
         )
         tmdb_matcher = None
         try:
@@ -508,8 +646,12 @@ def build_context_and_expose(
         share115_gateway = DefaultShare115Gateway(settings=_get_settings())
         set_share115_gateway(share115_gateway)
     except (ValueError, TypeError, AttributeError, ImportError) as e:
-        logger.warn_once(
-            f"⚠️ 非关键异常已忽略：115 网关初始化失败（已忽略） - 原因={type(e).__name__}。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。"
+        _warn_bootstrap(
+            f"⚠️ 115 网关初始化失败：已降级为空 115 gateway，115 离线能力可能不可用。建议：检查 115 配置与网关依赖。原因={type(e).__name__}",
+            key="bootstrap:share115_gateway_init_failed",
+            site="bootstrap.build_context_and_expose.init_share115_gateway",
+            reason="share115_gateway_init_failed",
+            exc=e,
         )
         share115_gateway = None
         try:
@@ -528,7 +670,13 @@ def build_context_and_expose(
             db_connect_timeout=get_timeout(TimeoutCategory.DB_CONNECT),
         )
     except (ValueError, TypeError, AttributeError, ImportError) as e:
-        logger.warn_once(_ignored_warning(f"Webhook outbox shadow 初始化失败（已忽略） - 原因={type(e).__name__}"))
+        _warn_bootstrap(
+            f"⚠️ Webhook outbox shadow 初始化失败：已降级为空 outbox shadow，影子队列能力可能不可用。建议：检查 SQLite outbox 配置。原因={type(e).__name__}",
+            key="bootstrap:webhook_outbox_shadow_init_failed",
+            site="bootstrap.build_context_and_expose.init_webhook_outbox_shadow",
+            reason="webhook_outbox_shadow_init_failed",
+            exc=e,
+        )
         webhook_outbox_shadow = None
 
     ctx = AppContext(
@@ -562,7 +710,14 @@ def build_context_and_expose(
         ctx.mediahelp_auth = st
         bind_mediahelp_state(st)
     except (ValueError, TypeError, AttributeError, ImportError) as e:
-        logger.warn_once(_ignored_warning(f"mediahelp 认证状态绑定失败（已忽略） - 原因={type(e).__name__}"))
+        _warn_bootstrap(
+            "⚠️ mediahelp 认证状态绑定失败：已忽略 auth state 绑定失败，forward bridge 主流程继续。"
+            f"建议：检查 forward_bridge auth_state 初始化。原因={type(e).__name__}",
+            key="bootstrap:mediahelp_auth_state_bind_failed",
+            site="bootstrap.build_context_and_expose.bind_mediahelp_auth_state",
+            reason="mediahelp_auth_state_bind_failed",
+            exc=e,
+        )
         pass
 
     expose_ctx(app, ctx)

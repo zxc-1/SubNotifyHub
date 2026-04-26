@@ -422,31 +422,47 @@ async def handle_commit_action(ctx: SharePickCallbackContext) -> None:
         )
 
     async def _spawn_commit_job(commit_ctx: SharePickCommitContext) -> None:
-        await spawn_bg_task(
-            _share_pick_commit_job(
-                pm=commit_ctx.pm,
-                chat_id=commit_ctx.chat_id,
-                message_id=commit_ctx.message_id,
-                user_id=commit_ctx.user_id,
-                item_snapshot=commit_ctx.item_snapshot,
-                candidate=commit_ctx.candidate,
-                tmdb_id=commit_ctx.tmdb_id,
-                share_url=commit_ctx.share_url,
-                share_code=commit_ctx.share_code,
-                receive_code=commit_ctx.receive_code,
-                season=commit_ctx.season,
-                job_id=commit_ctx.job_id,
-                share_code_hash=commit_ctx.share_code_hash,
-            ),
-            name=f"tg_share_pick_commit:{commit_ctx.job_id}",
-            domain="TG分享",
-            action="pick_commit",
-            job_id=commit_ctx.job_id,
+        job_coro = _share_pick_commit_job(
+            pm=commit_ctx.pm,
             chat_id=commit_ctx.chat_id,
+            message_id=commit_ctx.message_id,
             user_id=commit_ctx.user_id,
-            share_code_hash=commit_ctx.share_code_hash,
+            item_snapshot=commit_ctx.item_snapshot,
+            candidate=commit_ctx.candidate,
             tmdb_id=commit_ctx.tmdb_id,
+            share_url=commit_ctx.share_url,
+            share_code=commit_ctx.share_code,
+            receive_code=commit_ctx.receive_code,
+            season=commit_ctx.season,
+            job_id=commit_ctx.job_id,
+            share_code_hash=commit_ctx.share_code_hash,
         )
+        try:
+            await spawn_bg_task(
+                job_coro,
+                name=f"tg_share_pick_commit:{commit_ctx.job_id}",
+                domain="TG分享",
+                action="pick_commit",
+                job_id=commit_ctx.job_id,
+                chat_id=commit_ctx.chat_id,
+                user_id=commit_ctx.user_id,
+                share_code_hash=commit_ctx.share_code_hash,
+                tmdb_id=commit_ctx.tmdb_id,
+            )
+        except Exception as exc:
+            job_coro.close()
+            biz.fail(
+                "❌ 分享选择后台任务启动失败：无法调度后台任务。影响：本次选择不会继续处理。建议：检查事件循环/TaskRegistry 状态后重试。",
+                job_id=commit_ctx.job_id,
+                chat_id=commit_ctx.chat_id,
+                user_id=commit_ctx.user_id,
+                tmdb_id=commit_ctx.tmdb_id,
+                exc_info=True,
+            )
+            reason = str(exc).strip() or type(exc).__name__
+            if len(reason) > 180:
+                reason = reason[:178] + "…"
+            await commit_ctx.pm.done_fail(f"后台任务启动失败：{reason}（已记录日志）。建议：请稍后重试；如需排查请联系管理员。")
 
     await run_commit_action(
         ctx,
@@ -752,6 +768,7 @@ async def _persist_share_mapping(ctx: SharePickCommitContext, state: SharePickJo
             tmdb_id=int(ctx.tmdb_id),
             exc_info=True,
         )
+        raise
 
 
 async def _persist_title_mapping(ctx: SharePickCommitContext, state: SharePickJobState) -> None:

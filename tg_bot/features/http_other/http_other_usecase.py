@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import asyncio
 import uuid
+from dataclasses import asdict
 from importlib import import_module
 from types import ModuleType
 from typing import Any, Dict, List, Optional, Set
@@ -41,6 +42,47 @@ from .http_other_parse import build_preview_text, build_summary_text, classify_u
 from .http_other_ui import build_plan_keyboard, build_plan_text, build_preview_keyboard, build_summary_keyboard
 
 biz = get_biz_logger(__name__)
+
+
+def _owner_reason(site: str, reason: str) -> str:
+    owner = site.removeprefix("http_other.usecase.")
+    return f"{owner}:{reason}"
+
+
+def _warn_http_other(
+    message: str,
+    *,
+    site: str,
+    reason: str,
+    exc: BaseException | None = None,
+    once: bool = True,
+    exc_info: Any = False,
+    **kwargs: Any,
+) -> None:
+    if exc is not None and exc_info is False:
+        exc_info = True
+    owner_reason = _owner_reason(site, reason)
+    from core.exceptions import build_degraded_context
+
+    payload = {
+        "key": f"http_other.usecase:{owner_reason}",
+        "site": site,
+        "reason": owner_reason,
+        "degraded": asdict(
+            build_degraded_context(
+                source=site,
+                reason=owner_reason,
+                recovered_by="http_other.usecase.warn_once",
+                impact_scope="http_other",
+            )
+        ),
+        "exc_info": exc_info,
+        **kwargs,
+    }
+    if once:
+        biz.warn_once(message, **payload)
+    else:
+        biz.warn(message, **payload)
 
 
 def _cloud115_offdir_module() -> ModuleType:
@@ -112,7 +154,12 @@ def _cleanup_h_sessions() -> None:
     try:
         SESSION_MANAGER.cleanup()
     except (RuntimeError, ValueError) as e:
-        biz.warn_once("⚠️ 非关键异常已忽略：清理会话失败（已忽略）。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。", 原因=type(e).__name__)
+        _warn_http_other(
+            "⚠️ HTTP 其他会话清理失败：已忽略本次 cleanup 失败，主流程继续。建议：检查会话管理器状态。",
+            site="http_other.usecase._cleanup_h_sessions.cleanup",
+            reason="session_cleanup_failed",
+            exc=e,
+        )
         pass
 
 
@@ -234,11 +281,13 @@ async def process_http_other_callback(cb: Dict[str, Any]) -> None:  # noqa: C901
         try:
             await tg_edit_message_clear_kb(chat_id, message_id, "❌ 已关闭")
         except (RuntimeError, ValueError) as e:
-            biz.warn_once(
-                "⚠️ 非关键异常已忽略：清除键盘失败（已忽略）。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
-                聊天ID=chat_id,
+            _warn_http_other(
+                "⚠️ HTTP 其他关闭回调清除键盘失败：已忽略本次清理失败，关闭状态仍已记录。建议：检查 Telegram 消息编辑权限。",
+                site="http_other.usecase.process_http_other_callback.close.clear_keyboard",
+                reason="clear_keyboard_failed",
+                exc=e,
+                chat_id=chat_id,
                 message_id=message_id,
-                原因=type(e).__name__,
             )
             pass
         return
@@ -250,7 +299,14 @@ async def process_http_other_callback(cb: Dict[str, Any]) -> None:  # noqa: C901
         try:
             await tg_edit_message_kb(chat_id, message_id, text, reply_markup=kb)
         except (RuntimeError, ValueError) as e:
-            biz.detail("编辑消息失败，尝试发送新消息", 聊天ID=chat_id, message_id=message_id, 原因=type(e).__name__)
+            _warn_http_other(
+                "⚠️ HTTP 其他返回汇总编辑消息失败：已回退为发送新消息。建议：检查 Telegram 消息是否仍可编辑。",
+                site="http_other.usecase.process_http_other_callback.back.edit_message",
+                reason="edit_message_fallback",
+                exc=e,
+                chat_id=chat_id,
+                message_id=message_id,
+            )
             await tg_send_message(chat_id, text, reply_markup=kb)
         return
 
@@ -313,11 +369,21 @@ async def process_http_other_callback(cb: Dict[str, Any]) -> None:  # noqa: C901
                         hint_text=hint_text,
                         season_hint=(int(season) if season is not None and str(season).isdigit() else None),
                     )
-            except Exception:
-                biz.detail(
-                    "ℹ️ HTTP 其他来源分享重试失败：无法完成分享链接处理。"
-                    "可能原因：网络异常、API 错误或数据格式问题。"
-                    "影响：该分享链接将被跳过，不影响其他链接处理",
+            except Exception as e:
+                if tmdb_id:
+                    site = "tg_bot.features.share.resolve.handle_share_link"
+                    reason = "share_resolve_tmdb_delegate_failed"
+                else:
+                    site = "tg_bot.features.share.resolve_no_tmdb.handle_share_without_tmdb"
+                    reason = "share_resolve_delegate_failed"
+                _warn_http_other(
+                    "⚠️ HTTP 其他分享处理委托失败：已跳过本次分享重试，不影响其他链接处理。建议：检查 share resolver 日志。",
+                    site=site,
+                    reason=reason,
+                    exc=e,
+                    chat_id=chat_id,
+                    user_id=user_id,
+                    share_count=len(share_urls),
                     exc_info=True,
                 )
 
@@ -390,7 +456,14 @@ async def process_http_other_callback(cb: Dict[str, Any]) -> None:  # noqa: C901
         try:
             await tg_edit_message_kb(chat_id, message_id, text, reply_markup=kb)
         except (RuntimeError, ValueError) as e:
-            biz.detail("编辑消息失败，尝试发送新消息", 聊天ID=chat_id, message_id=message_id, 原因=type(e).__name__)
+            _warn_http_other(
+                "⚠️ HTTP 其他计划页编辑消息失败：已回退为发送新消息。建议：检查 Telegram 消息是否仍可编辑。",
+                site="http_other.usecase.process_http_other_callback.plan.edit_message",
+                reason="edit_message_fallback",
+                exc=e,
+                chat_id=chat_id,
+                message_id=message_id,
+            )
             await tg_send_message(chat_id, text, reply_markup=kb)
         return
 
@@ -413,11 +486,13 @@ async def process_http_other_callback(cb: Dict[str, Any]) -> None:  # noqa: C901
             try:
                 await tg_edit_message_clear_kb(chat_id, message_id, f"📥 ⏳ 已收到 {len(picked_urls)} 条离线任务，正在处理…")
             except (RuntimeError, ValueError) as e:
-                biz.warn_once(
-                    "⚠️ 非关键异常已忽略：编辑消息失败（已忽略）。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
-                    聊天ID=chat_id,
+                _warn_http_other(
+                    "⚠️ HTTP 其他提交提示编辑失败：已忽略本次处理态更新，离线提交继续。建议：检查 Telegram 消息编辑权限。",
+                    site="http_other.usecase.process_http_other_callback.commit.edit_processing_message",
+                    reason="edit_processing_message_failed",
+                    exc=e,
+                    chat_id=chat_id,
                     message_id=message_id,
-                    原因=type(e).__name__,
                 )
                 pass
 
@@ -456,11 +531,14 @@ async def process_http_other_callback(cb: Dict[str, Any]) -> None:  # noqa: C901
                         },
                     )
                 except (RuntimeError, ValueError) as e:
-                    biz.warn(
+                    _warn_http_other(
                         "⚠️ 创建离线任务失败：无法创建后台离线提交任务，已回退为仅展示预览。建议检查任务队列与数据库连接。",
-                        聊天ID=chat_id,
+                        site="http_other.usecase.process_http_other_callback.commit.create_job",
+                        reason="job_create_failed",
+                        exc=e,
+                        once=False,
+                        chat_id=chat_id,
                         user_id=user_id,
-                        原因=type(e).__name__,
                     )
                     jid = ""
 
@@ -474,12 +552,14 @@ async def process_http_other_callback(cb: Dict[str, Any]) -> None:  # noqa: C901
                             reply_markup=kb_cancel,
                         )
                     except (RuntimeError, ValueError) as e:
-                        biz.warn_once(
-                            "⚠️ 非关键异常已忽略：编辑消息失败（已忽略）。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
+                        _warn_http_other(
+                            "⚠️ HTTP 其他任务消息编辑失败：已忽略取消按钮渲染失败，后台任务继续。建议：检查 Telegram 消息编辑权限。",
+                            site="http_other.usecase.process_http_other_callback.commit.edit_job_message",
+                            reason="edit_job_message_failed",
+                            exc=e,
                             chat_id=chat_id,
                             message_id=message_id,
                             job_id=jid,
-                            reason=type(e).__name__,
                         )
                         pass
 
@@ -496,7 +576,14 @@ async def process_http_other_callback(cb: Dict[str, Any]) -> None:  # noqa: C901
                     else:
                         await tg_edit_message_clear_kb(chat_id, message_id, first.text)
                 except (RuntimeError, ValueError) as e:
-                    biz.detail("编辑消息失败，尝试发送新消息", 聊天ID=chat_id, message_id=message_id, 原因=type(e).__name__)
+                    _warn_http_other(
+                        "⚠️ HTTP 其他离线结果编辑失败：已回退为发送新消息。建议：检查 Telegram 消息是否仍可编辑。",
+                        site="http_other.usecase.process_http_other_callback.commit.edit_inline_result",
+                        reason="edit_message_fallback",
+                        exc=e,
+                        chat_id=chat_id,
+                        message_id=message_id,
+                    )
                     await tg_send_message(chat_id, first.text, reply_markup=first.reply_markup)
                 for m in rest:
                     await tg_send_message_ret(chat_id, m.text, reply_markup=m.reply_markup)
@@ -512,11 +599,13 @@ async def _render_preview(chat_id: int, message_id: int, tok: str) -> None:
         try:
             await tg_clear_keyboard(chat_id, message_id)
         except (RuntimeError, ValueError) as e:
-            biz.warn_once(
-                "⚠️ 非关键异常已忽略：清除键盘失败（已忽略）。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
-                聊天ID=chat_id,
+            _warn_http_other(
+                "⚠️ HTTP 其他预览会话过期清除键盘失败：已忽略本次清理失败，过期流程继续。建议：检查 Telegram 消息编辑权限。",
+                site="http_other.usecase._render_preview.expired.clear_keyboard",
+                reason="clear_keyboard_failed",
+                exc=e,
+                chat_id=chat_id,
                 message_id=message_id,
-                原因=type(e).__name__,
             )
             pass
         return
@@ -541,7 +630,14 @@ async def _render_preview(chat_id: int, message_id: int, tok: str) -> None:
     try:
         await tg_edit_message_kb(chat_id, message_id, text, reply_markup=kb)
     except (RuntimeError, ValueError) as e:
-        biz.detail("编辑消息失败，尝试发送新消息", 聊天ID=chat_id, message_id=message_id, 原因=type(e).__name__)
+        _warn_http_other(
+            "⚠️ HTTP 其他预览编辑消息失败：已回退为发送新消息。建议：检查 Telegram 消息是否仍可编辑。",
+            site="http_other.usecase._render_preview.edit_message",
+            reason="edit_message_fallback",
+            exc=e,
+            chat_id=chat_id,
+            message_id=message_id,
+        )
         await tg_send_message(chat_id, text, reply_markup=kb)
 
 
@@ -573,7 +669,14 @@ async def _run_h_offline_job(job_id: str) -> None:  # noqa: C901  # modularity: 
     try:
         job = jobs_tbl.get_job(job_id)
     except (RuntimeError, ValueError) as e:
-        biz.warn("⚠️ 获取任务状态失败：无法读取任务信息，页面可能无法刷新最新状态。建议检查数据库连接与任务表。", job_id=job_id, 原因=type(e).__name__)
+        _warn_http_other(
+            "⚠️ HTTP 其他离线任务读取失败：无法读取任务信息，页面可能无法刷新最新状态。建议：检查数据库连接与任务表。",
+            site="http_other.usecase._run_h_offline_job.load_job",
+            reason="job_load_failed",
+            exc=e,
+            once=False,
+            job_id=job_id,
+        )
         job = None
     if not job:
         return
@@ -589,10 +692,12 @@ async def _run_h_offline_job(job_id: str) -> None:  # noqa: C901  # modularity: 
     try:
         jobs_tbl.update_job(job_id, status="running", progress=0.05, message="running")
     except (RuntimeError, ValueError) as e:
-        biz.warn_once(
-            "⚠️ 非关键异常已忽略：更新任务状态失败（已忽略）。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
+        _warn_http_other(
+            "⚠️ HTTP 其他离线任务状态更新失败：已忽略 running 状态写入失败，任务继续执行。建议：检查任务表写入状态。",
+            site="http_other.usecase._run_h_offline_job.mark_running",
+            reason="job_status_update_failed",
+            exc=e,
             job_id=job_id,
-            原因=type(e).__name__,
         )
         pass
 
@@ -604,53 +709,68 @@ async def _run_h_offline_job(job_id: str) -> None:  # noqa: C901  # modularity: 
         try:
             jobs_tbl.update_job(job_id, status="cancelled", progress=1.0, message="cancelled")
         except (RuntimeError, ValueError) as e:
-            biz.warn_once(
-                "⚠️ 非关键异常已忽略：更新任务状态失败（已忽略）。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
+            _warn_http_other(
+                "⚠️ HTTP 其他离线任务取消状态更新失败：已忽略 cancelled 状态写入失败，取消流程继续。建议：检查任务表写入状态。",
+                site="http_other.usecase._run_h_offline_job.cancel_before_start.mark_cancelled",
+                reason="job_status_update_failed",
+                exc=e,
                 job_id=job_id,
-                原因=type(e).__name__,
             )
             pass
         try:
             await tg_edit_message_clear_kb(chat_id, message_id, "✅ 已取消")
         except (RuntimeError, ValueError) as e:
-            biz.warn_once(
-                "⚠️ 非关键异常已忽略：编辑消息失败（已忽略）。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
-                聊天ID=chat_id,
+            _warn_http_other(
+                "⚠️ HTTP 其他离线任务取消消息编辑失败：已忽略本次 UI 更新失败，取消状态不受影响。建议：检查 Telegram 消息编辑权限。",
+                site="http_other.usecase._run_h_offline_job.cancel_before_start.edit_cancelled_message",
+                reason="edit_message_failed",
+                exc=e,
+                chat_id=chat_id,
                 message_id=message_id,
-                原因=type(e).__name__,
             )
             pass
         return
     except (RuntimeError, ValueError) as e:
-        biz.warn_once(
-            "⚠️ 非关键异常已忽略：检查任务取消状态失败（已忽略）。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
+        _warn_http_other(
+            "⚠️ HTTP 其他离线任务取消状态检查失败：已忽略本次检查失败，任务继续执行。建议：检查任务表读取状态。",
+            site="http_other.usecase._run_h_offline_job.check_cancel_before_start",
+            reason="job_cancel_check_failed",
+            exc=e,
             job_id=job_id,
-            原因=type(e).__name__,
         )
         pass
 
+    active_delegate: str | None = None
     try:
         if ask_each:
+            active_delegate = "cloud115_offdir_picker"
             await start_offdir_picker(chat_id=chat_id, urls=list(urls), user_id=user_id, message_id=message_id)
+            active_delegate = None
             try:
                 jobs_tbl.update_job(job_id, status="done", progress=1.0, message="picker_started")
             except (RuntimeError, ValueError) as e:
-                biz.warn_once(
-                    "⚠️ 非关键异常已忽略：更新任务状态失败（已忽略）。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
+                _warn_http_other(
+                    "⚠️ HTTP 其他目录选择任务状态更新失败：已忽略 done 状态写入失败，目录选择已启动。建议：检查任务表写入状态。",
+                    site="http_other.usecase._run_h_offline_job.offdir_picker.mark_done",
+                    reason="job_status_update_failed",
+                    exc=e,
                     job_id=job_id,
-                    原因=type(e).__name__,
                 )
                 pass
             return
 
+        active_delegate = "cloud115_offline_submit"
         msgs = await handle_cloud115_offline(chat_id=chat_id, urls=list(urls), wp_path_id_override=wp_override, user_id=user_id)
+        active_delegate = None
         try:
             jobs_tbl.update_job(job_id, status="done", progress=1.0, message="done", result={"messages": len(msgs or [])})
         except (RuntimeError, ValueError) as e:
-            biz.warn_once(
-                "⚠️ 非关键异常已忽略：更新任务状态失败（已忽略）。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
+            _warn_http_other(
+                "⚠️ HTTP 其他离线任务完成状态更新失败：已忽略 done 状态写入失败，处理结果仍会展示。建议：检查任务表写入状态。",
+                site="http_other.usecase._run_h_offline_job.mark_done",
+                reason="job_status_update_failed",
+                exc=e,
                 job_id=job_id,
-                原因=type(e).__name__,
             )
             pass
 
@@ -662,7 +782,14 @@ async def _run_h_offline_job(job_id: str) -> None:  # noqa: C901  # modularity: 
                 else:
                     await tg_edit_message_clear_kb(chat_id, message_id, first.text)
             except (RuntimeError, ValueError) as e:
-                biz.detail("编辑消息失败，尝试发送新消息", 聊天ID=chat_id, message_id=message_id, 原因=type(e).__name__)
+                _warn_http_other(
+                    "⚠️ HTTP 其他离线任务结果编辑失败：已回退为发送新消息。建议：检查 Telegram 消息是否仍可编辑。",
+                    site="http_other.usecase._run_h_offline_job.edit_first_result",
+                    reason="edit_message_fallback",
+                    exc=e,
+                    chat_id=chat_id,
+                    message_id=message_id,
+                )
                 await tg_send_message(chat_id, first.text, reply_markup=first.reply_markup)
 
             for m in rest:
@@ -671,18 +798,22 @@ async def _run_h_offline_job(job_id: str) -> None:  # noqa: C901  # modularity: 
                         try:
                             jobs_tbl.update_job(job_id, status="cancelled", message="cancelled_midway")
                         except (RuntimeError, ValueError) as e:
-                            biz.warn_once(
-                                "⚠️ 非关键异常已忽略：更新任务状态失败（已忽略）。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
+                            _warn_http_other(
+                                "⚠️ HTTP 其他离线任务中途取消状态更新失败：已忽略 cancelled 状态写入失败，循环会停止。建议：检查任务表写入状态。",
+                                site="http_other.usecase._run_h_offline_job.mark_cancelled_midway",
+                                reason="job_status_update_failed",
+                                exc=e,
                                 job_id=job_id,
-                                原因=type(e).__name__,
                             )
                             pass
                         break
                 except (RuntimeError, ValueError) as e:
-                    biz.warn_once(
-                        "⚠️ 非关键异常已忽略：检查任务取消状态失败（已忽略）。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
+                    _warn_http_other(
+                        "⚠️ HTTP 其他离线任务中途取消检查失败：已忽略本次检查失败，继续发送剩余消息。建议：检查任务表读取状态。",
+                        site="http_other.usecase._run_h_offline_job.check_cancel_midway",
+                        reason="job_cancel_check_failed",
+                        exc=e,
                         job_id=job_id,
-                        原因=type(e).__name__,
                     )
                     pass
                 await tg_send_message_ret(chat_id, m.text, reply_markup=m.reply_markup)
@@ -691,39 +822,67 @@ async def _run_h_offline_job(job_id: str) -> None:  # noqa: C901  # modularity: 
         try:
             jobs_tbl.update_job(job_id, status="cancelled", progress=1.0, message="cancelled")
         except (RuntimeError, ValueError) as e:
-            biz.warn_once(
-                "⚠️ 非关键异常已忽略：更新任务状态失败（已忽略）。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
+            _warn_http_other(
+                "⚠️ HTTP 其他离线任务取消状态更新失败：已忽略 cancelled 状态写入失败，取消流程继续。建议：检查任务表写入状态。",
+                site="http_other.usecase._run_h_offline_job.cancelled.mark_cancelled",
+                reason="job_status_update_failed",
+                exc=e,
                 job_id=job_id,
-                原因=type(e).__name__,
             )
             pass
         try:
             await tg_edit_message_clear_kb(chat_id, message_id, "✅ 已取消")
         except (RuntimeError, ValueError) as e:
-            biz.warn_once(
-                "⚠️ 非关键异常已忽略：编辑消息失败（已忽略）。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
-                聊天ID=chat_id,
+            _warn_http_other(
+                "⚠️ HTTP 其他离线任务取消消息编辑失败：已忽略本次 UI 更新失败，取消状态不受影响。建议：检查 Telegram 消息编辑权限。",
+                site="http_other.usecase._run_h_offline_job.cancelled.edit_cancelled_message",
+                reason="edit_message_failed",
+                exc=e,
+                chat_id=chat_id,
                 message_id=message_id,
-                原因=type(e).__name__,
             )
             pass
     except Exception as e:
+        if active_delegate == "cloud115_offdir_picker":
+            _warn_http_other(
+                "⚠️ HTTP 其他目录选择委托失败：已标记后台任务失败。建议：检查 cloud115 offdir picker 日志。",
+                site="tg_bot.features.cloud115.offdir_picker.start_offdir_picker",
+                reason="cloud115_offdir_delegate_failed",
+                exc=e,
+                job_id=job_id,
+                chat_id=chat_id,
+                user_id=user_id,
+            )
+        elif active_delegate == "cloud115_offline_submit":
+            _warn_http_other(
+                "⚠️ HTTP 其他离线提交委托失败：已标记后台任务失败。建议：检查 cloud115 offline submit 日志。",
+                site="tg_bot.features.cloud115.offline_submit.handle_cloud115_offline",
+                reason="cloud115_offline_delegate_failed",
+                exc=e,
+                job_id=job_id,
+                chat_id=chat_id,
+                user_id=user_id,
+            )
         try:
             jobs_tbl.update_job(job_id, status="failed", progress=1.0, message=str(e))
         except (RuntimeError, ValueError) as e2:
-            biz.warn_once(
-                "⚠️ 非关键异常已忽略：更新任务状态失败（已忽略）。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
+            _warn_http_other(
+                "⚠️ HTTP 其他离线任务失败状态更新失败：已忽略 failed 状态写入失败，错误提示仍会尝试发送。建议：检查任务表写入状态。",
+                site="http_other.usecase._run_h_offline_job.mark_failed",
+                reason="job_status_update_failed",
+                exc=e2,
                 job_id=job_id,
-                原因=type(e2).__name__,
             )
             pass
         try:
             await tg_edit_message_clear_kb(chat_id, message_id, f"❌ 处理失败: {e}")
         except (RuntimeError, ValueError) as e2:
-            biz.warn_once(
-                "⚠️ 非关键异常已忽略：编辑消息失败（已忽略）。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
-                聊天ID=chat_id,
+            _warn_http_other(
+                "⚠️ HTTP 其他离线任务失败消息编辑失败：已忽略本次 UI 更新失败。建议：检查 Telegram 消息编辑权限。",
+                site="http_other.usecase._run_h_offline_job.edit_failed_message",
+                reason="edit_message_failed",
+                exc=e2,
+                chat_id=chat_id,
                 message_id=message_id,
-                原因=type(e2).__name__,
             )
             pass

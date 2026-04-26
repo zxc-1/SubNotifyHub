@@ -2,9 +2,11 @@ from __future__ import annotations
 
 import re
 import time
+from dataclasses import asdict
 from typing import Any, Dict, List, Optional
 
 from core.cache import TTLCache
+from core.exceptions import build_degraded_context
 from core.logging import get_biz_logger
 
 from .client import candidate_from_mapping, db_cache_key, db_get_json, db_set_json, http_get_json_with_retry
@@ -36,8 +38,39 @@ _VIDEO_SEARCH_EXTS = {
 }
 
 
-def _ignored_warning(detail: str) -> str:
-    return f"⚠️ 非关键异常已忽略：{detail}。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。"
+def _owner_reason(site: str, reason: str) -> str:
+    owner = site.removeprefix("tmdb_match.search.")
+    return f"{owner}:{reason}"
+
+
+def _warn_tmdb_search(
+    message: str,
+    *,
+    site: str,
+    reason: str,
+    exc: BaseException | None = None,
+    exc_info: Any = False,
+    **kwargs: Any,
+) -> None:
+    if exc is not None and exc_info is False:
+        exc_info = True
+    owner_reason = _owner_reason(site, reason)
+    biz.warn_once(
+        message,
+        key=f"tmdb_match.search:{owner_reason}",
+        site=site,
+        reason=owner_reason,
+        degraded=asdict(
+            build_degraded_context(
+                source=site,
+                reason=owner_reason,
+                recovered_by="tmdb_match.search.warn_once",
+                impact_scope="tmdb_match_search",
+            )
+        ),
+        exc_info=exc_info,
+        **kwargs,
+    )
 
 
 def _dedupe_preserving_order(values: list[str]) -> list[str]:
@@ -57,7 +90,17 @@ def _should_pass_year_hint(title: str, year: Optional[int]) -> bool:
     try:
         y = int(year)
     except (ValueError, TypeError) as e:
-        biz.warn_once(_ignored_warning(f"年份转换失败（已忽略） - year={year}, 类型={type(year).__name__}, 原因={type(e).__name__}"))
+        message = (
+            "⚠️ TMDB 搜索年份提示解析失败：已忽略无效年份提示，搜索将继续。"
+            "建议：检查传入 year 类型。"
+            f"year={year}，类型={type(year).__name__}，原因={type(e).__name__}"
+        )
+        _warn_tmdb_search(
+            message,
+            site="tmdb_match.search._should_pass_year_hint.parse_year",
+            reason="year_hint_parse_failed",
+            exc=e,
+        )
         return False
     if y < 1870 or y > 2100:
         return False
@@ -71,6 +114,45 @@ def _should_pass_year_hint(title: str, year: Optional[int]) -> bool:
     if low in _VIDEO_SEARCH_EXTS:
         return False
     return True
+
+
+def _build_typed_search_params(
+    *,
+    api_key: str,
+    title: str,
+    language: str,
+    page: int,
+    pass_year: bool,
+    year: Optional[int],
+    kind: str,
+) -> Dict[str, Any]:
+    params: Dict[str, Any] = {
+        "api_key": api_key,
+        "query": title,
+        "language": language,
+        "page": page,
+    }
+    if pass_year and year is not None:
+        if kind == "movie":
+            params["year"] = int(year)
+        else:
+            params["first_air_date_year"] = int(year)
+    return params
+
+
+def _build_multi_search_params(
+    *,
+    api_key: str,
+    title: str,
+    language: str,
+    page: int,
+) -> Dict[str, Any]:
+    return {
+        "api_key": api_key,
+        "query": title,
+        "language": language,
+        "page": page,
+    }
 
 
 async def search_candidates_via_tmdb(
@@ -117,10 +199,12 @@ async def _search_candidates_typed_via_tmdb(
         try:
             limit = int(max_candidates)
         except (ValueError, TypeError) as e:
-            biz.warn_once(
-                _ignored_warning(
-                    f"max_candidates 转换失败（已忽略） - max_candidates={max_candidates}, 类型={type(max_candidates).__name__}, 原因={type(e).__name__}"
-                )
+            _warn_tmdb_search(
+                "⚠️ TMDB typed 搜索候选数解析失败：已忽略 max_candidates 覆盖值，继续使用默认 limit。"
+                f"建议：检查 max_candidates 类型。max_candidates={max_candidates}，类型={type(max_candidates).__name__}，原因={type(e).__name__}",
+                site="tmdb_match.search._search_candidates_typed_via_tmdb.parse_max_candidates",
+                reason="max_candidates_parse_failed",
+                exc=e,
             )
             pass
 
@@ -153,7 +237,12 @@ async def _search_candidates_typed_via_tmdb(
             if max_pages_cfg > 0:
                 max_pages = min(max_pages, max_pages_cfg)
         except (ValueError, TypeError, AttributeError) as e:
-            biz.warn_once(_ignored_warning(f"TMDB_SEARCH_MAX_PAGES 配置读取失败（已忽略） - 原因={type(e).__name__}"))
+            _warn_tmdb_search(
+                f"⚠️ TMDB typed 搜索页数配置读取失败：已忽略 TMDB_SEARCH_MAX_PAGES 覆盖值，继续使用计算页数。建议：检查配置值类型。原因={type(e).__name__}",
+                site="tmdb_match.search._search_candidates_typed_via_tmdb.read_max_pages_config",
+                reason="max_pages_config_parse_failed",
+                exc=e,
+            )
             pass
 
     primary_lang = str(getattr(s, "TMDB_LANGUAGE", "zh-CN") or "zh-CN").strip() or "zh-CN"
@@ -204,26 +293,20 @@ async def _search_candidates_typed_via_tmdb(
                 _SEARCH_CACHE.set(cache_key, list(out_db), ttl=(ttl_s if out_db else neg_ttl_s))
                 return out_db
     except (ValueError, TypeError, KeyError, AttributeError) as e:
-        biz.warn_once(_ignored_warning(f"数据库缓存读取失败（已忽略） - db_key={db_key}, 原因={type(e).__name__}"))
+        message = (
+            f"⚠️ TMDB typed 搜索数据库缓存读取失败：已忽略 DB cache miss/failure，继续请求远端。建议：检查缓存存储状态。db_key={db_key}，原因={type(e).__name__}"
+        )
+        _warn_tmdb_search(
+            message,
+            site="tmdb_match.search._search_candidates_typed_via_tmdb.read_db_cache",
+            reason="db_cache_read_failed",
+            exc=e,
+        )
         pass
 
     runtime = get_tmdb_match_runtime()
     url = runtime.build_api_url(f"/search/{endpoint}")
     pass_year = _should_pass_year_hint(title, year)
-
-    def _build_params(*, language: str, page: int) -> Dict[str, Any]:
-        params: Dict[str, Any] = {
-            "api_key": api_key,
-            "query": title,
-            "language": language,
-            "page": page,
-        }
-        if pass_year and year is not None:
-            if kind == "movie":
-                params["year"] = int(year)
-            else:
-                params["first_air_date_year"] = int(year)
-        return params
 
     out: List[Candidate] = []
     seen_keys: set[tuple[int, str]] = set()
@@ -237,7 +320,26 @@ async def _search_candidates_typed_via_tmdb(
 
     for language in langs:
         for page in range(1, max_pages + 1):
-            params = _build_params(language=language, page=page)
+            try:
+                params = _build_typed_search_params(
+                    api_key=api_key,
+                    title=title,
+                    language=language,
+                    page=page,
+                    pass_year=pass_year,
+                    year=year,
+                    kind=kind,
+                )
+            except (ValueError, TypeError, KeyError, AttributeError) as e:
+                _warn_tmdb_search(
+                    "⚠️ TMDB typed 搜索参数构建失败：已跳过本次请求，搜索流程继续。建议：检查 title/year/language/page 输入。",
+                    site="tmdb_match.search._search_candidates_typed_via_tmdb.build_params",
+                    reason="build_params_failed",
+                    exc=e,
+                    language=language,
+                    page=page,
+                )
+                continue
             req_i += 1
             biz.detail("· 详细：发送搜索请求", 类型=kind, 语言=language, 页=page)
             status, data, _ = await http_get_json_with_retry(
@@ -277,7 +379,17 @@ async def _search_candidates_typed_via_tmdb(
                     try:
                         y0 = int(date0[:4])
                     except (ValueError, TypeError) as e:
-                        biz.warn_once(_ignored_warning(f"年份提取失败（已忽略） - date0={date0}, 原因={type(e).__name__}"))
+                        message = (
+                            "⚠️ TMDB typed 搜索结果年份提取失败："
+                            "已忽略该候选年份字段，候选仍可参与排序。"
+                            f"建议：检查 TMDB date 字段。date0={date0}，原因={type(e).__name__}"
+                        )
+                        _warn_tmdb_search(
+                            message,
+                            site="tmdb_match.search._search_candidates_typed_via_tmdb.extract_result_year",
+                            reason="result_year_extract_failed",
+                            exc=e,
+                        )
                         y0 = None
 
                 if y0 is None:
@@ -289,7 +401,17 @@ async def _search_candidates_typed_via_tmdb(
                         if m:
                             y0 = int(m.group(1))
                     except (ValueError, TypeError, AttributeError) as e:
-                        biz.warn_once(_ignored_warning(f"标题中年份提取失败（已忽略） - title0={title0}, 原因={type(e).__name__}"))
+                        message = (
+                            "⚠️ TMDB typed 搜索标题年份提取失败："
+                            "已忽略标题内年份兜底，候选仍可参与排序。"
+                            f"建议：检查标题字段。title0={title0}，原因={type(e).__name__}"
+                        )
+                        _warn_tmdb_search(
+                            message,
+                            site="tmdb_match.search._search_candidates_typed_via_tmdb.extract_title_year",
+                            reason="result_title_year_extract_failed",
+                            exc=e,
+                        )
                 rating_raw = it.get("vote_average")
                 try:
                     rating0 = float(rating_raw) if rating_raw is not None else None
@@ -336,9 +458,10 @@ async def _search_candidates_typed_via_tmdb(
         )
     except Exception:
         # 仅日志，不能影响主流程；但不要静默吞掉（便于排查日志系统/字段问题）
-        biz.warn_once(
-            "⚠️ TMDB 搜索详细日志输出失败：已忽略（不影响搜索结果）。",
-            key="tmdb_search:detail_log_fail",
+        _warn_tmdb_search(
+            "⚠️ TMDB typed 搜索详细日志输出失败：已忽略 detail 日志失败，搜索结果不受影响。建议：检查日志字段序列化。",
+            site="tmdb_match.search._search_candidates_typed_via_tmdb.emit_detail_log",
+            reason="detail_log_failed",
             exc_info=True,
         )
 
@@ -346,7 +469,18 @@ async def _search_candidates_typed_via_tmdb(
     try:
         _SEARCH_CACHE.set(cache_key, list(out), ttl=ttl_write)
     except (ValueError, TypeError) as e:
-        biz.warn_once(_ignored_warning(f"缓存设置失败（已忽略） - cache_key={cache_key}, ttl={ttl_write}, 原因={type(e).__name__}"))
+        message = (
+            "⚠️ TMDB typed 搜索内存缓存写入失败："
+            "已忽略 in-memory cache 写入失败，结果仍会返回。"
+            f"建议：检查缓存 key/ttl。cache_key={cache_key}，ttl={ttl_write}，"
+            f"原因={type(e).__name__}"
+        )
+        _warn_tmdb_search(
+            message,
+            site="tmdb_match.search._search_candidates_typed_via_tmdb.write_memory_cache",
+            reason="memory_cache_write_failed",
+            exc=e,
+        )
         pass
     try:
         payload = [
@@ -363,7 +497,18 @@ async def _search_candidates_typed_via_tmdb(
         ]
         await db_set_json(db_key, payload, ttl=ttl_write)
     except (ValueError, TypeError, KeyError, AttributeError) as e:
-        biz.warn_once(_ignored_warning(f"数据库缓存写入失败（已忽略） - db_key={db_key}, ttl={ttl_write}, 原因={type(e).__name__}"))
+        message = (
+            "⚠️ TMDB typed 搜索数据库缓存写入失败："
+            "已忽略 DB cache 写入失败，结果仍会返回。"
+            f"建议：检查缓存存储状态。db_key={db_key}，ttl={ttl_write}，"
+            f"原因={type(e).__name__}"
+        )
+        _warn_tmdb_search(
+            message,
+            site="tmdb_match.search._search_candidates_typed_via_tmdb.write_db_cache",
+            reason="db_cache_write_failed",
+            exc=e,
+        )
         pass
 
     return out
@@ -424,10 +569,12 @@ async def search_candidates_multi_via_tmdb(
         try:
             limit = int(max_candidates)
         except (ValueError, TypeError) as e:
-            biz.warn_once(
-                _ignored_warning(
-                    f"max_candidates 转换失败（已忽略） - max_candidates={max_candidates}, 类型={type(max_candidates).__name__}, 原因={type(e).__name__}"
-                )
+            _warn_tmdb_search(
+                "⚠️ TMDB multi 搜索候选数解析失败：已忽略 max_candidates 覆盖值，继续使用默认 limit。"
+                f"建议：检查 max_candidates 类型。max_candidates={max_candidates}，类型={type(max_candidates).__name__}，原因={type(e).__name__}",
+                site="tmdb_match.search.search_candidates_multi_via_tmdb.parse_max_candidates",
+                reason="max_candidates_parse_failed",
+                exc=e,
             )
             pass
 
@@ -463,7 +610,12 @@ async def search_candidates_multi_via_tmdb(
             if max_pages_cfg > 0:
                 max_pages = min(max_pages, max_pages_cfg)
         except (ValueError, TypeError, AttributeError) as e:
-            biz.warn_once(_ignored_warning(f"TMDB_SEARCH_MAX_PAGES 配置读取失败（已忽略） - 原因={type(e).__name__}"))
+            _warn_tmdb_search(
+                f"⚠️ TMDB multi 搜索页数配置读取失败：已忽略 TMDB_SEARCH_MAX_PAGES 覆盖值，继续使用计算页数。建议：检查配置值类型。原因={type(e).__name__}",
+                site="tmdb_match.search.search_candidates_multi_via_tmdb.read_max_pages_config",
+                reason="max_pages_config_parse_failed",
+                exc=e,
+            )
             pass
 
     primary_lang = str(getattr(s, "TMDB_LANGUAGE", "zh-CN") or "zh-CN").strip() or "zh-CN"
@@ -519,7 +671,15 @@ async def search_candidates_multi_via_tmdb(
                 _SEARCH_CACHE.set(cache_key, list(out_db), ttl=(ttl_s if out_db else neg_ttl_s))
                 return out_db
     except (ValueError, TypeError, KeyError, AttributeError) as e:
-        biz.warn_once(_ignored_warning(f"数据库缓存读取失败（已忽略） - db_key={db_key}, 原因={type(e).__name__}"))
+        message = (
+            f"⚠️ TMDB multi 搜索数据库缓存读取失败：已忽略 DB cache miss/failure，继续请求远端。建议：检查缓存存储状态。db_key={db_key}，原因={type(e).__name__}"
+        )
+        _warn_tmdb_search(
+            message,
+            site="tmdb_match.search.search_candidates_multi_via_tmdb.read_db_cache",
+            reason="db_cache_read_failed",
+            exc=e,
+        )
         pass
 
     client = await get_http_client()
@@ -534,12 +694,23 @@ async def search_candidates_multi_via_tmdb(
 
     for language in langs:
         for page in range(1, max_pages + 1):
-            params = {
-                "api_key": api_key,
-                "query": title,
-                "language": language,
-                "page": page,
-            }
+            try:
+                params = _build_multi_search_params(
+                    api_key=api_key,
+                    title=title,
+                    language=language,
+                    page=page,
+                )
+            except (ValueError, TypeError, KeyError, AttributeError) as e:
+                _warn_tmdb_search(
+                    "⚠️ TMDB multi 搜索参数构建失败：已跳过本次请求，搜索流程继续。建议：检查 title/language/page 输入。",
+                    site="tmdb_match.search.search_candidates_multi_via_tmdb.build_params",
+                    reason="build_params_failed",
+                    exc=e,
+                    language=language,
+                    page=page,
+                )
+                continue
             req_i += 1
             biz.detail("· 详细：发送搜索请求", 类型="multi", 语言=language, 页=page)
             status, data, _ = await http_get_json_with_retry(
@@ -582,7 +753,17 @@ async def search_candidates_multi_via_tmdb(
                     try:
                         y0 = int(date0[:4])
                     except (ValueError, TypeError) as e:
-                        biz.warn_once(_ignored_warning(f"年份提取失败（已忽略） - date0={date0}, 原因={type(e).__name__}"))
+                        message = (
+                            "⚠️ TMDB multi 搜索结果年份提取失败："
+                            "已忽略该候选年份字段，候选仍可参与排序。"
+                            f"建议：检查 TMDB date 字段。date0={date0}，原因={type(e).__name__}"
+                        )
+                        _warn_tmdb_search(
+                            message,
+                            site="tmdb_match.search.search_candidates_multi_via_tmdb.extract_result_year",
+                            reason="result_year_extract_failed",
+                            exc=e,
+                        )
                         y0 = None
 
                 if y0 is None:
@@ -594,7 +775,17 @@ async def search_candidates_multi_via_tmdb(
                         if m:
                             y0 = int(m.group(1))
                     except (ValueError, TypeError, AttributeError) as e:
-                        biz.warn_once(_ignored_warning(f"标题中年份提取失败（已忽略） - title0={title0}, 原因={type(e).__name__}"))
+                        message = (
+                            "⚠️ TMDB multi 搜索标题年份提取失败："
+                            "已忽略标题内年份兜底，候选仍可参与排序。"
+                            f"建议：检查标题字段。title0={title0}，原因={type(e).__name__}"
+                        )
+                        _warn_tmdb_search(
+                            message,
+                            site="tmdb_match.search.search_candidates_multi_via_tmdb.extract_title_year",
+                            reason="result_title_year_extract_failed",
+                            exc=e,
+                        )
                         pass
 
                 # NOTE: TMDB /search/multi does not accept a TV year parameter
@@ -652,10 +843,10 @@ async def search_candidates_multi_via_tmdb(
             duration_ms=int((time.perf_counter() - t0) * 1000),
         )
     except Exception:
-        biz.warn_once(
-            "⚠️ 已忽略异常并继续执行：_build_params 内部发生异常，已降级继续（不影响主流程）。建议：如频繁出现请检查该函数实现或上游输入，并结合日志堆栈定位。",
-            key="ignored:_build_params",
-            site="_build_params",
+        _warn_tmdb_search(
+            "⚠️ TMDB multi 搜索详细日志输出失败：已忽略 detail 日志失败，搜索结果不受影响。建议：检查日志字段序列化。",
+            site="tmdb_match.search.search_candidates_multi_via_tmdb.emit_detail_log",
+            reason="detail_log_failed",
             exc_info=True,
         )
         pass
@@ -664,7 +855,18 @@ async def search_candidates_multi_via_tmdb(
     try:
         _SEARCH_CACHE.set(cache_key, list(out), ttl=ttl_write)
     except (ValueError, TypeError) as e:
-        biz.warn_once(_ignored_warning(f"缓存设置失败（已忽略） - cache_key={cache_key}, ttl={ttl_write}, 原因={type(e).__name__}"))
+        message = (
+            "⚠️ TMDB multi 搜索内存缓存写入失败："
+            "已忽略 in-memory cache 写入失败，结果仍会返回。"
+            f"建议：检查缓存 key/ttl。cache_key={cache_key}，ttl={ttl_write}，"
+            f"原因={type(e).__name__}"
+        )
+        _warn_tmdb_search(
+            message,
+            site="tmdb_match.search.search_candidates_multi_via_tmdb.write_memory_cache",
+            reason="memory_cache_write_failed",
+            exc=e,
+        )
         pass
     try:
         payload = [
@@ -681,7 +883,18 @@ async def search_candidates_multi_via_tmdb(
         ]
         await db_set_json(db_key, payload, ttl=ttl_write)
     except (ValueError, TypeError, KeyError, AttributeError) as e:
-        biz.warn_once(_ignored_warning(f"数据库缓存写入失败（已忽略） - db_key={db_key}, ttl={ttl_write}, 原因={type(e).__name__}"))
+        message = (
+            "⚠️ TMDB multi 搜索数据库缓存写入失败："
+            "已忽略 DB cache 写入失败，结果仍会返回。"
+            f"建议：检查缓存存储状态。db_key={db_key}，ttl={ttl_write}，"
+            f"原因={type(e).__name__}"
+        )
+        _warn_tmdb_search(
+            message,
+            site="tmdb_match.search.search_candidates_multi_via_tmdb.write_db_cache",
+            reason="db_cache_write_failed",
+            exc=e,
+        )
         pass
 
     return out
