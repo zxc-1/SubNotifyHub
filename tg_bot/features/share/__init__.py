@@ -69,6 +69,7 @@ async def handle_share_without_tmdb(
     hint_text_raw: Optional[str] = None,
     season_hint: Optional[int] = None,
     edit_message_id: Optional[int] = None,
+    share_submit_gateway: Any | None = None,
 ) -> None:
     return await _resolve_module().handle_share_without_tmdb(
         chat_id,
@@ -78,6 +79,7 @@ async def handle_share_without_tmdb(
         hint_text_raw=hint_text_raw,
         season_hint=season_hint,
         edit_message_id=edit_message_id,
+        share_submit_gateway=share_submit_gateway,
     )
 
 

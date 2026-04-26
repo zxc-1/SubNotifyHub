@@ -129,4 +129,4 @@ def test_broad_exception_baseline_entries_have_reason_coverage() -> None:
 
 def test_ci_contract_step_runs_broad_exception_baseline() -> None:
     content = Path(".github/workflows/ci.yml").read_text(encoding="utf-8")
-    assert "tests/contract/test_no_broad_exception_outside_boundaries.py" in content
+    assert "from tools.guardrail_manifest import CONTRACT_GUARDRAIL_TESTS" in content

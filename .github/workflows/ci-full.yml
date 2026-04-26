@@ -46,6 +46,12 @@ jobs:
         run: |
           set -euo pipefail
 
+          _emit_integration_targets() {
+            local lane="$1"
+            local integration_pythonpath="${PYTHONPATH:-.}"
+            PYTHONPATH="${integration_pythonpath}:." python -m tools.runtime_policy_targets emit-integration-targets "$lane" | tr '\n' ' ' | sed 's/[[:space:]]*$//'
+          }
+
           # workflow_dispatch: default to "broad" unless force_full=false and no diff base exists
           if [[ "${GITHUB_EVENT_NAME}" == "workflow_dispatch" ]]; then
             echo "docs_only=false" >> "$GITHUB_OUTPUT"
@@ -57,7 +63,7 @@ jobs:
             echo "run_contract=true" >> "$GITHUB_OUTPUT"
             echo "run_property=true" >> "$GITHUB_OUTPUT"
             echo "unit_pytest_targets=tests/unit" >> "$GITHUB_OUTPUT"
-            echo "integration_pytest_targets=tests/integration" >> "$GITHUB_OUTPUT"
+            echo "integration_pytest_targets=$(_emit_integration_targets main_full)" >> "$GITHUB_OUTPUT"
             echo "contract_pytest_targets=tests/contract" >> "$GITHUB_OUTPUT"
             echo "property_pytest_targets=tests/property" >> "$GITHUB_OUTPUT"
             exit 0
@@ -83,7 +89,7 @@ jobs:
             echo "run_contract=true" >> "$GITHUB_OUTPUT"
             echo "run_property=true" >> "$GITHUB_OUTPUT"
             echo "unit_pytest_targets=tests/unit" >> "$GITHUB_OUTPUT"
-            echo "integration_pytest_targets=tests/integration" >> "$GITHUB_OUTPUT"
+            echo "integration_pytest_targets=$(_emit_integration_targets main_full)" >> "$GITHUB_OUTPUT"
             echo "contract_pytest_targets=tests/contract" >> "$GITHUB_OUTPUT"
             echo "property_pytest_targets=tests/property" >> "$GITHUB_OUTPUT"
             exit 0
@@ -274,7 +280,9 @@ jobs:
           fi
 
           if [[ "$run_integration" == "true" ]]; then
-            integration_pytest_targets+=(tests/integration)
+            lane_pythonpath="${PYTHONPATH:-.}"
+            mapfile -t lane_integration_targets < <(PYTHONPATH="${lane_pythonpath}:." python -m tools.runtime_policy_targets emit-integration-targets main_full)
+            integration_pytest_targets+=("${lane_integration_targets[@]}")
           fi
 
           if [[ "$run_contract" == "true" ]]; then
@@ -337,7 +345,8 @@ jobs:
       - name: Pyright (type gate)
         run: |
           npm ci
-          npx pyright
+          PYTHONPATH=. python -m tools.typecheck_targets run-pyright phase1
+          PYTHONPATH=. python -m tools.typecheck_targets run-pyright phase2
 
   tests:
     name: tests / targeted

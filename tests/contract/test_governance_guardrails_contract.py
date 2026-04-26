@@ -1,12 +1,16 @@
 from __future__ import annotations
 
+import importlib
 import re
 from pathlib import Path
 from typing import Any
 
 import yaml
 
-from tools.guardrail_targets import STRICT_HOTSPOT_PATHS
+from tests.contract.test_engineering_guardrails_rollout_contract import (
+    _extract_changes_job_detect_script,
+    _run_detect_step_for_changed_files,
+)
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 
@@ -22,6 +26,10 @@ REAL_HEAT_HOTSPOTS = [
     "core/logging/logging_setup.py",
     "services/dedup/factory.py",
 ]
+
+
+def _guardrail_manifest_module():
+    return importlib.import_module("tools.guardrail_manifest")
 
 
 def _read(path: Path) -> str:
@@ -114,21 +122,30 @@ def test_strict_hotspot_machine_truth_source_is_shared_by_ci_and_precommit() -> 
     assert "args" not in strict_hook
 
 
-def test_governance_ledger_strict_hotspot_bundle_exactly_matches_shared_registry() -> None:
-    ledger_paths = _ledger_strict_hotspot_paths()
+def test_governance_ledger_declares_strict_hotspot_registry_ownership() -> None:
+    section = _markdown_section(_read(GOVERNANCE_LEDGER), "## strict hotspot bundle")
 
-    assert len(ledger_paths) == len(STRICT_HOTSPOT_PATHS)
-    assert set(ledger_paths) == set(STRICT_HOTSPOT_PATHS)
+    assert "tools/guardrail_manifest.py::STRICT_HOTSPOT_PATHS" in section
+    assert "owner" in section
+    assert "CI" in section
+    assert "pre-commit" in section
+    assert "contract" in section
+    assert "不再要求 docs 保存路径副本" in section
+    assert not _ledger_strict_hotspot_paths()
 
 
-def test_ci_strategy_mentions_every_shared_strict_hotspot_path() -> None:
-    content = _read(CI_DOC)
-    missing = [path for path in STRICT_HOTSPOT_PATHS if path not in content]
-    assert not missing, f"docs/CI_LAYERED_STRATEGY.md 缺少 strict hotspot 路径: {missing}"
+def test_ci_strategy_points_strict_hotspot_docs_to_shared_registry() -> None:
+    section = _markdown_section(_read(CI_DOC), "## 本地热点治理")
+
+    assert "tools/guardrail_manifest.py::STRICT_HOTSPOT_PATHS" in section
+    assert "registry" in section
+    assert "owner scope" in section
+    assert "不能另存路径副本" in section
 
 
 def test_real_heat_hotspots_are_synced_across_guardrail_surfaces() -> None:
-    missing_in_registry = [path for path in REAL_HEAT_HOTSPOTS if path not in STRICT_HOTSPOT_PATHS]
+    strict_hotspot_paths = _guardrail_manifest_module().STRICT_HOTSPOT_PATHS
+    missing_in_registry = [path for path in REAL_HEAT_HOTSPOTS if path not in strict_hotspot_paths]
     assert not missing_in_registry, f"共享 strict hotspot registry 缺少真实热区路径: {missing_in_registry}"
 
     ci_doc_section = _markdown_section(_read(CI_DOC), "## 三期对齐锁门")
@@ -139,8 +156,8 @@ def test_real_heat_hotspots_are_synced_across_guardrail_surfaces() -> None:
     }
 
     for label, content in sources.items():
-        missing = [path for path in REAL_HEAT_HOTSPOTS if path not in content]
-        assert not missing, f"{label} 缺少真实热区热点路径: {missing}"
+        assert "registry" in content or "tools/guardrail_manifest.py::STRICT_HOTSPOT_PATHS" in content, label
+        assert "owner" in content or "真实热区补锁" in content, label
 
 
 def test_exception_doc_explains_git_baseline_anomaly_fallback() -> None:
@@ -163,7 +180,7 @@ def test_ci_strategy_declares_single_active_layering_truth_source() -> None:
     required_markers = [
         "check_layering.py is the only active merge gate.",
         "check_layering_imports.py stays offline until its rules match the live gate.",
-        "tests/contract/test_no_broad_exception_outside_boundaries.py",
+        "broad-exception",
         "tools/baselines/broad_exception_paths.txt",
         "docs-only PR 仍按现有策略跳过",
     ]
@@ -175,19 +192,93 @@ def test_ci_strategy_declares_single_active_layering_truth_source() -> None:
 def test_broad_exception_truth_source_changes_are_classified_for_guardrail_jobs() -> None:
     workflow = _load_ci_workflow()
     changes_job = _job(workflow, "changes")
-    detect_step = _step_by_id(changes_job, "detect")
 
     assert "guardrail_truth_sources" in changes_job["outputs"]
 
-    run_script = detect_step["run"]
-    required_markers = [
-        'echo "guardrail_truth_sources=false" >> "$GITHUB_OUTPUT"',
-        "tools/baselines/broad_exception_paths.txt",
-        "guardrail_truth_sources=true",
-    ]
+    result, outputs = _run_detect_step_for_changed_files(
+        {
+            "tools/baselines/broad_exception_paths.txt": ("old\n", "new\n"),
+        }
+    )
 
-    missing = [marker for marker in required_markers if marker not in run_script]
-    assert not missing, f"CI changed-file 分类没有把 broad-exception 真相源接进 guardrail 输出: {missing}"
+    assert result.returncode == 0, result.stderr or result.stdout
+    assert outputs["baseline_surface"] == "true"
+    assert outputs["guardrail_truth_sources"] == "true"
+
+
+def test_ci_detect_step_uses_guardrail_targets_classify_changes_cli() -> None:
+    result, outputs = _run_detect_step_for_changed_files(
+        {
+            ".github/workflows/ci.yml": ("name: old\n", "name: new\n"),
+        }
+    )
+
+    assert result.returncode == 0, result.stderr or result.stdout
+    assert outputs["workflow_surface"] == "true"
+    assert outputs["guardrail_truth_sources"] == "true"
+    detect_script = _extract_changes_job_detect_script(CI_WORKFLOW.read_text(encoding="utf-8"))
+    assert "python -m tools.guardrail_targets classify-changes" in detect_script
+    assert '--write-github-output "$GITHUB_OUTPUT"' in detect_script
+    assert "_legacy_detect_changes_for_shadow_compare" not in detect_script
+    assert "guardrail-classify-shadow=" not in detect_script
+
+
+def test_ci_detect_step_finishes_single_truth_source_cutover() -> None:
+    result, outputs = _run_detect_step_for_changed_files(
+        {
+            "docs/CI_LAYERED_STRATEGY.md": (
+                "旧文档\n",
+                "旧文档\n## 当前工程门禁分类词表与累积验证\n",
+            ),
+        }
+    )
+
+    assert result.returncode == 0, result.stderr or result.stdout
+    assert outputs["guardrail_truth_sources"] == "true"
+    workflow_text = CI_WORKFLOW.read_text(encoding="utf-8")
+    assert "_legacy_detect_changes_for_shadow_compare" not in workflow_text
+    assert "guardrail-classify-shadow=" not in workflow_text
+    assert "shadow_match" not in workflow_text
+
+
+def test_ci_detect_step_does_not_hand_write_formal_outputs_in_shell() -> None:
+    workflow_text = CI_WORKFLOW.read_text(encoding="utf-8")
+    detect_script = _extract_changes_job_detect_script(workflow_text)
+
+    assert '--write-github-output "$GITHUB_OUTPUT"' in detect_script
+    assert 'echo "workflow_surface=' not in detect_script
+    assert 'echo "guardrail_truth_sources=' not in detect_script
+
+
+def test_pr_gate_contract_step_includes_truth_source_rollout_contract() -> None:
+    contract_guardrail_tests = _guardrail_manifest_module().CONTRACT_GUARDRAIL_TESTS
+    workflow_text = CI_WORKFLOW.read_text(encoding="utf-8")
+    assert "tests/contract/test_guardrail_truth_source_rollout_contract.py" in contract_guardrail_tests
+    assert "CONTRACT_GUARDRAIL_TESTS" in workflow_text
+
+
+def test_pr_gate_contract_step_consumes_manifest_contract_bundle() -> None:
+    contract_guardrail_tests = _guardrail_manifest_module().CONTRACT_GUARDRAIL_TESTS
+    run_script = _named_step(
+        _job(_load_ci_workflow(), "tests_fast"),
+        "Run contract guardrail tests (PR gate)",
+    )["run"]
+    assert "Run contract guardrail tests (PR gate)" in CI_WORKFLOW.read_text(encoding="utf-8")
+    assert "from tools.guardrail_manifest import CONTRACT_GUARDRAIL_TESTS" in run_script
+    assert "mapfile -t guardrail_contract_targets" in run_script
+    assert 'for target in "${guardrail_contract_targets[@]}"; do' in run_script
+    assert 'args+=("$target")' in run_script
+
+    for target in contract_guardrail_tests:
+        assert target not in run_script, f"manifest-owned target 仍被 workflow 手抄: {target}"
+
+    extras = (
+        "tests/contract/test_plan3_alignment_contract.py",
+        "tests/contract/test_engineering_guardrails_rollout_contract.py",
+        "tests/contract/test_governance_phase_d_contract.py",
+    )
+    for target in extras:
+        assert target in run_script, f"workflow 缺少显式 extra contract target: {target}"
 
 
 def test_tests_fast_job_stays_reachable_for_baseline_only_guardrail_changes() -> None:

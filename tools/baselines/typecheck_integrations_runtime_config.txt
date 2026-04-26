@@ -1,0 +1,20 @@
+{
+  "cluster": "runtime_config",
+  "fingerprints": [
+    {
+      "code": "arg-type",
+      "message": "Argument \"retry_backoff\" to \"Cloud115RuntimeConfig\" has incompatible type \"tuple[float, ...]\"; expected \"tuple[float, float]\"",
+      "path": "integrations/cloud115/runtime_config.py"
+    },
+    {
+      "code": "arg-type",
+      "message": "Argument \"retry_backoff\" to \"TmdbMatchRuntimeConfig\" has incompatible type \"tuple[float, ...]\"; expected \"tuple[float, float]\"",
+      "path": "integrations/tmdb_match/runtime_config.py"
+    }
+  ],
+  "phase": "phase3",
+  "scope": [
+    "integrations/cloud115/runtime_config.py",
+    "integrations/tmdb_match/runtime_config.py"
+  ]
+}

@@ -1,14 +1,18 @@
 from __future__ import annotations
 
+import importlib
 import os
 import shlex
 import subprocess
+import sys
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any
 
 import pytest
 import yaml
+
+from tools.runtime_policy_targets import iter_integration_targets_for_lane
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 CI_WORKFLOW = PROJECT_ROOT / ".github" / "workflows" / "ci.yml"
@@ -30,11 +34,9 @@ CI_BASELINE_TRUTH_SOURCE_LINE = (
     "若本地 Git 基线异常或命中条件不确定，必须做显式验证。"
 )
 CI_CONTRACT_GUARDRAIL_LINE = (
-    "- `Run contract guardrail tests (PR gate)` 需要显式覆盖 "
-    "`tests/contract/test_governance_guardrails_contract.py`、"
-    "`tests/contract/test_hotspot_guardrails_phase2_contract.py`、"
-    "`tests/contract/test_no_broad_exception_outside_boundaries.py`，"
-    "把治理护栏同步和 broad-exception baseline 一起锁进现行 PR gate。"
+    "- `Run contract guardrail tests (PR gate)` 的文件清单由 workflow 消费、由 "
+    "`tools/guardrail_manifest.py::CONTRACT_GUARDRAIL_TESTS` 作为 machine manifest 校验，"
+    "不在本文档重复维护；本文档只说明 active gate 的职责、累计验证规则、回退边界与 ownership。"
 )
 CI_CLASSIFICATION_SECTION_HEADING = "### 当前分类词表与累积验证规则"
 CI_GUARDRAIL_VOCAB_LINE = (
@@ -52,9 +54,7 @@ GOVERNANCE_ACTIVE_MERGE_GATE_LINE = (
     "- 当前 active merge gate 仍是 strict hotspot bundle、复杂度门禁、分层门禁、静默吞异常门、broad-exception contract 和热点同步 contract。"
 )
 GOVERNANCE_MACHINE_TRUTH_SOURCE_LINE = (
-    "- `tests/contract/test_no_broad_exception_outside_boundaries.py` 与 "
-    "`tools/baselines/broad_exception_paths.txt` 仍是 broad-exception 的机器真相源，"
-    "且该 contract 已进入 PR gate。"
+    "- broad-exception contract bundle 与 `tools/baselines/broad_exception_paths.txt` 仍是 broad-exception 的机器真相源，且该 bundle 已进入 PR gate。"
 )
 GOVERNANCE_BASELINE_TRUTH_SOURCE_LINE = (
     "- `tools/baselines/broad_exception_paths.txt` 属于 guardrail truth source；"
@@ -62,10 +62,7 @@ GOVERNANCE_BASELINE_TRUTH_SOURCE_LINE = (
     "guardrail step 也必须照常运行。"
 )
 GOVERNANCE_CONTRACT_STEP_LINE = (
-    "- 现行 PR gate 的 CI contract step 必须显式运行 "
-    "`test_governance_guardrails_contract.py`、"
-    "`test_hotspot_guardrails_phase2_contract.py`、"
-    "`tests/contract/test_no_broad_exception_outside_boundaries.py`。"
+    "- 现行 PR gate 的 CI contract step 必须运行 guardrail contract bundle；具体文件清单由 workflow 和 contract 自身维护，台账不再复制。"
 )
 GOVERNANCE_CLASSIFICATION_SECTION_HEADING = "## 当前工程门禁分类词表与累积验证"
 GOVERNANCE_GUARDRAIL_VOCAB_LINE = (
@@ -89,7 +86,8 @@ GOVERNANCE_LEGACY_PYTHON_OR_CI_FILES_RULE_LINE = (
 )
 MAIN_FULL_SUITE_ROUTING_LINE = (
     "- `tests-only` 场景会按 suite 粒度路由：只改 `tests/unit/*` 跑 unit，"
-    "只改 `tests/integration/*` 跑 integration，只改 `tests/contract/*` 跑 contract，"
+    "只改 `tests/integration/*` 跑 `main_full` lane 的显式 integration target，"
+    "只改 `tests/contract/*` 跑 contract，"
     "只改 `tests/property/*` 跑 property。"
 )
 MAIN_FULL_ROOT_LEVEL_TESTS_LINE = "- 根级 `tests/*.py` 默认按 unit 文件直跑；根级 `tests/test_*properties*.py` 按 property 文件直跑。"
@@ -151,11 +149,8 @@ GOVERNANCE_SCAN_EXPLICIT_PATHS_LINE = "- 对静默异常扫描使用 `PYTHONPATH
 GOVERNANCE_STRICT_HOTSPOT_COMMAND_LINE = "- 运行 strict hotspot `PYTHONPATH=. .venv/bin/python -m tools.check_modularity --paths ...`。"
 GOVERNANCE_WORKFLOW_PRECOMMIT_SMOKE_LINE = (
     "- 命中 `workflow-only`、`pre-commit-only`，或出现 `Git 基线异常` / `本地环境异常` 时，"
-    "最低 smoke 至少要显式执行 `PYTHONPATH=. .venv/bin/python -m "
-    "tools.check_layering --baseline tools/baselines/check_layering.txt`、"
-    "`PYTHONPATH=. .venv/bin/python -m tools.check_modularity --paths "
-    "services/tgbot/usecases.py`、`PYTHONPATH=. .venv/bin/python -m "
-    "tools.scan_swallowed_exceptions --brief --paths services/crawler/usecases.py`，"
+    "最低 smoke 至少要显式执行 repo-local layering、modularity 与 swallowed-exception smoke；"
+    "具体路径由对应 registry 或显式 owner scope 提供，"
     "并验证 `.venv/bin/pre-commit run check-layering-baseline --all-files` 可达。"
 )
 EXCEPTION_LOCAL_ENV_SECTION_HEADING = "### 本地环境异常与 repo-local fallback"
@@ -168,9 +163,8 @@ EXCEPTION_FALLBACK_BOUNDARY_LINE = (
 )
 GOVERNANCE_SMOKE_EXPECTED_LINE = (
     "- 命中 `workflow-only`、`pre-commit-only`，或出现 `Git 基线异常` / `本地环境异常` 时，"
-    f"最低 smoke 至少要显式执行 `{CHECK_LAYERING_BASELINE_COMMAND}`、"
-    f"`{CHECK_MODULARITY_STAGED_COMMAND} services/tgbot/usecases.py`、"
-    f"`{SCAN_SWALLOWED_EXCEPTIONS_STAGED_COMMAND} services/crawler/usecases.py`，"
+    "最低 smoke 至少要显式执行 repo-local layering、modularity 与 swallowed-exception smoke；"
+    "具体路径由对应 registry 或显式 owner scope 提供，"
     "并验证 `.venv/bin/pre-commit run check-layering-baseline --all-files` 可达。"
 )
 GOVERNANCE_SCAN_CHANGED_ONLY_EXPECTED_LINE = f"- 可以使用 `{SCAN_SWALLOWED_EXCEPTIONS_BASE_COMMAND} --changed-only --brief`。"
@@ -439,6 +433,11 @@ def _detect_run_script() -> str:
     return _detect_step(_load_yaml(CI_WORKFLOW))["run"]
 
 
+def _extract_changes_job_detect_script(workflow_text: str) -> str:
+    workflow = yaml.safe_load(workflow_text)
+    return _detect_step(workflow)["run"]
+
+
 def _ci_full_detect_run_script() -> str:
     return _detect_step(_load_yaml(CI_FULL_WORKFLOW))["run"]
 
@@ -572,6 +571,8 @@ def _run_detect_step_for_changed_files(
             {
                 "GITHUB_EVENT_NAME": "pull_request",
                 "GITHUB_OUTPUT": str(output_file),
+                "PATH": f"{Path(sys.executable).parent}{os.pathsep}{env.get('PATH', '')}",
+                "PYTHONPATH": str(PROJECT_ROOT),
             }
         )
         result = subprocess.run(
@@ -633,6 +634,8 @@ def _run_ci_full_detect_step_for_changed_files(
             {
                 "GITHUB_EVENT_NAME": "push",
                 "GITHUB_OUTPUT": str(output_file),
+                "PATH": f"{Path(sys.executable).parent}{os.pathsep}{env.get('PATH', '')}",
+                "PYTHONPATH": str(PROJECT_ROOT),
             }
         )
         result = subprocess.run(
@@ -692,6 +695,8 @@ def _run_ci_full_detect_and_build_steps_for_changed_files(
             {
                 "GITHUB_EVENT_NAME": "push",
                 "GITHUB_OUTPUT": str(detect_output_file),
+                "PATH": f"{Path(sys.executable).parent}{os.pathsep}{detect_env.get('PATH', '')}",
+                "PYTHONPATH": str(PROJECT_ROOT),
             }
         )
         detect_result = subprocess.run(
@@ -712,6 +717,8 @@ def _run_ci_full_detect_and_build_steps_for_changed_files(
             {
                 "FORCE_FULL": "false",
                 "GITHUB_OUTPUT": str(plan_output_file),
+                "PATH": f"{Path(sys.executable).parent}{os.pathsep}{plan_env.get('PATH', '')}",
+                "PYTHONPATH": str(PROJECT_ROOT),
             }
         )
         plan_result = subprocess.run(
@@ -786,7 +793,7 @@ CI_FULL_TESTS_ONLY_ROUTING_CASES = [
             "run_contract": "false",
             "run_property": "false",
         },
-        ["tests/integration"],
+        list(iter_integration_targets_for_lane("main_full")),
         id="integration-suite-only",
     ),
     pytest.param(
@@ -874,7 +881,7 @@ CI_FULL_BUILD_COMMAND_EDGE_CASES = [
         [
             "tests/unit",
             "tests/test_crawler_state_contract.py",
-            "tests/integration",
+            *list(iter_integration_targets_for_lane("main_full")),
             "tests/contract",
             "tests/property",
         ],
@@ -901,7 +908,7 @@ CI_FULL_BUILD_COMMAND_EDGE_CASES = [
         },
         [
             "tests/unit",
-            "tests/integration",
+            *list(iter_integration_targets_for_lane("main_full")),
             "tests/contract",
             "tests/property",
             "tests/test_api_response_properties.py",
@@ -921,7 +928,7 @@ CI_FULL_BUILD_COMMAND_EDGE_CASES = [
             "run_contract": "true",
             "run_property": "true",
         },
-        ["tests/unit", "tests/integration", "tests/contract", "tests/property"],
+        ["tests/unit", *list(iter_integration_targets_for_lane("main_full")), "tests/contract", "tests/property"],
         ["tests/conftest.py"],
         id="helper-only-conftest-falls-back-to-broad-suite",
     ),
@@ -937,7 +944,7 @@ CI_FULL_BUILD_COMMAND_EDGE_CASES = [
             "run_contract": "true",
             "run_property": "true",
         },
-        ["tests/unit", "tests/integration", "tests/contract", "tests/property"],
+        ["tests/unit", *list(iter_integration_targets_for_lane("main_full")), "tests/contract", "tests/property"],
         ["tests/__init__.py"],
         id="helper-only-package-init-falls-back-to-broad-suite",
     ),
@@ -953,7 +960,7 @@ CI_FULL_BUILD_COMMAND_EDGE_CASES = [
             "run_contract": "true",
             "run_property": "true",
         },
-        ["tests/unit", "tests/integration", "tests/contract", "tests/property"],
+        ["tests/unit", *list(iter_integration_targets_for_lane("main_full")), "tests/contract", "tests/property"],
         ["tests/snapshot_utils.py"],
         id="helper-only-snapshot-utils-falls-back-to-broad-suite",
     ),
@@ -1184,3 +1191,57 @@ def test_ci_strategy_publishes_main_full_suite_routing_contract() -> None:
 def test_governance_ledger_does_not_publish_legacy_python_or_ci_files_rule() -> None:
     content = _read(GOVERNANCE_LEDGER)
     assert GOVERNANCE_LEGACY_PYTHON_OR_CI_FILES_RULE_LINE not in content
+
+
+def test_ci_detect_step_uses_guardrail_targets_classify_changes_cli() -> None:
+    result, outputs = _run_detect_step_for_changed_files(
+        {
+            ".github/workflows/ci.yml": ("name: old\n", "name: new\n"),
+        }
+    )
+
+    assert result.returncode == 0, result.stderr or result.stdout
+    assert outputs["workflow_surface"] == "true"
+    assert outputs["guardrail_truth_sources"] == "true"
+    detect_script = _extract_changes_job_detect_script(CI_WORKFLOW.read_text(encoding="utf-8"))
+    assert "python -m tools.guardrail_targets classify-changes" in detect_script
+    assert '--write-github-output "$GITHUB_OUTPUT"' in detect_script
+    assert "_legacy_detect_changes_for_shadow_compare" not in detect_script
+    assert "guardrail-classify-shadow=" not in detect_script
+
+
+def test_ci_detect_step_finishes_single_truth_source_cutover() -> None:
+    result, outputs = _run_detect_step_for_changed_files(
+        {
+            "docs/CI_LAYERED_STRATEGY.md": (
+                "旧文档\n",
+                "旧文档\n## 当前工程门禁分类词表与累积验证\n",
+            ),
+        }
+    )
+
+    assert result.returncode == 0, result.stderr or result.stdout
+    assert outputs["guardrail_truth_sources"] == "true"
+    workflow_text = CI_WORKFLOW.read_text(encoding="utf-8")
+    assert "_legacy_detect_changes_for_shadow_compare" not in workflow_text
+    assert "guardrail-classify-shadow=" not in workflow_text
+    assert "shadow_match" not in workflow_text
+
+
+def test_ci_detect_step_does_not_hand_write_formal_outputs_in_shell() -> None:
+    workflow_text = CI_WORKFLOW.read_text(encoding="utf-8")
+    detect_script = _extract_changes_job_detect_script(workflow_text)
+
+    assert '--write-github-output "$GITHUB_OUTPUT"' in detect_script
+    assert 'echo "workflow_surface=' not in detect_script
+    assert 'echo "guardrail_truth_sources=' not in detect_script
+
+
+def test_pr_gate_contract_step_includes_truth_source_rollout_contract() -> None:
+    contract_guardrail_tests = importlib.import_module("tools.guardrail_manifest").CONTRACT_GUARDRAIL_TESTS
+    run_script = _named_step(
+        _job(_load_yaml(CI_WORKFLOW), "tests_fast"),
+        "Run contract guardrail tests (PR gate)",
+    )["run"]
+    assert "tests/contract/test_guardrail_truth_source_rollout_contract.py" in contract_guardrail_tests
+    assert "from tools.guardrail_manifest import CONTRACT_GUARDRAIL_TESTS" in run_script

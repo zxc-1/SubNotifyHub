@@ -3,12 +3,22 @@ from __future__ import annotations
 import time
 import uuid
 from dataclasses import dataclass
-from importlib import import_module
 from typing import Any, Dict, Optional
 
 from core.logging import get_biz_logger
 from core.stage_timer import StageTimer
 from ports.tg_bot_api import tg_send_message
+from tg_bot.app.handlers_cloud115 import run_cloud115_offline_submit
+from tg_bot.app.handlers_share import handle_plain_text_pending_password, prepare_pending_password_assist, run_share_urls
+from tg_bot.app.parse_urls import resolve_telegra_and_normalize_url_sets as _resolve_telegra_and_normalize_url_sets_owner
+from tg_bot.app.type_decision import summarize_action_types as _summarize_action_types_owner
+from tg_bot.app.url_handler_registry import build_url_handlers as _build_url_handlers_owner
+from tg_bot.app.url_handler_registry import dispatch_and_consume_urls as _dispatch_and_consume_urls_owner
+from tg_bot.common.bg_tasks import spawn_bg_task as _spawn_bg_task_owner
+from tg_bot.common.progress import TgProgressMessage
+from tg_bot.features.hdhive.handlers import handle_hdhive_link
+from tg_bot.features.share.callbacks import build_share_entry_trace
+from tg_bot.features.type_hub.type_hub_usecase import send_type_hub_summary
 
 biz = get_biz_logger(__name__)
 
@@ -24,82 +34,24 @@ __all__ = [
 ]
 
 
-def _handlers_share_module():
-    return import_module("tg_bot.app.handlers_share")
-
-
-def _handlers_cloud115_module():
-    return import_module("tg_bot.app.handlers_cloud115")
-
-
-def _share_callbacks_module():
-    return import_module("tg_bot.features.share.callbacks")
-
-
-def _hdhive_handlers_module():
-    return import_module("tg_bot.features.hdhive.handlers")
-
-
-def _type_hub_usecase_module():
-    return import_module("tg_bot.features.type_hub.type_hub_usecase")
-
-
-def _parse_urls_module():
-    return import_module("tg_bot.app.parse_urls")
-
-
-def _type_decision_module():
-    return import_module("tg_bot.app.type_decision")
-
-
-def _url_handler_registry_module():
-    return import_module("tg_bot.app.url_handler_registry")
-
-
-def _bg_tasks_module():
-    return import_module("tg_bot.common.bg_tasks")
-
-
-def _progress_module():
-    return import_module("tg_bot.common.progress")
-
-
 async def resolve_telegra_and_normalize_url_sets(*args, **kwargs):
-    return await _parse_urls_module().resolve_telegra_and_normalize_url_sets(*args, **kwargs)
+    return await _resolve_telegra_and_normalize_url_sets_owner(*args, **kwargs)
 
 
 def summarize_action_types(*args, **kwargs):
-    return _type_decision_module().summarize_action_types(*args, **kwargs)
+    return _summarize_action_types_owner(*args, **kwargs)
 
 
 def build_url_handlers(*args, **kwargs):
-    return _url_handler_registry_module().build_url_handlers(*args, **kwargs)
+    return _build_url_handlers_owner(*args, **kwargs)
 
 
 async def dispatch_and_consume_urls(*args, **kwargs):
-    return await _url_handler_registry_module().dispatch_and_consume_urls(*args, **kwargs)
+    return await _dispatch_and_consume_urls_owner(*args, **kwargs)
 
 
 async def spawn_bg_task(*args, **kwargs):
-    return await _bg_tasks_module().spawn_bg_task(*args, **kwargs)
-
-
-def _progress_message_cls():
-    sentinel = object()
-    override = globals().get("TgProgressMessage", sentinel)
-    if override is not sentinel:
-        return override
-    return _progress_module().TgProgressMessage
-
-
-def __getattr__(name: str):
-    if name == "TgProgressMessage":
-        return _progress_message_cls()
-    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
-
-
-def __dir__() -> list[str]:
-    return sorted(set(__all__) | {"TgProgressMessage"})
+    return await _spawn_bg_task_owner(*args, **kwargs)
 
 
 def _new_job_id() -> str:
@@ -107,7 +59,7 @@ def _new_job_id() -> str:
 
 
 def build_share_route_trace(tmdb_id: Optional[int]) -> dict[str, Any]:
-    return _share_callbacks_module().build_share_entry_trace(tmdb_id)
+    return build_share_entry_trace(tmdb_id)
 
 
 @dataclass
@@ -262,7 +214,7 @@ async def _handle_empty_route(*, chat_id: int, user_id: int, chat_type: str, rou
 
 
 async def _handle_multi_type_route(*, chat_id: int, user_id: int, chat_type: str, route_ctx: _RouteContext) -> None:
-    await _type_hub_usecase_module().send_type_hub_summary(
+    await send_type_hub_summary(
         chat_id=chat_id,
         user_id=user_id,
         chat_type=chat_type,
@@ -279,7 +231,7 @@ async def _handle_multi_type_route(*, chat_id: int, user_id: int, chat_type: str
 
 
 async def _handle_share_route(*, chat_id: int, user_id: int, route_ctx: _RouteContext) -> None:
-    await _handlers_share_module().prepare_pending_password_assist(
+    await prepare_pending_password_assist(
         chat_id=chat_id,
         user_id=user_id,
         share_urls=list(route_ctx.share_urls),
@@ -292,7 +244,7 @@ async def _handle_share_route(*, chat_id: int, user_id: int, route_ctx: _RouteCo
         f"已识别到 115 分享 {len(route_ctx.share_urls)} 条：已进入后台处理队列。\n\n提示：后续识别/匹配/订阅会在后台执行，完成后会更新状态。",
         route_ctx.telegra_tip,
     )
-    pm = await _progress_message_cls().ensure(
+    pm = await TgProgressMessage.ensure(
         chat_id=chat_id,
         message_id=None,
         job_id=jid,
@@ -307,7 +259,7 @@ async def _handle_share_route(*, chat_id: int, user_id: int, route_ctx: _RouteCo
         try:
             await pm.step(2, 2, "正在后台处理（重活不阻塞 update）")
             t1 = time.perf_counter()
-            await _handlers_share_module().run_share_urls(
+            await run_share_urls(
                 chat_id=chat_id,
                 user_id=user_id,
                 share_urls=list(route_ctx.share_urls),
@@ -362,7 +314,7 @@ async def _handle_offline_route(*, chat_id: int, user_id: int, route_ctx: _Route
         f"已识别到离线链接 {len(route_ctx.offline_urls)} 条：已进入后台提交队列。\n\n提示：提交过程会持续更新进度。",
         route_ctx.telegra_tip,
     )
-    pm = await _progress_message_cls().ensure(
+    pm = await TgProgressMessage.ensure(
         chat_id=chat_id,
         message_id=None,
         job_id=jid,
@@ -377,7 +329,7 @@ async def _handle_offline_route(*, chat_id: int, user_id: int, route_ctx: _Route
         try:
             await pm.step(2, 2, "正在后台提交（重活不阻塞 update）")
             t1 = time.perf_counter()
-            result = await _handlers_cloud115_module().run_cloud115_offline_submit(
+            result = await run_cloud115_offline_submit(
                 chat_id=chat_id,
                 user_id=user_id,
                 urls=list(route_ctx.offline_urls),
@@ -456,7 +408,7 @@ async def _handle_hdhive_route(*, chat_id: int, user_id: int, chat_type: str, ro
         "已识别到 HDHive 链接：已进入后台解析队列。\n\n提示：解析结果会通过聊天消息发送，完成后本条消息会更新状态。",
         route_ctx.telegra_tip,
     )
-    pm = await _progress_message_cls().ensure(
+    pm = await TgProgressMessage.ensure(
         chat_id=chat_id,
         message_id=None,
         job_id=jid,
@@ -473,7 +425,7 @@ async def _handle_hdhive_route(*, chat_id: int, user_id: int, chat_type: str, ro
             fail_n = 0
             for url in list(route_ctx.hdhive_urls):
                 try:
-                    await _hdhive_handlers_module().handle_hdhive_link(
+                    await handle_hdhive_link(
                         chat_id=chat_id,
                         user_id=user_id,
                         chat_type=chat_type,
@@ -530,7 +482,7 @@ async def _handle_hdhive_route(*, chat_id: int, user_id: int, chat_type: str, ro
 
 async def handle_plain_text(*, chat_id: int, user_id: int, text: str) -> None:
     # Plain text currently only supports the pending-password assist.
-    await _handlers_share_module().handle_plain_text_pending_password(chat_id=chat_id, user_id=user_id, text=text)
+    await handle_plain_text_pending_password(chat_id=chat_id, user_id=user_id, text=text)
 
 
 async def handle_url_sets(*, chat_id: int, user_id: int, chat_type: str, parsed: Dict[str, Any]) -> None:

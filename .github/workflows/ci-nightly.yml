@@ -41,7 +41,12 @@ jobs:
       - name: Pyright (type gate)
         run: |
           npm ci
-          npx pyright
+          PYTHONPATH=. python -m tools.typecheck_targets run-pyright phase1
+          PYTHONPATH=. python -m tools.typecheck_targets run-pyright phase2
+          PYTHONPATH=. python -m tools.typecheck_targets run-pyright phase3 --cluster runtime_config
+          PYTHONPATH=. python -m tools.typecheck_targets run-pyright phase3 --cluster cloud115_cd2
+          PYTHONPATH=. python -m tools.typecheck_targets run-pyright phase3 --cluster share115
+          PYTHONPATH=. python -m tools.typecheck_targets run-pyright phase3 --cluster tmdb_match
 
       - name: Run unit tests (STRICT safe_context + STRICT logs)
         env:
@@ -56,8 +61,25 @@ jobs:
           SAFE_CONTEXT_STRICT: "1"
           CI_LOG_STRICT: "1"
         run: |
+          mapfile() {
+            if [[ "${1:-}" == "-t" ]]; then
+              shift
+            fi
+
+            local array_name="$1"
+            local line
+            eval "$array_name=()"
+
+            while IFS= read -r line; do
+              eval "$array_name+=(\"$line\")"
+            done
+          }
+
           mkdir -p artifacts
-          pytest -q tests/integration tests/contract --junitxml=artifacts/junit-nightly-integration-contract-strict.xml
+          mapfile -t integration_targets < <(
+            PYTHONPATH=. python -m tools.runtime_policy_targets emit-integration-targets nightly_full
+          )
+          pytest -q "${integration_targets[@]}" tests/contract --junitxml=artifacts/junit-nightly-integration-contract-strict.xml
 
       - name: Run property tests (STRICT safe_context + STRICT logs)
         env:

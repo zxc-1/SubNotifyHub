@@ -1,0 +1,174 @@
+{
+  "cluster": null,
+  "fingerprints": [
+    {
+      "code": "assignment",
+      "message": "Incompatible types in assignment (expression has type \"bool\", target has type \"dict[str, bool | str | None]\")",
+      "path": "application/usecases/share_resolver/cache_validation.py"
+    },
+    {
+      "code": "arg-type",
+      "message": "Argument 1 to \"int\" has incompatible type \"Any | None\"; expected \"str | Buffer | SupportsInt | SupportsIndex | SupportsTrunc\"",
+      "path": "application/usecases/share_resolver/candidate_locking.py"
+    },
+    {
+      "code": "arg-type",
+      "message": "Argument 1 to \"float\" has incompatible type \"Any | float | None\"; expected \"str | Buffer | SupportsFloat | SupportsIndex\"",
+      "path": "application/usecases/share_resolver/candidate_merge_parts.py"
+    },
+    {
+      "code": "arg-type",
+      "message": "Argument 1 to \"float\" has incompatible type \"Any | int | None\"; expected \"str | Buffer | SupportsFloat | SupportsIndex\"",
+      "path": "application/usecases/share_resolver/candidate_merge_parts.py"
+    },
+    {
+      "code": "arg-type",
+      "message": "Argument 1 to \"int\" has incompatible type \"Any | None\"; expected \"str | Buffer | SupportsInt | SupportsIndex | SupportsTrunc\"",
+      "path": "application/usecases/share_resolver/candidate_merge_parts.py"
+    },
+    {
+      "code": "arg-type",
+      "message": "Argument 1 to \"float\" has incompatible type \"Any | float | None\"; expected \"str | Buffer | SupportsFloat | SupportsIndex\"",
+      "path": "application/usecases/share_resolver/consensus_scoring.py"
+    },
+    {
+      "code": "arg-type",
+      "message": "Argument 1 to \"int\" has incompatible type \"Any | None\"; expected \"str | Buffer | SupportsInt | SupportsIndex | SupportsTrunc\"",
+      "path": "application/usecases/share_resolver/episode_scoring.py"
+    },
+    {
+      "code": "arg-type",
+      "message": "Argument 1 to \"int\" has incompatible type \"Any | None\"; expected \"str | Buffer | SupportsInt | SupportsIndex | SupportsTrunc\"",
+      "path": "application/usecases/share_resolver/flow_candidate_helpers.py"
+    },
+    {
+      "code": "arg-type",
+      "message": "Argument 1 to \"int\" has incompatible type \"int | None\"; expected \"str | Buffer | SupportsInt | SupportsIndex | SupportsTrunc\"",
+      "path": "application/usecases/share_resolver/flow_explicit.py"
+    },
+    {
+      "code": "arg-type",
+      "message": "Argument \"out\" to \"FinalizeBranchState\" has incompatible type \"Any | dict[Any, Any] | None\"; expected \"dict[str, Any]\"",
+      "path": "application/usecases/share_resolver/flow_types.py"
+    },
+    {
+      "code": "arg-type",
+      "message": "Argument \"dir_path\" to \"_append_best_dir_hint\" has incompatible type \"object\"; expected \"list[str]\"",
+      "path": "application/usecases/share_resolver/hints/hints_support.py"
+    },
+    {
+      "code": "arg-type",
+      "message": "Argument \"filename\" to \"_append_best_primary_hints\" has incompatible type \"object\"; expected \"str\"",
+      "path": "application/usecases/share_resolver/hints/hints_support.py"
+    },
+    {
+      "code": "arg-type",
+      "message": "Argument \"filename\" to \"_collect_best_video_samples\" has incompatible type \"object\"; expected \"str\"",
+      "path": "application/usecases/share_resolver/hints/hints_support.py"
+    },
+    {
+      "code": "arg-type",
+      "message": "Argument \"hint_name\" to \"_append_best_primary_hints\" has incompatible type \"object\"; expected \"str\"",
+      "path": "application/usecases/share_resolver/hints/hints_support.py"
+    },
+    {
+      "code": "arg-type",
+      "message": "Argument \"hint_name\" to \"_collect_best_video_samples\" has incompatible type \"object\"; expected \"str\"",
+      "path": "application/usecases/share_resolver/hints/hints_support.py"
+    },
+    {
+      "code": "arg-type",
+      "message": "Argument \"share_title\" to \"_append_best_dir_hint\" has incompatible type \"object\"; expected \"str\"",
+      "path": "application/usecases/share_resolver/hints/hints_support.py"
+    },
+    {
+      "code": "arg-type",
+      "message": "Argument \"share_title\" to \"_append_best_primary_hints\" has incompatible type \"object\"; expected \"str\"",
+      "path": "application/usecases/share_resolver/hints/hints_support.py"
+    },
+    {
+      "code": "arg-type",
+      "message": "Argument 1 to \"_has_explicit_season_marker\" has incompatible type \"str\"; expected \"list[str]\"",
+      "path": "application/usecases/share_resolver/hints/hints_support.py"
+    },
+    {
+      "code": "arg-type",
+      "message": "Argument 1 to \"_share_title_has_cjk\" has incompatible type \"object\"; expected \"str\"",
+      "path": "application/usecases/share_resolver/hints/hints_support.py"
+    },
+    {
+      "code": "list-item",
+      "message": "List item 3 has incompatible type \"str | None\"; expected \"str\"",
+      "path": "application/usecases/share_resolver/hints/hints_support.py"
+    },
+    {
+      "code": "operator",
+      "message": "Unsupported operand types for < (\"int\" and \"object\")",
+      "path": "application/usecases/share_resolver/hints/hints_support.py"
+    },
+    {
+      "code": "arg-type",
+      "message": "Argument 1 to \"int\" has incompatible type \"Any | None\"; expected \"str | Buffer | SupportsInt | SupportsIndex | SupportsTrunc\"",
+      "path": "application/usecases/share_resolver/persist.py"
+    },
+    {
+      "code": "unused-ignore",
+      "message": "Unused \"type: ignore\" comment",
+      "path": "application/usecases/share_resolver/ports_access.py"
+    },
+    {
+      "code": "arg-type",
+      "message": "Argument 1 to \"_resolve_from_weak_cache\" has incompatible type \"dict[str, Any] | None\"; expected \"dict[str, Any]\"",
+      "path": "application/usecases/share_resolver/pre_resolve.py"
+    },
+    {
+      "code": "exit-return",
+      "message": "\"bool\" is invalid as return type for \"__exit__\" that always returns False",
+      "path": "application/usecases/share_resolver/retry.py"
+    },
+    {
+      "code": "arg-type",
+      "message": "Argument 1 to \"float\" has incompatible type \"Any | float | None\"; expected \"str | Buffer | SupportsFloat | SupportsIndex\"",
+      "path": "application/usecases/share_resolver/scoring.py"
+    },
+    {
+      "code": "arg-type",
+      "message": "Argument 1 to \"int\" has incompatible type \"Any | None\"; expected \"str | Buffer | SupportsInt | SupportsIndex | SupportsTrunc\"",
+      "path": "application/usecases/share_resolver/scoring.py"
+    },
+    {
+      "code": "arg-type",
+      "message": "Argument 1 to \"should_auto_pick\" of \"TmdbMatcher\" has incompatible type \"list[tuple[CandidateShim, float]]\"; expected \"list[tuple[CandidateLike, float]]\"",
+      "path": "application/usecases/share_resolver/scoring.py"
+    },
+    {
+      "code": "assignment",
+      "message": "Incompatible types in assignment (expression has type \"int | None\", variable has type \"int\")",
+      "path": "application/usecases/share_resolver/season.py"
+    },
+    {
+      "code": "arg-type",
+      "message": "Argument 1 to \"float\" has incompatible type \"Any | float | None\"; expected \"str | Buffer | SupportsFloat | SupportsIndex\"",
+      "path": "application/usecases/share_resolver/tmdb_lookup_parts.py"
+    },
+    {
+      "code": "arg-type",
+      "message": "Argument 1 to \"float\" has incompatible type \"Any | int | None\"; expected \"str | Buffer | SupportsFloat | SupportsIndex\"",
+      "path": "application/usecases/share_resolver/tmdb_lookup_parts.py"
+    },
+    {
+      "code": "arg-type",
+      "message": "Argument 1 to \"int\" has incompatible type \"Any | None\"; expected \"str | Buffer | SupportsInt | SupportsIndex | SupportsTrunc\"",
+      "path": "application/usecases/share_resolver/tmdb_lookup_parts.py"
+    },
+    {
+      "code": "arg-type",
+      "message": "Argument 1 to \"float\" has incompatible type \"Any | int | None\"; expected \"str | Buffer | SupportsFloat | SupportsIndex\"",
+      "path": "application/usecases/share_resolver/ui_filter.py"
+    }
+  ],
+  "phase": "phase2",
+  "scope": [
+    "application/usecases/share_resolver"
+  ]
+}

@@ -185,6 +185,7 @@ async def run_share_urls(
     hint_text: Optional[str],
     hint_text_raw: Optional[str],
     edit_message_id: Optional[int] = None,
+    share_submit_gateway: Any | None = None,
 ) -> None:
     """Run share flow for multiple share links."""
     # UX policy: reuse a single Telegram message only when we process a single
@@ -239,6 +240,7 @@ async def run_share_urls(
                 hint_text_raw=hint_text_raw,
                 season_hint=(int(season) if season is not None else None),
                 edit_message_id=one_mid,
+                share_submit_gateway=share_submit_gateway,
             )
         except Exception as e:
             biz.fail("❌ 分享处理流程崩溃：分享解析/识别流程发生未捕获异常，已向用户返回失败提示。建议查看 traceback 并用同一条消息复现。", exc_info=True)

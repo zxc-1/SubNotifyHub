@@ -1,0 +1,30 @@
+{
+  "cluster": "share115",
+  "fingerprints": [
+    {
+      "code": "arg-type",
+      "message": "Argument 1 to \"log_fetch\" has incompatible type \"BizLogger\"; expected \"Logger\"",
+      "path": "integrations/share115/share115_client.py"
+    },
+    {
+      "code": "arg-type",
+      "message": "Argument 1 to \"log_ok\" has incompatible type \"BizLogger\"; expected \"Logger\"",
+      "path": "integrations/share115/share115_client.py"
+    },
+    {
+      "code": "misc",
+      "message": "\"warn\" of \"BizLogger\" gets multiple values for keyword argument \"msg\"",
+      "path": "integrations/share115/share115_client.py"
+    },
+    {
+      "code": "arg-type",
+      "message": "Argument 1 to \"int\" has incompatible type \"Any | None\"; expected \"str | Buffer | SupportsInt | SupportsIndex | SupportsTrunc\"",
+      "path": "integrations/share115/share115_resolve_helpers.py"
+    }
+  ],
+  "phase": "phase3",
+  "scope": [
+    "integrations/share115/share115_client.py",
+    "integrations/share115/share115_resolve_helpers.py"
+  ]
+}

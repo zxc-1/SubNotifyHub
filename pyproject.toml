@@ -18,3 +18,4 @@ python_version = "3.12"
 ignore_missing_imports = true
 warn_unused_ignores = true
 no_implicit_optional = true
+show_error_codes = true

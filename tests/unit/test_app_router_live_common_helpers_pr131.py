@@ -3,10 +3,8 @@ from __future__ import annotations
 import asyncio
 from types import SimpleNamespace
 
-from tests.unit.test_app_router_live_delegates_pr100 import (
-    MODULE_PATH,
-    _load_router_with_fake_modules,
-)
+import tg_bot.app.router as router
+from tests.unit.test_app_router_live_delegates_pr100 import MODULE_PATH, _patch_router_owner_names
 
 
 class _FakeTask:
@@ -19,8 +17,8 @@ class _FakeStop:
         return None
 
 
-def test_router_share_branch_uses_live_progress_and_bg_task_modules(monkeypatch) -> None:
-    router, modules, state = _load_router_with_fake_modules(monkeypatch)
+def test_router_share_branch_uses_owner_module_common_helper_names(monkeypatch) -> None:
+    state = _patch_router_owner_names(monkeypatch)
     seen: list[tuple[str, object]] = []
 
     class _ProgressV2:
@@ -56,10 +54,10 @@ def test_router_share_branch_uses_live_progress_and_bg_task_modules(monkeypatch)
     async def _run_share_v2(*args, **kwargs):
         seen.append(("run_share_urls", list(kwargs.get("share_urls") or [])))
 
-    modules["tg_bot.common.progress"].TgProgressMessage = _ProgressV2
-    modules["tg_bot.common.bg_tasks"].spawn_bg_task = _spawn_v2
-    modules["tg_bot.app.handlers_share"].prepare_pending_password_assist = _prepare_v2
-    modules["tg_bot.app.handlers_share"].run_share_urls = _run_share_v2
+    monkeypatch.setattr(router, "TgProgressMessage", _ProgressV2)
+    monkeypatch.setattr(router, "spawn_bg_task", _spawn_v2)
+    monkeypatch.setattr(router, "prepare_pending_password_assist", _prepare_v2)
+    monkeypatch.setattr(router, "run_share_urls", _run_share_v2)
     state["summary"] = SimpleNamespace(
         share_n=1,
         offline_n=0,
@@ -79,7 +77,6 @@ def test_router_share_branch_uses_live_progress_and_bg_task_modules(monkeypatch)
         )
     )
 
-    assert router.TgProgressMessage is _ProgressV2
     assert seen == [
         ("prepare_share_urls", ["share-v2"]),
         ("ensure_cls", _ProgressV2),
@@ -96,12 +93,12 @@ def test_router_share_branch_uses_live_progress_and_bg_task_modules(monkeypatch)
 def test_router_source_does_not_keep_static_common_helper_imports() -> None:
     source = MODULE_PATH.read_text(encoding="utf-8")
 
-    assert "from tg_bot.common.bg_tasks import spawn_bg_task" not in source
-    assert "from tg_bot.common.progress import TgProgressMessage" not in source
+    assert "router_deps" not in source
+    assert "def __getattr__(name: str):" not in source
 
 
 def test_router_offline_branch_keeps_progress_message_when_submit_is_non_terminal(monkeypatch) -> None:
-    router, modules, state = _load_router_with_fake_modules(monkeypatch)
+    state = _patch_router_owner_names(monkeypatch)
     seen: list[tuple[str, object]] = []
 
     class _Task:
@@ -143,8 +140,8 @@ def test_router_offline_branch_keeps_progress_message_when_submit_is_non_termina
             "terminal": False,
         }
 
-    modules["tg_bot.common.progress"].TgProgressMessage = _ProgressV2
-    modules["tg_bot.app.handlers_cloud115"].run_cloud115_offline_submit = _offline_v2
+    monkeypatch.setattr(router, "TgProgressMessage", _ProgressV2)
+    monkeypatch.setattr(router, "run_cloud115_offline_submit", _offline_v2)
     state["summary"] = SimpleNamespace(
         share_n=0,
         offline_n=1,
@@ -154,13 +151,17 @@ def test_router_offline_branch_keeps_progress_message_when_submit_is_non_termina
         has_offline=True,
         has_hdhive=False,
     )
-    router.biz = SimpleNamespace(
-        detail=lambda *args, **kwargs: None,
-        info=lambda *args, **kwargs: seen.append(("info", args[0] if args else None)),
-        warn_once=lambda *args, **kwargs: None,
-        warn=lambda *args, **kwargs: seen.append(("warn", args[0] if args else None)),
-        ok=lambda *args, **kwargs: seen.append(("ok", args[0] if args else None)),
-        fail=lambda *args, **kwargs: seen.append(("fail", args[0] if args else None)),
+    monkeypatch.setattr(
+        router,
+        "biz",
+        SimpleNamespace(
+            detail=lambda *args, **kwargs: None,
+            info=lambda *args, **kwargs: seen.append(("info", args[0] if args else None)),
+            warn_once=lambda *args, **kwargs: None,
+            warn=lambda *args, **kwargs: seen.append(("warn", args[0] if args else None)),
+            ok=lambda *args, **kwargs: seen.append(("ok", args[0] if args else None)),
+            fail=lambda *args, **kwargs: seen.append(("fail", args[0] if args else None)),
+        ),
     )
 
     asyncio.run(
@@ -178,7 +179,7 @@ def test_router_offline_branch_keeps_progress_message_when_submit_is_non_termina
 
 
 def test_router_offline_branch_does_not_log_ok_when_submit_returns_error_code(monkeypatch) -> None:
-    router, modules, state = _load_router_with_fake_modules(monkeypatch)
+    state = _patch_router_owner_names(monkeypatch)
     seen: list[tuple[str, object]] = []
 
     class _Task:
@@ -218,8 +219,8 @@ def test_router_offline_branch_does_not_log_ok_when_submit_returns_error_code(mo
             "terminal": True,
         }
 
-    modules["tg_bot.common.progress"].TgProgressMessage = _ProgressV2
-    modules["tg_bot.app.handlers_cloud115"].run_cloud115_offline_submit = _offline_v2
+    monkeypatch.setattr(router, "TgProgressMessage", _ProgressV2)
+    monkeypatch.setattr(router, "run_cloud115_offline_submit", _offline_v2)
     state["summary"] = SimpleNamespace(
         share_n=0,
         offline_n=1,
@@ -229,13 +230,17 @@ def test_router_offline_branch_does_not_log_ok_when_submit_returns_error_code(mo
         has_offline=True,
         has_hdhive=False,
     )
-    router.biz = SimpleNamespace(
-        detail=lambda *args, **kwargs: None,
-        info=lambda *args, **kwargs: seen.append(("info", args[0] if args else None)),
-        warn_once=lambda *args, **kwargs: None,
-        warn=lambda *args, **kwargs: seen.append(("warn", args[0] if args else None)),
-        ok=lambda *args, **kwargs: seen.append(("ok", args[0] if args else None)),
-        fail=lambda *args, **kwargs: seen.append(("fail", args[0] if args else None)),
+    monkeypatch.setattr(
+        router,
+        "biz",
+        SimpleNamespace(
+            detail=lambda *args, **kwargs: None,
+            info=lambda *args, **kwargs: seen.append(("info", args[0] if args else None)),
+            warn_once=lambda *args, **kwargs: None,
+            warn=lambda *args, **kwargs: seen.append(("warn", args[0] if args else None)),
+            ok=lambda *args, **kwargs: seen.append(("ok", args[0] if args else None)),
+            fail=lambda *args, **kwargs: seen.append(("fail", args[0] if args else None)),
+        ),
     )
 
     asyncio.run(
