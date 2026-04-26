@@ -1,3 +1,4 @@
+import json
 import logging
 from dataclasses import asdict
 
@@ -5,6 +6,17 @@ import pytest
 
 from core.exceptions import DegradedContext, build_degraded_context
 from core.logging import best_effort_log, get_biz_logger_adapter, set_request, set_trace_id
+from core.logging.context_filters import AutoKVFilter
+from core.logging.logging_setup import JsonLineFormatter
+
+
+class _JsonCaptureHandler(logging.Handler):
+    def __init__(self) -> None:
+        super().__init__(level=logging.WARNING)
+        self.messages: list[str] = []
+
+    def emit(self, record: logging.LogRecord) -> None:
+        self.messages.append(self.format(record))
 
 
 def test_degraded_context_exposes_standard_fields() -> None:
@@ -191,3 +203,46 @@ def test_best_effort_log_preserves_request_context_and_throttling(caplog, monkey
     assert getattr(record, "trace_id", None) == "trace-pr-a2"
     assert getattr(record, "req_method", None) == "GET"
     assert getattr(record, "req_path", None) == "/admin/dashboard"
+
+
+def test_json_line_formatter_accepts_mapping_degraded_payload() -> None:
+    logger_name = "test.degraded_result_logging.json_formatter_mapping"
+    base_logger = logging.getLogger(logger_name)
+    base_logger.handlers.clear()
+    base_logger.setLevel(logging.WARNING)
+    base_logger.propagate = False
+
+    handler = _JsonCaptureHandler()
+    handler.addFilter(AutoKVFilter())
+    handler.setFormatter(JsonLineFormatter())
+    base_logger.addHandler(handler)
+
+    degraded = asdict(
+        build_degraded_context(
+            source="share_resolver.pre_resolve.contract_json",
+            reason="contract_json_pre_resolve",
+            recovered_by="share_resolver.pre_resolve.warn_once",
+            impact_scope="share_resolver_pre_resolve",
+        )
+    )
+
+    try:
+        base_logger.warning(
+            "⚠️ 非关键异常已忽略：示例 warn 已降级继续。建议：请查看 degraded 字段。",
+            extra={
+                "degraded": degraded,
+                "site": degraded["source"],
+                "reason": degraded["reason"],
+            },
+        )
+    finally:
+        base_logger.handlers.clear()
+        base_logger.propagate = True
+
+    assert len(handler.messages) == 1
+    payload = json.loads(handler.messages[0])
+    degraded = payload["kv"]["degraded"]
+    assert degraded["source"] == "share_resolver.pre_resolve.contract_json"
+    assert degraded["reason"] == "contract_json_pre_resolve"
+    assert degraded["recovered_by"] == "share_resolver.pre_resolve.warn_once"
+    assert degraded["impact_scope"] == "share_resolver_pre_resolve"

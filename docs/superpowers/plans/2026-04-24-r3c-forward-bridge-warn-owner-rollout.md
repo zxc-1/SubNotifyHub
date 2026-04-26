@@ -12,10 +12,10 @@
 
 ## 2026-04-26 核查状态
 
-- 状态：`partial`
-- 已落实：`persist_failed`、`restore_item_failed`、`restore_failed` 等 reason 已经在 `forward_bridge/state.py` 主链出现。
-- 未落实：runtime config parse / close / persist cleanup 等路径仍有 generic `warn_once`；专属 `R3C` contract 文件缺失，计划日期后也未见该写集继续推进。
-- 关键证据：`forward_bridge/state.py`
+- 状态：`done`
+- 已落实：`forward_bridge/state.py` 的 runtime config parse、pending persist / restore / restore item、shutdown close / persist cleanup 路径都已改成稳定的 `forward_state:*` owner / reason，并补上 degraded context。
+- 未落实：无；专属 `tests/unit/test_forward_bridge_warn_owner_r3_contract.py` 已补齐，state lifecycle 相关回归已通过。
+- 关键证据：`forward_bridge/state.py`、`tests/unit/test_forward_bridge_warn_owner_r3_contract.py`
 
 **Parent Spec:** `docs/superpowers/specs/2026-04-23-repo-wide-dynamic-boundary-and-exception-backlog-design.md`
 

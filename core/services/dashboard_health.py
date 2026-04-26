@@ -3,10 +3,12 @@ from __future__ import annotations
 import asyncio
 import importlib
 import time
+from dataclasses import asdict
 from datetime import datetime, timezone
 from typing import Any, Dict, Tuple
 
 from core.env_utils import env_float
+from core.exceptions import build_degraded_context
 from core.http import get_http_client
 from core.logging import get_biz_logger_adapter
 from core.task_registry import TaskRegistry
@@ -29,6 +31,24 @@ def _short_err(e: Exception, limit: int = 220) -> str:
     if len(msg) > limit:
         msg = msg[:limit] + "…"
     return f"{type(e).__name__}:{msg}" if msg else type(e).__name__
+
+
+def _warn_dashboard_health(message: str, *, key: str, site: str, reason: str, exc_info: bool = True) -> None:
+    logger.warn_once(
+        message,
+        key=key,
+        site=site,
+        reason=reason,
+        degraded=asdict(
+            build_degraded_context(
+                source=site,
+                reason=reason,
+                recovered_by="dashboard_health.warn_once",
+                impact_scope="dashboard_health",
+            )
+        ),
+        exc_info=exc_info,
+    )
 
 
 async def _check_emby() -> Tuple[bool, str, int]:
@@ -144,11 +164,11 @@ def _init_state(app: Any) -> None:
         if getattr(app.state, "dashboard_health", None) is None:
             app.state.dashboard_health = {"updated_at": "", "services": {}}
     except Exception:
-        logger.warn_once(
+        _warn_dashboard_health(
             "⚠️ 已忽略异常并继续执行：_init_state 内部发生异常，已降级继续（不影响主流程）。建议：如频繁出现请检查该函数实现或上游输入，并结合日志堆栈定位。",
-            key="ignored:_init_state",
-            site="_init_state",
-            exc_info=True,
+            key="dashboard_health:init_state_failed",
+            site="dashboard_health._init_state",
+            reason="state_init_failed",
         )
         pass
 
@@ -221,12 +241,12 @@ async def run_once(app: Any) -> Dict[str, Any]:
     try:
         app.state.dashboard_health = state
     except Exception:
-        logger.warn_once(
-            "⚠️ 已忽略异常并继续执行：_update_service 内部发生异常，已降级继续（不影响主流程）。"
-            "建议：如频繁出现请检查该函数实现或上游输入，并结合日志堆栈定位。",
-            key="ignored:_update_service",
-            site="_update_service",
-            exc_info=True,
+        _warn_dashboard_health(
+            "⚠️ 已忽略异常并继续执行：run_once.store_state 写入 dashboard_health 状态失败，已降级继续（不影响主流程）。"
+            "建议：如频繁出现请检查 app.state 写入链路，并结合日志堆栈定位。",
+            key="dashboard_health:state_store_failed",
+            site="dashboard_health.run_once.store_state",
+            reason="state_store_failed",
         )
         pass
     return state
@@ -248,11 +268,12 @@ class DashboardHealthService:
         try:
             self._interval = max(10.0, float(env_float("DASHBOARD_HEALTHCHECK_INTERVAL_SEC", float(self._interval))))
         except Exception:
-            logger.warn_once(
-                "⚠️ 已忽略异常并继续执行：__init__ 内部发生异常，已降级继续（不影响主流程）。建议：如频繁出现请检查该函数实现或上游输入，并结合日志堆栈定位。",
-                key="ignored:__init__",
-                site="__init__",
-                exc_info=True,
+            _warn_dashboard_health(
+                "⚠️ 已忽略异常并继续执行：start.interval_override 内部发生异常，已降级继续（不影响主流程）。"
+                "建议：如频繁出现请检查环境变量读取与异常堆栈，并结合日志字段定位。",
+                key="dashboard_health:interval_override_failed",
+                site="dashboard_health.start.interval_override",
+                reason="interval_override_failed",
             )
             pass
 
@@ -263,9 +284,11 @@ class DashboardHealthService:
             try:
                 await run_once(self._app)
             except Exception:
-                logger.warn_once(
+                _warn_dashboard_health(
                     "⚠️ 非关键异常已忽略：Dashboard 健康检查：首次执行失败（已忽略）。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
-                    exc_info=True,
+                    key="dashboard_health:first_run_failed",
+                    site="dashboard_health.start.first_run",
+                    reason="first_run_failed",
                 )
 
             while not stop_evt.is_set():
@@ -277,9 +300,11 @@ class DashboardHealthService:
                 try:
                     await run_once(self._app)
                 except Exception:
-                    logger.warn_once(
+                    _warn_dashboard_health(
                         "⚠️ 非关键异常已忽略：Dashboard 健康检查：执行失败（已忽略）。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
-                        exc_info=True,
+                        key="dashboard_health:periodic_run_failed",
+                        site="dashboard_health.start.periodic_run",
+                        reason="periodic_run_failed",
                     )
 
         await self._reg.create_task(_loop(), name="svc:dashboard_health")
@@ -289,11 +314,12 @@ class DashboardHealthService:
             if self._stop_evt is not None:
                 self._stop_evt.set()
         except Exception:
-            logger.warn_once(
-                "⚠️ 已忽略异常并继续执行：__init__ 内部发生异常，已降级继续（不影响主流程）。建议：如频繁出现请检查该函数实现或上游输入，并结合日志堆栈定位。",
-                key="ignored:__init__",
-                site="__init__",
-                exc_info=True,
+            _warn_dashboard_health(
+                "⚠️ 已忽略异常并继续执行：stop.set_event 发送停止信号失败，已降级继续（不影响主流程）。"
+                "建议：如频繁出现请检查 stop 事件对象状态，并结合日志堆栈定位。",
+                key="dashboard_health:stop_signal_failed",
+                site="dashboard_health.stop.set_event",
+                reason="stop_signal_failed",
             )
             pass
         return

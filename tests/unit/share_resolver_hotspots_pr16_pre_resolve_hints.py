@@ -110,6 +110,19 @@ def test_pre_resolve_support_stays_helper_owner_without_main_entry() -> None:
     assert "async def _resolve_from_series_cache(" not in source
 
 
+def test_pre_resolve_warn_helpers_keep_owner_boundaries() -> None:
+    pre_resolve_source = _read_source("application/usecases/share_resolver/pre_resolve.py")
+    pre_resolve_support_source = _read_source("application/usecases/share_resolver/pre_resolve_support.py")
+    hints_support_source = _read_source("application/usecases/share_resolver/hints/hints_support.py")
+
+    assert "def _warn_pre_resolve(" in pre_resolve_source
+    assert "def _warn_pre_resolve_support(" in pre_resolve_support_source
+    assert "def _warn_hints_support(" in hints_support_source
+    assert pre_resolve_source.count("logger.warn_once(") == 1
+    assert pre_resolve_support_source.count("logger.warn_once(") == 1
+    assert hints_support_source.count("logger.warn_once(") == 1
+
+
 def test_candidate_merge_wrappers_use_runtime_module_delegate() -> None:
     source = _read_source("application/usecases/share_resolver/candidate_merge.py")
 

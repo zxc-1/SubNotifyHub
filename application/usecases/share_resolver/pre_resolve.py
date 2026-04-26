@@ -13,9 +13,11 @@ Extracted from tmdb_lookup.py for better maintainability.
 from __future__ import annotations
 
 import re
+from dataclasses import asdict
 from importlib import import_module
 from typing import Any, Dict, List, Optional, Tuple
 
+from core.exceptions import build_degraded_context
 from core.logging import get_biz_logger_adapter
 
 from .cache_validation import should_disable_bad_mapping
@@ -37,6 +39,32 @@ from .pre_resolve_cache import (
 from .pre_resolve_support import CandidateShim
 
 logger = get_biz_logger_adapter(__name__)
+
+
+def _warn_pre_resolve(
+    message: str,
+    *,
+    site: str,
+    reason: str,
+    exc_info: Any = False,
+    **kwargs: Any,
+) -> None:
+    logger.warn_once(
+        message,
+        key=f"share_resolver.pre_resolve:{reason}",
+        site=site,
+        reason=reason,
+        degraded=asdict(
+            build_degraded_context(
+                source=site,
+                reason=reason,
+                recovered_by="share_resolver.pre_resolve.warn_once",
+                impact_scope="share_resolver_pre_resolve",
+            )
+        ),
+        exc_info=exc_info,
+        **kwargs,
+    )
 
 
 def _pre_resolve_support_module():
@@ -365,9 +393,11 @@ async def _resolve_from_weak_cache(
     try:
         _cid = int(cached_weak.get("tmdb_id") or 0)
     except Exception:
-        logger.warn_once(
+        _warn_pre_resolve(
             f"⚠️ 非关键异常已忽略：cached weak tid 转换失败（已忽略） - 原始值={cached_weak.get('tmdb_id')!r}。"
-            "建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。"
+            "建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
+            site="share_resolver.pre_resolve._resolve_from_weak_cache.parse_tmdb_id",
+            reason="cached_weak_tid_parse_failed",
         )
         return None
 
@@ -385,9 +415,11 @@ async def _resolve_from_weak_cache(
     try:
         _d = await tmdb_matcher.fetch_tmdb_detail(_cid, prefer_media_type=prefer_mt)
     except Exception:
-        logger.warn_once(
+        _warn_pre_resolve(
             f"⚠️ 非关键异常已忽略：cached weak 详情获取失败（已忽略） - tmdb_id={_cid}, prefer_mt={prefer_mt}。"
-            "建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。"
+            "建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
+            site="share_resolver.pre_resolve._resolve_from_weak_cache.fetch_tmdb_detail",
+            reason="cached_weak_detail_failed",
         )
         _d = None
 
@@ -504,8 +536,13 @@ async def _resolve_from_series_cache(
             }
 
         await _disable_bad_series_mapping(best_sk=best_sk, decision_trace=decision_trace)
-    except Exception as e:
-        logger.warn_once("series cache resolve 失败。建议：如需排查请查看 traceback；必要时可设置 BIZ_DETAIL=1 输出更多调试细节。", exc=e)
+    except Exception:
+        _warn_pre_resolve(
+            "series cache resolve 失败。建议：如需排查请查看 traceback；必要时可设置 BIZ_DETAIL=1 输出更多调试细节。",
+            site="share_resolver.pre_resolve._resolve_from_series_cache",
+            reason="series_cache_resolve_failed",
+            exc_info=True,
+        )
 
     return None
 

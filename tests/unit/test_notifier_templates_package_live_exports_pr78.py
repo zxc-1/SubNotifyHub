@@ -104,3 +104,5 @@ def test_notifier_templates_package_source_does_not_keep_static_runtime_imports(
     assert "from settings.runtime import get_settings" not in source
     assert "from . import zh_cn" not in source
     assert "from .registry import default_registry, register" not in source
+    assert 'registry.register("zh_cn")(_render_zh_cn)' not in source
+    assert '_registry_module().register("zh_cn")(_render_zh_cn)' in source

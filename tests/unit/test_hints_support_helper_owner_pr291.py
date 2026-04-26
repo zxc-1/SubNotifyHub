@@ -18,3 +18,7 @@ def test_hints_support_source_stays_helper_owner_only() -> None:
     assert 'import_module("application.usecases.share_resolver.hints_pack_flow")' not in source
     assert "def build_hint_pack(" not in source
     assert "def _build_hint_pack_impl(" in source
+    assert "def _warn_hints_support(" in source
+    assert "build_degraded_context(" in source
+    assert source.count("logger.warn_once(") == 1
+    assert "biz.warn_once(" not in source
