@@ -89,7 +89,7 @@ def _load_cloud115_package_with_fake_modules(monkeypatch) -> tuple[ModuleType, d
     return cloud115_pkg, modules
 
 
-def test_cloud115_package_live_exports_follow_canonical_modules(monkeypatch) -> None:
+def test_cloud115_package_explicit_exports_follow_canonical_modules(monkeypatch) -> None:
     package, modules = _load_cloud115_package_with_fake_modules(monkeypatch)
 
     source = PACKAGE_PATH.read_text(encoding="utf-8")
@@ -97,52 +97,21 @@ def test_cloud115_package_live_exports_follow_canonical_modules(monkeypatch) -> 
     assert "from .offline_file_confirm import (" not in source
     assert "from .service import (" not in source
 
-    extract = modules["tg_bot.features.cloud115.extract"]
-    offline_file_confirm = modules["tg_bot.features.cloud115.offline_file_confirm"]
-    prefixes = modules["tg_bot.callbacks.prefixes"]
-    persistence = modules["tg_bot.features.cloud115.persistence"]
-
-    new_decode = object()
-    new_private_extract = object()
-    new_public_extract = object()
-    new_file_callback = object()
-    new_qr = object()
-    new_qrsel = object()
-    new_dir = object()
-    new_offdir = object()
-    new_dup = object()
-    new_copy = object()
-    new_cookie = object()
-    new_dir_persist = object()
-
-    extract._decode_wrapped_link = new_decode
-    extract._extract_cloud115_offline_urls = new_private_extract
-    extract.extract_cloud115_offline_urls = new_public_extract
-    offline_file_confirm._process_115file_callback = new_file_callback
-    prefixes.CBPrefix.C115_QR = new_qr
-    prefixes.CBPrefix.C115_QRSEL = new_qrsel
-    prefixes.CBPrefix.C115_DIR = new_dir
-    prefixes.CBPrefix.C115_OFFDIR = new_offdir
-    prefixes.CBPrefix.C115_DUP = new_dup
-    prefixes.CBPrefix.C115_COPY = new_copy
-    persistence._persist_cloud115_cookie = new_cookie
-    persistence._persist_cloud115_dir = new_dir_persist
-
-    assert package._decode_wrapped_link is new_decode
-    assert package._extract_cloud115_offline_urls is new_private_extract
-    assert package.extract_cloud115_offline_urls is new_public_extract
-    assert package._process_115file_callback is new_file_callback
-    assert package._QR_CB_PREFIX is new_qr
-    assert package._QRSEL_CB_PREFIX is new_qrsel
-    assert package._DIR_CB_PREFIX is new_dir
-    assert package._OFFDIR_CB_PREFIX is new_offdir
-    assert package._DUP_CB_PREFIX is new_dup
-    assert package._COPY_CB_PREFIX is new_copy
-    assert package.QR_CB_PREFIX is new_qr
-    assert package.QRSEL_CB_PREFIX is new_qrsel
-    assert package.DIR_CB_PREFIX is new_dir
-    assert package.OFFDIR_CB_PREFIX is new_offdir
-    assert package.DUP_CB_PREFIX is new_dup
-    assert package.COPY_CB_PREFIX is new_copy
-    assert package._persist_cloud115_cookie is new_cookie
-    assert package._persist_cloud115_dir is new_dir_persist
+    assert package._decode_wrapped_link is modules["tg_bot.features.cloud115.extract"]._decode_wrapped_link
+    assert package._extract_cloud115_offline_urls is modules["tg_bot.features.cloud115.extract"]._extract_cloud115_offline_urls
+    assert package.extract_cloud115_offline_urls is modules["tg_bot.features.cloud115.extract"].extract_cloud115_offline_urls
+    assert package._process_115file_callback is modules["tg_bot.features.cloud115.offline_file_confirm"]._process_115file_callback
+    assert package._QR_CB_PREFIX == modules["tg_bot.callbacks.prefixes"].CBPrefix.C115_QR
+    assert package._QRSEL_CB_PREFIX == modules["tg_bot.callbacks.prefixes"].CBPrefix.C115_QRSEL
+    assert package._DIR_CB_PREFIX == modules["tg_bot.callbacks.prefixes"].CBPrefix.C115_DIR
+    assert package._OFFDIR_CB_PREFIX == modules["tg_bot.callbacks.prefixes"].CBPrefix.C115_OFFDIR
+    assert package._DUP_CB_PREFIX == modules["tg_bot.callbacks.prefixes"].CBPrefix.C115_DUP
+    assert package._COPY_CB_PREFIX == modules["tg_bot.callbacks.prefixes"].CBPrefix.C115_COPY
+    assert package.QR_CB_PREFIX == modules["tg_bot.callbacks.prefixes"].CBPrefix.C115_QR
+    assert package.QRSEL_CB_PREFIX == modules["tg_bot.callbacks.prefixes"].CBPrefix.C115_QRSEL
+    assert package.DIR_CB_PREFIX == modules["tg_bot.callbacks.prefixes"].CBPrefix.C115_DIR
+    assert package.OFFDIR_CB_PREFIX == modules["tg_bot.callbacks.prefixes"].CBPrefix.C115_OFFDIR
+    assert package.DUP_CB_PREFIX == modules["tg_bot.callbacks.prefixes"].CBPrefix.C115_DUP
+    assert package.COPY_CB_PREFIX == modules["tg_bot.callbacks.prefixes"].CBPrefix.C115_COPY
+    assert package._persist_cloud115_cookie is modules["tg_bot.features.cloud115.persistence"]._persist_cloud115_cookie
+    assert package._persist_cloud115_dir is modules["tg_bot.features.cloud115.persistence"]._persist_cloud115_dir

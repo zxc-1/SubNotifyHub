@@ -18,7 +18,22 @@ def test_cloud115_package_callback_wrappers_use_direct_live_callback_flows_submo
     sys_modules = __import__("sys").modules
 
     monkeypatch.setitem(sys_modules, "tg_bot", _make_package("tg_bot"))
+    monkeypatch.setitem(sys_modules, "tg_bot.callbacks", _make_package("tg_bot.callbacks"))
     monkeypatch.setitem(sys_modules, "tg_bot.features", _make_package("tg_bot.features"))
+
+    prefixes = ModuleType("tg_bot.callbacks.prefixes")
+    prefixes.CBPrefix = type(
+        "_CBPrefix",
+        (),
+        {
+            "C115_QR": "115qr:",
+            "C115_QRSEL": "115qrs:",
+            "C115_DIR": "115dir:",
+            "C115_OFFDIR": "115offdir:",
+            "C115_DUP": "115dup:",
+            "C115_COPY": "115copy:",
+        },
+    )
 
     stale_callbacks = ModuleType("tg_bot.features.cloud115.callbacks")
 
@@ -55,6 +70,23 @@ def test_cloud115_package_callback_wrappers_use_direct_live_callback_flows_submo
     package_module.callback_flows = ModuleType("stale_callback_flows_alias")
 
     monkeypatch.setitem(sys_modules, "tg_bot.features.cloud115", package_module)
+    monkeypatch.setitem(sys_modules, "tg_bot.callbacks.prefixes", prefixes)
+    for module_name in [
+        "extract",
+        "offline_file_confirm",
+        "persistence",
+    ]:
+        module = ModuleType(f"tg_bot.features.cloud115.{module_name}")
+        if module_name == "extract":
+            module._decode_wrapped_link = object()
+            module._extract_cloud115_offline_urls = object()
+            module.extract_cloud115_offline_urls = object()
+        if module_name == "offline_file_confirm":
+            module._process_115file_callback = object()
+        if module_name == "persistence":
+            module._persist_cloud115_cookie = object()
+            module._persist_cloud115_dir = object()
+        monkeypatch.setitem(sys_modules, f"tg_bot.features.cloud115.{module_name}", module)
     monkeypatch.setitem(sys_modules, "tg_bot.features.cloud115.callbacks", stale_callbacks)
     monkeypatch.setitem(sys_modules, "tg_bot.features.cloud115.callback_flows", live_callback_flows)
 
@@ -74,5 +106,4 @@ def test_cloud115_package_source_does_not_keep_callbacks_helper_for_callback_wra
     source = PACKAGE_PATH.read_text(encoding="utf-8")
 
     assert 'import_module("tg_bot.features.cloud115.callbacks")' not in source
-    assert 'import_module("tg_bot.features.cloud115.callback_flows")' in source
-    assert "return await _callback_flows_module()._process_115qr_callback(cb)" in source
+    assert "from tg_bot.features.cloud115.callback_flows import _process_115qr_callback as _handler" in source

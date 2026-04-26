@@ -48,19 +48,19 @@ def test_cloud115_package_public_callbacks_use_dynamic_module_delegates() -> Non
     )
 
     assert "from . import callbacks" not in qr_source
-    assert "return await _callback_flows_module()._process_115qr_callback(cb)" in qr_source
+    assert "return await _process_115qr_callback(cb)" in qr_source
 
     assert "from . import callbacks" not in qrsel_source
-    assert "return await _callback_flows_module()._process_115qrsel_callback(cb)" in qrsel_source
+    assert "return await _process_115qrsel_callback(cb)" in qrsel_source
 
     assert "from . import callbacks" not in dir_source
-    assert "return await _callback_flows_module()._process_115dir_callback(cb)" in dir_source
+    assert "return await _process_115dir_callback(cb)" in dir_source
 
     assert "from . import callbacks" not in offdir_source
-    assert "return await _callback_flows_module()._process_115offdir_callback(cb)" in offdir_source
+    assert "return await _process_115offdir_callback(cb)" in offdir_source
 
     assert "from . import callbacks" not in dup_source
-    assert "return await _callback_flows_module()._process_115dup_callback(cb)" in dup_source
+    assert "return await _process_115dup_callback(cb)" in dup_source
 
     assert "from . import callbacks" not in copy_source
-    assert "return await _callback_flows_module()._process_115copy_callback(cb)" in copy_source
+    assert "return await _process_115copy_callback(cb)" in copy_source

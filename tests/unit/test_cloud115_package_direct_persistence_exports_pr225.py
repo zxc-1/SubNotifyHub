@@ -17,15 +17,27 @@ def _load_cloud115_package_with_live_persistence(monkeypatch) -> ModuleType:
     sys_modules = __import__("sys").modules
 
     tg_bot_pkg = _make_package("tg_bot")
+    callbacks_pkg = _make_package("tg_bot.callbacks")
     features_pkg = _make_package("tg_bot.features")
     cloud115_pkg = _make_package("tg_bot.features.cloud115")
     cloud115_pkg.__file__ = str(PACKAGE_PATH)
     cloud115_pkg.__package__ = "tg_bot.features.cloud115"
 
     prefixes = ModuleType("tg_bot.callbacks.prefixes")
-    prefixes.CBPrefix = SimpleNamespace(C115_FILE="115file:")
+    prefixes.CBPrefix = SimpleNamespace(
+        C115_QR="live-qr:",
+        C115_QRSEL="live-qrsel:",
+        C115_DIR="live-dir:",
+        C115_OFFDIR="live-offdir:",
+        C115_DUP="live-dup:",
+        C115_COPY="live-copy:",
+        C115_FILE="115file:",
+    )
 
     extract = ModuleType("tg_bot.features.cloud115.extract")
+    extract._decode_wrapped_link = object()
+    extract._extract_cloud115_offline_urls = object()
+    extract.extract_cloud115_offline_urls = object()
     offline_file_confirm = ModuleType("tg_bot.features.cloud115.offline_file_confirm")
     offline_file_confirm._process_115file_callback = object()
 
@@ -66,6 +78,7 @@ def _load_cloud115_package_with_live_persistence(monkeypatch) -> ModuleType:
 
     package_modules = {
         "tg_bot": tg_bot_pkg,
+        "tg_bot.callbacks": callbacks_pkg,
         "tg_bot.features": features_pkg,
         "tg_bot.features.cloud115": cloud115_pkg,
         "tg_bot.callbacks.prefixes": prefixes,
@@ -100,6 +113,4 @@ def test_cloud115_package_persistence_exports_use_direct_live_persistence(monkey
 def test_cloud115_package_source_uses_direct_persistence_module_for_persist_helpers() -> None:
     source = PACKAGE_PATH.read_text(encoding="utf-8")
 
-    assert 'import_module("tg_bot.features.cloud115.persistence")' in source
-    assert "_PERSISTENCE_EXPORTS" in source
-    assert "return _persistence_attr(name)" in source
+    assert "from tg_bot.features.cloud115.persistence import _persist_cloud115_cookie, _persist_cloud115_dir" in source

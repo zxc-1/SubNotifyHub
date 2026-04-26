@@ -19,7 +19,20 @@
 
 from __future__ import annotations
 
-from importlib import import_module
+from .batch import BatchCleanRequest, BatchCleanResult, BatchSelectCriteria, BatchSelectRequest, BatchSelectResult
+from .chart import BAR_COLORS, PIE_COLORS, ChartData, ChartDataset, create_bar_chart, create_horizontal_bar_chart, create_pie_chart
+from .clean import CleanFileDetail, CleanRequest, CleanResult
+from .config import DedupConfig
+from .constants import VIDEO_EXTENSIONS, is_video_file
+from .media import DetectorConfig, DuplicateGroup, MediaFile
+from .monitor import DuplicateMatch, MonitorConfig, MonitorLog
+from .operation import OperationFile, OperationLogEntry, UndoResult
+from .pending import PendingItem, PendingList
+from .scan import ScanOptions, ScanTaskStatus
+from .schedule import ScheduleConfig, ScheduleStatus
+from .scoring import AdultScoringWeights, NormalScoringWeights, ScoreBreakdown, ScoringConfig
+from .template import BUILTIN_TEMPLATES, RuleTemplate, TemplateWeights, get_builtin_template
+from .whitelist import WhitelistData, WhitelistItem
 
 __all__ = [
     # constants
@@ -80,62 +93,6 @@ __all__ = [
     "BatchCleanRequest",
     "BatchCleanResult",
 ]
-
-_EXPORT_MAP = {
-    "VIDEO_EXTENSIONS": ".constants",
-    "is_video_file": ".constants",
-    "NormalScoringWeights": ".scoring",
-    "AdultScoringWeights": ".scoring",
-    "ScoringConfig": ".scoring",
-    "ScoreBreakdown": ".scoring",
-    "MediaFile": ".media",
-    "DuplicateGroup": ".media",
-    "DetectorConfig": ".media",
-    "ScanOptions": ".scan",
-    "ScanTaskStatus": ".scan",
-    "CleanRequest": ".clean",
-    "CleanResult": ".clean",
-    "CleanFileDetail": ".clean",
-    "MonitorConfig": ".monitor",
-    "MonitorLog": ".monitor",
-    "DuplicateMatch": ".monitor",
-    "DedupConfig": ".config",
-    "WhitelistItem": ".whitelist",
-    "WhitelistData": ".whitelist",
-    "OperationFile": ".operation",
-    "OperationLogEntry": ".operation",
-    "UndoResult": ".operation",
-    "ScheduleConfig": ".schedule",
-    "ScheduleStatus": ".schedule",
-    "TemplateWeights": ".template",
-    "RuleTemplate": ".template",
-    "BUILTIN_TEMPLATES": ".template",
-    "get_builtin_template": ".template",
-    "PendingItem": ".pending",
-    "PendingList": ".pending",
-    "ChartDataset": ".chart",
-    "ChartData": ".chart",
-    "PIE_COLORS": ".chart",
-    "BAR_COLORS": ".chart",
-    "create_pie_chart": ".chart",
-    "create_bar_chart": ".chart",
-    "create_horizontal_bar_chart": ".chart",
-    "BatchSelectCriteria": ".batch",
-    "BatchSelectRequest": ".batch",
-    "BatchSelectResult": ".batch",
-    "BatchCleanRequest": ".batch",
-    "BatchCleanResult": ".batch",
-}
-
-
-def _module_for(name: str):
-    return import_module(_EXPORT_MAP[name], __name__)
-
-
-def __getattr__(name: str):
-    if name in __all__:
-        return getattr(_module_for(name), name)
-    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 def __dir__() -> list[str]:

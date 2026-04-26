@@ -285,6 +285,6 @@ def test_offline_file_confirm_source_uses_live_service_proxy() -> None:
 
     assert "from . import service as core" not in source
     assert 'import_module("tg_bot.features.cloud115.service")' not in source
-    assert 'import_module("tg_bot.features.cloud115.offdir_picker")' in source
-    assert 'import_module("tg_bot.features.cloud115.offline_submit")' in source
+    assert "from tg_bot.features.cloud115.offdir_picker import start_offdir_picker" in source
+    assert "from tg_bot.features.cloud115.offline_submit import handle_cloud115_offline" in source
     assert "_Cloud115ServiceProxy" not in source

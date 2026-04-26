@@ -190,9 +190,9 @@ def test_offline_file_confirm_source_uses_direct_submit_submodule_helpers() -> N
     source = MODULE_PATH.read_text(encoding="utf-8")
 
     assert 'import_module("tg_bot.features.cloud115.service")' not in source
-    assert 'import_module("tg_bot.features.cloud115.offdir_picker")' in source
-    assert 'import_module("tg_bot.features.cloud115.offline_submit")' in source
-    assert "await _offdir_picker_module().start_offdir_picker(" in source
+    assert "from tg_bot.features.cloud115.offdir_picker import start_offdir_picker" in source
+    assert "from tg_bot.features.cloud115.offline_submit import handle_cloud115_offline" in source
+    assert "await start_offdir_picker(" in source
     assert "core.start_offdir_picker" not in source
     assert "core.handle_cloud115_offline" not in source
-    assert "msgs = await _offline_submit_module().handle_cloud115_offline(" in source
+    assert "msgs = await handle_cloud115_offline(" in source

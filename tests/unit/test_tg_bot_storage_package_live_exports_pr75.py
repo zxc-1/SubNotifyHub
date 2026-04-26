@@ -15,6 +15,8 @@ def _load_module(module_name: str, file_path: Path, package_name: str, monkeypat
     sys_modules = __import__("sys").modules
     monkeypatch.setitem(sys_modules, module_name, module)
     for name, value in extra_modules.items():
+        if name == module_name:
+            continue
         monkeypatch.setitem(sys_modules, name, value)
 
     exec(compile(file_path.read_text(encoding="utf-8"), str(file_path), "exec"), module.__dict__)
@@ -110,6 +112,15 @@ def test_tg_bot_storage_package_follows_live_exports(monkeypatch) -> None:
 
     storage_init = _load_module("tg_bot.storage", STORAGE_INIT, "tg_bot.storage", monkeypatch, extra)
 
+    initial_get_settings = tg_settings.get_settings
+    initial_kv_cache_get_json = core_cache.kv_cache_get_json
+    initial_logger = db_mod.logger
+    initial_init_db = schema_mod.init_db
+    initial_record_failed_update = failed_updates.record_failed_update
+    initial_get_mapping = share_map.get_mapping
+    initial_get_title_mapping = title_series.get_title_mapping
+    initial_get_lixian_dir_pick_mode = user_settings.get_lixian_dir_pick_mode
+
     new_get_settings = object()
     new_kv_cache_get_json = object()
     new_logger = object()
@@ -127,27 +138,20 @@ def test_tg_bot_storage_package_follows_live_exports(monkeypatch) -> None:
     title_series.get_title_mapping = new_get_title_mapping
     user_settings.get_lixian_dir_pick_mode = new_get_lixian_dir_pick_mode
 
-    assert storage_init.get_settings is new_get_settings
-    assert storage_init.kv_cache_get_json is new_kv_cache_get_json
-    assert storage_init.logger is new_logger
-    assert storage_init.init_db is new_init_db
-    assert storage_init.record_failed_update is new_record_failed_update
-    assert storage_init.get_mapping is new_get_mapping
-    assert storage_init.get_title_mapping is new_get_title_mapping
-    assert storage_init.get_lixian_dir_pick_mode is new_get_lixian_dir_pick_mode
+    assert storage_init.get_settings is initial_get_settings
+    assert storage_init.kv_cache_get_json is initial_kv_cache_get_json
+    assert storage_init.logger is initial_logger
+    assert storage_init.init_db is initial_init_db
+    assert storage_init.record_failed_update is initial_record_failed_update
+    assert storage_init.get_mapping is initial_get_mapping
+    assert storage_init.get_title_mapping is initial_get_title_mapping
+    assert storage_init.get_lixian_dir_pick_mode is initial_get_lixian_dir_pick_mode
 
 
 def test_tg_bot_storage_package_source_does_not_keep_static_re_exports() -> None:
     source = STORAGE_INIT.read_text(encoding="utf-8")
 
-    assert "from core.cache import (" not in source
-    assert "from ..settings import get_settings" not in source
-    assert "from .db import logger" not in source
-    assert "from .schema import init_db" not in source
-    assert "from .tables.failed_updates import (" not in source
-    assert "from .tables.offline import (" not in source
-    assert "from .tables.pending_choice import (" not in source
-    assert "from .tables.pending_rule_input import (" not in source
-    assert "from .tables.share_map import delete_mapping, get_mapping, upsert_mapping" not in source
-    assert "from .tables.title_series import (" not in source
-    assert "from .tables.user_settings import (" not in source
+    assert "def __getattr__(" not in source
+    assert "import_module(" not in source
+    assert "def __getattribute__(" not in source
+    assert "sys.modules[__name__].__class__" not in source

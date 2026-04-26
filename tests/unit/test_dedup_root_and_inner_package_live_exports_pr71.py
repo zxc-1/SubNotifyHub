@@ -151,10 +151,14 @@ def _load_module(module_name: str, file_path: Path, package_name: str, monkeypat
     module = ModuleType(module_name)
     module.__file__ = str(file_path)
     module.__package__ = package_name
+    if hasattr(extra_modules.get(module_name), "__path__"):
+        module.__path__ = []  # type: ignore[attr-defined]
 
     sys_modules = __import__("sys").modules
     monkeypatch.setitem(sys_modules, module_name, module)
     for name, value in extra_modules.items():
+        if name == module_name:
+            continue
         monkeypatch.setitem(sys_modules, name, value)
 
     exec(compile(file_path.read_text(encoding="utf-8"), str(file_path), "exec"), module.__dict__)
@@ -220,22 +224,31 @@ def _assert_root_live_exports(dedup_init: ModuleType, replacements: dict[str, ob
     assert dedup_init.get_cloud115_client is replacements["get_cloud115_client"]
 
 
-def _assert_inner_live_exports(core_init: ModuleType, utils_init: ModuleType, replacements: dict[str, object]) -> None:
+def _assert_inner_live_exports(
+    core_init: ModuleType,
+    utils_init: ModuleType,
+    replacements: dict[str, object],
+    initial_utils: dict[str, object],
+) -> None:
     assert core_init.QualityScorer is replacements["QualityScorer"]
     assert core_init._detect_resolution_from_path is replacements["_detect_resolution_from_path"]
-    assert utils_init.RetryHelper is replacements["RetryHelper"]
-    assert utils_init.RateLimiter is replacements["RateLimiter"]
+    assert utils_init.RetryHelper is initial_utils["RetryHelper"]
+    assert utils_init.RateLimiter is initial_utils["RateLimiter"]
 
 
 def test_dedup_root_and_inner_packages_follow_live_exports(monkeypatch) -> None:
     extra_modules = _build_extra_modules()
     dedup_init, core_init, utils_init = _load_root_and_inner_packages(monkeypatch, extra_modules)
 
+    initial_utils = {
+        "RetryHelper": extra_modules["services.dedup.utils.retry"].RetryHelper,
+        "RateLimiter": extra_modules["services.dedup.utils.rate_limiter"].RateLimiter,
+    }
     root_replacements = _replace_root_live_exports(extra_modules)
     inner_replacements = _replace_inner_live_exports(extra_modules)
 
     _assert_root_live_exports(dedup_init, root_replacements)
-    _assert_inner_live_exports(core_init, utils_init, inner_replacements)
+    _assert_inner_live_exports(core_init, utils_init, inner_replacements, initial_utils)
 
 
 def test_dedup_root_and_inner_package_sources_do_not_keep_static_re_exports() -> None:

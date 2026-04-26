@@ -10,7 +10,6 @@ Design goals (per user request):
 from __future__ import annotations
 
 import asyncio
-from importlib import import_module
 from typing import Any, Dict, List
 
 import httpx
@@ -32,32 +31,93 @@ from tg_bot.common.session_manager import SESSION_MANAGER
 biz = get_biz_logger(__name__)
 
 
-def _prefixes_module():
-    return import_module("tg_bot.callbacks.prefixes")
-
-
-def _offdir_picker_module():
-    return import_module("tg_bot.features.cloud115.offdir_picker")
-
-
-def _offline_submit_module():
-    return import_module("tg_bot.features.cloud115.offline_submit")
-
-
 FILE_SCOPE = "115file"
-FILE_CB_PREFIX: str
-
-
-def _user_settings_module():
-    return import_module("tg_bot.storage.tables.user_settings")
 
 
 def get_lixian_dir_pick_mode(user_id: int) -> str:
-    return str(_user_settings_module().get_lixian_dir_pick_mode(int(user_id or 0)) or "default")
+    from tg_bot.storage.tables.user_settings import get_lixian_dir_pick_mode as _get_lixian_dir_pick_mode
+
+    return str(_get_lixian_dir_pick_mode(int(user_id or 0)) or "default")
 
 
 def _file_cb_prefix() -> str:
-    return str(_prefixes_module().CBPrefix.C115_FILE)
+    from tg_bot.callbacks.prefixes import CBPrefix
+
+    return str(CBPrefix.C115_FILE)
+
+
+class _LiveFilePrefix(str):
+    def __new__(cls) -> "_LiveFilePrefix":
+        return str.__new__(cls, _file_cb_prefix())
+
+    def _value(self) -> str:
+        return _file_cb_prefix()
+
+    def __getattribute__(self, name: str):
+        if name.startswith("_"):
+            return super().__getattribute__(name)
+        value = super().__getattribute__("_value")()
+        attr = getattr(value, name, None)
+        if attr is not None:
+            return attr
+        return super().__getattribute__(name)
+
+    def __str__(self) -> str:
+        return self._value()
+
+    def __repr__(self) -> str:
+        return repr(self._value())
+
+    def __format__(self, spec: str) -> str:
+        return format(self._value(), spec)
+
+    def __eq__(self, other: object) -> bool:
+        return self._value() == str(other)
+
+    def __hash__(self) -> int:
+        return hash(self._value())
+
+    def __len__(self) -> int:
+        return len(self._value())
+
+    def __iter__(self):
+        return iter(self._value())
+
+    def __getitem__(self, key):
+        return self._value()[key]
+
+    def __contains__(self, item: object) -> bool:
+        return str(item) in self._value()
+
+    def __bool__(self) -> bool:
+        return bool(self._value())
+
+    def __add__(self, other: object) -> str:
+        return self._value() + str(other)
+
+    def __radd__(self, other: object) -> str:
+        return str(other) + self._value()
+
+    def __mul__(self, count: int) -> str:
+        return self._value() * count
+
+    def __rmul__(self, count: int) -> str:
+        return self._value() * count
+
+    def __lt__(self, other: object) -> bool:
+        return self._value() < str(other)
+
+    def __le__(self, other: object) -> bool:
+        return self._value() <= str(other)
+
+    def __gt__(self, other: object) -> bool:
+        return self._value() > str(other)
+
+    def __ge__(self, other: object) -> bool:
+        return self._value() >= str(other)
+
+
+FILE_CB_PREFIX = _LiveFilePrefix()
 
 
 def _parse_cb(data: str) -> tuple[str, str] | tuple[None, None]:
@@ -101,10 +161,12 @@ def _load_offline_flow_timeout() -> float:
 
 
 async def _run_offline_submit_flow(*, chat_id: int, user_id: int, urls: List[str]) -> List[TgOutMessage]:
+    from tg_bot.features.cloud115.offline_submit import handle_cloud115_offline
+
     flow_timeout = _load_offline_flow_timeout()
     if flow_timeout and flow_timeout > 0:
         return await asyncio.wait_for(
-            _offline_submit_module().handle_cloud115_offline(
+            handle_cloud115_offline(
                 chat_id=chat_id,
                 urls=urls,
                 wp_path_id_override=None,
@@ -112,7 +174,7 @@ async def _run_offline_submit_flow(*, chat_id: int, user_id: int, urls: List[str
             ),
             timeout=flow_timeout,
         )
-    msgs = await _offline_submit_module().handle_cloud115_offline(
+    msgs = await handle_cloud115_offline(
         chat_id=chat_id,
         urls=urls,
         wp_path_id_override=None,
@@ -131,6 +193,8 @@ async def _submit_offline_with_placeholder(*, chat_id: int, user_id: int, urls: 
     ask_each = await _should_ask_each_dir(user_id)
 
     if ask_each:
+        from tg_bot.features.cloud115.offdir_picker import start_offdir_picker
+
         try:
             await tg_edit_message(chat_id, message_id, f"📥 ⏳ 已收到 {len(urls)} 条离线任务，正在加载目录…")
         except (httpx.HTTPError, asyncio.TimeoutError, OSError) as e:
@@ -139,7 +203,7 @@ async def _submit_offline_with_placeholder(*, chat_id: int, user_id: int, urls: 
                 "如需排查请查看 traceback；必要时可设置 BIZ_DETAIL=1 输出更多调试细节。",
                 exc=e,
             )
-        await _offdir_picker_module().start_offdir_picker(
+        await start_offdir_picker(
             chat_id=chat_id,
             user_id=user_id,
             urls=urls,
@@ -294,12 +358,6 @@ __all__ = [
     "FILE_SCOPE",
     "_process_115file_callback",
 ]
-
-
-def __getattr__(name: str):
-    if name == "FILE_CB_PREFIX":
-        return _file_cb_prefix()
-    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 def __dir__() -> list[str]:

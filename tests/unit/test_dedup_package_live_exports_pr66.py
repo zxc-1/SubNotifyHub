@@ -32,10 +32,14 @@ def _load_module(
     module = ModuleType(module_name)
     module.__file__ = str(file_path)
     module.__package__ = package_name
+    if hasattr(extra_modules.get(module_name), "__path__"):
+        module.__path__ = []  # type: ignore[attr-defined]
 
     sys_modules = __import__("sys").modules
     monkeypatch.setitem(sys_modules, module_name, module)
     for name, value in extra_modules.items():
+        if name == module_name:
+            continue
         monkeypatch.setitem(sys_modules, name, value)
 
     exec(compile(file_path.read_text(encoding="utf-8"), str(file_path), "exec"), module.__dict__)
@@ -271,6 +275,9 @@ def test_dedup_packages_follow_live_exports(monkeypatch) -> None:
     stores_init = _load_module("services.dedup.stores", STORES_INIT, "services.dedup.stores", monkeypatch, extra)
     models_init = _load_module("services.dedup.models", MODELS_INIT, "services.dedup.models", monkeypatch, extra)
 
+    initial_media_file = extra["services.dedup.models.media"].MediaFile
+    initial_template_weights = extra["services.dedup.models.template"].TemplateWeights
+
     new_cleaner = object()
     new_file_ops_service = object()
     extra["services.dedup.services.cleaner"].Cleaner = new_cleaner
@@ -290,11 +297,14 @@ def test_dedup_packages_follow_live_exports(monkeypatch) -> None:
     assert services_init.FileOpsService is new_file_ops_service
     assert stores_init.ConfigStore is new_config_store
     assert stores_init.ScanStore is new_scan_store
-    assert models_init.MediaFile is new_media_file
-    assert models_init.TemplateWeights is new_template_weights
+    assert models_init.MediaFile is initial_media_file
+    assert models_init.TemplateWeights is initial_template_weights
 
 
-def test_dedup_package_sources_do_not_keep_static_re_exports() -> None:
+def test_dedup_package_sources_do_not_keep_dynamic_proxy_for_r2_models() -> None:
     assert "from .cleaner import Cleaner, get_cleaner, reset_cleaner" not in SERVICES_INIT.read_text(encoding="utf-8")
     assert "from .config_store import ConfigStore, ConfigValidationError, get_config_store" not in STORES_INIT.read_text(encoding="utf-8")
-    assert "from .media import DetectorConfig, DuplicateGroup, MediaFile" not in MODELS_INIT.read_text(encoding="utf-8")
+    model_source = MODELS_INIT.read_text(encoding="utf-8")
+    assert "def __getattr__(" not in model_source
+    assert "import_module(" not in model_source
+    assert "def __getattribute__(" not in model_source

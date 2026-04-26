@@ -205,11 +205,20 @@ def _build_cloud115_feature_modules() -> dict[str, ModuleType]:
         "tg_bot.features.cloud115.extract": extract,
         "tg_bot.features.cloud115.login": _make_module(
             "tg_bot.features.cloud115.login",
+            exchange_qrcode_for_cookie=object(),
+            poll_qrcode_status=object(),
             start_qrcode_login=object(),
         ),
         "tg_bot.features.cloud115.offline_submit": _make_module(
             "tg_bot.features.cloud115.offline_submit",
-            _extract_title_from_resp=object(),
+            handle_cloud115_offline=object(),
+        ),
+        "tg_bot.features.cloud115.offline_submit_resp": _make_module(
+            "tg_bot.features.cloud115.offline_submit_resp",
+            extract_title_from_resp=object(),
+        ),
+        "tg_bot.features.cloud115.offline_submit_usecase": _make_module(
+            "tg_bot.features.cloud115.offline_submit_usecase",
             handle_cloud115_offline=object(),
         ),
         "tg_bot.features.cloud115.persistence": persistence,

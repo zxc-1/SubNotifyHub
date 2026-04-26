@@ -66,28 +66,34 @@ def test_cloud115_package_legacy_exports_use_dynamic_module_delegates() -> None:
     )
 
     assert "from . import callbacks" not in qr_source
-    assert "return await _callback_flows_module()._process_115qr_callback(cb)" in qr_source
+    assert "from tg_bot.features.cloud115.callback_flows import _process_115qr_callback as _handler" in qr_source
+    assert "return await _handler(cb)" in qr_source
 
     assert "from . import callbacks" not in qrsel_source
-    assert "return await _callback_flows_module()._process_115qrsel_callback(cb)" in qrsel_source
+    assert "from tg_bot.features.cloud115.callback_flows import _process_115qrsel_callback as _handler" in qrsel_source
+    assert "return await _handler(cb)" in qrsel_source
 
     assert "from . import callbacks" not in dir_source
-    assert "return await _callback_flows_module()._process_115dir_callback(cb)" in dir_source
+    assert "from tg_bot.features.cloud115.callback_flows import _process_115dir_callback as _handler" in dir_source
+    assert "return await _handler(cb)" in dir_source
 
     assert "from . import callbacks" not in offdir_source
-    assert "return await _callback_flows_module()._process_115offdir_callback(cb)" in offdir_source
+    assert "from tg_bot.features.cloud115.callback_flows import _process_115offdir_callback as _handler" in offdir_source
+    assert "return await _handler(cb)" in offdir_source
 
     assert "from . import callbacks" not in dup_source
-    assert "return await _callback_flows_module()._process_115dup_callback(cb)" in dup_source
+    assert "from tg_bot.features.cloud115.callback_flows import _process_115dup_callback as _handler" in dup_source
+    assert "return await _handler(cb)" in dup_source
 
     assert "from . import callbacks" not in copy_source
-    assert "return await _callback_flows_module()._process_115copy_callback(cb)" in copy_source
+    assert "from tg_bot.features.cloud115.callback_flows import _process_115copy_callback as _handler" in copy_source
+    assert "return await _handler(cb)" in copy_source
 
     assert "from . import commands" not in cmd_dir_source
-    assert "return await _dir_browser_module()._start_dir_browser(chat_id, user_id, edit_message_id=None)" in cmd_dir_source
+    assert "return await _start_dir_browser_impl(chat_id, user_id, edit_message_id=None)" in cmd_dir_source
 
     assert "from . import commands" not in cmd_queue_source
-    assert "return await _queue_module().show_queue_overview(chat_id)" in cmd_queue_source
+    assert "return await show_queue_overview(chat_id)" in cmd_queue_source
 
     assert "from . import views" not in start_dir_source
-    assert "return await _dir_browser_module()._start_dir_browser(" in start_dir_source
+    assert "return await _start_dir_browser_impl(" in start_dir_source

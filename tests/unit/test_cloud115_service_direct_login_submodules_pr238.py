@@ -257,9 +257,10 @@ def test_cloud115_service_uses_direct_live_login_submodule_exports(monkeypatch) 
 def test_cloud115_service_source_uses_direct_login_submodule_truth_source() -> None:
     source = SERVICE_PATH.read_text(encoding="utf-8")
 
-    assert '"poll_qrcode_status": (".login", "poll_qrcode_status")' in source
-    assert '"exchange_qrcode_for_cookie": (".login", "exchange_qrcode_for_cookie")' in source
-    assert '"_start_qrcode_login": (".login", "start_qrcode_login")' in source
+    assert "from tg_bot.features.cloud115.login import (" in source
+    assert "exchange_qrcode_for_cookie," in source
+    assert "poll_qrcode_status," in source
+    assert "start_qrcode_login," in source
     assert '"poll_qrcode_status": ("integrations.cloud115.qrcode", "poll_qrcode_status")' not in source
     assert '"exchange_qrcode_for_cookie": ("integrations.cloud115.qrcode", "exchange_qrcode_for_cookie")' not in source
     assert '"_start_qrcode_login": ("integrations.cloud115.qrcode", "start_qrcode_login")' not in source

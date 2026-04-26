@@ -66,5 +66,5 @@ def test_cloud115_package_uses_direct_live_offline_submit_submodule(monkeypatch)
 def test_cloud115_package_offline_source_uses_direct_offline_submit_helper() -> None:
     source = PACKAGE_PATH.read_text(encoding="utf-8")
 
-    assert 'import_module("tg_bot.features.cloud115.offline_submit")' in source
-    assert "return await _offline_submit_module().handle_cloud115_offline(" in source
+    assert "from tg_bot.features.cloud115.offline_submit import handle_cloud115_offline as _handle_cloud115_offline" in source
+    assert "return await _handle_cloud115_offline(" in source

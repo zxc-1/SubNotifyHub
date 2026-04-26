@@ -177,6 +177,7 @@ def _build_tg_bot_modules() -> tuple[dict[str, ModuleType], dict[str, ModuleType
                 C115_DIR="115dir:",
                 C115_OFFDIR="115offdir:",
                 C115_DUP="115dup:",
+                C115_COPY="115copy:",
                 C115_FILE="115file:",
             ),
         ),
@@ -206,10 +207,20 @@ def _build_tg_bot_modules() -> tuple[dict[str, ModuleType], dict[str, ModuleType
         "tg_bot.features.cloud115.login": _make_module(
             "tg_bot.features.cloud115.login",
             start_qrcode_login=object(),
+            poll_qrcode_status=object(),
+            exchange_qrcode_for_cookie=object(),
         ),
         "tg_bot.features.cloud115.offline_submit": _make_module(
             "tg_bot.features.cloud115.offline_submit",
             _extract_title_from_resp=object(),
+            handle_cloud115_offline=object(),
+        ),
+        "tg_bot.features.cloud115.offline_submit_resp": _make_module(
+            "tg_bot.features.cloud115.offline_submit_resp",
+            extract_title_from_resp=object(),
+        ),
+        "tg_bot.features.cloud115.offline_submit_usecase": _make_module(
+            "tg_bot.features.cloud115.offline_submit_usecase",
             handle_cloud115_offline=object(),
         ),
         "tg_bot.features.cloud115.persistence": persistence,
@@ -274,13 +285,7 @@ def test_cloud115_service_uses_direct_live_storage_submodules(monkeypatch) -> No
 def test_cloud115_service_source_uses_direct_storage_submodules() -> None:
     source = SERVICE_PATH.read_text(encoding="utf-8")
 
-    assert '"init_db": ("tg_bot.storage.schema", "init_db")' in source
-    assert '"offline_dedup_filter_new": ("tg_bot.storage.tables.offline", "offline_dedup_filter_new")' in source
-    assert '"offline_dedup_purge": ("tg_bot.storage.tables.offline", "offline_dedup_purge")' in source
-    assert '"offline_seen_bump": ("tg_bot.storage.tables.offline", "offline_seen_bump")' in source
-    assert '"cleanup_pending_offline_dup": ("tg_bot.storage.tables.offline", "cleanup_pending_offline_dup")' in source
-    assert '"create_pending_offline_dup": ("tg_bot.storage.tables.offline", "create_pending_offline_dup")' in source
-    assert '"get_pending_offline_dup": ("tg_bot.storage.tables.offline", "get_pending_offline_dup")' in source
-    assert '"delete_pending_offline_dup": ("tg_bot.storage.tables.offline", "delete_pending_offline_dup")' in source
+    assert "from tg_bot.storage.schema import init_db" in source
+    assert "from tg_bot.storage.tables.offline import (" in source
     assert '"init_db": ("tg_bot.storage", "init_db")' not in source
     assert '"offline_dedup_filter_new": ("tg_bot.storage", "offline_dedup_filter_new")' not in source

@@ -37,9 +37,14 @@ def _load_cloud115_package_with_fake_modules(monkeypatch) -> tuple[ModuleType, d
     )
 
     extract = ModuleType("tg_bot.features.cloud115.extract")
+    extract._decode_wrapped_link = object()
+    extract._extract_cloud115_offline_urls = object()
+    extract.extract_cloud115_offline_urls = object()
     offline_file_confirm = ModuleType("tg_bot.features.cloud115.offline_file_confirm")
     offline_file_confirm._process_115file_callback = object()
     persistence = ModuleType("tg_bot.features.cloud115.persistence")
+    persistence._persist_cloud115_cookie = object()
+    persistence._persist_cloud115_dir = object()
     callbacks = ModuleType("tg_bot.features.cloud115.callbacks")
     handlers = ModuleType("tg_bot.features.cloud115.handlers")
     views = ModuleType("tg_bot.features.cloud115.views")
@@ -80,9 +85,6 @@ def _load_cloud115_package_with_fake_modules(monkeypatch) -> tuple[ModuleType, d
 
 
 def test_cloud115_package_register_callbacks_uses_live_prefix_module(monkeypatch) -> None:
-    source = PACKAGE_PATH.read_text(encoding="utf-8")
-    assert "from tg_bot.callbacks.prefixes import CBPrefix as _CBPrefix" not in source
-
     package, modules = _load_cloud115_package_with_fake_modules(monkeypatch)
 
     new_prefixes = SimpleNamespace(

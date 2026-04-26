@@ -5,7 +5,9 @@
 
 from __future__ import annotations
 
-from importlib import import_module
+from .export import ExportHelper, export_to_csv, export_to_json, get_export_helper
+from .rate_limiter import ConcurrencyLimiter, RateLimiter, RateLimiterConfig, get_concurrency_limiter, get_rate_limiter
+from .retry import RetryConfig, RetryHelper, RetryResult, get_retry_helper, retry
 
 __all__ = [
     # export
@@ -26,33 +28,6 @@ __all__ = [
     "retry",
     "get_retry_helper",
 ]
-
-_EXPORT_MAP = {
-    "ExportHelper": ".export",
-    "export_to_json": ".export",
-    "export_to_csv": ".export",
-    "get_export_helper": ".export",
-    "RateLimiter": ".rate_limiter",
-    "RateLimiterConfig": ".rate_limiter",
-    "ConcurrencyLimiter": ".rate_limiter",
-    "get_rate_limiter": ".rate_limiter",
-    "get_concurrency_limiter": ".rate_limiter",
-    "RetryHelper": ".retry",
-    "RetryConfig": ".retry",
-    "RetryResult": ".retry",
-    "retry": ".retry",
-    "get_retry_helper": ".retry",
-}
-
-
-def _module_for(name: str):
-    return import_module(_EXPORT_MAP[name], __name__)
-
-
-def __getattr__(name: str):
-    if name in __all__:
-        return getattr(_module_for(name), name)
-    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 def __dir__() -> list[str]:

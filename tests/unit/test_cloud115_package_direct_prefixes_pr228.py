@@ -43,9 +43,14 @@ def _load_cloud115_package_with_live_prefixes(monkeypatch) -> ModuleType:
     stale_service._COPY_CB_PREFIX = "stale-copy:"
 
     extract = ModuleType("tg_bot.features.cloud115.extract")
+    extract._decode_wrapped_link = object()
+    extract._extract_cloud115_offline_urls = object()
+    extract.extract_cloud115_offline_urls = object()
     offline_file_confirm = ModuleType("tg_bot.features.cloud115.offline_file_confirm")
     offline_file_confirm._process_115file_callback = object()
     persistence = ModuleType("tg_bot.features.cloud115.persistence")
+    persistence._persist_cloud115_cookie = object()
+    persistence._persist_cloud115_dir = object()
     callback_flows = ModuleType("tg_bot.features.cloud115.callback_flows")
     offline_submit = ModuleType("tg_bot.features.cloud115.offline_submit")
     dir_browser = ModuleType("tg_bot.features.cloud115.dir_browser")
@@ -97,7 +102,7 @@ def test_cloud115_package_prefix_exports_use_direct_live_prefixes(monkeypatch) -
 def test_cloud115_package_source_uses_direct_prefixes_module_for_prefix_exports() -> None:
     source = PACKAGE_PATH.read_text(encoding="utf-8")
 
-    assert 'import_module("tg_bot.callbacks.prefixes")' in source
-    assert "_public_prefix_alias" in source
-    assert "_prefix_attr(name)" in source
+    assert "from tg_bot.callbacks.prefixes import CBPrefix as _CBPrefix" in source
+    assert "class _LiveCBPrefix" in source
+    assert "def _raw(self) -> object:" in source
     assert 'import_module("tg_bot.features.cloud115.service")' not in source

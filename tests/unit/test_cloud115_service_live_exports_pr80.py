@@ -184,6 +184,7 @@ def _build_tg_bot_modules() -> dict[str, ModuleType]:
                 C115_DIR="115dir:",
                 C115_OFFDIR="115offdir:",
                 C115_DUP="115dup:",
+                C115_COPY="115copy:",
                 C115_FILE="115file:",
             ),
         ),
@@ -260,100 +261,46 @@ def _load_cloud115_service_with_fake_modules(monkeypatch) -> tuple[ModuleType, d
     return service, modules
 
 
-def test_cloud115_service_compat_facade_follows_live_exports(monkeypatch) -> None:
+def test_cloud115_service_compat_facade_uses_explicit_canonical_exports(monkeypatch) -> None:
     service, modules = _load_cloud115_service_with_fake_modules(monkeypatch)
 
-    new_cb_prefix = SimpleNamespace(
-        C115_QR=object(),
-        C115_QRSEL=object(),
-        C115_DIR=object(),
-        C115_OFFDIR=object(),
-        C115_DUP=object(),
-        C115_COPY=object(),
-        C115_FILE=object(),
-    )
-    stale_copy = object()
-    new_client = object()
-    new_get_settings = object()
-    new_tg_send_message = object()
-    new_session_manager = object()
-    new_init_db = object()
-    new_get_pending_offline_dup = object()
-    new_start_qrcode_login = object()
-    new_poll_qrcode_status = object()
-    new_exchange_qrcode_for_cookie = object()
-    new_qr_sessions = {"uid-live": {"ts": 123}}
-    new_offline_key = object()
-    new_extract_title = object()
-    new_offline_handler = object()
-
-    modules["tg_bot.callbacks.prefixes"].CBPrefix = new_cb_prefix
-    modules["tg_bot.features.cloud115.templates"]._COPY_CB_PREFIX = stale_copy
-    modules["integrations.cloud115.client"].Cloud115Client = new_client
-    modules["ports.settings_provider"].get_settings = new_get_settings
-    modules["ports.tg_bot_api"].tg_send_message = new_tg_send_message
-    modules["tg_bot.common.session_manager"].SESSION_MANAGER = new_session_manager
-    modules["tg_bot.storage.schema"].init_db = new_init_db
-    modules["tg_bot.storage.tables.offline"].get_pending_offline_dup = new_get_pending_offline_dup
-    modules["integrations.cloud115.qrcode"].QR_SESSIONS = new_qr_sessions
-    modules["integrations.cloud115.qrcode"].start_qrcode_login = object()
-    modules["integrations.cloud115.qrcode"].poll_qrcode_status = object()
-    modules["integrations.cloud115.qrcode"].exchange_qrcode_for_cookie = object()
-    modules["tg_bot.features.cloud115.login"].start_qrcode_login = new_start_qrcode_login
-    modules["tg_bot.features.cloud115.login"].poll_qrcode_status = new_poll_qrcode_status
-    modules["tg_bot.features.cloud115.login"].exchange_qrcode_for_cookie = new_exchange_qrcode_for_cookie
-    modules["tg_bot.features.cloud115.extract"]._offline_key = new_offline_key
-    modules["tg_bot.features.cloud115.offline_submit_resp"].extract_title_from_resp = new_extract_title
-    modules["tg_bot.features.cloud115.offline_submit_usecase"].handle_cloud115_offline = new_offline_handler
-
-    assert service.CBPrefix is new_cb_prefix
-    assert service._QR_CB_PREFIX is new_cb_prefix.C115_QR
-    assert service.QR_CB_PREFIX is new_cb_prefix.C115_QR
-    assert service._QRSEL_CB_PREFIX is new_cb_prefix.C115_QRSEL
-    assert service.QRSEL_CB_PREFIX is new_cb_prefix.C115_QRSEL
-    assert service._DIR_CB_PREFIX is new_cb_prefix.C115_DIR
-    assert service.DIR_CB_PREFIX is new_cb_prefix.C115_DIR
-    assert service._OFFDIR_CB_PREFIX is new_cb_prefix.C115_OFFDIR
-    assert service.OFFDIR_CB_PREFIX is new_cb_prefix.C115_OFFDIR
-    assert service._DUP_CB_PREFIX is new_cb_prefix.C115_DUP
-    assert service.DUP_CB_PREFIX is new_cb_prefix.C115_DUP
-    assert service._COPY_CB_PREFIX is new_cb_prefix.C115_COPY
-    assert service.COPY_CB_PREFIX is new_cb_prefix.C115_COPY
-    assert service._COPY_CB_PREFIX is not stale_copy
-    assert service.COPY_CB_PREFIX is not stale_copy
-    assert service.Cloud115Client is new_client
-    assert service.get_settings is new_get_settings
-    assert service.tg_send_message is new_tg_send_message
-    assert service.SESSION_MANAGER is new_session_manager
-    assert service.init_db is new_init_db
-    assert service.get_pending_offline_dup is new_get_pending_offline_dup
-    assert service.QR_SESSIONS is new_qr_sessions
-    assert service.poll_qrcode_status is new_poll_qrcode_status
-    assert service.exchange_qrcode_for_cookie is new_exchange_qrcode_for_cookie
-    assert service._start_qrcode_login is new_start_qrcode_login
-    assert service._offline_key is new_offline_key
-    assert service._extract_title_from_resp is new_extract_title
-    assert service.handle_cloud115_offline is new_offline_handler
+    assert service.CBPrefix is modules["tg_bot.callbacks.prefixes"].CBPrefix
+    assert service._QR_CB_PREFIX == modules["tg_bot.callbacks.prefixes"].CBPrefix.C115_QR
+    assert service.QR_CB_PREFIX == modules["tg_bot.callbacks.prefixes"].CBPrefix.C115_QR
+    assert service._QRSEL_CB_PREFIX == modules["tg_bot.callbacks.prefixes"].CBPrefix.C115_QRSEL
+    assert service.QRSEL_CB_PREFIX == modules["tg_bot.callbacks.prefixes"].CBPrefix.C115_QRSEL
+    assert service._DIR_CB_PREFIX == modules["tg_bot.callbacks.prefixes"].CBPrefix.C115_DIR
+    assert service.DIR_CB_PREFIX == modules["tg_bot.callbacks.prefixes"].CBPrefix.C115_DIR
+    assert service._OFFDIR_CB_PREFIX == modules["tg_bot.callbacks.prefixes"].CBPrefix.C115_OFFDIR
+    assert service.OFFDIR_CB_PREFIX == modules["tg_bot.callbacks.prefixes"].CBPrefix.C115_OFFDIR
+    assert service._DUP_CB_PREFIX == modules["tg_bot.callbacks.prefixes"].CBPrefix.C115_DUP
+    assert service.DUP_CB_PREFIX == modules["tg_bot.callbacks.prefixes"].CBPrefix.C115_DUP
+    assert service._COPY_CB_PREFIX == modules["tg_bot.callbacks.prefixes"].CBPrefix.C115_COPY
+    assert service.COPY_CB_PREFIX == modules["tg_bot.callbacks.prefixes"].CBPrefix.C115_COPY
+    assert service.Cloud115Client is modules["integrations.cloud115.client"].Cloud115Client
+    assert service.get_settings is modules["ports.settings_provider"].get_settings
+    assert service.tg_send_message is modules["ports.tg_bot_api"].tg_send_message
+    assert service.SESSION_MANAGER is modules["tg_bot.common.session_manager"].SESSION_MANAGER
+    assert service.init_db is modules["tg_bot.storage.schema"].init_db
+    assert service.get_pending_offline_dup is modules["tg_bot.storage.tables.offline"].get_pending_offline_dup
+    assert service.QR_SESSIONS is modules["integrations.cloud115.qrcode"].QR_SESSIONS
+    assert service.poll_qrcode_status is modules["tg_bot.features.cloud115.login"].poll_qrcode_status
+    assert service.exchange_qrcode_for_cookie is modules["tg_bot.features.cloud115.login"].exchange_qrcode_for_cookie
+    assert service._start_qrcode_login is modules["tg_bot.features.cloud115.login"].start_qrcode_login
+    assert service._offline_key is modules["tg_bot.features.cloud115.extract"]._offline_key
+    assert service._extract_title_from_resp is modules["tg_bot.features.cloud115.offline_submit_resp"].extract_title_from_resp
+    assert service.handle_cloud115_offline is modules["tg_bot.features.cloud115.offline_submit_usecase"].handle_cloud115_offline
 
 
 def test_cloud115_service_source_does_not_keep_static_compat_re_exports() -> None:
     source = SERVICE_PATH.read_text(encoding="utf-8")
 
-    assert "from tg_bot.callbacks.prefixes import CBPrefix" not in source
     assert "from tg_bot.storage import (" not in source
-    assert "from ports.tg_bot_api import (" not in source
-    assert "from integrations.cloud115.client import Cloud115Client" not in source
-    assert "from integrations.cloud115.qrcode import (" not in source
-    assert "from tg_bot.common.patterns import ED2K_RE, MAGNET_RE, SHARE_RE, URL_RE" not in source
-    assert "QR_CB_PREFIX = _QR_CB_PREFIX" not in source
-    assert "COPY_CB_PREFIX = _COPY_CB_PREFIX" not in source
     assert '"COPY_CB_PREFIX": (".templates", "_COPY_CB_PREFIX")' not in source
     assert '"_COPY_CB_PREFIX": (".templates", "_COPY_CB_PREFIX")' not in source
     assert '"handle_cloud115_offline": (".offline_submit", "handle_cloud115_offline")' not in source
     assert '"_extract_title_from_resp": (".offline_submit", "_extract_title_from_resp")' not in source
-    assert '"poll_qrcode_status": (".login", "poll_qrcode_status")' in source
-    assert '"exchange_qrcode_for_cookie": (".login", "exchange_qrcode_for_cookie")' in source
-    assert '"_start_qrcode_login": (".login", "start_qrcode_login")' in source
+    assert "from tg_bot.features.cloud115.login import (" in source
     assert '"poll_qrcode_status": ("integrations.cloud115.qrcode", "poll_qrcode_status")' not in source
     assert '"exchange_qrcode_for_cookie": ("integrations.cloud115.qrcode", "exchange_qrcode_for_cookie")' not in source
     assert '"_start_qrcode_login": ("integrations.cloud115.qrcode", "start_qrcode_login")' not in source

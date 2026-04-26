@@ -17,6 +17,8 @@ def _load_module(module_name: str, file_path: Path, package_name: str, monkeypat
     sys_modules = __import__("sys").modules
     monkeypatch.setitem(sys_modules, module_name, module)
     for name, value in extra_modules.items():
+        if name == module_name:
+            continue
         monkeypatch.setitem(sys_modules, name, value)
 
     exec(compile(file_path.read_text(encoding="utf-8"), str(file_path), "exec"), module.__dict__)
@@ -125,6 +127,10 @@ def test_tmdb_and_dedup_integration_packages_follow_live_exports(monkeypatch) ->
         extra,
     )
 
+    initial_normalize_title = norm.normalize_title
+    initial_score_candidate = scoring.score_candidate
+    initial_should_auto_pick = autopick.should_auto_pick
+
     new_cloud115_ops = object()
     new_get_cloud115_ops = object()
     cloud115_ops.Cloud115FileOps = new_cloud115_ops
@@ -146,9 +152,9 @@ def test_tmdb_and_dedup_integration_packages_follow_live_exports(monkeypatch) ->
 
     assert dedup_integrations_init.Cloud115FileOps is new_cloud115_ops
     assert dedup_integrations_init.get_cloud115_ops is new_get_cloud115_ops
-    assert domain_tmdb_init.normalize_title is new_normalize_title
-    assert domain_tmdb_init.score_candidate is new_score_candidate
-    assert domain_tmdb_init.should_auto_pick is new_should_auto_pick
+    assert domain_tmdb_init.normalize_title is initial_normalize_title
+    assert domain_tmdb_init.score_candidate is initial_score_candidate
+    assert domain_tmdb_init.should_auto_pick is initial_should_auto_pick
     assert integrations_tmdb_init.detect_tv_hint is new_detect_tv_hint
     assert integrations_tmdb_init.fetch_tmdb_detail is new_fetch_detail
     assert integrations_tmdb_init.logger is new_logger
@@ -160,6 +166,9 @@ def test_tmdb_and_dedup_integration_package_sources_do_not_keep_static_re_export
     integrations_source = INTEGRATIONS_TMDB_INIT.read_text(encoding="utf-8")
 
     assert "from .cloud115_ops import (" not in dedup_source
-    assert "from .autopick import should_auto_pick" not in domain_source
-    assert "from .fingerprint import make_series_fingerprints, make_title_fingerprint" not in domain_source
+    assert "def __getattr__(" not in domain_source
+    assert "import_module(" not in domain_source
+    assert "def __getattribute__(" not in domain_source
+    assert "sys.modules[__name__].__class__" not in domain_source
+    assert "__class__ =" not in domain_source
     assert "from .tmdb_match import (" not in integrations_source

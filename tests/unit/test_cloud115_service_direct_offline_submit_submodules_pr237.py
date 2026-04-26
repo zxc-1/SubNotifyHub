@@ -218,6 +218,8 @@ def _build_tg_bot_modules() -> tuple[dict[str, ModuleType], dict[str, ModuleType
         "tg_bot.features.cloud115.login": _make_module(
             "tg_bot.features.cloud115.login",
             start_qrcode_login=object(),
+            poll_qrcode_status=object(),
+            exchange_qrcode_for_cookie=object(),
         ),
         "tg_bot.features.cloud115.offline_submit": stale_offline_submit,
         "tg_bot.features.cloud115.offline_submit_resp": live_offline_submit_resp,
@@ -268,7 +270,7 @@ def test_cloud115_service_uses_direct_live_offline_submit_submodules(monkeypatch
 def test_cloud115_service_source_uses_direct_offline_submit_submodules() -> None:
     source = SERVICE_PATH.read_text(encoding="utf-8")
 
-    assert '"handle_cloud115_offline": (".offline_submit_usecase", "handle_cloud115_offline")' in source
-    assert '"_extract_title_from_resp": (".offline_submit_resp", "extract_title_from_resp")' in source
+    assert "from tg_bot.features.cloud115.offline_submit_resp import extract_title_from_resp as _extract_title_from_resp" in source
+    assert "from tg_bot.features.cloud115.offline_submit_usecase import handle_cloud115_offline" in source
     assert '"handle_cloud115_offline": (".offline_submit", "handle_cloud115_offline")' not in source
     assert '"_extract_title_from_resp": (".offline_submit", "_extract_title_from_resp")' not in source
