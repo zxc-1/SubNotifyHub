@@ -16,8 +16,57 @@ Usage:
 from __future__ import annotations
 
 import logging
-from importlib import import_module
 from typing import TYPE_CHECKING
+
+from .best_effort import best_effort_log
+from .bizlog import (
+    BizLogger,
+    _should_log_item,
+    _stack_var,
+    _throttle_map,
+    _top,
+    get_biz_logger,
+    is_detail_enabled,
+)
+from .bizlogger_adapter import BizLoggerAdapter, get_biz_logger_adapter
+from .logctx import (
+    get_indent,
+    get_kind,
+    get_parent_span_id,
+    get_phase,
+    get_req_method,
+    get_req_path,
+    get_span_id,
+    get_step,
+    get_trace_id,
+    inc_indent,
+    is_user_path,
+    set_indent,
+    set_kind,
+    set_phase,
+    set_request,
+    set_span,
+    set_step,
+    set_trace_id,
+)
+from .logging_setup import (
+    _ANSI,
+    _KIND_COLORS,
+    AutoKVFilter,
+    BizTextFormatter,
+    ContextFlowFilter,
+    ContextIndentFilter,
+    ContextKindFilter,
+    ContextSpanFilter,
+    ContextTraceFilter,
+    JsonLineFormatter,
+    _style,
+    get_kind_colors,
+    init_logging,
+    log_fetch,
+    log_ok,
+    log_run,
+)
 
 if TYPE_CHECKING:
     from . import best_effort as _best_effort
@@ -142,63 +191,6 @@ __all__ = [
     "is_user_path",
     "best_effort_log",
 ]
-
-_EXPORT_MAP = {
-    "BizLogger": ".bizlog",
-    "get_biz_logger": ".bizlog",
-    "is_detail_enabled": ".bizlog",
-    "_throttle_map": ".bizlog",
-    "_should_log_item": ".bizlog",
-    "_top": ".bizlog",
-    "_stack_var": ".bizlog",
-    "BizLoggerAdapter": ".bizlogger_adapter",
-    "get_biz_logger_adapter": ".bizlogger_adapter",
-    "init_logging": ".logging_setup",
-    "log_ok": ".logging_setup",
-    "log_run": ".logging_setup",
-    "log_fetch": ".logging_setup",
-    "BizTextFormatter": ".logging_setup",
-    "JsonLineFormatter": ".logging_setup",
-    "get_kind_colors": ".logging_setup",
-    "AutoKVFilter": ".logging_setup",
-    "ContextKindFilter": ".logging_setup",
-    "ContextTraceFilter": ".logging_setup",
-    "ContextFlowFilter": ".logging_setup",
-    "ContextSpanFilter": ".logging_setup",
-    "ContextIndentFilter": ".logging_setup",
-    "_ANSI": ".logging_setup",
-    "_KIND_COLORS": ".logging_setup",
-    "_style": ".logging_setup",
-    "get_kind": ".logctx",
-    "set_kind": ".logctx",
-    "get_trace_id": ".logctx",
-    "set_trace_id": ".logctx",
-    "get_step": ".logctx",
-    "set_step": ".logctx",
-    "get_phase": ".logctx",
-    "set_phase": ".logctx",
-    "get_req_path": ".logctx",
-    "get_req_method": ".logctx",
-    "set_request": ".logctx",
-    "get_span_id": ".logctx",
-    "get_parent_span_id": ".logctx",
-    "set_span": ".logctx",
-    "get_indent": ".logctx",
-    "set_indent": ".logctx",
-    "inc_indent": ".logctx",
-    "is_user_path": ".logctx",
-    "best_effort_log": ".best_effort",
-}
-
-
-def _module_for(name: str):
-    return import_module(_EXPORT_MAP[name], __name__)
-
-
-def __getattr__(name: str):
-    if name in _EXPORT_MAP:
-        return getattr(_module_for(name), name)
-    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 def __dir__() -> list[str]:

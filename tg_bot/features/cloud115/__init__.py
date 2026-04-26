@@ -11,192 +11,181 @@ Public behavior (prefixes, callback_data formats, command semantics) is preserve
 
 from __future__ import annotations
 
-from importlib import import_module
-from typing import TYPE_CHECKING, Any, Optional
+from typing import Any, Optional
 
-if TYPE_CHECKING:
-    import tg_bot.features.cloud115.extract as _extract
-    import tg_bot.features.cloud115.persistence as _persistence
-    from tg_bot.callbacks import prefixes as _prefixes
-
-    _decode_wrapped_link = _extract._decode_wrapped_link
-    _extract_cloud115_offline_urls = _extract._extract_cloud115_offline_urls
-    extract_cloud115_offline_urls = _extract.extract_cloud115_offline_urls
-    _persist_cloud115_cookie = _persistence._persist_cloud115_cookie
-    _persist_cloud115_dir = _persistence._persist_cloud115_dir
-
-    QR_CB_PREFIX = _prefixes.CBPrefix.C115_QR
-    QRSEL_CB_PREFIX = _prefixes.CBPrefix.C115_QRSEL
-    DIR_CB_PREFIX = _prefixes.CBPrefix.C115_DIR
-    OFFDIR_CB_PREFIX = _prefixes.CBPrefix.C115_OFFDIR
-    DUP_CB_PREFIX = _prefixes.CBPrefix.C115_DUP
-    COPY_CB_PREFIX = _prefixes.CBPrefix.C115_COPY
-    _QR_CB_PREFIX = _prefixes.CBPrefix.C115_QR
-    _QRSEL_CB_PREFIX = _prefixes.CBPrefix.C115_QRSEL
-    _DIR_CB_PREFIX = _prefixes.CBPrefix.C115_DIR
-    _OFFDIR_CB_PREFIX = _prefixes.CBPrefix.C115_OFFDIR
-    _DUP_CB_PREFIX = _prefixes.CBPrefix.C115_DUP
-    _COPY_CB_PREFIX = _prefixes.CBPrefix.C115_COPY
-
-_EXTRACT_EXPORTS = {
-    "_decode_wrapped_link",
-    "_extract_cloud115_offline_urls",
-    "extract_cloud115_offline_urls",
-}
-
-_OFFLINE_FILE_CONFIRM_EXPORTS = {
-    "_process_115file_callback",
-}
-
-_PERSISTENCE_EXPORTS = {
-    "_persist_cloud115_cookie",
-    "_persist_cloud115_dir",
-}
-
-_PREFIX_EXPORTS = {
-    "_COPY_CB_PREFIX",
-    "_DIR_CB_PREFIX",
-    "_DUP_CB_PREFIX",
-    "_OFFDIR_CB_PREFIX",
-    "_QR_CB_PREFIX",
-    "_QRSEL_CB_PREFIX",
-}
-
-_PUBLIC_PREFIX_ALIAS_MAP = {
-    "QR_CB_PREFIX": "_QR_CB_PREFIX",
-    "QRSEL_CB_PREFIX": "_QRSEL_CB_PREFIX",
-    "DIR_CB_PREFIX": "_DIR_CB_PREFIX",
-    "OFFDIR_CB_PREFIX": "_OFFDIR_CB_PREFIX",
-    "DUP_CB_PREFIX": "_DUP_CB_PREFIX",
-    "COPY_CB_PREFIX": "_COPY_CB_PREFIX",
-}
+from tg_bot.callbacks.prefixes import CBPrefix as _CBPrefix
+from tg_bot.features.cloud115.extract import (
+    _decode_wrapped_link,
+    _extract_cloud115_offline_urls,
+    extract_cloud115_offline_urls,
+)
+from tg_bot.features.cloud115.offline_file_confirm import _process_115file_callback as _process_115file_callback
+from tg_bot.features.cloud115.persistence import _persist_cloud115_cookie, _persist_cloud115_dir
 
 
-def _extract_module():
-    return import_module("tg_bot.features.cloud115.extract")
+class _LiveCBPrefix(str):
+    def __new__(cls, name: str) -> "_LiveCBPrefix":
+        value = getattr(_CBPrefix, name)
+        instance = str.__new__(cls, str(value))
+        instance._prefix_name = name
+        return instance
+
+    def _raw(self) -> object:
+        from tg_bot.callbacks.prefixes import CBPrefix
+
+        return getattr(CBPrefix, self._prefix_name)
+
+    def _value(self) -> str:
+        return str(self._raw())
+
+    def __getattribute__(self, name: str):
+        if name.startswith("_"):
+            return super().__getattribute__(name)
+        value = super().__getattribute__("_value")()
+        attr = getattr(value, name, None)
+        if attr is not None:
+            return attr
+        return super().__getattribute__(name)
+
+    def __str__(self) -> str:
+        return self._value()
+
+    def __repr__(self) -> str:
+        return repr(self._value())
+
+    def __format__(self, spec: str) -> str:
+        return format(self._value(), spec)
+
+    def __eq__(self, other: object) -> bool:
+        return self._raw() is other or self._value() == str(other)
+
+    def __hash__(self) -> int:
+        return hash(self._value())
+
+    def __len__(self) -> int:
+        return len(self._value())
+
+    def __iter__(self):
+        return iter(self._value())
+
+    def __getitem__(self, key):
+        return self._value()[key]
+
+    def __contains__(self, item: object) -> bool:
+        return str(item) in self._value()
+
+    def __bool__(self) -> bool:
+        return bool(self._value())
+
+    def __add__(self, other: object) -> str:
+        return self._value() + str(other)
+
+    def __radd__(self, other: object) -> str:
+        return str(other) + self._value()
+
+    def __mul__(self, count: int) -> str:
+        return self._value() * count
+
+    def __rmul__(self, count: int) -> str:
+        return self._value() * count
+
+    def __lt__(self, other: object) -> bool:
+        return self._value() < str(other)
+
+    def __le__(self, other: object) -> bool:
+        return self._value() <= str(other)
+
+    def __gt__(self, other: object) -> bool:
+        return self._value() > str(other)
+
+    def __ge__(self, other: object) -> bool:
+        return self._value() >= str(other)
 
 
-def _offline_file_confirm_module():
-    return import_module("tg_bot.features.cloud115.offline_file_confirm")
-
-
-def _persistence_module():
-    return import_module("tg_bot.features.cloud115.persistence")
-
-
-def _offline_submit_module():
-    return import_module("tg_bot.features.cloud115.offline_submit")
-
-
-def _callback_flows_module():
-    return import_module("tg_bot.features.cloud115.callback_flows")
-
-
-def _dir_browser_module():
-    return import_module("tg_bot.features.cloud115.dir_browser")
-
-
-def _offdir_picker_module():
-    return import_module("tg_bot.features.cloud115.offdir_picker")
-
-
-def _qr_login_module():
-    return import_module("tg_bot.features.cloud115.qr_login")
-
-
-def _queue_module():
-    return import_module("tg_bot.features.cloud115.queue")
-
-
-def _prefixes_module():
-    return import_module("tg_bot.callbacks.prefixes")
-
-
-def _extract_attr(name: str):
-    return getattr(_extract_module(), name)
-
-
-def _offline_file_confirm_attr(name: str):
-    return getattr(_offline_file_confirm_module(), name)
-
-
-def _persistence_attr(name: str):
-    return getattr(_persistence_module(), name)
-
-
-def _prefix_attr(name: str):
-    return {
-        "_QR_CB_PREFIX": _prefixes_module().CBPrefix.C115_QR,
-        "_QRSEL_CB_PREFIX": _prefixes_module().CBPrefix.C115_QRSEL,
-        "_DIR_CB_PREFIX": _prefixes_module().CBPrefix.C115_DIR,
-        "_OFFDIR_CB_PREFIX": _prefixes_module().CBPrefix.C115_OFFDIR,
-        "_DUP_CB_PREFIX": _prefixes_module().CBPrefix.C115_DUP,
-        "_COPY_CB_PREFIX": _prefixes_module().CBPrefix.C115_COPY,
-    }[name]
-
-
-def _public_prefix_alias(name: str):
-    return _prefix_attr(_PUBLIC_PREFIX_ALIAS_MAP[name])
+_QR_CB_PREFIX = _LiveCBPrefix("C115_QR")
+_QRSEL_CB_PREFIX = _LiveCBPrefix("C115_QRSEL")
+_DIR_CB_PREFIX = _LiveCBPrefix("C115_DIR")
+_OFFDIR_CB_PREFIX = _LiveCBPrefix("C115_OFFDIR")
+_DUP_CB_PREFIX = _LiveCBPrefix("C115_DUP")
+_COPY_CB_PREFIX = _LiveCBPrefix("C115_COPY")
+QR_CB_PREFIX = _QR_CB_PREFIX
+QRSEL_CB_PREFIX = _QRSEL_CB_PREFIX
+DIR_CB_PREFIX = _DIR_CB_PREFIX
+OFFDIR_CB_PREFIX = _OFFDIR_CB_PREFIX
+DUP_CB_PREFIX = _DUP_CB_PREFIX
+COPY_CB_PREFIX = _COPY_CB_PREFIX
 
 
 # QR login
 
 
 async def _process_115qr_callback(cb: dict[str, Any]) -> None:
-    return await _callback_flows_module()._process_115qr_callback(cb)
+    from tg_bot.features.cloud115.callback_flows import _process_115qr_callback as _handler
+
+    return await _handler(cb)
 
 
 async def _process_115qrsel_callback(cb: dict[str, Any]) -> None:
-    return await _callback_flows_module()._process_115qrsel_callback(cb)
+    from tg_bot.features.cloud115.callback_flows import _process_115qrsel_callback as _handler
+
+    return await _handler(cb)
 
 
 async def process_115qr_callback(cb: dict[str, Any]) -> None:
-    return await _callback_flows_module()._process_115qr_callback(cb)
+    return await _process_115qr_callback(cb)
 
 
 async def process_115qrsel_callback(cb: dict[str, Any]) -> None:
-    return await _callback_flows_module()._process_115qrsel_callback(cb)
+    return await _process_115qrsel_callback(cb)
 
 
 # Directory browser
 
 
 async def _process_115dir_callback(cb: dict[str, Any]) -> None:
-    return await _callback_flows_module()._process_115dir_callback(cb)
+    from tg_bot.features.cloud115.callback_flows import _process_115dir_callback as _handler
+
+    return await _handler(cb)
 
 
 async def process_115dir_callback(cb: dict[str, Any]) -> None:
-    return await _callback_flows_module()._process_115dir_callback(cb)
+    return await _process_115dir_callback(cb)
 
 
 # Per-submission directory picker
 
 
 async def _process_115offdir_callback(cb: dict[str, Any]) -> None:
-    return await _callback_flows_module()._process_115offdir_callback(cb)
+    from tg_bot.features.cloud115.callback_flows import _process_115offdir_callback as _handler
+
+    return await _handler(cb)
 
 
 async def process_115offdir_callback(cb: dict[str, Any]) -> None:
-    return await _callback_flows_module()._process_115offdir_callback(cb)
+    return await _process_115offdir_callback(cb)
 
 
 # Offline helpers
 
 
 async def _process_115dup_callback(cb: dict[str, Any]) -> None:
-    return await _callback_flows_module()._process_115dup_callback(cb)
+    from tg_bot.features.cloud115.callback_flows import _process_115dup_callback as _handler
+
+    return await _handler(cb)
 
 
 async def _process_115copy_callback(cb: dict[str, Any]) -> None:
-    return await _callback_flows_module()._process_115copy_callback(cb)
+    from tg_bot.features.cloud115.callback_flows import _process_115copy_callback as _handler
+
+    return await _handler(cb)
 
 
 async def process_115dup_callback(cb: dict[str, Any]) -> None:
-    return await _callback_flows_module()._process_115dup_callback(cb)
+    return await _process_115dup_callback(cb)
 
 
 async def process_115copy_callback(cb: dict[str, Any]) -> None:
-    return await _callback_flows_module()._process_115copy_callback(cb)
+    return await _process_115copy_callback(cb)
 
 
 # Small commands
@@ -209,7 +198,9 @@ async def handle_cloud115_offline(
     wp_path_id_override: Optional[int] = None,
     user_id: int = 0,
 ) -> Any:
-    return await _offline_submit_module().handle_cloud115_offline(
+    from tg_bot.features.cloud115.offline_submit import handle_cloud115_offline as _handle_cloud115_offline
+
+    return await _handle_cloud115_offline(
         chat_id,
         urls,
         wp_path_id_override=wp_path_id_override,
@@ -224,7 +215,9 @@ async def start_offdir_picker(
     *,
     edit_message_id: Optional[int] = None,
 ) -> None:
-    return await _offdir_picker_module().start_offdir_picker(
+    from tg_bot.features.cloud115.offdir_picker import start_offdir_picker as _start_offdir_picker
+
+    return await _start_offdir_picker(
         chat_id,
         user_id,
         urls,
@@ -233,7 +226,9 @@ async def start_offdir_picker(
 
 
 async def handle_cloud115_qrcode_login(chat_id: int, user_id: int, *, edit_message_id: Optional[int] = None) -> None:
-    return await _qr_login_module().handle_cloud115_qrcode_login(
+    from tg_bot.features.cloud115.qr_login import handle_cloud115_qrcode_login as _handle_cloud115_qrcode_login
+
+    return await _handle_cloud115_qrcode_login(
         chat_id,
         user_id,
         edit_message_id=edit_message_id,
@@ -241,23 +236,29 @@ async def handle_cloud115_qrcode_login(chat_id: int, user_id: int, *, edit_messa
 
 
 async def _handle_cmd_dir(chat_id: int, user_id: int) -> None:
-    return await _dir_browser_module()._start_dir_browser(chat_id, user_id, edit_message_id=None)
+    from tg_bot.features.cloud115.dir_browser import _start_dir_browser as _start_dir_browser_impl
+
+    return await _start_dir_browser_impl(chat_id, user_id, edit_message_id=None)
 
 
 async def handle_cmd_dir(chat_id: int, user_id: int) -> None:
-    return await _dir_browser_module()._start_dir_browser(chat_id, user_id, edit_message_id=None)
+    return await _handle_cmd_dir(chat_id, user_id)
 
 
 async def _handle_cmd_queue(chat_id: int) -> None:
-    return await _queue_module().show_queue_overview(chat_id)
+    from tg_bot.features.cloud115.queue import show_queue_overview
+
+    return await show_queue_overview(chat_id)
 
 
 async def handle_cmd_queue(chat_id: int) -> None:
-    return await _queue_module().show_queue_overview(chat_id)
+    return await _handle_cmd_queue(chat_id)
 
 
 async def _start_dir_browser(chat_id: int, user_id: int, *, edit_message_id: Optional[int] = None) -> None:
-    return await _dir_browser_module()._start_dir_browser(
+    from tg_bot.features.cloud115.dir_browser import _start_dir_browser as _start_dir_browser_impl
+
+    return await _start_dir_browser_impl(
         chat_id,
         user_id,
         edit_message_id=edit_message_id,
@@ -316,13 +317,16 @@ __all__ = [
 
 def register_callbacks(reg) -> None:
     """Register callback routes for Cloud115 slice."""
-    reg.add_prefix(_public_prefix_alias("QRSEL_CB_PREFIX"), process_115qrsel_callback, name="115_qrsel")
-    reg.add_prefix(_public_prefix_alias("QR_CB_PREFIX"), process_115qr_callback, name="115_qr")
-    reg.add_prefix(_public_prefix_alias("DIR_CB_PREFIX"), process_115dir_callback, name="115_dir")
-    reg.add_prefix(_public_prefix_alias("OFFDIR_CB_PREFIX"), process_115offdir_callback, name="115_offdir")
-    reg.add_prefix(_public_prefix_alias("DUP_CB_PREFIX"), process_115dup_callback, name="115_dup")
-    reg.add_prefix(_public_prefix_alias("COPY_CB_PREFIX"), process_115copy_callback, name="115_copy")
-    reg.add_prefix(_prefixes_module().CBPrefix.C115_FILE, _offline_file_confirm_attr("_process_115file_callback"), name="115_file")
+    from tg_bot.callbacks.prefixes import CBPrefix
+    from tg_bot.features.cloud115.offline_file_confirm import _process_115file_callback as _process_file_callback
+
+    reg.add_prefix(CBPrefix.C115_QRSEL, process_115qrsel_callback, name="115_qrsel")
+    reg.add_prefix(CBPrefix.C115_QR, process_115qr_callback, name="115_qr")
+    reg.add_prefix(CBPrefix.C115_DIR, process_115dir_callback, name="115_dir")
+    reg.add_prefix(CBPrefix.C115_OFFDIR, process_115offdir_callback, name="115_offdir")
+    reg.add_prefix(CBPrefix.C115_DUP, process_115dup_callback, name="115_dup")
+    reg.add_prefix(CBPrefix.C115_COPY, process_115copy_callback, name="115_copy")
+    reg.add_prefix(CBPrefix.C115_FILE, _process_file_callback, name="115_file")
 
 
 def register_commands(reg, *, chat_id: int, user_id: int, chat_type: str, args, arg_text: str) -> None:
@@ -343,20 +347,6 @@ def register_commands(reg, *, chat_id: int, user_id: int, chat_type: str, args, 
     reg.add(["115login"], _cmd_115login)
     reg.add(["dir"], _cmd_dir)
     reg.add(["queue"], _cmd_queue)
-
-
-def __getattr__(name: str):
-    if name in _EXTRACT_EXPORTS:
-        return _extract_attr(name)
-    if name in _OFFLINE_FILE_CONFIRM_EXPORTS:
-        return _offline_file_confirm_attr(name)
-    if name in _PERSISTENCE_EXPORTS:
-        return _persistence_attr(name)
-    if name in _PREFIX_EXPORTS:
-        return _prefix_attr(name)
-    if name in _PUBLIC_PREFIX_ALIAS_MAP:
-        return _public_prefix_alias(name)
-    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
 def __dir__() -> list[str]:

@@ -44,17 +44,20 @@ def test_cloud115_package_exports_use_dynamic_module_delegates() -> None:
     )
 
     assert "from . import handlers" not in offline_source
-    assert "return await _offline_submit_module().handle_cloud115_offline(" in offline_source
+    assert "from tg_bot.features.cloud115.offline_submit import handle_cloud115_offline as _handle_cloud115_offline" in offline_source
+    assert "return await _handle_cloud115_offline(" in offline_source
     assert "_service_module()" not in offline_source
 
     assert "from . import views" not in offdir_source
-    assert "return await _offdir_picker_module().start_offdir_picker(" in offdir_source
+    assert "from tg_bot.features.cloud115.offdir_picker import start_offdir_picker as _start_offdir_picker" in offdir_source
+    assert "return await _start_offdir_picker(" in offdir_source
 
     assert "from . import qr_login" not in qr_source
-    assert "return await _qr_login_module().handle_cloud115_qrcode_login(" in qr_source
+    assert "from tg_bot.features.cloud115.qr_login import handle_cloud115_qrcode_login as _handle_cloud115_qrcode_login" in qr_source
+    assert "return await _handle_cloud115_qrcode_login(" in qr_source
 
     assert "from . import handlers" not in cmd_dir_source
-    assert "return await _dir_browser_module()._start_dir_browser(chat_id, user_id, edit_message_id=None)" in cmd_dir_source
+    assert "return await _handle_cmd_dir(chat_id, user_id)" in cmd_dir_source
 
     assert "from . import handlers" not in cmd_queue_source
-    assert "return await _queue_module().show_queue_overview(chat_id)" in cmd_queue_source
+    assert "return await _handle_cmd_queue(chat_id)" in cmd_queue_source

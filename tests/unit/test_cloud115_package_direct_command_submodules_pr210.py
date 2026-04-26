@@ -73,7 +73,7 @@ def test_cloud115_package_source_does_not_keep_commands_helper_for_small_command
     source = PACKAGE_PATH.read_text(encoding="utf-8")
 
     assert 'import_module("tg_bot.features.cloud115.commands")' not in source
-    assert 'import_module("tg_bot.features.cloud115.dir_browser")' in source
-    assert 'import_module("tg_bot.features.cloud115.queue")' in source
-    assert "return await _dir_browser_module()._start_dir_browser(chat_id, user_id, edit_message_id=None)" in source
-    assert "return await _queue_module().show_queue_overview(chat_id)" in source
+    assert "from tg_bot.features.cloud115.dir_browser import _start_dir_browser as _start_dir_browser_impl" in source
+    assert "from tg_bot.features.cloud115.queue import show_queue_overview" in source
+    assert "return await _start_dir_browser_impl(chat_id, user_id, edit_message_id=None)" in source
+    assert "return await show_queue_overview(chat_id)" in source

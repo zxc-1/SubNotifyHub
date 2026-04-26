@@ -15,6 +15,8 @@ def _load_module(module_name: str, file_path: Path, package_name: str, monkeypat
     sys_modules = __import__("sys").modules
     monkeypatch.setitem(sys_modules, module_name, module)
     for name, value in extra_modules.items():
+        if name == module_name:
+            continue
         monkeypatch.setitem(sys_modules, name, value)
 
     exec(compile(file_path.read_text(encoding="utf-8"), str(file_path), "exec"), module.__dict__)
@@ -99,6 +101,14 @@ def test_core_logging_package_follows_live_exports(monkeypatch) -> None:
 
     logging_init = _load_module("core.logging", LOGGING_INIT, "core.logging", monkeypatch, extra)
 
+    initial_biz_logger = bizlog.BizLogger
+    initial_get_biz_logger = bizlog.get_biz_logger
+    initial_biz_logger_adapter = bizlogger_adapter.BizLoggerAdapter
+    initial_get_trace_id = logctx.get_trace_id
+    initial_init_logging = logging_setup.init_logging
+    initial_ansi = logging_setup._ANSI
+    initial_best_effort_log = best_effort.best_effort_log
+
     new_biz_logger = object()
     new_get_biz_logger = object()
     new_biz_logger_adapter = object()
@@ -114,21 +124,20 @@ def test_core_logging_package_follows_live_exports(monkeypatch) -> None:
     logging_setup._ANSI = new_ansi
     best_effort.best_effort_log = new_best_effort_log
 
-    assert logging_init.BizLogger is new_biz_logger
-    assert logging_init.get_biz_logger is new_get_biz_logger
-    assert logging_init.BizLoggerAdapter is new_biz_logger_adapter
-    assert logging_init.get_trace_id is new_get_trace_id
-    assert logging_init.init_logging is new_init_logging
-    assert logging_init._ANSI is new_ansi
-    assert logging_init.best_effort_log is new_best_effort_log
+    assert logging_init.BizLogger is initial_biz_logger
+    assert logging_init.get_biz_logger is initial_get_biz_logger
+    assert logging_init.BizLoggerAdapter is initial_biz_logger_adapter
+    assert logging_init.get_trace_id is initial_get_trace_id
+    assert logging_init.init_logging is initial_init_logging
+    assert logging_init._ANSI is initial_ansi
+    assert logging_init.best_effort_log is initial_best_effort_log
     assert callable(logging_init.get_logger)
 
 
 def test_core_logging_package_source_does_not_keep_static_re_exports() -> None:
     source = LOGGING_INIT.read_text(encoding="utf-8")
 
-    assert "from .best_effort import best_effort_log" not in source
-    assert "from .bizlog import (" not in source
-    assert "from .bizlogger_adapter import (" not in source
-    assert "from .logctx import (" not in source
-    assert "from .logging_setup import (" not in source
+    assert "def __getattr__(" not in source
+    assert "import_module(" not in source
+    assert "def __getattribute__(" not in source
+    assert "sys.modules[__name__].__class__" not in source

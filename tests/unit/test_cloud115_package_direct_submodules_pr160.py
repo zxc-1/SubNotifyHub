@@ -380,17 +380,17 @@ def test_cloud115_package_source_uses_direct_submodule_helpers() -> None:
     assert "from . import views" not in source
     assert "from . import qr_login" not in source
     assert "from . import commands" not in source
-    assert 'import_module("tg_bot.features.cloud115.extract")' in source
-    assert 'import_module("tg_bot.features.cloud115.offline_file_confirm")' in source
-    assert 'import_module("tg_bot.features.cloud115.persistence")' in source
+    assert "from tg_bot.features.cloud115.extract import (" in source
+    assert "from tg_bot.features.cloud115.offline_file_confirm import _process_115file_callback" in source
+    assert "from tg_bot.features.cloud115.persistence import _persist_cloud115_cookie, _persist_cloud115_dir" in source
     assert 'import_module("tg_bot.features.cloud115.service")' not in source
-    assert 'import_module("tg_bot.features.cloud115.offline_submit")' in source
+    assert "from tg_bot.features.cloud115.offline_submit import handle_cloud115_offline as _handle_cloud115_offline" in source
     assert 'import_module("tg_bot.features.cloud115.callbacks")' not in source
-    assert 'import_module("tg_bot.features.cloud115.callback_flows")' in source
+    assert "from tg_bot.features.cloud115.callback_flows import" in source
     assert 'import_module("tg_bot.features.cloud115.handlers")' not in source
     assert 'import_module("tg_bot.features.cloud115.views")' not in source
-    assert 'import_module("tg_bot.features.cloud115.dir_browser")' in source
-    assert 'import_module("tg_bot.features.cloud115.offdir_picker")' in source
-    assert 'import_module("tg_bot.features.cloud115.qr_login")' in source
-    assert 'import_module("tg_bot.features.cloud115.queue")' in source
+    assert "from tg_bot.features.cloud115.dir_browser import _start_dir_browser as _start_dir_browser_impl" in source
+    assert "from tg_bot.features.cloud115.offdir_picker import start_offdir_picker as _start_offdir_picker" in source
+    assert "from tg_bot.features.cloud115.qr_login import handle_cloud115_qrcode_login as _handle_cloud115_qrcode_login" in source
+    assert "from tg_bot.features.cloud115.queue import show_queue_overview" in source
     assert 'import_module("tg_bot.features.cloud115.commands")' not in source

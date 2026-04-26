@@ -74,7 +74,7 @@ def test_cloud115_package_source_does_not_keep_views_helper_for_view_wrappers() 
     source = PACKAGE_PATH.read_text(encoding="utf-8")
 
     assert 'import_module("tg_bot.features.cloud115.views")' not in source
-    assert 'import_module("tg_bot.features.cloud115.dir_browser")' in source
-    assert 'import_module("tg_bot.features.cloud115.offdir_picker")' in source
-    assert "return await _offdir_picker_module().start_offdir_picker(" in source
-    assert "return await _dir_browser_module()._start_dir_browser(" in source
+    assert "from tg_bot.features.cloud115.dir_browser import _start_dir_browser as _start_dir_browser_impl" in source
+    assert "from tg_bot.features.cloud115.offdir_picker import start_offdir_picker as _start_offdir_picker" in source
+    assert "return await _start_offdir_picker(" in source
+    assert "return await _start_dir_browser_impl(" in source

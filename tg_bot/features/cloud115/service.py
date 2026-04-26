@@ -14,14 +14,68 @@ This module remains the **compat facade**:
 
 from __future__ import annotations
 
-from importlib import import_module
 from typing import Any
 
-from core.logging import get_biz_logger
+from core.logging import get_biz_logger, log_ok, log_run
+from integrations.cloud115.client import Cloud115Client
+from integrations.cloud115.qrcode import QR_SESSIONS
 from integrations.cloud115.runtime_config import configure_cloud115_runtime
+from ports.settings_provider import get_settings
+from ports.tg_bot_api import (
+    tg_answer_callback,
+    tg_clear_keyboard,
+    tg_edit_message,
+    tg_edit_message_caption_clear_kb,
+    tg_edit_message_caption_kb,
+    tg_edit_message_clear_kb,
+    tg_edit_message_kb,
+    tg_send_message,
+    tg_send_message_ret,
+    tg_send_photo_ret,
+)
 from settings.retries import RetryCategory, get_retry_config
+from settings.runtime import reload_settings
 from settings.timeouts import TimeoutCategory, get_timeout
 from settings.urls import URLCategory, get_url
+from tg_bot.callbacks.prefixes import CBPrefix
+from tg_bot.common.menu import _send_lixian_menu
+from tg_bot.common.outmsg import TgOutMessage
+from tg_bot.common.patterns import ED2K_RE, MAGNET_RE, SHARE_RE, URL_RE
+from tg_bot.common.session_manager import SESSION_MANAGER
+from tg_bot.features.cloud115.extract import (
+    _extract_task_hint_from_resp,
+    _magnet_min_url,
+    _offline_key,
+    _offline_title_and_brief,
+)
+from tg_bot.features.cloud115.login import (
+    exchange_qrcode_for_cookie,
+    poll_qrcode_status,
+    start_qrcode_login,
+)
+from tg_bot.features.cloud115.offline_submit_resp import extract_title_from_resp as _extract_title_from_resp
+from tg_bot.features.cloud115.offline_submit_usecase import handle_cloud115_offline
+from tg_bot.features.cloud115.persistence import (
+    _cloud115_resolve_wp_path_id,
+    _current_dir_label,
+    _persist_cloud115_cookie,
+    _persist_cloud115_dir,
+    _persist_env_local,
+    _pick_dir_wp_path_id,
+    persist_cloud115_cookie_async,
+    persist_cloud115_dir_async,
+)
+from tg_bot.features.cloud115.templates import _copy_link_kb, _render_magnet_receipt_card
+from tg_bot.storage.schema import init_db
+from tg_bot.storage.tables.offline import (
+    cleanup_pending_offline_dup,
+    create_pending_offline_dup,
+    delete_pending_offline_dup,
+    get_pending_offline_dup,
+    offline_dedup_filter_new,
+    offline_dedup_purge,
+    offline_seen_bump,
+)
 
 logger = get_biz_logger(__name__)
 
@@ -55,82 +109,103 @@ _DIR_SESSION_TTL_SEC = 10 * 60
 _OFFDIR_SESSION_TTL_SEC = 10 * 60
 
 
+class _LiveCBPrefix(str):
+    def __new__(cls, name: str) -> "_LiveCBPrefix":
+        value = getattr(CBPrefix, name)
+        instance = str.__new__(cls, str(value))
+        instance._prefix_name = name
+        return instance
+
+    def _raw(self) -> object:
+        from tg_bot.callbacks.prefixes import CBPrefix as _RuntimeCBPrefix
+
+        return getattr(_RuntimeCBPrefix, self._prefix_name)
+
+    def _value(self) -> str:
+        return str(self._raw())
+
+    def __getattribute__(self, name: str):
+        if name.startswith("_"):
+            return super().__getattribute__(name)
+        value = super().__getattribute__("_value")()
+        attr = getattr(value, name, None)
+        if attr is not None:
+            return attr
+        return super().__getattribute__(name)
+
+    def __str__(self) -> str:
+        return self._value()
+
+    def __repr__(self) -> str:
+        return repr(self._value())
+
+    def __format__(self, spec: str) -> str:
+        return format(self._value(), spec)
+
+    def __eq__(self, other: object) -> bool:
+        return self._raw() is other or self._value() == str(other)
+
+    def __hash__(self) -> int:
+        return hash(self._value())
+
+    def __len__(self) -> int:
+        return len(self._value())
+
+    def __iter__(self):
+        return iter(self._value())
+
+    def __getitem__(self, key):
+        return self._value()[key]
+
+    def __contains__(self, item: object) -> bool:
+        return str(item) in self._value()
+
+    def __bool__(self) -> bool:
+        return bool(self._value())
+
+    def __add__(self, other: object) -> str:
+        return self._value() + str(other)
+
+    def __radd__(self, other: object) -> str:
+        return str(other) + self._value()
+
+    def __mul__(self, count: int) -> str:
+        return self._value() * count
+
+    def __rmul__(self, count: int) -> str:
+        return self._value() * count
+
+    def __lt__(self, other: object) -> bool:
+        return self._value() < str(other)
+
+    def __le__(self, other: object) -> bool:
+        return self._value() <= str(other)
+
+    def __gt__(self, other: object) -> bool:
+        return self._value() > str(other)
+
+    def __ge__(self, other: object) -> bool:
+        return self._value() >= str(other)
+
+
 # -----------------------------------------------------------------------------
 # Offline extraction + receipt helpers (re-export)
 # -----------------------------------------------------------------------------
 
 
-_PREFIX_EXPORTS = {
-    "_QR_CB_PREFIX": "C115_QR",
-    "QR_CB_PREFIX": "C115_QR",
-    "_QRSEL_CB_PREFIX": "C115_QRSEL",
-    "QRSEL_CB_PREFIX": "C115_QRSEL",
-    "_DIR_CB_PREFIX": "C115_DIR",
-    "DIR_CB_PREFIX": "C115_DIR",
-    "_OFFDIR_CB_PREFIX": "C115_OFFDIR",
-    "OFFDIR_CB_PREFIX": "C115_OFFDIR",
-    "_DUP_CB_PREFIX": "C115_DUP",
-    "DUP_CB_PREFIX": "C115_DUP",
-    "_COPY_CB_PREFIX": "C115_COPY",
-    "COPY_CB_PREFIX": "C115_COPY",
-}
-
-_EXPORT_MAP = {
-    "CBPrefix": ("tg_bot.callbacks.prefixes", "CBPrefix"),
-    "start_qrcode_login": (".login", "start_qrcode_login"),
-    "persist_cloud115_cookie_async": (".persistence", "persist_cloud115_cookie_async"),
-    "persist_cloud115_dir_async": (".persistence", "persist_cloud115_dir_async"),
-    "handle_cloud115_offline": (".offline_submit_usecase", "handle_cloud115_offline"),
-    "_persist_env_local": (".persistence", "_persist_env_local"),
-    "_persist_cloud115_cookie": (".persistence", "_persist_cloud115_cookie"),
-    "_persist_cloud115_dir": (".persistence", "_persist_cloud115_dir"),
-    "_pick_dir_wp_path_id": (".persistence", "_pick_dir_wp_path_id"),
-    "_current_dir_label": (".persistence", "_current_dir_label"),
-    "_cloud115_resolve_wp_path_id": (".persistence", "_cloud115_resolve_wp_path_id"),
-    "_extract_title_from_resp": (".offline_submit_resp", "extract_title_from_resp"),
-    "Cloud115Client": ("integrations.cloud115.client", "Cloud115Client"),
-    "get_settings": ("ports.settings_provider", "get_settings"),
-    "reload_settings": ("settings.runtime", "reload_settings"),
-    "QR_SESSIONS": ("integrations.cloud115.qrcode", "QR_SESSIONS"),
-    "exchange_qrcode_for_cookie": (".login", "exchange_qrcode_for_cookie"),
-    "poll_qrcode_status": (".login", "poll_qrcode_status"),
-    "_start_qrcode_login": (".login", "start_qrcode_login"),
-    "log_ok": ("core.logging", "log_ok"),
-    "log_run": ("core.logging", "log_run"),
-    "SESSION_MANAGER": ("tg_bot.common.session_manager", "SESSION_MANAGER"),
-    "tg_answer_callback": ("ports.tg_bot_api", "tg_answer_callback"),
-    "tg_edit_message": ("ports.tg_bot_api", "tg_edit_message"),
-    "tg_edit_message_caption_kb": ("ports.tg_bot_api", "tg_edit_message_caption_kb"),
-    "tg_edit_message_caption_clear_kb": ("ports.tg_bot_api", "tg_edit_message_caption_clear_kb"),
-    "tg_edit_message_clear_kb": ("ports.tg_bot_api", "tg_edit_message_clear_kb"),
-    "tg_edit_message_kb": ("ports.tg_bot_api", "tg_edit_message_kb"),
-    "tg_clear_keyboard": ("ports.tg_bot_api", "tg_clear_keyboard"),
-    "tg_send_message": ("ports.tg_bot_api", "tg_send_message"),
-    "tg_send_message_ret": ("ports.tg_bot_api", "tg_send_message_ret"),
-    "tg_send_photo_ret": ("ports.tg_bot_api", "tg_send_photo_ret"),
-    "init_db": ("tg_bot.storage.schema", "init_db"),
-    "offline_dedup_filter_new": ("tg_bot.storage.tables.offline", "offline_dedup_filter_new"),
-    "offline_dedup_purge": ("tg_bot.storage.tables.offline", "offline_dedup_purge"),
-    "offline_seen_bump": ("tg_bot.storage.tables.offline", "offline_seen_bump"),
-    "cleanup_pending_offline_dup": ("tg_bot.storage.tables.offline", "cleanup_pending_offline_dup"),
-    "create_pending_offline_dup": ("tg_bot.storage.tables.offline", "create_pending_offline_dup"),
-    "get_pending_offline_dup": ("tg_bot.storage.tables.offline", "get_pending_offline_dup"),
-    "delete_pending_offline_dup": ("tg_bot.storage.tables.offline", "delete_pending_offline_dup"),
-    "_send_lixian_menu": ("tg_bot.common.menu", "_send_lixian_menu"),
-    "ED2K_RE": ("tg_bot.common.patterns", "ED2K_RE"),
-    "MAGNET_RE": ("tg_bot.common.patterns", "MAGNET_RE"),
-    "SHARE_RE": ("tg_bot.common.patterns", "SHARE_RE"),
-    "URL_RE": ("tg_bot.common.patterns", "URL_RE"),
-    "TgOutMessage": ("tg_bot.common.outmsg", "TgOutMessage"),
-    "_offline_title_and_brief": (".extract", "_offline_title_and_brief"),
-    "_magnet_min_url": (".extract", "_magnet_min_url"),
-    "_extract_task_hint_from_resp": (".extract", "_extract_task_hint_from_resp"),
-    "_offline_key": (".extract", "_offline_key"),
-    "_copy_link_kb": (".templates", "_copy_link_kb"),
-    "_render_magnet_receipt_card": (".templates", "_render_magnet_receipt_card"),
-}
-
-_EXTRA_EXPORTS = {"CBPrefix"}
+_QR_CB_PREFIX = _LiveCBPrefix("C115_QR")
+QR_CB_PREFIX = _QR_CB_PREFIX
+_QRSEL_CB_PREFIX = _LiveCBPrefix("C115_QRSEL")
+QRSEL_CB_PREFIX = _QRSEL_CB_PREFIX
+_DIR_CB_PREFIX = _LiveCBPrefix("C115_DIR")
+DIR_CB_PREFIX = _DIR_CB_PREFIX
+_OFFDIR_CB_PREFIX = _LiveCBPrefix("C115_OFFDIR")
+OFFDIR_CB_PREFIX = _OFFDIR_CB_PREFIX
+_DUP_CB_PREFIX = _LiveCBPrefix("C115_DUP")
+DUP_CB_PREFIX = _DUP_CB_PREFIX
+_COPY_CB_PREFIX = _LiveCBPrefix("C115_COPY")
+COPY_CB_PREFIX = _COPY_CB_PREFIX
+_start_qrcode_login = start_qrcode_login
 
 QR_CB_PREFIX: str
 QRSEL_CB_PREFIX: str
@@ -282,26 +357,5 @@ __all__ = [
 ]
 
 
-def _module_for(module_name: str):
-    return import_module(module_name, __package__)
-
-
-def _exported_attr(name: str):
-    module_name, attr_name = _EXPORT_MAP[name]
-    return getattr(_module_for(module_name), attr_name)
-
-
-def _cb_prefix(prefix_name: str):
-    return getattr(_exported_attr("CBPrefix"), prefix_name)
-
-
-def __getattr__(name: str):
-    if name in _PREFIX_EXPORTS:
-        return _cb_prefix(_PREFIX_EXPORTS[name])
-    if name in _EXPORT_MAP:
-        return _exported_attr(name)
-    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
-
-
 def __dir__() -> list[str]:
-    return sorted(set(globals()) | set(__all__) | _EXTRA_EXPORTS)
+    return sorted(set(globals()) | set(__all__) | {"CBPrefix"})

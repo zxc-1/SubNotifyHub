@@ -149,5 +149,5 @@ def test_offline_file_confirm_prefix_follows_live_prefix_module(monkeypatch) -> 
 def test_offline_file_confirm_source_uses_direct_prefix_module() -> None:
     source = MODULE_PATH.read_text(encoding="utf-8")
 
-    assert 'import_module("tg_bot.callbacks.prefixes")' in source
+    assert "from tg_bot.callbacks.prefixes import CBPrefix" in source
     assert "core.CBPrefix.C115_FILE" not in source

@@ -139,13 +139,18 @@ def _load_offline_file_confirm_with_fake_modules(monkeypatch) -> tuple[ModuleTyp
     return offline_file_confirm, callbacks_prefixes
 
 
-def test_offline_file_confirm_prefix_follows_live_service_prefix(monkeypatch) -> None:
+def test_offline_file_confirm_parser_follows_live_prefix_module(monkeypatch) -> None:
     offline_file_confirm, callbacks_prefixes = _load_offline_file_confirm_with_fake_modules(monkeypatch)
 
     new_prefix = "115file-new:"
     callbacks_prefixes.CBPrefix = SimpleNamespace(C115_FILE=new_prefix)
 
     assert offline_file_confirm.FILE_CB_PREFIX == new_prefix
+    assert f"{offline_file_confirm.FILE_CB_PREFIX}submit:token-1" == f"{new_prefix}submit:token-1"
+    assert offline_file_confirm.FILE_CB_PREFIX.startswith("115file")
+    assert offline_file_confirm.FILE_CB_PREFIX.split(":") == ["115file-new", ""]
+    assert offline_file_confirm.FILE_CB_PREFIX[:7] == "115file"
+    assert list(offline_file_confirm.FILE_CB_PREFIX) == list(new_prefix)
     assert offline_file_confirm._parse_cb(f"{new_prefix}submit:token-1") == ("submit", "token-1")
     assert offline_file_confirm._parse_cb("115file:submit:token-1") == (None, None)
 
