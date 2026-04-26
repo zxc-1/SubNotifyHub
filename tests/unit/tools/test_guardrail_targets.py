@@ -76,6 +76,7 @@ def test_guardrail_targets_main_dispatches_pre_commit_check_modularity(monkeypat
     assert guardrail_targets.main(["pre-commit-check-modularity", "notifier/worker.py", "tests/unit/test_guardrail_targets.py"]) == 4
     assert seen == [["notifier/worker.py", "tests/unit/test_guardrail_targets.py"]]
 
+
 def test_r1_tg_entry_owner_write_set_is_locked_in_guardrail_targets() -> None:
     assert guardrail_targets.R1_TG_ENTRY_OWNER_WRITE_SET == (
         "tg_bot/app/router.py",

@@ -19,7 +19,7 @@ def test_share_callbacks_moves_module_proxy_helpers_into_compat_layer() -> None:
 
 def test_share_callbacks_owner_uses_dependency_registry_without_compat_import() -> None:
     source = Path("tg_bot/features/share/callbacks.py").read_text(encoding="utf-8")
-    forbidden = "callback_" "compat"
+    forbidden = "callback" + "_compat"
 
     assert "from .callback_deps import build_share_callback_deps" in source
     assert forbidden not in source

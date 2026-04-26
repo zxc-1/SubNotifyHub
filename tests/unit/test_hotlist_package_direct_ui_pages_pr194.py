@@ -93,9 +93,7 @@ def test_hotlist_package_source_does_not_keep_views_helper_for_preview_exports()
 
 
 def test_hotlist_rules_page_source_uses_comma_only_keyword_and_tag_guidance() -> None:
-    rules_page_source = (
-        ROOT / "tg_bot/features/hotlist/rules_page.py"
-    ).read_text(encoding="utf-8")
+    rules_page_source = (ROOT / "tg_bot/features/hotlist/rules_page.py").read_text(encoding="utf-8")
 
     assert "说明：输入文本来设置（逗号/空格分隔）。" not in rules_page_source
     assert rules_page_source.count("说明：输入文本来设置（多个请用逗号分隔，支持中文逗号/分号）。") == 2

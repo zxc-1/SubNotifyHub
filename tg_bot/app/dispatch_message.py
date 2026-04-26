@@ -292,13 +292,7 @@ def _build_offline_confirm_keyboard(*, token: str) -> dict[str, Any]:
 
 
 def _build_offline_confirm_summary(*, total: int, magnet_n: int, ed2k_n: int, other_n: int) -> str:
-    return (
-        f"🔍 解析完成：共识别到 {total} 条链接\n"
-        f"• 磁力 magnet：{magnet_n}\n"
-        f"• 电驴 ed2k：{ed2k_n}\n"
-        f"• 其它/不支持：{other_n}\n"
-        "是否提交离线任务？（将自动去重）"
-    )
+    return f"🔍 解析完成：共识别到 {total} 条链接\n• 磁力 magnet：{magnet_n}\n• 电驴 ed2k：{ed2k_n}\n• 其它/不支持：{other_n}\n是否提交离线任务？（将自动去重）"
 
 
 async def _finalize_document_parse(

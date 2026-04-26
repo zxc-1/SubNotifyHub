@@ -60,6 +60,7 @@ def test_handlers_share_prefers_direct_feature_submodule_over_stale_package_alia
                 "hint_text_raw": "hint raw",
                 "season_hint": None,
                 "edit_message_id": None,
+                "share_submit_gateway": None,
             },
         )
     ]

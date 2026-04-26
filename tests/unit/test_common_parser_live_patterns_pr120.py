@@ -2,11 +2,20 @@ from __future__ import annotations
 
 import importlib
 import re
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
 
 MODULE_PATH = Path(__file__).resolve().parents[2] / "tg_bot/common/parser.py"
+
+
+@pytest.fixture(autouse=True)
+def _restore_parser_after_live_pattern_tests() -> Iterator[None]:
+    yield
+    from tg_bot.common import parser as parser_module
+
+    importlib.reload(parser_module)
 
 
 def _reload_parser_with_live_patterns(
