@@ -38,7 +38,7 @@ def __getattr__(name: str):
     raise AttributeError(name)
 
 
-def _get_feature_module_names() -> Sequence[str]:
+def _get_feature_module_names(settings: Any | None = None) -> Sequence[str]:
     """Return enabled tg_bot feature module paths.
 
     P2: fully config-driven.
@@ -46,7 +46,7 @@ def _get_feature_module_names() -> Sequence[str]:
     - TG_BOT_FEATURES_EXTRA: appended list
     - TG_BOT_FEATURES_DISABLED: remove items by module name (case-sensitive)
     """
-    s = get_settings()
+    s = settings if settings is not None else get_settings()
     base = list(getattr(s, "TG_BOT_FEATURES", []) or [])
     extra = list(getattr(s, "TG_BOT_FEATURES_EXTRA", []) or [])
     disabled = set(getattr(s, "TG_BOT_FEATURES_DISABLED", []) or [])

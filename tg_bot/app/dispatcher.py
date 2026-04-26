@@ -21,6 +21,12 @@ from tg_bot.storage import init_db
 
 biz = get_biz_logger(__name__)
 
+__all__ = [
+    "build_update_context",
+    "process_update",
+    "route_update",
+]
+
 
 def _tg_audit_max_len() -> int:
     """Return max_len for Telegram audit logging.

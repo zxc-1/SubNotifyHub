@@ -10,16 +10,48 @@ from core.stage_timer import StageTimer
 from ports.tg_bot_api import tg_send_message
 from tg_bot.app.handlers_cloud115 import run_cloud115_offline_submit
 from tg_bot.app.handlers_share import handle_plain_text_pending_password, prepare_pending_password_assist, run_share_urls
-from tg_bot.app.parse_urls import resolve_telegra_and_normalize_url_sets
-from tg_bot.app.type_decision import summarize_action_types
-from tg_bot.app.url_handler_registry import build_url_handlers, dispatch_and_consume_urls
-from tg_bot.common.bg_tasks import spawn_bg_task
+from tg_bot.app.parse_urls import resolve_telegra_and_normalize_url_sets as _resolve_telegra_and_normalize_url_sets_owner
+from tg_bot.app.type_decision import summarize_action_types as _summarize_action_types_owner
+from tg_bot.app.url_handler_registry import build_url_handlers as _build_url_handlers_owner
+from tg_bot.app.url_handler_registry import dispatch_and_consume_urls as _dispatch_and_consume_urls_owner
+from tg_bot.common.bg_tasks import spawn_bg_task as _spawn_bg_task_owner
 from tg_bot.common.progress import TgProgressMessage
 from tg_bot.features.hdhive.handlers import handle_hdhive_link
 from tg_bot.features.share.callbacks import build_share_entry_trace
 from tg_bot.features.type_hub.type_hub_usecase import send_type_hub_summary
 
 biz = get_biz_logger(__name__)
+
+__all__ = [
+    "build_share_route_trace",
+    "build_url_handlers",
+    "dispatch_and_consume_urls",
+    "handle_plain_text",
+    "handle_url_sets",
+    "resolve_telegra_and_normalize_url_sets",
+    "spawn_bg_task",
+    "summarize_action_types",
+]
+
+
+async def resolve_telegra_and_normalize_url_sets(*args: Any, **kwargs: Any) -> Any:
+    return await _resolve_telegra_and_normalize_url_sets_owner(*args, **kwargs)
+
+
+def summarize_action_types(*args: Any, **kwargs: Any) -> Any:
+    return _summarize_action_types_owner(*args, **kwargs)
+
+
+def build_url_handlers(*args: Any, **kwargs: Any) -> Any:
+    return _build_url_handlers_owner(*args, **kwargs)
+
+
+async def dispatch_and_consume_urls(*args: Any, **kwargs: Any) -> Any:
+    return await _dispatch_and_consume_urls_owner(*args, **kwargs)
+
+
+async def spawn_bg_task(*args: Any, **kwargs: Any) -> Any:
+    return await _spawn_bg_task_owner(*args, **kwargs)
 
 
 def _new_job_id() -> str:

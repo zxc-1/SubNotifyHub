@@ -6,6 +6,12 @@ from types import SimpleNamespace
 
 import tg_bot.app.dispatch_message as message_module
 
+MODULE_PATH = Path(message_module.__file__)
+
+
+def _load_dispatch_message_with_fake_helper_modules(monkeypatch):
+    return message_module, {}
+
 
 def test_dispatch_message_helper_wrappers_follow_owner_names(monkeypatch) -> None:
     sent: list[tuple[int, str]] = []
@@ -84,6 +90,38 @@ def test_dispatch_message_source_uses_plain_helper_contract() -> None:
     assert "dispatch_message_deps" not in source
     assert "def __getattr__(name: str):" not in source
     assert "parser_module" not in source
+
+
+def test_dispatch_message_pending_rule_source_extracts_nested_rule_helpers() -> None:
+    source = MODULE_PATH.read_text(encoding="utf-8")
+
+    assert "def _parse_year_range(" not in source
+    assert "def _append_list(" not in source
+    assert "def _parse_pending_rule_year_range(" in source
+    assert "def _append_pending_rule_list(" in source
+
+
+def test_dispatch_message_parse_pending_rule_year_range_supports_limits(monkeypatch) -> None:
+    message_module, _modules = _load_dispatch_message_with_fake_helper_modules(monkeypatch)
+
+    assert message_module._parse_pending_rule_year_range("不限") == (None, None)
+    assert message_module._parse_pending_rule_year_range(">= 2020") == (2020, None)
+    assert message_module._parse_pending_rule_year_range("<=2024") == (None, 2024)
+    assert message_module._parse_pending_rule_year_range("2020-2024") == (2020, 2024)
+    assert message_module._parse_pending_rule_year_range("2021") == (2021, 2021)
+    assert message_module._parse_pending_rule_year_range("abc") is None
+
+
+def test_dispatch_message_append_pending_rule_list_deduplicates_and_prunes(monkeypatch) -> None:
+    message_module, _modules = _load_dispatch_message_with_fake_helper_modules(monkeypatch)
+
+    rules = {"kw_white": ["Drama", " "]}
+    message_module._append_pending_rule_list(rules, key="kw_white", items=["drama", " Action ", ""])
+    assert rules["kw_white"] == ["Drama", "Action"]
+
+    empty_rules = {"kw_white": [" ", ""]}
+    message_module._append_pending_rule_list(empty_rules, key="kw_white", items=[])
+    assert "kw_white" not in empty_rules
 
 
 async def _async_return(value):

@@ -112,6 +112,69 @@
 - 当热点模块继续拆分、迁移或下沉到新目录时，只更新 `tools/guardrail_manifest.py` 里的 registry，并用 contract 验证所有消费者同步。
 - 新模块只有在满足“高频修改 + 易回归 + 单文件复杂度容易失控”这三个条件时，才建议加入 strict hotspot bundle，别啥都往里塞，不然门禁会越来越像城门楼子。
 
+## R1 入口链 Root Cure 执行闸门
+
+`Wave R1` 的 Stage 0 先锁 docs / guardrail truth source，不直接触碰 `tg_bot` 生产实现。当前 `R1` owner write set 固定为：
+
+- `tg_bot/app/router.py`
+- `tg_bot/app/dispatcher.py`
+- `tg_bot/app/dispatch_message.py`
+- `tg_bot/app/feature_registry.py`
+- `tg_bot/app/url_handler_registry.py`
+- `tg_bot/common/parser.py`
+- `tg_bot/features/share/service.py`
+- `tg_bot/features/share/callback_compat.py`
+
+当前 `R1` exclusion 固定为：
+
+- `tg_bot/features/cloud115/__init__.py`
+- `tg_bot/features/cloud115/service.py`
+- `tg_bot/features/cloud115/offline_file_confirm.py`
+- `tg_bot/app/parse_urls.py`
+- `tg_bot/common/parser_share.py`
+- `tg_bot/features/share/callbacks.py`
+
+`R1` 的 shared truth sources 固定为：
+
+- `docs/GOVERNANCE_LEDGER.md`
+- `docs/CI_LAYERED_STRATEGY.md`
+- `tools/guardrail_targets.py`
+- `tests/contract/test_tg_entry_chain_r1_scope_contract.py`
+- `tests/unit/tools/test_guardrail_targets.py`
+
+当前验证矩阵：
+
+- `PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/contract/test_tg_entry_chain_r1_scope_contract.py tests/unit/tools/test_guardrail_targets.py`
+- `PYTHONPATH=. .venv/bin/python3.12 -m ruff check tools/guardrail_targets.py tests/contract/test_tg_entry_chain_r1_scope_contract.py tests/unit/tools/test_guardrail_targets.py`
+
+当前 R1 完成态：
+
+- `feature_registry/url_handler_registry policy contract` 已由 Task 2 锁定，后续不得回退到宽松 registry import / register 语义。
+- `router/dispatcher/dispatch_message/parser/share compat` 已由 Task 3-6 锁定，后续不得把 `router.py`、`dispatcher.py`、`dispatch_message.py`、`parser.py`、`tg_bot/features/share/service.py`、`tg_bot/features/share/callback_compat.py` 再拉回动态 owner 或新主链依赖。
+
+`R1` 推荐验证顺序：
+
+- `Task 1`: `PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/contract/test_tg_entry_chain_r1_scope_contract.py tests/unit/tools/test_guardrail_targets.py`
+- `Task 2`: `PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/unit/test_feature_registry_r1_policy_contract.py tests/unit/test_url_handler_registry_r1_policy_contract.py tests/unit/test_app_callback_route_helpers_live_modules_pr110.py tests/unit/test_app_route_builders_live_registry_pr104.py tests/unit/test_app_router_live_helpers_pr109.py`
+- `Task 3`: `PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/unit/test_app_router_r1_entry_contract.py tests/unit/test_app_router_live_delegates_pr100.py tests/unit/test_app_router_live_helpers_pr109.py`
+- `Task 4`: `PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/unit/test_app_dispatcher_r1_entry_contract.py tests/unit/test_app_dispatcher_entry_contract.py tests/unit/test_app_dispatcher_live_modules_pr103.py tests/unit/test_app_dispatcher_live_prefixes_pr94.py`
+- `Task 5`: `PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/unit/test_app_dispatch_message_r1_parser_seam_contract.py tests/unit/test_common_parser_r1_root_contract.py tests/unit/test_app_dispatch_message_live_helpers_pr106.py tests/unit/test_app_dispatch_message_live_router_pr101.py tests/unit/test_app_dispatch_message_live_parser_pr121.py tests/unit/test_app_dispatch_message_live_session_manager_pr122.py tests/unit/test_common_parser_live_command_helper_pr115.py tests/unit/test_common_parser_live_share_helpers_pr116.py tests/unit/test_common_parser_live_parser_urls_helpers_pr118.py tests/unit/test_common_parser_live_patterns_pr120.py tests/contract/test_parser_phase_b_gate_contract.py`
+- `Task 6`: `PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/unit/test_share_service_r1_compat_contract.py tests/unit/test_share_callback_compat_r1_contract.py tests/unit/test_share_service_signature_delegate_pr63.py tests/unit/test_pick_share_ui_live_prefix_pr90.py tests/unit/test_share_service_and_callbacks_direct_submodules_pr144.py tests/unit/test_share_callbacks_service_delegate_pr55.py tests/unit/test_share_callbacks_direct_canonical_modules_pr253.py tests/unit/test_share_callbacks_dependency_registry.py tests/unit/test_share_submit_workflow.py`
+- `R1 final gate`: `PYTHONPATH=. .venv/bin/python3.12 -m tools.check_modularity --paths tg_bot/app/router.py tg_bot/app/dispatcher.py tg_bot/app/dispatch_message.py tg_bot/app/feature_registry.py tg_bot/app/url_handler_registry.py tg_bot/common/parser.py tg_bot/features/share/service.py tg_bot/features/share/callback_compat.py && PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/contract/test_tg_entry_chain_r1_scope_contract.py && PYTHONPATH=. .venv/bin/python3.12 -m ruff check tg_bot/app/router.py tg_bot/app/dispatcher.py tg_bot/app/dispatch_message.py tg_bot/app/feature_registry.py tg_bot/app/url_handler_registry.py tg_bot/common/parser.py tg_bot/features/share/service.py tg_bot/features/share/callback_compat.py`
+
+当前停止条件：
+
+- 若执行需要把 `tg_bot/features/cloud115/__init__.py`、`tg_bot/features/cloud115/service.py`、`tg_bot/features/cloud115/offline_file_confirm.py` 拉进主实现，立即停止并转为 `R2 follow-up design`。
+- 若执行需要把 `tg_bot/app/parse_urls.py`、`tg_bot/common/parser_share.py`、`tg_bot/features/share/callbacks.py` 拉进主实现，立即停止并转为 `R4 follow-up design`。
+- 若执行为了统一 `warn_once`、suppress policy 或 broad-exception 分档触碰 `R3 / R4` 主责语义，立即停止。
+- `handlers_share.py`、`handlers_cloud115.py`、`command_router.py`、`dispatcher_cb_routes.py`、`text_handlers.py` 当前只允许作为只读证据，不得在 `R1 Stage 0` 升级为必改文件。
+
+历史口径说明：
+
+- `docs/GOVERNANCE_LEDGER.md` 中的 `plan-tg-entry-chain-phase-c`、`plan-cloud115-offline-entry-phase-c` 现在只保留历史证据，不再作为当前 active write authorization。
+- 当前入口 root 以 `plan-tg-entry-chain-r1-root-cure` 为准。
+- `tg_bot/features/share/callbacks.py` 当前归 `Wave R4` 主责，`tg_bot/features/cloud115/*` cross-feature 子簇当前归 `Wave R2` follow-up；不要再按旧 `Phase C` 台账直接施工。
+
 ### 2) Main Full：`.github/workflows/ci-full.yml`
 
 触发条件：
@@ -179,6 +242,7 @@
 - `tests/contract/test_governance_phase_d_contract.py`
   - 锁定 Phase D 治理台账、模块结构文档与本文件对齐，不让锁门要求悄悄掉链子。
 - dedup governance contract bundle：锁定治理台账、模块结构文档与本文件三者对 Phase D 规则的同步描述。
+  - 由 `tests/contract/test_governance_phase_d_contract.py` 挂入现有 `tests/contract` 流程，不额外新增平行 CI。
   - 锁定 `docs/GOVERNANCE_LEDGER.md`、`docs/MODULE_STRUCTURE.md`、本文件三者对 Phase D 规则的同步描述。
   - 锁定 `dead-candidate -> verified-dead -> remove` 流程和 dedup 显式列契约没有被文档层面悄悄删掉。
 

@@ -82,6 +82,33 @@ def test_dispatch_message_command_and_text_routes_follow_owner_names(monkeypatch
     assert calls[1][2]["parsed"] == {}
 
 
+def test_dispatch_message_parse_incoming_message_owner_name_can_be_overridden(monkeypatch) -> None:
+    seen: list[dict] = []
+
+    async def _text_v2(*args, **kwargs):
+        seen.append(kwargs["parsed"])
+
+    monkeypatch.setattr(
+        message_module,
+        "parse_incoming_message",
+        lambda _text: {"kind": "url_sets", "offline_urls": ["magnet:?xt=urn:btih:from-owner"]},
+    )
+    monkeypatch.setattr(message_module, "handle_text", _text_v2)
+
+    asyncio.run(
+        message_module.dispatch_message_payload(
+            update_id="u-owner",
+            msg={"message_id": 3},
+            text="owner parser seam",
+            chat_id=505,
+            user_id=606,
+            chat_type="private",
+        )
+    )
+
+    assert seen == [{"kind": "url_sets", "offline_urls": ["magnet:?xt=urn:btih:from-owner"]}]
+
+
 def test_dispatch_message_source_uses_plain_router_contract() -> None:
     source = MESSAGE_PATH.read_text(encoding="utf-8")
 

@@ -77,6 +77,30 @@ def test_guardrail_targets_main_dispatches_pre_commit_check_modularity(monkeypat
     assert seen == [["notifier/worker.py", "tests/unit/test_guardrail_targets.py"]]
 
 
+def test_r1_tg_entry_owner_write_set_is_locked_in_guardrail_targets() -> None:
+    assert guardrail_targets.R1_TG_ENTRY_OWNER_WRITE_SET == (
+        "tg_bot/app/router.py",
+        "tg_bot/app/dispatcher.py",
+        "tg_bot/app/dispatch_message.py",
+        "tg_bot/app/feature_registry.py",
+        "tg_bot/app/url_handler_registry.py",
+        "tg_bot/common/parser.py",
+        "tg_bot/features/share/service.py",
+        "tg_bot/features/share/callback_compat.py",
+    )
+
+
+def test_r1_tg_entry_excluded_paths_are_locked_in_guardrail_targets() -> None:
+    assert guardrail_targets.R1_TG_ENTRY_EXCLUDED_PATHS == (
+        "tg_bot/features/cloud115/__init__.py",
+        "tg_bot/features/cloud115/service.py",
+        "tg_bot/features/cloud115/offline_file_confirm.py",
+        "tg_bot/app/parse_urls.py",
+        "tg_bot/common/parser_share.py",
+        "tg_bot/features/share/callbacks.py",
+    )
+
+
 def test_classification_surface_precedence_is_ordered_and_explicit() -> None:
     assert guardrail_targets.CLASSIFICATION_SURFACE_PRECEDENCE == _guardrail_manifest_module().CLASSIFICATION_SURFACE_PRECEDENCE
 

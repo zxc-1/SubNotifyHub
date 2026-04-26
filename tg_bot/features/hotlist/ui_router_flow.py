@@ -638,7 +638,7 @@ async def _store_pending_rule_input(ctx: HotlistCallbackContext, view_state: Hot
     if field == "year_range":
         await tg_send_message(ctx.chat_id, "✍️ 请输入年份范围：\n- 2020-2024\n- ≥2022\n- ≤2018\n- 2023\n- 不限")
         return
-    await tg_send_message(ctx.chat_id, "✍️ 请输入内容（多个用逗号/空格/| 分隔），我会把它们追加到规则里。\n发送“清空”可清空该项。")
+    await tg_send_message(ctx.chat_id, "✍️ 请输入内容（多个请用逗号分隔，支持中文逗号/分号），我会把它们追加到规则里。\n发送“清空”可清空该项。")
 
 
 async def handle_hotlist_callback(cb: Dict[str, Any]) -> None:

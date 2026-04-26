@@ -242,6 +242,34 @@ def test_hotlist_rules_page_buttons_follow_live_prefix_module(monkeypatch) -> No
     assert keyboard[-1][1]["callback_data"] == "hotlist_new:main:tok-1"
 
 
+def test_hotlist_rules_page_runtime_guidance_uses_comma_only_keyword_and_tag_input(monkeypatch) -> None:
+    module, _prefixes_module = _load_rules_page_with_fake_prefix_modules(monkeypatch)
+    state = module.HotlistRulesPageState(
+        list_title="高分电影",
+        list_key="hk",
+        cur_rating=8.0,
+        block_unrated=True,
+        cur_atop=5,
+        y_min=2010,
+        y_max=2024,
+        kw_w=["悬疑"],
+        kw_b=["综艺"],
+        tg_w=["movie"],
+        tg_b=["reality"],
+        strict=True,
+        rules_one="min_rating>=8",
+        now_ts="2026-03-27 12:00:00",
+    )
+
+    kw_text, _ = module.render_rules_panel_page(state, token="tok-1", page="kw")
+    tag_text, _ = module.render_rules_panel_page(state, token="tok-1", page="tag")
+
+    assert "说明：输入文本来设置（多个请用逗号分隔，支持中文逗号/分号）。" in kw_text
+    assert "说明：输入文本来设置（多个请用逗号分隔，支持中文逗号/分号）。" in tag_text
+    assert "逗号/空格分隔" not in kw_text
+    assert "逗号/空格分隔" not in tag_text
+
+
 def test_hotlist_ui_router_flow_parses_live_prefix(monkeypatch) -> None:
     module, prefixes_module = _load_ui_router_flow_with_fake_prefix_modules(monkeypatch)
 

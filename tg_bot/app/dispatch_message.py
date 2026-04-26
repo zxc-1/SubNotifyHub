@@ -17,6 +17,7 @@ from tg_bot.callbacks.prefixes import CBPrefix
 from tg_bot.common.context import UpdateContext
 from tg_bot.common.parser import parse_incoming_message
 from tg_bot.common.session_manager import SESSION_MANAGER
+from tg_bot.features.hotlist import ui_pages as hotlist_ui_pages
 from tg_bot.storage.tables.pending_rule_input import delete_pending_rule_input as _delete_pending_rule_input
 from tg_bot.storage.tables.pending_rule_input import get_pending_rule_input as _get_pending_rule_input
 
@@ -40,6 +41,66 @@ def _parsed_str_list(parsed: Any, field: str) -> list[str]:
     return [str(item).strip() for item in raw if str(item).strip()]
 
 
+def _legacy_cmd_dict(parsed: Any, *, kind: str) -> dict[str, Any]:
+    out: dict[str, Any] = {"kind": kind}
+    cmd = _parsed_get(parsed, "cmd")
+    if cmd not in (None, ""):
+        out["cmd"] = str(cmd)
+    args = _parsed_get(parsed, "args", [])
+    if isinstance(args, list):
+        out["args"] = [str(item) for item in args]
+    arg_text = _parsed_get(parsed, "arg_text")
+    if arg_text not in (None, ""):
+        out["arg_text"] = str(arg_text)
+    return out
+
+
+def _legacy_text_dict(parsed: Any, *, kind: str) -> dict[str, Any]:
+    return {
+        "kind": kind,
+        "text": str(_parsed_get(parsed, "text") or ""),
+    }
+
+
+def _legacy_url_sets_dict(parsed: Any, *, kind: str) -> dict[str, Any]:
+    out: dict[str, Any] = {"kind": kind}
+    for field in (
+        "share_urls",
+        "telegra_urls",
+        "offline_urls",
+        "hdhive_urls",
+        "http_other_urls",
+    ):
+        out[field] = _parsed_str_list(parsed, field)
+    http_other_ctx = _parsed_get(parsed, "http_other_ctx", {})
+    out["http_other_ctx"] = dict(http_other_ctx) if isinstance(http_other_ctx, dict) else {}
+    for field in ("wp_path_id", "tmdb_id", "season"):
+        value = _parsed_get(parsed, field)
+        if value is not None:
+            out[field] = value
+    for field in ("hint_text", "hint_text_raw"):
+        value = _parsed_get(parsed, field)
+        if isinstance(value, str):
+            out[field] = value
+    return out
+
+
+def _legacy_share_like_dict(parsed: Any, *, kind: str) -> dict[str, Any]:
+    out: dict[str, Any] = {"kind": kind}
+    share_url = _parsed_get(parsed, "share_url")
+    if share_url not in (None, ""):
+        out["share_url"] = str(share_url)
+    for field in ("tmdb_id", "season"):
+        value = _parsed_get(parsed, field)
+        if value is not None:
+            out[field] = value
+    for field in ("hint_text", "hint_text_raw", "text"):
+        value = _parsed_get(parsed, field)
+        if isinstance(value, str):
+            out[field] = value
+    return out
+
+
 def _parsed_to_legacy_dict(parsed: Any) -> dict[str, Any]:
     if isinstance(parsed, dict):
         return parsed
@@ -50,8 +111,17 @@ def _parsed_to_legacy_dict(parsed: Any) -> dict[str, Any]:
             if isinstance(data, dict):
                 return data
         except Exception:
-            return {}
-    return {}
+            pass
+    kind = str(_parsed_get(parsed, "kind", "") or "")
+    if not kind:
+        return {}
+    if kind == "cmd":
+        return _legacy_cmd_dict(parsed, kind=kind)
+    if kind == "text":
+        return _legacy_text_dict(parsed, kind=kind)
+    if kind == "url_sets":
+        return _legacy_url_sets_dict(parsed, kind=kind)
+    return _legacy_share_like_dict(parsed, kind=kind)
 
 
 def _decode_text_bytes(data: bytes) -> str | None:
@@ -132,6 +202,134 @@ async def _download_tg_file_bytes(*, file_id: str, settings: Any) -> bytes | Non
         return None
 
 
+def _document_payload(msg: dict[str, Any]) -> tuple[str, str, int] | None:
+    document = msg.get("document")
+    if not (isinstance(document, dict) and bool(document.get("file_id"))):
+        return None
+    file_id = str(document.get("file_id") or "").strip()
+    file_name = str(document.get("file_name") or "(未命名)")
+    try:
+        file_size = int(document.get("file_size") or 0)
+    except (ValueError, TypeError):
+        file_size = 0
+    return file_id, file_name, file_size
+
+
+async def _announce_document_parse_start(*, chat_id: int, file_name: str, file_size: int) -> int:
+    message_id = await tg_send_message_ret(chat_id, f"📥 已收到文件：{file_name}\n正在解析内容（预计几秒内）…")
+    message_id_i = int(message_id or 0)
+    biz.step("📥 收到文件消息：开始下载文件并解析文本内容以识别离线链接。无需操作。", 文件名=file_name, 文件大小=file_size or None)
+    if not message_id_i:
+        biz.warn(
+            "⚠️ 发送解析进度消息失败：无法获取 message_id。"
+            "可能原因：Telegram API 失败或限流。"
+            "影响：解析仍会继续，但用户可能看不到进度提示。"
+            "建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
+            文件名=file_name,
+        )
+    return message_id_i
+
+
+async def _handle_document_download_failure(*, chat_id: int, message_id: int) -> bool:
+    if message_id:
+        await tg_edit_message(chat_id, message_id, "⚠️ 文件读取失败：无法从 Telegram 下载文件内容。请稍后重试。")
+    return True
+
+
+async def _handle_document_decode_failure(*, chat_id: int, message_id: int, file_name: str, file_size: int) -> bool:
+    if message_id:
+        await tg_edit_message(
+            chat_id,
+            message_id,
+            "⚠️ 文件无法按文本解析（可能是压缩包/二进制）。请转成 txt 再发送。",
+        )
+    biz.warn(
+        "⚠️ 文件解码失败：无法按文本解析。"
+        "可能原因：文件不是纯文本或编码不受支持。"
+        "影响：无法识别离线链接。"
+        "建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
+        文件名=file_name,
+        文件大小=file_size or None,
+    )
+    return True
+
+
+def _merge_document_and_caption(*, decoded: str, text: str) -> str:
+    if not text:
+        return decoded or ""
+    return ((decoded or "") + "\n" + text).strip()
+
+
+def _extract_offline_urls(parsed: Any) -> list[str]:
+    if str(_parsed_get(parsed, "kind", "") or "") != "url_sets":
+        return []
+    raw_urls = _parsed_get(parsed, "offline_urls")
+    if not isinstance(raw_urls, list):
+        url_sets = _parsed_get(parsed, "url_sets")
+        if isinstance(url_sets, dict):
+            raw_urls = url_sets.get("offline_urls")
+    if not isinstance(raw_urls, list):
+        return []
+    return [str(item).strip() for item in raw_urls if str(item).strip()]
+
+
+def _offline_url_summary(urls: list[str]) -> tuple[int, int, int]:
+    magnet_n = sum(1 for url in urls if str(url).lower().startswith("magnet:?"))
+    ed2k_n = sum(1 for url in urls if str(url).lower().startswith("ed2k://"))
+    other_n = max(0, len(urls) - magnet_n - ed2k_n)
+    return magnet_n, ed2k_n, other_n
+
+
+def _build_offline_confirm_keyboard(*, token: str) -> dict[str, Any]:
+    return {
+        "inline_keyboard": [
+            [
+                {"text": "✅ 提交", "callback_data": f"{_c115_file_cb_prefix()}submit:{token}"},
+                {"text": "❌ 取消", "callback_data": f"{_c115_file_cb_prefix()}cancel:{token}"},
+            ]
+        ]
+    }
+
+
+def _build_offline_confirm_summary(*, total: int, magnet_n: int, ed2k_n: int, other_n: int) -> str:
+    return f"🔍 解析完成：共识别到 {total} 条链接\n• 磁力 magnet：{magnet_n}\n• 电驴 ed2k：{ed2k_n}\n• 其它/不支持：{other_n}\n是否提交离线任务？（将自动去重）"
+
+
+async def _finalize_document_parse(
+    *,
+    chat_id: int,
+    user_id: int,
+    message_id: int,
+    file_name: str,
+    urls: list[str],
+    magnet_n: int,
+    ed2k_n: int,
+    other_n: int,
+) -> bool:
+    token = SESSION_MANAGER.create(
+        "115file",
+        chat_id=chat_id,
+        user_id=user_id,
+        message_id=message_id,
+        data={"urls": urls, "total": len(urls)},
+        ttl_sec=20 * 60,
+        sliding=True,
+    )
+    keyboard = _build_offline_confirm_keyboard(token=token)
+    summary = _build_offline_confirm_summary(
+        total=len(urls),
+        magnet_n=magnet_n,
+        ed2k_n=ed2k_n,
+        other_n=other_n,
+    )
+    if message_id:
+        await tg_edit_message_kb(chat_id, message_id, summary, reply_markup=keyboard)
+    else:
+        await tg_send_message_ret(chat_id, summary, reply_markup=keyboard)
+    biz.ok("✅ 文件解析完成：已生成提交确认按钮并更新消息。无需操作。", 文件名=file_name, 总数=len(urls), 磁力数量=magnet_n, 电驴数量=ed2k_n)
+    return True
+
+
 def normalize_message_or_edited_message(update: dict[str, Any]) -> dict[str, Any] | None:
     message = update.get("message")
     if isinstance(message, dict):
@@ -164,246 +362,281 @@ async def authorize_message_user(*, chat_id: int, user_id: int, chat_type: str, 
 
 
 async def _handle_document_message(*, msg: dict[str, Any], text: str, chat_id: int, user_id: int, settings: Any) -> bool:
-    document = msg.get("document")
-    if not (isinstance(document, dict) and bool(document.get("file_id"))):
+    payload = _document_payload(msg)
+    if payload is None:
         return False
-
-    file_id = str(document.get("file_id") or "").strip()
-    file_name = str(document.get("file_name") or "(未命名)")
-    try:
-        file_size = int(document.get("file_size") or 0)
-    except (ValueError, TypeError):
-        file_size = 0
-
-    message_id = await tg_send_message_ret(chat_id, f"📥 已收到文件：{file_name}\n正在解析内容（预计几秒内）…")
-    message_id_i = int(message_id or 0)
-    biz.step("📥 收到文件消息：开始下载文件并解析文本内容以识别离线链接。无需操作。", 文件名=file_name, 文件大小=file_size or None)
-    if not message_id_i:
-        biz.warn(
-            "⚠️ 发送解析进度消息失败：无法获取 message_id。"
-            "可能原因：Telegram API 失败或限流。"
-            "影响：解析仍会继续，但用户可能看不到进度提示。"
-            "建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
-            文件名=file_name,
-        )
-
+    file_id, file_name, file_size = payload
+    message_id_i = await _announce_document_parse_start(chat_id=chat_id, file_name=file_name, file_size=file_size)
     raw = await _download_tg_file_bytes(file_id=file_id, settings=settings)
     if raw is None:
-        if message_id_i:
-            await tg_edit_message(chat_id, message_id_i, "⚠️ 文件读取失败：无法从 Telegram 下载文件内容。请稍后重试。")
-        return True
-
+        return await _handle_document_download_failure(chat_id=chat_id, message_id=message_id_i)
     decoded = _decode_text_bytes(raw)
     if decoded is None:
-        if message_id_i:
-            await tg_edit_message(
-                chat_id,
-                message_id_i,
-                "⚠️ 文件无法按文本解析（可能是压缩包/二进制）。请转成 txt 再发送。",
-            )
-        biz.warn(
-            "⚠️ 文件解码失败：无法按文本解析。"
-            "可能原因：文件不是纯文本或编码不受支持。"
-            "影响：无法识别离线链接。"
-            "建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
-            文件名=file_name,
-            文件大小=file_size or None,
+        return await _handle_document_decode_failure(
+            chat_id=chat_id,
+            message_id=message_id_i,
+            file_name=file_name,
+            file_size=file_size,
         )
-        return True
-
-    merged_text = decoded or ""
-    if text:
-        merged_text = (merged_text + "\n" + text).strip()
-
+    merged_text = _merge_document_and_caption(decoded=decoded, text=text)
     parsed = parse_incoming_message(merged_text)
-    urls: list[str] = []
-    if str(_parsed_get(parsed, "kind", "") or "") == "url_sets":
-        raw_urls = _parsed_get(parsed, "offline_urls")
-        if not isinstance(raw_urls, list):
-            url_sets = _parsed_get(parsed, "url_sets")
-            if isinstance(url_sets, dict):
-                raw_urls = url_sets.get("offline_urls")
-        if isinstance(raw_urls, list):
-            urls = [str(item).strip() for item in raw_urls if str(item).strip()]
-
-    magnet_n = sum(1 for url in urls if str(url).lower().startswith("magnet:?"))
-    ed2k_n = sum(1 for url in urls if str(url).lower().startswith("ed2k://"))
-    other_n = max(0, len(urls) - magnet_n - ed2k_n)
-
-    token = SESSION_MANAGER.create(
-        "115file",
+    urls = _extract_offline_urls(parsed)
+    magnet_n, ed2k_n, other_n = _offline_url_summary(urls)
+    return await _finalize_document_parse(
         chat_id=chat_id,
         user_id=user_id,
         message_id=message_id_i,
-        data={"urls": urls, "total": len(urls)},
-        ttl_sec=20 * 60,
-        sliding=True,
+        file_name=file_name,
+        urls=urls,
+        magnet_n=magnet_n,
+        ed2k_n=ed2k_n,
+        other_n=other_n,
     )
-    keyboard = {
-        "inline_keyboard": [
-            [
-                {"text": "✅ 提交", "callback_data": f"{_c115_file_cb_prefix()}submit:{token}"},
-                {"text": "❌ 取消", "callback_data": f"{_c115_file_cb_prefix()}cancel:{token}"},
-            ]
-        ]
+
+
+def _load_pending_rule_input(*, chat_id: int, user_id: int) -> Any:
+    try:
+        return _get_pending_rule_input(chat_id=chat_id, user_id=user_id)
+    except (ImportError, KeyError, TypeError, OSError) as exc:
+        biz.warn_once("⚠️ 获取待处理规则输入失败。建议：如需排查请查看 traceback；必要时可设置 BIZ_DETAIL=1 输出更多调试细节。", exc=exc)
+        return None
+
+
+def _pending_rule_modules() -> tuple[Any, Any, Any, Any, Any]:
+    from douban_hotlist.rules import normalize_keywords, read_auto_rules
+    from douban_hotlist.store import get_subscription, patch_subscription_filters
+    from douban_hotlist.utils import canonical_list_url
+
+    return normalize_keywords, read_auto_rules, get_subscription, patch_subscription_filters, canonical_list_url
+
+
+def _build_pending_rule_context(
+    *,
+    pending: Any,
+    chat_id: int,
+    user_id: int,
+    chat_type: str,
+    text: str,
+    hotlist_ui_pages: Any,
+    canonical_list_url: Any,
+) -> dict[str, Any]:
+    list_key = str(pending.get("list_key") or "").strip()
+    return {
+        "chat_id": chat_id,
+        "user_id": user_id,
+        "owner_id": int(pending.get("owner_chat_id") or hotlist_ui_pages.owner_chat_id(chat_id)),
+        "list_key": list_key,
+        "list_url": str(pending.get("list_url") or "").strip() or canonical_list_url(list_key),
+        "chat_type": str(pending.get("chat_type") or chat_type),
+        "message_id": int(pending.get("message_id") or 0),
+        "token": str(pending.get("panel_token") or "").strip(),
+        "field": str(pending.get("field") or "").strip().lower(),
+        "answer": str(text or "").strip(),
     }
-    summary = (
-        f"🔍 解析完成：共识别到 {len(urls)} 条链接\n"
-        f"• 磁力 magnet：{magnet_n}\n"
-        f"• 电驴 ed2k：{ed2k_n}\n"
-        f"• 其它/不支持：{other_n}\n"
-        "是否提交离线任务？（将自动去重）"
+
+
+def _should_render_pending_rule_panel(context: dict[str, Any]) -> bool:
+    return bool(context["message_id"] and context["token"] and context["list_key"])
+
+
+def _pending_rule_year_invalid_message() -> str:
+    return "⚠️ 年份格式无效：请输入 2020-2024、≥2022、≤2018、2023 或 不限"
+
+
+def _pending_rule_missing_subscription_message() -> str:
+    return "⚠️ 规则更新失败：榜单订阅不存在，请重新打开热榜规则面板后再试"
+
+
+def _delete_pending_rule_input_best_effort(*, chat_id: int, user_id: int) -> None:
+    try:
+        _delete_pending_rule_input(chat_id=chat_id, user_id=user_id)
+    except (RuntimeError, ValueError, ImportError, KeyError, TypeError, OSError) as exc:
+        biz.warn_once(
+            f"⚠️ 非关键异常已忽略：删除待处理规则输入失败（已忽略） - "
+            f"聊天ID={chat_id}, user_id={user_id}, 原因={type(exc).__name__}。"
+            "建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。"
+        )
+
+
+async def _render_pending_rule_panel(*, hotlist_ui_pages: Any, context: dict[str, Any], page: str) -> None:
+    if not _should_render_pending_rule_panel(context):
+        return
+    await hotlist_ui_pages.render_rules_panel_in_message(
+        chat_id=context["chat_id"],
+        user_id=context["user_id"],
+        chat_type=context["chat_type"],
+        list_key=context["list_key"],
+        list_url=context["list_url"],
+        message_id=context["message_id"],
+        token=context["token"],
+        back_token=None,
+        page=page,
     )
-    if message_id_i:
-        await tg_edit_message_kb(chat_id, message_id_i, summary, reply_markup=keyboard)
+
+
+async def _render_pending_rule_panel_best_effort(*, hotlist_ui_pages: Any, context: dict[str, Any], page: str) -> None:
+    try:
+        await _render_pending_rule_panel(hotlist_ui_pages=hotlist_ui_pages, context=context, page=page)
+    except Exception as exc:
+        biz.warn_once("⚠️ 刷新热榜规则面板失败。建议：如需排查请查看 traceback；必要时可设置 BIZ_DETAIL=1 输出更多调试细节。", exc=exc)
+
+
+def _is_pending_rule_cancel(answer: str) -> bool:
+    return answer.lower() in ("取消", "cancel", "c", "x")
+
+
+def _is_pending_rule_clear(answer: str) -> bool:
+    return answer.lower() in ("清空", "clear", "reset")
+
+
+async def _cancel_pending_rule_input(*, hotlist_ui_pages: Any, context: dict[str, Any]) -> bool:
+    _delete_pending_rule_input_best_effort(chat_id=context["chat_id"], user_id=context["user_id"])
+    await tg_send_message(context["chat_id"], "已取消输入")
+    await _render_pending_rule_panel_best_effort(hotlist_ui_pages=hotlist_ui_pages, context=context, page="main")
+    return True
+
+
+def _load_pending_rule_subscription(*, owner_id: int, list_key: str, get_subscription: Any) -> dict[str, Any] | None:
+    sub = get_subscription(chat_id=owner_id, list_key=list_key)
+    return sub if isinstance(sub, dict) else None
+
+
+def _load_pending_rule_rules(*, subscription: dict[str, Any], read_auto_rules: Any) -> dict[str, Any]:
+    filters = subscription.get("filters") or {}
+    if not isinstance(filters, dict):
+        filters = {}
+    rules = read_auto_rules(filters) or {}
+    return rules if isinstance(rules, dict) else {}
+
+
+def _append_pending_rule_list(rules: dict[str, Any], *, key: str, items: list[str]) -> None:
+    cur = [str(x).strip() for x in (rules.get(key) or []) if str(x).strip()]
+    seen = {x.lower() for x in cur}
+    for item in items:
+        value = str(item).strip()
+        if (not value) or (value.lower() in seen):
+            continue
+        cur.append(value)
+        seen.add(value.lower())
+    if cur:
+        rules[key] = cur
     else:
-        await tg_send_message_ret(chat_id, summary, reply_markup=keyboard)
-    biz.ok("✅ 文件解析完成：已生成提交确认按钮并更新消息。无需操作。", 文件名=file_name, 总数=len(urls), 磁力数量=magnet_n, 电驴数量=ed2k_n)
+        rules.pop(key, None)
+
+
+def _parse_pending_rule_year_range(value: str) -> tuple[int | None, int | None] | None:
+    raw = str(value or "").strip()
+    if not raw or raw.lower() in ("不限", "all", "any", "*", "none", "no"):
+        return None, None
+    raw = raw.replace("—", "-").replace("–", "-").replace("~", "-")
+    match = re.fullmatch(r"(?:>=|≥)\s*(\d{4})", raw)
+    if match:
+        return int(match.group(1)), None
+    match = re.fullmatch(r"(?:<=|≤)\s*(\d{4})", raw)
+    if match:
+        return None, int(match.group(1))
+    match = re.fullmatch(r"(\d{4})\s*-\s*(\d{4})", raw)
+    if match:
+        return int(match.group(1)), int(match.group(2))
+    match = re.fullmatch(r"(\d{4})", raw)
+    if match:
+        year = int(match.group(1))
+        return year, year
+    return None
+
+
+def _apply_pending_rule_year_answer(*, rules: dict[str, Any], answer: str) -> tuple[bool, str]:
+    year_range = _parse_pending_rule_year_range(answer)
+    if year_range is None:
+        return False, _pending_rule_year_invalid_message()
+    year_min, year_max = year_range
+    if year_min is None and year_max is None:
+        rules.pop("year_min", None)
+        rules.pop("year_max", None)
+        return True, "year"
+    if year_min is not None:
+        rules["year_min"] = int(year_min)
+    else:
+        rules.pop("year_min", None)
+    if year_max is not None:
+        rules["year_max"] = int(year_max)
+    else:
+        rules.pop("year_max", None)
+    return True, "year"
+
+
+def _apply_pending_rule_answer(*, rules: dict[str, Any], field: str, answer: str, normalize_keywords: Any) -> tuple[bool, str, str | None]:
+    if field == "year_range":
+        ok, result = _apply_pending_rule_year_answer(rules=rules, answer=answer)
+        return ok, "year", None if ok else result
+    if field in ("kw_white", "kw_black", "tag_white", "tag_black"):
+        if _is_pending_rule_clear(answer):
+            rules.pop(field, None)
+        else:
+            _append_pending_rule_list(rules, key=field, items=normalize_keywords(answer))
+        return True, "kw" if field.startswith("kw_") else "tag", None
+    return True, "main", None
+
+
+async def _complete_pending_rule_update(*, hotlist_ui_pages: Any, context: dict[str, Any], page: str) -> bool:
+    _delete_pending_rule_input_best_effort(chat_id=context["chat_id"], user_id=context["user_id"])
+    await tg_send_message(context["chat_id"], "✅ 已更新规则")
+    await _render_pending_rule_panel_best_effort(hotlist_ui_pages=hotlist_ui_pages, context=context, page=page)
+    return True
+
+
+async def _handle_pending_rule_missing_subscription(*, chat_id: int, user_id: int) -> bool:
+    _delete_pending_rule_input_best_effort(chat_id=chat_id, user_id=user_id)
+    await tg_send_message(chat_id, _pending_rule_missing_subscription_message())
+    return True
+
+
+async def _handle_pending_rule_failure(*, chat_id: int, user_id: int) -> bool:
+    _delete_pending_rule_input_best_effort(chat_id=chat_id, user_id=user_id)
+    await tg_send_message(chat_id, "⚠️ 处理失败：请重试（或用 /hotlist_rule 命令设置）")
     return True
 
 
 async def _handle_pending_rule_input(*, text: str, chat_id: int, user_id: int, chat_type: str) -> bool:
-    try:
-        pending = _get_pending_rule_input(chat_id=chat_id, user_id=user_id)
-    except (ImportError, KeyError, TypeError, OSError) as exc:
-        biz.warn_once("⚠️ 获取待处理规则输入失败。建议：如需排查请查看 traceback；必要时可设置 BIZ_DETAIL=1 输出更多调试细节。", exc=exc)
-        pending = None
-
+    pending = _load_pending_rule_input(chat_id=chat_id, user_id=user_id)
     if not pending:
         return False
 
     try:
-        from douban_hotlist.rules import normalize_keywords, read_auto_rules
-        from douban_hotlist.store import get_subscription, patch_subscription_filters
-        from douban_hotlist.utils import canonical_list_url
-        from tg_bot.features.hotlist import ui_pages as hotlist_ui_pages
-
-        owner_id = int(pending.get("owner_chat_id") or hotlist_ui_pages.owner_chat_id(chat_id))
-        list_key = str(pending.get("list_key") or "").strip()
-        list_url = str(pending.get("list_url") or "").strip() or canonical_list_url(list_key)
-        chat_type2 = str(pending.get("chat_type") or chat_type)
-        message_id2 = int(pending.get("message_id") or 0)
-        token2 = str(pending.get("panel_token") or "").strip()
-        field = str(pending.get("field") or "").strip().lower()
-        ans = str(text or "").strip()
-
-        if ans.lower() in ("取消", "cancel", "c", "x"):
-            _delete_pending_rule_input(chat_id=chat_id, user_id=user_id)
-            await tg_send_message(chat_id, "已取消输入")
-            if message_id2 and token2 and list_key:
-                await hotlist_ui_pages.render_rules_panel_in_message(
-                    chat_id=chat_id,
-                    user_id=user_id,
-                    chat_type=chat_type2,
-                    list_key=list_key,
-                    list_url=list_url,
-                    message_id=message_id2,
-                    token=token2,
-                    back_token=None,
-                    page="main",
-                )
+        normalize_keywords, read_auto_rules, get_subscription, patch_subscription_filters, canonical_list_url = _pending_rule_modules()
+        context = _build_pending_rule_context(
+            pending=pending,
+            chat_id=chat_id,
+            user_id=user_id,
+            chat_type=chat_type,
+            text=text,
+            hotlist_ui_pages=hotlist_ui_pages,
+            canonical_list_url=canonical_list_url,
+        )
+        if _is_pending_rule_cancel(context["answer"]):
+            return await _cancel_pending_rule_input(hotlist_ui_pages=hotlist_ui_pages, context=context)
+        subscription = _load_pending_rule_subscription(
+            owner_id=context["owner_id"],
+            list_key=context["list_key"],
+            get_subscription=get_subscription,
+        )
+        if subscription is None:
+            return await _handle_pending_rule_missing_subscription(chat_id=chat_id, user_id=user_id)
+        rules = _load_pending_rule_rules(subscription=subscription, read_auto_rules=read_auto_rules)
+        ok, page, failure_message = _apply_pending_rule_answer(
+            rules=rules,
+            field=context["field"],
+            answer=context["answer"],
+            normalize_keywords=normalize_keywords,
+        )
+        if not ok:
+            await tg_send_message(chat_id, str(failure_message or _pending_rule_year_invalid_message()))
             return True
-
-        sub = get_subscription(chat_id=owner_id, list_key=list_key)
-        filters = (sub or {}).get("filters") if isinstance(sub, dict) else {}
-        if not isinstance(filters, dict):
-            filters = {}
-        rules = read_auto_rules(filters) or {}
-
-        def _append_list(key: str, items: list[str]) -> None:
-            cur = [str(x).strip() for x in (rules.get(key) or []) if str(x).strip()]
-            seen = {x.lower() for x in cur}
-            for item in items:
-                value = str(item).strip()
-                if (not value) or (value.lower() in seen):
-                    continue
-                cur.append(value)
-                seen.add(value.lower())
-            if cur:
-                rules[key] = cur
-            else:
-                rules.pop(key, None)
-
-        def _parse_year_range(value: str) -> tuple[int | None, int | None]:
-            raw = str(value or "").strip()
-            if not raw or raw.lower() in ("不限", "all", "any", "*", "none", "no"):
-                return None, None
-            raw = raw.replace("—", "-").replace("–", "-").replace("~", "-")
-            if raw.startswith((">=", "≥")):
-                try:
-                    return int(re.sub(r"\D+", "", raw)), None
-                except (ValueError, TypeError) as exc:
-                    biz.warn_once("⚠️ 解析年份范围失败。建议：如需排查请查看 traceback；必要时可设置 BIZ_DETAIL=1 输出更多调试细节。", exc=exc)
-                    return None, None
-            if raw.startswith(("<=", "≤")):
-                try:
-                    return None, int(re.sub(r"\D+", "", raw))
-                except (ValueError, TypeError) as exc:
-                    biz.warn_once("⚠️ 解析年份范围失败。建议：如需排查请查看 traceback；必要时可设置 BIZ_DETAIL=1 输出更多调试细节。", exc=exc)
-                    return None, None
-            if "-" in raw:
-                left, right = raw.split("-", 1)
-                left = re.sub(r"\D+", "", left)
-                right = re.sub(r"\D+", "", right)
-                return (int(left) if left else None, int(right) if right else None)
-            try:
-                year = int(re.sub(r"\D+", "", raw))
-                return year, None
-            except (ValueError, TypeError) as exc:
-                biz.warn_once("⚠️ 解析单个年份失败。建议：如需排查请查看 traceback；必要时可设置 BIZ_DETAIL=1 输出更多调试细节。", exc=exc)
-                return None, None
-
-        page = "main"
-        if field == "year_range":
-            page = "year"
-            year_min, year_max = _parse_year_range(ans)
-            if year_min is None and year_max is None:
-                rules.pop("year_min", None)
-                rules.pop("year_max", None)
-            else:
-                if year_min is not None:
-                    rules["year_min"] = int(year_min)
-                else:
-                    rules.pop("year_min", None)
-                if year_max is not None:
-                    rules["year_max"] = int(year_max)
-                else:
-                    rules.pop("year_max", None)
-        elif field in ("kw_white", "kw_black", "tag_white", "tag_black"):
-            page = "kw" if field.startswith("kw_") else "tag"
-            if ans.lower() in ("清空", "clear", "reset"):
-                rules.pop(field, None)
-            else:
-                _append_list(field, normalize_keywords(ans))
-
-        patch_subscription_filters(chat_id=owner_id, list_key=list_key, patch={"auto_rules": rules})
-        _delete_pending_rule_input(chat_id=chat_id, user_id=user_id)
-        await tg_send_message(chat_id, "✅ 已更新规则")
-        if message_id2 and token2 and list_key:
-            await hotlist_ui_pages.render_rules_panel_in_message(
-                chat_id=chat_id,
-                user_id=user_id,
-                chat_type=chat_type2,
-                list_key=list_key,
-                list_url=list_url,
-                message_id=message_id2,
-                token=token2,
-                back_token=None,
-                page=page,
-            )
-        return True
+        patch_subscription_filters(chat_id=context["owner_id"], list_key=context["list_key"], patch={"auto_rules": rules})
+        return await _complete_pending_rule_update(hotlist_ui_pages=hotlist_ui_pages, context=context, page=page)
     except Exception as exc:
         biz.warn_once("⚠️ 应用待处理榜单规则输入失败。建议：如需排查请查看 traceback；必要时可设置 BIZ_DETAIL=1 输出更多调试细节。", exc=exc)
-        try:
-            _delete_pending_rule_input(chat_id=chat_id, user_id=user_id)
-        except (RuntimeError, ValueError) as inner_exc:
-            biz.warn_once(
-                f"⚠️ 非关键异常已忽略：删除待处理规则输入失败（已忽略） - "
-                f"聊天ID={chat_id}, user_id={user_id}, 原因={type(inner_exc).__name__}。"
-                "建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。"
-            )
-        await tg_send_message(chat_id, "⚠️ 处理失败：请重试（或用 /hotlist_rule 命令设置）")
-        return True
+        return await _handle_pending_rule_failure(chat_id=chat_id, user_id=user_id)
 
 
 async def dispatch_message_payload(*, msg: dict[str, Any], text: str, chat_id: int, user_id: int, chat_type: str, update_id: str) -> None:
@@ -502,7 +735,7 @@ async def process_message_update(*, update: dict[str, Any], ctx: UpdateContext) 
         biz.warn_once("⚠️ 记录消息指标失败。建议：如需排查请查看 traceback；必要时可设置 BIZ_DETAIL=1 输出更多调试细节。", exc=exc)
 
     msg = normalize_message_or_edited_message(update)
-    if not isinstance(msg, dict):
+    if msg is None:
         return
 
     chat = msg.get("chat") or {}
