@@ -22,6 +22,10 @@ from .share115_errors import (
     _looks_like_business_ok,
     _parse_errno,
     _to_str,
+    is_retryable_errno,
+    looks_like_business_ok,
+    parse_errno,
+    to_str,
 )
 from .share115_extract import extract_share_files, extract_share_title
 from .share115_models import ShareFile
@@ -51,6 +55,10 @@ __all__ = [
     "build_share_url",
     # Errors + helpers (semi-private but kept for backward compat)
     "Share115Error",
+    "to_str",
+    "parse_errno",
+    "looks_like_business_ok",
+    "is_retryable_errno",
     "_to_str",
     "_parse_errno",
     "_looks_like_business_ok",

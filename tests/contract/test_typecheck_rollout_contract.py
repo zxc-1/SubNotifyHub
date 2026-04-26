@@ -73,6 +73,15 @@ def test_nightly_workflow_promotes_completed_phase3_clusters_from_registry() -> 
     assert "python -m tools.typecheck_targets run-pyright phase3 --cluster" in rendered
 
 
+def test_share115_phase3_sources_do_not_cross_import_private_error_helpers() -> None:
+    source = (ROOT / "integrations/share115/share115_client.py").read_text(encoding="utf-8")
+
+    assert "_to_str" not in source
+    assert "_parse_errno" not in source
+    assert "_looks_like_business_ok" not in source
+    assert "_is_retryable_errno" not in source
+
+
 def test_pr_gate_phase_promotion_matches_registry() -> None:
     rendered = json.dumps(_load_yaml(Path(".github/workflows/ci.yml")))
 

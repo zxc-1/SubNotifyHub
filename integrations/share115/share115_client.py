@@ -15,10 +15,10 @@ from ports.settings_provider import get_settings
 
 from .share115_errors import (
     Share115Error,
-    _is_retryable_errno,
-    _looks_like_business_ok,
-    _parse_errno,
-    _to_str,
+    is_retryable_errno,
+    looks_like_business_ok,
+    parse_errno,
+    to_str,
 )
 from .share115_limits import get_share115_rate_limiter, get_share115_semaphore
 
@@ -40,7 +40,7 @@ def _retry_delay(backoff: Tuple[float, float], attempt: int) -> float:
 
 
 def _business_error_message(data: Dict[str, Any]) -> str:
-    return (_to_str(data.get("error")) or _to_str(data.get("message")) or _to_str(data.get("msg")) or _to_str(data.get("error_msg")) or "").strip()
+    return (to_str(data.get("error")) or to_str(data.get("message")) or to_str(data.get("msg")) or to_str(data.get("error_msg")) or "").strip()
 
 
 class Share115Client:
@@ -153,13 +153,13 @@ class Share115Client:
         max_attempts: int,
         backoff: Tuple[float, float],
     ) -> Optional[Dict[str, Any]]:
-        if _looks_like_business_ok(data):
+        if looks_like_business_ok(data):
             return data
 
-        errno = _parse_errno(data.get("errno"))
+        errno = parse_errno(data.get("errno"))
         msg = _business_error_message(data)
         state = data.get("state")
-        if _is_retryable_errno(errno, msg) and attempt < (max_attempts - 1):
+        if is_retryable_errno(errno, msg) and attempt < (max_attempts - 1):
             delay = _retry_delay(backoff, attempt)
             biz.warn(
                 "115 分享可重试业务错误，等待后重试：详情见字段。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",

@@ -11,6 +11,10 @@ logger = get_biz_logger_adapter(__name__)
 
 __all__ = [
     "Share115Error",
+    "is_retryable_errno",
+    "looks_like_business_ok",
+    "parse_errno",
+    "to_str",
     "_to_str",
     "_parse_errno",
     "_looks_like_business_ok",
@@ -43,7 +47,7 @@ class Share115RetryableError(Share115Error):
     pass
 
 
-def _to_str(v: Any) -> str:
+def to_str(v: Any) -> str:
     try:
         return str(v)
     except (TypeError, ValueError) as e:
@@ -54,7 +58,7 @@ def _to_str(v: Any) -> str:
         return ""
 
 
-def _parse_errno(v: Any) -> Optional[int]:
+def parse_errno(v: Any) -> Optional[int]:
     if v is None:
         return None
     try:
@@ -66,9 +70,9 @@ def _parse_errno(v: Any) -> Optional[int]:
         return None
 
 
-def _looks_like_business_ok(data: Dict[str, Any]) -> bool:
+def looks_like_business_ok(data: Dict[str, Any]) -> bool:
     # 115 often returns HTTP 200 but business fails via errno/state.
-    errno = _parse_errno(data.get("errno"))
+    errno = parse_errno(data.get("errno"))
     if errno is not None and errno != 0:
         return False
     state = data.get("state")
@@ -76,7 +80,7 @@ def _looks_like_business_ok(data: Dict[str, Any]) -> bool:
         return True
     if isinstance(state, bool):
         return bool(state)
-    s = _to_str(state).strip().lower()
+    s = to_str(state).strip().lower()
     if s in ("1", "true", "ok", "success"):
         return True
     if s in ("0", "false", "fail", "failed", "error"):
@@ -85,7 +89,7 @@ def _looks_like_business_ok(data: Dict[str, Any]) -> bool:
     return True
 
 
-def _is_retryable_errno(errno: Optional[int], msg: str) -> bool:
+def is_retryable_errno(errno: Optional[int], msg: str) -> bool:
     # Best-effort: errno codes are not stable across time; fall back to message hints.
     ml = (msg or "").lower()
 
@@ -120,6 +124,13 @@ def _is_retryable_errno(errno: Optional[int], msg: str) -> bool:
     if errno in {429, 990008, 990009, 990010, 990011, 990012, 990013}:
         return True
     return False
+
+
+# 兼容旧私有 helper 导入路径；新代码应改用 public 名称。
+_to_str = to_str
+_parse_errno = parse_errno
+_looks_like_business_ok = looks_like_business_ok
+_is_retryable_errno = is_retryable_errno
 
 
 # ---------------------------------------------------------------------------
