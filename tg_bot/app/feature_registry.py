@@ -28,7 +28,7 @@ def _callback_router_module():
     return importlib.import_module("tg_bot.common.callback_router")
 
 
-def prefix_route(*args, **kwargs):
+def prefix_route(*args: Any, **kwargs: Any) -> Any:
     return _callback_router_module().prefix_route(*args, **kwargs)
 
 

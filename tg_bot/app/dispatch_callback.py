@@ -2,7 +2,8 @@ from __future__ import annotations
 
 import asyncio
 import importlib
-from typing import TYPE_CHECKING, Any, Sequence
+from collections.abc import Callable
+from typing import TYPE_CHECKING, Any, Sequence, cast
 
 import httpx
 
@@ -32,11 +33,11 @@ def _context_module():
     return importlib.import_module("tg_bot.common.context")
 
 
-async def dispatch_callback(*args, **kwargs):
+async def dispatch_callback(*args: Any, **kwargs: Any) -> Any:
     return await _callback_router_module().dispatch_callback(*args, **kwargs)
 
 
-def emit_callback_audit_logs(*args, **kwargs):
+def emit_callback_audit_logs(*args: Any, **kwargs: Any) -> Any:
     return _dispatch_audit_module().emit_callback_audit_logs(*args, **kwargs)
 
 
@@ -58,13 +59,18 @@ def __dir__() -> list[str]:
     return sorted(set(globals()) | {"UpdateContext"})
 
 
-def validate_callback_message_shape(cb: dict) -> dict | None:
+def validate_callback_message_shape(cb: dict[str, Any]) -> dict[str, Any] | None:
     message = cb.get("message")
     return message if isinstance(message, dict) else None
 
 
 def authorize_callback_user(*, user_id: int, chat_type: str, chat_id: int) -> tuple[bool, set[int]]:
-    return _auth_module()._is_authorized(user_id=user_id, chat_type=chat_type, chat_id=chat_id)
+    auth_module = _auth_module()
+    authorize = getattr(auth_module, "is_authorized", None)
+    if not callable(authorize):
+        authorize = auth_module._is_authorized
+    authorize_fn = cast(Callable[..., tuple[bool, set[int]]], authorize)
+    return authorize_fn(user_id=user_id, chat_type=chat_type, chat_id=chat_id)
 
 
 def resolve_callback_route(*, data: str, routes: Sequence[Any]) -> str | None:
@@ -78,7 +84,7 @@ def resolve_callback_route(*, data: str, routes: Sequence[Any]) -> str | None:
     return None
 
 
-async def process_callback_update(*, update: dict, ctx: UpdateContext, get_cb_routes: Any) -> None:
+async def process_callback_update(*, update: dict[str, Any], ctx: UpdateContext, get_cb_routes: Any) -> None:
     cb = update.get("callback_query")
     if not isinstance(cb, dict):
         return

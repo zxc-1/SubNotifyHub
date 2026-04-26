@@ -33,7 +33,7 @@ class StageTimer:
     def top_slow(self, n: int = 5) -> List[Tuple[str, int]]:
         try:
             items = list(self.stage_ms.items())
-            items.sort(key=lambda kv: (kv[1] if isinstance(kv[1], int) else -1), reverse=True)
+            items.sort(key=lambda kv: kv[1] if isinstance(kv[1], int) else -1, reverse=True)
             return items[: int(n)]
         except Exception:
             return []

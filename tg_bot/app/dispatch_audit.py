@@ -178,7 +178,7 @@ def semantic_action_from_callback(*, data: str, cb_meta: dict[str, Any], matched
     return "按钮操作"
 
 
-def emit_callback_audit_logs(*, cb: dict, update_id: str, matched_route: str | None) -> None:
+def emit_callback_audit_logs(*, cb: dict[str, Any], update_id: str, matched_route: str | None) -> None:
     data = str(cb.get("data") or "")
     message = cb.get("message") or {}
     chat = message.get("chat") or {}
@@ -233,7 +233,7 @@ def emit_callback_audit_logs(*, cb: dict, update_id: str, matched_route: str | N
         )
 
 
-def emit_message_audit_logs(*, msg: dict, text: str, chat_id: int, user_id: int, chat_type: str, update_id: str) -> None:
+def emit_message_audit_logs(*, msg: dict[str, Any], text: str, chat_id: int, user_id: int, chat_type: str, update_id: str) -> None:
     if text:
         meta = tg_audit_text_meta(text)
         action = semantic_action_from_text(meta)
@@ -270,7 +270,7 @@ def emit_message_audit_logs(*, msg: dict, text: str, chat_id: int, user_id: int,
         )
         return
 
-    keys = [key for key in (msg or {}).keys() if isinstance(key, str)]
+    keys = list((msg or {}).keys())
     keys_s = ",".join(sorted(keys))
     if len(keys_s) > 160:
         keys_s = keys_s[:160] + "…"

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from typing import Any
 from urllib.parse import urlparse
 
 from core.logging import get_biz_logger
@@ -7,7 +8,7 @@ from core.logging import get_biz_logger
 biz = get_biz_logger(__name__)
 
 
-def extract_inline_keyboard_urls(msg: dict) -> list[str]:
+def extract_inline_keyboard_urls(msg: dict[str, Any]) -> list[str]:
     """Extract button.url from inline keyboards."""
     out: list[str] = []
     try:
@@ -36,7 +37,7 @@ def extract_inline_keyboard_urls(msg: dict) -> list[str]:
         return []
 
 
-def enrich_message_text(*, msg: dict, text: str) -> str:
+def enrich_message_text(*, msg: dict[str, Any], text: str) -> str:
     enriched = str(text or "").strip()
 
     try:

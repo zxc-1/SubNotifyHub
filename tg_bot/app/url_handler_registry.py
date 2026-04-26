@@ -133,7 +133,7 @@ async def dispatch_and_consume_urls(
                     user_id=user_id,
                     chat_type=chat_type,
                     url=u,
-                    ctx=(ctx_map.get(u) if isinstance(ctx_map, dict) else None),
+                    ctx=ctx_map.get(u),
                 )
             except Exception:
                 biz.detail(
@@ -158,8 +158,7 @@ async def dispatch_and_consume_urls(
                     )
                     pass
                 try:
-                    if isinstance(ctx_map, dict):
-                        ctx_map.pop(u, None)
+                    ctx_map.pop(u, None)
                 except Exception:
                     biz.detail(
                         "ℹ️ [URL处理器]移除 URL 上下文失败：无法从上下文映射中删除已处理 URL 的上下文。"

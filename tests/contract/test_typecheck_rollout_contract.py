@@ -17,15 +17,15 @@ def test_all_workflows_use_shared_typecheck_runner_contract() -> None:
     expected = {
         ".github/workflows/ci.yml": (
             "python -m tools.typecheck_targets run-pyright phase1",
-            "python -m tools.typecheck_targets run-pyright phase2",
+            "python -m tools.typecheck_targets check-pyright-baseline phase2",
         ),
         ".github/workflows/ci-full.yml": (
             "python -m tools.typecheck_targets run-pyright phase1",
-            "python -m tools.typecheck_targets run-pyright phase2",
+            "python -m tools.typecheck_targets check-pyright-baseline phase2",
         ),
         ".github/workflows/ci-nightly.yml": (
             "python -m tools.typecheck_targets run-pyright phase1",
-            "python -m tools.typecheck_targets run-pyright phase2",
+            "python -m tools.typecheck_targets check-pyright-baseline phase2",
         ),
     }
     for workflow_path, commands in expected.items():
@@ -58,6 +58,7 @@ def test_phase1_runner_contract_keeps_scope_boundary_stable() -> None:
 def test_typecheck_baseline_registry_declares_paths_for_each_phase() -> None:
     assert typecheck_targets.baseline_path("phase1") == Path("tools/baselines/typecheck_tg_bot_app.txt")
     assert typecheck_targets.baseline_path("phase2") == Path("tools/baselines/typecheck_share_resolver.txt")
+    assert typecheck_targets.pyright_baseline_path("phase2") == Path("tools/baselines/pyright_share_resolver.txt")
     assert typecheck_targets.baseline_path("phase3", cluster="runtime_config") == Path("tools/baselines/typecheck_integrations_runtime_config.txt")
 
 
@@ -76,7 +77,7 @@ def test_pr_gate_phase_promotion_matches_registry() -> None:
     rendered = json.dumps(_load_yaml(Path(".github/workflows/ci.yml")))
 
     assert typecheck_targets.LANE_PHASE_PROMOTIONS["ci"] == ("phase1", "phase2")
-    assert "python -m tools.typecheck_targets run-pyright phase2" in rendered
+    assert "python -m tools.typecheck_targets check-pyright-baseline phase2" in rendered
 
 
 def _load_yaml(path: Path) -> dict[str, Any]:

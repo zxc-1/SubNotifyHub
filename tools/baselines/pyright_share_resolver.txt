@@ -1,0 +1,1299 @@
+{
+  "cluster": null,
+  "fingerprints": [
+    {
+      "code": "reportPrivateUsage",
+      "message": "\"_detect_mixed_content\" is private and used outside of the module in which it is declared",
+      "path": "application/usecases/share_resolver/autopick.py"
+    },
+    {
+      "code": "reportPrivateUsage",
+      "message": "\"_detect_part_markers\" is private and used outside of the module in which it is declared",
+      "path": "application/usecases/share_resolver/autopick.py"
+    },
+    {
+      "code": "reportUnnecessaryIsInstance",
+      "message": "Unnecessary isinstance call; \"dict[str, Any]\" is always an instance of \"dict[Unknown, Unknown]\"",
+      "path": "application/usecases/share_resolver/candidate_locking.py"
+    },
+    {
+      "code": "reportUnnecessaryComparison",
+      "message": "Condition will always evaluate to False since the types \"float\" and \"None\" have no overlap",
+      "path": "application/usecases/share_resolver/candidate_merge_parts.py"
+    },
+    {
+      "code": "reportUnnecessaryComparison",
+      "message": "Condition will always evaluate to False since the types \"tuple[Any, Any]\" and \"None\" have no overlap",
+      "path": "application/usecases/share_resolver/candidate_merge_parts.py"
+    },
+    {
+      "code": "reportUnnecessaryComparison",
+      "message": "Condition will always evaluate to True since the types \"float\" and \"None\" have no overlap",
+      "path": "application/usecases/share_resolver/candidate_merge_parts.py"
+    },
+    {
+      "code": "reportUnnecessaryIsInstance",
+      "message": "Unnecessary isinstance call; \"Dict[str, Any]\" is always an instance of \"dict[Unknown, Unknown]\"",
+      "path": "application/usecases/share_resolver/candidate_merge_parts.py"
+    },
+    {
+      "code": "reportMissingTypeArgument",
+      "message": "Expected type arguments for generic class \"tuple\"",
+      "path": "application/usecases/share_resolver/consensus_scoring.py"
+    },
+    {
+      "code": "reportUnnecessaryIsInstance",
+      "message": "Unnecessary isinstance call; \"Dict[str, Any]\" is always an instance of \"dict[Unknown, Unknown]\"",
+      "path": "application/usecases/share_resolver/consensus_scoring.py"
+    },
+    {
+      "code": "reportUnusedFunction",
+      "message": "Function \"_apply_auto_strength_rules\" is not accessed",
+      "path": "application/usecases/share_resolver/decide.py"
+    },
+    {
+      "code": "reportUnusedFunction",
+      "message": "Function \"_apply_evidence_gate\" is not accessed",
+      "path": "application/usecases/share_resolver/decide.py"
+    },
+    {
+      "code": "reportUnusedFunction",
+      "message": "Function \"_build_auto_pick_context\" is not accessed",
+      "path": "application/usecases/share_resolver/decide.py"
+    },
+    {
+      "code": "reportUnusedFunction",
+      "message": "Function \"_build_decision_result\" is not accessed",
+      "path": "application/usecases/share_resolver/decide.py"
+    },
+    {
+      "code": "reportUnusedFunction",
+      "message": "Function \"_compute_auto_metrics\" is not accessed",
+      "path": "application/usecases/share_resolver/decide.py"
+    },
+    {
+      "code": "reportUnusedFunction",
+      "message": "Function \"_decide_best_candidate_impl\" is not accessed",
+      "path": "application/usecases/share_resolver/decide.py"
+    },
+    {
+      "code": "reportUnusedFunction",
+      "message": "Function \"_empty_decision_result\" is not accessed",
+      "path": "application/usecases/share_resolver/decide.py"
+    },
+    {
+      "code": "reportUnusedFunction",
+      "message": "Function \"_episode_aware_fastpass\" is not accessed",
+      "path": "application/usecases/share_resolver/decide.py"
+    },
+    {
+      "code": "reportUnusedFunction",
+      "message": "Function \"_maybe_apply_strong_eq\" is not accessed",
+      "path": "application/usecases/share_resolver/decide.py"
+    },
+    {
+      "code": "reportUnusedFunction",
+      "message": "Function \"_maybe_enable_weak_single_auto_subscribe\" is not accessed",
+      "path": "application/usecases/share_resolver/decide.py"
+    },
+    {
+      "code": "reportUnusedFunction",
+      "message": "Function \"_maybe_fill_top_year_and_repick\" is not accessed",
+      "path": "application/usecases/share_resolver/decide.py"
+    },
+    {
+      "code": "reportUnusedFunction",
+      "message": "Function \"_maybe_rescore_top_candidates\" is not accessed",
+      "path": "application/usecases/share_resolver/decide.py"
+    },
+    {
+      "code": "reportUnusedFunction",
+      "message": "Function \"_mk_scored_candidates\" is not accessed",
+      "path": "application/usecases/share_resolver/decide.py"
+    },
+    {
+      "code": "reportUnusedFunction",
+      "message": "Function \"_pick_auto_candidate\" is not accessed",
+      "path": "application/usecases/share_resolver/decide.py"
+    },
+    {
+      "code": "reportUnusedFunction",
+      "message": "Function \"_resolve_decision_name\" is not accessed",
+      "path": "application/usecases/share_resolver/decide.py"
+    },
+    {
+      "code": "reportUnusedFunction",
+      "message": "Function \"_run_initial_decision_rules\" is not accessed",
+      "path": "application/usecases/share_resolver/decide.py"
+    },
+    {
+      "code": "reportUnusedFunction",
+      "message": "Function \"_single_candidate_auto_upgrade\" is not accessed",
+      "path": "application/usecases/share_resolver/decide.py"
+    },
+    {
+      "code": "reportUnusedFunction",
+      "message": "Function \"_ui_candidate_count\" is not accessed",
+      "path": "application/usecases/share_resolver/decide.py"
+    },
+    {
+      "code": "reportMissingParameterType",
+      "message": "Type annotation is missing for parameter \"cands_all\"",
+      "path": "application/usecases/share_resolver/decision_policy.py"
+    },
+    {
+      "code": "reportMissingParameterType",
+      "message": "Type annotation is missing for parameter \"count_mismatch\"",
+      "path": "application/usecases/share_resolver/decision_policy.py"
+    },
+    {
+      "code": "reportMissingParameterType",
+      "message": "Type annotation is missing for parameter \"cs\"",
+      "path": "application/usecases/share_resolver/decision_policy.py"
+    },
+    {
+      "code": "reportMissingParameterType",
+      "message": "Type annotation is missing for parameter \"ctx\"",
+      "path": "application/usecases/share_resolver/decision_policy.py"
+    },
+    {
+      "code": "reportMissingParameterType",
+      "message": "Type annotation is missing for parameter \"current_cov\"",
+      "path": "application/usecases/share_resolver/decision_policy.py"
+    },
+    {
+      "code": "reportMissingParameterType",
+      "message": "Type annotation is missing for parameter \"current_gap\"",
+      "path": "application/usecases/share_resolver/decision_policy.py"
+    },
+    {
+      "code": "reportMissingParameterType",
+      "message": "Type annotation is missing for parameter \"current_score\"",
+      "path": "application/usecases/share_resolver/decision_policy.py"
+    },
+    {
+      "code": "reportMissingParameterType",
+      "message": "Type annotation is missing for parameter \"d\"",
+      "path": "application/usecases/share_resolver/decision_policy.py"
+    },
+    {
+      "code": "reportMissingParameterType",
+      "message": "Type annotation is missing for parameter \"episode_best_files\"",
+      "path": "application/usecases/share_resolver/decision_policy.py"
+    },
+    {
+      "code": "reportMissingParameterType",
+      "message": "Type annotation is missing for parameter \"episode_set\"",
+      "path": "application/usecases/share_resolver/decision_policy.py"
+    },
+    {
+      "code": "reportMissingParameterType",
+      "message": "Type annotation is missing for parameter \"ev_level\"",
+      "path": "application/usecases/share_resolver/decision_policy.py"
+    },
+    {
+      "code": "reportMissingParameterType",
+      "message": "Type annotation is missing for parameter \"force_mt\"",
+      "path": "application/usecases/share_resolver/decision_policy.py"
+    },
+    {
+      "code": "reportMissingParameterType",
+      "message": "Type annotation is missing for parameter \"has_main_hint\"",
+      "path": "application/usecases/share_resolver/decision_policy.py"
+    },
+    {
+      "code": "reportMissingParameterType",
+      "message": "Type annotation is missing for parameter \"ok_pick\"",
+      "path": "application/usecases/share_resolver/decision_policy.py"
+    },
+    {
+      "code": "reportMissingParameterType",
+      "message": "Type annotation is missing for parameter \"picked\"",
+      "path": "application/usecases/share_resolver/decision_policy.py"
+    },
+    {
+      "code": "reportMissingParameterType",
+      "message": "Type annotation is missing for parameter \"q_eff\"",
+      "path": "application/usecases/share_resolver/decision_policy.py"
+    },
+    {
+      "code": "reportMissingParameterType",
+      "message": "Type annotation is missing for parameter \"q_title\"",
+      "path": "application/usecases/share_resolver/decision_policy.py"
+    },
+    {
+      "code": "reportMissingParameterType",
+      "message": "Type annotation is missing for parameter \"q_year\"",
+      "path": "application/usecases/share_resolver/decision_policy.py"
+    },
+    {
+      "code": "reportMissingParameterType",
+      "message": "Type annotation is missing for parameter \"standard_rate\"",
+      "path": "application/usecases/share_resolver/decision_policy.py"
+    },
+    {
+      "code": "reportMissingParameterType",
+      "message": "Type annotation is missing for parameter \"t\"",
+      "path": "application/usecases/share_resolver/decision_policy.py"
+    },
+    {
+      "code": "reportMissingParameterType",
+      "message": "Type annotation is missing for parameter \"tmdb_detail_fetcher\"",
+      "path": "application/usecases/share_resolver/decision_policy.py"
+    },
+    {
+      "code": "reportMissingParameterType",
+      "message": "Type annotation is missing for parameter \"tmdb_matcher_factory\"",
+      "path": "application/usecases/share_resolver/decision_policy.py"
+    },
+    {
+      "code": "reportMissingParameterType",
+      "message": "Type annotation is missing for parameter \"ui_n\"",
+      "path": "application/usecases/share_resolver/decision_policy.py"
+    },
+    {
+      "code": "reportMissingParameterType",
+      "message": "Type annotation is missing for parameter \"used_mt\"",
+      "path": "application/usecases/share_resolver/decision_policy.py"
+    },
+    {
+      "code": "reportMissingParameterType",
+      "message": "Type annotation is missing for parameter \"used_season\"",
+      "path": "application/usecases/share_resolver/decision_policy.py"
+    },
+    {
+      "code": "reportMissingParameterType",
+      "message": "Type annotation is missing for parameter \"used_title\"",
+      "path": "application/usecases/share_resolver/decision_policy.py"
+    },
+    {
+      "code": "reportMissingParameterType",
+      "message": "Type annotation is missing for parameter \"used_year\"",
+      "path": "application/usecases/share_resolver/decision_policy.py"
+    },
+    {
+      "code": "reportMissingParameterType",
+      "message": "Type annotation is missing for parameter \"auto_cov\"",
+      "path": "application/usecases/share_resolver/decision_result.py"
+    },
+    {
+      "code": "reportMissingParameterType",
+      "message": "Type annotation is missing for parameter \"auto_gap\"",
+      "path": "application/usecases/share_resolver/decision_result.py"
+    },
+    {
+      "code": "reportMissingParameterType",
+      "message": "Type annotation is missing for parameter \"auto_score\"",
+      "path": "application/usecases/share_resolver/decision_result.py"
+    },
+    {
+      "code": "reportMissingParameterType",
+      "message": "Type annotation is missing for parameter \"auto_strength\"",
+      "path": "application/usecases/share_resolver/decision_result.py"
+    },
+    {
+      "code": "reportMissingParameterType",
+      "message": "Type annotation is missing for parameter \"auto_year\"",
+      "path": "application/usecases/share_resolver/decision_result.py"
+    },
+    {
+      "code": "reportMissingParameterType",
+      "message": "Type annotation is missing for parameter \"cands_all\"",
+      "path": "application/usecases/share_resolver/decision_result.py"
+    },
+    {
+      "code": "reportMissingParameterType",
+      "message": "Type annotation is missing for parameter \"cands_show_count\"",
+      "path": "application/usecases/share_resolver/decision_result.py"
+    },
+    {
+      "code": "reportMissingParameterType",
+      "message": "Type annotation is missing for parameter \"count_mismatch\"",
+      "path": "application/usecases/share_resolver/decision_result.py"
+    },
+    {
+      "code": "reportMissingParameterType",
+      "message": "Type annotation is missing for parameter \"episode_best_files\"",
+      "path": "application/usecases/share_resolver/decision_result.py"
+    },
+    {
+      "code": "reportMissingParameterType",
+      "message": "Type annotation is missing for parameter \"episode_dup_count\"",
+      "path": "application/usecases/share_resolver/decision_result.py"
+    },
+    {
+      "code": "reportMissingParameterType",
+      "message": "Type annotation is missing for parameter \"episode_set\"",
+      "path": "application/usecases/share_resolver/decision_result.py"
+    },
+    {
+      "code": "reportMissingParameterType",
+      "message": "Type annotation is missing for parameter \"evidence_level\"",
+      "path": "application/usecases/share_resolver/decision_result.py"
+    },
+    {
+      "code": "reportMissingParameterType",
+      "message": "Type annotation is missing for parameter \"force_mt\"",
+      "path": "application/usecases/share_resolver/decision_result.py"
+    },
+    {
+      "code": "reportMissingParameterType",
+      "message": "Type annotation is missing for parameter \"has_main_hint\"",
+      "path": "application/usecases/share_resolver/decision_result.py"
+    },
+    {
+      "code": "reportMissingParameterType",
+      "message": "Type annotation is missing for parameter \"ok_pick\"",
+      "path": "application/usecases/share_resolver/decision_result.py"
+    },
+    {
+      "code": "reportMissingParameterType",
+      "message": "Type annotation is missing for parameter \"picked\"",
+      "path": "application/usecases/share_resolver/decision_result.py"
+    },
+    {
+      "code": "reportMissingParameterType",
+      "message": "Type annotation is missing for parameter \"q_title\"",
+      "path": "application/usecases/share_resolver/decision_result.py"
+    },
+    {
+      "code": "reportMissingParameterType",
+      "message": "Type annotation is missing for parameter \"q_year\"",
+      "path": "application/usecases/share_resolver/decision_result.py"
+    },
+    {
+      "code": "reportMissingParameterType",
+      "message": "Type annotation is missing for parameter \"selected_hints_count\"",
+      "path": "application/usecases/share_resolver/decision_result.py"
+    },
+    {
+      "code": "reportMissingParameterType",
+      "message": "Type annotation is missing for parameter \"standard_rate\"",
+      "path": "application/usecases/share_resolver/decision_result.py"
+    },
+    {
+      "code": "reportMissingParameterType",
+      "message": "Type annotation is missing for parameter \"strong_eq\"",
+      "path": "application/usecases/share_resolver/decision_result.py"
+    },
+    {
+      "code": "reportMissingParameterType",
+      "message": "Type annotation is missing for parameter \"ui_n\"",
+      "path": "application/usecases/share_resolver/decision_result.py"
+    },
+    {
+      "code": "reportMissingParameterType",
+      "message": "Type annotation is missing for parameter \"used_title\"",
+      "path": "application/usecases/share_resolver/decision_result.py"
+    },
+    {
+      "code": "reportMissingParameterType",
+      "message": "Type annotation is missing for parameter \"weak_single_auto_sub\"",
+      "path": "application/usecases/share_resolver/decision_result.py"
+    },
+    {
+      "code": "reportMissingParameterType",
+      "message": "Type annotation is missing for parameter \"cands_all\"",
+      "path": "application/usecases/share_resolver/decision_rules.py"
+    },
+    {
+      "code": "reportMissingParameterType",
+      "message": "Type annotation is missing for parameter \"cands_show_count\"",
+      "path": "application/usecases/share_resolver/decision_rules.py"
+    },
+    {
+      "code": "reportMissingParameterType",
+      "message": "Type annotation is missing for parameter \"count_mismatch\"",
+      "path": "application/usecases/share_resolver/decision_rules.py"
+    },
+    {
+      "code": "reportMissingParameterType",
+      "message": "Type annotation is missing for parameter \"episode_best_files\"",
+      "path": "application/usecases/share_resolver/decision_rules.py"
+    },
+    {
+      "code": "reportMissingParameterType",
+      "message": "Type annotation is missing for parameter \"episode_dup_count\"",
+      "path": "application/usecases/share_resolver/decision_rules.py"
+    },
+    {
+      "code": "reportMissingParameterType",
+      "message": "Type annotation is missing for parameter \"episode_set\"",
+      "path": "application/usecases/share_resolver/decision_rules.py"
+    },
+    {
+      "code": "reportMissingParameterType",
+      "message": "Type annotation is missing for parameter \"evidence_level\"",
+      "path": "application/usecases/share_resolver/decision_rules.py"
+    },
+    {
+      "code": "reportMissingParameterType",
+      "message": "Type annotation is missing for parameter \"force_mt\"",
+      "path": "application/usecases/share_resolver/decision_rules.py"
+    },
+    {
+      "code": "reportMissingParameterType",
+      "message": "Type annotation is missing for parameter \"has_main_hint\"",
+      "path": "application/usecases/share_resolver/decision_rules.py"
+    },
+    {
+      "code": "reportMissingParameterType",
+      "message": "Type annotation is missing for parameter \"kwargs\"",
+      "path": "application/usecases/share_resolver/decision_rules.py"
+    },
+    {
+      "code": "reportMissingParameterType",
+      "message": "Type annotation is missing for parameter \"q_title\"",
+      "path": "application/usecases/share_resolver/decision_rules.py"
+    },
+    {
+      "code": "reportMissingParameterType",
+      "message": "Type annotation is missing for parameter \"q_year\"",
+      "path": "application/usecases/share_resolver/decision_rules.py"
+    },
+    {
+      "code": "reportMissingParameterType",
+      "message": "Type annotation is missing for parameter \"selected_hints_count\"",
+      "path": "application/usecases/share_resolver/decision_rules.py"
+    },
+    {
+      "code": "reportMissingParameterType",
+      "message": "Type annotation is missing for parameter \"standard_rate\"",
+      "path": "application/usecases/share_resolver/decision_rules.py"
+    },
+    {
+      "code": "reportMissingParameterType",
+      "message": "Type annotation is missing for parameter \"tmdb_matcher_factory\"",
+      "path": "application/usecases/share_resolver/decision_rules.py"
+    },
+    {
+      "code": "reportMissingParameterType",
+      "message": "Type annotation is missing for parameter \"used_mt\"",
+      "path": "application/usecases/share_resolver/decision_rules.py"
+    },
+    {
+      "code": "reportMissingParameterType",
+      "message": "Type annotation is missing for parameter \"used_season\"",
+      "path": "application/usecases/share_resolver/decision_rules.py"
+    },
+    {
+      "code": "reportMissingParameterType",
+      "message": "Type annotation is missing for parameter \"used_title\"",
+      "path": "application/usecases/share_resolver/decision_rules.py"
+    },
+    {
+      "code": "reportMissingParameterType",
+      "message": "Type annotation is missing for parameter \"used_year\"",
+      "path": "application/usecases/share_resolver/decision_rules.py"
+    },
+    {
+      "code": "reportUnknownLambdaType",
+      "message": "Return type of lambda, \"tuple[Unknown, Unknown]\", is partially unknown",
+      "path": "application/usecases/share_resolver/episode_dedup.py"
+    },
+    {
+      "code": "reportUnknownLambdaType",
+      "message": "Type of parameter \"x\" is unknown",
+      "path": "application/usecases/share_resolver/episode_dedup.py"
+    },
+    {
+      "code": "reportUnnecessaryIsInstance",
+      "message": "Unnecessary isinstance call; \"Dict[str, Any]\" is always an instance of \"dict[Unknown, Unknown]\"",
+      "path": "application/usecases/share_resolver/episode_dedup.py"
+    },
+    {
+      "code": "reportUnnecessaryIsInstance",
+      "message": "Unnecessary isinstance call; \"Never\" is always an instance of \"EpisodeFile\"",
+      "path": "application/usecases/share_resolver/episode_dedup.py"
+    },
+    {
+      "code": "reportUnnecessaryIsInstance",
+      "message": "Unnecessary isinstance call; \"Dict[str, Any]\" is always an instance of \"dict[Unknown, Unknown]\"",
+      "path": "application/usecases/share_resolver/episode_scoring.py"
+    },
+    {
+      "code": "reportUnnecessaryIsInstance",
+      "message": "Unnecessary isinstance call; \"dict[str, Any]\" is always an instance of \"dict[Unknown, Unknown]\"",
+      "path": "application/usecases/share_resolver/flow_finalize.py"
+    },
+    {
+      "code": "reportUnnecessaryIsInstance",
+      "message": "Unnecessary isinstance call; \"dict[str, Any]\" is always an instance of \"dict[Unknown, Unknown]\"",
+      "path": "application/usecases/share_resolver/flow_types.py"
+    },
+    {
+      "code": "reportMissingParameterType",
+      "message": "Type annotation is missing for parameter \"fn\"",
+      "path": "application/usecases/share_resolver/gateways.py"
+    },
+    {
+      "code": "reportPrivateUsage",
+      "message": "\"_title_quality_score\" is private and used outside of the module in which it is declared",
+      "path": "application/usecases/share_resolver/hint_selection.py"
+    },
+    {
+      "code": "reportUnnecessaryIsInstance",
+      "message": "Unnecessary isinstance call; \"Dict[str, Any]\" is always an instance of \"dict[Unknown, Unknown]\"",
+      "path": "application/usecases/share_resolver/hint_strength.py"
+    },
+    {
+      "code": "reportPrivateUsage",
+      "message": "\"_detect_mixed_content\" is private and used outside of the module in which it is declared",
+      "path": "application/usecases/share_resolver/hints/__init__.py"
+    },
+    {
+      "code": "reportPrivateUsage",
+      "message": "\"_detect_multi_season_markers\" is private and used outside of the module in which it is declared",
+      "path": "application/usecases/share_resolver/hints/__init__.py"
+    },
+    {
+      "code": "reportPrivateUsage",
+      "message": "\"_detect_part_markers\" is private and used outside of the module in which it is declared",
+      "path": "application/usecases/share_resolver/hints/__init__.py"
+    },
+    {
+      "code": "reportPrivateUsage",
+      "message": "\"_detect_regional_version\" is private and used outside of the module in which it is declared",
+      "path": "application/usecases/share_resolver/hints/__init__.py"
+    },
+    {
+      "code": "reportPrivateUsage",
+      "message": "\"_extract_batch_title\" is private and used outside of the module in which it is declared",
+      "path": "application/usecases/share_resolver/hints/__init__.py"
+    },
+    {
+      "code": "reportPrivateUsage",
+      "message": "\"_extract_episode_set\" is private and used outside of the module in which it is declared",
+      "path": "application/usecases/share_resolver/hints/__init__.py"
+    },
+    {
+      "code": "reportPrivateUsage",
+      "message": "\"_extract_share_fragment_hint\" is private and used outside of the module in which it is declared",
+      "path": "application/usecases/share_resolver/hints/__init__.py"
+    },
+    {
+      "code": "reportPrivateUsage",
+      "message": "\"_extract_strict_year\" is private and used outside of the module in which it is declared",
+      "path": "application/usecases/share_resolver/hints/__init__.py"
+    },
+    {
+      "code": "reportPrivateUsage",
+      "message": "\"_fast_hint_strong\" is private and used outside of the module in which it is declared",
+      "path": "application/usecases/share_resolver/hints/__init__.py"
+    },
+    {
+      "code": "reportPrivateUsage",
+      "message": "\"_is_garbage_hint\" is private and used outside of the module in which it is declared",
+      "path": "application/usecases/share_resolver/hints/__init__.py"
+    },
+    {
+      "code": "reportPrivateUsage",
+      "message": "\"_is_generic_share_title\" is private and used outside of the module in which it is declared",
+      "path": "application/usecases/share_resolver/hints/__init__.py"
+    },
+    {
+      "code": "reportPrivateUsage",
+      "message": "\"_prioritize_video_samples\" is private and used outside of the module in which it is declared",
+      "path": "application/usecases/share_resolver/hints/__init__.py"
+    },
+    {
+      "code": "reportPrivateUsage",
+      "message": "\"_detect_mixed_content\" is private and used outside of the module in which it is declared",
+      "path": "application/usecases/share_resolver/hints/__init__.pyi"
+    },
+    {
+      "code": "reportPrivateUsage",
+      "message": "\"_detect_multi_season_markers\" is private and used outside of the module in which it is declared",
+      "path": "application/usecases/share_resolver/hints/__init__.pyi"
+    },
+    {
+      "code": "reportPrivateUsage",
+      "message": "\"_detect_part_markers\" is private and used outside of the module in which it is declared",
+      "path": "application/usecases/share_resolver/hints/__init__.pyi"
+    },
+    {
+      "code": "reportPrivateUsage",
+      "message": "\"_detect_regional_version\" is private and used outside of the module in which it is declared",
+      "path": "application/usecases/share_resolver/hints/__init__.pyi"
+    },
+    {
+      "code": "reportPrivateUsage",
+      "message": "\"_extract_batch_title\" is private and used outside of the module in which it is declared",
+      "path": "application/usecases/share_resolver/hints/__init__.pyi"
+    },
+    {
+      "code": "reportPrivateUsage",
+      "message": "\"_extract_episode_set\" is private and used outside of the module in which it is declared",
+      "path": "application/usecases/share_resolver/hints/__init__.pyi"
+    },
+    {
+      "code": "reportPrivateUsage",
+      "message": "\"_extract_share_fragment_hint\" is private and used outside of the module in which it is declared",
+      "path": "application/usecases/share_resolver/hints/__init__.pyi"
+    },
+    {
+      "code": "reportPrivateUsage",
+      "message": "\"_extract_strict_year\" is private and used outside of the module in which it is declared",
+      "path": "application/usecases/share_resolver/hints/__init__.pyi"
+    },
+    {
+      "code": "reportPrivateUsage",
+      "message": "\"_fast_hint_strong\" is private and used outside of the module in which it is declared",
+      "path": "application/usecases/share_resolver/hints/__init__.pyi"
+    },
+    {
+      "code": "reportPrivateUsage",
+      "message": "\"_is_garbage_hint\" is private and used outside of the module in which it is declared",
+      "path": "application/usecases/share_resolver/hints/__init__.pyi"
+    },
+    {
+      "code": "reportPrivateUsage",
+      "message": "\"_is_generic_share_title\" is private and used outside of the module in which it is declared",
+      "path": "application/usecases/share_resolver/hints/__init__.pyi"
+    },
+    {
+      "code": "reportPrivateUsage",
+      "message": "\"_prioritize_video_samples\" is private and used outside of the module in which it is declared",
+      "path": "application/usecases/share_resolver/hints/__init__.pyi"
+    },
+    {
+      "code": "reportUnusedFunction",
+      "message": "Function \"_collect_best_evidence\" is not accessed",
+      "path": "application/usecases/share_resolver/hints/hints_core.py"
+    },
+    {
+      "code": "reportUnusedFunction",
+      "message": "Function \"_collect_evidence_texts\" is not accessed",
+      "path": "application/usecases/share_resolver/hints/hints_core.py"
+    },
+    {
+      "code": "reportUnusedFunction",
+      "message": "Function \"_compute_evidence_level\" is not accessed",
+      "path": "application/usecases/share_resolver/hints/hints_core.py"
+    },
+    {
+      "code": "reportUnusedFunction",
+      "message": "Function \"_derive_episode_metrics\" is not accessed",
+      "path": "application/usecases/share_resolver/hints/hints_core.py"
+    },
+    {
+      "code": "reportUnusedFunction",
+      "message": "Function \"_determine_force_media_type\" is not accessed",
+      "path": "application/usecases/share_resolver/hints/hints_core.py"
+    },
+    {
+      "code": "reportUnusedFunction",
+      "message": "Function \"_extract_message_state\" is not accessed",
+      "path": "application/usecases/share_resolver/hints/hints_core.py"
+    },
+    {
+      "code": "reportUnusedFunction",
+      "message": "Function \"_extract_subtitle_group_info\" is not accessed",
+      "path": "application/usecases/share_resolver/hints/hints_core.py"
+    },
+    {
+      "code": "reportUnusedFunction",
+      "message": "Function \"_get_tmdb_matcher\" is not accessed",
+      "path": "application/usecases/share_resolver/hints/hints_core.py"
+    },
+    {
+      "code": "reportUnusedFunction",
+      "message": "Function \"_maybe_promote_single_video_evidence\" is not accessed",
+      "path": "application/usecases/share_resolver/hints/hints_core.py"
+    },
+    {
+      "code": "reportUnusedFunction",
+      "message": "Function \"_resolve_query_title_year\" is not accessed",
+      "path": "application/usecases/share_resolver/hints/hints_core.py"
+    },
+    {
+      "code": "reportMissingTypeArgument",
+      "message": "Expected type arguments for generic class \"dict\"",
+      "path": "application/usecases/share_resolver/hints/hints_detection.py"
+    },
+    {
+      "code": "reportUnusedFunction",
+      "message": "Function \"_detect_mixed_content\" is not accessed",
+      "path": "application/usecases/share_resolver/hints/hints_detection.py"
+    },
+    {
+      "code": "reportUnusedFunction",
+      "message": "Function \"_detect_multi_season_markers\" is not accessed",
+      "path": "application/usecases/share_resolver/hints/hints_detection.py"
+    },
+    {
+      "code": "reportUnusedFunction",
+      "message": "Function \"_detect_part_markers\" is not accessed",
+      "path": "application/usecases/share_resolver/hints/hints_detection.py"
+    },
+    {
+      "code": "reportUnusedFunction",
+      "message": "Function \"_detect_regional_version\" is not accessed",
+      "path": "application/usecases/share_resolver/hints/hints_detection.py"
+    },
+    {
+      "code": "reportUnnecessaryIsInstance",
+      "message": "Unnecessary isinstance call; \"int\" is always an instance of \"int\"",
+      "path": "application/usecases/share_resolver/hints/hints_episode.py"
+    },
+    {
+      "code": "reportUnusedFunction",
+      "message": "Function \"_extract_episode_set\" is not accessed",
+      "path": "application/usecases/share_resolver/hints/hints_episode.py"
+    },
+    {
+      "code": "reportPrivateUsage",
+      "message": "\"_is_garbage_hint\" is private and used outside of the module in which it is declared",
+      "path": "application/usecases/share_resolver/hints/hints_extraction.py"
+    },
+    {
+      "code": "reportPrivateUsage",
+      "message": "\"_is_generic_share_title\" is private and used outside of the module in which it is declared",
+      "path": "application/usecases/share_resolver/hints/hints_extraction.py"
+    },
+    {
+      "code": "reportUnusedFunction",
+      "message": "Function \"_extract_batch_title\" is not accessed",
+      "path": "application/usecases/share_resolver/hints/hints_extraction.py"
+    },
+    {
+      "code": "reportUnusedFunction",
+      "message": "Function \"_extract_share_fragment_hint\" is not accessed",
+      "path": "application/usecases/share_resolver/hints/hints_extraction.py"
+    },
+    {
+      "code": "reportUnusedFunction",
+      "message": "Function \"_extract_strict_year\" is not accessed",
+      "path": "application/usecases/share_resolver/hints/hints_extraction.py"
+    },
+    {
+      "code": "reportUnusedFunction",
+      "message": "Function \"_prioritize_video_samples\" is not accessed",
+      "path": "application/usecases/share_resolver/hints/hints_extraction.py"
+    },
+    {
+      "code": "reportUnusedFunction",
+      "message": "Function \"_build_hint_pack_impl\" is not accessed",
+      "path": "application/usecases/share_resolver/hints/hints_parts.py"
+    },
+    {
+      "code": "reportUnusedFunction",
+      "message": "Function \"_collect_best_evidence\" is not accessed",
+      "path": "application/usecases/share_resolver/hints/hints_parts.py"
+    },
+    {
+      "code": "reportUnusedFunction",
+      "message": "Function \"_collect_evidence_texts\" is not accessed",
+      "path": "application/usecases/share_resolver/hints/hints_parts.py"
+    },
+    {
+      "code": "reportUnusedFunction",
+      "message": "Function \"_compute_evidence_level\" is not accessed",
+      "path": "application/usecases/share_resolver/hints/hints_parts.py"
+    },
+    {
+      "code": "reportUnusedFunction",
+      "message": "Function \"_derive_episode_metrics\" is not accessed",
+      "path": "application/usecases/share_resolver/hints/hints_parts.py"
+    },
+    {
+      "code": "reportUnusedFunction",
+      "message": "Function \"_determine_force_media_type\" is not accessed",
+      "path": "application/usecases/share_resolver/hints/hints_parts.py"
+    },
+    {
+      "code": "reportUnusedFunction",
+      "message": "Function \"_extract_message_state\" is not accessed",
+      "path": "application/usecases/share_resolver/hints/hints_parts.py"
+    },
+    {
+      "code": "reportUnusedFunction",
+      "message": "Function \"_extract_subtitle_group_info\" is not accessed",
+      "path": "application/usecases/share_resolver/hints/hints_parts.py"
+    },
+    {
+      "code": "reportUnusedFunction",
+      "message": "Function \"_get_tmdb_matcher\" is not accessed",
+      "path": "application/usecases/share_resolver/hints/hints_parts.py"
+    },
+    {
+      "code": "reportUnusedFunction",
+      "message": "Function \"_maybe_promote_single_video_evidence\" is not accessed",
+      "path": "application/usecases/share_resolver/hints/hints_parts.py"
+    },
+    {
+      "code": "reportUnusedFunction",
+      "message": "Function \"_resolve_query_title_year\" is not accessed",
+      "path": "application/usecases/share_resolver/hints/hints_parts.py"
+    },
+    {
+      "code": "reportMissingTypeArgument",
+      "message": "Expected type arguments for generic class \"dict\"",
+      "path": "application/usecases/share_resolver/hints/hints_support.py"
+    },
+    {
+      "code": "reportPrivateUsage",
+      "message": "\"_extract_episode_set\" is private and used outside of the module in which it is declared",
+      "path": "application/usecases/share_resolver/hints/hints_support.py"
+    },
+    {
+      "code": "reportPrivateUsage",
+      "message": "\"_extract_share_fragment_hint\" is private and used outside of the module in which it is declared",
+      "path": "application/usecases/share_resolver/hints/hints_support.py"
+    },
+    {
+      "code": "reportPrivateUsage",
+      "message": "\"_has_explicit_season_marker\" is private and used outside of the module in which it is declared",
+      "path": "application/usecases/share_resolver/hints/hints_support.py"
+    },
+    {
+      "code": "reportPrivateUsage",
+      "message": "\"_infer_season_guess_from_texts\" is private and used outside of the module in which it is declared",
+      "path": "application/usecases/share_resolver/hints/hints_support.py"
+    },
+    {
+      "code": "reportPrivateUsage",
+      "message": "\"_is_garbage_hint\" is private and used outside of the module in which it is declared",
+      "path": "application/usecases/share_resolver/hints/hints_support.py"
+    },
+    {
+      "code": "reportPrivateUsage",
+      "message": "\"_title_quality_score\" is private and used outside of the module in which it is declared",
+      "path": "application/usecases/share_resolver/hints/hints_support.py"
+    },
+    {
+      "code": "reportUnnecessaryComparison",
+      "message": "Condition will always evaluate to True since the types \"Exception\" and \"None\" have no overlap",
+      "path": "application/usecases/share_resolver/hints/hints_support.py"
+    },
+    {
+      "code": "reportUnnecessaryIsInstance",
+      "message": "Unnecessary isinstance call; \"List[str]\" is always an instance of \"list[Unknown]\"",
+      "path": "application/usecases/share_resolver/hints/hints_support.py"
+    },
+    {
+      "code": "reportUnnecessaryIsInstance",
+      "message": "Unnecessary isinstance call; \"dict[Unknown, Unknown]\" is always an instance of \"dict[Unknown, Unknown]\"",
+      "path": "application/usecases/share_resolver/hints/hints_support.py"
+    },
+    {
+      "code": "reportUnusedFunction",
+      "message": "Function \"_build_hint_pack_impl\" is not accessed",
+      "path": "application/usecases/share_resolver/hints/hints_support.py"
+    },
+    {
+      "code": "reportUnnecessaryComparison",
+      "message": "Condition will always evaluate to False since the types \"str\" and \"None\" have no overlap",
+      "path": "application/usecases/share_resolver/hints/hints_validation.py"
+    },
+    {
+      "code": "reportUnnecessaryIsInstance",
+      "message": "Unnecessary isinstance call; \"Dict[str, Any]\" is always an instance of \"dict[Unknown, Unknown]\"",
+      "path": "application/usecases/share_resolver/hints/hints_validation.py"
+    },
+    {
+      "code": "reportUnusedFunction",
+      "message": "Function \"_fast_hint_strong\" is not accessed",
+      "path": "application/usecases/share_resolver/hints/hints_validation.py"
+    },
+    {
+      "code": "reportUnusedFunction",
+      "message": "Function \"_is_generic_share_title\" is not accessed",
+      "path": "application/usecases/share_resolver/hints/hints_validation.py"
+    },
+    {
+      "code": "reportMissingParameterType",
+      "message": "Type annotation is missing for parameter \"kwargs\"",
+      "path": "application/usecases/share_resolver/hints_pack_flow.py"
+    },
+    {
+      "code": "reportUnusedFunction",
+      "message": "Function \"_state_from_payload\" is not accessed",
+      "path": "application/usecases/share_resolver/hints_pack_flow.py"
+    },
+    {
+      "code": "reportUnnecessaryIsInstance",
+      "message": "Unnecessary isinstance call; \"Dict[str, Any]\" is always an instance of \"dict[Unknown, Unknown]\"",
+      "path": "application/usecases/share_resolver/integration_support.py"
+    },
+    {
+      "code": "reportUnnecessaryIsInstance",
+      "message": "Unnecessary isinstance call; \"List[Dict[str, Any]]\" is always an instance of \"list[Unknown]\"",
+      "path": "application/usecases/share_resolver/persist.py"
+    },
+    {
+      "code": "reportUnnecessaryIsInstance",
+      "message": "Unnecessary isinstance call; \"List[str]\" is always an instance of \"list[Unknown]\"",
+      "path": "application/usecases/share_resolver/persist.py"
+    },
+    {
+      "code": "reportUnusedVariable",
+      "message": "Variable \"auto_strength\" is not accessed",
+      "path": "application/usecases/share_resolver/persist.py"
+    },
+    {
+      "code": "reportUnusedVariable",
+      "message": "Variable \"ok_pick\" is not accessed",
+      "path": "application/usecases/share_resolver/persist.py"
+    },
+    {
+      "code": "reportMissingParameterType",
+      "message": "Type annotation is missing for parameter \"kwargs\"",
+      "path": "application/usecases/share_resolver/persist_finalize_flow.py"
+    },
+    {
+      "code": "reportMissingTypeArgument",
+      "message": "Expected type arguments for generic class \"Pattern\"",
+      "path": "application/usecases/share_resolver/pre_resolve.py"
+    },
+    {
+      "code": "reportPrivateUsage",
+      "message": "\"_build_series_keys\" is private and used outside of the module in which it is declared",
+      "path": "application/usecases/share_resolver/pre_resolve.py"
+    },
+    {
+      "code": "reportPrivateUsage",
+      "message": "\"_build_title_cache_result\" is private and used outside of the module in which it is declared",
+      "path": "application/usecases/share_resolver/pre_resolve.py"
+    },
+    {
+      "code": "reportPrivateUsage",
+      "message": "\"_disable_bad_series_mapping\" is private and used outside of the module in which it is declared",
+      "path": "application/usecases/share_resolver/pre_resolve.py"
+    },
+    {
+      "code": "reportPrivateUsage",
+      "message": "\"_disable_bad_title_cache_mapping\" is private and used outside of the module in which it is declared",
+      "path": "application/usecases/share_resolver/pre_resolve.py"
+    },
+    {
+      "code": "reportPrivateUsage",
+      "message": "\"_fetch_series_cache_candidate\" is private and used outside of the module in which it is declared",
+      "path": "application/usecases/share_resolver/pre_resolve.py"
+    },
+    {
+      "code": "reportPrivateUsage",
+      "message": "\"_fetch_title_cache_candidate\" is private and used outside of the module in which it is declared",
+      "path": "application/usecases/share_resolver/pre_resolve.py"
+    },
+    {
+      "code": "reportPrivateUsage",
+      "message": "\"_find_best_series_mapping\" is private and used outside of the module in which it is declared",
+      "path": "application/usecases/share_resolver/pre_resolve.py"
+    },
+    {
+      "code": "reportPrivateUsage",
+      "message": "\"_find_title_cache_mapping\" is private and used outside of the module in which it is declared",
+      "path": "application/usecases/share_resolver/pre_resolve.py"
+    },
+    {
+      "code": "reportPrivateUsage",
+      "message": "\"_series_cache_match_ok\" is private and used outside of the module in which it is declared",
+      "path": "application/usecases/share_resolver/pre_resolve.py"
+    },
+    {
+      "code": "reportPrivateUsage",
+      "message": "\"_should_check_series_cache\" is private and used outside of the module in which it is declared",
+      "path": "application/usecases/share_resolver/pre_resolve.py"
+    },
+    {
+      "code": "reportPrivateUsage",
+      "message": "\"_title_cache_fingerprints\" is private and used outside of the module in which it is declared",
+      "path": "application/usecases/share_resolver/pre_resolve.py"
+    },
+    {
+      "code": "reportPrivateUsage",
+      "message": "\"_title_cache_prefer_media_type\" is private and used outside of the module in which it is declared",
+      "path": "application/usecases/share_resolver/pre_resolve.py"
+    },
+    {
+      "code": "reportUnusedFunction",
+      "message": "Function \"_derive_title_year_from_evidence_without_tmdbid\" is not accessed",
+      "path": "application/usecases/share_resolver/pre_resolve.py"
+    },
+    {
+      "code": "reportUnusedFunction",
+      "message": "Function \"_has_tvish_evidence\" is not accessed",
+      "path": "application/usecases/share_resolver/pre_resolve.py"
+    },
+    {
+      "code": "reportUnusedFunction",
+      "message": "Function \"_resolve_from_imdb_id\" is not accessed",
+      "path": "application/usecases/share_resolver/pre_resolve.py"
+    },
+    {
+      "code": "reportUnusedFunction",
+      "message": "Function \"_trace\" is not accessed",
+      "path": "application/usecases/share_resolver/pre_resolve.py"
+    },
+    {
+      "code": "reportUnusedFunction",
+      "message": "Function \"_validate_explicit_tmdb_id\" is not accessed",
+      "path": "application/usecases/share_resolver/pre_resolve.py"
+    },
+    {
+      "code": "reportUnusedVariable",
+      "message": "Variable \"cached_fp\" is not accessed",
+      "path": "application/usecases/share_resolver/pre_resolve.py"
+    },
+    {
+      "code": "reportUnusedFunction",
+      "message": "Function \"_build_series_keys\" is not accessed",
+      "path": "application/usecases/share_resolver/pre_resolve_cache.py"
+    },
+    {
+      "code": "reportUnusedFunction",
+      "message": "Function \"_build_title_cache_result\" is not accessed",
+      "path": "application/usecases/share_resolver/pre_resolve_cache.py"
+    },
+    {
+      "code": "reportUnusedFunction",
+      "message": "Function \"_disable_bad_series_mapping\" is not accessed",
+      "path": "application/usecases/share_resolver/pre_resolve_cache.py"
+    },
+    {
+      "code": "reportUnusedFunction",
+      "message": "Function \"_disable_bad_title_cache_mapping\" is not accessed",
+      "path": "application/usecases/share_resolver/pre_resolve_cache.py"
+    },
+    {
+      "code": "reportUnusedFunction",
+      "message": "Function \"_fetch_series_cache_candidate\" is not accessed",
+      "path": "application/usecases/share_resolver/pre_resolve_cache.py"
+    },
+    {
+      "code": "reportUnusedFunction",
+      "message": "Function \"_fetch_title_cache_candidate\" is not accessed",
+      "path": "application/usecases/share_resolver/pre_resolve_cache.py"
+    },
+    {
+      "code": "reportUnusedFunction",
+      "message": "Function \"_find_best_series_mapping\" is not accessed",
+      "path": "application/usecases/share_resolver/pre_resolve_cache.py"
+    },
+    {
+      "code": "reportUnusedFunction",
+      "message": "Function \"_find_title_cache_mapping\" is not accessed",
+      "path": "application/usecases/share_resolver/pre_resolve_cache.py"
+    },
+    {
+      "code": "reportUnusedFunction",
+      "message": "Function \"_series_cache_match_ok\" is not accessed",
+      "path": "application/usecases/share_resolver/pre_resolve_cache.py"
+    },
+    {
+      "code": "reportUnusedFunction",
+      "message": "Function \"_should_check_series_cache\" is not accessed",
+      "path": "application/usecases/share_resolver/pre_resolve_cache.py"
+    },
+    {
+      "code": "reportUnusedFunction",
+      "message": "Function \"_title_cache_fingerprints\" is not accessed",
+      "path": "application/usecases/share_resolver/pre_resolve_cache.py"
+    },
+    {
+      "code": "reportUnusedFunction",
+      "message": "Function \"_title_cache_prefer_media_type\" is not accessed",
+      "path": "application/usecases/share_resolver/pre_resolve_cache.py"
+    },
+    {
+      "code": "reportMissingTypeArgument",
+      "message": "Expected type arguments for generic class \"Pattern\"",
+      "path": "application/usecases/share_resolver/pre_resolve_support.py"
+    },
+    {
+      "code": "reportUnusedFunction",
+      "message": "Function \"_build_pre_resolve_sources\" is not accessed",
+      "path": "application/usecases/share_resolver/pre_resolve_support.py"
+    },
+    {
+      "code": "reportUnusedFunction",
+      "message": "Function \"_maybe_seed_explicit_tmdb_id\" is not accessed",
+      "path": "application/usecases/share_resolver/pre_resolve_support.py"
+    },
+    {
+      "code": "reportUnusedFunction",
+      "message": "Function \"_maybe_seed_imdb_id\" is not accessed",
+      "path": "application/usecases/share_resolver/pre_resolve_support.py"
+    },
+    {
+      "code": "reportUnusedFunction",
+      "message": "Function \"_recover_explicit_query_title\" is not accessed",
+      "path": "application/usecases/share_resolver/pre_resolve_support.py"
+    },
+    {
+      "code": "reportMissingParameterType",
+      "message": "Type annotation is missing for parameter \"args\"",
+      "path": "application/usecases/share_resolver/retry.py"
+    },
+    {
+      "code": "reportMissingParameterType",
+      "message": "Type annotation is missing for parameter \"exc_tb\"",
+      "path": "application/usecases/share_resolver/retry.py"
+    },
+    {
+      "code": "reportMissingParameterType",
+      "message": "Type annotation is missing for parameter \"exc_type\"",
+      "path": "application/usecases/share_resolver/retry.py"
+    },
+    {
+      "code": "reportMissingParameterType",
+      "message": "Type annotation is missing for parameter \"exc_val\"",
+      "path": "application/usecases/share_resolver/retry.py"
+    },
+    {
+      "code": "reportMissingParameterType",
+      "message": "Type annotation is missing for parameter \"func\"",
+      "path": "application/usecases/share_resolver/retry.py"
+    },
+    {
+      "code": "reportMissingParameterType",
+      "message": "Type annotation is missing for parameter \"kwargs\"",
+      "path": "application/usecases/share_resolver/retry.py"
+    },
+    {
+      "code": "reportMissingTypeArgument",
+      "message": "Expected type arguments for generic class \"dict\"",
+      "path": "application/usecases/share_resolver/scoring.py"
+    },
+    {
+      "code": "reportPrivateUsage",
+      "message": "\"_is_garbage_hint\" is private and used outside of the module in which it is declared",
+      "path": "application/usecases/share_resolver/scoring.py"
+    },
+    {
+      "code": "reportUnnecessaryIsInstance",
+      "message": "Unnecessary isinstance call; \"Dict[str, Any]\" is always an instance of \"dict[Unknown, Unknown]\"",
+      "path": "application/usecases/share_resolver/scoring.py"
+    },
+    {
+      "code": "reportUnusedFunction",
+      "message": "Function \"_title_quality_score\" is not accessed",
+      "path": "application/usecases/share_resolver/scoring.py"
+    },
+    {
+      "code": "reportConstantRedefinition",
+      "message": "\"_SEARCH_CACHE\" is constant (because it is uppercase) and cannot be redefined",
+      "path": "application/usecases/share_resolver/search_cache.py"
+    },
+    {
+      "code": "reportUnusedFunction",
+      "message": "Function \"_has_explicit_season_marker\" is not accessed",
+      "path": "application/usecases/share_resolver/season.py"
+    },
+    {
+      "code": "reportUnusedFunction",
+      "message": "Function \"_infer_season_from_texts\" is not accessed",
+      "path": "application/usecases/share_resolver/season.py"
+    },
+    {
+      "code": "reportMissingTypeArgument",
+      "message": "Expected type arguments for generic class \"dict\"",
+      "path": "application/usecases/share_resolver/signatures.py"
+    },
+    {
+      "code": "reportMissingParameterType",
+      "message": "Type annotation is missing for parameter \"_args\"",
+      "path": "application/usecases/share_resolver/snapshot.py"
+    },
+    {
+      "code": "reportMissingParameterType",
+      "message": "Type annotation is missing for parameter \"_kwargs\"",
+      "path": "application/usecases/share_resolver/snapshot.py"
+    },
+    {
+      "code": "reportMissingParameterType",
+      "message": "Type annotation is missing for parameter \"kwargs\"",
+      "path": "application/usecases/share_resolver/snapshot_scan_flow.py"
+    },
+    {
+      "code": "reportUnnecessaryIsInstance",
+      "message": "Unnecessary isinstance call; \"dict[str, Any]\" is always an instance of \"dict[Unknown, Unknown]\"",
+      "path": "application/usecases/share_resolver/snapshot_scan_flow.py"
+    },
+    {
+      "code": "reportUnusedFunction",
+      "message": "Function \"_state_from_payload\" is not accessed",
+      "path": "application/usecases/share_resolver/snapshot_scan_flow.py"
+    },
+    {
+      "code": "reportPrivateUsage",
+      "message": "\"_fast_hint_strong\" is private and used outside of the module in which it is declared",
+      "path": "application/usecases/share_resolver/snapshot_support.py"
+    },
+    {
+      "code": "reportPrivateUsage",
+      "message": "\"_is_garbage_hint\" is private and used outside of the module in which it is declared",
+      "path": "application/usecases/share_resolver/snapshot_support.py"
+    },
+    {
+      "code": "reportUnnecessaryIsInstance",
+      "message": "Unnecessary isinstance call; \"dict[str, Any]\" is always an instance of \"dict[Unknown, Unknown]\"",
+      "path": "application/usecases/share_resolver/snapshot_support.py"
+    },
+    {
+      "code": "reportMissingTypeArgument",
+      "message": "Expected type arguments for generic class \"dict\"",
+      "path": "application/usecases/share_resolver/stage_strategy.py"
+    },
+    {
+      "code": "reportUnnecessaryIsInstance",
+      "message": "Unnecessary isinstance call; \"Dict[str, Any]\" is always an instance of \"dict[Unknown, Unknown]\"",
+      "path": "application/usecases/share_resolver/title_alias.py"
+    },
+    {
+      "code": "reportUnnecessaryIsInstance",
+      "message": "Unnecessary isinstance call; \"list[str]\" is always an instance of \"list[Unknown]\"",
+      "path": "application/usecases/share_resolver/title_alias.py"
+    },
+    {
+      "code": "reportMissingParameterType",
+      "message": "Type annotation is missing for parameter \"kwargs\"",
+      "path": "application/usecases/share_resolver/tmdb_candidate_flow.py"
+    },
+    {
+      "code": "reportUnnecessaryIsInstance",
+      "message": "Unnecessary isinstance call; \"Dict[str, Any]\" is always an instance of \"dict[Unknown, Unknown]\"",
+      "path": "application/usecases/share_resolver/tmdb_lookup_parts.py"
+    },
+    {
+      "code": "reportUnnecessaryIsInstance",
+      "message": "Unnecessary isinstance call; \"List[int]\" is always an instance of \"list[Unknown]\"",
+      "path": "application/usecases/share_resolver/tmdb_lookup_parts.py"
+    },
+    {
+      "code": "reportUnknownLambdaType",
+      "message": "Type of parameter \"item\" is partially unknown",
+      "path": "application/usecases/share_resolver/tmdb_stage_a.py"
+    },
+    {
+      "code": "reportUnnecessaryIsInstance",
+      "message": "Unnecessary isinstance call; \"Dict[str, Any]\" is always an instance of \"dict[Unknown, Unknown]\"",
+      "path": "application/usecases/share_resolver/tmdb_stage_a.py"
+    },
+    {
+      "code": "reportPrivateUsage",
+      "message": "\"_title_quality_score\" is private and used outside of the module in which it is declared",
+      "path": "application/usecases/share_resolver/tmdb_stage_b.py"
+    },
+    {
+      "code": "reportUnnecessaryIsInstance",
+      "message": "Unnecessary isinstance call; \"Dict[str, Any]\" is always an instance of \"dict[Unknown, Unknown]\"",
+      "path": "application/usecases/share_resolver/tmdb_stage_b.py"
+    },
+    {
+      "code": "reportPrivateUsage",
+      "message": "\"_is_garbage_hint\" is private and used outside of the module in which it is declared",
+      "path": "application/usecases/share_resolver/ui_filter.py"
+    },
+    {
+      "code": "reportUnnecessaryIsInstance",
+      "message": "Unnecessary isinstance call; \"Dict[str, Any]\" is always an instance of \"dict[Unknown, Unknown]\"",
+      "path": "application/usecases/share_resolver/ui_filter.py"
+    }
+  ],
+  "phase": "phase2",
+  "scope": [
+    "application/usecases/share_resolver"
+  ]
+}

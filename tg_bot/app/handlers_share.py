@@ -19,15 +19,15 @@ def _pending_share_pwd_module():
     return importlib.import_module("tg_bot.app.pending_share_pwd")
 
 
-async def _pending_clear_async(*args, **kwargs):
+async def _pending_clear_async(*args: Any, **kwargs: Any) -> Any:
     return await _pending_share_pwd_module()._pending_clear_async(*args, **kwargs)
 
 
-async def _pending_pop_if_valid_async(*args, **kwargs):
+async def _pending_pop_if_valid_async(*args: Any, **kwargs: Any) -> Any:
     return await _pending_share_pwd_module()._pending_pop_if_valid_async(*args, **kwargs)
 
 
-async def _pending_set_async(*args, **kwargs):
+async def _pending_set_async(*args: Any, **kwargs: Any) -> Any:
     return await _pending_share_pwd_module()._pending_set_async(*args, **kwargs)
 
 

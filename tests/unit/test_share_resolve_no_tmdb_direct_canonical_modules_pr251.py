@@ -125,8 +125,9 @@ def _build_support_modules(seen: list[str], sent: list[tuple[str, object]]) -> t
             "tg_bot.common.pick_ui",
             CB_PREFIX="tgp:",
             format_candidate_line=lambda idx, candidate: seen.append(f"live-format:{idx}") or f"{idx + 1}. {candidate.get('title')}",
-            build_pick_keyboard=lambda token, candidates: seen.append(f"live-kb:{token}:{len(candidates)}")
-            or {"inline_keyboard": [[{"text": str(token), "callback_data": f"tgp:{token}:0"}]]},
+            build_pick_keyboard=lambda token, candidates: (
+                seen.append(f"live-kb:{token}:{len(candidates)}") or {"inline_keyboard": [[{"text": str(token), "callback_data": f"tgp:{token}:0"}]]}
+            ),
         ),
         "tg_bot.features.share.share_format": _make_module(
             "tg_bot.features.share.share_format",

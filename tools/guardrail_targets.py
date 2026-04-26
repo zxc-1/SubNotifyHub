@@ -25,6 +25,23 @@ FLAG_KEYS = (
     *CLASSIFICATION_SURFACE_PRECEDENCE,
 )
 
+MAIN_FULL_OUTPUT_KEYS = (
+    "docs_only",
+    "ci_only",
+    "tests_only",
+    "run_lint",
+    "run_unit",
+    "run_integration",
+    "run_contract",
+    "run_property",
+    "unit_pytest_targets",
+    "integration_pytest_targets",
+    "contract_pytest_targets",
+    "property_pytest_targets",
+)
+
+ZERO_SHA = "0000000000000000000000000000000000000000"
+
 
 def _normalize_relpath(raw_path: str) -> str:
     normalized = str(PurePosixPath(str(raw_path).strip()))
@@ -162,6 +179,23 @@ def _read_changed_paths_from_git(base_sha: str, head_sha: str) -> list[str]:
     return [line.strip() for line in result.stdout.splitlines() if line.strip()]
 
 
+def _resolve_git_base_sha(base_sha: str | None, head_sha: str | None) -> str | None:
+    if not head_sha:
+        return base_sha
+    if base_sha and base_sha != ZERO_SHA:
+        return base_sha
+    result = subprocess.run(
+        ["git", "rev-parse", f"{head_sha}~1"],
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    if result.returncode != 0:
+        return None
+    resolved = result.stdout.strip()
+    return resolved or None
+
+
 def _build_git_patch_reader(base_sha: str, head_sha: str) -> Callable[[str], str]:
     def read_patch(path: str) -> str:
         result = subprocess.run(
@@ -195,6 +229,25 @@ def _build_empty_patch_reader() -> Callable[[str], str]:
     return read_patch
 
 
+def _resolve_classification_inputs(
+    *,
+    changed_paths: Sequence[str],
+    base_sha: str | None,
+    head_sha: str | None,
+) -> tuple[list[str], Callable[[str], str]]:
+    if changed_paths:
+        paths = list(changed_paths)
+        resolved_base = _resolve_git_base_sha(base_sha, head_sha)
+        read_patch = _build_git_patch_reader(resolved_base, head_sha) if resolved_base and head_sha else _build_empty_patch_reader()
+        return paths, read_patch
+
+    resolved_base = _resolve_git_base_sha(base_sha, head_sha)
+    if resolved_base and head_sha:
+        return _read_changed_paths_from_git(resolved_base, head_sha), _build_git_patch_reader(resolved_base, head_sha)
+
+    return [], _build_worktree_patch_reader()
+
+
 def _extract_flag_map(result: dict[str, Any]) -> dict[str, bool]:
     return {key: bool(result[key]) for key in FLAG_KEYS}
 
@@ -208,6 +261,11 @@ def _serialize_classification_payload(result: dict[str, Any], *, include_reasons
 
 def _write_github_output(path: str, result: dict[str, Any]) -> None:
     lines = [f"{key}={str(bool(result[key])).lower()}" for key in FLAG_KEYS]
+    Path(path).write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def _write_github_output_values(path: str, values: dict[str, str]) -> None:
+    lines = [f"{key}={values.get(key, '')}" for key in MAIN_FULL_OUTPUT_KEYS]
     Path(path).write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
@@ -231,15 +289,11 @@ def run_classify_changes(
     if event_name == "merge_group":
         result = _conservative_short_circuit("merge_group")
     else:
-        if changed_paths:
-            paths = list(changed_paths)
-            read_patch = _build_git_patch_reader(base_sha, head_sha) if base_sha and head_sha else _build_empty_patch_reader()
-        elif base_sha and head_sha:
-            paths = _read_changed_paths_from_git(base_sha, head_sha)
-            read_patch = _build_git_patch_reader(base_sha, head_sha)
-        else:
-            paths = []
-            read_patch = _build_worktree_patch_reader()
+        paths, read_patch = _resolve_classification_inputs(
+            changed_paths=changed_paths,
+            base_sha=base_sha,
+            head_sha=head_sha,
+        )
         result = classify_changes(paths, read_patch=read_patch)
 
     if github_output_path:
@@ -249,6 +303,237 @@ def run_classify_changes(
         sys.stdout.write(_serialize_classification_payload(result, include_reasons=include_reasons) + "\n")
     else:
         _emit_text_output(result, include_reasons=include_reasons)
+    return 0
+
+
+def _is_ci_only_path(path: str) -> bool:
+    return _normalize_relpath(path).startswith(".github/")
+
+
+def _is_tests_only_path(path: str) -> bool:
+    return _normalize_relpath(path).startswith("tests/")
+
+
+def _is_python_or_test_config_path(path: str) -> bool:
+    normalized = _normalize_relpath(path)
+    return normalized.endswith(".py") or normalized in {"pytest.ini", "conftest.py", "tests/conftest.py"}
+
+
+def _is_dependency_or_runtime_config_path(path: str) -> bool:
+    normalized = _normalize_relpath(path)
+    return normalized in {"pyproject.toml", "Dockerfile", "docker-compose.yaml"} or normalized.startswith("requirements/")
+
+
+def _touches_integration_surface(path: str) -> bool:
+    normalized = _normalize_relpath(path)
+    return (
+        normalized.startswith(
+            (
+                "api/",
+                "application/",
+                "apps/",
+                "crawler/",
+                "core/",
+                "domain/",
+                "integrations/",
+                "forward_bridge/",
+                "bootstrap/",
+            )
+        )
+        or normalized == "docker-entrypoint.sh"
+    )
+
+
+def _touches_core_surface(path: str) -> bool:
+    normalized = _normalize_relpath(path)
+    return normalized.startswith(("core/", "domain/", "crawler/"))
+
+
+def _main_full_integration_targets() -> list[str]:
+    from tools.runtime_policy_targets import iter_integration_targets_for_lane
+
+    return list(iter_integration_targets_for_lane("main_full"))
+
+
+def _join_targets(targets: Sequence[str]) -> str:
+    return " ".join(targets)
+
+
+def plan_main_full_outputs(
+    paths: Sequence[str],
+    *,
+    classification: dict[str, Any],
+    force_full: bool = False,
+) -> dict[str, str]:
+    normalized_paths = [_normalize_relpath(path) for path in paths if _normalize_relpath(path)]
+    conservative_full = force_full or not normalized_paths
+
+    docs_only = bool(classification["docs_only"]) and not conservative_full
+    ci_only = bool(normalized_paths) and all(_is_ci_only_path(path) for path in normalized_paths)
+    tests_only = bool(normalized_paths) and all(_is_tests_only_path(path) for path in normalized_paths)
+
+    touched_tests = any(_is_tests_only_path(path) for path in normalized_paths)
+    touched_python = any(_is_python_or_test_config_path(path) for path in normalized_paths)
+    touched_deps = any(_is_dependency_or_runtime_config_path(path) for path in normalized_paths)
+    touched_integration_surface = any(_touches_integration_surface(path) for path in normalized_paths)
+    touched_core = any(_touches_core_surface(path) for path in normalized_paths)
+
+    touched_unit_tests = False
+    touched_integration_tests = False
+    touched_contract_tests = False
+    touched_property_tests = False
+    touched_test_support = False
+    touched_unit_suite_dir = False
+    touched_property_suite_dir = False
+    root_level_unit_targets: list[str] = []
+    root_level_property_targets: list[str] = []
+
+    for path in normalized_paths:
+        if path.startswith("tests/integration/"):
+            touched_integration_tests = True
+        elif path.startswith("tests/contract/"):
+            touched_contract_tests = True
+        elif path.startswith("tests/property/"):
+            touched_property_tests = True
+            touched_property_suite_dir = True
+        elif path.startswith("tests/unit/"):
+            touched_unit_tests = True
+            touched_unit_suite_dir = True
+        elif path.startswith("tests/"):
+            name = PurePosixPath(path).name
+            if path.startswith("tests/test_") and "properties" in name and path.endswith(".py"):
+                touched_property_tests = True
+                root_level_property_targets.append(path)
+            elif path.startswith("tests/test_") and path.endswith(".py"):
+                touched_unit_tests = True
+                root_level_unit_targets.append(path)
+            else:
+                touched_test_support = True
+
+    run_lint = False
+    run_unit = False
+    run_integration = False
+    run_contract = False
+    run_property = False
+
+    if conservative_full:
+        run_lint = True
+        run_unit = True
+        run_integration = True
+        run_contract = True
+        run_property = True
+        docs_only = False
+        ci_only = False
+        tests_only = False
+    elif not docs_only:
+        run_lint = True
+        if ci_only:
+            run_unit = True
+        elif tests_only:
+            run_unit = touched_unit_tests
+            run_integration = touched_integration_tests
+            run_contract = touched_contract_tests
+            run_property = touched_property_tests
+        else:
+            if touched_python or touched_deps or touched_tests:
+                run_unit = True
+            if touched_integration_surface or touched_deps:
+                run_integration = True
+            if touched_deps or touched_integration_surface:
+                run_contract = True
+            if touched_property_tests or touched_core or touched_deps:
+                run_property = True
+
+        if touched_test_support:
+            run_unit = True
+            run_integration = True
+            run_contract = True
+            run_property = True
+
+    unit_targets: list[str] = []
+    integration_targets: list[str] = []
+    contract_targets: list[str] = []
+    property_targets: list[str] = []
+
+    if run_unit:
+        if tests_only and not touched_test_support:
+            if touched_unit_suite_dir:
+                unit_targets.append("tests/unit")
+        else:
+            unit_targets.append("tests/unit")
+        unit_targets.extend(root_level_unit_targets)
+
+    if run_integration:
+        integration_targets.extend(_main_full_integration_targets())
+
+    if run_contract:
+        contract_targets.append("tests/contract")
+
+    if run_property:
+        if tests_only and not touched_test_support:
+            if touched_property_suite_dir:
+                property_targets.append("tests/property")
+        else:
+            property_targets.append("tests/property")
+        property_targets.extend(root_level_property_targets)
+
+    return {
+        "docs_only": str(docs_only).lower(),
+        "ci_only": str(ci_only).lower(),
+        "tests_only": str(tests_only).lower(),
+        "run_lint": str(run_lint).lower(),
+        "run_unit": str(run_unit).lower(),
+        "run_integration": str(run_integration).lower(),
+        "run_contract": str(run_contract).lower(),
+        "run_property": str(run_property).lower(),
+        "unit_pytest_targets": _join_targets(unit_targets),
+        "integration_pytest_targets": _join_targets(integration_targets),
+        "contract_pytest_targets": _join_targets(contract_targets),
+        "property_pytest_targets": _join_targets(property_targets),
+    }
+
+
+def run_plan_main_full(
+    *,
+    event_name: str,
+    changed_paths: Sequence[str],
+    base_sha: str | None,
+    head_sha: str | None,
+    force_full: bool,
+    output_format: str,
+    include_reasons: bool,
+    github_output_path: str | None,
+) -> int:
+    if event_name == "workflow_dispatch":
+        paths: list[str] = []
+        classification = _conservative_short_circuit("workflow_dispatch")
+        force_full = True
+    elif event_name == "merge_group":
+        paths = []
+        classification = _conservative_short_circuit("merge_group")
+        force_full = True
+    else:
+        paths, read_patch = _resolve_classification_inputs(
+            changed_paths=changed_paths,
+            base_sha=base_sha,
+            head_sha=head_sha,
+        )
+        classification = classify_changes(paths, read_patch=read_patch)
+
+    outputs = plan_main_full_outputs(paths, classification=classification, force_full=force_full)
+    if github_output_path:
+        _write_github_output_values(github_output_path, outputs)
+
+    payload: dict[str, Any] = {"outputs": outputs}
+    if include_reasons:
+        payload["classification"] = {
+            "flags": _extract_flag_map(classification),
+            "reasons": classification["reasons"],
+        }
+    if output_format == "json":
+        sys.stdout.write(json.dumps(payload, ensure_ascii=False, sort_keys=True) + "\n")
+    else:
+        sys.stdout.write("\n".join(f"{key}={value}" for key, value in outputs.items()) + "\n")
     return 0
 
 
@@ -289,6 +574,19 @@ def _build_parser() -> argparse.ArgumentParser:
     classify.add_argument("--format", choices=("text", "json"), default="text")
     classify.add_argument("--include-reasons", action="store_true")
     classify.add_argument("--write-github-output")
+
+    plan_main_full = subparsers.add_parser(
+        "plan-main-full",
+        help="Build CI / Main Smart Suite outputs from the shared guardrail classifier.",
+    )
+    plan_main_full.add_argument("--event-name", default="push")
+    plan_main_full.add_argument("--base-sha")
+    plan_main_full.add_argument("--head-sha")
+    plan_main_full.add_argument("--changed-path", action="append", default=[])
+    plan_main_full.add_argument("--force-full", action="store_true")
+    plan_main_full.add_argument("--format", choices=("text", "json"), default="text")
+    plan_main_full.add_argument("--include-reasons", action="store_true")
+    plan_main_full.add_argument("--write-github-output")
     return parser
 
 
@@ -304,6 +602,17 @@ def main(argv: list[str] | None = None) -> int:
             changed_paths=args.changed_path,
             base_sha=args.base_sha,
             head_sha=args.head_sha,
+            output_format=args.format,
+            include_reasons=args.include_reasons,
+            github_output_path=args.write_github_output,
+        )
+    if args.command == "plan-main-full":
+        return run_plan_main_full(
+            event_name=args.event_name,
+            changed_paths=args.changed_path,
+            base_sha=args.base_sha,
+            head_sha=args.head_sha,
+            force_full=args.force_full,
             output_format=args.format,
             include_reasons=args.include_reasons,
             github_output_path=args.write_github_output,

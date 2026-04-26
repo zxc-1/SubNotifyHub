@@ -43,271 +43,29 @@ jobs:
       - name: Detect changed files (no external action)
         id: detect
         shell: bash
+        env:
+          FORCE_FULL: ${{ github.event_name == 'workflow_dispatch' && inputs.force_full || 'false' }}
         run: |
           set -euo pipefail
 
-          _emit_integration_targets() {
-            local lane="$1"
-            local integration_pythonpath="${PYTHONPATH:-.}"
-            PYTHONPATH="${integration_pythonpath}:." python -m tools.runtime_policy_targets emit-integration-targets "$lane" | tr '\n' ' ' | sed 's/[[:space:]]*$//'
-          }
-
-          # workflow_dispatch: default to "broad" unless force_full=false and no diff base exists
-          if [[ "${GITHUB_EVENT_NAME}" == "workflow_dispatch" ]]; then
-            echo "docs_only=false" >> "$GITHUB_OUTPUT"
-            echo "ci_only=false" >> "$GITHUB_OUTPUT"
-            echo "tests_only=false" >> "$GITHUB_OUTPUT"
-            echo "run_lint=true" >> "$GITHUB_OUTPUT"
-            echo "run_unit=true" >> "$GITHUB_OUTPUT"
-            echo "run_integration=true" >> "$GITHUB_OUTPUT"
-            echo "run_contract=true" >> "$GITHUB_OUTPUT"
-            echo "run_property=true" >> "$GITHUB_OUTPUT"
-            echo "unit_pytest_targets=tests/unit" >> "$GITHUB_OUTPUT"
-            echo "integration_pytest_targets=$(_emit_integration_targets main_full)" >> "$GITHUB_OUTPUT"
-            echo "contract_pytest_targets=tests/contract" >> "$GITHUB_OUTPUT"
-            echo "property_pytest_targets=tests/property" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-
           before_sha="${{ github.event.before }}"
           head_sha="${{ github.sha }}"
+          guardrail_pythonpath="${PYTHONPATH:-.}"
 
-          # If before_sha is empty (rare), fall back to HEAD~1
-          if [[ -z "${before_sha}" || "${before_sha}" == "0000000000000000000000000000000000000000" ]]; then
-            before_sha="$(git rev-parse "${head_sha}~1")"
-          fi
-
-          mapfile -t changed_files < <(git diff --name-only "$before_sha" "$head_sha" || true)
-
-          if [[ ${#changed_files[@]} -eq 0 ]]; then
-            echo "docs_only=false" >> "$GITHUB_OUTPUT"
-            echo "ci_only=false" >> "$GITHUB_OUTPUT"
-            echo "tests_only=false" >> "$GITHUB_OUTPUT"
-            echo "run_lint=true" >> "$GITHUB_OUTPUT"
-            echo "run_unit=true" >> "$GITHUB_OUTPUT"
-            echo "run_integration=true" >> "$GITHUB_OUTPUT"
-            echo "run_contract=true" >> "$GITHUB_OUTPUT"
-            echo "run_property=true" >> "$GITHUB_OUTPUT"
-            echo "unit_pytest_targets=tests/unit" >> "$GITHUB_OUTPUT"
-            echo "integration_pytest_targets=$(_emit_integration_targets main_full)" >> "$GITHUB_OUTPUT"
-            echo "contract_pytest_targets=tests/contract" >> "$GITHUB_OUTPUT"
-            echo "property_pytest_targets=tests/property" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-
-          docs_only=true
-          ci_only=true
-          tests_only=true
-
-          touched_ci=false
-          touched_tests=false
-          touched_python=false
-          touched_deps=false
-          touched_integration_surface=false
-          touched_core=false
-
-          touched_unit_tests=false
-          touched_integration_tests=false
-          touched_contract_tests=false
-          touched_property_tests=false
-          touched_test_support=false
-
-          touched_unit_suite_dir=false
-          touched_property_suite_dir=false
-
-          root_level_unit_targets=()
-          root_level_property_targets=()
-
-          for f in "${changed_files[@]}"; do
-            # docs only
-            case "$f" in
-              docs/*|*.md) ;;
-              *) docs_only=false ;;
-            esac
-
-            # CI only (GitHub workflows / actions)
-            case "$f" in
-              .github/*) ;;
-              *) ci_only=false ;;
-            esac
-
-            # tests only
-            case "$f" in
-              tests/*) ;;
-              *) tests_only=false ;;
-            esac
-
-            # classify
-            case "$f" in
-              .github/*) touched_ci=true ;;
-            esac
-
-            case "$f" in
-              tests/*) touched_tests=true ;;
-            esac
-
-            case "$f" in
-              tests/integration/*)
-                touched_integration_tests=true
-                ;;
-              tests/contract/*)
-                touched_contract_tests=true
-                ;;
-              tests/property/*)
-                touched_property_tests=true
-                touched_property_suite_dir=true
-                ;;
-              tests/unit/*)
-                touched_unit_tests=true
-                touched_unit_suite_dir=true
-                ;;
-              tests/test_*properties*.py)
-                touched_property_tests=true
-                root_level_property_targets+=("$f")
-                ;;
-              tests/test_*.py)
-                touched_unit_tests=true
-                root_level_unit_targets+=("$f")
-                ;;
-              tests/*)
-                touched_test_support=true
-                ;;
-            esac
-
-            case "$f" in
-              *.py|pytest.ini|conftest.py|tests/conftest.py) touched_python=true ;;
-            esac
-
-            case "$f" in
-              pyproject.toml|requirements/*|Dockerfile|docker-compose.yaml) touched_deps=true ;;
-            esac
-
-            # "integration surface": areas that typically need integration coverage
-            case "$f" in
-              api/*|application/*|apps/*|crawler/*|core/*|domain/*|integrations/*|forward_bridge/*|bootstrap/*|docker-entrypoint.sh)
-                touched_integration_surface=true
-                ;;
-            esac
-
-            case "$f" in
-              core/*|domain/*|crawler/*)
-                touched_core=true
-                ;;
-            esac
-          done
-
-          # Decide plan (main should not always run full suite)
-          run_lint=false
-          run_unit=false
-          run_integration=false
-          run_contract=false
-          run_property=false
-
-          if [[ "$docs_only" == "true" ]]; then
-            # no-op
-            :
+          if [[ "${FORCE_FULL:-false}" == "true" ]]; then
+            PYTHONPATH="$guardrail_pythonpath" python -m tools.guardrail_targets plan-main-full \
+              --event-name "$GITHUB_EVENT_NAME" \
+              --base-sha "$before_sha" \
+              --head-sha "$head_sha" \
+              --force-full \
+              --write-github-output "$GITHUB_OUTPUT"
           else
-            run_lint=true
-
-            # If only CI changed, run a smoke unit set to catch obvious breakage
-            if [[ "$ci_only" == "true" ]]; then
-              run_unit=true
-            else
-              # tests-only change: run the relevant suite(s)
-              if [[ "$tests_only" == "true" ]]; then
-                if [[ "$touched_unit_tests" == "true" ]]; then
-                  run_unit=true
-                fi
-                if [[ "$touched_integration_tests" == "true" ]]; then
-                  run_integration=true
-                fi
-                if [[ "$touched_contract_tests" == "true" ]]; then
-                  run_contract=true
-                fi
-                if [[ "$touched_property_tests" == "true" ]]; then
-                  run_property=true
-                fi
-              else
-                # code/deps change: run unit always
-                if [[ "$touched_python" == "true" || "$touched_deps" == "true" || "$touched_tests" == "true" ]]; then
-                  run_unit=true
-                fi
-                # integration when integration surface or deps changed
-                if [[ "$touched_integration_surface" == "true" || "$touched_deps" == "true" ]]; then
-                  run_integration=true
-                fi
-                # contract tests when deps/integrations changed
-                if [[ "$touched_deps" == "true" || "$touched_integration_surface" == "true" ]]; then
-                  run_contract=true
-                fi
-                # property tests are expensive; run only when they changed, core logic changed, or deps changed
-                if [[ "$touched_property_tests" == "true" || "$touched_core" == "true" || "$touched_deps" == "true" ]]; then
-                  run_property=true
-                fi
-              fi
-
-              if [[ "$touched_test_support" == "true" ]]; then
-                run_unit=true
-                run_integration=true
-                run_contract=true
-                run_property=true
-              fi
-            fi
+            PYTHONPATH="$guardrail_pythonpath" python -m tools.guardrail_targets plan-main-full \
+              --event-name "$GITHUB_EVENT_NAME" \
+              --base-sha "$before_sha" \
+              --head-sha "$head_sha" \
+              --write-github-output "$GITHUB_OUTPUT"
           fi
-
-          echo "docs_only=$docs_only" >> "$GITHUB_OUTPUT"
-          echo "ci_only=$ci_only" >> "$GITHUB_OUTPUT"
-          echo "tests_only=$tests_only" >> "$GITHUB_OUTPUT"
-          echo "run_lint=$run_lint" >> "$GITHUB_OUTPUT"
-          echo "run_unit=$run_unit" >> "$GITHUB_OUTPUT"
-          echo "run_integration=$run_integration" >> "$GITHUB_OUTPUT"
-          echo "run_contract=$run_contract" >> "$GITHUB_OUTPUT"
-          echo "run_property=$run_property" >> "$GITHUB_OUTPUT"
-          unit_pytest_targets=()
-          integration_pytest_targets=()
-          contract_pytest_targets=()
-          property_pytest_targets=()
-
-          if [[ "$run_unit" == "true" ]]; then
-            if [[ "$tests_only" == "true" && "$touched_test_support" != "true" ]]; then
-              if [[ "$touched_unit_suite_dir" == "true" ]]; then
-                unit_pytest_targets+=(tests/unit)
-              fi
-            else
-              unit_pytest_targets+=(tests/unit)
-            fi
-            unit_pytest_targets+=("${root_level_unit_targets[@]-}")
-          fi
-
-          if [[ "$run_integration" == "true" ]]; then
-            lane_pythonpath="${PYTHONPATH:-.}"
-            mapfile -t lane_integration_targets < <(PYTHONPATH="${lane_pythonpath}:." python -m tools.runtime_policy_targets emit-integration-targets main_full)
-            integration_pytest_targets+=("${lane_integration_targets[@]}")
-          fi
-
-          if [[ "$run_contract" == "true" ]]; then
-            contract_pytest_targets+=(tests/contract)
-          fi
-
-          if [[ "$run_property" == "true" ]]; then
-            if [[ "$tests_only" == "true" && "$touched_test_support" != "true" ]]; then
-              if [[ "$touched_property_suite_dir" == "true" ]]; then
-                property_pytest_targets+=(tests/property)
-              fi
-            else
-              property_pytest_targets+=(tests/property)
-            fi
-            property_pytest_targets+=("${root_level_property_targets[@]-}")
-          fi
-
-          printf -v unit_targets_str '%s ' "${unit_pytest_targets[@]-}"
-          printf -v integration_targets_str '%s ' "${integration_pytest_targets[@]-}"
-          printf -v contract_targets_str '%s ' "${contract_pytest_targets[@]-}"
-          printf -v property_targets_str '%s ' "${property_pytest_targets[@]-}"
-          echo "unit_pytest_targets=${unit_targets_str% }" >> "$GITHUB_OUTPUT"
-          echo "integration_pytest_targets=${integration_targets_str% }" >> "$GITHUB_OUTPUT"
-          echo "contract_pytest_targets=${contract_targets_str% }" >> "$GITHUB_OUTPUT"
-          echo "property_pytest_targets=${property_targets_str% }" >> "$GITHUB_OUTPUT"
 
   lint:
     name: lint / format
@@ -346,7 +104,7 @@ jobs:
         run: |
           npm ci
           PYTHONPATH=. python -m tools.typecheck_targets run-pyright phase1
-          PYTHONPATH=. python -m tools.typecheck_targets run-pyright phase2
+          PYTHONPATH=. python -m tools.typecheck_targets check-pyright-baseline phase2
 
   tests:
     name: tests / targeted

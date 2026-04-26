@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import importlib
-from typing import TYPE_CHECKING, List
+from typing import TYPE_CHECKING, Any, List
 
 from core.logging import get_biz_logger
 from ports.settings_provider import get_settings
@@ -26,27 +26,27 @@ def _storage_module():
     return importlib.import_module("tg_bot.storage")
 
 
-def build_command_routes(*args, **kwargs):
+def build_command_routes(*args: Any, **kwargs: Any) -> Any:
     return _feature_registry_module().build_command_routes(*args, **kwargs)
 
 
-async def _send_help_view(*args, **kwargs):
+async def _send_help_view(*args: Any, **kwargs: Any) -> Any:
     return await _menu_module()._send_help_view(*args, **kwargs)
 
 
-async def _send_link_menu(*args, **kwargs):
+async def _send_link_menu(*args: Any, **kwargs: Any) -> Any:
     return await _menu_module()._send_link_menu(*args, **kwargs)
 
 
-async def _send_lixian_menu(*args, **kwargs):
+async def _send_lixian_menu(*args: Any, **kwargs: Any) -> Any:
     return await _menu_module()._send_lixian_menu(*args, **kwargs)
 
 
-async def _send_main_menu(*args, **kwargs):
+async def _send_main_menu(*args: Any, **kwargs: Any) -> Any:
     return await _menu_module()._send_main_menu(*args, **kwargs)
 
 
-def set_lixian_dir_pick_mode(*args, **kwargs):
+def set_lixian_dir_pick_mode(*args: Any, **kwargs: Any) -> Any:
     return _storage_module().set_lixian_dir_pick_mode(*args, **kwargs)
 
 

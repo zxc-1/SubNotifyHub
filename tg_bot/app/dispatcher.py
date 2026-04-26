@@ -234,17 +234,17 @@ def _tg_semantic_action_from_callback(*, data: str, cb_meta: Dict[str, Any], mat
 
 # Lazily build ordered callback route table (order defines priority).
 # Avoid heavy import-time side effects (settings load/validation) during unit tests or tooling.
-_CB_ROUTES = None
+_cb_routes_cache: Any = None
 
 
-def _get_cb_routes():
-    global _CB_ROUTES
-    if _CB_ROUTES is None:
-        _CB_ROUTES = build_callback_routes()
-    return _CB_ROUTES
+def _get_cb_routes() -> Any:
+    global _cb_routes_cache
+    if _cb_routes_cache is None:
+        _cb_routes_cache = build_callback_routes()
+    return _cb_routes_cache
 
 
-def _extract_inline_keyboard_urls(msg: dict) -> list[str]:
+def _extract_inline_keyboard_urls(msg: dict[str, Any]) -> list[str]:
     return extract_inline_keyboard_urls(msg)
 
 
@@ -255,9 +255,6 @@ def _extract_inline_keyboard_urls(msg: dict) -> list[str]:
 async def process_update(update: Dict[str, Any]) -> None:
     """Telegram webhook/polling entry."""
     await asyncio.to_thread(init_db)
-
-    if not isinstance(update, dict):
-        return
 
     update_id = str(update.get("update_id") or "").strip()
     trace_id = f"tg{update_id}" if update_id else uuid.uuid4().hex[:12]
@@ -327,3 +324,12 @@ async def _process_update_inner(*, update: Dict[str, Any], _log_pfx: str, update
         return
     message_runner = globals().get("process_message_update", process_message_update)
     await message_runner(update=update, ctx=ctx)
+
+
+tg_audit_max_len = _tg_audit_max_len
+tg_audit_trim = _tg_audit_trim
+tg_audit_cb_meta = _tg_audit_cb_meta
+tg_audit_text_meta = _tg_audit_text_meta
+tg_semantic_action_from_text = _tg_semantic_action_from_text
+tg_semantic_action_from_callback = _tg_semantic_action_from_callback
+extract_inline_keyboard_urls_compat = _extract_inline_keyboard_urls

@@ -234,7 +234,7 @@ def test_telegram_send_ops_uses_direct_telegram_api_submodule(monkeypatch) -> No
     live_api = ModuleType("tg_bot.infra.telegram_api")
     live_api.TextLike = str
     live_api._coerce_text_and_markup = lambda text, reply_markup=None: (seen.append("live-coerce") or str(text or ""), reply_markup)
-    live_api._split_tg_text = lambda text: (seen.append("live-split") or [str(text or "")])
+    live_api._split_tg_text = lambda text: seen.append("live-split") or [str(text or "")]
 
     async def _live_call(*_args, **_kwargs):
         seen.append("live-call")
@@ -289,8 +289,8 @@ def test_telegram_media_ops_uses_direct_telegram_api_submodule(monkeypatch) -> N
         _tg_call_json_ordered=lambda *_args, **_kwargs: None,
     )
     live_api = ModuleType("tg_bot.infra.telegram_api")
-    live_api._tg_audit_max_len = lambda: (seen.append("live-max") or 4096)
-    live_api._tg_audit_hash = lambda text: (seen.append("live-hash") or f"live:{text}")
+    live_api._tg_audit_max_len = lambda: seen.append("live-max") or 4096
+    live_api._tg_audit_hash = lambda text: seen.append("live-hash") or f"live:{text}"
     live_api._warn_ignored_html_parse_mode = lambda: seen.append("live-warn")
 
     async def _live_call(*_args, **_kwargs):

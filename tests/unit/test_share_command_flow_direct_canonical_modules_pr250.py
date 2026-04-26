@@ -52,15 +52,18 @@ def test_share_command_flow_uses_direct_canonical_modules(monkeypatch: pytest.Mo
     schema_module.init_db = lambda: seen.append("live-init")
 
     share_map_module = ModuleType("tg_bot.storage.tables.share_map")
-    share_map_module.get_mapping = lambda share_code: seen.append(f"live-get:{share_code}") or {
-        "share_code": share_code,
-        "receive_code": "abcd",
-        "tmdb_id": 321,
-        "media_type": "movie",
-        "title": "Demo",
-        "year": 2024,
-        "season": None,
-    }
+    share_map_module.get_mapping = lambda share_code: (
+        seen.append(f"live-get:{share_code}")
+        or {
+            "share_code": share_code,
+            "receive_code": "abcd",
+            "tmdb_id": 321,
+            "media_type": "movie",
+            "title": "Demo",
+            "year": 2024,
+            "season": None,
+        }
+    )
     share_map_module.delete_mapping = lambda share_code: seen.append(f"live-delete:{share_code}") or True
 
     title_series_module = ModuleType("tg_bot.storage.tables.title_series")

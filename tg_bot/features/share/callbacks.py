@@ -143,7 +143,7 @@ def _mark_stage(state: SharePickJobState, stage: str, started_at: float) -> None
 
 def _top_slow_stages(state: SharePickJobState, n: int = 5) -> list[tuple[str, int]]:
     try:
-        return sorted(state.stage_ms.items(), key=lambda item: (item[1] if isinstance(item[1], int) else -1), reverse=True)[:n]
+        return sorted(state.stage_ms.items(), key=lambda item: item[1] if isinstance(item[1], int) else -1, reverse=True)[:n]
     except Exception:
         return []
 
