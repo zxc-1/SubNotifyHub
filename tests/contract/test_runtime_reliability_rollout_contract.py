@@ -1,3 +1,4 @@
+import json
 import subprocess
 import sys
 from pathlib import Path
@@ -110,6 +111,29 @@ def _emit_targets_for_lane(lane: str) -> list[str]:
     return result.stdout.strip().splitlines()
 
 
+def _plan_main_full_outputs_for_path(path: str) -> dict[str, str]:
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "tools.guardrail_targets",
+            "plan-main-full",
+            "--changed-path",
+            path,
+            "--format",
+            "json",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr or result.stdout
+    payload = json.loads(result.stdout)
+    outputs = payload["outputs"]
+    assert isinstance(outputs, dict)
+    return {str(key): str(value) for key, value in outputs.items()}
+
+
 def test_runtime_policy_registry_cli_emits_pr_gate_targets_for_lane() -> None:
     assert _emit_targets_for_lane("pr_gate_smoke") == [
         "tests/integration/test_tg_share_entry_flow.py",
@@ -143,5 +167,9 @@ def test_runtime_policy_workflows_consume_lane_registry_targets() -> None:
     ci_nightly_text = Path(".github/workflows/ci-nightly.yml").read_text(encoding="utf-8")
 
     assert "python -m tools.runtime_policy_targets emit-integration-targets pr_gate_smoke" in ci_text
-    assert "python -m tools.runtime_policy_targets emit-integration-targets main_full" in ci_full_text
+    assert "python -m tools.guardrail_targets plan-main-full" in ci_full_text
     assert "python -m tools.runtime_policy_targets emit-integration-targets nightly_full" in ci_nightly_text
+
+    main_full_outputs = _plan_main_full_outputs_for_path("crawler/runtime.py")
+    assert main_full_outputs["run_integration"] == "true"
+    assert main_full_outputs["integration_pytest_targets"].split() == _emit_targets_for_lane("main_full")
