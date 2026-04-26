@@ -4,6 +4,7 @@ from dataclasses import asdict, dataclass
 from typing import Iterator
 
 from core.exceptions.runtime_template import build_runtime_policy_details as _build_runtime_policy_payload
+from core.logging import get_trace_id
 from tools.runtime_policy_targets import (
     ALLOWED_BROAD_CATCH_BOUNDARIES,
     ERROR_CATEGORY_MATRIX,
@@ -36,6 +37,33 @@ _RUNTIME_POLICY_REGISTRY: tuple[RuntimePolicyRegistryRow, ...] = (
         failure_stage="plugin_bootstrap",
         owner_group="adapter / infrastructure",
         notes="required plugin 装配失败必须终止启动。",
+    ),
+    RuntimePolicyRegistryRow(
+        error_code="share.entry.runtime_failed",
+        error_category="integration",
+        error_class="真故障异常",
+        handling_semantics="fail-fast",
+        failure_stage="share_entry",
+        owner_group="entry / router",
+        notes="TG 分享入口在公开处理链路里发生未捕获运行时错误。",
+    ),
+    RuntimePolicyRegistryRow(
+        error_code="crawler.job.runtime_failed",
+        error_category="integration",
+        error_class="真故障异常",
+        handling_semantics="fail-fast",
+        failure_stage="crawler_main_loop",
+        owner_group="workflow / orchestrator",
+        notes="crawler run_once 主循环中的 job 执行失败并进入 retry/backoff。",
+    ),
+    RuntimePolicyRegistryRow(
+        error_code="forward.bridge.subscribe_task_failed",
+        error_category="integration",
+        error_class="真故障异常",
+        handling_semantics="fail-fast",
+        failure_stage="forward_bridge",
+        owner_group="entry / router",
+        notes="forward bridge 在调度订阅后台任务时失败，无法受理请求。",
     ),
     RuntimePolicyRegistryRow(
         error_code="http.retry.client_error",
@@ -221,6 +249,21 @@ def runtime_policy_registry_payload() -> tuple[dict[str, str], ...]:
     return tuple(asdict(row) for row in _RUNTIME_POLICY_REGISTRY)
 
 
+def runtime_policy_log_kwargs(
+    error_code: str,
+    *,
+    trace_id: str | None = None,
+    **extra: str | int | float | bool | None,
+) -> dict[str, str | int | float | bool]:
+    payload = build_runtime_policy_details(error_code, trace_id=trace_id or get_trace_id() or None)
+    merged: dict[str, str | int | float | bool] = dict(payload)
+    for key, value in extra.items():
+        if value is None:
+            continue
+        merged[str(key)] = value
+    return merged
+
+
 __all__ = [
     "ALLOWED_BROAD_CATCH_BOUNDARIES",
     "ERROR_CATEGORY_MATRIX",
@@ -238,4 +281,5 @@ __all__ = [
     "normalize_runtime_policy_details",
     "runtime_policy_registry_payload",
     "runtime_policy_registry_row",
+    "runtime_policy_log_kwargs",
 ]

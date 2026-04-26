@@ -2,13 +2,16 @@ from __future__ import annotations
 
 import asyncio
 import importlib
-from typing import Any, Dict, List, Optional
+from collections.abc import Awaitable
+from typing import Any, Dict, List, Optional, TypeVar
 
 from core.logging import get_biz_logger
 from ports.settings_provider import get_settings
 from ports.tg_bot_api import tg_edit_message, tg_edit_message_kb, tg_send_message_ret
 
 biz = get_biz_logger(__name__)
+
+T = TypeVar("T")
 
 
 def _cloud115_feature_module():
@@ -27,7 +30,7 @@ def _session_manager_module():
     return importlib.import_module("tg_bot.common.session_manager")
 
 
-def get_lixian_dir_pick_mode(*args, **kwargs):
+def get_lixian_dir_pick_mode(*args: Any, **kwargs: Any) -> Any:
     return _storage_module().get_lixian_dir_pick_mode(*args, **kwargs)
 
 
@@ -94,7 +97,7 @@ async def run_cloud115_offline_submit(
         # Keep user messages clean. Correlation IDs live in logs.
         return str(text or "")
 
-    async def _await_with_soft_budget(coro, *, mid: int, soft_sec: float, hard_sec: float):
+    async def _await_with_soft_budget(coro: Awaitable[T], *, mid: int, soft_sec: float, hard_sec: float) -> tuple[T, None] | tuple[list[Any], str]:
         """Run offline submit with a soft budget (UX) and a hard budget (safety).
 
         - soft timeout: update TG message with "后台继续" but do NOT cancel.

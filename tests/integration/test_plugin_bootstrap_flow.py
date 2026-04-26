@@ -3,11 +3,13 @@ from __future__ import annotations
 import types
 from typing import Any
 
+import pytest
 from fastapi import APIRouter
 from fastapi.testclient import TestClient
 
 import core.plugins.loader as plugin_loader_module
 from core.bootstrap import create_app
+from core.exceptions.base import ConfigurationError
 from settings.runtime import reload_settings, set_settings
 
 
@@ -84,3 +86,31 @@ def test_plugin_bootstrap_flow_runs_register_router_startup_and_shutdown(monkeyp
     assert trace["shutdown_calls"] == 1
     assert trace["shutdown_seen_app"] is app
     assert trace["shutdown_seen_settings"] is not None
+
+
+def test_plugin_bootstrap_flow_required_plugin_failure_exposes_runtime_policy_fields(monkeypatch) -> None:
+    original_import_module = plugin_loader_module.importlib.import_module
+
+    def fake_import_module(name: str, package: str | None = None):
+        if name == "tests.fake_required_plugin_bootstrap_failure":
+            raise RuntimeError("required plugin exploded")
+        return original_import_module(name, package)
+
+    monkeypatch.setenv("APP_ROLE", "worker")
+    monkeypatch.setenv("PLUGINS", "tests.fake_required_plugin_bootstrap_failure")
+    monkeypatch.delenv("OPTIONAL_PLUGINS", raising=False)
+    monkeypatch.setattr(plugin_loader_module.importlib, "import_module", fake_import_module)
+    set_settings(None)
+    reload_settings()
+
+    with pytest.raises(ConfigurationError) as exc_info:
+        create_app()
+
+    exc = exc_info.value
+    assert exc.error_code == "cfg.plugin.required_failed"
+    assert exc.category == "configuration"
+    assert exc.context["error_code"] == "cfg.plugin.required_failed"
+    assert exc.context["error_category"] == "configuration"
+    assert exc.context["error_class"] == "真故障异常"
+    assert exc.context["handling_semantics"] == "fail-fast"
+    assert exc.context["failure_stage"] == "plugin_bootstrap"

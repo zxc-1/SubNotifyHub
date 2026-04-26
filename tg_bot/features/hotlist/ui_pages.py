@@ -57,6 +57,12 @@ def _owner_chat_id(current_chat_id: int) -> int:
         return int(current_chat_id)
 
 
+def owner_chat_id(current_chat_id: int) -> int:
+    """Public wrapper for resolving the hotlist owner chat id."""
+
+    return _owner_chat_id(current_chat_id)
+
+
 async def _render_hotlist_panel_in_message(
     *,
     chat_id: int,
@@ -179,6 +185,33 @@ async def _render_rules_panel_in_message(
     )
     txt, kb = render_rules_panel_page(state, token=token, page=page)
     await tg_edit_message_kb(chat_id, int(message_id), txt, reply_markup={"inline_keyboard": kb})
+
+
+async def render_rules_panel_in_message(
+    *,
+    chat_id: int,
+    user_id: int,
+    chat_type: str,
+    list_key: str,
+    list_url: str,
+    message_id: int,
+    token: str,
+    back_token: Optional[str] = None,
+    page: str = "main",
+) -> None:
+    """Public wrapper for rendering the hotlist rules panel into a message."""
+
+    await _render_rules_panel_in_message(
+        chat_id=chat_id,
+        user_id=user_id,
+        chat_type=chat_type,
+        list_key=list_key,
+        list_url=list_url,
+        message_id=message_id,
+        token=token,
+        back_token=back_token,
+        page=page,
+    )
 
 
 def is_douban_hotlist_url(url: str) -> bool:
@@ -532,6 +565,8 @@ __all__ = [
     "_owner_chat_id",
     "_render_hotlist_panel_in_message",
     "_render_rules_panel_in_message",
+    "owner_chat_id",
+    "render_rules_panel_in_message",
     "is_douban_hotlist_url",
     "show_hotlist_root",
     "show_hotlist_add_help",

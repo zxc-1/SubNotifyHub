@@ -34,7 +34,7 @@ def _require_magnet(magnet: str) -> str:
 
 
 def _resolve_save_path(client: Any, save_path: str) -> str:
-    return core._norm_path(save_path or client.cfg.default_dir or "/")
+    return core.normalize_path(save_path or client.cfg.default_dir or "/")
 
 
 async def _ensure_directory(client: Any, save_path: str) -> None:
@@ -44,18 +44,18 @@ async def _ensure_directory(client: Any, save_path: str) -> None:
 
 def _apply_known_url_fields(req: Any, magnet: str) -> bool:
     return (
-        core._set_best_effort(req, "urls", [magnet])
-        or core._set_best_effort(req, "url", magnet)
-        or core._set_best_effort(req, "magnet", magnet)
-        or core._set_best_effort(req, "links", [magnet])
-        or core._set_best_effort(req, "link", magnet)
-        or core._set_best_effort(req, "uris", [magnet])
+        core.set_best_effort(req, "urls", [magnet])
+        or core.set_best_effort(req, "url", magnet)
+        or core.set_best_effort(req, "magnet", magnet)
+        or core.set_best_effort(req, "links", [magnet])
+        or core.set_best_effort(req, "link", magnet)
+        or core.set_best_effort(req, "uris", [magnet])
     )
 
 
 def _probe_string_field(req: Any, magnet: str, *, keywords: tuple[str, ...]) -> bool:
     try:
-        for field in getattr(req.DESCRIPTOR, "fields", []):  # type: ignore[attr-defined]
+        for field in getattr(req.DESCRIPTOR, "fields", []):
             name = str(getattr(field, "name", "")).lower()
             if not name or not any(keyword in name for keyword in keywords):
                 continue
@@ -82,14 +82,14 @@ def _apply_url_fields(req: Any, magnet: str) -> bool:
 
 def _apply_known_path_fields(req: Any, save_path: str) -> None:
     for field_name in _PATH_FIELD_NAMES:
-        core._set_best_effort(req, field_name, save_path)
+        core.set_best_effort(req, field_name, save_path)
 
 
 def _probe_path_field(req: Any, save_path: str) -> None:
     try:
         if any(hasattr(req, field_name) for field_name in _PATH_FIELD_NAMES):
             return
-        for field in getattr(req.DESCRIPTOR, "fields", []):  # type: ignore[attr-defined]
+        for field in getattr(req.DESCRIPTOR, "fields", []):
             name = str(getattr(field, "name", "")).lower()
             if not name or not any(keyword in name for keyword in ("path", "dir", "save", "folder")):
                 continue
@@ -108,7 +108,7 @@ def _apply_title_fields(req: Any, title: str) -> None:
     if not title:
         return
     for field_name in _TITLE_FIELD_NAMES:
-        core._set_best_effort(req, field_name, title)
+        core.set_best_effort(req, field_name, title)
 
 
 def _build_grpc_request(req_cls: Any, magnet: str, save_path: str, title: str) -> Any | None:
@@ -150,9 +150,9 @@ def _collect_request_classes(pb2: Any) -> list[Any]:
 def _discover_dynamic_rpcs(client: Any) -> list[str]:
     names: set[str] = set()
     try:
-        stubs, _pb2, _metadata = client._client  # type: ignore[misc]
+        stubs, _pb2, _metadata = client._client
         for _stub_name, stub in (stubs or {}).items():
-            for name in core._iter_public_callables(stub):
+            for name in core.iter_public_callables(stub):
                 lowered = name.lower()
                 if "offline" in lowered and any(keyword in lowered for keyword in ("add", "create", "submit", "new")):
                     names.add(name)
@@ -174,16 +174,16 @@ def _build_rpc_candidates(client: Any) -> list[str]:
 
 
 def _extract_task_id_from_nested(resp: Any) -> str:
-    nested = core._extract_attr(resp, ("task", "data"))
+    nested = core.extract_attr(resp, ("task", "data"))
     if nested is None:
         return ""
-    task_id = core._extract_attr(nested, _TASK_ID_FIELDS)
+    task_id = core.extract_attr(nested, _TASK_ID_FIELDS)
     return str(task_id or "").strip()
 
 
 def _extract_task_id_from_list(resp: Any) -> str:
     for field_name in ("taskIds", "task_ids", "ids"):
-        values = core._extract_attr(resp, (field_name,))
+        values = core.extract_attr(resp, (field_name,))
         if isinstance(values, (list, tuple)) and values:
             return str(values[0] or "").strip()
     from integrations import cd2_task_flow
@@ -191,11 +191,11 @@ def _extract_task_id_from_list(resp: Any) -> str:
     found = cd2_task_flow.find_in_list(resp, "")
     if found is None:
         return ""
-    return str(core._extract_attr(found, _TASK_ID_FIELDS) or "").strip()
+    return str(core.extract_attr(found, _TASK_ID_FIELDS) or "").strip()
 
 
 def build_add_offline_out(resp: Any) -> dict[str, Any]:
-    task_id = str(core._extract_attr(resp, _TASK_ID_FIELDS) or "").strip()
+    task_id = str(core.extract_attr(resp, _TASK_ID_FIELDS) or "").strip()
     if not task_id:
         task_id = _extract_task_id_from_nested(resp)
     if not task_id:
@@ -220,8 +220,8 @@ async def _call_grpc_add_offline(client: Any, rpc_name: str, req_cls: Any, magne
     except core.Cd2Error as e:
         if str(e) != "cd2_missing_task_id":
             raise
-        btih = core._extract_btih(magnet)
-        if btih and core._resp_is_success(resp):
+        btih = core.extract_btih(magnet)
+        if btih and core.response_is_success(resp):
             return {"ok": True, "task_id": btih, "derived": "btih", "rpc": rpc_name}
         raise
 
@@ -229,9 +229,9 @@ async def _call_grpc_add_offline(client: Any, rpc_name: str, req_cls: Any, magne
 def _describe_available_offline_rpcs(client: Any) -> list[str]:
     names: list[str] = []
     try:
-        stubs, _pb2, _metadata = client._client  # type: ignore[misc]
+        stubs, _pb2, _metadata = client._client
         for _stub_name, stub in (stubs or {}).items():
-            for name in core._iter_public_callables(stub):
+            for name in core.iter_public_callables(stub):
                 if "offline" in name.lower() or "download" in name.lower():
                     names.append(name)
     except Exception:
@@ -244,7 +244,7 @@ def _describe_available_offline_rpcs(client: Any) -> list[str]:
 
 
 async def _add_offline_grpc(client: Any, magnet: str, save_path: str, title: str) -> dict[str, Any]:
-    pb2, _grpc = core._get_pb2()
+    pb2, _grpc = core.get_pb2()
     last_error: Exception | None = None
     last_rpc: str | None = None
     last_req: str | None = None
@@ -271,9 +271,9 @@ async def _add_offline_grpc(client: Any, magnet: str, save_path: str, title: str
     available_rpcs = _describe_available_offline_rpcs(client)
     hint = f"; available_rpc~={available_rpcs[:25]}" if available_rpcs else ""
     error = meaningful_error or last_error
-    rpc_name = meaningful_rpc or last_rpc
-    req_name = meaningful_req or last_req
-    raise core.Cd2Error(f"CD2.ADD_OFFLINE 失败：last={error!r} rpc={rpc_name} req={req_name}{hint}")
+    final_rpc_name = meaningful_rpc or last_rpc
+    final_req_name = meaningful_req or last_req
+    raise core.Cd2Error(f"CD2.ADD_OFFLINE 失败：last={error!r} rpc={final_rpc_name} req={final_req_name}{hint}")
 
 
 def _candidate_cloudapi_objects(client: Any) -> list[tuple[str, Any]]:
@@ -319,7 +319,7 @@ def _iter_cloudapi_candidates(client: Any) -> Iterable[tuple[str, Any]]:
 async def _call_cloudapi_payload_variants(fn: Any, payload: dict[str, Any]) -> Any | None:
     for kwargs in ({"async_": True}, {}):
         try:
-            return await fn(payload, **kwargs)  # type: ignore[misc]
+            return await fn(payload, **kwargs)
         except TypeError:
             continue
     return None
@@ -340,7 +340,7 @@ async def _call_cloudapi_kw_variants(fn: Any, magnet: str, save_path: str, title
     for kw in _iter_cloudapi_kw_variants(magnet, save_path, title):
         for kwargs in ({"async_": True, **kw}, kw):
             try:
-                return await fn(**kwargs)  # type: ignore[misc]
+                return await fn(**kwargs)
             except TypeError:
                 continue
     return None
@@ -350,7 +350,7 @@ async def _call_cloudapi_positional_variants(fn: Any, magnet: str, save_path: st
     for args in ((magnet, save_path, title), (magnet, save_path), (magnet,)):
         for kwargs in ({"async_": True}, {}):
             try:
-                return await fn(*args, **kwargs)  # type: ignore[misc]
+                return await fn(*args, **kwargs)
             except TypeError:
                 continue
     raise TypeError("no_compatible_signature")

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import time
+from types import TracebackType
 from typing import Any, Dict, Optional, Tuple
 
 import httpx
@@ -9,7 +10,7 @@ import httpx
 from core.cache import TTLCache
 from core.exceptions.base import ExternalServiceError
 from core.http import async_request_with_retry, get_http_client
-from core.logging import get_biz_logger, log_fetch, log_ok
+from core.logging import get_biz_logger
 from ports.settings_provider import get_settings
 
 from .share115_errors import (
@@ -19,7 +20,7 @@ from .share115_errors import (
     _parse_errno,
     _to_str,
 )
-from .share115_limits import _get_share115_rate_limiter, _get_share115_semaphore
+from .share115_limits import get_share115_rate_limiter, get_share115_semaphore
 
 """115 share HTTP client.
 
@@ -93,12 +94,17 @@ class Share115Client:
     async def __aenter__(self) -> "Share115Client":
         return self
 
-    async def __aexit__(self, exc_type, exc, tb) -> None:
+    async def __aexit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        tb: TracebackType | None,
+    ) -> None:
         await self.close()
 
     async def _perform_request(self, url: str, *, params: Dict[str, Any], log_step: str, backoff: Tuple[float, float]) -> Dict[str, Any]:
-        await _get_share115_rate_limiter().wait()
-        async with _get_share115_semaphore():
+        await get_share115_rate_limiter().wait()
+        async with get_share115_semaphore():
             resp = await async_request_with_retry(
                 await self._get_client(),
                 "GET",
@@ -163,7 +169,7 @@ class Share115Client:
                 attempt=attempt + 1,
                 max_attempts=max_attempts,
                 delay_sec=round(delay, 2),
-                msg=(msg[:120] + "…") if len(msg) > 120 else msg,
+                message=(msg[:120] + "…") if len(msg) > 120 else msg,
             )
             if delay:
                 await asyncio.sleep(delay)
@@ -271,7 +277,7 @@ class Share115Client:
         }
         if receive_code:
             params["receive_code"] = receive_code
-        log_fetch(biz, "📥 获取 115 分享快照：开始请求", step="share115_snap", phase="start")
+        biz.info("📥 获取 115 分享快照：开始请求", step="share115_snap", phase="start")
         data = await self._request_json(
             "https://webapi.115.com/share/snap",
             params=params,
@@ -279,7 +285,7 @@ class Share115Client:
             max_attempts=3,
             backoff=(0.0, 1.0),
         )
-        log_ok(biz, "✅ 获取 115 分享快照完成", step="share115_snap", phase="ok")
+        biz.ok("✅ 获取 115 分享快照完成", step="share115_snap", phase="ok")
         try:
             self._snap_cache.set(k, dict(data))
         except (ValueError, TypeError, KeyError) as e:

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from core.exceptions.policy import runtime_policy_log_kwargs
 from core.logging import get_biz_logger
 
 from .share_entry_context import ShareEntryContext
@@ -36,6 +37,7 @@ class ShareSubmitWorkflow:
                     "可能原因：网络连接中断、115 API 返回异常数据、TMDB 搜索服务不可用、或代码逻辑错误。"
                     "影响：用户无法完成分享订阅,需要重新尝试或联系管理员",
                     exc_info=True,
+                    **runtime_policy_log_kwargs("share.entry.runtime_failed"),
                 )
                 try:
                     reason = str(exc).strip() or type(exc).__name__

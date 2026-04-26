@@ -20,7 +20,6 @@ from .tmdb_match_core import (
     async_request_with_retry,
     get_http_client,
     get_settings,
-    log_fetch,
 )
 
 biz = get_biz_logger(__name__)
@@ -28,14 +27,18 @@ biz = get_biz_logger(__name__)
 _YEAR_IN_TITLE_RE = re.compile(r"\((19\d{2}|20\d{2})\)")
 
 
-_DETAIL_CACHE: TTLCache[tuple, object] = TTLCache(maxsize=2048, default_ttl=86400)  # 24h
-_HTTP_RAW_CACHE: TTLCache[tuple, object] = TTLCache(maxsize=1024, default_ttl=60)
-_SEASON_CACHE: TTLCache[tuple, object] = TTLCache(maxsize=4096, default_ttl=86400)  # 24h
+CacheKey = tuple[Any, ...]
+HttpRawCacheKey = tuple[str, tuple[tuple[str, Any], ...]]
+HttpJsonResult = tuple[int, Any, str]
+
+_DETAIL_CACHE: TTLCache[CacheKey, object] = TTLCache(maxsize=2048, default_ttl=86400)  # 24h
+_HTTP_RAW_CACHE: TTLCache[HttpRawCacheKey, HttpJsonResult] = TTLCache(maxsize=1024, default_ttl=60)
+_SEASON_CACHE: TTLCache[CacheKey, object] = TTLCache(maxsize=4096, default_ttl=86400)  # 24h
 
 
 @dataclass
 class _LoopState:
-    inflight: Dict[tuple, asyncio.Future]
+    inflight: Dict[CacheKey, asyncio.Future[Any]]
     inflight_lock: asyncio.Lock
     sem: Optional[asyncio.Semaphore] = None
     sem_n: int = 0
@@ -46,6 +49,15 @@ def _state() -> _LoopState:
         "tg_bot:tmdb_client_state",
         lambda: _LoopState(inflight={}, inflight_lock=asyncio.Lock()),
     )
+
+
+def _coerce_optional_int(value: Any) -> int | None:
+    if value in (None, ""):
+        return None
+    try:
+        return int(value)
+    except (ValueError, TypeError):
+        return None
 
 
 def _get_tmdb_http_sem() -> asyncio.Semaphore:
@@ -158,8 +170,15 @@ def _candidate_from_mapping(obj: Any) -> Optional[Candidate]:  # noqa: C901  # m
         return None
 
 
+def candidate_from_mapping(obj: Any) -> Optional[Candidate]:
+    return _candidate_from_mapping(obj)
+
+
 def _db_cache_key(*parts: Any) -> str:
     """Stable key for persistent kv_cache."""
+
+    def _dict_item_sort_key(item: tuple[Any, Any]) -> str:
+        return str(item[0])
 
     def _to_jsonable(x: Any) -> Any:
         try:
@@ -168,7 +187,7 @@ def _db_cache_key(*parts: Any) -> str:
             if isinstance(x, (list, tuple)):
                 return [_to_jsonable(i) for i in x]
             if isinstance(x, dict):
-                return {str(k): _to_jsonable(v) for k, v in sorted(x.items(), key=lambda kv: str(kv[0]))}
+                return {str(k): _to_jsonable(v) for k, v in sorted(x.items(), key=_dict_item_sort_key)}
             if hasattr(x, "model_dump"):
                 try:
                     return _to_jsonable(x.model_dump())
@@ -198,6 +217,10 @@ def _db_cache_key(*parts: Any) -> str:
     return "tmdb:" + h
 
 
+def db_cache_key(*parts: Any) -> str:
+    return _db_cache_key(*parts)
+
+
 async def _db_get_json(key: str) -> Any:
     kv = get_kv_store_async()
     try:
@@ -221,6 +244,10 @@ async def _db_get_json(key: str) -> Any:
             exc_info=True,
         )
         return None
+
+
+async def db_get_json(key: str) -> Any:
+    return await _db_get_json(key)
 
 
 async def _db_set_json(key: str, value: Any, *, ttl: int | None = None) -> None:
@@ -248,8 +275,12 @@ async def _db_set_json(key: str, value: Any, *, ttl: int | None = None) -> None:
         )
 
 
+async def db_set_json(key: str, value: Any, *, ttl: int | None = None) -> None:
+    await _db_set_json(key, value, ttl=ttl)
+
+
 async def _http_get_json_with_retry(  # noqa: C901  # modularity: ignore
-    client,
+    client: httpx.AsyncClient | None,
     url: str,
     *,
     params: Dict[str, Any],
@@ -257,9 +288,9 @@ async def _http_get_json_with_retry(  # noqa: C901  # modularity: ignore
     max_attempts: int = 3,
     backoff: Tuple[float, float] = (0.0, 1.0),
     log_ctx: str = "tmdb",
-) -> Tuple[int, Any, str]:
+) -> HttpJsonResult:
     """HTTP GET with retry, in-flight de-dup and a tiny raw cache."""
-    cache_key = (url, tuple(sorted((params or {}).items())))
+    cache_key: HttpRawCacheKey = (url, tuple(sorted((params or {}).items())))
     cached = _HTTP_RAW_CACHE.get(cache_key)
     if isinstance(cached, tuple) and len(cached) == 3:
         try:
@@ -299,7 +330,7 @@ async def _http_get_json_with_retry(  # noqa: C901  # modularity: ignore
         fut = loop.create_future()
         st.inflight[cache_key] = fut
 
-    async def _do() -> Tuple[int, Any, str]:
+    async def _do() -> HttpJsonResult:
         async with sem:
             try:
                 resp = await async_request_with_retry(
@@ -380,6 +411,27 @@ async def _http_get_json_with_retry(  # noqa: C901  # modularity: ignore
             st.inflight.pop(cache_key, None)
 
 
+async def http_get_json_with_retry(
+    client: httpx.AsyncClient | None,
+    url: str,
+    *,
+    params: Dict[str, Any],
+    timeout: float = 8.0,
+    max_attempts: int = 3,
+    backoff: Tuple[float, float] = (0.0, 1.0),
+    log_ctx: str = "tmdb",
+) -> HttpJsonResult:
+    return await _http_get_json_with_retry(
+        client,
+        url,
+        params=params,
+        timeout=timeout,
+        max_attempts=max_attempts,
+        backoff=backoff,
+        log_ctx=log_ctx,
+    )
+
+
 async def fetch_tmdb_detail(  # noqa: C901  # modularity: ignore
     tmdb_id: int,
     *,
@@ -438,7 +490,7 @@ async def fetch_tmdb_detail(  # noqa: C901  # modularity: ignore
         url = runtime.build_api_url(f"/{mt}/{tid}")
         params = {"api_key": api_key, "language": lang, "region": region}
         client = await get_http_client()
-        log_fetch(biz, "📥 查询 TMDB 详情：开始请求", step="tmdb_detail", phase="fetch", mt=mt, tid=tid)
+        biz.info("📥 查询 TMDB 详情：开始请求", step="tmdb_detail", phase="fetch", mt=mt, tid=tid)
         status, data, body_snip = await _http_get_json_with_retry(
             client,
             url,
@@ -492,27 +544,27 @@ async def fetch_tmdb_detail(  # noqa: C901  # modularity: ignore
                 )
                 pass
 
-        rating = None
+        rating_raw = data.get("vote_average")
         try:
-            rating = float(data.get("vote_average")) if data.get("vote_average") is not None else None
+            rating = float(rating_raw) if rating_raw is not None else None
         except (ValueError, TypeError):
             biz.detail(
                 "ℹ️ [TMDB客户端]评分转换失败：无法将评分值转换为浮点数。"
                 "可能原因：评分值格式异常、包含非数字字符、或数据类型错误。"
                 "影响：该条目的评分信息将被忽略",
-                raw_value=repr(data.get("vote_average")),
+                raw_value=repr(rating_raw),
                 exc_info=True,
             )
             rating = None
-        vote_count = None
+        vote_count_raw = data.get("vote_count")
         try:
-            vote_count = int(data.get("vote_count")) if data.get("vote_count") is not None else None
+            vote_count = int(vote_count_raw) if vote_count_raw is not None else None
         except (ValueError, TypeError):
             biz.detail(
                 "ℹ️ [TMDB客户端]投票数转换失败：无法将投票数转换为整数。"
                 "可能原因：投票数格式异常、包含非数字字符、或数据类型错误。"
                 "影响：该条目的投票数信息将被忽略",
-                raw_value=repr(data.get("vote_count")),
+                raw_value=repr(vote_count_raw),
                 exc_info=True,
             )
             vote_count = None
@@ -525,8 +577,8 @@ async def fetch_tmdb_detail(  # noqa: C901  # modularity: ignore
             "original_title": original,
             "rating": rating,
             "vote_count": vote_count,
-            "number_of_seasons": int(data.get("number_of_seasons") or 0) if mt == "tv" else None,
-            "number_of_episodes": int(data.get("number_of_episodes") or 0) if mt == "tv" else None,
+            "number_of_seasons": _coerce_optional_int(data.get("number_of_seasons")) if mt == "tv" else None,
+            "number_of_episodes": _coerce_optional_int(data.get("number_of_episodes")) if mt == "tv" else None,
         }
 
     prefer = (prefer_media_type or "").strip().lower()
@@ -678,9 +730,8 @@ async def find_by_external_id(  # noqa: C901  # modularity: ignore
         for it in items[:8]:
             if not isinstance(it, dict):
                 continue
-            try:
-                tid = int(it.get("id"))
-            except (ValueError, TypeError):
+            tid = _coerce_optional_int(it.get("id"))
+            if tid is None:
                 biz.detail(
                     "ℹ️ [TMDB客户端]tmdb id 转换失败：无法将 TMDB ID 转换为整数。"
                     "可能原因：ID 格式错误、包含非数字字符、或数据类型异常。"
@@ -706,27 +757,27 @@ async def find_by_external_id(  # noqa: C901  # modularity: ignore
                         exc_info=True,
                     )
                     year = None
-            rating = None
+            rating_raw = it.get("vote_average")
             try:
-                rating = float(it.get("vote_average")) if it.get("vote_average") is not None else None
+                rating = float(rating_raw) if rating_raw is not None else None
             except (ValueError, TypeError):
                 biz.detail(
                     "ℹ️ [TMDB客户端]评分转换失败：无法将评分值转换为浮点数。"
                     "可能原因：评分值格式异常、包含非数字字符、或数据类型错误。"
                     "影响：该条目的评分信息将被忽略",
-                    raw_value=repr(it.get("vote_average")),
+                    raw_value=repr(rating_raw),
                     exc_info=True,
                 )
                 rating = None
-            vote_count = None
+            vote_count_raw = it.get("vote_count")
             try:
-                vote_count = int(it.get("vote_count")) if it.get("vote_count") is not None else None
+                vote_count = int(vote_count_raw) if vote_count_raw is not None else None
             except (ValueError, TypeError):
                 biz.detail(
                     "ℹ️ [TMDB客户端]投票数转换失败：无法将投票数转换为整数。"
                     "可能原因：投票数格式异常、包含非数字字符、或数据类型错误。"
                     "影响：该条目的投票数信息将被忽略",
-                    raw_value=repr(it.get("vote_count")),
+                    raw_value=repr(vote_count_raw),
                     exc_info=True,
                 )
                 vote_count = None
@@ -788,7 +839,7 @@ async def fetch_tv_season_episode_count(  # noqa: C901  # modularity: ignore
     try:
         cached = _SEASON_CACHE.get(ck)
         if cached is not None:
-            return int(cached) if cached not in (None, "") else None
+            return _coerce_optional_int(cached)
     except (ValueError, TypeError, KeyError):
         biz.detail(
             "ℹ️ [TMDB客户端]season cache 读取失败：无法从内存缓存中读取剧集季度集数。"
@@ -850,18 +901,25 @@ async def fetch_tv_season_episode_count(  # noqa: C901  # modularity: ignore
         st.inflight[ck] = fut
 
     try:
-        sem = _get_tmdb_http_sem()
-        async with sem:
-            data = await async_request_with_retry(url, params=params, timeout=runtime.timeout_s)
+        client = await get_http_client()
+        status, data, _body_snip = await _http_get_json_with_retry(
+            client,
+            url,
+            params=params,
+            timeout=runtime.timeout_s,
+            max_attempts=runtime.retry_max_attempts,
+            backoff=runtime.retry_backoff,
+            log_ctx="tmdb_season",
+        )
+        if status != 200:
+            return None
         if not isinstance(data, dict):
             return None
         # TMDB season payload contains either 'episodes' array or 'episode_count'
         tot = None
-        if data.get("episode_count") not in (None, ""):
-            try:
-                tot = int(data.get("episode_count"))
-            except (ValueError, TypeError):
-                tot = None
+        episode_count_raw = data.get("episode_count")
+        if episode_count_raw not in (None, ""):
+            tot = _coerce_optional_int(episode_count_raw)
         if tot is None:
             eps = data.get("episodes")
             if isinstance(eps, list):
@@ -894,7 +952,7 @@ async def fetch_tv_season_episode_count(  # noqa: C901  # modularity: ignore
         return None
     finally:
         try:
-            if fut is not None and not fut.done():
+            if not fut.done():
                 fut.set_result(_SEASON_CACHE.get(ck))
         except (asyncio.InvalidStateError, RuntimeError):
             pass

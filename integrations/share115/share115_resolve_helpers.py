@@ -14,23 +14,41 @@ import hashlib
 import json
 import re
 from collections import deque
-from typing import Any, Dict, List, Optional, Tuple, cast
+from typing import Any, Dict, List, Optional, Tuple
 
 from core.cache import TTLCache
 from core.logging import get_biz_logger
-from core.loop_local import loop_local
-from core.rate_limiter import AsyncRateLimiter
 from core.suppress import safe_hash8
 from ports.settings_provider import get_settings
 
 from .share115_client import Share115Client
 from .share115_extract import extract_share_files
 from .share115_models import ShareFile
-from .share115_select import _BAD_VIDEO_NAME_RE, count_video_files, is_video_filename, pick_best_video_file
+from .share115_select import count_video_files, is_bad_video_name, is_video_filename, pick_best_video_file
 
 biz = get_biz_logger(__name__)
 
-__all__ = ["resolve_best_video_for_share"]
+ResolvePayload = Dict[str, Any]
+VideoFileDetail = Dict[str, Any]
+
+__all__ = [
+    "RESOLVE_CACHE",
+    "biz",
+    "cache_resolve_result",
+    "compute_root_sig",
+    "fallback_hint_result",
+    "folder_result",
+    "load_persistent_cache_hit",
+    "log_root_snapshot",
+    "maybe_heal_single_root_dir",
+    "prioritize_root_dirs",
+    "resolve_best_video_for_share",
+    "resolve_best_video_for_share_impl",
+    "resolve_cache_keys",
+    "root_video_result",
+    "run_bfs_scan",
+    "snap_paged_files",
+]
 
 
 def _brief_raw_item(raw: Any) -> Any:
@@ -43,31 +61,31 @@ def _brief_raw_item(raw: Any) -> Any:
 
 def _extract_claimed_count(payload: Dict[str, Any]) -> Optional[int]:
     """Best-effort extract total count from 115 payload."""
+
+    def _non_negative_int(value: Any) -> Optional[int]:
+        if value in (None, ""):
+            return None
+        try:
+            iv = int(value)
+        except (TypeError, ValueError):
+            return None
+        return iv if iv >= 0 else None
+
     try:
-        root = payload or {}
-        data = root.get("data") if isinstance(root, dict) else None
+        root: Dict[str, Any] = payload or {}
+        data = root.get("data")
         if not isinstance(data, dict):
-            data = root if isinstance(root, dict) else {}
+            data = root
         for k in ("count", "total", "total_count", "file_count", "item_count"):
-            v = data.get(k)
-            if v not in (None, ""):
-                try:
-                    iv = int(v)
-                    if iv >= 0:
-                        return iv
-                except (TypeError, ValueError):
-                    continue
-        pg = data.get("page") if isinstance(data, dict) else None
+            iv = _non_negative_int(data.get(k))
+            if iv is not None:
+                return iv
+        pg = data.get("page")
         if isinstance(pg, dict):
             for k in ("count", "total", "total_count"):
-                v = pg.get(k)
-                if v not in (None, ""):
-                    try:
-                        iv = int(v)
-                        if iv >= 0:
-                            return iv
-                    except (TypeError, ValueError):
-                        continue
+                iv = _non_negative_int(pg.get(k))
+                if iv is not None:
+                    return iv
     except (TypeError, AttributeError, KeyError) as e:
         biz.detail("提取声明数量失败", 错误=type(e).__name__)
     return None
@@ -158,7 +176,7 @@ def _build_snap_paging(
     return paging
 
 
-async def _snap_paged_files(
+async def snap_paged_files(
     client: "Share115Client",
     *,
     share_code: str,
@@ -219,43 +237,8 @@ def _log_samples_enabled() -> bool:
         return False
 
 
-_RESOLVE_CACHE: TTLCache[tuple[str, str, int, int], dict] = TTLCache(maxsize=256, default_ttl=15 * 60)
-
-
-# Global (process-wide) 115 rate controls: prevent bursty concurrent requests when multiple
-# share links are processed at the same time.
-def _get_share115_semaphore() -> asyncio.Semaphore:
-    try:
-        s = get_settings()
-        n = int(getattr(s, "SHARE115_GLOBAL_MAX_CONCURRENCY", 4) or 4)
-    except (TypeError, ValueError, AttributeError) as e:
-        biz.detail("获取并发限制失败", 错误=type(e).__name__)
-        n = 4
-    n = max(1, min(32, int(n)))
-    st = cast(dict[str, Any], loop_local("share115:global_sem", lambda: {"sem": None, "n": 0}))
-    sem = cast(asyncio.Semaphore | None, st.get("sem"))
-    if sem is None or int(st.get("n", 0) or 0) != n:
-        sem = asyncio.Semaphore(n)
-        st["sem"] = sem
-        st["n"] = n
-    return sem
-
-
-def _get_share115_rate_limiter() -> AsyncRateLimiter:
-    try:
-        s = get_settings()
-        ms = int(getattr(s, "SHARE115_MIN_INTERVAL_MS", 0) or 0)
-    except (TypeError, ValueError, AttributeError) as e:
-        biz.detail("获取速率限制间隔失败", 错误=type(e).__name__)
-        ms = 0
-    ms = max(0, min(2000, int(ms)))
-    st = cast(dict[str, Any], loop_local("share115:min_interval", lambda: {"rl": None, "ms": 0}))
-    rl = cast(AsyncRateLimiter | None, st.get("rl"))
-    if rl is None or int(st.get("ms", 0) or 0) != ms:
-        rl = AsyncRateLimiter(ms)
-        st["rl"] = rl
-        st["ms"] = ms
-    return rl
+RESOLVE_CACHE: TTLCache[tuple[str, str, int, int], ResolvePayload] = TTLCache(maxsize=256, default_ttl=15 * 60)
+_RESOLVE_CACHE = RESOLVE_CACHE
 
 
 # BFS scan batch size: concurrent share/snap calls per scan round.
@@ -279,7 +262,7 @@ def _get_share115_bfs_batch_size() -> int:
     return int(_share115_bfs_batch_size or 4)
 
 
-def _resolve_cache_keys(
+def resolve_cache_keys(
     *,
     share_code: str,
     receive_code: str | None,
@@ -327,7 +310,7 @@ def _resolve_persist_ttl() -> int:
     return max(60, min(7 * 24 * 3600, int(ttl_p)))
 
 
-async def _cache_resolve_result(
+async def cache_resolve_result(
     out: Dict[str, Any],
     *,
     mem_key: tuple[str, str, int, int],
@@ -397,7 +380,7 @@ def _dir_rank(name: str) -> tuple[int, int, int]:
     return (score, len(n), -bad)
 
 
-async def _maybe_heal_single_root_dir(
+async def maybe_heal_single_root_dir(
     client: "Share115Client",
     *,
     share_code: str,
@@ -405,7 +388,7 @@ async def _maybe_heal_single_root_dir(
     root_files: list[ShareFile],
 ) -> list[ShareFile]:
     """Probe single suspicious root item and coerce it into a directory when needed."""
-    if not (isinstance(root_files, list) and len(root_files) == 1):
+    if len(root_files) != 1:
         return root_files
 
     f0 = root_files[0]
@@ -431,13 +414,13 @@ async def _maybe_heal_single_root_dir(
         return root_files
 
     try:
-        _payload_probe, probe_files, _probe_paging = await _snap_paged_files(
+        _payload_probe, probe_files, _probe_paging = await snap_paged_files(
             client,
             share_code=share_code,
             receive_code=receive_code,
             cid=cid_probe,
         )
-        if isinstance(probe_files, list) and len(probe_files) > 0:
+        if probe_files:
             biz.detail(
                 "115 分享根目录修复：单项被视为文件夹",
                 cid=cid_probe,
@@ -450,7 +433,7 @@ async def _maybe_heal_single_root_dir(
     return root_files
 
 
-def _compute_root_sig(files: List[ShareFile]) -> str:
+def compute_root_sig(files: List[ShareFile]) -> str:
     """Build lightweight root signature for persistent cache validation."""
     try:
         items = [(str(f.file_id), str(f.name or ""), 1 if f.is_dir else 0, int(f.size or 0)) for f in (files or [])]
@@ -464,7 +447,7 @@ def _compute_root_sig(files: List[ShareFile]) -> str:
         return ""
 
 
-async def _load_persistent_cache_hit(
+async def load_persistent_cache_hit(
     *,
     persistent_key: str,
     root_sig: str,
@@ -492,7 +475,7 @@ async def _load_persistent_cache_hit(
     return None
 
 
-def _log_root_snapshot(
+def log_root_snapshot(
     *,
     payload: Dict[str, Any],
     root_files: list[ShareFile],
@@ -513,9 +496,9 @@ def _log_root_snapshot(
         )
 
     try:
-        data = payload.get("data") if isinstance(payload, dict) else None
+        data = payload.get("data")
         if not isinstance(data, dict):
-            data = payload if isinstance(payload, dict) else {}
+            data = payload
         cand = data.get("list") or data.get("filelist") or data.get("files") or data.get("items") or []
         if isinstance(cand, list) and cand and isinstance(cand[0], dict) and _log_samples_enabled():
             biz.detail("115 分享原始根目录项", raw=json.dumps(_brief_raw_item(cand[0]), ensure_ascii=False))
@@ -523,7 +506,7 @@ def _log_root_snapshot(
         biz.detail("调试载荷结构失败", 错误=type(e).__name__)
 
 
-def _root_video_result(
+def root_video_result(
     *,
     root_files: list[ShareFile],
     root_paging: Dict[str, Any],
@@ -557,7 +540,7 @@ def _root_video_result(
     }
 
 
-def _prioritize_root_dirs(root_files: list[ShareFile]) -> list[ShareFile]:
+def prioritize_root_dirs(root_files: list[ShareFile]) -> list[ShareFile]:
     """Prepare BFS seed directories with disc-structure priority."""
     dirs = sorted([f for f in root_files if f.is_dir], key=lambda d: _dir_rank(d.name), reverse=True)
     try:
@@ -594,19 +577,27 @@ def _seed_bfs_queue(
     return queue
 
 
+def _share_file_size_key(share_file: ShareFile) -> int:
+    return int(share_file.size or 0)
+
+
+def _hint_length_key(hint: str) -> int:
+    return len(hint)
+
+
 def _collect_subdir_video_details(
     *,
     sub_files: list[ShareFile],
     sub_paging: Dict[str, Any],
-) -> tuple[int, List[str], List[dict], Dict[str, Any]]:
+) -> tuple[int, List[str], List[VideoFileDetail], Dict[str, Any]]:
     """Collect downstream matching hints from a sub-directory hit."""
     vc = count_video_files(sub_files)
     try:
         vids0 = [x for x in sub_files if (not x.is_dir) and is_video_filename(x.name)]
-        vids0 = sorted(vids0, key=lambda x: (x.size or 0), reverse=True)
+        vids0 = sorted(vids0, key=_share_file_size_key, reverse=True)
         samples = [x.name for x in vids0[:5] if x.name]
         video_files_detail = [{"name": x.name, "file_id": x.file_id, "size": int(x.size or 0)} for x in vids0 if x.name]
-        paging = dict(sub_paging) if isinstance(sub_paging, dict) else {}
+        paging = dict(sub_paging)
     except (TypeError, AttributeError, ValueError) as e:
         biz.detail("收集视频样本失败", 错误=type(e).__name__)
         samples = []
@@ -642,7 +633,7 @@ def _should_stop_for_episode_pack(
     try:
         path_last = path_names[-1] if path_names else ""
         path_all = "/".join([str(x or "") for x in (path_names or [])]).lower()
-        if ("bdmv" in path_all) or ("stream" in path_all) or (_BAD_VIDEO_NAME_RE.search(path_last or "") is not None):
+        if ("bdmv" in path_all) or ("stream" in path_all) or is_bad_video_name(path_last or ""):
             return False
         episodish = 0
         for name in samples or []:
@@ -700,8 +691,8 @@ def _process_bfs_scan_item(
     max_depth: int,
     ep_min: int,
     queue: deque[Tuple[int, int, List[str]]],
-    best_found: Optional[tuple[ShareFile, List[str], int, List[str], List[dict], Dict[str, Any]]],
-) -> tuple[Optional[tuple[ShareFile, List[str], int, List[str], List[dict], Dict[str, Any]]], bool]:
+    best_found: Optional[tuple[ShareFile, List[str], int, List[str], List[VideoFileDetail], Dict[str, Any]]],
+) -> tuple[Optional[tuple[ShareFile, List[str], int, List[str], List[VideoFileDetail], Dict[str, Any]]], bool]:
     """Handle one BFS snap result and decide whether scan can stop early."""
     path_s = "/".join([_safe_text_for_log(p, max_len=64) for p in (path_names or [])])
     if isinstance(result, Exception):
@@ -740,7 +731,7 @@ def _process_bfs_scan_item(
     return best_found, should_stop
 
 
-async def _run_bfs_scan(
+async def run_bfs_scan(
     client: "Share115Client",
     *,
     share_code: str,
@@ -748,11 +739,11 @@ async def _run_bfs_scan(
     max_depth: int,
     max_dir_scans: int,
     dirs: list[ShareFile],
-) -> Optional[tuple[ShareFile, List[str], int, List[str], List[dict], Dict[str, Any]]]:
+) -> Optional[tuple[ShareFile, List[str], int, List[str], List[VideoFileDetail], Dict[str, Any]]]:
     """Scan ranked directories breadth-first and return the best video hit."""
     biz.step("BFS 扫描子目录", i=3, total=5, seed_dirs=len(dirs))
     scanned = 0
-    best_found: Optional[tuple[ShareFile, List[str], int, List[str], List[dict], Dict[str, Any]]] = None
+    best_found: Optional[tuple[ShareFile, List[str], int, List[str], List[VideoFileDetail], Dict[str, Any]]] = None
     queue = _seed_bfs_queue(dirs, max_dir_scans=max_dir_scans)
     batch_size = _get_share115_bfs_batch_size()
     ep_min = _episode_early_stop_threshold()
@@ -763,7 +754,7 @@ async def _run_bfs_scan(
             batch.append(queue.popleft())
 
         results = await asyncio.gather(
-            *[_snap_paged_files(client, share_code=share_code, receive_code=receive_code, cid=cid) for _depth, cid, _path in batch],
+            *[snap_paged_files(client, share_code=share_code, receive_code=receive_code, cid=cid) for _depth, cid, _path in batch],
             return_exceptions=True,
         )
         for result in results:
@@ -794,9 +785,9 @@ async def _run_bfs_scan(
     return best_found
 
 
-def _folder_result(
+def folder_result(
     *,
-    best_found: tuple[ShareFile, List[str], int, List[str], List[dict], Dict[str, Any]],
+    best_found: tuple[ShareFile, List[str], int, List[str], List[VideoFileDetail], Dict[str, Any]],
     share_title: str,
 ) -> Dict[str, Any]:
     """Build success payload from BFS folder scan result."""
@@ -818,7 +809,7 @@ def _folder_result(
     }
 
 
-def _fallback_hint_result(
+def fallback_hint_result(
     *,
     share_title: str,
     dirs: list[ShareFile],
@@ -837,7 +828,7 @@ def _fallback_hint_result(
     if not hint_candidates:
         return None
 
-    hint_candidates.sort(key=lambda x: len(x), reverse=True)
+    hint_candidates.sort(key=_hint_length_key, reverse=True)
     hint = hint_candidates[0]
     return {
         "ok": True,
@@ -871,6 +862,23 @@ async def _resolve_best_video_for_share_impl(
     )
 
 
+async def resolve_best_video_for_share_impl(
+    client: "Share115Client",
+    *,
+    share_code: str,
+    receive_code: str | None = None,
+    max_depth: int = 3,
+    max_dir_scans: int = 10,
+) -> Dict[str, Any]:
+    return await _resolve_best_video_for_share_impl(
+        client,
+        share_code=share_code,
+        receive_code=receive_code,
+        max_depth=max_depth,
+        max_dir_scans=max_dir_scans,
+    )
+
+
 async def resolve_best_video_for_share(
     client: "Share115Client",
     *,
@@ -888,3 +896,17 @@ async def resolve_best_video_for_share(
         max_depth=max_depth,
         max_dir_scans=max_dir_scans,
     )
+
+
+_snap_paged_files = snap_paged_files
+_resolve_cache_keys = resolve_cache_keys
+_cache_resolve_result = cache_resolve_result
+_maybe_heal_single_root_dir = maybe_heal_single_root_dir
+_compute_root_sig = compute_root_sig
+_load_persistent_cache_hit = load_persistent_cache_hit
+_log_root_snapshot = log_root_snapshot
+_root_video_result = root_video_result
+_prioritize_root_dirs = prioritize_root_dirs
+_run_bfs_scan = run_bfs_scan
+_folder_result = folder_result
+_fallback_hint_result = fallback_hint_result

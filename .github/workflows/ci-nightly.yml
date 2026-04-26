@@ -42,11 +42,11 @@ jobs:
         run: |
           npm ci
           PYTHONPATH=. python -m tools.typecheck_targets run-pyright phase1
-          PYTHONPATH=. python -m tools.typecheck_targets run-pyright phase2
-          PYTHONPATH=. python -m tools.typecheck_targets run-pyright phase3 --cluster runtime_config
-          PYTHONPATH=. python -m tools.typecheck_targets run-pyright phase3 --cluster cloud115_cd2
-          PYTHONPATH=. python -m tools.typecheck_targets run-pyright phase3 --cluster share115
-          PYTHONPATH=. python -m tools.typecheck_targets run-pyright phase3 --cluster tmdb_match
+          PYTHONPATH=. python -m tools.typecheck_targets check-pyright-baseline phase2
+          while IFS= read -r cluster; do
+            [[ -n "$cluster" ]] || continue
+            PYTHONPATH=. python -m tools.typecheck_targets run-pyright phase3 --cluster "$cluster"
+          done < <(PYTHONPATH=. python -m tools.typecheck_targets emit-promoted-phase3-clusters nightly)
 
       - name: Run unit tests (STRICT safe_context + STRICT logs)
         env:

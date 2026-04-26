@@ -123,9 +123,9 @@ def _make_core_modules() -> dict[str, ModuleType]:
 def _make_pick_ui_module(seen: list[str]) -> ModuleType:
     pick_ui_module = ModuleType("tg_bot.common.pick_ui")
     pick_ui_module.CB_PREFIX = "tgp:live:"
-    pick_ui_module.build_pick_keyboard = lambda token, candidates: seen.append(f"live-kb:{token}:{len(candidates)}") or {
-        "inline_keyboard": [[{"text": "pick", "callback_data": f"tgp:live:{token}:0"}]]
-    }
+    pick_ui_module.build_pick_keyboard = lambda token, candidates: (
+        seen.append(f"live-kb:{token}:{len(candidates)}") or {"inline_keyboard": [[{"text": "pick", "callback_data": f"tgp:live:{token}:0"}]]}
+    )
     pick_ui_module.format_candidate_line = lambda idx, candidate: seen.append(f"live-line:{idx}:{candidate.get('title')}") or f"{idx}:{candidate.get('title')}"
     return pick_ui_module
 
@@ -252,10 +252,13 @@ def _make_share_runtime_modules(seen: list[str]) -> dict[str, ModuleType]:
     share_format_module._to_int = lambda value, default=0: seen.append(f"live-to-int:{value}") or (int(value) if value is not None else default)
 
     share_signatures_module = ModuleType("tg_bot.features.share.share_signatures")
-    share_signatures_module.compute_share_file_sig_v2 = lambda *args, **kwargs: seen.append("live-sig") or {
-        "args": args,
-        "kwargs": kwargs,
-    }
+    share_signatures_module.compute_share_file_sig_v2 = lambda *args, **kwargs: (
+        seen.append("live-sig")
+        or {
+            "args": args,
+            "kwargs": kwargs,
+        }
+    )
 
     pending_choice_module = ModuleType("tg_bot.storage.tables.pending_choice")
     pending_choice_module.delete_pending_choice = lambda token: seen.append(f"live-delete-pending:{token}") or None

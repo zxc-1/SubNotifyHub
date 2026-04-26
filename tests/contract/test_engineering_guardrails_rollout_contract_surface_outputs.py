@@ -11,6 +11,7 @@ from tests.contract.test_engineering_guardrails_rollout_contract import (
     REQUIRED_GUARDRAIL_SURFACE_OUTPUTS,
     REQUIRED_GUARDRAIL_SURFACE_PATTERNS,
     RUN_GUARDRAILS,
+    _ci_full_detect_run_script,
     _detect_run_script,
     _job,
     _load_yaml,
@@ -164,6 +165,21 @@ def test_pr_gate_detect_step_retires_inline_active_doc_marker_matching() -> None
     assert "grep -Fqx" not in run_script
     copied_markers = [marker for markers in ACTIVE_GUARDRAIL_DOC_MARKERS.values() for marker in markers if marker in run_script]
     assert not copied_markers, copied_markers
+
+
+def test_ci_full_detect_step_delegates_change_planning_to_guardrail_targets_cli() -> None:
+    run_script = _ci_full_detect_run_script()
+
+    assert "python -m tools.guardrail_targets plan-main-full" in run_script
+    assert '--write-github-output "$GITHUB_OUTPUT"' in run_script
+    assert "git diff --name-only" not in run_script
+    assert 'case "$f" in' not in run_script
+    assert "docs/*|*.md" not in run_script
+    assert ".github/*" not in run_script
+    assert "tests/*" not in run_script
+
+    copied_patterns = [pattern for pattern in REQUIRED_GUARDRAIL_SURFACE_PATTERNS if pattern in run_script]
+    assert not copied_patterns, copied_patterns
 
 
 @pytest.mark.parametrize(("doc_path", "base_text", "head_text"), ACTIVE_DOC_GENERIC_CASES)

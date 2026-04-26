@@ -34,23 +34,23 @@ __all__ = [
 ]
 
 
-async def resolve_telegra_and_normalize_url_sets(*args, **kwargs):
+async def resolve_telegra_and_normalize_url_sets(*args: Any, **kwargs: Any) -> Any:
     return await _resolve_telegra_and_normalize_url_sets_owner(*args, **kwargs)
 
 
-def summarize_action_types(*args, **kwargs):
+def summarize_action_types(*args: Any, **kwargs: Any) -> Any:
     return _summarize_action_types_owner(*args, **kwargs)
 
 
-def build_url_handlers(*args, **kwargs):
+def build_url_handlers(*args: Any, **kwargs: Any) -> Any:
     return _build_url_handlers_owner(*args, **kwargs)
 
 
-async def dispatch_and_consume_urls(*args, **kwargs):
+async def dispatch_and_consume_urls(*args: Any, **kwargs: Any) -> Any:
     return await _dispatch_and_consume_urls_owner(*args, **kwargs)
 
 
-async def spawn_bg_task(*args, **kwargs):
+async def spawn_bg_task(*args: Any, **kwargs: Any) -> Any:
     return await _spawn_bg_task_owner(*args, **kwargs)
 
 

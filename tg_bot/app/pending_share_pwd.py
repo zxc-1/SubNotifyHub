@@ -47,7 +47,7 @@ def _pending_cleanup(*, now: int | None = None) -> None:
 
         # Cap size: keep most recent by ts
         if len(_PENDING_SHARE_PWD) > int(_PENDING_SHARE_PWD_MAX):
-            items = []
+            items: list[tuple[int, tuple[int, int]]] = []
             for k, rec in _PENDING_SHARE_PWD.items():
                 try:
                     ts = int((rec or {}).get("ts") or 0)
@@ -60,7 +60,7 @@ def _pending_cleanup(*, now: int | None = None) -> None:
                     )
                     ts = 0
                 items.append((ts, k))
-            items.sort(key=lambda x: x[0], reverse=True)
+            items.sort(key=lambda item: item[0], reverse=True)
             keep = set(k for _, k in items[: int(_PENDING_SHARE_PWD_MAX)])
             for k in list(_PENDING_SHARE_PWD.keys()):
                 if k not in keep:
@@ -290,3 +290,19 @@ def _pending_clear(chat_id: int, user_id: int) -> None:
             exc_info=True,
         )
         pass
+
+
+pending_set_async = _pending_set_async
+pending_pop_if_valid_async = _pending_pop_if_valid_async
+pending_set = _pending_set
+pending_pop_if_valid = _pending_pop_if_valid
+
+
+__all__ = [
+    "_pending_clear",
+    "_pending_clear_async",
+    "_pending_pop_if_valid",
+    "_pending_pop_if_valid_async",
+    "_pending_set",
+    "_pending_set_async",
+]

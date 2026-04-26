@@ -4,7 +4,7 @@ import asyncio
 import re
 from importlib import import_module
 from types import SimpleNamespace
-from typing import Dict, List, Optional
+from typing import Any, Dict, List, Optional
 
 from core.http import async_request_with_retry, get_http_client
 from core.logging import get_biz_logger
@@ -17,12 +17,8 @@ def _url_patterns_module():
     return import_module("tg_bot.common.url_patterns")
 
 
-def extract_hdhive_url(*args, **kwargs):
+def extract_hdhive_url(*args: Any, **kwargs: Any) -> Any:
     return _url_patterns_module().extract_hdhive_url(*args, **kwargs)
-
-
-def _parser_module():
-    return import_module("tg_bot.common.parser")
 
 
 def _parser_share_module():
@@ -33,7 +29,7 @@ def _parser_cloud115_module():
     return import_module("tg_bot.common.parser_cloud115")
 
 
-def extract_cloud115_offline_urls(*args, **kwargs):
+def extract_cloud115_offline_urls(*args: Any, **kwargs: Any) -> Any:
     return _parser_cloud115_module().extract_cloud115_offline_urls(*args, **kwargs)
 
 
@@ -48,15 +44,15 @@ def _url_classifier_module():
         return None
 
 
-def _extract_http_urls_with_context(*args, **kwargs):
+def _extract_http_urls_with_context(*args: Any, **kwargs: Any) -> Any:
     return _parser_urls_module()._extract_http_urls_with_context(*args, **kwargs)
 
 
-def resolve_page_share_urls(*args, **kwargs):
+def resolve_page_share_urls(*args: Any, **kwargs: Any) -> Any:
     return _parser_share_module().resolve_page_share_urls(*args, **kwargs)
 
 
-def normalize_share_url_set(*args, **kwargs):
+def normalize_share_url_set(*args: Any, **kwargs: Any) -> Any:
     return _parser_share_module().normalize_share_url_set(*args, **kwargs)
 
 
@@ -97,26 +93,6 @@ async def _resolve_telegra_share_urls(urls: List[str]) -> tuple[List[str], List[
         "client_error": 0,
         "suspect_offline": 0,
     }
-
-    def _extract_href_links(html: str) -> list[str]:
-        import html as _html
-
-        try:
-            hrefs = re.findall(r"(?is)href\s*=\s*[\"']([^\"']+)[\"']", html or "") or []
-            out2: list[str] = []
-            for h in hrefs:
-                hs = _html.unescape(str(h or "").strip())
-                if hs:
-                    out2.append(hs)
-            return out2
-        except Exception:
-            biz.detail(
-                "ℹ️ [URL解析]提取 href 链接失败：无法从 HTML 中提取超链接。"
-                "可能原因：HTML 格式异常、正则表达式错误、或 HTML 反转义失败。"
-                "影响：部分链接可能无法被识别,返回空列表",
-                exc_info=True,
-            )
-            return []
 
     def _html_to_text(html: str) -> str:
         import html as _html

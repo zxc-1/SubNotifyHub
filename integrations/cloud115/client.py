@@ -28,15 +28,23 @@ log = logger  # 兼容旧代码中使用 log 的地方
 #   - 任务列表：lixian.115.com/lixian/?ac=task_lists
 # -----------------------------------------------------------------------------
 
+_p115_import_error: Exception | None = None
+P115Client: Any | None = None
+check_response: Any | None = None
+
 try:
     # p115client 需要 Python >= 3.12
-    from p115client import P115Client, check_response  # type: ignore
+    from p115client import (
+        P115Client as _ImportedP115Client,
+    )
+    from p115client import (
+        check_response as _imported_check_response,
+    )
+
+    P115Client = _ImportedP115Client
+    check_response = _imported_check_response
 except Exception as e:  # pragma: no cover
-    P115Client = None  # type: ignore
-    check_response = None  # type: ignore
-    _IMPORT_ERROR = e
-else:
-    _IMPORT_ERROR = None
+    _p115_import_error = e
 
 
 @dataclass
@@ -56,7 +64,7 @@ class _Cloud115RateLimitState:
 _DOWNPATH_CACHE: Dict[str, Tuple[float, List[Dict[str, Any]]]] = {}
 # Directory listing cache (folders only). Keeps the dir-browser responsive and reduces
 # repeated fs_list calls when users quickly navigate back/forth.
-_FSLIST_CACHE: Dict[tuple, Tuple[float, Dict[str, Any]]] = {}
+_FSLIST_CACHE: Dict[tuple[str, int, int], Tuple[float, Dict[str, Any]]] = {}
 _FSLIST_CACHE_TTL_SEC = env_float("CLOUD115_FSLIST_CACHE_TTL_SEC", 15.0, min_value=0.0, max_value=3600.0)
 _FSLIST_RETRY = env_int("CLOUD115_FSLIST_RETRY", 2, min_value=0, max_value=10)  # retries (in addition to first attempt)
 _FSLIST_CACHE_MAX = env_int("CLOUD115_FSLIST_CACHE_MAX", 512, min_value=64, max_value=4096)
@@ -95,11 +103,19 @@ async def _cloud115_rate_limit() -> None:
         state.last_req_ts = time.time()
 
 
+async def cloud115_rate_limit() -> None:
+    await _cloud115_rate_limit()
+
+
 def _looks_like_html(text: str | None) -> bool:
     if not text:
         return False
     t = text.strip().lower()
     return t.startswith("<!doctype") or t.startswith("<html") or ("text/html" in t)
+
+
+def looks_like_html(text: str | None) -> bool:
+    return _looks_like_html(text)
 
 
 def _raise_115_risk_control(status: int, detail: str = "") -> None:
@@ -111,6 +127,10 @@ def _raise_115_risk_control(status: int, detail: str = "") -> None:
         msg += f" {detail}"
     msg += " 建议：更新 115 Cookie/CK，降低扫描频率（CLOUD115_MIN_INTERVAL_MS），或更换网络/IP（机房 IP 很容易被限）。"
     raise ExternalServiceError(msg)
+
+
+def raise_115_risk_control(status: int, detail: str = "") -> None:
+    _raise_115_risk_control(status, detail)
 
 
 def _prune_fslist_cache(now: float | None = None) -> None:
@@ -146,15 +166,16 @@ def _prune_fslist_cache(now: float | None = None) -> None:
     if maxn > 0 and len(_FSLIST_CACHE) > maxn:
         items = sorted(_FSLIST_CACHE.items(), key=lambda kv: float(kv[1][0] or 0.0))
         drop = max(1, len(items) - maxn)
-        for k, _v in items[:drop]:
+        for k, _entry in items[:drop]:
             _FSLIST_CACHE.pop(k, None)
+
+
+def prune_fslist_cache(now: float | None = None) -> None:
+    _prune_fslist_cache(now=now)
 
 
 def _is_retryable_fs_list_error(exc: Exception) -> bool:
     """Whether fs_list should be retried for this exception."""
-    if exc is None:
-        return False
-
     # Common transient classes
     if isinstance(exc, (TimeoutError, asyncio.TimeoutError, ConnectionError, OSError)):
         return True
@@ -232,9 +253,9 @@ def _cookie_to_str(cookie: Union[str, Dict[str, str], List[Tuple[str, str]], Non
     if isinstance(cookie, str):
         return _normalize_cookie_str(cookie)
     if isinstance(cookie, dict):
-        return _normalize_cookie_str(";".join([f"{k}={v}" for k, v in cookie.items() if k and v is not None]))
+        return _normalize_cookie_str(";".join([f"{k}={v}" for k, v in cookie.items() if k]))
     # list[tuple]
-    return _normalize_cookie_str(";".join([f"{k}={v}" for k, v in cookie if k and v is not None]))
+    return _normalize_cookie_str(";".join([f"{k}={v}" for k, v in cookie if k]))
 
 
 def _normalize_cookie_str(cookie_str: str) -> str:
@@ -269,6 +290,10 @@ def _cookie_cache_key(cookie_str: str) -> str:
         return str(abs(hash(s)))
 
 
+def cookie_cache_key(cookie_str: str) -> str:
+    return _cookie_cache_key(cookie_str)
+
+
 class Cloud115Client:
     """115 客户端（SDK 版）
 
@@ -277,7 +302,7 @@ class Cloud115Client:
 
     def __init__(self, cookie: Union[str, Dict[str, str]], timeout: float = 30.0):
         if P115Client is None:  # pragma: no cover
-            raise ConfigurationError(f"p115client 未安装或导入失败：{_IMPORT_ERROR!r}")
+            raise ConfigurationError(f"p115client 未安装或导入失败：{_p115_import_error!r}")
 
         self.cookie_str = _cookie_to_str(cookie)
         self.timeout = float(timeout)
@@ -289,7 +314,7 @@ class Cloud115Client:
         # 115 Web API 的分页字段在不同版本/端可能有差异；仅在首次 files 列表请求时打印一次样本便于排障。
         self._logged_files_paging = False
 
-    async def _await_with_timeout(self, coro, *, action: str):
+    async def _await_with_timeout(self, coro: asyncio.Future[Any] | asyncio.Task[Any] | Any, *, action: str) -> Any:
         from integrations import cloud115_transport
 
         return await cloud115_transport.await_with_timeout(self, coro, action=action)

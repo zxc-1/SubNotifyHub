@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from pathlib import Path
 
 import pytest
@@ -88,3 +89,44 @@ async def test_notifier_worker_runtime_flow_retries_then_succeeds_without_webhoo
 
     assert attempts == ["202", "202"]
     assert not list((tmp_path / "deadletters").glob("*.json"))
+
+
+@pytest.mark.asyncio
+async def test_notifier_worker_runtime_flow_writes_runtime_policy_fields_to_deadletter(monkeypatch, tmp_path: Path) -> None:
+    handled_event = asyncio.Event()
+
+    async def broken_handler(payload: dict) -> None:
+        del payload
+        handled_event.set()
+        raise RetryableNotifyError("simulated permanent delivery failure")
+
+    monkeypatch.setenv("NOTIFIER_WORKER_CONCURRENCY", "1")
+    monkeypatch.setenv("NOTIFIER_MAX_QUEUE_SIZE", "10")
+    monkeypatch.setenv("NOTIFIER_ENQUEUE_TIMEOUT", "0")
+    monkeypatch.setenv("NOTIFIER_MAX_RETRY", "0")
+    monkeypatch.setenv("NOTIFIER_RETRY_BACKOFF_BASE", "0.01")
+    monkeypatch.setenv("NOTIFIER_RETRY_BACKOFF_MAX_SEC", "0.01")
+    monkeypatch.setenv("NOTIFIER_RETRY_JITTER_RATIO", "0")
+    monkeypatch.setenv("NOTIFIER_DEADLETTER_DIR", str(tmp_path / "deadletters"))
+    reload_settings()
+
+    worker = NotificationWorker(handler=broken_handler)
+    await worker.start()
+
+    enqueue_result = await worker.enqueue(_sample_payload("303"))
+    assert enqueue_result.ok is True
+    assert enqueue_result.status == EnqueueStatus.OK
+
+    await asyncio.wait_for(handled_event.wait(), timeout=1.5)
+    await asyncio.sleep(0.2)
+    await worker.stop()
+
+    deadletters = list((tmp_path / "deadletters").glob("*.jsonl"))
+    assert deadletters
+    record = json.loads(deadletters[0].read_text(encoding="utf-8").splitlines()[-1])
+    assert record["reason"] == "max_retries_exceeded"
+    assert record["error_code"] == "worker.notify.delivery_failed"
+    assert record["error_category"] == "integration"
+    assert record["error_class"] == "真故障异常"
+    assert record["handling_semantics"] == "fail-fast"
+    assert record["failure_stage"] == "notifier_worker"

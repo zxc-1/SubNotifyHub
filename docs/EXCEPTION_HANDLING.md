@@ -20,6 +20,21 @@
 
 另外，`core/exceptions/policy.py` 现在承担“异常 error_code -> runtime policy 明细”的代码级 registry façade：它复用上面的全局矩阵，同时把当前 live HTTP / DB boundary 已经使用的 `error_code` 收口成可查询的 registry row，供 contract、日志字段对齐和后续 API envelope 复用。别再到处手抄 `error_class / handling_semantics / failure_stage` 了，那玩意儿抄着抄着就飘。
 
+`2026-04-25` 这轮收尾后，registry 不再只覆盖 HTTP / DB boundary 和 taxonomy 行，以下 5 条关键链路的真实失败出口也已经接入统一 runtime policy 真相源：
+
+- `cfg.plugin.required_failed`
+  必需 plugin import / router include / bootstrap fail-fast 出口
+- `share.entry.runtime_failed`
+  TG 分享入口公开链路里的未捕获运行时失败
+- `crawler.job.runtime_failed`
+  crawler `run_once` 主循环里 job 执行失败并进入 retry/backoff
+- `worker.notify.delivery_failed`
+  notifier worker 最终 deadletter / max retry exceeded 出口
+- `forward.bridge.subscribe_task_failed`
+  forward bridge 订阅后台任务调度失败的 HTTP 回执边界
+
+一句话记住：现在这些链路的真实出口已经会直接消费 `core/exceptions/policy.py`，不再只是 contract 里写个名字、生产里继续打裸 `error=str(e)`。
+
 ### 异常三分法与三档策略
 
 这轮治理把“这是什么锅”和“这锅怎么处理”拆成两层：

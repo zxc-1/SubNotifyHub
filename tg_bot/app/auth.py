@@ -85,3 +85,15 @@ def _is_authorized(*, user_id: int, chat_type: str, chat_id: int) -> tuple[bool,
             return (False, allowed_ids)
 
     return (True, allowed_ids)
+
+
+normalize_allowed_user_ids = _normalize_allowed_user_ids
+is_authorized = _is_authorized
+
+
+__all__ = [
+    "is_authorized",
+    "normalize_allowed_user_ids",
+    "_is_authorized",
+    "_normalize_allowed_user_ids",
+]

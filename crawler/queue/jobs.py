@@ -168,7 +168,31 @@ async def mark_heartbeat(
     await pool.execute(sql, job_id, progress_done, progress_total)
 
 
-async def mark_failed(pool: SQLitePool, job_id: str, *, attempt: int, next_delay_sec: int, error: str) -> None:
+async def mark_failed(
+    pool: SQLitePool,
+    job_id: str,
+    *,
+    attempt: int,
+    next_delay_sec: int,
+    error: str,
+    error_code: str | None = None,
+    error_category: str | None = None,
+    error_class: str | None = None,
+    handling_semantics: str | None = None,
+    failure_stage: str | None = None,
+) -> None:
+    detail = str(error)[:4000]
+    runtime_bits = [
+        f"error_code={error_code}" if error_code else "",
+        f"error_category={error_category}" if error_category else "",
+        f"error_class={error_class}" if error_class else "",
+        f"handling_semantics={handling_semantics}" if handling_semantics else "",
+        f"failure_stage={failure_stage}" if failure_stage else "",
+    ]
+    runtime_tail = " ".join(bit for bit in runtime_bits if bit)
+    if runtime_tail:
+        detail = f"{detail} | {runtime_tail}"[:4000]
+
     sql = """
     UPDATE crawler.crawler_jobs
     SET attempt=attempt+1,
@@ -181,4 +205,4 @@ async def mark_failed(pool: SQLitePool, job_id: str, *, attempt: int, next_delay
         last_error=$3
     WHERE id=$1;
     """
-    await pool.execute(sql, job_id, int(next_delay_sec), str(error)[:4000])
+    await pool.execute(sql, job_id, int(next_delay_sec), detail)

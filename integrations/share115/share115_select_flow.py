@@ -8,20 +8,22 @@ from core.suppress import safe_hash8
 from .share115_errors import Share115Error, classify_share115_error
 from .share115_extract import extract_share_title
 from .share115_resolve import (
-    _RESOLVE_CACHE,
-    _cache_resolve_result,
-    _compute_root_sig,
-    _fallback_hint_result,
-    _folder_result,
-    _load_persistent_cache_hit,
-    _log_root_snapshot,
-    _maybe_heal_single_root_dir,
-    _prioritize_root_dirs,
-    _resolve_cache_keys,
-    _root_video_result,
-    _run_bfs_scan,
-    _snap_paged_files,
+    RESOLVE_CACHE,
     biz,
+)
+from .share115_resolve_helpers import (
+    cache_resolve_result,
+    compute_root_sig,
+    fallback_hint_result,
+    folder_result,
+    load_persistent_cache_hit,
+    log_root_snapshot,
+    maybe_heal_single_root_dir,
+    prioritize_root_dirs,
+    resolve_cache_keys,
+    root_video_result,
+    run_bfs_scan,
+    snap_paged_files,
 )
 
 
@@ -89,20 +91,20 @@ async def resolve_best_video_for_share(client, **kwargs):
         max_depth=max_depth,
         max_dir_scans=max_dir_scans,
     ):
-        mem_key, persistent_key = _resolve_cache_keys(
+        mem_key, persistent_key = resolve_cache_keys(
             share_code=share_code,
             receive_code=receive_code,
             max_depth=max_depth,
             max_dir_scans=max_dir_scans,
         )
         biz.step("检查缓存", i=1, total=5, cache="mem")
-        cached = _RESOLVE_CACHE.get(mem_key)
+        cached = RESOLVE_CACHE.get(mem_key)
         if isinstance(cached, dict) and cached.get("ok") is not None:
             biz.ok("命中内存缓存", ok=bool(cached.get("ok")), 原因=str(cached.get("reason") or ""))
             payload = dict(cached)
         else:
             try:
-                raw_payload, root_files, root_paging = await _snap_paged_files(
+                raw_payload, root_files, root_paging = await snap_paged_files(
                     client,
                     share_code=share_code,
                     receive_code=receive_code,
@@ -111,7 +113,7 @@ async def resolve_best_video_for_share(client, **kwargs):
             except Exception as exc:
                 if isinstance(exc, Share115Error):
                     classified = classify_share115_error(exc)
-                    payload = await _cache_resolve_result(
+                    payload = await cache_resolve_result(
                         {
                             "ok": False,
                             "reason": f"snap_root_failed:{classified.get('reason_code')}",
@@ -125,7 +127,7 @@ async def resolve_best_video_for_share(client, **kwargs):
                         ttl=5,
                     )
                 else:
-                    payload = await _cache_resolve_result(
+                    payload = await cache_resolve_result(
                         {"ok": False, "reason": f"snap_root_failed:{exc}", "video_count_scope": "unknown"},
                         mem_key=mem_key,
                         persistent_key=persistent_key,
@@ -134,45 +136,45 @@ async def resolve_best_video_for_share(client, **kwargs):
                     )
             else:
                 share_title = extract_share_title(raw_payload)
-                root_files = await _maybe_heal_single_root_dir(
+                root_files = await maybe_heal_single_root_dir(
                     client,
                     share_code=share_code,
                     receive_code=receive_code,
                     root_files=root_files,
                 )
-                root_sig = _compute_root_sig(root_files)
-                persistent_hit = await _load_persistent_cache_hit(
+                root_sig = compute_root_sig(root_files)
+                persistent_hit = await load_persistent_cache_hit(
                     persistent_key=persistent_key,
                     root_sig=root_sig,
                 )
                 if persistent_hit:
-                    payload = await _cache_resolve_result(
+                    payload = await cache_resolve_result(
                         persistent_hit,
                         mem_key=mem_key,
                         persistent_key=persistent_key,
                         root_sig=root_sig,
                     )
                 else:
-                    _log_root_snapshot(
+                    log_root_snapshot(
                         payload=raw_payload,
                         root_files=root_files,
                         share_title=share_title,
                     )
-                    root_result = _root_video_result(
+                    root_result = root_video_result(
                         root_files=root_files,
                         root_paging=root_paging,
                         share_title=share_title,
                     )
                     if root_result:
-                        payload = await _cache_resolve_result(
+                        payload = await cache_resolve_result(
                             root_result,
                             mem_key=mem_key,
                             persistent_key=persistent_key,
                             root_sig=root_sig,
                         )
                     else:
-                        dirs = _prioritize_root_dirs(root_files)
-                        best_found = await _run_bfs_scan(
+                        dirs = prioritize_root_dirs(root_files)
+                        best_found = await run_bfs_scan(
                             client,
                             share_code=share_code,
                             receive_code=receive_code,
@@ -181,26 +183,26 @@ async def resolve_best_video_for_share(client, **kwargs):
                             dirs=dirs,
                         )
                         if best_found:
-                            payload = await _cache_resolve_result(
-                                _folder_result(best_found=best_found, share_title=share_title),
+                            payload = await cache_resolve_result(
+                                folder_result(best_found=best_found, share_title=share_title),
                                 mem_key=mem_key,
                                 persistent_key=persistent_key,
                                 root_sig=root_sig,
                             )
                         else:
-                            fallback_result = _fallback_hint_result(
+                            fallback_result = fallback_hint_result(
                                 share_title=share_title,
                                 dirs=dirs,
                             )
                             if fallback_result:
-                                payload = await _cache_resolve_result(
+                                payload = await cache_resolve_result(
                                     fallback_result,
                                     mem_key=mem_key,
                                     persistent_key=persistent_key,
                                     root_sig=root_sig,
                                 )
                             else:
-                                payload = await _cache_resolve_result(
+                                payload = await cache_resolve_result(
                                     {"ok": False, "reason": "no_video_found", "video_count_scope": "unknown"},
                                     mem_key=mem_key,
                                     persistent_key=persistent_key,

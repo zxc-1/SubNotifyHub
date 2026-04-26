@@ -4,6 +4,8 @@ import asyncio
 import time
 from typing import Any, List, Optional
 
+from core.exceptions.policy import runtime_policy_log_kwargs
+from core.exceptions.runtime_template import attach_runtime_policy_details
 from core.logging import get_biz_logger, set_kind, set_trace_id
 from core.task_registry import create_task_logged
 from notifier.worker_deadletter import write_deadletter_async
@@ -318,6 +320,7 @@ class NotificationWorker:
         attempts: int,
         category: str,
     ) -> None:
+        exc = attach_runtime_policy_details(exc, **runtime_policy_log_kwargs("worker.notify.delivery_failed", trace_id=trace_id))
         try:
             envelope = self._ensure_task_envelope(env, payload, trace_id=trace_id, kind=kind, attempts=attempts)
             await write_deadletter_async(reason="handler_non_retryable", env=envelope, exc=exc)
@@ -325,12 +328,14 @@ class NotificationWorker:
                 "⚠️ 不重试并写入死信：错误类型不可重试，任务已写入死信文件。建议修复问题后重放死信。",
                 原因="handler_non_retryable",
                 category=category,
+                **runtime_policy_log_kwargs("worker.notify.delivery_failed", trace_id=trace_id),
             )
         except (OSError, RuntimeError):
             biz.warn(
                 "⚠️ 不重试但写死信失败：无法写入死信文件，任务可能丢失。建议检查死信目录权限/磁盘空间。",
                 原因="handler_non_retryable",
                 category=category,
+                **runtime_policy_log_kwargs("worker.notify.delivery_failed", trace_id=trace_id),
             )
         metrics.inc("notify_failed_permanent")
 
@@ -398,6 +403,7 @@ class NotificationWorker:
         max_attempts: int,
     ) -> None:
         metrics.inc("notify_failed_permanent")
+        exc = attach_runtime_policy_details(exc, **runtime_policy_log_kwargs("worker.notify.delivery_failed", trace_id=trace_id))
         try:
             envelope = self._ensure_task_envelope(env, payload, trace_id=trace_id, kind=kind, attempts=attempts)
             await write_deadletter_async(reason="max_retries_exceeded", env=envelope, exc=exc)
@@ -406,6 +412,7 @@ class NotificationWorker:
                 stage="handler_retry",
                 reason="max_retries_exceeded",
                 max_attempts=max_attempts,
+                **runtime_policy_log_kwargs("worker.notify.delivery_failed", trace_id=trace_id),
             )
         except (OSError, RuntimeError):
             biz.warn(
@@ -413,6 +420,7 @@ class NotificationWorker:
                 stage="handler_retry",
                 reason="max_retries_exceeded_deadletter_write_failed",
                 max_attempts=max_attempts,
+                **runtime_policy_log_kwargs("worker.notify.delivery_failed", trace_id=trace_id),
             )
 
     async def _handle_handler_failure(
@@ -435,6 +443,7 @@ class NotificationWorker:
             category=category,
             attempts=attempts,
             max_attempts=max_attempts,
+            **runtime_policy_log_kwargs("worker.notify.delivery_failed", trace_id=trace_id),
         )
         biz.step(
             "重试/死信策略",

@@ -238,7 +238,7 @@ def _make_decision_policy_module(decision_ports_module: ModuleType) -> ModuleTyp
     module._infer_year_from_title = lambda _title: None
     module._is_collision_risky = lambda _text: (False, 0)
     module._maybe_apply_strong_eq = lambda **_kwargs: False
-    module._maybe_enable_weak_single_auto_subscribe = lambda **kwargs: ((not kwargs["ok_pick"]) and kwargs["ui_n"] == 1 and kwargs["ev_level"] >= 1)
+    module._maybe_enable_weak_single_auto_subscribe = lambda **kwargs: (not kwargs["ok_pick"]) and kwargs["ui_n"] == 1 and kwargs["ev_level"] >= 1
     module._maybe_fill_top_year_and_repick = _decision_policy_identity_async
     module._maybe_rescore_top_candidates = _decision_policy_rescore_async
     module._mk_scored_candidates = lambda cands_all: cands_all
@@ -391,13 +391,11 @@ def _load_decide_with_stale_decision_rules_alias(monkeypatch) -> ModuleType:
         return marker_upgrade
 
     live_decision_rules._single_candidate_auto_upgrade = _single_candidate_auto_upgrade
-    live_decision_rules._episode_aware_fastpass = lambda **kwargs: (kwargs["used_season"] == 1 and kwargs["ev_level"] >= 2 and not kwargs["count_mismatch"])
+    live_decision_rules._episode_aware_fastpass = lambda **kwargs: kwargs["used_season"] == 1 and kwargs["ev_level"] >= 2 and not kwargs["count_mismatch"]
     live_decision_rules._empty_decision_result = lambda cands_all: {"empty": len(cands_all or [])}
     live_decision_rules._mk_scored_candidates = lambda cands_all: [("scored", len(cands_all or []))]
-    live_decision_rules._maybe_apply_strong_eq = lambda **kwargs: (kwargs["ev_level"] >= 2 and kwargs["ui_n"] == 1 and bool(kwargs["cands_all"]))
-    live_decision_rules._maybe_enable_weak_single_auto_subscribe = lambda **kwargs: (
-        (not kwargs["ok_pick"]) and kwargs["ui_n"] == 1 and kwargs["ev_level"] >= 1
-    )
+    live_decision_rules._maybe_apply_strong_eq = lambda **kwargs: kwargs["ev_level"] >= 2 and kwargs["ui_n"] == 1 and bool(kwargs["cands_all"])
+    live_decision_rules._maybe_enable_weak_single_auto_subscribe = lambda **kwargs: (not kwargs["ok_pick"]) and kwargs["ui_n"] == 1 and kwargs["ev_level"] >= 1
     live_decision_rules._pick_auto_candidate = lambda **kwargs: {"picked": len(kwargs["cands_all"]), "ok_pick": kwargs["ok_pick"]}
     live_decision_rules._ui_candidate_count = lambda cands_show_count, cands_all: 99 if cands_show_count is None else cands_show_count + len(cands_all or [])
     live_decision_rules._apply_auto_strength_rules = lambda **kwargs: f"strength::{kwargs['ok_pick']}::{kwargs['strong_eq']}"

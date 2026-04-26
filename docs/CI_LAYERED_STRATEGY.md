@@ -239,6 +239,8 @@
 - `tests/unit/test_dedup_scan_store_pr8.py`
   - 锁定 `scan_results` 的显式列迁移、旧库自动回填、幂等初始化。
   - 锁定 `get_stats / get_cleanable_results` 不再走 `json_extract(summary_json, ...)`。
+- `tests/contract/test_governance_phase_d_contract.py`
+  - 锁定 Phase D 治理台账、模块结构文档与本文件对齐，不让锁门要求悄悄掉链子。
 - dedup governance contract bundle：锁定治理台账、模块结构文档与本文件三者对 Phase D 规则的同步描述。
   - 由 `tests/contract/test_governance_phase_d_contract.py` 挂入现有 `tests/contract` 流程，不额外新增平行 CI。
   - 锁定 `docs/GOVERNANCE_LEDGER.md`、`docs/MODULE_STRUCTURE.md`、本文件三者对 Phase D 规则的同步描述。

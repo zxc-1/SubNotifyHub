@@ -8,7 +8,7 @@ from core.metrics import metrics
 from ports.settings_provider import get_settings
 from ports.tg_bot_api import tg_edit_message, tg_edit_message_kb, tg_send_message, tg_send_message_ret
 from settings.urls import URLCategory, get_url
-from tg_bot.app.auth import _normalize_allowed_user_ids as normalize_allowed_user_ids
+from tg_bot.app.auth import normalize_allowed_user_ids
 from tg_bot.app.command_router import handle_command
 from tg_bot.app.dispatch_audit import emit_message_audit_logs, tg_audit_max_len, tg_audit_trim
 from tg_bot.app.dispatch_text_enrichment import enrich_message_text
@@ -202,8 +202,8 @@ async def _download_tg_file_bytes(*, file_id: str, settings: Any) -> bytes | Non
         return None
 
 
-def _document_payload(msg: dict) -> tuple[str, str, int] | None:
-    document = msg.get("document") if isinstance(msg, dict) else None
+def _document_payload(msg: dict[str, Any]) -> tuple[str, str, int] | None:
+    document = msg.get("document")
     if not (isinstance(document, dict) and bool(document.get("file_id"))):
         return None
     file_id = str(document.get("file_id") or "").strip()
@@ -330,7 +330,7 @@ async def _finalize_document_parse(
     return True
 
 
-def normalize_message_or_edited_message(update: dict) -> dict | None:
+def normalize_message_or_edited_message(update: dict[str, Any]) -> dict[str, Any] | None:
     message = update.get("message")
     if isinstance(message, dict):
         return message
@@ -361,7 +361,7 @@ async def authorize_message_user(*, chat_id: int, user_id: int, chat_type: str, 
     return False
 
 
-async def _handle_document_message(*, msg: dict, text: str, chat_id: int, user_id: int, settings: Any) -> bool:
+async def _handle_document_message(*, msg: dict[str, Any], text: str, chat_id: int, user_id: int, settings: Any) -> bool:
     payload = _document_payload(msg)
     if payload is None:
         return False
@@ -424,7 +424,7 @@ def _build_pending_rule_context(
     return {
         "chat_id": chat_id,
         "user_id": user_id,
-        "owner_id": int(pending.get("owner_chat_id") or hotlist_ui_pages._owner_chat_id(chat_id)),
+        "owner_id": int(pending.get("owner_chat_id") or hotlist_ui_pages.owner_chat_id(chat_id)),
         "list_key": list_key,
         "list_url": str(pending.get("list_url") or "").strip() or canonical_list_url(list_key),
         "chat_type": str(pending.get("chat_type") or chat_type),
@@ -461,7 +461,7 @@ def _delete_pending_rule_input_best_effort(*, chat_id: int, user_id: int) -> Non
 async def _render_pending_rule_panel(*, hotlist_ui_pages: Any, context: dict[str, Any], page: str) -> None:
     if not _should_render_pending_rule_panel(context):
         return
-    await hotlist_ui_pages._render_rules_panel_in_message(
+    await hotlist_ui_pages.render_rules_panel_in_message(
         chat_id=context["chat_id"],
         user_id=context["user_id"],
         chat_type=context["chat_type"],
@@ -502,8 +502,7 @@ def _load_pending_rule_subscription(*, owner_id: int, list_key: str, get_subscri
 
 
 def _load_pending_rule_rules(*, subscription: dict[str, Any], read_auto_rules: Any) -> dict[str, Any]:
-    sub = subscription
-    filters = (sub or {}).get("filters") if isinstance(sub, dict) else {}
+    filters = subscription.get("filters") or {}
     if not isinstance(filters, dict):
         filters = {}
     rules = read_auto_rules(filters) or {}
@@ -640,7 +639,7 @@ async def _handle_pending_rule_input(*, text: str, chat_id: int, user_id: int, c
         return await _handle_pending_rule_failure(chat_id=chat_id, user_id=user_id)
 
 
-async def dispatch_message_payload(*, msg: dict, text: str, chat_id: int, user_id: int, chat_type: str, update_id: str) -> None:
+async def dispatch_message_payload(*, msg: dict[str, Any], text: str, chat_id: int, user_id: int, chat_type: str, update_id: str) -> None:
     parsed = parse_incoming_message(text)
     kind = _parsed_get(parsed, "kind")
     max_len = tg_audit_max_len()
@@ -723,7 +722,7 @@ async def dispatch_message_payload(*, msg: dict, text: str, chat_id: int, user_i
     )
 
 
-async def process_message_update(*, update: dict, ctx: UpdateContext) -> None:
+async def process_message_update(*, update: dict[str, Any], ctx: UpdateContext) -> None:
     try:
         biz.step("Telegram 消息：开始解析 message/edited_message 并分发到命令/文本/附件处理。无需操作。", tg_update_id=ctx.update_id or None)
     except (RuntimeError, ValueError) as exc:
@@ -736,7 +735,7 @@ async def process_message_update(*, update: dict, ctx: UpdateContext) -> None:
         biz.warn_once("⚠️ 记录消息指标失败。建议：如需排查请查看 traceback；必要时可设置 BIZ_DETAIL=1 输出更多调试细节。", exc=exc)
 
     msg = normalize_message_or_edited_message(update)
-    if not isinstance(msg, dict):
+    if msg is None:
         return
 
     chat = msg.get("chat") or {}
@@ -761,7 +760,7 @@ async def process_message_update(*, update: dict, ctx: UpdateContext) -> None:
             exc_info=True,
         )
 
-    document = msg.get("document") if isinstance(msg, dict) else None
+    document = msg.get("document")
     has_doc = isinstance(document, dict) and bool(document.get("file_id"))
     if (not text) and (not has_doc):
         return

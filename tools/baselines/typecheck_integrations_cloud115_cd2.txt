@@ -1,32 +1,6 @@
 {
   "cluster": "cloud115_cd2",
-  "fingerprints": [
-    {
-      "code": "assignment",
-      "message": "Incompatible types in assignment (expression has type \"str | None\", variable has type \"str\")",
-      "path": "integrations/cd2_offline_flow.py"
-    },
-    {
-      "code": "unused-ignore",
-      "message": "Unused \"type: ignore\" comment",
-      "path": "integrations/cd2_offline_flow.py"
-    },
-    {
-      "code": "assignment",
-      "message": "Incompatible types in assignment (expression has type \"None\", variable has type \"Exception\")",
-      "path": "integrations/cloud115/client.py"
-    },
-    {
-      "code": "assignment",
-      "message": "Incompatible types in assignment (expression has type \"tuple[float, dict[str, Any]]\", variable has type \"dict[str, Any]\")",
-      "path": "integrations/cloud115/client.py"
-    },
-    {
-      "code": "unused-ignore",
-      "message": "Unused \"type: ignore\" comment",
-      "path": "integrations/cloud115/client.py"
-    }
-  ],
+  "fingerprints": [],
   "phase": "phase3",
   "scope": [
     "integrations/cloud115/client.py",

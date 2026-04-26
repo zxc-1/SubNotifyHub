@@ -14,6 +14,7 @@ from ports.stores import get_kv_store_async as _get_kv_store_async
 from . import share115_resolve_helpers
 
 biz = share115_resolve_helpers.biz
+RESOLVE_CACHE = share115_resolve_helpers.RESOLVE_CACHE
 _RESOLVE_CACHE = share115_resolve_helpers._RESOLVE_CACHE
 
 __all__ = ["resolve_best_video_for_share"]

@@ -1,52 +1,6 @@
 {
   "cluster": "tmdb_match",
-  "fingerprints": [
-    {
-      "code": "arg-type",
-      "message": "Argument 1 to \"async_request_with_retry\" has incompatible type \"str\"; expected \"AsyncClient | None\"",
-      "path": "integrations/tmdb_match/client.py"
-    },
-    {
-      "code": "arg-type",
-      "message": "Argument 1 to \"float\" has incompatible type \"Any | None\"; expected \"str | Buffer | SupportsFloat | SupportsIndex\"",
-      "path": "integrations/tmdb_match/client.py"
-    },
-    {
-      "code": "arg-type",
-      "message": "Argument 1 to \"int\" has incompatible type \"Any | None\"; expected \"str | Buffer | SupportsInt | SupportsIndex | SupportsTrunc\"",
-      "path": "integrations/tmdb_match/client.py"
-    },
-    {
-      "code": "arg-type",
-      "message": "Argument 1 to \"log_fetch\" has incompatible type \"BizLogger\"; expected \"Logger\"",
-      "path": "integrations/tmdb_match/client.py"
-    },
-    {
-      "code": "call-arg",
-      "message": "Missing positional arguments \"method\", \"url\" in call to \"async_request_with_retry\"",
-      "path": "integrations/tmdb_match/client.py"
-    },
-    {
-      "code": "call-overload",
-      "message": "No overload variant of \"int\" matches argument type \"object\"",
-      "path": "integrations/tmdb_match/client.py"
-    },
-    {
-      "code": "arg-type",
-      "message": "Argument 1 to \"float\" has incompatible type \"Any | None\"; expected \"str | Buffer | SupportsFloat | SupportsIndex\"",
-      "path": "integrations/tmdb_match/search.py"
-    },
-    {
-      "code": "arg-type",
-      "message": "Argument 1 to \"int\" has incompatible type \"Any | None\"; expected \"str | Buffer | SupportsInt | SupportsIndex | SupportsTrunc\"",
-      "path": "integrations/tmdb_match/search.py"
-    },
-    {
-      "code": "func-returns-value",
-      "message": "\"add\" of \"set\" does not return a value (it only ever returns None)",
-      "path": "integrations/tmdb_match/search.py"
-    }
-  ],
+  "fingerprints": [],
   "phase": "phase3",
   "scope": [
     "integrations/tmdb_match/client.py",

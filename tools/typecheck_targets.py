@@ -34,6 +34,8 @@ PHASE3_CLUSTER_TARGETS: dict[str, tuple[str, ...]] = {
     ),
 }
 
+PHASE3_COMPLETED_CLUSTERS: tuple[str, ...] = ("runtime_config", "cloud115_cd2", "share115", "tmdb_match")
+
 BASELINE_FILE_MAP: dict[tuple[str, str | None], str] = {
     ("phase1", None): "tools/baselines/typecheck_tg_bot_app.txt",
     ("phase2", None): "tools/baselines/typecheck_share_resolver.txt",
@@ -41,6 +43,10 @@ BASELINE_FILE_MAP: dict[tuple[str, str | None], str] = {
     ("phase3", "cloud115_cd2"): "tools/baselines/typecheck_integrations_cloud115_cd2.txt",
     ("phase3", "share115"): "tools/baselines/typecheck_integrations_share115.txt",
     ("phase3", "tmdb_match"): "tools/baselines/typecheck_integrations_tmdb_match.txt",
+}
+
+PYRIGHT_BASELINE_FILE_MAP: dict[tuple[str, str | None], str] = {
+    ("phase2", None): "tools/baselines/pyright_share_resolver.txt",
 }
 
 LANE_PHASE_PROMOTIONS: dict[str, tuple[str, ...]] = {
@@ -58,9 +64,13 @@ def phase3_cluster_names() -> tuple[str, ...]:
     return tuple(PHASE3_CLUSTER_TARGETS)
 
 
+def completed_phase3_cluster_names() -> tuple[str, ...]:
+    return tuple(cluster for cluster in PHASE3_COMPLETED_CLUSTERS if cluster in PHASE3_CLUSTER_TARGETS)
+
+
 def promoted_phase3_clusters(lane: str) -> tuple[str, ...]:
     if "phase3" in LANE_PHASE_PROMOTIONS.get(lane, ()):
-        return phase3_cluster_names()
+        return completed_phase3_cluster_names()
     return ()
 
 
@@ -106,6 +116,14 @@ def baseline_path(phase: str, *, cluster: str | None = None) -> Path:
         return Path(BASELINE_FILE_MAP[(phase, cluster)])
     except KeyError as exc:
         raise ValueError(f"未声明 baseline 路径: phase={phase!r}, cluster={cluster!r}") from exc
+
+
+def pyright_baseline_path(phase: str, *, cluster: str | None = None) -> Path:
+    cluster = _require_cluster(phase, cluster)
+    try:
+        return Path(PYRIGHT_BASELINE_FILE_MAP[(phase, cluster)])
+    except KeyError as exc:
+        raise ValueError(f"未声明 pyright baseline 路径: phase={phase!r}, cluster={cluster!r}") from exc
 
 
 def build_pyright_plan(phase: str, *, cluster: str | None = None) -> dict[str, Any]:
@@ -298,8 +316,10 @@ def _mypy_payload(phase: str, *, cluster: str | None = None) -> tuple[dict[str, 
 
 def _pyright_payload(phase: str, *, cluster: str | None = None) -> tuple[dict[str, Any], int]:
     plan = build_pyright_plan(phase, cluster=cluster)
-    with NamedTemporaryFile("w", encoding="utf-8", suffix=".json", delete=False) as handle:
-        json.dump(plan, handle, ensure_ascii=False, indent=2)
+    runner_plan = dict(plan)
+    runner_plan.pop("scope_only", None)
+    with NamedTemporaryFile("w", encoding="utf-8", suffix=".json", prefix=".pyright-targets-", dir=ROOT, delete=False) as handle:
+        json.dump(runner_plan, handle, ensure_ascii=False, indent=2)
         handle.flush()
         plan_path = Path(handle.name)
     try:
@@ -342,6 +362,7 @@ def emit_targets(phase: str, *, cluster: str | None = None) -> dict[str, Any]:
         "mypy_paths": list(mypy_paths(phase, cluster=cluster)),
         "pyright_paths": list(pyright_paths(phase, cluster=cluster)),
         "baseline_path": str(baseline_path(phase, cluster=cluster)),
+        "pyright_baseline_path": str(pyright_baseline_path(phase, cluster=cluster)),
         "pyright_plan": build_pyright_plan(phase, cluster=cluster),
     }
     return payload
@@ -362,6 +383,36 @@ def check_baseline(phase: str, *, cluster: str | None = None) -> tuple[dict[str,
     if diff["added"]:
         return payload, 1
     return payload, 0 if exit_code in (0, 1) else exit_code
+
+
+def _load_pyright_baseline(phase: str, cluster: str | None = None) -> dict[str, Any]:
+    return json.loads(pyright_baseline_path(phase, cluster=cluster).read_text(encoding="utf-8"))
+
+
+def check_pyright_baseline(phase: str, *, cluster: str | None = None) -> tuple[dict[str, Any], int]:
+    baseline = _load_pyright_baseline(phase, cluster=cluster)
+    current, exit_code = _pyright_payload(phase, cluster=cluster)
+    current_snapshot = snapshot_payload(phase, current["diagnostics"], cluster=cluster)
+    diff = compare_against_baseline(baseline_payload=baseline, current_payload=current_snapshot)
+    payload = {
+        "phase": phase,
+        "cluster": _require_cluster(phase, cluster),
+        "baseline_path": str(pyright_baseline_path(phase, cluster=cluster)),
+        "scope": current_snapshot["scope"],
+        "diff": diff,
+        "summary": current.get("summary", {}),
+    }
+    if diff["added"]:
+        return payload, 1
+    return payload, 0 if exit_code in (0, 1) else exit_code
+
+
+def snapshot_pyright_baseline(phase: str, *, cluster: str | None = None) -> dict[str, Any]:
+    current, _ = _pyright_payload(phase, cluster=cluster)
+    payload = snapshot_payload(phase, current["diagnostics"], cluster=cluster)
+    path = pyright_baseline_path(phase, cluster=cluster)
+    _write_json(path, payload)
+    return payload
 
 
 def snapshot_baseline(phase: str, *, cluster: str | None = None) -> dict[str, Any]:
@@ -392,6 +443,11 @@ def _parse_args(argv: Sequence[str]) -> argparse.Namespace:
     add_phase_parser("run-pyright")
     add_phase_parser("check-baseline")
     add_phase_parser("snapshot-baseline")
+    add_phase_parser("check-pyright-baseline")
+    add_phase_parser("snapshot-pyright-baseline")
+
+    promoted_phase_parser = subparsers.add_parser("emit-promoted-phase3-clusters")
+    promoted_phase_parser.add_argument("lane")
     return parser.parse_args(argv)
 
 
@@ -414,12 +470,24 @@ def main(argv: Sequence[str] | None = None) -> int:
         else:
             _print_json(payload)
         return exit_code
+    if args.command == "emit-promoted-phase3-clusters":
+        for cluster in promoted_phase3_clusters(args.lane):
+            print(cluster)
+        return 0
     if args.command == "check-baseline":
         payload, exit_code = check_baseline(args.phase, cluster=args.cluster)
         _print_json(payload)
         return exit_code
+    if args.command == "check-pyright-baseline":
+        payload, exit_code = check_pyright_baseline(args.phase, cluster=args.cluster)
+        _print_json(payload)
+        return exit_code
     if args.command == "snapshot-baseline":
         payload = snapshot_baseline(args.phase, cluster=args.cluster)
+        _print_json(payload)
+        return 0
+    if args.command == "snapshot-pyright-baseline":
+        payload = snapshot_pyright_baseline(args.phase, cluster=args.cluster)
         _print_json(payload)
         return 0
     raise AssertionError(f"未知命令: {args.command}")
