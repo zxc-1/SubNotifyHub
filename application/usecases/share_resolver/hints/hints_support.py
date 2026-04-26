@@ -320,8 +320,7 @@ def _collect_best_video_samples(
                 video_samples.append(nm2)
     except (ValueError, TypeError, AttributeError, KeyError) as e:
         _warn_hints_support(
-            f"⚠️ 非关键异常已忽略：video_samples 收集失败（已忽略） - 原因={type(e).__name__}。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。"
-            ,
+            f"⚠️ 非关键异常已忽略：video_samples 收集失败（已忽略） - 原因={type(e).__name__}。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
             site="share_resolver.hints_support._collect_best_video_samples",
             reason="video_samples_collect_failed",
         )
@@ -360,8 +359,7 @@ def _collect_best_video_files(
                         video_file_names.append(nm)
     except (ValueError, TypeError, AttributeError, KeyError) as e:
         _warn_hints_support(
-            f"⚠️ 非关键异常已忽略：video_files 收集失败（已忽略） - 原因={type(e).__name__}。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。"
-            ,
+            f"⚠️ 非关键异常已忽略：video_files 收集失败（已忽略） - 原因={type(e).__name__}。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
             site="share_resolver.hints_support._collect_best_video_files",
             reason="video_files_collect_failed",
         )
@@ -468,8 +466,7 @@ def _derive_batch_title(
                 batch_title = Counter(t_cands).most_common(1)[0][0]
     except (ValueError, TypeError, AttributeError, KeyError, IndexError) as e:
         _warn_hints_support(
-            f"⚠️ 非关键异常已忽略：批量标题提取失败（已忽略） - 原因={type(e).__name__}。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。"
-            ,
+            f"⚠️ 非关键异常已忽略：批量标题提取失败（已忽略） - 原因={type(e).__name__}。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
             site="share_resolver.hints_support._derive_batch_title",
             reason="batch_title_derive_failed",
         )
@@ -503,8 +500,7 @@ def _rescue_year_from_texts(texts: List[str]) -> Optional[int]:
         return int(sorted(cnt.items(), key=lambda kv: (-kv[1], abs(kv[0] - now)))[0][0])
     except (ValueError, TypeError, AttributeError, KeyError, IndexError) as e:
         _warn_hints_support(
-            f"⚠️ 非关键异常已忽略：年份选择失败（已忽略） - 原因={type(e).__name__}。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。"
-            ,
+            f"⚠️ 非关键异常已忽略：年份选择失败（已忽略） - 原因={type(e).__name__}。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
             site="share_resolver.hints_support._rescue_year_from_texts",
             reason="year_select_failed",
         )
@@ -587,8 +583,7 @@ def _derive_episode_metrics(
         tvish = any(tmdb_matcher.detect_tv_hint(x) for x in evidence_texts[:12])
     except (ValueError, TypeError, AttributeError, KeyError) as e:
         _warn_hints_support(
-            f"⚠️ 非关键异常已忽略：TV 提示检测失败（已忽略） - 原因={type(e).__name__}。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。"
-            ,
+            f"⚠️ 非关键异常已忽略：TV 提示检测失败（已忽略） - 原因={type(e).__name__}。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
             site="share_resolver.hints_support._derive_episode_metrics.detect_tv_hint",
             reason="tv_hint_detect_failed",
         )
@@ -606,8 +601,7 @@ def _derive_episode_metrics(
         standard_rate = float(standard_se_rate(video_file_names or video_samples))
     except (ValueError, TypeError, AttributeError) as e:
         _warn_hints_support(
-            f"⚠️ 非关键异常已忽略：标准化率计算失败（已忽略） - 原因={type(e).__name__}。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。"
-            ,
+            f"⚠️ 非关键异常已忽略：标准化率计算失败（已忽略） - 原因={type(e).__name__}。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
             site="share_resolver.hints_support._derive_episode_metrics.standard_se_rate",
             reason="standard_rate_failed",
         )
@@ -627,8 +621,7 @@ def _derive_episode_metrics(
             episode_dup_count = int(len(dups))
     except (ValueError, TypeError, AttributeError, KeyError) as e:
         _warn_hints_support(
-            f"⚠️ 非关键异常已忽略：质量去重失败（已忽略） - 原因={type(e).__name__}。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。"
-            ,
+            f"⚠️ 非关键异常已忽略：质量去重失败（已忽略） - 原因={type(e).__name__}。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
             site="share_resolver.hints_support._derive_episode_metrics.episode_quality_dedup",
             reason="episode_quality_dedup_failed",
         )
@@ -639,8 +632,7 @@ def _derive_episode_metrics(
         paging = dict((best or {}).get("paging") or {}) if isinstance(best, dict) else {}
     except (ValueError, TypeError, AttributeError, KeyError) as e:
         _warn_hints_support(
-            f"⚠️ 非关键异常已忽略：paging 字典提取失败（已忽略） - 原因={type(e).__name__}。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。"
-            ,
+            f"⚠️ 非关键异常已忽略：paging 字典提取失败（已忽略） - 原因={type(e).__name__}。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
             site="share_resolver.hints_support._derive_episode_metrics.extract_paging",
             reason="paging_extract_failed",
         )
@@ -649,8 +641,8 @@ def _derive_episode_metrics(
         count_mismatch = bool(paging.get("count_mismatch"))
     except (ValueError, TypeError, AttributeError, KeyError) as e:
         _warn_hints_support(
-            f"⚠️ 非关键异常已忽略：count_mismatch 提取失败（已忽略） - 原因={type(e).__name__}。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。"
-            ,
+            f"⚠️ 非关键异常已忽略：count_mismatch 提取失败（已忽略） - 原因={type(e).__name__}。"
+            "建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
             site="share_resolver.hints_support._derive_episode_metrics.extract_count_mismatch",
             reason="count_mismatch_extract_failed",
         )
@@ -799,8 +791,7 @@ def _extract_subtitle_group_info(evidence_texts: List[str]) -> tuple[List[Any], 
         return subtitle_groups, subtitle_group_names, float(subtitle_group_quality)
     except (ValueError, TypeError, AttributeError) as e:
         _warn_hints_support(
-            f"⚠️ 非关键异常已忽略：字幕组检测失败（已忽略） - 原因={type(e).__name__}。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。"
-            ,
+            f"⚠️ 非关键异常已忽略：字幕组检测失败（已忽略） - 原因={type(e).__name__}。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
             site="share_resolver.hints_support._extract_subtitle_group_info",
             reason="subtitle_group_detect_failed",
         )
