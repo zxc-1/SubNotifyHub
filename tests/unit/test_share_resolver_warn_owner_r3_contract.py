@@ -76,9 +76,7 @@ def test_hints_support_warn_uses_helper_owner_fields(monkeypatch: pytest.MonkeyP
         lambda: SimpleNamespace(tmdb=lambda: (_ for _ in ()).throw(RuntimeError("legacy boom"))),
     )
 
-    matcher = hints_support._get_tmdb_matcher(
-        tmdb_factory=lambda: (_ for _ in ()).throw(ValueError("factory boom"))
-    )
+    matcher = hints_support._get_tmdb_matcher(tmdb_factory=lambda: (_ for _ in ()).throw(ValueError("factory boom")))
 
     assert isinstance(matcher, hints_support._LocalHintTmdbMatcher)
     assert len(recorder.events) == 1

@@ -94,8 +94,7 @@ def extract_explicit_tmdb_id(
             mx = tmdb_explicit_re.search(str(src or ""))
         except Exception:
             _warn_pre_resolve_support(
-                f"⚠️ 非关键异常已忽略：explicit id 搜索失败（已忽略） - 源={str(src)[:80]}。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。"
-                ,
+                f"⚠️ 非关键异常已忽略：explicit id 搜索失败（已忽略） - 源={str(src)[:80]}。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
                 site="share_resolver.pre_resolve_support.extract_explicit_tmdb_id.explicit_search",
                 reason="explicit_id_search_failed",
             )
@@ -119,8 +118,7 @@ def extract_explicit_tmdb_id(
             tid = tmdb_matcher.extract_tmdb_id_from_text(str(src or ""))
         except Exception:
             _warn_pre_resolve_support(
-                f"⚠️ 非关键异常已忽略：tmdb id 提取失败（已忽略） - 源={str(src)[:80]}。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。"
-                ,
+                f"⚠️ 非关键异常已忽略：tmdb id 提取失败（已忽略） - 源={str(src)[:80]}。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
                 site="share_resolver.pre_resolve_support.extract_explicit_tmdb_id.relaxed_extract",
                 reason="relaxed_tmdb_id_extract_failed",
             )
@@ -155,8 +153,7 @@ def extract_imdb_id(
             imdb_id = tmdb_matcher.extract_imdb_id_from_text(s)
         except Exception:
             _warn_pre_resolve_support(
-                f"⚠️ IMDb ID 提取失败：已跳过该来源并继续，不影响主流程。建议：如频繁出现，请检查来源文本是否包含异常字符或升级解析器。 - 源={s[:80]}"
-                ,
+                f"⚠️ IMDb ID 提取失败：已跳过该来源并继续，不影响主流程。建议：如频繁出现，请检查来源文本是否包含异常字符或升级解析器。 - 源={s[:80]}",
                 site="share_resolver.pre_resolve_support.extract_imdb_id.extract_source",
                 reason="imdb_id_extract_failed",
             )
@@ -249,8 +246,7 @@ def _derive_title_year_from_evidence_without_tmdbid(
             s1 = tmdb_explicit_re.sub("", s0)
         except Exception:
             _warn_pre_resolve_support(
-                f"⚠️ 非关键异常已忽略：explicit id 移除失败（已忽略） - 原始字符串={s0[:80]}。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。"
-                ,
+                f"⚠️ 非关键异常已忽略：explicit id 移除失败（已忽略） - 原始字符串={s0[:80]}。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
                 site="share_resolver.pre_resolve_support._derive_title_year_from_evidence_without_tmdbid.strip_explicit_id",
                 reason="explicit_id_strip_failed",
             )
@@ -267,8 +263,7 @@ def _derive_title_year_from_evidence_without_tmdbid(
             t, y, _ = tmdb_matcher.parse_title_year_from_filename(s1)
         except Exception:
             _warn_pre_resolve_support(
-                f"⚠️ 非关键异常已忽略：标题/年份解析失败（已忽略） - 字符串={s1[:80]}。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。"
-                ,
+                f"⚠️ 非关键异常已忽略：标题/年份解析失败（已忽略） - 字符串={s1[:80]}。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
                 site="share_resolver.pre_resolve_support._derive_title_year_from_evidence_without_tmdbid.parse_title_year",
                 reason="title_year_parse_failed",
             )

@@ -50,10 +50,10 @@ def _warn_state_once(message: str, *, key: str, site: str, reason: str, exc_info
         reason=reason,
         degraded=asdict(
             build_degraded_context(
-            source=site,
-            reason=reason,
-            recovered_by="forward_bridge.state.warn_once",
-            impact_scope="forward_bridge_state",
+                source=site,
+                reason=reason,
+                recovered_by="forward_bridge.state.warn_once",
+                impact_scope="forward_bridge_state",
             )
         ),
         exc_info=exc_info,
