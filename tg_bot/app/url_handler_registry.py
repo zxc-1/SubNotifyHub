@@ -27,8 +27,8 @@ from ports.settings_provider import get_settings
 biz = get_biz_logger(__name__)
 
 
-def _get_feature_module_names() -> Sequence[str]:
-    s = get_settings()
+def _get_feature_module_names(settings: Any | None = None) -> Sequence[str]:
+    s = settings if settings is not None else get_settings()
     base = list(getattr(s, "TG_BOT_FEATURES", []) or [])
     extra = list(getattr(s, "TG_BOT_FEATURES_EXTRA", []) or [])
     disabled = set(getattr(s, "TG_BOT_FEATURES_DISABLED", []) or [])

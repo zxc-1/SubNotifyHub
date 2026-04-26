@@ -206,7 +206,7 @@ def test_hotlist_ui_router_flow_rule_input_uses_direct_pending_rule_storage_subm
 
     assert seen == ["live-upsert"]
     assert answered == [("cb-1", "…")]
-    assert sent == [(100, "✍️ 请输入内容（多个用逗号/空格/| 分隔），我会把它们追加到规则里。\n发送“清空”可清空该项。")]
+    assert sent == [(100, "✍️ 请输入内容（多个请用逗号分隔，支持中文逗号/分号），我会把它们追加到规则里。\n发送“清空”可清空该项。")]
 
 
 def test_hotlist_ui_router_flow_source_does_not_keep_storage_package_root_import_for_pending_rule_input() -> None:

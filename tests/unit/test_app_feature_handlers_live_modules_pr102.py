@@ -225,6 +225,7 @@ def test_handlers_share_uses_live_share_feature_module(monkeypatch) -> None:
                 "hint_text_raw": "hint raw",
                 "season_hint": None,
                 "edit_message_id": None,
+                "share_submit_gateway": None,
             },
         )
     ]

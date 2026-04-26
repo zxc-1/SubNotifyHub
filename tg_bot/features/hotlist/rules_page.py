@@ -171,7 +171,7 @@ def _render_keywords_page(state: HotlistRulesPageState, *, token: str) -> tuple[
             f"白：{html.escape('，'.join(state.kw_w) if state.kw_w else '无', quote=False)}",
             f"黑：{html.escape('，'.join(state.kw_b) if state.kw_b else '无', quote=False)}",
             "",
-            "说明：输入文本来设置（逗号/空格分隔）。",
+            "说明：输入文本来设置（多个请用逗号分隔，支持中文逗号/分号）。",
         ]
     )
     keyboard = [
@@ -190,7 +190,7 @@ def _render_tags_page(state: HotlistRulesPageState, *, token: str) -> tuple[str,
             f"白：{html.escape('，'.join(state.tg_w) if state.tg_w else '无', quote=False)}",
             f"黑：{html.escape('，'.join(state.tg_b) if state.tg_b else '无', quote=False)}",
             "",
-            "说明：输入文本来设置（逗号/空格分隔）。",
+            "说明：输入文本来设置（多个请用逗号分隔，支持中文逗号/分号）。",
         ]
     )
     keyboard = [
