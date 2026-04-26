@@ -7,15 +7,20 @@ from __future__ import annotations
 
 import html
 import re
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from importlib import import_module
-from typing import Callable
+from typing import Any, Callable
 from urllib.parse import parse_qs, unquote, urlparse
 
 from core.logging import get_biz_logger
 from settings.urls import get_115_share_url
 
 biz = get_biz_logger(__name__)
+
+EXCEPTION_POLICY = (
+    "分享链接解析兼容=degrade-with-log",
+    "结构性解析错误不得吞掉",
+)
 
 
 _SHARE115_TOKEN_RE = re.compile(r"(?i)(?:^|[^0-9A-Za-z])/?(sw[0-9A-Za-z]{6,32})-([0-9A-Za-z]{3,16})/?(?:$|[^0-9A-Za-z])")
@@ -44,6 +49,45 @@ class ParserShareTextDeps:
     normalize_message_text: Callable[[str], str]
     clean_hint_text: Callable[[str], str]
     clean_hint_text_raw: Callable[[str], str]
+
+
+def _owner_reason(site: str, reason: str) -> str:
+    owner = site.removeprefix("tg_bot.common.parser_share.")
+    return f"{owner}:{reason}"
+
+
+def _warn_parser_share(
+    message: str,
+    *,
+    site: str,
+    reason: str,
+    exception_policy: str,
+    exc: BaseException | None = None,
+    exc_info: Any = False,
+    **kwargs: Any,
+) -> None:
+    if exc is not None and exc_info is False:
+        exc_info = True
+    owner_reason = _owner_reason(site, reason)
+    from core.exceptions import build_degraded_context
+
+    biz.warn_once(
+        message,
+        key=f"tg_bot.common.parser_share:{owner_reason}",
+        site=site,
+        reason=owner_reason,
+        exception_policy=exception_policy,
+        degraded=asdict(
+            build_degraded_context(
+                source=site,
+                reason=owner_reason,
+                recovered_by="tg_bot.common.parser_share.warn_once",
+                impact_scope="parser_share",
+            )
+        ),
+        exc_info=exc_info,
+        **kwargs,
+    )
 
 
 def _load_share115_module():
@@ -221,9 +265,13 @@ def _merge_multiline_share_passwords(*, raw_text: str | None, share_urls: list[s
             return share_urls
 
         return _merge_scanned_share_urls(share_urls, best_by_sc, order_sc, share115_module.parse_share_url)
-    except Exception:
-        biz.detail(
+    except Exception as exc:
+        _warn_parser_share(
             "ℹ️ 解析分享链接密码时出错：无法从多行文本中匹配分享链接和密码。可能原因：文本格式不符合预期或正则匹配失败。影响：密码可能未能自动附加到分享链接",
+            site="tg_bot.common.parser_share._merge_multiline_share_passwords.merge_passwords",
+            reason="multiline_password_merge_failed",
+            exception_policy="best-effort",
+            exc=exc,
         )
         return share_urls
 
@@ -242,9 +290,13 @@ def _attach_single_share_password_hint(*, normalized_text: str, share_urls: list
         if not code:
             return share_urls
         return [get_115_share_url(share_code, code)]
-    except Exception:
-        biz.detail(
+    except Exception as exc:
+        _warn_parser_share(
             "ℹ️ 自动附加提取码时出错：无法将单独的提取码附加到分享链接。可能原因：分享链接解析失败或提取码格式不正确。影响：用户可能需要手动输入提取码",
+            site="tg_bot.common.parser_share._attach_single_share_password_hint.attach_hint",
+            reason="single_password_hint_attach_failed",
+            exception_policy="best-effort",
+            exc=exc,
         )
         return share_urls
 
@@ -421,18 +473,24 @@ def _fallback_unique_share_urls(urls: list[str]) -> list[str]:
 def _load_share_url_helpers():
     try:
         share115_module = _load_share115_module()
-    except Exception:
-        biz.detail(
+    except Exception as exc:
+        _warn_parser_share(
             "ℹ️ 导入 share115 模块失败：无法加载分享链接规范化模块。影响：回退为字符串级去重",
-            exc_info=True,
+            site="tg_bot.common.parser_share._load_share_url_helpers.import_share115",
+            reason="share115_helper_import_failed",
+            exception_policy="degrade-with-log",
+            exc=exc,
         )
         return None
     build_share_url = getattr(share115_module, "build_share_url", None)
     parse_share_url = getattr(share115_module, "parse_share_url", None)
     pick_share_host_from_url = getattr(share115_module, "pick_share_host_from_url", None)
     if not callable(build_share_url) or not callable(parse_share_url) or not callable(pick_share_host_from_url):
-        biz.detail(
+        _warn_parser_share(
             "ℹ️ share115 规范化 helper 不完整：将回退为字符串级去重，避免在 URL 规范化阶段抛异常。",
+            site="tg_bot.common.parser_share._load_share_url_helpers.validate_helpers",
+            reason="share115_helper_incomplete",
+            exception_policy="degrade-with-log",
         )
         return None
     return build_share_url, parse_share_url, pick_share_host_from_url
@@ -562,10 +620,13 @@ def resolve_page_share_urls(*, html: str, plain_text: str) -> list[str]:
     share_urls: list[str] = []
     try:
         share_urls = list(_extract_valid_share_urls(html) or [])
-    except Exception:
-        biz.detail(
+    except Exception as exc:
+        _warn_parser_share(
             "ℹ️ 从页面 HTML 提取分享链接失败：无法识别页面中的 115 分享链接。影响：回退到纯文本路径",
-            exc_info=True,
+            site="tg_bot.common.parser_share.resolve_page_share_urls.extract_html",
+            reason="html_share_extract_failed",
+            exception_policy="degrade-with-log",
+            exc=exc,
         )
         share_urls = []
 
@@ -573,10 +634,13 @@ def resolve_page_share_urls(*, html: str, plain_text: str) -> list[str]:
         for url in list(_extract_valid_share_urls(plain_text) or []):
             if url and url not in share_urls:
                 share_urls.append(url)
-    except Exception:
-        biz.detail(
+    except Exception as exc:
+        _warn_parser_share(
             "ℹ️ 从页面纯文本提取分享链接失败：无法识别被标签拆分的 115 分享链接。影响：部分链接可能遗漏",
-            exc_info=True,
+            site="tg_bot.common.parser_share.resolve_page_share_urls.extract_plain_text",
+            reason="plain_text_share_extract_failed",
+            exception_policy="degrade-with-log",
+            exc=exc,
         )
 
     if not share_urls:
@@ -609,10 +673,13 @@ def _extract_valid_share_urls(t: str) -> list[str]:  # noqa: C901  # modularity:
     cands: list[str] = []
     try:
         cands.extend(_share_re().findall(t) or [])
-    except Exception:
-        biz.detail(
+    except Exception as exc:
+        _warn_parser_share(
             "ℹ️ 正则匹配分享链接失败：无法使用正则表达式提取分享链接。可能原因：正则表达式执行异常。影响：可能遗漏部分分享链接",
-            exc_info=True,
+            site="tg_bot.common.parser_share._extract_valid_share_urls.share_re",
+            reason="share_re_match_failed",
+            exception_policy="degrade-with-log",
+            exc=exc,
         )
         pass
 
@@ -635,26 +702,35 @@ def _extract_valid_share_urls(t: str) -> list[str]:  # noqa: C901  # modularity:
             ctx_ok = False
             try:
                 ctx_ok = bool(re.search(r"(?i)(?:\b115\b|115\s*网盘|115\s*盘|口令|访问码|提取码|提取碼|接收码|分享)", ctx))
-            except Exception:
-                biz.detail(
+            except Exception as exc:
+                _warn_parser_share(
                     "ℹ️ 上下文关键词匹配失败：无法检测分享口令的上下文。可能原因：正则表达式执行异常。影响：将使用简单字符串匹配",
-                    exc_info=True,
+                    site="tg_bot.common.parser_share._extract_valid_share_urls.token_context",
+                    reason="token_context_match_failed",
+                    exception_policy="best-effort",
+                    exc=exc,
                 )
                 ctx_ok = ("115" in ctx) or ("口令" in ctx) or ("访问码" in ctx) or ("提取码" in ctx) or ("提取碼" in ctx)
 
             if token_only or ctx_ok:
                 try:
                     cands.append(_load_share115_module().build_share_url(sc, rc, None))
-                except Exception:
-                    biz.detail(
+                except Exception as exc:
+                    _warn_parser_share(
                         "ℹ️ 构建分享链接失败：无法将口令转换为标准分享 URL。可能原因：integrations.share115 模块不可用。影响：将使用默认 URL 格式",
-                        exc_info=True,
+                        site="tg_bot.common.parser_share._extract_valid_share_urls.build_token_share_url",
+                        reason="token_share_url_build_failed",
+                        exception_policy="degrade-with-log",
+                        exc=exc,
                     )
                     cands.append(get_115_share_url(sc, rc))
-    except Exception:
-        biz.detail(
+    except Exception as exc:
+        _warn_parser_share(
             "ℹ️ 提取口令分享失败：无法从文本中提取 115 口令分享。可能原因：正则匹配或字符串处理异常。影响：可能遗漏口令格式的分享",
-            exc_info=True,
+            site="tg_bot.common.parser_share._extract_valid_share_urls.extract_token_share",
+            reason="token_share_extract_failed",
+            exception_policy="degrade-with-log",
+            exc=exc,
         )
         pass
 
@@ -676,25 +752,34 @@ def _extract_valid_share_urls(t: str) -> list[str]:  # noqa: C901  # modularity:
             ctx_ok = False
             try:
                 ctx_ok = bool(re.search(r"(?i)(?:\b115\b|115\s*网盘|115\s*盘|口令|访问码|提取码|提取碼|接收码|分享|share)", ctx))
-            except Exception:
-                biz.detail(
+            except Exception as exc:
+                _warn_parser_share(
                     "ℹ️ 上下文关键词匹配失败：无法检测分享码的上下文。可能原因：正则表达式执行异常。影响：将使用简单字符串匹配",
-                    exc_info=True,
+                    site="tg_bot.common.parser_share._extract_valid_share_urls.code_context",
+                    reason="code_context_match_failed",
+                    exception_policy="best-effort",
+                    exc=exc,
                 )
                 ctx_ok = ("115" in ctx) or ("口令" in ctx) or ("提取码" in ctx) or ("提取碼" in ctx) or ("分享" in ctx)
             if code_only or ctx_ok:
                 try:
                     cands.append(_load_share115_module().build_share_url(sc, None, None))
-                except Exception:
-                    biz.detail(
+                except Exception as exc:
+                    _warn_parser_share(
                         "ℹ️ 构建分享链接失败：无法将分享码转换为标准分享 URL。可能原因：integrations.share115 模块不可用。影响：将使用默认 URL 格式",
-                        exc_info=True,
+                        site="tg_bot.common.parser_share._extract_valid_share_urls.build_code_share_url",
+                        reason="code_share_url_build_failed",
+                        exception_policy="degrade-with-log",
+                        exc=exc,
                     )
                     cands.append(get_115_share_url(sc))
-    except Exception:
-        biz.detail(
+    except Exception as exc:
+        _warn_parser_share(
             "ℹ️ 提取裸分享码失败：无法从文本中提取 115 分享码。可能原因：正则匹配或字符串处理异常。影响：可能遗漏裸分享码格式的分享",
-            exc_info=True,
+            site="tg_bot.common.parser_share._extract_valid_share_urls.extract_code_share",
+            reason="code_share_extract_failed",
+            exception_policy="degrade-with-log",
+            exc=exc,
         )
         pass
 
@@ -714,10 +799,13 @@ def _extract_valid_share_urls(t: str) -> list[str]:  # noqa: C901  # modularity:
             )
             or []
         )
-    except Exception:
-        biz.detail(
+    except Exception as exc:
+        _warn_parser_share(
             "ℹ️ 严格正则匹配分享链接失败：无法使用严格正则提取分享链接。可能原因：正则表达式执行异常。影响：可能遗漏部分分享链接",
-            exc_info=True,
+            site="tg_bot.common.parser_share._extract_valid_share_urls.strict_locator",
+            reason="strict_share_locator_failed",
+            exception_policy="degrade-with-log",
+            exc=exc,
         )
         pass
 
@@ -726,10 +814,13 @@ def _extract_valid_share_urls(t: str) -> list[str]:  # noqa: C901  # modularity:
 
     try:
         share115_module = _load_share115_module()
-    except Exception:
-        biz.detail(
+    except Exception as exc:
+        _warn_parser_share(
             "ℹ️ 导入分享链接解析模块失败：无法加载 integrations.share115.parse_share_url。可能原因：模块不存在或依赖缺失。影响：将使用简单字符串去重",
-            exc_info=True,
+            site="tg_bot.common.parser_share._extract_valid_share_urls.import_share115_parser",
+            reason="share115_parser_import_failed",
+            exception_policy="degrade-with-log",
+            exc=exc,
         )
         share115_module = None
 
@@ -755,10 +846,13 @@ def _extract_valid_share_urls(t: str) -> list[str]:  # noqa: C901  # modularity:
 
         try:
             sc, rc = share115_module.parse_share_url(u2)
-        except Exception:
-            biz.detail(
+        except Exception as exc:
+            _warn_parser_share(
                 "ℹ️ 解析分享链接失败：无法从 URL 中提取分享码和接收码。可能原因：URL 格式不符合预期。影响：该链接将被跳过",
-                exc_info=True,
+                site="tg_bot.common.parser_share._extract_valid_share_urls.parse_share_url",
+                reason="share_url_parse_failed",
+                exception_policy="degrade-with-log",
+                exc=exc,
             )
             sc, rc = None, None
 
@@ -778,10 +872,13 @@ def _extract_valid_share_urls(t: str) -> list[str]:  # noqa: C901  # modularity:
                     )
                     or u2
                 )
-        except Exception:
-            biz.detail(
+        except Exception as exc:
+            _warn_parser_share(
                 "ℹ️ 规范化分享链接失败：无法将分享链接转换为标准格式。可能原因：构建函数执行异常。影响：将使用原始 URL",
-                exc_info=True,
+                site="tg_bot.common.parser_share._extract_valid_share_urls.canonicalize_share_url",
+                reason="share_url_canonicalize_failed",
+                exception_policy="degrade-with-log",
+                exc=exc,
             )
             pass
 

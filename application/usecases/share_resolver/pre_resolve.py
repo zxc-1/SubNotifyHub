@@ -392,7 +392,7 @@ async def _resolve_from_weak_cache(
 
     try:
         _cid = int(cached_weak.get("tmdb_id") or 0)
-    except Exception:
+    except (TypeError, ValueError):
         _warn_pre_resolve(
             f"⚠️ 非关键异常已忽略：cached weak tid 转换失败（已忽略） - 原始值={cached_weak.get('tmdb_id')!r}。"
             "建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
@@ -420,6 +420,7 @@ async def _resolve_from_weak_cache(
             "建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
             site="share_resolver.pre_resolve._resolve_from_weak_cache.fetch_tmdb_detail",
             reason="cached_weak_detail_failed",
+            exc_info=True,
         )
         _d = None
 
@@ -492,54 +493,75 @@ async def _resolve_from_series_cache(
     if not _should_check_series_cache(q_title, used_season, tvish, vc_reliable, video_count):
         return None
 
+    series_keys = _build_series_keys(
+        q_title=q_title,
+        q_year=q_year,
+        share_title=share_title,
+        hint_name=hint_name,
+        filename=filename,
+        dir_path=dir_path,
+        hints2=hints2,
+        tmdb_matcher=tmdb_matcher,
+    )
+
     try:
-        series_keys = _build_series_keys(
-            q_title=q_title,
-            q_year=q_year,
-            share_title=share_title,
-            hint_name=hint_name,
-            filename=filename,
-            dir_path=dir_path,
-            hints2=hints2,
-            tmdb_matcher=tmdb_matcher,
-        )
         best_map, best_sk = await _find_best_series_mapping(series_keys)
-        mid, cand = await _fetch_series_cache_candidate(best_map, tmdb_matcher=tmdb_matcher)
-        if not (mid and cand):
-            return None
-
-        ok, score, coverage = _series_cache_match_ok(
-            q_title=q_title,
-            q_year=q_year,
-            cand=cand,
-            tmdb_matcher=tmdb_matcher,
+    except Exception:
+        _warn_pre_resolve(
+            "series cache mapping 查询失败，已跳过 series cache 分支。建议：如需排查请查看 traceback；必要时可设置 BIZ_DETAIL=1 输出更多调试细节。",
+            site="share_resolver.pre_resolve._resolve_from_series_cache.find_mapping",
+            reason="series_cache_resolve_failed",
+            exc_info=True,
         )
-        if ok:
-            _trace("pre:series_cache")
-            cand_title = getattr(cand, "title", "")
-            cand_year = getattr(cand, "year", None)
-            return {
-                "picked": {
-                    "tmdb_id": mid,
-                    "title": cand_title,
-                    "year": cand_year,
-                    "media_type": "tv",
-                    "score": float(score),
-                    "coverage": float(coverage),
-                },
-                "from_source": "series_cache",
-                "used_mt": "tv",
-                "used_title": q_title,
-                "used_year": q_year,
-                "used_season": used_season,
-                "cached_fp_tid": cached_fp_tid,
-            }
+        return None
 
+    try:
+        mid, cand = await _fetch_series_cache_candidate(best_map, tmdb_matcher=tmdb_matcher)
+    except Exception:
+        _warn_pre_resolve(
+            "series cache 详情获取失败，已跳过 series cache 分支。建议：如需排查请查看 traceback；必要时可设置 BIZ_DETAIL=1 输出更多调试细节。",
+            site="share_resolver.pre_resolve._resolve_from_series_cache.fetch_tmdb_detail",
+            reason="series_cache_detail_failed",
+            exc_info=True,
+        )
+        return None
+
+    if not (mid and cand):
+        return None
+
+    ok, score, coverage = _series_cache_match_ok(
+        q_title=q_title,
+        q_year=q_year,
+        cand=cand,
+        tmdb_matcher=tmdb_matcher,
+    )
+    if ok:
+        _trace("pre:series_cache")
+        cand_title = getattr(cand, "title", "")
+        cand_year = getattr(cand, "year", None)
+        return {
+            "picked": {
+                "tmdb_id": mid,
+                "title": cand_title,
+                "year": cand_year,
+                "media_type": "tv",
+                "score": float(score),
+                "coverage": float(coverage),
+            },
+            "from_source": "series_cache",
+            "used_mt": "tv",
+            "used_title": q_title,
+            "used_year": q_year,
+            "used_season": used_season,
+            "cached_fp_tid": cached_fp_tid,
+        }
+
+    try:
         await _disable_bad_series_mapping(best_sk=best_sk, decision_trace=decision_trace)
     except Exception:
         _warn_pre_resolve(
-            "series cache resolve 失败。建议：如需排查请查看 traceback；必要时可设置 BIZ_DETAIL=1 输出更多调试细节。",
-            site="share_resolver.pre_resolve._resolve_from_series_cache",
+            "series cache 坏映射禁用失败，已跳过清理并继续后续解析。建议：如需排查请查看 traceback；必要时可设置 BIZ_DETAIL=1 输出更多调试细节。",
+            site="share_resolver.pre_resolve._resolve_from_series_cache.disable_bad_mapping",
             reason="series_cache_resolve_failed",
             exc_info=True,
         )

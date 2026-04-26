@@ -176,14 +176,15 @@ async def test_pre_resolve_cache_warns_stay_in_pre_resolve_owner(monkeypatch: py
 
 
 @pytest.mark.asyncio
-async def test_pre_resolve_series_cache_warn_uses_canonical_owner_fields(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_pre_resolve_series_mapping_warn_uses_canonical_owner_fields(monkeypatch: pytest.MonkeyPatch) -> None:
     recorder = _WarnRecorder()
     monkeypatch.setattr(pre_resolve, "logger", recorder)
+    monkeypatch.setattr(pre_resolve, "_build_series_keys", lambda **_kwargs: ["series-key"])
 
-    def _boom(**_kwargs: Any) -> list[str]:
-        raise RuntimeError("series key boom")
+    async def _boom(_series_keys: list[str]) -> tuple[None, None]:
+        raise RuntimeError("series mapping boom")
 
-    monkeypatch.setattr(pre_resolve, "_build_series_keys", _boom)
+    monkeypatch.setattr(pre_resolve, "_find_best_series_mapping", _boom)
 
     result = await pre_resolve._resolve_from_series_cache(
         q_title="Demo",
@@ -207,7 +208,7 @@ async def test_pre_resolve_series_cache_warn_uses_canonical_owner_fields(monkeyp
     _assert_warn_event(
         recorder.events[0],
         expected_key="share_resolver.pre_resolve:series_cache_resolve_failed",
-        expected_site="share_resolver.pre_resolve._resolve_from_series_cache",
+        expected_site="share_resolver.pre_resolve._resolve_from_series_cache.find_mapping",
         expected_reason="series_cache_resolve_failed",
         expected_recovered_by="share_resolver.pre_resolve.warn_once",
     )

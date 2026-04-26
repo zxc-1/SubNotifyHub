@@ -175,6 +175,75 @@
 - 当前入口 root 以 `plan-tg-entry-chain-r1-root-cure` 为准。
 - `tg_bot/features/share/callbacks.py` 当前归 `Wave R4` 主责，`tg_bot/features/cloud115/*` cross-feature 子簇当前归 `Wave R2` follow-up；不要再按旧 `Phase C` 台账直接施工。
 
+## R4B TG Entry Exception Policy 执行闸门
+
+`plan-r4b-tg-entry-exception-policy` 只在 `R1 已 handoff` 后启动，目标是把 TG 入口消息分发、URL 解析入口与分享链接解析兼容的 broad-exception 分档纳入治理。当前判断：
+
+- `tg_bot/app/dispatch_message.py`
+- `tg_bot/app/parse_urls.py`
+- `tg_bot/common/parser_share.py`
+
+`dispatch_message.py 与 parse_urls.py` 的原始 baseline gap 已由 `tests/contract/test_r4_tg_entry_scope_contract.py` 锁定；Task 3 将 `parse_urls.py` 纳入 broad-exception baseline 扫描面，`parser_share.py` 继续保留在扫描面。R4B 的 shared truth sources 必须串行回写：
+
+- `tests/contract/test_no_broad_exception_outside_boundaries.py`
+- `docs/GOVERNANCE_LEDGER.md`
+- `docs/CI_LAYERED_STRATEGY.md`
+- `docs/EXCEPTION_HANDLING.md`
+- `tools/baselines/broad_exception_paths.txt`
+- `tools/guardrail_targets.py`
+
+执行要求：
+
+- 先用 `tests/contract/test_r4_tg_entry_scope_contract.py` 锁定 R1 handoff、baseline gap 与 shared-file responsibility。
+- 生产实现只允许在 R4B owner code write set 内分档，不得回写 `router.py`、`dispatcher.py`、`feature_registry.py`、`url_handler_registry.py` 或 `tg_bot/common/parser.py`。
+- baseline、contract、docs、guardrail target 的更新必须串行回写；任何波次占用上述 shared truth sources 时停止等待。
+
+## R4C Share Resolver Callback Exception Policy 执行闸门
+
+`plan-r4c-share-resolver-callback-exception-policy` 只在 `R3 已 handoff` 后启动，目标是把 share resolver pre-resolve 与 TG 分享回调的 broad-exception 分档纳入治理。当前判断：
+
+- `application/usecases/share_resolver/pre_resolve.py`
+- `tg_bot/features/share/callbacks.py`
+
+`pre_resolve.py` 已完成 R3 owner contract 并处于 broad-exception baseline 扫描面；`callbacks.py` 的原始 broad-exception baseline gap 已由 `tests/contract/test_r4_share_callback_scope_contract.py` 锁定，Task 1 将 `callbacks.py` 纳入 broad-exception baseline 扫描面。R4C 的 shared truth sources 必须串行回写：
+
+- `tests/contract/test_no_broad_exception_outside_boundaries.py`
+- `docs/GOVERNANCE_LEDGER.md`
+- `docs/CI_LAYERED_STRATEGY.md`
+- `docs/EXCEPTION_HANDLING.md`
+- `tools/baselines/broad_exception_paths.txt`
+- `tools/guardrail_targets.py`
+
+执行要求：
+
+- 先用 `tests/contract/test_r4_share_callback_scope_contract.py` 锁定 R3 handoff、baseline gap 与 shared-file responsibility。
+- 生产实现只允许在 R4C owner code write set 内分档，不得回写 `callback_compat.py`、`service.py` 或其他 `share_resolver/*` 文件。
+- baseline、contract、docs、guardrail target 的更新必须串行回写；任何波次占用上述 shared truth sources 时停止等待。
+
+## R4D Dashboard SQLite Exception Policy 执行闸门
+
+`plan-r4d-dashboard-sqlite-exception-policy` 只在 `R3 已 handoff` 后启动，目标是把 dashboard usecase / health 与 crawler SQLite adapter 的 broad-exception 分档纳入治理。当前判断：
+
+- `services/dashboard/usecases.py`
+- `core/services/dashboard_health.py`
+- `crawler/db/sqlite.py`
+
+`services/dashboard/usecases.py` 已处于 broad-exception baseline 扫描面；`dashboard_health.py 与 crawler/db/sqlite.py` 的原始 broad-exception baseline gap 已由 `tests/contract/test_r4_dashboard_sqlite_scope_contract.py` 锁定，Task 1 将 `dashboard_health.py 与 crawler/db/sqlite.py` 纳入 broad-exception baseline 扫描面。R4D 的 shared truth sources 必须串行回写：
+
+- `tests/contract/test_no_broad_exception_outside_boundaries.py`
+- `docs/GOVERNANCE_LEDGER.md`
+- `docs/CI_LAYERED_STRATEGY.md`
+- `docs/EXCEPTION_HANDLING.md`
+- `tools/baselines/broad_exception_paths.txt`
+- `tools/guardrail_targets.py`
+
+执行要求：
+
+- 先用 `tests/contract/test_r4_dashboard_sqlite_scope_contract.py` 锁定 R3 handoff、baseline gap 与 shared-file responsibility。
+- 生产实现只允许在 R4D owner code write set 内分档，不得扩边到 `services/pages/dashboard_service_loader.py` 或整个 `crawler/*`。
+- `tests/unit/test_runtime_probe_contract.py` 在 R4D 中只读；dashboard probe 语义只能通过新增专属 contract 文件补锁。
+- baseline、contract、docs、guardrail target 的更新必须串行回写；任何波次占用上述 shared truth sources 时停止等待。
+
 ### 2) Main Full：`.github/workflows/ci-full.yml`
 
 触发条件：

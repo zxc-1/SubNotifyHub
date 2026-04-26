@@ -281,6 +281,45 @@ plan 内的 `Approval record:` 统一回填这里的条目标题；若审批依�
 - stop condition status: `截至 2026-04-25，R2 / R4 exclusion 未被拉入主实现，read-only evidence set 未升级为 owner write set，warn_once / suppress / broad-exception 主责也未在 R1 内被偷并。`
 - evidence link: `当前线程内，用户于 2026-04-25 明确要求“按照计划开干吧”，并接受 R1 先行、R2 / R3 受 gate 约束、R4 后置的执行顺序；本条用于锁定 docs / guardrail truth source 的 R1 Stage 0。`
 
+### plan-r4b-tg-entry-exception-policy
+
+- approval type: `Wave R4B plan`
+- approved by: `用户（当前线程 owner）`
+- approval date: `2026-04-27`
+- precondition status: `R1 已 handoff；plan-tg-entry-chain-r1-root-cure 的 R1 Task 1-6 已完成，dispatch_message.py 允许进入 R4B broad-exception 分档，但不得回退 R1 动态边界与 live helper 语义。`
+- owner code write set: `tg_bot/app/dispatch_message.py`、`tg_bot/app/parse_urls.py`、`tg_bot/common/parser_share.py`
+- ancillary write set: `tests/contract/test_r4_tg_entry_scope_contract.py`、`tests/unit/test_dispatch_message_exception_policy_r4_contract.py`、`tests/unit/test_parse_urls_exception_policy_r4_contract.py`、`tests/unit/test_parser_share_exception_policy_r4_contract.py`
+- shared truth sources: `tests/contract/test_no_broad_exception_outside_boundaries.py`、`docs/GOVERNANCE_LEDGER.md`、`docs/CI_LAYERED_STRATEGY.md`、`docs/EXCEPTION_HANDLING.md`、`tools/baselines/broad_exception_paths.txt`、`tools/guardrail_targets.py`
+- baseline gap: `Task 1 已锁定 dispatch_message.py 与 parse_urls.py 原始 baseline gap；parser_share.py 已在 baseline 扫描面；Task 3 已将 parse_urls.py 纳入 broad-exception baseline 扫描面并回写 shared truth sources；dispatch_message.py 仍由专属 R4B unit contract 锁定，不进入 repo-wide broad-exception baseline 扫描面。`
+- current status: `Task 1-3 执行中；R4B 已覆盖 TG 入口消息分发、URL 解析入口与分享链接解析兼容的 exception policy 分档，后续以验证与复审闭环为准。`
+- stop condition / rollback trigger: `一旦需要修改 router.py、dispatcher.py、feature_registry.py、url_handler_registry.py 或 tg_bot/common/parser.py，立即停止；一旦共享真相源被其他波次并行占用，立即停止并等待 handoff；禁止并行回写 baseline / contract / docs。`
+
+### plan-r4c-share-resolver-callback-exception-policy
+
+- approval type: `Wave R4C plan`
+- approved by: `用户（当前线程 owner）`
+- approval date: `2026-04-27`
+- precondition status: `R3 已 handoff；pre_resolve.py 已完成 R3 owner contract，允许进入 share resolver pre-resolve / TG 分享回调 broad-exception 分档，但不得回退 R3 owner/reason/degraded context 语义。`
+- owner code write set: `application/usecases/share_resolver/pre_resolve.py`、`tg_bot/features/share/callbacks.py`
+- ancillary write set: `tests/contract/test_r4_share_callback_scope_contract.py`、`tests/unit/test_pre_resolve_exception_policy_r4_contract.py`、`tests/unit/test_share_callbacks_exception_policy_r4_contract.py`
+- shared truth sources: `tests/contract/test_no_broad_exception_outside_boundaries.py`、`docs/GOVERNANCE_LEDGER.md`、`docs/CI_LAYERED_STRATEGY.md`、`docs/EXCEPTION_HANDLING.md`、`tools/baselines/broad_exception_paths.txt`、`tools/guardrail_targets.py`
+- baseline gap: `pre_resolve.py 已在 broad-exception baseline 扫描面；Task 1 已锁定 callbacks.py 原始 broad-exception baseline gap，并将 callbacks.py 纳入 broad-exception baseline 扫描面。`
+- current status: `Task 1 执行中；R4C 已开始锁定 share resolver pre-resolve 与 TG 分享回调 exception policy 分档，后续以 Task 2/3 实现、验证与复审闭环为准。`
+- stop condition / rollback trigger: `一旦需要触碰 callback_compat.py、service.py 或其他 share_resolver/* 文件，立即停止并先补 scope；一旦共享真相源被其他波次并行占用，立即停止并等待 handoff；禁止并行回写 baseline / contract / docs。`
+
+### plan-r4d-dashboard-sqlite-exception-policy
+
+- approval type: `Wave R4D plan`
+- approved by: `用户（当前线程 owner）`
+- approval date: `2026-04-27`
+- precondition status: `R3 已 handoff；dashboard_health.py 已完成 R3 owner contract，允许进入 dashboard / sqlite broad-exception 分档，但不得回退 dashboard_health owner/reason/degraded context 语义。`
+- owner code write set: `services/dashboard/usecases.py`、`core/services/dashboard_health.py`、`crawler/db/sqlite.py`
+- ancillary write set: `tests/contract/test_r4_dashboard_sqlite_scope_contract.py`、`tests/unit/test_dashboard_exception_policy_r4_contract.py`、`tests/unit/test_dashboard_health_runtime_probe_r4_contract.py`、`tests/unit/test_sqlite_exception_policy_r4_contract.py`
+- shared truth sources: `tests/contract/test_no_broad_exception_outside_boundaries.py`、`docs/GOVERNANCE_LEDGER.md`、`docs/CI_LAYERED_STRATEGY.md`、`docs/EXCEPTION_HANDLING.md`、`tools/baselines/broad_exception_paths.txt`、`tools/guardrail_targets.py`
+- baseline gap: `services/dashboard/usecases.py 已在 broad-exception baseline 扫描面；Task 1 已锁定 dashboard_health.py 与 crawler/db/sqlite.py 原始 broad-exception baseline gap，并将 dashboard_health.py 与 crawler/db/sqlite.py 纳入 broad-exception baseline 扫描面。`
+- current status: `Task 1 执行中；R4D 已开始锁定 dashboard usecase / health 与 crawler SQLite adapter exception policy 分档，后续以 Task 2/3 实现、验证与复审闭环为准。`
+- stop condition / rollback trigger: `一旦需要扩边到 services/pages/dashboard_service_loader.py 或整个 crawler/*，立即停止；tests/unit/test_runtime_probe_contract.py 只读，不得在 R4D 中修改；一旦共享真相源被其他波次并行占用，立即停止并等待 handoff；禁止并行回写 baseline / contract / docs。`
+
 ### phase-d-logging-fail-open-unlock
 
 - approval type: `Phase D unlock`

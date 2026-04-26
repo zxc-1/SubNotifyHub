@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import re
+from dataclasses import asdict
 from typing import Any
 
+from core.exceptions import build_degraded_context
 from core.logging import get_biz_logger
 from core.metrics import metrics
 from ports.settings_provider import get_settings
@@ -22,6 +24,50 @@ from tg_bot.storage.tables.pending_rule_input import delete_pending_rule_input a
 from tg_bot.storage.tables.pending_rule_input import get_pending_rule_input as _get_pending_rule_input
 
 biz = get_biz_logger(__name__)
+
+EXCEPTION_POLICY = (
+    "用户拒绝=fail-fast-control-flow",
+    "helper live import=degrade-with-log",
+    "UI 回刷=best-effort",
+    "payload dispatch=fail-fast",
+)
+
+
+def _owner_reason(site: str, reason: str) -> str:
+    owner = site.removeprefix("tg_bot.app.dispatch_message.")
+    return f"{owner}:{reason}"
+
+
+def _warn_dispatch_message(
+    message: str,
+    *,
+    site: str,
+    reason: str,
+    exception_policy: str,
+    exc: BaseException | None = None,
+    exc_info: Any = False,
+    **kwargs: Any,
+) -> None:
+    if exc is not None and exc_info is False:
+        exc_info = True
+    owner_reason = _owner_reason(site, reason)
+    biz.warn_once(
+        message,
+        key=f"tg_bot.app.dispatch_message:{owner_reason}",
+        site=site,
+        reason=owner_reason,
+        exception_policy=exception_policy,
+        degraded=asdict(
+            build_degraded_context(
+                source=site,
+                reason=owner_reason,
+                recovered_by="tg_bot.app.dispatch_message.warn_once",
+                impact_scope="tg_message_entry",
+            )
+        ),
+        exc_info=exc_info,
+        **kwargs,
+    )
 
 
 def _c115_file_cb_prefix() -> str:
@@ -410,6 +456,20 @@ def _pending_rule_modules() -> tuple[Any, Any, Any, Any, Any]:
     return normalize_keywords, read_auto_rules, get_subscription, patch_subscription_filters, canonical_list_url
 
 
+def _load_pending_rule_modules_or_none() -> tuple[Any, Any, Any, Any, Any] | None:
+    try:
+        return _pending_rule_modules()
+    except Exception as exc:
+        _warn_dispatch_message(
+            "⚠️ 加载待处理榜单规则 helper 失败。建议：如需排查请查看 traceback；必要时可设置 BIZ_DETAIL=1 输出更多调试细节。",
+            site="tg_bot.app.dispatch_message._load_pending_rule_modules_or_none.import_helpers",
+            reason="pending_rule_helper_import_failed",
+            exception_policy="degrade-with-log",
+            exc=exc,
+        )
+        return None
+
+
 def _build_pending_rule_context(
     *,
     pending: Any,
@@ -478,7 +538,13 @@ async def _render_pending_rule_panel_best_effort(*, hotlist_ui_pages: Any, conte
     try:
         await _render_pending_rule_panel(hotlist_ui_pages=hotlist_ui_pages, context=context, page=page)
     except Exception as exc:
-        biz.warn_once("⚠️ 刷新热榜规则面板失败。建议：如需排查请查看 traceback；必要时可设置 BIZ_DETAIL=1 输出更多调试细节。", exc=exc)
+        _warn_dispatch_message(
+            "⚠️ 刷新热榜规则面板失败。建议：如需排查请查看 traceback；必要时可设置 BIZ_DETAIL=1 输出更多调试细节。",
+            site="tg_bot.app.dispatch_message._render_pending_rule_panel_best_effort.render_rules_panel",
+            reason="pending_rule_panel_refresh_failed",
+            exception_policy="best-effort",
+            exc=exc,
+        )
 
 
 def _is_pending_rule_cancel(answer: str) -> bool:
@@ -602,41 +668,40 @@ async def _handle_pending_rule_input(*, text: str, chat_id: int, user_id: int, c
     if not pending:
         return False
 
-    try:
-        normalize_keywords, read_auto_rules, get_subscription, patch_subscription_filters, canonical_list_url = _pending_rule_modules()
-        context = _build_pending_rule_context(
-            pending=pending,
-            chat_id=chat_id,
-            user_id=user_id,
-            chat_type=chat_type,
-            text=text,
-            hotlist_ui_pages=hotlist_ui_pages,
-            canonical_list_url=canonical_list_url,
-        )
-        if _is_pending_rule_cancel(context["answer"]):
-            return await _cancel_pending_rule_input(hotlist_ui_pages=hotlist_ui_pages, context=context)
-        subscription = _load_pending_rule_subscription(
-            owner_id=context["owner_id"],
-            list_key=context["list_key"],
-            get_subscription=get_subscription,
-        )
-        if subscription is None:
-            return await _handle_pending_rule_missing_subscription(chat_id=chat_id, user_id=user_id)
-        rules = _load_pending_rule_rules(subscription=subscription, read_auto_rules=read_auto_rules)
-        ok, page, failure_message = _apply_pending_rule_answer(
-            rules=rules,
-            field=context["field"],
-            answer=context["answer"],
-            normalize_keywords=normalize_keywords,
-        )
-        if not ok:
-            await tg_send_message(chat_id, str(failure_message or _pending_rule_year_invalid_message()))
-            return True
-        patch_subscription_filters(chat_id=context["owner_id"], list_key=context["list_key"], patch={"auto_rules": rules})
-        return await _complete_pending_rule_update(hotlist_ui_pages=hotlist_ui_pages, context=context, page=page)
-    except Exception as exc:
-        biz.warn_once("⚠️ 应用待处理榜单规则输入失败。建议：如需排查请查看 traceback；必要时可设置 BIZ_DETAIL=1 输出更多调试细节。", exc=exc)
+    modules = _load_pending_rule_modules_or_none()
+    if modules is None:
         return await _handle_pending_rule_failure(chat_id=chat_id, user_id=user_id)
+    normalize_keywords, read_auto_rules, get_subscription, patch_subscription_filters, canonical_list_url = modules
+    context = _build_pending_rule_context(
+        pending=pending,
+        chat_id=chat_id,
+        user_id=user_id,
+        chat_type=chat_type,
+        text=text,
+        hotlist_ui_pages=hotlist_ui_pages,
+        canonical_list_url=canonical_list_url,
+    )
+    if _is_pending_rule_cancel(context["answer"]):
+        return await _cancel_pending_rule_input(hotlist_ui_pages=hotlist_ui_pages, context=context)
+    subscription = _load_pending_rule_subscription(
+        owner_id=context["owner_id"],
+        list_key=context["list_key"],
+        get_subscription=get_subscription,
+    )
+    if subscription is None:
+        return await _handle_pending_rule_missing_subscription(chat_id=chat_id, user_id=user_id)
+    rules = _load_pending_rule_rules(subscription=subscription, read_auto_rules=read_auto_rules)
+    ok, page, failure_message = _apply_pending_rule_answer(
+        rules=rules,
+        field=context["field"],
+        answer=context["answer"],
+        normalize_keywords=normalize_keywords,
+    )
+    if not ok:
+        await tg_send_message(chat_id, str(failure_message or _pending_rule_year_invalid_message()))
+        return True
+    patch_subscription_filters(chat_id=context["owner_id"], list_key=context["list_key"], patch={"auto_rules": rules})
+    return await _complete_pending_rule_update(hotlist_ui_pages=hotlist_ui_pages, context=context, page=page)
 
 
 async def dispatch_message_payload(*, msg: dict[str, Any], text: str, chat_id: int, user_id: int, chat_type: str, update_id: str) -> None:
@@ -752,12 +817,13 @@ async def process_message_update(*, update: dict[str, Any], ctx: UpdateContext) 
 
     try:
         emit_message_audit_logs(msg=msg, text=text, chat_id=chat_id, user_id=user_id, chat_type=chat_type, update_id=str(ctx.update_id or ""))
-    except Exception:
-        biz.warn_once(
+    except Exception as exc:
+        _warn_dispatch_message(
             "⚠️ 已忽略异常并继续执行：message 审计日志输出失败，已降级继续（不影响主流程）。建议：如频繁出现请检查消息审计字段组装逻辑。",
-            key="ignored:emit_message_audit_logs",
-            site="emit_message_audit_logs",
-            exc_info=True,
+            site="tg_bot.app.dispatch_message.process_message_update.emit_message_audit_logs",
+            reason="message_audit_failed",
+            exception_policy="best-effort",
+            exc=exc,
         )
 
     document = msg.get("document")

@@ -10,7 +10,11 @@ SCAN_ROOTS = (
 )
 SCAN_FILES = (
     Path("admin/routes_config.py"),
+    Path("core/services/dashboard_health.py"),
+    Path("crawler/db/sqlite.py"),
+    Path("tg_bot/app/parse_urls.py"),
     Path("tg_bot/common/parser_share.py"),
+    Path("tg_bot/features/share/callbacks.py"),
 )
 
 TRACKED_PATH_REASONS = {}
@@ -22,6 +26,8 @@ PATH_REASON_PREFIXES = (
     ("services/admin_config/usecases.py::", "管理员配置读写边界"),
     ("services/admin_config/hdhive_accounts.py::", "管理员配置 HDHive 账户展示边界"),
     ("admin/routes_config.py::", "管理员配置路由兼容/状态探测边界"),
+    ("core/services/dashboard_health.py::", "dashboard health 探活降级边界"),
+    ("crawler/db/sqlite.py::", "crawler SQLite adapter fail-fast / cleanup / capability 边界"),
     ("services/cloud115/usecases.py::", "Cloud115 服务边界恢复点"),
     ("services/crawler/", "crawler 编排/查询容错边界"),
     ("services/dashboard/usecases.py::", "dashboard 聚合 fallback 边界"),
@@ -48,7 +54,9 @@ PATH_REASON_PREFIXES = (
     ("services/runtime/usecases.py::", "runtime 配置恢复边界"),
     ("services/settings/usecases.py::", "settings 读取/写入边界"),
     ("services/tgbot/usecases.py::", "TG Bot 服务编排边界"),
+    ("tg_bot/app/parse_urls.py::", "URL 解析入口降级边界"),
     ("tg_bot/common/parser_share.py::", "分享链接解析兼容/降级边界"),
+    ("tg_bot/features/share/callbacks.py::", "TG 分享回调 best-effort / 降级 / 后台任务边界"),
     ("services/ui_prefs/usecases.py::", "UI 偏好 fallback 边界"),
     ("web_access/executors/http_executor.py::", "web-access HTTP executor 边界"),
     ("web_access/executors/stealth_backends/", "stealth backend 容错边界"),
@@ -120,6 +128,38 @@ def test_crawler_usecases_is_not_boundary_allowlist_target() -> None:
 
 def test_cloak_backend_is_not_boundary_allowlist_target() -> None:
     assert "web_access/executors/stealth_backends/cloak_backend.py::run" not in _load_baseline()
+
+
+def test_parse_urls_is_scanned_by_broad_exception_contract() -> None:
+    assert Path("tg_bot/app/parse_urls.py") in SCAN_FILES
+
+
+def test_parse_urls_boundary_reason_has_human_mapping() -> None:
+    assert _reason_for_path("tg_bot/app/parse_urls.py::_process_one") == "URL 解析入口降级边界"
+
+
+def test_share_callbacks_is_scanned_by_broad_exception_contract() -> None:
+    assert Path("tg_bot/features/share/callbacks.py") in SCAN_FILES
+
+
+def test_share_callbacks_boundary_reason_has_human_mapping() -> None:
+    assert _reason_for_path("tg_bot/features/share/callbacks.py::_share_pick_commit_job") == "TG 分享回调 best-effort / 降级 / 后台任务边界"
+
+
+def test_dashboard_health_is_scanned_by_broad_exception_contract() -> None:
+    assert Path("core/services/dashboard_health.py") in SCAN_FILES
+
+
+def test_dashboard_health_boundary_reason_has_human_mapping() -> None:
+    assert _reason_for_path("core/services/dashboard_health.py::_check_emby") == "dashboard health 探活降级边界"
+
+
+def test_crawler_sqlite_is_scanned_by_broad_exception_contract() -> None:
+    assert Path("crawler/db/sqlite.py") in SCAN_FILES
+
+
+def test_crawler_sqlite_boundary_reason_has_human_mapping() -> None:
+    assert _reason_for_path("crawler/db/sqlite.py::_ensure_sqlite_capabilities") == "crawler SQLite adapter fail-fast / cleanup / capability 边界"
 
 
 def test_broad_exception_baseline_entries_have_reason_coverage() -> None:

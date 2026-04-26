@@ -185,7 +185,13 @@ class _SQLiteConn:
         try:
             yield self
         except Exception:
-            await self._raw.rollback()
+            try:
+                await self._raw.rollback()
+            except Exception as exc:
+                biz.warn_once(
+                    "⚠️ SQLite 事务回滚失败：已忽略并保留原始业务异常。建议：检查 SQLite 连接状态与事务边界。",
+                    exc=exc,
+                )
             raise
         else:
             await self._raw.commit()
@@ -250,7 +256,13 @@ async def _open_connection(db_path: str, public_db_path: str):
     try:
         await _ensure_sqlite_capabilities(raw)
     except Exception:
-        await raw.close()
+        try:
+            await raw.close()
+        except Exception as exc:
+            biz.warn_once(
+                "⚠️ SQLite 能力探针失败后的连接清理失败：已忽略并保留原始能力错误。建议：检查 SQLite 连接关闭链路。",
+                exc=exc,
+            )
         raise
 
     return raw
