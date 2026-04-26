@@ -16,3 +16,6 @@ def test_pre_resolve_support_source_stays_helper_owner_only() -> None:
     source = PRE_RESOLVE_SUPPORT_PATH.read_text(encoding="utf-8")
 
     assert "def pre_resolve_from_names_and_caches(" not in source
+    assert "def _warn_pre_resolve_support(" in source
+    assert "build_degraded_context(" in source
+    assert source.count("logger.warn_once(") == 1

@@ -49,7 +49,8 @@ def _render_zh_cn(
 def _ensure_builtin_renderer_registered():
     registry = _registry_module().default_registry
     if registry.get("zh_cn") is not _render_zh_cn:
-        registry.register("zh_cn")(_render_zh_cn)
+        _registry_module().register("zh_cn")(_render_zh_cn)
+        registry = _registry_module().default_registry
     return registry
 
 

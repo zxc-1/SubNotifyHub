@@ -5,9 +5,11 @@ from __future__ import annotations
 
 import datetime
 import re
+from dataclasses import asdict
 from importlib import import_module
 from typing import Any, Dict, List, Optional
 
+from core.exceptions import build_degraded_context
 from core.logging import get_biz_logger_adapter
 
 from ..batch_group import EpisodeFile, dedup_by_episode, standard_se_rate
@@ -18,6 +20,44 @@ from .hints_validation import _is_garbage_hint, clean_hints
 
 biz = get_biz_logger_adapter(__name__)
 logger = get_biz_logger_adapter(__name__)
+
+
+def _warn_hints_support(
+    message: str,
+    *,
+    site: str,
+    reason: str,
+    exc_info: Any = False,
+    adapter: Any | None = None,
+    **kwargs: Any,
+) -> None:
+    payload = {
+        "site": site,
+        "reason": reason,
+        "degraded": asdict(
+            build_degraded_context(
+                source=site,
+                reason=reason,
+                recovered_by="share_resolver.hints_support.warn_once",
+                impact_scope="share_resolver_pre_resolve",
+            )
+        ),
+        **kwargs,
+    }
+    if adapter is not None and adapter is not logger:
+        adapter.warn_once(
+            message,
+            key=f"share_resolver.hints_support:{reason}",
+            exc_info=exc_info,
+            **payload,
+        )
+        return
+    logger.warn_once(
+        message,
+        key=f"share_resolver.hints_support:{reason}",
+        exc_info=exc_info,
+        **payload,
+    )
 
 
 def _tmdb_lookup_module():
@@ -67,9 +107,10 @@ def _get_tmdb_matcher(tmdb_factory: Any | None = None):
     try:
         return _tmdb_lookup_module().tmdb()
     except Exception as exc:
-        logger.warn_once(
+        _warn_hints_support(
             "hint pack TMDB matcher 不可用，已降级到本地轻量 matcher；不会影响 clean-title / TV hint 主路径。",
-            key="share_resolver_hint_local_tmdb_matcher_fallback",
+            site="share_resolver.hints_support._get_tmdb_matcher",
+            reason="tmdb_matcher_fallback",
             factory_error=(type(factory_error).__name__ if factory_error is not None else None),
             legacy_error=type(exc).__name__,
         )
@@ -209,9 +250,10 @@ def _parse_best_video_count(best_payload: Dict[str, Any]) -> int:
     try:
         return int(best_payload.get("video_count") or 0)
     except (ValueError, TypeError) as e:
-        logger.warn_once(
+        _warn_hints_support(
             "⚠️ video_count 解析失败：字段不是整数，已按 0 处理，不影响后续流程。无需操作。",
-            key="video_count_parse_failed",
+            site="share_resolver.hints_support._parse_best_video_count",
+            reason="video_count_parse_failed",
             原始值=best_payload.get("video_count"),
             类型=type(best_payload.get("video_count")).__name__,
             原因=type(e).__name__,
@@ -232,9 +274,11 @@ def _share_title_has_cjk(share_title: str) -> bool:
     try:
         return bool(share_title and re.search(r"[一-鿿]", share_title))
     except (ValueError, TypeError, AttributeError) as e:
-        logger.warn_once(
+        _warn_hints_support(
             f"⚠️ 非关键异常已忽略：CJK 检测失败（已忽略） - share_title={share_title}, 原因={type(e).__name__}。"
-            "建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。"
+            "建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
+            site="share_resolver.hints_support._share_title_has_cjk",
+            reason="share_title_cjk_detect_failed",
         )
         return False
 
@@ -275,8 +319,11 @@ def _collect_best_video_samples(
                 _append_valid_hint(hints_extra, nm2)
                 video_samples.append(nm2)
     except (ValueError, TypeError, AttributeError, KeyError) as e:
-        logger.warn_once(
+        _warn_hints_support(
             f"⚠️ 非关键异常已忽略：video_samples 收集失败（已忽略） - 原因={type(e).__name__}。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。"
+            ,
+            site="share_resolver.hints_support._collect_best_video_samples",
+            reason="video_samples_collect_failed",
         )
     return video_samples
 
@@ -298,9 +345,10 @@ def _collect_best_video_files(
                     try:
                         sz = int(it.get("size") or 0)
                     except Exception:
-                        logger.warn_once(
+                        _warn_hints_support(
                             "⚠️ 视频文件大小解析失败：已按 0 处理。建议：可忽略；如需精确大小请检查 video_files.size 字段是否为整数/可转换字符串。",
-                            key="suppressed:hints_core:video_size_parse",
+                            site="share_resolver.hints_support._collect_best_video_files.video_size_parse",
+                            reason="video_size_parse_failed",
                             exc_info=True,
                         )
                         sz = 0
@@ -311,8 +359,11 @@ def _collect_best_video_files(
                     if nm:
                         video_file_names.append(nm)
     except (ValueError, TypeError, AttributeError, KeyError) as e:
-        logger.warn_once(
+        _warn_hints_support(
             f"⚠️ 非关键异常已忽略：video_files 收集失败（已忽略） - 原因={type(e).__name__}。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。"
+            ,
+            site="share_resolver.hints_support._collect_best_video_files",
+            reason="video_files_collect_failed",
         )
     return video_files, video_file_names
 
@@ -356,9 +407,11 @@ def _pick_best_title_year(
         try:
             t0, y0, _s = tmdb_matcher.parse_title_year_from_filename(str(s0 or ""))
         except (ValueError, TypeError, AttributeError, KeyError) as e:
-            logger.warn_once(
+            _warn_hints_support(
                 f"⚠️ 非关键异常已忽略：标题年份解析失败（已忽略） - s0={s0}, 原因={type(e).__name__}。"
-                "建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。"
+                "建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
+                site="share_resolver.hints_support._pick_best_title_year.parse_title_year",
+                reason="title_year_parse_failed",
             )
             continue
         if not t0:
@@ -371,9 +424,11 @@ def _pick_best_title_year(
             if clean_title and str(s0 or "").strip().startswith(clean_title):
                 sc += 18.0
         except (ValueError, TypeError, AttributeError) as e:
-            logger.warn_once(
+            _warn_hints_support(
                 f"⚠️ 非关键异常已忽略：share_title 比较失败（已忽略） - s0={s0}, share_title={share_title}, 原因={type(e).__name__}。"
-                "建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。"
+                "建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
+                site="share_resolver.hints_support._pick_best_title_year.compare_share_title",
+                reason="share_title_compare_failed",
             )
         if sc > best_sc:
             best_sc = sc
@@ -395,11 +450,12 @@ def _derive_batch_title(
                 try:
                     t0, _y0, _ = tmdb_matcher.parse_title_year_from_filename(str(nm or ""))
                 except Exception:
-                    biz.warn_once(
+                    _warn_hints_support(
                         "⚠️ 已忽略异常并继续执行：_pick_best_title_year 内部发生异常，已降级继续（不影响主流程）。"
                         "建议：如频繁出现请检查该函数实现或上游输入，并结合日志堆栈定位。",
-                        key="ignored:_pick_best_title_year",
-                        site="_pick_best_title_year",
+                        site="share_resolver.hints_support._derive_batch_title.parse_title_year",
+                        reason="batch_title_parse_failed",
+                        adapter=biz,
                         exc_info=True,
                     )
                     continue
@@ -411,8 +467,11 @@ def _derive_batch_title(
 
                 batch_title = Counter(t_cands).most_common(1)[0][0]
     except (ValueError, TypeError, AttributeError, KeyError, IndexError) as e:
-        logger.warn_once(
+        _warn_hints_support(
             f"⚠️ 非关键异常已忽略：批量标题提取失败（已忽略） - 原因={type(e).__name__}。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。"
+            ,
+            site="share_resolver.hints_support._derive_batch_title",
+            reason="batch_title_derive_failed",
         )
     return batch_title
 
@@ -429,9 +488,11 @@ def _rescue_year_from_texts(texts: List[str]) -> Optional[int]:
                 try:
                     cands.append(int(match))
                 except (ValueError, TypeError) as e:
-                    logger.warn_once(
+                    _warn_hints_support(
                         f"⚠️ 非关键异常已忽略：年份候选提取失败（已忽略） - _m={match}, 原因={type(e).__name__}。"
-                        "建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。"
+                        "建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
+                        site="share_resolver.hints_support._rescue_year_from_texts.year_candidate",
+                        reason="year_candidate_parse_failed",
                     )
         if not cands:
             return None
@@ -441,8 +502,11 @@ def _rescue_year_from_texts(texts: List[str]) -> Optional[int]:
         cnt = Counter(cands)
         return int(sorted(cnt.items(), key=lambda kv: (-kv[1], abs(kv[0] - now)))[0][0])
     except (ValueError, TypeError, AttributeError, KeyError, IndexError) as e:
-        logger.warn_once(
+        _warn_hints_support(
             f"⚠️ 非关键异常已忽略：年份选择失败（已忽略） - 原因={type(e).__name__}。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。"
+            ,
+            site="share_resolver.hints_support._rescue_year_from_texts",
+            reason="year_select_failed",
         )
         return None
 
@@ -490,9 +554,11 @@ def _collect_evidence_texts(items: List[Any]) -> List[str]:
         try:
             text = str(item or "").strip()
         except (ValueError, TypeError, AttributeError) as e:
-            logger.warn_once(
+            _warn_hints_support(
                 f"⚠️ 非关键异常已忽略：证据文本转换失败（已忽略） - _x={item}, 类型={type(item).__name__}, 原因={type(e).__name__}。"
-                "建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。"
+                "建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
+                site="share_resolver.hints_support._collect_evidence_texts.cast_text",
+                reason="evidence_text_cast_failed",
             )
             text = ""
         if text and (text not in evidence_texts):
@@ -520,8 +586,11 @@ def _derive_episode_metrics(
     try:
         tvish = any(tmdb_matcher.detect_tv_hint(x) for x in evidence_texts[:12])
     except (ValueError, TypeError, AttributeError, KeyError) as e:
-        logger.warn_once(
+        _warn_hints_support(
             f"⚠️ 非关键异常已忽略：TV 提示检测失败（已忽略） - 原因={type(e).__name__}。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。"
+            ,
+            site="share_resolver.hints_support._derive_episode_metrics.detect_tv_hint",
+            reason="tv_hint_detect_failed",
         )
         tvish = False
 
@@ -536,8 +605,11 @@ def _derive_episode_metrics(
     try:
         standard_rate = float(standard_se_rate(video_file_names or video_samples))
     except (ValueError, TypeError, AttributeError) as e:
-        logger.warn_once(
+        _warn_hints_support(
             f"⚠️ 非关键异常已忽略：标准化率计算失败（已忽略） - 原因={type(e).__name__}。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。"
+            ,
+            site="share_resolver.hints_support._derive_episode_metrics.standard_se_rate",
+            reason="standard_rate_failed",
         )
         standard_rate = 0.0
 
@@ -554,8 +626,11 @@ def _derive_episode_metrics(
             episode_best_files = [{"episode": int(e), "name": f.name, "size": int(f.size or 0)} for e, f in sorted(best_map.items(), key=lambda kv: kv[0])]
             episode_dup_count = int(len(dups))
     except (ValueError, TypeError, AttributeError, KeyError) as e:
-        logger.warn_once(
+        _warn_hints_support(
             f"⚠️ 非关键异常已忽略：质量去重失败（已忽略） - 原因={type(e).__name__}。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。"
+            ,
+            site="share_resolver.hints_support._derive_episode_metrics.episode_quality_dedup",
+            reason="episode_quality_dedup_failed",
         )
         episode_best_files = []
         episode_dup_count = 0
@@ -563,15 +638,21 @@ def _derive_episode_metrics(
     try:
         paging = dict((best or {}).get("paging") or {}) if isinstance(best, dict) else {}
     except (ValueError, TypeError, AttributeError, KeyError) as e:
-        logger.warn_once(
+        _warn_hints_support(
             f"⚠️ 非关键异常已忽略：paging 字典提取失败（已忽略） - 原因={type(e).__name__}。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。"
+            ,
+            site="share_resolver.hints_support._derive_episode_metrics.extract_paging",
+            reason="paging_extract_failed",
         )
         paging = {}
     try:
         count_mismatch = bool(paging.get("count_mismatch"))
     except (ValueError, TypeError, AttributeError, KeyError) as e:
-        logger.warn_once(
+        _warn_hints_support(
             f"⚠️ 非关键异常已忽略：count_mismatch 提取失败（已忽略） - 原因={type(e).__name__}。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。"
+            ,
+            site="share_resolver.hints_support._derive_episode_metrics.extract_count_mismatch",
+            reason="count_mismatch_extract_failed",
         )
         count_mismatch = False
 
@@ -620,9 +701,11 @@ def _compute_evidence_level(
     try:
         vsn = len(video_samples or [])
     except (ValueError, TypeError, AttributeError) as e:
-        logger.warn_once(
+        _warn_hints_support(
             f"⚠️ 非关键异常已忽略：video_samples 长度计算失败（已忽略） - 原因={type(e).__name__}。"
-            "建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。"
+            "建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
+            site="share_resolver.hints_support._compute_evidence_level.video_samples_len",
+            reason="video_samples_len_failed",
         )
         vsn = 0
 
@@ -668,9 +751,10 @@ def _maybe_promote_single_video_evidence(
                 try:
                     year_eff = int(m.group(1))
                 except Exception:
-                    logger.warn_once(
+                    _warn_hints_support(
                         "⚠️ 年份解析失败：已忽略该年份线索并继续。建议：如需识别年份请确保文件名包含 1999/2024 等 4 位年份数字。",
-                        key="suppressed:hints_core:year_parse",
+                        site="share_resolver.hints_support._maybe_promote_single_video_evidence.parse_year",
+                        reason="single_video_year_parse_failed",
                         exc_info=True,
                     )
                     year_eff = None
@@ -679,9 +763,10 @@ def _maybe_promote_single_video_evidence(
         try:
             has_season_in_fname = bool(_has_explicit_season_marker(fname))
         except Exception:
-            logger.warn_once(
+            _warn_hints_support(
                 "⚠️ 季号标记检测失败：已按无季号处理并继续。建议：如频繁出现请检查 _has_explicit_season_marker 实现或输入字符串。",
-                key="suppressed:hints_core:season_marker_check",
+                site="share_resolver.hints_support._maybe_promote_single_video_evidence.check_season_marker",
+                reason="season_marker_check_failed",
                 exc_info=True,
             )
 
@@ -693,8 +778,10 @@ def _maybe_promote_single_video_evidence(
         if is_video and str(clean_title or "").strip() and float(clean_conf or 0.0) >= 0.9 and isinstance(year_eff, int) and bool(movieish):
             return 2, "L2:single_video"
     except Exception:
-        logger.warn_once(
+        _warn_hints_support(
             "⚠️ 非关键异常已忽略：单文件证据等级提升失败（已忽略）。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
+            site="share_resolver.hints_support._maybe_promote_single_video_evidence",
+            reason="single_video_evidence_promote_failed",
             exc_info=True,
         )
 
@@ -711,8 +798,11 @@ def _extract_subtitle_group_info(evidence_texts: List[str]) -> tuple[List[Any], 
         subtitle_group_quality = max(get_subtitle_group_quality_score(g) for g in subtitle_groups) if subtitle_groups else 0.0
         return subtitle_groups, subtitle_group_names, float(subtitle_group_quality)
     except (ValueError, TypeError, AttributeError) as e:
-        logger.warn_once(
+        _warn_hints_support(
             f"⚠️ 非关键异常已忽略：字幕组检测失败（已忽略） - 原因={type(e).__name__}。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。"
+            ,
+            site="share_resolver.hints_support._extract_subtitle_group_info",
+            reason="subtitle_group_detect_failed",
         )
         return [], [], 0.0
 

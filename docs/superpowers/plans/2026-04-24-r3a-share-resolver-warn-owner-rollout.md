@@ -12,10 +12,10 @@
 
 ## 2026-04-26 核查状态
 
-- 状态：`partial`
-- 已落实：helper-owner 前置活已做，相关测试与进度台账已存在。
-- 未落实：warn owner 主体没有完成；`pre_resolve.py`、`pre_resolve_support.py`、`hints_support.py` 里仍以裸字符串 `warn_once(...)` 为主，专属 `R3` contract 文件也未出现。
-- 关键证据：`tests/unit/test_hints_support_helper_owner_pr291.py`、`tests/unit/test_pre_resolve_support_helper_owner_pr295.py`、`tests/unit/test_pre_resolve_support_cache_helper_owner_pr297.py`、`application/usecases/share_resolver/pre_resolve.py`、`application/usecases/share_resolver/pre_resolve_support.py`、`application/usecases/share_resolver/hints/hints_support.py`
+- 状态：`done`
+- 已落实：`pre_resolve.py`、`pre_resolve_support.py`、`hints_support.py` 已统一改走本地 `_warn_*` helper，关键 pre-resolve / hints fallback 路径现在都带稳定的 `key/site/reason/degraded`，且 helper-owner contract 不再回流到主入口。
+- 未落实：无；专属 `tests/unit/test_share_resolver_warn_owner_r3_contract.py` 已补齐，相关 helper-owner / hotspot / degraded 回归均已通过。
+- 关键证据：`application/usecases/share_resolver/pre_resolve.py`、`application/usecases/share_resolver/pre_resolve_support.py`、`application/usecases/share_resolver/hints/hints_support.py`、`tests/unit/test_share_resolver_warn_owner_r3_contract.py`、`tests/unit/test_hints_support_helper_owner_pr291.py`、`tests/unit/test_pre_resolve_support_helper_owner_pr295.py`、`tests/unit/test_pre_resolve_support_cache_helper_owner_pr297.py`、`tests/unit/share_resolver_hotspots_pr16_pre_resolve_hints.py`
 
 **Parent Spec:** `docs/superpowers/specs/2026-04-23-repo-wide-dynamic-boundary-and-exception-backlog-design.md`
 

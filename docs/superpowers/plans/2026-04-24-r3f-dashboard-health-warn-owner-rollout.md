@@ -12,10 +12,10 @@
 
 ## 2026-04-26 核查状态
 
-- 状态：`partial`
-- 已落实：dashboard 消费侧 degrade contract 已存在，`runtime probe` 也已记录 `dashboard_health` 的 optional degraded 语义。
-- 未落实：`dashboard_health.py` 主体仍保留 `ignored:_init_state`、`ignored:_update_service`、`ignored:__init__` 等 generic owner；专属 `R3F` contract 文件缺失。
-- 关键证据：`core/services/dashboard_health.py`、`tests/unit/test_dashboard_services_usecase.py`、`tests/unit/test_dashboard_stats_usecase.py`、`tests/unit/test_runtime_probe_contract.py`
+- 状态：`done`
+- 已落实：`core/services/dashboard_health.py` 已把 `_init_state`、state store、interval override、首次执行、周期执行、stop signal 这些路径统一收成稳定的 `dashboard_health:*` owner / reason，并补上 degraded context；dashboard 消费侧与 runtime probe 回归继续保持通过。
+- 未落实：无；专属 `tests/unit/test_dashboard_health_warn_owner_r3_contract.py` 已补齐。
+- 关键证据：`core/services/dashboard_health.py`、`tests/unit/test_dashboard_health_warn_owner_r3_contract.py`、`tests/unit/test_dashboard_services_usecase.py`、`tests/unit/test_dashboard_stats_usecase.py`、`tests/unit/test_runtime_probe_contract.py`
 
 **Parent Spec:** `docs/superpowers/specs/2026-04-23-repo-wide-dynamic-boundary-and-exception-backlog-design.md`
 

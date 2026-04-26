@@ -15,9 +15,10 @@ from __future__ import annotations
 
 import asyncio
 import time
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from typing import Dict, Optional, Tuple
 
+from core.exceptions import build_degraded_context
 from core.logging import get_biz_logger
 from core.task_registry import create_task_logged
 from ports.stores import get_kv_store_async
@@ -39,6 +40,25 @@ class PendingItem:
     kind: str  # 'sub' | 'unsub'
     start_ts: float
     exp_ts: float
+
+
+def _warn_state_once(message: str, *, key: str, site: str, reason: str, exc_info: bool = True, **kwargs: object) -> None:
+    biz.warn_once(
+        message,
+        key=key,
+        site=site,
+        reason=reason,
+        degraded=asdict(
+            build_degraded_context(
+            source=site,
+            reason=reason,
+            recovered_by="forward_bridge.state.warn_once",
+            impact_scope="forward_bridge_state",
+            )
+        ),
+        exc_info=exc_info,
+        **kwargs,
+    )
 
 
 class ForwardState:
@@ -74,7 +94,15 @@ class ForwardState:
             )
         return {"items": items}, ttl
 
-    async def _persist_pending_best_effort(self, payload: dict, ttl_sec: int) -> None:
+    async def _persist_pending_best_effort(
+        self,
+        payload: dict,
+        ttl_sec: int,
+        *,
+        key: str = "forward_state:persist_failed",
+        site: str = "forward_state._persist_pending_best_effort",
+        reason: str = "persist_failed",
+    ) -> None:
         """Persist pending map into sqlite kv_cache (best-effort, non-blocking).
 
         Use async KV store to avoid blocking the event loop.
@@ -83,15 +111,15 @@ class ForwardState:
             await get_kv_store_async().set_json(self._persist_key, payload, ttl_sec=int(ttl_sec))
         except (OSError, IOError, ValueError, RuntimeError, TypeError) as e:
             # best-effort: never crash request paths, but do NOT swallow silently
-            biz.warn(
+            _warn_state_once(
                 "⚠️ pending 状态持久化失败：无法写入 KV 缓存，重启后可能丢失进行中的订阅/取消订阅标记。"
                 "建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。"
                 "建议检查 KV 存储/SQLite 状态与磁盘权限。",
                 阶段="持久化pending",
-                key=str(self._persist_key),
                 错误=type(e).__name__,
-                exc_info=True,
-                reason="persist_failed",
+                key=key,
+                site=site,
+                reason=reason,
             )
 
     async def _load_pending_best_effort_async(self) -> None:
@@ -127,23 +155,24 @@ class ForwardState:
                     self._pending[self.key(tmdb_id, season_v)] = PendingItem(kind=kind, start_ts=start_ts, exp_ts=exp_ts)
                     self._task_kind[self.key(tmdb_id, season_v)] = kind
                 except (ValueError, TypeError, KeyError) as e:
-                    biz.warn(
+                    _warn_state_once(
                         "⚠️ pending 条目恢复失败：该条记录已跳过（可能已损坏/字段缺失）。建议检查 KV 缓存内容与版本兼容性。",
                         阶段="恢复pending",
                         错误=type(e).__name__,
-                        exc_info=True,
+                        key="forward_state:restore_item_failed",
+                        site="forward_state._load_pending_best_effort_async.restore_item",
                         reason="restore_item_failed",
                     )
                     continue
         except Exception as e:
-            biz.warn(
+            _warn_state_once(
                 "⚠️ pending 状态恢复失败：无法从 KV 缓存加载 pending 状态。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。"
                 "重启后可能丢失进行中的订阅/取消订阅标记（不影响当前运行）。"
                 "建议检查 KV 存储/SQLite 状态与磁盘权限。",
                 阶段="恢复pending",
-                key=str(self._persist_key),
                 错误=type(e).__name__,
-                exc_info=True,
+                key="forward_state:restore_failed",
+                site="forward_state._load_pending_best_effort_async",
                 reason="restore_failed",
             )
             return
@@ -159,8 +188,12 @@ class ForwardState:
         try:
             return float(get_forward_pending_ttl_sec())
         except (ValueError, TypeError) as e:
-            biz.warn_once(
-                "⚠️ 非关键异常已忽略：解析 pending TTL 失败（已忽略）。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。", 原因=type(e).__name__
+            _warn_state_once(
+                "⚠️ 非关键异常已忽略：解析 pending TTL 失败（已忽略）。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
+                原因=type(e).__name__,
+                key="forward_state:pending_ttl_parse_failed",
+                site="forward_state._ttl",
+                reason="pending_ttl_parse_failed",
             )
             return 10.0
 
@@ -168,9 +201,12 @@ class ForwardState:
         try:
             return float(get_forward_pending_heartbeat_sec())
         except (ValueError, TypeError) as e:
-            biz.warn_once(
+            _warn_state_once(
                 "⚠️ 非关键异常已忽略：解析 pending 心跳间隔失败（已忽略）。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
                 原因=type(e).__name__,
+                key="forward_state:pending_heartbeat_parse_failed",
+                site="forward_state._hb",
+                reason="pending_heartbeat_parse_failed",
             )
             return 2.0
 
@@ -178,9 +214,12 @@ class ForwardState:
         try:
             return float(get_forward_pending_max_age_sec())
         except (ValueError, TypeError) as e:
-            biz.warn_once(
+            _warn_state_once(
                 "⚠️ 非关键异常已忽略：解析 pending 最大存活时间失败（已忽略）。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
                 原因=type(e).__name__,
+                key="forward_state:pending_max_age_parse_failed",
+                site="forward_state._max_age",
+                reason="pending_max_age_parse_failed",
             )
             return 120.0
 
@@ -211,9 +250,12 @@ class ForwardState:
             try:
                 payload, ttl_sec = self._build_persist_payload_locked()
             except (ValueError, TypeError) as e:
-                biz.warn_once(
+                _warn_state_once(
                     "⚠️ 非关键异常已忽略：构建持久化 payload 失败（已忽略）。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
                     原因=type(e).__name__,
+                    key="forward_state:shutdown_persist_payload_build_failed",
+                    site="forward_state.shutdown.build_persist_payload",
+                    reason="shutdown_persist_payload_build_failed",
                 )
                 payload = {"items": []}
                 ttl_sec = int(max(30.0, float(self._max_age()) + 60.0))
@@ -223,8 +265,12 @@ class ForwardState:
             if t and not t.done():
                 t.cancel()
         except (RuntimeError, ValueError) as e:
-            biz.warn_once(
-                "⚠️ 非关键异常已忽略：取消 tick 任务失败（已忽略）。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。", 原因=type(e).__name__
+            _warn_state_once(
+                "⚠️ 非关键异常已忽略：取消 tick 任务失败（已忽略）。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
+                原因=type(e).__name__,
+                key="forward_state:shutdown_tick_cancel_failed",
+                site="forward_state.shutdown.cancel_tick_task",
+                reason="shutdown_tick_cancel_failed",
             )
             pass
         for tt in tasks:
@@ -232,19 +278,23 @@ class ForwardState:
                 if tt and not tt.done():
                     tt.cancel()
             except (RuntimeError, ValueError) as e:
-                biz.warn_once(
-                    "⚠️ 非关键异常已忽略：取消后台任务失败（已忽略）。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。", 原因=type(e).__name__
+                _warn_state_once(
+                    "⚠️ 非关键异常已忽略：取消后台任务失败（已忽略）。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
+                    原因=type(e).__name__,
+                    key="forward_state:shutdown_background_task_cancel_failed",
+                    site="forward_state.shutdown.cancel_background_task",
+                    reason="shutdown_background_task_cancel_failed",
                 )
                 pass
 
         # Best-effort persist cleared state (non-blocking)
-        try:
-            await self._persist_pending_best_effort(payload, ttl_sec)
-        except (OSError, IOError, ValueError) as e:
-            biz.warn_once(
-                "⚠️ 非关键异常已忽略：持久化清空状态失败（已忽略）。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。", 原因=type(e).__name__
-            )
-            pass
+        await self._persist_pending_best_effort(
+            payload,
+            ttl_sec,
+            key="forward_state:shutdown_persist_cleanup_failed",
+            site="forward_state.shutdown.persist_cleared_state",
+            reason="shutdown_persist_cleanup_failed",
+        )
 
     async def register_task(self, key: Key, kind: str, task: asyncio.Task) -> None:
         """Register a background task and mark pending.

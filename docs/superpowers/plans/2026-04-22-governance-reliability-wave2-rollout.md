@@ -12,11 +12,11 @@
 
 ## 2026-04-26 核查状态
 
-- 状态：`partial`
-- 已落实：`guardrail manifest`、runtime policy registry、5 条 integration lane、异常语义字段和 `wave2` 门禁已由后续已跟踪 rollout 与主线提交吸收落地。
-- 未落实：本稿原设想的 `pyrightconfig.strict-targets.json` 与 `tests/contract/test_typecheck_targets_contract.py` 没有按本文路线产出；类型治理实际改走 `tools/typecheck_targets.py` 与 `tests/contract/test_typecheck_rollout_contract.py`。
+- 状态：`done`
+- 已落实：`guardrail manifest`、runtime policy registry、5 条 integration lane、异常语义字段和 `wave2` 门禁均已由后续 rollout 与主线提交吸收落地；类型治理也已通过 `tools/typecheck_targets.py` 与 `tests/contract/test_typecheck_rollout_contract.py` 这条实际路线完成收口。
+- 未落实：无；本稿中未按原路线产出的 strict-targets 草案已明确由后续方案替代，不再视为待办缺口。
 - 关键证据：`tools/guardrail_manifest.py`、`tools/runtime_policy_targets.py`、`tests/contract/test_runtime_reliability_rollout_contract.py`、`core/exceptions/policy.py`、`tests/contract/test_typecheck_rollout_contract.py`
-- 处理意见：保留为历史草稿；后续以 `2026-04-23-wave2-*` 与 `2026-04-25-wave2-governance-hardening-finish.md` 为准。
+- 处理意见：保留为历史草稿并标记为已收口；后续以 `2026-04-23-wave2-*` 与 `2026-04-25-wave2-governance-hardening-finish.md` 作为执行真相源。
 
 ## Scope
 

@@ -12,11 +12,11 @@
 
 ## 2026-04-26 核查状态
 
-- 状态：`partial`
-- 已落实：`notifier/templates/__init__.py` 已具备 runtime proxy 形态，消费链仍通过 `from notifier.templates import renderer` 和 `renderer.render(...)` 使用兼容面；现有 live-export 测试已锁 runtime live read。
-- 未落实：本计划要求的 `test_notifier_templates_runtime_proxy_r2_contract.py` 与 `test_notifier_pipeline_render_templates_r2_contract.py` 未出现，也未看到 2026-04-24 之后按本计划落地的专属提交链。
-- 关键证据：`notifier/templates/__init__.py`、`notifier/service/pipeline_render.py`、`tests/unit/test_notifier_templates_package_live_exports_pr78.py`
-- 处理意见：能力已部分存在，但仍缺计划级 contract 和回填证据。
+- 状态：`done`
+- 已落实：`notifier/templates/__init__.py` 已通过 live `registry.register(...)` 补挂 builtin `zh_cn` renderer，`renderer.render(...)` 与 `pipeline_render.render_step()` 在 runtime 替换 registry 或命中缺失 renderer 时都继续沿模板层回退到 builtin。
+- 未落实：无；本计划要求的专属 contract 已补齐，runtime proxy 与 pipeline fallback 证据链已落地。
+- 关键证据：`notifier/templates/__init__.py`、`tests/unit/test_notifier_templates_package_live_exports_pr78.py`、`tests/unit/test_notifier_templates_runtime_proxy_r2_contract.py`、`tests/unit/test_notifier_pipeline_render_templates_r2_contract.py`
+- 处理意见：本计划已收口，后续只需随 notifier 模板入口变更继续复用这些 contract 做回归。
 
 **Parent Spec:** `docs/superpowers/specs/2026-04-23-repo-wide-dynamic-boundary-and-exception-backlog-design.md`
 

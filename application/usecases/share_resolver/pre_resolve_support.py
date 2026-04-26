@@ -12,15 +12,42 @@ Extracted from tmdb_lookup.py for better maintainability.
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from typing import Any, Dict, List, Optional, Tuple
 
+from core.exceptions import build_degraded_context
 from core.logging import get_biz_logger_adapter
 from core.suppress import suppress
 
 from .cache_validation import compute_cache_seed_score
 
 logger = get_biz_logger_adapter(__name__)
+
+
+def _warn_pre_resolve_support(
+    message: str,
+    *,
+    site: str,
+    reason: str,
+    exc_info: Any = False,
+    **kwargs: Any,
+) -> None:
+    logger.warn_once(
+        message,
+        key=f"share_resolver.pre_resolve_support:{reason}",
+        site=site,
+        reason=reason,
+        degraded=asdict(
+            build_degraded_context(
+                source=site,
+                reason=reason,
+                recovered_by="share_resolver.pre_resolve_support.warn_once",
+                impact_scope="share_resolver_pre_resolve",
+            )
+        ),
+        exc_info=exc_info,
+        **kwargs,
+    )
 
 
 @dataclass
@@ -66,8 +93,11 @@ def extract_explicit_tmdb_id(
         try:
             mx = tmdb_explicit_re.search(str(src or ""))
         except Exception:
-            logger.warn_once(
+            _warn_pre_resolve_support(
                 f"⚠️ 非关键异常已忽略：explicit id 搜索失败（已忽略） - 源={str(src)[:80]}。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。"
+                ,
+                site="share_resolver.pre_resolve_support.extract_explicit_tmdb_id.explicit_search",
+                reason="explicit_id_search_failed",
             )
             mx = None
         if mx:
@@ -76,9 +106,11 @@ def extract_explicit_tmdb_id(
                 is_explicit = True
                 return explicit_tid, is_explicit
             except Exception:
-                logger.warn_once(
+                _warn_pre_resolve_support(
                     f"⚠️ 非关键异常已忽略：explicit tid 转换失败（已忽略） - 匹配值={mx.group(1) if mx else None}。"
-                    "建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。"
+                    "建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
+                    site="share_resolver.pre_resolve_support.extract_explicit_tmdb_id.explicit_tid_parse",
+                    reason="explicit_tid_parse_failed",
                 )
 
     # Second pass: relaxed extraction
@@ -86,8 +118,11 @@ def extract_explicit_tmdb_id(
         try:
             tid = tmdb_matcher.extract_tmdb_id_from_text(str(src or ""))
         except Exception:
-            logger.warn_once(
+            _warn_pre_resolve_support(
                 f"⚠️ 非关键异常已忽略：tmdb id 提取失败（已忽略） - 源={str(src)[:80]}。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。"
+                ,
+                site="share_resolver.pre_resolve_support.extract_explicit_tmdb_id.relaxed_extract",
+                reason="relaxed_tmdb_id_extract_failed",
             )
             tid = None
         if tid:
@@ -119,8 +154,11 @@ def extract_imdb_id(
         try:
             imdb_id = tmdb_matcher.extract_imdb_id_from_text(s)
         except Exception:
-            logger.warn_once(
+            _warn_pre_resolve_support(
                 f"⚠️ IMDb ID 提取失败：已跳过该来源并继续，不影响主流程。建议：如频繁出现，请检查来源文本是否包含异常字符或升级解析器。 - 源={s[:80]}"
+                ,
+                site="share_resolver.pre_resolve_support.extract_imdb_id.extract_source",
+                reason="imdb_id_extract_failed",
             )
             imdb_id = None
 
@@ -210,8 +248,11 @@ def _derive_title_year_from_evidence_without_tmdbid(
         try:
             s1 = tmdb_explicit_re.sub("", s0)
         except Exception:
-            logger.warn_once(
+            _warn_pre_resolve_support(
                 f"⚠️ 非关键异常已忽略：explicit id 移除失败（已忽略） - 原始字符串={s0[:80]}。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。"
+                ,
+                site="share_resolver.pre_resolve_support._derive_title_year_from_evidence_without_tmdbid.strip_explicit_id",
+                reason="explicit_id_strip_failed",
             )
             s1 = s0
 
@@ -225,8 +266,11 @@ def _derive_title_year_from_evidence_without_tmdbid(
         try:
             t, y, _ = tmdb_matcher.parse_title_year_from_filename(s1)
         except Exception:
-            logger.warn_once(
+            _warn_pre_resolve_support(
                 f"⚠️ 非关键异常已忽略：标题/年份解析失败（已忽略） - 字符串={s1[:80]}。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。"
+                ,
+                site="share_resolver.pre_resolve_support._derive_title_year_from_evidence_without_tmdbid.parse_title_year",
+                reason="title_year_parse_failed",
             )
             continue
 
@@ -260,9 +304,11 @@ async def _validate_explicit_tmdb_id(
     try:
         detail = await tmdb_matcher.fetch_tmdb_detail(int(explicit_tid), prefer_media_type=prefer_mt)
     except Exception:
-        logger.warn_once(
+        _warn_pre_resolve_support(
             f"⚠️ 非关键异常已忽略：TMDB 详情获取失败（已忽略） - tmdb_id={explicit_tid}, prefer_mt={prefer_mt}。"
-            "建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。"
+            "建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
+            site="share_resolver.pre_resolve_support._validate_explicit_tmdb_id.fetch_tmdb_detail",
+            reason="explicit_tmdb_detail_failed",
         )
         detail = None
 
@@ -272,7 +318,11 @@ async def _validate_explicit_tmdb_id(
     try:
         api_key = str(getattr(get_settings(), "TMDB_API_KEY", "") or "").strip()
     except Exception:
-        logger.warn_once("⚠️ 非关键异常已忽略：TMDB API KEY 获取失败（已忽略）。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。")
+        _warn_pre_resolve_support(
+            "⚠️ 非关键异常已忽略：TMDB API KEY 获取失败（已忽略）。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
+            site="share_resolver.pre_resolve_support._validate_explicit_tmdb_id.load_tmdb_api_key",
+            reason="tmdb_api_key_read_failed",
+        )
         api_key = ""
 
     if (not api_key) or detail:
@@ -360,10 +410,12 @@ async def _resolve_from_imdb_id(
     try:
         found = await tmdb_find_by_external_id_safe(imdb_id, external_source="imdb_id")
     except Exception:
-        logger.warn_once(
+        _warn_pre_resolve_support(
             f"⚠️ TMDB 外部 ID 查询失败：IMDb={imdb_id}。已降级继续（不影响主流程）。"
             f"影响：本次识别将更多依赖标题/缓存/搜索结果。"
-            f"建议：检查 TMDB_API_KEY、网络代理与超时配置。"
+            f"建议：检查 TMDB_API_KEY、网络代理与超时配置。",
+            site="share_resolver.pre_resolve_support._resolve_from_imdb_id.tmdb_find",
+            reason="imdb_external_find_failed",
         )
         found = []
 
@@ -381,11 +433,13 @@ async def _resolve_from_imdb_id(
     # 证据冲突：强 TV 证据 + /find movie => 禁止注入 seed
     if strong_tv_evidence and mt == "movie":
         _trace("pre:imdb_find_conflict_tv_vs_movie")
-        logger.warn_once(
+        _warn_pre_resolve_support(
             f"⚠️ 识别证据冲突：文件/目录看起来像剧集（TV），但 IMDb /find 返回电影（movie）。已禁止自动绑定，将继续走标题/缓存/搜索（无需操作）。"  # 人话
             f"影响：可能需要人工确认或等待候选决策。"  # 影响
             f"建议：1) 检查分享目录/文件名是否混入了其他 tt 号；2) 如已确认正确 TMDB，可在标题中显式标注 tmdb:ID。"  # 建议
-            f" - imdb_id={imdb_id} tmdb_id={int(getattr(c0, 'tmdb_id', 0) or 0)}"
+            f" - imdb_id={imdb_id} tmdb_id={int(getattr(c0, 'tmdb_id', 0) or 0)}",
+            site="share_resolver.pre_resolve_support._resolve_from_imdb_id.conflict_guard",
+            reason="imdb_tv_movie_conflict",
         )
         return None
 
@@ -404,10 +458,12 @@ async def _resolve_from_imdb_id(
         )
         sc0, cov0, _ = tmdb_matcher.score_candidate_meta(str(q_title or ""), q_year, cand0)
     except Exception:
-        logger.warn_once(
+        _warn_pre_resolve_support(
             f"⚠️ seed 候选评分失败：将使用默认分数继续，不影响主流程。"
             f"建议：如频繁出现，请检查 score_candidate_meta 的输入字段（title/year/media_type）。"
             f" - imdb_id={imdb_id} tmdb_title={title0[:40]} q_title={str(q_title or '')[:40]}",
+            site="share_resolver.pre_resolve_support._resolve_from_imdb_id.score_candidate_meta",
+            reason="imdb_seed_score_failed",
             exc_info=True,
         )
         sc0, cov0 = 0.0, 0.0
