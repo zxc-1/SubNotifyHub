@@ -18,6 +18,10 @@ from __future__ import annotations
 from .share115_client import Share115Client
 from .share115_errors import (
     Share115Error,
+    is_retryable_errno,
+    looks_like_business_ok,
+    parse_errno,
+    to_str,
     _is_retryable_errno,
     _looks_like_business_ok,
     _parse_errno,
@@ -51,6 +55,10 @@ __all__ = [
     "build_share_url",
     # Errors + helpers (semi-private but kept for backward compat)
     "Share115Error",
+    "to_str",
+    "parse_errno",
+    "looks_like_business_ok",
+    "is_retryable_errno",
     "_to_str",
     "_parse_errno",
     "_looks_like_business_ok",
