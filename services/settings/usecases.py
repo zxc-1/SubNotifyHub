@@ -1,16 +1,54 @@
 from __future__ import annotations
 
 import asyncio
+from dataclasses import asdict
 from typing import Any, Dict
 
 from fastapi import HTTPException, status
 
 from core.admin_settings import ADMIN_BOOL_KEYS, ADMIN_LIST_KEYS, ENV_PATH, FORWARD_BOOL_KEYS
 from core.env_codec import to_env_value
+from core.exceptions import build_degraded_context
 from core.logging.admin_ops import log_fetch, log_ok, log_run, logger
 from core.secret_mask import mask_sensitive
 from core.storage import load_env_file, update_env_file
 from ports.settings_provider import get_settings, reload_settings, reload_settings_strict
+
+_R4A_SETTINGS_EXCEPTION_POLICY = "settings snapshot load=fail-fast; rollback reload=best-effort"
+
+
+def _settings_policy_log_kwargs(
+    *,
+    key: str,
+    site: str,
+    reason: str,
+    exception_policy: str,
+    exc: Exception | None = None,
+    exc_info: bool | None = None,
+    **extra: object,
+) -> dict[str, object]:
+    payload: dict[str, object] = {
+        "key": key,
+        "site": site,
+        "reason": reason,
+        "exception_policy": exception_policy,
+        "degraded": asdict(
+            build_degraded_context(
+                source=site,
+                reason=reason,
+                recovered_by="services.settings.exception_policy",
+                impact_scope="settings_write",
+            )
+        ),
+    }
+    if exc is not None:
+        payload["原因"] = type(exc).__name__
+        payload["错误"] = str(exc)[:200]
+        payload["exc_info"] = True if exc_info is None else bool(exc_info)
+    elif exc_info is not None:
+        payload["exc_info"] = bool(exc_info)
+    payload.update({str(k): v for k, v in extra.items() if v is not None})
+    return payload
 
 
 class AdminSettingsUsecase:
@@ -39,11 +77,19 @@ class AdminSettingsUsecase:
             logger.fail(
                 "❌ 读取当前 .env 快照失败：保存后可能无法回滚。建议：请查看错误堆栈与日志字段中的关键参数，修复后重试或回滚变更。"
                 "可能原因：文件不存在/权限不足/磁盘异常。",
+                **_settings_policy_log_kwargs(
+                    key="services.settings.save_admin_settings:settings_snapshot_load_failed",
+                    site="services.settings.save_admin_settings.load_snapshot",
+                    reason="settings_snapshot_load_failed",
+                    exception_policy="fail-fast",
+                    exc=e,
+                ),
                 文件=str(env_path),
-                原因=type(e).__name__,
-                exc_info=True,
             )
-            old_env = {}
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail="failed to load current env snapshot",
+            ) from e
 
         settings = get_settings()
         env_required: Dict[str, str] = {k: str(getattr(settings, k, "") or "") for k in required_base_keys}
@@ -88,9 +134,14 @@ class AdminSettingsUsecase:
             logger.fail(
                 "❌ 写入配置失败：无法更新 .env（保存未生效）。建议：请查看错误堆栈与日志字段中的关键参数，修复后重试或回滚变更。"
                 "可能原因：文件权限不足、磁盘空间不足、文件被锁定。",
+                **_settings_policy_log_kwargs(
+                    key="services.settings.save_admin_settings:settings_write_failed",
+                    site="services.settings.save_admin_settings.write_env",
+                    reason="settings_write_failed",
+                    exception_policy="fail-fast",
+                    exc=e,
+                ),
                 文件=str(env_path),
-                原因=type(e).__name__,
-                exc_info=True,
             )
             raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e)) from e
 
@@ -101,9 +152,13 @@ class AdminSettingsUsecase:
             logger.fail(
                 "❌ 配置校验失败：你保存的配置无法生效，已触发自动回滚。建议：请查看错误堆栈与日志字段中的关键参数，修复后重试或回滚变更。"
                 "建议：检查刚修改的字段格式（尤其是列表/数字/URL），修复后再保存。",
-                原因=type(e).__name__,
-                错误=str(e)[:200],
-                exc_info=True,
+                **_settings_policy_log_kwargs(
+                    key="services.settings.save_admin_settings:settings_strict_reload_failed",
+                    site="services.settings.save_admin_settings.strict_reload",
+                    reason="settings_strict_reload_failed",
+                    exception_policy="fail-fast",
+                    exc=e,
+                ),
             )
 
             rollback: Dict[str, str | None] = {}
@@ -116,17 +171,29 @@ class AdminSettingsUsecase:
                 logger.fail(
                     "❌ 回滚失败：无法恢复 .env 的旧值。建议：请查看错误堆栈与日志字段中的关键参数，修复后重试或回滚变更。"
                     "影响：当前 .env 可能处于不一致状态，请手动检查。",
+                    **_settings_policy_log_kwargs(
+                        key="services.settings.save_admin_settings:settings_rollback_failed",
+                        site="services.settings.save_admin_settings.rollback_env",
+                        reason="settings_rollback_failed",
+                        exception_policy="degrade-with-log",
+                        exc=e2,
+                    ),
                     文件=str(env_path),
-                    原因=type(e2).__name__,
-                    exc_info=True,
                 )
 
             # best-effort reload old config back
             try:
                 await asyncio.to_thread(reload_settings)
-            except Exception:
+            except Exception as e2:
                 logger.warn_once(
-                    "⚠️ 非关键异常已忽略：回滚后重新加载配置失败（已忽略）。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。", exc_info=True
+                    "⚠️ 非关键异常已忽略：回滚后重新加载配置失败（已忽略）。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
+                    **_settings_policy_log_kwargs(
+                        key="services.settings.save_admin_settings:settings_reload_after_rollback_failed",
+                        site="services.settings.save_admin_settings.reload_after_rollback",
+                        reason="settings_reload_after_rollback_failed",
+                        exception_policy="best-effort",
+                        exc=e2,
+                    ),
                 )
 
             raise HTTPException(
@@ -147,13 +214,22 @@ class AdminSettingsUsecase:
         # Snapshot for rollback
         try:
             old_env: Dict[str, str] = await asyncio.to_thread(load_env_file, env_path)
-        except Exception:
+        except Exception as e:
             logger.fail(
                 "❌ 读取当前 .env 快照失败：保存后可能无法回滚。建议：请查看错误堆栈与日志字段中的关键参数，修复后重试或回滚变更。",
+                **_settings_policy_log_kwargs(
+                    key="services.settings.save_forward_settings:settings_snapshot_load_failed",
+                    site="services.settings.save_forward_settings.load_snapshot",
+                    reason="settings_snapshot_load_failed",
+                    exception_policy="fail-fast",
+                    exc=e,
+                ),
                 文件=str(env_path),
-                exc_info=True,
             )
-            old_env = {}
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail="failed to load current env snapshot",
+            ) from e
 
         updates: Dict[str, str | None] = {}
         for k, v in form.items():
@@ -177,9 +253,14 @@ class AdminSettingsUsecase:
         except Exception as e:
             logger.fail(
                 "❌ 写入 Forward 配置失败：无法更新 .env。建议：请查看错误堆栈与日志字段中的关键参数，修复后重试或回滚变更。",
+                **_settings_policy_log_kwargs(
+                    key="services.settings.save_forward_settings:settings_write_failed",
+                    site="services.settings.save_forward_settings.write_env",
+                    reason="settings_write_failed",
+                    exception_policy="fail-fast",
+                    exc=e,
+                ),
                 文件=str(env_path),
-                原因=type(e).__name__,
-                exc_info=True,
             )
             raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e)) from e
 
@@ -188,22 +269,43 @@ class AdminSettingsUsecase:
         except Exception as e:
             logger.fail(
                 "❌ Forward 配置校验失败：已自动回滚。建议：请查看错误堆栈与日志字段中的关键参数，修复后重试或回滚变更。",
-                原因=type(e).__name__,
-                错误=str(e)[:200],
-                exc_info=True,
+                **_settings_policy_log_kwargs(
+                    key="services.settings.save_forward_settings:settings_strict_reload_failed",
+                    site="services.settings.save_forward_settings.strict_reload",
+                    reason="settings_strict_reload_failed",
+                    exception_policy="fail-fast",
+                    exc=e,
+                ),
             )
             rollback: Dict[str, str | None] = {}
             for k in changed_keys:
                 rollback[k] = old_env.get(k) if k in old_env else None
             try:
                 await asyncio.to_thread(update_env_file, rollback, verify=False)
-            except Exception:
-                logger.fail("❌ Forward 配置回滚失败：请手动检查 .env。", 文件=str(env_path), exc_info=True)
+            except Exception as e2:
+                logger.fail(
+                    "❌ Forward 配置回滚失败：请手动检查 .env。",
+                    **_settings_policy_log_kwargs(
+                        key="services.settings.save_forward_settings:settings_rollback_failed",
+                        site="services.settings.save_forward_settings.rollback_env",
+                        reason="settings_rollback_failed",
+                        exception_policy="degrade-with-log",
+                        exc=e2,
+                    ),
+                    文件=str(env_path),
+                )
             try:
                 await asyncio.to_thread(reload_settings)
-            except Exception:
+            except Exception as e2:
                 logger.warn_once(
-                    "⚠️ 非关键异常已忽略：回滚后重新加载配置失败（已忽略）。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。", exc_info=True
+                    "⚠️ 非关键异常已忽略：回滚后重新加载配置失败（已忽略）。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
+                    **_settings_policy_log_kwargs(
+                        key="services.settings.save_forward_settings:settings_reload_after_rollback_failed",
+                        site="services.settings.save_forward_settings.reload_after_rollback",
+                        reason="settings_reload_after_rollback_failed",
+                        exception_policy="best-effort",
+                        exc=e2,
+                    ),
                 )
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
@@ -221,8 +323,22 @@ class AdminSettingsUsecase:
         # Snapshot for rollback
         try:
             old_env: Dict[str, str] = await asyncio.to_thread(load_env_file, ENV_PATH)
-        except Exception:
-            old_env = {}
+        except Exception as e:
+            logger.fail(
+                "❌ 读取当前 .env 快照失败：更新配置已中止，避免在无法回滚的状态下继续写入。",
+                **_settings_policy_log_kwargs(
+                    key="services.settings.update_settings:settings_snapshot_load_failed",
+                    site="services.settings.update_settings.load_snapshot",
+                    reason="settings_snapshot_load_failed",
+                    exception_policy="fail-fast",
+                    exc=e,
+                ),
+                文件=str(ENV_PATH),
+            )
+            raise HTTPException(
+                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                detail="failed to load current env snapshot",
+            ) from e
 
         # Normalize changes; list keys -> JSON arrays
         changes: Dict[str, str | None] = {}
@@ -245,17 +361,30 @@ class AdminSettingsUsecase:
         except Exception as e:
             logger.fail(
                 "❌ 更新配置失败：新配置无法生效，已尝试回滚。建议：请查看错误堆栈与日志字段中的关键参数，修复后重试或回滚变更。",
-                原因=type(e).__name__,
-                错误=str(e)[:200],
-                exc_info=True,
+                **_settings_policy_log_kwargs(
+                    key="services.settings.update_settings:settings_update_failed",
+                    site="services.settings.update_settings.persist_or_reload",
+                    reason="settings_update_failed",
+                    exception_policy="fail-fast",
+                    exc=e,
+                ),
             )
             # rollback
             rollback = {k: (old_env.get(k) if k in old_env else None) for k in changes.keys()}
             try:
                 update_env_file(rollback, verify=False)
                 reload_settings()
-            except Exception:
-                logger.fail("❌ 配置回滚失败：请手动检查 .env。", exc_info=True)
+            except Exception as e2:
+                logger.fail(
+                    "❌ 配置回滚失败：请手动检查 .env。",
+                    **_settings_policy_log_kwargs(
+                        key="services.settings.update_settings:settings_rollback_failed",
+                        site="services.settings.update_settings.rollback_env",
+                        reason="settings_rollback_failed",
+                        exception_policy="degrade-with-log",
+                        exc=e2,
+                    ),
+                )
             raise HTTPException(status_code=500, detail="failed to update settings") from e
 
         log_ok("✅ 更新配置完成（已生效）")

@@ -318,9 +318,12 @@ class ForwardState:
                 try:
                     old.cancel()
                 except (RuntimeError, ValueError) as e:
-                    biz.warn_once(
+                    _warn_state_once(
                         "⚠️ 非关键异常已忽略：取消旧任务失败（已忽略）。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
-                        key=str(k),
+                        key="forward_state:register_task_cancel_old_failed",
+                        site="forward_state.register_task.cancel_old_task",
+                        reason="register_task_cancel_old_failed",
+                        pending_key=str(k),
                         原因=type(e).__name__,
                     )
                     pass
@@ -333,8 +336,11 @@ class ForwardState:
             try:
                 payload, ttl_sec = self._build_persist_payload_locked()
             except (ValueError, TypeError) as e:
-                biz.warn_once(
+                _warn_state_once(
                     "⚠️ 非关键异常已忽略：构建持久化 payload 失败（已忽略）。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
+                    key="forward_state:register_task_persist_payload_build_failed",
+                    site="forward_state.register_task.build_persist_payload",
+                    reason="register_task_persist_payload_build_failed",
                     原因=type(e).__name__,
                 )
                 payload = None
@@ -352,8 +358,11 @@ class ForwardState:
             try:
                 payload, ttl_sec = self._build_persist_payload_locked()
             except (ValueError, TypeError) as e:
-                biz.warn_once(
+                _warn_state_once(
                     "⚠️ 非关键异常已忽略：构建持久化 payload 失败（已忽略）。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
+                    key="forward_state:clear_pending_persist_payload_build_failed",
+                    site="forward_state.clear_pending.build_persist_payload",
+                    reason="clear_pending_persist_payload_build_failed",
                     原因=type(e).__name__,
                 )
                 payload = None
@@ -372,8 +381,11 @@ class ForwardState:
             try:
                 payload, ttl_sec = self._build_persist_payload_locked()
             except (ValueError, TypeError) as e:
-                biz.warn_once(
+                _warn_state_once(
                     "⚠️ 非关键异常已忽略：构建持久化 payload 失败（已忽略）。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
+                    key="forward_state:mark_pending_persist_payload_build_failed",
+                    site="forward_state.mark_pending.build_persist_payload",
+                    reason="mark_pending_persist_payload_build_failed",
                     原因=type(e).__name__,
                 )
                 payload = None
@@ -391,8 +403,11 @@ class ForwardState:
             try:
                 payload, ttl_sec = self._build_persist_payload_locked()
             except (ValueError, TypeError) as e:
-                biz.warn_once(
+                _warn_state_once(
                     "⚠️ 非关键异常已忽略：构建持久化 payload 失败（已忽略）。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
+                    key="forward_state:cancel_task_persist_payload_build_failed",
+                    site="forward_state.cancel_task.build_persist_payload",
+                    reason="cancel_task_persist_payload_build_failed",
                     原因=type(e).__name__,
                 )
                 payload = None
@@ -403,9 +418,12 @@ class ForwardState:
             if t and not t.done():
                 t.cancel()
         except (RuntimeError, ValueError) as e:
-            biz.warn_once(
+            _warn_state_once(
                 "⚠️ 非关键异常已忽略：取消任务失败（已忽略）。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
-                key=str(key),
+                key="forward_state:cancel_task_cancel_failed",
+                site="forward_state.cancel_task.cancel_background_task",
+                reason="cancel_task_cancel_failed",
+                pending_key=str(key),
                 原因=type(e).__name__,
             )
             pass
@@ -426,9 +444,12 @@ class ForwardState:
                 self._pending.pop(key, None)
                 self._task_kind.pop(key, None)
             except (KeyError, ValueError) as e:
-                biz.warn_once(
+                _warn_state_once(
                     "⚠️ 非关键异常已忽略：清理过期 pending 条目失败（已忽略）。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
-                    key=str(key),
+                    key="forward_state:pending_active_stale_cleanup_failed",
+                    site="forward_state.pending_active.cleanup_stale_pending",
+                    reason="pending_active_stale_cleanup_failed",
+                    pending_key=str(key),
                     原因=type(e).__name__,
                 )
                 pass
@@ -438,9 +459,12 @@ class ForwardState:
                 self._pending.pop(key, None)
                 self._task_kind.pop(key, None)
             except (KeyError, ValueError) as e:
-                biz.warn_once(
+                _warn_state_once(
                     "⚠️ 非关键异常已忽略：清理过期 pending 条目失败（已忽略）。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
-                    key=str(key),
+                    key="forward_state:pending_active_expired_cleanup_failed",
+                    site="forward_state.pending_active.cleanup_expired_pending",
+                    reason="pending_active_expired_cleanup_failed",
+                    pending_key=str(key),
                     原因=type(e).__name__,
                 )
                 pass
@@ -491,8 +515,11 @@ class ForwardState:
                         payload, ttl_sec = self._build_persist_payload_locked()
                         self._last_persist_ts = float(now)
                     except (ValueError, TypeError) as e:
-                        biz.warn_once(
+                        _warn_state_once(
                             "⚠️ 非关键异常已忽略：构建持久化 payload 失败（已忽略）。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
+                            key="forward_state:tick_loop_persist_payload_build_failed",
+                            site="forward_state._tick_loop.build_persist_payload",
+                            reason="tick_loop_persist_payload_build_failed",
                             原因=type(e).__name__,
                         )
                         payload = None
@@ -501,8 +528,11 @@ class ForwardState:
                 try:
                     await self._persist_pending_best_effort(payload, ttl_sec)
                 except (OSError, IOError, ValueError) as e:
-                    biz.warn_once(
+                    _warn_state_once(
                         "⚠️ 非关键异常已忽略：持久化 pending 状态失败（已忽略）。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
+                        key="forward_state:tick_loop_persist_failed",
+                        site="forward_state._tick_loop.persist_pending",
+                        reason="tick_loop_persist_failed",
                         原因=type(e).__name__,
                     )
                     pass
@@ -523,11 +553,11 @@ def get_token_expiry() -> float | None:
             return t if t > 0 else None
         return None
     except Exception:
-        biz.warn_once(
+        _warn_state_once(
             "⚠️ 已忽略异常并继续执行：get_token_expiry 内部发生异常，已降级继续（不影响主流程）。"
             "建议：如频繁出现请检查该函数实现或上游输入，并结合日志堆栈定位。",
-            key="ignored:get_token_expiry",
+            key="forward_state:get_token_expiry_failed",
             site="get_token_expiry",
-            exc_info=True,
+            reason="get_token_expiry_failed",
         )
         return None

@@ -10,12 +10,12 @@
 
 ---
 
-## 2026-04-26 核查状态
+## 2026-04-27 核查状态
 
-- 状态：`not started`
-- 已落实：无本计划级 contract 或实现回填。
-- 未落实：3 个目标文件仍保留 `import_module + __getattr__` 的 pseudo-facade 形态；专属 contract 文件未出现；台账仍把这块定义为 `Wave R2 follow-up`。
-- 关键证据：`tg_bot/features/cloud115/__init__.py`、`tg_bot/features/cloud115/service.py`、`tg_bot/features/cloud115/offline_file_confirm.py`、`docs/GOVERNANCE_LEDGER.md`、`docs/CI_LAYERED_STRATEGY.md`
+- 状态：`done`
+- 已落实：`tg_bot/features/cloud115/__init__.py`、`tg_bot/features/cloud115/service.py`、`tg_bot/features/cloud115/offline_file_confirm.py` 已按 R2A 收成显式 live export / thin compat seam；`tests/unit/test_cloud115_package_r2_contract.py`、`tests/unit/test_cloud115_service_r2_contract.py`、`tests/unit/test_cloud115_offline_file_confirm_r2_contract.py` 已锁定 package root、service facade 与 offline confirm 兼容边界。
+- 未落实：无；Cloud115 cross-feature 子簇仍与 R1 入口 root 隔离。
+- 关键证据：`tg_bot/features/cloud115/__init__.py`、`tg_bot/features/cloud115/service.py`、`tg_bot/features/cloud115/offline_file_confirm.py`、`tests/unit/test_cloud115_package_r2_contract.py`、`tests/unit/test_cloud115_service_r2_contract.py`、`tests/unit/test_cloud115_offline_file_confirm_r2_contract.py`
 
 **Parent Spec:** `docs/superpowers/specs/2026-04-23-repo-wide-dynamic-boundary-and-exception-backlog-design.md`
 

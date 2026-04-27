@@ -2,12 +2,15 @@ from __future__ import annotations
 
 import asyncio
 import json
+from pathlib import Path
 from typing import Any
 
 import pytest
 
 import forward_bridge.state as state_module
 from forward_bridge.state import ForwardState
+
+STATE_SOURCE_PATH = Path(state_module.__file__).resolve()
 
 
 class _WarnRecorder:
@@ -277,3 +280,10 @@ def test_restore_item_warn_uses_forward_state_owner_fields(monkeypatch: pytest.M
         expected_site="forward_state._load_pending_best_effort_async.restore_item",
         expected_reason="restore_item_failed",
     )
+
+
+def test_forward_state_warn_owner_contract_has_no_generic_warn_once_sites() -> None:
+    source = STATE_SOURCE_PATH.read_text(encoding="utf-8")
+
+    assert source.count("biz.warn_once(") == 1
+    assert 'key="ignored:' not in source

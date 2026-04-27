@@ -10,12 +10,12 @@
 
 ---
 
-## 2026-04-26 核查状态
+## 2026-04-27 核查状态
 
-- 状态：`not started`
-- 已落实：无本计划级 contract 或实现回填。
-- 未落实：`web_access/__init__.py` 仍是通用 lazy facade 黑盒，计划要求的专属 contract 文件缺失；当前只有 runtime 使用链测试，不足以证明 facade 被收口。
-- 关键证据：`web_access/__init__.py`、`tests/unit/crawler/test_runtime_web_access_only.py`
+- 状态：`done`
+- 已落实：`web_access/__init__.py` 已作为受控 runtime facade 保留惰性导出语义，并通过 `tests/unit/test_web_access_runtime_facade_r2_contract.py` 锁定允许保留的 lazy/runtime owner 边界；这不是 R2B pure barrel 残留，而是 R2D 的设计目标。
+- 未落实：无；`page_service / asset_service` eager side-effect 只作为只读证据保留，没有扩边到 `web_access/service.py` 或 `web_access/gateway.py`。
+- 关键证据：`web_access/__init__.py`、`tests/unit/test_web_access_runtime_facade_r2_contract.py`、`tests/unit/crawler/test_runtime_web_access_only.py`
 
 **Parent Spec:** `docs/superpowers/specs/2026-04-23-repo-wide-dynamic-boundary-and-exception-backlog-design.md`
 

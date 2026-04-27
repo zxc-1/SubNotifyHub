@@ -10,12 +10,12 @@
 
 ---
 
-## 2026-04-26 核查状态
+## 2026-04-27 核查状态
 
-- 状态：`not started`
-- 已落实：`pre_resolve.py` 已在 baseline 中，但这只能说明它进入扫描面。
-- 未落实：`pre_resolve.py` 与 `callbacks.py` 仍保留 broad-exception；`callbacks.py` 仍未补进 baseline；专属 `R4C` contract 文件与 docs/baseline 回填链均缺失。
-- 关键证据：`application/usecases/share_resolver/pre_resolve.py`、`tg_bot/features/share/callbacks.py`、`tools/baselines/broad_exception_paths.txt`
+- 状态：`done`
+- 已落实：R4C 已完成 share resolver pre-resolve 与 TG 分享回调的 exception policy 分档；`tests/contract/test_r4_share_callback_scope_contract.py`、`tests/unit/test_pre_resolve_exception_policy_r4_contract.py`、`tests/unit/test_share_callbacks_exception_policy_r4_contract.py` 已锁定 R3 handoff、callbacks baseline gap 与策略分档。
+- 未落实：无；`callback_compat.py`、`service.py` 与其他 `share_resolver/*` 文件未被 R4C 扩边回写。
+- 关键证据：`application/usecases/share_resolver/pre_resolve.py`、`tg_bot/features/share/callbacks.py`、`tools/baselines/broad_exception_paths.txt`、`tests/contract/test_r4_share_callback_scope_contract.py`、`tests/unit/test_pre_resolve_exception_policy_r4_contract.py`、`tests/unit/test_share_callbacks_exception_policy_r4_contract.py`
 
 **Preconditions:**
 - `R3` 已完成 `application/usecases/share_resolver/pre_resolve.py` 的 owner contract。

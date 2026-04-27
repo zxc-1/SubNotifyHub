@@ -10,12 +10,12 @@
 
 ---
 
-## 2026-04-26 核查状态
+## 2026-04-27 核查状态
 
-- 状态：`not started`
-- 已落实：`bootstrap` 侧只做过异常策略收紧，不等于 warn owner 归因回填。
-- 未落实：`_ignored_warning(...)` 和 generic warn 文案仍在；计划要求的专属 contract 文件缺失。
-- 关键证据：`bootstrap/bootstrap_wiring.py`、`tests/unit/crawler/test_pr51_no_silent_fallbacks.py`
+- 状态：`done`
+- 已落实：`bootstrap/bootstrap_wiring.py` 的启动期、best-effort 回滚与 post-send 通知 warn owner 已收成稳定 `bootstrap:*` owner / reason / degraded context；`tests/unit/test_bootstrap_warn_owner_r3_contract.py` 已锁定专属 owner contract。
+- 未落实：无；本计划没有改写 fail-fast / broad catch 分档。
+- 关键证据：`bootstrap/bootstrap_wiring.py`、`tests/unit/test_bootstrap_warn_owner_r3_contract.py`、`tests/unit/crawler/test_pr51_no_silent_fallbacks.py`
 
 **Parent Spec:** `docs/superpowers/specs/2026-04-23-repo-wide-dynamic-boundary-and-exception-backlog-design.md`
 

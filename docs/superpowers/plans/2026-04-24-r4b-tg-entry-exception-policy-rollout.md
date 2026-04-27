@@ -10,12 +10,12 @@
 
 ---
 
-## 2026-04-26 核查状态
+## 2026-04-27 核查状态
 
-- 状态：`not started`
-- 已落实：`parser_share.py` 已在 baseline 扫描面里，且 `R1` 前置已完成。
-- 未落实：`dispatch_message.py` 与 `parse_urls.py` 的 baseline gap 仍在，3 个目标文件本身也还保留 broad-exception；专属 `R4B` contract/回填证据缺失。
-- 关键证据：`tg_bot/app/dispatch_message.py`、`tg_bot/app/parse_urls.py`、`tg_bot/common/parser_share.py`、`tools/baselines/broad_exception_paths.txt`
+- 状态：`done`
+- 已落实：R4B 已完成 TG 入口消息分发、URL 解析入口与分享链接解析兼容的 exception policy 分档；`tests/contract/test_r4_tg_entry_scope_contract.py`、`tests/unit/test_dispatch_message_exception_policy_r4_contract.py`、`tests/unit/test_parse_urls_exception_policy_r4_contract.py`、`tests/unit/test_parser_share_exception_policy_r4_contract.py` 已锁定 baseline gap、R1 handoff 与策略分档。
+- 未落实：无；`router.py`、`dispatcher.py`、`feature_registry.py`、`url_handler_registry.py` 与 `tg_bot/common/parser.py` 未被 R4B 回写。
+- 关键证据：`tg_bot/app/dispatch_message.py`、`tg_bot/app/parse_urls.py`、`tg_bot/common/parser_share.py`、`tools/baselines/broad_exception_paths.txt`、`tests/contract/test_r4_tg_entry_scope_contract.py`、`tests/unit/test_dispatch_message_exception_policy_r4_contract.py`、`tests/unit/test_parse_urls_exception_policy_r4_contract.py`、`tests/unit/test_parser_share_exception_policy_r4_contract.py`
 
 **Truth Sources:**
 - `tools/baselines/broad_exception_paths.txt`

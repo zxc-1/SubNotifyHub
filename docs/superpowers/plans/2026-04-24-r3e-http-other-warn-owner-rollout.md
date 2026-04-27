@@ -10,12 +10,12 @@
 
 ---
 
-## 2026-04-26 核查状态
+## 2026-04-27 核查状态
 
-- 状态：`not started`
-- 已落实：无本计划级 owner contract 或实现回填。
-- 未落实：`http_other_usecase.py` 中会话清理、消息编辑、share resolve / cloud115 delegate 失败仍是 generic warning；现有测试只锁动态委托与 prefix，不锁 owner 归因。
-- 关键证据：`tg_bot/features/http_other/http_other_usecase.py`、`tests/unit/test_http_other_live_prefixes_pr83.py`、`tests/unit/test_http_other_usecase_direct_share_resolve_pr252.py`、`tests/unit/test_http_other_usecase_direct_cloud115_offline_submit_pr216.py`
+- 状态：`done`
+- 已落实：`tg_bot/features/http_other/http_other_usecase.py` 中会话清理、消息编辑回退、share resolve / cloud115 delegate 调用失败等 warn owner 已统一为真实 delegate owner，并补齐 `site/key/reason/degraded context`；`tests/unit/test_http_other_warn_owner_r3_contract.py` 已锁定专属 R3 owner contract。
+- 未落实：无；本计划没有回退 stale alias、service shim 或扩边到 callback / handler 结构治理。
+- 关键证据：`tg_bot/features/http_other/http_other_usecase.py`、`tests/unit/test_http_other_warn_owner_r3_contract.py`、`tests/unit/test_http_other_live_prefixes_pr83.py`、`tests/unit/test_http_other_usecase_direct_share_resolve_pr252.py`、`tests/unit/test_http_other_usecase_direct_cloud115_offline_submit_pr216.py`
 
 **Parent Spec:** `docs/superpowers/specs/2026-04-23-repo-wide-dynamic-boundary-and-exception-backlog-design.md`
 

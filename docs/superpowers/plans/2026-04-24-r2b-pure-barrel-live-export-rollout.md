@@ -10,12 +10,12 @@
 
 ---
 
-## 2026-04-26 核查状态
+## 2026-04-27 核查状态
 
-- 状态：`not started`
-- 已落实：无本计划级 contract 或实现回填。
-- 未落实：5 个目标 barrel 仍保留 `__getattr__ + import_module + globals cache` 动态导出；专属 contract 文件缺失；总 spec 仍把它们列为 `Wave R2` 待办。
-- 关键证据：`services/dedup/models/__init__.py`、`services/dedup/utils/__init__.py`、`domain/tmdb_match/__init__.py`、`tg_bot/storage/__init__.py`、`core/logging/__init__.py`
+- 状态：`done`
+- 已落实：dedup models/utils、domain tmdb barrel、storage/logging barrel 已收成纯 package live export；`tests/unit/test_dedup_models_utils_barrel_r2_contract.py`、`tests/unit/test_domain_tmdb_barrel_r2_contract.py`、`tests/unit/test_storage_logging_barrel_r2_contract.py` 已锁定对外 API 名称集合不变且不再依赖动态 `__getattr__ + import_module + globals cache`。
+- 未落实：无；`web_access/__init__.py` 按计划继续归 R2D runtime facade，不并入 pure barrel。
+- 关键证据：`services/dedup/models/__init__.py`、`services/dedup/utils/__init__.py`、`domain/tmdb_match/__init__.py`、`tg_bot/storage/__init__.py`、`core/logging/__init__.py`、`tests/unit/test_dedup_models_utils_barrel_r2_contract.py`、`tests/unit/test_domain_tmdb_barrel_r2_contract.py`、`tests/unit/test_storage_logging_barrel_r2_contract.py`
 
 **Parent Spec:** `docs/superpowers/specs/2026-04-23-repo-wide-dynamic-boundary-and-exception-backlog-design.md`
 
