@@ -325,7 +325,8 @@ class AdminSettingsUsecase:
             old_env: Dict[str, str] = await asyncio.to_thread(load_env_file, ENV_PATH)
         except Exception as e:
             logger.fail(
-                "❌ 读取当前 .env 快照失败：更新配置已中止，避免在无法回滚的状态下继续写入。",
+                "❌ 读取当前 .env 快照失败：更新配置已中止，避免在无法回滚的状态下继续写入。"
+                "建议：请先检查 .env 文件权限、磁盘状态和日志字段中的原因，修复后再重试。",
                 **_settings_policy_log_kwargs(
                     key="services.settings.update_settings:settings_snapshot_load_failed",
                     site="services.settings.update_settings.load_snapshot",
