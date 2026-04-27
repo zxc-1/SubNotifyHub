@@ -10,12 +10,12 @@
 
 ---
 
-## 2026-04-26 核查状态
+## 2026-04-27 核查状态
 
-- 状态：`not started`
-- 已落实：`services/runtime/usecases.py` 与 `services/settings/usecases.py` 已进入 baseline 扫描面，但这只能证明它们被记账，不代表三档策略已按计划落地。
-- 未落实：目标文件仍保留大量 `except Exception`；计划要求的单写 probe 回填与 docs/baseline 串行修订链没有出现。
-- 关键证据：`services/runtime/usecases.py`、`services/settings/usecases.py`、`tools/baselines/broad_exception_paths.txt`、`tests/contract/test_no_broad_exception_outside_boundaries.py`
+- 状态：`done`
+- 已落实：R4A 已完成 `services/runtime/usecases.py` 与 `services/settings/usecases.py` 的 runtime/settings exception policy 分档；运行时热应用、notifier/deduper/worker/mediahelp token 同步等可降级路径统一补齐 `exception_policy / degraded / key / site / reason`；settings 快照读取改为 fail-fast，写入、strict reload、rollback 写回与 rollback reload 按策略记录；新增 `tests/contract/test_r4_runtime_settings_scope_contract.py`、`tests/unit/test_runtime_exception_policy_r4_contract.py`、`tests/unit/test_settings_exception_policy_r4_contract.py` 锁定行为。
+- 未落实：无；本计划没有修改 `tests/unit/test_runtime_probe_contract.py`，R4D 仍通过 dashboard 专属 probe contract 保持隔离。
+- 关键证据：`services/runtime/usecases.py`、`services/settings/usecases.py`、`tests/contract/test_r4_runtime_settings_scope_contract.py`、`tests/unit/test_runtime_exception_policy_r4_contract.py`、`tests/unit/test_settings_exception_policy_r4_contract.py`、`tests/contract/test_no_broad_exception_outside_boundaries.py`
 
 **Parent Spec:** `docs/superpowers/specs/2026-04-23-repo-wide-dynamic-boundary-and-exception-backlog-design.md`
 

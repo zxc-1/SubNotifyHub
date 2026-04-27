@@ -10,11 +10,11 @@
 
 ---
 
-## 2026-04-26 核查状态
+## 2026-04-27 核查状态
 
 - 状态：`done`
-- 已落实：`forward_bridge/state.py` 的 runtime config parse、pending persist / restore / restore item、shutdown close / persist cleanup 路径都已改成稳定的 `forward_state:*` owner / reason，并补上 degraded context。
-- 未落实：无；专属 `tests/unit/test_forward_bridge_warn_owner_r3_contract.py` 已补齐，state lifecycle 相关回归已通过。
+- 已落实：`forward_bridge/state.py` 的 runtime config parse、pending persist / restore / restore item、shutdown close / persist cleanup、register_task、clear_pending、mark_pending、cancel_task、pending_active、`_tick_loop` 与 `get_token_expiry` 路径都已改成稳定的 `forward_state:*` owner / reason，并补上 degraded context；新增静态合同保证 state lifecycle 不再回落到 generic `biz.warn_once(...)` 或 `ignored:*` owner。
+- 未落实：无；专属 `tests/unit/test_forward_bridge_warn_owner_r3_contract.py` 已补齐，state lifecycle 与静态 owner 回归已通过。
 - 关键证据：`forward_bridge/state.py`、`tests/unit/test_forward_bridge_warn_owner_r3_contract.py`
 
 **Parent Spec:** `docs/superpowers/specs/2026-04-23-repo-wide-dynamic-boundary-and-exception-backlog-design.md`

@@ -138,6 +138,7 @@ Wave 2 先把 5 条真实 integration 链路按 lane 分层：
 | 缓存 | `degrade-with-log` | cache miss、短期回源失败可以降级，但必须记录可检索日志并保留失败上下文。 |
 | UI 辅助 | `best-effort` | 状态探测、只读展示、提示性信息允许跳过，但不能伪造“成功”。 |
 | parser 纯辅助路径 | `degrade-with-log` | 文本清洗、轻量模式探测可降级；结构性解析错误不得吞掉后继续装没事。 |
+| runtime/settings | `fail-fast/degrade-with-log/best-effort` | settings snapshot load=fail-fast；runtime hot apply=degrade-with-log；rollback reload=best-effort。 |
 | TG 入口消息分发 | `degrade-with-log / best-effort / fail-fast 分档` | 用户拒绝、helper live import、UI 回刷、payload dispatch 要分档处理，不能一锅端吞掉。 |
 | URL 解析入口 | `degrade-with-log` | telegra/share parser helper 失败可以降级，但必须记录可归因日志并保留 parser 结构性错误边界。 |
 | 分享链接解析兼容 | `degrade-with-log` | 兼容提取码、URL 规范化、页面分享解析失败可以回退，但不得静默伪造解析成功。 |
@@ -156,6 +157,10 @@ Wave 2 先把 5 条真实 integration 链路按 lane 分层：
 缓存=degrade-with-log
 UI 辅助=best-effort
 parser 纯辅助路径=degrade-with-log
+runtime/settings=fail-fast/degrade-with-log/best-effort
+settings snapshot load=fail-fast
+runtime hot apply=degrade-with-log
+rollback reload=best-effort
 TG 入口消息分发=degrade-with-log / best-effort / fail-fast 分档
 URL 解析入口=degrade-with-log
 分享链接解析兼容=degrade-with-log
@@ -173,6 +178,7 @@ SQLite adapter=fail-fast / best-effort / cleanup-rethrow 分档
 - `bootstrap/`：关键启动链路默认只接受 `fail-fast`，不能用最后一道宽泛兜底把启动失败吃掉。
 - `admin/routes_config.py`：配置保存与配置探测要明确区分 `fail-fast`、`degrade-with-log` 和 `best-effort`，禁止再新增无差别裸 catch。
 - `tg_bot/common/parser_share.py`：parser 纯辅助路径最多允许 `degrade-with-log`，不允许新增吞结构性错误的裸 `except Exception`。
+- `plan-r4a-runtime-settings-exception-policy`：`services/runtime/usecases.py` 与 `services/settings/usecases.py` 由 R4A 串行分档；runtime/settings=fail-fast/degrade-with-log/best-effort，其中 settings snapshot load=fail-fast、runtime hot apply=degrade-with-log、rollback reload=best-effort；回写 baseline / contract / docs 时必须串行执行，不得扩边到 `admin/routes_config.py` 或 `services/admin_config/*`。
 - `plan-r4b-tg-entry-exception-policy`：`tg_bot/app/dispatch_message.py`、`tg_bot/app/parse_urls.py`、`tg_bot/common/parser_share.py` 由 R4B 串行分档；Task 1 已锁定 dispatch_message.py 与 parse_urls.py 原始 broad-exception baseline gap，Task 3 已将 parse_urls.py 纳入 broad-exception baseline 扫描面；回写 baseline / contract / docs 时必须串行执行。
 - `plan-r4c-share-resolver-callback-exception-policy`：`application/usecases/share_resolver/pre_resolve.py` 与 `tg_bot/features/share/callbacks.py` 由 R4C 串行分档；pre_resolve.py 已完成 R3 owner contract 并保留原 baseline 扫描面，Task 1 已锁定 callbacks.py 原始 broad-exception baseline gap，并将 callbacks.py 纳入 broad-exception baseline 扫描面；回写 baseline / contract / docs 时必须串行执行。
 - `plan-r4d-dashboard-sqlite-exception-policy`：`services/dashboard/usecases.py`、`core/services/dashboard_health.py` 与 `crawler/db/sqlite.py` 由 R4D 串行分档；dashboard_health.py 已完成 R3 owner contract，Task 1 已锁定 dashboard_health.py 与 crawler/db/sqlite.py 原始 broad-exception baseline gap，并将 dashboard_health.py 与 crawler/db/sqlite.py 纳入 broad-exception baseline 扫描面；回写 baseline / contract / docs 时必须串行执行。

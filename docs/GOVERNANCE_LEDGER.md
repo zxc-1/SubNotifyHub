@@ -281,6 +281,80 @@ plan 内的 `Approval record:` 统一回填这里的条目标题；若审批依�
 - stop condition status: `截至 2026-04-25，R2 / R4 exclusion 未被拉入主实现，read-only evidence set 未升级为 owner write set，warn_once / suppress / broad-exception 主责也未在 R1 内被偷并。`
 - evidence link: `当前线程内，用户于 2026-04-25 明确要求“按照计划开干吧”，并接受 R1 先行、R2 / R3 受 gate 约束、R4 后置的执行顺序；本条用于锁定 docs / guardrail truth source 的 R1 Stage 0。`
 
+### plan-r2a-cloud115-pseudo-facade
+
+- approval type: `Wave R2A completion`
+- approved by: `用户（当前线程 owner）`
+- approval date: `2026-04-27`
+- owner code write set: `tg_bot/features/cloud115/__init__.py`、`tg_bot/features/cloud115/service.py`、`tg_bot/features/cloud115/offline_file_confirm.py`
+- ancillary write set: `tests/unit/test_cloud115_package_r2_contract.py`、`tests/unit/test_cloud115_service_r2_contract.py`、`tests/unit/test_cloud115_offline_file_confirm_r2_contract.py`、`docs/superpowers/plans/2026-04-24-r2a-cloud115-pseudo-facade-rollout.md`
+- current status: `done；Cloud115 pseudo-facade 已收成显式 live export / thin compat seam，R1 入口 root 与 Cloud115 cross-feature 子簇保持隔离。`
+
+### plan-r2b-pure-barrel-live-export
+
+- approval type: `Wave R2B completion`
+- approved by: `用户（当前线程 owner）`
+- approval date: `2026-04-27`
+- owner code write set: `services/dedup/models/__init__.py`、`services/dedup/utils/__init__.py`、`domain/tmdb_match/__init__.py`、`tg_bot/storage/__init__.py`、`core/logging/__init__.py`
+- ancillary write set: `tests/unit/test_dedup_models_utils_barrel_r2_contract.py`、`tests/unit/test_domain_tmdb_barrel_r2_contract.py`、`tests/unit/test_storage_logging_barrel_r2_contract.py`、`docs/superpowers/plans/2026-04-24-r2b-pure-barrel-live-export-rollout.md`
+- current status: `done；dedup/domain/storage/logging pure barrel 已锁为 live export，web_access runtime facade 仍由 R2D 单独承接。`
+
+### plan-r2d-web-access-runtime-facade
+
+- approval type: `Wave R2D completion`
+- approved by: `用户（当前线程 owner）`
+- approval date: `2026-04-27`
+- owner code write set: `web_access/__init__.py`
+- ancillary write set: `tests/unit/test_web_access_runtime_facade_r2_contract.py`、`tests/unit/crawler/test_runtime_web_access_only.py`、`docs/superpowers/plans/2026-04-24-r2d-web-access-runtime-facade-rollout.md`
+- current status: `done；web_access 保留受控 lazy/runtime facade 是设计目标，不再视为 R2B pure barrel 残留。`
+
+### plan-r3b-bootstrap-warn-owner
+
+- approval type: `Wave R3B completion`
+- approved by: `用户（当前线程 owner）`
+- approval date: `2026-04-27`
+- owner code write set: `bootstrap/bootstrap_wiring.py`
+- ancillary write set: `tests/unit/test_bootstrap_warn_owner_r3_contract.py`、`docs/superpowers/plans/2026-04-24-r3b-bootstrap-warn-owner-rollout.md`
+- current status: `done；bootstrap warn owner / reason / degraded context 已完成归因回填，没有偷改 fail-fast / broad catch 分档。`
+
+### plan-r3c-forward-bridge-warn-owner
+
+- approval type: `Wave R3C completion`
+- approved by: `用户（当前线程 owner）`
+- approval date: `2026-04-27`
+- owner code write set: `forward_bridge/state.py`
+- ancillary write set: `tests/unit/test_forward_bridge_warn_owner_r3_contract.py`、`docs/superpowers/plans/2026-04-24-r3c-forward-bridge-warn-owner-rollout.md`
+- current status: `done；forward bridge state lifecycle 已补齐 register_task / clear_pending / mark_pending / cancel_task / pending_active / _tick_loop / get_token_expiry 的 stable owner，禁止 generic warn / ignored owner 回流。`
+
+### plan-r3d-tmdb-match-warn-owner
+
+- approval type: `Wave R3D completion`
+- approved by: `用户（当前线程 owner）`
+- approval date: `2026-04-27`
+- owner code write set: `integrations/tmdb_match/search.py`
+- ancillary write set: `tests/unit/test_tmdb_search_warn_owner_r3_contract.py`、`tests/unit/test_tmdb_search_logging.py`、`docs/superpowers/plans/2026-04-24-r3d-tmdb-match-warn-owner-rollout.md`
+- current status: `done；TMDB search optional capability degrade 已按 year/cache/config/params 来源拆分 owner。`
+
+### plan-r3e-http-other-warn-owner
+
+- approval type: `Wave R3E completion`
+- approved by: `用户（当前线程 owner）`
+- approval date: `2026-04-27`
+- owner code write set: `tg_bot/features/http_other/http_other_usecase.py`
+- ancillary write set: `tests/unit/test_http_other_warn_owner_r3_contract.py`、`tests/unit/test_http_other_live_prefixes_pr83.py`、`tests/unit/test_http_other_usecase_direct_share_resolve_pr252.py`、`tests/unit/test_http_other_usecase_direct_cloud115_offline_submit_pr216.py`、`docs/superpowers/plans/2026-04-24-r3e-http-other-warn-owner-rollout.md`
+- current status: `done；http_other 的 session cleanup、message edit fallback、share/cloud115 delegate failure 已统一归因到真实 delegate owner。`
+
+### plan-r4a-runtime-settings-exception-policy
+
+- approval type: `Wave R4A completion`
+- approved by: `用户（当前线程 owner）`
+- approval date: `2026-04-27`
+- owner code write set: `services/runtime/usecases.py`、`services/settings/usecases.py`
+- ancillary write set: `tests/contract/test_r4_runtime_settings_scope_contract.py`、`tests/unit/test_runtime_exception_policy_r4_contract.py`、`tests/unit/test_settings_exception_policy_r4_contract.py`、`docs/GOVERNANCE_LEDGER.md`、`docs/CI_LAYERED_STRATEGY.md`、`docs/EXCEPTION_HANDLING.md`、`docs/superpowers/plans/2026-04-24-r4a-runtime-settings-exception-policy-rollout.md`
+- shared truth sources: `tests/contract/test_no_broad_exception_outside_boundaries.py`、`docs/GOVERNANCE_LEDGER.md`、`docs/CI_LAYERED_STRATEGY.md`、`docs/EXCEPTION_HANDLING.md`、`tools/baselines/broad_exception_paths.txt`、`tools/guardrail_targets.py`
+- current status: `done；R4A 已完成 runtime/settings exception policy 分档，settings snapshot load=fail-fast，runtime hot apply=degrade-with-log，rollback reload=best-effort。`
+- stop condition / rollback trigger: `一旦需要扩边到 admin/routes_config.py 或 services/admin_config/*，立即停止；tests/unit/test_runtime_probe_contract.py 继续由 R4A 单写，R4D 只能通过 dashboard 专属 probe contract 补锁。`
+
 ### plan-r4b-tg-entry-exception-policy
 
 - approval type: `Wave R4B plan`
@@ -291,7 +365,7 @@ plan 内的 `Approval record:` 统一回填这里的条目标题；若审批依�
 - ancillary write set: `tests/contract/test_r4_tg_entry_scope_contract.py`、`tests/unit/test_dispatch_message_exception_policy_r4_contract.py`、`tests/unit/test_parse_urls_exception_policy_r4_contract.py`、`tests/unit/test_parser_share_exception_policy_r4_contract.py`
 - shared truth sources: `tests/contract/test_no_broad_exception_outside_boundaries.py`、`docs/GOVERNANCE_LEDGER.md`、`docs/CI_LAYERED_STRATEGY.md`、`docs/EXCEPTION_HANDLING.md`、`tools/baselines/broad_exception_paths.txt`、`tools/guardrail_targets.py`
 - baseline gap: `Task 1 已锁定 dispatch_message.py 与 parse_urls.py 原始 baseline gap；parser_share.py 已在 baseline 扫描面；Task 3 已将 parse_urls.py 纳入 broad-exception baseline 扫描面并回写 shared truth sources；dispatch_message.py 仍由专属 R4B unit contract 锁定，不进入 repo-wide broad-exception baseline 扫描面。`
-- current status: `Task 1-3 执行中；R4B 已覆盖 TG 入口消息分发、URL 解析入口与分享链接解析兼容的 exception policy 分档，后续以验证与复审闭环为准。`
+- current status: `done；R4B 已完成 TG 入口消息分发、URL 解析入口与分享链接解析兼容的 exception policy 分档，专属 scope/unit contract 与 shared truth sources 已回写。`
 - stop condition / rollback trigger: `一旦需要修改 router.py、dispatcher.py、feature_registry.py、url_handler_registry.py 或 tg_bot/common/parser.py，立即停止；一旦共享真相源被其他波次并行占用，立即停止并等待 handoff；禁止并行回写 baseline / contract / docs。`
 
 ### plan-r4c-share-resolver-callback-exception-policy
@@ -304,7 +378,7 @@ plan 内的 `Approval record:` 统一回填这里的条目标题；若审批依�
 - ancillary write set: `tests/contract/test_r4_share_callback_scope_contract.py`、`tests/unit/test_pre_resolve_exception_policy_r4_contract.py`、`tests/unit/test_share_callbacks_exception_policy_r4_contract.py`
 - shared truth sources: `tests/contract/test_no_broad_exception_outside_boundaries.py`、`docs/GOVERNANCE_LEDGER.md`、`docs/CI_LAYERED_STRATEGY.md`、`docs/EXCEPTION_HANDLING.md`、`tools/baselines/broad_exception_paths.txt`、`tools/guardrail_targets.py`
 - baseline gap: `pre_resolve.py 已在 broad-exception baseline 扫描面；Task 1 已锁定 callbacks.py 原始 broad-exception baseline gap，并将 callbacks.py 纳入 broad-exception baseline 扫描面。`
-- current status: `Task 1 执行中；R4C 已开始锁定 share resolver pre-resolve 与 TG 分享回调 exception policy 分档，后续以 Task 2/3 实现、验证与复审闭环为准。`
+- current status: `done；R4C 已完成 share resolver pre-resolve 与 TG 分享回调 exception policy 分档，callbacks baseline gap、专属 unit contract 与 shared truth sources 已回写。`
 - stop condition / rollback trigger: `一旦需要触碰 callback_compat.py、service.py 或其他 share_resolver/* 文件，立即停止并先补 scope；一旦共享真相源被其他波次并行占用，立即停止并等待 handoff；禁止并行回写 baseline / contract / docs。`
 
 ### plan-r4d-dashboard-sqlite-exception-policy
@@ -317,7 +391,7 @@ plan 内的 `Approval record:` 统一回填这里的条目标题；若审批依�
 - ancillary write set: `tests/contract/test_r4_dashboard_sqlite_scope_contract.py`、`tests/unit/test_dashboard_exception_policy_r4_contract.py`、`tests/unit/test_dashboard_health_runtime_probe_r4_contract.py`、`tests/unit/test_sqlite_exception_policy_r4_contract.py`
 - shared truth sources: `tests/contract/test_no_broad_exception_outside_boundaries.py`、`docs/GOVERNANCE_LEDGER.md`、`docs/CI_LAYERED_STRATEGY.md`、`docs/EXCEPTION_HANDLING.md`、`tools/baselines/broad_exception_paths.txt`、`tools/guardrail_targets.py`
 - baseline gap: `services/dashboard/usecases.py 已在 broad-exception baseline 扫描面；Task 1 已锁定 dashboard_health.py 与 crawler/db/sqlite.py 原始 broad-exception baseline gap，并将 dashboard_health.py 与 crawler/db/sqlite.py 纳入 broad-exception baseline 扫描面。`
-- current status: `Task 1 执行中；R4D 已开始锁定 dashboard usecase / health 与 crawler SQLite adapter exception policy 分档，后续以 Task 2/3 实现、验证与复审闭环为准。`
+- current status: `done；R4D 已完成 dashboard usecase / health 与 crawler SQLite adapter exception policy 分档，dashboard 专属 probe contract、sqlite rollback/cleanup 合同与 shared truth sources 已回写。`
 - stop condition / rollback trigger: `一旦需要扩边到 services/pages/dashboard_service_loader.py 或整个 crawler/*，立即停止；tests/unit/test_runtime_probe_contract.py 只读，不得在 R4D 中修改；一旦共享真相源被其他波次并行占用，立即停止并等待 handoff；禁止并行回写 baseline / contract / docs。`
 
 ### phase-d-logging-fail-open-unlock

@@ -10,12 +10,12 @@
 
 ---
 
-## 2026-04-26 核查状态
+## 2026-04-27 核查状态
 
-- 状态：`not started`
-- 已落实：无本计划级 owner contract 或实现回填。
-- 未落实：`search.py` 仍以 generic `_ignored_warning(...)` 与 `ignored:_build_params` 等泛 owner 为主，没按计划拆成年份 / cache / config / params 来源；专属 contract 缺失。
-- 关键证据：`integrations/tmdb_match/search.py`、`tests/unit/test_tmdb_search_logging.py`
+- 状态：`done`
+- 已落实：`integrations/tmdb_match/search.py` 已按年份解析、cache read/write、参数构建、配置读取等 optional capability degrade 来源拆分稳定 owner / reason / degraded context；`tests/unit/test_tmdb_search_warn_owner_r3_contract.py` 已锁定专属 R3 owner contract。
+- 未落实：无；本计划没有改 `domain/tmdb_match` barrel，也没有改 broad catch 基线。
+- 关键证据：`integrations/tmdb_match/search.py`、`tests/unit/test_tmdb_search_warn_owner_r3_contract.py`、`tests/unit/test_tmdb_search_logging.py`
 
 **Parent Spec:** `docs/superpowers/specs/2026-04-23-repo-wide-dynamic-boundary-and-exception-backlog-design.md`
 

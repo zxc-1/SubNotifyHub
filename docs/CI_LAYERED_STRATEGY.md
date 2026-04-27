@@ -175,9 +175,39 @@
 - 当前入口 root 以 `plan-tg-entry-chain-r1-root-cure` 为准。
 - `tg_bot/features/share/callbacks.py` 当前归 `Wave R4` 主责，`tg_bot/features/cloud115/*` cross-feature 子簇当前归 `Wave R2` follow-up；不要再按旧 `Phase C` 台账直接施工。
 
+## R2/R3 Follow-up 完成态快照
+
+当前 R2/R3 follow-up 已按专属 contract 收口，后续 PR 不得再把这些完成态误判为待办：
+
+- `R2A Cloud115 Pseudo-Facade`：`tests/unit/test_cloud115_package_r2_contract.py`、`tests/unit/test_cloud115_service_r2_contract.py`、`tests/unit/test_cloud115_offline_file_confirm_r2_contract.py` 锁定 Cloud115 package root / service / offline confirm 的 live export 与 thin compat seam。
+- `R2B Pure Barrel Live-Export`：`tests/unit/test_dedup_models_utils_barrel_r2_contract.py`、`tests/unit/test_domain_tmdb_barrel_r2_contract.py`、`tests/unit/test_storage_logging_barrel_r2_contract.py` 锁定 dedup/domain/storage/logging pure barrel。
+- `R2D Web Access Runtime Facade`：`tests/unit/test_web_access_runtime_facade_r2_contract.py` 锁定 `web_access/__init__.py` 的受控 lazy/runtime facade；保留该 facade 是设计目标，不是 pure barrel 残留。
+- `R3B/R3C/R3D/R3E`：`tests/unit/test_bootstrap_warn_owner_r3_contract.py`、`tests/unit/test_forward_bridge_warn_owner_r3_contract.py`、`tests/unit/test_tmdb_search_warn_owner_r3_contract.py`、`tests/unit/test_http_other_warn_owner_r3_contract.py` 分别锁定 bootstrap、forward bridge、TMDB search、http_other 的 warn owner / reason / degraded context。
+
+## R4A Runtime Settings Exception Policy 执行闸门
+
+`plan-r4a-runtime-settings-exception-policy` 已完成 runtime/settings exception policy 分档，目标文件固定为：
+
+- `services/runtime/usecases.py`
+- `services/settings/usecases.py`
+
+R4A 完成态由以下合同锁定：
+
+- `tests/contract/test_r4_runtime_settings_scope_contract.py`
+- `tests/unit/test_runtime_exception_policy_r4_contract.py`
+- `tests/unit/test_settings_exception_policy_r4_contract.py`
+- `tests/contract/test_no_broad_exception_outside_boundaries.py`
+
+执行口径：
+
+- `settings snapshot load` 必须 `fail-fast`，不能在旧快照读取失败后继续保存。
+- `runtime hot apply` 使用 `degrade-with-log`，必须记录 `key/site/reason/exception_policy/degraded`。
+- `rollback reload` 属于 `best-effort`，失败要记录但不能覆盖原始写入失败。
+- 本计划不扩边到 `admin/routes_config.py` 或 `services/admin_config/*`；`tests/unit/test_runtime_probe_contract.py` 仍由 R4A 单写，R4D 只能通过 dashboard 专属 probe contract 补锁。
+
 ## R4B TG Entry Exception Policy 执行闸门
 
-`plan-r4b-tg-entry-exception-policy` 只在 `R1 已 handoff` 后启动，目标是把 TG 入口消息分发、URL 解析入口与分享链接解析兼容的 broad-exception 分档纳入治理。当前判断：
+`plan-r4b-tg-entry-exception-policy` 已在 `R1 已 handoff` 后完成 TG 入口消息分发、URL 解析入口与分享链接解析兼容的 broad-exception 分档。当前 owner write set 固定为：
 
 - `tg_bot/app/dispatch_message.py`
 - `tg_bot/app/parse_urls.py`
@@ -197,10 +227,11 @@
 - 先用 `tests/contract/test_r4_tg_entry_scope_contract.py` 锁定 R1 handoff、baseline gap 与 shared-file responsibility。
 - 生产实现只允许在 R4B owner code write set 内分档，不得回写 `router.py`、`dispatcher.py`、`feature_registry.py`、`url_handler_registry.py` 或 `tg_bot/common/parser.py`。
 - baseline、contract、docs、guardrail target 的更新必须串行回写；任何波次占用上述 shared truth sources 时停止等待。
+- 完成态由 `tests/unit/test_dispatch_message_exception_policy_r4_contract.py`、`tests/unit/test_parse_urls_exception_policy_r4_contract.py`、`tests/unit/test_parser_share_exception_policy_r4_contract.py` 继续守住。
 
 ## R4C Share Resolver Callback Exception Policy 执行闸门
 
-`plan-r4c-share-resolver-callback-exception-policy` 只在 `R3 已 handoff` 后启动，目标是把 share resolver pre-resolve 与 TG 分享回调的 broad-exception 分档纳入治理。当前判断：
+`plan-r4c-share-resolver-callback-exception-policy` 已完成 share resolver pre-resolve 与 TG 分享回调的 broad-exception 分档。当前 owner write set 固定为：
 
 - `application/usecases/share_resolver/pre_resolve.py`
 - `tg_bot/features/share/callbacks.py`
@@ -219,10 +250,11 @@
 - 先用 `tests/contract/test_r4_share_callback_scope_contract.py` 锁定 R3 handoff、baseline gap 与 shared-file responsibility。
 - 生产实现只允许在 R4C owner code write set 内分档，不得回写 `callback_compat.py`、`service.py` 或其他 `share_resolver/*` 文件。
 - baseline、contract、docs、guardrail target 的更新必须串行回写；任何波次占用上述 shared truth sources 时停止等待。
+- 完成态由 `tests/unit/test_pre_resolve_exception_policy_r4_contract.py` 与 `tests/unit/test_share_callbacks_exception_policy_r4_contract.py` 继续守住。
 
 ## R4D Dashboard SQLite Exception Policy 执行闸门
 
-`plan-r4d-dashboard-sqlite-exception-policy` 只在 `R3 已 handoff` 后启动，目标是把 dashboard usecase / health 与 crawler SQLite adapter 的 broad-exception 分档纳入治理。当前判断：
+`plan-r4d-dashboard-sqlite-exception-policy` 已完成 dashboard usecase / health 与 crawler SQLite adapter 的 broad-exception 分档。当前 owner write set 固定为：
 
 - `services/dashboard/usecases.py`
 - `core/services/dashboard_health.py`
@@ -243,6 +275,7 @@
 - 生产实现只允许在 R4D owner code write set 内分档，不得扩边到 `services/pages/dashboard_service_loader.py` 或整个 `crawler/*`。
 - `tests/unit/test_runtime_probe_contract.py` 在 R4D 中只读；dashboard probe 语义只能通过新增专属 contract 文件补锁。
 - baseline、contract、docs、guardrail target 的更新必须串行回写；任何波次占用上述 shared truth sources 时停止等待。
+- 完成态由 `tests/unit/test_dashboard_exception_policy_r4_contract.py`、`tests/unit/test_dashboard_health_runtime_probe_r4_contract.py`、`tests/unit/test_sqlite_exception_policy_r4_contract.py` 继续守住。
 
 ### 2) Main Full：`.github/workflows/ci-full.yml`
 

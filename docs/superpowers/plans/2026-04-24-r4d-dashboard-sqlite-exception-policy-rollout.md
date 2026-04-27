@@ -10,12 +10,12 @@
 
 ---
 
-## 2026-04-26 核查状态
+## 2026-04-27 核查状态
 
-- 状态：`not started`
-- 已落实：`services/dashboard/usecases.py` 已在 baseline 内，消费侧也已有部分 degraded contract。
-- 未落实：`dashboard_health.py` 与 `crawler/db/sqlite.py` 的 baseline gap / owner policy / 专属 dashboard probe contract 都未补齐；计划要求的新 contract 文件缺失。
-- 关键证据：`services/dashboard/usecases.py`、`core/services/dashboard_health.py`、`crawler/db/sqlite.py`、`tests/unit/test_runtime_probe_contract.py`
+- 状态：`done`
+- 已落实：R4D 已完成 dashboard 聚合、dashboard health 与 crawler SQLite adapter 的 exception policy 分档；`tests/contract/test_r4_dashboard_sqlite_scope_contract.py`、`tests/unit/test_dashboard_exception_policy_r4_contract.py`、`tests/unit/test_dashboard_health_runtime_probe_r4_contract.py`、`tests/unit/test_sqlite_exception_policy_r4_contract.py` 已锁定 R3 handoff、baseline gap、dashboard 专属 probe 与 sqlite rollback/cleanup 语义。
+- 未落实：无；`tests/unit/test_runtime_probe_contract.py` 在 R4D 中保持只读，没有扩边到 `services/pages/dashboard_service_loader.py` 或整个 `crawler/*`。
+- 关键证据：`services/dashboard/usecases.py`、`core/services/dashboard_health.py`、`crawler/db/sqlite.py`、`tests/contract/test_r4_dashboard_sqlite_scope_contract.py`、`tests/unit/test_dashboard_exception_policy_r4_contract.py`、`tests/unit/test_dashboard_health_runtime_probe_r4_contract.py`、`tests/unit/test_sqlite_exception_policy_r4_contract.py`
 
 **Preconditions:**
 - `R3` 已完成 `core/services/dashboard_health.py` 的 owner contract。
