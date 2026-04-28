@@ -11,6 +11,7 @@ ROOT = Path(__file__).resolve().parents[2]
 def _read_text(path: Path) -> str:
     return path.read_text(encoding="utf-8", errors="ignore")
 
+
 def _extract_timeout(js_text: str, pattern: str) -> int | None:
     match = re.search(pattern, js_text)
     if not match:

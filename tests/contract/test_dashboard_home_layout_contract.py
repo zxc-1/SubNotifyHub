@@ -25,7 +25,4 @@ def test_responsive_shell_does_not_override_dashboard_sidebar_width_globally() -
     css = _read_text(ROOT / "static" / "css" / "responsive.css")
     pre_media = css.split("@media", 1)[0]
 
-    assert ".side-col" not in pre_media, (
-        "responsive.css 不应该在全局基础层直接覆盖 dashboard 的 .side-col；"
-        "否则桌面端右栏会被撑成整行宽度。"
-    )
+    assert ".side-col" not in pre_media, "responsive.css 不应该在全局基础层直接覆盖 dashboard 的 .side-col；否则桌面端右栏会被撑成整行宽度。"

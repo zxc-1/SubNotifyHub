@@ -13,8 +13,6 @@ def test_static_url_always_returns_source_path() -> None:
 
 
 def test_static_mount_uses_no_cache_staticfiles() -> None:
-    static_mount = next(
-        route for route in app.routes if isinstance(route, Mount) and getattr(route, "path", None) == "/static"
-    )
+    static_mount = next(route for route in app.routes if isinstance(route, Mount) and getattr(route, "path", None) == "/static")
 
     assert static_mount.app.__class__.__name__ == "NoCacheStaticFiles"
