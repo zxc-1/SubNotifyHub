@@ -53,7 +53,6 @@ async def test_build_unified_config_includes_hdhive_next_run() -> None:
     uc = AdminConfigUsecase(
         settings_provider=lambda: settings,
         config_builder=lambda current: {"hdhive": {"checkin_enabled": True}},
-        status_builder=lambda current: {"forward_ok": True},
         next_run_fetcher=_next_run_fetcher,
     )
 
@@ -61,32 +60,17 @@ async def test_build_unified_config_includes_hdhive_next_run() -> None:
 
     assert result["config"]["hdhive"]["checkin_next_run_at"] == "2026-03-22T08:00:00+08:00"
     assert result["config"]["hdhive"]["checkin_planned_for_date"] == "2026-03-22"
-    assert result["status"]["forward_ok"] is True
+    assert "status" not in result
 
 
 @pytest.mark.asyncio
-async def test_build_unified_config_degrades_forward_status_probe_error_to_false(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    import forward_bridge.http_client as http_client
-
-    def _boom() -> bool:
-        raise RuntimeError("boom")
-
-    monkeypatch.setattr(http_client, "have_token", _boom)
-
+async def test_build_unified_config_no_longer_exposes_sidebar_status_payload() -> None:
     uc = AdminConfigUsecase(settings_provider=lambda: SimpleNamespace())
 
     result = await uc.build_unified_config()
 
-    assert result["status"]["forward_ok"] is False
-    assert set(result["status"]) == {
-        "emby_connected",
-        "tg_connected",
-        "tmdb_configured",
-        "cloud115_configured",
-        "forward_ok",
-    }
+    assert "config" in result
+    assert "status" not in result
 
 
 @pytest.mark.asyncio

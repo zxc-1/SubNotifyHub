@@ -8,15 +8,8 @@ import pytest
 ROOT = Path(__file__).resolve().parents[2]
 
 
-def _manifest() -> dict[str, str]:
-    import json
-
-    return json.loads((ROOT / "static" / "asset-manifest.json").read_text(encoding="utf-8"))
-
-
 def _active_js_path(alias: str) -> Path:
-    hashed = _manifest().get(alias, alias)
-    return ROOT / "static" / hashed
+    return ROOT / "static" / alias
 
 
 def _read_text(path: Path) -> str:
@@ -139,6 +132,60 @@ def test_config_template_keeps_forward_and_hdhive_runtime_hooks() -> None:
     }
     missing = sorted(expected - ids)
     assert not missing, f"admin_config.html missing runtime hook ids: {missing}"
+
+
+@pytest.mark.contract
+def test_config_template_no_longer_renders_bottom_sidebar_summary_cards() -> None:
+    html = _read_text(ROOT / "templates" / "pages" / "admin_config.html")
+
+    forbidden_markers = [
+        "<h3>配置状态</h3>",
+        "<h3>快捷操作</h3>",
+        "<h3>帮助</h3>",
+        'class="config-sidebar"',
+        'data-action="refresh-status"',
+        'data-action="test-all-connections"',
+        'data-action="clear-all-cache"',
+        'data-action="view-logs"',
+        'id="status_emby"',
+        'id="status_tg"',
+        'id="status_tmdb"',
+        'id="status_cloud115"',
+        'id="status_forward"',
+    ]
+    offenders = [marker for marker in forbidden_markers if marker in html]
+    assert not offenders, f"admin_config.html 仍然保留了应删除的底部侧边卡标记: {offenders}"
+
+
+@pytest.mark.contract
+def test_config_page_js_and_common_actions_drop_removed_sidebar_helpers() -> None:
+    config_js = _read_text(_active_js_path("js/config.js"))
+    common_js = _read_text(_active_js_path("js/common.js"))
+
+    config_forbidden = [
+        "payload?.status",
+        "updateStatus(status)",
+        "function updateStatus(status)",
+        "function testAllConnections()",
+        "function clearAllCache()",
+        "function viewLogs()",
+        "status_emby",
+        "status_tg",
+        "status_tmdb",
+        "status_cloud115",
+        "status_forward",
+    ]
+    common_forbidden = [
+        "case 'refresh-status':",
+        "case 'test-all-connections':",
+        "case 'clear-all-cache':",
+        "case 'view-logs':",
+    ]
+
+    config_offenders = [marker for marker in config_forbidden if marker in config_js]
+    common_offenders = [marker for marker in common_forbidden if marker in common_js]
+    assert not config_offenders, f"config.js 仍保留已删除侧栏逻辑: {config_offenders}"
+    assert not common_offenders, f"common.js 仍保留已删除侧栏动作分发: {common_offenders}"
 
 
 @pytest.mark.contract

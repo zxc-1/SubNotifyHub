@@ -339,7 +339,7 @@ def create_app() -> FastAPI:
         )
 
         log_run(biz, "▶️ 挂载静态资源：开始。", step="mount_static", phase="start")
-        app.mount("/static", StaticFiles(directory=str(base_dir / "static")), name="static")
+        app.mount("/static", NoCacheStaticFiles(directory=str(base_dir / "static")), name="static")
         # /templates serves HTML fragments for the admin UI. Force no-cache to
         # avoid iOS/webview stale HTML after upgrades.
         app.mount("/templates", NoCacheStaticFiles(directory=str(base_dir / "templates")), name="templates")

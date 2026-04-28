@@ -122,18 +122,6 @@ function handleDeclarativeAction(el, event) {
         case 'hdhive-run-checkin-all':
             if (window.HDHiveUI?.runCheckinAll) window.HDHiveUI.runCheckinAll(el);
             return true;
-        case 'refresh-status':
-            if (typeof refreshStatus === 'function') refreshStatus();
-            return true;
-        case 'test-all-connections':
-            if (typeof testAllConnections === 'function') testAllConnections();
-            return true;
-        case 'clear-all-cache':
-            if (typeof clearAllCache === 'function') clearAllCache();
-            return true;
-        case 'view-logs':
-            if (typeof viewLogs === 'function') viewLogs();
-            return true;
         case 'hdhive-close-account-modal':
             if (window.HDHiveUI?.closeAccountModal) window.HDHiveUI.closeAccountModal();
             return true;

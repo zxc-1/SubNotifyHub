@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 import re
 from dataclasses import dataclass
 from pathlib import Path
@@ -10,13 +9,6 @@ import pytest
 from app import app
 
 ROOT = Path(__file__).resolve().parents[2]
-
-
-def _manifest() -> dict[str, str]:
-    p = ROOT / "static" / "asset-manifest.json"
-    if not p.exists():
-        raise AssertionError("asset-manifest.json missing. Run scripts/build_asset_manifest.py before CI/package to enable filename hashing (方案 A).")
-    return json.loads(p.read_text(encoding="utf-8"))
 
 
 def _read_text(p: Path) -> str:
@@ -68,7 +60,6 @@ def _js_paths_for_active_pages() -> list[Path]:
         ROOT / "templates" / "pages" / "admin_crawler.html",
     ]
 
-    mf = _manifest()
     js_files: list[Path] = []
     for tp in template_paths:
         if not tp.exists():
@@ -80,8 +71,7 @@ def _js_paths_for_active_pages() -> list[Path]:
                 p = ROOT / rel
             else:
                 # src is like "js/foo.js" from static_url('js/foo.js')
-                hashed = mf.get(src, src)
-                p = ROOT / "static" / hashed
+                p = ROOT / "static" / src
             if p.exists():
                 js_files.append(p)
 

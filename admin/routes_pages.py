@@ -229,8 +229,7 @@ async def admin_config_page(request: Request, user: str = Depends(get_admin_user
 
 @router.get("/admin/test")
 async def admin_test_page():
-    # NOTE: 方案A（文件名哈希化）后，不能再硬编码 /static/css/base.css?v=... 这类路径。
-    # 这里是调试页，也要走 static_url 以免发布包（hash-only）下 404。
+    # 调试页也统一走 static_url，保持与后台页面相同的源码直出路径规则。
     from core.static_assets import static_url
 
     css_base = static_url("css/base.css")

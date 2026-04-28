@@ -127,7 +127,7 @@ except Exception:
         _ = None
 
 
-# Jinja globals: hashed static asset URLs (方案 A)
+# Jinja globals: source-only static asset URLs
 try:
     from core.static_assets import static_url
 

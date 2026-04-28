@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 import re
 from pathlib import Path
 
@@ -13,13 +12,6 @@ def _read_text(path: Path) -> str:
     return path.read_text(encoding="utf-8", errors="ignore")
 
 
-def _manifest() -> dict[str, str]:
-    manifest_path = ROOT / "static" / "asset-manifest.json"
-    if not manifest_path.exists():
-        raise AssertionError("asset-manifest.json missing. Run scripts/build_asset_manifest.py before CI/package.")
-    return json.loads(manifest_path.read_text(encoding="utf-8"))
-
-
 def _extract_timeout(js_text: str, pattern: str) -> int | None:
     match = re.search(pattern, js_text)
     if not match:
@@ -29,12 +21,7 @@ def _extract_timeout(js_text: str, pattern: str) -> int | None:
 
 @pytest.mark.contract
 def test_crawler_manual_run_endpoints_use_long_timeouts() -> None:
-    manifest = _manifest()
-    crawler_bundle = ROOT / "static" / manifest["js/crawler.js"]
-    targets = [
-        ROOT / "static" / "js" / "crawler.js",
-        crawler_bundle,
-    ]
+    targets = [ROOT / "static" / "js" / "crawler.js"]
 
     run_once_pattern = r"runOnce\(\)\s*\{\s*return this\._post\('/admin/crawler/run_once', \{\}, (\d+)\);"
     run_plan_once_pattern = (

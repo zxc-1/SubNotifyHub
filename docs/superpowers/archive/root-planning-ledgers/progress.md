@@ -94,7 +94,7 @@
     - `/Users/dala/Desktop/项目/0322/SubNotifyHub/application/usecases/share_resolver/persist.py`
     - `/Users/dala/Desktop/项目/0322/SubNotifyHub/tg_bot/app/parse_urls.py`
   - 修复前端 contract 与活跃资源门禁：
-    - `/Users/dala/Desktop/项目/0322/SubNotifyHub/static/asset-manifest.json`
+    - `/Users/dala/Desktop/项目/0322/SubNotifyHub/static/asset-manifest.json`（历史记录；该文件已在 2026-04-29 切换源码直出后移除）
     - `/Users/dala/Desktop/项目/0322/SubNotifyHub/tests/contract/test_frontend_active_assets_contract.py`
     - `/Users/dala/Desktop/项目/0322/SubNotifyHub/tests/contract/test_frontend_no_scattered_fetch.py`
     - `/Users/dala/Desktop/项目/0322/SubNotifyHub/tests/contract/test_frontend_template_js_contracts.py`

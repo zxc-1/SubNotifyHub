@@ -121,7 +121,7 @@ class TestGetConfigEndpoint:
 
             assert "ok" in result
             assert "config" in result
-            assert "status" in result
+            assert "status" not in result
 
             # Check config groups
             config = result["config"]
@@ -183,8 +183,8 @@ class TestGetConfigEndpoint:
 
             assert accounts == [{"username": "alice", "remark": "主账号", "has_password": True}]
 
-    def test_get_config_returns_status(self, mock_settings):
-        """GET endpoint should return status information.
+    def test_get_config_no_longer_returns_removed_sidebar_status_payload(self, mock_settings):
+        """GET endpoint should no longer return removed sidebar status payload.
 
         **Validates: Requirements 9.1**
         """
@@ -197,12 +197,7 @@ class TestGetConfigEndpoint:
             mock_request = MagicMock()
             result = run_async(admin_config_all(mock_request, user="admin"))
 
-            status = result["status"]
-            assert "emby_connected" in status
-            assert "tg_connected" in status
-            assert "tmdb_configured" in status
-            assert "cloud115_configured" in status
-            assert "forward_ok" in status
+            assert "status" not in result
 
     def test_get_config_reads_runtime_notifier_field_names(self, mock_settings):
         with (

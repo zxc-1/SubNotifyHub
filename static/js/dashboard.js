@@ -92,17 +92,6 @@ function updateDashboardQuery(pageName, queryTab = '') {
     }
 }
 
-function setupQuickActionLinks() {
-    document.querySelectorAll('[data-quick-page]').forEach(link => {
-        link.addEventListener('click', (e) => {
-            e.preventDefault();
-            const page = String(link.dataset.quickPage || '').trim();
-            if (!page) return;
-            switchPage(page);
-        });
-    });
-}
-
 function switchPage(pageName, opts = {}) {
     if (!pageName) return;
     document.body.dataset.page = pageName;
@@ -548,7 +537,6 @@ function escapeHtml(text) {
 document.addEventListener('DOMContentLoaded', () => {
     initDashboardNav();
     setupRecentViewAllLink();
-    setupQuickActionLinks();
     const activeNavLink = document.querySelector('.nav a.active[data-page]');
     document.body.dataset.page = activeNavLink?.dataset?.page || 'home';
     applyDashboardQueryEntry(resolveDashboardEntryFromQuery());
