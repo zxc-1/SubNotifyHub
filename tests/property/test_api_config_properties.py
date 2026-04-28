@@ -56,11 +56,9 @@ class TestUnifiedConfigStatusShape:
         settings.HDHIVE_ACCOUNTS = []
         return settings
 
-    def test_unified_status_contains_boolean_flags(self, mock_settings):
+    def test_unified_config_no_longer_exposes_removed_status_payload(self, mock_settings):
         with patch("admin.routes_config.get_settings", return_value=mock_settings):
             from admin.routes_config import admin_config_all
 
             result = run_async(admin_config_all(MagicMock(), user="admin"))
-            status = result["status"]
-            for key, value in status.items():
-                assert isinstance(value, bool), f"status[{key}] should be bool, got {type(value)}"
+            assert "status" not in result
