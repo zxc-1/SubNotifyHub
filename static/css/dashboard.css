@@ -4875,44 +4875,6 @@ html::-webkit-scrollbar {
 }
 
 /* ===== 2026 Adaptive Shell Overrides ===== */
-.quick-actions-panel {
-    display: grid;
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-    gap: 12px;
-    margin-bottom: 24px;
-}
-
-.quick-action-card {
-    display: flex;
-    flex-direction: column;
-    gap: 6px;
-    padding: 14px 16px;
-    border-radius: 14px;
-    border: 1px solid rgba(255, 255, 255, 0.12);
-    background: rgba(16, 18, 24, 0.66);
-    backdrop-filter: blur(8px);
-    text-decoration: none;
-    color: var(--text);
-    transition: border-color 140ms ease, transform 140ms ease, box-shadow 200ms ease;
-}
-
-.quick-action-card:hover {
-    border-color: rgba(255, 107, 53, 0.5);
-    transform: translateY(-2px);
-    box-shadow: 0 10px 26px rgba(0, 0, 0, 0.28);
-}
-
-.quick-action-title {
-    font-size: 14px;
-    font-weight: 650;
-    letter-spacing: 0.2px;
-}
-
-.quick-action-desc {
-    font-size: 12px;
-    color: var(--text-muted);
-}
-
 .adult-badge {
     display: inline-flex;
     align-items: center;
@@ -4931,12 +4893,6 @@ html::-webkit-scrollbar {
 }
 
 @media (max-width: 1023px) {
-    .quick-actions-panel {
-        grid-template-columns: repeat(2, minmax(0, 1fr));
-        gap: 10px;
-        margin-bottom: 18px;
-    }
-
     .hero {
         margin-bottom: 28px;
     }
@@ -4951,16 +4907,6 @@ html::-webkit-scrollbar {
         margin-bottom: 18px;
         padding: 12px;
         top: 10px;
-    }
-
-    .quick-actions-panel {
-        grid-template-columns: 1fr;
-        gap: 8px;
-        margin-bottom: 14px;
-    }
-
-    .quick-action-card {
-        padding: 12px 14px;
     }
 
     .hero-content {

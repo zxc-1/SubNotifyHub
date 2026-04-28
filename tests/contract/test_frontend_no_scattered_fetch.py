@@ -1,19 +1,11 @@
 from __future__ import annotations
 
-import json
 import re
 from pathlib import Path
 
 import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
-
-
-def _manifest() -> dict[str, str]:
-    p = ROOT / "static" / "asset-manifest.json"
-    if not p.exists():
-        raise AssertionError("asset-manifest.json missing. Run scripts/build_asset_manifest.py before CI/package to enable filename hashing (方案 A).")
-    return json.loads(p.read_text(encoding="utf-8"))
 
 
 def _read_text(p: Path) -> str:
@@ -52,7 +44,6 @@ def _js_paths_for_active_pages() -> list[Path]:
         ROOT / "templates" / "pages" / "admin_crawler.html",
     ]
 
-    mf = _manifest()
     js_files: list[Path] = []
     for tp in template_paths:
         if not tp.exists():
@@ -64,8 +55,7 @@ def _js_paths_for_active_pages() -> list[Path]:
                 p = ROOT / rel
             else:
                 # src is like "js/foo.js" from static_url('js/foo.js')
-                hashed = mf.get(src, src)
-                p = ROOT / "static" / hashed
+                p = ROOT / "static" / src
             if p.exists():
                 js_files.append(p)
 
@@ -83,14 +73,8 @@ def _js_paths_for_active_pages() -> list[Path]:
 def test_no_scattered_fetch_in_active_pages() -> None:
     # Hard rule: active pages should not directly use fetch(), except for the
     # centralized transport layer (common.js) and a few self-contained pages.
-    # common.js may be filename-hashed (e.g., common.<hash>.js)
     def _allow_fetch(name: str) -> bool:
-        return (
-            name == "common.js"
-            or (name.startswith("common.") and name.endswith(".js"))
-            or name == "admin-api.js"
-            or (name.startswith("admin-api.") and name.endswith(".js"))
-        )
+        return name in {"common.js", "admin-api.js"}
 
     js_files = _js_paths_for_active_pages()
     assert js_files, "No active JS files discovered from templates; fetch-gate test is ineffective."

@@ -4,7 +4,7 @@ This module implements the unified config endpoints used by the *通知与推送
 page (templates/pages/admin_config.html + static/js/config.js).
 
 Endpoints:
-  - GET  /admin/api/config/get  : fetch all config groups and status
+  - GET  /admin/api/config/get  : fetch all config groups
   - POST /admin/api/config/save : save config changes (with rollback on reload error)
 
 The unit tests patch several symbols from this module (get_settings, load_env_file,

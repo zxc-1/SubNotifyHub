@@ -537,7 +537,7 @@
 
 
     // Hook from config.js (called after loadConfig)
-    window.onConfigLoaded = function (config, status) {
+    window.onConfigLoaded = function (config) {
         try {
             HDHiveUI.init(config);
         } catch (e) {

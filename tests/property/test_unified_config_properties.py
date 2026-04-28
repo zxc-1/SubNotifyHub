@@ -344,11 +344,10 @@ class TestApiResponseStructureProperty:
     For any valid GET `/admin/api/config/get` request, the response SHALL:
     - Contain `ok: true`
     - Contain `config` object with all predefined config group keys
-    - Contain `status` object with all status fields
+    - 不再包含已删除侧栏专用的 `status` 对象
     """
 
     REQUIRED_CONFIG_GROUPS = {"settings", "notifier", "telegram", "cloud115", "forward"}
-    REQUIRED_STATUS_FIELDS = {"emby_connected", "tg_connected", "tmdb_configured", "cloud115_configured", "forward_ok"}
 
     @pytest.fixture
     def mock_settings(self):
@@ -442,8 +441,8 @@ class TestApiResponseStructureProperty:
             missing_groups = self.REQUIRED_CONFIG_GROUPS - set(config.keys())
             assert not missing_groups, f"Missing config groups: {missing_groups}"
 
-    def test_api_response_contains_status_object(self, mock_settings):
-        """API response must contain status object with all required fields.
+    def test_api_response_no_longer_contains_removed_sidebar_status_object(self, mock_settings):
+        """API response should no longer expose removed sidebar status object.
 
         **Validates: Requirements 9.3**
         """
@@ -456,11 +455,7 @@ class TestApiResponseStructureProperty:
             mock_request = MagicMock()
             result = run_async(admin_config_all(mock_request, user="admin"))
 
-            assert "status" in result
-            status = result["status"]
-
-            missing_fields = self.REQUIRED_STATUS_FIELDS - set(status.keys())
-            assert not missing_fields, f"Missing status fields: {missing_fields}"
+            assert "status" not in result
 
     def test_api_response_config_groups_are_dicts(self, mock_settings):
         """Each config group should be a dictionary.

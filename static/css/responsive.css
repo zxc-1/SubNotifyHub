@@ -22,9 +22,7 @@
 }
 
 .hotlist-sidebar,
-.config-sidebar,
-.crawler-sidebar,
-.side-col {
+.crawler-sidebar {
     width: 100%;
 }
 

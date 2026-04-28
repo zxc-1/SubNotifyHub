@@ -5,8 +5,7 @@
  * - Config loading and form population
  * - Config group collapse/expand
  * - Config saving with change detection
- * - Status display and refresh
- * - Test connections
+ * - Service connection testing
  */
 
 // ========================================
@@ -260,19 +259,17 @@ async function loadConfig() {
     try {
         const payload = await window.adminApi.config.get(12000);
         const config = payload?.config || {};
-        const status = payload?.status || {};
 
         ConfigPage.originalData = JSON.parse(JSON.stringify(config));
         ConfigPage.currentData = JSON.parse(JSON.stringify(config));
         populateForms(config);
         updateHdhiveScheduleModeUI();
-        updateStatus(status);
-            // Hook for feature-specific UI (e.g., HDHive accounts table)
-            try {
-                if (window.onConfigLoaded) window.onConfigLoaded(config, status);
-            } catch (e) {
-                console.warn('onConfigLoaded hook error:', e);
-            }
+        // Hook for feature-specific UI (e.g., HDHive accounts table)
+        try {
+            if (window.onConfigLoaded) window.onConfigLoaded(config);
+        } catch (e) {
+            console.warn('onConfigLoaded hook error:', e);
+        }
     } catch (e) {
         console.error('Load config error:', e);
         showToast('加载配置失败: ' + (typeof snhErrorMessage === 'function' ? snhErrorMessage(e) : '网络错误'), 'error');
@@ -301,45 +298,6 @@ function populateForms(config) {
             element.value = value;
         }
     });
-}
-
-function updateStatus(status) {
-    if (!status) return;
-    
-    // Emby status
-    const embyItem = document.getElementById('status_emby');
-    if (embyItem) {
-        embyItem.className = 'status-item ' + (status.emby_connected ? 'connected' : '');
-        embyItem.querySelector('.status-value').textContent = status.emby_connected ? '已连接' : '未配置';
-    }
-    
-    // Telegram status
-    const tgItem = document.getElementById('status_tg');
-    if (tgItem) {
-        tgItem.className = 'status-item ' + (status.tg_connected ? 'connected' : '');
-        tgItem.querySelector('.status-value').textContent = status.tg_connected ? '已连接' : '未配置';
-    }
-    
-    // TMDB status
-    const tmdbItem = document.getElementById('status_tmdb');
-    if (tmdbItem) {
-        tmdbItem.className = 'status-item ' + (status.tmdb_configured ? 'configured' : '');
-        tmdbItem.querySelector('.status-value').textContent = status.tmdb_configured ? '已配置' : '未配置';
-    }
-    
-    // Cloud115 status
-    const cloud115Item = document.getElementById('status_cloud115');
-    if (cloud115Item) {
-        cloud115Item.className = 'status-item ' + (status.cloud115_configured ? 'configured' : '');
-        cloud115Item.querySelector('.status-value').textContent = status.cloud115_configured ? '已配置' : '未配置';
-    }
-    
-    // Forward status
-    const forwardItem = document.getElementById('status_forward');
-    if (forwardItem) {
-        forwardItem.className = 'status-item ' + (status.forward_ok ? 'connected' : '');
-        forwardItem.querySelector('.status-value').textContent = status.forward_ok ? '运行中' : '未配置';
-    }
 }
 
 // ========================================
@@ -472,34 +430,9 @@ async function testMediaHelpConnection() {
     }
 }
 
-async function testAllConnections() {
-    showToast('正在测试所有连接...', 'info');
-    // 顺序执行，避免同时弹多条 toast
-    await testEmbyConnection();
-    await testCloud115Connection();
-    await testMediaHelpConnection();
-    showToast('连接测试已完成', 'success');
-}
-
 function showQrLogin() {
     const app = (document.getElementById('cloud115_qr_app')?.value || 'alipaymini').trim();
     startCloud115QrLogin(app);
-}
-
-function clearAllCache() {
-    if (confirm('确定要清除所有缓存吗？')) {
-        try {
-            const keys = [];
-            for (let i = 0; i < localStorage.length; i++) {
-                const k = localStorage.key(i);
-                if (k && k.startsWith('snh_')) keys.push(k);
-            }
-            keys.forEach(k => localStorage.removeItem(k));
-        } catch (e) {
-            console.warn('clearAllCache failed:', e);
-        }
-        showToast('本地缓存已清除', 'success');
-    }
 }
 
 // ========================================
@@ -614,10 +547,6 @@ async function startCloud115QrLogin(app) {
 
     if (statusEl) statusEl.textContent = '扫码超时，请关闭后重试';
     showToast('扫码超时，请重试', 'warning');
-}
-
-function viewLogs() {
-    window.open('/admin/crawler?tab=runs', '_blank');
 }
 
 // ========================================

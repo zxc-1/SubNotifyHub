@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-import json
+import re
 from pathlib import Path
 
 import pytest
@@ -8,13 +8,8 @@ import pytest
 ROOT = Path(__file__).resolve().parents[2]
 
 
-def _manifest() -> dict[str, str]:
-    return json.loads((ROOT / "static" / "asset-manifest.json").read_text(encoding="utf-8"))
-
-
 def _active_js_path(alias: str) -> Path:
-    hashed = _manifest().get(alias, alias)
-    return ROOT / "static" / hashed
+    return ROOT / "static" / alias
 
 
 def _template_js_aliases(path: Path) -> set[str]:
@@ -36,19 +31,8 @@ def test_only_active_admin_page_templates_remain() -> None:
 
 @pytest.mark.contract
 def test_legacy_frontend_bundles_are_not_published_anymore() -> None:
-    manifest = json.loads((ROOT / "static" / "asset-manifest.json").read_text(encoding="utf-8"))
-    manifest_keys = set(manifest)
     published_names = {p.name for p in (ROOT / "static" / "js").glob("*.js")}
 
-    legacy_manifest_keys = {
-        "js/dashboard_working.js",
-        "js/dedup_v20260127.js",
-        "js/forward.js",
-        "js/settings.js",
-        "js/tgbot.js",
-        "css/forward.css",
-        "css/tgbot.css",
-    }
     legacy_js_basenames = {
         "dashboard_working.js",
         "dedup_v20260127.js",
@@ -57,13 +41,11 @@ def test_legacy_frontend_bundles_are_not_published_anymore() -> None:
         "tgbot.js",
     }
 
-    assert manifest_keys.isdisjoint(legacy_manifest_keys)
     assert published_names.isdisjoint(legacy_js_basenames)
 
 
 @pytest.mark.contract
-def test_active_bundle_aliases_exist_in_manifest() -> None:
-    manifest = _manifest()
+def test_active_bundle_aliases_exist_as_source_files() -> None:
     template_paths = [
         ROOT / "templates" / "dashboard.html",
         ROOT / "templates" / "pages" / "admin_config.html",
@@ -74,8 +56,22 @@ def test_active_bundle_aliases_exist_in_manifest() -> None:
     expected_aliases = set()
     for path in template_paths:
         expected_aliases.update(_template_js_aliases(path))
-    missing = sorted(alias for alias in expected_aliases if alias not in manifest)
-    assert not missing, f"asset-manifest.json missing active bundle aliases: {missing}"
+    missing = sorted(alias for alias in expected_aliases if not (ROOT / "static" / alias).exists())
+    assert not missing, f"active frontend source bundles are missing: {missing}"
+
+
+@pytest.mark.contract
+def test_frontend_source_mode_has_no_manifest_or_hashed_bundles() -> None:
+    manifest_path = ROOT / "static" / "asset-manifest.json"
+    assert not manifest_path.exists(), "源码直出模式下不应再保留 asset-manifest.json"
+
+    hashed_pattern = re.compile(r"\.[0-9a-f]{8,}\.(?:js|css)$")
+    offenders: list[str] = []
+    for base in [ROOT / "static" / "js", ROOT / "static" / "css"]:
+        for path in sorted(base.glob("*.*")):
+            if path.is_file() and hashed_pattern.search(path.name):
+                offenders.append(str(path.relative_to(ROOT)))
+    assert not offenders, f"源码直出模式下不应再发布 hash 静态产物: {offenders}"
 
 
 @pytest.mark.contract
