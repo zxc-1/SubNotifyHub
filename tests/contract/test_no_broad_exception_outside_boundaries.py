@@ -14,6 +14,7 @@ SCAN_FILES = (
     Path("crawler/db/sqlite.py"),
     Path("tg_bot/app/parse_urls.py"),
     Path("tg_bot/common/parser_share.py"),
+    Path("tg_bot/features/share/callback_commit_stages.py"),
     Path("tg_bot/features/share/callbacks.py"),
 )
 
@@ -56,6 +57,7 @@ PATH_REASON_PREFIXES = (
     ("services/tgbot/usecases.py::", "TG Bot 服务编排边界"),
     ("tg_bot/app/parse_urls.py::", "URL 解析入口降级边界"),
     ("tg_bot/common/parser_share.py::", "分享链接解析兼容/降级边界"),
+    ("tg_bot/features/share/callback_commit_stages.py::", "TG 分享回调提交阶段 best-effort / 降级 / 后台任务边界"),
     ("tg_bot/features/share/callbacks.py::", "TG 分享回调 best-effort / 降级 / 后台任务边界"),
     ("services/ui_prefs/usecases.py::", "UI 偏好 fallback 边界"),
     ("web_access/executors/http_executor.py::", "web-access HTTP executor 边界"),
@@ -144,6 +146,17 @@ def test_share_callbacks_is_scanned_by_broad_exception_contract() -> None:
 
 def test_share_callbacks_boundary_reason_has_human_mapping() -> None:
     assert _reason_for_path("tg_bot/features/share/callbacks.py::_share_pick_commit_job") == "TG 分享回调 best-effort / 降级 / 后台任务边界"
+
+
+def test_share_callback_commit_stages_is_scanned_by_broad_exception_contract() -> None:
+    assert Path("tg_bot/features/share/callback_commit_stages.py") in SCAN_FILES
+
+
+def test_share_callback_commit_stages_boundary_reason_has_human_mapping() -> None:
+    assert (
+        _reason_for_path("tg_bot/features/share/callback_commit_stages.py::scan_share_best_candidate")
+        == "TG 分享回调提交阶段 best-effort / 降级 / 后台任务边界"
+    )
 
 
 def test_dashboard_health_is_scanned_by_broad_exception_contract() -> None:

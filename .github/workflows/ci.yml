@@ -91,9 +91,9 @@ jobs:
         run: |
           PYTHONPATH=. python -m tools.guardrail_targets check-modularity
 
-      - name: Swallowed exception gate (changed files)
+      - name: Swallowed exception gate (full scan)
         run: |
-          PYTHONPATH=. python -m tools.scan_swallowed_exceptions --changed-only --summary
+          PYTHONPATH=. python -m tools.scan_swallowed_exceptions --summary
 
       - name: Setup Node (for pyright)
         uses: actions/setup-node@v4
