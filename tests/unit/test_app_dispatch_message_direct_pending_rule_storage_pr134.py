@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import importlib
 from pathlib import Path
 
 import douban_hotlist.rules as rules_module
@@ -9,6 +10,42 @@ import douban_hotlist.utils as utils_module
 import tg_bot.app.dispatch_message as message_module
 
 MODULE_PATH = Path(message_module.__file__)
+
+
+def test_dispatch_message_pending_rule_input_delegates_to_owner_flow_module(monkeypatch) -> None:
+    flow_module = importlib.import_module("tg_bot.app.message_pending_rule_flow")
+    calls: list[dict] = []
+
+    async def _fake_handle_pending_rule_input(**kwargs):
+        calls.append(kwargs)
+        return True
+
+    monkeypatch.setattr(flow_module, "handle_pending_rule_input", _fake_handle_pending_rule_input)
+
+    handled = asyncio.run(
+        message_module._handle_pending_rule_input(
+            text="drama",
+            chat_id=10,
+            user_id=20,
+            chat_type="private",
+        )
+    )
+
+    assert handled is True
+    assert len(calls) == 1
+    assert calls[0]["text"] == "drama"
+    assert calls[0]["chat_id"] == 10
+    assert calls[0]["user_id"] == 20
+    assert calls[0]["chat_type"] == "private"
+    assert "deps" in calls[0]
+
+
+def test_dispatch_message_source_keeps_only_pending_rule_flow_delegation() -> None:
+    source = MODULE_PATH.read_text(encoding="utf-8")
+
+    assert "message_pending_rule_flow.handle_pending_rule_input" in source
+    assert "patch_subscription_filters(chat_id=" not in source
+    assert "re.fullmatch" not in source
 
 
 def test_dispatch_message_pending_rule_input_uses_direct_storage_submodule(monkeypatch) -> None:

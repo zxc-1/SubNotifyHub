@@ -34,3 +34,9 @@ class SubscriptionStateRepo:
         except (RuntimeError, ValueError):
             pass
         return SUB_CACHE.get(tmdb_int)
+
+    async def refresh_entry(self, tmdb_id: int) -> dict[str, Any] | None:
+        """强制刷新远端订阅缓存后读取指定条目。"""
+        tmdb_int = int(tmdb_id)
+        await refresh_sub_cache(force=True)
+        return SUB_CACHE.get(tmdb_int)

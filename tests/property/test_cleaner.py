@@ -102,6 +102,19 @@ def make_duplicate_group(
 class TestCleanResultCompleteness:
     """清理结果响应完整性测试"""
 
+    def test_cleaner_preview_clean_is_public_contract(self):
+        """preview_clean 应作为 API/批处理可调用的公开契约"""
+
+        async def _test():
+            cleaner = Cleaner()
+
+            result = await cleaner.preview_clean(CleanRequest(file_ids=["missing"], action="trash"))
+
+            assert result.is_dry_run is True
+            assert result.skipped_count == 1
+
+        asyncio.run(_test())
+
     def test_empty_request_returns_empty_result(self):
         """
         **Validates: Requirements 3.5**
@@ -147,8 +160,9 @@ class TestCleanResultCompleteness:
             assert hasattr(result, "released_size")
             assert hasattr(result, "failed_files")
 
-            # 验证计数正确
-            assert result.success_count + result.failed_count == len(files)
+            # 无真实 115 客户端时，非 dry-run 必须 fail-closed
+            assert result.success_count == 0
+            assert result.failed_count == len(files)
 
         asyncio.run(_test())
 
@@ -216,8 +230,9 @@ class TestCleanResultCompleteness:
 
             result = await cleaner.clean_files(request)
 
-            expected_size = sum(sizes) * 1024 * 1024
-            assert result.released_size == expected_size
+            assert result.success_count == 0
+            assert result.failed_count == len(files)
+            assert result.released_size == 0
 
         asyncio.run(_test())
 
@@ -448,14 +463,14 @@ class TestCleanActions:
 
             result = await cleaner.clean_files(request)
 
-            # 应该失败（因为没有实际的 cloud115_ops）
-            # 但在模拟模式下会成功
-            assert result.success_count + result.failed_count == 1
+            assert result.success_count == 0
+            assert result.failed_count == 1
+            assert result.released_size == 0
 
         asyncio.run(_test())
 
-    def test_trash_action(self):
-        """trash 操作测试"""
+    def test_trash_action_without_client_fails_closed(self):
+        """trash 非 dry-run 缺少真实客户端时必须失败"""
 
         async def _test():
             cleaner = Cleaner()
@@ -470,13 +485,14 @@ class TestCleanActions:
 
             result = await cleaner.clean_files(request)
 
-            # 模拟模式下应该成功
-            assert result.success_count == 1
+            assert result.success_count == 0
+            assert result.failed_count == 1
+            assert result.released_size == 0
 
         asyncio.run(_test())
 
-    def test_delete_action(self):
-        """delete 操作测试"""
+    def test_delete_action_without_client_fails_closed(self):
+        """delete 非 dry-run 缺少真实客户端时必须失败"""
 
         async def _test():
             cleaner = Cleaner()
@@ -491,8 +507,9 @@ class TestCleanActions:
 
             result = await cleaner.clean_files(request)
 
-            # 模拟模式下应该成功
-            assert result.success_count == 1
+            assert result.success_count == 0
+            assert result.failed_count == 1
+            assert result.released_size == 0
 
         asyncio.run(_test())
 

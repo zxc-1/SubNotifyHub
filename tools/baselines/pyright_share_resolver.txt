@@ -888,11 +888,6 @@
     },
     {
       "code": "reportUnusedFunction",
-      "message": "Function \"_extract_share_fragment_hint\" is not accessed",
-      "path": "application/usecases/share_resolver/hints/hints_extraction.py"
-    },
-    {
-      "code": "reportUnusedFunction",
       "message": "Function \"_extract_strict_year\" is not accessed",
       "path": "application/usecases/share_resolver/hints/hints_extraction.py"
     },
@@ -957,18 +952,8 @@
       "path": "application/usecases/share_resolver/hints/hints_parts.py"
     },
     {
-      "code": "reportMissingTypeArgument",
-      "message": "Expected type arguments for generic class \"dict\"",
-      "path": "application/usecases/share_resolver/hints/hints_support.py"
-    },
-    {
       "code": "reportPrivateUsage",
       "message": "\"_extract_episode_set\" is private and used outside of the module in which it is declared",
-      "path": "application/usecases/share_resolver/hints/hints_support.py"
-    },
-    {
-      "code": "reportPrivateUsage",
-      "message": "\"_extract_share_fragment_hint\" is private and used outside of the module in which it is declared",
       "path": "application/usecases/share_resolver/hints/hints_support.py"
     },
     {
@@ -994,16 +979,6 @@
     {
       "code": "reportUnnecessaryComparison",
       "message": "Condition will always evaluate to True since the types \"Exception\" and \"None\" have no overlap",
-      "path": "application/usecases/share_resolver/hints/hints_support.py"
-    },
-    {
-      "code": "reportUnnecessaryIsInstance",
-      "message": "Unnecessary isinstance call; \"List[str]\" is always an instance of \"list[Unknown]\"",
-      "path": "application/usecases/share_resolver/hints/hints_support.py"
-    },
-    {
-      "code": "reportUnnecessaryIsInstance",
-      "message": "Unnecessary isinstance call; \"dict[Unknown, Unknown]\" is always an instance of \"dict[Unknown, Unknown]\"",
       "path": "application/usecases/share_resolver/hints/hints_support.py"
     },
     {

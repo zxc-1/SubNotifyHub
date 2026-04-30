@@ -345,8 +345,8 @@ class TestCleanFileCorrectness:
 
     @given(group=group_with_files_strategy(min_files=2, max_files=5))
     @settings(max_examples=50)
-    def test_clean_non_recommended_file(self, group: DuplicateGroup):
-        """可以清理非推荐文件"""
+    def test_clean_non_recommended_file_without_ops_fails_closed(self, group: DuplicateGroup):
+        """缺少 115 操作客户端时，非推荐文件也不能假成功"""
         # 选择一个非推荐文件
         non_recommended = [f for f in group.files if not f.is_recommended]
         if not non_recommended:
@@ -362,10 +362,11 @@ class TestCleanFileCorrectness:
         result = run_async(service.clean_file(target_file.file_id, "move"))
 
         # 验证结果
-        assert result.success
+        assert not result.success
         assert result.file_id == target_file.file_id
         assert result.action == "move"
-        assert result.released_size == target_file.size
+        assert result.released_size == 0
+        assert "Cloud115" in (result.error_message or "")
 
     @given(group=group_with_files_strategy(min_files=2, max_files=5))
     @settings(max_examples=50)
@@ -390,7 +391,7 @@ class TestCleanFileCorrectness:
     )
     @settings(max_examples=50)
     def test_clean_file_with_different_actions(self, group: DuplicateGroup, action: str):
-        """支持不同的清理方式"""
+        """缺少 115 操作客户端时，不同清理方式都不能假成功"""
         # 选择一个非推荐文件
         non_recommended = [f for f in group.files if not f.is_recommended]
         if not non_recommended:
@@ -406,8 +407,34 @@ class TestCleanFileCorrectness:
         result = run_async(service.clean_file(target_file.file_id, action))
 
         # 验证结果
-        assert result.success
+        assert not result.success
         assert result.action == action
+        assert result.released_size == 0
+
+    def test_move_without_target_dir_fails_even_with_ops(self, monkeypatch):
+        """move 缺少 target_dir 时不得降级为成功"""
+        group = create_test_group(
+            "test_group",
+            [
+                create_test_file("f1", "/path/f1.mkv", 1000, 80.0, True),
+                create_test_file("f2", "/path/f2.mkv", 1000, 40.0, False),
+            ],
+        )
+
+        class _Ops:
+            async def move_files_batch(self, *_args, **_kwargs):
+                raise AssertionError("缺少 target_dir 时不应调用真实移动")
+
+        from services.dedup import bootstrap
+
+        monkeypatch.setattr(bootstrap, "get_cloud115_file_ops", lambda: _Ops())
+        service = FileOpsService(task_store=MockTaskStore([group]))
+
+        result = run_async(service.clean_file("f2", "move", target_dir=None))
+
+        assert not result.success
+        assert result.released_size == 0
+        assert "target_dir" in (result.error_message or "")
 
     def test_clean_file_invalid_action(self):
         """无效的清理方式返回错误"""

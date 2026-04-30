@@ -152,6 +152,32 @@ def test_handle_forward_unsubscribe_dispatches_via_routes_job_facade(monkeypatch
     assert routes._STATE.register_task.await_args.args[2] is marker_task
 
 
+def test_handle_forward_unsubscribe_returns_error_when_task_creation_fails(monkeypatch):
+    payload = ForwardSubscribePayload(tmdbid="321", season=1)
+    clear_pending = AsyncMock(return_value=None)
+
+    monkeypatch.setattr(routes._STATE, "pending_active", lambda *args, **kwargs: False)
+    monkeypatch.setattr(routes._STATE, "task_kind", lambda *args, **kwargs: None)
+    monkeypatch.setattr(routes._STATE, "mark_pending", AsyncMock(return_value=None))
+    monkeypatch.setattr(routes._STATE, "register_task", AsyncMock(return_value=None))
+    monkeypatch.setattr(routes._STATE, "cancel_task", AsyncMock(return_value=None))
+    monkeypatch.setattr(routes._STATE, "clear_pending", clear_pending)
+    monkeypatch.setattr(
+        routes,
+        "create_task_logged",
+        lambda *args, **kwargs: (_ for _ in ()).throw(RuntimeError("unsubscribe scheduling exploded")),
+    )
+
+    result = run_async(routes.handle_forward_unsubscribe(payload))
+
+    assert result.status_code == 500
+    body = result.body.decode("utf-8")
+    assert "forward.bridge.unsubscribe_task_failed" in body
+    assert "unsubscribe scheduling exploded" in body
+    clear_pending.assert_awaited_once_with((321, 1))
+    routes._STATE.register_task.assert_not_awaited()
+
+
 def test_handle_forward_unsubscribe_by_mediaid_dispatches_via_routes_job_facade(monkeypatch):
     seen, marker_task = _patch_background_job_dispatch_dependencies(monkeypatch)
     job = AsyncMock(return_value=None)

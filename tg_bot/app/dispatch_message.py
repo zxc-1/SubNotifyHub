@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import re
 from dataclasses import asdict
 from typing import Any
 
@@ -10,6 +9,7 @@ from core.metrics import metrics
 from ports.settings_provider import get_settings
 from ports.tg_bot_api import tg_edit_message, tg_edit_message_kb, tg_send_message, tg_send_message_ret
 from settings.urls import URLCategory, get_url
+from tg_bot.app import message_pending_rule_flow
 from tg_bot.app.auth import normalize_allowed_user_ids
 from tg_bot.app.command_router import handle_command
 from tg_bot.app.dispatch_audit import emit_message_audit_logs, tg_audit_max_len, tg_audit_trim
@@ -156,8 +156,14 @@ def _parsed_to_legacy_dict(parsed: Any) -> dict[str, Any]:
             data = to_legacy()
             if isinstance(data, dict):
                 return data
-        except Exception:
-            pass
+        except Exception as exc:
+            _warn_dispatch_message(
+                "⚠️ parsed.to_legacy_dict 失败：已降级使用字段级兼容转换。建议检查 parser 返回对象的兼容方法。",
+                site="tg_bot.app.dispatch_message._parsed_to_legacy_dict.to_legacy_dict",
+                reason="parsed_to_legacy_failed",
+                exception_policy="degrade-with-log",
+                exc=exc,
+            )
     kind = str(_parsed_get(parsed, "kind", "") or "")
     if not kind:
         return {}
@@ -441,267 +447,46 @@ async def _handle_document_message(*, msg: dict[str, Any], text: str, chat_id: i
 
 
 def _load_pending_rule_input(*, chat_id: int, user_id: int) -> Any:
-    try:
-        return _get_pending_rule_input(chat_id=chat_id, user_id=user_id)
-    except (ImportError, KeyError, TypeError, OSError) as exc:
-        biz.warn_once("⚠️ 获取待处理规则输入失败。建议：如需排查请查看 traceback；必要时可设置 BIZ_DETAIL=1 输出更多调试细节。", exc=exc)
-        return None
+    return message_pending_rule_flow.load_pending_rule_input(
+        chat_id=chat_id,
+        user_id=user_id,
+        get_pending_rule_input=_get_pending_rule_input,
+        biz=biz,
+    )
 
 
 def _pending_rule_modules() -> tuple[Any, Any, Any, Any, Any]:
-    from douban_hotlist.rules import normalize_keywords, read_auto_rules
-    from douban_hotlist.store import get_subscription, patch_subscription_filters
-    from douban_hotlist.utils import canonical_list_url
-
-    return normalize_keywords, read_auto_rules, get_subscription, patch_subscription_filters, canonical_list_url
-
-
-def _load_pending_rule_modules_or_none() -> tuple[Any, Any, Any, Any, Any] | None:
-    try:
-        return _pending_rule_modules()
-    except Exception as exc:
-        _warn_dispatch_message(
-            "⚠️ 加载待处理榜单规则 helper 失败。建议：如需排查请查看 traceback；必要时可设置 BIZ_DETAIL=1 输出更多调试细节。",
-            site="tg_bot.app.dispatch_message._load_pending_rule_modules_or_none.import_helpers",
-            reason="pending_rule_helper_import_failed",
-            exception_policy="degrade-with-log",
-            exc=exc,
-        )
-        return None
-
-
-def _build_pending_rule_context(
-    *,
-    pending: Any,
-    chat_id: int,
-    user_id: int,
-    chat_type: str,
-    text: str,
-    hotlist_ui_pages: Any,
-    canonical_list_url: Any,
-) -> dict[str, Any]:
-    list_key = str(pending.get("list_key") or "").strip()
-    return {
-        "chat_id": chat_id,
-        "user_id": user_id,
-        "owner_id": int(pending.get("owner_chat_id") or hotlist_ui_pages.owner_chat_id(chat_id)),
-        "list_key": list_key,
-        "list_url": str(pending.get("list_url") or "").strip() or canonical_list_url(list_key),
-        "chat_type": str(pending.get("chat_type") or chat_type),
-        "message_id": int(pending.get("message_id") or 0),
-        "token": str(pending.get("panel_token") or "").strip(),
-        "field": str(pending.get("field") or "").strip().lower(),
-        "answer": str(text or "").strip(),
-    }
-
-
-def _should_render_pending_rule_panel(context: dict[str, Any]) -> bool:
-    return bool(context["message_id"] and context["token"] and context["list_key"])
-
-
-def _pending_rule_year_invalid_message() -> str:
-    return "⚠️ 年份格式无效：请输入 2020-2024、≥2022、≤2018、2023 或 不限"
-
-
-def _pending_rule_missing_subscription_message() -> str:
-    return "⚠️ 规则更新失败：榜单订阅不存在，请重新打开热榜规则面板后再试"
+    return message_pending_rule_flow.pending_rule_modules()
 
 
 def _delete_pending_rule_input_best_effort(*, chat_id: int, user_id: int) -> None:
-    try:
-        _delete_pending_rule_input(chat_id=chat_id, user_id=user_id)
-    except (RuntimeError, ValueError, ImportError, KeyError, TypeError, OSError) as exc:
-        biz.warn_once(
-            f"⚠️ 非关键异常已忽略：删除待处理规则输入失败（已忽略） - "
-            f"聊天ID={chat_id}, user_id={user_id}, 原因={type(exc).__name__}。"
-            "建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。"
-        )
-
-
-async def _render_pending_rule_panel(*, hotlist_ui_pages: Any, context: dict[str, Any], page: str) -> None:
-    if not _should_render_pending_rule_panel(context):
-        return
-    await hotlist_ui_pages.render_rules_panel_in_message(
-        chat_id=context["chat_id"],
-        user_id=context["user_id"],
-        chat_type=context["chat_type"],
-        list_key=context["list_key"],
-        list_url=context["list_url"],
-        message_id=context["message_id"],
-        token=context["token"],
-        back_token=None,
-        page=page,
+    message_pending_rule_flow.delete_pending_rule_input_best_effort(
+        chat_id=chat_id,
+        user_id=user_id,
+        delete_pending_rule_input=_delete_pending_rule_input,
+        biz=biz,
     )
 
 
-async def _render_pending_rule_panel_best_effort(*, hotlist_ui_pages: Any, context: dict[str, Any], page: str) -> None:
-    try:
-        await _render_pending_rule_panel(hotlist_ui_pages=hotlist_ui_pages, context=context, page=page)
-    except Exception as exc:
-        _warn_dispatch_message(
-            "⚠️ 刷新热榜规则面板失败。建议：如需排查请查看 traceback；必要时可设置 BIZ_DETAIL=1 输出更多调试细节。",
-            site="tg_bot.app.dispatch_message._render_pending_rule_panel_best_effort.render_rules_panel",
-            reason="pending_rule_panel_refresh_failed",
-            exception_policy="best-effort",
-            exc=exc,
-        )
-
-
-def _is_pending_rule_cancel(answer: str) -> bool:
-    return answer.lower() in ("取消", "cancel", "c", "x")
-
-
-def _is_pending_rule_clear(answer: str) -> bool:
-    return answer.lower() in ("清空", "clear", "reset")
-
-
-async def _cancel_pending_rule_input(*, hotlist_ui_pages: Any, context: dict[str, Any]) -> bool:
-    _delete_pending_rule_input_best_effort(chat_id=context["chat_id"], user_id=context["user_id"])
-    await tg_send_message(context["chat_id"], "已取消输入")
-    await _render_pending_rule_panel_best_effort(hotlist_ui_pages=hotlist_ui_pages, context=context, page="main")
-    return True
-
-
-def _load_pending_rule_subscription(*, owner_id: int, list_key: str, get_subscription: Any) -> dict[str, Any] | None:
-    sub = get_subscription(chat_id=owner_id, list_key=list_key)
-    return sub if isinstance(sub, dict) else None
-
-
-def _load_pending_rule_rules(*, subscription: dict[str, Any], read_auto_rules: Any) -> dict[str, Any]:
-    filters = subscription.get("filters") or {}
-    if not isinstance(filters, dict):
-        filters = {}
-    rules = read_auto_rules(filters) or {}
-    return rules if isinstance(rules, dict) else {}
-
-
-def _append_pending_rule_list(rules: dict[str, Any], *, key: str, items: list[str]) -> None:
-    cur = [str(x).strip() for x in (rules.get(key) or []) if str(x).strip()]
-    seen = {x.lower() for x in cur}
-    for item in items:
-        value = str(item).strip()
-        if (not value) or (value.lower() in seen):
-            continue
-        cur.append(value)
-        seen.add(value.lower())
-    if cur:
-        rules[key] = cur
-    else:
-        rules.pop(key, None)
-
-
-def _parse_pending_rule_year_range(value: str) -> tuple[int | None, int | None] | None:
-    raw = str(value or "").strip()
-    if not raw or raw.lower() in ("不限", "all", "any", "*", "none", "no"):
-        return None, None
-    raw = raw.replace("—", "-").replace("–", "-").replace("~", "-")
-    match = re.fullmatch(r"(?:>=|≥)\s*(\d{4})", raw)
-    if match:
-        return int(match.group(1)), None
-    match = re.fullmatch(r"(?:<=|≤)\s*(\d{4})", raw)
-    if match:
-        return None, int(match.group(1))
-    match = re.fullmatch(r"(\d{4})\s*-\s*(\d{4})", raw)
-    if match:
-        return int(match.group(1)), int(match.group(2))
-    match = re.fullmatch(r"(\d{4})", raw)
-    if match:
-        year = int(match.group(1))
-        return year, year
-    return None
-
-
-def _apply_pending_rule_year_answer(*, rules: dict[str, Any], answer: str) -> tuple[bool, str]:
-    year_range = _parse_pending_rule_year_range(answer)
-    if year_range is None:
-        return False, _pending_rule_year_invalid_message()
-    year_min, year_max = year_range
-    if year_min is None and year_max is None:
-        rules.pop("year_min", None)
-        rules.pop("year_max", None)
-        return True, "year"
-    if year_min is not None:
-        rules["year_min"] = int(year_min)
-    else:
-        rules.pop("year_min", None)
-    if year_max is not None:
-        rules["year_max"] = int(year_max)
-    else:
-        rules.pop("year_max", None)
-    return True, "year"
-
-
-def _apply_pending_rule_answer(*, rules: dict[str, Any], field: str, answer: str, normalize_keywords: Any) -> tuple[bool, str, str | None]:
-    if field == "year_range":
-        ok, result = _apply_pending_rule_year_answer(rules=rules, answer=answer)
-        return ok, "year", None if ok else result
-    if field in ("kw_white", "kw_black", "tag_white", "tag_black"):
-        if _is_pending_rule_clear(answer):
-            rules.pop(field, None)
-        else:
-            _append_pending_rule_list(rules, key=field, items=normalize_keywords(answer))
-        return True, "kw" if field.startswith("kw_") else "tag", None
-    return True, "main", None
-
-
-async def _complete_pending_rule_update(*, hotlist_ui_pages: Any, context: dict[str, Any], page: str) -> bool:
-    _delete_pending_rule_input_best_effort(chat_id=context["chat_id"], user_id=context["user_id"])
-    await tg_send_message(context["chat_id"], "✅ 已更新规则")
-    await _render_pending_rule_panel_best_effort(hotlist_ui_pages=hotlist_ui_pages, context=context, page=page)
-    return True
-
-
-async def _handle_pending_rule_missing_subscription(*, chat_id: int, user_id: int) -> bool:
-    _delete_pending_rule_input_best_effort(chat_id=chat_id, user_id=user_id)
-    await tg_send_message(chat_id, _pending_rule_missing_subscription_message())
-    return True
-
-
-async def _handle_pending_rule_failure(*, chat_id: int, user_id: int) -> bool:
-    _delete_pending_rule_input_best_effort(chat_id=chat_id, user_id=user_id)
-    await tg_send_message(chat_id, "⚠️ 处理失败：请重试（或用 /hotlist_rule 命令设置）")
-    return True
+def _pending_rule_flow_deps(*, hotlist_ui_pages_override: Any | None = None) -> message_pending_rule_flow.PendingRuleFlowDeps:
+    return message_pending_rule_flow.PendingRuleFlowDeps(
+        load_pending_rule_input=_load_pending_rule_input,
+        delete_pending_rule_input_best_effort=_delete_pending_rule_input_best_effort,
+        pending_rule_modules=_pending_rule_modules,
+        tg_send_message=tg_send_message,
+        hotlist_ui_pages=hotlist_ui_pages_override or hotlist_ui_pages,
+        warn=_warn_dispatch_message,
+    )
 
 
 async def _handle_pending_rule_input(*, text: str, chat_id: int, user_id: int, chat_type: str) -> bool:
-    pending = _load_pending_rule_input(chat_id=chat_id, user_id=user_id)
-    if not pending:
-        return False
-
-    modules = _load_pending_rule_modules_or_none()
-    if modules is None:
-        return await _handle_pending_rule_failure(chat_id=chat_id, user_id=user_id)
-    normalize_keywords, read_auto_rules, get_subscription, patch_subscription_filters, canonical_list_url = modules
-    context = _build_pending_rule_context(
-        pending=pending,
+    return await message_pending_rule_flow.handle_pending_rule_input(
+        text=text,
         chat_id=chat_id,
         user_id=user_id,
         chat_type=chat_type,
-        text=text,
-        hotlist_ui_pages=hotlist_ui_pages,
-        canonical_list_url=canonical_list_url,
+        deps=_pending_rule_flow_deps(),
     )
-    if _is_pending_rule_cancel(context["answer"]):
-        return await _cancel_pending_rule_input(hotlist_ui_pages=hotlist_ui_pages, context=context)
-    subscription = _load_pending_rule_subscription(
-        owner_id=context["owner_id"],
-        list_key=context["list_key"],
-        get_subscription=get_subscription,
-    )
-    if subscription is None:
-        return await _handle_pending_rule_missing_subscription(chat_id=chat_id, user_id=user_id)
-    rules = _load_pending_rule_rules(subscription=subscription, read_auto_rules=read_auto_rules)
-    ok, page, failure_message = _apply_pending_rule_answer(
-        rules=rules,
-        field=context["field"],
-        answer=context["answer"],
-        normalize_keywords=normalize_keywords,
-    )
-    if not ok:
-        await tg_send_message(chat_id, str(failure_message or _pending_rule_year_invalid_message()))
-        return True
-    patch_subscription_filters(chat_id=context["owner_id"], list_key=context["list_key"], patch={"auto_rules": rules})
-    return await _complete_pending_rule_update(hotlist_ui_pages=hotlist_ui_pages, context=context, page=page)
 
 
 async def dispatch_message_payload(*, msg: dict[str, Any], text: str, chat_id: int, user_id: int, chat_type: str, update_id: str) -> None:

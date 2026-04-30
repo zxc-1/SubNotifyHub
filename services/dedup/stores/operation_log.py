@@ -355,22 +355,22 @@ class OperationLogStore:
                 )
                 failed_count += 1
 
-        # 更新日志状态
-        async with self._connection() as conn:
-            await conn.execute(
-                """
-                UPDATE operation_logs
-                SET undone_at = ?, can_undo = 0
-                WHERE op_id = ?
-                """,
-                (datetime.now(timezone.utc).replace(microsecond=0).isoformat(), op_id),
-            )
-            await conn.commit()
-
         success = failed_count == 0
         error_message = ""
         if failed_count > 0:
             error_message = f"部分文件恢复失败: {failed_count}/{entry.file_count}"
+
+        if success:
+            async with self._connection() as conn:
+                await conn.execute(
+                    """
+                    UPDATE operation_logs
+                    SET undone_at = ?, can_undo = 0
+                    WHERE op_id = ?
+                    """,
+                    (datetime.now(timezone.utc).replace(microsecond=0).isoformat(), op_id),
+                )
+                await conn.commit()
 
         logger.ok(
             "撤销操作完成 - ID=%s 恢复=%d 失败=%d",
@@ -398,13 +398,12 @@ class OperationLogStore:
             是否成功
         """
         if self._cloud115_ops is None:
-            # 没有实际的操作客户端，模拟成功
-            logger.detail(
-                "模拟恢复文件 - 文件ID=%s 原路径=%s",
-                file.file_id,
-                file.original_path,
+            logger.warn(
+                "⚠️ 撤销恢复已拒绝：缺少 115 文件操作客户端，不能模拟恢复成功。建议配置 CLOUD115_COOKIE 后重试。",
+                文件ID=file.file_id,
+                原路径=file.original_path,
             )
-            return True
+            return False
 
         try:
             if op_type == "move":

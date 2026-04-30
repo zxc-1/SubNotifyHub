@@ -4,11 +4,10 @@ import asyncio
 import time
 from typing import Any, List, Optional
 
-from core.exceptions.policy import runtime_policy_log_kwargs
-from core.exceptions.runtime_template import attach_runtime_policy_details
 from core.logging import get_biz_logger, set_kind, set_trace_id
 from core.task_registry import create_task_logged
 from notifier.worker_deadletter import write_deadletter_async
+from notifier.worker_failure_policy import attach_worker_runtime_policy, worker_failure_exception, worker_runtime_policy
 from notifier.worker_retry import compute_backoff_seconds, get_retry_after_seconds
 from notifier.worker_types import Handler, NotifierWorkerState, TaskEnvelope
 from ports.worker import EnqueueResult, EnqueueStatus
@@ -16,7 +15,7 @@ from settings.runtime import get_settings
 
 from . import worker_context, worker_enqueue_flow, worker_lifecycle, worker_runtime_flow
 from .dedup import Deduper
-from .errors import categorize_exc
+from .errors import categorize_exc, should_retry
 from .metrics import metrics
 
 biz = get_biz_logger(__name__)
@@ -150,7 +149,11 @@ class NotificationWorker:
 
         timeout = float(get_settings().NOTIFIER_ENQUEUE_TIMEOUT or 0)
         if timeout <= 0:
-            await write_deadletter_async(reason="queue_full_no_wait", env=env)
+            await write_deadletter_async(
+                reason="queue_full_no_wait",
+                env=env,
+                exc=worker_failure_exception("queue_full_no_wait", trace_id=env.trace_id),
+            )
             metrics.inc("enqueue_dropped")
             biz.fail(
                 "❌ 通知入队失败：队列已满且配置为不等待，任务已写入死信文件。建议：请查看错误堆栈与日志字段中的关键参数，修复后重试或回滚变更。"
@@ -167,7 +170,11 @@ class NotificationWorker:
             await asyncio.wait_for(self._queue.put(env), timeout=timeout)
             return self._record_enqueue_success(env, waited_sec=timeout), True
         except Exception:
-            await write_deadletter_async(reason="queue_full_timeout", env=env)
+            await write_deadletter_async(
+                reason="queue_full_timeout",
+                env=env,
+                exc=worker_failure_exception("queue_full_timeout", trace_id=env.trace_id),
+            )
             metrics.inc("enqueue_dropped")
             biz.fail(
                 f"❌ 通知入队失败：队列已满，等待 {timeout:.1f}s 仍无法入队，任务已写入死信文件。"
@@ -320,7 +327,7 @@ class NotificationWorker:
         attempts: int,
         category: str,
     ) -> None:
-        exc = attach_runtime_policy_details(exc, **runtime_policy_log_kwargs("worker.notify.delivery_failed", trace_id=trace_id))
+        exc = attach_worker_runtime_policy(exc, trace_id=trace_id)
         try:
             envelope = self._ensure_task_envelope(env, payload, trace_id=trace_id, kind=kind, attempts=attempts)
             await write_deadletter_async(reason="handler_non_retryable", env=envelope, exc=exc)
@@ -328,14 +335,14 @@ class NotificationWorker:
                 "⚠️ 不重试并写入死信：错误类型不可重试，任务已写入死信文件。建议修复问题后重放死信。",
                 原因="handler_non_retryable",
                 category=category,
-                **runtime_policy_log_kwargs("worker.notify.delivery_failed", trace_id=trace_id),
+                **worker_runtime_policy(trace_id=trace_id),
             )
         except (OSError, RuntimeError):
             biz.warn(
                 "⚠️ 不重试但写死信失败：无法写入死信文件，任务可能丢失。建议检查死信目录权限/磁盘空间。",
                 原因="handler_non_retryable",
                 category=category,
-                **runtime_policy_log_kwargs("worker.notify.delivery_failed", trace_id=trace_id),
+                **worker_runtime_policy(trace_id=trace_id),
             )
         metrics.inc("notify_failed_permanent")
 
@@ -403,7 +410,7 @@ class NotificationWorker:
         max_attempts: int,
     ) -> None:
         metrics.inc("notify_failed_permanent")
-        exc = attach_runtime_policy_details(exc, **runtime_policy_log_kwargs("worker.notify.delivery_failed", trace_id=trace_id))
+        exc = attach_worker_runtime_policy(exc, trace_id=trace_id)
         try:
             envelope = self._ensure_task_envelope(env, payload, trace_id=trace_id, kind=kind, attempts=attempts)
             await write_deadletter_async(reason="max_retries_exceeded", env=envelope, exc=exc)
@@ -412,7 +419,7 @@ class NotificationWorker:
                 stage="handler_retry",
                 reason="max_retries_exceeded",
                 max_attempts=max_attempts,
-                **runtime_policy_log_kwargs("worker.notify.delivery_failed", trace_id=trace_id),
+                **worker_runtime_policy(trace_id=trace_id),
             )
         except (OSError, RuntimeError):
             biz.warn(
@@ -420,7 +427,7 @@ class NotificationWorker:
                 stage="handler_retry",
                 reason="max_retries_exceeded_deadletter_write_failed",
                 max_attempts=max_attempts,
-                **runtime_policy_log_kwargs("worker.notify.delivery_failed", trace_id=trace_id),
+                **worker_runtime_policy(trace_id=trace_id),
             )
 
     async def _handle_handler_failure(
@@ -443,7 +450,7 @@ class NotificationWorker:
             category=category,
             attempts=attempts,
             max_attempts=max_attempts,
-            **runtime_policy_log_kwargs("worker.notify.delivery_failed", trace_id=trace_id),
+            **worker_runtime_policy(trace_id=trace_id),
         )
         biz.step(
             "重试/死信策略",
@@ -454,7 +461,7 @@ class NotificationWorker:
             max_attempts=max_attempts,
         )
 
-        if category != "network":
+        if not should_retry(exc):
             await self._handle_non_retryable_failure(
                 exc=exc,
                 payload=payload,

@@ -43,6 +43,9 @@ class _CaseSpec:
     expected_update_seasons: list[int] | None = None
     expected_create_selected_seasons: list[int] | None = None
     expected_execute_uuid: str | None = None
+    refreshed_entry: dict[str, Any] | None = None
+    refresh_error: Exception | None = None
+    expected_refresh_calls: list[int] = field(default_factory=list)
 
 
 class _FakePayloadNormalizer:
@@ -64,12 +67,27 @@ class _FakeCatalogResolver:
 
 
 class _FakeSubscriptionStateRepo:
-    def __init__(self, entry: dict[str, Any] | None) -> None:
+    def __init__(
+        self,
+        entry: dict[str, Any] | None,
+        refreshed_entry: dict[str, Any] | None = None,
+        refresh_error: Exception | None = None,
+    ) -> None:
         self.entry = entry
+        self.refreshed_entry = refreshed_entry
+        self.refresh_error = refresh_error
         self.calls: list[int] = []
+        self.refresh_calls: list[int] = []
 
     async def get_entry(self, tmdb_id: int) -> dict[str, Any] | None:
         self.calls.append(tmdb_id)
+        return self.entry
+
+    async def refresh_entry(self, tmdb_id: int) -> dict[str, Any] | None:
+        self.refresh_calls.append(tmdb_id)
+        if self.refresh_error is not None:
+            raise self.refresh_error
+        self.entry = self.refreshed_entry
         return self.entry
 
 
@@ -161,7 +179,7 @@ def _patch_settings(module, *, season_filter_enabled: bool) -> None:
 def _build_workflow(module, case: _CaseSpec):
     normalizer = _FakePayloadNormalizer()
     resolver = _FakeCatalogResolver()
-    repo = _FakeSubscriptionStateRepo(case.entry)
+    repo = _FakeSubscriptionStateRepo(case.entry, refreshed_entry=case.refreshed_entry, refresh_error=case.refresh_error)
     gateway = _FakeGateway(update_result=case.update_result, create_result=case.create_result)
     events = _FakeEvents()
     _patch_settings(module, season_filter_enabled=case.season_filter_enabled)
@@ -209,11 +227,13 @@ _CASES = [
         name="mh_400_exists",
         payload=_payload(),
         entry=None,
+        refreshed_entry={"uuid": "sub-exists", "name": "Demo Show", "selected_seasons": [2]},
         create_result=("exists", '{"code":400,"message":"已存在相同配置"}', {"title": "Demo Show", "selected_seasons": [2]}),
-        expected_result=(True, '{"code":400,"message":"已存在相同配置"}'),
+        expected_result=(True, "already subscribed this season"),
         expected_success_event="already_subscribed",
-        expected_success_fields={"reason": "mh_400_exists"},
+        expected_success_fields={"reason": "season_already_in_list"},
         expected_create_selected_seasons=[2],
+        expected_refresh_calls=[101],
     ),
 ]
 
@@ -230,6 +250,7 @@ async def test_subscription_workflow_cases(case: _CaseSpec) -> None:
     assert normalizer.calls == [case.payload]
     assert resolver.calls == [case.payload]
     assert repo.calls == [int(case.payload.tmdbid)]
+    assert repo.refresh_calls == case.expected_refresh_calls
     assert events.failures == []
     assert len(events.successes) == 1
     assert events.successes[0]["event"] == case.expected_success_event
@@ -256,3 +277,103 @@ async def test_subscription_workflow_cases(case: _CaseSpec) -> None:
         assert gateway.execute_calls == []
     else:
         assert gateway.execute_calls == [case.expected_execute_uuid]
+
+
+@pytest.mark.asyncio
+async def test_subscription_workflow_reconciles_season_after_create_exists_with_stale_cache() -> None:
+    module = _load_workflow_module()
+    case = _CaseSpec(
+        name="exists_after_stale_cache",
+        payload=_payload(tmdbid="202", season=2),
+        entry=None,
+        refreshed_entry={"uuid": "sub-stale", "name": "Demo Show", "selected_seasons": [1]},
+        create_result=("exists", '{"code":400,"message":"已存在相同配置"}', {"title": "Demo Show", "selected_seasons": [2]}),
+        expected_result=(True, "updated seasons"),
+        expected_success_event="updated_seasons",
+        expected_success_fields={"selected_seasons": [1, 2]},
+        expected_update_seasons=[1, 2],
+        expected_create_selected_seasons=[2],
+        expected_execute_uuid="sub-stale",
+        expected_refresh_calls=[202],
+    )
+    workflow, normalizer, resolver, repo, gateway, events = _build_workflow(module, case)
+
+    ok, detail = await workflow.ensure_subscription(case.payload)
+
+    assert (ok, detail) == case.expected_result
+    assert normalizer.calls == [case.payload]
+    assert resolver.calls == [case.payload]
+    assert repo.calls == [202]
+    assert repo.refresh_calls == [202]
+    assert events.failures == []
+    assert len(events.successes) == 1
+    assert events.successes[0]["event"] == "updated_seasons"
+    assert events.successes[0]["kwargs"]["selected_seasons"] == [1, 2]
+    assert len(gateway.create_calls) == 1
+    assert gateway.create_calls[0]["selected_seasons"] == [2]
+    assert len(gateway.update_calls) == 1
+    assert gateway.update_calls[0]["tmdb_id"] == 202
+    assert gateway.update_calls[0]["seasons"] == [1, 2]
+    assert gateway.execute_calls == ["sub-stale"]
+
+
+@pytest.mark.asyncio
+async def test_subscription_workflow_keeps_create_exists_idempotent_when_refresh_returns_empty() -> None:
+    module = _load_workflow_module()
+    case = _CaseSpec(
+        name="exists_refresh_empty",
+        payload=_payload(tmdbid="303", season=2),
+        entry=None,
+        refreshed_entry=None,
+        create_result=("exists", '{"code":400,"message":"已存在相同配置"}', {"title": "Demo Show", "selected_seasons": [2]}),
+        expected_create_selected_seasons=[2],
+        expected_refresh_calls=[303],
+    )
+    workflow, normalizer, resolver, repo, gateway, events = _build_workflow(module, case)
+
+    ok, detail = await workflow.ensure_subscription(case.payload)
+
+    assert (ok, detail) == (True, '{"code":400,"message":"已存在相同配置"}')
+    assert normalizer.calls == [case.payload]
+    assert resolver.calls == [case.payload]
+    assert repo.calls == [303]
+    assert repo.refresh_calls == [303]
+    assert events.failures == []
+    assert len(events.successes) == 1
+    assert events.successes[0]["event"] == "already_subscribed"
+    assert events.successes[0]["kwargs"]["reason"] == "remote_exists_state_unavailable"
+    assert events.successes[0]["kwargs"]["selected_seasons"] == [2]
+    assert gateway.update_calls == []
+    assert len(gateway.create_calls) == 1
+    assert gateway.create_calls[0]["selected_seasons"] == [2]
+
+
+@pytest.mark.asyncio
+async def test_subscription_workflow_keeps_create_exists_idempotent_when_refresh_fails() -> None:
+    module = _load_workflow_module()
+    case = _CaseSpec(
+        name="exists_refresh_fails",
+        payload=_payload(tmdbid="404", season=3),
+        entry=None,
+        refresh_error=RuntimeError("refresh unavailable"),
+        create_result=("exists", '{"code":400,"message":"已存在相同配置"}', {"title": "Demo Show", "selected_seasons": [3]}),
+        expected_create_selected_seasons=[3],
+        expected_refresh_calls=[404],
+    )
+    workflow, normalizer, resolver, repo, gateway, events = _build_workflow(module, case)
+
+    ok, detail = await workflow.ensure_subscription(case.payload)
+
+    assert (ok, detail) == (True, '{"code":400,"message":"已存在相同配置"}')
+    assert normalizer.calls == [case.payload]
+    assert resolver.calls == [case.payload]
+    assert repo.calls == [404]
+    assert repo.refresh_calls == [404]
+    assert events.failures == []
+    assert len(events.successes) == 1
+    assert events.successes[0]["event"] == "already_subscribed"
+    assert events.successes[0]["kwargs"]["reason"] == "remote_exists_state_unavailable"
+    assert events.successes[0]["kwargs"]["selected_seasons"] == [3]
+    assert gateway.update_calls == []
+    assert len(gateway.create_calls) == 1
+    assert gateway.create_calls[0]["selected_seasons"] == [3]

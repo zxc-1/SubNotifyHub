@@ -469,7 +469,15 @@ class TestProperty34UndoCorrectness:
         db_path = create_temp_db()
         store: OperationLogStore | None = None
         try:
-            store = OperationLogStore(db_path=db_path)
+
+            class MockCloud115Ops:
+                async def restore_from_trash(self, file_id: str) -> bool:
+                    return True
+
+            store = OperationLogStore(
+                db_path=db_path,
+                cloud115_ops=MockCloud115Ops(),
+            )
 
             files = [make_operation_file()]
             entry = run_async(
@@ -498,7 +506,15 @@ class TestProperty34UndoCorrectness:
         db_path = create_temp_db()
         store: OperationLogStore | None = None
         try:
-            store = OperationLogStore(db_path=db_path)
+
+            class MockCloud115Ops:
+                async def restore_from_trash(self, file_id: str) -> bool:
+                    return True
+
+            store = OperationLogStore(
+                db_path=db_path,
+                cloud115_ops=MockCloud115Ops(),
+            )
 
             files = [make_operation_file()]
             entry = run_async(
@@ -516,6 +532,33 @@ class TestProperty34UndoCorrectness:
             result2 = run_async(store.undo_operation(entry.op_id))
             assert result2.success is False
             assert "已被撤销" in result2.error_message
+
+        finally:
+            cleanup_temp_db(db_path, store)
+
+    def test_failed_undo_without_client_remains_retryable(self):
+        """缺少真实客户端导致撤销失败时，应保留后续重试机会"""
+        db_path = create_temp_db()
+        store: OperationLogStore | None = None
+        try:
+            store = OperationLogStore(db_path=db_path)
+
+            files = [make_operation_file()]
+            entry = run_async(
+                store.log_operation(
+                    op_type="trash",
+                    files=files,
+                )
+            )
+
+            result = run_async(store.undo_operation(entry.op_id))
+            updated = run_async(store.get_log(entry.op_id))
+
+            assert result.success is False
+            assert result.restored_count == 0
+            assert result.failed_count == 1
+            assert updated.undone_at == ""
+            assert updated.can_undo is True
 
         finally:
             cleanup_temp_db(db_path, store)
@@ -581,9 +624,11 @@ class TestProperty34UndoCorrectness:
 
             result = run_async(store.undo_operation(entry.op_id))
 
-            # 模拟模式下应该全部成功
-            assert result.restored_count == len(files)
-            assert result.failed_count == 0
+            # 缺少真实 115 客户端时，撤销恢复不能模拟成功
+            assert result.success is False
+            assert result.restored_count == 0
+            assert result.failed_count == len(files)
+            assert "部分文件恢复失败" in result.error_message
 
         finally:
             cleanup_temp_db(db_path, store)

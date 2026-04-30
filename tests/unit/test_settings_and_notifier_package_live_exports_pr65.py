@@ -5,6 +5,11 @@ from types import ModuleType
 
 ROOT = Path(__file__).resolve().parents[2]
 SETTINGS_INIT = ROOT / "settings/__init__.py"
+SETTINGS_ALL = ROOT / "settings/all.py"
+SETTINGS_BASE = ROOT / "settings/base.py"
+SETTINGS_CORE = ROOT / "settings/core.py"
+SETTINGS_ADMIN = ROOT / "settings/admin.py"
+SETTINGS_WEBHOOK = ROOT / "settings/webhook.py"
 EMBY_INIT = ROOT / "integrations/emby/__init__.py"
 TELEGRAM_INIT = ROOT / "notifier/telegram/__init__.py"
 
@@ -91,3 +96,28 @@ def test_settings_emby_and_telegram_sources_do_not_keep_static_re_exports() -> N
     assert "from .runtime import bind_settings as bind_settings" not in SETTINGS_INIT.read_text(encoding="utf-8")
     assert "from .client import EmbyClient as EmbyClient" not in EMBY_INIT.read_text(encoding="utf-8")
     assert "from .telegram_notifier import TelegramNotifier as TelegramNotifier" not in TELEGRAM_INIT.read_text(encoding="utf-8")
+
+
+def test_settings_domain_mixins_own_admin_and_webhook_fields() -> None:
+    all_source = SETTINGS_ALL.read_text(encoding="utf-8")
+    base_source = SETTINGS_BASE.read_text(encoding="utf-8")
+    core_source = SETTINGS_CORE.read_text(encoding="utf-8")
+    admin_source = SETTINGS_ADMIN.read_text(encoding="utf-8")
+    webhook_source = SETTINGS_WEBHOOK.read_text(encoding="utf-8")
+
+    assert "from .core import BaseSettingsCore" in SETTINGS_BASE.read_text(encoding="utf-8")
+    assert "AdminSettings" in all_source
+    assert "WebhookSettings" in all_source
+    assert "class BaseSettingsCore(" in core_source
+    assert "class AdminSettings" in admin_source
+    assert "class WebhookSettings" in webhook_source
+
+    assert "ADMIN_USERNAME:" in admin_source
+    assert "ADMIN_PBKDF2_ITERATIONS" in admin_source
+    assert '@field_validator("ADMIN_SESSION_SAMESITE")' in admin_source
+    assert "WEBHOOK_ALLOWED_IPS" in webhook_source
+    assert "ADULT_FORCE_LIBRARIES" in webhook_source
+    assert "_parse_webhook_list_str_fields" in webhook_source
+
+    assert "ADMIN_USERNAME:" not in base_source
+    assert "WEBHOOK_ALLOWED_IPS" not in base_source

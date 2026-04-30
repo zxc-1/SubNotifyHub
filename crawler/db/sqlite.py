@@ -35,6 +35,13 @@ class SQLiteUnavailable(RuntimeError):
     pass
 
 
+def _exc_reason(exc: BaseException) -> str:
+    message = str(exc)
+    if message:
+        return f"{type(exc).__name__}: {message}"
+    return type(exc).__name__
+
+
 @dataclass
 class SQLitePool:
     db_path: str
@@ -238,6 +245,9 @@ async def _open_connection(db_path: str, public_db_path: str):
         # Keep startup tolerant on filesystems that can't enable WAL.
         biz.warn_once(
             "⚠️ SQLite WAL PRAGMA 设置失败：已降级继续（不影响基础可用性）。建议：检查文件系统/SQLite 特性支持。",
+            key=f"sqlite_open:wal_pragma:{_exc_reason(exc)}",
+            设置阶段="wal_pragma",
+            失败原因=_exc_reason(exc),
             exc=exc,
         )
 
@@ -255,7 +265,14 @@ async def _open_connection(db_path: str, public_db_path: str):
     # Fail fast when runtime SQLite lacks required capabilities.
     try:
         await _ensure_sqlite_capabilities(raw)
-    except Exception:
+    except Exception as exc:
+        biz.warn_once(
+            "⚠️ SQLite 能力探针失败：运行时 SQLite 不满足 crawler 存储要求，已关闭连接并中止启动。建议：升级 SQLite 或切换支持 JSON1/RETURNING 的运行环境。",
+            key=f"sqlite_open:capability_probe:{_exc_reason(exc)}",
+            设置阶段="capability_probe",
+            失败原因=_exc_reason(exc),
+            exc=exc,
+        )
         try:
             await raw.close()
         except Exception as exc:

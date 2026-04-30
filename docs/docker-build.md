@@ -115,6 +115,14 @@ docker run -d   -e APP_ROLE=worker   -v /path/to/media:/media   -v subnotifyhub_
 - 镜像内 `HEALTHCHECK` 固定打 `http://localhost:${APP_PORT}/readyz`
 - `/health` 继续保留为兼容聚合视图，但正式就绪判定以 `/readyz` 为准
 
+### APP_ROLE probe 矩阵
+
+| 场景 | APP_ROLE | Compose | Healthcheck | 说明 |
+| --- | --- | --- | --- | --- |
+| 正式单容器 | `all` | `docker-compose.yaml` | `/readyz` | 当前唯一正式交付姿势，就绪判定使用正式 readiness probe。 |
+| 历史拆分 API | `api` | `docker-compose.split.yaml` | `/health` | 拆分样例保留 `/health` 兼容聚合视图，用于旧环境排查，不代表正式就绪口径。 |
+| 历史拆分 Worker | `worker` | `docker-compose.split.yaml` | `/health` | worker 最小健康检查仅证明进程与兼容视图可达；正式 runtime baseline 不使用此样例。 |
+
 ## Runtime Baseline
 
 正式单容器运行留证统一使用 runtime baseline，而不是复用 Day 1 功能基线。

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 STRICT_HOTSPOT_PATHS = (
+    "tg_bot/app/dispatch_message.py",
     "tg_bot/features/cloud115",
     "tg_bot/features/share/callbacks.py",
     "douban_hotlist",
@@ -23,6 +24,7 @@ STRICT_HOTSPOT_PATHS = (
     "core/logging/logging_setup.py",
     "core/middleware/response_envelope.py",
     "application/usecases/share_resolver",
+    "application/usecases/share_resolver/hints/hints_support.py",
     "integrations/share115",
     "notifier/mediahelp/format.py",
     "notifier/notifiers/aggregator.py",
@@ -50,6 +52,7 @@ GUARDRAIL_TRUTH_SOURCE_SURFACES = {
     ),
     "baseline_surface": ("tools/baselines/",),
     "contract_surface": ("tests/contract/",),
+    "active_guardrail_docs_surface": ("docs/superpowers/specs/2026-04-30-backend-fail-open-risk-register.md",),
 }
 
 ACTIVE_GUARDRAIL_DOC_MARKERS = {
@@ -66,6 +69,10 @@ ACTIVE_GUARDRAIL_DOC_MARKERS = {
 }
 
 CONTRACT_GUARDRAIL_TESTS = (
+    "tests/contract/test_admin_auth_surface_contract.py",
+    "tests/contract/test_crawler_admin_auth_boundary.py",
+    "tests/contract/test_backend_hardening_guardrails.py",
+    "tests/contract/test_backend_fail_open_risk_register.py",
     "tests/contract/test_governance_guardrails_contract.py",
     "tests/contract/test_guardrail_truth_source_rollout_contract.py",
     "tests/contract/test_hotspot_guardrails_phase2_contract.py",

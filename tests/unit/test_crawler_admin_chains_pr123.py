@@ -36,6 +36,13 @@ def client(monkeypatch):
         yield c
 
 
+@pytest.fixture()
+def unauthenticated_client():
+    app = create_app()
+    with TestClient(app) as c:
+        yield c
+
+
 def _unwrap_success(obj: Any) -> Any:
     """Unwrap PR1 response envelope.
 
@@ -88,6 +95,20 @@ def _patch_public_runtime_boundary(
             build_ui_config=crawler_admin_runtime_snapshot.build_ui_config,
         ),
     )
+
+
+def test_subscription_scan_routes_require_admin_login(unauthenticated_client: TestClient):
+    checks = [
+        ("GET", "/admin/crawler/subscriptions/scan_status"),
+        ("POST", "/admin/crawler/subscriptions/scan_now"),
+        ("POST", "/admin/crawler/subscriptions/s1/run_now"),
+        ("GET", "/admin/crawler/subscription_scans"),
+        ("GET", "/admin/crawler/subscription_scans/scan1"),
+        ("GET", "/admin/crawler/subscription_scans/scan1/tasks"),
+    ]
+    for method, path in checks:
+        response = unauthenticated_client.request(method, path)
+        assert response.status_code == 401, path
 
 
 @pytest.mark.asyncio

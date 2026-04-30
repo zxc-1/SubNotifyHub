@@ -63,3 +63,21 @@ def test_runtime_truth_sources_use_formal_single_container_probe_and_baseline() 
     assert "runtime-baseline-single-container-all" in nightly, "ci-nightly.yml 必须上传 runtime-baseline-single-container-all artifact"
     assert "runtime baseline" in docs.lower(), "docs/docker-build.md 必须说明 runtime baseline 执行方式"
     assert "runtime-baseline-single-container-all" in docs, "docs/docker-build.md 必须说明 nightly baseline artifact 名称"
+
+
+def test_docker_build_doc_publishes_app_role_probe_matrix() -> None:
+    docs = (PROJECT_ROOT / "docs" / "docker-build.md").read_text(encoding="utf-8")
+
+    required = [
+        "APP_ROLE",
+        "all",
+        "api",
+        "worker",
+        "/readyz",
+        "/health",
+        "兼容聚合视图",
+        "worker 最小健康检查",
+        "docker-compose.split.yaml",
+    ]
+    missing = [marker for marker in required if marker not in docs]
+    assert missing == []

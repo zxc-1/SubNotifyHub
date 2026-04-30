@@ -610,7 +610,7 @@ async def test_notification_worker_enqueue_with_backpressure_writes_deadletter_w
 
     worker = NotificationWorker(handler=lambda payload: None)  # type: ignore[arg-type]
     env = TaskEnvelope(payload={"event": "demo"}, trace_id="trace-1", kind="kind-1")
-    deadletters: list[tuple[str, TaskEnvelope]] = []
+    deadletters: list[tuple[str, TaskEnvelope, BaseException | None]] = []
 
     class _QueueFullStub:
         def put_nowait(self, _item) -> None:
@@ -622,8 +622,7 @@ async def test_notification_worker_enqueue_with_backpressure_writes_deadletter_w
         maxsize = 3
 
     async def fake_write_deadletter_async(*, reason, env, exc=None):  # type: ignore[no-untyped-def]
-        del exc
-        deadletters.append((reason, env))
+        deadletters.append((reason, env, exc))
 
     monkeypatch.setattr(worker, "_queue", _QueueFullStub())
     monkeypatch.setattr("notifier.worker.get_settings", lambda: SimpleNamespace(NOTIFIER_ENQUEUE_TIMEOUT=0))
@@ -635,7 +634,10 @@ async def test_notification_worker_enqueue_with_backpressure_writes_deadletter_w
     assert result.ok is False
     assert result.status == EnqueueStatus.QUEUE_FULL
     assert result.reason == "queue_full_no_wait"
-    assert deadletters == [("queue_full_no_wait", env)]
+    assert deadletters[0][0] == "queue_full_no_wait"
+    assert deadletters[0][1] is env
+    assert deadletters[0][2] is not None
+    assert deadletters[0][2].failure_stage == "notifier_worker"
 
 
 @pytest.mark.asyncio
@@ -644,7 +646,7 @@ async def test_notification_worker_enqueue_with_backpressure_writes_deadletter_w
 
     worker = NotificationWorker(handler=lambda payload: None)  # type: ignore[arg-type]
     env = TaskEnvelope(payload={"event": "demo"}, trace_id="trace-1", kind="kind-1")
-    deadletters: list[tuple[str, TaskEnvelope]] = []
+    deadletters: list[tuple[str, TaskEnvelope, BaseException | None]] = []
 
     class _QueueTimeoutStub:
         def put_nowait(self, _item) -> None:
@@ -659,8 +661,7 @@ async def test_notification_worker_enqueue_with_backpressure_writes_deadletter_w
         maxsize = 3
 
     async def fake_write_deadletter_async(*, reason, env, exc=None):  # type: ignore[no-untyped-def]
-        del exc
-        deadletters.append((reason, env))
+        deadletters.append((reason, env, exc))
 
     monkeypatch.setattr(worker, "_queue", _QueueTimeoutStub())
     monkeypatch.setattr("notifier.worker.get_settings", lambda: SimpleNamespace(NOTIFIER_ENQUEUE_TIMEOUT=0.01))
@@ -672,7 +673,10 @@ async def test_notification_worker_enqueue_with_backpressure_writes_deadletter_w
     assert result.ok is False
     assert result.status == EnqueueStatus.QUEUE_FULL
     assert result.reason == "queue_full_timeout"
-    assert deadletters == [("queue_full_timeout", env)]
+    assert deadletters[0][0] == "queue_full_timeout"
+    assert deadletters[0][1] is env
+    assert deadletters[0][2] is not None
+    assert deadletters[0][2].failure_stage == "notifier_worker"
 
 
 def test_notification_worker_run_loop_delegates_to_new_helper_chain(monkeypatch) -> None:
@@ -754,6 +758,50 @@ def test_notification_worker_run_loop_unexpected_exception_routes_to_handler_fai
         "process:7",
         "ack:sentinel",
     ]
+
+
+def test_notification_worker_run_loop_recovery_deadletter_keeps_failure_stage(monkeypatch) -> None:
+    from notifier.worker_types import TaskEnvelope
+
+    worker = NotificationWorker(handler=lambda payload: None)  # type: ignore[arg-type]
+    sentinel = object()
+    payload = {"event": "demo", "_trace_id": "trace-1", "_kind": "kind-1"}
+    worker._sentinel = sentinel
+    written: list[tuple[str, TaskEnvelope, BaseException]] = []
+
+    items = iter([payload, sentinel])
+
+    async def fake_load_next_envelope(worker_id):  # type: ignore[no-untyped-def]
+        del worker_id
+        return next(items)
+
+    async def fake_process(item, *, worker_id):  # type: ignore[no-untyped-def]
+        del worker_id
+        if item is sentinel:
+            return True
+        raise RuntimeError("boom")
+
+    async def fake_handle_handler_failure(exc, *, payload, env, trace_id, kind):  # type: ignore[no-untyped-def]
+        del exc, payload, env, trace_id, kind
+        raise RuntimeError("recovery failed")
+
+    async def fake_write_deadletter_async(*, reason, env, exc):  # type: ignore[no-untyped-def]
+        written.append((reason, env, exc))
+
+    async def fake_ack(item):  # type: ignore[no-untyped-def]
+        del item
+
+    monkeypatch.setattr(worker, "load_next_envelope", fake_load_next_envelope)
+    monkeypatch.setattr(worker, "process_envelope", fake_process)
+    monkeypatch.setattr(worker, "_handle_handler_failure", fake_handle_handler_failure)
+    monkeypatch.setattr(worker, "_write_deadletter_async", fake_write_deadletter_async)
+    monkeypatch.setattr(worker, "acknowledge_envelope", fake_ack)
+
+    asyncio.run(worker._run_loop(8))
+
+    assert written[0][0] == "worker_loop_unexpected"
+    assert written[0][1].trace_id == "trace-1"
+    assert written[0][2].failure_stage == "notifier_worker"
 
 
 def test_save_settings_delegates_to_new_helper_chain(monkeypatch) -> None:

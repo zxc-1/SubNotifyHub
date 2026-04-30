@@ -16,6 +16,7 @@ from tg_bot.common.progress import TgProgressMessage
 
 from ...common.callback_guard import CALLBACK_GUARD
 from ...common.pick_ui import build_pick_keyboard, format_candidate_line
+from . import callback_commit_stages
 from .callback_action_flow import run_cancel_action, run_commit_action, run_correction_action
 from .callback_deps import build_share_callback_deps
 from .callback_flow import route_pick_callback, run_share_pick_commit_pipeline
@@ -135,17 +136,11 @@ def _normalize_year(value: Any) -> int:
 
 
 def _mark_stage(state: SharePickJobState, stage: str, started_at: float) -> None:
-    try:
-        state.stage_ms[str(stage)] = int((time.perf_counter() - float(started_at)) * 1000)
-    except Exception:
-        state.stage_ms[str(stage)] = -1
+    callback_commit_stages.mark_stage(state, stage, started_at)
 
 
 def _top_slow_stages(state: SharePickJobState, n: int = 5) -> list[tuple[str, int]]:
-    try:
-        return sorted(state.stage_ms.items(), key=lambda item: item[1] if isinstance(item[1], int) else -1, reverse=True)[:n]
-    except Exception:
-        return []
+    return callback_commit_stages.top_slow_stages(state, n)
 
 
 def _sig_eq(left: str, right: str) -> bool:
@@ -582,114 +577,33 @@ async def _scan_share_with_budget(
     max_dir_scans: int,
     timeout_message: str,
 ) -> Dict[str, Any] | None:
-    try:
-        return await asyncio.wait_for(
-            _deps().resolve_best_video_for_share(
-                client,
-                share_code=ctx.share_code,
-                receive_code=(ctx.receive_code or None),
-                max_depth=max_depth,
-                max_dir_scans=max_dir_scans,
-            ),
-            timeout=timeout_s,
-        )
-    except asyncio.TimeoutError:
-        await ctx.pm.info(timeout_message)
-        return None
+    return await callback_commit_stages.scan_share_with_budget(
+        client,
+        ctx=ctx,
+        state=SharePickJobState(),
+        deps=_deps(),
+        timeout_s=timeout_s,
+        max_depth=max_depth,
+        max_dir_scans=max_dir_scans,
+        timeout_message=timeout_message,
+    )
 
 
 async def _scan_share_best_candidate(ctx: SharePickCommitContext, state: SharePickJobState) -> Dict[str, Any] | None:
-    cookie = str(getattr(state.settings, "CLOUD115_COOKIE", "") or "").strip()
-    if not ctx.share_code:
-        biz.warn(
-            "⚠️ 分享码为空：无法执行 115 扫描与签名校验，将继续跳过该步骤。建议：请检查 pending_choice 是否正确保存了 share_code。",
-            job_id=ctx.job_id,
-        )
-        return None
-    if not cookie:
-        biz.warn(
-            "⚠️ 未配置 115 Cookie：将跳过分享目录扫描与签名校验，并继续后续订阅流程。影响：无法检测分享内容是否变化。建议：配置 CLOUD115_COOKIE 以启用校验。",
-            job_id=ctx.job_id,
-            share_code_hash=ctx.share_code_hash,
-        )
-        return None
-
-    try:
-        async with _deps().share115_client_cls()(cookie=cookie) as client:
-            best = await _scan_share_with_budget(
-                client,
-                ctx=ctx,
-                timeout_s=state.budget_fast,
-                max_depth=2,
-                max_dir_scans=6,
-                timeout_message="115 快扫超时：将尝试深扫/降级继续…",
-            )
-            if not best:
-                best = await _scan_share_with_budget(
-                    client,
-                    ctx=ctx,
-                    timeout_s=state.budget_deep,
-                    max_depth=4,
-                    max_dir_scans=16,
-                    timeout_message="115 深扫仍超时：将跳过签名校验继续处理…",
-                )
-    except Exception:
-        biz.warn(
-            "⚠️ 115 扫描失败：将跳过签名校验并继续后续订阅流程。"
-            "影响：可能无法检测分享内容变化。建议：检查 CLOUD115_COOKIE 是否有效/网络是否可达，并对照 traceback 排查。",
-            job_id=ctx.job_id,
-            share_code_hash=ctx.share_code_hash,
-            exc_info=True,
-        )
-        return None
-
-    return best if isinstance(best, dict) and best.get("ok") else None
+    return await callback_commit_stages.scan_share_best_candidate(ctx, state, deps=_deps())
 
 
 def _compute_file_signature(ctx: SharePickCommitContext, best: Dict[str, Any] | None) -> str | None:
-    if not isinstance(best, dict):
-        return None
-    try:
-        return _deps().compute_share_file_sig(share_code=ctx.share_code, receive_code=ctx.receive_code, best=best)
-    except Exception:
-        biz.warn(
-            "⚠️ 计算分享内容签名失败：将跳过签名校验并继续后续订阅流程。影响：可能无法检测分享内容变化。建议：查看 115 扫描返回结构/日志并修复后重试。",
-            job_id=ctx.job_id,
-            share_code_hash=ctx.share_code_hash,
-            exc_info=True,
-        )
-        return None
+    return callback_commit_stages.compute_file_signature(ctx, best, deps=_deps())
 
 
 async def scan_share_and_compute_signature(ctx: SharePickCommitContext, state: SharePickJobState) -> bool:
-    started_at = time.perf_counter()
-    await ctx.pm.step(2, 5, "正在获取分享目录（115 快扫）")
-    expected_sig = str(ctx.item_snapshot.get("file_sig") or "").strip()
-    best = await _scan_share_best_candidate(ctx, state)
-    state.file_sig = _compute_file_signature(ctx, best)
-
-    if expected_sig and state.file_sig and not _sig_eq(expected_sig, state.file_sig):
-        _mark_stage(state, "share115_sig_check", started_at)
-        await ctx.pm.done_fail("分享内容已变化/已过期：请重新发送分享链接再识别后选择。")
-        biz.warn(
-            "⚠️ 分享内容变化：签名不一致，已要求用户重新识别。请重新发送分享链接再试（无需操作其它步骤）。",
-            job_id=ctx.job_id,
-            share_code_hash=ctx.share_code_hash,
-            expected_sig=expected_sig,
-            actual_sig=state.file_sig,
-        )
-        return False
-
-    _mark_stage(state, "share115_scan", started_at)
-    biz.info(
-        "ℹ️ [回调处理]115 扫描完成",
-        job_id=ctx.job_id,
-        share_code_hash=ctx.share_code_hash,
-        stage="share115_scan",
-        elapsed_ms=state.stage_ms.get("share115_scan"),
+    return await callback_commit_stages.scan_share_and_compute_signature(
+        ctx,
+        state,
+        deps=_deps(),
+        sig_eq=_sig_eq,
     )
-    await ctx.pm.step(2, 5, "已获取分享目录", ok=True)
-    return True
 
 
 async def _fetch_tmdb_detail_variant(
@@ -699,290 +613,84 @@ async def _fetch_tmdb_detail_variant(
     language: str | None = None,
     region: str | None = None,
 ) -> Dict[str, Any] | None:
-    try:
-        return await asyncio.wait_for(
-            _deps().fetch_tmdb_detail(int(ctx.tmdb_id), prefer_media_type="tv", language=language, region=region),
-            timeout=state.budget_tmdb_detail,
-        )
-    except asyncio.TimeoutError:
-        locale = language or "zh-CN"
-        biz.warn(
-            f"⚠️ 获取 TMDB 详情超时：{locale} 请求超时，将降级继续。",
-            job_id=ctx.job_id,
-            tmdb_id=int(ctx.tmdb_id),
-            stage="tmdb_detail",
-        )
-        return None
-    except Exception:
-        locale = language or "zh-CN"
-        biz.warn(
-            f"⚠️ 获取 TMDB 详情失败：{locale} 请求失败，将降级继续。",
-            job_id=ctx.job_id,
-            tmdb_id=int(ctx.tmdb_id),
-            stage="tmdb_detail",
-            exc_info=True,
-        )
-        return None
+    return await callback_commit_stages.fetch_tmdb_detail_variant(
+        ctx,
+        state,
+        deps=_deps(),
+        language=language,
+        region=region,
+    )
 
 
 async def fetch_tmdb_detail_stage(ctx: SharePickCommitContext, state: SharePickJobState) -> None:
-    started_at = time.perf_counter()
-    await ctx.pm.step(3, 5, "正在补全 TMDB 信息")
-    if state.evidence_media_type == "tv":
-        state.det_zh = await _fetch_tmdb_detail_variant(ctx, state)
-        state.det_en = await _fetch_tmdb_detail_variant(ctx, state, language="en-US", region="US")
-
-    _mark_stage(state, "tmdb_detail", started_at)
-    biz.info(
-        "ℹ️ [回调处理]TMDB 补全完成",
-        job_id=ctx.job_id,
-        tmdb_id=int(ctx.tmdb_id),
-        stage="tmdb_detail",
-        elapsed_ms=state.stage_ms.get("tmdb_detail"),
-    )
-    await ctx.pm.step(3, 5, "TMDB 信息已就绪", ok=True)
+    await callback_commit_stages.fetch_tmdb_detail_stage(ctx, state, deps=_deps())
 
 
 async def _persist_share_mapping(ctx: SharePickCommitContext, state: SharePickJobState) -> None:
-    try:
-        await asyncio.to_thread(
-            _deps().upsert_mapping,
-            share_code=ctx.share_code,
-            receive_code=ctx.receive_code,
-            tmdb_id=int(ctx.tmdb_id),
-            media_type=str(ctx.candidate.get("media_type") or "movie"),
-            title=str(ctx.candidate.get("title") or ""),
-            year=_normalize_year(ctx.candidate.get("year")),
-            season=state.season_i,
-            strength="strong",
-            confidence=1.0,
-            evidence_title=str(ctx.candidate.get("title") or "") or "",
-            evidence_year=_normalize_year(ctx.candidate.get("year")),
-            file_sig=state.file_sig,
-        )
-    except Exception:
-        biz.fail(
-            "❌ 写入 share->TMDB 绑定失败：数据库写入异常。影响：下次可能仍需重新识别。建议：检查 tg_bot.db 可写权限/锁竞争，并结合 traceback 修复后重试。",
-            job_id=ctx.job_id,
-            share_code_hash=ctx.share_code_hash,
-            tmdb_id=int(ctx.tmdb_id),
-            exc_info=True,
-        )
-        raise
+    await callback_commit_stages.persist_share_mapping(
+        ctx,
+        state,
+        deps=_deps(),
+        normalize_year=_normalize_year,
+    )
 
 
 async def _persist_title_mapping(ctx: SharePickCommitContext, state: SharePickJobState) -> None:
-    try:
-        evidence_title = str((ctx.item_snapshot.get("evidence_title") or ctx.candidate.get("title") or "").strip())
-        evidence_year = (
-            _normalize_year(ctx.item_snapshot.get("evidence_year"))
-            if ctx.item_snapshot.get("evidence_year") is not None
-            else _normalize_year(ctx.candidate.get("year"))
-        )
-        evidence_media_type = state.evidence_media_type
-        if not evidence_title:
-            return
-
-        primary_fp = _deps().make_title_fingerprint(evidence_title, evidence_year, evidence_media_type, state.season_i)
-        await asyncio.to_thread(
-            _deps().upsert_title_mapping,
-            fp=primary_fp,
-            tmdb_id=int(ctx.tmdb_id),
-            media_type=evidence_media_type,
-            title=str(ctx.candidate.get("title") or ""),
-            year=evidence_year,
-            season=state.season_i,
-            confidence=1.0,
-            source="manual",
-        )
-        if state.season_i is None:
-            return
-
-        fallback_fp = _deps().make_title_fingerprint(evidence_title, evidence_year, evidence_media_type, None)
-        await asyncio.to_thread(
-            _deps().upsert_title_mapping,
-            fp=fallback_fp,
-            tmdb_id=int(ctx.tmdb_id),
-            media_type=evidence_media_type,
-            title=str(ctx.candidate.get("title") or ""),
-            year=evidence_year,
-            season=None,
-            confidence=1.0,
-            source="manual",
-        )
-    except Exception:
-        biz.warn(
-            "⚠️ 写入标题学习缓存失败：已降级继续（不影响本次订阅）。建议：检查数据库连接/表结构与锁竞争，修复后可提升下次自动识别准确率。",
-            job_id=ctx.job_id,
-            tmdb_id=int(ctx.tmdb_id),
-            exc_info=True,
-        )
+    await callback_commit_stages.persist_title_mapping(
+        ctx,
+        state,
+        deps=_deps(),
+        normalize_year=_normalize_year,
+    )
 
 
 def _preferred_series_year(ctx: SharePickCommitContext, state: SharePickJobState) -> int | None:
-    for detail in (state.det_zh, state.det_en):
-        if isinstance(detail, dict) and detail.get("year") is not None:
-            return _safe_int(detail.get("year"))
-    return _normalize_year(ctx.item_snapshot.get("evidence_year"))
+    return callback_commit_stages.preferred_series_year(
+        ctx,
+        state,
+        safe_int=_safe_int,
+        normalize_year=_normalize_year,
+    )
 
 
 def _series_titles(ctx: SharePickCommitContext, state: SharePickJobState) -> list[str]:
-    titles: list[str] = []
-    for title in (
-        str((ctx.item_snapshot.get("evidence_title") or ctx.candidate.get("title") or "").strip()),
-        str(ctx.candidate.get("title") or "").strip(),
-    ):
-        if title:
-            titles.append(title)
-    for detail in (state.det_zh, state.det_en):
-        if not isinstance(detail, dict):
-            continue
-        for key in ("title", "original_title"):
-            value = str(detail.get(key) or "").strip()
-            if value:
-                titles.append(value)
-
-    uniq_titles: list[str] = []
-    seen: set[str] = set()
-    for title in titles:
-        if title in seen:
-            continue
-        seen.add(title)
-        uniq_titles.append(title)
-    return uniq_titles
+    return callback_commit_stages.series_titles(ctx, state)
 
 
 async def _persist_series_mapping(ctx: SharePickCommitContext, state: SharePickJobState) -> None:
-    try:
-        if state.evidence_media_type != "tv":
-            return
-        titles = _series_titles(ctx, state)
-        if not titles:
-            return
-        year_pref = _preferred_series_year(ctx, state)
-        for title in titles:
-            for series_key in _deps().make_series_fingerprints(title, year_pref):
-                await asyncio.to_thread(
-                    _deps().upsert_series_mapping,
-                    sk=series_key,
-                    tmdb_id=int(ctx.tmdb_id),
-                    media_type="tv",
-                    title=str(ctx.candidate.get("title") or ""),
-                    year=year_pref,
-                    confidence=1.0,
-                    source="manual",
-                )
-    except Exception:
-        biz.warn(
-            "⚠️ 写入剧集学习缓存失败：已降级继续（不影响本次订阅）。建议：检查数据库连接/表结构与锁竞争，修复后可提升下次自动识别准确率。",
-            job_id=ctx.job_id,
-            tmdb_id=int(ctx.tmdb_id),
-            exc_info=True,
-        )
+    await callback_commit_stages.persist_series_mapping(
+        ctx,
+        state,
+        deps=_deps(),
+        safe_int=_safe_int,
+        normalize_year=_normalize_year,
+    )
 
 
 async def persist_mapping_stage(ctx: SharePickCommitContext, state: SharePickJobState) -> None:
-    started_at = time.perf_counter()
-    await ctx.pm.step(4, 5, "正在写入绑定与学习缓存")
-    await _persist_share_mapping(ctx, state)
-    await _persist_title_mapping(ctx, state)
-    await _persist_series_mapping(ctx, state)
-    _mark_stage(state, "persist_mapping", started_at)
-    biz.info(
-        "ℹ️ [回调处理]绑定/缓存写入完成",
-        job_id=ctx.job_id,
-        share_code_hash=ctx.share_code_hash,
-        tmdb_id=int(ctx.tmdb_id),
-        stage="persist_mapping",
-        elapsed_ms=state.stage_ms.get("persist_mapping"),
+    await callback_commit_stages.persist_mapping_stage(
+        ctx,
+        state,
+        deps=_deps(),
+        normalize_year=_normalize_year,
+        safe_int=_safe_int,
     )
 
 
 async def _finalize_quick_subscribe(ctx: SharePickCommitContext, state: SharePickJobState) -> bool | None:
-    if not str(ctx.share_url or "").startswith("quick_sub:"):
-        return None
-    if not _deps().have_token() and not str(getattr(state.settings, "MEDIAHELP_TOKEN", "") or "").strip():
-        await ctx.pm.done_fail("未配置 MediaHelp TOKEN：无法创建订阅。建议：先在 TG Bot 登录 MediaHelp 或配置 MEDIAHELP_TOKEN 后重试。")
-        return False
-
-    keyword = str(ctx.share_url[len("quick_sub:") :] or "").strip()
-    payload = await _deps().build_subscribe_payload(
-        tmdbid=int(ctx.tmdb_id),
-        name=str(ctx.candidate.get("title") or "") or None,
-        type=str(ctx.candidate.get("media_type") or "") or None,
-        year=(ctx.candidate.get("year") if ctx.candidate.get("year") is not None else None),
-        season=state.season_i,
-        source_tag="🔍 搜索订阅",
-        source_label="关键词",
-        source_value=keyword,
-    )
-    ok, detail = await _deps().create_mediahelp_sub_task(payload)
-    if not ok:
-        await ctx.pm.done_fail(f"创建订阅失败：{str(detail or '')[:160]}。建议：检查 MediaHelp 服务状态/网络/鉴权后重试。")
-        return False
-
-    extra = f"\n- 季：S{int(state.season_i):02d}" if state.season_i is not None else ""
-    await ctx.pm.set_with_kb(
-        f"✅ 已创建订阅\n- TMDB：{ctx.tmdb_id}{extra}\n- 标题：{payload.name or ''}",
-        reply_markup={"inline_keyboard": []},
-        throttle_ms=0,
-    )
-    return True
+    return await callback_commit_stages.finalize_quick_subscribe(ctx, state, deps=_deps())
 
 
 async def _finalize_regular_subscription(ctx: SharePickCommitContext, state: SharePickJobState) -> None:
-    reply = await _deps().handle_share_link(
-        int(ctx.chat_id),
-        int(ctx.tmdb_id),
-        str(ctx.share_url or ""),
-        season=state.season_i,
-        media_type=str(ctx.candidate.get("media_type") or ""),
-        file_sig=state.file_sig,
-        picked=(ctx.candidate if isinstance(ctx.candidate, dict) else None),
-        auto_matched=False,
-    )
-    header = f"✅ 已选择：{str(ctx.candidate.get('title') or ctx.tmdb_id)}"
-    body = (getattr(reply, "text", "") or "").strip()
-    final_text = header + (("\n\n" + body) if body else "")
-    final_keyboard = getattr(reply, "reply_markup", None) or {"inline_keyboard": []}
-    await ctx.pm.set_with_kb(final_text, reply_markup=final_keyboard, throttle_ms=0)
+    await callback_commit_stages.finalize_regular_subscription(ctx, state, deps=_deps())
 
 
 async def subscribe_and_finalize_stage(ctx: SharePickCommitContext, state: SharePickJobState) -> None:
-    started_at = time.perf_counter()
-    await ctx.pm.step(5, 5, "正在创建/更新订阅并投递通知")
-    quick_sub_result = await _finalize_quick_subscribe(ctx, state)
-    if quick_sub_result is False:
-        return
-    if quick_sub_result is None:
-        await _finalize_regular_subscription(ctx, state)
-
-    _mark_stage(state, "subscribe", started_at)
-    biz.ok(
-        "✅ 分享选择处理完成（quick_sub）" if quick_sub_result else "✅ 分享选择处理完成",
-        job_id=ctx.job_id,
-        share_code_hash=ctx.share_code_hash,
-        tmdb_id=int(ctx.tmdb_id),
-        media_type=str(ctx.candidate.get("media_type") or ""),
-        stage_ms=state.stage_ms,
-        top_slow_stages=_top_slow_stages(state),
-        duration_ms=int((time.perf_counter() - state.started_at) * 1000),
-    )
+    await callback_commit_stages.subscribe_and_finalize_stage(ctx, state, deps=_deps())
 
 
 def cleanup_share_pick_runtime(state: SharePickJobState) -> None:
-    if state.heartbeat_stop is not None:
-        state.heartbeat_stop.set()
-    if state.heartbeat_task is not None:
-        try:
-            state.heartbeat_task.cancel()
-        except Exception as exc:
-            suppress(site="tg_bot/share_callbacks:share_pick_job:cancel_heartbeat", exc=exc, logger=biz, fallback=None)
-    if state.budget_notice_task is not None:
-        try:
-            state.budget_notice_task.cancel()
-        except Exception as exc:
-            suppress(site="tg_bot/share_callbacks:share_pick_job:cancel_budget_notice", exc=exc, logger=biz, fallback=None)
+    callback_commit_stages.cleanup_share_pick_runtime(state)
 
 
 async def handle_cmd_map(chat_id: int, args: Any) -> None:

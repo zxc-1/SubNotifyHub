@@ -91,9 +91,20 @@ def ensure_optional_columns(conn: sqlite3.Connection) -> None:
 
 
 def ensure_migration_markers(conn: sqlite3.Connection) -> None:
-    for migration_group in MIGRATION_REGISTRY.values():
+    for migration_group_name, migration_group in MIGRATION_REGISTRY.items():
         for migration in migration_group:
-            migration(conn)
+            migration_name = getattr(migration, "__name__", repr(migration))
+            try:
+                migration(conn)
+            except Exception as exc:
+                biz.warn_once(
+                    "⚠️ SQLite 迁移执行失败：已保留原始异常并中止初始化。建议：检查迁移组、迁移函数和数据库状态。",
+                    key=f"tg_schema_migration:{migration_group_name}:{migration_name}",
+                    迁移组=migration_group_name,
+                    迁移函数=migration_name,
+                    exc=exc,
+                )
+                raise
 
 
 def _ensure_columns(

@@ -9,6 +9,7 @@ from typing import Any
 import pytest
 
 import tg_bot.app.dispatch_message as dispatch_message
+import tg_bot.app.message_pending_rule_flow as pending_rule_flow
 
 ROOT = Path(__file__).resolve().parents[2]
 DISPATCH_MESSAGE_PATH = ROOT / "tg_bot/app/dispatch_message.py"
@@ -117,6 +118,29 @@ def test_dispatch_message_warn_helper_enables_exc_info_when_exc_is_passed(monkey
     assert recorder.events[0]["kwargs"]["exc_info"] is True
 
 
+def test_parsed_to_legacy_dict_fallback_warns_when_to_legacy_dict_fails(monkeypatch: pytest.MonkeyPatch) -> None:
+    recorder = _WarnRecorder()
+    monkeypatch.setattr(dispatch_message, "biz", recorder)
+
+    class _Parsed:
+        kind = "text"
+        text = "hello"
+
+        def to_legacy_dict(self) -> dict[str, Any]:
+            raise RuntimeError("legacy conversion failed")
+
+    result = dispatch_message._parsed_to_legacy_dict(_Parsed())
+
+    assert result == {"kind": "text", "text": "hello"}
+    assert len(recorder.events) == 1
+    _assert_warn_event(
+        recorder.events[0],
+        expected_site="tg_bot.app.dispatch_message._parsed_to_legacy_dict.to_legacy_dict",
+        expected_reason="parsed_to_legacy_failed",
+        policy="degrade-with-log",
+    )
+
+
 @pytest.mark.asyncio
 async def test_user_rejection_is_control_flow_without_warning(monkeypatch: pytest.MonkeyPatch) -> None:
     recorder = _WarnRecorder()
@@ -149,7 +173,7 @@ async def test_ui_refresh_failure_warns_as_best_effort(monkeypatch: pytest.Monke
         async def render_rules_panel_in_message(self, **_kwargs: Any) -> None:
             raise RuntimeError("render failed")
 
-    await dispatch_message._render_pending_rule_panel_best_effort(
+    await pending_rule_flow.render_pending_rule_panel_best_effort(
         hotlist_ui_pages=_HotlistUiPages(),
         context={
             "chat_id": 10,
@@ -161,6 +185,7 @@ async def test_ui_refresh_failure_warns_as_best_effort(monkeypatch: pytest.Monke
             "token": "tok",
         },
         page="main",
+        warn=dispatch_message._warn_dispatch_message,
     )
 
     assert len(recorder.events) == 1

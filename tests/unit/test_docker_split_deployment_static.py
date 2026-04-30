@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import yaml
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
@@ -46,6 +48,17 @@ def test_optional_split_compose_is_available() -> None:
     assert "target: runtime-browser" in text
     assert "APP_ROLE: api" in text
     assert "APP_ROLE: worker" in text
+
+
+def test_split_compose_probe_contract_is_role_specific() -> None:
+    compose = yaml.safe_load((REPO_ROOT / "docker-compose.split.yaml").read_text(encoding="utf-8"))
+    api_service = compose["services"]["subnotifyhub"]
+    worker_service = compose["services"]["subnotifyhub-worker"]
+
+    assert api_service["environment"]["APP_ROLE"] == "api"
+    assert api_service["healthcheck"]["test"] == ["CMD", "curl", "-f", "http://localhost:8000/health"]
+    assert worker_service["environment"]["APP_ROLE"] == "worker"
+    assert worker_service["healthcheck"]["test"] == ["CMD", "curl", "-f", "http://localhost:8000/health"]
 
 
 def test_compose_files_do_not_depend_on_postgres() -> None:

@@ -21,6 +21,7 @@ get_admin_user = _routes_base.get_admin_user
 
 @router.get("/api/ui_prefs", response_class=JSONResponse)
 async def api_get_ui_prefs(request: Request):
+    get_admin_user(request)
     log_fetch(logger, "📥 UI 偏好：读取")
     uc = get_ui_prefs_usecase()
     prefs = await uc.get_prefs()

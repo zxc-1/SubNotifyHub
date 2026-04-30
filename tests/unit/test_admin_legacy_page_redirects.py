@@ -34,3 +34,14 @@ def test_legacy_pages_redirect_to_admin_config():
         r = c.get("/admin/bot", follow_redirects=False)
         assert r.status_code in (301, 302, 307, 308)
         assert r.headers.get("location") == "/admin/config#telegram"
+
+
+def test_admin_home_redirects_unauthenticated_browser_to_login() -> None:
+    app = create_app()
+
+    with TestClient(app) as client:
+        for path in ("/admin", "/"):
+            response = client.get(path, follow_redirects=False)
+
+            assert response.status_code == 302, path
+            assert response.headers.get("location") == "/admin/login"

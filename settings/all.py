@@ -11,6 +11,7 @@ from pydantic_settings import SettingsConfigDict
 
 from core.runtime_env import get_env_path
 
+from .admin import AdminSettings
 from .base import BaseSettingsCore, StorageSettingsView
 from .cloud115 import Cloud115Settings
 from .douban import DoubanSettings
@@ -18,10 +19,13 @@ from .hardcoded import CacheSettings, DatabaseSettings, RetrySettings, TimeoutSe
 from .notifier import NotifierSettings
 from .tg import TelegramSettingsView, TgSettings
 from .tmdb import TmdbSettings
+from .webhook import WebhookSettings
 
 
 class Settings(
     BaseSettingsCore,
+    AdminSettings,
+    WebhookSettings,
     TgSettings,
     TmdbSettings,
     Cloud115Settings,

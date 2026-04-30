@@ -126,6 +126,9 @@ def test_wal_pragma_failure_warns_and_keeps_connection_usable(monkeypatch: pytes
     assert result is raw
     assert len(recorder.events) == 1
     assert "SQLite WAL PRAGMA 设置失败" in recorder.events[0]["message"]
+    assert recorder.events[0]["kwargs"]["key"] == "sqlite_open:wal_pragma:RuntimeError: wal unsupported"
+    assert recorder.events[0]["kwargs"]["设置阶段"] == "wal_pragma"
+    assert recorder.events[0]["kwargs"]["失败原因"] == "RuntimeError: wal unsupported"
 
 
 def test_open_connection_preserves_capability_failure_when_cleanup_close_fails(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -158,9 +161,51 @@ def test_open_connection_preserves_capability_failure_when_cleanup_close_fails(m
     with pytest.raises(sqlite_mod.SQLiteUnavailable, match="capability failed"):
         asyncio.run(sqlite_mod._open_connection("crawler.db", "public.db"))
 
+    assert len(recorder.events) == 2
+    assert "SQLite 能力探针失败" in recorder.events[0]["message"]
+    assert recorder.events[0]["kwargs"]["key"] == "sqlite_open:capability_probe:SQLiteUnavailable: capability failed"
+    assert recorder.events[0]["kwargs"]["失败原因"] == "SQLiteUnavailable: capability failed"
+    assert isinstance(recorder.events[0]["kwargs"]["exc"], sqlite_mod.SQLiteUnavailable)
+    assert "SQLite 能力探针失败后的连接清理失败" in recorder.events[1]["message"]
+    assert isinstance(recorder.events[1]["kwargs"]["exc"], RuntimeError)
+
+
+def test_open_connection_warns_with_capability_failure_reason_before_reraising(monkeypatch: pytest.MonkeyPatch) -> None:
+    recorder = _WarnRecorder()
+    monkeypatch.setattr(sqlite_mod, "biz", recorder)
+
+    class _Raw:
+        row_factory = None
+
+        async def execute(self, *_args: Any, **_kwargs: Any) -> _Cursor:
+            return _Cursor()
+
+        async def create_function(self, *_args: Any, **_kwargs: Any) -> None:
+            return None
+
+        async def close(self) -> None:
+            return None
+
+    raw = _Raw()
+
+    async def _connect(_target: str) -> _Raw:
+        return raw
+
+    async def _fail_capabilities(_raw: Any) -> None:
+        raise sqlite_mod.SQLiteUnavailable("JSON1 unavailable")
+
+    monkeypatch.setattr(sqlite_mod, "aiosqlite", SimpleNamespace(Row=object, connect=_connect))
+    monkeypatch.setattr(sqlite_mod, "_ensure_sqlite_capabilities", _fail_capabilities)
+
+    with pytest.raises(sqlite_mod.SQLiteUnavailable, match="JSON1 unavailable"):
+        asyncio.run(sqlite_mod._open_connection("crawler.db", "public.db"))
+
     assert len(recorder.events) == 1
-    assert "SQLite 能力探针失败后的连接清理失败" in recorder.events[0]["message"]
-    assert isinstance(recorder.events[0]["kwargs"]["exc"], RuntimeError)
+    assert "SQLite 能力探针失败" in recorder.events[0]["message"]
+    assert recorder.events[0]["kwargs"]["key"] == "sqlite_open:capability_probe:SQLiteUnavailable: JSON1 unavailable"
+    assert recorder.events[0]["kwargs"]["设置阶段"] == "capability_probe"
+    assert recorder.events[0]["kwargs"]["失败原因"] == "SQLiteUnavailable: JSON1 unavailable"
+    assert isinstance(recorder.events[0]["kwargs"]["exc"], sqlite_mod.SQLiteUnavailable)
 
 
 def test_transaction_rolls_back_and_reraises_original_exception() -> None:

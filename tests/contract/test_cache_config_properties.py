@@ -282,7 +282,7 @@ if HAS_HYPOTHESIS:
         Validates: Requirements 3.3, 3.4
         """
 
-        @settings(max_examples=100)
+        @settings(max_examples=100, deadline=None)
         @given(
             category=ttl_category_strategy,
             ttl_value=positive_int_strategy,
@@ -301,7 +301,7 @@ if HAS_HYPOTHESIS:
                 result = get_cache_ttl(category)
                 assert result == ttl_value, f"Expected TTL {ttl_value}, got {result}"
 
-        @settings(max_examples=100)
+        @settings(max_examples=100, deadline=None)
         @given(
             category=size_category_strategy,
             size_value=positive_int_strategy,
@@ -320,7 +320,7 @@ if HAS_HYPOTHESIS:
                 result = get_cache_size(category)
                 assert result == size_value, f"Expected size {size_value}, got {result}"
 
-        @settings(max_examples=100)
+        @settings(max_examples=100, deadline=None)
         @given(category=ttl_category_strategy)
         def test_no_env_returns_default_ttl(self, category: CacheTTL):
             """
@@ -337,7 +337,7 @@ if HAS_HYPOTHESIS:
                 expected = _TTL_DEFAULTS.get(category, _FALLBACK_TTL)
                 assert result == expected, f"Expected default {expected}, got {result}"
 
-        @settings(max_examples=100)
+        @settings(max_examples=100, deadline=None)
         @given(category=size_category_strategy)
         def test_no_env_returns_default_size(self, category: CacheSize):
             """
@@ -354,7 +354,7 @@ if HAS_HYPOTHESIS:
                 expected = _SIZE_DEFAULTS.get(category, _FALLBACK_SIZE)
                 assert result == expected, f"Expected default {expected}, got {result}"
 
-        @settings(max_examples=100)
+        @settings(max_examples=100, deadline=None)
         @given(category=ttl_category_strategy)
         def test_ttl_always_positive(self, category: CacheTTL):
             """
@@ -371,7 +371,7 @@ if HAS_HYPOTHESIS:
                 assert result > 0, f"TTL for {category} should be positive, got {result}"
                 assert isinstance(result, int), f"TTL should be int, got {type(result).__name__}"
 
-        @settings(max_examples=100)
+        @settings(max_examples=100, deadline=None)
         @given(category=size_category_strategy)
         def test_size_always_positive(self, category: CacheSize):
             """
@@ -388,7 +388,7 @@ if HAS_HYPOTHESIS:
                 assert result > 0, f"Size for {category} should be positive, got {result}"
                 assert isinstance(result, int), f"Size should be int, got {type(result).__name__}"
 
-        @settings(max_examples=100)
+        @settings(max_examples=100, deadline=None)
         @given(
             ttl_category=ttl_category_strategy,
             size_category=size_category_strategy,

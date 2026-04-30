@@ -267,37 +267,34 @@ class FileOpsService:
         # Execute real clean operation via Cloud115FileOps when available.
         ops = _bootstrap_module().get_cloud115_file_ops()
         if ops is None:
-            # In unit/property tests (and some dry-run deployments) we don't
-            # have a real 115 client. Treat the operation as a best-effort
-            # logical clean that reports the would-be released size.
             logger.warn(
-                "⚠️ 清理文件已降级：Cloud115 未配置/不可用，将执行模拟清理并只更新逻辑状态。建议配置 CLOUD115_COOKIE 以启用真实清理。",
+                "⚠️ 清理文件已拒绝：Cloud115 未配置/不可用，非 dry-run 不允许模拟成功。建议配置 CLOUD115_COOKIE 后重试。",
                 file_id=file_id,
                 action=action,
             )
             return CleanFileResult(
-                success=True,
+                success=False,
                 file_id=file_id,
                 action=action,
-                released_size=file.size,
+                released_size=0,
                 target_path=target_dir,
+                error_message="Cloud115 文件操作客户端不可用",
             )
 
         try:
             if action == "move":
-                # target_dir is optional for property tests; in production we
-                # require a directory cid.
                 if not target_dir:
                     logger.warn(
-                        "⚠️ 清理文件已降级：未提供移动目标目录 target_dir，将跳过真实移动并视为成功。建议在 UI 中选择目标目录后重试以完成真实移动。",
+                        "⚠️ 清理文件已拒绝：move 操作缺少目标目录 target_dir。建议在 UI 中选择目标目录后重试。",
                         file_id=file_id,
                     )
                     return CleanFileResult(
-                        success=True,
+                        success=False,
                         file_id=file_id,
                         action=action,
-                        released_size=file.size,
+                        released_size=0,
                         target_path=target_dir,
+                        error_message="move 操作需要 target_dir",
                     )
                 try:
                     target_cid = int(str(target_dir).strip())
