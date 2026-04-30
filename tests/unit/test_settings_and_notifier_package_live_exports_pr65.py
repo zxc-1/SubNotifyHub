@@ -114,7 +114,7 @@ def test_settings_domain_mixins_own_admin_and_webhook_fields() -> None:
 
     assert "ADMIN_USERNAME:" in admin_source
     assert "ADMIN_PBKDF2_ITERATIONS" in admin_source
-    assert "@field_validator(\"ADMIN_SESSION_SAMESITE\")" in admin_source
+    assert '@field_validator("ADMIN_SESSION_SAMESITE")' in admin_source
     assert "WEBHOOK_ALLOWED_IPS" in webhook_source
     assert "ADULT_FORCE_LIBRARIES" in webhook_source
     assert "_parse_webhook_list_str_fields" in webhook_source

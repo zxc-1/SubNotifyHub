@@ -11,11 +11,7 @@ PUBLIC_ADMIN_ROUTES = {
 
 ADMIN_MOUNTED_ROUTE_FILES = [
     *sorted(Path("admin").glob("routes*.py")),
-    *sorted(
-        path
-        for path in Path("services/dedup/api").glob("*.py")
-        if path.name not in {"__init__.py", "base.py"}
-    ),
+    *sorted(path for path in Path("services/dedup/api").glob("*.py") if path.name not in {"__init__.py", "base.py"}),
 ]
 
 

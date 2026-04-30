@@ -469,6 +469,7 @@ class TestProperty34UndoCorrectness:
         db_path = create_temp_db()
         store: OperationLogStore | None = None
         try:
+
             class MockCloud115Ops:
                 async def restore_from_trash(self, file_id: str) -> bool:
                     return True
@@ -505,6 +506,7 @@ class TestProperty34UndoCorrectness:
         db_path = create_temp_db()
         store: OperationLogStore | None = None
         try:
+
             class MockCloud115Ops:
                 async def restore_from_trash(self, file_id: str) -> bool:
                     return True

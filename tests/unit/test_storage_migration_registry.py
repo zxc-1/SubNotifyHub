@@ -15,9 +15,7 @@ def test_storage_migration_registry_points_to_domain_owners() -> None:
 
     for domain, modules in modules_by_domain.items():
         expected_owner_module = f"tg_bot.storage.migrations.{domain}"
-        assert all(module == expected_owner_module for module in modules), (
-            f"migration domain {domain!r} must be owned by {expected_owner_module}"
-        )
+        assert all(module == expected_owner_module for module in modules), f"migration domain {domain!r} must be owned by {expected_owner_module}"
 
     assert modules_by_domain["share_map"] == (
         "tg_bot.storage.migrations.share_map",
