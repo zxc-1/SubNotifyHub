@@ -343,9 +343,10 @@ async def handle_forward_unsubscribe(payload: ForwardSubscribePayload):
         )
 
     routes_module.biz.step("调度后台任务：创建后台取消订阅任务并维护 pending 心跳。失败将返回 500。", i=3, total=4, action="unsubscribe")
+    task_coro = routes_module.ensure_unsub_job(tmdb_id, season)
     try:
         task = routes_module.create_task_logged(
-            routes_module.ensure_unsub_job(tmdb_id, season),
+            task_coro,
             name=f"forward_bg_unsub:{tmdb_id}:{season}",
             log=routes_module.biz,
         )
@@ -368,7 +369,11 @@ async def handle_forward_unsubscribe(payload: ForwardSubscribePayload):
     except (RuntimeError, ValueError) as e:
         try:
             await routes_module._STATE.clear_pending(key)
-        except (ValueError, KeyError):
+        except (ValueError, KeyError, TypeError):
+            pass
+        try:
+            task_coro.close()
+        except (AttributeError, RuntimeError):
             pass
         routes_module.biz.fail(
             "❌ 创建取消订阅后台任务失败：无法调度取消订阅后台任务（%s）。建议检查事件循环/任务队列容量。",
@@ -376,6 +381,20 @@ async def handle_forward_unsubscribe(payload: ForwardSubscribePayload):
             tmdb_id=tmdb_id,
             season=season,
             error=str(e)[:80],
+            **runtime_policy_log_kwargs("forward.bridge.unsubscribe_task_failed"),
+        )
+        runtime_policy = build_runtime_policy_details("forward.bridge.unsubscribe_task_failed")
+        return JSONResponse(
+            routes_module._resp(
+                False,
+                "forward bridge 调度后台取消订阅任务失败",
+                data={
+                    "detail": str(e)[:80],
+                    **runtime_policy,
+                },
+                code="forward.bridge.unsubscribe_task_failed",
+            ),
+            status_code=500,
         )
 
     return routes_module._resp(True, "accepted")
@@ -469,9 +488,10 @@ async def handle_forward_unsubscribe_by_mediaid(
 
     routes_module.biz.step("调度后台任务：创建后台取消订阅任务并维护 pending 心跳。失败将返回 500。", i=3, total=4, action="unsubscribe")
 
+    task_coro = routes_module.ensure_unsub_job(int(tmdb_id), season)
     try:
         task = routes_module.create_task_logged(
-            routes_module.ensure_unsub_job(int(tmdb_id), season),
+            task_coro,
             name=f"forward_bg_unsub:{tmdb_id}:{season}",
             log=routes_module.biz,
         )
@@ -494,7 +514,11 @@ async def handle_forward_unsubscribe_by_mediaid(
     except (RuntimeError, ValueError) as e:
         try:
             await routes_module._STATE.clear_pending(key)
-        except (ValueError, KeyError):
+        except (ValueError, KeyError, TypeError):
+            pass
+        try:
+            task_coro.close()
+        except (AttributeError, RuntimeError):
             pass
         routes_module.biz.fail(
             "❌ 创建取消订阅后台任务失败：无法调度取消订阅后台任务（%s）。建议检查事件循环/任务队列容量。",
@@ -502,6 +526,20 @@ async def handle_forward_unsubscribe_by_mediaid(
             tmdb_id=tmdb_id,
             season=season,
             error=str(e)[:80],
+            **runtime_policy_log_kwargs("forward.bridge.unsubscribe_task_failed"),
+        )
+        runtime_policy = build_runtime_policy_details("forward.bridge.unsubscribe_task_failed")
+        return JSONResponse(
+            routes_module._resp(
+                False,
+                "forward bridge 调度后台取消订阅任务失败",
+                data={
+                    "detail": str(e)[:80],
+                    **runtime_policy,
+                },
+                code="forward.bridge.unsubscribe_task_failed",
+            ),
+            status_code=500,
         )
 
     return routes_module._resp(True, "accepted")
@@ -531,12 +569,12 @@ async def handle_forward_subscribe_status(
     tmdb_id = routes_module._parse_tmdb_from_mediaid(mediaid)
     if tmdb_id is None:
         routes_module.log(f"⚠️ mediaid 解析 tmdb 失败: {mediaid}")
-        return routes_module._resp(True, "ok", data={"subscribed": False, "mediaid": mediaid})
+        return routes_module._resp(True, "ok", data={"subscribed": False, "status": "not_subscribed", "mediaid": mediaid})
 
     if routes_module._pending_unsub_active(tmdb_id, season):
-        return routes_module._resp(True, "ok", data={"subscribed": False, "mediaid": mediaid})
+        return routes_module._resp(True, "ok", data={"subscribed": False, "status": "pending_unsubscribe", "mediaid": mediaid})
     if routes_module._pending_active(tmdb_id, season):
-        return routes_module._resp(True, "ok", data={"subscribed": True, "mediaid": mediaid})
+        return routes_module._resp(True, "ok", data={"subscribed": True, "status": "pending_subscribe", "mediaid": mediaid})
 
     if refresh:
         await routes_module.refresh_sub_cache(force=True)
@@ -550,6 +588,7 @@ async def handle_forward_subscribe_status(
 
     data: Dict[str, Any] = {
         "subscribed": subscribed,
+        "status": "subscribed" if subscribed else "not_subscribed",
         "mediaid": mediaid,
     }
 

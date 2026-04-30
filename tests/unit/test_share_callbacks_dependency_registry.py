@@ -47,6 +47,33 @@ def test_build_share_callback_deps_exposes_owner_runtime_dependencies() -> None:
     assert deps.run_unbind_command is not None
 
 
+def test_share_callback_commit_stage_owner_modules_exist_and_are_lazy() -> None:
+    assert importlib.util.find_spec("tg_bot.features.share.callback_commit_stages") is not None
+    assert importlib.util.find_spec("tg_bot.features.share.callback_runtime") is not None
+
+
+def test_share_callback_runtime_declares_stage_failure_contracts() -> None:
+    runtime_module = importlib.import_module("tg_bot.features.share.callback_runtime")
+
+    assert runtime_module.stage_policy("share115_cookie_missing").handling == "degraded_continue"
+    assert runtime_module.stage_policy("share115_signature_mismatch").handling == "user_visible_fail"
+    assert runtime_module.stage_policy("tmdb_detail_timeout").handling == "degraded_continue"
+    assert runtime_module.stage_policy("persist_share_mapping_failed").handling == "hard_fail"
+    assert runtime_module.stage_policy("persist_title_mapping_failed").handling == "degraded_continue"
+    assert runtime_module.stage_policy("persist_series_mapping_failed").handling == "degraded_continue"
+    assert runtime_module.stage_policy("tmdb_detail_timeout").stage == "tmdb_detail"
+
+
+def test_share_callbacks_delegates_commit_stages_to_stage_owner() -> None:
+    source = Path("tg_bot/features/share/callbacks.py").read_text(encoding="utf-8")
+
+    assert "from . import callback_commit_stages" in source
+    assert "callback_commit_stages.scan_share_and_compute_signature" in source
+    assert "callback_commit_stages.persist_mapping_stage" in source
+    assert "async with _deps().share115_client_cls()" not in source
+    assert "await asyncio.to_thread(\n            _deps().upsert_mapping" not in source
+
+
 def test_importing_callbacks_does_not_eagerly_import_heavy_runtime_modules() -> None:
     script = textwrap.dedent(
         """

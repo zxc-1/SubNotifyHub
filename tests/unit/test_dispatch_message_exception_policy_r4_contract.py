@@ -117,6 +117,29 @@ def test_dispatch_message_warn_helper_enables_exc_info_when_exc_is_passed(monkey
     assert recorder.events[0]["kwargs"]["exc_info"] is True
 
 
+def test_parsed_to_legacy_dict_fallback_warns_when_to_legacy_dict_fails(monkeypatch: pytest.MonkeyPatch) -> None:
+    recorder = _WarnRecorder()
+    monkeypatch.setattr(dispatch_message, "biz", recorder)
+
+    class _Parsed:
+        kind = "text"
+        text = "hello"
+
+        def to_legacy_dict(self) -> dict[str, Any]:
+            raise RuntimeError("legacy conversion failed")
+
+    result = dispatch_message._parsed_to_legacy_dict(_Parsed())
+
+    assert result == {"kind": "text", "text": "hello"}
+    assert len(recorder.events) == 1
+    _assert_warn_event(
+        recorder.events[0],
+        expected_site="tg_bot.app.dispatch_message._parsed_to_legacy_dict.to_legacy_dict",
+        expected_reason="parsed_to_legacy_failed",
+        policy="degrade-with-log",
+    )
+
+
 @pytest.mark.asyncio
 async def test_user_rejection_is_control_flow_without_warning(monkeypatch: pytest.MonkeyPatch) -> None:
     recorder = _WarnRecorder()

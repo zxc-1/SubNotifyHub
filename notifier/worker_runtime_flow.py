@@ -3,6 +3,7 @@ from __future__ import annotations
 from typing import Any
 
 from core.logging import get_biz_logger
+from notifier.worker_failure_policy import attach_worker_runtime_policy
 
 biz = get_biz_logger(__name__)
 
@@ -36,7 +37,7 @@ async def handle_retry_or_deadletter(worker, item: Any, *, worker_id: int, exc: 
             exc=recovery_exc,
         )
         envelope = worker._ensure_task_envelope(env, payload, trace_id=trace_id, kind=kind, attempts=worker._next_attempt(env, payload))
-        await worker._write_deadletter_async(reason="worker_loop_unexpected", env=envelope, exc=exc)
+        await worker._write_deadletter_async(reason="worker_loop_unexpected", env=envelope, exc=attach_worker_runtime_policy(exc, trace_id=trace_id))
 
 
 async def acknowledge_envelope(worker, item: Any) -> None:

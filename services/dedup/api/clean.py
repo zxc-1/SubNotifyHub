@@ -21,6 +21,25 @@ from .base import _error_response, _success_response, get_admin_user, log_fetch,
 router = APIRouter(tags=["clean"])
 
 
+def _clean_result_payload(result: Any, *, dry_run: bool) -> Dict[str, Any]:
+    return {
+        "success_count": result.success_count,
+        "failed_count": result.failed_count,
+        "released_size": result.released_size,
+        "failed_files": result.failed_files,
+        "dry_run": dry_run,
+    }
+
+
+def _clean_failed_response(result: Any) -> JSONResponse:
+    message = f"{result.failed_count} 个文件清理失败，未清理任何文件"
+    return JSONResponse(status_code=400, content=_error_response("CLEAN_FAILED", message))
+
+
+def _is_total_clean_failure(result: Any) -> bool:
+    return result.failed_count > 0 and result.success_count == 0
+
+
 # ---------------------------------------------------------------------------
 # Compatibility aliases
 # ---------------------------------------------------------------------------
@@ -44,15 +63,7 @@ async def clean_preview(request: Request, user: str = Depends(get_admin_user)) -
 
     cleaner = get_cleaner()
     result = await cleaner.preview_clean(CleanRequest(file_ids=file_ids, action=action, target_dir=target_dir))
-    return _success_response(
-        {
-            "success_count": result.success_count,
-            "failed_count": result.failed_count,
-            "released_size": result.released_size,
-            "failed_files": result.failed_files,
-            "dry_run": True,
-        }
-    )
+    return _success_response(_clean_result_payload(result, dry_run=True))
 
 
 @router.post("/clean/execute", response_class=JSONResponse)
@@ -71,15 +82,10 @@ async def clean_execute(request: Request, user: str = Depends(get_admin_user)) -
 
     cleaner = get_cleaner()
     result = await cleaner.clean_files(CleanRequest(file_ids=file_ids, action=action, target_dir=target_dir))
-    return _success_response(
-        {
-            "success_count": result.success_count,
-            "failed_count": result.failed_count,
-            "released_size": result.released_size,
-            "failed_files": result.failed_files,
-            "dry_run": False,
-        }
-    )
+    if _is_total_clean_failure(result):
+        return _clean_failed_response(result)
+
+    return _success_response(_clean_result_payload(result, dry_run=False))
 
 
 @router.post("/clean", response_class=JSONResponse)
@@ -118,15 +124,10 @@ async def clean_files(
         else:
             result = await cleaner.clean_files(clean_request)
 
-        return _success_response(
-            {
-                "success_count": result.success_count,
-                "failed_count": result.failed_count,
-                "released_size": result.released_size,
-                "failed_files": result.failed_files,
-                "dry_run": dry_run,
-            }
-        )
+        if not dry_run and _is_total_clean_failure(result):
+            return _clean_failed_response(result)
+
+        return _success_response(_clean_result_payload(result, dry_run=dry_run))
 
     except Exception as e:
         logger.fail(f"执行清理操作失败: {e}。建议：请查看错误堆栈与日志字段中的关键参数，修复后重试或回滚变更。", exc_info=True)

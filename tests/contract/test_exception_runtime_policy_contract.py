@@ -382,6 +382,9 @@ def test_runtime_policy_registry_covers_plugin_bootstrap_and_worker_runtime_taxo
     assert rows["forward.bridge.subscribe_task_failed"].failure_stage == "forward_bridge"
     assert rows["forward.bridge.subscribe_task_failed"].error_category == "integration"
     assert rows["forward.bridge.subscribe_task_failed"].owner_group == "entry / router"
+    assert rows["forward.bridge.unsubscribe_task_failed"].failure_stage == "forward_bridge"
+    assert rows["forward.bridge.unsubscribe_task_failed"].error_category == "integration"
+    assert rows["forward.bridge.unsubscribe_task_failed"].owner_group == "entry / router"
 
     assert rows["worker.notify.delivery_failed"].failure_stage == "notifier_worker"
     assert rows["worker.notify.delivery_failed"].error_category == "integration"

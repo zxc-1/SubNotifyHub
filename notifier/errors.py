@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from enum import StrEnum
 from typing import Literal
 
 from core.logging import get_biz_logger
@@ -9,7 +10,12 @@ from ports.http_client import HttpRequestError, HttpStatusError, HttpTimeoutErro
 biz = get_biz_logger(__name__)
 
 
-ErrorCategory = Literal["network", "parse", "io", "unknown"]
+ErrorCategory = Literal["transient_upstream", "rate_limit", "local_io", "payload_parse", "permanent_integration", "unknown"]
+
+
+class RetryDecision(StrEnum):
+    RETRY = "retry"
+    DO_NOT_RETRY = "do_not_retry"
 
 
 class RetryableNotifyError(RuntimeError):
@@ -39,18 +45,28 @@ class RetryableNotifyError(RuntimeError):
                 )
 
 
+class PermanentNotifyError(RuntimeError):
+    """A non-retryable integration error."""
+
+
 def categorize_exc(exc: BaseException) -> ErrorCategory:
     """Classify exceptions into coarse categories for consistent logging."""
     if isinstance(exc, RetryableNotifyError):
-        return "network"
-    if isinstance(exc, (HttpTimeoutError, HttpRequestError)):
-        return "network"
+        return "transient_upstream"
+    if isinstance(exc, HttpTimeoutError):
+        return "transient_upstream"
+    if isinstance(exc, HttpRequestError):
+        return "local_io"
     # httpx: treat certain status errors as transient
     if isinstance(exc, HttpStatusError):
         try:
             status = int(getattr(exc, "status_code", 0) or 0)
-            if status == 429 or (500 <= status <= 599):
-                return "network"
+            if status == 429:
+                return "rate_limit"
+            if 500 <= status <= 599:
+                return "transient_upstream"
+            if 400 <= status <= 499:
+                return "permanent_integration"
         except (ValueError, AttributeError):
             biz.detail(
                 "ℹ️ [HTTP 状态码解析]失败：无法从异常对象中提取 HTTP 状态码。"
@@ -58,8 +74,20 @@ def categorize_exc(exc: BaseException) -> ErrorCategory:
                 "影响：无法判断是否为可重试的网络错误，将归类为 unknown",
                 exc_type=type(exc).__name__,
             )
+    if isinstance(exc, PermanentNotifyError):
+        return "permanent_integration"
     if isinstance(exc, (json.JSONDecodeError, ValueError)):
-        return "parse"
+        return "payload_parse"
     if isinstance(exc, OSError):
-        return "io"
+        return "local_io"
     return "unknown"
+
+
+def retry_decision_for_category(category: str) -> RetryDecision:
+    if category in {"transient_upstream", "rate_limit", "local_io"}:
+        return RetryDecision.RETRY
+    return RetryDecision.DO_NOT_RETRY
+
+
+def should_retry(exc: BaseException) -> bool:
+    return retry_decision_for_category(categorize_exc(exc)) is RetryDecision.RETRY

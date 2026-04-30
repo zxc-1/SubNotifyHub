@@ -62,7 +62,7 @@ def create_cleaner_with_client():
     if cloud115_ops:
         logger.ok("✅ 清理服务已启用真实 115 客户端：后续清理操作将执行真实移动/删除。无需操作。")
     else:
-        logger.warn("⚠️ 清理服务已降级：未配置 115 客户端，清理操作将仅模拟执行。建议配置 CLOUD115_COOKIE 以启用真实清理。")
+        logger.warn("⚠️ 清理服务未启用真实 115 客户端：非 dry-run 清理将失败关闭。建议配置 CLOUD115_COOKIE 以启用真实清理。")
     return Cleaner(cloud115_ops=cloud115_ops)
 
 

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from dataclasses import dataclass
 from typing import Any, Iterable
 from urllib.parse import urlparse
@@ -24,13 +25,37 @@ class GatewayService:
         return await self.gateway.open(request)
 
     async def open_many(self, requests: Iterable[PageRequest]) -> dict[str, Any]:
-        results: list[ServiceRunResult] = []
+        request_list = list(requests)
         host_counts: dict[str, int] = {}
-        for request in requests:
+        semaphores: dict[str, asyncio.Semaphore] = {}
+
+        for request in request_list:
             host = (urlparse(request.url).hostname or "").lower()
             host_counts[host] = host_counts.get(host, 0) + 1
-            snapshot = await self.gateway.open(request)
-            results.append(ServiceRunResult(snapshot=snapshot, request=request))
+            semaphores.setdefault(host, asyncio.Semaphore(self.max_per_host))
+
+        async def _open_one(request: PageRequest) -> ServiceRunResult:
+            host = (urlparse(request.url).hostname or "").lower()
+            async with semaphores[host]:
+                try:
+                    snapshot = await self.gateway.open(request)
+                except Exception as exc:
+                    snapshot = PageSnapshot(
+                        ok=False,
+                        url=request.url,
+                        final_url=None,
+                        mode=str(request.force_mode or "unknown"),
+                        status=None,
+                        html=None,
+                        text=None,
+                        title=None,
+                        metadata={"error_type": type(exc).__name__},
+                        errors=[str(exc)],
+                        page_state="error",
+                    )
+                return ServiceRunResult(snapshot=snapshot, request=request)
+
+        results = await asyncio.gather(*(_open_one(request) for request in request_list))
         return {
             "total": len(results),
             "ok": sum(1 for item in results if item.snapshot.ok),

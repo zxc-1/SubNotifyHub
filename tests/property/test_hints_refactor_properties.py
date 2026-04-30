@@ -443,6 +443,124 @@ class TestSemanticCorrectness:
         result = _extract_share_fragment_hint("https://115.com/s/abc#Title.2025.S01")
         assert "Title" in result or "2025" in result
 
+    def test_build_hint_pack_keeps_share_title_cjk_priority(self):
+        """CJK share_title stays ahead of Latin filename evidence."""
+        pack = build_hint_pack(
+            share_url="https://115.com/s/demo",
+            hint_text=None,
+            season_hint=None,
+            best={
+                "ok": True,
+                "filename": "Cow.2009.2160p.WEB-DL.mkv",
+                "hint_name": "Cow.2009.2160p.WEB-DL.mkv",
+                "share_title": "斗牛 (2009)",
+                "fallback": False,
+                "video_count_scope": "root",
+                "video_count": 1,
+                "video_samples": [],
+            },
+            evidence_temp_unavailable=False,
+            evidence_weak=False,
+        )
+
+        assert pack["hints_main"][0] == "斗牛 (2009)"
+        assert pack["q_title"] == "斗牛"
+        assert pack["q_year"] == 2009
+
+    def test_build_hint_pack_degrades_invalid_video_file_size_to_zero(self):
+        """Invalid video_files.size is normalized to 0."""
+        pack = build_hint_pack(
+            share_url="https://115.com/s/demo",
+            hint_text=None,
+            season_hint=1,
+            best={
+                "ok": True,
+                "filename": "Some.Show.S01E01.mkv",
+                "hint_name": "",
+                "share_title": "Some Show",
+                "fallback": False,
+                "video_count_scope": "root",
+                "video_count": 1,
+                "video_samples": [],
+                "video_files": [{"name": "Some.Show.S01E01.mkv", "size": "not-a-number"}],
+            },
+            evidence_temp_unavailable=False,
+            evidence_weak=False,
+        )
+
+        assert pack["video_files"] == [{"name": "Some.Show.S01E01.mkv", "size": 0}]
+
+    def test_build_hint_pack_count_mismatch_downgrades_evidence_level(self):
+        """count_mismatch lowers strong video evidence by one level."""
+        pack = build_hint_pack(
+            share_url="https://115.com/s/demo",
+            hint_text=None,
+            season_hint=1,
+            best={
+                "ok": True,
+                "filename": "Some.Show.S01E01.mkv",
+                "hint_name": "",
+                "share_title": "Some Show",
+                "fallback": False,
+                "video_count_scope": "root",
+                "video_count": 6,
+                "video_samples": ["Some.Show.S01E01.mkv", "Some.Show.S01E02.mkv", "Some.Show.S01E03.mkv"],
+                "paging": {"count_mismatch": True},
+            },
+            evidence_temp_unavailable=False,
+            evidence_weak=False,
+        )
+
+        assert pack["count_mismatch"] is True
+        assert pack["evidence_level"] == 2
+        assert pack["evidence_level_desc"] == "L2:multi_video_samples:count_mismatch"
+
+    def test_build_hint_pack_promotes_single_movieish_video_to_l2(self):
+        """Single movie-like video keeps L2:single_video behavior."""
+        pack = build_hint_pack(
+            share_url="https://115.com/s/demo",
+            hint_text="🎥 斗牛 (2009)\n🏷 类型：剧情 / 战争",
+            season_hint=None,
+            best={
+                "ok": True,
+                "filename": "Cow.2009.2160p.WEB-DL.mkv",
+                "hint_name": "Cow.2009.2160p.WEB-DL.mkv",
+                "share_title": "斗牛 (2009)",
+                "fallback": False,
+                "video_count_scope": "root",
+                "video_count": 1,
+                "video_samples": [],
+            },
+            evidence_temp_unavailable=False,
+            evidence_weak=False,
+        )
+
+        assert pack["evidence_level"] == 2
+        assert pack["evidence_level_desc"] == "L2:single_video"
+
+    def test_build_hint_pack_does_not_promote_single_tv_episode_to_movieish_l2(self):
+        """Single SxxExx TV files must not be promoted as movie-like evidence."""
+        pack = build_hint_pack(
+            share_url="https://115.com/s/demo",
+            hint_text="🎥 Some Show (2024)",
+            season_hint=None,
+            best={
+                "ok": True,
+                "filename": "Some.Show.S01E01.2024.WEB-DL.mkv",
+                "hint_name": "Some.Show.S01E01.2024.WEB-DL.mkv",
+                "share_title": "Some Show",
+                "fallback": False,
+                "video_count_scope": "root",
+                "video_count": 1,
+                "video_samples": [],
+            },
+            evidence_temp_unavailable=False,
+            evidence_weak=False,
+        )
+
+        assert pack["evidence_level"] == 1
+        assert pack["evidence_level_desc"] == "L1:title_only"
+
 
 # =============================================================================
 # Summary

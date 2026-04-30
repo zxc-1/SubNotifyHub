@@ -183,3 +183,50 @@ def test_forward_bridge_subscription_route_returns_runtime_policy_fields_when_ta
     assert body["data"]["error_class"] == "真故障异常"
     assert body["data"]["handling_semantics"] == "fail-fast"
     assert body["data"]["failure_stage"] == "forward_bridge"
+
+
+def test_forward_bridge_unsubscribe_route_returns_runtime_policy_fields_when_task_creation_fails(monkeypatch) -> None:
+    cleared_keys: list[tuple[int, int | None]] = []
+
+    async def fake_start() -> None:
+        return None
+
+    async def fake_shutdown() -> None:
+        return None
+
+    async def fake_mark_pending(key, kind: str) -> None:
+        assert key == (888, 2)
+        assert kind == "unsub"
+
+    async def fake_clear_pending(key) -> None:
+        cleared_keys.append(key)
+
+    monkeypatch.setattr(route_dependencies, "get_forward_bridge_enabled", lambda: True)
+    monkeypatch.setattr(forward_config, "get_forward_bridge_token", lambda: "integration-token")
+    monkeypatch.setattr(routes._STATE, "start", fake_start)
+    monkeypatch.setattr(routes._STATE, "shutdown", fake_shutdown)
+    monkeypatch.setattr(routes._STATE, "pending_active", lambda key, kind=None: False)
+    monkeypatch.setattr(routes._STATE, "task_kind", lambda key: None)
+    monkeypatch.setattr(routes._STATE, "mark_pending", fake_mark_pending)
+    monkeypatch.setattr(routes._STATE, "clear_pending", fake_clear_pending)
+    monkeypatch.setattr(routes, "create_task_logged", lambda *args, **kwargs: (_ for _ in ()).throw(RuntimeError("unsubscribe scheduling exploded")))
+
+    with TestClient(routes.app) as client:
+        response = client.request(
+            "DELETE",
+            "/api/v1/subscribe/",
+            headers={"X-Forward-Token": "integration-token"},
+            json={"tmdbid": "888", "season": 2, "name": "Broken Show", "type": "tv"},
+        )
+
+    assert response.status_code == 500
+    assert cleared_keys == [(888, 2)]
+    body = response.json()
+    assert body["ok"] is False
+    assert body["code"] == "forward.bridge.unsubscribe_task_failed"
+    assert body["data"]["detail"] == "unsubscribe scheduling exploded"
+    assert body["data"]["error_code"] == "forward.bridge.unsubscribe_task_failed"
+    assert body["data"]["error_category"] == "integration"
+    assert body["data"]["error_class"] == "真故障异常"
+    assert body["data"]["handling_semantics"] == "fail-fast"
+    assert body["data"]["failure_stage"] == "forward_bridge"

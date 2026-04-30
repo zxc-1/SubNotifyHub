@@ -171,15 +171,27 @@ class SubscriptionWorkflow:
             return True, detail
 
         if state == "exists":
-            await self._events.emit_success(
-                "already_subscribed",
+            refreshed_entry = await self._state_repo.refresh_entry(tmdb_id)
+            if refreshed_entry:
+                return await self._handle_existing(
+                    payload,
+                    tmdb_id=tmdb_id,
+                    media_type=media_type,
+                    entry=refreshed_entry,
+                    ctx_notify=ctx_notify,
+                )
+
+            metrics.inc("forwardbridge_sub_create_failed")
+            await self._events.emit_failure(
+                "exists_state_missing",
                 payload,
                 tmdb_id=tmdb_id,
+                title=fields.get("title") or payload.name or "",
+                season=payload.season,
                 media_type=media_type,
-                reason="mh_400_exists",
-                **fields,
+                detail=fields.get("detail") or detail,
             )
-            return True, detail
+            return False, fields.get("detail") or detail
 
         metrics.inc("forwardbridge_sub_create_failed")
         await self._events.emit_failure(

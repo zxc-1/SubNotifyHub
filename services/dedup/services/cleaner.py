@@ -108,7 +108,7 @@ class Cleaner:
 
         # dry_run 模式：只预览不执行
         if request.dry_run:
-            return await self._preview_clean(request)
+            return await self.preview_clean(request)
 
         result = CleanResult()
         affected_groups: Set[str] = set()
@@ -222,6 +222,16 @@ class Cleaner:
                     affected_groups.add(group_id)
                     return
 
+    async def preview_clean(
+        self,
+        request: CleanRequest,
+        file_cache: Optional[Dict[str, MediaFile]] = None,
+    ) -> CleanResult:
+        """公开清理预览契约，供 API 与批处理路径复用。"""
+        if file_cache:
+            self._file_cache.update(file_cache)
+        return await self._preview_clean(request)
+
     async def _preview_clean(self, request: CleanRequest) -> CleanResult:
         """预览清理结果（dry_run 模式）
 
@@ -315,9 +325,12 @@ class Cleaner:
             是否成功
         """
         if self._cloud115_ops is None:
-            # 没有实际的操作客户端，模拟成功
-            logger.detail("模拟清理文件 - 文件ID=%s 操作=%s", file_id, action)
-            return True
+            logger.warn(
+                "⚠️ 清理操作已拒绝：缺少 115 文件操作客户端，非 dry-run 不允许模拟成功。建议配置 CLOUD115_COOKIE 后重试。",
+                文件ID=file_id,
+                操作=str(action),
+            )
+            return False
 
         try:
             if action == "move":
@@ -459,7 +472,7 @@ def get_cleaner() -> Cleaner:
             _cleaner = _bootstrap_module().create_cleaner_with_client()
         except Exception as e:
             logger.warn(
-                "⚠️ 清理服务已降级：创建带客户端的 Cleaner 失败，将使用默认实例（可能仅模拟执行）。建议检查 CLOUD115_COOKIE 与依赖注入。",
+                "⚠️ 清理服务已降级：创建带客户端的 Cleaner 失败，将使用默认实例；非 dry-run 清理会失败关闭。建议检查 CLOUD115_COOKIE 与依赖注入。",
                 错误=type(e).__name__,
                 exc_info=True,
             )

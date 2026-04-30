@@ -139,6 +139,8 @@ async def undo_operation(
 
         if not result.success and "不存在" in result.error_message:
             return JSONResponse(status_code=404, content=_error_response("OP_NOT_FOUND", result.error_message))
+        if not result.success:
+            return JSONResponse(status_code=409, content=_error_response("UNDO_FAILED", result.error_message or "撤销操作失败"))
 
         return _success_response(
             {

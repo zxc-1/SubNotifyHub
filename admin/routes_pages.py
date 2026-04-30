@@ -134,6 +134,7 @@ async def admin_page(request: Request):
     is_authed = bool(request.session.get("admin_logged_in"))
     if not is_authed:
         return RedirectResponse(url="/admin/login", status_code=status.HTTP_302_FOUND)
+    get_admin_user(request)
 
     flash = request.session.pop("flash", None)
     flash_json = json.dumps(flash, ensure_ascii=False) if flash else ""
@@ -228,7 +229,7 @@ async def admin_config_page(request: Request, user: str = Depends(get_admin_user
 
 
 @router.get("/admin/test")
-async def admin_test_page():
+async def admin_test_page(user: str = Depends(get_admin_user)):
     # 调试页也统一走 static_url，保持与后台页面相同的源码直出路径规则。
     from core.static_assets import static_url
 
@@ -245,7 +246,7 @@ async def admin_test_page():
 
 
 @router.get("/admin/test2")
-async def admin_test_page2():
+async def admin_test_page2(user: str = Depends(get_admin_user)):
     from core.static_assets import static_url
 
     css_base = static_url("css/base.css")
@@ -280,7 +281,7 @@ async def admin_test_page2():
 
 
 @router.get("/admin/test3")
-async def admin_test_page3():
+async def admin_test_page3(user: str = Depends(get_admin_user)):
     import pathlib
 
     html = pathlib.Path("/tmp/half1.html").read_text()
@@ -288,7 +289,7 @@ async def admin_test_page3():
 
 
 @router.get("/admin/test4")
-async def admin_test_page4():
+async def admin_test_page4(user: str = Depends(get_admin_user)):
     import pathlib
 
     p = pathlib.Path("/app/static/test_full.html")
@@ -298,7 +299,7 @@ async def admin_test_page4():
 
 
 @router.get("/admin/test5")
-async def admin_test_page5():
+async def admin_test_page5(user: str = Depends(get_admin_user)):
     import asyncio
     import pathlib
 
@@ -310,7 +311,7 @@ async def admin_test_page5():
 
 
 @router.get("/admin/test6")
-async def admin_test_page6():
+async def admin_test_page6(user: str = Depends(get_admin_user)):
     import asyncio
     import pathlib
 
@@ -322,7 +323,7 @@ async def admin_test_page6():
 
 
 @router.get("/admin/test7")
-async def admin_test_page7():
+async def admin_test_page7(user: str = Depends(get_admin_user)):
     import asyncio
     import pathlib
 
@@ -334,7 +335,7 @@ async def admin_test_page7():
 
 
 @router.get("/admin/test8")
-async def admin_test_page8():
+async def admin_test_page8(user: str = Depends(get_admin_user)):
     import pathlib
 
     p = pathlib.Path("/app/static/test_full.html")

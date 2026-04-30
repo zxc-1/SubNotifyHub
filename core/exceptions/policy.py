@@ -66,6 +66,15 @@ _RUNTIME_POLICY_REGISTRY: tuple[RuntimePolicyRegistryRow, ...] = (
         notes="forward bridge 在调度订阅后台任务时失败，无法受理请求。",
     ),
     RuntimePolicyRegistryRow(
+        error_code="forward.bridge.unsubscribe_task_failed",
+        error_category="integration",
+        error_class="真故障异常",
+        handling_semantics="fail-fast",
+        failure_stage="forward_bridge",
+        owner_group="entry / router",
+        notes="forward bridge 在调度取消订阅后台任务时失败，无法受理请求。",
+    ),
+    RuntimePolicyRegistryRow(
         error_code="http.retry.client_error",
         error_category="http_api",
         error_class="真故障异常",

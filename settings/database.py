@@ -27,6 +27,7 @@ from typing import Any
 
 from core.logging import get_biz_logger
 from settings.runtime import get_settings
+from settings.runtime_binding import get_settings_optional
 
 biz = get_biz_logger(__name__)
 
@@ -65,6 +66,51 @@ _INT_KEYS = {DBConfig.CONNECT_TIMEOUT, DBConfig.BUSY_TIMEOUT, DBConfig.RETRY_COU
 _BOOL_KEYS = {DBConfig.WAL_MODE, DBConfig.CHECK_SAME_THREAD}
 
 
+def _raw_config_override(env_key: str, *, include_dotenv: bool = True) -> tuple[bool, str | None]:
+    """Return raw override using ENV > .env precedence."""
+
+    try:
+        if env_key in os.environ:
+            return True, os.environ.get(env_key)
+    except Exception:
+        return False, None
+
+    if include_dotenv:
+        try:
+            from core.runtime_env import get_env_path
+            from core.storage.fs import load_env_file
+
+            dotenv_values = load_env_file(get_env_path())
+            if env_key in dotenv_values:
+                return True, dotenv_values.get(env_key)
+        except Exception:
+            return False, None
+
+    return False, None
+
+
+def _parse_int_override(env_key: str, raw: str | None, default: Any) -> int:
+    raw_text = str(raw if raw is not None else "")
+    value = raw_text.strip()
+    try:
+        if value == "":
+            raise ValueError("empty value")
+        parsed = int(value)
+        if parsed < 0:
+            raise ValueError("must be non-negative")
+        return parsed
+    except Exception as exc:
+        biz.warn_once(
+            "⚠️ 读取数据库配置失败（回退到默认值）。建议：请检查环境变量值是否符合字段类型；必要时可设置 BIZ_DETAIL=1 输出更多调试细节。",
+            环境变量=env_key,
+            无效值=raw_text,
+            解析错误=str(exc),
+            回退值=default,
+            exc=exc,
+        )
+        return int(default)
+
+
 def _parse_bool(value: str) -> bool:
     """Parse a string value as boolean.
 
@@ -101,26 +147,20 @@ def get_db_config(key: DBConfig) -> Any:
     env_key = f"DB_{key.value.upper()}"
     default = _DB_DEFAULTS.get(key)
 
+    injected_settings = get_settings_optional()
+
+    if key in _INT_KEYS:
+        has_raw_override, raw_override = _raw_config_override(env_key, include_dotenv=injected_settings is None)
+        if has_raw_override:
+            return _parse_int_override(env_key, raw_override, default)
+
     # Preserve legacy semantics for bool keys, especially for empty-string env
     # values (treated as False). pydantic-settings uses env_ignore_empty=True,
     # which would otherwise ignore "" and keep defaults.
     if key in _BOOL_KEYS:
-        try:
-            raw = os.environ.get(env_key)
-        except Exception:
-            raw = None
+        has_raw_override, raw = _raw_config_override(env_key)
 
-        if raw is None:
-            # Also check dotenv file (scheme A: ENV > .env > DEFAULT)
-            try:
-                from core.runtime_env import get_env_path
-                from core.storage.fs import load_env_file
-
-                raw = load_env_file(get_env_path()).get(env_key)
-            except Exception:
-                raw = None
-
-        if raw is not None:
+        if has_raw_override:
             s = str(raw)
             if s.strip() == "":
                 return False

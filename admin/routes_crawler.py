@@ -233,19 +233,19 @@ async def crawler_delete_subscription(request: Request, sub_id: str, _user: str 
 
 
 @router.get("/subscriptions/scan_status")
-async def subscription_scan_status(request: Request):
+async def subscription_scan_status(request: Request, _user: str = Depends(get_admin_user)):
     uc = _uc(request)
     return await uc.subscription_scan_status()
 
 
 @router.post("/subscriptions/scan_now")
-async def subscription_scan_now(request: Request):
+async def subscription_scan_now(request: Request, _user: str = Depends(get_admin_user)):
     uc = _uc(request)
     return await uc.subscription_scan_now()
 
 
 @router.post("/subscriptions/{sub_id}/run_now")
-async def subscription_run_now(sub_id: str, request: Request):
+async def subscription_run_now(sub_id: str, request: Request, _user: str = Depends(get_admin_user)):
     uc = _uc(request)
     return await uc.subscription_run_now(sub_id=sub_id)
 
@@ -256,19 +256,26 @@ async def list_subscription_scans(
     subscription_id: str | None = None,
     limit: int = 50,
     offset: int = 0,
+    _user: str = Depends(get_admin_user),
 ):
     uc = _uc(request)
     return await uc.list_subscription_scans(subscription_id=subscription_id, limit=limit, offset=offset)
 
 
 @router.get("/subscription_scans/{scan_id}")
-async def get_subscription_scan(scan_id: str, request: Request):
+async def get_subscription_scan(scan_id: str, request: Request, _user: str = Depends(get_admin_user)):
     uc = _uc(request)
     return await uc.get_subscription_scan(scan_id=scan_id)
 
 
 @router.get("/subscription_scans/{scan_id}/tasks")
-async def list_subscription_scan_tasks(scan_id: str, request: Request, limit: int = 200, offset: int = 0):
+async def list_subscription_scan_tasks(
+    scan_id: str,
+    request: Request,
+    limit: int = 200,
+    offset: int = 0,
+    _user: str = Depends(get_admin_user),
+):
     uc = _uc(request)
     return await uc.list_subscription_scan_tasks(scan_id=scan_id, limit=limit, offset=offset)
 

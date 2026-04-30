@@ -15,6 +15,9 @@ from typing import Optional
 
 import pytest
 
+import core.runtime_env as runtime_env
+import settings.database as database_mod
+from settings.all import Settings
 from settings.database import (
     _BOOL_KEYS,
     _DB_DEFAULTS,
@@ -22,6 +25,7 @@ from settings.database import (
     DBConfig,
     get_db_config,
 )
+from settings.runtime import bind_settings, reset_settings
 
 try:
     from hypothesis import assume, given, settings
@@ -178,6 +182,71 @@ class TestGetDBConfigBasic:
             result = get_db_config(DBConfig.CONNECT_TIMEOUT)
             expected = _DB_DEFAULTS[DBConfig.CONNECT_TIMEOUT]
             assert result == expected
+
+    def test_invalid_busy_timeout_warns_with_parse_context(self, monkeypatch: pytest.MonkeyPatch):
+        """Invalid DB_BUSY_TIMEOUT should expose parse context when falling back."""
+
+        class _Recorder:
+            def __init__(self) -> None:
+                self.events: list[dict[str, object]] = []
+
+            def warn_once(self, message: str, **kwargs: object) -> None:
+                self.events.append({"message": message, "kwargs": kwargs})
+
+        recorder = _Recorder()
+        monkeypatch.setattr(database_mod, "biz", recorder)
+
+        with env_var("DB_BUSY_TIMEOUT", "not-a-number"):
+            result = get_db_config(DBConfig.BUSY_TIMEOUT)
+
+        assert result == _DB_DEFAULTS[DBConfig.BUSY_TIMEOUT]
+        assert len(recorder.events) == 1
+        event = recorder.events[0]
+        assert "读取数据库配置失败" in str(event["message"])
+        assert event["kwargs"]["环境变量"] == "DB_BUSY_TIMEOUT"
+        assert event["kwargs"]["无效值"] == "not-a-number"
+        assert "invalid literal" in str(event["kwargs"]["解析错误"])
+        assert event["kwargs"]["回退值"] == _DB_DEFAULTS[DBConfig.BUSY_TIMEOUT]
+
+    @pytest.mark.parametrize("invalid_value", ["", "   "])
+    def test_blank_busy_timeout_warns_with_parse_context(self, monkeypatch: pytest.MonkeyPatch, invalid_value: str):
+        """Blank DB_BUSY_TIMEOUT should still be observable when explicitly configured."""
+
+        class _Recorder:
+            def __init__(self) -> None:
+                self.events: list[dict[str, object]] = []
+
+            def warn_once(self, message: str, **kwargs: object) -> None:
+                self.events.append({"message": message, "kwargs": kwargs})
+
+        recorder = _Recorder()
+        monkeypatch.setattr(database_mod, "biz", recorder)
+
+        with env_var("DB_BUSY_TIMEOUT", invalid_value):
+            result = get_db_config(DBConfig.BUSY_TIMEOUT)
+
+        assert result == _DB_DEFAULTS[DBConfig.BUSY_TIMEOUT]
+        assert len(recorder.events) == 1
+        event = recorder.events[0]
+        assert event["kwargs"]["环境变量"] == "DB_BUSY_TIMEOUT"
+        assert event["kwargs"]["无效值"] == invalid_value
+        assert event["kwargs"]["解析错误"] == "empty value"
+        assert event["kwargs"]["回退值"] == _DB_DEFAULTS[DBConfig.BUSY_TIMEOUT]
+
+    def test_injected_settings_take_precedence_over_dotenv_raw_value(self, tmp_path, monkeypatch: pytest.MonkeyPatch):
+        """Raw .env reads are diagnostic only and must not override injected Settings."""
+        env_path = tmp_path / ".env"
+        env_path.write_text("DB_BUSY_TIMEOUT=12345\n", encoding="utf-8")
+        monkeypatch.setattr(runtime_env, "get_env_path", lambda: env_path)
+
+        settings = Settings(DB_BUSY_TIMEOUT=6789)
+        token = bind_settings(settings)
+        try:
+            result = get_db_config(DBConfig.BUSY_TIMEOUT)
+        finally:
+            reset_settings(token)
+
+        assert result == 6789
 
     @pytest.mark.parametrize("truthy_value", TRUTHY_VALUES)
     def test_recognizes_truthy_values(self, truthy_value):
