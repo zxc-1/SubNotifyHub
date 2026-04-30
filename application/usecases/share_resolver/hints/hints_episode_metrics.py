@@ -33,7 +33,7 @@ def derive_episode_metrics(
     evidence_texts: List[str],
     video_file_names: List[str],
     video_samples: List[str],
-    video_files: List[dict],
+    video_files: List[Any],
     season_hint: Optional[int],
     hints_msg: List[str],
     best: Optional[Dict[str, Any]],
@@ -76,7 +76,7 @@ def derive_episode_metrics(
         )
         standard_rate = 0.0
 
-    episode_best_files: List[dict] = []
+    episode_best_files: List[dict[str, Any]] = []
     episode_dup_count = 0
     try:
         if video_files and (season_hint_eff is not None or episode_count >= 2):
@@ -98,7 +98,7 @@ def derive_episode_metrics(
         episode_dup_count = 0
 
     try:
-        paging = dict((best or {}).get("paging") or {}) if isinstance(best, dict) else {}
+        paging = dict((best or {}).get("paging") or {})
     except (ValueError, TypeError, AttributeError, KeyError) as e:
         warn(
             f"⚠️ 非关键异常已忽略：paging 字典提取失败（已忽略） - 原因={type(e).__name__}。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",

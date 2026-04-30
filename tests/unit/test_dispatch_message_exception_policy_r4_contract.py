@@ -9,6 +9,7 @@ from typing import Any
 import pytest
 
 import tg_bot.app.dispatch_message as dispatch_message
+import tg_bot.app.message_pending_rule_flow as pending_rule_flow
 
 ROOT = Path(__file__).resolve().parents[2]
 DISPATCH_MESSAGE_PATH = ROOT / "tg_bot/app/dispatch_message.py"
@@ -172,7 +173,7 @@ async def test_ui_refresh_failure_warns_as_best_effort(monkeypatch: pytest.Monke
         async def render_rules_panel_in_message(self, **_kwargs: Any) -> None:
             raise RuntimeError("render failed")
 
-    await dispatch_message._render_pending_rule_panel_best_effort(
+    await pending_rule_flow.render_pending_rule_panel_best_effort(
         hotlist_ui_pages=_HotlistUiPages(),
         context={
             "chat_id": 10,
@@ -184,6 +185,7 @@ async def test_ui_refresh_failure_warns_as_best_effort(monkeypatch: pytest.Monke
             "token": "tok",
         },
         page="main",
+        warn=dispatch_message._warn_dispatch_message,
     )
 
     assert len(recorder.events) == 1

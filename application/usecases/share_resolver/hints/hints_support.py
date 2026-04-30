@@ -151,122 +151,6 @@ def _collect_best_evidence(
     )
 
 
-def _parse_best_video_count(best_payload: Dict[str, Any]) -> int:
-    """Parse video_count from best payload with safe fallback."""
-    return hints_share_evidence.parse_best_video_count(best_payload, warn=_warn_hints_support)
-
-
-def _extract_dir_path(best_payload: Dict[str, Any]) -> List[str]:
-    """Extract normalized dir_path list from best payload."""
-    return hints_share_evidence.extract_dir_path(best_payload)
-
-
-def _share_title_has_cjk(share_title: str) -> bool:
-    """Detect whether share_title contains CJK characters."""
-    return hints_share_evidence.share_title_has_cjk(share_title, warn=_warn_hints_support)
-
-
-def _append_best_primary_hints(
-    *,
-    hints_main: List[str],
-    share_title: str,
-    filename: str,
-    hint_name: str,
-    has_cjk_share_title: bool,
-) -> None:
-    """Append high-priority title hints from best evidence."""
-    hints_share_evidence.append_best_primary_hints(
-        hints_main=hints_main,
-        share_title=share_title,
-        filename=filename,
-        hint_name=hint_name,
-        has_cjk_share_title=has_cjk_share_title,
-        append_valid_hint=_append_valid_hint,
-    )
-
-
-def _collect_best_video_samples(
-    *,
-    b: Dict[str, Any],
-    filename: str,
-    hint_name: str,
-    hints_extra: List[str],
-) -> List[str]:
-    """Collect sample filenames from best payload."""
-    return hints_share_evidence.collect_best_video_samples(
-        b=b,
-        filename=filename,
-        hint_name=hint_name,
-        hints_extra=hints_extra,
-        append_valid_hint=_append_valid_hint,
-        is_garbage_hint=_is_garbage_hint,
-        warn=_warn_hints_support,
-    )
-
-
-def _collect_best_video_files(
-    best_payload: Dict[str, Any],
-) -> tuple[List[dict], List[str]]:
-    """Collect detailed video file list plus plain filename list."""
-    return hints_share_evidence.collect_best_video_files(best_payload, warn=_warn_hints_support)
-
-
-def _append_best_dir_hint(
-    *,
-    hints_main: List[str],
-    share_title: str,
-    dir_path: List[str],
-    has_cjk_share_title: bool,
-) -> None:
-    """Append fallback share title and best directory hint."""
-    hints_share_evidence.append_best_dir_hint(
-        hints_main=hints_main,
-        share_title=share_title,
-        dir_path=dir_path,
-        has_cjk_share_title=has_cjk_share_title,
-        append_valid_hint=_append_valid_hint,
-        is_garbage_hint=_is_garbage_hint,
-    )
-
-
-def _pick_best_title_year(
-    *,
-    sources: List[str],
-    share_title: str,
-    clean_title: str,
-    tmdb_matcher: Any,
-) -> tuple[str, Optional[int]]:
-    """Choose the best title/year pair from available evidence sources."""
-    from ..scoring import _title_quality_score
-
-    return hints_query_resolution.pick_best_title_year(
-        sources=sources,
-        share_title=share_title,
-        clean_title=clean_title,
-        tmdb_matcher=tmdb_matcher,
-        title_quality_score=_title_quality_score,
-        warn=_warn_hints_support,
-    )
-
-
-def _derive_batch_title(
-    video_file_names: List[str],
-    tmdb_matcher: Any,
-) -> str:
-    """Derive a stable common title from a batch of filenames."""
-    return hints_query_resolution.derive_batch_title(
-        video_file_names,
-        tmdb_matcher,
-        warn=_warn_hints_support,
-        warn_adapter=biz,
-    )
-
-
-def _rescue_year_from_texts(texts: List[str]) -> Optional[int]:
-    """Pick a plausible year from raw evidence texts when parser missed it."""
-    return hints_query_resolution.rescue_year_from_texts(texts, warn=_warn_hints_support)
-
-
 def _resolve_query_title_year(
     *,
     clean_title: str,
@@ -312,7 +196,7 @@ def _derive_episode_metrics(
     evidence_texts: List[str],
     video_file_names: List[str],
     video_samples: List[str],
-    video_files: List[dict],
+    video_files: List[Any],
     season_hint: Optional[int],
     hints_msg: List[str],
     best: Optional[Dict[str, Any]],

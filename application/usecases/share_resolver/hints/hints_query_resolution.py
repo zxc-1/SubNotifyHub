@@ -66,7 +66,7 @@ def derive_batch_title(
     """Derive a stable common title from a batch of filenames."""
     batch_title = ""
     try:
-        if isinstance(video_file_names, list) and len(video_file_names) >= 2:
+        if len(video_file_names) >= 2:
             t_cands = []
             for nm in video_file_names[:50]:
                 try:

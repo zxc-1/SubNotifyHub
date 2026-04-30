@@ -3,16 +3,6 @@
   "fingerprints": [
     {
       "code": "reportPrivateUsage",
-      "message": "\"_resolve_tmdb_for_share\" is private and used outside of the module in which it is declared",
-      "path": "application/usecases/share_resolver/__init__.py"
-    },
-    {
-      "code": "reportPrivateUsage",
-      "message": "\"_resolve_tmdb_for_share\" is private and used outside of the module in which it is declared",
-      "path": "application/usecases/share_resolver/__init__.pyi"
-    },
-    {
-      "code": "reportPrivateUsage",
       "message": "\"_detect_mixed_content\" is private and used outside of the module in which it is declared",
       "path": "application/usecases/share_resolver/autopick.py"
     },
@@ -282,11 +272,6 @@
       "path": "application/usecases/share_resolver/decision_policy.py"
     },
     {
-      "code": "reportPrivateUsage",
-      "message": "\"_tmdb_matcher\" is private and used outside of the module in which it is declared",
-      "path": "application/usecases/share_resolver/decision_policy.py"
-    },
-    {
       "code": "reportMissingParameterType",
       "message": "Type annotation is missing for parameter \"auto_cov\"",
       "path": "application/usecases/share_resolver/decision_result.py"
@@ -407,11 +392,6 @@
       "path": "application/usecases/share_resolver/decision_result.py"
     },
     {
-      "code": "reportPrivateUsage",
-      "message": "\"_infer_year_from_title\" is private and used outside of the module in which it is declared",
-      "path": "application/usecases/share_resolver/decision_result.py"
-    },
-    {
       "code": "reportMissingParameterType",
       "message": "Type annotation is missing for parameter \"cands_all\"",
       "path": "application/usecases/share_resolver/decision_rules.py"
@@ -504,116 +484,6 @@
     {
       "code": "reportMissingParameterType",
       "message": "Type annotation is missing for parameter \"used_year\"",
-      "path": "application/usecases/share_resolver/decision_rules.py"
-    },
-    {
-      "code": "reportPrivateUsage",
-      "message": "\"_COLLISION_TOKENS\" is private and used outside of the module in which it is declared",
-      "path": "application/usecases/share_resolver/decision_rules.py"
-    },
-    {
-      "code": "reportPrivateUsage",
-      "message": "\"_apply_auto_strength_rules\" is private and used outside of the module in which it is declared",
-      "path": "application/usecases/share_resolver/decision_rules.py"
-    },
-    {
-      "code": "reportPrivateUsage",
-      "message": "\"_apply_evidence_gate\" is private and used outside of the module in which it is declared",
-      "path": "application/usecases/share_resolver/decision_rules.py"
-    },
-    {
-      "code": "reportPrivateUsage",
-      "message": "\"_build_auto_pick_context\" is private and used outside of the module in which it is declared",
-      "path": "application/usecases/share_resolver/decision_rules.py"
-    },
-    {
-      "code": "reportPrivateUsage",
-      "message": "\"_build_decision_result\" is private and used outside of the module in which it is declared",
-      "path": "application/usecases/share_resolver/decision_rules.py"
-    },
-    {
-      "code": "reportPrivateUsage",
-      "message": "\"_compute_auto_metrics\" is private and used outside of the module in which it is declared",
-      "path": "application/usecases/share_resolver/decision_rules.py"
-    },
-    {
-      "code": "reportPrivateUsage",
-      "message": "\"_empty_decision_result\" is private and used outside of the module in which it is declared",
-      "path": "application/usecases/share_resolver/decision_rules.py"
-    },
-    {
-      "code": "reportPrivateUsage",
-      "message": "\"_episode_aware_fastpass\" is private and used outside of the module in which it is declared",
-      "path": "application/usecases/share_resolver/decision_rules.py"
-    },
-    {
-      "code": "reportPrivateUsage",
-      "message": "\"_get_coverage\" is private and used outside of the module in which it is declared",
-      "path": "application/usecases/share_resolver/decision_rules.py"
-    },
-    {
-      "code": "reportPrivateUsage",
-      "message": "\"_infer_year_from_title\" is private and used outside of the module in which it is declared",
-      "path": "application/usecases/share_resolver/decision_rules.py"
-    },
-    {
-      "code": "reportPrivateUsage",
-      "message": "\"_is_collision_risky\" is private and used outside of the module in which it is declared",
-      "path": "application/usecases/share_resolver/decision_rules.py"
-    },
-    {
-      "code": "reportPrivateUsage",
-      "message": "\"_maybe_apply_strong_eq\" is private and used outside of the module in which it is declared",
-      "path": "application/usecases/share_resolver/decision_rules.py"
-    },
-    {
-      "code": "reportPrivateUsage",
-      "message": "\"_maybe_enable_weak_single_auto_subscribe\" is private and used outside of the module in which it is declared",
-      "path": "application/usecases/share_resolver/decision_rules.py"
-    },
-    {
-      "code": "reportPrivateUsage",
-      "message": "\"_maybe_fill_top_year_and_repick\" is private and used outside of the module in which it is declared",
-      "path": "application/usecases/share_resolver/decision_rules.py"
-    },
-    {
-      "code": "reportPrivateUsage",
-      "message": "\"_maybe_rescore_top_candidates\" is private and used outside of the module in which it is declared",
-      "path": "application/usecases/share_resolver/decision_rules.py"
-    },
-    {
-      "code": "reportPrivateUsage",
-      "message": "\"_mk_scored_candidates\" is private and used outside of the module in which it is declared",
-      "path": "application/usecases/share_resolver/decision_rules.py"
-    },
-    {
-      "code": "reportPrivateUsage",
-      "message": "\"_pick_auto_candidate\" is private and used outside of the module in which it is declared",
-      "path": "application/usecases/share_resolver/decision_rules.py"
-    },
-    {
-      "code": "reportPrivateUsage",
-      "message": "\"_resolve_decision_name\" is private and used outside of the module in which it is declared",
-      "path": "application/usecases/share_resolver/decision_rules.py"
-    },
-    {
-      "code": "reportPrivateUsage",
-      "message": "\"_score_eff\" is private and used outside of the module in which it is declared",
-      "path": "application/usecases/share_resolver/decision_rules.py"
-    },
-    {
-      "code": "reportPrivateUsage",
-      "message": "\"_single_candidate_auto_upgrade\" is private and used outside of the module in which it is declared",
-      "path": "application/usecases/share_resolver/decision_rules.py"
-    },
-    {
-      "code": "reportPrivateUsage",
-      "message": "\"_tmdb_matcher\" is private and used outside of the module in which it is declared",
-      "path": "application/usecases/share_resolver/decision_rules.py"
-    },
-    {
-      "code": "reportPrivateUsage",
-      "message": "\"_ui_candidate_count\" is private and used outside of the module in which it is declared",
       "path": "application/usecases/share_resolver/decision_rules.py"
     },
     {
@@ -888,11 +758,6 @@
     },
     {
       "code": "reportUnusedFunction",
-      "message": "Function \"_extract_share_fragment_hint\" is not accessed",
-      "path": "application/usecases/share_resolver/hints/hints_extraction.py"
-    },
-    {
-      "code": "reportUnusedFunction",
       "message": "Function \"_extract_strict_year\" is not accessed",
       "path": "application/usecases/share_resolver/hints/hints_extraction.py"
     },
@@ -957,18 +822,8 @@
       "path": "application/usecases/share_resolver/hints/hints_parts.py"
     },
     {
-      "code": "reportMissingTypeArgument",
-      "message": "Expected type arguments for generic class \"dict\"",
-      "path": "application/usecases/share_resolver/hints/hints_support.py"
-    },
-    {
       "code": "reportPrivateUsage",
       "message": "\"_extract_episode_set\" is private and used outside of the module in which it is declared",
-      "path": "application/usecases/share_resolver/hints/hints_support.py"
-    },
-    {
-      "code": "reportPrivateUsage",
-      "message": "\"_extract_share_fragment_hint\" is private and used outside of the module in which it is declared",
       "path": "application/usecases/share_resolver/hints/hints_support.py"
     },
     {
@@ -994,16 +849,6 @@
     {
       "code": "reportUnnecessaryComparison",
       "message": "Condition will always evaluate to True since the types \"Exception\" and \"None\" have no overlap",
-      "path": "application/usecases/share_resolver/hints/hints_support.py"
-    },
-    {
-      "code": "reportUnnecessaryIsInstance",
-      "message": "Unnecessary isinstance call; \"List[str]\" is always an instance of \"list[Unknown]\"",
-      "path": "application/usecases/share_resolver/hints/hints_support.py"
-    },
-    {
-      "code": "reportUnnecessaryIsInstance",
-      "message": "Unnecessary isinstance call; \"dict[Unknown, Unknown]\" is always an instance of \"dict[Unknown, Unknown]\"",
       "path": "application/usecases/share_resolver/hints/hints_support.py"
     },
     {
@@ -1332,133 +1177,8 @@
       "path": "application/usecases/share_resolver/snapshot.py"
     },
     {
-      "code": "reportPrivateUsage",
-      "message": "\"_cache_hit_result\" is private and used outside of the module in which it is declared",
-      "path": "application/usecases/share_resolver/snapshot.py"
-    },
-    {
-      "code": "reportPrivateUsage",
-      "message": "\"_elapsed_ms\" is private and used outside of the module in which it is declared",
-      "path": "application/usecases/share_resolver/snapshot.py"
-    },
-    {
-      "code": "reportPrivateUsage",
-      "message": "\"_failure_result\" is private and used outside of the module in which it is declared",
-      "path": "application/usecases/share_resolver/snapshot.py"
-    },
-    {
-      "code": "reportPrivateUsage",
-      "message": "\"_get_cache\" is private and used outside of the module in which it is declared",
-      "path": "application/usecases/share_resolver/snapshot.py"
-    },
-    {
-      "code": "reportPrivateUsage",
-      "message": "\"_get_lock\" is private and used outside of the module in which it is declared",
-      "path": "application/usecases/share_resolver/snapshot.py"
-    },
-    {
-      "code": "reportPrivateUsage",
-      "message": "\"_is_evidence_weak\" is private and used outside of the module in which it is declared",
-      "path": "application/usecases/share_resolver/snapshot.py"
-    },
-    {
-      "code": "reportPrivateUsage",
-      "message": "\"_is_strong_evidence\" is private and used outside of the module in which it is declared",
-      "path": "application/usecases/share_resolver/snapshot.py"
-    },
-    {
-      "code": "reportPrivateUsage",
-      "message": "\"_looks_temp_unavailable\" is private and used outside of the module in which it is declared",
-      "path": "application/usecases/share_resolver/snapshot.py"
-    },
-    {
-      "code": "reportPrivateUsage",
-      "message": "\"_run_parallel_scan\" is private and used outside of the module in which it is declared",
-      "path": "application/usecases/share_resolver/snapshot.py"
-    },
-    {
-      "code": "reportPrivateUsage",
-      "message": "\"_scan_settings\" is private and used outside of the module in which it is declared",
-      "path": "application/usecases/share_resolver/snapshot.py"
-    },
-    {
-      "code": "reportPrivateUsage",
-      "message": "\"_set_cache\" is private and used outside of the module in which it is declared",
-      "path": "application/usecases/share_resolver/snapshot.py"
-    },
-    {
-      "code": "reportPrivateUsage",
-      "message": "\"_settings_float\" is private and used outside of the module in which it is declared",
-      "path": "application/usecases/share_resolver/snapshot.py"
-    },
-    {
-      "code": "reportPrivateUsage",
-      "message": "\"_settings_int\" is private and used outside of the module in which it is declared",
-      "path": "application/usecases/share_resolver/snapshot.py"
-    },
-    {
-      "code": "reportPrivateUsage",
-      "message": "\"_success_result\" is private and used outside of the module in which it is declared",
-      "path": "application/usecases/share_resolver/snapshot.py"
-    },
-    {
       "code": "reportMissingParameterType",
       "message": "Type annotation is missing for parameter \"kwargs\"",
-      "path": "application/usecases/share_resolver/snapshot_scan_flow.py"
-    },
-    {
-      "code": "reportPrivateUsage",
-      "message": "\"_cache_hit_result\" is private and used outside of the module in which it is declared",
-      "path": "application/usecases/share_resolver/snapshot_scan_flow.py"
-    },
-    {
-      "code": "reportPrivateUsage",
-      "message": "\"_elapsed_ms\" is private and used outside of the module in which it is declared",
-      "path": "application/usecases/share_resolver/snapshot_scan_flow.py"
-    },
-    {
-      "code": "reportPrivateUsage",
-      "message": "\"_failure_result\" is private and used outside of the module in which it is declared",
-      "path": "application/usecases/share_resolver/snapshot_scan_flow.py"
-    },
-    {
-      "code": "reportPrivateUsage",
-      "message": "\"_get_cache\" is private and used outside of the module in which it is declared",
-      "path": "application/usecases/share_resolver/snapshot_scan_flow.py"
-    },
-    {
-      "code": "reportPrivateUsage",
-      "message": "\"_get_lock\" is private and used outside of the module in which it is declared",
-      "path": "application/usecases/share_resolver/snapshot_scan_flow.py"
-    },
-    {
-      "code": "reportPrivateUsage",
-      "message": "\"_looks_temp_unavailable\" is private and used outside of the module in which it is declared",
-      "path": "application/usecases/share_resolver/snapshot_scan_flow.py"
-    },
-    {
-      "code": "reportPrivateUsage",
-      "message": "\"_run_parallel_scan\" is private and used outside of the module in which it is declared",
-      "path": "application/usecases/share_resolver/snapshot_scan_flow.py"
-    },
-    {
-      "code": "reportPrivateUsage",
-      "message": "\"_scan_settings\" is private and used outside of the module in which it is declared",
-      "path": "application/usecases/share_resolver/snapshot_scan_flow.py"
-    },
-    {
-      "code": "reportPrivateUsage",
-      "message": "\"_set_cache\" is private and used outside of the module in which it is declared",
-      "path": "application/usecases/share_resolver/snapshot_scan_flow.py"
-    },
-    {
-      "code": "reportPrivateUsage",
-      "message": "\"_settings_float\" is private and used outside of the module in which it is declared",
-      "path": "application/usecases/share_resolver/snapshot_scan_flow.py"
-    },
-    {
-      "code": "reportPrivateUsage",
-      "message": "\"_success_result\" is private and used outside of the module in which it is declared",
       "path": "application/usecases/share_resolver/snapshot_scan_flow.py"
     },
     {

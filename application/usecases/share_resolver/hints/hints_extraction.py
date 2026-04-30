@@ -55,6 +55,11 @@ def _extract_share_fragment_hint(share_url: str) -> str:
     return frag
 
 
+def extract_share_fragment_hint(share_url: str) -> str:
+    """Extract a share fragment hint through the public module API."""
+    return _extract_share_fragment_hint(share_url)
+
+
 def _extract_strict_year(title: str) -> Optional[int]:
     """Extract explicit year from CJK title like "剧名(2025)" (Requirement 16.1).
 

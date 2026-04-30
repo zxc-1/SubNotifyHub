@@ -6,7 +6,7 @@ from __future__ import annotations
 from typing import Any, Callable, Dict, List, Optional
 
 from .hints_clean_title import extract_clean_title_year_from_message
-from .hints_extraction import _extract_share_fragment_hint
+from .hints_extraction import extract_share_fragment_hint
 
 
 def extract_message_state(
@@ -64,7 +64,7 @@ def extract_message_state(
             if hints_main:
                 hints_main.insert(0, hints_main.pop())
 
-    frag_hint = _extract_share_fragment_hint(share_url)
+    frag_hint = extract_share_fragment_hint(share_url)
     if frag_hint:
         hints_msg.append(frag_hint)
 

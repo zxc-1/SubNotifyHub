@@ -164,9 +164,9 @@ def collect_best_video_files(
     best_payload: Dict[str, Any],
     *,
     warn: Callable[..., None],
-) -> tuple[List[dict], List[str]]:
+) -> tuple[List[dict[str, Any]], List[str]]:
     """Collect detailed video file list plus plain filename list."""
-    video_files: List[dict] = []
+    video_files: List[dict[str, Any]] = []
     video_file_names: List[str] = []
     try:
         vfi = best_payload.get("video_files")
