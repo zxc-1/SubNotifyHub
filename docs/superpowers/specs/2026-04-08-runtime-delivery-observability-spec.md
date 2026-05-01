@@ -7,7 +7,6 @@
 现状上已经存在以下运行交付资产：
 
 - `docker-compose.yaml`
-- `docker-compose.split.yaml`
 - `Dockerfile`
 - `docker-entrypoint.sh`
 - `docs/docker-build.md`
@@ -25,7 +24,7 @@
 
 1. `APP_ROLE` 的代码回退默认值、entrypoint 默认值、compose 默认值与文档口径并不一致。
 2. 当前只有 `/health` 这一个兼容探针，尚未形成 role-aware 的 `live / ready / startup` 合同。
-3. 仓内虽然还留着 `docker-compose.split.yaml`，但多容器姿势并不是当前正式交付目标，文档里仍残留会把人带偏的升级口子。
+3. 仓内曾经保留过 `docker-compose.split.yaml` 历史样例，但多容器姿势并不是当前正式交付目标；该样例已移除，避免继续误导交付口径。
 4. `Day 1 baseline` 主要覆盖通知主链功能稳定性，不等于运行交付基线。
 5. fail-open 信号分散在 logging、suppress、optional service、dashboard fallback 和 webhook ingress 里，没有统一的最低外部可见保证。
 
@@ -60,8 +59,6 @@
 
 - `docker-compose.yaml`
   - 继续作为当前默认单容器交付姿势的机器真相源。
-- `docker-compose.split.yaml`
-  - 仅视为仓内历史样例资产，不构成当前正式交付姿势的现行 truth source。
 - `Dockerfile`
   - 继续作为镜像角色、基础依赖和 `HEALTHCHECK` 的机器真相源。
 - `docker-entrypoint.sh`
@@ -115,7 +112,7 @@
 - `runtime-browser` 镜像
 - 由单个运行单元自身对外暴露 probes
 
-`docker-compose.split.yaml` 可以继续留在仓内作为历史样例或人工实验资产，但它不再构成：
+已移除的 `docker-compose.split.yaml` 历史样例不再构成：
 
 - 正式支持的部署拓扑
 - 推荐路径
@@ -123,7 +120,7 @@
 - nightly/manual 的默认留证目标
 - 后续 plan 的默认推进方向
 
-若未来有人想恢复 `split` 或任何多容器姿势，必须先回到本 spec review，重新定义部署资产、probe 合同、baseline 与留证边界。
+若未来有人想恢复 `split` 或任何多容器姿势，必须先回到本 spec review，重新定义部署资产、probe 合同、baseline 与留证边界，并重新提交对应机器真相源。
 
 ### 2. 当前单容器姿势的口径
 
@@ -472,7 +469,7 @@ nightly/manual 在运行交付域里的职责应是：
 3. `/health`、`readyz`、`startupz`、metrics 与 degraded 语义开始彼此矛盾。
 4. 运行交付 plan 开始顺手带上 CI truth source、strict hotspot 或业务 owner 重构。
 5. 交付文档开始承诺仓外 deploy 系统细节，而本仓库并没有对应机器真相源。
-6. 任一 plan、文档或 baseline 产物试图把 `docker-compose.split.yaml` 或其它多容器姿势重新包装成正式交付目标。
+6. 任一 plan、文档或 baseline 产物试图把已移除的 split compose 或其它多容器姿势重新包装成正式交付目标。
 7. 任一存量文档、脚本输出或基线产物仍把 split / 多容器写成 `recommended`、`supported`、`optional` 路径，或把 `APP_ROLE=all` 写成“仅兼容场景”。
 
 若冲突已涉及 `0408 hotspot governance master spec` 的上位边界，则必须先回到 master spec review。
@@ -504,7 +501,7 @@ nightly/manual 在运行交付域里的职责应是：
 | 主题 | 当前机器真相源 | 当前状态 | 已知缺口 | 后续收口方向 |
 | --- | --- | --- | --- | --- |
 | 默认交付姿势 | `docker-compose.yaml` + `docker-entrypoint.sh` + `docs/docker-build.md` | 当前默认仍是 `single-container + APP_ROLE=all` | 与代码 fallback 默认值冲突 | 由本 spec 下游 plan 收口 |
-| 历史 split 样例 | `docker-compose.split.yaml` | 仓内仍留有历史样例文件 | 容易被误读成正式交付目标 | 不纳入本轮 plan；若要恢复必须重新过 spec review |
+| 历史 split 样例 | 已移除 | 仓内不再提交历史样例文件 | 历史文档仍可能残留旧引用 | 不纳入本轮 plan；若要恢复必须重新过 spec review |
 | 镜像角色 | `Dockerfile` + `docs/docker-build.md` | `runtime-browser / runtime-lite / runtime` 已存在 | 对外推荐路径仍不够清晰 | 保持合同清晰 |
 | 健康探针 | `Dockerfile` + compose + `/health` | 兼容探针已存在 | 缺 role-aware probes 与启动语义 | 由本 spec 下游 plan 收口 |
 | fail-open 可观测性 | logging / suppress / manager / dashboard / webhook 各自实现 | 已有零散信号 | 最低外部可见合同未统一 | 由本 spec 下游 plan 收口 |

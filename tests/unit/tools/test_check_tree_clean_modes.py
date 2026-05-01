@@ -89,3 +89,17 @@ def test_worktree_hygiene_flags_virtualenv_and_caches(tmp_path: Path) -> None:
 
     assert ".venv/" in result.bad
     assert "__pycache__/" in result.bad
+
+
+def test_transients_mode_ignores_virtualenv_but_flags_caches(tmp_path: Path) -> None:
+    repo = _make_repo(
+        tmp_path,
+        tracked_files={"app.py": "print('ok')\n"},
+        extra_dirs=[".venv/lib", "__pycache__", ".pytest_cache"],
+    )
+
+    result = check_tree_clean.scan(repo, mode="transients")
+
+    assert ".venv/" not in result.bad
+    assert "__pycache__/" in result.bad
+    assert ".pytest_cache/" in result.bad

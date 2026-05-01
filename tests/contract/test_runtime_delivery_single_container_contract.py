@@ -15,11 +15,8 @@ def test_docker_compose_default_is_single_container_all() -> None:
     assert service["build"]["target"] == "runtime-browser", "docker-compose.yaml 必须继续把 runtime-browser 作为正式单容器镜像目标"
 
 
-def test_split_compose_is_marked_as_historical_only() -> None:
-    text = (PROJECT_ROOT / "docker-compose.split.yaml").read_text(encoding="utf-8")
-
-    assert "历史样例" in text, "docker-compose.split.yaml 必须明确标成历史样例，避免误当正式交付姿势"
-    assert "不属于当前正式交付目标" in text, "docker-compose.split.yaml 必须明确声明不属于当前正式交付目标"
+def test_split_compose_sample_is_removed_from_current_contract() -> None:
+    assert not (PROJECT_ROOT / "docker-compose.split.yaml").exists(), "历史 split compose 样例已下线，避免误当正式交付姿势"
 
 
 def test_runtime_baseline_assets_exist() -> None:
@@ -77,7 +74,7 @@ def test_docker_build_doc_publishes_app_role_probe_matrix() -> None:
         "/health",
         "兼容聚合视图",
         "worker 最小健康检查",
-        "docker-compose.split.yaml",
+        "已移除",
     ]
     missing = [marker for marker in required if marker not in docs]
     assert missing == []

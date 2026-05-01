@@ -13,22 +13,18 @@ Exit code 2 on violations.
 from __future__ import annotations
 
 import argparse
+import os
 import shutil
 import subprocess
 import sys
+from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Iterable, List
-
-from core.exceptions import safe_call
-from core.logging import get_biz_logger
-
-biz = get_biz_logger(__name__)
-
 
 RELEASE_SURFACE_MODE = "release-surface"
 WORKTREE_HYGIENE_MODE = "worktree-hygiene"
-VALID_MODES = (RELEASE_SURFACE_MODE, WORKTREE_HYGIENE_MODE)
+TRANSIENTS_MODE = "transients"
+VALID_MODES = (RELEASE_SURFACE_MODE, WORKTREE_HYGIENE_MODE, TRANSIENTS_MODE)
 
 FORBIDDEN_DIRNAMES = {
     "__pycache__",
@@ -54,7 +50,7 @@ FORBIDDEN_SUFFIXES = {
 }
 
 
-@dataclass(slots=True)
+@dataclass
 class TreeCleanResult:
     bad: list[str]
 
@@ -121,24 +117,47 @@ def _scan_worktree_hygiene(repo_root: Path) -> TreeCleanResult:
     return TreeCleanResult(bad=sorted(bad))
 
 
+def _scan_transients(repo_root: Path) -> TreeCleanResult:
+    bad: set[str] = set()
+    for path in _iter_repo_paths(repo_root):
+        if ".venv" in path.parts:
+            continue
+        rel = path.relative_to(repo_root)
+        if path.is_dir():
+            if path.name in {"__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache", ".hypothesis", ".tmp_e2e"}:
+                bad.add(f"{rel}/")
+            continue
+        if path.name in FORBIDDEN_FILENAMES or path.suffix.lower() in FORBIDDEN_SUFFIXES:
+            bad.add(str(rel))
+    return TreeCleanResult(bad=sorted(bad))
+
+
 def scan(repo_root: Path, *, mode: str) -> TreeCleanResult:
     if mode == RELEASE_SURFACE_MODE:
         return _scan_release_surface(repo_root)
     if mode == WORKTREE_HYGIENE_MODE:
         return _scan_worktree_hygiene(repo_root)
+    if mode == TRANSIENTS_MODE:
+        return _scan_transients(repo_root)
     raise ValueError(f"Unsupported tree clean mode: {mode}")
 
 
-@safe_call(catch=(OSError, PermissionError), log_level="debug")
 def _safe_rmtree(path: Path) -> None:
     """安全删除目录树。"""
-    shutil.rmtree(path, ignore_errors=True)
+    try:
+        shutil.rmtree(path, ignore_errors=True)
+    except (OSError, PermissionError):
+        pass
 
 
-@safe_call(catch=(OSError, PermissionError), log_level="debug")
 def _safe_unlink(path: Path) -> None:
     """安全删除文件。"""
-    path.unlink()
+    try:
+        path.unlink()
+    except FileNotFoundError:
+        pass
+    except (OSError, PermissionError):
+        pass
 
 
 def _best_effort_clean_self(repo_root: Path) -> None:
@@ -151,16 +170,39 @@ def _best_effort_clean_self(repo_root: Path) -> None:
         _safe_unlink(path)
 
 
+def clean_transients(repo_root: Path) -> None:
+    """Remove local generated files that tests and linters commonly create."""
+    for dname in ("__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache", ".hypothesis", ".tmp_e2e"):
+        for path in repo_root.rglob(dname):
+            if ".git" in path.parts or ".venv" in path.parts:
+                continue
+            _safe_rmtree(path)
+
+    for path in repo_root.rglob("*"):
+        if ".git" in path.parts or ".venv" in path.parts:
+            continue
+        if path.is_file() and (path.name == ".DS_Store" or path.suffix.lower() in FORBIDDEN_SUFFIXES):
+            _safe_unlink(path)
+
+
+def _with_no_bytecode_default() -> None:
+    os.environ.setdefault("PYTHONDONTWRITEBYTECODE", "1")
+
+
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Check repository tree cleanliness.")
     parser.add_argument("--mode", choices=VALID_MODES, default=RELEASE_SURFACE_MODE)
+    parser.add_argument("--fix", action="store_true", help="Remove transient files before checking.")
     return parser
 
 
-def main(argv: List[str] | None = None) -> int:
+def main(argv: list[str] | None = None) -> int:
     args = _build_parser().parse_args(argv or [])
     repo_root = Path(__file__).resolve().parents[1]
 
+    _with_no_bytecode_default()
+    if args.fix:
+        clean_transients(repo_root)
     _best_effort_clean_self(repo_root)
 
     result = scan(repo_root, mode=args.mode)

@@ -1,4 +1,13 @@
 {
+  "scripts": {
+    "clean": "PYTHONDONTWRITEBYTECODE=1 .venv/bin/python3.12 -m tools.check_tree_clean --mode transients --fix",
+    "test": "PYTHONDONTWRITEBYTECODE=1 PYTEST_ADDOPTS='-p no:cacheprovider' PYTHONPATH=. .venv/bin/python3.12 -m pytest",
+    "test:clean": "sh -c 'status=0; npm test -- \"$@\" || status=$?; npm run clean; exit $status' --",
+    "lint": "PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. .venv/bin/python3.12 -m ruff check --no-cache",
+    "lint:clean": "sh -c 'status=0; npm run lint -- \"$@\" || status=$?; npm run clean; exit $status' --",
+    "pyright": "npx pyright --project pyrightconfig.json",
+    "verify:clean": "sh -c 'status=0; npm test -- \"$@\" || status=$?; npm run lint -- tests/contract/test_solution_a_rollout_tail_contract.py tests/contract/test_runtime_delivery_single_container_contract.py tests/unit/test_docker_split_deployment_static.py tools/check_tree_clean.py || status=$?; npm run clean; exit $status' --"
+  },
   "devDependencies": {
     "pyright": "^1.1.408"
   }
