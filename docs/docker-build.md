@@ -5,7 +5,7 @@
 本项目当前**默认提供单容器部署**，避免升级后自动多出一个 worker 容器：
 
 - 默认 `docker-compose.yaml`：单容器，`APP_ROLE=all`，使用 `runtime-browser`
-- 历史样例 `docker-compose.split.yaml`：保留旧的双容器拆分示例（`api + worker`），**不属于当前正式交付目标**
+- 历史拆分 compose 样例已移除，避免被误当作当前正式交付目标
 - `runtime-lite`：轻量镜像，不包含浏览器运行依赖
 - `runtime-browser`：包含 CloakBrowser / UC 需要的 Chromium 运行依赖
 - `runtime`：兼容别名，当前等价于 `runtime-browser`
@@ -13,7 +13,7 @@
 请注意：
 
 - **单容器默认方案不会减小浏览器依赖体积**，因为 browser 抓取仍然需要 Chromium 运行依赖
-- 当前正式交付路径只有单容器；若未来要重新启用拆分部署或围绕减体积做拓扑调整，必须先回到 runtime delivery spec review，而不是把历史样例直接当现行推荐方案
+- 当前正式交付路径只有单容器；若未来要重新启用拆分部署或围绕减体积做拓扑调整，必须先回到 runtime delivery spec review，并重新提交对应 compose、probe 与 baseline 合同
 
 ## 快速开始
 
@@ -30,19 +30,6 @@ docker compose up -d
 如启用 crawler，请同时配置：
 
 - `CRAWLER_DB_PATH=/data/crawler/crawler.db`（SQLite 文件路径）
-
-### 历史样例：拆分 api + worker
-
-以下内容仅作为仓内保留的历史样例，便于排查旧环境或人工实验；它**不是**当前正式交付路径，也**不是**默认推荐方案。
-
-```bash
-docker compose -f docker-compose.split.yaml up -d
-```
-
-这个模式会启动：
-
-- `subnotifyhub`（`APP_ROLE=api`，推荐 `runtime-lite`）
-- `subnotifyhub-worker`（`APP_ROLE=worker`，推荐 `runtime-browser`）
 
 ## 构建镜像
 
@@ -65,16 +52,6 @@ docker build --target runtime-browser -t subnotifyhub:browser .
 docker run -d -p 8000:8000   -e APP_ROLE=all   -v /path/to/media:/media   -v subnotifyhub_data:/data   --shm-size=1g   --name subnotifyhub   subnotifyhub:browser
 ```
 
-### 历史样例：拆分模式
-
-```bash
-# API
-docker run -d -p 8000:8000   -e APP_ROLE=api   -v /path/to/media:/media   -v subnotifyhub_data:/data   --name subnotifyhub_api   subnotifyhub:lite
-
-# Worker
-docker run -d   -e APP_ROLE=worker   -v /path/to/media:/media   -v subnotifyhub_data:/data   --shm-size=1g   --name subnotifyhub_worker   subnotifyhub:browser
-```
-
 ## 多阶段构建说明
 
 ### Runtime Lite
@@ -89,7 +66,7 @@ docker run -d   -e APP_ROLE=worker   -v /path/to/media:/media   -v subnotifyhub_
 - 额外安装 Chromium 运行依赖和常用字体
 - 适合当前正式单容器默认模式
 
-## 默认单容器与历史样例的区别
+## 默认单容器与已移除拆分样例的区别
 
 ### 默认单容器
 
@@ -100,13 +77,12 @@ docker run -d   -e APP_ROLE=worker   -v /path/to/media:/media   -v subnotifyhub_
 - **优点**：部署方式与之前一致，不会自动多容器
 - **缺点**：镜像体积不会明显下降
 
-### 历史拆分样例
+### 已移除拆分样例
 
-- 使用 `docker-compose.split.yaml`
-- API 和 worker 分开
-- API 可使用 `runtime-lite`
-- **定位**：仅保留为历史样例或人工实验，不属于当前正式交付目标
-- **限制**：不能拿它冒充默认方案、正式 release gate 或当前推荐部署路径
+- 仓内不再提交 `docker-compose.split.yaml`
+- 历史 API + worker 拆分姿势不再作为本仓库交付资产维护
+- 若未来恢复，必须重新提交 compose 文件、probe 合同、runtime baseline 与文档说明
+- **限制**：不能把旧历史命令冒充默认方案、正式 release gate 或当前推荐部署路径
 
 ## 健康检查
 
@@ -120,8 +96,8 @@ docker run -d   -e APP_ROLE=worker   -v /path/to/media:/media   -v subnotifyhub_
 | 场景 | APP_ROLE | Compose | Healthcheck | 说明 |
 | --- | --- | --- | --- | --- |
 | 正式单容器 | `all` | `docker-compose.yaml` | `/readyz` | 当前唯一正式交付姿势，就绪判定使用正式 readiness probe。 |
-| 历史拆分 API | `api` | `docker-compose.split.yaml` | `/health` | 拆分样例保留 `/health` 兼容聚合视图，用于旧环境排查，不代表正式就绪口径。 |
-| 历史拆分 Worker | `worker` | `docker-compose.split.yaml` | `/health` | worker 最小健康检查仅证明进程与兼容视图可达；正式 runtime baseline 不使用此样例。 |
+| 已移除拆分 API | `api` | 已移除 | `/health` | 历史拆分样例不再随仓库提交；如需恢复必须重新定义兼容聚合视图口径。 |
+| 已移除拆分 Worker | `worker` | 已移除 | `/health` | worker 最小健康检查不再作为当前交付合同；正式 runtime baseline 不使用此样例。 |
 
 ## Runtime Baseline
 

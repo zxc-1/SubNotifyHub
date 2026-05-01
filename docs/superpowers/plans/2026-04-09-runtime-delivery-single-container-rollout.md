@@ -81,10 +81,8 @@ def test_docker_compose_default_is_single_container_all() -> None:
     assert service["environment"]["APP_ROLE"] == "all"
     assert service["build"]["target"] == "runtime-browser"
 
-def test_split_compose_is_marked_as_historical_only() -> None:
-    text = Path("docker-compose.split.yaml").read_text(encoding="utf-8")
-    assert "历史样例" in text
-    assert "不属于当前正式交付目标" in text
+def test_split_compose_sample_is_removed_from_current_contract() -> None:
+    assert not Path("docker-compose.split.yaml").exists()
 
 def test_runtime_baseline_assets_exist_and_use_single_container_naming() -> None:
     assert Path("scripts/runtime_baseline.py").exists()

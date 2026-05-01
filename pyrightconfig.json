@@ -19,7 +19,6 @@
   ],
   "pythonVersion": "3.12",
   "typeCheckingMode": "standard",
-  "scope_only": false,
   "reportMissingImports": "none",
   "reportMissingTypeStubs": "none",
   "reportArgumentType": "none",

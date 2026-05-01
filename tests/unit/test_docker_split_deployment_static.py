@@ -2,8 +2,6 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import yaml
-
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
@@ -40,33 +38,14 @@ def test_default_compose_is_single_container_and_uses_browser_runtime() -> None:
     assert "APP_ROLE: all" in text
 
 
-def test_optional_split_compose_is_available() -> None:
-    text = (REPO_ROOT / "docker-compose.split.yaml").read_text(encoding="utf-8")
-
-    assert "subnotifyhub-worker:" in text
-    assert "target: runtime-lite" in text
-    assert "target: runtime-browser" in text
-    assert "APP_ROLE: api" in text
-    assert "APP_ROLE: worker" in text
-
-
-def test_split_compose_probe_contract_is_role_specific() -> None:
-    compose = yaml.safe_load((REPO_ROOT / "docker-compose.split.yaml").read_text(encoding="utf-8"))
-    api_service = compose["services"]["subnotifyhub"]
-    worker_service = compose["services"]["subnotifyhub-worker"]
-
-    assert api_service["environment"]["APP_ROLE"] == "api"
-    assert api_service["healthcheck"]["test"] == ["CMD", "curl", "-f", "http://localhost:8000/health"]
-    assert worker_service["environment"]["APP_ROLE"] == "worker"
-    assert worker_service["healthcheck"]["test"] == ["CMD", "curl", "-f", "http://localhost:8000/health"]
+def test_optional_split_compose_is_no_longer_committed() -> None:
+    assert not (REPO_ROOT / "docker-compose.split.yaml").exists()
 
 
 def test_compose_files_do_not_depend_on_postgres() -> None:
     base = (REPO_ROOT / "docker-compose.yaml").read_text(encoding="utf-8")
-    split = (REPO_ROOT / "docker-compose.split.yaml").read_text(encoding="utf-8")
 
-    for text in (base, split):
-        assert "postgres:" not in text
-        assert "sub_pg_data" not in text
-        assert "5432:5432" not in text
-        assert "CRAWLER_DB_PATH" in text
+    assert "postgres:" not in base
+    assert "sub_pg_data" not in base
+    assert "5432:5432" not in base
+    assert "CRAWLER_DB_PATH" in base

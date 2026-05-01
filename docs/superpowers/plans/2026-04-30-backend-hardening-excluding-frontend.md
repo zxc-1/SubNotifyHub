@@ -741,14 +741,13 @@ async def preview_clean(
 
 **Files:**
 - Modify: `docs/docker-build.md`
-- Modify: `docker-compose.split.yaml`
 - Modify: `tests/unit/test_docker_split_deployment_static.py`
 - Modify: `tests/contract/test_runtime_delivery_single_container_contract.py`
 
-- [x] **Step 1: 写 split compose healthcheck 合同测试**
+- [x] **Step 1: 写 split compose 下线合同测试**
   - `all` 单容器使用 `/readyz`。
-  - `api` split 样例若保留 `/health`，文档必须标明兼容视图。
-  - `worker` split 样例使用最小 `/health`。
+  - split compose 样例不再提交到仓库，避免误当正式交付姿势。
+  - 若未来恢复 split，必须重新定义 `/health` 兼容视图和 worker 最小健康检查。
 
 - [x] **Step 2: 运行测试，确认当前先红或记录现状**
   - Run: `PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/unit/test_docker_split_deployment_static.py tests/contract/test_runtime_delivery_single_container_contract.py`
@@ -756,7 +755,7 @@ async def preview_clean(
 
 - [x] **Step 3: 更新文档和 compose 注释**
   - 明确 `APP_ROLE=all/api/worker` 探针矩阵。
-  - 明确 split compose 是历史/兼容部署样例。
+  - 明确 split compose 已下线，不再是当前交付资产。
 
 - [x] **Step 4: 复跑验证**
   - Run: `PYTHONPATH=. .venv/bin/python3.12 -m pytest -q tests/unit/test_docker_split_deployment_static.py tests/contract/test_runtime_delivery_single_container_contract.py`
