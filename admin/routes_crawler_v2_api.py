@@ -21,12 +21,12 @@ poster (UI)         ←  article row (BFF)
     id              =  row["id"]
     tid             =  row["tid"]
     title           =  row["title"]
-    source          =  row["source"] / row["website"]
-    section         =  row["section"] / row["category"]
+    source          =  row["source"]
+    section         =  row["section"]
     cover           =  row["cover_url"]            # map_item_row 已生成
     link            =  row["detail_url"]
     status          =  "new" if "undelivered" else row["status"]
-    ts (ms)         =  parse(row["created_at"] or row["create_time"]) * 1000
+    ts (ms)         =  parse(row["created_at"]) * 1000
     desc            =  ""                          # list 不带 raw，详情时再补
     tags            =  extract_tags(title)         # 从 [xxx] 【xxx】 解析
 
@@ -169,14 +169,14 @@ def _to_poster(row: dict[str, Any]) -> dict[str, Any]:
     title = str(row.get("title") or "")
     return {
         "id": row.get("id"),
-        "tid": row.get("tid") if "tid" in row else row.get("id"),
+        "tid": row.get("tid"),
         "title": title,
-        "source": row.get("source") or row.get("website") or "",
-        "section": row.get("section") or row.get("category") or "",
+        "source": row.get("source") or "",
+        "section": row.get("section") or "",
         "cover": row.get("cover_url") or "",
         "link": row.get("detail_url") or "",
         "status": _normalize_status(row.get("status")),
-        "ts": _to_ms_ts(row.get("created_at") or row.get("create_time")),
+        "ts": _to_ms_ts(row.get("created_at")),
         "desc": "",  # list 不带 raw，未来通过详情接口补
         "tags": _extract_tags(title),
     }

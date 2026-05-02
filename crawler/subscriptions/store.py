@@ -71,10 +71,10 @@ async def enable_subscription(pool: SQLitePool, sub_id: str, *, enabled: bool) -
     )
 
 
-async def enqueue_delivery_for_item(
+async def enqueue_delivery_for_article(
     pool: SQLitePool,
     *,
-    item_id: str,
+    article_id: str | int,
     subscription_id: str | None,
     deliver_to: str,
     magnet: str,
@@ -83,7 +83,7 @@ async def enqueue_delivery_for_item(
     notify_enabled: bool | None = None,
     scan_id: str | None = None,
 ) -> bool:
-    """Enqueue a delivery task for an item.
+    """Enqueue a delivery task for an article.
 
     Returns:
         True  - inserted a new task
@@ -97,15 +97,20 @@ async def enqueue_delivery_for_item(
     """
     magnet = (magnet or "").strip()
     if not magnet:
-        raise ValueError("enqueue_delivery_for_item: magnet 为空，无法创建投递任务")
+        raise ValueError("enqueue_delivery_for_article: magnet 为空，无法创建投递任务")
 
     save_path = (save_path or "").strip()
     if not save_path:
-        raise ValueError("enqueue_delivery_for_item: save_path 为空，无法创建投递任务")
+        raise ValueError("enqueue_delivery_for_article: save_path 为空，无法创建投递任务")
+
+    try:
+        article_id_int = int(str(article_id).strip())
+    except Exception as exc:
+        raise ValueError("enqueue_delivery_for_article: article_id 不是有效整数") from exc
 
     sql = """
     INSERT INTO crawler.crawler_delivery_tasks (
-        id, subscription_id, scan_id, item_id, deliver_to, magnet, save_path, status, meta,
+        id, subscription_id, scan_id, article_id, deliver_to, magnet, save_path, status, meta,
         notify_success, notify_failed
     )
     VALUES ($1,$2,$3,$4,$5,$6,$7,'pending',$8::jsonb,$9,$10)
@@ -123,7 +128,7 @@ async def enqueue_delivery_for_item(
         task_uuid,
         subscription_id,
         scan_uuid,
-        item_id,
+        article_id_int,
         deliver_to,
         magnet,
         save_path,
@@ -133,6 +138,31 @@ async def enqueue_delivery_for_item(
     )
     # Some DB clients return command-tag strings like "INSERT 0 1" / "INSERT 0 0"
     return str(res).strip().endswith(" 1")
+
+
+async def enqueue_delivery_for_item(
+    pool: SQLitePool,
+    *,
+    item_id: str,
+    subscription_id: str | None,
+    deliver_to: str,
+    magnet: str,
+    save_path: str,
+    meta: dict[str, Any] | None = None,
+    notify_enabled: bool | None = None,
+    scan_id: str | None = None,
+) -> bool:
+    return await enqueue_delivery_for_article(
+        pool,
+        article_id=item_id,
+        subscription_id=subscription_id,
+        deliver_to=deliver_to,
+        magnet=magnet,
+        save_path=save_path,
+        meta=meta,
+        notify_enabled=notify_enabled,
+        scan_id=scan_id,
+    )
 
 
 async def list_enabled_rule_subscriptions(pool: SQLitePool) -> list[dict[str, Any]]:
@@ -196,9 +226,7 @@ async def find_items_for_rule(
     - only items with updated_at > updated_after (if provided)
     """
 
-    # NOTE: `source` here refers to plugin/source key.
-    # We match against legacy `public.article.website`.
-    where = ["website=$1"]
+    where = ["source=$1"]
     args: list[Any] = [source]
     idx = 2
 
@@ -208,7 +236,7 @@ async def find_items_for_rule(
         idx += 1
 
     if updated_after is not None:
-        where.append(f"update_time > ${idx}")
+        where.append(f"updated_at > ${idx}")
         args.append(updated_after)
         idx += 1
 
@@ -228,18 +256,15 @@ async def find_items_for_rule(
     # and avoids the drift where `crawler.crawler_items` is stale or empty.
     #
     # Mapping:
-    # - rule.source (plugin key)  -> public.article.website
+    # - rule.source (plugin key)  -> public.article.source
     # - rule.section              -> public.article.section
-    # - updated_after             -> public.article.update_time
-    #
-    # We use `tid` as item_id (string) so delivery tasks can reference legacy
-    # articles consistently (same as admin quick-deliver).
+    # - updated_after             -> public.article.updated_at
     sql = """
-    SELECT tid::text AS id, magnet, title, update_time AS updated_at
+    SELECT id::text AS id, id AS article_id, tid, magnet, title, updated_at
     FROM public.article
     WHERE {where}
       AND magnet IS NOT NULL AND magnet <> ''
-    ORDER BY update_time ASC
+    ORDER BY updated_at ASC
     LIMIT {limit}
     """.format(where=" AND ".join(where), limit=int(limit))
     rows = await pool.fetchall(sql, *args)

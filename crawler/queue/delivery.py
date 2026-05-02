@@ -7,6 +7,13 @@ from core.time_utils import utc_now_iso_z
 from crawler.db.sqlite import SQLitePool
 
 
+def _with_item_alias(row: dict[str, Any]) -> dict[str, Any]:
+    article_id = row.get("article_id")
+    if article_id is not None and "item_id" not in row:
+        row["item_id"] = str(article_id)
+    return row
+
+
 async def pick_one_delivery_task(pool: SQLitePool, *, deliver_to: str, owner: str) -> dict[str, Any] | None:
     sql = """
     UPDATE crawler.crawler_delivery_tasks
@@ -22,7 +29,7 @@ async def pick_one_delivery_task(pool: SQLitePool, *, deliver_to: str, owner: st
     RETURNING *
     """
     row = await pool.fetchone_optional(sql, deliver_to, owner)
-    return dict(row) if row else None
+    return _with_item_alias(dict(row)) if row else None
 
 
 async def mark_delivery_success(pool: SQLitePool, task_id: str) -> None:
@@ -103,7 +110,7 @@ async def pick_tasks_to_poll(pool: SQLitePool, *, deliver_to: str, limit: int = 
         str(deliver_to or ""),
         int(limit),
     )
-    return [dict(r) for r in rows]
+    return [_with_item_alias(dict(r)) for r in rows]
 
 
 async def cd2_pick_tasks_to_poll(pool: SQLitePool, *, limit: int = 50) -> list[dict[str, Any]]:
@@ -228,7 +235,7 @@ async def mark_delivery_failed(
     attempts.append(
         {
             "ts": utc_now_iso_z(timespec="seconds"),
-            "item_id": str(task.get("item_id") or ""),
+            "article_id": str(task.get("article_id") or task.get("item_id") or ""),
             "result": "failed",
             "error": str(error or "")[:500],
         }
@@ -264,19 +271,24 @@ async def mark_delivery_failed(
 
     while next_idx < len(candidates):
         cand = candidates[next_idx] or {}
-        new_item_id = str(cand.get("item_id") or "")
+        new_article_id = str(cand.get("article_id") or cand.get("item_id") or "")
         new_magnet = str(cand.get("magnet") or "")
-        if not new_item_id or not new_magnet:
+        if not new_article_id or not new_magnet:
+            next_idx += 1
+            continue
+        try:
+            new_article_id_int = int(new_article_id)
+        except Exception:
             next_idx += 1
             continue
 
         exists = await pool.fetchone_optional(
             """
             SELECT 1 FROM crawler.crawler_delivery_tasks
-            WHERE item_id=$1 AND deliver_to=$2 AND save_path=$3 AND id<>$4
+            WHERE article_id=$1 AND deliver_to=$2 AND save_path=$3 AND id<>$4
             LIMIT 1
             """,
-            new_item_id,
+            new_article_id_int,
             deliver_to,
             save_path,
             task_id,
@@ -297,7 +309,7 @@ async def mark_delivery_failed(
                 locked_at=NULL,
                 lock_owner=NULL,
                 last_error=$2,
-                item_id=$3,
+                article_id=$3,
                 magnet=$4,
                 meta=$5::jsonb,
                 updated_at=now()
@@ -305,7 +317,7 @@ async def mark_delivery_failed(
             """,
             task_id,
             f"{error} | fallback_to_{next_idx}",
-            new_item_id,
+            new_article_id_int,
             new_magnet,
             json.dumps(meta, ensure_ascii=False),
         )

@@ -42,12 +42,12 @@ async def home_json(
     where_clauses: list[str] = []
     params: list[Any] = []
     if range == "24h":
-        where_clauses.append("create_time >= datetime('now', '-24 hours')")
+        where_clauses.append("created_at >= datetime('now', '-24 hours')")
     elif range == "7d":
-        where_clauses.append("create_time >= datetime('now', '-7 days')")
+        where_clauses.append("created_at >= datetime('now', '-7 days')")
     if source:
         params.append(source)
-        where_clauses.append(f"website = ${len(params)}")
+        where_clauses.append(f"source = ${len(params)}")
     where = ("WHERE " + " AND ".join(where_clauses)) if where_clauses else ""
 
     t0 = utc_now()

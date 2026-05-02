@@ -1,0 +1,221 @@
+from __future__ import annotations
+
+import sqlite3
+from pathlib import Path
+
+import pytest
+
+from tools.migrate_nsfw_sqlite_v2 import migrate_nsfw_sqlite_v2
+
+
+def _create_nsfw_db(path: Path, rows: list[tuple[object, ...]]) -> None:
+    conn = sqlite3.connect(path)
+    conn.execute(
+        """
+        CREATE TABLE nsfw (
+          tid INTEGER,
+          number TEXT,
+          title TEXT,
+          publish_date TEXT,
+          magnet TEXT,
+          preview_images TEXT,
+          detail_url TEXT,
+          size INTEGER,
+          section TEXT,
+          category TEXT,
+          website TEXT,
+          create_time TEXT,
+          update_time TEXT,
+          sub_type TEXT,
+          emby INTEGER
+        )
+        """
+    )
+    conn.executemany(
+        """
+        INSERT INTO nsfw (
+          tid, number, title, publish_date, magnet, preview_images, detail_url,
+          size, section, category, website, create_time, update_time, sub_type, emby
+        ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+        """,
+        rows,
+    )
+    conn.commit()
+    conn.close()
+
+
+def test_migration_preserves_legacy_tid_and_generates_article_id(tmp_path: Path) -> None:
+    nsfw = tmp_path / "nsfw.db"
+    public = tmp_path / "public.db"
+    crawler = tmp_path / "crawler.db"
+    backup_dir = tmp_path / "backups"
+    _create_nsfw_db(
+        nsfw,
+        [
+            (
+                100,
+                "ABC-001",
+                "Title A",
+                "2026-01-01",
+                "magnet:?xt=urn:btih:0123456789abcdef0123456789abcdef01234567",
+                "https://img/a.jpg",
+                "https://example/a",
+                1024,
+                "Section",
+                "Category",
+                "sehuatang",
+                "2026-01-02 03:04:05",
+                "2026-01-03 03:04:05",
+                "movie",
+                1,
+            ),
+            (
+                101,
+                "ABC-002",
+                "Title B",
+                "2026-01-02",
+                "magnet:?xt=urn:btih:fedcba9876543210fedcba9876543210fedcba98",
+                '["https://img/b.jpg"]',
+                "https://example/b",
+                2048,
+                "Section",
+                "Category",
+                "sehuatang",
+                "2026-01-04 03:04:05",
+                "2026-01-05 03:04:05",
+                "movie",
+                0,
+            ),
+        ],
+    )
+
+    report = migrate_nsfw_sqlite_v2(
+        nsfw_db=nsfw,
+        public_db=public,
+        crawler_db=crawler,
+        backup_dir=backup_dir,
+        apply=True,
+    )
+    assert report.source_rows == 2
+    assert report.article_rows == 2
+
+    conn = sqlite3.connect(public)
+    conn.row_factory = sqlite3.Row
+    rows = conn.execute("SELECT id, tid, source, title, magnet_hash FROM article ORDER BY id").fetchall()
+    assert [row["id"] for row in rows] == [1, 2]
+    assert [row["tid"] for row in rows] == [100, 101]
+    assert rows[0]["source"] == "sehuatang"
+    assert rows[0]["magnet_hash"] == "0123456789abcdef0123456789abcdef01234567"
+
+    flags = conn.execute("SELECT article_id, emby FROM article_flags ORDER BY article_id").fetchall()
+    assert [(row["article_id"], row["emby"]) for row in flags] == [(1, 1), (2, 0)]
+
+    meta = conn.execute("SELECT raw FROM article_meta WHERE article_id=1").fetchone()["raw"]
+    assert '"legacy_tid": 100' in meta
+    assert '"legacy_website": "sehuatang"' in meta
+    conn.close()
+
+
+def test_migration_rejects_duplicate_detail_url(tmp_path: Path) -> None:
+    nsfw = tmp_path / "nsfw.db"
+    _create_nsfw_db(
+        nsfw,
+        [
+            (
+                1,
+                "N1",
+                "A",
+                "2026-01-01",
+                "magnet:a",
+                "",
+                "https://dup",
+                1,
+                "S",
+                "C",
+                "sehuatang",
+                "2026-01-01",
+                "2026-01-01",
+                "movie",
+                0,
+            ),
+            (
+                2,
+                "N2",
+                "B",
+                "2026-01-02",
+                "magnet:b",
+                "",
+                "https://dup",
+                1,
+                "S",
+                "C",
+                "sehuatang",
+                "2026-01-02",
+                "2026-01-02",
+                "movie",
+                0,
+            ),
+        ],
+    )
+
+    with pytest.raises(ValueError, match="duplicate_detail_url"):
+        migrate_nsfw_sqlite_v2(
+            nsfw_db=nsfw,
+            public_db=tmp_path / "public.db",
+            crawler_db=tmp_path / "crawler.db",
+            backup_dir=tmp_path / "backups",
+            dry_run=True,
+        )
+
+
+def test_migration_allows_duplicate_source_magnet(tmp_path: Path) -> None:
+    nsfw = tmp_path / "nsfw.db"
+    _create_nsfw_db(
+        nsfw,
+        [
+            (
+                1,
+                "N1",
+                "A",
+                "2026-01-01",
+                "magnet:same",
+                "",
+                "https://a",
+                1,
+                "S",
+                "C",
+                "sehuatang",
+                "2026-01-01",
+                "2026-01-01",
+                "movie",
+                0,
+            ),
+            (
+                2,
+                "N2",
+                "B",
+                "2026-01-02",
+                "magnet:same",
+                "",
+                "https://b",
+                1,
+                "S",
+                "C",
+                "sehuatang",
+                "2026-01-02",
+                "2026-01-02",
+                "movie",
+                0,
+            ),
+        ],
+    )
+
+    report = migrate_nsfw_sqlite_v2(
+        nsfw_db=nsfw,
+        public_db=tmp_path / "public.db",
+        crawler_db=tmp_path / "crawler.db",
+        backup_dir=tmp_path / "backups",
+        dry_run=True,
+    )
+    assert report.source_rows == 2
+    assert report.duplicate_source_magnet_groups == 1

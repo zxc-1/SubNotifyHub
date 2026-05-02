@@ -25,8 +25,8 @@ from services.crawler.handler_context import CrawlerHandlerContext, ensure_respo
 biz = get_biz_logger(__name__)
 
 
-# UI 图表 daily 字段名 → public.article.website 取值
-_WEBSITE_TO_KEY = {
+# UI 图表 daily 字段名 → public.article.source 取值
+_SOURCE_TO_KEY = {
     "sehuatang": "sht",
     "t66y": "t66y",
     "x1080x": "x1080x",
@@ -100,21 +100,21 @@ class CrawlerDashboardService:
         sections: list[dict[str, Any]] = []
         rhythm: list[int] = [0] * (24 if rng == "day" else buckets)
 
-        # ---- daily 抓取量（按 website 分桶）-----------------------------
+        # ---- daily 抓取量（按 source 分桶）------------------------------
         try:
             # 用 julianday 算自当前时间的天数差，便于按 bucket_days 桶化（SQLite 兼容）
             rows = await pool.fetchall(
                 f"""
                 SELECT
                     CAST(
-                        (julianday('now') - julianday(create_time)) / {bucket_days}
+                        (julianday('now') - julianday(created_at)) / {bucket_days}
                         AS INTEGER
                     ) AS bucket_idx,
-                    website,
+                    source,
                     COUNT(*)::int AS c
                 FROM public.article
-                WHERE create_time >= datetime('now', '-{total_days} days')
-                  AND create_time < datetime('now', '+1 second')
+                WHERE created_at >= datetime('now', '-{total_days} days')
+                  AND created_at < datetime('now', '+1 second')
                 GROUP BY 1, 2
                 """
             )
@@ -122,7 +122,7 @@ class CrawlerDashboardService:
                 idx = int(r.get("bucket_idx") or 0)
                 if idx < 0 or idx >= buckets:
                     continue
-                key = _WEBSITE_TO_KEY.get(str(r.get("website") or "").strip())
+                key = _SOURCE_TO_KEY.get(str(r.get("source") or "").strip())
                 if key is None:
                     continue
                 # daily[0] 是最旧桶，daily[-1] 是最新桶；查询里 bucket_idx=0 是最新（距离当前 0~bucket_days 天）
@@ -139,7 +139,7 @@ class CrawlerDashboardService:
                 SELECT COALESCE(NULLIF(section,''), NULLIF(category,''), '其他') AS name,
                        COUNT(*)::int AS count
                 FROM public.article
-                WHERE create_time >= datetime('now', '-{total_days} days')
+                WHERE created_at >= datetime('now', '-{total_days} days')
                 GROUP BY 1
                 ORDER BY count DESC
                 LIMIT 20
@@ -154,10 +154,10 @@ class CrawlerDashboardService:
             try:
                 rows = await pool.fetchall(
                     """
-                    SELECT CAST(strftime('%H', create_time) AS INTEGER) AS h,
+                    SELECT CAST(strftime('%H', created_at) AS INTEGER) AS h,
                            COUNT(*)::int AS c
                     FROM public.article
-                    WHERE create_time >= datetime('now', '-1 day')
+                    WHERE created_at >= datetime('now', '-1 day')
                     GROUP BY 1
                     """
                 )

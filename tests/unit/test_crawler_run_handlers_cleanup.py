@@ -10,7 +10,7 @@ from services.crawler.handler_context import CrawlerHandlerContext
 from services.crawler.run_handlers import CrawlerRunService
 from services.crawler.usecases import _resp_ok
 
-DELETE_OLD_ARTICLES_SQL = "DELETE FROM public.article WHERE create_time < datetime('now', '-' || $1 || ' days')"
+DELETE_OLD_ARTICLES_SQL = "DELETE FROM public.article WHERE created_at < datetime('now', '-' || $1 || ' days')"
 
 
 class FakePool:

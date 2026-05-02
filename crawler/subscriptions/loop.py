@@ -12,7 +12,7 @@ from crawler import config as crawler_config
 from crawler.db.sqlite import SQLitePool
 from crawler.scheduler.cron import next_run_after
 from crawler.subscriptions.store import (
-    enqueue_delivery_for_item,
+    enqueue_delivery_for_article,
     find_items_for_rule,
     list_enabled_rule_subscriptions,
     update_last_seen,
@@ -282,6 +282,7 @@ async def emit_delivery_tasks(
             "group_key": group_key,
             "candidates": [
                 {
+                    "article_id": str(item.get("id")),
                     "item_id": str(item.get("id")),
                     "magnet": str(item.get("magnet") or ""),
                     "score": float(score),
@@ -295,9 +296,9 @@ async def emit_delivery_tasks(
         }
         for target in prepared_rule["targets"]:
             save_path = str(prepared_rule["save_paths"].get(target) or prepared_rule["save_path"] or "").strip()
-            inserted = await enqueue_delivery_for_item(
+            inserted = await enqueue_delivery_for_article(
                 pool,
-                item_id=str(best_item.get("id")),
+                article_id=str(best_item.get("id")),
                 subscription_id=prepared_rule["sub_id"],
                 scan_id=scan_id,
                 deliver_to=target,

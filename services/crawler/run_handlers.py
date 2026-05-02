@@ -87,7 +87,7 @@ def _build_test_cd2_config(*, cfg: dict[str, Any] | None, current_cfg: Any, cd2_
 
 
 async def _delete_old_articles(*, pool: Any, days: int) -> None:
-    await pool.execute("DELETE FROM public.article WHERE create_time < datetime('now', '-' || $1 || ' days')", days)
+    await pool.execute("DELETE FROM public.article WHERE created_at < datetime('now', '-' || $1 || ' days')", days)
 
 
 async def _probe_pool(*, pool: Any) -> None:

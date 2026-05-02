@@ -77,24 +77,23 @@ async def _search_items(pool, q: str, *, page: int = 0, recent_hours: int | None
     page = max(0, int(page or 0))
     offset = page * _PAGE_SIZE
 
-    # numeric tid shortcut
-    tid = None
+    article_id = None
     if qq.isdigit():
         try:
-            tid = int(qq)
+            article_id = int(qq)
         except Exception:
-            tid = None
+            article_id = None
 
     time_filter_sql = ""
     args: List[Any] = []
     if recent_hours is not None and recent_hours > 0:
-        time_filter_sql = "AND a.create_time >= now() - ($1::int * interval '1 hour')"
+        time_filter_sql = "AND a.created_at >= now() - ($1::int * interval '1 hour')"
         args.append(int(recent_hours))
 
     # Where clause
-    if tid is not None:
-        where = "a.tid = $2::bigint" if args else "a.tid = $1::bigint"
-        args.append(tid)
+    if article_id is not None:
+        where = "a.id = $2::bigint" if args else "a.id = $1::bigint"
+        args.append(article_id)
     elif qq:
         where = "a.title ILIKE $2" if args else "a.title ILIKE $1"
         args.append(f"%{qq}%")
@@ -113,18 +112,20 @@ async def _search_items(pool, q: str, *, page: int = 0, recent_hours: int | None
 
     sql = f"""
     SELECT
-      a.tid::text AS item_id,
+      a.id::text AS item_id,
+      a.id AS article_id,
+      a.tid,
       a.title,
-      a.website AS source,
+      a.source AS source,
       a.section,
       a.category,
-      a.create_time AS created_at,
-      a.file_size,
+      a.created_at AS created_at,
+      a.size AS file_size,
       a.detail_url
     FROM public.article a
     WHERE {where}
       {time_filter_sql}
-    ORDER BY a.create_time DESC NULLS LAST, a.tid DESC
+    ORDER BY a.created_at DESC NULLS LAST, a.id DESC
     LIMIT ${limit_idx} OFFSET ${offset_idx}
     """.strip()
 
@@ -133,25 +134,27 @@ async def _search_items(pool, q: str, *, page: int = 0, recent_hours: int | None
 
 async def _get_item(pool, item_id: str) -> Optional[Dict[str, Any]]:
     try:
-        tid = int(str(item_id or "").strip())
+        article_id = int(str(item_id or "").strip())
     except Exception:
         return None
 
     sql = """
     SELECT
-      a.tid::text AS item_id,
+      a.id::text AS item_id,
+      a.id AS article_id,
+      a.tid,
       a.title,
-      a.website AS source,
+      a.source AS source,
       a.section,
       a.category,
-      a.create_time AS created_at,
-      a.file_size,
+      a.created_at AS created_at,
+      a.size AS file_size,
       a.detail_url,
       a.magnet
     FROM public.article a
-    WHERE a.tid = $1::bigint
+    WHERE a.id = $1::bigint
     """.strip()
-    return await pool.fetchone_optional(sql, tid)
+    return await pool.fetchone_optional(sql, article_id)
 
 
 async def _get_delivery_tasks(pool, item_id: str) -> List[Dict[str, Any]]:
@@ -163,12 +166,12 @@ async def _get_delivery_tasks(pool, item_id: str) -> List[Dict[str, Any]]:
       updated_at,
       last_error
     FROM crawler.crawler_delivery_tasks
-    WHERE item_id = $1::text
+    WHERE article_id = $1
     ORDER BY updated_at DESC NULLS LAST, created_at DESC NULLS LAST
     LIMIT 5
     """.strip()
     try:
-        return await pool.fetchall(sql, str(item_id))
+        return await pool.fetchall(sql, int(str(item_id)))
     except Exception:
         return []
 
@@ -188,7 +191,7 @@ def _fmt_tasks_brief(tasks: List[Dict[str, Any]]) -> str:
 
 async def _enqueue_delivery(pool, *, item: Dict[str, Any], deliver_to: str) -> Tuple[bool, str]:
     from crawler.config import load_crawler_config
-    from crawler.subscriptions.store import enqueue_delivery_for_item
+    from crawler.subscriptions.store import enqueue_delivery_for_article
 
     cfg = load_crawler_config()
     e115, ecd2 = _enabled_targets_from_cfg(cfg)
@@ -215,9 +218,9 @@ async def _enqueue_delivery(pool, *, item: Dict[str, Any], deliver_to: str) -> T
         return False, "该条目没有磁力链接，无法投递"
 
     notify_enabled = bool(getattr(cfg, "deliver_notify_enabled", True))
-    await enqueue_delivery_for_item(
+    await enqueue_delivery_for_article(
         pool,
-        item_id=str(item.get("item_id") or ""),
+        article_id=str(item.get("article_id") or item.get("item_id") or ""),
         magnet=magnet,
         deliver_to=deliver_to,
         save_path=str(save_path),
@@ -248,7 +251,9 @@ def _build_search_text(q: str, items: List[Dict[str, Any]], *, page: int, recent
         ctime = _fmt_ts(it.get("created_at"))
         t = str(it.get("title") or "-")
         lines.append(f"{i}. [{src}/{sec}] {t}")
-        lines.append(f"   tid={iid} · {ctime}")
+        legacy_tid = str(it.get("tid") or "").strip()
+        tid_note = f" · tid={legacy_tid}" if legacy_tid else ""
+        lines.append(f"   id={iid}{tid_note} · {ctime}")
 
     lines.append("")
     lines.append("说明：点【详情】查看磁力/投递按钮；或直接 /cdeliver tid 115|cd2")
@@ -343,7 +348,7 @@ async def _show_item(
         await tg_edit_message_kb(
             chat_id,
             message_id,
-            f"⚠️ 未找到条目：tid={item_id}",
+            f"⚠️ 未找到条目：id={item_id}",
             reply_markup=_kb([[{"text": "⬅️ 返回", "callback_data": cb}]]),
         )
         return
@@ -360,7 +365,9 @@ async def _show_item(
     magnet = str(it.get("magnet") or "").strip()
 
     lines: List[str] = []
-    lines.append(f"📄 条目详情 tid={it.get('item_id')}")
+    legacy_tid = str(it.get("tid") or "").strip()
+    title_id = f"id={it.get('item_id')}" + (f" · tid={legacy_tid}" if legacy_tid else "")
+    lines.append(f"📄 条目详情 {title_id}")
     lines.append(f"{title}")
     lines.append("")
     lines.append(f"来源：{src} / {sec} / {cat}")
@@ -493,7 +500,7 @@ async def handle_cmd_cdeliver(chat_id: int, user_id: int, chat_type: str, text: 
         pool = await _get_pool()
         it = await _get_item(pool, tid)
         if not it:
-            await tg_send_message(chat_id, f"⚠️ 未找到条目：tid={tid}")
+            await tg_send_message(chat_id, f"⚠️ 未找到条目：id={tid}")
             return
 
         ok, msg = await _enqueue_delivery(pool, item=it, deliver_to=deliver_to)
@@ -621,7 +628,7 @@ async def process_crawler_callback(cb: Dict[str, Any]) -> None:
             pool = await _get_pool()
             it = await _get_item(pool, iid)
             if not it:
-                await tg_send_message(chat_id, f"⚠️ 未找到条目：tid={iid}")
+                await tg_send_message(chat_id, f"⚠️ 未找到条目：id={iid}")
                 return
             ok, msg2 = await _enqueue_delivery(pool, item=it, deliver_to=deliver_to)
             await tg_send_message(chat_id, ("✅ " if ok else "❌ ") + msg2)

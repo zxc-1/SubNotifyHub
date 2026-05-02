@@ -9,7 +9,7 @@ from crawler.service_runtime import delivery_backoff_seconds, extract_115_task_i
 
 async def fetch_item_title(*, pool: Any, item_id: object, label: str, logger: Any) -> str:
     try:
-        tid = int(str(item_id))
+        article_id = int(str(item_id))
     except Exception as exc:
         logger.warn(
             f"⚠️ {label} 轮询读取标题失败：条目 ID 不是有效整数，已回退为空标题，请检查 article/item_id 来源字段。",
@@ -20,17 +20,21 @@ async def fetch_item_title(*, pool: Any, item_id: object, label: str, logger: An
         )
         return ""
     try:
-        row = await pool.fetchrow("SELECT title FROM public.article WHERE tid=$1", tid)
+        row = await pool.fetchrow("SELECT title FROM public.article WHERE id=$1", article_id)
         return str(row.get("title") or "").strip() if row else ""
     except Exception as exc:
         logger.warn(
             f"⚠️ {label} 轮询查询条目标题失败：已回退为空标题继续处理，请检查数据库连接和 article 表结构。",
-            条目ID=str(tid),
+            条目ID=str(article_id),
             影响="任务状态仍会继续轮询，但通知和日志中的标题字段可能为空。",
             建议="请检查数据库连接、article 表结构和 SQL 执行结果。",
             exc=exc,
         )
         return ""
+
+
+def _task_article_id(task: dict[str, Any]) -> object:
+    return task.get("article_id") or task.get("item_id")
 
 
 async def handle_cd2_terminal_status(
@@ -44,11 +48,12 @@ async def handle_cd2_terminal_status(
     error_text: str,
     logger: Any,
 ) -> None:
-    title = await fetch_item_title(pool=pool, item_id=task.get("item_id"), label="CD2", logger=logger)
+    article_id = _task_article_id(task)
+    title = await fetch_item_title(pool=pool, item_id=article_id, label="CD2", logger=logger)
     if remote_status == "success":
         logger.ok(
             "✅ CD2 下载完成",
-            item_id=str(task.get("item_id") or ""),
+            item_id=str(article_id or ""),
             task_id=str(task.get("id") or ""),
             remote_task_id=remote_task_id,
             save_path=str(task.get("save_path") or ""),
@@ -58,7 +63,7 @@ async def handle_cd2_terminal_status(
     else:
         logger.fail(
             "🧨 CD2 下载失败：详情见字段。建议：请查看错误堆栈与日志字段中的关键参数，修复后重试或回滚变更。",
-            item_id=str(task.get("item_id") or ""),
+            item_id=str(article_id or ""),
             task_id=str(task.get("id") or ""),
             remote_task_id=remote_task_id,
             save_path=str(task.get("save_path") or ""),
@@ -156,10 +161,11 @@ async def handle_115_missing_task(*, pool: Any, cfg: Any, task: dict[str, Any], 
             remote_error_msg=f"115_task_not_found(btih={btih})",
             terminal=True,
         )
-        title = await fetch_item_title(pool=pool, item_id=task.get("item_id"), label="115", logger=logger)
+        article_id = _task_article_id(task)
+        title = await fetch_item_title(pool=pool, item_id=article_id, label="115", logger=logger)
         logger.fail(
             "🧨 115 投递失败（任务未找到）：详情见字段。建议：请查看错误堆栈与日志字段中的关键参数，修复后重试或回滚变更。",
-            item_id=str(task.get("item_id") or ""),
+            item_id=str(article_id or ""),
             task_id=task_id,
             btih=(btih[:12] + "…" if btih else ""),
         )
@@ -193,12 +199,13 @@ async def handle_115_terminal_status(
     error_text: str,
     logger: Any,
 ) -> None:
-    title = await fetch_item_title(pool=pool, item_id=task.get("item_id"), label="115", logger=logger)
+    article_id = _task_article_id(task)
+    title = await fetch_item_title(pool=pool, item_id=article_id, label="115", logger=logger)
     short_hash = btih[:12] + "…" if btih else ""
     if remote_status == "success":
         logger.ok(
             "✅ 115 下载完成",
-            item_id=str(task.get("item_id") or ""),
+            item_id=str(article_id or ""),
             task_id=str(task.get("id") or ""),
             btih=short_hash,
             progress=progress,
@@ -207,7 +214,7 @@ async def handle_115_terminal_status(
     else:
         logger.fail(
             "🧨 115 下载失败：详情见字段。建议：请查看错误堆栈与日志字段中的关键参数，修复后重试或回滚变更。",
-            item_id=str(task.get("item_id") or ""),
+            item_id=str(article_id or ""),
             task_id=str(task.get("id") or ""),
             btih=short_hash,
             progress=progress,

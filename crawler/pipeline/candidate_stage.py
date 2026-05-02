@@ -47,7 +47,7 @@ def _build_candidate_record(cand: Candidate, context: DiscoverJobContext) -> dic
     fetch_meta = job_persist_flow.extract_fetch_meta(meta)
     title = str(meta.get("title") or meta.get("name") or meta.get("subject") or cand.external_id or "").strip() or str(cand.external_id or "")
     publish_date = meta.get("publish_date") or meta.get("date") or None
-    website = str(meta.get("website") or context.job.source or "").strip() or None
+    source = str(meta.get("website") or meta.get("source") or context.job.source or "").strip() or None
     section = str(meta.get("section") or "").strip() or None
     category = str(meta.get("category") or "").strip() or None
     previews = meta.get("preview_urls") if isinstance(meta.get("preview_urls"), list) else None
@@ -66,13 +66,13 @@ def _build_candidate_record(cand: Candidate, context: DiscoverJobContext) -> dic
         "fetch_meta": fetch_meta,
         "title": title,
         "publish_date": publish_date,
-        "website": website,
+        "source": source,
         "section": section,
         "category": category,
         "preview_images": preview_images,
         "dkey": job_persist_flow.build_discovered_key(
             detail_url=detail_url,
-            website=website,
+            source=source,
             external_id=external_id,
             title=title,
             publish_date=publish_date,
@@ -98,7 +98,7 @@ async def _upsert_candidate_stage(
     record: dict[str, Any],
     *,
     status: str,
-    tid: int | None = None,
+    article_id: int | None = None,
     last_error: str | None = None,
     fetch_meta: dict[str, Any] | None = None,
     include_candidate_meta: bool = True,
@@ -111,7 +111,7 @@ async def _upsert_candidate_stage(
         external_id=record["external_id"],
         title=record["title"],
         publish_date=record["publish_date"],
-        website=record["website"],
+        source=record["source"],
         section=record["section"],
         category=record["category"],
         preview_images=record["preview_images"] if use_record_preview else None,
@@ -122,7 +122,7 @@ async def _upsert_candidate_stage(
             include_candidate_meta=include_candidate_meta,
         ),
         status=status,
-        tid=tid,
+        article_id=article_id,
         last_error=last_error,
     )
 
@@ -192,7 +192,7 @@ async def _materialize_candidate(context: DiscoverJobContext, record: dict[str, 
 
         biz.step("下载封面（如有）并写入数据库")
         await job_persist_flow.download_cover_if_needed(context.ctx, item)
-        tid_str = await upsert_item(context.pool, item)
+        article_id_str = await upsert_item(context.pool, item)
 
         try:
             materialized_fetch_meta = job_persist_flow.extract_fetch_meta(item.raw if isinstance(item.raw, dict) else {}) or record["fetch_meta"]
@@ -200,12 +200,12 @@ async def _materialize_candidate(context: DiscoverJobContext, record: dict[str, 
                 context,
                 record,
                 status="materialized",
-                tid=int(tid_str),
+                article_id=int(article_id_str),
                 fetch_meta=materialized_fetch_meta,
             )
         except Exception as exc:
             suppress(site="crawler/run_job:mark_materialized", exc=exc, logger=biz, fallback=None)
-        return tid_str
+        return article_id_str
 
 
 async def _handle_candidate_failure(

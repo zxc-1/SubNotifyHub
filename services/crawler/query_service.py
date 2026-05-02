@@ -125,8 +125,10 @@ class CrawlerQueryService:
         row = await pool.fetchone_optional(
             """
             SELECT
-                a.tid::text              AS id,
-                a.tid::text              AS item_id,
+                a.id::text               AS id,
+                a.id                     AS article_id,
+                a.id::text               AS item_id,
+                a.tid                    AS tid,
                 a.title                  AS title,
                 a.publish_date           AS publish_date,
                 a.publish_date           AS publish_time,
@@ -136,13 +138,13 @@ class CrawlerQueryService:
                 a.size                   AS size,
                 a.section                AS section,
                 a.category               AS category,
-                a.website                AS source,
-                a.create_time            AS created_at,
-                a.update_time            AS updated_at,
+                a.source                 AS source,
+                a.created_at             AS created_at,
+                a.updated_at             AS updated_at,
                 COALESCE(m.raw, '{}'::jsonb) AS raw
             FROM public.article a
-            LEFT JOIN public.article_meta m ON m.tid = a.tid
-            WHERE a.tid=$1::bigint
+            LEFT JOIN public.article_meta m ON m.article_id = a.id
+            WHERE a.id=$1::bigint
             """,
             item_id_int,
         )
@@ -163,7 +165,8 @@ class CrawlerQueryService:
                 tasks = await pool.fetchall(
                     """
                     SELECT
-                        id, subscription_id, item_id, deliver_to, magnet, save_path,
+                        id, subscription_id, article_id, article_id::text AS item_id,
+                        deliver_to, magnet, save_path,
                         status, attempt, max_attempt, run_after, last_error, meta,
                         remote_kind, remote_backend, remote_task_id, remote_status, remote_progress,
                         remote_error_code, remote_error_msg, result_paths,
@@ -171,11 +174,11 @@ class CrawlerQueryService:
                         notified_at, notify_success, notify_failed,
                         created_at, updated_at
                     FROM crawler.crawler_delivery_tasks
-                    WHERE item_id=$1::text
+                    WHERE article_id=$1
                     ORDER BY COALESCE(updated_at, created_at) DESC, created_at DESC
                     LIMIT 50
                     """,
-                    str(item_id_int),
+                    item_id_int,
                 )
             except Exception as e:
                 self.logger.warn(
@@ -236,7 +239,8 @@ class CrawlerQueryService:
         where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
 
         sql = f"""
-        SELECT id, subscription_id, scan_id, item_id, deliver_to, magnet, save_path,
+        SELECT id, subscription_id, scan_id, article_id, article_id::text AS item_id,
+               deliver_to, magnet, save_path,
                status, attempt, max_attempt, run_after, last_error, meta,
                remote_kind, remote_backend, remote_task_id, remote_status, remote_progress,
                remote_error_code, remote_error_msg, result_paths,

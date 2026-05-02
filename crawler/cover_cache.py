@@ -281,7 +281,7 @@ async def get_or_build_cover(
     """Return cached cover path.
 
     方案B + 全对齐：不依赖 crawler.crawler_items。
-    - item_id 为 public.article.tid（bigint），支持传入 str/int
+    - item_id 为 public.article.id，支持传入 str/int
     - cover_url 从 public.article.preview_images 推导（JSON 数组/逗号/空格分隔 best-effort）
     - 缓存文件仍然落到 COVER_CACHE_DIR（不写回数据库）
     """
@@ -291,9 +291,9 @@ async def get_or_build_cover(
     w = max(64, min(2000, w))
     h = max(64, min(2000, h))
 
-    # normalize id: DB uses bigint tid; accept str/int from API
+    # normalize id: DB uses article.id; accept str/int from API
     try:
-        tid = int(str(item_id).strip())
+        article_id = int(str(item_id).strip())
     except Exception:
         p = placeholder_path(static_dir)
         return CoverResult(path=p, relpath="", mime=mime_for_path(p))
@@ -302,9 +302,9 @@ async def get_or_build_cover(
         """
         SELECT detail_url, preview_images
         FROM public.article
-        WHERE tid = $1::bigint
+        WHERE id = $1::bigint
         """,
-        tid,
+        article_id,
     )
     if not row:
         p = placeholder_path(static_dir)

@@ -43,13 +43,14 @@ def test_sqlite_home_and_items_endpoints_regression(tmp_path) -> None:
         await pool.execute(
             """
             INSERT INTO public.article
-              (tid, title, publish_date, magnet, preview_images, detail_url, size,
-               section, category, website, create_time, update_time, sub_type, number)
+              (tid, source, title, publish_date, magnet, preview_images, detail_url, size,
+               section, category, created_at, updated_at, sub_type, number)
             VALUES
-              ($1, $2, $3, $4, $5, $6, $7,
-               $8, $9, $10, now(), now(), $11, $12)
+              ($1, $2, $3, $4, $5, $6, $7, $8,
+               $9, $10, now(), now(), $11, $12)
             """,
             101,
+            "sehuatang",
             "片源 A",
             "2026-03-14",
             "magnet:?xt=urn:btih:aaa",
@@ -58,20 +59,20 @@ def test_sqlite_home_and_items_endpoints_regression(tmp_path) -> None:
             1024,
             "国产原创",
             "国产原创",
-            "sehuatang",
             "movie",
-            1,
+            "1",
         )
         await pool.execute(
             """
             INSERT INTO public.article
-              (tid, title, publish_date, magnet, preview_images, detail_url, size,
-               section, category, website, create_time, update_time, sub_type, number)
+              (tid, source, title, publish_date, magnet, preview_images, detail_url, size,
+               section, category, created_at, updated_at, sub_type, number)
             VALUES
-              ($1, $2, $3, $4, $5, $6, $7,
-               $8, $9, $10, now(), now(), $11, $12)
+              ($1, $2, $3, $4, $5, $6, $7, $8,
+               $9, $10, now(), now(), $11, $12)
             """,
             102,
+            "t66y",
             "片源 B",
             "2026-03-14",
             "magnet:?xt=urn:btih:bbb",
@@ -80,19 +81,18 @@ def test_sqlite_home_and_items_endpoints_regression(tmp_path) -> None:
             2048,
             "高清中文字幕",
             "高清中文字幕",
-            "t66y",
             "movie",
-            2,
+            "2",
         )
         await pool.execute(
             """
             INSERT INTO crawler.crawler_delivery_tasks
-              (id, item_id, deliver_to, magnet, save_path, status, run_after, created_at, updated_at)
+              (id, article_id, deliver_to, magnet, save_path, status, run_after, created_at, updated_at)
             VALUES
               ($1, $2, $3, $4, $5, $6, now(), now(), now())
             """,
             "task-101",
-            "101",
+            1,
             "cd2",
             "magnet:?xt=urn:btih:aaa",
             "/downloads",
@@ -118,8 +118,9 @@ def test_sqlite_home_and_items_endpoints_regression(tmp_path) -> None:
             body = _unwrap_success(r.json())
             rows = body.get("data") or []
             assert len(rows) >= 2
-            row101 = next((x for x in rows if str(x.get("id")) == "101"), None)
+            row101 = next((x for x in rows if str(x.get("id")) == "1"), None)
             assert row101 is not None
+            assert str(row101.get("tid")) == "101"
             assert str(row101.get("status")) == "delivered"
             assert str(row101.get("source")) == "sehuatang"
             assert str(row101.get("cover_url")) == "https://img.example/a.jpg"
@@ -134,13 +135,14 @@ def test_cd2_webhook_updates_sqlite_delivery_task(monkeypatch, tmp_path) -> None
         await pool.execute(
             """
             INSERT INTO public.article
-              (tid, title, publish_date, magnet, preview_images, detail_url, size,
-               section, category, website, create_time, update_time, sub_type, number)
+              (tid, source, title, publish_date, magnet, preview_images, detail_url, size,
+               section, category, created_at, updated_at, sub_type, number)
             VALUES
-              ($1, $2, $3, $4, $5, $6, $7,
-               $8, $9, $10, now(), now(), $11, $12)
+              ($1, $2, $3, $4, $5, $6, $7, $8,
+               $9, $10, now(), now(), $11, $12)
             """,
             301,
+            "sehuatang",
             "Webhook 测试条目",
             "2026-03-14",
             "magnet:?xt=urn:btih:ccc",
@@ -149,19 +151,18 @@ def test_cd2_webhook_updates_sqlite_delivery_task(monkeypatch, tmp_path) -> None
             4096,
             "国产原创",
             "国产原创",
-            "sehuatang",
             "movie",
-            3,
+            "3",
         )
         await pool.execute(
             """
             INSERT INTO crawler.crawler_delivery_tasks
-              (id, item_id, deliver_to, magnet, save_path, status, run_after, remote_task_id, created_at, updated_at)
+              (id, article_id, deliver_to, magnet, save_path, status, run_after, remote_task_id, created_at, updated_at)
             VALUES
               ($1, $2, 'cd2', $3, $4, 'submitted', now(), $5, now(), now())
             """,
             "task-cd2-1",
-            "301",
+            1,
             "magnet:?xt=urn:btih:ccc",
             "/downloads",
             "remote-301",

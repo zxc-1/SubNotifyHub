@@ -69,7 +69,7 @@ async def reap_stale_delivery_tasks(
       ORDER BY locked_at ASC
       LIMIT 200
     )
-    RETURNING id, deliver_to, item_id, attempt, max_attempt;
+    RETURNING id, deliver_to, article_id, article_id::text AS item_id, attempt, max_attempt;
     """
 
     rows = await pool.fetchall(sql, int(stale_after_s), int(reschedule_delay_s))

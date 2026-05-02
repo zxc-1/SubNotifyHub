@@ -270,7 +270,7 @@ async def test_schedule_detail_jobs_marks_missing_magnet_failure_via_public_cand
         "external_id": "101",
         "title": "候选 101",
         "publish_date": None,
-        "website": "demo",
+        "source": "demo",
         "section": "精品",
         "category": None,
         "preview_images": None,
