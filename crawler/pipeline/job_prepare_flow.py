@@ -78,7 +78,7 @@ async def prepare_detail_job(pool: SQLitePool, job: CrawlJob, ctx: dict[str, Any
     website = str(candidate_meta.get("website") or job.source or "").strip() or None
     discovered_key = job_persist_flow.build_discovered_key(
         detail_url=str(candidate.detail_url or "").strip() or None,
-        website=website,
+        source=website,
         external_id=str(candidate.external_id or "").strip() or None,
         title=title,
         publish_date=publish_date,

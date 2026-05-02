@@ -94,12 +94,12 @@ def _coerce_date(value: Any) -> date | None:
 def build_discovered_key(
     *,
     detail_url: str | None,
-    website: str | None,
+    source: str | None,
     external_id: str | None,
     title: str,
     publish_date: Any,
 ) -> str:
-    base = detail_url or f"{website or ''}|{external_id or ''}|{title}|{publish_date or ''}"
+    base = detail_url or f"{source or ''}|{external_id or ''}|{title}|{publish_date or ''}"
     return hashlib.sha1(base.encode("utf-8")).hexdigest()
 
 
@@ -158,14 +158,14 @@ async def ensure_discovered_table(pool: SQLitePool) -> None:
           external_id text,
           title text NOT NULL,
           publish_date date,
-          website text,
+          source text,
           section text,
           category text,
           preview_images text,
           raw jsonb NOT NULL DEFAULT '{}'::jsonb,
           status text NOT NULL DEFAULT 'discovered',
           last_error text,
-          tid bigint,
+          article_id bigint,
           discovered_at timestamptz NOT NULL DEFAULT now(),
           updated_at timestamptz NOT NULL DEFAULT now()
         )
@@ -183,21 +183,21 @@ async def upsert_discovered(
     external_id: str | None,
     title: str,
     publish_date: Any,
-    website: str | None,
+    source: str | None,
     section: str | None,
     category: str | None,
     preview_images: str | None,
     raw: dict[str, Any] | None,
     status: str,
-    tid: int | None = None,
+    article_id: int | None = None,
     last_error: str | None = None,
 ) -> None:
     publish_date = _coerce_date(publish_date)
     await pool.execute(
         """
         INSERT INTO crawler.discovered_items
-          (key, detail_url, external_id, title, publish_date, website, section, category,
-           preview_images, raw, status, last_error, tid, discovered_at, updated_at)
+          (key, detail_url, external_id, title, publish_date, source, section, category,
+           preview_images, raw, status, last_error, article_id, discovered_at, updated_at)
         VALUES
           ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::jsonb,$11,$12,$13, now(), now())
         ON CONFLICT (key) DO UPDATE SET
@@ -205,14 +205,14 @@ async def upsert_discovered(
           external_id = COALESCE(EXCLUDED.external_id, crawler.discovered_items.external_id),
           title = EXCLUDED.title,
           publish_date = COALESCE(EXCLUDED.publish_date, crawler.discovered_items.publish_date),
-          website = COALESCE(EXCLUDED.website, crawler.discovered_items.website),
+          source = COALESCE(EXCLUDED.source, crawler.discovered_items.source),
           section = COALESCE(NULLIF(EXCLUDED.section,''), crawler.discovered_items.section),
           category = COALESCE(NULLIF(EXCLUDED.category,''), crawler.discovered_items.category),
           preview_images = COALESCE(NULLIF(EXCLUDED.preview_images,''), crawler.discovered_items.preview_images),
           raw = json_patch(COALESCE(crawler.discovered_items.raw, '{}'), COALESCE(EXCLUDED.raw, '{}')),
           status = EXCLUDED.status,
           last_error = EXCLUDED.last_error,
-          tid = COALESCE(EXCLUDED.tid, crawler.discovered_items.tid),
+          article_id = COALESCE(EXCLUDED.article_id, crawler.discovered_items.article_id),
           updated_at = now()
         """,
         key,
@@ -220,14 +220,14 @@ async def upsert_discovered(
         external_id,
         title,
         publish_date,
-        website,
+        source,
         section,
         category,
         preview_images,
         raw or {},
         status,
         (last_error or None),
-        tid,
+        article_id,
     )
 
 

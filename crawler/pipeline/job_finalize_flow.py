@@ -19,7 +19,7 @@ def max_candidate_tid(candidates: list[Any]) -> int:
     return max_tid
 
 
-async def finalize_detail_job_success(context: DetailJobContext, item: Item, tid_str: str) -> None:
+async def finalize_detail_job_success(context: DetailJobContext, item: Item, article_id_str: str) -> None:
     try:
         materialized_fetch_meta = job_persist_flow.extract_fetch_meta(item.raw if isinstance(item.raw, dict) else {}) or context.fetch_meta_candidate
         await job_persist_flow.upsert_discovered(
@@ -29,7 +29,7 @@ async def finalize_detail_job_success(context: DetailJobContext, item: Item, tid
             external_id=str(context.candidate.external_id or "").strip() or None,
             title=context.title,
             publish_date=context.publish_date,
-            website=context.website,
+            source=context.website,
             section=str(context.candidate_meta.get("section") or "").strip() or None,
             category=str(context.candidate_meta.get("category") or "").strip() or None,
             preview_images=None,
@@ -39,7 +39,7 @@ async def finalize_detail_job_success(context: DetailJobContext, item: Item, tid
                 "fetch_meta": materialized_fetch_meta,
             },
             status="materialized",
-            tid=int(tid_str),
+            article_id=int(article_id_str),
         )
     except Exception as exc:
         suppress(site="crawler/detail_job:mark_materialized", exc=exc, logger=biz, fallback=None)
@@ -54,7 +54,7 @@ async def finalize_detail_job_failure(context: DetailJobContext, exc: Exception)
             external_id=str(context.candidate.external_id or "").strip() or None,
             title=context.title,
             publish_date=context.publish_date,
-            website=context.website,
+            source=context.website,
             section=str(context.candidate_meta.get("section") or "").strip() or None,
             category=str(context.candidate_meta.get("category") or "").strip() or None,
             preview_images=None,
