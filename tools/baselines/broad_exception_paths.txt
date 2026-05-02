@@ -112,6 +112,7 @@ services/crawler/admin_runtime_snapshot.py::_as_int
 services/crawler/admin_runtime_snapshot.py::_default_config_from_env
 services/crawler/admin_runtime_snapshot.py::load_crawler_config_snapshot
 services/crawler/admin_runtime_snapshot.py::load_web_access_report
+services/crawler/dashboard_service.py::task_dashboard
 services/crawler/delivery_handlers.py::_enqueue_delivery
 services/crawler/delivery_handlers.py::_ensure_delivery_table_ready
 services/crawler/delivery_handlers.py::_ensure_item_id_column

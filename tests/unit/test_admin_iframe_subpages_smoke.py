@@ -22,7 +22,7 @@ def test_iframe_admin_subpages_render_key_runtime_markers() -> None:
         "/admin/hotlist": ['id="subsGrid"', 'id="addSubChatId"', "__HOTLIST_BOOTSTRAP__"],
         "/admin/config": ['id="saveConfigBtn"', 'id="telegram_chat_id"', 'id="cloud115_cookie"'],
         "/admin/dedup": ['id="duplicateGroupsList"', 'id="monitorEnabled"', 'id="cleanTargetDir"'],
-        "/admin/crawler": ['id="page-wall"', 'id="posterGrid"', 'admin_crawler_v2/src/main.js'],
+        "/admin/crawler": ['id="page-wall"', 'id="posterGrid"', "admin_crawler_v2/src/main.js"],
     }
 
     with _make_client() as client:
