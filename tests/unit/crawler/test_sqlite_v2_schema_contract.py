@@ -41,12 +41,7 @@ def test_sqlite_v2_schema_contract(tmp_path: Path) -> None:
             assert "source" in discovered_cols
             assert "website" not in discovered_cols
 
-            tables = {
-                str(row["name"])
-                for row in await conn.fetch(
-                    "SELECT name FROM crawler.sqlite_master WHERE type='table'"
-                )
-            }
+            tables = {str(row["name"]) for row in await conn.fetch("SELECT name FROM crawler.sqlite_master WHERE type='table'")}
             assert "crawler_items" not in tables
             assert "crawler_offline_tasks" not in tables
 

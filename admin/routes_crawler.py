@@ -3,7 +3,7 @@ from __future__ import annotations
 from typing import Any, Literal, Optional
 
 from fastapi import APIRouter, Body, Depends, Request
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, HTMLResponse
 from pydantic import BaseModel, Field
 
 from services.crawler.admin_usecase_factory import build_crawler_admin_usecase
@@ -386,14 +386,14 @@ async def crawler_update_config_json(request: Request, patch: dict[str, Any] = _
     return await _uc(request).config_update(patch=patch)
 
 
-@router.get("", response_class=__import__("fastapi.responses", fromlist=["HTMLResponse"]).HTMLResponse)
+@router.get("", response_class=HTMLResponse)
 async def admin_crawler_page(request: Request, user: str = Depends(get_admin_user)):
-    """NSFW 管理页面"""
+    """NSFW 管理页面（已切到 v2 新 UI；旧 admin_crawler.html 已下线）。"""
     from .routes_base import get_app_info, get_settings, templates
 
     return templates.TemplateResponse(
         request,
-        "pages/admin_crawler.html",
+        "pages/admin_crawler_v2.html",
         {
             "request": request,
             "settings": get_settings(),
@@ -402,3 +402,9 @@ async def admin_crawler_page(request: Request, user: str = Depends(get_admin_use
             **get_app_info(request),
         },
     )
+
+
+@router.get("/v2", response_class=HTMLResponse)
+async def admin_crawler_v2_page(request: Request, user: str = Depends(get_admin_user)):
+    """NSFW v2 别名（与 ``/admin/crawler`` 等价；保留一两版本便于回滚比对）。"""
+    return await admin_crawler_page(request, user)

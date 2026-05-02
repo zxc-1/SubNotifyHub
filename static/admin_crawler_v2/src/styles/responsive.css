@@ -1,0 +1,35 @@
+/* responsive.css */
+/* ============ Responsive ============ */
+@media (max-width: 1280px) {
+    .chart-row-tasks { grid-template-columns: 1fr; }
+    .chart-row-tasks .chart-stack { order: 1; }
+    .chart-row-tasks .chart-rank  { order: 2; }
+}
+
+@media (max-width: 1024px) {
+    .kpi-grid { grid-template-columns: repeat(2, 1fr); }
+    .chart-row { grid-template-columns: 1fr; }
+}
+
+/* —— filter bar 中间断点：搜索独占第一行，chip 第二行排齐 */
+@media (min-width: 768px) and (max-width: 1024px) {
+    .filter-bar-compact { flex-wrap: wrap; }
+    .filter-bar-compact .filter-search { flex-basis: 100%; min-width: 0; }
+}
+
+@media (max-width: 768px) {
+    .topbar { margin: 8px 8px 0; }
+    .topbar-inner { padding: 10px 14px; gap: 12px; }
+    .page-inner { padding: 20px 16px 60px; }
+    .page-header { flex-direction: column; align-items: flex-start; }
+    .filter-bar-compact { gap: 8px; }
+    .filter-search { min-width: 100%; }
+    .poster-grid { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 12px; }
+    .task-card { grid-template-columns: 1fr; }
+    .task-actions { justify-content: flex-end; }
+    .pager-jump { display: none; }
+    .kpi-grid { grid-template-columns: 1fr 1fr; }
+    .donut-body, .pie-body { flex-direction: column; height: auto; gap: 16px; }
+    .ft-row { grid-template-columns: 1fr 1fr; gap: 6px; font-size: 12px; }
+    .ft-row .ft-section { display: none; }
+}

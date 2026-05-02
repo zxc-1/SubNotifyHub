@@ -110,15 +110,10 @@ def _connect_readonly(path: Path) -> sqlite3.Connection:
 
 def _read_source_rows(path: Path) -> list[dict[str, Any]]:
     with _connect_readonly(path) as conn:
-        table = conn.execute(
-            "SELECT name FROM sqlite_master WHERE type='table' AND name='nsfw'"
-        ).fetchone()
+        table = conn.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='nsfw'").fetchone()
         if not table:
             raise ValueError("missing_source_table:nsfw")
-        columns = {
-            str(row["name"])
-            for row in conn.execute("PRAGMA table_info('nsfw')").fetchall()
-        }
+        columns = {str(row["name"]) for row in conn.execute("PRAGMA table_info('nsfw')").fetchall()}
         missing = sorted(NSFW_COLUMNS - columns)
         if missing:
             raise ValueError(f"missing_source_columns:{','.join(missing)}")

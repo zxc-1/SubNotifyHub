@@ -1,0 +1,172 @@
+/* buttons.css —— btn / icon-btn / switch */
+/* ============ Buttons ============ */
+.btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    height: 40px;
+    padding: 0 18px;
+    font-size: 14px;
+    font-weight: 500;
+    border-radius: var(--radius-sm);
+    cursor: pointer;
+    transition: all var(--motion-fast) var(--easing);
+    white-space: nowrap;
+}
+.btn svg { width: 16px; height: 16px; }
+
+.btn-primary {
+    background: linear-gradient(135deg, var(--accent), var(--accent2));
+    color: #fff;
+    box-shadow: 0 4px 12px var(--accent-glow);
+}
+.btn-primary:hover { transform: translateY(-1px); box-shadow: 0 6px 18px var(--accent-glow); }
+
+.btn-secondary {
+    background: rgba(255,255,255,0.04);
+    border: 1px solid var(--border);
+    color: var(--text);
+}
+.btn-secondary:hover { background: rgba(255,255,255,0.08); border-color: var(--border-strong); }
+
+.btn-danger-ghost {
+    background: transparent;
+    border: 1px solid rgba(239, 68, 68, 0.3);
+    color: #ef4444;
+}
+.btn-danger-ghost:hover { background: rgba(239, 68, 68, 0.1); border-color: #ef4444; }
+
+.btn-sm { height: 32px; padding: 0 12px; font-size: 13px; }
+
+.switch {
+    position: relative;
+    display: inline-block;
+    width: 36px;
+    height: 20px;
+    flex-shrink: 0;
+}
+.switch input { opacity: 0; width: 0; height: 0; }
+.switch-slider {
+    position: absolute;
+    inset: 0;
+    cursor: pointer;
+    background: rgba(255,255,255,0.12);
+    border-radius: var(--radius-pill);
+    transition: background var(--motion-fast) var(--easing);
+}
+.switch-slider::before {
+    content: '';
+    position: absolute;
+    width: 14px;
+    height: 14px;
+    left: 3px;
+    top: 3px;
+    background: #fff;
+    border-radius: 50%;
+    transition: transform var(--motion-fast) var(--easing);
+}
+.switch input:checked + .switch-slider {
+    background: linear-gradient(135deg, var(--accent), var(--accent2));
+}
+.switch input:checked + .switch-slider::before { transform: translateX(16px); }
+
+/* ============ Topbar 中央命令栏 ============ */
+.cmd-bar {
+    flex: 1;
+    max-width: 360px;
+    height: 36px;
+    margin: 0 auto;
+    padding: 0 12px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    background: rgba(255, 255, 255, 0.03);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    color: var(--muted);
+    font-size: 13px;
+    font-family: inherit;
+    cursor: text;
+    transition: background var(--motion-fast) var(--easing), border-color var(--motion-fast) var(--easing);
+}
+.cmd-bar:hover {
+    background: rgba(255, 255, 255, 0.05);
+    border-color: var(--border-strong);
+    color: var(--text);
+}
+.cmd-bar svg { width: 14px; height: 14px; flex-shrink: 0; }
+.cmd-bar-text { flex: 1; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cmd-bar .kbd-hint {
+    padding: 2px 6px;
+    border-radius: 4px;
+    background: rgba(255, 255, 255, 0.06);
+    font-size: 11px;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    color: var(--faint);
+}
+
+/* ============ 同步状态 pill ============ */
+.sync-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 5px 10px;
+    background: rgba(255, 255, 255, 0.04);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-pill);
+    font-size: 12px;
+    color: var(--muted);
+    font-family: inherit;
+    cursor: pointer;
+    flex-shrink: 0;
+    transition: all var(--motion-fast) var(--easing);
+}
+.sync-pill:hover {
+    background: rgba(255, 255, 255, 0.08);
+    border-color: var(--border-strong);
+    color: var(--text);
+}
+/* 错误状态：整 pill 描红边 + 文字标红，不再仅依赖小红点 */
+.sync-pill.is-err {
+    border-color: rgba(239, 68, 68, 0.5);
+    background: rgba(239, 68, 68, 0.08);
+    color: var(--state-error);
+}
+.sync-pill.is-warn {
+    border-color: rgba(245, 158, 11, 0.45);
+    background: rgba(245, 158, 11, 0.08);
+    color: var(--state-warning);
+}
+.sync-pill .sync-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    flex-shrink: 0;
+}
+.sync-pill .sync-dot.ok {
+    background: #22c55e;
+    box-shadow: 0 0 6px rgba(34, 197, 94, 0.6);
+    animation: syncPulse 2.4s ease-in-out infinite;
+}
+.sync-pill .sync-dot.warn { background: #f59e0b; box-shadow: 0 0 6px rgba(245, 158, 11, 0.5); }
+.sync-pill .sync-dot.err  { background: #ef4444; box-shadow: 0 0 6px rgba(239, 68, 68, 0.5); }
+.sync-pill .sync-dot.loading {
+    background: var(--accent);
+    animation: syncPulse 1s ease-in-out infinite;
+}
+@keyframes syncPulse {
+    0%, 100% { opacity: 1; }
+    50% { opacity: 0.35; }
+}
+
+/* 窄屏隐藏命令栏文字 + 同步状态文字（图标仍可见） */
+@media (max-width: 1100px) {
+    .cmd-bar { max-width: 200px; }
+    .cmd-bar-text, .cmd-bar .kbd-hint { display: none; }
+    .sync-pill .sync-text { display: none; }
+}
+@media (max-width: 768px) {
+    .cmd-bar { display: none; }
+    .sync-pill { padding: 5px; }
+}

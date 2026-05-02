@@ -451,10 +451,17 @@ class CrawlerAdminUsecase:
         # keep UI-compatible payload
         return await uc.get_services(app=self.request.app, refresh=False, trace_id=trace_id)
 
-    async def home_json(self, range: str = "all") -> dict[str, Any]:
+    async def home_json(self, range: str = "all", source: str = "") -> dict[str, Any]:
         from services.crawler import item_handlers
 
-        return await item_handlers.home_json(range=range, **self._home_handler_deps().as_kwargs())
+        return await item_handlers.home_json(range=range, source=source, **self._home_handler_deps().as_kwargs())
+
+    async def task_dashboard(self, *, range: str = "day") -> dict[str, Any]:
+        """NSFW v2 任务面板聚合（被 ``/admin/crawler/v2/api/task-dash`` 复用）。"""
+        from services.crawler.dashboard_service import CrawlerDashboardService
+
+        svc = CrawlerDashboardService(context=self._handler_context())
+        return await svc.task_dashboard(range=range)
 
     # -------- controls/tests --------
     async def run_once(self) -> dict[str, Any]:

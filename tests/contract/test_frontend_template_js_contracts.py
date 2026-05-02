@@ -189,16 +189,23 @@ def test_config_page_js_and_common_actions_drop_removed_sidebar_helpers() -> Non
 
 
 @pytest.mark.contract
-def test_crawler_js_no_longer_references_removed_legacy_dom_hooks() -> None:
-    js = _read_text(_active_js_path("js/crawler.js"))
-    forbidden = [
-        "cfg_cron_source",
-        "cfg_cron_section",
-        "cfg_cron_mode",
-        "logLevel",
-        "logSearch",
-        "logBox",
-        "logAutoScroll",
+def test_legacy_crawler_frontend_resources_are_removed() -> None:
+    legacy_paths = [
+        _active_js_path("js/crawler.js"),
+        ROOT / "static" / "css" / "crawler.css",
+        ROOT / "templates" / "pages" / "admin_crawler.html",
     ]
-    offenders = [marker for marker in forbidden if marker in js]
-    assert not offenders, f"crawler.js still references removed legacy DOM hooks: {offenders}"
+
+    assert not [p for p in legacy_paths if p.exists()]
+
+    html = _read_text(ROOT / "templates" / "pages" / "admin_crawler_v2.html")
+    assert "admin_crawler_v2/style.css" in html
+    assert "admin_crawler_v2/src/main.js" in html
+
+
+@pytest.mark.contract
+def test_admin_crawler_v2_task_run_merges_returned_task_state() -> None:
+    js = _read_text(_active_js_path("admin_crawler_v2/src/pages/tasks.js"))
+
+    assert "res.task" in js
+    assert "Object.assign(t, res.task)" in js
