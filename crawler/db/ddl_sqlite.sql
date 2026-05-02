@@ -3,50 +3,103 @@
 PRAGMA foreign_keys = ON;
 
 CREATE TABLE IF NOT EXISTS public.article (
-  tid INTEGER PRIMARY KEY AUTOINCREMENT,
-  title TEXT,
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  tid INTEGER,
+  source TEXT NOT NULL,
+  title TEXT NOT NULL,
   publish_date TEXT,
-  magnet TEXT,
-  preview_images TEXT,
+  magnet TEXT NOT NULL,
+  magnet_hash TEXT,
+  preview_images TEXT NOT NULL DEFAULT '[]',
+  cover_url TEXT,
   detail_url TEXT,
   size INTEGER,
   section TEXT,
   category TEXT,
-  website TEXT,
-  create_time TEXT DEFAULT CURRENT_TIMESTAMP,
-  update_time TEXT DEFAULT CURRENT_TIMESTAMP,
   sub_type TEXT,
-  number INTEGER
+  number TEXT,
+  status TEXT NOT NULL DEFAULT 'active',
+  first_seen_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  last_seen_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
+
+CREATE UNIQUE INDEX IF NOT EXISTS public.uq_article_source_tid
+  ON article(source, tid)
+  WHERE tid IS NOT NULL;
 
 CREATE UNIQUE INDEX IF NOT EXISTS public.uq_article_detail_url
   ON article(detail_url)
   WHERE detail_url IS NOT NULL AND detail_url <> '';
 
-CREATE UNIQUE INDEX IF NOT EXISTS public.uq_article_website_magnet
-  ON article(website, magnet)
-  WHERE magnet IS NOT NULL AND magnet <> '';
+CREATE INDEX IF NOT EXISTS public.idx_article_source_created
+  ON article(source, created_at DESC);
 
-CREATE INDEX IF NOT EXISTS public.idx_article_create_time
-  ON article(create_time);
+CREATE INDEX IF NOT EXISTS public.idx_article_section_created
+  ON article(section, created_at DESC);
 
-CREATE INDEX IF NOT EXISTS public.idx_article_section_ctime_desc
-  ON article(section, create_time DESC);
+CREATE INDEX IF NOT EXISTS public.idx_article_category_created
+  ON article(category, created_at DESC);
 
-CREATE INDEX IF NOT EXISTS public.idx_article_category_ctime_desc
-  ON article(category, create_time DESC);
+CREATE INDEX IF NOT EXISTS public.idx_article_magnet_hash
+  ON article(magnet_hash)
+  WHERE magnet_hash IS NOT NULL;
 
-CREATE INDEX IF NOT EXISTS public.idx_article_website_ctime_desc
-  ON article(website, create_time DESC);
+CREATE INDEX IF NOT EXISTS public.idx_article_publish_date
+  ON article(publish_date DESC);
 
 CREATE TABLE IF NOT EXISTS public.article_meta (
-  tid INTEGER PRIMARY KEY REFERENCES article(tid) ON DELETE CASCADE,
+  article_id INTEGER PRIMARY KEY REFERENCES article(id) ON DELETE CASCADE,
   raw TEXT NOT NULL DEFAULT '{}',
-  updated_time TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+  updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 
-CREATE INDEX IF NOT EXISTS public.idx_article_meta_updated_time
-  ON article_meta(updated_time DESC);
+CREATE TABLE IF NOT EXISTS public.article_flags (
+  article_id INTEGER PRIMARY KEY REFERENCES article(id) ON DELETE CASCADE,
+  emby INTEGER NOT NULL DEFAULT 0,
+  favorite INTEGER NOT NULL DEFAULT 0,
+  hidden INTEGER NOT NULL DEFAULT 0,
+  manual_status TEXT,
+  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE INDEX IF NOT EXISTS public.idx_article_flags_emby
+  ON article_flags(emby);
+
+CREATE VIRTUAL TABLE IF NOT EXISTS public.article_fts USING fts5(
+  title,
+  section,
+  category,
+  source,
+  content='article',
+  content_rowid='id',
+  tokenize='unicode61'
+);
+
+CREATE TRIGGER IF NOT EXISTS public.article_ai
+AFTER INSERT ON article
+BEGIN
+  INSERT INTO article_fts(rowid, title, section, category, source)
+  VALUES (new.id, new.title, new.section, new.category, new.source);
+END;
+
+CREATE TRIGGER IF NOT EXISTS public.article_ad
+AFTER DELETE ON article
+BEGIN
+  INSERT INTO article_fts(article_fts, rowid, title, section, category, source)
+  VALUES ('delete', old.id, old.title, old.section, old.category, old.source);
+END;
+
+CREATE TRIGGER IF NOT EXISTS public.article_au
+AFTER UPDATE ON article
+BEGIN
+  INSERT INTO article_fts(article_fts, rowid, title, section, category, source)
+  VALUES ('delete', old.id, old.title, old.section, old.category, old.source);
+  INSERT INTO article_fts(rowid, title, section, category, source)
+  VALUES (new.id, new.title, new.section, new.category, new.source);
+END;
 
 CREATE TABLE IF NOT EXISTS public.crawler_section (
   source TEXT NOT NULL,
@@ -151,88 +204,6 @@ CREATE UNIQUE INDEX IF NOT EXISTS crawler.uq_runs_plan_scheduled
   ON crawler_runs(plan_id, scheduled_for)
   WHERE scheduled_for IS NOT NULL;
 
-CREATE TABLE IF NOT EXISTS crawler.crawler_items (
-  id TEXT PRIMARY KEY,
-  source TEXT NOT NULL,
-  external_id TEXT,
-  detail_url TEXT,
-  hash TEXT NOT NULL,
-  title TEXT,
-  publish_time TEXT,
-  publish_date TEXT,
-  first_seen_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  last_seen_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  section TEXT,
-  category TEXT,
-  tags TEXT NOT NULL DEFAULT '[]',
-  magnet TEXT,
-  magnet_hash TEXT,
-  size_mb INTEGER,
-  resolution TEXT,
-  duration_sec INTEGER,
-  code TEXT,
-  actors TEXT NOT NULL DEFAULT '[]',
-  actors_text TEXT,
-  studio TEXT,
-  cover_url TEXT,
-  cover_path TEXT,
-  preview_urls TEXT NOT NULL DEFAULT '[]',
-  website TEXT,
-  summary TEXT,
-  content TEXT,
-  author TEXT,
-  offline_status TEXT,
-  offline_method TEXT,
-  offline_job_id TEXT,
-  status TEXT NOT NULL DEFAULT 'active',
-  ingest_run_id TEXT,
-  raw TEXT NOT NULL DEFAULT '{}',
-  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-);
-
-CREATE UNIQUE INDEX IF NOT EXISTS crawler.uq_items_hash
-  ON crawler_items(hash);
-
-CREATE UNIQUE INDEX IF NOT EXISTS crawler.uq_items_source_external
-  ON crawler_items(source, external_id)
-  WHERE external_id IS NOT NULL;
-
-CREATE INDEX IF NOT EXISTS crawler.idx_items_magnet_hash
-  ON crawler_items(magnet_hash)
-  WHERE magnet_hash IS NOT NULL;
-
-CREATE INDEX IF NOT EXISTS crawler.idx_items_latest
-  ON crawler_items(created_at DESC);
-
-CREATE INDEX IF NOT EXISTS crawler.idx_items_source_time
-  ON crawler_items(source, publish_time DESC);
-
-CREATE INDEX IF NOT EXISTS crawler.idx_items_section_time
-  ON crawler_items(section, publish_time DESC);
-
-CREATE TABLE IF NOT EXISTS crawler.crawler_offline_tasks (
-  id TEXT PRIMARY KEY,
-  item_id TEXT,
-  magnet TEXT NOT NULL,
-  save_path TEXT NOT NULL,
-  status TEXT NOT NULL DEFAULT 'pending',
-  run_after TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  attempt INTEGER NOT NULL DEFAULT 0,
-  max_attempt INTEGER NOT NULL DEFAULT 10,
-  locked_at TEXT,
-  lock_owner TEXT,
-  last_error TEXT,
-  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
-);
-
-CREATE INDEX IF NOT EXISTS crawler.idx_offline_poll
-  ON crawler_offline_tasks(status, run_after);
-
-CREATE UNIQUE INDEX IF NOT EXISTS crawler.uq_offline_item_magnet_path
-  ON crawler_offline_tasks(item_id, magnet, save_path);
-
 CREATE TABLE IF NOT EXISTS crawler.crawler_source_state (
   source TEXT NOT NULL,
   scope TEXT NOT NULL,
@@ -293,7 +264,7 @@ CREATE TABLE IF NOT EXISTS crawler.crawler_delivery_tasks (
   id TEXT PRIMARY KEY,
   subscription_id TEXT REFERENCES crawler_subscriptions(id) ON DELETE SET NULL,
   scan_id TEXT REFERENCES crawler_subscription_scans(id) ON DELETE SET NULL,
-  item_id TEXT NOT NULL,
+  article_id INTEGER NOT NULL,
   deliver_to TEXT NOT NULL,
   magnet TEXT NOT NULL,
   save_path TEXT NOT NULL,
@@ -336,8 +307,11 @@ CREATE INDEX IF NOT EXISTS crawler.idx_delivery_scan_id
   ON crawler_delivery_tasks(scan_id)
   WHERE scan_id IS NOT NULL;
 
-CREATE UNIQUE INDEX IF NOT EXISTS crawler.uq_delivery_item_target_path
-  ON crawler_delivery_tasks(item_id, deliver_to, save_path);
+CREATE INDEX IF NOT EXISTS crawler.idx_delivery_article_id
+  ON crawler_delivery_tasks(article_id);
+
+CREATE UNIQUE INDEX IF NOT EXISTS crawler.uq_delivery_article_target_path
+  ON crawler_delivery_tasks(article_id, deliver_to, save_path);
 
 CREATE TABLE IF NOT EXISTS crawler.discovered_items (
   key TEXT PRIMARY KEY,
@@ -345,14 +319,14 @@ CREATE TABLE IF NOT EXISTS crawler.discovered_items (
   external_id TEXT,
   title TEXT NOT NULL,
   publish_date TEXT,
-  website TEXT,
+  source TEXT,
   section TEXT,
   category TEXT,
   preview_images TEXT,
   raw TEXT NOT NULL DEFAULT '{}',
   status TEXT NOT NULL DEFAULT 'discovered',
   last_error TEXT,
-  tid INTEGER,
+  article_id INTEGER,
   discovered_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP,
   updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
@@ -362,3 +336,7 @@ CREATE INDEX IF NOT EXISTS crawler.idx_discovered_status
 
 CREATE INDEX IF NOT EXISTS crawler.idx_discovered_updated
   ON discovered_items(updated_at);
+
+CREATE INDEX IF NOT EXISTS crawler.idx_discovered_article_id
+  ON discovered_items(article_id)
+  WHERE article_id IS NOT NULL;
