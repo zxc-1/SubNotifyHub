@@ -117,8 +117,8 @@ def test_migration_preserves_legacy_tid_and_generates_article_id(tmp_path: Path)
         "emby": 1,
         "legacy_tid": 100,
         "legacy_website": "sehuatang",
-        "source_db": "nsfw.db",
     }
+    assert "source_db" not in meta_obj
     assert "magnet" not in meta_obj
     assert "preview_images" not in meta_obj
     assert "title" not in meta_obj
