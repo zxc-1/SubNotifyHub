@@ -11,6 +11,7 @@ async def home_json(
     *,
     request: Any,
     range: str = "all",
+    source: str = "",
     get_pool: Any,
     resp_ok: Any,
     resp_err: Any,
@@ -24,7 +25,8 @@ async def home_json(
     if range not in {"all", "24h", "7d"}:
         return resp_err("INVALID_PARAM", "range must be one of all/24h/7d", details={"range": range})
 
-    cache_key = f"home:{range}"
+    source = (source or "").strip()
+    cache_key = f"home:{range}:{source}"
     now = now_ts()
     cached = home_cache.get(cache_key)
     if cached and now - cached[0] < home_cache_ttl_s:
@@ -33,15 +35,20 @@ async def home_json(
     try:
         pool = await get_pool(request)
     except Exception:
-        resp = resp_ok({"sections": []}, meta={"range": range, "cached": False})
+        resp = resp_ok({"sections": []}, meta={"range": range, "source": source, "cached": False})
         home_cache[cache_key] = (now, resp)
         return resp
 
-    where = ""
+    where_clauses: list[str] = []
+    params: list[Any] = []
     if range == "24h":
-        where = "WHERE create_time >= datetime('now', '-24 hours')"
+        where_clauses.append("create_time >= datetime('now', '-24 hours')")
     elif range == "7d":
-        where = "WHERE create_time >= datetime('now', '-7 days')"
+        where_clauses.append("create_time >= datetime('now', '-7 days')")
+    if source:
+        params.append(source)
+        where_clauses.append(f"website = ${len(params)}")
+    where = ("WHERE " + " AND ".join(where_clauses)) if where_clauses else ""
 
     t0 = utc_now()
     try:
@@ -54,18 +61,20 @@ async def home_json(
             GROUP BY 1
             ORDER BY count DESC
             LIMIT 200
-            """
+            """,
+            *params,
         )
         sections = [{"name": str(r["name"]), "count": int(r["count"])} for r in (rows or [])]
-        resp = resp_ok({"sections": sections}, meta={"range": range, "cached": False})
+        resp = resp_ok({"sections": sections}, meta={"range": range, "source": source, "cached": False})
     except Exception as e:
         biz.warn("crawler home_json query failed：详情见字段。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。", exc=e)
-        resp = resp_ok({"sections": []}, meta={"range": range, "cached": False})
+        resp = resp_ok({"sections": []}, meta={"range": range, "source": source, "cached": False})
 
     dt_ms = int((utc_now() - t0).total_seconds() * 1000)
     biz.info(
         "ℹ️ 爬虫概览接口：分区统计查询完成。",
         range=range,
+        source=source,
         rows=len(resp.get("data", {}).get("sections", []) or []),
         duration_ms=dt_ms,
     )
