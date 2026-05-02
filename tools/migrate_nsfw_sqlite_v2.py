@@ -245,15 +245,12 @@ def _insert_article(conn: sqlite3.Connection, row: dict[str, Any]) -> int:
 
 
 def _insert_article_meta(conn: sqlite3.Connection, article_id: int, row: dict[str, Any]) -> None:
-    raw = dict(row)
-    raw.update(
-        {
-            "source_db": "nsfw.db",
-            "legacy_tid": _coerce_int(row.get("tid")),
-            "legacy_website": _clean_text(row.get("website")),
-            "emby": _coerce_int(row.get("emby")) or 0,
-        }
-    )
+    raw = {
+        "source_db": "nsfw.db",
+        "legacy_tid": _coerce_int(row.get("tid")),
+        "legacy_website": _clean_text(row.get("website")),
+        "emby": _coerce_int(row.get("emby")) or 0,
+    }
     conn.execute(
         """
         INSERT INTO public.article_meta (article_id, raw, updated_at)
