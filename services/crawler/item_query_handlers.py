@@ -46,13 +46,13 @@ def parse_items_query(
         raise ItemsQueryError("status must be one of undelivered/delivered/failed", field="status", value=status0)
 
     cursor_time: datetime | None = None
-    cursor_tid: int | None = None
+    cursor_id: int | None = None
     cursor0 = (cursor or "").strip()
     if cursor0:
         try:
             parts = cursor0.split("|", 1)
             cursor_time = datetime.fromisoformat(parts[0])
-            cursor_tid = int(parts[1])
+            cursor_id = int(parts[1])
         except Exception as exc:
             raise ItemsQueryError("invalid cursor", field="cursor", value=cursor0) from exc
 
@@ -61,7 +61,7 @@ def parse_items_query(
         "offset": int(offset or 0),
         "cursor": cursor0,
         "cursor_time": cursor_time,
-        "cursor_tid": cursor_tid,
+        "cursor_id": cursor_id,
         "q": (q or "").strip(),
         "source": (source or "").strip(),
         "section": (section or "").strip(),
@@ -125,7 +125,7 @@ def _build_tasks_sql(has_tasks: bool) -> tuple[str, str]:
         """
         LEFT JOIN (
             SELECT
-                t.item_id AS item_id,
+                t.article_id AS article_id,
                 MAX(CASE WHEN t.status='success' THEN 1 ELSE 0 END) AS delivered,
                 MAX(CASE WHEN t.status='failed' THEN 1 ELSE 0 END) AS failed,
                 MAX(CASE WHEN t.subscription_id IS NOT NULL THEN 1 ELSE 0 END) AS sub_hit,
@@ -133,14 +133,14 @@ def _build_tasks_sql(has_tasks: bool) -> tuple[str, str]:
                 (
                     SELECT t2.status
                     FROM crawler.crawler_delivery_tasks t2
-                    WHERE t2.item_id = t.item_id
+                    WHERE t2.article_id = t.article_id
                     ORDER BY COALESCE(t2.updated_at, t2.created_at) DESC, t2.created_at DESC
                     LIMIT 1
                 ) AS last_status,
                 MAX(COALESCE(t.updated_at, t.created_at)) AS last_task_at
             FROM crawler.crawler_delivery_tasks t
-            GROUP BY t.item_id
-        ) dt ON dt.item_id = CAST(a.tid AS TEXT)
+            GROUP BY t.article_id
+        ) dt ON dt.article_id = a.id
         """,
     )
 
@@ -153,14 +153,14 @@ def _build_item_filters(query: dict[str, Any], *, has_tasks: bool) -> tuple[list
         where_clauses.append(f"a.title ILIKE ${len(params)}")
     if query["source"]:
         params.append(query["source"])
-        where_clauses.append(f"a.website = ${len(params)}")
+        where_clauses.append(f"a.source = ${len(params)}")
     if query["section"]:
         params.append(query["section"])
         where_clauses.append(f"COALESCE(NULLIF(a.section,''), NULLIF(a.category,'')) = ${len(params)}")
     if query["range"] == "24h":
-        where_clauses.append("a.create_time >= datetime('now', '-24 hours')")
+        where_clauses.append("a.created_at >= datetime('now', '-24 hours')")
     elif query["range"] == "7d":
-        where_clauses.append("a.create_time >= datetime('now', '-7 days')")
+        where_clauses.append("a.created_at >= datetime('now', '-7 days')")
 
     if has_tasks and query["status"]:
         status_filters = {
@@ -170,10 +170,10 @@ def _build_item_filters(query: dict[str, Any], *, has_tasks: bool) -> tuple[list
         }
         where_clauses.append(status_filters[query["status"]])
 
-    if query["cursor_time"] is not None and query["cursor_tid"] is not None:
-        params.extend([query["cursor_time"], query["cursor_tid"]])
+    if query["cursor_time"] is not None and query["cursor_id"] is not None:
+        params.extend([query["cursor_time"], query["cursor_id"]])
         operator = "<" if query["sort"] == "newest" else ">"
-        where_clauses.append(f"(a.create_time, a.tid) {operator} (${len(params) - 1}, ${len(params)})")
+        where_clauses.append(f"(a.created_at, a.id) {operator} (${len(params) - 1}, ${len(params)})")
 
     return where_clauses, params
 
@@ -183,8 +183,10 @@ def _build_items_sql(*, has_tasks: bool, query: dict[str, Any]) -> tuple[str, li
     where_clauses, params = _build_item_filters(query, has_tasks=has_tasks)
     base_sql = f"""
     SELECT
-        a.tid::text              AS id,
-        a.tid::text              AS item_id,
+        a.id::text               AS id,
+        a.id                     AS article_id,
+        a.id::text               AS item_id,
+        a.tid                    AS tid,
         a.title                  AS title,
         a.publish_date           AS publish_date,
         a.magnet                 AS magnet,
@@ -193,9 +195,9 @@ def _build_items_sql(*, has_tasks: bool, query: dict[str, Any]) -> tuple[str, li
         a.size                   AS size,
         a.section                AS section,
         a.category               AS category,
-        a.website                AS source,
-        a.create_time            AS created_at,
-        a.update_time            AS updated_at,
+        a.source                 AS source,
+        a.created_at             AS created_at,
+        a.updated_at             AS updated_at,
         a.sub_type               AS sub_type,
         a.number                 AS number,
         {tasks_cols}
@@ -204,7 +206,7 @@ def _build_items_sql(*, has_tasks: bool, query: dict[str, Any]) -> tuple[str, li
     """
     where_sql = ("WHERE " + " AND ".join(where_clauses)) if where_clauses else ""
     order_dir = "DESC" if query["sort"] == "newest" else "ASC"
-    order_sql = f"ORDER BY COALESCE(a.create_time, '') {order_dir}, a.tid {order_dir}"
+    order_sql = f"ORDER BY COALESCE(a.created_at, '') {order_dir}, a.id {order_dir}"
     return f"{base_sql}{where_sql} {order_sql}", params
 
 
@@ -220,7 +222,7 @@ async def _fetch_page_rows(pool: Any, *, query: dict[str, Any], has_tasks: bool)
 
 async def _fetch_distinct_filters(pool: Any) -> tuple[list[str], list[str]]:
     try:
-        src_rows = await pool.fetchall("SELECT DISTINCT website AS source FROM public.article WHERE website IS NOT NULL AND website<>'' ORDER BY website")
+        src_rows = await pool.fetchall("SELECT DISTINCT source FROM public.article WHERE source IS NOT NULL AND source<>'' ORDER BY source")
         sec_rows = await pool.fetchall(
             "SELECT DISTINCT COALESCE(NULLIF(section,''), NULLIF(category,'')) AS s FROM public.article WHERE (section<>'' OR category<>'') ORDER BY 1"
         )

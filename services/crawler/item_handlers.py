@@ -39,9 +39,9 @@ async def home_json(
 
     where = ""
     if range == "24h":
-        where = "WHERE create_time >= datetime('now', '-24 hours')"
+        where = "WHERE created_at >= datetime('now', '-24 hours')"
     elif range == "7d":
-        where = "WHERE create_time >= datetime('now', '-7 days')"
+        where = "WHERE created_at >= datetime('now', '-7 days')"
 
     t0 = utc_now()
     try:

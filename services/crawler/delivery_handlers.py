@@ -34,24 +34,24 @@ def _resolve_delivery_target(*, body: dict[str, Any], cfg: Any, resp_err: Any) -
     return deliver_to, save_path, notify_enabled, cfg_global_deliver_notify, None
 
 
-async def _ensure_item_id_column(*, pool: Any, item_id: int | str, deliver_to: str, resp_err: Any) -> dict[str, Any] | None:
+async def _ensure_article_id_column(*, pool: Any, item_id: int | str, deliver_to: str, resp_err: Any) -> dict[str, Any] | None:
     try:
         cols = await pool.fetchall("PRAGMA crawler.table_info('crawler_delivery_tasks')")
-        item_col = None
+        article_col = None
         for c in cols or []:
-            if str((c or {}).get("name") or "").strip().lower() == "item_id":
-                item_col = c
+            if str((c or {}).get("name") or "").strip().lower() == "article_id":
+                article_col = c
                 break
-        if item_col is None:
+        if article_col is None:
             biz.fail(
-                "❌ 数据库未初始化：crawler.crawler_delivery_tasks 缺少 item_id 字段。建议：请查看错误堆栈与日志字段中的关键参数，修复后重试或回滚变更。",
+                "❌ 数据库未初始化：crawler.crawler_delivery_tasks 缺少 article_id 字段。建议：请查看错误堆栈与日志字段中的关键参数，修复后重试或回滚变更。",
                 item_id=str(item_id),
                 deliver_to=deliver_to,
             )
             return resp_err(
                 "DB_NOT_MIGRATED",
-                "crawler_delivery_tasks_item_id_missing",
-                meta={"hint": "请执行 crawler/db/ddl_sqlite.sql 初始化数据库，确保 crawler_delivery_tasks.item_id 为 TEXT。"},
+                "crawler_delivery_tasks_article_id_missing",
+                meta={"hint": "请执行 crawler/db/ddl_sqlite.sql 初始化数据库，确保 crawler_delivery_tasks.article_id 为 INTEGER。"},
             )
     except Exception as e:
         biz.warn(
@@ -93,10 +93,10 @@ async def _ensure_delivery_table_ready(*, pool: Any, delivery_tasks_table_exists
 
 
 async def _load_delivery_row(*, pool: Any, item_id: int | str, parse_item_id: Any, resp_err: Any) -> tuple[dict[str, Any] | None, dict[str, Any] | None]:
-    biz.step(f"读取条目信息：从 public.article 获取 magnet（tid={item_id}）")
+    biz.step(f"读取条目信息：从 public.article 获取 magnet（article_id={item_id}）")
     item_id_int = parse_item_id(item_id)
     row = await pool.fetchone_optional(
-        "SELECT tid::text AS id, magnet FROM public.article WHERE tid=$1::bigint",
+        "SELECT id::text AS id, id AS article_id, magnet FROM public.article WHERE id=$1::bigint",
         item_id_int,
     )
     if not row:
@@ -203,7 +203,7 @@ class CrawlerDeliveryService:
             save_path=save_path or "(空)",
         )
 
-        column_error = await _ensure_item_id_column(
+        column_error = await _ensure_article_id_column(
             pool=pool,
             item_id=item_id,
             deliver_to=deliver_to,

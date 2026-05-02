@@ -291,7 +291,7 @@ async def parse_webhook_request(request: Request) -> Cd2WebhookContext | JSONRes
 async def load_target_task(context: Cd2WebhookContext) -> JSONResponse | None:
     context.row = await context.pool.fetchone_optional(
         """
-        SELECT id, item_id, save_path, remote_task_id, notify_success, notify_failed
+        SELECT id, article_id, save_path, remote_task_id, notify_success, notify_failed
         FROM crawler.crawler_delivery_tasks
         WHERE deliver_to='cd2' AND remote_task_id=$1
         ORDER BY created_at DESC
@@ -374,9 +374,9 @@ async def apply_task_transition(context: Cd2WebhookContext) -> None:
 
 async def _load_cd2_title(context: Cd2WebhookContext) -> str:
     try:
-        item_id = (context.row or {}).get("item_id")
-        if item_id is not None:
-            row = await context.pool.fetchone_optional("SELECT title FROM public.article WHERE tid=$1", int(item_id))
+        article_id = (context.row or {}).get("article_id")
+        if article_id is not None:
+            row = await context.pool.fetchone_optional("SELECT title FROM public.article WHERE id=$1", int(article_id))
             return str((row or {}).get("title") or "").strip()
     except Exception as exc:
         biz.warn(
@@ -409,14 +409,14 @@ async def emit_side_effects(context: Cd2WebhookContext) -> None:
         biz.ok(
             "✅ CD2 下载完成：本地任务状态已更新并将发送完成通知。无需操作。",
             远端任务ID=context.task_id,
-            条目ID=str((context.row or {}).get("item_id") or ""),
+            条目ID=str((context.row or {}).get("article_id") or ""),
         )
     else:
         biz.fail(
             "❌ CD2 下载失败：远端任务标记为失败，本地状态已更新并将发送失败通知。建议：请查看错误堆栈与日志字段中的关键参数，修复后重试或回滚变更。"
             "建议查看错误信息并检查下载源/网络。",
             远端任务ID=context.task_id,
-            条目ID=str((context.row or {}).get("item_id") or ""),
+            条目ID=str((context.row or {}).get("article_id") or ""),
             错误=(context.err[:200] if context.err else ""),
             reason="cd2_task_failed",
         )
