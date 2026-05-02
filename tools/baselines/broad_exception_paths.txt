@@ -114,8 +114,8 @@ services/crawler/admin_runtime_snapshot.py::load_crawler_config_snapshot
 services/crawler/admin_runtime_snapshot.py::load_web_access_report
 services/crawler/dashboard_service.py::task_dashboard
 services/crawler/delivery_handlers.py::_enqueue_delivery
+services/crawler/delivery_handlers.py::_ensure_article_id_column
 services/crawler/delivery_handlers.py::_ensure_delivery_table_ready
-services/crawler/delivery_handlers.py::_ensure_item_id_column
 services/crawler/item_handlers.py::home_json
 services/crawler/item_query_handlers.py::_build_next_cursor
 services/crawler/item_query_handlers.py::_fetch_distinct_filters
