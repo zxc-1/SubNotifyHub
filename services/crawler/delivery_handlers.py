@@ -120,13 +120,13 @@ async def _enqueue_delivery(
     cfg_global_deliver_notify: bool,
     resp_err: Any,
 ) -> dict[str, Any] | None:
-    from crawler.subscriptions.store import enqueue_delivery_for_item
+    from crawler.subscriptions.store import enqueue_delivery_for_article
 
     biz.step("写入投递任务并入队（后台将异步执行）", item_id=str(row.get("id")), deliver_to=deliver_to)
     try:
-        await enqueue_delivery_for_item(
+        await enqueue_delivery_for_article(
             pool,
-            item_id=str(row["id"]),
+            article_id=str(row["id"]),
             subscription_id=None,
             deliver_to=deliver_to,
             magnet=str(row.get("magnet") or ""),

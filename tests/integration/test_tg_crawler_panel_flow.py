@@ -99,6 +99,8 @@ async def test_crawler_panel_flow_matches_workflow_trace(monkeypatch: pytest.Mon
         return [
             {
                 "item_id": "123",
+                "article_id": 123,
+                "tid": 9001,
                 "title": "测试资源",
                 "source": "sehuatang",
                 "section": "main",
@@ -109,6 +111,8 @@ async def test_crawler_panel_flow_matches_workflow_trace(monkeypatch: pytest.Mon
     async def _fake_get_item(pool: object, item_id: str) -> dict[str, Any]:
         return {
             "item_id": item_id,
+            "article_id": int(item_id),
+            "tid": 9001,
             "title": "测试资源",
             "source": "sehuatang",
             "section": "main",

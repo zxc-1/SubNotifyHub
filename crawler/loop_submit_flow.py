@@ -72,7 +72,7 @@ async def submit_115_delivery(
             task_id=str(task.get("id")),
             remote_kind="115",
             remote_backend=f"115:{wp_path_id or ''}",
-            remote_task_id=btih or str(task.get("item_id") or ""),
+            remote_task_id=btih or str(task.get("article_id") or task.get("item_id") or ""),
             remote_status="pending",
             next_poll_after_sec=10,
         )
