@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import asyncio
+import base64
+import json
 from pathlib import Path
 
 from crawler.cover_cache import get_or_build_cover
@@ -130,6 +132,164 @@ def test_delivery_fallback_candidate_switches_article_id(tmp_path: Path) -> None
         assert row["magnet"] == "magnet:new"
         assert row["status"] == "pending"
         assert "fallback_to_1" in str(row["last_error"])
+
+        await pool.close()
+
+    asyncio.run(scenario())
+
+
+def test_cover_cache_tries_hxmmdd_then_falls_back_to_imgfor80(monkeypatch, tmp_path: Path) -> None:
+    async def scenario() -> None:
+        pool = await create_sqlite_pool(str(tmp_path / "crawler.db"))
+        await run_ddl(pool, DDL)
+        await pool.execute(
+            """
+            INSERT INTO public.article (
+              tid, source, title, publish_date, magnet, preview_images, detail_url,
+              section, category, created_at, updated_at
+            )
+            VALUES (
+              9002, 'x1080x', 'Nested Preview Images', '2026-01-01',
+              'magnet:?xt=urn:btih:abcdefabcdefabcdefabcdefabcdefabcdefabcd',
+              $1,
+              'https://example/detail/9002',
+              'Section', 'Category', now(), now()
+            )
+            """,
+            '["https://www.hxmmdd.com/pics/off/demo.jpg,https://imgfor80.me/images/demo_s.jpg"]',
+        )
+
+        seen: list[tuple[str, str | None]] = []
+        png_bytes = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAIAAAADCAIAAAA2iEnWAAAAEklEQVR4nGP8z4AATAxEcQAz0QEHOoQ+uAAAAABJRU5ErkJggg==")
+
+        async def fake_download(url: str, referer: str | None = None) -> bytes | None:
+            seen.append((url, referer))
+            if "hxmmdd.com" in url:
+                return None
+            return png_bytes
+
+        monkeypatch.setenv("COVER_CACHE_DIR", str(tmp_path / "cover_cache"))
+        monkeypatch.setattr("crawler.cover_cache.download_image", fake_download)
+
+        cover = await get_or_build_cover(
+            pool=pool,
+            item_id=1,
+            w=360,
+            h=540,
+            static_dir=Path("static"),
+        )
+
+        assert cover.path.suffix == ".webp"
+        assert cover.mime == "image/webp"
+        assert seen == [
+            ("https://www.hxmmdd.com/pics/off/demo.jpg", "https://example/detail/9002"),
+            ("https://imgfor80.me/images/demo_s.jpg", "https://example/detail/9002"),
+        ]
+
+        failures = json.loads((tmp_path / "cover_cache" / "failures.json").read_text(encoding="utf-8"))
+        assert list(failures) == ["https://www.hxmmdd.com/pics/off/demo.jpg"]
+
+        await pool.close()
+
+    asyncio.run(scenario())
+
+
+def test_cover_cache_stores_raw_image_when_pillow_missing(monkeypatch, tmp_path: Path) -> None:
+    async def scenario() -> None:
+        pool = await create_sqlite_pool(str(tmp_path / "crawler.db"))
+        await run_ddl(pool, DDL)
+        await pool.execute(
+            """
+            INSERT INTO public.article (
+              tid, source, title, publish_date, magnet, preview_images, detail_url,
+              section, category, created_at, updated_at
+            )
+            VALUES (
+              9003, 'x1080x', 'Raw Cover Fallback', '2026-01-01',
+              'magnet:?xt=urn:btih:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb',
+              'https://imgfor80.me/images/demo_s.jpg',
+              'https://example/detail/9003',
+              'Section', 'Category', now(), now()
+            )
+            """
+        )
+
+        jpeg_bytes = b"\xff\xd8\xff\xe0" + b"raw-jpeg-demo"
+
+        async def fake_download(url: str, referer: str | None = None) -> bytes | None:
+            assert url == "https://imgfor80.me/images/demo_s.jpg"
+            assert referer == "https://example/detail/9003"
+            return jpeg_bytes
+
+        monkeypatch.setenv("COVER_CACHE_DIR", str(tmp_path / "cover_cache"))
+        monkeypatch.setattr("crawler.cover_cache.Image", None)
+        monkeypatch.setattr("crawler.cover_cache.download_image", fake_download)
+
+        cover = await get_or_build_cover(
+            pool=pool,
+            item_id=1,
+            w=360,
+            h=540,
+            static_dir=Path("static"),
+        )
+
+        assert cover.path.suffix == ".jpeg"
+        assert cover.mime == "image/jpeg"
+        assert cover.path.read_bytes() == jpeg_bytes
+
+        await pool.close()
+
+    asyncio.run(scenario())
+
+
+def test_cover_cache_ignores_cooldown_when_only_raw_fallback_is_available(monkeypatch, tmp_path: Path) -> None:
+    async def scenario() -> None:
+        pool = await create_sqlite_pool(str(tmp_path / "crawler.db"))
+        await run_ddl(pool, DDL)
+        await pool.execute(
+            """
+            INSERT INTO public.article (
+              tid, source, title, publish_date, magnet, preview_images, detail_url,
+              section, category, created_at, updated_at
+            )
+            VALUES (
+              9004, 'x1080x', 'Cooldown Bypass', '2026-01-01',
+              'magnet:?xt=urn:btih:cccccccccccccccccccccccccccccccccccccccc',
+              'https://imgfor80.me/images/demo2_s.jpg',
+              'https://example/detail/9004',
+              'Section', 'Category', now(), now()
+            )
+            """
+        )
+
+        cache_root = tmp_path / "cover_cache"
+        cache_root.mkdir(parents=True, exist_ok=True)
+        (cache_root / "failures.json").write_text(
+            json.dumps({"https://imgfor80.me/images/demo2_s.jpg": 9999999999}),
+            encoding="utf-8",
+        )
+
+        jpeg_bytes = b"\xff\xd8\xff\xe0" + b"raw-jpeg-bypass"
+
+        async def fake_download(url: str, referer: str | None = None) -> bytes | None:
+            assert url == "https://imgfor80.me/images/demo2_s.jpg"
+            assert referer == "https://example/detail/9004"
+            return jpeg_bytes
+
+        monkeypatch.setenv("COVER_CACHE_DIR", str(cache_root))
+        monkeypatch.setattr("crawler.cover_cache.Image", None)
+        monkeypatch.setattr("crawler.cover_cache.download_image", fake_download)
+
+        cover = await get_or_build_cover(
+            pool=pool,
+            item_id=1,
+            w=360,
+            h=540,
+            static_dir=Path("static"),
+        )
+
+        assert cover.path.suffix == ".jpeg"
+        assert cover.path.read_bytes() == jpeg_bytes
 
         await pool.close()
 

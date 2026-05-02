@@ -83,9 +83,16 @@ def _parse_preview_images(raw0: Any) -> tuple[str, list[str]]:
                 urls = [str(item).strip() for item in arr if str(item).strip()]
         except Exception:
             urls = []
-    if not urls:
+    if urls:
+        normalized: list[str] = []
+        for item in urls:
+            parts = item.split(",") if "," in item else [item]
+            normalized.extend(part.strip() for part in parts if part.strip())
+        urls = normalized
+    else:
         urls = [part.strip() for part in (raw.split(",") if "," in raw else raw.split()) if part.strip()]
-    return (urls[0] if urls else "", urls)
+    cover = urls[0] if urls else ""
+    return cover, urls
 
 
 def map_item_row(row: dict[str, Any]) -> dict[str, Any]:

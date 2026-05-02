@@ -167,13 +167,17 @@ def _normalize_status(raw: Any) -> str:
 
 def _to_poster(row: dict[str, Any]) -> dict[str, Any]:
     title = str(row.get("title") or "")
+    item_id = row.get("id")
+    cover = row.get("cover_url") or ""
+    if item_id:
+        cover = f"/admin/crawler/cover/{item_id}"
     return {
         "id": row.get("id"),
         "tid": row.get("tid"),
         "title": title,
         "source": row.get("source") or "",
         "section": row.get("section") or "",
-        "cover": row.get("cover_url") or "",
+        "cover": cover,
         "link": row.get("detail_url") or "",
         "status": _normalize_status(row.get("status")),
         "ts": _to_ms_ts(row.get("created_at")),

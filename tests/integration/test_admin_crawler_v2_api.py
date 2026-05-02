@@ -263,7 +263,7 @@ def test_list_posters_field_set(client: TestClient, stub_uc: StubUsecase) -> Non
     poster = arr[0]
     assert set(poster.keys()) == _EXPECTED_POSTER_KEYS
     assert poster["status"] == "new"  # undelivered -> new
-    assert poster["cover"] == "https://example.com/c.jpg"
+    assert poster["cover"] == "/admin/crawler/cover/100123"
     assert poster["link"] == "https://example.com/t/100123"
     assert any(t in poster["tags"] for t in ("亚洲无码", "4K", "中字"))
     assert isinstance(poster["ts"], int) and poster["ts"] > 0

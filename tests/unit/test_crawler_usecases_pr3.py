@@ -103,6 +103,38 @@ def test_map_item_row_builds_cover_and_status() -> None:
     assert row["status"] == "failed"
 
 
+def test_map_item_row_splits_nested_comma_joined_preview_images() -> None:
+    map_item_row = getattr(crawler_usecases, "map_item_row", None)
+    assert callable(map_item_row)
+
+    row = map_item_row(
+        {
+            "id": "102",
+            "preview_images": '["https://img.example/a.jpg,https://img.example/b.jpg"]',
+            "delivered": 0,
+            "failed": 0,
+        }
+    )
+
+    assert row["cover_url"] == "https://img.example/a.jpg"
+
+
+def test_map_item_row_prefers_first_cover_candidate_when_available() -> None:
+    map_item_row = getattr(crawler_usecases, "map_item_row", None)
+    assert callable(map_item_row)
+
+    row = map_item_row(
+        {
+            "id": "103",
+            "preview_images": ('["https://www.hxmmdd.com/pics/off/demo.jpg,https://imgfor80.me/images/demo_s.jpg"]'),
+            "delivered": 0,
+            "failed": 0,
+        }
+    )
+
+    assert row["cover_url"] == "https://www.hxmmdd.com/pics/off/demo.jpg"
+
+
 def test_build_status_response_keeps_json_shape() -> None:
     build_status_response = getattr(crawler_usecases, "build_status_response", None)
     assert callable(build_status_response)

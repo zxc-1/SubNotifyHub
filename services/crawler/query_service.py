@@ -280,7 +280,13 @@ class CrawlerQueryService:
                 parsed = []
             if isinstance(parsed, list):
                 urls = [str(item).strip() for item in parsed if str(item).strip()]
-        if not urls:
+        if urls:
+            normalized: list[str] = []
+            for item in urls:
+                parts = item.split(",") if "," in item else [item]
+                normalized.extend(part.strip() for part in parts if part.strip())
+            urls = normalized
+        else:
             if "," in stripped:
                 urls = [part.strip() for part in stripped.split(",") if part.strip()]
             else:
