@@ -7,10 +7,13 @@ from dataclasses import dataclass
 from io import BytesIO
 from pathlib import Path
 from typing import Optional
+from urllib.parse import urlparse
 
 import httpx
 
 from core.env_utils import env_float, env_int, env_str
+from core.preflight_helpers import dir_writable
+from core.runtime_env import get_data_fallback_root
 from core.suppress import suppress
 
 try:
@@ -33,7 +36,11 @@ DEFAULT_UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Ge
 
 
 def cache_dir() -> Path:
-    return Path(env_str("COVER_CACHE_DIR", "/app/data/cover_cache")).resolve()
+    configured = Path(env_str("COVER_CACHE_DIR", "/app/data/cover_cache")).resolve()
+    if str(configured).startswith("/app/") and not dir_writable(configured):
+        fallback = (get_data_fallback_root() / "cover_cache").resolve()
+        return fallback
+    return configured
 
 
 def max_files() -> int:
@@ -265,9 +272,94 @@ def mime_for_path(p: Path) -> str:
         return "image/jpeg"
     if suf == ".png":
         return "image/png"
+    if suf == ".gif":
+        return "image/gif"
     if suf == ".svg":
         return "image/svg+xml"
     return "application/octet-stream"
+
+
+def _parse_cover_urls(preview_images: str) -> list[str]:
+    raw = str(preview_images or "").strip()
+    if not raw:
+        return []
+
+    urls: list[str] = []
+    if raw.lstrip().startswith("["):
+        try:
+            arr = json.loads(raw)
+            if isinstance(arr, list):
+                urls = [str(item).strip() for item in arr if str(item).strip()]
+        except Exception:
+            urls = []
+    if urls:
+        normalized: list[str] = []
+        for item in urls:
+            parts = item.split(",") if "," in item else [item]
+            normalized.extend(part.strip() for part in parts if part.strip())
+        urls = normalized
+    else:
+        urls = [part.strip() for part in (raw.split(",") if "," in raw else raw.split()) if part.strip()]
+
+    hxmmdd: list[str] = []
+    imgfor80: list[str] = []
+    other: list[str] = []
+    for url in urls:
+        if "hxmmdd.com" in url:
+            hxmmdd.append(url)
+        elif "imgfor80.me" in url:
+            imgfor80.append(url)
+        else:
+            other.append(url)
+    return hxmmdd + imgfor80 + other
+
+
+def _raw_image_format(data: bytes, source_url: str) -> str:
+    if data.startswith(b"\xff\xd8\xff"):
+        return "jpeg"
+    if data.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "png"
+    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return "webp"
+    if data[:6] in (b"GIF87a", b"GIF89a"):
+        return "gif"
+
+    suffix = Path(urlparse(source_url).path).suffix.lower()
+    if suffix in {".jpg", ".jpeg"}:
+        return "jpeg"
+    if suffix == ".png":
+        return "png"
+    if suffix == ".webp":
+        return "webp"
+    if suffix == ".gif":
+        return "gif"
+    return "jpeg"
+
+
+def _find_existing_cache(item_id: int | str, w: int, h: int, preferred_fmt: str) -> tuple[Path, str] | None:
+    seen: set[Path] = set()
+    for fmt in (preferred_fmt, "webp", "jpeg", "png", "gif"):
+        rel = _make_cache_relpath(item_id, w, h, fmt)
+        path = _abs_from_rel(rel)
+        if path in seen:
+            continue
+        seen.add(path)
+        if path.exists():
+            return path, rel
+    return None
+
+
+def _store_raw_cover(*, item_id: int | str, w: int, h: int, source_url: str, data: bytes) -> CoverResult:
+    fmt = _raw_image_format(data, source_url)
+    rel = _make_cache_relpath(item_id, w, h, fmt)
+    path = _abs_from_rel(rel)
+    _ensure_parent(path)
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    tmp.write_bytes(data)
+    tmp.replace(path)
+    _touch(path)
+    ensure_cache_limits()
+    return CoverResult(path=path, relpath=rel, mime=mime_for_path(path))
 
 
 async def get_or_build_cover(
@@ -313,45 +405,47 @@ async def get_or_build_cover(
     preview_images = (row.get("preview_images") or "").strip()
     referer = (row.get("detail_url") or "").strip() or None
 
-    cover_url = ""
-    if preview_images:
-        s = preview_images.strip()
-        if s.startswith("["):
-            try:
-                import json as _json
-
-                arr = _json.loads(s)
-                if isinstance(arr, list) and arr:
-                    cover_url = str(arr[0]).strip()
-            except Exception:
-                cover_url = ""
-        if not cover_url:
-            if "," in s:
-                cover_url = s.split(",", 1)[0].strip()
-            else:
-                cover_url = s.split(" ", 1)[0].strip()
+    cover_urls = _parse_cover_urls(preview_images)
 
     fmt = img_format()
-    desired_rel = _make_cache_relpath(item_id, w, h, fmt)
-    desired_abs = _abs_from_rel(desired_rel)
-
-    if desired_abs.exists():
+    existing = _find_existing_cache(item_id, w, h, fmt)
+    if existing is not None:
+        desired_abs, desired_rel = existing
         _touch(desired_abs)
         ensure_cache_limits()
         return CoverResult(path=desired_abs, relpath=desired_rel, mime=mime_for_path(desired_abs))
 
-    if cover_url and _in_cooldown(cover_url):
+    if cover_urls and all(_in_cooldown(url) for url in cover_urls) and Image is not None:
         p = placeholder_path(static_dir)
         return CoverResult(path=p, relpath="", mime=mime_for_path(p))
 
-    data = await download_image(cover_url, referer=referer)
+    selected_url = ""
+    data: bytes | None = None
+    for candidate in cover_urls:
+        selected_url = candidate
+        if _in_cooldown(candidate) and Image is not None:
+            continue
+        data = await download_image(candidate, referer=referer)
+        if data:
+            break
+        _mark_failed(candidate)
     if not data:
-        _mark_failed(cover_url)
         p = placeholder_path(static_dir)
         return CoverResult(path=p, relpath="", mime=mime_for_path(p))
+
+    if Image is None:
+        try:
+            return _store_raw_cover(item_id=item_id, w=w, h=h, source_url=selected_url, data=data)
+        except Exception as e:
+            suppress(site="crawler/cover_cache:store_raw", exc=e, fallback=None)
+            _mark_failed(selected_url)
+            p = placeholder_path(static_dir)
+            return CoverResult(path=p, relpath="", mime=mime_for_path(p))
 
     try:
         _require_pil()
+        desired_rel = _make_cache_relpath(item_id, w, h, fmt)
+        desired_abs = _abs_from_rel(desired_rel)
         img = Image.open(BytesIO(data))
         img = _resize_cover(img, w, h)
         _ensure_parent(desired_abs)
@@ -368,6 +462,6 @@ async def get_or_build_cover(
         return CoverResult(path=desired_abs, relpath=desired_rel, mime=mime_for_path(desired_abs))
     except Exception as e:
         suppress(site="crawler/cover_cache:download_or_process", exc=e, fallback=None)
-        _mark_failed(cover_url)
+        _mark_failed(selected_url)
         p = placeholder_path(static_dir)
         return CoverResult(path=p, relpath="", mime=mime_for_path(p))
