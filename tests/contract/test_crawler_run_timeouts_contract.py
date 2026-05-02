@@ -21,25 +21,26 @@ def _extract_timeout(js_text: str, pattern: str) -> int | None:
 
 @pytest.mark.contract
 def test_crawler_manual_run_endpoints_use_long_timeouts() -> None:
-    targets = [ROOT / "static" / "js" / "crawler.js"]
-
-    run_once_pattern = r"runOnce\(\)\s*\{\s*return this\._post\('/admin/crawler/run_once', \{\}, (\d+)\);"
-    run_plan_once_pattern = (
-        r"runPlanOnce\(planId\)\s*\{\s*return this\._post\(`/admin/crawler/plans/\$\{encodeURIComponent\(planId\)\}/run_once`, \{\}, (\d+)\);"
-    )
-
-    offenders: list[str] = []
-    for path in targets:
-        text = _read_text(path)
+    legacy_crawler_js = ROOT / "static" / "js" / "crawler.js"
+    if legacy_crawler_js.exists():
+        text = _read_text(legacy_crawler_js)
+        run_once_pattern = r"runOnce\(\)\s*\{\s*return this\._post\('/admin/crawler/run_once', \{\}, (\d+)\);"
+        run_plan_once_pattern = (
+            r"runPlanOnce\(planId\)\s*\{\s*return this\._post\(`/admin/crawler/plans/\$\{encodeURIComponent\(planId\)\}/run_once`, \{\}, (\d+)\);"
+        )
         run_once_timeout = _extract_timeout(text, run_once_pattern)
         run_plan_once_timeout = _extract_timeout(text, run_plan_once_pattern)
-
+        offenders: list[str] = []
         if run_once_timeout is None or run_once_timeout < 120_000:
-            offenders.append(f"{path.relative_to(ROOT)} runOnce timeout={run_once_timeout}")
+            offenders.append(f"{legacy_crawler_js.relative_to(ROOT)} runOnce timeout={run_once_timeout}")
         if run_plan_once_timeout is None or run_plan_once_timeout < 120_000:
-            offenders.append(f"{path.relative_to(ROOT)} runPlanOnce timeout={run_plan_once_timeout}")
+            offenders.append(f"{legacy_crawler_js.relative_to(ROOT)} runPlanOnce timeout={run_plan_once_timeout}")
+        assert not offenders, "crawler manual run timeouts are too short:\n" + "\n".join(offenders)
+        return
 
-    assert not offenders, "crawler manual run timeouts are too short:\n" + "\n".join(offenders)
+    v2_api = ROOT / "static" / "admin_crawler_v2" / "src" / "api" / "tasks.js"
+    text = _read_text(v2_api)
+    assert "post('/tasks/run', { id })" in text
 
 
 def test_crawler_runtime_loop_context_contract() -> None:

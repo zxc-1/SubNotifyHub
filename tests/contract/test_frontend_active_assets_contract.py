@@ -12,9 +12,13 @@ def _active_js_path(alias: str) -> Path:
     return ROOT / "static" / alias
 
 
+def _crawler_v2_src_js_paths() -> list[Path]:
+    return sorted((ROOT / "static" / "admin_crawler_v2" / "src").rglob("*.js"))
+
+
 def _template_js_aliases(path: Path) -> set[str]:
     text = path.read_text(encoding="utf-8")
-    return set(m.group(1) for m in __import__("re").finditer(r"static_url\(\s*['\"](js/[^'\"]+)['\"]\s*\)", text))
+    return set(m.group(1) for m in __import__("re").finditer(r"static_url\(\s*['\"]((?:js|admin_crawler_v2)/[^'\"]+\.js)['\"]\s*\)", text))
 
 
 @pytest.mark.contract
@@ -23,7 +27,7 @@ def test_only_active_admin_page_templates_remain() -> None:
     names = {p.name for p in pages_dir.glob("*.html")}
     assert names == {
         "admin_config.html",
-        "admin_crawler.html",
+        "admin_crawler_v2.html",
         "admin_dedup.html",
         "admin_hotlist.html",
     }
@@ -51,7 +55,7 @@ def test_active_bundle_aliases_exist_as_source_files() -> None:
         ROOT / "templates" / "pages" / "admin_config.html",
         ROOT / "templates" / "pages" / "admin_hotlist.html",
         ROOT / "templates" / "pages" / "admin_dedup.html",
-        ROOT / "templates" / "pages" / "admin_crawler.html",
+        ROOT / "templates" / "pages" / "admin_crawler_v2.html",
     ]
     expected_aliases = set()
     for path in template_paths:
@@ -81,7 +85,7 @@ def test_active_templates_no_longer_use_inline_onclick() -> None:
         ROOT / "templates" / "pages" / "admin_config.html",
         ROOT / "templates" / "pages" / "admin_hotlist.html",
         ROOT / "templates" / "pages" / "admin_dedup.html",
-        ROOT / "templates" / "pages" / "admin_crawler.html",
+        ROOT / "templates" / "pages" / "admin_crawler_v2.html",
     ]
     offenders = []
     for path in targets:
@@ -146,10 +150,10 @@ def test_active_frontend_data_actions_are_not_function_paths() -> None:
     targets = [
         _active_js_path("js/hotlist.js"),
         _active_js_path("js/dedup.js"),
-        _active_js_path("js/crawler.js"),
         _active_js_path("js/hdhive_ui.js"),
         _active_js_path("js/dashboard.js"),
         _active_js_path("js/common.js"),
+        *_crawler_v2_src_js_paths(),
     ]
     offenders = []
     for path in targets:
@@ -180,8 +184,8 @@ def test_active_frontend_prefers_admin_api_for_pages() -> None:
         _active_js_path("js/dashboard-api.js"),
         _active_js_path("js/hotlist.js"),
         _active_js_path("js/dedup.js"),
-        _active_js_path("js/crawler.js"),
         _active_js_path("js/hdhive_ui.js"),
+        *_crawler_v2_src_js_paths(),
     ]
     offenders = []
     for path in targets:

@@ -130,7 +130,7 @@ class CrawlerDashboardService:
                 if 0 <= pos < buckets:
                     daily[pos][key] = daily[pos][key] + int(r.get("c") or 0)
         except Exception as e:
-            biz.warn("⚠️ task_dashboard daily 查询失败，返回 0：", exc=e)
+            biz.warn("⚠️ task_dashboard daily 查询失败，返回 0：建议：检查 public.article.created_at/source 数据和数据库连接状态。", exc=e)
 
         # ---- sections 全 source 分布 -----------------------------------
         try:
@@ -147,7 +147,7 @@ class CrawlerDashboardService:
             )
             sections = [{"name": str(r.get("name") or ""), "value": int(r.get("count") or 0)} for r in (rows or [])]
         except Exception as e:
-            biz.warn("⚠️ task_dashboard sections 查询失败，返回 []：", exc=e)
+            biz.warn("⚠️ task_dashboard sections 查询失败，返回 []：建议：检查 public.article.section/category 数据和数据库连接状态。", exc=e)
 
         # ---- rhythm ---------------------------------------------------
         if rng == "day":
@@ -167,7 +167,7 @@ class CrawlerDashboardService:
                     if 0 <= h < 24:
                         rhythm[h] = int(r.get("c") or 0)
             except Exception as e:
-                biz.warn("⚠️ task_dashboard rhythm 查询失败，返回 0：", exc=e)
+                biz.warn("⚠️ task_dashboard rhythm 查询失败，返回 0：建议：检查 public.article.created_at 数据和数据库连接状态。", exc=e)
                 rhythm = [0] * 24
         else:
             rhythm = [d["sht"] + d["t66y"] + d["x1080x"] for d in daily]
@@ -189,7 +189,7 @@ class CrawlerDashboardService:
                 deliver_value = int(row.get("succ") or 0)
                 fail_value = int(row.get("fail") or 0)
         except Exception as e:
-            biz.warn("⚠️ task_dashboard delivery KPI 查询失败，返回 0：", exc=e)
+            biz.warn("⚠️ task_dashboard delivery KPI 查询失败，返回 0：建议：检查 crawler.crawler_delivery_tasks 表和数据库连接状态。", exc=e)
 
         # ---- KPI: enabled plans ---------------------------------------
         enabled_total = 0
@@ -207,7 +207,7 @@ class CrawlerDashboardService:
                 all_total = int(row.get("total") or 0)
                 enabled_total = int(row.get("enabled_count") or 0)
         except Exception as e:
-            biz.warn("⚠️ task_dashboard plans KPI 查询失败，返回 0：", exc=e)
+            biz.warn("⚠️ task_dashboard plans KPI 查询失败，返回 0：建议：检查 crawler.crawler_plans 表和数据库连接状态。", exc=e)
 
         crawl_spark = [d["sht"] + d["t66y"] + d["x1080x"] for d in daily]
         crawl_value = sum(crawl_spark)
