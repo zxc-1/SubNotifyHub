@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import sqlite3
 from pathlib import Path
 
@@ -111,8 +112,16 @@ def test_migration_preserves_legacy_tid_and_generates_article_id(tmp_path: Path)
     assert [(row["article_id"], row["emby"]) for row in flags] == [(1, 1), (2, 0)]
 
     meta = conn.execute("SELECT raw FROM article_meta WHERE article_id=1").fetchone()["raw"]
-    assert '"legacy_tid": 100' in meta
-    assert '"legacy_website": "sehuatang"' in meta
+    meta_obj = json.loads(meta)
+    assert meta_obj == {
+        "emby": 1,
+        "legacy_tid": 100,
+        "legacy_website": "sehuatang",
+        "source_db": "nsfw.db",
+    }
+    assert "magnet" not in meta_obj
+    assert "preview_images" not in meta_obj
+    assert "title" not in meta_obj
     conn.close()
 
 
