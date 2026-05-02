@@ -9,7 +9,6 @@ from crawler.models.types import Item
 from crawler.pipeline.item_upsert import upsert_item
 from crawler.pipeline.job_persist_flow import ensure_discovered_table, upsert_discovered
 
-
 DDL = Path("crawler/db/ddl_sqlite.sql")
 
 

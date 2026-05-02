@@ -11,7 +11,6 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Iterable
 
-
 BTIH_RE = re.compile(r"btih:([a-fA-F0-9]{40})")
 DDL_PATH = Path(__file__).resolve().parents[1] / "crawler" / "db" / "ddl_sqlite.sql"
 NSFW_COLUMNS = {

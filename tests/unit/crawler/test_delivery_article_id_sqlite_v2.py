@@ -8,7 +8,6 @@ from crawler.db.sqlite import create_sqlite_pool, run_ddl
 from crawler.queue.delivery import mark_delivery_failed
 from crawler.subscriptions.store import enqueue_delivery_for_article, find_items_for_rule
 
-
 DDL = Path("crawler/db/ddl_sqlite.sql")
 
 

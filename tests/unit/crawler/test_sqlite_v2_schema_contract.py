@@ -5,7 +5,6 @@ from pathlib import Path
 
 from crawler.db.sqlite import create_sqlite_pool, run_ddl
 
-
 DDL = Path("crawler/db/ddl_sqlite.sql")
 
 
