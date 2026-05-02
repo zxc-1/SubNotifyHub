@@ -15,6 +15,7 @@ from .routes_auth import router as auth_router
 from .routes_cloud115 import router as cloud115_router
 from .routes_config import router as config_router
 from .routes_crawler import router as crawler_router
+from .routes_crawler_v2_api import router as crawler_v2_api_router
 from .routes_dashboard_api import router as dashboard_api_router
 from .routes_dedup import router as dedup_router
 from .routes_dedup_api import router as dedup_api_router
@@ -43,6 +44,7 @@ router.include_router(dedup_router)
 router.include_router(dedup_api_router)
 router.include_router(config_router)
 router.include_router(crawler_router)
+router.include_router(crawler_v2_api_router)
 
 
 __all__ = ["router"]

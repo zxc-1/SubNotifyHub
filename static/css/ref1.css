@@ -1,7 +1,8 @@
 
 /* =========================================================
    Reference Style (图一) - Shared UI skeleton for pages
-   Applies to: admin_crawler.html, admin_config.html
+   Applies to: admin_config.html
+   (admin_crawler.html 已下线，改由 admin_crawler_v2 自带样式体系)
    Goals:
    - One unified "Hero glass card": title/subtitle/actions/tabs
    - One unified pill segmented tabs
