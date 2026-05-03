@@ -70,7 +70,6 @@ ACTIVE_GUARDRAIL_DOC_MARKERS = {
 
 CONTRACT_GUARDRAIL_TESTS = (
     "tests/contract/test_admin_auth_surface_contract.py",
-    "tests/contract/test_crawler_admin_auth_boundary.py",
     "tests/contract/test_backend_hardening_guardrails.py",
     "tests/contract/test_backend_fail_open_risk_register.py",
     "tests/contract/test_governance_guardrails_contract.py",

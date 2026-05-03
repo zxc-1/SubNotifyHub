@@ -44,3 +44,10 @@ def test_guardrail_manifest_is_importable_and_lists_contract_bundle() -> None:
     assert "tests/contract/test_guardrail_truth_source_rollout_contract.py" in targets
     assert "tests/contract/test_hotspot_guardrails_phase2_contract.py" in targets
     assert "tests/contract/test_no_broad_exception_outside_boundaries.py" in targets
+
+
+def test_guardrail_manifest_contract_bundle_only_lists_existing_files() -> None:
+    from tools.guardrail_manifest import CONTRACT_GUARDRAIL_TESTS
+
+    missing = [target for target in CONTRACT_GUARDRAIL_TESTS if not (ROOT / target).exists()]
+    assert missing == []
