@@ -39,6 +39,4 @@ def test_iframe_admin_subpages_render_key_runtime_markers() -> None:
         response = client.get("/admin/config")
         assert response.status_code == 200, "/admin/config"
         text = response.text
-        assert any(all(marker in text for marker in variant) for variant in config_page_variants), (
-            "/admin/config missing known runtime markers"
-        )
+        assert any(all(marker in text for marker in variant) for variant in config_page_variants), "/admin/config missing known runtime markers"
