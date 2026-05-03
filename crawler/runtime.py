@@ -30,6 +30,14 @@ class PlanNotFoundError(RuntimeError):
     """`run_plan_once` 在采集计划不存在时抛出的显式异常。"""
 
 
+async def _ensure_crawler_plan_keywords_column(pool: SQLitePool) -> None:
+    rows = await pool.fetchall("PRAGMA crawler.table_info('crawler_plans')")
+    existing_columns = {str((row or {}).get("name") or "").strip().lower() for row in rows or []}
+    if "keywords" in existing_columns:
+        return
+    await pool.execute("ALTER TABLE crawler.crawler_plans ADD COLUMN keywords TEXT NOT NULL DEFAULT '[]'")
+
+
 async def ensure_pool(app_state: Any | None = None) -> SQLitePool:
     """Ensure crawler DB pool.
 
@@ -83,6 +91,7 @@ async def ensure_pool(app_state: Any | None = None) -> SQLitePool:
 
         ddl_path = os.path.join(os.path.dirname(__file__), "db", "ddl_sqlite.sql")
         await run_ddl(pool, ddl_path)
+        await _ensure_crawler_plan_keywords_column(pool)
 
         _GLOBAL_POOL = pool
         if app_state is not None:

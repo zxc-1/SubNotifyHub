@@ -19,7 +19,6 @@ async def home_json(
     home_cache: dict[str, tuple[float, dict[str, Any]]],
     home_cache_ttl_s: float,
     utc_now: Any,
-    **_unused: Any,
 ) -> dict[str, Any]:
     range = (range or "all").strip().lower()
     if range not in {"all", "24h", "7d"}:
@@ -134,30 +133,3 @@ async def cover(
     query_service: Any,
 ) -> Any:
     return await query_service.cover(request=request, item_id=item_id)
-
-
-async def tasks(
-    *,
-    request: Any | None = None,
-    limit: int = 50,
-    offset: int = 0,
-    status: str = "",
-    deliver_to: str = "",
-    query_service: Any,
-) -> dict[str, Any]:
-    return await query_service.tasks(
-        request=request,
-        limit=limit,
-        offset=offset,
-        status=status,
-        deliver_to=deliver_to,
-    )
-
-
-async def logs(
-    *,
-    request: Any | None = None,
-    limit: int = 200,
-    query_service: Any,
-) -> dict[str, Any]:
-    return await query_service.logs(request=request, limit=limit)

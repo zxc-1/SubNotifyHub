@@ -11,7 +11,7 @@ from core.logging import get_biz_logger, get_trace_id
 from core.suppress import suppress
 from crawler.config import CrawlerConfig, load_crawler_config
 from crawler.db.sqlite import SQLitePool
-from crawler.plans.store import list_enabled_cron_plans
+from crawler.plans.store import _norm_keywords, list_enabled_cron_plans
 from crawler.runs.store import create_run, has_running_run
 from crawler.scheduler.cron import next_run_after
 
@@ -225,6 +225,7 @@ async def plan_tick(pool: SQLitePool, *, plan: dict[str, Any], run_id: str) -> i
     sections_by_source = plan.get("sections") or {}
     if not isinstance(sections_by_source, dict):
         sections_by_source = {}
+    keywords = _norm_keywords(plan.get("keywords"))
 
     discover_mode = str(plan.get("discover_mode") or "stop_tid").strip() or "stop_tid"
     page_limit = int(plan.get("page_limit") or 9)
@@ -248,7 +249,7 @@ async def plan_tick(pool: SQLitePool, *, plan: dict[str, Any], run_id: str) -> i
                         queue="http",
                         source=src,
                         kind="discover",
-                        params={"date": d.isoformat()},
+                        params={"date": d.isoformat(), "keywords": keywords},
                         plan_id=plan_id,
                         run_id=run_id,
                         plan_name_snapshot=plan_name,
@@ -280,6 +281,7 @@ async def plan_tick(pool: SQLitePool, *, plan: dict[str, Any], run_id: str) -> i
                                     "date": d.isoformat(),
                                     "section": sec,
                                     "page_limit": page_limit,
+                                    "keywords": keywords,
                                 },
                                 plan_id=plan_id,
                                 run_id=run_id,
@@ -297,6 +299,7 @@ async def plan_tick(pool: SQLitePool, *, plan: dict[str, Any], run_id: str) -> i
                                 "discover_mode": "stop_tid",
                                 "section": sec,
                                 "page_limit": page_limit,
+                                "keywords": keywords,
                             },
                             plan_id=plan_id,
                             run_id=run_id,
@@ -318,7 +321,7 @@ async def plan_tick(pool: SQLitePool, *, plan: dict[str, Any], run_id: str) -> i
                         queue="http",
                         source=src,
                         kind="discover",
-                        params={"section": sec, "page_limit": page_limit},
+                        params={"section": sec, "page_limit": page_limit, "keywords": keywords},
                         plan_id=plan_id,
                         run_id=run_id,
                         plan_name_snapshot=plan_name,

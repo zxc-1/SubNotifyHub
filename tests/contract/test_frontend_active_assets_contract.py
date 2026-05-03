@@ -12,13 +12,17 @@ def _active_js_path(alias: str) -> Path:
     return ROOT / "static" / alias
 
 
-def _crawler_v2_src_js_paths() -> list[Path]:
-    return sorted((ROOT / "static" / "admin_crawler_v2" / "src").rglob("*.js"))
+def _admin_config_src_js_paths() -> list[Path]:
+    return sorted((ROOT / "static" / "admin_config" / "src").rglob("*.js"))
+
+
+def _crawler_src_js_paths() -> list[Path]:
+    return sorted((ROOT / "static" / "admin_crawler" / "src").rglob("*.js"))
 
 
 def _template_js_aliases(path: Path) -> set[str]:
     text = path.read_text(encoding="utf-8")
-    return set(m.group(1) for m in __import__("re").finditer(r"static_url\(\s*['\"]((?:js|admin_crawler_v2)/[^'\"]+\.js)['\"]\s*\)", text))
+    return set(m.group(1) for m in __import__("re").finditer(r"static_url\(\s*['\"]((?:js|admin_crawler)/[^'\"]+\.js)['\"]\s*\)", text))
 
 
 @pytest.mark.contract
@@ -27,10 +31,24 @@ def test_only_active_admin_page_templates_remain() -> None:
     names = {p.name for p in pages_dir.glob("*.html")}
     assert names == {
         "admin_config.html",
-        "admin_crawler_v2.html",
+        "admin_crawler.html",
         "admin_dedup.html",
         "admin_hotlist.html",
     }
+
+
+@pytest.mark.contract
+def test_admin_crawler_uses_official_template_and_static_root() -> None:
+    html_path = ROOT / "templates" / "pages" / "admin_crawler.html"
+    assert html_path.exists(), "NSFW 页面模板应回归正式命名 admin_crawler.html"
+
+    html = html_path.read_text(encoding="utf-8")
+    assert "admin_crawler/style.css" in html
+    assert "admin_crawler/src/main.js" in html
+
+    assert not (ROOT / "templates" / "pages" / "admin_crawler_v2.html").exists()
+    assert (ROOT / "static" / "admin_crawler").exists()
+    assert not (ROOT / "static" / "admin_crawler_v2").exists()
 
 
 @pytest.mark.contract
@@ -55,7 +73,7 @@ def test_active_bundle_aliases_exist_as_source_files() -> None:
         ROOT / "templates" / "pages" / "admin_config.html",
         ROOT / "templates" / "pages" / "admin_hotlist.html",
         ROOT / "templates" / "pages" / "admin_dedup.html",
-        ROOT / "templates" / "pages" / "admin_crawler_v2.html",
+        ROOT / "templates" / "pages" / "admin_crawler.html",
     ]
     expected_aliases = set()
     for path in template_paths:
@@ -85,7 +103,7 @@ def test_active_templates_no_longer_use_inline_onclick() -> None:
         ROOT / "templates" / "pages" / "admin_config.html",
         ROOT / "templates" / "pages" / "admin_hotlist.html",
         ROOT / "templates" / "pages" / "admin_dedup.html",
-        ROOT / "templates" / "pages" / "admin_crawler_v2.html",
+        ROOT / "templates" / "pages" / "admin_crawler.html",
     ]
     offenders = []
     for path in targets:
@@ -153,7 +171,7 @@ def test_active_frontend_data_actions_are_not_function_paths() -> None:
         _active_js_path("js/hdhive_ui.js"),
         _active_js_path("js/dashboard.js"),
         _active_js_path("js/common.js"),
-        *_crawler_v2_src_js_paths(),
+        *_crawler_src_js_paths(),
     ]
     offenders = []
     for path in targets:
@@ -180,12 +198,12 @@ def test_admin_api_file_exists() -> None:
 @pytest.mark.contract
 def test_active_frontend_prefers_admin_api_for_pages() -> None:
     targets = [
-        _active_js_path("js/config.js"),
         _active_js_path("js/dashboard-api.js"),
         _active_js_path("js/hotlist.js"),
         _active_js_path("js/dedup.js"),
         _active_js_path("js/hdhive_ui.js"),
-        *_crawler_v2_src_js_paths(),
+        *_admin_config_src_js_paths(),
+        *_crawler_src_js_paths(),
     ]
     offenders = []
     for path in targets:

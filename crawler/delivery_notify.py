@@ -13,7 +13,6 @@ def _cfg_deliver_notify_enabled(cfg: Any) -> bool:
 
     Compatibility:
     - prefer `deliver_notify_enabled`
-    - fallback to legacy `deliver_cd2_notify_enabled`
     - default True
     """
 
@@ -21,12 +20,6 @@ def _cfg_deliver_notify_enabled(cfg: Any) -> bool:
         return True
     try:
         v = cfg.deliver_notify_enabled
-        if v is not None:
-            return bool(v)
-    except (AttributeError, TypeError):
-        pass
-    try:
-        v = cfg.deliver_cd2_notify_enabled
         if v is not None:
             return bool(v)
     except (AttributeError, TypeError):
@@ -41,7 +34,7 @@ def _cfg_terminal_notify_default(cfg: Any, terminal_status: str) -> bool:
 
     if terminal_status == "success":
         try:
-            v = cfg.deliver_cd2_notify_success
+            v = cfg.deliver_notify_success
             if v is not None:
                 return bool(v)
         except (AttributeError, TypeError):
@@ -50,7 +43,7 @@ def _cfg_terminal_notify_default(cfg: Any, terminal_status: str) -> bool:
 
     if terminal_status == "failed":
         try:
-            v = cfg.deliver_cd2_notify_failed
+            v = cfg.deliver_notify_failed
             if v is not None:
                 return bool(v)
         except (AttributeError, TypeError):

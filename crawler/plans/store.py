@@ -41,6 +41,25 @@ def _norm_sources(xs: Iterable[str]) -> list[str]:
     return out
 
 
+def _norm_keywords(xs: Any) -> list[str]:
+    if xs is None or isinstance(xs, dict):
+        return []
+    if isinstance(xs, (list, tuple)):
+        items = xs
+    elif isinstance(xs, set):
+        items = sorted(xs, key=lambda x: str(x or "").strip())
+    else:
+        items = [xs]
+    out: list[str] = []
+    for x in items:
+        s = str(x or "").strip()
+        if not s:
+            continue
+        if s not in out:
+            out.append(s)
+    return out
+
+
 def _norm_sections(sections: Any) -> dict[str, list[str]]:
     if not isinstance(sections, dict):
         return {}
@@ -67,6 +86,7 @@ async def list_plans(pool) -> list[dict[str, Any]]:
                enabled,
                sources,
                sections,
+               keywords,
                discover_mode,
                page_limit,
                cron_enabled,
@@ -88,6 +108,7 @@ async def list_plans(pool) -> list[dict[str, Any]]:
                 "enabled": bool(r.get("enabled")),
                 "sources": _norm_sources(_jsonable(r.get("sources")) or []),
                 "sections": _norm_sections(_jsonable(r.get("sections")) or {}),
+                "keywords": _norm_keywords(_jsonable(r.get("keywords"))),
                 "discover_mode": str(r.get("discover_mode") or "stop_tid"),
                 "page_limit": int(r.get("page_limit") or 9),
                 "cron_enabled": bool(r.get("cron_enabled")),
@@ -109,6 +130,7 @@ async def get_plan(pool, plan_id: str) -> dict[str, Any] | None:
                enabled,
                sources,
                sections,
+               keywords,
                discover_mode,
                page_limit,
                cron_enabled,
@@ -130,6 +152,7 @@ async def get_plan(pool, plan_id: str) -> dict[str, Any] | None:
         "enabled": bool(row.get("enabled")),
         "sources": _norm_sources(_jsonable(row.get("sources")) or []),
         "sections": _norm_sections(_jsonable(row.get("sections")) or {}),
+        "keywords": _norm_keywords(_jsonable(row.get("keywords"))),
         "discover_mode": str(row.get("discover_mode") or "stop_tid"),
         "page_limit": int(row.get("page_limit") or 9),
         "cron_enabled": bool(row.get("cron_enabled")),
@@ -152,18 +175,19 @@ async def create_plan(
     page_limit: int,
     cron_enabled: bool,
     cron_expr: str,
+    keywords: list[str] | None = None,
 ) -> str:
     plan_id = str(uuid.uuid4())
     await pool.execute(
         """
         INSERT INTO crawler.crawler_plans (
-          id, name, enabled, sources, sections, discover_mode, page_limit,
+          id, name, enabled, sources, sections, keywords, discover_mode, page_limit,
           cron_enabled, cron_expr, created_at, updated_at
         ) VALUES (
           $1::uuid, $2::text, $3::boolean,
-          $4::jsonb, $5::jsonb,
-          $6::text, $7::int,
-          $8::boolean, $9::text,
+          $4::jsonb, $5::jsonb, $6::jsonb,
+          $7::text, $8::int,
+          $9::boolean, $10::text,
           now(), now()
         )
         """,
@@ -172,6 +196,7 @@ async def create_plan(
         bool(enabled),
         _norm_sources(sources),
         _norm_sections(sections),
+        _norm_keywords(_jsonable(keywords)),
         (discover_mode or "stop_tid"),
         int(page_limit or 9),
         bool(cron_enabled),
@@ -197,6 +222,8 @@ async def update_plan(pool, plan_id: str, patch: dict[str, Any]) -> bool:
         add("sources", "::jsonb", _norm_sources(patch.get("sources") or []))
     if "sections" in patch:
         add("sections", "::jsonb", _norm_sections(patch.get("sections") or {}))
+    if "keywords" in patch:
+        add("keywords", "::jsonb", _norm_keywords(_jsonable(patch.get("keywords"))))
     if "discover_mode" in patch:
         add("discover_mode", "::text", str(patch.get("discover_mode") or "stop_tid"))
     if "page_limit" in patch:
@@ -235,6 +262,7 @@ async def ensure_default_plan(pool, *, name: str, defaults: dict[str, Any]) -> s
         enabled=bool(defaults.get("enabled", True)),
         sources=_norm_sources(defaults.get("sources") or ["sehuatang"]),
         sections=_norm_sections(defaults.get("sections") or {}),
+        keywords=_norm_keywords(_jsonable(defaults.get("keywords"))),
         discover_mode=str(defaults.get("discover_mode") or "stop_tid"),
         page_limit=int(defaults.get("page_limit") or 9),
         cron_enabled=bool(defaults.get("cron_enabled", False)),
@@ -256,6 +284,7 @@ async def list_enabled_cron_plans(pool) -> list[dict[str, Any]]:
                enabled,
                sources,
                sections,
+               keywords,
                discover_mode,
                page_limit,
                cron_enabled,
@@ -278,6 +307,7 @@ async def list_enabled_cron_plans(pool) -> list[dict[str, Any]]:
                 "enabled": bool(r.get("enabled")),
                 "sources": _norm_sources(_jsonable(r.get("sources")) or []),
                 "sections": _norm_sections(_jsonable(r.get("sections")) or {}),
+                "keywords": _norm_keywords(_jsonable(r.get("keywords"))),
                 "discover_mode": str(r.get("discover_mode") or "stop_tid"),
                 "page_limit": int(r.get("page_limit") or 9),
                 "cron_enabled": bool(r.get("cron_enabled")),

@@ -18,14 +18,10 @@ LEGACY_CRAWLER_PATHS = {
 }
 
 MIGRATED_CRAWLER_PATHS = {
-    "services/crawler/run_once_plan_selection.py::resolve_run_once_plan_id",
-    "services/crawler/run_query_handlers.py::get_run",
-    "services/crawler/run_query_handlers.py::list_run_jobs",
     "services/crawler/run_query_handlers.py::list_runs",
     "services/crawler/runtime_bootstrap.py::_build_not_ready_hint",
     "services/crawler/runtime_bootstrap.py::_lazy_init_pool",
     "services/crawler/runtime_bootstrap.py::_run_ddl_best_effort",
-    "services/crawler/status_service.py::status",
 }
 
 
@@ -70,6 +66,13 @@ def test_crawler_broad_exception_baseline_drops_legacy_paths() -> None:
 
     for path in LEGACY_CRAWLER_PATHS:
         assert path not in baseline_paths
+
+    assert "services/crawler/run_once_plan_selection.py::resolve_run_once_plan_id" not in baseline_paths
+    assert "services/crawler/status_service.py::status" not in baseline_paths
+    assert "services/crawler/query_service.py::logs" not in baseline_paths
+    assert "services/crawler/admin_runtime_snapshot.py::load_crawler_config_snapshot" not in baseline_paths
+    assert "services/crawler/run_query_handlers.py::get_run" not in baseline_paths
+    assert "services/crawler/run_query_handlers.py::list_run_jobs" not in baseline_paths
 
 
 def test_crawler_broad_exception_baseline_tracks_migrated_paths() -> None:

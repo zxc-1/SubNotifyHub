@@ -19,7 +19,3 @@ async def update_plan(*, plan_service: CrawlerPlanService, plan_id: str, patch: 
 
 async def delete_plan(*, plan_service: CrawlerPlanService, plan_id: str) -> dict[str, Any]:
     return await plan_service.delete_plan(plan_id=plan_id)
-
-
-async def apply_plan(*, plan_service: CrawlerPlanService, plan_id: str) -> dict[str, Any]:
-    return await plan_service.apply_plan(plan_id=plan_id)

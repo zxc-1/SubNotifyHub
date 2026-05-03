@@ -1,7 +1,7 @@
 import sys
 from types import ModuleType, SimpleNamespace
 
-from crawler.delivery_notify import _task_notify_allowed
+from crawler.delivery_notify import _cfg_deliver_notify_enabled, _task_notify_allowed
 
 fake_notify = ModuleType("crawler.notify")
 
@@ -15,14 +15,36 @@ sys.modules.setdefault("crawler.notify", fake_notify)
 
 
 def test_task_notify_allowed_falls_back_to_cfg_for_success() -> None:
-    cfg = SimpleNamespace(deliver_cd2_notify_success=True, deliver_cd2_notify_failed=False)
+    cfg = SimpleNamespace(deliver_notify_success=True, deliver_notify_failed=False)
     task = {"id": "t1", "notify_success": None, "notify_failed": None}
 
     assert _task_notify_allowed(task, "success", cfg=cfg) is True
 
 
 def test_task_notify_allowed_falls_back_to_cfg_for_failed() -> None:
-    cfg = SimpleNamespace(deliver_cd2_notify_success=False, deliver_cd2_notify_failed=True)
+    cfg = SimpleNamespace(deliver_notify_success=False, deliver_notify_failed=True)
     task = {"id": "t2", "notify_success": None, "notify_failed": None}
 
     assert _task_notify_allowed(task, "failed", cfg=cfg) is True
+
+
+def test_task_notify_allowed_ignores_legacy_cd2_terminal_flags() -> None:
+    cfg = SimpleNamespace(deliver_cd2_notify_success=False, deliver_cd2_notify_failed=False)
+    task = {"id": "t3", "notify_success": None, "notify_failed": None}
+
+    assert _task_notify_allowed(task, "success", cfg=cfg) is True
+    assert _task_notify_allowed(task, "failed", cfg=cfg) is True
+
+
+def test_global_notify_switch_prefers_new_field_over_legacy_alias() -> None:
+    cfg = SimpleNamespace(
+        deliver_notify_enabled=False,
+    )
+
+    assert _cfg_deliver_notify_enabled(cfg) is False
+
+
+def test_global_notify_switch_ignores_legacy_alias_when_new_field_missing() -> None:
+    cfg = SimpleNamespace(deliver_cd2_notify_enabled=False)
+
+    assert _cfg_deliver_notify_enabled(cfg) is True

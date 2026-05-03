@@ -315,12 +315,9 @@ class CrawlerConfig:
     # and MUST NOT affect other notification categories (e.g.订阅更新/系统告警).
     deliver_notify_enabled: bool
 
-    # Backward-compat: old name kept for existing code/DB; should mirror deliver_notify_enabled
-    deliver_cd2_notify_enabled: bool
-
-    # Backward-compat (kept for DB columns; UI uses notify_enabled)
-    deliver_cd2_notify_success: bool
-    deliver_cd2_notify_failed: bool
+    # Default terminal notify policy (task-level DB columns remain notify_success/notify_failed)
+    deliver_notify_success: bool
+    deliver_notify_failed: bool
 
 
 @dataclass(frozen=True)
@@ -366,13 +363,6 @@ def _section(cfg: dict, key: str) -> dict:
     return value if isinstance(value, dict) else {}
 
 
-def _read_cd2_notify_enabled_env() -> bool:
-    enabled = env_int("CRAWLER_DELIVER_CD2_NOTIFY_ENABLED", -1)
-    if enabled in (0, 1):
-        return enabled == 1
-    return (env_int("CRAWLER_DELIVER_CD2_NOTIFY_SUCCESS", 0) == 1) or (env_int("CRAWLER_DELIVER_CD2_NOTIFY_FAILED", 1) == 1)
-
-
 def read_env_defaults() -> tuple[dict, CrawlerConfigRawSources]:
     enabled = env_int("CRAWLER_ENABLED", 1) == 1
     raw = CrawlerConfigRawSources(
@@ -381,7 +371,8 @@ def read_env_defaults() -> tuple[dict, CrawlerConfigRawSources]:
         default_t66y_sections="亚洲无码原创,高清中文字幕,国产精品,动漫,亚洲有码原创,欧美无码",
         default_x1080x_sections="",
     )
-    notify_enabled = _read_cd2_notify_enabled_env()
+    deliver_notify_enabled_raw = env_int("CRAWLER_DELIVER_NOTIFY_ENABLED", -1)
+    notify_enabled = deliver_notify_enabled_raw == 1 if deliver_notify_enabled_raw in (0, 1) else True
     cfg = {
         "crawler": {
             "enabled": enabled,
@@ -431,7 +422,9 @@ def read_env_defaults() -> tuple[dict, CrawlerConfigRawSources]:
             "save_path": _env_str("CRAWLER_SAVE_PATH_115", "").strip(),
         },
         "deliver": {
-            "notify_enabled": (env_int("CRAWLER_DELIVER_NOTIFY_ENABLED", -1) == 1 if env_int("CRAWLER_DELIVER_NOTIFY_ENABLED", -1) in (0, 1) else None)
+            "notify_enabled": (env_int("CRAWLER_DELIVER_NOTIFY_ENABLED", -1) == 1 if env_int("CRAWLER_DELIVER_NOTIFY_ENABLED", -1) in (0, 1) else None),
+            "notify_success": bool(notify_enabled),
+            "notify_failed": bool(notify_enabled),
         },
         "deliver_cd2": {
             "enabled": env_int("CRAWLER_DELIVER_CD2_ENABLED", 0) == 1,
@@ -446,9 +439,6 @@ def read_env_defaults() -> tuple[dict, CrawlerConfigRawSources]:
             "token": _env_str("CRAWLER_DELIVER_CD2_TOKEN", "") or _env_str("CD2_API_KEY", ""),
             "auto_mkdir": env_int("CRAWLER_DELIVER_CD2_AUTO_MKDIR", 1) == 1,
             "webhook_secret": _env_str("CRAWLER_DELIVER_CD2_WEBHOOK_SECRET", ""),
-            "notify_enabled": notify_enabled,
-            "notify_success": bool(notify_enabled),
-            "notify_failed": bool(notify_enabled),
         },
         "sehuatang": {
             "sections": list(_parse_csv(_env_str("CRAWLER_SEHUATANG_SECTIONS", raw.default_sehuatang_sections))),
@@ -547,7 +537,7 @@ def build_config(cfg: dict, *, raw_sources: CrawlerConfigRawSources) -> CrawlerC
     x1080x_cfg = _section(cfg, "x1080x")
     deliver_notify_enabled = _as_bool(
         deliver_cfg.get("notify_enabled"),
-        default=_as_bool(deliver_cd2_cfg.get("notify_enabled"), default=True),
+        default=True,
     )
     return CrawlerConfig(
         enabled=_as_bool(crawler_cfg.get("enabled"), default=raw_sources.enabled),
@@ -606,9 +596,8 @@ def build_config(cfg: dict, *, raw_sources: CrawlerConfigRawSources) -> CrawlerC
         deliver_cd2_auto_mkdir=_as_bool(deliver_cd2_cfg.get("auto_mkdir"), default=True),
         deliver_cd2_webhook_secret=str(deliver_cd2_cfg.get("webhook_secret") or "").strip(),
         deliver_notify_enabled=deliver_notify_enabled,
-        deliver_cd2_notify_enabled=deliver_notify_enabled,
-        deliver_cd2_notify_success=_as_bool(deliver_cd2_cfg.get("notify_success"), default=True),
-        deliver_cd2_notify_failed=_as_bool(deliver_cd2_cfg.get("notify_failed"), default=True),
+        deliver_notify_success=_as_bool(deliver_cfg.get("notify_success"), default=deliver_notify_enabled),
+        deliver_notify_failed=_as_bool(deliver_cfg.get("notify_failed"), default=deliver_notify_enabled),
     )
 
 

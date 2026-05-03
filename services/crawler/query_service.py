@@ -1,12 +1,29 @@
 from __future__ import annotations
 
-import json
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
 
 from core.logging import get_biz_logger
 from services.crawler.handler_context import CrawlerHandlerContext
+from services.crawler.item_query_handlers import (
+    ItemsQueryError,
+)
+from services.crawler.item_query_handlers import (
+    _parse_preview_images as _item_parse_preview_images,
+)
+from services.crawler.item_query_handlers import (
+    build_items_response as _build_items_response,
+)
+from services.crawler.item_query_handlers import (
+    map_item_row as _map_item_row,
+)
+from services.crawler.item_query_handlers import (
+    parse_items_query as _parse_items_query,
+)
+from services.crawler.item_query_handlers import (
+    query_items_page as _query_items_page,
+)
 
 biz = get_biz_logger(__name__)
 
@@ -27,11 +44,6 @@ class CrawlerQueryService:
     context: CrawlerHandlerContext
     parse_item_id: Callable[[Any], int]
     delivery_tasks_table_exists: Callable[[Any], Any]
-    parse_items_query: Callable[..., dict[str, Any]]
-    items_query_error_cls: type[Exception]
-    query_items_page: Callable[..., Any]
-    map_item_row: Callable[[dict[str, Any]], dict[str, Any]]
-    build_items_response: Callable[..., dict[str, Any]]
     utc_now: Any
     logger: Any
 
@@ -76,7 +88,7 @@ class CrawlerQueryService:
         sort: str = "newest",
     ) -> dict[str, Any]:
         try:
-            query = self.parse_items_query(
+            query = _parse_items_query(
                 limit=limit,
                 offset=offset,
                 cursor=cursor,
@@ -87,7 +99,7 @@ class CrawlerQueryService:
                 range=range,
                 sort=sort,
             )
-        except self.items_query_error_cls as e:
+        except ItemsQueryError as e:
             field = getattr(e, "field", "query")
             value = getattr(e, "value", None)
             return self.context.resp_err("INVALID_PARAM", str(e), details={field: value})
@@ -96,8 +108,8 @@ class CrawlerQueryService:
         pool = await self.context.get_pool(request_obj)
         has_tasks = await self.delivery_tasks_table_exists(pool)
         t0 = self.utc_now()
-        page = await self.query_items_page(pool, query=query, has_tasks=has_tasks)
-        page["rows"] = [self.map_item_row(row) for row in page["rows"]]
+        page = await _query_items_page(pool, query=query, has_tasks=has_tasks)
+        page["rows"] = [_map_item_row(row) for row in page["rows"]]
         dt_ms = int((self.utc_now() - t0).total_seconds() * 1000)
         self.logger.info(
             "ℹ️ 爬虫文章列表：查询完成。",
@@ -110,7 +122,7 @@ class CrawlerQueryService:
             rows=len(page["rows"] or []),
             duration_ms=dt_ms,
         )
-        return self.build_items_response(page, query=query)
+        return _build_items_response(page, query=query, resp_ok=self.context.resp_ok)
 
     async def item_detail(
         self,
@@ -152,7 +164,7 @@ class CrawlerQueryService:
             return self.context.resp_err("NOT_FOUND", "item_not_found")
 
         out = dict(row)
-        cover_url, preview_urls = self._parse_preview_images(out.get("preview_images"))
+        cover_url, preview_urls = _item_parse_preview_images(out.get("preview_images"))
         out["cover_url"] = cover_url
         out["preview_urls"] = preview_urls
 
@@ -210,90 +222,6 @@ class CrawlerQueryService:
         res = await get_or_build_cover(pool=pool, item_id=item_id_int, w=360, h=540, static_dir=static_dir)
         return res.path
 
-    async def tasks(
-        self,
-        *,
-        request: Any | None = None,
-        limit: int = 50,
-        offset: int = 0,
-        status: str = "",
-        deliver_to: str = "",
-    ) -> dict[str, Any]:
-        request_obj = _resolve_request(request=request, fallback=self.context.request)
-        pool = await self.context.get_pool(request_obj)
-
-        if not await self.delivery_tasks_table_exists(pool):
-            return self.context.resp_ok(
-                [],
-                meta={"hint": "delivery_tasks_table_missing", "action": "Run crawler/db/ddl_sqlite.sql to initialize DB."},
-            )
-
-        clauses: list[str] = []
-        args: list[Any] = []
-        if status:
-            clauses.append(f"status=${len(args) + 1}")
-            args.append(status)
-        if deliver_to:
-            clauses.append(f"deliver_to=${len(args) + 1}")
-            args.append(deliver_to)
-        where = f"WHERE {' AND '.join(clauses)}" if clauses else ""
-
-        sql = f"""
-        SELECT id, subscription_id, scan_id, article_id, article_id::text AS item_id,
-               deliver_to, magnet, save_path,
-               status, attempt, max_attempt, run_after, last_error, meta,
-               remote_kind, remote_backend, remote_task_id, remote_status, remote_progress,
-               remote_error_code, remote_error_msg, result_paths,
-               next_poll_at, poll_attempts, last_polled_at, submitted_at, finished_at,
-               created_at, updated_at
-        FROM crawler.crawler_delivery_tasks
-        {where}
-        ORDER BY created_at DESC
-        LIMIT {int(limit)} OFFSET {int(offset)}
-        """
-        rows = await pool.fetchall(sql, *args)
-        return self.context.resp_ok(rows)
-
-    async def logs(self, *, request: Any | None = None, limit: int = 200) -> dict[str, Any]:
-        request_obj = _resolve_request(request=request, fallback=self.context.request)
-        buf = getattr(request_obj.app.state, "recent_logs", None)
-        if not buf or not hasattr(buf, "tail"):
-            return self.context.resp_ok([])
-        try:
-            return self.context.resp_ok(list(buf.tail(limit)))
-        except Exception as e:
-            self.logger.warn("⚠️ crawler 最近日志读取失败：已降级为空列表。", limit=int(limit), exc=e)
-            return self.context.resp_ok([])
-
-    @staticmethod
-    def _parse_preview_images(raw0: Any) -> tuple[str, list[str]]:
-        raw = str(raw0 or "").strip()
-        if not raw:
-            return "", []
-
-        urls: list[str] = []
-        stripped = raw.strip()
-        if stripped.lstrip().startswith("["):
-            try:
-                parsed = json.loads(stripped)
-            except json.JSONDecodeError:
-                parsed = []
-            if isinstance(parsed, list):
-                urls = [str(item).strip() for item in parsed if str(item).strip()]
-        if urls:
-            normalized: list[str] = []
-            for item in urls:
-                parts = item.split(",") if "," in item else [item]
-                normalized.extend(part.strip() for part in parts if part.strip())
-            urls = normalized
-        else:
-            if "," in stripped:
-                urls = [part.strip() for part in stripped.split(",") if part.strip()]
-            else:
-                urls = [part.strip() for part in stripped.split() if part.strip()]
-        cover = urls[0] if urls else ""
-        return cover, urls
-
 
 def build_crawler_query_service(
     *,
@@ -301,11 +229,6 @@ def build_crawler_query_service(
     get_pool: Callable[[Any], Any],
     resp_err: Callable[..., dict[str, Any]],
     delivery_tasks_table_exists: Callable[[Any], Any],
-    parse_items_query: Callable[..., dict[str, Any]],
-    items_query_error_cls: type[Exception],
-    query_items_page: Callable[..., Any],
-    map_item_row: Callable[[dict[str, Any]], dict[str, Any]],
-    build_items_response: Callable[..., dict[str, Any]],
     utc_now: Any,
     resp_ok: Callable[..., dict[str, Any]] | None = None,
     logger: Any | None = None,
@@ -320,11 +243,6 @@ def build_crawler_query_service(
         ),
         parse_item_id=parse_item_id or (lambda value: int(value)),
         delivery_tasks_table_exists=delivery_tasks_table_exists,
-        parse_items_query=parse_items_query,
-        items_query_error_cls=items_query_error_cls,
-        query_items_page=query_items_page,
-        map_item_row=map_item_row,
-        build_items_response=build_items_response,
         utc_now=utc_now,
         logger=logger or biz,
     )

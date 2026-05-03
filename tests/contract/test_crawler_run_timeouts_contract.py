@@ -38,7 +38,7 @@ def test_crawler_manual_run_endpoints_use_long_timeouts() -> None:
         assert not offenders, "crawler manual run timeouts are too short:\n" + "\n".join(offenders)
         return
 
-    v2_api = ROOT / "static" / "admin_crawler_v2" / "src" / "api" / "tasks.js"
+    v2_api = ROOT / "static" / "admin_crawler" / "src" / "api" / "tasks.js"
     text = _read_text(v2_api)
     assert "post('/tasks/run', { id })" in text
 

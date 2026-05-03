@@ -5,10 +5,8 @@ from typing import Any
 
 import pytest
 
-import services.crawler.usecases as uc_mod
 from services.crawler.query_service import CrawlerQueryService
 from services.crawler.run_handlers import CrawlerRunService
-from services.crawler.status_service import CrawlerStatusService
 from services.crawler.usecases import CrawlerAdminUsecase
 from tests.unit.test_crawler_admin_handlers_pr10 import _make_request, _patch_public_runtime_boundary
 
@@ -19,12 +17,40 @@ def test_crawler_usecases_delegates_service_builders_to_factory() -> None:
     assert "def _status_service(" not in source
     assert "def _query_service(" not in source
     assert "def _run_service(" not in source
+    assert "maybe_await=" not in source
+    assert "load_crawler_config_snapshot=" not in source
+    assert "query_db_health=" not in source
+    assert "load_web_access_report=" not in source
+    assert "query_cd2_health=" not in source
+    assert "query_circuit_status=" not in source
+    assert "query_subscription_status=" not in source
+    assert "query_queue_status=" not in source
+    assert "build_status_response=" not in source
+    assert "fallback_cron_expr=" not in source
+    assert "def parse_items_query(" not in source
+    assert "def map_item_row(" not in source
+    assert "def query_items_page(" not in source
+    assert "def build_items_response(" not in source
+
+
+def test_admin_service_factory_no_longer_injects_item_query_helper_bag() -> None:
+    source = Path("services/crawler/admin_service_factory.py").read_text(encoding="utf-8")
+
+    assert "parse_items_query:" not in source
+    assert "items_query_error_cls:" not in source
+    assert "query_items_page:" not in source
+    assert "map_item_row:" not in source
+    assert "build_items_response:" not in source
+    assert "parse_items_query=" not in source
+    assert "items_query_error_cls=" not in source
+    assert "query_items_page=" not in source
+    assert "map_item_row=" not in source
+    assert "build_items_response=" not in source
 
 
 @pytest.mark.parametrize(
     ("factory_name", "factory", "expected_type"),
     [
-        ("usecase._service_factory().status_service", lambda uc: uc._service_factory().status_service(), CrawlerStatusService),
         ("usecase._service_factory().query_service", lambda uc: uc._service_factory().query_service(), CrawlerQueryService),
         ("usecase._service_factory().run_service", lambda uc: uc._service_factory().run_service(), CrawlerRunService),
     ],
@@ -53,14 +79,12 @@ def test_admin_service_factory_wires_core_services(
     assert isinstance(service, expected_type), factory_name
     assert service.context.request is request, factory_name
 
-    if expected_type is CrawlerStatusService:
-        assert service.load_crawler_config_snapshot()["cron_expr"] == "9 10 * * *", factory_name
-        assert service.query_db_health is uc_mod.query_db_health, factory_name
-        return
-
     if expected_type is CrawlerQueryService:
-        assert service.items_query_error_cls is uc_mod.ItemsQueryError, factory_name
-        assert service.build_items_response is uc_mod.build_items_response, factory_name
+        assert not hasattr(service, "items_query_error_cls"), factory_name
+        assert not hasattr(service, "parse_items_query"), factory_name
+        assert not hasattr(service, "query_items_page"), factory_name
+        assert not hasattr(service, "map_item_row"), factory_name
+        assert not hasattr(service, "build_items_response"), factory_name
         return
 
-    assert service.read_overrides is read_overrides_stub, factory_name
+    assert not hasattr(service, "read_overrides"), factory_name

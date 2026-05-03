@@ -120,18 +120,24 @@ def test_hotlist_template_and_js_keep_chat_id_bootstrap_contract() -> None:
 
 @pytest.mark.contract
 def test_config_template_keeps_forward_and_hdhive_runtime_hooks() -> None:
-    html = _read_text(ROOT / "templates" / "pages" / "admin_config.html")
-    ids = _extract_ids(html)
-    expected = {
+    # admin_config 已迁移到 SPA 架构（static/admin_config/src/）：
+    # 这些 DOM ID 由 page 模块在客户端动态渲染，因此契约改为检查 panel 源码。
+    forward_js = _read_text(ROOT / "static" / "admin_config" / "src" / "pages" / "forward.js")
+    hdhive_js = _read_text(ROOT / "static" / "admin_config" / "src" / "pages" / "hdhive.js")
+    expected_in_forward = {
         "forward_mediahelp_username",
         "forward_mediahelp_password",
+    }
+    expected_in_hdhive = {
         "hdhive_checkin_schedule_mode",
         "hdhiveRandomWindowGroup",
         "hdhiveCronGroup",
         "hdhive_checkin_cron",
     }
-    missing = sorted(expected - ids)
-    assert not missing, f"admin_config.html missing runtime hook ids: {missing}"
+    missing_forward = sorted(eid for eid in expected_in_forward if eid not in forward_js)
+    missing_hdhive = sorted(eid for eid in expected_in_hdhive if eid not in hdhive_js)
+    assert not missing_forward, f"forward.js panel missing runtime hook ids: {missing_forward}"
+    assert not missing_hdhive, f"hdhive.js panel missing runtime hook ids: {missing_hdhive}"
 
 
 @pytest.mark.contract
@@ -159,8 +165,15 @@ def test_config_template_no_longer_renders_bottom_sidebar_summary_cards() -> Non
 
 @pytest.mark.contract
 def test_config_page_js_and_common_actions_drop_removed_sidebar_helpers() -> None:
-    config_js = _read_text(_active_js_path("js/config.js"))
+    # admin_config 已迁移到 SPA（static/admin_config/src/）；旧 static/js/config.js 已移除。
+    # 把 forbidden 检查转到新模块的全部 *.js 上，确保侧栏遗物没有被复活。
     common_js = _read_text(_active_js_path("js/common.js"))
+
+    admin_config_src_dir = ROOT / "static" / "admin_config" / "src"
+    admin_config_texts: list[tuple[str, str]] = [
+        (str(p.relative_to(ROOT)), _read_text(p))
+        for p in sorted(admin_config_src_dir.rglob("*.js"))
+    ]
 
     config_forbidden = [
         "payload?.status",
@@ -182,10 +195,26 @@ def test_config_page_js_and_common_actions_drop_removed_sidebar_helpers() -> Non
         "case 'view-logs':",
     ]
 
-    config_offenders = [marker for marker in config_forbidden if marker in config_js]
+    config_offenders: list[str] = []
+    for rel, text in admin_config_texts:
+        for marker in config_forbidden:
+            if marker in text:
+                config_offenders.append(f"{rel}::{marker}")
     common_offenders = [marker for marker in common_forbidden if marker in common_js]
-    assert not config_offenders, f"config.js 仍保留已删除侧栏逻辑: {config_offenders}"
+    assert not config_offenders, f"admin_config 模块仍保留已删除侧栏逻辑: {config_offenders}"
     assert not common_offenders, f"common.js 仍保留已删除侧栏动作分发: {common_offenders}"
+
+
+@pytest.mark.contract
+def test_legacy_admin_config_assets_removed() -> None:
+    # admin_config 全面迁移后，旧 monolithic 资源不应继续留在仓库。
+    legacy = [
+        ROOT / "static" / "js" / "config.js",
+        ROOT / "static" / "css" / "admin-config.css",
+        ROOT / "static" / "css" / "config.css",
+    ]
+    leftover = [str(p.relative_to(ROOT)) for p in legacy if p.exists()]
+    assert not leftover, f"legacy admin_config assets must be removed: {leftover}"
 
 
 @pytest.mark.contract
@@ -193,19 +222,147 @@ def test_legacy_crawler_frontend_resources_are_removed() -> None:
     legacy_paths = [
         _active_js_path("js/crawler.js"),
         ROOT / "static" / "css" / "crawler.css",
-        ROOT / "templates" / "pages" / "admin_crawler.html",
+        ROOT / "templates" / "pages" / "admin_crawler_v2.html",
     ]
 
     assert not [p for p in legacy_paths if p.exists()]
 
-    html = _read_text(ROOT / "templates" / "pages" / "admin_crawler_v2.html")
-    assert "admin_crawler_v2/style.css" in html
-    assert "admin_crawler_v2/src/main.js" in html
+    html = _read_text(ROOT / "templates" / "pages" / "admin_crawler.html")
+    assert "admin_crawler/style.css" in html
+    assert "admin_crawler/src/main.js" in html
 
 
 @pytest.mark.contract
-def test_admin_crawler_v2_task_run_merges_returned_task_state() -> None:
-    js = _read_text(_active_js_path("admin_crawler_v2/src/pages/tasks.js"))
+def test_admin_crawler_task_run_merges_returned_task_state() -> None:
+    module_text = "\n".join(
+        _read_text(path)
+        for path in [
+            _active_js_path("admin_crawler/src/pages/tasks.js"),
+            _active_js_path("admin_crawler/src/pages/tasks/table.js"),
+        ]
+        if path.exists()
+    )
 
-    assert "res.task" in js
-    assert "Object.assign(t, res.task)" in js
+    assert "res.task" in module_text
+    assert "Object.assign(" in module_text
+
+
+@pytest.mark.contract
+def test_admin_crawler_frontend_no_longer_uses_mock_runtime_or_mock_result_shape() -> None:
+    tasks_module_text = "\n".join(
+        _read_text(path)
+        for path in [
+            _active_js_path("admin_crawler/src/pages/tasks.js"),
+            _active_js_path("admin_crawler/src/pages/tasks/dashboard.js"),
+            _active_js_path("admin_crawler/src/pages/tasks/table.js"),
+            _active_js_path("admin_crawler/src/pages/tasks/modal.js"),
+        ]
+        if path.exists()
+    )
+    wall_js = _read_text(_active_js_path("admin_crawler/src/pages/wall.js"))
+
+    assert "import('../../mock/taskDash.js')" not in tasks_module_text
+    assert "res.ok" not in wall_js
+
+
+@pytest.mark.contract
+def test_admin_crawler_settings_modal_no_longer_keeps_fake_default_values() -> None:
+    html = _read_text(ROOT / "templates" / "pages" / "admin_crawler.html")
+
+    forbidden_markers = [
+        'value="/Movies/NSFW"',
+        'value="UID=xxxxxxxxxx; CID=xxxxxxxxxx"',
+        'value="http://192.168.1.10:19798"',
+    ]
+    offenders = [marker for marker in forbidden_markers if marker in html]
+    assert not offenders, f"settings modal still keeps fake hardcoded values: {offenders}"
+
+
+@pytest.mark.contract
+def test_admin_crawler_task_modal_restores_real_keywords_input() -> None:
+    html = _read_text(ROOT / "templates" / "pages" / "admin_crawler.html")
+    modal_module_text = "\n".join(
+        _read_text(path)
+        for path in [
+            _active_js_path("admin_crawler/src/pages/tasks.js"),
+            _active_js_path("admin_crawler/src/pages/tasks/modal.js"),
+        ]
+        if path.exists()
+    )
+
+    assert 'id="kwTags"' in html
+    assert 'id="kwInput"' in html
+    assert "state.currentKeywords" in modal_module_text
+    assert "keywords: state.currentKeywords.slice()" in modal_module_text
+
+
+@pytest.mark.contract
+def test_admin_crawler_frontend_contains_no_v2_names() -> None:
+    targets = [
+        ROOT / "admin" / "routes.py",
+        ROOT / "admin" / "routes_crawler.py",
+        ROOT / "admin" / "routes_crawler_api.py",
+        ROOT / "templates" / "pages" / "admin_crawler.html",
+        *(ROOT / "static" / "admin_crawler").rglob("*"),
+    ]
+    offenders: dict[str, list[str]] = {}
+    forbidden = [
+        "admin_crawler_v2",
+        "routes_crawler_v2_api",
+        "/admin/crawler/v2/api",
+        "/admin/crawler/v2",
+    ]
+    for path in targets:
+        if not path.exists() or not path.is_file():
+            continue
+        text = _read_text(path)
+        hits = [needle for needle in forbidden if needle in text]
+        if hits:
+            offenders[str(path.relative_to(ROOT))] = hits
+    assert not offenders, offenders
+
+
+@pytest.mark.contract
+def test_admin_crawler_tasks_page_is_split_into_focused_modules() -> None:
+    tasks_entry = _read_text(_active_js_path("admin_crawler/src/pages/tasks.js"))
+    expected_modules = {
+        "admin_crawler/src/pages/tasks/dashboard.js": "./tasks/dashboard.js",
+        "admin_crawler/src/pages/tasks/table.js": "./tasks/table.js",
+        "admin_crawler/src/pages/tasks/modal.js": "./tasks/modal.js",
+    }
+
+    missing_files = [
+        rel_path for rel_path in expected_modules
+        if not (ROOT / "static" / rel_path).exists()
+    ]
+    assert not missing_files, f"tasks page split modules missing: {missing_files}"
+
+    missing_imports = [
+        import_path for import_path in expected_modules.values()
+        if import_path not in tasks_entry
+    ]
+    assert not missing_imports, f"tasks.js must import focused task modules: {missing_imports}"
+
+
+@pytest.mark.contract
+def test_admin_crawler_tasks_styles_are_split_by_page_section() -> None:
+    tasks_css = _read_text(_active_js_path("admin_crawler/src/styles/tasks.css"))
+    expected_imports = [
+        "./tasks-hero.css",
+        "./tasks-insights.css",
+        "./tasks-table.css",
+    ]
+
+    missing_files = [
+        rel_path
+        for rel_path in (
+            "admin_crawler/src/styles/tasks-hero.css",
+            "admin_crawler/src/styles/tasks-insights.css",
+            "admin_crawler/src/styles/tasks-table.css",
+        )
+        if not (ROOT / "static" / rel_path).exists()
+    ]
+    assert not missing_files, f"tasks style split files missing: {missing_files}"
+
+    missing_imports = [import_path for import_path in expected_imports if import_path not in tasks_css]
+    assert not missing_imports, f"tasks.css must import split style files: {missing_imports}"

@@ -28,7 +28,6 @@ def _build_run_service(
             resp_ok=resp_ok,
             resp_err=resp_err,
         ),
-        read_overrides=lambda: {},
     )
 
 

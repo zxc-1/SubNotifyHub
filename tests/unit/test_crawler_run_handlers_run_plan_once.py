@@ -37,7 +37,6 @@ def _build_run_service(
                 "error": {"code": code, "message": message or code, "details": details},
             },
         ),
-        read_overrides=lambda: {},
     )
 
 

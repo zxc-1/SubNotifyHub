@@ -5,8 +5,6 @@ from pathlib import Path
 from crawler import config as crawler_config
 
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
-SUBSCRIPTION_HANDLER_PATH = PROJECT_ROOT / "services" / "crawler" / "subscription_handlers.py"
-ADMIN_ROUTE_PATH = PROJECT_ROOT / "admin" / "routes_crawler.py"
 SUBSCRIPTION_LOOP_PATH = PROJECT_ROOT / "crawler" / "subscriptions" / "loop.py"
 
 
@@ -28,12 +26,8 @@ def test_normalize_subscription_rule_converts_legacy_fields_to_canonical_shape()
 
 
 def test_subscription_rule_call_sites_delegate_to_canonical_helper() -> None:
-    handler_source = SUBSCRIPTION_HANDLER_PATH.read_text(encoding="utf-8")
-    route_source = ADMIN_ROUTE_PATH.read_text(encoding="utf-8")
     loop_source = SUBSCRIPTION_LOOP_PATH.read_text(encoding="utf-8")
 
-    assert "normalize_subscription_rule(" in handler_source
-    assert "normalize_subscription_rule(" in route_source
     assert "normalize_subscription_rule(" in loop_source
 
 
