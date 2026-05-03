@@ -35,7 +35,6 @@ def test_crawler_admin_hotspot_test_uses_helper_builder() -> None:
 def test_crawler_admin_split_sibling_modules_import_cleanly() -> None:
     sibling_modules = [
         "tests.unit.test_crawler_admin_handlers_pr10_plan",
-        "tests.unit.test_crawler_admin_handlers_pr10_subscription",
         "tests.unit.test_crawler_admin_handlers_pr10_run",
         "tests.unit.test_crawler_admin_handlers_pr10_factory",
     ]
