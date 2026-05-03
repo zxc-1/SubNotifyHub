@@ -1,6 +1,6 @@
 """任务面板（task-dash）聚合查询。
 
-UI ``static/admin_crawler_v2/`` 任务页期望一个汇总数据接口，包含：
+UI ``static/admin_crawler/`` 任务页期望一个汇总数据接口，包含：
 - ``buckets``：分桶数（day=14, week=8, month=6）
 - ``daily``：每桶 ``{sht, t66y, x1080x}`` 抓取量
 - ``sections``：全 source 的板块分布 ``[{name, value}]``
@@ -63,6 +63,7 @@ def _empty_dashboard(range_: str) -> dict[str, Any]:
         "daily": _empty_daily(buckets),
         "sections": [],
         "rhythm": [0] * rhythm_len,
+        "live_run": None,
         "kpi": {
             "crawl": {"value": 0, "trend": 0, "spark": [0] * buckets},
             "deliver": {"value": 0, "rate": 0, "spark": [0] * buckets},
@@ -99,6 +100,7 @@ class CrawlerDashboardService:
         daily = _empty_daily(buckets)
         sections: list[dict[str, Any]] = []
         rhythm: list[int] = [0] * (24 if rng == "day" else buckets)
+        live_run: dict[str, Any] | None = None
 
         # ---- daily 抓取量（按 source 分桶）------------------------------
         try:
@@ -209,6 +211,52 @@ class CrawlerDashboardService:
         except Exception as e:
             biz.warn("⚠️ task_dashboard plans KPI 查询失败，返回 0：建议：检查 crawler.crawler_plans 表和数据库连接状态。", exc=e)
 
+        try:
+            row = await pool.fetchone_optional(
+                """
+                SELECT
+                    r.plan_id::text AS plan_id,
+                    r.plan_name_snapshot AS plan_name,
+                    j.source AS source,
+                    CAST(COALESCE(json_extract(j.params, '$.section'), '') AS TEXT) AS section,
+                    r.summary AS summary
+                FROM crawler.crawler_runs r
+                LEFT JOIN crawler.crawler_jobs j
+                  ON j.run_id = r.id AND j.status='running'
+                WHERE r.status='running'
+                ORDER BY r.started_at DESC
+                LIMIT 1
+                """
+            )
+            if row:
+                summary = row.get("summary") or {}
+                if isinstance(summary, str):
+                    try:
+                        summary = __import__("json").loads(summary)
+                    except Exception:
+                        summary = {}
+                if not isinstance(summary, dict):
+                    summary = {}
+                jobs_total = int(summary.get("jobs_total") or 0)
+                jobs_pending = int(summary.get("jobs_pending") or 0)
+                jobs_running = int(summary.get("jobs_running") or 0)
+                done = max(0, jobs_total - jobs_pending - jobs_running)
+                progress_text = ""
+                progress_pct = 0
+                if jobs_total > 0:
+                    progress_text = f"{done} / {jobs_total}"
+                    progress_pct = max(0, min(100, round(done / jobs_total * 100)))
+                live_run = {
+                    "plan_id": str(row.get("plan_id") or ""),
+                    "plan_name": str(row.get("plan_name") or ""),
+                    "source": str(row.get("source") or ""),
+                    "section": str(row.get("section") or ""),
+                    "progress_text": progress_text,
+                    "progress_pct": progress_pct,
+                }
+        except Exception as e:
+            biz.warn("⚠️ task_dashboard live_run 查询失败，返回空态：建议：检查 crawler.crawler_runs / crawler.crawler_jobs 数据和数据库连接状态。", exc=e)
+
         crawl_spark = [d["sht"] + d["t66y"] + d["x1080x"] for d in daily]
         crawl_value = sum(crawl_spark)
         last = crawl_spark[-1] if crawl_spark else 0
@@ -233,6 +281,7 @@ class CrawlerDashboardService:
             "daily": daily,
             "sections": sections,
             "rhythm": rhythm,
+            "live_run": live_run,
             "kpi": {
                 "crawl": {"value": crawl_value, "trend": trend, "spark": crawl_spark},
                 "deliver": {"value": deliver_value, "rate": deliver_rate, "spark": deliver_spark},

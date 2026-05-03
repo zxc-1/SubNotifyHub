@@ -52,97 +52,63 @@ def test_default_ui_config_exposes_web_access_block(monkeypatch) -> None:
     assert cfg["browser"]["type"] == "firefox"
 
 
-def test_load_ui_config_keeps_only_web_access_override_block(monkeypatch) -> None:
-    _patch_public_runtime_boundary(
-        monkeypatch,
-        build_ui_config=lambda: {"crawler": {"web_access": {"timeout_s": 19.0, "preheat_enabled": True}}},
-    )
-
-    cfg = crawler_usecases._load_ui_config()
-
-    assert cfg["crawler"]["web_access"]["timeout_s"] == 19.0
-    assert cfg["crawler"]["web_access"]["preheat_enabled"] is True
-
-
-@pytest.mark.asyncio
-async def test_status_returns_web_access_block_from_page_service_report(monkeypatch) -> None:
-    class _FakePageService:
-        def report(self) -> dict[str, object]:
-            return {
-                "metrics": {"rows": [{"source": "x1080x"}], "totals": {"success_rate": 1.0}},
-                "health": [{"mode": "stealth", "cool_down_remaining_s": 0.0}],
-                "sessions": [{"session_key": "x1080x:agaghhh.cc"}],
-                "domain_governance": [{"name": "x1080x-default"}],
-            }
-
-    request = SimpleNamespace(
-        app=SimpleNamespace(
-            state=SimpleNamespace(
-                crawler_web_access_service=_FakePageService(),
-            )
-        )
-    )
-    uc = crawler_usecases.CrawlerAdminUsecase(request)
-
-    _patch_public_runtime_boundary(
-        monkeypatch,
-        build_ui_config=lambda: {
-            "crawler": {
-                "enabled": True,
-                "web_access": {
-                    "enabled": True,
-                    "timeout_s": 17.0,
-                    "max_attempts": 3,
-                    "session_ttl_s": 900.0,
-                    "preheat_enabled": True,
-                    "preheat_interval_s": 120.0,
-                    "circuit_fail_threshold": 4,
-                    "circuit_cool_down_s": 60.0,
-                    "circuit_cool_down_jitter_s": 30.0,
-                },
-            },
-            "browser": {
-                "type": "firefox",
-            },
-            "deliver_115": {"enabled": False},
-            "deliver_cd2": {"enabled": False},
-            "deliver": {"notify_enabled": True},
-            "planner": {"enabled": False, "cron": ""},
-        },
-    )
+def test_default_ui_config_exposes_global_deliver_notify_without_cd2_alias(monkeypatch) -> None:
     monkeypatch.setattr(
         crawler_config,
         "load_crawler_config",
         lambda: SimpleNamespace(
-            db_path="",
-            web_access_enabled=True,
-            web_access_timeout_s=17.0,
-            web_access_max_attempts=3,
-            web_access_session_ttl_s=900.0,
-            web_access_preheat_enabled=True,
-            web_access_preheat_interval_s=120.0,
-            circuit_fail_threshold=4,
-            circuit_cool_down_s=60.0,
-            circuit_cool_down_jitter_s=30.0,
-            browser_type="firefox",
-            deliver_cd2_enabled=False,
-            deliver_115_enabled=False,
-            deliver_notify_enabled=True,
-            planner_enabled=False,
-            planner_cron="",
+            deliver_115_enabled=True,
+            deliver_115_retry=3,
+            deliver_115_timeout_s=30,
+            deliver_115_save_path="/115",
+            deliver_cd2_enabled=True,
+            deliver_cd2_url="http://cd2.local",
+            deliver_cd2_api_key="token-1",
+            deliver_cd2_save_path="/cd2",
+            deliver_notify_enabled=False,
+            deliver_notify_success=False,
+            deliver_notify_failed=True,
         ),
     )
 
-    resp = await uc.status()
+    cfg = crawler_usecases.overrides_store().default_config_from_env()
 
-    assert resp["ok"] is True
-    data = resp["data"]
-    assert "web_access" in data
-    assert data["web_access"]["metrics"]["rows"][0]["source"] == "x1080x"
-    assert data["web_access"]["health"][0]["mode"] == "stealth"
-    assert data["web_access"]["sessions"][0]["session_key"] == "x1080x:agaghhh.cc"
-    assert data["web_access"]["domain_governance"][0]["name"] == "x1080x-default"
-    assert data["web_access"]["browser_type"] == "firefox"
+    assert cfg["deliver"]["notify_enabled"] is False
+    assert cfg["deliver"]["notify_success"] is False
+    assert cfg["deliver"]["notify_failed"] is True
+    assert cfg["deliver_cd2"]["enabled"] is True
+    assert cfg["deliver_cd2"]["save_path"] == "/cd2"
+    assert "notify_enabled" not in cfg["deliver_cd2"]
+    assert "notify_success" not in cfg["deliver_cd2"]
+    assert "notify_failed" not in cfg["deliver_cd2"]
+
+
+def test_default_ui_config_ignores_legacy_cd2_notify_alias_from_runtime_config(monkeypatch) -> None:
+    monkeypatch.setattr(
+        crawler_config,
+        "load_crawler_config",
+        lambda: SimpleNamespace(
+            deliver_115_enabled=True,
+            deliver_115_retry=3,
+            deliver_115_timeout_s=30,
+            deliver_115_save_path="/115",
+            deliver_cd2_enabled=True,
+            deliver_cd2_url="http://cd2.local",
+            deliver_cd2_api_key="token-1",
+            deliver_cd2_save_path="/cd2",
+        ),
+    )
+
+    cfg = crawler_usecases.overrides_store().default_config_from_env()
+
+    assert cfg["deliver"]["notify_enabled"] is True
+
+
+def test_usecases_no_longer_exports_status_snapshot_shims() -> None:
+    assert not hasattr(crawler_usecases, "_load_ui_config")
+    assert not hasattr(crawler_usecases, "load_crawler_config_snapshot")
+    assert not hasattr(crawler_usecases, "query_cd2_health")
+    assert not hasattr(crawler_usecases, "query_circuit_status")
 
 
 @pytest.mark.asyncio

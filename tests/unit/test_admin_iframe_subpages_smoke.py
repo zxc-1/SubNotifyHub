@@ -20,10 +20,13 @@ def _make_client() -> TestClient:
 def test_iframe_admin_subpages_render_key_runtime_markers() -> None:
     expected = {
         "/admin/hotlist": ['id="subsGrid"', 'id="addSubChatId"', "__HOTLIST_BOOTSTRAP__"],
-        "/admin/config": ['id="saveConfigBtn"', 'id="telegram_chat_id"', 'id="cloud115_cookie"'],
         "/admin/dedup": ['id="duplicateGroupsList"', 'id="monitorEnabled"', 'id="cleanTargetDir"'],
-        "/admin/crawler": ['id="page-wall"', 'id="posterGrid"', "admin_crawler_v2/src/main.js"],
+        "/admin/crawler": ['id="page-wall"', 'id="posterGrid"', "admin_crawler/src/main.js"],
     }
+    config_page_variants = [
+        ['id="saveConfigBtn"', 'id="telegram_chat_id"', 'id="cloud115_cookie"'],
+        ['id="btnApplyChanges"', 'id="serviceRail"', 'id="workspace"', "admin_config/src/main.js"],
+    ]
 
     with _make_client() as client:
         for path, markers in expected.items():
@@ -32,3 +35,8 @@ def test_iframe_admin_subpages_render_key_runtime_markers() -> None:
             text = response.text
             for marker in markers:
                 assert marker in text, f"{path} missing marker {marker}"
+
+        response = client.get("/admin/config")
+        assert response.status_code == 200, "/admin/config"
+        text = response.text
+        assert any(all(marker in text for marker in variant) for variant in config_page_variants), "/admin/config missing known runtime markers"

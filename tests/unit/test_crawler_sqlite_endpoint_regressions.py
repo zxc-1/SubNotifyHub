@@ -107,23 +107,25 @@ def test_sqlite_home_and_items_endpoints_regression(tmp_path) -> None:
         with TestClient(app) as client:
             client.app.state.crawler_db_pool = pool
 
-            r = client.get("/admin/crawler/home.json?range=all")
+            r = client.get("/admin/crawler/api/stats/section-stock?source=sht")
             assert r.status_code == 200
-            body = _unwrap_success(r.json())
-            sections = body.get("data", {}).get("sections", [])
+            body = r.json()
+            assert body.get("success") is True, body
+            sections = body.get("data") or []
             assert any(str(s.get("name")) == "国产原创" for s in sections)
 
-            r = client.get("/admin/crawler/items?limit=20&offset=0&range=all&sort=newest")
+            r = client.get("/admin/crawler/api/posters?source=sehuatang")
             assert r.status_code == 200
-            body = _unwrap_success(r.json())
+            body = r.json()
+            assert body.get("success") is True, body
             rows = body.get("data") or []
-            assert len(rows) >= 2
-            row101 = next((x for x in rows if str(x.get("id")) == "1"), None)
+            assert len(rows) >= 1
+            row101 = next((x for x in rows if str(x.get("tid")) == "101"), None)
             assert row101 is not None
             assert str(row101.get("tid")) == "101"
             assert str(row101.get("status")) == "delivered"
             assert str(row101.get("source")) == "sehuatang"
-            assert str(row101.get("cover_url")) == "https://img.example/a.jpg"
+            assert str(row101.get("cover")).startswith("/admin/crawler/api/posters/")
     finally:
         _run(pool.close())
 

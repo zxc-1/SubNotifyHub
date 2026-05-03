@@ -8,22 +8,8 @@ from services.crawler.handler_context import CrawlerConfigHandlerContext, Crawle
 
 
 @dataclass(slots=True)
-class CrawlerRouteDeps:
-    context: CrawlerHandlerContext
-
-    def as_kwargs(self) -> dict[str, Any]:
-        return {
-            "context": self.context,
-            "request": self.context.request,
-            "get_pool": self.context.get_pool,
-            "resp_ok": self.context.resp_ok,
-            "resp_err": self.context.resp_err,
-        }
-
-
-@dataclass(slots=True)
 class CrawlerHomeHandlerDeps:
-    route: CrawlerRouteDeps
+    context: CrawlerHandlerContext
     now_ts: Callable[[], float]
     home_cache: dict[str, tuple[float, dict[str, Any]]]
     home_cache_ttl_s: float
@@ -31,7 +17,10 @@ class CrawlerHomeHandlerDeps:
 
     def as_kwargs(self) -> dict[str, Any]:
         return {
-            **self.route.as_kwargs(),
+            "request": self.context.request,
+            "get_pool": self.context.get_pool,
+            "resp_ok": self.context.resp_ok,
+            "resp_err": self.context.resp_err,
             "now_ts": self.now_ts,
             "home_cache": self.home_cache,
             "home_cache_ttl_s": self.home_cache_ttl_s,

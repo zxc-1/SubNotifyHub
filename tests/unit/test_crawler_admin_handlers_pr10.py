@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import sqlite3
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -86,45 +85,19 @@ def test_item_and_config_handlers_no_longer_keep_dual_service_name_shims() -> No
     assert "def _resolve_config_service" not in config_source
 
 
-@pytest.mark.asyncio
-@pytest.mark.parametrize(
-    ("handler_name", "invoke", "expected"),
-    [
-        ("retry_task", lambda uc: uc.retry_task("task-1"), {"task_id": "task-1"}),
-        ("retry_failed", lambda uc: uc.retry_failed(limit=9), {"limit": 9}),
-    ],
-)
-async def test_delivery_retry_endpoints_delegate_typed_delivery_service_to_delivery_handler(
-    monkeypatch: pytest.MonkeyPatch,
-    handler_name: str,
-    invoke: Any,
-    expected: dict[str, Any],
-) -> None:
-    import services.crawler.delivery_handlers as delivery_handlers
-    from services.crawler.delivery_handlers import CrawlerDeliveryService
+def test_crawler_frontend_helpers_no_longer_export_dead_source_map_or_sync_error_helpers() -> None:
+    source_map_source = Path("static/admin_crawler/src/utils/sourceMap.js").read_text(encoding="utf-8")
+    sync_status_source = Path("static/admin_crawler/src/components/syncStatus.js").read_text(encoding="utf-8")
+    icons_source = Path("static/admin_crawler/src/components/icons.js").read_text(encoding="utf-8")
+    theme_source = Path("static/admin_crawler/src/components/theme.js").read_text(encoding="utf-8")
 
-    request = build_crawler_admin_request()
-    uc = CrawlerAdminUsecase(request)
-    marker = {"ok": True, "data": {"delegated": handler_name}}
-    seen: dict[str, Any] = {}
-
-    async def _fake_handler(**kwargs: Any) -> dict[str, Any]:
-        seen.update(kwargs)
-        return marker
-
-    monkeypatch.setattr(delivery_handlers, handler_name, _fake_handler)
-
-    resp = await invoke(uc)
-
-    assert resp is marker
-    assert isinstance(seen["delivery_service"], CrawlerDeliveryService)
-    assert seen["delivery_service"].context.request is request
-    assert "request" not in seen
-    assert "get_pool" not in seen
-    assert "resp_ok" not in seen
-    assert "delivery_tasks_table_exists" not in seen
-    assert "parse_item_id" not in seen
-    assert seen == {"delivery_service": seen["delivery_service"], **expected}
+    assert "export function labelOf" not in source_map_source
+    assert "export function shortOf" not in source_map_source
+    assert "export function idOf" not in source_map_source
+    assert "export function idFromShort" not in source_map_source
+    assert "export function markError" not in sync_status_source
+    assert "export function icon(" not in icons_source
+    assert "export function setTheme" not in theme_source
 
 
 @pytest.mark.parametrize(
@@ -153,176 +126,11 @@ def test_delivery_service_factories_wire_request_context_and_helpers(
     assert delivery_service.delivery_tasks_table_exists.__func__ is CrawlerAdminUsecase._delivery_tasks_table_exists, factory_name
 
 
-@pytest.mark.asyncio
-async def test_delivery_service_retry_task_uses_request_pool_store_and_ok_envelope(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    import crawler.subscriptions.store as subscription_store
+def test_delivery_service_no_longer_exposes_retry_side_doors() -> None:
     from services.crawler.delivery_handlers import CrawlerDeliveryService
-    from services.crawler.handler_context import CrawlerHandlerContext
 
-    request = build_crawler_admin_request()
-    pool = object()
-    seen: dict[str, Any] = {}
-
-    async def _fake_get_pool(actual_request: Any) -> Any:
-        seen["request"] = actual_request
-        return pool
-
-    async def _fake_retry_delivery_task(actual_pool: Any, *, task_id: str) -> None:
-        seen["pool"] = actual_pool
-        seen["task_id"] = task_id
-
-    monkeypatch.setattr(subscription_store, "retry_delivery_task", _fake_retry_delivery_task)
-
-    delivery_service = CrawlerDeliveryService(
-        context=CrawlerHandlerContext(
-            request=request,
-            get_pool=_fake_get_pool,
-            resp_ok=uc_mod._resp_ok,
-            resp_err=uc_mod._resp_err,
-        ),
-        delivery_tasks_table_exists=lambda _pool: True,
-        parse_item_id=int,
-    )
-
-    resp = await delivery_service.retry_task(task_id="task-1")
-
-    assert seen == {"request": request, "pool": pool, "task_id": "task-1"}
-    assert resp == uc_mod._resp_ok()
-    assert resp["data"] is None
-
-
-@pytest.mark.asyncio
-async def test_delivery_service_retry_task_translates_store_exception_to_resp_err(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    import crawler.subscriptions.store as subscription_store
-    from services.crawler.delivery_handlers import CrawlerDeliveryService
-    from services.crawler.handler_context import CrawlerHandlerContext
-
-    request = build_crawler_admin_request()
-    pool = object()
-    seen: dict[str, Any] = {}
-
-    async def _fake_get_pool(actual_request: Any) -> Any:
-        seen["request"] = actual_request
-        return pool
-
-    async def _boom_retry_delivery_task(actual_pool: Any, *, task_id: str) -> None:
-        seen["pool"] = actual_pool
-        seen["task_id"] = task_id
-        raise sqlite3.OperationalError("database is locked")
-
-    monkeypatch.setattr(subscription_store, "retry_delivery_task", _boom_retry_delivery_task)
-
-    delivery_service = CrawlerDeliveryService(
-        context=CrawlerHandlerContext(
-            request=request,
-            get_pool=_fake_get_pool,
-            resp_ok=uc_mod._resp_ok,
-            resp_err=uc_mod._resp_err,
-        ),
-        delivery_tasks_table_exists=lambda _pool: True,
-        parse_item_id=int,
-    )
-
-    resp = await delivery_service.retry_task(task_id="task-1")
-
-    assert seen == {"request": request, "pool": pool, "task_id": "task-1"}
-    assert resp == uc_mod._resp_err(
-        "DB_ERROR",
-        "retry_delivery_task_failed",
-        meta={"hint": "Check DB schema/permissions and ensure crawler.crawler_delivery_tasks exists."},
-        details="database is locked",
-    )
-
-
-@pytest.mark.asyncio
-async def test_delivery_service_retry_failed_uses_request_pool_store_and_ok_envelope(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    import crawler.subscriptions.store as subscription_store
-    from services.crawler.delivery_handlers import CrawlerDeliveryService
-    from services.crawler.handler_context import CrawlerHandlerContext
-
-    request = build_crawler_admin_request()
-    pool = object()
-    seen: dict[str, Any] = {}
-
-    async def _fake_get_pool(actual_request: Any) -> Any:
-        seen["request"] = actual_request
-        return pool
-
-    async def _fake_retry_failed_tasks(actual_pool: Any, *, limit: int = 200) -> int:
-        seen["pool"] = actual_pool
-        seen["limit"] = limit
-        return 3
-
-    monkeypatch.setattr(subscription_store, "retry_failed_tasks", _fake_retry_failed_tasks)
-
-    delivery_service = CrawlerDeliveryService(
-        context=CrawlerHandlerContext(
-            request=request,
-            get_pool=_fake_get_pool,
-            resp_ok=uc_mod._resp_ok,
-            resp_err=uc_mod._resp_err,
-        ),
-        delivery_tasks_table_exists=lambda _pool: True,
-        parse_item_id=int,
-    )
-
-    resp = await delivery_service.retry_failed(limit=9)
-
-    assert seen == {"request": request, "pool": pool, "limit": 9}
-    assert resp == uc_mod._resp_ok({"retried": 3})
-    assert resp["data"] == {"retried": 3}
-
-
-@pytest.mark.asyncio
-async def test_delivery_service_retry_failed_translates_store_exception_to_resp_err(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    import crawler.subscriptions.store as subscription_store
-    from crawler.db.sqlite import SQLiteUnavailable
-    from services.crawler.delivery_handlers import CrawlerDeliveryService
-    from services.crawler.handler_context import CrawlerHandlerContext
-
-    request = build_crawler_admin_request()
-    pool = object()
-    seen: dict[str, Any] = {}
-
-    async def _fake_get_pool(actual_request: Any) -> Any:
-        seen["request"] = actual_request
-        return pool
-
-    async def _boom_retry_failed_tasks(actual_pool: Any, *, limit: int = 200) -> int:
-        seen["pool"] = actual_pool
-        seen["limit"] = limit
-        raise SQLiteUnavailable("sqlite unavailable")
-
-    monkeypatch.setattr(subscription_store, "retry_failed_tasks", _boom_retry_failed_tasks)
-
-    delivery_service = CrawlerDeliveryService(
-        context=CrawlerHandlerContext(
-            request=request,
-            get_pool=_fake_get_pool,
-            resp_ok=uc_mod._resp_ok,
-            resp_err=uc_mod._resp_err,
-        ),
-        delivery_tasks_table_exists=lambda _pool: True,
-        parse_item_id=int,
-    )
-
-    resp = await delivery_service.retry_failed(limit=9)
-
-    assert seen == {"request": request, "pool": pool, "limit": 9}
-    assert resp == uc_mod._resp_err(
-        "DB_ERROR",
-        "retry_failed_tasks_failed",
-        meta={"hint": "Check DB schema/permissions and ensure crawler.crawler_delivery_tasks exists."},
-        details="sqlite unavailable",
-    )
+    assert not hasattr(CrawlerDeliveryService, "retry_task")
+    assert not hasattr(CrawlerDeliveryService, "retry_failed")
 
 
 @pytest.mark.asyncio
@@ -342,95 +150,6 @@ async def test_delivery_handler_wrapper_delegates_to_matching_service_method() -
 
     assert resp is marker
     assert seen["call"] == ("deliver_item", kwargs)
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize(
-    ("wrapper_name", "kwargs"),
-    [
-        ("retry_task", {"task_id": "task-1"}),
-        ("retry_failed", {"limit": 9}),
-    ],
-)
-async def test_delivery_retry_wrappers_delegate_to_matching_service_method(
-    wrapper_name: str,
-    kwargs: dict[str, Any],
-) -> None:
-    import services.crawler.delivery_handlers as delivery_handlers
-
-    marker = {"ok": True, "data": {"delegated": wrapper_name}}
-    seen: dict[str, Any] = {}
-
-    class StubDeliveryService:
-        async def retry_task(self, *, task_id: str) -> dict[str, Any]:
-            seen["call"] = ("retry_task", {"task_id": task_id})
-            return marker
-
-        async def retry_failed(self, *, limit: int = 200) -> dict[str, Any]:
-            seen["call"] = ("retry_failed", {"limit": limit})
-            return marker
-
-    wrapper = getattr(delivery_handlers, wrapper_name)
-    resp = await wrapper(delivery_service=StubDeliveryService(), **kwargs)
-
-    assert resp is marker
-    assert seen["call"] == (wrapper_name, kwargs)
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize(
-    ("wrapper_name", "kwargs"),
-    [
-        ("run_once", {"request": object(), "get_pool": object()}),
-        ("run_plan_once", {"plan_id": "plan-1", "request": object(), "get_pool": object()}),
-        ("validate_cron", {"expr": "*/5 * * * *", "request": object()}),
-        ("test_115", {"cookie": "cookie-live", "request": object()}),
-        ("test_cd2", {"cfg": {"mode": "cloudapi"}, "request": object()}),
-        ("cleanup", {"days": 7, "request": object()}),
-    ],
-)
-async def test_run_handler_wrappers_reject_legacy_kwargs_with_migration_hint(
-    wrapper_name: str,
-    kwargs: dict[str, Any],
-) -> None:
-    import services.crawler.run_handlers as run_handlers
-
-    wrapper = getattr(run_handlers, wrapper_name)
-
-    with pytest.raises(TypeError) as exc_info:
-        await wrapper(**kwargs)
-
-    message = str(exc_info.value)
-    assert f"{wrapper_name}() 仅接受 run_service" in message
-    for key in kwargs:
-        if key not in {"plan_id", "expr", "cookie", "cfg", "days"}:
-            assert key in message
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize(
-    ("wrapper_name", "kwargs"),
-    [
-        ("run_once", {}),
-        ("run_plan_once", {"plan_id": "plan-1"}),
-        ("validate_cron", {"expr": "*/5 * * * *"}),
-        ("test_115", {"cookie": "cookie-live"}),
-        ("test_cd2", {"cfg": {"mode": "cloudapi"}}),
-        ("cleanup", {"days": 7}),
-    ],
-)
-async def test_run_handler_wrappers_reject_missing_run_service_with_explicit_hint(
-    wrapper_name: str,
-    kwargs: dict[str, Any],
-) -> None:
-    import services.crawler.run_handlers as run_handlers
-
-    wrapper = getattr(run_handlers, wrapper_name)
-
-    with pytest.raises(TypeError) as exc_info:
-        await wrapper(**kwargs)
-
-    assert str(exc_info.value) == f"{wrapper_name}() 缺少必需参数 run_service；请先构造 CrawlerRunService 再调用。"
 
 
 @pytest.mark.asyncio
@@ -479,6 +198,58 @@ async def test_meta_delegates_canonical_query_service_kwargs_only(monkeypatch: p
 
 
 @pytest.mark.asyncio
+async def test_home_json_delegates_canonical_home_handler_kwargs_only(monkeypatch: pytest.MonkeyPatch) -> None:
+    import services.crawler.item_handlers as item_handlers
+
+    request = build_crawler_admin_request()
+    uc = CrawlerAdminUsecase(request)
+    marker = {"ok": True, "data": {"delegated": "home_json"}}
+    seen: dict[str, Any] = {}
+
+    async def _strict_handler(
+        *,
+        request: Any,
+        range: str,
+        source: str,
+        get_pool: Any,
+        resp_ok: Any,
+        resp_err: Any,
+        now_ts: Any,
+        home_cache: dict[str, tuple[float, dict[str, Any]]],
+        home_cache_ttl_s: float,
+        utc_now: Any,
+    ) -> dict[str, Any]:
+        seen["request"] = request
+        seen["range"] = range
+        seen["source"] = source
+        seen["get_pool"] = get_pool
+        seen["resp_ok"] = resp_ok
+        seen["resp_err"] = resp_err
+        seen["now_ts"] = now_ts
+        seen["home_cache"] = home_cache
+        seen["home_cache_ttl_s"] = home_cache_ttl_s
+        seen["utc_now"] = utc_now
+        return marker
+
+    monkeypatch.setattr(item_handlers, "home_json", _strict_handler)
+
+    resp = await uc.home_json(range="7d", source="sehuatang")
+
+    assert resp is marker
+    assert seen["request"] is request
+    assert seen["range"] == "7d"
+    assert seen["source"] == "sehuatang"
+    assert seen["get_pool"] is uc_mod._get_pool
+    assert seen["resp_ok"] is uc_mod._resp_ok
+    assert seen["resp_err"] is uc_mod._resp_err
+    assert callable(seen["now_ts"])
+    assert isinstance(seen["home_cache"], dict)
+    assert seen["home_cache_ttl_s"] == 60
+    assert seen["utc_now"] is uc_mod.utc_now
+    assert "context" not in seen
+
+
+@pytest.mark.asyncio
 async def test_items_delegates_typed_query_service_to_item_handler(monkeypatch: pytest.MonkeyPatch) -> None:
     import services.crawler.item_handlers as item_handlers
 
@@ -510,8 +281,6 @@ async def test_items_delegates_typed_query_service_to_item_handler(monkeypatch: 
     [
         ("item_detail", lambda uc: uc.item_detail("101")),
         ("cover", lambda uc: uc.cover("101")),
-        ("tasks", lambda uc: uc.tasks(limit=10, offset=2, status="failed", deliver_to="115")),
-        ("logs", lambda uc: uc.logs(limit=20)),
     ],
 )
 async def test_query_endpoints_delegate_typed_query_service_to_item_handler(
@@ -537,8 +306,6 @@ async def test_query_endpoints_delegate_typed_query_service_to_item_handler(
     assert resp is marker
     assert hasattr(seen["query_service"], "item_detail")
     assert hasattr(seen["query_service"], "cover")
-    assert hasattr(seen["query_service"], "tasks")
-    assert hasattr(seen["query_service"], "logs")
 
 
 @pytest.mark.asyncio

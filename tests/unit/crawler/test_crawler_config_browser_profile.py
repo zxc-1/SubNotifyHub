@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from crawler import config as crawler_config
 from crawler.config import load_crawler_config
 
 
@@ -59,3 +60,58 @@ def test_load_crawler_config_reads_web_access_values_without_legacy_aliases(monk
 
     assert cfg.web_access_timeout_s == 18.0
     assert cfg.web_access_max_attempts == 4
+
+
+def test_load_crawler_config_ignores_legacy_cd2_notify_env_alias(monkeypatch):
+    monkeypatch.delenv("CRAWLER_DELIVER_NOTIFY_ENABLED", raising=False)
+    monkeypatch.setenv("CRAWLER_DELIVER_CD2_NOTIFY_ENABLED", "0")
+
+    cfg = load_crawler_config()
+
+    assert cfg.deliver_notify_enabled is True
+    assert not hasattr(cfg, "deliver_cd2_notify_enabled")
+
+
+def test_load_crawler_config_exposes_new_terminal_notify_field_names(monkeypatch):
+    monkeypatch.setenv("CRAWLER_DELIVER_NOTIFY_ENABLED", "1")
+
+    cfg = load_crawler_config()
+
+    assert hasattr(cfg, "deliver_notify_success")
+    assert hasattr(cfg, "deliver_notify_failed")
+    assert not hasattr(cfg, "deliver_cd2_notify_success")
+    assert not hasattr(cfg, "deliver_cd2_notify_failed")
+
+
+def test_load_crawler_config_reads_terminal_notify_flags_from_deliver_block(monkeypatch):
+    monkeypatch.setattr(
+        crawler_config,
+        "read_override_file",
+        lambda: {"deliver": {"notify_success": False, "notify_failed": True}},
+    )
+
+    cfg = load_crawler_config()
+
+    assert cfg.deliver_notify_success is False
+    assert cfg.deliver_notify_failed is True
+
+
+def test_load_crawler_config_ignores_legacy_cd2_notify_override_block(monkeypatch):
+    monkeypatch.delenv("CRAWLER_DELIVER_NOTIFY_ENABLED", raising=False)
+    monkeypatch.setattr(
+        crawler_config,
+        "read_override_file",
+        lambda: {
+            "deliver_cd2": {
+                "notify_enabled": False,
+                "notify_success": False,
+                "notify_failed": False,
+            }
+        },
+    )
+
+    cfg = load_crawler_config()
+
+    assert cfg.deliver_notify_enabled is True
+    assert cfg.deliver_notify_success is True
+    assert cfg.deliver_notify_failed is True

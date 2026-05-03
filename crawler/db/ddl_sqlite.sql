@@ -163,6 +163,7 @@ CREATE TABLE IF NOT EXISTS crawler.crawler_plans (
   enabled INTEGER NOT NULL DEFAULT 1,
   sources TEXT NOT NULL DEFAULT '[]',
   sections TEXT NOT NULL DEFAULT '{}',
+  keywords TEXT NOT NULL DEFAULT '[]',
   discover_mode TEXT NOT NULL DEFAULT 'stop_tid',
   page_limit INTEGER NOT NULL DEFAULT 9,
   cron_enabled INTEGER NOT NULL DEFAULT 0,

@@ -49,65 +49,33 @@ def test_crawler_usecases_does_not_call_globals_for_runtime_boundary() -> None:
     assert _calls_named(tree, "globals") is False
 
 
-def test_crawler_usecases_load_ui_config_uses_public_builder_only() -> None:
-    load_ui_config = _function_node("_load_ui_config")
-    names = _names_in(load_ui_config)
-
-    assert "overrides_store" in names
-    assert {"_read_overrides", "_deep_merge", "_default_config_from_env", "_sanitize_ui_config_tree"}.isdisjoint(names)
-    assert {"deep_merge", "default_config_from_env", "sanitize_ui_config_tree"}.isdisjoint(names)
-
-
 def test_crawler_usecases_runtime_wiring_uses_public_overrides_store_only() -> None:
-    for func_name in ("_config_handler_deps", "_service_factory", "_plan_service"):
+    expected_names = {
+        "_config_handler_deps": True,
+        "_service_factory": False,
+        "_plan_service": True,
+    }
+    for func_name, should_use_public_store in expected_names.items():
         func_node = _function_node(func_name)
         names = _names_in(func_node)
 
-        assert "overrides_store" in names, func_name
+        if should_use_public_store:
+            assert "overrides_store" in names, func_name
+        else:
+            assert "overrides_store" not in names, func_name
         assert "_resolve_ui_runtime_boundary" not in names, func_name
         assert {"_read_overrides", "_write_overrides", "_deep_merge", "_default_config_from_env", "_sanitize_ui_config_tree"}.isdisjoint(names), func_name
 
 
-def test_load_ui_config_ignores_legacy_helper_monkeypatch(monkeypatch) -> None:
-    sentinel = {"browser": {"type": "firefox"}, "marker": "public-builder"}
-
-    def _public_read() -> dict[str, object]:
-        return {}
-
-    def _public_write(_payload: object) -> None:
-        return None
-
-    def _public_merge(base: dict[str, object], patch: dict[str, object]) -> dict[str, object]:
-        return {**base, **patch}
-
-    def _public_sanitize(cfg: dict[str, object]) -> dict[str, object]:
-        return cfg
-
-    def _public_default() -> dict[str, object]:
-        return {}
-
-    def _public_ui_config() -> dict[str, object]:
-        return sentinel
-
-    public_store = SimpleNamespace(
-        read=_public_read,
-        write=_public_write,
-        deep_merge=_public_merge,
-        sanitize_ui_config_tree=_public_sanitize,
-        default_config_from_env=_public_default,
-        build_ui_config=_public_ui_config,
-    )
-
-    monkeypatch.setattr(crawler_usecases, "overrides_store", lambda: public_store)
-    monkeypatch.setattr(crawler_usecases, "build_ui_config", _fail_on_legacy_runtime_helper_access, raising=False)
-    monkeypatch.setattr(crawler_usecases, "_read_overrides", lambda: {"browser": {"type": "chromium"}}, raising=False)
-
-    assert crawler_usecases._load_ui_config() == sentinel
+def test_crawler_usecases_no_longer_exports_runtime_snapshot_shims() -> None:
+    assert not hasattr(crawler_usecases, "_load_ui_config")
+    assert not hasattr(crawler_usecases, "_load_crawler_config_snapshot_alias")
+    assert not hasattr(crawler_usecases, "load_crawler_config_snapshot")
 
 
 def test_plan_service_ignores_legacy_helper_monkeypatch_and_uses_public_store(monkeypatch) -> None:
     def public_read() -> dict[str, dict[str, str]]:
-        return {"ui": {"active_plan_id": "plan-public"}}
+        return {}
 
     def public_write(_payload: object) -> None:
         return None
@@ -147,10 +115,10 @@ def test_plan_service_ignores_legacy_helper_monkeypatch_and_uses_public_store(mo
 
 
 def test_config_handler_deps_ignores_legacy_helper_monkeypatch_and_uses_public_store(monkeypatch) -> None:
-    public_ui_config = {"ui": {"active_plan_id": "plan-public"}}
+    public_ui_config = {"ui": {}}
 
     def public_read() -> dict[str, dict[str, str]]:
-        return {"ui": {"active_plan_id": "plan-public"}}
+        return {}
 
     def public_write(_payload: object) -> None:
         return None
@@ -204,7 +172,7 @@ def test_config_handler_deps_ignores_legacy_helper_monkeypatch_and_uses_public_s
     assert service.get_ui_config() == public_ui_config
 
     payload = asyncio.run(service.config_get())
-    assert payload["data"]["ui"]["active_plan_id"] == "plan-public"
+    assert payload["data"]["ui"] == {}
     assert payload["data"]["crawler"]["source"] == "public-default"
 
 
@@ -215,7 +183,7 @@ def test_service_factory_ignores_legacy_helper_monkeypatch_and_uses_public_store
     }
 
     def public_read() -> dict[str, dict[str, str]]:
-        return {"ui": {"active_plan_id": "plan-public"}}
+        return {}
 
     def _public_write(_payload: object) -> None:
         return None
@@ -248,21 +216,9 @@ def test_service_factory_ignores_legacy_helper_monkeypatch_and_uses_public_store
     monkeypatch.setattr(crawler_usecases, "_deep_merge", _fail_on_legacy_runtime_helper_access, raising=False)
     monkeypatch.setattr(crawler_usecases, "_default_config_from_env", _fail_on_legacy_runtime_helper_access, raising=False)
     monkeypatch.setattr(crawler_usecases, "_sanitize_ui_config_tree", _fail_on_legacy_runtime_helper_access, raising=False)
-    monkeypatch.setattr(crawler_usecases, "query_db_health", lambda config_snapshot: {"ok": False, "snapshot": config_snapshot})
-    monkeypatch.setattr(crawler_usecases, "_load_web_access_report", lambda _request: {})
-    monkeypatch.setattr(crawler_usecases, "query_cd2_health", lambda *_args, **_kwargs: {"cd2_ok": False})
-    monkeypatch.setattr(crawler_usecases, "query_circuit_status", lambda: {"rows": []})
-    monkeypatch.setattr(crawler_usecases, "query_subscription_status", lambda *_args, **_kwargs: {"rows": []})
-    monkeypatch.setattr(crawler_usecases, "query_queue_status", lambda *_args, **_kwargs: {"rows": []})
-    monkeypatch.setattr(crawler_usecases, "build_status_response", lambda **kwargs: kwargs["config_snapshot"])
-
     request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace()))
     factory = crawler_usecases.CrawlerAdminUsecase(request)._service_factory()
     run_service = factory.run_service()
-    status_service = factory.status_service()
 
-    assert factory.read_overrides is public_read
-    assert run_service.read_overrides is public_read
-
-    payload = asyncio.run(status_service.status(request=request))
-    assert payload["data"]["cron_expr"] == "7 8 * * *"
+    assert not hasattr(factory, "read_overrides")
+    assert not hasattr(run_service, "read_overrides")

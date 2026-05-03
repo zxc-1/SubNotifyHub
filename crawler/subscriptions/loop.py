@@ -157,7 +157,7 @@ async def load_scan_targets(pool: SQLitePool, *, ctx: SubscriptionScanContext) -
 
 def _load_global_notify_switch() -> bool:
     cfg = crawler_config.load_crawler_config()
-    return bool(getattr(cfg, "deliver_notify_enabled", getattr(cfg, "deliver_cd2_notify_enabled", True)))
+    return bool(getattr(cfg, "deliver_notify_enabled", True))
 
 
 def _load_rule_dict(subscription: dict[str, Any]) -> dict[str, Any]:

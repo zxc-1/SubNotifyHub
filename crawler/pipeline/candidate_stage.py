@@ -26,6 +26,26 @@ class DiscoverJobState:
     errors: int = 0
 
 
+def _normalize_keywords(value: Any) -> list[str]:
+    if not isinstance(value, list):
+        return []
+    out: list[str] = []
+    for item in value:
+        kw = str(item or "").strip()
+        if not kw or kw in out:
+            continue
+        out.append(kw)
+    return out
+
+
+def _candidate_matches_keywords(record: dict[str, Any], keywords: list[str]) -> bool:
+    kws = _normalize_keywords(keywords)
+    if not kws:
+        return True
+    title = str(record.get("title") or "").strip()
+    return any(kw in title for kw in kws)
+
+
 async def _mark_discover_heartbeat(
     context: DiscoverJobContext,
     *,
@@ -243,6 +263,16 @@ async def _process_discover_candidate(
         详情URL=str(getattr(cand, "detail_url", "") or ""),
     )
     record = _build_candidate_record(cand, context)
+    keywords = _normalize_keywords(getattr(context.job, "params", {}).get("keywords"))
+    if not _candidate_matches_keywords(record, keywords):
+        biz.detail(
+            "ℹ️ 候选条目未命中计划关键词，已跳过。",
+            来源=context.job.source,
+            外部ID=str(getattr(cand, "external_id", "") or ""),
+            标题=record["title"],
+            keywords=keywords,
+        )
+        return False
     try:
         try:
             await _upsert_candidate_stage(context, record, status="discovered")

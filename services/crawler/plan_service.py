@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from typing import Any, Callable
 
 from core.logging import get_biz_logger
+from crawler.plans.store import _norm_keywords as _store_norm_keywords
 from services.crawler.handler_context import CrawlerHandlerContext, ensure_response_envelope
 
 biz = get_biz_logger(__name__)
@@ -55,13 +56,9 @@ class CrawlerPlanService:
             await ensure_default_plan(pool, name="默认计划", defaults=defaults)
 
             plans = await list_plans(pool)
-            active_plan_id = None
-            ui_cfg = overrides.get("ui") if isinstance(overrides, dict) else {}
-            if isinstance(ui_cfg, dict):
-                active_plan_id = str(ui_cfg.get("active_plan_id") or "").strip() or None
 
             return ensure_response_envelope(
-                self.context.resp_ok({"plans": plans, "active_plan_id": active_plan_id}),
+                self.context.resp_ok({"plans": plans}),
                 resp_ok=self.context.resp_ok,
             )
 
@@ -85,6 +82,7 @@ class CrawlerPlanService:
             cron_enabled = bool(body.get("cron_enabled", False))
             cron_expr = str(body.get("cron_expr") or "0 3 * * *")
             enabled = bool(body.get("enabled", True))
+            keywords = _store_norm_keywords(body.get("keywords"))
 
             plan_id = await create_plan_record(
                 pool,
@@ -92,6 +90,7 @@ class CrawlerPlanService:
                 enabled=enabled,
                 sources=sources,
                 sections=sections,
+                keywords=keywords,
                 discover_mode=discover_mode,
                 page_limit=page_limit,
                 cron_enabled=cron_enabled,
@@ -115,6 +114,8 @@ class CrawlerPlanService:
                 normalized_patch["sources"] = list(normalize_sources([str(x).strip() for x in (sources0 or []) if str(x).strip()]))
                 if not normalized_patch["sources"]:
                     normalized_patch["sources"] = ["sehuatang"]
+            if "keywords" in normalized_patch:
+                normalized_patch["keywords"] = _store_norm_keywords(normalized_patch.get("keywords"))
 
             await update_plan_record(pool, plan_id, normalized_patch)
             plan = await get_plan(pool, plan_id)
@@ -131,45 +132,3 @@ class CrawlerPlanService:
             await delete_plan_record(pool, plan_id)
             biz.ok("✅ 采集计划已删除", plan_id=plan_id)
             return ensure_response_envelope(self.context.resp_ok({"deleted": True}), resp_ok=self.context.resp_ok)
-
-    async def apply_plan(self, *, plan_id: str) -> dict[str, Any]:
-        """将计划桥接到旧 overrides 运行时。"""
-        from crawler.plans.store import get_plan
-
-        with biz.entry(domain="NSFW", action="采集计划/设为当前", group_title="crawler_plan_apply", plan_id=plan_id):
-            pool = await self.context.get_pool(self.context.request)
-            plan = await get_plan(pool, plan_id)
-            if not plan:
-                return ensure_response_envelope(self.context.resp_err("NOT_FOUND", "plan_not_found"), resp_ok=self.context.resp_ok)
-
-            sources = plan.get("sources") or ["sehuatang"]
-            sections = plan.get("sections") or {}
-
-            patch: dict[str, Any] = {
-                "planner": {"enabled": bool(plan.get("cron_enabled", False)), "cron": str(plan.get("cron_expr") or "0 3 * * *")},
-                "crawler": {"sources": sources},
-                "ui": {"active_plan_id": plan_id},
-            }
-
-            if "sehuatang" in sources:
-                patch["sehuatang"] = {
-                    "sections": sections.get("sehuatang") or [],
-                    "discover_mode": str(plan.get("discover_mode") or "stop_tid"),
-                    "page_limit": int(plan.get("page_limit") or 9),
-                }
-            if "t66y" in sources:
-                patch["t66y"] = {"sections": sections.get("t66y") or []}
-            if "x1080x" in sources:
-                patch["x1080x"] = {
-                    "sections": sections.get("x1080x") or [],
-                    "page_limit": int(plan.get("page_limit") or 9),
-                }
-
-            current = self.read_overrides()
-            merged = self.deep_merge(current, patch)
-            self.write_overrides(merged)
-            biz.ok("✅ 已设为当前执行计划：旧版 run_once/定时将按该计划运行", plan_id=plan_id, plan_name=plan.get("name"))
-            return ensure_response_envelope(
-                self.context.resp_ok({"applied": True, "active_plan_id": plan_id}),
-                resp_ok=self.context.resp_ok,
-            )

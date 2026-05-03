@@ -5,12 +5,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
 
-from fastapi import Request
-
 from core.data_paths import resolve_file_with_data_fallback
 from core.env_utils import env_bool, env_float, env_int, env_str
 from core.logging import get_biz_logger
-from core.suppress import suppress
 
 biz = get_biz_logger(__name__)
 
@@ -122,7 +119,7 @@ def _default_config_from_env() -> dict[str, Any]:
         cd2_url = str(getattr(c, "deliver_cd2_url", "") or "")
         cd2_api_key = str(getattr(c, "deliver_cd2_api_key", "") or "")
         cd2_path = str(getattr(c, "deliver_cd2_save_path", "") or "")
-        deliver_notify_enabled = bool(getattr(c, "deliver_notify_enabled", getattr(c, "deliver_cd2_notify_enabled", True)))
+        deliver_notify_enabled = bool(getattr(c, "deliver_notify_enabled", True))
     except Exception as e:
         biz.warn(
             "⚠️ 读取 crawler 配置失败：已回退到环境变量（通过 env_utils 解析）。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
@@ -160,7 +157,7 @@ def _default_config_from_env() -> dict[str, Any]:
         cd2_url = env_str("CD2_URL", "")
         cd2_api_key = env_str("CD2_API_KEY", "")
         cd2_path = env_str("CRAWLER_SAVE_PATH_CD2", "") or ""
-        deliver_notify_enabled = env_bool("CRAWLER_DELIVER_NOTIFY_ENABLED", env_bool("CRAWLER_DELIVER_CD2_NOTIFY_ENABLED", True))
+        deliver_notify_enabled = env_bool("CRAWLER_DELIVER_NOTIFY_ENABLED", True)
 
     return {
         "crawler": {
@@ -201,14 +198,14 @@ def _default_config_from_env() -> dict[str, Any]:
         "deliver": {
             # Global delivery result notification switch (115 + CD2)
             "notify_enabled": bool(deliver_notify_enabled),
+            "notify_success": bool(getattr(c, "deliver_notify_success", True)),
+            "notify_failed": bool(getattr(c, "deliver_notify_failed", True)),
         },
         "deliver_cd2": {
             "enabled": bool(cd2_enabled),
             "url": cd2_url,
             "api_key": cd2_api_key,
             "save_path": cd2_path,
-            # Backward-compat: keep this field for older UIs; new UI reads deliver.notify_enabled
-            "notify_enabled": bool(deliver_notify_enabled),
         },
         "x1080x": {},
         "deliver_defaults": {
@@ -245,20 +242,6 @@ def _write_overrides(new_overrides: dict[str, Any]) -> None:
     tmp.replace(path)
 
 
-def _as_int(value: Any, default: int = 0) -> int:
-    try:
-        return int(value or 0)
-    except Exception:
-        return default
-
-
-def _as_float(value: Any, default: float = 0.0) -> float:
-    try:
-        return float(value or 0.0)
-    except Exception:
-        return default
-
-
 def overrides_store() -> CrawlerOverridesStore:
     return CrawlerOverridesStore(
         read=_read_overrides,
@@ -284,156 +267,3 @@ def default_config_from_env() -> dict[str, Any]:
 
 def build_ui_config() -> dict[str, Any]:
     return _load_ui_config()
-
-
-def as_int(value: Any, default: int = 0) -> int:
-    return _as_int(value, default)
-
-
-def as_float(value: Any, default: float = 0.0) -> float:
-    return _as_float(value, default)
-
-
-def _mask_db_path(path: str) -> str:
-    masked = str(path or "")
-    try:
-        if masked:
-            p = Path(masked)
-            masked = str(p.parent / p.name)
-    except (OSError, TypeError, ValueError):
-        return masked
-    return masked
-
-
-def _empty_web_access_report() -> dict[str, Any]:
-    return {
-        "metrics": {"rows": [], "totals": {}},
-        "health": [],
-        "sessions": [],
-        "page_sessions": [],
-        "asset_sessions": [],
-        "domain_governance": [],
-    }
-
-
-def load_web_access_report(request: Request) -> dict[str, Any]:
-    report = _empty_web_access_report()
-    try:
-        web_access_service = getattr(request.app.state, "crawler_web_access_service", None)
-        if web_access_service is not None and hasattr(web_access_service, "report"):
-            snapshot = web_access_service.report()
-            if isinstance(snapshot, dict):
-                report = {
-                    "metrics": snapshot.get("metrics") if isinstance(snapshot.get("metrics"), dict) else {"rows": [], "totals": {}},
-                    "health": snapshot.get("health") if isinstance(snapshot.get("health"), list) else [],
-                    "sessions": snapshot.get("sessions") if isinstance(snapshot.get("sessions"), list) else [],
-                    "page_sessions": snapshot.get("sessions") if isinstance(snapshot.get("sessions"), list) else [],
-                    "asset_sessions": [],
-                    "domain_governance": snapshot.get("domain_governance") if isinstance(snapshot.get("domain_governance"), list) else [],
-                }
-        asset_service = getattr(request.app.state, "crawler_asset_service", None)
-        if asset_service is not None and hasattr(asset_service, "report"):
-            asset_snapshot = asset_service.report()
-            if isinstance(asset_snapshot, dict):
-                report["asset_sessions"] = asset_snapshot.get("sessions") if isinstance(asset_snapshot.get("sessions"), list) else []
-    except Exception as exc:
-        suppress(site="services/crawler/admin_runtime_snapshot:load_web_access_report", exc=exc, logger=biz, fallback=None)
-        return _empty_web_access_report()
-    return report
-
-
-def load_crawler_config_snapshot(
-    *,
-    load_ui_config: Callable[[], dict[str, Any]] | None = None,
-) -> dict[str, Any]:
-    load_ui_config_func = load_ui_config or _load_ui_config
-    cfg0 = load_ui_config_func()
-    cfg = cfg0 if isinstance(cfg0, dict) else {}
-    crawler_cfg = cfg.get("crawler", {}) if isinstance(cfg, dict) else {}
-    web_access_cfg = crawler_cfg.get("web_access", {}) if isinstance(crawler_cfg, dict) else {}
-    web_access_cfg = web_access_cfg if isinstance(web_access_cfg, dict) else {}
-    deliver115_cfg = cfg.get("deliver_115", {}) if isinstance(cfg, dict) else {}
-    delivercd2_cfg = cfg.get("deliver_cd2", {}) if isinstance(cfg, dict) else {}
-    deliver_global = cfg.get("deliver", {}) if isinstance(cfg, dict) else {}
-    planner_cfg = cfg.get("planner", {}) if isinstance(cfg, dict) else {}
-    browser_cfg = cfg.get("browser", {}) if isinstance(cfg, dict) else {}
-
-    snapshot: dict[str, Any] = {
-        "crawler_enabled": bool(crawler_cfg.get("enabled", True)) if isinstance(crawler_cfg, dict) else True,
-        "web_access_enabled": bool(web_access_cfg.get("enabled", True)),
-        "browser_type": _normalize_browser_type(browser_cfg.get("type")),
-        "web_access_timeout_s": _as_float(web_access_cfg.get("timeout_s") or 25.0, 25.0),
-        "web_access_max_attempts": _as_int(web_access_cfg.get("max_attempts") or 2, 2),
-        "web_access_session_ttl_s": _as_float(web_access_cfg.get("session_ttl_s") or 12 * 3600.0, 12 * 3600.0),
-        "web_access_preheat_enabled": bool(web_access_cfg.get("preheat_enabled", False)),
-        "web_access_preheat_interval_s": _as_float(web_access_cfg.get("preheat_interval_s") or 900.0, 900.0),
-        "enabled115": bool(deliver115_cfg.get("enabled")) if isinstance(deliver115_cfg, dict) else False,
-        "enabled_cd2": bool(delivercd2_cfg.get("enabled")) if isinstance(delivercd2_cfg, dict) else False,
-        "notify_enabled": bool(deliver_global.get("notify_enabled", True)) if isinstance(deliver_global, dict) else True,
-        "circuit_fail_threshold": max(1, _as_int(web_access_cfg.get("circuit_fail_threshold") or 4, 4)),
-        "circuit_cool_down_s": max(1.0, _as_float(web_access_cfg.get("circuit_cool_down_s") or 60.0, 60.0)),
-        "circuit_cool_down_jitter_s": max(0.0, _as_float(web_access_cfg.get("circuit_cool_down_jitter_s") or 30.0, 30.0)),
-        "cron_enabled": bool(planner_cfg.get("enabled")) if isinstance(planner_cfg, dict) else False,
-        "cron_expr": str(planner_cfg.get("cron") or "").strip() if isinstance(planner_cfg, dict) else "",
-        "db_path": "",
-        "db_ok": False,
-        "ccfg": None,
-    }
-
-    try:
-        from crawler.config import load_crawler_config
-
-        ccfg = load_crawler_config()
-        snapshot["ccfg"] = ccfg
-        snapshot["db_path"] = str(getattr(ccfg, "db_path", "") or "")
-        snapshot["db_ok"] = bool(str(snapshot["db_path"]).strip())
-        snapshot["web_access_enabled"] = bool(getattr(ccfg, "web_access_enabled", snapshot["web_access_enabled"]))
-        snapshot["web_access_timeout_s"] = _as_float(
-            getattr(ccfg, "web_access_timeout_s", snapshot["web_access_timeout_s"]) or snapshot["web_access_timeout_s"],
-            snapshot["web_access_timeout_s"],
-        )
-        snapshot["web_access_max_attempts"] = _as_int(
-            getattr(ccfg, "web_access_max_attempts", snapshot["web_access_max_attempts"]) or snapshot["web_access_max_attempts"],
-            snapshot["web_access_max_attempts"],
-        )
-        snapshot["web_access_session_ttl_s"] = _as_float(
-            getattr(ccfg, "web_access_session_ttl_s", snapshot["web_access_session_ttl_s"]) or snapshot["web_access_session_ttl_s"],
-            snapshot["web_access_session_ttl_s"],
-        )
-        snapshot["web_access_preheat_enabled"] = bool(getattr(ccfg, "web_access_preheat_enabled", snapshot["web_access_preheat_enabled"]))
-        snapshot["web_access_preheat_interval_s"] = _as_float(
-            getattr(ccfg, "web_access_preheat_interval_s", snapshot["web_access_preheat_interval_s"]) or snapshot["web_access_preheat_interval_s"],
-            snapshot["web_access_preheat_interval_s"],
-        )
-        snapshot["browser_type"] = _normalize_browser_type(getattr(ccfg, "browser_type", snapshot["browser_type"]))
-        snapshot["circuit_fail_threshold"] = max(
-            1,
-            _as_int(
-                getattr(ccfg, "circuit_fail_threshold", snapshot["circuit_fail_threshold"]) or snapshot["circuit_fail_threshold"],
-                snapshot["circuit_fail_threshold"],
-            ),
-        )
-        snapshot["circuit_cool_down_s"] = max(
-            1.0,
-            _as_float(
-                getattr(ccfg, "circuit_cool_down_s", snapshot["circuit_cool_down_s"]) or snapshot["circuit_cool_down_s"],
-                snapshot["circuit_cool_down_s"],
-            ),
-        )
-        snapshot["circuit_cool_down_jitter_s"] = max(
-            0.0,
-            _as_float(
-                getattr(ccfg, "circuit_cool_down_jitter_s", snapshot["circuit_cool_down_jitter_s"]) or snapshot["circuit_cool_down_jitter_s"],
-                snapshot["circuit_cool_down_jitter_s"],
-            ),
-        )
-    except Exception as exc:
-        suppress(site="services/crawler/admin_runtime_snapshot:load_crawler_config_snapshot", exc=exc, logger=biz, fallback=None)
-        snapshot["db_ok"] = False
-    return snapshot
-
-
-def query_db_health(config_snapshot: dict[str, Any]) -> dict[str, Any]:
-    path = str(config_snapshot.get("db_path") or "")
-    masked = _mask_db_path(path)
-    return {"ok": bool(config_snapshot.get("db_ok")), "path_masked": masked, "path": masked}

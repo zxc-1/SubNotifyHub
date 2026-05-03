@@ -48,6 +48,14 @@ class CrawlerRuntimeNotReadyError(RuntimeError):
         self.hint = hint
 
 
+async def _ensure_crawler_plan_keywords_column(pool: Any) -> None:
+    rows = await pool.fetchall("PRAGMA crawler.table_info('crawler_plans')")
+    existing_columns = {str((row or {}).get("name") or "").strip().lower() for row in rows or []}
+    if "keywords" in existing_columns:
+        return
+    await pool.execute("ALTER TABLE crawler.crawler_plans ADD COLUMN keywords TEXT NOT NULL DEFAULT '[]'")
+
+
 class CrawlerRuntimeBootstrap:
     """收口 crawler runtime 的 pool bootstrap / 自检提示。"""
 
@@ -97,6 +105,7 @@ class CrawlerRuntimeBootstrap:
                 return None
 
             await self._run_ddl_best_effort(pool)
+            await _ensure_crawler_plan_keywords_column(pool)
             request.app.state.crawler_db_pool = pool
             return pool
         except Exception:

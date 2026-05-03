@@ -1,16 +1,13 @@
 from __future__ import annotations
 
-import sqlite3
 from dataclasses import dataclass
 from typing import Any, Callable
 
 from core.logging import get_biz_logger
-from crawler.db.sqlite import SQLiteUnavailable
 from services.crawler.handler_context import CrawlerHandlerContext
 
 biz = get_biz_logger(__name__)
 _DELIVERY_TASKS_HINT = "Check DB schema/permissions and ensure crawler.crawler_delivery_tasks exists."
-_RETRY_DB_EXCEPTIONS = (sqlite3.Error, SQLiteUnavailable)
 
 
 def _resolve_delivery_target(*, body: dict[str, Any], cfg: Any, resp_err: Any) -> tuple[str, str, bool | None, bool, dict[str, Any] | None]:
@@ -29,7 +26,7 @@ def _resolve_delivery_target(*, body: dict[str, Any], cfg: Any, resp_err: Any) -
         if deliver_to == "cd2" and (not cd2_enabled):
             return deliver_to, save_path, None, False, resp_err("DELIVER_TARGET_DISABLED", "cd2_disabled")
 
-    cfg_global_deliver_notify = bool(getattr(cfg, "deliver_notify_enabled", getattr(cfg, "deliver_cd2_notify_enabled", True)))
+    cfg_global_deliver_notify = bool(getattr(cfg, "deliver_notify_enabled", True))
     notify_enabled = bool(body.get("notify_enabled")) if "notify_enabled" in body else None
     return deliver_to, save_path, notify_enabled, cfg_global_deliver_notify, None
 
@@ -152,23 +149,6 @@ async def _enqueue_delivery(
     return None
 
 
-def _retry_delivery_error(
-    *,
-    resp_err: Any,
-    error_message: str,
-    log_message: str,
-    exc: Exception,
-    **extra: Any,
-) -> dict[str, Any]:
-    biz.fail(log_message, exc=exc, **extra)
-    return resp_err(
-        "DB_ERROR",
-        error_message,
-        meta={"hint": _DELIVERY_TASKS_HINT},
-        details=str(exc),
-    )
-
-
 @dataclass(slots=True)
 class CrawlerDeliveryService:
     context: CrawlerHandlerContext
@@ -258,46 +238,6 @@ class CrawlerDeliveryService:
         biz.ok("✅ 投递请求已受理：任务已入队，稍后由 Worker 执行", item_id=str(row["id"]), deliver_to=deliver_to)
         return self.context.resp_ok({"item_id": str(row["id"]), "deliver_to": deliver_to})
 
-    async def retry_task(self, *, task_id: str) -> dict[str, Any]:
-        from crawler.subscriptions.store import retry_delivery_task
-
-        pool = await self.context.get_pool(self.context.request)
-        try:
-            await retry_delivery_task(pool, task_id=task_id)
-        except _RETRY_DB_EXCEPTIONS as e:
-            return _retry_delivery_error(
-                resp_err=self.context.resp_err,
-                error_message="retry_delivery_task_failed",
-                log_message=(
-                    "❌ 重试投递任务失败。：详情见字段。建议：请查看错误堆栈与日志字段中的关键参数，修复后重试或回滚变更。"
-                    "可能原因：数据库 schema/权限异常，或投递任务表/索引缺失。"
-                    "建议：检查数据库迁移是否完成、是否有写权限，并确认 crawler.crawler_delivery_tasks 存在。"
-                ),
-                exc=e,
-                task_id=task_id,
-            )
-        return self.context.resp_ok()
-
-    async def retry_failed(self, *, limit: int = 200) -> dict[str, Any]:
-        from crawler.subscriptions.store import retry_failed_tasks
-
-        pool = await self.context.get_pool(self.context.request)
-        try:
-            retried = await retry_failed_tasks(pool, limit=limit)
-        except _RETRY_DB_EXCEPTIONS as e:
-            return _retry_delivery_error(
-                resp_err=self.context.resp_err,
-                error_message="retry_failed_tasks_failed",
-                log_message=(
-                    "❌ 批量重试失败投递任务失败。：详情见字段。建议：请查看错误堆栈与日志字段中的关键参数，修复后重试或回滚变更。"
-                    "可能原因：数据库 schema/权限异常，或投递任务表/索引缺失。"
-                    "建议：检查数据库迁移是否完成、是否有写权限，并确认 crawler.crawler_delivery_tasks 存在。"
-                ),
-                exc=e,
-                limit=limit,
-            )
-        return self.context.resp_ok({"retried": int(retried or 0)})
-
 
 async def deliver_item(
     *,
@@ -306,19 +246,3 @@ async def deliver_item(
     body: dict[str, Any],
 ) -> dict[str, Any]:
     return await delivery_service.deliver_item(item_id=item_id, body=body)
-
-
-async def retry_task(
-    *,
-    delivery_service: CrawlerDeliveryService,
-    task_id: str,
-) -> dict[str, Any]:
-    return await delivery_service.retry_task(task_id=task_id)
-
-
-async def retry_failed(
-    *,
-    delivery_service: CrawlerDeliveryService,
-    limit: int = 200,
-) -> dict[str, Any]:
-    return await delivery_service.retry_failed(limit=limit)

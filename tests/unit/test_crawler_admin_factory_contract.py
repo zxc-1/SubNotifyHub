@@ -25,6 +25,11 @@ def test_crawler_usecases_builds_typed_dep_objects_instead_of_raw_dicts() -> Non
     assert "def _config_handler_deps(self) -> dict[str, Any]" not in source
     assert "def _query_handler_deps(self) -> dict[str, Any]" not in source
     assert "def _run_query_handler_deps(self) -> dict[str, Any]" not in source
+    assert "def _route_deps(self)" not in source
+    assert "def parse_items_query(" not in source
+    assert "def map_item_row(" not in source
+    assert "def query_items_page(" not in source
+    assert "def build_items_response(" not in source
 
 
 def test_crawler_usecases_does_not_keep_runtime_wrapper_helpers_or_dead_delivery_deps() -> None:
@@ -37,3 +42,11 @@ def test_crawler_usecases_does_not_keep_runtime_wrapper_helpers_or_dead_delivery
     assert "def _sanitize_ui_config_tree(" not in source
     assert "def _delivery_handler_deps(" not in source
     assert "CrawlerDeliveryHandlerDeps" not in source
+    assert "def _jsonable_cursor(" not in source
+    assert "def _table_exists(" not in source
+
+
+def test_crawler_frontend_format_helper_no_longer_exports_dead_pad_symbol() -> None:
+    source = Path("static/admin_crawler/src/utils/format.js").read_text(encoding="utf-8")
+
+    assert "export const pad" not in source

@@ -13,10 +13,17 @@ from tests.unit.test_crawler_admin_handlers_pr10 import _make_request, _patch_pu
     ("handler_name", "invoke", "expected"),
     [
         ("list_plans", lambda uc: uc.list_plans(), {}),
-        ("create_plan", lambda uc: uc.create_plan({"name": "计划 A", "sources": ["sehuatang"]}), {"body": {"name": "计划 A", "sources": ["sehuatang"]}}),
-        ("update_plan", lambda uc: uc.update_plan("plan-1", {"name": "计划 B"}), {"plan_id": "plan-1", "patch": {"name": "计划 B"}}),
+        (
+            "create_plan",
+            lambda uc: uc.create_plan({"name": "计划 A", "sources": ["sehuatang"], "keywords": ["中字"]}),
+            {"body": {"name": "计划 A", "sources": ["sehuatang"], "keywords": ["中字"]}},
+        ),
+        (
+            "update_plan",
+            lambda uc: uc.update_plan("plan-1", {"name": "计划 B", "keywords": ["无码"]}),
+            {"plan_id": "plan-1", "patch": {"name": "计划 B", "keywords": ["无码"]}},
+        ),
         ("delete_plan", lambda uc: uc.delete_plan("plan-1"), {"plan_id": "plan-1"}),
-        ("apply_plan", lambda uc: uc.apply_plan("plan-1"), {"plan_id": "plan-1"}),
     ],
 )
 async def test_plan_endpoints_delegate_typed_plan_service_to_plan_handler(
@@ -125,7 +132,6 @@ def test_plan_service_factories_wire_request_and_override_helpers(
         ("create_plan", {"body": {"name": "计划 A", "sources": ["sehuatang"]}}),
         ("update_plan", {"plan_id": "plan-1", "patch": {"name": "计划 B"}}),
         ("delete_plan", {"plan_id": "plan-1"}),
-        ("apply_plan", {"plan_id": "plan-1"}),
     ],
 )
 async def test_plan_handler_wrappers_delegate_to_matching_service_method(
@@ -152,10 +158,6 @@ async def test_plan_handler_wrappers_delegate_to_matching_service_method(
 
         async def delete_plan(self, *, plan_id: str) -> dict[str, Any]:
             seen["call"] = ("delete_plan", {"plan_id": plan_id})
-            return marker
-
-        async def apply_plan(self, *, plan_id: str) -> dict[str, Any]:
-            seen["call"] = ("apply_plan", {"plan_id": plan_id})
             return marker
 
     wrapper = getattr(plan_handlers, wrapper_name)

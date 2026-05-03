@@ -1,0 +1,11 @@
+/* tasks.css —— Mission Control 任务页
+   ======================================================
+   段落顺序：
+     1. Hero LIVE 状态条
+     2. Insights row（趋势 + 健康/库存）
+     3. Tasks 数据表（含批量操作条）
+   ====================================================== */
+
+@import url('./tasks-hero.css');
+@import url('./tasks-insights.css');
+@import url('./tasks-table.css');
