@@ -146,12 +146,8 @@ def test_config_template_keeps_forward_and_hdhive_runtime_hooks() -> None:
     config_js = _read_text(ROOT / "static" / "js" / "config.js")
     hdhive_js = _read_text(ROOT / "static" / "js" / "hdhive_ui.js")
 
-    missing_forward = sorted(
-        eid for eid in expected_in_forward if eid not in html and eid not in config_js
-    )
-    missing_hdhive = sorted(
-        eid for eid in expected_in_hdhive if eid not in html and eid not in config_js and eid not in hdhive_js
-    )
+    missing_forward = sorted(eid for eid in expected_in_forward if eid not in html and eid not in config_js)
+    missing_hdhive = sorted(eid for eid in expected_in_hdhive if eid not in html and eid not in config_js and eid not in hdhive_js)
     assert not missing_forward, f"legacy admin_config missing forward runtime hook ids: {missing_forward}"
     assert not missing_hdhive, f"legacy admin_config missing hdhive runtime hook ids: {missing_hdhive}"
 
