@@ -170,10 +170,7 @@ def test_config_page_js_and_common_actions_drop_removed_sidebar_helpers() -> Non
     common_js = _read_text(_active_js_path("js/common.js"))
 
     admin_config_src_dir = ROOT / "static" / "admin_config" / "src"
-    admin_config_texts: list[tuple[str, str]] = [
-        (str(p.relative_to(ROOT)), _read_text(p))
-        for p in sorted(admin_config_src_dir.rglob("*.js"))
-    ]
+    admin_config_texts: list[tuple[str, str]] = [(str(p.relative_to(ROOT)), _read_text(p)) for p in sorted(admin_config_src_dir.rglob("*.js"))]
 
     config_forbidden = [
         "payload?.status",
@@ -331,16 +328,10 @@ def test_admin_crawler_tasks_page_is_split_into_focused_modules() -> None:
         "admin_crawler/src/pages/tasks/modal.js": "./tasks/modal.js",
     }
 
-    missing_files = [
-        rel_path for rel_path in expected_modules
-        if not (ROOT / "static" / rel_path).exists()
-    ]
+    missing_files = [rel_path for rel_path in expected_modules if not (ROOT / "static" / rel_path).exists()]
     assert not missing_files, f"tasks page split modules missing: {missing_files}"
 
-    missing_imports = [
-        import_path for import_path in expected_modules.values()
-        if import_path not in tasks_entry
-    ]
+    missing_imports = [import_path for import_path in expected_modules.values() if import_path not in tasks_entry]
     assert not missing_imports, f"tasks.js must import focused task modules: {missing_imports}"
 
 

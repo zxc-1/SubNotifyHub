@@ -81,6 +81,7 @@ async def test_plan_endpoints_delegate_typed_plan_service_to_plan_handler(
     assert "resp_err" not in seen
     assert seen == {"plan_service": seen["plan_service"], **expected}
 
+
 @pytest.mark.parametrize(
     ("factory_name", "factory"),
     [

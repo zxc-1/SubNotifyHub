@@ -421,6 +421,7 @@ async def test_plan_service_update_plan_returns_plan_not_found_envelope(monkeypa
 
     assert resp == crawler_usecases._resp_err("NOT_FOUND", "plan_not_found")
 
+
 @pytest.mark.asyncio
 async def test_query_service_item_detail_keeps_ok_when_delivery_tasks_query_fails() -> None:
     item_row = {
