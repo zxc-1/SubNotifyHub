@@ -98,6 +98,20 @@ def test_sqlite_home_and_items_endpoints_regression(tmp_path) -> None:
             "/downloads",
             "success",
         )
+        await pool.execute(
+            """
+            INSERT INTO crawler.crawler_delivery_tasks
+              (id, article_id, deliver_to, magnet, save_path, status, run_after, created_at, updated_at)
+            VALUES
+              ($1, $2, $3, $4, $5, $6, now(), now(), now())
+            """,
+            "task-102",
+            2,
+            "115",
+            "magnet:?xt=urn:btih:bbb",
+            "/downloads",
+            "pending",
+        )
         return pool
 
     pool = _run(_setup())
@@ -126,6 +140,112 @@ def test_sqlite_home_and_items_endpoints_regression(tmp_path) -> None:
             assert str(row101.get("status")) == "delivered"
             assert str(row101.get("source")) == "sehuatang"
             assert str(row101.get("cover")).startswith("/admin/crawler/api/posters/")
+
+            r = client.get("/admin/crawler/api/posters?source=t66y")
+            assert r.status_code == 200
+            body = r.json()
+            assert body.get("success") is True, body
+            rows = body.get("data") or []
+            row102 = next((x for x in rows if str(x.get("tid")) == "102"), None)
+            assert row102 is not None
+            assert str(row102.get("status")) == "queued"
+    finally:
+        _run(pool.close())
+
+
+def test_admin_deliver_requeues_failed_sqlite_task(tmp_path, monkeypatch) -> None:
+    async def _setup():
+        pool = await create_sqlite_pool(str(tmp_path / "crawler.db"))
+        await run_ddl(pool, DDL_PATH)
+        await pool.execute(
+            """
+            INSERT INTO public.article
+              (tid, source, title, publish_date, magnet, preview_images, detail_url, size,
+               section, category, created_at, updated_at, sub_type, number)
+            VALUES
+              ($1, $2, $3, $4, $5, $6, $7, $8,
+               $9, $10, now(), now(), $11, $12)
+            """,
+            201,
+            "sehuatang",
+            "失败重投条目",
+            "2026-03-14",
+            "magnet:?xt=urn:btih:retry",
+            "https://img.example/retry.jpg",
+            "https://site.example/detail/201",
+            1024,
+            "国产原创",
+            "国产原创",
+            "movie",
+            "1",
+        )
+        await pool.execute(
+            """
+            INSERT INTO crawler.crawler_delivery_tasks
+              (id, article_id, deliver_to, magnet, save_path, status, run_after, last_error, created_at, updated_at)
+            VALUES
+              ($1, $2, $3, $4, $5, $6, now(), $7, now(), now())
+            """,
+            "task-retry-201",
+            1,
+            "115",
+            "magnet:?xt=urn:btih:retry",
+            "/downloads",
+            "failed",
+            "boom",
+        )
+        return pool
+
+    monkeypatch.setattr(
+        "crawler.config.load_crawler_config",
+        lambda: type(
+            "Cfg",
+            (),
+            {
+                "deliver_115_enabled": True,
+                "deliver_115_save_path": "/downloads",
+                "deliver_cd2_enabled": False,
+                "deliver_cd2_save_path": "",
+                "deliver_notify_enabled": True,
+            },
+        )(),
+    )
+
+    pool = _run(_setup())
+    app = create_app()
+    app.dependency_overrides[get_admin_user] = _admin_user
+    try:
+        with TestClient(app) as client:
+            client.app.state.crawler_db_pool = pool
+
+            r = client.post("/admin/crawler/api/posters/deliver?id=1")
+            assert r.status_code == 200
+            body = r.json()
+            assert body.get("success") is True, body
+            payload = body.get("data") or {}
+            assert payload["queued"] is True
+            assert payload["result"]["requeued"] is True
+
+            r = client.get("/admin/crawler/api/posters")
+            assert r.status_code == 200
+            rows = r.json().get("data") or []
+            row = next(x for x in rows if str(x.get("tid")) == "201")
+            assert row["status"] == "queued"
+
+            task = _run(
+                pool.fetchone(
+                    """
+                    SELECT status, attempt, last_error, finished_at
+                    FROM crawler.crawler_delivery_tasks
+                    WHERE id=$1
+                    """,
+                    "task-retry-201",
+                )
+            )
+            assert task["status"] == "pending"
+            assert int(task["attempt"] or 0) == 0
+            assert task["last_error"] is None
+            assert task["finished_at"] is None
     finally:
         _run(pool.close())
 

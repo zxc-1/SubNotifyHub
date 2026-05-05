@@ -161,7 +161,7 @@ def _to_ms_ts(value: Any) -> int:
 
 def _normalize_status(raw: Any) -> str:
     s = str(raw or "").strip().lower()
-    if s in ("delivered", "failed"):
+    if s in ("delivered", "queued", "failed"):
         return s
     if s in ("", "undelivered", "new", "pending"):
         return "new"
@@ -248,17 +248,15 @@ def _flatten_sections(plan: dict[str, Any]) -> list[str]:
     sections = plan.get("sections") or {}
     if not isinstance(sections, dict):
         return []
-    if not sources:
-        seen: set[str] = set()
-        out: list[str] = []
-        for arr in sections.values():
-            for s in arr or []:
-                if s and s not in seen:
-                    seen.add(s)
-                    out.append(s)
-        return out
-    primary = sources[0]
-    return list(sections.get(primary) or [])
+    source_order = list(sources) or list(sections.keys())
+    seen: set[str] = set()
+    out: list[str] = []
+    for source in source_order:
+        for section in sections.get(source) or []:
+            if section and section not in seen:
+                seen.add(section)
+                out.append(section)
+    return out
 
 
 def _summary_saved(summary: Any) -> int:
@@ -389,6 +387,28 @@ def _resolve_default_deliver_target() -> tuple[str, str] | None:
     """读取默认投递目标 (deliver_to, save_path)；都未配置时返回 None。"""
 
     try:
+        from services.crawler.admin_runtime_snapshot import build_ui_config
+
+        ui_config = build_ui_config()
+    except Exception:
+        ui_config = {}
+
+    if isinstance(ui_config, dict):
+        defaults = dict(ui_config.get("deliver_defaults") or {})
+        d115_cfg = dict(ui_config.get("deliver_115") or {})
+        cd2_cfg = dict(ui_config.get("deliver_cd2") or {})
+        target = str(defaults.get("target") or defaults.get("default_target") or "").strip().lower()
+        d115_path = str(defaults.get("save_path_115") or d115_cfg.get("save_path") or "").strip()
+        cd2_path = str(defaults.get("save_path_cd2") or cd2_cfg.get("save_path") or "").strip()
+        default_path = str(defaults.get("default_save_path") or "").strip()
+        if target == "115":
+            path = d115_path or default_path
+            return ("115", path) if path else None
+        if target == "cd2":
+            path = cd2_path or default_path
+            return ("cd2", path) if path else None
+
+    try:
         from crawler.config import load_crawler_config
 
         c = load_crawler_config()
@@ -434,11 +454,12 @@ async def deliver_poster(
     if not ok:
         return {"success": False, "data": None, "error": error}
     result = data if isinstance(data, dict) else {}
+    queued = bool(result.get("queued", True))
     return ok_envelope(
         {
             "id": id,
             "deliver_to": deliver_to,
-            "queued": True,
+            "queued": queued,
             "result": result,
         }
     )
@@ -674,9 +695,13 @@ def _settings_from_config(data: dict[str, Any]) -> dict[str, Any]:
     defaults = dict(config.get("deliver_defaults") or {})
     browser = dict(config.get("browser") or {})
 
-    target = "115"
-    if bool(deliver_cd2.get("enabled")) and not bool(deliver_115.get("enabled")):
+    target = str(defaults.get("target") or defaults.get("default_target") or "").strip().lower()
+    if target not in {"115", "cd2"}:
+        target = ""
+    if not target and bool(deliver_cd2.get("enabled")) and not bool(deliver_115.get("enabled")):
         target = "cd2"
+    if not target:
+        target = "115"
     save_path = str(defaults.get("default_save_path") or "").strip()
     if not save_path:
         if target == "cd2":
@@ -748,6 +773,7 @@ async def settings_update(
         "deliver": {"notify_enabled": notify_enabled},
         "browser": {"type": browser_type},
         "deliver_defaults": {
+            "target": target,
             "default_save_path": save_path,
             "save_path_115": save_path_115,
             "save_path_cd2": save_path_cd2,

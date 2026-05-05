@@ -30,6 +30,29 @@ def _overrides_path() -> Path:
     return resolved
 
 
+def _db_path() -> str:
+    """Resolve crawler SQLite path, falling back when the container default
+    /data path is unwritable (e.g. macOS dev hosts without the /data volume).
+
+    Mirrors `_overrides_path()` so dev/test runs do not need to manually
+    `export CRAWLER_DB_PATH=/tmp/...` just to start the crawler runtime.
+    Explicit paths outside `/data` are kept verbatim (fail-fast).
+    """
+    configured = _env_str("CRAWLER_DB_PATH", "/data/crawler/crawler.db")
+    resolved, used_fallback = resolve_file_with_data_fallback(
+        configured, fallback_name="crawler/crawler.db"
+    )
+    if used_fallback:
+        biz.warn_once(
+            "⚠️ crawler SQLite 路径不可写：已自动回退到可写目录。",
+            key=f"crawler_db_path_fallback:{configured}",
+            原路径=str(configured),
+            备用路径=str(resolved),
+            建议="如需固定路径，请设置 CRAWLER_DB_PATH 到可写目录。",
+        )
+    return str(resolved)
+
+
 def _read_overrides() -> dict:
     path = _overrides_path()
     try:
@@ -541,7 +564,7 @@ def build_config(cfg: dict, *, raw_sources: CrawlerConfigRawSources) -> CrawlerC
     )
     return CrawlerConfig(
         enabled=_as_bool(crawler_cfg.get("enabled"), default=raw_sources.enabled),
-        db_path=_env_str("CRAWLER_DB_PATH", "/data/crawler/crawler.db"),
+        db_path=_db_path(),
         http_concurrency=max(1, _as_int(crawler_cfg.get("http_concurrency"), 10)),
         browser_concurrency=max(1, _as_int(crawler_cfg.get("browser_concurrency"), 2)),
         offline_concurrency=max(1, _as_int(crawler_cfg.get("offline_concurrency"), 3)),

@@ -154,7 +154,6 @@ function bindSettingsEvents() {
             await Settings.test115($('#settingsCookie115')?.value || '');
             toast('115 连通性测试成功', 'success');
         } catch (err) {
-            console.error(err);
             toast(`115 连通性测试失败：${err.message}`, 'error');
         }
     });
@@ -163,7 +162,6 @@ function bindSettingsEvents() {
             await Settings.testCd2({ base_url: $('#settingsCd2Url')?.value?.trim() || '' });
             toast('CD2 连通性测试成功', 'success');
         } catch (err) {
-            console.error(err);
             toast(`CD2 连通性测试失败：${err.message}`, 'error');
         }
     });

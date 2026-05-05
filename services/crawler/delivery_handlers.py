@@ -116,12 +116,12 @@ async def _enqueue_delivery(
     notify_enabled: bool | None,
     cfg_global_deliver_notify: bool,
     resp_err: Any,
-) -> dict[str, Any] | None:
+) -> tuple[dict[str, Any] | None, dict[str, Any]]:
     from crawler.subscriptions.store import enqueue_delivery_for_article
 
     biz.step("写入投递任务并入队（后台将异步执行）", item_id=str(row.get("id")), deliver_to=deliver_to)
     try:
-        await enqueue_delivery_for_article(
+        inserted = await enqueue_delivery_for_article(
             pool,
             article_id=str(row["id"]),
             subscription_id=None,
@@ -140,13 +140,43 @@ async def _enqueue_delivery(
             deliver_to=deliver_to,
             save_path=save_path,
         )
-        return resp_err(
-            "ENQUEUE_FAILED",
-            "deliver_enqueue_failed",
-            meta={"hint": _DELIVERY_TASKS_HINT},
-            details=str(e),
+        return (
+            resp_err(
+                "ENQUEUE_FAILED",
+                "deliver_enqueue_failed",
+                meta={"hint": _DELIVERY_TASKS_HINT},
+                details=str(e),
+            ),
+            {},
         )
-    return None
+
+    if inserted:
+        return None, {"queued": True, "requeued": False, "already": False}
+
+    existing = await pool.fetchone_optional(
+        """
+        SELECT id, status
+        FROM crawler.crawler_delivery_tasks
+        WHERE article_id=$1 AND deliver_to=$2 AND save_path=$3
+        ORDER BY COALESCE(updated_at, created_at) DESC, created_at DESC
+        LIMIT 1
+        """,
+        int(row["id"]),
+        deliver_to,
+        save_path,
+    )
+    status = str((existing or {}).get("status") or "").strip().lower()
+    task_id = str((existing or {}).get("id") or "")
+    if status == "failed" and task_id:
+        from crawler.subscriptions.store import retry_delivery_task
+
+        await retry_delivery_task(pool, task_id)
+        return None, {"queued": True, "requeued": True, "already": True, "task_id": task_id}
+    if status in {"pending", "running", "submitted"}:
+        return None, {"queued": True, "requeued": False, "already": True, "task_id": task_id, "status": status}
+    if status == "success":
+        return None, {"queued": False, "requeued": False, "already": True, "task_id": task_id, "status": status}
+    return None, {"queued": False, "requeued": False, "already": True, "task_id": task_id, "status": status or "duplicate"}
 
 
 @dataclass(slots=True)
@@ -223,7 +253,7 @@ class CrawlerDeliveryService:
                 meta={"hint": "请在投递时填写 save_path，或先在配置中设置 115/CD2 默认路径。"},
             )
 
-        enqueue_error = await _enqueue_delivery(
+        enqueue_error, queue_state = await _enqueue_delivery(
             pool=pool,
             row=row,
             deliver_to=deliver_to,
@@ -236,7 +266,7 @@ class CrawlerDeliveryService:
             return enqueue_error
 
         biz.ok("✅ 投递请求已受理：任务已入队，稍后由 Worker 执行", item_id=str(row["id"]), deliver_to=deliver_to)
-        return self.context.resp_ok({"item_id": str(row["id"]), "deliver_to": deliver_to})
+        return self.context.resp_ok({"item_id": str(row["id"]), "deliver_to": deliver_to, **queue_state})
 
 
 async def deliver_item(
