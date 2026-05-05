@@ -17,7 +17,7 @@ jobs:
 
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
 
       - name: Setup Python + deps
         uses: ./.github/actions/setup-python-deps
@@ -32,7 +32,7 @@ jobs:
         run: bash scripts/ci_ban_patterns.sh
 
       - name: Setup Node (for pyright)
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v6
         with:
           node-version: "20"
           cache: "npm"
@@ -118,7 +118,7 @@ jobs:
 
       - name: Upload runtime baseline artifact
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: runtime-baseline-single-container-all
           path: artifacts/runtime-baseline-single-container-all.json
@@ -126,7 +126,7 @@ jobs:
 
       - name: Upload test artifacts on failure
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: nightly-test-artifacts
           path: artifacts
