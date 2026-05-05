@@ -93,11 +93,7 @@ def test_frontend_registry_only_exposes_public_config_fields() -> None:
             field_registry_js,
         )
     }
-    public_pairs = {
-        (group, field)
-        for group, fields in DEFAULT_PUBLIC_CONFIG_FIELDS.items()
-        for field in fields
-    }
+    public_pairs = {(group, field) for group, fields in DEFAULT_PUBLIC_CONFIG_FIELDS.items() for field in fields}
 
     assert frontend_pairs <= public_pairs
     assert public_pairs - frontend_pairs == {("hdhive", "hdhive_accounts")}
