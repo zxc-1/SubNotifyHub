@@ -110,10 +110,20 @@ def error_response(
     """
     normalized_details = details
     if normalized_details:
-        normalized_details = normalize_runtime_policy_details(
-            {str(key): value for key, value in normalized_details.items()},
-            trace_id=trace_id,
-        )
+        runtime_policy_fields = {
+            "error_code",
+            "error_category",
+            "error_class",
+            "handling_semantics",
+            "failure_stage",
+            "trace_id",
+        }
+        has_runtime_policy_fields = any(key in normalized_details for key in runtime_policy_fields)
+        if has_runtime_policy_fields:
+            normalized_details = normalize_runtime_policy_details(
+                {str(key): value for key, value in normalized_details.items()},
+                trace_id=trace_id,
+            )
     if normalized_details and {
         "error_code",
         "error_category",

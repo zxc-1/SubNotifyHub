@@ -29,7 +29,7 @@ def test_dispatcher_process_update_still_runs_after_cloud115_shim_removal(monkey
         )
 
     modules["tg_bot.storage"].init_db = lambda: seen.append(("init", {}))
-    dispatcher._process_update_inner = _record_inner  # type: ignore[assignment]
+    monkeypatch.setattr(dispatcher, "_process_update_inner", _record_inner)
 
     asyncio.run(dispatcher.process_update({"update_id": 123}))
 

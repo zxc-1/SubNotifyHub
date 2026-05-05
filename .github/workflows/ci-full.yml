@@ -36,7 +36,7 @@ jobs:
       property_pytest_targets: ${{ steps.detect.outputs.property_pytest_targets }}
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
         with:
           fetch-depth: 0
 
@@ -74,7 +74,7 @@ jobs:
     if: needs.changes.outputs.run_lint == 'true'
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
 
       - name: Setup Python + deps
         uses: ./.github/actions/setup-python-deps
@@ -94,7 +94,7 @@ jobs:
         run: bash scripts/ci_ban_patterns.sh
 
       - name: Setup Node (for pyright)
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v6
         with:
           node-version: "20"
           cache: "npm"
@@ -114,7 +114,7 @@ jobs:
     if: needs.changes.outputs.docs_only != 'true'
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
 
       - name: Setup Python + deps
         uses: ./.github/actions/setup-python-deps
@@ -195,7 +195,7 @@ jobs:
 
       - name: Upload test artifacts on failure
         if: failure()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: main-test-artifacts
           path: artifacts
