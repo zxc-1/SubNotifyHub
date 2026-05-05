@@ -146,7 +146,8 @@ async def get_active_scan(
         return _success_response(d)
     except Exception as e:
         logger.warn_once(
-            "⚠️ 获取活动任务失败：已返回无活动任务状态。建议：请稍后刷新页面重试；如持续出现请检查任务存储。",
+            "⚠️ 获取活动任务失败：已返回无活动任务状态。建议：请稍后刷新页面重试；如持续出现请检查任务存储。详情：%s",
+            e,
             exc=e,
         )
         return _success_response({"has_active": False})

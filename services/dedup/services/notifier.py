@@ -112,7 +112,7 @@ class DedupNotifier:
                 self._chat_id = getattr(s, "TG_CHAT_ID", None)
         except Exception as e:
             biz.warn_once(
-                "⚠️ 加载 Telegram 设置失败：本次将继续使用当前进程内配置。建议：请检查 TG_BOT_TOKEN 与 TG_CHAT_ID 配置。",
+                "⚠️ 加载 Telegram 设置失败：本次将继续使用当前进程内配置，未配置时通知功能将自动跳过。建议：请检查 TG_BOT_TOKEN 与 TG_CHAT_ID 配置。",
                 exc=e,
             )
 
@@ -448,7 +448,7 @@ class DedupNotifier:
             return True
         except Exception as e:
             biz.fail(
-                f"❌ Telegram 通知发送失败：本次通知未送达，已返回失败结果。建议：请检查机器人配置、chat_id 与网络状态。错误={e}。",
+                f"❌ Telegram 通知发送失败：本次通知未送达，已返回失败结果。建议：请检查机器人配置、chat_id 与网络状态后重试。错误={e}。",
                 exc_info=True,
             )
             return False
@@ -467,7 +467,7 @@ class DedupNotifier:
             self._config = NotifyConfig.from_dict(data)
         except Exception as e:
             biz.warn_once(
-                "⚠️ 加载通知配置失败：已回退到默认配置继续运行。建议：请检查通知配置文件格式或删除后重试。",
+                "⚠️ 加载通知配置失败：已回退到默认配置继续运行，不影响主流程继续。建议：请检查通知配置文件格式或删除后重试。",
                 exc=e,
             )
             self._config = NotifyConfig()

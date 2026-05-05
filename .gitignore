@@ -17,6 +17,12 @@ dist/
 .playwright-mcp/
 .superpowers/
 node_modules/
+data/crawler/public.db
+data/crawler/crawler.db
+data/dedup/operations.db
+data/dedup/pending_queue.db
+data/dedup/monitor.db
+data/dedup/templates.json
 .codex-artifacts/*.bundle
 .codex-artifacts/*.bundle.lock
 .codex-artifacts/*.tar.gz
