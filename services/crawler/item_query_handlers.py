@@ -100,10 +100,13 @@ def map_item_row(row: dict[str, Any]) -> dict[str, Any]:
     cover, _ = _parse_preview_images(mapped.get("preview_images"))
     mapped["cover_url"] = cover
     delivered = bool(mapped.get("delivered"))
-    failed = bool(mapped.get("failed")) and not delivered
+    last_status = str(mapped.get("last_task_status") or "").strip().lower()
+    queued = (not delivered) and last_status in {"pending", "running", "submitted"}
+    failed = bool(mapped.get("failed")) and not delivered and not queued
     mapped["delivered"] = delivered
+    mapped["queued"] = queued
     mapped["failed"] = failed
-    mapped["status"] = "delivered" if delivered else ("failed" if failed else "undelivered")
+    mapped["status"] = "delivered" if delivered else ("queued" if queued else ("failed" if failed else "undelivered"))
     return mapped
 
 
@@ -173,7 +176,7 @@ def _build_item_filters(query: dict[str, Any], *, has_tasks: bool) -> tuple[list
         status_filters = {
             "delivered": "COALESCE(dt.delivered, 0) = 1",
             "failed": "COALESCE(dt.delivered, 0) = 0 AND COALESCE(dt.failed, 0) = 1",
-            "undelivered": "COALESCE(dt.delivered, 0) = 0 AND COALESCE(dt.failed, 0) = 0",
+            "undelivered": "COALESCE(dt.delivered, 0) = 0 AND COALESCE(dt.failed, 0) = 0 AND COALESCE(dt.tasks_count, 0) = 0",
         }
         where_clauses.append(status_filters[query["status"]])
 

@@ -77,7 +77,6 @@ async def admin_login_page(request: Request):
     """Render admin login page."""
     log_fetch(logger, "📄 打开页面：管理员登录页")
     flash = request.session.pop("flash", None)
-    flash_json = json.dumps(flash, ensure_ascii=False) if flash else ""
     # If already logged in, go home.
     if request.session.get("admin_logged_in"):
         return RedirectResponse(url="/admin", status_code=status.HTTP_302_FOUND)
@@ -86,7 +85,7 @@ async def admin_login_page(request: Request):
         "login.html",
         {
             "request": request,
-            "flash_json": flash_json,
+            "flash_json": flash,
             "default_username": getattr(get_settings(), "ADMIN_USERNAME", "admin") or "admin",
             **get_app_info(request),
         },
@@ -104,6 +103,11 @@ async def admin_logout_page(request: Request):
         request.session.pop("admin_logged_in", None)
         request.session.pop("must_change_password", None)
     return RedirectResponse(url="/admin/login", status_code=status.HTTP_302_FOUND)
+
+
+@router.get("/favicon.ico")
+async def favicon_redirect():
+    return RedirectResponse(url="/static/img/icon.png", status_code=status.HTTP_302_FOUND)
 
 
 @router.get("/admin/password")

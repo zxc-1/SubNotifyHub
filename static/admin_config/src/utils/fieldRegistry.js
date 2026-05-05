@@ -74,6 +74,9 @@ export const FIELD_REGISTRY = {
 
     // ===== HDHive（service: hdhive） =====
     hdhive_checkin_enabled:               { group: 'hdhive', field: 'checkin_enabled',                service: 'hdhive', type: 'checkbox' },
+    hdhive_login_discovery_enabled:       { group: 'hdhive', field: 'login_discovery_enabled',        service: 'hdhive', type: 'checkbox' },
+    hdhive_login_action_id_override:      { group: 'hdhive', field: 'login_action_id_override',       service: 'hdhive', type: 'string' },
+    hdhive_login_discovery_ttl_sec:       { group: 'hdhive', field: 'login_discovery_ttl_sec',        service: 'hdhive', type: 'number' },
     hdhive_checkin_schedule_mode:         { group: 'hdhive', field: 'checkin_schedule_mode',          service: 'hdhive', type: 'enum' },
     hdhive_checkin_random_window_start:   { group: 'hdhive', field: 'checkin_random_window_start',    service: 'hdhive', type: 'time' },
     hdhive_checkin_random_window_end:     { group: 'hdhive', field: 'checkin_random_window_end',      service: 'hdhive', type: 'time' },

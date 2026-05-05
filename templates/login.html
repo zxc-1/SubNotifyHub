@@ -62,7 +62,7 @@
   </main>
 
   <script>
-    window.__FLASH__ = {{ flash_json or "null" }};
+    window.__FLASH__ = {{ flash_json | tojson }};
   </script>
   <script src="{{ static_url('js/common.js') }}"></script>
   <script src="{{ static_url('js/admin-api.js') }}"></script>

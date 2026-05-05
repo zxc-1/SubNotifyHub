@@ -35,6 +35,7 @@ export function createTaskTableController({ openTaskModal, renderHealthSummary }
                     task.name,
                     ...(task.sources || []),
                     ...(task.sections || []),
+                    ...(task.keywords || []),
                 ].join(' ').toLowerCase();
                 return haystack.includes(query);
             });
@@ -42,12 +43,31 @@ export function createTaskTableController({ openTaskModal, renderHealthSummary }
         return list;
     }
 
+    function pruneSelectionToVisible(list = getFilteredTasks()) {
+        const visible = new Set(list.map((task) => task.id));
+        tableState.selected = new Set([...tableState.selected].filter((id) => visible.has(id)));
+    }
+
+    function getVisibleSelectedIds() {
+        const visible = new Set(getFilteredTasks().map((task) => task.id));
+        return [...tableState.selected].filter((id) => visible.has(id));
+    }
+
     function renderBulkBar() {
         const bar = $('#bulkBar');
         if (!bar) return;
-        const count = tableState.selected.size;
+        const count = getVisibleSelectedIds().length;
         bar.hidden = count === 0;
-        if (count > 0) $('#bulkCount').textContent = count;
+        $('#bulkCount').textContent = count;
+    }
+
+    function syncSelectAllState(list = getFilteredTasks()) {
+        const checkbox = $('#tasksSelectAll');
+        if (!checkbox) return;
+        const visibleIds = list.map((task) => task.id);
+        const selectedVisible = visibleIds.filter((id) => tableState.selected.has(id));
+        checkbox.checked = visibleIds.length > 0 && selectedVisible.length === visibleIds.length;
+        checkbox.indeterminate = selectedVisible.length > 0 && selectedVisible.length < visibleIds.length;
     }
 
     function renderRow(task) {
@@ -129,15 +149,18 @@ export function createTaskTableController({ openTaskModal, renderHealthSummary }
         const body = $('#tasksTableBody');
         if (!empty || !body) return;
 
+        pruneSelectionToVisible(list);
         if (!list.length) {
             body.innerHTML = '';
             empty.style.display = '';
             renderBulkBar();
+            syncSelectAllState(list);
             return;
         }
         empty.style.display = 'none';
         body.innerHTML = list.map(renderRow).join('');
         renderBulkBar();
+        syncSelectAllState(list);
     }
 
     function mergeRunResult(res) {
@@ -181,6 +204,40 @@ export function createTaskTableController({ openTaskModal, renderHealthSummary }
             e.stopPropagation();
         });
 
+        on(chip, 'keydown', (e) => {
+            const items = Array.from(chip.querySelectorAll('.popover-item'));
+            const isOpen = chip.classList.contains('open');
+            if (!isOpen && (e.key === 'Enter' || e.key === ' ' || e.key === 'ArrowDown')) {
+                e.preventDefault();
+                chip.click();
+                return;
+            }
+            if (!isOpen) return;
+            if (e.key === 'Escape') {
+                e.preventDefault();
+                chip.classList.remove('open');
+                chip.setAttribute('aria-expanded', 'false');
+                chip.focus();
+            } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+                e.preventDefault();
+                const cur = items.findIndex((item) => item === document.activeElement);
+                const next = e.key === 'ArrowDown'
+                    ? (cur + 1) % items.length
+                    : (cur - 1 + items.length) % items.length;
+                items[next]?.focus();
+            } else if (e.key === 'Home') {
+                e.preventDefault();
+                items[0]?.focus();
+            } else if (e.key === 'End') {
+                e.preventDefault();
+                items[items.length - 1]?.focus();
+            } else if ((e.key === 'Enter' || e.key === ' ') && document.activeElement?.classList.contains('popover-item')) {
+                e.preventDefault();
+                document.activeElement.click();
+                chip.focus();
+            }
+        });
+
         on(document, 'click', (e) => {
             if (!e.target.closest('.tasks-table-card .filter-chip')) {
                 chip.classList.remove('open');
@@ -199,6 +256,7 @@ export function createTaskTableController({ openTaskModal, renderHealthSummary }
                 const row = checkbox.closest('.tasks-row');
                 if (row) row.classList.toggle('is-selected', checkbox.checked);
                 renderBulkBar();
+                syncSelectAllState();
                 return;
             }
 
@@ -318,7 +376,7 @@ export function createTaskTableController({ openTaskModal, renderHealthSummary }
         on($('#bulkBar'), 'click', async (e) => {
             const button = e.target.closest('[data-bulk]');
             if (!button) return;
-            const ids = Array.from(tableState.selected);
+            const ids = getVisibleSelectedIds();
             const op = button.dataset.bulk;
 
             if (op === 'clear') {
@@ -360,7 +418,8 @@ export function createTaskTableController({ openTaskModal, renderHealthSummary }
                 for (const id of ids) {
                     await Tasks.remove(id);
                 }
-                state.tasks = state.tasks.filter((task) => !tableState.selected.has(task.id));
+                const removed = new Set(ids);
+                state.tasks = state.tasks.filter((task) => !removed.has(task.id));
                 tableState.selected.clear();
                 renderTable();
                 renderTaskSummary();

@@ -11,7 +11,7 @@ Public behavior (prefixes, callback_data formats, command semantics) is preserve
 
 from __future__ import annotations
 
-from typing import Any, Optional
+from typing import TYPE_CHECKING, Any, Optional, SupportsIndex
 
 from tg_bot.callbacks.prefixes import CBPrefix as _CBPrefix
 from tg_bot.features.cloud115.extract import (
@@ -22,8 +22,13 @@ from tg_bot.features.cloud115.extract import (
 from tg_bot.features.cloud115.offline_file_confirm import _process_115file_callback as _process_115file_callback
 from tg_bot.features.cloud115.persistence import _persist_cloud115_cookie, _persist_cloud115_dir
 
+if TYPE_CHECKING:
+    from tg_bot.features.cloud115.qr_login import handle_cloud115_qrcode_login
+
 
 class _LiveCBPrefix(str):
+    _prefix_name: str
+
     def __new__(cls, name: str) -> "_LiveCBPrefix":
         value = getattr(_CBPrefix, name)
         instance = str.__new__(cls, str(value))
@@ -83,10 +88,10 @@ class _LiveCBPrefix(str):
     def __radd__(self, other: object) -> str:
         return str(other) + self._value()
 
-    def __mul__(self, count: int) -> str:
+    def __mul__(self, count: SupportsIndex) -> str:
         return self._value() * count
 
-    def __rmul__(self, count: int) -> str:
+    def __rmul__(self, count: SupportsIndex) -> str:
         return self._value() * count
 
     def __lt__(self, other: object) -> bool:

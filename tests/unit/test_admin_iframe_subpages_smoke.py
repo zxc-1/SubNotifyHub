@@ -40,3 +40,10 @@ def test_iframe_admin_subpages_render_key_runtime_markers() -> None:
         assert response.status_code == 200, "/admin/config"
         text = response.text
         assert any(all(marker in text for marker in variant) for variant in config_page_variants), "/admin/config missing known runtime markers"
+
+
+def test_favicon_redirect_available() -> None:
+    with _make_client() as client:
+        response = client.get("/favicon.ico", follow_redirects=False)
+        assert response.status_code == 302, response.text
+        assert response.headers.get("location") == "/static/img/icon.png"

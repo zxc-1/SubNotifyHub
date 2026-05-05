@@ -96,7 +96,7 @@ async def admin_hotlist_json(
         if not degraded_reason:
             degraded_reason = "热榜快照/忽略数加载失败，已返回基础数据。"
         # best-effort: allow UI to render without these enrichments
-        logger.warn_once("热榜：快照/忽略数补充失败（已忽略）。建议：如需排查请查看 traceback；必要时可设置 BIZ_DETAIL=1 输出更多调试细节。", exc=e)
+        logger.warn_once("热榜：快照/忽略数补充失败（已忽略）。", exc=e)
 
     log_ok(logger, "获取热榜订阅列表成功")
     payload: Dict[str, Any] = {

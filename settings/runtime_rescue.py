@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from typing import cast
+
 from pydantic import ValidationError as PydanticValidationError
 
 from core.logging import get_biz_logger
@@ -20,7 +22,8 @@ def format_settings_error(e: Exception, *, limit: int = 10) -> list[str]:
     if isinstance(e, PydanticValidationError):
         out: list[str] = []
         try:
-            for it in (e.errors() or [])[:limit]:
+            validation_error = cast(PydanticValidationError, e)
+            for it in (validation_error.errors() or [])[:limit]:
                 loc = ".".join(str(x) for x in (it.get("loc") or []) if x not in ("__root__",))
                 msg = str(it.get("msg") or "").strip()
                 if loc:

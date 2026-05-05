@@ -13,6 +13,10 @@
 __pycache__/
 dist/
 .venv/
+.claude/
+.playwright-mcp/
+.superpowers/
+node_modules/
 .codex-artifacts/*.bundle
 .codex-artifacts/*.bundle.lock
 .codex-artifacts/*.tar.gz

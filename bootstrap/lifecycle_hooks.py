@@ -333,6 +333,13 @@ async def _start_services(app: FastAPI, bag: Any) -> None:
     await svc_mgr.start_all(continue_on_error=True)
 
 
+async def _start_dedup_scheduler(app: FastAPI, bag: Any) -> None:
+    from services.dedup import get_scheduler
+
+    scheduler = get_scheduler()
+    await scheduler.start()
+
+
 def startup_hooks() -> List[Hook]:
     return [
         Hook("http_client: init", _init_http_client, critical=True, title="初始化 HTTP 客户端"),
@@ -350,6 +357,7 @@ def startup_hooks() -> List[Hook]:
         Hook("services: register", _register_services, critical=True, title="注册服务"),
         Hook("tg_webhook: ensure", _ensure_tg_webhook_if_needed, critical=False, when=lambda _a, _b: is_worker_role(), title="确保 TG Webhook"),
         Hook("services: start", _start_services, critical=True, title="启动服务"),
+        Hook("dedup_scheduler: start", _start_dedup_scheduler, critical=False, title="启动去重定时任务"),
     ]
 
 
@@ -370,6 +378,13 @@ async def _stop_services(app: FastAPI, bag: Any) -> None:
     if sm is None:
         return
     await sm.stop_all()
+
+
+async def _stop_dedup_scheduler(app: FastAPI, bag: Any) -> None:
+    from services.dedup import get_scheduler
+
+    scheduler = get_scheduler()
+    await scheduler.stop()
 
 
 async def _recent_store_stop_accepting(app: FastAPI, bag: Any) -> None:
@@ -428,6 +443,7 @@ async def _close_db_pools(app: FastAPI, bag: Any) -> None:
 def shutdown_hooks() -> List[Hook]:
     return [
         Hook("plugins: shutdown", _plugin_shutdown_hooks, critical=False),
+        Hook("dedup_scheduler: stop", _stop_dedup_scheduler, critical=False, title="停止去重定时任务"),
         Hook("services: stop", _stop_services, critical=False),
         Hook("recent_store: stop_accepting", _recent_store_stop_accepting, critical=False),
         Hook("worker: stop", _stop_worker, critical=False),

@@ -47,6 +47,9 @@ def test_codec_public_projection_defaults_to_hdhive_contract_shape() -> None:
 
     assert set(config["hdhive"].keys()) == {
         "hdhive_accounts",
+        "login_discovery_enabled",
+        "login_action_id_override",
+        "login_discovery_ttl_sec",
         "checkin_enabled",
         "checkin_schedule_mode",
         "checkin_random_window_start",
