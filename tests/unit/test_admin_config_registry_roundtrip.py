@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -55,3 +56,44 @@ def test_codec_public_projection_defaults_to_hdhive_contract_shape() -> None:
         "checkin_action_id_override",
         "checkin_discovery_ttl_sec",
     }
+
+
+def test_public_config_projection_excludes_internal_cover_probe_fields() -> None:
+    from services.admin_config.env_codec import AdminConfigEnvCodec
+    from services.admin_config.schema import DEFAULT_PUBLIC_CONFIG_FIELDS
+
+    internal_fields = {
+        "emby_cover_probe_images",
+        "covers_fast_probe",
+        "covers_fast_probe_budget_ms",
+    }
+
+    assert internal_fields.issubset(FIELD_REGISTRY["settings"])
+    assert not (internal_fields & set(DEFAULT_PUBLIC_CONFIG_FIELDS["settings"]))
+    assert not (internal_fields & set(AdminConfigEnvCodec().build_public_config(SimpleNamespace())["settings"]))
+
+
+def test_forward_token_frontend_is_treated_as_secret() -> None:
+    field_registry_js = Path("static/admin_config/src/utils/fieldRegistry.js").read_text(encoding="utf-8")
+    forward_js = Path("static/admin_config/src/pages/forward.js").read_text(encoding="utf-8")
+
+    assert re.search(r"forward_token:\s*\{[^}]*sensitive:\s*true", field_registry_js)
+    assert re.search(r"fieldSecret\(\{\s*id:\s*'forward_token'", forward_js)
+    assert not re.search(r"fieldInput\(\{\s*id:\s*'forward_token'", forward_js)
+
+
+def test_frontend_registry_only_exposes_public_config_fields() -> None:
+    from services.admin_config.schema import DEFAULT_PUBLIC_CONFIG_FIELDS
+
+    field_registry_js = Path("static/admin_config/src/utils/fieldRegistry.js").read_text(encoding="utf-8")
+    frontend_pairs = {
+        (group, field)
+        for group, field in re.findall(
+            r"group:\s*'([^']+)'\s*,\s*field:\s*'([^']+)'",
+            field_registry_js,
+        )
+    }
+    public_pairs = {(group, field) for group, fields in DEFAULT_PUBLIC_CONFIG_FIELDS.items() for field in fields}
+
+    assert frontend_pairs <= public_pairs
+    assert public_pairs - frontend_pairs == {("hdhive", "hdhive_accounts")}

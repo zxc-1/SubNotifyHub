@@ -100,6 +100,33 @@ async def test_save_unified_config_ignores_masked_secret() -> None:
 
 
 @pytest.mark.asyncio
+async def test_save_unified_config_persists_non_sensitive_cron_with_asterisks() -> None:
+    calls: list[tuple[dict[str, str | None], bool]] = []
+
+    async def _apply_runtime_settings(_app, _changed_keys=None) -> None:
+        return None
+
+    uc = AdminConfigUsecase(
+        env_loader=lambda: {"HDHIVE_CHECKIN_CRON": "5 9 * * *"},
+        env_updater=lambda changes, verify: calls.append((dict(changes), bool(verify))) or True,
+        reload_settings_fn=lambda: None,
+        runtime_applicator=_apply_runtime_settings,
+        iter_payload_fields=lambda payload: [("hdhive", "checkin_cron", "15 6 * * *")],
+        config_key_mapping={"hdhive": {"checkin_cron": "HDHIVE_CHECKIN_CRON"}},
+        codec=AdminConfigEnvCodec(),
+        inline_hint_checker=lambda value: False,
+        restart_keys_resolver=lambda changed_keys: [],
+    )
+
+    result = await uc.save_unified_config({"hdhive": {"checkin_cron": "15 6 * * *"}}, app=None, user="admin")
+
+    assert result["ok"] is True
+    assert calls == [
+        ({"HDHIVE_CHECKIN_CRON": "15 6 * * *"}, True),
+    ]
+
+
+@pytest.mark.asyncio
 async def test_save_unified_config_rolls_back_on_runtime_apply_failure() -> None:
     calls: list[tuple[dict[str, str | None], bool]] = []
 
