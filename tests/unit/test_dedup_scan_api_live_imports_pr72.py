@@ -120,12 +120,7 @@ def test_scan_start_endpoint_accepts_json_body_via_fastapi_dispatch(
     # body 必须存在且引用 ScanStartRequest
     request_body = op.get("requestBody", {})
     assert request_body.get("required") is True, "scan/start body must be required"
-    schema_ref = (
-        request_body.get("content", {})
-        .get("application/json", {})
-        .get("schema", {})
-        .get("$ref", "")
-    )
+    schema_ref = request_body.get("content", {}).get("application/json", {}).get("schema", {}).get("$ref", "")
     assert schema_ref.endswith("/ScanStartRequest"), f"unexpected body schema: {schema_ref}"
     # ScanStartRequest 必须暴露所有历史 query 字段, 让前端能照搬过来
     components = schema.get("components", {}).get("schemas", {})

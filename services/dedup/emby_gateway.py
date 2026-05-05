@@ -55,8 +55,7 @@ class EmbyGateway:
                         adult_count = adult_count or 0
             except Exception:
                 logger.warn_once(
-                    "⚠️ 已忽略异常并继续执行：__init__ 内部发生异常，"
-                    "已降级继续（不影响主流程）。",
+                    "⚠️ 已忽略异常并继续执行：__init__ 内部发生异常，已降级继续（不影响主流程）。",
                     key="ignored:__init__",
                     site="__init__",
                     exc_info=True,
@@ -124,8 +123,7 @@ class EmbyGateway:
                         total += int(item.get("Size") or 0)
                     except Exception:
                         logger.warn_once(
-                            "⚠️ 已忽略异常并继续执行：__init__ 内部发生异常，"
-                            "已降级继续（不影响主流程）。",
+                            "⚠️ 已忽略异常并继续执行：__init__ 内部发生异常，已降级继续（不影响主流程）。",
                             key="ignored:__init__",
                             site="__init__",
                             exc_info=True,
@@ -248,8 +246,7 @@ class EmbyGateway:
                 self._size_cache_value = int(total or 0)
             except Exception:
                 logger.warn_once(
-                    "⚠️ 已忽略异常并继续执行：__init__ 内部发生异常，"
-                    "已降级继续（不影响主流程）。",
+                    "⚠️ 已忽略异常并继续执行：__init__ 内部发生异常，已降级继续（不影响主流程）。",
                     key="ignored:__init__",
                     site="__init__",
                     exc_info=True,

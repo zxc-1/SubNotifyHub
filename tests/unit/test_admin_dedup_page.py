@@ -292,7 +292,7 @@ def test_admin_dedup_monitor_detail_modal_marks_html_as_safe() -> None:
 def test_dedup_sources_unconfigured_probes_use_business_error_envelope_without_http_400() -> None:
     """数据源选择器的“未配置”探测应返回业务错误 envelope，避免前端留下网络级红错。"""
     text = (ROOT / "services" / "dedup" / "api" / "sources.py").read_text(encoding="utf-8")
-    assert 'status_code=200' in text
+    assert "status_code=200" in text
     assert '"dedup.sources.cloud115_not_configured"' in text
     assert '"dedup.sources.emby_not_configured"' in text
 

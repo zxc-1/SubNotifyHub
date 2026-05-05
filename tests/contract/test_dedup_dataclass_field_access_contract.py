@@ -30,12 +30,7 @@ def _function_node(source: str, function_name: str) -> ast.FunctionDef | ast.Asy
 
 
 def _is_log_files_iter(node: ast.AST) -> bool:
-    return (
-        isinstance(node, ast.Attribute)
-        and node.attr == "files"
-        and isinstance(node.value, ast.Name)
-        and node.value.id == "log"
-    )
+    return isinstance(node, ast.Attribute) and node.attr == "files" and isinstance(node.value, ast.Name) and node.value.id == "log"
 
 
 def _attributes_read_from_named_target(node: ast.AST, target_name: str) -> set[str]:

@@ -33,6 +33,9 @@ opencc-python-reimplemented>=0.1.7
 
 # SSE (Server-Sent Events) for real-time progress updates
 sse-starlette==2.1.3
+
+# Cron expression parser (replaces in-house CronParser; pinned for stability)
+croniter==6.0.0
 beautifulsoup4==4.12.3
 Pillow==12.2.0
 

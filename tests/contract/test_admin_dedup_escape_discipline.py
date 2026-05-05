@@ -81,8 +81,7 @@ def test_file_imports_escape_html(rel_path: str) -> None:
     """
     text = _src(rel_path)
     assert "import { escapeHtml }" in text or "escapeHtml," in text, (
-        f"{rel_path} 必须显式 import escapeHtml, 当前未找到. "
-        f"如果该文件真的不再渲染用户字段, 请从 FILES_MUST_IMPORT_ESCAPE_HTML 中移除它。"
+        f"{rel_path} 必须显式 import escapeHtml, 当前未找到. 如果该文件真的不再渲染用户字段, 请从 FILES_MUST_IMPORT_ESCAPE_HTML 中移除它。"
     )
 
 
@@ -108,10 +107,7 @@ def _innerhtml_interpolations(source: str) -> list[tuple[int, str]]:
                 if tail.count("`") % 2 == 1:
                     # 单行模板字符串
                     in_template = False
-                    hits.extend(
-                        (current_line, expr)
-                        for expr in _extract_template_exprs("\n".join(buffer))
-                    )
+                    hits.extend((current_line, expr) for expr in _extract_template_exprs("\n".join(buffer)))
                     buffer = []
             continue
         # 当前在模板里
@@ -119,10 +115,7 @@ def _innerhtml_interpolations(source: str) -> list[tuple[int, str]]:
         # 简化处理: 只要这一行出现未转义的 ` 就认为模板结束
         if re.search(r"(?<!\\)`", line):
             in_template = False
-            hits.extend(
-                (current_line, expr)
-                for expr in _extract_template_exprs("\n".join(buffer))
-            )
+            hits.extend((current_line, expr) for expr in _extract_template_exprs("\n".join(buffer)))
             buffer = []
     return hits
 
@@ -160,8 +153,10 @@ _SAFE_EXPR_PATTERNS = [
     # 三元 / 逻辑表达式中嵌套 escapeHtml 或数值函数 (保守放行, 由 importer 测试兜底)
     re.compile(r"escapeHtml\("),
     # 纯布尔 / 数值 / 页码 / 下标 / 简单属性访问
-    re.compile(r"^(page|pageSize|total|totalPages|fileCount|ids\.length|"
-               r"exFiles\.length|meta\.length|min|\d+|true|false|null|undefined)$"),
+    re.compile(
+        r"^(page|pageSize|total|totalPages|fileCount|ids\.length|"
+        r"exFiles\.length|meta\.length|min|\d+|true|false|null|undefined)$"
+    ),
     # a?.b  ||  a.b: 跟随式属性, 常见于内置 icon / 行内 id 场景,
     # 但我们只允许以 Icons. / ICON[  开头 (后者是 toast.js)
     re.compile(r"^ICON\["),

@@ -159,10 +159,7 @@ def _extract_api_calls(api_file: Path) -> set[tuple[str, str]]:
             calls.add(marker)
             continue
         calls.add((method, route))
-    assert not unresolved, (
-        "Dynamic admin_dedup API wrapper routes must include an adjacent "
-        "`route-contract: METHOD /path` marker:\n" + "\n".join(unresolved)
-    )
+    assert not unresolved, "Dynamic admin_dedup API wrapper routes must include an adjacent `route-contract: METHOD /path` marker:\n" + "\n".join(unresolved)
     return calls
 
 

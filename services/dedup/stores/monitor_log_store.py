@@ -74,9 +74,7 @@ class MonitorLogStore:
         引发 ``attached to a different loop`` 错误。
         """
         if aiosqlite is None:
-            raise ConfigurationError(
-                "缺少依赖 aiosqlite：无法使用监控日志 SQLite 存储。请安装 requirements 中的 aiosqlite。"
-            )
+            raise ConfigurationError("缺少依赖 aiosqlite：无法使用监控日志 SQLite 存储。请安装 requirements 中的 aiosqlite。")
         self._ensure_db_dir()
         conn = await aiosqlite.connect(self._db_path)
         try:
@@ -108,14 +106,8 @@ class MonitorLogStore:
             )
             """
         )
-        await conn.execute(
-            "CREATE INDEX IF NOT EXISTS idx_monitor_logs_timestamp "
-            "ON monitor_logs(timestamp DESC)"
-        )
-        await conn.execute(
-            "CREATE INDEX IF NOT EXISTS idx_monitor_logs_result "
-            "ON monitor_logs(result)"
-        )
+        await conn.execute("CREATE INDEX IF NOT EXISTS idx_monitor_logs_timestamp ON monitor_logs(timestamp DESC)")
+        await conn.execute("CREATE INDEX IF NOT EXISTS idx_monitor_logs_result ON monitor_logs(result)")
 
         # monitor_known_files: media_id -> JSON (MediaFile.to_dict)
         await conn.execute(
@@ -251,9 +243,7 @@ class MonitorLogStore:
         ``timestamp`` 字段是 ISO 8601 字符串, 字符串排序与时间排序一致 (UTC),
         所以直接用 ``<`` 比较即可。
         """
-        cutoff = (
-            datetime.now(timezone.utc).replace(microsecond=0) - timedelta(days=int(days))
-        ).isoformat()
+        cutoff = (datetime.now(timezone.utc).replace(microsecond=0) - timedelta(days=int(days))).isoformat()
         async with self._connection() as conn:
             cursor = await conn.execute(
                 "DELETE FROM monitor_logs WHERE timestamp < ?",
@@ -307,9 +297,7 @@ class MonitorLogStore:
     async def list_known_files(self) -> List[MediaFile]:
         """加载全部 known_files (用于进程启动时把内存缓存暖热)。"""
         async with self._connection() as conn:
-            cursor = await conn.execute(
-                "SELECT file_json FROM monitor_known_files"
-            )
+            cursor = await conn.execute("SELECT file_json FROM monitor_known_files")
             rows = await cursor.fetchall()
         result: List[MediaFile] = []
         for row in rows:

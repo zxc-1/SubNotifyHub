@@ -179,6 +179,7 @@ class TestScheduleConfigValidity:
 
         **Validates: Requirements 17.1**
         """
+
         async def run_test():
             scheduler = DedupScheduler()
             try:
@@ -247,6 +248,7 @@ class TestScheduleExecution:
 
         **Validates: Requirements 17.6**
         """
+
         async def run_test():
             scheduler = DedupScheduler()
             try:

@@ -81,9 +81,7 @@ async def clean_preview(request: Request, user: str = Depends(get_admin_user)) -
     from services.dedup import CleanRequest, get_cleaner
 
     cleaner = get_cleaner()
-    result = await cleaner.preview_clean(
-        CleanRequest(file_ids=file_ids, action=action, target_dir=target_dir, task_id=task_id)
-    )
+    result = await cleaner.preview_clean(CleanRequest(file_ids=file_ids, action=action, target_dir=target_dir, task_id=task_id))
     return _success_response(_clean_result_payload(result, dry_run=True))
 
 
@@ -103,9 +101,7 @@ async def clean_execute(request: Request, user: str = Depends(get_admin_user)) -
     from services.dedup import CleanRequest, get_cleaner
 
     cleaner = get_cleaner()
-    result = await cleaner.clean_files(
-        CleanRequest(file_ids=file_ids, action=action, target_dir=target_dir, task_id=task_id)
-    )
+    result = await cleaner.clean_files(CleanRequest(file_ids=file_ids, action=action, target_dir=target_dir, task_id=task_id))
     if _is_all_skipped(result):
         return _clean_all_skipped_response(result)
     if _is_total_clean_failure(result):

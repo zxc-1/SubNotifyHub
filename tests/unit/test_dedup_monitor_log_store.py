@@ -165,16 +165,8 @@ def test_set_known_file_skips_when_media_id_blank(tmp_path: Path) -> None:
 def test_clear_known_files(tmp_path: Path) -> None:
     """clear_known_files 清空表并返回行数。"""
     store = MonitorLogStore(db_path=str(tmp_path / "monitor.db"))
-    _run(
-        store.set_known_file(
-            MediaFile(file_id="f1", path="/a", name="a", size=1, media_id="m1")
-        )
-    )
-    _run(
-        store.set_known_file(
-            MediaFile(file_id="f2", path="/b", name="b", size=2, media_id="m2")
-        )
-    )
+    _run(store.set_known_file(MediaFile(file_id="f1", path="/a", name="a", size=1, media_id="m1")))
+    _run(store.set_known_file(MediaFile(file_id="f2", path="/b", name="b", size=2, media_id="m2")))
     deleted = _run(store.clear_known_files())
     assert deleted == 2
     assert _run(store.list_known_files()) == []
@@ -184,10 +176,7 @@ def test_prune_old_removes_only_expired(tmp_path: Path) -> None:
     """prune_old 仅删除 timestamp 早于 cutoff 的日志。"""
     store = MonitorLogStore(db_path=str(tmp_path / "monitor.db"))
     fresh_ts = datetime.now(timezone.utc).replace(microsecond=0).isoformat()
-    old_ts = (
-        datetime.now(timezone.utc).replace(microsecond=0)
-        - timedelta(days=LOG_RETENTION_DAYS + 5)
-    ).isoformat()
+    old_ts = (datetime.now(timezone.utc).replace(microsecond=0) - timedelta(days=LOG_RETENTION_DAYS + 5)).isoformat()
 
     _run(store.add_log(_make_log("fresh", timestamp=fresh_ts)))
     _run(store.add_log(_make_log("stale", timestamp=old_ts)))

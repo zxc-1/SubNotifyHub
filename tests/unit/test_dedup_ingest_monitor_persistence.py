@@ -61,9 +61,7 @@ def test_logs_persist_across_monitor_instances(tmp_path: Path) -> None:
         # 第一次入库: 没有重复, 仅记入 known_files
         await first.on_media_added(_make_event("id1", "MovieA", tmdb="tt-aaa"))
         # 同 tmdb 第二次入库: 触发重复检测 → 记入 _logs
-        await first.on_media_added(
-            _make_event("id2", "MovieA-2", path="/library/movies/x2.mkv", tmdb="tt-aaa")
-        )
+        await first.on_media_added(_make_event("id2", "MovieA-2", path="/library/movies/x2.mkv", tmdb="tt-aaa"))
 
         # 模拟进程重启: 全新 IngestMonitor 实例, 仍指向同一 store
         second = IngestMonitor(log_store=store)
@@ -92,9 +90,7 @@ def test_known_files_persist_across_monitor_instances(tmp_path: Path) -> None:
         second = IngestMonitor(log_store=store)
         # 触发暖启动, 让 _ensure_loaded 把 known_files 拉到内存
         await second.get_logs()
-        assert "tt-bbb" in second._known_files, (
-            f"Expected tt-bbb to be hydrated from store, got {list(second._known_files.keys())}"
-        )
+        assert "tt-bbb" in second._known_files, f"Expected tt-bbb to be hydrated from store, got {list(second._known_files.keys())}"
 
     _run(_go())
 
@@ -108,9 +104,7 @@ def test_no_log_store_falls_back_to_memory_only(tmp_path: Path) -> None:
         monitor._config = MonitorConfig(enabled=True, strategy="notify")
 
         await monitor.on_media_added(_make_event("id1", "MovieC", tmdb="tt-ccc"))
-        await monitor.on_media_added(
-            _make_event("id2", "MovieC-2", path="/p/x2.mkv", tmdb="tt-ccc")
-        )
+        await monitor.on_media_added(_make_event("id2", "MovieC-2", path="/p/x2.mkv", tmdb="tt-ccc"))
 
         logs = await monitor.get_logs()
         assert len(logs) == 1
@@ -132,9 +126,7 @@ def test_log_action_updates_persist_to_store(tmp_path: Path) -> None:
         first._config = MonitorConfig(enabled=True, strategy="notify")
 
         await first.on_media_added(_make_event("id1", "MovieD", tmdb="tt-ddd"))
-        await first.on_media_added(
-            _make_event("id2", "MovieD-2", path="/p/x2.mkv", tmdb="tt-ddd")
-        )
+        await first.on_media_added(_make_event("id2", "MovieD-2", path="/p/x2.mkv", tmdb="tt-ddd"))
 
         logs = await first.get_logs()
         assert logs, "Expected detection log"
@@ -165,10 +157,8 @@ def test_clear_logs_async_clears_store(tmp_path: Path) -> None:
         first._config = MonitorConfig(enabled=True, strategy="notify")
 
         await first.on_media_added(_make_event("id1", "MovieE", tmdb="tt-eee"))
-        await first.on_media_added(
-            _make_event("id2", "MovieE-2", path="/p/x2.mkv", tmdb="tt-eee")
-        )
-        assert (await first.get_logs()), "Should have logs before clear"
+        await first.on_media_added(_make_event("id2", "MovieE-2", path="/p/x2.mkv", tmdb="tt-eee"))
+        assert await first.get_logs(), "Should have logs before clear"
 
         await first.clear_logs_async()
 
@@ -188,9 +178,7 @@ def test_load_from_store_is_idempotent(tmp_path: Path) -> None:
         seed = IngestMonitor(log_store=store)
         seed._config = MonitorConfig(enabled=True, strategy="notify")
         await seed.on_media_added(_make_event("id1", "MovieF", tmdb="tt-fff"))
-        await seed.on_media_added(
-            _make_event("id2", "MovieF-2", path="/p/x2.mkv", tmdb="tt-fff")
-        )
+        await seed.on_media_added(_make_event("id2", "MovieF-2", path="/p/x2.mkv", tmdb="tt-fff"))
 
         new = IngestMonitor(log_store=store)
         await new._ensure_loaded()
