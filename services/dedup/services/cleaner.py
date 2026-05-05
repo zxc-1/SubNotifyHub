@@ -89,6 +89,41 @@ class Cleaner:
             for f in group.files:
                 self._file_cache[f.file_id] = f
 
+    async def _hydrate_cache_from_task(self, task_id: Optional[str]) -> None:
+        """根据 task_id 从 TaskStore 水合文件/组缓存。
+
+        与 FileOpsService._find_file 行为对齐：
+        - task_id 非空时拉取该任务的扫描结果；
+        - task_id 为 None 时回退到最近一次完成的扫描任务；
+        - 缺失结果时保持既有缓存不变（不抛异常，让后续白名单/大小上报按空缓存降级）。
+
+        这是 /clean/* 端点修复空缓存绕过白名单漏洞的核心入口；
+        调用方必须先调用本方法再进入清理主流程。
+
+        Args:
+            task_id: 任务 ID，可选
+        """
+        try:
+            from ..stores.task_store import get_task_store
+
+            store = get_task_store()
+            groups = None
+            if task_id:
+                groups = await store.get_results(task_id)
+            else:
+                latest = await store.get_latest_completed_task()
+                if latest:
+                    groups = await store.get_results(latest.task_id)
+            if groups:
+                self.set_group_cache(groups)
+        except Exception as exc:
+            logger.warn(
+                "⚠️ 清理缓存水合失败：无法从 TaskStore 读取扫描结果，将继续执行但白名单/大小上报可能降级。建议检查 TaskStore 可用性。",
+                错误=type(exc).__name__,
+                task_id=str(task_id) if task_id else "",
+                exc_info=True,
+            )
+
     async def clean_files(
         self,
         request: CleanRequest,
@@ -103,6 +138,9 @@ class Cleaner:
         Returns:
             清理结果
         """
+        # 先从任务 store 水合缓存（task_id 非空时使用特定任务，否则回退到最近完成任务）；
+        # 这是 /clean/* 端点修复空缓存绕过白名单漏洞的关键步骤。
+        await self._hydrate_cache_from_task(request.task_id)
         if file_cache:
             self._file_cache.update(file_cache)
 
@@ -477,6 +515,8 @@ def get_cleaner() -> Cleaner:
                 exc_info=True,
             )
             _cleaner = Cleaner()
+    if _cleaner is None:
+        _cleaner = Cleaner()
     return _cleaner
 
 

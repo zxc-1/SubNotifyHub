@@ -2,516 +2,157 @@
 <html lang="zh-CN" data-theme="dark">
 <head>
     <script>
+        // 与 admin_config / admin_crawler / admin_hotlist 共享 snh_theme, 跨页联动
         (function() {
             var theme = localStorage.getItem('snh_theme') || 'dark';
             document.documentElement.setAttribute('data-theme', theme);
-            document.documentElement.style.removeProperty('--bg');
-            document.documentElement.style.removeProperty('--text');
-            document.documentElement.style.removeProperty('--muted');
             window.addEventListener('storage', function(e) {
-                if (e.key === 'snh_theme') location.reload();
+                if (e.key === 'snh_theme' && e.newValue && e.newValue !== document.documentElement.getAttribute('data-theme')) {
+                    document.documentElement.setAttribute('data-theme', e.newValue);
+                }
             });
         })();
     </script>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>媒体管理 - SubNotifyHub</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <title>媒体管理 · SubNotifyHub</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="{{ static_url('css/base.css') }}">
-    <link rel="stylesheet" href="{{ static_url('css/dashboard.css') }}">
-    <link rel="stylesheet" href="{{ static_url('css/theme-light.css') }}">
-    <link rel="stylesheet" href="{{ static_url('css/animations.css') }}">
-    <link rel="stylesheet" href="{{ static_url('css/dedup.css') }}">
+    <link rel="stylesheet" href="{{ static_url('admin_dedup/style.css') }}">
 </head>
 <body>
-    <div class="dedup-page">
-        <!-- 页面标题 + Tab 切换 -->
-        <div class="page-header">
-            <div class="page-title">
-                <h1>媒体管理</h1>
-                <p class="page-desc">重复清理 · 入库监控</p>
-            </div>
-            <div class="page-tabs">
-                <button class="page-tab active" data-tab="dedup">
-                    <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/></svg>
-                    重复清理
-                </button>
-<button class="page-tab" data-tab="realtime">
-                    <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M15 17h5l-1.405-1.405A2.032 2.032 0 0118 14.158V11a6.002 6.002 0 00-4-5.659V5a2 2 0 10-4 0v.341C7.67 6.165 6 8.388 6 11v3.159c0 .538-.214 1.055-.595 1.436L4 17h5m6 0v1a3 3 0 11-6 0v-1m6 0H9"/></svg>
-                    入库监控
-                </button>
-                <button class="page-tab" data-tab="settings">
-                    <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"/><path d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/></svg>
-                    设置
-                </button>
-            </div>
+
+<!-- ============ Topbar (浮岛) ============ -->
+<header class="topbar">
+    <div class="topbar-inner">
+        <div class="brand">
+            <span class="brand-dot"></span>
+            <span class="brand-text">MEDIA</span>
+            <span class="brand-context" id="brandContext">DEDUP</span>
         </div>
 
-        <!-- 重复清理 Tab -->
-        <div id="tab-dedup" class="tab-content active">
-            <!-- 扫描控制卡片 -->
-            <div class="card scan-card">
-                <div class="card-header">
-                    <div class="card-title">
-                        <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"/></svg>
-                        扫描设置
-                    </div>
-                    <button class="btn-icon" data-action="toggle-dedup-config" title="配置">
-                        <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"/><path d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/></svg>
-                    </button>
-                </div>
+        <button class="cmd-bar" id="cmdBar" type="button" aria-label="搜索字段或命令 (⌘K)">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                <circle cx="11" cy="11" r="8"/><path d="M21 21l-4.35-4.35"/>
+            </svg>
+            <span class="cmd-bar-text">搜索 / 跳转 / 命令</span>
+            <span class="kbd-hint">⌘K</span>
+        </button>
 
-                <div class="scan-controls">
-                    <!-- 扫描目标选择 -->
-                    <div class="scan-targets">
-                        <button class="scan-target active" data-target="115">
-                            <div class="target-icon cloud115">
-                                <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M3 15a4 4 0 004 4h9a5 5 0 10-.1-9.999 5.002 5.002 0 10-9.78 2.096A4.001 4.001 0 003 15z"/></svg>
-                            </div>
-                            <span>115 网盘</span>
-                        </button>
-                        <button class="scan-target" data-target="emby">
-                            <div class="target-icon emby">
-                                <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M7 4v16M17 4v16M3 8h4m10 0h4M3 12h18M3 16h4m10 0h4M4 20h16a1 1 0 001-1V5a1 1 0 00-1-1H4a1 1 0 00-1 1v14a1 1 0 001 1z"/></svg>
-                            </div>
-                            <span>Emby</span>
-                        </button>
-                        <button class="scan-target" data-target="all">
-                            <div class="target-icon all">
-                                <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M4 6a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2V6zM14 6a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2V6zM4 16a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2H6a2 2 0 01-2-2v-2zM14 16a2 2 0 012-2h2a2 2 0 012 2v2a2 2 0 01-2 2h-2a2 2 0 01-2-2v-2z"/></svg>
-                            </div>
-                            <span>全部</span>
-                        </button>
-                    </div>
+        <button class="sync-pill" id="syncPill" type="button" title="点击刷新数据" aria-label="数据同步状态">
+            <span class="sync-dot ok"></span>
+            <span class="sync-text">已同步 · 刚刚</span>
+        </button>
 
-                    <!-- 扫描选项 -->
-                    <div class="scan-options">
-                        <label class="checkbox-label">
-                            <input type="checkbox" id="videoOnly" checked>
-                            <span class="checkmark"></span>
-                            仅视频文件
-                        </label>
-                        <label class="checkbox-label">
-                            <input type="checkbox" id="recursive" checked>
-                            <span class="checkmark"></span>
-                            递归子目录
-                        </label>
-                    </div>
-
-                    <!-- 范围过滤 -->
-                    <div class="scan-path-filter">
-                        <div class="path-filter-row">
-                            <input type="text" class="form-input" id="pathFilter" placeholder="可选：输入路径/目录关键字（例如 /Movies 或 /电视剧/小城大事）">
-                            <button class="btn-secondary btn-browse" id="btnBrowse115" type="button" data-action="open-115-dir-picker" >目录树</button>
-                            <button class="btn-secondary btn-browse" id="btnClearScope" type="button" data-action="clear-115-scope" >清除</button>
-                            <button class="btn-secondary btn-browse" id="btnBrowseEmby" type="button" data-action="open-emby-lib-picker" >媒体库</button>
-                            <button class="btn-secondary btn-browse" id="btnClearEmbyLib" type="button" data-action="clear-emby-lib" >清除</button>
-                        </div>
-                        <div class="scope-hint" id="embyLibHint" >
-                            已选媒体库：<span id="embyLibName">--</span>
-                        </div>
-                    </div>
-
-                    <!-- 扫描按钮 -->
-                    <button class="btn-primary btn-scan" data-action="start-scan">
-                        <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"/></svg>
-                        开始扫描
-                    </button>
-                </div>
-
-                <!-- 配置面板（默认隐藏） -->
-                <div id="dedupConfig" class="config-panel" style="display: none;">
-                    <div class="config-section">
-                        <h4>成人内容目录</h4>
-                        <input type="text" class="form-input" id="adultDirs" value="/AV,/JAV,/成人" placeholder="多个目录可用逗号或换行分隔">
-                    </div>
-                    <div class="config-section">
-                        <h4>正常影视保留策略</h4>
-                        <div class="config-checks">
-                            <label class="checkbox-label"><input type="checkbox" checked> 优先 4K</label>
-                            <label class="checkbox-label"><input type="checkbox" checked> 优先 HEVC</label>
-                            <label class="checkbox-label"><input type="checkbox" checked> 优先 REMUX</label>
-                        </div>
-                    </div>
-                    <div class="config-section">
-                        <h4>成人影视保留策略</h4>
-                        <div class="config-checks">
-                            <label class="checkbox-label"><input type="checkbox" checked> 优先中字</label>
-                            <label class="checkbox-label"><input type="checkbox" checked> 优先无码</label>
-                            <label class="checkbox-label"><input type="checkbox" checked> 优先高清</label>
-                        </div>
-                    </div>
-                    <div class="config-section">
-                        <h4>清理方式</h4>
-                        <select class="form-select" id="cleanMode">
-                            <option value="move">移动到待清理目录</option>
-                            <option value="trash">删除到回收站</option>
-                            <option value="delete">直接删除（慎用）</option>
-                        </select>
-                    </div>
-                    <div class="config-section">
-                        <h4>待清理目录</h4>
-                        <input type="text" class="form-input" id="cleanTargetDir" placeholder="/待清理">
-                    </div>
-                    <div class="config-actions">
-                        <button class="btn-primary" type="button" data-action="save-config">保存配置</button>
-                    </div>
-                </div>
-            </div>
-
-            <!-- 扫描进度（默认隐藏） -->
-            <div id="scanProgress" class="card progress-card" style="display: none;">
-                <div class="progress-header">
-                    <span class="progress-title">正在扫描...</span>
-                    <span class="progress-count" id="progressCount">0 / 0</span>
-                </div>
-                <div class="progress-bar-wrapper">
-                    <div class="progress-bar" id="progressBar" style="width: 0%"></div>
-                </div>
-                <div class="progress-status" id="progressStatus">准备中...</div>
-                <div class="progress-actions">
-                    <button class="btn-secondary" id="btnPause" data-action="pause-scan" style="display:none;">暂停</button>
-                    <button class="btn-secondary" id="btnResume" data-action="resume-scan" style="display:none;">继续</button>
-                    <button class="btn-danger" id="btnCancel" data-action="cancel-scan" style="display:none;">取消</button>
-                </div>
-            </div>
-
-            <!-- 115 目录树选择器（弹窗） -->
-            <div id="modal115Dir" class="modal" style="display:none;">
-                <div class="modal-backdrop" data-action="close-115-dir-picker"></div>
-                <div class="modal-card">
-                    <div class="modal-header">
-                        <div class="modal-title">选择 115 目录</div>
-                        <button class="btn-icon" type="button" data-action="close-115-dir-picker" title="关闭">
-                            <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M6 18L18 6M6 6l12 12"/></svg>
-                        </button>
-                    </div>
-                    <div class="modal-body">
-                        <div class="dir-toolbar">
-                            <button class="btn-secondary" type="button" id="btnDirBack" data-action="dir115-back" disabled>返回</button>
-                            <div class="dir-breadcrumb" id="dirBreadcrumb">/</div>
-                        </div>
-                        <div class="dir-list" id="dir115List">
-                            <div class="dir-loading" id="dir115Loading">加载中...</div>
-                        </div>
-                    </div>
-                    <div class="modal-footer">
-                        <button class="btn-secondary" type="button" data-action="select-115-current-dir">选择当前目录</button>
-                        <button class="btn-primary" type="button" data-action="close-115-dir-picker">完成</button>
-                    </div>
-                </div>
-            </div>
-
-            <!-- Emby 媒体库选择器（弹窗） -->
-            <div id="modalEmbyLib" class="modal" style="display:none;">
-                <div class="modal-backdrop" data-action="close-emby-lib-picker"></div>
-                <div class="modal-card">
-                    <div class="modal-header">
-                        <div class="modal-title">选择 Emby 媒体库</div>
-                        <button class="btn-icon" type="button" data-action="close-emby-lib-picker" title="关闭">
-                            <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M6 18L18 6M6 6l12 12"/></svg>
-                        </button>
-                    </div>
-                    <div class="modal-body">
-                        <div class="dir-list" id="embyLibList">
-                            <div class="dir-loading" id="embyLibLoading">加载中...</div>
-                        </div>
-                    </div>
-                    <div class="modal-footer">
-                        <button class="btn-secondary" type="button" data-action="clear-emby-lib">清除选择</button>
-                        <button class="btn-primary" type="button" data-action="close-emby-lib-picker">完成</button>
-                    </div>
-                </div>
-            </div>
-
-            <!-- 统计卡片 -->
-            <div class="stats-grid">
-                <div class="stat-card">
-                    <div class="stat-icon dup-groups">
-                        <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M19 11H5m14 0a2 2 0 012 2v6a2 2 0 01-2 2H5a2 2 0 01-2-2v-6a2 2 0 012-2m14 0V9a2 2 0 00-2-2M5 11V9a2 2 0 012-2m0 0V5a2 2 0 012-2h6a2 2 0 012 2v2M7 7h10"/></svg>
-                    </div>
-                    <div class="stat-info">
-                        <div class="stat-value" id="statGroups">--</div>
-                        <div class="stat-label">重复组</div>
-                    </div>
-                </div>
-                <div class="stat-card">
-                    <div class="stat-icon dup-files">
-                        <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/></svg>
-                    </div>
-                    <div class="stat-info">
-                        <div class="stat-value" id="statFiles">--</div>
-                        <div class="stat-label">重复文件</div>
-                    </div>
-                </div>
-                <div class="stat-card highlight">
-                    <div class="stat-icon can-release">
-                        <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M4 7v10c0 2.21 3.582 4 8 4s8-1.79 8-4V7M4 7c0 2.21 3.582 4 8 4s8-1.79 8-4M4 7c0-2.21 3.582-4 8-4s8 1.79 8 4"/></svg>
-                    </div>
-                    <div class="stat-info">
-                        <div class="stat-value" id="statSize">--</div>
-                        <div class="stat-label">可释放空间</div>
-                    </div>
-                </div>
-            </div>
-
-            <!-- 结果列表 -->
-            <div class="card results-card">
-                <div class="card-header">
-                    <div class="card-title">
-                        <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2"/></svg>
-                        扫描结果
-                    </div>
-                    <div class="card-actions">
-                        <button class="btn-secondary" data-action="export-results">
-                            <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"/></svg>
-                            导出
-                        </button>
-                        <button class="btn-primary" data-action="clean-all">
-                            <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M5 13l4 4L19 7"/></svg>
-                            按推荐清理
-                        </button>
-                    </div>
-                </div>
-
-                <!-- 空状态 -->
-                <div id="emptyState" class="empty-state">
-                    <div class="empty-icon">
-                        <svg fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24"><path d="M21 21l-5.197-5.197m0 0A7.5 7.5 0 105.196 5.196a7.5 7.5 0 0010.607 10.607z"/></svg>
-                    </div>
-                    <p>点击「开始扫描」查找重复文件</p>
-                </div>
-
-                <!-- 重复组列表 -->
-                <div id="resultsList" class="dup-groups-list" style="display: none;">
-                    <div id="duplicateGroupsList"></div>
-                    <div id="pagination" class="pagination"></div>
-                </div>
-            </div>
-        </div>
-
-        <!-- 入库监控 Tab -->
-        <div id="tab-realtime" class="tab-content">
-            <div class="card">
-                <div class="card-header">
-                    <div class="card-title">
-                        <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"/><path d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/></svg>
-                        监控配置
-                    </div>
-                </div>
-                <div class="realtime-config">
-                    <div class="config-row">
-                        <label class="toggle-label">
-                            <span>启用入库重复检测</span>
-                            <label class="toggle">
-                                <input type="checkbox" id="monitorEnabled" checked>
-                                <span class="toggle-slider"></span>
-                            </label>
-                        </label>
-                    </div>
-                    <div class="config-row">
-                        <label class="config-label">自动处理策略</label>
-                        <select class="form-select" id="monitorStrategy">
-                            <option value="notify">仅通知</option>
-                            <option value="merge">自动合并版本</option>
-                            <option value="keep_best">自动保留最优</option>
-                            <option value="pending">加入待确认</option>
-                        </select>
-                    </div>
-                    <div class="config-row">
-                        <label class="config-label">评分差阈值</label>
-                        <div class="input-with-suffix">
-                            <input type="number" class="form-input" id="scoreThreshold" value="8" min="0" max="10">
-                            <span class="input-suffix">分</span>
-                        </div>
-                        <span class="config-hint">输入 0-10 分差，前端会自动换算为后端阈值</span>
-                    </div>
-                    <div class="config-actions">
-                        <button class="btn-primary" type="button" data-action="update-monitor-config">保存配置</button>
-                    </div>
-                </div>
-            </div>
-
-            <div class="card">
-                <div class="card-header">
-                    <div class="card-title">
-                        <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2"/></svg>
-                        检测记录
-                    </div>
-                </div>
-                <div class="realtime-records" id="monitorLogsList"></div>
-            </div>
-        </div>
-
-        <!-- 设置 Tab -->
-        <div id="tab-settings" class="tab-content">
-            <!-- 规则模板 -->
-            <div class="card">
-                <div class="card-header">
-                    <div class="card-title">
-                        <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M4 5a1 1 0 011-1h14a1 1 0 011 1v2a1 1 0 01-1 1H5a1 1 0 01-1-1V5zM4 13a1 1 0 011-1h6a1 1 0 011 1v6a1 1 0 01-1 1H5a1 1 0 01-1-1v-6zM16 13a1 1 0 011-1h2a1 1 0 011 1v6a1 1 0 01-1 1h-2a1 1 0 01-1-1v-6z"/></svg>
-                        规则模板
-                    </div>
-                </div>
-                <div class="templates-grid" id="templatesGrid">
-                    <!-- 模板列表由 JS 动态渲染 -->
-                </div>
-            </div>
-
-            <!-- 定时任务 -->
-            <div class="card">
-                <div class="card-header">
-                    <div class="card-title">
-                        <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
-                        定时任务
-                    </div>
-                </div>
-                <div class="schedule-config">
-                    <div class="config-row">
-                        <label class="toggle-label">
-                            <span>启用定时扫描</span>
-                            <label class="toggle">
-                                <input type="checkbox" id="scheduleEnabled">
-                                <span class="toggle-slider"></span>
-                            </label>
-                        </label>
-                    </div>
-                    <div class="config-row">
-                        <label class="config-label">扫描时间 (Cron)</label>
-                        <input type="text" class="form-input" id="scanCron" value="0 3 * * *" placeholder="0 3 * * *">
-                        <span class="config-hint">默认每天凌晨 3 点</span>
-                    </div>
-                    <div class="config-row">
-                        <label class="toggle-label">
-                            <span>启用定时清理</span>
-                            <label class="toggle">
-                                <input type="checkbox" id="cleanEnabled">
-                                <span class="toggle-slider"></span>
-                            </label>
-                        </label>
-                    </div>
-                    <div class="config-row">
-                        <label class="config-label">清理时间 (Cron)</label>
-                        <input type="text" class="form-input" id="cleanCron" value="" placeholder="0 4 * * 0">
-                        <span class="config-hint">留空则不自动清理</span>
-                    </div>
-                    <div class="config-row">
-                        <label class="checkbox-label">
-                            <input type="checkbox" id="useIncremental" checked>
-                            <span class="checkmark"></span>
-                            使用增量扫描
-                        </label>
-                    </div>
-                    <div class="config-actions">
-                        <button class="btn-secondary" data-action="trigger-scheduled-task" data-task="scan">立即扫描</button>
-                        <button class="btn-primary" data-action="save-schedule-config">保存配置</button>
-                    </div>
-                    <div class="schedule-status" id="scheduleStatus">
-                        <!-- 状态由 JS 动态渲染 -->
-                    </div>
-                </div>
-            </div>
-
-            <!-- 通知配置 -->
-            <div class="card">
-                <div class="card-header">
-                    <div class="card-title">
-                        <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M15 17h5l-1.405-1.405A2.032 2.032 0 0118 14.158V11a6.002 6.002 0 00-4-5.659V5a2 2 0 10-4 0v.341C7.67 6.165 6 8.388 6 11v3.159c0 .538-.214 1.055-.595 1.436L4 17h5m6 0v1a3 3 0 11-6 0v-1m6 0H9"/></svg>
-                        Telegram 通知
-                    </div>
-                </div>
-                <div class="notify-config">
-                    <div class="config-row">
-                        <label class="toggle-label">
-                            <span>启用通知</span>
-                            <label class="toggle">
-                                <input type="checkbox" id="notifyEnabled">
-                                <span class="toggle-slider"></span>
-                            </label>
-                        </label>
-                    </div>
-                    <div class="config-row">
-                        <label class="checkbox-label">
-                            <input type="checkbox" id="notifyOnScanComplete" checked>
-                            <span class="checkmark"></span>
-                            扫描完成时通知
-                        </label>
-                    </div>
-                    <div class="config-row">
-                        <label class="checkbox-label">
-                            <input type="checkbox" id="notifyOnCleanComplete" checked>
-                            <span class="checkmark"></span>
-                            清理完成时通知
-                        </label>
-                    </div>
-                    <div class="config-row">
-                        <label class="checkbox-label">
-                            <input type="checkbox" id="notifyOnDuplicateFound">
-                            <span class="checkmark"></span>
-                            发现重复时通知
-                        </label>
-                    </div>
-                    <div class="config-actions">
-                        <button class="btn-primary" data-action="save-notify-config">保存配置</button>
-                    </div>
-                </div>
-            </div>
-
-            <!-- 白名单管理 -->
-            <div class="card">
-                <div class="card-header">
-                    <div class="card-title">
-                        <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z"/></svg>
-                        白名单管理
-                    </div>
-                    <button class="btn-secondary" data-action="show-add-whitelist-modal">
-                        <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M12 4v16m8-8H4"/></svg>
-                        添加
-                    </button>
-                </div>
-                <div class="whitelist-list" id="whitelistList">
-                    <!-- 白名单列表由 JS 动态渲染 -->
-                </div>
-                <div id="whitelistPagination" class="pagination"></div>
-            </div>
-
-            <!-- 操作日志 -->
-            <div class="card">
-                <div class="card-header">
-                    <div class="card-title">
-                        <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2"/></svg>
-                        操作日志
-                    </div>
-                </div>
-                <div class="operation-logs" id="operationLogs">
-                    <!-- 操作日志由 JS 动态渲染 -->
-                </div>
-                <div id="operationsPagination" class="pagination"></div>
-            </div>
-
-            <!-- 待确认队列 -->
-            <div class="card">
-                <div class="card-header">
-                    <div class="card-title">
-                        <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M8.228 9c.549-1.165 2.03-2 3.772-2 2.21 0 4 1.343 4 3 0 1.4-1.278 2.575-3.006 2.907-.542.104-.994.54-.994 1.093m0 3h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
-                        待确认队列
-                    </div>
-                    <div class="card-actions">
-                        <button class="btn-secondary" data-action="batch-approve-pending">批量确认</button>
-                        <button class="btn-text" data-action="batch-reject-pending">批量拒绝</button>
-                    </div>
-                </div>
-                <div class="pending-queue" id="pendingQueue">
-                    <!-- 待确认队列由 JS 动态渲染 -->
-                </div>
-                <div id="pendingPagination" class="pagination"></div>
-            </div>
+        <div class="topbar-actions">
+            <button class="theme-toggle" id="btnTheme" title="切换主题 (T)" aria-label="切换主题">
+                <span class="icon" id="themeIcon"></span>
+            </button>
+            <span class="actions-divider" aria-hidden="true"></span>
+            <button class="icon-btn" id="btnSettings" title="设置" aria-label="设置">
+                <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true">
+                    <circle cx="12" cy="12" r="3"/>
+                    <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 8 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H2a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 3.6 8a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H8a1.65 1.65 0 0 0 1-1.51V2a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V8a1.65 1.65 0 0 0 1.51 1H22a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
+                </svg>
+            </button>
         </div>
     </div>
+</header>
 
-    <!-- Common transport layer (envelope + trace_id + human-readable errors) -->
-    <script src="{{ static_url('js/common.js') }}"></script>
-    <script src="{{ static_url('js/admin-api.js') }}"></script>
-    <script src="{{ static_url('js/dedup.js') }}"></script>
+<!-- ============ Hero ============ -->
+<section class="media-hero" aria-label="媒体管理状态">
+    <div class="hero-left">
+        <div class="live-indicator" id="heroLive" style="display:none">
+            <span class="live-dot"></span>
+            <span>SCANNING</span>
+        </div>
+        <div class="hero-title">
+            <h1>媒体管理</h1>
+            <p>重复清理 · 入库监控 · 自动化运维</p>
+        </div>
+        <div class="hero-kpis">
+            <div class="hero-kpi"><div class="hero-kpi-label">重复组</div>
+                <div class="hero-kpi-value"><span id="kpiGroups">--</span></div></div>
+            <div class="hero-kpi"><div class="hero-kpi-label">重复文件</div>
+                <div class="hero-kpi-value"><span id="kpiFiles">--</span></div></div>
+            <div class="hero-kpi releasable"><div class="hero-kpi-label">可释空间</div>
+                <div class="hero-kpi-value"><span id="kpiSize">--</span></div></div>
+            <div class="hero-kpi"><div class="hero-kpi-label">最近扫描</div>
+                <div class="hero-kpi-value"><span id="kpiLast">从未</span></div></div>
+        </div>
+    </div>
+    <div class="hero-right">
+        <div class="hero-cta" id="heroCta">
+            <button class="btn btn-primary" id="heroCtaMain">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/>
+                </svg>
+                <span id="heroCtaMainLabel">开始扫描</span>
+            </button>
+            <button class="hero-cta-split" id="heroCtaSplit" aria-label="选择扫描目标">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <polyline points="6 9 12 15 18 9"/>
+                </svg>
+            </button>
+            <div class="popover" id="heroCtaPopover" role="menu"></div>
+        </div>
+    </div>
+</section>
+
+<!-- ============ Tab 切换 (segmented) ============ -->
+<div class="tab-seg-wrap">
+    <div class="tab-seg" role="tablist" aria-label="媒体管理子页面">
+        <button class="tab-seg-btn" role="tab" data-tab="duplicates" aria-selected="true" aria-controls="page-duplicates">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polygon points="12 2 2 7 12 12 22 7 12 2"/><polyline points="2 17 12 22 22 17"/><polyline points="2 12 12 17 22 12"/></svg>
+            重复清理
+        </button>
+        <button class="tab-seg-btn" role="tab" data-tab="monitor" aria-selected="false" aria-controls="page-monitor">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
+            入库监控
+        </button>
+        <button class="tab-seg-btn" role="tab" data-tab="settings" aria-selected="false" aria-controls="page-settings">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 8 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H2a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 3.6 8a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H8a1.65 1.65 0 0 0 1-1.51V2a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V8a1.65 1.65 0 0 0 1.51 1H22a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+            设置
+        </button>
+    </div>
+</div>
+
+<!-- ============ 主体 ============ -->
+<main class="dedup-page">
+    <div class="dedup-inner">
+
+        <!-- Tab1 重复清理 -->
+        <section id="page-duplicates" class="dedup-tab-panel" role="tabpanel" aria-labelledby="tab-duplicates">
+            <div class="dedup-filter-bar" id="filterBar"></div>
+            <div id="groupGridRoot" class="dedup-group-grid"></div>
+        </section>
+
+        <!-- Tab2 入库监控 (P3 填充) -->
+        <section id="page-monitor" class="dedup-tab-panel" role="tabpanel" aria-labelledby="tab-monitor" style="display:none"></section>
+
+        <!-- Tab3 设置 (P4 填充) -->
+        <section id="page-settings" class="dedup-tab-panel" role="tabpanel" aria-labelledby="tab-settings" style="display:none"></section>
+
+    </div>
+</main>
+
+<!-- ============ Cmd palette ============ -->
+<div class="modal-overlay cmd-overlay" id="cmdPalette">
+    <div class="cmd-panel" role="dialog" aria-label="命令面板">
+        <div class="cmd-input-wrap">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                <circle cx="11" cy="11" r="8"/><path d="M21 21l-4.35-4.35"/>
+            </svg>
+            <input id="cmdInput" type="text" placeholder="搜索命令或操作…" autocomplete="off" spellcheck="false" role="combobox" aria-expanded="true" aria-controls="cmdList" aria-autocomplete="list" aria-label="命令搜索">
+            <span class="kbd-hint">esc</span>
+        </div>
+        <div class="cmd-list" id="cmdList" role="listbox" aria-label="命令选项"></div>
+    </div>
+</div>
+
+<!-- toast 容器由 toast.js 自创建; modal/drawer/dock 同上 -->
+
+<script type="module" src="{{ static_url('admin_dedup/src/main.js') }}"></script>
 </body>
 </html>

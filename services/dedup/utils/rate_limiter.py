@@ -8,7 +8,7 @@ from __future__ import annotations
 import asyncio
 import time
 from dataclasses import dataclass
-from typing import Any, Callable, Optional, TypeVar
+from typing import Any, Awaitable, Callable, Optional, TypeVar
 
 T = TypeVar("T")
 
@@ -124,7 +124,7 @@ class RateLimiter:
 
     async def execute(
         self,
-        func: Callable[..., Any],
+        func: Callable[..., Awaitable[T]],
         *args: Any,
         timeout: Optional[float] = None,
         **kwargs: Any,
@@ -208,7 +208,7 @@ class ConcurrencyLimiter:
             self._active_count -= 1
         self._semaphore.release()
 
-    async def execute(self, func: Callable[..., Any], *args: Any, **kwargs: Any) -> T:
+    async def execute(self, func: Callable[..., Awaitable[T]], *args: Any, **kwargs: Any) -> T:
         """在并发限制下执行函数
 
         Args:

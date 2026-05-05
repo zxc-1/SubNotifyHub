@@ -238,7 +238,7 @@ class TemplateStore:
                 # 验证活动模板存在
                 if not self._template_exists(self._active_template_name):
                     biz.warn(
-                        "⚠️ 启用模板不存在：已回退到默认模板。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
+                        "⚠️ 启用模板不存在：已回退到默认模板。",
                         事件="active_template_not_found",
                         模板名=self._active_template_name,
                     )
@@ -252,7 +252,7 @@ class TemplateStore:
                 )
             except (json.JSONDecodeError, KeyError) as e:
                 biz.fail(
-                    "❌ 模板加载失败：模板文件格式异常，将回退到默认模板。建议：请查看错误堆栈与日志字段中的关键参数，修复后重试或回滚变更。",
+                    "❌ 模板加载失败：模板文件格式异常，将回退到默认模板。",
                     事件="templates_load_failed",
                     错误=str(e),
                 )

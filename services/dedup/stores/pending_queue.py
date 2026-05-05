@@ -17,7 +17,7 @@ import os
 import uuid
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Dict, List, Literal, Optional, Tuple
+from typing import TYPE_CHECKING, Any, Dict, List, Literal, Optional, Tuple, cast
 
 if TYPE_CHECKING:  # pragma: no cover
     from core.db.async_pool import AsyncConnectionPool  # noqa: F401
@@ -70,7 +70,7 @@ class PendingQueue:
         # Property tests may run with different event loops (or be interrupted),
         # and caching loop-bound objects leads to flaky failures.
         self._pool: Optional["AsyncConnectionPool"] = None  # deprecated
-        self._conn: Optional[aiosqlite.Connection] = None  # deprecated
+        self._conn: Optional[Any] = None  # deprecated
         self._lock = None  # deprecated
 
     def _ensure_db_dir(self) -> None:
@@ -79,7 +79,7 @@ class PendingQueue:
         if db_dir:
             Path(db_dir).mkdir(parents=True, exist_ok=True)
 
-    async def _get_connection(self) -> aiosqlite.Connection:
+    async def _get_connection(self) -> Any:
         """获取数据库连接（每次调用创建新连接，用完即关）。
 
         property 测试会反复创建新的 event loop；缓存 asyncio.Lock/Connection/Pool 会导致跨 loop 复用并随机失败。
@@ -92,7 +92,7 @@ class PendingQueue:
         await self._init_schema(conn)
         return conn
 
-    async def _init_schema(self, conn: aiosqlite.Connection) -> None:
+    async def _init_schema(self, conn: Any) -> None:
         """初始化数据库表结构"""
 
         await conn.execute(
@@ -206,18 +206,20 @@ class PendingQueue:
         finally:
             await conn.close()
 
-    def _row_to_item(self, row: aiosqlite.Row) -> PendingItem:
+    def _row_to_item(self, row: Any) -> PendingItem:
         """将数据库行转换为 PendingItem"""
         new_file = MediaFile.from_json(row["new_file_json"])
         existing_files = [MediaFile.from_dict(f) for f in json.loads(row["existing_files_json"])]
+        match_type = cast(Literal["sha1", "media_id", "similarity"], row["match_type"])
+        status = cast(Literal["pending", "approved", "rejected", "expired"], row["status"])
 
         return PendingItem(
             item_id=row["item_id"],
             new_file=new_file,
             existing_files=existing_files,
-            match_type=row["match_type"],
+            match_type=match_type,
             similarity_score=row["similarity_score"],
-            status=row["status"],
+            status=status,
             created_at=row["created_at"],
             resolved_at=row["resolved_at"] or "",
             resolved_action=row["resolved_action"] or "",

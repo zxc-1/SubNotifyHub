@@ -17,9 +17,18 @@ import json
 from importlib import import_module
 from typing import Any, AsyncGenerator, Dict, Optional
 
-from fastapi import APIRouter, Depends, Query, Request
+from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
+from pydantic import BaseModel, Field
 
+from ._schemas import (
+    CancelScanResponse,
+    GetScanActiveResponse,
+    GetScanStatusResponse,
+    PauseScanResponse,
+    ResumeScanResponse,
+    StartScanResponse,
+)
 from .base import _error_response, _success_response, get_admin_user, log_fetch, logger
 
 try:
@@ -29,6 +38,27 @@ except Exception:  # optional dependency in some runtimes/tests
 
 
 router = APIRouter(tags=["scan"])
+
+
+def _sse_event(event: str, data: Dict[str, Any]) -> Dict[str, Any]:
+    """Build an SSE event whose data is valid JSON for browser EventSource."""
+    return {"event": event, "data": json.dumps(data, ensure_ascii=False)}
+
+
+class ScanStartRequest(BaseModel):
+    """Body schema for ``POST /scan/start``.
+
+    历史上这个端点把业务参数全放在 query string 里, 改成 body POST 是为了:
+    - 长 path_filter / emby_library 不再受 URL 长度限制
+    - 后续扩展字段不必再争夺 query 参数命名空间
+    """
+
+    target: str = Field("all", description="Scan target: 115, emby, or all")
+    video_only: bool = Field(True, description="Only scan video files")
+    recursive: bool = Field(True, description="Recursive scan")
+    path_filter: Optional[str] = Field(None, description="Path filter")
+    scope_cid: Optional[int] = Field(None, description="(115) Restrict scan to a directory cid")
+    emby_library: Optional[str] = Field(None, description="(Emby) Restrict scan to a library name")
 
 
 def _bootstrap_module() -> Any:
@@ -43,66 +73,62 @@ def _get_media_scanner() -> Any:
     return import_module("services.dedup.services.scanner").get_media_scanner()
 
 
-@router.post("/scan/start", response_class=JSONResponse)
+@router.post("/scan/start", response_class=JSONResponse, response_model=StartScanResponse)
 async def start_scan(
     request: Request,
-    target: str = Query("all", description="Scan target: 115, emby, or all"),
-    video_only: bool = Query(True, description="Only scan video files"),
-    recursive: bool = Query(True, description="Recursive scan"),
-    path_filter: Optional[str] = Query(None, description="Path filter"),
-    scope_cid: Optional[int] = Query(None, description="(115) Restrict scan to a directory cid"),
-    emby_library: Optional[str] = Query(None, description="(Emby) Restrict scan to a library name"),
+    body: ScanStartRequest,
     user: str = Depends(get_admin_user),
-) -> Dict[str, Any]:
+) -> Dict[str, Any] | JSONResponse:
     """Start a new scan task.
 
     Returns task_id for tracking progress.
     """
+    target = body.target
+    video_only = body.video_only
+    recursive = body.recursive
+    path_filter = body.path_filter
+    scope_cid = body.scope_cid
+    emby_library = body.emby_library
     log_fetch(logger, f"启动扫描任务 - 目标={target}")
 
-    try:
-        # 检查 115 客户端是否可用（如果扫描目标包含 115）
-        if target in ("115", "all"):
-            client = _bootstrap_module().get_cloud115_client()
-            if client is None:
-                return JSONResponse(
-                    status_code=400,
-                    content=_error_response(
-                        "CLOUD115_NOT_CONFIGURED",
-                        "未配置 CLOUD115_COOKIE，请先在设置中配置 115 Cookie 或通过 /115login 扫码登录",
-                    ),
-                )
+    # 检查 115 客户端是否可用（如果扫描目标包含 115）
+    if target in ("115", "all"):
+        client = _bootstrap_module().get_cloud115_client()
+        if client is None:
+            return JSONResponse(
+                status_code=400,
+                content=_error_response(
+                    "dedup.scan.cloud115_not_configured",
+                    "未配置 CLOUD115_COOKIE，请先在设置中配置 115 Cookie 或通过 /115login 扫码登录",
+                ),
+            )
 
-        scanner = _get_media_scanner()
-        options = _scan_options_class()(
-            target=target,
-            video_only=video_only,
-            recursive=recursive,
-            path_filter=path_filter,
-            scope_cid=scope_cid,
-            emby_library=emby_library,
-        )
+    scanner = _get_media_scanner()
+    options = _scan_options_class()(
+        target=target,
+        video_only=video_only,
+        recursive=recursive,
+        path_filter=path_filter,
+        scope_cid=scope_cid,
+        emby_library=emby_library,
+    )
 
-        task_id = await scanner.start_scan(options)
+    task_id = await scanner.start_scan(options)
 
-        return _success_response(
-            {
-                "task_id": task_id,
-                "status": "pending",
-                "message": "扫描任务已创建",
-            }
-        )
-
-    except Exception as e:
-        logger.fail(f"启动扫描任务失败: {e}。建议：请查看错误堆栈与日志字段中的关键参数，修复后重试或回滚变更。", exc_info=True)
-        return JSONResponse(status_code=500, content=_error_response("SCAN_START_FAILED", str(e)))
+    return _success_response(
+        {
+            "task_id": task_id,
+            "status": "pending",
+            "message": "扫描任务已创建",
+        }
+    )
 
 
-@router.get("/scan/active", response_class=JSONResponse)
+@router.get("/scan/active", response_class=JSONResponse, response_model=GetScanActiveResponse)
 async def get_active_scan(
     request: Request,
     user: str = Depends(get_admin_user),
-) -> Dict[str, Any]:
+) -> Dict[str, Any] | JSONResponse:
     """Get the latest active scan task, if any.
 
     Used by frontend to restore scan progress after page reload.
@@ -119,75 +145,65 @@ async def get_active_scan(
         d["has_active"] = True
         return _success_response(d)
     except Exception as e:
-        logger.warn_once("获取活动任务失败: %s。建议：如需排查请查看 traceback；必要时可设置 BIZ_DETAIL=1 输出更多调试细节。", e, exc=e)
+        logger.warn_once("获取活动任务失败: %s。", e, exc=e)
         return _success_response({"has_active": False})
 
 
-@router.get("/scan/{task_id}", response_class=JSONResponse)
+@router.get("/scan/{task_id}", response_class=JSONResponse, response_model=GetScanStatusResponse)
 async def get_scan_status(
     request: Request,
     task_id: str,
     user: str = Depends(get_admin_user),
-) -> Dict[str, Any]:
+) -> Dict[str, Any] | JSONResponse:
     """Get scan task status."""
     log_fetch(logger, f"获取扫描任务状态 - task_id={task_id}")
 
-    try:
-        scanner = _get_media_scanner()
-        status = await scanner.get_task_status(task_id)
+    scanner = _get_media_scanner()
+    status = await scanner.get_task_status(task_id)
 
-        if status is None:
-            return JSONResponse(status_code=404, content=_error_response("TASK_NOT_FOUND", f"任务 {task_id} 不存在"))
+    if status is None:
+        return JSONResponse(status_code=404, content=_error_response("dedup.scan.task_not_found", f"任务 {task_id} 不存在"))
 
-        return _success_response(
-            {
-                "task_id": status.task_id,
-                "status": status.status,
-                "progress": status.progress,
-                "scanned_count": status.scanned_count,
-                "total_count": status.total_count,
-                "current_path": status.current_path,
-                "duplicate_groups": status.duplicate_groups,
-                "duplicate_files": status.duplicate_files,
-                "reclaimable_size": status.reclaimable_size,
-                "error_message": status.error_message,
-                "started_at": status.started_at,
-                "completed_at": status.completed_at,
-            }
-        )
-
-    except Exception as e:
-        logger.fail(f"获取扫描任务状态失败: {e}。建议：请查看错误堆栈与日志字段中的关键参数，修复后重试或回滚变更。", exc_info=True)
-        return JSONResponse(status_code=500, content=_error_response("GET_STATUS_FAILED", str(e)))
+    return _success_response(
+        {
+            "task_id": status.task_id,
+            "status": status.status,
+            "progress": status.progress,
+            "scanned_count": status.scanned_count,
+            "total_count": status.total_count,
+            "current_path": status.current_path,
+            "duplicate_groups": status.duplicate_groups,
+            "duplicate_files": status.duplicate_files,
+            "reclaimable_size": status.reclaimable_size,
+            "error_message": status.error_message,
+            "started_at": status.started_at,
+            "completed_at": status.completed_at,
+        }
+    )
 
 
-@router.post("/scan/{task_id}/cancel", response_class=JSONResponse)
+@router.post("/scan/{task_id}/cancel", response_class=JSONResponse, response_model=CancelScanResponse)
 async def cancel_scan(
     request: Request,
     task_id: str,
     user: str = Depends(get_admin_user),
-) -> Dict[str, Any]:
+) -> Dict[str, Any] | JSONResponse:
     """Cancel a running scan task."""
     log_fetch(logger, f"取消扫描任务 - task_id={task_id}")
 
-    try:
-        scanner = _get_media_scanner()
-        success = await scanner.cancel_task(task_id)
+    scanner = _get_media_scanner()
+    success = await scanner.cancel_task(task_id)
 
-        if not success:
-            return JSONResponse(status_code=404, content=_error_response("TASK_NOT_FOUND", f"任务 {task_id} 不存在或无法取消"))
+    if not success:
+        return JSONResponse(status_code=404, content=_error_response("dedup.scan.task_not_found", f"任务 {task_id} 不存在或无法取消"))
 
-        return _success_response(
-            {
-                "task_id": task_id,
-                "cancelled": True,
-                "message": "任务已取消",
-            }
-        )
-
-    except Exception as e:
-        logger.fail(f"取消扫描任务失败: {e}。建议：请查看错误堆栈与日志字段中的关键参数，修复后重试或回滚变更。", exc_info=True)
-        return JSONResponse(status_code=500, content=_error_response("CANCEL_FAILED", str(e)))
+    return _success_response(
+        {
+            "task_id": task_id,
+            "cancelled": True,
+            "message": "任务已取消",
+        }
+    )
 
 
 @router.get("/scan/{task_id}/sse")
@@ -211,18 +227,18 @@ async def scan_progress_sse(
             status = await scanner.get_task_status(task_id)
 
             if status is None:
-                yield {
-                    "event": "error",
-                    "data": {"code": "TASK_NOT_FOUND", "message": f"任务 {task_id} 不存在"},
-                }
+                yield _sse_event(
+                    "scan_error",
+                    {"code": "dedup.scan.task_not_found", "message": f"任务 {task_id} 不存在", "task_id": task_id},
+                )
                 break
 
             # Only send update if progress changed
             if status.progress != last_progress:
                 last_progress = status.progress
-                yield {
-                    "event": "progress",
-                    "data": {
+                yield _sse_event(
+                    "progress",
+                    {
                         "task_id": status.task_id,
                         "status": status.status,
                         "progress": status.progress,
@@ -233,21 +249,25 @@ async def scan_progress_sse(
                         "duplicate_files": status.duplicate_files,
                         "reclaimable_size": status.reclaimable_size,
                     },
-                }
+                )
 
             # Check if task completed
             if status.status in ("completed", "failed", "cancelled"):
-                yield {
-                    "event": "complete",
-                    "data": {
+                yield _sse_event(
+                    "complete",
+                    {
                         "task_id": status.task_id,
                         "status": status.status,
+                        "progress": status.progress,
+                        "scanned_count": status.scanned_count,
+                        "total_count": status.total_count,
+                        "current_path": status.current_path,
                         "duplicate_groups": status.duplicate_groups,
                         "duplicate_files": status.duplicate_files,
                         "reclaimable_size": status.reclaimable_size,
                         "error_message": status.error_message,
                     },
-                }
+                )
                 break
 
             await asyncio.sleep(0.5)  # Poll every 500ms
@@ -265,66 +285,57 @@ async def scan_progress_sse(
             if event:
                 yield f"event: {event}\n".encode("utf-8")
             if data is not None:
-                yield f"data: {json.dumps(data, ensure_ascii=False)}\n\n".encode("utf-8")
+                payload = data if isinstance(data, str) else json.dumps(data, ensure_ascii=False)
+                yield f"data: {payload}\n\n".encode("utf-8")
             else:
                 yield b"\n"
 
     return StreamingResponse(_sse_bytes(), media_type="text/event-stream")
 
 
-@router.post("/scan/{task_id}/pause", response_class=JSONResponse)
+@router.post("/scan/{task_id}/pause", response_class=JSONResponse, response_model=PauseScanResponse)
 async def pause_scan(
     request: Request,
     task_id: str,
     user: str = Depends(get_admin_user),
-) -> Dict[str, Any]:
+) -> Dict[str, Any] | JSONResponse:
     """Pause a running scan task."""
     log_fetch(logger, f"暂停扫描任务 - task_id={task_id}")
 
-    try:
-        scanner = _get_media_scanner()
-        success = await scanner.pause_task(task_id)
+    scanner = _get_media_scanner()
+    success = await scanner.pause_task(task_id)
 
-        if not success:
-            return JSONResponse(status_code=404, content=_error_response("TASK_NOT_FOUND", f"任务 {task_id} 不存在或无法暂停"))
+    if not success:
+        return JSONResponse(status_code=404, content=_error_response("dedup.scan.task_not_found", f"任务 {task_id} 不存在或无法暂停"))
 
-        return _success_response(
-            {
-                "task_id": task_id,
-                "paused": True,
-                "message": "任务已暂停",
-            }
-        )
-
-    except Exception as e:
-        logger.fail(f"暂停扫描任务失败: {e}。建议：请查看错误堆栈与日志字段中的关键参数，修复后重试或回滚变更。", exc_info=True)
-        return JSONResponse(status_code=500, content=_error_response("PAUSE_FAILED", str(e)))
+    return _success_response(
+        {
+            "task_id": task_id,
+            "paused": True,
+            "message": "任务已暂停",
+        }
+    )
 
 
-@router.post("/scan/{task_id}/resume", response_class=JSONResponse)
+@router.post("/scan/{task_id}/resume", response_class=JSONResponse, response_model=ResumeScanResponse)
 async def resume_scan(
     request: Request,
     task_id: str,
     user: str = Depends(get_admin_user),
-) -> Dict[str, Any]:
+) -> Dict[str, Any] | JSONResponse:
     """Resume a paused scan task."""
     log_fetch(logger, f"恢复扫描任务 - task_id={task_id}")
 
-    try:
-        scanner = _get_media_scanner()
-        success = await scanner.resume_task(task_id)
+    scanner = _get_media_scanner()
+    success = await scanner.resume_task(task_id)
 
-        if not success:
-            return JSONResponse(status_code=404, content=_error_response("TASK_NOT_FOUND", f"任务 {task_id} 不存在或无法恢复"))
+    if not success:
+        return JSONResponse(status_code=404, content=_error_response("dedup.scan.task_not_found", f"任务 {task_id} 不存在或无法恢复"))
 
-        return _success_response(
-            {
-                "task_id": task_id,
-                "resumed": True,
-                "message": "任务已恢复",
-            }
-        )
-
-    except Exception as e:
-        logger.fail(f"恢复扫描任务失败: {e}。建议：请查看错误堆栈与日志字段中的关键参数，修复后重试或回滚变更。", exc_info=True)
-        return JSONResponse(status_code=500, content=_error_response("RESUME_FAILED", str(e)))
+    return _success_response(
+        {
+            "task_id": task_id,
+            "resumed": True,
+            "message": "任务已恢复",
+        }
+    )

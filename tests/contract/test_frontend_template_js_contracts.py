@@ -53,15 +53,21 @@ def test_dashboard_shell_keeps_iframe_model_and_not_inline_nav_loader() -> None:
     [
         (
             "templates/pages/admin_dedup.html",
+            # ESM 重构后 (.claude/plans/admin-dedup-redesign.md P2/P3/P4):
+            # 三 Tab 容器 + 命令面板 + Hero KPI 共 7 个 runtime hook id, 业务级
+            # 子节点 (filterBar/groupGridRoot/heroCta 等) 在各模块挂载后才出现,
+            # 这里只断言模板天然就在的骨架 id。
             {
-                "adultDirs",
-                "cleanTargetDir",
-                "duplicateGroupsList",
-                "pagination",
-                "monitorEnabled",
-                "monitorStrategy",
-                "scoreThreshold",
-                "monitorLogsList",
+                "page-duplicates",
+                "page-monitor",
+                "page-settings",
+                "cmdPalette",
+                "cmdInput",
+                "cmdList",
+                "kpiGroups",
+                "kpiSize",
+                "syncPill",
+                "brandContext",
             },
         ),
         (
@@ -87,21 +93,9 @@ def test_repaired_active_page_templates_keep_runtime_hook_ids(template_rel: str,
     assert not missing, f"{template_rel} is missing runtime hook ids: {missing}"
 
 
-@pytest.mark.contract
-def test_dedup_js_keeps_hard_dom_contract_on_critical_nodes() -> None:
-    js = _read_text(_active_js_path("js/dedup.js"))
-    expected_must_el = {
-        "duplicateGroupsList",
-        "pagination",
-        "monitorEnabled",
-        "monitorStrategy",
-        "scoreThreshold",
-        "monitorLogsList",
-        "cleanTargetDir",
-    }
-    missing = [node_id for node_id in sorted(expected_must_el) if f"mustEl('{node_id}')" not in js and f'mustEl("{node_id}")' not in js]
-    assert not missing, f"dedup.js lost hard DOM contract checks for: {missing}"
-    assert "score_threshold: scorePoints / 10" in js
+# NOTE: 老 static/js/dedup.js 已在 admin_dedup ESM 重构后退场（见
+# `.claude/plans/admin-dedup-redesign.md` P5 阶段）。原 `mustEl()` DOM 契约
+# 现由 `tests/unit/test_admin_dedup_page.py` 在新模板 + ESM 模块层重新验证。
 
 
 @pytest.mark.contract

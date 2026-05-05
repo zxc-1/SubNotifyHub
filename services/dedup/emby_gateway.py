@@ -55,8 +55,7 @@ class EmbyGateway:
                         adult_count = adult_count or 0
             except Exception:
                 logger.warn_once(
-                    "⚠️ 已忽略异常并继续执行：__init__ 内部发生异常，"
-                    "已降级继续（不影响主流程）。建议：如频繁出现请检查该函数实现或上游输入，并结合日志堆栈定位。",
+                    "⚠️ 已忽略异常并继续执行：__init__ 内部发生异常，已降级继续（不影响主流程）。",
                     key="ignored:__init__",
                     site="__init__",
                     exc_info=True,
@@ -124,8 +123,7 @@ class EmbyGateway:
                         total += int(item.get("Size") or 0)
                     except Exception:
                         logger.warn_once(
-                            "⚠️ 已忽略异常并继续执行：__init__ 内部发生异常，"
-                            "已降级继续（不影响主流程）。建议：如频繁出现请检查该函数实现或上游输入，并结合日志堆栈定位。",
+                            "⚠️ 已忽略异常并继续执行：__init__ 内部发生异常，已降级继续（不影响主流程）。",
                             key="ignored:__init__",
                             site="__init__",
                             exc_info=True,
@@ -143,7 +141,7 @@ class EmbyGateway:
             self._size_cache = int(total or 0)
         except Exception:
             logger.warn_once(
-                "⚠️ 已忽略异常并继续执行：__init__ 内部发生异常，已降级继续（不影响主流程）。建议：如频繁出现请检查该函数实现或上游输入，并结合日志堆栈定位。",
+                "⚠️ 已忽略异常并继续执行：__init__ 内部发生异常，已降级继续（不影响主流程）。",
                 key="ignored:__init__",
                 site="__init__",
                 exc_info=True,
@@ -152,6 +150,17 @@ class EmbyGateway:
         if partial:
             return int(total or 0), "Emby 总占用统计较慢：已返回部分统计，可点『刷新』继续累计"
         return int(total or 0), None
+
+    async def list_libraries(self) -> list:
+        """获取 Emby 媒体库列表（公开方法）
+
+        Returns:
+            媒体库列表，每项包含 Name, CollectionType 等字段
+        """
+        http = await self._get_http_client()
+        if http is None:
+            return []
+        return await self._get_libraries(http)
 
     async def _get_libraries(self, http) -> list:
         try:
@@ -184,6 +193,7 @@ class EmbyGateway:
             return {}
 
     async def _get_total_size(self, http) -> int:
+        total = 0
         try:
             import time
 
@@ -191,7 +201,6 @@ class EmbyGateway:
             if self._size_cache_ts and (now - self._size_cache_ts) < 300:
                 return int(self._size_cache_value or 0)
 
-            total = 0
             start = 0
             limit = 200
             include_types = "Movie,Episode,Video"
@@ -234,11 +243,10 @@ class EmbyGateway:
                 import time
 
                 self._size_cache_ts = time.monotonic()
-                self._size_cache_value = int(total or 0) if "total" in locals() else int(self._size_cache_value or 0)
+                self._size_cache_value = int(total or 0)
             except Exception:
                 logger.warn_once(
-                    "⚠️ 已忽略异常并继续执行：__init__ 内部发生异常，"
-                    "已降级继续（不影响主流程）。建议：如频繁出现请检查该函数实现或上游输入，并结合日志堆栈定位。",
+                    "⚠️ 已忽略异常并继续执行：__init__ 内部发生异常，已降级继续（不影响主流程）。",
                     key="ignored:__init__",
                     site="__init__",
                     exc_info=True,

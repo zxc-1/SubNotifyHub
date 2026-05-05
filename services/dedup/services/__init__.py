@@ -7,6 +7,40 @@
 from __future__ import annotations
 
 from importlib import import_module
+from typing import TYPE_CHECKING
+from typing import Any as _Any
+
+if TYPE_CHECKING:
+    MediaScanner: _Any
+    get_media_scanner: _Any
+    Cleaner: _Any
+    get_cleaner: _Any
+    reset_cleaner: _Any
+    IngestMonitor: _Any
+    get_ingest_monitor: _Any
+    LogActionResult: _Any
+    BatchLogActionResult: _Any
+    WhitelistManager: _Any
+    get_whitelist_manager: _Any
+    DedupNotifier: _Any
+    NotifyConfig: _Any
+    get_dedup_notifier: _Any
+    DedupScheduler: _Any
+    ScheduleConfig: _Any
+    ScheduleStatus: _Any
+    CronParser: _Any
+    get_scheduler: _Any
+    BatchOpsService: _Any
+    BatchSelectCriteria: _Any
+    BatchSelectResult: _Any
+    BatchCleanRequest: _Any
+    BatchCleanResult: _Any
+    get_batch_ops_service: _Any
+    FileOpsService: _Any
+    FileDetail: _Any
+    SetRecommendResult: _Any
+    CleanFileResult: _Any
+    get_file_ops_service: _Any
 
 __all__ = [
     "MediaScanner",

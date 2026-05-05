@@ -3,6 +3,85 @@
 from __future__ import annotations
 
 from importlib import import_module
+from typing import TYPE_CHECKING
+from typing import Any as _Any
+
+if TYPE_CHECKING:
+    MediaFile: _Any
+    DuplicateGroup: _Any
+    ScanTaskStatus: _Any
+    ScanOptions: _Any
+    CleanRequest: _Any
+    CleanResult: _Any
+    MonitorConfig: _Any
+    MonitorLog: _Any
+    DuplicateMatch: _Any
+    DedupConfig: _Any
+    DetectorConfig: _Any
+    ScoreBreakdown: _Any
+    ScoringConfig: _Any
+    NormalScoringWeights: _Any
+    AdultScoringWeights: _Any
+    VIDEO_EXTENSIONS: _Any
+    is_video_file: _Any
+    QualityScorer: _Any
+    get_scorer: _Any
+    DuplicateDetector: _Any
+    DetectionResult: _Any
+    get_duplicate_detector: _Any
+    SimilarityMatcher: _Any
+    SimilarMatch: _Any
+    SimilarGroup: _Any
+    get_similarity_matcher: _Any
+    TaskStore: _Any
+    get_task_store: _Any
+    ConfigStore: _Any
+    get_config_store: _Any
+    OperationLogStore: _Any
+    get_operation_log_store: _Any
+    IncrementalStore: _Any
+    ScanState: _Any
+    FileState: _Any
+    IncrementalScanResult: _Any
+    get_incremental_store: _Any
+    RuleTemplate: _Any
+    TemplateStore: _Any
+    get_template_store: _Any
+    ScanSummary: _Any
+    ScanHistoryEntry: _Any
+    ScanResult: _Any
+    ScanStore: _Any
+    get_scan_store: _Any
+    PendingQueue: _Any
+    get_pending_queue: _Any
+    MediaScanner: _Any
+    get_media_scanner: _Any
+    Cleaner: _Any
+    get_cleaner: _Any
+    reset_cleaner: _Any
+    IngestMonitor: _Any
+    get_ingest_monitor: _Any
+    LogActionResult: _Any
+    BatchLogActionResult: _Any
+    WhitelistManager: _Any
+    get_whitelist_manager: _Any
+    DedupNotifier: _Any
+    NotifyConfig: _Any
+    get_dedup_notifier: _Any
+    DedupScheduler: _Any
+    ScheduleConfig: _Any
+    ScheduleStatus: _Any
+    get_scheduler: _Any
+    FileOpsService: _Any
+    FileDetail: _Any
+    SetRecommendResult: _Any
+    CleanFileResult: _Any
+    get_file_ops_service: _Any
+    get_cloud115_client: _Any
+    get_cloud115_file_ops: _Any
+    get_emby_ops: _Any
+    create_cleaner_with_client: _Any
+    reset_clients: _Any
 
 __all__ = [
     # Models

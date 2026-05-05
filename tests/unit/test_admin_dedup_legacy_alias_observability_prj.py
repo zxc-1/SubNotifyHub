@@ -34,7 +34,33 @@ def _install_export_stubs(monkeypatch: pytest.MonkeyPatch) -> None:
 
     class _Cleaner:
         def export_duplicates(self, got_groups, include_recommended=False):
-            return json.dumps({"groups": got_groups, "include_recommended": include_recommended})
+            # Full-shape blob matching ExportDuplicatesResponse schema;
+            # `include_recommended` is threaded into the payload only for
+            # test traceability by encoding it into media_id of each group.
+            return json.dumps(
+                {
+                    "export_time": "2025-01-01T00:00:00+00:00",
+                    "total_groups": len(got_groups),
+                    "total_files": 0,
+                    "total_reclaimable_size": 0,
+                    "groups": [
+                        {
+                            "group_id": g.get("group_id", "g1"),
+                            "media_title": "stub",
+                            "media_id": f"include_recommended={include_recommended}",
+                            "media_type": "normal",
+                            "match_type": "exact",
+                            "is_exact_duplicate": True,
+                            "file_count": 0,
+                            "total_size": 0,
+                            "reclaimable_size": 0,
+                            "recommended_file_id": None,
+                            "files": [],
+                        }
+                        for g in got_groups
+                    ],
+                }
+            )
 
     monkeypatch.setattr(dedup_module, "get_media_scanner", lambda: _Scanner())
     monkeypatch.setattr(dedup_module, "get_cleaner", lambda: _Cleaner())

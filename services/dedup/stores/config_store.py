@@ -168,7 +168,7 @@ class ConfigStore:
 
         # 写入文件
         content = config.to_json()
-        await asyncio.to_thread(self._storage_path.write_text, content, encoding="utf-8")
+        await asyncio.to_thread(self._atomic_write_text, self._storage_path, content)
 
     async def reset_to_default(self) -> DedupConfig:
         """重置为默认配置
@@ -256,7 +256,47 @@ class ConfigStore:
         kv_path.parent.mkdir(parents=True, exist_ok=True)
 
         # 写入文件
-        await asyncio.to_thread(kv_path.write_text, value, encoding="utf-8")
+        await asyncio.to_thread(self._atomic_write_text, kv_path, value)
+
+    @staticmethod
+    def _atomic_write_text(path: Path, content: str) -> None:
+        tmp_path = path.with_name(f".{path.name}.tmp")
+        with tmp_path.open("w", encoding="utf-8") as fh:
+            fh.write(content)
+            fh.flush()
+            os.fsync(fh.fileno())
+        tmp_path.replace(path)
+
+    # ========== 类型化 KV 接口（dict 友好, 给 IngestMonitor / DedupScheduler 等子系统使用） ==========
+
+    async def get_json(self, key: str) -> Optional[dict]:
+        """读取 KV 中的 JSON 对象。
+
+        Args:
+            key: 存储键
+
+        Returns:
+            解析后的 dict; 不存在或解析失败时返回 None。
+        """
+        raw = await self.get_raw(key)
+        if raw is None:
+            return None
+        try:
+            value = json.loads(raw)
+        except (TypeError, ValueError):
+            return None
+        if not isinstance(value, dict):
+            return None
+        return value
+
+    async def set_json(self, key: str, value: dict) -> None:
+        """写入 KV 中的 JSON 对象。
+
+        Args:
+            key: 存储键
+            value: 任意可 JSON 序列化的字典
+        """
+        await self.set_raw(key, json.dumps(value, ensure_ascii=False))
 
 
 # 全局单例

@@ -97,7 +97,7 @@ class OperationLogStore:
             except Exception:
                 logger.debug("Failed to close operation log DB connection", exc_info=True)
 
-    async def _init_schema(self, conn: aiosqlite.Connection) -> None:
+    async def _init_schema(self, conn: Any) -> None:
         """初始化数据库表结构"""
         await conn.execute(
             """
@@ -318,6 +318,7 @@ class OperationLogStore:
                 op_id=op_id,
                 success=False,
                 error_message="操作记录不存在",
+                error_code="not_found",
             )
 
         # 先检查是否已撤销
@@ -326,6 +327,7 @@ class OperationLogStore:
                 op_id=op_id,
                 success=False,
                 error_message="操作已被撤销",
+                error_code="already_undone",
             )
 
         # 再检查是否可撤销（delete 操作不可撤销）
@@ -334,6 +336,7 @@ class OperationLogStore:
                 op_id=op_id,
                 success=False,
                 error_message=f"操作类型 {entry.op_type} 不支持撤销",
+                error_code="not_undoable",
             )
 
         # 执行撤销
@@ -349,7 +352,7 @@ class OperationLogStore:
                     failed_count += 1
             except Exception as e:
                 logger.fail(
-                    "恢复文件失败 - 文件ID=%s 错误=%s：详情见字段。建议：请查看错误堆栈与日志字段中的关键参数，修复后重试或回滚变更。",
+                    "恢复文件失败 - 文件ID=%s 错误=%s：详情见字段。",
                     file.file_id,
                     str(e),
                 )
@@ -357,8 +360,10 @@ class OperationLogStore:
 
         success = failed_count == 0
         error_message = ""
+        error_code = ""
         if failed_count > 0:
             error_message = f"部分文件恢复失败: {failed_count}/{entry.file_count}"
+            error_code = "partial_failure"
 
         if success:
             async with self._connection() as conn:
@@ -385,6 +390,7 @@ class OperationLogStore:
             restored_count=restored_count,
             failed_count=failed_count,
             error_message=error_message,
+            error_code=error_code,
         )
 
     async def _restore_file(self, op_type: str, file: OperationFile) -> bool:
@@ -419,7 +425,7 @@ class OperationLogStore:
                 return False
         except Exception as e:
             logger.fail(
-                "恢复文件失败 - 文件ID=%s 错误=%s：详情见字段。建议：请查看错误堆栈与日志字段中的关键参数，修复后重试或回滚变更。",
+                "恢复文件失败 - 文件ID=%s 错误=%s：详情见字段。",
                 file.file_id,
                 str(e),
             )
