@@ -1,7 +1,7 @@
 """Admin routes: Unified configuration API.
 
 This module implements the unified config endpoints used by the *通知与推送设置*
-page (templates/pages/admin_config.html + static/js/config.js).
+page (templates/pages/admin_config.html + static/admin_config/src/main.js).
 
 Endpoints:
   - GET  /admin/api/config/get  : fetch all config groups
@@ -134,14 +134,42 @@ async def test_emby_connection(request: Request, user: str = Depends(get_admin_u
     if not url or not key:
         raise _routes_base.HTTPException(status_code=400, detail="缺少参数: url/key")
 
+    # 把网络层异常归一成 502，避免直接冒到 FastAPI 默认 500 + traceback。
+    # 兼容性：
+    #   - httpx.RequestError 覆盖 ConnectError / ReadError / TimeoutException 等所有 httpx 子类。
+    #   - asyncio.TimeoutError 在 Py 3.11+ 已是 builtin TimeoutError 别名（builtin TimeoutError ⊂ OSError），
+    #     在 3.10- 是独立类（不属于 OSError），所以三者都列；同时显式补 builtin TimeoutError 让意图直观。
+    import asyncio as _asyncio
+
+    import httpx as _httpx
+
+    _NETWORK_ERRORS: tuple[type[BaseException], ...] = (
+        _httpx.RequestError,
+        _asyncio.TimeoutError,
+        TimeoutError,
+        OSError,
+    )
+
     client = await get_http_client()
-    users_resp = await client.get(f"{url}/Users", params={"api_key": key}, timeout=12.0)
+    try:
+        users_resp = await client.get(f"{url}/Users", params={"api_key": key}, timeout=12.0)
+    except _NETWORK_ERRORS as e:
+        raise _routes_base.HTTPException(
+            status_code=502,
+            detail=f"Emby 不可达: {type(e).__name__}",
+        ) from e
     if users_resp.status_code != 200:
         raise _routes_base.HTTPException(status_code=502, detail=f"Emby 用户接口异常: HTTP {users_resp.status_code}")
     users = users_resp.json() or []
     first_user = users[0] if isinstance(users, list) and users else {}
 
-    info_resp = await client.get(f"{url}/System/Info/Public", params={"api_key": key}, timeout=12.0)
+    try:
+        info_resp = await client.get(f"{url}/System/Info/Public", params={"api_key": key}, timeout=12.0)
+    except _NETWORK_ERRORS as e:
+        raise _routes_base.HTTPException(
+            status_code=502,
+            detail=f"Emby 不可达: {type(e).__name__}",
+        ) from e
     if info_resp.status_code != 200:
         raise _routes_base.HTTPException(status_code=502, detail=f"Emby 信息接口异常: HTTP {info_resp.status_code}")
     info = info_resp.json() or {}
@@ -165,3 +193,105 @@ async def config_test_cloud115(user: str = Depends(get_admin_user)) -> Dict[str,
 @router.get("/admin/api/config/test/mediahelp", response_class=JSONResponse)
 async def config_test_mediahelp(user: str = Depends(get_admin_user)) -> Dict[str, Any]:
     return await mediahelp_uc.test()
+
+
+@router.post("/admin/api/config/test/telegram", response_class=JSONResponse)
+async def config_test_telegram(request: Request, user: str = Depends(get_admin_user)) -> Dict[str, Any]:
+    """只读探活 Telegram Bot Token：调 getMe 验证 token 与连通性。
+
+    POST body 可带 `{"token": "..."}`：用前端 form 里当前值（即"先验证再保存"工作流）。
+    body 缺失或 token 为空时回退到 settings.TG_BOT_TOKEN，保留旧 GET 行为兼容。
+
+    不发送任何消息；仅作为 admin_config 页"测试连接"按钮的语义。
+    """
+    body: dict[str, Any] = {}
+    try:
+        parsed = await request.json()
+        if isinstance(parsed, dict):
+            body = parsed
+    except ValueError:
+        body = {}
+
+    token = str(body.get("token") or "").strip()
+    if not token:
+        settings = get_settings()
+        token = str(getattr(settings, "TG_BOT_TOKEN", "") or "").strip()
+    if not token:
+        raise _routes_base.HTTPException(status_code=400, detail="未配置 TG_BOT_TOKEN")
+
+    from tg_bot.infra.telegram_api import tg_call_json
+
+    payload = await tg_call_json(
+        "getMe",
+        token=token,
+        json_payload={},
+        timeout=10.0,
+        max_attempts=1,
+        backoff=(0.0, 0.0),
+        log_ctx="admin_config:test_telegram",
+    )
+    if not isinstance(payload, dict) or not payload.get("ok"):
+        raise _routes_base.HTTPException(status_code=502, detail="Telegram API 响应异常或 token 无效")
+    bot = payload.get("result") or {}
+    return {
+        "ok": True,
+        "username": bot.get("username") or "",
+        "first_name": bot.get("first_name") or "",
+        "id": bot.get("id"),
+        "can_join_groups": bool(bot.get("can_join_groups")),
+        "supports_inline_queries": bool(bot.get("supports_inline_queries")),
+    }
+
+
+@router.get("/admin/api/config/test/notifier", response_class=JSONResponse)
+async def config_test_notifier(user: str = Depends(get_admin_user)) -> Dict[str, Any]:
+    """只读探活 Notifier：用 NotifierFactory 干跑组装当前 NOTIFIER_TYPES，
+    返回注册渠道列表与队列容量；不发送任何消息。"""
+    from notifier.notifier_factory import _parse_notifier_types
+    from notifier.notifiers.registry import default_registry, register_builtins
+
+    register_builtins(default_registry)
+    settings = get_settings()
+    requested = _parse_notifier_types(settings)
+    available = default_registry.list_registered()
+    unknown = [t for t in requested if not default_registry.is_registered(t)]
+    if unknown:
+        raise _routes_base.HTTPException(
+            status_code=400,
+            detail=f"NOTIFIER_TYPES 包含未注册的渠道: {','.join(unknown)}; 可用: {','.join(available)}",
+        )
+
+    return {
+        "ok": True,
+        "configured_types": requested or ["telegram"],  # 空配置默认 telegram
+        "available_types": available,
+        "queue_capacity": int(getattr(settings, "NOTIFIER_MAX_QUEUE_SIZE", 0) or 0),
+        "concurrency": int(getattr(settings, "NOTIFIER_CONCURRENCY", 0) or 0),
+        "dry_run": bool(getattr(settings, "NOTIFIER_DRY_RUN", False)),
+        "parallel": bool(getattr(settings, "NOTIFIER_SEND_PARALLEL", False)),
+    }
+
+
+@router.get("/admin/api/config/test/webhook", response_class=JSONResponse)
+async def config_test_webhook(user: str = Depends(get_admin_user)) -> Dict[str, Any]:
+    """只读自检 Webhook：返回当前安全配置摘要。
+
+    Webhook 是入站接口，"测试连通"无意义；这里给出可见性自检，让用户在 UI 上
+    一眼看出 secret/IP 白名单是否已配置。
+    """
+    settings = get_settings()
+    secret_set = bool(str(getattr(settings, "WEBHOOK_SECRET", "") or "").strip())
+    allowed_ips = list(getattr(settings, "WEBHOOK_ALLOWED_IPS", []) or [])
+    trust_proxy = bool(getattr(settings, "WEBHOOK_TRUST_PROXY", False))
+
+    issues: list[str] = []
+    if not secret_set and not allowed_ips:
+        issues.append("既无 Secret 也无 IP 白名单：任何来源都可调用 webhook")
+    return {
+        "ok": True,
+        "secret_set": secret_set,
+        "allowed_ips_count": len(allowed_ips),
+        "allowed_ips": allowed_ips,
+        "trust_proxy": trust_proxy,
+        "issues": issues,
+    }

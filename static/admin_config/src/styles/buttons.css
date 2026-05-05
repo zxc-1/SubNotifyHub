@@ -1,0 +1,117 @@
+/* buttons.css —— btn / 各 variant / status-pill / switch / chip */
+
+.btn {
+    display: inline-flex; align-items: center; gap: 8px;
+    height: 36px; padding: 0 14px;
+    font-size: 13px; font-weight: 600;
+    border-radius: 10px;
+    border: 1px solid transparent;
+    transition: all var(--motion-fast) var(--easing);
+    white-space: nowrap;
+}
+.btn svg { width: 14px; height: 14px; flex-shrink: 0; }
+
+.btn-primary {
+    background: linear-gradient(135deg, var(--accent), var(--accent2));
+    color: #1a0e07;
+    box-shadow: 0 4px 14px rgba(255, 107, 53, 0.32);
+}
+.btn-primary:hover { transform: translateY(-1px); box-shadow: 0 8px 22px rgba(255, 107, 53, 0.42); }
+.btn-primary:disabled, .btn-primary[aria-disabled="true"] {
+    opacity: 0.5; cursor: not-allowed; transform: none; box-shadow: none;
+}
+
+.btn-secondary {
+    background: var(--surface-2);
+    border-color: var(--border-strong);
+    color: var(--text);
+}
+.btn-secondary:hover { background: var(--surface-1); border-color: var(--accent); }
+
+.btn-ghost {
+    background: transparent;
+    border-color: var(--border);
+    color: var(--muted);
+}
+.btn-ghost:hover { color: var(--text); border-color: var(--border-strong); }
+
+.btn-danger-ghost {
+    background: transparent;
+    border-color: rgba(239, 68, 68, 0.32);
+    color: var(--state-error);
+}
+.btn-danger-ghost:hover { background: rgba(239, 68, 68, 0.10); }
+
+.btn-sm { height: 32px; padding: 0 12px; font-size: 12px; border-radius: 8px; position: relative; }
+.btn-sm svg { width: 12px; height: 12px; }
+/* 命中区扩展到 ≥44px（不撑开视觉尺寸） */
+.btn-sm::before {
+    content: '';
+    position: absolute; inset: -6px 0;
+    border-radius: inherit;
+}
+
+/* ============ Status Pill（连接状态胶囊） ============ */
+.status-pill {
+    display: inline-flex; align-items: center; gap: 6px;
+    height: 28px; padding: 0 10px;
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-pill);
+    font-size: 12px; font-weight: 500;
+    color: var(--muted);
+    transition: all var(--motion-fast) var(--easing);
+}
+.status-pill::before {
+    content: ''; width: 6px; height: 6px; border-radius: 50%;
+    background: var(--state-idle);
+    box-shadow: 0 0 4px var(--state-idle);
+    flex-shrink: 0;
+}
+.status-pill.ok   { color: var(--state-success); border-color: rgba(34, 197, 94, 0.32); }
+.status-pill.ok::before   { background: var(--state-success); box-shadow: 0 0 6px rgba(34, 197, 94, 0.6); }
+.status-pill.warn { color: var(--state-warning); border-color: rgba(245, 158, 11, 0.32); }
+.status-pill.warn::before { background: var(--state-warning); box-shadow: 0 0 6px rgba(245, 158, 11, 0.6); }
+.status-pill.err  { color: var(--state-error); border-color: rgba(239, 68, 68, 0.32); }
+.status-pill.err::before  { background: var(--state-error); box-shadow: 0 0 6px rgba(239, 68, 68, 0.6); }
+.status-pill.loading { color: var(--accent); }
+.status-pill.loading::before { background: var(--accent); animation: pulseDot 1.2s infinite; }
+
+/* ============ Switch（启用开关） ============ */
+.switch {
+    display: inline-flex; align-items: center; gap: 8px;
+    cursor: pointer; user-select: none;
+    font-size: 13px; color: var(--muted);
+}
+.switch input { position: absolute; opacity: 0; width: 0; height: 0; pointer-events: none; }
+.switch-track {
+    position: relative;
+    width: 36px; height: 20px;
+    background: var(--surface-2);
+    border: 1px solid var(--border-strong);
+    border-radius: 999px;
+    transition: all var(--motion-fast) var(--easing);
+}
+.switch-track::after {
+    content: '';
+    position: absolute; top: 2px; left: 2px;
+    width: 14px; height: 14px;
+    background: var(--text);
+    border-radius: 50%;
+    transition: transform var(--motion-fast) var(--easing);
+}
+.switch input:checked + .switch-track {
+    background: linear-gradient(135deg, var(--accent), var(--accent2));
+    border-color: transparent;
+}
+.switch input:checked + .switch-track::after {
+    transform: translateX(16px);
+    background: #1a0e07;
+}
+
+/* ============ Loading spinner ============ */
+.spin {
+    width: 14px; height: 14px;
+    animation: spin 1s linear infinite;
+}
+@keyframes spin { to { transform: rotate(360deg); } }
