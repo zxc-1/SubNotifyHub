@@ -33,7 +33,7 @@ async def admin_session(request: Request, user: str = Depends(get_admin_user)):
             request.session["must_change_password"] = rec_flag
         except Exception as e:
             logger.warn_once(
-                "管理后台：同步会话“必须改密”标记失败（已忽略）。建议：如需排查请查看 traceback；必要时可设置 BIZ_DETAIL=1 输出更多调试细节。", exc=e
+                "管理后台：同步会话“必须改密”标记失败（已忽略）。", exc=e
             )
 
     return {"ok": True, "user": user, "must_change_password": bool(rec_flag)}

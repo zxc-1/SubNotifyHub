@@ -62,7 +62,7 @@ async def admin_reset_password(request: Request, user: str = Depends(get_admin_u
     try:
         request.session["must_change_password"] = True
     except Exception as e:
-        logger.warn_once("管理后台：更新会话“必须改密”标记失败（已忽略）。建议：如需排查请查看 traceback；必要时可设置 BIZ_DETAIL=1 输出更多调试细节。", exc=e)
+        logger.warn_once("管理后台：更新会话“必须改密”标记失败（已忽略）。", exc=e)
 
     log_ok(logger, "✅ 管理后台：密码已重置")
     return {"ok": True, "new_password": new_password}
