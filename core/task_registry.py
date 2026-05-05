@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
 from typing import Any, Awaitable, Optional, Set
 
 from core.exceptions.base import ConfigurationError
@@ -120,8 +121,11 @@ def create_task_logged(coro: Awaitable, *, name: Optional[str] = None, log: Any 
     # Capture current context at creation time (ContextVars are copied into the new task).
     user_flow = (get_kind() or "").lower() == "user"
     trace_id = get_trace_id()
+    coro_started = False
 
     async def _runner():
+        nonlocal coro_started
+        coro_started = True
         if user_flow:
             title = str(name or "后台任务")
             with biz.entry(
@@ -134,7 +138,12 @@ def create_task_logged(coro: Awaitable, *, name: Optional[str] = None, log: Any 
                 return await coro
         return await coro
 
-    task = asyncio.create_task(_runner(), name=name)
+    try:
+        task = asyncio.create_task(_runner(), name=name)
+    except Exception:
+        if inspect.iscoroutine(coro):
+            coro.close()
+        raise
     _log: Any = log or biz
 
     def _done_cb(t: asyncio.Task) -> None:
@@ -152,6 +161,9 @@ def create_task_logged(coro: Awaitable, *, name: Optional[str] = None, log: Any 
             pass
         except Exception as e:
             _log.warn_once("后台任务完成回调异常。建议：如需排查请查看 traceback；必要时可设置 BIZ_DETAIL=1 输出更多调试细节。", exc=e)
+        finally:
+            if t.cancelled() and not coro_started and inspect.iscoroutine(coro):
+                coro.close()
 
     task.add_done_callback(_done_cb)
     return task

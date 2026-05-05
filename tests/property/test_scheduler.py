@@ -27,7 +27,15 @@ def run_async(coro):
     """运行异步协程的辅助函数"""
     loop = asyncio.new_event_loop()
     try:
-        return loop.run_until_complete(coro)
+        result = loop.run_until_complete(coro)
+        pending_tasks = [task for task in asyncio.all_tasks(loop) if not task.done()]
+        if pending_tasks:
+            task_names = ", ".join(task.get_name() for task in pending_tasks)
+            for task in pending_tasks:
+                task.cancel()
+            loop.run_until_complete(asyncio.gather(*pending_tasks, return_exceptions=True))
+            raise AssertionError(f"run_async closed with pending tasks: {task_names}")
+        return result
     finally:
         loop.close()
 
@@ -171,12 +179,19 @@ class TestScheduleConfigValidity:
 
         **Validates: Requirements 17.1**
         """
-        scheduler = DedupScheduler()
-        result = run_async(scheduler.update_config(config))
+        async def run_test():
+            scheduler = DedupScheduler()
+            try:
+                result = await scheduler.update_config(config)
+                current = await scheduler.get_config()
+                return result, current
+            finally:
+                await scheduler.stop()
+
+        result, current = run_async(run_test())
         assert result is True
 
         # 验证配置已更新
-        current = run_async(scheduler.get_config())
         assert current.enabled == config.enabled
         assert current.schedule_type == config.schedule_type
         assert current.scan_target == config.scan_target
@@ -232,10 +247,15 @@ class TestScheduleExecution:
 
         **Validates: Requirements 17.6**
         """
-        scheduler = DedupScheduler()
-        run_async(scheduler.update_config(config))
+        async def run_test():
+            scheduler = DedupScheduler()
+            try:
+                await scheduler.update_config(config)
+                return await scheduler.get_status()
+            finally:
+                await scheduler.stop()
 
-        status = run_async(scheduler.get_status())
+        status = run_async(run_test())
         assert status.enabled == config.enabled
 
     @given(
@@ -252,10 +272,16 @@ class TestScheduleExecution:
             schedule_type="interval",
             interval_hours=interval_hours,
         )
-        scheduler = DedupScheduler()
-        run_async(scheduler.update_config(config))
 
-        status = run_async(scheduler.get_status())
+        async def run_test():
+            scheduler = DedupScheduler()
+            try:
+                await scheduler.update_config(config)
+                return await scheduler.get_status()
+            finally:
+                await scheduler.stop()
+
+        status = run_async(run_test())
 
         # 启用时应有下次执行时间
         assert status.next_run_time is not None
@@ -276,10 +302,16 @@ class TestScheduleExecution:
             schedule_type="cron",
             cron_expression=cron_expr,
         )
-        scheduler = DedupScheduler()
-        run_async(scheduler.update_config(config))
 
-        status = run_async(scheduler.get_status())
+        async def run_test():
+            scheduler = DedupScheduler()
+            try:
+                await scheduler.update_config(config)
+                return await scheduler.get_status()
+            finally:
+                await scheduler.stop()
+
+        status = run_async(run_test())
 
         # 启用时应有下次执行时间（除非 cron 表达式永远不匹配）
         if status.next_run_time:
@@ -294,10 +326,16 @@ class TestScheduleExecution:
         **Validates: Requirements 17.3**
         """
         config.enabled = False
-        scheduler = DedupScheduler()
-        run_async(scheduler.update_config(config))
 
-        status = run_async(scheduler.get_status())
+        async def run_test():
+            scheduler = DedupScheduler()
+            try:
+                await scheduler.update_config(config)
+                return await scheduler.get_status()
+            finally:
+                await scheduler.stop()
+
+        status = run_async(run_test())
         assert status.next_run_time is None
 
     def test_manual_trigger_returns_task_id(self):
@@ -308,11 +346,14 @@ class TestScheduleExecution:
 
         async def run_test():
             scheduler = DedupScheduler()
-            task_id = await scheduler.trigger_now()
+            try:
+                task_id = await scheduler.trigger_now()
 
-            # 应返回任务 ID
-            assert task_id is not None
-            assert task_id.startswith("manual-")
+                # 应返回任务 ID
+                assert task_id is not None
+                assert task_id.startswith("manual-")
+            finally:
+                await scheduler.stop()
 
         run_async(run_test())
 
