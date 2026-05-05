@@ -19,7 +19,7 @@ import time
 import uuid
 from contextlib import asynccontextmanager, contextmanager
 from dataclasses import dataclass
-from typing import Any, Awaitable, Callable, Generator, Generic, Optional, Sequence, TypeVar
+from typing import Any, AsyncGenerator, Awaitable, Callable, Generator, Generic, Optional, Sequence, TypeVar
 
 from core.logging import get_biz_logger
 
@@ -103,7 +103,7 @@ def attach_runtime_policy_details(exc: E, **details: Any) -> E:
         return exc
 
     try:
-        exc.context = dict(runtime_details)
+        vars(exc)["context"] = dict(runtime_details)
     except Exception as marker_exc:
         biz.detail(
             "ℹ️ runtime policy context 写入失败：异常对象不支持附加上下文。",
@@ -318,7 +318,7 @@ async def async_safe_context_template(
     close_resource: CloseResourceAsync[R],
     warn_close_failure: Callable[[Exception], None],
     handlers: Sequence[SafeContextHandler[R]],
-) -> Generator[None, None, None]:
+) -> AsyncGenerator[None, None]:
     """执行异步 safe context 骨架。"""
 
     try:

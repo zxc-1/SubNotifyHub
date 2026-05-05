@@ -10,7 +10,7 @@ Design goals (per user request):
 from __future__ import annotations
 
 import asyncio
-from typing import Any, Dict, List
+from typing import Any, Dict, List, SupportsIndex
 
 import httpx
 
@@ -98,10 +98,10 @@ class _LiveFilePrefix(str):
     def __radd__(self, other: object) -> str:
         return str(other) + self._value()
 
-    def __mul__(self, count: int) -> str:
+    def __mul__(self, count: SupportsIndex) -> str:
         return self._value() * count
 
-    def __rmul__(self, count: int) -> str:
+    def __rmul__(self, count: SupportsIndex) -> str:
         return self._value() * count
 
     def __lt__(self, other: object) -> bool:
@@ -165,14 +165,17 @@ async def _run_offline_submit_flow(*, chat_id: int, user_id: int, urls: List[str
 
     flow_timeout = _load_offline_flow_timeout()
     if flow_timeout and flow_timeout > 0:
-        return await asyncio.wait_for(
-            handle_cloud115_offline(
-                chat_id=chat_id,
-                urls=urls,
-                wp_path_id_override=None,
-                user_id=user_id,
-            ),
-            timeout=flow_timeout,
+        return list(
+            await asyncio.wait_for(
+                handle_cloud115_offline(
+                    chat_id=chat_id,
+                    urls=urls,
+                    wp_path_id_override=None,
+                    user_id=user_id,
+                ),
+                timeout=flow_timeout,
+            )
+            or []
         )
     msgs = await handle_cloud115_offline(
         chat_id=chat_id,
@@ -180,7 +183,7 @@ async def _run_offline_submit_flow(*, chat_id: int, user_id: int, urls: List[str
         wp_path_id_override=None,
         user_id=user_id,
     )
-    return msgs
+    return list(msgs or [])
 
 
 async def _submit_offline_with_placeholder(*, chat_id: int, user_id: int, urls: List[str], message_id: int) -> None:

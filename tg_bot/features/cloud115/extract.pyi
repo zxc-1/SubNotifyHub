@@ -20,6 +20,9 @@ from integrations.cloud115.extract import (
     _extract_task_hint_from_resp as _extract_task_hint_from_resp,
 )
 from integrations.cloud115.extract import (
+    _magnet_min_url as _magnet_min_url,
+)
+from integrations.cloud115.extract import (
     _normalize_url as _normalize_url,
 )
 from integrations.cloud115.extract import (

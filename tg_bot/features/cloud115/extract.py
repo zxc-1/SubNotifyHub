@@ -13,7 +13,25 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    __all__: list[str] = []
+    from integrations.cloud115.extract import (
+        _decode_wrapped_link,
+        _extract_cloud115_offline_urls,
+        _extract_task_hint_from_resp,
+        _magnet_min_url,
+        _offline_key,
+        _offline_title_and_brief,
+        extract_cloud115_offline_urls,
+    )
+
+    __all__: list[str] = [
+        "_decode_wrapped_link",
+        "_extract_cloud115_offline_urls",
+        "_extract_task_hint_from_resp",
+        "_magnet_min_url",
+        "_offline_key",
+        "_offline_title_and_brief",
+        "extract_cloud115_offline_urls",
+    ]
 
 
 def _impl_module():

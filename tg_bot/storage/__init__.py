@@ -48,9 +48,8 @@ from .tables.title_series import (
 )
 from .tables.user_settings import get_lixian_dir_pick_mode, set_lixian_dir_pick_mode, toggle_lixian_dir_pick_mode
 
-for _module_attr in ("db", "schema", "tables"):
-    globals().pop(_module_attr, None)
-del _module_attr
+for _module_attr_name in ("db", "schema", "tables"):
+    globals().pop(_module_attr_name, None)
 
 if TYPE_CHECKING:
     from core import cache as _core_cache
