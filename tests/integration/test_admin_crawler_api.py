@@ -14,6 +14,7 @@
 
 from __future__ import annotations
 
+import json
 from datetime import datetime, timezone
 from types import SimpleNamespace
 from typing import Any
@@ -168,6 +169,39 @@ def test_deliver_uses_query_param_and_default_save_path(client: TestClient, stub
     assert name == "deliver_item"
     assert kwargs["item_id"] == 123
     assert kwargs["body"] == {"deliver_to": "115", "save_path": "/Movies/NSFW"}
+
+
+def test_deliver_respects_saved_default_cd2_target(
+    client: TestClient,
+    stub_uc: StubUsecase,
+    tmp_path: Any,
+) -> None:
+    overrides_path = tmp_path / "overrides.json"
+    overrides_path.write_text(
+        json.dumps(
+            {
+                "deliver_115": {"enabled": True, "save_path": "/115-from-settings"},
+                "deliver_cd2": {"enabled": True, "save_path": "/cd2-from-settings"},
+                "deliver_defaults": {
+                    "target": "cd2",
+                    "default_save_path": "/cd2-from-settings",
+                    "save_path_115": "/115-from-settings",
+                    "save_path_cd2": "/cd2-from-settings",
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    stub_uc._set("deliver_item", {"ok": True, "data": {"item_id": "124", "deliver_to": "cd2"}, "meta": {}, "error": None})
+
+    resp = client.post("/admin/crawler/api/posters/deliver?id=124")
+    assert resp.status_code == 200, resp.text
+    data = _ok_data(resp.json())
+    assert data["deliver_to"] == "cd2"
+
+    name, kwargs = stub_uc.calls[-1]
+    assert name == "deliver_item"
+    assert kwargs["body"] == {"deliver_to": "cd2", "save_path": "/cd2-from-settings"}
 
 
 def test_deliver_missing_save_path_returns_error_without_calling_usecase(client: TestClient, stub_uc: StubUsecase, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -455,6 +489,45 @@ def test_tasks_upsert_create_preserves_sections_per_source_and_roundtrips_keywor
     assert data["keywords"] == ["中字", "无码"]
 
 
+def test_task_list_flattens_sections_from_all_sources(client: TestClient, stub_uc: StubUsecase) -> None:
+    stub_uc._set(
+        "list_plans",
+        {
+            "ok": True,
+            "data": {
+                "plans": [
+                    {
+                        "id": "p-multi",
+                        "name": "多源计划",
+                        "enabled": True,
+                        "sources": ["sehuatang", "t66y"],
+                        "sections": {
+                            "sehuatang": ["国产原创"],
+                            "t66y": ["高清中文字幕"],
+                        },
+                        "keywords": ["字幕"],
+                        "cron_enabled": False,
+                        "cron_expr": "",
+                    }
+                ]
+            },
+            "meta": {},
+            "error": None,
+        },
+    )
+    stub_uc._set("list_runs", {"ok": True, "data": {"runs": []}, "meta": {}, "error": None})
+
+    resp = client.get("/admin/crawler/api/tasks")
+    assert resp.status_code == 200, resp.text
+    data = _ok_data(resp.json())
+    assert data[0]["sections"] == ["国产原创", "高清中文字幕"]
+    assert data[0]["sections_by_source"] == {
+        "sehuatang": ["国产原创"],
+        "t66y": ["高清中文字幕"],
+    }
+    assert data[0]["keywords"] == ["字幕"]
+
+
 def test_tasks_upsert_update_passes_keywords_and_returns_keywords(client: TestClient, stub_uc: StubUsecase) -> None:
     stub_uc._set(
         "update_plan",
@@ -682,6 +755,7 @@ def test_settings_config_roundtrip_and_helpers(client: TestClient, stub_uc: Stub
             "data": {
                 "deliver_115": {"enabled": True, "save_path": "/115"},
                 "deliver_cd2": {"enabled": False, "url": "http://cd2.local", "save_path": "/cd2"},
+                "deliver_defaults": {"target": "115", "default_save_path": "/115", "save_path_115": "/115", "save_path_cd2": "/cd2"},
                 "deliver": {"notify_enabled": True},
                 "browser": {"type": "firefox"},
             },
@@ -696,6 +770,7 @@ def test_settings_config_roundtrip_and_helpers(client: TestClient, stub_uc: Stub
             "data": {
                 "deliver_115": {"enabled": True, "save_path": "/115-new"},
                 "deliver_cd2": {"enabled": True, "url": "http://cd2-new.local", "save_path": "/cd2-new"},
+                "deliver_defaults": {"target": "cd2", "default_save_path": "/cd2-new", "save_path_115": "/115-new", "save_path_cd2": "/cd2-new"},
                 "deliver": {"notify_enabled": False},
                 "browser": {"type": "chromium"},
             },
@@ -726,10 +801,12 @@ def test_settings_config_roundtrip_and_helpers(client: TestClient, stub_uc: Stub
         },
     )
     assert resp.status_code == 200, resp.text
-    _ok_data(resp.json())
+    data = _ok_data(resp.json())
+    assert data["defaults"]["target"] == "cd2"
     update_calls = [c for c in stub_uc.calls if c[0] == "config_update"]
     assert update_calls, "config_update was not called"
     _name, kwargs = update_calls[-1]
+    assert kwargs["patch"]["deliver_defaults"]["target"] == "cd2"
     assert kwargs["patch"]["deliver_defaults"]["default_save_path"] == "/cd2-new"
     assert kwargs["patch"]["deliver_115"]["save_path"] == "/115-new"
     assert kwargs["patch"]["deliver_cd2"]["save_path"] == "/cd2-new"

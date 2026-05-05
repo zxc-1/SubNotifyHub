@@ -104,6 +104,18 @@ function setTrend(sel, delta) {
     el.textContent = `${Math.abs(delta)}`;
 }
 
+function canDeliverPoster(p) {
+    return p && (p.status === 'new' || p.status === 'failed');
+}
+
+function deliverButtonTitle(p) {
+    if (!p) return '一键投递';
+    if (p.status === 'delivered') return '已投递';
+    if (p.status === 'queued') return '投递中';
+    if (p.status === 'failed') return '重新投递';
+    return '一键投递（D）';
+}
+
 export function render() {
     const list = applyFilters();
     const total = list.length;
@@ -132,8 +144,9 @@ export function render() {
             <img src="${p.cover}" alt="${escapeHtml(p.title)}" loading="lazy" decoding="async" onload="this.classList.add('loaded'); this.previousElementSibling.style.display='none';">
             ${p.status === 'new' ? '<span class="poster-badge new">新</span>' : ''}
             ${p.status === 'delivered' ? '<span class="poster-badge delivered">已投递</span>' : ''}
+            ${p.status === 'queued' ? '<span class="poster-badge queued">投递中</span>' : ''}
             ${p.status === 'failed' ? '<span class="poster-badge failed" data-act="retry" title="点击重投">重投</span>' : ''}
-            <button class="poster-quick" data-act="deliver" title="一键投递（D）" aria-label="一键投递到网盘">
+            <button class="poster-quick" data-act="deliver" title="${deliverButtonTitle(p)}" aria-label="${deliverButtonTitle(p)}" ${canDeliverPoster(p) ? '' : 'disabled'}>
                 <svg fill="none" stroke="currentColor" stroke-width="2.4" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/><path d="M7 10l5 5 5-5"/><path d="M12 15V3"/></svg>
             </button>
             <div class="poster-info-overlay">
@@ -314,6 +327,7 @@ function bindEvents() {
         const quickBtn = e.target.closest('[data-act="deliver"]');
         if (quickBtn) {
             e.stopPropagation();
+            if (quickBtn.disabled) return;
             const id = Number(quickBtn.closest('.poster-card').dataset.id);
             doDeliver(id, quickBtn);
             return;
@@ -346,7 +360,8 @@ function bindEvents() {
             openPosterModal(Number(card.dataset.id));
         } else if (e.key.toLowerCase() === 'd') {
             e.preventDefault();
-            doDeliver(Number(card.dataset.id));
+            const p = state.posters.find(x => x.id === Number(card.dataset.id));
+            if (canDeliverPoster(p)) doDeliver(Number(card.dataset.id));
         }
     });
 }
@@ -367,6 +382,8 @@ async function openPosterModal(id) {
     $('#modalTime').textContent = new Date(p.ts).toLocaleString();
     $('#modalLink').href = p.link;
     $('#modalTags').innerHTML = p.tags.map(t => `<span class="chip">${t}</span>`).join('');
+    $('#modalDeliver').disabled = !canDeliverPoster(p);
+    $('#modalDeliver').title = deliverButtonTitle(p);
     $('#modalDeliver').onclick = () => { doDeliver(id); closeModal('posterModal'); };
 
     const overlay = $('#posterModal');
@@ -399,7 +416,7 @@ async function doDeliver(id, quickBtnEl) {
     try {
         const res = await Posters.deliver(id);
         if (quickBtnEl) quickBtnEl.classList.remove('is-loading');
-        p.status = res.queued ? 'delivered' : p.status;
+        p.status = res.queued ? 'queued' : p.status;
         render();
         const card = document.querySelector(`.poster-card[data-id="${id}"]`);
         if (card) {
