@@ -12,26 +12,12 @@ from core.logging import get_biz_logger
 
 from .share_format import _to_int
 
-if TYPE_CHECKING:
-    from domain.share115.url import parse_share_url
-    from domain.tmdb_match.fingerprint import make_series_fingerprints, make_title_fingerprint
-    from forward_bridge.auth import have_token
-    from forward_bridge.subscriptions import build_subscribe_payload
-    from forward_bridge.subscriptions_tasks import create_mediahelp_sub_task
-    from integrations.share115.share115_client import Share115Client
-    from integrations.share115.share115_resolve import resolve_best_video_for_share
-    from integrations.tmdb_match.tmdb_match import fetch_tmdb_detail
-    from ports.settings_provider import get_settings
-    from ports.tg_bot_api import tg_answer_callback, tg_clear_keyboard, tg_edit_message_kb, tg_send_message, tg_send_message_ret
-    from tg_bot.common.outmsg import TgOutMessage
-    from tg_bot.common.pick_ui import CB_PREFIX
-    from tg_bot.storage.schema import init_db
-    from tg_bot.storage.tables.pending_choice import delete_pending_choice, get_pending_choice
-    from tg_bot.storage.tables.share_map import delete_mapping, get_mapping, upsert_mapping
-    from tg_bot.storage.tables.title_series import upsert_series_mapping, upsert_title_mapping
-
 biz = get_biz_logger(__name__)
 _LOCAL_EXPORTS = {"_to_int": _to_int}
+
+if TYPE_CHECKING:
+    CB_PREFIX = ""
+    __all__: list[str] = []
 
 
 def _pick_ui_module():
@@ -117,36 +103,14 @@ async def handle_share_link(*args, **kwargs):
     return await _share_usecase_module().handle_share_link(*args, **kwargs)
 
 
-__all__ = [
-    "CB_PREFIX",
-    "Share115Client",
-    "TgOutMessage",
-    "_build_pick_keyboard",
-    "_format_candidate_line",
-    "_to_int",
-    "biz",
-    "build_subscribe_payload",
-    "compute_share_file_sig",
-    "create_mediahelp_sub_task",
-    "delete_mapping",
-    "delete_pending_choice",
-    "fetch_tmdb_detail",
-    "get_mapping",
-    "get_pending_choice",
-    "get_settings",
-    "handle_share_link",
-    "have_token",
-    "init_db",
-    "make_series_fingerprints",
-    "make_title_fingerprint",
-    "parse_share_url",
-    "resolve_best_video_for_share",
-    "tg_answer_callback",
-    "tg_clear_keyboard",
-    "tg_edit_message_kb",
-    "tg_send_message",
-    "tg_send_message_ret",
-    "upsert_mapping",
-    "upsert_series_mapping",
-    "upsert_title_mapping",
-]
+if not TYPE_CHECKING:
+    __all__ = [
+        "CB_PREFIX",
+        "_build_pick_keyboard",
+        "_format_candidate_line",
+        "biz",
+        "compute_share_file_sig",
+        "handle_share_link",
+        *_LOCAL_EXPORTS,
+        *_EXPORT_MAP,
+    ]
