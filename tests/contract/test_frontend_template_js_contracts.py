@@ -114,10 +114,7 @@ def test_hotlist_template_and_js_keep_chat_id_bootstrap_contract() -> None:
 
 @pytest.mark.contract
 def test_config_template_keeps_forward_and_hdhive_runtime_hooks() -> None:
-    # admin_config 已迁移到 SPA 架构（static/admin_config/src/）：
-    # 这些 DOM ID 由 page 模块在客户端动态渲染，因此契约改为检查 panel 源码。
-    forward_js = _read_text(ROOT / "static" / "admin_config" / "src" / "pages" / "forward.js")
-    hdhive_js = _read_text(ROOT / "static" / "admin_config" / "src" / "pages" / "hdhive.js")
+    admin_config_spa_dir = ROOT / "static" / "admin_config" / "src" / "pages"
     expected_in_forward = {
         "forward_mediahelp_username",
         "forward_mediahelp_password",
@@ -128,10 +125,38 @@ def test_config_template_keeps_forward_and_hdhive_runtime_hooks() -> None:
         "hdhiveCronGroup",
         "hdhive_checkin_cron",
     }
-    missing_forward = sorted(eid for eid in expected_in_forward if eid not in forward_js)
-    missing_hdhive = sorted(eid for eid in expected_in_hdhive if eid not in hdhive_js)
-    assert not missing_forward, f"forward.js panel missing runtime hook ids: {missing_forward}"
-    assert not missing_hdhive, f"hdhive.js panel missing runtime hook ids: {missing_hdhive}"
+    if admin_config_spa_dir.exists():
+        # 新 SPA 形态：这些 DOM ID 由 page 模块在客户端动态渲染，因此检查 panel 源码。
+        forward_js = _read_text(admin_config_spa_dir / "forward.js")
+        hdhive_js = _read_text(admin_config_spa_dir / "hdhive.js")
+        missing_forward = sorted(eid for eid in expected_in_forward if eid not in forward_js)
+        missing_hdhive = sorted(eid for eid in expected_in_hdhive if eid not in hdhive_js)
+        assert not missing_forward, f"forward.js panel missing runtime hook ids: {missing_forward}"
+        assert not missing_hdhive, f"hdhive.js panel missing runtime hook ids: {missing_hdhive}"
+        return
+
+    # 旧 monolithic 形态：ID 直接保留在模板 / config.js / hdhive_ui.js 中。
+    html = _read_text(ROOT / "templates" / "pages" / "admin_config.html")
+    config_js = _read_text(ROOT / "static" / "js" / "config.js")
+    hdhive_js = _read_text(ROOT / "static" / "js" / "hdhive_ui.js")
+
+    missing_forward = sorted(eid for eid in expected_in_forward if eid not in html and eid not in config_js)
+    missing_hdhive = sorted(eid for eid in expected_in_hdhive if eid not in html and eid not in config_js and eid not in hdhive_js)
+    assert not missing_forward, f"legacy admin_config missing forward runtime hook ids: {missing_forward}"
+    assert not missing_hdhive, f"legacy admin_config missing hdhive runtime hook ids: {missing_hdhive}"
+
+
+@pytest.mark.contract
+def test_admin_config_telegram_probe_skips_empty_token_without_network_call() -> None:
+    telegram_js = _read_text(ROOT / "static" / "admin_config" / "src" / "pages" / "telegram.js")
+
+    assert "请先填写 Telegram Bot Token" in telegram_js
+    assert "未配置 TG_BOT_TOKEN" in telegram_js
+    assert "if (!formToken)" in telegram_js
+
+    empty_guard_idx = telegram_js.index("if (!formToken)")
+    network_call_idx = telegram_js.index("await testTelegram")
+    assert empty_guard_idx < network_call_idx
 
 
 @pytest.mark.contract
@@ -211,7 +236,17 @@ def test_config_page_js_and_common_actions_drop_removed_sidebar_helpers() -> Non
 
 @pytest.mark.contract
 def test_legacy_admin_config_assets_removed() -> None:
-    # admin_config 全面迁移后，旧 monolithic 资源不应继续留在仓库。
+    admin_config_spa_dir = ROOT / "static" / "admin_config" / "src"
+
+    if not admin_config_spa_dir.exists():
+        # 旧 monolithic 形态仍是当前主干的正式面，不能把现役资源误判成遗留。
+        legacy_html = _read_text(ROOT / "templates" / "pages" / "admin_config.html")
+        assert "static_url('js/config.js')" in legacy_html
+        assert "static_url('css/admin-config.css')" in legacy_html
+        assert "static_url('css/config.css')" in legacy_html
+        return
+
+    # admin_config 完成 SPA 迁移后，旧 monolithic 资源不应继续留在仓库。
     legacy = [
         ROOT / "static" / "js" / "config.js",
         ROOT / "static" / "css" / "admin-config.css",

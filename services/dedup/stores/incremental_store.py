@@ -384,7 +384,10 @@ class IncrementalStore:
                 self._states[target] = ScanState.from_dict(state_data)
 
         except Exception as e:
-            biz.warn_once("⚠️ 加载增量扫描状态失败：已忽略损坏状态，后续扫描将继续按首次扫描处理。", exc=e)
+            biz.warn_once(
+                "⚠️ 加载增量扫描状态失败：已忽略损坏状态并继续使用内存数据。建议：请检查状态文件内容或删除后重试。",
+                exc=e,
+            )
 
     async def _save(self) -> None:
         """保存数据到文件"""
@@ -399,7 +402,10 @@ class IncrementalStore:
             await asyncio.to_thread(self._storage_path.write_text, content, encoding="utf-8")
 
         except Exception as e:
-            biz.warn_once("⚠️ 保存增量扫描状态失败：旧值保持不变，如需持久化请稍后重试。", exc=e)
+            biz.warn_once(
+                "⚠️ 保存增量扫描状态失败：本次进度仅保留在内存中，重启后可能丢失。建议：请检查目录权限或磁盘状态后重试。",
+                exc=e,
+            )
 
     def clear_cache(self) -> None:
         """清除缓存，强制下次重新加载"""

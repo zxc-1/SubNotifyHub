@@ -77,6 +77,7 @@ CONTRACT_GUARDRAIL_TESTS = (
     "tests/contract/test_hotspot_guardrails_phase2_contract.py",
     "tests/contract/test_tmdb_hotspot_scorecard_contract.py",
     "tests/contract/test_no_broad_exception_outside_boundaries.py",
+    "tests/contract/test_warn_fail_has_next_steps.py",
 )
 
 DOC_ONLY_PATTERNS = (

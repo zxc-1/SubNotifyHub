@@ -650,7 +650,7 @@ class ScanStore:
 
         if result is None:
             biz.warn(
-                "⚠️ 清理跳过：未找到扫描结果，已停止本次清理，请先重新执行扫描。",
+                "⚠️ 清理跳过：未找到扫描结果，已返回空结果。建议：请先完成一次扫描后再发起清理。",
                 事件="scan_result_not_found_for_cleanup",
                 任务ID=task_id,
             )
@@ -658,7 +658,7 @@ class ScanStore:
 
         if result.status != "completed":
             biz.warn(
-                "⚠️ 清理跳过：扫描结果尚未完成，当前任务将继续等待或请稍后重试。",
+                "⚠️ 清理跳过：扫描结果尚未完成，当前不会执行清理。建议：请等待扫描完成后重试。",
                 事件="scan_result_not_completed_for_cleanup",
                 任务ID=task_id,
                 当前状态=result.status,
@@ -667,7 +667,7 @@ class ScanStore:
 
         if not result.groups:
             biz.warn(
-                "⚠️ 清理跳过：扫描结果无分组信息，已跳过清理且不会影响后续扫描。",
+                "⚠️ 清理跳过：扫描结果无分组信息，本次无需执行清理。建议：请刷新扫描结果确认是否存在重复项。",
                 事件="scan_result_no_groups_for_cleanup",
                 任务ID=task_id,
             )
