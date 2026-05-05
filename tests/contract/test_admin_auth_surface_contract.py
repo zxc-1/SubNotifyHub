@@ -7,6 +7,7 @@ PUBLIC_ADMIN_ROUTES = {
     ("admin/routes_auth.py", "admin_login"),
     ("admin/routes_pages.py", "admin_login_page"),
     ("admin/routes_pages.py", "admin_logout_page"),
+    ("admin/routes_pages.py", "favicon_redirect"),
 }
 
 ADMIN_MOUNTED_ROUTE_FILES = [

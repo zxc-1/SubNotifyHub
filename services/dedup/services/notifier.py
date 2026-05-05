@@ -111,7 +111,7 @@ class DedupNotifier:
             if not self._chat_id:
                 self._chat_id = getattr(s, "TG_CHAT_ID", None)
         except Exception as e:
-            biz.warn_once("⚠️ 加载 Telegram 设置失败。", exc=e)
+            biz.warn_once("⚠️ 加载 Telegram 设置失败：将继续使用现有配置，未配置时通知功能将自动跳过。", exc=e)
 
     async def get_config(self) -> NotifyConfig:
         """获取通知配置
@@ -444,7 +444,7 @@ class DedupNotifier:
             biz.ok("✅ Telegram 通知发送成功")
             return True
         except Exception as e:
-            biz.fail(f"❌ Telegram 通知发送失败: {e}。", exc_info=True)
+            biz.fail(f"❌ Telegram 通知发送失败：本次消息已放弃发送，如需恢复请检查配置后重试。详情：{e}", exc_info=True)
             return False
 
     async def _load_config(self) -> None:
@@ -460,7 +460,7 @@ class DedupNotifier:
             data = json.loads(content)
             self._config = NotifyConfig.from_dict(data)
         except Exception as e:
-            biz.warn_once("⚠️ 加载通知配置失败，使用默认配置。", exc=e)
+            biz.warn_once("⚠️ 加载通知配置失败：已回退到默认配置，不影响主流程继续。", exc=e)
             self._config = NotifyConfig()
 
     async def _save_config(self, config: NotifyConfig) -> None:
@@ -473,7 +473,7 @@ class DedupNotifier:
             content = config.to_json()
             await asyncio.to_thread(self._config_path.write_text, content, encoding="utf-8")
         except Exception as e:
-            biz.warn_once("⚠️ 保存通知配置失败。", exc=e)
+            biz.warn_once("⚠️ 保存通知配置失败：旧值保持不变，如需持久化请稍后重试。", exc=e)
 
     def clear_cache(self) -> None:
         """清除缓存，强制下次重新加载"""
