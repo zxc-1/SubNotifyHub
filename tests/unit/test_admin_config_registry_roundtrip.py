@@ -84,6 +84,7 @@ def test_forward_token_frontend_is_treated_as_secret() -> None:
     assert re.search(r"fieldSecret\(\{\s*id:\s*'forward_token'", forward_js)
     assert not re.search(r"fieldInput\(\{\s*id:\s*'forward_token'", forward_js)
 
+
 def test_frontend_registry_only_exposes_public_config_fields() -> None:
     from services.admin_config.schema import DEFAULT_PUBLIC_CONFIG_FIELDS
 

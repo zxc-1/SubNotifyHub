@@ -39,9 +39,7 @@ def _db_path() -> str:
     Explicit paths outside `/data` are kept verbatim (fail-fast).
     """
     configured = _env_str("CRAWLER_DB_PATH", "/data/crawler/crawler.db")
-    resolved, used_fallback = resolve_file_with_data_fallback(
-        configured, fallback_name="crawler/crawler.db"
-    )
+    resolved, used_fallback = resolve_file_with_data_fallback(configured, fallback_name="crawler/crawler.db")
     if used_fallback:
         biz.warn_once(
             "⚠️ crawler SQLite 路径不可写：已自动回退到可写目录。",
