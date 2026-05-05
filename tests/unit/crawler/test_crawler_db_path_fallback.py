@@ -5,6 +5,7 @@ macOS dev hosts (and any host without the /data volume). The crawler config
 should detect this and fall back to a writable directory, matching the
 behaviour already implemented for `crawler_overrides.json`.
 """
+
 from __future__ import annotations
 
 import pytest
@@ -34,9 +35,7 @@ def test_db_path_falls_back_when_default_data_unwritable(monkeypatch, tmp_path):
     cfg = load_crawler_config()
 
     expected = fallback_root / "crawler/crawler.db"
-    assert cfg.db_path == str(expected), (
-        f"db_path should fall back to {expected}, got {cfg.db_path!r}"
-    )
+    assert cfg.db_path == str(expected), f"db_path should fall back to {expected}, got {cfg.db_path!r}"
 
 
 def test_db_path_keeps_explicit_path_outside_data(monkeypatch, tmp_path):
