@@ -1,0 +1,229 @@
+/* forms.css —— 字段原子（label / input / select / textarea / checkbox / segment / list-tag）
+ * 设计：玻璃边框 + accent focus 环 + 统一间距尺度
+ */
+
+.form-group {
+    display: flex; flex-direction: column;
+    gap: 6px;
+}
+.form-group[hidden] { display: none; }
+.form-group + .form-group { margin-top: 14px; }
+.form-label {
+    font-size: 12px;
+    font-weight: 600;
+    letter-spacing: 0.02em;
+    color: var(--text-strong);
+}
+.form-label .required { color: var(--state-error); margin-left: 2px; }
+.form-hint {
+    font-size: 12px;
+    color: var(--faint);
+    line-height: 1.5;
+}
+.form-error {
+    font-size: 12px;
+    color: var(--state-error);
+}
+
+.form-input, .form-select, .form-textarea {
+    width: 100%;
+    height: 38px;
+    padding: 0 12px;
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    color: var(--text);
+    font-size: 13px;
+    transition: all var(--motion-fast) var(--easing);
+}
+.form-textarea {
+    height: auto;
+    min-height: 96px;
+    padding: 10px 12px;
+    line-height: 1.55;
+    resize: vertical;
+}
+.form-input:hover, .form-select:hover, .form-textarea:hover {
+    border-color: var(--border-strong);
+}
+.form-input:focus, .form-select:focus, .form-textarea:focus {
+    outline: none;
+    border-color: var(--accent);
+    box-shadow: 0 0 0 3px rgba(255, 107, 53, 0.15);
+}
+.form-input::placeholder, .form-textarea::placeholder { color: var(--faint); }
+.form-input.input-error, .form-select.input-error, .form-textarea.input-error {
+    border-color: var(--state-error);
+    box-shadow: 0 0 0 3px rgba(239, 68, 68, 0.18);
+}
+
+.form-input[type="time"] {
+    padding-right: 8px;
+    color-scheme: dark;
+}
+:root[data-theme="light"] .form-input[type="time"] { color-scheme: light; }
+
+/* select 箭头 */
+.form-select {
+    appearance: none;
+    -webkit-appearance: none;
+    background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23b3b3b3' stroke-width='2'><path d='M6 9l6 6 6-6'/></svg>");
+    background-repeat: no-repeat;
+    background-position: right 12px center;
+    padding-right: 32px;
+}
+
+/* 双列 / 三列网格（响应式） */
+.form-grid-2 {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 14px;
+}
+.form-grid-3 {
+    display: grid;
+    grid-template-columns: 1fr 1fr 1fr;
+    gap: 14px;
+}
+@media (max-width: 720px) {
+    .form-grid-2, .form-grid-3 { grid-template-columns: 1fr; }
+}
+
+/* ============ Field Secret（密码 + 显隐切换 + 复制） ============ */
+.field-secret {
+    position: relative;
+}
+.field-secret .form-input { padding-right: 76px; }
+.field-secret-actions {
+    position: absolute;
+    right: 6px; top: 50%; transform: translateY(-50%);
+    display: flex; gap: 2px;
+}
+.field-secret-actions button {
+    width: 28px; height: 28px;
+    border-radius: 6px;
+    color: var(--muted);
+    display: inline-flex; align-items: center; justify-content: center;
+    position: relative;
+    transition: all var(--motion-fast) var(--easing);
+}
+/* 命中区扩展到 44×44 */
+.field-secret-actions button::before {
+    content: '';
+    position: absolute; inset: -8px;
+    border-radius: inherit;
+}
+.field-secret-actions button:hover {
+    background: var(--surface-1);
+    color: var(--text);
+}
+.field-secret-actions svg { width: 14px; height: 14px; }
+
+/* ============ Checkbox 行 ============ */
+.form-check {
+    display: inline-flex; align-items: center; gap: 8px;
+    cursor: pointer; user-select: none;
+    font-size: 13px;
+    color: var(--text);
+    padding: 6px 0;
+}
+.form-check input[type="checkbox"] {
+    appearance: none;
+    -webkit-appearance: none;
+    width: 16px; height: 16px;
+    background: var(--surface-2);
+    border: 1px solid var(--border-strong);
+    border-radius: 4px;
+    position: relative;
+    cursor: pointer;
+    transition: all var(--motion-fast) var(--easing);
+    flex-shrink: 0;
+}
+.form-check input[type="checkbox"]:checked {
+    background: linear-gradient(135deg, var(--accent), var(--accent2));
+    border-color: transparent;
+}
+.form-check input[type="checkbox"]:checked::after {
+    content: '';
+    position: absolute; top: 1px; left: 4px;
+    width: 5px; height: 9px;
+    border: solid #1a0e07;
+    border-width: 0 2px 2px 0;
+    transform: rotate(45deg);
+}
+.form-check-group {
+    display: flex; flex-direction: column;
+    gap: 2px;
+    padding: 8px 0;
+}
+
+/* ============ Segment（分段选择） ============ */
+.segment {
+    display: inline-flex;
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 3px;
+    gap: 2px;
+}
+.segment-item {
+    padding: 8px 14px;
+    border-radius: 7px;
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--muted);
+    cursor: pointer;
+    position: relative;
+    transition: all var(--motion-fast) var(--easing);
+}
+/* 命中区扩展到 44px 高 */
+.segment-item::before {
+    content: '';
+    position: absolute; inset: -8px 0;
+    border-radius: inherit;
+}
+.segment-item:hover { color: var(--text); }
+.segment-item.active {
+    background: var(--surface-1);
+    color: var(--text-strong);
+    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.25);
+}
+.segment input[type="radio"] { display: none; }
+
+/* ============ List Input（标签列表） ============ */
+.field-list {
+    display: flex; flex-wrap: wrap;
+    align-items: center; gap: 6px;
+    padding: 6px 8px;
+    min-height: 38px;
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    transition: all var(--motion-fast) var(--easing);
+}
+.field-list:focus-within {
+    border-color: var(--accent);
+    box-shadow: 0 0 0 3px rgba(255, 107, 53, 0.15);
+}
+.field-list-tag {
+    display: inline-flex; align-items: center; gap: 4px;
+    padding: 3px 8px;
+    background: var(--surface-1);
+    border: 1px solid var(--border-strong);
+    border-radius: 6px;
+    font-size: 12px;
+}
+.field-list-tag button {
+    color: var(--faint); padding: 0;
+    width: 14px; height: 14px;
+    display: inline-flex; align-items: center; justify-content: center;
+}
+.field-list-tag button:hover { color: var(--state-error); }
+.field-list-input {
+    flex: 1;
+    min-width: 80px;
+    height: 24px;
+    background: transparent;
+    border: none;
+    outline: none;
+    font-size: 13px;
+}

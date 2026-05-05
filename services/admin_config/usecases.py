@@ -145,6 +145,13 @@ class AdminConfigUsecase:
             return self.hdhive_merger(old_raw=old_env.get(env_key, ""), incoming=value, user=user)
         return self.value_encoder(value, env_key=env_key)
 
+    def _should_skip_masked_value(self, *, group: str, field_name: str, value: Any) -> bool:
+        if not isinstance(value, str):
+            return False
+        if "*" not in value:
+            return False
+        return self.codec.is_sensitive_field(group, field_name)
+
     def _collect_env_changes(
         self,
         *,
@@ -161,9 +168,11 @@ class AdminConfigUsecase:
             env_key = mapping.get(field_name)
             if not env_key:
                 continue
+            if self._should_skip_masked_value(group=group, field_name=field_name, value=value):
+                continue
             if isinstance(value, str):
                 value0 = value.strip()
-                if value0 and (self.inline_hint_checker(value0) or "*" in value0):
+                if value0 and self.inline_hint_checker(value0):
                     continue
 
             env_value = self._resolve_env_value(env_key=env_key, value=value, old_env=old_env, user=user)

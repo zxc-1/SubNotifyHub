@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from fastapi import Request
+from fastapi.responses import RedirectResponse
 from fastapi.testclient import TestClient
 
 from admin.routes_base import get_admin_user
@@ -45,3 +46,19 @@ def test_admin_home_redirects_unauthenticated_browser_to_login() -> None:
 
             assert response.status_code == 302, path
             assert response.headers.get("location") == "/admin/login"
+
+
+def test_login_flash_json_is_valid_inline_javascript() -> None:
+    app = create_app()
+
+    @app.get("/__test/set-login-flash")
+    async def _set_login_flash(request: Request) -> RedirectResponse:
+        request.session["flash"] = {"title": "未登录或登录已过期", "body": "请重新登录后再保存/操作。"}
+        return RedirectResponse("/admin/login")
+
+    with TestClient(app) as client:
+        response = client.get("/__test/set-login-flash")
+
+        assert response.status_code == 200
+        assert "window.__FLASH__ = {" in response.text
+        assert "&#34;" not in response.text
