@@ -11,15 +11,11 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime, timezone
-from typing import TYPE_CHECKING, List, Optional, Tuple
+from typing import Any, List, Optional, Tuple
 
 from core.suppress import suppress
 
 from ..models import MediaFile, WhitelistData, WhitelistItem
-
-if TYPE_CHECKING:
-    from ..stores import ConfigStore
-
 
 # 白名单存储键
 WHITELIST_KEY = "dedup:whitelist"
@@ -31,7 +27,7 @@ class WhitelistManager:
     管理文件和目录的白名单，保护特定文件不被清理操作影响。
     """
 
-    def __init__(self, config_store: Optional["ConfigStore"] = None) -> None:
+    def __init__(self, config_store: Optional[Any] = None) -> None:
         """初始化白名单管理器
 
         Args:
@@ -274,7 +270,7 @@ _whitelist_manager: Optional[WhitelistManager] = None
 
 
 def get_whitelist_manager(
-    config_store: Optional["ConfigStore"] = None,
+    config_store: Optional[Any] = None,
 ) -> WhitelistManager:
     """获取全局白名单管理器实例
 

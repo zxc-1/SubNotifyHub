@@ -7,6 +7,24 @@
 from __future__ import annotations
 
 from importlib import import_module
+from typing import TYPE_CHECKING
+from typing import Any as _Any
+
+if TYPE_CHECKING:
+    QualityScorer: _Any
+    get_scorer: _Any
+    DuplicateDetector: _Any
+    DetectionResult: _Any
+    get_duplicate_detector: _Any
+    SimilarityMatcher: _Any
+    SimilarMatch: _Any
+    SimilarGroup: _Any
+    get_similarity_matcher: _Any
+    _detect_resolution_from_path: _Any
+    _detect_codec_from_path: _Any
+    _detect_source_from_path: _Any
+    _detect_hdr_from_path: _Any
+    _detect_audio_from_path: _Any
 
 __all__ = [
     "QualityScorer",

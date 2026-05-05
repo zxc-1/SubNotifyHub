@@ -10,14 +10,23 @@ from __future__ import annotations
 import asyncio
 import uuid
 from dataclasses import asdict, dataclass
-from datetime import datetime, timedelta
-from typing import Any, Callable, Dict, List, Literal, Optional
+from datetime import datetime, timedelta, timezone
+from typing import Any, Callable, Dict, Literal, Optional
+
+from croniter import CroniterBadCronError, croniter
 
 from core.logging import get_biz_logger
+from core.suppress import suppress
 from core.task_registry import create_task_logged
 from core.time_utils import parse_iso_datetime_utc
+from services.dedup.services.errors import ConfigPersistenceError
 
 biz = get_biz_logger(__name__)
+
+# Batch 9 / H1b: ConfigStore KV 键
+_SCHEDULE_STATE_KEY = "schedule_state"
+_SCHEDULE_CONFIG_KEY = "schedule_config"
+_SCHEDULE_STATUS_KEY = "schedule_status"
 
 
 def _scheduler_now() -> datetime:
@@ -70,100 +79,47 @@ class ScheduleStatus:
 
 
 class CronParser:
-    """简单的 Cron 表达式解析器
+    """Cron 表达式解析器 (基于 croniter, 强制 5 字段标准 cron 语义)
 
-    支持标准 5 字段格式：分 时 日 月 周
-    支持的语法：
-    - 数字：0-59
-    - 星号：* 表示任意值
-    - 逗号：1,2,3 表示多个值
-    - 连字符：1-5 表示范围
-    - 斜杠：*/5 表示步进
+    业务约束：
+    - 严格 5 字段格式: 分 时 日 月 周 (croniter 默认接受 6/7 字段, 这里拒绝以保持
+      与前端 ``static/admin_dedup/src/utils/cron.js`` 的契约对齐)
+    - weekday 范围 0-6 (0=周日, 6=周六; croniter 接受 7=周日, 这里拒绝)
+    - 其余字段范围由 croniter 校验 (minute 0-59, hour 0-23, day 1-31, month 1-12)
     """
 
-    FIELD_RANGES = [
-        (0, 59),  # 分钟
-        (0, 23),  # 小时
-        (1, 31),  # 日
-        (1, 12),  # 月
-        (0, 6),  # 周（0=周日）
-    ]
-
-    @classmethod
-    def parse(cls, expression: str) -> Optional[List[set]]:
-        """解析 cron 表达式
-
-        Args:
-            expression: cron 表达式
-
-        Returns:
-            5 个集合的列表，每个集合包含该字段的有效值
-            解析失败返回 None
-        """
-        if not expression:
-            return None
-
+    @staticmethod
+    def _validate_strict_fields(expression: str) -> bool:
+        """字段数和 weekday 上限的业务约束校验 (croniter 之外的额外限制)。"""
+        if not expression or not isinstance(expression, str):
+            return False
         parts = expression.strip().split()
         if len(parts) != 5:
-            return None
-
-        result = []
-        for i, part in enumerate(parts):
-            min_val, max_val = cls.FIELD_RANGES[i]
-            values = cls._parse_field(part, min_val, max_val)
-            if values is None:
-                return None
-            result.append(values)
-
-        return result
-
-    @classmethod
-    def _parse_field(cls, field: str, min_val: int, max_val: int) -> Optional[set]:
-        """解析单个字段"""
-        values = set()
-
-        for part in field.split(","):
-            # 处理步进
-            step = 1
-            if "/" in part:
-                part, step_str = part.split("/", 1)
+            return False
+        # weekday 字段拒绝 7 (croniter 接受 7=周日, 我们要求 0-6)
+        weekday = parts[4]
+        for token in weekday.replace(",", " ").split():
+            body = token.split("/", 1)[0]  # 去掉步进部分
+            if body in ("*", ""):
+                continue
+            for piece in body.split("-"):
                 try:
-                    step = int(step_str)
-                    if step < 1:
-                        return None
+                    if int(piece) > 6:
+                        return False
                 except ValueError:
-                    return None
-
-            # 处理范围或星号
-            if part == "*":
-                start, end = min_val, max_val
-            elif "-" in part:
-                try:
-                    start_str, end_str = part.split("-", 1)
-                    start, end = int(start_str), int(end_str)
-                    if start < min_val or end > max_val or start > end:
-                        return None
-                except ValueError:
-                    return None
-            else:
-                try:
-                    val = int(part)
-                    if val < min_val or val > max_val:
-                        return None
-                    start, end = val, val
-                except ValueError:
-                    return None
-
-            # 添加值
-            for v in range(start, end + 1, step):
-                values.add(v)
-
-        return values if values else None
+                    return False
+        return True
 
     @classmethod
     def is_valid(cls, expression: str) -> bool:
         """检查 cron 表达式是否有效"""
-        return cls.parse(expression) is not None
+        if not cls._validate_strict_fields(expression):
+            return False
+        try:
+            croniter(expression)
+            return True
+        except (CroniterBadCronError, ValueError, KeyError):
+            return False
 
     @classmethod
     def get_next_run_time(
@@ -175,56 +131,29 @@ class CronParser:
 
         Args:
             expression: cron 表达式
-            from_time: 起始时间（默认当前时间）
+            from_time: 起始时间（默认当前时间, 本地 naive）
 
         Returns:
-            下次执行时间，无效表达式返回 None
+            下次执行时间, 无效表达式返回 None
         """
-        parsed = cls.parse(expression)
-        if parsed is None:
+        if not cls.is_valid(expression):
             return None
-
-        minutes, hours, days, months, weekdays = parsed
-
         if from_time is None:
             from_time = _scheduler_now()
-
-        # 从下一分钟开始搜索
-        current = from_time.replace(second=0, microsecond=0) + timedelta(minutes=1)
-
-        # 最多搜索一年
-        max_iterations = 366 * 24 * 60
-        for _ in range(max_iterations):
-            # Python weekday: 0=周一, cron weekday: 0=周日
-            cron_weekday = (current.weekday() + 1) % 7
-
-            if current.minute in minutes and current.hour in hours and current.day in days and current.month in months and cron_weekday in weekdays:
-                return current
-            current += timedelta(minutes=1)
-
-        return None
+        try:
+            return croniter(expression, from_time).get_next(datetime)
+        except (CroniterBadCronError, ValueError):
+            return None
 
     @classmethod
     def matches(cls, expression: str, dt: datetime) -> bool:
-        """检查时间是否匹配 cron 表达式
-
-        Args:
-            expression: cron 表达式
-            dt: 要检查的时间
-
-        Returns:
-            是否匹配
-        """
-        parsed = cls.parse(expression)
-        if parsed is None:
+        """检查给定时间是否匹配 cron 表达式"""
+        if not cls.is_valid(expression):
             return False
-
-        minutes, hours, days, months, weekdays = parsed
-
-        # Python weekday: 0=周一, cron weekday: 0=周日
-        cron_weekday = (dt.weekday() + 1) % 7
-
-        return dt.minute in minutes and dt.hour in hours and dt.day in days and dt.month in months and cron_weekday in weekdays
+        try:
+            return bool(croniter.match(expression, dt))
+        except (CroniterBadCronError, ValueError):
+            return False
 
 
 class DedupScheduler:
@@ -244,6 +173,7 @@ class DedupScheduler:
         scan_callback: Optional[Callable[..., Any]] = None,
         clean_callback: Optional[Callable[..., Any]] = None,
         notify_callback: Optional[Callable[..., Any]] = None,
+        config_store: Any = None,
     ):
         """初始化调度器
 
@@ -251,35 +181,107 @@ class DedupScheduler:
             scan_callback: 扫描回调函数
             clean_callback: 清理回调函数
             notify_callback: 通知回调函数
+            config_store: 持久化后端 (Batch 9 / H1b); 实现
+                ``get_json(key) -> dict | None`` 与 ``set_json(key, dict)``。
+                为空时仅使用内存态 (典型场景: 单测或回退模式)。
         """
         self._scan_callback = scan_callback
         self._clean_callback = clean_callback
         self._notify_callback = notify_callback
+        self._config_store = config_store
 
         self._running_task: Optional[asyncio.Task] = None
         self._config = ScheduleConfig()
         self._status = ScheduleStatus()
+        self._loaded = False  # ConfigStore 是否已 lazy 读过一次
         self._scheduler_task: Optional[asyncio.Task] = None
         self._stop_event = asyncio.Event()
 
-    def get_config(self) -> ScheduleConfig:
-        """获取当前配置"""
+    async def _load_from_store(self) -> None:
+        """从 ConfigStore 加载 config + status (仅首次 get_config/get_status 时调用)。
+
+        优先读取 Batch E 单文档 ``schedule_state``；不存在时兼容读取 Batch 9
+        的 ``schedule_config`` / ``schedule_status`` 双 key 并迁移回单文档。
+        """
+        if self._loaded or not self._config_store:
+            self._loaded = True
+            return
+        loaded_legacy = False
+        try:
+            state_data = await self._config_store.get_json(_SCHEDULE_STATE_KEY)
+            if state_data:
+                cfg_data = state_data.get("config")
+                status_data = state_data.get("status")
+                if isinstance(cfg_data, dict):
+                    self._config = ScheduleConfig.from_dict(cfg_data)
+                    self._status.enabled = self._config.enabled
+                if isinstance(status_data, dict):
+                    self._status = ScheduleStatus.from_dict(status_data)
+                self._loaded = True
+                return
+        except Exception as exc:
+            suppress(site="services/dedup/scheduler:_load_state", exc=exc, fallback=None)
+
+        try:
+            cfg_data = await self._config_store.get_json(_SCHEDULE_CONFIG_KEY)
+            if cfg_data:
+                self._config = ScheduleConfig.from_dict(cfg_data)
+                self._status.enabled = self._config.enabled
+                loaded_legacy = True
+        except Exception as exc:
+            suppress(site="services/dedup/scheduler:_load_legacy_config", exc=exc, fallback=None)
+        try:
+            status_data = await self._config_store.get_json(_SCHEDULE_STATUS_KEY)
+            if status_data:
+                self._status = ScheduleStatus.from_dict(status_data)
+                loaded_legacy = True
+        except Exception as exc:
+            suppress(site="services/dedup/scheduler:_load_legacy_status", exc=exc, fallback=None)
+        self._loaded = True
+        if loaded_legacy:
+            try:
+                await self._persist_state()
+            except ConfigPersistenceError:
+                pass
+
+    def _state_payload(self) -> Dict[str, Any]:
+        return {
+            "version": 1,
+            "config": self._config.to_dict(),
+            "status": self._status.to_dict(),
+            "updated_at": datetime.now(timezone.utc).isoformat(),
+        }
+
+    async def _persist_state(self) -> None:
+        """持久化当前 ScheduleConfig + ScheduleStatus 到单个 ConfigStore key."""
+        if not self._config_store:
+            return
+        try:
+            await self._config_store.set_json(_SCHEDULE_STATE_KEY, self._state_payload())
+        except Exception as exc:
+            suppress(site="services/dedup/scheduler:_persist_state", exc=exc, fallback=None)
+            raise ConfigPersistenceError("schedule state was not persisted") from exc
+
+    async def get_config(self) -> ScheduleConfig:
+        """获取当前配置 (首次调用会从 ConfigStore lazy 加载)。"""
+        await self._load_from_store()
         return self._config
 
-    def get_status(self) -> ScheduleStatus:
-        """获取当前状态"""
+    async def get_status(self) -> ScheduleStatus:
+        """获取当前状态 (首次调用会从 ConfigStore lazy 加载)。"""
+        await self._load_from_store()
         # 更新下次执行时间
         self._update_next_run_time()
         return self._status
 
-    def update_config(self, config: ScheduleConfig) -> bool:
+    async def update_config(self, config: ScheduleConfig) -> bool:
         """更新配置
 
         Args:
             config: 新配置
 
         Returns:
-            是否成功
+            是否成功 (cron / interval 校验通过)
         """
         # 验证 cron 表达式
         if config.schedule_type == "cron" and config.cron_expression:
@@ -290,11 +292,30 @@ class DedupScheduler:
         if config.schedule_type == "interval" and config.interval_hours < 1:
             return False
 
+        old_loaded = self._loaded
+        old_config = self._config
+        old_status = ScheduleStatus.from_dict(self._status.to_dict())
+
+        # 内存态临时更新, 便于复用 next_run_time 计算；持久化失败会回滚。
+        self._loaded = True
         self._config = config
         self._status.enabled = config.enabled
 
         # 更新下次执行时间
         self._update_next_run_time()
+
+        try:
+            await self._persist_state()
+        except ConfigPersistenceError:
+            self._loaded = old_loaded
+            self._config = old_config
+            self._status = old_status
+            raise
+
+        if config.enabled:
+            self._start_scheduler()
+        else:
+            self._stop_scheduler()
 
         return True
 
@@ -431,6 +452,13 @@ class DedupScheduler:
             self._status.last_run_result = result
             self._update_next_run_time()
 
+            # 持久化状态变更 (Batch 9 / H1b): 进程重启后 last_run_time/total_runs 等
+            # 计数器仍可恢复, 避免间隔模式重启即立刻补跑。
+            try:
+                await self._persist_state()
+            except ConfigPersistenceError:
+                pass
+
             # 发送通知
             if self._config.notify_on_complete and self._notify_callback:
                 try:
@@ -447,6 +475,7 @@ class DedupScheduler:
         Returns:
             任务 ID，如果正在运行返回 None
         """
+        await self._load_from_store()
         if self._status.running:
             return None
 
@@ -462,6 +491,7 @@ class DedupScheduler:
 
     async def start(self) -> None:
         """启动调度器（如果已启用）"""
+        await self._load_from_store()
         if self._config.enabled:
             self._start_scheduler()
 
@@ -496,12 +526,32 @@ def get_scheduler(
     clean_callback: Optional[Callable[..., Any]] = None,
     notify_callback: Optional[Callable[..., Any]] = None,
 ) -> DedupScheduler:
-    """获取全局调度器实例"""
+    """获取全局调度器实例。
+
+    自动注入 :class:`ConfigStore` 作为持久化后端 (Batch 9 / H1b), 使
+    ``ScheduleConfig`` 与 ``ScheduleStatus`` 在进程重启后仍可恢复。
+    与 :func:`get_ingest_monitor` 一致, ConfigStore 初始化失败时回退为
+    内存模式, 不影响调度本身。
+    """
     global _scheduler
     if _scheduler is None:
+        try:
+            from ..stores.config_store import get_config_store
+
+            config_store = get_config_store()
+        except Exception:
+            # 回退到无持久化模式 (典型场景: 测试 / ConfigStore 初始化失败)
+            config_store = None
         _scheduler = DedupScheduler(
             scan_callback=scan_callback,
             clean_callback=clean_callback,
             notify_callback=notify_callback,
+            config_store=config_store,
         )
     return _scheduler
+
+
+def reset_scheduler() -> None:
+    """重置单例 (仅用于测试)。"""
+    global _scheduler
+    _scheduler = None

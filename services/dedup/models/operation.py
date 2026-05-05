@@ -116,6 +116,7 @@ class UndoResult:
     restored_count: int = 0  # 恢复的文件数
     failed_count: int = 0  # 失败的文件数
     error_message: str = ""
+    error_code: str = ""  # 错误码: "not_found" | "already_undone" | "not_undoable" | "partial_failure" | ""
 
     def to_dict(self) -> dict:
         return {
@@ -124,6 +125,7 @@ class UndoResult:
             "restored_count": self.restored_count,
             "failed_count": self.failed_count,
             "error_message": self.error_message,
+            "error_code": self.error_code,
         }
 
     @classmethod
@@ -134,6 +136,7 @@ class UndoResult:
             restored_count=d.get("restored_count", 0),
             failed_count=d.get("failed_count", 0),
             error_message=d.get("error_message", ""),
+            error_code=d.get("error_code", ""),
         )
 
     def to_json(self) -> str:

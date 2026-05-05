@@ -66,6 +66,7 @@ class BatchCleanRequest:
     action: str = "move"  # move, trash, delete
     target_dir: Optional[str] = None
     dry_run: bool = False
+    task_id: Optional[str] = None
 
 
 @dataclass
@@ -335,6 +336,7 @@ class BatchOpsService:
             file_ids=request.file_ids,
             action=request.action,
             target_dir=request.target_dir,
+            task_id=request.task_id,
         )
 
         if request.dry_run:

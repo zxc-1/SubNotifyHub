@@ -12,6 +12,10 @@ class _FakeAPIRouter:
         self.prefix = prefix
         self.tags = tags or []
         self.included: list[object] = []
+        # Batch 8 (M1) 之后, ``_build_router`` 会迭代 ``combined_router.routes``
+        # 给每条路由换成 ``DedupAPIRoute``。这里 fake router 不持有任何 APIRoute,
+        # 留空列表即可让循环体 no-op, 不破坏对 ``include_router`` 顺序的断言。
+        self.routes: list[object] = []
 
     def include_router(self, router: object) -> None:
         self.included.append(router)
@@ -42,12 +46,30 @@ def test_dedup_api_package_follows_live_exports(monkeypatch) -> None:
     fastapi = ModuleType("fastapi")
     fastapi.APIRouter = _FakeAPIRouter
 
+    # ``__init__.py`` 顶层导入 ``fastapi.routing.APIRoute`` 和 ``starlette.routing.request_response``
+    # 用于 Batch 8 的 DedupAPIRoute 重挂。test 用最小 stub 满足导入即可,
+    # 真正的子类替换走 ``_FakeAPIRouter.routes`` 空列表 no-op。
+    fastapi_routing = ModuleType("fastapi.routing")
+    fastapi_routing.APIRoute = type("APIRoute", (), {})
+    fastapi.routing = fastapi_routing  # type: ignore[attr-defined]
+
+    starlette_pkg = ModuleType("starlette")
+    starlette_pkg.__path__ = []  # type: ignore[attr-defined]
+    starlette_routing = ModuleType("starlette.routing")
+    starlette_routing.request_response = lambda handler: handler
+
     base = ModuleType("services.dedup.api.base")
     base._error_response = object()
     base._success_response = object()
     base.get_admin_user = object()
     base.log_fetch = object()
     base.logger = object()
+
+    # ``_build_router`` 在合并子路由后从 ``services.dedup.api._exceptions``
+    # 拉 ``DedupAPIRoute`` 做 isinstance 检查; fake router.routes 为空, 检查
+    # 走不到, 但 import 必须能成功。
+    exceptions_module = ModuleType("services.dedup.api._exceptions")
+    exceptions_module.DedupAPIRoute = type("DedupAPIRoute", (), {})
 
     route_modules: dict[str, ModuleType] = {}
     route_names = [
@@ -75,10 +97,14 @@ def test_dedup_api_package_follows_live_exports(monkeypatch) -> None:
 
     extra = {
         "fastapi": fastapi,
+        "fastapi.routing": fastapi_routing,
+        "starlette": starlette_pkg,
+        "starlette.routing": starlette_routing,
         "services": services_pkg,
         "services.dedup": dedup_pkg,
         "services.dedup.api": api_pkg,
         "services.dedup.api.base": base,
+        "services.dedup.api._exceptions": exceptions_module,
     }
     for route_name, route_module in route_modules.items():
         extra[f"services.dedup.api.{route_name}"] = route_module
@@ -103,3 +129,29 @@ def test_dedup_api_package_source_does_not_keep_static_re_exports() -> None:
     source = API_INIT.read_text(encoding="utf-8")
     assert "from .base import _error_response, _success_response, get_admin_user, log_fetch, logger" not in source
     assert "from .batch import router as batch_router" not in source
+
+
+def test_dedup_api_package_rebuilds_route_app_after_dedup_route_rebind(monkeypatch) -> None:
+    """改挂 ``DedupAPIRoute`` 后必须重建 route.app, 否则旧 handler 仍在生效。"""
+
+    from fastapi.routing import APIRoute
+
+    import services.dedup.api as api_module
+    from services.dedup.api._exceptions import DedupAPIRoute
+
+    async def endpoint():
+        return {"ok": True}
+
+    fake_route = APIRoute("/probe", endpoint=endpoint, methods=["GET"])
+    old_app = fake_route.app
+    fake_router = _FakeAPIRouter(prefix="/api/dedup", tags=["dedup"])
+    fake_router.routes = [fake_route]
+
+    monkeypatch.setattr(api_module, "APIRouter", lambda *args, **kwargs: fake_router)
+    monkeypatch.setattr(api_module, "_ROUTE_MODULES", [])
+
+    rebuilt = api_module._build_router()
+
+    assert rebuilt is fake_router
+    assert isinstance(fake_route, DedupAPIRoute)
+    assert fake_route.app is not old_app

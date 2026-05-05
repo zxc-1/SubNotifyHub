@@ -10,7 +10,7 @@ from __future__ import annotations
 import uuid
 from dataclasses import dataclass
 from datetime import datetime, timezone
-from typing import Any, Callable, Dict, List, Literal, Optional
+from typing import Any, Callable, Dict, List, Literal, Optional, cast
 
 from core.suppress import suppress
 from services.dedup.models import (
@@ -19,6 +19,7 @@ from services.dedup.models import (
     MonitorConfig,
     MonitorLog,
 )
+from services.dedup.services.errors import ConfigPersistenceError
 
 
 @dataclass
@@ -58,6 +59,7 @@ class IngestMonitor:
         scorer: Any = None,
         config_store: Any = None,
         notifier: Any = None,
+        log_store: Any = None,
     ):
         """初始化入库监控服务
 
@@ -65,15 +67,22 @@ class IngestMonitor:
             scorer: 质量评分器（可选）
             config_store: 配置存储（可选）
             notifier: 通知服务（可选）
+            log_store: 监控日志 SQLite 存储（可选, Batch 5/H1c）。
+                注入后, ``_logs`` 与 ``_known_files`` 的所有写入都会同步持久化;
+                进程重启后, 首次访问会通过 :meth:`_ensure_loaded` 暖启动内存缓存。
+                未注入时退化为纯内存模式, 与历史行为完全一致。
         """
         self._scorer = scorer
         self._config_store = config_store
         self._notifier = notifier
+        self._log_store = log_store
 
-        # 内存存储
+        # 内存存储 (热缓存; 持久化由 _log_store 负责)
         self._config = MonitorConfig()
         self._logs: List[MonitorLog] = []
         self._known_files: Dict[str, MediaFile] = {}  # media_id -> file
+        # 第一次访问监控日志/已知文件时, 从 log_store 暖启动内存缓存的标志位。
+        self._loaded_from_store: bool = False
 
         # 回调函数
         self._on_duplicate_detected: Optional[Callable[[DuplicateMatch], None]] = None
@@ -86,7 +95,7 @@ class IngestMonitor:
         """
         if self._config_store:
             try:
-                data = await self._config_store.get("monitor_config")
+                data = await self._config_store.get_json("monitor_config")
                 if data:
                     self._config = MonitorConfig.from_dict(data)
             except Exception as exc:
@@ -99,12 +108,59 @@ class IngestMonitor:
         Args:
             config: 新的监控配置
         """
-        self._config = config
         if self._config_store:
             try:
-                await self._config_store.set("monitor_config", config.to_dict())
+                await self._config_store.set_json("monitor_config", config.to_dict())
             except Exception as exc:
                 suppress(site="services/dedup/ingest_monitor:update_config", exc=exc, fallback=None)
+                raise ConfigPersistenceError("monitor config was not persisted") from exc
+        self._config = config
+
+    async def _ensure_loaded(self) -> None:
+        """首次访问监控日志 / known_files 时, 从 log_store 暖启动内存缓存。
+
+        仅在 ``self._log_store`` 存在时生效; store 故障会被
+        ``suppress`` 吃掉, 让流程降级为纯内存。重复调用 idempotent。
+        """
+        if self._log_store is None or self._loaded_from_store:
+            return
+        try:
+            logs = await self._log_store.list_logs(limit=1000)
+            # list_logs 返回 timestamp DESC；内存区原本是追加顺序 (oldest first)
+            self._logs = list(reversed(logs))
+        except Exception as exc:
+            suppress(site="services/dedup/ingest_monitor:load_logs", exc=exc, fallback=None)
+        try:
+            files = await self._log_store.list_known_files()
+            for f in files:
+                if f.media_id:
+                    self._known_files[f.media_id] = f
+        except Exception as exc:
+            suppress(site="services/dedup/ingest_monitor:load_known_files", exc=exc, fallback=None)
+        # 无论成功与否都标记为已加载, 避免下一次访问反复请求 store。
+        self._loaded_from_store = True
+
+    async def _persist_known_file(self, file: MediaFile) -> None:
+        """在 ``_known_files`` 有变动时同步落库。store 为 None 时是 no-op。"""
+        if self._log_store is None or not file.media_id:
+            return
+        try:
+            await self._log_store.set_known_file(file)
+        except Exception as exc:
+            suppress(site="services/dedup/ingest_monitor:persist_known_file", exc=exc, fallback=None)
+
+    async def _persist_log(self, log: MonitorLog) -> None:
+        """将 :class:`MonitorLog` 写入 / 更新到 ``log_store`` (UPSERT)。
+
+        作为补充路径, 本函数不会修改内存状态 —— 由调用方负责先更新
+        ``self._logs``, 再调用本方法同步落库。
+        """
+        if self._log_store is None:
+            return
+        try:
+            await self._log_store.add_log(log)
+        except Exception as exc:
+            suppress(site="services/dedup/ingest_monitor:persist_log", exc=exc, fallback=None)
 
     async def on_media_added(self, event: Dict[str, Any]) -> Optional[DuplicateMatch]:
         """处理 Emby 媒体添加事件
@@ -120,6 +176,8 @@ class IngestMonitor:
         if not self._config.enabled:
             return None
 
+        await self._ensure_loaded()
+
         # 从事件中提取文件信息
         file = self._extract_file_from_event(event)
         if not file:
@@ -131,6 +189,7 @@ class IngestMonitor:
             # 记录为新文件
             if file.media_id:
                 self._known_files[file.media_id] = file
+                await self._persist_known_file(file)
             return None
 
         # 记录日志
@@ -212,6 +271,7 @@ class IngestMonitor:
         if not existing:
             # 记录新文件
             self._known_files[media_id] = file
+            await self._persist_known_file(file)
             return None
 
         # 计算评分
@@ -270,6 +330,7 @@ class IngestMonitor:
         Returns:
             监控日志列表（按时间倒序）
         """
+        await self._ensure_loaded()
         # 按时间倒序排序
         sorted_logs = sorted(
             self._logs,
@@ -292,8 +353,10 @@ class IngestMonitor:
             result="detected",
         )
         self._logs.append(log)
+        await self._persist_log(log)
 
-        # 限制日志数量
+        # 限制日志数量。注意: 持久化依然由 ``log_store.prune_old`` 负责保留 30 天,
+        # 这里仅调整内存热缓存以控制进程内存。
         if len(self._logs) > 1000:
             self._logs = self._logs[-500:]
 
@@ -309,27 +372,34 @@ class IngestMonitor:
             if match.new_score > match.existing_score:
                 # 新版本更好，替换旧版本
                 self._known_files[match.new_file.media_id] = match.new_file
-                self._update_log_result(match, "merged")
+                await self._persist_known_file(match.new_file)
+                await self._update_log_result(match, "merged")
             else:
                 # 旧版本更好，忽略新版本
-                self._update_log_result(match, "kept_existing")
+                await self._update_log_result(match, "kept_existing")
         elif strategy == "keep_best":
             # 保留最佳版本
             if match.new_score > match.existing_score:
                 self._known_files[match.new_file.media_id] = match.new_file
-                self._update_log_result(match, "kept_new")
+                await self._persist_known_file(match.new_file)
+                await self._update_log_result(match, "kept_new")
             else:
-                self._update_log_result(match, "kept_existing")
+                await self._update_log_result(match, "kept_existing")
         elif strategy == "pending":
             # 加入待确认队列
-            self._update_log_result(match, "pending")
+            await self._update_log_result(match, "pending")
 
-    def _update_log_result(self, match: DuplicateMatch, result: str) -> None:
-        """更新日志结果"""
+    async def _update_log_result(
+        self,
+        match: DuplicateMatch,
+        result: Literal["merged", "kept_new", "kept_existing", "pending"],
+    ) -> None:
+        """更新日志结果 (内存 + log_store 同步)"""
         for log in reversed(self._logs):
             if log.file_path == match.new_file.path:
                 log.result = result
                 log.action_taken = result
+                await self._persist_log(log)
                 break
 
     async def _notify_duplicate(self, match: DuplicateMatch) -> None:
@@ -350,17 +420,45 @@ class IngestMonitor:
         self._on_duplicate_detected = callback
 
     def add_known_file(self, file: MediaFile) -> None:
-        """添加已知文件（用于初始化）"""
+        """添加已知文件（用于初始化）
+
+        同步 API: 为保持向后兼容, 不发起 await。如需持久化,
+        请使用 :meth:`add_known_file_async`。
+        """
         if file.media_id:
             self._known_files[file.media_id] = file
 
+    async def add_known_file_async(self, file: MediaFile) -> None:
+        """同 add_known_file, 但允许 store 同步。在需要持久化的路径中使用。"""
+        if file.media_id:
+            self._known_files[file.media_id] = file
+            await self._persist_known_file(file)
+
     def clear_known_files(self) -> None:
-        """清除已知文件缓存"""
+        """清除已知文件缓存 (内存级)。如需清库调用 :meth:`clear_known_files_async`。"""
         self._known_files.clear()
 
+    async def clear_known_files_async(self) -> None:
+        """清除已知文件 (内存 + log_store 同步)。"""
+        self._known_files.clear()
+        if self._log_store is not None:
+            try:
+                await self._log_store.clear_known_files()
+            except Exception as exc:
+                suppress(site="services/dedup/ingest_monitor:clear_known_files", exc=exc, fallback=None)
+
     def clear_logs(self) -> None:
-        """清除日志"""
+        """清除日志 (内存级)。如需清库调用 :meth:`clear_logs_async`。"""
         self._logs.clear()
+
+    async def clear_logs_async(self) -> None:
+        """清除日志 (内存 + log_store 同步)。"""
+        self._logs.clear()
+        if self._log_store is not None:
+            try:
+                await self._log_store.clear_logs()
+            except Exception as exc:
+                suppress(site="services/dedup/ingest_monitor:clear_logs", exc=exc, fallback=None)
 
     # =========================================================================
     # 单条记录处理方法 (Requirement 24)
@@ -382,6 +480,7 @@ class IngestMonitor:
         Returns:
             监控日志，如果不存在则返回 None
         """
+        await self._ensure_loaded()
         return self._find_log_by_id(log_id)
 
     async def merge_versions(self, log_id: str) -> LogActionResult:
@@ -395,6 +494,7 @@ class IngestMonitor:
         Returns:
             操作结果
         """
+        await self._ensure_loaded()
         log = self._find_log_by_id(log_id)
         if not log:
             return LogActionResult(
@@ -410,6 +510,7 @@ class IngestMonitor:
         # 更新日志状态
         log.result = "merged"
         log.action_taken = "merge_versions"
+        await self._persist_log(log)
 
         return LogActionResult(
             success=True,
@@ -432,6 +533,7 @@ class IngestMonitor:
         Returns:
             操作结果
         """
+        await self._ensure_loaded()
         log = self._find_log_by_id(log_id)
         if not log:
             return LogActionResult(
@@ -454,10 +556,12 @@ class IngestMonitor:
                 media_id=log.media_id,
             )
             self._known_files[log.media_id] = new_file
+            await self._persist_known_file(new_file)
 
         # 更新日志状态
         log.result = "kept_new"
         log.action_taken = "keep_new"
+        await self._persist_log(log)
 
         return LogActionResult(
             success=True,
@@ -480,6 +584,7 @@ class IngestMonitor:
         Returns:
             操作结果
         """
+        await self._ensure_loaded()
         log = self._find_log_by_id(log_id)
         if not log:
             return LogActionResult(
@@ -495,6 +600,7 @@ class IngestMonitor:
         # 更新日志状态
         log.result = "kept_existing"
         log.action_taken = "keep_old"
+        await self._persist_log(log)
 
         return LogActionResult(
             success=True,
@@ -517,6 +623,7 @@ class IngestMonitor:
         Returns:
             操作结果
         """
+        await self._ensure_loaded()
         log = self._find_log_by_id(log_id)
         if not log:
             return LogActionResult(
@@ -531,6 +638,7 @@ class IngestMonitor:
         # 忽略：只更新状态
         log.result = "ignored"
         log.action_taken = "ignore"
+        await self._persist_log(log)
 
         return LogActionResult(
             success=True,
@@ -609,6 +717,7 @@ class IngestMonitor:
         Returns:
             待处理的监控日志列表（按时间倒序）
         """
+        await self._ensure_loaded()
         pending_logs = [log for log in self._logs if log.result in ("detected", "pending")]
         # 按时间倒序排序
         sorted_logs = sorted(
@@ -624,8 +733,37 @@ _ingest_monitor: Optional[IngestMonitor] = None
 
 
 def get_ingest_monitor() -> IngestMonitor:
-    """获取入库监控服务单例"""
+    """获取入库监控服务单例
+
+    自动注入:
+    - :class:`ConfigStore`: 让 :class:`MonitorConfig` 跨重启可恢复 (Batch 9 / H1b);
+    - :class:`MonitorLogStore` (Batch 5 / H1c): 让 ``_logs`` 与 ``_known_files``
+      跨重启不丢失, 修复进程崩溃后重复告警 / 同一文件被误认为“新”的 bug。
+
+    任何一个 store 初始化失败都会被吃掉, 让 IngestMonitor 降级为纯内存模式,
+    保证测试环境 / aiosqlite 缺失场景不会阻断服务启动。
+    """
     global _ingest_monitor
     if _ingest_monitor is None:
-        _ingest_monitor = IngestMonitor()
-    return _ingest_monitor
+        try:
+            from ..stores.config_store import get_config_store
+
+            config_store = get_config_store()
+        except Exception:
+            # 回退到无持久化模式 (典型场景: 测试环境或 ConfigStore 初始化失败)
+            config_store = None
+        try:
+            from ..stores.monitor_log_store import get_monitor_log_store
+
+            log_store = get_monitor_log_store()
+        except Exception:
+            # 回退到纯内存 (典型场景: aiosqlite 未安装 / DB 目录不可写)
+            log_store = None
+        _ingest_monitor = IngestMonitor(config_store=config_store, log_store=log_store)
+    return cast(IngestMonitor, _ingest_monitor)
+
+
+def reset_ingest_monitor() -> None:
+    """重置单例 (仅用于测试)"""
+    global _ingest_monitor
+    _ingest_monitor = None

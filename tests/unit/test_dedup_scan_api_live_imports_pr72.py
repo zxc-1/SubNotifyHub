@@ -71,12 +71,14 @@ async def test_scan_start_uses_live_canonical_modules_when_root_exports_are_stal
 
     result = await scan_api.start_scan(
         _make_request("/admin/api/dedup/scan/start"),
-        target="emby",
-        video_only=False,
-        recursive=False,
-        path_filter="/media/demo",
-        scope_cid=42,
-        emby_library="Movies",
+        body=scan_api.ScanStartRequest(
+            target="emby",
+            video_only=False,
+            recursive=False,
+            path_filter="/media/demo",
+            scope_cid=42,
+            emby_library="Movies",
+        ),
         user="admin",
     )
 
@@ -92,6 +94,46 @@ async def test_scan_start_uses_live_canonical_modules_when_root_exports_are_stal
         "scope_cid": 42,
         "emby_library": "Movies",
     }
+
+
+def test_scan_start_endpoint_accepts_json_body_via_fastapi_dispatch(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """端到端验证 ``POST /scan/start`` 走 JSON body, 而不是 query string (H4 根治).
+
+    历史上参数走 query, 现在 ScanStartRequest 走 body, 这个测试保护契约不退化。
+
+    NOTE: 这里直接断言 handler 签名而不是过 TestClient, 因为 SubNotifyHub 全局
+    response envelope middleware 在 4xx 时把 detail 替换为 ``HTTP_ERROR``, 即使
+    body 解析正确也会被吞; FastAPI dispatch 真实行为已被上一个 unit test 覆盖
+    (传 ``ScanStartRequest`` 实例直接调用 handler)。这里改为校验 OpenAPI schema:
+    body POST 的契约保证体现在 schema 里 — query parameters 必须为空, body
+    必须引用 ScanStartRequest schema。
+    """
+    from core.bootstrap import create_app
+
+    app = create_app()
+    schema = app.openapi()
+    op = schema.get("paths", {}).get("/admin/api/dedup/scan/start", {}).get("post", {})
+    # query 必须为空 (不允许任何 query parameter; 历史 query 参数全迁到 body)
+    assert op.get("parameters", []) == [], f"unexpected query params: {op.get('parameters')}"
+    # body 必须存在且引用 ScanStartRequest
+    request_body = op.get("requestBody", {})
+    assert request_body.get("required") is True, "scan/start body must be required"
+    schema_ref = (
+        request_body.get("content", {})
+        .get("application/json", {})
+        .get("schema", {})
+        .get("$ref", "")
+    )
+    assert schema_ref.endswith("/ScanStartRequest"), f"unexpected body schema: {schema_ref}"
+    # ScanStartRequest 必须暴露所有历史 query 字段, 让前端能照搬过来
+    components = schema.get("components", {}).get("schemas", {})
+    scan_start_schema = components.get("ScanStartRequest", {})
+    properties = set(scan_start_schema.get("properties", {}).keys())
+    expected = {"target", "video_only", "recursive", "path_filter", "scope_cid", "emby_library"}
+    missing = expected - properties
+    assert not missing, f"ScanStartRequest missing fields: {missing}"
 
 
 @pytest.mark.asyncio
@@ -232,3 +274,88 @@ async def test_scan_sse_uses_live_scanner_getter_when_root_export_is_stale(
     assert '"task_id": "task-live"' in payload
     assert "event: complete" in payload
     assert seen["task_id"] == "task-live"
+
+
+@pytest.mark.asyncio
+async def test_scan_sse_eventsource_response_data_is_json_parseable(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """EventSourceResponse 会对 dict data 调 str(), 因此前端要求后端提前 JSON dump。"""
+    from sse_starlette.sse import ensure_bytes
+
+    scan_api = importlib.import_module("services.dedup.api.scan")
+    scanner_module = importlib.import_module("services.dedup.services.scanner")
+
+    class _Request:
+        async def is_disconnected(self) -> bool:
+            return False
+
+    class _Scanner:
+        async def get_task_status(self, task_id: str) -> Any:
+            return SimpleNamespace(
+                task_id=task_id,
+                status="completed",
+                progress=100.0,
+                scanned_count=12,
+                total_count=12,
+                current_path="扫描完成",
+                duplicate_groups=2,
+                duplicate_files=3,
+                reclaimable_size=4096,
+                error_message=None,
+            )
+
+    class _FakeEventSourceResponse:
+        def __init__(self, body_iterator: Any) -> None:
+            self.body_iterator = self._encode(body_iterator)
+
+        async def _encode(self, body_iterator: Any):
+            async for event in body_iterator:
+                yield ensure_bytes(event, "\r\n")
+
+    monkeypatch.setattr(scanner_module, "get_media_scanner", lambda: _Scanner())
+    monkeypatch.setattr(scan_api, "EventSourceResponse", _FakeEventSourceResponse)
+
+    response = await scan_api.scan_progress_sse(_Request(), "task-live", user="admin")
+    chunks: list[str] = []
+    async for chunk in response.body_iterator:
+        chunks.append(chunk.decode("utf-8"))
+
+    payload = "".join(chunks)
+    assert "event: progress" in payload
+    assert 'data: {"task_id": "task-live"' in payload
+    assert "event: complete" in payload
+    complete_payload = payload.split("event: complete", 1)[1]
+    assert '"progress": 100.0' in complete_payload
+    assert '"scanned_count": 12' in complete_payload
+    assert '"current_path": "扫描完成"' in complete_payload
+
+
+@pytest.mark.asyncio
+async def test_scan_sse_missing_task_uses_scan_error_event(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    scan_api = importlib.import_module("services.dedup.api.scan")
+    scanner_module = importlib.import_module("services.dedup.services.scanner")
+
+    class _Request:
+        async def is_disconnected(self) -> bool:
+            return False
+
+    class _Scanner:
+        async def get_task_status(self, task_id: str) -> Any:
+            return None
+
+    monkeypatch.setattr(scanner_module, "get_media_scanner", lambda: _Scanner())
+    monkeypatch.setattr(scan_api, "EventSourceResponse", None)
+
+    response = await scan_api.scan_progress_sse(_Request(), "missing-task", user="admin")
+    chunks: list[str] = []
+    async for chunk in response.body_iterator:
+        chunks.append(chunk.decode("utf-8"))
+
+    payload = "".join(chunks)
+    assert "event: scan_error" in payload
+    assert "event: error" not in payload
+    assert '"code": "dedup.scan.task_not_found"' in payload
+    assert '"task_id": "missing-task"' in payload

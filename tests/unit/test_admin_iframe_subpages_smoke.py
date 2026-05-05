@@ -20,7 +20,7 @@ def _make_client() -> TestClient:
 def test_iframe_admin_subpages_render_key_runtime_markers() -> None:
     expected = {
         "/admin/hotlist": ['id="subsGrid"', 'id="addSubChatId"', "__HOTLIST_BOOTSTRAP__"],
-        "/admin/dedup": ['id="duplicateGroupsList"', 'id="monitorEnabled"', 'id="cleanTargetDir"'],
+        "/admin/dedup": ['id="page-duplicates"', 'id="page-monitor"', 'id="page-settings"', "admin_dedup/src/main.js"],
         "/admin/crawler": ['id="page-wall"', 'id="posterGrid"', "admin_crawler/src/main.js"],
     }
     config_page_variants = [

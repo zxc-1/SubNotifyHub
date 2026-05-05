@@ -186,7 +186,7 @@ class ScanStore:
         # Property tests create fresh event loops repeatedly; caching loop-bound
         # objects causes "attached to a different loop" errors and flaky failures.
         self._pool: Optional["AsyncConnectionPool"] = None  # deprecated
-        self._conn: Optional[aiosqlite.Connection] = None  # deprecated
+        self._conn: Optional[Any] = None  # deprecated
         self._lock = None  # deprecated
 
     def _ensure_db_dir(self) -> None:
@@ -195,7 +195,7 @@ class ScanStore:
         if db_dir:
             Path(db_dir).mkdir(parents=True, exist_ok=True)
 
-    async def _get_connection(self) -> aiosqlite.Connection:
+    async def _get_connection(self) -> Any:
         """获取数据库连接（每次调用创建新连接，用完即关）。
 
         property 测试会反复创建新的 event loop；缓存 asyncio.Lock/Connection/Pool 会导致跨 loop 复用并随机失败。
@@ -208,7 +208,7 @@ class ScanStore:
         await self._init_schema(conn)
         return conn
 
-    async def _init_schema(self, conn: aiosqlite.Connection) -> None:
+    async def _init_schema(self, conn: Any) -> None:
         """初始化数据库表结构"""
 
         await conn.execute(
@@ -249,11 +249,11 @@ class ScanStore:
 
         await conn.commit()
 
-    async def _ensure_summary_query_columns(self, conn: aiosqlite.Connection) -> None:
+    async def _ensure_summary_query_columns(self, conn: Any) -> None:
         """为关键查询字段补齐显式列，并在升级旧库时执行回填。"""
         cursor = await conn.execute("PRAGMA table_info(scan_results)")
         rows = await cursor.fetchall()
-        existing_columns = {str((row["name"] if isinstance(row, aiosqlite.Row) else row[1]) or "").strip() for row in rows}
+        existing_columns = {str((row["name"] if hasattr(row, "keys") else row[1]) or "").strip() for row in rows}
 
         added = False
         if "duplicate_groups" not in existing_columns:
@@ -275,16 +275,16 @@ class ScanStore:
             """
         )
         row = await cursor.fetchone()
-        if int((row["missing_count"] if isinstance(row, aiosqlite.Row) else row[0]) or 0) > 0:
+        if int((row["missing_count"] if hasattr(row, "keys") else row[0]) or 0) > 0:
             await self._backfill_summary_query_columns(conn)
 
-    async def _backfill_summary_query_columns(self, conn: aiosqlite.Connection) -> None:
+    async def _backfill_summary_query_columns(self, conn: Any) -> None:
         """从 summary_json 回填显式列，避免历史记录继续依赖 JSON 扫描。"""
         cursor = await conn.execute("SELECT task_id, summary_json FROM scan_results")
         rows = await cursor.fetchall()
         updates: list[tuple[int, int, str]] = []
         for row in rows:
-            raw_summary = row["summary_json"] if isinstance(row, aiosqlite.Row) else row[1]
+            raw_summary = row["summary_json"] if hasattr(row, "keys") else row[1]
             try:
                 payload = json.loads(raw_summary or "{}")
             except json.JSONDecodeError:
@@ -294,7 +294,7 @@ class ScanStore:
                 (
                     int(summary.duplicate_groups or 0),
                     int(summary.reclaimable_size or 0),
-                    str(row["task_id"] if isinstance(row, aiosqlite.Row) else row[0]),
+                    str(row["task_id"] if hasattr(row, "keys") else row[0]),
                 )
             )
 
@@ -405,7 +405,7 @@ class ScanStore:
         finally:
             await conn.close()
 
-    def _row_to_result(self, row: aiosqlite.Row) -> ScanResult:
+    def _row_to_result(self, row: Any) -> ScanResult:
         """将数据库行转换为 ScanResult"""
         options = ScanOptions.from_dict(json.loads(row["options_json"]))
         summary = ScanSummary.from_dict(json.loads(row["summary_json"]))
@@ -650,7 +650,7 @@ class ScanStore:
 
         if result is None:
             biz.warn(
-                "⚠️ 清理跳过：未找到扫描结果。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
+                "⚠️ 清理跳过：未找到扫描结果。",
                 事件="scan_result_not_found_for_cleanup",
                 任务ID=task_id,
             )
@@ -658,7 +658,7 @@ class ScanStore:
 
         if result.status != "completed":
             biz.warn(
-                "⚠️ 清理跳过：扫描结果尚未完成。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
+                "⚠️ 清理跳过：扫描结果尚未完成。",
                 事件="scan_result_not_completed_for_cleanup",
                 任务ID=task_id,
                 当前状态=result.status,
@@ -667,7 +667,7 @@ class ScanStore:
 
         if not result.groups:
             biz.warn(
-                "⚠️ 清理跳过：扫描结果无分组信息。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
+                "⚠️ 清理跳过：扫描结果无分组信息。",
                 事件="scan_result_no_groups_for_cleanup",
                 任务ID=task_id,
             )

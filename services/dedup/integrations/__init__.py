@@ -6,6 +6,12 @@
 from __future__ import annotations
 
 from importlib import import_module
+from typing import TYPE_CHECKING
+from typing import Any as _Any
+
+if TYPE_CHECKING:
+    Cloud115FileOps: _Any
+    get_cloud115_ops: _Any
 
 __all__ = [
     "Cloud115FileOps",

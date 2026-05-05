@@ -45,7 +45,29 @@ def test_dedup_export_json_uses_groups_and_cleaner_signature(client: TestClient,
         def export_duplicates(self, got_groups, include_recommended=False):
             calls["groups"] = got_groups
             calls["include_recommended"] = include_recommended
-            return json.dumps({"groups": [{"group_id": "g1"}], "total_groups": 1})
+            return json.dumps(
+                {
+                    "export_time": "2025-01-01T00:00:00+00:00",
+                    "total_groups": 1,
+                    "total_files": 0,
+                    "total_reclaimable_size": 0,
+                    "groups": [
+                        {
+                            "group_id": "g1",
+                            "media_title": "stub",
+                            "media_id": None,
+                            "media_type": "normal",
+                            "match_type": "exact",
+                            "is_exact_duplicate": True,
+                            "file_count": 0,
+                            "total_size": 0,
+                            "reclaimable_size": 0,
+                            "recommended_file_id": None,
+                            "files": [],
+                        }
+                    ],
+                }
+            )
 
     monkeypatch.setattr(dedup_module, "get_media_scanner", lambda: _Scanner())
     monkeypatch.setattr(dedup_module, "get_cleaner", lambda: _Cleaner())
@@ -77,4 +99,4 @@ def test_dedup_export_json_no_scan_result_returns_404(client: TestClient, monkey
     assert resp.status_code == 404
     payload = resp.json()
     assert payload["success"] is False
-    assert payload["error"]["code"] == "NO_SCAN_RESULT"
+    assert payload["error"]["code"] == "dedup.clean.no_scan_result"

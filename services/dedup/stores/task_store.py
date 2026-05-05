@@ -9,7 +9,7 @@ from __future__ import annotations
 import asyncio
 import uuid
 from datetime import datetime, timezone
-from typing import Dict, List, Optional
+from typing import Dict, List, Literal, Optional
 
 from core.time_utils import parse_iso_datetime_utc, utc_now_iso_z
 
@@ -74,7 +74,7 @@ class TaskStore:
     async def update_task(
         self,
         task_id: str,
-        status: Optional[str] = None,
+        status: Optional[Literal["pending", "running", "completed", "failed", "cancelled", "paused"]] = None,
         progress: Optional[float] = None,
         scanned_count: Optional[int] = None,
         total_count: Optional[int] = None,

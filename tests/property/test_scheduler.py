@@ -172,11 +172,11 @@ class TestScheduleConfigValidity:
         **Validates: Requirements 17.1**
         """
         scheduler = DedupScheduler()
-        result = scheduler.update_config(config)
+        result = run_async(scheduler.update_config(config))
         assert result is True
 
         # 验证配置已更新
-        current = scheduler.get_config()
+        current = run_async(scheduler.get_config())
         assert current.enabled == config.enabled
         assert current.schedule_type == config.schedule_type
         assert current.scan_target == config.scan_target
@@ -194,7 +194,7 @@ class TestScheduleConfigValidity:
             interval_hours=interval_hours,
         )
         scheduler = DedupScheduler()
-        result = scheduler.update_config(config)
+        result = run_async(scheduler.update_config(config))
         assert result is False
 
     @given(cron_expr=invalid_cron_expression_strategy())
@@ -210,7 +210,7 @@ class TestScheduleConfigValidity:
             cron_expression=cron_expr,
         )
         scheduler = DedupScheduler()
-        result = scheduler.update_config(config)
+        result = run_async(scheduler.update_config(config))
         assert result is False
 
 
@@ -233,9 +233,9 @@ class TestScheduleExecution:
         **Validates: Requirements 17.6**
         """
         scheduler = DedupScheduler()
-        scheduler.update_config(config)
+        run_async(scheduler.update_config(config))
 
-        status = scheduler.get_status()
+        status = run_async(scheduler.get_status())
         assert status.enabled == config.enabled
 
     @given(
@@ -253,9 +253,9 @@ class TestScheduleExecution:
             interval_hours=interval_hours,
         )
         scheduler = DedupScheduler()
-        scheduler.update_config(config)
+        run_async(scheduler.update_config(config))
 
-        status = scheduler.get_status()
+        status = run_async(scheduler.get_status())
 
         # 启用时应有下次执行时间
         assert status.next_run_time is not None
@@ -277,9 +277,9 @@ class TestScheduleExecution:
             cron_expression=cron_expr,
         )
         scheduler = DedupScheduler()
-        scheduler.update_config(config)
+        run_async(scheduler.update_config(config))
 
-        status = scheduler.get_status()
+        status = run_async(scheduler.get_status())
 
         # 启用时应有下次执行时间（除非 cron 表达式永远不匹配）
         if status.next_run_time:
@@ -295,9 +295,9 @@ class TestScheduleExecution:
         """
         config.enabled = False
         scheduler = DedupScheduler()
-        scheduler.update_config(config)
+        run_async(scheduler.update_config(config))
 
-        status = scheduler.get_status()
+        status = run_async(scheduler.get_status())
         assert status.next_run_time is None
 
     def test_manual_trigger_returns_task_id(self):

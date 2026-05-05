@@ -9,12 +9,21 @@ from typing import Any, Dict, List, Literal, Optional
 
 @dataclass
 class CleanRequest:
-    """清理请求"""
+    """清理请求
+
+    Notes:
+        - ``task_id`` 可选，显式绑定清理操作到某次扫描任务，使 Cleaner 能从
+          TaskStore 水合文件/组缓存，从而：
+          1) 正确上报 released_size / path / name；
+          2) 让白名单检查命中真实路径 (修复 /clean/* 端点上的空缓存绕过)。
+          若为 None, Cleaner 会回退到最近一次完成的扫描任务 (与 FileOps 一致)。
+    """
 
     file_ids: List[str] = field(default_factory=list)
     action: Literal["move", "trash", "delete"] = "move"
     target_dir: Optional[str] = None
     dry_run: bool = False
+    task_id: Optional[str] = None
 
     def to_dict(self) -> Dict[str, Any]:
         return asdict(self)

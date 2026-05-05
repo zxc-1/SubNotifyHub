@@ -106,7 +106,7 @@ def test_clean_api_returns_error_when_execute_cleans_nothing(monkeypatch: pytest
     assert response.status_code == 400
     payload = response.json()
     assert payload["success"] is False
-    assert payload["error"]["code"] == "CLEAN_FAILED"
+    assert payload["error"]["code"] == "dedup.clean.failed"
     assert "2 个文件清理失败" in payload["error"]["message"]
 
 
@@ -133,8 +133,95 @@ def test_clean_execute_alias_returns_error_when_execute_cleans_nothing(monkeypat
     assert response.status_code == 400
     payload = response.json()
     assert payload["success"] is False
-    assert payload["error"]["code"] == "CLEAN_FAILED"
+    assert payload["error"]["code"] == "dedup.clean.failed"
     assert "1 个文件清理失败" in payload["error"]["message"]
+
+
+def test_clean_api_returns_all_skipped_when_every_file_is_protected(monkeypatch: pytest.MonkeyPatch) -> None:
+    """所有目标都被白名单跳过时, 后端返回 dedup.clean.all_skipped 而不是 success.
+
+    根治 M7: groupDrawer 不再做 preview-then-execute 双调用,
+    依赖后端在 ALL_SKIPPED 场景返回 4xx 让前端 catch (err) 显示原因。
+    """
+
+    class _Cleaner:
+        async def clean_files(self, request: Any) -> CleanResult:
+            assert request.file_ids == ["file-a", "file-b"]
+            return CleanResult(
+                success_count=0,
+                failed_count=0,
+                skipped_count=2,
+            )
+
+    monkeypatch.setattr(dedup_module, "get_cleaner", lambda: _Cleaner())
+
+    with _make_client() as client:
+        response = client.post(
+            "/admin/api/dedup/clean",
+            json={"file_ids": ["file-a", "file-b"], "action": "move", "dry_run": False},
+        )
+
+    assert response.status_code == 400
+    payload = response.json()
+    assert payload["success"] is False
+    assert payload["error"]["code"] == "dedup.clean.all_skipped"
+    assert "2 个文件被跳过" in payload["error"]["message"]
+
+
+def test_clean_execute_alias_returns_all_skipped_for_full_whitelist_match(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`/clean/execute` alias 也覆盖 ALL_SKIPPED 路径。"""
+
+    class _Cleaner:
+        async def clean_files(self, request: Any) -> CleanResult:
+            assert request.file_ids == ["file-x"]
+            return CleanResult(
+                success_count=0,
+                failed_count=0,
+                skipped_count=1,
+            )
+
+    monkeypatch.setattr(dedup_module, "get_cleaner", lambda: _Cleaner())
+
+    with _make_client() as client:
+        response = client.post(
+            "/admin/api/dedup/clean/execute",
+            json={"file_ids": ["file-x"], "action": "move"},
+        )
+
+    assert response.status_code == 400
+    payload = response.json()
+    assert payload["success"] is False
+    assert payload["error"]["code"] == "dedup.clean.all_skipped"
+    assert "1 个文件被跳过" in payload["error"]["message"]
+
+
+def test_clean_api_exposes_skipped_count_in_success_payload(monkeypatch: pytest.MonkeyPatch) -> None:
+    """成功 payload 必须包含 skipped_count, 让前端能展示"成功 X · 失败 Y · 跳过 Z"。"""
+
+    class _Cleaner:
+        async def clean_files(self, request: Any) -> CleanResult:
+            return CleanResult(
+                success_count=1,
+                failed_count=0,
+                skipped_count=1,
+                released_size=4096,
+            )
+
+    monkeypatch.setattr(dedup_module, "get_cleaner", lambda: _Cleaner())
+
+    with _make_client() as client:
+        response = client.post(
+            "/admin/api/dedup/clean",
+            json={"file_ids": ["file-1", "file-2"], "action": "move", "dry_run": False},
+        )
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["success"] is True
+    assert payload["data"]["success_count"] == 1
+    assert payload["data"]["failed_count"] == 0
+    assert payload["data"]["skipped_count"] == 1
+    assert payload["data"]["released_size"] == 4096
 
 
 @pytest.mark.asyncio

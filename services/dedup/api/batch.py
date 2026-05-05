@@ -10,8 +10,6 @@ This avoids "fake success" and prevents ImportError during startup.
 
 from __future__ import annotations
 
-from typing import Any, Dict
-
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
 
@@ -24,11 +22,14 @@ router = APIRouter(tags=["batch"])
 async def batch_clean_files(
     request: Request,
     user: str = Depends(get_admin_user),
-) -> Dict[str, Any]:
+) -> JSONResponse:
     log_fetch(logger, "批量清理文件")
-    return _error_response(
-        "batch_not_implemented",
-        "批量清理暂未实现（已禁用以避免误导/启动异常）。",
+    return JSONResponse(
+        status_code=501,
+        content=_error_response(
+            "dedup.batch.not_implemented",
+            "批量清理暂未实现（已禁用以避免误导/启动异常）。",
+        ),
     )
 
 
@@ -36,9 +37,12 @@ async def batch_clean_files(
 async def batch_select_preview(
     request: Request,
     user: str = Depends(get_admin_user),
-) -> Dict[str, Any]:
+) -> JSONResponse:
     log_fetch(logger, "批量选择预览")
-    return _error_response(
-        "batch_not_implemented",
-        "批量选择预览暂未实现（已禁用以避免误导/启动异常）。",
+    return JSONResponse(
+        status_code=501,
+        content=_error_response(
+            "dedup.batch.not_implemented",
+            "批量选择预览暂未实现（已禁用以避免误导/启动异常）。",
+        ),
     )
