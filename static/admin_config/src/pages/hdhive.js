@@ -117,6 +117,25 @@ export function render() {
                         </div>
                         <div class="form-check-group">
                             ${fieldCheckbox({
+                                id: 'hdhive_login_discovery_enabled',
+                                label: '启用登录动作 ID 自动发现（推荐）',
+                            })}
+                        </div>
+                        <div class="svc-grid-2">
+                            ${fieldInput({
+                                id: 'hdhive_login_action_id_override',
+                                label: '登录 ActionId Override（40 位 hex）',
+                                placeholder: '留空=自动发现/内置常量',
+                            })}
+                            ${fieldInput({
+                                id: 'hdhive_login_discovery_ttl_sec',
+                                label: '登录动作 ID 缓存 TTL（秒）',
+                                type: 'number',
+                                placeholder: '默认 2592000（30 天）',
+                            })}
+                        </div>
+                        <div class="form-check-group">
+                            ${fieldCheckbox({
                                 id: 'hdhive_checkin_discovery_enabled',
                                 label: '启用签到动作 ID 自动发现（推荐）',
                             })}
@@ -334,6 +353,8 @@ const HDHiveUI = {
         };
         const aid = document.getElementById('hdhive_checkin_action_id_override');
         if (aid) aid.addEventListener('blur', validateHex40(aid, 'ActionId Override'));
+        const lid = document.getElementById('hdhive_login_action_id_override');
+        if (lid) lid.addEventListener('blur', validateHex40(lid, '登录 ActionId Override'));
     },
 
     _syncAdvancedVisibility() {

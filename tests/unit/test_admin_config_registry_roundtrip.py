@@ -47,6 +47,9 @@ def test_codec_public_projection_defaults_to_hdhive_contract_shape() -> None:
 
     assert set(config["hdhive"].keys()) == {
         "hdhive_accounts",
+        "login_discovery_enabled",
+        "login_action_id_override",
+        "login_discovery_ttl_sec",
         "checkin_enabled",
         "checkin_schedule_mode",
         "checkin_random_window_start",
@@ -80,7 +83,6 @@ def test_forward_token_frontend_is_treated_as_secret() -> None:
     assert re.search(r"forward_token:\s*\{[^}]*sensitive:\s*true", field_registry_js)
     assert re.search(r"fieldSecret\(\{\s*id:\s*'forward_token'", forward_js)
     assert not re.search(r"fieldInput\(\{\s*id:\s*'forward_token'", forward_js)
-
 
 def test_frontend_registry_only_exposes_public_config_fields() -> None:
     from services.admin_config.schema import DEFAULT_PUBLIC_CONFIG_FIELDS

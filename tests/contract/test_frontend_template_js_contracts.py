@@ -160,6 +160,19 @@ def test_admin_config_telegram_probe_skips_empty_token_without_network_call() ->
 
 
 @pytest.mark.contract
+def test_admin_config_telegram_probe_skips_empty_token_without_network_call() -> None:
+    telegram_js = _read_text(ROOT / "static" / "admin_config" / "src" / "pages" / "telegram.js")
+
+    assert "请先填写 Telegram Bot Token" in telegram_js
+    assert "未配置 TG_BOT_TOKEN" in telegram_js
+    assert "if (!formToken)" in telegram_js
+
+    empty_guard_idx = telegram_js.index("if (!formToken)")
+    network_call_idx = telegram_js.index("await testTelegram")
+    assert empty_guard_idx < network_call_idx
+
+
+@pytest.mark.contract
 def test_config_template_no_longer_renders_bottom_sidebar_summary_cards() -> None:
     html = _read_text(ROOT / "templates" / "pages" / "admin_config.html")
 

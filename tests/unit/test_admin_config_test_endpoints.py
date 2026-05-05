@@ -190,7 +190,6 @@ def test_config_test_telegram_uses_body_token_when_provided(monkeypatch):
         return {"ok": True, "result": {"id": 1, "username": "u"}}
 
     import tg_bot.infra.telegram_api as tg_api
-
     monkeypatch.setattr(tg_api, "tg_call_json", _fake_tg_call_json)
 
     with _make_client(monkeypatch) as c:
