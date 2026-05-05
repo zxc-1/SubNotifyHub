@@ -14,7 +14,7 @@ This module remains the **compat facade**:
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, SupportsIndex
 
 from core.logging import get_biz_logger, log_ok, log_run
 from integrations.cloud115.client import Cloud115Client
@@ -110,6 +110,8 @@ _OFFDIR_SESSION_TTL_SEC = 10 * 60
 
 
 class _LiveCBPrefix(str):
+    _prefix_name: str
+
     def __new__(cls, name: str) -> "_LiveCBPrefix":
         value = getattr(CBPrefix, name)
         instance = str.__new__(cls, str(value))
@@ -169,10 +171,10 @@ class _LiveCBPrefix(str):
     def __radd__(self, other: object) -> str:
         return str(other) + self._value()
 
-    def __mul__(self, count: int) -> str:
+    def __mul__(self, count: SupportsIndex) -> str:
         return self._value() * count
 
-    def __rmul__(self, count: int) -> str:
+    def __rmul__(self, count: SupportsIndex) -> str:
         return self._value() * count
 
     def __lt__(self, other: object) -> bool:

@@ -64,7 +64,7 @@ def _db_runtime_policy_details_for_exception(
         return {key: str(value) for key, value in cached.items()}
     details = _db_runtime_policy_details(error_code=error_code, failure_stage=failure_stage)
     try:
-        exc._runtime_policy_details = details
+        vars(exc)["_runtime_policy_details"] = details
     except Exception as marker_exc:
         _biz.detail(
             "ℹ️ 数据库异常 runtime policy 缓存失败：将继续使用当前字段。",

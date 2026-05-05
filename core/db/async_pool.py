@@ -3,7 +3,7 @@ from __future__ import annotations
 import asyncio
 import time
 from contextlib import asynccontextmanager
-from typing import TYPE_CHECKING, Any, AsyncGenerator, Optional
+from typing import TYPE_CHECKING, Any, AsyncGenerator, Optional, TypeAlias
 
 from core.db.pool_config import PoolConfig
 from core.exceptions.base import ConfigurationError, DatabaseError
@@ -24,9 +24,9 @@ except ModuleNotFoundError:  # pragma: no cover
 if TYPE_CHECKING:
     import aiosqlite as _aiosqlite
 
-    AioSqliteConnection = _aiosqlite.Connection
+    AioSqliteConnection: TypeAlias = _aiosqlite.Connection
 else:
-    AioSqliteConnection = Any
+    AioSqliteConnection: TypeAlias = Any
 
 
 biz = get_biz_logger("core.db.async_pool")

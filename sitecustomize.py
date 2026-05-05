@@ -12,6 +12,8 @@ after installing filters so it can still run without producing noisy warnings.
 from __future__ import annotations
 
 import warnings
+from importlib import import_module
+from importlib.util import find_spec
 
 from core.logging import get_biz_logger
 
@@ -56,8 +58,8 @@ biz = get_biz_logger(__name__)
 
 # If ddtrace is installed and expects to run via sitecustomize, run it after filters.
 try:
-    import importlib
-
-    importlib.import_module("ddtrace.bootstrap.sitecustomize")
+    ddtrace_sitecustomize = "ddtrace.bootstrap.sitecustomize"
+    if find_spec("ddtrace") is not None and find_spec(ddtrace_sitecustomize) is not None:
+        import_module(ddtrace_sitecustomize)
 except Exception as e:
     biz.warn_once("⚠️ 加载 ddtrace.bootstrap.sitecustomize 失败。建议：如需排查请查看 traceback；必要时可设置 BIZ_DETAIL=1 输出更多调试细节。", exc=e)

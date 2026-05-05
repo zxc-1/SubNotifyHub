@@ -56,7 +56,7 @@ async def async_request_with_retry_json(
     """
     resp: httpx.Response | None = None
     try:
-        resp = await async_request_with_retry(
+        response = await async_request_with_retry(
             client,
             method,
             url,
@@ -71,22 +71,22 @@ async def async_request_with_retry_json(
             retry_statuses=retry_statuses,
             log_ctx=log_ctx,
         )
-
+        resp = response
         snip = ""
         if text_snip_len > 0:
             try:
-                snip = (resp.text or "")[:text_snip_len]
+                snip = (response.text or "")[:text_snip_len]
             except (ValueError, TypeError, AttributeError, UnicodeDecodeError) as e:
                 biz.detail(f"响应文本片段读取失败（返回空字符串）：{type(e).__name__}")
                 snip = ""
 
         data_json: Any = None
         try:
-            data_json = resp.json()
+            data_json = response.json()
         except (ValueError, TypeError, json.JSONDecodeError) as e:
             biz.detail(f"JSON 解析失败（返回 None）：{type(e).__name__}")
             data_json = None
-        return resp.status_code, data_json, snip
+        return response.status_code, data_json, snip
     finally:
         if resp is not None:
             try:
@@ -120,7 +120,7 @@ async def async_request_with_retry_text(
     """
     resp: httpx.Response | None = None
     try:
-        resp = await async_request_with_retry(
+        response = await async_request_with_retry(
             client,
             method,
             url,
@@ -135,14 +135,15 @@ async def async_request_with_retry_text(
             retry_statuses=retry_statuses,
             log_ctx=log_ctx,
         )
+        resp = response
         txt = ""
         try:
-            txt = resp.text or ""
+            txt = response.text or ""
         except (ValueError, TypeError, AttributeError, UnicodeDecodeError) as e:
             biz.detail(f"响应文本读取失败（返回空字符串）：{type(e).__name__}")
             txt = ""
         snip = txt[:text_snip_len] if text_snip_len > 0 else ""
-        return resp.status_code, txt, snip
+        return response.status_code, txt, snip
     finally:
         if resp is not None:
             try:
@@ -172,7 +173,7 @@ async def async_request_with_retry_bytes(
     """Retry request, read bytes, and ALWAYS close the response."""
     resp: httpx.Response | None = None
     try:
-        resp = await async_request_with_retry(
+        response = await async_request_with_retry(
             client,
             method,
             url,
@@ -187,13 +188,14 @@ async def async_request_with_retry_bytes(
             retry_statuses=retry_statuses,
             log_ctx=log_ctx,
         )
+        resp = response
         b = b""
         try:
-            b = resp.content
+            b = response.content
         except (ValueError, TypeError, AttributeError) as e:
             biz.detail(f"响应内容读取失败（返回空字节）：{type(e).__name__}")
             b = b""
-        return resp.status_code, b
+        return response.status_code, b
     finally:
         if resp is not None:
             try:
@@ -250,13 +252,14 @@ async def async_request_with_retry(
     retry_statuses = _RETRYABLE_STATUS if retry_statuses is None else retry_statuses
     if client is None:
         client = await get_http_client()
+    http_client: httpx.AsyncClient = client
     last_exc: Optional[Exception] = None
     trace_id = get_trace_id() or "-"
 
     for attempt in range(max_attempts):
         try:
             t0 = time.monotonic()
-            resp = await client.request(
+            resp = await http_client.request(
                 method,
                 url,
                 params=params,

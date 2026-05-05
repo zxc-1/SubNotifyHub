@@ -320,6 +320,7 @@ async def process_http_other_callback(cb: Dict[str, Any]) -> None:  # noqa: C901
         await tg_answer_callback(cbid, "分享已自动处理（已尝试重试）")
 
         async def _run() -> None:
+            tmdb_id: Any = None
             try:
                 tmdb_id = meta.get("tmdb_id")
                 season = meta.get("season")

@@ -43,12 +43,13 @@ class HttpxAsyncClientAdapter(AsyncHttpClient):
         client = await self._get_client()
         resp: httpx.Response | None = None
         try:
-            resp = await client.get(url, params=dict(params or {}), headers=dict(headers or {}), timeout=timeout)
+            response = await client.get(url, params=dict(params or {}), headers=dict(headers or {}), timeout=timeout)
+            resp = response
             # Copy out data before closing response to avoid leaking the connection.
-            hdrs = {str(k).lower(): str(v) for k, v in (resp.headers or {}).items()}
-            content = bytes(resp.content or b"")
+            hdrs = {str(k).lower(): str(v) for k, v in (response.headers or {}).items()}
+            content = bytes(response.content or b"")
 
-            return HttpResponse(status_code=int(resp.status_code), headers=hdrs, content=content)
+            return HttpResponse(status_code=int(response.status_code), headers=hdrs, content=content)
         except httpx.TimeoutException as exc:
             raise HttpTimeoutError(str(exc)) from exc
         except httpx.RequestError as exc:

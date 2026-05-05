@@ -222,7 +222,7 @@ async def exchange_qrcode_for_cookie(uid: str) -> str:  # noqa: C901  # modulari
     client = await get_http_client()
     resp: httpx.Response | None = None
     try:
-        resp = await async_request_with_retry(
+        response = await async_request_with_retry(
             client,
             "POST",
             api,
@@ -233,15 +233,16 @@ async def exchange_qrcode_for_cookie(uid: str) -> str:  # noqa: C901  # modulari
             backoff=runtime.retry_backoff,
             log_ctx="115_qr:exchange",
         )
-        resp.raise_for_status()
+        resp = response
+        response.raise_for_status()
 
         # Prefer cookies from Set-Cookie headers when available. Some 115 flows
         # require additional cookie keys beyond UID/CID/SEID.
         # We only keep the name=value part (before ';') to avoid attributes.
         try:
-            set_cookies = resp.headers.get_list("set-cookie")  # type: ignore[attr-defined]
+            set_cookies = response.headers.get_list("set-cookie")  # type: ignore[attr-defined]
         except Exception:
-            raw_sc = resp.headers.get("set-cookie") if hasattr(resp, "headers") else None
+            raw_sc = response.headers.get("set-cookie") if hasattr(response, "headers") else None
             set_cookies = [raw_sc] if raw_sc else []
 
         cookie_pairs = []
@@ -282,8 +283,8 @@ async def exchange_qrcode_for_cookie(uid: str) -> str:  # noqa: C901  # modulari
 
         data: Any = {}
         try:
-            if (resp.headers.get("content-type", "") or "").startswith("application/json"):
-                data = resp.json()
+            if (response.headers.get("content-type", "") or "").startswith("application/json"):
+                data = response.json()
         except (ValueError, TypeError, httpx.HTTPError):
             data = {}
 
@@ -310,7 +311,7 @@ async def exchange_qrcode_for_cookie(uid: str) -> str:  # noqa: C901  # modulari
 
         # last resort: pick from response cookies (snapshot before close)
         try:
-            jar = resp.cookies
+            jar = response.cookies
         except (AttributeError, httpx.HTTPError):
             jar = None
 

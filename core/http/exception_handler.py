@@ -14,7 +14,7 @@ from __future__ import annotations
 import inspect
 from contextlib import asynccontextmanager, contextmanager
 from functools import wraps
-from typing import Any, Callable, Generator, Optional, Tuple, Type, TypeVar
+from typing import Any, Callable, Generator, Optional, Tuple, Type, TypeVar, cast
 
 import httpx
 
@@ -61,7 +61,7 @@ def _http_runtime_policy_details_for_exception(
         return {key: str(value) for key, value in cached.items()}
     details = _http_runtime_policy_details(error_code=error_code, failure_stage=failure_stage)
     try:
-        exc._runtime_policy_details = details
+        vars(exc)["_runtime_policy_details"] = details
     except Exception as marker_exc:
         _biz.detail(
             "ℹ️ HTTP 异常 runtime policy 缓存失败：将继续使用当前字段。",
@@ -102,7 +102,8 @@ def is_retryable_http_exception(exc: Exception) -> bool:
         return False
 
     if isinstance(exc, httpx.HTTPStatusError):
-        status_code = exc.response.status_code
+        status_exc = cast(httpx.HTTPStatusError, exc)
+        status_code = status_exc.response.status_code
         if 400 <= status_code < 500:
             return False
         if 500 <= status_code < 600:
@@ -114,12 +115,18 @@ def is_retryable_http_exception(exc: Exception) -> bool:
 
 def is_client_error(exc: Exception) -> bool:
     """判断是否为 HTTP 4xx 客户端错误。"""
-    return isinstance(exc, httpx.HTTPStatusError) and 400 <= exc.response.status_code < 500
+    if not isinstance(exc, httpx.HTTPStatusError):
+        return False
+    status_exc = cast(httpx.HTTPStatusError, exc)
+    return 400 <= status_exc.response.status_code < 500
 
 
 def is_server_error(exc: Exception) -> bool:
     """判断是否为 HTTP 5xx 服务器错误。"""
-    return isinstance(exc, httpx.HTTPStatusError) and 500 <= exc.response.status_code < 600
+    if not isinstance(exc, httpx.HTTPStatusError):
+        return False
+    status_exc = cast(httpx.HTTPStatusError, exc)
+    return 500 <= status_exc.response.status_code < 600
 
 
 def is_timeout_error(exc: Exception) -> bool:
