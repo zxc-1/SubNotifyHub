@@ -96,17 +96,9 @@ def build_sources_meta_from_config(cfg: Any) -> dict[str, Any]:
 
 def clamp_page_limit_for_sources(value: Any, sources: list[Any] | tuple[Any, ...], meta: dict[str, Any] | None = None) -> int:
     metadata = meta or build_sources_meta_from_config(None)
-    source_meta = {
-        str(item.get("id") or ""): item
-        for item in metadata.get("sources", [])
-        if isinstance(item, dict) and str(item.get("id") or "")
-    }
+    source_meta = {str(item.get("id") or ""): item for item in metadata.get("sources", []) if isinstance(item, dict) and str(item.get("id") or "")}
     selected = [str(source or "").strip() for source in sources or [] if str(source or "").strip()]
-    supported_items = [
-        item
-        for source in selected
-        if (item := source_meta.get(source)) and bool(item.get("supports_page_limit"))
-    ]
+    supported_items = [item for source in selected if (item := source_meta.get(source)) and bool(item.get("supports_page_limit"))]
     if not supported_items:
         return 1
     supported_limits = [int(item.get("max_page_limit") or 1) for item in supported_items]

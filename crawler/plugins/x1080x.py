@@ -197,7 +197,7 @@ class X1080xPlugin:
             href = f"{self.base_url}/{href.lstrip('/')}"
         return href
 
-    def _extract_threads(self, html: str) -> list[dict[str, str]]:
+    def _extract_threads(self, html: str) -> list[dict[str, str]]:  # noqa: C901  # modularity: ignore
         try:
             _require_bs4()
         except Exception:

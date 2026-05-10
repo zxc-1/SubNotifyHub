@@ -104,11 +104,14 @@ def test_has_x1080x_positive_signal_rejects_structured_detail_weak_login_summary
         "</body></html>"
     )
 
-    assert has_x1080x_positive_signal(
-        html,
-        purpose="detail",
-        url="https://agaghhh.cc/forum.php?mod=viewthread&tid=789",
-    ) is False
+    assert (
+        has_x1080x_positive_signal(
+            html,
+            purpose="detail",
+            url="https://agaghhh.cc/forum.php?mod=viewthread&tid=789",
+        )
+        is False
+    )
 
 
 def test_detector_classifies_structured_x1080x_detail_login_wall_as_login() -> None:
@@ -213,21 +216,21 @@ def test_detector_does_not_treat_x1080x_archiver_detail_shell_as_success() -> No
         final_url=request.url,
         mode="http",
         status=200,
-        html=(
-            "<html><head><title>测试页 - x1080x.com - Powered by Discuz!</title></head>"
-            "<body>forum.php?archiver=1&mod=viewthread&tid=999</body></html>"
-        ),
+        html=("<html><head><title>测试页 - x1080x.com - Powered by Discuz!</title></head><body>forum.php?archiver=1&mod=viewthread&tid=999</body></html>"),
         text="forum.php?archiver=1&mod=viewthread&tid=999",
         title="测试页 - x1080x.com - Powered by Discuz!",
         metadata={},
         errors=[],
     )
 
-    assert has_x1080x_positive_signal(
-        snapshot.html or "",
-        purpose="detail",
-        url=request.url,
-    ) is False
+    assert (
+        has_x1080x_positive_signal(
+            snapshot.html or "",
+            purpose="detail",
+            url=request.url,
+        )
+        is False
+    )
     assert detector.classify(snapshot, request) == "unknown"
 
 

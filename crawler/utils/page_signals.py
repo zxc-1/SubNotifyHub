@@ -96,20 +96,12 @@ def has_x1080x_positive_signal(html: str, purpose: str = "page", url: str | None
         soup = _soup(raw)
         if soup is None:
             has_title = 'id="thread_subject"' in lowered or "id='thread_subject'" in lowered
-            has_body = (
-                "id='postmessage_" in lowered
-                or 'id="postmessage_' in lowered
-                or 'class="t_f"' in lowered
-                or "class='t_f'" in lowered
-            )
+            has_body = "id='postmessage_" in lowered or 'id="postmessage_' in lowered or 'class="t_f"' in lowered or "class='t_f'" in lowered
             return has_title and has_body and not _looks_like_x1080x_detail_login_body(raw)
 
         title = soup.select_one("span#thread_subject")
         body = (
-            soup.select_one("td[id^='postmessage_']")
-            or soup.select_one("div[id^='postmessage_']")
-            or soup.select_one("td.t_f")
-            or soup.select_one("div.t_f")
+            soup.select_one("td[id^='postmessage_']") or soup.select_one("div[id^='postmessage_']") or soup.select_one("td.t_f") or soup.select_one("div.t_f")
         )
         if title is not None and _has_meaningful_text(title, min_len=2) and _has_meaningful_text(body):
             try:

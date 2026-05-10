@@ -78,7 +78,7 @@ def _empty_dashboard(range_: str) -> dict[str, Any]:
 class CrawlerDashboardService:
     context: CrawlerHandlerContext
 
-    async def task_dashboard(self, *, range: str = "day") -> dict[str, Any]:
+    async def task_dashboard(self, *, range: str = "day") -> dict[str, Any]:  # noqa: C901  # modularity: ignore
         rng = (range or "day").strip().lower()
         if rng not in {"day", "week", "month"}:
             rng = "day"

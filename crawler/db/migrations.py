@@ -63,7 +63,7 @@ async def _ensure_registry(pool: SQLitePool) -> None:
           applied_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
         )
         """
-        )
+    )
 
 
 def _build_create_table_sql(*, table_name: str) -> str:
@@ -210,12 +210,8 @@ async def _migrate_detail_fetch_attempts(pool: SQLitePool) -> None:
         await pool.execute("DROP TABLE crawler.detail_fetch_attempts")
         await pool.execute(f"ALTER TABLE crawler.{repair_table} RENAME TO detail_fetch_attempts")
 
-    await pool.execute(
-        "CREATE INDEX IF NOT EXISTS crawler.idx_detail_fetch_attempts_job ON detail_fetch_attempts(job_id, source)"
-    )
-    await pool.execute(
-        "CREATE INDEX IF NOT EXISTS crawler.idx_detail_fetch_attempts_run ON detail_fetch_attempts(run_id, source, created_at)"
-    )
+    await pool.execute("CREATE INDEX IF NOT EXISTS crawler.idx_detail_fetch_attempts_job ON detail_fetch_attempts(job_id, source)")
+    await pool.execute("CREATE INDEX IF NOT EXISTS crawler.idx_detail_fetch_attempts_run ON detail_fetch_attempts(run_id, source, created_at)")
 
 
 _MIGRATIONS: tuple[Migration, ...] = (

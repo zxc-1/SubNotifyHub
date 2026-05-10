@@ -146,9 +146,7 @@ def test_finalize_detail_job_failure_persists_discovered_raw_attempts_and_item_r
 
         await finalize_detail_job_failure(context, RuntimeError("persist boom"), item=item)
 
-        trace_rows = await pool.fetchall(
-            "SELECT run_id, job_id, source, step, html_len, magnet_count FROM crawler.detail_fetch_attempts"
-        )
+        trace_rows = await pool.fetchall("SELECT run_id, job_id, source, step, html_len, magnet_count FROM crawler.detail_fetch_attempts")
         assert trace_rows == [
             {
                 "run_id": "run-fail-1",

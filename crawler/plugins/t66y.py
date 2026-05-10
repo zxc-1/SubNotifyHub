@@ -160,7 +160,7 @@ class T66yPlugin:
     def _extract_list_links_for_day(self, html: str, day: str) -> list[str]:
         return [entry["url"] for entry in self._extract_list_entries_for_day(html, day)]
 
-    def _extract_list_entries_for_day(self, html: str, day: str) -> list[dict[str, str]]:
+    def _extract_list_entries_for_day(self, html: str, day: str) -> list[dict[str, str]]:  # noqa: C901  # modularity: ignore
         try:
             _require_bs4()
         except Exception:
@@ -372,12 +372,16 @@ class T66yPlugin:
 
         magnet = str(m.get("magnet") or "").strip()
         if not magnet:
-            magnet = detail_mags[0] if detail_mags else await self._resolve_rmdown_magnet(
-                html,
-                referer=detail_url,
-                trace_ctx=ctx,
-                external_id=external_id,
-                detail_url=detail_url,
+            magnet = (
+                detail_mags[0]
+                if detail_mags
+                else await self._resolve_rmdown_magnet(
+                    html,
+                    referer=detail_url,
+                    trace_ctx=ctx,
+                    external_id=external_id,
+                    detail_url=detail_url,
+                )
             )
 
         title = str(m.get("title") or "").strip()

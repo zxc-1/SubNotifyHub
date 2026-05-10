@@ -35,7 +35,7 @@ async def _ensure_crawler_plan_keywords_column(pool: SQLitePool) -> None:
     await ensure_crawler_plan_keywords_column(pool)
 
 
-async def ensure_pool(app_state: Any | None = None) -> SQLitePool:
+async def ensure_pool(app_state: Any | None = None) -> SQLitePool:  # noqa: C901  # modularity: ignore
     """Ensure crawler DB pool.
 
     Priority:

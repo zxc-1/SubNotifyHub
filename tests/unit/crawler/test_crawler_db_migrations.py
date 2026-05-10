@@ -45,9 +45,7 @@ def test_crawler_migrations_repair_partial_trace_table_and_record_registry(tmp_p
             )
             """
         )
-        await pool.execute(
-            "INSERT INTO crawler.detail_fetch_attempts (source, step) VALUES ('sehuatang', 'fetch_detail')"
-        )
+        await pool.execute("INSERT INTO crawler.detail_fetch_attempts (source, step) VALUES ('sehuatang', 'fetch_detail')")
 
         await run_crawler_migrations(pool)
         await run_crawler_migrations(pool)
@@ -61,14 +59,10 @@ def test_crawler_migrations_repair_partial_trace_table_and_record_registry(tmp_p
         trace_indexes = {row["name"] for row in await pool.fetchall("PRAGMA crawler.index_list('detail_fetch_attempts')")}
         assert {"idx_detail_fetch_attempts_job", "idx_detail_fetch_attempts_run"}.issubset(trace_indexes)
 
-        trace_job_index_cols = {
-            row["name"] for row in await pool.fetchall("PRAGMA crawler.index_info('idx_detail_fetch_attempts_job')")
-        }
+        trace_job_index_cols = {row["name"] for row in await pool.fetchall("PRAGMA crawler.index_info('idx_detail_fetch_attempts_job')")}
         assert {"job_id", "source"} == trace_job_index_cols
 
-        trace_run_index_cols = {
-            row["name"] for row in await pool.fetchall("PRAGMA crawler.index_info('idx_detail_fetch_attempts_run')")
-        }
+        trace_run_index_cols = {row["name"] for row in await pool.fetchall("PRAGMA crawler.index_info('idx_detail_fetch_attempts_run')")}
         assert {"run_id", "source", "created_at"} == trace_run_index_cols
 
         registry_cols = {row["name"] for row in await pool.fetchall("PRAGMA crawler.table_info('schema_migrations')")}

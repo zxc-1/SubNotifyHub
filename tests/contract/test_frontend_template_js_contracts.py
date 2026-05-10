@@ -429,12 +429,8 @@ def test_admin_crawler_task_status_frontend_uses_shared_status_fallback_contract
 
 @pytest.mark.contract
 def test_admin_crawler_frontend_running_fallback_does_not_count_as_healthy() -> None:
-    dashboard_js = _transpile_esm_for_eval(
-        _read_text(ROOT / "static" / "admin_crawler" / "src" / "pages" / "tasks" / "dashboard.js")
-    )
-    hero_status_js = _transpile_esm_for_eval(
-        _read_text(ROOT / "static" / "admin_crawler" / "src" / "components" / "heroStatus.js")
-    )
+    dashboard_js = _transpile_esm_for_eval(_read_text(ROOT / "static" / "admin_crawler" / "src" / "pages" / "tasks" / "dashboard.js"))
+    hero_status_js = _transpile_esm_for_eval(_read_text(ROOT / "static" / "admin_crawler" / "src" / "components" / "heroStatus.js"))
 
     script = f"""
 const dashboardSrc = {json.dumps(dashboard_js)};
@@ -515,9 +511,7 @@ console.log(JSON.stringify({{ dashboard: runDashboard(), hero: runHero() }}));
 
 @pytest.mark.contract
 def test_admin_crawler_dashboard_legacy_last_ok_counts_as_healthy() -> None:
-    dashboard_js = _transpile_esm_for_eval(
-        _read_text(ROOT / "static" / "admin_crawler" / "src" / "pages" / "tasks" / "dashboard.js")
-    )
+    dashboard_js = _transpile_esm_for_eval(_read_text(ROOT / "static" / "admin_crawler" / "src" / "pages" / "tasks" / "dashboard.js"))
 
     script = f"""
 function createElement() {{

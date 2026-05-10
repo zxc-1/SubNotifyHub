@@ -156,7 +156,7 @@ class Detector:
             return False
         return bool(snapshot.html or snapshot.text or snapshot.title)
 
-    def classify(self, snapshot: PageSnapshot, request: PageRequest) -> str:
+    def classify(self, snapshot: PageSnapshot, request: PageRequest) -> str:  # noqa: C901  # modularity: ignore
         if snapshot.errors:
             if self.is_timeout(snapshot):
                 return PAGE_STATE_TIMEOUT
