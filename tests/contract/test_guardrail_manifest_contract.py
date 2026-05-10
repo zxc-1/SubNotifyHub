@@ -52,3 +52,14 @@ def test_guardrail_manifest_contract_bundle_only_lists_existing_files() -> None:
 
     missing = [target for target in CONTRACT_GUARDRAIL_TESTS if not (ROOT / target).exists()]
     assert missing == []
+
+
+def test_guardrail_manifest_exports_pr_gate_contract_targets() -> None:
+    from tools.guardrail_manifest import iter_pr_gate_contract_targets
+
+    targets = iter_pr_gate_contract_targets()
+
+    assert "tests/contract/test_plan3_alignment_contract.py" in targets
+    assert "tests/contract/test_engineering_guardrails_rollout_contract.py" in targets
+    assert "tests/contract/test_governance_phase_d_contract.py" in targets
+    assert "tests/contract/test_guardrail_truth_source_rollout_contract.py" in targets

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import pytest
 
+from crawler.models.types import Candidate
 from crawler.plugins import x1080x as x1080x_module
 from crawler.plugins.x1080x import X1080xPlugin
 
@@ -104,3 +105,29 @@ async def test_x1080x_fetch_html_reuses_same_web_access_session_for_list_and_det
     assert service.requests[1].purpose == "detail"
     assert service.requests[0].session_key == "x1080x:agaghhh.cc"
     assert service.requests[1].session_key == "x1080x:agaghhh.cc"
+
+
+@pytest.mark.asyncio
+async def test_x1080x_fetch_detail_records_archive_and_detail_trace() -> None:
+    plugin = X1080xPlugin({"x1080x_base_url": "https://agaghhh.cc", "x1080x_fid": 244})
+    tid = "1030288"
+    archive_url = f"https://agaghhh.cc/forum.php?archiver=1&mod=viewthread&tid={tid}"
+    detail_url = f"https://agaghhh.cc/forum.php?mod=viewthread&tid={tid}"
+    magnet = "magnet:?xt=urn:btih:1234567890abcdef1234567890abcdef12345678"
+
+    async def fake_fetch(ctx, url, *, referer=None):  # type: ignore[no-untyped-def]
+        if url == archive_url:
+            return "<html><body>no magnet</body></html>", {"success": True, "blocker": "success", "status": 200}
+        if url == detail_url:
+            return f"<html><body>{magnet}</body></html>", {"success": True, "blocker": "success", "status": 200}
+        raise AssertionError(url)
+
+    plugin._fetch_html_with_meta = fake_fetch  # type: ignore[assignment]
+    ctx: dict[str, object] = {}
+    item = await plugin.fetch_detail(ctx, Candidate(external_id=tid, detail_url=detail_url, meta={}))
+
+    assert item.magnet == magnet
+    attempts = ctx["detail_trace_collector"].attempts()  # type: ignore[index,union-attr]
+    assert [trace.step for trace in attempts] == ["archive", "detail"]
+    assert attempts[0].html_len > 0 and attempts[0].magnet_count == 0
+    assert attempts[1].magnet_count == 1

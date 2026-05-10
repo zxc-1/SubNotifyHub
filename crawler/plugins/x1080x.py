@@ -9,6 +9,7 @@ from core.env_utils import env_str
 from core.exceptions.base import ConfigurationError
 from core.logging import get_biz_logger
 from crawler.models.types import Candidate, Item
+from crawler.pipeline.detail_trace import record_detail_fetch_attempt
 from crawler.utils.anti_bot import extract_magnets
 from crawler.utils.host_rate_limiter import HostRateLimiter, HostRatePolicy
 from crawler.utils.media import choose_cover_and_gallery
@@ -196,7 +197,7 @@ class X1080xPlugin:
             href = f"{self.base_url}/{href.lstrip('/')}"
         return href
 
-    def _extract_threads(self, html: str) -> list[dict[str, str]]:
+    def _extract_threads(self, html: str) -> list[dict[str, str]]:  # noqa: C901  # modularity: ignore
         try:
             _require_bs4()
         except Exception:
@@ -360,6 +361,18 @@ class X1080xPlugin:
 
         magnet = ""
         mags = extract_magnets(archiver_html)
+        if archiver_url:
+            record_detail_fetch_attempt(
+                ctx,
+                source=self.name,
+                external_id=tid,
+                detail_url=detail_url,
+                step="archive",
+                fetch_url=archiver_url,
+                html=archiver_html,
+                magnets=mags,
+                fetch_meta=archiver_fetch_meta,
+            )
         if mags:
             magnet = mags[0]
 
@@ -372,6 +385,17 @@ class X1080xPlugin:
                 referer=f"{self.base_url}/forum.php",
             )
             mags = extract_magnets(detail_html)
+            record_detail_fetch_attempt(
+                ctx,
+                source=self.name,
+                external_id=tid,
+                detail_url=detail_url,
+                step="detail",
+                fetch_url=detail_url,
+                html=detail_html,
+                magnets=mags,
+                fetch_meta=detail_fetch_meta,
+            )
             if mags:
                 magnet = mags[0]
 
@@ -407,5 +431,10 @@ class X1080xPlugin:
                 "fetch_meta": fetch_meta,
                 "archiver_fetch_meta": dict(archiver_fetch_meta),
                 "detail_fetch_meta": dict(detail_fetch_meta),
+                "archiver_html_len": len(archiver_html or ""),
+                "detail_html_len": len(detail_html or ""),
+                "archiver_magnet_count": len(extract_magnets(archiver_html)),
+                "detail_magnet_count": len(extract_magnets(detail_html)),
+                "magnet_preview": magnet[:120] if magnet else "",
             },
         )

@@ -7,7 +7,7 @@ from core.logging import get_biz_logger
 from core.suppress import suppress
 from crawler.db.sqlite import SQLitePool
 from crawler.models.types import Candidate, CrawlJob
-from crawler.pipeline import job_persist_flow
+from crawler.pipeline import detail_trace, job_persist_flow
 from crawler.plugins import get_plugins
 
 biz = get_biz_logger(__name__)
@@ -22,6 +22,7 @@ class DetailJobContext:
     params: dict[str, Any]
     candidate: Candidate
     plugin_ctx: dict[str, Any]
+    detail_trace_collector: Any
     discovered_key: str
     candidate_meta: dict[str, Any]
     fetch_meta_candidate: dict[str, Any]
@@ -53,6 +54,7 @@ async def prepare_detail_job(pool: SQLitePool, job: CrawlJob, ctx: dict[str, Any
     plugin_ctx = dict(ctx)
     plugin_ctx["job"] = job
     plugin_ctx["params"] = params
+    plugin_ctx["detail_trace_collector"] = detail_trace.get_detail_trace_collector(plugin_ctx)
     plan_id = job.plan_id or None
     run_id = job.run_id or None
     plan_name = job.plan_name_snapshot or None
@@ -92,6 +94,7 @@ async def prepare_detail_job(pool: SQLitePool, job: CrawlJob, ctx: dict[str, Any
         params=params,
         candidate=candidate,
         plugin_ctx=plugin_ctx,
+        detail_trace_collector=plugin_ctx["detail_trace_collector"],
         discovered_key=discovered_key,
         candidate_meta=candidate_meta,
         fetch_meta_candidate=fetch_meta_candidate,

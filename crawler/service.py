@@ -12,6 +12,7 @@ from core.logging import get_biz_logger
 from core.suppress import suppress
 from core.task_registry import TaskRegistry
 from crawler.config import load_crawler_config
+from crawler.db.migrations import run_crawler_migrations
 from crawler.db.sqlite import SQLitePool, SQLiteUnavailable, create_sqlite_pool, run_ddl
 from crawler.queue.reaper import reaper_loop
 from crawler.scheduler.planner import planner_loop
@@ -65,16 +66,24 @@ class CrawlerService:
             )
             return
 
+        try:
+            # Ensure schema exists
+            ddl_path = os.path.join(os.path.dirname(__file__), "db", "ddl_sqlite.sql")
+            await run_ddl(pool, ddl_path)
+            await run_crawler_migrations(pool)
+        except Exception:
+            try:
+                await pool.close()
+            except Exception as e:
+                suppress(site="crawler/service:close_pool_after_init_failure", exc=e, logger=biz, fallback=None)
+            raise
+
         self._pool = pool
         # expose for admin routes (click subscribe)
         try:
             self.app.state.crawler_db_pool = pool
         except Exception as e:
             suppress(site="crawler/service:expose_db_pool", exc=e, logger=biz, fallback=None)
-
-        # Ensure schema exists
-        ddl_path = os.path.join(os.path.dirname(__file__), "db", "ddl_sqlite.sql")
-        await run_ddl(pool, ddl_path)
 
         ctx: dict[str, Any] = {
             "_crawler_service": self,

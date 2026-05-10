@@ -7,6 +7,7 @@ from urllib.parse import urlparse
 from core.env_utils import env_float, env_int
 from core.exceptions.base import ConfigurationError
 from crawler.models.types import Candidate, Item
+from crawler.pipeline.detail_trace import record_detail_fetch_attempt
 from crawler.utils.anti_bot import extract_magnets
 from crawler.utils.host_rate_limiter import HostRateLimiter, HostRatePolicy
 from web_access.models import PageRequest
@@ -108,6 +109,10 @@ class T66yPlugin:
             href = self.base_url + href
         return href
 
+    def _extract_tid(self, url: str) -> str:
+        match = re.search(r"/(\d+)\.html(?:$|[?#])", str(url or "")) or re.search(r"[?&]tid=(\d+)", str(url or ""))
+        return match.group(1) if match else ""
+
     def _extract_title(self, html: str) -> str:
         try:
             _require_bs4()
@@ -119,6 +124,9 @@ class T66yPlugin:
         return ""
 
     def _extract_list_links(self, html: str) -> list[str]:
+        return [entry["url"] for entry in self._extract_list_entries(html)]
+
+    def _extract_list_entries(self, html: str) -> list[dict[str, str]]:
         try:
             _require_bs4()
         except Exception:
@@ -127,7 +135,8 @@ class T66yPlugin:
         soup = BeautifulSoup(html, "html.parser")
         base_host = (urlparse(self.base_url).hostname or "").lower()
 
-        links: list[str] = []
+        entries: list[dict[str, str]] = []
+        seen: set[str] = set()
         for a in soup.find_all("a"):
             href = self._normalize_link(a.get("href") or "")
             if not href.startswith("http"):
@@ -140,14 +149,18 @@ class T66yPlugin:
                 continue
             if ("read.php" not in low) and ("htm_data" not in low):
                 continue
-            if href in links:
+            if href in seen:
                 continue
-            links.append(href)
-            if len(links) >= 24:
+            seen.add(href)
+            entries.append({"url": href, "title": a.get_text(" ", strip=True)})
+            if len(entries) >= 24:
                 break
-        return links
+        return entries
 
     def _extract_list_links_for_day(self, html: str, day: str) -> list[str]:
+        return [entry["url"] for entry in self._extract_list_entries_for_day(html, day)]
+
+    def _extract_list_entries_for_day(self, html: str, day: str) -> list[dict[str, str]]:  # noqa: C901  # modularity: ignore
         try:
             _require_bs4()
         except Exception:
@@ -161,7 +174,8 @@ class T66yPlugin:
         soup = BeautifulSoup(html, "html.parser")
         base_host = (urlparse(self.base_url).hostname or "").lower()
 
-        links: list[str] = []
+        entries: list[dict[str, str]] = []
+        seen: set[str] = set()
         for row in soup.select("tr.tr3"):
             a = row.select_one("h3 a")
             if not a:
@@ -190,22 +204,27 @@ class T66yPlugin:
             if m_md.group(1) != target_md:
                 continue
 
-            if href in links:
+            if href in seen:
                 continue
-            links.append(href)
-            if len(links) >= 24:
+            seen.add(href)
+            entries.append({"url": href, "title": a.get_text(" ", strip=True)})
+            if len(entries) >= 24:
                 break
-        return links
+        return entries
 
     def _parse_rmdown_inputs(self, html: str) -> tuple[str, str]:
         ref = ""
         reff = ""
         if not html:
             return ref, reff
-        m_ref = re.search(r'name=["\']ref["\']\s+id=["\']ref["\']\s+value=["\']([^"\']+)["\']', html, re.I)
+        m_ref = re.search(r'name=["\']ref["\']\s+id=["\']ref["\']\s+value=["\']([^"\']+)["\']', html, re.I) or re.search(
+            r'id=["\']ref["\'][^>]*value=["\']([^"\']+)["\']', html, re.I
+        )
         if m_ref:
             ref = m_ref.group(1)
-        m_reff = re.search(r'name=["\']reff["\']\s+id=["\']reff["\']\s+value=["\']([^"\']+)["\']', html, re.I)
+        m_reff = re.search(r'name=["\']reff["\']\s+id=["\']reff["\']\s+value=["\']([^"\']+)["\']', html, re.I) or re.search(
+            r'id=["\']reff["\'][^>]*value=["\']([^"\']+)["\']', html, re.I
+        )
         if m_reff:
             reff = m_reff.group(1)
         return ref, reff
@@ -223,17 +242,49 @@ class T66yPlugin:
             return "https://" + m2.group(1).lstrip("/")
         return ""
 
-    async def _resolve_rmdown_magnet(self, html: str, *, referer: str | None = None) -> str:
+    async def _resolve_rmdown_magnet(
+        self,
+        html: str,
+        *,
+        referer: str | None = None,
+        trace_ctx: dict[str, Any] | None = None,
+        external_id: str = "",
+        detail_url: str = "",
+    ) -> str:
         rmdown_link = self._extract_rmdown_link(html)
         if not rmdown_link:
             return ""
         page_html = await self._get_html(rmdown_link, referer=referer)
+        if trace_ctx is not None:
+            record_detail_fetch_attempt(
+                trace_ctx,
+                source=self.name,
+                external_id=external_id,
+                detail_url=detail_url,
+                step="rmdown_page",
+                fetch_url=rmdown_link,
+                html=page_html,
+                magnets=extract_magnets(page_html),
+                fetch_meta=dict(self._last_fetch_meta),
+            )
         ref, reff = self._parse_rmdown_inputs(page_html)
         if not ref or not reff:
             return ""
         url = f"https://rmdown.com/download.php?action=magnet&ref={ref}&reff={reff}"
         magnet_html = await self._get_html(url, referer=rmdown_link)
         mags = extract_magnets(magnet_html)
+        if trace_ctx is not None:
+            record_detail_fetch_attempt(
+                trace_ctx,
+                source=self.name,
+                external_id=external_id,
+                detail_url=detail_url,
+                step="rmdown_magnet",
+                fetch_url=url,
+                html=magnet_html,
+                magnets=mags,
+                fetch_meta=dict(self._last_fetch_meta),
+            )
         return mags[0] if mags else ""
 
     async def _discover_from_list(self, list_url: str, day: str) -> list[Candidate]:
@@ -241,34 +292,29 @@ class T66yPlugin:
         if not html:
             return []
 
-        links = self._extract_list_links_for_day(html, day)
-        if not links:
+        entries = self._extract_list_entries_for_day(html, day)
+        if not entries:
             # Keep compatibility when date parsing is unavailable.
-            links = self._extract_list_links(html) if not re.match(r"^\d{4}-\d{2}-\d{2}$", str(day or "").strip()) else []
-        if not links:
+            entries = self._extract_list_entries(html) if not re.match(r"^\d{4}-\d{2}-\d{2}$", str(day or "").strip()) else []
+        if not entries:
             return []
 
         cands: list[Candidate] = []
-        for u in links:
-            detail_html = await self._get_html(u, referer=list_url)
-            if not detail_html:
-                continue
-            mags = extract_magnets(detail_html)
-            magnet = mags[0] if mags else await self._resolve_rmdown_magnet(detail_html, referer=u)
-            if not magnet:
-                continue
-            title = self._extract_title(detail_html)
+        for entry in entries:
+            u = entry["url"]
+            tid = self._extract_tid(u)
+            title = entry.get("title") or ""
             cands.append(
                 Candidate(
-                    external_id=u,
+                    external_id=tid or u,
                     detail_url=u,
                     meta={
                         "title": title,
                         "publish_date": day,
-                        "magnet": magnet,
                         "cover_url": "",
                         "fetch_url": u,
-                        "raw": {"url": u},
+                        "source_tid": tid,
+                        "raw": {"url": u, "external_id_original": u},
                         "fetch_meta": dict(self._last_fetch_meta),
                     },
                 )
@@ -310,11 +356,33 @@ class T66yPlugin:
         html = ""
         if detail_url:
             html = await self._get_html(detail_url, referer=self.base_url + "/index.php")
+        external_id = self._extract_tid(detail_url) or str(cand.external_id or "")
+        detail_mags = extract_magnets(html)
+        record_detail_fetch_attempt(
+            ctx,
+            source=self.name,
+            external_id=external_id,
+            detail_url=detail_url,
+            step="detail",
+            fetch_url=detail_url,
+            html=html,
+            magnets=detail_mags,
+            fetch_meta=dict(self._last_fetch_meta),
+        )
 
         magnet = str(m.get("magnet") or "").strip()
         if not magnet:
-            mags = extract_magnets(html)
-            magnet = mags[0] if mags else await self._resolve_rmdown_magnet(html, referer=detail_url)
+            magnet = (
+                detail_mags[0]
+                if detail_mags
+                else await self._resolve_rmdown_magnet(
+                    html,
+                    referer=detail_url,
+                    trace_ctx=ctx,
+                    external_id=external_id,
+                    detail_url=detail_url,
+                )
+            )
 
         title = str(m.get("title") or "").strip()
         if not title:
@@ -322,7 +390,7 @@ class T66yPlugin:
 
         return Item(
             source=self.name,
-            external_id=str(cand.external_id or ""),
+            external_id=external_id,
             title=title,
             publish_date=str(m.get("publish_date") or "") or None,
             detail_url=detail_url,

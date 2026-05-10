@@ -1,7 +1,12 @@
 from __future__ import annotations
 
 from crawler.utils.anti_bot import looks_like_challenge
-from crawler.utils.page_signals import assess_sehuatang_detail_page, assess_sehuatang_list_page
+from crawler.utils.page_signals import (
+    assess_sehuatang_detail_page,
+    assess_sehuatang_list_page,
+    has_t66y_positive_signal,
+    has_x1080x_positive_signal,
+)
 
 from .constants import (
     HTTP_MODE,
@@ -24,14 +29,26 @@ from .constants import (
 )
 from .models import AccessPolicy, PageRequest, PageSnapshot
 
-_LOGIN_STRONG_MARKERS = ("请先登录", "尚未登录", "您需要先登录", "登录后", "please login", "用户登录")
-_LOGIN_WEAK_MARKERS = ("sign in", "log in", "login", "password")
+_LOGIN_STRONG_MARKERS = ("请先登录", "您需要先登录", "您必须登录", "please login", "用户登录")
+_LOGIN_WEAK_MARKERS = ("尚未登录", "登录后", "sign in", "log in", "login", "password")
 _RATE_LIMIT_MARKERS = ("too many requests", "rate limit", "slow down")
 _CONSENT_MARKERS = ("cookie consent", "accept cookies", "privacy settings", "consent preferences")
 _TIMEOUT_MARKERS = ("timeout", "timed out")
+_SOURCE_SPECIFIC_POSITIVE_SIGNAL_SOURCES = {"sehuatang", "t66y", "x1080x"}
 
 
 class Detector:
+    @staticmethod
+    def _has_resolved_content_signal(snapshot: PageSnapshot) -> bool:
+        metadata = dict(snapshot.metadata or {})
+        return bool(metadata.get("selector_found") and metadata.get("challenge_resolved"))
+
+    @staticmethod
+    def _requires_positive_content_success_gate(request: PageRequest) -> bool:
+        source = str(request.source or "").strip().lower()
+        purpose = str(request.purpose or "").strip().lower()
+        return source in _SOURCE_SPECIFIC_POSITIVE_SIGNAL_SOURCES and purpose in {"detail", "list"}
+
     @staticmethod
     def _has_positive_content_signal(snapshot: PageSnapshot, request: PageRequest) -> bool:
         html = str(snapshot.html or "")
@@ -40,31 +57,17 @@ class Detector:
 
         source = str(request.source or "").strip().lower()
         purpose = str(request.purpose or "").strip().lower()
-        lowered = html.lower()
 
         if source == "sehuatang":
             assessment = assess_sehuatang_detail_page(html) if purpose == "detail" else assess_sehuatang_list_page(html)
             return bool(assessment.success)
 
         if source == "t66y":
-            if purpose == "detail":
-                detail_markers = (
-                    'id="subject_tpc"',
-                    "id='subject_tpc'",
-                    'class="tpc_content"',
-                    "class='tpc_content'",
-                    'id="read_tpc"',
-                    "id='read_tpc'",
-                )
-                return any(marker in lowered for marker in detail_markers)
+            return has_t66y_positive_signal(html, purpose=purpose)
 
-            list_markers = (
-                'class="tr3 t_one"',
-                "class='tr3 t_one'",
-                "htm_data/",
-                "read.php?tid=",
-            )
-            return any(marker in lowered for marker in list_markers)
+        if source == "x1080x":
+            candidate_url = str(snapshot.final_url or request.url or "").strip()
+            return has_x1080x_positive_signal(html, purpose=purpose, url=candidate_url)
 
         return False
 
@@ -96,23 +99,22 @@ class Detector:
 
     @staticmethod
     def is_login_page(snapshot: PageSnapshot, request: PageRequest) -> bool:
-        metadata = dict(snapshot.metadata or {})
         final_url = str(snapshot.final_url or "").lower()
         haystack = " ".join(part for part in [snapshot.title or "", snapshot.text or "", snapshot.html or "", final_url] if part).lower()
         html = (snapshot.html or "").lower()
-        resolved_content_hit = bool(metadata.get("selector_found") and metadata.get("challenge_resolved"))
+        resolved_content_hit = Detector._has_resolved_content_signal(snapshot)
         positive_content_hit = Detector._has_positive_content_signal(snapshot, request)
         login_route_hit = "/login" in final_url or "member.php?mod=logging" in final_url
         explicit_login_gate = any(marker in haystack for marker in _LOGIN_STRONG_MARKERS)
-        if (resolved_content_hit or positive_content_hit) and not login_route_hit:
-            return False
         if ("type='password'" in html) or ('type="password"' in html):
             return True
         if login_route_hit:
             return True
+        if positive_content_hit:
+            return False
         if explicit_login_gate:
             return True
-        if resolved_content_hit:
+        if resolved_content_hit or positive_content_hit:
             return False
         return any(marker in haystack for marker in _LOGIN_WEAK_MARKERS)
 
@@ -154,7 +156,7 @@ class Detector:
             return False
         return bool(snapshot.html or snapshot.text or snapshot.title)
 
-    def classify(self, snapshot: PageSnapshot, request: PageRequest) -> str:
+    def classify(self, snapshot: PageSnapshot, request: PageRequest) -> str:  # noqa: C901  # modularity: ignore
         if snapshot.errors:
             if self.is_timeout(snapshot):
                 return PAGE_STATE_TIMEOUT
@@ -191,6 +193,10 @@ class Detector:
         text = (snapshot.text or "").strip()
         if request.require_visible_text and not text:
             return PAGE_STATE_EMPTY
+        if self._requires_positive_content_success_gate(request):
+            if self._has_resolved_content_signal(snapshot) or self._has_positive_content_signal(snapshot, request):
+                return PAGE_STATE_SUCCESS
+            return PAGE_STATE_UNKNOWN
         return PAGE_STATE_SUCCESS if snapshot.html or snapshot.text or snapshot.title else PAGE_STATE_UNKNOWN
 
     @staticmethod

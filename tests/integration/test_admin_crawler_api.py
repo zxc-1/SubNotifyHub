@@ -704,6 +704,194 @@ def test_payload_to_plan_update_omits_keywords_when_field_absent() -> None:
     assert "keywords" not in payload
 
 
+def test_task_list_enabled_plan_without_runs_maps_to_ready_health(client: TestClient, stub_uc: StubUsecase) -> None:
+    stub_uc._set(
+        "list_plans",
+        {
+            "ok": True,
+            "data": {
+                "plans": [
+                    {
+                        "id": "p-ready",
+                        "name": "待运行计划",
+                        "enabled": True,
+                        "sources": ["sehuatang"],
+                        "sections": {"sehuatang": ["亚洲无码"]},
+                        "keywords": [],
+                        "cron_enabled": False,
+                        "cron_expr": "",
+                    }
+                ]
+            },
+            "meta": {},
+            "error": None,
+        },
+    )
+    stub_uc._set("list_runs", {"ok": True, "data": {"runs": []}, "meta": {}, "error": None})
+
+    resp = client.get("/admin/crawler/api/tasks")
+    assert resp.status_code == 200, resp.text
+    task = _ok_data(resp.json())[0]
+    assert task["runStatus"] == "never"
+    assert task["healthStatus"] == "ready"
+    assert task["lastOk"] is True
+    assert task["lastCount"] == 0
+
+
+def test_task_list_marks_running_run_as_running_not_failed(client: TestClient, stub_uc: StubUsecase) -> None:
+    stub_uc._set(
+        "list_plans",
+        {
+            "ok": True,
+            "data": {
+                "plans": [
+                    {
+                        "id": "p-running",
+                        "name": "x1080x 两页测试",
+                        "enabled": True,
+                        "sources": ["x1080x"],
+                        "sections": {"x1080x": ["中文字幕"]},
+                        "keywords": [],
+                        "page_limit": 2,
+                        "cron_enabled": False,
+                        "cron_expr": "",
+                    }
+                ]
+            },
+            "meta": {},
+            "error": None,
+        },
+    )
+    stub_uc._set(
+        "list_runs",
+        {
+            "ok": True,
+            "data": {
+                "runs": [
+                    {
+                        "id": "r-running",
+                        "plan_id": "p-running",
+                        "status": "running",
+                        "started_at": "2026-05-06T14:58:29Z",
+                        "summary": {"saved": 0, "jobs_total": 42, "jobs_pending": 40, "jobs_running": 1},
+                    },
+                    {
+                        "id": "r-failed",
+                        "plan_id": "p-running",
+                        "status": "failed",
+                        "started_at": "2026-05-06T13:58:29Z",
+                        "summary": {"saved": 3},
+                    },
+                ]
+            },
+            "meta": {},
+            "error": None,
+        },
+    )
+
+    resp = client.get("/admin/crawler/api/tasks")
+    assert resp.status_code == 200, resp.text
+    task = _ok_data(resp.json())[0]
+    assert task["runStatus"] == "running"
+    assert task["healthStatus"] == "running"
+    assert task["lastOk"] is False
+    assert task["lastCount"] == 0
+    assert task["page_limit"] == 2
+
+
+def test_tasks_upsert_preserves_page_limit_from_payload(client: TestClient, stub_uc: StubUsecase) -> None:
+    stub_uc._set(
+        "create_plan",
+        {
+            "ok": True,
+            "data": {
+                "plan": {
+                    "id": "p-page-limit",
+                    "name": "两页测试",
+                    "enabled": True,
+                    "sources": ["x1080x"],
+                    "sections": {"x1080x": ["中文字幕"]},
+                    "keywords": [],
+                    "page_limit": 2,
+                    "cron_enabled": False,
+                    "cron_expr": "",
+                }
+            },
+            "meta": {},
+            "error": None,
+        },
+    )
+    stub_uc._set(
+        "list_plans",
+        {
+            "ok": True,
+            "data": {
+                "plans": [
+                    {
+                        "id": "p-page-limit",
+                        "name": "两页测试",
+                        "enabled": True,
+                        "sources": ["x1080x"],
+                        "sections": {"x1080x": ["中文字幕"]},
+                        "keywords": [],
+                        "page_limit": 2,
+                        "cron_enabled": False,
+                        "cron_expr": "",
+                    }
+                ]
+            },
+            "meta": {},
+            "error": None,
+        },
+    )
+    stub_uc._set("list_runs", {"ok": True, "data": {"runs": []}, "meta": {}, "error": None})
+
+    resp = client.post(
+        "/admin/crawler/api/tasks/upsert",
+        json={
+            "name": "两页测试",
+            "sources": ["x1080x"],
+            "sections_by_source": {"x1080x": ["中文字幕"]},
+            "keywords": [],
+            "page_limit": 2,
+            "freq": "manual",
+        },
+    )
+
+    assert resp.status_code == 200, resp.text
+    data = _ok_data(resp.json())
+    calls = [call for call in stub_uc.calls if call[0] == "create_plan"]
+    assert calls[0][1]["body"]["page_limit"] == 2
+    assert data["page_limit"] == 2
+
+
+def test_payload_to_plan_clamps_page_limit_by_source_metadata() -> None:
+    assert (
+        crawler_api._payload_to_plan(
+            {
+                "name": "计划 A",
+                "sources": ["sehuatang"],
+                "sections_by_source": {"sehuatang": ["亚洲无码"]},
+                "page_limit": 999,
+                "freq": "manual",
+            }
+        )["page_limit"]
+        == 200
+    )
+    assert (
+        crawler_api._payload_to_plan(
+            {
+                "name": "计划 B",
+                "sources": ["t66y"],
+                "sections_by_source": {"t66y": ["高清中文字幕"]},
+                "page_limit": 99,
+                "freq": "manual",
+            }
+        )["page_limit"]
+        == 1
+    )
+
+
 def test_task_dashboard_exposes_live_run_summary_when_present(client: TestClient, stub_uc: StubUsecase) -> None:
     stub_uc._set(
         "task_dashboard",
@@ -719,6 +907,8 @@ def test_task_dashboard_exposes_live_run_summary_when_present(client: TestClient
                     "plan_name": "计划 A",
                     "source": "sehuatang",
                     "section": "亚洲无码",
+                    "runStatus": "running",
+                    "healthStatus": "running",
                     "progress_text": "2 / 5",
                     "progress_pct": 40,
                 },
@@ -742,6 +932,8 @@ def test_task_dashboard_exposes_live_run_summary_when_present(client: TestClient
         "plan_name": "计划 A",
         "source": "sehuatang",
         "section": "亚洲无码",
+        "runStatus": "running",
+        "healthStatus": "running",
         "progress_text": "2 / 5",
         "progress_pct": 40,
     }

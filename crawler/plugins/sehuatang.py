@@ -13,6 +13,7 @@ from core.env_utils import env_str
 from core.exceptions.base import ConfigurationError
 from core.logging import get_biz_logger
 from crawler.models.types import Candidate, Item
+from crawler.pipeline.detail_trace import record_detail_fetch_attempt
 from crawler.utils.anti_bot import extract_magnets
 from crawler.utils.media import choose_cover_and_gallery
 from crawler.utils.page_signals import assess_sehuatang_detail_page
@@ -191,7 +192,7 @@ class SehuatangPlugin:
         meta["wait_target"] = wait_target
         return snapshot.html or "", meta
 
-    async def discover(self, ctx: dict[str, Any]) -> list[Candidate]:
+    async def discover(self, ctx: dict[str, Any]) -> list[Candidate]:  # noqa: C901  # modularity: ignore
         params = (ctx.get("params") or {}) if isinstance(ctx.get("params"), dict) else {}
         section = str(params.get("section") or ctx.get("section") or "").strip()
 
@@ -521,10 +522,30 @@ class SehuatangPlugin:
 
         return cands
 
-    async def fetch_detail(self, ctx: dict[str, Any], cand: Candidate) -> Item:
+    async def fetch_detail(self, ctx: dict[str, Any], cand: Candidate) -> Item:  # noqa: C901  # modularity: ignore
         _require_bs4()
         html, fetch_meta = await self._fetch_html(ctx, cand.detail_url)
         assessment = assess_sehuatang_detail_page(html)
+        detail_magnets = extract_magnets(html)
+        record_detail_fetch_attempt(
+            ctx,
+            source=self.name,
+            external_id=str(cand.external_id or ""),
+            detail_url=str(cand.detail_url or ""),
+            step="detail",
+            fetch_url=str(fetch_meta.get("final_url") or cand.detail_url or ""),
+            html=html,
+            magnets=detail_magnets,
+            fetch_meta={
+                **dict(fetch_meta),
+                "success": assessment.success,
+                "blocker": assessment.blocker,
+                "page_state": assessment.blocker,
+                "assessment_blocker": assessment.blocker,
+                "assessment_success": assessment.success,
+                "assessment_signals": list(assessment.signals),
+            },
+        )
         if not assessment.success:
             biz.warn(
                 "⚠️ 色花堂详情页未达到可解析状态：当前页面缺少标题、正文等关键节点，或仍处于登录墙/挑战页，"
@@ -562,7 +583,7 @@ class SehuatangPlugin:
             if magnets:
                 break
         if not magnets:
-            magnets = extract_magnets(body_text)
+            magnets = extract_magnets(body_text) or detail_magnets
         magnet = magnets[0] if magnets else ""
 
         size_mb = _size_mb_from_text(body_text)

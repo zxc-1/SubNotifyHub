@@ -35,6 +35,12 @@ def test_sqlite_v2_schema_contract(tmp_path: Path) -> None:
             assert "article_id" in delivery_cols
             assert "item_id" not in delivery_cols
 
+            migration_cols = _cols(await conn.fetch("PRAGMA crawler.table_info('schema_migrations')"))
+            assert {"id", "applied_at"}.issubset(migration_cols)
+
+            trace_cols = _cols(await conn.fetch("PRAGMA crawler.table_info('detail_fetch_attempts')"))
+            assert {"run_id", "job_id", "source", "step", "html_len", "magnet_count", "fetch_meta"}.issubset(trace_cols)
+
             discovered_cols = _cols(await conn.fetch("PRAGMA crawler.table_info('discovered_items')"))
             assert "article_id" in discovered_cols
             assert "tid" not in discovered_cols

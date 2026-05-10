@@ -213,6 +213,37 @@ CREATE TABLE IF NOT EXISTS crawler.crawler_source_state (
   PRIMARY KEY (source, scope)
 );
 
+CREATE TABLE IF NOT EXISTS crawler.schema_migrations (
+  id TEXT PRIMARY KEY,
+  applied_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS crawler.detail_fetch_attempts (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  run_id TEXT,
+  job_id TEXT,
+  source TEXT NOT NULL,
+  external_id TEXT,
+  detail_url TEXT,
+  step TEXT NOT NULL,
+  fetch_url TEXT,
+  success INTEGER NOT NULL DEFAULT 0,
+  page_state TEXT,
+  status INTEGER,
+  html_len INTEGER NOT NULL DEFAULT 0,
+  magnet_count INTEGER NOT NULL DEFAULT 0,
+  magnet_preview TEXT,
+  error TEXT,
+  fetch_meta TEXT NOT NULL DEFAULT '{}',
+  created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE INDEX IF NOT EXISTS crawler.idx_detail_fetch_attempts_job
+  ON detail_fetch_attempts(job_id, source);
+
+CREATE INDEX IF NOT EXISTS crawler.idx_detail_fetch_attempts_run
+  ON detail_fetch_attempts(run_id, source, created_at);
+
 CREATE TABLE IF NOT EXISTS crawler.crawler_subscriptions (
   id TEXT PRIMARY KEY,
   user_key TEXT,

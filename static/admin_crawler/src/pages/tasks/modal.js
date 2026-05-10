@@ -38,11 +38,78 @@ export function createTaskModalController({ renderTable, renderHealthSummary }) 
         renderKwTags();
     }
 
+    function sourceMeta(sourceId) {
+        const sources = Array.isArray(state.meta.sources) ? state.meta.sources : [];
+        return sources.find((source) => source.id === sourceId) || null;
+    }
+
+    function selectedSourceIds() {
+        return [...$$('#taskSources input:checked')].map((checkbox) => checkbox.value);
+    }
+
+    function pageLimitMetaForSelection() {
+        const sources = selectedSourceIds();
+        const metas = sources.map(sourceMeta).filter(Boolean);
+        const supported = metas.filter((source) => source.supports_page_limit);
+        if (!supported.length) {
+            return {
+                defaultLimit: 1,
+                maxLimit: 1,
+                supportsPageLimit: false,
+                sourceLabel: metas[0]?.label || sources[0] || '',
+            };
+        }
+        const first = supported[0];
+        return {
+            defaultLimit: Number(first.default_page_limit || 1),
+            maxLimit: Math.min(...supported.map((source) => Number(source.max_page_limit || 1))),
+            supportsPageLimit: true,
+            sourceLabel: first.label || first.id || '',
+        };
+    }
+
+    function clampPageLimit(value, meta) {
+        const maxLimit = Math.max(1, Number(meta.maxLimit || 1));
+        const parsed = Number(value || meta.defaultLimit || 1);
+        const safe = Number.isFinite(parsed) ? parsed : Number(meta.defaultLimit || 1);
+        return Math.max(1, Math.min(maxLimit, Math.trunc(safe)));
+    }
+
+    function updatePageLimitControl({ preserve = true } = {}) {
+        const input = $('#taskPageLimit');
+        if (!input) return;
+        const meta = pageLimitMetaForSelection();
+        input.max = String(meta.maxLimit);
+        input.min = '1';
+        input.disabled = !meta.supportsPageLimit;
+        const next = preserve && input.value ? input.value : meta.defaultLimit;
+        input.value = String(clampPageLimit(next, meta));
+        const hint = $('#taskPageLimitHint');
+        if (hint) {
+            hint.textContent = meta.supportsPageLimit
+                ? `${meta.sourceLabel || '当前来源'} 默认 ${meta.defaultLimit} 页，最多 ${meta.maxLimit} 页。`
+                : '当前来源不支持分页抓取，保存时固定为 1 页。';
+        }
+    }
+
+    function renderSourceChoices(task) {
+        const mount = $('#taskSources');
+        if (!mount) return;
+        const sources = Array.isArray(state.meta.sources) ? state.meta.sources : [];
+        mount.innerHTML = sources.map((source) => {
+            const id = escapeHtml(source.id || '');
+            const label = escapeHtml(source.label || source.id || '');
+            const defaultSource = state.meta.defaults && state.meta.defaults.source;
+            const checked = task ? (task.sources || []).includes(source.id) : source.id === defaultSource;
+            return `<label class="chip-check"><input type="checkbox" value="${id}" ${checked ? 'checked' : ''}><span>${label}</span></label>`;
+        }).join('');
+    }
+
     function renderSections(selectedBySource = {}) {
         const mount = $('#taskSections');
         if (!mount) return;
 
-        const activeSources = [...$$('#taskSources input:checked')].map((checkbox) => checkbox.value);
+        const activeSources = selectedSourceIds();
         if (!activeSources.length) {
             mount.innerHTML = '<div class="form-hint">请先选择来源</div>';
             return;
@@ -77,14 +144,20 @@ export function createTaskModalController({ renderTable, renderHealthSummary }) 
         $('#taskModalTitle').textContent = task ? '编辑任务' : '新建任务';
         $('#taskName').value = task ? task.name : '';
 
+        renderSourceChoices(task);
         $$('#taskSources input').forEach((checkbox) => {
-            checkbox.checked = task ? task.sources.includes(checkbox.value) : false;
+            const defaultSource = state.meta.defaults && state.meta.defaults.source;
+            checkbox.checked = task ? task.sources.includes(checkbox.value) : checkbox.value === defaultSource;
         });
         $$('input[name="freq"]').forEach((radio) => {
             radio.checked = (task ? task.freq : 'daily') === radio.value;
         });
 
         renderSections(task ? task.sections_by_source || {} : {});
+        updatePageLimitControl({ preserve: false });
+        if (task && $('#taskPageLimit')) {
+            $('#taskPageLimit').value = String(clampPageLimit(task.page_limit, pageLimitMetaForSelection()));
+        }
         renderKwTags();
         $('#kwInput').value = '';
         $('#btnDeleteTask').style.display = task ? '' : 'none';
@@ -115,6 +188,7 @@ export function createTaskModalController({ renderTable, renderHealthSummary }) 
                 current[source].push(checkbox.value);
             });
             renderSections(current);
+            updatePageLimitControl({ preserve: false });
         });
 
         on($('#btnSaveTask'), 'click', async () => {
@@ -138,6 +212,7 @@ export function createTaskModalController({ renderTable, renderHealthSummary }) 
                 sectionsBySource[source].push(checkbox.value);
             });
             const freq = $('input[name="freq"]:checked').value;
+            const pageLimit = clampPageLimit($('#taskPageLimit')?.value, pageLimitMetaForSelection());
 
             const payload = {
                 id: state.editingTaskId || undefined,
@@ -145,6 +220,7 @@ export function createTaskModalController({ renderTable, renderHealthSummary }) 
                 sources,
                 sections_by_source: sectionsBySource,
                 keywords: state.currentKeywords.slice(),
+                page_limit: pageLimit,
                 freq,
             };
             const saved = await Tasks.upsert(payload);

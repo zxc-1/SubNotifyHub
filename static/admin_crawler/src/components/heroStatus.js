@@ -4,13 +4,31 @@ import { $ } from '../utils/dom.js';
 
 let activeRange = 'day';
 
+function taskStatus(task) {
+    if (!task) return '';
+    return String(task.healthStatus || task.runStatus || '').toLowerCase();
+}
+
 // 渲染计数 + 标题
 export function renderCounts(tasks) {
     const total   = tasks.length;
     const enabled = tasks.filter(t => t.enabled).length;
-    const failed  = tasks.filter(t => t.enabled && !t.lastOk).length;
-    const healthy = tasks.filter(t => t.enabled && t.lastOk).length;
-    const idle    = tasks.filter(t => !t.enabled).length;
+    const running = tasks.filter(t => {
+        const status = taskStatus(t);
+        return t.enabled && status === 'running';
+    }).length;
+    const failed  = tasks.filter(t => {
+        const status = taskStatus(t);
+        return t.enabled && status === 'failed';
+    }).length;
+    const healthy = tasks.filter(t => {
+        const status = taskStatus(t);
+        return t.enabled && status === 'success';
+    }).length;
+    const idle    = tasks.filter(t => {
+        const status = taskStatus(t);
+        return !t.enabled || status === 'idle';
+    }).length;
 
     const set = (sel, v) => { const el = $(sel); if (el) el.textContent = v; };
     set('#hsTotal',   total);
@@ -30,9 +48,11 @@ export function renderCounts(tasks) {
         if (failed > 0) {
             titleEl.classList.add('danger');
             titleEl.textContent = `${failed} 个任务异常`;
-        } else if (healthy === 0 && total > 0) {
+        } else if (enabled === 0 && total > 0) {
             titleEl.classList.add('warn');
             titleEl.textContent = '所有任务闲置';
+        } else if (running > 0 && healthy === 0) {
+            titleEl.textContent = '系统运行中';
         } else {
             titleEl.textContent = '系统正常';
         }

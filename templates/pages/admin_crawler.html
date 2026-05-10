@@ -404,6 +404,12 @@
             </div>
 
             <div class="form-group">
+                <label class="form-label">抓取页数</label>
+                <input class="form-input" id="taskPageLimit" type="number" min="1" max="200" step="1" value="">
+                <div class="form-hint" id="taskPageLimitHint">默认值来自所选来源；不支持分页的来源会固定为 1。</div>
+            </div>
+
+            <div class="form-group">
                 <label class="form-label">关键词（可选）</label>
                 <div class="kw-input-wrap">
                     <div class="kw-tags" id="kwTags"></div>

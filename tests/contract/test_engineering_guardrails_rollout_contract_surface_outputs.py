@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import json
+
 import pytest
 
 from tests.contract.test_engineering_guardrails_rollout_contract import (
@@ -256,6 +258,16 @@ def test_run_guardrails_usage_documents_repo_local_python312_entry() -> None:
     assert "bash scripts/dev_verify.sh" in text
     assert "PYTHONPATH=. ./.venv/bin/python3.12 -m tools.run_guardrails --mode local" in text
     assert "python -m tools.run_guardrails --mode local" not in text
+
+
+def test_package_json_exposes_single_local_pr_gate_entry() -> None:
+    scripts = json.loads((CI_WORKFLOW.parents[2] / "package.json").read_text(encoding="utf-8"))["scripts"]
+
+    assert "pr:gate" in scripts
+    assert "pr:gate:clean" in scripts
+    assert "tools.guardrail_targets pr-gate" in scripts["pr:gate"]
+    assert "npm run pr:gate" in scripts["pr:gate:clean"]
+    assert "npm run clean" in scripts["pr:gate:clean"]
 
 
 @pytest.mark.parametrize(

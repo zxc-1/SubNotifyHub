@@ -129,6 +129,24 @@ def _policy(*, primary_mode: str, allow_stealth_fallback: bool = True) -> Access
     )
 
 
+def _x1080x_list_success_html() -> str:
+    return (
+        "<html><body><table id='threadlisttableid'>"
+        "<tbody id='normalthread_100'><tr><td>"
+        "<a class='s xst' href='forum.php?mod=viewthread&tid=100'>thread-ok</a>"
+        "</td></tr></tbody></table>" + ("thread-ok " * 80) + "</body></html>"
+    )
+
+
+def _x1080x_detail_success_html() -> str:
+    return (
+        "<html><body><span id='thread_subject'>OK</span>"
+        "<td id='postmessage_100' class='t_f'>"
+        "magnet:?xt=urn:btih:1234567890abcdef1234567890abcdef12345678"
+        "</td></body></html>"
+    )
+
+
 def test_gateway_build_mode_chain_only_emits_http_and_stealth() -> None:
     policy = _policy(primary_mode=HTTP_MODE, allow_stealth_fallback=True)
     chain = list(PageGateway._build_mode_chain(PageRequest(source="x1080x", url="https://agaghhh.cc", purpose="list"), policy))
@@ -151,7 +169,7 @@ async def test_gateway_falls_back_from_http_to_stealth_and_records_metrics() -> 
         errors=[],
         page_state=PAGE_STATE_CHALLENGE,
     )
-    success_html = "<html><body>" + ("ok-" * 120) + "</body></html>"
+    success_html = _x1080x_list_success_html()
     success = PageSnapshot(
         ok=True,
         url=challenge.url,
@@ -159,7 +177,7 @@ async def test_gateway_falls_back_from_http_to_stealth_and_records_metrics() -> 
         mode=STEALTH_MODE,
         status=200,
         html=success_html,
-        text=("ok-" * 120),
+        text=("thread-ok " * 80),
         title="OK",
         metadata={"transport_ok": True},
         errors=[],
@@ -191,7 +209,7 @@ async def test_gateway_falls_back_from_http_to_stealth_and_records_metrics() -> 
 
 @pytest.mark.asyncio
 async def test_gateway_reuses_session_for_same_session_key() -> None:
-    success_html = "<html><body>" + ("ok-" * 120) + "</body></html>"
+    success_html = _x1080x_detail_success_html()
     success = PageSnapshot(
         ok=True,
         url="https://agaghhh.cc/forum.php?mod=viewthread&tid=100&page=1",
@@ -199,7 +217,7 @@ async def test_gateway_reuses_session_for_same_session_key() -> None:
         mode=STEALTH_MODE,
         status=200,
         html=success_html,
-        text=("ok-" * 120),
+        text="OK magnet:?xt=urn:btih:1234567890abcdef1234567890abcdef12345678",
         title="OK",
         metadata={"transport_ok": True},
         errors=[],
@@ -269,8 +287,8 @@ async def test_gateway_keeps_stealth_session_when_http_challenge_repeats_before_
         final_url=challenge.final_url,
         mode=STEALTH_MODE,
         status=200,
-        html="<html><body>" + ("ok-" * 120) + "</body></html>",
-        text=("ok-" * 120),
+        html=_x1080x_list_success_html(),
+        text=("thread-ok " * 80),
         title="OK",
         metadata={"transport_ok": True},
         errors=[],
@@ -478,8 +496,8 @@ async def test_gateway_schedules_periodic_preheat_without_blocking_request() -> 
         final_url="https://agaghhh.cc/forum.php?mod=viewthread&tid=100&page=1",
         mode=STEALTH_MODE,
         status=200,
-        html="<html><body>" + ("ok-" * 120) + "</body></html>",
-        text=("ok-" * 120),
+        html=_x1080x_detail_success_html(),
+        text="OK magnet:?xt=urn:btih:1234567890abcdef1234567890abcdef12345678",
         title="OK",
         metadata={"transport_ok": True},
         errors=[],
@@ -534,8 +552,8 @@ async def test_gateway_metrics_report_challenge_rate_and_session_refresh_count()
         final_url=challenge.final_url,
         mode=STEALTH_MODE,
         status=200,
-        html="<html><body>" + ("ok-" * 120) + "</body></html>",
-        text=("ok-" * 120),
+        html=_x1080x_list_success_html(),
+        text=("thread-ok " * 80),
         title="OK",
         metadata={"transport_ok": True},
         errors=[],
@@ -547,8 +565,8 @@ async def test_gateway_metrics_report_challenge_rate_and_session_refresh_count()
         final_url=challenge.final_url,
         mode=STEALTH_MODE,
         status=200,
-        html="<html><body>" + ("ok-" * 120) + "</body></html>",
-        text=("ok-" * 120),
+        html=_x1080x_list_success_html(),
+        text=("thread-ok " * 80),
         title="OK",
         metadata={"transport_ok": True},
         errors=[],

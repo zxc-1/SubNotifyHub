@@ -23,9 +23,10 @@ export function createTaskTableController({ openTaskModal, renderHealthSummary }
         let list = state.tasks || [];
         if (tableState.filterStatus) {
             list = list.filter((task) => {
+                const status = String(task.healthStatus || task.runStatus || '').toLowerCase();
                 if (tableState.filterStatus === 'paused') return !task.enabled;
-                if (tableState.filterStatus === 'failed') return task.enabled && !task.lastOk;
-                if (tableState.filterStatus === 'enabled') return task.enabled && task.lastOk;
+                if (tableState.filterStatus === 'failed') return task.enabled && status === 'failed';
+                if (tableState.filterStatus === 'enabled') return task.enabled && status !== 'failed';
                 return true;
             });
         }
@@ -71,10 +72,12 @@ export function createTaskTableController({ openTaskModal, renderHealthSummary }
     }
 
     function renderRow(task) {
-        const isIdle = !task.enabled;
-        const isErr = task.enabled && !task.lastOk;
-        const statusKey = isIdle ? 'idle' : isErr ? 'err' : 'on';
-        const statusText = isIdle ? '暂停' : isErr ? '失败' : '运行';
+        const status = String(task.healthStatus || task.runStatus || '').toLowerCase();
+        const isIdle = !task.enabled || status === 'idle';
+        const isRunning = task.enabled && status === 'running';
+        const isErr = task.enabled && status === 'failed';
+        const statusKey = isIdle ? 'idle' : isErr ? 'err' : isRunning ? 'warn' : 'on';
+        const statusText = isIdle ? '暂停' : isErr ? '失败' : isRunning ? '运行中' : '运行';
 
         const spark = task.spark || [];
         const max = Math.max(1, ...spark);
@@ -87,7 +90,7 @@ export function createTaskTableController({ openTaskModal, renderHealthSummary }
             return `<span class="bar${lastClass}" style="height:${height}%"></span>`;
         }).join('');
 
-        const healthScore = isIdle ? null : (task.lastOk ? Math.min(100, 80 + (task.lastCount || 0) * 1) : 0);
+        const healthScore = isIdle ? null : isRunning ? 60 : (task.lastOk ? Math.min(100, 80 + (task.lastCount || 0) * 1) : 0);
         const healthClass = healthScore == null ? 'idle' : healthScore >= 85 ? 'good' : healthScore >= 50 ? 'warn' : 'bad';
         const healthDisplay = healthScore == null ? '—' : `${healthScore}`;
 

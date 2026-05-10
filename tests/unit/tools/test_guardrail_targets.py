@@ -77,6 +77,32 @@ def test_guardrail_targets_main_dispatches_pre_commit_check_modularity(monkeypat
     assert seen == [["notifier/worker.py", "tests/unit/test_guardrail_targets.py"]]
 
 
+def test_guardrail_targets_main_dispatches_pr_gate_lint(monkeypatch) -> None:
+    seen: list[str] = []
+
+    def fake_run_pr_gate_lint(*, stage: str = "all") -> int:
+        seen.append(stage)
+        return 6
+
+    monkeypatch.setattr(guardrail_targets, "run_pr_gate_lint", fake_run_pr_gate_lint)
+
+    assert guardrail_targets.main(["pr-gate-lint", "--stage", "typecheck"]) == 6
+    assert seen == ["typecheck"]
+
+
+def test_guardrail_targets_main_dispatches_pr_gate(monkeypatch) -> None:
+    calls: list[str] = []
+
+    def fake_run_pr_gate() -> int:
+        calls.append("pr-gate")
+        return 8
+
+    monkeypatch.setattr(guardrail_targets, "run_pr_gate", fake_run_pr_gate)
+
+    assert guardrail_targets.main(["pr-gate"]) == 8
+    assert calls == ["pr-gate"]
+
+
 def test_r1_tg_entry_owner_write_set_is_locked_in_guardrail_targets() -> None:
     assert guardrail_targets.R1_TG_ENTRY_OWNER_WRITE_SET == (
         "tg_bot/app/router.py",
