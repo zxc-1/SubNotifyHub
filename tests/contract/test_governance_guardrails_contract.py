@@ -115,7 +115,7 @@ def test_strict_hotspot_machine_truth_source_is_shared_by_ci_and_precommit() -> 
     hooks = _local_repo_hooks()
     strict_hook = hooks["check-modularity-strict-hotspots"]
 
-    assert "python -m tools.guardrail_targets check-modularity" in strict_step["run"]
+    assert "python -m tools.guardrail_targets pr-gate-lint --stage modularity-strict-hotspots" in strict_step["run"]
     assert "tools.check_modularity --paths" not in strict_step["run"]
     assert strict_hook["entry"] == "env PYTHONPATH=. .venv/bin/python -m tools.guardrail_targets pre-commit-check-modularity"
     assert "files" not in strict_hook
@@ -254,7 +254,7 @@ def test_pr_gate_contract_step_includes_truth_source_rollout_contract() -> None:
     contract_guardrail_tests = _guardrail_manifest_module().CONTRACT_GUARDRAIL_TESTS
     workflow_text = CI_WORKFLOW.read_text(encoding="utf-8")
     assert "tests/contract/test_guardrail_truth_source_rollout_contract.py" in contract_guardrail_tests
-    assert "CONTRACT_GUARDRAIL_TESTS" in workflow_text
+    assert "python -m tools.guardrail_targets pr-gate-contract" in workflow_text
 
 
 def test_pr_gate_contract_step_consumes_manifest_contract_bundle() -> None:
@@ -264,10 +264,7 @@ def test_pr_gate_contract_step_consumes_manifest_contract_bundle() -> None:
         "Run contract guardrail tests (PR gate)",
     )["run"]
     assert "Run contract guardrail tests (PR gate)" in CI_WORKFLOW.read_text(encoding="utf-8")
-    assert "from tools.guardrail_manifest import CONTRACT_GUARDRAIL_TESTS" in run_script
-    assert "mapfile -t guardrail_contract_targets" in run_script
-    assert 'for target in "${guardrail_contract_targets[@]}"; do' in run_script
-    assert 'args+=("$target")' in run_script
+    assert "python -m tools.guardrail_targets pr-gate-contract" in run_script
 
     for target in contract_guardrail_tests:
         assert target not in run_script, f"manifest-owned target 仍被 workflow 手抄: {target}"
@@ -277,8 +274,9 @@ def test_pr_gate_contract_step_consumes_manifest_contract_bundle() -> None:
         "tests/contract/test_engineering_guardrails_rollout_contract.py",
         "tests/contract/test_governance_phase_d_contract.py",
     )
+    pr_gate_targets = _guardrail_manifest_module().iter_pr_gate_contract_targets()
     for target in extras:
-        assert target in run_script, f"workflow 缺少显式 extra contract target: {target}"
+        assert target in pr_gate_targets, f"manifest 缺少 PR gate extra contract target: {target}"
 
 
 def test_tests_fast_job_stays_reachable_for_baseline_only_guardrail_changes() -> None:

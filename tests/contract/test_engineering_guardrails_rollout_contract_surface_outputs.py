@@ -232,7 +232,10 @@ def test_pr_gate_contract_step_includes_engineering_rollout_contract() -> None:
         _job(_load_yaml(CI_WORKFLOW), "tests_fast"),
         "Run contract guardrail tests (PR gate)",
     )["run"]
-    assert "tests/contract/test_engineering_guardrails_rollout_contract.py" in run_script
+    scripts = json.loads((CI_WORKFLOW.parents[2] / "package.json").read_text(encoding="utf-8"))["scripts"]
+
+    assert "python -m tools.guardrail_targets pr-gate-contract" in run_script
+    assert "tools.guardrail_targets pr-gate-contract" in scripts["pr:gate:contract"]
 
 
 def test_local_verify_entry_uses_repo_python_312_and_local_guardrails_mode() -> None:

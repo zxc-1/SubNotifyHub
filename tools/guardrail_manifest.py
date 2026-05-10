@@ -46,8 +46,10 @@ GUARDRAIL_TRUTH_SOURCE_SURFACES = {
     "workflow_surface": (".github/workflows/",),
     "pre_commit_surface": (".pre-commit-config.yaml",),
     "guardrail_script_surface": (
+        "scripts/ci_ban_patterns.sh",
         "tools/check_layering.py",
         "tools/check_modularity.py",
+        "tools/check_human_readable_logs.py",
         "tools/scan_swallowed_exceptions.py",
     ),
     "baseline_surface": ("tools/baselines/",),

@@ -24,4 +24,6 @@ else
   done
 fi
 
+PYTHONPATH=. python -m tools.check_human_readable_logs
+
 echo "✅ ban-patterns passed"

@@ -162,6 +162,41 @@ def test_check_pyright_baseline_reports_added_fingerprints(monkeypatch) -> None:
     ]
 
 
+def test_check_pyright_baseline_ignores_localized_message_drift(monkeypatch) -> None:
+    baseline = {
+        "phase": "phase2",
+        "cluster": None,
+        "scope": ["application/usecases/share_resolver"],
+        "fingerprints": [
+            {
+                "path": "application/usecases/share_resolver/old.py",
+                "code": "reportPrivateUsage",
+                "message": '"_helper" is private and used outside of the module in which it is declared',
+            }
+        ],
+    }
+    current = {
+        "phase": "phase2",
+        "cluster": None,
+        "scope": ["application/usecases/share_resolver"],
+        "diagnostics": [
+            {
+                "path": "application/usecases/share_resolver/old.py",
+                "code": "reportPrivateUsage",
+                "message": "“_helper”是专用的，在声明它的模块外部使用",
+            },
+        ],
+    }
+
+    monkeypatch.setattr(typecheck_targets, "_load_pyright_baseline", lambda phase, cluster=None: baseline)
+    monkeypatch.setattr(typecheck_targets, "_pyright_payload", lambda phase, cluster=None: (current, 1))
+
+    payload, exit_code = typecheck_targets.check_pyright_baseline("phase2")
+
+    assert exit_code == 0
+    assert payload["diff"] == {"added": [], "removed": []}
+
+
 def test_lane_phase_promotions_upgrade_ci_full_to_phase2_and_nightly_to_phase3_clusters() -> None:
     assert typecheck_targets.LANE_PHASE_PROMOTIONS["ci"] == ("phase1", "phase2")
     assert typecheck_targets.LANE_PHASE_PROMOTIONS["ci-full"] == ("phase1", "phase2")

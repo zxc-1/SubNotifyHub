@@ -165,8 +165,10 @@ def test_runtime_policy_workflows_consume_lane_registry_targets() -> None:
     ci_text = Path(".github/workflows/ci.yml").read_text(encoding="utf-8")
     ci_full_text = Path(".github/workflows/ci-full.yml").read_text(encoding="utf-8")
     ci_nightly_text = Path(".github/workflows/ci-nightly.yml").read_text(encoding="utf-8")
+    guardrail_targets_text = Path("tools/guardrail_targets.py").read_text(encoding="utf-8")
 
-    assert "python -m tools.runtime_policy_targets emit-integration-targets pr_gate_smoke" in ci_text
+    assert "python -m tools.guardrail_targets pr-gate-targeted-integration --stage integration" in ci_text
+    assert 'iter_integration_targets_for_lane("pr_gate_smoke")' in guardrail_targets_text
     assert "python -m tools.guardrail_targets plan-main-full" in ci_full_text
     assert "python -m tools.runtime_policy_targets emit-integration-targets nightly_full" in ci_nightly_text
 

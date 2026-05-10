@@ -15,10 +15,7 @@ ROOT = Path(__file__).resolve().parents[2]
 
 def test_all_workflows_use_shared_typecheck_runner_contract() -> None:
     expected = {
-        ".github/workflows/ci.yml": (
-            "python -m tools.typecheck_targets run-pyright phase1",
-            "python -m tools.typecheck_targets check-pyright-baseline phase2",
-        ),
+        ".github/workflows/ci.yml": ("python -m tools.guardrail_targets pr-gate-lint --stage typecheck",),
         ".github/workflows/ci-full.yml": (
             "python -m tools.typecheck_targets run-pyright phase1",
             "python -m tools.typecheck_targets check-pyright-baseline phase2",
@@ -86,7 +83,7 @@ def test_pr_gate_phase_promotion_matches_registry() -> None:
     rendered = json.dumps(_load_yaml(Path(".github/workflows/ci.yml")))
 
     assert typecheck_targets.LANE_PHASE_PROMOTIONS["ci"] == ("phase1", "phase2")
-    assert "python -m tools.typecheck_targets check-pyright-baseline phase2" in rendered
+    assert "python -m tools.guardrail_targets pr-gate-lint --stage typecheck" in rendered
 
 
 def _load_yaml(path: Path) -> dict[str, Any]:
