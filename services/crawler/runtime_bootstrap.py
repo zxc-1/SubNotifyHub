@@ -126,7 +126,7 @@ class CrawlerRuntimeBootstrap:
                 await run_crawler_migrations(pool)
             except Exception as exc:
                 self.context.warn(
-                    "⚠️ crawler migration 初始化失败：本次不会暴露未完成 schema 的连接池。",
+                    "⚠️ crawler migration 初始化失败：本次不会暴露未完成 schema 的连接池。请检查迁移状态。",
                     建议="请检查 SQLite 文件权限、schema 版本以及 detail_fetch_attempts / crawler_plans 的迁移状态。",
                     exc=exc,
                 )
@@ -149,7 +149,7 @@ class CrawlerRuntimeBootstrap:
                 await result
         except Exception as exc:
             self.context.warn(
-                "⚠️ crawler DB pool 初始化失败后的连接池关闭失败。",
+                "⚠️ crawler DB pool 初始化失败后的连接池关闭失败：已记录异常详情。请检查连接池状态。",
                 建议="请检查 SQLite 连接池实现和文件句柄状态。",
                 exc=exc,
             )
@@ -160,7 +160,7 @@ class CrawlerRuntimeBootstrap:
             return True
         except Exception as e:
             self.context.warn(
-                "⚠️ crawler DDL 初始化失败：本次不会暴露未完成 schema 的连接池。",
+                "⚠️ crawler DDL 初始化失败：本次不会暴露未完成 schema 的连接池。请检查 SQLite 目录写权限。",
                 建议="若需要订阅/投递/任务功能，请确保 SQLite 数据目录可写。",
                 exc=e,
             )
