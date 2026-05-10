@@ -37,11 +37,14 @@ task (UI)           ←  plan row + recent runs
     sources         =  plan["sources"]
     sections        =  plan["sections"][sources[0]]   # 多源暂只取首个
     keywords        =  plan["keywords"]
+    page_limit      =  plan["page_limit"] or 9
     freq            =  cron_to_freq(plan)
-    lastRun (ms)    =  parse(runs[0]["started_at"]) * 1000
-    lastCount       =  runs[0]["summary"]["saved"]
-    lastOk          =  runs[0]["status"] == "success"
-    spark           =  [r["summary"]["saved"] for r in runs[:7]]   # 不足 7 补 0
+    lastRun (ms)    =  current run view started_at
+    lastCount       =  current run view saved count
+    lastOk          =  latest terminal run is not failed
+    runStatus       =  current run status
+    healthStatus    =  current UI health status
+    spark           =  current run view spark
 """
 
 from __future__ import annotations
@@ -55,7 +58,9 @@ from fastapi import APIRouter, Body, Depends, Query, Request
 from fastapi.responses import FileResponse
 
 from crawler.plans.store import _norm_keywords as _store_norm_keywords
+from crawler.plugins.source_metadata import build_sources_meta_from_config, clamp_page_limit_for_sources
 from services.crawler.admin_usecase_factory import build_crawler_admin_usecase
+from services.crawler.run_view_service import build_task_run_view
 
 from .routes_base import get_admin_user
 
@@ -259,25 +264,9 @@ def _flatten_sections(plan: dict[str, Any]) -> list[str]:
     return out
 
 
-def _summary_saved(summary: Any) -> int:
-    if isinstance(summary, dict):
-        return int(summary.get("saved") or 0)
-    if isinstance(summary, str) and summary:
-        try:
-            obj = json.loads(summary)
-            if isinstance(obj, dict):
-                return int(obj.get("saved") or 0)
-        except (ValueError, TypeError):
-            pass
-    return 0
-
-
 def _to_task(plan: dict[str, Any], runs: list[dict[str, Any]] | None) -> dict[str, Any]:
     runs = runs or []
-    last = runs[0] if runs else None
-    spark = [_summary_saved(r.get("summary")) for r in runs[:7]]
-    while len(spark) < 7:
-        spark.insert(0, 0)
+    view = build_task_run_view(enabled=bool(plan.get("enabled", True)), runs=runs)
     return {
         "id": str(plan.get("id") or ""),
         "name": str(plan.get("name") or ""),
@@ -286,15 +275,20 @@ def _to_task(plan: dict[str, Any], runs: list[dict[str, Any]] | None) -> dict[st
         "sections": _flatten_sections(plan),
         "sections_by_source": dict(plan.get("sections") or {}) if isinstance(plan.get("sections"), dict) else {},
         "keywords": _store_norm_keywords(plan.get("keywords")),
+        "page_limit": int(plan.get("page_limit") or 9),
         "freq": _cron_to_freq(bool(plan.get("cron_enabled")), str(plan.get("cron_expr") or "")),
-        "lastRun": _to_ms_ts(last.get("started_at")) if last else None,
-        "lastCount": _summary_saved(last.get("summary")) if last else 0,
-        "lastOk": (last.get("status") == "success") if last else True,
-        "spark": list(reversed(spark)),
+        "lastRun": view.last_run_ms,
+        "lastCount": view.last_count,
+        "lastOk": view.last_ok,
+        "runStatus": view.run_status,
+        "healthStatus": view.health_status,
+        "spark": view.spark,
     }
 
 
 def _payload_to_plan(body: dict[str, Any], *, include_keywords: bool = True) -> dict[str, Any]:
+    from crawler.config import load_crawler_config
+
     sources = body.get("sources") or []
     sections_map: dict[str, list[str]] = {}
     raw_sections_by_source = body.get("sections_by_source")
@@ -307,13 +301,14 @@ def _payload_to_plan(body: dict[str, Any], *, include_keywords: bool = True) -> 
         if sources and isinstance(sections_arr, list):
             sections_map[str(sources[0])] = [str(s).strip() for s in sections_arr if str(s).strip()]
     cron_enabled, cron_expr = _freq_to_cron(str(body.get("freq") or "manual"))
+    meta = build_sources_meta_from_config(load_crawler_config())
     payload: dict[str, Any] = {
         "name": str(body.get("name") or "").strip() or "未命名计划",
         "enabled": bool(body.get("enabled", True)),
         "sources": list(sources),
         "sections": sections_map,
         "discover_mode": "stop_tid",
-        "page_limit": 9,
+        "page_limit": clamp_page_limit_for_sources(body.get("page_limit"), list(sources), meta),
         "cron_enabled": cron_enabled,
         "cron_expr": cron_expr,
     }

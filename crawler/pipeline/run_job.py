@@ -91,6 +91,7 @@ async def run_detail_job(pool: SQLitePool, job: CrawlJob, ctx: dict[str, Any]) -
         return prepared
 
     with biz.group("详情任务：采集并入库", 来源=job.source, 外部ID=prepared.candidate.external_id or "", 详情URL=prepared.candidate.detail_url or ""):
+        item = None
         try:
             biz.step("调用插件 fetch_detail() 解析详情页")
             item = await prepared.plugin.fetch_detail(prepared.plugin_ctx, prepared.candidate)
@@ -99,7 +100,7 @@ async def run_detail_job(pool: SQLitePool, job: CrawlJob, ctx: dict[str, Any]) -
             await job_finalize_flow.finalize_detail_job_success(prepared, item, tid_str)
             biz.ok("✅ 详情入库完成。")
         except Exception as exc:
-            await job_finalize_flow.finalize_detail_job_failure(prepared, exc)
+            await job_finalize_flow.finalize_detail_job_failure(prepared, exc, item=item)
             raise
 
     return await job_finalize_flow.build_detail_job_result(prepared)

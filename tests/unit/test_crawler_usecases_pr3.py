@@ -423,6 +423,40 @@ async def test_plan_service_update_plan_returns_plan_not_found_envelope(monkeypa
 
 
 @pytest.mark.asyncio
+async def test_query_service_meta_returns_pure_source_metadata(monkeypatch: pytest.MonkeyPatch) -> None:
+    from services.crawler import query_service
+
+    monkeypatch.setattr(
+        query_service,
+        "load_crawler_config",
+        lambda: SimpleNamespace(
+            sehuatang_sections=("Z区", "A区"),
+            sehuatang_page_limit=15,
+            sehuatang_discover_mode="by_date",
+            t66y_sections=("B区", "A区"),
+            x1080x_sections=("中文字幕",),
+            x1080x_page_limit=12,
+        ),
+    )
+    request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace()))
+    service = _build_query_service(request=request)
+
+    resp = await service.meta()
+
+    assert resp["ok"] is True
+    data = resp["data"]
+    assert [source["id"] for source in data["sources"]] == ["sehuatang", "t66y", "x1080x"]
+    assert data["sections_by_source"]["sehuatang"] == ["Z区", "A区"]
+    assert data["sections_by_source"]["t66y"] == ["B区", "A区"]
+    assert data["defaults"]["source"] == "sehuatang"
+    assert data["defaults"]["page_limit"] == 15
+    by_source = {source["id"]: source for source in data["sources"]}
+    assert by_source["sehuatang"]["max_page_limit"] == 200
+    assert by_source["x1080x"]["max_page_limit"] == 200
+    assert by_source["t66y"]["supports_page_limit"] is False
+
+
+@pytest.mark.asyncio
 async def test_query_service_item_detail_keeps_ok_when_delivery_tasks_query_fails() -> None:
     item_row = {
         "id": "101",

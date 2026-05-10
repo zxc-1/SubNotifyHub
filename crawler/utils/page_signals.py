@@ -12,6 +12,7 @@ except ModuleNotFoundError:  # pragma: no cover
 
 
 _LOGIN_MARKERS = ("需要登录", "请先登录", "登录后", "您必须登录")
+_X1080X_DETAIL_LOGIN_BODY_MARKERS = ("尚未登录", "请先登录", "需要登录", "您必须登录", "登录后", "登录")
 
 biz = get_biz_logger(__name__)
 
@@ -47,6 +48,133 @@ def _soup(html: str):
             exc=e,
         )
         return None
+
+
+def _normalize_forum_purpose(purpose: str, url: str | None = None) -> str:
+    normalized = str(purpose or "").strip().lower()
+    if normalized in {"list", "detail"}:
+        return normalized
+
+    low_url = str(url or "").strip().lower()
+    if "forumdisplay" in low_url:
+        return "list"
+    if "viewthread" in low_url or "thread-" in low_url or "archiver=1" in low_url:
+        return "detail"
+    return normalized
+
+
+def _has_meaningful_text(node, *, min_len: int = 16) -> bool:
+    if node is None:
+        return False
+    try:
+        text = node.get_text(" ", strip=True)
+    except Exception:
+        text = str(node or "").strip()
+    return len(text) >= min_len
+
+
+def _looks_like_x1080x_detail_login_body(text: str) -> bool:
+    payload = str(text or "").strip()
+    if not payload:
+        return False
+
+    return any(marker in payload for marker in _X1080X_DETAIL_LOGIN_BODY_MARKERS)
+
+
+def has_x1080x_positive_signal(html: str, purpose: str = "page", url: str | None = None) -> bool:
+    raw = str(html or "")
+    if not raw.strip():
+        return False
+
+    normalized_purpose = _normalize_forum_purpose(purpose, url)
+    lowered = raw.lower()
+
+    if normalized_purpose == "detail":
+        if "magnet:?xt=urn:btih:" in lowered:
+            return True
+
+        soup = _soup(raw)
+        if soup is None:
+            has_title = 'id="thread_subject"' in lowered or "id='thread_subject'" in lowered
+            has_body = (
+                "id='postmessage_" in lowered
+                or 'id="postmessage_' in lowered
+                or 'class="t_f"' in lowered
+                or "class='t_f'" in lowered
+            )
+            return has_title and has_body and not _looks_like_x1080x_detail_login_body(raw)
+
+        title = soup.select_one("span#thread_subject")
+        body = (
+            soup.select_one("td[id^='postmessage_']")
+            or soup.select_one("div[id^='postmessage_']")
+            or soup.select_one("td.t_f")
+            or soup.select_one("div.t_f")
+        )
+        if title is not None and _has_meaningful_text(title, min_len=2) and _has_meaningful_text(body):
+            try:
+                body_text = body.get_text(" ", strip=True) if body is not None else ""
+            except Exception:
+                body_text = str(body or "").strip()
+            if _looks_like_x1080x_detail_login_body(body_text):
+                return False
+            return True
+        return False
+
+    if normalized_purpose == "list":
+        soup = _soup(raw)
+        if soup is None:
+            list_markers = (
+                'id="threadlist"',
+                "id='threadlist'",
+                'id="threadlisttableid"',
+                "id='threadlisttableid'",
+                "normalthread_",
+                'class="s xst"',
+                "class='s xst'",
+            )
+            return any(marker in lowered for marker in list_markers)
+
+        return bool(
+            soup.select_one("div#threadlist")
+            or soup.select_one("table#threadlisttableid")
+            or soup.select_one("tbody[id^='normalthread_']")
+            or soup.select_one("li[id^='normalthread_']")
+            or soup.select_one("a.s.xst")
+        )
+
+    return False
+
+
+def has_t66y_positive_signal(html: str, purpose: str = "page") -> bool:
+    raw = str(html or "")
+    if not raw.strip():
+        return False
+
+    normalized_purpose = _normalize_forum_purpose(purpose)
+    lowered = raw.lower()
+
+    if normalized_purpose == "detail":
+        detail_markers = (
+            'id="subject_tpc"',
+            "id='subject_tpc'",
+            'class="tpc_content"',
+            "class='tpc_content'",
+            'id="read_tpc"',
+            "id='read_tpc'",
+        )
+        return any(marker in lowered for marker in detail_markers)
+
+    if normalized_purpose == "list":
+        list_markers = (
+            'class="tr3 t_one"',
+            "class='tr3 t_one'",
+            "htm_data/",
+            "read.php?tid=",
+        )
+        return any(marker in lowered for marker in list_markers)
+
+    return False
 
 
 def assess_sehuatang_list_page(html: str) -> PageAssessment:

@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 
+from crawler.models.types import Candidate
 from crawler.plugins import sehuatang as sehuatang_module
 from crawler.plugins.sehuatang import SehuatangPlugin
 
@@ -92,3 +93,25 @@ async def test_fetch_html_uses_web_access_for_detail_page(monkeypatch: pytest.Mo
     assert meta["wait_target"] == "span#thread_subject"
     assert service.requests[0].purpose == "detail"
     assert service.requests[0].wait_selector == "span#thread_subject"
+
+
+@pytest.mark.asyncio
+async def test_sehuatang_failed_detail_assessment_records_trace(monkeypatch: pytest.MonkeyPatch) -> None:
+    service = _FakePageService(_read("thread_detail_login_wall.html"))
+    plugin = SehuatangPlugin({"sehuatang_domain": "https://sehuatang.org", "sehuatang_section_map": {"国产原创": 2}})
+    monkeypatch.setattr(sehuatang_module, "get_or_create_page_service", lambda ctx: service)
+
+    ctx: dict[str, object] = {}
+    with pytest.raises(RuntimeError):
+        await plugin.fetch_detail(
+            ctx,
+            Candidate(external_id="1001", detail_url="https://sehuatang.org/forum.php?mod=viewthread&tid=1001", meta={}),
+        )
+
+    attempts = ctx["detail_trace_collector"].attempts()  # type: ignore[index,union-attr]
+    assert len(attempts) == 1
+    assert attempts[0].step == "detail"
+    assert attempts[0].html_len > 0
+    assert attempts[0].magnet_count == 0
+    assert attempts[0].success is False
+    assert attempts[0].page_state == "login_wall"

@@ -1,12 +1,15 @@
 from __future__ import annotations
 
+import asyncio
 from dataclasses import dataclass
+from inspect import isawaitable
 from pathlib import Path
 from typing import Any, Protocol
 
 from fastapi import Request
 
 from core.logging import get_biz_logger
+from crawler.db.migrations import ensure_crawler_plan_keywords_column, run_crawler_migrations
 
 biz = get_biz_logger(__name__)
 
@@ -49,11 +52,7 @@ class CrawlerRuntimeNotReadyError(RuntimeError):
 
 
 async def _ensure_crawler_plan_keywords_column(pool: Any) -> None:
-    rows = await pool.fetchall("PRAGMA crawler.table_info('crawler_plans')")
-    existing_columns = {str((row or {}).get("name") or "").strip().lower() for row in rows or []}
-    if "keywords" in existing_columns:
-        return
-    await pool.execute("ALTER TABLE crawler.crawler_plans ADD COLUMN keywords TEXT NOT NULL DEFAULT '[]'")
+    await ensure_crawler_plan_keywords_column(pool)
 
 
 class CrawlerRuntimeBootstrap:
@@ -80,6 +79,14 @@ class CrawlerRuntimeBootstrap:
             ddl_path=ddl_path,
         )
 
+    def _get_init_lock(self, *, request: Request) -> asyncio.Lock:
+        state = request.app.state
+        lock = getattr(state, "_crawler_db_pool_init_lock", None)
+        if lock is None:
+            lock = asyncio.Lock()
+            state._crawler_db_pool_init_lock = lock
+        return lock
+
     async def get_pool(self, *, request: Request) -> Any:
         pool = getattr(request.app.state, "crawler_db_pool", None)
         if pool is not None:
@@ -92,6 +99,13 @@ class CrawlerRuntimeBootstrap:
         raise CrawlerRuntimeNotReadyError(hint=self._build_not_ready_hint())
 
     async def _lazy_init_pool(self, *, request: Request) -> Any:
+        async with self._get_init_lock(request=request):
+            pool = getattr(request.app.state, "crawler_db_pool", None)
+            if pool is not None:
+                return pool
+            return await self._lazy_init_pool_unlocked(request=request)
+
+    async def _lazy_init_pool_unlocked(self, *, request: Request) -> Any:
         pool = None
         try:
             cfg = self.context.load_crawler_config()
@@ -104,22 +118,53 @@ class CrawlerRuntimeBootstrap:
             except self.context.sqlite_unavailable_error_cls:
                 return None
 
-            await self._run_ddl_best_effort(pool)
-            await _ensure_crawler_plan_keywords_column(pool)
+            ddl_ok = await self._run_ddl_best_effort(pool)
+            if not ddl_ok:
+                await self._close_pool_after_init_failure(pool)
+                return None
+            try:
+                await run_crawler_migrations(pool)
+            except Exception as exc:
+                self.context.warn(
+                    "⚠️ crawler migration 初始化失败：本次不会暴露未完成 schema 的连接池。",
+                    建议="请检查 SQLite 文件权限、schema 版本以及 detail_fetch_attempts / crawler_plans 的迁移状态。",
+                    exc=exc,
+                )
+                await self._close_pool_after_init_failure(pool)
+                return None
             request.app.state.crawler_db_pool = pool
             return pool
         except Exception:
+            if pool is not None:
+                await self._close_pool_after_init_failure(pool)
             return None
 
-    async def _run_ddl_best_effort(self, pool: Any) -> None:
+    async def _close_pool_after_init_failure(self, pool: Any) -> None:
+        close = getattr(pool, "close", None)
+        if close is None:
+            return
+        try:
+            result = close()
+            if isawaitable(result):
+                await result
+        except Exception as exc:
+            self.context.warn(
+                "⚠️ crawler DB pool 初始化失败后的连接池关闭失败。",
+                建议="请检查 SQLite 连接池实现和文件句柄状态。",
+                exc=exc,
+            )
+
+    async def _run_ddl_best_effort(self, pool: Any) -> bool:
         try:
             await self.context.run_ddl(pool, self.context.ddl_path)
+            return True
         except Exception as e:
             self.context.warn(
-                "⚠️ crawler DDL 初始化失败（已忽略，部分功能可能不可用）。：详情见字段。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
+                "⚠️ crawler DDL 初始化失败：本次不会暴露未完成 schema 的连接池。",
                 建议="若需要订阅/投递/任务功能，请确保 SQLite 数据目录可写。",
                 exc=e,
             )
+            return False
 
     def _build_not_ready_hint(self) -> dict[str, Any]:
         try:

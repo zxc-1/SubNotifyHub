@@ -371,7 +371,7 @@ def test_discover_cursor_snapshot_fallback_does_not_depend_on_run_job_private_he
 
 @pytest.mark.asyncio
 async def test_prepare_detail_job_uses_job_persist_shared_helpers(monkeypatch: pytest.MonkeyPatch) -> None:
-    from crawler.pipeline import job_persist_flow, job_prepare_flow
+    from crawler.pipeline import detail_trace, job_persist_flow, job_prepare_flow
 
     pool = object()
     job = CrawlJob(
@@ -398,6 +398,8 @@ async def test_prepare_detail_job_uses_job_persist_shared_helpers(monkeypatch: p
     monkeypatch.delattr(run_job_module, "_extract_fetch_meta", raising=False)
     monkeypatch.delattr(run_job_module, "_discovered_key", raising=False)
     monkeypatch.setattr(job_prepare_flow, "get_plugins", lambda _ctx: {"demo": SimpleNamespace()})
+    collector = detail_trace.DetailTraceCollector()
+    monkeypatch.setattr(detail_trace, "get_detail_trace_collector", lambda plugin_ctx: collector)
 
     async def _ensure_discovered_table(_pool: object) -> None:
         helper_calls.append(("ensure_table", _pool))
@@ -423,6 +425,8 @@ async def test_prepare_detail_job_uses_job_persist_shared_helpers(monkeypatch: p
     assert isinstance(prepared, job_prepare_flow.DetailJobContext)
     assert prepared.discovered_key == "detail-key-100"
     assert prepared.fetch_meta_candidate == {"session_id": "abc"}
+    assert prepared.detail_trace_collector is collector
+    assert prepared.plugin_ctx["detail_trace_collector"] is collector
 
     await prepared.plugin_ctx["enqueue_job"](queue="browser", source="demo", kind="detail", params={"candidate": {"external_id": "101"}})
 
@@ -457,7 +461,9 @@ async def test_prepare_detail_job_uses_job_persist_shared_helpers(monkeypatch: p
 
 @pytest.mark.asyncio
 async def test_finalize_detail_job_uses_job_persist_shared_helpers(monkeypatch: pytest.MonkeyPatch) -> None:
-    from crawler.pipeline import job_finalize_flow, job_persist_flow, job_prepare_flow
+    from crawler.pipeline import detail_trace, job_finalize_flow, job_persist_flow, job_prepare_flow
+
+    collector = detail_trace.DetailTraceCollector()
 
     prepared = job_prepare_flow.DetailJobContext(
         pool=object(),
@@ -467,6 +473,7 @@ async def test_finalize_detail_job_uses_job_persist_shared_helpers(monkeypatch: 
         params={},
         candidate=Candidate(external_id="100", detail_url="https://detail/100", meta={"section": "分类"}),
         plugin_ctx={},
+        detail_trace_collector=collector,
         discovered_key="detail-key-100",
         candidate_meta={"section": "分类", "fetch_meta": {"session_id": "candidate-session"}},
         fetch_meta_candidate={"session_id": "candidate-session"},
@@ -480,6 +487,7 @@ async def test_finalize_detail_job_uses_job_persist_shared_helpers(monkeypatch: 
     monkeypatch.delattr(run_job_module, "_extract_fetch_meta", raising=False)
     monkeypatch.delattr(run_job_module, "_clean_meta_for_detail", raising=False)
     monkeypatch.delattr(run_job_module, "upsert_discovered", raising=False)
+    persist_calls: list[tuple[object, CrawlJob, Candidate, object]] = []
 
     def _extract_fetch_meta(payload: Any) -> dict[str, Any]:
         helper_calls.append(("extract_fetch_meta", payload))
@@ -492,12 +500,21 @@ async def test_finalize_detail_job_uses_job_persist_shared_helpers(monkeypatch: 
     async def _upsert_discovered(*args: Any, **kwargs: Any) -> None:
         helper_calls.append(("upsert_discovered", kwargs))
 
+    async def _persist_detail_trace(_pool: object, *, job: CrawlJob, candidate: Candidate, collector: object) -> None:
+        persist_calls.append((_pool, job, candidate, collector))
+
     monkeypatch.setattr(job_persist_flow, "extract_fetch_meta", _extract_fetch_meta)
     monkeypatch.setattr(job_persist_flow, "clean_meta_for_detail", _clean_meta_for_detail)
     monkeypatch.setattr(job_persist_flow, "upsert_discovered", _upsert_discovered)
+    monkeypatch.setattr(detail_trace, "persist_detail_trace", _persist_detail_trace)
 
     await job_finalize_flow.finalize_detail_job_success(prepared, item, "321")
     await job_finalize_flow.finalize_detail_job_failure(prepared, RuntimeError("boom"))
+
+    assert persist_calls == [
+        (prepared.pool, prepared.job, prepared.candidate, collector),
+        (prepared.pool, prepared.job, prepared.candidate, collector),
+    ]
 
     assert helper_calls == [
         ("extract_fetch_meta", {"fetch_meta": {"session_id": "materialized-session"}}),
@@ -523,6 +540,7 @@ async def test_finalize_detail_job_uses_job_persist_shared_helpers(monkeypatch: 
                 "article_id": 321,
             },
         ),
+        ("clean_meta_for_detail", {"section": "分类", "fetch_meta": {"session_id": "candidate-session"}}),
         (
             "upsert_discovered",
             {
@@ -537,12 +555,150 @@ async def test_finalize_detail_job_uses_job_persist_shared_helpers(monkeypatch: 
                 "preview_images": None,
                 "raw": {
                     "source": "demo",
+                    "candidate_meta": {"section": "分类"},
                     "fetch_meta": {"session_id": "candidate-session"},
+                    "detail_fetch_attempts": [],
+                    "item_raw": {},
                 },
                 "status": "failed",
                 "last_error": "boom",
             },
         ),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_finalize_detail_job_success_keeps_marking_materialized_when_trace_persistence_fails(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from crawler.pipeline import detail_trace, job_finalize_flow, job_persist_flow, job_prepare_flow
+
+    prepared = job_prepare_flow.DetailJobContext(
+        pool=object(),
+        job=CrawlJob(id="detail-success-trace-fail-1", queue="browser", source="demo", kind="detail", params={}),
+        ctx={},
+        plugin=SimpleNamespace(),
+        params={},
+        candidate=Candidate(external_id="100", detail_url="https://detail/100", meta={}),
+        plugin_ctx={},
+        detail_trace_collector=detail_trace.DetailTraceCollector(),
+        discovered_key="detail-key-100",
+        candidate_meta={},
+        fetch_meta_candidate={"candidate": "meta"},
+        title="标题",
+        publish_date=None,
+        website="demo",
+    )
+    item = Item(source="demo", external_id="100", title="标题", raw={"fetch_meta": {"status": 200}})
+    helper_calls: list[tuple[str, Any]] = []
+
+    async def _persist_detail_trace(*_args: Any, **_kwargs: Any) -> None:
+        raise RuntimeError("trace table missing")
+
+    def _extract_fetch_meta(payload: Any) -> dict[str, Any]:
+        return {"status": 200}
+
+    def _clean_meta_for_detail(meta: Any) -> dict[str, Any]:
+        return dict(meta or {})
+
+    async def _upsert_discovered(*args: Any, **kwargs: Any) -> None:
+        helper_calls.append(("upsert_discovered", kwargs))
+
+    monkeypatch.setattr(detail_trace, "persist_detail_trace", _persist_detail_trace)
+    monkeypatch.setattr(job_persist_flow, "extract_fetch_meta", _extract_fetch_meta)
+    monkeypatch.setattr(job_persist_flow, "clean_meta_for_detail", _clean_meta_for_detail)
+    monkeypatch.setattr(job_persist_flow, "upsert_discovered", _upsert_discovered)
+
+    await job_finalize_flow.finalize_detail_job_success(prepared, item, "321")
+
+    assert helper_calls == [
+        (
+            "upsert_discovered",
+            {
+                "key": "detail-key-100",
+                "detail_url": "https://detail/100",
+                "external_id": "100",
+                "title": "标题",
+                "publish_date": None,
+                "source": "demo",
+                "section": None,
+                "category": None,
+                "preview_images": None,
+                "raw": {
+                    "source": "demo",
+                    "candidate_meta": {},
+                    "fetch_meta": {"status": 200},
+                },
+                "status": "materialized",
+                "article_id": 321,
+            },
+        )
+    ]
+
+
+@pytest.mark.asyncio
+async def test_finalize_detail_job_failure_keeps_marking_discovered_when_trace_persistence_fails(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from crawler.pipeline import detail_trace, job_finalize_flow, job_persist_flow, job_prepare_flow
+
+    prepared = job_prepare_flow.DetailJobContext(
+        pool=object(),
+        job=CrawlJob(id="detail-trace-fail-1", queue="browser", source="demo", kind="detail", params={}),
+        ctx={},
+        plugin=SimpleNamespace(),
+        params={},
+        candidate=Candidate(external_id="100", detail_url="https://detail/100", meta={}),
+        plugin_ctx={},
+        detail_trace_collector=detail_trace.DetailTraceCollector(),
+        discovered_key="detail-key-100",
+        candidate_meta={},
+        fetch_meta_candidate={"candidate": "meta"},
+        title="标题",
+        publish_date=None,
+        website="demo",
+    )
+    helper_calls: list[tuple[str, Any]] = []
+
+    async def _persist_detail_trace(*_args: Any, **_kwargs: Any) -> None:
+        raise RuntimeError("trace table missing")
+
+    def _clean_meta_for_detail(meta: Any) -> dict[str, Any]:
+        return dict(meta or {})
+
+    async def _upsert_discovered(*args: Any, **kwargs: Any) -> None:
+        helper_calls.append(("upsert_discovered", kwargs))
+
+    monkeypatch.setattr(detail_trace, "persist_detail_trace", _persist_detail_trace)
+    monkeypatch.setattr(job_persist_flow, "clean_meta_for_detail", _clean_meta_for_detail)
+    monkeypatch.setattr(job_persist_flow, "upsert_discovered", _upsert_discovered)
+
+    await job_finalize_flow.finalize_detail_job_failure(prepared, RuntimeError("original detail boom"))
+
+    assert helper_calls == [
+        (
+            "upsert_discovered",
+            {
+                "key": "detail-key-100",
+                "detail_url": "https://detail/100",
+                "external_id": "100",
+                "title": "标题",
+                "publish_date": None,
+                "source": "demo",
+                "section": None,
+                "category": None,
+                "preview_images": None,
+                "raw": {
+                    "source": "demo",
+                    "candidate_meta": {},
+                    "fetch_meta": {"candidate": "meta"},
+                    "detail_fetch_attempts": [],
+                    "item_raw": {},
+                },
+                "status": "failed",
+                "last_error": "original detail boom",
+            },
+        )
     ]
 
 
@@ -569,6 +725,7 @@ async def test_run_detail_job_uses_stage_flows(monkeypatch: pytest.MonkeyPatch) 
         params={"candidate": {"external_id": "100"}},
         candidate=Candidate(external_id="100", detail_url="https://detail/100", meta={"title": "标题"}),
         plugin_ctx={"job": job, "params": {"candidate": {"external_id": "100"}}},
+        detail_trace_collector=object(),
         discovered_key="detail-key",
         candidate_meta={"title": "标题"},
         fetch_meta_candidate={},
@@ -633,6 +790,7 @@ async def test_run_detail_job_calls_failure_finalizer(monkeypatch: pytest.Monkey
         params={"candidate": {"external_id": "boom"}},
         candidate=Candidate(external_id="boom", detail_url="https://detail/boom", meta={}),
         plugin_ctx={"job": job},
+        detail_trace_collector=object(),
         discovered_key="detail-key-boom",
         candidate_meta={},
         fetch_meta_candidate={},
@@ -645,10 +803,15 @@ async def test_run_detail_job_calls_failure_finalizer(monkeypatch: pytest.Monkey
         calls.append("prepare")
         return prepared
 
-    async def _finalize_detail_job_failure(context: job_prepare_flow.DetailJobContext, exc: Exception) -> None:
+    async def _finalize_detail_job_failure(
+        context: job_prepare_flow.DetailJobContext,
+        exc: Exception,
+        item: Item | None = None,
+    ) -> None:
         calls.append("finalize-failure")
         assert context is prepared
         assert str(exc) == "boom"
+        assert item is None
 
     monkeypatch.setattr(job_prepare_flow, "prepare_detail_job", _prepare_detail_job)
     monkeypatch.setattr(job_finalize_flow, "finalize_detail_job_failure", _finalize_detail_job_failure)
@@ -657,3 +820,131 @@ async def test_run_detail_job_calls_failure_finalizer(monkeypatch: pytest.Monkey
         await run_job_module.run_detail_job(pool, job, ctx)
 
     assert calls == ["prepare", "execute", "finalize-failure"]
+
+
+@pytest.mark.asyncio
+async def test_run_detail_job_passes_fetched_item_to_failure_finalizer_when_persist_detail_item_fails(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from crawler.pipeline import job_finalize_flow, job_persist_flow, job_prepare_flow
+
+    pool = object()
+    job = CrawlJob(id="detail-3", queue="browser", source="demo", kind="detail", params={"candidate": {"external_id": "100"}})
+    ctx: dict[str, Any] = {}
+    calls: list[str] = []
+    fetched_item = Item(source="demo", external_id="100", title="标题", raw={"fetch_meta": {"status": 200}, "body": "ok"})
+
+    async def _fetch_detail(_plugin_ctx: dict[str, Any], _candidate: Candidate) -> Item:
+        calls.append("execute")
+        return fetched_item
+
+    prepared = job_prepare_flow.DetailJobContext(
+        pool=pool,
+        job=job,
+        ctx=ctx,
+        plugin=SimpleNamespace(fetch_detail=_fetch_detail),
+        params={"candidate": {"external_id": "100"}},
+        candidate=Candidate(external_id="100", detail_url="https://detail/100", meta={}),
+        plugin_ctx={"job": job},
+        detail_trace_collector=object(),
+        discovered_key="detail-key-100",
+        candidate_meta={},
+        fetch_meta_candidate={},
+        title="标题",
+        publish_date=None,
+        website="demo",
+    )
+
+    async def _prepare_detail_job(_pool: object, _job: CrawlJob, _ctx: dict[str, Any]):
+        calls.append("prepare")
+        return prepared
+
+    async def _persist_detail_item(context: job_prepare_flow.DetailJobContext, item: Item) -> str:
+        calls.append("persist")
+        assert context is prepared
+        assert item is fetched_item
+        raise RuntimeError("persist boom")
+
+    async def _finalize_detail_job_failure(
+        context: job_prepare_flow.DetailJobContext,
+        exc: Exception,
+        item: Item | None = None,
+    ) -> None:
+        calls.append("finalize-failure")
+        assert context is prepared
+        assert str(exc) == "persist boom"
+        assert item is fetched_item
+
+    monkeypatch.setattr(job_prepare_flow, "prepare_detail_job", _prepare_detail_job)
+    monkeypatch.setattr(job_persist_flow, "persist_detail_item", _persist_detail_item)
+    monkeypatch.setattr(job_finalize_flow, "finalize_detail_job_failure", _finalize_detail_job_failure)
+
+    with pytest.raises(RuntimeError, match="persist boom"):
+        await run_job_module.run_detail_job(pool, job, ctx)
+
+    assert calls == ["prepare", "execute", "persist", "finalize-failure"]
+
+
+@pytest.mark.asyncio
+async def test_run_detail_job_persists_item_raw_when_persist_detail_item_fails(
+    tmp_path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import json
+    from pathlib import Path
+
+    from crawler.db.sqlite import create_sqlite_pool, run_ddl
+    from crawler.pipeline import detail_trace, job_finalize_flow, job_persist_flow, job_prepare_flow
+
+    pool = await create_sqlite_pool(str(tmp_path / "crawler.db"))
+    await run_ddl(pool, Path("crawler/db/ddl_sqlite.sql"))
+    job = CrawlJob(id="detail-raw-1", queue="browser", source="demo", kind="detail", params={}, run_id="run-detail-raw-1")
+    fetched_item = Item(
+        source="demo",
+        external_id="100",
+        title="标题",
+        raw={"fetch_meta": {"status": 200}, "body": "ok"},
+    )
+    collector = detail_trace.DetailTraceCollector()
+
+    async def _fetch_detail(_plugin_ctx: dict[str, Any], _candidate: Candidate) -> Item:
+        return fetched_item
+
+    prepared = job_prepare_flow.DetailJobContext(
+        pool=pool,
+        job=job,
+        ctx={},
+        plugin=SimpleNamespace(fetch_detail=_fetch_detail),
+        params={},
+        candidate=Candidate(external_id="100", detail_url="https://detail/100", meta={}),
+        plugin_ctx={"detail_trace_collector": collector},
+        detail_trace_collector=collector,
+        discovered_key="detail-key-raw-100",
+        candidate_meta={},
+        fetch_meta_candidate={"candidate": "meta"},
+        title="标题",
+        publish_date=None,
+        website="demo",
+    )
+
+    async def _prepare_detail_job(_pool: object, _job: CrawlJob, _ctx: dict[str, Any]):
+        return prepared
+
+    async def _persist_detail_item(context: job_prepare_flow.DetailJobContext, item: Item) -> str:
+        assert context is prepared
+        assert item is fetched_item
+        raise RuntimeError("persist boom")
+
+    monkeypatch.setattr(job_prepare_flow, "prepare_detail_job", _prepare_detail_job)
+    monkeypatch.setattr(job_persist_flow, "persist_detail_item", _persist_detail_item)
+
+    with pytest.raises(RuntimeError, match="persist boom"):
+        await run_job_module.run_detail_job(pool, job, {})
+
+    assert job_finalize_flow.finalize_detail_job_failure.__defaults__ == (None,)
+    discovered = await pool.fetchone("SELECT status, last_error, raw FROM crawler.discovered_items WHERE key=$1", "detail-key-raw-100")
+    raw = json.loads(str(discovered["raw"]))
+    assert discovered["status"] == "failed"
+    assert discovered["last_error"] == "persist boom"
+    assert raw["item_raw"] == fetched_item.raw
+    await pool.close()

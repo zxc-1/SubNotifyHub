@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import json
 import re
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -22,6 +24,23 @@ def _extract_ids(html: str) -> set[str]:
 
 def _extract_data_srcs(html: str) -> set[str]:
     return set(re.findall(r'data-src=["\']([^"\']+)["\']', html))
+
+
+def _transpile_esm_for_eval(js: str) -> str:
+    js = re.sub(r"^import\s.+?;\n", "", js, flags=re.MULTILINE)
+    return js.replace("export ", "")
+
+
+def _run_node_json(script: str) -> object:
+    proc = subprocess.run(
+        ["node", "--input-type=module", "-e", script],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert proc.returncode == 0, proc.stderr or proc.stdout
+    return json.loads(proc.stdout)
 
 
 @pytest.mark.contract
@@ -386,3 +405,266 @@ def test_admin_crawler_tasks_styles_are_split_by_page_section() -> None:
 
     missing_imports = [import_path for import_path in expected_imports if import_path not in tasks_css]
     assert not missing_imports, f"tasks.css must import split style files: {missing_imports}"
+
+
+@pytest.mark.contract
+def test_admin_crawler_task_status_frontend_uses_shared_status_fallback_contract() -> None:
+    table_js = _read_text(ROOT / "static" / "admin_crawler" / "src" / "pages" / "tasks" / "table.js")
+    dashboard_js = _read_text(ROOT / "static" / "admin_crawler" / "src" / "pages" / "tasks" / "dashboard.js")
+    hero_status_js = _read_text(ROOT / "static" / "admin_crawler" / "src" / "components" / "heroStatus.js")
+
+    assert "task.healthStatus || task.runStatus" in table_js
+    assert "task.healthStatus || task.runStatus" in dashboard_js
+    assert "task.healthStatus || task.runStatus" in hero_status_js
+
+    assert "status === 'running'" in dashboard_js
+    assert "status === 'failed'" in dashboard_js
+    assert "status === 'success'" in dashboard_js
+
+    assert "status === 'running'" in hero_status_js
+    assert "status === 'failed'" in hero_status_js
+    assert "status === 'success'" in hero_status_js
+    assert "lastOk" not in hero_status_js.split("renderCounts", 1)[1].split("// 渲染节奏轴", 1)[0]
+
+
+@pytest.mark.contract
+def test_admin_crawler_frontend_running_fallback_does_not_count_as_healthy() -> None:
+    dashboard_js = _transpile_esm_for_eval(
+        _read_text(ROOT / "static" / "admin_crawler" / "src" / "pages" / "tasks" / "dashboard.js")
+    )
+    hero_status_js = _transpile_esm_for_eval(
+        _read_text(ROOT / "static" / "admin_crawler" / "src" / "components" / "heroStatus.js")
+    )
+
+    script = f"""
+const dashboardSrc = {json.dumps(dashboard_js)};
+const heroSrc = {json.dumps(hero_status_js)};
+
+function createElement() {{
+  let _textContent = '';
+  return {{
+    get textContent() {{ return _textContent; }},
+    set textContent(value) {{ _textContent = String(value); }},
+    innerHTML: '',
+    style: {{}},
+    classList: {{
+      _set: new Set(),
+      add(...names) {{ for (const name of names) this._set.add(name); }},
+      remove(...names) {{ for (const name of names) this._set.delete(name); }},
+      values() {{ return this._set.values(); }},
+    }},
+  }};
+}}
+
+function runDashboard() {{
+  const elements = {{ '#healthSummary': createElement() }};
+  const $ = (sel) => elements[sel] ?? null;
+  const state = {{
+    tasks: [{{ enabled: true, runStatus: 'running', lastOk: true }}],
+    dash: {{}},
+  }};
+  const mod = (() => {{
+    {dashboard_js}
+    return {{ renderHealthSummary }};
+  }})();
+  mod.renderHealthSummary();
+  return elements['#healthSummary'].innerHTML;
+}}
+
+function runHero() {{
+  const elements = {{
+    '#hsTotal': createElement(),
+    '#hsHealthy': createElement(),
+    '#hsIdle': createElement(),
+    '#hsFailed': createElement(),
+    '#taskCount': createElement(),
+    '#taskEnabled': createElement(),
+    '#taskDisabled': createElement(),
+    '#hsTitle': createElement(),
+  }};
+  const $ = (sel) => elements[sel] ?? null;
+  const mod = (() => {{
+    {hero_status_js}
+    return {{ renderCounts }};
+  }})();
+  mod.renderCounts([{{ enabled: true, runStatus: 'running', lastOk: true }}]);
+  return {{
+    healthy: elements['#hsHealthy'].textContent,
+    failed: elements['#hsFailed'].textContent,
+    idle: elements['#hsIdle'].textContent,
+    title: elements['#hsTitle'].textContent,
+    classes: [...elements['#hsTitle'].classList.values()],
+  }};
+}}
+
+console.log(JSON.stringify({{ dashboard: runDashboard(), hero: runHero() }}));
+"""
+
+    result = _run_node_json(script)
+    assert isinstance(result, dict)
+    assert "0/1" in result["dashboard"]
+    assert "<b>1</b> 告警" in result["dashboard"]
+    assert result["hero"] == {
+        "healthy": "0",
+        "failed": "0",
+        "idle": "0",
+        "title": "系统运行中",
+        "classes": [],
+    }
+
+
+@pytest.mark.contract
+def test_admin_crawler_dashboard_legacy_last_ok_counts_as_healthy() -> None:
+    dashboard_js = _transpile_esm_for_eval(
+        _read_text(ROOT / "static" / "admin_crawler" / "src" / "pages" / "tasks" / "dashboard.js")
+    )
+
+    script = f"""
+function createElement() {{
+  return {{
+    innerHTML: '',
+    style: {{}},
+  }};
+}}
+
+const elements = {{ '#healthSummary': createElement() }};
+const $ = (sel) => elements[sel] ?? null;
+const state = {{
+  tasks: [{{ enabled: true, lastOk: true }}],
+  dash: {{}},
+}};
+const mod = (() => {{
+  {dashboard_js}
+  return {{ renderHealthSummary }};
+}})();
+mod.renderHealthSummary();
+console.log(JSON.stringify({{ dashboard: elements['#healthSummary'].innerHTML }}));
+"""
+
+    result = _run_node_json(script)
+    assert isinstance(result, dict)
+    assert "1/1" in result["dashboard"]
+    assert "<b>1</b> 健康" in result["dashboard"]
+
+
+@pytest.mark.contract
+def test_admin_crawler_task_modal_exposes_page_limit_control() -> None:
+    html = _read_text(ROOT / "templates" / "pages" / "admin_crawler.html")
+    modal_js = _read_text(_active_js_path("admin_crawler/src/pages/tasks/modal.js"))
+
+    assert 'id="taskPageLimit"' in html
+    assert "page_limit:" in modal_js
+    assert "taskPageLimit" in modal_js
+    assert "default_page_limit" in modal_js
+
+
+@pytest.mark.contract
+def test_admin_crawler_task_modal_new_task_uses_default_source_page_limit() -> None:
+    modal_js = _transpile_esm_for_eval(_read_text(_active_js_path("admin_crawler/src/pages/tasks/modal.js")))
+
+    script = f"""
+function createInput(value = '') {{
+  return {{
+    value,
+    checked: false,
+    disabled: false,
+    dataset: {{}},
+    style: {{}},
+    addEventListener() {{}},
+  }};
+}}
+function createElement() {{
+  return {{
+    textContent: '',
+    innerHTML: '',
+    value: '',
+    checked: false,
+    disabled: false,
+    max: '',
+    min: '',
+    style: {{}},
+    addEventListener() {{}},
+    querySelector() {{ return null; }},
+    querySelectorAll() {{ return []; }},
+  }};
+}}
+
+const elements = {{
+  '#taskModalTitle': createElement(),
+  '#taskName': createInput(),
+  '#taskSources': createElement(),
+  '#taskSections': createElement(),
+  '#taskPageLimit': createInput(),
+  '#taskPageLimitHint': createElement(),
+  '#kwTags': createElement(),
+  '#kwInput': createInput(),
+  '#btnDeleteTask': createElement(),
+}};
+const sourceInputs = [];
+const $ = (sel) => elements[sel] ?? null;
+const $$ = (sel) => {{
+  if (sel === '#taskSources input') return sourceInputs;
+  if (sel === '#taskSources input:checked') return sourceInputs.filter((input) => input.checked);
+  if (sel === 'input[name=\"freq\"]') return [createInput('daily')];
+  if (sel === '#taskSections input[data-source]') return [];
+  if (sel === '#taskSections input[data-source]:checked') return [];
+  return [];
+}};
+const on = () => {{}};
+const escapeHtml = (value) => String(value ?? '');
+const state = {{
+  editingTaskId: null,
+  currentKeywords: [],
+  tasks: [],
+  meta: {{
+    defaults: {{ source: 'sehuatang', page_limit: 17 }},
+    sources: [
+      {{ id: 'sehuatang', label: '色花堂', default_page_limit: 17, max_page_limit: 200, supports_page_limit: true }},
+      {{ id: 't66y', label: 'T66Y', default_page_limit: 1, max_page_limit: 1, supports_page_limit: false }},
+    ],
+    sections_by_source: {{ sehuatang: ['Z区'], t66y: ['B区'] }},
+  }},
+}};
+const Tasks = {{}};
+const toast = () => {{}};
+const openModal = () => {{}};
+const closeModal = () => {{}};
+const renderCounts = () => {{}};
+
+Object.defineProperty(elements['#taskSources'], 'innerHTML', {{
+  get() {{ return this._html || ''; }},
+  set(value) {{
+    this._html = String(value);
+    sourceInputs.length = 0;
+    for (const match of this._html.matchAll(/value=\"([^\"]+)\"([^>]*)>/g)) {{
+      const input = createInput(match[1]);
+      input.checked = /checked/.test(match[2]);
+      sourceInputs.push(input);
+    }}
+  }},
+}});
+
+const mod = (() => {{
+  {modal_js}
+  return {{ createTaskModalController }};
+}})();
+const controller = mod.createTaskModalController({{ renderTable() {{}}, renderHealthSummary() {{}} }});
+controller.openTaskModal(null);
+
+console.log(JSON.stringify({{
+  checkedSources: sourceInputs.filter((input) => input.checked).map((input) => input.value),
+  pageLimit: elements['#taskPageLimit'].value,
+  max: elements['#taskPageLimit'].max,
+  disabled: elements['#taskPageLimit'].disabled,
+  hint: elements['#taskPageLimitHint'].textContent,
+}}));
+"""
+
+    result = _run_node_json(script)
+    assert result == {
+        "checkedSources": ["sehuatang"],
+        "pageLimit": "17",
+        "max": "200",
+        "disabled": False,
+        "hint": "色花堂 默认 17 页，最多 200 页。",
+    }

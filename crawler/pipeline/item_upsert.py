@@ -8,11 +8,11 @@ from typing import Any
 from core.logging import get_biz_logger
 from crawler.db.sqlite import SQLitePool
 from crawler.models.types import Item
+from crawler.pipeline.article_identity import build_article_identity
 
 biz = get_biz_logger(__name__)
 
 _CTRL_RE = re.compile(r"[\x00-\x1F\x7F]")
-_BTIH_RE = re.compile(r"btih:([a-fA-F0-9]{40})")
 
 
 def _clean_section_name(name: str) -> str:
@@ -73,11 +73,6 @@ def _normalize_number(value: Any) -> str | None:
     return text or None
 
 
-def _extract_magnet_hash(value: Any) -> str | None:
-    match = _BTIH_RE.search(str(value or ""))
-    return match.group(1).lower() if match else None
-
-
 def _build_article_meta_payload(item: Item, *, publish_time: Any) -> dict[str, Any]:
     meta = {
         "source": getattr(item, "source", None),
@@ -122,14 +117,29 @@ def _normalize_item_input(item: Item) -> dict[str, Any]:
         raise ValueError("missing magnet: refuse to write into public.article")
     section, category = _normalize_section_fields(item)
     source = (getattr(item, "website", "") or "").strip() or (getattr(item, "source", "") or "").strip() or None
+    identity = build_article_identity(
+        source=source or "",
+        external_id=getattr(item, "external_id", ""),
+        detail_url=detail_url,
+        magnet=magnet,
+        raw=item.raw,
+    )
     sub_type = (getattr(item, "sub_type", "") or "").strip() or None
+    meta = _build_article_meta_payload(item, publish_time=publish_time)
+    meta["article_identity"] = {
+        "source_tid": identity.source_tid,
+        "canonical_detail_url": identity.canonical_detail_url,
+        "legacy_detail_url": detail_url,
+    }
     return {
-        "detail_url": detail_url,
+        "detail_url": identity.canonical_detail_url or detail_url,
+        "legacy_detail_url": detail_url,
         "title": title,
         "publish_date": _coerce_date(publish_date),
         "publish_time": publish_time,
         "magnet": magnet,
-        "magnet_hash": _extract_magnet_hash(magnet),
+        "magnet_hash": identity.magnet_hash,
+        "source_tid": identity.source_tid,
         "preview_images": _normalize_preview_images(item),
         "cover_url": (getattr(item, "cover_url", "") or "").strip() or None,
         "section": section,
@@ -138,7 +148,7 @@ def _normalize_item_input(item: Item) -> dict[str, Any]:
         "size": _normalize_size_mb(item),
         "sub_type": sub_type,
         "number": _normalize_number(getattr(item, "number", None)),
-        "meta": _build_article_meta_payload(item, publish_time=publish_time),
+        "meta": meta,
     }
 
 
@@ -203,15 +213,16 @@ async def _upsert_article_by_detail_url(conn: Any, payload: dict[str, Any]) -> i
     row = await conn.fetchrow(
         """
         INSERT INTO public.article
-          (source, title, publish_date, magnet, magnet_hash, preview_images, cover_url,
+          (tid, source, title, publish_date, magnet, magnet_hash, preview_images, cover_url,
            detail_url, size, section, category, created_at, updated_at, first_seen_at,
            last_seen_at, sub_type, number)
         VALUES
-          ($1, $2, $3, $4, $5, $6, $7,
-           $8, $9, $10, $11, now(), now(), now(), now(), $12, $13)
+          ($1, $2, $3, $4, $5, $6, $7, $8,
+           $9, $10, $11, $12, now(), now(), now(), now(), $13, $14)
         ON CONFLICT (detail_url)
         WHERE detail_url IS NOT NULL AND detail_url <> ''
         DO UPDATE SET
+          tid = COALESCE(public.article.tid, EXCLUDED.tid),
           title = EXCLUDED.title,
           publish_date = COALESCE(EXCLUDED.publish_date, public.article.publish_date),
           magnet = EXCLUDED.magnet,
@@ -228,6 +239,7 @@ async def _upsert_article_by_detail_url(conn: Any, payload: dict[str, Any]) -> i
           updated_at = now()
         RETURNING id
         """,
+        payload.get("source_tid"),
         payload["source"] or "",
         payload["title"],
         payload["publish_date"],
@@ -243,6 +255,75 @@ async def _upsert_article_by_detail_url(conn: Any, payload: dict[str, Any]) -> i
         payload["number"],
     )
     return int(row["id"]) if row else None
+
+
+async def _find_article_by_identity(conn: Any, payload: dict[str, Any]) -> int | None:
+    source = payload["source"] or ""
+    source_tid = payload.get("source_tid")
+    if source and source_tid is not None:
+        row = await conn.fetchrow(
+            """
+            SELECT id
+            FROM public.article
+            WHERE source=$1
+              AND (tid=$2 OR tid=($2 * 10000))
+            ORDER BY CASE WHEN tid=$2 THEN 0 ELSE 1 END
+            LIMIT 1
+            """,
+            source,
+            int(source_tid),
+        )
+        if row:
+            return int(row["id"])
+
+    legacy_detail_url = payload.get("legacy_detail_url")
+    if legacy_detail_url and legacy_detail_url != payload.get("detail_url"):
+        row = await conn.fetchrow("SELECT id FROM public.article WHERE detail_url=$1 LIMIT 1", legacy_detail_url)
+        if row:
+            return int(row["id"])
+    return None
+
+
+async def _update_article_by_id(conn: Any, article_id: int, payload: dict[str, Any]) -> int:
+    await conn.execute(
+        """
+        UPDATE public.article
+        SET
+          tid = COALESCE(tid, $15),
+          title = COALESCE(NULLIF($2,''), title),
+          publish_date = COALESCE($3, publish_date),
+          magnet = $4,
+          magnet_hash = COALESCE($5, magnet_hash),
+          preview_images = COALESCE(NULLIF($6,''), preview_images),
+          cover_url = COALESCE(NULLIF($7,''), cover_url),
+          detail_url = COALESCE(NULLIF(detail_url,''), NULLIF($8,'')),
+          size = COALESCE($9, size),
+          section = COALESCE(NULLIF($10,''), section),
+          category = COALESCE(NULLIF($11,''), category),
+          source = COALESCE(NULLIF($12,''), source),
+          sub_type = COALESCE(NULLIF($13,''), sub_type),
+          number = COALESCE($14, number),
+          last_seen_at = now(),
+          updated_at = now()
+        WHERE id=$1
+        """,
+        article_id,
+        payload["title"],
+        payload["publish_date"],
+        payload["magnet"],
+        payload["magnet_hash"],
+        payload["preview_images"] or "",
+        payload["cover_url"] or "",
+        payload["detail_url"] or "",
+        payload["size"],
+        payload["section"],
+        payload["category"],
+        payload["source"] or "",
+        payload["sub_type"] or "",
+        payload["number"],
+        payload.get("source_tid"),
+    )
+    return article_id
 
 
 async def _update_article_without_detail_url(conn: Any, payload: dict[str, Any]) -> int | None:
@@ -290,14 +371,15 @@ async def _insert_article_row(conn: Any, payload: dict[str, Any]) -> int:
     row = await conn.fetchrow(
         """
         INSERT INTO public.article
-          (source, title, publish_date, magnet, magnet_hash, preview_images, cover_url,
+          (tid, source, title, publish_date, magnet, magnet_hash, preview_images, cover_url,
            detail_url, size, section, category, created_at, updated_at, first_seen_at,
            last_seen_at, sub_type, number)
         VALUES
-          ($1, $2, $3, $4, $5, $6, $7,
-           $8, $9, $10, $11, now(), now(), now(), now(), $12, $13)
+          ($1, $2, $3, $4, $5, $6, $7, $8,
+           $9, $10, $11, $12, now(), now(), now(), now(), $13, $14)
         RETURNING id
         """,
+        payload.get("source_tid"),
         payload["source"] or "",
         payload["title"],
         payload["publish_date"],
@@ -316,6 +398,9 @@ async def _insert_article_row(conn: Any, payload: dict[str, Any]) -> int:
 
 
 async def _upsert_article_row(conn: Any, payload: dict[str, Any]) -> int:
+    existing_id = await _find_article_by_identity(conn, payload)
+    if existing_id is not None:
+        return await _update_article_by_id(conn, existing_id, payload)
     tid = await _upsert_article_by_detail_url(conn, payload)
     if tid is None:
         tid = await _update_article_without_detail_url(conn, payload)
@@ -355,7 +440,6 @@ async def _ensure_article_flags(conn: Any, article_id: int) -> None:
 
 async def upsert_item(pool: SQLitePool, item: Item) -> str:
     payload = _normalize_item_input(item)
-    _ = _build_article_identity(payload)
     async with pool.pool.acquire() as conn:
         async with conn.transaction():
             await _govern_section(conn, payload)

@@ -5,6 +5,8 @@ from pathlib import Path
 from typing import Any, Callable
 
 from core.logging import get_biz_logger
+from crawler.config import load_crawler_config
+from crawler.plugins.source_metadata import build_sources_meta_from_config
 from services.crawler.handler_context import CrawlerHandlerContext
 from services.crawler.item_query_handlers import (
     ItemsQueryError,
@@ -49,29 +51,8 @@ class CrawlerQueryService:
 
     async def meta(self, *, request: Any | None = None) -> dict[str, Any]:
         del request
-        from crawler.config import load_crawler_config
-
         cfg = load_crawler_config()
-        fallback_sehuatang = ["国产原创", "亚洲无码原创", "亚洲有码原创", "高清中文字幕", "素人有码系列", "4K原版", "VR视频区", "欧美无码"]
-        fallback_t66y = ["亚洲无码原创", "高清中文字幕", "国产精品", "动漫", "亚洲有码原创", "欧美无码"]
-        fallback_x1080x = ["中文字幕", "有码HD", "无码HD", "FC2HD"]
-
-        sections_by_source: dict[str, list[str]] = {
-            "sehuatang": list(cfg.sehuatang_sections or []) or fallback_sehuatang,
-            "t66y": list(cfg.t66y_sections or []) or fallback_t66y,
-            "x1080x": list(cfg.x1080x_sections or []) or fallback_x1080x,
-        }
-        return self.context.resp_ok(
-            {
-                "sources": [
-                    {"id": "sehuatang", "label": "色花堂"},
-                    {"id": "t66y", "label": "T66Y"},
-                    {"id": "x1080x", "label": "x1080x"},
-                ],
-                "sections_by_source": sections_by_source,
-                "defaults": {"source": "sehuatang"},
-            }
-        )
+        return self.context.resp_ok(build_sources_meta_from_config(cfg))
 
     async def items(
         self,

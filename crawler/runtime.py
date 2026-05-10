@@ -9,6 +9,7 @@ from core.exceptions.policy import build_runtime_policy_details
 from core.logging import get_biz_logger, get_trace_id
 from core.suppress import suppress
 from crawler.config import load_crawler_config
+from crawler.db.migrations import ensure_crawler_plan_keywords_column, run_crawler_migrations
 from crawler.db.sqlite import SQLitePool, SQLiteUnavailable, create_sqlite_pool, run_ddl
 from crawler.pipeline.run_job import next_backoff_sec, run_job
 from crawler.plans.store import get_plan
@@ -31,11 +32,7 @@ class PlanNotFoundError(RuntimeError):
 
 
 async def _ensure_crawler_plan_keywords_column(pool: SQLitePool) -> None:
-    rows = await pool.fetchall("PRAGMA crawler.table_info('crawler_plans')")
-    existing_columns = {str((row or {}).get("name") or "").strip().lower() for row in rows or []}
-    if "keywords" in existing_columns:
-        return
-    await pool.execute("ALTER TABLE crawler.crawler_plans ADD COLUMN keywords TEXT NOT NULL DEFAULT '[]'")
+    await ensure_crawler_plan_keywords_column(pool)
 
 
 async def ensure_pool(app_state: Any | None = None) -> SQLitePool:
@@ -91,7 +88,7 @@ async def ensure_pool(app_state: Any | None = None) -> SQLitePool:
 
         ddl_path = os.path.join(os.path.dirname(__file__), "db", "ddl_sqlite.sql")
         await run_ddl(pool, ddl_path)
-        await _ensure_crawler_plan_keywords_column(pool)
+        await run_crawler_migrations(pool)
 
         _GLOBAL_POOL = pool
         if app_state is not None:

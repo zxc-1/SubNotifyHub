@@ -7,6 +7,11 @@ import { renderHorizontalBars } from '../../charts/horizontalBars.js';
 import { renderAreaChart } from '../../charts/areaChart.js';
 import { renderRhythm, startNowRunningSim } from '../../components/heroStatus.js';
 
+function taskStatus(task) {
+    if (!task) return '';
+    return String(task.healthStatus || task.runStatus || '').toLowerCase();
+}
+
 export async function refreshDashboard() {
     const data = await TaskDash.getDash(state.dash.range);
     state.dash.data = data;
@@ -44,10 +49,23 @@ export function updateStackSub() {
 
 export function renderHealthSummary() {
     const tasks = state.tasks || [];
-    const ok = tasks.filter((task) => task.enabled && task.lastOk).length;
-    const warn = 0;
-    const err = tasks.filter((task) => task.enabled && !task.lastOk).length;
-    const idle = tasks.filter((task) => !task.enabled).length;
+    const ok = tasks.filter((task) => {
+        const status = taskStatus(task);
+        const hasSharedStatus = Boolean(task.healthStatus || task.runStatus);
+        return task.enabled && (status === 'success' || (!hasSharedStatus && task.lastOk));
+    }).length;
+    const warn = tasks.filter((task) => {
+        const status = taskStatus(task);
+        return task.enabled && status === 'running';
+    }).length;
+    const err = tasks.filter((task) => {
+        const status = taskStatus(task);
+        return task.enabled && status === 'failed';
+    }).length;
+    const idle = tasks.filter((task) => {
+        const status = taskStatus(task);
+        return !task.enabled || status === 'idle';
+    }).length;
     const total = tasks.length || 1;
     const mount = $('#healthSummary');
     if (!mount) return;

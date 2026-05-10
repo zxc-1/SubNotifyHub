@@ -21,6 +21,7 @@ from typing import Any
 
 from core.logging import get_biz_logger
 from services.crawler.handler_context import CrawlerHandlerContext, ensure_response_envelope
+from services.crawler.run_view_service import build_live_run_payload
 
 biz = get_biz_logger(__name__)
 
@@ -229,31 +230,7 @@ class CrawlerDashboardService:
                 """
             )
             if row:
-                summary = row.get("summary") or {}
-                if isinstance(summary, str):
-                    try:
-                        summary = __import__("json").loads(summary)
-                    except Exception:
-                        summary = {}
-                if not isinstance(summary, dict):
-                    summary = {}
-                jobs_total = int(summary.get("jobs_total") or 0)
-                jobs_pending = int(summary.get("jobs_pending") or 0)
-                jobs_running = int(summary.get("jobs_running") or 0)
-                done = max(0, jobs_total - jobs_pending - jobs_running)
-                progress_text = ""
-                progress_pct = 0
-                if jobs_total > 0:
-                    progress_text = f"{done} / {jobs_total}"
-                    progress_pct = max(0, min(100, round(done / jobs_total * 100)))
-                live_run = {
-                    "plan_id": str(row.get("plan_id") or ""),
-                    "plan_name": str(row.get("plan_name") or ""),
-                    "source": str(row.get("source") or ""),
-                    "section": str(row.get("section") or ""),
-                    "progress_text": progress_text,
-                    "progress_pct": progress_pct,
-                }
+                live_run = build_live_run_payload(row)
         except Exception as e:
             biz.warn("⚠️ task_dashboard live_run 查询失败，返回空态：建议：检查 crawler.crawler_runs / crawler.crawler_jobs 数据和数据库连接状态。", exc=e)
 
