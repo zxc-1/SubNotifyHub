@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import importlib
 import os
 import shlex
 import subprocess
@@ -12,6 +11,7 @@ from typing import Any
 import pytest
 import yaml
 
+from tools.check_tree_clean import GIT_LOCAL_ENV_VARS
 from tools.runtime_policy_targets import iter_integration_targets_for_lane
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
@@ -484,6 +484,10 @@ def _function_body(run_script: str, name: str) -> str:
     raise AssertionError(f"未找到函数: {name}")
 
 
+def _git_env() -> dict[str, str]:
+    return {key: value for key, value in os.environ.items() if key not in GIT_LOCAL_ENV_VARS}
+
+
 def _git(repo: Path, *args: str) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         ["git", *args],
@@ -491,6 +495,7 @@ def _git(repo: Path, *args: str) -> subprocess.CompletedProcess[str]:
         capture_output=True,
         text=True,
         check=True,
+        env=_git_env(),
     )
 
 
@@ -566,7 +571,7 @@ def _run_detect_step_for_changed_files(
         head_sha = _git(repo, "rev-parse", "HEAD").stdout.strip()
 
         output_file.write_text("", encoding="utf-8")
-        env = os.environ.copy()
+        env = _git_env()
         env.update(
             {
                 "GITHUB_EVENT_NAME": "pull_request",
@@ -629,7 +634,7 @@ def _run_ci_full_detect_step_for_changed_files(
         head_sha = _git(repo, "rev-parse", "HEAD").stdout.strip()
 
         output_file.write_text("", encoding="utf-8")
-        env = os.environ.copy()
+        env = _git_env()
         env.update(
             {
                 "GITHUB_EVENT_NAME": "push",
@@ -690,7 +695,7 @@ def _run_ci_full_detect_and_build_steps_for_changed_files(
         head_sha = _git(repo, "rev-parse", "HEAD").stdout.strip()
 
         detect_output_file.write_text("", encoding="utf-8")
-        detect_env = os.environ.copy()
+        detect_env = _git_env()
         detect_env.update(
             {
                 "GITHUB_EVENT_NAME": "push",
@@ -712,7 +717,7 @@ def _run_ci_full_detect_and_build_steps_for_changed_files(
             detect_outputs[key] = value
 
         plan_output_file.write_text("", encoding="utf-8")
-        plan_env = os.environ.copy()
+        plan_env = _git_env()
         plan_env.update(
             {
                 "FORCE_FULL": "false",
@@ -1173,7 +1178,7 @@ def test_strict_hotspot_registry_is_shared_by_ci_and_pre_commit() -> None:
     hooks = _local_repo_hooks()
     strict_hook = hooks["check-modularity-strict-hotspots"]
 
-    assert "python -m tools.guardrail_targets check-modularity" in strict_step["run"]
+    assert "python -m tools.guardrail_targets pr-gate-lint --stage modularity-strict-hotspots" in strict_step["run"]
     assert "tools.check_modularity --paths" not in strict_step["run"]
     assert strict_hook["entry"] == "env PYTHONPATH=. .venv/bin/python -m tools.guardrail_targets pre-commit-check-modularity"
     assert "files" not in strict_hook
@@ -1191,57 +1196,3 @@ def test_ci_strategy_publishes_main_full_suite_routing_contract() -> None:
 def test_governance_ledger_does_not_publish_legacy_python_or_ci_files_rule() -> None:
     content = _read(GOVERNANCE_LEDGER)
     assert GOVERNANCE_LEGACY_PYTHON_OR_CI_FILES_RULE_LINE not in content
-
-
-def test_ci_detect_step_uses_guardrail_targets_classify_changes_cli() -> None:
-    result, outputs = _run_detect_step_for_changed_files(
-        {
-            ".github/workflows/ci.yml": ("name: old\n", "name: new\n"),
-        }
-    )
-
-    assert result.returncode == 0, result.stderr or result.stdout
-    assert outputs["workflow_surface"] == "true"
-    assert outputs["guardrail_truth_sources"] == "true"
-    detect_script = _extract_changes_job_detect_script(CI_WORKFLOW.read_text(encoding="utf-8"))
-    assert "python -m tools.guardrail_targets classify-changes" in detect_script
-    assert '--write-github-output "$GITHUB_OUTPUT"' in detect_script
-    assert "_legacy_detect_changes_for_shadow_compare" not in detect_script
-    assert "guardrail-classify-shadow=" not in detect_script
-
-
-def test_ci_detect_step_finishes_single_truth_source_cutover() -> None:
-    result, outputs = _run_detect_step_for_changed_files(
-        {
-            "docs/CI_LAYERED_STRATEGY.md": (
-                "旧文档\n",
-                "旧文档\n## 当前工程门禁分类词表与累积验证\n",
-            ),
-        }
-    )
-
-    assert result.returncode == 0, result.stderr or result.stdout
-    assert outputs["guardrail_truth_sources"] == "true"
-    workflow_text = CI_WORKFLOW.read_text(encoding="utf-8")
-    assert "_legacy_detect_changes_for_shadow_compare" not in workflow_text
-    assert "guardrail-classify-shadow=" not in workflow_text
-    assert "shadow_match" not in workflow_text
-
-
-def test_ci_detect_step_does_not_hand_write_formal_outputs_in_shell() -> None:
-    workflow_text = CI_WORKFLOW.read_text(encoding="utf-8")
-    detect_script = _extract_changes_job_detect_script(workflow_text)
-
-    assert '--write-github-output "$GITHUB_OUTPUT"' in detect_script
-    assert 'echo "workflow_surface=' not in detect_script
-    assert 'echo "guardrail_truth_sources=' not in detect_script
-
-
-def test_pr_gate_contract_step_includes_truth_source_rollout_contract() -> None:
-    contract_guardrail_tests = importlib.import_module("tools.guardrail_manifest").CONTRACT_GUARDRAIL_TESTS
-    run_script = _named_step(
-        _job(_load_yaml(CI_WORKFLOW), "tests_fast"),
-        "Run contract guardrail tests (PR gate)",
-    )["run"]
-    assert "tests/contract/test_guardrail_truth_source_rollout_contract.py" in contract_guardrail_tests
-    assert "from tools.guardrail_manifest import CONTRACT_GUARDRAIL_TESTS" in run_script

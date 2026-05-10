@@ -167,14 +167,19 @@ def snapshot_payload(
     }
 
 
-def compare_against_baseline(*, baseline_payload: dict[str, Any], current_payload: dict[str, Any]) -> dict[str, list[dict[str, str]]]:
-    baseline = _fingerprint_set(baseline_payload.get("fingerprints", []))
-    current = _fingerprint_set(current_payload.get("fingerprints", []))
-    added = current - baseline
-    removed = baseline - current
+def compare_against_baseline(
+    *,
+    baseline_payload: dict[str, Any],
+    current_payload: dict[str, Any],
+    include_message: bool = True,
+) -> dict[str, list[dict[str, str]]]:
+    baseline = _fingerprint_map(baseline_payload.get("fingerprints", []), include_message=include_message)
+    current = _fingerprint_map(current_payload.get("fingerprints", []), include_message=include_message)
+    added = set(current) - set(baseline)
+    removed = set(baseline) - set(current)
     return {
-        "added": [_fingerprint_from_tuple(item) for item in sorted(added)],
-        "removed": [_fingerprint_from_tuple(item) for item in sorted(removed)],
+        "added": [current[item] for item in sorted(added)],
+        "removed": [baseline[item] for item in sorted(removed)],
     }
 
 
@@ -208,9 +213,12 @@ def _fingerprint_set(fingerprints: Sequence[dict[str, Any]]) -> set[tuple[str, s
     }
 
 
-def _fingerprint_from_tuple(item: tuple[str, str, str]) -> dict[str, str]:
-    path, code, message = item
-    return {"path": path, "code": code, "message": message}
+def _fingerprint_map(fingerprints: Sequence[dict[str, Any]], *, include_message: bool) -> dict[tuple[str, ...], dict[str, str]]:
+    result: dict[tuple[str, ...], dict[str, str]] = {}
+    for path, code, message in sorted(_fingerprint_set(fingerprints)):
+        key = (path, code, message) if include_message else (path, code)
+        result.setdefault(key, {"path": path, "code": code, "message": message})
+    return result
 
 
 def _paths_to_prefixes(paths: Sequence[str]) -> tuple[str, ...]:
@@ -393,7 +401,7 @@ def check_pyright_baseline(phase: str, *, cluster: str | None = None) -> tuple[d
     baseline = _load_pyright_baseline(phase, cluster=cluster)
     current, exit_code = _pyright_payload(phase, cluster=cluster)
     current_snapshot = snapshot_payload(phase, current["diagnostics"], cluster=cluster)
-    diff = compare_against_baseline(baseline_payload=baseline, current_payload=current_snapshot)
+    diff = compare_against_baseline(baseline_payload=baseline, current_payload=current_snapshot, include_message=False)
     payload = {
         "phase": phase,
         "cluster": _require_cluster(phase, cluster),

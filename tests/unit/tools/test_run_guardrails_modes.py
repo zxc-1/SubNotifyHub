@@ -15,6 +15,12 @@ def test_run_guardrails_local_mode_excludes_tree_hygiene_by_default() -> None:
     assert "tools.check_tree_clean:release-surface" in result
 
 
+def test_run_guardrails_local_mode_includes_human_readable_logs_check() -> None:
+    result = run_guardrails.resolve_checks(mode="local")
+
+    assert "tools.check_human_readable_logs" in result
+
+
 def test_run_guardrails_ci_mode_uses_shared_strict_hotspot_check() -> None:
     result = run_guardrails.resolve_checks(mode="ci")
 

@@ -4,7 +4,7 @@ from pathlib import Path
 
 import yaml
 
-from tools import guardrail_manifest
+from tools import guardrail_manifest, guardrail_targets
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 CI_WORKFLOW = PROJECT_ROOT / ".github/workflows/ci.yml"
@@ -55,6 +55,8 @@ def test_pr_gate_runs_full_swallowed_exception_scan_not_changed_only_only() -> N
     lint_job = _job(_load_ci_workflow(), "lint")
     step = _named_step(lint_job, "Swallowed exception gate (full scan)")
     run_script = step["run"]
+    stage_source = Path(guardrail_targets.__file__).read_text(encoding="utf-8")
 
-    assert "python -m tools.scan_swallowed_exceptions --summary" in run_script
-    assert "--changed-only" not in run_script
+    assert "python -m tools.guardrail_targets pr-gate-lint --stage swallowed-exceptions" in run_script
+    assert '"tools.scan_swallowed_exceptions", "--summary"' in stage_source
+    assert '"--changed-only"' not in stage_source

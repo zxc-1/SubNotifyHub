@@ -27,6 +27,7 @@
 
 - 文档类改动默认跳过测试。
 - `lint / format / compile` 现在是全仓 `ruff check .` + `ruff format --check .`，不再只兜局部目录。
+- `.github/workflows/ci.yml` 只保留 job / step / required-check 外壳；lint、unit、contract、integration 的执行细节统一委托给 `tools.guardrail_targets`，contract 锁 runner 行为，不再锁大段 YAML shell 文本。
 - changed-file detect 会把 `tools/baselines/broad_exception_paths.txt` 标成 `guardrail_truth_sources`，因此 broad-exception baseline-only 变更也会命中 `tests / unit-fast` 的 contract guardrail bundle；纯 docs-only PR 仍按现有策略跳过。若本地 Git 基线异常或命中条件不确定，必须做显式验证。
 - `Run contract guardrail tests (PR gate)` 的文件清单由 workflow 消费、由 `tools/guardrail_manifest.py::CONTRACT_GUARDRAIL_TESTS` 作为 machine manifest 校验，不在本文档重复维护；本文档只说明 active gate 的职责、累计验证规则、回退边界与 ownership。
 - 现行 PR gate 只认 guardrail contract bundle 的执行结果，不从本文档读取具体测试文件名。
@@ -42,7 +43,7 @@
 - changed-file detect 会显式识别 `.github/workflows/*`、`.pre-commit-config.yaml`、`tools/check_layering.py`、`tools/check_modularity.py`、`tools/scan_swallowed_exceptions.py`、`tools/baselines/*`、`tests/contract/*` 和受控 active docs surface，并统一汇总到 `guardrail_truth_sources`。
 - `workflow-only`、`pre-commit-only`、`baseline-only`、`guardrail-truth-source-only` 这些分类描述的是命中的 truth-source surface，不是再额外挑一个“主标签”当裁决器。
 - changed-file classification 的机器真相源是 `tools/guardrail_manifest.py`；surface 输出顺序由 `CLASSIFICATION_SURFACE_PRECEDENCE` 定义，`tools/guardrail_targets.py` 只负责 CLI / adapter，docs 只解释为什么这些 surface 要累计验证。
-- contract guardrail bundle 的 machine manifest 是 `tools/guardrail_manifest.py::CONTRACT_GUARDRAIL_TESTS`；workflow 负责执行，contract 负责校验覆盖，不再让 docs 手抄测试文件名。
+- contract guardrail bundle 的 machine manifest 是 `tools/guardrail_manifest.py::CONTRACT_GUARDRAIL_TESTS`；`tools.guardrail_targets pr-gate-contract` 负责执行，contract 负责校验覆盖，不再让 docs 或 workflow 手抄测试文件名。
 - strict hotspot 的 owner 是 `tools/guardrail_manifest.py::STRICT_HOTSPOT_PATHS`；CI、pre-commit 与 contract 只能消费 registry，不再从 docs 抄路径。
 - contract guardrail bundle 的 owner 是 `tools/guardrail_manifest.py::CONTRACT_GUARDRAIL_TESTS`；workflow 负责消费这份 manifest，docs 只解释为什么这组 contract 属于 active gate。
 
@@ -70,6 +71,12 @@
 - 本地 pre-commit 示例统一使用 `.venv/bin/pre-commit ...` 这种 repo-local 可执行口径；不要再把裸 `pre-commit ...` 当成现行入口。
 - 首次启用前请先准备好项目开发环境（例如安装 `requirements/requirements-dev.txt` 并创建 `.venv`）。
 
+推送前建议额外启用 `pre-push`，把远端 PR lint gate 前移到本地：
+
+```bash
+.venv/bin/pre-commit install --hook-type pre-push
+```
+
 当前本地 hook 会执行：
 
 - `.venv/bin/ruff check --fix`
@@ -79,6 +86,8 @@
 - `PYTHONPATH=. .venv/bin/python -m tools.check_modularity --paths <staged python files>`
 - `PYTHONPATH=. .venv/bin/python -m tools.check_modularity --paths <strict hotspot bundle>`（仅当命中热点模块时触发）
 - `PYTHONPATH=. .venv/bin/python -m tools.scan_swallowed_exceptions --paths <staged python files> --brief`
+- `PYTHONPATH=. .venv/bin/python -m tools.check_human_readable_logs`
+- `npm run pr:gate:lint`（`pre-push` 阶段执行，需先运行 `.venv/bin/pre-commit install --hook-type pre-push`）
 
 设计原则：
 
@@ -87,6 +96,9 @@
 - `check_modularity` 只检查当前暂存的 Python 文件，避免把历史债整锅端到单次提交里。
 - `check_modularity (strict hotspots)` 只盯高频回归热点；一旦碰这些模块，就强制把整组关联路径一起扫，防止“只改了入口，复杂度债躲在旁支里”。
 - `scan_swallowed_exceptions` 只扫当前暂存的 Python 文件，优先阻止新增静默异常模式。
+- `check_human_readable_logs` 负责日志显示规范的静态回归兜底；它同时由 `pre-commit`、`scripts/dev_verify.sh`/`tools.run_guardrails` 和 `scripts/ci_ban_patterns.sh` 消费，避免为了日志规则再硬拆 `.github/workflows/ci.yml`。
+- `pre-push` 的 `npm run pr:gate:lint` 复刻远端 lint / format / compile / static gate / typecheck 的本地入口，用于在推送前发现格式化、日志、语法、静态门禁与类型 baseline 问题。
+- pyright baseline 比对只使用稳定的 `path + rule code`，不使用本地化 message 文本，避免本地中文输出与 CI 英文输出互相打架。
 
 ### Git 基线异常时的本地回退策略
 
@@ -356,8 +368,8 @@ R4A 完成态由以下合同锁定：
 
 ## 配置建议
 
-1. 启用 GitHub Branch protection。  
-2. 打开 Require status checks to pass before merging。  
-3. 至少将 PR Gate 的 3 个作业设为 Required。  
-4. 开启 Merge queue，确保 `merge_group` 流程生效。  
+1. 启用 GitHub Branch protection。
+2. 打开 Require status checks to pass before merging。
+3. 至少将 PR Gate 的 3 个作业设为 Required。
+4. 开启 Merge queue，确保 `merge_group` 流程生效。
 5. 定期查看 Nightly 失败趋势，按模块修复 flaky tests。

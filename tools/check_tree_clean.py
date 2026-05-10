@@ -26,6 +26,24 @@ WORKTREE_HYGIENE_MODE = "worktree-hygiene"
 TRANSIENTS_MODE = "transients"
 VALID_MODES = (RELEASE_SURFACE_MODE, WORKTREE_HYGIENE_MODE, TRANSIENTS_MODE)
 
+GIT_LOCAL_ENV_VARS = {
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    "GIT_CONFIG",
+    "GIT_CONFIG_PARAMETERS",
+    "GIT_CONFIG_COUNT",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_DIR",
+    "GIT_WORK_TREE",
+    "GIT_IMPLICIT_WORK_TREE",
+    "GIT_GRAFT_FILE",
+    "GIT_INDEX_FILE",
+    "GIT_NO_REPLACE_OBJECTS",
+    "GIT_REPLACE_REF_BASE",
+    "GIT_PREFIX",
+    "GIT_SHALLOW_FILE",
+    "GIT_COMMON_DIR",
+}
+
 FORBIDDEN_DIRNAMES = {
     "__pycache__",
     ".pytest_cache",
@@ -62,6 +80,13 @@ def _iter_repo_paths(repo_root: Path) -> Iterable[Path]:
         yield path
 
 
+def _git_env() -> dict[str, str]:
+    env = os.environ.copy()
+    for name in GIT_LOCAL_ENV_VARS:
+        env.pop(name, None)
+    return env
+
+
 def _tracked_files(repo_root: Path) -> list[Path]:
     try:
         completed = subprocess.run(
@@ -69,6 +94,7 @@ def _tracked_files(repo_root: Path) -> list[Path]:
             cwd=repo_root,
             check=True,
             capture_output=True,
+            env=_git_env(),
         )
     except (FileNotFoundError, subprocess.CalledProcessError):
         return [path for path in _iter_repo_paths(repo_root) if path.is_file()]

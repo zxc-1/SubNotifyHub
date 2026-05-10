@@ -28,6 +28,7 @@ COMMON_CHECKS = (
     "tools.check_layering",
     "tools.check_layering_imports",
     "tools.check_modularity",
+    "tools.check_human_readable_logs",
     "tools.check_tree_clean:release-surface",
 )
 

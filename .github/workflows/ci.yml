@@ -65,35 +65,31 @@ jobs:
 
       - name: Ruff
         run: |
-          ruff check . --output-format=github
-          ruff format --check .
-
+          PYTHONPATH=. python -m tools.guardrail_targets pr-gate-lint --stage ruff
 
       - name: Compile sanity
-        run: python -m compileall -q .
+        run: |
+          PYTHONPATH=. python -m tools.guardrail_targets pr-gate-lint --stage compile
 
       - name: Ban patterns (static gate)
-        run: bash scripts/ci_ban_patterns.sh
+        run: |
+          PYTHONPATH=. python -m tools.guardrail_targets pr-gate-lint --stage ban-patterns
 
       - name: Layering guardrail (baseline mode)
         run: |
-          PYTHONPATH=. python -m tools.check_layering --baseline tools/baselines/check_layering.txt
+          PYTHONPATH=. python -m tools.guardrail_targets pr-gate-lint --stage layering
 
       - name: Modularity guardrail
-        env:
-          MODULARITY_MAX_FUNC_LINES: "200"
-          MODULARITY_MAX_FILE_LINES: "1500"
-          MODULARITY_MAX_COMPLEXITY: "12"
         run: |
-          PYTHONPATH=. python -m tools.check_modularity
+          PYTHONPATH=. python -m tools.guardrail_targets pr-gate-lint --stage modularity
 
       - name: Modularity guardrail (strict hotspots)
         run: |
-          PYTHONPATH=. python -m tools.guardrail_targets check-modularity
+          PYTHONPATH=. python -m tools.guardrail_targets pr-gate-lint --stage modularity-strict-hotspots
 
       - name: Swallowed exception gate (full scan)
         run: |
-          PYTHONPATH=. python -m tools.scan_swallowed_exceptions --summary
+          PYTHONPATH=. python -m tools.guardrail_targets pr-gate-lint --stage swallowed-exceptions
 
       - name: Setup Node (for pyright)
         uses: actions/setup-node@v6
@@ -104,9 +100,7 @@ jobs:
 
       - name: Pyright (type gate)
         run: |
-          npm ci
-          PYTHONPATH=. python -m tools.typecheck_targets run-pyright phase1
-          PYTHONPATH=. python -m tools.typecheck_targets check-pyright-baseline phase2
+          PYTHONPATH=. python -m tools.guardrail_targets pr-gate-lint --stage typecheck
 
   tests_fast:
     name: tests / unit-fast
@@ -127,56 +121,15 @@ jobs:
 
       - name: Run fast unit tests (PR gate)
         run: |
-          mkdir -p artifacts
-          pytest -q tests/unit --junitxml=artifacts/junit-unit.xml
+          PYTHONPATH=. python -m tools.guardrail_targets pr-gate-unit-fast --stage unit
 
       - name: Run fast unit tests (STRICT safe_context + STRICT logs)
-        env:
-          SAFE_CONTEXT_STRICT: "1"
-          CI_LOG_STRICT: "1"
         run: |
-          mkdir -p artifacts
-          pytest -q tests/unit --junitxml=artifacts/junit-unit-strict.xml
+          PYTHONPATH=. python -m tools.guardrail_targets pr-gate-unit-fast --stage unit-strict
 
       - name: Run contract guardrail tests (PR gate)
         run: |
-          mapfile() {
-            if [[ "${1:-}" == "-t" ]]; then
-              shift
-            fi
-
-            local array_name="$1"
-            local line
-            eval "$array_name=()"
-
-            while IFS= read -r line; do
-              eval "$array_name+=(\"$line\")"
-            done
-          }
-
-          mkdir -p artifacts
-          mapfile -t guardrail_contract_targets < <(
-            PYTHONPATH=. python - <<'PY'
-          from tools.guardrail_manifest import CONTRACT_GUARDRAIL_TESTS
-
-          for target in CONTRACT_GUARDRAIL_TESTS:
-              print(target)
-          PY
-          )
-
-          args=(pytest -q)
-          args+=(
-            tests/contract/test_plan3_alignment_contract.py
-            tests/contract/test_engineering_guardrails_rollout_contract.py
-            tests/contract/test_governance_phase_d_contract.py
-          )
-
-          for target in "${guardrail_contract_targets[@]}"; do
-            args+=("$target")
-          done
-
-          args+=(--junitxml=artifacts/junit-contract-guardrails.xml)
-          "${args[@]}"
+          PYTHONPATH=. python -m tools.guardrail_targets pr-gate-contract
 
       - name: Upload test reports on failure
         if: failure()
@@ -205,50 +158,11 @@ jobs:
 
       - name: Run integration tests
         run: |
-          mapfile() {
-            if [[ "${1:-}" == "-t" ]]; then
-              shift
-            fi
-
-            local array_name="$1"
-            local line
-            eval "$array_name=()"
-
-            while IFS= read -r line; do
-              eval "$array_name+=(\"$line\")"
-            done
-          }
-
-          mkdir -p artifacts
-          mapfile -t integration_targets < <(
-            PYTHONPATH=. python -m tools.runtime_policy_targets emit-integration-targets pr_gate_smoke
-          )
-          pytest -q "${integration_targets[@]}" --junitxml=artifacts/junit-integration.xml
+          PYTHONPATH=. python -m tools.guardrail_targets pr-gate-targeted-integration --stage integration
 
       - name: Run integration tests (STRICT safe_context + STRICT logs)
-        env:
-          SAFE_CONTEXT_STRICT: "1"
-          CI_LOG_STRICT: "1"
         run: |
-          mapfile() {
-            if [[ "${1:-}" == "-t" ]]; then
-              shift
-            fi
-
-            local array_name="$1"
-            local line
-            eval "$array_name=()"
-
-            while IFS= read -r line; do
-              eval "$array_name+=(\"$line\")"
-            done
-          }
-
-          mkdir -p artifacts
-          mapfile -t integration_targets < <(
-            PYTHONPATH=. python -m tools.runtime_policy_targets emit-integration-targets pr_gate_smoke
-          )
-          pytest -q "${integration_targets[@]}" --junitxml=artifacts/junit-integration-strict.xml
+          PYTHONPATH=. python -m tools.guardrail_targets pr-gate-targeted-integration --stage integration-strict
 
       - name: Upload test reports on failure
         if: failure()

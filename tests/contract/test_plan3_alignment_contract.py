@@ -300,4 +300,7 @@ def test_plan3_compat_exports_still_exist() -> None:
 
 def test_plan3_alignment_contract_is_enforced_in_pr_ci() -> None:
     ci_workflow = (SOURCE_ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
-    assert "tests/contract/test_plan3_alignment_contract.py" in ci_workflow or "tests/contract" in ci_workflow
+    guardrail_manifest = importlib.import_module("tools.guardrail_manifest")
+
+    assert "python -m tools.guardrail_targets pr-gate-contract" in ci_workflow
+    assert "tests/contract/test_plan3_alignment_contract.py" in guardrail_manifest.iter_pr_gate_contract_targets()

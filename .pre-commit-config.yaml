@@ -43,3 +43,14 @@ repos:
         entry: env PYTHONPATH=. .venv/bin/python -m tools.scan_swallowed_exceptions --brief --paths
         language: system
         types: [python]
+      - id: check-human-readable-logs
+        name: check-human-readable-logs
+        entry: env PYTHONPATH=. .venv/bin/python -m tools.check_human_readable_logs
+        language: system
+        pass_filenames: false
+      - id: pr-gate-lint-before-push
+        name: pr gate lint before push
+        entry: npm run pr:gate:lint
+        language: system
+        pass_filenames: false
+        stages: [pre-push]

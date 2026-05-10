@@ -46,7 +46,7 @@ def test_ci_contract_step_mentions_phase2_guardrails() -> None:
     assert "Run contract guardrail tests (PR gate)" in content
     assert "tests/contract/test_hotspot_guardrails_phase2_contract.py" in contract_guardrail_tests
     assert "tests/contract/test_tmdb_hotspot_scorecard_contract.py" in contract_guardrail_tests
-    assert "from tools.guardrail_manifest import CONTRACT_GUARDRAIL_TESTS" in content
+    assert "python -m tools.guardrail_targets pr-gate-contract" in content
 
 
 def test_docs_record_guardrails_20_expansion() -> None:
