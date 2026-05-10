@@ -20,7 +20,8 @@ LEGACY_CRAWLER_PATHS = {
 MIGRATED_CRAWLER_PATHS = {
     "services/crawler/run_query_handlers.py::list_runs",
     "services/crawler/runtime_bootstrap.py::_build_not_ready_hint",
-    "services/crawler/runtime_bootstrap.py::_lazy_init_pool",
+    "services/crawler/runtime_bootstrap.py::_close_pool_after_init_failure",
+    "services/crawler/runtime_bootstrap.py::_lazy_init_pool_unlocked",
     "services/crawler/runtime_bootstrap.py::_run_ddl_best_effort",
 }
 

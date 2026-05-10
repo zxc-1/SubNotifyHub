@@ -80,6 +80,20 @@ CONTRACT_GUARDRAIL_TESTS = (
     "tests/contract/test_warn_fail_has_next_steps.py",
 )
 
+PR_GATE_EXTRA_CONTRACT_TESTS = (
+    "tests/contract/test_plan3_alignment_contract.py",
+    "tests/contract/test_engineering_guardrails_rollout_contract.py",
+    "tests/contract/test_governance_phase_d_contract.py",
+)
+
+
+def iter_pr_gate_contract_targets() -> tuple[str, ...]:
+    seen: dict[str, None] = {}
+    for target in (*PR_GATE_EXTRA_CONTRACT_TESTS, *CONTRACT_GUARDRAIL_TESTS):
+        seen.setdefault(target, None)
+    return tuple(seen)
+
+
 DOC_ONLY_PATTERNS = (
     "docs/",
     "README.md",

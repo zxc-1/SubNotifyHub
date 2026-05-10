@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path, PurePosixPath
@@ -15,6 +16,7 @@ from tools.guardrail_manifest import (
     DOC_ONLY_PATTERNS,
     GUARDRAIL_TRUTH_SOURCE_SURFACES,
     STRICT_HOTSPOT_PATHS,
+    iter_pr_gate_contract_targets,
 )
 
 FLAG_KEYS = (
@@ -41,6 +43,19 @@ MAIN_FULL_OUTPUT_KEYS = (
 )
 
 ZERO_SHA = "0000000000000000000000000000000000000000"
+
+LINT_STAGE_CHOICES = (
+    "ruff",
+    "compile",
+    "ban-patterns",
+    "layering",
+    "modularity",
+    "modularity-strict-hotspots",
+    "swallowed-exceptions",
+    "typecheck",
+)
+UNIT_FAST_STAGE_CHOICES = ("unit", "unit-strict")
+INTEGRATION_STAGE_CHOICES = ("integration", "integration-strict")
 
 R1_TG_ENTRY_OWNER_WRITE_SET = (
     "tg_bot/app/router.py",
@@ -379,7 +394,7 @@ def _join_targets(targets: Sequence[str]) -> str:
     return " ".join(targets)
 
 
-def plan_main_full_outputs(
+def plan_main_full_outputs(  # noqa: C901  # modularity: ignore
     paths: Sequence[str],
     *,
     classification: dict[str, Any],
@@ -571,6 +586,187 @@ def run_pre_commit_modularity(paths: Sequence[str]) -> int:
     return run_strict_modularity()
 
 
+def _artifacts_dir() -> Path:
+    path = Path("artifacts")
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def _repo_env(**updates: str) -> dict[str, str]:
+    env = dict(os.environ)
+    env["PYTHONPATH"] = "."
+    env.update(updates)
+    return env
+
+
+def _python_cmd(*args: str) -> list[str]:
+    return [sys.executable, *args]
+
+
+def _tool_cmd(name: str, *args: str) -> list[str]:
+    tool_path = Path(sys.executable).with_name(name)
+    executable = str(tool_path) if tool_path.exists() else name
+    return [executable, *args]
+
+
+def _run_command(command: Sequence[str], *, env: dict[str, str] | None = None) -> int:
+    result = subprocess.run(list(command), check=False, env=env)
+    return int(result.returncode)
+
+
+def _run_ruff_stage() -> int:
+    for command in (
+        _tool_cmd("ruff", "check", ".", "--output-format=github"),
+        _tool_cmd("ruff", "format", "--check", "."),
+    ):
+        code = _run_command(command, env=_repo_env())
+        if code != 0:
+            return code
+    return 0
+
+
+def _run_compile_stage() -> int:
+    return _run_command(_python_cmd("-m", "compileall", "-q", "."), env=_repo_env())
+
+
+def _run_ban_patterns_stage() -> int:
+    return _run_command(["bash", "scripts/ci_ban_patterns.sh"], env=_repo_env())
+
+
+def _run_layering_stage() -> int:
+    return _run_command(
+        _python_cmd("-m", "tools.check_layering", "--baseline", "tools/baselines/check_layering.txt"),
+        env=_repo_env(),
+    )
+
+
+def _run_modularity_stage() -> int:
+    return _run_command(
+        _python_cmd("-m", "tools.check_modularity"),
+        env=_repo_env(
+            MODULARITY_MAX_FUNC_LINES="200",
+            MODULARITY_MAX_FILE_LINES="1500",
+            MODULARITY_MAX_COMPLEXITY="12",
+        ),
+    )
+
+
+def _run_modularity_strict_hotspots_stage() -> int:
+    return run_strict_modularity()
+
+
+def _run_swallowed_exceptions_stage() -> int:
+    return _run_command(_python_cmd("-m", "tools.scan_swallowed_exceptions", "--summary"), env=_repo_env())
+
+
+def _run_typecheck_stage() -> int:
+    for command in (
+        ["npm", "ci"],
+        _python_cmd("-m", "tools.typecheck_targets", "run-pyright", "phase1"),
+        _python_cmd("-m", "tools.typecheck_targets", "check-pyright-baseline", "phase2"),
+    ):
+        code = _run_command(command, env=_repo_env())
+        if code != 0:
+            return code
+    return 0
+
+
+def run_pr_gate_lint(*, stage: str = "all") -> int:
+    stages = {
+        "ruff": _run_ruff_stage,
+        "compile": _run_compile_stage,
+        "ban-patterns": _run_ban_patterns_stage,
+        "layering": _run_layering_stage,
+        "modularity": _run_modularity_stage,
+        "modularity-strict-hotspots": _run_modularity_strict_hotspots_stage,
+        "swallowed-exceptions": _run_swallowed_exceptions_stage,
+        "typecheck": _run_typecheck_stage,
+    }
+    selected = LINT_STAGE_CHOICES if stage == "all" else (stage,)
+    for name in selected:
+        code = stages[name]()
+        if code != 0:
+            return code
+    return 0
+
+
+def _run_unit_stage(*, strict: bool, junit_name: str) -> int:
+    _artifacts_dir()
+    env = _repo_env()
+    if strict:
+        env.update(SAFE_CONTEXT_STRICT="1", CI_LOG_STRICT="1")
+    return _run_command(
+        _python_cmd("-m", "pytest", "-q", "tests/unit", f"--junitxml=artifacts/{junit_name}"),
+        env=env,
+    )
+
+
+def run_pr_gate_unit_fast(*, stage: str = "all") -> int:
+    stages = {
+        "unit": lambda: _run_unit_stage(strict=False, junit_name="junit-unit-local.xml"),
+        "unit-strict": lambda: _run_unit_stage(strict=True, junit_name="junit-unit-local-strict.xml"),
+    }
+    selected = UNIT_FAST_STAGE_CHOICES if stage == "all" else (stage,)
+    for name in selected:
+        code = stages[name]()
+        if code != 0:
+            return code
+    return 0
+
+
+def run_pr_gate_contract() -> int:
+    _artifacts_dir()
+    targets = list(iter_pr_gate_contract_targets())
+    return _run_command(
+        _python_cmd("-m", "pytest", "-q", *targets, "--junitxml=artifacts/junit-contract-guardrails-local.xml"),
+        env=_repo_env(),
+    )
+
+
+def _integration_targets_for_pr_gate() -> list[str]:
+    from tools.runtime_policy_targets import iter_integration_targets_for_lane
+
+    return list(iter_integration_targets_for_lane("pr_gate_smoke"))
+
+
+def _run_integration_stage(*, strict: bool, junit_name: str) -> int:
+    _artifacts_dir()
+    env = _repo_env()
+    if strict:
+        env.update(SAFE_CONTEXT_STRICT="1", CI_LOG_STRICT="1")
+    targets = _integration_targets_for_pr_gate()
+    return _run_command(
+        _python_cmd("-m", "pytest", "-q", *targets, f"--junitxml=artifacts/{junit_name}"),
+        env=env,
+    )
+
+
+def run_pr_gate_targeted_integration(*, stage: str = "all") -> int:
+    stages = {
+        "integration": lambda: _run_integration_stage(strict=False, junit_name="junit-integration-local.xml"),
+        "integration-strict": lambda: _run_integration_stage(strict=True, junit_name="junit-integration-local-strict.xml"),
+    }
+    selected = INTEGRATION_STAGE_CHOICES if stage == "all" else (stage,)
+    for name in selected:
+        code = stages[name]()
+        if code != 0:
+            return code
+    return 0
+
+
+def run_pr_gate() -> int:
+    for runner in (
+        lambda: run_pr_gate_lint(stage="all"),
+        lambda: run_pr_gate_unit_fast(stage="all"),
+        run_pr_gate_contract,
+        lambda: run_pr_gate_targeted_integration(stage="all"),
+    ):
+        code = runner()
+        if code != 0:
+            return code
+    return 0
+
+
 def _build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description="Resolve shared guardrail target commands.")
     subparsers = parser.add_subparsers(dest="command", required=True)
@@ -607,6 +803,22 @@ def _build_parser() -> argparse.ArgumentParser:
     plan_main_full.add_argument("--format", choices=("text", "json"), default="text")
     plan_main_full.add_argument("--include-reasons", action="store_true")
     plan_main_full.add_argument("--write-github-output")
+
+    pr_gate_lint = subparsers.add_parser("pr-gate-lint", help="Run the local PR lint gate.")
+    pr_gate_lint.add_argument("--stage", choices=("all", *LINT_STAGE_CHOICES), default="all")
+
+    pr_gate_unit_fast = subparsers.add_parser("pr-gate-unit-fast", help="Run the local PR unit-fast gate.")
+    pr_gate_unit_fast.add_argument("--stage", choices=("all", *UNIT_FAST_STAGE_CHOICES), default="all")
+
+    subparsers.add_parser("pr-gate-contract", help="Run the local PR contract guardrail bundle.")
+
+    pr_gate_integration = subparsers.add_parser(
+        "pr-gate-targeted-integration",
+        help="Run the local PR targeted integration gate.",
+    )
+    pr_gate_integration.add_argument("--stage", choices=("all", *INTEGRATION_STAGE_CHOICES), default="all")
+
+    subparsers.add_parser("pr-gate", help="Run the local full PR gate.")
     return parser
 
 
@@ -637,6 +849,16 @@ def main(argv: list[str] | None = None) -> int:
             include_reasons=args.include_reasons,
             github_output_path=args.write_github_output,
         )
+    if args.command == "pr-gate-lint":
+        return run_pr_gate_lint(stage=args.stage)
+    if args.command == "pr-gate-unit-fast":
+        return run_pr_gate_unit_fast(stage=args.stage)
+    if args.command == "pr-gate-contract":
+        return run_pr_gate_contract()
+    if args.command == "pr-gate-targeted-integration":
+        return run_pr_gate_targeted_integration(stage=args.stage)
+    if args.command == "pr-gate":
+        return run_pr_gate()
     raise ValueError(f"Unsupported guardrail target command: {args.command}")
 
 
