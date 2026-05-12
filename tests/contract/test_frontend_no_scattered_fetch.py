@@ -32,6 +32,10 @@ def _extract_script_srcs(html: str) -> list[str]:
     for m in re.finditer(r"static_url\(\s*['\"](js/[^'\"]+)['\"]\s*\)", html):
         out.append(m.group(1))
 
+    # 3) Jinja helper: src="{{ static_url('admin_hotlist/src/main.js') }}" / other admin ESM entries
+    for m in re.finditer(r"static_url\(\s*['\"](admin_[a-z_]+/[^'\"]+\.js)['\"]\s*\)", html):
+        out.append(m.group(1))
+
     return out
 
 

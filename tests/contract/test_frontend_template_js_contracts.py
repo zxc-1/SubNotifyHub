@@ -91,16 +91,35 @@ def test_dashboard_shell_keeps_iframe_model_and_not_inline_nav_loader() -> None:
         ),
         (
             "templates/pages/admin_hotlist.html",
+            # 重构后 (.claude/plans/2026-05-10-admin-hotlist-redesign.md):
+            # Topbar + Hero + Tab + 三 main + addSub/editRules/confirm modal +
+            # itemsDrawer + dirtyDock + cmdPalette 共 24 个骨架级 runtime hook id。
+            # 子节点 (filter-bar chips / sub-card / rule chips 等) 在各模块挂载后才出现。
             {
+                "addSubModal",
                 "addSubUrl",
-                "addSubPolicy",
                 "addSubChatId",
+                "addSubUseDefaultRules",
+                "editRulesModal",
+                "editRulesBody",
+                "confirmModal",
+                "confirmOk",
                 "subsGrid",
                 "builtinsGrid",
-                "globalRulesDisplay",
-                "globalTopN",
-                "addSubUseDefaultRules",
-                "addSubModal",
+                "defaultsWorkspace",
+                "itemsDrawer",
+                "drawerBody",
+                "hlDirtyDock",
+                "cmdPalette",
+                "cmdInput",
+                "syncPill",
+                "brandContext",
+                "kpiTotal",
+                "kpiActive",
+                "kpiIgnored",
+                "kpiNew",
+                "heroRange",
+                "mysubsFilterBar",
             },
         ),
     ],
@@ -120,15 +139,268 @@ def test_repaired_active_page_templates_keep_runtime_hook_ids(template_rel: str,
 @pytest.mark.contract
 def test_hotlist_template_and_js_keep_chat_id_bootstrap_contract() -> None:
     html = _read_text(ROOT / "templates" / "pages" / "admin_hotlist.html")
-    js = _read_text(_active_js_path("js/hotlist.js"))
+    main_js = _read_text(_active_js_path("admin_hotlist/src/main.js"))
+    builtins_js = _read_text(_active_js_path("admin_hotlist/src/pages/builtins.js"))
+    add_sub_modal_js = _read_text(_active_js_path("admin_hotlist/src/pages/builtins/addSubModal.js"))
+    defaults_js = _read_text(_active_js_path("admin_hotlist/src/pages/defaults.js"))
 
     assert "__HOTLIST_BOOTSTRAP__" in html
     assert "addSubChatId" in html
-    assert "state.prefChatId" in js
-    assert "chat_id: chatId" in js
-    assert "缺少 Chat ID" in js
-    assert "adminApi.hotlist.fetchDefaultRules" in js
-    assert "renderGlobalRules" in js
+    assert "state.prefChatId" in main_js
+    assert "data.pref_chat_id ?? 0" in main_js
+    assert "chat_id: chatId" in builtins_js
+    assert "chat_id: chatId" in add_sub_modal_js
+    assert "缺少 Chat ID" in builtins_js
+    assert "缺少 Chat ID" in add_sub_modal_js
+    assert "localStorage" in defaults_js
+    assert "state.dirty.current" in defaults_js
+
+
+@pytest.mark.contract
+def test_hotlist_main_pref_chat_id_allows_server_empty_reset() -> None:
+    main_js = _transpile_esm_for_eval(_read_text(_active_js_path("admin_hotlist/src/main.js")))
+
+    script = f"""
+const mainSrc = {json.dumps(main_js)};
+
+const makeClassList = () => ({{
+  add() {{}},
+  remove() {{}},
+  toggle() {{}},
+  contains() {{ return false; }},
+}});
+
+const subsGrid = {{ innerHTML: '', classList: makeClassList() }};
+const builtinsGrid = {{ innerHTML: '', classList: makeClassList() }};
+const defaultsWorkspace = {{ innerHTML: '', classList: makeClassList() }};
+
+const byId = {{
+  subsGrid,
+  builtinsGrid,
+  defaultsWorkspace,
+  brandContext: {{ textContent: '', classList: makeClassList() }},
+  mysubsEmpty: {{ hidden: true }},
+  heroRange: {{ classList: makeClassList(), innerHTML: '' }},
+  syncPill: {{ classList: makeClassList() }},
+}};
+
+const document = {{
+  body: {{ classList: makeClassList() }},
+  documentElement: {{ setAttribute() {{}}, getAttribute() {{ return 'dark'; }} }},
+  getElementById(id) {{ return byId[id] || null; }},
+  querySelector(sel) {{
+    if (sel.startsWith('#')) return this.getElementById(sel.slice(1));
+    return null;
+  }},
+  querySelectorAll() {{ return []; }},
+  createElement() {{
+    return {{
+      innerHTML: '',
+      textContent: '',
+      className: '',
+      style: {{}},
+      dataset: {{}},
+      hidden: false,
+      classList: makeClassList(),
+      setAttribute() {{}},
+      removeAttribute() {{}},
+      addEventListener() {{}},
+      appendChild() {{}},
+      focus() {{}},
+      closest() {{ return null; }},
+      querySelector() {{ return null; }},
+      querySelectorAll() {{ return []; }},
+    }};
+  }},
+  addEventListener() {{}},
+  removeEventListener() {{}},
+  readyState: 'loading',
+}};
+
+const window = {{
+  __HOTLIST_BOOTSTRAP__: {{ pref_chat_id: -1001234567890 }},
+  adminApi: {{ hotlist: {{}} }},
+  addEventListener() {{}},
+  removeEventListener() {{}},
+  matchMedia() {{
+    return {{ matches: false, addEventListener() {{}}, removeEventListener() {{}} }};
+  }},
+}};
+
+const history = {{ replaceState() {{}}, pushState() {{}} }};
+const location = {{ href: 'http://localhost/admin/hotlist', search: '' }};
+const localStorage = {{ getItem() {{ return null; }}, setItem() {{}} }};
+const URL = globalThis.URL;
+const URLSearchParams = globalThis.URLSearchParams;
+const CustomEvent = class {{ constructor(type, init = {{}}) {{ this.type = type; this.detail = init.detail; }} }};
+const setTimeout = (fn) => (typeof fn === 'function' ? fn() : 0);
+const requestAnimationFrame = (fn) => (typeof fn === 'function' ? fn() : 0);
+const toast = () => {{}};
+const bindGlobalCloseHandlers = () => {{}};
+const initDrawer = () => {{}};
+const closeDrawer = () => {{}};
+const initCmdPalette = () => {{}};
+const registerCmd = () => {{}};
+const unregisterCmd = () => {{}};
+const openCmd = () => {{}};
+const initSyncStatus = () => {{}};
+const markSynced = () => {{}};
+const markLoading = () => {{}};
+const markError = () => {{}};
+const initHeroStatus = () => {{}};
+const updateHero = () => {{}};
+const getListTitle = () => '';
+const MySubs = {{ init() {{}}, render() {{}} }};
+const Builtins = {{ init() {{}}, render() {{}} }};
+const Defaults = {{ init() {{}}, render() {{}} }};
+    const state = {{
+      ready: true,
+      tab: 'mysubs',
+      range: '24h',
+  subs: [],
+  builtins: [],
+  snapshots: {{}},
+  ignoreCounts: {{}},
+      defaultRules: {{}},
+      prefChatId: -1001234567890,
+      dirty: {{ active: false, initialized: false, original: {{}}, current: {{}} }},
+}};
+const SubsAPI = {{
+  async fetchList() {{
+    return {{
+      ok: true,
+      subs: [],
+      builtins: [],
+      snapshots: {{}},
+      ignore_counts: {{}},
+      pref_chat_id: '',
+      default_rules: {{}},
+      detail: '',
+    }};
+  }},
+}};
+const $ = (sel, root = document) => root.querySelector(sel);
+const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
+const on = () => {{}};
+const initTheme = () => {{}};
+const getTheme = () => 'dark';
+const toggleTheme = () => {{}};
+const Icons = {{ sun: '', moon: '' }};
+
+const mod = (() => {{
+  {main_js}
+  return {{ loadData, state }};
+}})();
+
+await mod.loadData();
+console.log(JSON.stringify({{ prefChatId: mod.state.prefChatId }}));
+"""
+
+    result = _run_node_json(script)
+    assert result == {"prefChatId": 0}
+
+
+@pytest.mark.contract
+def test_hotlist_defaults_render_keeps_dirty_current_when_original_rules_are_empty() -> None:
+    defaults_js = _transpile_esm_for_eval(_read_text(_active_js_path("admin_hotlist/src/pages/defaults.js")))
+
+    script = f"""
+const defaultsSrc = {json.dumps(defaults_js)};
+
+const makeClassList = () => ({{
+  add() {{}},
+  remove() {{}},
+  toggle() {{}},
+  contains() {{ return false; }},
+}});
+
+const defaultsWorkspace = {{
+  innerHTML: '',
+  classList: makeClassList(),
+}};
+const defaultsBody = {{ innerHTML: '', classList: makeClassList() }};
+const dfPreview = {{ innerHTML: '', style: {{}}, classList: makeClassList() }};
+const dfImpact = {{ textContent: '' }};
+
+const byId = {{
+  defaultsWorkspace,
+  defaultsBody,
+  dfPreview,
+  dfImpact,
+  hlDirtyDock: {{ classList: makeClassList() }},
+  hlDirtyCount: {{ textContent: '' }},
+  hlImpact: {{ textContent: '' }},
+}};
+
+const document = {{
+  querySelector(sel) {{
+    if (sel === '#defaultsWorkspace') return defaultsWorkspace;
+    if (sel === '#defaultsBody') return defaultsBody;
+    if (sel === '#dfPreview') return dfPreview;
+    if (sel === '#dfImpact') return dfImpact;
+    if (sel === '#hlDirtyDock') return byId.hlDirtyDock;
+    if (sel === '#hlDirtyCount') return byId.hlDirtyCount;
+    if (sel === '#hlImpact') return byId.hlImpact;
+    if (sel === '.defaults-rail') return null;
+    return null;
+  }},
+  querySelectorAll() {{ return []; }},
+  createElement() {{
+    return {{
+      innerHTML: '',
+      textContent: '',
+      classList: makeClassList(),
+      style: {{}},
+      addEventListener() {{}},
+      appendChild() {{}},
+    }};
+  }},
+}};
+
+    const state = {{
+      subs: [],
+      defaultRules: {{}},
+      dirty: {{
+        active: true,
+        initialized: true,
+        original: {{}},
+        current: {{ min_rating: 8 }},
+      }},
+}};
+const toast = () => {{}};
+const Icons = new Proxy({{}}, {{ get: () => '' }});
+const initDirtyDock = () => {{}};
+const refreshDirtyDock = () => {{}};
+const hideDirtyDock = () => {{}};
+const normalizeRules = (rules) => {{
+  const r = (rules && typeof rules === 'object') ? rules : {{}};
+  const out = {{}};
+  for (const [k, v] of Object.entries(r)) {{
+    if (v == null || v === '' || (Array.isArray(v) && !v.length)) continue;
+    out[k] = v;
+  }}
+  return out;
+}};
+const countInheriting = () => 0;
+const RULE_FIELD_KEYS = ['min_rating', 'auto_top_n', 'year_min', 'year_max', 'media', 'region', 'kw_white', 'kw_black', 'block_unrated'];
+const DefaultsAPI = {{}};
+const $ = (sel, root = document) => root.querySelector(sel);
+const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
+const on = () => {{}};
+const escapeHtml = (value) => String(value ?? '');
+const localStorage = {{ getItem() {{ return null; }}, setItem() {{}} }};
+
+const mod = (() => {{
+  {defaults_js}
+  return {{ render, state }};
+}})();
+
+mod.render();
+console.log(JSON.stringify(mod.state.dirty.current));
+"""
+
+    result = _run_node_json(script)
+    assert result == {"min_rating": 8}
 
 
 @pytest.mark.contract

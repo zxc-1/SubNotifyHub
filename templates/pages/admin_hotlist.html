@@ -2,291 +2,228 @@
 <html lang="zh-CN" data-theme="dark">
 <head>
     <script>
-        // 从 URL 或 localStorage 获取主题
         (function() {
             var theme = localStorage.getItem('snh_theme') || 'dark';
             document.documentElement.setAttribute('data-theme', theme);
-            document.documentElement.style.removeProperty('--bg');
-            document.documentElement.style.removeProperty('--text');
-            document.documentElement.style.removeProperty('--muted');
-            // 监听 localStorage 变化
             window.addEventListener('storage', function(e) {
-                if (e.key === 'snh_theme') {
-                    location.reload();
+                if (e.key === 'snh_theme' && e.newValue && e.newValue !== document.documentElement.getAttribute('data-theme')) {
+                    document.documentElement.setAttribute('data-theme', e.newValue);
                 }
             });
         })();
     </script>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>热榜订阅 - SubNotifyHub</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+    <title>热榜订阅 · SubNotifyHub</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700&display=swap" rel="stylesheet">
-    <link rel="stylesheet" href="{{ static_url('css/base.css') }}">
-    <link rel="stylesheet" href="{{ static_url('css/dashboard.css') }}">
-    <link rel="stylesheet" href="{{ static_url('css/theme-light.css') }}">
-    <link rel="stylesheet" href="{{ static_url('css/animations.css') }}">
-    <link rel="stylesheet" href="{{ static_url('css/hotlist.css') }}">
-    <style>
-        /* 页面特定样式 - 浅色模式由 theme-light.css 统一处理 */
-        body, html { background: transparent; min-height: 100vh; }
-        .hotlist-page { padding: 32px 48px; min-height: 100vh; box-sizing: border-box; }
-    </style>
+    <link rel="stylesheet" href="{{ static_url('admin_hotlist/style.css') }}">
 </head>
 <body>
-        <div class="hotlist-page">
-            <!-- 左侧：榜单列表 -->
-            <div class="hotlist-main">
-                <div class="hotlist-header">
-                    <h2 class="section-title">订阅管理</h2>
-                    <div class="hotlist-header-actions">
-                        <button class="hotlist-btn hotlist-btn-secondary hotlist-rules-btn" data-action="open-rules-drawer" type="button">规则</button>
-                        <button class="btn-add-hotlist" data-action="open-add-modal">
-                            <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M12 4v16m8-8H4"/></svg>
-                            添加订阅
-                        </button>
-                    </div>
-                </div>
 
-                <div class="hotlist-tabs">
-                    <button class="hotlist-tab active" data-tab="mysubs">我的订阅</button>
-                    <button class="hotlist-tab" data-tab="builtins">内置榜单</button>
-                </div>
-
-                <!-- 我的订阅 -->
-                <div id="panel-mysubs" class="hotlist-panel">
-                    <div class="hotlist-grid" id="subsGrid"></div>
-                </div>
-
-                <!-- 内置榜单 -->
-                <div id="panel-builtins" class="hotlist-panel" style="display:none;">
-                    <div class="hotlist-grid" id="builtinsGrid"></div>
-                </div>
-            </div>
-
-            <!-- 右侧：全局规则 -->
-            <div class="hotlist-sidebar-overlay" id="hotlistSidebarOverlay" data-action="close-rules-drawer"></div>
-            <div class="hotlist-sidebar" id="hotlistSidebar">
-                <div class="hotlist-sidebar-mobile-head">
-                    <h3>规则面板</h3>
-                    <button class="hotlist-btn hotlist-btn-secondary" data-action="close-rules-drawer" type="button">关闭</button>
-                </div>
-                <div class="sidebar-card">
-                    <div class="sidebar-header">
-                        <h3>全局过滤规则</h3>
-                        <button class="btn-edit" data-action="edit-global-rules">
-                            <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"/></svg>
-                        </button>
-                    </div>
-                    <div class="sidebar-body" id="globalRulesDisplay">
-                        <div class="rule-item">
-                            <span class="rule-label">最低评分</span>
-                            <span class="rule-value" id="globalMinRating">未设置</span>
-                        </div>
-                        <div class="rule-item">
-                            <span class="rule-label">年份范围</span>
-                            <span class="rule-value" id="globalYearRange">不限</span>
-                        </div>
-                        <div class="rule-item">
-                            <span class="rule-label">媒体类型</span>
-                            <span class="rule-value" id="globalMediaType">不限</span>
-                        </div>
-                        <div class="rule-item">
-                            <span class="rule-label">关键词黑名单</span>
-                            <span class="rule-value" id="globalKwBlack">无</span>
-                        </div>
-                        <div class="rule-item">
-                            <span class="rule-label">默认前 N 条</span>
-                            <span class="rule-value" id="globalTopN">全部</span>
-                        </div>
-                    </div>
-                </div>
-
-                <div class="sidebar-card">
-                    <div class="sidebar-header">
-                        <h3>统计信息</h3>
-                    </div>
-                    <div class="sidebar-body">
-                        <div class="stat-row">
-                            <span class="stat-label">订阅数量</span>
-                            <span class="stat-value" id="statSubCount">0</span>
-                        </div>
-                        <div class="stat-row">
-                            <span class="stat-label">活跃订阅</span>
-                            <span class="stat-value" id="statActiveCount">0</span>
-                        </div>
-                        <div class="stat-row">
-                            <span class="stat-label">已忽略条目</span>
-                            <span class="stat-value" id="statIgnoreCount">0</span>
-                        </div>
-                    </div>
-                </div>
-            </div>
+<header class="topbar" role="banner">
+    <div class="topbar-inner">
+        <div class="brand">
+            <span class="brand-dot" aria-hidden="true"></span>
+            <span class="brand-text">HOTLIST</span>
+            <span class="brand-context" id="brandContext">MY-SUBS</span>
         </div>
 
-    <!-- 添加订阅模态框 -->
-    <div id="addSubModal" class="modal-overlay">
-        <div class="modal">
-            <div class="modal-header">
-                <h3>添加订阅</h3>
-                <button class="modal-close" data-action="close-add-modal">&times;</button>
-            </div>
-            <div class="modal-body">
-                <div class="form-group">
-                    <label class="form-label">目标 Chat ID</label>
-                    <input type="text" id="addSubChatId" class="form-input" readonly>
-                </div>
-                <div class="form-group">
-                    <label class="form-label">榜单链接 / Key</label>
-                    <input type="text" id="addSubUrl" class="form-input" placeholder="https://m.douban.com/subject_collection/...">
-                </div>
-                <div class="form-check-group">
-                    <label class="form-check">
-                        <input type="checkbox" id="addSubUseDefaultRules" checked>
-                        <span>继承全局默认规则</span>
-                    </label>
-                </div>
-                <div class="form-group">
-                    <label class="form-label">订阅策略</label>
-                    <select id="addSubPolicy" class="form-select">
-                        <option value="new_only">仅新增</option>
-                        <option value="paged">分页回溯</option>
-                    </select>
-                </div>
-            </div>
-            <div class="modal-footer">
-                <button class="hotlist-btn hotlist-btn-secondary" data-action="close-add-modal">取消</button>
-                <button class="hotlist-btn hotlist-btn-primary" data-action="submit-add-sub">添加</button>
-            </div>
+        <button class="cmd-bar" id="cmdBar" type="button" aria-label="搜索订阅或命令 (⌘K)">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                <circle cx="11" cy="11" r="8"/><path d="M21 21l-4.35-4.35"/>
+            </svg>
+            <span class="cmd-bar-text">搜索订阅 / 命令</span>
+            <span class="kbd-hint">⌘K</span>
+        </button>
+
+        <button class="sync-pill" id="syncPill" type="button" title="点击刷新数据" aria-label="数据同步状态">
+            <span class="sync-dot ok" aria-hidden="true"></span>
+            <span class="sync-text">已同步 · 刚刚</span>
+        </button>
+
+        <div class="topbar-actions">
+            <button class="theme-toggle" id="btnTheme" title="切换主题 (T)" aria-label="切换主题">
+                <span class="icon" id="themeIcon"></span>
+            </button>
+            <span class="actions-divider" aria-hidden="true"></span>
+            <button class="btn btn-primary btn-sm" id="btnAddSub" type="button" aria-label="添加订阅">
+                <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>
+                <span class="btn-label">添加订阅</span>
+            </button>
         </div>
     </div>
+</header>
 
-    <!-- 编辑规则模态框 -->
-    <div id="editRulesModal" class="modal-overlay">
-        <div class="modal modal-wide">
-            <div class="modal-header">
-                <h3 id="editRulesTitle">编辑过滤规则</h3>
-                <button class="modal-close" data-action="close-edit-rules-modal">&times;</button>
-            </div>
-            <div class="modal-body">
-                <div class="form-row">
-                    <div class="form-group half">
-                        <label class="form-label">最低评分</label>
-                        <select id="editMinRating" class="form-select">
-                            <option value="">不限</option>
-                            <option value="6">6.0 以上</option>
-                            <option value="6.5">6.5 以上</option>
-                            <option value="7">7.0 以上</option>
-                            <option value="7.5">7.5 以上</option>
-                            <option value="8">8.0 以上</option>
-                            <option value="8.5">8.5 以上</option>
-                            <option value="9">9.0 以上</option>
-                        </select>
-                    </div>
-                    <div class="form-group half">
-                        <label class="form-label">只取前 N 条</label>
-                        <select id="editTopN" class="form-select">
-                            <option value="">全部</option>
-                            <option value="5">前 5 条</option>
-                            <option value="10">前 10 条</option>
-                            <option value="20">前 20 条</option>
-                            <option value="50">前 50 条</option>
-                        </select>
-                    </div>
-                </div>
-                <div class="form-row">
-                    <div class="form-group half">
-                        <label class="form-label">年份（起）</label>
-                        <select id="editYearMin" class="form-select">
-                            <option value="">不限</option>
-                            <option value="2025">2025</option>
-                            <option value="2024">2024</option>
-                            <option value="2023">2023</option>
-                            <option value="2022">2022</option>
-                            <option value="2020">2020</option>
-                            <option value="2015">2015</option>
-                            <option value="2010">2010</option>
-                        </select>
-                    </div>
-                    <div class="form-group half">
-                        <label class="form-label">年份（止）</label>
-                        <select id="editYearMax" class="form-select">
-                            <option value="">不限</option>
-                            <option value="2025">2025</option>
-                            <option value="2024">2024</option>
-                            <option value="2023">2023</option>
-                            <option value="2022">2022</option>
-                            <option value="2020">2020</option>
-                        </select>
-                    </div>
-                </div>
-                <div class="form-row">
-                    <div class="form-group half">
-                        <label class="form-label">媒体类型</label>
-                        <select id="editMediaType" class="form-select">
-                            <option value="">不限</option>
-                            <option value="movie">电影</option>
-                            <option value="tv">剧集</option>
-                        </select>
-                    </div>
-                    <div class="form-group half">
-                        <label class="form-label">地区</label>
-                        <select id="editRegion" class="form-select">
-                            <option value="">不限</option>
-                            <option value="cn">中国</option>
-                            <option value="us">美国</option>
-                            <option value="kr">韩国</option>
-                            <option value="jp">日本</option>
-                            <option value="uk">英国</option>
-                        </select>
-                    </div>
-                </div>
-                <div class="form-group">
-                    <label class="form-label">类型标签</label>
-                    <div class="tag-select" id="editGenreTags">
-                        <span class="tag-option" data-value="科幻">科幻</span>
-                        <span class="tag-option" data-value="悬疑">悬疑</span>
-                        <span class="tag-option" data-value="动作">动作</span>
-                        <span class="tag-option" data-value="爱情">爱情</span>
-                        <span class="tag-option" data-value="喜剧">喜剧</span>
-                        <span class="tag-option" data-value="剧情">剧情</span>
-                        <span class="tag-option" data-value="动画">动画</span>
-                        <span class="tag-option" data-value="犯罪">犯罪</span>
-                    </div>
-                </div>
-                <div class="form-group">
-                    <label class="form-label">排除关键词</label>
-                    <div class="tag-select" id="editExcludeTags">
-                        <span class="tag-option" data-value="恐怖">恐怖</span>
-                        <span class="tag-option" data-value="血腥">血腥</span>
-                        <span class="tag-option" data-value="惊悚">惊悚</span>
-                        <span class="tag-option" data-value="战争">战争</span>
-                        <span class="tag-option" data-value="纪录片">纪录片</span>
-                    </div>
-                </div>
-                <div class="form-check-group">
-                    <label class="form-check">
-                        <input type="checkbox" id="editBlockUnrated">
-                        <span>过滤无评分</span>
-                    </label>
-                    <label class="form-check">
-                        <input type="checkbox" id="editNotifyNew" checked>
-                        <span>推送新条目</span>
-                    </label>
-                </div>
-            </div>
-            <div class="modal-footer">
-                <button class="hotlist-btn hotlist-btn-secondary" data-action="close-edit-rules-modal">取消</button>
-                <button class="hotlist-btn hotlist-btn-primary" data-action="submit-edit-rules">保存</button>
-            </div>
+<section class="hl-hero" aria-label="订阅状态概览">
+    <div class="hl-hero-bg" aria-hidden="true"></div>
+    <div class="hl-hero-left">
+        <div class="live-indicator" aria-hidden="true">
+            <span class="live-dot"></span><span>LIVE</span>
+        </div>
+        <div class="hl-hero-title">
+            <h1>订阅指挥中心</h1>
+            <p>豆瓣热榜订阅 · 自动过滤 · 增量推送</p>
+        </div>
+        <div class="hl-hero-kpis" role="group" aria-label="订阅统计">
+            <span class="hl-hero-kpi"><b id="kpiTotal">—</b> 订阅</span>
+            <span class="hl-hero-kpi-divider" aria-hidden="true"></span>
+            <span class="hl-hero-kpi ok"><b id="kpiActive">—</b> 活跃</span>
+            <span class="hl-hero-kpi-divider" aria-hidden="true"></span>
+            <span class="hl-hero-kpi warn"><b id="kpiIgnored">—</b> 已忽略</span>
+            <span class="hl-hero-kpi-divider" aria-hidden="true"></span>
+            <span class="hl-hero-kpi accent"><b id="kpiNew">—</b> <span id="kpiNewLabel">24h 新增</span></span>
         </div>
     </div>
+    <div class="hl-hero-right">
+        <div class="seg" id="heroRange" role="group" aria-label="时间范围"></div>
+    </div>
+</section>
 
-    <script src="{{ static_url('js/common.js') }}"></script>
-    <script src="{{ static_url('js/admin-api.js') }}"></script>
-    <script src="{{ static_url('js/common-cache.js') }}"></script>
-    <script src="{{ static_url('js/common-activity.js') }}"></script>
-    <script src="{{ static_url('js/common-form.js') }}"></script>
-    <script>window.__HOTLIST_BOOTSTRAP__ = { pref_chat_id: Number('{{ pref_chat_id or 0 }}') || 0 };</script>
-    <script src="{{ static_url('js/hotlist.js') }}"></script>
+<div class="tab-seg-wrap">
+    <div class="tab-seg" role="tablist" aria-label="热榜订阅子页面">
+        <button class="tab-seg-btn" role="tab" id="tab-mysubs" data-tab="mysubs" aria-selected="true" aria-controls="page-mysubs">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/></svg>
+            我的订阅
+        </button>
+        <button class="tab-seg-btn" role="tab" id="tab-builtins" data-tab="builtins" aria-selected="false" aria-controls="page-builtins">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M2 12h20"/><path d="M12 2a14.5 14.5 0 0 0 0 20"/><path d="M12 2a14.5 14.5 0 0 1 0 20"/></svg>
+            发现榜单
+        </button>
+        <button class="tab-seg-btn" role="tab" id="tab-defaults" data-tab="defaults" aria-selected="false" aria-controls="page-defaults">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18"/><path d="M7 12h10"/><path d="M11 18h6"/></svg>
+            默认规则
+        </button>
+    </div>
+</div>
+
+<main class="hl-page">
+    <div class="hl-inner">
+        <section class="hl-tab-panel" id="page-mysubs" role="tabpanel" aria-labelledby="tab-mysubs">
+            <div class="filter-bar" id="mysubsFilterBar"></div>
+            <div class="sub-grid" id="subsGrid"></div>
+            <div class="empty-state" id="mysubsEmpty" hidden>
+                <svg fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24" aria-hidden="true"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/></svg>
+                <h2>暂无订阅</h2>
+                <p>点击右上角「添加订阅」或从「发现榜单」中选择</p>
+            </div>
+        </section>
+
+        <section class="hl-tab-panel" id="page-builtins" role="tabpanel" aria-labelledby="tab-builtins" style="display:none">
+            <div class="builtins-grid" id="builtinsGrid"></div>
+        </section>
+
+        <section class="hl-tab-panel" id="page-defaults" role="tabpanel" aria-labelledby="tab-defaults" style="display:none">
+            <div class="defaults-workspace" id="defaultsWorkspace"></div>
+        </section>
+    </div>
+</main>
+
+<div class="modal-overlay" id="addSubModal" role="dialog" aria-modal="true" aria-labelledby="addSubTitle">
+    <div class="modal modal-md">
+        <div class="modal-header">
+            <h2 id="addSubTitle">添加订阅</h2>
+            <button class="modal-close" data-close="addSubModal" aria-label="关闭">&times;</button>
+        </div>
+        <div class="modal-body">
+            <div class="form-group" style="margin-bottom:14px">
+                <label class="form-label" for="addSubChatId">目标 Chat ID</label>
+                <input type="text" id="addSubChatId" class="form-input" readonly inputmode="numeric" autocomplete="off">
+            </div>
+            <div class="form-group" style="margin-bottom:14px">
+                <label class="form-label" for="addSubUrl">榜单链接 / Key <span class="form-required" aria-hidden="true">*</span></label>
+                <input type="url" id="addSubUrl" class="form-input" placeholder="https://m.douban.com/subject_collection/..." required autocomplete="off" inputmode="url" aria-required="true" aria-describedby="addSubUrlError">
+                <div class="form-error" id="addSubUrlError" role="alert" aria-live="polite" hidden></div>
+            </div>
+            <fieldset class="form-fieldset" style="margin-bottom:14px">
+                <legend class="form-label">订阅策略</legend>
+                <div class="radio-group">
+                    <label class="radio-option"><input type="radio" name="addPolicy" value="new_only" checked><span>仅新增</span></label>
+                    <label class="radio-option"><input type="radio" name="addPolicy" value="paged"><span>分页回溯</span></label>
+                </div>
+            </fieldset>
+            <div class="form-group">
+                <label class="radio-option" style="display:inline-flex">
+                    <input type="checkbox" id="addSubUseDefaultRules" checked><span>继承全局默认规则</span>
+                </label>
+            </div>
+        </div>
+        <div class="modal-footer">
+            <button class="btn btn-secondary" data-close="addSubModal" type="button">取消</button>
+            <button class="btn btn-primary" id="btnSubmitAdd" type="button">添加</button>
+        </div>
+    </div>
+</div>
+
+<div class="modal-overlay" id="editRulesModal" role="dialog" aria-modal="true" aria-labelledby="editRulesTitle">
+    <div class="modal modal-wide">
+        <div class="modal-header">
+            <h2 id="editRulesTitle">编辑过滤规则</h2>
+            <button class="modal-close" data-close="editRulesModal" aria-label="关闭">&times;</button>
+        </div>
+        <div class="modal-body" id="editRulesBody"></div>
+        <div class="modal-footer">
+            <button class="btn btn-secondary" data-close="editRulesModal" type="button">取消</button>
+            <button class="btn btn-primary" id="btnSubmitRules" type="button">保存</button>
+        </div>
+    </div>
+</div>
+
+<div class="modal-overlay" id="confirmModal" role="alertdialog" aria-modal="true" aria-labelledby="confirmTitle" aria-describedby="confirmMsg">
+    <div class="modal">
+        <div class="modal-header">
+            <h2 id="confirmTitle">请确认</h2>
+            <button class="modal-close" data-close="confirmModal" aria-label="关闭">&times;</button>
+        </div>
+        <div class="modal-body">
+            <p id="confirmMsg" style="font-size:14px; line-height:1.6; color:var(--text)"></p>
+        </div>
+        <div class="modal-footer">
+            <button class="btn btn-secondary" data-close="confirmModal" id="confirmCancel" type="button">取消</button>
+            <button class="btn btn-danger-ghost" id="confirmOk" type="button">确认</button>
+        </div>
+    </div>
+</div>
+
+<aside class="hl-drawer" id="itemsDrawer" aria-label="订阅条目详情" aria-hidden="true">
+    <div class="hl-drawer-header">
+        <h2 class="hl-drawer-title" id="drawerTitle">最近条目</h2>
+        <button class="modal-close" id="drawerClose" aria-label="关闭抽屉">&times;</button>
+    </div>
+    <div class="hl-drawer-body" id="drawerBody"></div>
+</aside>
+
+<div class="hl-dirty-dock" id="hlDirtyDock" role="region" aria-label="未保存变更">
+    <div class="hl-dirty-dock-info">
+        <div class="hl-dirty-dock-title"><b id="hlDirtyCount">0</b> 项未保存</div>
+        <div class="hl-dirty-dock-sub">预计影响 <b id="hlImpact">0</b> 个订阅</div>
+    </div>
+    <div class="hl-dirty-dock-actions">
+        <button class="btn btn-sm btn-danger-ghost" type="button" data-action="discard-defaults">放弃</button>
+        <button class="btn btn-sm btn-primary" type="button" data-action="save-defaults">
+            <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 13l4 4L19 7"/></svg>
+            保存
+        </button>
+    </div>
+</div>
+
+<div class="modal-overlay cmd-overlay" id="cmdPalette" role="dialog" aria-modal="true" aria-label="命令面板">
+    <div class="cmd-panel">
+        <div class="cmd-input-wrap">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                <circle cx="11" cy="11" r="8"/><path d="M21 21l-4.35-4.35"/>
+            </svg>
+            <input id="cmdInput" type="text" placeholder="搜索订阅 / 命令..." autocomplete="off" spellcheck="false" role="combobox" aria-expanded="true" aria-controls="cmdList" aria-autocomplete="list" aria-label="命令搜索">
+            <span class="kbd-hint">esc</span>
+        </div>
+        <div class="cmd-list" id="cmdList" role="listbox" aria-label="命令选项"></div>
+    </div>
+</div>
+
+<script>window.__HOTLIST_BOOTSTRAP__ = { pref_chat_id: Number('{{ pref_chat_id or 0 }}') || 0 };</script>
+<script src="{{ static_url('js/common.js') }}"></script>
+<script src="{{ static_url('js/admin-api.js') }}"></script>
+<script type="module" src="{{ static_url('admin_hotlist/src/main.js') }}"></script>
 </body>
 </html>
