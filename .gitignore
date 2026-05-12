@@ -17,6 +17,7 @@ dist/
 .playwright-mcp/
 .superpowers/
 node_modules/
+artifacts/junit-*.xml
 data/crawler/public.db
 data/crawler/crawler.db
 data/dedup/operations.db
