@@ -1,0 +1,52 @@
+/* dock.css —— 默认规则页右下未保存浮岛 (Dirty Dock) */
+
+.hl-dirty-dock {
+    position: fixed;
+    right: 12px;
+    bottom: 12px;
+    left: 12px;
+    max-width: none;
+    padding: 12px 14px;
+    background: var(--glass-bg-strong);
+    border: 1px solid var(--border-strong);
+    border-radius: var(--radius-lg);
+    box-shadow: var(--shadow-lg);
+    z-index: var(--z-dock);
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    transform: translateY(120%);
+    opacity: 0;
+    transition: transform 240ms var(--easing), opacity 200ms var(--easing);
+}
+.hl-dirty-dock.is-visible {
+    transform: translateY(0);
+    opacity: 1;
+}
+
+.hl-dirty-dock-info {
+    flex: 1;
+    min-width: 0;
+}
+.hl-dirty-dock-title {
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--text);
+    line-height: 1.2;
+}
+.hl-dirty-dock-title b {
+    color: var(--accent);
+    font-variant-numeric: tabular-nums;
+    margin-right: 2px;
+}
+.hl-dirty-dock-sub {
+    font-size: 11px;
+    color: var(--muted);
+    margin-top: 2px;
+}
+.hl-dirty-dock-actions {
+    display: flex;
+    gap: 6px;
+    flex-shrink: 0;
+}
+.hl-dirty-dock .btn-sm svg { width: 13px; height: 13px; }

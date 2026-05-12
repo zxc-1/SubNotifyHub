@@ -24,20 +24,41 @@ def _dedup_src_js_paths() -> list[Path]:
     return sorted((ROOT / "static" / "admin_dedup" / "src").rglob("*.js"))
 
 
+def _hotlist_src_js_paths() -> list[Path]:
+    return sorted((ROOT / "static" / "admin_hotlist" / "src").rglob("*.js"))
+
+
 def _template_js_aliases(path: Path) -> set[str]:
     text = path.read_text(encoding="utf-8")
-    return set(m.group(1) for m in __import__("re").finditer(r"static_url\(\s*['\"]((?:js|admin_crawler)/[^'\"]+\.js)['\"]\s*\)", text))
+    return set(
+        m.group(1)
+        for m in __import__("re").finditer(
+            r"static_url\(\s*['\"]((?:js|admin_[a-z_]+)/[^'\"]+\.js)['\"]\s*\)",
+            text,
+        )
+    )
+
+
+@pytest.mark.contract
+def test_active_admin_templates_expose_esm_entry_aliases() -> None:
+    assert "admin_hotlist/src/main.js" in _template_js_aliases(ROOT / "templates" / "pages" / "admin_hotlist.html")
+    assert "admin_config/src/main.js" in _template_js_aliases(ROOT / "templates" / "pages" / "admin_config.html")
+    assert "admin_dedup/src/main.js" in _template_js_aliases(ROOT / "templates" / "pages" / "admin_dedup.html")
+    assert "admin_crawler/src/main.js" in _template_js_aliases(ROOT / "templates" / "pages" / "admin_crawler.html")
 
 
 @pytest.mark.contract
 def test_only_active_admin_page_templates_remain() -> None:
     pages_dir = ROOT / "templates" / "pages"
     names = {p.name for p in pages_dir.glob("*.html")}
+    # admin_hotlist_legacy.html: 计划 .claude/plans/2026-05-10-admin-hotlist-redesign.md §9
+    # 保留作为回滚兜底, 由 admin/routes_hotlist.py 在 ?legacy=1 时渲染。
     assert names == {
         "admin_config.html",
         "admin_crawler.html",
         "admin_dedup.html",
         "admin_hotlist.html",
+        "admin_hotlist_legacy.html",
     }
 
 
@@ -174,6 +195,7 @@ def test_active_frontend_data_actions_are_not_function_paths() -> None:
         _active_js_path("js/hdhive_ui.js"),
         _active_js_path("js/dashboard.js"),
         _active_js_path("js/common.js"),
+        *_hotlist_src_js_paths(),
         *_crawler_src_js_paths(),
         *_dedup_src_js_paths(),
     ]
@@ -205,6 +227,7 @@ def test_active_frontend_prefers_admin_api_for_pages() -> None:
         _active_js_path("js/dashboard-api.js"),
         _active_js_path("js/hotlist.js"),
         _active_js_path("js/hdhive_ui.js"),
+        *_hotlist_src_js_paths(),
         *_admin_config_src_js_paths(),
         *_crawler_src_js_paths(),
         *_dedup_src_js_paths(),

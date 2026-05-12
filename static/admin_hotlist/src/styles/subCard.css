@@ -1,0 +1,193 @@
+/* subCard.css —— 我的订阅卡片 (Tab1) */
+
+.sub-grid {
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: 16px;
+}
+
+.sub-card {
+    position: relative;
+    background:
+        linear-gradient(135deg, rgba(255,107,53,0.04), rgba(255,186,8,0.02)),
+        var(--surface-1);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+    box-shadow: var(--shadow-sm);
+    padding: 16px 16px 14px 22px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    overflow: hidden;
+    transition: transform var(--motion-fast) var(--easing),
+                border-color var(--motion-fast) var(--easing),
+                box-shadow var(--motion-fast) var(--easing),
+                opacity 240ms var(--easing);
+    z-index: var(--z-card);
+}
+.sub-card:hover {
+    transform: translateY(-3px);
+    border-color: var(--accent);
+    box-shadow: var(--shadow-md);
+}
+.sub-card.is-leaving {
+    opacity: 0;
+    transform: scale(0.94);
+    pointer-events: none;
+}
+
+/* —— 左侧 4px 状态条 —— */
+.sub-card-status-bar {
+    position: absolute;
+    left: 0;
+    top: 0;
+    bottom: 0;
+    width: 4px;
+    background: var(--state-idle);
+}
+.sub-card-status-bar.active { background: linear-gradient(180deg, var(--accent), var(--accent2)); }
+.sub-card-status-bar.paused { background: var(--hl-paused); }
+.sub-card-status-bar.error  { background: var(--state-error); }
+
+/* —— 右上角忽略数 —— */
+.sub-card-badge {
+    position: absolute;
+    top: 12px;
+    right: 12px;
+    padding: 2px 8px;
+    background: rgba(245,158,11,0.10);
+    border: 1px solid rgba(245,158,11,0.30);
+    border-radius: var(--radius-pill);
+    color: var(--state-warning);
+    font-size: 11px;
+    font-weight: 600;
+    line-height: 1.4;
+}
+
+.sub-card-header {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    padding-right: 60px;
+    min-width: 0;
+}
+.sub-card-info { min-width: 0; flex: 1; }
+.sub-card-title {
+    font-size: 15px;
+    font-weight: 600;
+    color: var(--text);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.sub-card-meta {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 8px;
+    font-size: 11.5px;
+    color: var(--muted);
+    margin-top: 4px;
+}
+.sub-card-meta .dot { color: var(--faint); margin: 0 2px; }
+.sub-card-meta .mode-incremental { color: var(--accent); }
+.sub-card-meta .mode-digest      { color: var(--hl-digest); }
+
+/* —— Poster strip —— */
+.sub-card-posters {
+    display: flex;
+    gap: 6px;
+    overflow: hidden;
+}
+.sub-card-poster {
+    flex: 1;
+    aspect-ratio: 2/3;
+    border-radius: var(--radius-sm);
+    background: linear-gradient(135deg, rgba(255,107,53,0.08), rgba(255,186,8,0.04));
+    overflow: hidden;
+    position: relative;
+}
+.sub-card-poster img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+    transition: transform 220ms var(--easing);
+}
+.sub-card-poster:hover img { transform: scale(1.04); }
+.sub-card-poster.is-empty {
+    background: linear-gradient(135deg, rgba(255,107,53,0.05), rgba(255,186,8,0.03));
+}
+.sub-card-poster.is-empty::after {
+    content: '—';
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--faint);
+    font-size: 12px;
+}
+.sub-card-poster-empty {
+    aspect-ratio: 2/3;
+    border-radius: var(--radius-sm);
+    background: linear-gradient(135deg, rgba(255,255,255,0.04), rgba(255,255,255,0.02));
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--faint);
+    font-size: 11px;
+}
+
+/* —— 规则 chip —— */
+.sub-card-rules {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+    min-height: 22px;
+}
+.rule-chip {
+    padding: 2px 9px;
+    border-radius: var(--radius-pill);
+    background: rgba(255,107,53,0.08);
+    border: 1px solid rgba(255,107,53,0.28);
+    color: var(--accent);
+    font-size: 11px;
+    line-height: 1.5;
+}
+.rule-chip.inherited {
+    background: rgba(255,255,255,0.04);
+    border-color: var(--border);
+    color: var(--muted);
+    cursor: pointer;
+    transition: all var(--motion-fast) var(--easing);
+}
+.rule-chip.inherited:hover {
+    color: var(--text);
+    border-color: var(--border-strong);
+}
+
+/* —— 命中条 —— */
+.sub-card-stats {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 10px;
+    font-size: 11.5px;
+    color: var(--muted);
+    border-top: 1px solid var(--border);
+    padding-top: 10px;
+}
+.sub-card-stats span b {
+    color: var(--text);
+    font-variant-numeric: tabular-nums;
+    margin-right: 2px;
+    font-weight: 600;
+}
+.sub-card-stats span.error b { color: var(--state-error); }
+.sub-card-stats span.ignore b { color: var(--state-warning); }
+
+/* —— 操作行 —— */
+.sub-card-actions {
+    display: flex;
+    gap: 6px;
+    padding-top: 4px;
+}

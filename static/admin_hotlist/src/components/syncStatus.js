@@ -1,0 +1,75 @@
+// components/syncStatus.js —— 顶栏同步状态 pill
+import { $ } from '../utils/dom.js';
+
+let lastSyncTs = Date.now();
+let timer = null;
+let onClickFn = null;
+let inflight = 0;
+
+export function initSyncStatus({ onClick } = {}) {
+    onClickFn = onClick;
+    const pill = $('#syncPill');
+    if (!pill) return;
+    pill.addEventListener('click', () => {
+        if (typeof onClickFn === 'function') onClickFn();
+    });
+    update();
+    if (timer) clearInterval(timer);
+    timer = setInterval(update, 30 * 1000);
+}
+
+export function markSynced() {
+    inflight = Math.max(0, inflight - 1);
+    if (inflight > 0) return;
+    lastSyncTs = Date.now();
+    const pill = $('#syncPill');
+    if (pill) pill.classList.remove('is-err', 'is-warn');
+    update();
+}
+
+export function markLoading() {
+    inflight += 1;
+    const pill = $('#syncPill');
+    const dot = pill && $('.sync-dot', pill);
+    const txt = pill && $('.sync-text', pill);
+    if (!pill || !dot || !txt) return;
+    pill.classList.remove('is-err', 'is-warn');
+    dot.className = 'sync-dot loading';
+    txt.textContent = '同步中...';
+}
+
+export function markError(code) {
+    inflight = Math.max(0, inflight - 1);
+    const pill = $('#syncPill');
+    const dot = pill && $('.sync-dot', pill);
+    const txt = pill && $('.sync-text', pill);
+    if (!pill || !dot || !txt) return;
+    pill.classList.add('is-err');
+    pill.classList.remove('is-warn');
+    dot.className = 'sync-dot err';
+    txt.textContent = code ? `失败 · ${code}` : '请求失败';
+}
+
+function update() {
+    const pill = $('#syncPill');
+    if (!pill) return;
+    const dot = $('.sync-dot', pill);
+    const txt = $('.sync-text', pill);
+    if (!dot || !txt) return;
+    if (pill.classList.contains('is-err')) return;
+    const ms  = Date.now() - lastSyncTs;
+    const sec = Math.floor(ms / 1000);
+    const min = Math.floor(sec / 60);
+    const hr  = Math.floor(min / 60);
+    let label, cls;
+    if (sec < 30)        { label = '刚刚';          cls = 'ok'; }
+    else if (sec < 60)   { label = `${sec} 秒前`;   cls = 'ok'; }
+    else if (min < 5)    { label = `${min} 分钟前`; cls = 'ok'; }
+    else if (min < 30)   { label = `${min} 分钟前`; cls = 'warn'; }
+    else if (min < 60)   { label = `${min} 分钟前`; cls = 'warn'; }
+    else if (hr < 24)    { label = `${hr} 小时前`;  cls = 'err'; }
+    else                 { label = '数据过时';      cls = 'err'; }
+    pill.classList.toggle('is-warn', cls === 'warn');
+    dot.className = `sync-dot ${cls}`;
+    txt.textContent = cls === 'ok' ? `已同步 · ${label}` : label;
+}
