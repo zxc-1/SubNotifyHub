@@ -652,6 +652,8 @@ const ThemeManager = {
                     iframe.contentDocument.documentElement.style.removeProperty('--bg');
                     iframe.contentDocument.documentElement.style.removeProperty('--text');
                     iframe.contentDocument.documentElement.style.removeProperty('--muted');
+                    const FrameCustomEvent = iframe.contentWindow?.CustomEvent || CustomEvent;
+                    iframe.contentDocument.dispatchEvent(new FrameCustomEvent('themechange', { detail: { theme } }));
                 }
             } catch (e) {
                 // 跨域 iframe 无法访问
@@ -659,6 +661,10 @@ const ThemeManager = {
         });
     }
 };
+
+if (typeof window !== 'undefined') {
+    window.ThemeManager = ThemeManager;
+}
 
 // ========== 配置变更对比 ==========
 function getConfigDiff() {
