@@ -96,6 +96,22 @@ def test_pre_commit_runs_log_policy_and_pre_push_pr_lint_gate() -> None:
     assert pre_push_hook["stages"] == ["pre-push"]
 
 
+def test_package_pr_gate_scripts_prepare_shared_worktree_venv_before_repo_local_python() -> None:
+    package = yaml.safe_load((PROJECT_ROOT / "package.json").read_text(encoding="utf-8"))["scripts"]
+
+    for key in (
+        "clean",
+        "test",
+        "lint",
+        "pr:gate:lint",
+        "pr:gate:unit-fast",
+        "pr:gate:contract",
+        "pr:gate:integration",
+        "pr:gate",
+    ):
+        assert package[key].startswith("bash scripts/ensure_worktree_venv.sh && "), (key, package[key])
+
+
 def test_package_does_not_keep_diluted_pre_push_lint_gate() -> None:
     package = yaml.safe_load((PROJECT_ROOT / "package.json").read_text(encoding="utf-8"))
 
