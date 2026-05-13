@@ -1,0 +1,15 @@
+/* forms.css —— Dashboard Home 当前仅承载命令面板输入控件 */
+
+.cmd-input-wrap input {
+    flex: 1;
+    min-width: 0;
+    font-size: 15px;
+    color: inherit;
+    background: transparent;
+    border: 0;
+    outline: none;
+}
+
+.cmd-input-wrap input::placeholder {
+    color: var(--text-faint);
+}

@@ -268,7 +268,9 @@ class ServicesVM:
 
 @dataclass
 class StatsVM:
+    media_total: int = 0
     recent_count: int = 0
+    weekly_additions: int = 0
     recent_change: str = ""
     hotlist_count: int = 0
     active_lists: int = 0
@@ -310,6 +312,28 @@ class DashboardContext:
             "push_items": [asdict(x) for x in (self.push_items or [])],
             "poster_wall_urls": list(self.poster_wall_urls or []),
         }
+
+
+async def _load_dashboard_stats_context(*, app: Optional[Any]) -> Dict[str, Any]:
+    if app is None:
+        return {}
+
+    from services.dashboard.usecases import DashboardUsecase
+
+    result = await DashboardUsecase(logger=logger).get_stats(app=app)
+    payload = result.get("payload") if isinstance(result, dict) else {}
+    if not isinstance(payload, dict):
+        return {}
+
+    return {
+        "stats": {
+            "media_total": int(payload.get("media_total") or 0),
+            "weekly_additions": int(payload.get("weekly_additions") or 0),
+            "hotlist_count": int(payload.get("hotlist_count") or 0),
+            "active_lists": int(payload.get("active_lists") or 0),
+            "pending_count": int(payload.get("pending_count") or 0),
+        }
+    }
 
 
 async def build_dashboard_context(
@@ -360,6 +384,7 @@ async def build_dashboard_context(
             recent_context_task=recent_task,
             recent_total=recent_total,
         ),
+        _load_dashboard_stats_context(app=app),
         return_exceptions=True,
     )
 

@@ -1,0 +1,79 @@
+/* charts.css —— 入库趋势 + 饼图 */
+
+.chart-wrapper {
+    height: 180px;
+}
+
+.chart-wrapper canvas {
+    width: 100% !important;
+    height: 100% !important;
+}
+
+.chart-tabs {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    margin-left: auto;
+    padding: 2px;
+    border-radius: 999px;
+    border: 1px solid var(--tile-border);
+    background: var(--panel-muted-bg);
+}
+
+.chart-tab {
+    min-width: 34px;
+    padding: 5px 10px;
+    border-radius: 999px;
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--muted);
+    font-size: 11px;
+    font-weight: 600;
+}
+
+.chart-tab:hover {
+    color: var(--text);
+}
+
+.chart-tab.active {
+    color: var(--text);
+    background: var(--tile-bg);
+    border-color: var(--tile-border);
+}
+
+.pie-chart-wrap {
+    display: flex;
+    align-items: center;
+    gap: 20px;
+}
+
+.pie-chart-wrap canvas {
+    flex: 0 0 auto;
+    max-width: 160px;
+}
+
+.pie-legend {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.legend-item {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 12px;
+}
+
+.legend-item b {
+    margin-left: auto;
+    font-weight: 700;
+}
+
+.legend-dot {
+    width: 10px;
+    height: 10px;
+    flex: 0 0 auto;
+    border-radius: 50%;
+}

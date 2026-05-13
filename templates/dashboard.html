@@ -4,7 +4,6 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>SubNotifyHub</title>
-    <!-- 拆分后的CSS模块 -->
     <link rel="stylesheet" href="{{ static_url('css/base.css') }}">
     <link rel="stylesheet" href="{{ static_url('css/dashboard.css') }}">
     <link rel="stylesheet" href="{{ static_url('css/theme-light.css') }}">
@@ -12,57 +11,9 @@
     <link rel="stylesheet" href="{{ static_url('css/responsive.css') }}">
     <link rel="stylesheet" href="{{ static_url('css/hotlist.css') }}">
     <link rel="stylesheet" href="{{ static_url('css/admin-shared-panels.css') }}">
-    <!-- Chart.js 按需加载（本地优先，失败后退回轻量 stub） -->
-    <script>
-        function loadChartJS() {
-            return new Promise((resolve, reject) => {
-                if (window.Chart) { resolve(); return; }
-                const script = document.createElement('script');
-                const fallback = document.createElement('script');
-                script.src = '{{ static_url('js/vendor/chart.umd.min.js') }}';
-                script.onload = () => {
-                    if (window.Chart) resolve();
-                    else reject(new Error('Local Chart runtime loaded but window.Chart missing'));
-                };
-                script.onerror = () => {
-                    fallback.src = '{{ static_url('js/vendor/chart.stub.js') }}';
-                    fallback.onload = () => resolve();
-                    fallback.onerror = () => reject(new Error('Local chart runtime load error'));
-                    document.head.appendChild(fallback);
-                };
-                document.head.appendChild(script);
-            });
-        }
-    </script>
-    <script>
-        // 通知配置折叠功能（必须在head中定义）
-        function toggleSettingsSection(el) {
-            const section = el.closest('.settings-section');
-            if (!section) return;
-            const body = section.querySelector('.section-body');
-            const toggle = section.querySelector('.section-toggle');
-            if (body) body.classList.toggle('collapsed');
-            if (toggle) toggle.classList.toggle('collapsed');
-        }
-        function toggleSettingsAccordion(el) {
-            const item = el.closest('.accordion-item');
-            if (item) item.classList.toggle('open');
-        }
-    </script>
 </head>
 <body>
-    <!-- Background Poster Wall -->
-    <div class="hero-bg">
-        <div class="poster-wall" id="posterWall" data-source="ssr">
-            {% for u in poster_wall_urls %}
-            <img src="{{ u }}" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer" />
-            {% endfor %}
-        </div>
-    </div>
-    <div class="hero-overlay"></div>
-
     <div class="content">
-        <!-- Header -->
         <header class="header">
             <div class="logo">
                 <div class="logo-icon">
@@ -74,7 +25,6 @@
                 </div>
             </div>
 
-            <!-- 汉堡菜单按钮（移动端） -->
             <button class="hamburger-btn" id="navToggle" type="button" data-action="toggle-mobile-nav" aria-label="菜单" aria-controls="mainNav" aria-expanded="false">
                 <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
                     <path d="M4 6h16M4 12h16M4 18h16"/>
@@ -91,271 +41,36 @@
 
             <div class="header-right">
                 <button class="theme-toggle" data-action="toggle-theme" title="切换主题">
-                    <!-- 月亮图标 - 暗色模式显示 -->
                     <svg class="icon-moon" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
                         <path d="M20.354 15.354A9 9 0 018.646 3.646 9.003 9.003 0 0012 21a9.003 9.003 0 008.354-5.646z"/>
                     </svg>
-                    <!-- 太阳图标 - 浅色模式显示 -->
                     <svg class="icon-sun" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
                         <path d="M12 3v1m0 16v1m9-9h-1M4 12H3m15.364 6.364l-.707-.707M6.343 6.343l-.707-.707m12.728 0l-.707.707M6.343 17.657l-.707.707M16 12a4 4 0 11-8 0 4 4 0 018 0z"/>
                     </svg>
                 </button>
                 <div class="user-menu">
-  <button class="user-btn" id="userBtn" title="账号">
-    <span class="user-dot"></span>
-    <span class="user-name">{{ request.session.get("admin_logged_in") or "admin" }}</span>
-    <span class="user-caret">▾</span>
-  </button>
-  <div class="user-dropdown" id="userDropdown" style="display:none;">
-    <a href="/admin/password">修改密码</a>
-    <a href="/admin/logout">退出登录</a>
-  </div>
-</div>
-
+                    <button class="user-btn" id="userBtn" title="账号">
+                        <span class="user-dot"></span>
+                        <span class="user-name">{{ request.session.get("admin_logged_in") or "admin" }}</span>
+                        <span class="user-caret">▾</span>
+                    </button>
+                    <div class="user-dropdown" id="userDropdown" style="display:none;">
+                        <a href="/admin/password">修改密码</a>
+                        <a href="/admin/logout">退出登录</a>
+                    </div>
+                </div>
             </div>
         </header>
 
-        <!-- 首页内容 -->
-        <div id="page-home" class="page-content">
-        <!-- Hero -->
-        <section class="hero">
-            <div class="hero-content">
-                <div class="hero-left">
-                    <h1>你的<span>私人</span>影视库</h1>
-                    <p>自动追踪 Emby 入库，实时推送 Telegram 通知，一键订阅豆瓣热榜，智能解析 115 分享链接。</p>
-                    <div class="hero-stats">
-                        <div class="hero-stat">
-                            <div class="hero-stat-value">{{ stats.recent_count if is_authed else 0 }}</div>
-                            <div class="hero-stat-label">媒体总数</div>
-                        </div>
-                        <div class="hero-stat">
-                            <div class="hero-stat-value">{{ weekly.total if is_authed else 0 }}<span>+</span></div>
-                            <div class="hero-stat-label">本周入库</div>
-                        </div>
-                        <div class="hero-stat">
-                            <div class="hero-stat-value">{{ stats.hotlist_count if is_authed else 0 }}</div>
-                            <div class="hero-stat-label">热榜订阅</div>
-                        </div>
-                    </div>
-                </div>
-
-                <!-- 右侧双面板 -->
-                <div class="hero-right-panels">
-                    <!-- 左面板 -->
-                    <div class="hero-right-panel">
-                        <div class="hero-panel-section">
-                            <div class="panel-title">今日精选</div>
-                            <div class="featured-pick">
-                                <div class="pick-badge">TOP 1</div>
-                                <div class="pick-name">{{ featured_pick.name }}</div>
-                                <div class="pick-desc">{{ featured_pick.desc }}</div>
-                            </div>
-                        </div>
-                        <div class="hero-panel-section">
-                            <div class="panel-title">即将更新</div>
-                            <div class="upcoming-items">
-                                {% for it in upcoming_items %}
-                                <div class="upcoming-row">
-                                    <span class="upcoming-dot{% if it.is_today %} today{% endif %}"></span>
-                                    <span class="upcoming-name">{{ it.name }}</span>
-                                    <span class="upcoming-time">{{ it.time_label }}</span>
-                                </div>
-                                {% endfor %}
-                            </div>
-                        </div>
-                        <div class="hero-panel-section">
-                            <div class="panel-title">正在追剧</div>
-                            <div class="watching-items">
-                                {% for it in watching_items %}
-                                <div class="watching-row">
-                                    <span class="watching-name">{{ it.name }}</span>
-                                    <div class="watching-progress"><div class="watching-bar" style="width:{{ it.progress }}%"></div></div>
-                                    <span class="watching-ep">{{ it.ep_label }}</span>
-                                </div>
-                                {% endfor %}
-                            </div>
-                        </div>
-                    </div>
-                    <!-- 右面板 -->
-                    <div class="hero-right-panel">
-                        <div class="hero-panel-section">
-                            <div class="panel-title">热榜订阅</div>
-                            <div class="hotlist-mini">
-                                <div class="hot-row"><span class="hot-num">1</span><span>华语电影热榜</span><span class="hot-cnt">5部</span></div>
-                                <div class="hot-row"><span class="hot-num">2</span><span>一周高分剧集</span><span class="hot-cnt">2部</span></div>
-                                <div class="hot-row"><span class="hot-num">3</span><span>新片速递</span><span class="hot-cnt">1部</span></div>
-                            </div>
-                        </div>
-                        <div class="hero-panel-section">
-                            <div class="panel-title">推送记录</div>
-                            <div class="push-mini">
-                                {% for it in push_items %}
-                                <div class="push-row"><span class="push-dot-mini"></span>{{ it.text }}<span class="push-ago">{{ it.ago }}</span></div>
-                                {% endfor %}
-                            </div>
-                        </div>
-                    </div>
-                </div>
-            </div>
-        </section>
-
-        <!-- Main Content Grid -->
-        <section class="section">
-            <div class="flex-grid">
-                <!-- Left Column -->
-                <div class="main-col">
-                    <!-- Chart -->
-                    <div class="card card-chart">
-                        <div class="card-header">
-                            <div class="card-title">
-                                <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"/></svg>
-                                入库趋势
-                            </div>
-                            <div class="chart-tabs">
-                                <button class="chart-tab active" data-range="week">周</button>
-                                <button class="chart-tab" data-range="month">月</button>
-                            </div>
-                        </div>
-                        <div class="chart-wrapper">
-                            <canvas id="trendChart"></canvas>
-                        </div>
-                    </div>
-
-                    <!-- Recent -->
-                    <div class="card card-recent">
-                        <div class="card-header">
-                            <div class="card-title">
-                                <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
-                                最近入库
-                            </div>
-                            <a class="view-all" id="recentViewAllLink" href="/admin?tab=dedup">查看全部 →</a>
-                        </div>
-                        <div class="poster-grid">
-                            {% if is_authed and recent_entries %}
-                                {% for entry in recent_entries[:12] %}
-                                <div class="poster-card" {% if entry.detail_url or entry.adult_detail_url %}data-action="open-window" data-url="{{ entry.detail_url or entry.adult_detail_url }}" data-target="_blank"{% endif %}>
-                                    <div class="poster-thumb" style="background-image: url('{{ entry.web_cover_url or entry.poster_url or entry.cover_url or 'https://image.tmdb.org/t/p/w342/placeholder.jpg' }}')"></div>
-                                    <div class="poster-info">
-                                        <div class="poster-name">{% if entry.is_adult %}<span class="adult-badge" aria-label="成人内容">18+</span>{% endif %}{{ entry.display_title or entry.text or '未知' }}</div>
-                                        <div class="poster-meta">{{ entry.display_meta_line or '' }}</div>
-                                        <div class="poster-tags">
-                                            {% if entry.media_type %}
-                                                {% if entry.media_type|lower == 'movie' %}
-                                                <span class="poster-tag">电影</span>
-                                                {% elif entry.media_type|lower in ['episode', 'series'] %}
-                                                <span class="poster-tag">剧集</span>
-                                                {% endif %}
-                                            {% endif %}
-                                        </div>
-                                    </div>
-                                </div>
-                                {% endfor %}
-                            {% else %}
-                                <!-- 未登录或无数据时显示占位 -->
-                                <div class="empty-state" style="grid-column: 1/-1; text-align: center; padding: 40px;">
-                                    <div style="color: var(--text-muted); font-size: 14px;">
-                                        {% if not is_authed %}
-                                        请先登录查看最近入库
-                                        {% else %}
-                                        暂无入库记录
-                                        {% endif %}
-                                    </div>
-                                </div>
-                            {% endif %}
-                        </div>
-                    </div>
-                </div>
-
-                <!-- Right Sidebar -->
-                <div class="side-col">
-                    <!-- 服务状态 -->
-                    <div class="card">
-                        <div class="card-title small card-title-row">
-                            <span>服务状态</span>
-                            <button id="btnRefreshServices" class="icon-btn" title="刷新服务状态" type="button" aria-label="刷新服务状态">
-                                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                                    <path d="M21 12a9 9 0 1 1-2.64-6.36" />
-                                    <polyline points="21 3 21 9 15 9" />
-                                </svg>
-                            </button>
-                        </div>
-                        <div class="service-posters">
-                            <div class="service-poster {{ 'online' if services.emby else 'offline' }}" title="{{ services.emby_detail }}">
-                                <div class="service-poster-icon emby-icon">
-                                    <!-- Emby 官方图标 (SimpleIcons) -->
-                                    <svg viewBox="0 0 24 24" fill="#52B54B"><path d="M11.041 0a12.03 12.03 0 0 0-8.545 3.443 11.893 11.893 0 0 0-2.4 3.393.124.124 0 0 0 .022.134l5.373 5.905a.118.118 0 0 0 .093.037.123.123 0 0 0 .085-.05l2.139-2.782a.123.123 0 0 1 .2.005l2.074 2.792a.124.124 0 0 0 .085.05.12.12 0 0 0 .093-.04l5.368-5.906a.123.123 0 0 0 .021-.133 11.892 11.892 0 0 0-2.4-3.393A12.03 12.03 0 0 0 12.959 0h-1.918zm.963 9.156a.644.644 0 0 0-.505.244l-2.07 2.79a.65.65 0 0 1-.89.106L3.91 9.072a.123.123 0 0 0-.193.134 11.858 11.858 0 0 0 2.4 3.87 12.03 12.03 0 0 0 5.887 3.638.122.122 0 0 0 .122-.03l.878-.877a.123.123 0 0 1 .174 0l.877.876a.122.122 0 0 0 .122.03 12.03 12.03 0 0 0 5.888-3.638 11.858 11.858 0 0 0 2.4-3.87.123.123 0 0 0-.193-.133l-4.631 3.224a.65.65 0 0 1-.89-.107l-2.07-2.789a.644.644 0 0 0-.677-.244zM12 14.744a.94.94 0 0 0-.663.275l-.877.876a.123.123 0 0 1-.173 0l-.877-.876a.123.123 0 0 0-.172 0l-.877.876a.123.123 0 0 1-.173 0l-.877-.876a.123.123 0 0 0-.172 0l-.877.876a.94.94 0 0 0 0 1.326l4.072 4.073a.123.123 0 0 0 .172 0l.877-.876a.94.94 0 0 1 1.326 0l.877.876a.123.123 0 0 0 .172 0l4.073-4.073a.94.94 0 0 0 0-1.326l-.877-.876a.123.123 0 0 0-.172 0l-.877.876a.123.123 0 0 1-.173 0l-.877-.876a.123.123 0 0 0-.172 0l-.877.876a.123.123 0 0 1-.173 0l-.877-.876a.94.94 0 0 0-.663-.275z"/></svg>
-                                </div>
-                                <div class="service-poster-name">Emby</div>
-                                <div class="service-poster-status">{{ services.emby_label }}</div>
-                            </div>
-                            <div class="service-poster {{ 'online' if services.telegram else 'offline' }}" title="{{ services.telegram_detail }}">
-                                <div class="service-poster-icon telegram-icon">
-                                    <!-- Telegram 官方图标 (SimpleIcons) -->
-                                    <svg viewBox="0 0 24 24" fill="#26A5E4"><path d="M11.944 0A12 12 0 0 0 0 12a12 12 0 0 0 12 12 12 12 0 0 0 12-12A12 12 0 0 0 12 0a12 12 0 0 0-.056 0zm4.962 7.224c.1-.002.321.023.465.14a.506.506 0 0 1 .171.325c.016.093.036.306.02.472-.18 1.898-.962 6.502-1.36 8.627-.168.9-.499 1.201-.82 1.23-.696.065-1.225-.46-1.9-.902-1.056-.693-1.653-1.124-2.678-1.8-1.185-.78-.417-1.21.258-1.91.177-.184 3.247-2.977 3.307-3.23.007-.032.014-.15-.056-.212s-.174-.041-.249-.024c-.106.024-1.793 1.14-5.061 3.345-.48.33-.913.49-1.302.48-.428-.008-1.252-.241-1.865-.44-.752-.245-1.349-.374-1.297-.789.027-.216.325-.437.893-.663 3.498-1.524 5.83-2.529 6.998-3.014 3.332-1.386 4.025-1.627 4.476-1.635z"/></svg>
-                                </div>
-                                <div class="service-poster-name">TG Bot</div>
-                                <div class="service-poster-status">{{ services.telegram_label }}</div>
-                            </div>
-                            <div class="service-poster {{ 'online' if services.cloud115 else 'offline' }}" title="{{ services.cloud115_detail }}">
-                                <div class="service-poster-icon cloud115-icon">
-                                    <!-- 115网盘 蓝色云图标 -->
-                                    <svg viewBox="0 0 24 24" fill="#2196F3"><path d="M19.35 10.04C18.67 6.59 15.64 4 12 4 9.11 4 6.6 5.64 5.35 8.04 2.34 8.36 0 10.91 0 14c0 3.31 2.69 6 6 6h13c2.76 0 5-2.24 5-5 0-2.64-2.05-4.78-4.65-4.96z"/><text x="12" y="15" text-anchor="middle" font-size="7" font-weight="bold" fill="#fff">115</text></svg>
-                                </div>
-                                <div class="service-poster-name">115云盘</div>
-                                <div class="service-poster-status">{{ services.cloud115_label }}</div>
-                            </div>
-                            <div class="service-poster {{ 'online' if services.mediahelp else ('offline' if services.mediahelp_label == '未配置' else 'warning') }}" title="{{ services.mediahelp_detail }}">
-                                <div class="service-poster-icon mediahelp-icon">
-                                    <!-- MediaHelp 官方图标 (红色M) -->
-                                    <svg viewBox="0 0 24 24" fill="#E53935"><circle cx="12" cy="12" r="11" fill="#E53935"/><path d="M7 16V8h1.5l3.5 5 3.5-5H17v8h-1.5v-5.5l-3 4.5h-1l-3-4.5V16H7z" fill="#fff"/></svg>
-                                </div>
-                                <div class="service-poster-name">MediaHelp</div>
-                                <div class="service-poster-status">{{ services.mediahelp_label }}</div>
-                            </div>
-                            <div class="service-poster online">
-                                <div class="service-poster-icon forward-icon">
-                                    <!-- Forward Bridge 双箭头图标 -->
-                                    <svg viewBox="0 0 24 24" fill="#FF6F00"><circle cx="12" cy="12" r="11" fill="#FF6F00"/><path d="M8 12l4-4v3h4v2h-4v3l-4-4z" fill="#fff" transform="rotate(180 12 12)"/></svg>
-                                </div>
-                                <div class="service-poster-name">Forward</div>
-                                <div class="service-poster-status">运行中</div>
-                            </div>
-                        </div>
-                    </div>
-
-                    <!-- Emby库饼状图 -->
-                    <div class="card">
-                        <div class="card-title small">本周入库分布</div>
-                        <div class="pie-chart-wrap">
-                            <canvas id="libraryChart" width="160" height="160"></canvas>
-                            <div class="pie-legend">
-                                <div class="legend-item"><span class="legend-dot" style="background:#e85d04"></span>电影 <b>{{ weekly.movie if is_authed else 0 }}</b></div>
-                                <div class="legend-item"><span class="legend-dot" style="background:#3b82f6"></span>剧集 <b>{{ weekly.series if is_authed else 0 }}</b></div>
-                                <div class="legend-item"><span class="legend-dot" style="background:#22c55e"></span>其他 <b>{{ weekly.other if is_authed else 0 }}</b></div>
-                            </div>
-                        </div>
-                    </div>
-                </div>
-            </div>
-        </section>
-        </div>
-
-        <!-- 热榜内容 -->
+        <div id="page-home" class="page-content" data-src="/admin/dashboard-home" style="display:block;"></div>
         <div id="page-hotlist" class="page-content" style="display:none;" data-src="/admin/hotlist"></div>
-
-        <!-- 配置内容 -->
         <div id="page-config" class="page-content" style="display:none;" data-src="/admin/config"></div>
-
-        <!-- 媒体管理内容 -->
         <div id="page-dedup" class="page-content" style="display:none;" data-src="/admin/dedup"></div>
-
-        <!-- NSFW 内容 -->
         <div id="page-crawler" class="page-content" style="display:none;" data-src="/admin/crawler"></div>
-
     </div>
+
     <script src="{{ static_url('js/common.js') }}"></script>
     <script src="{{ static_url('js/admin-api.js') }}"></script>
-    <script src="{{ static_url('js/dashboard-api.js') }}"></script>
     <script src="{{ static_url('js/dashboard.js') }}"></script>
 </body>
 </html>
