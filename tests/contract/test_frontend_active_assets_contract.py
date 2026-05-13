@@ -28,6 +28,10 @@ def _hotlist_src_js_paths() -> list[Path]:
     return sorted((ROOT / "static" / "admin_hotlist" / "src").rglob("*.js"))
 
 
+def _dashboard_src_js_paths() -> list[Path]:
+    return sorted((ROOT / "static" / "admin_dashboard" / "src").rglob("*.js"))
+
+
 def _template_js_aliases(path: Path) -> set[str]:
     text = path.read_text(encoding="utf-8")
     return set(
@@ -42,6 +46,7 @@ def _template_js_aliases(path: Path) -> set[str]:
 @pytest.mark.contract
 def test_active_admin_templates_expose_esm_entry_aliases() -> None:
     assert "admin_hotlist/src/main.js" in _template_js_aliases(ROOT / "templates" / "pages" / "admin_hotlist.html")
+    assert "admin_dashboard/src/main.js" in _template_js_aliases(ROOT / "templates" / "pages" / "admin_dashboard.html")
     assert "admin_config/src/main.js" in _template_js_aliases(ROOT / "templates" / "pages" / "admin_config.html")
     assert "admin_dedup/src/main.js" in _template_js_aliases(ROOT / "templates" / "pages" / "admin_dedup.html")
     assert "admin_crawler/src/main.js" in _template_js_aliases(ROOT / "templates" / "pages" / "admin_crawler.html")
@@ -56,6 +61,7 @@ def test_only_active_admin_page_templates_remain() -> None:
     assert names == {
         "admin_config.html",
         "admin_crawler.html",
+        "admin_dashboard.html",
         "admin_dedup.html",
         "admin_hotlist.html",
         "admin_hotlist_legacy.html",
@@ -95,6 +101,7 @@ def test_legacy_frontend_bundles_are_not_published_anymore() -> None:
 def test_active_bundle_aliases_exist_as_source_files() -> None:
     template_paths = [
         ROOT / "templates" / "dashboard.html",
+        ROOT / "templates" / "pages" / "admin_dashboard.html",
         ROOT / "templates" / "pages" / "admin_config.html",
         ROOT / "templates" / "pages" / "admin_hotlist.html",
         ROOT / "templates" / "pages" / "admin_dedup.html",
@@ -125,6 +132,7 @@ def test_frontend_source_mode_has_no_manifest_or_hashed_bundles() -> None:
 def test_active_templates_no_longer_use_inline_onclick() -> None:
     targets = [
         ROOT / "templates" / "dashboard.html",
+        ROOT / "templates" / "pages" / "admin_dashboard.html",
         ROOT / "templates" / "pages" / "admin_config.html",
         ROOT / "templates" / "pages" / "admin_hotlist.html",
         ROOT / "templates" / "pages" / "admin_dedup.html",
@@ -224,9 +232,9 @@ def test_admin_api_file_exists() -> None:
 @pytest.mark.contract
 def test_active_frontend_prefers_admin_api_for_pages() -> None:
     targets = [
-        _active_js_path("js/dashboard-api.js"),
         _active_js_path("js/hotlist.js"),
         _active_js_path("js/hdhive_ui.js"),
+        *_dashboard_src_js_paths(),
         *_hotlist_src_js_paths(),
         *_admin_config_src_js_paths(),
         *_crawler_src_js_paths(),

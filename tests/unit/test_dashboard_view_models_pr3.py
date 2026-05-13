@@ -73,10 +73,20 @@ async def test_build_dashboard_context_merges_loader_patches(monkeypatch: pytest
             },
         }
 
+    async def _stats(**_kwargs):
+        return {
+            "stats": {
+                "media_total": 123,
+                "weekly_additions": 7,
+                "hotlist_count": 6,
+            }
+        }
+
     monkeypatch.setattr(recent_loader, "load_dashboard_recent_context", _recent)
     monkeypatch.setattr(watch_loader, "load_dashboard_watch_context", _watch)
     monkeypatch.setattr(discovery_loader, "load_dashboard_discovery_context", _discovery)
     monkeypatch.setattr(service_loader, "load_dashboard_service_context", _service)
+    monkeypatch.setattr("services.pages.view_models._load_dashboard_stats_context", _stats)
 
     ctx = await build_dashboard_context(
         is_authed=True,
@@ -94,6 +104,9 @@ async def test_build_dashboard_context_merges_loader_patches(monkeypatch: pytest
     assert ctx.upcoming_items[0].name == "本周更新 A"
     assert ctx.services.telegram is True
     assert ctx.services.telegram_mode == "Webhook"
+    assert ctx.stats.media_total == 123
+    assert ctx.stats.weekly_additions == 7
+    assert ctx.stats.hotlist_count == 6
     assert ctx.stats.recent_count == 8
     assert ctx.stats.cloud_status == "已配置"
 
@@ -115,6 +128,7 @@ async def test_build_dashboard_context_keeps_defaults_when_loader_fails(monkeypa
     monkeypatch.setattr(watch_loader, "load_dashboard_watch_context", _boom)
     monkeypatch.setattr(discovery_loader, "load_dashboard_discovery_context", _boom)
     monkeypatch.setattr(service_loader, "load_dashboard_service_context", _boom)
+    monkeypatch.setattr("services.pages.view_models._load_dashboard_stats_context", _boom)
 
     ctx = await build_dashboard_context(
         is_authed=True,

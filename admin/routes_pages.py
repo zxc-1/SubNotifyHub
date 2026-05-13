@@ -130,6 +130,21 @@ async def admin_password_page(request: Request, user: str = Depends(get_admin_us
     )
 
 
+async def _build_dashboard_context(request: Request) -> Dict[str, Any]:
+    """Build shared SSR context for dashboard shell and home iframe."""
+    ctx = await _pages_uc.build_admin_page_context(request=request)
+    return {
+        "request": request,
+        "is_authed": True,
+        # Keep compatibility: some templates reference `settings`.
+        "settings": get_settings(),
+        # Default hotlist preview (the page loads via API later).
+        "hotlists": [],
+        **get_app_info(request),
+        **ctx,
+    }
+
+
 @router.get("/admin")
 @router.get("/")
 async def admin_page(request: Request):
@@ -143,24 +158,33 @@ async def admin_page(request: Request):
     flash = request.session.pop("flash", None)
     flash_json = json.dumps(flash, ensure_ascii=False) if flash else ""
 
-    # Delegate heavy lifting to usecase (recent_store, admin record sync, dashboard context).
-    ctx = await _pages_uc.build_admin_page_context(request=request)
-
     # Admin landing page uses the main dashboard template.
     # (There is no templates/pages/admin.html in this repo.)
     return templates.TemplateResponse(
         request,
         "dashboard.html",
         {
-            "request": request,
             "flash_json": flash_json,
-            "is_authed": True,
-            # Keep compatibility: some templates reference `settings`.
-            "settings": get_settings(),
-            # Default hotlist preview (the page loads via API later).
-            "hotlists": [],
-            **get_app_info(request),
-            **ctx,
+            **await _build_dashboard_context(request),
+        },
+    )
+
+
+@router.get("/admin/dashboard-home")
+async def admin_dashboard_home_page(request: Request):
+    log_fetch(logger, "📄 打开页面：仪表盘首页子页")
+
+    is_authed = bool(request.session.get("admin_logged_in"))
+    if not is_authed:
+        return RedirectResponse(url="/admin/login", status_code=status.HTTP_302_FOUND)
+    get_admin_user(request)
+
+    return templates.TemplateResponse(
+        request,
+        "pages/admin_dashboard.html",
+        {
+            "active_nav": "home",
+            **await _build_dashboard_context(request),
         },
     )
 
@@ -262,7 +286,6 @@ async def admin_test_page2(user: str = Depends(get_admin_user)):
     css_settings = static_url("css/settings.css")
 
     js_common = static_url("js/common.js")
-    js_api = static_url("js/dashboard-api.js")
     js_dash = static_url("js/dashboard.js")
 
     return HTMLResponse(f"""<!DOCTYPE html>
@@ -279,7 +302,6 @@ async def admin_test_page2(user: str = Depends(get_admin_user)):
 </head><body>
 <h1 style="color:white;padding:20px;">TEST2 - All CSS loaded</h1>
 <script src="{js_common}"></script>
-<script src="{js_api}"></script>
 <script src="{js_dash}"></script>
 </body></html>""")
 
