@@ -4,7 +4,7 @@
 
 **Goal:** 将 dashboard home 页前端代码从散落的全局脚本重构为独立模块化子页面，对齐 `admin_crawler`/`admin_dedup`/`admin_config` 的架构模式。
 
-**Architecture:** 新建 `static/admin_dashboard/` 模块，采用 ES Module + 领域拆分 + 集中状态管理。home 页改为独立 HTML 子页面，通过 iframe 加载，与 `admin_crawler`/`admin_dedup`/`admin_config` 完全一致。导航壳（`static/js/dashboard.js`）仅负责 tab 切换和 iframe 管理。海报墙背景移入 iframe 内部或改为壳层独立装饰组件。
+**Architecture:** 新建 `static/admin_dashboard/` 模块，采用 ES Module + 领域拆分 + 集中状态管理。home 页改为独立 HTML 子页面（[templates/pages/admin_dashboard.html](templates/pages/admin_dashboard.html)，与 `admin_config.html`/`admin_crawler.html`/`admin_dedup.html` 目录约定一致），通过 iframe 加载，与 `admin_crawler`/`admin_dedup`/`admin_config` 完全一致。导航壳（`static/js/dashboard.js`）仅负责 tab 切换和 iframe 管理。海报墙背景移入 iframe 内部。
 
 **Tech Stack:** Vanilla JS (ES Module)、Chart.js、CSS Custom Properties (Design Tokens)、localStorage 缓存。
 
@@ -14,7 +14,7 @@
 
 - 将 `static/js/dashboard.js`（1024 行巨石）和 `static/js/dashboard-api.js` 拆分为模块化结构。
 - 新建 `static/admin_dashboard/` 目录，遵循 `admin_crawler` 的 `src/{api,components,pages,store,styles,utils}` 分层。
-- home 页改为独立 HTML（`templates/admin_dashboard.html`），通过 iframe 加载，与 config/dedup/crawler 完全一致。
+- home 页改为独立 HTML（`templates/pages/admin_dashboard.html`，与现有 `pages/admin_*.html` 同级），通过 iframe 加载，与 config/dedup/crawler 完全一致。后端路由复用 [admin/routes_pages.py](admin/routes_pages.py)，新增 `/admin/dashboard-home`（避开既有 `/admin` 壳页路由，参见 [admin/routes_pages.py:133](admin/routes_pages.py#L133)）。
 - API 层独立封装，内置 stale-while-revalidate 缓存，不再依赖 `window.adminApi.dashboard`。
 - 集中状态管理替代散落的闭包变量。
 - CSS 按功能域拆分到 `src/styles/`，通过入口 `style.css` 聚合。
@@ -36,7 +36,8 @@
 
 ```
 templates/
-└── admin_dashboard.html         # iframe 入口 HTML（Jinja2 模板，SSR 骨架屏）
+└── pages/
+    └── admin_dashboard.html      # iframe 入口 HTML（与 admin_config.html 等同级）
 
 static/admin_dashboard/
 ├── style.css                    # 入口 CSS（@import src/styles/*）
@@ -104,28 +105,53 @@ static/admin_dashboard/
 ### 1. Home 页加载方式：iframe 子页面（与 crawler/dedup/config 完全一致）
 
 Home 页改为独立 HTML 子页面，通过 iframe 加载，与其他三个子页面架构完全对齐：
-- 新建 `templates/admin_dashboard.html` 作为 iframe 入口 HTML
-- 导航壳通过 `ensureSubpageLoaded()` 懒加载 iframe
-- 主题通过 `ThemeManager.syncToIframes()` 从壳同步到 iframe
+- 新建 `templates/pages/admin_dashboard.html` 作为 iframe 入口 HTML（路径与 [templates/pages/admin_config.html](templates/pages/admin_config.html) 等同级，遵循既有约定）
+- 后端路由复用 [admin/routes_pages.py](admin/routes_pages.py)，新增 `admin_dashboard_page()`，URL 为 `/admin/dashboard-home`（**不要** 用 `/admin/dashboard`，会与 [admin/routes_pages.py:133](admin/routes_pages.py#L133) 的壳页 `/admin` 形成歧义；也不要新建 `routes_dashboard_page.py`）
+- iframe 入口路由 **必须** 与壳页一样注入相同的 SSR 上下文（见 §6），保证 Hero 区首屏不闪
+- 导航壳通过 `ensureSubpageLoaded()` 懒加载 iframe（[static/js/dashboard.js:121](static/js/dashboard.js#L121)）
+- 主题通过 `ThemeManager.syncToIframes()` 从壳同步到 iframe（[static/js/common.js:646](static/js/common.js#L646)，能力已具备无需新增）
 
 海报墙背景处理：
 - 方案：海报墙移入 iframe 内部，作为 home 页自身的背景装饰
 - 壳层 `dashboard.html` 不再承载海报墙，仅保留纯导航壳
-- 首屏加载延迟通过 SSR 预渲染 iframe HTML + 骨架屏缓解
+- 首屏空白通过两层缓解：(a) 后端 SSR 把 hero stats + featured_pick + upcoming_items 直出到 iframe HTML；(b) 壳层 `iframe-loading` loader（已实现，[static/js/dashboard.js:124-141](static/js/dashboard.js#L124-L141)）显示骨架屏直到 iframe load 事件触发
 
 ### 2. API 层：独立 client + 内置缓存
+
+实际后端路由前缀 `/admin/api/dashboard`（[admin/routes_dashboard_api.py:23](admin/routes_dashboard_api.py#L23)），可用端点：
+
+| 端点 | 参数 | 行号 |
+|------|------|------|
+| `GET /stats` | — | [routes_dashboard_api.py:53](admin/routes_dashboard_api.py#L53) |
+| `GET /services` | `refresh=0\|1` | [routes_dashboard_api.py:63](admin/routes_dashboard_api.py#L63) |
+| `GET /hotlist` | — | [routes_dashboard_api.py:77](admin/routes_dashboard_api.py#L77) |
+| `GET /recent` | `limit=1..48`（默认 12） | [routes_dashboard_api.py:87](admin/routes_dashboard_api.py#L87) |
+| `GET /chart` | `range=week\|month`（FastAPI 别名，实际入参 `time_range`） | [routes_dashboard_api.py:99](admin/routes_dashboard_api.py#L99) |
+
+注意：
+- envelope 形式为 `{code, message, data, partial, degraded_components}`（`_success_response` / `_error_response`），`_unwrap()` 需读 `data` 字段，并保留 `partial`/`degraded_components` 用于 UI 降级提示。
+- `/chart` 错误时返回 400 + `{error: {code, message}}`，client 需识别并 throw。
+- `/recent` 与"海报墙"共用同一端点，但 limit 不同（12 vs 24），缓存 key 必须包含 limit 以避免覆盖。
 
 ```js
 // src/api/client.js
 const BASE = '/admin/api/dashboard';
+const CACHE_PREFIX = 'snh_dash_';      // 与旧 dashboard-api.js 保持一致，可继承用户既有缓存
 const CACHE_TTL = 5 * 60 * 1000;
 
-function _unwrap(payload) { /* envelope 解包，同 admin_crawler */ }
-
-export async function get(path, params = {}) { /* fetch + unwrap */ }
-export async function getWithCache(path, cacheKey, opts = {}) {
-    // stale-while-revalidate 内置于 client 层
+function _unwrap(payload) {
+    // envelope: { code, message, data, partial, degraded_components }
+    // 与 admin_crawler client 不同：dashboard 需要保留 partial 标志给 syncStatus UI
+    if (payload && typeof payload === 'object' && 'data' in payload) {
+        return { data: payload.data, partial: !!payload.partial, degraded: payload.degraded_components || [] };
+    }
+    return { data: payload, partial: false, degraded: [] };
 }
+
+export async function get(path, params = {}) { /* fetch + unwrap，400 抛错带 error.code */ }
+export async function getWithCache(path, cacheKey, opts = {}) { /* stale-while-revalidate */ }
+export function getCacheTimestamp(cacheKey) { /* 暴露给 syncStatus 显示"X 分钟前" */ }
+export function clearCache() { /* 清除 snh_dash_* */ }
 ```
 
 ### 3. 状态管理：集中 state 对象
@@ -148,7 +174,40 @@ export const state = {
 短期：`theme.js`、`toast.js`、`icons.js` 各模块保持独立副本（与 admin_crawler/dedup/config 一致）。
 长期：可抽到 `static/shared/` 公共层，但不在本次重构范围内。
 
-### 5. 导航壳精简
+注意：`syncStatus` 显示"X 分钟前"依赖 `getCacheTimestamp()`（替代旧 `DashboardCache.getTimestamp`，[static/js/dashboard-api.js:99](static/js/dashboard-api.js#L99)），不要遗漏此能力。
+
+### 5. Accent 主题持久化策略
+
+现状：`posterThemes` + `switchTheme` 在 [static/js/dashboard.js:788-844](static/js/dashboard.js#L788-L844) 中**不持久化**到 localStorage，每次刷新都从 index=0 开始自动轮换。本次重构**保持现状**，不引入持久化；如未来需要，再额外加 key（命名建议 `snh_dash_accent`，复用 `snh_dash_` 前缀）。
+
+`POSTER_WALL_SNAPSHOT_KEY='snh_poster_wall_snapshot_v1'`（[static/js/dashboard.js:850](static/js/dashboard.js#L850)）继续保留，迁移到 `pages/posterWall.js` 内部。
+
+### 6. SSR 上下文迁移
+
+壳页 [templates/dashboard.html:119-160](templates/dashboard.html#L119) 的 Hero 区当前由 Jinja SSR 直出 `stats.recent_count` / `weekly.total` / `stats.hotlist_count` / `featured_pick` / `upcoming_items` 等变量（数据由 [admin/routes_pages.py:151](admin/routes_pages.py#L151) 的 `dashboard.html` 渲染上下文提供）。
+
+迁移后 iframe 入口路由 `/admin/dashboard-home` **必须** 传入同一组上下文，确保首屏 Hero 区不出现 "0/0/0" 闪烁：
+
+```python
+return templates.TemplateResponse(
+    request,
+    "pages/admin_dashboard.html",
+    {
+        "request": request,
+        "stats": stats,                 # 复用现有 _build_dashboard_context
+        "weekly": weekly,
+        "featured_pick": featured_pick,
+        "upcoming_items": upcoming_items,
+        "is_authed": True,
+        "active_nav": "home",
+        **get_app_info(request),
+    },
+)
+```
+
+实施时优先把现有 `dashboard.html` 路由中构造上下文的逻辑抽成 `_build_dashboard_context(request)` helper，由壳页和 iframe 入口共用。
+
+### 7. 导航壳精简
 
 `static/js/dashboard.js` 保留：
 - `initDashboardNav()`、`switchPage()`、`ensureSubpageLoaded()`
@@ -341,6 +400,7 @@ export function fetchStats(opts = {}) {
     return getWithCache('/stats', 'stats', opts);
 }
 export function fetchChart(range = 'week', opts = {}) {
+    // 后端 alias 接受 range 参数（routes_dashboard_api.py:102）
     return getWithCache('/chart', `chart_${range}`, { params: { range }, ...opts });
 }
 ```
@@ -358,12 +418,15 @@ export function refreshServices() {
 
 ```js
 // src/api/recent.js — 最近入库 + 海报列表（对应 admin_crawler 的 posters.js）
+// 注意：fetchRecent 与 fetchPosters 共用 /recent 端点，但 limit 不同，
+// 缓存 key 必须包含 limit 以避免 12-items 与 24-items 互相覆盖。
 import { getWithCache } from './client.js';
 export function fetchRecent(limit = 12, opts = {}) {
     return getWithCache('/recent', `recent_${limit}`, { params: { limit }, ...opts });
 }
 export function fetchPosters(limit = 24, opts = {}) {
-    return getWithCache('/recent', `posters_${limit}`, { params: { limit }, ...opts });
+    return getWithCache('/recent', `recent_${limit}`, { params: { limit }, ...opts });
+    // ↑ key 改为 recent_${limit}（不再用 posters_*），同 limit 共享缓存避免重复请求
 }
 ```
 
@@ -377,10 +440,20 @@ export function fetchHotlist(limit = 3, opts = {}) {
 
 - [ ] **Step 2: 验证 API 模块可被 import**
 
-在浏览器 DevTools 中执行：
+在 main.js 中临时插入一次性 fetch 验证（验证完即删）：
+
 ```js
-import('/static/admin_dashboard/src/api/stats.js').then(m => console.log(m));
+// boot() 入口加入：
+fetchStats({ noCache: true }).then(r => console.log('[verify] stats envelope:', r));
+fetchServices().then(r => console.log('[verify] services envelope:', r));
+fetchRecent(12).then(r => console.log('[verify] recent envelope:', r));
+fetchChart('week').then(r => console.log('[verify] chart envelope:', r));
+fetchHotlist(3).then(r => console.log('[verify] hotlist envelope:', r));
 ```
+
+打开 `/admin/dashboard-home`，DevTools Network 面板确认 5 个请求都返回 200，Console 5 行日志的 envelope `data` 字段不为空。完成后删除验证代码。
+
+不要用 `import('/static/...')` 在 DevTools 单独验证：模块是纯函数，仅 import 不会触发 fetch；必须在真实 boot 流程内验证才有意义。
 
 ## Task 3: 迁移组件层
 
@@ -502,39 +575,83 @@ export async function refresh() {
 - Create: `static/admin_dashboard/src/styles/modals.css`
 - Create: `static/admin_dashboard/src/styles/responsive.css`
 
-- [ ] **Step 1: 从 dashboard.css 提取 tokens**
+**Scale 提示：** [static/css/dashboard.css](static/css/dashboard.css) 共 **4925 行**，本任务工作量约占整体重构的 40%。每个 Step 完成后必须截图对比，禁止整体迁完再统一验。
 
-提取 CSS 变量定义（颜色、间距、字体、z-index）到 `tokens.css`，参照 `admin_crawler/src/styles/tokens.css` 格式。包含 light theme 覆盖（`[data-theme="light"]`）。
+- [ ] **Step 1: 划定壳/子页边界清单**
 
-- [ ] **Step 2: 按功能域拆分样式（对齐 admin_crawler 的 styles 目录）**
+先用 grep 列出每类选择器在 `dashboard.css` 的行号区间，输出 `docs/dashboard-css-partition.md` 作为拆分映射表（任务期临时产物，Task 7 完成后删除）：
 
-从 `static/css/dashboard.css` 按选择器前缀拆分：
-- CSS 变量、`:root`、`[data-theme]` → `tokens.css`
-- reset、layout、topbar、page-fade、a11y → `base.css`
-- `.btn-*`、`.icon-btn`、switch → `buttons.css`
-- form controls、input、select → `forms.css`
-- `.hero-*`、greeting → `hero.css`
-- `.service-*` → `services.css`
-- `.chart-*`、`.pie-*`、canvas 容器 → `charts.css`
-- `.poster-*`、`#posterWall`、`.recent-*` → `posters.css`
-- `.modal-*`、`.toast-*` → `modals.css`
-- `@media` 规则 → `responsive.css`
+```bash
+grep -nE "^(\.|#|@|:root|\[data-theme)" static/css/dashboard.css | head -200
+```
 
-- [ ] **Step 3: 验证样式无回归**
+**壳层保留**（仍留在 `static/css/dashboard.css`，不迁移）：
+- `.nav-*`、`.sidebar`、`.topbar-*`、`#dashboard-nav` 等导航壳骨架
+- `.page-content`、`.page-iframe`、`.iframe-loading`、`.iframe-error`
+- 用户下拉菜单 `.user-dropdown`、移动端汉堡菜单
+- 全局 `@font-face`、`html`/`body` 复位（如果存在）
 
-启动 dev server，对比重构前后 home 页视觉效果。
+**子页迁出**（迁入 `static/admin_dashboard/src/styles/`）：
+- `.hero-*` → hero.css
+- `.service-*` → services.css
+- `.chart-*`、`.pie-*`、`canvas` 容器 → charts.css
+- `.poster-*`、`#posterWall`、`.recent-*` → posters.css
+- `.modal-*`、`.toast-*`、`.cmd-palette-*` → modals.css
+- `.btn-*`、`.icon-btn`、`.switch` → buttons.css
+- `input`、`select`、`.form-*` → forms.css
+- `@media` 规则 → responsive.css（最后加载）
 
-## Task 6: 创建 iframe 入口 HTML + 后端路由
+**冲突检查：**
+- 与 [static/css/theme-light.css](static/css/theme-light.css) 重复定义 → 由 tokens.css `[data-theme="light"]` 接管，旧文件中 home 页相关变量删除。
+- 与 [static/css/animations.css](static/css/animations.css) 共享 keyframes → 复制到 `base.css` 内，子页不再依赖全局动画库。
+
+**验证：** `wc -l docs/dashboard-css-partition.md` 至少应覆盖 90% 的 4925 行（剩余为空行/注释）。
+
+- [ ] **Step 2: 抽取 tokens.css 并独立验证**
+
+按映射表第 1 步只迁 CSS 变量（`:root`、`[data-theme="light"]`），不动其他规则。
+
+iframe 入口模板临时只引 `tokens.css`，启动 dev server 打开 `/admin/dashboard-home` 直接访问（不走壳），检查页面是否能加载完整变量集（DevTools Computed → 看 `--accent`、`--bg`、`--text` 是否存在）。
+
+```bash
+# 验证命令
+curl -s http://localhost:8000/admin/dashboard-home | grep -c "style.css"  # 应为 1
+```
+
+- [ ] **Step 3: 按域批量迁出（hero → services → charts → posters → modals → buttons → forms → base → responsive）**
+
+**逐域执行，每域完成后截图对比 home 页**：
+
+每个域的 done 标准：
+1. `dashboard.css` 中对应选择器删除（用 `git diff` 验证）；
+2. 新文件中规则数与删除数一致（`grep -c "^\." new-file.css` 对照）；
+3. home 页视觉无差异（截图对比 hero 区、服务卡片、图表、海报墙、模态四个关键区域）；
+4. DevTools Console 无 404、无 CSS 解析告警。
+
+**禁止跨域迁移**：例如 hero.css 内不允许包含 `.service-*` 规则，避免后续维护混乱。
+
+- [ ] **Step 4: 验证样式无回归**
+
+启动 dev server，逐项检查重构前后 home 页视觉效果。关键截图对比清单：
+- [ ] Hero 区数字+greeting+面板
+- [ ] 服务状态卡片（含 hover 态）
+- [ ] 入库趋势柱状图 + 媒体库饼图
+- [ ] 最近入库海报网格
+- [ ] 海报墙背景（含切换动画第一帧）
+- [ ] light/dark 主题切换
+- [ ] 移动端断点 < 768px
+
+## Task 6: 创建 iframe 入口 HTML + 后端路由 + 骨架屏
 
 **Files:**
-- Create: `templates/admin_dashboard.html`
-- Create: `admin/routes_dashboard_page.py`（或复用 `routes_pages.py`）
+- Create: `templates/pages/admin_dashboard.html`
+- Modify: `admin/routes_pages.py`（**复用现有文件**，不要新建 `routes_dashboard_page.py`）
 - Modify: `templates/dashboard.html`
 - Modify: `static/js/dashboard.js`
 
-- [ ] **Step 1: 创建 iframe 入口 HTML**
+- [ ] **Step 1: 创建 iframe 入口 HTML（含 SSR 骨架屏 + Chart.js 单一加载点）**
 
-创建 `templates/admin_dashboard.html`，参照 `admin_crawler` 的 iframe 页面结构：
+创建 `templates/pages/admin_dashboard.html`，结构对齐 [templates/pages/admin_config.html](templates/pages/admin_config.html)：
 
 ```html
 <!DOCTYPE html>
@@ -544,44 +661,104 @@ export async function refresh() {
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Dashboard Home</title>
     <link rel="stylesheet" href="{{ static_url('admin_dashboard/style.css') }}">
-    <script>
-        function loadChartJS() { /* Chart.js 按需加载，同主壳 */ }
-    </script>
+    <!-- Chart.js 在 iframe 内单一加载（不再放在壳 dashboard.html 中） -->
+    <script src="{{ static_url('vendor/chart.umd.min.js') }}" defer></script>
 </head>
 <body>
-    <!-- home 页完整 DOM 结构：hero stats、服务状态、热榜、图表、最近入库、海报墙 -->
-    <!-- 从当前 dashboard.html 中的 #page-home 内容迁移过来 -->
+    <!-- ====== 骨架屏（main.js boot 完成后通过 .is-ready 显示真实内容、隐藏骨架）====== -->
+    <div class="skeleton-root" data-skeleton>
+        <!-- Hero 骨架：SSR 已注入真实 stats，仅为占位防闪 -->
+        <section class="hero">
+            <div class="hero-content">
+                <div class="hero-left">
+                    <h1>你的<span>私人</span>影视库</h1>
+                    <p>自动追踪 Emby 入库，实时推送 Telegram 通知。</p>
+                    <div class="hero-stats">
+                        <div class="hero-stat">
+                            <div class="hero-stat-value">{{ stats.recent_count if is_authed else 0 }}</div>
+                            <div class="hero-stat-label">媒体总数</div>
+                        </div>
+                        <div class="hero-stat">
+                            <div class="hero-stat-value">{{ weekly.total if is_authed else 0 }}<span>+</span></div>
+                            <div class="hero-stat-label">本周入库</div>
+                        </div>
+                        <div class="hero-stat">
+                            <div class="hero-stat-value">{{ stats.hotlist_count if is_authed else 0 }}</div>
+                            <div class="hero-stat-label">热榜订阅</div>
+                        </div>
+                    </div>
+                </div>
+                <!-- 右侧双面板（featured_pick / upcoming_items 同样 SSR 注入）-->
+                <!-- 完整 DOM 从 templates/dashboard.html#L119-L344 迁移 -->
+            </div>
+        </section>
+
+        <!-- 服务状态、图表、最近入库、海报墙的骨架占位 -->
+        <div class="services-grid skeleton-placeholder"></div>
+        <div class="chart-area skeleton-placeholder"></div>
+        <div class="recent-grid skeleton-placeholder"></div>
+        <div id="posterWall" class="poster-wall skeleton-placeholder"></div>
+    </div>
 
     <script type="module" src="{{ static_url('admin_dashboard/src/main.js') }}"></script>
 </body>
 </html>
 ```
 
-- [ ] **Step 2: 添加后端路由**
+`main.js` 的 `boot()` 在 `await Promise.all([Overview.init(), Recent.init(), PosterWall.init()])` 完成后给 `<html>` 加 `.is-ready` class，CSS 控制 `.skeleton-placeholder` 隐藏、真实内容显示。
 
-在 `admin/routes_pages.py` 中添加路由，返回 `admin_dashboard.html` 模板：
+- [ ] **Step 2: 添加后端路由（复用 routes_pages.py）**
+
+在 [admin/routes_pages.py](admin/routes_pages.py) 中新增（参照同文件 [L212-L233](admin/routes_pages.py#L212) `admin_config_page` 写法），并把现有 `/admin` 壳路由（[L133](admin/routes_pages.py#L133)）的上下文构造抽出共享 helper：
 
 ```python
+# 在文件顶部或 admin_page 上方
+def _build_dashboard_context(request: Request) -> dict:
+    """构造 dashboard 壳页 + iframe 入口共用的 SSR 上下文。"""
+    # 复用现有 admin_page() 中的 stats/weekly/featured_pick/upcoming_items 计算
+    ...
+    return {"stats": stats, "weekly": weekly, "featured_pick": featured_pick,
+            "upcoming_items": upcoming_items, "is_authed": True}
+
+
 @router.get("/admin/dashboard-home")
-async def dashboard_home_page(request: Request):
-    return templates.TemplateResponse("admin_dashboard.html", {"request": request})
+async def admin_dashboard_home_page(request: Request, user: str = Depends(get_admin_user)):
+    """Dashboard home iframe 入口，与壳页共享 SSR 上下文以避免首屏闪烁。"""
+    log_fetch(logger, "📄 打开页面：dashboard home iframe")
+    ctx = _build_dashboard_context(request)
+    return templates.TemplateResponse(
+        request,
+        "pages/admin_dashboard.html",
+        {
+            "request": request,
+            "active_nav": "home",
+            **ctx,
+            **get_app_info(request),
+        },
+    )
 ```
+
+同时把 `admin_page()` 改为也调用 `_build_dashboard_context()`，保证两路 SSR 输出完全一致。
+
+**路径取舍说明：** 用 `/admin/dashboard-home` 而非 `/admin/dashboard`，避免与现有 `/admin` 壳路由（[L133](admin/routes_pages.py#L133) 同时映射 `/` 和 `/admin`）以及前端 query `?page=dashboard` 形成歧义。
 
 - [ ] **Step 3: 修改 dashboard.html 壳层**
 
 将 `#page-home` 从内联 DOM 改为 iframe 容器：
 
 ```html
-<!-- 原来的内联 home 内容全部移除 -->
+<!-- 原来的内联 home 内容全部移除（L119-L344 整段） -->
 <div id="page-home" class="page-content" data-src="/admin/dashboard-home" style="display:block;"></div>
 ```
 
 移除 `dashboard.html` 中所有 home 页相关的内联 HTML（hero stats、服务状态卡片、热榜、图表、海报墙、最近入库等）。
 
 移除 `<head>` 中 home 页专用的 CSS/JS 引用：
-- 移除 `dashboard-api.js`
-- 移除 Chart.js 加载逻辑（移入 iframe HTML）
+- 移除 `dashboard-api.js` 的 `<script>` 标签
+- **移除 Chart.js**（无论是 `loadChartJS()` 函数还是 `<script src>`，统一只在 iframe 入口加载，避免壳与子页双重加载导致内存中两个 Chart 实例）
 - 保留 `admin-api.js`、`common.js`、`dashboard.js`（壳层导航）
+
+**Chart.js 单一来源决议：** 壳层完全不加载 Chart.js；iframe 入口模板的 `<head>` 用 `<script defer>` 加载本地 vendor 文件。本条覆盖原 Assumptions 中"保留 loadChartJS()"的旧说法。
 
 - [ ] **Step 4: 精简 static/js/dashboard.js**
 
@@ -592,11 +769,17 @@ async def dashboard_home_page(request: Request):
 - 用户下拉菜单事件
 - `updateTime()` + 时钟定时器
 
-home 页现在和 config/dedup/crawler 一样，通过 `ensureSubpageLoaded()` 懒加载 iframe。
+home 页现在和 config/dedup/crawler 一样，通过 `ensureSubpageLoaded()` 懒加载 iframe（壳层 loader [L124-L141](static/js/dashboard.js#L124-L141) 自动承担 iframe 首次加载的过渡屏，无需新增代码）。
 
 - [ ] **Step 5: 确保主题同步到 home iframe**
 
-验证 `ThemeManager.syncToIframes()` 能正确同步 `data-theme` 到新的 home iframe。
+验证 [static/js/common.js:646](static/js/common.js#L646) `ThemeManager.syncToIframes()` 能正确同步 `data-theme` 到新 home iframe（该方法已遍历所有 iframe，无需改动），手动验证：
+
+```js
+// 浏览器 Console
+document.documentElement.dataset.theme = 'light'; ThemeManager.apply('light');
+// 切换到 home tab，检查 iframe.contentDocument.documentElement.dataset.theme === 'light'
+```
 
 ## Task 7: 清理旧文件
 
@@ -624,57 +807,71 @@ home 页现在和 config/dedup/crawler 一样，通过 `ensureSubpageLoaded()` �
 PYTHONPATH=. .venv/bin/python3.12 -m uvicorn admin.app:app --reload --port 8000
 ```
 
-- [ ] **Step 2: 验证 home 页功能**
+- [ ] **Step 2: 验证 home 页功能（带量化判定）**
 
-逐项检查：
-- [ ] 统计数字加载 + 动画
-- [ ] 服务状态卡片显示 + 刷新按钮
-- [ ] 热榜预览渲染
-- [ ] 入库趋势图表（周/月切换）
-- [ ] 媒体库分布饼图
-- [ ] 最近入库海报卡片
-- [ ] 海报墙背景 + 随机切换动画
-- [ ] 主题色自动轮换
-- [ ] 暗色/亮色主题切换
-- [ ] 键盘快捷键（/、T、R）
-- [ ] 推送记录滚动
+逐项检查（每项给可执行判定，不靠人眼"感觉对"）：
+- [ ] **统计数字加载 + 动画**：首屏 SSR 数字立刻可见（无 0 闪烁）；2 秒内 API 覆盖刷新；`localStorage.getItem('snh_dash_stats')` 非空。
+- [ ] **服务状态卡片**：4 张卡片渲染（emby/telegram/cloud115/mediahelp）；点刷新按钮触发 `GET /admin/api/dashboard/services?refresh=1`（Network 面板验证）。
+- [ ] **热榜预览**：渲染 ≥1 条（或显示"暂无订阅"占位，避免空白）。
+- [ ] **入库趋势图表**：周/月切换分别触发 `GET /chart?range=week` / `?range=month`，缓存 key 分别为 `snh_dash_chart_week` / `snh_dash_chart_month`。
+- [ ] **媒体库分布饼图**：canvas 渲染完成，图例 ≥1 项。
+- [ ] **最近入库**：12 张海报卡片，缓存 key `snh_dash_recent_12`。
+- [ ] **海报墙**：24 张图，缓存 key `snh_dash_recent_24`；切换动画 15s 触发一次。
+- [ ] **主题色自动轮换**：默认 15s 切换一次 accent；DevTools `getComputedStyle(document.documentElement).getPropertyValue('--accent')` 值会变化。
+- [ ] **暗色/亮色主题切换**：点击切换按钮后 `document.documentElement.dataset.theme` 与 iframe 内的同步一致。
+- [ ] **键盘快捷键**：`/` 聚焦命令面板触发、`T` 切主题、`R` 触发 globalRefresh（Network 面板看请求重发）。
+- [ ] **骨架屏 → 真实内容**：boot 完成时 `<html>` 添加 `is-ready` class；骨架元素 display:none。
 
 - [ ] **Step 3: 验证导航和子页面**
 
-- [ ] home → config 切换正常
-- [ ] home → dedup 切换正常
-- [ ] home → crawler 切换正常
-- [ ] URL query 同步正确（?page=config&tab=config）
-- [ ] 主题同步到 iframe 子页面
+- [ ] home → config 切换正常：URL `?page=config`；iframe 加载 `/admin/config`。
+- [ ] home → dedup 切换正常。
+- [ ] home → crawler 切换正常。
+- [ ] URL query 同步正确：刷新页面后 `?page=xxx` 保持。
+- [ ] 主题同步到所有 iframe：DevTools 在每个 iframe 内执行 `document.documentElement.dataset.theme` 应一致。
 
 - [ ] **Step 4: 验证缓存和降级**
 
-- [ ] 首次加载走 API
-- [ ] 5 分钟内再次加载走缓存
-- [ ] 断网后显示 stale 缓存数据
-- [ ] 缓存过期后后台刷新
+- [ ] **首次加载走 API**：清空 `snh_dash_*` 后刷新，Network 面板看到 5 个 dashboard API 请求。
+- [ ] **TTL 内走缓存**：5 分钟内再次刷新，Network 面板无（或仅 SWR 后台刷新）dashboard API 请求；UI 立即显示。
+- [ ] **断网 stale**：DevTools Offline 模式下刷新，UI 仍显示最近一次缓存数据；syncStatus 显示"X 分钟前"。
+- [ ] **过期 SWR**：把 localStorage 中 `snh_dash_stats` 的 `ts` 字段改为 10 分钟前，刷新页面：先看到旧数据 → 后台请求完成后悄默切换为新数据。
 
 - [ ] **Step 5: 响应式验证**
 
-- [ ] 桌面端（>1200px）
-- [ ] 平板端（768-1200px）
-- [ ] 移动端（<768px）
+- [ ] 桌面端（>1200px）布局正常
+- [ ] 平板端（768-1200px）hero 区面板折叠正确
+- [ ] 移动端（<768px）卡片单列、海报墙不溢出
+
+- [ ] **Step 6: 回归其他子页面 + 后端 contract**
+
+- [ ] 切换到 config/dedup/crawler 各 1 次，iframe 加载成功（HTTP 200）。
+- [ ] `grep -rn "DashboardLoader\|DashboardCache\|fillPosters" static/ templates/` 输出为空（确认旧符号已无引用）。
+- [ ] 运行 `pytest tests/admin/test_routes_dashboard_api.py -x`（若存在）确认后端 contract 未破。
 
 ## Rollback
 
-- 恢复 `templates/dashboard.html` 中的旧 script/link 引用。
-- 恢复 `static/js/dashboard.js` 和 `static/js/dashboard-api.js` 到重构前状态。
-- 删除 `static/admin_dashboard/` 目录。
-- 恢复 `static/css/dashboard.css` 到重构前状态。
-- 所有变更均为前端静态文件，不涉及后端或数据库，回滚无副作用。
+- [ ] 恢复 [templates/dashboard.html](templates/dashboard.html) 中的旧 script/link 引用、`#page-home` 内联 DOM（L119-L344）。
+- [ ] 恢复 [static/js/dashboard.js](static/js/dashboard.js) 与 [static/js/dashboard-api.js](static/js/dashboard-api.js) 到重构前状态（`git checkout <prev-commit> -- static/js/dashboard.js static/js/dashboard-api.js`）。
+- [ ] 删除新增文件：
+  - `static/admin_dashboard/`（整个目录）
+  - `templates/pages/admin_dashboard.html`
+  - `docs/dashboard-css-partition.md`（任务期临时产物）
+- [ ] 还原 [admin/routes_pages.py](admin/routes_pages.py)：移除 `_build_dashboard_context` 抽离、`admin_dashboard_home_page` 路由，把 `admin_page` 改回内联构造上下文。
+- [ ] 恢复 [static/css/dashboard.css](static/css/dashboard.css) 到重构前状态。
+- 所有变更均为前端静态文件 + 一条新路由 + 一处后端 helper 抽离，不涉及数据库或共享服务，回滚无副作用。
+- 验证回滚成功：访问 `/admin` 看到完整 home 页（含海报墙），且 `/admin/dashboard-home` 返回 404。
 
 ## Assumptions
 
-- 后端 API 路由（`routes_dashboardapi.py`）不变，响应格式不变。
-- `window.adminApi` 全局客户端保留供导航壳和非模块化代码使用。
-- `static/js/common.js` 中的 `ThemeManager`、`showToast` 等全局工具保留。
-- Chart.js 按需加载机制（`loadChartJS()`）保留在模板 `<head>` 中。
-- 其他子页面（admin_config、admin_dedup、admin_crawler）不受影响。
+- 后端 API 路由（`routes_dashboard_api.py`）路径、参数、envelope 形态不变（已在 Key Design Decisions §2 锚定行号）。
+- `window.adminApi` 全局客户端保留供导航壳和非 home 页代码使用。
+- [static/js/common.js](static/js/common.js) 中的 `ThemeManager`（L618）、`showToast`、`syncToIframes`（L646）等全局工具保留并向后兼容。
+- **Chart.js 单一来源**：仅在 iframe 入口 `templates/pages/admin_dashboard.html` 的 `<head>` 加载；壳页 `templates/dashboard.html` 移除所有 Chart.js 引用。此条覆盖原"loadChartJS 保留在壳层"的设想。
+- **Hero SSR 上下文**：iframe 入口路由复用壳页的 `stats/weekly/featured_pick/upcoming_items` 渲染上下文（通过抽离 `_build_dashboard_context` helper），保证首屏不闪。
+- **Accent 主题不持久化**（与现有 [static/js/dashboard.js:788-844](static/js/dashboard.js#L788-L844) 行为一致）；如未来需要持久化，再加 `snh_dash_accent` 键。
+- **缓存 key 命名**：统一 `snh_dash_` 前缀（继承 [static/js/dashboard-api.js:15](static/js/dashboard-api.js#L15)），既保留用户已有缓存，又方便 `clearCache()` 批量清理。
+- 其他子页面（admin_config、admin_dedup、admin_crawler、admin_hotlist）不受影响。
 - 本次不抽取公共组件到 `static/shared/`，各模块保持独立副本。
 - 不引入构建工具（webpack/vite），保持原生 ES Module 直接加载。
 
