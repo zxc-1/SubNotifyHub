@@ -234,7 +234,9 @@ def test_ci_detect_step_finishes_single_truth_source_cutover() -> None:
     )
 
     assert result.returncode == 0, result.stderr or result.stdout
-    assert outputs["guardrail_truth_sources"] == "true"
+    assert outputs["docs_only"] == "true"
+    assert outputs["active_guardrail_docs_surface"] == "false"
+    assert outputs["guardrail_truth_sources"] == "false"
     workflow_text = CI_WORKFLOW.read_text(encoding="utf-8")
     assert "_legacy_detect_changes_for_shadow_compare" not in workflow_text
     assert "guardrail-classify-shadow=" not in workflow_text

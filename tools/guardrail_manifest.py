@@ -54,21 +54,12 @@ GUARDRAIL_TRUTH_SOURCE_SURFACES = {
     ),
     "baseline_surface": ("tools/baselines/",),
     "contract_surface": ("tests/contract/",),
-    "active_guardrail_docs_surface": ("docs/superpowers/specs/2026-04-30-backend-fail-open-risk-register.md",),
+    # `docs/` is intentionally ignored and no longer participates in CI contract truth sources.
+    # Keep the surface key for workflow output compatibility, but do not classify any docs path as active.
+    "active_guardrail_docs_surface": (),
 }
 
-ACTIVE_GUARDRAIL_DOC_MARKERS = {
-    "docs/CI_LAYERED_STRATEGY.md": (
-        "当前工程门禁分类词表与累积验证",
-        "现行 PR gate",
-        "guardrail truth source",
-    ),
-    "docs/GOVERNANCE_LEDGER.md": (
-        "当前工程门禁分类词表与累积验证",
-        "现行口径",
-        "guardrail truth source",
-    ),
-}
+ACTIVE_GUARDRAIL_DOC_MARKERS: dict[str, tuple[str, ...]] = {}
 
 CONTRACT_GUARDRAIL_TESTS = (
     "tests/contract/test_admin_auth_surface_contract.py",
