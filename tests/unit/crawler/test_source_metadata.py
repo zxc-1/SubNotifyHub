@@ -7,6 +7,7 @@ from crawler.plugins.source_metadata import build_sources_meta_from_config, clam
 
 def test_source_metadata_preserves_config_section_order_and_source_limits() -> None:
     cfg = SimpleNamespace(
+        sources=("x1080x", "sehuatang"),
         sehuatang_sections=("Z区", "A区"),
         sehuatang_page_limit=17,
         sehuatang_discover_mode="by_date",
@@ -20,8 +21,8 @@ def test_source_metadata_preserves_config_section_order_and_source_limits() -> N
     assert [item["id"] for item in meta["sources"]] == ["sehuatang", "t66y", "x1080x"]
     assert meta["sections_by_source"]["sehuatang"] == ["Z区", "A区"]
     assert meta["sections_by_source"]["t66y"] == ["B区", "A区"]
-    assert meta["defaults"]["source"] == "sehuatang"
-    assert meta["defaults"]["page_limit"] == 17
+    assert meta["defaults"]["source"] == "x1080x"
+    assert meta["defaults"]["page_limit"] == 13
 
     by_source = {item["id"]: item for item in meta["sources"]}
     assert by_source["sehuatang"]["default_page_limit"] == 17

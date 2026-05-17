@@ -5,6 +5,7 @@ import * as Tasks from '../../api/tasks.js';
 import { toast } from '../../components/toast.js';
 import { openModal, closeModal } from '../../components/modal.js';
 import { renderCounts } from '../../components/heroStatus.js';
+import { SOURCE_MAP } from '../../utils/sourceMap.js';
 
 export function createTaskModalController({ renderTable, renderHealthSummary }) {
     const renderTaskSummary = () => {
@@ -41,6 +42,11 @@ export function createTaskModalController({ renderTable, renderHealthSummary }) 
     function sourceMeta(sourceId) {
         const sources = Array.isArray(state.meta.sources) ? state.meta.sources : [];
         return sources.find((source) => source.id === sourceId) || null;
+    }
+
+    function sourceLabel(sourceId) {
+        const source = SOURCE_MAP.find((item) => item.id === sourceId);
+        return source?.label || sourceMeta(sourceId)?.label || sourceId;
     }
 
     function selectedSourceIds() {
@@ -95,7 +101,7 @@ export function createTaskModalController({ renderTable, renderHealthSummary }) 
     function renderSourceChoices(task) {
         const mount = $('#taskSources');
         if (!mount) return;
-        const sources = Array.isArray(state.meta.sources) ? state.meta.sources : [];
+        const sources = SOURCE_MAP.map((item) => sourceMeta(item.id)).filter(Boolean);
         mount.innerHTML = sources.map((source) => {
             const id = escapeHtml(source.id || '');
             const label = escapeHtml(source.label || source.id || '');
@@ -119,11 +125,11 @@ export function createTaskModalController({ renderTable, renderHealthSummary }) 
             const sections = (state.meta.sections_by_source && state.meta.sections_by_source[source]) || [];
             const selected = new Set((selectedBySource && selectedBySource[source]) || []);
             if (!sections.length) {
-                return `<div class="source-section-block"><div class="form-label">${escapeHtml(source)}</div><div class="form-hint">当前来源暂无可选板块</div></div>`;
+                return `<div class="source-section-block"><div class="form-label">${escapeHtml(sourceLabel(source))}</div><div class="form-hint">当前来源暂无可选板块</div></div>`;
             }
             return `
                 <div class="source-section-block" data-source="${escapeHtml(source)}">
-                    <div class="form-label">${escapeHtml(source)}</div>
+                    <div class="form-label">${escapeHtml(sourceLabel(source))}</div>
                     <div class="chip-group">
                         ${sections.map((section) => `
                             <label class="chip-check">

@@ -52,7 +52,7 @@ export function renderHealthSummary() {
     const ok = tasks.filter((task) => {
         const status = taskStatus(task);
         const hasSharedStatus = Boolean(task.healthStatus || task.runStatus);
-        return task.enabled && (status === 'success' || (!hasSharedStatus && task.lastOk));
+        return task.enabled && (['success', 'ready'].includes(status) || (!hasSharedStatus && task.lastOk));
     }).length;
     const warn = tasks.filter((task) => {
         const status = taskStatus(task);

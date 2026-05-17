@@ -149,6 +149,24 @@ def test_sqlite_home_and_items_endpoints_regression(tmp_path) -> None:
             row102 = next((x for x in rows if str(x.get("tid")) == "102"), None)
             assert row102 is not None
             assert str(row102.get("status")) == "queued"
+
+            r = client.get("/admin/crawler/api/posters?q=101")
+            assert r.status_code == 200
+            body = r.json()
+            assert body.get("success") is True, body
+            rows = body.get("data") or []
+            row101_by_tid = next((x for x in rows if str(x.get("tid")) == "101"), None)
+            assert row101_by_tid is not None
+            assert str(row101_by_tid.get("title")) == "片源 A"
+
+            r = client.get("/admin/crawler/api/posters?q=片源 B")
+            assert r.status_code == 200
+            body = r.json()
+            assert body.get("success") is True, body
+            rows = body.get("data") or []
+            row102_by_title = next((x for x in rows if str(x.get("tid")) == "102"), None)
+            assert row102_by_title is not None
+            assert str(row102_by_title.get("title")) == "片源 B"
     finally:
         _run(pool.close())
 

@@ -173,8 +173,107 @@ def _normalize_status(raw: Any) -> str:
     return s
 
 
+def _as_dict(value: Any) -> dict[str, Any]:
+    if isinstance(value, str):
+        try:
+            value = json.loads(value)
+        except (TypeError, ValueError):
+            return {}
+    return dict(value) if isinstance(value, dict) else {}
+
+
+def _normalize_title_text(value: Any) -> str:
+    text = re.sub(r"\s+", " ", str(value or "")).strip()
+    if not text:
+        return ""
+    text = re.sub(r"\s*-\s*BT综合区论坛\s*-\s*Powered by Discuz!\s*Archiver\s*$", "", text, flags=re.IGNORECASE).strip()
+    lowered = text.lower()
+    if "archiver" in lowered and any(token in lowered for token in ("x1080x", "agaghhh")):
+        return ""
+    return text
+
+
+def _normalize_link_text(value: Any) -> str:
+    text = str(value or "").strip()
+    if not text:
+        return ""
+    lowered = text.lower()
+    if "archiver=1" in lowered and "viewthread" in lowered:
+        return ""
+    return text
+
+
+def _poster_raw(row: dict[str, Any]) -> dict[str, Any]:
+    return _as_dict((row or {}).get("raw"))
+
+
+def _poster_nested_raw(row: dict[str, Any]) -> dict[str, Any]:
+    return _as_dict(_poster_raw(row).get("raw"))
+
+
+def _poster_fetch_meta(row: dict[str, Any]) -> dict[str, Any]:
+    raw = _poster_raw(row)
+    nested = _poster_nested_raw(row)
+    return _as_dict(
+        nested.get("fetch_meta")
+        or raw.get("fetch_meta")
+        or nested.get("detail_fetch_meta")
+        or raw.get("detail_fetch_meta")
+        or nested.get("archiver_fetch_meta")
+        or raw.get("archiver_fetch_meta")
+    )
+
+
+def _poster_title(row: dict[str, Any]) -> str:
+    raw = _poster_raw(row)
+    nested = _poster_nested_raw(row)
+    fetch_meta = _poster_fetch_meta(row)
+    for candidate in (
+        row.get("title"),
+        raw.get("title"),
+        raw.get("subject"),
+        raw.get("name"),
+        nested.get("title"),
+        nested.get("subject"),
+        fetch_meta.get("challenge_title_after"),
+        fetch_meta.get("page_title_after"),
+        fetch_meta.get("title_after"),
+        fetch_meta.get("title"),
+        fetch_meta.get("page_title"),
+        fetch_meta.get("challenge_title_before"),
+        fetch_meta.get("page_title_before"),
+        fetch_meta.get("title_before"),
+    ):
+        title = _normalize_title_text(candidate)
+        if title:
+            return title
+    return ""
+
+
+def _poster_link(row: dict[str, Any]) -> str:
+    raw = _poster_raw(row)
+    nested = _poster_nested_raw(row)
+    article_identity = _as_dict(raw.get("article_identity"))
+    for candidate in (
+        row.get("detail_url"),
+        article_identity.get("canonical_detail_url"),
+        raw.get("detail_url"),
+        nested.get("detail_url"),
+        nested.get("fetch_url"),
+        raw.get("fetch_url"),
+        nested.get("final_url"),
+        raw.get("final_url"),
+        nested.get("archiver_url"),
+        raw.get("archiver_url"),
+    ):
+        link = _normalize_link_text(candidate)
+        if link:
+            return link
+    return ""
+
+
 def _to_poster(row: dict[str, Any]) -> dict[str, Any]:
-    title = str(row.get("title") or "")
+    title = _poster_title(row)
     item_id = row.get("id")
     cover = row.get("cover_url") or ""
     if item_id:
@@ -186,31 +285,97 @@ def _to_poster(row: dict[str, Any]) -> dict[str, Any]:
         "source": row.get("source") or "",
         "section": row.get("section") or "",
         "cover": cover,
-        "link": row.get("detail_url") or "",
+        "link": _poster_link(row),
         "status": _normalize_status(row.get("status")),
         "ts": _to_ms_ts(row.get("created_at")),
-        "desc": "",  # list 不带 raw，未来通过详情接口补
+        "desc": _detail_desc(row),
         "tags": _extract_tags(title),
     }
+
+
+def _clean_desc_text(value: Any, *, title: str = "") -> str:
+    text = str(value or "")
+    if not text.strip():
+        return ""
+    lines: list[str] = []
+    seen: set[str] = set()
+    normalized_title = _normalize_title_text(title)
+    for chunk in re.split(r"[\r\n]+", text):
+        line = re.sub(r"\s+", " ", chunk).strip()
+        if not line:
+            continue
+        if line in {"论坛", "›", "发片员", "BT综合区"}:
+            continue
+        if line.startswith("论坛 ›") or line.startswith("BT综合区 ›"):
+            continue
+        if line.startswith("› "):
+            line = line[2:].strip()
+        if normalized_title and line == normalized_title:
+            continue
+        if line in seen:
+            continue
+        seen.add(line)
+        lines.append(line)
+    return "\n".join(lines).strip()
+
+
+def _detail_desc_candidates(raw: dict[str, Any], nested: dict[str, Any]) -> list[tuple[str, str]]:
+    candidates: list[tuple[str, str]] = []
+    for key in ("summary", "desc", "description", "content", "excerpt"):
+        for source in (raw, nested):
+            value = source.get(key)
+            if isinstance(value, str) and value.strip():
+                candidates.append((key, value))
+    return candidates
 
 
 def _detail_desc(row: dict[str, Any]) -> str:
     if not isinstance(row, dict):
         return ""
-    raw = row.get("raw")
-    if isinstance(raw, str):
-        try:
-            raw = json.loads(raw)
-        except (TypeError, ValueError):
-            raw = {}
-    if not isinstance(raw, dict):
-        raw = {}
-
-    for key in ("summary", "desc", "description", "content", "excerpt"):
-        value = raw.get(key)
-        if isinstance(value, str) and value.strip():
-            return value.strip()
+    raw = _poster_raw(row)
+    nested = _poster_nested_raw(row)
+    title = _poster_title(row)
+    for key, value in _detail_desc_candidates(raw, nested):
+        text = _clean_desc_text(value, title=title)
+        if not text:
+            continue
+        if key == "content":
+            return text.splitlines()[0].strip() or text
+        return text
     return ""
+
+
+def _needs_poster_detail_backfill(row: dict[str, Any], poster: dict[str, Any]) -> bool:
+    source = str((row or {}).get("source") or "").strip().lower()
+    if not row.get("id"):
+        return False
+    if not poster.get("title") or not poster.get("link"):
+        return True
+    return source in {"x1080x", "t66y"} and not poster.get("desc")
+
+
+async def _poster_with_detail_backfill(request: Request, row: dict[str, Any]) -> dict[str, Any]:
+    poster = _to_poster(row)
+    if not _needs_poster_detail_backfill(row, poster):
+        return poster
+
+    resp = await _uc(request).item_detail(item_id=row.get("id"))
+    ok, data, _error = _unwrap_uc(resp)
+    if not ok or not isinstance(data, dict):
+        return poster
+
+    detail_row = dict(data or {})
+    title = _poster_title(detail_row)
+    link = _poster_link(detail_row)
+    desc = _detail_desc(detail_row)
+    if title:
+        poster["title"] = title
+    if link:
+        poster["link"] = link
+    if desc:
+        poster["desc"] = desc
+    poster["tags"] = _extract_tags(poster["title"])
+    return poster
 
 
 # ---------------------------------------------------------------------------
@@ -360,7 +525,10 @@ async def list_posters(
     if not ok:
         return {"success": False, "data": None, "error": error}
     rows = (data or {}).get("rows") if isinstance(data, dict) else (data if isinstance(data, list) else [])
-    return ok_envelope([_to_poster(r) for r in (rows or [])])
+    posters: list[dict[str, Any]] = []
+    for row in rows or []:
+        posters.append(await _poster_with_detail_backfill(request, dict(row or {})))
+    return ok_envelope(posters)
 
 
 @router.post("/posters/refresh")
@@ -375,7 +543,10 @@ async def refresh_posters(
     if not ok:
         return {"success": False, "data": None, "error": error}
     rows = (data or {}).get("rows") if isinstance(data, dict) else (data if isinstance(data, list) else [])
-    return ok_envelope([_to_poster(r) for r in (rows or [])])
+    posters: list[dict[str, Any]] = []
+    for row in rows or []:
+        posters.append(await _poster_with_detail_backfill(request, dict(row or {})))
+    return ok_envelope(posters)
 
 
 def _resolve_default_deliver_target() -> tuple[str, str] | None:
@@ -472,7 +643,7 @@ async def poster_detail(
         return {"success": False, "data": None, "error": error}
 
     row = dict(data or {})
-    title = str(row.get("title") or "")
+    title = _poster_title(row)
     return ok_envelope(
         {
             "id": row.get("id"),
@@ -481,7 +652,7 @@ async def poster_detail(
             "source": row.get("source") or "",
             "section": row.get("section") or "",
             "cover": f"/admin/crawler/api/posters/{row.get('id')}/cover" if row.get("id") else "",
-            "link": row.get("detail_url") or "",
+            "link": _poster_link(row),
             "status": _normalize_status(row.get("status")),
             "ts": _to_ms_ts(row.get("created_at")),
             "desc": _detail_desc(row),

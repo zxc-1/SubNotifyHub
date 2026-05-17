@@ -95,9 +95,18 @@ def _parse_preview_images(raw0: Any) -> tuple[str, list[str]]:
     return cover, urls
 
 
+def pick_cover_url(explicit_cover_url: Any, preview_images_raw: Any) -> tuple[str, list[str]]:
+    explicit = str(explicit_cover_url or "").strip()
+    preview_cover, preview_urls = _parse_preview_images(preview_images_raw)
+    if explicit:
+        gallery = [url for url in preview_urls if url != explicit]
+        return explicit, gallery
+    return preview_cover, preview_urls
+
+
 def map_item_row(row: dict[str, Any]) -> dict[str, Any]:
     mapped = dict(row)
-    cover, _ = _parse_preview_images(mapped.get("preview_images"))
+    cover, _ = pick_cover_url(mapped.get("cover_url"), mapped.get("preview_images"))
     mapped["cover_url"] = cover
     delivered = bool(mapped.get("delivered"))
     last_status = str(mapped.get("last_task_status") or "").strip().lower()
@@ -159,8 +168,11 @@ def _build_item_filters(query: dict[str, Any], *, has_tasks: bool) -> tuple[list
     where_clauses: list[str] = []
     params: list[Any] = []
     if query["q"]:
-        params.append(f"%{query['q']}%")
-        where_clauses.append(f"a.title ILIKE ${len(params)}")
+        pattern = f"%{query['q']}%"
+        params.extend([pattern, pattern])
+        title_idx = len(params) - 1
+        tid_idx = len(params)
+        where_clauses.append(f"(a.title ILIKE ${title_idx} OR CAST(a.tid AS TEXT) LIKE ${tid_idx})")
     if query["source"]:
         params.append(query["source"])
         where_clauses.append(f"a.source = ${len(params)}")
@@ -201,6 +213,7 @@ def _build_items_sql(*, has_tasks: bool, query: dict[str, Any]) -> tuple[str, li
         a.publish_date           AS publish_date,
         a.magnet                 AS magnet,
         a.preview_images         AS preview_images,
+        a.cover_url              AS cover_url,
         a.detail_url             AS detail_url,
         a.size                   AS size,
         a.section                AS section,
@@ -222,7 +235,7 @@ def _build_items_sql(*, has_tasks: bool, query: dict[str, Any]) -> tuple[str, li
 
 async def _fetch_page_rows(pool: Any, *, query: dict[str, Any], has_tasks: bool) -> list[dict[str, Any]]:
     sql, params = _build_items_sql(has_tasks=has_tasks, query=query)
-    if query["cursor_time"] is not None and query["cursor_tid"] is not None:
+    if query["cursor_time"] is not None and query["cursor_id"] is not None:
         params.append(query["limit"])
         return await pool.fetchall(f"{sql} LIMIT ${len(params)}", *params)
 

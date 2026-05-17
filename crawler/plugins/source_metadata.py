@@ -86,11 +86,22 @@ def _meta_by_source(cfg: Any) -> dict[str, SourceMeta]:
 
 def build_sources_meta_from_config(cfg: Any) -> dict[str, Any]:
     by_source = _meta_by_source(cfg)
-    sources = [asdict(by_source[source]) for source in ("sehuatang", "t66y", "x1080x")]
+    source_order = ["sehuatang", "t66y", "x1080x"]
+    sources = [asdict(by_source[source]) for source in source_order]
+
+    configured_sources = []
+    try:
+        configured_sources = [str(source or "").strip() for source in (getattr(cfg, "sources", None) or [])]
+    except TypeError:
+        configured_sources = []
+    configured_sources = [source for source in configured_sources if source in by_source]
+    default_source = configured_sources[0] if configured_sources else "x1080x"
+    default_meta = by_source.get(default_source) or by_source["x1080x"]
+
     return {
         "sources": sources,
         "sections_by_source": {item["id"]: list(item["sections"]) for item in sources},
-        "defaults": {"source": "sehuatang", "page_limit": by_source["sehuatang"].default_page_limit},
+        "defaults": {"source": default_source, "page_limit": default_meta.default_page_limit},
     }
 
 
