@@ -101,9 +101,18 @@ jobs:
           import shutil
           from pathlib import Path
 
-          candidates = sorted(Path("data/baseline").glob("runtime-single-container-all-*.json"))
+          search_roots = (Path("var/debug/baseline"), Path("data/baseline"))
+          candidates = []
+          for root in search_roots:
+              candidates = sorted(
+                  root.glob("runtime-single-container-all-*.json"),
+                  key=lambda path: path.name,
+              )
+              if candidates:
+                  break
           if not candidates:
-              raise SystemExit("未找到 runtime-single-container-all baseline 产物")
+              searched = ", ".join(str(root) for root in search_roots)
+              raise SystemExit(f"未找到 runtime-single-container-all baseline 产物，已搜索：{searched}")
 
           latest = candidates[-1]
           payload = json.loads(latest.read_text(encoding="utf-8"))
