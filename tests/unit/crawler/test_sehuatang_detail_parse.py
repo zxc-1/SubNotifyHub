@@ -87,6 +87,35 @@ async def test_fetch_detail_extracts_title_magnet_cover_and_size(monkeypatch: py
 
 
 @pytest.mark.asyncio
+async def test_fetch_detail_records_success_page_state_when_web_access_succeeds(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    monkeypatch.setenv("CRAWLER_COVER_DIR", str(tmp_path))
+    plugin = SehuatangPlugin(_ctx(tmp_path, download_enabled=False))
+
+    async def fake_fetch_html(ctx: dict[str, object], url: str):
+        return _read("thread_detail_ok.html"), {
+            "fetcher": "web_access",
+            "chain": "web_access",
+            "success": True,
+            "blocker": "success",
+            "page_state": "success",
+            "status": 200,
+            "final_url": url,
+        }
+
+    monkeypatch.setattr(plugin, "_fetch_html", fake_fetch_html)
+
+    ctx = _ctx(tmp_path, download_enabled=False)
+    await plugin.fetch_detail(ctx, _candidate())
+
+    attempts = ctx["detail_trace_collector"].attempts()  # type: ignore[index,union-attr]
+    assert len(attempts) == 1
+    assert attempts[0].page_state == "success"
+
+
+@pytest.mark.asyncio
 async def test_fetch_detail_raises_clear_error_for_login_wall(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     monkeypatch.setenv("CRAWLER_COVER_DIR", str(tmp_path))
     plugin = SehuatangPlugin(_ctx(tmp_path, download_enabled=False))
@@ -97,6 +126,79 @@ async def test_fetch_detail_raises_clear_error_for_login_wall(monkeypatch: pytes
     monkeypatch.setattr(plugin, "_fetch_html", fake_fetch_html)
 
     with pytest.raises(RuntimeError, match="登录墙/隐藏内容拦截"):
+        await plugin.fetch_detail(_ctx(tmp_path, download_enabled=False), _candidate())
+
+
+@pytest.mark.asyncio
+async def test_fetch_detail_raises_access_blocker_before_parse_failure(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setenv("CRAWLER_COVER_DIR", str(tmp_path))
+    plugin = SehuatangPlugin(_ctx(tmp_path, download_enabled=False))
+
+    async def fake_fetch_html(ctx: dict[str, object], url: str):
+        return "", {
+            "fetcher": "web_access",
+            "chain": "web_access",
+            "success": False,
+            "blocker": "circuit_open",
+            "page_state": "circuit_open",
+            "signals": ["challenge", "circuit_open"],
+            "final_url": url,
+            "status": None,
+        }
+
+    monkeypatch.setattr(plugin, "_fetch_html", fake_fetch_html)
+
+    ctx = _ctx(tmp_path, download_enabled=False)
+    with pytest.raises(RuntimeError, match="circuit_open"):
+        await plugin.fetch_detail(ctx, _candidate())
+
+    attempts = ctx["detail_trace_collector"].attempts()  # type: ignore[index,union-attr]
+    assert len(attempts) == 1
+    assert attempts[0].page_state == "circuit_open"
+
+
+@pytest.mark.asyncio
+async def test_fetch_detail_raises_missing_magnet_at_plugin_boundary(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setenv("CRAWLER_COVER_DIR", str(tmp_path))
+    plugin = SehuatangPlugin(_ctx(tmp_path, download_enabled=False))
+
+    async def fake_fetch_html(ctx: dict[str, object], url: str):
+        return _read("thread_detail_no_magnet.html"), {
+            "fetcher": "http",
+            "chain": "http",
+            "challenge_seen": False,
+            "success": True,
+            "blocker": "success",
+            "status": 200,
+            "final_url": url,
+        }
+
+    monkeypatch.setattr(plugin, "_fetch_html", fake_fetch_html)
+
+    with pytest.raises(RuntimeError, match="未解析到 magnet"):
+        await plugin.fetch_detail(_ctx(tmp_path, download_enabled=False), _candidate())
+
+
+@pytest.mark.asyncio
+async def test_fetch_detail_raises_access_blocker_for_partial_render(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setenv("CRAWLER_COVER_DIR", str(tmp_path))
+    plugin = SehuatangPlugin(_ctx(tmp_path, download_enabled=False))
+
+    async def fake_fetch_html(ctx: dict[str, object], url: str):
+        return "<html><body><div id='app'>loading</div></body></html>", {
+            "fetcher": "web_access",
+            "chain": "web_access",
+            "success": False,
+            "blocker": "partial_render",
+            "page_state": "partial_render",
+            "signals": ["selector_not_found"],
+            "final_url": url,
+            "status": 200,
+        }
+
+    monkeypatch.setattr(plugin, "_fetch_html", fake_fetch_html)
+
+    with pytest.raises(RuntimeError, match="partial_render"):
         await plugin.fetch_detail(_ctx(tmp_path, download_enabled=False), _candidate())
 
 

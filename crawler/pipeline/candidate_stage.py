@@ -24,6 +24,27 @@ class DiscoverJobState:
     detail_enqueued: int = 0
     offline_enqueued: int = 0
     errors: int = 0
+    observability_warnings: list[dict[str, str]] = field(default_factory=list)
+
+
+def _observability_warning(
+    *,
+    site: str,
+    reason: str,
+    exc: Exception,
+    external_id: str | None = None,
+    status: str | None = None,
+) -> dict[str, str]:
+    warning = {
+        "site": site,
+        "reason": reason,
+        "error": str(exc)[:300],
+    }
+    if str(external_id or "").strip():
+        warning["external_id"] = str(external_id or "").strip()
+    if str(status or "").strip():
+        warning["status"] = str(status or "").strip()
+    return warning
 
 
 def _normalize_keywords(value: Any) -> list[str]:
@@ -205,7 +226,12 @@ def _append_pending_detail_job(
     )
 
 
-async def _materialize_candidate(context: DiscoverJobContext, record: dict[str, Any], cand: Candidate) -> str:
+async def _materialize_candidate(
+    context: DiscoverJobContext,
+    state: DiscoverJobState,
+    record: dict[str, Any],
+    cand: Candidate,
+) -> str:
     with biz.group("采集详情并入库", 外部ID=str(getattr(cand, "external_id", "") or "")):
         biz.step("调用插件 fetch_detail() 解析详情页", 详情URL=str(getattr(cand, "detail_url", "") or ""))
         item = await context.plugin.fetch_detail(context.plugin_ctx, cand)
@@ -224,6 +250,15 @@ async def _materialize_candidate(context: DiscoverJobContext, record: dict[str, 
                 fetch_meta=materialized_fetch_meta,
             )
         except Exception as exc:
+            state.observability_warnings.append(
+                _observability_warning(
+                    site="crawler/run_job:mark_materialized",
+                    reason="mark_materialized_failed",
+                    exc=exc,
+                    external_id=str(record.get("external_id") or ""),
+                    status="materialized",
+                )
+            )
             suppress(site="crawler/run_job:mark_materialized", exc=exc, logger=biz, fallback=None)
         return article_id_str
 
@@ -239,6 +274,15 @@ async def _handle_candidate_failure(
     try:
         await mark_discovered_candidate_failed(context, record, last_error=str(exc))
     except Exception as mark_exc:
+        state.observability_warnings.append(
+            _observability_warning(
+                site="crawler/run_job:mark_discovered_failed",
+                reason="mark_discovered_failed_failed",
+                exc=mark_exc,
+                external_id=str(record.get("external_id") or ""),
+                status="failed",
+            )
+        )
         suppress(site="crawler/run_job:mark_discovered_failed", exc=mark_exc, logger=biz, fallback=None)
 
     _append_pending_detail_job(state, context, cand, record, reason="candidate_failure")
@@ -277,17 +321,35 @@ async def _process_discover_candidate(
         try:
             await _upsert_candidate_stage(context, record, status="discovered")
         except Exception as exc:
+            state.observability_warnings.append(
+                _observability_warning(
+                    site="crawler/run_job:upsert_discovered",
+                    reason="upsert_discovered_failed",
+                    exc=exc,
+                    external_id=str(record.get("external_id") or ""),
+                    status="discovered",
+                )
+            )
             suppress(site="crawler/run_job:upsert_discovered", exc=exc, logger=biz, fallback=None)
 
         if _candidate_needs_detail(record):
             try:
                 await _upsert_candidate_stage(context, record, status="detail_queued")
             except Exception as exc:
+                state.observability_warnings.append(
+                    _observability_warning(
+                        site="crawler/run_job:mark_detail_queued",
+                        reason="mark_detail_queued_failed",
+                        exc=exc,
+                        external_id=str(record.get("external_id") or ""),
+                        status="detail_queued",
+                    )
+                )
                 suppress(site="crawler/run_job:mark_detail_queued", exc=exc, logger=biz, fallback=None)
             _append_pending_detail_job(state, context, cand, record, reason="missing_magnet")
             return True
 
-        await _materialize_candidate(context, record, cand)
+        await _materialize_candidate(context, state, record, cand)
         state.saved += 1
         biz.ok("✅ 入库完成。", 入库数=state.saved)
         return False

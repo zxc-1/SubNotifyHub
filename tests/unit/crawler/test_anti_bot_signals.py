@@ -21,6 +21,13 @@ def test_detect_login_wall_understands_common_forum_markers() -> None:
     assert detect_login_wall("这里是正常正文") is False
 
 
+def test_assess_sehuatang_list_page_classifies_safe_cf_js_page_as_challenge() -> None:
+    challenge = assess_sehuatang_list_page(_read("forum_list_safe_cf_js_challenge.html"))
+    assert challenge.success is False
+    assert challenge.blocker == "challenge"
+    assert "challenge_page" in challenge.signals
+
+
 def test_assess_sehuatang_list_page_classifies_success_login_and_mobile_cases() -> None:
     ok = assess_sehuatang_list_page(_read("forum_list_ok.html"))
     assert ok.success is True
@@ -32,8 +39,8 @@ def test_assess_sehuatang_list_page_classifies_success_login_and_mobile_cases() 
     assert login.blocker == "login_wall"
 
     mobile = assess_sehuatang_list_page(_read("forum_list_mobile_only.html"))
-    assert mobile.success is False
-    assert mobile.blocker == "selector_miss"
+    assert mobile.success is True
+    assert mobile.blocker == "ok"
     assert "mobile_links_only" in mobile.signals
 
 
@@ -77,3 +84,65 @@ def test_extract_magnets_unescapes_entities_and_deduplicates() -> None:
     )
     magnets = extract_magnets(text)
     assert magnets == ["magnet:?xt=urn:btih:1234567890ABCDEF1234567890ABCDEF12345678&dn=test"]
+
+
+def test_extract_magnets_strips_trailing_bbcode_markup() -> None:
+    text = "magnet:?xt=urn:btih:1234567890ABCDEF1234567890ABCDEF12345678&dn=test[/code][/timeqx]"
+
+    magnets = extract_magnets(text)
+
+    assert magnets == ["magnet:?xt=urn:btih:1234567890ABCDEF1234567890ABCDEF12345678&dn=test"]
+
+
+def test_extract_magnets_preserves_legal_brackets_and_parentheses_in_dn() -> None:
+    text = "magnet:?xt=urn:btih:1234567890ABCDEF1234567890ABCDEF12345678&dn=Movie[2160p] magnet:?xt=urn:btih:ABCDEFGHABCDEFGHABCDEFGHABCDEFGH&dn=Movie(2024)"
+
+    magnets = extract_magnets(text)
+
+    assert magnets == [
+        "magnet:?xt=urn:btih:1234567890ABCDEF1234567890ABCDEF12345678&dn=Movie[2160p]",
+        "magnet:?xt=urn:btih:ABCDEFGHABCDEFGHABCDEFGHABCDEFGH&dn=Movie(2024)",
+    ]
+
+
+def test_extract_magnets_preserves_legal_alpha_bracket_tags_in_dn() -> None:
+    text = (
+        "magnet:?xt=urn:btih:1234567890ABCDEF1234567890ABCDEF12345678&dn=[JAV]Movie(2024) "
+        "magnet:?xt=urn:btih:ABCDEFGHABCDEFGHABCDEFGHABCDEFGH&dn=Movie[ABC]Name"
+    )
+
+    magnets = extract_magnets(text)
+
+    assert magnets == [
+        "magnet:?xt=urn:btih:1234567890ABCDEF1234567890ABCDEF12345678&dn=[JAV]Movie(2024)",
+        "magnet:?xt=urn:btih:ABCDEFGHABCDEFGHABCDEFGHABCDEFGH&dn=Movie[ABC]Name",
+    ]
+
+
+def test_extract_magnets_trims_only_unmatched_outer_wrapping_delimiters() -> None:
+    text = "(magnet:?xt=urn:btih:1234567890ABCDEF1234567890ABCDEF12345678&dn=test) [magnet:?xt=urn:btih:ABCDEFGHABCDEFGHABCDEFGHABCDEFGH&dn=Movie[ABC]]"
+
+    magnets = extract_magnets(text)
+
+    assert magnets == [
+        "magnet:?xt=urn:btih:1234567890ABCDEF1234567890ABCDEF12345678&dn=test",
+        "magnet:?xt=urn:btih:ABCDEFGHABCDEFGHABCDEFGHABCDEFGH&dn=Movie[ABC]",
+    ]
+
+
+def test_extract_magnets_strips_trailing_curly_and_mixed_tail_pollution() -> None:
+    text = (
+        "magnet:?xt=urn:btih:1234567890ABCDEF1234567890ABCDEF12345678&dn=test} "
+        "magnet:?xt=urn:btih:ABCDEFGHABCDEFGHABCDEFGHABCDEFGH&dn=test]} "
+        "magnet:?xt=urn:btih:1234567890ABCDEF1234567890ABCDEF12345679&dn=test)} "
+        "magnet:?xt=urn:btih:ABCDEFGHABCDEFGHABCDEFGHABCDEFGI&dn=test[/code])]"
+    )
+
+    magnets = extract_magnets(text)
+
+    assert magnets == [
+        "magnet:?xt=urn:btih:1234567890ABCDEF1234567890ABCDEF12345678&dn=test",
+        "magnet:?xt=urn:btih:ABCDEFGHABCDEFGHABCDEFGHABCDEFGH&dn=test",
+        "magnet:?xt=urn:btih:1234567890ABCDEF1234567890ABCDEF12345679&dn=test",
+        "magnet:?xt=urn:btih:ABCDEFGHABCDEFGHABCDEFGHABCDEFGI&dn=test",
+    ]

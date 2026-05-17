@@ -218,7 +218,7 @@ class CrawlerService:
         try:
             web_access_service = getattr(self.app.state, "crawler_web_access_service", None)
             if web_access_service is not None and hasattr(web_access_service, "close"):
-                await web_access_service.close()
+                await web_access_service.close(clear_sessions=True)
         except Exception as e:
             suppress(site="crawler/service:close_web_access_service", exc=e, logger=biz, fallback=None)
         try:

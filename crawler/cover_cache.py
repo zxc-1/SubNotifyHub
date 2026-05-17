@@ -314,6 +314,14 @@ def _parse_cover_urls(preview_images: str) -> list[str]:
     return hxmmdd + imgfor80 + other
 
 
+def _resolve_cover_candidates(*, cover_url: str, preview_images: str) -> list[str]:
+    explicit = str(cover_url or "").strip()
+    preview_urls = _parse_cover_urls(preview_images)
+    if explicit:
+        return [explicit, *[url for url in preview_urls if url != explicit]]
+    return preview_urls
+
+
 def _raw_image_format(data: bytes, source_url: str) -> str:
     if data.startswith(b"\xff\xd8\xff"):
         return "jpeg"
@@ -362,6 +370,77 @@ def _store_raw_cover(*, item_id: int | str, w: int, h: int, source_url: str, dat
     return CoverResult(path=path, relpath=rel, mime=mime_for_path(path))
 
 
+def _normalize_cover_request(*, item_id: int | str, w: int, h: int) -> tuple[int | None, int, int]:
+    width = max(64, min(2000, int(w or 360)))
+    height = max(64, min(2000, int(h or 540)))
+    try:
+        article_id = int(str(item_id).strip())
+    except Exception:
+        return None, width, height
+    return article_id, width, height
+
+
+async def _load_cover_row(pool, article_id: int) -> dict[str, str] | None:
+    row = await pool.fetchrow(
+        """
+        SELECT detail_url, preview_images, cover_url
+        FROM public.article
+        WHERE id = $1::bigint
+        """,
+        article_id,
+    )
+    if not row:
+        return None
+    return {
+        "preview_images": str(row.get("preview_images") or "").strip(),
+        "cover_url": str(row.get("cover_url") or "").strip(),
+        "referer": str(row.get("detail_url") or "").strip(),
+    }
+
+
+def _placeholder_result(static_dir: Path) -> CoverResult:
+    path = placeholder_path(static_dir)
+    return CoverResult(path=path, relpath="", mime=mime_for_path(path))
+
+
+async def _download_cover_bytes(*, cover_urls: list[str], referer: str | None) -> tuple[str, bytes | None]:
+    selected_url = ""
+    data: bytes | None = None
+    for candidate in cover_urls:
+        selected_url = candidate
+        if _in_cooldown(candidate) and Image is not None:
+            continue
+        data = await download_image(candidate, referer=referer)
+        if data:
+            break
+        _mark_failed(candidate)
+    return selected_url, data
+
+
+def _store_processed_cover(*, item_id: int | str, w: int, h: int, data: bytes, source_url: str) -> CoverResult:
+    if Image is None:
+        return _store_raw_cover(item_id=item_id, w=w, h=h, source_url=source_url, data=data)
+
+    _require_pil()
+    fmt = img_format()
+    desired_rel = _make_cache_relpath(item_id, w, h, fmt)
+    desired_abs = _abs_from_rel(desired_rel)
+    img = Image.open(BytesIO(data))
+    img = _resize_cover(img, w, h)
+    _ensure_parent(desired_abs)
+    tmp = desired_abs.with_suffix(desired_abs.suffix + ".tmp")
+    save_kwargs = {}
+    if fmt == "webp":
+        save_kwargs = {"quality": img_quality(), "method": 6}
+    elif fmt in ("jpeg", "jpg"):
+        save_kwargs = {"quality": img_quality(), "optimize": True}
+    img.save(tmp, format=fmt.upper() if fmt != "jpg" else "JPEG", **save_kwargs)
+    tmp.replace(desired_abs)
+    _touch(desired_abs)
+    ensure_cache_limits()
+    return CoverResult(path=desired_abs, relpath=desired_rel, mime=mime_for_path(desired_abs))
+
+
 async def get_or_build_cover(
     *,
     pool,
@@ -377,35 +456,19 @@ async def get_or_build_cover(
     - cover_url 从 public.article.preview_images 推导（JSON 数组/逗号/空格分隔 best-effort）
     - 缓存文件仍然落到 COVER_CACHE_DIR（不写回数据库）
     """
-    # sanity
-    w = int(w or 360)
-    h = int(h or 540)
-    w = max(64, min(2000, w))
-    h = max(64, min(2000, h))
+    article_id, w, h = _normalize_cover_request(item_id=item_id, w=w, h=h)
+    if article_id is None:
+        return _placeholder_result(static_dir)
 
-    # normalize id: DB uses article.id; accept str/int from API
-    try:
-        article_id = int(str(item_id).strip())
-    except Exception:
-        p = placeholder_path(static_dir)
-        return CoverResult(path=p, relpath="", mime=mime_for_path(p))
+    row = await _load_cover_row(pool, article_id)
+    if row is None:
+        return _placeholder_result(static_dir)
 
-    row = await pool.fetchrow(
-        """
-        SELECT detail_url, preview_images
-        FROM public.article
-        WHERE id = $1::bigint
-        """,
-        article_id,
-    )
-    if not row:
-        p = placeholder_path(static_dir)
-        return CoverResult(path=p, relpath="", mime=mime_for_path(p))
+    preview_images = row["preview_images"]
+    cover_url = row["cover_url"]
+    referer = row["referer"] or None
 
-    preview_images = (row.get("preview_images") or "").strip()
-    referer = (row.get("detail_url") or "").strip() or None
-
-    cover_urls = _parse_cover_urls(preview_images)
+    cover_urls = _resolve_cover_candidates(cover_url=cover_url, preview_images=preview_images)
 
     fmt = img_format()
     existing = _find_existing_cache(item_id, w, h, fmt)
@@ -416,52 +479,15 @@ async def get_or_build_cover(
         return CoverResult(path=desired_abs, relpath=desired_rel, mime=mime_for_path(desired_abs))
 
     if cover_urls and all(_in_cooldown(url) for url in cover_urls) and Image is not None:
-        p = placeholder_path(static_dir)
-        return CoverResult(path=p, relpath="", mime=mime_for_path(p))
+        return _placeholder_result(static_dir)
 
-    selected_url = ""
-    data: bytes | None = None
-    for candidate in cover_urls:
-        selected_url = candidate
-        if _in_cooldown(candidate) and Image is not None:
-            continue
-        data = await download_image(candidate, referer=referer)
-        if data:
-            break
-        _mark_failed(candidate)
+    selected_url, data = await _download_cover_bytes(cover_urls=cover_urls, referer=referer)
     if not data:
-        p = placeholder_path(static_dir)
-        return CoverResult(path=p, relpath="", mime=mime_for_path(p))
-
-    if Image is None:
-        try:
-            return _store_raw_cover(item_id=item_id, w=w, h=h, source_url=selected_url, data=data)
-        except Exception as e:
-            suppress(site="crawler/cover_cache:store_raw", exc=e, fallback=None)
-            _mark_failed(selected_url)
-            p = placeholder_path(static_dir)
-            return CoverResult(path=p, relpath="", mime=mime_for_path(p))
+        return _placeholder_result(static_dir)
 
     try:
-        _require_pil()
-        desired_rel = _make_cache_relpath(item_id, w, h, fmt)
-        desired_abs = _abs_from_rel(desired_rel)
-        img = Image.open(BytesIO(data))
-        img = _resize_cover(img, w, h)
-        _ensure_parent(desired_abs)
-        tmp = desired_abs.with_suffix(desired_abs.suffix + ".tmp")
-        save_kwargs = {}
-        if fmt == "webp":
-            save_kwargs = {"quality": img_quality(), "method": 6}
-        elif fmt in ("jpeg", "jpg"):
-            save_kwargs = {"quality": img_quality(), "optimize": True}
-        img.save(tmp, format=fmt.upper() if fmt != "jpg" else "JPEG", **save_kwargs)
-        tmp.replace(desired_abs)
-        _touch(desired_abs)
-        ensure_cache_limits()
-        return CoverResult(path=desired_abs, relpath=desired_rel, mime=mime_for_path(desired_abs))
+        return _store_processed_cover(item_id=item_id, w=w, h=h, data=data, source_url=selected_url)
     except Exception as e:
         suppress(site="crawler/cover_cache:download_or_process", exc=e, fallback=None)
         _mark_failed(selected_url)
-        p = placeholder_path(static_dir)
-        return CoverResult(path=p, relpath="", mime=mime_for_path(p))
+        return _placeholder_result(static_dir)

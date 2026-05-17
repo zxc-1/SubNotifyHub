@@ -12,6 +12,18 @@ from crawler.pipeline.discover_stage import DiscoverJobContext
 biz = get_biz_logger(__name__)
 
 
+def _merge_observability_warnings(
+    context: DiscoverJobContext,
+    state: DiscoverJobState,
+) -> list[dict[str, str]]:
+    warnings: list[dict[str, str]] = []
+    for group in (getattr(context, "observability_warnings", []), getattr(state, "observability_warnings", [])):
+        for item in group:
+            if isinstance(item, dict):
+                warnings.append({str(key): str(value) for key, value in item.items() if str(key)})
+    return warnings
+
+
 async def build_discover_result(
     context: DiscoverJobContext,
     state: DiscoverJobState,
@@ -59,7 +71,7 @@ async def build_discover_result(
         state=state,
     )
 
-    return {
+    result = {
         "ok": True,
         "run_id": context.job.run_id or context.job.id,
         "discover_count": state.discover_count,
@@ -72,3 +84,7 @@ async def build_discover_result(
         "offline_enqueued": state.offline_enqueued,
         "errors": state.errors,
     }
+    observability_warnings = _merge_observability_warnings(context, state)
+    if observability_warnings:
+        result["observability_warnings"] = observability_warnings
+    return result

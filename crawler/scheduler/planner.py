@@ -46,106 +46,117 @@ async def _insert_job(pool: SQLitePool, *, queue: str, source: str, kind: str, p
     await pool.execute(sql, job_id, queue, source, kind, params, dk)
 
 
-async def planner_tick(pool: SQLitePool, cfg: CrawlerConfig) -> int:
-    """Plan one round of discover jobs (idempotent).
-
-    Returns the number of *attempted* insertions (dedup may ignore duplicates).
-    """
+def _planner_days() -> list[date]:
     today = date.today()
-    days = [today, today - timedelta(days=1)]
+    return [today, today - timedelta(days=1)]
+
+
+async def _subscription_sections(pool: SQLitePool, *, source: str, keep_empty: bool = False) -> list[str]:
+    rows = await pool.fetchall(
+        """
+        SELECT DISTINCT
+            COALESCE(NULLIF(rule->>'section',''), '') AS section
+        FROM crawler.crawler_subscriptions
+        WHERE sub_type='rule' AND is_enabled=true AND rule->>'source'=$1
+        """,
+        source,
+    )
+    sections: list[str] = []
+    for row in rows or []:
+        section = str((row or {}).get("section") or "").strip()
+        if section or keep_empty:
+            sections.append(section)
+    return sections
+
+
+def _expand_sections(pairs: list[str], configured_sections: tuple[str, ...] | list[str] | None) -> list[str]:
+    expanded: list[str] = []
+    for sec in pairs:
+        if sec:
+            expanded.append(sec)
+            continue
+        expanded.extend(str(item) for item in (configured_sections or ("",)))
+    return sorted(set(expanded))
+
+
+async def _planner_tick_t66y(pool: SQLitePool, *, source: str, days: list[date]) -> int:
     attempted = 0
+    for current_day in days:
+        await _insert_job(pool, queue="http", source=source, kind="discover", params={"date": current_day.isoformat()})
+        attempted += 1
+    return attempted
 
-    for source in cfg.sources:
-        if source == "t66y":
-            # NOTE: current plugin expects `date`.
-            for d in days:
-                await _insert_job(pool, queue="http", source=source, kind="discover", params={"date": d.isoformat()})
-                attempted += 1
 
-        elif source == "sehuatang":
-            # Plan based on enabled subscriptions first.
-            # If there are no subscriptions yet, fallback to UI-configured sections.
-            rows = await pool.fetchall(
-                """
-                SELECT DISTINCT
-                    COALESCE(NULLIF(rule->>'section',''), '') AS section
-                FROM crawler.crawler_subscriptions
-                WHERE sub_type='rule' AND is_enabled=true AND rule->>'source'='sehuatang'
-                """
-            )
-            pairs: list[str] = []
-            for r in rows or []:
-                sec = str((r or {}).get("section") or "").strip()
-                pairs.append(sec)
+async def _planner_tick_sehuatang(pool: SQLitePool, *, source: str, cfg: CrawlerConfig, days: list[date]) -> int:
+    pairs = await _subscription_sections(pool, source=source, keep_empty=True)
+    if not pairs and cfg.sehuatang_sections:
+        pairs = [str(item) for item in (cfg.sehuatang_sections or ("",))]
 
-            if not pairs and cfg.sehuatang_sections:
-                pairs = [str(s) for s in (cfg.sehuatang_sections or ("",))]
-
-            discover_mode = str(cfg.sehuatang_discover_mode or "stop_tid").strip() or "stop_tid"
-            # normalize: expand empty section into default sections
-            expanded: list[str] = []
-            for sec in pairs:
-                if sec:
-                    expanded.append(sec)
-                else:
-                    for s in cfg.sehuatang_sections or ("",):
-                        expanded.append(str(s))
-
-            # de-dup expanded list
-            uniq = sorted(set(expanded))
-
-            if discover_mode == "by_date":
-                for d in days:
-                    for sec in uniq:
-                        await _insert_job(
-                            pool,
-                            queue="http",
-                            source=source,
-                            kind="discover",
-                            params={"discover_mode": "by_date", "date": d.isoformat(), "section": sec},
-                        )
-                        attempted += 1
-            else:
-                for sec in uniq:
-                    await _insert_job(
-                        pool,
-                        queue="http",
-                        source=source,
-                        kind="discover",
-                        params={"discover_mode": "stop_tid", "section": sec},
-                    )
-                    attempted += 1
-
-        elif source == "x1080x":
-            rows = await pool.fetchall(
-                """
-                SELECT DISTINCT
-                    COALESCE(NULLIF(rule->>'section',''), '') AS section
-                FROM crawler.crawler_subscriptions
-                WHERE sub_type='rule' AND is_enabled=true AND rule->>'source'='x1080x'
-                """
-            )
-            secs: list[str] = []
-            for r in rows or []:
-                sec = str((r or {}).get("section") or "").strip()
-                if sec:
-                    secs.append(sec)
-
-            if not secs and cfg.x1080x_sections:
-                secs = [str(s) for s in (cfg.x1080x_sections or ())]
-
-            if not secs:
-                secs = [""]
-
-            for sec in sorted(set(secs)):
+    discover_mode = str(cfg.sehuatang_discover_mode or "stop_tid").strip() or "stop_tid"
+    sections = _expand_sections(pairs, cfg.sehuatang_sections)
+    attempted = 0
+    if discover_mode == "by_date":
+        for current_day in days:
+            for sec in sections:
                 await _insert_job(
                     pool,
                     queue="http",
                     source=source,
                     kind="discover",
-                    params={"section": sec, "page_limit": int(cfg.x1080x_page_limit or 9)},
+                    params={"discover_mode": "by_date", "date": current_day.isoformat(), "section": sec},
                 )
                 attempted += 1
+        return attempted
+
+    for sec in sections:
+        await _insert_job(
+            pool,
+            queue="http",
+            source=source,
+            kind="discover",
+            params={"discover_mode": "stop_tid", "section": sec},
+        )
+        attempted += 1
+    return attempted
+
+
+async def _planner_tick_x1080x(pool: SQLitePool, *, source: str, cfg: CrawlerConfig) -> int:
+    sections = await _subscription_sections(pool, source=source)
+    if not sections and cfg.x1080x_sections:
+        sections = [str(item) for item in (cfg.x1080x_sections or ())]
+    if not sections:
+        sections = [""]
+
+    attempted = 0
+    for sec in sorted(set(sections)):
+        await _insert_job(
+            pool,
+            queue="http",
+            source=source,
+            kind="discover",
+            params={"section": sec, "page_limit": int(cfg.x1080x_page_limit or 9)},
+        )
+        attempted += 1
+    return attempted
+
+
+async def planner_tick(pool: SQLitePool, cfg: CrawlerConfig) -> int:
+    """Plan one round of discover jobs (idempotent).
+
+    Returns the number of *attempted* insertions (dedup may ignore duplicates).
+    """
+    days = _planner_days()
+    attempted = 0
+
+    for source in cfg.sources:
+        if source == "t66y":
+            attempted += await _planner_tick_t66y(pool, source=source, days=days)
+            continue
+        if source == "sehuatang":
+            attempted += await _planner_tick_sehuatang(pool, source=source, cfg=cfg, days=days)
+            continue
+        if source == "x1080x":
+            attempted += await _planner_tick_x1080x(pool, source=source, cfg=cfg)
 
     return attempted
 
@@ -212,6 +223,238 @@ async def _insert_job_for_run(
     )
 
 
+def _normalize_source_sections(raw_value: Any, *, fallback: list[str] | None = None) -> list[str]:
+    if not isinstance(raw_value, list):
+        raw_value = []
+    sections = [str(item).strip() for item in raw_value if str(item).strip()]
+    return sections or list(fallback or [])
+
+
+async def _plan_tick_t66y(
+    pool: SQLitePool,
+    *,
+    source: str,
+    days: list[date],
+    sections_by_source: dict[str, Any],
+    keywords: list[str],
+    plan_id: str,
+    run_id: str,
+    plan_name: str,
+) -> int:
+    attempted = 0
+    sections = _normalize_source_sections(sections_by_source.get("t66y"), fallback=[""])
+    for current_day in days:
+        for sec in sections:
+            await _insert_job_for_run(
+                pool,
+                queue="http",
+                source=source,
+                kind="discover",
+                params={"date": current_day.isoformat(), "section": sec, "keywords": keywords},
+                plan_id=plan_id,
+                run_id=run_id,
+                plan_name_snapshot=plan_name,
+            )
+            attempted += 1
+    return attempted
+
+
+async def _plan_tick_sehuatang(
+    pool: SQLitePool,
+    *,
+    source: str,
+    days: list[date],
+    sections_by_source: dict[str, Any],
+    keywords: list[str],
+    discover_mode: str,
+    page_limit: int,
+    plan_id: str,
+    run_id: str,
+    plan_name: str,
+) -> int:
+    sections = _normalize_source_sections(sections_by_source.get("sehuatang"))
+    if not sections:
+        biz.warn(
+            "⚠️ 计划未配置 sehuatang 版块：将使用默认版块列表继续规划。建议：在“采集计划”里选择你真正需要的版块。",
+            默认版块数=len(_DEFAULT_SEHUATANG_SECTIONS),
+        )
+        sections = list(_DEFAULT_SEHUATANG_SECTIONS)
+
+    attempted = 0
+    if discover_mode == "by_date":
+        for current_day in days:
+            for sec in sections:
+                await _insert_job_for_run(
+                    pool,
+                    queue="http",
+                    source=source,
+                    kind="discover",
+                    params={
+                        "discover_mode": "by_date",
+                        "date": current_day.isoformat(),
+                        "section": sec,
+                        "page_limit": page_limit,
+                        "keywords": keywords,
+                    },
+                    plan_id=plan_id,
+                    run_id=run_id,
+                    plan_name_snapshot=plan_name,
+                )
+                attempted += 1
+        return attempted
+
+    for sec in sections:
+        await _insert_job_for_run(
+            pool,
+            queue="http",
+            source=source,
+            kind="discover",
+            params={
+                "discover_mode": "stop_tid",
+                "section": sec,
+                "page_limit": page_limit,
+                "keywords": keywords,
+            },
+            plan_id=plan_id,
+            run_id=run_id,
+            plan_name_snapshot=plan_name,
+        )
+        attempted += 1
+    return attempted
+
+
+async def _plan_tick_x1080x(
+    pool: SQLitePool,
+    *,
+    source: str,
+    sections_by_source: dict[str, Any],
+    keywords: list[str],
+    page_limit: int,
+    plan_id: str,
+    run_id: str,
+    plan_name: str,
+) -> int:
+    attempted = 0
+    sections = _normalize_source_sections(sections_by_source.get("x1080x"), fallback=[""])
+    for sec in sections:
+        await _insert_job_for_run(
+            pool,
+            queue="http",
+            source=source,
+            kind="discover",
+            params={"section": sec, "page_limit": page_limit, "keywords": keywords},
+            plan_id=plan_id,
+            run_id=run_id,
+            plan_name_snapshot=plan_name,
+        )
+        attempted += 1
+    return attempted
+
+
+async def _planner_sleep(stop_event: asyncio.Event, sec: float) -> None:
+    try:
+        await asyncio.wait_for(stop_event.wait(), timeout=max(1.0, sec))
+    except asyncio.TimeoutError:
+        return
+
+
+def _plan_last_run_after(plan: dict[str, Any], *, now: datetime) -> tuple[str, str, datetime]:
+    pid = str(plan.get("id") or "").strip()
+    cron_expr = str(plan.get("cron_expr") or "").strip()
+    after = now - timedelta(days=365)
+    last_s = plan.get("last_run_at")
+    if isinstance(last_s, str) and last_s.strip():
+        try:
+            after = datetime.fromisoformat(last_s.replace("Z", "+00:00"))
+        except Exception as e:
+            biz.warn(
+                "⚠️ 解析计划 last_run_at 失败：将按一年前作为基准继续计算 cron。建议：检查 DB 字段格式或清理异常值。",
+                plan_id=pid,
+                last_run_at=last_s,
+                exc=e,
+            )
+    return pid, cron_expr, after
+
+
+async def _finalize_planner_run(pool: SQLitePool, run_id: str) -> None:
+    from crawler.runs.store import try_finalize_run
+
+    try:
+        await try_finalize_run(pool, run_id=run_id)
+    except Exception as e:
+        biz.warn(
+            "⚠️ Run 汇总更新失败：不影响采集执行，但会影响运行记录展示。建议：检查 crawler_runs/crawler_jobs 表结构与权限。",
+            run_id=run_id,
+            exc=e,
+        )
+
+
+async def _process_due_plan(
+    pool: SQLitePool,
+    *,
+    plan: dict[str, Any],
+    now: datetime,
+    trigger: str,
+    force_all: bool,
+) -> None:
+    pid, cron_expr, after = _plan_last_run_after(plan, now=now)
+    if not pid or not cron_expr:
+        return
+    if await has_running_run(pool, plan_id=pid):
+        biz.info("⏭️ 跳过：该计划已有运行中的 Run", plan_id=pid, plan_name=str(plan.get("name") or ""))
+        return
+
+    try:
+        nxt = next_run_after(cron_expr, after=after)
+    except Exception as e:
+        biz.fail(
+            "❌ 计划 cron 表达式无效：已跳过该计划的自动运行。建议：修正 plan.cron_expr（5 段 cron）或先禁用该计划。",
+            plan_id=pid,
+            plan_name=str(plan.get("name") or ""),
+            cron_expr=cron_expr,
+            exc=e,
+        )
+        return
+
+    if not (force_all or (nxt <= now)):
+        return
+
+    run_id = await create_run(
+        pool,
+        plan=plan,
+        trigger=trigger,
+        scheduled_for=(nxt if trigger == "cron" else None),
+        trace_id=get_trace_id() or "",
+    )
+    if not run_id:
+        biz.info(
+            "⏭️ 跳过：该计划在同一 scheduled_for 已存在 Run（去重命中）。",
+            plan_id=pid,
+            plan_name=str(plan.get("name") or ""),
+            scheduled_for=nxt.isoformat() if hasattr(nxt, "isoformat") else str(nxt),
+        )
+        return
+
+    biz.ok(
+        "🚀 已创建 Run：开始为该计划规划任务",
+        plan_id=pid,
+        plan_name=str(plan.get("name") or ""),
+        run_id=run_id,
+        scheduled_for=nxt.isoformat() if hasattr(nxt, "isoformat") else str(nxt),
+    )
+    try:
+        await plan_tick(pool, plan=plan, run_id=run_id)
+    except Exception as e:
+        biz.fail(
+            "❌ 计划任务规划失败：该 Run 已创建但未能成功规划任务。建议：查看异常栈定位是哪一步插入/参数构造失败。",
+            plan_id=pid,
+            plan_name=str(plan.get("name") or ""),
+            run_id=run_id,
+            exc=e,
+        )
+    await _finalize_planner_run(pool, run_id)
+
+
 async def plan_tick(pool: SQLitePool, *, plan: dict[str, Any], run_id: str) -> int:
     """Plan discover jobs for a given plan+run (idempotent within a run)."""
 
@@ -230,8 +473,7 @@ async def plan_tick(pool: SQLitePool, *, plan: dict[str, Any], run_id: str) -> i
     discover_mode = str(plan.get("discover_mode") or "stop_tid").strip() or "stop_tid"
     page_limit = int(plan.get("page_limit") or 9)
 
-    today = date.today()
-    days = [today, today - timedelta(days=1)]
+    days = _planner_days()
     attempted = 0
 
     with biz.group("采集计划/规划任务(PR2)", plan_id=plan_id, plan_name=plan_name, run_id=run_id):
@@ -243,96 +485,48 @@ async def plan_tick(pool: SQLitePool, *, plan: dict[str, Any], run_id: str) -> i
                 continue
 
             if src == "t66y":
-                for d in days:
-                    await _insert_job_for_run(
-                        pool,
-                        queue="http",
-                        source=src,
-                        kind="discover",
-                        params={"date": d.isoformat(), "keywords": keywords},
-                        plan_id=plan_id,
-                        run_id=run_id,
-                        plan_name_snapshot=plan_name,
-                    )
-                    attempted += 1
-
-            elif src == "sehuatang":
-                secs = sections_by_source.get("sehuatang") or []
-                if not isinstance(secs, list):
-                    secs = []
-                secs = [str(x).strip() for x in secs if str(x).strip()]
-                if not secs:
-                    biz.warn(
-                        "⚠️ 计划未配置 sehuatang 版块：将使用默认版块列表继续规划。建议：在“采集计划”里选择你真正需要的版块。",
-                        默认版块数=len(_DEFAULT_SEHUATANG_SECTIONS),
-                    )
-                    secs = list(_DEFAULT_SEHUATANG_SECTIONS)
-
-                if discover_mode == "by_date":
-                    for d in days:
-                        for sec in secs:
-                            await _insert_job_for_run(
-                                pool,
-                                queue="http",
-                                source=src,
-                                kind="discover",
-                                params={
-                                    "discover_mode": "by_date",
-                                    "date": d.isoformat(),
-                                    "section": sec,
-                                    "page_limit": page_limit,
-                                    "keywords": keywords,
-                                },
-                                plan_id=plan_id,
-                                run_id=run_id,
-                                plan_name_snapshot=plan_name,
-                            )
-                            attempted += 1
-                else:
-                    for sec in secs:
-                        await _insert_job_for_run(
-                            pool,
-                            queue="http",
-                            source=src,
-                            kind="discover",
-                            params={
-                                "discover_mode": "stop_tid",
-                                "section": sec,
-                                "page_limit": page_limit,
-                                "keywords": keywords,
-                            },
-                            plan_id=plan_id,
-                            run_id=run_id,
-                            plan_name_snapshot=plan_name,
-                        )
-                        attempted += 1
-
-            elif src == "x1080x":
-                secs = sections_by_source.get("x1080x") or []
-                if not isinstance(secs, list):
-                    secs = []
-                secs = [str(x).strip() for x in secs if str(x).strip()]
-                if not secs:
-                    secs = [""]
-
-                for sec in secs:
-                    await _insert_job_for_run(
-                        pool,
-                        queue="http",
-                        source=src,
-                        kind="discover",
-                        params={"section": sec, "page_limit": page_limit, "keywords": keywords},
-                        plan_id=plan_id,
-                        run_id=run_id,
-                        plan_name_snapshot=plan_name,
-                    )
-                    attempted += 1
-
-            else:
-                biz.warn(
-                    "⚠️ 未识别的采集源：已跳过该源的任务规划。建议：检查 sources 是否拼写正确，或等待插件支持。",
+                attempted += await _plan_tick_t66y(
+                    pool,
                     source=src,
+                    days=days,
+                    sections_by_source=sections_by_source,
+                    keywords=keywords,
+                    plan_id=plan_id,
+                    run_id=run_id,
+                    plan_name=plan_name,
                 )
+                continue
+            if src == "sehuatang":
+                attempted += await _plan_tick_sehuatang(
+                    pool,
+                    source=src,
+                    days=days,
+                    sections_by_source=sections_by_source,
+                    keywords=keywords,
+                    discover_mode=discover_mode,
+                    page_limit=page_limit,
+                    plan_id=plan_id,
+                    run_id=run_id,
+                    plan_name=plan_name,
+                )
+                continue
+            if src == "x1080x":
+                attempted += await _plan_tick_x1080x(
+                    pool,
+                    source=src,
+                    sections_by_source=sections_by_source,
+                    keywords=keywords,
+                    page_limit=page_limit,
+                    plan_id=plan_id,
+                    run_id=run_id,
+                    plan_name=plan_name,
+                )
+                continue
+
+            biz.warn(
+                "⚠️ 未识别的采集源：已跳过该源的任务规划。建议：检查 sources 是否拼写正确，或等待插件支持。",
+                source=src,
+            )
 
         biz.ok("✅ 计划任务规划完成", attempted=attempted)
     return attempted
@@ -350,15 +544,7 @@ async def planner_loop(pool: SQLitePool, cfg: CrawlerConfig, ctx: dict[str, Any]
     Worker loops will execute jobs asynchronously.
     """
 
-    async def _sleep(sec: float) -> None:
-        try:
-            await asyncio.wait_for(stop_event.wait(), timeout=max(1.0, sec))
-        except asyncio.TimeoutError:
-            return
-
     async def _tick(cur: CrawlerConfig, *, trigger: str = "cron", force_all: bool = False) -> None:
-        from crawler.runs.store import try_finalize_run
-
         with biz.entry(domain="NSFW", action="任务规划(PR2)", 触发=trigger, planner_enabled=bool(getattr(cur, "planner_enabled", True))):
             if not getattr(cur, "planner_enabled", True):
                 biz.warn(
@@ -374,97 +560,8 @@ async def planner_loop(pool: SQLitePool, cfg: CrawlerConfig, ctx: dict[str, Any]
 
             now = datetime.now(tz=timezone.utc)
             biz.step("扫描计划并判断是否到点", 计划数=len(plans), now=now.isoformat())
-
             for plan in plans:
-                pid = str(plan.get("id") or "").strip()
-                if not pid:
-                    continue
-                cron_expr = str(plan.get("cron_expr") or "").strip()
-                if not cron_expr:
-                    continue
-
-                # Avoid overlapping runs.
-                if await has_running_run(pool, plan_id=pid):
-                    biz.info("⏭️ 跳过：该计划已有运行中的 Run", plan_id=pid, plan_name=str(plan.get("name") or ""))
-                    continue
-
-                # Parse last_run_at (best-effort).
-                after = now - timedelta(days=365)
-                last_s = plan.get("last_run_at")
-                if isinstance(last_s, str) and last_s.strip():
-                    try:
-                        after = datetime.fromisoformat(last_s.replace("Z", "+00:00"))
-                    except Exception as e:
-                        biz.warn(
-                            "⚠️ 解析计划 last_run_at 失败：将按一年前作为基准继续计算 cron。建议：检查 DB 字段格式或清理异常值。",
-                            plan_id=pid,
-                            last_run_at=last_s,
-                            exc=e,
-                        )
-
-                try:
-                    nxt = next_run_after(cron_expr, after=after)
-                except Exception as e:
-                    biz.fail(
-                        "❌ 计划 cron 表达式无效：已跳过该计划的自动运行。建议：修正 plan.cron_expr（5 段 cron）或先禁用该计划。",
-                        plan_id=pid,
-                        plan_name=str(plan.get("name") or ""),
-                        cron_expr=cron_expr,
-                        exc=e,
-                    )
-                    continue
-
-                due = force_all or (nxt <= now)
-                if not due:
-                    continue
-
-                # Create a new run record (dedup by plan_id+scheduled_for).
-                run_id = await create_run(
-                    pool,
-                    plan=plan,
-                    trigger=trigger,
-                    scheduled_for=(nxt if trigger == "cron" else None),
-                    trace_id=get_trace_id() or "",
-                )
-                if not run_id:
-                    biz.info(
-                        "⏭️ 跳过：该计划在同一 scheduled_for 已存在 Run（去重命中）。",
-                        plan_id=pid,
-                        plan_name=str(plan.get("name") or ""),
-                        scheduled_for=nxt.isoformat() if hasattr(nxt, "isoformat") else str(nxt),
-                    )
-                    continue
-
-                biz.ok(
-                    "🚀 已创建 Run：开始为该计划规划任务",
-                    plan_id=pid,
-                    plan_name=str(plan.get("name") or ""),
-                    run_id=run_id,
-                    scheduled_for=nxt.isoformat() if hasattr(nxt, "isoformat") else str(nxt),
-                )
-
-                try:
-                    await plan_tick(pool, plan=plan, run_id=run_id)
-                except Exception as e:
-                    # Planning failure should be visible; do not silently swallow.
-                    biz.fail(
-                        "❌ 计划任务规划失败：该 Run 已创建但未能成功规划任务。建议：查看异常栈定位是哪一步插入/参数构造失败。",
-                        plan_id=pid,
-                        plan_name=str(plan.get("name") or ""),
-                        run_id=run_id,
-                        exc=e,
-                    )
-                    # Keep the run as running; workers might still execute already planned jobs.
-
-                # Finalize immediately for empty runs, otherwise this updates a first summary snapshot.
-                try:
-                    await try_finalize_run(pool, run_id=run_id)
-                except Exception as e:
-                    biz.warn(
-                        "⚠️ Run 汇总更新失败：不影响采集执行，但会影响运行记录展示。建议：检查 crawler_runs/crawler_jobs 表结构与权限。",
-                        run_id=run_id,
-                        exc=e,
-                    )
+                await _process_due_plan(pool, plan=plan, now=now, trigger=trigger, force_all=force_all)
 
     # Initial hot-reload (best-effort)
     try:
@@ -485,11 +582,11 @@ async def planner_loop(pool: SQLitePool, cfg: CrawlerConfig, ctx: dict[str, Any]
 
         # allow disabling planner without killing crawler
         if not getattr(cfg, "planner_enabled", True) or not getattr(cfg, "enabled", True):
-            await _sleep(2.0)
+            await _planner_sleep(stop_event, 2.0)
             continue
 
         # Tick (plans may be due)
         await _tick(cfg, trigger="cron", force_all=False)
 
         # Sleep a short period; cron precision is minute-level, so 30s is enough.
-        await _sleep(30.0)
+        await _planner_sleep(stop_event, 30.0)

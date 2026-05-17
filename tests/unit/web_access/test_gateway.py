@@ -5,7 +5,7 @@ from dataclasses import replace
 
 import pytest
 
-from web_access.constants import HTTP_MODE, PAGE_STATE_CF_HARD_CHALLENGE, PAGE_STATE_CHALLENGE, PAGE_STATE_SUCCESS, STEALTH_MODE
+from web_access.constants import HTTP_MODE, PAGE_STATE_CF_HARD_CHALLENGE, PAGE_STATE_CHALLENGE, PAGE_STATE_CIRCUIT_OPEN, PAGE_STATE_SUCCESS, STEALTH_MODE
 from web_access.gateway import PageGateway
 from web_access.models import AccessPolicy, PageRequest, PageSnapshot
 
@@ -112,6 +112,157 @@ class _BackendFallbackExecutorManager:
         if isinstance(response, Exception):
             raise response
         return response
+
+
+class _ClosingTransportExecutorManager:
+    def __init__(self, release_event: asyncio.Event) -> None:
+        self.release_event = release_event
+        self.events: list[str] = []
+        self.run_count = 0
+
+    async def run(self, mode: str, request: PageRequest, session_ctx, policy: AccessPolicy) -> PageSnapshot:  # type: ignore[no-untyped-def]
+        del policy
+        self.run_count += 1
+        if self.run_count == 1:
+            self.events.append("first_run")
+
+            async def _close() -> None:
+                self.events.append("close_started")
+                await self.release_event.wait()
+                self.events.append("close_done")
+
+            session_ctx._close = _close
+            session_ctx.client = {"context": object()}
+            return PageSnapshot(
+                ok=False,
+                url=request.url,
+                final_url=request.url,
+                mode=mode,
+                status=None,
+                html=None,
+                text=None,
+                title=None,
+                metadata={"transport_ok": False},
+                errors=["persistent profile locked"],
+            )
+
+        self.events.append("second_run")
+        return PageSnapshot(
+            ok=True,
+            url=request.url,
+            final_url=request.url,
+            mode=mode,
+            status=200,
+            html=_x1080x_list_success_html(),
+            text=("thread-ok " * 80),
+            title="Forum",
+            metadata={"transport_ok": True, "selector_found": True, "selector_wait_attempted": True},
+            errors=[],
+            page_state=PAGE_STATE_SUCCESS,
+        )
+
+
+class _ConcurrentClosingTransportExecutorManager:
+    def __init__(self, close_release: asyncio.Event) -> None:
+        self.close_release = close_release
+        self.allow_first_finish = asyncio.Event()
+        self.first_run_started = asyncio.Event()
+        self.events: list[str] = []
+        self.run_count = 0
+        self.first_session_ctx = None
+
+    async def run(self, mode: str, request: PageRequest, session_ctx, policy: AccessPolicy) -> PageSnapshot:  # type: ignore[no-untyped-def]
+        del policy
+        self.run_count += 1
+        if self.run_count == 1:
+            self.first_session_ctx = session_ctx
+            self.events.append("first_run")
+            self.first_run_started.set()
+            await self.allow_first_finish.wait()
+
+            async def _close() -> None:
+                self.events.append("close_started")
+                await self.close_release.wait()
+                self.events.append("close_done")
+
+            session_ctx._close = _close
+            session_ctx.client = {"context": object()}
+            return PageSnapshot(
+                ok=False,
+                url=request.url,
+                final_url=request.url,
+                mode=mode,
+                status=None,
+                html=None,
+                text=None,
+                title=None,
+                metadata={"transport_ok": False},
+                errors=["persistent profile locked"],
+            )
+
+        self.events.append("stale_second_run" if session_ctx is self.first_session_ctx else "fresh_second_run")
+        return PageSnapshot(
+            ok=True,
+            url=request.url,
+            final_url=request.url,
+            mode=mode,
+            status=200,
+            html=_x1080x_list_success_html(),
+            text=("thread-ok " * 80),
+            title="Forum",
+            metadata={"transport_ok": True, "selector_found": True, "selector_wait_attempted": True},
+            errors=[],
+            page_state=PAGE_STATE_SUCCESS,
+        )
+
+
+class _RotatingCloseExecutorManager:
+    def __init__(self, close_release: asyncio.Event) -> None:
+        self.close_release = close_release
+        self.events: list[str] = []
+        self.run_count = 0
+
+    async def run(self, mode: str, request: PageRequest, session_ctx, policy: AccessPolicy) -> PageSnapshot:  # type: ignore[no-untyped-def]
+        del policy
+        self.run_count += 1
+        if self.run_count == 1:
+            self.events.append("first_run")
+
+            async def _close() -> None:
+                self.events.append("close_started")
+                await self.close_release.wait()
+                self.events.append("close_done")
+
+            session_ctx._close = _close
+            session_ctx.client = {"context": object()}
+            return PageSnapshot(
+                ok=True,
+                url=request.url,
+                final_url=request.url,
+                mode=mode,
+                status=200,
+                html=_x1080x_list_success_html(),
+                text=("thread-ok " * 80),
+                title="Forum",
+                metadata={"transport_ok": True, "selector_found": True, "selector_wait_attempted": True},
+                errors=[],
+                page_state=PAGE_STATE_SUCCESS,
+            )
+
+        self.events.append("second_run")
+        return PageSnapshot(
+            ok=True,
+            url=request.url,
+            final_url=request.url,
+            mode=mode,
+            status=200,
+            html=_x1080x_list_success_html(),
+            text=("thread-ok " * 80),
+            title="Forum",
+            metadata={"transport_ok": True, "selector_found": True, "selector_wait_attempted": True},
+            errors=[],
+            page_state=PAGE_STATE_SUCCESS,
+        )
 
 
 def _policy(*, primary_mode: str, allow_stealth_fallback: bool = True) -> AccessPolicy:
@@ -697,3 +848,300 @@ async def test_gateway_retries_next_stealth_backend_after_partial_render() -> No
     assert snapshot.ok is True
     assert snapshot.page_state == PAGE_STATE_SUCCESS
     assert [call["backend"] for call in executor.calls] == ["cloakbrowser", "undetected_chromedriver"]
+
+
+@pytest.mark.asyncio
+async def test_gateway_waits_for_pending_session_close_before_reopening_same_stealth_session() -> None:
+    release_event = asyncio.Event()
+    executor = _ClosingTransportExecutorManager(release_event)
+    gateway = PageGateway(
+        base_ctx={"network_timeout_s": 25},
+        policy_resolver=_FakePolicyResolver(_policy(primary_mode=STEALTH_MODE, allow_stealth_fallback=False)),
+        executor_manager=executor,
+    )
+    request = PageRequest(
+        source="x1080x",
+        url="https://agaghhh.cc/forum.php?mod=forumdisplay&fid=244&page=1",
+        purpose="list",
+        session_key="x1080x:singleton-lock",
+        wait_selector="body",
+    )
+
+    first = await gateway.open(request)
+    await asyncio.sleep(0)
+
+    assert first.page_state == "transport_error"
+    assert executor.events == ["first_run", "close_started"]
+
+    second_task = asyncio.create_task(gateway.open(request))
+    await asyncio.sleep(0)
+
+    assert executor.run_count == 1
+    assert executor.events == ["first_run", "close_started"]
+
+    release_event.set()
+    second = await second_task
+
+    assert second.ok is True
+    assert second.page_state == PAGE_STATE_SUCCESS
+    assert executor.run_count == 2
+    assert executor.events == ["first_run", "close_started", "close_done", "second_run"]
+
+
+@pytest.mark.asyncio
+async def test_gateway_concurrent_reopen_waits_for_pending_close_before_reusing_same_stealth_session() -> None:
+    close_release = asyncio.Event()
+    executor = _ConcurrentClosingTransportExecutorManager(close_release)
+    gateway = PageGateway(
+        base_ctx={"network_timeout_s": 25},
+        policy_resolver=_FakePolicyResolver(_policy(primary_mode=STEALTH_MODE, allow_stealth_fallback=False)),
+        executor_manager=executor,
+    )
+    request = PageRequest(
+        source="x1080x",
+        url="https://agaghhh.cc/forum.php?mod=forumdisplay&fid=244&page=1",
+        purpose="list",
+        session_key="x1080x:concurrent-singleton-lock",
+        wait_selector="body",
+    )
+
+    first_task = asyncio.create_task(gateway.open(request))
+    await executor.first_run_started.wait()
+
+    second_task = asyncio.create_task(gateway.open(request))
+    await asyncio.sleep(0)
+
+    executor.allow_first_finish.set()
+    first = await first_task
+    await asyncio.sleep(0)
+
+    assert first.page_state == "transport_error"
+    assert executor.run_count == 1
+    assert executor.events == ["first_run", "close_started"]
+
+    close_release.set()
+    second = await second_task
+
+    assert second.ok is True
+    assert second.page_state == PAGE_STATE_SUCCESS
+    assert executor.run_count == 2
+    assert executor.events == ["first_run", "close_started", "close_done", "fresh_second_run"]
+
+
+@pytest.mark.asyncio
+async def test_gateway_waits_for_pending_close_when_session_rotates_inside_get() -> None:
+    close_release = asyncio.Event()
+    executor = _RotatingCloseExecutorManager(close_release)
+    gateway = PageGateway(
+        base_ctx={"network_timeout_s": 25},
+        policy_resolver=_FakePolicyResolver(_policy(primary_mode=STEALTH_MODE, allow_stealth_fallback=False)),
+        executor_manager=executor,
+    )
+    base_request = PageRequest(
+        source="x1080x",
+        url="https://agaghhh.cc/forum.php?mod=forumdisplay&fid=244&page=1",
+        purpose="list",
+        session_key="x1080x:rotation-wait",
+        wait_selector="body",
+    )
+
+    first = await gateway.open(base_request)
+    assert first.ok is True
+    assert executor.events == ["first_run"]
+
+    second_task = asyncio.create_task(gateway.open(replace(base_request, metadata={"force_profile_fingerprint": "rotated-profile"})))
+    await asyncio.sleep(0)
+
+    assert executor.run_count == 1
+    assert "second_run" not in executor.events
+    await asyncio.sleep(0)
+    assert "second_run" not in executor.events
+
+    close_release.set()
+    second = await second_task
+
+    assert second.ok is True
+    assert second.page_state == PAGE_STATE_SUCCESS
+    assert second.metadata["session_transition"] == "rotated"
+    assert executor.run_count == 2
+    assert executor.events == ["first_run", "close_started", "close_done", "second_run"]
+
+
+def test_detector_prefers_challenge_when_error_metadata_shows_unresolved_challenge() -> None:
+    detector = __import__("web_access.detectors", fromlist=["Detector"]).Detector()
+    snapshot = PageSnapshot(
+        ok=False,
+        url="https://agaghhh.cc/forum.php?mod=forumdisplay&fid=244&page=1",
+        final_url="https://agaghhh.cc/forum.php?mod=forumdisplay&fid=244&page=1",
+        mode=STEALTH_MODE,
+        status=None,
+        html=None,
+        text=None,
+        title=None,
+        metadata={
+            "transport_ok": False,
+            "stealth_backend": "cloakbrowser",
+            "challenge_platform_seen": True,
+            "challenge_detected": True,
+            "challenge_resolved": False,
+        },
+        errors=["Stealth executor failed"],
+    )
+    request = PageRequest(source="x1080x", url=snapshot.url, purpose="list")
+
+    assert detector.classify(snapshot, request) == PAGE_STATE_CHALLENGE
+
+
+@pytest.mark.asyncio
+async def test_gateway_preserves_executor_exception_metadata_for_challenge_classification() -> None:
+    class _ChallengeExecutorError(RuntimeError):
+        def __init__(self) -> None:
+            super().__init__("challenge blocked")
+            self.metadata = {
+                "challenge_platform_seen": True,
+                "pat_challenge_seen": True,
+                "challenge_detected": True,
+                "challenge_resolved": False,
+                "failure_stage": "navigation",
+            }
+            self.error_code = "navigation_failed"
+
+    class _RaisingExecutorManager:
+        def __init__(self) -> None:
+            self.calls: list[dict[str, object]] = []
+
+        async def run(self, mode: str, request: PageRequest, session_ctx, policy: AccessPolicy) -> PageSnapshot:  # type: ignore[no-untyped-def]
+            del session_ctx, policy
+            self.calls.append({"mode": mode, "backend": request.stealth_backend})
+            raise _ChallengeExecutorError()
+
+    executor = _RaisingExecutorManager()
+    gateway = PageGateway(
+        base_ctx={"network_timeout_s": 25},
+        policy_resolver=_FakePolicyResolver(_policy(primary_mode=STEALTH_MODE, allow_stealth_fallback=False)),
+        executor_manager=executor,
+    )
+
+    snapshot = await gateway.open(
+        PageRequest(
+            source="x1080x",
+            url="https://agaghhh.cc/forum.php?mod=forumdisplay&fid=244&page=1",
+            purpose="list",
+            session_key="x1080x:executor-metadata",
+        )
+    )
+
+    assert snapshot.page_state == PAGE_STATE_CHALLENGE
+    assert snapshot.metadata["challenge_platform_seen"] is True
+    assert snapshot.metadata["pat_challenge_seen"] is True
+    assert snapshot.metadata["challenge_detected"] is True
+    assert snapshot.metadata["challenge_resolved"] is False
+    assert snapshot.metadata["error_code"] == "navigation_failed"
+
+
+@pytest.mark.asyncio
+async def test_gateway_does_not_record_synthetic_circuit_open_result_again() -> None:
+    success = PageSnapshot(
+        ok=True,
+        url="https://agaghhh.cc/forum.php?mod=forumdisplay&fid=244&page=1",
+        final_url="https://agaghhh.cc/forum.php?mod=forumdisplay&fid=244&page=1",
+        mode=STEALTH_MODE,
+        status=200,
+        html=_x1080x_list_success_html(),
+        text=("thread-ok " * 80),
+        title="OK",
+        metadata={"transport_ok": True, "selector_found": True, "selector_wait_attempted": True},
+        errors=[],
+        page_state=PAGE_STATE_SUCCESS,
+    )
+    executor = _BackendFallbackExecutorManager({"puppeteer-real-browser": success})
+    gateway = PageGateway(
+        base_ctx={"network_timeout_s": 25},
+        policy_resolver=_FakeOrderedBackendPolicyResolver(
+            replace(
+                _policy(primary_mode=STEALTH_MODE, allow_stealth_fallback=False),
+                allowed_stealth_backends=("cloakbrowser", "puppeteer-real-browser"),
+            ),
+            ("cloakbrowser", "puppeteer-real-browser"),
+        ),
+        executor_manager=executor,
+    )
+    gateway.health_tracker.record_result(
+        host="agaghhh.cc",
+        mode=STEALTH_MODE,
+        backend_name="cloakbrowser",
+        ok=False,
+        threshold=1,
+        cooldown_sec=60,
+        failure_reason=PAGE_STATE_CHALLENGE,
+    )
+
+    before = {(row["host"], row["mode"], row["backend_name"]): row["fails"] for row in gateway.list_health()}
+    snapshot = await gateway.open(
+        PageRequest(
+            source="x1080x",
+            url="https://agaghhh.cc/forum.php?mod=forumdisplay&fid=244&page=1",
+            purpose="list",
+            session_key="x1080x:circuit-open-no-double-count",
+        )
+    )
+    after = {(row["host"], row["mode"], row["backend_name"]): row["fails"] for row in gateway.list_health()}
+
+    assert snapshot.ok is True
+    assert snapshot.mode == STEALTH_MODE
+    assert [call["backend"] for call in executor.calls] == ["puppeteer-real-browser"]
+    assert before[("agaghhh.cc", STEALTH_MODE, "cloakbrowser")] == 1
+    assert after[("agaghhh.cc", STEALTH_MODE, "cloakbrowser")] == 1
+
+
+@pytest.mark.asyncio
+async def test_gateway_retries_next_stealth_backend_after_circuit_open() -> None:
+    success = PageSnapshot(
+        ok=True,
+        url="https://agaghhh.cc/forum.php?mod=viewthread&tid=100",
+        final_url="https://agaghhh.cc/forum.php?mod=viewthread&tid=100",
+        mode=STEALTH_MODE,
+        status=200,
+        html=_x1080x_detail_success_html(),
+        text="OK magnet:?xt=urn:btih:1234567890abcdef1234567890abcdef12345678",
+        title="OK",
+        metadata={"transport_ok": True, "selector_found": True, "selector_wait_attempted": True},
+        errors=[],
+        page_state=PAGE_STATE_SUCCESS,
+    )
+    executor = _BackendFallbackExecutorManager(
+        {
+            "undetected_chromedriver": RuntimeError("should skip open backend"),
+            "cloakbrowser": success,
+        }
+    )
+    gateway = PageGateway(
+        base_ctx={"network_timeout_s": 25},
+        policy_resolver=_FakeOrderedBackendPolicyResolver(
+            _policy(primary_mode=STEALTH_MODE, allow_stealth_fallback=False),
+            ("undetected_chromedriver", "cloakbrowser"),
+        ),
+        executor_manager=executor,
+    )
+    gateway.health_tracker.record_result(
+        host="agaghhh.cc",
+        mode=STEALTH_MODE,
+        backend_name="undetected_chromedriver",
+        ok=False,
+        threshold=1,
+        cooldown_sec=120,
+        failure_reason=PAGE_STATE_CIRCUIT_OPEN,
+    )
+
+    snapshot = await gateway.open(
+        PageRequest(
+            source="x1080x",
+            url=success.url,
+            purpose="detail",
+            session_key="x1080x:circuit-open-backend-fallback",
+            wait_selector="body",
+        )
+    )
+
+    assert snapshot.ok is True
+    assert [call["backend"] for call in executor.calls] == ["cloakbrowser"]

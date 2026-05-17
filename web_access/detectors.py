@@ -29,8 +29,20 @@ from .constants import (
 )
 from .models import AccessPolicy, PageRequest, PageSnapshot
 
-_LOGIN_STRONG_MARKERS = ("请先登录", "您需要先登录", "您必须登录", "please login", "用户登录")
-_LOGIN_WEAK_MARKERS = ("尚未登录", "登录后", "sign in", "log in", "login", "password")
+_LOGIN_STRONG_MARKERS = (
+    "请先登录",
+    "請先登錄",
+    "請先登入",
+    "您需要先登录",
+    "您需要先登錄",
+    "您必须登录",
+    "您必須登錄",
+    "您必須登入",
+    "please login",
+    "用户登录",
+    "用戶登錄",
+)
+_LOGIN_WEAK_MARKERS = ("尚未登录", "尚未登錄", "尚未登入", "登录后", "登錄後", "登入後", "sign in", "log in", "login", "password")
 _RATE_LIMIT_MARKERS = ("too many requests", "rate limit", "slow down")
 _CONSENT_MARKERS = ("cookie consent", "accept cookies", "privacy settings", "consent preferences")
 _TIMEOUT_MARKERS = ("timeout", "timed out")
@@ -42,6 +54,13 @@ class Detector:
     def _has_resolved_content_signal(snapshot: PageSnapshot) -> bool:
         metadata = dict(snapshot.metadata or {})
         return bool(metadata.get("selector_found") and metadata.get("challenge_resolved"))
+
+    @staticmethod
+    def _has_unresolved_challenge_metadata(snapshot: PageSnapshot) -> bool:
+        metadata = dict(snapshot.metadata or {})
+        if metadata.get("challenge_resolved") is True:
+            return False
+        return any(bool(metadata.get(key)) for key in ("challenge_platform_seen", "pat_challenge_seen", "challenge_detected"))
 
     @staticmethod
     def _requires_positive_content_success_gate(request: PageRequest) -> bool:
@@ -106,12 +125,12 @@ class Detector:
         positive_content_hit = Detector._has_positive_content_signal(snapshot, request)
         login_route_hit = "/login" in final_url or "member.php?mod=logging" in final_url
         explicit_login_gate = any(marker in haystack for marker in _LOGIN_STRONG_MARKERS)
-        if ("type='password'" in html) or ('type="password"' in html):
-            return True
-        if login_route_hit:
-            return True
         if positive_content_hit:
             return False
+        if login_route_hit:
+            return True
+        if ("type='password'" in html) or ('type="password"' in html):
+            return not resolved_content_hit
         if explicit_login_gate:
             return True
         if resolved_content_hit or positive_content_hit:
@@ -160,6 +179,10 @@ class Detector:
         if snapshot.errors:
             if self.is_timeout(snapshot):
                 return PAGE_STATE_TIMEOUT
+            if self._has_unresolved_challenge_metadata(snapshot):
+                if self.is_cf_hard_challenge(snapshot):
+                    return PAGE_STATE_CF_HARD_CHALLENGE
+                return PAGE_STATE_CHALLENGE
             if self.is_transport_error(snapshot):
                 return PAGE_STATE_TRANSPORT_ERROR
             if snapshot.html is None:
@@ -187,6 +210,8 @@ class Detector:
         if self.is_consent_page(snapshot):
             return PAGE_STATE_CONSENT
         if self.is_selector_timeout(snapshot, request):
+            if self._has_positive_content_signal(snapshot, request):
+                return PAGE_STATE_SUCCESS
             return PAGE_STATE_PARTIAL_RENDER if self.is_partial_render(snapshot, request) else PAGE_STATE_SELECTOR_TIMEOUT
         if self.is_js_shell(snapshot, request):
             return PAGE_STATE_JS_SHELL

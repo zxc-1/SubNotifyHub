@@ -628,11 +628,54 @@ async def test_finalize_detail_job_success_keeps_marking_materialized_when_trace
                     "source": "demo",
                     "candidate_meta": {},
                     "fetch_meta": {"status": 200},
+                    "observability_warnings": [
+                        {
+                            "site": "crawler/detail_job:persist_detail_trace",
+                            "reason": "detail_trace_persist_failed",
+                            "error": "trace table missing",
+                        }
+                    ],
                 },
                 "status": "materialized",
                 "article_id": 321,
             },
         )
+    ]
+
+
+@pytest.mark.asyncio
+async def test_prepare_detail_job_keeps_observability_warning_when_ensure_table_fails(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from crawler.pipeline import detail_trace, job_persist_flow, job_prepare_flow
+
+    pool = object()
+    job = CrawlJob(
+        id="detail-prepare-warning-1",
+        queue="browser",
+        source="demo",
+        kind="detail",
+        params={"candidate": {"external_id": "100", "detail_url": "https://detail/100", "meta": {"title": "标题"}}},
+    )
+    ctx: dict[str, Any] = {}
+
+    monkeypatch.setattr(job_prepare_flow, "get_plugins", lambda _ctx: {"demo": SimpleNamespace()})
+    monkeypatch.setattr(detail_trace, "get_detail_trace_collector", lambda plugin_ctx: detail_trace.DetailTraceCollector())
+
+    async def _ensure_discovered_table(_pool: object) -> None:
+        raise RuntimeError("ddl boom")
+
+    monkeypatch.setattr(job_persist_flow, "ensure_discovered_table", _ensure_discovered_table)
+
+    prepared = await job_prepare_flow.prepare_detail_job(pool, job, ctx)
+
+    assert isinstance(prepared, job_prepare_flow.DetailJobContext)
+    assert prepared.observability_warnings == [
+        {
+            "site": "crawler/detail_job:ensure_discovered_table",
+            "reason": "ensure_discovered_table_failed",
+            "error": "ddl boom",
+        }
     ]
 
 
@@ -694,12 +737,68 @@ async def test_finalize_detail_job_failure_keeps_marking_discovered_when_trace_p
                     "fetch_meta": {"candidate": "meta"},
                     "detail_fetch_attempts": [],
                     "item_raw": {},
+                    "observability_warnings": [
+                        {
+                            "site": "crawler/detail_job:persist_detail_trace",
+                            "reason": "detail_trace_persist_failed",
+                            "error": "trace table missing",
+                        }
+                    ],
                 },
                 "status": "failed",
                 "last_error": "original detail boom",
             },
         )
     ]
+
+
+@pytest.mark.asyncio
+async def test_finalize_detail_job_failure_attaches_observability_warnings_to_exception(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from crawler.pipeline import detail_trace, job_finalize_flow, job_persist_flow, job_prepare_flow
+
+    prepared = job_prepare_flow.DetailJobContext(
+        pool=object(),
+        job=CrawlJob(id="detail-trace-fail-annotate-1", queue="browser", source="demo", kind="detail", params={}),
+        ctx={},
+        plugin=SimpleNamespace(),
+        params={},
+        candidate=Candidate(external_id="100", detail_url="https://detail/100", meta={}),
+        plugin_ctx={},
+        detail_trace_collector=detail_trace.DetailTraceCollector(),
+        discovered_key="detail-key-100",
+        candidate_meta={},
+        fetch_meta_candidate={"candidate": "meta"},
+        title="标题",
+        publish_date=None,
+        website="demo",
+    )
+
+    async def _persist_detail_trace(*_args: Any, **_kwargs: Any) -> None:
+        raise RuntimeError("trace table missing")
+
+    def _clean_meta_for_detail(meta: Any) -> dict[str, Any]:
+        return dict(meta or {})
+
+    async def _upsert_discovered(*args: Any, **kwargs: Any) -> None:
+        return None
+
+    monkeypatch.setattr(detail_trace, "persist_detail_trace", _persist_detail_trace)
+    monkeypatch.setattr(job_persist_flow, "clean_meta_for_detail", _clean_meta_for_detail)
+    monkeypatch.setattr(job_persist_flow, "upsert_discovered", _upsert_discovered)
+
+    exc = RuntimeError("original detail boom")
+    await job_finalize_flow.finalize_detail_job_failure(prepared, exc)
+
+    assert getattr(exc, "observability_warnings", None) == [
+        {
+            "site": "crawler/detail_job:persist_detail_trace",
+            "reason": "detail_trace_persist_failed",
+            "error": "trace table missing",
+        }
+    ]
+    assert "observability_warnings=" in str(exc)
 
 
 @pytest.mark.asyncio
@@ -948,3 +1047,25 @@ async def test_run_detail_job_persists_item_raw_when_persist_detail_item_fails(
     assert discovered["last_error"] == "persist boom"
     assert raw["item_raw"] == fetched_item.raw
     await pool.close()
+
+
+@pytest.mark.asyncio
+async def test_attach_discover_failure_attaches_observability_warnings_to_exception() -> None:
+    from crawler.pipeline import job_stage_runtime
+
+    job = CrawlJob(id="discover-warning-1", queue="http", source="demo", kind="discover", params={"section": "精品"})
+    runtime = job_stage_runtime.create_discover_runtime()
+    job_stage_runtime.mark_discover_stage(runtime, job, stage="prepare")
+    context = SimpleNamespace(
+        observability_warnings=[{"site": "crawler/run_job:ensure_discovered_table", "reason": "ensure_discovered_table_failed", "error": "ddl boom"}]
+    )
+    state = SimpleNamespace(observability_warnings=[{"site": "crawler/run_job:upsert_discovered", "reason": "upsert_discovered_failed", "error": "write boom"}])
+
+    exc = RuntimeError("discover boom")
+    job_stage_runtime.attach_discover_failure(exc, runtime, job, context=context, state=state)
+
+    assert getattr(exc, "observability_warnings", None) == [
+        {"site": "crawler/run_job:ensure_discovered_table", "reason": "ensure_discovered_table_failed", "error": "ddl boom"},
+        {"site": "crawler/run_job:upsert_discovered", "reason": "upsert_discovered_failed", "error": "write boom"},
+    ]
+    assert "observability_warnings=" in str(exc)
