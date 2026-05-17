@@ -59,3 +59,46 @@ async def test_process_discover_candidate_skips_unmatched_keyword_without_error(
     assert queued is False
     assert state.saved == 0
     assert state.errors == 0
+
+
+@pytest.mark.asyncio
+async def test_process_discover_candidate_records_observability_warning_when_discovered_stage_upsert_fails(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    cand = Candidate(
+        external_id="1001",
+        detail_url="https://example.com/t/1001",
+        meta={"title": "高清无码 中文字幕", "fetch_url": "https://example.com/fetch/1001"},
+    )
+    context = SimpleNamespace(
+        job=SimpleNamespace(source="sehuatang", params={}),
+        plugin=SimpleNamespace(),
+        plugin_ctx={},
+        ctx={},
+        pool=object(),
+    )
+    state = candidate_stage.DiscoverJobState()
+    upsert_calls: list[str] = []
+
+    async def _upsert_candidate_stage(*_args: object, **kwargs: object) -> None:
+        upsert_calls.append(str(kwargs.get("status") or ""))
+        if kwargs.get("status") == "discovered":
+            raise RuntimeError("discovered upsert boom")
+        return None
+
+    monkeypatch.setattr(candidate_stage, "_upsert_candidate_stage", _upsert_candidate_stage)
+    monkeypatch.setattr(candidate_stage, "_candidate_needs_detail", lambda _record: True)
+
+    queued = await candidate_stage._process_discover_candidate(context, state, cand)
+
+    assert queued is True
+    assert upsert_calls == ["discovered", "detail_queued"]
+    assert state.observability_warnings == [
+        {
+            "site": "crawler/run_job:upsert_discovered",
+            "reason": "upsert_discovered_failed",
+            "error": "discovered upsert boom",
+            "external_id": "1001",
+            "status": "discovered",
+        }
+    ]

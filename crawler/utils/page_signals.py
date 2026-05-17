@@ -11,7 +11,24 @@ except ModuleNotFoundError:  # pragma: no cover
     BeautifulSoup = None  # type: ignore
 
 
-_LOGIN_MARKERS = ("需要登录", "请先登录", "登录后", "您必须登录")
+_LOGIN_MARKERS = (
+    "需要登录",
+    "需要登錄",
+    "请先登录",
+    "請先登錄",
+    "请先登入",
+    "請先登入",
+    "登录后",
+    "登錄後",
+    "登入後",
+    "您必须登录",
+    "您必須登錄",
+    "您必须登入",
+    "您必須登入",
+    "尚未登錄",
+    "尚未登录",
+    "尚未登入",
+)
 _X1080X_DETAIL_LOGIN_BODY_MARKERS = ("尚未登录", "请先登录", "需要登录", "您必须登录", "登录后", "登录")
 
 biz = get_biz_logger(__name__)
@@ -147,15 +164,25 @@ def has_t66y_positive_signal(html: str, purpose: str = "page") -> bool:
     lowered = raw.lower()
 
     if normalized_purpose == "detail":
-        detail_markers = (
-            'id="subject_tpc"',
-            "id='subject_tpc'",
-            'class="tpc_content"',
-            "class='tpc_content'",
+        if detect_login_wall(raw):
+            return False
+
+        soup = _soup(raw)
+        if soup is not None:
+            body = soup.select_one("#read_tpc") or soup.select_one("#conttpc") or soup.select_one(".tpc_content")
+            body_text = body.get_text(" ", strip=True) if body is not None else ""
+            if detect_login_wall(body_text):
+                return False
+            return _has_meaningful_text(body)
+
+        detail_body_markers = (
             'id="read_tpc"',
             "id='read_tpc'",
+            'id="conttpc"',
+            "id='conttpc'",
+            "tpc_content",
         )
-        return any(marker in lowered for marker in detail_markers)
+        return any(marker in lowered for marker in detail_body_markers)
 
     if normalized_purpose == "list":
         list_markers = (
@@ -179,27 +206,27 @@ def assess_sehuatang_list_page(html: str) -> PageAssessment:
         payload = raw
         if "normalthread_" in payload:
             return PageAssessment(blocker="ok", success=True, signals=["thread_rows"])
-        if "mod=viewthread" in payload and "tid=" in payload:
-            return PageAssessment(blocker="selector_miss", success=False, signals=["mobile_links_only"])
         if detect_login_wall(payload):
             return PageAssessment(blocker="login_wall", success=False, signals=["login_wall"])
         if looks_like_challenge(payload):
             return PageAssessment(blocker="challenge", success=False, signals=["challenge_page"])
+        if "mod=viewthread" in payload and "tid=" in payload:
+            return PageAssessment(blocker="ok", success=True, signals=["mobile_links_only"])
         return PageAssessment(blocker="selector_miss", success=False, signals=["no_thread_rows"])
 
     rows = soup.select("tbody[id^='normalthread_']")
     if rows:
         return PageAssessment(blocker="ok", success=True, signals=["thread_rows"])
 
-    links = soup.select("a[href*='mod=viewthread'][href*='tid=']")
-    if links:
-        return PageAssessment(blocker="selector_miss", success=False, signals=["mobile_links_only"])
-
     text = soup.get_text(" ", strip=True)
     if detect_login_wall(text):
         return PageAssessment(blocker="login_wall", success=False, signals=["login_wall"])
     if looks_like_challenge(raw):
         return PageAssessment(blocker="challenge", success=False, signals=["challenge_page"])
+
+    links = soup.select("a[href*='mod=viewthread'][href*='tid=']")
+    if links:
+        return PageAssessment(blocker="ok", success=True, signals=["mobile_links_only"])
 
     return PageAssessment(blocker="selector_miss", success=False, signals=["no_thread_rows"])
 

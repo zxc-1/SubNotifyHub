@@ -370,6 +370,21 @@ function bindEvents() {
 export function openPosterById(id) { openPosterModal(Number(id)); }
 
 // ---------------- 详情 modal + 投递 ----------------
+function setModalLink(link) {
+    const el = $('#modalLink');
+    if (!el) return;
+    const href = String(link || '').trim();
+    if (href) {
+        el.href = href;
+        el.removeAttribute('aria-disabled');
+        el.classList.remove('is-disabled');
+        return;
+    }
+    el.removeAttribute('href');
+    el.setAttribute('aria-disabled', 'true');
+    el.classList.add('is-disabled');
+}
+
 async function openPosterModal(id) {
     const p = state.posters.find(x => x.id === id);
     if (!p) return;
@@ -380,7 +395,7 @@ async function openPosterModal(id) {
     $('#modalSection').textContent = p.section;
     $('#modalTid').textContent  = p.tid;
     $('#modalTime').textContent = new Date(p.ts).toLocaleString();
-    $('#modalLink').href = p.link;
+    setModalLink(p.link);
     $('#modalTags').innerHTML = p.tags.map(t => `<span class="chip">${t}</span>`).join('');
     $('#modalDeliver').disabled = !canDeliverPoster(p);
     $('#modalDeliver').title = deliverButtonTitle(p);
@@ -397,7 +412,7 @@ async function openPosterModal(id) {
         p.tags = detail.tags || p.tags || [];
         p.link = detail.link || p.link;
         $('#modalDesc').textContent = p.desc || '暂无详情摘要';
-        $('#modalLink').href = p.link || '#';
+        setModalLink(p.link);
         $('#modalTags').innerHTML = (p.tags || []).map(t => `<span class="chip">${t}</span>`).join('');
     } catch (err) {
         console.warn('[wall] 加载海报详情失败：', err);

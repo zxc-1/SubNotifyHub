@@ -13,7 +13,7 @@ from crawler.subscriptions.store import enqueue_delivery_for_article, find_items
 DDL = Path("crawler/db/ddl_sqlite.sql")
 
 
-def test_subscription_delivery_and_cover_use_article_id(tmp_path: Path) -> None:
+def test_subscription_delivery_and_cover_use_article_id(monkeypatch, tmp_path: Path) -> None:
     async def scenario() -> None:
         pool = await create_sqlite_pool(str(tmp_path / "crawler.db"))
         await run_ddl(pool, DDL)
@@ -62,6 +62,7 @@ def test_subscription_delivery_and_cover_use_article_id(tmp_path: Path) -> None:
         )
         assert task == {"article_id": 1, "deliver_to": "cd2", "save_path": "/downloads"}
 
+        monkeypatch.setenv("COVER_CACHE_DIR", str(tmp_path / "cover_cache"))
         cover = await get_or_build_cover(
             pool=pool,
             item_id=1,
@@ -188,6 +189,55 @@ def test_cover_cache_tries_hxmmdd_then_falls_back_to_imgfor80(monkeypatch, tmp_p
 
         failures = json.loads((tmp_path / "cover_cache" / "failures.json").read_text(encoding="utf-8"))
         assert list(failures) == ["https://www.hxmmdd.com/pics/off/demo.jpg"]
+
+        await pool.close()
+
+    asyncio.run(scenario())
+
+
+def test_cover_cache_prefers_article_cover_url_before_preview_images(monkeypatch, tmp_path: Path) -> None:
+    async def scenario() -> None:
+        pool = await create_sqlite_pool(str(tmp_path / "crawler.db"))
+        await run_ddl(pool, DDL)
+        await pool.execute(
+            """
+            INSERT INTO public.article (
+              tid, source, title, publish_date, magnet, preview_images, cover_url, detail_url,
+              section, category, created_at, updated_at
+            )
+            VALUES (
+              9005, 'x1080x', 'Explicit Cover Preferred', '2026-01-01',
+              'magnet:?xt=urn:btih:dddddddddddddddddddddddddddddddddddddddd',
+              '["https://imgfor80.me/images/demo_s.jpg"]',
+              'https://www.hxmmdd.com/pics/off/explicit-cover.jpg',
+              'https://example/detail/9005',
+              'Section', 'Category', now(), now()
+            )
+            """
+        )
+
+        seen: list[tuple[str, str | None]] = []
+        png_bytes = base64.b64decode("iVBORw0KGgoAAAANSUhEUgAAAAIAAAADCAIAAAA2iEnWAAAAEklEQVR4nGP8z4AATAxEcQAz0QEHOoQ+uAAAAABJRU5ErkJggg==")
+
+        async def fake_download(url: str, referer: str | None = None) -> bytes | None:
+            seen.append((url, referer))
+            return png_bytes
+
+        monkeypatch.setenv("COVER_CACHE_DIR", str(tmp_path / "cover_cache"))
+        monkeypatch.setattr("crawler.cover_cache.download_image", fake_download)
+
+        cover = await get_or_build_cover(
+            pool=pool,
+            item_id=1,
+            w=360,
+            h=540,
+            static_dir=Path("static"),
+        )
+
+        assert cover.path.suffix == ".webp"
+        assert seen == [
+            ("https://www.hxmmdd.com/pics/off/explicit-cover.jpg", "https://example/detail/9005"),
+        ]
 
         await pool.close()
 

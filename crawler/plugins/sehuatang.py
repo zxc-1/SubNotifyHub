@@ -29,6 +29,7 @@ except ModuleNotFoundError:  # pragma: no cover
 
 
 biz = get_biz_logger(__name__)
+_ACCESS_BLOCKER_STATES = {"challenge", "cf_hard_challenge", "circuit_open", "transport_error", "login", "login_wall"}
 
 
 def _require_bs4() -> None:
@@ -192,6 +193,46 @@ class SehuatangPlugin:
         meta["wait_target"] = wait_target
         return snapshot.html or "", meta
 
+    @staticmethod
+    def _first_blocker_token(fetch_meta: dict[str, Any]) -> str:
+        success = fetch_meta.get("success") is True
+        blocker = str(fetch_meta.get("blocker") or fetch_meta.get("page_state") or "").strip()
+        if success and (not blocker or blocker == "success"):
+            return ""
+        if blocker and blocker != "success":
+            return blocker
+        for token in fetch_meta.get("failure_reasons_in_chain") or []:
+            text = str(token or "").strip()
+            if text and text != "success":
+                return text
+        for token in fetch_meta.get("signals") or []:
+            text = str(token or "").strip()
+            if text and text != "success":
+                return text
+        return ""
+
+    def _raise_discover_access_blocker(
+        self,
+        *,
+        url: str,
+        page: int,
+        fetch_meta: dict[str, Any],
+        readable_content: bool,
+        html_len: int,
+    ) -> None:
+        blocker = self._first_blocker_token(fetch_meta)
+        if not blocker or blocker == "success":
+            return
+        explicit_failure = fetch_meta.get("success") is False
+        if readable_content and not explicit_failure and blocker not in _ACCESS_BLOCKER_STATES:
+            return
+        raise RuntimeError(
+            "sehuatang 列表页访问未达到可解析状态："
+            f"blocker={blocker}, page={page}, html_len={html_len}, "
+            f"status={fetch_meta.get('status')}, chain={fetch_meta.get('chain')}, url={url}。"
+            "不要将其静默视为 0 candidates，请先处理访问层 blocker。"
+        )
+
     async def discover(self, ctx: dict[str, Any]) -> list[Candidate]:  # noqa: C901  # modularity: ignore
         params = (ctx.get("params") or {}) if isinstance(ctx.get("params"), dict) else {}
         section = str(params.get("section") or ctx.get("section") or "").strip()
@@ -276,6 +317,13 @@ class SehuatangPlugin:
             links_mobile = soup.select("a[href*='mod=viewthread'][href*='tid=']")
             mobile_link_count = len(links_mobile)
             rows = soup.select("tbody[id^='normalthread_']")
+            self._raise_discover_access_blocker(
+                url=url,
+                page=page,
+                fetch_meta=fetch_meta,
+                readable_content=bool(rows) or mobile_link_count > 0,
+                html_len=html_len,
+            )
             page_hits = 0  # for by_date mode: number of rows matching target_date
             page_new = 0
             page_old_filtered = 0
@@ -527,6 +575,20 @@ class SehuatangPlugin:
         html, fetch_meta = await self._fetch_html(ctx, cand.detail_url)
         assessment = assess_sehuatang_detail_page(html)
         detail_magnets = extract_magnets(html)
+        raw_blocker = str(fetch_meta.get("blocker") or fetch_meta.get("page_state") or "").strip()
+        if not raw_blocker:
+            raw_blocker = self._first_blocker_token(fetch_meta)
+        explicit_failure = fetch_meta.get("success") is False
+        should_raise_raw_blocker = (
+            raw_blocker
+            and raw_blocker != "success"
+            and not assessment.success
+            and not detail_magnets
+            and (explicit_failure or raw_blocker in _ACCESS_BLOCKER_STATES)
+        )
+        effective_trace_blocker = raw_blocker
+        if not should_raise_raw_blocker and not assessment.success:
+            effective_trace_blocker = str(assessment.blocker or raw_blocker or "").strip()
         record_detail_fetch_attempt(
             ctx,
             source=self.name,
@@ -538,14 +600,23 @@ class SehuatangPlugin:
             magnets=detail_magnets,
             fetch_meta={
                 **dict(fetch_meta),
-                "success": assessment.success,
-                "blocker": assessment.blocker,
-                "page_state": assessment.blocker,
+                "success": bool(assessment.success and not should_raise_raw_blocker),
+                "blocker": effective_trace_blocker,
+                "page_state": effective_trace_blocker,
+                "raw_success": fetch_meta.get("success"),
+                "raw_blocker": fetch_meta.get("blocker") or fetch_meta.get("page_state"),
                 "assessment_blocker": assessment.blocker,
                 "assessment_success": assessment.success,
                 "assessment_signals": list(assessment.signals),
             },
         )
+        if should_raise_raw_blocker:
+            raise RuntimeError(
+                "sehuatang 详情页访问未达到可解析状态："
+                f"blocker={raw_blocker}, assessment={assessment.blocker}, "
+                f"html_len={len(html or '')}, status={fetch_meta.get('status')}。"
+                "这不是普通缺 magnet，请先处理访问层 blocker。"
+            )
         if not assessment.success:
             biz.warn(
                 "⚠️ 色花堂详情页未达到可解析状态：当前页面缺少标题、正文等关键节点，或仍处于登录墙/挑战页，"
@@ -585,6 +656,10 @@ class SehuatangPlugin:
         if not magnets:
             magnets = extract_magnets(body_text) or detail_magnets
         magnet = magnets[0] if magnets else ""
+        if not magnet:
+            raise RuntimeError(
+                f"sehuatang 详情页未解析到 magnet：assessment={assessment.blocker}, html_len={len(html or '')}, status={fetch_meta.get('status')}。"
+            )
 
         size_mb = _size_mb_from_text(body_text)
 

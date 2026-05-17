@@ -53,6 +53,7 @@ class SessionContext:
 class SessionManager:
     def __init__(self, default_ttl_minutes: int = DEFAULT_SESSION_TTL_MINUTES) -> None:
         self._sessions: dict[tuple[str, str, str | None], SessionContext] = {}
+        self._pending_closes: dict[tuple[str, str, str | None], asyncio.Task[Any]] = {}
         self.default_ttl_minutes = int(default_ttl_minutes)
 
     @staticmethod
@@ -105,14 +106,14 @@ class SessionManager:
         if current is not None:
             if current.is_expired():
                 rotation_reason = "expired"
-                self._close_context_sync(current)
+                self._close_context_sync(current, cache_key=cache_key)
                 self._sessions.pop(cache_key, None)
             else:
                 metadata_mismatch = self._metadata_mismatch(current.metadata, metadata)
                 state_mismatch = self._state_mismatch(current.state, state)
                 if metadata_mismatch or state_mismatch:
                     rotation_reason = metadata_mismatch or state_mismatch
-                    self._close_context_sync(current)
+                    self._close_context_sync(current, cache_key=cache_key)
                     self._sessions.pop(cache_key, None)
                 else:
                     self._apply_runtime_refresh(current, state)
@@ -238,10 +239,29 @@ class SessionManager:
         for key in doomed:
             ctx = self._sessions.pop(key, None)
             if ctx is not None:
-                self._close_context_sync(ctx)
+                self._close_context_sync(ctx, cache_key=key)
 
     def invalidate(self, session_key: str, backend_name: str | None = None, mode: str | None = None) -> None:
         self.destroy(session_key, backend_name=backend_name, mode=mode)
+
+    async def wait_for_release(self, session_key: str | None, mode: str, backend_name: str | None = None) -> None:
+        if not session_key:
+            return
+        cache_key = self._cache_key(session_key, mode, backend_name)
+        pending = self._pending_closes.get(cache_key)
+        if pending is None:
+            return
+        try:
+            await asyncio.shield(pending)
+        finally:
+            if pending.done() and self._pending_closes.get(cache_key) is pending:
+                self._pending_closes.pop(cache_key, None)
+
+    def owns(self, ctx: SessionContext) -> bool:
+        if not ctx.session_key:
+            return True
+        cache_key = self._cache_key(ctx.session_key, ctx.mode, ctx.backend_name)
+        return self._sessions.get(cache_key) is ctx
 
     def list_sessions(self) -> list[dict[str, Any]]:
         rows: list[dict[str, Any]] = []
@@ -361,21 +381,68 @@ class SessionManager:
             suppress(site="web_access/sessions:extract_storage_state", exc=exc, fallback=None)
         return None
 
-    def _close_context_sync(self, ctx: SessionContext) -> None:
+    @staticmethod
+    def _is_benign_close_error(exc: BaseException) -> bool:
+        message = str(exc)
+        return "Connection closed while reading from the driver" in message
+
+    @classmethod
+    def _invoke_close(cls, ctx: SessionContext) -> Any | None:
+        try:
+            return ctx.close()
+        except Exception as exc:
+            if cls._is_benign_close_error(exc):
+                return None
+            raise
+
+    @classmethod
+    async def _await_close_result(cls, result: Any) -> None:
+        try:
+            await result
+        except Exception as exc:
+            if cls._is_benign_close_error(exc):
+                return None
+            raise
+
+    def _observe_close_task_result(self, task: asyncio.Task[Any]) -> None:
+        try:
+            task.result()
+        except asyncio.CancelledError:
+            return
+        except Exception as exc:
+            if self._is_benign_close_error(exc):
+                return
+            suppress(site="web_access/sessions:close_task", exc=exc, fallback=None)
+
+    def _close_context_sync(self, ctx: SessionContext, *, cache_key: tuple[str, str, str | None] | None = None) -> None:
         if ctx.preheat_task is not None and not ctx.preheat_task.done():
             ctx.preheat_task.cancel()
-        result = ctx.close()
+        result = self._invoke_close(ctx)
         if inspect.isawaitable(result):
+            wrapped = self._await_close_result(result)
             try:
-                asyncio.get_running_loop().create_task(result)
+                loop = asyncio.get_running_loop()
             except RuntimeError:
-                asyncio.run(result)
+                asyncio.run(wrapped)
+            else:
+                task = loop.create_task(wrapped)
+                if cache_key is not None:
+                    self._pending_closes[cache_key] = task
+
+                def _cleanup(done_task: asyncio.Task[Any], *, key: tuple[str, str, str | None] | None = cache_key) -> None:
+                    try:
+                        self._observe_close_task_result(done_task)
+                    finally:
+                        if key is not None and self._pending_closes.get(key) is done_task:
+                            self._pending_closes.pop(key, None)
+
+                task.add_done_callback(_cleanup)
 
     async def close_all(self) -> None:
         for ctx in list(self._sessions.values()):
             if ctx.preheat_task is not None and not ctx.preheat_task.done():
                 ctx.preheat_task.cancel()
-            result = ctx.close()
+            result = self._invoke_close(ctx)
             if inspect.isawaitable(result):
-                await result
+                await self._await_close_result(result)
         self._sessions.clear()

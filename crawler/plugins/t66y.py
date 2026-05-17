@@ -10,6 +10,7 @@ from crawler.models.types import Candidate, Item
 from crawler.pipeline.detail_trace import record_detail_fetch_attempt
 from crawler.utils.anti_bot import extract_magnets
 from crawler.utils.host_rate_limiter import HostRateLimiter, HostRatePolicy
+from crawler.utils.page_signals import has_t66y_positive_signal
 from web_access.models import PageRequest
 from web_access.service import get_or_create_page_service
 
@@ -35,6 +36,7 @@ class T66yPlugin:
 
     name = "t66y"
     prefer_queue = "http"
+    _ACCESS_BLOCKER_STATES = {"challenge", "cf_hard_challenge", "circuit_open", "transport_error", "login", "login_wall"}
 
     def __init__(self, ctx: dict[str, Any]):
         self._ctx = ctx
@@ -71,15 +73,54 @@ class T66yPlugin:
             "高清中文字幕": "26",
         }
 
+    @staticmethod
+    def _first_blocker_token(fetch_meta: dict[str, Any]) -> str:
+        success = fetch_meta.get("success") is True
+        blocker = str(fetch_meta.get("blocker") or fetch_meta.get("page_state") or "").strip()
+        if success and (not blocker or blocker == "success"):
+            return ""
+        if blocker and blocker != "success":
+            return blocker
+        for token in fetch_meta.get("failure_reasons_in_chain") or []:
+            text = str(token or "").strip()
+            if text and text != "success":
+                return text
+        for token in fetch_meta.get("signals") or []:
+            text = str(token or "").strip()
+            if text and text != "success":
+                return text
+        return ""
+
+    def _raise_access_blocker(
+        self,
+        *,
+        stage: str,
+        fetch_meta: dict[str, Any],
+        html: str,
+        readable: bool,
+    ) -> None:
+        blocker = self._first_blocker_token(fetch_meta)
+        if not blocker or blocker == "success":
+            return
+        explicit_failure = fetch_meta.get("success") is False
+        if readable and not explicit_failure and blocker not in self._ACCESS_BLOCKER_STATES:
+            return
+        raise RuntimeError(
+            f"t66y {stage} 访问未达到可解析状态："
+            f"blocker={blocker}, html_len={len(html or '')}, status={fetch_meta.get('status')}。"
+            "这不是普通缺 magnet，请先处理访问层 blocker。"
+        )
+
     async def _get_html(self, url: str, *, referer: str | None = None) -> str:
         await self.limiter.wait_url(url)
         service = get_or_create_page_service(self._ctx if isinstance(self._ctx, dict) else {})
         session_key = f"{self.name}:{(urlparse(url).hostname or '').strip().lower() or 'site'}"
+        purpose = self._purpose_for_url(url)
         snapshot = await service.open(
             PageRequest(
                 source=self.name,
                 url=url,
-                purpose="detail" if ("read.php" in url or "htm_data" in url) else "list",
+                purpose=purpose,
                 referer=referer,
                 session_key=session_key,
                 wait_selector="body",
@@ -113,6 +154,17 @@ class T66yPlugin:
         match = re.search(r"/(\d+)\.html(?:$|[?#])", str(url or "")) or re.search(r"[?&]tid=(\d+)", str(url or ""))
         return match.group(1) if match else ""
 
+    def _purpose_for_url(self, url: str) -> str:
+        parsed = urlparse(str(url or ""))
+        host = (parsed.hostname or "").strip().lower()
+        base_host = (urlparse(self.base_url).hostname or "").strip().lower()
+        path = (parsed.path or "").strip().lower()
+        if host and base_host and host != base_host and not host.endswith(f".{base_host}"):
+            return "page"
+        if "read.php" in path or "htm_data" in path:
+            return "detail"
+        return "list"
+
     def _extract_title(self, html: str) -> str:
         try:
             _require_bs4()
@@ -122,6 +174,90 @@ class T66yPlugin:
         except Exception:
             return ""
         return ""
+
+    def _detail_block(self, html: str):
+        try:
+            _require_bs4()
+            soup = BeautifulSoup(html, "html.parser")
+            return soup.select_one("div#conttpc") or soup.select_one("div.tpc_content") or soup.select_one("div#read_tpc") or soup.select_one("body")
+        except Exception:
+            return None
+
+    def _extract_content_text(self, html: str, *, fallback_title: str = "") -> str:
+        block = self._detail_block(html)
+        if block is None:
+            text = re.sub(r"(?is)<br\s*/?>", "\n", str(html or ""))
+            text = re.sub(r"(?is)<[^>]+>", " ", text)
+        else:
+            text = block.get_text("\n", strip=True)
+        for magnet in extract_magnets(text):
+            text = text.replace(magnet, "\n")
+        lines: list[str] = []
+        seen: set[str] = set()
+        normalized_title = str(fallback_title or "").strip()
+        for chunk in re.split(r"[\r\n]+", text):
+            line = re.sub(r"\s+", " ", str(chunk or "")).strip()
+            if not line:
+                continue
+            if normalized_title and line == normalized_title:
+                continue
+            if line.startswith("查看完整版本") or line.startswith("Powered by") or line.startswith("Discuz!") or line.startswith("© "):
+                continue
+            if line in {"页:", "[1]"}:
+                continue
+            if line in seen:
+                continue
+            seen.add(line)
+            lines.append(line)
+        return "\n".join(lines)
+
+    def _extract_images(self, html: str) -> list[str]:
+        block = self._detail_block(html)
+        if block is None:
+            return []
+        urls: list[str] = []
+        seen: set[str] = set()
+        for img in block.select("img"):
+            raw = str(img.get("ess-data") or img.get("src") or "").strip()
+            if not raw or "adblo_ck.jpg" in raw:
+                continue
+            url = self._normalize_link(raw)
+            if not url or url in seen:
+                continue
+            seen.add(url)
+            urls.append(url)
+        return urls
+
+    def _build_summary(self, content: str, *, title: str = "") -> str:
+        lines = [line.strip() for line in str(content or "").splitlines() if line.strip()]
+        if not lines:
+            return ""
+
+        normalized_title = str(title or "").strip()
+        meta_prefixes = (
+            "【影片名稱】：",
+            "【出演女優】：",
+            "【影片格式】：",
+            "【影片大小】：",
+            "【影片時間】：",
+            "【是否有碼】：",
+            "【種子期限】：",
+            "【影片預覽】：",
+        )
+        story_line = next(
+            (line for line in lines if line != normalized_title and not any(line.startswith(prefix) for prefix in meta_prefixes)),
+            "",
+        )
+        if story_line:
+            return story_line[:200].rstrip() + ("..." if len(story_line) > 200 else "")
+
+        meta_lines = [line for line in lines if line != normalized_title and any(line.startswith(prefix) for prefix in meta_prefixes)]
+        if meta_lines:
+            summary = " · ".join(meta_lines[:3])
+            return summary[:200].rstrip() + ("..." if len(summary) > 200 else "")
+
+        summary = lines[0]
+        return summary[:200].rstrip() + ("..." if len(summary) > 200 else "")
 
     def _extract_list_links(self, html: str) -> list[str]:
         return [entry["url"] for entry in self._extract_list_entries(html)]
@@ -255,6 +391,7 @@ class T66yPlugin:
         if not rmdown_link:
             return ""
         page_html = await self._get_html(rmdown_link, referer=referer)
+        page_meta = dict(self._last_fetch_meta)
         if trace_ctx is not None:
             record_detail_fetch_attempt(
                 trace_ctx,
@@ -265,14 +402,21 @@ class T66yPlugin:
                 fetch_url=rmdown_link,
                 html=page_html,
                 magnets=extract_magnets(page_html),
-                fetch_meta=dict(self._last_fetch_meta),
+                fetch_meta=page_meta,
             )
+        self._raise_access_blocker(
+            stage="rmdown_page",
+            fetch_meta=page_meta,
+            html=page_html,
+            readable=bool(page_html.strip()),
+        )
         ref, reff = self._parse_rmdown_inputs(page_html)
         if not ref or not reff:
             return ""
         url = f"https://rmdown.com/download.php?action=magnet&ref={ref}&reff={reff}"
         magnet_html = await self._get_html(url, referer=rmdown_link)
         mags = extract_magnets(magnet_html)
+        magnet_meta = dict(self._last_fetch_meta)
         if trace_ctx is not None:
             record_detail_fetch_attempt(
                 trace_ctx,
@@ -283,20 +427,40 @@ class T66yPlugin:
                 fetch_url=url,
                 html=magnet_html,
                 magnets=mags,
-                fetch_meta=dict(self._last_fetch_meta),
+                fetch_meta=magnet_meta,
             )
+        self._raise_access_blocker(
+            stage="rmdown_magnet",
+            fetch_meta=magnet_meta,
+            html=magnet_html,
+            readable=bool(mags) or bool(magnet_html.strip()),
+        )
         return mags[0] if mags else ""
 
-    async def _discover_from_list(self, list_url: str, day: str) -> list[Candidate]:
+    async def _discover_from_list(self, list_url: str, day: str, *, section: str = "") -> list[Candidate]:
         html = await self._get_html(list_url, referer=self.base_url + "/index.php")
+        meta = dict(self._last_fetch_meta)
+        entries: list[dict[str, str]] = []
+        self._raise_access_blocker(
+            stage="列表页",
+            fetch_meta=meta,
+            html=html,
+            readable=has_t66y_positive_signal(html, purpose="list"),
+        )
         if not html:
-            return []
+            return entries
 
         entries = self._extract_list_entries_for_day(html, day)
         if not entries:
             # Keep compatibility when date parsing is unavailable.
             entries = self._extract_list_entries(html) if not re.match(r"^\d{4}-\d{2}-\d{2}$", str(day or "").strip()) else []
         if not entries:
+            self._raise_access_blocker(
+                stage="列表页",
+                fetch_meta=meta,
+                html=html,
+                readable=has_t66y_positive_signal(html, purpose="list"),
+            )
             return []
 
         cands: list[Candidate] = []
@@ -311,6 +475,7 @@ class T66yPlugin:
                     meta={
                         "title": title,
                         "publish_date": day,
+                        "section": section,
                         "cover_url": "",
                         "fetch_url": u,
                         "source_tid": tid,
@@ -323,32 +488,51 @@ class T66yPlugin:
                 break
         return cands
 
-    async def _discover_direct(self, day: str) -> list[Candidate]:
+    async def _discover_direct(self, day: str, *, section: str = "") -> list[Candidate]:
         try:
             _require_bs4()
         except Exception:
             return []
 
-        list_url = f"{self.base_url}{self.list_path}"
-        cands = await self._discover_from_list(list_url, day)
+        target_fid = str(self.section_map.get(section) or "").strip() if section else ""
+        list_url = f"{self.base_url}{self.list_path}" + (f"?fid={target_fid}" if target_fid else "")
+        blocker_errors: list[str] = []
+        saw_non_blocked_fid_attempt = False
+        cands = []
+        try:
+            cands = await self._discover_from_list(list_url, day, section=section)
+        except RuntimeError as exc:
+            blocker_errors.append(str(exc))
+        else:
+            if target_fid:
+                saw_non_blocked_fid_attempt = True
         if cands:
             return cands
 
         # Fallback: scan explicit fids derived from section mapping
-        for fid in self.section_map.values():
+        fid_pairs = [(section, target_fid)] if target_fid else list(self.section_map.items())
+        for sec_name, fid in fid_pairs:
             url = f"{self.base_url}{self.list_path}?fid={fid}"
-            cands = await self._discover_from_list(url, day)
+            try:
+                cands = await self._discover_from_list(url, day, section=sec_name)
+            except RuntimeError as exc:
+                blocker_errors.append(str(exc))
+                continue
+            saw_non_blocked_fid_attempt = True
             if cands:
                 return cands
+        if blocker_errors and not saw_non_blocked_fid_attempt:
+            raise RuntimeError(blocker_errors[-1])
         return []
 
     async def discover(self, ctx: dict) -> list[Candidate]:
         job = ctx.get("job")
         params = getattr(job, "params", {}) if job else {}
         day = str(params.get("date") or "").strip()
+        section = str(params.get("section") or "").strip()
         if not day:
             return []
-        return await self._discover_direct(day)
+        return await self._discover_direct(day, section=section)
 
     async def fetch_detail(self, ctx: dict, cand: Candidate) -> Item:
         m = cand.meta or {}
@@ -356,6 +540,7 @@ class T66yPlugin:
         html = ""
         if detail_url:
             html = await self._get_html(detail_url, referer=self.base_url + "/index.php")
+        detail_meta = dict(self._last_fetch_meta)
         external_id = self._extract_tid(detail_url) or str(cand.external_id or "")
         detail_mags = extract_magnets(html)
         record_detail_fetch_attempt(
@@ -367,7 +552,13 @@ class T66yPlugin:
             fetch_url=detail_url,
             html=html,
             magnets=detail_mags,
-            fetch_meta=dict(self._last_fetch_meta),
+            fetch_meta=detail_meta,
+        )
+        self._raise_access_blocker(
+            stage="详情页",
+            fetch_meta=detail_meta,
+            html=html,
+            readable=bool(detail_mags) or has_t66y_positive_signal(html, purpose="detail"),
         )
 
         magnet = str(m.get("magnet") or "").strip()
@@ -383,10 +574,18 @@ class T66yPlugin:
                     detail_url=detail_url,
                 )
             )
+        if not magnet:
+            raise RuntimeError(f"t66y 详情页未解析到 magnet：html_len={len(html or '')}, status={detail_meta.get('status')}。")
 
         title = str(m.get("title") or "").strip()
         if not title:
             title = self._extract_title(html)
+
+        content = self._extract_content_text(html, fallback_title=title)
+        summary = self._build_summary(content, title=title)
+        images = self._extract_images(html)
+        cover_url = str(m.get("cover_url") or "").strip() or (images[0] if images else "")
+        preview_urls = images[1:] if images and cover_url == images[0] else [url for url in images if url != cover_url]
 
         return Item(
             source=self.name,
@@ -395,7 +594,11 @@ class T66yPlugin:
             publish_date=str(m.get("publish_date") or "") or None,
             detail_url=detail_url,
             magnet=magnet,
-            cover_url=str(m.get("cover_url") or ""),
+            section=str(m.get("section") or ""),
+            cover_url=cover_url,
+            preview_urls=preview_urls,
+            summary=summary,
+            content=content,
             raw={
                 **(m or {}),
                 "fetch_url": str(m.get("fetch_url") or detail_url),

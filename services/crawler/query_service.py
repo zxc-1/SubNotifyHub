@@ -12,9 +12,6 @@ from services.crawler.item_query_handlers import (
     ItemsQueryError,
 )
 from services.crawler.item_query_handlers import (
-    _parse_preview_images as _item_parse_preview_images,
-)
-from services.crawler.item_query_handlers import (
     build_items_response as _build_items_response,
 )
 from services.crawler.item_query_handlers import (
@@ -22,6 +19,9 @@ from services.crawler.item_query_handlers import (
 )
 from services.crawler.item_query_handlers import (
     parse_items_query as _parse_items_query,
+)
+from services.crawler.item_query_handlers import (
+    pick_cover_url as _pick_cover_url,
 )
 from services.crawler.item_query_handlers import (
     query_items_page as _query_items_page,
@@ -127,6 +127,7 @@ class CrawlerQueryService:
                 a.publish_date           AS publish_time,
                 a.magnet                 AS magnet,
                 a.preview_images         AS preview_images,
+                a.cover_url              AS cover_url,
                 a.detail_url             AS detail_url,
                 a.size                   AS size,
                 a.section                AS section,
@@ -145,7 +146,7 @@ class CrawlerQueryService:
             return self.context.resp_err("NOT_FOUND", "item_not_found")
 
         out = dict(row)
-        cover_url, preview_urls = _item_parse_preview_images(out.get("preview_images"))
+        cover_url, preview_urls = _pick_cover_url(out.get("cover_url"), out.get("preview_images"))
         out["cover_url"] = cover_url
         out["preview_urls"] = preview_urls
 

@@ -23,7 +23,7 @@ export function renderCounts(tasks) {
     }).length;
     const healthy = tasks.filter(t => {
         const status = taskStatus(t);
-        return t.enabled && status === 'success';
+        return t.enabled && ['success', 'ready'].includes(status);
     }).length;
     const idle    = tasks.filter(t => {
         const status = taskStatus(t);

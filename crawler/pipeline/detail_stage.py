@@ -11,6 +11,26 @@ from crawler.pipeline.discover_stage import DiscoverJobContext
 biz = get_biz_logger(__name__)
 
 
+def _observability_warning(
+    *,
+    site: str,
+    reason: str,
+    exc: Exception,
+    external_id: str | None = None,
+    status: str | None = None,
+) -> dict[str, str]:
+    warning = {
+        "site": site,
+        "reason": reason,
+        "error": str(exc)[:300],
+    }
+    if str(external_id or "").strip():
+        warning["external_id"] = str(external_id or "").strip()
+    if str(status or "").strip():
+        warning["status"] = str(status or "").strip()
+    return warning
+
+
 async def _enqueue_context_job(
     context: DiscoverJobContext,
     *,
@@ -35,6 +55,15 @@ async def _handle_missing_magnet_enqueue_failure(
             last_error=str(exc),
         )
     except Exception as mark_exc:
+        state.observability_warnings.append(
+            _observability_warning(
+                site="crawler/run_job:mark_discovered_failed",
+                reason="mark_discovered_failed_failed",
+                exc=mark_exc,
+                external_id=str(pending.get("external_id") or ""),
+                status="failed",
+            )
+        )
         suppress(site="crawler/run_job:mark_discovered_failed", exc=mark_exc, logger=biz, fallback=None)
 
     try:
@@ -46,6 +75,15 @@ async def _handle_missing_magnet_enqueue_failure(
         )
         state.detail_enqueued += 1
     except Exception as fallback_exc:
+        state.observability_warnings.append(
+            _observability_warning(
+                site="crawler/run_job:enqueue_detail_fallback",
+                reason="enqueue_detail_fallback_failed",
+                exc=fallback_exc,
+                external_id=str(pending.get("external_id") or ""),
+                status="detail_retry",
+            )
+        )
         suppress(site="crawler/run_job:enqueue_detail_fallback", exc=fallback_exc, logger=biz, fallback=None)
 
     biz.warn(

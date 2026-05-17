@@ -6,7 +6,7 @@ from urllib.parse import urlparse
 import pytest
 
 from web_access.models import PageRequest, PageSnapshot
-from web_access.service import GatewayService
+from web_access.service import SHARED_SESSION_MANAGER, GatewayService, get_or_create_page_service
 
 
 def _snapshot(url: str, *, ok: bool = True, status: int | None = 200, error: str | None = None) -> PageSnapshot:
@@ -109,3 +109,60 @@ async def test_open_many_isolates_single_request_exception() -> None:
     assert failed[0]["url"] == bad
     assert failed[0]["status"] is None
     assert failed[0]["page_state"] == "error"
+
+
+def test_gateway_service_uses_shared_session_manager_by_default() -> None:
+    first = GatewayService()
+    second = GatewayService()
+
+    assert first.gateway.session_manager is second.gateway.session_manager
+
+
+def test_get_or_create_page_service_shares_session_manager_across_distinct_contexts() -> None:
+    ctx_a: dict[str, object] = {"network_timeout_s": 25}
+    ctx_b: dict[str, object] = {"network_timeout_s": 25}
+
+    service_a = get_or_create_page_service(ctx_a)
+    service_b = get_or_create_page_service(ctx_b)
+
+    assert service_a is not service_b
+    assert service_a.gateway is not service_b.gateway
+    assert service_a.gateway.session_manager is service_b.gateway.session_manager
+
+
+@pytest.mark.asyncio
+async def test_closing_one_shared_gateway_service_does_not_clear_global_sessions() -> None:
+    first = GatewayService()
+    second = GatewayService()
+    session_key = "unit-shared-session-close"
+
+    SHARED_SESSION_MANAGER.destroy(session_key)
+    first.gateway.session_manager.get(session_key=session_key, mode="http")
+
+    matching_before = [row for row in SHARED_SESSION_MANAGER.list_sessions() if row["session_key"] == session_key]
+    assert len(matching_before) == 1
+
+    await first.close()
+
+    matching_after = [row for row in SHARED_SESSION_MANAGER.list_sessions() if row["session_key"] == session_key]
+    assert len(matching_after) == 1
+    assert second.gateway.session_manager is SHARED_SESSION_MANAGER
+
+    SHARED_SESSION_MANAGER.destroy(session_key)
+
+
+@pytest.mark.asyncio
+async def test_closing_shared_gateway_service_with_clear_sessions_clears_global_sessions() -> None:
+    service = GatewayService()
+    session_key = "unit-shared-session-clear"
+
+    SHARED_SESSION_MANAGER.destroy(session_key)
+    service.gateway.session_manager.get(session_key=session_key, mode="http")
+
+    matching_before = [row for row in SHARED_SESSION_MANAGER.list_sessions() if row["session_key"] == session_key]
+    assert len(matching_before) == 1
+
+    await service.close(clear_sessions=True)
+
+    matching_after = [row for row in SHARED_SESSION_MANAGER.list_sessions() if row["session_key"] == session_key]
+    assert matching_after == []

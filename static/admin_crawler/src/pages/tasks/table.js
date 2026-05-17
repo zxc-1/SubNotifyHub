@@ -26,7 +26,8 @@ export function createTaskTableController({ openTaskModal, renderHealthSummary }
                 const status = String(task.healthStatus || task.runStatus || '').toLowerCase();
                 if (tableState.filterStatus === 'paused') return !task.enabled;
                 if (tableState.filterStatus === 'failed') return task.enabled && status === 'failed';
-                if (tableState.filterStatus === 'enabled') return task.enabled && status !== 'failed';
+                if (tableState.filterStatus === 'running') return task.enabled && status === 'running';
+                if (tableState.filterStatus === 'healthy') return task.enabled && ['success', 'ready'].includes(status);
                 return true;
             });
         }
@@ -192,7 +193,7 @@ export function createTaskTableController({ openTaskModal, renderHealthSummary }
                     candidate.classList.toggle('active', isActive);
                     candidate.setAttribute('aria-selected', isActive ? 'true' : 'false');
                 });
-                const labelMap = { '': '状态：全部', enabled: '状态：运行中', failed: '状态：最近失败', paused: '状态：已暂停' };
+                const labelMap = { '': '状态：全部', running: '状态：运行中', healthy: '状态：健康', failed: '状态：最近失败', paused: '状态：已暂停' };
                 chip.querySelector('[data-label]').textContent = labelMap[value];
                 chip.classList.toggle('has-value', value !== '');
                 chip.classList.remove('open');

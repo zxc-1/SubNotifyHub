@@ -110,7 +110,7 @@ def test_access_policy_defaults_prefer_uc_and_keep_cloak_fallback() -> None:
     assert policy.allowed_stealth_backends == ("undetected_chromedriver", "cloakbrowser")
 
 
-def test_x1080x_profile_prefers_uc_backend_and_keeps_cloak_fallback() -> None:
+def test_x1080x_profile_prefers_cloak_backend_and_keeps_uc_fallback() -> None:
     resolver = PolicyResolver()
     request = PageRequest(
         source="x1080x",
@@ -121,8 +121,9 @@ def test_x1080x_profile_prefers_uc_backend_and_keeps_cloak_fallback() -> None:
 
     policy = resolver.resolve_policy(request)
 
-    assert policy.stealth_backend == "undetected_chromedriver"
-    assert policy.allowed_stealth_backends == ("undetected_chromedriver", "cloakbrowser")
+    assert policy.stealth_backend == "cloakbrowser"
+    assert policy.allowed_stealth_backends == ("cloakbrowser", "undetected_chromedriver")
     assert policy.stealth_configs["cloakbrowser"]["headless"] is True
     assert policy.stealth_configs["undetected_chromedriver"]["headless"] is False
-    assert resolver.resolve_stealth_backend(request, policy) == "undetected_chromedriver"
+    assert resolver.resolve_stealth_backends(request, policy) == ("cloakbrowser", "undetected_chromedriver")
+    assert resolver.resolve_stealth_backend(request, policy) == "cloakbrowser"

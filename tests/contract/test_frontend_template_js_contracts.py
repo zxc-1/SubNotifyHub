@@ -691,11 +691,11 @@ def test_admin_crawler_task_status_frontend_uses_shared_status_fallback_contract
 
     assert "status === 'running'" in dashboard_js
     assert "status === 'failed'" in dashboard_js
-    assert "status === 'success'" in dashboard_js
+    assert "['success', 'ready'].includes(status)" in dashboard_js
 
     assert "status === 'running'" in hero_status_js
     assert "status === 'failed'" in hero_status_js
-    assert "status === 'success'" in hero_status_js
+    assert "['success', 'ready'].includes(status)" in hero_status_js
     assert "lastOk" not in hero_status_js.split("renderCounts", 1)[1].split("// 渲染节奏轴", 1)[0]
 
 
@@ -825,7 +825,7 @@ def test_admin_crawler_task_modal_exposes_page_limit_control() -> None:
 
 
 @pytest.mark.contract
-def test_admin_crawler_task_modal_new_task_uses_default_source_page_limit() -> None:
+def test_admin_crawler_task_modal_new_task_uses_runtime_default_source_page_limit() -> None:
     modal_js = _transpile_esm_for_eval(_read_text(_active_js_path("admin_crawler/src/pages/tasks/modal.js")))
 
     script = f"""
@@ -883,12 +883,13 @@ const state = {{
   currentKeywords: [],
   tasks: [],
   meta: {{
-    defaults: {{ source: 'sehuatang', page_limit: 17 }},
+    defaults: {{ source: 'x1080x', page_limit: 13 }},
     sources: [
       {{ id: 'sehuatang', label: '色花堂', default_page_limit: 17, max_page_limit: 200, supports_page_limit: true }},
       {{ id: 't66y', label: 'T66Y', default_page_limit: 1, max_page_limit: 1, supports_page_limit: false }},
+      {{ id: 'x1080x', label: 'x1080x', default_page_limit: 13, max_page_limit: 200, supports_page_limit: true }},
     ],
-    sections_by_source: {{ sehuatang: ['Z区'], t66y: ['B区'] }},
+    sections_by_source: {{ sehuatang: ['Z区'], t66y: ['B区'], x1080x: ['中文字幕'] }},
   }},
 }};
 const Tasks = {{}};
@@ -896,6 +897,11 @@ const toast = () => {{}};
 const openModal = () => {{}};
 const closeModal = () => {{}};
 const renderCounts = () => {{}};
+const SOURCE_MAP = [
+  {{ id: 'sehuatang', label: '色花堂' }},
+  {{ id: 't66y', label: 't66y' }},
+  {{ id: 'x1080x', label: 'x1080x' }},
+];
 
 Object.defineProperty(elements['#taskSources'], 'innerHTML', {{
   get() {{ return this._html || ''; }},
@@ -928,9 +934,25 @@ console.log(JSON.stringify({{
 
     result = _run_node_json(script)
     assert result == {
-        "checkedSources": ["sehuatang"],
-        "pageLimit": "17",
+        "checkedSources": ["x1080x"],
+        "pageLimit": "13",
         "max": "200",
         "disabled": False,
-        "hint": "色花堂 默认 17 页，最多 200 页。",
+        "hint": "x1080x 默认 13 页，最多 200 页。",
     }
+
+
+@pytest.mark.contract
+def test_admin_crawler_task_modal_sections_render_source_labels() -> None:
+    modal_js = _read_text(_active_js_path("admin_crawler/src/pages/tasks/modal.js"))
+    assert "sourceLabel(" in modal_js
+    assert "SOURCE_MAP" in modal_js
+
+
+@pytest.mark.contract
+def test_admin_crawler_task_status_filters_include_running_and_paused_contract() -> None:
+    table_js = _read_text(_active_js_path("admin_crawler/src/pages/tasks/table.js"))
+    assert 'data-value="running"' not in table_js
+    assert "tableState.filterStatus === 'enabled'" not in table_js
+    assert "tableState.filterStatus === 'running'" in table_js
+    assert "tableState.filterStatus === 'healthy'" in table_js

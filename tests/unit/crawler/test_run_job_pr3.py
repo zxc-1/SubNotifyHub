@@ -298,3 +298,87 @@ async def test_schedule_detail_jobs_marks_missing_magnet_failure_via_public_cand
     assert state.detail_enqueued == 1
     assert state.errors == 1
     assert failure_calls == [(context, record, "primary queue boom")]
+
+
+@pytest.mark.asyncio
+async def test_schedule_detail_jobs_records_observability_warning_when_failure_mark_and_fallback_both_fail(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from crawler.pipeline import candidate_stage, detail_stage
+
+    enqueue_calls: list[dict[str, Any]] = []
+
+    async def _enqueue_job(**kwargs: Any) -> None:
+        enqueue_calls.append(dict(kwargs))
+        if kwargs["queue"] == "http":
+            raise RuntimeError("primary queue boom")
+        raise RuntimeError("fallback queue boom")
+
+    async def _mark_discovered_candidate_failed(
+        context: run_job_module.DiscoverJobContext,
+        record: dict[str, Any],
+        *,
+        last_error: str,
+    ) -> None:
+        del context, record, last_error
+        raise RuntimeError("mark failed boom")
+
+    context = run_job_module.DiscoverJobContext(
+        pool=object(),
+        job=CrawlJob(id="job-3", queue="http", source="demo", kind="discover", params={"section": "精品"}),
+        ctx={},
+        plugin=object(),
+        params={"section": "精品"},
+        discover_mode="stop_tid",
+        scope="section:精品",
+        plugin_ctx={"enqueue_job": _enqueue_job},
+    )
+    record = {
+        "dkey": "demo-101",
+        "detail_url": "https://detail/101",
+        "external_id": "101",
+        "title": "候选 101",
+        "publish_date": None,
+        "source": "demo",
+        "section": "精品",
+        "category": None,
+        "preview_images": None,
+        "fetch_meta": {"from": "discover"},
+        "meta_clean": {"fetch_url": "https://fetch/101"},
+    }
+    state = run_job_module.DiscoverJobState(
+        pending_detail_jobs=[
+            {
+                "reason": "missing_magnet",
+                "queue": "http",
+                "fallback_queue": "browser",
+                "params": {"candidate": {"external_id": "101"}},
+                "external_id": "101",
+                "record": record,
+            }
+        ]
+    )
+
+    monkeypatch.setattr(candidate_stage, "mark_discovered_candidate_failed", _mark_discovered_candidate_failed)
+
+    await detail_stage.schedule_detail_jobs(context, state)
+
+    assert [call["queue"] for call in enqueue_calls] == ["http", "browser"]
+    assert state.detail_enqueued == 0
+    assert state.errors == 1
+    assert state.observability_warnings == [
+        {
+            "site": "crawler/run_job:mark_discovered_failed",
+            "reason": "mark_discovered_failed_failed",
+            "error": "mark failed boom",
+            "external_id": "101",
+            "status": "failed",
+        },
+        {
+            "site": "crawler/run_job:enqueue_detail_fallback",
+            "reason": "enqueue_detail_fallback_failed",
+            "error": "fallback queue boom",
+            "external_id": "101",
+            "status": "detail_retry",
+        },
+    ]

@@ -35,12 +35,266 @@ class PageGateway:
     ) -> None:
         self.base_ctx = base_ctx or {}
         self.policy_resolver = policy_resolver or PolicyResolver()
+        self._owns_session_manager = session_manager is None
         self.session_manager = session_manager or SessionManager()
         self.detector = detector or Detector()
         self.executor_manager = executor_manager or ExecutorManager(base_ctx=self.base_ctx, detector=self.detector)
         self.cache = cache or SnapshotCache()
         self.health_tracker = health_tracker or ModeHealthTracker()
         self.metrics = metrics or GatewayMetrics()
+
+    def _record_cache_hit(self, *, policy: AccessPolicy, host: str, request: PageRequest, snapshot: PageSnapshot, cache_scope: str) -> PageSnapshot:
+        snapshot.metadata.setdefault("cache_hit", True)
+        snapshot.metadata.setdefault("policy_name", policy.name)
+        snapshot.metadata.setdefault("cache_scope", cache_scope)
+        self.metrics.record(
+            source=request.source,
+            host=host,
+            policy_name=policy.name,
+            snapshot=snapshot,
+            cache_hit=True,
+        )
+        return snapshot
+
+    def _circuit_open_snapshot(self, *, request: PageRequest, mode: str, backend_name: str | None) -> PageSnapshot:
+        return PageSnapshot(
+            ok=False,
+            url=request.url,
+            final_url=request.url,
+            mode=mode,
+            status=None,
+            html=None,
+            text=None,
+            title=None,
+            metadata={"transport_ok": False, "stealth_backend": backend_name},
+            errors=["circuit_open"],
+            page_state=PAGE_STATE_CIRCUIT_OPEN,
+        )
+
+    def _build_attempt_request(self, request: PageRequest, *, mode: str, backend_name: str | None) -> PageRequest:
+        return replace(
+            request,
+            force_mode=mode,
+            stealth_backend=backend_name if mode == STEALTH_MODE else request.stealth_backend,
+        )
+
+    def _session_state(
+        self,
+        *,
+        request: PageRequest,
+        policy: AccessPolicy,
+        controls: dict[str, object],
+        mode: str,
+        backend_name: str | None,
+    ) -> tuple[dict[str, object], dict[str, object]]:
+        session_state: dict[str, object] = {
+            "runtime_ctx": dict(self.base_ctx),
+            "timeout_s": max(1, int(round(float(request.timeout_ms or policy.timeout_ms or 15000) / 1000.0))),
+            "preheat_enabled": bool(controls["preheat_enabled"]),
+            "preheat_interval_s": float(controls["preheat_interval_s"]),
+        }
+        session_metadata: dict[str, object] = {
+            "source": request.source,
+            "purpose": request.purpose,
+        }
+        if mode == STEALTH_MODE and backend_name:
+            profile = build_stealth_profile(
+                request=request,
+                policy=policy,
+                base_ctx=self.base_ctx,
+                backend_name=backend_name,
+            )
+            session_state.update(
+                {
+                    "profile_fingerprint": profile["profile_fingerprint"],
+                    "profile_dir": profile["profile_dir"],
+                    "locale": profile["locale"],
+                    "timezone": profile["timezone_id"],
+                    "proxy": profile["proxy"],
+                    "user_agent": profile["user_agent"],
+                    "viewport": profile["viewport_key"],
+                    "stealth_backend": profile["stealth_backend"],
+                    "browser_type": profile["browser_type"],
+                    "stealth_profile": dict(profile["config_overrides"]),
+                }
+            )
+            session_metadata["proxy"] = profile["proxy"]
+        return session_state, session_metadata
+
+    async def _open_with_session(
+        self,
+        *,
+        request: PageRequest,
+        policy: AccessPolicy,
+        controls: dict[str, object],
+        mode: str,
+        backend_name: str | None,
+    ) -> tuple[PageSnapshot, SessionContext | None, PageRequest]:
+        session_key = request.session_key if policy.use_session else None
+        while True:
+            if session_key:
+                await self.session_manager.wait_for_release(session_key, mode, backend_name=backend_name)
+            session_state, session_metadata = self._session_state(
+                request=request,
+                policy=policy,
+                controls=controls,
+                mode=mode,
+                backend_name=backend_name,
+            )
+            session_ctx = self.session_manager.get(
+                session_key=session_key,
+                mode=mode,
+                backend_name=backend_name,
+                metadata=session_metadata,
+                state=session_state,
+                ttl_minutes=max(0, int(float(controls["session_ttl_s"]) / 60.0)),
+            )
+            if session_key and session_ctx.last_transition == "rotated":
+                await self.session_manager.wait_for_release(session_key, mode, backend_name=backend_name)
+            runtime_ctx = session_ctx.state.get("runtime_ctx")
+            if isinstance(runtime_ctx, dict):
+                runtime_ctx.update(dict(self.base_ctx))
+            attempt_request = self._build_attempt_request(request, mode=mode, backend_name=backend_name)
+            try:
+                async with session_ctx.lock:
+                    if session_key and not self.session_manager.owns(session_ctx):
+                        continue
+                    snapshot = await self.executor_manager.run(
+                        mode=mode,
+                        request=attempt_request,
+                        session_ctx=session_ctx,
+                        policy=policy,
+                    )
+            except Exception as exc:
+                snapshot = PageSnapshot(
+                    ok=False,
+                    url=attempt_request.url,
+                    final_url=attempt_request.url,
+                    mode=mode,
+                    status=None,
+                    html=None,
+                    text=None,
+                    title=None,
+                    metadata={
+                        "transport_ok": False,
+                        "stealth_backend": backend_name,
+                        **dict(getattr(exc, "metadata", None) or {}),
+                    },
+                    errors=[str(exc)],
+                )
+                error_code = getattr(exc, "error_code", None)
+                if error_code:
+                    snapshot.metadata.setdefault("error_code", error_code)
+            return snapshot, session_ctx, attempt_request
+
+    def _handle_session_result(self, *, snapshot: PageSnapshot, session_ctx: SessionContext | None) -> None:
+        if session_ctx is None:
+            return
+        if snapshot.ok:
+            session_ctx.mark_success()
+            return
+        if session_ctx.session_key and snapshot.page_state in {"login", "challenge", "cf_hard_challenge"}:
+            if not self._should_preserve_session(snapshot):
+                self.session_manager.invalidate(
+                    session_ctx.session_key,
+                    backend_name=session_ctx.backend_name,
+                    mode=session_ctx.mode,
+                )
+            return
+        if session_ctx.session_key and snapshot.page_state in {"executor_error", "transport_error", "timeout"}:
+            self.session_manager.invalidate(
+                session_ctx.session_key,
+                backend_name=session_ctx.backend_name,
+                mode=session_ctx.mode,
+            )
+
+    def _annotate_snapshot(
+        self,
+        *,
+        snapshot: PageSnapshot,
+        policy: AccessPolicy,
+        requested_mode: str,
+        attempt_index: int,
+        backend_index: int,
+        backend_chain: tuple[str | None, ...],
+        backend_name: str | None,
+        elapsed_ms: float,
+        last_session_ctx: SessionContext | None,
+    ) -> None:
+        snapshot.metadata.setdefault("timing_total_ms", elapsed_ms)
+        snapshot.metadata.setdefault("policy_name", policy.name)
+        snapshot.metadata.setdefault("requested_mode", requested_mode)
+        snapshot.metadata.setdefault("attempt_index", attempt_index)
+        snapshot.metadata.setdefault("backend_attempt_index", backend_index)
+        snapshot.metadata.setdefault("stealth_backend", backend_name)
+        snapshot.metadata.setdefault("stealth_backend_chain", list(backend_chain))
+        if last_session_ctx is not None:
+            snapshot.metadata.setdefault("session_transition", last_session_ctx.last_transition)
+            snapshot.metadata.setdefault("profile_fingerprint", last_session_ctx.state.get("profile_fingerprint"))
+
+    def _record_attempt_result(
+        self,
+        *,
+        snapshot: PageSnapshot,
+        request: PageRequest,
+        host: str,
+        mode: str,
+        backend_name: str | None,
+        next_mode: str | None,
+        elapsed_ms: float,
+        policy: AccessPolicy,
+    ) -> None:
+        if snapshot.page_state != PAGE_STATE_CIRCUIT_OPEN:
+            self.health_tracker.record_result(
+                host=host,
+                mode=mode,
+                backend_name=backend_name,
+                ok=snapshot.ok,
+                threshold=policy.circuit_breaker_threshold,
+                cooldown_sec=policy.circuit_breaker_cooldown_sec,
+                failure_reason=snapshot.page_state,
+            )
+        log_event(
+            "web_access.attempt",
+            url=request.url,
+            source=request.source,
+            mode=mode,
+            next_mode=next_mode,
+            status=snapshot.status,
+            page_state=snapshot.page_state,
+            ok=snapshot.ok,
+            elapsed_ms=elapsed_ms,
+        )
+
+    def _finalize_snapshot_chain(self, *, snapshot: PageSnapshot, snapshots: list[PageSnapshot]) -> None:
+        snapshot.metadata.setdefault(
+            "challenge_seen_in_chain",
+            any(item.page_state in {"challenge", "cf_hard_challenge"} for item in snapshots),
+        )
+        snapshot.metadata.setdefault(
+            "failure_reasons_in_chain",
+            [item.page_state for item in snapshots if item.page_state not in {PAGE_STATE_SUCCESS}],
+        )
+
+    def _record_metrics(
+        self,
+        *,
+        request: PageRequest,
+        host: str,
+        policy: AccessPolicy,
+        snapshot: PageSnapshot,
+        snapshots: list[PageSnapshot],
+        last_session_ctx: SessionContext | None,
+    ) -> None:
+        self.metrics.record(
+            source=request.source,
+            host=host,
+            policy_name=policy.name,
+            snapshot=snapshot,
+            fallback_depth=max(0, len(snapshots) - 1),
+            session_reused=bool(last_session_ctx.reused) if last_session_ctx is not None else False,
+            session_refresh=bool(last_session_ctx and last_session_ctx.last_transition in {"rotated", "refreshed"}),
+        )
 
     async def open(self, request: PageRequest) -> PageSnapshot:
         policy = self.policy_resolver.resolve_policy(request)
@@ -52,17 +306,13 @@ class PageGateway:
         if normalized_request.allow_cache:
             cached = self.cache.get(normalized_request, scope=cache_scope)
             if cached is not None:
-                cached.metadata.setdefault("cache_hit", True)
-                cached.metadata.setdefault("policy_name", policy.name)
-                cached.metadata.setdefault("cache_scope", cache_scope)
-                self.metrics.record(
-                    source=normalized_request.source,
+                return self._record_cache_hit(
+                    policy=policy,
                     host=host,
-                    policy_name=policy.name,
+                    request=normalized_request,
                     snapshot=cached,
-                    cache_hit=True,
+                    cache_scope=cache_scope,
                 )
-                return cached
 
         requested_mode = normalized_request.force_mode or "auto"
         snapshots: list[PageSnapshot] = []
@@ -77,163 +327,53 @@ class PageGateway:
             for backend_index, backend_name in enumerate(backend_chain, start=1):
                 started_at = time.perf_counter()
                 if self.health_tracker.should_skip(host, mode, backend_name):
-                    snapshot = PageSnapshot(
-                        ok=False,
-                        url=normalized_request.url,
-                        final_url=normalized_request.url,
-                        mode=mode,
-                        status=None,
-                        html=None,
-                        text=None,
-                        title=None,
-                        metadata={"transport_ok": False, "stealth_backend": backend_name},
-                        errors=["circuit_open"],
-                        page_state=PAGE_STATE_CIRCUIT_OPEN,
-                    )
+                    snapshot = self._circuit_open_snapshot(request=normalized_request, mode=mode, backend_name=backend_name)
                     session_ctx = None
-                    attempt_request = replace(
-                        normalized_request,
-                        force_mode=mode,
-                        stealth_backend=backend_name if mode == STEALTH_MODE else normalized_request.stealth_backend,
-                    )
+                    attempt_request = self._build_attempt_request(normalized_request, mode=mode, backend_name=backend_name)
                 else:
-                    session_key = normalized_request.session_key if policy.use_session else None
-                    session_state: dict[str, object] = {
-                        "runtime_ctx": dict(self.base_ctx),
-                        "timeout_s": max(1, int(round(float(normalized_request.timeout_ms or policy.timeout_ms or 15000) / 1000.0))),
-                        "preheat_enabled": bool(controls["preheat_enabled"]),
-                        "preheat_interval_s": float(controls["preheat_interval_s"]),
-                    }
-                    session_metadata: dict[str, object] = {
-                        "source": normalized_request.source,
-                        "purpose": normalized_request.purpose,
-                    }
-                    if mode == STEALTH_MODE and backend_name:
-                        profile = build_stealth_profile(
-                            request=normalized_request,
-                            policy=policy,
-                            base_ctx=self.base_ctx,
-                            backend_name=backend_name,
-                        )
-                        session_state.update(
-                            {
-                                "profile_fingerprint": profile["profile_fingerprint"],
-                                "profile_dir": profile["profile_dir"],
-                                "locale": profile["locale"],
-                                "timezone": profile["timezone_id"],
-                                "proxy": profile["proxy"],
-                                "user_agent": profile["user_agent"],
-                                "viewport": profile["viewport_key"],
-                                "stealth_backend": profile["stealth_backend"],
-                                "browser_type": profile["browser_type"],
-                                "stealth_profile": dict(profile["config_overrides"]),
-                            }
-                        )
-                        session_metadata["proxy"] = profile["proxy"]
-
-                    session_ctx = self.session_manager.get(
-                        session_key=session_key,
+                    snapshot, session_ctx, attempt_request = await self._open_with_session(
+                        request=normalized_request,
+                        policy=policy,
+                        controls=controls,
                         mode=mode,
                         backend_name=backend_name,
-                        metadata=session_metadata,
-                        state=session_state,
-                        ttl_minutes=max(0, int(float(controls["session_ttl_s"]) / 60.0)),
                     )
-                    runtime_ctx = session_ctx.state.get("runtime_ctx")
-                    if isinstance(runtime_ctx, dict):
-                        runtime_ctx.update(dict(self.base_ctx))
                     last_session_ctx = session_ctx
-                    attempt_request = replace(
-                        normalized_request,
-                        force_mode=mode,
-                        stealth_backend=backend_name if mode == STEALTH_MODE else normalized_request.stealth_backend,
-                    )
-                    try:
-                        async with session_ctx.lock:
-                            snapshot = await self.executor_manager.run(
-                                mode=mode,
-                                request=attempt_request,
-                                session_ctx=session_ctx,
-                                policy=policy,
-                            )
-                    except Exception as exc:
-                        snapshot = PageSnapshot(
-                            ok=False,
-                            url=attempt_request.url,
-                            final_url=attempt_request.url,
-                            mode=mode,
-                            status=None,
-                            html=None,
-                            text=None,
-                            title=None,
-                            metadata={"transport_ok": False, "stealth_backend": backend_name},
-                            errors=[str(exc)],
-                        )
                     snapshot.page_state = self.detector.classify(snapshot, attempt_request)
                     snapshot.ok = snapshot.page_state == PAGE_STATE_SUCCESS
-                    if snapshot.ok:
-                        session_ctx.mark_success()
-                    elif session_ctx.session_key and snapshot.page_state in {"login", "challenge", "cf_hard_challenge"}:
-                        if not self._should_preserve_session(snapshot):
-                            self.session_manager.invalidate(
-                                session_ctx.session_key,
-                                backend_name=session_ctx.backend_name,
-                                mode=session_ctx.mode,
-                            )
-                    elif session_ctx.session_key and snapshot.page_state in {"executor_error", "transport_error", "timeout"}:
-                        self.session_manager.invalidate(
-                            session_ctx.session_key,
-                            backend_name=session_ctx.backend_name,
-                            mode=session_ctx.mode,
-                        )
+                    self._handle_session_result(snapshot=snapshot, session_ctx=session_ctx)
 
                 elapsed_ms = round((time.perf_counter() - started_at) * 1000, 3)
-                snapshot.metadata.setdefault("timing_total_ms", elapsed_ms)
-                snapshot.metadata.setdefault("policy_name", policy.name)
-                snapshot.metadata.setdefault("requested_mode", requested_mode)
-                snapshot.metadata.setdefault("attempt_index", attempt_index)
-                snapshot.metadata.setdefault("backend_attempt_index", backend_index)
-                snapshot.metadata.setdefault("stealth_backend", backend_name)
-                snapshot.metadata.setdefault("stealth_backend_chain", list(backend_chain))
-                if last_session_ctx is not None:
-                    snapshot.metadata.setdefault("session_transition", last_session_ctx.last_transition)
-                    snapshot.metadata.setdefault("profile_fingerprint", last_session_ctx.state.get("profile_fingerprint"))
+                self._annotate_snapshot(
+                    snapshot=snapshot,
+                    policy=policy,
+                    requested_mode=requested_mode,
+                    attempt_index=attempt_index,
+                    backend_index=backend_index,
+                    backend_chain=backend_chain,
+                    backend_name=backend_name,
+                    elapsed_ms=elapsed_ms,
+                    last_session_ctx=last_session_ctx,
+                )
                 next_mode = self.detector.should_fallback(snapshot, normalized_request, policy)
                 snapshot.metadata.setdefault("fallback_reason", self.detector.fallback_reason(snapshot.page_state))
                 snapshots.append(snapshot)
-                self.health_tracker.record_result(
+                self._record_attempt_result(
+                    snapshot=snapshot,
+                    request=normalized_request,
                     host=host,
                     mode=mode,
                     backend_name=backend_name,
-                    ok=snapshot.ok,
-                    threshold=policy.circuit_breaker_threshold,
-                    cooldown_sec=policy.circuit_breaker_cooldown_sec,
-                    failure_reason=snapshot.page_state,
-                )
-                log_event(
-                    "web_access.attempt",
-                    url=normalized_request.url,
-                    source=normalized_request.source,
-                    mode=mode,
                     next_mode=next_mode,
-                    status=snapshot.status,
-                    page_state=snapshot.page_state,
-                    ok=snapshot.ok,
                     elapsed_ms=elapsed_ms,
+                    policy=policy,
                 )
                 if self._should_try_next_backend(mode=mode, snapshot=snapshot, backend_index=backend_index, backend_chain=backend_chain):
                     continue
 
                 is_final_attempt = attempt_index >= len(mode_chain)
                 if next_mode is None or next_mode == mode or is_final_attempt:
-                    snapshot.metadata.setdefault(
-                        "challenge_seen_in_chain",
-                        any(item.page_state in {"challenge", "cf_hard_challenge"} for item in snapshots),
-                    )
-                    snapshot.metadata.setdefault(
-                        "failure_reasons_in_chain",
-                        [item.page_state for item in snapshots if item.page_state not in {PAGE_STATE_SUCCESS}],
-                    )
+                    self._finalize_snapshot_chain(snapshot=snapshot, snapshots=snapshots)
                     if snapshot.ok:
                         self._cache_if_needed(normalized_request, policy, snapshot)
                         if last_session_ctx is not None and mode == STEALTH_MODE:
@@ -243,35 +383,26 @@ class PageGateway:
                                 policy=policy,
                                 mode=mode,
                             )
-                    self.metrics.record(
-                        source=normalized_request.source,
+                    self._record_metrics(
+                        request=normalized_request,
                         host=host,
-                        policy_name=policy.name,
+                        policy=policy,
                         snapshot=snapshot,
-                        fallback_depth=max(0, len(snapshots) - 1),
-                        session_reused=bool(last_session_ctx.reused) if last_session_ctx is not None else False,
-                        session_refresh=bool(last_session_ctx and last_session_ctx.last_transition in {"rotated", "refreshed"}),
+                        snapshots=snapshots,
+                        last_session_ctx=last_session_ctx,
                     )
                     return snapshot
                 break
 
         final_snapshot = snapshots[-1]
-        final_snapshot.metadata.setdefault(
-            "challenge_seen_in_chain",
-            any(item.page_state in {"challenge", "cf_hard_challenge"} for item in snapshots),
-        )
-        final_snapshot.metadata.setdefault(
-            "failure_reasons_in_chain",
-            [item.page_state for item in snapshots if item.page_state not in {PAGE_STATE_SUCCESS}],
-        )
-        self.metrics.record(
-            source=normalized_request.source,
+        self._finalize_snapshot_chain(snapshot=final_snapshot, snapshots=snapshots)
+        self._record_metrics(
+            request=normalized_request,
             host=host,
-            policy_name=policy.name,
+            policy=policy,
             snapshot=final_snapshot,
-            fallback_depth=max(0, len(snapshots) - 1),
-            session_reused=bool(last_session_ctx.reused) if last_session_ctx is not None else False,
-            session_refresh=bool(last_session_ctx and last_session_ctx.last_transition in {"rotated", "refreshed"}),
+            snapshots=snapshots,
+            last_session_ctx=last_session_ctx,
         )
         return final_snapshot
 
@@ -324,8 +455,9 @@ class PageGateway:
     def list_domain_governance(self) -> list[dict[str, object]]:
         return self.policy_resolver.list_domain_rules()
 
-    async def shutdown(self) -> None:
-        await self.session_manager.close_all()
+    async def shutdown(self, *, clear_sessions: bool = False) -> None:
+        if self._owns_session_manager or clear_sessions:
+            await self.session_manager.close_all()
 
     def _resolve_backend_chain(self, request: PageRequest, policy: AccessPolicy, mode: str) -> tuple[str | None, ...]:
         if mode != STEALTH_MODE:
@@ -341,7 +473,7 @@ class PageGateway:
     def _should_try_next_backend(*, mode: str, snapshot: PageSnapshot, backend_index: int, backend_chain: tuple[str | None, ...]) -> bool:
         if mode != STEALTH_MODE or backend_index >= len(backend_chain):
             return False
-        return snapshot.page_state not in {PAGE_STATE_SUCCESS, "login", "consent", "cf_hard_challenge", PAGE_STATE_CIRCUIT_OPEN}
+        return snapshot.page_state not in {PAGE_STATE_SUCCESS, "login", "consent", "cf_hard_challenge"}
 
     def _apply_policy_defaults(self, request: PageRequest, policy: AccessPolicy) -> PageRequest:
         runtime_hints = self.policy_resolver.resolve_runtime_hints(request, policy)

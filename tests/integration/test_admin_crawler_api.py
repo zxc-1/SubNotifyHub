@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import json
 from datetime import datetime, timezone
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
@@ -44,6 +45,9 @@ class StubUsecase:
 
     async def items(self, **kwargs: Any) -> Any:
         return self._record("items", **kwargs)
+
+    async def item_detail(self, *, item_id: int | str) -> Any:
+        return self._record("item_detail", item_id=item_id)
 
     async def deliver_item(self, *, item_id: int | str, body: dict[str, Any]) -> Any:
         return self._record("deliver_item", item_id=item_id, body=body)
@@ -316,6 +320,160 @@ def test_list_posters_field_set(client: TestClient, stub_uc: StubUsecase) -> Non
     assert poster["link"] == "https://example.com/t/100123"
     assert any(t in poster["tags"] for t in ("亚洲无码", "4K", "中字"))
     assert isinstance(poster["ts"], int) and poster["ts"] > 0
+
+
+def test_poster_detail_normalizes_x1080x_legacy_title_link_and_desc(client: TestClient, stub_uc: StubUsecase) -> None:
+    detail_url = "https://agaghhh.cc/forum.php?mod=viewthread&tid=1031190"
+    archiver_url = "https://agaghhh.cc/forum.php?archiver=1&mod=viewthread&tid=1031190"
+    stub_uc._set(
+        "item_detail",
+        {
+            "ok": True,
+            "data": {
+                "id": "1031190",
+                "tid": "1031190",
+                "title": "",
+                "source": "x1080x",
+                "section": "中文字幕",
+                "detail_url": "",
+                "status": "undelivered",
+                "created_at": "2026-05-16 13:14:15",
+                "preview_urls": ["https://img.example/1.jpg"],
+                "delivery_tasks": [],
+                "raw": json.dumps(
+                    {
+                        "summary": "这是第一段简介。",
+                        "content": "这是第一段简介。\n第二段包含更多详情。",
+                        "article_identity": {"canonical_detail_url": detail_url},
+                        "raw": {
+                            "fetch_url": archiver_url,
+                            "archiver_url": archiver_url,
+                            "fetch_meta": {"challenge_title_after": "SSIS-001 真正帖子标题"},
+                        },
+                    },
+                    ensure_ascii=False,
+                ),
+            },
+            "meta": {},
+            "error": None,
+        },
+    )
+
+    resp = client.get("/admin/crawler/api/posters/1031190")
+    assert resp.status_code == 200, resp.text
+    data = _ok_data(resp.json())
+    assert data["title"] == "SSIS-001 真正帖子标题"
+    assert data["link"] == detail_url
+    assert data["desc"] == "这是第一段简介。"
+    assert data["previewUrls"] == ["https://img.example/1.jpg"]
+
+
+def test_list_posters_strips_discuz_archiver_suffix_and_forum_breadcrumb_desc(client: TestClient, stub_uc: StubUsecase) -> None:
+    detail_url = "https://agaghhh.cc/forum.php?mod=viewthread&tid=1032299"
+    stub_uc._set(
+        "items",
+        {
+            "ok": True,
+            "data": {
+                "rows": [
+                    {
+                        "id": "1032299",
+                        "tid": "1032299",
+                        "title": "MIDA-619 [中文字幕](HD1080P) 示例标题 - BT综合区论坛 - Powered by Discuz! Archiver",
+                        "source": "x1080x",
+                        "section": "中文字幕",
+                        "cover_url": "https://img.example/cover.jpg",
+                        "detail_url": detail_url,
+                        "status": "undelivered",
+                        "created_at": "2026-05-16 12:34:56",
+                        "raw": {
+                            "summary": "论坛 ›",
+                            "content": (
+                                "论坛\n›\nBT综合区\n› MIDA-619 [中文字幕](HD1080P) 示例标题\n"
+                                "发片员\nMIDA-619 [中文字幕](HD1080P) 示例标题\n"
+                                "配信開始日：2026-04-30\n商品発売日：2026-05-04\n収録時間：150分"
+                            ),
+                        },
+                    }
+                ]
+            },
+            "meta": {},
+            "error": None,
+        },
+    )
+
+    resp = client.get("/admin/crawler/api/posters")
+    assert resp.status_code == 200, resp.text
+    poster = _ok_data(resp.json())[0]
+    assert poster["title"] == "MIDA-619 [中文字幕](HD1080P) 示例标题"
+    assert poster["desc"] == "配信開始日：2026-04-30"
+
+
+def test_list_posters_backfills_t66y_desc_from_detail_when_list_row_has_no_raw(client: TestClient, stub_uc: StubUsecase) -> None:
+    detail_url = "https://t66y.com/htm_data/2605/26/7261777.html"
+    stub_uc._set(
+        "items",
+        {
+            "ok": True,
+            "data": {
+                "rows": [
+                    {
+                        "id": "7261777",
+                        "tid": "7261777",
+                        "title": "[MP4/1.29G] [中文字幕] HMN-788 被住在垃圾屋裡的隱居不潔 香水純",
+                        "source": "t66y",
+                        "section": "高清中文字幕",
+                        "cover_url": "https://qpic.ws/images/demo.jpg",
+                        "detail_url": detail_url,
+                        "status": "undelivered",
+                        "created_at": "2026-05-17 00:00:00",
+                    }
+                ]
+            },
+            "meta": {},
+            "error": None,
+        },
+    )
+    stub_uc._set(
+        "item_detail",
+        {
+            "ok": True,
+            "data": {
+                "id": "7261777",
+                "tid": "7261777",
+                "title": "[MP4/1.29G] [中文字幕] HMN-788 被住在垃圾屋裡的隱居不潔 香水純",
+                "source": "t66y",
+                "section": "高清中文字幕",
+                "cover_url": "https://qpic.ws/images/demo.jpg",
+                "detail_url": detail_url,
+                "status": "undelivered",
+                "created_at": "2026-05-17 00:00:00",
+                "raw": json.dumps(
+                    {
+                        "summary": "【格式類型】：MP4",
+                        "content": "【影片名稱】：HMN-788\n【格式類型】：MP4\n【影片大小】：1.29G",
+                    },
+                    ensure_ascii=False,
+                ),
+            },
+            "meta": {},
+            "error": None,
+        },
+    )
+
+    resp = client.get("/admin/crawler/api/posters")
+    assert resp.status_code == 200, resp.text
+    poster = _ok_data(resp.json())[0]
+    assert poster["desc"] == "【格式類型】：MP4"
+
+
+def test_wall_modal_link_guard_keeps_original_post_action_stable() -> None:
+    wall_js = Path("static/admin_crawler/src/pages/wall.js").read_text(encoding="utf-8")
+
+    assert "removeAttribute('href')" in wall_js
+    assert "setAttribute('aria-disabled'" in wall_js
+    assert "$('#modalLink').href = p.link;" not in wall_js
+    assert "$('#modalLink').href = p.link || '#';" not in wall_js
 
 
 def test_cover_endpoint_is_served_by_official_api(client: TestClient, stub_uc: StubUsecase, tmp_path: Any) -> None:

@@ -22,7 +22,11 @@ class StealthExecutor:
                 policy=policy,
             )
         except Exception as exc:
-            raise ExecutorFailedError(f"Stealth executor failed for {request.url}: {exc}") from exc
+            raise ExecutorFailedError(
+                f"Stealth executor failed for {request.url}: {exc}",
+                metadata=getattr(exc, "metadata", None),
+                error_code=getattr(exc, "error_code", None),
+            ) from exc
         return PageSnapshot(
             ok=False,
             url=request.url,

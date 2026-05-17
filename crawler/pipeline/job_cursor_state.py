@@ -56,19 +56,25 @@ def build_discover_cursor_snapshot(
 ) -> dict[str, Any]:
     snapshot: dict[str, Any] = {"source": job.source, "stage": stage}
     if context is not None:
-        snapshot["discover_mode"] = context.discover_mode
-        if context.scope:
-            snapshot["scope"] = context.scope
+        discover_mode = str(getattr(context, "discover_mode", "") or "").strip()
+        scope = str(getattr(context, "scope", "") or "").strip()
+        if not discover_mode:
+            _, discover_mode, default_scope = resolve_discover_cursor_inputs(job)
+            scope = scope or default_scope
+        snapshot["discover_mode"] = discover_mode
+        if scope:
+            snapshot["scope"] = scope
     else:
         _, discover_mode, scope = resolve_discover_cursor_inputs(job)
         snapshot["discover_mode"] = discover_mode
         if scope:
             snapshot["scope"] = scope
 
-    if state is not None and state.candidates:
+    candidates = getattr(state, "candidates", None) if state is not None else None
+    if candidates:
         from crawler.pipeline import job_finalize_flow
 
-        last_tid = job_finalize_flow.max_candidate_tid(state.candidates)
+        last_tid = job_finalize_flow.max_candidate_tid(candidates)
         if last_tid > 0:
             snapshot["last_tid"] = last_tid
 

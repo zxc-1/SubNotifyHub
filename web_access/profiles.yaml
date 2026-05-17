@@ -37,8 +37,8 @@ profiles:
     cache_policy: bypass
     cache_scope: request
     cache_failure_ttl_sec: 0
-    stealth_backend: undetected_chromedriver
-    allowed_stealth_backends: [undetected_chromedriver, cloakbrowser]
+    stealth_backend: cloakbrowser
+    allowed_stealth_backends: [cloakbrowser, undetected_chromedriver]
     cloakbrowser:
       headless: true
       wait_until: load

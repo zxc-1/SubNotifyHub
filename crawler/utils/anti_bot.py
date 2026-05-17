@@ -4,6 +4,13 @@ import html as _html
 import re
 
 _DEFAULT_ACCEPT = "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8"
+_CHALLENGE_MARKERS = (
+    "just a moment",
+    "/cdn-cgi/challenge-platform/",
+    "__cf$cv$params",
+)
+_CAPTCHA_MARKERS = ("g-recaptcha", "hcaptcha", "recaptcha")
+_DENY_MARKERS = ("access denied", "permission denied", "request blocked", "blocked due to")
 
 
 def build_browser_headers(*, user_agent: str, referer: str | None = None) -> dict[str, str]:
@@ -20,37 +27,44 @@ def build_browser_headers(*, user_agent: str, referer: str | None = None) -> dic
     return h
 
 
+def _contains_any(text: str, markers: tuple[str, ...]) -> bool:
+    return any(marker in text for marker in markers)
+
+
 def looks_like_challenge(html: str) -> bool:
     if not html:
         return True
     s = html[:30000].lower()
-    # Cloudflare common markers
-    if "just a moment" in s:
-        return True
-    if "attention required" in s and "cloudflare" in s:
-        return True
-    if "cf-chl" in s or "challenge" in s and "cloudflare" in s:
-        return True
-    if "verify you are human" in s or "human verification" in s:
-        return True
-    # Captcha markers
-    if "g-recaptcha" in s or "hcaptcha" in s or "recaptcha" in s:
-        return True
-    # Generic WAF/deny pages
-    if "access denied" in s or "permission denied" in s:
-        return True
-    if "request blocked" in s or "blocked due to" in s:
-        return True
-    # Very short HTML bodies are often error/challenge placeholders
-    if len(s) < 200 and ("<html" in s or "<!doctype" in s):
-        return True
-    return False
+    return any(
+        (
+            _contains_any(s, _CHALLENGE_MARKERS),
+            "attention required" in s and "cloudflare" in s,
+            "cf-chl" in s or ("challenge" in s and "cloudflare" in s),
+            "verify you are human" in s or "human verification" in s,
+            "static/safe/js/" in s and "safeid=" in s and "cdn-cgi/challenge-platform/scripts/jsd/main.js" in s,
+            _contains_any(s, _CAPTCHA_MARKERS),
+            _contains_any(s, _DENY_MARKERS),
+            len(s) < 200 and ("<html" in s or "<!doctype" in s),
+        )
+    )
 
 
 _MAGNET_RE = re.compile(
     r"magnet:\?xt=urn:btih:([A-Za-z0-9]{32,40})(?:[^\s'\"<>]*)",
     re.IGNORECASE,
 )
+_CLOSING_BBCODE_TAIL_RE = re.compile(r"(?:\[/[A-Za-z][A-Za-z0-9]*\])+$")
+
+
+def _strip_unmatched_wrapping_delimiters(uri: str) -> str:
+    cleaned = uri.rstrip(">,.。；;\n\r\t ")
+    while cleaned.endswith("}") and cleaned.count("}") > cleaned.count("{"):
+        cleaned = cleaned[:-1].rstrip()
+    while cleaned.endswith(")") and cleaned.count(")") > cleaned.count("("):
+        cleaned = cleaned[:-1].rstrip()
+    while cleaned.endswith("]") and cleaned.count("]") > cleaned.count("["):
+        cleaned = cleaned[:-1].rstrip()
+    return cleaned
 
 
 def extract_magnets(text: str) -> list[str]:
@@ -64,10 +78,15 @@ def extract_magnets(text: str) -> list[str]:
     t = _html.unescape(text)
     out: list[str] = []
     for m in _MAGNET_RE.finditer(t):
-        # keep full matched magnet URI
+        # keep full matched magnet URI, then strip forum markup that may be
+        # glued to the URI without treating legal []/() in dn= as delimiters.
         full = m.group(0)
-        # Trim trailing punctuation that often sticks in forum posts
-        full = full.rstrip(")]}>,.。；;\n\r\t ")
+        while True:
+            prev = full
+            full = _CLOSING_BBCODE_TAIL_RE.sub("", full).rstrip(">,.。；;\n\r\t ")
+            full = _strip_unmatched_wrapping_delimiters(full)
+            if full == prev:
+                break
         if full and full not in out:
             out.append(full)
     return out

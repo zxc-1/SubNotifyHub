@@ -510,3 +510,38 @@ async def test_crawler_service_start_runs_runtime_migrations(monkeypatch: pytest
     assert pool.migrated is True
     assert getattr(app.state, "crawler_db_pool", None) is pool
     assert created_tasks
+
+
+@pytest.mark.asyncio
+async def test_crawler_service_stop_requests_shared_web_access_session_cleanup() -> None:
+    close_calls: list[bool] = []
+    asset_close_calls: list[bool] = []
+
+    class _FakeWebAccessService:
+        async def close(self, *, clear_sessions: bool = False) -> None:
+            close_calls.append(bool(clear_sessions))
+
+    class _FakeAssetService:
+        async def close(self) -> None:
+            asset_close_calls.append(True)
+
+    class _Pool:
+        def __init__(self) -> None:
+            self.closed = False
+
+        async def close(self) -> None:
+            self.closed = True
+
+    app = FastAPI()
+    app.state.crawler_web_access_service = _FakeWebAccessService()
+    app.state.crawler_asset_service = _FakeAssetService()
+
+    pool = _Pool()
+    service = crawler_service_mod.CrawlerService(app=app, registry=TaskRegistry())
+    service._pool = pool
+
+    await service.stop()
+
+    assert close_calls == [True]
+    assert asset_close_calls == [True]
+    assert pool.closed is True

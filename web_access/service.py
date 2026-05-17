@@ -8,6 +8,7 @@ from urllib.parse import urlparse
 from .asset_service import AssetService
 from .gateway import PageGateway
 from .models import PageRequest, PageSnapshot
+from .sessions import SessionManager
 
 
 @dataclass(slots=True)
@@ -18,7 +19,7 @@ class ServiceRunResult:
 
 class GatewayService:
     def __init__(self, gateway: PageGateway | None = None, *, max_per_host: int = 4) -> None:
-        self.gateway = gateway or PageGateway()
+        self.gateway = gateway or PageGateway(session_manager=SHARED_SESSION_MANAGER)
         self.max_per_host = max_per_host
 
     async def open(self, request: PageRequest) -> PageSnapshot:
@@ -84,11 +85,13 @@ class GatewayService:
             "sessions": self.gateway.list_sessions(),
         }
 
-    async def close(self) -> None:
-        await self.gateway.shutdown()
+    async def close(self, *, clear_sessions: bool = False) -> None:
+        await self.gateway.shutdown(clear_sessions=clear_sessions)
 
 
-page_service = GatewayService(PageGateway())
+SHARED_SESSION_MANAGER = SessionManager()
+
+page_service = GatewayService(PageGateway(session_manager=SHARED_SESSION_MANAGER))
 asset_service = AssetService(page_gateway=page_service.gateway)
 
 
@@ -96,6 +99,6 @@ def get_or_create_page_service(ctx: dict[str, Any]) -> GatewayService:
     current = ctx.get("web_access_service")
     if isinstance(current, GatewayService):
         return current
-    service = GatewayService(PageGateway(base_ctx=ctx))
+    service = GatewayService(PageGateway(base_ctx=ctx, session_manager=SHARED_SESSION_MANAGER))
     ctx["web_access_service"] = service
     return service

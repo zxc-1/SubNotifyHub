@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+import asyncio
 from datetime import datetime, timedelta, timezone
+
+import pytest
 
 from web_access.sessions import SessionManager
 
@@ -159,3 +162,39 @@ def test_session_manager_marks_expired_context_as_rotated() -> None:
     assert second is not first
     assert second.last_transition == "rotated"
     assert second.rotation_reason == "expired"
+
+
+@pytest.mark.asyncio
+async def test_session_manager_close_all_ignores_benign_driver_disconnect_close_error() -> None:
+    manager = SessionManager()
+
+    async def _close() -> None:
+        raise RuntimeError("BrowserContext.close: Connection closed while reading from the driver")
+
+    def factory():
+        return {"label": "main"}, _close
+
+    manager.get("main", "stealth", factory, backend_name="cloakbrowser")
+
+    await manager.close_all()
+
+    assert manager.list_sessions() == []
+
+
+@pytest.mark.asyncio
+async def test_session_manager_wait_for_release_ignores_benign_driver_disconnect_close_error() -> None:
+    manager = SessionManager()
+
+    async def _close() -> None:
+        await asyncio.sleep(0)
+        raise RuntimeError("BrowserContext.close: Connection closed while reading from the driver")
+
+    def factory():
+        return {"label": "main"}, _close
+
+    manager.get("main", "stealth", factory, backend_name="cloakbrowser")
+
+    manager.destroy("main", backend_name="cloakbrowser", mode="stealth")
+    await manager.wait_for_release("main", "stealth", backend_name="cloakbrowser")
+
+    assert manager.list_sessions() == []

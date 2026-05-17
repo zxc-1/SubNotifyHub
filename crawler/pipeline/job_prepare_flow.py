@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from core.logging import get_biz_logger
@@ -11,6 +11,14 @@ from crawler.pipeline import detail_trace, job_persist_flow
 from crawler.plugins import get_plugins
 
 biz = get_biz_logger(__name__)
+
+
+def _observability_warning(*, site: str, reason: str, exc: Exception) -> dict[str, str]:
+    return {
+        "site": site,
+        "reason": reason,
+        "error": str(exc)[:300],
+    }
 
 
 @dataclass(slots=True)
@@ -29,6 +37,7 @@ class DetailJobContext:
     title: str
     publish_date: Any
     website: str | None
+    observability_warnings: list[dict[str, str]] = field(default_factory=list)
 
 
 async def prepare_detail_job(pool: SQLitePool, job: CrawlJob, ctx: dict[str, Any]) -> DetailJobContext | dict[str, Any]:
@@ -66,9 +75,17 @@ async def prepare_detail_job(pool: SQLitePool, job: CrawlJob, ctx: dict[str, Any
         **kwargs,
     )
 
+    observability_warnings: list[dict[str, str]] = []
     try:
         await job_persist_flow.ensure_discovered_table(pool)
     except Exception as exc:
+        observability_warnings.append(
+            _observability_warning(
+                site="crawler/detail_job:ensure_discovered_table",
+                reason="ensure_discovered_table_failed",
+                exc=exc,
+            )
+        )
         suppress(site="crawler/detail_job:ensure_discovered_table", exc=exc, logger=biz, fallback=None)
 
     candidate_meta = candidate.meta or {}
@@ -101,4 +118,5 @@ async def prepare_detail_job(pool: SQLitePool, job: CrawlJob, ctx: dict[str, Any
         title=title,
         publish_date=publish_date,
         website=website,
+        observability_warnings=observability_warnings,
     )

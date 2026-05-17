@@ -7,12 +7,16 @@ from typing import Any
 
 import pytest
 
+from crawler.db.sqlite import create_sqlite_pool, run_ddl
 from services.crawler import admin_runtime_snapshot as crawler_admin_runtime_snapshot
 from services.crawler import usecases as crawler_usecases
 from services.crawler.handler_context import CrawlerHandlerContext
 from services.crawler.item_query_handlers import map_item_row, parse_items_query
 from services.crawler.plan_service import CrawlerPlanService
 from services.crawler.query_service import CrawlerQueryService
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+DDL_PATH = REPO_ROOT / "crawler" / "db" / "ddl_sqlite.sql"
 
 
 def test_crawler_usecases_no_longer_owns_runtime_snapshot_helpers() -> None:
@@ -124,6 +128,22 @@ def test_map_item_row_prefers_first_cover_candidate_when_available() -> None:
     )
 
     assert row["cover_url"] == "https://www.hxmmdd.com/pics/off/demo.jpg"
+
+
+def test_map_item_row_prefers_explicit_cover_url_over_preview_images() -> None:
+    assert callable(map_item_row)
+
+    row = map_item_row(
+        {
+            "id": "104",
+            "cover_url": "https://www.hxmmdd.com/pics/off/explicit.jpg",
+            "preview_images": '["https://imgfor80.me/images/demo_s.jpg"]',
+            "delivered": 0,
+            "failed": 0,
+        }
+    )
+
+    assert row["cover_url"] == "https://www.hxmmdd.com/pics/off/explicit.jpg"
 
 
 def _build_query_service(*, request: Any, parse_item_id=lambda value: int(value), delivery_tasks_table_exists=None) -> CrawlerQueryService:
@@ -430,6 +450,7 @@ async def test_query_service_meta_returns_pure_source_metadata(monkeypatch: pyte
         query_service,
         "load_crawler_config",
         lambda: SimpleNamespace(
+            sources=("x1080x", "sehuatang"),
             sehuatang_sections=("Z区", "A区"),
             sehuatang_page_limit=15,
             sehuatang_discover_mode="by_date",
@@ -448,12 +469,123 @@ async def test_query_service_meta_returns_pure_source_metadata(monkeypatch: pyte
     assert [source["id"] for source in data["sources"]] == ["sehuatang", "t66y", "x1080x"]
     assert data["sections_by_source"]["sehuatang"] == ["Z区", "A区"]
     assert data["sections_by_source"]["t66y"] == ["B区", "A区"]
-    assert data["defaults"]["source"] == "sehuatang"
-    assert data["defaults"]["page_limit"] == 15
+    assert data["defaults"]["source"] == "x1080x"
+    assert data["defaults"]["page_limit"] == 12
     by_source = {source["id"]: source for source in data["sources"]}
     assert by_source["sehuatang"]["max_page_limit"] == 200
     assert by_source["x1080x"]["max_page_limit"] == 200
     assert by_source["t66y"]["supports_page_limit"] is False
+
+
+@pytest.mark.asyncio
+async def test_query_service_items_accepts_cursor_without_keyerror() -> None:
+    calls: list[tuple[str, tuple[Any, ...]]] = []
+
+    class _Pool:
+        async def fetchall(self, sql: str, *args: Any) -> list[dict[str, Any]]:
+            calls.append((sql, args))
+            return []
+
+    request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace()))
+    service = _build_query_service(request=request)
+
+    async def _get_pool(_request: Any) -> _Pool:
+        return _Pool()
+
+    object.__setattr__(service.context, "get_pool", _get_pool)
+
+    resp = await service.items(cursor="2026-05-01T00:00:00+00:00|1")
+
+    assert resp["ok"] is True
+    assert resp["error"] is None
+    assert resp["data"] == []
+    assert calls, "expected query to hit pool"
+    sql, args = calls[0]
+    assert "(a.created_at, a.id) < ($1, $2)" in sql
+    assert "LIMIT $3" in sql
+    assert len(args) == 3
+    assert int(args[-1]) == 50
+
+
+@pytest.mark.asyncio
+async def test_query_service_items_keeps_explicit_cover_url_from_sqlite(tmp_path: Path) -> None:
+    pool = await create_sqlite_pool(str(tmp_path / "crawler.db"))
+    await run_ddl(pool, DDL_PATH)
+    await pool.execute(
+        """
+        INSERT INTO public.article
+          (tid, source, title, publish_date, magnet, preview_images, cover_url, detail_url,
+           section, category, created_at, updated_at, sub_type, number)
+        VALUES
+          ($1, $2, $3, $4, $5, $6, $7, $8,
+           $9, $10, now(), now(), $11, $12)
+        """,
+        90001,
+        "x1080x",
+        "Explicit Cover Row",
+        "2026-05-17",
+        "magnet:?xt=urn:btih:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+        '["https://imgfor80.me/images/fallback_s.jpg"]',
+        "https://www.hxmmdd.com/pics/off/explicit-cover.jpg",
+        "https://example.com/detail/90001",
+        "中文字幕",
+        "中文字幕",
+        "movie",
+        "1",
+    )
+
+    request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace()))
+    service = _build_query_service(request=request)
+    _bind_service_pool(service, pool)
+
+    resp = await service.items(source="x1080x")
+
+    assert resp["ok"] is True
+    rows = list(resp["data"] or [])
+    assert rows
+    assert rows[0]["cover_url"] == "https://www.hxmmdd.com/pics/off/explicit-cover.jpg"
+
+    await pool.close()
+
+
+@pytest.mark.asyncio
+async def test_query_service_item_detail_uses_explicit_cover_url_for_preview_gallery(tmp_path: Path) -> None:
+    pool = await create_sqlite_pool(str(tmp_path / "crawler.db"))
+    await run_ddl(pool, DDL_PATH)
+    await pool.execute(
+        """
+        INSERT INTO public.article
+          (tid, source, title, publish_date, magnet, preview_images, cover_url, detail_url,
+           section, category, created_at, updated_at, sub_type, number)
+        VALUES
+          ($1, $2, $3, $4, $5, $6, $7, $8,
+           $9, $10, now(), now(), $11, $12)
+        """,
+        90002,
+        "x1080x",
+        "Explicit Detail Cover",
+        "2026-05-17",
+        "magnet:?xt=urn:btih:ffffffffffffffffffffffffffffffffffffffff",
+        '["https://www.hxmmdd.com/pics/off/explicit-detail.jpg","https://imgfor80.me/images/detail_s.jpg"]',
+        "https://www.hxmmdd.com/pics/off/explicit-detail.jpg",
+        "https://example.com/detail/90002",
+        "中文字幕",
+        "中文字幕",
+        "movie",
+        "2",
+    )
+
+    request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace()))
+    service = _build_query_service(request=request)
+    _bind_service_pool(service, pool)
+
+    resp = await service.item_detail(item_id="1")
+
+    assert resp["ok"] is True
+    assert resp["data"]["cover_url"] == "https://www.hxmmdd.com/pics/off/explicit-detail.jpg"
+    assert resp["data"]["preview_urls"] == ["https://imgfor80.me/images/detail_s.jpg"]
+
+    await pool.close()
 
 
 @pytest.mark.asyncio

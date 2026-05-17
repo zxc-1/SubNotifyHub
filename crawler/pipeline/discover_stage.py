@@ -14,6 +14,14 @@ from crawler.plugins import get_plugins
 biz = get_biz_logger(__name__)
 
 
+def _observability_warning(*, site: str, reason: str, exc: Exception) -> dict[str, str]:
+    return {
+        "site": site,
+        "reason": reason,
+        "error": str(exc)[:300],
+    }
+
+
 @dataclass(slots=True)
 class DiscoverJobContext:
     pool: SQLitePool
@@ -24,6 +32,7 @@ class DiscoverJobContext:
     discover_mode: str
     scope: str
     plugin_ctx: dict[str, Any] = field(default_factory=dict)
+    observability_warnings: list[dict[str, str]] = field(default_factory=list)
 
 
 async def _inject_stop_tid_cursor(
@@ -84,9 +93,17 @@ async def prepare_discover_job(
     params, discover_mode, scope = job_cursor_state.resolve_discover_cursor_inputs(job)
     await _inject_stop_tid_cursor(pool, job, params, discover_mode=discover_mode, scope=scope)
 
+    observability_warnings: list[dict[str, str]] = []
     try:
         await job_persist_flow.ensure_discovered_table(pool)
     except Exception as exc:
+        observability_warnings.append(
+            _observability_warning(
+                site="crawler/run_job:ensure_discovered_table",
+                reason="ensure_discovered_table_failed",
+                exc=exc,
+            )
+        )
         suppress(site="crawler/run_job:ensure_discovered_table", exc=exc, logger=biz, fallback=None)
 
     return DiscoverJobContext(
@@ -98,6 +115,7 @@ async def prepare_discover_job(
         discover_mode=discover_mode,
         scope=scope,
         plugin_ctx=_build_discover_plugin_ctx(pool, job, ctx, params),
+        observability_warnings=observability_warnings,
     )
 
 

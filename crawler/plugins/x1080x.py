@@ -25,6 +25,8 @@ except ModuleNotFoundError:  # pragma: no cover
 
 biz = get_biz_logger(__name__)
 
+_ACCESS_BLOCKER_STATES = {"challenge", "cf_hard_challenge", "circuit_open", "transport_error", "login", "login_wall"}
+
 
 def _require_bs4() -> None:
     if BeautifulSoup is None:
@@ -206,11 +208,46 @@ class X1080xPlugin:
         soup = BeautifulSoup(html, "html.parser")
         base_host = (urlparse(self.base_url).hostname or "").lower()
 
-        links: list[dict[str, str]] = []
-        anchors = soup.select("a.s.xst, a.xst")
-        if not anchors:
-            anchors = soup.find_all("a")
+        def is_sticky_or_notice_anchor(anchor: Any) -> bool:
+            for parent in [anchor, *list(anchor.parents)]:
+                parent_id = str(getattr(parent, "get", lambda _name, _default=None: "")("id", "") or "").lower()
+                if parent_id.startswith(("stickthread_", "separatorline", "announcement_")):
+                    return True
+            return False
 
+        def is_notice_only_fallback_anchor(anchor: Any) -> bool:
+            if normal_rows:
+                return False
+            title_text = anchor.get_text(" ", strip=True)
+            if re.match(r"^\s*\[[^\]]*(公告|防屏蔽|地址|通知)[^\]]*\]", title_text):
+                return True
+            compact_title = re.sub(r"[\s\[\]【】()（）:：!！\-_/|]+", "", title_text)
+            if compact_title in {"防屏蔽", "防屏蔽地址", "地址发布", "地址发布页", "最新地址", "永久地址", "公告", "通知"}:
+                return True
+            if len(compact_title) <= 16 and any(token in compact_title for token in ("防屏蔽", "地址发布", "最新地址", "永久地址")):
+                return True
+            for parent in [anchor, *list(anchor.parents)]:
+                parent_class = " ".join(str(x).lower() for x in (getattr(parent, "get", lambda _name, _default=None: [])("class", []) or []))
+                if any(token in parent_class for token in ("notice", "announcement", "sticky")):
+                    return True
+            return False
+
+        normal_rows = soup.select("tbody[id^='normalthread_'], li[id^='normalthread_']")
+        anchors = [a for row in normal_rows for a in row.select("a.s.xst, a.xst")]
+        if normal_rows and not anchors:
+            anchors = [
+                a
+                for row in normal_rows
+                for a in row.find_all("a")
+                if "viewthread" in self._normalize_link(a.get("href") or "").lower() or "thread-" in self._normalize_link(a.get("href") or "").lower()
+            ]
+        if not normal_rows and not anchors:
+            anchors = soup.select("a.s.xst, a.xst")
+        if not normal_rows and not anchors:
+            anchors = soup.find_all("a")
+        anchors = [a for a in anchors if not is_sticky_or_notice_anchor(a) and not is_notice_only_fallback_anchor(a)]
+
+        links: list[dict[str, str]] = []
         seen: set[str] = set()
         for a in anchors:
             href = self._normalize_link(a.get("href") or "")
@@ -249,13 +286,247 @@ class X1080xPlugin:
         try:
             _require_bs4()
             soup = BeautifulSoup(html, "html.parser")
-            for sel in ["h1", "h2", "title"]:
+            for sel in ["span#thread_subject", "h1", "h2", "title"]:
                 node = soup.select_one(sel)
                 if node and node.get_text(strip=True):
-                    return node.get_text(" ", strip=True)
+                    title = self._normalize_title(node.get_text(" ", strip=True))
+                    if title:
+                        return title
         except Exception:
             return ""
         return ""
+
+    def _normalize_title(self, title: Any) -> str:
+        text = re.sub(r"\s+", " ", str(title or "")).strip()
+        if not text:
+            return ""
+        text = re.sub(r"\s*-\s*BT综合区论坛\s*-\s*Powered by Discuz!\s*Archiver\s*$", "", text, flags=re.IGNORECASE).strip()
+        lowered = text.lower()
+        if "archiver" in lowered and any(token in lowered for token in ("x1080x", "agaghhh")):
+            return ""
+        return text
+
+    def _title_from_fetch_meta(self, fetch_meta: dict[str, Any]) -> str:
+        meta = dict(fetch_meta or {})
+        for key in (
+            "challenge_title_after",
+            "page_title_after",
+            "title_after",
+            "title",
+            "page_title",
+            "challenge_title_before",
+            "page_title_before",
+            "title_before",
+        ):
+            title = self._normalize_title(meta.get(key))
+            if title:
+                return title
+        return ""
+
+    def _pick_title(self, *candidates: Any) -> str:
+        for candidate in candidates:
+            title = self._normalize_title(candidate)
+            if title:
+                return title
+        return ""
+
+    def _clean_content_text(self, text: str, *, title: str = "") -> str:
+        raw = str(text or "")
+        if not raw.strip():
+            return ""
+        raw = raw.replace("\xa0", " ")
+        raw = re.sub(r"(?is)\[img\].*?\[/img\]", "\n", raw)
+        for magnet in extract_magnets(raw):
+            raw = raw.replace(magnet, "\n")
+        raw = re.sub(r"(?:发表于|发布于)\s*[0-9]{4}[-/.][0-9]{1,2}[-/.][0-9]{1,2}(?:\s+\d{1,2}:\d{2})?", " ", raw)
+        lines: list[str] = []
+        seen: set[str] = set()
+        normalized_title = self._normalize_title(title)
+        skip_exact = {"论坛", "›", "发片员", "BT综合区"}
+        for chunk in re.split(r"[\r\n]+", raw):
+            line = re.sub(r"\s+", " ", chunk).strip()
+            if not line:
+                continue
+            if line in skip_exact:
+                continue
+            if line.startswith("论坛 ›") or line.startswith("BT综合区 ›"):
+                continue
+            if line.startswith("› "):
+                line = line[2:].strip()
+            if normalized_title and line == normalized_title:
+                continue
+            if not self._normalize_title(line) and "archiver" in line.lower():
+                continue
+            if line in seen:
+                continue
+            seen.add(line)
+            lines.append(line)
+        return "\n".join(lines)
+
+    def _extract_content_text(self, html: str, *, fallback_title: str = "") -> str:
+        if not html:
+            return ""
+        try:
+            _require_bs4()
+            soup = BeautifulSoup(html, "html.parser")
+            body = (
+                soup.select_one("td[id^='postmessage_']")
+                or soup.select_one("div[id^='postmessage_']")
+                or soup.select_one("td.t_f")
+                or soup.select_one("div.t_f")
+                or soup.select_one("body")
+            )
+            text = body.get_text("\n", strip=True) if body else soup.get_text("\n", strip=True)
+        except Exception:
+            text = re.sub(r"(?is)<br\s*/?>", "\n", html)
+            text = re.sub(r"(?is)<[^>]+>", " ", text)
+        return self._clean_content_text(text, title=fallback_title)
+
+    def _build_summary(self, content: str) -> str:
+        lines = [line.strip() for line in str(content or "").splitlines() if line.strip()]
+        if not lines:
+            return ""
+
+        def is_metadata_line(line: str) -> bool:
+            prefixes = (
+                "配信開始日：",
+                "商品発売日：",
+                "収録時間：",
+                "出演者：",
+                "監督：",
+                "メーカー：",
+                "レーベル：",
+                "ジャンル：",
+                "品番：",
+                "[b][color=red]下載地址",
+                "查看完整版本",
+                "Powered by",
+                "Discuz!",
+                "© ",
+                "页:",
+                "[1]",
+            )
+            return any(line.startswith(prefix) for prefix in prefixes)
+
+        story_line = next((line for line in lines if not is_metadata_line(line)), "")
+        summary = story_line or lines[0]
+        if len(summary) < 30 and len(lines) > 1:
+            next_line = next((line for line in lines[1:] if line != summary), "")
+            if next_line:
+                summary = f"{summary} {next_line}".strip()
+        if len(summary) > 200:
+            summary = summary[:197].rstrip() + "..."
+        return summary
+
+    async def _fetch_archiver_detail(
+        self,
+        ctx: dict,
+        *,
+        tid: str,
+        detail_url: str,
+    ) -> tuple[str, str, dict[str, Any], str, str, str]:
+        archiver_url = self._archiver_url(tid) if tid else ""
+        if not archiver_url:
+            return "", "", {}, "", "", ""
+
+        archiver_html, archiver_fetch_meta = await self._fetch_html_with_meta(
+            ctx,
+            archiver_url,
+            referer=f"{self.base_url}/forum.php",
+        )
+        archiver_title = self._pick_title(
+            self._title_from_fetch_meta(archiver_fetch_meta),
+            self._extract_title(archiver_html),
+        )
+        archiver_content = self._extract_content_text(archiver_html, fallback_title=archiver_title)
+        mags = extract_magnets(archiver_html)
+        record_detail_fetch_attempt(
+            ctx,
+            source=self.name,
+            external_id=tid,
+            detail_url=detail_url,
+            step="archive",
+            fetch_url=archiver_url,
+            html=archiver_html,
+            magnets=mags,
+            fetch_meta=archiver_fetch_meta,
+        )
+        magnet = mags[0] if mags else ""
+        return archiver_url, archiver_html, archiver_fetch_meta, archiver_title, archiver_content, magnet
+
+    async def _fetch_primary_detail(
+        self,
+        ctx: dict,
+        *,
+        tid: str,
+        detail_url: str,
+        candidate_title: str,
+        archiver_title: str,
+        archiver_content: str,
+        magnet: str,
+    ) -> tuple[str, dict[str, Any], str, str, str]:
+        need_detail_fetch = bool(detail_url) and (not magnet or not self._pick_title(candidate_title, archiver_title) or not archiver_content)
+        if not need_detail_fetch or not detail_url:
+            return "", {}, "", "", magnet
+
+        detail_html, detail_fetch_meta = await self._fetch_html_with_meta(
+            ctx,
+            detail_url,
+            referer=f"{self.base_url}/forum.php",
+        )
+        detail_title = self._pick_title(
+            self._extract_title(detail_html),
+            self._title_from_fetch_meta(detail_fetch_meta),
+        )
+        detail_content = self._extract_content_text(
+            detail_html,
+            fallback_title=detail_title or candidate_title or archiver_title,
+        )
+        mags = extract_magnets(detail_html)
+        record_detail_fetch_attempt(
+            ctx,
+            source=self.name,
+            external_id=tid,
+            detail_url=detail_url,
+            step="detail",
+            fetch_url=detail_url,
+            html=detail_html,
+            magnets=mags,
+            fetch_meta=detail_fetch_meta,
+        )
+        if mags:
+            magnet = mags[0]
+        return detail_html, detail_fetch_meta, detail_title, detail_content, magnet
+
+    def _raise_missing_magnet(
+        self,
+        *,
+        archiver_html: str,
+        archiver_fetch_meta: dict[str, Any],
+        detail_html: str,
+        detail_fetch_meta: dict[str, Any],
+    ) -> None:
+        attempt_summaries: list[str] = []
+        access_blockers: list[str] = []
+        readable_attempt_seen = False
+        for step, html_body, meta in (
+            ("archive", archiver_html, archiver_fetch_meta),
+            ("detail", detail_html, detail_fetch_meta),
+        ):
+            if not html_body and not meta:
+                continue
+            blocker = str(meta.get("blocker") or meta.get("page_state") or "").strip()
+            success = bool(meta.get("success"))
+            html_len = len(html_body or "")
+            magnet_count = len(extract_magnets(html_body))
+            attempt_summaries.append(f"{step}:blocker={blocker or 'unknown'},html_len={html_len},magnet_count={magnet_count}")
+            if success and blocker not in _ACCESS_BLOCKER_STATES and html_len > 0:
+                readable_attempt_seen = True
+            if (not success) or blocker in _ACCESS_BLOCKER_STATES:
+                access_blockers.append(blocker or "unknown")
+        if access_blockers and not readable_attempt_seen:
+            raise RuntimeError("x1080x 详情页访问未达到可解析状态：" + ", ".join(attempt_summaries) + "。这不是普通缺 magnet，请先处理访问层 blocker。")
+        raise RuntimeError("x1080x 详情页未解析到 magnet：" + (", ".join(attempt_summaries) or "no fetch attempts") + "。")
 
     def _extract_images(self, html: str) -> list[str]:
         urls: list[str] = []
@@ -287,6 +558,88 @@ class X1080xPlugin:
             return ""
         return _parse_date(m.group(1))
 
+    def _looks_like_notice_only_list_page(self, html: str) -> bool:
+        raw = str(html or "")
+        if not raw.strip():
+            return False
+        lowered = raw.lower()
+        if "normalthread_" in lowered:
+            return False
+        if any(token in lowered for token in ("stickthread_", "announcement_", "separatorline")):
+            return True
+        if not any(token in lowered for token in ("threadlisttableid", "id='threadlist'", 'id="threadlist"')):
+            return False
+        notice_title_markers = ("公告", "防屏蔽", "地址", "通知", "最新地址", "永久地址")
+        thread_links = re.findall(r"(?is)<a\b[^>]+href=['\"][^'\"]*(?:viewthread|thread-)[^'\"]*['\"][^>]*>(.*?)</a>", raw)
+        if not thread_links:
+            return False
+        for title in thread_links:
+            compact_title = re.sub(r"[\s\[\]【】()（）:：!！\-_/|]+", "", re.sub(r"(?is)<[^>]+>", " ", title))
+            if not compact_title:
+                continue
+            if not any(marker in compact_title for marker in notice_title_markers):
+                return False
+        return True
+
+    def _discover_access_blocker(self, fetch_meta: dict[str, Any], *, html: str, threads: list[dict[str, str]]) -> str:
+        meta = dict(fetch_meta or {})
+        blocker = str(meta.get("blocker") or meta.get("page_state") or "").strip()
+        success = bool(meta.get("success"))
+        failure_reasons = [str(x).strip() for x in (meta.get("failure_reasons_in_chain") or []) if str(x).strip()]
+        signals = [str(x).strip() for x in (meta.get("signals") or []) if str(x).strip()]
+
+        if blocker in _ACCESS_BLOCKER_STATES:
+            return blocker
+
+        if threads:
+            return ""
+
+        if not success:
+            if blocker and blocker != "success":
+                return blocker
+            for token in [*failure_reasons, *signals]:
+                if token and token != "success":
+                    return token
+
+        if not html:
+            for token in [blocker, *failure_reasons, *signals]:
+                if token and token != "success":
+                    return token
+
+        if success and html and self._looks_like_notice_only_list_page(html):
+            return "selector_miss"
+
+        return ""
+
+    def _raise_discover_access_blocker(self, *, page: int, url: str, fetch_meta: dict[str, Any], html: str, threads: list[dict[str, str]]) -> None:
+        blocker = self._discover_access_blocker(fetch_meta, html=html, threads=threads)
+        if not blocker:
+            return
+
+        meta = dict(fetch_meta or {})
+        status = meta.get("status")
+        success = bool(meta.get("success"))
+        chain = str(meta.get("chain") or "").strip()
+        failure_reasons = [str(x).strip() for x in (meta.get("failure_reasons_in_chain") or []) if str(x).strip()]
+        signals = [str(x).strip() for x in (meta.get("signals") or []) if str(x).strip()]
+        details = [
+            f"blocker={blocker}",
+            f"page={page}",
+            f"success={success}",
+            f"html_len={len(html or '')}",
+            f"threads={len(threads)}",
+        ]
+        if status is not None:
+            details.append(f"status={status}")
+        if chain:
+            details.append(f"chain={chain}")
+        if failure_reasons:
+            details.append(f"failure_reasons={','.join(failure_reasons)}")
+        if signals:
+            details.append(f"signals={','.join(signals)}")
+        details.append(f"url={url}")
+        raise RuntimeError("x1080x 列表页访问未达到可解析状态：" + ", ".join(details) + "。不要将其静默视为 0 candidates，请先处理访问层 blocker。")
+
     async def discover(self, ctx: dict) -> list[Candidate]:
         if not self.base_url:
             return []
@@ -310,10 +663,11 @@ class X1080xPlugin:
         for page in range(1, page_limit + 1):
             url = self._forum_url(page=page, typeid=typeid)
             html, fetch_meta = await self._fetch_html_with_meta(ctx, url, referer=f"{self.base_url}/forum.php")
+            threads = self._extract_threads(html) if html else []
+            self._raise_discover_access_blocker(page=page, url=url, fetch_meta=fetch_meta, html=html, threads=threads)
             if not html:
                 continue
 
-            threads = self._extract_threads(html)
             if not threads:
                 continue
 
@@ -349,63 +703,50 @@ class X1080xPlugin:
         if not detail_url and tid:
             detail_url = self._detail_url(tid)
 
-        archiver_url = self._archiver_url(tid) if tid else ""
-        archiver_html = ""
-        archiver_fetch_meta: dict[str, Any] = {}
-        if archiver_url:
-            archiver_html, archiver_fetch_meta = await self._fetch_html_with_meta(
-                ctx,
-                archiver_url,
-                referer=f"{self.base_url}/forum.php",
+        candidate_title = self._normalize_title(m.get("title") or "")
+        archiver_url, archiver_html, archiver_fetch_meta, archiver_title, archiver_content, magnet = await self._fetch_archiver_detail(
+            ctx,
+            tid=tid,
+            detail_url=detail_url,
+        )
+        detail_html, detail_fetch_meta, detail_title, detail_content, magnet = await self._fetch_primary_detail(
+            ctx,
+            tid=tid,
+            detail_url=detail_url,
+            candidate_title=candidate_title,
+            archiver_title=archiver_title,
+            archiver_content=archiver_content,
+            magnet=magnet,
+        )
+
+        if not magnet:
+            self._raise_missing_magnet(
+                archiver_html=archiver_html,
+                archiver_fetch_meta=archiver_fetch_meta,
+                detail_html=detail_html,
+                detail_fetch_meta=detail_fetch_meta,
             )
 
-        magnet = ""
-        mags = extract_magnets(archiver_html)
-        if archiver_url:
-            record_detail_fetch_attempt(
-                ctx,
-                source=self.name,
-                external_id=tid,
-                detail_url=detail_url,
-                step="archive",
-                fetch_url=archiver_url,
-                html=archiver_html,
-                magnets=mags,
-                fetch_meta=archiver_fetch_meta,
-            )
-        if mags:
-            magnet = mags[0]
-
-        detail_html = ""
-        detail_fetch_meta: dict[str, Any] = {}
-        if not magnet and detail_url:
-            detail_html, detail_fetch_meta = await self._fetch_html_with_meta(
-                ctx,
-                detail_url,
-                referer=f"{self.base_url}/forum.php",
-            )
-            mags = extract_magnets(detail_html)
-            record_detail_fetch_attempt(
-                ctx,
-                source=self.name,
-                external_id=tid,
-                detail_url=detail_url,
-                step="detail",
-                fetch_url=detail_url,
-                html=detail_html,
-                magnets=mags,
-                fetch_meta=detail_fetch_meta,
-            )
-            if mags:
-                magnet = mags[0]
-
-        title = str(m.get("title") or "").strip()
+        title = self._pick_title(detail_title, candidate_title, archiver_title)
         if not title:
-            title = self._extract_title(archiver_html) or self._extract_title(detail_html)
+            title = self._pick_title(
+                self._extract_title(detail_html),
+                self._title_from_fetch_meta(detail_fetch_meta),
+                self._title_from_fetch_meta(archiver_fetch_meta),
+                self._extract_title(archiver_html),
+            )
 
         publish_date = str(m.get("publish_date") or "").strip()
         if not publish_date:
             publish_date = self._extract_publish_date(archiver_html) or self._extract_publish_date(detail_html)
+
+        content = str(m.get("content") or "").strip()
+        if not content:
+            content = detail_content or archiver_content
+
+        summary = str(m.get("summary") or "").strip()
+        if not summary:
+            summary = self._build_summary(content)
 
         cover_url = str(m.get("cover_url") or "").strip()
         gallery: list[str] = []
@@ -422,6 +763,8 @@ class X1080xPlugin:
             detail_url=detail_url,
             magnet=magnet,
             section=str(m.get("section") or ""),
+            summary=summary,
+            content=content,
             cover_url=cover_url,
             preview_urls=gallery,
             raw={
