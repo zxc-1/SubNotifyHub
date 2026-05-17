@@ -55,4 +55,4 @@ def test_guardrail_manifest_tracks_fail_open_register_contract() -> None:
     assert "tests/contract/test_backend_fail_open_risk_register.py" in targets
 
     truth_sources = guardrail_manifest.GUARDRAIL_TRUTH_SOURCE_SURFACES
-    assert "docs/superpowers/specs/2026-04-30-backend-fail-open-risk-register.md" in truth_sources["active_guardrail_docs_surface"]
+    assert truth_sources["active_guardrail_docs_surface"] == ()

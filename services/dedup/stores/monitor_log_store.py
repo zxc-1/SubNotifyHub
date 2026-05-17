@@ -38,7 +38,7 @@ except ModuleNotFoundError:  # pragma: no cover
 logger = get_biz_logger_adapter(__name__)
 
 # 默认数据库路径
-DEFAULT_DB_PATH = "data/dedup/monitor.db"
+DEFAULT_DB_PATH = str(Path(os.getenv("DEDUP_DATA_DIR", "data/dedup")) / "monitor.db")
 
 # 默认日志保留天数 (与 operation_log 保持一致)
 LOG_RETENTION_DAYS = 30

@@ -28,13 +28,3 @@ data/dedup/templates.json
 .codex-artifacts/*.bundle.lock
 .codex-artifacts/*.tar.gz
 .codex-artifacts/solution-a-rollout-manifest.json
-data/.admin_session_secret
-data/emby_notifier_admin.json
-data/crawler/covers/
-data/crawler/*.db-shm
-data/crawler/*.db-wal
-data/*.db-shm
-data/*.db-wal
-docs/
-data/
-var/debug/

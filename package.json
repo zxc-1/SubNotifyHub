@@ -1,6 +1,7 @@
 {
   "scripts": {
     "clean": "bash scripts/ensure_worktree_venv.sh && PYTHONDONTWRITEBYTECODE=1 .venv/bin/python3.12 -m tools.check_tree_clean --mode transients --fix",
+    "dev:server": "bash scripts/dev_server.sh",
     "test": "bash scripts/ensure_worktree_venv.sh && PYTHONDONTWRITEBYTECODE=1 PYTEST_ADDOPTS='-p no:cacheprovider' PYTHONPATH=. .venv/bin/python3.12 -m pytest",
     "test:clean": "sh -c 'status=0; npm test -- \"$@\" || status=$?; npm run clean; exit $status' --",
     "lint": "bash scripts/ensure_worktree_venv.sh && PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. .venv/bin/python3.12 -m ruff check --no-cache",

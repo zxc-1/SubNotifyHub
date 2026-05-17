@@ -146,14 +146,14 @@ def test_manifest_contract_bundle_stays_out_of_guardrail_targets_module() -> Non
     assert _guardrail_manifest_module().CONTRACT_GUARDRAIL_TESTS
 
 
-def test_classify_changes_promotes_active_docs_only_when_marker_changes() -> None:
+def test_classify_changes_keeps_retired_docs_only_even_when_old_marker_changes() -> None:
     result = guardrail_targets.classify_changes(
         ["docs/GOVERNANCE_LEDGER.md"],
         read_patch=lambda _path: "+## 当前工程门禁分类词表与累积验证\n",
     )
-    assert result["docs_only"] is False
-    assert result["active_guardrail_docs_surface"] is True
-    assert result["guardrail_truth_sources"] is True
+    assert result["docs_only"] is True
+    assert result["active_guardrail_docs_surface"] is False
+    assert result["guardrail_truth_sources"] is False
 
 
 def test_classify_changes_keeps_plain_docs_change_outside_truth_source_surface() -> None:
