@@ -36,3 +36,4 @@ data/crawler/*.db-wal
 data/*.db-shm
 data/*.db-wal
 docs/
+data/
