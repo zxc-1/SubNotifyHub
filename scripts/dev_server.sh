@@ -4,11 +4,17 @@ set -euo pipefail
 ROOT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT_DIR"
 
-bash scripts/ensure_worktree_venv.sh >/dev/null
-
 PY="./.venv/bin/python3.12"
-if [[ ! -x "$PY" ]]; then
-  echo "未找到 repo-local Python 3.12：$PY" >&2
+if [[ "${1:-}" == "--print-env" ]]; then
+  if [[ ! -x "$PY" ]]; then
+    PY="$(command -v python3 || command -v python || true)"
+  fi
+else
+  bash scripts/ensure_worktree_venv.sh >/dev/null
+fi
+
+if [[ -z "${PY:-}" || ! -x "$PY" ]]; then
+  echo "未找到可用 Python：$PY" >&2
   exit 1
 fi
 
