@@ -5,6 +5,8 @@ import os
 from pathlib import Path
 from typing import Any
 
+from core.runtime_env import get_debug_root
+
 from .constants import DEFAULT_POST_CHALLENGE_WAIT_MS, DEFAULT_SETTLE_DELAY_MS
 
 _INTERNAL_STRATEGIES = [
@@ -45,7 +47,7 @@ def resolved_proxy(explicit: str | None = None) -> str | None:
 
 
 def session_profile_dir(session_key: str, backend_name: str) -> str:
-    root = Path(os.getenv("WEB_ACCESS_SESSION_ROOT") or "/tmp/web_access_sessions")
+    root = Path(os.getenv("WEB_ACCESS_SESSION_ROOT") or str(get_debug_root() / "web_access_sessions"))
     digest = hashlib.sha256(session_key.encode("utf-8")).hexdigest()[:16]
     path = root / backend_name / digest
     path.mkdir(parents=True, exist_ok=True)

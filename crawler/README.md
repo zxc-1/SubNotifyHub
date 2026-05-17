@@ -19,6 +19,11 @@ CRAWLER_SOURCES=sehuatang,t66y,x1080x
 
 3) Run worker process (your existing worker entrypoint). The crawler is started only when enabled.
 
+## Local debug data rule
+
+- 正式运行数据继续写 `data/`。
+- 调试 / challenge / baseline / 联调产物一律写 `var/debug/`。
+
 ## How to add a new source
 
 - Copy `crawler/plugins/_template.py` to `crawler/plugins/<source>.py`

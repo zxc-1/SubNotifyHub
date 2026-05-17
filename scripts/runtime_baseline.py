@@ -17,6 +17,8 @@ from urllib.request import Request, urlopen
 
 import yaml
 
+from core.runtime_env import get_debug_baseline_dir
+
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 SOURCE_COMPOSE_FILE = PROJECT_ROOT / "docker-compose.yaml"
 BASELINE_PREFIX = "runtime-single-container-all-"
@@ -60,7 +62,7 @@ def compact_text(text: str, limit: int = 4000) -> str:
 
 def default_report_path() -> Path:
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-    return PROJECT_ROOT / "data" / "baseline" / f"{BASELINE_PREFIX}{stamp}.json"
+    return (get_debug_baseline_dir() / f"{BASELINE_PREFIX}{stamp}.json").resolve()
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -125,7 +127,7 @@ def build_runtime_compose(project_name: str) -> tuple[Path, dict[str, Any]]:
     environment.update(RUNTIME_ENV_OVERRIDES)
     service["environment"] = environment
 
-    media_dir = (PROJECT_ROOT / "data" / "runtime-baseline" / "media").resolve()
+    media_dir = (get_debug_baseline_dir() / "runtime-baseline-media").resolve()
     media_dir.mkdir(parents=True, exist_ok=True)
 
     normalized_volumes: list[Any] = []
@@ -423,26 +425,14 @@ def build_summary(
     }
 
 
-def main() -> int:
-    args = build_parser().parse_args()
-    try:
-        report_file = resolve_report_path(args.report_file)
-    except BaselineFailure as exc:
-        print(f"[runtime-baseline] FAIL stage={exc.stage}: {exc.message}", file=sys.stderr)
-        return 1
-    report_file.parent.mkdir(parents=True, exist_ok=True)
-
+def _init_runtime_baseline_report(report_file: Path) -> tuple[str, list[dict[str, Any]], dict[str, Any], dict[str, Any], dict[str, Any], dict[str, Any]]:
     stamp = datetime.now(timezone.utc).strftime("%Y%m%d%H%M%S")
     project_name = f"runtimebaseline{stamp}"
     executed_commands: list[dict[str, Any]] = []
     initial_snapshot: dict[str, Any] = {}
     restart_snapshot: dict[str, Any] = {}
-    compose_metadata: dict[str, Any] = {}
     compose_summary: dict[str, Any] = {"ok": False, "summary": {}, "config_preview": ""}
     restart_recovery: dict[str, Any] = {}
-    failure: BaselineFailure | None = None
-    compose_file: Path | None = None
-
     report: dict[str, Any] = {
         "generated_at_utc": utc_now(),
         "executed_commands": executed_commands,
@@ -464,121 +454,193 @@ def main() -> int:
             "baseline_artifact": str(report_file),
         },
     }
+    return project_name, executed_commands, initial_snapshot, restart_snapshot, compose_summary, restart_recovery, report
 
-    exit_code = 0
+
+def _execute_runtime_baseline(
+    *,
+    args: argparse.Namespace,
+    project_name: str,
+    executed_commands: list[dict[str, Any]],
+    initial_snapshot: dict[str, Any],
+    restart_snapshot: dict[str, Any],
+    compose_summary: dict[str, Any],
+    restart_recovery: dict[str, Any],
+    report: dict[str, Any],
+) -> tuple[Path | None, dict[str, Any], dict[str, Any]]:
+    compose_file, compose_metadata = build_runtime_compose(project_name)
+    report["coverage"]["compose_source"] = compose_metadata["source_file"]
+    report["coverage"]["runtime_compose_file"] = compose_metadata["runtime_compose_file"]
+
+    config_result = run_command(
+        compose_command(compose_file, project_name, "config"),
+        stage="compose_config",
+        executed_commands=executed_commands,
+    )
+    if config_result.returncode != 0:
+        raise BaselineFailure(
+            "compose_config",
+            f"docker compose config 失败，stderr={compact_text(config_result.stderr, limit=500)}",
+        )
+    compose_summary.update(build_compose_summary(config_result.stdout, compose_metadata))
+    report["compose_config"] = compose_summary
+
+    up_result = run_command(
+        compose_command(compose_file, project_name, "up", "-d", "--build"),
+        stage="compose_up",
+        executed_commands=executed_commands,
+        capture_output=False,
+    )
+    if up_result.returncode != 0:
+        raise BaselineFailure(
+            "compose_up",
+            f"docker compose up -d --build 失败，stderr={compact_text(up_result.stderr, limit=500)}",
+        )
+
+    initial_snapshot.update(
+        collect_probe_snapshot(
+            args.base_url,
+            settle_timeout_sec=max(5.0, args.probe_timeout_sec),
+            http_timeout_sec=max(1.0, args.http_timeout_sec),
+        )
+    )
+    initial_ok, initial_failures = evaluate_snapshot(initial_snapshot)
+    report["metrics_reachable"] = bool(initial_snapshot.get("/metrics", {}).get("status_code") == 200)
+    if not initial_ok:
+        raise BaselineFailure(
+            "initial_probes",
+            f"首次 probes 未达到 runtime baseline 要求：{', '.join(initial_failures)}",
+        )
+
+    restart_started = time.monotonic()
+    restart_result = run_command(
+        compose_command(compose_file, project_name, "restart", args.service),
+        stage="compose_restart",
+        executed_commands=executed_commands,
+    )
+    if restart_result.returncode != 0:
+        raise BaselineFailure(
+            "compose_restart",
+            f"docker compose restart {args.service} 失败，stderr={compact_text(restart_result.stderr, limit=500)}",
+        )
+
+    restart_snapshot.update(
+        collect_probe_snapshot(
+            args.base_url,
+            settle_timeout_sec=max(5.0, args.restart_timeout_sec),
+            http_timeout_sec=max(1.0, args.http_timeout_sec),
+        )
+    )
+    restart_ok, restart_failures = evaluate_snapshot(restart_snapshot)
+    restart_recovery.update(
+        {
+            "service": args.service,
+            "recovered": restart_ok,
+            "recover_duration_sec": round(time.monotonic() - restart_started, 3),
+            "failure_reasons": restart_failures,
+        }
+    )
+    if not restart_ok:
+        raise BaselineFailure(
+            "restart_recovery",
+            f"restart 后 probes 未恢复到 baseline 要求：{', '.join(restart_failures)}",
+        )
+    return compose_file, compose_metadata, report
+
+
+def _finalize_runtime_baseline(
+    *,
+    report_file: Path,
+    project_name: str,
+    compose_file: Path | None,
+    executed_commands: list[dict[str, Any]],
+    compose_summary: dict[str, Any],
+    initial_snapshot: dict[str, Any],
+    restart_snapshot: dict[str, Any],
+    report: dict[str, Any],
+    failure: BaselineFailure | None,
+) -> tuple[BaselineFailure | None, int]:
+    exit_code = 1 if failure is not None else 0
+    if compose_file is not None:
+        down_result = run_command(
+            compose_command(compose_file, project_name, "down", "-v"),
+            stage="compose_down",
+            executed_commands=executed_commands,
+        )
+        if down_result.returncode != 0 and failure is None:
+            failure = BaselineFailure(
+                "compose_down",
+                f"docker compose down -v 失败，stderr={compact_text(down_result.stderr, limit=500)}",
+            )
+            exit_code = 1
+            print(f"[runtime-baseline] FAIL stage={failure.stage}: {failure.message}", file=sys.stderr)
+        try:
+            compose_file.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+    report["compose_config"] = compose_summary
+    report["summary"] = build_summary(
+        compose_ok=bool(compose_summary.get("ok")),
+        initial_snapshot=initial_snapshot,
+        restart_snapshot=restart_snapshot,
+        metrics_reachable=bool(report["metrics_reachable"]),
+        failure=failure,
+    )
+    if failure is not None:
+        report["failure"] = {"stage": failure.stage, "message": failure.message}
+
+    report_file.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
+    return failure, exit_code
+
+
+def main() -> int:
+    args = build_parser().parse_args()
     try:
-        compose_file, compose_metadata = build_runtime_compose(project_name)
-        report["coverage"]["compose_source"] = compose_metadata["source_file"]
-        report["coverage"]["runtime_compose_file"] = compose_metadata["runtime_compose_file"]
-
-        config_result = run_command(
-            compose_command(compose_file, project_name, "config"),
-            stage="compose_config",
-            executed_commands=executed_commands,
-        )
-        if config_result.returncode != 0:
-            raise BaselineFailure(
-                "compose_config",
-                f"docker compose config 失败，stderr={compact_text(config_result.stderr, limit=500)}",
-            )
-        compose_summary = build_compose_summary(config_result.stdout, compose_metadata)
-        report["compose_config"] = compose_summary
-
-        up_result = run_command(
-            compose_command(compose_file, project_name, "up", "-d", "--build"),
-            stage="compose_up",
-            executed_commands=executed_commands,
-            capture_output=False,
-        )
-        if up_result.returncode != 0:
-            raise BaselineFailure(
-                "compose_up",
-                f"docker compose up -d --build 失败，stderr={compact_text(up_result.stderr, limit=500)}",
-            )
-
-        initial_snapshot.update(
-            collect_probe_snapshot(
-                args.base_url,
-                settle_timeout_sec=max(5.0, args.probe_timeout_sec),
-                http_timeout_sec=max(1.0, args.http_timeout_sec),
-            )
-        )
-        initial_ok, initial_failures = evaluate_snapshot(initial_snapshot)
-        report["metrics_reachable"] = bool(initial_snapshot.get("/metrics", {}).get("status_code") == 200)
-        if not initial_ok:
-            raise BaselineFailure(
-                "initial_probes",
-                f"首次 probes 未达到 runtime baseline 要求：{', '.join(initial_failures)}",
-            )
-
-        restart_started = time.monotonic()
-        restart_result = run_command(
-            compose_command(compose_file, project_name, "restart", args.service),
-            stage="compose_restart",
-            executed_commands=executed_commands,
-        )
-        if restart_result.returncode != 0:
-            raise BaselineFailure(
-                "compose_restart",
-                f"docker compose restart {args.service} 失败，stderr={compact_text(restart_result.stderr, limit=500)}",
-            )
-
-        restart_snapshot.update(
-            collect_probe_snapshot(
-                args.base_url,
-                settle_timeout_sec=max(5.0, args.restart_timeout_sec),
-                http_timeout_sec=max(1.0, args.http_timeout_sec),
-            )
-        )
-        restart_ok, restart_failures = evaluate_snapshot(restart_snapshot)
-        restart_recovery.update(
-            {
-                "service": args.service,
-                "recovered": restart_ok,
-                "recover_duration_sec": round(time.monotonic() - restart_started, 3),
-                "failure_reasons": restart_failures,
-            }
-        )
-        if not restart_ok:
-            raise BaselineFailure(
-                "restart_recovery",
-                f"restart 后 probes 未恢复到 baseline 要求：{', '.join(restart_failures)}",
-            )
+        report_file = resolve_report_path(args.report_file)
     except BaselineFailure as exc:
-        failure = exc
-        exit_code = 1
         print(f"[runtime-baseline] FAIL stage={exc.stage}: {exc.message}", file=sys.stderr)
-    finally:
-        if compose_file is not None:
-            down_result = run_command(
-                compose_command(compose_file, project_name, "down", "-v"),
-                stage="compose_down",
-                executed_commands=executed_commands,
-            )
-            if down_result.returncode != 0 and failure is None:
-                failure = BaselineFailure(
-                    "compose_down",
-                    f"docker compose down -v 失败，stderr={compact_text(down_result.stderr, limit=500)}",
-                )
-                exit_code = 1
-                print(f"[runtime-baseline] FAIL stage={failure.stage}: {failure.message}", file=sys.stderr)
-            try:
-                compose_file.unlink(missing_ok=True)
-            except OSError:
-                pass
+        return 1
+    report_file.parent.mkdir(parents=True, exist_ok=True)
 
-        report["compose_config"] = compose_summary
-        report["summary"] = build_summary(
-            compose_ok=bool(compose_summary.get("ok")),
+    (
+        project_name,
+        executed_commands,
+        initial_snapshot,
+        restart_snapshot,
+        compose_summary,
+        restart_recovery,
+        report,
+    ) = _init_runtime_baseline_report(report_file)
+    failure: BaselineFailure | None = None
+    compose_file: Path | None = None
+
+    try:
+        compose_file, _compose_metadata, report = _execute_runtime_baseline(
+            args=args,
+            project_name=project_name,
+            executed_commands=executed_commands,
             initial_snapshot=initial_snapshot,
             restart_snapshot=restart_snapshot,
-            metrics_reachable=bool(report["metrics_reachable"]),
-            failure=failure,
+            compose_summary=compose_summary,
+            restart_recovery=restart_recovery,
+            report=report,
         )
-        if failure is not None:
-            report["failure"] = {"stage": failure.stage, "message": failure.message}
+    except BaselineFailure as exc:
+        failure = exc
+        print(f"[runtime-baseline] FAIL stage={exc.stage}: {exc.message}", file=sys.stderr)
 
-        report_file.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
+    failure, exit_code = _finalize_runtime_baseline(
+        report_file=report_file,
+        project_name=project_name,
+        compose_file=compose_file,
+        executed_commands=executed_commands,
+        compose_summary=compose_summary,
+        initial_snapshot=initial_snapshot,
+        restart_snapshot=restart_snapshot,
+        report=report,
+        failure=failure,
+    )
 
     if exit_code == 0:
         print(f"[runtime-baseline] report: {report_file}")
