@@ -24,6 +24,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, AsyncIterator, List, Optional
 
+from core.data_paths import resolve_file_with_data_fallback
 from core.exceptions.base import ConfigurationError
 from core.logging import get_biz_logger_adapter
 
@@ -39,6 +40,12 @@ logger = get_biz_logger_adapter(__name__)
 
 # 默认数据库路径
 DEFAULT_DB_PATH = "data/dedup/monitor.db"
+
+
+def _default_db_path() -> str:
+    resolved, _used_fallback = resolve_file_with_data_fallback(DEFAULT_DB_PATH, fallback_name="dedup/monitor.db")
+    return str(resolved)
+
 
 # 默认日志保留天数 (与 operation_log 保持一致)
 LOG_RETENTION_DAYS = 30
@@ -58,7 +65,7 @@ class MonitorLogStore:
         Args:
             db_path: 数据库文件路径, 默认为 ``data/dedup/monitor.db``。
         """
-        self._db_path = db_path or DEFAULT_DB_PATH
+        self._db_path = db_path or _default_db_path()
 
     def _ensure_db_dir(self) -> None:
         """确保数据库目录存在"""

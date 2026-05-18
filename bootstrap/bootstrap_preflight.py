@@ -4,6 +4,7 @@ import os
 from pathlib import Path
 from typing import Any, Dict, Tuple
 
+from core.data_paths import is_project_local_data_path, project_repo_root, running_from_project_repo
 from core.env_utils import env_str
 from core.exceptions.base import ConfigurationError
 from core.logging import get_biz_logger
@@ -121,22 +122,46 @@ def _detect_configured_workers() -> int:
     return 1
 
 
-def run_preflight_checks(
-    *,
-    app: Any,
-    settings: Any,
-    poster_cache_dir: Path,
-    recent_store_path: Path,
-) -> Tuple[Dict[str, Any], list[str]]:
-    """Populate app.state.preflight + app.state.health_warnings.
+def _allow_formal_repo_data_write() -> bool:
+    return str(os.getenv("SUBNOTIFY_ALLOW_FORMAL_DATA_WRITE", "") or "").strip().lower() in {"1", "true", "yes", "on"}
 
-    This is best-effort except for critical config validation and multi-worker protection.
-    """
 
-    warnings: list[str] = []
-    preflight: Dict[str, Any] = {"storage_issues": [], "deps": {}}
+def _reject_project_repo_data_paths(label_to_path: dict[str, Path]) -> None:
+    if not running_from_project_repo() or _allow_formal_repo_data_write():
+        return
 
-    # Optional dependency: guessit (match quality degrades if missing)
+    repo_data_root = project_repo_root() / "data"
+    hits: list[tuple[str, str]] = []
+    for label, path in label_to_path.items():
+        if is_project_local_data_path(path):
+            try:
+                rel = path.resolve().relative_to(project_repo_root())
+                hits.append((label, str(rel)))
+            except (OSError, RuntimeError, ValueError):
+                hits.append((label, str(path)))
+
+    if not hits:
+        return
+
+    detail = ", ".join(f"{label}={value}" for label, value in hits)
+    msg = (
+        f"local runtime must not write repo/data without explicit opt-in: {detail}. "
+        "Set SUBNOTIFY_ALLOW_FORMAL_DATA_WRITE=1 only when you intentionally need repo/data writes."
+    )
+    biz.fail(
+        "❌ 检测到本地运行仍在写 repo/data：已拒绝启动。请改用临时目录，或显式设置 SUBNOTIFY_ALLOW_FORMAL_DATA_WRITE=1 放行。",
+        stage="preflight_repo_data_guardrail",
+        repo_data_root=str(repo_data_root),
+        hits=detail,
+    )
+    raise ConfigurationError(msg)
+
+
+def _init_preflight_state() -> tuple[Dict[str, Any], list[str]]:
+    return {"storage_issues": [], "deps": {}}, []
+
+
+def _check_optional_guessit(preflight: Dict[str, Any], warnings: list[str]) -> None:
     try:
         import guessit  # type: ignore  # noqa: F401
 
@@ -146,13 +171,16 @@ def run_preflight_checks(
         preflight["deps"]["guessit"] = False
         warnings.append("dependency_missing: guessit (TMDB match may degrade)")
 
-    # Preflight: validate pipeline step config early so typos fail fast.
+
+def _validate_pipeline_preflight() -> None:
     from notifier.service.dispatch import preflight_validate_dispatch
     from notifier.service.step_runner import preflight_validate_pipeline
 
     preflight_validate_pipeline()
     preflight_validate_dispatch()
-    # Settings schema gate (P2): fail fast when .env is from a different major schema.
+
+
+def _enforce_config_schema(settings: Any, warnings: list[str]) -> None:
     try:
         sv = int(getattr(settings, "CONFIG_SCHEMA_VERSION", 1) or 1)
     except (ValueError, TypeError, AttributeError) as e:
@@ -171,8 +199,8 @@ def run_preflight_checks(
             raise ConfigurationError(msg)
         warnings.append(msg)
 
-    # Layering guard (P2): notifier/* must not import integrations/* directly.
-    # Enforce at runtime in addition to any static CI hooks to prevent drift.
+
+def _enforce_layering_guard(settings: Any, warnings: list[str]) -> None:
     try:
         root = Path(__file__).resolve().parents[1]
         notifier_root = root / "notifier"
@@ -207,46 +235,40 @@ def run_preflight_checks(
             exc_info=True,
         )
 
-    def _check_path_writable(label: str, path: Path, *, is_dir: bool = False) -> None:
-        try:
-            ok = path_writable(path, is_dir=is_dir)
-            if not ok:
-                preflight["storage_issues"].append({"label": label, "path": str(path), "writable": False})
-                warnings.append(f"storage_not_writable: {label} -> {path}")
-        except (OSError, ValueError, TypeError) as e:
-            biz.detail(f"存储可写性检查失败 - label={label}, 路径={path}, 原因={type(e).__name__}")
+
+def _check_path_writable_collect(preflight: Dict[str, Any], warnings: list[str], label: str, path: Path, *, is_dir: bool = False) -> None:
+    try:
+        ok = path_writable(path, is_dir=is_dir)
+        if not ok:
             preflight["storage_issues"].append({"label": label, "path": str(path), "writable": False})
-            warnings.append(f"storage_check_failed: {label} -> {path}")
+            warnings.append(f"storage_not_writable: {label} -> {path}")
+    except (OSError, ValueError, TypeError) as e:
+        biz.detail(f"存储可写性检查失败 - label={label}, 路径={path}, 原因={type(e).__name__}")
+        preflight["storage_issues"].append({"label": label, "path": str(path), "writable": False})
+        warnings.append(f"storage_check_failed: {label} -> {path}")
 
-    # Admin/password/session persistence
-    _check_path_writable("admin_password_file", Path(str(settings.ADMIN_PASSWORD_FILE)))
-    secret_path = get_admin_session_secret_path()
-    _check_path_writable("admin_session_secret", secret_path)
 
-    # Worker deadletter
-    _check_path_writable(
-        "deadletter_dir",
-        Path(str(getattr(settings, "NOTIFIER_DEADLETTER_DIR", "/data/deadletter"))),
-        is_dir=True,
-    )
+def _collect_guardrail_paths(settings: Any, poster_cache_dir: Path, recent_store_path: Path) -> dict[str, Path]:
+    return {
+        "admin_password_file": Path(str(settings.ADMIN_PASSWORD_FILE)),
+        "admin_session_secret": get_admin_session_secret_path(),
+        "deadletter_dir": Path(str(getattr(settings, "NOTIFIER_DEADLETTER_DIR", "/data/deadletter"))),
+        "tg_bot_db": Path(str(getattr(settings, "TG_BOT_DB_PATH", "/data/tg_bot.db"))),
+        "tg_bot_poll_offset": Path(str(getattr(settings, "TG_BOT_POLL_OFFSET_PATH", "/data/tg_bot_offset.json"))),
+        "ui_prefs": Path(os.getenv("UI_PREFS_PATH", "/data/ui_prefs.json")),
+        "env": get_env_path(),
+        "recent_store": recent_store_path,
+        "poster_cache_dir": poster_cache_dir,
+    }
 
-    # TG bot persistence
-    _check_path_writable("tg_bot_db", Path(str(getattr(settings, "TG_BOT_DB_PATH", "/data/tg_bot.db"))))
-    _check_path_writable(
-        "tg_bot_poll_offset",
-        Path(str(getattr(settings, "TG_BOT_POLL_OFFSET_PATH", "/data/tg_bot_offset.json"))),
-    )
 
-    # UI/admin persistence
-    # bootstrap-only rescue switch: keep getenv here to allow UI prefs path override even if settings/env_utils are partially broken
-    _check_path_writable("ui_prefs", Path(os.getenv("UI_PREFS_PATH", "/data/ui_prefs.json")))
-    _check_path_writable("env", get_env_path())
+def _check_storage_targets(preflight: Dict[str, Any], warnings: list[str], guardrail_paths: dict[str, Path]) -> None:
+    _reject_project_repo_data_paths(guardrail_paths)
+    for label, path in guardrail_paths.items():
+        _check_path_writable_collect(preflight, warnings, label, path, is_dir=label in {"deadletter_dir", "poster_cache_dir"})
 
-    # Recent entries + poster cache persistence
-    _check_path_writable("recent_store", recent_store_path)
-    _check_path_writable("poster_cache_dir", poster_cache_dir, is_dir=True)
 
-    # Multi-worker protection
+def _enforce_multi_worker_guard(settings: Any, warnings: list[str]) -> None:
     workers = _detect_configured_workers()
     allow_multi = allow_multi_worker()
     role = str(getattr(settings, "APP_ROLE", "api") or "api").strip().lower()
@@ -268,7 +290,8 @@ def run_preflight_checks(
     if workers > 1:
         warnings.append(f"multi_worker_detected: {workers} (local state may be inconsistent)")
 
-    # Write to app.state for health/debug endpoints (and older code)
+
+def _write_preflight_state(app: Any, preflight: Dict[str, Any], warnings: list[str]) -> None:
     try:
         app.state.preflight = preflight
         app.state.health_warnings = warnings
@@ -277,4 +300,23 @@ def run_preflight_checks(
             f"⚠️ 非关键异常已忽略：预检状态设置失败（已忽略） - 原因={type(e).__name__}。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。"
         )
 
+
+def run_preflight_checks(
+    *,
+    app: Any,
+    settings: Any,
+    poster_cache_dir: Path,
+    recent_store_path: Path,
+) -> Tuple[Dict[str, Any], list[str]]:
+    """Populate app.state.preflight + app.state.health_warnings."""
+
+    preflight, warnings = _init_preflight_state()
+    _check_optional_guessit(preflight, warnings)
+    _validate_pipeline_preflight()
+    _enforce_config_schema(settings, warnings)
+    _enforce_layering_guard(settings, warnings)
+    guardrail_paths = _collect_guardrail_paths(settings, poster_cache_dir, recent_store_path)
+    _check_storage_targets(preflight, warnings, guardrail_paths)
+    _enforce_multi_worker_guard(settings, warnings)
+    _write_preflight_state(app, preflight, warnings)
     return preflight, warnings

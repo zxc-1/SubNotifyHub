@@ -51,10 +51,11 @@ def test_db_path_keeps_explicit_path_outside_data(monkeypatch, tmp_path):
     assert cfg.db_path == str(explicit)
 
 
-def test_db_path_keeps_default_when_data_writable(monkeypatch):
-    """When /data is reported writable (e.g. real container), keep the default."""
+def test_db_path_keeps_default_when_data_writable_outside_local_repo_runtime(monkeypatch):
+    """When /data is writable and not in local repo runtime, keep the container default."""
     monkeypatch.delenv("CRAWLER_DB_PATH", raising=False)
     monkeypatch.setattr(data_paths_mod, "path_writable", lambda _p: True)
+    monkeypatch.setattr(data_paths_mod, "running_from_project_repo", lambda: False)
 
     cfg = load_crawler_config()
 

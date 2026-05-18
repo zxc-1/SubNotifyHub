@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any, Optional
 from urllib.parse import urlparse
 
+from core.data_paths import resolve_file_with_data_fallback
 from core.env_utils import env_str
 from core.exceptions.base import ConfigurationError
 from core.logging import get_biz_logger
@@ -134,7 +135,8 @@ class SehuatangPlugin:
         self.page_limit = int(ctx.get("sehuatang_page_limit") or env_str("CRAWLER_SEHUATANG_PAGE_LIMIT", "9"))
         self.discover_mode_default = str(ctx.get("sehuatang_discover_mode") or env_str("CRAWLER_SEHUATANG_DISCOVER_MODE", "stop_tid")).strip() or "stop_tid"
 
-        self.cover_dir = Path(env_str("CRAWLER_COVER_DIR", "data/crawler/covers"))
+        default_cover_dir = resolve_file_with_data_fallback("data/crawler/covers", fallback_name="crawler/covers", managed_prefix="/data")[0]
+        self.cover_dir = Path(env_str("CRAWLER_COVER_DIR", str(default_cover_dir)))
         self.cover_dir.mkdir(parents=True, exist_ok=True)
 
     def _section_fid(self, section: str) -> Optional[int]:

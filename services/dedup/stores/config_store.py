@@ -13,6 +13,7 @@ import os
 from pathlib import Path
 from typing import List, Literal, Optional
 
+from core.data_paths import resolve_file_with_data_fallback
 from services.dedup.models import DedupConfig, MonitorConfig, ScoringConfig
 
 # 默认配置文件路径
@@ -26,7 +27,8 @@ from services.dedup.models import DedupConfig, MonitorConfig, ScoringConfig
 # (data/dedup/config.json) unless the caller explicitly overrides via
 # DEDUP_DATA_DIR or storage_path.
 _PROJECT_ROOT = Path(__file__).resolve().parents[4]
-DEFAULT_CONFIG_PATH = str(Path(os.getenv("DEDUP_DATA_DIR", str(_PROJECT_ROOT / "data" / "dedup"))) / "config.json")
+_DEFAULT_CONFIG_DIR = os.getenv("DEDUP_DATA_DIR", str(_PROJECT_ROOT / "data" / "dedup"))
+DEFAULT_CONFIG_PATH = str(resolve_file_with_data_fallback(Path(_DEFAULT_CONFIG_DIR) / "config.json", fallback_name="dedup/config.json")[0])
 
 
 class ConfigValidationError(Exception):

@@ -8,6 +8,7 @@ from datetime import date, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from core.data_paths import resolve_file_with_data_fallback
 from core.logging import get_biz_logger
 from crawler.db.sqlite import SQLitePool
 from crawler.models.types import Item
@@ -240,7 +241,8 @@ async def download_cover_if_needed(ctx: dict[str, Any], item: Item) -> None:
     if not ctx.get("cover_download_enabled"):
         return
 
-    cover_dir = Path(ctx.get("cover_dir") or "data/crawler/covers")
+    default_cover_dir = resolve_file_with_data_fallback("data/crawler/covers", fallback_name="crawler/covers", managed_prefix="/data")[0]
+    cover_dir = Path(ctx.get("cover_dir") or default_cover_dir)
     cover_dir.mkdir(parents=True, exist_ok=True)
 
     date_part = (item.publish_date or "").strip() or datetime.now().strftime("%Y-%m-%d")

@@ -35,6 +35,7 @@ Example usage:
 from __future__ import annotations
 
 import os
+import sys
 from pathlib import Path
 
 
@@ -82,6 +83,16 @@ env_bool = _env_bool
 # =============================================================================
 # Path Configuration
 # =============================================================================
+def _managed_runtime_path(env_key: str, default_path: str, *, fallback_name: str) -> Path:
+    configured = env_str(env_key, default_path)
+    if "core.data_paths" not in sys.modules:
+        return Path(configured)
+    from core.data_paths import resolve_file_with_data_fallback
+
+    resolved, _used_fallback = resolve_file_with_data_fallback(configured, fallback_name=fallback_name)
+    return resolved
+
+
 # Functions that return file or directory paths for data storage.
 # Naming convention: get_*_path() for files, get_*_dir() for directories.
 
@@ -92,7 +103,7 @@ def get_env_path() -> Path:
     Returns:
         Path to .env file, defaults to /data/.env
     """
-    return Path(env_str("ENV_PATH", "/data/.env"))
+    return _managed_runtime_path("ENV_PATH", "/data/.env", fallback_name=".env")
 
 
 def get_ui_prefs_path() -> Path:
@@ -101,7 +112,7 @@ def get_ui_prefs_path() -> Path:
     Returns:
         Path to ui_prefs.json, defaults to /data/ui_prefs.json
     """
-    return Path(env_str("UI_PREFS_PATH", "/data/ui_prefs.json"))
+    return _managed_runtime_path("UI_PREFS_PATH", "/data/ui_prefs.json", fallback_name="ui_prefs.json")
 
 
 def get_admin_session_secret_path() -> Path:
@@ -110,7 +121,7 @@ def get_admin_session_secret_path() -> Path:
     Returns:
         Path to session secret file, defaults to /data/.admin_session_secret
     """
-    return Path(env_str("ADMIN_SESSION_SECRET_PATH", "/data/.admin_session_secret"))
+    return _managed_runtime_path("ADMIN_SESSION_SECRET_PATH", "/data/.admin_session_secret", fallback_name=".admin_session_secret")
 
 
 def get_admin_init_password_path() -> Path:
@@ -119,7 +130,7 @@ def get_admin_init_password_path() -> Path:
     Returns:
         Path to init password file, defaults to /data/.admin_init_password
     """
-    return Path(env_str("ADMIN_INIT_PASSWORD_PATH", "/data/.admin_init_password"))
+    return _managed_runtime_path("ADMIN_INIT_PASSWORD_PATH", "/data/.admin_init_password", fallback_name=".admin_init_password")
 
 
 def get_poster_cache_dir() -> Path:
@@ -128,7 +139,7 @@ def get_poster_cache_dir() -> Path:
     Returns:
         Path to poster cache directory, defaults to /data/poster_cache
     """
-    return Path(env_str("POSTER_CACHE_DIR", "/data/poster_cache"))
+    return _managed_runtime_path("POSTER_CACHE_DIR", "/data/poster_cache", fallback_name="poster_cache")
 
 
 def get_recent_store_path() -> Path:
@@ -137,7 +148,7 @@ def get_recent_store_path() -> Path:
     Returns:
         Path to recent_entries.json, defaults to /data/recent_entries.json
     """
-    return Path(env_str("RECENT_STORE_PATH", "/data/recent_entries.json"))
+    return _managed_runtime_path("RECENT_STORE_PATH", "/data/recent_entries.json", fallback_name="recent_entries.json")
 
 
 def get_data_fallback_root() -> Path:

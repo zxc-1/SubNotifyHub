@@ -7,6 +7,7 @@ from typing import Any, Optional
 
 from fastapi import FastAPI
 
+from core.data_paths import resolve_file_with_data_fallback
 from core.env_utils import env_bool, env_int, env_str
 from core.logging import get_biz_logger
 from core.suppress import suppress
@@ -37,6 +38,11 @@ _LOG_WORKER_LOOP_ERROR = "⚠️ Worker 循环异常：执行过程中发生未�
 _LOG_JOB_FAILED = "⚠️ NSFW 任务执行失败：已记录失败并将按退避策略自动重试。"
 
 _LOG_JOB_DONE = "✅ NSFW 任务执行完成"
+
+
+def _default_cover_dir() -> str:
+    resolved, _used_fallback = resolve_file_with_data_fallback("data/crawler/covers", fallback_name="crawler/covers", managed_prefix="/data")
+    return str(resolved)
 
 
 class CrawlerService:
@@ -109,7 +115,7 @@ class CrawlerService:
             "t66y_base_url": env_str("CRAWLER_T66Y_BASE_URL", "https://t66y.com").strip(),
             # cover download
             "cover_download_enabled": env_bool("CRAWLER_COVER_DOWNLOAD", True),
-            "cover_dir": env_str("CRAWLER_COVER_DIR", "data/crawler/covers"),
+            "cover_dir": env_str("CRAWLER_COVER_DIR", _default_cover_dir()),
             # network/runtime (env + UI overrides)
             "network_user_agent": cfg.network_user_agent,
             "network_proxy_url": cfg.network_proxy_url,
