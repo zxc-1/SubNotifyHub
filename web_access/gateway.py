@@ -190,10 +190,19 @@ class PageGateway:
     def _handle_session_result(self, *, snapshot: PageSnapshot, session_ctx: SessionContext | None) -> None:
         if session_ctx is None:
             return
+        challenge_kind = str(snapshot.metadata.get("challenge_kind") or "").strip() or None
+        self.session_manager.record_page_attempt(
+            session_ctx,
+            final_url=snapshot.final_url or snapshot.url,
+            status=snapshot.status,
+            challenge_kind=challenge_kind,
+            attempt_mode=snapshot.mode,
+        )
         if snapshot.ok:
             session_ctx.mark_success()
+            self.session_manager.record_page_success(session_ctx)
             return
-        if session_ctx.session_key and snapshot.page_state in {"login", "challenge", "cf_hard_challenge"}:
+        if session_ctx.mode != HTTP_MODE and session_ctx.session_key and snapshot.page_state in {"login", "challenge", "cf_hard_challenge"}:
             if not self._should_preserve_session(snapshot):
                 self.session_manager.invalidate(
                     session_ctx.session_key,
@@ -201,7 +210,7 @@ class PageGateway:
                     mode=session_ctx.mode,
                 )
             return
-        if session_ctx.session_key and snapshot.page_state in {"executor_error", "transport_error", "timeout"}:
+        if session_ctx.mode != HTTP_MODE and session_ctx.session_key and snapshot.page_state in {"executor_error", "transport_error", "timeout"}:
             self.session_manager.invalidate(
                 session_ctx.session_key,
                 backend_name=session_ctx.backend_name,

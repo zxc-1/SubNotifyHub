@@ -38,14 +38,27 @@ class HttpExecutor:
             timeout_s=timeout_s,
         )
         headers = self._build_browser_like_headers(request)
+        request_cookies = session_ctx.state.get("cookie_jar")
+        merged_cookies = dict(request_cookies) if isinstance(request_cookies, dict) else None
         try:
             response = await fetcher.get_text_response(
                 request.url,
                 headers=headers or None,
+                cookies=merged_cookies,
                 timeout=timeout_s,
             )
         except Exception as exc:
             raise ExecutorFailedError(f"HTTP executor failed for {request.url}: {exc}") from exc
+        response_cookies = dict(response.cookies or {})
+        if response_cookies:
+            next_cookie_jar = dict(merged_cookies or {})
+            next_cookie_jar.update({str(key): str(value) for key, value in response_cookies.items() if str(key).strip()})
+            session_ctx.state["cookie_jar"] = next_cookie_jar
+        elif merged_cookies is not None:
+            session_ctx.state["cookie_jar"] = dict(merged_cookies)
+        session_ctx.state["last_final_url"] = response.final_url or request.url
+        session_ctx.state["last_status"] = response.status
+        session_ctx.state["last_attempt_mode"] = self.mode
         html = response.text
         return PageSnapshot(
             ok=bool(html),
