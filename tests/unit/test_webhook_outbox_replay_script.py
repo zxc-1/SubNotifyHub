@@ -1,8 +1,18 @@
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
+from core.data_paths import clear_data_path_cache
 from scripts import webhook_outbox_replay as replay_script
+
+
+@pytest.fixture(autouse=True)
+def _reset_data_path_cache() -> None:
+    clear_data_path_cache()
+    yield
+    clear_data_path_cache()
 
 
 def test_replay_script_parser_supports_fail_on_errors_flag() -> None:
@@ -151,6 +161,16 @@ def test_determine_exit_code_success_rate_gate_skips_when_processed_too_few() ->
 def test_compute_success_rate_for_empty_processed_is_one() -> None:
     rate = replay_script._compute_success_rate(sent_rows=0, processed_rows=0)
     assert rate == 1.0
+
+
+def test_resolve_db_path_falls_back_to_debug_script_root(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    monkeypatch.setenv("DATA_FALLBACK_ROOT", str(tmp_path / "debug-root"))
+    monkeypatch.delenv("WEBHOOK_OUTBOX_DB_PATH", raising=False)
+    monkeypatch.delenv("TG_BOT_DB_PATH", raising=False)
+
+    path = replay_script._resolve_db_path("")
+
+    assert path == str(tmp_path / "debug-root" / "scripts" / "webhook_outbox" / "tg_bot.db")
 
 
 def test_record_error_caps_details_but_keeps_total_and_counts() -> None:
