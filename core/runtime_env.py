@@ -149,41 +149,6 @@ def get_data_fallback_root() -> Path:
     return Path(env_str("DATA_FALLBACK_ROOT", "/tmp/emby_notifier_data"))
 
 
-def get_debug_root() -> Path:
-    """Root directory for local debug-only artifacts."""
-    return Path(env_str("DEBUG_ROOT", "var/debug"))
-
-
-def get_crawler_debug_dir() -> Path:
-    """Directory for crawler debug artifacts."""
-    return get_debug_root() / "crawler"
-
-
-def get_crawler_browser_state_dir() -> Path:
-    """Directory for crawler/browser challenge state snapshots."""
-    return Path(env_str("CRAWLER_BROWSER_STATE_DIR", str(get_crawler_debug_dir() / "browser_state")))
-
-
-def get_crawler_dev_db_path() -> Path:
-    """Path for crawler one-off debug sqlite DB."""
-    return Path(env_str("CRAWLER_DEV_DB_PATH", str(get_crawler_debug_dir() / "dev_run_once.db")))
-
-
-def get_crawler_live_test_db_path() -> Path:
-    """Path for crawler live-test sqlite DB."""
-    return Path(env_str("CRAWLER_LIVE_TEST_DB_PATH", str(get_crawler_debug_dir() / "live_test.db")))
-
-
-def get_debug_e2e_real_dir() -> Path:
-    """Directory for local e2e-real debug data."""
-    return Path(env_str("DEBUG_E2E_REAL_DIR", str(get_debug_root() / "e2e-real")))
-
-
-def get_debug_baseline_dir() -> Path:
-    """Directory for local baseline/debug reports."""
-    return Path(env_str("DEBUG_BASELINE_DIR", str(get_debug_root() / "baseline")))
-
-
 # =============================================================================
 # Process Configuration
 # =============================================================================

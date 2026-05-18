@@ -36,7 +36,7 @@ except ModuleNotFoundError:  # pragma: no cover
 biz = get_biz_logger(__name__)
 
 # 默认数据库路径
-DEFAULT_DB_PATH = str(Path(os.getenv("DEDUP_DATA_DIR", "data/dedup")) / "pending_queue.db")
+DEFAULT_DB_PATH = "data/dedup/pending_queue.db"
 
 
 class PendingQueueError(Exception):
