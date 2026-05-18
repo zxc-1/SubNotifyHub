@@ -5,6 +5,7 @@ import time
 from contextlib import asynccontextmanager
 from typing import TYPE_CHECKING, Any, AsyncGenerator, Optional, TypeAlias
 
+from core.db.aiosqlite_lifecycle import close_aiosqlite_connection
 from core.db.pool_config import PoolConfig
 from core.exceptions.base import ConfigurationError, DatabaseError
 from core.logging import get_biz_logger
@@ -137,7 +138,7 @@ class AsyncConnectionPool:
                     if time.time() - created_at > self._config.max_idle_time:
                         biz.detail("异步连接已过期，关闭并丢弃")
                         try:
-                            await conn.close()
+                            await close_aiosqlite_connection(conn)
                         except (RuntimeError, ValueError, OSError):
                             pass
                         continue
@@ -145,7 +146,7 @@ class AsyncConnectionPool:
                     if not await self._is_healthy(conn):
                         biz.detail("异步连接健康检查失败，关闭并丢弃")
                         try:
-                            await conn.close()
+                            await close_aiosqlite_connection(conn)
                         except (RuntimeError, ValueError, OSError):
                             pass
                         continue
@@ -196,13 +197,13 @@ class AsyncConnectionPool:
                 # 检查连接有效性
                 if time.time() - created_at > self._config.max_idle_time:
                     try:
-                        await conn.close()
+                        await close_aiosqlite_connection(conn)
                     except (RuntimeError, ValueError, OSError):
                         pass
                     continue
                 if not await self._is_healthy(conn):
                     try:
-                        await conn.close()
+                        await close_aiosqlite_connection(conn)
                     except (RuntimeError, ValueError, OSError):
                         pass
                     continue
@@ -238,7 +239,7 @@ class AsyncConnectionPool:
 
                     suppress(site="async_pool:release:not_in_use", exc=e, logger=biz, fallback=None)
                 try:
-                    await conn.close()
+                    await close_aiosqlite_connection(conn)
                 except (RuntimeError, ValueError, OSError):
                     pass
                 return
@@ -247,7 +248,7 @@ class AsyncConnectionPool:
 
         if discard or self._closed:
             try:
-                await conn.close()
+                await close_aiosqlite_connection(conn)
             except (RuntimeError, ValueError, OSError):
                 pass
             return
@@ -255,7 +256,7 @@ class AsyncConnectionPool:
         # 检查池是否已满
         if self._pool.qsize() >= self._config.max_size:
             try:
-                await conn.close()
+                await close_aiosqlite_connection(conn)
             except (RuntimeError, ValueError, OSError):
                 pass
             return
@@ -321,7 +322,7 @@ class AsyncConnectionPool:
             try:
                 conn, _ = self._pool.get_nowait()
                 try:
-                    await conn.close()
+                    await close_aiosqlite_connection(conn)
                     closed_count += 1
                 except (RuntimeError, ValueError, OSError):
                     pass

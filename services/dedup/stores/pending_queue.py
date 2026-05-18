@@ -22,6 +22,7 @@ from typing import TYPE_CHECKING, Any, Dict, List, Literal, Optional, Tuple, cas
 if TYPE_CHECKING:  # pragma: no cover
     from core.db.async_pool import AsyncConnectionPool  # noqa: F401
 from core.data_paths import resolve_file_with_data_fallback
+from core.db.aiosqlite_lifecycle import close_aiosqlite_connection
 from core.exceptions.base import ConfigurationError
 from core.logging import get_biz_logger
 
@@ -185,7 +186,7 @@ class PendingQueue:
             return item
 
         finally:
-            await conn.close()
+            await close_aiosqlite_connection(conn)
 
     async def get(self, item_id: str) -> Optional[PendingItem]:
         """获取待确认条目
@@ -210,7 +211,7 @@ class PendingQueue:
             return self._row_to_item(row)
 
         finally:
-            await conn.close()
+            await close_aiosqlite_connection(conn)
 
     def _row_to_item(self, row: Any) -> PendingItem:
         """将数据库行转换为 PendingItem"""
@@ -286,7 +287,7 @@ class PendingQueue:
             return items, total
 
         finally:
-            await conn.close()
+            await close_aiosqlite_connection(conn)
 
     async def approve(
         self,
@@ -344,7 +345,7 @@ class PendingQueue:
             return item
 
         finally:
-            await conn.close()
+            await close_aiosqlite_connection(conn)
 
     async def reject(
         self,
@@ -419,7 +420,7 @@ class PendingQueue:
             return item
 
         finally:
-            await conn.close()
+            await close_aiosqlite_connection(conn)
 
     async def batch_approve(
         self,
@@ -549,7 +550,7 @@ class PendingQueue:
             }
 
         finally:
-            await conn.close()
+            await close_aiosqlite_connection(conn)
 
     async def delete(self, item_id: str) -> bool:
         """删除条目
@@ -575,7 +576,7 @@ class PendingQueue:
             return deleted
 
         finally:
-            await conn.close()
+            await close_aiosqlite_connection(conn)
 
     async def cleanup_resolved(self, days: int = 30) -> int:
         """清理已处理的旧条目
@@ -613,7 +614,7 @@ class PendingQueue:
             return deleted
 
         finally:
-            await conn.close()
+            await close_aiosqlite_connection(conn)
 
     async def exists(self, item_id: str) -> bool:
         """检查条目是否存在
@@ -633,7 +634,7 @@ class PendingQueue:
             return (await cursor.fetchone()) is not None
 
         finally:
-            await conn.close()
+            await close_aiosqlite_connection(conn)
 
     async def close(self) -> None:
         """关闭存储（当前实现每次操作独立连接，因此无需显式关闭）。"""

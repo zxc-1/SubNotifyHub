@@ -25,6 +25,7 @@ from pathlib import Path
 from typing import Any, AsyncIterator, List, Optional
 
 from core.data_paths import resolve_file_with_data_fallback
+from core.db.aiosqlite_lifecycle import close_aiosqlite_connection
 from core.exceptions.base import ConfigurationError
 from core.logging import get_biz_logger_adapter
 
@@ -90,7 +91,7 @@ class MonitorLogStore:
             yield conn
         finally:
             try:
-                await conn.close()
+                await close_aiosqlite_connection(conn)
             except Exception:
                 logger.debug("Failed to close monitor log DB connection", exc_info=True)
 

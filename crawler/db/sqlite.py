@@ -10,6 +10,7 @@ from datetime import date, datetime
 from pathlib import Path
 from typing import Any, Optional, Sequence
 
+from core.db.aiosqlite_lifecycle import close_aiosqlite_connection
 from core.logging import get_biz_logger
 
 try:
@@ -215,7 +216,7 @@ class _PoolFacade:
         try:
             yield conn
         finally:
-            await raw.close()
+            await close_aiosqlite_connection(raw)
 
     async def close(self) -> None:
         return
@@ -274,7 +275,7 @@ async def _open_connection(db_path: str, public_db_path: str):
             exc=exc,
         )
         try:
-            await raw.close()
+            await close_aiosqlite_connection(raw)
         except Exception as exc:
             biz.warn_once(
                 "⚠️ SQLite 能力探针失败后的连接清理失败：已忽略并保留原始能力错误。建议：检查 SQLite 连接关闭链路。",

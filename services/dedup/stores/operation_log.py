@@ -30,6 +30,7 @@ from typing import Any, List, Optional, Tuple
 # If you later want pooling in production, wrap this store behind a service
 # layer that owns a single long-lived event loop.
 from core.data_paths import resolve_file_with_data_fallback
+from core.db.aiosqlite_lifecycle import close_aiosqlite_connection
 from core.exceptions.base import ConfigurationError
 from core.logging import get_biz_logger_adapter
 
@@ -100,7 +101,7 @@ class OperationLogStore:
             yield conn
         finally:
             try:
-                await conn.close()
+                await close_aiosqlite_connection(conn)
             except Exception:
                 logger.debug("Failed to close operation log DB connection", exc_info=True)
 
