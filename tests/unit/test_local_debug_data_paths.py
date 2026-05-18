@@ -9,6 +9,7 @@ from bootstrap.bootstrap_preflight import run_preflight_checks
 from core import data_paths as data_paths_mod
 from core.data_paths import clear_data_path_cache, resolve_file_with_data_fallback
 from core.exceptions.base import ConfigurationError
+from services.dedup.stores.config_store import get_default_config_path
 from services.dedup.stores.monitor_log_store import MonitorLogStore
 from services.dedup.stores.operation_log import OperationLogStore
 from services.dedup.stores.pending_queue import PendingQueue
@@ -89,6 +90,16 @@ def test_dedup_store_defaults_resolve_under_debug_root(
     assert Path(scan_store._db_path) == fallback_root / "dedup/scan_history.db"
     assert Path(monitor_store._db_path) == fallback_root / "dedup/monitor.db"
     assert template_store._storage_path == fallback_root / "dedup/templates.json"
+
+
+def test_config_store_default_path_resolves_under_debug_root(
+    fake_local_repo_runtime: None,
+    fallback_root: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv("DEDUP_DATA_DIR", raising=False)
+
+    assert get_default_config_path() == fallback_root / "dedup/config.json"
 
 
 def test_preflight_rejects_repo_data_paths_when_local_runtime(
