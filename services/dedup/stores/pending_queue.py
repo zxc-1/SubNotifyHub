@@ -21,6 +21,7 @@ from typing import TYPE_CHECKING, Any, Dict, List, Literal, Optional, Tuple, cas
 
 if TYPE_CHECKING:  # pragma: no cover
     from core.db.async_pool import AsyncConnectionPool  # noqa: F401
+from core.data_paths import resolve_file_with_data_fallback
 from core.exceptions.base import ConfigurationError
 from core.logging import get_biz_logger
 
@@ -37,6 +38,11 @@ biz = get_biz_logger(__name__)
 
 # 默认数据库路径
 DEFAULT_DB_PATH = "data/dedup/pending_queue.db"
+
+
+def _default_db_path() -> str:
+    resolved, _used_fallback = resolve_file_with_data_fallback(DEFAULT_DB_PATH, fallback_name="dedup/pending_queue.db")
+    return str(resolved)
 
 
 class PendingQueueError(Exception):
@@ -64,7 +70,7 @@ class PendingQueue:
             db_path: 数据库文件路径，默认为 data/dedup/pending_queue.db
             whitelist_manager: 白名单管理器（用于拒绝时加入白名单）
         """
-        self._db_path = db_path or DEFAULT_DB_PATH
+        self._db_path = db_path or _default_db_path()
         self._whitelist_manager = whitelist_manager
         # NOTE: Do NOT cache asyncio.Lock / aiosqlite.Connection / async pools here.
         # Property tests may run with different event loops (or be interrupted),

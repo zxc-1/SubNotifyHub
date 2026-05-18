@@ -7,6 +7,7 @@ from core.preflight_helpers import path_writable
 from core.runtime_env import get_data_fallback_root
 
 _DEF_MANAGED_PREFIX = "/data"
+_PROJECT_LOCAL_MANAGED_PREFIX = "data"
 
 
 def _is_path_under(path: Path, prefix: str) -> bool:
@@ -16,8 +17,48 @@ def _is_path_under(path: Path, prefix: str) -> bool:
         return str(path).startswith(prefix)
 
 
+def project_repo_root() -> Path:
+    return Path(__file__).resolve().parents[1]
+
+
+def running_from_project_repo() -> bool:
+    try:
+        return Path.cwd().resolve() == project_repo_root()
+    except (OSError, RuntimeError, ValueError):
+        return False
+
+
+def is_project_local_data_path(path: Path) -> bool:
+    raw = str(path).strip()
+    if not raw:
+        return False
+    normalized = raw.replace("\\", "/")
+    if normalized == _PROJECT_LOCAL_MANAGED_PREFIX or normalized.startswith(_PROJECT_LOCAL_MANAGED_PREFIX + "/"):
+        return True
+    try:
+        return path.resolve().is_relative_to(project_repo_root() / _PROJECT_LOCAL_MANAGED_PREFIX)
+    except AttributeError:
+        try:
+            return str(path.resolve()).startswith(str((project_repo_root() / _PROJECT_LOCAL_MANAGED_PREFIX).resolve()))
+        except (OSError, RuntimeError, ValueError):
+            return False
+    except (OSError, RuntimeError, ValueError):
+        return False
+
+
+def _should_force_local_debug_fallback(path: Path, managed_prefix: str) -> bool:
+    if not running_from_project_repo():
+        return False
+    if managed_prefix and _is_path_under(path, managed_prefix):
+        return True
+    return is_project_local_data_path(path)
+
+
 def _resolve_file_path_uncached(raw_path: str, fallback_name: str, managed_prefix: str) -> tuple[str, bool]:
     p = Path(raw_path)
+    if _should_force_local_debug_fallback(p, managed_prefix):
+        fallback = get_data_fallback_root() / fallback_name
+        return str(fallback), True
     if not _is_path_under(p, managed_prefix):
         return str(p), False
     if path_writable(p):

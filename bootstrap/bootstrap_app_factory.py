@@ -25,6 +25,7 @@ from core.logging import get_biz_logger, init_logging, log_ok, log_run
 from core.middleware.response_envelope import add_response_envelope_middleware
 from core.plugins import load_plugins
 from core.roles import is_api_role, is_worker_role
+from core.runtime_env import get_admin_session_secret_path
 from ports.settings_provider import set_settings_provider
 from settings.runtime import get_settings, set_settings
 
@@ -190,58 +191,61 @@ def _include_plugin_router_or_raise(*, app: FastAPI, spec: object, worker_mode: 
         ) from exc
 
 
+def _read_admin_session_secret(secret_path: Path) -> str | None:
+    try:
+        if secret_path.exists():
+            raw = secret_path.read_text(encoding="utf-8").strip()
+            if raw:
+                return raw
+    except Exception as e:
+        biz.warn_once("启动：read admin session secret 失败。建议：如需排查请查看 traceback；必要时可设置 BIZ_DETAIL=1 输出更多调试细节。", exc=e)
+    return None
+
+
+def _best_effort_chmod_secret(secret_path: Path) -> None:
+    try:
+        os.chmod(secret_path, 0o600)
+    except (OSError, AttributeError):
+        biz.warn_once(
+            f"⚠️ 非关键异常已忽略：管理员会话密钥文件权限设置失败（已忽略） - 路径={secret_path}。"
+            "建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。"
+        )
+
+
+def _write_new_admin_session_secret(secret_path: Path, new_secret: str) -> str | None:
+    secret_path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        with secret_path.open("x", encoding="utf-8") as f:
+            f.write(new_secret)
+            f.write("\n")
+        _best_effort_chmod_secret(secret_path)
+        return new_secret
+    except FileExistsError:
+        for _ in range(5):
+            v = _read_admin_session_secret(secret_path)
+            if v:
+                return v
+            time.sleep(0.05)
+    return None
+
+
 def _get_or_create_admin_session_secret() -> str:
     """Return a stable, strong secret for SessionMiddleware."""
     s = get_settings()
     if getattr(s, "ADMIN_SESSION_SECRET", None):
         return str(s.ADMIN_SESSION_SECRET)
 
-    # bootstrap-only rescue switch: keep getenv here so session secret path can be overridden even if settings/env wiring is broken
-    secret_path = Path(os.getenv("ADMIN_SESSION_SECRET_PATH", "/data/.admin_session_secret"))
-
-    def _read_existing() -> str | None:
-        try:
-            if secret_path.exists():
-                raw = secret_path.read_text(encoding="utf-8").strip()
-                if raw:
-                    return raw
-        except Exception as e:
-            biz.warn_once("启动：read admin session secret 失败。建议：如需排查请查看 traceback；必要时可设置 BIZ_DETAIL=1 输出更多调试细节。", exc=e)
-        return None
-
-    existing = _read_existing()
+    secret_path = get_admin_session_secret_path()
+    existing = _read_admin_session_secret(secret_path)
     if existing:
-        try:
-            os.chmod(secret_path, 0o600)
-        except (OSError, AttributeError) as e:
-            biz.warn_once(
-                f"⚠️ 非关键异常已忽略：管理员会话密钥文件权限设置失败（已忽略） - 路径={secret_path}, 原因={type(e).__name__}。"
-                "建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。"
-            )
+        _best_effort_chmod_secret(secret_path)
         return existing
 
-    # Create once, atomically, to avoid multi-worker races.
     new_secret = secrets.token_urlsafe(48)
     try:
-        secret_path.parent.mkdir(parents=True, exist_ok=True)
-        try:
-            with secret_path.open("x", encoding="utf-8") as f:
-                f.write(new_secret)
-                f.write("\n")
-            try:
-                os.chmod(secret_path, 0o600)
-            except (OSError, AttributeError) as e:
-                biz.warn_once(
-                    f"⚠️ 非关键异常已忽略：管理员会话密钥文件权限设置失败（已忽略） - 路径={secret_path}, 原因={type(e).__name__}。"
-                    "建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。"
-                )
-            return new_secret
-        except FileExistsError:
-            for _ in range(5):
-                v = _read_existing()
-                if v:
-                    return v
-                time.sleep(0.05)
+        written = _write_new_admin_session_secret(secret_path, new_secret)
+        if written:
+            return written
     except Exception as e:
         biz.warn_once("启动：写入 admin session secret 失败。建议：如需排查请查看 traceback；必要时可设置 BIZ_DETAIL=1 输出更多调试细节。", exc=e)
     return new_secret

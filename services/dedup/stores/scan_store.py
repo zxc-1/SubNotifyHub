@@ -21,6 +21,7 @@ from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple
 
 if TYPE_CHECKING:  # pragma: no cover
     from core.db.async_pool import AsyncConnectionPool  # noqa: F401
+from core.data_paths import resolve_file_with_data_fallback
 from core.exceptions.base import ConfigurationError
 from core.logging import get_biz_logger
 
@@ -37,6 +38,12 @@ biz = get_biz_logger(__name__)
 
 # 默认数据库路径
 DEFAULT_DB_PATH = "data/dedup/scan_history.db"
+
+
+def _default_db_path() -> str:
+    resolved, _used_fallback = resolve_file_with_data_fallback(DEFAULT_DB_PATH, fallback_name="dedup/scan_history.db")
+    return str(resolved)
+
 
 # 历史记录保留天数
 HISTORY_RETENTION_DAYS = 90
@@ -179,7 +186,7 @@ class ScanStore:
             self._db_path = str(Path("/tmp") / f"scanstore_{id(self)}.db")
             self._db_is_uri = False
         else:
-            self._db_path = db_path or DEFAULT_DB_PATH
+            self._db_path = db_path or _default_db_path()
             self._db_is_uri = False
         self._retention_days = retention_days
         # NOTE: Do NOT cache asyncio.Lock / aiosqlite.Connection / async pools here.

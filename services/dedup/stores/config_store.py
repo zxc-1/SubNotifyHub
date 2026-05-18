@@ -13,6 +13,7 @@ import os
 from pathlib import Path
 from typing import List, Literal, Optional
 
+from core.data_paths import resolve_file_with_data_fallback
 from services.dedup.models import DedupConfig, MonitorConfig, ScoringConfig
 
 # 默认配置文件路径
@@ -25,8 +26,14 @@ from services.dedup.models import DedupConfig, MonitorConfig, ScoringConfig
 # To make default behaviour stable, prefer a project-local data directory
 # (data/dedup/config.json) unless the caller explicitly overrides via
 # DEDUP_DATA_DIR or storage_path.
-_PROJECT_ROOT = Path(__file__).resolve().parents[4]
-DEFAULT_CONFIG_PATH = str(Path(os.getenv("DEDUP_DATA_DIR", str(_PROJECT_ROOT / "data" / "dedup"))) / "config.json")
+DEFAULT_CONFIG_PATH = "data/dedup/config.json"
+
+
+def get_default_config_path() -> Path:
+    configured_dir = str(os.getenv("DEDUP_DATA_DIR", "") or "").strip()
+    raw_path = Path(configured_dir) / "config.json" if configured_dir else Path(DEFAULT_CONFIG_PATH)
+    resolved, _used_fallback = resolve_file_with_data_fallback(raw_path, fallback_name="dedup/config.json")
+    return resolved
 
 
 class ConfigValidationError(Exception):
@@ -222,7 +229,7 @@ class ConfigStore:
         """获取 KV 存储文件路径"""
         # 将 key 转换为安全的文件名
         safe_key = key.replace(":", "_").replace("/", "_")
-        base = self._storage_path.parent if self._storage_path is not None else Path(DEFAULT_CONFIG_PATH).parent
+        base = self._storage_path.parent if self._storage_path is not None else get_default_config_path().parent
         return base / f"{safe_key}.json"
 
     async def get_raw(self, key: str) -> Optional[str]:
@@ -307,5 +314,5 @@ def get_config_store(storage_path: Optional[str] = None) -> ConfigStore:
     """获取配置存储单例"""
     global _config_store
     if _config_store is None:
-        _config_store = ConfigStore(storage_path or DEFAULT_CONFIG_PATH)
+        _config_store = ConfigStore(storage_path or str(get_default_config_path()))
     return _config_store

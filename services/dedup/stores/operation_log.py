@@ -29,6 +29,7 @@ from typing import Any, List, Optional, Tuple
 #
 # If you later want pooling in production, wrap this store behind a service
 # layer that owns a single long-lived event loop.
+from core.data_paths import resolve_file_with_data_fallback
 from core.exceptions.base import ConfigurationError
 from core.logging import get_biz_logger_adapter
 
@@ -44,6 +45,12 @@ logger = get_biz_logger_adapter(__name__)
 
 # 默认数据库路径
 DEFAULT_DB_PATH = "data/dedup/operations.db"
+
+
+def _default_db_path() -> str:
+    resolved, _used_fallback = resolve_file_with_data_fallback(DEFAULT_DB_PATH, fallback_name="dedup/operations.db")
+    return str(resolved)
+
 
 # 日志保留天数
 LOG_RETENTION_DAYS = 30
@@ -66,7 +73,7 @@ class OperationLogStore:
             db_path: 数据库文件路径，默认为 data/dedup_operations.db
             cloud115_ops: 115 网盘文件操作客户端（用于撤销操作）
         """
-        self._db_path = db_path or DEFAULT_DB_PATH
+        self._db_path = db_path or _default_db_path()
         self._cloud115_ops = cloud115_ops
         # Keep no loop-bound state here (see NOTE above).
 
