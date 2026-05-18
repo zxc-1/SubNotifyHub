@@ -17,8 +17,6 @@ from urllib.request import Request, urlopen
 
 import yaml
 
-from core.runtime_env import get_debug_baseline_dir
-
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 SOURCE_COMPOSE_FILE = PROJECT_ROOT / "docker-compose.yaml"
 BASELINE_PREFIX = "runtime-single-container-all-"
@@ -40,6 +38,15 @@ RUNTIME_ENV_OVERRIDES = {
 }
 REQUIRED_ENDPOINTS = ("/startupz", "/readyz", "/livez", "/health")
 OPTIONAL_ENDPOINTS = ("/metrics",)
+RuntimeBaselineInit = tuple[
+    str,
+    list[dict[str, Any]],
+    dict[str, Any],
+    dict[str, Any],
+    dict[str, Any],
+    dict[str, Any],
+    dict[str, Any],
+]
 
 
 class BaselineFailure(RuntimeError):
@@ -62,7 +69,7 @@ def compact_text(text: str, limit: int = 4000) -> str:
 
 def default_report_path() -> Path:
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-    return (get_debug_baseline_dir() / f"{BASELINE_PREFIX}{stamp}.json").resolve()
+    return PROJECT_ROOT / "data" / "baseline" / f"{BASELINE_PREFIX}{stamp}.json"
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -127,7 +134,7 @@ def build_runtime_compose(project_name: str) -> tuple[Path, dict[str, Any]]:
     environment.update(RUNTIME_ENV_OVERRIDES)
     service["environment"] = environment
 
-    media_dir = (get_debug_baseline_dir() / "runtime-baseline-media").resolve()
+    media_dir = (PROJECT_ROOT / "data" / "runtime-baseline" / "media").resolve()
     media_dir.mkdir(parents=True, exist_ok=True)
 
     normalized_volumes: list[Any] = []
@@ -425,7 +432,9 @@ def build_summary(
     }
 
 
-def _init_runtime_baseline_report(report_file: Path) -> tuple[str, list[dict[str, Any]], dict[str, Any], dict[str, Any], dict[str, Any], dict[str, Any]]:
+def _init_runtime_baseline_report(
+    report_file: Path,
+) -> RuntimeBaselineInit:
     stamp = datetime.now(timezone.utc).strftime("%Y%m%d%H%M%S")
     project_name = f"runtimebaseline{stamp}"
     executed_commands: list[dict[str, Any]] = []
@@ -433,6 +442,7 @@ def _init_runtime_baseline_report(report_file: Path) -> tuple[str, list[dict[str
     restart_snapshot: dict[str, Any] = {}
     compose_summary: dict[str, Any] = {"ok": False, "summary": {}, "config_preview": ""}
     restart_recovery: dict[str, Any] = {}
+
     report: dict[str, Any] = {
         "generated_at_utc": utc_now(),
         "executed_commands": executed_commands,

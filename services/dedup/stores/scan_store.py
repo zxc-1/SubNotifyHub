@@ -36,7 +36,7 @@ except ModuleNotFoundError:  # pragma: no cover
 biz = get_biz_logger(__name__)
 
 # 默认数据库路径
-DEFAULT_DB_PATH = str(Path(os.getenv("DEDUP_DATA_DIR", "data/dedup")) / "scan_history.db")
+DEFAULT_DB_PATH = "data/dedup/scan_history.db"
 
 # 历史记录保留天数
 HISTORY_RETENTION_DAYS = 90
