@@ -36,9 +36,9 @@ def test_session_manager_can_export_state_bundle_for_browser_dict_client() -> No
     bundle = manager.export_state_bundle("main", backend_name="cloakbrowser")
 
     assert bundle is not None
-    assert bundle["cookies"][0]["name"] == "cf_clearance"
-    assert bundle["user_agent"] == "UA/1.0"
-    assert bundle["storage_state"] == {"origins": []}
+    assert bundle["cookies"] == []
+    assert bundle["user_agent"] is None
+    assert bundle["storage_state"] is None
     assert bundle["site_state"] is None
     assert bundle["page_referer"] is None
     assert bundle["diagnostics"] == {
@@ -214,6 +214,7 @@ def test_session_manager_exports_http_cookie_jar_in_state_bundle() -> None:
         "http",
         state={
             "cookie_jar": {"cf_clearance": "token", "sid": "cookie-2"},
+            "site_state": {"safeid": "abc123"},
             "page_referer": "https://sehuatang.org/thread-1001-1-1.html",
             "last_final_url": "https://sehuatang.org/thread-1001-1-1.html",
             "last_status": 200,
@@ -229,6 +230,7 @@ def test_session_manager_exports_http_cookie_jar_in_state_bundle() -> None:
         {"name": "cf_clearance", "value": "token"},
         {"name": "sid", "value": "cookie-2"},
     ]
+    assert bundle["site_state"] == {"safeid": "abc123"}
     assert bundle["page_referer"] == "https://sehuatang.org/thread-1001-1-1.html"
     assert bundle["diagnostics"] == {
         "last_final_url": "https://sehuatang.org/thread-1001-1-1.html",
@@ -419,6 +421,7 @@ def test_session_manager_preserves_canonical_page_state_after_recent_failed_atte
         factory,
         backend_name="cloakbrowser",
         state={
+            "site_state": {"safeid": "success-safe"},
             "page_referer": "https://sehuatang.org/thread-success.html",
             "last_final_url": "https://sehuatang.org/thread-success.html",
             "last_status": 200,
@@ -447,6 +450,7 @@ def test_session_manager_preserves_canonical_page_state_after_recent_failed_atte
     assert bundle["cookies"] == [{"name": "stealth_cookie", "value": "success"}]
     assert bundle["user_agent"] == "UA/success"
     assert bundle["storage_state"] == {"origins": ["success"]}
+    assert bundle["site_state"] == {"safeid": "success-safe"}
     assert bundle["page_referer"] == "https://sehuatang.org/thread-success.html"
     assert bundle["diagnostics"] == {
         "last_final_url": "https://sehuatang.org/member.php?mod=logging&action=login",
