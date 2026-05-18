@@ -8,7 +8,7 @@ from typing import Iterable
 from urllib.parse import urlparse
 
 from .cache import SnapshotCache
-from .constants import HTTP_MODE, PAGE_STATE_CIRCUIT_OPEN, PAGE_STATE_SUCCESS, STEALTH_MODE
+from .constants import HTTP_MODE, PAGE_STATE_CF_HARD_CHALLENGE, PAGE_STATE_CIRCUIT_OPEN, PAGE_STATE_SUCCESS, STEALTH_MODE
 from .detectors import Detector
 from .executors.manager import ExecutorManager
 from .health import ModeHealthTracker
@@ -505,7 +505,7 @@ class PageGateway:
     def _should_try_next_backend(*, mode: str, snapshot: PageSnapshot, backend_index: int, backend_chain: tuple[str | None, ...]) -> bool:
         if mode != STEALTH_MODE or backend_index >= len(backend_chain):
             return False
-        return snapshot.page_state not in {PAGE_STATE_SUCCESS, "login", "consent", "cf_hard_challenge"}
+        return snapshot.page_state not in {PAGE_STATE_SUCCESS, "login", "consent"}
 
     def _apply_policy_defaults(self, request: PageRequest, policy: AccessPolicy) -> PageRequest:
         runtime_hints = self.policy_resolver.resolve_runtime_hints(request, policy)
@@ -592,4 +592,6 @@ class PageGateway:
     @staticmethod
     def _should_preserve_session(snapshot: PageSnapshot) -> bool:
         metadata = dict(snapshot.metadata or {})
+        if snapshot.page_state == PAGE_STATE_CF_HARD_CHALLENGE:
+            return False
         return bool(metadata.get("challenge_clearance_seen"))

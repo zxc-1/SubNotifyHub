@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import os
 import socket
+from datetime import datetime, timezone
 from typing import Any
 
 from core.exceptions.policy import build_runtime_policy_details
@@ -29,6 +30,106 @@ _GLOBAL_POOL_LOCK: asyncio.Lock | None = None
 
 class PlanNotFoundError(RuntimeError):
     """`run_plan_once` 在采集计划不存在时抛出的显式异常。"""
+
+
+def _parse_run_after(value: Any) -> datetime | None:
+    if value is None:
+        return None
+    if isinstance(value, datetime):
+        dt = value
+    else:
+        raw = str(value or "").strip()
+        if not raw:
+            return None
+        try:
+            dt = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+        except ValueError:
+            try:
+                dt = datetime.strptime(raw, "%Y-%m-%d %H:%M:%S")
+            except ValueError:
+                return None
+    if dt.tzinfo is None:
+        return dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc)
+
+
+def _seconds_until_run_after(value: Any, *, now: datetime | None = None) -> float:
+    run_after = _parse_run_after(value)
+    if run_after is None:
+        return 0.0
+    now_utc = (now or datetime.now(timezone.utc)).astimezone(timezone.utc)
+    return max(0.0, (run_after - now_utc).total_seconds())
+
+
+async def _run_pending_job_snapshot(pool: SQLitePool, *, run_id: str, queue: str) -> dict[str, Any]:
+    row = await pool.fetchone_optional(
+        """
+        SELECT
+          COUNT(*) AS pending_count,
+          SUM(CASE WHEN run_after <= now() THEN 1 ELSE 0 END) AS ready_count,
+          MIN(run_after) AS next_run_after
+        FROM crawler.crawler_jobs
+        WHERE run_id=$1::uuid
+          AND queue=$2
+          AND status='pending'
+        """,
+        run_id,
+        queue,
+    )
+    return row or {}
+
+
+async def _wait_for_delayed_run_job(
+    pool: SQLitePool,
+    *,
+    run_id: str,
+    queue: str,
+    start_ts: float,
+    max_seconds: float,
+) -> str | None:
+    pending_snapshot = await _run_pending_job_snapshot(pool, run_id=run_id, queue=queue)
+    pending_count = int(pending_snapshot.get("pending_count") or 0)
+    if pending_count <= 0:
+        return "queue_empty"
+
+    elapsed = asyncio.get_event_loop().time() - start_ts
+    remaining = max(0.0, max_seconds - elapsed)
+    if remaining <= 0:
+        return "budget_time"
+
+    delay = _seconds_until_run_after(pending_snapshot.get("next_run_after"))
+    poll_cap = max(0.1, float(os.environ.get("CRAWLER_RUN_ONCE_RETRY_POLL_MAX_SECONDS", "30")))
+    sleep_s = min(max(0.1, delay), remaining, poll_cap)
+    biz.detail(
+        "当前无 ready job，但本 run 仍有延迟重试任务；等待后继续轮询。",
+        run_id=run_id,
+        pending_count=pending_count,
+        ready_count=int(pending_snapshot.get("ready_count") or 0),
+        next_run_after=str(pending_snapshot.get("next_run_after") or ""),
+        sleep_s=round(sleep_s, 3),
+    )
+    await asyncio.sleep(sleep_s)
+    return None
+
+
+async def _try_finalize_run_snapshot(pool: SQLitePool, *, run_id: str, final: bool = False) -> None:
+    try:
+        await try_finalize_run(pool, run_id=run_id)
+    except Exception as e:
+        if final:
+            biz.warn(
+                "⚠️ Run 最终汇总更新失败：已忽略该异常，不影响本次执行结果返回。建议：检查 DB 连接/权限或稍后重试。",
+                run_id=run_id,
+                reason=str(e),
+                exc_info=True,
+            )
+        else:
+            biz.warn(
+                "⚠️ Run 汇总更新失败：不影响采集结果，但会影响运行记录展示。",
+                run_id=run_id,
+                reason=str(e),
+                exc_info=True,
+            )
 
 
 async def _ensure_crawler_plan_keywords_column(pool: SQLitePool) -> None:
@@ -360,7 +461,16 @@ async def run_plan_once(app_state: Any | None = None, *, plan_id: str) -> dict[s
             job = await pick_one_job_for_run(pool, queue="http", worker_id=worker_id, run_id=run_id)
 
             if job is None:
-                stop_reason = "queue_empty"
+                delayed_stop = await _wait_for_delayed_run_job(
+                    pool,
+                    run_id=run_id,
+                    queue="http",
+                    start_ts=start_ts,
+                    max_seconds=max_seconds,
+                )
+                if delayed_stop is None:
+                    continue
+                stop_reason = delayed_stop
                 break
 
             biz.step(
@@ -410,16 +520,7 @@ async def run_plan_once(app_state: Any | None = None, *, plan_id: str) -> dict[s
                     exc_info=True,
                 )
 
-            # Update run progress/finalization snapshot.
-            try:
-                await try_finalize_run(pool, run_id=run_id)
-            except Exception as e:
-                biz.warn(
-                    "⚠️ Run 汇总更新失败：不影响采集结果，但会影响运行记录展示。",
-                    run_id=run_id,
-                    reason=str(e),
-                    exc_info=True,
-                )
+            await _try_finalize_run_snapshot(pool, run_id=run_id)
 
         if stop_reason == "unknown":
             if processed >= max_jobs:
@@ -440,13 +541,7 @@ async def run_plan_once(app_state: Any | None = None, *, plan_id: str) -> dict[s
             stop_reason=stop_reason,
         )
 
-        # Final snapshot
-        try:
-            await try_finalize_run(pool, run_id=run_id)
-        except Exception as e:
-            biz.warn(
-                "⚠️ Run 最终汇总更新失败：已忽略该异常，不影响本次执行结果返回。建议：检查 DB 连接/权限或稍后重试。", run_id=run_id, reason=str(e), exc_info=True
-            )
+        await _try_finalize_run_snapshot(pool, run_id=run_id, final=True)
 
         return {
             "ok": True,

@@ -19,6 +19,16 @@ def _clear_web_access_modules() -> None:
             sys.modules.pop(module_name, None)
 
 
+@pytest.fixture(autouse=True)
+def _restore_web_access_modules_after_test():  # type: ignore[no-untyped-def]
+    original_modules = {
+        module_name: module for module_name, module in sys.modules.items() if module_name == "web_access" or module_name.startswith("web_access.")
+    }
+    yield
+    _clear_web_access_modules()
+    sys.modules.update(original_modules)
+
+
 def _fresh_web_access():
     _clear_web_access_modules()
     return importlib.import_module("web_access")
