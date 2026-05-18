@@ -90,6 +90,30 @@ def test_guardrail_targets_main_dispatches_pr_gate_lint(monkeypatch) -> None:
     assert seen == ["typecheck"]
 
 
+def test_pr_gate_lint_includes_local_only_path_guard(monkeypatch) -> None:
+    calls: list[str] = []
+
+    def fake_stage(name: str):
+        def _run() -> int:
+            calls.append(name)
+            return 0
+
+        return _run
+
+    monkeypatch.setattr(guardrail_targets, "_run_ruff_stage", fake_stage("ruff"))
+    monkeypatch.setattr(guardrail_targets, "_run_compile_stage", fake_stage("compile"))
+    monkeypatch.setattr(guardrail_targets, "_run_ban_patterns_stage", fake_stage("ban-patterns"))
+    monkeypatch.setattr(guardrail_targets, "_run_local_only_paths_stage", fake_stage("local-only-paths"))
+    monkeypatch.setattr(guardrail_targets, "_run_layering_stage", fake_stage("layering"))
+    monkeypatch.setattr(guardrail_targets, "_run_modularity_stage", fake_stage("modularity"))
+    monkeypatch.setattr(guardrail_targets, "_run_modularity_strict_hotspots_stage", fake_stage("modularity-strict-hotspots"))
+    monkeypatch.setattr(guardrail_targets, "_run_swallowed_exceptions_stage", fake_stage("swallowed-exceptions"))
+    monkeypatch.setattr(guardrail_targets, "_run_typecheck_stage", fake_stage("typecheck"))
+
+    assert guardrail_targets.run_pr_gate_lint(stage="all") == 0
+    assert "local-only-paths" in calls
+
+
 def test_guardrail_targets_main_dispatches_pr_gate(monkeypatch) -> None:
     calls: list[str] = []
 

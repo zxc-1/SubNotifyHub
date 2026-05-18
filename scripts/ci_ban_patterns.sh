@@ -25,5 +25,6 @@ else
 fi
 
 PYTHONPATH=. python -m tools.check_human_readable_logs
+PYTHONPATH=. python -m tools.check_local_only_paths
 
 echo "✅ ban-patterns passed"

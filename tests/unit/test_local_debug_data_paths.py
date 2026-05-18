@@ -171,3 +171,19 @@ def test_preflight_allows_repo_data_paths_when_explicitly_opted_in(
 
     assert isinstance(preflight, dict)
     assert isinstance(warnings, list)
+
+
+def test_source_tree_without_git_metadata_keeps_container_data_path(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    app_root = tmp_path / "app"
+    app_root.mkdir()
+    monkeypatch.chdir(app_root)
+    monkeypatch.setattr(data_paths_mod, "project_repo_root", lambda: app_root)
+    monkeypatch.setattr(data_paths_mod, "path_writable", lambda _p, is_dir=False: True)
+
+    resolved, used_fallback = resolve_file_with_data_fallback("/data/tg_bot.db", fallback_name="tg_bot.db")
+
+    assert used_fallback is False
+    assert resolved == Path("/data/tg_bot.db")
