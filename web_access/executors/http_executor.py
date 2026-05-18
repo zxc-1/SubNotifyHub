@@ -49,11 +49,15 @@ class HttpExecutor:
         challenge_kind = None
         safe_gate_resolved = False
         http_retry_count = 0
+        safeid = None
         if self._is_sehuatang_safe_gate(request=request, html=html):
             challenge_kind = "sehuatang_safe_gate"
             safeid = extract_sehuatang_safeid(html)
             if safeid and http_retry_count < self._MAX_HTTP_REPLAY:
                 session_ctx.state["safeid"] = safeid
+                site_state = dict(session_ctx.state.get("site_state") or {})
+                site_state["safeid"] = safeid
+                session_ctx.state["site_state"] = site_state
                 cookie_jar["_safe"] = safeid
                 page_transport_chain.append("http_replay")
                 http_retry_count = 1
@@ -97,7 +101,7 @@ class HttpExecutor:
                 "challenge_kind": challenge_kind,
                 "safe_gate_resolved": safe_gate_resolved,
                 "http_retry_count": http_retry_count,
-                "http_retry_exhausted": bool(challenge_kind and not safe_gate_resolved and http_retry_count >= self._MAX_HTTP_REPLAY),
+                "http_retry_exhausted": bool(challenge_kind and not safe_gate_resolved and (http_retry_count >= self._MAX_HTTP_REPLAY or not safeid)),
                 "page_transport_chain": page_transport_chain,
                 "stealth_attempt_count": 0,
             },

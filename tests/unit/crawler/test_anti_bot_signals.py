@@ -21,11 +21,12 @@ def test_detect_login_wall_understands_common_forum_markers() -> None:
     assert detect_login_wall("这里是正常正文") is False
 
 
-def test_assess_sehuatang_list_page_classifies_safe_cf_js_page_as_challenge() -> None:
+def test_assess_sehuatang_list_page_classifies_safe_cf_js_page_as_safe_gate() -> None:
     challenge = assess_sehuatang_list_page(_read("forum_list_safe_cf_js_challenge.html"))
     assert challenge.success is False
-    assert challenge.blocker == "challenge"
-    assert "challenge_page" in challenge.signals
+    assert challenge.blocker == "safe_gate"
+    assert "safe_gate" in challenge.signals
+    assert "safeid_seen" in challenge.signals
 
 
 def test_assess_sehuatang_list_page_classifies_success_login_and_mobile_cases() -> None:

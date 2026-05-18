@@ -80,6 +80,7 @@ async def test_http_executor_replays_safe_gate_once_and_updates_session_state(mo
     assert snapshot.metadata["page_transport_chain"] == ["http", "http_replay"]
     assert snapshot.metadata["stealth_attempt_count"] == 0
     assert session_ctx.state["safeid"] == "abc123"
+    assert session_ctx.state["site_state"] == {"safeid": "abc123"}
     assert session_ctx.state["cookie_jar"] == {"_safe": "abc123"}
     assert fake_fetcher.calls == [
         {
@@ -344,3 +345,72 @@ async def test_gateway_page_transport_chain_matches_http_replay_then_stealth_seq
     assert snapshot.metadata["http_retry_count"] == 1
     assert snapshot.metadata["stealth_attempt_count"] == 1
     assert [call["mode"] for call in executor.calls] == [HTTP_MODE, "stealth"]
+
+
+class _NoSafeIdFetcher:
+    def __init__(self) -> None:
+        self.calls: list[dict[str, object]] = []
+
+    async def get_text_response(self, url: str, *, headers=None, cookies=None, timeout=None):  # type: ignore[no-untyped-def]
+        self.calls.append(
+            {
+                "url": url,
+                "headers": dict(headers or {}),
+                "cookies": dict(cookies or {}),
+                "timeout": timeout,
+            }
+        )
+        return HttpTextResponse(
+            status=200,
+            final_url=url,
+            headers={"content-type": "text/html; charset=utf-8"},
+            text=(
+                "<html><head><title>SEHUATANG.ORG</title><script src='static/safe/js/web.js'></script></head>"
+                "<body><a class='enter-btn'>满18岁，请点此进入</a>"
+                "<script src='/cdn-cgi/challenge-platform/scripts/jsd/main.js'></script></body></html>"
+            ),
+            cookies={},
+            set_cookie_headers=[],
+        )
+
+
+@pytest.mark.asyncio
+async def test_http_executor_marks_safe_gate_without_safeid_as_http_replay_exhausted(monkeypatch: pytest.MonkeyPatch) -> None:
+    fake_fetcher = _NoSafeIdFetcher()
+    monkeypatch.setattr("web_access.executors.http_executor.HttpFetcher", lambda **_: fake_fetcher)
+
+    executor = HttpExecutor(base_ctx={"network_user_agent": "UA/1.0"})
+    request = PageRequest(
+        source="sehuatang",
+        url="https://sehuatang.org/forum.php?mod=forumdisplay&fid=2&page=1",
+        purpose="list",
+        referer="https://sehuatang.org/forum.php",
+        wait_selector="tbody[id^='normalthread_']",
+        timeout_ms=9000,
+    )
+    session_ctx = SessionContext(session_key="sehuatang:http-no-safeid", mode="http")
+
+    snapshot = await executor.run(request, session_ctx)
+
+    assert snapshot.ok is False
+    assert snapshot.metadata["challenge_kind"] == "sehuatang_safe_gate"
+    assert snapshot.metadata["http_retry_count"] == 0
+    assert snapshot.metadata["http_retry_exhausted"] is True
+    assert snapshot.metadata["page_transport_chain"] == ["http"]
+    assert session_ctx.state.get("safeid") is None
+    assert session_ctx.state.get("site_state") is None
+    assert fake_fetcher.calls == [
+        {
+            "url": request.url,
+            "headers": {
+                "Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+                "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
+                "Cache-Control": "no-cache",
+                "Pragma": "no-cache",
+                "Upgrade-Insecure-Requests": "1",
+                "Referer": "https://sehuatang.org/forum.php",
+            },
+            "cookies": {},
+            "timeout": 9.0,
+        }
+    ]
