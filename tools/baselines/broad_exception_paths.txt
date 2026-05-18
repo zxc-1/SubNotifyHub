@@ -268,7 +268,7 @@ tg_bot/features/share/callbacks.py::_sig_eq
 tg_bot/features/share/callbacks.py::_spawn_commit_job
 tg_bot/features/share/callbacks.py::parse_and_authorize_callback
 tg_bot/features/share/callbacks.py::prepare_commit_context
-web_access/executors/http_executor.py::run
+web_access/executors/http_executor.py::_request_once
 web_access/executors/stealth_backends/cloak_backend.py::_ensure_cloakbrowser_binary_ready
 web_access/executors/stealth_backends/uc_backend.py::_coerce_int
 web_access/executors/stealth_backends/uc_backend.py::_launch_driver
