@@ -11,10 +11,25 @@ _PROJECT_LOCAL_MANAGED_PREFIX = "data"
 
 
 def _is_path_under(path: Path, prefix: str) -> bool:
+    if not prefix:
+        return False
     try:
-        return str(path.resolve()).startswith(prefix)
+        resolved = path.resolve()
+        resolved_prefix = Path(prefix).resolve()
+        return resolved == resolved_prefix or resolved.is_relative_to(resolved_prefix)
+    except AttributeError:
+        try:
+            resolved = str(path.resolve()).rstrip("/")
+            resolved_prefix = str(Path(prefix).resolve()).rstrip("/")
+            return resolved == resolved_prefix or resolved.startswith(resolved_prefix + "/")
+        except (OSError, RuntimeError, ValueError):
+            normalized = str(path).replace("\\", "/").rstrip("/")
+            normalized_prefix = str(prefix).replace("\\", "/").rstrip("/")
+            return normalized == normalized_prefix or normalized.startswith(normalized_prefix + "/")
     except (OSError, RuntimeError, ValueError):
-        return str(path).startswith(prefix)
+        normalized = str(path).replace("\\", "/").rstrip("/")
+        normalized_prefix = str(prefix).replace("\\", "/").rstrip("/")
+        return normalized == normalized_prefix or normalized.startswith(normalized_prefix + "/")
 
 
 def project_repo_root() -> Path:
@@ -23,7 +38,8 @@ def project_repo_root() -> Path:
 
 def running_from_project_repo() -> bool:
     try:
-        return Path.cwd().resolve() == project_repo_root()
+        root = project_repo_root().resolve()
+        return Path.cwd().resolve() == root and (root / ".git").exists()
     except (OSError, RuntimeError, ValueError):
         return False
 
@@ -39,7 +55,9 @@ def is_project_local_data_path(path: Path) -> bool:
         return path.resolve().is_relative_to(project_repo_root() / _PROJECT_LOCAL_MANAGED_PREFIX)
     except AttributeError:
         try:
-            return str(path.resolve()).startswith(str((project_repo_root() / _PROJECT_LOCAL_MANAGED_PREFIX).resolve()))
+            resolved = str(path.resolve()).rstrip("/")
+            data_root = str((project_repo_root() / _PROJECT_LOCAL_MANAGED_PREFIX).resolve()).rstrip("/")
+            return resolved == data_root or resolved.startswith(data_root + "/")
         except (OSError, RuntimeError, ValueError):
             return False
     except (OSError, RuntimeError, ValueError):

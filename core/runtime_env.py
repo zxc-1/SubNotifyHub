@@ -35,7 +35,6 @@ Example usage:
 from __future__ import annotations
 
 import os
-import sys
 from pathlib import Path
 
 
@@ -83,14 +82,99 @@ env_bool = _env_bool
 # =============================================================================
 # Path Configuration
 # =============================================================================
+_DEF_MANAGED_PREFIX = "/data"
+_PROJECT_LOCAL_MANAGED_PREFIX = "data"
+
+
+def _project_repo_root() -> Path:
+    return Path(__file__).resolve().parents[1]
+
+
+def _running_from_project_repo() -> bool:
+    try:
+        root = _project_repo_root().resolve()
+        return Path.cwd().resolve() == root and (root / ".git").exists()
+    except (OSError, RuntimeError, ValueError):
+        return False
+
+
+def _is_path_under(path: Path, prefix: str) -> bool:
+    if not prefix:
+        return False
+    try:
+        resolved = path.resolve()
+        resolved_prefix = Path(prefix).resolve()
+        return resolved == resolved_prefix or resolved.is_relative_to(resolved_prefix)
+    except AttributeError:
+        try:
+            resolved = str(path.resolve()).rstrip("/")
+            resolved_prefix = str(Path(prefix).resolve()).rstrip("/")
+            return resolved == resolved_prefix or resolved.startswith(resolved_prefix + "/")
+        except (OSError, RuntimeError, ValueError):
+            normalized = str(path).replace("\\", "/").rstrip("/")
+            normalized_prefix = str(prefix).replace("\\", "/").rstrip("/")
+            return normalized == normalized_prefix or normalized.startswith(normalized_prefix + "/")
+    except (OSError, RuntimeError, ValueError):
+        normalized = str(path).replace("\\", "/").rstrip("/")
+        normalized_prefix = str(prefix).replace("\\", "/").rstrip("/")
+        return normalized == normalized_prefix or normalized.startswith(normalized_prefix + "/")
+
+
+def _is_project_local_data_path(path: Path) -> bool:
+    raw = str(path).strip()
+    if not raw:
+        return False
+    normalized = raw.replace("\\", "/")
+    if normalized == _PROJECT_LOCAL_MANAGED_PREFIX or normalized.startswith(_PROJECT_LOCAL_MANAGED_PREFIX + "/"):
+        return True
+    try:
+        return path.resolve().is_relative_to(_project_repo_root() / _PROJECT_LOCAL_MANAGED_PREFIX)
+    except AttributeError:
+        try:
+            resolved = str(path.resolve()).rstrip("/")
+            data_root = str((_project_repo_root() / _PROJECT_LOCAL_MANAGED_PREFIX).resolve()).rstrip("/")
+            return resolved == data_root or resolved.startswith(data_root + "/")
+        except (OSError, RuntimeError, ValueError):
+            return False
+    except (OSError, RuntimeError, ValueError):
+        return False
+
+
+def _should_force_local_debug_fallback(path: Path, managed_prefix: str) -> bool:
+    if not _running_from_project_repo():
+        return False
+    if managed_prefix and _is_path_under(path, managed_prefix):
+        return True
+    return _is_project_local_data_path(path)
+
+
+def _path_writable(path: Path, *, is_dir: bool = False) -> bool:
+    target = path if is_dir else path.parent
+    try:
+        target.mkdir(parents=True, exist_ok=True)
+        test = target / ".__writetest__"
+        test.write_text("ok", encoding="utf-8")
+        test.unlink(missing_ok=True)
+        return True
+    except (OSError, PermissionError):
+        return False
+
+
+def _resolve_file_with_data_fallback(path: str | Path, *, fallback_name: str, managed_prefix: str = _DEF_MANAGED_PREFIX) -> Path:
+    raw = str(path or "").strip() or str(path)
+    p = Path(raw)
+    if _should_force_local_debug_fallback(p, managed_prefix):
+        return get_data_fallback_root() / fallback_name
+    if not _is_path_under(p, managed_prefix):
+        return p
+    if _path_writable(p):
+        return p
+    return get_data_fallback_root() / fallback_name
+
+
 def _managed_runtime_path(env_key: str, default_path: str, *, fallback_name: str) -> Path:
     configured = env_str(env_key, default_path)
-    if "core.data_paths" not in sys.modules:
-        return Path(configured)
-    from core.data_paths import resolve_file_with_data_fallback
-
-    resolved, _used_fallback = resolve_file_with_data_fallback(configured, fallback_name=fallback_name)
-    return resolved
+    return _resolve_file_with_data_fallback(configured, fallback_name=fallback_name)
 
 
 # Functions that return file or directory paths for data storage.
