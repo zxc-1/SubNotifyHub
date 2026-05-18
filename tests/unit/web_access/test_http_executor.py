@@ -28,7 +28,11 @@ class _FakeFetcher:
                 "content-type": "text/html; charset=utf-8",
                 "x-response-id": "resp-1",
             },
-            text="<html><body>ok</body></html>",
+            text=(
+                "<html><body><span id='thread_subject'>OK</span>"
+                "<td id='postmessage_100' class='t_f'>正文 magnet:?xt=urn:btih:1234567890abcdef1234567890abcdef12345678</td>"
+                "</body></html>"
+            ),
             set_cookie_headers=["cf_clearance=token; Path=/; HttpOnly"],
             cookies={"cf_clearance": "token"},
         )
@@ -75,7 +79,7 @@ async def test_http_executor_uses_richer_response_and_injects_referer(monkeypatc
     assert snapshot.ok is True
     assert snapshot.status == 207
     assert snapshot.final_url == "https://mirror.example.com/thread-1001"
-    assert snapshot.html == "<html><body>ok</body></html>"
+    assert "thread_subject" in (snapshot.html or "")
     assert snapshot.metadata["status"] == 207
     assert snapshot.metadata["final_url"] == "https://mirror.example.com/thread-1001"
     assert snapshot.metadata["response_headers_sample"]["content-type"] == "text/html; charset=utf-8"

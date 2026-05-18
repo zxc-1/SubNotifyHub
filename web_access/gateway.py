@@ -276,6 +276,19 @@ class PageGateway:
         )
 
     def _finalize_snapshot_chain(self, *, snapshot: PageSnapshot, snapshots: list[PageSnapshot]) -> None:
+        if snapshot.mode == STEALTH_MODE and snapshots:
+            prior_http = next((item for item in snapshots if item.mode == HTTP_MODE), None)
+            if prior_http is not None:
+                prior_chain = list(prior_http.metadata.get("page_transport_chain") or ["http"])
+                if "http_replay" not in prior_chain and int(prior_http.metadata.get("http_retry_count") or 0) > 0:
+                    prior_chain.append("http_replay")
+                snapshot.metadata.setdefault("http_retry_count", int(prior_http.metadata.get("http_retry_count") or 0))
+                snapshot.metadata.setdefault("page_transport_chain", [*prior_chain, "stealth"])
+                snapshot.metadata.setdefault("stealth_attempt_count", 1)
+        elif snapshot.mode == HTTP_MODE:
+            snapshot.metadata.setdefault("page_transport_chain", ["http"])
+            snapshot.metadata.setdefault("http_retry_count", 0)
+            snapshot.metadata.setdefault("stealth_attempt_count", 0)
         snapshot.metadata.setdefault(
             "challenge_seen_in_chain",
             any(item.page_state in {"challenge", "cf_hard_challenge"} for item in snapshots),
@@ -348,7 +361,17 @@ class PageGateway:
                         backend_name=backend_name,
                     )
                     last_session_ctx = session_ctx
-                    snapshot.page_state = self.detector.classify(snapshot, attempt_request)
+                    preserve_executor_page_state = bool(
+                        mode == HTTP_MODE
+                        and str(normalized_request.source or "").strip().lower() == "sehuatang"
+                        and (
+                            snapshot.metadata.get("challenge_kind") == "sehuatang_safe_gate"
+                            or int(snapshot.metadata.get("http_retry_count") or 0) > 0
+                            or bool(snapshot.metadata.get("safe_gate_resolved"))
+                        )
+                    )
+                    if not preserve_executor_page_state:
+                        snapshot.page_state = self.detector.classify(snapshot, attempt_request)
                     snapshot.ok = snapshot.page_state == PAGE_STATE_SUCCESS
                     self._handle_session_result(snapshot=snapshot, session_ctx=session_ctx)
 
