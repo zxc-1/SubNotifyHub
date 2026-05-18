@@ -176,6 +176,9 @@ class Detector:
         return bool(snapshot.html or snapshot.text or snapshot.title)
 
     def classify(self, snapshot: PageSnapshot, request: PageRequest) -> str:  # noqa: C901  # modularity: ignore
+        positive_content_hit = self._has_positive_content_signal(snapshot, request)
+        resolved_content_hit = self._has_resolved_content_signal(snapshot)
+
         if snapshot.errors:
             if self.is_timeout(snapshot):
                 return PAGE_STATE_TIMEOUT
@@ -205,12 +208,14 @@ class Detector:
             return PAGE_STATE_LOGIN
         if self.is_cf_hard_challenge(snapshot):
             return PAGE_STATE_CF_HARD_CHALLENGE
+        if self._requires_positive_content_success_gate(request) and (resolved_content_hit or positive_content_hit):
+            return PAGE_STATE_SUCCESS
         if self.is_challenge_page(snapshot):
             return PAGE_STATE_CHALLENGE
         if self.is_consent_page(snapshot):
             return PAGE_STATE_CONSENT
         if self.is_selector_timeout(snapshot, request):
-            if self._has_positive_content_signal(snapshot, request):
+            if positive_content_hit:
                 return PAGE_STATE_SUCCESS
             return PAGE_STATE_PARTIAL_RENDER if self.is_partial_render(snapshot, request) else PAGE_STATE_SELECTOR_TIMEOUT
         if self.is_js_shell(snapshot, request):
@@ -219,7 +224,7 @@ class Detector:
         if request.require_visible_text and not text:
             return PAGE_STATE_EMPTY
         if self._requires_positive_content_success_gate(request):
-            if self._has_resolved_content_signal(snapshot) or self._has_positive_content_signal(snapshot, request):
+            if resolved_content_hit or positive_content_hit:
                 return PAGE_STATE_SUCCESS
             return PAGE_STATE_UNKNOWN
         return PAGE_STATE_SUCCESS if snapshot.html or snapshot.text or snapshot.title else PAGE_STATE_UNKNOWN
@@ -250,6 +255,13 @@ class Detector:
         if page_state in (PAGE_STATE_SUCCESS, PAGE_STATE_LOGIN, PAGE_STATE_CONSENT, PAGE_STATE_CF_HARD_CHALLENGE):
             return None
         if snapshot.mode == HTTP_MODE:
+            metadata = dict(snapshot.metadata or {})
+            if (
+                metadata.get("challenge_kind") == "sehuatang_safe_gate"
+                and int(metadata.get("http_retry_count") or 0) <= 0
+                and not bool(metadata.get("http_retry_exhausted"))
+            ):
+                return None
             if policy.allow_stealth_fallback:
                 return STEALTH_MODE
             return None

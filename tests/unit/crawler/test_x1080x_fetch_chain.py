@@ -222,6 +222,51 @@ async def test_x1080x_fetch_detail_records_archive_and_detail_trace() -> None:
 
 
 @pytest.mark.asyncio
+async def test_x1080x_fetch_detail_retries_archive_after_detail_session_success() -> None:
+    plugin = X1080xPlugin({"x1080x_base_url": "https://agaghhh.cc", "x1080x_fid": 244})
+    tid = "1032566"
+    archive_url = f"https://agaghhh.cc/forum.php?archiver=1&mod=viewthread&tid={tid}"
+    detail_url = f"https://agaghhh.cc/forum.php?mod=viewthread&tid={tid}"
+    magnet = "magnet:?xt=urn:btih:abcdefabcdefabcdefabcdefabcdefabcdefabcd&dn=retry"
+    calls: list[str] = []
+
+    async def fake_fetch(ctx, url, *, referer=None):  # type: ignore[no-untyped-def]
+        del ctx
+        calls.append(f"{url}|referer={referer or ''}")
+        if url == archive_url and len([call for call in calls if call.startswith(archive_url)]) == 1:
+            return "", {"success": False, "blocker": "transport_error", "page_state": "transport_error", "status": None}
+        if url == detail_url:
+            return (
+                "<html><body>"
+                "<span id='thread_subject'>CAWD-990 正常详情标题</span>"
+                "<td id='postmessage_1' class='t_f'>详情页有正文但没有磁力。</td>"
+                "</body></html>",
+                {"success": True, "blocker": "success", "status": 200},
+            )
+        if url == archive_url:
+            return (
+                f"<html><head><title>CAWD-990 Archiver</title></head><body>下载地址 {magnet}</body></html>",
+                {"success": True, "blocker": "success", "status": 200},
+            )
+        raise AssertionError(url)
+
+    plugin._fetch_html_with_meta = fake_fetch  # type: ignore[assignment]
+    ctx: dict[str, object] = {}
+
+    item = await plugin.fetch_detail(ctx, Candidate(external_id=tid, detail_url=detail_url, meta={}))
+
+    assert item.magnet == magnet
+    assert calls == [
+        f"{archive_url}|referer=https://agaghhh.cc/forum.php",
+        f"{detail_url}|referer=https://agaghhh.cc/forum.php",
+        f"{archive_url}|referer={detail_url}",
+    ]
+    attempts = ctx["detail_trace_collector"].attempts()  # type: ignore[index,union-attr]
+    assert [trace.step for trace in attempts] == ["archive", "detail", "archive_retry_after_detail"]
+    assert attempts[-1].magnet_count == 1
+
+
+@pytest.mark.asyncio
 async def test_x1080x_fetch_detail_prefers_real_detail_title_and_body_over_generic_archiver_title() -> None:
     plugin = X1080xPlugin({"x1080x_base_url": "https://agaghhh.cc", "x1080x_fid": 244})
     tid = "1031188"

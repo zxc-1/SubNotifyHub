@@ -8,7 +8,7 @@ from typing import Iterable
 from urllib.parse import urlparse
 
 from .cache import SnapshotCache
-from .constants import HTTP_MODE, PAGE_STATE_CIRCUIT_OPEN, PAGE_STATE_SUCCESS, STEALTH_MODE
+from .constants import HTTP_MODE, PAGE_STATE_CF_HARD_CHALLENGE, PAGE_STATE_CIRCUIT_OPEN, PAGE_STATE_SUCCESS, STEALTH_MODE
 from .detectors import Detector
 from .executors.manager import ExecutorManager
 from .health import ModeHealthTracker
@@ -190,10 +190,19 @@ class PageGateway:
     def _handle_session_result(self, *, snapshot: PageSnapshot, session_ctx: SessionContext | None) -> None:
         if session_ctx is None:
             return
+        challenge_kind = str(snapshot.metadata.get("challenge_kind") or "").strip() or None
+        self.session_manager.record_page_attempt(
+            session_ctx,
+            final_url=snapshot.final_url or snapshot.url,
+            status=snapshot.status,
+            challenge_kind=challenge_kind,
+            attempt_mode=snapshot.mode,
+        )
         if snapshot.ok:
             session_ctx.mark_success()
+            self.session_manager.record_page_success(session_ctx)
             return
-        if session_ctx.session_key and snapshot.page_state in {"login", "challenge", "cf_hard_challenge"}:
+        if session_ctx.mode != HTTP_MODE and session_ctx.session_key and snapshot.page_state in {"login", "challenge", "cf_hard_challenge"}:
             if not self._should_preserve_session(snapshot):
                 self.session_manager.invalidate(
                     session_ctx.session_key,
@@ -201,7 +210,7 @@ class PageGateway:
                     mode=session_ctx.mode,
                 )
             return
-        if session_ctx.session_key and snapshot.page_state in {"executor_error", "transport_error", "timeout"}:
+        if session_ctx.mode != HTTP_MODE and session_ctx.session_key and snapshot.page_state in {"executor_error", "transport_error", "timeout"}:
             self.session_manager.invalidate(
                 session_ctx.session_key,
                 backend_name=session_ctx.backend_name,
@@ -267,6 +276,19 @@ class PageGateway:
         )
 
     def _finalize_snapshot_chain(self, *, snapshot: PageSnapshot, snapshots: list[PageSnapshot]) -> None:
+        if snapshot.mode == STEALTH_MODE and snapshots:
+            prior_http = next((item for item in snapshots if item.mode == HTTP_MODE), None)
+            if prior_http is not None:
+                prior_chain = list(prior_http.metadata.get("page_transport_chain") or ["http"])
+                if "http_replay" not in prior_chain and int(prior_http.metadata.get("http_retry_count") or 0) > 0:
+                    prior_chain.append("http_replay")
+                snapshot.metadata.setdefault("http_retry_count", int(prior_http.metadata.get("http_retry_count") or 0))
+                snapshot.metadata.setdefault("page_transport_chain", [*prior_chain, "stealth"])
+                snapshot.metadata.setdefault("stealth_attempt_count", 1)
+        elif snapshot.mode == HTTP_MODE:
+            snapshot.metadata.setdefault("page_transport_chain", ["http"])
+            snapshot.metadata.setdefault("http_retry_count", 0)
+            snapshot.metadata.setdefault("stealth_attempt_count", 0)
         snapshot.metadata.setdefault(
             "challenge_seen_in_chain",
             any(item.page_state in {"challenge", "cf_hard_challenge"} for item in snapshots),
@@ -339,7 +361,17 @@ class PageGateway:
                         backend_name=backend_name,
                     )
                     last_session_ctx = session_ctx
-                    snapshot.page_state = self.detector.classify(snapshot, attempt_request)
+                    preserve_executor_page_state = bool(
+                        mode == HTTP_MODE
+                        and str(normalized_request.source or "").strip().lower() == "sehuatang"
+                        and (
+                            snapshot.metadata.get("challenge_kind") == "sehuatang_safe_gate"
+                            or int(snapshot.metadata.get("http_retry_count") or 0) > 0
+                            or bool(snapshot.metadata.get("safe_gate_resolved"))
+                        )
+                    )
+                    if not preserve_executor_page_state:
+                        snapshot.page_state = self.detector.classify(snapshot, attempt_request)
                     snapshot.ok = snapshot.page_state == PAGE_STATE_SUCCESS
                     self._handle_session_result(snapshot=snapshot, session_ctx=session_ctx)
 
@@ -473,7 +505,7 @@ class PageGateway:
     def _should_try_next_backend(*, mode: str, snapshot: PageSnapshot, backend_index: int, backend_chain: tuple[str | None, ...]) -> bool:
         if mode != STEALTH_MODE or backend_index >= len(backend_chain):
             return False
-        return snapshot.page_state not in {PAGE_STATE_SUCCESS, "login", "consent", "cf_hard_challenge"}
+        return snapshot.page_state not in {PAGE_STATE_SUCCESS, "login", "consent"}
 
     def _apply_policy_defaults(self, request: PageRequest, policy: AccessPolicy) -> PageRequest:
         runtime_hints = self.policy_resolver.resolve_runtime_hints(request, policy)
@@ -560,4 +592,6 @@ class PageGateway:
     @staticmethod
     def _should_preserve_session(snapshot: PageSnapshot) -> bool:
         metadata = dict(snapshot.metadata or {})
+        if snapshot.page_state == PAGE_STATE_CF_HARD_CHALLENGE:
+            return False
         return bool(metadata.get("challenge_clearance_seen"))

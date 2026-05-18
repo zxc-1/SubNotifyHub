@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import copy
 import inspect
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
@@ -175,6 +176,14 @@ class SessionManager:
             "preheat_enabled",
             "preheat_interval_s",
             "stealth_profile",
+            "cookie_jar",
+            "site_state",
+            "safeid",
+            "last_final_url",
+            "last_status",
+            "challenge_kind",
+            "page_referer",
+            "last_attempt_mode",
         }
         return {key: value for key, value in dict(raw).items() if key in keep and value is not None}
 
@@ -274,8 +283,8 @@ class SessionManager:
                     "created_at": ctx.created_at.isoformat(),
                     "last_success_at": ctx.last_success_at.isoformat() if ctx.last_success_at else None,
                     "expires_at": ctx.expires_at.isoformat() if ctx.expires_at else None,
-                    "metadata": dict(ctx.metadata),
-                    "state": dict(ctx.state),
+                    "metadata": self._json_safe_copy(ctx.metadata),
+                    "state": self._json_safe_copy(ctx.state),
                     "reused": ctx.reused,
                     "last_transition": ctx.last_transition,
                     "rotation_reason": ctx.rotation_reason,
@@ -286,38 +295,190 @@ class SessionManager:
             )
         return rows
 
-    def export_cookie_bundle(self, session_key: str, backend_name: str | None = None) -> dict[str, Any] | None:
-        return self.export_state_bundle(session_key, backend_name=backend_name)
+    @classmethod
+    def _json_safe_copy(cls, value: Any) -> Any:
+        if isinstance(value, datetime):
+            return value.isoformat()
+        if isinstance(value, dict):
+            return {str(key): cls._json_safe_copy(item) for key, item in value.items()}
+        if isinstance(value, list):
+            return [cls._json_safe_copy(item) for item in value]
+        if isinstance(value, tuple):
+            return [cls._json_safe_copy(item) for item in value]
+        if isinstance(value, set):
+            return [cls._json_safe_copy(item) for item in sorted(value, key=lambda item: repr(item))]
+        return copy.deepcopy(value)
 
-    def export_state_bundle(self, session_key: str, backend_name: str | None = None) -> dict[str, Any] | None:
+    def export_cookie_bundle(self, session_key: str, backend_name: str | None = None) -> dict[str, Any] | None:
         ctx = self._pick_context(session_key, backend_name=backend_name)
         if ctx is None:
             return None
         return {
-            "session_key": ctx.session_key,
-            "mode": ctx.mode,
-            "backend_name": ctx.backend_name,
-            "cookies": self._extract_cookies(ctx.client),
-            "user_agent": self._extract_user_agent(ctx.client) or ctx.state.get("user_agent"),
-            "proxy": ctx.metadata.get("proxy") or ctx.state.get("proxy"),
-            "locale": ctx.state.get("locale"),
-            "timezone": ctx.state.get("timezone"),
-            "profile_dir": ctx.state.get("profile_dir"),
-            "storage_state": self._extract_storage_state(ctx.client) or ctx.state.get("storage_state"),
+            "cookies": self._extract_context_cookies(ctx),
+            "user_agent": self._extract_context_user_agent(ctx),
+            "storage_state": self._extract_context_storage_state(ctx),
+            "site_state": copy.deepcopy(ctx.state.get("site_state")),
+            "page_referer": str(ctx.state.get("page_referer") or "").strip() or None,
+            "diagnostics": self._bundle_diagnostics(ctx),
+        }
+
+    def export_state_bundle(self, session_key: str, backend_name: str | None = None) -> dict[str, Any] | None:
+        candidates = self._candidate_contexts(session_key, backend_name=backend_name)
+        if not candidates:
+            return None
+        canonical_ctx = self._pick_canonical_context(candidates)
+        diagnostic_ctx = self._pick_latest_attempt_context(candidates)
+        if diagnostic_ctx is None:
+            return None
+        return {
+            "cookies": self._bundle_cookies(canonical_ctx),
+            "user_agent": self._bundle_user_agent(canonical_ctx),
+            "storage_state": self._bundle_storage_state(canonical_ctx),
+            "site_state": self._bundle_site_state(canonical_ctx),
+            "page_referer": self._bundle_page_referer(canonical_ctx),
+            "diagnostics": self._bundle_diagnostics(diagnostic_ctx),
         }
 
     def get_session_client(self, session_key: str, backend_name: str | None = None) -> Any | None:
         ctx = self._pick_context(session_key, backend_name=backend_name)
         return ctx.client if ctx is not None else None
 
-    def _pick_context(self, session_key: str, backend_name: str | None = None) -> SessionContext | None:
-        candidates = [
+    def record_page_attempt(
+        self,
+        ctx: SessionContext,
+        *,
+        final_url: str | None,
+        status: int | None,
+        challenge_kind: str | None,
+        attempt_mode: str,
+    ) -> None:
+        ctx.state["_last_attempted_at"] = datetime.now(timezone.utc)
+        ctx.state["last_final_url"] = final_url
+        ctx.state["last_status"] = status
+        ctx.state["challenge_kind"] = challenge_kind
+        ctx.state["last_attempt_mode"] = attempt_mode
+
+    def record_page_success(self, ctx: SessionContext) -> None:
+        self._snapshot_canonical_state(ctx)
+
+    def _candidate_contexts(self, session_key: str, backend_name: str | None = None) -> list[SessionContext]:
+        return [
             ctx for key, ctx in self._sessions.items() if key[0] == session_key and (backend_name is None or key[2] == backend_name or ctx.mode != "stealth")
         ]
+
+    def _pick_context(self, session_key: str, backend_name: str | None = None) -> SessionContext | None:
+        candidates = self._candidate_contexts(session_key, backend_name=backend_name)
         if not candidates:
             return None
         candidates.sort(key=lambda ctx: (ctx.mode != "stealth", ctx.created_at))
         return candidates[0]
+
+    @staticmethod
+    def _pick_canonical_context(candidates: list[SessionContext]) -> SessionContext | None:
+        success_candidates = [ctx for ctx in candidates if ctx.last_success_at is not None]
+        if success_candidates:
+            success_candidates.sort(key=lambda ctx: (ctx.last_success_at or datetime.min.replace(tzinfo=timezone.utc), ctx.created_at))
+            return success_candidates[-1]
+        return None
+
+    @staticmethod
+    def _pick_latest_attempt_context(candidates: list[SessionContext]) -> SessionContext | None:
+        if not candidates:
+            return None
+        candidates.sort(key=lambda ctx: (SessionManager._attempt_marker(ctx), ctx.created_at))
+        return candidates[-1]
+
+    @staticmethod
+    def _attempt_marker(ctx: SessionContext) -> datetime:
+        marker = ctx.state.get("_last_attempted_at")
+        if isinstance(marker, datetime):
+            return marker
+        return ctx.created_at
+
+    @staticmethod
+    def _cookie_dict_to_list(cookie_jar: Any) -> list[dict[str, Any]]:
+        if isinstance(cookie_jar, dict):
+            return [{"name": str(key), "value": str(value)} for key, value in cookie_jar.items() if str(key).strip()]
+        if isinstance(cookie_jar, list):
+            return copy.deepcopy(cookie_jar)
+        return []
+
+    def _extract_context_cookies(self, ctx: SessionContext) -> list[dict[str, Any]]:
+        if ctx.mode == "http":
+            return self._cookie_dict_to_list(ctx.state.get("cookie_jar"))
+        return self._extract_cookies(ctx.client)
+
+    def _extract_context_user_agent(self, ctx: SessionContext) -> str | None:
+        if ctx.mode == "http":
+            ua = str(ctx.state.get("user_agent") or "").strip()
+            return ua or None
+        return self._extract_user_agent(ctx.client) or str(ctx.state.get("user_agent") or "").strip() or None
+
+    def _extract_context_storage_state(self, ctx: SessionContext) -> dict[str, Any] | None:
+        if ctx.mode == "http":
+            value = ctx.state.get("storage_state")
+            return copy.deepcopy(value) if isinstance(value, dict) else None
+        storage_state = self._extract_storage_state(ctx.client)
+        if storage_state is not None:
+            return storage_state
+        value = ctx.state.get("storage_state")
+        return copy.deepcopy(value) if isinstance(value, dict) else None
+
+    def _bundle_cookies(self, ctx: SessionContext | None) -> list[dict[str, Any]]:
+        if ctx is None:
+            return []
+        if isinstance(ctx.state.get("_canonical_cookies"), list):
+            return copy.deepcopy(ctx.state["_canonical_cookies"])
+        return self._extract_context_cookies(ctx)
+
+    def _bundle_user_agent(self, ctx: SessionContext | None) -> str | None:
+        if ctx is None:
+            return None
+        ua = str(ctx.state.get("_canonical_user_agent") or "").strip()
+        if ua:
+            return ua
+        return self._extract_context_user_agent(ctx)
+
+    def _bundle_storage_state(self, ctx: SessionContext | None) -> dict[str, Any] | None:
+        if ctx is None:
+            return None
+        if isinstance(ctx.state.get("_canonical_storage_state"), dict):
+            return copy.deepcopy(ctx.state["_canonical_storage_state"])
+        return self._extract_context_storage_state(ctx)
+
+    @staticmethod
+    def _bundle_site_state(ctx: SessionContext | None) -> Any:
+        if ctx is None:
+            return None
+        value = ctx.state.get("_canonical_site_state")
+        if value is None:
+            value = ctx.state.get("site_state")
+        return copy.deepcopy(value)
+
+    @staticmethod
+    def _bundle_page_referer(ctx: SessionContext | None) -> str | None:
+        if ctx is None:
+            return None
+        value = str(ctx.state.get("page_referer") or "").strip()
+        return value or None
+
+    @staticmethod
+    def _bundle_diagnostics(ctx: SessionContext) -> dict[str, Any]:
+        return {
+            "last_final_url": ctx.state.get("last_final_url"),
+            "last_status": ctx.state.get("last_status"),
+            "challenge_kind": ctx.state.get("challenge_kind"),
+            "last_attempt_mode": ctx.state.get("last_attempt_mode"),
+        }
+
+    def _snapshot_canonical_state(self, ctx: SessionContext) -> None:
+        final_url = str(ctx.state.get("last_final_url") or "").strip() or None
+        if final_url:
+            ctx.state["page_referer"] = final_url
+        ctx.state["_canonical_cookies"] = copy.deepcopy(self._extract_context_cookies(ctx))
+        ctx.state["_canonical_user_agent"] = self._extract_context_user_agent(ctx)
+        ctx.state["_canonical_storage_state"] = copy.deepcopy(self._extract_context_storage_state(ctx))
+        ctx.state["_canonical_site_state"] = copy.deepcopy(ctx.state.get("site_state"))
 
     @staticmethod
     def _extract_cookies(client: Any) -> list[dict[str, Any]]:

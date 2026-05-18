@@ -1,12 +1,9 @@
 from __future__ import annotations
 
+from dataclasses import dataclass, field
 from typing import Any, Mapping, Optional
 
-from core.http.retry import (
-    async_request_with_retry_bytes,
-    async_request_with_retry_json,
-    async_request_with_retry_text,
-)
+from core.http.retry import async_request_with_retry, async_request_with_retry_json
 from core.logging import get_biz_logger
 from crawler.fetchers.http_client import get_crawler_http_client
 
@@ -53,19 +50,40 @@ class HttpFetcher:
         cookies: Optional[Mapping[str, str]] = None,
         timeout: float | None = None,
     ) -> str:
+        response = await self.get_text_response(url, headers=headers, cookies=cookies, timeout=timeout)
+        return response.text
+
+    async def get_text_response(
+        self,
+        url: str,
+        *,
+        headers: Optional[Mapping[str, str]] = None,
+        cookies: Optional[Mapping[str, str]] = None,
+        timeout: float | None = None,
+    ) -> "HttpTextResponse":
         client = await get_crawler_http_client(
             user_agent=self.user_agent,
             proxy_url=self.proxy_url,
             timeout_s=float(timeout or self.timeout_s),
         )
-        _status, txt, _snip = await async_request_with_retry_text(
+        response = await async_request_with_retry(
             client,
             method="GET",
             url=url,
             headers=_merge_cookie_header(headers, cookies),
             timeout=float(timeout or self.timeout_s),
         )
-        return txt
+        try:
+            return HttpTextResponse(
+                status=response.status_code,
+                final_url=str(response.url),
+                headers=_response_headers_dict(response),
+                text=response.text or "",
+                set_cookie_headers=_response_set_cookie_headers(response),
+                cookies=_response_cookies_dict(response),
+            )
+        finally:
+            await response.aclose()
 
     async def get_json(
         self,
@@ -97,16 +115,76 @@ class HttpFetcher:
         cookies: Optional[Mapping[str, str]] = None,
         timeout: float | None = None,
     ) -> bytes:
+        response = await self.get_bytes_response(url, headers=headers, cookies=cookies, timeout=timeout)
+        return response.body
+
+    async def get_bytes_response(
+        self,
+        url: str,
+        *,
+        headers: Optional[Mapping[str, str]] = None,
+        cookies: Optional[Mapping[str, str]] = None,
+        timeout: float | None = None,
+    ) -> "HttpBytesResponse":
         client = await get_crawler_http_client(
             user_agent=self.user_agent,
             proxy_url=self.proxy_url,
             timeout_s=float(timeout or self.timeout_s),
         )
-        _status, b = await async_request_with_retry_bytes(
+        response = await async_request_with_retry(
             client,
             method="GET",
             url=url,
             headers=_merge_cookie_header(headers, cookies),
             timeout=float(timeout or self.timeout_s),
         )
-        return b
+        try:
+            return HttpBytesResponse(
+                status=response.status_code,
+                final_url=str(response.url),
+                headers=_response_headers_dict(response),
+                body=response.content,
+                set_cookie_headers=_response_set_cookie_headers(response),
+                cookies=_response_cookies_dict(response),
+            )
+        finally:
+            await response.aclose()
+
+
+@dataclass(slots=True)
+class HttpTextResponse:
+    status: int | None
+    final_url: str | None
+    headers: dict[str, str] = field(default_factory=dict)
+    text: str = ""
+    set_cookie_headers: list[str] = field(default_factory=list)
+    cookies: dict[str, str] = field(default_factory=dict)
+
+
+@dataclass(slots=True)
+class HttpBytesResponse:
+    status: int | None
+    final_url: str | None
+    headers: dict[str, str] = field(default_factory=dict)
+    body: bytes = b""
+    set_cookie_headers: list[str] = field(default_factory=list)
+    cookies: dict[str, str] = field(default_factory=dict)
+
+
+def _response_headers_dict(response) -> dict[str, str]:  # type: ignore[no-untyped-def]
+    return {str(k): str(v) for k, v in response.headers.items()}
+
+
+def _response_set_cookie_headers(response) -> list[str]:  # type: ignore[no-untyped-def]
+    get_list = getattr(response.headers, "get_list", None)
+    if callable(get_list):
+        return [str(v) for v in get_list("set-cookie")]
+    value = response.headers.get("set-cookie")
+    return [str(value)] if value else []
+
+
+def _response_cookies_dict(response) -> dict[str, str]:  # type: ignore[no-untyped-def]
+    try:
+        return {str(k): str(v) for k, v in response.cookies.items()}
+    except Exception:
+        return {}

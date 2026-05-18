@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from typing import Any
 
@@ -196,4 +197,133 @@ async def test_crawler_main_loop_marks_failed_and_schedules_retry_on_runtime_err
             "handling_semantics": "fail-fast",
             "failure_stage": "crawler_main_loop",
         }
+    ]
+
+
+class _DelayedRetryPool:
+    def __init__(self) -> None:
+        self.snapshot_calls = 0
+
+    async def fetchone_optional(self, *_args: Any, **_kwargs: Any) -> dict[str, Any]:
+        self.snapshot_calls += 1
+        if self.snapshot_calls == 1:
+            return {
+                "pending_count": 1,
+                "ready_count": 0,
+                "next_run_after": datetime.now(timezone.utc) + timedelta(seconds=30),
+            }
+        return {"pending_count": 0, "ready_count": 0, "next_run_after": None}
+
+
+@dataclass
+class _RunPlanOnceDelayedRetryHarness:
+    pool: _DelayedRetryPool = field(default_factory=_DelayedRetryPool)
+    pick_results: list[CrawlJob | None] = field(
+        default_factory=lambda: [
+            CrawlJob(id="job-retry", queue="http", source="demo", kind="discover", params={"section": "main"}, attempt=0),
+            None,
+            CrawlJob(id="job-retry", queue="http", source="demo", kind="discover", params={"section": "main"}, attempt=1),
+            None,
+        ]
+    )
+    events: list[str] = field(default_factory=list)
+    sleeps: list[float] = field(default_factory=list)
+
+    def install(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(crawler_runtime, "load_crawler_config", _build_runtime_cfg)
+        monkeypatch.setenv("CRAWLER_RUN_ONCE_MAX_JOBS", "4")
+        monkeypatch.setenv("CRAWLER_RUN_ONCE_MAX_SECONDS", "120")
+        monkeypatch.setattr(crawler_runtime, "ensure_pool", self.ensure_pool)
+        monkeypatch.setattr(crawler_runtime, "get_plan", self.get_plan)
+        monkeypatch.setattr(crawler_runtime, "create_run", self.create_run)
+        monkeypatch.setattr(crawler_runtime, "plan_tick", self.plan_tick)
+        monkeypatch.setattr(crawler_runtime, "pick_one_job_for_run", self.pick_one_job_for_run)
+        monkeypatch.setattr(crawler_runtime, "run_job", self.run_job)
+        monkeypatch.setattr(crawler_runtime, "mark_failed", self.mark_failed)
+        monkeypatch.setattr(crawler_runtime, "mark_done", self.mark_done)
+        monkeypatch.setattr(crawler_runtime, "mark_heartbeat", self.mark_heartbeat)
+        monkeypatch.setattr(crawler_runtime, "try_finalize_run", self.try_finalize_run)
+        monkeypatch.setattr(crawler_runtime, "next_backoff_sec", lambda attempt: 30)
+        monkeypatch.setattr(crawler_runtime.asyncio, "sleep", self.sleep)
+
+    async def ensure_pool(self, app_state: Any | None = None) -> _DelayedRetryPool:
+        del app_state
+        return self.pool
+
+    async def get_plan(self, _pool: _DelayedRetryPool, *, plan_id: str) -> dict[str, Any]:
+        return {
+            "id": plan_id,
+            "name": "retry-plan",
+            "enabled": True,
+            "sources": ["demo"],
+            "sections": {"demo": ["main"]},
+            "keywords": [],
+            "discover_mode": "stop_tid",
+            "page_limit": 1,
+            "cron_enabled": False,
+            "cron_expr": "",
+        }
+
+    async def create_run(self, _pool: _DelayedRetryPool, *, plan: dict[str, Any], trigger: str, scheduled_for: Any, trace_id: str) -> str:
+        del plan, trigger, scheduled_for, trace_id
+        return "00000000-0000-0000-0000-000000000001"
+
+    async def plan_tick(self, _pool: _DelayedRetryPool, *, plan: dict[str, Any], run_id: str) -> int:
+        del plan, run_id
+        return 1
+
+    async def pick_one_job_for_run(self, _pool: _DelayedRetryPool, *, queue: str, worker_id: str, run_id: str) -> CrawlJob | None:
+        del _pool, worker_id, run_id
+        assert queue == "http"
+        self.events.append("pick")
+        return self.pick_results.pop(0)
+
+    async def run_job(self, _pool: _DelayedRetryPool, job: CrawlJob, ctx: dict[str, Any]) -> dict[str, Any]:
+        del _pool, ctx
+        self.events.append(f"run:{job.attempt}")
+        if job.attempt == 0:
+            raise RuntimeError("transient transport_error")
+        return {"ok": True, "job_id": job.id}
+
+    async def mark_failed(self, _pool: _DelayedRetryPool, job_id: str, *, attempt: int, next_delay_sec: int, error: str, **_kwargs: Any) -> None:
+        del _pool, job_id, error
+        self.events.append(f"failed:{attempt}:{next_delay_sec}")
+
+    async def mark_done(self, _pool: _DelayedRetryPool, job_id: str, result: dict[str, Any]) -> None:
+        del _pool, result
+        self.events.append(f"done:{job_id}")
+
+    async def mark_heartbeat(self, _pool: _DelayedRetryPool, job_id: str, *, progress_done: int, progress_total: int) -> None:
+        del _pool, progress_done, progress_total
+        self.events.append(f"heartbeat:{job_id}")
+
+    async def try_finalize_run(self, _pool: _DelayedRetryPool, *, run_id: str) -> None:
+        del _pool, run_id
+
+    async def sleep(self, delay: float) -> None:
+        self.sleeps.append(delay)
+
+
+@pytest.mark.asyncio
+async def test_run_plan_once_waits_for_delayed_retry_before_declaring_queue_empty(monkeypatch: pytest.MonkeyPatch) -> None:
+    harness = _RunPlanOnceDelayedRetryHarness()
+    harness.install(monkeypatch)
+
+    result = await crawler_runtime.run_plan_once(plan_id="plan-1")
+
+    assert result["processed"] == 1
+    assert result["failed"] == 1
+    assert result["stop_reason"] == "queue_empty"
+    assert harness.sleeps
+    assert harness.events == [
+        "pick",
+        "heartbeat:job-retry",
+        "run:0",
+        "failed:0:30",
+        "pick",
+        "pick",
+        "heartbeat:job-retry",
+        "run:1",
+        "done:job-retry",
+        "pick",
     ]

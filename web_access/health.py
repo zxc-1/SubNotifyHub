@@ -3,8 +3,6 @@ from __future__ import annotations
 import time
 from dataclasses import dataclass
 
-from .constants import PAGE_STATE_CF_HARD_CHALLENGE
-
 
 @dataclass(slots=True)
 class _ModeHealth:
@@ -42,10 +40,7 @@ class ModeHealthTracker:
             item.fails = 0
             item.cooldown_until = 0.0
         else:
-            if str(failure_reason or "") == PAGE_STATE_CF_HARD_CHALLENGE:
-                item.fails = max(item.fails + 1, max(1, int(threshold or 1)))
-            else:
-                item.fails += 1
+            item.fails += 1
             if item.fails >= max(1, int(threshold or 1)):
                 item.cooldown_until = time.time() + max(1, int(cooldown_sec or 1))
         self._items[key] = item

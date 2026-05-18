@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import re
+from datetime import datetime
 from typing import Any
 from urllib.parse import urlparse
+from zoneinfo import ZoneInfo
 
 from core.env_utils import env_float, env_int
 from core.exceptions.base import ConfigurationError
@@ -329,15 +331,36 @@ class T66yPlugin:
             if ("read.php" not in low) and ("htm_data" not in low):
                 continue
 
-            # Forum row date usually appears in a.f10 text as "MM-DD HH:MM"
-            row_date_text = ""
-            dt = row.select_one("a.f10[data-timestamp]") or row.select_one("a.f10")
-            if dt:
-                row_date_text = dt.get_text(" ", strip=True)
-            m_md = re.search(r"(\d{2}-\d{2})", row_date_text or "")
-            if not m_md:
+            # Prefer the post/create timestamp near author cell.
+            # a.f10 usually reflects the last reply time and can keep ancient sticky notices
+            # looking "fresh" on the target day.
+            post_md = ""
+            post_ts = row.select_one("td:nth-of-type(3) span[data-timestamp]")
+            if post_ts:
+                raw_ts = str(post_ts.get("data-timestamp") or "").strip().rstrip("sS")
+                if raw_ts.isdigit():
+                    try:
+                        post_md = datetime.fromtimestamp(int(raw_ts), tz=ZoneInfo("Asia/Shanghai")).strftime("%m-%d")
+                    except Exception:
+                        post_md = ""
+                if not post_md:
+                    title_text = str(post_ts.get("title") or "").strip()
+                    m_title = re.search(r"(\d{2})-(\d{2})", title_text)
+                    if m_title:
+                        post_md = f"{m_title.group(1)}-{m_title.group(2)}"
+
+            if not post_md:
+                # Compatibility fallback when post timestamp is unavailable.
+                row_date_text = ""
+                dt = row.select_one("a.f10[data-timestamp]") or row.select_one("a.f10")
+                if dt:
+                    row_date_text = dt.get_text(" ", strip=True)
+                m_md = re.search(r"(\d{2}-\d{2})", row_date_text or "")
+                post_md = m_md.group(1) if m_md else ""
+
+            if not post_md:
                 continue
-            if m_md.group(1) != target_md:
+            if post_md != target_md:
                 continue
 
             if href in seen:

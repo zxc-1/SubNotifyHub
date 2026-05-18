@@ -36,10 +36,17 @@ def test_session_manager_can_export_state_bundle_for_browser_dict_client() -> No
     bundle = manager.export_state_bundle("main", backend_name="cloakbrowser")
 
     assert bundle is not None
-    assert bundle["cookies"][0]["name"] == "cf_clearance"
-    assert bundle["user_agent"] == "UA/1.0"
-    assert bundle["locale"] == "en-US"
-    assert bundle["storage_state"] == {"origins": []}
+    assert bundle["cookies"] == []
+    assert bundle["user_agent"] is None
+    assert bundle["storage_state"] is None
+    assert bundle["site_state"] is None
+    assert bundle["page_referer"] is None
+    assert bundle["diagnostics"] == {
+        "last_final_url": None,
+        "last_status": None,
+        "challenge_kind": None,
+        "last_attempt_mode": None,
+    }
 
 
 def test_session_manager_rotates_session_when_identity_fingerprint_changes() -> None:
@@ -198,3 +205,275 @@ async def test_session_manager_wait_for_release_ignores_benign_driver_disconnect
     await manager.wait_for_release("main", "stealth", backend_name="cloakbrowser")
 
     assert manager.list_sessions() == []
+
+
+def test_session_manager_exports_http_cookie_jar_in_state_bundle() -> None:
+    manager = SessionManager()
+    ctx = manager.get(
+        "main",
+        "http",
+        state={
+            "cookie_jar": {"cf_clearance": "token", "sid": "cookie-2"},
+            "site_state": {"safeid": "abc123"},
+            "page_referer": "https://sehuatang.org/thread-1001-1-1.html",
+            "last_final_url": "https://sehuatang.org/thread-1001-1-1.html",
+            "last_status": 200,
+            "last_attempt_mode": "http",
+        },
+    )
+    ctx.mark_success()
+
+    bundle = manager.export_state_bundle("main")
+
+    assert bundle is not None
+    assert bundle["cookies"] == [
+        {"name": "cf_clearance", "value": "token"},
+        {"name": "sid", "value": "cookie-2"},
+    ]
+    assert bundle["site_state"] == {"safeid": "abc123"}
+    assert bundle["page_referer"] == "https://sehuatang.org/thread-1001-1-1.html"
+    assert bundle["diagnostics"] == {
+        "last_final_url": "https://sehuatang.org/thread-1001-1-1.html",
+        "last_status": 200,
+        "challenge_kind": None,
+        "last_attempt_mode": "http",
+    }
+
+
+def test_session_manager_exports_state_bundle_with_stable_top_level_keys() -> None:
+    manager = SessionManager()
+
+    class FakeContext:
+        def cookies(self):
+            return [{"name": "cf_clearance", "value": "abc"}]
+
+        def storage_state(self):
+            return {"origins": []}
+
+    class FakePage:
+        def evaluate(self, script):
+            assert "navigator.userAgent" in script
+            return "UA/1.0"
+
+    def factory():
+        return {"context": FakeContext(), "page": FakePage()}, None
+
+    ctx = manager.get(
+        "main",
+        "stealth",
+        factory,
+        backend_name="cloakbrowser",
+        state={
+            "page_referer": "https://sehuatang.org/thread-1001-1-1.html",
+            "last_final_url": "https://sehuatang.org/thread-1001-1-1.html",
+            "last_status": 200,
+            "last_attempt_mode": "stealth",
+        },
+    )
+    ctx.mark_success()
+
+    bundle = manager.export_state_bundle("main", backend_name="cloakbrowser")
+
+    assert bundle is not None
+    assert set(bundle.keys()) == {"cookies", "user_agent", "storage_state", "site_state", "page_referer", "diagnostics"}
+    assert bundle["diagnostics"] == {
+        "last_final_url": "https://sehuatang.org/thread-1001-1-1.html",
+        "last_status": 200,
+        "challenge_kind": None,
+        "last_attempt_mode": "stealth",
+    }
+
+
+def test_session_manager_exports_only_last_successful_page_attempt_as_canonical_bundle() -> None:
+    manager = SessionManager()
+
+    class FakeContext:
+        def cookies(self):
+            return [{"name": "stealth_cookie", "value": "stealth"}]
+
+        def storage_state(self):
+            return {"origins": ["stealth"]}
+
+    class FakePage:
+        def evaluate(self, script):
+            assert "navigator.userAgent" in script
+            return "UA/stealth"
+
+    def factory():
+        return {"context": FakeContext(), "page": FakePage()}, None
+
+    stealth_ctx = manager.get(
+        "main",
+        "stealth",
+        factory,
+        backend_name="cloakbrowser",
+        state={
+            "page_referer": "https://sehuatang.org/thread-stealth-older.html",
+            "last_final_url": "https://sehuatang.org/thread-stealth-older.html",
+            "last_status": 200,
+            "last_attempt_mode": "stealth",
+        },
+    )
+    stealth_ctx.last_success_at = datetime.now(timezone.utc) - timedelta(minutes=1)
+
+    http_ctx = manager.get(
+        "main",
+        "http",
+        state={
+            "cookie_jar": {"http_cookie": "http"},
+            "page_referer": "https://sehuatang.org/thread-http-newer.html",
+            "last_final_url": "https://sehuatang.org/thread-http-newer.html",
+            "last_status": 200,
+            "last_attempt_mode": "http",
+        },
+    )
+    http_ctx.last_success_at = datetime.now(timezone.utc)
+
+    bundle = manager.export_state_bundle("main", backend_name="cloakbrowser")
+
+    assert bundle is not None
+    assert bundle["cookies"] == [{"name": "http_cookie", "value": "http"}]
+    assert bundle["page_referer"] == "https://sehuatang.org/thread-http-newer.html"
+    assert bundle["user_agent"] is None
+    assert bundle["storage_state"] is None
+
+
+def test_session_manager_keeps_last_attempt_diagnostics_separate_from_canonical_bundle() -> None:
+    manager = SessionManager()
+    http_ctx = manager.get(
+        "main",
+        "http",
+        state={
+            "cookie_jar": {"cf_clearance": "token"},
+            "page_referer": "https://sehuatang.org/thread-success.html",
+            "last_final_url": "https://sehuatang.org/thread-success.html",
+            "last_status": 200,
+            "last_attempt_mode": "http",
+            "_attempt_seq": 1,
+        },
+    )
+    http_ctx.last_success_at = datetime.now(timezone.utc) - timedelta(minutes=2)
+
+    class FakeContext:
+        def cookies(self):
+            return [{"name": "stale_cookie", "value": "stale"}]
+
+        def storage_state(self):
+            return {"origins": ["challenge"]}
+
+    class FakePage:
+        def evaluate(self, script):
+            assert "navigator.userAgent" in script
+            return "UA/challenge"
+
+    def factory():
+        return {"context": FakeContext(), "page": FakePage()}, None
+
+    stealth_ctx = manager.get(
+        "main",
+        "stealth",
+        factory,
+        backend_name="cloakbrowser",
+        state={
+            "last_final_url": "https://sehuatang.org/challenge",
+            "last_status": 403,
+            "challenge_kind": "sehuatang_safe_gate",
+            "last_attempt_mode": "stealth",
+            "_attempt_seq": 2,
+        },
+    )
+
+    bundle = manager.export_state_bundle("main", backend_name="cloakbrowser")
+
+    assert bundle is not None
+    assert bundle["cookies"] == [{"name": "cf_clearance", "value": "token"}]
+    assert bundle["page_referer"] == "https://sehuatang.org/thread-success.html"
+    assert bundle["diagnostics"] == {
+        "last_final_url": "https://sehuatang.org/challenge",
+        "last_status": 403,
+        "challenge_kind": "sehuatang_safe_gate",
+        "last_attempt_mode": "stealth",
+    }
+    assert stealth_ctx.last_success_at is None
+
+
+def test_session_manager_preserves_canonical_page_state_after_recent_failed_attempt() -> None:
+    manager = SessionManager()
+
+    class FakeContext:
+        def cookies(self):
+            return [{"name": "stealth_cookie", "value": "success"}]
+
+        def storage_state(self):
+            return {"origins": ["success"]}
+
+    class FakePage:
+        def evaluate(self, script):
+            assert "navigator.userAgent" in script
+            return "UA/success"
+
+    def factory():
+        return {"context": FakeContext(), "page": FakePage()}, None
+
+    success_ctx = manager.get(
+        "main",
+        "stealth",
+        factory,
+        backend_name="cloakbrowser",
+        state={
+            "site_state": {"safeid": "success-safe"},
+            "page_referer": "https://sehuatang.org/thread-success.html",
+            "last_final_url": "https://sehuatang.org/thread-success.html",
+            "last_status": 200,
+            "last_attempt_mode": "stealth",
+            "_attempt_seq": 1,
+        },
+    )
+    success_ctx.last_success_at = datetime.now(timezone.utc) - timedelta(minutes=1)
+
+    failed_ctx = manager.get(
+        "main",
+        "http",
+        state={
+            "cookie_jar": {"http_cookie": "failed"},
+            "last_final_url": "https://sehuatang.org/member.php?mod=logging&action=login",
+            "last_status": 403,
+            "challenge_kind": "cf_challenge",
+            "last_attempt_mode": "http",
+            "_attempt_seq": 2,
+        },
+    )
+
+    bundle = manager.export_state_bundle("main", backend_name="cloakbrowser")
+
+    assert bundle is not None
+    assert bundle["cookies"] == [{"name": "stealth_cookie", "value": "success"}]
+    assert bundle["user_agent"] == "UA/success"
+    assert bundle["storage_state"] == {"origins": ["success"]}
+    assert bundle["site_state"] == {"safeid": "success-safe"}
+    assert bundle["page_referer"] == "https://sehuatang.org/thread-success.html"
+    assert bundle["diagnostics"] == {
+        "last_final_url": "https://sehuatang.org/member.php?mod=logging&action=login",
+        "last_status": 403,
+        "challenge_kind": "cf_challenge",
+        "last_attempt_mode": "http",
+    }
+    assert failed_ctx.last_success_at is None
+
+
+def test_session_manager_list_sessions_serializes_datetime_state_values() -> None:
+    manager = SessionManager()
+    ctx = manager.get(
+        "main",
+        "http",
+        state={
+            "cookie_jar": {"cf_clearance": "token"},
+        },
+    )
+    attempt_ts = datetime.now(timezone.utc)
+    ctx.state["_last_attempted_at"] = attempt_ts
+
+    rows = manager.list_sessions()
+
+    assert len(rows) == 1
+    assert rows[0]["state"]["_last_attempted_at"] == attempt_ts.isoformat()

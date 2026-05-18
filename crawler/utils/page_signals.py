@@ -3,7 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 from core.logging import get_biz_logger
-from crawler.utils.anti_bot import looks_like_challenge
+from crawler.utils.anti_bot import extract_sehuatang_safeid, looks_like_challenge, looks_like_sehuatang_safe_gate
 
 try:
     from bs4 import BeautifulSoup  # type: ignore
@@ -196,24 +196,31 @@ def has_t66y_positive_signal(html: str, purpose: str = "page") -> bool:
     return False
 
 
-def assess_sehuatang_list_page(html: str) -> PageAssessment:
-    raw = str(html or "")
-    if not raw.strip():
-        return PageAssessment(blocker="empty", success=False, signals=["empty_html"])
+def _sehuatang_safe_gate_assessment(payload: str) -> PageAssessment | None:
+    if not looks_like_sehuatang_safe_gate(payload):
+        return None
+    signals = ["safe_gate"]
+    if extract_sehuatang_safeid(payload):
+        signals.append("safeid_seen")
+    return PageAssessment(blocker="safe_gate", success=False, signals=signals)
 
-    soup = _soup(raw)
-    if soup is None:
-        payload = raw
-        if "normalthread_" in payload:
-            return PageAssessment(blocker="ok", success=True, signals=["thread_rows"])
-        if detect_login_wall(payload):
-            return PageAssessment(blocker="login_wall", success=False, signals=["login_wall"])
-        if looks_like_challenge(payload):
-            return PageAssessment(blocker="challenge", success=False, signals=["challenge_page"])
-        if "mod=viewthread" in payload and "tid=" in payload:
-            return PageAssessment(blocker="ok", success=True, signals=["mobile_links_only"])
-        return PageAssessment(blocker="selector_miss", success=False, signals=["no_thread_rows"])
 
+def _assess_sehuatang_list_without_soup(payload: str) -> PageAssessment:
+    if "normalthread_" in payload:
+        return PageAssessment(blocker="ok", success=True, signals=["thread_rows"])
+    if detect_login_wall(payload):
+        return PageAssessment(blocker="login_wall", success=False, signals=["login_wall"])
+    safe_gate = _sehuatang_safe_gate_assessment(payload)
+    if safe_gate is not None:
+        return safe_gate
+    if looks_like_challenge(payload):
+        return PageAssessment(blocker="challenge", success=False, signals=["challenge_page"])
+    if "mod=viewthread" in payload and "tid=" in payload:
+        return PageAssessment(blocker="ok", success=True, signals=["mobile_links_only"])
+    return PageAssessment(blocker="selector_miss", success=False, signals=["no_thread_rows"])
+
+
+def _assess_sehuatang_list_with_soup(raw: str, soup) -> PageAssessment:  # type: ignore[no-untyped-def]
     rows = soup.select("tbody[id^='normalthread_']")
     if rows:
         return PageAssessment(blocker="ok", success=True, signals=["thread_rows"])
@@ -221,6 +228,9 @@ def assess_sehuatang_list_page(html: str) -> PageAssessment:
     text = soup.get_text(" ", strip=True)
     if detect_login_wall(text):
         return PageAssessment(blocker="login_wall", success=False, signals=["login_wall"])
+    safe_gate = _sehuatang_safe_gate_assessment(raw)
+    if safe_gate is not None:
+        return safe_gate
     if looks_like_challenge(raw):
         return PageAssessment(blocker="challenge", success=False, signals=["challenge_page"])
 
@@ -231,24 +241,33 @@ def assess_sehuatang_list_page(html: str) -> PageAssessment:
     return PageAssessment(blocker="selector_miss", success=False, signals=["no_thread_rows"])
 
 
-def assess_sehuatang_detail_page(html: str) -> PageAssessment:
+def assess_sehuatang_list_page(html: str) -> PageAssessment:
     raw = str(html or "")
     if not raw.strip():
         return PageAssessment(blocker="empty", success=False, signals=["empty_html"])
 
     soup = _soup(raw)
     if soup is None:
-        payload = raw
-        has_title = "thread_subject" in payload
-        has_body = "postmessage_" in payload or 'class="t_f"' in payload or "class='t_f'" in payload
-        if has_title and has_body:
-            return PageAssessment(blocker="ok", success=True, signals=["thread_subject", "post_body"])
-        if detect_login_wall(payload):
-            return PageAssessment(blocker="login_wall", success=False, signals=["login_wall"])
-        if looks_like_challenge(payload):
-            return PageAssessment(blocker="challenge", success=False, signals=["challenge_page"])
-        return PageAssessment(blocker="selector_miss", success=False, signals=["detail_dom_missing"])
+        return _assess_sehuatang_list_without_soup(raw)
+    return _assess_sehuatang_list_with_soup(raw, soup)
 
+
+def _assess_sehuatang_detail_without_soup(payload: str) -> PageAssessment:
+    has_title = "thread_subject" in payload
+    has_body = "postmessage_" in payload or 'class="t_f"' in payload or "class='t_f'" in payload
+    if has_title and has_body:
+        return PageAssessment(blocker="ok", success=True, signals=["thread_subject", "post_body"])
+    if detect_login_wall(payload):
+        return PageAssessment(blocker="login_wall", success=False, signals=["login_wall"])
+    safe_gate = _sehuatang_safe_gate_assessment(payload)
+    if safe_gate is not None:
+        return safe_gate
+    if looks_like_challenge(payload):
+        return PageAssessment(blocker="challenge", success=False, signals=["challenge_page"])
+    return PageAssessment(blocker="selector_miss", success=False, signals=["detail_dom_missing"])
+
+
+def _assess_sehuatang_detail_with_soup(raw: str, soup) -> PageAssessment:  # type: ignore[no-untyped-def]
     title = soup.select_one("span#thread_subject")
     body = soup.select_one("td[id^='postmessage_']") or soup.select_one("td.t_f")
     if title and body:
@@ -257,7 +276,21 @@ def assess_sehuatang_detail_page(html: str) -> PageAssessment:
     text = soup.get_text(" ", strip=True)
     if detect_login_wall(text):
         return PageAssessment(blocker="login_wall", success=False, signals=["login_wall"])
+    safe_gate = _sehuatang_safe_gate_assessment(raw)
+    if safe_gate is not None:
+        return safe_gate
     if looks_like_challenge(raw):
         return PageAssessment(blocker="challenge", success=False, signals=["challenge_page"])
 
     return PageAssessment(blocker="selector_miss", success=False, signals=["detail_dom_missing"])
+
+
+def assess_sehuatang_detail_page(html: str) -> PageAssessment:
+    raw = str(html or "")
+    if not raw.strip():
+        return PageAssessment(blocker="empty", success=False, signals=["empty_html"])
+
+    soup = _soup(raw)
+    if soup is None:
+        return _assess_sehuatang_detail_without_soup(raw)
+    return _assess_sehuatang_detail_with_soup(raw, soup)

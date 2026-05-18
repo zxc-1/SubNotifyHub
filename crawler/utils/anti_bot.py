@@ -11,6 +11,7 @@ _CHALLENGE_MARKERS = (
 )
 _CAPTCHA_MARKERS = ("g-recaptcha", "hcaptcha", "recaptcha")
 _DENY_MARKERS = ("access denied", "permission denied", "request blocked", "blocked due to")
+_SEHUATANG_SAFEID_RE = re.compile(r"""var\s+safeid\s*=\s*['"]([^'"]+)['"]""", re.IGNORECASE)
 
 
 def build_browser_headers(*, user_agent: str, referer: str | None = None) -> dict[str, str]:
@@ -47,6 +48,27 @@ def looks_like_challenge(html: str) -> bool:
             len(s) < 200 and ("<html" in s or "<!doctype" in s),
         )
     )
+
+
+def looks_like_sehuatang_safe_gate(html: str) -> bool:
+    if not html:
+        return False
+    s = html[:30000].lower()
+    has_safe_assets = "static/safe/js/" in s
+    has_gate_copy = "满18岁，请点此进入" in html or "if you are over 18" in s
+    has_challenge_script = "cdn-cgi/challenge-platform" in s
+    has_safeid = "var safeid=" in s
+    return bool(has_safe_assets and (has_safeid or has_gate_copy or has_challenge_script))
+
+
+def extract_sehuatang_safeid(html: str) -> str | None:
+    if not html:
+        return None
+    match = _SEHUATANG_SAFEID_RE.search(html[:50000])
+    if not match:
+        return None
+    value = str(match.group(1) or "").strip()
+    return value or None
 
 
 _MAGNET_RE = re.compile(

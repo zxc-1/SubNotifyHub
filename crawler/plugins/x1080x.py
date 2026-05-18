@@ -424,6 +424,8 @@ class X1080xPlugin:
         *,
         tid: str,
         detail_url: str,
+        step: str = "archive",
+        referer: str | None = None,
     ) -> tuple[str, str, dict[str, Any], str, str, str]:
         archiver_url = self._archiver_url(tid) if tid else ""
         if not archiver_url:
@@ -432,7 +434,7 @@ class X1080xPlugin:
         archiver_html, archiver_fetch_meta = await self._fetch_html_with_meta(
             ctx,
             archiver_url,
-            referer=f"{self.base_url}/forum.php",
+            referer=referer or f"{self.base_url}/forum.php",
         )
         archiver_title = self._pick_title(
             self._title_from_fetch_meta(archiver_fetch_meta),
@@ -445,7 +447,7 @@ class X1080xPlugin:
             source=self.name,
             external_id=tid,
             detail_url=detail_url,
-            step="archive",
+            step=step,
             fetch_url=archiver_url,
             html=archiver_html,
             magnets=mags,
@@ -453,6 +455,11 @@ class X1080xPlugin:
         )
         magnet = mags[0] if mags else ""
         return archiver_url, archiver_html, archiver_fetch_meta, archiver_title, archiver_content, magnet
+
+    @staticmethod
+    def _is_readable_success(html: str, fetch_meta: dict[str, Any]) -> bool:
+        blocker = str(fetch_meta.get("blocker") or fetch_meta.get("page_state") or "").strip()
+        return bool(fetch_meta.get("success")) and blocker not in _ACCESS_BLOCKER_STATES and bool(str(html or "").strip())
 
     async def _fetch_primary_detail(
         self,
@@ -718,6 +725,23 @@ class X1080xPlugin:
             archiver_content=archiver_content,
             magnet=magnet,
         )
+        if not magnet and self._is_readable_success(detail_html, detail_fetch_meta) and not self._is_readable_success(archiver_html, archiver_fetch_meta):
+            (
+                archiver_url,
+                archiver_html,
+                archiver_fetch_meta,
+                retry_archiver_title,
+                retry_archiver_content,
+                magnet,
+            ) = await self._fetch_archiver_detail(
+                ctx,
+                tid=tid,
+                detail_url=detail_url,
+                step="archive_retry_after_detail",
+                referer=detail_url or f"{self.base_url}/forum.php",
+            )
+            archiver_title = retry_archiver_title or archiver_title
+            archiver_content = retry_archiver_content or archiver_content
 
         if not magnet:
             self._raise_missing_magnet(
