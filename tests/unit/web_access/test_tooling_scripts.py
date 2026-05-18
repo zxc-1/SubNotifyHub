@@ -190,3 +190,27 @@ def test_policy_audit_report_lists_profiles_and_domain_rules(tmp_path) -> None:
     assert report["profiles"][1]["circuit_breaker_threshold"] == 2
     assert report["domain_rules"][0]["rule_id"] == "x1080x_all"
     assert report["domain_rules"][0]["owner"] == "crawler"
+
+
+def test_dump_report_serializes_datetime_payloads(capsys) -> None:
+    from datetime import datetime, timezone
+
+    from scripts.web_access_tools import dump_report
+
+    payload = {
+        "service": {
+            "sessions": [
+                {
+                    "state": {
+                        "_last_attempted_at": datetime(2026, 5, 18, 14, 11, 51, tzinfo=timezone.utc).isoformat(),
+                    }
+                }
+            ]
+        }
+    }
+
+    dump_report(payload, compact_json=True)
+
+    out = capsys.readouterr().out
+    assert "_last_attempted_at" in out
+    assert "2026-05-18T14:11:51+00:00" in out

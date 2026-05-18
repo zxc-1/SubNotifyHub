@@ -282,6 +282,18 @@ class _FrameChallengePage(_ChallengePage):
             self.emit("console", _FakeConsoleMessage("startGroupCollapsed", "Request for the Private Access Token challenge."))
             self.emit("console", _FakeConsoleMessage("error", "Failed to load resource: the server responded with a status of 401 ()"))
 
+
+class _ReloadAbortChallengePage(_ChallengePage):
+    async def reload(self, wait_until=None, timeout=None):
+        self.reload_calls.append((wait_until, timeout))
+        if self.resolve_after_click and any(cookie.get("name") == "cf_clearance" for cookie in self.context.cookie_jar):
+            self._resolved = True
+            self.current_html = "<html><body><div id='threadlist'>ok</div></body></html>"
+            self.current_text = "thread list ok"
+            self.current_title = "Forum"
+            raise RuntimeError("Page.reload: net::ERR_ABORTED; maybe frame was detached?")
+        return None
+
     def selector_visible(self, selector: str) -> bool:
         if selector in {"#turnstile-wrapper", "iframe[src*='turnstile']"}:
             return self.page_verify_visible
@@ -811,6 +823,48 @@ async def test_cloakbrowser_backend_extracts_turnstile_token_and_uses_frame_clic
     assert result.metadata["turnstile_token_source"].startswith("page:")
     assert any(method.startswith("frame:") for method in result.metadata["challenge_click_methods"])
     assert page.frames[0].clicks
+
+
+@pytest.mark.asyncio
+async def test_cloakbrowser_backend_tolerates_reload_abort_after_clearance(monkeypatch) -> None:
+    context = _ChallengeContext()
+    page = _ReloadAbortChallengePage(context, resolve_after_click=True)
+    context._pages = [page]
+
+    async def _fake_persistent_launch(user_data_dir, **kwargs):
+        del user_data_dir, kwargs
+        return context
+
+    monkeypatch.setitem(
+        sys.modules,
+        "cloakbrowser",
+        types.SimpleNamespace(launch_persistent_context_async=_fake_persistent_launch),
+    )
+
+    backend = build_stealth_backend("cloakbrowser")
+    policy = AccessPolicy(
+        name="x1080x",
+        primary_mode="http",
+        allow_stealth_fallback=True,
+        timeout_ms=1500,
+        stealth_configs={"cloakbrowser": {"persistent_context": True}},
+    )
+    request = PageRequest(
+        source="x1080x",
+        url="https://example.com/forum",
+        purpose="list",
+        wait_selector="#threadlist",
+        runtime_hints={"challenge_wait_ms": 1500},
+    )
+    session_ctx = SessionContext(session_key="x1080x:list:example.com", mode="stealth", backend_name="cloakbrowser")
+
+    result = await backend.run(request=request, session_ctx=session_ctx, policy=policy)
+
+    assert result.metadata["challenge_resolved"] is True
+    assert result.metadata["challenge_clearance_seen"] is True
+    assert result.metadata["challenge_reload_attempted"] is True
+    assert result.metadata["selector_found"] is True
+    assert result.title == "Forum"
 
 
 @pytest.mark.asyncio

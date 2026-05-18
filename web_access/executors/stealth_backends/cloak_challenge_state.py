@@ -16,6 +16,12 @@ from .cloak_support import (
     read_page_payload,
 )
 
+
+def _is_reload_abort_after_clearance(exc: BaseException) -> bool:
+    message = str(exc or "").lower()
+    return "net::err_aborted" in message or "frame was detached" in message
+
+
 _VERIFY_SELECTORS = (
     "input[value='Verify you are human']",
     "#challenge-stage button",
@@ -514,6 +520,8 @@ class CloakChallengeOwner:
                 )
             )
         except RECOVERABLE_OWNER_EXCEPTIONS as exc:
+            if _is_reload_abort_after_clearance(exc):
+                return
             suppress(site="web_access/cloak_backend:reload_after_clearance", exc=exc, fallback=None)
 
     async def challenge_resolution_round(

@@ -20,10 +20,22 @@
 - 当前 detail/list/rmdown 访问 blocker 与正向内容识别已有回归。
 - 本轮未发现与 `sehuatang safe gate replay` 同类的 fallback gating 问题。
 
+## 真实 smoke 结果
+
+- `sehuatang` list smoke：`HTTP -> success`
+- `t66y` list smoke：`HTTP -> success`
+- `x1080x` list smoke：`HTTP -> stealth fallback -> success`
+
+补充修复：
+
+1. `scripts/smoke_test.py` / `GatewayService.report()` 链路原先会被 session state 中的 `datetime` 卡住，导致 JSON 报告无法序列化；现已修复。
+2. `x1080x` 真实 stealth 挑战解题后，`page.reload()` 可能抛出 `net::ERR_ABORTED / frame was detached` 噪音异常；现已按“clearance 后可恢复 reload abort”处理，不再污染主链路。
+
 ## 当前剩余边界
 
-1. 仍未做真实浏览器/真实站点 replay；当前闭环基于代码审计 + 单测矩阵。
+1. 当前 smoke 是最小 list 级验证，还没扩展到 detail / asset / 全采集链路。
 2. worktree 中仍保留 `docs/superpowers/.review_state/sehuatang-http-first.base_sha` 临时流程文件，未清理。
 3. 若下一步继续，优先做：
-   - 真实 `sehuatang`/`t66y`/`x1080x` 端到端 smoke
+   - 三源 detail 级 smoke
+   - 真实任务创建/执行链路 smoke
    - 再决定是否合并回主分支

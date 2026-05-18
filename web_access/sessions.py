@@ -283,8 +283,8 @@ class SessionManager:
                     "created_at": ctx.created_at.isoformat(),
                     "last_success_at": ctx.last_success_at.isoformat() if ctx.last_success_at else None,
                     "expires_at": ctx.expires_at.isoformat() if ctx.expires_at else None,
-                    "metadata": dict(ctx.metadata),
-                    "state": dict(ctx.state),
+                    "metadata": self._json_safe_copy(ctx.metadata),
+                    "state": self._json_safe_copy(ctx.state),
                     "reused": ctx.reused,
                     "last_transition": ctx.last_transition,
                     "rotation_reason": ctx.rotation_reason,
@@ -294,6 +294,20 @@ class SessionManager:
                 }
             )
         return rows
+
+    @classmethod
+    def _json_safe_copy(cls, value: Any) -> Any:
+        if isinstance(value, datetime):
+            return value.isoformat()
+        if isinstance(value, dict):
+            return {str(key): cls._json_safe_copy(item) for key, item in value.items()}
+        if isinstance(value, list):
+            return [cls._json_safe_copy(item) for item in value]
+        if isinstance(value, tuple):
+            return [cls._json_safe_copy(item) for item in value]
+        if isinstance(value, set):
+            return [cls._json_safe_copy(item) for item in sorted(value, key=lambda item: repr(item))]
+        return copy.deepcopy(value)
 
     def export_cookie_bundle(self, session_key: str, backend_name: str | None = None) -> dict[str, Any] | None:
         ctx = self._pick_context(session_key, backend_name=backend_name)

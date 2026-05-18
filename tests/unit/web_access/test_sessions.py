@@ -459,3 +459,21 @@ def test_session_manager_preserves_canonical_page_state_after_recent_failed_atte
         "last_attempt_mode": "http",
     }
     assert failed_ctx.last_success_at is None
+
+
+def test_session_manager_list_sessions_serializes_datetime_state_values() -> None:
+    manager = SessionManager()
+    ctx = manager.get(
+        "main",
+        "http",
+        state={
+            "cookie_jar": {"cf_clearance": "token"},
+        },
+    )
+    attempt_ts = datetime.now(timezone.utc)
+    ctx.state["_last_attempted_at"] = attempt_ts
+
+    rows = manager.list_sessions()
+
+    assert len(rows) == 1
+    assert rows[0]["state"]["_last_attempted_at"] == attempt_ts.isoformat()
