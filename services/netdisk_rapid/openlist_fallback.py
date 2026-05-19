@@ -1,0 +1,44 @@
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+
+from services.netdisk_rapid.async_utils import maybe_await
+from services.netdisk_rapid.errors import NetdiskRapidError
+from services.netdisk_rapid.models import DetectedShare, RangeReader, SourceObject
+
+
+@dataclass(frozen=True)
+class OpenListDynamicTemplateRegistry:
+    supported_providers: frozenset[str] = field(default_factory=frozenset)
+
+    def supports(self, provider: str) -> bool:
+        return provider in self.supported_providers
+
+
+@dataclass(frozen=True)
+class OpenListFallbackResult:
+    source: SourceObject
+    range_reader: RangeReader | None
+
+
+class OpenListFallbackResolver:
+    def __init__(self, *, adapter, temp_registry, template_registry: OpenListDynamicTemplateRegistry) -> None:
+        self.adapter = adapter
+        self.temp_registry = temp_registry
+        self.template_registry = template_registry
+
+    async def resolve_source(self, source: SourceObject) -> OpenListFallbackResult:
+        return OpenListFallbackResult(source=source, range_reader=await self.adapter.range_reader_for(source))
+
+    async def resolve_dynamic_share(self, detected: DetectedShare) -> OpenListFallbackResult:
+        if not self.template_registry.supports(detected.provider):
+            raise NetdiskRapidError("OPENLIST_FALLBACK_UNAVAILABLE", f"no OpenList template for {detected.provider}")
+        temporary = await maybe_await(self.adapter.api_client.create_temporary_storage(detected))
+        self.temp_registry.register(temporary)
+        item = await maybe_await(self.adapter.api_client.get_dynamic_share_item(temporary))
+        source = self.adapter.source_object_from_item(str(item.get("path") or temporary.mount_path), item)
+        return OpenListFallbackResult(source=source, range_reader=await self.adapter.range_reader_for(source))
+
+    async def refresh_source_link(self, source: SourceObject) -> OpenListFallbackResult:
+        refreshed = await self.adapter.refresh_source(source)
+        return OpenListFallbackResult(source=refreshed, range_reader=await self.adapter.range_reader_for(refreshed))
