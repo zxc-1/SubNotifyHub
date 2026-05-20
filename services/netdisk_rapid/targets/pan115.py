@@ -39,7 +39,7 @@ class Pan115NormalRapidStrategy:
             second = await self._post(form)
             success = second.get("reuse") is True or self._status(second, 0) == 2
             return RapidUploadResult(success, self._optional_str(second.get("file_id")), self._status(second, 0), success)
-        return RapidUploadResult(False, None, self._status(payload, 0), False, "TARGET_RAPID_MISS", str(payload))
+        return RapidUploadResult(False, None, self._status(payload, 0), False, "TARGET_RAPID_MISS", "target rapid miss")
 
     async def _post(self, form: dict[str, str]) -> dict[str, object]:
         response = await maybe_await(self._http_client.post(self.INIT_URL, data=form, headers={"Cookie": self._cookie}))

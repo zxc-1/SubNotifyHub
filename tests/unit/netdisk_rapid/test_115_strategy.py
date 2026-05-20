@@ -95,3 +95,36 @@ async def test_open_strategy_treats_second_status_2_as_success_without_reuse_fla
 
     assert result.success is True
     assert result.target_file_id == "target-fid"
+
+
+async def test_normal_strategy_sends_cookie_only_in_headers_not_form_or_error_message():
+    client = FakeHttpClient()
+    client.payloads = [{"status": 7, "reuse": False, "debug": "UID=secret-cookie"}]
+    strategy = Pan115NormalRapidStrategy(cookie="UID=secret-cookie", http_client=client, proof_builder=proof_builder())
+
+    result = await strategy.rapid_upload(request(), None)
+
+    assert result.success is False
+    assert client.posts[0][2] == {"Cookie": "UID=secret-cookie"}
+    assert "UID=secret-cookie" not in repr(client.posts[0][1])
+    assert "secret-cookie" not in str(result.error_message)
+
+
+async def test_open_strategy_sends_bearer_only_in_headers_not_payload_or_error_message():
+    client = FakeHttpClient()
+    client.payloads = [{"status": 7, "reuse": False, "debug": "access-secret refresh-secret"}]
+    strategy = Pan115OpenRapidStrategy(
+        access_token="access-secret",
+        refresh_token="refresh-secret",
+        http_client=client,
+        proof_builder=proof_builder(),
+    )
+
+    result = await strategy.rapid_upload(request(), None)
+
+    assert result.success is False
+    assert client.posts[0][2] == {"Authorization": "Bearer access-secret"}
+    assert "access-secret" not in repr(client.posts[0][1])
+    assert "refresh-secret" not in repr(client.posts[0][1])
+    assert "access-secret" not in str(result.error_message)
+    assert "refresh-secret" not in str(result.error_message)
