@@ -1,5 +1,6 @@
 import pytest
 
+from services.netdisk_rapid.errors import NetdiskRapidError
 from services.netdisk_rapid.models import (
     DetectedShare,
     HashBundle,
@@ -16,6 +17,7 @@ from services.netdisk_rapid.models import (
     SourceStage,
     TransferMode,
 )
+from services.netdisk_rapid.range_reader import PreflightResult
 from services.netdisk_rapid.task_store import InMemoryNetdiskRapidStore
 from services.netdisk_rapid.upload_fallback import UploadFallbackPolicy
 from services.netdisk_rapid.usecase import NetdiskRapidUsecase
@@ -120,6 +122,27 @@ class FakeUploader:
     def upload(self, source, reader, target_cid):
         self.called = True
         return RapidUploadResult(True, "uploaded-id", 1, False)
+
+
+class FakePreflight:
+    def __init__(self, results):
+        self.results = list(results)
+
+    def check(self, reader):
+        if not self.results:
+            return PreflightResult(True, True, None)
+        return self.results.pop(0)
+
+
+class RaisingDynamicFallback(FakeFallback):
+    def __init__(self, code="OPENLIST_FALLBACK_UNAVAILABLE", message="no template"):
+        super().__init__(source(), None)
+        self.code = code
+        self.message = message
+
+    def resolve_dynamic_share(self, detected):
+        self.called = True
+        raise NetdiskRapidError(self.code, self.message)
 
 
 def source(name="a.mkv", sha1="B" * 40):
@@ -371,3 +394,65 @@ async def test_rapid_then_upload_does_not_run_for_auth_failure_or_oversize():
 
     assert oversize_result.success is False
     assert oversize_uploader.called is False
+
+
+async def test_openlist_preflight_preserves_refresh_failure_code():
+    target = FakeTarget()
+    app = usecase(
+        FakeNativeRegistry(NativeProbeResult()),
+        FakeFallback(source(), None),
+        {"115_normal": target, "115_open": FakeTarget()},
+    )
+    app.preflight = FakePreflight(
+        [
+            PreflightResult(False, False, 200, "SOURCE_PREFLIGHT_FAILED"),
+            PreflightResult(False, False, 200, "SOURCE_PREFLIGHT_FAILED"),
+        ]
+    )
+
+    result = await app.transfer_openlist(OpenListInput("path", "/a.mkv", None, None, None), target_cid="0", target_type="115_normal")
+
+    assert result.success is False
+    assert result.error_code == "SOURCE_PREFLIGHT_FAILED"
+    assert result.error_message == "source preflight failed"
+    task = app.store.list_tasks()[-1]
+    assert task.error_code == "SOURCE_PREFLIGHT_FAILED"
+    assert task.error_message == "source preflight failed"
+    assert target.requests == []
+
+
+async def test_native_preflight_preserves_failure_code_without_source_object():
+    material = RapidMaterial(MaterialMode.STRICT_RAPID, SourceStage.NATIVE, "native.mkv", 6, "A" * 40, "b" * 40, True, "native")
+    native = FakeNativeRegistry(NativeProbeResult(material=material, source_object=None, range_reader=FakeReader()))
+    target = FakeTarget()
+    app = usecase(native, FakeFallback(None, None), {"115_normal": target, "115_open": FakeTarget()})
+    app.preflight = FakePreflight([PreflightResult(False, False, 200, "SOURCE_PREFLIGHT_FAILED")])
+
+    result = await app.transfer_share(ShareInput("https://115.com/s/swn123", "abcd"), target_cid="0", target_type="115_normal")
+
+    assert result.success is False
+    assert result.error_code == "SOURCE_PREFLIGHT_FAILED"
+    assert result.error_message == "native source preflight failed"
+    task = app.store.list_tasks()[-1]
+    assert task.error_code == "SOURCE_PREFLIGHT_FAILED"
+    assert task.error_message == "native source preflight failed"
+    assert target.requests == []
+
+
+async def test_dynamic_fallback_error_records_reject_attempt():
+    native = FakeNativeRegistry(NativeProbeResult(error_code="NATIVE_PROBE_UNIMPLEMENTED", error_message="not implemented"))
+    fallback = RaisingDynamicFallback("OPENLIST_FALLBACK_UNAVAILABLE", "no OpenList template")
+    app = usecase(native, fallback, {"115_normal": FakeTarget(), "115_open": FakeTarget()})
+
+    result = await app.transfer_share(ShareInput("https://pan.quark.cn/s/qid"), target_cid="0", target_type="115_normal")
+
+    assert result.success is False
+    assert result.error_code == "OPENLIST_FALLBACK_UNAVAILABLE"
+    assert [attempt.error_code for attempt in result.attempts] == [
+        "NATIVE_PROBE_UNIMPLEMENTED",
+        "OPENLIST_FALLBACK_UNAVAILABLE",
+    ]
+    assert result.attempts[-1].transfer_mode is TransferMode.REJECT
+    assert result.attempts[-1].material_mode is MaterialMode.REJECT
+    assert result.attempts[-1].source_stage is SourceStage.NONE
+    assert app.store.list_tasks()[-1].error_code == "OPENLIST_FALLBACK_UNAVAILABLE"
