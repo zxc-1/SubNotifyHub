@@ -101,6 +101,7 @@ services/admin_config/usecases.py::_apply_runtime_changes
 services/admin_config/usecases.py::_load_old_env_snapshot
 services/admin_config/usecases.py::_persist_env_changes
 services/admin_config/usecases.py::_rollback_env_changes
+services/admin_config/usecases.py::_run_post_apply_hook
 services/admin_config/usecases.py::build_unified_config
 services/admin_config/usecases.py::save_config
 services/cloud115/usecases.py::_run
