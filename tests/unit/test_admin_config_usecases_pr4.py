@@ -249,6 +249,62 @@ async def test_save_unified_config_writes_runtime_notifier_env_keys() -> None:
 
 
 @pytest.mark.asyncio
+async def test_save_unified_config_calls_post_apply_hook_after_runtime_apply_success() -> None:
+    events: list[tuple[str, list[str]]] = []
+
+    async def _runtime_applicator(_app, changed_keys=None) -> None:
+        events.append(("runtime", list(changed_keys or [])))
+
+    async def _post_apply_hook(_app, changed_keys=None) -> None:
+        events.append(("post", list(changed_keys or [])))
+
+    uc = AdminConfigUsecase(
+        env_loader=lambda: {"CLOUD115_COOKIE": "old"},
+        env_updater=lambda changes, verify: True,
+        reload_settings_fn=lambda: None,
+        runtime_applicator=_runtime_applicator,
+        post_apply_hook=_post_apply_hook,
+        iter_payload_fields=lambda payload: [("cloud115", "cookie", "new")],
+        config_key_mapping={"cloud115": {"cookie": "CLOUD115_COOKIE"}},
+        value_encoder=lambda value, *, env_key: str(value),
+        inline_hint_checker=lambda value: False,
+        restart_keys_resolver=lambda changed_keys: [],
+    )
+
+    result = await uc.save_unified_config({"cloud115": {"cookie": "new"}}, app="app", user="admin")
+
+    assert result["ok"] is True
+    assert events == [("runtime", ["CLOUD115_COOKIE"]), ("post", ["CLOUD115_COOKIE"])]
+
+
+@pytest.mark.asyncio
+async def test_save_unified_config_rolls_back_when_post_apply_hook_fails() -> None:
+    calls: list[tuple[dict[str, str | None], bool]] = []
+
+    async def _post_apply_hook(_app, _changed_keys=None) -> None:
+        raise RuntimeError("reset failed")
+
+    uc = AdminConfigUsecase(
+        env_loader=lambda: {"CLOUD115_COOKIE": "old"},
+        env_updater=lambda changes, verify: calls.append((dict(changes), bool(verify))) or True,
+        reload_settings_fn=lambda: None,
+        runtime_applicator=lambda app, changed_keys=None: None,
+        post_apply_hook=_post_apply_hook,
+        iter_payload_fields=lambda payload: [("cloud115", "cookie", "new")],
+        config_key_mapping={"cloud115": {"cookie": "CLOUD115_COOKIE"}},
+        value_encoder=lambda value, *, env_key: str(value),
+        inline_hint_checker=lambda value: False,
+        restart_keys_resolver=lambda changed_keys: [],
+    )
+
+    result = await uc.save_unified_config({"cloud115": {"cookie": "new"}}, app="app", user="admin")
+
+    assert result["ok"] is False
+    assert "配置校验失败" in result["detail"]
+    assert calls == [({"CLOUD115_COOKIE": "new"}, True), ({"CLOUD115_COOKIE": "old"}, False)]
+
+
+@pytest.mark.asyncio
 async def test_save_admin_config_route_delegates_to_usecase(monkeypatch: pytest.MonkeyPatch) -> None:
     import admin.routes_config as routes_config
 
@@ -321,6 +377,7 @@ def test_build_admin_config_usecase_uses_registry_derived_mapping_and_restart_re
 
     assert captured["config_key_mapping"] == build_env_key_mapping()
     assert captured["restart_keys_resolver"] is resolve_restart_required_keys
+    assert captured["post_apply_hook"] is routes_config._post_apply_config_hook
     assert captured["restart_keys_resolver"](
         [
             "FORWARD_BRIDGE_ENABLED",
@@ -331,3 +388,25 @@ def test_build_admin_config_usecase_uses_registry_derived_mapping_and_restart_re
         "FORWARD_BRIDGE_ENABLED",
         "HDHIVE_CHECKIN_CRON",
     ]
+
+
+def test_should_reset_dedup_clients_for_cloud115_and_rapid_keys() -> None:
+    import admin.routes_config as routes_config
+
+    assert routes_config._should_reset_dedup_clients(["CLOUD115_COOKIE"]) is True
+    assert routes_config._should_reset_dedup_clients(["NETDISK_RAPID_ENABLED"]) is True
+    assert routes_config._should_reset_dedup_clients(["EMBY_BASE_URL"]) is False
+
+
+@pytest.mark.asyncio
+async def test_post_apply_config_hook_resets_dedup_clients_only_for_cloud115_or_rapid(monkeypatch: pytest.MonkeyPatch) -> None:
+    import admin.routes_config as routes_config
+
+    calls: list[str] = []
+    monkeypatch.setattr(routes_config.dedup_bootstrap, "reset_clients", lambda: calls.append("reset"))
+
+    await routes_config._post_apply_config_hook(app=None, changed_keys=["EMBY_BASE_URL"])
+    assert calls == []
+
+    await routes_config._post_apply_config_hook(app=None, changed_keys=["NETDISK_RAPID_ENABLED"])
+    assert calls == ["reset"]

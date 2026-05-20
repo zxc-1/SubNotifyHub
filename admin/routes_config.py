@@ -27,6 +27,7 @@ from services.admin_config.hdhive_accounts import merge_hdhive_accounts
 from services.admin_config.schema import build_default_projection_overrides
 from services.admin_config.usecases import AdminConfigUsecase
 from services.cloud115 import usecases as cloud115_uc
+from services.dedup import bootstrap as dedup_bootstrap
 from services.mediahelp import usecases as mediahelp_uc
 
 from . import routes_base as _routes_base
@@ -72,6 +73,19 @@ async def _fetch_hdhive_next_run() -> dict[str, Any] | None:
     return schedule if isinstance(schedule, dict) else None
 
 
+def _should_reset_dedup_clients(changed_keys: list[str]) -> bool:
+    for key in changed_keys or []:
+        key0 = str(key or "").strip().upper()
+        if key0.startswith("CLOUD115_") or key0.startswith("NETDISK_RAPID_"):
+            return True
+    return False
+
+
+async def _post_apply_config_hook(app: Any | None, changed_keys: list[str]) -> None:
+    if _should_reset_dedup_clients(changed_keys):
+        dedup_bootstrap.reset_clients()
+
+
 def _build_admin_config_usecase() -> AdminConfigUsecase:
     return AdminConfigUsecase(
         settings_provider=get_settings,
@@ -80,6 +94,7 @@ def _build_admin_config_usecase() -> AdminConfigUsecase:
         env_updater=lambda changes, verify: storage.update_env_file(changes, verify=verify),
         reload_settings_fn=reload_settings,
         runtime_applicator=_apply_runtime_settings,
+        post_apply_hook=_post_apply_config_hook,
         config_projection_overrides=build_default_projection_overrides(),
         config_key_mapping=_field_env_key_mapping,
         codec=_env_codec,
