@@ -141,11 +141,15 @@ async def test_run_once_stays_on_web_access_only_path(monkeypatch: pytest.Monkey
     def fail_if_stealth_backend_is_built(*args, **kwargs):  # type: ignore[no-untyped-def]
         raise AssertionError(f"HTTP-only run_once must not build stealth backend: args={args}, kwargs={kwargs}")
 
+    async def fail_if_stealth_executor_runs(*args, **kwargs):  # type: ignore[no-untyped-def]
+        raise AssertionError(f"HTTP-only run_once must not execute stealth backend: args={args}, kwargs={kwargs}")
+
     import web_access.executors.manager as executor_manager
     import web_access.executors.stealth_backends as stealth_backends
 
     monkeypatch.setattr(executor_manager, "build_stealth_backend", fail_if_stealth_backend_is_built)
     monkeypatch.setattr(stealth_backends, "build_stealth_backend", fail_if_stealth_backend_is_built)
+    monkeypatch.setattr("web_access.executors.stealth_executor.StealthExecutor.run", fail_if_stealth_executor_runs)
 
     result = await crawler_runtime.run_once()
 

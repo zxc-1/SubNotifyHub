@@ -45,6 +45,12 @@ def test_x1080x_plugin_prefers_http_queue_for_discover_and_detail() -> None:
     assert plugin.prefer_detail_queue == "http"
 
 
+def test_x1080x_forum_url_prefers_archiver_list_shape_to_reduce_cf() -> None:
+    plugin = X1080xPlugin({"x1080x_base_url": "https://agaghhh.cc", "x1080x_fid": 244})
+
+    assert plugin._forum_url(page=1, typeid=5479) == ("https://agaghhh.cc/forum.php?mod=forumdisplay&fid=244&archiver=1&page=1&filter=typeid&typeid=5479")
+
+
 @pytest.mark.asyncio
 async def test_x1080x_fetch_html_always_uses_web_access_and_passes_list_wait_selector(monkeypatch: pytest.MonkeyPatch) -> None:
     service = _FakePageService()
@@ -141,7 +147,7 @@ async def test_x1080x_discover_raises_access_blocker_when_list_page_not_parseabl
     expected_blocker: str,
 ) -> None:
     plugin = X1080xPlugin({"x1080x_base_url": "https://agaghhh.cc", "x1080x_fid": 244, "x1080x_page_limit": 1})
-    list_url = "https://agaghhh.cc/forum.php?mod=forumdisplay&fid=244&page=1&filter=typeid&typeid=5479"
+    list_url = "https://agaghhh.cc/forum.php?mod=forumdisplay&fid=244&archiver=1&page=1&filter=typeid&typeid=5479"
 
     async def fake_fetch_html_with_meta(ctx: dict, url: str, *, referer: str | None = None):  # type: ignore[no-untyped-def]
         del ctx, referer
@@ -176,7 +182,7 @@ async def test_x1080x_discover_raises_access_blocker_when_list_page_not_parseabl
 )
 async def test_x1080x_discover_does_not_silently_return_zero_candidates_for_notice_only_success_page(list_html: str) -> None:
     plugin = X1080xPlugin({"x1080x_base_url": "https://agaghhh.cc", "x1080x_fid": 244, "x1080x_page_limit": 1})
-    list_url = "https://agaghhh.cc/forum.php?mod=forumdisplay&fid=244&page=1&filter=typeid&typeid=5479"
+    list_url = "https://agaghhh.cc/forum.php?mod=forumdisplay&fid=244&archiver=1&page=1&filter=typeid&typeid=5479"
 
     async def fake_fetch_html_with_meta(ctx: dict, url: str, *, referer: str | None = None):  # type: ignore[no-untyped-def]
         del ctx, referer
@@ -468,7 +474,7 @@ async def test_x1080x_fetch_detail_prefers_story_like_summary_over_release_metad
 
 def test_x1080x_discover_uses_normal_thread_rows_before_global_notice_links() -> None:
     plugin = X1080xPlugin({"x1080x_base_url": "https://agaghhh.cc", "x1080x_fid": 244, "x1080x_page_limit": 1})
-    list_url = "https://agaghhh.cc/forum.php?mod=forumdisplay&fid=244&page=1&filter=typeid&typeid=5479"
+    list_url = "https://agaghhh.cc/forum.php?mod=forumdisplay&fid=244&archiver=1&page=1&filter=typeid&typeid=5479"
     list_html = (
         "<html><body>"
         "<tbody id='stickthread_148288'><tr><th>"
@@ -617,3 +623,31 @@ async def test_x1080x_fetch_detail_reports_missing_magnet_when_detail_is_readabl
 
     with pytest.raises(RuntimeError, match="x1080x 详情页未解析到 magnet"):
         await plugin.fetch_detail(ctx, Candidate(external_id=tid, detail_url=detail_url, meta={}))
+
+
+def test_detail_trace_preserves_solver_metadata() -> None:
+    from crawler.pipeline.detail_trace import record_detail_fetch_attempt
+
+    ctx: dict[str, object] = {}
+    record_detail_fetch_attempt(
+        ctx,
+        source="x1080x",
+        external_id="1030288",
+        detail_url="https://agaghhh.cc/forum.php?mod=viewthread&tid=1030288",
+        step="detail",
+        fetch_url="https://agaghhh.cc/forum.php?mod=viewthread&tid=1030288",
+        html="<html></html>",
+        magnets=[],
+        fetch_meta={
+            "success": False,
+            "blocker": "challenge",
+            "solver_name": "cloudflare_js",
+            "solver_ok": False,
+            "solver_failure_reason": "token_missing",
+        },
+    )
+
+    attempts = ctx["detail_trace_collector"].attempts()  # type: ignore[index,union-attr]
+    meta = attempts[0].fetch_meta
+    assert meta["solver_name"] == "cloudflare_js"
+    assert meta["solver_failure_reason"] == "token_missing"

@@ -14,6 +14,9 @@ def _write(path: Path, text: str = "x\n") -> None:
 
 def _git_env() -> dict[str, str]:
     env = os.environ.copy()
+    for key in list(env):
+        if key.startswith("GIT_"):
+            env.pop(key)
     env.update(
         {
             "GIT_AUTHOR_NAME": "Test User",
@@ -48,6 +51,9 @@ def test_main_scans_tracked_files_when_no_paths_are_passed(tmp_path: Path, monke
     _write(repo / "data" / "forced.db")
     subprocess.run(["git", "add", "-f", "app.py", "data/forced.db"], cwd=repo, check=True, capture_output=True, text=True, env=_git_env())
     subprocess.run(["git", "commit", "-m", "init"], cwd=repo, check=True, capture_output=True, text=True, env=_git_env())
+    for key in list(os.environ):
+        if key.startswith("GIT_"):
+            monkeypatch.delenv(key, raising=False)
     monkeypatch.chdir(repo)
 
     assert check_local_only_paths.main([]) == 2
