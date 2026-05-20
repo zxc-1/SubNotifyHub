@@ -13,6 +13,7 @@ from crawler.pipeline.detail_trace import record_detail_fetch_attempt
 from crawler.utils.anti_bot import extract_magnets
 from crawler.utils.host_rate_limiter import HostRateLimiter, HostRatePolicy
 from crawler.utils.page_signals import has_t66y_positive_signal
+from crawler.utils.web_access_assets import fetch_asset_bytes, page_session_key
 from web_access.models import PageRequest
 from web_access.service import get_or_create_page_service
 
@@ -116,7 +117,7 @@ class T66yPlugin:
     async def _get_html(self, url: str, *, referer: str | None = None) -> str:
         await self.limiter.wait_url(url)
         service = get_or_create_page_service(self._ctx if isinstance(self._ctx, dict) else {})
-        session_key = f"{self.name}:{(urlparse(url).hostname or '').strip().lower() or 'site'}"
+        session_key = page_session_key(self.name, url)
         purpose = self._purpose_for_url(url)
         snapshot = await service.open(
             PageRequest(
@@ -141,6 +142,30 @@ class T66yPlugin:
             "final_url": snapshot.final_url or url,
         }
         return snapshot.html or ""
+
+    async def _fetch_asset_text(
+        self,
+        url: str,
+        *,
+        referer: str | None = None,
+        purpose: str = "asset",
+        session_key: str | None = None,
+    ) -> str:
+        await self.limiter.wait_url(url)
+        resolved_session_key = (session_key or page_session_key(self.name, url)).strip() or None
+        body, meta = await fetch_asset_bytes(
+            self._ctx if isinstance(self._ctx, dict) else {},
+            source=self.name,
+            url=url,
+            purpose=purpose,
+            referer=referer,
+            session_key=resolved_session_key,
+        )
+        self._last_fetch_meta = dict(meta)
+        try:
+            return body.decode("utf-8")
+        except UnicodeDecodeError:
+            return body.decode("latin-1", errors="ignore")
 
     def _normalize_link(self, href: str) -> str:
         href = (href or "").strip()
@@ -437,7 +462,13 @@ class T66yPlugin:
         if not ref or not reff:
             return ""
         url = f"https://rmdown.com/download.php?action=magnet&ref={ref}&reff={reff}"
-        magnet_html = await self._get_html(url, referer=rmdown_link)
+        magnet_session_key = str(page_meta.get("session_key") or "").strip() or None
+        magnet_html = await self._fetch_asset_text(
+            url,
+            referer=rmdown_link,
+            purpose="rmdown_magnet",
+            session_key=magnet_session_key,
+        )
         mags = extract_magnets(magnet_html)
         magnet_meta = dict(self._last_fetch_meta)
         if trace_ctx is not None:
