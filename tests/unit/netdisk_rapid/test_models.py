@@ -1,0 +1,118 @@
+from datetime import UTC, datetime, timedelta
+
+from services.netdisk_rapid.errors import NetdiskRapidError
+from services.netdisk_rapid.models import (
+    HashBundle,
+    MaterialMode,
+    OpenListInput,
+    SourceCapability,
+    SourceObject,
+    SourceStage,
+    TaskStatus,
+    TemporaryResourceRecord,
+    TransferAttemptRecord,
+    TransferMode,
+    TransferTaskRecord,
+)
+
+
+def test_error_exposes_stable_code():
+    err = NetdiskRapidError("SOURCE_SHARE_PARSE_FAILED", "bad url")
+
+    assert err.code == "SOURCE_SHARE_PARSE_FAILED"
+    assert str(err) == "SOURCE_SHARE_PARSE_FAILED: bad url"
+
+
+def test_transfer_modes_are_explicit_strings():
+    assert TransferMode.TARGET_HASH_RAPID.value == "target_hash_rapid"
+    assert TransferMode.SAME_PROVIDER_RECEIVE.value == "same_provider_receive"
+    assert TransferMode.HYBRID_HASH_THEN_RAPID.value == "hybrid_hash_then_rapid"
+    assert TransferMode.RAPID_THEN_UPLOAD.value == "rapid_then_upload"
+    assert TransferMode.REJECT.value == "reject"
+
+
+def test_hash_bundle_does_not_treat_md5_or_gcid_as_sha1():
+    hashes = HashBundle(md5="b" * 32, gcid="G" * 40, provenance="native_share")
+
+    assert hashes.sha1 is None
+    assert hashes.md5 == "b" * 32
+    assert hashes.gcid == "G" * 40
+
+
+def test_source_object_records_capability_and_hashes():
+    obj = SourceObject(
+        provider="openlist",
+        identity="openlist:http://local:/a.bin:6",
+        path="/a.bin",
+        name="a.bin",
+        size=6,
+        is_dir=False,
+        hashes=HashBundle(sha1="A" * 40, provenance="openlist"),
+        capability=SourceCapability(can_read_range=True, can_get_download_link=True),
+        link_url="https://example.invalid/a.bin",
+        link_headers={"User-Agent": "test"},
+    )
+
+    assert obj.hashes.sha1 == "A" * 40
+    assert obj.capability.can_read_range is True
+    assert obj.capability.can_direct_receive is False
+
+
+def test_openlist_input_supports_only_path_and_share_entries():
+    path_input = OpenListInput(kind="path", path="/movies", share_id=None, password=None, provider=None)
+    share_input = OpenListInput(kind="share", path=None, share_id="sid", password="pw", provider=None)
+
+    assert path_input.kind == "path"
+    assert share_input.share_id == "sid"
+
+
+def test_attempt_and_task_records_keep_audit_fields():
+    now = datetime.now(UTC)
+    attempt = TransferAttemptRecord(
+        TransferMode.TARGET_HASH_RAPID,
+        "TARGET_RAPID_MISS",
+        "miss",
+        MaterialMode.STRICT_RAPID,
+        SourceStage.OPENLIST,
+        "openlist.sha1",
+    )
+    record = TransferTaskRecord(
+        task_id="task-1",
+        source_type="share_url",
+        provider="115_share",
+        source_identity="native:115_share:swn123:fid:100",
+        source_path="fid",
+        target_type="115_normal",
+        target_cid="0",
+        transfer_mode=TransferMode.TARGET_HASH_RAPID,
+        material_mode=MaterialMode.STRICT_RAPID,
+        source_stage=SourceStage.OPENLIST,
+        status=TaskStatus.PENDING,
+        created_at=now,
+        updated_at=now,
+    )
+
+    assert attempt.material_mode is MaterialMode.STRICT_RAPID
+    assert attempt.source_stage is SourceStage.OPENLIST
+    assert attempt.reason == "openlist.sha1"
+    assert record.created_at == now
+    assert record.updated_at == now
+
+
+def test_temporary_resource_record_has_cleanup_state():
+    expires = datetime.now(UTC) + timedelta(minutes=15)
+    record = TemporaryResourceRecord(
+        resource_id="tmp-1",
+        resource_type="openlist_storage",
+        provider="quark_share",
+        mount_path="/tmp/quark",
+        file_id=None,
+        source_identity="quark_share:qid",
+        expires_at=expires,
+        cleanup_status="pending",
+    )
+
+    assert record.cleanup_status == "pending"
+    assert record.expires_at == expires
+    assert MaterialMode.STRICT_RAPID.value == "strict_rapid"
+    assert SourceStage.OPENLIST.value == "openlist"
