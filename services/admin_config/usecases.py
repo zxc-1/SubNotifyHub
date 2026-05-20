@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from inspect import isawaitable
+from inspect import isawaitable, signature
 from typing import Any, Callable, Iterable, Mapping
 
 from core.admin_settings import ENV_PATH
@@ -45,6 +45,7 @@ class AdminConfigUsecase:
         reload_settings_fn: Callable[[], Any] = reload_settings,
         strict_reload_settings_fn: Callable[[], Any] = reload_settings_strict,
         runtime_applicator: Callable[..., Any] | None = None,
+        post_apply_hook: Callable[..., Any] | None = None,
         iter_payload_fields: Callable[[dict[str, Any]], Iterable[tuple[str, str, Any]]] | None = None,
         config_projection_fields: Mapping[str, Iterable[str]] | None = None,
         config_projection_overrides: Mapping[str, Mapping[str, Any]] | None = None,
@@ -65,6 +66,7 @@ class AdminConfigUsecase:
         self.reload_settings_fn = reload_settings_fn
         self.strict_reload_settings_fn = strict_reload_settings_fn
         self.runtime_applicator = runtime_applicator
+        self.post_apply_hook = post_apply_hook
         self.iter_payload_fields = iter_payload_fields or self._iter_payload_fields
         self.config_projection_fields = config_projection_fields or DEFAULT_PUBLIC_CONFIG_FIELDS
         self.config_projection_overrides = config_projection_overrides or {}
@@ -219,6 +221,25 @@ class AdminConfigUsecase:
             return {"ok": False, "detail": f"配置校验失败: {type(exc).__name__}: {exc}"}
         return None
 
+    async def _run_post_apply_hook(self, *, app: Any | None, changed_keys: list[str]) -> dict[str, Any] | None:
+        if not callable(self.post_apply_hook):
+            return None
+        try:
+            params = list(signature(self.post_apply_hook).parameters)
+            if len(params) >= 2:
+                await _maybe_await(self.post_apply_hook(app, changed_keys))
+            else:
+                await _maybe_await(self.post_apply_hook(app))
+        except Exception as exc:
+            if hasattr(self.logger, "fail"):
+                self.logger.fail(
+                    "❌ 保存配置后运行后置生效钩子失败：新配置无法完整生效，正在回滚到旧配置。建议：查看后置钩子错误并重试。",
+                    错误类型=type(exc).__name__,
+                    exc_info=True,
+                )
+            return {"ok": False, "detail": f"配置校验失败: {type(exc).__name__}: {exc}"}
+        return None
+
     async def _rollback_env_changes(self, *, old_env: Mapping[str, str], changed_keys: list[str]) -> None:
         rollback = {key: old_env.get(key) for key in changed_keys}
         try:
@@ -274,6 +295,11 @@ class AdminConfigUsecase:
         if apply_error is not None:
             await self._rollback_env_changes(old_env=old_env, changed_keys=changed_keys)
             return apply_error
+
+        post_apply_error = await self._run_post_apply_hook(app=app, changed_keys=changed_keys)
+        if post_apply_error is not None:
+            await self._rollback_env_changes(old_env=old_env, changed_keys=changed_keys)
+            return post_apply_error
 
         return await self._build_save_success_response(changed_keys)
 

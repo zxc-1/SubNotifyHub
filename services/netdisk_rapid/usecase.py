@@ -48,6 +48,13 @@ class BatchTransferResult:
     results: tuple[TransferUsecaseResult, ...]
 
 
+@dataclass(frozen=True)
+class _PreflightFailure:
+    source: SourceObject | None
+    error_code: str
+    error_message: str
+
+
 class NetdiskRapidUsecase:
     _task_seq = count(1)
 
@@ -142,8 +149,10 @@ class NetdiskRapidUsecase:
             )
         if native_result.has_strict_material:
             identity = self._native_source_identity(detected.provider, detected.share_id, native_result.source_object, native_result.material)
-            reader = await self._preflight_native_reader(native_result.source_object, native_result.range_reader)
+            reader, preflight_failure = await self._preflight_native_reader(native_result.source_object, native_result.range_reader)
             if reader is None:
+                error_code = preflight_failure.error_code if preflight_failure is not None else "SOURCE_RANGE_UNAVAILABLE"
+                error_message = preflight_failure.error_message if preflight_failure is not None else "native source range unavailable"
                 self._save_task_record(
                     source_type="share_url",
                     provider=detected.provider,
@@ -155,16 +164,10 @@ class NetdiskRapidUsecase:
                     material_mode=MaterialMode.REJECT,
                     source_stage=SourceStage.NATIVE,
                     status=TaskStatus.FAILED,
-                    error_code="SOURCE_RANGE_UNAVAILABLE",
-                    error_message="native source range unavailable",
+                    error_code=error_code,
+                    error_message=error_message,
                 )
-                return TransferUsecaseResult(
-                    False,
-                    TransferMode.REJECT,
-                    tuple(attempts),
-                    "SOURCE_RANGE_UNAVAILABLE",
-                    "native source range unavailable",
-                )
+                return TransferUsecaseResult(False, TransferMode.REJECT, tuple(attempts), error_code, error_message)
             if native_result.source_object is not None and native_result.material is not None:
                 self._save_material_if_ready(native_result.source_object, native_result.material)
             return await self._rapid(
@@ -181,6 +184,16 @@ class NetdiskRapidUsecase:
         try:
             fallback = await maybe_await(self.openlist_fallback.resolve_dynamic_share(detected))
         except NetdiskRapidError as exc:
+            attempts.append(
+                TransferAttemptRecord(
+                    TransferMode.REJECT,
+                    exc.code,
+                    str(exc),
+                    MaterialMode.REJECT,
+                    SourceStage.NONE,
+                    "dynamic_openlist_fallback",
+                )
+            )
             self._save_task_record(
                 source_type="share_url",
                 provider=detected.provider,
@@ -243,8 +256,10 @@ class NetdiskRapidUsecase:
             material = await maybe_await(self.material_resolver.resolve_from_source(source, None, SourceStage.OPENLIST))
             self._save_task_for_source(source, target_cid, target_type, material, TransferMode.REJECT, TaskStatus.FAILED, source_type)
             return TransferUsecaseResult(False, TransferMode.REJECT, tuple(attempts), material.reason, f"source rejected: {material.reason}")
-        source, reader = await self._preflight_reader(source, reader)
+        source, reader, preflight_failure = await self._preflight_reader(source, reader)
         if reader is None:
+            error_code = preflight_failure.error_code if preflight_failure is not None else "SOURCE_RANGE_UNAVAILABLE"
+            error_message = preflight_failure.error_message if preflight_failure is not None else "source range unavailable"
             self._save_task_record(
                 source_type=source_type,
                 provider=source.provider,
@@ -256,10 +271,10 @@ class NetdiskRapidUsecase:
                 material_mode=MaterialMode.REJECT,
                 source_stage=SourceStage.OPENLIST,
                 status=TaskStatus.FAILED,
-                error_code="SOURCE_RANGE_UNAVAILABLE",
-                error_message="source range unavailable",
+                error_code=error_code,
+                error_message=error_message,
             )
-            return TransferUsecaseResult(False, TransferMode.REJECT, tuple(attempts), "SOURCE_RANGE_UNAVAILABLE", "source range unavailable")
+            return TransferUsecaseResult(False, TransferMode.REJECT, tuple(attempts), error_code, error_message)
         material = await maybe_await(self.material_resolver.resolve_from_source(source, reader, SourceStage.OPENLIST))
         self._save_material_if_ready(source, material)
         if material.mode is MaterialMode.REJECT:
@@ -366,24 +381,36 @@ class NetdiskRapidUsecase:
         )
         return TransferUsecaseResult(False, TransferMode.REJECT, tuple(attempts), upload_result.error_code, upload_result.error_message)
 
-    async def _preflight_reader(self, source: SourceObject, reader: RangeReader | None) -> tuple[SourceObject, RangeReader | None]:
+    async def _preflight_reader(
+        self,
+        source: SourceObject,
+        reader: RangeReader | None,
+    ) -> tuple[SourceObject, RangeReader | None, _PreflightFailure | None]:
         result = await maybe_await(self.preflight.check(reader))
         if result.ok and result.range_supported:
-            return source, reader
+            return source, reader, None
+        first_error_code = result.error_code or "SOURCE_RANGE_UNAVAILABLE"
         refreshed = await maybe_await(self.openlist_fallback.refresh_source_link(source))
         if refreshed.source.link_url is not None:
             self.store.save_link(refreshed.source.identity, refreshed.source.link_url, refreshed.source.link_headers)
         refreshed_result = await maybe_await(self.preflight.check(refreshed.range_reader))
         if refreshed_result.ok and refreshed_result.range_supported:
-            return refreshed.source, refreshed.range_reader
-        return refreshed.source, None
+            return refreshed.source, refreshed.range_reader, None
+        error_code = refreshed_result.error_code or first_error_code
+        return refreshed.source, None, _PreflightFailure(refreshed.source, error_code, "source preflight failed")
 
-    async def _preflight_native_reader(self, source: SourceObject | None, reader: RangeReader | None) -> RangeReader | None:
+    async def _preflight_native_reader(
+        self,
+        source: SourceObject | None,
+        reader: RangeReader | None,
+    ) -> tuple[RangeReader | None, _PreflightFailure | None]:
         if source is not None:
-            _source, refreshed_reader = await self._preflight_reader(source, reader)
-            return refreshed_reader
+            _source, refreshed_reader, failure = await self._preflight_reader(source, reader)
+            return refreshed_reader, failure
         result = await maybe_await(self.preflight.check(reader))
-        return reader if result.ok and result.range_supported else None
+        if result.ok and result.range_supported:
+            return reader, None
+        return None, _PreflightFailure(None, result.error_code or "SOURCE_RANGE_UNAVAILABLE", "native source preflight failed")
 
     def _receive_identity(self, provider: str, share_id: str, file_id: str, size: int) -> str:
         return f"native:{provider}:{share_id}:{file_id}:{size}"

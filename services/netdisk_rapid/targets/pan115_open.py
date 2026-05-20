@@ -40,7 +40,7 @@ class Pan115OpenRapidStrategy:
             second = await self._post(payload)
             success = second.get("reuse") is True or self._status(second, 0) == 2
             return RapidUploadResult(success, self._optional_str(second.get("file_id")), self._status(second, 0), success)
-        return RapidUploadResult(False, None, self._status(first, 0), False, "TARGET_RAPID_MISS", str(first))
+        return RapidUploadResult(False, None, self._status(first, 0), False, "TARGET_RAPID_MISS", "target rapid miss")
 
     async def _post(self, payload: dict[str, object]) -> dict[str, object]:
         headers = {"Authorization": f"Bearer {self._access_token}"}
