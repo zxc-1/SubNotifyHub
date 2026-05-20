@@ -359,3 +359,32 @@ def test_dump_report_serializes_datetime_payloads(capsys) -> None:
     out = capsys.readouterr().out
     assert "_last_attempted_at" in out
     assert "2026-05-18T14:11:51+00:00" in out
+
+
+def test_snapshot_result_dict_includes_solver_fields() -> None:
+    from scripts.web_access_tools import snapshot_result_dict
+    from web_access.models import PageSnapshot
+
+    snapshot = PageSnapshot(
+        ok=True,
+        url="https://example.com",
+        final_url="https://example.com",
+        mode="http",
+        status=200,
+        html="<html></html>",
+        text="ok",
+        title="OK",
+        metadata={
+            "solver_name": "cloudflare_js",
+            "solver_ok": True,
+            "solver_replay_count": 1,
+        },
+        errors=[],
+        page_state="success",
+    )
+
+    result = snapshot_result_dict(snapshot)
+
+    assert result["solver_name"] == "cloudflare_js"
+    assert result["solver_ok"] is True
+    assert result["solver_replay_count"] == 1

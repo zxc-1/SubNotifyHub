@@ -106,7 +106,7 @@ class X1080xPlugin:
         return int(v) if v is not None else None
 
     def _forum_url(self, *, page: int, typeid: int | None = None) -> str:
-        url = f"{self.base_url}/forum.php?mod=forumdisplay&fid={self.fid}&page={page}"
+        url = f"{self.base_url}/forum.php?mod=forumdisplay&fid={self.fid}&archiver=1&page={page}"
         if typeid:
             url += f"&filter=typeid&typeid={int(typeid)}"
         return url
