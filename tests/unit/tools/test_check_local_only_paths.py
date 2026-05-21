@@ -13,10 +13,7 @@ def _write(path: Path, text: str = "x\n") -> None:
 
 
 def _git_env() -> dict[str, str]:
-    env = os.environ.copy()
-    for key in list(env):
-        if key.startswith("GIT_"):
-            env.pop(key)
+    env = check_local_only_paths._git_env()
     env.update(
         {
             "GIT_AUTHOR_NAME": "Test User",

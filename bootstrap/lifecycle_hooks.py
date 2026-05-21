@@ -218,6 +218,16 @@ async def _plugin_startup_hooks(app: FastAPI, bag: Any) -> None:
     await reg.run_startup(app=app, settings=bag.settings)
 
 
+async def _init_netdisk_rapid_runtime(app: FastAPI, bag: Any) -> None:
+    from services.netdisk_rapid.runtime_factory import NetdiskRapidRuntimeFactory
+
+    factory = getattr(bag, "netdisk_rapid_factory", None)
+    if factory is None:
+        factory = NetdiskRapidRuntimeFactory(settings=bag.settings)
+        bag.netdisk_rapid_factory = factory
+    await factory.startup(app, task_registry=getattr(bag, "task_registry", None))
+
+
 async def _set_forward_bridge_enqueue(app: FastAPI, bag: Any) -> None:
     from notifier.mediahelp_notify import set_enqueue_func
 
@@ -352,6 +362,7 @@ def startup_hooks() -> List[Hook]:
         Hook("admin_credentials: init", _init_admin_credentials, critical=True, title="初始化管理员凭证"),
         Hook("deduper: init", _init_deduper, critical=True, title="初始化去重器"),
         Hook("core_context: wire", _wire_core_context, critical=True, title="装配核心上下文"),
+        Hook("netdisk_rapid: startup", _init_netdisk_rapid_runtime, critical=True, title="初始化网盘秒传运行时"),
         Hook("plugins: startup", _plugin_startup_hooks, critical=True, title="启动插件"),
         Hook("forward_bridge: enqueue", _set_forward_bridge_enqueue, critical=False, title="启用转发桥"),
         Hook("services: register", _register_services, critical=True, title="注册服务"),
@@ -404,6 +415,15 @@ async def _stop_worker(app: FastAPI, bag: Any) -> None:
     await worker.stop()
 
 
+async def _shutdown_netdisk_rapid_runtime(app: FastAPI, bag: Any) -> None:
+    factory = getattr(bag, "netdisk_rapid_factory", None)
+    runtime = getattr(app.state, "netdisk_rapid", None)
+    if factory is not None:
+        await factory.shutdown(app)
+    elif runtime is not None:
+        await runtime.shutdown()
+
+
 async def _shutdown_task_registry(app: FastAPI, bag: Any) -> None:
     tr = getattr(app.state, "task_registry", None)
     if tr is None:
@@ -447,6 +467,7 @@ def shutdown_hooks() -> List[Hook]:
         Hook("services: stop", _stop_services, critical=False),
         Hook("recent_store: stop_accepting", _recent_store_stop_accepting, critical=False),
         Hook("worker: stop", _stop_worker, critical=False),
+        Hook("netdisk_rapid: shutdown", _shutdown_netdisk_rapid_runtime, critical=False, title="停止网盘秒传运行时"),
         Hook("task_registry: shutdown", _shutdown_task_registry, critical=False),
         Hook("recent_store: close", _close_recent_store, critical=False),
         Hook("http_client: close", _close_http, critical=False),

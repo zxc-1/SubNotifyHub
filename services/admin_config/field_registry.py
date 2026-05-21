@@ -90,6 +90,9 @@ FIELD_REGISTRY: dict[str, dict[str, AdminConfigField]] = {
         "rapid_upload_fallback_enabled": _field("NETDISK_RAPID_UPLOAD_FALLBACK_ENABLED", default=False, restart_required=True),
         "rapid_upload_fallback_max_bytes": _field("NETDISK_RAPID_UPLOAD_FALLBACK_MAX_BYTES", default=0, restart_required=True),
         "rapid_dynamic_openlist_providers": _field("NETDISK_RAPID_DYNAMIC_OPENLIST_PROVIDERS", default=(), restart_required=True),
+        "rapid_batch_max_concurrency": _field("NETDISK_RAPID_BATCH_MAX_CONCURRENCY", default=2, restart_required=True),
+        "rapid_temp_resource_ttl_seconds": _field("NETDISK_RAPID_TEMP_RESOURCE_TTL_SECONDS", default=3600, restart_required=True),
+        "rapid_cleanup_batch_size": _field("NETDISK_RAPID_CLEANUP_BATCH_SIZE", default=20, restart_required=True),
     },
     "forward": {
         "enabled": _field("FORWARD_BRIDGE_ENABLED", default=True, restart_required=True),

@@ -1,0 +1,130 @@
+from __future__ import annotations
+
+import inspect
+from dataclasses import dataclass
+from typing import Awaitable, Callable, Protocol
+
+from services.netdisk_rapid.async_utils import maybe_await
+from services.netdisk_rapid.models import RangeReader, RapidUploadResult
+from services.netdisk_rapid.sanitization import redact_sensitive_text
+
+
+@dataclass(frozen=True)
+class UploadFallbackRequest:
+    source_identity: str
+    file_name: str
+    file_size: int
+    target_cid: str
+
+
+@dataclass(frozen=True)
+class UploadChunk:
+    offset: int
+    data: bytes
+
+
+@dataclass(frozen=True)
+class UploadSession:
+    upload_id: str
+    target_file_id: str | None = None
+
+
+class UploadProgressSink(Protocol):
+    def __call__(self, done: int, total: int) -> Awaitable[None] | None: ...
+
+
+class CancelToken(Protocol):
+    def cancel_requested(self) -> bool: ...
+
+
+class UploadTargetStrategy(Protocol):
+    async def begin_upload(self, request: UploadFallbackRequest) -> UploadSession: ...
+
+    async def upload_chunk(self, session: UploadSession, chunk: UploadChunk) -> None: ...
+
+    async def complete_upload(self, session: UploadSession) -> RapidUploadResult: ...
+
+    async def abort_upload(self, session: UploadSession) -> None: ...
+
+
+class UploadFallbackUploader:
+    def __init__(self, *, chunk_size: int = 4 * 1024 * 1024, max_retries: int = 2) -> None:
+        self.chunk_size = max(1, int(chunk_size))
+        self.max_retries = max(0, int(max_retries))
+
+    async def upload(
+        self,
+        request: UploadFallbackRequest,
+        reader: RangeReader | None,
+        target_strategy: UploadTargetStrategy,
+        *,
+        progress_sink: UploadProgressSink | Callable[[int, int], Awaitable[None] | None] | None = None,
+        cancel_token: CancelToken | None = None,
+    ) -> RapidUploadResult:
+        if reader is None:
+            return RapidUploadResult(False, None, None, False, "UPLOAD_FALLBACK_SOURCE_UNAVAILABLE", "source reader is unavailable")
+        session: UploadSession | None = None
+        try:
+            session = await maybe_await(target_strategy.begin_upload(request))
+            offset = 0
+            while offset < request.file_size:
+                if _cancel_requested(cancel_token):
+                    await self._abort(target_strategy, session)
+                    return RapidUploadResult(False, None, None, False, "UPLOAD_FALLBACK_CANCELLED", "upload fallback cancelled")
+                length = min(self.chunk_size, request.file_size - offset)
+                data = await maybe_await(reader.read_range(offset, length))
+                if not data:
+                    await self._abort(target_strategy, session)
+                    return RapidUploadResult(False, None, None, False, "UPLOAD_FALLBACK_FAILED", f"empty source chunk at offset {offset}")
+                chunk = UploadChunk(offset=offset, data=data)
+                uploaded = await self._upload_chunk_with_retries(target_strategy, session, chunk)
+                if uploaded is not None:
+                    await self._abort(target_strategy, session)
+                    return uploaded
+                offset += len(data)
+                if progress_sink is not None:
+                    await maybe_await(progress_sink(offset, request.file_size))
+            if _cancel_requested(cancel_token):
+                await self._abort(target_strategy, session)
+                return RapidUploadResult(False, None, None, False, "UPLOAD_FALLBACK_CANCELLED", "upload fallback cancelled")
+            return await maybe_await(target_strategy.complete_upload(session))
+        except (OSError, RuntimeError, TypeError, ValueError) as exc:
+            if session is not None:
+                await self._abort(target_strategy, session)
+            return RapidUploadResult(False, None, None, False, "UPLOAD_FALLBACK_FAILED", redact_sensitive_text(exc))
+
+    async def _upload_chunk_with_retries(
+        self,
+        target_strategy: UploadTargetStrategy,
+        session: UploadSession,
+        chunk: UploadChunk,
+    ) -> RapidUploadResult | None:
+        attempts = 0
+        while True:
+            try:
+                await maybe_await(target_strategy.upload_chunk(session, chunk))
+                return None
+            except TimeoutError as exc:
+                attempts += 1
+                if attempts > self.max_retries:
+                    return RapidUploadResult(False, None, None, False, "UPLOAD_FALLBACK_TIMEOUT", redact_sensitive_text(exc))
+            except (OSError, RuntimeError, TypeError, ValueError) as exc:
+                return RapidUploadResult(False, None, None, False, "UPLOAD_FALLBACK_FAILED", redact_sensitive_text(exc))
+
+    async def _abort(self, target_strategy: UploadTargetStrategy, session: UploadSession) -> None:
+        try:
+            await maybe_await(target_strategy.abort_upload(session))
+        except (OSError, RuntimeError, TypeError, ValueError):
+            return
+
+
+def _cancel_requested(cancel_token: CancelToken | None) -> bool:
+    if cancel_token is None:
+        return False
+    checker = getattr(cancel_token, "cancel_requested", None)
+    if callable(checker):
+        value = checker()
+        if inspect.isawaitable(value):
+            raise RuntimeError("async cancel token is not supported in sync check")
+        return bool(value)
+    return False

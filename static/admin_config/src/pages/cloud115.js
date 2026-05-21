@@ -163,6 +163,11 @@ export function render() {
                         placeholder: 'quark_share, uc_share',
                         hint: '逗号分隔；只允许可信内部配置，不信任外部用户传入 provider_hint',
                     })}
+                    <div class="svc-grid-3">
+                        ${fieldInput({ id: 'cloud115_rapid_batch_max_concurrency', label: '批量并发上限', type: 'number', min: 1, max: 8 })}
+                        ${fieldInput({ id: 'cloud115_rapid_temp_resource_ttl_seconds', label: '临时资源 TTL（秒）', type: 'number', min: 60 })}
+                        ${fieldInput({ id: 'cloud115_rapid_cleanup_batch_size', label: '清理批大小', type: 'number', min: 1 })}
+                    </div>
                 </details>
             </div>
         </article>

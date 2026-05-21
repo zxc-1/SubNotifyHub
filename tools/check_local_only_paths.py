@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 from collections.abc import Sequence
@@ -11,6 +12,31 @@ FORBIDDEN_EXACT = {".env"}
 FORBIDDEN_PREFIXES = ("data/", "docs/")
 FORBIDDEN_DOTENV_PREFIX = ".env."
 ALLOWED_EXACT = {".env.example"}
+
+GIT_LOCAL_ENV_VARS = {
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    "GIT_CONFIG",
+    "GIT_CONFIG_PARAMETERS",
+    "GIT_CONFIG_COUNT",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_DIR",
+    "GIT_WORK_TREE",
+    "GIT_IMPLICIT_WORK_TREE",
+    "GIT_GRAFT_FILE",
+    "GIT_INDEX_FILE",
+    "GIT_NO_REPLACE_OBJECTS",
+    "GIT_REPLACE_REF_BASE",
+    "GIT_PREFIX",
+    "GIT_SHALLOW_FILE",
+    "GIT_COMMON_DIR",
+}
+
+
+def _git_env() -> dict[str, str]:
+    env = os.environ.copy()
+    for name in GIT_LOCAL_ENV_VARS:
+        env.pop(name, None)
+    return env
 
 
 def _normalize(path: str) -> str:
@@ -44,7 +70,7 @@ def find_forbidden_paths(paths: Sequence[str]) -> list[str]:
 
 
 def _tracked_files() -> list[str]:
-    result = subprocess.run(["git", "ls-files", "-z"], check=False, capture_output=True)
+    result = subprocess.run(["git", "ls-files", "-z"], check=False, capture_output=True, env=_git_env())
     if result.returncode != 0:
         return []
     return [item for item in result.stdout.decode("utf-8", errors="ignore").split("\x00") if item]

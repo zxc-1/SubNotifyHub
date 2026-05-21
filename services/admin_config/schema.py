@@ -60,6 +60,9 @@ DEFAULT_PUBLIC_CONFIG_FIELDS: dict[str, tuple[str, ...]] = {
         "rapid_upload_fallback_enabled",
         "rapid_upload_fallback_max_bytes",
         "rapid_dynamic_openlist_providers",
+        "rapid_batch_max_concurrency",
+        "rapid_temp_resource_ttl_seconds",
+        "rapid_cleanup_batch_size",
     ),
     "forward": (
         "enabled",

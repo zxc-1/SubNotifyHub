@@ -1,0 +1,73 @@
+from __future__ import annotations
+
+import pytest
+
+from services.netdisk_rapid.errors import NetdiskRapidError
+from services.netdisk_rapid.range_reader import HttpRangeReader, PreflightDownload
+
+pytestmark = pytest.mark.asyncio
+
+
+class FakeResponse:
+    def __init__(self, status_code: int, content: bytes, headers: dict[str, str] | None = None) -> None:
+        self.status_code = status_code
+        self.content = content
+        self.headers = headers or {}
+
+    def raise_for_status(self) -> None:
+        if self.status_code >= 400:
+            raise RuntimeError(f"status {self.status_code}")
+
+
+class FakeClient:
+    def __init__(self, response: FakeResponse) -> None:
+        self.response = response
+        self.requests = []
+
+    def get(self, url: str, headers: dict[str, str] | None = None) -> FakeResponse:
+        self.requests.append((url, headers or {}))
+        return self.response
+
+
+async def test_http_range_reader_requires_206_content_range_and_exact_length() -> None:
+    client = FakeClient(FakeResponse(206, b"abc", {"Content-Range": "bytes 10-12/20", "Content-Length": "3"}))
+    reader = HttpRangeReader("https://example.invalid/file", {"User-Agent": "test"}, client=client)
+
+    assert await reader.read_range(10, 3) == b"abc"
+    assert client.requests[0][1]["Range"] == "bytes=10-12"
+
+
+@pytest.mark.parametrize(
+    ("status", "headers", "content", "code"),
+    [
+        (200, {"Content-Length": "3"}, b"abc", "SOURCE_RANGE_UNAVAILABLE"),
+        (206, {"Content-Length": "3"}, b"abc", "SOURCE_CONTENT_RANGE_INVALID"),
+        (206, {"Content-Range": "bytes 0-2/20", "Content-Length": "3"}, b"abc", "SOURCE_CONTENT_RANGE_INVALID"),
+        (206, {"Content-Range": "bytes 10-12/20", "Content-Length": "2"}, b"ab", "SOURCE_RANGE_LENGTH_MISMATCH"),
+        (401, {}, b"", "SOURCE_LINK_AUTH_FAILED"),
+        (403, {}, b"", "SOURCE_LINK_AUTH_FAILED"),
+        (404, {}, b"", "SOURCE_LINK_NOT_FOUND"),
+        (416, {}, b"", "SOURCE_RANGE_INVALID"),
+        (500, {}, b"", "SOURCE_RANGE_UPSTREAM_FAILED"),
+    ],
+)
+async def test_http_range_reader_maps_strict_errors(status: int, headers: dict[str, str], content: bytes, code: str) -> None:
+    reader = HttpRangeReader("https://example.invalid/file", {}, client=FakeClient(FakeResponse(status, content, headers)))
+
+    with pytest.raises(NetdiskRapidError) as exc_info:
+        await reader.read_range(10, 3)
+
+    assert exc_info.value.code == code
+
+
+async def test_preflight_uses_strict_reader_result() -> None:
+    reader = HttpRangeReader(
+        "https://example.invalid/file",
+        {},
+        client=FakeClient(FakeResponse(206, b"a", {"Content-Range": "bytes 0-0/20", "Content-Length": "1"})),
+    )
+
+    result = await PreflightDownload().check(reader)
+
+    assert result.ok is True
+    assert result.range_supported is True

@@ -1,11 +1,14 @@
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from typing import Any
 
 from services.netdisk_rapid.async_utils import maybe_await
 from services.netdisk_rapid.errors import NetdiskRapidError
 from services.netdisk_rapid.models import RangeReader
+
+_CONTENT_RANGE_RE = re.compile(r"bytes\s+(\d+)-(\d+)/(\d+|\*)", re.IGNORECASE)
 
 
 @dataclass(frozen=True)
@@ -34,10 +37,40 @@ class HttpRangeReader:
         response = await maybe_await(self.client.get(self.url, headers=headers))
         self.last_status_code = response.status_code
         self.last_headers = {str(key): str(value) for key, value in dict(response.headers).items()}
-        if response.status_code not in (200, 206):
-            raise NetdiskRapidError("SOURCE_RANGE_UNAVAILABLE", f"unexpected status {response.status_code}")
+        self._raise_for_status(response.status_code)
+        content = bytes(response.content)
+        self._validate_content_range(offset, length, content)
         await maybe_await(response.raise_for_status())
-        return bytes(response.content)
+        return content
+
+    def _raise_for_status(self, status_code: int) -> None:
+        if status_code == 206:
+            return
+        code = {
+            401: "SOURCE_LINK_AUTH_FAILED",
+            403: "SOURCE_LINK_AUTH_FAILED",
+            404: "SOURCE_LINK_NOT_FOUND",
+            416: "SOURCE_RANGE_INVALID",
+        }.get(status_code)
+        if code is None:
+            code = "SOURCE_RANGE_UPSTREAM_FAILED" if status_code >= 500 else "SOURCE_RANGE_UNAVAILABLE"
+        raise NetdiskRapidError(code, f"unexpected range status {status_code}")
+
+    def _validate_content_range(self, offset: int, length: int, content: bytes) -> None:
+        raw = self.last_headers.get("Content-Range") or self.last_headers.get("content-range") or ""
+        match = _CONTENT_RANGE_RE.fullmatch(raw.strip())
+        if match is None:
+            raise NetdiskRapidError("SOURCE_CONTENT_RANGE_INVALID", "missing or invalid Content-Range")
+        start = int(match.group(1))
+        end = int(match.group(2))
+        if start != offset or end != offset + length - 1:
+            raise NetdiskRapidError("SOURCE_CONTENT_RANGE_INVALID", "Content-Range does not match requested range")
+        expected_len = end - start + 1
+        content_len = self.last_headers.get("Content-Length") or self.last_headers.get("content-length")
+        if content_len is not None and int(content_len) != expected_len:
+            raise NetdiskRapidError("SOURCE_RANGE_LENGTH_MISMATCH", "Content-Length does not match Content-Range")
+        if len(content) != expected_len:
+            raise NetdiskRapidError("SOURCE_RANGE_LENGTH_MISMATCH", "response body length does not match requested range")
 
 
 class PreflightDownload:
@@ -50,14 +83,4 @@ class PreflightDownload:
             status_code = getattr(reader, "last_status_code", None)
             return PreflightResult(False, False, status_code, exc.code)
         status_code = getattr(reader, "last_status_code", None)
-        headers = getattr(reader, "last_headers", {})
-        if status_code is None:
-            return PreflightResult(True, True, None)
-        content_length = str(headers.get("Content-Length") or "")
-        if status_code == 206:
-            if not headers.get("Content-Range") or not content_length:
-                return PreflightResult(False, False, status_code, "SOURCE_PREFLIGHT_FAILED")
-            return PreflightResult(True, True, status_code)
-        if status_code == 200 and content_length:
-            return PreflightResult(True, False, status_code)
-        return PreflightResult(False, False, status_code, "SOURCE_PREFLIGHT_FAILED")
+        return PreflightResult(True, True, status_code)
