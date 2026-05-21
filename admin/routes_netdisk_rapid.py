@@ -1,0 +1,154 @@
+from __future__ import annotations
+
+from typing import Any
+
+from fastapi import APIRouter, Depends, Request
+from fastapi.encoders import jsonable_encoder
+
+from api.responses import error_response, success_response
+from services.netdisk_rapid.api_schemas import RapidTaskCreateRequest
+from services.netdisk_rapid.errors import NetdiskRapidError
+from services.netdisk_rapid.sanitization import redact_sensitive_text
+from settings.runtime import get_settings
+
+from .routes_base import get_admin_user
+
+router = APIRouter(prefix="/api/netdisk-rapid", dependencies=[Depends(get_admin_user)])
+
+
+def _is_enabled(request: Request) -> bool:
+    settings = getattr(request.app.state, "settings", None)
+    if settings is None:
+        settings = get_settings()
+    return bool(getattr(settings, "NETDISK_RAPID_ENABLED", False))
+
+
+def _facade(request: Request):
+    runtime = getattr(request.app.state, "netdisk_rapid", None)
+    facade = getattr(runtime, "facade", None)
+    if facade is None:
+        raise NetdiskRapidError("NETDISK_RAPID_RUNTIME_UNAVAILABLE", "netdisk rapid runtime is not initialized")
+    return facade
+
+
+def _data(value: Any) -> Any:
+    encoded = jsonable_encoder(value)
+    return _redact(encoded)
+
+
+def _redact(value: Any) -> Any:
+    if isinstance(value, str):
+        return redact_sensitive_text(value)
+    if isinstance(value, list):
+        return [_redact(item) for item in value]
+    if isinstance(value, dict):
+        return {str(key): _redact(item) for key, item in value.items()}
+    return value
+
+
+def _error(exc: NetdiskRapidError, *, status_code: int = 400):
+    return error_response(exc.code, redact_sensitive_text(exc.message), status_code=status_code)
+
+
+@router.post("/tasks")
+async def submit_task(request: Request, payload: RapidTaskCreateRequest):
+    if not _is_enabled(request):
+        return error_response("NETDISK_RAPID_DISABLED", "netdisk rapid is disabled", status_code=400)
+    try:
+        facade = _facade(request)
+        if payload.source_type == "share_url":
+            receipt = await facade.submit_share(
+                raw_url=str(payload.raw_url),
+                password=payload.password,
+                target_cid=payload.target_cid,
+                target_type=payload.target_type,
+                options=payload.rapid_options(),
+            )
+        elif payload.source_type == "openlist_path":
+            receipt = await facade.submit_openlist_path(
+                path=str(payload.path),
+                target_cid=payload.target_cid,
+                target_type=payload.target_type,
+                options=payload.rapid_options(),
+            )
+        elif payload.source_type == "openlist_share":
+            receipt = await facade.submit_openlist_share(
+                share_id=str(payload.share_id),
+                password=payload.password,
+                entry_path=payload.entry_path,
+                target_cid=payload.target_cid,
+                target_type=payload.target_type,
+                options=payload.rapid_options(),
+            )
+        else:
+            receipt = await facade.submit_openlist_directory(
+                path=str(payload.path),
+                target_cid=payload.target_cid,
+                target_type=payload.target_type,
+                options=payload.rapid_batch_options(),
+            )
+        return success_response(_data(receipt), status_code=202)
+    except NetdiskRapidError as exc:
+        return _error(exc)
+
+
+@router.get("/tasks")
+async def list_tasks(request: Request, limit: int = 50, cursor: str | None = None, status: str | None = None):
+    try:
+        facade = _facade(request)
+        items, next_cursor = await facade.list_task_page(limit=max(1, min(limit, 100)), cursor=cursor, status=status)
+        return success_response(_data({"items": list(items), "next_cursor": next_cursor}))
+    except NetdiskRapidError as exc:
+        return _error(exc)
+
+
+@router.get("/tasks/{task_id}")
+async def get_task(request: Request, task_id: str):
+    try:
+        return success_response(_data(await _facade(request).get_task(task_id)))
+    except NetdiskRapidError as exc:
+        return _error(exc, status_code=404 if exc.code == "TASK_NOT_FOUND" else 400)
+
+
+@router.post("/tasks/{task_id}/retry")
+async def retry_task(request: Request, task_id: str):
+    if not _is_enabled(request):
+        return error_response("NETDISK_RAPID_DISABLED", "netdisk rapid is disabled", status_code=400)
+    try:
+        return success_response(_data(await _facade(request).retry_task(task_id)), status_code=202)
+    except NetdiskRapidError as exc:
+        return _error(exc)
+
+
+@router.post("/tasks/{task_id}/cancel")
+async def cancel_task(request: Request, task_id: str):
+    try:
+        return success_response(_data(await _facade(request).cancel_task(task_id)))
+    except NetdiskRapidError as exc:
+        return _error(exc)
+
+
+@router.get("/batches/{batch_id}")
+async def get_batch(request: Request, batch_id: str):
+    try:
+        return success_response(_data(await _facade(request).get_batch(batch_id)))
+    except NetdiskRapidError as exc:
+        return _error(exc, status_code=404 if exc.code == "BATCH_NOT_FOUND" else 400)
+
+
+@router.post("/batches/{batch_id}/retry")
+async def retry_batch(request: Request, batch_id: str):
+    if not _is_enabled(request):
+        return error_response("NETDISK_RAPID_DISABLED", "netdisk rapid is disabled", status_code=400)
+    try:
+        return success_response(_data(await _facade(request).retry_batch(batch_id)), status_code=202)
+    except NetdiskRapidError as exc:
+        return _error(exc)
+
+
+@router.post("/batches/{batch_id}/cancel")
+async def cancel_batch(request: Request, batch_id: str):
+    try:
+        return success_response(_data(await _facade(request).cancel_batch(batch_id)))
+    except NetdiskRapidError as exc:
+        return _error(exc)

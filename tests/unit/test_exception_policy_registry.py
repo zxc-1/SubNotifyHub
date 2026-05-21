@@ -50,6 +50,7 @@ def test_exception_policy_registry_tracks_owner_taxonomy_and_lane_groups() -> No
         "notifier-worker",
         "plugin-bootstrap",
         "forward-bridge",
+        "netdisk-rapid",
     }
     assert INTEGRATION_LANE_MATRIX["share-entry"] == "pr_gate_smoke"
     assert INTEGRATION_LANE_MATRIX["crawler-main-loop"] == "main_full"

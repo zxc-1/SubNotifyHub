@@ -1,6 +1,25 @@
 from __future__ import annotations
 
-from services.netdisk_rapid.models import SourceStage, TransferTaskRecord
+from dataclasses import replace
+from datetime import UTC, datetime
+
+from services.netdisk_rapid.models import (
+    BatchItemRecord,
+    BatchTaskPatch,
+    BatchTaskRecord,
+    LinkCacheRecord,
+    MaterialCacheKey,
+    MaterialCacheRecord,
+    ProofCacheKey,
+    SourceStage,
+    TaskStatus,
+    TemporaryResourceRecord,
+    TempResourceOwnerRecord,
+    TransferAttemptRecord,
+    TransferTaskPatch,
+    TransferTaskRecord,
+)
+from services.netdisk_rapid.sanitization import redact_sensitive_text
 
 
 class InMemoryNetdiskRapidStore:
@@ -56,3 +75,325 @@ class InMemoryNetdiskRapidStore:
 
     def get_link(self, source_identity: str) -> dict[str, object] | None:
         return self._links.get(source_identity)
+
+
+class AsyncInMemoryNetdiskRapidStore:
+    def __init__(self) -> None:
+        self._tasks: dict[str, TransferTaskRecord] = {}
+        self._attempts: dict[str, list[TransferAttemptRecord]] = {}
+        self._batches: dict[str, BatchTaskRecord] = {}
+        self._batch_items: dict[tuple[str, str, str, str], BatchItemRecord] = {}
+        self._materials: dict[MaterialCacheKey, MaterialCacheRecord] = {}
+        self._proofs: dict[ProofCacheKey, str] = {}
+        self._links: dict[str, LinkCacheRecord] = {}
+        self._temp_resources: dict[str, TemporaryResourceRecord] = {}
+        self._temp_owners: dict[tuple[str, str], TempResourceOwnerRecord] = {}
+
+    async def create_task(self, record: TransferTaskRecord) -> TransferTaskRecord:
+        self._tasks[record.task_id] = _sanitize_task(record)
+        return self._tasks[record.task_id]
+
+    async def get_task(self, task_id: str) -> TransferTaskRecord | None:
+        return self._tasks.get(task_id)
+
+    async def update_task(self, task_id: str, patch: TransferTaskPatch) -> TransferTaskRecord:
+        record = self._require_task(task_id)
+        updated = _apply_task_patch(record, patch)
+        self._tasks[task_id] = updated
+        return updated
+
+    async def list_tasks(
+        self,
+        *,
+        limit: int,
+        cursor: str | None,
+        status: str | None,
+    ) -> tuple[tuple[TransferTaskRecord, ...], str | None]:
+        ordered = _page_order(self._tasks.values())
+        if status is not None:
+            ordered = [record for record in ordered if record.status.value == status]
+        if cursor is not None:
+            cursor_index = next((idx for idx, record in enumerate(ordered) if record.task_id == cursor), -1)
+            ordered = ordered[cursor_index + 1 :] if cursor_index >= 0 else ordered
+        page = ordered[: max(1, limit)]
+        next_cursor = page[-1].task_id if len(ordered) > len(page) else None
+        return tuple(page), next_cursor
+
+    async def append_attempt(self, task_id: str, attempt: TransferAttemptRecord) -> TransferAttemptRecord:
+        self._require_task(task_id)
+        sanitized = _sanitize_attempt(attempt)
+        self._attempts.setdefault(task_id, []).append(sanitized)
+        return sanitized
+
+    async def list_attempts(self, task_id: str) -> tuple[TransferAttemptRecord, ...]:
+        return tuple(self._attempts.get(task_id, ()))
+
+    async def create_batch(self, record: BatchTaskRecord) -> BatchTaskRecord:
+        sanitized = _sanitize_batch(record)
+        self._batches[record.batch_id] = sanitized
+        return sanitized
+
+    async def get_batch(self, batch_id: str) -> BatchTaskRecord | None:
+        return self._batches.get(batch_id)
+
+    async def update_batch(self, batch_id: str, patch: BatchTaskPatch) -> BatchTaskRecord:
+        record = self._require_batch(batch_id)
+        updated = _apply_batch_patch(record, patch)
+        self._batches[batch_id] = updated
+        return updated
+
+    async def upsert_batch_item(self, record: BatchItemRecord) -> BatchItemRecord:
+        key = _batch_item_key(record.batch_id, record.source_identity, record.target_type, record.target_cid)
+        current = self._batch_items.get(key)
+        stored = record if current is None else replace(record, created_at=current.created_at)
+        self._batch_items[key] = _sanitize_batch_item(stored)
+        return self._batch_items[key]
+
+    async def list_batch_items(self, batch_id: str) -> tuple[BatchItemRecord, ...]:
+        return tuple(
+            sorted(
+                (item for key, item in self._batch_items.items() if key[0] == batch_id),
+                key=lambda item: (item.created_at, item.source_identity),
+            )
+        )
+
+    async def recompute_batch_counters(self, batch_id: str) -> BatchTaskRecord:
+        batch = self._require_batch(batch_id)
+        items = await self.list_batch_items(batch_id)
+        discovered = len(items)
+        success = sum(1 for item in items if item.status is TaskStatus.SUCCESS)
+        failed = sum(1 for item in items if item.status is TaskStatus.FAILED)
+        skipped = sum(1 for item in items if item.status is TaskStatus.SKIPPED)
+        running = sum(1 for item in items if item.status in _RUNNING_TASK_STATUSES)
+        cancelled = sum(1 for item in items if item.status is TaskStatus.CANCELLED)
+        total_bytes = sum(max(0, item.size) for item in items)
+        processed_bytes = sum(max(0, item.size) for item in items if item.status in _TERMINAL_TASK_STATUSES)
+        updated = replace(
+            batch,
+            discovered_count=discovered,
+            runnable_count=discovered - skipped,
+            success_count=success,
+            failed_count=failed,
+            skipped_count=skipped,
+            running_count=running,
+            cancelled_count=cancelled,
+            total_bytes=total_bytes,
+            processed_bytes=processed_bytes,
+            updated_at=_now(),
+        )
+        self._batches[batch_id] = updated
+        return updated
+
+    async def reset_retryable_batch_children(self, batch_id: str) -> tuple[BatchItemRecord, ...]:
+        changed: list[BatchItemRecord] = []
+        for key, item in list(self._batch_items.items()):
+            if key[0] != batch_id or item.status not in {TaskStatus.FAILED, TaskStatus.CANCELLED}:
+                continue
+            updated = replace(item, status=TaskStatus.PENDING, error_code=None, error_message=None, updated_at=_now())
+            self._batch_items[key] = updated
+            changed.append(updated)
+        await self.recompute_batch_counters(batch_id)
+        return tuple(changed)
+
+    async def save_material_record(self, record: MaterialCacheRecord) -> MaterialCacheRecord:
+        self._materials[record.key] = record
+        return record
+
+    async def get_material_record(self, key: MaterialCacheKey) -> MaterialCacheRecord | None:
+        return self._materials.get(key)
+
+    async def save_proof_record(self, key: ProofCacheKey, sign_val: str) -> None:
+        self._proofs[_normalize_proof_key(key)] = sign_val
+
+    async def get_proof_record(self, key: ProofCacheKey) -> str | None:
+        return self._proofs.get(_normalize_proof_key(key))
+
+    async def save_link_record(self, record: LinkCacheRecord) -> LinkCacheRecord:
+        self._links[record.source_identity] = record
+        return record
+
+    async def get_link_record(self, source_identity: str) -> LinkCacheRecord | None:
+        return self._links.get(source_identity)
+
+    async def upsert_temp_resource(self, record: TemporaryResourceRecord) -> TemporaryResourceRecord:
+        current = self._temp_resources.get(record.resource_id)
+        stored = record if current is None else replace(record, created_at=current.created_at)
+        self._temp_resources[record.resource_id] = _sanitize_temp(stored)
+        return self._temp_resources[record.resource_id]
+
+    async def get_temp_resource(self, resource_id: str) -> TemporaryResourceRecord | None:
+        return self._temp_resources.get(resource_id)
+
+    async def acquire_temp_resource(self, resource_id: str, owner_id: str, lease_expires_at: datetime) -> TempResourceOwnerRecord:
+        if resource_id not in self._temp_resources:
+            raise KeyError(resource_id)
+        owner = TempResourceOwnerRecord(resource_id, owner_id, lease_expires_at, True)
+        self._temp_owners[(resource_id, owner_id)] = owner
+        return owner
+
+    async def renew_temp_resource_owner(self, resource_id: str, owner_id: str, lease_expires_at: datetime) -> TempResourceOwnerRecord:
+        owner = self._temp_owners[(resource_id, owner_id)]
+        updated = replace(owner, lease_expires_at=lease_expires_at, active=True, updated_at=_now())
+        self._temp_owners[(resource_id, owner_id)] = updated
+        return updated
+
+    async def release_temp_resource_owner(self, resource_id: str, owner_id: str) -> TempResourceOwnerRecord | None:
+        owner = self._temp_owners.get((resource_id, owner_id))
+        if owner is None:
+            return None
+        updated = replace(owner, active=False, updated_at=_now())
+        self._temp_owners[(resource_id, owner_id)] = updated
+        return updated
+
+    async def list_due_temp_resources(self, now: datetime, *, limit: int) -> tuple[TemporaryResourceRecord, ...]:
+        due: list[TemporaryResourceRecord] = []
+        for record in self._temp_resources.values():
+            if record.cleanup_status != "pending" or record.expires_at > now:
+                continue
+            if self._has_active_owner(record.resource_id, now):
+                continue
+            due.append(record)
+        due.sort(key=lambda item: (item.expires_at, item.resource_id))
+        return tuple(due[: max(1, limit)])
+
+    async def mark_temp_cleanup_done(self, resource_id: str) -> TemporaryResourceRecord:
+        record = self._require_temp(resource_id)
+        updated = replace(record, cleanup_status="done", updated_at=_now())
+        self._temp_resources[resource_id] = updated
+        return updated
+
+    async def mark_temp_cleanup_failed(self, resource_id: str, error_message: str) -> TemporaryResourceRecord:
+        record = self._require_temp(resource_id)
+        updated = replace(
+            record,
+            cleanup_status="failed",
+            cleanup_attempt_count=record.cleanup_attempt_count + 1,
+            last_error=redact_sensitive_text(error_message),
+            updated_at=_now(),
+        )
+        self._temp_resources[resource_id] = updated
+        return updated
+
+    def _require_task(self, task_id: str) -> TransferTaskRecord:
+        record = self._tasks.get(task_id)
+        if record is None:
+            raise KeyError(task_id)
+        return record
+
+    def _require_batch(self, batch_id: str) -> BatchTaskRecord:
+        record = self._batches.get(batch_id)
+        if record is None:
+            raise KeyError(batch_id)
+        return record
+
+    def _require_temp(self, resource_id: str) -> TemporaryResourceRecord:
+        record = self._temp_resources.get(resource_id)
+        if record is None:
+            raise KeyError(resource_id)
+        return record
+
+    def _has_active_owner(self, resource_id: str, now: datetime) -> bool:
+        return any(
+            owner.active and owner.lease_expires_at > now for (owner_resource_id, _), owner in self._temp_owners.items() if owner_resource_id == resource_id
+        )
+
+
+_RUNNING_TASK_STATUSES = {
+    TaskStatus.DETECTING,
+    TaskStatus.PROBING_NATIVE,
+    TaskStatus.RECEIVING,
+    TaskStatus.RESOLVING_OPENLIST,
+    TaskStatus.PREFLIGHTING,
+    TaskStatus.HASHING,
+    TaskStatus.RAPIDING,
+    TaskStatus.UPLOADING,
+    TaskStatus.CLEANING,
+    TaskStatus.CANCEL_REQUESTED,
+}
+_TERMINAL_TASK_STATUSES = {TaskStatus.SUCCESS, TaskStatus.FAILED, TaskStatus.SKIPPED, TaskStatus.CANCELLED, TaskStatus.CLEANED}
+
+
+def _now() -> datetime:
+    return datetime.now(UTC)
+
+
+def _page_order(records) -> list[TransferTaskRecord]:
+    return sorted(records, key=lambda record: (record.created_at, record.task_id))
+
+
+def _sanitize_attempt(record: TransferAttemptRecord) -> TransferAttemptRecord:
+    if record.error_message is None:
+        return record
+    return replace(record, error_message=redact_sensitive_text(record.error_message))
+
+
+def _sanitize_task(record: TransferTaskRecord) -> TransferTaskRecord:
+    if record.error_message is None:
+        return record
+    return replace(record, error_message=redact_sensitive_text(record.error_message))
+
+
+def _sanitize_batch(record: BatchTaskRecord) -> BatchTaskRecord:
+    if record.error_message is None:
+        return record
+    return replace(record, error_message=redact_sensitive_text(record.error_message))
+
+
+def _sanitize_batch_item(record: BatchItemRecord) -> BatchItemRecord:
+    if record.error_message is None:
+        return record
+    return replace(record, error_message=redact_sensitive_text(record.error_message))
+
+
+def _sanitize_temp(record: TemporaryResourceRecord) -> TemporaryResourceRecord:
+    if record.last_error is None:
+        return record
+    return replace(record, last_error=redact_sensitive_text(record.last_error))
+
+
+def _apply_task_patch(record: TransferTaskRecord, patch: TransferTaskPatch) -> TransferTaskRecord:
+    updated = replace(
+        record,
+        status=patch.status if patch.status is not None else record.status,
+        transfer_mode=patch.transfer_mode if patch.transfer_mode is not None else record.transfer_mode,
+        material_mode=patch.material_mode if patch.material_mode is not None else record.material_mode,
+        source_stage=patch.source_stage if patch.source_stage is not None else record.source_stage,
+        progress_bytes=patch.progress_bytes if patch.progress_bytes is not None else record.progress_bytes,
+        total_bytes=patch.total_bytes if patch.total_bytes is not None else record.total_bytes,
+        error_code=patch.error_code,
+        error_message=redact_sensitive_text(patch.error_message) if patch.error_message is not None else None,
+        run_no=record.run_no + 1 if patch.increment_run_no else record.run_no,
+        updated_at=patch.updated_at or _now(),
+    )
+    return updated
+
+
+def _apply_batch_patch(record: BatchTaskRecord, patch: BatchTaskPatch) -> BatchTaskRecord:
+    return replace(
+        record,
+        status=patch.status if patch.status is not None else record.status,
+        expansion_status=patch.expansion_status if patch.expansion_status is not None else record.expansion_status,
+        total_count=patch.total_count if patch.total_count is not None else record.total_count,
+        discovered_count=patch.discovered_count if patch.discovered_count is not None else record.discovered_count,
+        runnable_count=patch.runnable_count if patch.runnable_count is not None else record.runnable_count,
+        success_count=patch.success_count if patch.success_count is not None else record.success_count,
+        failed_count=patch.failed_count if patch.failed_count is not None else record.failed_count,
+        skipped_count=patch.skipped_count if patch.skipped_count is not None else record.skipped_count,
+        running_count=patch.running_count if patch.running_count is not None else record.running_count,
+        cancelled_count=patch.cancelled_count if patch.cancelled_count is not None else record.cancelled_count,
+        total_bytes=patch.total_bytes if patch.total_bytes is not None else record.total_bytes,
+        processed_bytes=patch.processed_bytes if patch.processed_bytes is not None else record.processed_bytes,
+        cursor=patch.cursor if patch.cursor is not None else record.cursor,
+        error_code=patch.error_code,
+        error_message=redact_sensitive_text(patch.error_message) if patch.error_message is not None else None,
+        run_no=record.run_no + 1 if patch.increment_run_no else record.run_no,
+        updated_at=patch.updated_at or _now(),
+    )
+
+
+def _batch_item_key(batch_id: str, source_identity: str, target_type: str, target_cid: str) -> tuple[str, str, str, str]:
+    return batch_id, source_identity, target_type, target_cid
+
+
+def _normalize_proof_key(key: ProofCacheKey) -> ProofCacheKey:
+    return ProofCacheKey(key.full_sha1.upper(), key.size, key.sign_check)

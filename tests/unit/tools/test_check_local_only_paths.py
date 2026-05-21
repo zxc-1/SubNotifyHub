@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import os
 import subprocess
 from pathlib import Path
 
@@ -13,7 +12,7 @@ def _write(path: Path, text: str = "x\n") -> None:
 
 
 def _git_env() -> dict[str, str]:
-    env = os.environ.copy()
+    env = check_local_only_paths._git_env()
     env.update(
         {
             "GIT_AUTHOR_NAME": "Test User",

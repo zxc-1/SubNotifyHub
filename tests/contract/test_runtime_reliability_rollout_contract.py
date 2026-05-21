@@ -86,12 +86,14 @@ def test_runtime_policy_registry_declares_owner_taxonomy_for_real_integrations()
         "notifier-worker",
         "plugin-bootstrap",
         "forward-bridge",
+        "netdisk-rapid",
     }
     assert INTEGRATION_LANE_MATRIX["share-entry"] == "pr_gate_smoke"
     assert INTEGRATION_LANE_MATRIX["notifier-worker"] == "pr_gate_smoke"
     assert INTEGRATION_LANE_MATRIX["crawler-main-loop"] == "main_full"
     assert INTEGRATION_LANE_MATRIX["plugin-bootstrap"] == "main_full"
     assert INTEGRATION_LANE_MATRIX["forward-bridge"] == "main_full"
+    assert INTEGRATION_LANE_MATRIX["netdisk-rapid"] == "pr_gate_smoke"
 
 
 def _emit_targets_for_lane(lane: str) -> list[str]:

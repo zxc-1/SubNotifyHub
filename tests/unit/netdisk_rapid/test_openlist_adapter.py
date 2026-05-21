@@ -25,12 +25,17 @@ class FakeResponse:
 class FakeHttpClient:
     def __init__(self, status_code=206, headers=None):
         self.status_code = status_code
-        self.headers = headers or {"Content-Range": "bytes 0-0/6", "Content-Length": "1"}
+        self.headers = headers
         self.requests = []
 
     def get(self, url, headers=None):
-        self.requests.append((url, headers or {}))
-        return FakeResponse(self.status_code, b"a", self.headers)
+        request_headers = headers or {}
+        self.requests.append((url, request_headers))
+        if self.headers is not None:
+            return FakeResponse(self.status_code, b"abc", self.headers)
+        if request_headers.get("Range") == "bytes=0-0":
+            return FakeResponse(self.status_code, b"a", {"Content-Range": "bytes 0-0/20", "Content-Length": "1"})
+        return FakeResponse(self.status_code, b"abc", {"Content-Range": "bytes 10-12/20", "Content-Length": "3"})
 
 
 class FakeOpenListApi:
@@ -69,7 +74,7 @@ async def test_http_range_reader_and_preflight_validate_range_headers():
     client = FakeHttpClient()
     reader = HttpRangeReader("https://example.invalid/file", {"User-Agent": "test"}, client=client)
 
-    assert await reader.read_range(10, 3) == b"a"
+    assert await reader.read_range(10, 3) == b"abc"
     result = await PreflightDownload().check(reader)
 
     assert client.requests[0][1]["Range"] == "bytes=10-12"
@@ -84,7 +89,7 @@ async def test_preflight_rejects_206_without_required_headers():
     result = await PreflightDownload().check(reader)
 
     assert result.ok is False
-    assert result.error_code == "SOURCE_PREFLIGHT_FAILED"
+    assert result.error_code == "SOURCE_CONTENT_RANGE_INVALID"
 
 
 async def test_openlist_path_and_share_items_parse_hash_bundle():
@@ -95,7 +100,8 @@ async def test_openlist_path_and_share_items_parse_hash_bundle():
 
     assert path_obj.hashes.sha1 == "A" * 40
     assert path_obj.hashes.md5 == "b" * 32
-    assert share_obj.identity == "openlist:http://openlist.local:/share/a.mkv:6"
+    assert share_obj.identity.startswith("openlist:share:")
+    assert ":sid:" in share_obj.identity
 
 
 async def test_openlist_lists_directory_for_batch():

@@ -1,0 +1,123 @@
+from __future__ import annotations
+
+import pytest
+
+from services.netdisk_rapid.models import BatchExpansionStatus, BatchStatus, HashBundle, SourceCapability, SourceObject, TaskStatus
+from services.netdisk_rapid.openlist_client import OpenListPage
+from services.netdisk_rapid.options import RapidBatchOptions, RapidGlobalOptions
+from services.netdisk_rapid.task_service import NetdiskRapidTaskService
+from services.netdisk_rapid.task_store import AsyncInMemoryNetdiskRapidStore
+
+pytestmark = pytest.mark.asyncio
+
+
+class RecordingWorker:
+    def __init__(self) -> None:
+        self.enqueued: list[str] = []
+        self.cancelled: list[str] = []
+
+    async def enqueue_task(self, task_id: str) -> None:
+        self.enqueued.append(task_id)
+
+    def request_cancel(self, task_id: str) -> None:
+        self.cancelled.append(task_id)
+
+
+class FakePagedAdapter:
+    def __init__(self) -> None:
+        self.page_calls: list[tuple[str, int, int]] = []
+        self.pages = {
+            ("/movies", 1): OpenListPage((file("/movies/a.mkv"), directory("/movies/sub")), 1, 2, total=3),
+            ("/movies", 2): OpenListPage((file("/movies/b.mkv"),), 2, 2, total=3),
+            ("/movies/sub", 1): OpenListPage((file("/movies/sub/c.mkv"),), 1, 2, total=1),
+        }
+
+    async def list_path(self, path: str, *, page: int = 1, per_page: int = 100) -> OpenListPage:
+        self.page_calls.append((path, page, per_page))
+        return self.pages.get((path, page), OpenListPage((), page, per_page, total=0))
+
+
+def file(path: str) -> SourceObject:
+    return SourceObject(
+        provider="openlist",
+        identity=f"openlist:{path}",
+        path=path,
+        name=path.rsplit("/", 1)[-1],
+        size=10,
+        is_dir=False,
+        hashes=HashBundle(sha1="A" * 40, provenance="openlist"),
+        capability=SourceCapability(can_read_range=True),
+        link_url="https://download.invalid/a",
+        link_headers={},
+    )
+
+
+def directory(path: str) -> SourceObject:
+    return SourceObject(
+        provider="openlist",
+        identity=f"openlist:{path}",
+        path=path,
+        name=path.rsplit("/", 1)[-1],
+        size=0,
+        is_dir=True,
+        hashes=HashBundle(provenance="openlist"),
+        capability=SourceCapability(can_list=True),
+    )
+
+
+async def setup_batch(options: RapidBatchOptions):
+    from services.netdisk_rapid.batch_coordinator import BatchTransferCoordinator
+
+    store = AsyncInMemoryNetdiskRapidStore()
+    worker = RecordingWorker()
+    service = NetdiskRapidTaskService(store=store, worker=worker, global_options=RapidGlobalOptions(batch_max_concurrency=2))
+    receipt = await service.submit_openlist_directory(path="/movies", target_cid="0", target_type="115_normal", options=options)
+    coordinator = BatchTransferCoordinator(store=store, task_service=service, openlist_adapter=FakePagedAdapter(), default_per_page=2)
+    return coordinator, store, worker, receipt.batch_id
+
+
+async def test_batch_coordinator_paginates_and_skips_directories_when_non_recursive() -> None:
+    coordinator, store, worker, batch_id = await setup_batch(RapidBatchOptions(recursive=False, concurrency=99))
+
+    await coordinator.start(batch_id)
+
+    items = await store.list_batch_items(batch_id)
+    assert [item.source_path for item in items] == ["/movies/a.mkv", "/movies/sub", "/movies/b.mkv"]
+    assert [item.status for item in items] == [TaskStatus.PENDING, TaskStatus.SKIPPED, TaskStatus.PENDING]
+    assert [item.error_code for item in items] == [None, "BATCH_CHILD_DIRECTORY_SKIPPED", None]
+    assert len(worker.enqueued) == 2
+    batch = await store.get_batch(batch_id)
+    assert batch.expansion_status is BatchExpansionStatus.COMPLETED
+    assert batch.total_count == 3
+    assert batch.discovered_count == 3
+    assert batch.runnable_count == 2
+    assert batch.skipped_count == 1
+    assert batch.status is BatchStatus.RUNNING
+
+
+async def test_batch_coordinator_recursive_expands_subdirectories_and_dedupes_on_resume() -> None:
+    coordinator, store, _worker, batch_id = await setup_batch(RapidBatchOptions(recursive=True, concurrency=2))
+
+    await coordinator.start(batch_id)
+    await coordinator.start(batch_id)
+
+    items = await store.list_batch_items(batch_id)
+    assert [item.source_path for item in items] == ["/movies/a.mkv", "/movies/sub/c.mkv", "/movies/b.mkv"]
+    assert len(items) == 3
+    assert all(item.status is TaskStatus.PENDING for item in items)
+
+
+async def test_batch_coordinator_sets_partial_success_aggregate() -> None:
+    coordinator, store, _worker, batch_id = await setup_batch(RapidBatchOptions(recursive=False, concurrency=2))
+    await coordinator.start(batch_id)
+    items = list(await store.list_batch_items(batch_id))
+    await store.upsert_batch_item(items[0].__class__(**{**items[0].__dict__, "status": TaskStatus.SUCCESS}))
+    await store.upsert_batch_item(items[2].__class__(**{**items[2].__dict__, "status": TaskStatus.FAILED, "error_code": "ERR"}))
+
+    await coordinator.recompute_batch_status(batch_id)
+
+    batch = await store.get_batch(batch_id)
+    assert batch.status is BatchStatus.PARTIAL_SUCCESS
+    assert batch.success_count == 1
+    assert batch.failed_count == 1
+    assert batch.skipped_count == 1

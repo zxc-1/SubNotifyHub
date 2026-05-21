@@ -1,0 +1,399 @@
+from __future__ import annotations
+
+import hashlib
+from datetime import UTC, datetime
+from itertools import count
+from typing import Literal
+
+from services.netdisk_rapid.errors import NetdiskRapidError
+from services.netdisk_rapid.models import (
+    BatchExpansionStatus,
+    BatchItemRecord,
+    BatchStatus,
+    BatchTaskPatch,
+    BatchTaskRecord,
+    MaterialMode,
+    RapidBatchSubmitReceipt,
+    RapidBatchView,
+    RapidSubmitReceipt,
+    RapidTaskView,
+    SourceStage,
+    TaskStatus,
+    TransferAttemptRecord,
+    TransferMode,
+    TransferTaskPatch,
+    TransferTaskRecord,
+)
+from services.netdisk_rapid.options import RapidBatchOptions, RapidGlobalOptions, RapidOptions, build_effective_options
+
+TargetType = Literal["115_normal", "115_open"]
+
+_RUNNING = {
+    TaskStatus.DETECTING,
+    TaskStatus.PROBING_NATIVE,
+    TaskStatus.RECEIVING,
+    TaskStatus.RESOLVING_OPENLIST,
+    TaskStatus.PREFLIGHTING,
+    TaskStatus.HASHING,
+    TaskStatus.RAPIDING,
+    TaskStatus.UPLOADING,
+    TaskStatus.CLEANING,
+    TaskStatus.CANCEL_REQUESTED,
+}
+_RETRYABLE = {TaskStatus.FAILED, TaskStatus.CANCELLED, TaskStatus.SKIPPED}
+_RESUME = {TaskStatus.PENDING, *_RUNNING}
+_BATCH_RUNNING = {BatchStatus.PENDING, BatchStatus.RUNNING, BatchStatus.CANCEL_REQUESTED}
+_BATCH_RETRYABLE = {BatchStatus.FAILED, BatchStatus.PARTIAL_SUCCESS, BatchStatus.CANCELLED}
+
+
+class NetdiskRapidTaskService:
+    _task_seq = count(1)
+    _batch_seq = count(1)
+
+    def __init__(self, *, store, worker=None, global_options: RapidGlobalOptions | None = None) -> None:
+        self.store = store
+        self.worker = worker
+        self.global_options = global_options or RapidGlobalOptions()
+
+    async def submit_share(
+        self,
+        *,
+        raw_url: str,
+        password: str | None,
+        target_cid: str,
+        target_type: TargetType,
+        options: RapidOptions,
+    ) -> RapidSubmitReceipt:
+        _effective = build_effective_options(self.global_options, options)
+        return await self._create_task(
+            source_type="share_url",
+            provider="unknown",
+            source_identity=_identity("share", raw_url),
+            source_path=raw_url,
+            target_cid=target_cid,
+            target_type=target_type,
+        )
+
+    async def submit_openlist_path(self, *, path: str, target_cid: str, target_type: TargetType, options: RapidOptions) -> RapidSubmitReceipt:
+        _effective = build_effective_options(self.global_options, options)
+        return await self._create_task(
+            source_type="openlist_path",
+            provider="openlist",
+            source_identity=_identity("openlist:path", path),
+            source_path=path,
+            target_cid=target_cid,
+            target_type=target_type,
+        )
+
+    async def submit_openlist_share(
+        self,
+        *,
+        share_id: str,
+        password: str | None,
+        entry_path: str | None,
+        target_cid: str,
+        target_type: TargetType,
+        options: RapidOptions,
+    ) -> RapidSubmitReceipt:
+        _effective = build_effective_options(self.global_options, options)
+        path = entry_path or share_id
+        return await self._create_task(
+            source_type="openlist_share",
+            provider="openlist",
+            source_identity=_identity("openlist:share", f"{share_id}:{path}"),
+            source_path=path,
+            target_cid=target_cid,
+            target_type=target_type,
+        )
+
+    async def submit_openlist_directory(
+        self,
+        *,
+        path: str,
+        target_cid: str,
+        target_type: TargetType,
+        options: RapidBatchOptions,
+    ) -> RapidBatchSubmitReceipt:
+        effective = build_effective_options(self.global_options, options)
+        accepted_at = _now()
+        batch_id = f"netdisk-rapid-batch-{next(self._batch_seq)}"
+        await self.store.create_batch(
+            BatchTaskRecord(
+                batch_id=batch_id,
+                status=BatchStatus.PENDING,
+                expansion_status=BatchExpansionStatus.PENDING,
+                target_type=target_type,
+                target_cid=target_cid,
+                source_path=path,
+                created_at=accepted_at,
+                updated_at=accepted_at,
+                total_count=None,
+                discovered_count=0,
+                recursive=effective.recursive,
+                concurrency=effective.concurrency,
+            )
+        )
+        return RapidBatchSubmitReceipt(batch_id, "batch", "pending", "pending", None, 0, accepted_at)
+
+    async def get_task(self, task_id: str) -> RapidTaskView:
+        record = await self.store.get_task(task_id)
+        if record is None:
+            raise NetdiskRapidError("TASK_NOT_FOUND", f"task not found: {task_id}")
+        return task_view(record)
+
+    async def list_tasks(self, *, limit: int, cursor: str | None = None, status: str | None = None) -> tuple[RapidTaskView, ...]:
+        rows, _next = await self.store.list_tasks(limit=limit, cursor=cursor, status=status)
+        return tuple(task_view(record) for record in rows)
+
+    async def list_task_page(self, *, limit: int, cursor: str | None = None, status: str | None = None) -> tuple[tuple[RapidTaskView, ...], str | None]:
+        rows, next_cursor = await self.store.list_tasks(limit=limit, cursor=cursor, status=status)
+        return tuple(task_view(record) for record in rows), next_cursor
+
+    async def retry_task(self, task_id: str) -> RapidSubmitReceipt:
+        record = await self._task_or_raise(task_id)
+        if record.status is TaskStatus.SUCCESS:
+            raise NetdiskRapidError("TASK_RETRY_NOT_ALLOWED", "successful task cannot be retried")
+        if record.status in _RUNNING or record.status is TaskStatus.PENDING:
+            raise NetdiskRapidError("TASK_ALREADY_RUNNING", "task is already running")
+        if record.status not in _RETRYABLE:
+            raise NetdiskRapidError("TASK_RETRY_NOT_ALLOWED", f"task status is not retryable: {record.status.value}")
+        updated = await self.store.update_task(task_id, TransferTaskPatch(status=TaskStatus.PENDING, increment_run_no=True))
+        await self.store.append_attempt(task_id, TransferAttemptRecord(TransferMode.REJECT, phase="retry", run_no=updated.run_no))
+        await self._enqueue(task_id)
+        return RapidSubmitReceipt(task_id, "task", "pending", updated.updated_at)
+
+    async def cancel_task(self, task_id: str) -> RapidTaskView:
+        record = await self._task_or_raise(task_id)
+        if record.status is TaskStatus.PENDING:
+            updated = await self.store.update_task(task_id, TransferTaskPatch(status=TaskStatus.CANCELLED))
+        elif record.status in _RUNNING:
+            updated = await self.store.update_task(task_id, TransferTaskPatch(status=TaskStatus.CANCEL_REQUESTED))
+            if self.worker is not None and hasattr(self.worker, "request_cancel"):
+                self.worker.request_cancel(task_id)
+        else:
+            updated = record
+        await self.store.append_attempt(task_id, TransferAttemptRecord(TransferMode.REJECT, phase="cancel", run_no=updated.run_no))
+        return task_view(updated)
+
+    async def get_batch(self, batch_id: str) -> RapidBatchView:
+        batch = await self.store.get_batch(batch_id)
+        if batch is None:
+            raise NetdiskRapidError("BATCH_NOT_FOUND", f"batch not found: {batch_id}")
+        return batch_view(batch)
+
+    async def retry_batch(self, batch_id: str) -> RapidBatchView:
+        batch = await self._batch_or_raise(batch_id)
+        if batch.status is BatchStatus.SUCCESS:
+            raise NetdiskRapidError("BATCH_RETRY_NOT_ALLOWED", "successful batch cannot be retried")
+        if batch.status in _BATCH_RUNNING:
+            raise NetdiskRapidError("BATCH_ALREADY_RUNNING", "batch is already running")
+        if batch.status not in _BATCH_RETRYABLE:
+            raise NetdiskRapidError("BATCH_RETRY_NOT_ALLOWED", f"batch status is not retryable: {batch.status.value}")
+        await self.store.reset_retryable_batch_children(batch_id)
+        updated = await self.store.update_batch(
+            batch_id,
+            BatchTaskPatch(status=BatchStatus.PENDING, expansion_status=BatchExpansionStatus.PENDING, increment_run_no=True),
+        )
+        return batch_view(updated)
+
+    async def cancel_batch(self, batch_id: str) -> RapidBatchView:
+        batch = await self._batch_or_raise(batch_id)
+        if batch.status is BatchStatus.PENDING:
+            status = BatchStatus.CANCELLED
+        elif batch.status is BatchStatus.RUNNING:
+            status = BatchStatus.CANCEL_REQUESTED
+        else:
+            return batch_view(batch)
+        await self._cancel_batch_children(batch_id)
+        updated = await self.store.update_batch(batch_id, BatchTaskPatch(status=status))
+        return batch_view(updated)
+
+    async def resume_pending_and_interrupted(self) -> tuple[str, ...]:
+        rows, _cursor = await self.store.list_tasks(limit=10000, cursor=None, status=None)
+        resumed: list[str] = []
+        for record in rows:
+            if record.status not in _RESUME:
+                continue
+            updated = record
+            if record.status is not TaskStatus.PENDING:
+                updated = await self.store.update_task(record.task_id, TransferTaskPatch(status=TaskStatus.PENDING, increment_run_no=True))
+            await self.store.append_attempt(record.task_id, TransferAttemptRecord(TransferMode.REJECT, phase="resume", run_no=updated.run_no))
+            await self._enqueue(record.task_id)
+            resumed.append(record.task_id)
+        return tuple(resumed)
+
+    async def _create_task(
+        self,
+        *,
+        source_type: str,
+        provider: str,
+        source_identity: str,
+        source_path: str,
+        target_cid: str,
+        target_type: TargetType,
+        batch_id: str | None = None,
+    ) -> RapidSubmitReceipt:
+        accepted_at = _now()
+        task_id = f"netdisk-rapid-{next(self._task_seq)}"
+        record = TransferTaskRecord(
+            task_id=task_id,
+            source_type=source_type,  # type: ignore[arg-type]
+            provider=provider,
+            source_identity=source_identity,
+            source_path=source_path,
+            target_type=target_type,
+            target_cid=target_cid,
+            transfer_mode=TransferMode.REJECT,
+            material_mode=MaterialMode.REJECT,
+            source_stage=SourceStage.NONE,
+            status=TaskStatus.PENDING,
+            created_at=accepted_at,
+            updated_at=accepted_at,
+            batch_id=batch_id,
+        )
+        await self.store.create_task(record)
+        await self.store.append_attempt(task_id, TransferAttemptRecord(TransferMode.REJECT, phase="submit", run_no=record.run_no))
+        await self._enqueue(task_id)
+        return RapidSubmitReceipt(task_id, "task", "pending", accepted_at)
+
+    async def _task_or_raise(self, task_id: str) -> TransferTaskRecord:
+        record = await self.store.get_task(task_id)
+        if record is None:
+            raise NetdiskRapidError("TASK_NOT_FOUND", f"task not found: {task_id}")
+        return record
+
+    async def _batch_or_raise(self, batch_id: str) -> BatchTaskRecord:
+        record = await self.store.get_batch(batch_id)
+        if record is None:
+            raise NetdiskRapidError("BATCH_NOT_FOUND", f"batch not found: {batch_id}")
+        return record
+
+    async def _enqueue(self, task_id: str) -> None:
+        if self.worker is not None and hasattr(self.worker, "enqueue_task"):
+            await self.worker.enqueue_task(task_id)
+
+    async def create_batch_child_task(
+        self,
+        *,
+        batch_id: str,
+        source_identity: str,
+        source_path: str,
+        target_cid: str,
+        target_type: TargetType,
+    ) -> RapidSubmitReceipt:
+        existing = await self._find_existing_batch_task(batch_id, source_identity, target_type, target_cid)
+        if existing is not None:
+            if existing.status is TaskStatus.PENDING:
+                await self._enqueue(existing.task_id)
+            return RapidSubmitReceipt(existing.task_id, "task", "pending", existing.created_at)
+        return await self._create_task(
+            source_type="openlist_path",
+            provider="openlist",
+            source_identity=source_identity,
+            source_path=source_path,
+            target_cid=target_cid,
+            target_type=target_type,
+            batch_id=batch_id,
+        )
+
+    async def _find_existing_batch_task(
+        self,
+        batch_id: str,
+        source_identity: str,
+        target_type: TargetType,
+        target_cid: str,
+    ) -> TransferTaskRecord | None:
+        rows, _cursor = await self.store.list_tasks(limit=10000, cursor=None, status=None)
+        for record in rows:
+            if (
+                record.batch_id == batch_id
+                and record.source_identity == source_identity
+                and record.target_type == target_type
+                and record.target_cid == target_cid
+            ):
+                return record
+        return None
+
+    async def _cancel_batch_children(self, batch_id: str) -> None:
+        rows, _cursor = await self.store.list_tasks(limit=10000, cursor=None, status=None)
+        for record in rows:
+            if record.batch_id != batch_id:
+                continue
+            if record.status is TaskStatus.PENDING:
+                await self.store.update_task(record.task_id, TransferTaskPatch(status=TaskStatus.CANCELLED))
+            elif record.status in _RUNNING:
+                await self.store.update_task(record.task_id, TransferTaskPatch(status=TaskStatus.CANCEL_REQUESTED))
+                if self.worker is not None and hasattr(self.worker, "request_cancel"):
+                    self.worker.request_cancel(record.task_id)
+        if hasattr(self.store, "list_batch_items"):
+            for item in await self.store.list_batch_items(batch_id):
+                if item.status is TaskStatus.PENDING:
+                    await self.store.upsert_batch_item(
+                        BatchItemRecord(
+                            item.batch_id,
+                            item.source_identity,
+                            item.target_type,
+                            item.target_cid,
+                            item.source_path,
+                            TaskStatus.CANCELLED,
+                            item.created_at,
+                            _now(),
+                            task_id=item.task_id,
+                            size=item.size,
+                            error_code=item.error_code,
+                            error_message=item.error_message,
+                        )
+                    )
+
+
+def task_view(record: TransferTaskRecord) -> RapidTaskView:
+    return RapidTaskView(
+        task_id=record.task_id,
+        batch_id=record.batch_id,
+        parent_task_id=record.parent_task_id,
+        source_type=record.source_type,
+        provider=record.provider,
+        source_identity=record.source_identity,
+        source_path=record.source_path,
+        target_type=record.target_type,
+        target_cid=record.target_cid,
+        status=record.status.value,
+        transfer_mode=None if record.transfer_mode is TransferMode.REJECT and record.status is TaskStatus.PENDING else record.transfer_mode.value,
+        material_mode=None if record.material_mode is MaterialMode.REJECT and record.status is TaskStatus.PENDING else record.material_mode.value,
+        source_stage=None if record.source_stage is SourceStage.NONE else record.source_stage.value,
+        progress_bytes=record.progress_bytes,
+        total_bytes=record.total_bytes,
+        error_code=record.error_code,
+        error_message=record.error_message,
+        created_at=record.created_at,
+        updated_at=record.updated_at,
+    )
+
+
+def batch_view(record: BatchTaskRecord) -> RapidBatchView:
+    return RapidBatchView(
+        batch_id=record.batch_id,
+        status=record.status.value,
+        expansion_status=record.expansion_status.value,  # type: ignore[arg-type]
+        total_count=record.total_count,
+        discovered_count=record.discovered_count,
+        runnable_count=record.runnable_count,
+        success_count=record.success_count,
+        failed_count=record.failed_count,
+        skipped_count=record.skipped_count,
+        running_count=record.running_count,
+        cancelled_count=record.cancelled_count,
+        total_bytes=record.total_bytes,
+        processed_bytes=record.processed_bytes,
+        created_at=record.created_at,
+        updated_at=record.updated_at,
+    )
+
+
+def _now() -> datetime:
+    return datetime.now(UTC)
+
+
+def _identity(prefix: str, raw: str) -> str:
+    digest = hashlib.sha256(raw.encode("utf-8")).hexdigest()[:24]
+    return f"{prefix}:{digest}"

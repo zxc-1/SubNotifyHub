@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import UTC, datetime
 from enum import Enum
 from typing import Literal, Protocol
 
@@ -39,10 +39,91 @@ class TaskStatus(str, Enum):
     HASHING = "hashing"
     RAPIDING = "rapiding"
     UPLOADING = "uploading"
+    CANCEL_REQUESTED = "cancel_requested"
     SUCCESS = "success"
     FAILED = "failed"
+    SKIPPED = "skipped"
+    CANCELLED = "cancelled"
     CLEANING = "cleaning"
     CLEANED = "cleaned"
+
+
+class BatchStatus(str, Enum):
+    PENDING = "pending"
+    RUNNING = "running"
+    SUCCESS = "success"
+    PARTIAL_SUCCESS = "partial_success"
+    FAILED = "failed"
+    CANCEL_REQUESTED = "cancel_requested"
+    CANCELLED = "cancelled"
+
+
+class BatchExpansionStatus(str, Enum):
+    PENDING = "pending"
+    RUNNING = "running"
+    COMPLETED = "completed"
+    FAILED = "failed"
+
+
+@dataclass(frozen=True)
+class RapidSubmitReceipt:
+    task_id: str
+    kind: Literal["task"]
+    status: Literal["pending"]
+    accepted_at: datetime
+
+
+@dataclass(frozen=True)
+class RapidBatchSubmitReceipt:
+    batch_id: str
+    kind: Literal["batch"]
+    status: Literal["pending"]
+    expansion_status: Literal["pending"]
+    total_count: int | None
+    discovered_count: int
+    accepted_at: datetime
+
+
+@dataclass(frozen=True)
+class RapidTaskView:
+    task_id: str
+    batch_id: str | None
+    parent_task_id: str | None
+    source_type: str
+    provider: str
+    source_identity: str
+    source_path: str
+    target_type: Literal["115_normal", "115_open"]
+    target_cid: str
+    status: str
+    transfer_mode: str | None
+    material_mode: str | None
+    source_stage: str | None
+    progress_bytes: int
+    total_bytes: int
+    error_code: str | None
+    error_message: str | None
+    created_at: datetime
+    updated_at: datetime
+
+
+@dataclass(frozen=True)
+class RapidBatchView:
+    batch_id: str
+    status: str
+    expansion_status: Literal["pending", "running", "completed", "failed"]
+    total_count: int | None
+    discovered_count: int
+    runnable_count: int
+    success_count: int
+    failed_count: int
+    skipped_count: int
+    running_count: int
+    cancelled_count: int
+    total_bytes: int
+    processed_bytes: int
+    created_at: datetime
+    updated_at: datetime
 
 
 @dataclass(frozen=True)
@@ -185,6 +266,9 @@ class TransferAttemptRecord:
     material_mode: MaterialMode = MaterialMode.REJECT
     source_stage: SourceStage = SourceStage.NONE
     reason: str | None = None
+    phase: str | None = None
+    run_no: int = 1
+    created_at: datetime = field(default_factory=lambda: datetime.now(UTC))
 
 
 @dataclass(frozen=True)
@@ -204,6 +288,132 @@ class TransferTaskRecord:
     updated_at: datetime
     error_code: str | None = None
     error_message: str | None = None
+    batch_id: str | None = None
+    parent_task_id: str | None = None
+    progress_bytes: int = 0
+    total_bytes: int = 0
+    run_no: int = 1
+
+
+@dataclass(frozen=True)
+class TransferTaskPatch:
+    status: TaskStatus | None = None
+    transfer_mode: TransferMode | None = None
+    material_mode: MaterialMode | None = None
+    source_stage: SourceStage | None = None
+    progress_bytes: int | None = None
+    total_bytes: int | None = None
+    error_code: str | None = None
+    error_message: str | None = None
+    increment_run_no: bool = False
+    updated_at: datetime | None = None
+
+
+@dataclass(frozen=True)
+class BatchTaskRecord:
+    batch_id: str
+    status: BatchStatus
+    expansion_status: BatchExpansionStatus
+    target_type: Literal["115_normal", "115_open"]
+    target_cid: str
+    source_path: str
+    created_at: datetime
+    updated_at: datetime
+    total_count: int | None = None
+    discovered_count: int = 0
+    runnable_count: int = 0
+    success_count: int = 0
+    failed_count: int = 0
+    skipped_count: int = 0
+    running_count: int = 0
+    cancelled_count: int = 0
+    total_bytes: int = 0
+    processed_bytes: int = 0
+    run_no: int = 1
+    cursor: str | None = None
+    error_code: str | None = None
+    error_message: str | None = None
+    recursive: bool = False
+    concurrency: int = 2
+
+
+@dataclass(frozen=True)
+class BatchTaskPatch:
+    status: BatchStatus | None = None
+    expansion_status: BatchExpansionStatus | None = None
+    total_count: int | None = None
+    discovered_count: int | None = None
+    runnable_count: int | None = None
+    success_count: int | None = None
+    failed_count: int | None = None
+    skipped_count: int | None = None
+    running_count: int | None = None
+    cancelled_count: int | None = None
+    total_bytes: int | None = None
+    processed_bytes: int | None = None
+    cursor: str | None = None
+    error_code: str | None = None
+    error_message: str | None = None
+    increment_run_no: bool = False
+    updated_at: datetime | None = None
+
+
+@dataclass(frozen=True)
+class BatchItemRecord:
+    batch_id: str
+    source_identity: str
+    target_type: Literal["115_normal", "115_open"]
+    target_cid: str
+    source_path: str
+    status: TaskStatus
+    created_at: datetime
+    updated_at: datetime
+    task_id: str | None = None
+    size: int = 0
+    error_code: str | None = None
+    error_message: str | None = None
+
+
+@dataclass(frozen=True)
+class BatchItemPatch:
+    status: TaskStatus | None = None
+    task_id: str | None = None
+    size: int | None = None
+    error_code: str | None = None
+    error_message: str | None = None
+    updated_at: datetime | None = None
+
+
+@dataclass(frozen=True)
+class MaterialCacheKey:
+    source_identity: str
+    size: int
+    marker: str
+
+
+@dataclass(frozen=True)
+class MaterialCacheRecord:
+    key: MaterialCacheKey
+    full_sha1: str
+    preid: str
+    source_stage: SourceStage
+    created_at: datetime = field(default_factory=lambda: datetime.now(UTC))
+
+
+@dataclass(frozen=True)
+class ProofCacheKey:
+    full_sha1: str
+    size: int
+    sign_check: str
+
+
+@dataclass(frozen=True)
+class LinkCacheRecord:
+    source_identity: str
+    url: str
+    headers: dict[str, str]
+    expires_at: datetime | None = None
+    created_at: datetime = field(default_factory=lambda: datetime.now(UTC))
 
 
 @dataclass(frozen=True)
@@ -216,3 +426,28 @@ class TemporaryResourceRecord:
     source_identity: str
     expires_at: datetime
     cleanup_status: Literal["pending", "done", "failed", "skipped"]
+    cleanup_attempt_count: int = 0
+    last_error: str | None = None
+    created_at: datetime = field(default_factory=lambda: datetime.now(UTC))
+    updated_at: datetime = field(default_factory=lambda: datetime.now(UTC))
+
+
+@dataclass(frozen=True)
+class TemporaryResourcePatch:
+    mount_path: str | None = None
+    file_id: str | None = None
+    expires_at: datetime | None = None
+    cleanup_status: Literal["pending", "done", "failed", "skipped"] | None = None
+    cleanup_attempt_count: int | None = None
+    last_error: str | None = None
+    updated_at: datetime | None = None
+
+
+@dataclass(frozen=True)
+class TempResourceOwnerRecord:
+    resource_id: str
+    owner_id: str
+    lease_expires_at: datetime
+    active: bool = True
+    created_at: datetime = field(default_factory=lambda: datetime.now(UTC))
+    updated_at: datetime = field(default_factory=lambda: datetime.now(UTC))

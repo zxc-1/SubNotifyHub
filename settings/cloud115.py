@@ -44,6 +44,9 @@ class Cloud115Settings:
     NETDISK_RAPID_UPLOAD_FALLBACK_ENABLED: bool = False
     NETDISK_RAPID_UPLOAD_FALLBACK_MAX_BYTES: int = Field(default=0, ge=0)
     NETDISK_RAPID_DYNAMIC_OPENLIST_PROVIDERS: list[str] = Field(default_factory=list)
+    NETDISK_RAPID_BATCH_MAX_CONCURRENCY: int = Field(default=2, ge=1, le=8)
+    NETDISK_RAPID_TEMP_RESOURCE_TTL_SECONDS: int = Field(default=3600, ge=60)
+    NETDISK_RAPID_CLEANUP_BATCH_SIZE: int = Field(default=20, ge=1, le=500)
 
     @field_validator("CLOUD115_DIR_MODE")
     @classmethod

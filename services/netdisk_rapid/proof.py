@@ -3,8 +3,9 @@ from __future__ import annotations
 import hashlib
 import re
 
+from services.netdisk_rapid.async_utils import maybe_await
 from services.netdisk_rapid.errors import NetdiskRapidError
-from services.netdisk_rapid.models import RangeReader
+from services.netdisk_rapid.models import ProofCacheKey, RangeReader
 from services.netdisk_rapid.task_store import InMemoryNetdiskRapidStore
 
 
@@ -28,10 +29,24 @@ class ProofBuilder:
         self.resolver = resolver
 
     async def sign_val(self, full_sha1: str, size: int, sign_check: str, reader: RangeReader) -> str:
-        cached = self.store.get_proof(full_sha1, size, sign_check)
+        key = ProofCacheKey(full_sha1.upper(), size, sign_check)
+        cached = await self._get_cached(key)
         if cached is not None:
             return cached
         offset, length = self.resolver.parse(sign_check)
         value = hashlib.sha1(await reader.read_range(offset, length)).hexdigest()
-        self.store.save_proof(full_sha1, size, sign_check, value)
+        await self._save_cached(key, value)
         return value
+
+    async def _get_cached(self, key: ProofCacheKey) -> str | None:
+        getter = getattr(self.store, "get_proof_record", None)
+        if callable(getter):
+            return await maybe_await(getter(key))
+        return await maybe_await(self.store.get_proof(key.full_sha1, key.size, key.sign_check))
+
+    async def _save_cached(self, key: ProofCacheKey, value: str) -> None:
+        saver = getattr(self.store, "save_proof_record", None)
+        if callable(saver):
+            await maybe_await(saver(key, value))
+            return
+        await maybe_await(self.store.save_proof(key.full_sha1, key.size, key.sign_check, value))
