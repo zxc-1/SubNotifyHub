@@ -14,7 +14,6 @@ from crawler.utils.anti_bot import extract_magnets
 from crawler.utils.host_rate_limiter import HostRateLimiter, HostRatePolicy
 from crawler.utils.media import choose_cover_and_gallery
 from crawler.utils.time_parse import parse_date_only
-from crawler.utils.web_access_assets import page_session_key
 from web_access.models import PageRequest
 from web_access.service import get_or_create_page_service
 
@@ -126,7 +125,8 @@ class X1080xPlugin:
         return "page", "body"
 
     def _page_session_key(self, url: str) -> str:
-        return page_session_key(self.name, url)
+        host = (urlparse(url).hostname or "").strip().lower() or "unknown"
+        return f"{self.name}:{host}"
 
     async def _fetch_html_with_meta(
         self,

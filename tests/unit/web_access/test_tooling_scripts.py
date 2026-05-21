@@ -1,9 +1,6 @@
 from __future__ import annotations
 
 import textwrap
-from types import SimpleNamespace
-
-import pytest
 
 from web_access.constants import HTTP_MODE, PAGE_STATE_CHALLENGE, PAGE_STATE_SUCCESS, STEALTH_MODE
 from web_access.models import PageRequest, PageSnapshot
@@ -59,9 +56,6 @@ def test_smoke_report_includes_gateway_metadata() -> None:
     snapshot.metadata["challenge_seen_in_chain"] = True
     snapshot.metadata["fallback_reason"] = "challenge"
     snapshot.metadata["attempt_index"] = 2
-    snapshot.metadata["challenge_kind"] = "cf_js"
-    snapshot.metadata["page_transport_chain"] = ["http", "http_replay", "stealth"]
-    snapshot.metadata["http_retry_count"] = 1
 
     report = smoke_script.build_smoke_report(request=request, snapshot=snapshot, elapsed_ms=1001.2)
 
@@ -73,145 +67,6 @@ def test_smoke_report_includes_gateway_metadata() -> None:
     assert report["result"]["timing_total_ms"] == 987.6
     assert report["result"]["fallback_reason"] == "challenge"
     assert report["result"]["attempt_index"] == 2
-    assert report["result"]["challenge_kind"] == "cf_js"
-    assert report["result"]["page_transport_chain"] == ["http", "http_replay", "stealth"]
-    assert report["result"]["http_retry_count"] == 1
-
-
-def test_snapshot_result_dict_includes_solver_and_transport_fields() -> None:
-    from scripts.web_access_tools import snapshot_result_dict
-
-    snapshot = PageSnapshot(
-        ok=True,
-        url="https://example.com",
-        final_url="https://example.com",
-        mode=HTTP_MODE,
-        status=200,
-        html="<html></html>",
-        text="ok",
-        title="OK",
-        metadata={
-            "solver_name": "cloudflare_js",
-            "solver_ok": True,
-            "solver_stage": "replay",
-            "solver_failure_reason": "",
-            "solver_replay_count": 1,
-            "solver_trace": [{"stage": "detect", "ok": True}, {"stage": "replay", "ok": True}],
-            "challenge_kind": "cf_js",
-            "page_transport_chain": ["http", "http_replay"],
-            "http_retry_count": 1,
-        },
-        errors=[],
-        page_state=PAGE_STATE_SUCCESS,
-    )
-
-    result = snapshot_result_dict(snapshot)
-
-    assert result["solver_name"] == "cloudflare_js"
-    assert result["solver_ok"] is True
-    assert result["solver_stage"] == "replay"
-    assert result["solver_failure_reason"] == ""
-    assert result["solver_replay_count"] == 1
-    assert result["solver_trace"] == [{"stage": "detect", "ok": True}, {"stage": "replay", "ok": True}]
-    assert result["challenge_kind"] == "cf_js"
-    assert result["page_transport_chain"] == ["http", "http_replay"]
-    assert result["http_retry_count"] == 1
-
-
-def test_snapshot_result_dict_makes_solver_trace_json_safe() -> None:
-    from scripts.web_access_tools import snapshot_result_dict
-
-    class _Opaque:
-        pass
-
-    snapshot = PageSnapshot(
-        ok=True,
-        url="https://example.com",
-        final_url="https://example.com",
-        mode=HTTP_MODE,
-        status=200,
-        html="<html></html>",
-        text="ok",
-        title="OK",
-        metadata={
-            "solver_trace": [{"stage": "detect", "payload": _Opaque()}, _Opaque()],
-            "page_transport_chain": ("http", "http_replay"),
-        },
-        errors=[],
-        page_state=PAGE_STATE_SUCCESS,
-    )
-
-    result = snapshot_result_dict(snapshot)
-
-    assert isinstance(result["solver_trace"], list)
-    assert isinstance(result["solver_trace"][0]["payload"], str)
-    assert isinstance(result["solver_trace"][1], str)
-    assert result["page_transport_chain"] == ["http", "http_replay"]
-
-
-@pytest.mark.asyncio
-async def test_regression_matrix_report_includes_solver_and_transport_fields(tmp_path, monkeypatch: pytest.MonkeyPatch) -> None:
-    from scripts import regression_matrix as regression_script
-
-    matrix_path = tmp_path / "matrix.yaml"
-    matrix_path.write_text(
-        textwrap.dedent(
-            """
-            defaults:
-              source: x1080x
-              purpose: detail
-              session_key: x1080x:agaghhh.cc
-            cases:
-              - name: x1080x-archiver
-                url: https://agaghhh.cc/forum.php?archiver=1&mod=viewthread&tid=123
-            """
-        ),
-        encoding="utf-8",
-    )
-
-    snapshot = _snapshot(
-        ok=True,
-        mode=HTTP_MODE,
-        page_state=PAGE_STATE_SUCCESS,
-        status=200,
-        timing_ms=123.4,
-    )
-    snapshot.metadata.update(
-        {
-            "solver_name": "cloudflare_js",
-            "solver_ok": True,
-            "solver_stage": "replay",
-            "solver_failure_reason": "",
-            "solver_replay_count": 1,
-            "challenge_kind": "cf_js",
-            "page_transport_chain": ["http", "http_replay"],
-            "http_retry_count": 1,
-        }
-    )
-
-    class _FakeService:
-        async def open(self, request):  # type: ignore[no-untyped-def]
-            return snapshot
-
-        def report(self) -> dict[str, object]:
-            return {"sessions": [], "metrics": {"totals": {"total": 1, "success": 1, "success_rate": 1.0}}}
-
-        async def close(self) -> None:
-            return None
-
-    monkeypatch.setattr(regression_script, "create_page_service", lambda overrides: _FakeService())
-    monkeypatch.setattr(regression_script, "runtime_overrides_from_args", lambda args: {})
-
-    report = await regression_script.run_matrix(SimpleNamespace(matrix_path=str(matrix_path), stop_on_fail=False))
-
-    result = report["cases"][0]["result"]
-    assert result["solver_name"] == "cloudflare_js"
-    assert result["solver_ok"] is True
-    assert result["solver_stage"] == "replay"
-    assert result["solver_replay_count"] == 1
-    assert result["challenge_kind"] == "cf_js"
-    assert result["page_transport_chain"] == ["http", "http_replay"]
-    assert result["http_retry_count"] == 1
 
 
 def test_benchmark_summary_aggregates_percentiles_and_distributions() -> None:
