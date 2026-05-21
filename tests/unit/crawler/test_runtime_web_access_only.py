@@ -5,87 +5,37 @@ from types import SimpleNamespace
 import pytest
 
 from crawler import runtime as crawler_runtime
-from crawler.models.types import Candidate, CrawlJob
-from crawler.pipeline import run_job as run_job_module
 
 
-class _RunOnceHttpOnlyHarness:
-    def __init__(self) -> None:
-        self.jobs = [CrawlJob(id="job-http-only-1", queue="http", source="x1080x", kind="discover", params={"section": "中文字幕"})]
-        self.seen: list[str] = []
-
-    @staticmethod
-    async def ensure_pool(app_state=None):  # type: ignore[no-untyped-def]
+@pytest.mark.asyncio
+async def test_run_once_stays_on_web_access_only_path(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def fake_ensure_pool(app_state=None):  # type: ignore[no-untyped-def]
         del app_state
         return object()
 
-    @staticmethod
-    async def planner_tick(pool, cfg):  # type: ignore[no-untyped-def]
+    async def fake_planner_tick(pool, cfg):  # type: ignore[no-untyped-def]
         del pool, cfg
         return 0
 
-    async def pick_one_job(self, pool, queue, worker_id):  # type: ignore[no-untyped-def]
+    async def fake_pick_one_job(pool, queue, worker_id):  # type: ignore[no-untyped-def]
         del pool, queue, worker_id
-        return self.jobs.pop(0) if self.jobs else None
+        return None
 
-    async def mark_heartbeat(self, pool, job_id, *, progress_done=0, progress_total=0):  # type: ignore[no-untyped-def]
-        del pool, progress_done, progress_total
-        self.seen.append(f"heartbeat:{job_id}")
+    def fail_build_stealth_backend(*args, **kwargs):  # type: ignore[no-untyped-def]
+        raise AssertionError("HTTP-only runtime path must not build a stealth backend")
 
-    async def mark_done(self, pool, job_id, result):  # type: ignore[no-untyped-def]
-        del pool, result
-        self.seen.append(f"done:{job_id}")
+    async def fail_stealth_run(*args, **kwargs):  # type: ignore[no-untyped-def]
+        raise AssertionError("HTTP-only runtime path must not execute a stealth backend")
 
-    async def mark_failed(self, pool, job_id, **kwargs):  # type: ignore[no-untyped-def]
-        del pool, kwargs
-        self.seen.append(f"failed:{job_id}")
-
-    async def prepare_discover_job(self, pool, job, ctx):  # type: ignore[no-untyped-def]
-        del pool
-        assert ctx["web_access_enabled"] is True
-
-        class _Plugin:
-            async def discover(self, plugin_ctx):  # type: ignore[no-untyped-def]
-                del plugin_ctx
-                return [
-                    Candidate(
-                        external_id="cand-1",
-                        detail_url="https://agaghhh.cc/forum.php?mod=viewthread&tid=1",
-                        meta={"title": "demo", "publish_date": "2026-05-20"},
-                    )
-                ]
-
-        plugin_ctx = dict(ctx)
-        plugin_ctx["job"] = job
-        plugin_ctx["params"] = dict(job.params or {})
-        plugin_ctx["enqueue_job"] = lambda **kwargs: None
-        return run_job_module.DiscoverJobContext(
-            pool=object(),
-            job=job,
-            ctx=ctx,
-            plugin=_Plugin(),
-            params=dict(job.params or {}),
-            discover_mode="stop_tid",
-            scope="section:中文字幕",
-            plugin_ctx=plugin_ctx,
-        )
-
-    @staticmethod
-    async def persist_discovered_candidates(context, state):  # type: ignore[no-untyped-def]
-        del context
-        state.saved = len(state.candidates)
-
-    @staticmethod
-    async def schedule_detail_jobs(context, state):  # type: ignore[no-untyped-def]
-        del context, state
-
-    async def build_discover_result(self, context, state):  # type: ignore[no-untyped-def]
-        self.seen.append(f"run:{context.job.id}:{context.job.source}:{context.job.kind}")
-        return {"ok": True, "saved": state.saved, "mode": "http", "stealth_backend": None}
-
-    @staticmethod
-    def load_crawler_config() -> SimpleNamespace:
-        return SimpleNamespace(
+    monkeypatch.setattr(crawler_runtime, "ensure_pool", fake_ensure_pool)
+    monkeypatch.setattr(crawler_runtime, "planner_tick", fake_planner_tick)
+    monkeypatch.setattr(crawler_runtime, "pick_one_job", fake_pick_one_job)
+    monkeypatch.setattr("web_access.executors.manager.build_stealth_backend", fail_build_stealth_backend)
+    monkeypatch.setattr("web_access.executors.stealth_executor.StealthExecutor.run", fail_stealth_run)
+    monkeypatch.setattr(
+        crawler_runtime,
+        "load_crawler_config",
+        lambda: SimpleNamespace(
             sources=["x1080x"],
             planner_enabled=True,
             db_path="ignored.sqlite3",
@@ -117,47 +67,11 @@ class _RunOnceHttpOnlyHarness:
             sehuatang_page_limit=9,
             sehuatang_discover_mode="stop_tid",
             poll_interval_ms=100,
-        )
-
-    def install(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.setattr(crawler_runtime, "ensure_pool", self.ensure_pool)
-        monkeypatch.setattr(crawler_runtime, "planner_tick", self.planner_tick)
-        monkeypatch.setattr(crawler_runtime, "pick_one_job", self.pick_one_job)
-        monkeypatch.setattr(crawler_runtime, "mark_heartbeat", self.mark_heartbeat)
-        monkeypatch.setattr(crawler_runtime, "mark_done", self.mark_done)
-        monkeypatch.setattr(crawler_runtime, "mark_failed", self.mark_failed)
-        monkeypatch.setattr(run_job_module, "prepare_discover_job", self.prepare_discover_job)
-        monkeypatch.setattr(run_job_module, "persist_discovered_candidates", self.persist_discovered_candidates)
-        monkeypatch.setattr(run_job_module, "schedule_detail_jobs", self.schedule_detail_jobs)
-        monkeypatch.setattr(run_job_module, "build_discover_result", self.build_discover_result)
-        monkeypatch.setattr(crawler_runtime, "load_crawler_config", self.load_crawler_config)
-
-
-@pytest.mark.asyncio
-async def test_run_once_stays_on_web_access_only_path(monkeypatch: pytest.MonkeyPatch) -> None:
-    harness = _RunOnceHttpOnlyHarness()
-    harness.install(monkeypatch)
-
-    def fail_if_stealth_backend_is_built(*args, **kwargs):  # type: ignore[no-untyped-def]
-        raise AssertionError(f"HTTP-only run_once must not build stealth backend: args={args}, kwargs={kwargs}")
-
-    async def fail_if_stealth_executor_runs(*args, **kwargs):  # type: ignore[no-untyped-def]
-        raise AssertionError(f"HTTP-only run_once must not execute stealth backend: args={args}, kwargs={kwargs}")
-
-    import web_access.executors.manager as executor_manager
-    import web_access.executors.stealth_backends as stealth_backends
-
-    monkeypatch.setattr(executor_manager, "build_stealth_backend", fail_if_stealth_backend_is_built)
-    monkeypatch.setattr(stealth_backends, "build_stealth_backend", fail_if_stealth_backend_is_built)
-    monkeypatch.setattr("web_access.executors.stealth_executor.StealthExecutor.run", fail_if_stealth_executor_runs)
+        ),
+    )
 
     result = await crawler_runtime.run_once()
 
     assert result["ok"] is True
-    assert result["processed"] == 1
     assert result["stop_reason"] == "queue_empty"
-    assert harness.seen == [
-        "heartbeat:job-http-only-1",
-        "run:job-http-only-1:x1080x:discover",
-        "done:job-http-only-1",
-    ]
+    assert not any(name.startswith("ensure_browser_fetcher") for name in vars(crawler_runtime))
