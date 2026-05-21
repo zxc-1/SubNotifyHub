@@ -82,6 +82,101 @@ env_bool = _env_bool
 # =============================================================================
 # Path Configuration
 # =============================================================================
+_DEF_MANAGED_PREFIX = "/data"
+_PROJECT_LOCAL_MANAGED_PREFIX = "data"
+
+
+def _project_repo_root() -> Path:
+    return Path(__file__).resolve().parents[1]
+
+
+def _running_from_project_repo() -> bool:
+    try:
+        root = _project_repo_root().resolve()
+        return Path.cwd().resolve() == root and (root / ".git").exists()
+    except (OSError, RuntimeError, ValueError):
+        return False
+
+
+def _is_path_under(path: Path, prefix: str) -> bool:
+    if not prefix:
+        return False
+    try:
+        resolved = path.resolve()
+        resolved_prefix = Path(prefix).resolve()
+        return resolved == resolved_prefix or resolved.is_relative_to(resolved_prefix)
+    except AttributeError:
+        try:
+            resolved = str(path.resolve()).rstrip("/")
+            resolved_prefix = str(Path(prefix).resolve()).rstrip("/")
+            return resolved == resolved_prefix or resolved.startswith(resolved_prefix + "/")
+        except (OSError, RuntimeError, ValueError):
+            normalized = str(path).replace("\\", "/").rstrip("/")
+            normalized_prefix = str(prefix).replace("\\", "/").rstrip("/")
+            return normalized == normalized_prefix or normalized.startswith(normalized_prefix + "/")
+    except (OSError, RuntimeError, ValueError):
+        normalized = str(path).replace("\\", "/").rstrip("/")
+        normalized_prefix = str(prefix).replace("\\", "/").rstrip("/")
+        return normalized == normalized_prefix or normalized.startswith(normalized_prefix + "/")
+
+
+def _is_project_local_data_path(path: Path) -> bool:
+    raw = str(path).strip()
+    if not raw:
+        return False
+    normalized = raw.replace("\\", "/")
+    if normalized == _PROJECT_LOCAL_MANAGED_PREFIX or normalized.startswith(_PROJECT_LOCAL_MANAGED_PREFIX + "/"):
+        return True
+    try:
+        return path.resolve().is_relative_to(_project_repo_root() / _PROJECT_LOCAL_MANAGED_PREFIX)
+    except AttributeError:
+        try:
+            resolved = str(path.resolve()).rstrip("/")
+            data_root = str((_project_repo_root() / _PROJECT_LOCAL_MANAGED_PREFIX).resolve()).rstrip("/")
+            return resolved == data_root or resolved.startswith(data_root + "/")
+        except (OSError, RuntimeError, ValueError):
+            return False
+    except (OSError, RuntimeError, ValueError):
+        return False
+
+
+def _should_force_local_debug_fallback(path: Path, managed_prefix: str) -> bool:
+    if not _running_from_project_repo():
+        return False
+    if managed_prefix and _is_path_under(path, managed_prefix):
+        return True
+    return _is_project_local_data_path(path)
+
+
+def _path_writable(path: Path, *, is_dir: bool = False) -> bool:
+    target = path if is_dir else path.parent
+    try:
+        target.mkdir(parents=True, exist_ok=True)
+        test = target / ".__writetest__"
+        test.write_text("ok", encoding="utf-8")
+        test.unlink(missing_ok=True)
+        return True
+    except (OSError, PermissionError):
+        return False
+
+
+def _resolve_file_with_data_fallback(path: str | Path, *, fallback_name: str, managed_prefix: str = _DEF_MANAGED_PREFIX) -> Path:
+    raw = str(path or "").strip() or str(path)
+    p = Path(raw)
+    if _should_force_local_debug_fallback(p, managed_prefix):
+        return get_data_fallback_root() / fallback_name
+    if not _is_path_under(p, managed_prefix):
+        return p
+    if _path_writable(p):
+        return p
+    return get_data_fallback_root() / fallback_name
+
+
+def _managed_runtime_path(env_key: str, default_path: str, *, fallback_name: str) -> Path:
+    configured = env_str(env_key, default_path)
+    return _resolve_file_with_data_fallback(configured, fallback_name=fallback_name)
+
+
 # Functions that return file or directory paths for data storage.
 # Naming convention: get_*_path() for files, get_*_dir() for directories.
 
@@ -92,7 +187,7 @@ def get_env_path() -> Path:
     Returns:
         Path to .env file, defaults to /data/.env
     """
-    return Path(env_str("ENV_PATH", "/data/.env"))
+    return _managed_runtime_path("ENV_PATH", "/data/.env", fallback_name=".env")
 
 
 def get_ui_prefs_path() -> Path:
@@ -101,7 +196,7 @@ def get_ui_prefs_path() -> Path:
     Returns:
         Path to ui_prefs.json, defaults to /data/ui_prefs.json
     """
-    return Path(env_str("UI_PREFS_PATH", "/data/ui_prefs.json"))
+    return _managed_runtime_path("UI_PREFS_PATH", "/data/ui_prefs.json", fallback_name="ui_prefs.json")
 
 
 def get_admin_session_secret_path() -> Path:
@@ -110,7 +205,7 @@ def get_admin_session_secret_path() -> Path:
     Returns:
         Path to session secret file, defaults to /data/.admin_session_secret
     """
-    return Path(env_str("ADMIN_SESSION_SECRET_PATH", "/data/.admin_session_secret"))
+    return _managed_runtime_path("ADMIN_SESSION_SECRET_PATH", "/data/.admin_session_secret", fallback_name=".admin_session_secret")
 
 
 def get_admin_init_password_path() -> Path:
@@ -119,7 +214,7 @@ def get_admin_init_password_path() -> Path:
     Returns:
         Path to init password file, defaults to /data/.admin_init_password
     """
-    return Path(env_str("ADMIN_INIT_PASSWORD_PATH", "/data/.admin_init_password"))
+    return _managed_runtime_path("ADMIN_INIT_PASSWORD_PATH", "/data/.admin_init_password", fallback_name=".admin_init_password")
 
 
 def get_poster_cache_dir() -> Path:
@@ -128,7 +223,7 @@ def get_poster_cache_dir() -> Path:
     Returns:
         Path to poster cache directory, defaults to /data/poster_cache
     """
-    return Path(env_str("POSTER_CACHE_DIR", "/data/poster_cache"))
+    return _managed_runtime_path("POSTER_CACHE_DIR", "/data/poster_cache", fallback_name="poster_cache")
 
 
 def get_recent_store_path() -> Path:
@@ -137,7 +232,7 @@ def get_recent_store_path() -> Path:
     Returns:
         Path to recent_entries.json, defaults to /data/recent_entries.json
     """
-    return Path(env_str("RECENT_STORE_PATH", "/data/recent_entries.json"))
+    return _managed_runtime_path("RECENT_STORE_PATH", "/data/recent_entries.json", fallback_name="recent_entries.json")
 
 
 def get_data_fallback_root() -> Path:
@@ -147,41 +242,6 @@ def get_data_fallback_root() -> Path:
         Path to fallback data root, defaults to /tmp/emby_notifier_data
     """
     return Path(env_str("DATA_FALLBACK_ROOT", "/tmp/emby_notifier_data"))
-
-
-def get_debug_root() -> Path:
-    """Root directory for local debug-only artifacts."""
-    return Path(env_str("DEBUG_ROOT", "var/debug"))
-
-
-def get_crawler_debug_dir() -> Path:
-    """Directory for crawler debug artifacts."""
-    return get_debug_root() / "crawler"
-
-
-def get_crawler_browser_state_dir() -> Path:
-    """Directory for crawler/browser challenge state snapshots."""
-    return Path(env_str("CRAWLER_BROWSER_STATE_DIR", str(get_crawler_debug_dir() / "browser_state")))
-
-
-def get_crawler_dev_db_path() -> Path:
-    """Path for crawler one-off debug sqlite DB."""
-    return Path(env_str("CRAWLER_DEV_DB_PATH", str(get_crawler_debug_dir() / "dev_run_once.db")))
-
-
-def get_crawler_live_test_db_path() -> Path:
-    """Path for crawler live-test sqlite DB."""
-    return Path(env_str("CRAWLER_LIVE_TEST_DB_PATH", str(get_crawler_debug_dir() / "live_test.db")))
-
-
-def get_debug_e2e_real_dir() -> Path:
-    """Directory for local e2e-real debug data."""
-    return Path(env_str("DEBUG_E2E_REAL_DIR", str(get_debug_root() / "e2e-real")))
-
-
-def get_debug_baseline_dir() -> Path:
-    """Directory for local baseline/debug reports."""
-    return Path(env_str("DEBUG_BASELINE_DIR", str(get_debug_root() / "baseline")))
 
 
 # =============================================================================

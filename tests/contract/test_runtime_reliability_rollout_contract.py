@@ -86,12 +86,14 @@ def test_runtime_policy_registry_declares_owner_taxonomy_for_real_integrations()
         "notifier-worker",
         "plugin-bootstrap",
         "forward-bridge",
+        "netdisk-rapid",
     }
     assert INTEGRATION_LANE_MATRIX["share-entry"] == "pr_gate_smoke"
     assert INTEGRATION_LANE_MATRIX["notifier-worker"] == "pr_gate_smoke"
     assert INTEGRATION_LANE_MATRIX["crawler-main-loop"] == "main_full"
     assert INTEGRATION_LANE_MATRIX["plugin-bootstrap"] == "main_full"
     assert INTEGRATION_LANE_MATRIX["forward-bridge"] == "main_full"
+    assert INTEGRATION_LANE_MATRIX["netdisk-rapid"] == "pr_gate_smoke"
 
 
 def _emit_targets_for_lane(lane: str) -> list[str]:
@@ -138,6 +140,7 @@ def test_runtime_policy_registry_cli_emits_pr_gate_targets_for_lane() -> None:
     assert _emit_targets_for_lane("pr_gate_smoke") == [
         "tests/integration/test_tg_share_entry_flow.py",
         "tests/integration/test_notifier_worker_runtime_flow.py",
+        "tests/integration/test_netdisk_rapid_fake_server.py",
     ]
 
 
@@ -148,6 +151,7 @@ def test_runtime_policy_registry_cli_emits_cumulative_main_full_targets_for_lane
         "tests/integration/test_crawler_main_loop_flow.py",
         "tests/integration/test_plugin_bootstrap_flow.py",
         "tests/integration/test_forward_bridge_subscription_flow.py",
+        "tests/integration/test_netdisk_rapid_fake_server.py",
     ]
 
 
@@ -158,6 +162,7 @@ def test_runtime_policy_registry_cli_emits_all_nightly_targets_for_lane() -> Non
         "tests/integration/test_crawler_main_loop_flow.py",
         "tests/integration/test_plugin_bootstrap_flow.py",
         "tests/integration/test_forward_bridge_subscription_flow.py",
+        "tests/integration/test_netdisk_rapid_fake_server.py",
     ]
 
 

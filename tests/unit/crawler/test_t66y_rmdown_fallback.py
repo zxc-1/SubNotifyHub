@@ -5,6 +5,7 @@ import asyncio
 import pytest
 
 from crawler.models.types import Candidate
+from crawler.plugins import t66y as t66y_module
 from crawler.plugins.t66y import T66yPlugin
 
 
@@ -193,7 +194,7 @@ def test_t66y_discover_filters_by_date() -> None:
     assert cands[0].detail_url == detail_new
 
 
-def test_t66y_fetch_detail_resolves_rmdown_magnet() -> None:
+def test_t66y_fetch_detail_resolves_rmdown_magnet(monkeypatch: pytest.MonkeyPatch) -> None:
     plugin = T66yPlugin({})
 
     detail_url = "https://t66y.com/htm_data/2603/2/7178150.html"
@@ -201,6 +202,7 @@ def test_t66y_fetch_detail_resolves_rmdown_magnet() -> None:
     ref = "261259214e38a3391fb4a56881648780d01bafd369b"
     reff = "5e9780f9|7763d5be|97072592"
     magnet = "magnet:?xt=urn:btih:259214e38a3391fb4a56881648780d01bafd369b&dn=demo"
+    asset_calls: list[dict[str, object]] = []
 
     async def fake_get_html(url: str, *, referer: str | None = None) -> str:
         if url == detail_url:
@@ -210,10 +212,24 @@ def test_t66y_fetch_detail_resolves_rmdown_magnet() -> None:
                 f'<html><body><input type="hidden" name="reff" id="reff" value="{reff}"><input type="hidden" name="ref" id="ref" value="{ref}"></body></html>'
             )
         if url.startswith("https://rmdown.com/download.php?action=magnet&ref="):
-            return magnet
+            raise AssertionError("rmdown magnet download must use AssetService")
         raise AssertionError(f"unexpected url: {url}, referer={referer}")
 
+    async def fake_fetch_asset_bytes(ctx, **kwargs):  # type: ignore[no-untyped-def]
+        del ctx
+        asset_calls.append(dict(kwargs))
+        return magnet.encode("utf-8"), {
+            "fetcher": "web_access_asset",
+            "chain": "web_access_asset",
+            "success": True,
+            "blocker": "success",
+            "status": 200,
+            "session_key": kwargs.get("session_key"),
+            "final_url": kwargs.get("url"),
+        }
+
     plugin._get_html = fake_get_html  # type: ignore[assignment]
+    monkeypatch.setattr(t66y_module, "fetch_asset_bytes", fake_fetch_asset_bytes, raising=False)
 
     item = asyncio.run(
         plugin.fetch_detail(
@@ -231,6 +247,75 @@ def test_t66y_fetch_detail_resolves_rmdown_magnet() -> None:
     assert item.magnet == magnet
     assert item.section == "高清中文字幕"
     assert item.raw.get("fetch_url") == detail_url
+    assert asset_calls and asset_calls[0]["purpose"] == "rmdown_magnet"
+
+
+@pytest.mark.asyncio
+async def test_t66y_rmdown_magnet_download_uses_web_access_asset_session(monkeypatch: pytest.MonkeyPatch) -> None:
+    plugin = T66yPlugin({})
+
+    detail_url = "https://t66y.com/htm_data/2603/2/7178150.html"
+    rmdown_link = "https://www.rmdown.com/link.php?hash=261259214e38a3391fb4a56881648780d01bafd369b"
+    ref = "261259214e38a3391fb4a56881648780d01bafd369b"
+    reff = "5e9780f9|7763d5be|97072592"
+    magnet = "magnet:?xt=urn:btih:259214e38a3391fb4a56881648780d01bafd369b&dn=asset-session"
+    asset_calls: list[dict[str, object]] = []
+
+    async def fake_get_html(url: str, *, referer: str | None = None) -> str:
+        if url == detail_url:
+            plugin._last_fetch_meta = {"success": True, "blocker": "success", "status": 200, "final_url": url}
+            return f"<html><head><title>测试帖子</title></head><body>{rmdown_link}</body></html>"
+        if url == rmdown_link:
+            plugin._last_fetch_meta = {
+                "success": True,
+                "blocker": "success",
+                "status": 200,
+                "final_url": url,
+                "session_key": "t66y:www.rmdown.com",
+            }
+            return (
+                f'<html><body><input type="hidden" name="reff" id="reff" value="{reff}"><input type="hidden" name="ref" id="ref" value="{ref}"></body></html>'
+            )
+        if url.startswith("https://rmdown.com/download.php?action=magnet&ref="):
+            raise AssertionError("rmdown magnet download must use AssetService, not PageService HTML fetch")
+        raise AssertionError(f"unexpected url: {url}, referer={referer}")
+
+    async def fake_fetch_asset_bytes(ctx, **kwargs):  # type: ignore[no-untyped-def]
+        del ctx
+        asset_calls.append(dict(kwargs))
+        return magnet.encode("utf-8"), {
+            "fetcher": "web_access_asset",
+            "chain": "web_access_asset",
+            "success": True,
+            "blocker": "success",
+            "status": 200,
+            "session_key": kwargs.get("session_key"),
+            "final_url": kwargs.get("url"),
+        }
+
+    plugin._get_html = fake_get_html  # type: ignore[assignment]
+    monkeypatch.setattr(t66y_module, "fetch_asset_bytes", fake_fetch_asset_bytes, raising=False)
+
+    ctx: dict[str, object] = {}
+    item = await plugin.fetch_detail(
+        ctx,
+        Candidate(
+            external_id="7178150",
+            detail_url=detail_url,
+            meta={"title": "测试帖子", "publish_date": "2026-03-14", "fetch_url": detail_url, "section": "高清中文字幕"},
+        ),
+    )
+
+    assert item.magnet == magnet
+    assert len(asset_calls) == 1
+    call = asset_calls[0]
+    assert call["source"] == "t66y"
+    assert call["purpose"] == "rmdown_magnet"
+    assert call["referer"] == rmdown_link
+    assert call["session_key"] == "t66y:www.rmdown.com"
+    attempts = ctx["detail_trace_collector"].attempts()  # type: ignore[index,union-attr]
+    assert [trace.step for trace in attempts] == ["detail", "rmdown_page", "rmdown_magnet"]
+    assert attempts[-1].fetch_meta.get("fetcher") == "web_access_asset"
 
 
 def test_t66y_fetch_detail_does_not_raise_on_stale_failure_reasons_when_page_is_readable() -> None:
@@ -341,7 +426,9 @@ def test_t66y_fetch_detail_raises_access_blocker_before_missing_magnet() -> None
     assert attempts[0].page_state == "circuit_open"
 
 
-def test_t66y_fetch_detail_raises_missing_magnet_when_detail_and_rmdown_are_readable_but_empty() -> None:
+def test_t66y_fetch_detail_raises_missing_magnet_when_detail_and_rmdown_are_readable_but_empty(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     plugin = T66yPlugin({})
 
     detail_url = "https://t66y.com/htm_data/2603/2/7178150.html"
@@ -357,10 +444,21 @@ def test_t66y_fetch_detail_raises_missing_magnet_when_detail_and_rmdown_are_read
         if url == rmdown_link:
             return f'<html><body><input id="reff" value="{reff}"><input id="ref" value="{ref}"></body></html>'
         if url.startswith("https://rmdown.com/download.php?action=magnet&ref="):
-            return "<html><body>no magnet here</body></html>"
+            raise AssertionError("rmdown magnet download must use AssetService")
         raise AssertionError(f"unexpected url: {url}")
 
+    async def fake_fetch_asset_bytes(ctx, **kwargs):  # type: ignore[no-untyped-def]
+        del ctx, kwargs
+        return b"<html><body>no magnet here</body></html>", {
+            "fetcher": "web_access_asset",
+            "chain": "web_access_asset",
+            "success": True,
+            "blocker": "success",
+            "status": 200,
+        }
+
     plugin._get_html = fake_get_html  # type: ignore[assignment]
+    monkeypatch.setattr(t66y_module, "fetch_asset_bytes", fake_fetch_asset_bytes, raising=False)
 
     with pytest.raises(RuntimeError, match="未解析到 magnet"):
         asyncio.run(plugin.fetch_detail({}, Candidate(external_id="7178150", detail_url=detail_url, meta={"title": "测试帖子"})))
@@ -395,7 +493,9 @@ def test_t66y_fetch_detail_raises_access_blocker_when_rmdown_page_is_nonempty_lo
         asyncio.run(plugin.fetch_detail({}, Candidate(external_id="7178150", detail_url=detail_url, meta={"title": "测试帖子"})))
 
 
-def test_t66y_fetch_detail_raises_access_blocker_when_rmdown_magnet_is_nonempty_challenge_page() -> None:
+def test_t66y_fetch_detail_raises_access_blocker_when_rmdown_magnet_is_nonempty_challenge_page(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     plugin = T66yPlugin({})
 
     detail_url = "https://t66y.com/htm_data/2603/2/7178150.html"
@@ -412,30 +512,37 @@ def test_t66y_fetch_detail_raises_access_blocker_when_rmdown_magnet_is_nonempty_
             plugin._last_fetch_meta = {"success": True, "blocker": "success", "status": 200, "final_url": url}
             return f'<html><body><input id="reff" value="{reff}"><input id="ref" value="{ref}"></body></html>'
         if url.startswith("https://rmdown.com/download.php?action=magnet&ref="):
-            plugin._last_fetch_meta = {
-                "success": False,
-                "blocker": "challenge",
-                "page_state": "challenge",
-                "status": 503,
-                "final_url": url,
-                "signals": ["cloudflare challenge"],
-            }
-            return "<html><body>Just a moment...</body></html>"
+            raise AssertionError("rmdown magnet download must use AssetService")
         raise AssertionError(url)
 
+    async def fake_fetch_asset_bytes(ctx, **kwargs):  # type: ignore[no-untyped-def]
+        del ctx
+        return b"<html><body>Just a moment...</body></html>", {
+            "fetcher": "web_access_asset",
+            "chain": "web_access_asset",
+            "success": False,
+            "blocker": "challenge",
+            "page_state": "challenge",
+            "status": 503,
+            "final_url": kwargs.get("url"),
+            "signals": ["cloudflare challenge"],
+        }
+
     plugin._get_html = fake_get_html  # type: ignore[assignment]
+    monkeypatch.setattr(t66y_module, "fetch_asset_bytes", fake_fetch_asset_bytes, raising=False)
 
     with pytest.raises(RuntimeError, match="challenge"):
         asyncio.run(plugin.fetch_detail({}, Candidate(external_id="7178150", detail_url=detail_url, meta={"title": "测试帖子"})))
 
 
-def test_t66y_fetch_detail_records_detail_rmdown_and_magnet_steps() -> None:
+def test_t66y_fetch_detail_records_detail_rmdown_and_magnet_steps(monkeypatch: pytest.MonkeyPatch) -> None:
     plugin = T66yPlugin({})
     detail_url = "https://t66y.com/htm_data/2603/2/7178150.html"
     rmdown_link = "http://rmdown.com/link.php?hash=261259214e38a3391fb4a56881648780d01bafd369b"
     ref = "261259214e38a3391fb4a56881648780d01bafd369b"
     reff = "5e9780f9|7763d5be|97072592"
     magnet = "magnet:?xt=urn:btih:259214e38a3391fb4a56881648780d01bafd369b&dn=demo"
+    asset_calls: list[dict[str, object]] = []
 
     async def fake_get_html(url: str, *, referer: str | None = None) -> str:
         plugin._last_fetch_meta = {"success": True, "blocker": "success", "status": 200, "final_url": url}
@@ -444,14 +551,29 @@ def test_t66y_fetch_detail_records_detail_rmdown_and_magnet_steps() -> None:
         if url == rmdown_link:
             return f'<html><body><input id="reff" value="{reff}"><input id="ref" value="{ref}"></body></html>'
         if url.startswith("https://rmdown.com/download.php?action=magnet&ref="):
-            return magnet
+            raise AssertionError("rmdown magnet download must use AssetService")
         raise AssertionError(url)
 
+    async def fake_fetch_asset_bytes(ctx, **kwargs):  # type: ignore[no-untyped-def]
+        del ctx
+        asset_calls.append(dict(kwargs))
+        return magnet.encode("utf-8"), {
+            "fetcher": "web_access_asset",
+            "chain": "web_access_asset",
+            "success": True,
+            "blocker": "success",
+            "status": 200,
+            "session_key": kwargs.get("session_key"),
+            "final_url": kwargs.get("url"),
+        }
+
     plugin._get_html = fake_get_html  # type: ignore[assignment]
+    monkeypatch.setattr(t66y_module, "fetch_asset_bytes", fake_fetch_asset_bytes, raising=False)
     ctx: dict[str, object] = {}
     item = asyncio.run(plugin.fetch_detail(ctx, Candidate(external_id="7178150", detail_url=detail_url, meta={"title": "测试帖子"})))
 
     assert item.magnet == magnet
+    assert asset_calls and asset_calls[0]["purpose"] == "rmdown_magnet"
     attempts = ctx["detail_trace_collector"].attempts()  # type: ignore[index,union-attr]
     assert [trace.step for trace in attempts] == ["detail", "rmdown_page", "rmdown_magnet"]
     assert attempts[-1].magnet_count == 1

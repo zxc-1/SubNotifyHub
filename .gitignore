@@ -1,29 +1,55 @@
-.worktrees/
+# OS
 .DS_Store
-.git.broken-worktree-pointer
-.codex/
-.hypothesis/
-.kiro/
+Thumbs.db
+
+# Local env / secrets
+.env
+.env.*
+!.env.example
+
+# Local runtime data and design notes
+data/
+docs/
+
+# Python
+.venv/
+venv/
+env/
+__pycache__/
 .pytest_cache/
 .ruff_cache/
-.serena/
-.shared/
+.hypothesis/
+.mypy_cache/
+.pyright/
+.coverage
+htmlcov/
+
+# Node / build
+node_modules/
+dist/
+build/
+
+# Local temp / artifacts
 .tmp/
 .tmp_e2e/
-__pycache__/
-dist/
-.venv/
+artifacts/
+*.log
+npm-debug.log*
+yarn-debug.log*
+pnpm-debug.log*
+
+# Local agent / IDE / tool state
+.codex/
 .claude/
-.playwright-mcp/
+.serena/
 .superpowers/
-node_modules/
-artifacts/junit-*.xml
-data/crawler/public.db
-data/crawler/crawler.db
-data/dedup/operations.db
-data/dedup/pending_queue.db
-data/dedup/monitor.db
-data/dedup/templates.json
+.kiro/
+.playwright-mcp/
+.shared/
+.worktrees/
+.git.broken-worktree-pointer
+
+# Codex generated bundles
 .codex-artifacts/*.bundle
 .codex-artifacts/*.bundle.lock
 .codex-artifacts/*.tar.gz

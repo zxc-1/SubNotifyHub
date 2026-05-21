@@ -17,7 +17,12 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
+from core.runtime_env import get_data_fallback_root
 from integrations.webhook_outbox_shadow import SQLiteWebhookOutboxShadow
+
+
+def _default_replay_db_path() -> str:
+    return str(get_data_fallback_root() / "scripts" / "webhook_outbox" / "tg_bot.db")
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -128,6 +133,9 @@ def _settings_for_store(db_path: str) -> Any:
 def _resolve_db_path(explicit: str) -> str:
     if explicit.strip():
         return explicit.strip()
+
+    raw_shadow = str(os.getenv("WEBHOOK_OUTBOX_DB_PATH", "") or "").strip()
+    raw_tg = str(os.getenv("TG_BOT_DB_PATH", "") or "").strip()
     from settings.runtime import get_settings, reload_settings, set_settings
 
     set_settings(None)
@@ -135,7 +143,11 @@ def _resolve_db_path(explicit: str) -> str:
     s = get_settings()
     path = str(getattr(s, "WEBHOOK_OUTBOX_DB_PATH", "") or "").strip()
     if not path:
-        path = str(getattr(s, "TG_BOT_DB_PATH", "") or "").strip() or "/data/tg_bot.db"
+        path = str(getattr(s, "TG_BOT_DB_PATH", "") or "").strip()
+    if not path:
+        return _default_replay_db_path()
+    if (not raw_shadow) and (not raw_tg) and path == str(get_data_fallback_root() / "tg_bot.db"):
+        return _default_replay_db_path()
     return path
 
 
@@ -301,14 +313,8 @@ def _run_requeue_batches(
     return result
 
 
-def main() -> int:
-    started = time.monotonic()
-    args = build_parser().parse_args()
-    db_path = _resolve_db_path(args.db_path)
-    store = SQLiteWebhookOutboxShadow(settings=_settings_for_store(db_path))
-    statuses = _parse_statuses(args.statuses)
-    before = store.summarize()
-    result: dict[str, Any] = {
+def _build_initial_result(*, db_path: str, args: Any, statuses: list[str], before: Any) -> dict[str, Any]:
+    return {
         "db_path": db_path,
         "apply": bool(args.apply),
         "max_attempts": max(0, int(args.max_attempts or 0)),
@@ -334,144 +340,174 @@ def main() -> int:
         "errors": [],
     }
 
+
+def _record_stale_inflight_before(*, store: Any, result: dict[str, Any]) -> None:
     stale_threshold_s = int(result["stale_inflight_seconds"])
     result["stale_inflight_before"] = int(store.count_stale_inflight(older_than_seconds=stale_threshold_s))
 
-    if not args.apply:
-        rows = store.list_for_replay(limit=max(1, int(args.limit or 1)), statuses=statuses)
-        result["selected_rows"] = len(rows)
-        result["preview_ids"] = [int(r.get("id") or 0) for r in rows[:20]]
-        result["success_rate"] = _compute_success_rate(
-            sent_rows=int(result.get("sent") or 0),
-            processed_rows=int(result.get("processed") or 0),
-        )
-        result["stale_inflight_after"] = int(result["stale_inflight_before"])
-        result["run_duration_ms"] = int((time.monotonic() - started) * 1000)
-        result["exit_code"] = 0
-        result["exit_reason"] = "ok"
-        if args.json:
-            print(json.dumps(result, ensure_ascii=False, indent=2))
-        else:
-            print(f"[webhook-outbox-replay] preview rows={result['selected_rows']} db={db_path}")
-            print(f"[webhook-outbox-replay] before={json.dumps(before, ensure_ascii=False)}")
-            if result["preview_ids"]:
-                print(f"[webhook-outbox-replay] preview_ids={result['preview_ids']}")
-        store.close()
-        return 0
 
-    _prepare_replay_env()
+def _print_preview_result(*, result: dict[str, Any], before: Any, db_path: str, json_output: bool) -> None:
+    if json_output:
+        print(json.dumps(result, ensure_ascii=False, indent=2))
+        return
+    print(f"[webhook-outbox-replay] preview rows={result['selected_rows']} db={db_path}")
+    print(f"[webhook-outbox-replay] before={json.dumps(before, ensure_ascii=False)}")
+    if result["preview_ids"]:
+        print(f"[webhook-outbox-replay] preview_ids={result['preview_ids']}")
+
+
+def _run_preview_mode(*, store: Any, result: dict[str, Any], args: Any, statuses: list[str], before: Any, db_path: str, started: float) -> int:
+    rows = store.list_for_replay(limit=max(1, int(args.limit or 1)), statuses=statuses)
+    result["selected_rows"] = len(rows)
+    result["preview_ids"] = [int(r.get("id") or 0) for r in rows[:20]]
+    result["success_rate"] = _compute_success_rate(
+        sent_rows=int(result.get("sent") or 0),
+        processed_rows=int(result.get("processed") or 0),
+    )
+    result["stale_inflight_after"] = int(result["stale_inflight_before"])
+    result["run_duration_ms"] = int((time.monotonic() - started) * 1000)
+    result["exit_code"] = 0
+    result["exit_reason"] = "ok"
+    _print_preview_result(result=result, before=before, db_path=db_path, json_output=bool(args.json))
+    return 0
+
+
+def _maybe_requeue_stale_inflight(*, store: Any, result: dict[str, Any], args: Any, statuses: list[str]) -> None:
     requeue_seconds = max(0, int(args.requeue_inflight_older_than or 0))
     requeue_target = str(args.requeue_inflight_to or "failed").strip().lower()
-    if "inflight" in statuses and requeue_seconds > 0:
-        batch_size = max(1, min(int(args.requeue_inflight_batch_size or 1), 5000))
-        max_batches = max(1, min(int(args.requeue_inflight_max_batches or 1), 100))
-        until_drained = bool(args.requeue_until_drained)
-        budget_seconds = max(1, int(args.requeue_time_budget_seconds or 1))
-        requeue_info = _run_requeue_batches(
-            store=store,
-            statuses=statuses,
-            requeue_seconds=requeue_seconds,
-            requeue_target=requeue_target,
-            batch_size=batch_size,
-            max_batches=max_batches,
-            until_drained=until_drained,
-            time_budget_seconds=budget_seconds,
-        )
-        result["requeued_inflight"] = int(requeue_info.get("requeued_inflight") or 0)
-        result["requeue_inflight_to"] = requeue_target
-        result["requeue_inflight_batch_size"] = int(batch_size)
-        result["requeue_inflight_max_batches"] = int(max_batches)
-        result["requeue_batches_run"] = int(requeue_info.get("requeue_batches_run") or 0)
-        result["requeue_budget_hit"] = bool(requeue_info.get("requeue_budget_hit"))
+    if "inflight" not in statuses or requeue_seconds <= 0:
+        return
 
+    batch_size = max(1, min(int(args.requeue_inflight_batch_size or 1), 5000))
+    max_batches = max(1, min(int(args.requeue_inflight_max_batches or 1), 100))
+    budget_seconds = max(1, int(args.requeue_time_budget_seconds or 1))
+    requeue_info = _run_requeue_batches(
+        store=store,
+        statuses=statuses,
+        requeue_seconds=requeue_seconds,
+        requeue_target=requeue_target,
+        batch_size=batch_size,
+        max_batches=max_batches,
+        until_drained=bool(args.requeue_until_drained),
+        time_budget_seconds=budget_seconds,
+    )
+    result["requeued_inflight"] = int(requeue_info.get("requeued_inflight") or 0)
+    result["requeue_inflight_to"] = requeue_target
+    result["requeue_inflight_batch_size"] = int(batch_size)
+    result["requeue_inflight_max_batches"] = int(max_batches)
+    result["requeue_batches_run"] = int(requeue_info.get("requeue_batches_run") or 0)
+    result["requeue_budget_hit"] = bool(requeue_info.get("requeue_budget_hit"))
+
+
+def _claim_rows_for_replay(*, store: Any, result: dict[str, Any], args: Any, statuses: list[str]) -> list[dict[str, Any]]:
     claim_statuses = [s for s in statuses if s in {"pending", "failed"}]
-    max_attempts = max(0, int(result["max_attempts"]))
     rows: list[dict[str, Any]] = []
     if claim_statuses:
         rows = store.claim_for_replay(
             limit=max(1, int(args.limit or 1)),
             statuses=claim_statuses,
-            max_attempts=max_attempts,
+            max_attempts=max(0, int(result["max_attempts"])),
         )
     result["selected_rows"] = len(rows)
     result["claim_statuses"] = claim_statuses
-    if rows:
-        from core.bootstrap import create_app
-        from settings.runtime import reload_settings, set_settings
+    return rows
 
-        set_settings(None)
-        reload_settings()
-        app = create_app()
 
-        with TestClient(app) as client:
-            for row in rows:
-                rid = int(row.get("id") or 0)
-                payload_text = str(row.get("payload_json") or "")
-                payload: Any = None
+def _mark_row_failed(*, store: Any, result: dict[str, Any], row_id: int, error: str) -> None:
+    store.mark_replay_result(row_id=row_id, sent=False, error=error)
+    result["failed"] += 1
+    result["processed"] += 1
+    _record_error(
+        result=result,
+        row_id=row_id,
+        error=error,
+        max_error_details=int(result["max_error_details"]),
+    )
 
-                try:
-                    payload = json.loads(payload_text)
-                except Exception:
-                    store.mark_replay_result(row_id=rid, sent=False, error="payload_json_invalid")
-                    result["failed"] += 1
-                    result["processed"] += 1
-                    _record_error(
-                        result=result,
-                        row_id=rid,
-                        error="payload_json_invalid",
-                        max_error_details=int(result["max_error_details"]),
-                    )
-                    continue
 
-                if isinstance(payload, dict) and bool(payload.get("_truncated")):
-                    store.mark_replay_result(row_id=rid, sent=False, error="payload_json_truncated")
-                    result["failed"] += 1
-                    result["processed"] += 1
-                    _record_error(
-                        result=result,
-                        row_id=rid,
-                        error="payload_json_truncated",
-                        max_error_details=int(result["max_error_details"]),
-                    )
-                    continue
+def _load_replay_payload(*, store: Any, result: dict[str, Any], row: dict[str, Any]) -> tuple[bool, Any]:
+    row_id = int(row.get("id") or 0)
+    payload_text = str(row.get("payload_json") or "")
+    try:
+        payload = json.loads(payload_text)
+    except Exception:
+        _mark_row_failed(store=store, result=result, row_id=row_id, error="payload_json_invalid")
+        return False, None
+    if isinstance(payload, dict) and bool(payload.get("_truncated")):
+        _mark_row_failed(store=store, result=result, row_id=row_id, error="payload_json_truncated")
+        return False, None
+    return True, payload
 
-                try:
-                    resp = client.post("/emby/webhook", json=payload)
-                    api_status = _extract_api_status(resp)
-                    ok = bool(resp.status_code == 200 and api_status in {"ACCEPTED", "DUPLICATE"})
-                    if ok:
-                        store.mark_replay_result(row_id=rid, sent=True)
-                        result["sent"] += 1
-                    else:
-                        reason = f"http_{resp.status_code}:{api_status or 'UNKNOWN'}"
-                        store.mark_replay_result(row_id=rid, sent=False, error=reason)
-                        result["failed"] += 1
-                        _record_error(
-                            result=result,
-                            row_id=rid,
-                            error=reason,
-                            max_error_details=int(result["max_error_details"]),
-                        )
-                    result["processed"] += 1
-                except Exception as e:
-                    err = f"replay_exception:{type(e).__name__}"
-                    store.mark_replay_result(row_id=rid, sent=False, error=err)
-                    result["failed"] += 1
-                    result["processed"] += 1
-                    _record_error(
-                        result=result,
-                        row_id=rid,
-                        error=err,
-                        max_error_details=int(result["max_error_details"]),
-                    )
 
+def _process_replay_response(*, store: Any, result: dict[str, Any], row_id: int, resp: Any) -> None:
+    api_status = _extract_api_status(resp)
+    if bool(resp.status_code == 200 and api_status in {"ACCEPTED", "DUPLICATE"}):
+        store.mark_replay_result(row_id=row_id, sent=True)
+        result["sent"] += 1
+    else:
+        reason = f"http_{resp.status_code}:{api_status or 'UNKNOWN'}"
+        store.mark_replay_result(row_id=row_id, sent=False, error=reason)
+        result["failed"] += 1
+        _record_error(
+            result=result,
+            row_id=row_id,
+            error=reason,
+            max_error_details=int(result["max_error_details"]),
+        )
+    result["processed"] += 1
+
+
+def _process_replay_row(*, store: Any, result: dict[str, Any], row: dict[str, Any], client: TestClient) -> None:
+    row_id = int(row.get("id") or 0)
+    payload_ok, payload = _load_replay_payload(store=store, result=result, row=row)
+    if not payload_ok:
+        return
+
+    try:
+        resp = client.post("/emby/webhook", json=payload)
+        _process_replay_response(store=store, result=result, row_id=row_id, resp=resp)
+    except Exception as e:
+        _mark_row_failed(store=store, result=result, row_id=row_id, error=f"replay_exception:{type(e).__name__}")
+
+
+def _create_replay_app() -> Any:
+    from core.bootstrap import create_app
+    from settings.runtime import reload_settings, set_settings
+
+    set_settings(None)
+    reload_settings()
+    return create_app()
+
+
+def _run_apply_mode(*, store: Any, result: dict[str, Any], rows: list[dict[str, Any]]) -> None:
+    if not rows:
+        return
+    app = _create_replay_app()
+    with TestClient(app) as client:
+        for row in rows:
+            _process_replay_row(store=store, result=result, row=row, client=client)
+
+
+def _exit_reason(exit_code: int) -> str:
+    if exit_code == 2:
+        return "failed_rows_detected"
+    if exit_code == 3:
+        return "stale_inflight_detected"
+    if exit_code == 4:
+        return "success_rate_below_threshold"
+    if exit_code == 5:
+        return "requeue_budget_hit"
+    return "ok"
+
+
+def _finalize_result(*, store: Any, result: dict[str, Any], args: Any, started: float) -> int:
     result["after"] = store.summarize()
     result["error_counts"] = _sorted_error_counts(result.get("error_counts"))
     result["success_rate"] = _compute_success_rate(
         sent_rows=int(result.get("sent") or 0),
         processed_rows=int(result.get("processed") or 0),
     )
-    result["stale_inflight_after"] = int(store.count_stale_inflight(older_than_seconds=stale_threshold_s))
+    result["stale_inflight_after"] = int(store.count_stale_inflight(older_than_seconds=int(result["stale_inflight_seconds"])))
     result["run_duration_ms"] = int((time.monotonic() - started) * 1000)
     exit_code = _determine_exit_code(
         apply=bool(args.apply),
@@ -486,42 +522,60 @@ def main() -> int:
         processed_rows=int(result.get("processed") or 0),
         success_rate=float(result.get("success_rate") or 0.0),
     )
-    if exit_code == 2:
-        result["exit_reason"] = "failed_rows_detected"
-    elif exit_code == 3:
-        result["exit_reason"] = "stale_inflight_detected"
-    elif exit_code == 4:
-        result["exit_reason"] = "success_rate_below_threshold"
-    elif exit_code == 5:
-        result["exit_reason"] = "requeue_budget_hit"
-    else:
-        result["exit_reason"] = "ok"
+    result["exit_reason"] = _exit_reason(exit_code)
     result["exit_code"] = int(exit_code)
-    if args.json:
+    return int(exit_code)
+
+
+def _print_apply_result(*, result: dict[str, Any], before: Any, db_path: str, exit_code: int, json_output: bool) -> None:
+    if json_output:
         print(json.dumps(result, ensure_ascii=False, indent=2))
-    else:
+        return
+    print(
+        "[webhook-outbox-replay] processed={processed} sent={sent} failed={failed} db={db}".format(
+            processed=result["processed"],
+            sent=result["sent"],
+            failed=result["failed"],
+            db=db_path,
+        )
+    )
+    print(f"[webhook-outbox-replay] before={json.dumps(before, ensure_ascii=False)}")
+    print(f"[webhook-outbox-replay] after={json.dumps(result['after'], ensure_ascii=False)}")
+    if result["error_counts"]:
+        top_errors = list(result["error_counts"].items())[:5]
+        print(f"[webhook-outbox-replay] top_errors={top_errors}")
+    if exit_code != 0:
         print(
-            "[webhook-outbox-replay] processed={processed} sent={sent} failed={failed} db={db}".format(
-                processed=result["processed"],
-                sent=result["sent"],
-                failed=result["failed"],
-                db=db_path,
+            "[webhook-outbox-replay] exit_code={code} reason={reason}".format(
+                code=int(exit_code),
+                reason=str(result.get("exit_reason") or "unknown"),
             )
         )
-        print(f"[webhook-outbox-replay] before={json.dumps(before, ensure_ascii=False)}")
-        print(f"[webhook-outbox-replay] after={json.dumps(result['after'], ensure_ascii=False)}")
-        if result["error_counts"]:
-            top_errors = list(result["error_counts"].items())[:5]
-            print(f"[webhook-outbox-replay] top_errors={top_errors}")
-        if exit_code != 0:
-            print(
-                "[webhook-outbox-replay] exit_code={code} reason={reason}".format(
-                    code=int(exit_code),
-                    reason=str(result.get("exit_reason") or "unknown"),
-                )
-            )
-    store.close()
-    return int(exit_code)
+
+
+def main() -> int:
+    started = time.monotonic()
+    args = build_parser().parse_args()
+    db_path = _resolve_db_path(args.db_path)
+    print(f"[webhook-outbox-replay] using db={db_path}", file=sys.stderr)
+    store = SQLiteWebhookOutboxShadow(settings=_settings_for_store(db_path))
+    try:
+        statuses = _parse_statuses(args.statuses)
+        before = store.summarize()
+        result = _build_initial_result(db_path=db_path, args=args, statuses=statuses, before=before)
+        _record_stale_inflight_before(store=store, result=result)
+        if not args.apply:
+            return _run_preview_mode(store=store, result=result, args=args, statuses=statuses, before=before, db_path=db_path, started=started)
+
+        _prepare_replay_env()
+        _maybe_requeue_stale_inflight(store=store, result=result, args=args, statuses=statuses)
+        rows = _claim_rows_for_replay(store=store, result=result, args=args, statuses=statuses)
+        _run_apply_mode(store=store, result=result, rows=rows)
+        exit_code = _finalize_result(store=store, result=result, args=args, started=started)
+        _print_apply_result(result=result, before=before, db_path=db_path, exit_code=exit_code, json_output=bool(args.json))
+        return int(exit_code)
+    finally:
+        store.close()
 
 
 if __name__ == "__main__":

@@ -59,6 +59,17 @@ export const FIELD_REGISTRY = {
     cloud115_dup_window:          { group: 'cloud115', field: 'dup_window',       service: 'cloud115', type: 'number' },
     cloud115_health_enabled:      { group: 'cloud115', field: 'health_enabled',   service: 'cloud115', type: 'checkbox' },
     cloud115_poll_on_submit:      { group: 'cloud115', field: 'poll_on_submit',   service: 'cloud115', type: 'checkbox' },
+    cloud115_rapid_enabled:                     { group: 'cloud115', field: 'rapid_enabled',                     service: 'cloud115', type: 'checkbox' },
+    cloud115_rapid_openlist_base_url:           { group: 'cloud115', field: 'rapid_openlist_base_url',           service: 'cloud115', type: 'string' },
+    cloud115_rapid_openlist_token:              { group: 'cloud115', field: 'rapid_openlist_token',              service: 'cloud115', type: 'string', sensitive: true },
+    cloud115_rapid_allow_hybrid_hash:           { group: 'cloud115', field: 'rapid_allow_hybrid_hash',           service: 'cloud115', type: 'checkbox' },
+    cloud115_rapid_hybrid_max_bytes:            { group: 'cloud115', field: 'rapid_hybrid_max_bytes',            service: 'cloud115', type: 'number' },
+    cloud115_rapid_upload_fallback_enabled:     { group: 'cloud115', field: 'rapid_upload_fallback_enabled',     service: 'cloud115', type: 'checkbox' },
+    cloud115_rapid_upload_fallback_max_bytes:   { group: 'cloud115', field: 'rapid_upload_fallback_max_bytes',   service: 'cloud115', type: 'number' },
+    cloud115_rapid_dynamic_openlist_providers:  { group: 'cloud115', field: 'rapid_dynamic_openlist_providers',  service: 'cloud115', type: 'list' },
+    cloud115_rapid_batch_max_concurrency:        { group: 'cloud115', field: 'rapid_batch_max_concurrency',        service: 'cloud115', type: 'number' },
+    cloud115_rapid_temp_resource_ttl_seconds:    { group: 'cloud115', field: 'rapid_temp_resource_ttl_seconds',    service: 'cloud115', type: 'number' },
+    cloud115_rapid_cleanup_batch_size:           { group: 'cloud115', field: 'rapid_cleanup_batch_size',           service: 'cloud115', type: 'number' },
 
     // ===== Forward（service: forward） =====
     forward_enabled:              { group: 'forward', field: 'enabled',           service: 'forward', type: 'checkbox' },

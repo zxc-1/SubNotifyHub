@@ -27,6 +27,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Optional, Protocol, runtime_checkable
 
+from core.data_paths import resolve_file_with_data_fallback
 from core.logging import get_biz_logger
 
 if TYPE_CHECKING:
@@ -480,8 +481,9 @@ def get_blob_store() -> BlobStore:
         )
         root = ""
     root = root or "/data/blob_store"
+    resolved, _used_fallback = resolve_file_with_data_fallback(root, fallback_name="blob_store", managed_prefix="/data")
 
-    p = Path(root)
+    p = Path(resolved)
     try:
         p.mkdir(parents=True, exist_ok=True)
         # writability probe

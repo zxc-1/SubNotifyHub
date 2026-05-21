@@ -48,6 +48,7 @@ LINT_STAGE_CHOICES = (
     "ruff",
     "compile",
     "ban-patterns",
+    "local-only-paths",
     "layering",
     "modularity",
     "modularity-strict-hotspots",
@@ -640,6 +641,10 @@ def _run_layering_stage() -> int:
     )
 
 
+def _run_local_only_paths_stage() -> int:
+    return _run_command(_python_cmd("-m", "tools.check_local_only_paths"), env=_repo_env())
+
+
 def _run_modularity_stage() -> int:
     return _run_command(
         _python_cmd("-m", "tools.check_modularity"),
@@ -676,6 +681,7 @@ def run_pr_gate_lint(*, stage: str = "all") -> int:
         "ruff": _run_ruff_stage,
         "compile": _run_compile_stage,
         "ban-patterns": _run_ban_patterns_stage,
+        "local-only-paths": _run_local_only_paths_stage,
         "layering": _run_layering_stage,
         "modularity": _run_modularity_stage,
         "modularity-strict-hotspots": _run_modularity_strict_hotspots_stage,

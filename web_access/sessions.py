@@ -182,6 +182,11 @@ class SessionManager:
             "last_final_url",
             "last_status",
             "challenge_kind",
+            "solver_trace",
+            "solver_name",
+            "solver_ok",
+            "solver_failure_reason",
+            "solver_replay_count",
             "page_referer",
             "last_attempt_mode",
         }
@@ -464,12 +469,18 @@ class SessionManager:
 
     @staticmethod
     def _bundle_diagnostics(ctx: SessionContext) -> dict[str, Any]:
-        return {
+        diagnostics = {
             "last_final_url": ctx.state.get("last_final_url"),
             "last_status": ctx.state.get("last_status"),
             "challenge_kind": ctx.state.get("challenge_kind"),
             "last_attempt_mode": ctx.state.get("last_attempt_mode"),
         }
+        for key in ("solver_name", "solver_ok", "solver_failure_reason", "solver_replay_count"):
+            if key in ctx.state and ctx.state.get(key) is not None:
+                diagnostics[key] = ctx.state.get(key)
+        if ctx.state.get("solver_trace") is not None:
+            diagnostics["solver_trace"] = copy.deepcopy(ctx.state.get("solver_trace"))
+        return diagnostics
 
     def _snapshot_canonical_state(self, ctx: SessionContext) -> None:
         final_url = str(ctx.state.get("last_final_url") or "").strip() or None

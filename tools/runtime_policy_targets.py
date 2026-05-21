@@ -73,6 +73,7 @@ REAL_INTEGRATION_GROUPS = (
     "notifier-worker",
     "plugin-bootstrap",
     "forward-bridge",
+    "netdisk-rapid",
 )
 
 INTEGRATION_LANE_MATRIX = {
@@ -81,6 +82,7 @@ INTEGRATION_LANE_MATRIX = {
     "crawler-main-loop": "main_full",
     "plugin-bootstrap": "main_full",
     "forward-bridge": "main_full",
+    "netdisk-rapid": "pr_gate_smoke",
 }
 
 INTEGRATION_FILE_TARGETS = {
@@ -89,6 +91,7 @@ INTEGRATION_FILE_TARGETS = {
     "notifier-worker": "tests/integration/test_notifier_worker_runtime_flow.py",
     "plugin-bootstrap": "tests/integration/test_plugin_bootstrap_flow.py",
     "forward-bridge": "tests/integration/test_forward_bridge_subscription_flow.py",
+    "netdisk-rapid": "tests/integration/test_netdisk_rapid_fake_server.py",
 }
 
 LANE_ORDER = ("pr_gate_smoke", "main_full", "nightly_full")
@@ -96,6 +99,7 @@ LANE_GROUPS = {
     "pr_gate_smoke": (
         "share-entry",
         "notifier-worker",
+        "netdisk-rapid",
     ),
     "main_full": (
         "share-entry",
@@ -103,6 +107,7 @@ LANE_GROUPS = {
         "crawler-main-loop",
         "plugin-bootstrap",
         "forward-bridge",
+        "netdisk-rapid",
     ),
     "nightly_full": (
         "share-entry",
@@ -110,6 +115,7 @@ LANE_GROUPS = {
         "crawler-main-loop",
         "plugin-bootstrap",
         "forward-bridge",
+        "netdisk-rapid",
     ),
 }
 

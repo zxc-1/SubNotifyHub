@@ -6,6 +6,7 @@ import socket
 from datetime import datetime, timezone
 from typing import Any
 
+from core.data_paths import resolve_file_with_data_fallback
 from core.exceptions.policy import build_runtime_policy_details
 from core.logging import get_biz_logger, get_trace_id
 from core.suppress import suppress
@@ -205,6 +206,11 @@ async def _ensure_pool(app_state: Any) -> SQLitePool:
     return await ensure_pool(app_state)
 
 
+def _default_cover_dir() -> str:
+    resolved, _used_fallback = resolve_file_with_data_fallback("data/crawler/covers", fallback_name="crawler/covers", managed_prefix="/data")
+    return str(resolved)
+
+
 def _build_ctx(cfg) -> dict[str, Any]:
     # Minimal runtime context for plugins/pipeline.
     ctx: dict[str, Any] = {
@@ -236,7 +242,7 @@ def _build_ctx(cfg) -> dict[str, Any]:
         "sehuatang_discover_mode": str(cfg.sehuatang_discover_mode or "").strip() or "stop_tid",
         # cover download
         "cover_download_enabled": True,
-        "cover_dir": os.environ.get("CRAWLER_COVER_DIR", "data/crawler/covers"),
+        "cover_dir": os.environ.get("CRAWLER_COVER_DIR", _default_cover_dir()),
         # base urls (can be overridden by env)
         "sehuatang_domain": os.environ.get("CRAWLER_SEHUATANG_DOMAIN", "https://sehuatang.org").strip(),
         "sehuatang_section_map": {},

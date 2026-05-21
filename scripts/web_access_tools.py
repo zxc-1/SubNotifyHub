@@ -226,6 +226,32 @@ def percentile(values: Iterable[float], q: float) -> float:
     return round(sample[idx], 3)
 
 
+def _json_safe(value: Any, *, max_items: int = 50, max_str_len: int = 2000) -> Any:
+    if value is None or isinstance(value, (bool, int, float)):
+        return value
+    if isinstance(value, str):
+        return value[:max_str_len]
+    if isinstance(value, dict):
+        out: dict[str, Any] = {}
+        for index, (key, item) in enumerate(value.items()):
+            if index >= max_items:
+                out["__truncated__"] = True
+                break
+            out[str(key)] = _json_safe(item, max_items=max_items, max_str_len=max_str_len)
+        return out
+    if isinstance(value, (list, tuple, set)):
+        seq = list(value)
+        clipped = [_json_safe(item, max_items=max_items, max_str_len=max_str_len) for item in seq[:max_items]]
+        if len(seq) > max_items:
+            clipped.append({"__truncated__": True, "original_len": len(seq)})
+        return clipped
+    try:
+        json.dumps(value, ensure_ascii=False)
+        return value
+    except Exception:
+        return repr(value)[:max_str_len]
+
+
 def snapshot_result_dict(snapshot: PageSnapshot, *, elapsed_ms: float | None = None) -> dict[str, Any]:
     metadata = dict(snapshot.metadata or {})
     timing_total_ms = metadata.get("timing_total_ms")
@@ -241,6 +267,15 @@ def snapshot_result_dict(snapshot: PageSnapshot, *, elapsed_ms: float | None = N
         "stealth_backend": metadata.get("stealth_backend"),
         "challenge_seen_in_chain": bool(metadata.get("challenge_seen_in_chain")),
         "fallback_reason": metadata.get("fallback_reason"),
+        "solver_name": metadata.get("solver_name"),
+        "solver_ok": metadata.get("solver_ok"),
+        "solver_stage": metadata.get("solver_stage"),
+        "solver_failure_reason": metadata.get("solver_failure_reason"),
+        "solver_replay_count": metadata.get("solver_replay_count"),
+        "solver_trace": _json_safe(metadata.get("solver_trace")),
+        "challenge_kind": metadata.get("challenge_kind"),
+        "page_transport_chain": _json_safe(list(metadata.get("page_transport_chain") or [])),
+        "http_retry_count": metadata.get("http_retry_count"),
         "attempt_index": metadata.get("attempt_index"),
         "backend_attempt_index": metadata.get("backend_attempt_index"),
         "policy_name": metadata.get("policy_name"),

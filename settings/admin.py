@@ -4,6 +4,7 @@ from typing import Optional
 
 from pydantic import field_validator
 
+from core.data_paths import resolve_file_with_data_fallback
 from core.logging import get_biz_logger
 
 biz = get_biz_logger(__name__)
@@ -20,6 +21,13 @@ class AdminSettings:
     ADMIN_SESSION_HTTPS_ONLY: bool = False
     ADMIN_SESSION_SAMESITE: str = "lax"
     ADMIN_PBKDF2_ITERATIONS: int = 210000
+
+    @field_validator("ADMIN_PASSWORD_FILE", mode="before")
+    @classmethod
+    def _normalize_admin_password_file(cls, v: str) -> str:
+        configured = str(v or "/data/emby_notifier_admin.json").strip() or "/data/emby_notifier_admin.json"
+        resolved, _used_fallback = resolve_file_with_data_fallback(configured, fallback_name="emby_notifier_admin.json")
+        return str(resolved)
 
     @field_validator("ADMIN_PBKDF2_ITERATIONS")
     @classmethod

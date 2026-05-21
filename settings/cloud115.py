@@ -36,6 +36,17 @@ class Cloud115Settings:
     CLOUD115_DUP_WINDOW_MINUTES: int = Field(default=10, ge=0)
     CLOUD115_DUP_PERSISTENT: bool = False
     CLOUD115_POLL_ON_SUBMIT: bool = True
+    NETDISK_RAPID_ENABLED: bool = False
+    NETDISK_RAPID_OPENLIST_BASE_URL: Optional[str] = None
+    NETDISK_RAPID_OPENLIST_TOKEN: Optional[str] = None
+    NETDISK_RAPID_ALLOW_HYBRID_HASH: bool = False
+    NETDISK_RAPID_HYBRID_MAX_BYTES: int = Field(default=0, ge=0)
+    NETDISK_RAPID_UPLOAD_FALLBACK_ENABLED: bool = False
+    NETDISK_RAPID_UPLOAD_FALLBACK_MAX_BYTES: int = Field(default=0, ge=0)
+    NETDISK_RAPID_DYNAMIC_OPENLIST_PROVIDERS: list[str] = Field(default_factory=list)
+    NETDISK_RAPID_BATCH_MAX_CONCURRENCY: int = Field(default=2, ge=1, le=8)
+    NETDISK_RAPID_TEMP_RESOURCE_TTL_SECONDS: int = Field(default=3600, ge=60)
+    NETDISK_RAPID_CLEANUP_BATCH_SIZE: int = Field(default=20, ge=1, le=500)
 
     @field_validator("CLOUD115_DIR_MODE")
     @classmethod
@@ -46,6 +57,40 @@ class Cloud115Settings:
         if raw in ("custom", "manual"):
             return "custom"
         raise ValidationError("CLOUD115_DIR_MODE 仅支持 default/custom")
+
+    @field_validator("NETDISK_RAPID_OPENLIST_BASE_URL", mode="before")
+    @classmethod
+    def _normalize_netdisk_rapid_openlist_base_url(cls, value: Optional[str]) -> Optional[str]:
+        text = str(value or "").strip().rstrip("/")
+        if not text:
+            return None
+        if not (text.startswith("http://") or text.startswith("https://")):
+            raise ValidationError("NETDISK_RAPID_OPENLIST_BASE_URL 必须是 http(s) URL")
+        return text
+
+    @field_validator("NETDISK_RAPID_OPENLIST_TOKEN", mode="before")
+    @classmethod
+    def _normalize_netdisk_rapid_openlist_token(cls, value: Optional[str]) -> Optional[str]:
+        text = str(value or "").strip()
+        return text or None
+
+    @field_validator("NETDISK_RAPID_DYNAMIC_OPENLIST_PROVIDERS", mode="before")
+    @classmethod
+    def _normalize_netdisk_rapid_dynamic_providers(cls, value: object) -> list[str]:
+        if value is None:
+            return []
+        if isinstance(value, str):
+            raw_items = value.replace("\n", ",").replace(";", ",").split(",")
+        elif isinstance(value, (list, tuple, set)):
+            raw_items = list(value)
+        else:
+            raw_items = [value]
+        providers: list[str] = []
+        for item in raw_items:
+            provider = str(item or "").strip()
+            if provider and provider not in providers:
+                providers.append(provider)
+        return providers
 
 
 __all__ = ["Cloud115Settings"]

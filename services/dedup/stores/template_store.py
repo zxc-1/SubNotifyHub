@@ -12,6 +12,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+from core.data_paths import resolve_file_with_data_fallback
 from core.logging import get_biz_logger
 
 from ..models.scoring import (
@@ -209,7 +210,8 @@ class TemplateStore:
             storage_path: 存储路径，默认为 data/dedup/templates.json
         """
         if storage_path is None:
-            storage_path = Path("data/dedup/templates.json")
+            resolved, _used_fallback = resolve_file_with_data_fallback("data/dedup/templates.json", fallback_name="dedup/templates.json")
+            storage_path = resolved
         self._storage_path = storage_path
         self._custom_templates: Dict[str, RuleTemplate] = {}
         self._active_template_name: str = "default"

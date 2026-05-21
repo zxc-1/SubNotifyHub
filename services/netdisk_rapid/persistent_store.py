@@ -1,0 +1,411 @@
+from __future__ import annotations
+
+import json
+from contextlib import asynccontextmanager
+from dataclasses import asdict
+from datetime import UTC, datetime
+from enum import Enum
+from pathlib import Path
+from typing import Any, AsyncIterator
+
+from core.data_paths import resolve_file_with_data_fallback
+from core.db.aiosqlite_lifecycle import close_aiosqlite_connection
+from services.netdisk_rapid.models import (
+    BatchExpansionStatus,
+    BatchItemRecord,
+    BatchStatus,
+    BatchTaskRecord,
+    LinkCacheRecord,
+    MaterialCacheKey,
+    MaterialCacheRecord,
+    ProofCacheKey,
+    SourceStage,
+    TaskStatus,
+    TemporaryResourceRecord,
+    TempResourceOwnerRecord,
+    TransferAttemptRecord,
+    TransferMode,
+    TransferTaskPatch,
+    TransferTaskRecord,
+)
+from services.netdisk_rapid.task_store import AsyncInMemoryNetdiskRapidStore
+
+try:  # pragma: no cover - exercised in environments with optional dep installed
+    import aiosqlite  # type: ignore
+except ImportError:  # pragma: no cover
+    aiosqlite = None  # type: ignore
+
+
+class PersistentNetdiskRapidStore(AsyncInMemoryNetdiskRapidStore):
+    """Isolated SQLite-backed netdisk rapid runtime store.
+
+    Uses a small JSON KV schema to keep P0+P1 runtime state independent from
+    the production application database. A fresh aiosqlite connection is opened
+    per operation to avoid event-loop affinity issues in tests and app reloads.
+    """
+
+    def __init__(self, db_path: str | Path | None = None) -> None:
+        super().__init__()
+        if db_path is None:
+            resolved, _used_fallback = resolve_file_with_data_fallback(
+                "data/netdisk_rapid/runtime.db",
+                fallback_name="netdisk_rapid/runtime.db",
+            )
+            self._db_path = resolved
+        else:
+            self._db_path = Path(db_path)
+
+    async def create_task(self, record: TransferTaskRecord) -> TransferTaskRecord:
+        stored = await super().create_task(record)
+        await self._put("task", record.task_id, stored)
+        return stored
+
+    async def get_task(self, task_id: str) -> TransferTaskRecord | None:
+        row = await self._get("task", task_id)
+        return _decode_task(row) if row is not None else None
+
+    async def update_task(self, task_id: str, patch: TransferTaskPatch) -> TransferTaskRecord:
+        current = await self.get_task(task_id)
+        if current is None:
+            raise KeyError(task_id)
+        self._tasks[task_id] = current
+        updated = await super().update_task(task_id, patch)
+        await self._put("task", task_id, updated)
+        return updated
+
+    async def list_tasks(self, *, limit: int, cursor: str | None, status: str | None) -> tuple[tuple[TransferTaskRecord, ...], str | None]:
+        tasks = [_decode_task(payload) for _key, payload in await self._list_kind("task")]
+        self._tasks = {task.task_id: task for task in tasks}
+        return await super().list_tasks(limit=limit, cursor=cursor, status=status)
+
+    async def append_attempt(self, task_id: str, attempt: TransferAttemptRecord) -> TransferAttemptRecord:
+        task = await self.get_task(task_id)
+        if task is None:
+            raise KeyError(task_id)
+        self._tasks[task_id] = task
+        existing = [_decode_attempt(payload) for _key, payload in await self._list_kind(f"attempt:{task_id}")]
+        self._attempts[task_id] = existing
+        stored = await super().append_attempt(task_id, attempt)
+        attempt_index = len(self._attempts[task_id]) - 1
+        await self._put(f"attempt:{task_id}", f"{attempt_index:020d}", stored)
+        return stored
+
+    async def list_attempts(self, task_id: str) -> tuple[TransferAttemptRecord, ...]:
+        return tuple(_decode_attempt(payload) for _key, payload in await self._list_kind(f"attempt:{task_id}"))
+
+    async def create_batch(self, record: BatchTaskRecord) -> BatchTaskRecord:
+        stored = await super().create_batch(record)
+        await self._put("batch", record.batch_id, stored)
+        return stored
+
+    async def get_batch(self, batch_id: str) -> BatchTaskRecord | None:
+        row = await self._get("batch", batch_id)
+        return _decode_batch(row) if row is not None else None
+
+    async def update_batch(self, batch_id: str, patch) -> BatchTaskRecord:
+        current = await self.get_batch(batch_id)
+        if current is None:
+            raise KeyError(batch_id)
+        self._batches[batch_id] = current
+        updated = await super().update_batch(batch_id, patch)
+        await self._put("batch", batch_id, updated)
+        return updated
+
+    async def upsert_batch_item(self, record: BatchItemRecord) -> BatchItemRecord:
+        await self._load_batch_items(record.batch_id)
+        stored = await super().upsert_batch_item(record)
+        await self._put("batch_item", _batch_item_key_text(stored.batch_id, stored.source_identity, stored.target_type, stored.target_cid), stored)
+        return stored
+
+    async def list_batch_items(self, batch_id: str) -> tuple[BatchItemRecord, ...]:
+        await self._load_batch_items(batch_id)
+        return await super().list_batch_items(batch_id)
+
+    async def recompute_batch_counters(self, batch_id: str) -> BatchTaskRecord:
+        batch = await self.get_batch(batch_id)
+        if batch is None:
+            raise KeyError(batch_id)
+        self._batches[batch_id] = batch
+        await self._load_batch_items(batch_id)
+        updated = await super().recompute_batch_counters(batch_id)
+        await self._put("batch", batch_id, updated)
+        return updated
+
+    async def reset_retryable_batch_children(self, batch_id: str) -> tuple[BatchItemRecord, ...]:
+        await self._load_batch_items(batch_id)
+        changed: list[BatchItemRecord] = []
+        for key, item in list(self._batch_items.items()):
+            if key[0] != batch_id or item.status not in {TaskStatus.FAILED, TaskStatus.CANCELLED}:
+                continue
+            updated = BatchItemRecord(
+                item.batch_id,
+                item.source_identity,
+                item.target_type,
+                item.target_cid,
+                item.source_path,
+                TaskStatus.PENDING,
+                item.created_at,
+                datetime.now(UTC),
+                task_id=item.task_id,
+                size=item.size,
+            )
+            self._batch_items[key] = updated
+            await self._put("batch_item", _batch_item_key_text(updated.batch_id, updated.source_identity, updated.target_type, updated.target_cid), updated)
+            changed.append(updated)
+        await super().recompute_batch_counters(batch_id)
+        batch = self._batches.get(batch_id)
+        if batch is not None:
+            await self._put("batch", batch_id, batch)
+        return changed
+
+    async def save_material_record(self, record: MaterialCacheRecord) -> MaterialCacheRecord:
+        await super().save_material_record(record)
+        await self._put("material", _material_key_text(record.key), record)
+        return record
+
+    async def get_material_record(self, key: MaterialCacheKey) -> MaterialCacheRecord | None:
+        payload = await self._get("material", _material_key_text(key))
+        return _decode_material(payload) if payload is not None else None
+
+    async def save_proof_record(self, key: ProofCacheKey, sign_val: str) -> None:
+        await super().save_proof_record(key, sign_val)
+        await self._put("proof", _proof_key_text(key), {"sign_val": sign_val})
+
+    async def get_proof_record(self, key: ProofCacheKey) -> str | None:
+        payload = await self._get("proof", _proof_key_text(key))
+        return None if payload is None else str(payload.get("sign_val") or "")
+
+    async def save_link_record(self, record: LinkCacheRecord) -> LinkCacheRecord:
+        await super().save_link_record(record)
+        await self._put("link", record.source_identity, record)
+        return record
+
+    async def get_link_record(self, source_identity: str) -> LinkCacheRecord | None:
+        payload = await self._get("link", source_identity)
+        return _decode_link(payload) if payload is not None else None
+
+    async def upsert_temp_resource(self, record: TemporaryResourceRecord) -> TemporaryResourceRecord:
+        current = await self.get_temp_resource(record.resource_id)
+        if current is not None:
+            self._temp_resources[record.resource_id] = current
+        stored = await super().upsert_temp_resource(record)
+        await self._put("temp_resource", record.resource_id, stored)
+        return stored
+
+    async def get_temp_resource(self, resource_id: str) -> TemporaryResourceRecord | None:
+        payload = await self._get("temp_resource", resource_id)
+        return _decode_temp(payload) if payload is not None else None
+
+    async def acquire_temp_resource(self, resource_id: str, owner_id: str, lease_expires_at: datetime) -> TempResourceOwnerRecord:
+        resource = await self.get_temp_resource(resource_id)
+        if resource is None:
+            raise KeyError(resource_id)
+        self._temp_resources[resource_id] = resource
+        owner = await super().acquire_temp_resource(resource_id, owner_id, lease_expires_at)
+        await self._put("temp_owner", _owner_key_text(resource_id, owner_id), owner)
+        return owner
+
+    async def renew_temp_resource_owner(self, resource_id: str, owner_id: str, lease_expires_at: datetime) -> TempResourceOwnerRecord:
+        await self._load_temp_owners(resource_id)
+        owner = await super().renew_temp_resource_owner(resource_id, owner_id, lease_expires_at)
+        await self._put("temp_owner", _owner_key_text(resource_id, owner_id), owner)
+        return owner
+
+    async def release_temp_resource_owner(self, resource_id: str, owner_id: str) -> TempResourceOwnerRecord | None:
+        await self._load_temp_owners(resource_id)
+        owner = await super().release_temp_resource_owner(resource_id, owner_id)
+        if owner is not None:
+            await self._put("temp_owner", _owner_key_text(resource_id, owner_id), owner)
+        return owner
+
+    async def list_due_temp_resources(self, now: datetime, *, limit: int) -> tuple[TemporaryResourceRecord, ...]:
+        resources = [_decode_temp(payload) for _key, payload in await self._list_kind("temp_resource")]
+        self._temp_resources = {item.resource_id: item for item in resources}
+        await self._load_temp_owners()
+        return await super().list_due_temp_resources(now, limit=limit)
+
+    async def mark_temp_cleanup_done(self, resource_id: str) -> TemporaryResourceRecord:
+        resource = await self.get_temp_resource(resource_id)
+        if resource is None:
+            raise KeyError(resource_id)
+        self._temp_resources[resource_id] = resource
+        updated = await super().mark_temp_cleanup_done(resource_id)
+        await self._put("temp_resource", resource_id, updated)
+        return updated
+
+    async def mark_temp_cleanup_failed(self, resource_id: str, error_message: str) -> TemporaryResourceRecord:
+        resource = await self.get_temp_resource(resource_id)
+        if resource is None:
+            raise KeyError(resource_id)
+        self._temp_resources[resource_id] = resource
+        updated = await super().mark_temp_cleanup_failed(resource_id, error_message)
+        await self._put("temp_resource", resource_id, updated)
+        return updated
+
+    async def _load_batch_items(self, batch_id: str) -> None:
+        for _key, payload in await self._list_kind("batch_item"):
+            item = _decode_batch_item(payload)
+            if item.batch_id == batch_id:
+                self._batch_items[(item.batch_id, item.source_identity, item.target_type, item.target_cid)] = item
+
+    async def _load_temp_owners(self, resource_id: str | None = None) -> None:
+        for _key, payload in await self._list_kind("temp_owner"):
+            owner = _decode_owner(payload)
+            if resource_id is None or owner.resource_id == resource_id:
+                self._temp_owners[(owner.resource_id, owner.owner_id)] = owner
+
+    async def _put(self, kind: str, key: str, value: Any) -> None:
+        async with self._connection() as conn:
+            await conn.execute(
+                "INSERT OR REPLACE INTO netdisk_rapid_kv(kind, key, payload) VALUES (?, ?, ?)",
+                (kind, key, json.dumps(_encode(value), ensure_ascii=False, sort_keys=True)),
+            )
+            await conn.commit()
+
+    async def _get(self, kind: str, key: str) -> dict[str, Any] | None:
+        async with self._connection() as conn:
+            cursor = await conn.execute("SELECT payload FROM netdisk_rapid_kv WHERE kind = ? AND key = ?", (kind, key))
+            row = await cursor.fetchone()
+            if row is None:
+                return None
+            return json.loads(row["payload"])
+
+    async def _list_kind(self, kind: str) -> tuple[tuple[str, dict[str, Any]], ...]:
+        async with self._connection() as conn:
+            cursor = await conn.execute("SELECT key, payload FROM netdisk_rapid_kv WHERE kind = ? ORDER BY key", (kind,))
+            rows = await cursor.fetchall()
+            return tuple((str(row["key"]), json.loads(row["payload"])) for row in rows)
+
+    @asynccontextmanager
+    async def _connection(self) -> AsyncIterator[Any]:
+        if aiosqlite is None:  # pragma: no cover
+            raise RuntimeError("aiosqlite is required for PersistentNetdiskRapidStore")
+        self._db_path.parent.mkdir(parents=True, exist_ok=True)
+        conn = await aiosqlite.connect(self._db_path)
+        try:
+            conn.row_factory = aiosqlite.Row
+            await conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS netdisk_rapid_kv (
+                    kind TEXT NOT NULL,
+                    key TEXT NOT NULL,
+                    payload TEXT NOT NULL,
+                    PRIMARY KEY(kind, key)
+                )
+                """
+            )
+            await conn.execute("CREATE INDEX IF NOT EXISTS idx_netdisk_rapid_kv_kind ON netdisk_rapid_kv(kind)")
+            await conn.commit()
+            yield conn
+        finally:
+            await close_aiosqlite_connection(conn)
+
+
+def _encode(value: Any) -> Any:
+    if hasattr(value, "__dataclass_fields__"):
+        return _encode(asdict(value))
+    if isinstance(value, Enum):
+        return value.value
+    if isinstance(value, datetime):
+        return value.isoformat()
+    if isinstance(value, dict):
+        return {str(key): _encode(item) for key, item in value.items()}
+    if isinstance(value, list | tuple):
+        return [_encode(item) for item in value]
+    return value
+
+
+def _dt(value: str) -> datetime:
+    parsed = datetime.fromisoformat(value)
+    if parsed.tzinfo is None:
+        return parsed.replace(tzinfo=UTC)
+    return parsed
+
+
+def _decode_task(payload: dict[str, Any]) -> TransferTaskRecord:
+    data = dict(payload)
+    for key in ("transfer_mode", "material_mode", "source_stage", "status"):
+        if key in data:
+            enum_cls = {
+                "transfer_mode": TransferMode,
+                "material_mode": __import__("services.netdisk_rapid.models", fromlist=["MaterialMode"]).MaterialMode,
+                "source_stage": SourceStage,
+                "status": TaskStatus,
+            }[key]
+            data[key] = enum_cls(data[key])
+    data["created_at"] = _dt(data["created_at"])
+    data["updated_at"] = _dt(data["updated_at"])
+    return TransferTaskRecord(**data)
+
+
+def _decode_attempt(payload: dict[str, Any]) -> TransferAttemptRecord:
+    data = dict(payload)
+    data["transfer_mode"] = TransferMode(data["transfer_mode"])
+    data["material_mode"] = __import__("services.netdisk_rapid.models", fromlist=["MaterialMode"]).MaterialMode(data["material_mode"])
+    data["source_stage"] = SourceStage(data["source_stage"])
+    data["created_at"] = _dt(data["created_at"])
+    return TransferAttemptRecord(**data)
+
+
+def _decode_batch(payload: dict[str, Any]) -> BatchTaskRecord:
+    data = dict(payload)
+    data["status"] = BatchStatus(data["status"])
+    data["expansion_status"] = BatchExpansionStatus(data["expansion_status"])
+    data["created_at"] = _dt(data["created_at"])
+    data["updated_at"] = _dt(data["updated_at"])
+    return BatchTaskRecord(**data)
+
+
+def _decode_batch_item(payload: dict[str, Any]) -> BatchItemRecord:
+    data = dict(payload)
+    data["status"] = TaskStatus(data["status"])
+    data["created_at"] = _dt(data["created_at"])
+    data["updated_at"] = _dt(data["updated_at"])
+    return BatchItemRecord(**data)
+
+
+def _decode_material(payload: dict[str, Any]) -> MaterialCacheRecord:
+    key_payload = payload["key"]
+    key = MaterialCacheKey(key_payload["source_identity"], int(key_payload["size"]), key_payload["marker"])
+    return MaterialCacheRecord(key, payload["full_sha1"], payload["preid"], SourceStage(payload["source_stage"]), _dt(payload["created_at"]))
+
+
+def _decode_link(payload: dict[str, Any]) -> LinkCacheRecord:
+    expires_at = payload.get("expires_at")
+    return LinkCacheRecord(
+        payload["source_identity"],
+        payload["url"],
+        dict(payload["headers"]),
+        _dt(expires_at) if expires_at else None,
+        _dt(payload["created_at"]),
+    )
+
+
+def _decode_temp(payload: dict[str, Any]) -> TemporaryResourceRecord:
+    data = dict(payload)
+    for key in ("expires_at", "created_at", "updated_at"):
+        data[key] = _dt(data[key])
+    return TemporaryResourceRecord(**data)
+
+
+def _decode_owner(payload: dict[str, Any]) -> TempResourceOwnerRecord:
+    data = dict(payload)
+    for key in ("lease_expires_at", "created_at", "updated_at"):
+        data[key] = _dt(data[key])
+    return TempResourceOwnerRecord(**data)
+
+
+def _material_key_text(key: MaterialCacheKey) -> str:
+    return json.dumps([key.source_identity, key.size, key.marker], ensure_ascii=False)
+
+
+def _proof_key_text(key: ProofCacheKey) -> str:
+    return json.dumps([key.full_sha1.upper(), key.size, key.sign_check], ensure_ascii=False)
+
+
+def _batch_item_key_text(batch_id: str, source_identity: str, target_type: str, target_cid: str) -> str:
+    return json.dumps([batch_id, source_identity, target_type, target_cid], ensure_ascii=False)
+
+
+def _owner_key_text(resource_id: str, owner_id: str) -> str:
+    return json.dumps([resource_id, owner_id], ensure_ascii=False)

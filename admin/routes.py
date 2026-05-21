@@ -23,6 +23,7 @@ from .routes_failed_updates import router as failed_updates_router
 from .routes_hdhive import router as hdhive_router
 from .routes_hotlist import router as hotlist_router
 from .routes_mediahelp import router as mediahelp_router
+from .routes_netdisk_rapid import router as netdisk_rapid_router
 from .routes_pages import router as pages_router
 from .routes_session import router as session_router
 from .routes_ui import router as ui_router
@@ -37,6 +38,7 @@ router.include_router(session_router)
 router.include_router(hdhive_router)
 router.include_router(cloud115_router)
 router.include_router(mediahelp_router)
+router.include_router(netdisk_rapid_router)
 router.include_router(failed_updates_router)
 router.include_router(hotlist_router)
 router.include_router(dashboard_api_router)

@@ -21,6 +21,8 @@ from typing import TYPE_CHECKING, Any, Dict, List, Literal, Optional, Tuple, cas
 
 if TYPE_CHECKING:  # pragma: no cover
     from core.db.async_pool import AsyncConnectionPool  # noqa: F401
+from core.data_paths import resolve_file_with_data_fallback
+from core.db.aiosqlite_lifecycle import close_aiosqlite_connection
 from core.exceptions.base import ConfigurationError
 from core.logging import get_biz_logger
 
@@ -36,7 +38,12 @@ except ModuleNotFoundError:  # pragma: no cover
 biz = get_biz_logger(__name__)
 
 # 默认数据库路径
-DEFAULT_DB_PATH = str(Path(os.getenv("DEDUP_DATA_DIR", "data/dedup")) / "pending_queue.db")
+DEFAULT_DB_PATH = "data/dedup/pending_queue.db"
+
+
+def _default_db_path() -> str:
+    resolved, _used_fallback = resolve_file_with_data_fallback(DEFAULT_DB_PATH, fallback_name="dedup/pending_queue.db")
+    return str(resolved)
 
 
 class PendingQueueError(Exception):
@@ -64,7 +71,7 @@ class PendingQueue:
             db_path: 数据库文件路径，默认为 data/dedup/pending_queue.db
             whitelist_manager: 白名单管理器（用于拒绝时加入白名单）
         """
-        self._db_path = db_path or DEFAULT_DB_PATH
+        self._db_path = db_path or _default_db_path()
         self._whitelist_manager = whitelist_manager
         # NOTE: Do NOT cache asyncio.Lock / aiosqlite.Connection / async pools here.
         # Property tests may run with different event loops (or be interrupted),
@@ -179,7 +186,7 @@ class PendingQueue:
             return item
 
         finally:
-            await conn.close()
+            await close_aiosqlite_connection(conn)
 
     async def get(self, item_id: str) -> Optional[PendingItem]:
         """获取待确认条目
@@ -204,7 +211,7 @@ class PendingQueue:
             return self._row_to_item(row)
 
         finally:
-            await conn.close()
+            await close_aiosqlite_connection(conn)
 
     def _row_to_item(self, row: Any) -> PendingItem:
         """将数据库行转换为 PendingItem"""
@@ -280,7 +287,7 @@ class PendingQueue:
             return items, total
 
         finally:
-            await conn.close()
+            await close_aiosqlite_connection(conn)
 
     async def approve(
         self,
@@ -338,7 +345,7 @@ class PendingQueue:
             return item
 
         finally:
-            await conn.close()
+            await close_aiosqlite_connection(conn)
 
     async def reject(
         self,
@@ -413,7 +420,7 @@ class PendingQueue:
             return item
 
         finally:
-            await conn.close()
+            await close_aiosqlite_connection(conn)
 
     async def batch_approve(
         self,
@@ -543,7 +550,7 @@ class PendingQueue:
             }
 
         finally:
-            await conn.close()
+            await close_aiosqlite_connection(conn)
 
     async def delete(self, item_id: str) -> bool:
         """删除条目
@@ -569,7 +576,7 @@ class PendingQueue:
             return deleted
 
         finally:
-            await conn.close()
+            await close_aiosqlite_connection(conn)
 
     async def cleanup_resolved(self, days: int = 30) -> int:
         """清理已处理的旧条目
@@ -607,7 +614,7 @@ class PendingQueue:
             return deleted
 
         finally:
-            await conn.close()
+            await close_aiosqlite_connection(conn)
 
     async def exists(self, item_id: str) -> bool:
         """检查条目是否存在
@@ -627,7 +634,7 @@ class PendingQueue:
             return (await cursor.fetchone()) is not None
 
         finally:
-            await conn.close()
+            await close_aiosqlite_connection(conn)
 
     async def close(self) -> None:
         """关闭存储（当前实现每次操作独立连接，因此无需显式关闭）。"""

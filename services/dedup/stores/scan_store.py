@@ -21,6 +21,8 @@ from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple
 
 if TYPE_CHECKING:  # pragma: no cover
     from core.db.async_pool import AsyncConnectionPool  # noqa: F401
+from core.data_paths import resolve_file_with_data_fallback
+from core.db.aiosqlite_lifecycle import close_aiosqlite_connection
 from core.exceptions.base import ConfigurationError
 from core.logging import get_biz_logger
 
@@ -36,7 +38,13 @@ except ModuleNotFoundError:  # pragma: no cover
 biz = get_biz_logger(__name__)
 
 # 默认数据库路径
-DEFAULT_DB_PATH = str(Path(os.getenv("DEDUP_DATA_DIR", "data/dedup")) / "scan_history.db")
+DEFAULT_DB_PATH = "data/dedup/scan_history.db"
+
+
+def _default_db_path() -> str:
+    resolved, _used_fallback = resolve_file_with_data_fallback(DEFAULT_DB_PATH, fallback_name="dedup/scan_history.db")
+    return str(resolved)
+
 
 # 历史记录保留天数
 HISTORY_RETENTION_DAYS = 90
@@ -179,7 +187,7 @@ class ScanStore:
             self._db_path = str(Path("/tmp") / f"scanstore_{id(self)}.db")
             self._db_is_uri = False
         else:
-            self._db_path = db_path or DEFAULT_DB_PATH
+            self._db_path = db_path or _default_db_path()
             self._db_is_uri = False
         self._retention_days = retention_days
         # NOTE: Do NOT cache asyncio.Lock / aiosqlite.Connection / async pools here.
@@ -376,7 +384,7 @@ class ScanStore:
             return result
 
         finally:
-            await conn.close()
+            await close_aiosqlite_connection(conn)
 
     async def load(self, task_id: str) -> Optional[ScanResult]:
         """加载扫描结果
@@ -403,7 +411,7 @@ class ScanStore:
             return self._row_to_result(row)
 
         finally:
-            await conn.close()
+            await close_aiosqlite_connection(conn)
 
     def _row_to_result(self, row: Any) -> ScanResult:
         """将数据库行转换为 ScanResult"""
@@ -485,7 +493,7 @@ class ScanStore:
             return entries, total
 
         finally:
-            await conn.close()
+            await close_aiosqlite_connection(conn)
 
     async def delete(self, task_id: str) -> bool:
         """删除扫描记录
@@ -513,7 +521,7 @@ class ScanStore:
             return deleted
 
         finally:
-            await conn.close()
+            await close_aiosqlite_connection(conn)
 
     async def cleanup_old_records(self, days: Optional[int] = None) -> int:
         """清理旧记录
@@ -550,7 +558,7 @@ class ScanStore:
             return deleted
 
         finally:
-            await conn.close()
+            await close_aiosqlite_connection(conn)
 
     async def get_stats(self) -> Dict[str, Any]:
         """获取扫描历史统计
@@ -611,7 +619,7 @@ class ScanStore:
             }
 
         finally:
-            await conn.close()
+            await close_aiosqlite_connection(conn)
 
     async def exists(self, task_id: str) -> bool:
         """检查扫描记录是否存在
@@ -631,7 +639,7 @@ class ScanStore:
             return (await cursor.fetchone()) is not None
 
         finally:
-            await conn.close()
+            await close_aiosqlite_connection(conn)
 
     async def load_for_cleanup(self, task_id: str) -> Optional[ScanResult]:
         """加载历史扫描结果用于继续清理
@@ -732,7 +740,7 @@ class ScanStore:
             return entries
 
         finally:
-            await conn.close()
+            await close_aiosqlite_connection(conn)
 
     def close(self) -> None:
         """关闭存储。

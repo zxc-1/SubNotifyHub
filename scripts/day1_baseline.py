@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# ruff: noqa: E402
 from __future__ import annotations
 
 import argparse
@@ -13,11 +14,11 @@ from typing import Any
 
 from fastapi.testclient import TestClient
 
-from core.runtime_env import get_crawler_dev_db_path, get_debug_baseline_dir
-
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
+
+from core.runtime_env import get_data_fallback_root
 
 
 @dataclass
@@ -38,6 +39,10 @@ class FakeNotifier:
 
     async def send(self, _content: Any) -> None:
         self.calls += 1
+
+
+def _debug_output_root() -> Path:
+    return get_data_fallback_root() / "baseline" / "day1"
 
 
 def sample_payload(item_id: str) -> dict[str, Any]:
@@ -181,12 +186,13 @@ def build_parser() -> argparse.ArgumentParser:
         "--report-file",
         type=str,
         default="",
-        help="Output JSON file path, default: var/debug/baseline/day1-baseline-<timestamp>.json",
+        help="Output JSON file path, default: data/baseline/day1-baseline-<timestamp>.json",
     )
     return parser
 
 
 def prepare_env_defaults() -> dict[str, str]:
+    debug_root = _debug_output_root()
     defaults = {
         "APP_ROLE": "all",
         "LOG_LEVEL": "ERROR",
@@ -196,7 +202,7 @@ def prepare_env_defaults() -> dict[str, str]:
         "NOTIFIER_ENQUEUE_TIMEOUT": "1",
         "FORWARD_BRIDGE_ENABLED": "0",
         "CRAWLER_ENABLED": "0",
-        "TG_BOT_DB_PATH": str(get_crawler_dev_db_path()),
+        "TG_BOT_DB_PATH": str(debug_root / "tg_bot.db"),
     }
     for key, value in defaults.items():
         os.environ.setdefault(key, value)
@@ -207,7 +213,7 @@ def report_path_from_args(raw: str) -> Path:
     if raw.strip():
         return Path(raw.strip())
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-    return get_debug_baseline_dir() / f"day1-baseline-{stamp}.json"
+    return _debug_output_root() / f"day1-baseline-{stamp}.json"
 
 
 def reset_runtime_settings() -> None:

@@ -1,0 +1,458 @@
+import pytest
+
+from services.netdisk_rapid.errors import NetdiskRapidError
+from services.netdisk_rapid.models import (
+    DetectedShare,
+    HashBundle,
+    MaterialMode,
+    NativeProbeResult,
+    OpenListInput,
+    RapidMaterial,
+    RapidUploadResult,
+    SameProviderReceiveCandidate,
+    SameProviderReceiveResult,
+    ShareInput,
+    SourceCapability,
+    SourceObject,
+    SourceStage,
+    TransferMode,
+)
+from services.netdisk_rapid.range_reader import PreflightResult
+from services.netdisk_rapid.task_store import InMemoryNetdiskRapidStore
+from services.netdisk_rapid.upload_fallback import UploadFallbackPolicy
+from services.netdisk_rapid.usecase import NetdiskRapidUsecase
+
+pytestmark = pytest.mark.asyncio
+
+
+class FakeReader:
+    last_status_code = None
+    last_headers: dict[str, str] = {}
+
+    async def read_range(self, offset: int, length: int) -> bytes:
+        return b"abcdef"[offset : offset + length]
+
+
+class FakeDetector:
+    def detect(self, share):
+        if "quark" in share.raw_url:
+            return DetectedShare("quark_share", "qid", share.password, share.raw_url, "high")
+        return DetectedShare("115_share", "swn123", share.password, share.raw_url, "high")
+
+
+class FakeNativeRegistry:
+    def __init__(self, result):
+        self.result = result
+
+    def probe(self, detected):
+        return self.result
+
+
+class FakeReceiver:
+    def __init__(self, result):
+        self.result = result
+        self.called = False
+
+    def receive(self, candidate, target_cid):
+        self.called = True
+        return self.result
+
+
+class FakeFallback:
+    def __init__(self, source, reader, refreshed_reader=None, refreshed_source=None):
+        self.source = source
+        self.reader = reader
+        self.refreshed_reader = refreshed_reader
+        self.refreshed_source = refreshed_source
+        self.called = False
+        self.refresh_called = False
+
+    def resolve_source(self, source):
+        self.called = True
+        return type("FallbackResult", (), {"source": source, "range_reader": self.reader})()
+
+    def resolve_dynamic_share(self, detected):
+        self.called = True
+        return type("FallbackResult", (), {"source": self.source, "range_reader": self.reader})()
+
+    def refresh_source_link(self, source):
+        self.refresh_called = True
+        return type(
+            "FallbackResult",
+            (),
+            {"source": self.refreshed_source or source, "range_reader": self.refreshed_reader or self.reader},
+        )()
+
+
+class FakeOpenListAdapter:
+    def __init__(self, sources):
+        self.sources = sources
+
+    def object_for_input(self, source_input):
+        return self.sources[0]
+
+    def list_directory(self, path):
+        return self.sources
+
+
+class FakeResolver:
+    def resolve_from_source(self, source, reader, stage):
+        if source.is_dir:
+            return RapidMaterial(MaterialMode.REJECT, SourceStage.NONE, source.name, source.size, None, None, False, "SOURCE_IS_DIRECTORY")
+        return RapidMaterial(MaterialMode.STRICT_RAPID, stage, source.name, source.size, source.hashes.sha1, "c" * 40, True, "test")
+
+
+class FakeTarget:
+    def __init__(self, success=True, error_code="TARGET_RAPID_MISS"):
+        self.success = success
+        self.error_code = error_code
+        self.requests = []
+
+    def rapid_upload(self, request, range_reader):
+        self.requests.append((request, range_reader))
+        if self.success:
+            return RapidUploadResult(True, "file-id", 2, True)
+        return RapidUploadResult(False, None, 7, False, self.error_code)
+
+
+class FakeUploader:
+    def __init__(self):
+        self.called = False
+
+    def upload(self, source, reader, target_cid):
+        self.called = True
+        return RapidUploadResult(True, "uploaded-id", 1, False)
+
+
+class FakePreflight:
+    def __init__(self, results):
+        self.results = list(results)
+
+    def check(self, reader):
+        if not self.results:
+            return PreflightResult(True, True, None)
+        return self.results.pop(0)
+
+
+class RaisingDynamicFallback(FakeFallback):
+    def __init__(self, code="OPENLIST_FALLBACK_UNAVAILABLE", message="no template"):
+        super().__init__(source(), None)
+        self.code = code
+        self.message = message
+
+    def resolve_dynamic_share(self, detected):
+        self.called = True
+        raise NetdiskRapidError(self.code, self.message)
+
+
+def source(name="a.mkv", sha1="B" * 40):
+    return SourceObject(
+        "openlist",
+        f"source:{name}",
+        f"/{name}",
+        name,
+        6,
+        False,
+        HashBundle(sha1=sha1, provenance="openlist"),
+        SourceCapability(can_read_range=True),
+        "url",
+        {},
+    )
+
+
+def directory_source(name="subdir"):
+    return SourceObject(
+        "openlist",
+        f"source:{name}",
+        f"/{name}",
+        name,
+        0,
+        True,
+        HashBundle(provenance="openlist"),
+        SourceCapability(can_list=True),
+        None,
+        {},
+    )
+
+
+def receive_candidate():
+    return SameProviderReceiveCandidate("115_share", "swn123", "abcd", "snap", "0", "fid", "a.mkv", 6)
+
+
+def usecase(native, fallback, targets, *, receiver=None, uploader=None, policy=None, store=None):
+    return NetdiskRapidUsecase(
+        FakeDetector(),
+        native,
+        receiver or FakeReceiver(SameProviderReceiveResult(False, None)),
+        fallback,
+        FakeOpenListAdapter([source()]),
+        FakeResolver(),
+        targets,
+        uploader=uploader,
+        upload_policy=policy,
+        store=store,
+    )
+
+
+async def test_share_usecase_records_receive_failure_then_falls_back():
+    native = FakeNativeRegistry(NativeProbeResult(receive_candidate=receive_candidate(), error_code="NATIVE_PROBE_INSUFFICIENT"))
+    receiver = FakeReceiver(SameProviderReceiveResult(False, None, "SAME_PROVIDER_RECEIVE_FAILED", "busy"))
+    fallback = FakeFallback(source(), FakeReader())
+    target = FakeTarget()
+    app = usecase(native, fallback, {"115_normal": target, "115_open": FakeTarget()}, receiver=receiver)
+
+    result = await app.transfer_share(ShareInput("https://115.com/s/swn123", "abcd"), target_cid="0", target_type="115_normal")
+
+    assert result.success is True
+    assert result.transfer_mode is TransferMode.TARGET_HASH_RAPID
+    assert result.attempts[0].error_code == "NATIVE_PROBE_INSUFFICIENT"
+    assert result.attempts[1].error_code == "SAME_PROVIDER_RECEIVE_FAILED"
+    assert app.store.get_probe_failure("115_share", "swn123") == "NATIVE_PROBE_INSUFFICIENT"
+    assert app.store.list_tasks()[-1].source_type == "dynamic_share"
+    assert fallback.called is True
+
+
+async def test_same_provider_receive_success_records_share_task():
+    native = FakeNativeRegistry(NativeProbeResult(receive_candidate=receive_candidate()))
+    receiver = FakeReceiver(SameProviderReceiveResult(True, "target-fid"))
+    app = usecase(native, FakeFallback(None, None), {"115_normal": FakeTarget(), "115_open": FakeTarget()}, receiver=receiver)
+
+    result = await app.transfer_share(ShareInput("https://115.com/s/swn123", "abcd"), target_cid="0", target_type="115_normal")
+
+    assert result.success is True
+    task = app.store.list_tasks()[-1]
+    assert task.source_type == "share_url"
+    assert task.transfer_mode is TransferMode.SAME_PROVIDER_RECEIVE
+    assert task.status.value == "success"
+
+
+async def test_native_strict_uses_normalized_source_identity():
+    native_source = source("native.mkv", "A" * 40)
+    material = RapidMaterial(MaterialMode.STRICT_RAPID, SourceStage.NATIVE, "native.mkv", 6, "A" * 40, "b" * 40, True, "native")
+    native = FakeNativeRegistry(NativeProbeResult(material=material, source_object=native_source, range_reader=FakeReader()))
+    target = FakeTarget()
+    app = usecase(native, FakeFallback(None, None), {"115_normal": FakeTarget(), "115_open": target})
+
+    result = await app.transfer_share(ShareInput("https://115.com/s/swn123", "abcd"), target_cid="0", target_type="115_open")
+
+    assert result.success is True
+    assert target.requests[0][0].source_identity == native_source.identity
+    assert app.store.list_tasks()[-1].source_type == "share_url"
+    assert app.store.list_tasks()[-1].transfer_mode is TransferMode.TARGET_HASH_RAPID
+    assert app.store.get_material(native_source.identity, 6, "native")["full_sha1"] == "A" * 40
+
+
+async def test_native_strict_without_source_object_builds_stable_identity():
+    material = RapidMaterial(MaterialMode.STRICT_RAPID, SourceStage.NATIVE, "native.mkv", 6, "A" * 40, "b" * 40, True, "native")
+    native = FakeNativeRegistry(NativeProbeResult(material=material, source_object=None, range_reader=FakeReader()))
+    target = FakeTarget()
+    app = usecase(native, FakeFallback(None, None), {"115_normal": target, "115_open": FakeTarget()})
+
+    result = await app.transfer_share(ShareInput("https://115.com/s/swn123", "abcd"), target_cid="0", target_type="115_normal")
+
+    assert result.success is True
+    assert target.requests[0][0].source_identity == f"native:115_share:swn123:{'A' * 40}:6"
+
+
+async def test_native_strict_rejects_when_reader_cannot_preflight():
+    material = RapidMaterial(MaterialMode.STRICT_RAPID, SourceStage.NATIVE, "native.mkv", 6, "A" * 40, "b" * 40, True, "native")
+    native = FakeNativeRegistry(NativeProbeResult(material=material, source_object=None, range_reader=None))
+    target = FakeTarget()
+    app = usecase(native, FakeFallback(None, None), {"115_normal": target, "115_open": FakeTarget()})
+
+    result = await app.transfer_share(ShareInput("https://115.com/s/swn123", "abcd"), target_cid="0", target_type="115_normal")
+
+    assert result.success is False
+    assert result.error_code == "SOURCE_RANGE_UNAVAILABLE"
+    assert target.requests == []
+
+
+async def test_openlist_path_and_share_inputs_select_target_by_type_and_record_tasks():
+    normal_target = FakeTarget()
+    open_target = FakeTarget()
+    store = InMemoryNetdiskRapidStore()
+    app = usecase(
+        FakeNativeRegistry(NativeProbeResult()),
+        FakeFallback(source(), FakeReader()),
+        {"115_normal": normal_target, "115_open": open_target},
+        store=store,
+    )
+
+    path_result = await app.transfer_openlist(OpenListInput("path", "/a.mkv", None, None, None), target_cid="0", target_type="115_normal")
+    share_result = await app.transfer_openlist(OpenListInput("share", None, "sid", "pw", None), target_cid="0", target_type="115_open")
+
+    assert path_result.success is True
+    assert share_result.success is True
+    assert len(normal_target.requests) == 1
+    assert len(open_target.requests) == 1
+    tasks = store.list_tasks()
+    assert len(tasks) == 2
+    assert tasks[0].source_type == "openlist_path"
+    assert tasks[1].source_type == "openlist_share"
+    assert store.get_material("source:a.mkv", 6, "test")["preid"] == "c" * 40
+
+
+async def test_preflight_refreshes_link_before_resolving_material():
+    normal_target = FakeTarget()
+    store = InMemoryNetdiskRapidStore()
+    stale_source = source()
+    refreshed_source = SourceObject(
+        "openlist",
+        stale_source.identity,
+        stale_source.path,
+        stale_source.name,
+        stale_source.size,
+        False,
+        stale_source.hashes,
+        stale_source.capability,
+        "https://example.invalid/refreshed",
+        {"User-Agent": "test"},
+    )
+    fallback = FakeFallback(stale_source, None, FakeReader(), refreshed_source)
+    app = usecase(
+        FakeNativeRegistry(NativeProbeResult()),
+        fallback,
+        {"115_normal": normal_target, "115_open": FakeTarget()},
+        store=store,
+    )
+
+    result = await app.transfer_openlist(OpenListInput("path", "/a.mkv", None, None, None), target_cid="0", target_type="115_normal")
+
+    assert result.success is True
+    assert fallback.refresh_called is True
+    assert store.get_link(stale_source.identity)["url"] == "https://example.invalid/refreshed"
+    assert len(normal_target.requests) == 1
+
+
+async def test_directory_batch_transfers_files_and_skips_child_directories():
+    sources = [source("a.mkv", "A" * 40), directory_source("subdir")]
+    target = FakeTarget()
+    app = NetdiskRapidUsecase(
+        FakeDetector(),
+        FakeNativeRegistry(NativeProbeResult()),
+        FakeReceiver(SameProviderReceiveResult(False, None)),
+        FakeFallback(None, FakeReader()),
+        FakeOpenListAdapter(sources),
+        FakeResolver(),
+        {"115_normal": target, "115_open": FakeTarget()},
+    )
+
+    result = await app.transfer_openlist_directory("/movies", target_cid="0", target_type="115_normal")
+
+    assert result.total == 2
+    assert result.success_count == 1
+    assert result.skipped_count == 1
+    assert result.failed_count == 0
+    assert [request.file_name for request, _reader in target.requests] == ["a.mkv"]
+    assert app.store.list_tasks()[-1].error_code == "SOURCE_IS_DIRECTORY"
+
+
+async def test_rapid_then_upload_runs_only_for_miss_with_policy_size_allowed():
+    target = FakeTarget(success=False, error_code="TARGET_RAPID_MISS")
+    uploader = FakeUploader()
+    app = usecase(
+        FakeNativeRegistry(NativeProbeResult()),
+        FakeFallback(source(), FakeReader()),
+        {"115_normal": target, "115_open": FakeTarget()},
+        uploader=uploader,
+        policy=UploadFallbackPolicy(enabled=True, max_bytes=6),
+    )
+
+    result = await app.transfer_openlist(OpenListInput("path", "/a.mkv", None, None, None), target_cid="0", target_type="115_normal")
+
+    assert result.success is True
+    assert result.transfer_mode is TransferMode.RAPID_THEN_UPLOAD
+    assert uploader.called is True
+    assert app.store.list_tasks()[-1].transfer_mode is TransferMode.RAPID_THEN_UPLOAD
+
+
+async def test_rapid_then_upload_does_not_run_for_auth_failure_or_oversize():
+    uploader = FakeUploader()
+    auth_fail = usecase(
+        FakeNativeRegistry(NativeProbeResult()),
+        FakeFallback(source(), FakeReader()),
+        {"115_normal": FakeTarget(success=False, error_code="TARGET_AUTH_FAILED"), "115_open": FakeTarget()},
+        uploader=uploader,
+        policy=UploadFallbackPolicy(enabled=True, max_bytes=6),
+    )
+
+    auth_result = await auth_fail.transfer_openlist(OpenListInput("path", "/a.mkv", None, None, None), target_cid="0", target_type="115_normal")
+
+    assert auth_result.success is False
+    assert uploader.called is False
+
+    oversize_uploader = FakeUploader()
+    oversize = usecase(
+        FakeNativeRegistry(NativeProbeResult()),
+        FakeFallback(source(), FakeReader()),
+        {"115_normal": FakeTarget(success=False, error_code="TARGET_RAPID_MISS"), "115_open": FakeTarget()},
+        uploader=oversize_uploader,
+        policy=UploadFallbackPolicy(enabled=True, max_bytes=5),
+    )
+
+    oversize_result = await oversize.transfer_openlist(OpenListInput("path", "/a.mkv", None, None, None), target_cid="0", target_type="115_normal")
+
+    assert oversize_result.success is False
+    assert oversize_uploader.called is False
+
+
+async def test_openlist_preflight_preserves_refresh_failure_code():
+    target = FakeTarget()
+    app = usecase(
+        FakeNativeRegistry(NativeProbeResult()),
+        FakeFallback(source(), None),
+        {"115_normal": target, "115_open": FakeTarget()},
+    )
+    app.preflight = FakePreflight(
+        [
+            PreflightResult(False, False, 200, "SOURCE_PREFLIGHT_FAILED"),
+            PreflightResult(False, False, 200, "SOURCE_PREFLIGHT_FAILED"),
+        ]
+    )
+
+    result = await app.transfer_openlist(OpenListInput("path", "/a.mkv", None, None, None), target_cid="0", target_type="115_normal")
+
+    assert result.success is False
+    assert result.error_code == "SOURCE_PREFLIGHT_FAILED"
+    assert result.error_message == "source preflight failed"
+    task = app.store.list_tasks()[-1]
+    assert task.error_code == "SOURCE_PREFLIGHT_FAILED"
+    assert task.error_message == "source preflight failed"
+    assert target.requests == []
+
+
+async def test_native_preflight_preserves_failure_code_without_source_object():
+    material = RapidMaterial(MaterialMode.STRICT_RAPID, SourceStage.NATIVE, "native.mkv", 6, "A" * 40, "b" * 40, True, "native")
+    native = FakeNativeRegistry(NativeProbeResult(material=material, source_object=None, range_reader=FakeReader()))
+    target = FakeTarget()
+    app = usecase(native, FakeFallback(None, None), {"115_normal": target, "115_open": FakeTarget()})
+    app.preflight = FakePreflight([PreflightResult(False, False, 200, "SOURCE_PREFLIGHT_FAILED")])
+
+    result = await app.transfer_share(ShareInput("https://115.com/s/swn123", "abcd"), target_cid="0", target_type="115_normal")
+
+    assert result.success is False
+    assert result.error_code == "SOURCE_PREFLIGHT_FAILED"
+    assert result.error_message == "native source preflight failed"
+    task = app.store.list_tasks()[-1]
+    assert task.error_code == "SOURCE_PREFLIGHT_FAILED"
+    assert task.error_message == "native source preflight failed"
+    assert target.requests == []
+
+
+async def test_dynamic_fallback_error_records_reject_attempt():
+    native = FakeNativeRegistry(NativeProbeResult(error_code="NATIVE_PROBE_UNIMPLEMENTED", error_message="not implemented"))
+    fallback = RaisingDynamicFallback("OPENLIST_FALLBACK_UNAVAILABLE", "no OpenList template")
+    app = usecase(native, fallback, {"115_normal": FakeTarget(), "115_open": FakeTarget()})
+
+    result = await app.transfer_share(ShareInput("https://pan.quark.cn/s/qid"), target_cid="0", target_type="115_normal")
+
+    assert result.success is False
+    assert result.error_code == "OPENLIST_FALLBACK_UNAVAILABLE"
+    assert [attempt.error_code for attempt in result.attempts] == [
+        "NATIVE_PROBE_UNIMPLEMENTED",
+        "OPENLIST_FALLBACK_UNAVAILABLE",
+    ]
+    assert result.attempts[-1].transfer_mode is TransferMode.REJECT
+    assert result.attempts[-1].material_mode is MaterialMode.REJECT
+    assert result.attempts[-1].source_stage is SourceStage.NONE
+    assert app.store.list_tasks()[-1].error_code == "OPENLIST_FALLBACK_UNAVAILABLE"

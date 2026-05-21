@@ -1,0 +1,25 @@
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Protocol
+
+from services.netdisk_rapid.models import RangeReader, RapidUploadResult
+
+
+@dataclass(frozen=True)
+class UploadFallbackPolicy:
+    enabled: bool
+    max_bytes: int
+
+    def can_upload(self, size: int) -> bool:
+        return self.enabled and 0 <= size <= self.max_bytes
+
+
+class UploadFallback(Protocol):
+    async def upload(self, source_identity: str, reader: RangeReader | None, target_cid: str) -> RapidUploadResult:
+        """Upload source bytes when rapid transfer misses and policy allows it."""
+
+
+class DisabledUploadFallback:
+    async def upload(self, source_identity: str, reader: RangeReader | None, target_cid: str) -> RapidUploadResult:
+        return RapidUploadResult(False, None, None, False, "UPLOAD_FALLBACK_DISABLED", "rapid_then_upload is disabled")

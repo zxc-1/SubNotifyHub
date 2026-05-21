@@ -77,6 +77,13 @@ PR_GATE_EXTRA_CONTRACT_TESTS = (
     "tests/contract/test_plan3_alignment_contract.py",
     "tests/contract/test_engineering_guardrails_rollout_contract.py",
     "tests/contract/test_governance_phase_d_contract.py",
+    "tests/contract/test_netdisk_rapid_admin_api_contract.py",
+    "tests/contract/test_netdisk_rapid_openlist_contract.py",
+    "tests/contract/test_netdisk_rapid_115_contract.py",
+    "tests/contract/test_netdisk_rapid_dynamic_storage_contract.py",
+    "tests/contract/test_netdisk_rapid_upload_fallback_contract.py",
+    "tests/contract/test_netdisk_rapid_batch_contract.py",
+    "tests/contract/test_netdisk_rapid_e2e_contract.py",
 )
 
 

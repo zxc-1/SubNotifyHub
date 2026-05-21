@@ -4,6 +4,7 @@ from typing import Optional
 
 from pydantic import Field, field_validator
 
+from core.data_paths import resolve_file_with_data_fallback
 from core.exceptions.base import ValidationError
 
 
@@ -42,6 +43,13 @@ class NotifierSettings:
     WEBHOOK_OUTBOX_MAX_PAYLOAD_BYTES: int = Field(default=128 * 1024, ge=1024, le=2 * 1024 * 1024)
     DEBUG_ENABLE_DEBUG_API: bool = False
     DEBUG_NOTIFICATION_HISTORY_SIZE: int = 100
+
+    @field_validator("NOTIFIER_DEADLETTER_DIR", mode="before")
+    @classmethod
+    def _normalize_deadletter_dir(cls, v: str) -> str:
+        configured = str(v or "/data/deadletter").strip() or "/data/deadletter"
+        resolved, _used_fallback = resolve_file_with_data_fallback(configured, fallback_name="deadletter", managed_prefix="/data")
+        return str(resolved)
 
     @field_validator("EPISODE_DEDUP_STRATEGY")
     @classmethod

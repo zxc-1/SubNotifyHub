@@ -48,6 +48,12 @@ repos:
         entry: env PYTHONPATH=. .venv/bin/python -m tools.check_human_readable_logs
         language: system
         pass_filenames: false
+      - id: check-local-only-paths
+        name: check-local-only-paths
+        entry: env PYTHONPATH=. .venv/bin/python -m tools.check_local_only_paths
+        language: system
+        pass_filenames: false
+        always_run: true
       - id: pr-gate-lint-before-push
         name: pr gate lint before push
         entry: npm run pr:gate:lint

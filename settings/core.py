@@ -6,6 +6,7 @@ from typing import Optional
 from pydantic import AnyHttpUrl, Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from core.data_paths import resolve_file_with_data_fallback
 from core.exceptions.base import ValidationError
 from core.logging import get_biz_logger
 from core.version import get_version
@@ -100,6 +101,13 @@ class BaseSettingsCore(BaseSettings):
         extra="ignore",
         validate_assignment=True,
     )
+
+    @field_validator("BLOB_STORE_DIR", mode="before")
+    @classmethod
+    def _normalize_blob_store_dir(cls, v: str) -> str:
+        configured = str(v or "/data/blob_store").strip() or "/data/blob_store"
+        resolved, _used_fallback = resolve_file_with_data_fallback(configured, fallback_name="blob_store", managed_prefix="/data")
+        return str(resolved)
 
     @field_validator("LOG_LEVEL")
     @classmethod
