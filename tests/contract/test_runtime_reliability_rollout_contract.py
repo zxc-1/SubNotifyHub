@@ -140,6 +140,7 @@ def test_runtime_policy_registry_cli_emits_pr_gate_targets_for_lane() -> None:
     assert _emit_targets_for_lane("pr_gate_smoke") == [
         "tests/integration/test_tg_share_entry_flow.py",
         "tests/integration/test_notifier_worker_runtime_flow.py",
+        "tests/integration/test_netdisk_rapid_fake_server.py",
     ]
 
 
@@ -150,6 +151,7 @@ def test_runtime_policy_registry_cli_emits_cumulative_main_full_targets_for_lane
         "tests/integration/test_crawler_main_loop_flow.py",
         "tests/integration/test_plugin_bootstrap_flow.py",
         "tests/integration/test_forward_bridge_subscription_flow.py",
+        "tests/integration/test_netdisk_rapid_fake_server.py",
     ]
 
 
@@ -160,6 +162,7 @@ def test_runtime_policy_registry_cli_emits_all_nightly_targets_for_lane() -> Non
         "tests/integration/test_crawler_main_loop_flow.py",
         "tests/integration/test_plugin_bootstrap_flow.py",
         "tests/integration/test_forward_bridge_subscription_flow.py",
+        "tests/integration/test_netdisk_rapid_fake_server.py",
     ]
 
 
