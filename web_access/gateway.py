@@ -57,6 +57,8 @@ class PageGateway:
         return snapshot
 
     def _circuit_open_snapshot(self, *, request: PageRequest, mode: str, backend_name: str | None) -> PageSnapshot:
+        metadata = {"transport_ok": False, "stealth_backend": backend_name}
+        self._inherit_latest_session_diagnostics(metadata, session_key=request.session_key)
         return PageSnapshot(
             ok=False,
             url=request.url,
@@ -66,10 +68,20 @@ class PageGateway:
             html=None,
             text=None,
             title=None,
-            metadata={"transport_ok": False, "stealth_backend": backend_name},
+            metadata=metadata,
             errors=["circuit_open"],
             page_state=PAGE_STATE_CIRCUIT_OPEN,
         )
+
+    def _inherit_latest_session_diagnostics(self, metadata: dict[str, object], *, session_key: str | None) -> None:
+        if not session_key:
+            return
+        bundle = self.session_manager.export_state_bundle(session_key)
+        diagnostics = dict((bundle or {}).get("diagnostics") or {})
+        for key in ("challenge_kind", "solver_name", "solver_ok", "solver_failure_reason", "solver_replay_count"):
+            value = diagnostics.get(key)
+            if value is not None:
+                metadata.setdefault(key, value)
 
     def _build_attempt_request(self, request: PageRequest, *, mode: str, backend_name: str | None) -> PageRequest:
         return replace(
@@ -198,6 +210,11 @@ class PageGateway:
             challenge_kind=challenge_kind,
             attempt_mode=snapshot.mode,
         )
+        solver_metadata = {
+            key: snapshot.metadata.get(key) for key in ("solver_name", "solver_ok", "solver_failure_reason", "solver_replay_count") if key in snapshot.metadata
+        }
+        if solver_metadata:
+            session_ctx.state.update(solver_metadata)
         if snapshot.ok:
             session_ctx.mark_success()
             self.session_manager.record_page_success(session_ctx)

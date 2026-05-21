@@ -10,7 +10,7 @@ def test_x1080x_archiver_magnet_and_cover() -> None:
     base_url = "https://agaghhh.cc"
     plugin = X1080xPlugin({"x1080x_base_url": base_url, "x1080x_fid": 244, "x1080x_page_limit": 1})
 
-    list_url = f"{base_url}/forum.php?mod=forumdisplay&fid=244&page=1"
+    list_url = f"{base_url}/forum.php?mod=forumdisplay&fid=244&archiver=1&page=1"
     tid = "1014015"
     detail_url = f"{base_url}/forum.php?mod=viewthread&tid={tid}"
     archiver_url = f"{base_url}/forum.php?archiver=1&mod=viewthread&tid={tid}"

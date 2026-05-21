@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import subprocess
 from pathlib import Path
 
@@ -47,6 +48,9 @@ def test_main_scans_tracked_files_when_no_paths_are_passed(tmp_path: Path, monke
     _write(repo / "data" / "forced.db")
     subprocess.run(["git", "add", "-f", "app.py", "data/forced.db"], cwd=repo, check=True, capture_output=True, text=True, env=_git_env())
     subprocess.run(["git", "commit", "-m", "init"], cwd=repo, check=True, capture_output=True, text=True, env=_git_env())
+    for key in list(os.environ):
+        if key.startswith("GIT_"):
+            monkeypatch.delenv(key, raising=False)
     monkeypatch.chdir(repo)
 
     assert check_local_only_paths.main([]) == 2
