@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import ipaddress
 import re
 from dataclasses import dataclass
 from typing import Any
+from urllib.parse import urljoin, urlparse
 
 from services.netdisk_rapid.async_utils import maybe_await
 from services.netdisk_rapid.errors import NetdiskRapidError
@@ -32,16 +34,27 @@ class HttpRangeReader:
             raise NetdiskRapidError("SOURCE_RANGE_INVALID", "offset and length must be non-negative")
         if length == 0:
             return b""
+        _validate_safe_source_url(self.url)
         headers = dict(self.headers)
         headers["Range"] = f"bytes={offset}-{offset + length - 1}"
         response = await maybe_await(self.client.get(self.url, headers=headers))
         self.last_status_code = response.status_code
         self.last_headers = {str(key): str(value) for key, value in dict(response.headers).items()}
+        self._validate_response_url(response)
         self._raise_for_status(response.status_code)
         content = bytes(response.content)
         self._validate_content_range(offset, length, content)
         await maybe_await(response.raise_for_status())
         return content
+
+    def _validate_response_url(self, response: Any) -> None:
+        response_url = getattr(response, "url", None)
+        if response_url is not None:
+            _validate_safe_source_url(str(response_url))
+        if 300 <= int(getattr(response, "status_code", 0) or 0) < 400:
+            location = self.last_headers.get("Location") or self.last_headers.get("location")
+            if location:
+                _validate_safe_source_url(urljoin(self.url, location))
 
     def _raise_for_status(self, status_code: int) -> None:
         if status_code == 206:
@@ -84,3 +97,22 @@ class PreflightDownload:
             return PreflightResult(False, False, status_code, exc.code)
         status_code = getattr(reader, "last_status_code", None)
         return PreflightResult(True, True, status_code)
+
+
+def _validate_safe_source_url(url: str) -> None:
+    try:
+        parsed = urlparse(url)
+        host = parsed.hostname
+    except ValueError as exc:
+        raise NetdiskRapidError("SOURCE_URL_BLOCKED", "source URL is not allowed") from exc
+    if parsed.scheme not in {"http", "https"} or not host:
+        raise NetdiskRapidError("SOURCE_URL_BLOCKED", "source URL is not allowed")
+    lowered = host.rstrip(".").lower()
+    if lowered == "localhost" or lowered.endswith(".localhost"):
+        raise NetdiskRapidError("SOURCE_URL_BLOCKED", "source URL host is not allowed")
+    try:
+        address = ipaddress.ip_address(lowered)
+    except ValueError:
+        return
+    if address.is_private or address.is_loopback or address.is_link_local or address.is_unspecified or address.is_multicast or address.is_reserved:
+        raise NetdiskRapidError("SOURCE_URL_BLOCKED", "source URL host is not allowed")

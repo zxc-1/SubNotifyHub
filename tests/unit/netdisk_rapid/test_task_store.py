@@ -45,4 +45,7 @@ def test_material_probe_proof_and_link_caches_use_stable_keys():
     assert store.get_material("source-1", 11, "mtime-1") is None
     assert store.get_probe_failure("quark_share", "qid") == "NATIVE_PROBE_UNIMPLEMENTED"
     assert store.get_proof("a" * 40, 100, "bytes=1-3") == "sign-val"
-    assert store.get_link("source-1")["url"] == "https://example.invalid/file"
+    link = store.get_link("source-1")
+    assert link["url"] == "[REDACTED_URL]"
+    assert link["url_hash"]
+    assert link["host"] == "example.invalid"

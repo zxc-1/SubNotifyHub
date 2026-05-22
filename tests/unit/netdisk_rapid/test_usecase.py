@@ -1,6 +1,7 @@
 import pytest
 
 from services.netdisk_rapid.errors import NetdiskRapidError
+from services.netdisk_rapid.material_resolver import RapidMaterialResolver
 from services.netdisk_rapid.models import (
     DetectedShare,
     HashBundle,
@@ -17,6 +18,7 @@ from services.netdisk_rapid.models import (
     SourceStage,
     TransferMode,
 )
+from services.netdisk_rapid.options import EffectiveRapidOptions
 from services.netdisk_rapid.range_reader import PreflightResult
 from services.netdisk_rapid.task_store import InMemoryNetdiskRapidStore
 from services.netdisk_rapid.upload_fallback import UploadFallbackPolicy
@@ -320,7 +322,9 @@ async def test_preflight_refreshes_link_before_resolving_material():
 
     assert result.success is True
     assert fallback.refresh_called is True
-    assert store.get_link(stale_source.identity)["url"] == "https://example.invalid/refreshed"
+    cached_link = store.get_link(stale_source.identity)
+    assert cached_link["url"] == "[REDACTED_URL]"
+    assert cached_link["url_hash"]
     assert len(normal_target.requests) == 1
 
 
@@ -364,6 +368,63 @@ async def test_rapid_then_upload_runs_only_for_miss_with_policy_size_allowed():
     assert result.transfer_mode is TransferMode.RAPID_THEN_UPLOAD
     assert uploader.called is True
     assert app.store.list_tasks()[-1].transfer_mode is TransferMode.RAPID_THEN_UPLOAD
+
+
+async def test_transfer_openlist_honors_per_task_hybrid_option_when_global_resolver_disallows_it():
+    no_sha1_source = source("nohash.mkv", None)
+    target = FakeTarget()
+    app = NetdiskRapidUsecase(
+        FakeDetector(),
+        FakeNativeRegistry(NativeProbeResult()),
+        FakeReceiver(SameProviderReceiveResult(False, None)),
+        FakeFallback(no_sha1_source, FakeReader()),
+        FakeOpenListAdapter([no_sha1_source]),
+        RapidMaterialResolver(allow_hybrid_hash=False, hybrid_max_bytes=0),
+        {"115_normal": target, "115_open": FakeTarget()},
+    )
+
+    result = await app.transfer_openlist(
+        OpenListInput("path", "/nohash.mkv", None, None, None),
+        target_cid="0",
+        target_type="115_normal",
+        options=EffectiveRapidOptions(
+            allow_hybrid_hash=True,
+            hybrid_max_bytes=6,
+            allow_upload_fallback=False,
+            upload_fallback_max_bytes=0,
+        ),
+    )
+
+    assert result.success is True
+    assert app.store.list_tasks()[-1].material_mode is MaterialMode.HYBRID_HASH_THEN_RAPID
+
+
+async def test_transfer_openlist_honors_per_task_upload_fallback_option_when_global_policy_disallows_it():
+    target = FakeTarget(success=False, error_code="TARGET_RAPID_MISS")
+    uploader = FakeUploader()
+    app = usecase(
+        FakeNativeRegistry(NativeProbeResult()),
+        FakeFallback(source(), FakeReader()),
+        {"115_normal": target, "115_open": FakeTarget()},
+        uploader=uploader,
+        policy=UploadFallbackPolicy(enabled=False, max_bytes=0),
+    )
+
+    result = await app.transfer_openlist(
+        OpenListInput("path", "/a.mkv", None, None, None),
+        target_cid="0",
+        target_type="115_normal",
+        options=EffectiveRapidOptions(
+            allow_hybrid_hash=False,
+            hybrid_max_bytes=0,
+            allow_upload_fallback=True,
+            upload_fallback_max_bytes=6,
+        ),
+    )
+
+    assert result.success is True
+    assert result.transfer_mode is TransferMode.RAPID_THEN_UPLOAD
+    assert uploader.called is True
 
 
 async def test_rapid_then_upload_does_not_run_for_auth_failure_or_oversize():

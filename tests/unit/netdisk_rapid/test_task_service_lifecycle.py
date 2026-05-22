@@ -43,6 +43,66 @@ async def test_submit_share_creates_pending_task_receipt_and_view():
     assert view.task_id == receipt.task_id
     assert view.transfer_mode is None
     assert view.error_code is None
+    assert not hasattr(view, "source_password")
+
+
+async def test_submit_share_persists_safe_metadata_and_effective_options_without_plain_password():
+    store = AsyncInMemoryNetdiskRapidStore()
+    worker = RecordingWorker()
+    svc = NetdiskRapidTaskService(
+        store=store,
+        worker=worker,
+        global_options=RapidGlobalOptions(
+            allow_hybrid_hash=True,
+            hybrid_max_bytes=1000,
+            upload_fallback_enabled=True,
+            upload_fallback_max_bytes=500,
+        ),
+    )
+
+    receipt = await svc.submit_share(
+        raw_url="https://115.com/s/swn123",
+        password="secret-code",
+        target_cid="0",
+        target_type="115_normal",
+        options=RapidOptions(
+            allow_hybrid_hash=True,
+            allow_upload_fallback=True,
+            hybrid_max_bytes=2000,
+            upload_fallback_max_bytes=900,
+        ),
+    )
+
+    record = await store.get_task(receipt.task_id)
+    assert record.source_password_required is True
+    assert record.source_share_id is None
+    assert record.allow_hybrid_hash is True
+    assert record.hybrid_max_bytes == 1000
+    assert record.allow_upload_fallback is True
+    assert record.upload_fallback_max_bytes == 500
+    assert "secret-code" not in repr(record)
+
+
+async def test_submit_openlist_share_keeps_share_id_entry_path_and_password_out_of_task_view():
+    svc, store, _worker = await service()
+
+    receipt = await svc.submit_openlist_share(
+        share_id="open-share-id",
+        password="share-pass",
+        entry_path="/movie/a.mkv",
+        target_cid="0",
+        target_type="115_normal",
+        options=RapidOptions(),
+    )
+
+    record = await store.get_task(receipt.task_id)
+    assert record.source_type == "openlist_share"
+    assert record.source_share_id == "open-share-id"
+    assert record.source_path == "/movie/a.mkv"
+    assert record.source_password_required is True
+    assert "share-pass" not in repr(record)
+    view = await svc.get_task(receipt.task_id)
+    assert not hasattr(view, "source_password")
 
 
 async def test_retry_task_reuses_id_increments_run_no_and_appends_attempt():

@@ -13,6 +13,7 @@ from services.netdisk_rapid.models import (
     RangeReader,
     RapidMaterial,
     RapidUploadRequest,
+    RapidUploadResult,
     ShareInput,
     SourceObject,
     SourceStage,
@@ -21,6 +22,7 @@ from services.netdisk_rapid.models import (
     TransferMode,
     TransferTaskRecord,
 )
+from services.netdisk_rapid.options import EffectiveRapidOptions
 from services.netdisk_rapid.range_reader import PreflightDownload
 from services.netdisk_rapid.targets.base import RapidTargetStrategy
 from services.netdisk_rapid.task_store import InMemoryNetdiskRapidStore
@@ -85,7 +87,14 @@ class NetdiskRapidUsecase:
         self.uploader = uploader or DisabledUploadFallback()
         self.upload_policy = upload_policy or UploadFallbackPolicy(enabled=False, max_bytes=0)
 
-    async def transfer_share(self, share: ShareInput, *, target_cid: str, target_type: TargetType) -> TransferUsecaseResult:
+    async def transfer_share(
+        self,
+        share: ShareInput,
+        *,
+        target_cid: str,
+        target_type: TargetType,
+        options: EffectiveRapidOptions | None = None,
+    ) -> TransferUsecaseResult:
         attempts: list[TransferAttemptRecord] = []
         detected = await maybe_await(self.detector.detect(share))
         native_result = await maybe_await(self.native_registry.probe(detected))
@@ -180,6 +189,7 @@ class NetdiskRapidUsecase:
                 source_type="share_url",
                 provider=detected.provider,
                 source_path=detected.share_id,
+                options=options,
             )
         try:
             fallback = await maybe_await(self.openlist_fallback.resolve_dynamic_share(detected))
@@ -209,13 +219,20 @@ class NetdiskRapidUsecase:
                 error_message=str(exc),
             )
             return TransferUsecaseResult(False, TransferMode.REJECT, tuple(attempts), exc.code, str(exc))
-        return await self._from_source(fallback.source, fallback.range_reader, target_cid, target_type, attempts, source_type="dynamic_share")
+        return await self._from_source(fallback.source, fallback.range_reader, target_cid, target_type, attempts, source_type="dynamic_share", options=options)
 
-    async def transfer_openlist(self, source_input: OpenListInput, *, target_cid: str, target_type: TargetType) -> TransferUsecaseResult:
+    async def transfer_openlist(
+        self,
+        source_input: OpenListInput,
+        *,
+        target_cid: str,
+        target_type: TargetType,
+        options: EffectiveRapidOptions | None = None,
+    ) -> TransferUsecaseResult:
         source = await maybe_await(self.openlist_adapter.object_for_input(source_input))
         fallback = await maybe_await(self.openlist_fallback.resolve_source(source))
         source_type: SourceType = "openlist_share" if source_input.kind == "share" else "openlist_path"
-        return await self._from_source(fallback.source, fallback.range_reader, target_cid, target_type, [], source_type=source_type)
+        return await self._from_source(fallback.source, fallback.range_reader, target_cid, target_type, [], source_type=source_type, options=options)
 
     async def transfer_openlist_directory(self, path: str, *, target_cid: str, target_type: TargetType) -> BatchTransferResult:
         results: list[TransferUsecaseResult] = []
@@ -251,9 +268,10 @@ class NetdiskRapidUsecase:
         attempts: list[TransferAttemptRecord],
         *,
         source_type: SourceType,
+        options: EffectiveRapidOptions | None = None,
     ) -> TransferUsecaseResult:
         if source.is_dir:
-            material = await maybe_await(self.material_resolver.resolve_from_source(source, None, SourceStage.OPENLIST))
+            material = await self._resolve_material(source, None, SourceStage.OPENLIST, options)
             self._save_task_for_source(source, target_cid, target_type, material, TransferMode.REJECT, TaskStatus.FAILED, source_type)
             return TransferUsecaseResult(False, TransferMode.REJECT, tuple(attempts), material.reason, f"source rejected: {material.reason}")
         source, reader, preflight_failure = await self._preflight_reader(source, reader)
@@ -275,7 +293,7 @@ class NetdiskRapidUsecase:
                 error_message=error_message,
             )
             return TransferUsecaseResult(False, TransferMode.REJECT, tuple(attempts), error_code, error_message)
-        material = await maybe_await(self.material_resolver.resolve_from_source(source, reader, SourceStage.OPENLIST))
+        material = await self._resolve_material(source, reader, SourceStage.OPENLIST, options)
         self._save_material_if_ready(source, material)
         if material.mode is MaterialMode.REJECT:
             self._save_task_for_source(source, target_cid, target_type, material, TransferMode.REJECT, TaskStatus.FAILED, source_type)
@@ -291,6 +309,7 @@ class NetdiskRapidUsecase:
             source_type=source_type,
             provider=source.provider,
             source_path=source.path,
+            options=options,
         )
 
     async def _rapid(
@@ -305,6 +324,7 @@ class NetdiskRapidUsecase:
         source_type: SourceType,
         provider: str,
         source_path: str,
+        options: EffectiveRapidOptions | None = None,
     ) -> TransferUsecaseResult:
         if material is None or material.full_sha1 is None or material.preid is None:
             self._save_task_record(
@@ -349,8 +369,15 @@ class NetdiskRapidUsecase:
                 material.reason,
             )
         )
-        if upload_result.error_code == "TARGET_RAPID_MISS" and self.upload_policy.can_upload(material.size):
-            fallback_result = await maybe_await(self.uploader.upload(source_identity, reader, target_cid))
+        if upload_result.error_code == "TARGET_RAPID_MISS" and self._can_upload_fallback(material.size, options):
+            fallback_result = await self._upload_fallback(
+                source_identity,
+                reader,
+                target_cid,
+                file_name=material.name,
+                file_size=material.size,
+                target_type=target_type,
+            )
             if fallback_result.success:
                 self._save_task_record(
                     source_type=source_type,
@@ -380,6 +407,54 @@ class NetdiskRapidUsecase:
             error_message=upload_result.error_message,
         )
         return TransferUsecaseResult(False, TransferMode.REJECT, tuple(attempts), upload_result.error_code, upload_result.error_message)
+
+    async def _resolve_material(
+        self,
+        source: SourceObject,
+        reader: RangeReader | None,
+        source_stage: SourceStage,
+        options: EffectiveRapidOptions | None,
+    ) -> RapidMaterial:
+        if options is None:
+            return await maybe_await(self.material_resolver.resolve_from_source(source, reader, source_stage))
+        from services.netdisk_rapid.material_resolver import RapidMaterialResolver
+
+        resolver = RapidMaterialResolver(
+            allow_hybrid_hash=options.allow_hybrid_hash,
+            hybrid_max_bytes=options.hybrid_max_bytes,
+            preid_size=int(getattr(self.material_resolver, "preid_size", 128 * 1024)),
+            chunk_size=int(getattr(self.material_resolver, "chunk_size", 1024 * 1024)),
+        )
+        return await resolver.resolve_from_source(source, reader, source_stage)
+
+    def _can_upload_fallback(self, size: int, options: EffectiveRapidOptions | None) -> bool:
+        if options is None:
+            return self.upload_policy.can_upload(size)
+        return bool(options.allow_upload_fallback and 0 <= size <= options.upload_fallback_max_bytes)
+
+    async def _upload_fallback(
+        self,
+        source_identity: str,
+        reader: RangeReader | None,
+        target_cid: str,
+        *,
+        file_name: str,
+        file_size: int,
+        target_type: TargetType,
+    ) -> RapidUploadResult:
+        try:
+            return await maybe_await(
+                self.uploader.upload(
+                    source_identity,
+                    reader,
+                    target_cid,
+                    file_name=file_name,
+                    file_size=file_size,
+                    target_type=target_type,
+                )
+            )
+        except TypeError:
+            return await maybe_await(self.uploader.upload(source_identity, reader, target_cid))
 
     async def _preflight_reader(
         self,

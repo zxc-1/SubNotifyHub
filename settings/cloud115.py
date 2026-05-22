@@ -20,6 +20,8 @@ class Cloud115Settings:
     SHARE115_RESOLVE_PERSIST_TTL_SEC: int = Field(default=86400, ge=0, le=604800)
     SHARE115_EPISODE_EARLY_STOP_MIN_VIDEOS: int = Field(default=8, ge=0, le=50)
     CLOUD115_COOKIE: Optional[str] = None
+    CLOUD115_OPEN_ACCESS_TOKEN: Optional[str] = None
+    CLOUD115_OPEN_REFRESH_TOKEN: Optional[str] = None
     CLOUD115_QR_APP: str = "alipaymini"
     CLOUD115_HEALTHCHECK_ENABLED: bool = True
     CLOUD115_HEALTHCHECK_INTERVAL_SEC: int = Field(default=21600, ge=60, le=86400)
@@ -71,6 +73,12 @@ class Cloud115Settings:
     @field_validator("NETDISK_RAPID_OPENLIST_TOKEN", mode="before")
     @classmethod
     def _normalize_netdisk_rapid_openlist_token(cls, value: Optional[str]) -> Optional[str]:
+        text = str(value or "").strip()
+        return text or None
+
+    @field_validator("CLOUD115_OPEN_ACCESS_TOKEN", "CLOUD115_OPEN_REFRESH_TOKEN", mode="before")
+    @classmethod
+    def _normalize_cloud115_open_tokens(cls, value: Optional[str]) -> Optional[str]:
         text = str(value or "").strip()
         return text or None
 

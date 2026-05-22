@@ -1,0 +1,185 @@
+from __future__ import annotations
+
+from datetime import UTC, datetime
+from types import SimpleNamespace
+
+import pytest
+
+from services.netdisk_rapid.models import (
+    BatchExpansionStatus,
+    BatchItemRecord,
+    BatchStatus,
+    BatchTaskRecord,
+    MaterialMode,
+    SourceStage,
+    TaskStatus,
+    TransferAttemptRecord,
+    TransferMode,
+    TransferTaskRecord,
+)
+from services.netdisk_rapid.task_runner import NetdiskRapidTaskRunner
+from services.netdisk_rapid.task_store import AsyncInMemoryNetdiskRapidStore
+from services.netdisk_rapid.usecase import TransferUsecaseResult
+
+pytestmark = pytest.mark.asyncio
+
+
+def make_task(task_id: str = "task-1", *, source_type: str = "openlist_path", source_path: str = "/a.mkv", batch_id: str | None = None) -> TransferTaskRecord:
+    now = datetime.now(UTC)
+    return TransferTaskRecord(
+        task_id=task_id,
+        source_type=source_type,  # type: ignore[arg-type]
+        provider="openlist",
+        source_identity=f"source:{task_id}",
+        source_path=source_path,
+        target_type="115_normal",
+        target_cid="0",
+        transfer_mode=TransferMode.REJECT,
+        material_mode=MaterialMode.REJECT,
+        source_stage=SourceStage.NONE,
+        status=TaskStatus.PENDING,
+        created_at=now,
+        updated_at=now,
+        batch_id=batch_id,
+    )
+
+
+class FakeUsecase:
+    def __init__(self) -> None:
+        self.calls = []
+
+    async def transfer_share(self, share_input, *, target_cid: str, target_type: str, options=None):
+        self.calls.append((share_input, target_cid, target_type, options))
+        return TransferUsecaseResult(True, TransferMode.TARGET_HASH_RAPID)
+
+    async def transfer_openlist(self, source_input, *, target_cid: str, target_type: str, options=None):
+        self.calls.append((source_input, target_cid, target_type, options))
+        return TransferUsecaseResult(
+            True,
+            TransferMode.TARGET_HASH_RAPID,
+            (
+                TransferAttemptRecord(
+                    TransferMode.TARGET_HASH_RAPID,
+                    material_mode=MaterialMode.STRICT_RAPID,
+                    source_stage=SourceStage.OPENLIST,
+                    phase="target_rapid",
+                ),
+            ),
+        )
+
+
+async def test_runner_executes_openlist_path_and_updates_existing_task() -> None:
+    store = AsyncInMemoryNetdiskRapidStore()
+    await store.create_task(make_task())
+    usecase = FakeUsecase()
+    runner = NetdiskRapidTaskRunner(store=store, usecase=usecase, target_configured={"115_normal": True, "115_open": False})
+
+    await runner.run_task("task-1", SimpleNamespace(cancel_requested=lambda: False))
+
+    task = await store.get_task("task-1")
+    assert task.status is TaskStatus.SUCCESS
+    assert task.transfer_mode is TransferMode.TARGET_HASH_RAPID
+    assert task.material_mode is MaterialMode.STRICT_RAPID
+    assert task.source_stage is SourceStage.OPENLIST
+    assert [(call[0].kind, call[0].path, call[1], call[2]) for call in usecase.calls] == [("path", "/a.mkv", "0", "115_normal")]
+    assert [attempt.phase for attempt in await store.list_attempts("task-1")] == ["target_rapid"]
+
+
+async def test_runner_passes_password_and_effective_options_to_share_usecase() -> None:
+    store = AsyncInMemoryNetdiskRapidStore()
+    await store.create_task(
+        make_task(source_type="share_url", source_path="https://115.com/s/swn123").__class__(
+            **{
+                **make_task(source_type="share_url", source_path="https://115.com/s/swn123").__dict__,
+                "source_password": "pw",
+                "source_password_required": True,
+                "allow_hybrid_hash": True,
+                "hybrid_max_bytes": 123,
+                "allow_upload_fallback": True,
+                "upload_fallback_max_bytes": 456,
+            }
+        )
+    )
+    usecase = FakeUsecase()
+    runner = NetdiskRapidTaskRunner(store=store, usecase=usecase, target_configured={"115_normal": True})
+
+    await runner.run_task("task-1", SimpleNamespace(cancel_requested=lambda: False))
+
+    share_input, _cid, _target, options = usecase.calls[0]
+    assert share_input.password == "pw"
+    assert options.allow_hybrid_hash is True
+    assert options.hybrid_max_bytes == 123
+    assert options.allow_upload_fallback is True
+    assert options.upload_fallback_max_bytes == 456
+
+
+async def test_runner_openlist_share_uses_real_share_id_entry_path_and_password() -> None:
+    store = AsyncInMemoryNetdiskRapidStore()
+    now = datetime.now(UTC)
+    await store.create_task(
+        TransferTaskRecord(
+            task_id="share-task",
+            source_type="openlist_share",
+            provider="openlist",
+            source_identity="openlist:share:hash",
+            source_path="/movie/a.mkv",
+            target_type="115_normal",
+            target_cid="0",
+            transfer_mode=TransferMode.REJECT,
+            material_mode=MaterialMode.REJECT,
+            source_stage=SourceStage.NONE,
+            status=TaskStatus.PENDING,
+            created_at=now,
+            updated_at=now,
+            source_share_id="share-id",
+            source_password="pw",
+            source_password_required=True,
+        )
+    )
+    usecase = FakeUsecase()
+    runner = NetdiskRapidTaskRunner(store=store, usecase=usecase, target_configured={"115_normal": True})
+
+    await runner.run_task("share-task", SimpleNamespace(cancel_requested=lambda: False))
+
+    source_input, _cid, _target, _options = usecase.calls[0]
+    assert source_input.kind == "share"
+    assert source_input.share_id == "share-id"
+    assert source_input.path == "/movie/a.mkv"
+    assert source_input.password == "pw"
+
+
+async def test_runner_fails_fast_when_target_transport_missing() -> None:
+    store = AsyncInMemoryNetdiskRapidStore()
+    await store.create_task(make_task())
+    usecase = FakeUsecase()
+    runner = NetdiskRapidTaskRunner(store=store, usecase=usecase, target_configured={"115_normal": False, "115_open": False})
+
+    await runner.run_task("task-1", SimpleNamespace(cancel_requested=lambda: False))
+
+    task = await store.get_task("task-1")
+    assert task.status is TaskStatus.FAILED
+    assert task.error_code == "TARGET_TRANSPORT_NOT_CONFIGURED"
+    assert usecase.calls == []
+    assert [attempt.error_code for attempt in await store.list_attempts("task-1")] == ["TARGET_TRANSPORT_NOT_CONFIGURED"]
+
+
+async def test_runner_updates_batch_child_item_and_batch_aggregate() -> None:
+    store = AsyncInMemoryNetdiskRapidStore()
+    now = datetime.now(UTC)
+    await store.create_batch(
+        BatchTaskRecord("batch-1", BatchStatus.RUNNING, BatchExpansionStatus.COMPLETED, "115_normal", "0", "/movies", now, now, total_count=1)
+    )
+    task = make_task(batch_id="batch-1")
+    await store.create_task(task)
+    await store.upsert_batch_item(
+        BatchItemRecord("batch-1", task.source_identity, "115_normal", "0", task.source_path, TaskStatus.PENDING, now, now, task_id=task.task_id, size=10)
+    )
+    runner = NetdiskRapidTaskRunner(store=store, usecase=FakeUsecase(), target_configured={"115_normal": True})
+
+    await runner.run_task(task.task_id, SimpleNamespace(cancel_requested=lambda: False))
+
+    items = await store.list_batch_items("batch-1")
+    assert items[0].status is TaskStatus.SUCCESS
+    batch = await store.get_batch("batch-1")
+    assert batch.status is BatchStatus.SUCCESS
+    assert batch.success_count == 1

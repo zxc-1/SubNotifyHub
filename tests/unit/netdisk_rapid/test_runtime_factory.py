@@ -5,6 +5,8 @@ from types import SimpleNamespace
 import pytest
 from fastapi import FastAPI
 
+from services.netdisk_rapid.options import RapidOptions
+from services.netdisk_rapid.persistent_store import PersistentNetdiskRapidStore
 from services.netdisk_rapid.runtime_factory import NetdiskRapidRuntimeFactory
 
 pytestmark = pytest.mark.asyncio
@@ -20,14 +22,14 @@ async def test_runtime_factory_disabled_does_not_attach_runtime():
     assert not hasattr(app.state, "netdisk_rapid")
 
 
-async def test_runtime_factory_enabled_attaches_singleton_and_shutdown_stops():
+async def test_runtime_factory_enabled_attaches_singleton_and_shutdown_stops(tmp_path):
     app = FastAPI()
     settings = SimpleNamespace(
         NETDISK_RAPID_ENABLED=True,
         NETDISK_RAPID_OPENLIST_BASE_URL="https://openlist.example.test",
         NETDISK_RAPID_OPENLIST_TOKEN="token",
     )
-    factory = NetdiskRapidRuntimeFactory(settings=settings)
+    factory = NetdiskRapidRuntimeFactory(settings=settings, store=PersistentNetdiskRapidStore(tmp_path / "runtime.db"))
 
     runtime = await factory.startup(app)
     again = await factory.startup(app)
@@ -35,6 +37,57 @@ async def test_runtime_factory_enabled_attaches_singleton_and_shutdown_stops():
     assert runtime is again
     assert app.state.netdisk_rapid is runtime
     assert runtime.worker.accepting is True
+    assert runtime.batch_worker is not None
+    assert runtime.batch_worker.accepting is True
+    assert runtime.cleanup_task is not None
 
     await factory.shutdown(app)
     assert runtime.worker.accepting is False
+    assert runtime.batch_worker.accepting is False
+    assert runtime.cleanup_task.done() is True
+
+
+async def test_runtime_factory_default_runner_does_not_leave_submitted_task_pending_when_target_missing(tmp_path):
+    app = FastAPI()
+    settings = SimpleNamespace(
+        NETDISK_RAPID_ENABLED=True,
+        NETDISK_RAPID_OPENLIST_BASE_URL="https://openlist.example.test",
+        NETDISK_RAPID_OPENLIST_TOKEN="token",
+        CLOUD115_COOKIE="",
+    )
+    factory = NetdiskRapidRuntimeFactory(settings=settings, store=PersistentNetdiskRapidStore(tmp_path / "runtime.db"))
+
+    runtime = await factory.startup(app)
+    receipt = await runtime.facade.submit_openlist_path(path="/a.mkv", target_cid="0", target_type="115_normal", options=RapidOptions())
+    await runtime.worker.join()
+
+    task = await runtime.store.get_task(receipt.task_id)
+    assert task.status.value == "failed"
+    assert task.error_code == "TARGET_TRANSPORT_NOT_CONFIGURED"
+
+    await factory.shutdown(app)
+
+
+async def test_runtime_factory_configures_115open_upload_fallback_and_native_probe(tmp_path):
+    app = FastAPI()
+    settings = SimpleNamespace(
+        NETDISK_RAPID_ENABLED=True,
+        NETDISK_RAPID_OPENLIST_BASE_URL="https://openlist.example.test",
+        NETDISK_RAPID_OPENLIST_TOKEN="token",
+        NETDISK_RAPID_UPLOAD_FALLBACK_ENABLED=True,
+        NETDISK_RAPID_UPLOAD_FALLBACK_MAX_BYTES=1024,
+        CLOUD115_COOKIE="cookie",
+        CLOUD115_OPEN_ACCESS_TOKEN="open-access",
+        CLOUD115_OPEN_REFRESH_TOKEN="open-refresh",
+    )
+    factory = NetdiskRapidRuntimeFactory(settings=settings, store=PersistentNetdiskRapidStore(tmp_path / "runtime.db"))
+
+    runtime = await factory.startup(app)
+    runner = runtime.worker.usecase
+    usecase = runner.usecase
+
+    assert runner.target_configured["115_open"] is True
+    assert usecase.uploader.__class__.__name__ == "_RuntimeUploadFallback"
+    assert "115_share" in usecase.native_registry._probes
+
+    await factory.shutdown(app)

@@ -293,6 +293,13 @@ class TransferTaskRecord:
     progress_bytes: int = 0
     total_bytes: int = 0
     run_no: int = 1
+    source_share_id: str | None = None
+    source_password: str | None = field(default=None, repr=False)
+    source_password_required: bool = False
+    allow_hybrid_hash: bool = False
+    hybrid_max_bytes: int = 0
+    allow_upload_fallback: bool = False
+    upload_fallback_max_bytes: int = 0
 
 
 @dataclass(frozen=True)
@@ -335,6 +342,10 @@ class BatchTaskRecord:
     error_message: str | None = None
     recursive: bool = False
     concurrency: int = 2
+    allow_hybrid_hash: bool = False
+    hybrid_max_bytes: int = 0
+    allow_upload_fallback: bool = False
+    upload_fallback_max_bytes: int = 0
 
 
 @dataclass(frozen=True)
@@ -414,6 +425,9 @@ class LinkCacheRecord:
     headers: dict[str, str]
     expires_at: datetime | None = None
     created_at: datetime = field(default_factory=lambda: datetime.now(UTC))
+    url_hash: str | None = None
+    headers_hash: str | None = None
+    host: str | None = None
 
 
 @dataclass(frozen=True)

@@ -24,7 +24,7 @@ from services.netdisk_rapid.models import (
     TransferTaskPatch,
     TransferTaskRecord,
 )
-from services.netdisk_rapid.options import RapidBatchOptions, RapidGlobalOptions, RapidOptions, build_effective_options
+from services.netdisk_rapid.options import EffectiveRapidOptions, RapidBatchOptions, RapidGlobalOptions, RapidOptions, build_effective_options
 
 TargetType = Literal["115_normal", "115_open"]
 
@@ -50,9 +50,10 @@ class NetdiskRapidTaskService:
     _task_seq = count(1)
     _batch_seq = count(1)
 
-    def __init__(self, *, store, worker=None, global_options: RapidGlobalOptions | None = None) -> None:
+    def __init__(self, *, store, worker=None, global_options: RapidGlobalOptions | None = None, batch_worker=None) -> None:
         self.store = store
         self.worker = worker
+        self.batch_worker = batch_worker
         self.global_options = global_options or RapidGlobalOptions()
 
     async def submit_share(
@@ -64,7 +65,7 @@ class NetdiskRapidTaskService:
         target_type: TargetType,
         options: RapidOptions,
     ) -> RapidSubmitReceipt:
-        _effective = build_effective_options(self.global_options, options)
+        effective = build_effective_options(self.global_options, options)
         return await self._create_task(
             source_type="share_url",
             provider="unknown",
@@ -72,10 +73,12 @@ class NetdiskRapidTaskService:
             source_path=raw_url,
             target_cid=target_cid,
             target_type=target_type,
+            source_password=password,
+            effective_options=effective,
         )
 
     async def submit_openlist_path(self, *, path: str, target_cid: str, target_type: TargetType, options: RapidOptions) -> RapidSubmitReceipt:
-        _effective = build_effective_options(self.global_options, options)
+        effective = build_effective_options(self.global_options, options)
         return await self._create_task(
             source_type="openlist_path",
             provider="openlist",
@@ -83,6 +86,7 @@ class NetdiskRapidTaskService:
             source_path=path,
             target_cid=target_cid,
             target_type=target_type,
+            effective_options=effective,
         )
 
     async def submit_openlist_share(
@@ -95,7 +99,7 @@ class NetdiskRapidTaskService:
         target_type: TargetType,
         options: RapidOptions,
     ) -> RapidSubmitReceipt:
-        _effective = build_effective_options(self.global_options, options)
+        effective = build_effective_options(self.global_options, options)
         path = entry_path or share_id
         return await self._create_task(
             source_type="openlist_share",
@@ -104,6 +108,9 @@ class NetdiskRapidTaskService:
             source_path=path,
             target_cid=target_cid,
             target_type=target_type,
+            source_share_id=share_id,
+            source_password=password,
+            effective_options=effective,
         )
 
     async def submit_openlist_directory(
@@ -131,8 +138,14 @@ class NetdiskRapidTaskService:
                 discovered_count=0,
                 recursive=effective.recursive,
                 concurrency=effective.concurrency,
+                allow_hybrid_hash=effective.allow_hybrid_hash,
+                hybrid_max_bytes=effective.hybrid_max_bytes,
+                allow_upload_fallback=effective.allow_upload_fallback,
+                upload_fallback_max_bytes=effective.upload_fallback_max_bytes,
             )
         )
+        if self.batch_worker is not None and hasattr(self.batch_worker, "enqueue_batch"):
+            await self.batch_worker.enqueue_batch(batch_id)
         return RapidBatchSubmitReceipt(batch_id, "batch", "pending", "pending", None, 0, accepted_at)
 
     async def get_task(self, task_id: str) -> RapidTaskView:
@@ -232,7 +245,11 @@ class NetdiskRapidTaskService:
         target_cid: str,
         target_type: TargetType,
         batch_id: str | None = None,
+        source_share_id: str | None = None,
+        source_password: str | None = None,
+        effective_options: EffectiveRapidOptions | None = None,
     ) -> RapidSubmitReceipt:
+        effective_options = effective_options or build_effective_options(self.global_options, RapidOptions())
         accepted_at = _now()
         task_id = f"netdisk-rapid-{next(self._task_seq)}"
         record = TransferTaskRecord(
@@ -250,6 +267,13 @@ class NetdiskRapidTaskService:
             created_at=accepted_at,
             updated_at=accepted_at,
             batch_id=batch_id,
+            source_share_id=source_share_id,
+            source_password=source_password,
+            source_password_required=bool(source_password),
+            allow_hybrid_hash=effective_options.allow_hybrid_hash,
+            hybrid_max_bytes=effective_options.hybrid_max_bytes,
+            allow_upload_fallback=effective_options.allow_upload_fallback,
+            upload_fallback_max_bytes=effective_options.upload_fallback_max_bytes,
         )
         await self.store.create_task(record)
         await self.store.append_attempt(task_id, TransferAttemptRecord(TransferMode.REJECT, phase="submit", run_no=record.run_no))
@@ -286,6 +310,15 @@ class NetdiskRapidTaskService:
             if existing.status is TaskStatus.PENDING:
                 await self._enqueue(existing.task_id)
             return RapidSubmitReceipt(existing.task_id, "task", "pending", existing.created_at)
+        batch = await self._batch_or_raise(batch_id)
+        effective = EffectiveRapidOptions(
+            allow_hybrid_hash=batch.allow_hybrid_hash,
+            hybrid_max_bytes=batch.hybrid_max_bytes,
+            allow_upload_fallback=batch.allow_upload_fallback,
+            upload_fallback_max_bytes=batch.upload_fallback_max_bytes,
+            recursive=batch.recursive,
+            concurrency=batch.concurrency,
+        )
         return await self._create_task(
             source_type="openlist_path",
             provider="openlist",
@@ -294,6 +327,7 @@ class NetdiskRapidTaskService:
             target_cid=target_cid,
             target_type=target_type,
             batch_id=batch_id,
+            effective_options=effective,
         )
 
     async def _find_existing_batch_task(

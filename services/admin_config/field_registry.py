@@ -77,6 +77,8 @@ FIELD_REGISTRY: dict[str, dict[str, AdminConfigField]] = {
     },
     "cloud115": {
         "cookie": _field("CLOUD115_COOKIE", sensitive=True, default="", restart_required=True),
+        "open_access_token": _field("CLOUD115_OPEN_ACCESS_TOKEN", sensitive=True, default="", restart_required=True),
+        "open_refresh_token": _field("CLOUD115_OPEN_REFRESH_TOKEN", sensitive=True, default="", restart_required=True),
         "qr_app": _field("CLOUD115_QR_APP", default="", restart_required=True),
         "dup_mode": _field("CLOUD115_DUP_MODE", default="", restart_required=True),
         "dup_window": _field("CLOUD115_DUP_WINDOW_MINUTES", default=60, restart_required=True),
