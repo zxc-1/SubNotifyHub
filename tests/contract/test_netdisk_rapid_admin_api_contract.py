@@ -111,7 +111,7 @@ def _task(task_id: str, *, status: str) -> RapidTaskView:
     )
 
 
-def _client(*, enabled: bool = True, facade: FakeFacade | None = None) -> TestClient:
+def _client(*, enabled: bool | None = True, facade: FakeFacade | None = None) -> TestClient:
     app = FastAPI()
     app.include_router(router)
 
@@ -119,7 +119,7 @@ def _client(*, enabled: bool = True, facade: FakeFacade | None = None) -> TestCl
         return "admin"
 
     app.dependency_overrides[get_admin_user] = _admin_user
-    app.state.settings = SimpleNamespace(NETDISK_RAPID_ENABLED=enabled)
+    app.state.settings = SimpleNamespace() if enabled is None else SimpleNamespace(NETDISK_RAPID_ENABLED=enabled)
     if facade is not None:
         app.state.netdisk_rapid = SimpleNamespace(facade=facade)
     return TestClient(app)
@@ -146,6 +146,7 @@ def test_admin_registry_exposes_all_netdisk_rapid_fields_in_cloud115_group() -> 
     assert fields["open_refresh_token"].env_key == "CLOUD115_OPEN_REFRESH_TOKEN"
     assert fields["open_refresh_token"].sensitive is True
     assert fields["rapid_openlist_token"].sensitive is True
+    assert fields["rapid_enabled"].default is True
     assert fields["rapid_batch_max_concurrency"].env_key == "NETDISK_RAPID_BATCH_MAX_CONCURRENCY"
     assert fields["rapid_temp_resource_ttl_seconds"].env_key == "NETDISK_RAPID_TEMP_RESOURCE_TTL_SECONDS"
     assert fields["rapid_cleanup_batch_size"].env_key == "NETDISK_RAPID_CLEANUP_BATCH_SIZE"
@@ -167,6 +168,14 @@ def test_disabled_submit_returns_stable_error_but_history_query_works() -> None:
         resp = client.get("/api/netdisk-rapid/tasks?limit=1")
         assert resp.status_code == 200
         assert resp.json()["data"]["items"][0]["task_id"] == "task-1"
+
+
+def test_missing_enabled_setting_uses_default_enabled() -> None:
+    with _client(enabled=None, facade=FakeFacade()) as client:
+        resp = client.post("/api/netdisk-rapid/tasks", json={"source_type": "openlist_path", "path": "/a", "target_cid": "0", "target_type": "115_normal"})
+
+        assert resp.status_code == 202
+        assert resp.json()["data"]["task_id"] == "task-new"
 
 
 def test_submit_and_paginated_list_contract_redacts_sensitive_text() -> None:

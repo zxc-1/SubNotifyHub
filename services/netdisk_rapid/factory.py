@@ -3,7 +3,6 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
-from services.netdisk_rapid.errors import NetdiskRapidError
 from services.netdisk_rapid.upload_fallback import UploadFallbackPolicy
 
 
@@ -20,7 +19,7 @@ class NetdiskRapidRuntimeConfig:
 
 
 def build_runtime_config(settings: Any) -> NetdiskRapidRuntimeConfig:
-    enabled = bool(getattr(settings, "NETDISK_RAPID_ENABLED", False))
+    enabled = bool(getattr(settings, "NETDISK_RAPID_ENABLED", True))
     openlist_base_url = _optional_text(getattr(settings, "NETDISK_RAPID_OPENLIST_BASE_URL", None))
     if openlist_base_url is not None:
         openlist_base_url = openlist_base_url.rstrip("/")
@@ -36,23 +35,7 @@ def build_runtime_config(settings: Any) -> NetdiskRapidRuntimeConfig:
         upload_fallback_max_bytes=max(0, int(getattr(settings, "NETDISK_RAPID_UPLOAD_FALLBACK_MAX_BYTES", 0) or 0)),
         dynamic_openlist_providers=frozenset(_iter_provider_names(getattr(settings, "NETDISK_RAPID_DYNAMIC_OPENLIST_PROVIDERS", []))),
     )
-    validate_runtime_config(config)
     return config
-
-
-def validate_runtime_config(config: NetdiskRapidRuntimeConfig) -> None:
-    if not config.enabled:
-        return
-    missing: list[str] = []
-    if not config.openlist_base_url:
-        missing.append("NETDISK_RAPID_OPENLIST_BASE_URL")
-    if not config.openlist_token:
-        missing.append("NETDISK_RAPID_OPENLIST_TOKEN")
-    if missing:
-        raise NetdiskRapidError(
-            "TARGET_TRANSPORT_NOT_CONFIGURED",
-            "missing required rapid transport settings: " + ", ".join(missing),
-        )
 
 
 def build_upload_policy(config: NetdiskRapidRuntimeConfig) -> UploadFallbackPolicy:

@@ -38,7 +38,7 @@ class Cloud115Settings:
     CLOUD115_DUP_WINDOW_MINUTES: int = Field(default=10, ge=0)
     CLOUD115_DUP_PERSISTENT: bool = False
     CLOUD115_POLL_ON_SUBMIT: bool = True
-    NETDISK_RAPID_ENABLED: bool = False
+    NETDISK_RAPID_ENABLED: bool = True
     NETDISK_RAPID_OPENLIST_BASE_URL: Optional[str] = None
     NETDISK_RAPID_OPENLIST_TOKEN: Optional[str] = None
     NETDISK_RAPID_ALLOW_HYBRID_HASH: bool = False
