@@ -130,6 +130,8 @@ def test_cloud115_is_only_netdisk_rapid_settings_authority() -> None:
     settings = Settings(_env_file=None)  # type: ignore[call-arg]
     for key in (
         "NETDISK_RAPID_ENABLED",
+        "CLOUD115_OPEN_ACCESS_TOKEN",
+        "CLOUD115_OPEN_REFRESH_TOKEN",
         "NETDISK_RAPID_BATCH_MAX_CONCURRENCY",
         "NETDISK_RAPID_TEMP_RESOURCE_TTL_SECONDS",
         "NETDISK_RAPID_CLEANUP_BATCH_SIZE",
@@ -139,6 +141,10 @@ def test_cloud115_is_only_netdisk_rapid_settings_authority() -> None:
 
 def test_admin_registry_exposes_all_netdisk_rapid_fields_in_cloud115_group() -> None:
     fields = FIELD_REGISTRY["cloud115"]
+    assert fields["open_access_token"].env_key == "CLOUD115_OPEN_ACCESS_TOKEN"
+    assert fields["open_access_token"].sensitive is True
+    assert fields["open_refresh_token"].env_key == "CLOUD115_OPEN_REFRESH_TOKEN"
+    assert fields["open_refresh_token"].sensitive is True
     assert fields["rapid_openlist_token"].sensitive is True
     assert fields["rapid_batch_max_concurrency"].env_key == "NETDISK_RAPID_BATCH_MAX_CONCURRENCY"
     assert fields["rapid_temp_resource_ttl_seconds"].env_key == "NETDISK_RAPID_TEMP_RESOURCE_TTL_SECONDS"

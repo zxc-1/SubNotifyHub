@@ -2,21 +2,37 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from typing import Any
 
 from fastapi import FastAPI
 
+from core.http.clients import get_http_client
+from services.netdisk_rapid.batch_coordinator import BatchExpansionWorker, BatchTransferCoordinator
+from services.netdisk_rapid.dynamic_storage import DynamicOpenListStorageManager, OpenListDynamicTemplateRegistry, TempResourceCleanupService
 from services.netdisk_rapid.facade import NetdiskRapidFacade
 from services.netdisk_rapid.factory import build_runtime_config
+from services.netdisk_rapid.material_resolver import RapidMaterialResolver
+from services.netdisk_rapid.models import RangeReader, RapidUploadRequest, RapidUploadResult
+from services.netdisk_rapid.native_probe import NativeProbeRegistry
+from services.netdisk_rapid.native_probes.pan115_share import Pan115ShareNativeProbe
+from services.netdisk_rapid.openlist_adapter import OpenListAdapter
+from services.netdisk_rapid.openlist_client import OpenListHttpApiClient
+from services.netdisk_rapid.openlist_fallback import OpenListFallbackResolver
 from services.netdisk_rapid.options import RapidGlobalOptions
 from services.netdisk_rapid.persistent_store import PersistentNetdiskRapidStore
+from services.netdisk_rapid.proof import ProofBuilder, ProofRangeResolver
+from services.netdisk_rapid.provider_detector import ShareProviderDetector
+from services.netdisk_rapid.range_reader import HttpRangeReader
+from services.netdisk_rapid.same_provider import Pan115ShareReceiveStrategy
+from services.netdisk_rapid.targets.pan115 import Pan115NormalRapidStrategy, Pan115NormalUploadStrategy
+from services.netdisk_rapid.targets.pan115_open import Pan115OpenRapidStrategy, Pan115OpenUploadStrategy
+from services.netdisk_rapid.task_runner import NetdiskRapidTaskRunner
 from services.netdisk_rapid.task_service import NetdiskRapidTaskService
+from services.netdisk_rapid.upload_fallback import DisabledUploadFallback
+from services.netdisk_rapid.upload_uploader import UploadFallbackRequest, UploadFallbackUploader
+from services.netdisk_rapid.usecase import NetdiskRapidUsecase
 from services.netdisk_rapid.worker import NetdiskRapidWorker
-
-
-class _NoopRuntimeUsecase:
-    async def run_task(self, task_id: str, context) -> None:
-        return None
 
 
 @dataclass
@@ -25,14 +41,26 @@ class NetdiskRapidRuntime:
     worker: NetdiskRapidWorker
     task_service: NetdiskRapidTaskService
     facade: NetdiskRapidFacade
+    batch_worker: BatchExpansionWorker | None = None
     cleanup_task: asyncio.Task | None = None
 
     async def shutdown(self) -> None:
-        await self.worker.stop_accepting()
+        if self.batch_worker is not None:
+            await self.batch_worker.stop_accepting()
         if self.cleanup_task is not None:
             self.cleanup_task.cancel()
             await asyncio.gather(self.cleanup_task, return_exceptions=True)
+        if self.batch_worker is not None:
+            await self.batch_worker.drain_or_cancel()
+        await self.worker.stop_accepting()
         await self.worker.drain_or_cancel()
+
+
+@dataclass(frozen=True)
+class _RuntimeComponents:
+    runner: NetdiskRapidTaskRunner
+    openlist_adapter: OpenListAdapter
+    cleanup_service: TempResourceCleanupService
 
 
 class NetdiskRapidRuntimeFactory:
@@ -51,7 +79,9 @@ class NetdiskRapidRuntimeFactory:
             return self._runtime
 
         store = self._store or PersistentNetdiskRapidStore()
-        worker = NetdiskRapidWorker(usecase=self._usecase or _NoopRuntimeUsecase())
+        components = await self._build_runtime_components(store, config)
+        runner = self._usecase or components.runner
+        worker = NetdiskRapidWorker(usecase=runner)
         service = NetdiskRapidTaskService(
             store=store,
             worker=worker,
@@ -63,15 +93,217 @@ class NetdiskRapidRuntimeFactory:
                 batch_max_concurrency=int(getattr(self.settings, "NETDISK_RAPID_BATCH_MAX_CONCURRENCY", 2) or 2),
             ),
         )
-        runtime = NetdiskRapidRuntime(store=store, worker=worker, task_service=service, facade=NetdiskRapidFacade(service))
+        batch_worker = BatchExpansionWorker(
+            coordinator=BatchTransferCoordinator(store=store, task_service=service, openlist_adapter=components.openlist_adapter)
+        )
+        service.batch_worker = batch_worker
+        cleanup_task = asyncio.create_task(
+            _cleanup_loop(
+                components.cleanup_service,
+                interval_seconds=int(getattr(self.settings, "NETDISK_RAPID_CLEANUP_INTERVAL_SECONDS", 300) or 300),
+            ),
+            name="netdisk-rapid-temp-cleanup",
+        )
+        runtime = NetdiskRapidRuntime(
+            store=store,
+            worker=worker,
+            task_service=service,
+            facade=NetdiskRapidFacade(service),
+            batch_worker=batch_worker,
+            cleanup_task=cleanup_task,
+        )
         await worker.start()
+        await batch_worker.start()
         await service.resume_pending_and_interrupted()
         self._runtime = runtime
         app.state.netdisk_rapid = runtime
         return runtime
+
+    async def _build_runtime_components(self, store: PersistentNetdiskRapidStore, config) -> _RuntimeComponents:
+        http_client = await get_http_client()
+        openlist_api = OpenListHttpApiClient(base_url=config.openlist_base_url or "", token=config.openlist_token or "", http_client=http_client)
+        openlist_adapter = OpenListAdapter(
+            base_url=config.openlist_base_url or "",
+            token=config.openlist_token or "",
+            api_client=openlist_api,
+            http_client=http_client,
+        )
+        template_registry = OpenListDynamicTemplateRegistry.from_provider_names(config.dynamic_openlist_providers)
+        dynamic_manager = DynamicOpenListStorageManager(
+            store=store,
+            adapter=openlist_adapter,
+            template_registry=template_registry,
+            ttl_seconds=int(getattr(self.settings, "NETDISK_RAPID_TEMP_RESOURCE_TTL_SECONDS", 3600) or 3600),
+        )
+        fallback = OpenListFallbackResolver(
+            adapter=openlist_adapter,
+            temp_registry=None,
+            template_registry=template_registry,
+            dynamic_manager=dynamic_manager,
+        )
+        cleanup_service = TempResourceCleanupService(
+            store=store,
+            adapter=openlist_adapter,
+            batch_size=int(getattr(self.settings, "NETDISK_RAPID_CLEANUP_BATCH_SIZE", 20) or 20),
+        )
+        proof_builder = ProofBuilder(store=store, resolver=ProofRangeResolver())
+        normal_cookie = str(getattr(self.settings, "CLOUD115_COOKIE", "") or "").strip()
+        normal_configured = bool(normal_cookie)
+        normal_target = (
+            Pan115NormalRapidStrategy(cookie=normal_cookie, http_client=http_client, proof_builder=proof_builder)
+            if normal_configured
+            else _DisabledRapidTarget("115_normal")
+        )
+        open_access_token = str(getattr(self.settings, "CLOUD115_OPEN_ACCESS_TOKEN", "") or "").strip()
+        open_refresh_token = str(getattr(self.settings, "CLOUD115_OPEN_REFRESH_TOKEN", "") or "").strip()
+        open_token_provider = _StaticOpenTokenProvider(open_access_token, open_refresh_token or None)
+        open_configured = bool(open_access_token)
+        open_target = (
+            Pan115OpenRapidStrategy(http_client=http_client, proof_builder=proof_builder, token_provider=open_token_provider)
+            if open_configured
+            else _DisabledRapidTarget("115_open")
+        )
+        targets = {"115_normal": normal_target, "115_open": open_target}
+        upload_targets: dict[str, Any] = {}
+        if normal_configured:
+            upload_targets["115_normal"] = Pan115NormalUploadStrategy(cookie=normal_cookie, http_client=http_client)
+        if open_configured:
+            upload_targets["115_open"] = Pan115OpenUploadStrategy(token_provider=open_token_provider, http_client=http_client)
+        uploader = _RuntimeUploadFallback(upload_targets) if config.upload_fallback_enabled else DisabledUploadFallback()
+        native_probes = {
+            "115_share": Pan115ShareNativeProbe(
+                client=_RuntimePan115ShareInspectClient(cookie=normal_cookie),
+                reader_factory=lambda url, headers: HttpRangeReader(url, headers, client=http_client),
+            )
+        }
+        usecase = NetdiskRapidUsecase(
+            ShareProviderDetector(),
+            NativeProbeRegistry(native_probes),
+            Pan115ShareReceiveStrategy(cookie=normal_cookie, http_client=http_client if normal_configured else None),
+            fallback,
+            openlist_adapter,
+            RapidMaterialResolver(allow_hybrid_hash=config.allow_hybrid_hash, hybrid_max_bytes=config.hybrid_max_bytes),
+            targets,
+            store=store,
+            uploader=uploader,
+        )
+        return _RuntimeComponents(
+            runner=NetdiskRapidTaskRunner(
+                store=store,
+                usecase=usecase,
+                target_configured={"115_normal": normal_configured, "115_open": open_configured},
+            ),
+            openlist_adapter=openlist_adapter,
+            cleanup_service=cleanup_service,
+        )
 
     async def shutdown(self, app: FastAPI) -> None:
         runtime = self._runtime or getattr(app.state, "netdisk_rapid", None)
         if runtime is None:
             return
         await runtime.shutdown()
+
+
+class _DisabledRapidTarget:
+    def __init__(self, target_type: str) -> None:
+        self.target_type = target_type
+
+    async def rapid_upload(self, request: RapidUploadRequest, range_reader: RangeReader | None) -> RapidUploadResult:
+        return RapidUploadResult(
+            False,
+            None,
+            None,
+            False,
+            "TARGET_TRANSPORT_NOT_CONFIGURED",
+            f"target transport is not configured: {self.target_type}",
+        )
+
+
+class _StaticOpenTokenProvider:
+    def __init__(self, access_token: str, refresh_token: str | None) -> None:
+        self._access_token = access_token
+        self._refresh_token = refresh_token
+
+    async def get_access_token(self) -> str:
+        return self._access_token
+
+    async def refresh_access_token(self) -> str:
+        return self._access_token
+
+
+class _RuntimeUploadFallback:
+    def __init__(self, target_strategies: dict[str, Any]) -> None:
+        self._target_strategies = dict(target_strategies)
+        self._uploader = UploadFallbackUploader()
+
+    async def upload(
+        self,
+        source_identity: str,
+        reader: RangeReader | None,
+        target_cid: str,
+        *,
+        file_name: str | None = None,
+        file_size: int | None = None,
+        target_type: str | None = None,
+    ) -> RapidUploadResult:
+        if not file_name or file_size is None:
+            return RapidUploadResult(False, None, None, False, "UPLOAD_FALLBACK_METADATA_MISSING", "upload fallback metadata is missing")
+        strategy = self._target_strategies.get(str(target_type or ""))
+        if strategy is None:
+            return RapidUploadResult(False, None, None, False, "TARGET_TRANSPORT_NOT_CONFIGURED", f"target upload is not configured: {target_type}")
+        request = UploadFallbackRequest(source_identity=source_identity, file_name=file_name, file_size=max(0, int(file_size)), target_cid=target_cid)
+        return await self._uploader.upload(request, reader, strategy)
+
+
+class _RuntimePan115ShareInspectClient:
+    def __init__(self, *, cookie: str) -> None:
+        self.cookie = cookie
+
+    async def inspect_first_file(self, share_id: str, receive_code: str | None) -> dict[str, object]:
+        from integrations.share115 import Share115Client
+        from integrations.share115.share115_extract import extract_share_files
+
+        async with Share115Client(cookie=self.cookie) as client:
+            payload = await client.snap(share_code=share_id, receive_code=receive_code, cid=0, offset=0, limit=1)
+        files = extract_share_files(payload)
+        first = next((item for item in files if not item.is_dir), files[0] if files else None)
+        if first is None:
+            raise RuntimeError("115 share has no selectable file")
+        raw = _first_raw_file(payload)
+        return {
+            "share_code": share_id,
+            "receive_code": receive_code,
+            "file_id": first.file_id,
+            "name": first.name,
+            "size": first.size,
+            "sha1": _pick_raw(raw, "sha1", "sha", "sha"),
+            "download_url": _pick_raw(raw, "download_url", "url", "dlink"),
+            "headers": {},
+        }
+
+
+def _first_raw_file(payload: dict[str, Any]) -> dict[str, Any]:
+    data = payload.get("data") if isinstance(payload, dict) else None
+    root = data if isinstance(data, dict) else payload
+    items = root.get("list") or root.get("filelist") or root.get("files") or root.get("items") or []
+    if isinstance(items, list):
+        for item in items:
+            if isinstance(item, dict):
+                return item
+    return {}
+
+
+def _pick_raw(payload: dict[str, Any], *names: str) -> str:
+    for name in names:
+        value = payload.get(name)
+        text = str(value or "").strip()
+        if text:
+            return text
+    return ""
+
+
+async def _cleanup_loop(cleanup_service: TempResourceCleanupService, *, interval_seconds: int) -> None:
+    interval = max(60, int(interval_seconds or 300))
+    while True:
+        await cleanup_service.run_once(datetime.now(UTC))
+        await asyncio.sleep(interval)

@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+import hashlib
+import json
 from dataclasses import replace
 from datetime import UTC, datetime
+from urllib.parse import urlparse
 
 from services.netdisk_rapid.models import (
     BatchItemRecord,
@@ -71,7 +74,14 @@ class InMemoryNetdiskRapidStore:
         return self._proofs.get((full_sha1.upper(), size, sign_check))
 
     def save_link(self, source_identity: str, url: str, headers: dict[str, str]) -> None:
-        self._links[source_identity] = {"url": url, "headers": dict(headers)}
+        record = _sanitize_link_record(LinkCacheRecord(source_identity, url, dict(headers)))
+        self._links[source_identity] = {
+            "url": record.url,
+            "headers": dict(record.headers),
+            "url_hash": record.url_hash,
+            "headers_hash": record.headers_hash,
+            "host": record.host,
+        }
 
     def get_link(self, source_identity: str) -> dict[str, object] | None:
         return self._links.get(source_identity)
@@ -209,8 +219,9 @@ class AsyncInMemoryNetdiskRapidStore:
         return self._proofs.get(_normalize_proof_key(key))
 
     async def save_link_record(self, record: LinkCacheRecord) -> LinkCacheRecord:
-        self._links[record.source_identity] = record
-        return record
+        sanitized = _sanitize_link_record(record)
+        self._links[record.source_identity] = sanitized
+        return sanitized
 
     async def get_link_record(self, source_identity: str) -> LinkCacheRecord | None:
         return self._links.get(source_identity)
@@ -397,3 +408,26 @@ def _batch_item_key(batch_id: str, source_identity: str, target_type: str, targe
 
 def _normalize_proof_key(key: ProofCacheKey) -> ProofCacheKey:
     return ProofCacheKey(key.full_sha1.upper(), key.size, key.sign_check)
+
+
+def _sanitize_link_record(record: LinkCacheRecord) -> LinkCacheRecord:
+    raw_headers = dict(record.headers or {})
+    return replace(
+        record,
+        url="[REDACTED_URL]" if record.url else "",
+        headers={},
+        url_hash=record.url_hash or _sha256_text(record.url),
+        headers_hash=record.headers_hash or _sha256_text(json.dumps(raw_headers, ensure_ascii=False, sort_keys=True)),
+        host=record.host or _safe_host(record.url),
+    )
+
+
+def _sha256_text(value: str) -> str:
+    return hashlib.sha256(value.encode("utf-8")).hexdigest()
+
+
+def _safe_host(url: str) -> str | None:
+    try:
+        return urlparse(url).hostname
+    except ValueError:
+        return None

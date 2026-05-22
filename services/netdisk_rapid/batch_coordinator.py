@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from datetime import UTC, datetime
 from typing import Any
 
@@ -14,6 +15,7 @@ from services.netdisk_rapid.models import (
     TaskStatus,
 )
 from services.netdisk_rapid.openlist_client import OpenListPage
+from services.netdisk_rapid.sanitization import redact_sensitive_text
 
 
 class BatchTransferCoordinator:
@@ -165,4 +167,57 @@ class BatchTransferCoordinator:
         raise TypeError(f"unsupported OpenList directory item: {type(item)!r}")
 
 
-__all__ = ["BatchTransferCoordinator"]
+class BatchExpansionWorker:
+    def __init__(self, *, coordinator: BatchTransferCoordinator) -> None:
+        self.coordinator = coordinator
+        self.last_errors: dict[str, str] = {}
+        self._queue: asyncio.Queue[str] = asyncio.Queue()
+        self._runner: asyncio.Task | None = None
+        self._accepting = True
+
+    @property
+    def accepting(self) -> bool:
+        return self._accepting
+
+    async def start(self) -> None:
+        if self._runner is None or self._runner.done():
+            self._accepting = True
+            self._runner = asyncio.create_task(self._run(), name="netdisk-rapid-batch-expansion")
+
+    async def enqueue_batch(self, batch_id: str) -> None:
+        if not self._accepting:
+            raise RuntimeError("netdisk rapid batch worker is not accepting batches")
+        await self.start()
+        await self._queue.put(batch_id)
+
+    async def join(self) -> None:
+        await self._queue.join()
+
+    async def stop_accepting(self) -> None:
+        self._accepting = False
+
+    async def drain_or_cancel(self, *, timeout: float = 5.0) -> None:
+        self._accepting = False
+        if self._runner is None:
+            return
+        try:
+            await asyncio.wait_for(self._queue.join(), timeout=timeout)
+        except asyncio.TimeoutError:
+            self._runner.cancel()
+            await asyncio.gather(self._runner, return_exceptions=True)
+        if self._queue.empty():
+            self._runner.cancel()
+            await asyncio.gather(self._runner, return_exceptions=True)
+
+    async def _run(self) -> None:
+        while True:
+            batch_id = await self._queue.get()
+            try:
+                await self.coordinator.start(batch_id)
+            except (KeyError, NetdiskRapidError, RuntimeError, TypeError, ValueError) as exc:
+                self.last_errors[batch_id] = redact_sensitive_text(exc)
+            finally:
+                self._queue.task_done()
+
+
+__all__ = ["BatchTransferCoordinator", "BatchExpansionWorker"]

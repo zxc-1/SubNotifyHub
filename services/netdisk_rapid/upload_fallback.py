@@ -16,10 +16,28 @@ class UploadFallbackPolicy:
 
 
 class UploadFallback(Protocol):
-    async def upload(self, source_identity: str, reader: RangeReader | None, target_cid: str) -> RapidUploadResult:
+    async def upload(
+        self,
+        source_identity: str,
+        reader: RangeReader | None,
+        target_cid: str,
+        *,
+        file_name: str | None = None,
+        file_size: int | None = None,
+        target_type: str | None = None,
+    ) -> RapidUploadResult:
         """Upload source bytes when rapid transfer misses and policy allows it."""
 
 
 class DisabledUploadFallback:
-    async def upload(self, source_identity: str, reader: RangeReader | None, target_cid: str) -> RapidUploadResult:
+    async def upload(
+        self,
+        source_identity: str,
+        reader: RangeReader | None,
+        target_cid: str,
+        *,
+        file_name: str | None = None,
+        file_size: int | None = None,
+        target_type: str | None = None,
+    ) -> RapidUploadResult:
         return RapidUploadResult(False, None, None, False, "UPLOAD_FALLBACK_DISABLED", "rapid_then_upload is disabled")

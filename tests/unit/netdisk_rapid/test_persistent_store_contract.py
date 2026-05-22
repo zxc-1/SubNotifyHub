@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import sqlite3
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -143,7 +144,12 @@ async def test_material_proof_link_and_temp_resource_contract(store):
 
     await store.save_link_record(LinkCacheRecord("source-1", "https://download.example/a?token=secret", {"Authorization": "Bearer x"}))
     link = await store.get_link_record("source-1")
-    assert link.url.startswith("https://download.example")
+    assert link.url == "[REDACTED_URL]"
+    assert link.headers == {}
+    assert link.url_hash
+    assert link.headers_hash
+    assert "token=secret" not in repr(link)
+    assert "Bearer x" not in repr(link)
 
     resource = TemporaryResourceRecord(
         "tmp-1",
@@ -177,3 +183,43 @@ async def test_persistent_store_reopens_existing_records(tmp_path):
 
     reopened = PersistentNetdiskRapidStore(db_path)
     assert (await reopened.get_task("persisted")).task_id == "persisted"
+
+
+async def test_persistent_link_cache_does_not_write_signed_url_or_headers_plaintext(tmp_path):
+    db_path = tmp_path / "runtime.db"
+    store = PersistentNetdiskRapidStore(db_path)
+
+    await store.save_link_record(LinkCacheRecord("source-1", "https://download.example/a?token=secret", {"Authorization": "Bearer x"}))
+
+    with sqlite3.connect(db_path) as conn:
+        payload = conn.execute("SELECT payload FROM netdisk_rapid_kv WHERE kind = 'link' AND key = 'source-1'").fetchone()[0]
+    assert "https://download.example/a?token=secret" not in payload
+    assert "token=secret" not in payload
+    assert "Authorization" not in payload
+    assert "Bearer x" not in payload
+
+
+async def test_persistent_task_does_not_write_share_password_plaintext(tmp_path):
+    db_path = tmp_path / "runtime.db"
+    store = PersistentNetdiskRapidStore(db_path)
+
+    await store.create_task(
+        make_task("secret-task").__class__(
+            **{
+                **make_task("secret-task").__dict__,
+                "source_password": "secret-pass",
+                "source_password_required": True,
+            }
+        )
+    )
+
+    in_process = await store.get_task("secret-task")
+    assert in_process.source_password == "secret-pass"
+    with sqlite3.connect(db_path) as conn:
+        payload = conn.execute("SELECT payload FROM netdisk_rapid_kv WHERE kind = 'task' AND key = 'secret-task'").fetchone()[0]
+    assert "secret-pass" not in payload
+
+    reopened = PersistentNetdiskRapidStore(db_path)
+    restored = await reopened.get_task("secret-task")
+    assert restored.source_password is None
+    assert restored.source_password_required is True

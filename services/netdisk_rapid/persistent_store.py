@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 from contextlib import asynccontextmanager
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from datetime import UTC, datetime
 from enum import Enum
 from pathlib import Path
@@ -57,12 +57,22 @@ class PersistentNetdiskRapidStore(AsyncInMemoryNetdiskRapidStore):
 
     async def create_task(self, record: TransferTaskRecord) -> TransferTaskRecord:
         stored = await super().create_task(record)
-        await self._put("task", record.task_id, stored)
+        await self._put("task", record.task_id, _task_without_plain_secret(stored))
         return stored
 
     async def get_task(self, task_id: str) -> TransferTaskRecord | None:
         row = await self._get("task", task_id)
-        return _decode_task(row) if row is not None else None
+        if row is None:
+            return None
+        decoded = _decode_task(row)
+        in_memory = self._tasks.get(task_id)
+        if in_memory is not None and in_memory.source_password is not None:
+            decoded = replace(
+                decoded,
+                source_password=in_memory.source_password,
+                source_password_required=in_memory.source_password_required or decoded.source_password_required,
+            )
+        return decoded
 
     async def update_task(self, task_id: str, patch: TransferTaskPatch) -> TransferTaskRecord:
         current = await self.get_task(task_id)
@@ -70,7 +80,7 @@ class PersistentNetdiskRapidStore(AsyncInMemoryNetdiskRapidStore):
             raise KeyError(task_id)
         self._tasks[task_id] = current
         updated = await super().update_task(task_id, patch)
-        await self._put("task", task_id, updated)
+        await self._put("task", task_id, _task_without_plain_secret(updated))
         return updated
 
     async def list_tasks(self, *, limit: int, cursor: str | None, status: str | None) -> tuple[tuple[TransferTaskRecord, ...], str | None]:
@@ -176,9 +186,9 @@ class PersistentNetdiskRapidStore(AsyncInMemoryNetdiskRapidStore):
         return None if payload is None else str(payload.get("sign_val") or "")
 
     async def save_link_record(self, record: LinkCacheRecord) -> LinkCacheRecord:
-        await super().save_link_record(record)
-        await self._put("link", record.source_identity, record)
-        return record
+        stored = await super().save_link_record(record)
+        await self._put("link", stored.source_identity, stored)
+        return stored
 
     async def get_link_record(self, source_identity: str) -> LinkCacheRecord | None:
         payload = await self._get("link", source_identity)
@@ -372,13 +382,17 @@ def _decode_material(payload: dict[str, Any]) -> MaterialCacheRecord:
 
 def _decode_link(payload: dict[str, Any]) -> LinkCacheRecord:
     expires_at = payload.get("expires_at")
-    return LinkCacheRecord(
+    record = LinkCacheRecord(
         payload["source_identity"],
-        payload["url"],
-        dict(payload["headers"]),
+        str(payload.get("url") or ""),
+        dict(payload.get("headers") or {}),
         _dt(expires_at) if expires_at else None,
         _dt(payload["created_at"]),
+        payload.get("url_hash"),
+        payload.get("headers_hash"),
+        payload.get("host"),
     )
+    return __import__("services.netdisk_rapid.task_store", fromlist=["_sanitize_link_record"])._sanitize_link_record(record)
 
 
 def _decode_temp(payload: dict[str, Any]) -> TemporaryResourceRecord:
@@ -393,6 +407,12 @@ def _decode_owner(payload: dict[str, Any]) -> TempResourceOwnerRecord:
     for key in ("lease_expires_at", "created_at", "updated_at"):
         data[key] = _dt(data[key])
     return TempResourceOwnerRecord(**data)
+
+
+def _task_without_plain_secret(record: TransferTaskRecord) -> TransferTaskRecord:
+    if record.source_password is None:
+        return record
+    return replace(record, source_password=None, source_password_required=True)
 
 
 def _material_key_text(key: MaterialCacheKey) -> str:

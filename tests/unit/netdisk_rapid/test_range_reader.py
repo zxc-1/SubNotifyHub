@@ -71,3 +71,43 @@ async def test_preflight_uses_strict_reader_result() -> None:
 
     assert result.ok is True
     assert result.range_supported is True
+
+
+class RaisingClient:
+    def __init__(self) -> None:
+        self.requests = []
+
+    def get(self, url: str, headers: dict[str, str] | None = None):
+        self.requests.append((url, headers or {}))
+        raise AssertionError("unsafe URL must be rejected before HTTP request")
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "file:///etc/passwd",
+        "http://127.0.0.1/file",
+        "http://[::1]/file",
+        "http://169.254.169.254/latest/meta-data",
+        "http://localhost/file",
+    ],
+)
+async def test_http_range_reader_blocks_unsafe_source_urls_before_request(url: str) -> None:
+    client = RaisingClient()
+    reader = HttpRangeReader(url, {}, client=client)
+
+    with pytest.raises(NetdiskRapidError) as exc_info:
+        await reader.read_range(0, 1)
+
+    assert exc_info.value.code == "SOURCE_URL_BLOCKED"
+    assert client.requests == []
+
+
+async def test_http_range_reader_blocks_unsafe_redirect_location() -> None:
+    response = FakeResponse(302, b"", {"Location": "http://127.0.0.1/private"})
+    reader = HttpRangeReader("https://download.example/file", {}, client=FakeClient(response))
+
+    with pytest.raises(NetdiskRapidError) as exc_info:
+        await reader.read_range(0, 1)
+
+    assert exc_info.value.code == "SOURCE_URL_BLOCKED"

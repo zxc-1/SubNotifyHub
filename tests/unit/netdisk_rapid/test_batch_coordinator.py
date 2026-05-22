@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import pytest
 
+from services.netdisk_rapid.batch_coordinator import BatchExpansionWorker
 from services.netdisk_rapid.models import BatchExpansionStatus, BatchStatus, HashBundle, SourceCapability, SourceObject, TaskStatus
 from services.netdisk_rapid.openlist_client import OpenListPage
 from services.netdisk_rapid.options import RapidBatchOptions, RapidGlobalOptions
@@ -121,3 +122,28 @@ async def test_batch_coordinator_sets_partial_success_aggregate() -> None:
     assert batch.success_count == 1
     assert batch.failed_count == 1
     assert batch.skipped_count == 1
+
+
+async def test_batch_expansion_worker_runs_submitted_directory_in_background() -> None:
+    store = AsyncInMemoryNetdiskRapidStore()
+    worker = RecordingWorker()
+    service = NetdiskRapidTaskService(store=store, worker=worker, global_options=RapidGlobalOptions(batch_max_concurrency=2))
+    coordinator = __import__("services.netdisk_rapid.batch_coordinator", fromlist=["BatchTransferCoordinator"]).BatchTransferCoordinator(
+        store=store,
+        task_service=service,
+        openlist_adapter=FakePagedAdapter(),
+        default_per_page=2,
+    )
+    batch_worker = BatchExpansionWorker(coordinator=coordinator)
+    service.batch_worker = batch_worker
+
+    await batch_worker.start()
+    receipt = await service.submit_openlist_directory(path="/movies", target_cid="0", target_type="115_normal", options=RapidBatchOptions())
+    await batch_worker.join()
+    await batch_worker.drain_or_cancel()
+
+    batch = await store.get_batch(receipt.batch_id)
+    items = await store.list_batch_items(receipt.batch_id)
+    assert batch.expansion_status is BatchExpansionStatus.COMPLETED
+    assert [item.source_path for item in items] == ["/movies/a.mkv", "/movies/sub", "/movies/b.mkv"]
+    assert worker.enqueued

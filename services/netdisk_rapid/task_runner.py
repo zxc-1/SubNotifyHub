@@ -1,0 +1,231 @@
+from __future__ import annotations
+
+from dataclasses import replace
+from typing import Any
+
+from services.netdisk_rapid.async_utils import maybe_await
+from services.netdisk_rapid.errors import NetdiskRapidError
+from services.netdisk_rapid.models import (
+    BatchItemRecord,
+    MaterialMode,
+    OpenListInput,
+    ShareInput,
+    SourceStage,
+    TaskStatus,
+    TransferAttemptRecord,
+    TransferMode,
+    TransferTaskPatch,
+    TransferTaskRecord,
+)
+from services.netdisk_rapid.options import EffectiveRapidOptions
+from services.netdisk_rapid.sanitization import redact_sensitive_text
+from services.netdisk_rapid.usecase import TransferUsecaseResult
+
+_RUNNING_START_STATUS = {
+    "share_url": TaskStatus.DETECTING,
+    "openlist_path": TaskStatus.RESOLVING_OPENLIST,
+    "openlist_share": TaskStatus.RESOLVING_OPENLIST,
+    "dynamic_share": TaskStatus.RESOLVING_OPENLIST,
+}
+
+
+class NetdiskRapidTaskRunner:
+    """Execute one persisted runtime task and update the same task record.
+
+    The older ``NetdiskRapidUsecase`` still saves its own internal audit rows for
+    direct unit usage. Runtime execution treats those rows as implementation
+    detail and maps the returned result back to the externally visible task_id.
+    """
+
+    def __init__(self, *, store, usecase: Any, target_configured: dict[str, bool] | None = None) -> None:
+        self.store = store
+        self.usecase = usecase
+        self.target_configured = dict(target_configured or {})
+
+    async def run_task(self, task_id: str, context: Any) -> None:
+        record = await maybe_await(self.store.get_task(task_id))
+        if record is None:
+            return
+        if self._cancel_requested(context):
+            await self._cancel(record)
+            return
+        if not self.target_configured.get(record.target_type, True):
+            await self._fail(record, "TARGET_TRANSPORT_NOT_CONFIGURED", f"target transport is not configured: {record.target_type}")
+            return
+
+        current = await maybe_await(
+            self.store.update_task(
+                task_id,
+                TransferTaskPatch(status=_RUNNING_START_STATUS.get(record.source_type, TaskStatus.RESOLVING_OPENLIST), error_code=None, error_message=None),
+            )
+        )
+        try:
+            result = await self._execute(current)
+        except NetdiskRapidError as exc:
+            await self._fail(current, exc.code, exc.message)
+            return
+        except (OSError, RuntimeError, TypeError, ValueError) as exc:
+            await self._fail(current, "NETDISK_RAPID_TASK_FAILED", redact_sensitive_text(exc))
+            return
+
+        for attempt in result.attempts:
+            await maybe_await(self.store.append_attempt(task_id, replace(attempt, run_no=current.run_no)))
+
+        if self._cancel_requested(context):
+            await self._cancel(current)
+            return
+        updated = await maybe_await(self.store.update_task(task_id, self._patch_from_result(result)))
+        await self._sync_batch_child(updated)
+
+    async def _execute(self, record: TransferTaskRecord) -> TransferUsecaseResult:
+        if record.source_type == "share_url":
+            return await maybe_await(
+                self.usecase.transfer_share(
+                    ShareInput(record.source_path, record.source_password),
+                    target_cid=record.target_cid,
+                    target_type=record.target_type,
+                    options=self._options_from_record(record),
+                )
+            )
+        if record.source_type == "openlist_path" or record.source_type == "dynamic_share":
+            return await maybe_await(
+                self.usecase.transfer_openlist(
+                    OpenListInput("path", record.source_path, None, None, None),
+                    target_cid=record.target_cid,
+                    target_type=record.target_type,
+                    options=self._options_from_record(record),
+                )
+            )
+        if record.source_type == "openlist_share":
+            share_id = record.source_share_id or record.source_identity
+            return await maybe_await(
+                self.usecase.transfer_openlist(
+                    OpenListInput("share", record.source_path, share_id, record.source_password, None),
+                    target_cid=record.target_cid,
+                    target_type=record.target_type,
+                    options=self._options_from_record(record),
+                )
+            )
+        raise NetdiskRapidError("SOURCE_TYPE_UNSUPPORTED", f"unsupported source_type: {record.source_type}")
+
+    def _options_from_record(self, record: TransferTaskRecord) -> EffectiveRapidOptions:
+        return EffectiveRapidOptions(
+            allow_hybrid_hash=record.allow_hybrid_hash,
+            hybrid_max_bytes=record.hybrid_max_bytes,
+            allow_upload_fallback=record.allow_upload_fallback,
+            upload_fallback_max_bytes=record.upload_fallback_max_bytes,
+        )
+
+    def _patch_from_result(self, result: TransferUsecaseResult) -> TransferTaskPatch:
+        material_mode, source_stage = self._result_modes(result)
+        return TransferTaskPatch(
+            status=TaskStatus.SUCCESS if result.success else TaskStatus.FAILED,
+            transfer_mode=result.transfer_mode,
+            material_mode=material_mode,
+            source_stage=source_stage,
+            error_code=None if result.success else result.error_code,
+            error_message=None if result.success else result.error_message,
+        )
+
+    def _result_modes(self, result: TransferUsecaseResult) -> tuple[MaterialMode, SourceStage]:
+        for attempt in reversed(result.attempts):
+            if attempt.material_mode is not MaterialMode.REJECT or attempt.source_stage is not SourceStage.NONE:
+                return attempt.material_mode, attempt.source_stage
+        if result.transfer_mode is TransferMode.SAME_PROVIDER_RECEIVE:
+            return MaterialMode.REJECT, SourceStage.NATIVE
+        return MaterialMode.REJECT, SourceStage.NONE
+
+    async def _fail(self, record: TransferTaskRecord, code: str, message: str) -> None:
+        sanitized = redact_sensitive_text(message)
+        await maybe_await(
+            self.store.append_attempt(
+                record.task_id,
+                TransferAttemptRecord(TransferMode.REJECT, code, sanitized, phase="target_rapid", run_no=record.run_no),
+            )
+        )
+        updated = await maybe_await(
+            self.store.update_task(
+                record.task_id,
+                TransferTaskPatch(
+                    status=TaskStatus.FAILED,
+                    transfer_mode=TransferMode.REJECT,
+                    material_mode=MaterialMode.REJECT,
+                    source_stage=SourceStage.NONE,
+                    error_code=code,
+                    error_message=sanitized,
+                ),
+            )
+        )
+        await self._sync_batch_child(updated)
+
+    async def _cancel(self, record: TransferTaskRecord) -> None:
+        await maybe_await(self.store.append_attempt(record.task_id, TransferAttemptRecord(TransferMode.REJECT, phase="cancel", run_no=record.run_no)))
+        updated = await maybe_await(self.store.update_task(record.task_id, TransferTaskPatch(status=TaskStatus.CANCELLED)))
+        await self._sync_batch_child(updated)
+
+    async def _sync_batch_child(self, record: TransferTaskRecord) -> None:
+        if not record.batch_id or not hasattr(self.store, "list_batch_items") or not hasattr(self.store, "upsert_batch_item"):
+            return
+        for item in await maybe_await(self.store.list_batch_items(record.batch_id)):
+            if item.task_id != record.task_id:
+                continue
+            await maybe_await(
+                self.store.upsert_batch_item(
+                    BatchItemRecord(
+                        item.batch_id,
+                        item.source_identity,
+                        item.target_type,
+                        item.target_cid,
+                        item.source_path,
+                        record.status,
+                        item.created_at,
+                        record.updated_at,
+                        task_id=item.task_id,
+                        size=item.size,
+                        error_code=record.error_code,
+                        error_message=record.error_message,
+                    )
+                )
+            )
+            break
+        if hasattr(self.store, "recompute_batch_counters"):
+            await maybe_await(self.store.recompute_batch_counters(record.batch_id))
+        await self._recompute_batch_status(record.batch_id)
+
+    async def _recompute_batch_status(self, batch_id: str) -> None:
+        if not hasattr(self.store, "list_batch_items") or not hasattr(self.store, "update_batch"):
+            return
+        items = await maybe_await(self.store.list_batch_items(batch_id))
+        if not items:
+            return
+        statuses = {item.status for item in items}
+        nonterminal = {
+            TaskStatus.PENDING,
+            TaskStatus.DETECTING,
+            TaskStatus.PROBING_NATIVE,
+            TaskStatus.RECEIVING,
+            TaskStatus.RESOLVING_OPENLIST,
+            TaskStatus.PREFLIGHTING,
+            TaskStatus.HASHING,
+            TaskStatus.RAPIDING,
+            TaskStatus.UPLOADING,
+            TaskStatus.CANCEL_REQUESTED,
+            TaskStatus.CLEANING,
+        }
+        from services.netdisk_rapid.models import BatchStatus, BatchTaskPatch
+
+        if statuses & nonterminal:
+            status = BatchStatus.RUNNING
+        elif statuses <= {TaskStatus.SUCCESS}:
+            status = BatchStatus.SUCCESS
+        elif statuses <= {TaskStatus.CANCELLED}:
+            status = BatchStatus.CANCELLED
+        elif TaskStatus.SUCCESS in statuses:
+            status = BatchStatus.PARTIAL_SUCCESS
+        else:
+            status = BatchStatus.FAILED
+        await maybe_await(self.store.update_batch(batch_id, BatchTaskPatch(status=status)))
+
+    def _cancel_requested(self, context: Any) -> bool:
+        checker = getattr(context, "cancel_requested", None)
+        return bool(callable(checker) and checker())
