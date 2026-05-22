@@ -29,6 +29,7 @@ from services.netdisk_rapid.targets.pan115 import Pan115NormalRapidStrategy, Pan
 from services.netdisk_rapid.targets.pan115_open import Pan115OpenRapidStrategy, Pan115OpenUploadStrategy
 from services.netdisk_rapid.task_runner import NetdiskRapidTaskRunner
 from services.netdisk_rapid.task_service import NetdiskRapidTaskService
+from services.netdisk_rapid.task_store import AsyncInMemoryNetdiskRapidStore
 from services.netdisk_rapid.upload_fallback import DisabledUploadFallback
 from services.netdisk_rapid.upload_uploader import UploadFallbackRequest, UploadFallbackUploader
 from services.netdisk_rapid.usecase import NetdiskRapidUsecase
@@ -37,7 +38,7 @@ from services.netdisk_rapid.worker import NetdiskRapidWorker
 
 @dataclass
 class NetdiskRapidRuntime:
-    store: PersistentNetdiskRapidStore
+    store: Any
     worker: NetdiskRapidWorker
     task_service: NetdiskRapidTaskService
     facade: NetdiskRapidFacade
@@ -64,7 +65,7 @@ class _RuntimeComponents:
 
 
 class NetdiskRapidRuntimeFactory:
-    def __init__(self, *, settings: Any, store: PersistentNetdiskRapidStore | None = None, usecase: Any | None = None) -> None:
+    def __init__(self, *, settings: Any, store: Any | None = None, usecase: Any | None = None) -> None:
         self.settings = settings
         self._store = store
         self._usecase = usecase
@@ -78,7 +79,8 @@ class NetdiskRapidRuntimeFactory:
             app.state.netdisk_rapid = self._runtime
             return self._runtime
 
-        store = self._store or PersistentNetdiskRapidStore()
+        persistent_runtime = self._store is not None or _has_any_runtime_transport(self.settings, config)
+        store = self._store or (PersistentNetdiskRapidStore() if persistent_runtime else AsyncInMemoryNetdiskRapidStore())
         components = await self._build_runtime_components(store, config)
         runner = self._usecase or components.runner
         worker = NetdiskRapidWorker(usecase=runner)
@@ -97,12 +99,16 @@ class NetdiskRapidRuntimeFactory:
             coordinator=BatchTransferCoordinator(store=store, task_service=service, openlist_adapter=components.openlist_adapter)
         )
         service.batch_worker = batch_worker
-        cleanup_task = asyncio.create_task(
-            _cleanup_loop(
-                components.cleanup_service,
-                interval_seconds=int(getattr(self.settings, "NETDISK_RAPID_CLEANUP_INTERVAL_SECONDS", 300) or 300),
-            ),
-            name="netdisk-rapid-temp-cleanup",
+        cleanup_task = (
+            asyncio.create_task(
+                _cleanup_loop(
+                    components.cleanup_service,
+                    interval_seconds=int(getattr(self.settings, "NETDISK_RAPID_CLEANUP_INTERVAL_SECONDS", 300) or 300),
+                ),
+                name="netdisk-rapid-temp-cleanup",
+            )
+            if persistent_runtime
+            else None
         )
         runtime = NetdiskRapidRuntime(
             store=store,
@@ -114,12 +120,13 @@ class NetdiskRapidRuntimeFactory:
         )
         await worker.start()
         await batch_worker.start()
-        await service.resume_pending_and_interrupted()
+        if persistent_runtime:
+            await service.resume_pending_and_interrupted()
         self._runtime = runtime
         app.state.netdisk_rapid = runtime
         return runtime
 
-    async def _build_runtime_components(self, store: PersistentNetdiskRapidStore, config) -> _RuntimeComponents:
+    async def _build_runtime_components(self, store: Any, config) -> _RuntimeComponents:
         http_client = await get_http_client()
         openlist_api = OpenListHttpApiClient(base_url=config.openlist_base_url or "", token=config.openlist_token or "", http_client=http_client)
         openlist_adapter = OpenListAdapter(
@@ -202,6 +209,13 @@ class NetdiskRapidRuntimeFactory:
         if runtime is None:
             return
         await runtime.shutdown()
+
+
+def _has_any_runtime_transport(settings: Any, config) -> bool:
+    openlist_configured = bool(config.openlist_base_url and config.openlist_token)
+    normal_configured = bool(str(getattr(settings, "CLOUD115_COOKIE", "") or "").strip())
+    open_configured = bool(str(getattr(settings, "CLOUD115_OPEN_ACCESS_TOKEN", "") or "").strip())
+    return openlist_configured or normal_configured or open_configured
 
 
 class _DisabledRapidTarget:

@@ -100,6 +100,11 @@ class OpenListHttpApiClient:
         await self._post_data("/api/admin/storage/delete", {"id": temporary.resource_id, "mount_path": temporary.mount_path})
 
     async def _post_data(self, path: str, payload: dict[str, object]) -> dict[str, object]:
+        if not self.base_url or not self.token:
+            raise NetdiskRapidError(
+                "SOURCE_TRANSPORT_NOT_CONFIGURED",
+                "missing required OpenList source settings: NETDISK_RAPID_OPENLIST_BASE_URL, NETDISK_RAPID_OPENLIST_TOKEN",
+            )
         response = await maybe_await(self.http_client.post(self.base_url + path, json=payload, headers={"Authorization": self.token}))
         await maybe_await(response.raise_for_status())
         body = await maybe_await(response.json())

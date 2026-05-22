@@ -122,7 +122,7 @@ def test_cloud115_public_config_exposes_netdisk_rapid_fields() -> None:
 
     config = AdminConfigEnvCodec().build_public_config(SimpleNamespace())
     assert rapid_fields <= set(config["cloud115"])
-    assert config["cloud115"]["rapid_enabled"] is False
+    assert config["cloud115"]["rapid_enabled"] is True
     assert config["cloud115"]["rapid_openlist_token"] == ""
     assert config["cloud115"]["rapid_dynamic_openlist_providers"] == []
 

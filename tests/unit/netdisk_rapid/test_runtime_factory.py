@@ -9,6 +9,7 @@ from fastapi import FastAPI
 from services.netdisk_rapid.options import RapidOptions
 from services.netdisk_rapid.persistent_store import PersistentNetdiskRapidStore
 from services.netdisk_rapid.runtime_factory import NetdiskRapidRuntimeFactory, _cleanup_loop
+from services.netdisk_rapid.task_store import AsyncInMemoryNetdiskRapidStore
 
 pytestmark = pytest.mark.asyncio
 
@@ -46,6 +47,40 @@ async def test_runtime_factory_enabled_attaches_singleton_and_shutdown_stops(tmp
     assert runtime.worker.accepting is False
     assert runtime.batch_worker.accepting is False
     assert runtime.cleanup_task.done() is True
+
+
+async def test_runtime_factory_default_enabled_without_any_transport_uses_ephemeral_runtime():
+    app = FastAPI()
+    settings = SimpleNamespace(NETDISK_RAPID_ENABLED=True)
+    factory = NetdiskRapidRuntimeFactory(settings=settings)
+
+    runtime = await factory.startup(app)
+
+    assert runtime is not None
+    assert type(runtime.store) is AsyncInMemoryNetdiskRapidStore
+    assert runtime.cleanup_task is None
+    assert app.state.netdisk_rapid is runtime
+
+    await factory.shutdown(app)
+
+
+async def test_runtime_factory_default_enabled_without_openlist_starts_and_openlist_task_fails_source_transport(tmp_path):
+    app = FastAPI()
+    settings = SimpleNamespace(
+        NETDISK_RAPID_ENABLED=True,
+        CLOUD115_COOKIE="cookie",
+    )
+    factory = NetdiskRapidRuntimeFactory(settings=settings, store=PersistentNetdiskRapidStore(tmp_path / "runtime.db"))
+
+    runtime = await factory.startup(app)
+    receipt = await runtime.facade.submit_openlist_path(path="/a.mkv", target_cid="0", target_type="115_normal", options=RapidOptions())
+    await runtime.worker.join()
+
+    task = await runtime.store.get_task(receipt.task_id)
+    assert task.status.value == "failed"
+    assert task.error_code == "SOURCE_TRANSPORT_NOT_CONFIGURED"
+
+    await factory.shutdown(app)
 
 
 async def test_runtime_factory_default_runner_does_not_leave_submitted_task_pending_when_target_missing(tmp_path):

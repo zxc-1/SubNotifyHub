@@ -20,7 +20,7 @@ def _is_enabled(request: Request) -> bool:
     settings = getattr(request.app.state, "settings", None)
     if settings is None:
         settings = get_settings()
-    return bool(getattr(settings, "NETDISK_RAPID_ENABLED", False))
+    return bool(getattr(settings, "NETDISK_RAPID_ENABLED", True))
 
 
 def _facade(request: Request):

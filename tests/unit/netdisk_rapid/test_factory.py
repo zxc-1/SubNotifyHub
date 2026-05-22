@@ -2,18 +2,15 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
-import pytest
-
-from services.netdisk_rapid.errors import NetdiskRapidError
 from services.netdisk_rapid.factory import NetdiskRapidRuntimeConfig, build_runtime_config, build_upload_policy
 from services.netdisk_rapid.upload_fallback import UploadFallbackPolicy
 from settings.all import Settings
 
 
-def test_settings_expose_disabled_rapid_defaults() -> None:
+def test_settings_expose_enabled_rapid_defaults() -> None:
     settings = Settings(_env_file=None)  # type: ignore[call-arg]
 
-    assert settings.NETDISK_RAPID_ENABLED is False
+    assert settings.NETDISK_RAPID_ENABLED is True
     assert settings.NETDISK_RAPID_OPENLIST_BASE_URL is None
     assert settings.NETDISK_RAPID_OPENLIST_TOKEN is None
     assert settings.NETDISK_RAPID_ALLOW_HYBRID_HASH is False
@@ -23,11 +20,11 @@ def test_settings_expose_disabled_rapid_defaults() -> None:
     assert settings.NETDISK_RAPID_DYNAMIC_OPENLIST_PROVIDERS == []
 
 
-def test_build_runtime_config_allows_disabled_without_openlist_credentials() -> None:
-    config = build_runtime_config(SimpleNamespace(NETDISK_RAPID_ENABLED=False))
+def test_build_runtime_config_allows_default_enabled_without_openlist_credentials() -> None:
+    config = build_runtime_config(SimpleNamespace())
 
     assert isinstance(config, NetdiskRapidRuntimeConfig)
-    assert config.enabled is False
+    assert config.enabled is True
     assert config.openlist_base_url is None
     assert config.openlist_token is None
     assert config.allow_hybrid_hash is False
@@ -35,19 +32,18 @@ def test_build_runtime_config_allows_disabled_without_openlist_credentials() -> 
     assert config.dynamic_openlist_providers == frozenset()
 
 
-def test_build_runtime_config_requires_openlist_base_url_and_token_when_enabled() -> None:
+def test_build_runtime_config_keeps_openlist_missing_as_runtime_transport_state() -> None:
     settings = SimpleNamespace(
         NETDISK_RAPID_ENABLED=True,
         NETDISK_RAPID_OPENLIST_BASE_URL="",
         NETDISK_RAPID_OPENLIST_TOKEN="",
     )
 
-    with pytest.raises(NetdiskRapidError) as exc_info:
-        build_runtime_config(settings)
+    config = build_runtime_config(settings)
 
-    assert exc_info.value.code == "TARGET_TRANSPORT_NOT_CONFIGURED"
-    assert "NETDISK_RAPID_OPENLIST_BASE_URL" in exc_info.value.message
-    assert "NETDISK_RAPID_OPENLIST_TOKEN" in exc_info.value.message
+    assert config.enabled is True
+    assert config.openlist_base_url is None
+    assert config.openlist_token is None
 
 
 def test_build_runtime_config_normalizes_openlist_url_and_dynamic_providers() -> None:

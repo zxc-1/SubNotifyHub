@@ -4,7 +4,7 @@
 
 ## Default runtime boundary
 
-- `NETDISK_RAPID_ENABLED=false` by default. Disabled submit calls return `NETDISK_RAPID_DISABLED`; history/query endpoints can still read existing runtime records.
+- `NETDISK_RAPID_ENABLED=true` by default. Operators can explicitly set it to `false`; disabled submit calls return `NETDISK_RAPID_DISABLED`, and history/query endpoints can still read existing runtime records.
 - Runtime settings remain under `settings/cloud115.py` as the single authority source for `NETDISK_RAPID_*`.
 - Runtime task/cache/temp-resource state uses the isolated SQLite store resolved from `data/netdisk_rapid/runtime.db`; this does **not** modify the production application database schema.
 - The app lifecycle wires a singleton runtime facade/store/worker when enabled and shuts it down through `bootstrap/lifecycle_hooks.py`.
@@ -47,11 +47,11 @@ The package owns these contracts:
 
 ## Verification boundary
 
-P0+P1 is verified with unit, contract, and fake-server integration tests. Real shared/production enablement still requires a manual sandbox smoke with real OpenList and 115 credentials while keeping `NETDISK_RAPID_ENABLED=false` in CI defaults.
+P0+P1 is verified with unit, contract, and fake-server integration tests. Real shared/production credential changes still require a manual sandbox smoke with real OpenList and 115 credentials; CI may keep credentials empty because missing transports fail per task with stable error codes instead of blocking startup.
 
 ## Non-goals
 
 - No P2 UI task center in this package.
 - No CloudDrive2 adapter in P0+P1.
-- No source-cookie hosting for non-115 providers.
+- No source-cookie hosting for non-115 providers; non-115 share access is delegated to the configured OpenList source layer.
 - No claim that OpenList/CD2 is “universal rapid transfer”; they are source reading layers.
