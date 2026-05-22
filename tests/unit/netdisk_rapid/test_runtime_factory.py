@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from types import SimpleNamespace
 
 import pytest
@@ -7,7 +8,7 @@ from fastapi import FastAPI
 
 from services.netdisk_rapid.options import RapidOptions
 from services.netdisk_rapid.persistent_store import PersistentNetdiskRapidStore
-from services.netdisk_rapid.runtime_factory import NetdiskRapidRuntimeFactory
+from services.netdisk_rapid.runtime_factory import NetdiskRapidRuntimeFactory, _cleanup_loop
 
 pytestmark = pytest.mark.asyncio
 
@@ -91,3 +92,31 @@ async def test_runtime_factory_configures_115open_upload_fallback_and_native_pro
     assert "115_share" in usecase.native_registry._probes
 
     await factory.shutdown(app)
+
+
+async def test_cleanup_loop_cancel_waits_for_inflight_cleanup():
+    class SlowCleanup:
+        def __init__(self) -> None:
+            self.started = asyncio.Event()
+            self.finished = False
+            self.cancelled = False
+
+        async def run_once(self, _now) -> int:  # type: ignore[no-untyped-def]
+            self.started.set()
+            try:
+                await asyncio.sleep(0.01)
+                self.finished = True
+                return 0
+            except asyncio.CancelledError:
+                self.cancelled = True
+                raise
+
+    cleanup = SlowCleanup()
+    task = asyncio.create_task(_cleanup_loop(cleanup, interval_seconds=60))
+    await cleanup.started.wait()
+
+    task.cancel()
+    await asyncio.gather(task, return_exceptions=True)
+
+    assert cleanup.finished is True
+    assert cleanup.cancelled is False
