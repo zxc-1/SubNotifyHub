@@ -699,10 +699,12 @@ def run_pr_gate_lint(*, stage: str = "all") -> int:
 def _run_unit_stage(*, strict: bool, junit_name: str) -> int:
     _artifacts_dir()
     env = _repo_env()
+    warning_args: list[str] = []
     if strict:
         env.update(SAFE_CONTEXT_STRICT="1", CI_LOG_STRICT="1")
+        warning_args.extend(["-W", "error::pytest.PytestUnhandledThreadExceptionWarning"])
     return _run_command(
-        _python_cmd("-m", "pytest", "-q", "tests/unit", f"--junitxml=artifacts/{junit_name}"),
+        _python_cmd("-m", "pytest", "-q", *warning_args, "tests/unit", f"--junitxml=artifacts/{junit_name}"),
         env=env,
     )
 

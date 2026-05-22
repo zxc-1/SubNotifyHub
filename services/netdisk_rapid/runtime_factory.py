@@ -305,5 +305,10 @@ def _pick_raw(payload: dict[str, Any], *names: str) -> str:
 async def _cleanup_loop(cleanup_service: TempResourceCleanupService, *, interval_seconds: int) -> None:
     interval = max(60, int(interval_seconds or 300))
     while True:
-        await cleanup_service.run_once(datetime.now(UTC))
+        cleanup_once = asyncio.create_task(cleanup_service.run_once(datetime.now(UTC)), name="netdisk-rapid-temp-cleanup-once")
+        try:
+            await asyncio.shield(cleanup_once)
+        except asyncio.CancelledError:
+            await cleanup_once
+            raise
         await asyncio.sleep(interval)

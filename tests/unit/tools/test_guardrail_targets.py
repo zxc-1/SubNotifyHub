@@ -114,6 +114,25 @@ def test_pr_gate_lint_includes_local_only_path_guard(monkeypatch) -> None:
     assert "local-only-paths" in calls
 
 
+def test_pr_gate_unit_strict_turns_unhandled_thread_warning_into_error(monkeypatch) -> None:
+    commands: list[list[str]] = []
+
+    def fake_run_command(command, *, env=None):  # type: ignore[no-untyped-def]
+        commands.append(list(command))
+        assert env is not None
+        assert env["SAFE_CONTEXT_STRICT"] == "1"
+        assert env["CI_LOG_STRICT"] == "1"
+        return 0
+
+    monkeypatch.setattr(guardrail_targets, "_run_command", fake_run_command)
+
+    assert guardrail_targets.run_pr_gate_unit_fast(stage="unit-strict") == 0
+
+    assert commands
+    assert "-W" in commands[0]
+    assert "error::pytest.PytestUnhandledThreadExceptionWarning" in commands[0]
+
+
 def test_guardrail_targets_main_dispatches_pr_gate(monkeypatch) -> None:
     calls: list[str] = []
 
