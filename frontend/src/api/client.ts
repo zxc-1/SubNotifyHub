@@ -1,0 +1,141 @@
+// api/client.ts —— ApiClient 基类
+// 职责：URL 拼接、JSON 序列化、错误归一化、超时、可选缓存、401 派发
+
+import { NetworkError, TimeoutError, parseErrorResponse } from './errors'
+import { cacheGet, cacheSet, cacheKey, cacheTimestamp, cacheClear } from './cache'
+
+export interface ApiClientOptions {
+  base?: string
+  headers?: () => HeadersInit
+  timeoutMs?: number
+  onUnauthorized?: () => void
+}
+
+export interface RequestOptions {
+  signal?: AbortSignal
+  /** 仅 GET 生效：> 0 启用缓存，单位 ms */
+  cacheMs?: number
+  /** 跳过缓存强制刷新 */
+  noCache?: boolean
+  headers?: HeadersInit
+  timeoutMs?: number
+}
+
+function joinUrl(base: string, path: string): string {
+  if (/^https?:\/\//i.test(path)) return path
+  if (!base) return path
+  const b = base.replace(/\/+$/, '')
+  const p = path.startsWith('/') ? path : `/${path}`
+  return b + p
+}
+
+function appendQuery(url: string, params?: Record<string, unknown>): string {
+  if (!params) return url
+  const qs = new URLSearchParams()
+  for (const [k, v] of Object.entries(params)) {
+    if (v === undefined || v === null) continue
+    if (Array.isArray(v)) v.forEach((x) => qs.append(k, String(x)))
+    else qs.set(k, String(v))
+  }
+  const s = qs.toString()
+  return s ? `${url}${url.includes('?') ? '&' : '?'}${s}` : url
+}
+
+export class ApiClient {
+  constructor(private opts: ApiClientOptions = {}) {}
+
+  get base(): string {
+    return this.opts.base ?? ''
+  }
+
+  async get<T = unknown>(
+    path: string,
+    params?: Record<string, unknown>,
+    opts: RequestOptions = {},
+  ): Promise<T> {
+    const url = appendQuery(joinUrl(this.base, path), params)
+    const key = cacheKey('GET', url)
+    if (opts.cacheMs && !opts.noCache) {
+      const hit = cacheGet<T>(key)
+      if (hit !== undefined) return hit
+    }
+    const data = await this.request<T>('GET', url, undefined, opts)
+    if (opts.cacheMs) cacheSet(key, data, opts.cacheMs)
+    return data
+  }
+
+  post<T = unknown>(path: string, body?: unknown, opts?: RequestOptions): Promise<T> {
+    return this.request<T>('POST', joinUrl(this.base, path), body, opts)
+  }
+
+  put<T = unknown>(path: string, body?: unknown, opts?: RequestOptions): Promise<T> {
+    return this.request<T>('PUT', joinUrl(this.base, path), body, opts)
+  }
+
+  patch<T = unknown>(path: string, body?: unknown, opts?: RequestOptions): Promise<T> {
+    return this.request<T>('PATCH', joinUrl(this.base, path), body, opts)
+  }
+
+  del<T = unknown>(path: string, opts?: RequestOptions): Promise<T> {
+    return this.request<T>('DELETE', joinUrl(this.base, path), undefined, opts)
+  }
+
+  clearCache(prefix?: string): void {
+    cacheClear(prefix)
+  }
+
+  getCacheTimestamp(method: string, path: string, params?: Record<string, unknown>): number | null {
+    const url = appendQuery(joinUrl(this.base, path), params)
+    return cacheTimestamp(cacheKey(method, url))
+  }
+
+  private async request<T>(
+    method: string,
+    url: string,
+    body: unknown,
+    opts: RequestOptions = {},
+  ): Promise<T> {
+    const headers = new Headers(this.opts.headers?.() ?? {})
+    if (opts.headers) new Headers(opts.headers).forEach((v, k) => headers.set(k, v))
+
+    const init: RequestInit = { method, headers, credentials: 'same-origin' }
+    if (body !== undefined && body !== null) {
+      if (body instanceof FormData) {
+        init.body = body
+      } else {
+        headers.set('Content-Type', 'application/json')
+        init.body = JSON.stringify(body)
+      }
+    }
+    if (!headers.has('Accept')) headers.set('Accept', 'application/json')
+
+    const timeoutMs = opts.timeoutMs ?? this.opts.timeoutMs ?? 15000
+    const controller = new AbortController()
+    if (opts.signal) opts.signal.addEventListener('abort', () => controller.abort())
+    const timer = window.setTimeout(() => controller.abort(), timeoutMs)
+    init.signal = controller.signal
+
+    let res: Response
+    try {
+      res = await fetch(url, init)
+    } catch (err) {
+      window.clearTimeout(timer)
+      if (controller.signal.aborted && !opts.signal?.aborted) throw new TimeoutError()
+      throw new NetworkError('网络异常', err)
+    }
+    window.clearTimeout(timer)
+
+    if (!res.ok) {
+      const apiErr = await parseErrorResponse(res)
+      if (apiErr.status === 401) this.opts.onUnauthorized?.()
+      throw apiErr
+    }
+
+    if (res.status === 204) return undefined as T
+    const ct = res.headers.get('content-type') ?? ''
+    if (ct.includes('application/json')) return (await res.json()) as T
+    return (await res.text()) as unknown as T
+  }
+}
+
+export { ApiError, NetworkError, TimeoutError } from './errors'
