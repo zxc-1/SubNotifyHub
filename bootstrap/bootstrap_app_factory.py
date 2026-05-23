@@ -251,6 +251,22 @@ def _get_or_create_admin_session_secret() -> str:
     return new_secret
 
 
+def _mount_spa_next_assets(app: FastAPI, base_dir: Path) -> None:
+    """Expose the Vue 3 SPA's built assets at ``/spa-next/assets``.
+
+    The directory is the output of ``pnpm build`` (``frontend/dist/assets``)
+    and Vite is configured with ``base: '/spa-next/'`` so manifest URLs
+    resolve here directly without any rewriting. ``check_dir=False`` keeps
+    the server happy when developers haven't built the SPA yet.
+    """
+    spa_assets_dir = base_dir / "frontend" / "dist" / "assets"
+    app.mount(
+        "/spa-next/assets",
+        StaticFiles(directory=str(spa_assets_dir), check_dir=False),
+        name="spa_next_assets",
+    )
+
+
 def create_app() -> FastAPI:
     """Create the FastAPI app (logging, wiring, routers, lifespan)."""
 
@@ -347,6 +363,7 @@ def create_app() -> FastAPI:
         # /templates serves HTML fragments for the admin UI. Force no-cache to
         # avoid iOS/webview stale HTML after upgrades.
         app.mount("/templates", NoCacheStaticFiles(directory=str(base_dir / "templates")), name="templates")
+        _mount_spa_next_assets(app, base_dir)
         log_ok(biz, "✅ 挂载静态资源完成：静态文件与模板已可访问。", step="mount_static", phase="done")
 
         # Poster cache mount (robust)

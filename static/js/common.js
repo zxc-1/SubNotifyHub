@@ -5,7 +5,7 @@
 // ========== Toast 通知 ==========
 function showToast(message, type = 'info', duration = 3000) {
     let toast = document.getElementById('toast');
-    
+
     // 如果页面没有toast元素，动态创建
     if (!toast) {
         toast = document.createElement('div');
@@ -13,17 +13,17 @@ function showToast(message, type = 'info', duration = 3000) {
         toast.className = 'toast';
         document.body.appendChild(toast);
     }
-    
+
     toast.textContent = message;
     toast.className = 'toast ' + type;
-    
+
     // 强制重排以触发动画
     toast.offsetHeight;
     toast.classList.add('show');
-    
+
     // 清除之前的定时器
     if (toast._hideTimer) clearTimeout(toast._hideTimer);
-    
+
     toast._hideTimer = setTimeout(() => {
         toast.classList.remove('show');
     }, duration);
@@ -205,7 +205,7 @@ function validateUrl(input, message) {
 function setInvalid(input, message) {
     input.classList.remove('valid');
     input.classList.add('invalid');
-    
+
     // 显示错误提示
     const hint = input.parentElement.querySelector('.form-hint');
     if (hint && message) {
@@ -218,7 +218,7 @@ function setInvalid(input, message) {
 function setValid(input) {
     input.classList.remove('invalid');
     input.classList.add('valid');
-    
+
     // 恢复提示文本
     const hint = input.parentElement.querySelector('.form-hint');
     if (hint && hint._originalText) {
@@ -248,7 +248,7 @@ function trackConfigChanges(formSelectorOrEl) {
     _trackedFormEl = form;
     if (!form) return;
     const inputs = form.querySelectorAll('input, textarea, select');
-    
+
     // 保存原始值
     inputs.forEach(input => {
         const key = input.id || input.name;
@@ -260,7 +260,7 @@ function trackConfigChanges(formSelectorOrEl) {
             }
         }
     });
-    
+
     // 监听变化
     inputs.forEach(input => {
         input.addEventListener('input', checkForChanges);
@@ -273,7 +273,7 @@ function checkForChanges() {
     if (!form) return;
     const inputs = form.querySelectorAll('input, textarea, select');
     let changed = false;
-    
+
     inputs.forEach(input => {
         const key = input.id || input.name;
         if (key && _originalConfig.hasOwnProperty(key)) {
@@ -283,7 +283,7 @@ function checkForChanges() {
             }
         }
     });
-    
+
     _hasChanges = changed;
     updateSaveButtonState();
 }
@@ -335,7 +335,7 @@ function initKeyboardShortcuts(options = {}) {
                 saveBtn.click();
             }
         }
-        
+
         // Esc 关闭模态框
         if (e.key === 'Escape') {
             const modal = document.querySelector('.modal-overlay.show');
@@ -357,7 +357,7 @@ function togglePassword(inputId) {
 function generateToken(inputId, length = 32) {
     const input = document.getElementById(inputId);
     if (!input) return;
-    
+
     const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
     let token = '';
     for (let i = 0; i < length; i++) {
@@ -384,11 +384,11 @@ function initBeforeUnloadWarning() {
 function exportConfig() {
     const inputs = document.querySelectorAll('input, textarea, select');
     const config = {};
-    
+
     inputs.forEach(input => {
         const key = input.id || input.name;
         if (!key) return;
-        
+
         if (input.type === 'checkbox') {
             config[key] = input.checked;
         } else if (input.type === 'password') {
@@ -398,7 +398,7 @@ function exportConfig() {
             config[key] = input.value;
         }
     });
-    
+
     const blob = new Blob([JSON.stringify(config, null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -406,7 +406,7 @@ function exportConfig() {
     a.download = `subnotifyhub-config-${new Date().toISOString().slice(0,10)}.json`;
     a.click();
     URL.revokeObjectURL(url);
-    
+
     showToast('配置已导出', 'success');
 }
 
@@ -414,23 +414,23 @@ function importConfig() {
     const input = document.createElement('input');
     input.type = 'file';
     input.accept = '.json';
-    
+
     input.onchange = async (e) => {
         const file = e.target.files[0];
         if (!file) return;
-        
+
         try {
             const text = await file.text();
             const config = JSON.parse(text);
-            
+
             let imported = 0;
             Object.entries(config).forEach(([key, value]) => {
                 const el = document.getElementById(key);
                 if (!el) return;
-                
+
                 // 跳过掩码密码
                 if (value === '[MASKED]') return;
-                
+
                 if (el.type === 'checkbox') {
                     el.checked = !!value;
                 } else {
@@ -438,14 +438,14 @@ function importConfig() {
                 }
                 imported++;
             });
-            
+
             checkForChanges();
             showToast(`已导入 ${imported} 项配置`, 'success');
         } catch (err) {
             showToast('导入失败：无效的配置文件', 'error');
         }
     };
-    
+
     input.click();
 }
 
@@ -463,17 +463,17 @@ async function checkServiceStatus(serviceName, testUrl) {
 function updateServiceIndicator(serviceName, status) {
     const indicator = document.querySelector(`[data-service="${serviceName}"]`);
     if (!indicator) return;
-    
+
     const dot = indicator.querySelector('.status-dot');
     const text = indicator.querySelector('.status-text');
-    
+
     if (dot) {
         dot.className = 'status-dot';
         if (status === 'online') dot.classList.add('online');
         else if (status === 'pending') dot.classList.add('pending');
         else dot.classList.add('offline');
     }
-    
+
     if (text) {
         const labels = { online: '已连接', offline: '未连接', pending: '检测中' };
         text.textContent = labels[status] || status;
@@ -489,13 +489,13 @@ function showEmptyState(container, options = {}) {
         action = null,
         actionText = '添加'
     } = options;
-    
+
     const icons = {
         inbox: '<path d="M20 13V6a2 2 0 00-2-2H6a2 2 0 00-2 2v7m16 0v5a2 2 0 01-2 2H6a2 2 0 01-2-2v-5m16 0h-2.586a1 1 0 00-.707.293l-2.414 2.414a1 1 0 01-.707.293h-3.172a1 1 0 01-.707-.293l-2.414-2.414A1 1 0 006.586 13H4"/>',
         search: '<path d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"/>',
         list: '<path d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2"/>'
     };
-    
+
     container.innerHTML = `
         <div class="empty-state">
             <div class="empty-icon">
@@ -514,7 +514,7 @@ function showEmptyState(container, options = {}) {
 const ConfigCache = {
     PREFIX: 'snh_cache_',
     TTL: 5 * 60 * 1000, // 5分钟
-    
+
     set(key, data) {
         try {
             const item = {
@@ -526,12 +526,12 @@ const ConfigCache = {
             console.warn('Cache set failed:', e);
         }
     },
-    
+
     get(key) {
         try {
             const raw = localStorage.getItem(this.PREFIX + key);
             if (!raw) return null;
-            
+
             const item = JSON.parse(raw);
             if (Date.now() - item.timestamp > this.TTL) {
                 this.remove(key);
@@ -542,11 +542,11 @@ const ConfigCache = {
             return null;
         }
     },
-    
+
     remove(key) {
         localStorage.removeItem(this.PREFIX + key);
     },
-    
+
     clear() {
         Object.keys(localStorage)
             .filter(k => k.startsWith(this.PREFIX))
@@ -560,7 +560,7 @@ function showLoading(container, text = '加载中...') {
         container = document.querySelector(container);
     }
     if (!container) return;
-    
+
     container.innerHTML = `
         <div class="loading-state">
             <div class="spinner"></div>
@@ -574,7 +574,7 @@ function hideLoading(container) {
         container = document.querySelector(container);
     }
     if (!container) return;
-    
+
     const loading = container.querySelector('.loading-state');
     if (loading) loading.remove();
 }
@@ -617,32 +617,34 @@ function applyAriaLabelFromTitle(root = document) {
 // ========== 主题切换 ==========
 const ThemeManager = {
     STORAGE_KEY: 'snh_theme',
-    
+    ACCENT_STORAGE_KEY: 'snh_accent',
+
     init() {
         const saved = localStorage.getItem(this.STORAGE_KEY) || 'dark';
         this.apply(saved);
+        this.applyAccent(this.getAccentIndex(), { broadcast: false });
     },
-    
+
     toggle() {
         const current = document.documentElement.dataset.theme || 'dark';
         const next = current === 'dark' ? 'light' : 'dark';
         this.apply(next);
         showToast(`已切换到${next === 'dark' ? '深色' : '浅色'}主题`, 'success');
     },
-    
+
     apply(theme) {
         document.documentElement.dataset.theme = theme;
         localStorage.setItem(this.STORAGE_KEY, theme);
-        
+
         // 交由 CSS 主题变量控制，避免内联变量覆盖导致文字对比度不足
         document.documentElement.style.removeProperty('--bg');
         document.documentElement.style.removeProperty('--text');
         document.documentElement.style.removeProperty('--muted');
-        
+
         // 同步主题到 iframe 子页面
         this.syncToIframes(theme);
     },
-    
+
     syncToIframes(theme) {
         document.querySelectorAll('iframe').forEach(iframe => {
             try {
@@ -659,6 +661,58 @@ const ThemeManager = {
                 // 跨域 iframe 无法访问
             }
         });
+    },
+
+    getAccentIndex() {
+        try {
+            const raw = localStorage.getItem(this.ACCENT_STORAGE_KEY);
+            return this._normalizeAccent(raw);
+        } catch {
+            return 0;
+        }
+    },
+
+    _normalizeAccent(i) {
+        const palette = (typeof window !== 'undefined' && window.ACCENT_THEMES) || [];
+        const len = palette.length || 1;
+        const n = (Number(i) || 0) | 0;
+        return ((n % len) + len) % len;
+    },
+
+    applyAccent(index, { broadcast = true } = {}) {
+        const palette = (typeof window !== 'undefined' && window.ACCENT_THEMES) || [];
+        if (!palette.length) return;
+        const i = this._normalizeAccent(index);
+        const t = palette[i];
+        const root = document.documentElement;
+        root.style.setProperty('--accent', t.accent);
+        root.style.setProperty('--accent2', t.accent2);
+        root.style.setProperty('--accent-glow', t.accent + '33');
+        root.dataset.accentIndex = String(i);
+        try { localStorage.setItem(this.ACCENT_STORAGE_KEY, String(i)); } catch {}
+        document.dispatchEvent(new CustomEvent('accentchange', { detail: { ...t, index: i } }));
+        if (broadcast) this.syncAccentToIframes(i);
+    },
+
+    syncAccentToIframes(index) {
+        const palette = (typeof window !== 'undefined' && window.ACCENT_THEMES) || [];
+        if (!palette.length) return;
+        const i = this._normalizeAccent(index);
+        const t = palette[i];
+        document.querySelectorAll('iframe').forEach(iframe => {
+            try {
+                const r = iframe.contentDocument?.documentElement;
+                if (!r) return;
+                r.style.setProperty('--accent', t.accent);
+                r.style.setProperty('--accent2', t.accent2);
+                r.style.setProperty('--accent-glow', t.accent + '33');
+                r.dataset.accentIndex = String(i);
+                const FrameCustomEvent = iframe.contentWindow?.CustomEvent || CustomEvent;
+                iframe.contentDocument.dispatchEvent(
+                    new FrameCustomEvent('accentchange', { detail: { ...t, index: i } })
+                );
+            } catch { /* 跨域 / 未就绪 */ }
+        });
     }
 };
 
@@ -670,14 +724,14 @@ if (typeof window !== 'undefined') {
 function getConfigDiff() {
     const changes = [];
     const inputs = document.querySelectorAll('input, textarea, select');
-    
+
     inputs.forEach(input => {
         const key = input.id || input.name;
         if (!key || !_originalConfig.hasOwnProperty(key)) return;
-        
+
         const original = _originalConfig[key];
         const current = input.type === 'checkbox' ? input.checked : input.value;
-        
+
         if (current !== original) {
             const labelEl = document.querySelector(`label[for="${key}"]`);
             const label = labelEl ? labelEl.textContent : key;
@@ -688,7 +742,7 @@ function getConfigDiff() {
             });
         }
     });
-    
+
     return changes;
 }
 
@@ -698,8 +752,8 @@ function showConfigDiff() {
         showToast('没有配置变更', 'info');
         return;
     }
-    
-    const diffHtml = changes.map(c => 
+
+    const diffHtml = changes.map(c =>
         `<div class="diff-item">
             <span class="diff-field">${c.field}</span>
             <span class="diff-from">${c.from || '(空)'}</span>
@@ -707,7 +761,7 @@ function showConfigDiff() {
             <span class="diff-to">${c.to || '(空)'}</span>
         </div>`
     ).join('');
-    
+
     // 创建对比弹窗
     let modal = document.getElementById('diffModal');
     if (!modal) {
@@ -731,7 +785,7 @@ function showConfigDiff() {
         `;
         document.body.appendChild(modal);
     }
-    
+
     document.getElementById('diffContent').innerHTML = diffHtml;
     modal.classList.add('show');
 }
@@ -747,7 +801,7 @@ function showSkeleton(container, count = 3) {
         container = document.querySelector(container);
     }
     if (!container) return;
-    
+
     const skeletons = Array(count).fill(0).map(() => `
         <div class="skeleton-item">
             <div class="skeleton-avatar"></div>
@@ -757,7 +811,7 @@ function showSkeleton(container, count = 3) {
             </div>
         </div>
     `).join('');
-    
+
     container.innerHTML = `<div class="skeleton-list">${skeletons}</div>`;
 }
 
@@ -766,7 +820,7 @@ function hideSkeleton(container) {
         container = document.querySelector(container);
     }
     if (!container) return;
-    
+
     const skeleton = container.querySelector('.skeleton-list');
     if (skeleton) skeleton.remove();
 }
@@ -775,29 +829,29 @@ function hideSkeleton(container) {
 const ActivityLog = {
     MAX_ITEMS: 20,
     logs: [],
-    
+
     add(message, type = 'info') {
         const now = new Date();
         const time = now.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
-        
+
         this.logs.unshift({ time, message, type });
         if (this.logs.length > this.MAX_ITEMS) {
             this.logs.pop();
         }
-        
+
         this.render();
         this.save();
     },
-    
+
     render() {
         const container = document.getElementById('activityLogList');
         if (!container) return;
-        
+
         if (this.logs.length === 0) {
             container.innerHTML = '<div class="activity-empty">暂无操作记录</div>';
             return;
         }
-        
+
         container.innerHTML = this.logs.map(log => `
             <div class="activity-log-item ${log.type}">
                 <span class="activity-time">${log.time}</span>
@@ -805,13 +859,13 @@ const ActivityLog = {
             </div>
         `).join('');
     },
-    
+
     save() {
         try {
             localStorage.setItem('snh_activity_log', JSON.stringify(this.logs.slice(0, 10)));
         } catch (e) {}
     },
-    
+
     load() {
         try {
             const saved = localStorage.getItem('snh_activity_log');
@@ -819,7 +873,7 @@ const ActivityLog = {
         } catch (e) {}
         this.render();
     },
-    
+
     clear() {
         this.logs = [];
         localStorage.removeItem('snh_activity_log');
@@ -866,13 +920,13 @@ function icon(name, className = '') {
  * @returns {Promise<{ok: boolean, data?: any, error?: string}>}
  */
 async function postConfig(url, data, options = {}) {
-    const { 
-        successMsg = '配置保存成功', 
+    const {
+        successMsg = '配置保存成功',
         errorMsg = '保存失败',
         showToastOnSuccess = true,
-        showToastOnError = true 
+        showToastOnError = true
     } = options;
-    
+
     try {
         const payload = await window.adminApi.http.post(url, data, 12000);
         if (showToastOnSuccess) showToast(successMsg, 'success');
@@ -892,7 +946,7 @@ async function postConfig(url, data, options = {}) {
  */
 async function fetchData(url, options = {}) {
     const { showToastOnError = false } = options;
-    
+
     try {
         const data = await window.adminApi.http.get(url, 12000);
         return { ok: true, data };
@@ -1182,7 +1236,7 @@ function toggleMobileNav() {
     const nav = document.getElementById('mainNav');
     const toggleBtn = document.getElementById('navToggle') || document.querySelector('.hamburger-btn');
     let overlay = document.querySelector('.nav-overlay');
-    
+
     if (!overlay) {
         overlay = document.createElement('div');
         overlay.className = 'nav-overlay';
@@ -1191,7 +1245,7 @@ function toggleMobileNav() {
         overlay.setAttribute('role', 'presentation');
         document.body.appendChild(overlay);
     }
-    
+
     if (nav) {
         const willOpen = !nav.classList.contains('open');
 
@@ -1389,7 +1443,7 @@ document.addEventListener('keydown', (e) => {
     // Ctrl+S 或 Cmd+S 保存
     if ((e.ctrlKey || e.metaKey) && e.key === 's') {
         e.preventDefault();
-        
+
         // 查找保存按钮并触发点击
         const saveBtn = document.querySelector('.btn-save, .btn-save-all');
         if (saveBtn) {
@@ -1397,14 +1451,14 @@ document.addEventListener('keydown', (e) => {
             showToast('已触发保存', 'info');
         }
     }
-    
+
     // Escape 关闭模态框
     if (e.key === 'Escape') {
         const modal = document.querySelector('.modal-overlay.show');
         if (modal) {
             modal.classList.remove('show');
         }
-        
+
         // 关闭移动端导航
         const nav = document.getElementById('mainNav');
         if (nav && nav.classList.contains('open')) {
@@ -1425,7 +1479,7 @@ document.addEventListener('keydown', (e) => {
 function setBtnLoading(btn, loading = true, loadingText = '保存中...') {
     const el = typeof btn === 'string' ? document.querySelector(btn) : btn;
     if (!el) return;
-    
+
     if (loading) {
         el._originalText = el.innerHTML;
         el.disabled = true;
@@ -1447,29 +1501,29 @@ function setBtnLoading(btn, loading = true, loadingText = '保存中...') {
 function countUp(el, target, duration = 1500) {
     const element = typeof el === 'string' ? document.querySelector(el) : el;
     if (!element) return;
-    
+
     const start = 0;
     const startTime = performance.now();
-    
+
     element.classList.add('count-up', 'counting');
-    
+
     function update(currentTime) {
         const elapsed = currentTime - startTime;
         const progress = Math.min(elapsed / duration, 1);
-        
+
         // easeOutExpo 缓动
         const eased = progress === 1 ? 1 : 1 - Math.pow(2, -10 * progress);
         const current = Math.floor(start + (target - start) * eased);
-        
+
         element.textContent = current.toLocaleString();
-        
+
         if (progress < 1) {
             requestAnimationFrame(update);
         } else {
             element.classList.remove('counting');
         }
     }
-    
+
     requestAnimationFrame(update);
 }
 
@@ -1480,7 +1534,7 @@ function initCountUpElements() {
     document.querySelectorAll('[data-count-up]').forEach(el => {
         const target = parseInt(el.dataset.countUp) || parseInt(el.textContent) || 0;
         const duration = parseInt(el.dataset.countDuration) || 1500;
-        
+
         // 使用 IntersectionObserver 在元素进入视口时触发
         const observer = new IntersectionObserver((entries) => {
             entries.forEach(entry => {
@@ -1490,7 +1544,7 @@ function initCountUpElements() {
                 }
             });
         }, { threshold: 0.5 });
-        
+
         observer.observe(el);
     });
 }
@@ -1526,7 +1580,7 @@ function createSkeleton(type = 'card', count = 3) {
             <div class="skeleton skeleton-text short"></div>
         `
     };
-    
+
     return Array(count).fill(templates[type] || templates.card).join('');
 }
 
@@ -1552,11 +1606,11 @@ function showSkeleton(selector, type = 'card', count = 3) {
 function showSaveSuccess(btn) {
     const el = typeof btn === 'string' ? document.querySelector(btn) : btn;
     if (!el) return;
-    
+
     el.classList.add('success');
     const originalHTML = el.innerHTML;
     el.innerHTML = `<svg width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M5 13l4 4L19 7"/></svg> 已保存`;
-    
+
     setTimeout(() => {
         el.classList.remove('success');
         el.innerHTML = originalHTML;
@@ -1570,10 +1624,10 @@ function showSaveSuccess(btn) {
 function shakeInput(input) {
     const el = typeof input === 'string' ? document.querySelector(input) : input;
     if (!el) return;
-    
+
     el.classList.add('shake');
     el.focus();
-    
+
     setTimeout(() => {
         el.classList.remove('shake');
     }, 500);
@@ -1586,7 +1640,7 @@ function shakeInput(input) {
  */
 function slideOutAndRemove(el, callback) {
     el.classList.add('slide-out-right');
-    
+
     el.addEventListener('animationend', () => {
         el.remove();
         if (callback) callback();
@@ -1599,7 +1653,7 @@ function slideOutAndRemove(el, callback) {
  */
 function fadeInElement(el) {
     el.classList.add('fade-in-up');
-    
+
     el.addEventListener('animationend', () => {
         el.classList.remove('fade-in-up');
     }, { once: true });
@@ -1621,11 +1675,11 @@ function initCollapsibleCards() {
     document.querySelectorAll('.config-card.collapsible').forEach(card => {
         const header = card.querySelector('.config-card-header');
         const body = card.querySelector('.config-card-body');
-        
+
         if (header && body) {
             // 设置初始最大高度
             body.style.maxHeight = body.scrollHeight + 'px';
-            
+
             header.addEventListener('click', () => {
                 card.classList.toggle('collapsed');
                 if (card.classList.contains('collapsed')) {
@@ -1652,7 +1706,7 @@ function checkPasswordStrength(password) {
     if (/[A-Z]/.test(password)) score++;
     if (/[0-9]/.test(password)) score++;
     if (/[^A-Za-z0-9]/.test(password)) score++;
-    
+
     if (score <= 1) return { level: 1, label: '弱' };
     if (score <= 3) return { level: 2, label: '中' };
     return { level: 3, label: '强' };
@@ -1667,11 +1721,11 @@ function updatePasswordStrength(inputId, strengthId) {
     const input = document.getElementById(inputId);
     const container = document.getElementById(strengthId);
     if (!input || !container) return;
-    
+
     const { level, label } = checkPasswordStrength(input.value);
     const bars = container.querySelectorAll('.strength-bar');
     const labelEl = container.querySelector('.strength-label');
-    
+
     bars.forEach((bar, i) => {
         bar.className = 'strength-bar';
         if (i < level) {
@@ -1680,7 +1734,7 @@ function updatePasswordStrength(inputId, strengthId) {
             else bar.classList.add('strong');
         }
     });
-    
+
     if (labelEl) labelEl.textContent = input.value ? `密码强度: ${label}` : '';
 }
 
@@ -1723,7 +1777,7 @@ function showUnsavedIndicator() {
         `;
         document.body.appendChild(indicator);
     }
-    
+
     requestAnimationFrame(() => {
         indicator.classList.add('show');
     });
@@ -1748,10 +1802,10 @@ function hideUnsavedIndicator() {
  */
 function validateInput(input, validator) {
     const result = validator(input.value);
-    
+
     input.classList.remove('valid', 'invalid');
     input.classList.add(result.valid ? 'valid' : 'invalid');
-    
+
     // 显示提示
     let hint = input.parentElement.querySelector('.input-hint');
     if (!hint) {
@@ -1759,12 +1813,12 @@ function validateInput(input, validator) {
         hint.className = 'input-hint';
         input.parentElement.appendChild(hint);
     }
-    
+
     hint.textContent = result.message || '';
     hint.classList.remove('error', 'success');
     hint.classList.add(result.valid ? 'success' : 'error');
     hint.classList.toggle('show', !!result.message);
-    
+
     return result.valid;
 }
 
@@ -1801,16 +1855,16 @@ const Validators = {
 function createRipple(button, e) {
     const ripple = document.createElement('span');
     ripple.className = 'ripple';
-    
+
     const rect = button.getBoundingClientRect();
     const size = Math.max(rect.width, rect.height);
-    
+
     ripple.style.width = ripple.style.height = size + 'px';
     ripple.style.left = (e.clientX - rect.left - size / 2) + 'px';
     ripple.style.top = (e.clientY - rect.top - size / 2) + 'px';
-    
+
     button.appendChild(ripple);
-    
+
     ripple.addEventListener('animationend', () => ripple.remove());
 }
 
@@ -1832,7 +1886,7 @@ function initRippleEffect() {
  */
 function setTestButtonState(btn, status) {
     btn.classList.remove('loading', 'success', 'error');
-    
+
     if (status === 'loading') {
         btn.classList.add('loading');
         btn.dataset.originalText = btn.innerHTML;
@@ -1916,7 +1970,7 @@ function initModals() {
             }
         });
     });
-    
+
     // ESC 键关闭
     document.addEventListener('keydown', (e) => {
         if (e.key === 'Escape') {
@@ -1938,7 +1992,7 @@ function initModals() {
 function showSkeletonLoader(containerId, count = 3) {
     const container = document.getElementById(containerId);
     if (!container) return;
-    
+
     container.innerHTML = '';
     for (let i = 0; i < count; i++) {
         const skeleton = document.createElement('div');
@@ -1955,7 +2009,7 @@ function showSkeletonLoader(containerId, count = 3) {
 function hideSkeletonLoader(containerId, content) {
     const container = document.getElementById(containerId);
     if (!container) return;
-    
+
     container.innerHTML = content;
     container.querySelectorAll(':scope > *').forEach((item, i) => {
         item.classList.add('stagger-item');
@@ -2004,7 +2058,7 @@ if (typeof escapeHtml !== 'function') {
 function updateOfflineIndicator() {
     let indicator = document.getElementById('offlineIndicator');
     const isOnline = navigator.onLine;
-    
+
     if (!isOnline) {
         if (!indicator) {
             indicator = document.createElement('div');
@@ -2029,34 +2083,34 @@ document.addEventListener('DOMContentLoaded', () => {
     ThemeManager.init();
 
     applyAriaLabelFromTitle(document);
-    
+
     // 加载操作日志
     ActivityLog.load();
-    
+
     // 自动初始化快捷键
     initKeyboardShortcuts();
-    
+
     // 初始化数字滚动动画
     initCountUpElements();
-    
+
     // 初始化海报墙视差
     initPosterParallax();
-    
+
     // 初始化可折叠卡片
     initCollapsibleCards();
-    
+
     // 初始化涟漪效果
     initRippleEffect();
-    
+
     // 初始化弹窗
     initModals();
-    
+
     // 启用时间轴样式
     enableTimelineStyle();
-    
+
     // 初始化离线状态指示器
     updateOfflineIndicator();
-    
+
     // 监听表单变化标记未保存（仅在存在全局保存按钮的配置页启用，避免把筛选器当作“未保存更改”）
 const globalSaveBtn = document.querySelector('.btn-save, .btn-save-all');
 if (globalSaveBtn) {

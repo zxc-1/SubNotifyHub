@@ -1,13 +1,21 @@
 <!DOCTYPE html>
 <html lang="zh-CN" data-theme="dark">
 <head>
+    <script src="{{ static_url('js/accent-palette.js') }}"></script>
     <script>
         (function() {
             var theme = localStorage.getItem('snh_theme') || 'dark';
             document.documentElement.setAttribute('data-theme', theme);
+            try {
+                var idx = Number(localStorage.getItem('snh_accent') || 0);
+                if (window.applyAccentVars) window.applyAccentVars(document.documentElement, idx);
+            } catch {}
             window.addEventListener('storage', function(e) {
                 if (e.key === 'snh_theme' && e.newValue && e.newValue !== document.documentElement.getAttribute('data-theme')) {
                     document.documentElement.setAttribute('data-theme', e.newValue);
+                }
+                if (e.key === 'snh_accent' && e.newValue != null && window.applyAccentVars) {
+                    window.applyAccentVars(document.documentElement, Number(e.newValue));
                 }
             });
         })();

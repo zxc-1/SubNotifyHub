@@ -1,0 +1,22 @@
+/* ============================================================
+   SubNotifyHub Dashboard 外壳 · 入口样式表
+   ------------------------------------------------------------
+   视觉对齐 NSFW Hub 主题（暗底 + 玻璃浮岛 + 橙黄渐变）
+   按职责拆分到 src/styles/ 各模块；新增规则请进入对应子文件。
+
+   层级（z-index 见 tokens.css 中变量）：
+     1     base content              --z-base
+     10    cards 内部装饰            --z-card
+     100   topbar 浮岛               --z-topbar
+     200   popover / user-dropdown   --z-popover
+     1200  modal                     --z-modal
+     1500  toast                     --z-toast
+     10200 移动端 nav 抽屉           --z-mobile-nav
+   ============================================================ */
+
+@import url('src/styles/tokens.css');
+@import url('src/styles/base.css');
+@import url('src/styles/topbar.css');
+@import url('src/styles/nav.css');
+@import url('src/styles/shell.css');
+@import url('src/styles/responsive.css');

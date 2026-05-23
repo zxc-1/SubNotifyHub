@@ -327,3 +327,15 @@ select:focus:not(:focus-visible),
         --floating-surface: rgba(255, 255, 255, 0.98);
     }
 }
+
+/* ============================================================
+   嵌入模式（被 dashboard 外壳 iframe 加载时）
+   外壳已经提供 cmd-bar / sync-pill / theme-toggle，避免重复显示。
+   详见 static/admin_dashboard_shell/PROTOCOL.md
+   ============================================================ */
+html[data-embedded] .floating-toolbar,
+html[data-embedded] .topbar .cmd-bar,
+html[data-embedded] .topbar .sync-pill,
+html[data-embedded] .topbar .theme-toggle {
+    display: none !important;
+}

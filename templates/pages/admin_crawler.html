@@ -1,6 +1,29 @@
 <!DOCTYPE html>
 <html lang="zh-CN" data-theme="dark">
 <head>
+    <script src="{{ static_url('js/accent-palette.js') }}"></script>
+    <script>
+        // 防 FOUC：在样式应用前应用持久化的 theme + accent
+        (function() {
+            try {
+                var theme = localStorage.getItem('snh_theme') || localStorage.getItem('ui-theme') || 'dark';
+                if (theme !== 'dark' && theme !== 'light') theme = 'dark';
+                document.documentElement.setAttribute('data-theme', theme);
+                var idx = Number(localStorage.getItem('snh_accent') || 0);
+                if (window.applyAccentVars) window.applyAccentVars(document.documentElement, idx);
+            } catch (e) {
+                document.documentElement.setAttribute('data-theme', 'dark');
+            }
+            window.addEventListener('storage', function(e) {
+                if ((e.key === 'snh_theme' || e.key === 'ui-theme') && e.newValue && e.newValue !== document.documentElement.getAttribute('data-theme')) {
+                    document.documentElement.setAttribute('data-theme', e.newValue);
+                }
+                if (e.key === 'snh_accent' && e.newValue != null && window.applyAccentVars) {
+                    window.applyAccentVars(document.documentElement, Number(e.newValue));
+                }
+            });
+        })();
+    </script>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>SubNotifyHub · NSFW</title>
