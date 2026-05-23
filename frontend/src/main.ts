@@ -17,8 +17,8 @@ const app = createApp(App)
 app.use(createPinia())
 app.use(router)
 
-// 注入 ApiClient
-const api = new ApiClient({
+// 注入 ApiClient（模块级 singleton，让 router 守卫等非组件代码也能拿到）
+export const api = new ApiClient({
   base: '/admin/api',
   headers: () => {
     const csrf = window.__APP_CONFIG__?.csrf
@@ -37,5 +37,10 @@ const api = new ApiClient({
   },
 })
 app.provide(API_KEY, api)
+
+// 路由切换时取消当前页面残留的请求，避免离开后还在写状态
+router.beforeEach(() => {
+  api.abortInflight('route-change')
+})
 
 app.mount('#app')

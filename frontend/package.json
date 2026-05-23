@@ -13,7 +13,8 @@
     "format": "prettier --write \"src/**/*.{ts,vue,css}\"",
     "test:unit": "vitest run",
     "test:e2e": "playwright test",
-    "generate-types": "openapi-typescript http://127.0.0.1:8000/openapi.json -o src/types/api.ts"
+    "dump:openapi": "node scripts/dump-openapi.mjs",
+    "generate-types": "openapi-typescript ./openapi.json -o src/types/api.ts"
   },
   "dependencies": {
     "vue": "^3.5.13",

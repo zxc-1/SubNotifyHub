@@ -1,7 +1,7 @@
 // api/client.ts —— ApiClient 基类
 // 职责：URL 拼接、JSON 序列化、错误归一化、超时、可选缓存、401 派发
 
-import { NetworkError, TimeoutError, parseErrorResponse } from './errors'
+import { AbortError, NetworkError, TimeoutError, parseErrorResponse } from './errors'
 import { cacheGet, cacheSet, cacheKey, cacheTimestamp, cacheClear } from './cache'
 
 export interface ApiClientOptions {
@@ -42,10 +42,24 @@ function appendQuery(url: string, params?: Record<string, unknown>): string {
 }
 
 export class ApiClient {
+  private inflight = new Set<AbortController>()
+
   constructor(private opts: ApiClientOptions = {}) {}
 
   get base(): string {
     return this.opts.base ?? ''
+  }
+
+  /** Abort every still-pending request issued from this client. */
+  abortInflight(reason: string = 'route-change'): void {
+    for (const c of this.inflight) {
+      try {
+        c.abort(reason)
+      } catch {
+        /* ignore */
+      }
+    }
+    this.inflight.clear()
   }
 
   async get<T = unknown>(
@@ -111,8 +125,13 @@ export class ApiClient {
 
     const timeoutMs = opts.timeoutMs ?? this.opts.timeoutMs ?? 15000
     const controller = new AbortController()
-    if (opts.signal) opts.signal.addEventListener('abort', () => controller.abort())
-    const timer = window.setTimeout(() => controller.abort(), timeoutMs)
+    let timedOut = false
+    this.inflight.add(controller)
+    if (opts.signal) opts.signal.addEventListener('abort', () => controller.abort('external'))
+    const timer = window.setTimeout(() => {
+      timedOut = true
+      controller.abort('timeout')
+    }, timeoutMs)
     init.signal = controller.signal
 
     let res: Response
@@ -120,10 +139,15 @@ export class ApiClient {
       res = await fetch(url, init)
     } catch (err) {
       window.clearTimeout(timer)
-      if (controller.signal.aborted && !opts.signal?.aborted) throw new TimeoutError()
+      this.inflight.delete(controller)
+      if (timedOut) throw new TimeoutError()
+      if (controller.signal.aborted) {
+        throw new AbortError('请求已取消', String(controller.signal.reason ?? ''))
+      }
       throw new NetworkError('网络异常', err)
     }
     window.clearTimeout(timer)
+    this.inflight.delete(controller)
 
     if (!res.ok) {
       const apiErr = await parseErrorResponse(res)
@@ -138,4 +162,4 @@ export class ApiClient {
   }
 }
 
-export { ApiError, NetworkError, TimeoutError } from './errors'
+export { ApiError, AbortError, NetworkError, TimeoutError } from './errors'

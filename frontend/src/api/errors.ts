@@ -36,6 +36,16 @@ export class TimeoutError extends Error {
   }
 }
 
+export class AbortError extends Error {
+  constructor(
+    message = '请求已取消',
+    public readonly reason?: string,
+  ) {
+    super(message)
+    this.name = 'AbortError'
+  }
+}
+
 export async function parseErrorResponse(res: Response): Promise<ApiError> {
   let body: unknown = null
   try {
