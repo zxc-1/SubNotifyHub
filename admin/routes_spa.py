@@ -22,7 +22,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any, Dict, Optional
 
-from fastapi import Request
+from fastapi import Depends, Request
 from fastapi.responses import HTMLResponse
 
 from . import routes_base as _routes_base
@@ -30,6 +30,7 @@ from . import routes_base as _routes_base
 router = _routes_base.APIRouter()
 templates = _routes_base.templates
 logger = _routes_base.logger
+get_admin_user = _routes_base.get_admin_user
 
 # Repository root: admin/ is at top level, so .parent is the project root.
 _PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -89,7 +90,7 @@ def _missing_build_response() -> HTMLResponse:
 @router.get(_SPA_PREFIX, include_in_schema=False)
 @router.get(_SPA_PREFIX + "/", include_in_schema=False)
 @router.get(_SPA_PREFIX + "/{full_path:path}", include_in_schema=False)
-async def spa_fallback(request: Request, full_path: str = "") -> HTMLResponse:
+async def spa_fallback(request: Request, full_path: str = "", _user: str = Depends(get_admin_user)) -> HTMLResponse:
     """Serve the SPA entry HTML for any /spa-next/* path."""
     main_js, main_css = _resolve_entry()
     if main_js is None:
