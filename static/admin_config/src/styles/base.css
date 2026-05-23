@@ -247,3 +247,57 @@ body.scrolled .topbar {
     }
     .is-flash { animation: none !important; }
 }
+
+/* ============================================================
+   嵌入模式（被 dashboard 外壳 iframe 加载时）
+   外壳已经提供 cmd-bar / sync-pill / theme-toggle，避免重复显示。
+   详见 static/admin_dashboard_shell/PROTOCOL.md
+   ============================================================ */
+html[data-embedded] .floating-toolbar,
+html[data-embedded] .topbar .cmd-bar,
+html[data-embedded] .topbar .sync-pill,
+html[data-embedded] .topbar .theme-toggle {
+    display: none !important;
+}
+
+/* ============================================================
+   嵌入合并：.topbar 与下方 .hub-hero 视觉合并为一个统一卡片
+   ============================================================ */
+html[data-embedded] .topbar {
+    position: static;
+    margin: 18px auto 0;
+    max-width: 1400px;
+    padding: 0;
+    background: var(--glass-bg);
+    border: 1px solid var(--border-strong);
+    border-bottom: 0;
+    border-radius: 16px 16px 0 0;
+    box-shadow: none;
+    backdrop-filter: blur(20px) saturate(1.4);
+    -webkit-backdrop-filter: blur(20px) saturate(1.4);
+}
+
+html[data-embedded] .topbar-inner {
+    position: relative;
+    padding: 10px 22px;
+    gap: 12px;
+}
+
+html[data-embedded] .topbar-inner::after {
+    content: "";
+    position: absolute;
+    left: 22px;
+    right: 22px;
+    bottom: -1px;
+    height: 1px;
+    background: var(--border);
+    pointer-events: none;
+}
+
+html[data-embedded] .hub-hero {
+    margin: 0 auto;
+    max-width: 1400px;
+    border-top: 0;
+    border-top-left-radius: 0;
+    border-top-right-radius: 0;
+}

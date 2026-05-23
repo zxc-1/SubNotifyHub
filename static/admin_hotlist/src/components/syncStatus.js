@@ -6,6 +6,22 @@ let timer = null;
 let onClickFn = null;
 let inflight = 0;
 
+// 嵌入模式下把当前状态上报给 dashboard 外壳（协议见 static/admin_dashboard_shell/PROTOCOL.md）
+function reportSyncToParent() {
+    if (window.parent === window) return;
+    const pill = document.getElementById('syncPill');
+    if (!pill) return;
+    const dot = pill.querySelector('.sync-dot');
+    let state = 'ok';
+    if (pill.classList.contains('is-err')) state = 'err';
+    else if (pill.classList.contains('is-warn')) state = 'warn';
+    else if (dot && dot.classList.contains('loading')) state = 'loading';
+    const text = pill.querySelector('.sync-text')?.textContent || '';
+    try {
+        window.parent.postMessage({ source: 'snh-subpage', kind: 'sync', state, text }, '*');
+    } catch {}
+}
+
 export function initSyncStatus({ onClick } = {}) {
     onClickFn = onClick;
     const pill = $('#syncPill');
@@ -36,6 +52,7 @@ export function markLoading() {
     pill.classList.remove('is-err', 'is-warn');
     dot.className = 'sync-dot loading';
     txt.textContent = '同步中...';
+    reportSyncToParent();
 }
 
 export function markError(code) {
@@ -48,6 +65,7 @@ export function markError(code) {
     pill.classList.remove('is-warn');
     dot.className = 'sync-dot err';
     txt.textContent = code ? `失败 · ${code}` : '请求失败';
+    reportSyncToParent();
 }
 
 function update() {
@@ -72,4 +90,5 @@ function update() {
     pill.classList.toggle('is-warn', cls === 'warn');
     dot.className = `sync-dot ${cls}`;
     txt.textContent = cls === 'ok' ? `已同步 · ${label}` : label;
+    reportSyncToParent();
 }

@@ -494,3 +494,48 @@ body.header-compact .page-meta-row { display: none; }
 :root[data-theme="light"] .theme-toggle:hover { background: rgba(15,23,42,0.05); }
 .theme-toggle .icon { transition: transform 360ms var(--easing); }
 .theme-toggle:hover .icon { transform: rotate(20deg); }
+
+/* ============================================================
+   嵌入模式（被 dashboard 外壳 iframe 加载时）
+   外壳已经提供 cmd-bar / sync-pill / theme-toggle，避免重复显示。
+   详见 static/admin_dashboard_shell/PROTOCOL.md
+   ============================================================ */
+html[data-embedded] .floating-toolbar,
+html[data-embedded] .topbar .cmd-bar,
+html[data-embedded] .topbar .sync-pill,
+html[data-embedded] .topbar .theme-toggle {
+    display: none !important;
+}
+
+/* ============================================================
+   嵌入模式：crawler 子页 topbar 扁平化为二级导航条
+   ------------------------------------------------------------
+   crawler 子页 topbar 含 brand + WALL/任务 tab 切换 + ⚙ 设置，
+   本质是二级导航而非工具栏，因此不与 hero 强合并；改为：
+   去除浮岛卡片 chrome，仅保留底部 1px 分割线，让它读作"外壳
+   topbar 下方的页面级导航条"，跟 page-header/.hero-status 之间
+   留出常规 margin，回到正常"导航 + 内容"层级。
+   ============================================================ */
+html[data-embedded] .topbar {
+    position: static;
+    margin: 12px auto 0;
+    max-width: 1400px;
+    padding: 0;
+    background: transparent;
+    border: 0;
+    border-bottom: 1px solid var(--border);
+    border-radius: 0;
+    box-shadow: none;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+}
+
+html[data-embedded] .topbar-inner {
+    padding: 6px 16px;
+    gap: 12px;
+}
+
+/* 嵌入模式下让 page-inner 的顶部 padding 缩小，nav 条与 page-header 形成自然间距 */
+html[data-embedded] .page > .page-inner {
+    padding-top: 16px;
+}

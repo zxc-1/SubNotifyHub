@@ -1,66 +1,113 @@
 <!DOCTYPE html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-theme="dark">
 <head>
+    <script src="{{ static_url('js/accent-palette.js') }}"></script>
+    <script>
+        // 防 FOUC：在样式应用前先把主题 + accent 写到根元素
+        (function() {
+            try {
+                var theme = localStorage.getItem('snh_theme') || localStorage.getItem('ui-theme') || 'dark';
+                if (theme !== 'dark' && theme !== 'light') theme = 'dark';
+                document.documentElement.setAttribute('data-theme', theme);
+                var idx = Number(localStorage.getItem('snh_accent') || 0);
+                if (window.applyAccentVars) window.applyAccentVars(document.documentElement, idx);
+            } catch (e) {
+                document.documentElement.setAttribute('data-theme', 'dark');
+            }
+            window.addEventListener('storage', function(e) {
+                if ((e.key === 'snh_theme' || e.key === 'ui-theme') && e.newValue) {
+                    document.documentElement.setAttribute('data-theme', e.newValue);
+                }
+                if (e.key === 'snh_accent' && e.newValue != null && window.applyAccentVars) {
+                    window.applyAccentVars(document.documentElement, Number(e.newValue));
+                }
+            });
+        })();
+    </script>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
     <title>SubNotifyHub</title>
-    <link rel="stylesheet" href="{{ static_url('css/base.css') }}">
-    <link rel="stylesheet" href="{{ static_url('css/dashboard.css') }}">
-    <link rel="stylesheet" href="{{ static_url('css/theme-light.css') }}">
-    <link rel="stylesheet" href="{{ static_url('css/animations.css') }}">
-    <link rel="stylesheet" href="{{ static_url('css/responsive.css') }}">
-    <link rel="stylesheet" href="{{ static_url('css/hotlist.css') }}">
-    <link rel="stylesheet" href="{{ static_url('css/admin-shared-panels.css') }}">
+    <link rel="stylesheet" href="{{ static_url('admin_dashboard_shell/style.css') }}">
 </head>
 <body>
     <div class="content">
-        <header class="header">
-            <div class="logo">
-                <div class="logo-icon">
-                    <img src="/static/img/icon.png" alt="SubNotifyHub" width="32" height="32">
+        <a class="topbar-skip-link" href="#page-home">跳转到主内容</a>
+        <header class="topbar" role="banner">
+            <div class="topbar-inner">
+                <div class="brand">
+                    <span class="brand-icon" aria-hidden="true">
+                        <img src="/static/img/icon.png" alt="" width="36" height="36">
+                    </span>
+                    <span class="brand-text">
+                        <span class="brand-title">
+                            {{ app_name }}
+                            <span class="brand-version">v{{ app_version or 'dev' }}</span>
+                        </span>
+                        <span class="brand-greeting">
+                            <span id="greeting">下午好</span>，<span class="time" id="currentTime">--:--</span>
+                        </span>
+                    </span>
                 </div>
-                <div class="logo-info">
-                    <span class="logo-text">{{ app_name }} <span class="version-badge">v{{ app_version or 'dev' }}</span></span>
-                    <div class="logo-greeting"><span id="greeting">下午好</span>，<span class="time" id="currentTime">16:24</span></div>
-                </div>
-            </div>
 
-            <button class="hamburger-btn" id="navToggle" type="button" data-action="toggle-mobile-nav" aria-label="菜单" aria-controls="mainNav" aria-expanded="false">
-                <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-                    <path d="M4 6h16M4 12h16M4 18h16"/>
-                </svg>
-            </button>
-
-            <nav class="nav" id="mainNav" aria-label="主导航">
-                <a href="#" class="active" data-page="home">首页</a>
-                <a href="#" data-page="hotlist">热榜</a>
-                <a href="#" data-page="config">配置</a>
-                <a href="#" data-page="dedup">媒体管理</a>
-                <a href="#" data-page="crawler">NSFW</a>
-            </nav>
-
-            <div class="header-right">
-                <button class="theme-toggle" data-action="toggle-theme" title="切换主题">
-                    <svg class="icon-moon" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-                        <path d="M20.354 15.354A9 9 0 018.646 3.646 9.003 9.003 0 0012 21a9.003 9.003 0 008.354-5.646z"/>
-                    </svg>
-                    <svg class="icon-sun" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
-                        <path d="M12 3v1m0 16v1m9-9h-1M4 12H3m15.364 6.364l-.707-.707M6.343 6.343l-.707-.707m12.728 0l-.707.707M6.343 17.657l-.707.707M16 12a4 4 0 11-8 0 4 4 0 018 0z"/>
+                <button class="hamburger-btn" id="navToggle" type="button" data-action="toggle-mobile-nav" aria-label="切换导航菜单" aria-controls="mainNav" aria-expanded="false">
+                    <svg fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                        <path d="M4 6h16M4 12h16M4 18h16"/>
                     </svg>
                 </button>
-                <div class="user-menu">
-                    <button class="user-btn" id="userBtn" title="账号">
-                        <span class="user-dot"></span>
-                        <span class="user-name">{{ request.session.get("admin_logged_in") or "admin" }}</span>
-                        <span class="user-caret">▾</span>
+
+                <nav class="nav" id="mainNav" aria-label="主导航">
+                    <a href="#" class="active" data-page="home">首页</a>
+                    <a href="#" data-page="hotlist">热榜</a>
+                    <a href="#" data-page="config">配置</a>
+                    <a href="#" data-page="dedup">媒体管理</a>
+                    <a href="#" data-page="crawler">NSFW</a>
+                </nav>
+
+                <div class="topbar-actions">
+                    <button class="cmd-bar" id="shellCmdBar" type="button" aria-label="打开命令面板，快捷键 Command+K" title="命令面板（⌘K）">
+                        <span class="cmd-bar-icon" aria-hidden="true">
+                            <svg fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24" focusable="false">
+                                <path d="M11 21H6.6a2.6 2.6 0 1 1 2.6-2.6V21M13 3h4.4A2.6 2.6 0 1 1 14.8 5.6V3M3 11V6.6A2.6 2.6 0 1 1 5.6 9.2H3M21 13v4.4a2.6 2.6 0 1 1-2.6-2.6H21M9.2 14.8H3M14.8 9.2H21M14.8 9.2V3M9.2 14.8V21M9.2 9.2h5.6v5.6H9.2z"/>
+                            </svg>
+                        </span>
+                        <span class="cmd-bar-text">命令面板</span>
+                        <kbd class="kbd-hint" aria-hidden="true">⌘K</kbd>
                     </button>
-                    <div class="user-dropdown" id="userDropdown" style="display:none;">
-                        <a href="/admin/password">修改密码</a>
-                        <a href="/admin/logout">退出登录</a>
+                    <button class="sync-pill is-ok" id="shellSyncPill" type="button" aria-label="同步状态" title="同步状态" aria-live="polite">
+                        <span class="sync-dot ok" id="shellSyncDot" aria-hidden="true"></span>
+                        <span class="sync-text" id="shellSyncText">已同步</span>
+                    </button>
+                    <span class="actions-divider" aria-hidden="true"></span>
+                    <button class="theme-toggle" data-action="toggle-theme" title="切换主题" aria-label="切换深色/浅色主题">
+                        <svg class="icon-moon" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                            <path d="M20.354 15.354A9 9 0 018.646 3.646 9.003 9.003 0 0012 21a9.003 9.003 0 008.354-5.646z"/>
+                        </svg>
+                        <svg class="icon-sun" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+                            <circle cx="12" cy="12" r="4"/>
+                            <path d="M12 3v1m0 16v1m9-9h-1M4 12H3m15.364 6.364l-.707-.707M6.343 6.343l-.707-.707m12.728 0l-.707.707M6.343 17.657l-.707.707"/>
+                        </svg>
+                    </button>
+                    <div class="user-menu" id="userMenu">
+                        <button class="user-btn" id="userBtn" type="button" aria-label="账号菜单" aria-haspopup="menu" aria-expanded="false" aria-controls="userDropdown">
+                            {% set user_name = request.session.get("admin_logged_in") or "admin" %}
+                            <span class="user-avatar" aria-hidden="true">{{ user_name[:1] | upper }}</span>
+                            <span class="user-name">{{ user_name }}</span>
+                            <span class="user-caret" aria-hidden="true">
+                                <svg fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24" focusable="false">
+                                    <path d="M6 9l6 6 6-6"/>
+                                </svg>
+                            </span>
+                        </button>
+                        <div class="user-dropdown" id="userDropdown" role="menu" aria-labelledby="userBtn" style="display:none;">
+                            <a href="/admin/password" role="menuitem">修改密码</a>
+                            <a href="/admin/logout" class="danger" role="menuitem">退出登录</a>
+                        </div>
                     </div>
                 </div>
             </div>
         </header>
+
+        <div class="nav-overlay" id="navOverlay" aria-hidden="true"></div>
 
         <div id="page-home" class="page-content" data-src="/admin/dashboard-home" style="display:block;"></div>
         <div id="page-hotlist" class="page-content" style="display:none;" data-src="/admin/hotlist"></div>

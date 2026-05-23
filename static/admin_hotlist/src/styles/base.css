@@ -255,3 +255,62 @@ body.scrolled .topbar {
     vertical-align: -0.13em;
     flex-shrink: 0;
 }
+
+/* ============================================================
+   嵌入模式（被 dashboard 外壳 iframe 加载时）
+   外壳已经提供 cmd-bar / sync-pill / theme-toggle，避免重复显示。
+   详见 static/admin_dashboard_shell/PROTOCOL.md
+   ============================================================ */
+html[data-embedded] .floating-toolbar,
+html[data-embedded] .topbar .cmd-bar,
+html[data-embedded] .topbar .sync-pill,
+html[data-embedded] .topbar .theme-toggle {
+    display: none !important;
+}
+
+/* ============================================================
+   嵌入合并：.topbar 与下方 .hl-hero 视觉合并为一个统一卡片
+   原因：外壳已有 topbar，子页 topbar 仅剩 brand + "+ 添加订阅"，
+   独立成框造成"两段重复"。合并后只有一个 hero 卡片。
+   做法：.topbar 失去浮岛 chrome，与 .hl-hero 共享背景/边框，
+        中间用 1px 内分割线区隔，整体保持 hl-hero margin。
+   ============================================================ */
+html[data-embedded] .topbar {
+    position: static;
+    margin: 14px 8px 0;
+    max-width: 1400px;
+    margin-left: auto;
+    margin-right: auto;
+    padding: 0;
+    background: var(--surface-1);
+    border: 1px solid var(--border-strong);
+    border-bottom: 0;
+    border-radius: var(--radius-xl) var(--radius-xl) 0 0;
+    box-shadow: none;
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+}
+
+html[data-embedded] .topbar-inner {
+    position: relative;
+    padding: 10px 18px;
+    gap: 12px;
+}
+
+html[data-embedded] .topbar-inner::after {
+    content: "";
+    position: absolute;
+    left: 18px;
+    right: 18px;
+    bottom: -1px;
+    height: 1px;
+    background: var(--border);
+    pointer-events: none;
+}
+
+html[data-embedded] .hl-hero {
+    margin-top: 0;
+    border-top: 0;
+    border-top-left-radius: 0;
+    border-top-right-radius: 0;
+}

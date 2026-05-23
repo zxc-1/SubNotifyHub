@@ -5,6 +5,22 @@ let lastSyncTs = Date.now();
 let timer = null;
 let onClickFn = null;
 
+// 嵌入模式下把当前状态上报给 dashboard 外壳（协议见 static/admin_dashboard_shell/PROTOCOL.md）
+function reportSyncToParent() {
+    if (window.parent === window) return;
+    const pill = document.getElementById('syncPill');
+    if (!pill) return;
+    const dot = pill.querySelector('.sync-dot');
+    let state = 'ok';
+    if (pill.classList.contains('is-err')) state = 'err';
+    else if (pill.classList.contains('is-warn')) state = 'warn';
+    else if (dot && dot.classList.contains('loading')) state = 'loading';
+    const text = pill.querySelector('.sync-text')?.textContent || '';
+    try {
+        window.parent.postMessage({ source: 'snh-subpage', kind: 'sync', state, text }, '*');
+    } catch {}
+}
+
 function update() {
     const pill = $('#syncPill');
     const dot = pill?.querySelector('.sync-dot');
@@ -20,6 +36,7 @@ function update() {
     pill.classList.toggle('is-warn', cls === 'warn');
     dot.className = `sync-dot ${cls}`;
     txt.textContent = cls === 'ok' ? `已同步 · ${formatCacheAge(lastSyncTs)}` : formatCacheAge(lastSyncTs);
+    reportSyncToParent();
 }
 
 export function initSyncStatus({ onClick, initialTimestamp } = {}) {
@@ -53,4 +70,5 @@ export function markLoading() {
     pill.classList.remove('is-err', 'is-warn');
     dot.className = 'sync-dot loading';
     txt.textContent = '同步中...';
+    reportSyncToParent();
 }
