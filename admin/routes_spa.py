@@ -50,7 +50,7 @@ def _load_manifest() -> Optional[Dict[str, Any]]:
     try:
         return json.loads(_VITE_MANIFEST.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
-        logger.warning("Vite manifest 解析失败：%s", _VITE_MANIFEST)
+        logger.warn("⚠️ Vite manifest 解析失败：将返回 SPA 未构建提示页。建议：检查 manifest 文件内容或重新运行前端构建。", manifest=str(_VITE_MANIFEST))
         return None
 
 
