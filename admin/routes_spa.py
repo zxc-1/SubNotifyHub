@@ -50,7 +50,7 @@ def _load_manifest() -> Optional[Dict[str, Any]]:
     try:
         return json.loads(_VITE_MANIFEST.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError):
-        logger.warning("Vite manifest 解析失败：%s", _VITE_MANIFEST)
+        logger.warn("Vite manifest 解析失败：%s", _VITE_MANIFEST)
         return None
 
 
