@@ -30,18 +30,10 @@ _uc = HotlistUsecase()
 
 @router.get("/admin/hotlist", response_class=HTMLResponse)
 def admin_hotlist_page(request: Request, user: str = Depends(get_admin_user)):
-    """热榜管理页。?legacy=1 渲染上一版模板，便于回滚 (重构上线后保留 1 周)。"""
-    from settings import get_settings
+    """订阅热榜入口 — Vue Router 接管渲染 MySubsPage / BuiltinsPage / DefaultsPage."""
+    from ._spa_html import render_spa_html
 
-    cur_settings = get_settings()
-    pref_chat_id = getattr(cur_settings, "TG_CHAT_ID", "") or ""
-    legacy = (request.query_params.get("legacy") or "").lower() in ("1", "true", "yes")
-    template_name = "pages/admin_hotlist_legacy.html" if legacy else "pages/admin_hotlist.html"
-    return _routes_base.templates.TemplateResponse(
-        request,
-        template_name,
-        {"request": request, "user": user, "active_nav": "hotlist", "pref_chat_id": pref_chat_id},
-    )
+    return render_spa_html(request)
 
 
 @router.get("/admin/api/hotlist/list", response_class=JSONResponse)
