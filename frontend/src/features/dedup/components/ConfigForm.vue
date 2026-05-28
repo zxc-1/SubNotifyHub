@@ -1,0 +1,191 @@
+<script setup lang="ts">
+// features/dedup/components/ConfigForm.vue —— 监控配置卡（启用 + 策略 + 阈值，带 dirty）
+// 旧版蓝本：static/admin_dedup/src/pages/monitor/configForm.js
+
+import { computed, onMounted, ref, watch } from 'vue'
+import { storeToRefs } from 'pinia'
+import { useToast } from '@/composables/useToast'
+import { useDedupStore } from '../store'
+import type { MonitorConfig } from '../api'
+import { deepClone } from '../utils'
+
+const store = useDedupStore()
+const toast = useToast()
+const { monitor } = storeToRefs(store)
+
+interface FormState {
+  enabled: boolean
+  strategy: 'notify' | 'merge' | 'keep_best' | 'pending'
+  score_threshold: number
+}
+
+const STRATEGIES: Array<{ value: FormState['strategy']; label: string; desc: string }> = [
+  { value: 'notify', label: '仅通知', desc: '发现重复时只发 Telegram 通知，不做处理' },
+  { value: 'merge', label: '自动合并', desc: '同作品自动合入同组' },
+  { value: 'keep_best', label: '自动留最佳', desc: '保留评分高的版本，其余进待清理' },
+  { value: 'pending', label: '加入待确认', desc: '不直接处理，进入待确认队列' },
+]
+
+const initial = ref<FormState>({ enabled: false, strategy: 'notify', score_threshold: 0.8 })
+const current = ref<FormState>({ ...initial.value })
+const saving = ref(false)
+
+function readFromConfig(cfg: MonitorConfig | null): FormState {
+  return {
+    enabled: !!cfg?.enabled,
+    strategy: (cfg?.strategy ?? 'notify') as FormState['strategy'],
+    score_threshold: typeof cfg?.score_threshold === 'number' ? cfg.score_threshold : 0.8,
+  }
+}
+
+watch(
+  () => monitor.value.config,
+  (cfg) => {
+    const s = readFromConfig(cfg)
+    initial.value = s
+    current.value = { ...s }
+  },
+  { immediate: true },
+)
+
+const dirty = computed(() => {
+  return (
+    current.value.enabled !== initial.value.enabled ||
+    current.value.strategy !== initial.value.strategy ||
+    Math.abs(current.value.score_threshold - initial.value.score_threshold) > 1e-6
+  )
+})
+
+const strategyDesc = computed(
+  () => STRATEGIES.find((s) => s.value === current.value.strategy)?.desc ?? '',
+)
+
+const thresholdTenths = computed(
+  () => Math.round(current.value.score_threshold * 10 * 10) / 10,
+)
+const rangePct = computed(() => `${(thresholdTenths.value / 10) * 100}%`)
+
+function onSlider(e: Event): void {
+  const v = parseFloat((e.target as HTMLInputElement).value || '0')
+  current.value.score_threshold = v / 10
+}
+
+async function onSave(): Promise<void> {
+  if (!dirty.value || saving.value) return
+  saving.value = true
+  try {
+    const next: MonitorConfig = {
+      ...(monitor.value.config ?? { enabled: false }),
+      enabled: current.value.enabled,
+      strategy: current.value.strategy,
+      score_threshold: current.value.score_threshold,
+    }
+    const r = await store.saveMonitorConfig(next)
+    if (r.ok) toast.success('监控配置已保存')
+    else toast.error(`保存失败：${r.detail ?? ''}`)
+  } finally {
+    saving.value = false
+  }
+}
+
+function onReset(): void {
+  current.value = deepClone(initial.value)
+}
+
+onMounted(() => {
+  if (!monitor.value.config) void store.loadMonitorConfig()
+})
+</script>
+
+<template>
+  <div class="monitor-config-form">
+    <div class="dedup-card">
+      <div class="dedup-card-header">
+        <div class="dedup-card-title">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="3" />
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 8 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H2a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 3.6 8a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H8a1.65 1.65 0 0 0 1-1.51V2a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V8a1.65 1.65 0 0 0 1.51 1H22a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+          </svg>
+          <span>监控配置</span>
+        </div>
+        <div class="dedup-card-actions">
+          <span v-show="dirty" class="mc-dirty" id="mc-dirty">有未保存改动</span>
+        </div>
+      </div>
+      <div class="dedup-card-body">
+        <div class="mc-row">
+          <label class="form-check">
+            <input
+              type="checkbox"
+              id="mc-enabled"
+              :checked="current.enabled"
+              @change="current.enabled = ($event.target as HTMLInputElement).checked"
+            />
+            <span>启用入库重复检测</span>
+          </label>
+        </div>
+        <div class="form-field" style="margin-top: 14px">
+          <label class="form-label">自动处理策略</label>
+          <div class="seg" id="mc-strategy">
+            <button
+              v-for="s in STRATEGIES"
+              :key="s.value"
+              type="button"
+              class="seg-item"
+              :class="{ active: current.strategy === s.value }"
+              :data-value="s.value"
+              :title="s.desc"
+              @click="current.strategy = s.value"
+            >
+              {{ s.label }}
+            </button>
+          </div>
+          <span class="form-hint" id="mc-strategy-desc">{{ strategyDesc }}</span>
+        </div>
+        <div class="form-field" style="margin-top: 14px">
+          <label class="form-label">
+            评分差阈值
+            <span style="color: var(--accent); font-weight: 600" id="mc-th-text">
+              {{ thresholdTenths.toFixed(1) }}
+            </span>
+            / 10
+          </label>
+          <input
+            type="range"
+            class="form-range"
+            id="mc-threshold"
+            min="0"
+            max="10"
+            step="0.5"
+            :value="thresholdTenths"
+            :style="{ '--range-pct': rangePct }"
+            @input="onSlider"
+          />
+          <span class="form-hint">
+            新文件评分高出旧版超过该阈值时，才视为"更优"。阈值越高越严格。
+          </span>
+        </div>
+        <div class="mc-actions">
+          <button
+            class="btn btn-ghost btn-sm"
+            id="mc-reset"
+            type="button"
+            :disabled="!dirty || saving"
+            @click="onReset"
+          >
+            还原
+          </button>
+          <button
+            class="btn btn-primary btn-sm"
+            id="mc-save"
+            type="button"
+            :disabled="!dirty || saving"
+            @click="onSave"
+          >
+            {{ saving ? '保存中…' : '保存配置' }}
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+</template>

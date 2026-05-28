@@ -1,0 +1,274 @@
+<script setup lang="ts">
+// components/TopBar.vue —— 旧版 templates/dashboard.html shell：
+// brand + cmd-bar + sync-pill + actions-divider + theme + user-menu
+// CSS 由 src/assets/legacy/shell-v2/topbar.css + nav.css 接管，class 名一一对齐。
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { useRoute } from 'vue-router'
+import { useAuthStore } from '@/stores/auth'
+import { useTheme } from '@/composables/useTheme'
+import { useCmdPalette } from '@/composables/useCmdPalette'
+
+const route = useRoute()
+const auth = useAuthStore()
+const { theme, toggleTheme } = useTheme()
+const cmd = useCmdPalette()
+
+const navOpen = ref(false)
+const userOpen = ref(false)
+const rootRef = ref<HTMLElement | null>(null)
+
+const ICON_URL = '/static/img/icon.png'
+const APP_NAME = 'SubNotifyHub'
+const APP_VERSION = 'dev'
+
+const now = ref(new Date())
+let tid: ReturnType<typeof setInterval> | undefined
+onMounted(() => {
+  tid = setInterval(() => (now.value = new Date()), 60_000)
+  document.addEventListener('click', onDocClick)
+})
+onBeforeUnmount(() => {
+  if (tid) clearInterval(tid)
+  document.removeEventListener('click', onDocClick)
+})
+
+const greeting = computed(() => {
+  const h = now.value.getHours()
+  if (h < 6) return '凌晨好'
+  if (h < 11) return '早上好'
+  if (h < 13) return '中午好'
+  if (h < 18) return '下午好'
+  return '晚上好'
+})
+const timeText = computed(() => {
+  const hh = String(now.value.getHours()).padStart(2, '0')
+  const mm = String(now.value.getMinutes()).padStart(2, '0')
+  return `${hh}:${mm}`
+})
+
+const userName = computed(() => auth.user?.name ?? 'admin')
+const userInitial = computed(() => userName.value.charAt(0).toUpperCase())
+
+const TABS = [
+  { to: '/dashboard', label: '首页', match: (p: string) => p === '/' || p === '/dashboard' || p === '/admin' },
+  { to: '/admin/hotlist', label: '热榜', match: (p: string) => p.startsWith('/admin/hotlist') },
+  { to: '/admin/config', label: '配置', match: (p: string) => p.startsWith('/admin/config') },
+  { to: '/admin/dedup', label: '媒体管理', match: (p: string) => p.startsWith('/admin/dedup') },
+  { to: '/admin/crawler', label: 'NSFW', match: (p: string) => p.startsWith('/admin/crawler') },
+] as const
+
+function isActive(match: (p: string) => boolean): boolean {
+  return match(route.path)
+}
+
+function toggleUserMenu(): void {
+  userOpen.value = !userOpen.value
+}
+function onDocClick(e: MouseEvent): void {
+  if (!rootRef.value) return
+  if (!rootRef.value.contains(e.target as Node)) userOpen.value = false
+}
+
+function openCmdPalette(): void {
+  cmd.open()
+}
+
+function closeMobileNav(): void {
+  navOpen.value = false
+}
+
+async function logout(e: Event): Promise<void> {
+  e.preventDefault()
+  userOpen.value = false
+  try {
+    await fetch('/admin/api/auth/logout', { method: 'POST', credentials: 'same-origin' })
+  } catch {
+    /* ignore */
+  }
+  auth.logout()
+  window.location.href = '/login'
+}
+</script>
+
+<template>
+  <a class="topbar-skip-link" href="#page-home">跳转到主内容</a>
+  <header ref="rootRef" class="topbar" role="banner">
+    <div class="topbar-inner">
+      <router-link to="/dashboard" class="brand" aria-label="返回首页">
+        <span class="brand-icon" aria-hidden="true">
+          <img :src="ICON_URL" alt="" width="36" height="36" />
+        </span>
+        <span class="brand-text">
+          <span class="brand-title">
+            {{ APP_NAME }}
+            <span class="brand-version">v{{ APP_VERSION }}</span>
+          </span>
+          <span class="brand-greeting">
+            <span>{{ greeting }}</span>，<span class="time">{{ timeText }}</span>
+          </span>
+        </span>
+      </router-link>
+
+      <button
+        class="hamburger-btn"
+        type="button"
+        :aria-expanded="navOpen"
+        aria-label="切换导航菜单"
+        aria-controls="mainNav"
+        @click="navOpen = !navOpen"
+      >
+        <svg
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          viewBox="0 0 24 24"
+          aria-hidden="true"
+          focusable="false"
+        >
+          <path d="M4 6h16M4 12h16M4 18h16" />
+        </svg>
+      </button>
+
+      <nav id="mainNav" class="nav" :class="{ open: navOpen }" aria-label="主导航">
+        <router-link
+          v-for="t in TABS"
+          :key="t.to"
+          :to="t.to"
+          :class="{ active: isActive(t.match) }"
+          @click="closeMobileNav"
+        >
+          {{ t.label }}
+        </router-link>
+      </nav>
+
+      <div class="topbar-actions">
+        <button
+          class="cmd-bar"
+          id="shellCmdBar"
+          type="button"
+          aria-label="打开命令面板，快捷键 Command+K"
+          title="命令面板（⌘K）"
+          @click="openCmdPalette"
+        >
+          <span class="cmd-bar-icon" aria-hidden="true">
+            <svg
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              viewBox="0 0 24 24"
+              focusable="false"
+            >
+              <path
+                d="M11 21H6.6a2.6 2.6 0 1 1 2.6-2.6V21M13 3h4.4A2.6 2.6 0 1 1 14.8 5.6V3M3 11V6.6A2.6 2.6 0 1 1 5.6 9.2H3M21 13v4.4a2.6 2.6 0 1 1-2.6-2.6H21M9.2 14.8H3M14.8 9.2H21M14.8 9.2V3M9.2 14.8V21M9.2 9.2h5.6v5.6H9.2z"
+              />
+            </svg>
+          </span>
+          <span class="cmd-bar-text">命令面板</span>
+          <kbd class="kbd-hint" aria-hidden="true">⌘K</kbd>
+        </button>
+
+        <button
+          class="sync-pill is-ok"
+          id="shellSyncPill"
+          type="button"
+          aria-label="同步状态"
+          title="同步状态"
+          aria-live="polite"
+        >
+          <span class="sync-dot ok" aria-hidden="true"></span>
+          <span class="sync-text">已同步</span>
+        </button>
+
+        <span class="actions-divider" aria-hidden="true"></span>
+
+        <button
+          class="theme-toggle"
+          type="button"
+          :title="theme === 'dark' ? '切换到亮色主题' : '切换到暗色主题'"
+          :aria-label="theme === 'dark' ? '切换到亮色主题' : '切换到暗色主题'"
+          @click="toggleTheme"
+        >
+          <svg
+            v-if="theme === 'dark'"
+            class="icon-moon"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            viewBox="0 0 24 24"
+            aria-hidden="true"
+            focusable="false"
+          >
+            <path d="M20.354 15.354A9 9 0 018.646 3.646 9.003 9.003 0 0012 21a9.003 9.003 0 008.354-5.646z" />
+          </svg>
+          <svg
+            v-else
+            class="icon-sun"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            viewBox="0 0 24 24"
+            aria-hidden="true"
+            focusable="false"
+          >
+            <circle cx="12" cy="12" r="4" />
+            <path d="M12 3v1m0 16v1m9-9h-1M4 12H3m15.364 6.364l-.707-.707M6.343 6.343l-.707-.707m12.728 0l-.707.707M6.343 17.657l-.707.707" />
+          </svg>
+        </button>
+
+        <div class="user-menu" id="userMenu">
+          <button
+            class="user-btn"
+            id="userBtn"
+            type="button"
+            aria-label="账号菜单"
+            aria-haspopup="menu"
+            :aria-expanded="userOpen"
+            aria-controls="userDropdown"
+            @click="toggleUserMenu"
+          >
+            <span class="user-avatar" aria-hidden="true">{{ userInitial }}</span>
+            <span class="user-name">{{ userName }}</span>
+            <span class="user-caret" aria-hidden="true">
+              <svg
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                viewBox="0 0 24 24"
+                focusable="false"
+              >
+                <path d="M6 9l6 6 6-6" />
+              </svg>
+            </span>
+          </button>
+          <div
+            v-show="userOpen"
+            id="userDropdown"
+            class="user-dropdown"
+            role="menu"
+            aria-labelledby="userBtn"
+          >
+            <a href="/admin/password" role="menuitem">修改密码</a>
+            <a href="/admin/logout" class="danger" role="menuitem" @click="logout">退出登录</a>
+          </div>
+        </div>
+      </div>
+    </div>
+  </header>
+  <div
+    class="nav-overlay"
+    id="navOverlay"
+    :class="{ show: navOpen }"
+    aria-hidden="true"
+    @click="closeMobileNav"
+  ></div>
+</template>

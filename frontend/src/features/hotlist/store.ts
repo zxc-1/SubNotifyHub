@@ -1,0 +1,259 @@
+// features/hotlist/store.ts —— Hotlist 全局状态
+
+import { defineStore } from 'pinia'
+import { ref, computed, reactive } from 'vue'
+import { useAppStore } from '@/stores/app'
+import { AbortError } from '@/api/errors'
+import {
+  useHotlistApi,
+  type AutoRules,
+  type Builtin,
+  type Snapshot,
+  type Subscription,
+} from './api'
+import { countRulesDiff, normalizeRules } from './utils'
+
+interface FilterState {
+  search: string
+  status: '' | 'active' | 'paused' | 'error'
+  media: '' | 'movie' | 'tv'
+  mode: '' | 'incremental' | 'digest'
+}
+
+interface DrawerState {
+  open: boolean
+  listKey: string | null
+  chatId: number | null
+}
+
+interface EditingState {
+  open: boolean
+  listKey: string | null
+  chatId: number | null
+}
+
+interface AddModalState {
+  open: boolean
+}
+
+interface DirtyState {
+  initialized: boolean
+  original: AutoRules
+  current: AutoRules
+}
+
+function deepClone<T>(v: T): T {
+  return JSON.parse(JSON.stringify(v ?? null)) as T
+}
+
+function isAbort(err: unknown): boolean {
+  return err instanceof AbortError
+}
+
+function describeError(err: unknown): string {
+  if (err instanceof Error) return err.message
+  return String(err)
+}
+
+export const useHotlistStore = defineStore('hotlist', () => {
+  const api = useHotlistApi()
+  const appStore = useAppStore()
+
+  const subs = ref<Subscription[]>([])
+  const builtins = ref<Builtin[]>([])
+  const snapshots = ref<Record<string, Snapshot>>({})
+  const ignoreCounts = ref<Record<string, number>>({})
+  const defaultRules = ref<AutoRules>({})
+  const prefChatId = ref<number>(0)
+
+  const ready = ref(false)
+  const loading = ref(false)
+  const error = ref<string | null>(null)
+  const degradedDetail = ref<string | null>(null)
+
+  const filters = reactive<FilterState>({
+    search: '',
+    status: '',
+    media: '',
+    mode: '',
+  })
+
+  const drawer = reactive<DrawerState>({ open: false, listKey: null, chatId: null })
+  const editing = reactive<EditingState>({ open: false, listKey: null, chatId: null })
+  const addModal = reactive<AddModalState>({ open: false })
+
+  const dirty = reactive<DirtyState>({
+    initialized: false,
+    original: {},
+    current: {},
+  })
+
+  const dirtyDiffCount = computed(() => countRulesDiff(dirty.original, dirty.current))
+  const dirtyActive = computed(() => dirtyDiffCount.value > 0)
+
+  function snapshotFor(listKey: string): Snapshot | undefined {
+    return snapshots.value[listKey]
+  }
+
+  function ignoreCountFor(chatId: number, listKey: string): number {
+    return ignoreCounts.value[`${chatId}:${listKey}`] ?? 0
+  }
+
+  function subscribedKeys(): Set<string> {
+    return new Set(subs.value.map((s) => s.list_key))
+  }
+
+  async function loadList(): Promise<void> {
+    loading.value = true
+    error.value = null
+    degradedDetail.value = null
+    try {
+      const data = await api.fetchList()
+      subs.value = data.subscriptions ?? []
+      builtins.value = data.builtins ?? []
+      snapshots.value = data.snapshots ?? {}
+      ignoreCounts.value = data.ignores ?? data.ignore_counts ?? {}
+      defaultRules.value = data.default_rules ?? {}
+      prefChatId.value = Number(data.pref_chat_id ?? 0) || 0
+      if (!dirty.initialized) {
+        dirty.original = deepClone(defaultRules.value)
+        dirty.current = deepClone(defaultRules.value)
+        dirty.initialized = true
+      }
+      if (data.degraded) degradedDetail.value = data.detail ?? '热榜数据降级返回'
+      ready.value = true
+      appStore.markSynced()
+    } catch (err) {
+      if (!isAbort(err)) error.value = describeError(err)
+    } finally {
+      loading.value = false
+    }
+  }
+
+  async function addSubscription(input: Parameters<typeof api.addSubscription>[0]) {
+    return api.addSubscription(input)
+  }
+
+  async function removeSubscription(chatId: number, listKey: string) {
+    return api.deleteSubscription(chatId, listKey)
+  }
+
+  async function patchSubscription(
+    chatId: number,
+    listKey: string,
+    patch: Parameters<typeof api.patchSubscription>[2],
+  ) {
+    return api.patchSubscription(chatId, listKey, patch)
+  }
+
+  async function backfillNext(chatId: number, listKey: string) {
+    return api.backfillNext(chatId, listKey)
+  }
+
+  function setDirtyField<K extends keyof AutoRules>(field: K, value: AutoRules[K] | undefined): void {
+    const next = { ...dirty.current } as AutoRules
+    if (value === undefined || value === null || (value as unknown) === '') {
+      delete (next as Record<string, unknown>)[field as string]
+    } else {
+      ;(next as Record<string, unknown>)[field as string] = value
+    }
+    dirty.current = next
+  }
+
+  function discardDirty(): void {
+    dirty.current = deepClone(dirty.original)
+  }
+
+  async function saveDirty(): Promise<{ ok: boolean; detail?: string }> {
+    const cur = normalizeRules(dirty.current)
+    try {
+      const r = await api.saveDefaultRules(cur)
+      const saved = r.rules ?? cur
+      defaultRules.value = saved
+      dirty.original = deepClone(saved)
+      dirty.current = deepClone(saved)
+      return { ok: true }
+    } catch (err) {
+      return { ok: false, detail: describeError(err) }
+    }
+  }
+
+  const offRefresh = appStore.onRefresh(() => {
+    void loadList()
+  })
+
+  function dispose(): void {
+    offRefresh()
+  }
+
+  function resetFilters(): void {
+    filters.search = ''
+    filters.status = ''
+    filters.media = ''
+    filters.mode = ''
+  }
+
+  function openDrawer(listKey: string, chatId: number): void {
+    drawer.open = true
+    drawer.listKey = listKey
+    drawer.chatId = chatId
+  }
+  function closeDrawer(): void {
+    drawer.open = false
+  }
+
+  function openEditing(listKey: string, chatId: number): void {
+    editing.open = true
+    editing.listKey = listKey
+    editing.chatId = chatId
+  }
+  function closeEditing(): void {
+    editing.open = false
+  }
+
+  function openAddModal(): void {
+    addModal.open = true
+  }
+  function closeAddModal(): void {
+    addModal.open = false
+  }
+
+  return {
+    subs,
+    builtins,
+    snapshots,
+    ignoreCounts,
+    defaultRules,
+    prefChatId,
+    ready,
+    loading,
+    error,
+    degradedDetail,
+    filters,
+    drawer,
+    editing,
+    addModal,
+    dirty,
+    dirtyDiffCount,
+    dirtyActive,
+    snapshotFor,
+    ignoreCountFor,
+    subscribedKeys,
+    loadList,
+    addSubscription,
+    removeSubscription,
+    patchSubscription,
+    backfillNext,
+    setDirtyField,
+    discardDirty,
+    saveDirty,
+    resetFilters,
+    openDrawer,
+    closeDrawer,
+    openEditing,
+    closeEditing,
+    openAddModal,
+    closeAddModal,
+    dispose,
+  }
+})

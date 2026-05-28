@@ -1,0 +1,71 @@
+<script setup lang="ts">
+// features/crawler/TasksPage.vue —— 旧版蓝本：templates/pages/admin_crawler.html #page-tasks
+// 结构：.legacy-page-crawler > .page#page-tasks > .page-inner > [TasksDashboard + TasksTable] + taskModal
+
+import '@/assets/legacy/crawler.bundle.css'
+
+import { onBeforeUnmount, onMounted, ref } from 'vue'
+
+import TasksDashboard from './components/TasksDashboard.vue'
+import TasksTable from './components/TasksTable.vue'
+import TasksModal from './components/TasksModal.vue'
+import { useCrawlerStore } from './store'
+import type { Task } from './api'
+import { useBodyScrollState } from '@/composables/useBodyScrollState'
+
+// 旧 admin_crawler/src/main.js 在 tasks 页 scroll > 120 时写 body.header-compact，
+// crawler.bundle.css 内的 page-title 压缩态规则消费这个 class。scrolled 由 App.vue 全局处理。
+useBodyScrollState({ scrolled: null, compact: 120 })
+
+const store = useCrawlerStore()
+
+const modalOpen = ref(false)
+const editingTask = ref<Task | null>(null)
+
+function onNew(): void {
+  editingTask.value = null
+  modalOpen.value = true
+}
+function onEdit(t: Task): void {
+  editingTask.value = t
+  modalOpen.value = true
+}
+function onClose(): void {
+  modalOpen.value = false
+  editingTask.value = null
+}
+
+async function refreshAll(): Promise<void> {
+  await Promise.allSettled([
+    store.loadTasks(),
+    store.loadMeta(),
+    store.loadDashboard(),
+    store.loadDbStock(),
+  ])
+}
+
+onMounted(() => {
+  void refreshAll()
+})
+onBeforeUnmount(() => {
+  store.dispose()
+})
+</script>
+
+<template>
+  <div class="legacy-page-crawler">
+    <main class="page" id="page-tasks">
+      <div class="page-inner">
+        <TasksDashboard />
+        <TasksTable @new="onNew" @edit="onEdit" />
+      </div>
+    </main>
+
+    <TasksModal
+      :open="modalOpen"
+      :task="editingTask"
+      @close="onClose"
+      @saved="refreshAll"
+    />
+  </div>
+</template>

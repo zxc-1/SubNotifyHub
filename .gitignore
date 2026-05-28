@@ -28,6 +28,8 @@ htmlcov/
 node_modules/
 dist/
 build/
+# 根目录的 pnpm-lock.yaml 不允许出现（frontend/pnpm-lock.yaml 仍 tracked）
+/pnpm-lock.yaml
 
 # Local temp / artifacts
 .tmp/

@@ -1,0 +1,43 @@
+import { test, expect } from '@playwright/test'
+import { authAndMock } from './helpers'
+
+const MAIN_ROUTES: Array<{ path: string; title: string | RegExp; name: string }> = [
+  { path: '/dashboard', title: /你的.*私人.*影视库/, name: 'dashboard' },
+  { path: '/admin/config', title: '集成总线', name: 'config' },
+  { path: '/admin/crawler', title: '海报墙', name: 'crawler' },
+  { path: '/admin/dedup', title: '媒体管理', name: 'dedup' },
+  { path: '/admin/hotlist', title: '订阅指挥中心', name: 'hotlist' },
+]
+
+for (const route of MAIN_ROUTES) {
+  test.describe(`${route.name} page`, () => {
+    test(`renders PageHeader when authenticated`, async ({ page }) => {
+      await authAndMock(page)
+      await page.goto(route.path)
+
+      // 等到主标题出现说明 page 已 mount（路由 + 异步 load 收尾）
+      await expect(page.getByRole('heading', { level: 1, name: route.title })).toBeVisible({
+        timeout: 10_000,
+      })
+    })
+  })
+}
+
+test.describe('cross-route navigation', () => {
+  test('TopBar nav links navigate between main routes', async ({ page }) => {
+    await authAndMock(page)
+    await page.goto('/dashboard')
+
+    await expect(page.getByRole('heading', { level: 1, name: /你的.*私人.*影视库/ })).toBeVisible({
+      timeout: 10_000,
+    })
+
+    // TopBar 顶部横向 nav 渲染 5 个 tab；点 "配置" 跳 /admin/config
+    const configLink = page.locator('nav.nav a[href="/admin/config"]').first()
+    await configLink.click()
+    await expect(page).toHaveURL(/\/admin\/config/)
+    await expect(page.getByRole('heading', { level: 1, name: '集成总线' })).toBeVisible({
+      timeout: 10_000,
+    })
+  })
+})
