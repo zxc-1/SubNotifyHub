@@ -13,9 +13,11 @@ import TrendBar from './charts/TrendBar.vue'
 import LibraryDonut from './charts/LibraryDonut.vue'
 
 import { useDashboardStore } from './store'
+import { useAppStore } from '@/stores/app'
 import type { ChartRange } from './api'
 
 const store = useDashboardStore()
+const appStore = useAppStore()
 
 const stats = computed(() => store.stats.data)
 const services = computed(() => store.services.data)
@@ -44,13 +46,17 @@ const isReady = ref(false)
 
 // `body.dashboard-home-frame { ... }` 在 base.css/responsive.css 控制首页全屏背景与海报墙
 // 高度，build-legacy-css 保留 body.X 选择器，所以这里也对齐旧版把 marker 写到真实 body。
+let accentTimer: ReturnType<typeof setInterval> | undefined
 onMounted(() => {
   document.body.classList.add('dashboard-home-frame')
   void store.loadAll()
   isReady.value = true
+  // 首页 accent 自动轮播（legacy 行为：每 15 秒切换强调色）
+  accentTimer = setInterval(() => appStore.cycleAccent(), 15000)
 })
 onBeforeUnmount(() => {
   document.body.classList.remove('dashboard-home-frame')
+  if (accentTimer) clearInterval(accentTimer)
   store.dispose()
 })
 </script>
