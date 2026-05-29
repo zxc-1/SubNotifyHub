@@ -11,10 +11,13 @@ defineProps<Props>()
 
 <template>
   <div class="hotlist-mini">
-    <div v-for="(sub, i) in subscriptions.slice(0, 3)" :key="sub.list_key || i" class="hot-row">
-      <span class="hot-num">{{ i + 1 }}</span>
-      <span>{{ sub.list_name || sub.list_key || '未命名榜单' }}</span>
-      <span class="hot-cnt">{{ sub.item_count || 0 }}部</span>
-    </div>
+    <template v-if="subscriptions.length">
+      <div v-for="(sub, i) in subscriptions.slice(0, 3)" :key="sub.list_key || i" class="hot-row">
+        <span class="hot-num">{{ i + 1 }}</span>
+        <span>{{ sub.list_name || sub.list_key || '未命名榜单' }}</span>
+        <span class="hot-cnt">{{ sub.item_count || 0 }}部</span>
+      </div>
+    </template>
+    <div v-else class="hot-empty">暂无订阅</div>
   </div>
 </template>

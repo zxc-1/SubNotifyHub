@@ -249,6 +249,10 @@ onBeforeUnmount(() => {
           </svg>
           <h3>暂无内容</h3>
           <p>{{ wall.error || '试试切换时间范围、来源，或新建一条抓取任务' }}</p>
+          <router-link v-if="!wall.error" to="/admin/crawler/tasks" class="btn btn-primary btn-sm" style="margin-top:12px">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+            新建抓取任务
+          </router-link>
         </div>
 
         <div v-if="filteredPosters.length > 0 && totalPages > 1" class="pager" id="pager">

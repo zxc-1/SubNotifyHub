@@ -81,7 +81,7 @@ onBeforeUnmount(() => {
         <div class="hero-content">
           <div class="hero-left">
             <h1>你的<span>私人</span>影视库</h1>
-            <p>自动追踪 Emby 入库，实时推送 Telegram 通知，一键订阅豆瓣热榜,智能解析 115 分享链接。</p>
+            <p>自动追踪 Emby 入库，实时推送 Telegram 通知，一键订阅豆瓣热榜，智能解析 115 分享链接。</p>
             <div class="hero-stats">
               <div class="hero-stat">
                 <div class="hero-stat-value">{{ stats?.media_total ?? 0 }}</div>

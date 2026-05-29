@@ -40,7 +40,7 @@ const tooltip = computed(() => {
   const bits: string[] = []
   if (s.detail) bits.push(s.detail)
   if (s.mode) bits.push(String(s.mode))
-  if (typeof s.latency_ms === 'number') bits.push(`${s.latency_ms}ms`)
+  if (typeof s.latency_ms === 'number' && s.latency_ms > 0) bits.push(`${s.latency_ms}ms`)
   if (s.error) bits.push(`error=${String(s.error)}`)
   return bits.join(' · ')
 })

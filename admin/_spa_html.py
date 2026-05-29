@@ -86,6 +86,8 @@ def render_spa_html(request: Request) -> HTMLResponse:
 
     csrf = request.session.get("csrf_token") if hasattr(request, "session") else None
 
+    app_info = _routes_base.get_app_info(request)
+
     return templates.TemplateResponse(
         request,
         "index.html.j2",
@@ -97,6 +99,8 @@ def render_spa_html(request: Request) -> HTMLResponse:
             "app_config": {
                 "csrf": csrf,
                 "user": user_payload,
+                "app_name": app_info.get("app_name", "SubNotifyHub"),
+                "app_version": app_info.get("app_version", ""),
             },
         },
     )

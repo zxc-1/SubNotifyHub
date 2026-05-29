@@ -85,6 +85,40 @@ async function onDiscardHero(): Promise<void> {
   toast.info('已放弃所有未保存改动')
 }
 
+function exportConfig(): void {
+  const data = store.getConfigSnapshot()
+  const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' })
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = `config-${new Date().toISOString().slice(0, 10)}.json`
+  a.click()
+  URL.revokeObjectURL(url)
+  toast.success('配置已导出')
+}
+
+function importConfig(): void {
+  const input = document.createElement('input')
+  input.type = 'file'
+  input.accept = '.json'
+  input.onchange = async (e: Event) => {
+    const file = (e.target as HTMLInputElement).files?.[0]
+    if (!file) return
+    try {
+      const text = await file.text()
+      const raw = JSON.parse(text)
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+        throw new Error('无效的配置文件（应为 JSON 对象）')
+      }
+      store.applyImportedConfig(raw)
+      toast.success('配置已导入，请检查后保存')
+    } catch (err: unknown) {
+      toast.error(`导入失败：${err instanceof Error ? err.message : String(err)}`)
+    }
+  }
+  input.click()
+}
+
 onMounted(() => {
   void store.loadConfig()
 })
@@ -105,6 +139,14 @@ onBeforeUnmount(() => {
           <div class="hub-hero-title">
             <h1>集成总线</h1>
             <p>统一管理 Emby / TMDB / Telegram / 115 / Forward / HDHive 等服务连接</p>
+          </div>
+          <div class="hub-hero-actions" style="display:flex;gap:6px;margin-left:auto">
+            <button type="button" class="btn btn-ghost btn-sm" title="导入配置" @click="importConfig">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="width:14px;height:14px"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+            </button>
+            <button type="button" class="btn btn-ghost btn-sm" title="导出配置" @click="exportConfig">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="width:14px;height:14px"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+            </button>
           </div>
         </div>
 

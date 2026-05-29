@@ -7,6 +7,9 @@ import { computed, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { storeToRefs } from 'pinia'
 import { useHotlistStore } from '../store'
+import AddSubModal from './AddSubModal.vue'
+import type { AddSubscriptionInput } from '../api'
+import { loadDeliveryPrefs, type DeliveryPrefs } from '../utils'
 
 type Range = '24h' | '7d' | '30d'
 const RANGE_MS: Record<Range, number> = {
@@ -21,12 +24,20 @@ const RANGE_LABEL: Record<Range, string> = {
 }
 
 const store = useHotlistStore()
-const { subs, ignoreCounts, snapshots } = storeToRefs(store)
+const { subs, ignoreCounts, snapshots, addModal } = storeToRefs(store)
 
 const route = useRoute()
 const router = useRouter()
 
 const range = ref<Range>('24h')
+
+async function onSubmitAdd(input: AddSubscriptionInput): Promise<void> {
+  await store.addSubscription(input)
+  store.closeAddModal()
+  void store.loadList()
+}
+
+const deliveryPrefs = ref<DeliveryPrefs>(loadDeliveryPrefs())
 
 const kpiTotal = computed(() => subs.value.length)
 const kpiActive = computed(
@@ -118,6 +129,15 @@ function gotoTab(tab: TabDef): void {
         </div>
       </div>
       <div class="hl-hero-right">
+        <button
+          type="button"
+          class="btn btn-primary btn-sm"
+          style="margin-bottom: 8px"
+          @click="store.openAddModal()"
+        >
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="width:14px;height:14px;margin-right:4px"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+          添加订阅
+        </button>
         <div class="seg" role="group" aria-label="时间范围">
           <button
             type="button"
@@ -191,5 +211,14 @@ function gotoTab(tab: TabDef): void {
         <slot />
       </div>
     </main>
+
+    <AddSubModal
+      :open="addModal.open"
+      :pref-chat-id="store.prefChatId"
+      :default-rules="store.defaultRules"
+      :prefs="deliveryPrefs"
+      @close="store.closeAddModal()"
+      @submit="onSubmitAdd"
+    />
   </div>
 </template>

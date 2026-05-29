@@ -5,11 +5,13 @@
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
+import { useAppStore } from '@/stores/app'
 import { useTheme } from '@/composables/useTheme'
 import { useCmdPalette } from '@/composables/useCmdPalette'
 
 const route = useRoute()
 const auth = useAuthStore()
+const appStore = useAppStore()
 const { theme, toggleTheme } = useTheme()
 const cmd = useCmdPalette()
 
@@ -19,7 +21,7 @@ const rootRef = ref<HTMLElement | null>(null)
 
 const ICON_URL = '/static/img/icon.png'
 const APP_NAME = 'SubNotifyHub'
-const APP_VERSION = 'dev'
+const APP_VERSION = (window as unknown as { __APP_CONFIG__?: { app_version?: string } }).__APP_CONFIG__?.app_version || 'dev'
 
 const now = ref(new Date())
 let tid: ReturnType<typeof setInterval> | undefined
@@ -48,6 +50,16 @@ const timeText = computed(() => {
 
 const userName = computed(() => auth.user?.name ?? 'admin')
 const userInitial = computed(() => userName.value.charAt(0).toUpperCase())
+
+const syncLabel = computed(() => {
+  const ts = appStore.lastSyncTs
+  const diff = Math.max(0, Math.floor((now.value.getTime() - ts) / 1000))
+  if (diff < 10) return '已同步 · 刚刚'
+  if (diff < 60) return `已同步 · ${diff} 秒前`
+  const min = Math.floor(diff / 60)
+  if (min < 60) return `已同步 · ${min} 分钟前`
+  return `已同步 · ${Math.floor(min / 60)} 小时前`
+})
 
 const TABS = [
   { to: '/dashboard', label: '首页', match: (p: string) => p === '/' || p === '/dashboard' || p === '/admin' },
@@ -180,7 +192,7 @@ async function logout(e: Event): Promise<void> {
           aria-live="polite"
         >
           <span class="sync-dot ok" aria-hidden="true"></span>
-          <span class="sync-text">已同步</span>
+          <span class="sync-text">{{ syncLabel }}</span>
         </button>
 
         <span class="actions-divider" aria-hidden="true"></span>

@@ -198,7 +198,7 @@ async function onKeydown(e: KeyboardEvent): Promise<void> {
         <span class="svc-icon" v-html="row.service.icon" />
         <span class="svc-text">
           <span class="svc-name">{{ row.service.name }}</span>
-          <span class="svc-meta">{{ metaText(row.service) }}</span>
+          <span class="svc-meta">{{ row.service.subtitle }}</span>
         </span>
         <span class="svc-trail">
           <span class="svc-dirty-dot" aria-hidden="true"></span>

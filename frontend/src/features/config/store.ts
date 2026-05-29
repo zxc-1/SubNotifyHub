@@ -142,6 +142,18 @@ export const useConfigStore = defineStore('config', () => {
     offRefresh()
   }
 
+  function getConfigSnapshot(): Record<string, unknown> {
+    return JSON.parse(JSON.stringify(current))
+  }
+
+  function applyImportedConfig(raw: Record<string, unknown>): void {
+    for (const [key, val] of Object.entries(raw)) {
+      if (key in current) {
+        ;(current as Record<string, unknown>)[key] = val
+      }
+    }
+  }
+
   return {
     ready,
     loading,
@@ -163,6 +175,8 @@ export const useConfigStore = defineStore('config', () => {
     setField,
     setActiveService,
     setServiceState,
+    getConfigSnapshot,
+    applyImportedConfig,
     dispose,
     api,
   }

@@ -1,7 +1,7 @@
 // api/client.ts —— ApiClient 基类
 // 职责：URL 拼接、JSON 序列化、错误归一化、超时、可选缓存、401 派发
 
-import { AbortError, NetworkError, TimeoutError, parseErrorResponse } from './errors'
+import { AbortError, ApiError, NetworkError, TimeoutError, parseErrorResponse } from './errors'
 import { cacheGet, cacheSet, cacheKey, cacheTimestamp, cacheClear } from './cache'
 
 export interface ApiClientOptions {
@@ -163,9 +163,27 @@ export class ApiClient {
 
     if (res.status === 204) return undefined as T
     const ct = res.headers.get('content-type') ?? ''
-    if (ct.includes('application/json')) return (await res.json()) as T
+    if (ct.includes('application/json')) {
+      const json = await res.json()
+      return unwrapEnvelope<T>(json)
+    }
     return (await res.text()) as unknown as T
   }
+}
+
+function unwrapEnvelope<T>(raw: unknown): T {
+  if (
+    typeof raw !== 'object' ||
+    raw === null ||
+    !('success' in raw) ||
+    typeof (raw as { success: unknown }).success !== 'boolean'
+  ) {
+    return raw as T
+  }
+  const envelope = raw as { success: boolean; data?: unknown; error?: { code?: string; message?: string; details?: unknown } }
+  if (envelope.success) return envelope.data as T
+  const err = envelope.error
+  throw new ApiError(err?.message ?? '操作失败', 400, err?.code, err?.details)
 }
 
 export { ApiError, AbortError, NetworkError, TimeoutError } from './errors'

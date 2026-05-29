@@ -15,7 +15,7 @@ const toast = useToast()
 const auth = useAuthStore()
 const authApi = useAuthApi()
 
-const username = ref('')
+const username = ref('admin')
 const password = ref('')
 const remember = ref(true)
 const showPw = ref(false)
