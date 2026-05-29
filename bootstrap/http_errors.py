@@ -72,6 +72,20 @@ def _build_exception_runtime_policy_details(exc: BaseException, *, trace_id: str
     )
 
 
+def _should_serve_spa_for_404(*, path: str, accept: str) -> bool:
+    """Check if a 404 should serve SPA HTML (history-mode fallback).
+
+    Returns True when:
+    - Client accepts HTML
+    - Path is not an API endpoint or static asset
+    """
+    if "text/html" not in accept:
+        return False
+    # Exclude API endpoints and static assets
+    excluded_prefixes = ("/api/", "/admin/api/", "/static/", "/assets/", "/templates/", "/poster_cache/", "/forward/")
+    return not any(path.startswith(prefix) for prefix in excluded_prefixes)
+
+
 def register_exception_handlers(*, app: FastAPI, settings: Any) -> None:
     """Register all exception handlers on *app*.
 
@@ -191,6 +205,12 @@ def register_exception_handlers(*, app: FastAPI, settings: Any) -> None:
             except Exception:
                 biz.warn_once("⚠️ 非关键异常已忽略：异常已抑制。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。", exc_info=True)
             return RedirectResponse(url="/admin", status_code=303)
+
+        # SPA history-mode fallback: 404 + HTML accept + non-API/static path → serve SPA
+        if exc.status_code == 404 and _should_serve_spa_for_404(path=str(request.url.path), accept=accept):
+            from admin._spa_html import render_spa_html
+
+            return render_spa_html(request)
 
         trace_id = _get_trace_id(request) or uuid.uuid4().hex[:12]
         runtime_policy_details = _build_exception_runtime_policy_details(

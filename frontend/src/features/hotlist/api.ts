@@ -10,7 +10,7 @@
 
 import { useApi } from '@/composables/useApi'
 
-const PREFIX = '/hotlist'
+const PREFIX = '/admin/api/hotlist'
 
 export interface Builtin {
   key: string

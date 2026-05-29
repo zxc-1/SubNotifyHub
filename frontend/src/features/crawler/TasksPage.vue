@@ -6,6 +6,7 @@ import '@/assets/legacy/crawler.bundle.css'
 
 import { onBeforeUnmount, onMounted, ref } from 'vue'
 
+import CrawlerTabSeg from './components/CrawlerTabSeg.vue'
 import TasksDashboard from './components/TasksDashboard.vue'
 import TasksTable from './components/TasksTable.vue'
 import TasksModal from './components/TasksModal.vue'
@@ -54,6 +55,7 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="legacy-page-crawler">
+    <CrawlerTabSeg />
     <main class="page" id="page-tasks">
       <div class="page-inner">
         <TasksDashboard />

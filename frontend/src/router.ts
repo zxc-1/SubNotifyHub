@@ -15,6 +15,7 @@ const routes: RouteRecordRaw[] = [
   // —— 老 URL 兼容 ——
   { path: '/admin', redirect: '/dashboard' },
   { path: '/admin/dashboard', redirect: '/dashboard' },
+  { path: '/admin/login', redirect: '/login' },
 
   {
     path: '/login',

@@ -5,7 +5,7 @@
 import { useApi } from '@/composables/useApi'
 import { ApiError } from '@/api/errors'
 
-const PREFIX = '/dedup'
+const PREFIX = '/admin/api/dedup'
 
 // ============ envelope ============
 
@@ -76,8 +76,16 @@ export interface GroupListItem {
   file_count: number
   total_size: number
   reclaimable_size: number
-  match_type?: 'exact' | 'media_id' | 'similarity'
+  match_type?: 'exact' | 'media_id' | 'similarity' | string
   media_type?: 'movie' | 'series' | 'adult' | string
+  // 后端 GroupSummaryItem 实际字段（services/dedup/api/_schemas/groups.py）
+  media_title?: string
+  media_id?: string | null
+  recommended_file_id?: string
+  best_score?: number | null
+  worst_score?: number | null
+  is_exact_duplicate?: boolean
+  // 适配层注入（representative_title = media_title），供 GroupGrid/GroupDrawer 直接渲染
   representative_title?: string
   representative_path?: string
   poster_url?: string
@@ -272,24 +280,50 @@ export function useDedupApi() {
         return P<{ ok?: boolean }>(`/scan/${encodeURIComponent(taskId)}/resume`)
       },
       sseUrl(taskId: string): string {
-        return `/admin/api${PREFIX}/scan/${encodeURIComponent(taskId)}/sse`
+        return `${PREFIX}/scan/${encodeURIComponent(taskId)}/sse`
       },
     },
 
     // ===== groups =====
     groups: {
-      list(params: {
+      // 后端返回 { groups, total_count, ... }；归一为 store 期望的 { items, total }。
+      async list(params: {
         page?: number
         page_size?: number
         sort?: string
         media_type?: string
         match_type?: string
         path_filter?: string
-      }) {
-        return G<GroupListResponse>('/groups', params)
+      }): Promise<GroupListResponse> {
+        const r = await G<{
+          groups?: GroupListItem[]
+          total_count?: number
+          page?: number
+          page_size?: number
+        }>('/groups', params)
+        return {
+          items: (r.groups ?? []).map((g) => ({
+            ...g,
+            representative_title: g.media_title ?? g.representative_title,
+          })),
+          total: r.total_count ?? 0,
+          page: r.page ?? params.page ?? 1,
+          page_size: r.page_size ?? params.page_size ?? 50,
+        }
       },
-      detail(groupId: string) {
-        return G<GroupDetail>(`/groups/${encodeURIComponent(groupId)}`)
+      // detail：media_title → representative_title；files[].name → title。
+      async detail(groupId: string): Promise<GroupDetail> {
+        const r = await G<GroupDetail & { media_title?: string; files?: GroupFile[] }>(
+          `/groups/${encodeURIComponent(groupId)}`,
+        )
+        return {
+          ...r,
+          representative_title: r.media_title ?? r.representative_title,
+          files: (r.files ?? []).map((f) => ({
+            ...f,
+            title: f.title ?? (f as { name?: string }).name,
+          })),
+        }
       },
     },
 
@@ -310,7 +344,7 @@ export function useDedupApi() {
         return P<{ ok?: boolean }>(`/files/${encodeURIComponent(fileId)}/clean`)
       },
       thumbnailUrl(fileId: string) {
-        return `/admin/api${PREFIX}/files/${encodeURIComponent(fileId)}/thumbnail`
+        return `${PREFIX}/files/${encodeURIComponent(fileId)}/thumbnail`
       },
     },
 
@@ -335,11 +369,15 @@ export function useDedupApi() {
       saveConfig(cfg: MonitorConfig) {
         return PUT<MonitorConfig>('/monitor/config', cfg)
       },
-      logs(params: PageQuery & { range?: string; level?: string }) {
-        return G<{ items: MonitorLog[]; total: number }>('/monitor/logs', params)
+      // 后端返回 { logs, total_count }；归一为 { items, total }。
+      async logs(params: PageQuery & { range?: string; level?: string }) {
+        const r = await G<{ logs?: MonitorLog[]; total_count?: number }>('/monitor/logs', params)
+        return { items: r.logs ?? [], total: r.total_count ?? 0 }
       },
-      logsPending() {
-        return G<{ items: MonitorLog[]; total: number }>('/monitor/logs/pending')
+      // 后端返回 { items, total_count }；归一 total 字段名。
+      async logsPending() {
+        const r = await G<{ items?: MonitorLog[]; total_count?: number }>('/monitor/logs/pending')
+        return { items: r.items ?? [], total: r.total_count ?? 0 }
       },
       logDetail(logId: string) {
         return G<MonitorLog>(`/monitor/logs/${encodeURIComponent(logId)}`)
@@ -373,8 +411,10 @@ export function useDedupApi() {
 
     // ===== operations =====
     operations: {
-      list(params: PageQuery) {
-        return G<{ items: OperationItem[]; total: number }>('/operations', params)
+      // 后端返回 { logs, total_count }；归一为 { items, total }。
+      async list(params: PageQuery) {
+        const r = await G<{ logs?: OperationItem[]; total_count?: number }>('/operations', params)
+        return { items: r.logs ?? [], total: r.total_count ?? 0 }
       },
       detail(opId: string) {
         return G<OperationItem>(`/operations/${encodeURIComponent(opId)}`)
@@ -386,8 +426,10 @@ export function useDedupApi() {
 
     // ===== pending =====
     pending: {
-      list(params: PageQuery) {
-        return G<{ items: PendingItem[]; total: number }>('/pending', params)
+      // 后端返回 { items, total_count }；归一 total 字段名。
+      async list(params: PageQuery) {
+        const r = await G<{ items?: PendingItem[]; total_count?: number }>('/pending', params)
+        return { items: r.items ?? [], total: r.total_count ?? 0 }
       },
       approve(itemId: string) {
         return P<{ ok?: boolean }>(`/pending/${encodeURIComponent(itemId)}/approve`)
@@ -434,8 +476,14 @@ export function useDedupApi() {
 
     // ===== templates =====
     templates: {
-      list() {
-        return G<{ items: TemplateItem[]; active?: string }>('/templates')
+      // 后端返回 { templates, active_template, total_count }；归一为 { items, active }。
+      async list() {
+        const r = await G<{
+          templates?: TemplateItem[]
+          active_template?: string | null
+          total_count?: number
+        }>('/templates')
+        return { items: r.templates ?? [], active: r.active_template ?? undefined }
       },
       active() {
         return G<TemplateItem | null>('/templates/active')
@@ -455,8 +503,10 @@ export function useDedupApi() {
 
     // ===== whitelist =====
     whitelist: {
-      list(params: PageQuery) {
-        return G<{ items: WhitelistItem[]; total: number }>('/whitelist', params)
+      // 后端返回 { items, total_count, ... }；归一 total 字段名。
+      async list(params: PageQuery) {
+        const r = await G<{ items?: WhitelistItem[]; total_count?: number }>('/whitelist', params)
+        return { items: r.items ?? [], total: r.total_count ?? 0 }
       },
       addFile(value: string) {
         return P<WhitelistItem>('/whitelist/file', { value })

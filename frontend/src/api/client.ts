@@ -134,6 +134,12 @@ export class ApiClient {
     }, timeoutMs)
     init.signal = controller.signal
 
+    if (import.meta.env?.DEV && (url.includes('/admin/api/admin/') || url.includes('/admin/admin/'))) {
+      window.clearTimeout(timer)
+      this.inflight.delete(controller)
+      throw new Error(`[ApiClient] suspicious double-prefix in URL: ${url}`)
+    }
+
     let res: Response
     try {
       res = await fetch(url, init)

@@ -8,6 +8,7 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { storeToRefs } from 'pinia'
 import { useToast } from '@/composables/useToast'
 
+import CrawlerTabSeg from './components/CrawlerTabSeg.vue'
 import PosterGrid from './components/PosterGrid.vue'
 import { useCrawlerStore } from './store'
 import { canDeliver, deliverLabel, formatTime, paginate } from './utils'
@@ -120,6 +121,7 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="legacy-page-crawler">
+    <CrawlerTabSeg />
     <main class="page" id="page-wall">
       <div class="page-inner">
         <div class="page-header">

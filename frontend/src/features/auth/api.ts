@@ -1,6 +1,6 @@
 // features/auth/api.ts —— 管理后台 auth API
-// 后端 /admin/login /admin/change-password /admin/reset-password 是 root-relative
-// 路径，不在 /admin/api 之下；故绕过 ApiClient（其 base 是 /admin/api），直接 fetch。
+// /admin/login /admin/change-password /admin/reset-password 是站点根路径，不在
+// /admin/api 之下；保持直接 fetch，独立带 CSRF 和 credentials: include。
 
 import { ApiError } from '@/api/errors'
 

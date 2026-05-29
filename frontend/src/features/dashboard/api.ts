@@ -9,7 +9,7 @@
 import { useApi } from '@/composables/useApi'
 import { ApiError } from '@/api/errors'
 
-const DASHBOARD_PREFIX = '/dashboard'
+const DASHBOARD_PREFIX = '/admin/api/dashboard'
 const CACHE_TTL_MS = 5 * 60 * 1000
 
 export interface WeeklyBreakdown {

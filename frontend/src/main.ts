@@ -31,8 +31,10 @@ app.use(createPinia())
 app.use(router)
 
 // 注入 ApiClient（模块级 singleton，让 router 守卫等非组件代码也能拿到）
+// base 留空：feature 层使用完整绝对路径（如 /admin/api/dashboard/...、/admin/crawler/api/...）
+// 避免 base 与 PREFIX 双拼出 /admin/api/admin/... 的 404。
 export const api = new ApiClient({
-  base: '/admin/api',
+  base: '',
   headers: () => {
     const csrf = window.__APP_CONFIG__?.csrf
     const h: Record<string, string> = {}

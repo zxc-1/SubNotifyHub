@@ -13,3 +13,9 @@ router = APIRouter(prefix="/admin/crawler", tags=["crawler"])
 async def admin_crawler_page(request: Request, user: str = Depends(get_admin_user)):
     """海报墙入口 — Vue Router 接管渲染 WallPage / TasksPage."""
     return render_spa_html(request)
+
+
+@router.get("/tasks", response_class=HTMLResponse)
+async def admin_crawler_tasks_page(request: Request, user: str = Depends(get_admin_user)):
+    """任务页入口 — Vue Router 接管渲染 TasksPage."""
+    return render_spa_html(request)

@@ -303,7 +303,7 @@ onBeforeUnmount(() => {
           <path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z" />
         </svg>
         <h2>暂无订阅</h2>
-        <p>点击右上角「添加订阅」或从「发现榜单」中选择</p>
+        <p>从「发现榜单」中选择感兴趣的榜单订阅</p>
       </div>
       <div v-else-if="!filtered.length" class="empty-state">
         <h2>没有匹配的订阅</h2>

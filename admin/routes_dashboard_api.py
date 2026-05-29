@@ -110,3 +110,49 @@ async def dashboard_chart(
     if "error" in r:
         return JSONResponse(status_code=400, content=_error_response(r["error"]["code"], r["error"]["message"]))
     return _success_response(r["payload"], partial=r.get("partial", False), degraded_components=r.get("degraded_components", []))
+
+
+@router.get("/home", response_class=JSONResponse)
+async def dashboard_home(request: Request, user: str = Depends(get_admin_user)) -> Dict[str, Any]:
+    """SPA 首页 hero 面板数据（今日精选/即将更新/正在追剧/推送记录/海报墙）。
+
+    复用 services.pages.view_models.build_dashboard_context()，仅取 home 相关字段，
+    保持与旧版 SSR 模板一致的数据契约。
+    """
+    log_fetch(logger, "获取仪表盘 home 面板数据")
+    from ports.settings_provider import get_settings
+    from services.pages.view_models import DashboardContext, build_dashboard_context
+
+    cur_settings = get_settings()
+    ctx_state = getattr(request.app.state, "ctx", None)
+    store = getattr(ctx_state, "recent_store", None) if ctx_state is not None else getattr(request.app.state, "recent_store", None)
+
+    recent_total = 0
+    if store is not None:
+        try:
+            snap = await store.snapshot()
+            recent_total = len(list(snap or []))
+        except Exception:
+            recent_total = 0
+
+    try:
+        dash_ctx = await build_dashboard_context(
+            is_authed=True,
+            app=request.app,
+            cur_settings=cur_settings,
+            store=store,
+            runtime_mediahelp=getattr(request.app.state, "runtime_mediahelp", None),
+            recent_total=recent_total,
+        )
+    except Exception:
+        dash_ctx = DashboardContext()
+
+    full = dash_ctx.to_dict() if hasattr(dash_ctx, "to_dict") else {}
+    payload = {
+        "featured_pick": full.get("featured_pick", {"name": "", "desc": ""}),
+        "upcoming_items": full.get("upcoming_items", []),
+        "watching_items": full.get("watching_items", []),
+        "push_items": full.get("push_items", []),
+        "poster_wall_urls": full.get("poster_wall_urls", []),
+    }
+    return _success_response(payload)
