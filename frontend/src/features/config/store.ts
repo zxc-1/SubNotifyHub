@@ -154,6 +154,26 @@ export const useConfigStore = defineStore('config', () => {
     }
   }
 
+  async function probeAll(): Promise<void> {
+    const probes: Array<{ id: ServiceId; fn: () => Promise<unknown> }> = [
+      { id: 'cloud115', fn: () => api.tests.cloud115() },
+      { id: 'forward', fn: () => api.tests.mediahelp() },
+      { id: 'notifier', fn: () => api.tests.notifier() },
+      { id: 'webhook', fn: () => api.tests.webhook() },
+    ]
+    await Promise.allSettled(
+      probes.map(async ({ id, fn }) => {
+        services[id] = { status: 'loading' }
+        try {
+          const r = (await fn()) as { ok?: boolean; message?: string }
+          services[id] = { status: r?.ok ? 'ok' : 'err', message: r?.message, ts: Date.now() }
+        } catch (err: unknown) {
+          services[id] = { status: 'err', message: err instanceof Error ? err.message : String(err), ts: Date.now() }
+        }
+      }),
+    )
+  }
+
   return {
     ready,
     loading,
@@ -177,6 +197,7 @@ export const useConfigStore = defineStore('config', () => {
     setServiceState,
     getConfigSnapshot,
     applyImportedConfig,
+    probeAll,
     dispose,
     api,
   }

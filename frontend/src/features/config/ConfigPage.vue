@@ -121,6 +121,8 @@ function importConfig(): void {
 
 onMounted(() => {
   void store.loadConfig()
+  // 后台并发探测各服务连接（与 legacy probeAllServices 行为一致）
+  setTimeout(() => void store.probeAll(), 200)
 })
 onBeforeUnmount(() => {
   store.dispose()
