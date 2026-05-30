@@ -44,5 +44,3 @@ def test_crawler_usecases_does_not_keep_runtime_wrapper_helpers_or_dead_delivery
     assert "CrawlerDeliveryHandlerDeps" not in source
     assert "def _jsonable_cursor(" not in source
     assert "def _table_exists(" not in source
-
-
