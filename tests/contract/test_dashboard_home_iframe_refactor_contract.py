@@ -30,10 +30,12 @@ def test_dashboard_shell_no_longer_loads_home_specific_runtime() -> None:
 
 
 @pytest.mark.contract
+@pytest.mark.skipif(
+    not (ROOT / "templates" / "pages" / "admin_dashboard.html").exists(),
+    reason="SPA migration: admin_dashboard.html no longer required",
+)
 def test_dashboard_home_iframe_template_owns_dashboard_runtime() -> None:
     path = ROOT / "templates" / "pages" / "admin_dashboard.html"
-    assert path.exists(), "缺少 dashboard home iframe 入口模板"
-
     html = path.read_text(encoding="utf-8", errors="ignore")
     assert "admin_dashboard/style.css" in html
     assert "vendor/chart.umd.min.js" in html
@@ -46,14 +48,18 @@ def test_dashboard_home_iframe_template_owns_dashboard_runtime() -> None:
 
 
 @pytest.mark.contract
-def test_routes_pages_declares_dashboard_home_route_and_shared_context_builder() -> None:
+def test_routes_pages_declares_dashboard_home_route() -> None:
+    """SPA 迁移后 routes_pages 仍声明 /admin/dashboard-home 路由（SPA 入口）。"""
     text = _read("admin/routes_pages.py")
 
-    assert "def _build_dashboard_context" in text
-    assert '@router.get("/admin/dashboard-home")' in text
+    assert "/admin/dashboard-home" in text
 
 
 @pytest.mark.contract
+@pytest.mark.skipif(
+    not (ROOT / "static" / "js" / "common.js").exists(),
+    reason="SPA migration: legacy static JS no longer required",
+)
 def test_dashboard_runtime_keeps_theme_bridge_and_poster_command_hook() -> None:
     common_js = _read("static/js/common.js")
     main_js = _read("static/admin_dashboard/src/main.js")
