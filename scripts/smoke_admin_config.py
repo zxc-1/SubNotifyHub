@@ -6,11 +6,9 @@
         scripts/smoke_admin_config.py
 
 不需要浏览器。使用 FastAPI TestClient 内联调用，验证：
-  1. /admin/config 页面 200 + 关键 marker（rail / workspace / main.js）
+  1. /admin/config 页面 200（SPA 入口）
   2. /admin/api/config/get 200 + envelope 含 config 字段
   3. /admin/api/config/save 空 payload 200（envelope success=True，no-op）
-  4. static/admin_config/ 静态文件齐全（style.css + main.js + 8 个 page）
-  5. 模板中所有 static_url('admin_config/...') 路径都能命中真实文件
 
 退出码：0 通过；非 0 表示失败。失败行会在 stderr 打印。
 """
@@ -19,7 +17,6 @@
 from __future__ import annotations
 
 import os
-import re
 import sys
 import tempfile
 from pathlib import Path
@@ -61,61 +58,17 @@ def _make_client() -> TestClient:
     return TestClient(app)
 
 
-@check("static/admin_config 资源齐全")
-def _check_static_assets() -> None:
-    base = PROJECT_ROOT / "static" / "admin_config"
-    required = [
-        "style.css",
-        "src/main.js",
-        "src/api/client.js",
-        "src/api/config.js",
-        "src/api/tests.js",
-        "src/api/cloud115.js",
-        "src/api/meta.js",
-        "src/store/state.js",
-        "src/utils/dom.js",
-        "src/utils/escape.js",
-        "src/utils/format.js",
-        "src/utils/diff.js",
-        "src/utils/fieldRegistry.js",
-        "src/styles/tokens.css",
-        "src/styles/base.css",
-    ]
-    for rel in required:
-        p = base / rel
-        if not p.exists():
-            FAILED.append(f"missing static file: {p.relative_to(PROJECT_ROOT)}")
-    # 8 个 service panel
-    for sid in ("emby", "tmdb", "webhook", "notifier", "telegram", "cloud115", "forward", "hdhive"):
-        p = base / "src" / "pages" / f"{sid}.js"
-        if not p.exists():
-            FAILED.append(f"missing service panel: pages/{sid}.js")
-
-
-@check("templates/pages/admin_config.html 渲染含必要骨架")
-def _check_html_skeleton() -> None:
+@check("/admin/config SPA 入口 200")
+def _check_spa_entry() -> None:
     with _make_client() as c:
         r = c.get("/admin/config")
         if r.status_code != 200:
             FAILED.append(f"GET /admin/config -> {r.status_code}")
             return
         html = r.text
-        markers = [
-            'id="serviceRail"',
-            'id="workspace"',
-            'id="cmdPalette"',
-            'id="dirtyDock"',
-            'id="diffModal"',
-            'id="cloud115QrModal"',
-            'id="toastStack"',
-            "admin_config/style.css",
-            "admin_config/src/main.js",
-            # hdhive 逻辑已迁到 admin_config/src/pages/hdhive.js，不再单独 <script> 引 hdhive_ui.js
-            "__CLOUD115_QR_APP_OPTIONS__",
-        ]
-        for m in markers:
-            if m not in html:
-                FAILED.append(f"admin_config.html missing marker: {m}")
+        # SPA 入口应包含 Vue 挂载点或 Vite 产物标记
+        if '<div id="app">' not in html and '<script type="module"' not in html:
+            FAILED.append("admin/config SPA 入口缺少 Vue 挂载点或 module script")
 
 
 @check("/admin/api/config/get 返回 envelope 含 config")
@@ -151,20 +104,6 @@ def _check_config_save_noop() -> None:
         if obj.get("success") is False:
             err = obj.get("error") or {}
             FAILED.append(f"config/save empty payload rejected: {err.get('message')}")
-
-
-@check("模板中 admin_config 静态路径全部存在")
-def _check_template_static_paths_exist() -> None:
-    html_path = PROJECT_ROOT / "templates" / "pages" / "admin_config.html"
-    text = html_path.read_text(encoding="utf-8")
-    paths = re.findall(r"static_url\(\s*['\"]((?:admin_config|js|css)/[^'\"]+)['\"]\s*\)", text)
-    if not paths:
-        FAILED.append("template has no static_url(...) references")
-        return
-    for rel in paths:
-        target = PROJECT_ROOT / "static" / rel
-        if not target.exists():
-            FAILED.append(f"template references missing static asset: {rel}")
 
 
 def main() -> int:

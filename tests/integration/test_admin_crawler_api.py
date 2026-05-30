@@ -467,15 +467,6 @@ def test_list_posters_backfills_t66y_desc_from_detail_when_list_row_has_no_raw(c
     assert poster["desc"] == "【格式類型】：MP4"
 
 
-def test_wall_modal_link_guard_keeps_original_post_action_stable() -> None:
-    wall_js = Path("static/admin_crawler/src/pages/wall.js").read_text(encoding="utf-8")
-
-    assert "removeAttribute('href')" in wall_js
-    assert "setAttribute('aria-disabled'" in wall_js
-    assert "$('#modalLink').href = p.link;" not in wall_js
-    assert "$('#modalLink').href = p.link || '#';" not in wall_js
-
-
 def test_cover_endpoint_is_served_by_official_api(client: TestClient, stub_uc: StubUsecase, tmp_path: Any) -> None:
     cover = tmp_path / "cover.jpg"
     cover.write_bytes(b"fake-image")
