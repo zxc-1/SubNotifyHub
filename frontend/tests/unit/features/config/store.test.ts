@@ -1,0 +1,595 @@
+// config store 单元测试
+// Mock 策略：vi.mock useConfigApi / useAppStore，隔离 API 与全局状态
+
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { setActivePinia, createPinia } from 'pinia'
+import { AbortError } from '@/api/errors'
+import type { ConfigApi, ServiceState } from '@/features/config/api'
+
+// ============ Mock 工厂 ============
+
+const mockMarkSynced = vi.fn()
+const mockOnRefresh = vi.fn<(fn: () => void) => () => void>(() => vi.fn())
+
+vi.mock('@/stores/app', () => ({
+  useAppStore: () => ({
+    markSynced: mockMarkSynced,
+    onRefresh: mockOnRefresh,
+  }),
+}))
+
+// 构造可控的 mock API
+function createMockApi(): {
+  api: ConfigApi
+  mocks: {
+    configLoad: ReturnType<typeof vi.fn>
+    configSave: ReturnType<typeof vi.fn>
+    testsCloud115: ReturnType<typeof vi.fn>
+    testsMediahelp: ReturnType<typeof vi.fn>
+    testsNotifier: ReturnType<typeof vi.fn>
+    testsWebhook: ReturnType<typeof vi.fn>
+  }
+} {
+  const mocks = {
+    configLoad: vi.fn(),
+    configSave: vi.fn(),
+    testsCloud115: vi.fn(),
+    testsMediahelp: vi.fn(),
+    testsNotifier: vi.fn(),
+    testsWebhook: vi.fn(),
+  }
+  const api: ConfigApi = {
+    config: {
+      load: mocks.configLoad,
+      save: mocks.configSave,
+    },
+    tests: {
+      emby: vi.fn(),
+      cloud115: mocks.testsCloud115,
+      mediahelp: mocks.testsMediahelp,
+      telegram: vi.fn(),
+      notifier: mocks.testsNotifier,
+      webhook: mocks.testsWebhook,
+    },
+    cloud115: {
+      startQr: vi.fn(),
+      pollQr: vi.fn(),
+      pollQrRaw: vi.fn(),
+      downpath: vi.fn(),
+    },
+    hdhive: {
+      runCheckin: vi.fn(),
+    },
+  }
+  return { api, mocks }
+}
+
+let currentMockApi: ReturnType<typeof createMockApi>
+
+vi.mock('@/features/config/api', () => ({
+  useConfigApi: () => currentMockApi.api,
+}))
+
+// ============ 测试主体 ============
+
+describe('useConfigStore', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia())
+    currentMockApi = createMockApi()
+    mockMarkSynced.mockClear()
+    mockOnRefresh.mockClear()
+    mockOnRefresh.mockReturnValue(vi.fn())
+  })
+
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  // 延迟导入，确保 mock 已就位
+  async function getStore() {
+    const { useConfigStore } = await import('@/features/config/store')
+    return useConfigStore()
+  }
+
+  // ============ loadConfig ============
+
+  describe('loadConfig', () => {
+    it('正常加载：填充 original/current、标记 ready、调用 markSynced', async () => {
+      const cfg = {
+        settings: { emby_base_url: 'http://emby.local', emby_api_key: 'key123' },
+        notifier: { notifier_types: ['telegram'] },
+      }
+      currentMockApi.mocks.configLoad.mockResolvedValue({ config: cfg })
+
+      const store = await getStore()
+      await store.loadConfig()
+
+      expect(store.ready).toBe(true)
+      expect(store.loading).toBe(false)
+      expect(store.error).toBeNull()
+      // 扁平化后字段应存在
+      expect(store.original['settings_emby_base_url']).toBe('http://emby.local')
+      expect(store.current['settings_emby_base_url']).toBe('http://emby.local')
+      expect(store.current['notifier_notifier_types']).toEqual(['telegram'])
+      expect(mockMarkSynced).toHaveBeenCalled()
+    })
+
+    it('加载错误：设置 error 字段', async () => {
+      currentMockApi.mocks.configLoad.mockRejectedValue(new Error('网络异常'))
+
+      const store = await getStore()
+      await store.loadConfig()
+
+      expect(store.error).toBe('网络异常')
+      expect(store.loading).toBe(false)
+      expect(store.ready).toBe(false)
+    })
+
+    it('AbortError 被忽略：不设置 error', async () => {
+      currentMockApi.mocks.configLoad.mockRejectedValue(new AbortError('cancelled'))
+
+      const store = await getStore()
+      await store.loadConfig()
+
+      expect(store.error).toBeNull()
+      expect(store.loading).toBe(false)
+    })
+
+    it('list 字段归一化为数组', async () => {
+      const cfg = {
+        notifier: { notifier_types: 'telegram,bark' }, // 后端可能返回字符串
+      }
+      currentMockApi.mocks.configLoad.mockResolvedValue({ config: cfg })
+
+      const store = await getStore()
+      await store.loadConfig()
+
+      // normalizeListFields 应将字符串拆为数组
+      expect(store.current['notifier_notifier_types']).toEqual(['telegram', 'bark'])
+    })
+  })
+
+  // ============ saveConfig ============
+
+  describe('saveConfig', () => {
+    it('无 dirty 时直接返回 ok', async () => {
+      currentMockApi.mocks.configLoad.mockResolvedValue({ config: {} })
+
+      const store = await getStore()
+      await store.loadConfig()
+
+      const result = await store.saveConfig()
+
+      expect(result.ok).toBe(true)
+      expect(currentMockApi.mocks.configSave).not.toHaveBeenCalled()
+    })
+
+    it('收集 dirty 字段、unflatten 为嵌套结构、保存成功后重新加载', async () => {
+      const cfg = {
+        settings: { emby_base_url: 'http://old.local' },
+      }
+      currentMockApi.mocks.configLoad.mockResolvedValue({ config: cfg })
+
+      const store = await getStore()
+      await store.loadConfig()
+
+      // 修改字段
+      store.setField('settings_emby_base_url', 'http://new.local')
+      expect(store.isDirty).toBe(true)
+      expect(store.dirtyCount).toBe(1)
+
+      currentMockApi.mocks.configSave.mockResolvedValue({})
+      currentMockApi.mocks.configLoad.mockResolvedValue({
+        config: { settings: { emby_base_url: 'http://new.local' } },
+      })
+
+      const result = await store.saveConfig()
+
+      expect(result.ok).toBe(true)
+      expect(currentMockApi.mocks.configSave).toHaveBeenCalledWith({
+        settings: { emby_base_url: 'http://new.local' },
+      })
+      // 保存后重新加载
+      expect(currentMockApi.mocks.configLoad).toHaveBeenCalledTimes(2)
+      expect(store.isDirty).toBe(false)
+    })
+
+    it('保存失败返回 ok=false 和 detail', async () => {
+      const cfg = { settings: { emby_base_url: 'http://old.local' } }
+      currentMockApi.mocks.configLoad.mockResolvedValue({ config: cfg })
+
+      const store = await getStore()
+      await store.loadConfig()
+
+      store.setField('settings_emby_base_url', 'http://new.local')
+
+      currentMockApi.mocks.configSave.mockRejectedValue(new Error('保存失败'))
+
+      const result = await store.saveConfig()
+
+      expect(result.ok).toBe(false)
+      expect(result.detail).toBe('保存失败')
+      expect(store.saving).toBe(false)
+    })
+
+    it('saving 期间不重复保存', async () => {
+      const cfg = { settings: { emby_base_url: 'http://old.local' } }
+      currentMockApi.mocks.configLoad.mockResolvedValue({ config: cfg })
+
+      const store = await getStore()
+      await store.loadConfig()
+
+      store.setField('settings_emby_base_url', 'http://new.local')
+
+      // 模拟慢保存
+      currentMockApi.mocks.configSave.mockImplementation(
+        () => new Promise((resolve) => setTimeout(resolve, 100)),
+      )
+
+      const p1 = store.saveConfig()
+      const p2 = store.saveConfig() // 第二次调用应直接返回
+
+      const [r1, r2] = await Promise.all([p1, p2])
+
+      expect(r1.ok).toBe(true)
+      expect(r2.ok).toBe(true)
+      // 只调用一次 save
+      expect(currentMockApi.mocks.configSave).toHaveBeenCalledTimes(1)
+    })
+  })
+
+  // ============ discard ============
+
+  describe('discard', () => {
+    it('重置 current 到 original', async () => {
+      const cfg = { settings: { emby_base_url: 'http://original.local' } }
+      currentMockApi.mocks.configLoad.mockResolvedValue({ config: cfg })
+
+      const store = await getStore()
+      await store.loadConfig()
+
+      store.setField('settings_emby_base_url', 'http://modified.local')
+      expect(store.isDirty).toBe(true)
+
+      store.discard()
+
+      expect(store.current['settings_emby_base_url']).toBe('http://original.local')
+      expect(store.isDirty).toBe(false)
+    })
+
+    it('数组字段深拷贝，避免共享引用', async () => {
+      const cfg = { notifier: { notifier_types: ['telegram'] } }
+      currentMockApi.mocks.configLoad.mockResolvedValue({ config: cfg })
+
+      const store = await getStore()
+      await store.loadConfig()
+
+      // 修改 current 数组
+      ;(store.current['notifier_notifier_types'] as string[]).push('bark')
+      expect(store.isDirty).toBe(true)
+
+      store.discard()
+
+      // discard 后 current 应为新数组，不影响 original
+      expect(store.current['notifier_notifier_types']).toEqual(['telegram'])
+      expect(store.original['notifier_notifier_types']).toEqual(['telegram'])
+      expect(store.current['notifier_notifier_types']).not.toBe(
+        store.original['notifier_notifier_types'],
+      )
+    })
+  })
+
+  // ============ setField ============
+
+  describe('setField', () => {
+    it('设置字段值', async () => {
+      const store = await getStore()
+      store.setField('settings_emby_base_url', 'http://test.local')
+
+      expect(store.current['settings_emby_base_url']).toBe('http://test.local')
+    })
+
+    it('设置后触发 dirty 检测', async () => {
+      const cfg = { settings: { emby_base_url: 'http://old.local' } }
+      currentMockApi.mocks.configLoad.mockResolvedValue({ config: cfg })
+
+      const store = await getStore()
+      await store.loadConfig()
+
+      expect(store.isDirty).toBe(false)
+
+      store.setField('settings_emby_base_url', 'http://new.local')
+
+      expect(store.isDirty).toBe(true)
+      expect(store.dirtyCount).toBe(1)
+      expect(store.dirtyKeys).toContain('settings_emby_base_url')
+    })
+  })
+
+  // ============ setActiveService ============
+
+  describe('setActiveService', () => {
+    it('切换活跃服务', async () => {
+      const store = await getStore()
+
+      expect(store.activeService).toBe('emby')
+
+      store.setActiveService('telegram')
+
+      expect(store.activeService).toBe('telegram')
+    })
+  })
+
+  // ============ setServiceState ============
+
+  describe('setServiceState', () => {
+    it('更新服务连接状态', async () => {
+      const store = await getStore()
+
+      const state: ServiceState = { status: 'ok', latency_ms: 123, message: '连接成功' }
+      store.setServiceState('emby', state)
+
+      expect(store.services.emby.status).toBe('ok')
+      expect(store.services.emby.latency_ms).toBe(123)
+      expect(store.services.emby.message).toBe('连接成功')
+      expect(store.services.emby.ts).toBeDefined()
+    })
+
+    it('自动添加 ts 时间戳', async () => {
+      const store = await getStore()
+
+      const state: ServiceState = { status: 'err', message: '连接失败' }
+      const before = Date.now()
+      store.setServiceState('cloud115', state)
+      const after = Date.now()
+
+      expect(store.services.cloud115.ts).toBeGreaterThanOrEqual(before)
+      expect(store.services.cloud115.ts).toBeLessThanOrEqual(after)
+    })
+  })
+
+  // ============ probeAll ============
+
+  describe('probeAll', () => {
+    it('并行探测所有服务', async () => {
+      currentMockApi.mocks.testsCloud115.mockResolvedValue({ ok: true, message: 'ok' })
+      currentMockApi.mocks.testsMediahelp.mockResolvedValue({ ok: true, message: 'ok' })
+      currentMockApi.mocks.testsNotifier.mockResolvedValue({ ok: true, message: 'ok' })
+      currentMockApi.mocks.testsWebhook.mockResolvedValue({ ok: true, message: 'ok' })
+
+      const store = await getStore()
+      await store.probeAll()
+
+      expect(currentMockApi.mocks.testsCloud115).toHaveBeenCalled()
+      expect(currentMockApi.mocks.testsMediahelp).toHaveBeenCalled()
+      expect(currentMockApi.mocks.testsNotifier).toHaveBeenCalled()
+      expect(currentMockApi.mocks.testsWebhook).toHaveBeenCalled()
+
+      expect(store.services.cloud115.status).toBe('ok')
+      expect(store.services.forward.status).toBe('ok')
+      expect(store.services.notifier.status).toBe('ok')
+      expect(store.services.webhook.status).toBe('ok')
+    })
+
+    it('探测失败设置 err 状态', async () => {
+      currentMockApi.mocks.testsCloud115.mockRejectedValue(new Error('连接超时'))
+      currentMockApi.mocks.testsMediahelp.mockResolvedValue({ ok: false, message: '认证失败' })
+      currentMockApi.mocks.testsNotifier.mockResolvedValue({ ok: true })
+      currentMockApi.mocks.testsWebhook.mockResolvedValue({ ok: true })
+
+      const store = await getStore()
+      await store.probeAll()
+
+      expect(store.services.cloud115.status).toBe('err')
+      expect(store.services.cloud115.message).toBe('连接超时')
+
+      expect(store.services.forward.status).toBe('err')
+      expect(store.services.forward.message).toBe('认证失败')
+
+      expect(store.services.notifier.status).toBe('ok')
+      expect(store.services.webhook.status).toBe('ok')
+    })
+
+    it('探测期间设置 loading 状态', async () => {
+      let resolveCloud115: (v: unknown) => void
+      currentMockApi.mocks.testsCloud115.mockReturnValue(
+        new Promise((resolve) => {
+          resolveCloud115 = resolve
+        }),
+      )
+      currentMockApi.mocks.testsMediahelp.mockResolvedValue({ ok: true })
+      currentMockApi.mocks.testsNotifier.mockResolvedValue({ ok: true })
+      currentMockApi.mocks.testsWebhook.mockResolvedValue({ ok: true })
+
+      const store = await getStore()
+      const probePromise = store.probeAll()
+
+      // 探测开始后立即检查状态
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      expect(store.services.cloud115.status).toBe('loading')
+
+      resolveCloud115!({ ok: true })
+      await probePromise
+
+      expect(store.services.cloud115.status).toBe('ok')
+    })
+  })
+
+  // ============ computed: isDirty / dirtyCount / dirtyKeys ============
+
+  describe('computed: dirty state', () => {
+    it('isDirty 正确反映是否有变更', async () => {
+      const cfg = { settings: { emby_base_url: 'http://old.local' } }
+      currentMockApi.mocks.configLoad.mockResolvedValue({ config: cfg })
+
+      const store = await getStore()
+      await store.loadConfig()
+
+      expect(store.isDirty).toBe(false)
+
+      store.setField('settings_emby_base_url', 'http://new.local')
+      expect(store.isDirty).toBe(true)
+
+      store.discard()
+      expect(store.isDirty).toBe(false)
+    })
+
+    it('dirtyCount 统计变更字段数量', async () => {
+      const cfg = {
+        settings: { emby_base_url: 'http://old.local', emby_api_key: 'key123' },
+      }
+      currentMockApi.mocks.configLoad.mockResolvedValue({ config: cfg })
+
+      const store = await getStore()
+      await store.loadConfig()
+
+      expect(store.dirtyCount).toBe(0)
+
+      store.setField('settings_emby_base_url', 'http://new.local')
+      expect(store.dirtyCount).toBe(1)
+
+      store.setField('settings_emby_api_key', 'newkey')
+      expect(store.dirtyCount).toBe(2)
+    })
+
+    it('dirtyKeys 返回变更字段列表', async () => {
+      const cfg = {
+        settings: { emby_base_url: 'http://old.local' },
+        notifier: { notifier_types: ['telegram'] },
+      }
+      currentMockApi.mocks.configLoad.mockResolvedValue({ config: cfg })
+
+      const store = await getStore()
+      await store.loadConfig()
+
+      store.setField('settings_emby_base_url', 'http://new.local')
+      store.setField('notifier_notifier_types', ['telegram', 'bark'])
+
+      expect(store.dirtyKeys).toContain('settings_emby_base_url')
+      expect(store.dirtyKeys).toContain('notifier_notifier_types')
+      expect(store.dirtyKeys).toHaveLength(2)
+    })
+
+    it('dirtyByServiceMap 按服务分组统计', async () => {
+      const cfg = {
+        settings: { emby_base_url: 'http://old.local', emby_api_key: 'key123' },
+        telegram: { bot_token: 'token123' },
+      }
+      currentMockApi.mocks.configLoad.mockResolvedValue({ config: cfg })
+
+      const store = await getStore()
+      await store.loadConfig()
+
+      store.setField('settings_emby_base_url', 'http://new.local')
+      store.setField('settings_emby_api_key', 'newkey')
+      store.setField('telegram_bot_token', 'newtoken')
+
+      const byService = store.dirtyByServiceMap
+
+      expect(byService.get('emby')).toBe(2)
+      expect(byService.get('telegram')).toBe(1)
+    })
+  })
+
+  // ============ dispose ============
+
+  describe('dispose', () => {
+    it('调用 offRefresh 取消监听', async () => {
+      const offFn = vi.fn()
+      mockOnRefresh.mockReturnValue(offFn)
+
+      const store = await getStore()
+      store.dispose()
+
+      expect(offFn).toHaveBeenCalled()
+    })
+  })
+
+  // ============ appStore.onRefresh 集成 ============
+
+  describe('onRefresh integration', () => {
+    it('注册 onRefresh 回调', async () => {
+      await getStore()
+      expect(mockOnRefresh).toHaveBeenCalledWith(expect.any(Function))
+    })
+
+    it('triggerRefresh 触发 loadConfig', async () => {
+      let refreshCb: (() => void) | undefined
+      mockOnRefresh.mockImplementation((fn: () => void) => {
+        refreshCb = fn
+        return vi.fn()
+      })
+
+      currentMockApi.mocks.configLoad.mockResolvedValue({ config: {} })
+
+      await getStore()
+
+      // 模拟 appStore.triggerRefresh
+      expect(refreshCb).toBeDefined()
+      currentMockApi.mocks.configLoad.mockResolvedValue({
+        config: { settings: { emby_base_url: 'http://refreshed.local' } },
+      })
+      refreshCb!()
+
+      await vi.waitFor(() => {
+        expect(currentMockApi.mocks.configLoad).toHaveBeenCalled()
+      })
+    })
+  })
+
+  // ============ getConfigSnapshot / applyImportedConfig ============
+
+  describe('getConfigSnapshot / applyImportedConfig', () => {
+    it('getConfigSnapshot 返回 current 的深拷贝', async () => {
+      const cfg = { settings: { emby_base_url: 'http://test.local' } }
+      currentMockApi.mocks.configLoad.mockResolvedValue({ config: cfg })
+
+      const store = await getStore()
+      await store.loadConfig()
+
+      const snapshot = store.getConfigSnapshot()
+
+      expect(snapshot['settings_emby_base_url']).toBe('http://test.local')
+      // 修改 snapshot 不影响 store
+      snapshot['settings_emby_base_url'] = 'http://modified.local'
+      expect(store.current['settings_emby_base_url']).toBe('http://test.local')
+    })
+
+    it('applyImportedConfig 应用导入的配置', async () => {
+      const cfg = { settings: { emby_base_url: 'http://old.local', emby_api_key: 'oldkey' } }
+      currentMockApi.mocks.configLoad.mockResolvedValue({ config: cfg })
+
+      const store = await getStore()
+      await store.loadConfig()
+
+      const imported = {
+        settings_emby_base_url: 'http://imported.local',
+        settings_emby_api_key: 'importedkey',
+      }
+
+      store.applyImportedConfig(imported)
+
+      expect(store.current['settings_emby_base_url']).toBe('http://imported.local')
+      expect(store.current['settings_emby_api_key']).toBe('importedkey')
+      expect(store.isDirty).toBe(true)
+    })
+
+    it('applyImportedConfig 只应用已存在的字段', async () => {
+      const cfg = { settings: { emby_base_url: 'http://old.local' } }
+      currentMockApi.mocks.configLoad.mockResolvedValue({ config: cfg })
+
+      const store = await getStore()
+      await store.loadConfig()
+
+      const imported = {
+        settings_emby_base_url: 'http://imported.local',
+        unknown_field: 'should_be_ignored',
+      }
+
+      store.applyImportedConfig(imported)
+
+      expect(store.current['settings_emby_base_url']).toBe('http://imported.local')
+      expect(store.current['unknown_field']).toBeUndefined()
+    })
+  })
+})

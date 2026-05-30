@@ -1,0 +1,267 @@
+/* shared-base.css —— 从 dedup legacy CSS 中提取的公共基础样式
+ * 用于 rapid 等新功能页面，避免引入完整的 66KB dedup.bundle.css
+ * 来源：src/assets/legacy/dedup/{tokens,base,buttons,forms,tabs}.css
+ */
+
+.legacy-page-dedup {
+  /* ============ CSS Tokens ============ */
+  /* 从 tokens.css 提取 */
+
+  /* Reset */
+  *, *::before, *::after { margin: 0; padding: 0; box-sizing: border-box; }
+
+  /* CSS 变量已在全局 :root 中定义，这里不重复 */
+}
+
+/* ============ Base Styles ============ */
+/* 从 base.css 提取 */
+
+.legacy-page-dedup ::selection { background: var(--accent); color: #fff; }
+
+.legacy-page-dedup button { font: inherit; color: inherit; background: none; border: none; cursor: pointer; }
+.legacy-page-dedup input,
+.legacy-page-dedup select,
+.legacy-page-dedup textarea { font: inherit; color: inherit; }
+.legacy-page-dedup a { color: inherit; text-decoration: none; }
+.legacy-page-dedup [hidden] { display: none !important; }
+
+/* Page 容器 */
+.legacy-page-dedup .dedup-page {
+  min-height: calc(100vh - 65px);
+}
+.legacy-page-dedup .dedup-inner {
+  max-width: 1400px;
+  margin: 0 auto;
+  padding: 22px 32px 60px;
+}
+
+/* Page fade */
+.legacy-page-dedup .dedup-tab-panel {
+  transition: opacity var(--motion) var(--easing);
+}
+.legacy-page-dedup .dedup-tab-panel.is-leaving {
+  opacity: 0;
+  pointer-events: none;
+}
+.legacy-page-dedup .dedup-tab-panel.is-entering {
+  animation: pageEnter var(--motion) var(--easing);
+}
+@keyframes pageEnter {
+  from { opacity: 0; transform: translateY(4px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+
+/* Empty state */
+.legacy-page-dedup .empty-state {
+  text-align: center;
+  padding: 80px 20px;
+  color: var(--muted);
+}
+.legacy-page-dedup .empty-state svg {
+  width: 56px;
+  height: 56px;
+  margin: 0 auto 16px;
+  opacity: 0.45;
+}
+.legacy-page-dedup .empty-state h3 { font-size: 17px; color: var(--text); margin-bottom: 6px; }
+.legacy-page-dedup .empty-state p { font-size: 13px; }
+
+/* Icon button */
+.legacy-page-dedup .icon-btn {
+  width: 40px;
+  height: 40px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--muted);
+  border-radius: var(--radius-sm);
+  transition: all var(--motion-fast) var(--easing);
+}
+.legacy-page-dedup .icon-btn:hover { color: var(--text); background: rgba(255,255,255,0.06); }
+.legacy-page-dedup .icon-btn svg { width: 18px; height: 18px; }
+:root[data-theme="light"] .legacy-page-dedup .icon-btn:hover { background: rgba(15,23,42,0.05); }
+
+/* Card 通用基类 */
+.legacy-page-dedup .dedup-card {
+  background: var(--surface-1);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-sm);
+  overflow: hidden;
+}
+
+/* A11y */
+.legacy-page-dedup :focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.legacy-page-dedup .icon-btn:focus-visible,
+.legacy-page-dedup .btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+
+/* ============ Buttons ============ */
+/* 从 buttons.css 提取 */
+
+.legacy-page-dedup .btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  height: 40px;
+  padding: 0 18px;
+  font-size: 14px;
+  font-weight: 500;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  transition: all var(--motion-fast) var(--easing);
+  white-space: nowrap;
+  border: 1px solid transparent;
+}
+.legacy-page-dedup .btn svg { width: 16px; height: 16px; }
+.legacy-page-dedup .btn:disabled,
+.legacy-page-dedup .btn[aria-disabled="true"] {
+  opacity: 0.5;
+  cursor: not-allowed;
+  pointer-events: none;
+}
+
+.legacy-page-dedup .btn-primary {
+  background: linear-gradient(135deg, var(--accent), var(--accent2));
+  color: #fff;
+  box-shadow: 0 4px 12px var(--accent-glow);
+}
+.legacy-page-dedup .btn-primary:hover { transform: translateY(-1px); box-shadow: 0 6px 18px var(--accent-glow); }
+
+.legacy-page-dedup .btn-secondary {
+  background: rgba(255,255,255,0.04);
+  border-color: var(--border);
+  color: var(--text);
+}
+.legacy-page-dedup .btn-secondary:hover { background: rgba(255,255,255,0.08); border-color: var(--border-strong); }
+:root[data-theme="light"] .legacy-page-dedup .btn-secondary { background: rgba(15,23,42,0.03); }
+:root[data-theme="light"] .legacy-page-dedup .btn-secondary:hover { background: rgba(15,23,42,0.06); }
+
+.legacy-page-dedup .btn-ghost {
+  background: transparent;
+  color: var(--muted);
+}
+.legacy-page-dedup .btn-ghost:hover { color: var(--text); background: rgba(255,255,255,0.04); }
+
+.legacy-page-dedup .btn-danger {
+  background: rgba(239, 68, 68, 0.12);
+  border-color: rgba(239, 68, 68, 0.3);
+  color: var(--state-error);
+}
+.legacy-page-dedup .btn-danger:hover { background: rgba(239, 68, 68, 0.2); border-color: var(--state-error); }
+
+.legacy-page-dedup .btn-sm { height: 32px; padding: 0 12px; font-size: 13px; }
+.legacy-page-dedup .btn-xs { height: 26px; padding: 0 10px; font-size: 12px; gap: 4px; }
+.legacy-page-dedup .btn-block { width: 100%; }
+
+/* ============ Chips ============ */
+/* 从 forms.css 提取 */
+
+.legacy-page-dedup .chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  padding: 0 10px;
+  background: rgba(255,255,255,0.05);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+  font-size: 12px;
+  color: var(--muted);
+  cursor: default;
+}
+.legacy-page-dedup .chip.success { color: var(--state-success); border-color: rgba(34,197,94,0.3); background: rgba(34,197,94,0.08); }
+.legacy-page-dedup .chip.warning { color: var(--state-warning); border-color: rgba(245,158,11,0.3); background: rgba(245,158,11,0.08); }
+.legacy-page-dedup .chip.error   { color: var(--state-error); border-color: rgba(239,68,68,0.3); background: rgba(239,68,68,0.08); }
+.legacy-page-dedup .chip.info    { color: var(--state-info); border-color: rgba(59,130,246,0.3); background: rgba(59,130,246,0.08); }
+.legacy-page-dedup .chip.accent  { color: var(--accent); border-color: rgba(255,107,53,0.3); background: rgba(255,107,53,0.08); }
+
+/* ============ Tab Segmented ============ */
+/* 从 tabs.css 提取 */
+
+.legacy-page-dedup .tab-seg {
+  margin: 0 16px 18px;
+  max-width: 1400px;
+  margin-left: auto;
+  margin-right: auto;
+  padding: 4px;
+  display: inline-flex;
+  background: var(--surface-1);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-sm);
+  gap: 2px;
+}
+.legacy-page-dedup .tab-seg-wrap {
+  display: flex;
+  justify-content: center;
+  margin: 0 16px 22px;
+}
+.legacy-page-dedup .tab-seg-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 36px;
+  padding: 0 18px;
+  border-radius: var(--radius-sm);
+  font-size: 13.5px;
+  font-weight: 500;
+  color: var(--muted);
+  transition: all var(--motion-fast) var(--easing);
+  cursor: pointer;
+  position: relative;
+}
+.legacy-page-dedup .tab-seg-btn svg { width: 14px; height: 14px; }
+.legacy-page-dedup .tab-seg-btn:hover { color: var(--text); background: rgba(255,255,255,0.04); }
+:root[data-theme="light"] .legacy-page-dedup .tab-seg-btn:hover { background: rgba(15,23,42,0.04); }
+.legacy-page-dedup .tab-seg-btn[aria-selected="true"] {
+  background: linear-gradient(135deg, rgba(255,107,53,0.18), rgba(255,186,8,0.10));
+  color: var(--text);
+  font-weight: 600;
+  box-shadow: inset 0 0 0 1px rgba(255,107,53,0.32);
+}
+.legacy-page-dedup .tab-seg-btn[aria-selected="true"] svg { color: var(--accent); }
+
+/* ============ Forms (基础) ============ */
+/* 从 forms.css 提取基础表单样式 */
+
+.legacy-page-dedup .form-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.legacy-page-dedup .form-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+  letter-spacing: 0.2px;
+  text-transform: uppercase;
+}
+.legacy-page-dedup .form-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  color: var(--text);
+  cursor: pointer;
+  user-select: none;
+}
+.legacy-page-dedup .form-check input {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--accent);
+}
+
+/* ============ Utility ============ */
+
+.legacy-page-dedup .pip {
+  color: var(--faint);
+  margin: 0 2px;
+}
