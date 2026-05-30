@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+from pathlib import Path
+
+import pytest
 from fastapi import Request
 from fastapi.testclient import TestClient
 
@@ -17,6 +20,7 @@ def _make_client() -> TestClient:
     return TestClient(app)
 
 
+@pytest.mark.skipif(not (Path(__file__).resolve().parents[2] / "frontend" / "dist" / ".vite" / "manifest.json").exists(), reason="SPA not built")
 def test_iframe_admin_subpages_render_key_runtime_markers() -> None:
     """所有 admin 子页面现在返回 SPA HTML (Vue 3 接管渲染)。"""
     spa_pages = ["/admin/hotlist", "/admin/dedup", "/admin/crawler", "/admin/config"]

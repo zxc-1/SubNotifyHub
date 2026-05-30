@@ -18,6 +18,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+import pytest
 from fastapi import Request
 from fastapi.testclient import TestClient
 
@@ -46,6 +47,7 @@ def _make_client() -> TestClient:
 # --------------------------------------------------------------------------- #
 
 
+@pytest.mark.skipif(not (Path(__file__).resolve().parents[2] / "frontend" / "dist" / ".vite" / "manifest.json").exists(), reason="SPA not built")
 def test_admin_dedup_page_renders_new_template() -> None:
     """`/admin/dedup` 200, 返回 SPA HTML (Vue 3 已接管渲染)。"""
     with _make_client() as client:

@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+from pathlib import Path
+
+import pytest
 from fastapi import Request
 from fastapi.testclient import TestClient
 
@@ -47,6 +50,7 @@ def test_admin_home_redirects_unauthenticated_browser_to_login() -> None:
             assert response.headers.get("location") == "/admin/login"
 
 
+@pytest.mark.skipif(not (Path(__file__).resolve().parents[2] / "frontend" / "dist" / ".vite" / "manifest.json").exists(), reason="SPA not built")
 def test_login_flash_json_is_valid_inline_javascript() -> None:
     """SPA 模式下 /admin/login 返回 SPA HTML, flash 由前端路由守卫处理。"""
     app = create_app()
