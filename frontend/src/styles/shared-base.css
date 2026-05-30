@@ -503,3 +503,46 @@
   color: var(--faint);
   margin: 0 2px;
 }
+
+/* ============ 移动端响应式 ============ */
+@media (max-width: 768px) {
+  .legacy-page .tab-seg-wrap,
+  .legacy-page-dashboard .tab-seg-wrap,
+  .legacy-page-hotlist .tab-seg-wrap,
+  .legacy-page-config .tab-seg-wrap,
+  .legacy-page-dedup .tab-seg-wrap,
+  .legacy-page-crawler .tab-seg-wrap {
+    overflow-x: auto;
+    justify-content: flex-start;
+    margin: 0 0 22px;
+    padding: 0 16px;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+  }
+  .legacy-page .tab-seg-wrap::-webkit-scrollbar,
+  .legacy-page-dashboard .tab-seg-wrap::-webkit-scrollbar,
+  .legacy-page-hotlist .tab-seg-wrap::-webkit-scrollbar,
+  .legacy-page-config .tab-seg-wrap::-webkit-scrollbar,
+  .legacy-page-dedup .tab-seg-wrap::-webkit-scrollbar,
+  .legacy-page-crawler .tab-seg-wrap::-webkit-scrollbar {
+    display: none;
+  }
+  .legacy-page .tab-seg,
+  .legacy-page-dashboard .tab-seg,
+  .legacy-page-hotlist .tab-seg,
+  .legacy-page-config .tab-seg,
+  .legacy-page-dedup .tab-seg,
+  .legacy-page-crawler .tab-seg {
+    margin: 0;
+    flex-wrap: nowrap;
+  }
+  .legacy-page .tab-seg-btn,
+  .legacy-page-dashboard .tab-seg-btn,
+  .legacy-page-hotlist .tab-seg-btn,
+  .legacy-page-config .tab-seg-btn,
+  .legacy-page-dedup .tab-seg-btn,
+  .legacy-page-crawler .tab-seg-btn {
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+}

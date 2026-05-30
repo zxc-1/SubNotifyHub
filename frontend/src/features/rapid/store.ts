@@ -1,5 +1,5 @@
 // features/rapid/store.ts —— 网盘秒传任务监控状态
-// 轮询模式参考 dedup/store.ts：setInterval + 终态停止 + appStore.onRefresh + dispose()
+// SSE 实时推送 + fallback 轮询模式
 
 import { defineStore } from 'pinia'
 import { reactive, ref } from 'vue'
@@ -19,6 +19,9 @@ function describeError(err: unknown): string {
 
 const POLL_INTERVAL_MS = 2000
 const DEFAULT_LIMIT = 50
+const SSE_MAX_RETRIES = 3
+const SSE_RECONNECT_BASE_MS = 1000
+const SSE_RECONNECT_MAX_MS = 30000
 
 export const useRapidStore = defineStore('rapid', () => {
   const api = useRapidApi()
@@ -46,6 +49,10 @@ export const useRapidStore = defineStore('rapid', () => {
 
   let _poll: ReturnType<typeof setInterval> | null = null
   let _listAbort: AbortController | null = null
+  let _sse: EventSource | null = null
+  let _sseRetries = 0
+  let _sseReconnectTimer: ReturnType<typeof setTimeout> | null = null
+  let _useFallbackPolling = false
 
   // 按筛选展示的列表（running/all 走前端过滤）
   const visibleItems = ref<RapidTaskView[]>([])
@@ -74,8 +81,11 @@ export const useRapidStore = defineStore('rapid', () => {
       list.loaded = true
       recomputeVisible()
       appStore.markSynced()
-      if (hasRunning()) startPolling()
-      else stopPolling()
+      if (hasRunning()) startSSE()
+      else {
+        stopSSE()
+        stopPolling()
+      }
     } catch (err) {
       if (!isAbort(err)) list.error = describeError(err)
     } finally {
@@ -89,7 +99,67 @@ export const useRapidStore = defineStore('rapid', () => {
     void loadTasks()
   }
 
-  // ============ 轮询：只刷新运行中的任务 ============
+  // ============ SSE 实时推送 ============
+
+  function startSSE(): void {
+    stopSSE()
+    if (_useFallbackPolling) {
+      startPolling()
+      return
+    }
+
+    try {
+      _sse = new EventSource('/api/netdisk-rapid/tasks/stream')
+
+      _sse.addEventListener('task_update', (e: MessageEvent) => {
+        try {
+          const running = JSON.parse(e.data) as RapidTaskView[]
+          running.forEach((fresh) => patchTask(fresh))
+          recomputeVisible()
+          _sseRetries = 0 // 成功接收，重置重试计数
+        } catch (err) {
+          console.warn('rapid SSE parse failed:', err)
+        }
+      })
+
+      _sse.addEventListener('heartbeat', () => {
+        _sseRetries = 0
+      })
+
+      _sse.onerror = () => {
+        stopSSE()
+        _sseRetries++
+        if (_sseRetries >= SSE_MAX_RETRIES) {
+          console.warn('rapid SSE failed 3 times, fallback to polling')
+          _useFallbackPolling = true
+          startPolling()
+        } else {
+          // 指数退避重连
+          const delay = Math.min(SSE_RECONNECT_BASE_MS * 2 ** (_sseRetries - 1), SSE_RECONNECT_MAX_MS)
+          _sseReconnectTimer = setTimeout(() => {
+            if (hasRunning()) startSSE()
+          }, delay)
+        }
+      }
+    } catch (err) {
+      console.warn('rapid SSE init failed:', err)
+      _useFallbackPolling = true
+      startPolling()
+    }
+  }
+
+  function stopSSE(): void {
+    if (_sse != null) {
+      _sse.close()
+      _sse = null
+    }
+    if (_sseReconnectTimer != null) {
+      clearTimeout(_sseReconnectTimer)
+      _sseReconnectTimer = null
+    }
+  }
+
+  // ============ Fallback 轮询：只刷新运行中的任务 ============
 
   function startPolling(): void {
     stopPolling()
@@ -125,7 +195,8 @@ export const useRapidStore = defineStore('rapid', () => {
     if (!hasRunning()) stopPolling()
   }
 
-  function patchTask(fresh: RapidTaskView): void {
+  function patchTask(fresh: RapidTaskView | undefined): void {
+    if (!fresh) return
     const idx = list.items.findIndex((t) => t.task_id === fresh.task_id)
     if (idx >= 0) list.items[idx] = fresh
     if (drawer.taskId === fresh.task_id) drawer.task = fresh
@@ -167,14 +238,17 @@ export const useRapidStore = defineStore('rapid', () => {
     const fresh = await api.tasks.get(taskId)
     patchTask(fresh)
     recomputeVisible()
-    if (isRunningTask(String(fresh.status)) || fresh.status === 'pending') startPolling()
+    if (isRunningTask(String(fresh.status)) || fresh.status === 'pending') startSSE()
   }
 
   async function cancelTask(taskId: string): Promise<void> {
     const updated = await api.tasks.cancel(taskId)
     patchTask(updated)
     recomputeVisible()
-    if (isTerminalTask(String(updated.status)) && !hasRunning()) stopPolling()
+    if (isTerminalTask(String(updated.status)) && !hasRunning()) {
+      stopSSE()
+      stopPolling()
+    }
   }
 
   async function retryBatch(batchId: string): Promise<void> {
@@ -196,6 +270,7 @@ export const useRapidStore = defineStore('rapid', () => {
   })
 
   function dispose(): void {
+    stopSSE()
     stopPolling()
     _listAbort?.abort()
     offRefresh()

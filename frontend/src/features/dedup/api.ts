@@ -230,8 +230,8 @@ export interface Cloud115Folder {
 
 export function useDedupApi() {
   const api = useApi()
-  const G = async <T>(path: string, params?: Record<string, unknown>): Promise<T> =>
-    unwrap<T>(await api.get<unknown>(`${PREFIX}${path}`, params))
+  const G = async <T>(path: string, params?: Record<string, unknown>, opts?: { cacheMs?: number }): Promise<T> =>
+    unwrap<T>(await api.get<unknown>(`${PREFIX}${path}`, params, opts))
   const P = async <T>(path: string, body?: unknown, params?: Record<string, unknown>): Promise<T> =>
     unwrap<T>(await api.post<unknown>(`${PREFIX}${path}` + qs(params), body))
   const PUT = async <T>(path: string, body?: unknown): Promise<T> =>
@@ -464,13 +464,13 @@ export function useDedupApi() {
     // ===== sources =====
     sources: {
       cloud115Folders(parent?: string) {
-        return G<{ items: Cloud115Folder[] }>('/sources/115/folders', parent ? { parent } : undefined)
+        return G<{ items: Cloud115Folder[] }>('/sources/115/folders', parent ? { parent } : undefined, { cacheMs: 120000 })
       },
       cloud115DownPaths() {
         return G<{ items: string[] }>('/sources/115/downpaths')
       },
       embyLibraries() {
-        return G<{ items: EmbyLibrary[] }>('/sources/emby/libraries')
+        return G<{ items: EmbyLibrary[] }>('/sources/emby/libraries', undefined, { cacheMs: 120000 })
       },
     },
 
