@@ -16,7 +16,8 @@ import RapidTaskDetail from './components/RapidTaskDetail.vue'
 import DedupTabSeg from '../dedup/components/DedupTabSeg.vue'
 import MediaHero from '../dedup/components/MediaHero.vue'
 
-import '@/assets/legacy/dedup.bundle.css'
+import '@/styles/shared-base.css'
+import './drawer.css'
 import './rapid.css'
 
 const store = useRapidStore()
