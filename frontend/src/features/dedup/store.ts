@@ -174,6 +174,9 @@ export const useDedupStore = defineStore('dedup', () => {
 
   // ----- scan -----
   let _scanPoll: ReturnType<typeof setInterval> | null = null
+  let _scanSSE: EventSource | null = null
+  let _sseRetries = 0
+  const MAX_SSE_RETRIES = 3
 
   async function refreshActiveScan(): Promise<void> {
     try {
@@ -202,7 +205,82 @@ export const useDedupStore = defineStore('dedup', () => {
     }
   }
 
+  function _applySseProgress(data: Record<string, unknown>): void {
+    scan.status = String(data.status ?? scan.status)
+    if (data.task_id) scan.task_id = String(data.task_id)
+    if (typeof data.total_count === 'number') scan.total = data.total_count
+    if (typeof data.scanned_count === 'number') scan.scanned = data.scanned_count
+    if (typeof data.duplicate_groups === 'number') scan.found_groups = data.duplicate_groups
+    if (data.current_path) scan.current_path = String(data.current_path)
+  }
+
   function startScanPolling(): void {
+    if (!scan.task_id) return
+    // 优先 SSE，失败回退轮询
+    if (typeof EventSource !== 'undefined' && _sseRetries < MAX_SSE_RETRIES) {
+      _startScanSSE(scan.task_id)
+    } else {
+      _startPollFallback()
+    }
+  }
+
+  function _startScanSSE(taskId: string): void {
+    stopScanPolling()
+    const url = api.scan.sseUrl(taskId)
+    _scanSSE = new EventSource(url)
+
+    _scanSSE.addEventListener('progress', (e: MessageEvent) => {
+      _sseRetries = 0
+      try {
+        const data = JSON.parse(e.data)
+        _applySseProgress(data)
+      } catch { /* ignore parse errors */ }
+    })
+
+    _scanSSE.addEventListener('complete', (e: MessageEvent) => {
+      try {
+        const data = JSON.parse(e.data)
+        _applySseProgress(data)
+        scan.status = String(data.status ?? 'completed')
+      } catch { /* ignore */ }
+      stopScanPolling()
+      kpi.last_scan_at = Date.now()
+      void loadGroups()
+    })
+
+    _scanSSE.addEventListener('scan_error', (e: MessageEvent) => {
+      try {
+        const data = JSON.parse(e.data)
+        scan.status = 'error'
+        console.warn('scan SSE error:', data.message)
+      } catch { /* ignore */ }
+      stopScanPolling()
+    })
+
+    _scanSSE.onerror = () => {
+      _sseRetries++
+      _closeScanSSE()
+      if (_sseRetries < MAX_SSE_RETRIES && scan.task_id) {
+        // 重连
+        setTimeout(() => {
+          if (scan.task_id) _startScanSSE(scan.task_id)
+        }, Math.min(1000 * 2 ** _sseRetries, 10000))
+      } else {
+        // 回退轮询
+        console.warn('scan SSE failed, fallback to polling')
+        _startPollFallback()
+      }
+    }
+  }
+
+  function _closeScanSSE(): void {
+    if (_scanSSE) {
+      _scanSSE.close()
+      _scanSSE = null
+    }
+  }
+
+  function _startPollFallback(): void {
     stopScanPolling()
     _scanPoll = setInterval(async () => {
       if (!scan.task_id) return
@@ -216,6 +294,7 @@ export const useDedupStore = defineStore('dedup', () => {
   }
 
   function stopScanPolling(): void {
+    _closeScanSSE()
     if (_scanPoll != null) {
       clearInterval(_scanPoll)
       _scanPoll = null
