@@ -1,0 +1,109 @@
+// features/rapid/api.ts —— 网盘秒传 API 薄封装
+// 后端：admin/routes_netdisk_rapid.py，挂在 /api/netdisk-rapid（注意：不带 /admin 前缀，与 dedup 不同）
+// envelope：所有响应均包 { success, data, error?, timestamp, trace_id }，使用 unwrap 解开。
+
+import { useApi } from '@/composables/useApi'
+import { ApiError } from '@/api/errors'
+import type {
+  RapidBatchView,
+  RapidSubmitReceipt,
+  RapidTaskPage,
+  RapidTaskView,
+} from './types'
+
+const PREFIX = '/api/netdisk-rapid'
+
+// ============ envelope ============
+
+interface SuccessEnvelope<T> {
+  success: true
+  data: T
+  timestamp?: string
+  trace_id?: string
+}
+interface ErrorEnvelope {
+  success: false
+  error: { code: string; message: string; details?: unknown }
+  timestamp?: string
+  trace_id?: string
+}
+
+function isEnvelope(raw: unknown): raw is SuccessEnvelope<unknown> | ErrorEnvelope {
+  return (
+    typeof raw === 'object' &&
+    raw !== null &&
+    'success' in raw &&
+    typeof (raw as { success: unknown }).success === 'boolean'
+  )
+}
+
+function unwrap<T>(raw: unknown): T {
+  if (!isEnvelope(raw)) return raw as T
+  if (raw.success) return (raw as SuccessEnvelope<T>).data
+  const err = (raw as ErrorEnvelope).error
+  throw new ApiError(err?.message ?? '操作失败', 400, err?.code, err?.details)
+}
+
+// ============ API ============
+
+export interface ListTasksParams {
+  limit?: number
+  cursor?: string | null
+  status?: string | null
+}
+
+export interface RapidApi {
+  tasks: {
+    list(params?: ListTasksParams, signal?: AbortSignal): Promise<RapidTaskPage>
+    get(taskId: string, signal?: AbortSignal): Promise<RapidTaskView>
+    retry(taskId: string): Promise<RapidSubmitReceipt>
+    cancel(taskId: string): Promise<RapidTaskView>
+  }
+  batches: {
+    get(batchId: string, signal?: AbortSignal): Promise<RapidBatchView>
+    retry(batchId: string): Promise<RapidBatchView>
+    cancel(batchId: string): Promise<RapidBatchView>
+  }
+}
+
+export function useRapidApi(): RapidApi {
+  const api = useApi()
+  return {
+    tasks: {
+      async list(params = {}, signal) {
+        const query: Record<string, unknown> = {}
+        if (params.limit != null) query.limit = params.limit
+        if (params.cursor) query.cursor = params.cursor
+        if (params.status) query.status = params.status
+        const raw = await api.get(`${PREFIX}/tasks`, query, { signal })
+        return unwrap<RapidTaskPage>(raw)
+      },
+      async get(taskId, signal) {
+        const raw = await api.get(`${PREFIX}/tasks/${encodeURIComponent(taskId)}`, undefined, { signal })
+        return unwrap<RapidTaskView>(raw)
+      },
+      async retry(taskId) {
+        const raw = await api.post(`${PREFIX}/tasks/${encodeURIComponent(taskId)}/retry`)
+        return unwrap<RapidSubmitReceipt>(raw)
+      },
+      async cancel(taskId) {
+        const raw = await api.post(`${PREFIX}/tasks/${encodeURIComponent(taskId)}/cancel`)
+        return unwrap<RapidTaskView>(raw)
+      },
+    },
+    batches: {
+      async get(batchId, signal) {
+        const raw = await api.get(`${PREFIX}/batches/${encodeURIComponent(batchId)}`, undefined, { signal })
+        return unwrap<RapidBatchView>(raw)
+      },
+      async retry(batchId) {
+        const raw = await api.post(`${PREFIX}/batches/${encodeURIComponent(batchId)}/retry`)
+        return unwrap<RapidBatchView>(raw)
+      },
+      async cancel(batchId) {
+        const raw = await api.post(`${PREFIX}/batches/${encodeURIComponent(batchId)}/cancel`)
+        return unwrap<RapidBatchView>(raw)
+      },
+    },
+  }
+}
