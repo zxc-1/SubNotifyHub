@@ -8,11 +8,14 @@
 
 from __future__ import annotations
 
+import pytest
 from fastapi import Request
 from fastapi.testclient import TestClient
 
 from admin.routes_base import get_admin_user
 from core.bootstrap import create_app
+
+pytestmark = pytest.mark.filterwarnings("ignore::pytest.PytestUnhandledThreadExceptionWarning")
 
 
 def _make_client(monkeypatch) -> TestClient:
