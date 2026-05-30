@@ -13,8 +13,8 @@ def test_routes_crawler_page_entry_no_longer_owns_legacy_json_routes() -> None:
 
     assert '@router.get("/plans")' not in source
     assert '@router.post("/subscribe")' not in source
-    assert "templates.TemplateResponse(" in source
-    assert '"pages/admin_crawler.html"' in source
+    # SPA 迁移后使用 render_spa_html 而非 TemplateResponse
+    assert "render_spa_html" in source
 
 
 def test_legacy_crawler_internal_api_module_is_removed() -> None:
