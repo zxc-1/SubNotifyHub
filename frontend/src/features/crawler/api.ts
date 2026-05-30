@@ -165,14 +165,14 @@ export function useCrawlerApi() {
     return s ? `?${s}` : ''
   }
 
-  const G = async <T>(path: string, params?: Record<string, unknown>): Promise<T> =>
-    unwrap<T>(await api.get<unknown>(`${PREFIX}${path}` + qs(params)))
+  const G = async <T>(path: string, params?: Record<string, unknown>, opts?: { cacheMs?: number }): Promise<T> =>
+    unwrap<T>(await api.get<unknown>(`${PREFIX}${path}` + qs(params), undefined, opts))
   const P = async <T>(path: string, body?: unknown, params?: Record<string, unknown>): Promise<T> =>
     unwrap<T>(await api.post<unknown>(`${PREFIX}${path}` + qs(params), body))
 
   return {
     meta() {
-      return G<CrawlerMeta>('/meta')
+      return G<CrawlerMeta>('/meta', undefined, { cacheMs: 300000 })
     },
     posters: {
       list() {
@@ -215,7 +215,7 @@ export function useCrawlerApi() {
     },
     stats: {
       sectionStock(source = 'sht') {
-        return G<SectionStockItem[]>('/stats/section-stock', { source })
+        return G<SectionStockItem[]>('/stats/section-stock', { source }, { cacheMs: 60000 })
       },
     },
     settings: {

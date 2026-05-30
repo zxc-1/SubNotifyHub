@@ -13,17 +13,8 @@ import './design/base.css'
 import './design/utilities.css'
 
 // Legacy shell CSS（旧 templates/dashboard.html 的 admin_dashboard_shell 全局样式）
-// 顺序：tokens 必须在前；base 是 reset；topbar/nav/shell/responsive 提供布局类。
-// design tokens 已在前面引入；v2 tokens 在后覆盖同名变量，对齐旧版子页 bundle。
-// 子页 CSS 由各自 Page.vue 内 import legacy/<page>.bundle.css 按需加载。
-import './assets/legacy/shell-v2/tokens.css'
-import './assets/legacy/shell-v2/base.css'
-import './assets/legacy/shell-v2/topbar.css'
-import './assets/legacy/shell-v2/nav.css'
-import './assets/legacy/shell-v2/shell.css'
-import './assets/legacy/shell-v2/responsive.css'
-import './assets/legacy/shell/animations.css'
-import './assets/legacy/shell/admin-shared-panels.css'
+// 合并自 shell-v2/{tokens,base,topbar,nav,shell,responsive} + shell/{animations,admin-shared-panels}
+import './styles/shell.css'
 
 const app = createApp(App)
 

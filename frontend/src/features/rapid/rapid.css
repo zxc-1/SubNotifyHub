@@ -186,3 +186,35 @@
   gap: 8px;
   margin-top: 10px;
 }
+
+/* ============ 移动端任务卡片响应式 ============ */
+@media (max-width: 768px) {
+  .rapid-task-head {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .rapid-task-name {
+    flex: 1 1 100%;
+    white-space: normal;
+    word-break: break-word;
+  }
+  .rapid-task-time {
+    flex: 0 0 auto;
+  }
+  .rapid-task-meta .chip:last-child {
+    display: none; /* 隐藏 transfer_mode */
+  }
+  .rapid-task-actions {
+    flex-direction: column;
+  }
+  .rapid-task-actions .btn {
+    width: 100%;
+  }
+  .rapid-detail-k {
+    width: 90px;
+    font-size: 12px;
+  }
+  .rapid-detail-v {
+    font-size: 12px;
+  }
+}
