@@ -57,8 +57,8 @@ def test_routes_pages_declares_dashboard_home_route() -> None:
 
 @pytest.mark.contract
 @pytest.mark.skipif(
-    not (ROOT / "static" / "js" / "common.js").exists(),
-    reason="SPA migration: legacy static JS no longer required",
+    not (ROOT / "static" / "admin_dashboard" / "src" / "main.js").exists(),
+    reason="SPA migration: legacy admin_dashboard static JS removed",
 )
 def test_dashboard_runtime_keeps_theme_bridge_and_poster_command_hook() -> None:
     common_js = _read("static/js/common.js")

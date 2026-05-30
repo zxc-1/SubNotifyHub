@@ -46,7 +46,3 @@ def test_crawler_usecases_does_not_keep_runtime_wrapper_helpers_or_dead_delivery
     assert "def _table_exists(" not in source
 
 
-def test_crawler_frontend_format_helper_no_longer_exports_dead_pad_symbol() -> None:
-    source = Path("static/admin_crawler/src/utils/format.js").read_text(encoding="utf-8")
-
-    assert "export const pad" not in source

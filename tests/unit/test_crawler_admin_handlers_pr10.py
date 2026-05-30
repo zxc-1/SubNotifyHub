@@ -86,18 +86,8 @@ def test_item_and_config_handlers_no_longer_keep_dual_service_name_shims() -> No
 
 
 def test_crawler_frontend_helpers_no_longer_export_dead_source_map_or_sync_error_helpers() -> None:
-    source_map_source = Path("static/admin_crawler/src/utils/sourceMap.js").read_text(encoding="utf-8")
-    sync_status_source = Path("static/admin_crawler/src/components/syncStatus.js").read_text(encoding="utf-8")
-    icons_source = Path("static/admin_crawler/src/components/icons.js").read_text(encoding="utf-8")
-    theme_source = Path("static/admin_crawler/src/components/theme.js").read_text(encoding="utf-8")
-
-    assert "export function labelOf" not in source_map_source
-    assert "export function shortOf" not in source_map_source
-    assert "export function idOf" not in source_map_source
-    assert "export function idFromShort" not in source_map_source
-    assert "export function markError" not in sync_status_source
-    assert "export function icon(" not in icons_source
-    assert "export function setTheme" not in theme_source
+    """SPA 迁移完成后, 旧 static/admin_crawler/ 已删除。"""
+    assert not Path("static/admin_crawler/src/utils/sourceMap.js").exists()
 
 
 @pytest.mark.parametrize(

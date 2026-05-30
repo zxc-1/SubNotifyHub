@@ -42,10 +42,6 @@ def _extract_script_srcs(html: str) -> list[str]:
 def _js_paths_for_active_pages() -> list[Path]:
     template_paths = [
         ROOT / "templates" / "dashboard.html",
-        ROOT / "templates" / "pages" / "admin_hotlist.html",
-        ROOT / "templates" / "pages" / "admin_config.html",
-        ROOT / "templates" / "pages" / "admin_dedup.html",
-        ROOT / "templates" / "pages" / "admin_crawler.html",
     ]
 
     js_files: list[Path] = []

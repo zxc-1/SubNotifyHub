@@ -54,10 +54,6 @@ def _js_paths_for_active_pages() -> list[Path]:
     # Keep this list aligned with templates/dashboard.html lazy-loaded pages.
     template_paths = [
         ROOT / "templates" / "dashboard.html",
-        ROOT / "templates" / "pages" / "admin_hotlist.html",
-        ROOT / "templates" / "pages" / "admin_config.html",
-        ROOT / "templates" / "pages" / "admin_dedup.html",
-        ROOT / "templates" / "pages" / "admin_crawler.html",
     ]
 
     js_files: list[Path] = []
