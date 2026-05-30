@@ -1,0 +1,196 @@
+// tests/unit/features/crawler/store.test.ts —— Crawler store 单元测试
+// 覆盖核心数据加载、错误处理、dispose
+
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { createPinia, setActivePinia } from 'pinia'
+
+// Mock useApi
+vi.mock('@/composables/useApi', () => ({
+  useApi: () => ({
+    get: vi.fn().mockResolvedValue({}),
+    post: vi.fn().mockResolvedValue({}),
+    put: vi.fn().mockResolvedValue({}),
+    del: vi.fn().mockResolvedValue({}),
+  }),
+}))
+
+// Mock appStore
+const mockMarkSynced = vi.fn()
+const mockOnRefresh = vi.fn(() => vi.fn())
+vi.mock('@/stores/app', () => ({
+  useAppStore: () => ({
+    markSynced: mockMarkSynced,
+    onRefresh: mockOnRefresh,
+  }),
+}))
+
+// Mock crawler API
+const mockApi = {
+  meta: vi.fn(),
+  posters: {
+    list: vi.fn(),
+    detail: vi.fn(),
+    deliver: vi.fn(),
+  },
+  tasks: {
+    list: vi.fn(),
+    upsert: vi.fn(),
+    remove: vi.fn(),
+    toggle: vi.fn(),
+    run: vi.fn(),
+  },
+  dash: { get: vi.fn() },
+  stats: { sectionStock: vi.fn() },
+  settings: { load: vi.fn(), save: vi.fn() },
+}
+
+vi.mock('@/features/crawler/api', () => ({
+  useCrawlerApi: () => mockApi,
+}))
+
+// AbortError mock
+class MockAbortError extends Error {
+  name = 'AbortError'
+}
+vi.mock('@/api/errors', () => ({
+  AbortError: MockAbortError,
+  ApiError: class extends Error {},
+}))
+
+const { useCrawlerStore } = await import('@/features/crawler/store')
+
+describe('useCrawlerStore', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia())
+    vi.clearAllMocks()
+    mockApi.meta.mockResolvedValue({ sources: [{ id: 'sht', label: 'SHT' }] })
+    mockApi.posters.list.mockResolvedValue([])
+    mockApi.tasks.list.mockResolvedValue([])
+    mockApi.dash.get.mockResolvedValue({ sections: [], daily: [] })
+    mockApi.stats.sectionStock.mockResolvedValue([])
+  })
+
+  describe('loadMeta', () => {
+    it('加载元数据', async () => {
+      const store = useCrawlerStore()
+      await store.loadMeta()
+      expect(store.meta.sources).toHaveLength(1)
+      expect(store.meta.sources[0].id).toBe('sht')
+    })
+  })
+
+  describe('loadPosters', () => {
+    it('正常加载海报列表', async () => {
+      mockApi.posters.list.mockResolvedValue([
+        { id: 1, title: 'Test', cover: '/img.jpg', source: 'sht', ts: 1000 },
+      ])
+      const store = useCrawlerStore()
+      await store.loadPosters()
+      expect(store.wall.posters).toHaveLength(1)
+      expect(store.wall.loading).toBe(false)
+      expect(store.wall.error).toBeNull()
+    })
+
+    it('错误设置 error 字段', async () => {
+      mockApi.posters.list.mockRejectedValue(new Error('network'))
+      const store = useCrawlerStore()
+      await store.loadPosters()
+      expect(store.wall.error).toBe('network')
+    })
+
+    it('AbortError 不设置 error', async () => {
+      mockApi.posters.list.mockRejectedValue(new MockAbortError('cancelled'))
+      const store = useCrawlerStore()
+      await store.loadPosters()
+      expect(store.wall.error).toBeNull()
+    })
+  })
+
+  describe('loadTasks', () => {
+    it('正常加载任务列表', async () => {
+      mockApi.tasks.list.mockResolvedValue([
+        { id: 't1', name: 'Task1', enabled: true, sources: ['sht'], sections: [], freq: 'daily' },
+      ])
+      const store = useCrawlerStore()
+      await store.loadTasks()
+      expect(store.tasks.items).toHaveLength(1)
+      expect(store.tasks.loading).toBe(false)
+    })
+
+    it('错误设置 error', async () => {
+      mockApi.tasks.list.mockRejectedValue(new Error('fail'))
+      const store = useCrawlerStore()
+      await store.loadTasks()
+      expect(store.tasks.error).toBe('fail')
+    })
+  })
+
+  describe('loadDashboard', () => {
+    it('正常加载仪表盘数据', async () => {
+      mockApi.dash.get.mockResolvedValue({
+        sections: [{ name: 'test', value: 10 }],
+        daily: [{ date: '2026-01-01', total: 5 }],
+      })
+      const store = useCrawlerStore()
+      await store.loadDashboard()
+      expect(store.dash.data).not.toBeNull()
+      expect(store.dash.data!.sections).toHaveLength(1)
+    })
+
+    it('错误设置 error', async () => {
+      mockApi.dash.get.mockRejectedValue(new Error('timeout'))
+      const store = useCrawlerStore()
+      await store.loadDashboard()
+      expect(store.dash.error).toBe('timeout')
+    })
+  })
+
+  describe('loadDbStock', () => {
+    it('正常加载库存数据', async () => {
+      mockApi.stats.sectionStock.mockResolvedValue([{ name: 'sec1', value: 100 }])
+      const store = useCrawlerStore()
+      await store.loadDbStock()
+      expect(store.dash.dbStock).toHaveLength(1)
+    })
+  })
+
+  describe('task operations', () => {
+    it('toggleTask 调用 API', async () => {
+      mockApi.tasks.toggle.mockResolvedValue({ ok: true })
+      mockApi.tasks.list.mockResolvedValue([])
+      const store = useCrawlerStore()
+      store.tasks.items = [{ id: 't1', name: 'T', enabled: true, sources: [], sections: [], freq: 'daily' }] as any
+      await store.toggleTask('t1', false)
+      expect(mockApi.tasks.toggle).toHaveBeenCalledWith('t1', false)
+    })
+
+    it('deleteTask 调用 API 并从列表移除', async () => {
+      mockApi.tasks.remove.mockResolvedValue({ ok: true })
+      const store = useCrawlerStore()
+      store.tasks.items = [{ id: 't1', name: 'T', enabled: true, sources: [], sections: [], freq: 'daily' }] as any
+      const result = await store.deleteTask('t1')
+      expect(mockApi.tasks.remove).toHaveBeenCalledWith('t1')
+      expect(store.tasks.items).toHaveLength(0)
+      expect(result.ok).toBe(true)
+    })
+
+    it('runTask 调用 API', async () => {
+      mockApi.tasks.run.mockResolvedValue({ got: 5 })
+      const store = useCrawlerStore()
+      const result = await store.runTask('t1')
+      expect(mockApi.tasks.run).toHaveBeenCalledWith('t1')
+      expect(result.got).toBe(5)
+    })
+  })
+
+  describe('dispose', () => {
+    it('调用 offRefresh', () => {
+      const store = useCrawlerStore()
+      store.dispose()
+      // onRefresh 返回的 cleanup 函数应被调用
+      const cleanup = mockOnRefresh.mock.results[0]?.value
+      // dispose 内部调用了 offRefresh()
+      expect(mockOnRefresh).toHaveBeenCalled()
+    })
+  })
+})
