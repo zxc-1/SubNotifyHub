@@ -4,7 +4,8 @@
 // 区块：hero-bg poster-wall / hero 左 3 stat + 右双面板 / section flex-grid (chart+recent + services+pie)
 
 import { onMounted, onBeforeUnmount, computed, ref } from 'vue'
-import '@/assets/legacy/dashboard.bundle.css'
+import '@/styles/shared-base.css'
+import './dashboard.css'
 
 import ServiceCard from './components/ServiceCard.vue'
 import HotlistMini from './components/HotlistMini.vue'

@@ -18,7 +18,8 @@ import {
 } from './utils'
 import type { AutoRules } from './api'
 
-import '@/assets/legacy/hotlist.bundle.css'
+import '@/styles/shared-base.css'
+import './hotlist.css'
 
 const store = useHotlistStore()
 const toast = useToast()

@@ -15,7 +15,8 @@ import OperationsTable from './components/OperationsTable.vue'
 import PendingTable from './components/PendingTable.vue'
 import { useDedupStore } from './store'
 
-import '@/assets/legacy/dedup.bundle.css'
+import '@/styles/shared-base.css'
+import './dedup.css'
 
 const store = useDedupStore()
 

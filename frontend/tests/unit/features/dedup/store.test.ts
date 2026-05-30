@@ -4,7 +4,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { setActivePinia, createPinia } from 'pinia'
 import { AbortError } from '@/api/errors'
-import type { DedupApi, GroupListItem, GroupDetail, GroupFile, ScanStatus } from '@/features/dedup/api'
+import type { DedupApi, GroupListItem, GroupDetail, ScanStatus } from '@/features/dedup/api'
 
 // ============ Mock 工厂 ============
 

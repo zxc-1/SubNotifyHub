@@ -159,6 +159,7 @@ describe('useCrawlerStore', () => {
       mockApi.tasks.toggle.mockResolvedValue({ ok: true })
       mockApi.tasks.list.mockResolvedValue([])
       const store = useCrawlerStore()
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
       store.tasks.items = [{ id: 't1', name: 'T', enabled: true, sources: [], sections: [], freq: 'daily' }] as any
       await store.toggleTask('t1', false)
       expect(mockApi.tasks.toggle).toHaveBeenCalledWith('t1', false)
@@ -167,6 +168,7 @@ describe('useCrawlerStore', () => {
     it('deleteTask 调用 API 并从列表移除', async () => {
       mockApi.tasks.remove.mockResolvedValue({ ok: true })
       const store = useCrawlerStore()
+      // eslint-disable-next-line @typescript-eslint/no-explicit-any
       store.tasks.items = [{ id: 't1', name: 'T', enabled: true, sources: [], sections: [], freq: 'daily' }] as any
       const result = await store.deleteTask('t1')
       expect(mockApi.tasks.remove).toHaveBeenCalledWith('t1')
@@ -187,8 +189,6 @@ describe('useCrawlerStore', () => {
     it('调用 offRefresh', () => {
       const store = useCrawlerStore()
       store.dispose()
-      // onRefresh 返回的 cleanup 函数应被调用
-      const cleanup = mockOnRefresh.mock.results[0]?.value
       // dispose 内部调用了 offRefresh()
       expect(mockOnRefresh).toHaveBeenCalled()
     })

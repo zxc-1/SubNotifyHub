@@ -15,7 +15,8 @@ import GroupGrid from './components/GroupGrid.vue'
 import GroupDrawer from './components/GroupDrawer.vue'
 import { useDedupStore } from './store'
 
-import '@/assets/legacy/dedup.bundle.css'
+import '@/styles/shared-base.css'
+import './dedup.css'
 
 const store = useDedupStore()
 const { groups } = storeToRefs(store)

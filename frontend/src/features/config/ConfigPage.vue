@@ -21,7 +21,8 @@ import { useToast } from '@/composables/useToast'
 import { useConfirm } from '@/composables/useConfirm'
 import { relativeTime } from './utils'
 
-import '@/assets/legacy/config.bundle.css'
+import '@/styles/shared-base.css'
+import './config.css'
 
 const store = useConfigStore()
 const toast = useToast()
