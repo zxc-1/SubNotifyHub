@@ -15,7 +15,8 @@ import { useHotlistStore } from './store'
 import { inferMeta, loadDeliveryPrefs, type DeliveryPrefs } from './utils'
 import type { AddSubscriptionInput, Builtin } from './api'
 
-import '@/assets/legacy/hotlist.bundle.css'
+import '@/styles/shared-base.css'
+import './hotlist.css'
 
 const store = useHotlistStore()
 const toast = useToast()

@@ -4,7 +4,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { setActivePinia, createPinia } from 'pinia'
 import { AbortError } from '@/api/errors'
-import type { HotlistApi, HotlistListPayload, AutoRules } from '@/features/hotlist/api'
+import type { HotlistApi, HotlistListPayload } from '@/features/hotlist/api'
 
 // ============ Mock 工厂 ============
 
@@ -171,7 +171,7 @@ describe('useHotlistStore', () => {
 
     it('处理 ignore_counts 字段（兼容旧字段名）', async () => {
       currentMockApi.mocks.fetchList.mockResolvedValue(
-        makeListPayload({ ignores: undefined, ignore_counts: { '123:movie_top250': 5 } } as any),
+        makeListPayload({ ignores: undefined, ignore_counts: { '123:movie_top250': 5 } } as any), // eslint-disable-line @typescript-eslint/no-explicit-any
       )
 
       const store = useHotlistStore()

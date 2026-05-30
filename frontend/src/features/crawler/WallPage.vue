@@ -2,7 +2,8 @@
 // features/crawler/WallPage.vue —— 旧版蓝本：templates/pages/admin_crawler.html #page-wall
 // 结构：.legacy-page-crawler > .page#page-wall > .page-inner > [page-header + filter-bar-compact + poster-grid + empty-state + pager + posterModal]
 
-import '@/assets/legacy/crawler.bundle.css'
+import '@/styles/shared-base.css'
+import './crawler.css'
 
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { storeToRefs } from 'pinia'

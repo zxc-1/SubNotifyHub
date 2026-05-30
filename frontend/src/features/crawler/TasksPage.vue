@@ -2,7 +2,8 @@
 // features/crawler/TasksPage.vue —— 旧版蓝本：templates/pages/admin_crawler.html #page-tasks
 // 结构：.legacy-page-crawler > .page#page-tasks > .page-inner > [TasksDashboard + TasksTable] + taskModal
 
-import '@/assets/legacy/crawler.bundle.css'
+import '@/styles/shared-base.css'
+import './crawler.css'
 
 import { onBeforeUnmount, onMounted, ref } from 'vue'
 
