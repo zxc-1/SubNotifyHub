@@ -1,0 +1,432 @@
+// Hotlist store 单元测试
+// Mock 策略：vi.mock useHotlistApi / useAppStore，隔离 API 与全局状态
+
+import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { setActivePinia, createPinia } from 'pinia'
+import { AbortError } from '@/api/errors'
+import type { HotlistApi, HotlistListPayload, AutoRules } from '@/features/hotlist/api'
+
+// ============ Mock 工厂 ============
+
+const mockMarkSynced = vi.fn()
+const mockOnRefresh = vi.fn<(fn: () => void) => () => void>(() => vi.fn())
+
+vi.mock('@/stores/app', () => ({
+  useAppStore: () => ({
+    markSynced: mockMarkSynced,
+    onRefresh: mockOnRefresh,
+  }),
+}))
+
+// 构造可控的 mock API
+function createMockApi() {
+  const mocks = {
+    fetchList: vi.fn(),
+    addSubscription: vi.fn(),
+    deleteSubscription: vi.fn(),
+    patchSubscription: vi.fn(),
+    backfillNext: vi.fn(),
+    fetchDefaultRules: vi.fn(),
+    saveDefaultRules: vi.fn(),
+  }
+  const api: HotlistApi = {
+    fetchList: mocks.fetchList,
+    addSubscription: mocks.addSubscription,
+    deleteSubscription: mocks.deleteSubscription,
+    patchSubscription: mocks.patchSubscription,
+    backfillNext: mocks.backfillNext,
+    fetchDefaultRules: mocks.fetchDefaultRules,
+    saveDefaultRules: mocks.saveDefaultRules,
+  }
+  return { api, mocks }
+}
+
+let currentMockApi: ReturnType<typeof createMockApi>
+
+vi.mock('@/features/hotlist/api', () => ({
+  useHotlistApi: () => currentMockApi.api,
+}))
+
+// ============ 工厂辅助 ============
+
+function makeListPayload(overrides: Partial<HotlistListPayload> = {}): HotlistListPayload {
+  return {
+    builtins: [
+      { key: 'movie_top250', title: '豆瓣电影 Top250' },
+      { key: 'tv_hot', title: '热播剧集' },
+    ],
+    subscriptions: [
+      { chat_id: 123, list_key: 'movie_top250', mode: 'incremental' },
+    ],
+    snapshots: {
+      movie_top250: { list_key: 'movie_top250', list_title: '豆瓣电影 Top250', last_success_ts: 1700000000 },
+    },
+    ignores: {},
+    pref_chat_id: 123,
+    default_rules: { min_rating: 7.0 },
+    ...overrides,
+  }
+}
+
+// ============ 测试主体 ============
+
+const { useHotlistStore } = await import('@/features/hotlist/store')
+
+describe('useHotlistStore', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia())
+    currentMockApi = createMockApi()
+    mockMarkSynced.mockClear()
+    mockOnRefresh.mockClear()
+    mockOnRefresh.mockReturnValue(vi.fn())
+  })
+
+  // ============ loadList (loadSubscriptions / loadBuiltins / loadDefaults 合一) ============
+
+  describe('loadList', () => {
+    it('正常加载：填充 subs、builtins、snapshots、defaultRules', async () => {
+      currentMockApi.mocks.fetchList.mockResolvedValue(makeListPayload())
+
+      const store = useHotlistStore()
+      await store.loadList()
+
+      expect(store.subs).toHaveLength(1)
+      expect(store.subs[0].list_key).toBe('movie_top250')
+      expect(store.builtins).toHaveLength(2)
+      expect(store.snapshots).toHaveProperty('movie_top250')
+      expect(store.defaultRules).toEqual({ min_rating: 7.0 })
+      expect(store.prefChatId).toBe(123)
+      expect(store.ready).toBe(true)
+      expect(store.loading).toBe(false)
+      expect(store.error).toBeNull()
+    })
+
+    it('加载后调用 markSynced', async () => {
+      currentMockApi.mocks.fetchList.mockResolvedValue(makeListPayload())
+
+      const store = useHotlistStore()
+      await store.loadList()
+
+      expect(mockMarkSynced).toHaveBeenCalled()
+    })
+
+    it('初始化 dirty state（首次加载）', async () => {
+      currentMockApi.mocks.fetchList.mockResolvedValue(makeListPayload({ default_rules: { min_rating: 8 } }))
+
+      const store = useHotlistStore()
+      await store.loadList()
+
+      expect(store.dirty.initialized).toBe(true)
+      expect(store.dirty.original).toEqual({ min_rating: 8 })
+      expect(store.dirty.current).toEqual({ min_rating: 8 })
+    })
+
+    it('二次加载不覆盖 dirty state', async () => {
+      currentMockApi.mocks.fetchList.mockResolvedValue(makeListPayload({ default_rules: { min_rating: 7 } }))
+
+      const store = useHotlistStore()
+      await store.loadList()
+
+      // 用户修改了 dirty.current
+      store.setDirtyField('min_rating', 9)
+
+      // 再次加载
+      currentMockApi.mocks.fetchList.mockResolvedValue(makeListPayload({ default_rules: { min_rating: 7.5 } }))
+      await store.loadList()
+
+      // dirty 不被覆盖
+      expect(store.dirty.current).toEqual({ min_rating: 9 })
+    })
+
+    it('加载错误：设置 error 字段', async () => {
+      currentMockApi.mocks.fetchList.mockRejectedValue(new Error('网络异常'))
+
+      const store = useHotlistStore()
+      await store.loadList()
+
+      expect(store.error).toBe('网络异常')
+      expect(store.loading).toBe(false)
+    })
+
+    it('AbortError 被忽略：不设置 error', async () => {
+      currentMockApi.mocks.fetchList.mockRejectedValue(new AbortError('cancelled'))
+
+      const store = useHotlistStore()
+      await store.loadList()
+
+      expect(store.error).toBeNull()
+      expect(store.loading).toBe(false)
+    })
+
+    it('degraded 模式设置 degradedDetail', async () => {
+      currentMockApi.mocks.fetchList.mockResolvedValue(
+        makeListPayload({ degraded: true, detail: '部分数据不可用' }),
+      )
+
+      const store = useHotlistStore()
+      await store.loadList()
+
+      expect(store.degradedDetail).toBe('部分数据不可用')
+    })
+
+    it('处理 ignore_counts 字段（兼容旧字段名）', async () => {
+      currentMockApi.mocks.fetchList.mockResolvedValue(
+        makeListPayload({ ignores: undefined, ignore_counts: { '123:movie_top250': 5 } } as any),
+      )
+
+      const store = useHotlistStore()
+      await store.loadList()
+
+      expect(store.ignoreCounts).toEqual({ '123:movie_top250': 5 })
+    })
+  })
+
+  // ============ subscribe / unsubscribe ============
+
+  describe('addSubscription / removeSubscription', () => {
+    it('addSubscription 调用 API', async () => {
+      currentMockApi.mocks.addSubscription.mockResolvedValue({ ok: true })
+
+      const store = useHotlistStore()
+      const result = await store.addSubscription({ chat_id: 123, list_key: 'tv_hot' })
+
+      expect(currentMockApi.mocks.addSubscription).toHaveBeenCalledWith({ chat_id: 123, list_key: 'tv_hot' })
+      expect(result).toEqual({ ok: true })
+    })
+
+    it('removeSubscription 调用 API', async () => {
+      currentMockApi.mocks.deleteSubscription.mockResolvedValue({ ok: true })
+
+      const store = useHotlistStore()
+      const result = await store.removeSubscription(123, 'movie_top250')
+
+      expect(currentMockApi.mocks.deleteSubscription).toHaveBeenCalledWith(123, 'movie_top250')
+      expect(result).toEqual({ ok: true })
+    })
+
+    it('patchSubscription 调用 API', async () => {
+      currentMockApi.mocks.patchSubscription.mockResolvedValue({ ok: true })
+
+      const store = useHotlistStore()
+      await store.patchSubscription(123, 'movie_top250', { notify_new_items: false })
+
+      expect(currentMockApi.mocks.patchSubscription).toHaveBeenCalledWith(
+        123, 'movie_top250', { notify_new_items: false },
+      )
+    })
+  })
+
+  // ============ dirty / saveDirty ============
+
+  describe('dirty state management', () => {
+    it('setDirtyField 更新 current', async () => {
+      currentMockApi.mocks.fetchList.mockResolvedValue(makeListPayload({ default_rules: { min_rating: 7 } }))
+
+      const store = useHotlistStore()
+      await store.loadList()
+
+      store.setDirtyField('min_rating', 8.5)
+      expect(store.dirty.current.min_rating).toBe(8.5)
+    })
+
+    it('setDirtyField undefined/null/空字符串 删除字段', async () => {
+      currentMockApi.mocks.fetchList.mockResolvedValue(makeListPayload({ default_rules: { min_rating: 7, media: 'movie' } }))
+
+      const store = useHotlistStore()
+      await store.loadList()
+
+      store.setDirtyField('media', undefined)
+      expect(store.dirty.current).not.toHaveProperty('media')
+    })
+
+    it('discardDirty 恢复到 original', async () => {
+      currentMockApi.mocks.fetchList.mockResolvedValue(makeListPayload({ default_rules: { min_rating: 7 } }))
+
+      const store = useHotlistStore()
+      await store.loadList()
+
+      store.setDirtyField('min_rating', 9)
+      store.discardDirty()
+
+      expect(store.dirty.current).toEqual({ min_rating: 7 })
+    })
+
+    it('dirtyActive 计算属性', async () => {
+      currentMockApi.mocks.fetchList.mockResolvedValue(makeListPayload({ default_rules: { min_rating: 7 } }))
+
+      const store = useHotlistStore()
+      await store.loadList()
+
+      expect(store.dirtyActive).toBe(false)
+
+      store.setDirtyField('min_rating', 9)
+      expect(store.dirtyActive).toBe(true)
+    })
+
+    it('saveDirty 成功：更新 original 和 defaultRules', async () => {
+      currentMockApi.mocks.fetchList.mockResolvedValue(makeListPayload({ default_rules: { min_rating: 7 } }))
+      currentMockApi.mocks.saveDefaultRules.mockResolvedValue({ ok: true, rules: { min_rating: 9 } })
+
+      const store = useHotlistStore()
+      await store.loadList()
+
+      store.setDirtyField('min_rating', 9)
+      const result = await store.saveDirty()
+
+      expect(result.ok).toBe(true)
+      expect(store.defaultRules).toEqual({ min_rating: 9 })
+      expect(store.dirty.original).toEqual({ min_rating: 9 })
+      expect(store.dirty.current).toEqual({ min_rating: 9 })
+    })
+
+    it('saveDirty 失败：返回错误信息', async () => {
+      currentMockApi.mocks.fetchList.mockResolvedValue(makeListPayload({ default_rules: { min_rating: 7 } }))
+      currentMockApi.mocks.saveDefaultRules.mockRejectedValue(new Error('保存失败'))
+
+      const store = useHotlistStore()
+      await store.loadList()
+
+      store.setDirtyField('min_rating', 9)
+      const result = await store.saveDirty()
+
+      expect(result.ok).toBe(false)
+      expect(result.detail).toBe('保存失败')
+    })
+  })
+
+  // ============ helper methods ============
+
+  describe('helper methods', () => {
+    it('subscribedKeys 返回已订阅的 key 集合', async () => {
+      currentMockApi.mocks.fetchList.mockResolvedValue(makeListPayload({
+        subscriptions: [
+          { chat_id: 123, list_key: 'movie_top250' },
+          { chat_id: 123, list_key: 'tv_hot' },
+        ],
+      }))
+
+      const store = useHotlistStore()
+      await store.loadList()
+
+      const keys = store.subscribedKeys()
+      expect(keys.has('movie_top250')).toBe(true)
+      expect(keys.has('tv_hot')).toBe(true)
+      expect(keys.size).toBe(2)
+    })
+
+    it('snapshotFor 返回对应快照', async () => {
+      currentMockApi.mocks.fetchList.mockResolvedValue(makeListPayload())
+
+      const store = useHotlistStore()
+      await store.loadList()
+
+      expect(store.snapshotFor('movie_top250')).toBeDefined()
+      expect(store.snapshotFor('nonexist')).toBeUndefined()
+    })
+
+    it('ignoreCountFor 返回忽略计数', async () => {
+      currentMockApi.mocks.fetchList.mockResolvedValue(
+        makeListPayload({ ignores: { '123:movie_top250': 3 } }),
+      )
+
+      const store = useHotlistStore()
+      await store.loadList()
+
+      expect(store.ignoreCountFor(123, 'movie_top250')).toBe(3)
+      expect(store.ignoreCountFor(123, 'nonexist')).toBe(0)
+    })
+  })
+
+  // ============ UI state ============
+
+  describe('UI state (drawer / editing / addModal / filters)', () => {
+    it('openDrawer / closeDrawer', () => {
+      const store = useHotlistStore()
+
+      store.openDrawer('movie_top250', 123)
+      expect(store.drawer.open).toBe(true)
+      expect(store.drawer.listKey).toBe('movie_top250')
+      expect(store.drawer.chatId).toBe(123)
+
+      store.closeDrawer()
+      expect(store.drawer.open).toBe(false)
+    })
+
+    it('openEditing / closeEditing', () => {
+      const store = useHotlistStore()
+
+      store.openEditing('tv_hot', 456)
+      expect(store.editing.open).toBe(true)
+      expect(store.editing.listKey).toBe('tv_hot')
+
+      store.closeEditing()
+      expect(store.editing.open).toBe(false)
+    })
+
+    it('openAddModal / closeAddModal', () => {
+      const store = useHotlistStore()
+
+      store.openAddModal()
+      expect(store.addModal.open).toBe(true)
+
+      store.closeAddModal()
+      expect(store.addModal.open).toBe(false)
+    })
+
+    it('resetFilters 清空所有筛选', () => {
+      const store = useHotlistStore()
+      store.filters.search = 'test'
+      store.filters.status = 'active'
+      store.filters.media = 'movie'
+      store.filters.mode = 'digest'
+
+      store.resetFilters()
+
+      expect(store.filters.search).toBe('')
+      expect(store.filters.status).toBe('')
+      expect(store.filters.media).toBe('')
+      expect(store.filters.mode).toBe('')
+    })
+  })
+
+  // ============ dispose ============
+
+  describe('dispose', () => {
+    it('调用 offRefresh 取消监听', () => {
+      const offFn = vi.fn()
+      mockOnRefresh.mockReturnValue(offFn)
+
+      const store = useHotlistStore()
+      store.dispose()
+
+      expect(offFn).toHaveBeenCalled()
+    })
+  })
+
+  // ============ onRefresh 集成 ============
+
+  describe('onRefresh integration', () => {
+    it('注册 onRefresh 回调', () => {
+      useHotlistStore()
+      expect(mockOnRefresh).toHaveBeenCalledWith(expect.any(Function))
+    })
+
+    it('refresh 触发 loadList', async () => {
+      let refreshCb: (() => void) | undefined
+      mockOnRefresh.mockImplementation((fn: () => void) => {
+        refreshCb = fn
+        return vi.fn()
+      })
+
+      currentMockApi.mocks.fetchList.mockResolvedValue(makeListPayload())
+      useHotlistStore()
+
+      expect(refreshCb).toBeDefined()
+      refreshCb!()
+
+      await vi.waitFor(() => {
+        expect(currentMockApi.mocks.fetchList).toHaveBeenCalled()
+      })
+    })
+  })
+})
