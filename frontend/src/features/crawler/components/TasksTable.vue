@@ -1,0 +1,403 @@
+<script setup lang="ts">
+// features/crawler/components/TasksTable.vue —— 旧版蓝本：static/admin_crawler/src/pages/tasks/table.js
+// 结构：.tasks-table-card > [tasks-table-head + bulk-action-bar#bulkBar + .tasks-table grid + empty-state#taskEmpty]
+
+import { computed, ref } from 'vue'
+import { storeToRefs } from 'pinia'
+import { useToast } from '@/composables/useToast'
+import { useConfirm } from '@/composables/useConfirm'
+import { useCrawlerStore } from '../store'
+import { fmtFreq, formatTime, nextRunStr } from '../utils'
+import type { Task } from '../api'
+
+const store = useCrawlerStore()
+const toast = useToast()
+const { confirm } = useConfirm()
+const { tasks, filteredTasks } = storeToRefs(store)
+
+const emit = defineEmits<{
+  edit: [task: Task]
+  new: []
+}>()
+
+const STATUS_OPTIONS = [
+  { value: '', label: '全部' },
+  { value: 'running', label: '运行中' },
+  { value: 'healthy', label: '健康' },
+  { value: 'failed', label: '最近失败' },
+  { value: 'paused', label: '已暂停' },
+] as const
+
+const STATUS_LABEL: Record<string, string> = {
+  '': '状态：全部',
+  running: '状态：运行中',
+  healthy: '状态：健康',
+  failed: '状态：最近失败',
+  paused: '状态：已暂停',
+}
+
+const statusOpen = ref(false)
+
+const statusLabel = computed(() => STATUS_LABEL[tasks.value.filterStatus] ?? '状态：全部')
+
+function pickStatus(v: string): void {
+  tasks.value.filterStatus = v as Task['enabled'] extends boolean ? '' | 'paused' | 'failed' | 'running' | 'healthy' : never
+  statusOpen.value = false
+}
+
+function toggleStatusChip(): void {
+  statusOpen.value = !statusOpen.value
+}
+
+const totalCount = computed(() => tasks.value.items.length)
+const enabledCount = computed(() => tasks.value.items.filter((t) => t.enabled).length)
+const disabledCount = computed(
+  () =>
+    tasks.value.items.filter((t) => {
+      const s = String(t.healthStatus || t.runStatus || '').toLowerCase()
+      return !t.enabled || s === 'idle'
+    }).length,
+)
+
+const visibleSelectedIds = computed(() => {
+  const visible = new Set(filteredTasks.value.map((t) => t.id))
+  return Array.from(tasks.value.selected).filter((id) => visible.has(id))
+})
+const visibleSelectedCount = computed(() => visibleSelectedIds.value.length)
+
+const allSelected = computed(() => {
+  const list = filteredTasks.value
+  if (!list.length) return false
+  return list.every((t) => tasks.value.selected.has(t.id))
+})
+
+const someSelected = computed(() => {
+  if (allSelected.value) return false
+  return visibleSelectedCount.value > 0
+})
+
+function rowStatus(t: Task): { key: 'idle' | 'err' | 'warn' | 'on'; text: string } {
+  const s = String(t.healthStatus || t.runStatus || '').toLowerCase()
+  const isIdle = !t.enabled || s === 'idle'
+  const isRunning = t.enabled && s === 'running'
+  const isErr = t.enabled && s === 'failed'
+  if (isIdle) return { key: 'idle', text: '暂停' }
+  if (isErr) return { key: 'err', text: '失败' }
+  if (isRunning) return { key: 'warn', text: '运行中' }
+  return { key: 'on', text: '运行' }
+}
+
+function isIdle(t: Task): boolean {
+  const s = String(t.healthStatus || t.runStatus || '').toLowerCase()
+  return !t.enabled || s === 'idle'
+}
+
+function isRunning(t: Task): boolean {
+  const s = String(t.healthStatus || t.runStatus || '').toLowerCase()
+  return t.enabled && s === 'running'
+}
+
+function sparkBars(spark: number[]): Array<{ h: number; last: boolean }> {
+  const max = Math.max(1, ...spark)
+  return spark.map((v, i) => ({
+    h: Math.max(2, Math.round((v / max) * 100)),
+    last: i === spark.length - 1,
+  }))
+}
+
+function sparkCls(t: Task): string {
+  if (isIdle(t)) return 'idle'
+  const spark = t.spark ?? []
+  if (!spark.length) return 'idle'
+  const sum = spark.reduce((a, b) => a + b, 0)
+  if (sum === 0) return 'bad'
+  return spark[spark.length - 1] >= spark[0] ? 'good' : 'warn'
+}
+
+function healthScoreOf(t: Task): number | null {
+  if (isIdle(t)) return null
+  if (isRunning(t)) return 60
+  return t.lastOk ? Math.min(100, 80 + Number(t.lastCount ?? 0)) : 0
+}
+
+function healthCls(t: Task): string {
+  const s = healthScoreOf(t)
+  if (s == null) return 'idle'
+  if (s >= 85) return 'good'
+  if (s >= 50) return 'warn'
+  return 'bad'
+}
+
+function healthText(t: Task): string {
+  const s = healthScoreOf(t)
+  return s == null ? '—' : String(s)
+}
+
+function nextLabel(t: Task): string {
+  if (isIdle(t)) return '未启用'
+  if (t.freq === 'manual') return '仅手动'
+  return nextRunStr(t.freq)
+}
+
+function lastLabel(t: Task): string {
+  return t.lastRun ? formatTime(t.lastRun) : '从未'
+}
+
+function onToggleSelectAll(e: Event): void {
+  const checked = (e.target as HTMLInputElement).checked
+  if (checked) store.selectAllVisible()
+  else store.clearTaskSelect()
+}
+
+async function onToggleEnabled(t: Task, enabled: boolean): Promise<void> {
+  const r = await store.toggleTask(t.id, enabled)
+  if (!r.ok) toast.error(`切换失败：${r.detail ?? ''}`)
+}
+
+async function onRun(t: Task): Promise<void> {
+  toast.info(`▶ 任务「${t.name}」已开始`)
+  const r = await store.runTask(t.id)
+  if (r.ok) toast.success(`完成，抓到 ${r.got ?? 0} 条`)
+  else toast.error(`运行失败：${r.detail ?? ''}`)
+}
+
+async function onBulk(op: 'enable' | 'disable' | 'run' | 'delete'): Promise<void> {
+  const ids = visibleSelectedIds.value
+  if (!ids.length) return
+  if (op === 'delete') {
+    const ok = await confirm({
+      title: `删除 ${ids.length} 个任务？`,
+      message: '此操作不可撤销。',
+      okText: '删除',
+      danger: true,
+    })
+    if (!ok) return
+  }
+  if (op === 'enable' || op === 'disable') {
+    const enabled = op === 'enable'
+    for (const id of ids) await store.toggleTask(id, enabled)
+    toast.success(`已${enabled ? '启用' : '暂停'} ${ids.length} 个任务`)
+  } else if (op === 'run') {
+    toast.info(`▶ 启动 ${ids.length} 个任务`)
+    for (const id of ids) await store.runTask(id)
+    toast.success('批量运行完成')
+  } else if (op === 'delete') {
+    for (const id of ids) await store.deleteTask(id)
+    toast.success(`已删除 ${ids.length} 个任务`)
+  }
+  store.clearTaskSelect()
+}
+</script>
+
+<template>
+  <section class="tasks-table-card">
+    <div class="tasks-table-head">
+      <div class="tasks-head-left">
+        <h2 class="tasks-table-title">任务</h2>
+        <span class="tasks-count-pill"><b id="taskCount">{{ totalCount }}</b> 条</span>
+        <span class="tasks-count-pill ok"><b id="taskEnabled">{{ enabledCount }}</b> 启用</span>
+        <span class="tasks-count-pill muted"><b id="taskDisabled">{{ disabledCount }}</b> 暂停</span>
+      </div>
+      <div class="tasks-head-right">
+        <div class="tasks-search">
+          <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true">
+            <circle cx="11" cy="11" r="8" />
+            <path d="M21 21l-4.35-4.35" />
+          </svg>
+          <input
+            v-model="tasks.search"
+            id="tasksSearch"
+            type="text"
+            placeholder="搜索任务名 / 来源 / 关键词…"
+            aria-label="搜索任务"
+          />
+        </div>
+        <div
+          class="filter-chip"
+          data-filter="status"
+          tabindex="0"
+          role="button"
+          aria-haspopup="listbox"
+          :aria-expanded="statusOpen ? 'true' : 'false'"
+          :class="{ open: statusOpen, 'has-value': tasks.filterStatus !== '' }"
+          @click="toggleStatusChip"
+          @keydown.enter.prevent="toggleStatusChip"
+          @keydown.space.prevent="toggleStatusChip"
+        >
+          <span data-label>{{ statusLabel }}</span>
+          <svg class="caret" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M6 9l6 6 6-6" />
+          </svg>
+          <div class="popover" data-popover>
+            <button
+              v-for="opt in STATUS_OPTIONS"
+              :key="opt.value"
+              class="popover-item"
+              :class="{ active: tasks.filterStatus === opt.value }"
+              :data-value="opt.value"
+              type="button"
+              @click.stop="pickStatus(opt.value)"
+            >{{ opt.label }}</button>
+          </div>
+        </div>
+        <button class="btn btn-primary" id="btnNewTask" type="button" @click="emit('new')">
+          <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M12 4v16M4 12h16" />
+          </svg>
+          新建任务
+        </button>
+      </div>
+    </div>
+
+    <div
+      class="bulk-action-bar"
+      id="bulkBar"
+      :hidden="visibleSelectedCount === 0"
+    >
+      <span class="bulk-count"><b id="bulkCount">{{ visibleSelectedCount }}</b> 个已选中</span>
+      <span class="bulk-divider" aria-hidden="true"></span>
+      <button class="btn btn-sm btn-secondary" type="button" data-bulk="enable" @click="onBulk('enable')">启用</button>
+      <button class="btn btn-sm btn-secondary" type="button" data-bulk="disable" @click="onBulk('disable')">暂停</button>
+      <button class="btn btn-sm btn-secondary" type="button" data-bulk="run" @click="onBulk('run')">立即运行</button>
+      <span class="bulk-flex"></span>
+      <button class="btn btn-sm btn-danger-ghost" type="button" data-bulk="delete" @click="onBulk('delete')">删除</button>
+      <button class="btn btn-sm btn-secondary" type="button" data-bulk="clear" @click="store.clearTaskSelect()">取消</button>
+    </div>
+
+    <div class="tasks-table" role="grid" aria-label="任务列表">
+      <div class="tasks-tr tasks-thead" role="row">
+        <div class="tasks-th col-check" role="columnheader">
+          <input
+            type="checkbox"
+            id="tasksSelectAll"
+            aria-label="全选"
+            :checked="allSelected"
+            :indeterminate.prop="someSelected"
+            @change="onToggleSelectAll"
+          />
+        </div>
+        <div class="tasks-th col-status" role="columnheader" aria-sort="none">状态</div>
+        <div class="tasks-th col-name" role="columnheader" aria-sort="none">名称 / 关键词</div>
+        <div class="tasks-th col-source" role="columnheader" aria-sort="none">来源 · 板块</div>
+        <div class="tasks-th col-spark" role="columnheader" aria-sort="none">7d 趋势</div>
+        <div class="tasks-th col-health col-num" role="columnheader" aria-sort="none">健康</div>
+        <div class="tasks-th col-freq" role="columnheader" aria-sort="none">频率</div>
+        <div class="tasks-th col-next" role="columnheader" aria-sort="none">下次 / 上次</div>
+        <div class="tasks-th col-actions" role="columnheader"></div>
+      </div>
+
+      <div id="tasksTableBody">
+        <div
+          v-for="t in filteredTasks"
+          :key="t.id"
+          class="tasks-tr tasks-row"
+          :class="{ 'is-selected': tasks.selected.has(t.id) }"
+          :data-id="t.id"
+          tabindex="0"
+          role="row"
+        >
+          <div class="tasks-td col-check" role="cell">
+            <input
+              type="checkbox"
+              data-act="select"
+              :data-id="t.id"
+              :checked="tasks.selected.has(t.id)"
+              :aria-label="`选择 ${t.name}`"
+              @change="store.toggleTaskSelect(t.id)"
+            />
+          </div>
+          <div class="tasks-td col-status" role="cell">
+            <span class="row-status-dot" :class="rowStatus(t).key" aria-hidden="true"></span>
+            <span class="row-status-text" :class="rowStatus(t).key">{{ rowStatus(t).text }}</span>
+          </div>
+          <div class="tasks-td col-name" role="cell">
+            <span class="row-name-text">{{ t.name }}</span>
+            <span class="row-keywords">
+              <template v-if="t.keywords && t.keywords.length">
+                <span v-for="k in t.keywords" :key="k" class="kw">#{{ k }}</span>
+              </template>
+              <span v-else class="kw" style="color:var(--faint);opacity:0.5">按来源与板块抓取</span>
+            </span>
+          </div>
+          <div class="tasks-td col-source" role="cell">
+            <span class="row-sources">{{ (t.sources || []).join(' · ') || '—' }}</span>
+            <span class="row-sections">{{ (t.sections || []).join(' / ') || '—' }}</span>
+          </div>
+          <div class="tasks-td col-spark" role="cell">
+            <div
+              class="row-spark"
+              :class="sparkCls(t)"
+              aria-label="近 7 天趋势"
+            >
+              <span
+                v-for="(b, i) in sparkBars(t.spark || [])"
+                :key="i"
+                class="bar"
+                :class="{ last: b.last }"
+                :style="{ height: b.h + '%' }"
+              ></span>
+            </div>
+          </div>
+          <div class="tasks-td col-health col-num" :class="healthCls(t)" role="cell">{{ healthText(t) }}</div>
+          <div class="tasks-td col-freq" role="cell">{{ fmtFreq(t.freq) }}</div>
+          <div class="tasks-td col-next" role="cell">
+            <span class="row-next-line" :class="{ idle: isIdle(t) }">{{ nextLabel(t) }}</span>
+            <span class="row-last-line">上次：{{ lastLabel(t) }}</span>
+          </div>
+          <div class="tasks-td col-actions" role="cell">
+            <label class="switch" :title="t.enabled ? '启用中' : '已暂停'">
+              <input
+                type="checkbox"
+                data-act="toggle"
+                :data-id="t.id"
+                :checked="t.enabled"
+                @change="onToggleEnabled(t, ($event.target as HTMLInputElement).checked)"
+              />
+              <span class="switch-slider"></span>
+            </label>
+            <button
+              class="row-action run"
+              type="button"
+              data-act="run"
+              :data-id="t.id"
+              title="立即运行"
+              aria-label="立即运行"
+              @click="onRun(t)"
+            >
+              <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true">
+                <polygon points="5 3 19 12 5 21 5 3" />
+              </svg>
+            </button>
+            <button
+              class="row-action"
+              type="button"
+              data-act="edit"
+              :data-id="t.id"
+              title="编辑"
+              aria-label="编辑"
+              @click="emit('edit', t)"
+            >
+              <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true">
+                <path d="M11 4H4a2 2 0 00-2 2v14a2 2 0 002 2h14a2 2 0 002-2v-7" />
+                <path d="M18.5 2.5a2.121 2.121 0 013 3L12 15l-4 1 1-4 9.5-9.5z" />
+              </svg>
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div
+      v-if="!filteredTasks.length && !tasks.loading"
+      class="empty-state"
+      id="taskEmpty"
+    >
+      <svg fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24" aria-hidden="true">
+        <path d="M9 11l3 3 8-8" />
+        <path d="M20 12v6a2 2 0 01-2 2H6a2 2 0 01-2-2V6a2 2 0 012-2h9" />
+      </svg>
+      <h3>还没有任务</h3>
+      <p>点击「新建任务」开始你的第一条爬取规则</p>
+    </div>
+  </section>
+</template>

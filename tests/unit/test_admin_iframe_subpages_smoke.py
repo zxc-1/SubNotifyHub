@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+from pathlib import Path
+
+import pytest
 from fastapi import Request
 from fastapi.testclient import TestClient
 
@@ -17,29 +20,19 @@ def _make_client() -> TestClient:
     return TestClient(app)
 
 
+@pytest.mark.skipif(not (Path(__file__).resolve().parents[2] / "frontend" / "dist" / ".vite" / "manifest.json").exists(), reason="SPA not built")
 def test_iframe_admin_subpages_render_key_runtime_markers() -> None:
-    expected = {
-        "/admin/hotlist": ['id="subsGrid"', 'id="addSubChatId"', "__HOTLIST_BOOTSTRAP__"],
-        "/admin/dedup": ['id="page-duplicates"', 'id="page-monitor"', 'id="page-settings"', "admin_dedup/src/main.js"],
-        "/admin/crawler": ['id="page-wall"', 'id="posterGrid"', "admin_crawler/src/main.js"],
-    }
-    config_page_variants = [
-        ['id="saveConfigBtn"', 'id="telegram_chat_id"', 'id="cloud115_cookie"'],
-        ['id="btnApplyChanges"', 'id="serviceRail"', 'id="workspace"', "admin_config/src/main.js"],
-    ]
+    """所有 admin 子页面现在返回 SPA HTML (Vue 3 接管渲染)。"""
+    spa_pages = ["/admin/hotlist", "/admin/dedup", "/admin/crawler", "/admin/config"]
 
     with _make_client() as client:
-        for path, markers in expected.items():
+        for path in spa_pages:
             response = client.get(path)
-            assert response.status_code == 200, path
+            assert response.status_code == 200, f"{path} returned {response.status_code}"
             text = response.text
-            for marker in markers:
-                assert marker in text, f"{path} missing marker {marker}"
-
-        response = client.get("/admin/config")
-        assert response.status_code == 200, "/admin/config"
-        text = response.text
-        assert any(all(marker in text for marker in variant) for variant in config_page_variants), "/admin/config missing known runtime markers"
+            assert '<div id="app">' in text, f"{path} missing SPA mount point"
+            assert '<script type="module"' in text, f"{path} missing module script"
+            assert "/assets/" in text, f"{path} missing /assets/ reference"
 
 
 def test_favicon_redirect_available() -> None:

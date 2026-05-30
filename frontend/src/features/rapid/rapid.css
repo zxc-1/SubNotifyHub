@@ -1,0 +1,188 @@
+/* features/rapid/rapid.css —— 秒传任务监控私有样式
+ * 复用 dedup.bundle.css 的 chip/btn/drawer/card 体系，这里只补充 rapid 特有的进度条、任务卡片布局、详情行。
+ */
+
+/* ============ 页面头部 ============ */
+.rapid-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 20px;
+}
+.rapid-title {
+  font-size: 20px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+/* ============ 状态 Tab 计数徽标 ============ */
+.rapid-tab-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  margin-left: 6px;
+  background: rgba(255, 255, 255, 0.1);
+  border-radius: 9px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--muted);
+}
+.tab-seg-btn[aria-selected="true"] .rapid-tab-count {
+  background: rgba(255, 255, 255, 0.15);
+  color: var(--text);
+}
+
+/* ============ 任务列表 ============ */
+.rapid-task-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+/* ============ 任务卡片 ============ */
+.rapid-task-card {
+  padding: 16px;
+  cursor: pointer;
+  transition: all var(--motion-fast) var(--easing);
+}
+.rapid-task-card:hover {
+  background: rgba(255, 255, 255, 0.03);
+  border-color: var(--border-strong);
+}
+.rapid-task-card.is-batch-child {
+  border-left: 3px solid var(--accent);
+}
+
+.rapid-task-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 8px;
+}
+.rapid-task-name {
+  flex: 1;
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.rapid-task-time {
+  font-size: 12px;
+  color: var(--faint);
+}
+
+.rapid-task-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--muted);
+  margin-bottom: 10px;
+}
+
+/* ============ 进度条 ============ */
+.rapid-progress {
+  margin-bottom: 10px;
+}
+.rapid-progress-track {
+  height: 6px;
+  background: rgba(255, 255, 255, 0.05);
+  border-radius: 3px;
+  overflow: hidden;
+  margin-bottom: 6px;
+}
+.rapid-progress-fill {
+  height: 100%;
+  background: linear-gradient(90deg, var(--accent), var(--accent2));
+  border-radius: 3px;
+  transition: width 0.3s ease;
+}
+.rapid-progress-text {
+  font-size: 11px;
+  color: var(--faint);
+}
+
+/* ============ 错误信息 ============ */
+.rapid-task-error {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px;
+  background: rgba(239, 68, 68, 0.08);
+  border: 1px solid rgba(239, 68, 68, 0.2);
+  border-radius: var(--radius-sm);
+  margin-bottom: 10px;
+}
+.rapid-err-code {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--state-error);
+  font-family: var(--font-mono, monospace);
+}
+.rapid-err-msg {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+/* ============ 任务操作按钮 ============ */
+.rapid-task-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+/* ============ 详情抽屉内容 ============ */
+.rapid-detail-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 16px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
+}
+.rapid-detail-row {
+  display: flex;
+  gap: 12px;
+  font-size: 13px;
+}
+.rapid-detail-k {
+  flex-shrink: 0;
+  width: 120px;
+  color: var(--muted);
+}
+.rapid-detail-v {
+  flex: 1;
+  color: var(--text);
+  word-break: break-all;
+}
+
+.rapid-detail-error {
+  margin-top: 16px;
+  padding: 12px;
+  background: rgba(239, 68, 68, 0.08);
+  border: 1px solid rgba(239, 68, 68, 0.2);
+  border-radius: var(--radius-sm);
+}
+.rapid-detail-error-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+  margin-bottom: 8px;
+}
+
+.rapid-batch-block {
+  margin-top: 16px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
+}
+.rapid-batch-counts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}

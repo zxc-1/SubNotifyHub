@@ -1,0 +1,396 @@
+// features/crawler/store.ts —— admin_crawler 全局状态
+// 分区：wall（海报墙 + 过滤 + 分页 + 详情）/ tasks（列表 + 选择 + 搜索 + 状态过滤）/ dash（趋势数据）。
+
+import { defineStore } from 'pinia'
+import { computed, reactive, ref } from 'vue'
+import { useAppStore } from '@/stores/app'
+import { AbortError } from '@/api/errors'
+import {
+  useCrawlerApi,
+  type CrawlerMeta,
+  type CrawlerSettings,
+  type DashRange,
+  type DashboardData,
+  type Poster,
+  type PosterDetail,
+  type SectionStockItem,
+  type Task,
+} from './api'
+
+interface WallState {
+  posters: Poster[]
+  filters: {
+    source: string
+    time: 'all' | '24h' | '7d'
+    sort: 'newest' | 'oldest'
+    query: string
+  }
+  page: number
+  pageSize: number
+  loading: boolean
+  error: string | null
+  detail: PosterDetail | null
+  detailOpen: boolean
+  detailLoading: boolean
+}
+
+interface TasksState {
+  items: Task[]
+  selected: Set<string>
+  search: string
+  filterStatus: '' | 'paused' | 'failed' | 'running' | 'healthy'
+  editingId: string | null
+  loading: boolean
+  error: string | null
+}
+
+interface DashState {
+  range: DashRange
+  view: 'sections' | 'sources'
+  data: DashboardData | null
+  dbSource: string
+  dbStock: SectionStockItem[]
+  loading: boolean
+  error: string | null
+}
+
+function describeError(err: unknown): string {
+  if (err instanceof Error) return err.message
+  return String(err)
+}
+function isAbort(err: unknown): boolean {
+  return err instanceof AbortError
+}
+
+export const useCrawlerStore = defineStore('crawler', () => {
+  const api = useCrawlerApi()
+  const appStore = useAppStore()
+
+  const ready = ref(false)
+  const meta = ref<CrawlerMeta>({ sources: [], sections_by_source: {} })
+  const settings = ref<CrawlerSettings | null>(null)
+
+  const wall = reactive<WallState>({
+    posters: [],
+    filters: { source: '', time: 'all', sort: 'newest', query: '' },
+    page: 1,
+    pageSize: 25,
+    loading: false,
+    error: null,
+    detail: null,
+    detailOpen: false,
+    detailLoading: false,
+  })
+
+  const tasks = reactive<TasksState>({
+    items: [],
+    selected: new Set(),
+    search: '',
+    filterStatus: '',
+    editingId: null,
+    loading: false,
+    error: null,
+  })
+
+  const dash = reactive<DashState>({
+    range: 'day',
+    view: 'sections',
+    data: null,
+    dbSource: 'sht',
+    dbStock: [],
+    loading: false,
+    error: null,
+  })
+
+  // ----- wall -----
+
+  const filteredPosters = computed<Poster[]>(() => {
+    const q = wall.filters.query.trim().toLowerCase()
+    const { source, time, sort } = wall.filters
+    let list = wall.posters.slice()
+    if (q) {
+      list = list.filter(
+        (p) =>
+          (p.title ?? '').toLowerCase().includes(q) || String(p.tid ?? '').includes(q),
+      )
+    }
+    if (source) list = list.filter((p) => p.source === source)
+    const now = Date.now()
+    if (time === '24h') list = list.filter((p) => now - p.ts < 86_400_000)
+    else if (time === '7d') list = list.filter((p) => now - p.ts < 7 * 86_400_000)
+    if (sort === 'oldest') list.sort((a, b) => a.ts - b.ts)
+    else list.sort((a, b) => b.ts - a.ts)
+    return list
+  })
+
+  const pagedPosters = computed<Poster[]>(() => {
+    const start = (wall.page - 1) * wall.pageSize
+    return filteredPosters.value.slice(start, start + wall.pageSize)
+  })
+
+  const totalPages = computed(() =>
+    Math.max(1, Math.ceil(filteredPosters.value.length / Math.max(1, wall.pageSize))),
+  )
+
+  async function loadPosters(refresh = false): Promise<void> {
+    wall.loading = true
+    wall.error = null
+    try {
+      wall.posters = refresh ? await api.posters.refresh() : await api.posters.list()
+      ready.value = true
+      appStore.markSynced()
+    } catch (err) {
+      if (!isAbort(err)) wall.error = describeError(err)
+    } finally {
+      wall.loading = false
+    }
+  }
+
+  function setWallFilter<K extends keyof WallState['filters']>(
+    key: K,
+    value: WallState['filters'][K],
+  ): void {
+    wall.filters[key] = value
+    wall.page = 1
+  }
+
+  function setWallPage(p: number): void {
+    wall.page = Math.max(1, Math.min(totalPages.value, p))
+  }
+
+  async function openPosterDetail(id: number | string): Promise<void> {
+    const local = wall.posters.find((x) => String(x.id) === String(id))
+    wall.detail = (local as PosterDetail) ?? null
+    wall.detailOpen = true
+    wall.detailLoading = true
+    try {
+      const d = await api.posters.detail(id)
+      wall.detail = d
+      const idx = wall.posters.findIndex((x) => String(x.id) === String(id))
+      if (idx >= 0) wall.posters[idx] = { ...wall.posters[idx], ...d }
+    } catch (err) {
+      if (!isAbort(err)) console.warn('openPosterDetail failed:', err)
+    } finally {
+      wall.detailLoading = false
+    }
+  }
+
+  function closePosterDetail(): void {
+    wall.detailOpen = false
+  }
+
+  async function deliverPoster(id: number | string): Promise<{ ok: boolean; queued?: boolean; deliverTo?: string; detail?: string }> {
+    try {
+      const res = await api.posters.deliver(id)
+      const p = wall.posters.find((x) => String(x.id) === String(id))
+      if (p && res.queued) p.status = 'queued'
+      return { ok: true, queued: !!res.queued, deliverTo: res.deliver_to }
+    } catch (err) {
+      return { ok: false, detail: describeError(err) }
+    }
+  }
+
+  // ----- tasks -----
+
+  const filteredTasks = computed<Task[]>(() => {
+    const q = tasks.search.trim().toLowerCase()
+    let list = tasks.items.slice()
+    if (tasks.filterStatus) {
+      const fs = tasks.filterStatus
+      list = list.filter((t) => {
+        const s = String(t.healthStatus || t.runStatus || '').toLowerCase()
+        if (fs === 'paused') return !t.enabled
+        if (fs === 'failed') return t.enabled && s === 'failed'
+        if (fs === 'running') return t.enabled && s === 'running'
+        if (fs === 'healthy') return t.enabled && ['success', 'ready'].includes(s)
+        return true
+      })
+    }
+    if (q) {
+      list = list.filter((t) => {
+        const hay = [
+          t.name,
+          ...(t.sources ?? []),
+          ...(t.sections ?? []),
+          ...(t.keywords ?? []),
+        ]
+          .join(' ')
+          .toLowerCase()
+        return hay.includes(q)
+      })
+    }
+    return list
+  })
+
+  async function loadTasks(): Promise<void> {
+    tasks.loading = true
+    tasks.error = null
+    try {
+      tasks.items = await api.tasks.list()
+    } catch (err) {
+      if (!isAbort(err)) tasks.error = describeError(err)
+    } finally {
+      tasks.loading = false
+    }
+  }
+
+  async function loadMeta(): Promise<void> {
+    try {
+      meta.value = await api.meta()
+    } catch (err) {
+      if (!isAbort(err)) console.warn('loadMeta failed:', err)
+    }
+  }
+
+  async function toggleTask(id: string, enabled: boolean): Promise<{ ok: boolean; detail?: string }> {
+    try {
+      await api.tasks.toggle(id, enabled)
+      const t = tasks.items.find((x) => x.id === id)
+      if (t) t.enabled = enabled
+      return { ok: true }
+    } catch (err) {
+      return { ok: false, detail: describeError(err) }
+    }
+  }
+
+  async function runTask(id: string): Promise<{ ok: boolean; got?: number; detail?: string }> {
+    try {
+      const r = await api.tasks.run(id)
+      if (r.task) {
+        const idx = tasks.items.findIndex((x) => x.id === id)
+        if (idx >= 0) tasks.items[idx] = { ...tasks.items[idx], ...r.task }
+      }
+      return { ok: true, got: r.got }
+    } catch (err) {
+      return { ok: false, detail: describeError(err) }
+    }
+  }
+
+  async function deleteTask(id: string): Promise<{ ok: boolean; detail?: string }> {
+    try {
+      await api.tasks.remove(id)
+      tasks.items = tasks.items.filter((x) => x.id !== id)
+      tasks.selected.delete(id)
+      return { ok: true }
+    } catch (err) {
+      return { ok: false, detail: describeError(err) }
+    }
+  }
+
+  async function upsertTask(payload: Task): Promise<{ ok: boolean; detail?: string }> {
+    try {
+      const saved = await api.tasks.upsert(payload)
+      const idx = tasks.items.findIndex((x) => x.id === saved.id)
+      if (idx >= 0) tasks.items[idx] = saved
+      else tasks.items = [...tasks.items, saved]
+      return { ok: true }
+    } catch (err) {
+      return { ok: false, detail: describeError(err) }
+    }
+  }
+
+  function toggleTaskSelect(id: string): void {
+    if (tasks.selected.has(id)) tasks.selected.delete(id)
+    else tasks.selected.add(id)
+    tasks.selected = new Set(tasks.selected)
+  }
+
+  function clearTaskSelect(): void {
+    tasks.selected = new Set()
+  }
+
+  function selectAllVisible(): void {
+    const ids = new Set(filteredTasks.value.map((t) => t.id))
+    tasks.selected = ids
+  }
+
+  // ----- dash -----
+
+  async function loadDashboard(): Promise<void> {
+    dash.loading = true
+    dash.error = null
+    try {
+      dash.data = await api.dash.get(dash.range)
+    } catch (err) {
+      if (!isAbort(err)) dash.error = describeError(err)
+    } finally {
+      dash.loading = false
+    }
+  }
+
+  async function loadDbStock(): Promise<void> {
+    try {
+      dash.dbStock = await api.stats.sectionStock(dash.dbSource)
+    } catch (err) {
+      if (!isAbort(err)) console.warn('loadDbStock failed:', err)
+    }
+  }
+
+  function setDashRange(range: DashRange): void {
+    dash.range = range
+    void loadDashboard()
+  }
+
+  function setDashView(view: DashState['view']): void {
+    dash.view = view
+  }
+
+  function setDbSource(source: string): void {
+    dash.dbSource = source
+    void loadDbStock()
+  }
+
+  // ----- composite -----
+
+  async function refreshAll(): Promise<void> {
+    await Promise.allSettled([loadPosters(), loadTasks(), loadMeta(), loadDashboard(), loadDbStock()])
+  }
+
+  const offRefresh = appStore.onRefresh(() => {
+    void refreshAll()
+  })
+
+  function dispose(): void {
+    offRefresh()
+  }
+
+  return {
+    ready,
+    meta,
+    settings,
+    wall,
+    tasks,
+    dash,
+    filteredPosters,
+    pagedPosters,
+    totalPages,
+    filteredTasks,
+    // wall
+    loadPosters,
+    setWallFilter,
+    setWallPage,
+    openPosterDetail,
+    closePosterDetail,
+    deliverPoster,
+    // tasks
+    loadTasks,
+    loadMeta,
+    toggleTask,
+    runTask,
+    deleteTask,
+    upsertTask,
+    toggleTaskSelect,
+    clearTaskSelect,
+    selectAllVisible,
+    // dash
+    loadDashboard,
+    loadDbStock,
+    setDashRange,
+    setDashView,
+    setDbSource,
+    // composite
+    refreshAll,
+    dispose,
+    api,
+  }
+})

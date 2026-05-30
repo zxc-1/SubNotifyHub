@@ -1,0 +1,175 @@
+import type { Page } from '@playwright/test'
+
+// 注入登录态 + mock 所有 /admin/api/* 的最小可用响应。
+//
+// 路由匹配遵循 Playwright "最后注册者最先匹配"——具体 spec 可在 authAndMock 之后
+// 调用 page.route() 覆盖某个 endpoint 的响应（例如断言请求 body 或返回错误）。
+//
+// 响应统一为后端 envelope: `{ success: true, data: <payload> }`。
+// /dashboard/recent 是例外，按现有后端协议返回 `{ ok, source, items }`。
+export async function authAndMock(page: Page) {
+  await page.addInitScript(() => {
+    ;(window as unknown as { __APP_CONFIG__: unknown }).__APP_CONFIG__ = {
+      csrf: 'test-csrf',
+      user: { name: 'admin' },
+    }
+  })
+
+  await page.route('**/admin/api/**', async (route) => {
+    const url = route.request().url()
+    const method = route.request().method()
+    const reply = (body: unknown) =>
+      route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify(body),
+      })
+
+    if (method === 'GET') {
+      if (url.includes('/config/get')) {
+        return reply({
+          success: true,
+          data: {
+            config: {
+              settings: { emby_base_url: '', emby_api_key: '', tmdb_api_key: '' },
+              telegram: {},
+              cloud115: {},
+              hdhive: {},
+              forward: {},
+              notifier: {},
+            },
+          },
+        })
+      }
+      if (url.includes('/dashboard/stats')) {
+        return reply({
+          success: true,
+          data: {
+            media_total: 1234,
+            weekly_additions: 56,
+            hotlist_count: 7,
+            active_lists: 3,
+            weekly_breakdown: { movie: 30, tv: 26 },
+          },
+        })
+      }
+      if (url.includes('/dashboard/services')) {
+        return reply({
+          success: true,
+          data: {
+            emby: { status: 'online', detail: 'OK', latency_ms: 23 },
+            telegram: { status: 'online' },
+            cloud115: { status: 'online' },
+            mediahelp: { status: 'online' },
+            updated_at: Date.now() / 1000,
+          },
+        })
+      }
+      if (url.includes('/dashboard/hotlist')) {
+        return reply({
+          success: true,
+          data: { subscriptions: [], total_count: 0 },
+        })
+      }
+      if (url.includes('/dashboard/recent')) {
+        return reply({ ok: true, source: 'store', items: [] })
+      }
+      if (url.includes('/dashboard/chart')) {
+        return reply({
+          success: true,
+          data: { labels: ['Mon', 'Tue'], values: [1, 2], range: 'week', total: 3 },
+        })
+      }
+      if (url.includes('/crawler/api/posters')) {
+        return reply({
+          success: true,
+          data: [
+            {
+              id: 'p1',
+              title: 'Sample Movie',
+              cover: '',
+              source: 'sht',
+              status: 'pending',
+              ts: Date.now(),
+              tags: [],
+            },
+          ],
+        })
+      }
+      if (url.includes('/crawler/api/tasks')) {
+        return reply({ success: true, data: [] })
+      }
+      if (url.includes('/crawler/api/meta')) {
+        return reply({ success: true, data: {} })
+      }
+      if (url.includes('/crawler/api/task-dash')) {
+        return reply({ success: true, data: {} })
+      }
+      if (url.includes('/crawler/api/stats/section-stock')) {
+        return reply({ success: true, data: {} })
+      }
+      if (url.includes('/dedup/groups')) {
+        return reply({
+          success: true,
+          data: { items: [], total: 0, page: 1, page_size: 20 },
+        })
+      }
+      if (url.includes('/dedup/scan/active')) {
+        return reply({ success: true, data: { active: false } })
+      }
+      if (url.includes('/dedup/monitor/config')) {
+        return reply({
+          success: true,
+          data: { enabled: false, strategy: 'notify', score_threshold: 0.8 },
+        })
+      }
+      if (url.includes('/dedup/monitor/logs')) {
+        return reply({ success: true, data: { items: [], total: 0 } })
+      }
+      if (url.includes('/dedup/schedule/config')) {
+        return reply({
+          success: true,
+          data: {
+            enabled: false,
+            cron: '0 3 * * *',
+            scan_cron: '0 3 * * *',
+            clean_enabled: false,
+            use_incremental: true,
+          },
+        })
+      }
+      if (url.includes('/dedup/templates')) {
+        return reply({ success: true, data: [] })
+      }
+      if (url.includes('/dedup/whitelist')) {
+        return reply({ success: true, data: { items: [], total: 0 } })
+      }
+      if (url.includes('/dedup/operations')) {
+        return reply({ success: true, data: { items: [], total: 0 } })
+      }
+      if (url.includes('/dedup/pending')) {
+        return reply({ success: true, data: { items: [], total: 0 } })
+      }
+      if (url.includes('/hotlist/list')) {
+        // hotlist API 不走 envelope unwrap，直接返回 payload
+        return reply({
+          builtins: [],
+          subscriptions: [],
+          snapshots: {},
+          ignore_counts: {},
+          pref_chat_id: 123456,
+          default_rules: {},
+        })
+      }
+      if (url.includes('/hotlist/builtins')) {
+        return reply({ success: true, data: [] })
+      }
+      if (url.includes('/hotlist/default-rules')) {
+        return reply({ success: true, data: {} })
+      }
+    }
+
+    // 默认成功 envelope（未细化的 POST/PUT/DELETE）
+    return reply({ success: true, data: {} })
+  })
+}

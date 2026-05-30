@@ -1,0 +1,377 @@
+<script setup lang="ts">
+// features/crawler/components/TasksModal.vue —— 旧版蓝本：static/admin_crawler/src/pages/tasks/modal.js
+// 结构：.modal-overlay#taskModal > .modal.modal-md > [modal-header + modal-body + modal-footer.modal-footer-spread]
+
+import { computed, ref, watch } from 'vue'
+import { storeToRefs } from 'pinia'
+import { useToast } from '@/composables/useToast'
+import { useConfirm } from '@/composables/useConfirm'
+import { useCrawlerStore } from '../store'
+import type { SourceMeta, Task, TaskFreq } from '../api'
+
+interface Props {
+  open: boolean
+  task: Task | null
+}
+const props = defineProps<Props>()
+const emit = defineEmits<{ close: []; saved: [] }>()
+
+const store = useCrawlerStore()
+const toast = useToast()
+const { confirm } = useConfirm()
+const { meta } = storeToRefs(store)
+
+const FREQ_OPTIONS: Array<{ value: TaskFreq; label: string }> = [
+  { value: 'hourly', label: '每小时' },
+  { value: 'daily', label: '每天' },
+  { value: 'weekly', label: '每周' },
+  { value: 'manual', label: '仅手动' },
+]
+
+interface FormState {
+  name: string
+  sources: string[]
+  sections_by_source: Record<string, string[]>
+  keywords: string[]
+  freq: TaskFreq
+  page_limit: number
+}
+
+const empty: FormState = {
+  name: '',
+  sources: [],
+  sections_by_source: {},
+  keywords: [],
+  freq: 'daily',
+  page_limit: 1,
+}
+
+const form = ref<FormState>({ ...empty })
+const kwInput = ref('')
+const saving = ref(false)
+
+function readForm(t: Task | null): FormState {
+  if (!t) {
+    const def = (meta.value.defaults?.source as string) ?? ''
+    return {
+      ...empty,
+      sources: def ? [def] : [],
+    }
+  }
+  return {
+    name: t.name,
+    sources: [...(t.sources ?? [])],
+    sections_by_source: { ...(t.sections_by_source as Record<string, string[]>) },
+    keywords: [...(t.keywords ?? [])],
+    freq: t.freq,
+    page_limit: typeof t.page_limit === 'number' ? t.page_limit : 1,
+  }
+}
+
+watch(
+  () => [props.open, props.task],
+  () => {
+    if (props.open) {
+      form.value = readForm(props.task)
+      kwInput.value = ''
+    }
+  },
+  { immediate: true },
+)
+
+const sourcesList = computed<SourceMeta[]>(() => meta.value.sources ?? [])
+const sectionsByCurrentSources = computed<Record<string, string[]>>(() => {
+  const out: Record<string, string[]> = {}
+  for (const sid of form.value.sources) {
+    out[sid] = meta.value.sections_by_source?.[sid] ?? []
+  }
+  return out
+})
+
+const pageLimitMeta = computed(() => {
+  const metas = form.value.sources.map((s) => sourcesList.value.find((x) => x.id === s)).filter(Boolean) as SourceMeta[]
+  const supported = metas.filter((s) => s.supports_page_limit)
+  if (!supported.length) {
+    return {
+      max: 1,
+      default: 1,
+      supports: false,
+      label: metas[0]?.label || form.value.sources[0] || '',
+    }
+  }
+  return {
+    max: Math.min(...supported.map((s) => Number(s.max_page_limit ?? 1))),
+    default: Number(supported[0].default_page_limit ?? 1),
+    supports: true,
+    label: supported[0].label || supported[0].id || '',
+  }
+})
+
+const pageLimitHint = computed(() =>
+  pageLimitMeta.value.supports
+    ? `${pageLimitMeta.value.label || '当前来源'} 默认 ${pageLimitMeta.value.default} 页，最多 ${pageLimitMeta.value.max} 页。`
+    : '当前来源不支持分页抓取，保存时固定为 1 页。',
+)
+
+watch(pageLimitMeta, (m) => {
+  if (!m.supports) form.value.page_limit = 1
+  else form.value.page_limit = Math.max(1, Math.min(m.max, form.value.page_limit || m.default))
+})
+
+function sourceLabel(id: string): string {
+  return sourcesList.value.find((x) => x.id === id)?.label || id
+}
+
+function toggleSource(id: string): void {
+  const set = new Set(form.value.sources)
+  if (set.has(id)) {
+    set.delete(id)
+    delete form.value.sections_by_source[id]
+  } else {
+    set.add(id)
+  }
+  form.value.sources = Array.from(set)
+}
+
+function isSectionChecked(source: string, section: string): boolean {
+  return (form.value.sections_by_source[source] ?? []).includes(section)
+}
+
+function toggleSection(source: string, section: string): void {
+  const cur = new Set(form.value.sections_by_source[source] ?? [])
+  if (cur.has(section)) cur.delete(section)
+  else cur.add(section)
+  form.value.sections_by_source = {
+    ...form.value.sections_by_source,
+    [source]: Array.from(cur),
+  }
+}
+
+function onKwKeydown(e: KeyboardEvent): void {
+  if (e.key !== 'Enter') return
+  e.preventDefault()
+  const k = kwInput.value.trim()
+  if (!k || form.value.keywords.includes(k)) {
+    kwInput.value = ''
+    return
+  }
+  form.value.keywords = [...form.value.keywords, k]
+  kwInput.value = ''
+}
+
+function removeKeyword(k: string): void {
+  form.value.keywords = form.value.keywords.filter((x) => x !== k)
+}
+
+async function onSave(): Promise<void> {
+  const name = form.value.name.trim()
+  if (!name) {
+    toast.error('请输入任务名称')
+    return
+  }
+  if (!form.value.sources.length) {
+    toast.error('请至少选择一个来源')
+    return
+  }
+  saving.value = true
+  try {
+    const payload = {
+      id: props.task?.id,
+      name,
+      sources: form.value.sources,
+      sections_by_source: form.value.sections_by_source,
+      sections: Object.values(form.value.sections_by_source).flat(),
+      keywords: form.value.keywords.slice(),
+      page_limit: form.value.page_limit,
+      freq: form.value.freq,
+      enabled: props.task?.enabled ?? true,
+    } as unknown as Task
+    const r = await store.upsertTask(payload)
+    if (r.ok) {
+      toast.success(props.task ? '已更新任务' : '已创建任务')
+      emit('saved')
+      emit('close')
+    } else {
+      toast.error(`保存失败：${r.detail ?? ''}`)
+    }
+  } finally {
+    saving.value = false
+  }
+}
+
+async function onDelete(): Promise<void> {
+  if (!props.task) return
+  const ok = await confirm({
+    title: '确认删除这个任务？',
+    message: '此操作不可撤销。',
+    okText: '删除',
+    danger: true,
+  })
+  if (!ok) return
+  const r = await store.deleteTask(props.task.id)
+  if (r.ok) {
+    toast.success('已删除任务')
+    emit('saved')
+    emit('close')
+  } else {
+    toast.error(`删除失败：${r.detail ?? ''}`)
+  }
+}
+</script>
+
+<template>
+  <div
+    v-if="open"
+    class="modal-overlay is-open"
+    id="taskModal"
+    @click.self="emit('close')"
+  >
+    <div class="modal modal-md" role="dialog" aria-modal="true">
+      <div class="modal-header">
+        <h3 id="taskModalTitle">{{ task ? '编辑任务' : '新建任务' }}</h3>
+        <button class="modal-close" type="button" aria-label="关闭" @click="emit('close')">×</button>
+      </div>
+
+      <div class="modal-body">
+        <div class="form-group">
+          <label class="form-label" for="taskName">任务名称</label>
+          <input
+            v-model="form.name"
+            class="form-input"
+            id="taskName"
+            type="text"
+            placeholder="例如：日常抓取国产新片"
+          />
+        </div>
+
+        <div class="form-group">
+          <label class="form-label">来源</label>
+          <div class="chip-group" id="taskSources">
+            <label
+              v-for="s in sourcesList"
+              :key="s.id"
+              class="chip-check"
+            >
+              <input
+                type="checkbox"
+                :value="s.id"
+                :checked="form.sources.includes(s.id)"
+                @change="toggleSource(s.id)"
+              />
+              <span>{{ s.label }}</span>
+            </label>
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label class="form-label">板块</label>
+          <div class="chip-group" id="taskSections">
+            <div v-if="!form.sources.length" class="form-hint">请先选择来源</div>
+            <template v-else>
+              <div
+                v-for="(sections, src) in sectionsByCurrentSources"
+                :key="src"
+                class="source-section-block"
+                :data-source="src"
+              >
+                <div class="form-label">{{ sourceLabel(String(src)) }}</div>
+                <div v-if="!sections.length" class="form-hint">当前来源暂无可选板块</div>
+                <div v-else class="chip-group">
+                  <label
+                    v-for="sec in sections"
+                    :key="sec"
+                    class="chip-check"
+                  >
+                    <input
+                      type="checkbox"
+                      :value="sec"
+                      :data-source="src"
+                      :checked="isSectionChecked(String(src), sec)"
+                      @change="toggleSection(String(src), sec)"
+                    />
+                    <span>{{ sec }}</span>
+                  </label>
+                </div>
+              </div>
+            </template>
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label class="form-label" for="taskPageLimit">抓取页数</label>
+          <input
+            v-model.number="form.page_limit"
+            class="form-input"
+            id="taskPageLimit"
+            type="number"
+            min="1"
+            :max="pageLimitMeta.max"
+            step="1"
+            :disabled="!pageLimitMeta.supports"
+          />
+          <div class="form-hint" id="taskPageLimitHint">{{ pageLimitHint }}</div>
+        </div>
+
+        <div class="form-group">
+          <label class="form-label" for="kwInput">关键词（可选）</label>
+          <div class="kw-input-wrap">
+            <div class="kw-tags" id="kwTags">
+              <span v-for="k in form.keywords" :key="k" class="kw-tag">
+                #{{ k }}
+                <span class="kw-tag-x" :data-kw="k" @click="removeKeyword(k)">×</span>
+              </span>
+            </div>
+            <input
+              v-model="kwInput"
+              class="form-input kw-input"
+              id="kwInput"
+              type="text"
+              placeholder="输入关键词后按回车"
+              @keydown="onKwKeydown"
+            />
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label class="form-label">运行频率</label>
+          <div class="radio-group">
+            <label
+              v-for="f in FREQ_OPTIONS"
+              :key="f.value"
+              class="radio-option"
+            >
+              <input
+                type="radio"
+                name="freq"
+                :value="f.value"
+                v-model="form.freq"
+              />
+              <span>{{ f.label }}</span>
+            </label>
+          </div>
+        </div>
+      </div>
+
+      <div class="modal-footer modal-footer-spread">
+        <button
+          v-if="task"
+          class="btn btn-danger-ghost"
+          id="btnDeleteTask"
+          type="button"
+          @click="onDelete"
+        >删除</button>
+        <span v-else style="display:none"></span>
+        <div class="modal-footer-right">
+          <button class="btn btn-secondary" type="button" @click="emit('close')">取消</button>
+          <button
+            class="btn btn-primary"
+            id="btnSaveTask"
+            type="button"
+            :disabled="saving"
+            @click="onSave"
+          >{{ saving ? '保存中…' : '保存' }}</button>
+        </div>
+      </div>
+    </div>
+  </div>
+</template>

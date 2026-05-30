@@ -1,0 +1,689 @@
+/* charts.css */
+/* ============================================================
+   ============ Dashboard ============
+   ============================================================ */
+
+/* Range switch (24h / 7d / 30d) */
+.range-switch {
+    position: relative;
+    display: inline-flex;
+    background: rgba(255,255,255,0.04);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-pill);
+    padding: 3px;
+    gap: 2px;
+}
+:root[data-theme="light"] .range-switch { background: rgba(15,23,42,0.04); }
+
+/* —— 滑动高亮条：JS 计算 left/width，CSS 负责渐变 + 过渡 */
+.range-switch-indicator {
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 0;
+    height: 0;
+    border-radius: var(--radius-pill);
+    background: linear-gradient(135deg, var(--accent), var(--accent2));
+    box-shadow: 0 2px 8px var(--accent-glow);
+    transform: translateX(0);
+    transition: transform 280ms cubic-bezier(0.2, 0.9, 0.2, 1),
+                width 280ms cubic-bezier(0.2, 0.9, 0.2, 1),
+                height 280ms cubic-bezier(0.2, 0.9, 0.2, 1);
+    pointer-events: none;
+    z-index: 0;
+}
+
+.range-btn {
+    position: relative;
+    z-index: 1;
+    padding: 8px 14px;
+    min-height: 32px;
+    font-size: 12px;
+    color: var(--muted);
+    border-radius: var(--radius-pill);
+    background: transparent;
+    box-shadow: none;
+    transition: color var(--motion-fast) var(--easing);
+}
+.range-btn::after {
+    content: '';
+    position: absolute;
+    inset: -6px;
+}
+.range-btn:hover { color: var(--text); }
+.range-btn.active {
+    color: #fff;
+    background: transparent;
+    box-shadow: none;
+}
+/* 兜底：若 JS 没初始化（首屏闪烁前），退回原来的 active 渐变背景 */
+.range-switch:not([data-enhanced]) .range-btn.active {
+    background: linear-gradient(135deg, var(--accent), var(--accent2));
+    box-shadow: 0 2px 8px var(--accent-glow);
+}
+
+/* KPI grid */
+.kpi-grid {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 14px;
+    margin-bottom: 18px;
+}
+
+/* 紧凑型（任务页顶部专用） */
+.kpi-grid-compact .kpi-card {
+    padding: 12px 14px;
+    gap: 4px;
+}
+.kpi-grid-compact .kpi-value {
+    font-size: 24px;
+}
+.kpi-grid-compact .kpi-label {
+    font-size: 11px;
+}
+.kpi-grid-compact .kpi-meta {
+    font-size: 11px;
+    margin-top: 2px;
+}
+.kpi-grid-compact .kpi-spark {
+    height: 22px;
+    margin-top: 6px;
+}
+
+.kpi-card {
+    background: var(--glass-bg);
+    backdrop-filter: blur(12px);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+    padding: 16px 18px;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    position: relative;
+    overflow: hidden;
+}
+.kpi-card::before {
+    content: '';
+    position: absolute;
+    inset: 0 0 auto 0;
+    height: 2px;
+    background: var(--kpi-color, linear-gradient(90deg, var(--accent), var(--accent2)));
+    opacity: 0.7;
+}
+.kpi-label {
+    font-size: 12px;
+    color: var(--muted);
+    font-weight: 500;
+}
+.kpi-value {
+    font-size: 30px;
+    font-weight: 700;
+    line-height: 1.1;
+    color: var(--text);
+    font-variant-numeric: tabular-nums;
+}
+.kpi-meta {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 12px;
+    color: var(--muted);
+    margin-top: 4px;
+}
+.kpi-trend {
+    display: inline-flex;
+    align-items: center;
+    gap: 3px;
+    font-weight: 600;
+}
+.kpi-trend.up { color: var(--state-success); }
+.kpi-trend.down { color: var(--state-error); }
+.kpi-spark {
+    width: 100%;
+    height: 28px;
+    margin-top: 8px;
+    display: flex;
+    align-items: flex-end;
+    gap: 2px;
+}
+.kpi-spark .bar {
+    flex: 1;
+    min-height: 2px;
+    background: var(--kpi-color, linear-gradient(180deg, var(--accent), var(--accent2)));
+    border-radius: 2px;
+    opacity: 0.85;
+    transform-origin: bottom;
+    transition: transform 320ms var(--easing), opacity 200ms var(--easing);
+}
+.kpi-spark .bar.last { opacity: 1; }
+/* hover 重画：柱子从底部长出 —— 仅在 .fresh 时播一次，避免每次 hover 重放 */
+.kpi-card.fresh .kpi-spark .bar { animation: sparkRise 480ms var(--easing) backwards; }
+.kpi-card.fresh .kpi-spark .bar:nth-child(1)  { animation-delay: 0ms; }
+.kpi-card.fresh .kpi-spark .bar:nth-child(2)  { animation-delay: 22ms; }
+.kpi-card.fresh .kpi-spark .bar:nth-child(3)  { animation-delay: 44ms; }
+.kpi-card.fresh .kpi-spark .bar:nth-child(4)  { animation-delay: 66ms; }
+.kpi-card.fresh .kpi-spark .bar:nth-child(5)  { animation-delay: 88ms; }
+.kpi-card.fresh .kpi-spark .bar:nth-child(6)  { animation-delay: 110ms; }
+.kpi-card.fresh .kpi-spark .bar:nth-child(7)  { animation-delay: 132ms; }
+.kpi-card.fresh .kpi-spark .bar:nth-child(8)  { animation-delay: 154ms; }
+.kpi-card.fresh .kpi-spark .bar:nth-child(9)  { animation-delay: 176ms; }
+.kpi-card.fresh .kpi-spark .bar:nth-child(10) { animation-delay: 198ms; }
+.kpi-card.fresh .kpi-spark .bar:nth-child(11) { animation-delay: 220ms; }
+.kpi-card.fresh .kpi-spark .bar:nth-child(12) { animation-delay: 242ms; }
+.kpi-card.fresh .kpi-spark .bar:nth-child(13) { animation-delay: 264ms; }
+.kpi-card.fresh .kpi-spark .bar:nth-child(14) { animation-delay: 286ms; }
+@keyframes sparkRise {
+    from { transform: scaleY(0); opacity: 0.4; }
+    to   { transform: scaleY(1); opacity: 1; }
+}
+
+/* Chart cards row */
+.chart-row {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 14px;
+    margin-bottom: 14px;
+}
+
+/* 任务页双图：堆叠柱占多些（按 3:2） */
+.chart-row-tasks {
+    grid-template-columns: 3fr 2fr;
+    margin-bottom: 24px;
+}
+
+.chart-card {
+    background: var(--glass-bg);
+    backdrop-filter: blur(12px);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-lg);
+    padding: 18px 20px;
+}
+.chart-head {
+    margin-bottom: 16px;
+}
+.chart-head h3 {
+    font-size: 15px;
+    font-weight: 600;
+    color: var(--text);
+    margin-bottom: 4px;
+}
+.chart-sub {
+    font-size: 12px;
+    color: var(--muted);
+}
+
+.chart-legend {
+    display: flex;
+    gap: 18px;
+    margin-top: 14px;
+    flex-wrap: wrap;
+    justify-content: center;
+}
+.chart-legend .lg-item {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 12px;
+    color: var(--muted);
+}
+/* legend dot 默认实色 */
+.chart-legend .dot {
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+}
+/* legend pattern：与 stack-seg 的非颜色冗余对齐 */
+.chart-legend .lg-item[data-key="t66y"] .dot {
+    background:
+        repeating-linear-gradient(135deg, rgba(0,0,0,0.25) 0 1.5px, transparent 1.5px 3px),
+        #ffba08 !important;
+}
+.chart-legend .lg-item[data-key="x1080x"] .dot {
+    background:
+        radial-gradient(rgba(255,255,255,0.45) 0.6px, transparent 0.9px) 0 0/2.5px 2.5px,
+        #a855f7 !important;
+}
+
+/* chart-head 顶部一行：左标题 + 右视图切换 */
+.chart-head-row {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 12px;
+    flex-wrap: wrap;
+}
+.chart-head-text { min-width: 0; }
+
+/* range-switch 紧凑版（图表内嵌） */
+.range-switch-sm { padding: 2px; }
+.range-switch-sm .range-btn {
+    padding: 4px 10px;
+    font-size: 11px;
+}
+
+/* ============ Section Bars (横向条形排行) ============ */
+.section-bars {
+    display: flex;
+    flex-direction: column;
+    gap: 9px;
+    padding: 4px 0 2px;
+}
+.sb-row {
+    display: grid;
+    grid-template-columns: 88px 1fr 44px 36px;
+    align-items: center;
+    gap: 12px;
+    font-size: 12px;
+    transition: transform var(--motion-fast) var(--easing);
+}
+.sb-row:hover { transform: translateX(2px); }
+.sb-name {
+    color: var(--text);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    font-weight: 500;
+}
+.sb-bar {
+    height: 14px;
+    background: rgba(255,255,255,0.05);
+    border-radius: 7px;
+    position: relative;
+    overflow: hidden;
+}
+.sb-fill {
+    position: absolute;
+    inset: 0 auto 0 0;
+    border-radius: 7px;
+    background: linear-gradient(90deg, var(--accent), var(--accent2));
+    transition: width 360ms var(--easing);
+    box-shadow: 0 0 12px rgba(255,107,53,0.3);
+}
+.sb-row.dim .sb-fill { background: rgba(255,255,255,0.18); box-shadow: none; }
+.sb-row.top1 .sb-fill { background: linear-gradient(90deg, #ff6b35, #ffba08); }
+.sb-val {
+    text-align: right;
+    color: var(--text);
+    font-variant-numeric: tabular-nums;
+    font-weight: 600;
+}
+.sb-pct {
+    text-align: right;
+    color: var(--faint);
+    font-size: 11px;
+    font-variant-numeric: tabular-nums;
+}
+
+/* ============ Donut chart (数据库板块库存) ============ */
+.chart-db-stock { margin-bottom: 24px; }
+.donut-wrap {
+    display: grid;
+    grid-template-columns: 220px minmax(0, 1fr);
+    gap: 32px;
+    align-items: center;
+    padding: 4px 4px 8px;
+    max-width: 960px;
+}
+.donut-center {
+    position: relative;
+    width: 220px;
+    height: 220px;
+    flex-shrink: 0;
+    margin: 0 auto;
+}
+.donut-svg {
+    width: 220px;
+    height: 220px;
+    display: block;
+    transform: rotate(0deg);
+    filter: drop-shadow(0 0 14px rgba(255, 107, 53, 0.18));
+}
+.donut-center .center-num {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    pointer-events: none;
+}
+.donut-center .center-num .num {
+    font-size: 28px;
+    font-weight: 700;
+    letter-spacing: -0.4px;
+    color: var(--text);
+    font-variant-numeric: tabular-nums;
+    line-height: 1.1;
+    background: linear-gradient(135deg, #fff 0%, #d6d6da 100%);
+    -webkit-background-clip: text;
+    background-clip: text;
+    -webkit-text-fill-color: transparent;
+}
+:root[data-theme="light"] .donut-center .center-num .num {
+    background: linear-gradient(135deg, #0f172a 0%, #1e293b 100%);
+    -webkit-background-clip: text;
+    background-clip: text;
+}
+.donut-center .center-num .lbl {
+    margin-top: 4px;
+    font-size: 11px;
+    font-weight: 500;
+    letter-spacing: 0.4px;
+    text-transform: uppercase;
+    color: var(--faint);
+}
+.donut-legend {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    min-width: 0;
+}
+.dl-item {
+    display: grid;
+    grid-template-columns: 10px minmax(80px, auto) minmax(80px, 1fr) 64px 44px;
+    align-items: center;
+    gap: 12px;
+    padding: 7px 10px;
+    border-radius: 8px;
+    font-size: 12.5px;
+    cursor: pointer;
+    transition: background var(--motion-fast) var(--easing);
+}
+.dl-item:hover { background: rgba(255,255,255,0.04); }
+:root[data-theme="light"] .dl-item:hover { background: rgba(15,23,42,0.04); }
+.dl-dot {
+    width: 10px;
+    height: 10px;
+    border-radius: 50%;
+    box-shadow: 0 0 6px currentColor;
+    flex-shrink: 0;
+}
+.dl-name {
+    color: var(--text);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    font-weight: 500;
+}
+/* —— inline mini bar：每行内嵌进度条，长度 = 占比 */
+.dl-track {
+    height: 6px;
+    background: rgba(255,255,255,0.05);
+    border-radius: 3px;
+    overflow: hidden;
+    position: relative;
+}
+:root[data-theme="light"] .dl-track { background: rgba(15,23,42,0.06); }
+.dl-fill {
+    position: absolute;
+    inset: 0 auto 0 0;
+    border-radius: 3px;
+    transition: width 360ms var(--easing), opacity var(--motion-fast) var(--easing);
+}
+.dl-val {
+    text-align: right;
+    color: var(--text);
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+}
+.dl-pct {
+    text-align: right;
+    color: var(--accent);
+    font-weight: 600;
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+}
+
+/* hover/active 状态联动 */
+.dl-item.is-active { background: rgba(255, 107, 53, 0.10); }
+:root[data-theme="light"] .dl-item.is-active { background: rgba(255, 107, 53, 0.08); }
+.donut-legend:hover .dl-item:not(:hover):not(.is-active) .dl-fill { opacity: 0.4; }
+
+/* 窄屏：donut 改为上下排列 */
+@media (max-width: 880px) {
+    .donut-wrap {
+        grid-template-columns: 1fr;
+        gap: 20px;
+    }
+}
+@media (max-width: 560px) {
+    .dl-item {
+        grid-template-columns: 10px minmax(70px, auto) 1fr 50px 36px;
+        gap: 8px;
+        font-size: 12px;
+    }
+}
+
+/* Stack bar chart */
+.stack-body {
+    height: 180px;
+    display: flex;
+    align-items: flex-end;
+    gap: 8px;
+    padding-bottom: 22px;
+    position: relative;
+}
+.stack-col {
+    flex: 1;
+    display: flex;
+    flex-direction: column-reverse;
+    height: 100%;
+    gap: 1px;
+    position: relative;
+    cursor: pointer;
+}
+.stack-col::after {
+    content: attr(data-day);
+    position: absolute;
+    bottom: -22px;
+    left: 0; right: 0;
+    text-align: center;
+    font-size: 11px;
+    color: var(--muted);
+}
+.stack-seg {
+    width: 100%;
+    border-radius: 1px;
+    min-height: 0;
+    transition: opacity var(--motion-fast) var(--easing);
+}
+.stack-col:hover .stack-seg { opacity: 0.7; }
+.stack-col:hover .stack-seg:hover { opacity: 1; }
+.stack-seg.sht { background: #ff6b35; }
+/* 用斜纹叠加给 t66y 加非颜色冗余（色盲场景） */
+.stack-seg.t66y {
+    background:
+        repeating-linear-gradient(135deg, rgba(0,0,0,0.18) 0 3px, transparent 3px 6px),
+        #ffba08;
+}
+/* 用点状叠加给 x1080x 加非颜色冗余 */
+.stack-seg.x1080x {
+    background:
+        radial-gradient(rgba(255,255,255,0.25) 1px, transparent 1.5px) 0 0/4px 4px,
+        #a855f7;
+}
+.stack-seg:first-child { border-radius: 4px 4px 1px 1px; }
+
+
+/* Donut & Pie 死代码已清理 (2026-05) — 实际渲染只用 .donut-wrap / .donut-center / .donut-legend / .dl-item，规则在上方"Donut chart" 段定义 */
+
+
+/* 任务健康榜 */
+.rank-list {
+    display: flex;
+    flex-direction: column;
+    gap: 0;
+    max-height: 260px;
+    overflow-y: auto;
+}
+.rank-section-label {
+    font-size: 10px;
+    color: var(--faint);
+    text-transform: uppercase;
+    letter-spacing: 0.6px;
+    font-weight: 600;
+    padding: 6px 0 4px;
+    border-top: 1px solid var(--border);
+    margin-top: 4px;
+}
+.rank-section-label:first-child { border-top: none; margin-top: 0; padding-top: 0; }
+.rank-item {
+    display: grid;
+    grid-template-columns: 16px 1fr auto auto;
+    gap: 10px;
+    align-items: center;
+    padding: 8px 4px;
+    border-radius: var(--radius-sm);
+    cursor: pointer;
+    transition: background var(--motion-fast) var(--easing);
+    font-size: 13px;
+}
+.rank-item:hover {
+    background: rgba(255,255,255,0.04);
+}
+.rank-medal {
+    font-size: 14px;
+    text-align: center;
+}
+.rank-name {
+    color: var(--text);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.rank-spark {
+    width: 36px;
+    height: 16px;
+    display: flex;
+    align-items: flex-end;
+    gap: 1px;
+}
+.rank-spark .bar {
+    flex: 1;
+    min-height: 2px;
+    border-radius: 1px;
+}
+.rank-spark .bar.zero { background: rgba(255,255,255,0.18); opacity: 0.5; }
+.rank-spark.good .bar:not(.zero) { background: linear-gradient(180deg, #22c55e, #86efac); }
+.rank-spark.warn .bar:not(.zero) { background: linear-gradient(180deg, #f59e0b, #fcd34d); }
+.rank-spark.bad  .bar:not(.zero) { background: linear-gradient(180deg, #ef4444, #f87171); }
+
+/* —— 健康状态非颜色冗余：加文字记号 ✓ ! × 在 spark 旁 */
+.rank-trend-mark {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 14px;
+    height: 14px;
+    margin-left: 4px;
+    font-size: 10px;
+    font-weight: 700;
+    border-radius: 50%;
+    flex-shrink: 0;
+}
+.rank-trend-mark.good { color: #22c55e; background: rgba(34,197,94,0.16); }
+.rank-trend-mark.warn { color: #f59e0b; background: rgba(245,158,11,0.16); }
+.rank-trend-mark.bad  { color: #ef4444; background: rgba(239,68,68,0.16); }
+
+.rank-item.flash {
+    background: rgba(255, 107, 53, 0.18);
+    animation: rankFlash 0.9s var(--easing);
+}
+@keyframes rankFlash {
+    0%, 100% { background: rgba(255,255,255,0.04); }
+    20%, 60% { background: rgba(255, 107, 53, 0.25); }
+}
+
+
+/* Fail table */
+.fail-table {
+    display: flex;
+    flex-direction: column;
+}
+.ft-row {
+    display: grid;
+    grid-template-columns: 80px 100px 120px 1fr auto;
+    gap: 12px;
+    align-items: center;
+    padding: 12px 0;
+    border-bottom: 1px solid var(--border);
+    font-size: 13px;
+}
+.ft-row:last-child { border-bottom: none; }
+.ft-row.head {
+    color: var(--muted);
+    font-size: 11px;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+    font-weight: 600;
+    padding-bottom: 8px;
+}
+.ft-time { color: var(--muted); font-family: "SF Mono", ui-monospace, monospace; font-size: 12px; }
+.ft-source .chip { font-size: 11px; }
+.ft-section { color: var(--text); }
+.ft-error { color: #ef4444; font-size: 12px; }
+
+
+/* —— KPI progress ring（第 4 卡专用，替代空 sparkline） */
+.kpi-ring {
+    width: 36px;
+    height: 36px;
+    margin-left: auto;
+    flex-shrink: 0;
+}
+.kpi-ring circle {
+    transform: rotate(-90deg);
+    transform-origin: 50% 50%;
+    fill: none;
+}
+.kpi-ring .ring-track  { stroke: rgba(255,255,255,0.08); stroke-width: 4; }
+:root[data-theme="light"] .kpi-ring .ring-track { stroke: rgba(15,23,42,0.08); }
+.kpi-ring .ring-fill   {
+    stroke: url(#kpiRingGrad);
+    stroke-width: 4;
+    stroke-linecap: round;
+    transition: stroke-dasharray 360ms var(--easing);
+}
+.kpi-spark.is-ring {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    height: 36px;
+    gap: 6px;
+}
+.kpi-ring-num {
+    font-size: 11px;
+    color: var(--muted);
+    font-variant-numeric: tabular-nums;
+    font-weight: 600;
+}
+
+/* —— KPI 数字入场（透明 → 1） */
+.kpi-value { transition: opacity 240ms var(--easing); }
+.kpi-card.fresh .kpi-value { animation: kpiPop 360ms var(--easing); }
+@keyframes kpiPop {
+    from { opacity: 0; transform: translateY(6px); }
+    to   { opacity: 1; transform: translateY(0); }
+}
+
+/* —— Donut segment hover */
+.donut-svg path {
+    transition: stroke-width 180ms var(--easing), filter 180ms var(--easing);
+    cursor: pointer;
+}
+.donut-svg path:hover {
+    stroke-width: 22;
+    filter: brightness(1.15);
+}
+
+/* —— Rank empty state CTA 强化 */
+.rank-empty {
+    padding: 28px 16px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 10px;
+    color: var(--muted);
+    font-size: 13px;
+}
+.rank-empty .btn { margin-top: 4px; }

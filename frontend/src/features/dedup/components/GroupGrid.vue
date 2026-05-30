@@ -1,0 +1,186 @@
+<script setup lang="ts">
+// features/dedup/components/GroupGrid.vue —— 重复组卡片网格 + 海报懒加载 + 分页
+// 旧版蓝本：static/admin_dedup/src/pages/duplicates/groupGrid.js
+
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { storeToRefs } from 'pinia'
+import EmptyState from '@/components/EmptyState.vue'
+import { useDedupStore } from '../store'
+import type { GroupListItem } from '../api'
+import { formatBytes, formatNumber } from '../utils'
+
+const store = useDedupStore()
+const { groups } = storeToRefs(store)
+
+const rootRef = ref<HTMLElement | null>(null)
+let observer: IntersectionObserver | null = null
+
+const totalPages = computed(() =>
+  Math.max(1, Math.ceil(groups.value.total / Math.max(1, groups.value.page_size))),
+)
+
+function placeholder(title: string | undefined): string {
+  const t = String(title || '').trim()
+  return t ? t.slice(0, 2) : '?'
+}
+
+function matchTag(g: GroupListItem): { cls: string; label: string } {
+  if (g.match_type === 'exact') return { cls: 'success', label: '完全相同' }
+  if (g.match_type === 'media_id') return { cls: 'info', label: '同一作品' }
+  return { cls: '', label: '相似' }
+}
+
+function thumbUrl(fileId: string): string {
+  return store.api.files.thumbnailUrl(fileId)
+}
+
+function posterFor(g: GroupListItem): string {
+  if (g.poster_url) return String(g.poster_url)
+  const files = (g as { files?: Array<{ file_id?: string }> }).files
+  const fid = files && files[0] ? files[0].file_id : ''
+  return fid ? thumbUrl(fid) : ''
+}
+
+function ensureObserver(): void {
+  if (observer || typeof IntersectionObserver === 'undefined') return
+  observer = new IntersectionObserver(
+    (entries) => {
+      for (const entry of entries) {
+        if (!entry.isIntersecting) continue
+        const img = entry.target as HTMLImageElement
+        const src = img.getAttribute('data-src')
+        if (src) {
+          img.src = src
+          img.onload = () => img.classList.add('loaded')
+          img.onerror = () => {
+            img.style.display = 'none'
+          }
+        }
+        observer?.unobserve(img)
+      }
+    },
+    { rootMargin: '200px' },
+  )
+}
+
+function bindThumbs(): void {
+  if (!rootRef.value || !observer) return
+  rootRef.value.querySelectorAll<HTMLImageElement>('img[data-src]').forEach((img) => {
+    if (!img.classList.contains('observed')) {
+      img.classList.add('observed')
+      observer!.observe(img)
+    }
+  })
+}
+
+watch(
+  () => groups.value.items,
+  () => {
+    void Promise.resolve().then(bindThumbs)
+  },
+  { deep: false },
+)
+
+onMounted(() => {
+  ensureObserver()
+  bindThumbs()
+})
+onBeforeUnmount(() => {
+  observer?.disconnect()
+  observer = null
+})
+
+function onOpen(gid: string): void {
+  void store.openGroup(gid)
+}
+function onKey(e: KeyboardEvent, gid: string): void {
+  if (e.key === 'Enter' || e.key === ' ') {
+    e.preventDefault()
+    onOpen(gid)
+  }
+}
+function prev(): void {
+  if (groups.value.page > 1) store.setGroupsPage(groups.value.page - 1)
+}
+function next(): void {
+  if (groups.value.page < totalPages.value) store.setGroupsPage(groups.value.page + 1)
+}
+</script>
+
+<template>
+  <div
+    ref="rootRef"
+    id="groupGridRoot"
+    class="dedup-group-grid"
+    :class="{
+      'density-compact': groups.density === 'compact',
+      'density-card': groups.density !== 'compact',
+      'is-loading': groups.loading,
+    }"
+  >
+    <EmptyState
+      v-if="!groups.items.length && !groups.loading"
+      class="empty-state"
+      style="grid-column: 1 / -1"
+      title="没有发现重复"
+      description="试试扩大扫描范围，或检查筛选条件"
+    />
+    <article
+      v-for="g in groups.items"
+      :key="g.group_id"
+      class="dedup-group-card"
+      :class="{ recommended: !!g.recommended_file_id }"
+      :data-group-id="g.group_id"
+      tabindex="0"
+      role="button"
+      :aria-label="`${g.representative_title || '未命名'} · ${g.file_count} 个文件`"
+      @click="onOpen(g.group_id)"
+      @keydown="onKey($event, g.group_id)"
+    >
+      <div class="dedup-group-poster">
+        <span class="placeholder">{{ placeholder(g.representative_title) }}</span>
+        <img
+          v-if="posterFor(g)"
+          :data-src="posterFor(g)"
+          alt=""
+          loading="lazy"
+        />
+        <div class="dedup-group-badge">{{ g.file_count }} 文件</div>
+        <div class="dedup-group-tag-strip">
+          <span class="chip" :class="matchTag(g).cls">{{ matchTag(g).label }}</span>
+        </div>
+      </div>
+      <div class="dedup-group-info">
+        <div class="dedup-group-title" :title="g.representative_title">
+          {{ g.representative_title || '(未命名)' }}
+        </div>
+        <div class="dedup-group-meta">
+          <span>{{ formatBytes(g.total_size) }}</span>
+          <span class="release">+{{ formatBytes(g.reclaimable_size) }}</span>
+        </div>
+      </div>
+    </article>
+  </div>
+
+  <div v-if="groups.total > 0" id="groupGridPager" class="dedup-pager">
+    <button
+      type="button"
+      class="btn btn-secondary btn-sm"
+      :disabled="groups.page <= 1"
+      @click="prev"
+    >
+      上一页
+    </button>
+    <span class="pager-info">
+      {{ groups.page }} / {{ totalPages }} · 共 {{ formatNumber(groups.total) }}
+    </span>
+    <button
+      type="button"
+      class="btn btn-secondary btn-sm"
+      :disabled="groups.page >= totalPages"
+      @click="next"
+    >
+      下一页
+    </button>
+  </div>
+</template>

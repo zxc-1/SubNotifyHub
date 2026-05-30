@@ -1,0 +1,118 @@
+// features/rapid/types.ts —— 网盘秒传任务监控类型
+// 后端：services/netdisk_rapid/models.py（RapidTaskView / RapidBatchView）
+// 接口：admin/routes_netdisk_rapid.py，挂在 /api/netdisk-rapid（注意：不带 /admin 前缀）
+
+// ============ 状态枚举（与后端 TaskStatus 对齐，共 15 态） ============
+
+export type TaskStatus =
+  | 'pending'
+  | 'detecting'
+  | 'probing_native'
+  | 'receiving'
+  | 'resolving_openlist'
+  | 'preflighting'
+  | 'hashing'
+  | 'rapiding'
+  | 'uploading'
+  | 'cancel_requested'
+  | 'success'
+  | 'failed'
+  | 'skipped'
+  | 'cancelled'
+  | 'cleaning'
+  | 'cleaned'
+
+export type SourceType = 'share_url' | 'openlist_path' | 'openlist_share' | 'dynamic_share'
+export type TargetType = '115_normal' | '115_open'
+
+export type BatchStatus =
+  | 'pending'
+  | 'running'
+  | 'success'
+  | 'partial_success'
+  | 'failed'
+  | 'cancel_requested'
+  | 'cancelled'
+
+export type BatchExpansionStatus = 'pending' | 'running' | 'completed' | 'failed'
+
+// ============ 视图模型（jsonable_encoder 序列化，datetime → ISO 字符串） ============
+
+export interface RapidTaskView {
+  task_id: string
+  batch_id: string | null
+  parent_task_id: string | null
+  source_type: SourceType | string
+  provider: string
+  source_identity: string
+  source_path: string
+  target_type: TargetType
+  target_cid: string
+  status: TaskStatus | string
+  transfer_mode: string | null
+  material_mode: string | null
+  source_stage: string | null
+  progress_bytes: number
+  total_bytes: number
+  error_code: string | null
+  error_message: string | null
+  created_at: string
+  updated_at: string
+}
+
+export interface RapidBatchView {
+  batch_id: string
+  status: BatchStatus | string
+  expansion_status: BatchExpansionStatus
+  total_count: number | null
+  discovered_count: number
+  runnable_count: number
+  success_count: number
+  failed_count: number
+  skipped_count: number
+  running_count: number
+  cancelled_count: number
+  total_bytes: number
+  processed_bytes: number
+  created_at: string
+  updated_at: string
+}
+
+export interface RapidTaskPage {
+  items: RapidTaskView[]
+  next_cursor: string | null
+}
+
+export interface RapidSubmitReceipt {
+  task_id: string
+  kind: 'task'
+  status: 'pending'
+  accepted_at: string
+}
+
+// ============ 列表筛选 ============
+
+export type StatusFilter = 'all' | 'running' | 'failed' | 'success'
+
+// ============ 错误码 → 中文映射（未命中回退后端 message） ============
+
+export const ERROR_MESSAGES: Record<string, string> = {
+  NETDISK_RAPID_DISABLED: '秒传功能已禁用',
+  NETDISK_RAPID_RUNTIME_UNAVAILABLE: '秒传运行时尚未就绪',
+  TASK_NOT_FOUND: '任务不存在',
+  BATCH_NOT_FOUND: '批量任务不存在',
+  TASK_RETRY_NOT_ALLOWED: '当前状态不可重试',
+  TASK_ALREADY_RUNNING: '任务正在运行中',
+  SOURCE_UNSUPPORTED_PROVIDER: '不支持的网盘来源',
+  SOURCE_SHARE_PARSE_FAILED: '分享链接解析失败',
+  SOURCE_IS_DIRECTORY: '来源是目录，非单文件',
+  SOURCE_URL_BLOCKED: '来源地址被安全策略拦截',
+  TARGET_RAPID_MISS: '目标平台秒传未命中',
+  OPENLIST_FALLBACK_UNAVAILABLE: '无可用的 OpenList 中转模板',
+  OPENLIST_RESPONSE_INVALID: 'OpenList 响应异常',
+}
+
+export function translateError(code: string | null | undefined, message?: string | null): string {
+  if (code && ERROR_MESSAGES[code]) return ERROR_MESSAGES[code]
+  return message || '操作失败'
+}

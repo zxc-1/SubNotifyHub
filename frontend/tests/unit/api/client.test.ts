@@ -1,0 +1,143 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { ApiClient } from '@/api/client'
+import { ApiError, AbortError, NetworkError, TimeoutError, UnauthorizedError } from '@/api/errors'
+
+function jsonResponse(body: unknown, status = 200, headers: HeadersInit = {}): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { 'content-type': 'application/json', ...headers },
+  })
+}
+
+describe('ApiClient', () => {
+  const originalFetch = globalThis.fetch
+  let fetchMock: ReturnType<typeof vi.fn>
+
+  beforeEach(() => {
+    fetchMock = vi.fn()
+    globalThis.fetch = fetchMock as unknown as typeof fetch
+  })
+
+  afterEach(() => {
+    globalThis.fetch = originalFetch
+    vi.useRealTimers()
+  })
+
+  it('GET 拼接 base + path + 查询串并返回 JSON', async () => {
+    fetchMock.mockResolvedValueOnce(jsonResponse({ ok: true, items: [1, 2] }))
+    const api = new ApiClient({ base: '/admin/api' })
+    const data = await api.get<{ ok: boolean; items: number[] }>('/x', { a: 1, b: ['p', 'q'] })
+
+    expect(data.ok).toBe(true)
+    expect(data.items).toEqual([1, 2])
+    const [calledUrl, init] = fetchMock.mock.calls[0]
+    expect(calledUrl).toBe('/admin/api/x?a=1&b=p&b=q')
+    expect((init as RequestInit).method).toBe('GET')
+  })
+
+  it('对 401 响应调用 onUnauthorized 并抛 UnauthorizedError', async () => {
+    fetchMock.mockResolvedValueOnce(jsonResponse({ detail: 'logged out' }, 401))
+    const onUnauthorized = vi.fn()
+    const api = new ApiClient({ onUnauthorized })
+
+    await expect(api.get('/protected')).rejects.toBeInstanceOf(UnauthorizedError)
+    expect(onUnauthorized).toHaveBeenCalledTimes(1)
+  })
+
+  it('对其他 4xx 响应抛 ApiError 并保留 status / message', async () => {
+    fetchMock.mockResolvedValueOnce(jsonResponse({ message: '参数无效' }, 422))
+    const api = new ApiClient()
+    try {
+      await api.post('/x', { a: 1 })
+      throw new Error('should have thrown')
+    } catch (e) {
+      expect(e).toBeInstanceOf(ApiError)
+      const err = e as ApiError
+      expect(err.status).toBe(422)
+      expect(err.message).toBe('参数无效')
+    }
+  })
+
+  it('网络异常包装为 NetworkError', async () => {
+    fetchMock.mockRejectedValueOnce(new TypeError('fetch failed'))
+    const api = new ApiClient()
+    await expect(api.get('/x')).rejects.toBeInstanceOf(NetworkError)
+  })
+
+  it('超时抛 TimeoutError', async () => {
+    fetchMock.mockImplementationOnce(
+      (_url: string, init?: RequestInit) =>
+        new Promise<Response>((_resolve, reject) => {
+          ;(init?.signal as AbortSignal).addEventListener('abort', () =>
+            reject(new DOMException('aborted', 'AbortError')),
+          )
+        }),
+    )
+
+    const api = new ApiClient({ timeoutMs: 5 })
+    await expect(api.get('/slow')).rejects.toBeInstanceOf(TimeoutError)
+  })
+
+  it('abortInflight 取消所有未完成请求', async () => {
+    const captured: AbortSignal[] = []
+    fetchMock.mockImplementation(
+      (_url: string, init?: RequestInit) =>
+        new Promise<Response>((_resolve, reject) => {
+          const signal = init?.signal as AbortSignal
+          captured.push(signal)
+          signal.addEventListener('abort', () =>
+            reject(new DOMException(String(signal.reason), 'AbortError')),
+          )
+        }),
+    )
+
+    const api = new ApiClient()
+    const p1 = api.get('/a')
+    const p2 = api.get('/b')
+    expect(captured).toHaveLength(2)
+    expect(captured[0].aborted).toBe(false)
+
+    api.abortInflight('test')
+
+    expect(captured[0].aborted).toBe(true)
+    expect(captured[1].aborted).toBe(true)
+    await expect(p1).rejects.toBeInstanceOf(AbortError)
+    await expect(p2).rejects.toBeInstanceOf(AbortError)
+  })
+
+  it('GET 缓存命中时不再发起 fetch', async () => {
+    fetchMock.mockResolvedValueOnce(jsonResponse({ v: 1 }))
+    const api = new ApiClient()
+    const first = await api.get<{ v: number }>('/x', undefined, { cacheMs: 5000 })
+    const second = await api.get<{ v: number }>('/x', undefined, { cacheMs: 5000 })
+
+    expect(first.v).toBe(1)
+    expect(second.v).toBe(1)
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('noCache 跳过缓存重新发起请求', async () => {
+    fetchMock
+      .mockResolvedValueOnce(jsonResponse({ v: 1 }))
+      .mockResolvedValueOnce(jsonResponse({ v: 2 }))
+    const api = new ApiClient()
+    await api.get('/y', undefined, { cacheMs: 5000 })
+    const next = await api.get<{ v: number }>('/y', undefined, { cacheMs: 5000, noCache: true })
+    expect(next.v).toBe(2)
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+  })
+
+  it('headers() 在每次请求时调用，CSRF 等动态值会被注入', async () => {
+    fetchMock.mockImplementation(() => Promise.resolve(jsonResponse({ ok: true })))
+    let token = 't1'
+    const api = new ApiClient({ headers: () => ({ 'X-CSRF-Token': token }) })
+    await api.get('/a')
+    token = 't2'
+    await api.get('/a', undefined, { noCache: true })
+
+    const headers1 = new Headers((fetchMock.mock.calls[0][1] as RequestInit).headers)
+    const headers2 = new Headers((fetchMock.mock.calls[1][1] as RequestInit).headers)
+    expect(headers1.get('X-CSRF-Token')).toBe('t1')
+    expect(headers2.get('X-CSRF-Token')).toBe('t2')
+  })
+})

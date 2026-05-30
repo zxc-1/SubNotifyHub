@@ -18,6 +18,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+import pytest
 from fastapi import Request
 from fastapi.testclient import TestClient
 
@@ -46,27 +47,18 @@ def _make_client() -> TestClient:
 # --------------------------------------------------------------------------- #
 
 
+@pytest.mark.skipif(not (Path(__file__).resolve().parents[2] / "frontend" / "dist" / ".vite" / "manifest.json").exists(), reason="SPA not built")
 def test_admin_dedup_page_renders_new_template() -> None:
-    """`/admin/dedup` 200, 走新模板, 引用新资产路径。"""
+    """`/admin/dedup` 200, 返回 SPA HTML (Vue 3 已接管渲染)。"""
     with _make_client() as client:
         response = client.get("/admin/dedup")
         assert response.status_code == 200, response.text[:500]
         text = response.text
-        # 新资产
-        assert "admin_dedup/style.css" in text
-        assert "admin_dedup/src/main.js" in text
-        # 模板品牌 + Tab 容器
-        assert 'class="brand-text">MEDIA' in text
-        assert 'id="page-duplicates"' in text
-        assert 'id="page-monitor"' in text
-        assert 'id="page-settings"' in text
-        # 命令面板 / Hero KPI
-        assert 'id="cmdPalette"' in text
-        assert 'id="kpiGroups"' in text
-        assert 'id="kpiSize"' in text
-        # tablist 可达性
-        assert 'role="tablist"' in text
-        assert 'role="tab"' in text
+        # SPA 挂载点
+        assert '<div id="app">' in text
+        # Vite 构建产物
+        assert '<script type="module"' in text
+        assert "/assets/" in text
 
 
 def test_admin_dedup_template_drops_legacy_assets() -> None:
