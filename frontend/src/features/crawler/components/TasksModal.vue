@@ -220,7 +220,7 @@ async function onDelete(): Promise<void> {
 <template>
   <div
     v-if="open"
-    class="modal-overlay is-open"
+    class="modal-overlay open"
     id="taskModal"
     @click.self="emit('close')"
   >

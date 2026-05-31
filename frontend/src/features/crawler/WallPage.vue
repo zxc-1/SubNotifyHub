@@ -329,7 +329,7 @@ onBeforeUnmount(() => {
 
     <div
       v-if="wall.detailOpen"
-      class="modal-overlay is-open"
+      class="modal-overlay open"
       id="posterModal"
       @click.self="onClose"
     >
