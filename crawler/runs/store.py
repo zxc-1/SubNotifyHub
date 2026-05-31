@@ -2,11 +2,29 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime
-from typing import Any, Optional
+from typing import Any, Callable, Optional
 
 from core.logging import get_biz_logger
 
 biz = get_biz_logger(__name__)
+
+# ---- WebSocket 实时推送回调钩子 ----
+# 在 bootstrap 层注入，避免 store 层反向依赖 websocket 模块。
+_on_run_status_change: Callable[[dict[str, Any]], None] | None = None
+
+
+def set_on_run_status_change(callback: Callable[[dict[str, Any]], None]) -> None:
+    """注入 run 状态变更回调（用于 WebSocket 实时推送）。
+
+    回调接收参数：
+    - run_id: str
+    - plan_id: str
+    - status: 'running' | 'success' | 'failed'
+    - summary: dict (jobs_total, jobs_success, jobs_failed, etc.)
+    - finished_at: str (ISO 8601, 仅终态)
+    """
+    global _on_run_status_change
+    _on_run_status_change = callback
 
 
 async def has_running_run(pool, *, plan_id: str) -> bool:
@@ -72,7 +90,25 @@ async def create_run(
     )
     if not row:
         return None
-    return str(row.get("id"))
+
+    created_run_id = str(row.get("id"))
+
+    # WebSocket 实时推送：任务开始
+    if _on_run_status_change:
+        try:
+            _on_run_status_change(
+                {
+                    "run_id": created_run_id,
+                    "plan_id": plan_id,
+                    "status": "running",
+                    "summary": {},
+                    "started_at": datetime.now().isoformat(),
+                }
+            )
+        except Exception as e:
+            biz.warn("WebSocket 推送失败：任务已创建，实时通知已忽略。", run_id=created_run_id, error=str(e))
+
+    return created_run_id
 
 
 async def get_run(pool, run_id: str) -> dict[str, Any] | None:
@@ -378,4 +414,20 @@ async def try_finalize_run(pool, *, run_id: str) -> bool:
         )
 
     biz.ok("✅ Run 已完成并写入汇总", run_id=run_id, status=final_status, **summary)
+
+    # WebSocket 实时推送：锁外触发，避免回调阻塞 DB 事务
+    if _on_run_status_change:
+        try:
+            _on_run_status_change(
+                {
+                    "run_id": run_id,
+                    "plan_id": plan_id,
+                    "status": final_status,
+                    "summary": summary,
+                    "finished_at": datetime.now().isoformat(),
+                }
+            )
+        except Exception as e:
+            biz.warn("WebSocket 推送失败：任务已完成，实时通知已忽略。", run_id=run_id, error=str(e))
+
     return True

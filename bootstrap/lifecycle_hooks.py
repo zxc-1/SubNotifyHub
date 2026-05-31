@@ -15,7 +15,7 @@ from typing import Any, List
 from fastapi import FastAPI
 
 from core.logging import get_biz_logger_adapter
-from core.roles import is_worker_role
+from core.roles import is_api_role, is_worker_role
 
 from .hooks import Hook
 
@@ -236,6 +236,29 @@ async def _set_forward_bridge_enqueue(app: FastAPI, bag: Any) -> None:
     set_enqueue_func(bag.worker.enqueue)
 
 
+def _register_websocket_dispatch(svc_mgr: Any, bag: Any) -> None:
+    """注册 WebSocket 分发服务（仅 API 角色 + WEBSOCKET_ENABLED 开关）。
+
+    任何异常都降级跳过：实时推送不可用时前端会自动回退到轮询，不应阻断启动。
+    """
+    try:
+        if not is_api_role():
+            return
+        if not bool(getattr(bag.settings, "WEBSOCKET_ENABLED", True)):
+            logger.detail("WebSocket 实时推送已禁用（WEBSOCKET_ENABLED=false），跳过分发服务注册。")
+            return
+        from core.websocket import WebSocketDispatchService
+
+        svc_mgr.add(WebSocketDispatchService(registry=bag.task_registry), critical=False)
+    except Exception:
+        logger.warn(
+            "⚠️ 注册 WebSocket 分发服务失败：已降级继续启动。影响：实时推送不可用，前端将回退到轮询。建议：查看 traceback 修复后重启。",
+            exc_info=True,
+            step="bootstrap",
+            phase="services.register",
+        )
+
+
 async def _register_services(app: FastAPI, bag: Any) -> None:
     from core.services import PosterCacheEvictService, ServiceManager
 
@@ -258,6 +281,10 @@ async def _register_services(app: FastAPI, bag: Any) -> None:
             step="bootstrap",
             phase="services.register",
         )
+
+    # WebSocket 分发服务：仅在 API 角色（承载 /ws 连接的进程）启动；受 WEBSOCKET_ENABLED 开关控制。
+    # 必须在下方 worker-only 早返回之前注册，否则 api-only 部署不会启动分发服务。
+    _register_websocket_dispatch(svc_mgr, bag)
 
     # Worker-only services
     if not is_worker_role():

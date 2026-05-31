@@ -87,6 +87,9 @@ class BaseSettingsCore(BaseSettings):
     HDHIVE_CHECKIN_DISCOVERY_TTL_SEC: int = 30 * 86400
     FORWARD_BRIDGE_ENABLED: bool = True
     ENABLE_SEASON_FILTER: bool = False
+    # WebSocket 实时推送总开关：关闭后不注册 /ws 端点、不启动分发服务、不 emit 事件，
+    # 前端自动降级到轮询。作为零 DB 变更的一键回滚开关。
+    WEBSOCKET_ENABLED: bool = True
     FORWARD_BRIDGE_TOKEN: Optional[str] = None
     FORWARD_BRIDGE_ALLOW_NO_TOKEN: Optional[str] = None
     FORWARD_BRIDGE_ALLOW_PUBLIC_NOTIFY: bool = False

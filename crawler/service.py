@@ -56,11 +56,8 @@ class CrawlerService:
         self._worker_id = f"{socket.gethostname()}:{os.getpid()}"
         self._tasks: list[asyncio.Task] = []
 
-    async def start(self) -> None:
-        cfg = load_crawler_config()
-        if not cfg.enabled:
-            return
-
+    async def _init_db_pool(self, cfg: Any) -> Any | None:
+        """Initialize database pool and run migrations."""
         try:
             pool = await create_sqlite_pool(cfg.db_path, min_size=1, max_size=max(2, cfg.http_concurrency))
         except SQLiteUnavailable as e:
@@ -70,10 +67,9 @@ class CrawlerService:
                 建议="确认 CRAWLER_DB_PATH 指向可写目录，并检查 SQLite 文件权限。",
                 exc=e,
             )
-            return
+            return None
 
         try:
-            # Ensure schema exists
             ddl_path = os.path.join(os.path.dirname(__file__), "db", "ddl_sqlite.sql")
             await run_ddl(pool, ddl_path)
             await run_crawler_migrations(pool)
@@ -85,13 +81,25 @@ class CrawlerService:
             raise
 
         self._pool = pool
-        # expose for admin routes (click subscribe)
         try:
             self.app.state.crawler_db_pool = pool
         except Exception as e:
             suppress(site="crawler/service:expose_db_pool", exc=e, logger=biz, fallback=None)
 
-        ctx: dict[str, Any] = {
+        return pool
+
+    def _wire_websocket(self) -> None:
+        """Wire WebSocket real-time push for crawler run status changes."""
+        try:
+            from crawler.websocket_wiring import wire_crawler_realtime_push
+
+            wire_crawler_realtime_push()
+        except Exception as e:
+            suppress(site="crawler/service:wire_websocket", exc=e, logger=biz, fallback=None)
+
+    def _build_context(self, cfg: Any) -> dict[str, Any]:
+        """Build runtime context from config and environment."""
+        return {
             "_crawler_service": self,
             "t66y_sections": cfg.t66y_sections,
             "x1080x_sections": cfg.x1080x_sections,
@@ -107,16 +115,13 @@ class CrawlerService:
             "crawler_circuit_fail_threshold": int(cfg.circuit_fail_threshold),
             "crawler_circuit_cool_down_s": float(cfg.circuit_cool_down_s),
             "crawler_circuit_cool_down_jitter_s": float(cfg.circuit_cool_down_jitter_s),
-            # delivery save path: no implicit defaults (empty means "user must configure")
             "deliver_save_path_115": env_str("CRAWLER_DELIVER_SAVE_PATH_115", "").strip(),
             "deliver_save_path_cd2": env_str("CRAWLER_DELIVER_SAVE_PATH_CD2", "").strip(),
             "sehuatang_domain": env_str("CRAWLER_SEHUATANG_DOMAIN", "https://sehuatang.org").strip(),
-            "sehuatang_section_map": {},  # parsed in SehuatangPlugin from env by default
+            "sehuatang_section_map": {},
             "t66y_base_url": env_str("CRAWLER_T66Y_BASE_URL", "https://t66y.com").strip(),
-            # cover download
             "cover_download_enabled": env_bool("CRAWLER_COVER_DOWNLOAD", True),
             "cover_dir": env_str("CRAWLER_COVER_DIR", _default_cover_dir()),
-            # network/runtime (env + UI overrides)
             "network_user_agent": cfg.network_user_agent,
             "network_proxy_url": cfg.network_proxy_url,
             "network_timeout_s": int(cfg.network_timeout_s),
@@ -127,10 +132,12 @@ class CrawlerService:
             "job_stale_timeout_s": int(cfg.job_stale_timeout_s),
             "delivery_stale_timeout_s": int(cfg.delivery_stale_timeout_s),
             "reaper_interval_s": int(cfg.reaper_interval_s),
-            # sehuatang runtime (read by plugin)
             "sehuatang_page_limit": int(cfg.sehuatang_page_limit),
             "sehuatang_discover_mode": str(cfg.sehuatang_discover_mode or "").strip() or "stop_tid",
         }
+
+    def _init_services(self, ctx: dict[str, Any]) -> None:
+        """Initialize and expose web access and asset services."""
         web_access_service = get_or_create_page_service(ctx)
         asset_service = get_or_create_asset_service(ctx)
         try:
@@ -142,6 +149,8 @@ class CrawlerService:
         except Exception as e:
             suppress(site="crawler/service:expose_asset_service", exc=e, logger=biz, fallback=None)
 
+    async def _start_background_loops(self, pool: Any, cfg: Any, ctx: dict[str, Any]) -> None:
+        """Start all background loops (planner, subscriptions, reaper, workers, pollers)."""
         # Planner
         self._tasks.append(
             await self.registry.create_task(
@@ -150,7 +159,7 @@ class CrawlerService:
             )
         )
 
-        # Subscription scanner (only after user clicks "订阅")
+        # Subscription scanner
         subs_cron = env_str("CRAWLER_SUBS_CRON", "*/2 * * * *").strip()
         self._tasks.append(
             await self.registry.create_task(
@@ -159,7 +168,7 @@ class CrawlerService:
             )
         )
 
-        # Reaper (recover stuck running jobs / delivery tasks)
+        # Reaper
         self._tasks.append(
             await self.registry.create_task(
                 reaper_loop(pool, stop_event=self._stop_event),
@@ -167,7 +176,7 @@ class CrawlerService:
             )
         )
 
-        # Workers
+        # HTTP workers
         for i in range(cfg.http_concurrency):
             self._tasks.append(
                 await self.registry.create_task(
@@ -175,7 +184,8 @@ class CrawlerService:
                     name=f"crawler_http_{i}",
                 )
             )
-        # Delivery workers
+
+        # Delivery workers (115)
         for i in range(cfg.offline_concurrency):
             self._tasks.append(
                 await self.registry.create_task(
@@ -183,7 +193,8 @@ class CrawlerService:
                     name=f"crawler_deliver_115_{i}",
                 )
             )
-        # CD2 usually needs fewer workers
+
+        # Delivery workers (CD2)
         cd2_workers = max(1, env_int("CRAWLER_CD2_CONCURRENCY", 1, min_value=1))
         for i in range(cd2_workers):
             self._tasks.append(
@@ -193,21 +204,33 @@ class CrawlerService:
                 )
             )
 
-        # CD2 final status poller (submitted -> success/failed)
+        # Status pollers
         self._tasks.append(
             await self.registry.create_task(
                 self._cd2_poll_loop(pool, poll_interval_ms=cfg.poll_interval_ms),
                 name="crawler_cd2_poll",
             )
         )
-
-        # 115 final status poller (submitted -> success/failed)
         self._tasks.append(
             await self.registry.create_task(
                 self._115_poll_loop(pool, poll_interval_ms=cfg.poll_interval_ms),
                 name="crawler_115_poll",
             )
         )
+
+    async def start(self) -> None:
+        cfg = load_crawler_config()
+        if not cfg.enabled:
+            return
+
+        pool = await self._init_db_pool(cfg)
+        if pool is None:
+            return
+
+        self._wire_websocket()
+        ctx = self._build_context(cfg)
+        self._init_services(ctx)
+        await self._start_background_loops(pool, cfg, ctx)
 
         biz.ok(
             "✅ NSFW 采集服务启动完成：已进入待命状态（仅两种触发：UI 立即执行 / cron）。",

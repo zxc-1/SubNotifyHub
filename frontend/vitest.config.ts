@@ -26,6 +26,7 @@ export default mergeConfig(
           'src/composables/useConfirm.ts',
           'src/composables/useDebounce.ts',
           'src/composables/useTheme.ts',
+          'src/composables/useWebSocket.ts',
           'src/features/config/fieldRegistry.ts',
           'src/features/config/utils.ts',
           'src/features/crawler/utils.ts',

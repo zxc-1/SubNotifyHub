@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections.abc import Callable
 from dataclasses import replace
 from datetime import UTC, datetime
 from urllib.parse import urlparse
@@ -98,10 +99,21 @@ class AsyncInMemoryNetdiskRapidStore:
         self._links: dict[str, LinkCacheRecord] = {}
         self._temp_resources: dict[str, TemporaryResourceRecord] = {}
         self._temp_owners: dict[tuple[str, str], TempResourceOwnerRecord] = {}
+        # 任务状态变更回调（实时推送注入点）。由工厂层注入，签名 (record, event_type)。
+        # event_type ∈ {"task.created", "task.updated"}。默认 None：不推送（纯内存/测试场景）。
+        self.on_task_change: Callable[[TransferTaskRecord, str], None] | None = None
+
+    def _notify_task_change(self, record: TransferTaskRecord, event_type: str) -> None:
+        """触发任务变更回调。回调内部异常由回调自行吞掉，这里不做兜底以保持收口单一。"""
+        cb = self.on_task_change
+        if cb is not None:
+            cb(record, event_type)
 
     async def create_task(self, record: TransferTaskRecord) -> TransferTaskRecord:
         self._tasks[record.task_id] = _sanitize_task(record)
-        return self._tasks[record.task_id]
+        stored = self._tasks[record.task_id]
+        self._notify_task_change(stored, "task.created")
+        return stored
 
     async def get_task(self, task_id: str) -> TransferTaskRecord | None:
         return self._tasks.get(task_id)
@@ -110,6 +122,7 @@ class AsyncInMemoryNetdiskRapidStore:
         record = self._require_task(task_id)
         updated = _apply_task_patch(record, patch)
         self._tasks[task_id] = updated
+        self._notify_task_change(updated, "task.updated")
         return updated
 
     async def list_tasks(

@@ -45,6 +45,7 @@ PATH_REASON_PREFIXES = (
     ("services/hdhive/checkin_runner.py::", "HDHive 签到执行边界"),
     ("services/hotlist/usecases.py::", "热榜 usecase fallback 边界"),
     ("services/mediahelp/usecases.py::", "mediahelp usecase fallback 边界"),
+    ("services/netdisk_rapid/runtime_factory.py::", "秒传运行时工厂 WebSocket 推送回调边界"),
     ("services/pages/dashboard/", "dashboard provider/assembler 降级边界"),
     ("services/pages/dashboard_discovery_loader.py::", "dashboard discovery 降级边界"),
     ("services/pages/dashboard_recent_loader.py::", "dashboard recent 降级边界"),
