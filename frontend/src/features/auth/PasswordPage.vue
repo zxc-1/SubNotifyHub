@@ -1,15 +1,13 @@
 <script setup lang="ts">
-// features/auth/PasswordPage.vue —— 修改/重置密码
-
 import { ref, computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useToast } from '@/composables/useToast'
 import Icon from '@/components/Icon.vue'
-import AuthLayout from './components/AuthLayout.vue'
+import GlassIntro from './components/GlassIntro.vue'
 import PwdStrength from './components/PwdStrength.vue'
 import { useAuthApi } from './api'
 import { useAuthStore } from '@/stores/auth'
-import './auth.css'
+import './modern.css'
 
 const route = useRoute()
 const router = useRouter()
@@ -69,85 +67,119 @@ async function onSubmit(): Promise<void> {
 </script>
 
 <template>
-  <AuthLayout>
-    <section class="auth-card" role="dialog" aria-label="修改密码">
-      <header class="auth-brand">
+  <GlassIntro />
+  <div class="modern-auth-wrap">
+    <!-- 左侧：3D 网格 + 动态光效 -->
+    <div class="modern-left">
+      <div class="modern-grid-bg"></div>
+      <div class="modern-glow modern-glow-1"></div>
+      <div class="modern-glow modern-glow-2"></div>
+
+      <div class="modern-particles">
+        <div
+          v-for="i in 30"
+          :key="i"
+          class="modern-particle"
+          :style="{
+            left: Math.random() * 100 + '%',
+            animationDelay: Math.random() * 15 + 's',
+            animationDuration: (15 + Math.random() * 10) + 's'
+          }"
+        ></div>
+      </div>
+
+      <div class="modern-brand">
         <img
-          class="auth-logo"
-          :src="`/static/img/icon.png`"
+          class="modern-brand-logo"
+          :src="'/static/img/icon.png'"
           alt="SubNotifyHub"
-          width="56"
-          height="56"
         />
-        <div class="auth-title">
-          <div class="app">修改密码</div>
-          <div v-if="mustChange" class="sub">检测到你需要修改初始密码</div>
-          <div v-else class="sub">账号：{{ userName }}</div>
-        </div>
-      </header>
+        <h1 class="modern-brand-title">SubNotifyHub</h1>
+        <p class="modern-brand-subtitle">Your Media Hub</p>
+      </div>
+    </div>
 
-      <p v-if="errorMsg" class="auth-alert">{{ errorMsg }}</p>
+    <!-- 右侧：表单区 -->
+    <div class="modern-right">
+      <div class="modern-form-container" role="dialog" aria-label="修改密码">
+        <header class="modern-form-header">
+          <h2 class="modern-form-title">{{ mustChange ? '设置新密码' : '修改密码' }}</h2>
+          <p class="modern-form-desc">
+            {{ mustChange ? '首次登录需要设置新密码' : `当前用户：${userName}` }}
+          </p>
+        </header>
 
-      <form class="auth-form" @submit.prevent="onSubmit">
-        <label v-if="!mustChange" class="auth-label">
-          <span>当前密码</span>
-          <div class="auth-pw-wrap">
-            <input
-              v-model="currentPw"
-              :type="showPw ? 'text' : 'password'"
-              class="auth-input"
-              autocomplete="current-password"
-              placeholder="请输入当前密码"
-            />
+        <p v-if="errorMsg" class="modern-alert">{{ errorMsg }}</p>
+
+        <form class="modern-form" @submit.prevent="onSubmit">
+          <div v-if="!mustChange" class="modern-field">
+            <label class="modern-label">当前密码</label>
+            <div class="modern-pw-wrap">
+              <input
+                v-model="currentPw"
+                :type="showPw ? 'text' : 'password'"
+                class="modern-input"
+                autocomplete="current-password"
+                placeholder="请输入当前密码"
+              />
+              <button
+                type="button"
+                class="modern-pw-eye"
+                :aria-label="showPw ? '隐藏密码' : '显示密码'"
+                @click="showPw = !showPw"
+              >
+                <Icon :name="showPw ? 'eye-off' : 'eye'" :size="20" />
+              </button>
+            </div>
           </div>
-        </label>
 
-        <label class="auth-label">
-          <span>新密码</span>
-          <div class="auth-pw-wrap">
+          <div class="modern-field">
+            <label class="modern-label">新密码</label>
+            <div class="modern-pw-wrap">
+              <input
+                v-model="newPw"
+                :type="showPw ? 'text' : 'password'"
+                class="modern-input"
+                autocomplete="new-password"
+                placeholder="至少 8 位"
+              />
+              <button
+                type="button"
+                class="modern-pw-eye"
+                :aria-label="showPw ? '隐藏密码' : '显示密码'"
+                @click="showPw = !showPw"
+              >
+                <Icon :name="showPw ? 'eye-off' : 'eye'" :size="20" />
+              </button>
+            </div>
+            <PwdStrength :password="newPw" style="margin-top: 12px" />
+          </div>
+
+          <div class="modern-field">
+            <label class="modern-label">确认新密码</label>
             <input
-              v-model="newPw"
+              v-model="newPw2"
               :type="showPw ? 'text' : 'password'"
-              class="auth-input"
+              class="modern-input"
               autocomplete="new-password"
-              placeholder="至少 8 位"
+              placeholder="再次输入新密码"
+              @keydown.enter.prevent="onSubmit"
             />
-            <button
-              type="button"
-              class="auth-pw-eye"
-              :aria-label="showPw ? '隐藏密码' : '显示密码'"
-              @click="showPw = !showPw"
-            >
-              <Icon :name="showPw ? 'eye-off' : 'eye'" :size="18" />
-            </button>
           </div>
-          <!-- 密码强度指示器 -->
-          <PwdStrength :password="newPw" :min-length="8" />
-        </label>
 
-        <label class="auth-label">
-          <span>确认新密码</span>
-          <input
-            v-model="newPw2"
-            :type="showPw ? 'text' : 'password'"
-            class="auth-input"
-            autocomplete="new-password"
-            placeholder="再次输入新密码"
-          />
-        </label>
+          <button type="submit" class="modern-btn" :disabled="submitting">
+            {{ submitting ? '提交中…' : '确认修改' }}
+          </button>
 
-        <button type="submit" class="auth-btn-primary" :disabled="submitting">
-          {{ submitting ? '保存中…' : '保存新密码' }}
-        </button>
+          <div v-if="!mustChange" style="text-align: center; margin-top: 16px">
+            <RouterLink class="modern-link" to="/login">返回登录</RouterLink>
+          </div>
+        </form>
 
-        <footer class="auth-footer">
-          <RouterLink v-if="!mustChange" class="auth-link" to="/dashboard">返回</RouterLink>
-        </footer>
-      </form>
-    </section>
-  </AuthLayout>
+        <div class="modern-hint">
+          <div>密码要求：至少 8 位，建议包含字母、数字和特殊字符</div>
+        </div>
+      </div>
+    </div>
+  </div>
 </template>
-
-<style scoped>
-/* 所有样式已移至 auth.css */
-</style>

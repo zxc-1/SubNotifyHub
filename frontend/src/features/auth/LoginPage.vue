@@ -1,14 +1,12 @@
 <script setup lang="ts">
-// features/auth/LoginPage.vue —— 登录页（无外壳布局；layout: 'blank'）
-
 import { ref, onMounted, computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useToast } from '@/composables/useToast'
 import Icon from '@/components/Icon.vue'
-import AuthLayout from './components/AuthLayout.vue'
+import GlassIntro from './components/GlassIntro.vue'
 import { useAuthStore } from '@/stores/auth'
 import { useAuthApi } from './api'
-import './auth.css'
+import './modern.css'
 
 const route = useRoute()
 const router = useRouter()
@@ -30,7 +28,6 @@ const redirectTo = computed(() => {
 })
 
 onMounted(() => {
-  // 已登录则直接跳走
   if (auth.isLoggedIn) {
     void router.replace(redirectTo.value)
   }
@@ -69,81 +66,105 @@ async function onSubmit(): Promise<void> {
 </script>
 
 <template>
-  <AuthLayout>
-    <section class="auth-card" role="dialog" aria-label="管理员登录">
-      <header class="auth-brand">
-        <img
-          class="auth-logo"
-          :src="`/static/img/icon.png`"
-          alt="SubNotifyHub"
-          width="56"
-          height="56"
-        />
-        <div class="auth-title">
-          <div class="app">SubNotifyHub Admin</div>
-          <div class="sub">登录后进入管理后台</div>
-        </div>
-      </header>
+  <GlassIntro />
+  <div class="modern-auth-wrap">
+    <!-- 左侧：3D 网格 + 动态光效 -->
+    <div class="modern-left">
+      <div class="modern-grid-bg"></div>
+      <div class="modern-glow modern-glow-1"></div>
+      <div class="modern-glow modern-glow-2"></div>
 
-      <p v-if="errorMsg" class="auth-alert">{{ errorMsg }}</p>
-
-      <form class="auth-form" @submit.prevent="onSubmit">
-        <label class="auth-label">
-          <span>用户名</span>
-          <input
-            v-model.trim="username"
-            class="auth-input"
-            type="text"
-            autocomplete="username"
-            placeholder="admin"
-            spellcheck="false"
-          />
-        </label>
-
-        <label class="auth-label">
-          <span>密码</span>
-          <div class="auth-pw-wrap">
-            <input
-              v-model="password"
-              :type="showPw ? 'text' : 'password'"
-              class="auth-input"
-              autocomplete="current-password"
-              placeholder="请输入密码"
-              @keydown.enter.prevent="onSubmit"
-            />
-            <button
-              type="button"
-              class="auth-pw-eye"
-              :aria-label="showPw ? '隐藏密码' : '显示密码'"
-              @click="showPw = !showPw"
-            >
-              <Icon :name="showPw ? 'eye-off' : 'eye'" :size="18" />
-            </button>
-          </div>
-        </label>
-
-        <label class="auth-remember">
-          <input v-model="remember" type="checkbox" />
-          <span>保持登录 7 天</span>
-        </label>
-
-        <button type="submit" class="auth-btn-primary" :disabled="submitting">
-          {{ submitting ? '登录中…' : '登录' }}
-        </button>
-
-        <footer class="auth-footer">
-          <RouterLink class="auth-link" to="/password">忘记/重置密码</RouterLink>
-        </footer>
-      </form>
-
-      <div class="auth-hint">
-        <div>默认账号：<b>admin</b>（如你未改过）</div>
-        <div>首次初始化默认密码：<b>admin</b>（建议登录后立刻修改）</div>
+      <div class="modern-particles">
+        <div
+          v-for="i in 30"
+          :key="i"
+          class="modern-particle"
+          :style="{
+            left: Math.random() * 100 + '%',
+            animationDelay: Math.random() * 15 + 's',
+            animationDuration: (15 + Math.random() * 10) + 's'
+          }"
+        ></div>
       </div>
-    </section>
-  </AuthLayout>
+
+      <div class="modern-brand">
+        <img
+          class="modern-brand-logo"
+          src="/static/img/icon.png"
+          alt="SubNotifyHub"
+          width="120"
+          height="120"
+        />
+        <h1 class="modern-brand-title">SubNotifyHub</h1>
+        <p class="modern-brand-subtitle">YOUR MEDIA HUB</p>
+      </div>
+    </div>
+
+    <!-- 右侧：登录表单 -->
+    <div class="modern-right">
+      <div class="modern-form-container" role="dialog" aria-label="管理员登录">
+        <header class="modern-form-header">
+          <h2 class="modern-form-title">管理员登录</h2>
+          <p class="modern-form-desc">登录后进入管理后台</p>
+        </header>
+
+        <div v-if="errorMsg" class="modern-alert">{{ errorMsg }}</div>
+
+        <form class="modern-form" @submit.prevent="onSubmit">
+          <div class="modern-field">
+            <label class="modern-label">用户名</label>
+            <input
+              v-model.trim="username"
+              class="modern-input"
+              type="text"
+              autocomplete="username"
+              placeholder="admin"
+              spellcheck="false"
+            />
+          </div>
+
+          <div class="modern-field">
+            <label class="modern-label">密码</label>
+            <div class="modern-pw-wrap">
+              <input
+                v-model="password"
+                :type="showPw ? 'text' : 'password'"
+                class="modern-input"
+                autocomplete="current-password"
+                placeholder="请输入密码"
+                @keydown.enter.prevent="onSubmit"
+              />
+              <button
+                type="button"
+                class="modern-pw-eye"
+                :aria-label="showPw ? '隐藏密码' : '显示密码'"
+                @click="showPw = !showPw"
+              >
+                <Icon :name="showPw ? 'eye-off' : 'eye'" :size="18" />
+              </button>
+            </div>
+          </div>
+
+          <label class="modern-remember">
+            <input v-model="remember" type="checkbox" />
+            <span>保持登录 7 天</span>
+          </label>
+
+          <button type="submit" class="modern-btn" :disabled="submitting">
+            {{ submitting ? '登录中…' : '登录' }}
+          </button>
+
+          <RouterLink class="modern-link" to="/password">忘记/重置密码</RouterLink>
+        </form>
+
+        <div class="modern-hint">
+          默认账号：<b>admin</b> / 默认密码：<b>admin</b>（首次登录后请立即修改）
+        </div>
+      </div>
+    </div>
+  </div>
 </template>
 
 <style scoped>
-/* 所有样式已移至 auth.css */
+/* 所有样式已移至 modern.css */
 </style>
