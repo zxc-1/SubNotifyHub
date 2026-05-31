@@ -6,7 +6,6 @@ from typing import Callable, Dict, Iterable, Optional
 from .models import HotlistItem
 from .store_shared import _db, _now, biz, init_db
 
-
 # ---- WebSocket 回调钩子 ----
 _on_snapshot_change: Callable[[dict], None] | None = None
 

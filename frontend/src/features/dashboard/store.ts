@@ -4,6 +4,7 @@
 import { defineStore } from 'pinia'
 import { ref, computed } from 'vue'
 import { useAppStore } from '@/stores/app'
+import { useWebSocket, type WSEvent } from '@/composables/useWebSocket'
 import {
   useDashboardApi,
   type DashboardStats,
@@ -15,6 +16,10 @@ import {
   type ChartRange,
 } from './api'
 import { AbortError } from '@/api/errors'
+
+const RAPID_TASKS_CHANNEL = 'rapid.tasks'
+const CRAWLER_TASKS_CHANNEL = 'crawler.tasks'
+const HOTLIST_SNAPSHOTS_CHANNEL = 'hotlist.snapshots'
 
 interface SectionState<T> {
   data: T | null
@@ -42,6 +47,7 @@ function describeError(err: unknown): string {
 export const useDashboardStore = defineStore('dashboard', () => {
   const dashApi = useDashboardApi()
   const appStore = useAppStore()
+  const ws = useWebSocket()
 
   const stats = ref<SectionState<DashboardStats>>(emptySection())
   const services = ref<SectionState<DashboardServices>>(emptySection())
@@ -51,6 +57,10 @@ export const useDashboardStore = defineStore('dashboard', () => {
   const home = ref<SectionState<DashboardHome>>(emptySection())
 
   const chartRange = ref<ChartRange>('week')
+
+  let _wsOffRapid: (() => void) | null = null
+  let _wsOffCrawler: (() => void) | null = null
+  let _wsOffHotlist: (() => void) | null = null
 
   const anyDegraded = computed(() => {
     const all = [
@@ -140,6 +150,51 @@ export const useDashboardStore = defineStore('dashboard', () => {
       refreshHome(opts),
     ])
     appStore.markSynced()
+    startRealtimeUpdates()
+  }
+
+  function startRealtimeUpdates(): void {
+    if (_wsOffRapid == null) {
+      _wsOffRapid = ws.subscribe(RAPID_TASKS_CHANNEL, _onRapidTaskEvent)
+    }
+    if (_wsOffCrawler == null) {
+      _wsOffCrawler = ws.subscribe(CRAWLER_TASKS_CHANNEL, _onCrawlerTaskEvent)
+    }
+    if (_wsOffHotlist == null) {
+      _wsOffHotlist = ws.subscribe(HOTLIST_SNAPSHOTS_CHANNEL, _onHotlistSnapshotEvent)
+    }
+  }
+
+  function stopRealtimeUpdates(): void {
+    if (_wsOffRapid != null) {
+      _wsOffRapid()
+      _wsOffRapid = null
+    }
+    if (_wsOffCrawler != null) {
+      _wsOffCrawler()
+      _wsOffCrawler = null
+    }
+    if (_wsOffHotlist != null) {
+      _wsOffHotlist()
+      _wsOffHotlist = null
+    }
+  }
+
+  function _onRapidTaskEvent(_evt: WSEvent): void {
+    // Rapid 任务变更：刷新 stats（任务计数）和 recent（最近活动）
+    void refreshStats()
+    void refreshRecent(12)
+  }
+
+  function _onCrawlerTaskEvent(_evt: WSEvent): void {
+    // Crawler 任务变更：刷新 stats（任务计数）和 recent（最近活动）
+    void refreshStats()
+    void refreshRecent(12)
+  }
+
+  function _onHotlistSnapshotEvent(_evt: WSEvent): void {
+    // Hotlist 快照更新：刷新 hotlist section
+    void refreshHotlist()
   }
 
   function setChartRange(range: ChartRange): void {
@@ -153,6 +208,7 @@ export const useDashboardStore = defineStore('dashboard', () => {
   })
 
   function dispose(): void {
+    stopRealtimeUpdates()
     offRefresh()
   }
 
