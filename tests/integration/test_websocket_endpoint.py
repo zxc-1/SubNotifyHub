@@ -85,3 +85,95 @@ def test_ws_subscribe_and_receive_emitted_event(tmp_path, monkeypatch) -> None:
             assert received is not None
             assert received["channel"] == "rapid.tasks"
             assert received["data"]["task"]["task_id"] == "t1"
+
+
+@pytest.mark.no_state_isolation
+def test_ws_rejects_non_whitelisted_channel(tmp_path, monkeypatch) -> None:
+    """测试订阅非白名单频道被拒绝。"""
+    monkeypatch.setenv("ADMIN_SESSION_SECRET_PATH", str(tmp_path / ".secret"))
+    monkeypatch.setenv("ADMIN_PASSWORD_FILE", str(tmp_path / "admin_password.txt"))
+    from settings.runtime import reload_settings
+
+    reload_settings()
+
+    app = create_app()
+    with TestClient(app) as client:
+        _login(client)
+
+        with client.websocket_connect("/ws") as ws:
+            # 尝试订阅非白名单频道
+            ws.send_json({"type": "subscribe", "channel": "malicious.channel"})
+
+            # 循环读取消息，跳过 ping，查找错误响应
+            import time
+
+            time.sleep(0.1)
+            error_found = False
+            for _ in range(10):
+                msg = ws.receive_json()
+                if msg.get("type") == "error" or msg.get("error") is not None:
+                    error_found = True
+                    break
+                if msg.get("type") != "ping":
+                    # 如果不是 ping 也不是 error，说明订阅成功了（不应该）
+                    break
+
+            # 应该收到错误响应
+            assert error_found, f"Expected error response for non-whitelisted channel, got: {msg}"
+
+
+@pytest.mark.no_state_isolation
+def test_ws_accepts_whitelisted_channels(tmp_path, monkeypatch) -> None:
+    """测试所有白名单频道都可以订阅。"""
+    monkeypatch.setenv("ADMIN_SESSION_SECRET_PATH", str(tmp_path / ".secret"))
+    monkeypatch.setenv("ADMIN_PASSWORD_FILE", str(tmp_path / "admin_password.txt"))
+    from settings.runtime import reload_settings
+
+    reload_settings()
+
+    app = create_app()
+    with TestClient(app) as client:
+        _login(client)
+
+        whitelisted_channels = [
+            "rapid.tasks",
+            "crawler.tasks",
+            "hotlist.snapshots",
+            "dashboard.health",
+            "dedup.scan.test-task-id",
+            "config.cloud115.qr.test-qid",
+        ]
+
+        with client.websocket_connect("/ws") as ws:
+            for channel in whitelisted_channels:
+                ws.send_json({"type": "subscribe", "channel": channel})
+                # 给订阅消息时间处理
+                import time
+
+                time.sleep(0.05)
+
+            # 如果没有错误，连接应该仍然活跃
+            ws.send_json({"type": "ping"})
+            msg = ws.receive_json()
+            # 应该收到 pong 或其他正常消息（不是错误）
+            assert msg.get("type") != "error"
+
+
+@pytest.mark.no_state_isolation
+def test_ws_disabled_closes_with_4404(tmp_path, monkeypatch) -> None:
+    """测试 WEBSOCKET_ENABLED=false 时 WebSocket 握手后立即关闭（4404）。"""
+    monkeypatch.setenv("WEBSOCKET_ENABLED", "false")
+    monkeypatch.setenv("ADMIN_SESSION_SECRET_PATH", str(tmp_path / ".secret"))
+    monkeypatch.setenv("ADMIN_PASSWORD_FILE", str(tmp_path / "admin_password.txt"))
+    from settings.runtime import reload_settings
+
+    reload_settings()
+
+    app = create_app()
+    with TestClient(app) as client:
+        _login(client)
+        # WebSocket 连接应该被拒绝（关闭码 4404）
+        with pytest.raises(WebSocketDisconnect) as exc:
+            with client.websocket_connect("/ws"):
+                pass
+        assert exc.value.code == 4404

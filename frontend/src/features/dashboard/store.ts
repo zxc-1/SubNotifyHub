@@ -20,6 +20,7 @@ import { AbortError } from '@/api/errors'
 const RAPID_TASKS_CHANNEL = 'rapid.tasks'
 const CRAWLER_TASKS_CHANNEL = 'crawler.tasks'
 const HOTLIST_SNAPSHOTS_CHANNEL = 'hotlist.snapshots'
+const DASHBOARD_HEALTH_CHANNEL = 'dashboard.health'
 
 interface SectionState<T> {
   data: T | null
@@ -61,6 +62,7 @@ export const useDashboardStore = defineStore('dashboard', () => {
   let _wsOffRapid: (() => void) | null = null
   let _wsOffCrawler: (() => void) | null = null
   let _wsOffHotlist: (() => void) | null = null
+  let _wsOffHealth: (() => void) | null = null
 
   const anyDegraded = computed(() => {
     const all = [
@@ -163,6 +165,9 @@ export const useDashboardStore = defineStore('dashboard', () => {
     if (_wsOffHotlist == null) {
       _wsOffHotlist = ws.subscribe(HOTLIST_SNAPSHOTS_CHANNEL, _onHotlistSnapshotEvent)
     }
+    if (_wsOffHealth == null) {
+      _wsOffHealth = ws.subscribe(DASHBOARD_HEALTH_CHANNEL, _onHealthEvent)
+    }
   }
 
   function stopRealtimeUpdates(): void {
@@ -177,6 +182,10 @@ export const useDashboardStore = defineStore('dashboard', () => {
     if (_wsOffHotlist != null) {
       _wsOffHotlist()
       _wsOffHotlist = null
+    }
+    if (_wsOffHealth != null) {
+      _wsOffHealth()
+      _wsOffHealth = null
     }
   }
 
@@ -195,6 +204,11 @@ export const useDashboardStore = defineStore('dashboard', () => {
   function _onHotlistSnapshotEvent(_evt: WSEvent): void {
     // Hotlist 快照更新：刷新 hotlist section
     void refreshHotlist()
+  }
+
+  function _onHealthEvent(_evt: WSEvent): void {
+    // Dashboard 健康状态更新：刷新 services section
+    void refreshServices()
   }
 
   function setChartRange(range: ChartRange): void {

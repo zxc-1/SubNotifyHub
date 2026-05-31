@@ -83,10 +83,14 @@ async function openQrLogin(): Promise<void> {
   const app = String(store.current.cloud115_qr_app ?? 'alipaymini').trim() || 'alipaymini'
 
   let qid = ''
+  let channel = ''
+  let qtoken = ''
   try {
     const data = await store.api.cloud115.startQr(app)
     if (qrAborted || session !== qrSessionId) return
     qid = String(data.qid ?? '')
+    qtoken = String(data.qtoken ?? '')
+    channel = String(data.channel ?? '')
     if (data.png_base64) qrImage.value = 'data:image/png;base64,' + String(data.png_base64)
     else if (data.image) qrImage.value = String(data.image)
     qrStatus.value = '请使用 115 App 扫码（二维码有效期较短，请尽快完成）'
@@ -104,9 +108,18 @@ async function openQrLogin(): Promise<void> {
     return
   }
 
+  // 优先使用后端返回的 channel，fallback 到硬拼（兼容旧版本后端）
+  const wsChannel = channel || `config.cloud115.qr.${qid}`
+
+  // WebSocket 降级：如果 ws 已标记 degraded，直接启动轮询 fallback
+  if (ws.state.degraded) {
+    qrStatus.value = '实时推送不可用，使用轮询模式…'
+    startQrPolling(qid, qtoken, session)
+    return
+  }
+
   // 订阅 WebSocket 频道接收实时状态
-  const channel = `config.cloud115.qr.${qid}`
-  const unsubscribe = ws.subscribe(channel, (event) => {
+  const unsubscribe = ws.subscribe(wsChannel, (event) => {
     if (qrAborted || session !== qrSessionId || !qrOpen.value) return
 
     const payload = event?.data ?? {}
@@ -150,6 +163,61 @@ async function openQrLogin(): Promise<void> {
       cleanup()
     }
   }, 2 * 60 * 1000)
+}
+
+// 轮询 fallback（WebSocket 降级时使用）
+function startQrPolling(qid: string, qtoken: string, session: number): void {
+  const pollInterval = 2000
+  let pollCount = 0
+  const maxPolls = 60 // 2 分钟超时
+
+  const poll = async () => {
+    if (qrAborted || session !== qrSessionId || !qrOpen.value) return
+    if (pollCount >= maxPolls) {
+      qrStatus.value = '轮询超时，请关闭后重试'
+      return
+    }
+
+    pollCount++
+    try {
+      const result = await store.api.cloud115.pollQrRaw(qid, qtoken)
+      if (qrAborted || session !== qrSessionId || !qrOpen.value) return
+
+      const payload = result?.data ?? {}
+      const st = Number(payload.status ?? 0)
+      const detail = String(payload.detail ?? '')
+      const cookie = String(payload.cookie ?? '')
+
+      if (st === 2 && cookie) {
+        store.setField('cloud115_cookie', cookie)
+        qrStatus.value = '扫码成功，Cookie 已自动填入（请点击保存）'
+        toast.success('扫码成功，Cookie 已填入')
+        qrOpen.value = false
+        return
+      } else if (st === 2 && !cookie) {
+        qrStatus.value = `扫码完成，但未拿到 Cookie：${detail || 'unknown'}`
+        toast.error('扫码完成但未获取到 Cookie')
+        return
+      } else if (st === -1 || st === -2) {
+        qrStatus.value = `扫码失败：${detail || '已过期/已取消'}`
+        toast.error(`扫码失败：${detail || '已过期/已取消'}`)
+        return
+      } else if (detail) {
+        qrStatus.value = detail
+      }
+
+      // 继续轮询
+      setTimeout(poll, pollInterval)
+    } catch (err) {
+      if (qrAborted || session !== qrSessionId || !qrOpen.value) return
+      const msg = err instanceof Error ? err.message : '轮询失败'
+      qrStatus.value = `轮询失败：${msg}`
+      // 失败后继续重试
+      setTimeout(poll, pollInterval)
+    }
+  }
+
+  void poll()
 }
 
 void isPhantom // suppress unused

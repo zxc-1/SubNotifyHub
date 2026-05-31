@@ -252,22 +252,29 @@ async def run_once(app: Any) -> Dict[str, Any]:
 
     # 推送健康状态变化到 WebSocket
     try:
+        from core.suppress import suppress
         from core.websocket import emit, get_event_bus
         from core.websocket.channels import DASHBOARD_HEALTH
 
         bus = get_event_bus()
         if bus.is_active:
-            emit(
-                DASHBOARD_HEALTH,
-                "health.updated",
-                {
-                    "services": state.get("services", {}),
-                    "updated_at": state.get("updated_at", ""),
-                },
+            suppress(
+                site="dashboard_health:run_once:websocket_push",
+                exc=None,
+                logger=None,
+                fallback=None,
+                call=lambda: emit(
+                    DASHBOARD_HEALTH,
+                    "health.updated",
+                    {
+                        "services": state.get("services", {}),
+                        "updated_at": state.get("updated_at", ""),
+                    },
+                ),
             )
-    except Exception:
-        # 非阻塞：推送失败不影响业务
-        pass
+    except Exception as e:
+        # 外层异常：导入失败、事件总线未初始化等，静默忽略（WebSocket 推送是非阻塞增强功能）
+        suppress(site="dashboard_health:websocket_outer", exc=e, logger=None, fallback=None)
 
     return state
 

@@ -14,45 +14,62 @@ def wire_hotlist_realtime_push() -> None:
     if not env_bool("WEBSOCKET_ENABLED", True):
         return
 
-    from core.logging.bizlog import biz
+    from core.logging import get_biz_logger
     from core.websocket.channels import HOTLIST_SNAPSHOTS
-    from core.websocket.event_bus import event_bus
+    from core.websocket.event_bus import get_event_bus
 
     from . import store_snapshot_ops
 
+    biz = get_biz_logger(__name__)
+
     def _on_snapshot_change(data: dict) -> None:
         """快照变更回调：推送到 WebSocket 频道。"""
-        if not event_bus.is_active:
-            return
+        try:
+            event_bus = get_event_bus()
+            if not event_bus.is_active:
+                return
 
-        list_key = data.get("list_key", "")
-        status = data.get("status", "unknown")
+            list_key = data.get("list_key", "")
+            status = data.get("status", "unknown")
 
-        # 构造前端需要的快照数据
-        snapshot_data = {
-            "list_key": list_key,
-            "status": status,
-        }
+            # 构造前端需要的快照数据
+            snapshot_data = {
+                "list_key": list_key,
+                "status": status,
+            }
 
-        if status == "success":
-            snapshot_data.update(
-                {
-                    "list_title": data.get("list_title", ""),
-                    "last_success_ts": data.get("last_success_ts", 0.0),
-                    "last_items": data.get("last_items", []),
-                    "last_hash": data.get("last_hash", ""),
-                }
+            if status == "success":
+                snapshot_data.update(
+                    {
+                        "list_title": data.get("list_title", ""),
+                        "last_success_ts": data.get("last_success_ts", 0.0),
+                        "last_items": data.get("last_items", []),
+                        "last_hash": data.get("last_hash", ""),
+                    }
+                )
+            elif status == "error":
+                snapshot_data.update(
+                    {
+                        "last_error_ts": data.get("last_error_ts", 0.0),
+                        "last_error_reason": data.get("last_error_reason", ""),
+                        "last_error_detail": data.get("last_error_detail", ""),
+                    }
+                )
+
+            from core.suppress import suppress
+
+            suppress(
+                site="hotlist:websocket_push",
+                exc=None,
+                logger=None,
+                fallback=None,
+                call=lambda: event_bus.emit(HOTLIST_SNAPSHOTS, "snapshot.updated", {"snapshot": snapshot_data}),
             )
-        elif status == "error":
-            snapshot_data.update(
-                {
-                    "last_error_ts": data.get("last_error_ts", 0.0),
-                    "last_error_reason": data.get("last_error_reason", ""),
-                    "last_error_detail": data.get("last_error_detail", ""),
-                }
-            )
+            biz.detail("Hotlist 快照变更已推送", list_key=list_key, status=status)
+        except Exception as e:
+            # 外层异常：导入失败等，静默忽略（WebSocket 推送是非阻塞增强功能）
+            from core.suppress import suppress
 
-        event_bus.emit(HOTLIST_SNAPSHOTS, "snapshot.updated", {"snapshot": snapshot_data})
-        biz.detail("Hotlist 快照变更已推送", list_key=list_key, status=status)
+            suppress(site="hotlist:websocket_outer", exc=e, logger=None, fallback=None)
 
     store_snapshot_ops.set_on_snapshot_change(_on_snapshot_change)

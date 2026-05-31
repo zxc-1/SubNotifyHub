@@ -32,6 +32,7 @@ def _emit_qr_status(qid: str, state: Dict[str, Any]) -> None:
     if not qid:
         return
     try:
+        from core.suppress import suppress
         from core.websocket import emit, get_event_bus
         from core.websocket.channels import config_cloud115_qr_channel
 
@@ -46,10 +47,18 @@ def _emit_qr_status(qid: str, state: Dict[str, Any]) -> None:
             "cookie": str(state.get("cookie") or ""),
             "updated_at": float(state.get("updated_at") or 0),
         }
-        emit(config_cloud115_qr_channel(qid), "status_change", payload)
-    except Exception:
-        # WebSocket 推送失败不影响业务逻辑，静默忽略
-        pass
+        suppress(
+            site="cloud115:qr_websocket_push",
+            exc=None,
+            logger=None,
+            fallback=None,
+            call=lambda: emit(config_cloud115_qr_channel(qid), "status_change", payload),
+        )
+    except Exception as e:
+        # 外层异常：导入失败、事件总线未初始化等，静默忽略（WebSocket 推送是非阻塞增强功能）
+        from core.suppress import suppress
+
+        suppress(site="cloud115:qr_websocket_outer", exc=e, logger=None, fallback=None)
 
 
 def _cloud115_qr_pack_token(token: Dict[str, Any]) -> str:
@@ -139,6 +148,111 @@ async def _cloud115_qr_write_state_async(key: str, st: Dict[str, Any]) -> None:
     await get_kv_store_async().set_json(_cloud115_qr_dbkey(key), st, ttl_sec=_CLOUD115_QR_TTL_SEC)
 
 
+async def _cloud115_qr_handle_poll_error(key: str, st: Dict[str, Any], e: Exception, qid: str) -> tuple[int, float]:
+    """处理轮询错误，返回 (status, backoff)。"""
+    msg = str(e)
+    s = int(st.get("status") or 0)
+    if "40199002" in msg or "key invalid" in msg:
+        status = -1
+        detail = "二维码已失效，请重新生成"
+    else:
+        detail = f"poll_error: {msg}"
+        status = s if s in (0, 1) else 0
+
+    st.update({"status": int(status), "detail": detail, "updated_at": time.time()})
+    await _cloud115_qr_write_state_async(key, st)
+    _emit_qr_status(qid, st)
+
+    if status in (-1, -2):
+        return status, 0.0
+
+    backoff = min(5.0, max(st.get("backoff", 0.0), 0.5) + 0.5)
+    return status, backoff
+
+
+async def _cloud115_qr_exchange_cookie(key: str, st: Dict[str, Any], uid: str, qid: str, P115Client: Any, check_response: Any) -> None:
+    """交换 cookie（status==2 时调用）。"""
+    try:
+        st2 = await _cloud115_qr_read_state_async(key) or {}
+        app = str(st2.get("app") or "").strip() or "alipaymini"
+        result = await asyncio.wait_for(
+            P115Client.login_qrcode_scan_result(uid, app=app, async_=True),
+            timeout=12.0,
+        )
+        result = check_response(result)
+        cookies = result.get("data", {}).get("cookie") or {}
+        if isinstance(cookies, dict) and cookies:
+            cookie_str = "; ".join([f"{k}={v}" for k, v in cookies.items()])
+            st.update({"status": 2, "cookie": cookie_str, "detail": "", "updated_at": time.time(), "app": app})
+        else:
+            st.update(
+                {
+                    "status": 2,
+                    "cookie": "",
+                    "detail": "扫码已完成，但未获取到 cookie",
+                    "updated_at": time.time(),
+                    "app": app,
+                }
+            )
+    except Exception as e:
+        st2 = await _cloud115_qr_read_state_async(key) or {}
+        app = str(st2.get("app") or "").strip() or "alipaymini"
+        st.update(
+            {
+                "status": 2,
+                "cookie": "",
+                "detail": f"cookie 获取失败：{e}",
+                "updated_at": time.time(),
+                "app": app,
+            }
+        )
+    await _cloud115_qr_write_state_async(key, st)
+    _emit_qr_status(qid, st)
+
+
+async def _cloud115_qr_init_state(key: str, token: Dict[str, Any], uid: str, qid: str) -> None:
+    """初始化二维码状态（如果不存在）。"""
+    st0 = await _cloud115_qr_read_state_async(key)
+    if not st0:
+        st_init = {
+            "ts": time.time(),
+            "uid": uid,
+            "token": token,
+            "status": 0,
+            "detail": "",
+            "cookie": "",
+            "updated_at": time.time(),
+        }
+        await _cloud115_qr_write_state_async(key, st_init)
+        _emit_qr_status(qid, st_init)
+
+
+async def _cloud115_qr_poll_status(key: str, token: Dict[str, Any], qid: str, P115Client: Any, check_response: Any) -> tuple[int, float]:
+    """轮询二维码状态，返回 (status, backoff)。"""
+    st = await _cloud115_qr_read_state_async(key)
+    if not st:
+        return -2, 0.0
+
+    s = int(st.get("status") or 0)
+    if s in (2, -1, -2):
+        return s, 0.0
+
+    try:
+        status_resp = await asyncio.wait_for(
+            P115Client.login_qrcode_scan_status(token, async_=True),
+            timeout=10.0,
+        )
+        status_resp = check_response(status_resp)
+        status = int((status_resp.get("data") or {}).get("status", 0))
+        st.update({"status": int(status), "detail": "", "updated_at": time.time()})
+        await _cloud115_qr_write_state_async(key, st)
+        _emit_qr_status(qid, st)
+        return status, 0.0
+    except Exception as e:
+        status, backoff = await _cloud115_qr_handle_poll_error(key, st, e, qid)
+        return status, backoff
+
+
 async def _cloud115_qr_poller(key: str, token: Dict[str, Any], uid: str, qid: str = "") -> None:
     """Background poller that talks to 115 and updates kv_cache."""
     if key in _CLOUD115_QR_TASKS:
@@ -162,111 +276,24 @@ async def _cloud115_qr_poller(key: str, token: Dict[str, Any], uid: str, qid: st
             _emit_qr_status(qid, st_err)
             return
 
-        st0 = await _cloud115_qr_read_state_async(key)
-        if not st0:
-            st_init = {
-                "ts": time.time(),
-                "uid": uid,
-                "token": token,
-                "status": 0,
-                "detail": "",
-                "cookie": "",
-                "updated_at": time.time(),
-            }
-            await _cloud115_qr_write_state_async(key, st_init)
-            _emit_qr_status(qid, st_init)
+        await _cloud115_qr_init_state(key, token, uid, qid)
 
-        backoff = 0.0
         while True:
             await _cloud115_qr_gc_async()
-            st = await _cloud115_qr_read_state_async(key)
-            if not st:
-                return
-
-            s = int(st.get("status") or 0)
-            if s in (2, -1, -2):
-                return
-
-            try:
-                status_resp = await asyncio.wait_for(
-                    P115Client.login_qrcode_scan_status(token, async_=True),
-                    timeout=10.0,
-                )
-                status_resp = check_response(status_resp)
-                status = int((status_resp.get("data") or {}).get("status", 0))
-            except Exception as e:
-                msg = str(e)
-                if "40199002" in msg or "key invalid" in msg:
-                    status = -1
-                    detail = "二维码已失效，请重新生成"
-                else:
-                    detail = f"poll_error: {msg}"
-                    status = s if s in (0, 1) else 0
-
-                st.update({"status": int(status), "detail": detail, "updated_at": time.time()})
-                await _cloud115_qr_write_state_async(key, st)
-                _emit_qr_status(qid, st)
-
-                if status in (-1, -2):
-                    return
-
-                backoff = min(5.0, max(backoff, 0.5) + 0.5)
-                await asyncio.sleep(backoff)
-                continue
-
-            st.update({"status": int(status), "detail": "", "updated_at": time.time()})
-            await _cloud115_qr_write_state_async(key, st)
-            _emit_qr_status(qid, st)
+            status, backoff = await _cloud115_qr_poll_status(key, token, qid, P115Client, check_response)
 
             if status in (-1, -2):
                 return
-            if status != 2:
-                backoff = 0.0
-                await asyncio.sleep(_CLOUD115_QR_POLL_INTERVAL_SEC)
-                continue
+            if status == 2:
+                st = await _cloud115_qr_read_state_async(key)
+                if st:
+                    await _cloud115_qr_exchange_cookie(key, st, uid, qid, P115Client, check_response)
+                return
 
-            # status==2: exchange cookie
-            try:
-                st2 = await _cloud115_qr_read_state_async(key) or {}
-                app = str(st2.get("app") or "").strip() or "alipaymini"
-                result = await asyncio.wait_for(
-                    P115Client.login_qrcode_scan_result(uid, app=app, async_=True),
-                    timeout=12.0,
-                )
-                result = check_response(result)
-                cookies = result.get("data", {}).get("cookie") or {}
-                if isinstance(cookies, dict) and cookies:
-                    cookie_str = "; ".join([f"{k}={v}" for k, v in cookies.items()])
-                    st.update({"status": 2, "cookie": cookie_str, "detail": "", "updated_at": time.time(), "app": app})
-                    await _cloud115_qr_write_state_async(key, st)
-                    _emit_qr_status(qid, st)
-                else:
-                    st.update(
-                        {
-                            "status": 2,
-                            "cookie": "",
-                            "detail": "扫码已完成，但未获取到 cookie",
-                            "updated_at": time.time(),
-                            "app": app,
-                        }
-                    )
-                    await _cloud115_qr_write_state_async(key, st)
-                    _emit_qr_status(qid, st)
-            except Exception as e:
-                st2 = await _cloud115_qr_read_state_async(key) or {}
-                app = str(st2.get("app") or "").strip() or "alipaymini"
-                st.update(
-                    {
-                        "status": 2,
-                        "cookie": "",
-                        "detail": f"cookie 获取失败：{e}",
-                        "updated_at": time.time(),
-                        "app": app,
-                    }
-                )
-                await _cloud115_qr_write_state_async(key, st)
-                _emit_qr_status(qid, st)
-            return
+            if backoff > 0:
+                await asyncio.sleep(backoff)
+            else:
+                await asyncio.sleep(_CLOUD115_QR_POLL_INTERVAL_SEC)
 
     task = create_task_logged(_run())
     _CLOUD115_QR_TASKS[key] = task

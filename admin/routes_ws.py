@@ -88,10 +88,10 @@ async def _serve(websocket: WebSocket, manager, conn_id: str) -> None:
             # 非法控制消息：忽略本条，不断开连接（容忍前端协议小瑕疵）。
             logger.detail("WebSocket 收到非法控制消息，已忽略 - conn_id=%s", conn_id)
             continue
-        _handle_control(manager, conn_id, msg)
+        await _handle_control(websocket, manager, conn_id, msg)
 
 
-def _handle_control(manager, conn_id: str, msg: WSControlMessage) -> None:
+async def _handle_control(websocket: WebSocket, manager, conn_id: str, msg: WSControlMessage) -> None:
     if msg.type == "pong":
         # 心跳已在 touch 中刷新，无需额外处理。
         return
@@ -103,6 +103,8 @@ def _handle_control(manager, conn_id: str, msg: WSControlMessage) -> None:
             manager.subscribe(conn_id, channel)
         else:
             logger.detail("WebSocket 拒绝订阅未知频道 - conn_id=%s, 频道=%s", conn_id, channel)
+            # 发送错误响应给客户端
+            await websocket.send_json({"type": "error", "error": f"频道 '{channel}' 不在白名单内", "channel": channel})
     elif msg.type == "unsubscribe":
         manager.unsubscribe(conn_id, channel)
 

@@ -2,7 +2,8 @@ from __future__ import annotations
 
 import asyncio
 
-from core.logging import get_biz_logger, suppress
+from core.logging import get_biz_logger
+from core.suppress import suppress
 
 from .poller import run_poll_loop
 

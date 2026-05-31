@@ -96,6 +96,7 @@ export interface TelegramGetMe {
 export interface Cloud115QrStart {
   qid: string | number
   qtoken: string
+  channel?: string
   png_base64?: string
   image?: string
   expire_at?: number

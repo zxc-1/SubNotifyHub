@@ -49,9 +49,8 @@ def is_config_cloud115_qr_channel(channel: str) -> bool:
 
 
 # ---- Dashboard（仪表盘专属事件）----
-# Dashboard 健康状态和最近入库的专属推送频道。
+# Dashboard 健康状态推送频道。
 DASHBOARD_HEALTH = "dashboard.health"
-DASHBOARD_RECENT = "dashboard.recent"
 
 
 def is_subscribable_channel(channel: str) -> bool:
@@ -68,8 +67,6 @@ def is_subscribable_channel(channel: str) -> bool:
         return True
     if channel == DASHBOARD_HEALTH:
         return True
-    if channel == DASHBOARD_RECENT:
-        return True
     if is_dedup_scan_channel(channel) and len(channel) > len(_DEDUP_SCAN_PREFIX):
         # 必须带非空 task_id，``dedup.scan.`` 裸前缀不可订阅。
         return True
@@ -84,7 +81,6 @@ __all__ = [
     "CRAWLER_TASKS",
     "HOTLIST_SNAPSHOTS",
     "DASHBOARD_HEALTH",
-    "DASHBOARD_RECENT",
     "dedup_scan_channel",
     "is_dedup_scan_channel",
     "config_cloud115_qr_channel",
