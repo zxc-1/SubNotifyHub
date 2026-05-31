@@ -6,6 +6,7 @@
 import { computed, onBeforeUnmount, onMounted } from 'vue'
 import { storeToRefs } from 'pinia'
 
+import LocalTopbar from '@/components/LocalTopbar.vue'
 import ServiceRail from './components/ServiceRail.vue'
 import DirtyDock from './components/DirtyDock.vue'
 import EmbyPanel from './components/panels/EmbyPanel.vue'
@@ -23,6 +24,7 @@ import { relativeTime } from './utils'
 
 import '@/styles/shared-base.css'
 import './config.css'
+import './config-local-topbar.css'
 
 const store = useConfigStore()
 const toast = useToast()
@@ -64,6 +66,20 @@ const metricErr = computed(
   () => Object.values(services.value).filter((s) => s?.status === 'err').length,
 )
 const savedLabel = computed(() => (lastSavedAt.value ? relativeTime(lastSavedAt.value) : '从未'))
+
+const SERVICE_LABELS: Record<string, string> = {
+  emby: 'EMBY',
+  tmdb: 'TMDB',
+  webhook: 'WEBHOOK',
+  notifier: 'NOTIFIER',
+  telegram: 'TELEGRAM',
+  cloud115: '115',
+  forward: 'FORWARD',
+  hdhive: 'HDHIVE',
+}
+const activeServiceLabel = computed(
+  () => SERVICE_LABELS[activeService.value as string] ?? String(activeService.value).toUpperCase(),
+)
 
 async function onApply(): Promise<void> {
   if (!isDirty.value || saving.value) return
@@ -132,6 +148,37 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="legacy-page legacy-page-config">
+    <LocalTopbar
+      brand="CONFIG"
+      :context="activeServiceLabel"
+      search-placeholder="搜索字段 / 服务 / 命令"
+      sync-title="点击重新加载"
+      @refresh="store.loadConfig()"
+    >
+      <template #actions>
+        <button
+          type="button"
+          class="config-local-btn"
+          title="导入配置"
+          aria-label="导入配置"
+          @click="importConfig"
+        >
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+          <span>导入</span>
+        </button>
+        <button
+          type="button"
+          class="config-local-btn"
+          title="导出配置"
+          aria-label="导出配置"
+          @click="exportConfig"
+        >
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+          <span>导出</span>
+        </button>
+      </template>
+    </LocalTopbar>
+
     <section class="hub-hero" aria-label="集成总线状态">
       <div class="hub-hero-content">
         <div class="hub-hero-left">
@@ -142,14 +189,6 @@ onBeforeUnmount(() => {
           <div class="hub-hero-title">
             <h1>集成总线</h1>
             <p>统一管理 Emby / TMDB / Telegram / 115 / Forward / HDHive 等服务连接</p>
-          </div>
-          <div class="hub-hero-actions" style="display:flex;gap:6px;margin-left:auto">
-            <button type="button" class="btn btn-ghost btn-sm" title="导入配置" @click="importConfig">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="width:14px;height:14px"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-            </button>
-            <button type="button" class="btn btn-ghost btn-sm" title="导出配置" @click="exportConfig">
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="width:14px;height:14px"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
-            </button>
           </div>
         </div>
 

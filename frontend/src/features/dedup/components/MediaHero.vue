@@ -3,7 +3,9 @@
 // 旧版蓝本：templates/pages/admin_dedup.html .media-hero + static/admin_dedup/src/components/heroStatus.js
 
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { storeToRefs } from 'pinia'
+import LocalTopbar from '@/components/LocalTopbar.vue'
 import { useDedupStore } from '../store'
 import { formatBytes, formatNumber, relativeTime } from '../utils'
 import type { ScanTarget } from '../api'
@@ -12,6 +14,24 @@ import { useToast } from '@/composables/useToast'
 const store = useDedupStore()
 const { kpi, scan } = storeToRefs(store)
 const toast = useToast()
+const route = useRoute()
+const router = useRouter()
+
+const brandContext = computed(() => {
+  if (route.path.startsWith('/admin/dedup/monitor')) return 'MONITOR'
+  if (route.path.startsWith('/admin/dedup/settings')) return 'SETTINGS'
+  if (route.path.startsWith('/admin/rapid')) return 'RAPID'
+  return 'DUPLICATES'
+})
+
+function refreshDedup(): void {
+  void store.loadGroups()
+}
+
+function gotoSettings(): void {
+  if (route.path.startsWith('/admin/dedup/settings')) return
+  void router.push('/admin/dedup/settings')
+}
 
 const TARGETS: Array<{ id: ScanTarget; label: string }> = [
   { id: '115', label: '115 网盘' },
@@ -66,6 +86,29 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
+  <LocalTopbar
+    brand="MEDIA"
+    :context="brandContext"
+    search-placeholder="搜索 / 跳转 / 命令"
+    sync-title="点击刷新数据"
+    @refresh="refreshDedup"
+  >
+    <template #actions>
+      <button
+        type="button"
+        class="local-icon-btn"
+        title="设置"
+        aria-label="设置"
+        @click="gotoSettings"
+      >
+        <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true">
+          <circle cx="12" cy="12" r="3" />
+          <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 8 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H2a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 3.6 8a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H8a1.65 1.65 0 0 0 1-1.51V2a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V8a1.65 1.65 0 0 0 1.51 1H22a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+        </svg>
+      </button>
+    </template>
+  </LocalTopbar>
+
   <section class="media-hero" aria-label="媒体管理状态">
     <div class="hero-left">
       <div v-show="running" class="live-indicator" id="heroLive">

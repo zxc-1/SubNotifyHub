@@ -6,6 +6,7 @@
 import { computed, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { storeToRefs } from 'pinia'
+import LocalTopbar from '@/components/LocalTopbar.vue'
 import { useHotlistStore } from '../store'
 import AddSubModal from './AddSubModal.vue'
 import type { AddSubscriptionInput } from '../api'
@@ -104,10 +105,40 @@ function gotoTab(tab: TabDef): void {
   if (isActive(tab)) return
   void router.push(tab.to)
 }
+
+const brandContext = computed(() => {
+  if (route.path.startsWith('/admin/hotlist/builtins')) return 'BUILTINS'
+  if (route.path.startsWith('/admin/hotlist/defaults')) return 'DEFAULTS'
+  return 'MY-SUBS'
+})
+
+function refreshList(): void {
+  void store.loadList()
+}
 </script>
 
 <template>
   <div class="legacy-page legacy-page-hotlist">
+    <LocalTopbar
+      brand="HOTLIST"
+      :context="brandContext"
+      search-placeholder="搜索订阅 / 命令"
+      sync-title="点击刷新订阅数据"
+      @refresh="refreshList"
+    >
+      <template #actions>
+        <button
+          type="button"
+          class="btn btn-primary btn-sm"
+          aria-label="添加订阅"
+          @click="store.openAddModal()"
+        >
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="width:14px;height:14px"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+          <span class="btn-label">添加订阅</span>
+        </button>
+      </template>
+    </LocalTopbar>
+
     <section class="hl-hero" aria-label="订阅状态概览">
       <div class="hl-hero-bg" aria-hidden="true"></div>
       <div class="hl-hero-left">
@@ -129,15 +160,6 @@ function gotoTab(tab: TabDef): void {
         </div>
       </div>
       <div class="hl-hero-right">
-        <button
-          type="button"
-          class="btn btn-primary btn-sm"
-          style="margin-bottom: 8px"
-          @click="store.openAddModal()"
-        >
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="width:14px;height:14px;margin-right:4px"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
-          添加订阅
-        </button>
         <div class="seg" role="group" aria-label="时间范围">
           <button
             type="button"
