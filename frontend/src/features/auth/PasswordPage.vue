@@ -1,13 +1,13 @@
 <script setup lang="ts">
-import { ref, computed } from 'vue'
+import { ref, computed, nextTick } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useToast } from '@/composables/useToast'
 import Icon from '@/components/Icon.vue'
-import GlassIntro from './components/GlassIntro.vue'
+import CinematicIntro from './components/CinematicIntro.vue'
 import PwdStrength from './components/PwdStrength.vue'
 import { useAuthApi } from './api'
 import { useAuthStore } from '@/stores/auth'
-import './modern.css'
+import './cinematic.css'
 
 const route = useRoute()
 const router = useRouter()
@@ -23,8 +23,28 @@ const newPw2 = ref('')
 const showPw = ref(false)
 const submitting = ref(false)
 const errorMsg = ref('')
+const errorShake = ref(false)
+const curPwRef = ref<HTMLInputElement | null>(null)
+const newPwRef = ref<HTMLInputElement | null>(null)
 
 const userName = computed(() => auth.user?.name ?? '管理员')
+
+function onIntroReady(): void {
+  void nextTick(() => {
+    const active = document.activeElement
+    if (active instanceof HTMLElement && active !== document.body && active !== document.documentElement) return
+    if (mustChange.value) newPwRef.value?.focus()
+    else curPwRef.value?.focus()
+  })
+}
+
+function triggerShake(): void {
+  errorShake.value = false
+  void nextTick(() => {
+    errorShake.value = true
+    window.setTimeout(() => { errorShake.value = false }, 500)
+  })
+}
 
 async function onSubmit(): Promise<void> {
   if (submitting.value) return
@@ -33,18 +53,9 @@ async function onSubmit(): Promise<void> {
   const np2 = newPw2.value.trim()
   const cur = currentPw.value.trim()
 
-  if (np.length < 8) {
-    errorMsg.value = '新密码至少 8 位'
-    return
-  }
-  if (np !== np2) {
-    errorMsg.value = '两次输入的新密码不一致'
-    return
-  }
-  if (!mustChange.value && !cur) {
-    errorMsg.value = '请输入当前密码'
-    return
-  }
+  if (np.length < 8) { errorMsg.value = '新密码至少 8 位'; triggerShake(); return }
+  if (np !== np2) { errorMsg.value = '两次输入的新密码不一致'; triggerShake(); return }
+  if (!mustChange.value && !cur) { errorMsg.value = '请输入当前密码'; triggerShake(); return }
 
   submitting.value = true
   try {
@@ -60,6 +71,7 @@ async function onSubmit(): Promise<void> {
     else if (msg === 'CURRENT_PASSWORD_REQUIRED') errorMsg.value = '当前密码不能为空'
     else if (msg === 'CURRENT_PASSWORD_INVALID') errorMsg.value = '当前密码错误'
     else errorMsg.value = msg
+    triggerShake()
   } finally {
     submitting.value = false
   }
@@ -67,119 +79,104 @@ async function onSubmit(): Promise<void> {
 </script>
 
 <template>
-  <GlassIntro />
-  <div class="modern-auth-wrap">
-    <!-- 左侧：3D 网格 + 动态光效 -->
-    <div class="modern-left">
-      <div class="modern-grid-bg"></div>
-      <div class="modern-glow modern-glow-1"></div>
-      <div class="modern-glow modern-glow-2"></div>
+  <CinematicIntro
+    variant="password"
+    :title="mustChange ? 'CLASSIFIED' : 'SECURE CHANNEL'"
+    subtitle="RESET CREDENTIALS · 安全通道"
+    @ready="onIntroReady"
+  >
+    <section
+      class="cm-card"
+      :class="{ 'is-entered': true, 'is-error': errorShake }"
+      data-variant="password"
+      role="dialog"
+      aria-label="修改密码"
+    >
+      <header class="cm-card__head">
+        <img class="cm-card__logo" src="/static/img/icon.png" alt="SubNotifyHub" width="56" height="56" />
+        <p class="cm-card__wordmark">SECURE CHANNEL · 安全通道</p>
+        <h1 class="cm-card__title">{{ mustChange ? '设置新密码' : '修改密码' }}</h1>
+        <p class="cm-card__desc">
+          {{ mustChange ? '首次登录需设置新密码' : `当前用户：${userName}` }}
+        </p>
+      </header>
 
-      <div class="modern-particles">
-        <div
-          v-for="i in 30"
-          :key="i"
-          class="modern-particle"
-          :style="{
-            left: Math.random() * 100 + '%',
-            animationDelay: Math.random() * 15 + 's',
-            animationDuration: (15 + Math.random() * 10) + 's'
-          }"
-        ></div>
-      </div>
+      <p v-if="errorMsg" class="cm-alert" role="alert">{{ errorMsg }}</p>
 
-      <div class="modern-brand">
-        <img
-          class="modern-brand-logo"
-          :src="'/static/img/icon.png'"
-          alt="SubNotifyHub"
-        />
-        <h1 class="modern-brand-title">SubNotifyHub</h1>
-        <p class="modern-brand-subtitle">Your Media Hub</p>
-      </div>
-    </div>
-
-    <!-- 右侧：表单区 -->
-    <div class="modern-right">
-      <div class="modern-form-container" role="dialog" aria-label="修改密码">
-        <header class="modern-form-header">
-          <h2 class="modern-form-title">{{ mustChange ? '设置新密码' : '修改密码' }}</h2>
-          <p class="modern-form-desc">
-            {{ mustChange ? '首次登录需要设置新密码' : `当前用户：${userName}` }}
-          </p>
-        </header>
-
-        <p v-if="errorMsg" class="modern-alert">{{ errorMsg }}</p>
-
-        <form class="modern-form" @submit.prevent="onSubmit">
-          <div v-if="!mustChange" class="modern-field">
-            <label class="modern-label">当前密码</label>
-            <div class="modern-pw-wrap">
-              <input
-                v-model="currentPw"
-                :type="showPw ? 'text' : 'password'"
-                class="modern-input"
-                autocomplete="current-password"
-                placeholder="请输入当前密码"
-              />
-              <button
-                type="button"
-                class="modern-pw-eye"
-                :aria-label="showPw ? '隐藏密码' : '显示密码'"
-                @click="showPw = !showPw"
-              >
-                <Icon :name="showPw ? 'eye-off' : 'eye'" :size="20" />
-              </button>
-            </div>
-          </div>
-
-          <div class="modern-field">
-            <label class="modern-label">新密码</label>
-            <div class="modern-pw-wrap">
-              <input
-                v-model="newPw"
-                :type="showPw ? 'text' : 'password'"
-                class="modern-input"
-                autocomplete="new-password"
-                placeholder="至少 8 位"
-              />
-              <button
-                type="button"
-                class="modern-pw-eye"
-                :aria-label="showPw ? '隐藏密码' : '显示密码'"
-                @click="showPw = !showPw"
-              >
-                <Icon :name="showPw ? 'eye-off' : 'eye'" :size="20" />
-              </button>
-            </div>
-            <PwdStrength :password="newPw" style="margin-top: 12px" />
-          </div>
-
-          <div class="modern-field">
-            <label class="modern-label">确认新密码</label>
+      <form class="cm-form" @submit.prevent="onSubmit" novalidate>
+        <div v-if="!mustChange" class="cm-field">
+          <label class="cm-label" for="cm-pw-cur">当前密码</label>
+          <div class="cm-input-wrap">
             <input
+              id="cm-pw-cur"
+              ref="curPwRef"
+              v-model="currentPw"
+              :type="showPw ? 'text' : 'password'"
+              class="cm-input has-eye"
+              autocomplete="current-password"
+              placeholder="请输入当前密码"
+              :disabled="submitting"
+            />
+            <button
+              type="button"
+              class="cm-eye"
+              :aria-label="showPw ? '隐藏密码' : '显示密码'"
+              @click="showPw = !showPw"
+            >
+              <Icon :name="showPw ? 'eye-off' : 'eye'" :size="18" />
+            </button>
+          </div>
+        </div>
+
+        <div class="cm-field">
+          <label class="cm-label" for="cm-pw-new">新密码</label>
+          <div class="cm-input-wrap">
+            <input
+              id="cm-pw-new"
+              ref="newPwRef"
+              v-model="newPw"
+              :type="showPw ? 'text' : 'password'"
+              class="cm-input has-eye"
+              autocomplete="new-password"
+              placeholder="至少 8 位"
+              :disabled="submitting"
+            />
+            <button
+              type="button"
+              class="cm-eye"
+              :aria-label="showPw ? '隐藏密码' : '显示密码'"
+              @click="showPw = !showPw"
+            >
+              <Icon :name="showPw ? 'eye-off' : 'eye'" :size="18" />
+            </button>
+          </div>
+          <PwdStrength :password="newPw" style="margin-top: 10px" />
+        </div>
+
+        <div class="cm-field">
+          <label class="cm-label" for="cm-pw-confirm">确认新密码</label>
+          <div class="cm-input-wrap">
+            <input
+              id="cm-pw-confirm"
               v-model="newPw2"
               :type="showPw ? 'text' : 'password'"
-              class="modern-input"
+              class="cm-input"
               autocomplete="new-password"
               placeholder="再次输入新密码"
+              :disabled="submitting"
               @keydown.enter.prevent="onSubmit"
             />
           </div>
-
-          <button type="submit" class="modern-btn" :disabled="submitting">
-            {{ submitting ? '提交中…' : '确认修改' }}
-          </button>
-
-          <div v-if="!mustChange" style="text-align: center; margin-top: 16px">
-            <RouterLink class="modern-link" to="/login">返回登录</RouterLink>
-          </div>
-        </form>
-
-        <div class="modern-hint">
-          <div>密码要求：至少 8 位，建议包含字母、数字和特殊字符</div>
         </div>
-      </div>
-    </div>
-  </div>
+
+        <button type="submit" class="cm-btn" :disabled="submitting">
+          {{ submitting ? '提交中…' : '确认修改' }}
+        </button>
+
+        <RouterLink v-if="!mustChange" class="cm-link" to="/login">← 返回登录</RouterLink>
+      </form>
+
+      <p class="cm-hint">至少 8 位，建议混合<b>字母</b>、<b>数字</b>与<b>符号</b></p>
+    </section>
+  </CinematicIntro>
 </template>
