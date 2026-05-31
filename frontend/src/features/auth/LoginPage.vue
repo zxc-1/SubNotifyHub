@@ -137,7 +137,7 @@ async function onSubmit(): Promise<void> {
           {{ submitting ? '登录中…' : '登录' }}
         </button>
 
-        <RouterLink class="cm-link" to="/password">忘记 / 重置密码</RouterLink>
+        <RouterLink class="cm-link" to="/password">忘记/重置密码</RouterLink>
       </form>
 
       <p class="cm-hint">
