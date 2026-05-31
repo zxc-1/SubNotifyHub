@@ -33,6 +33,26 @@ CRAWLER_TASKS = "crawler.tasks"
 # 所有热榜快照的更新都推到这一个频道，前端按 list_key 匹配更新。
 HOTLIST_SNAPSHOTS = "hotlist.snapshots"
 
+# ---- Config（115 二维码登录）----
+# 每个二维码登录会话有独立频道，前端订阅自己的 qid 频道接收状态变化。
+_CONFIG_CLOUD115_QR_PREFIX = "config.cloud115.qr."
+
+
+def config_cloud115_qr_channel(qid: str) -> str:
+    """构造 115 二维码登录频道：``config.cloud115.qr.<qid>``。"""
+    return f"{_CONFIG_CLOUD115_QR_PREFIX}{qid}"
+
+
+def is_config_cloud115_qr_channel(channel: str) -> bool:
+    """判断频道是否为 115 二维码登录频道。"""
+    return channel.startswith(_CONFIG_CLOUD115_QR_PREFIX)
+
+
+# ---- Dashboard（仪表盘专属事件）----
+# Dashboard 健康状态和最近入库的专属推送频道。
+DASHBOARD_HEALTH = "dashboard.health"
+DASHBOARD_RECENT = "dashboard.recent"
+
 
 def is_subscribable_channel(channel: str) -> bool:
     """判断频道是否在允许订阅的白名单内。
@@ -46,10 +66,28 @@ def is_subscribable_channel(channel: str) -> bool:
         return True
     if channel == HOTLIST_SNAPSHOTS:
         return True
+    if channel == DASHBOARD_HEALTH:
+        return True
+    if channel == DASHBOARD_RECENT:
+        return True
     if is_dedup_scan_channel(channel) and len(channel) > len(_DEDUP_SCAN_PREFIX):
         # 必须带非空 task_id，``dedup.scan.`` 裸前缀不可订阅。
+        return True
+    if is_config_cloud115_qr_channel(channel) and len(channel) > len(_CONFIG_CLOUD115_QR_PREFIX):
+        # 必须带非空 qid，``config.cloud115.qr.`` 裸前缀不可订阅。
         return True
     return False
 
 
-__all__ = ["RAPID_TASKS", "CRAWLER_TASKS", "HOTLIST_SNAPSHOTS", "dedup_scan_channel", "is_dedup_scan_channel", "is_subscribable_channel"]
+__all__ = [
+    "RAPID_TASKS",
+    "CRAWLER_TASKS",
+    "HOTLIST_SNAPSHOTS",
+    "DASHBOARD_HEALTH",
+    "DASHBOARD_RECENT",
+    "dedup_scan_channel",
+    "is_dedup_scan_channel",
+    "config_cloud115_qr_channel",
+    "is_config_cloud115_qr_channel",
+    "is_subscribable_channel",
+]

@@ -4,6 +4,7 @@
 
 import { onBeforeUnmount, ref, watch } from 'vue'
 import { useToast } from '@/composables/useToast'
+import { useWebSocket } from '@/composables/useWebSocket'
 import FieldInput from '../FieldInput.vue'
 import FieldSecret from '../FieldSecret.vue'
 import FieldList from '../FieldList.vue'
@@ -15,6 +16,7 @@ import { isPhantom } from '../../utils'
 
 const store = useConfigStore()
 const toast = useToast()
+const ws = useWebSocket()
 
 const CLOUD_ICON = `<svg width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 10h-1.26A8 8 0 1 0 9 20h9a5 5 0 0 0 0-10z"/></svg>`
 const QR_ICON = `<svg width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><line x1="14" y1="14" x2="14" y2="21"/><line x1="18" y1="14" x2="21" y2="14"/><line x1="14" y1="18" x2="18" y2="18"/><line x1="18" y1="18" x2="18" y2="21"/></svg>`
@@ -81,12 +83,10 @@ async function openQrLogin(): Promise<void> {
   const app = String(store.current.cloud115_qr_app ?? 'alipaymini').trim() || 'alipaymini'
 
   let qid = ''
-  let qtoken = ''
   try {
     const data = await store.api.cloud115.startQr(app)
     if (qrAborted || session !== qrSessionId) return
     qid = String(data.qid ?? '')
-    qtoken = String(data.qtoken ?? '')
     if (data.png_base64) qrImage.value = 'data:image/png;base64,' + String(data.png_base64)
     else if (data.image) qrImage.value = String(data.image)
     qrStatus.value = '请使用 115 App 扫码（二维码有效期较短，请尽快完成）'
@@ -98,51 +98,58 @@ async function openQrLogin(): Promise<void> {
     return
   }
 
-  const startedAt = Date.now()
-  const maxMs = 2 * 60 * 1000
-  while (Date.now() - startedAt < maxMs) {
-    if (qrAborted || session !== qrSessionId || !qrOpen.value) return
-    await new Promise((r) => setTimeout(r, 1500))
-    if (qrAborted || session !== qrSessionId || !qrOpen.value) return
-    try {
-      const env = await store.api.cloud115.pollQrRaw(qid, qtoken)
-      if (qrAborted || session !== qrSessionId || !qrOpen.value) return
-      const success = !!env?.success
-      const data =
-        success
-          ? env?.data ?? {}
-          : (env?.error?.details?.payload ?? {})
-      const st = Number((data as { status?: number | string }).status ?? 0)
-      const detail = String((data as { detail?: string }).detail ?? '')
-      const cookie = String((data as { cookie?: string }).cookie ?? '')
+  if (!qid) {
+    qrStatus.value = '生成二维码失败：未获取到 qid'
+    toast.error('扫码登录失败：未获取到 qid')
+    return
+  }
 
-      if (!success && st === 2) {
-        const reason = env?.error?.message ?? detail ?? 'unknown'
-        qrStatus.value = `扫码完成，但未拿到 Cookie：${reason}`
-        toast.error('扫码完成但未获取到 Cookie')
-        return
-      }
-      if (st === 2 && cookie) {
-        store.setField('cloud115_cookie', cookie)
-        qrStatus.value = '扫码成功，Cookie 已自动填入（请点击保存）'
-        toast.success('扫码成功，Cookie 已填入')
-        qrOpen.value = false
-        return
-      }
-      if (st === -1 || st === -2) {
-        qrStatus.value = `扫码失败：${detail || '已过期/已取消'}`
-        toast.error(`扫码失败：${detail || '已过期/已取消'}`)
-        return
-      }
-      qrStatus.value = detail || '等待扫码…'
-    } catch (err) {
-      if (qrAborted || session !== qrSessionId || !qrOpen.value) return
-      console.warn('cloud115 qr poll', err)
+  // 订阅 WebSocket 频道接收实时状态
+  const channel = `config.cloud115.qr.${qid}`
+  const unsubscribe = ws.subscribe(channel, (event) => {
+    if (qrAborted || session !== qrSessionId || !qrOpen.value) return
+
+    const payload = event?.data ?? {}
+    const st = Number(payload.status ?? 0)
+    const detail = String(payload.detail ?? '')
+    const cookie = String(payload.cookie ?? '')
+
+    if (st === 2 && cookie) {
+      store.setField('cloud115_cookie', cookie)
+      qrStatus.value = '扫码成功，Cookie 已自动填入（请点击保存）'
+      toast.success('扫码成功，Cookie 已填入')
+      qrOpen.value = false
+    } else if (st === 2 && !cookie) {
+      qrStatus.value = `扫码完成，但未拿到 Cookie：${detail || 'unknown'}`
+      toast.error('扫码完成但未获取到 Cookie')
+    } else if (st === -1 || st === -2) {
+      qrStatus.value = `扫码失败：${detail || '已过期/已取消'}`
+      toast.error(`扫码失败：${detail || '已过期/已取消'}`)
+    } else if (detail) {
+      qrStatus.value = detail
     }
+  })
+
+  // 清理函数：关闭时取消订阅
+  const cleanup = () => {
+    if (unsubscribe) unsubscribe()
   }
-  if (!qrAborted && session === qrSessionId) {
-    qrStatus.value = '扫码超时，请关闭后重试'
-  }
+
+  // 监听关闭事件
+  const stopWatch = watch(qrOpen, (open) => {
+    if (!open && session === qrSessionId) {
+      cleanup()
+      stopWatch()
+    }
+  })
+
+  // 超时保护（2 分钟）
+  setTimeout(() => {
+    if (!qrAborted && session === qrSessionId && qrOpen.value) {
+      qrStatus.value = '扫码超时，请关闭后重试'
+      cleanup()
+    }
+  }, 2 * 60 * 1000)
 }
 
 void isPhantom // suppress unused

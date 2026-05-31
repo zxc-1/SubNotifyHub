@@ -27,6 +27,31 @@ _CLOUD115_QR_POLL_INTERVAL_SEC = 2.0
 _CLOUD115_QR_TASKS: Dict[str, "asyncio.Task[None]"] = {}
 
 
+def _emit_qr_status(qid: str, state: Dict[str, Any]) -> None:
+    """通过 WebSocket 推送二维码状态变更（非阻塞，失败静默）。"""
+    if not qid:
+        return
+    try:
+        from core.websocket import emit, get_event_bus
+        from core.websocket.channels import config_cloud115_qr_channel
+
+        bus = get_event_bus()
+        if not bus.is_active:
+            return
+
+        # 只推送前端需要的字段，避免泄露内部 token
+        payload = {
+            "status": int(state.get("status") or 0),
+            "detail": str(state.get("detail") or ""),
+            "cookie": str(state.get("cookie") or ""),
+            "updated_at": float(state.get("updated_at") or 0),
+        }
+        emit(config_cloud115_qr_channel(qid), "status_change", payload)
+    except Exception:
+        # WebSocket 推送失败不影响业务逻辑，静默忽略
+        pass
+
+
 def _cloud115_qr_pack_token(token: Dict[str, Any]) -> str:
     """Pack 115 qrcode token (uid/time/sign) to an urlsafe string."""
     try:
@@ -114,7 +139,7 @@ async def _cloud115_qr_write_state_async(key: str, st: Dict[str, Any]) -> None:
     await get_kv_store_async().set_json(_cloud115_qr_dbkey(key), st, ttl_sec=_CLOUD115_QR_TTL_SEC)
 
 
-async def _cloud115_qr_poller(key: str, token: Dict[str, Any], uid: str) -> None:
+async def _cloud115_qr_poller(key: str, token: Dict[str, Any], uid: str, qid: str = "") -> None:
     """Background poller that talks to 115 and updates kv_cache."""
     if key in _CLOUD115_QR_TASKS:
         return
@@ -124,34 +149,32 @@ async def _cloud115_qr_poller(key: str, token: Dict[str, Any], uid: str) -> None
         try:
             from p115client import P115Client, check_response  # type: ignore
         except Exception as e:
-            await _cloud115_qr_write_state_async(
-                key,
-                {
-                    "ts": time.time(),
-                    "uid": uid,
-                    "token": token,
-                    "status": -1,
-                    "detail": f"p115client 导入失败：{e!r}",
-                    "cookie": "",
-                    "updated_at": time.time(),
-                },
-            )
+            st_err = {
+                "ts": time.time(),
+                "uid": uid,
+                "token": token,
+                "status": -1,
+                "detail": f"p115client 导入失败：{e!r}",
+                "cookie": "",
+                "updated_at": time.time(),
+            }
+            await _cloud115_qr_write_state_async(key, st_err)
+            _emit_qr_status(qid, st_err)
             return
 
         st0 = await _cloud115_qr_read_state_async(key)
         if not st0:
-            await _cloud115_qr_write_state_async(
-                key,
-                {
-                    "ts": time.time(),
-                    "uid": uid,
-                    "token": token,
-                    "status": 0,
-                    "detail": "",
-                    "cookie": "",
-                    "updated_at": time.time(),
-                },
-            )
+            st_init = {
+                "ts": time.time(),
+                "uid": uid,
+                "token": token,
+                "status": 0,
+                "detail": "",
+                "cookie": "",
+                "updated_at": time.time(),
+            }
+            await _cloud115_qr_write_state_async(key, st_init)
+            _emit_qr_status(qid, st_init)
 
         backoff = 0.0
         while True:
@@ -182,6 +205,7 @@ async def _cloud115_qr_poller(key: str, token: Dict[str, Any], uid: str) -> None
 
                 st.update({"status": int(status), "detail": detail, "updated_at": time.time()})
                 await _cloud115_qr_write_state_async(key, st)
+                _emit_qr_status(qid, st)
 
                 if status in (-1, -2):
                     return
@@ -192,6 +216,7 @@ async def _cloud115_qr_poller(key: str, token: Dict[str, Any], uid: str) -> None
 
             st.update({"status": int(status), "detail": "", "updated_at": time.time()})
             await _cloud115_qr_write_state_async(key, st)
+            _emit_qr_status(qid, st)
 
             if status in (-1, -2):
                 return
@@ -214,6 +239,7 @@ async def _cloud115_qr_poller(key: str, token: Dict[str, Any], uid: str) -> None
                     cookie_str = "; ".join([f"{k}={v}" for k, v in cookies.items()])
                     st.update({"status": 2, "cookie": cookie_str, "detail": "", "updated_at": time.time(), "app": app})
                     await _cloud115_qr_write_state_async(key, st)
+                    _emit_qr_status(qid, st)
                 else:
                     st.update(
                         {
@@ -225,6 +251,7 @@ async def _cloud115_qr_poller(key: str, token: Dict[str, Any], uid: str) -> None
                         }
                     )
                     await _cloud115_qr_write_state_async(key, st)
+                    _emit_qr_status(qid, st)
             except Exception as e:
                 st2 = await _cloud115_qr_read_state_async(key) or {}
                 app = str(st2.get("app") or "").strip() or "alipaymini"
@@ -238,6 +265,7 @@ async def _cloud115_qr_poller(key: str, token: Dict[str, Any], uid: str) -> None
                     }
                 )
                 await _cloud115_qr_write_state_async(key, st)
+                _emit_qr_status(qid, st)
             return
 
     task = create_task_logged(_run())
@@ -248,14 +276,14 @@ async def _cloud115_qr_poller(key: str, token: Dict[str, Any], uid: str) -> None
         _CLOUD115_QR_TASKS.pop(key, None)
 
 
-def _cloud115_qr_ensure_poller(key: str, token: Dict[str, Any], uid: str) -> None:
+def _cloud115_qr_ensure_poller(key: str, token: Dict[str, Any], uid: str, qid: str = "") -> None:
     try:
         if key in _CLOUD115_QR_TASKS and not _CLOUD115_QR_TASKS[key].done():
             return
     except (RuntimeError, KeyError):
         biz.warn_once("⚠️ 非关键异常已忽略：检查轮询任务状态失败（已忽略）。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。", exc_info=True)
     try:
-        create_task_logged(_cloud115_qr_poller(key, token, uid), name="cloud115_qr_poller", log=biz)
+        create_task_logged(_cloud115_qr_poller(key, token, uid, qid), name="cloud115_qr_poller", log=biz)
     except RuntimeError:
         biz.warn_once(
             "⚠️ 非关键异常已忽略：创建轮询任务失败 - 事件循环未运行（已忽略）。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。", exc_info=True
@@ -411,12 +439,15 @@ async def qrcode_start(payload: Dict[str, Any] | None) -> Dict[str, Any]:
                 "updated_at": time.time(),
             },
         )
-        _cloud115_qr_ensure_poller(key, token, uid)
+        _cloud115_qr_ensure_poller(key, token, uid, qid)
+
+        from core.websocket.channels import config_cloud115_qr_channel
 
         return {
             "ok": True,
             "qid": qid,
             "qtoken": qtoken,
+            "channel": config_cloud115_qr_channel(qid),
             "app": selected_app,
             "allowed_apps": allowed_apps(),
             "png_base64": base64.b64encode(png).decode("ascii"),
@@ -462,7 +493,7 @@ async def qrcode_poll(qid: str = "", qtoken: str = "") -> Dict[str, Any]:
         )
         st = await _cloud115_qr_read_state_async(key)
 
-    _cloud115_qr_ensure_poller(key, token, uid)
+    _cloud115_qr_ensure_poller(key, token, uid, qid)
 
     status_i = int(st.get("status") or 0)
     detail = str(st.get("detail") or "").strip()

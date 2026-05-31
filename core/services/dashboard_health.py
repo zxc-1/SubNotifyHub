@@ -249,6 +249,26 @@ async def run_once(app: Any) -> Dict[str, Any]:
             reason="state_store_failed",
         )
         pass
+
+    # 推送健康状态变化到 WebSocket
+    try:
+        from core.websocket import emit, get_event_bus
+        from core.websocket.channels import DASHBOARD_HEALTH
+
+        bus = get_event_bus()
+        if bus.is_active:
+            emit(
+                DASHBOARD_HEALTH,
+                "health.updated",
+                {
+                    "services": state.get("services", {}),
+                    "updated_at": state.get("updated_at", ""),
+                },
+            )
+    except Exception:
+        # 非阻塞：推送失败不影响业务
+        pass
+
     return state
 
 

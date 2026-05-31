@@ -9,7 +9,7 @@ from __future__ import annotations
 
 def wire_hotlist_realtime_push() -> None:
     """为 Hotlist store 注入 WebSocket 实时推送回调。"""
-    from settings.core import env_bool
+    from core.env_utils import env_bool
 
     if not env_bool("WEBSOCKET_ENABLED", True):
         return
@@ -52,7 +52,7 @@ def wire_hotlist_realtime_push() -> None:
                 }
             )
 
-        event_bus.emit(HOTLIST_SNAPSHOTS, {"snapshot": snapshot_data})
+        event_bus.emit(HOTLIST_SNAPSHOTS, "snapshot.updated", {"snapshot": snapshot_data})
         biz.detail("Hotlist 快照变更已推送", list_key=list_key, status=status)
 
     store_snapshot_ops.set_on_snapshot_change(_on_snapshot_change)
