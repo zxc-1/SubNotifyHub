@@ -180,11 +180,9 @@ async function onSave(): Promise<void> {
       name,
       sources: form.value.sources,
       sections_by_source: form.value.sections_by_source,
-      sections: Object.values(form.value.sections_by_source).flat(),
       keywords: form.value.keywords.slice(),
       page_limit: form.value.page_limit,
       freq: form.value.freq,
-      enabled: props.task?.enabled ?? true,
     } as unknown as Task
     const r = await store.upsertTask(payload)
     if (r.ok) {

@@ -28,12 +28,10 @@ interface SectionState<T> {
   error: string | null
   /** 数据时间戳（来自后端 envelope.timestamp 或本次完成时间） */
   ts: number | null
-  partial: boolean
-  degraded: string[]
 }
 
 function emptySection<T>(): SectionState<T> {
-  return { data: null, loading: false, error: null, ts: null, partial: false, degraded: [] }
+  return { data: null, loading: false, error: null, ts: null }
 }
 
 function isAbort(err: unknown): boolean {
@@ -64,18 +62,6 @@ export const useDashboardStore = defineStore('dashboard', () => {
   let _wsOffHotlist: (() => void) | null = null
   let _wsOffHealth: (() => void) | null = null
 
-  const anyDegraded = computed(() => {
-    const all = [
-      ...stats.value.degraded,
-      ...services.value.degraded,
-      ...hotlist.value.degraded,
-      ...recent.value.degraded,
-      ...chart.value.degraded,
-      ...home.value.degraded,
-    ]
-    return Array.from(new Set(all))
-  })
-
   const isAnyLoading = computed(
     () =>
       stats.value.loading ||
@@ -90,8 +76,6 @@ export const useDashboardStore = defineStore('dashboard', () => {
     section: { value: SectionState<T> },
     loader: () => Promise<{
       data: T
-      partial: boolean
-      degraded: string[]
       timestamp: string | null
     }>,
   ): Promise<void> {
@@ -103,8 +87,6 @@ export const useDashboardStore = defineStore('dashboard', () => {
         loading: false,
         error: null,
         ts: r.timestamp ? Date.parse(r.timestamp) || Date.now() : Date.now(),
-        partial: r.partial,
-        degraded: r.degraded,
       }
     } catch (err) {
       if (isAbort(err)) {
@@ -234,7 +216,6 @@ export const useDashboardStore = defineStore('dashboard', () => {
     chart,
     home,
     chartRange,
-    anyDegraded,
     isAnyLoading,
     loadAll,
     refreshStats,

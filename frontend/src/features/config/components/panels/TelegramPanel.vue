@@ -35,14 +35,9 @@ async function onTest(): Promise<void> {
   try {
     const data = (await store.api.tests.telegram({ token: usable })) as {
       username?: string
-      bot?: { username?: string }
     }
     const ms = performance.now() - t0
-    const uname = data?.username
-      ? `@${data.username}`
-      : data?.bot?.username
-        ? `@${data.bot.username}`
-        : '在线'
+    const uname = data?.username ? `@${data.username}` : '在线'
     store.setServiceState('telegram', { status: 'ok', latency_ms: ms, message: uname })
     toast.success(`Telegram 连接成功 · ${uname}`)
   } catch (err) {
