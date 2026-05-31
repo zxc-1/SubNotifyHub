@@ -6,6 +6,7 @@ import { computed, onMounted } from 'vue'
 import { storeToRefs } from 'pinia'
 import { useToast } from '@/composables/useToast'
 import { useConfirm } from '@/composables/useConfirm'
+import { useVirtualList } from '@/composables/useVirtualList'
 import { useDedupStore } from '../store'
 import type { PendingItem } from '../api'
 import { formatBytes, formatDateTime, formatNumber } from '../utils'
@@ -29,6 +30,18 @@ const totalPages = computed(() =>
 const allSelected = computed(() => {
   const items = settings.value.pending.items
   return items.length > 0 && items.every((it) => settings.value.pendingSelected.has(it.item_id))
+})
+const {
+  containerRef: virtualPendingContainerRef,
+  containerStyle: virtualPendingContainerStyle,
+  visibleItems: virtualPending,
+  paddingTop: virtualPendingPaddingTop,
+  paddingBottom: virtualPendingPaddingBottom,
+} = useVirtualList<PendingItem>({
+  items: computed(() => settings.value.pending.items),
+  itemHeight: 92,
+  containerHeight: 540,
+  overscan: 5,
 })
 
 function newFileOf(it: PendingItem): FileLike {
@@ -145,7 +158,12 @@ onMounted(() => {
         </div>
       </div>
       <div class="dedup-card-body" style="padding: 0">
-        <div class="pd-wrap" id="pd-wrap">
+        <div
+          id="pd-wrap"
+          ref="virtualPendingContainerRef"
+          class="pd-wrap"
+          :style="virtualPendingContainerStyle"
+        >
           <template v-if="!settings.pending.items.length && !settings.pending.loading">
             <div class="empty-state">
               <h3>队列为空</h3>
@@ -172,7 +190,10 @@ onMounted(() => {
                 </tr>
               </thead>
               <tbody>
-                <tr v-for="it in settings.pending.items" :key="it.item_id" :data-item-id="it.item_id">
+                <tr v-if="virtualPendingPaddingTop !== '0px'" class="virtual-spacer" aria-hidden="true">
+                  <td :style="{ height: virtualPendingPaddingTop, padding: 0, borderBottom: 0 }" colspan="6"></td>
+                </tr>
+                <tr v-for="{ data: it } in virtualPending" :key="it.item_id" :data-item-id="it.item_id">
                   <td>
                     <input
                       type="checkbox"
@@ -239,6 +260,9 @@ onMounted(() => {
                       @click="singleAction(it, 'reject')"
                     >拒绝</button>
                   </td>
+                </tr>
+                <tr v-if="virtualPendingPaddingBottom !== '0px'" class="virtual-spacer" aria-hidden="true">
+                  <td :style="{ height: virtualPendingPaddingBottom, padding: 0, borderBottom: 0 }" colspan="6"></td>
                 </tr>
               </tbody>
             </table>

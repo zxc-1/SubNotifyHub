@@ -1,8 +1,7 @@
 <script setup lang="ts">
-// components/TopBar.vue —— 旧版 templates/dashboard.html shell：
-// brand + cmd-bar + sync-pill + actions-divider + theme + user-menu
-// CSS 由 src/assets/legacy/shell-v2/topbar.css + nav.css 接管，class 名一一对齐。
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+// components/TopBar.vue —— SPA Shell 顶栏：brand + nav + cmd-bar + sync + theme + user-menu。
+// 样式由 src/styles/shell.css 统一承载，避免 feature 私有样式重复加载壳层 CSS。
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
 import { useAppStore } from '@/stores/app'
@@ -32,6 +31,10 @@ onMounted(() => {
 onBeforeUnmount(() => {
   if (tid) clearInterval(tid)
   document.removeEventListener('click', onDocClick)
+  document.body.classList.remove('mobile-nav-open')
+})
+watch(navOpen, (open) => {
+  document.body.classList.toggle('mobile-nav-open', open)
 })
 
 const greeting = computed(() => {
@@ -104,7 +107,7 @@ async function logout(e: Event): Promise<void> {
 
 <template>
   <a class="topbar-skip-link" href="#page-home">跳转到主内容</a>
-  <header ref="rootRef" class="topbar" role="banner">
+  <header ref="rootRef" class="topbar" :class="{ 'mobile-nav-open': navOpen }" role="banner">
     <div class="topbar-inner">
       <router-link to="/dashboard" class="brand" aria-label="返回首页">
         <span class="brand-icon" aria-hidden="true">

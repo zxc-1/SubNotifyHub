@@ -65,6 +65,7 @@ function isAbort(err: unknown): boolean {
 
 // Crawler 任务状态变更频道（与后端 core/websocket/channels.py 的 CRAWLER_TASKS 对齐）
 const CRAWLER_TASKS_CHANNEL = 'crawler.tasks'
+const CRAWLER_TASKS_DEGRADED_REFRESH_MS = 5_000
 
 export const useCrawlerStore = defineStore('crawler', () => {
   const api = useCrawlerApi()
@@ -76,6 +77,9 @@ export const useCrawlerStore = defineStore('crawler', () => {
   const settings = ref<CrawlerSettings | null>(null)
 
   let _wsOff: (() => void) | null = null
+  let _wsDegradedOff: (() => void) | null = null
+  let _degradedTaskRefreshTimer: ReturnType<typeof setInterval> | null = null
+  let _degradedTaskRefreshRunning = false
 
   const wall = reactive<WallState>({
     posters: [],
@@ -249,12 +253,49 @@ export const useCrawlerStore = defineStore('crawler', () => {
     if (_wsOff == null) {
       _wsOff = ws.subscribe(CRAWLER_TASKS_CHANNEL, _onTaskWsEvent)
     }
+    if (_wsDegradedOff == null) {
+      _wsDegradedOff = ws.onDegradedChange((degraded) => {
+        if (degraded) startDegradedTaskRefresh(true)
+        else stopDegradedTaskRefresh()
+      })
+    }
+    if (ws.state.degraded) startDegradedTaskRefresh()
   }
 
   function stopRealtimeTaskUpdates(): void {
     if (_wsOff != null) {
       _wsOff()
       _wsOff = null
+    }
+    if (_wsDegradedOff != null) {
+      _wsDegradedOff()
+      _wsDegradedOff = null
+    }
+    stopDegradedTaskRefresh()
+  }
+
+  async function refreshTasksForDegradedWs(): Promise<void> {
+    if (_degradedTaskRefreshRunning) return
+    _degradedTaskRefreshRunning = true
+    try {
+      await loadTasks()
+    } finally {
+      _degradedTaskRefreshRunning = false
+    }
+  }
+
+  function startDegradedTaskRefresh(immediate = false): void {
+    if (immediate) void refreshTasksForDegradedWs()
+    if (_degradedTaskRefreshTimer != null) return
+    _degradedTaskRefreshTimer = setInterval(() => {
+      void refreshTasksForDegradedWs()
+    }, CRAWLER_TASKS_DEGRADED_REFRESH_MS)
+  }
+
+  function stopDegradedTaskRefresh(): void {
+    if (_degradedTaskRefreshTimer != null) {
+      clearInterval(_degradedTaskRefreshTimer)
+      _degradedTaskRefreshTimer = null
     }
   }
 

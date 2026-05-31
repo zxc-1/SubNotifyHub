@@ -1,8 +1,5 @@
 // composables/useBodyScrollState.ts —— 把 window.scrollY 映射到 body 状态 class
-// 旧版 admin_{dashboard,hotlist,config,dedup,crawler}/src/main.js 各自监听 scroll，
-// > 8 写 body.scrolled（驱动 shell-v2/topbar.css 与各 bundle 的 .topbar 反馈），
-// > 120 写 body.header-compact（驱动 crawler.bundle.css 的 page-title 压缩态）。
-// SPA 这边在 App.vue 全局装 scrolled，TasksPage 单独叠加 compact。
+// SPA 在 App.vue 全局装 scrolled；需要压缩头图的页面可单独叠加 compact。
 
 import { onBeforeUnmount, onMounted } from 'vue'
 

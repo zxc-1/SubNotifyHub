@@ -2,13 +2,17 @@
 // features/dedup/components/FilterBar.vue —— 重复组列表的筛选/排序/密度条
 // 旧版蓝本：static/admin_dedup/src/pages/duplicates/filterBar.js
 
-import { computed } from 'vue'
+import { computed, ref, watch } from 'vue'
 import FilterChip from '@/components/FilterChip.vue'
 import Icon from '@/components/Icon.vue'
+import { useDebouncedRef } from '@/composables/useDebounce'
 import { useDedupStore } from '../store'
 import { formatBytes, formatNumber } from '../utils'
 
 const store = useDedupStore()
+const pathFilterInput = ref(String(store.groups.filters.path_filter ?? ''))
+const debouncedPathFilter = useDebouncedRef(pathFilterInput.value, 300)
+let lastAppliedPathFilter = pathFilterInput.value
 
 const MEDIA_OPTIONS = [
   { value: '', label: '全部' },
@@ -55,6 +59,21 @@ const density = computed({
     store.groups.density = v as 'card' | 'compact'
   },
 })
+
+function flushPathFilter(): void {
+  applyPathFilter(pathFilterInput.value)
+}
+
+function applyPathFilter(value: string): void {
+  if (value === lastAppliedPathFilter) return
+  lastAppliedPathFilter = value
+  store.setGroupsFilter('path_filter', value)
+}
+
+watch(pathFilterInput, (value) => {
+  debouncedPathFilter.value = value
+})
+watch(debouncedPathFilter, applyPathFilter)
 </script>
 
 <template>
@@ -66,6 +85,15 @@ const density = computed({
       <b>{{ formatBytes(store.kpi.reclaimable) }}</b> 可释
     </span>
     <div class="dedup-filter-spacer" />
+    <input
+      v-model="pathFilterInput"
+      class="form-input dedup-filter-search"
+      type="search"
+      placeholder="按路径筛选"
+      aria-label="按路径筛选重复组"
+      @change="flushPathFilter"
+      @keydown.enter.prevent="flushPathFilter"
+    />
     <div class="filter-chip-host" id="chipHost">
       <FilterChip v-model="mediaType" label="媒体类型" :options="MEDIA_OPTIONS" />
       <FilterChip v-model="matchType" label="匹配方式" :options="MATCH_OPTIONS" />

@@ -51,6 +51,7 @@ export const useRapidStore = defineStore('rapid', () => {
   let _poll: ReturnType<typeof setInterval> | null = null
   let _listAbort: AbortController | null = null
   let _wsOff: (() => void) | null = null
+  let _wsDegradedOff: (() => void) | null = null
 
   // 按筛选展示的列表（running/all 走前端过滤）
   const visibleItems = ref<RapidTaskView[]>([])
@@ -101,6 +102,11 @@ export const useRapidStore = defineStore('rapid', () => {
     if (_wsOff == null) {
       _wsOff = ws.subscribe(RAPID_TASKS_CHANNEL, _onWsEvent)
     }
+    if (_wsDegradedOff == null) {
+      _wsDegradedOff = ws.onDegradedChange((degraded) => {
+        if (degraded && hasRunning()) startPolling()
+      })
+    }
     // WS 已降级（连续失败达上限）：直接起轮询兜底。
     if (ws.state.degraded) startPolling()
   }
@@ -109,6 +115,10 @@ export const useRapidStore = defineStore('rapid', () => {
     if (_wsOff != null) {
       _wsOff()
       _wsOff = null
+    }
+    if (_wsDegradedOff != null) {
+      _wsDegradedOff()
+      _wsDegradedOff = null
     }
     stopPolling()
   }
@@ -125,7 +135,7 @@ export const useRapidStore = defineStore('rapid', () => {
   // ============ Fallback 轮询：只刷新运行中的任务 ============
 
   function startPolling(): void {
-    stopPolling()
+    if (_poll != null) return
     _poll = setInterval(() => {
       void pollRunning()
     }, POLL_INTERVAL_MS)

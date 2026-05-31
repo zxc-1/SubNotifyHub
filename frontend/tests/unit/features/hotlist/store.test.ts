@@ -5,16 +5,46 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { setActivePinia, createPinia } from 'pinia'
 import { AbortError } from '@/api/errors'
 import type { HotlistApi, HotlistListPayload } from '@/features/hotlist/api'
+import { reactive } from 'vue'
 
 // ============ Mock 工厂 ============
 
 const mockMarkSynced = vi.fn()
 const mockOnRefresh = vi.fn<(fn: () => void) => () => void>(() => vi.fn())
 
+type WSHandler = (evt: { channel: string; type: string; data: Record<string, unknown>; ts: number }) => void
+
+let wsSubscriptions: Map<string, WSHandler>
+let wsState: { connected: boolean; degraded: boolean }
+let wsDegradedHandlers: Set<(degraded: boolean) => void>
+
+function resetWsMock(): void {
+  wsSubscriptions = new Map()
+  wsState = reactive({ connected: true, degraded: false })
+  wsDegradedHandlers = new Set()
+}
+
 vi.mock('@/stores/app', () => ({
   useAppStore: () => ({
     markSynced: mockMarkSynced,
     onRefresh: mockOnRefresh,
+  }),
+}))
+
+vi.mock('@/composables/useWebSocket', () => ({
+  useWebSocket: () => ({
+    state: wsState,
+    subscribe: (channel: string, handler: WSHandler) => {
+      wsSubscriptions.set(channel, handler)
+      return () => {
+        wsSubscriptions.delete(channel)
+      }
+    },
+    unsubscribe: vi.fn(),
+    onDegradedChange: (handler: (degraded: boolean) => void) => {
+      wsDegradedHandlers.add(handler)
+      return () => wsDegradedHandlers.delete(handler)
+    },
   }),
 }))
 
@@ -79,6 +109,7 @@ describe('useHotlistStore', () => {
     mockMarkSynced.mockClear()
     mockOnRefresh.mockClear()
     mockOnRefresh.mockReturnValue(vi.fn())
+    resetWsMock()
   })
 
   // ============ loadList (loadSubscriptions / loadBuiltins / loadDefaults 合一) ============
@@ -167,6 +198,35 @@ describe('useHotlistStore', () => {
       await store.loadList()
 
       expect(store.degradedDetail).toBe('部分数据不可用')
+    })
+
+    it('WebSocket degraded 后定时刷新列表兜底，dispose 后停止', async () => {
+      vi.useFakeTimers()
+      try {
+        currentMockApi.mocks.fetchList.mockResolvedValue(makeListPayload())
+
+        const store = useHotlistStore()
+        await store.loadList()
+
+        expect(wsSubscriptions.has('hotlist.snapshots')).toBe(true)
+        currentMockApi.mocks.fetchList.mockClear()
+        wsState.degraded = true
+        wsDegradedHandlers.forEach((handler) => handler(true))
+
+        await vi.waitFor(() => {
+          expect(currentMockApi.mocks.fetchList).toHaveBeenCalledTimes(1)
+        })
+
+        await vi.advanceTimersByTimeAsync(15_000)
+        expect(currentMockApi.mocks.fetchList).toHaveBeenCalledTimes(2)
+
+        store.dispose()
+        currentMockApi.mocks.fetchList.mockClear()
+        await vi.advanceTimersByTimeAsync(30_000)
+        expect(currentMockApi.mocks.fetchList).not.toHaveBeenCalled()
+      } finally {
+        vi.useRealTimers()
+      }
     })
 
     it('处理 ignore_counts 字段（兼容旧字段名）', async () => {

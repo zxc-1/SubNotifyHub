@@ -1019,7 +1019,20 @@ body {
     gap: 6px;
     font-size: 12.5px;
     color: var(--muted);
-}.legacy-page-dedup .dedup-filter-meta b { color: var(--text); font-weight: 600; }/* ============ Group grid ============ */.legacy-page-dedup .dedup-group-grid {
+}.legacy-page-dedup .dedup-filter-meta b { color: var(--text); font-weight: 600; }.legacy-page-dedup .dedup-filter-search {
+    width: min(260px, 100%);
+    min-height: 32px;
+    padding: 6px 10px;
+    font-size: 13px;
+}/* ============ Group grid ============ */.legacy-page-dedup .dedup-group-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(var(--dedup-thumb-w), 1fr));
+    gap: 16px;
+}.legacy-page-dedup .dedup-group-grid-virtual {
+    display: block;
+}.legacy-page-dedup .dedup-group-grid-scroll {
+    width: 100%;
+}.legacy-page-dedup .dedup-group-grid-window {
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(var(--dedup-thumb-w), 1fr));
     gap: 16px;
@@ -1102,6 +1115,12 @@ body {
     color: var(--accent);
     font-weight: 600;
 }/* ============ Group list (compact density) ============ */.legacy-page-dedup .dedup-group-grid.density-compact {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}.legacy-page-dedup .dedup-group-grid-virtual.density-compact {
+    display: block;
+}.legacy-page-dedup .dedup-group-grid.density-compact .dedup-group-grid-window {
     display: flex;
     flex-direction: column;
     gap: 6px;
@@ -1525,6 +1544,7 @@ body {
     text-align: center;
     color: var(--faint);
 }.legacy-page-dedup .dt-row-actions { display: inline-flex; gap: 4px; justify-content: flex-end; }
+.legacy-page-dedup .dt-table .virtual-spacer:hover { background: transparent; }
 
 
 /* ===== dedup/drawer.css ===== */

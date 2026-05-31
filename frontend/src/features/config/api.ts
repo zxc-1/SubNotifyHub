@@ -49,6 +49,23 @@ function unwrap<T>(raw: unknown): T {
   return raw as T
 }
 
+function toQrPollPayload(result: Cloud115QrPoll | Cloud115QrPollEnvelope): Cloud115QrPoll {
+  if (
+    result &&
+    typeof result === 'object' &&
+    'success' in result &&
+    typeof (result as { success?: unknown }).success === 'boolean'
+  ) {
+    const env = result as Cloud115QrPollEnvelope
+    if (env.success === false) {
+      const payload = env.error?.details?.payload
+      return payload ?? { status: -1, detail: env.error?.message ?? '扫码状态异常' }
+    }
+    return env.data ?? {}
+  }
+  return result as Cloud115QrPoll
+}
+
 // ============ 业务类型 ============
 
 export type ServiceId =
@@ -183,11 +200,20 @@ export function useConfigApi() {
       pollQr(qid: string | number, qtoken: string) {
         return G<Cloud115QrPoll>('/cloud115/qrcode/poll', { qid, qtoken })
       },
-      // 保留 envelope 形态：扫码 status=2 但 cookie 缺失的失败语义在 error.details.payload
-      pollQrRaw(qid: string | number, qtoken: string): Promise<Cloud115QrPollEnvelope> {
-        return api.get<Cloud115QrPollEnvelope>(
-          `${PREFIX}/cloud115/qrcode/poll` + qs({ qid, qtoken }),
-        )
+      // 返回业务 payload；兼容 ApiClient 已解开的成功响应与 success=false 的 details.payload。
+      async pollQrRaw(qid: string | number, qtoken: string): Promise<Cloud115QrPoll> {
+        try {
+          const result = await api.get<Cloud115QrPoll | Cloud115QrPollEnvelope>(
+            `${PREFIX}/cloud115/qrcode/poll` + qs({ qid, qtoken }),
+          )
+          return toQrPollPayload(result)
+        } catch (err) {
+          if (err instanceof ApiError) {
+            const payload = (err.details as { payload?: Cloud115QrPoll } | undefined)?.payload
+            if (payload) return payload
+          }
+          throw err
+        }
       },
       downpath() {
         return G<{ path?: string }>('/cloud115/downpath')

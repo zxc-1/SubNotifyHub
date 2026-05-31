@@ -177,6 +177,7 @@ export const useDedupStore = defineStore('dedup', () => {
   // ----- scan -----
   let _scanPoll: ReturnType<typeof setInterval> | null = null
   let _wsOff: (() => void) | null = null
+  let _wsDegradedOff: (() => void) | null = null
 
   async function refreshActiveScan(): Promise<void> {
     try {
@@ -224,6 +225,11 @@ export const useDedupStore = defineStore('dedup', () => {
     stopScanPolling()
     // 订阅该扫描任务的频道（与后端 dedup_scan_channel(task_id) 对齐）。
     _wsOff = ws.subscribe(`dedup.scan.${taskId}`, _onScanWsEvent)
+    _wsDegradedOff = ws.onDegradedChange((degraded) => {
+      if (degraded && scan.task_id === taskId && !isTerminalScan(scan as ScanStatus)) {
+        _startPollFallback()
+      }
+    })
     // WS 已降级：直接起轮询兜底。
     if (ws.state.degraded) _startPollFallback()
   }
@@ -249,6 +255,10 @@ export const useDedupStore = defineStore('dedup', () => {
     if (_wsOff != null) {
       _wsOff()
       _wsOff = null
+    }
+    if (_wsDegradedOff != null) {
+      _wsDegradedOff()
+      _wsDegradedOff = null
     }
   }
 

@@ -5,6 +5,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { storeToRefs } from 'pinia'
 import EmptyState from '@/components/EmptyState.vue'
+import { useVirtualList } from '@/composables/useVirtualList'
 import { useDedupStore } from '../store'
 import type { GroupListItem } from '../api'
 import { formatBytes, formatNumber } from '../utils'
@@ -13,7 +14,55 @@ const store = useDedupStore()
 const { groups } = storeToRefs(store)
 
 const rootRef = ref<HTMLElement | null>(null)
+const gridItemHeight = ref(312)
+const gridItemsPerRow = ref(1)
 let observer: IntersectionObserver | null = null
+let gridResizeObserver: ResizeObserver | null = null
+const {
+  containerRef: virtualGroupContainerRef,
+  containerStyle: virtualGroupContainerStyle,
+  wrapperStyle: virtualGroupWrapperStyle,
+  visibleItems: virtualGroups,
+} = useVirtualList<GroupListItem>({
+  items: computed(() => groups.value.items),
+  itemHeight: gridItemHeight,
+  itemGap: computed(() => (groups.value.density === 'compact' ? 6 : 16)),
+  itemsPerRow: gridItemsPerRow,
+  containerHeight: 720,
+  overscan: computed(() => (groups.value.density === 'compact' ? 8 : 4)),
+})
+
+function updateGridColumns(el = virtualGroupContainerRef.value): void {
+  if (groups.value.density === 'compact') {
+    gridItemsPerRow.value = 1
+    gridItemHeight.value = 80
+    return
+  }
+  if (!el) {
+    gridItemsPerRow.value = 1
+    gridItemHeight.value = 312
+    return
+  }
+  const minWidth = 176
+  const gap = 16
+  const width = el.clientWidth || 0
+  const columns = Math.max(1, Math.floor((width + gap) / (minWidth + gap)))
+  const cardWidth = Math.max(minWidth, (width - (columns - 1) * gap) / columns)
+  gridItemsPerRow.value = columns
+  gridItemHeight.value = Math.ceil(cardWidth * 1.5 + 58)
+}
+
+function bindGridResizeObserver(el: HTMLElement | null): void {
+  gridResizeObserver?.disconnect()
+  gridResizeObserver = null
+  if (!el || typeof ResizeObserver === 'undefined') {
+    updateGridColumns(el)
+    return
+  }
+  updateGridColumns(el)
+  gridResizeObserver = new ResizeObserver(() => updateGridColumns(el))
+  gridResizeObserver.observe(el)
+}
 
 const totalPages = computed(() =>
   Math.max(1, Math.ceil(groups.value.total / Math.max(1, groups.value.page_size))),
@@ -80,6 +129,11 @@ watch(
   },
   { deep: false },
 )
+watch(virtualGroupContainerRef, bindGridResizeObserver, { flush: 'post' })
+watch(
+  () => groups.value.density,
+  () => updateGridColumns(),
+)
 
 onMounted(() => {
   ensureObserver()
@@ -88,6 +142,8 @@ onMounted(() => {
 onBeforeUnmount(() => {
   observer?.disconnect()
   observer = null
+  gridResizeObserver?.disconnect()
+  gridResizeObserver = null
 })
 
 function onOpen(gid: string): void {
@@ -111,7 +167,7 @@ function next(): void {
   <div
     ref="rootRef"
     id="groupGridRoot"
-    class="dedup-group-grid"
+    class="dedup-group-grid dedup-group-grid-virtual"
     :class="{
       'density-compact': groups.density === 'compact',
       'density-card': groups.density !== 'compact',
@@ -125,41 +181,50 @@ function next(): void {
       title="没有发现重复"
       description="试试扩大扫描范围，或检查筛选条件"
     />
-    <article
-      v-for="g in groups.items"
-      :key="g.group_id"
-      class="dedup-group-card"
-      :class="{ recommended: !!g.recommended_file_id }"
-      :data-group-id="g.group_id"
-      tabindex="0"
-      role="button"
-      :aria-label="`${g.representative_title || '未命名'} · ${g.file_count} 个文件`"
-      @click="onOpen(g.group_id)"
-      @keydown="onKey($event, g.group_id)"
+    <div
+      v-else
+      ref="virtualGroupContainerRef"
+      class="dedup-group-grid-scroll"
+      :style="virtualGroupContainerStyle"
     >
-      <div class="dedup-group-poster">
-        <span class="placeholder">{{ placeholder(g.representative_title) }}</span>
-        <img
-          v-if="posterFor(g)"
-          :data-src="posterFor(g)"
-          alt=""
-          loading="lazy"
-        />
-        <div class="dedup-group-badge">{{ g.file_count }} 文件</div>
-        <div class="dedup-group-tag-strip">
-          <span class="chip" :class="matchTag(g).cls">{{ matchTag(g).label }}</span>
-        </div>
+      <div class="dedup-group-grid-window" :style="virtualGroupWrapperStyle">
+        <article
+          v-for="{ data: g } in virtualGroups"
+          :key="g.group_id"
+          class="dedup-group-card"
+          :class="{ recommended: !!g.recommended_file_id }"
+          :data-group-id="g.group_id"
+          tabindex="0"
+          role="button"
+          :aria-label="`${g.representative_title || '未命名'} · ${g.file_count} 个文件`"
+          @click="onOpen(g.group_id)"
+          @keydown="onKey($event, g.group_id)"
+        >
+          <div class="dedup-group-poster">
+            <span class="placeholder">{{ placeholder(g.representative_title) }}</span>
+            <img
+              v-if="posterFor(g)"
+              :data-src="posterFor(g)"
+              alt=""
+              loading="lazy"
+            />
+            <div class="dedup-group-badge">{{ g.file_count }} 文件</div>
+            <div class="dedup-group-tag-strip">
+              <span class="chip" :class="matchTag(g).cls">{{ matchTag(g).label }}</span>
+            </div>
+          </div>
+          <div class="dedup-group-info">
+            <div class="dedup-group-title" :title="g.representative_title">
+              {{ g.representative_title || '(未命名)' }}
+            </div>
+            <div class="dedup-group-meta">
+              <span>{{ formatBytes(g.total_size) }}</span>
+              <span class="release">+{{ formatBytes(g.reclaimable_size) }}</span>
+            </div>
+          </div>
+        </article>
       </div>
-      <div class="dedup-group-info">
-        <div class="dedup-group-title" :title="g.representative_title">
-          {{ g.representative_title || '(未命名)' }}
-        </div>
-        <div class="dedup-group-meta">
-          <span>{{ formatBytes(g.total_size) }}</span>
-          <span class="release">+{{ formatBytes(g.reclaimable_size) }}</span>
-        </div>
-      </div>
-    </article>
+    </div>
   </div>
 
   <div v-if="groups.total > 0" id="groupGridPager" class="dedup-pager">

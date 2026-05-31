@@ -186,6 +186,7 @@ body {
 }
 
 body.modal-open { overflow: hidden; }
+body.mobile-nav-open { overflow: hidden; }
 
 ::selection { background: var(--accent); color: #fff; }
 
@@ -273,6 +274,11 @@ input:focus:not(:focus-visible),
 body.scrolled .topbar {
     box-shadow: var(--shadow-topbar-scrolled);
     border-color: var(--border-strong);
+}
+
+body.mobile-nav-open .topbar,
+.topbar.mobile-nav-open {
+    z-index: calc(var(--z-mobile-nav) + 2);
 }
 
 .topbar-inner {
@@ -773,6 +779,11 @@ body.scrolled .topbar {
         visibility var(--motion-base) var(--easing);
 }
 
+.nav.open + .topbar-actions + .nav-overlay,
+.nav.open ~ .nav-overlay {
+    pointer-events: none;
+}
+
 .nav-overlay.show {
     opacity: 1;
     visibility: visible;
@@ -1023,7 +1034,7 @@ body.scrolled .topbar {
         border-right: 1px solid var(--border-strong);
         border-radius: 0;
         box-shadow: 6px 0 30px rgba(0, 0, 0, 0.32);
-        z-index: var(--z-mobile-nav);
+        z-index: calc(var(--z-mobile-nav) + 1);
         transition: left var(--motion-base) var(--easing);
         overflow-y: auto;
     }

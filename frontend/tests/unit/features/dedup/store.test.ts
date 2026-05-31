@@ -13,10 +13,12 @@ type WSHandler = (evt: { channel: string; type: string; data: Record<string, unk
 
 let _wsSubscriptions: Map<string, WSHandler>
 let _wsState: { connected: boolean; degraded: boolean }
+let _wsDegradedHandlers: Set<(degraded: boolean) => void>
 
 function resetWsMock(): void {
   _wsSubscriptions = new Map()
   _wsState = reactive({ connected: true, degraded: false })
+  _wsDegradedHandlers = new Set()
 }
 
 vi.mock('@/composables/useWebSocket', () => ({
@@ -29,6 +31,10 @@ vi.mock('@/composables/useWebSocket', () => ({
       }
     },
     unsubscribe: vi.fn(),
+    onDegradedChange: (handler: (degraded: boolean) => void) => {
+      _wsDegradedHandlers.add(handler)
+      return () => _wsDegradedHandlers.delete(handler)
+    },
   }),
 }))
 
@@ -67,7 +73,6 @@ function createMockApi() {
       cancel: mocks.scanCancel,
       pause: vi.fn(),
       resume: vi.fn(),
-      sseUrl: vi.fn(),
     },
     groups: {
       list: mocks.groupsList,
@@ -374,6 +379,24 @@ describe('useDedupStore', () => {
 
       const store = useDedupStore()
       await store.startScan('all')
+
+      await vi.advanceTimersByTimeAsync(1500)
+      expect(currentMockApi.mocks.scanStatus).toHaveBeenCalledWith('scan-1')
+
+      store.stopScanPolling()
+    })
+
+
+    it('订阅后运行中 degraded 会启动扫描轮询 fallback', async () => {
+      currentMockApi.mocks.scanStart.mockResolvedValue(makeScanStatus({ task_id: 'scan-1', status: 'running' }))
+      currentMockApi.mocks.scanStatus.mockResolvedValue(makeScanStatus({ scanned: 60 }))
+
+      const store = useDedupStore()
+      await store.startScan('all')
+
+      expect(_wsSubscriptions.has('dedup.scan.scan-1')).toBe(true)
+      _wsState.degraded = true
+      _wsDegradedHandlers.forEach((handler) => handler(true))
 
       await vi.advanceTimersByTimeAsync(1500)
       expect(currentMockApi.mocks.scanStatus).toHaveBeenCalledWith('scan-1')

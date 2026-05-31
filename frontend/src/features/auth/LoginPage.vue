@@ -16,7 +16,6 @@ const authApi = useAuthApi()
 
 const username = ref('admin')
 const password = ref('')
-const remember = ref(true)
 const showPw = ref(false)
 const submitting = ref(false)
 const errorMsg = ref('')
@@ -144,11 +143,6 @@ async function onSubmit(): Promise<void> {
               </button>
             </div>
           </div>
-
-          <label class="modern-remember">
-            <input v-model="remember" type="checkbox" />
-            <span>保持登录 7 天</span>
-          </label>
 
           <button type="submit" class="modern-btn" :disabled="submitting">
             {{ submitting ? '登录中…' : '登录' }}

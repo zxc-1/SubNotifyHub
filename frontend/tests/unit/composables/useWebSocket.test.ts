@@ -137,6 +137,24 @@ describe('useWebSocket', () => {
     expect(ws.state.degraded).toBe(true)
   })
 
+
+  it('notifies degraded listeners when retry budget is exhausted', async () => {
+    const useWebSocket = await freshUseWebSocket()
+    const ws = useWebSocket()
+    const listener = vi.fn()
+    const off = ws.onDegradedChange(listener)
+    ws.subscribe('rapid.tasks', () => {})
+
+    MockWebSocket.last()._fail()
+    for (let i = 0; i < 3; i++) {
+      vi.advanceTimersByTime(60000)
+      MockWebSocket.last()._fail()
+    }
+
+    expect(listener).toHaveBeenCalledWith(true)
+    off()
+  })
+
   it('closes the socket when the last handler unsubscribes', async () => {
     const useWebSocket = await freshUseWebSocket()
     const ws = useWebSocket()

@@ -3,6 +3,7 @@
 
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
+import { reactive } from 'vue'
 
 // Mock useApi
 vi.mock('@/composables/useApi', () => ({
@@ -17,10 +18,40 @@ vi.mock('@/composables/useApi', () => ({
 // Mock appStore
 const mockMarkSynced = vi.fn()
 const mockOnRefresh = vi.fn(() => vi.fn())
+
+type WSHandler = (evt: { channel: string; type: string; data: Record<string, unknown>; ts: number }) => void
+
+let wsSubscriptions: Map<string, WSHandler>
+let wsState: { connected: boolean; degraded: boolean }
+let wsDegradedHandlers: Set<(degraded: boolean) => void>
+
+function resetWsMock(): void {
+  wsSubscriptions = new Map()
+  wsState = reactive({ connected: true, degraded: false })
+  wsDegradedHandlers = new Set()
+}
+
 vi.mock('@/stores/app', () => ({
   useAppStore: () => ({
     markSynced: mockMarkSynced,
     onRefresh: mockOnRefresh,
+  }),
+}))
+
+vi.mock('@/composables/useWebSocket', () => ({
+  useWebSocket: () => ({
+    state: wsState,
+    subscribe: (channel: string, handler: WSHandler) => {
+      wsSubscriptions.set(channel, handler)
+      return () => {
+        wsSubscriptions.delete(channel)
+      }
+    },
+    unsubscribe: vi.fn(),
+    onDegradedChange: (handler: (degraded: boolean) => void) => {
+      wsDegradedHandlers.add(handler)
+      return () => wsDegradedHandlers.delete(handler)
+    },
   }),
 }))
 
@@ -68,6 +99,7 @@ describe('useCrawlerStore', () => {
     mockApi.tasks.list.mockResolvedValue([])
     mockApi.dash.get.mockResolvedValue({ sections: [], daily: [] })
     mockApi.stats.sectionStock.mockResolvedValue([])
+    resetWsMock()
   })
 
   describe('loadMeta', () => {
@@ -122,6 +154,36 @@ describe('useCrawlerStore', () => {
       const store = useCrawlerStore()
       await store.loadTasks()
       expect(store.tasks.error).toBe('fail')
+    })
+
+    it('WebSocket degraded 后定时刷新任务列表兜底，dispose 后停止', async () => {
+      vi.useFakeTimers()
+      try {
+        mockApi.tasks.list.mockResolvedValue([
+          { id: 't1', name: 'Task1', enabled: true, sources: ['sht'], sections: [], freq: 'daily' },
+        ])
+        const store = useCrawlerStore()
+        await store.loadTasks()
+
+        expect(wsSubscriptions.has('crawler.tasks')).toBe(true)
+        mockApi.tasks.list.mockClear()
+        wsState.degraded = true
+        wsDegradedHandlers.forEach((handler) => handler(true))
+
+        await vi.waitFor(() => {
+          expect(mockApi.tasks.list).toHaveBeenCalledTimes(1)
+        })
+
+        await vi.advanceTimersByTimeAsync(5_000)
+        expect(mockApi.tasks.list).toHaveBeenCalledTimes(2)
+
+        store.dispose()
+        mockApi.tasks.list.mockClear()
+        await vi.advanceTimersByTimeAsync(10_000)
+        expect(mockApi.tasks.list).not.toHaveBeenCalled()
+      } finally {
+        vi.useRealTimers()
+      }
     })
   })
 
