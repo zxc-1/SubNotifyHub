@@ -2,6 +2,72 @@
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
+## Git Workflow (MANDATORY)
+
+### Branch Strategy
+
+**CRITICAL RULE: Never commit or push directly to `main` or `master` unless explicitly instructed.**
+
+Before any `git commit`:
+1. Check current branch: `git branch --show-current`
+2. If on `main`/`master`, create feature branch first:
+   ```bash
+   git checkout -b fix/descriptive-name
+   # or
+   git checkout -b feat/descriptive-name
+   ```
+
+### Standard Workflow
+
+```bash
+# 1. Create feature branch from main
+git checkout main
+git pull origin main
+git checkout -b fix/issue-description
+
+# 2. Make changes and commit
+git add <files>
+git commit -m "type(scope): description"
+
+# 3. Push to remote (first time use -u)
+git push -u origin fix/issue-description
+
+# 4. Create PR
+gh pr create --title "fix: concise title (<70 chars)" \
+  --body "## Changes\n- \n\n## Testing\n- \n\n## Notes\n- "
+
+# 5. Wait for CI to pass (green checkmarks)
+
+# 6. Merge PR (via GitHub UI or CLI)
+gh pr merge --squash  # or --merge or --rebase
+
+# 7. After merge, delete feature branch
+git checkout main
+git pull origin main
+git branch -d fix/issue-description
+```
+
+### Exception: Direct Push to Main
+
+Only when user explicitly says:
+- "直接推 main" / "push to main directly"
+- "skip PR" / "no PR needed"
+- "hotfix to main"
+
+Otherwise, **always** use feature branch + PR workflow.
+
+### Pre-commit Execution Check
+
+Before running `git commit`, always verify:
+```bash
+current_branch=$(git branch --show-current)
+if [ "$current_branch" = "main" ] || [ "$current_branch" = "master" ]; then
+    echo "❌ ERROR: Cannot commit directly to main/master"
+    echo "Create feature branch first: git checkout -b fix/description"
+    exit 1
+fi
+```
+
 ## Commands
 
 ### Python Backend (run from repo root)
@@ -44,6 +110,20 @@ pnpm test:e2e       # playwright
 source .venv/bin/activate
 python -m uvicorn app:app --host 0.0.0.0 --port 18001 --log-level warning
 ```
+
+## Work Flow Routing
+
+- **Q (Quick)**: Single-file fix, small config, typo, comment, local test → `Discover -> Execute -> Verify`
+- **S (Standard)**: Multi-file bugfix, medium feature, local refactor, test enhancement → `Discover -> Plan -> Execute -> Verify`
+- **C (Complex)**: Cross-module feature, shared contract, config system, core flow change → Add design doc before execution
+- **R (Review)**: User explicitly requests review → `Discover -> Verify`, findings and risks first, conclusion last
+
+## Stage Requirements
+
+- **Discover**: Read relevant implementation, config, tests, docs first; query minimal external sources when needed
+- **Plan**: Clarify which files to change, why, and how to verify; complex tasks write to `docs/superpowers/`
+- **Execute**: Small incremental changes, verify locally; return to Plan if scope expands
+- **Verify**: Default order: targeted `pytest` → `ruff check` → `npm run clean` → broader regression; state what wasn't verified
 
 ## Architecture
 
@@ -110,6 +190,39 @@ frontend/src/
 | Dedup | `/admin/api/dedup/` | `admin/routes_dedup_api.py` |
 | Crawler | `/admin/crawler/api/` | `admin/routes_crawler_api.py` (note: different prefix!) |
 
+## Project Map
+
+- Crawler pipeline: `crawler/`, `services/crawler/`, `tests/unit/crawler/`
+- Notification & bot: `notifier/`, `tg_bot/`, `tests/unit/`
+- Use cases & domain: `application/`, `domain/`, `services/`
+- Infrastructure & integration: `core/`, `settings/`, `integrations/`
+- Documentation & design: `docs/`, `docs/superpowers/`
+
+## Path-Level Rules
+
+- `services/`, `application/`, `domain/`: Feature fixes must include minimal reproducible test or explain blocker
+- `crawler/`, `services/crawler/`: Prioritize targeted regression in `tests/unit/crawler/`
+- `notifier/`, `tg_bot/`: Must consider message side effects, idempotency, retry, and user-visible behavior
+- `core/`, `settings/`, `integrations/`: Check upstream/downstream before changes; expand verification scope when needed
+- `tests/`: Allow adding/adjusting tests to reflect correct behavior; never weaken assertions to pass tests
+- Tests verify behavior and edge cases first; mock only for external side effects, time, network, expensive deps — never mock core logic under test
+- Config files: only change fields directly related to task; avoid incidental reordering
+
+## High-Risk Areas
+
+- **High-risk directories**: `core/db/`, `core/middleware/`, `settings/`, `services/runtime/`, `integrations/`
+- **High-risk business**: Subscription state, notification dispatch, payment, permissions, user data, scheduling, DB migration, production config, default deployment, CI gates
+- When touching high-risk areas: explain impact scope first; confirm before production or data writes
+- `pyrightconfig.json`: only keep official Pyright fields; don't add internal runner fields like `scope_only`
+- When adding dependencies, deleting tracked files, adjusting test contracts, or removing historical assets: update related tests and doc references
+
+## Do Not Touch
+
+- Default no-modify: `.venv/`, `.pytest_cache/`, `.ruff_cache/`, `.tmp/`, `.tmp_e2e/`, `__pycache__/`
+- Default no-modify: `.windsurf/`, local IDE config, personal credentials, environment secrets (unless explicitly requested)
+- Don't rollback user's existing changes; explain conflicts first
+- Cleanup only deletes caches and explicitly authorized redundant files; don't remove "messy-looking" convention config files
+
 ## Pre-commit Constraints
 
 - **Modularity**: `MAX_FUNC_LINES=160`, `MAX_COMPLEXITY=12` (enforced on staged Python files)
@@ -125,3 +238,32 @@ frontend/src/
 - Pydantic models use `extra="forbid"` (`_StrictData` pattern)
 - Admin auth: credentials stored at path from `ADMIN_PASSWORD_FILE` setting; initial password written to `.admin_init_password`
 - Docker: single container, port 8000 internal, SQLite storage at `/data/`
+
+## Subagent & Parallelism
+
+- Distinguish blocking main-line tasks from parallelizable side tasks; blocking tasks handled by main agent directly
+- Read-only research can parallelize; write tasks default to serial
+- Two write tasks must not modify same file; same hotspot directory or same core abstraction also prefer serial
+- Default max 3 subtasks per round, write tasks usually ≤2
+- When dispatching subtasks, specify: goal, allowed scope, forbidden areas, expected output, suggested verification, stop condition
+
+## Documentation Standards
+
+- Cross-module features or architecture changes: add `docs/superpowers/specs/YYYY-MM-DD-<topic>-design.md`
+- Complex tasks with >2 implementation steps: add `docs/superpowers/plans/YYYY-MM-DD-<topic>.md`
+- Small fixes, small config, single-file typo, local test additions: no design doc required
+
+## Delivery Standards
+
+- Fix tasks must state: changed files, verification command, verification result, remaining risks
+- Review tasks list findings by severity, include file location and reproducible evidence
+- If verification fails or cannot verify: give real status, failure reason, next-step suggestion
+- Before commit, suggest running: `git status --short`, `git diff --check`, confirm no new cache directories generated
+
+## Rule Maintenance
+
+- Only update this file when: same reminder repeats, code review points out omission, or project convention changes
+- Each update: prioritize deleting outdated content, then add one-line new rule; avoid rules that only grow
+- When updating rules, verify commands still exist in `package.json`, `pyproject.toml`, scripts, or test config; don't leave dead commands
+- **Suitable for this file**: commands, boundaries, path risks, verification standards, project-specific gotchas
+- **Not suitable for this file**: complete API docs, chat style, historical changelog, one-time operation steps
