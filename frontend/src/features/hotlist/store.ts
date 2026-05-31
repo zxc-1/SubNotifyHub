@@ -15,6 +15,7 @@ import {
 import { countRulesDiff, normalizeRules } from './utils'
 
 const HOTLIST_SNAPSHOTS_CHANNEL = 'hotlist.snapshots'
+const HOTLIST_DEGRADED_REFRESH_MS = 15_000
 
 interface FilterState {
   search: string
@@ -76,6 +77,9 @@ export const useHotlistStore = defineStore('hotlist', () => {
   const degradedDetail = ref<string | null>(null)
 
   let _wsOff: (() => void) | null = null
+  let _wsDegradedOff: (() => void) | null = null
+  let _degradedRefreshTimer: ReturnType<typeof setInterval> | null = null
+  let _degradedRefreshRunning = false
 
   const filters = reactive<FilterState>({
     search: '',
@@ -141,12 +145,49 @@ export const useHotlistStore = defineStore('hotlist', () => {
     if (_wsOff == null) {
       _wsOff = ws.subscribe(HOTLIST_SNAPSHOTS_CHANNEL, _onSnapshotWsEvent)
     }
+    if (_wsDegradedOff == null) {
+      _wsDegradedOff = ws.onDegradedChange((degraded) => {
+        if (degraded) startDegradedSnapshotRefresh(true)
+        else stopDegradedSnapshotRefresh()
+      })
+    }
+    if (ws.state.degraded) startDegradedSnapshotRefresh()
   }
 
   function stopRealtimeSnapshotUpdates(): void {
     if (_wsOff != null) {
       _wsOff()
       _wsOff = null
+    }
+    if (_wsDegradedOff != null) {
+      _wsDegradedOff()
+      _wsDegradedOff = null
+    }
+    stopDegradedSnapshotRefresh()
+  }
+
+  async function refreshListForDegradedWs(): Promise<void> {
+    if (_degradedRefreshRunning) return
+    _degradedRefreshRunning = true
+    try {
+      await loadList()
+    } finally {
+      _degradedRefreshRunning = false
+    }
+  }
+
+  function startDegradedSnapshotRefresh(immediate = false): void {
+    if (immediate) void refreshListForDegradedWs()
+    if (_degradedRefreshTimer != null) return
+    _degradedRefreshTimer = setInterval(() => {
+      void refreshListForDegradedWs()
+    }, HOTLIST_DEGRADED_REFRESH_MS)
+  }
+
+  function stopDegradedSnapshotRefresh(): void {
+    if (_degradedRefreshTimer != null) {
+      clearInterval(_degradedRefreshTimer)
+      _degradedRefreshTimer = null
     }
   }
 

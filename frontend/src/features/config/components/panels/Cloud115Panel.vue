@@ -5,6 +5,7 @@
 import { onBeforeUnmount, ref, watch } from 'vue'
 import { useToast } from '@/composables/useToast'
 import { useWebSocket } from '@/composables/useWebSocket'
+import type { Cloud115QrPoll } from '../../api'
 import FieldInput from '../FieldInput.vue'
 import FieldSecret from '../FieldSecret.vue'
 import FieldList from '../FieldList.vue'
@@ -56,9 +57,32 @@ const qrImage = ref<string>('')
 const qrStatus = ref<string>('')
 let qrAborted = false
 let qrSessionId = 0
+let qrPollTimer: ReturnType<typeof setTimeout> | null = null
+let qrWsUnsubscribe: (() => void) | null = null
+let qrWsDegradedUnsubscribe: (() => void) | null = null
+
+function stopQrPolling(): void {
+  if (qrPollTimer != null) {
+    clearTimeout(qrPollTimer)
+    qrPollTimer = null
+  }
+}
+
+function cleanupQrRealtime(): void {
+  stopQrPolling()
+  if (qrWsUnsubscribe != null) {
+    qrWsUnsubscribe()
+    qrWsUnsubscribe = null
+  }
+  if (qrWsDegradedUnsubscribe != null) {
+    qrWsDegradedUnsubscribe()
+    qrWsDegradedUnsubscribe = null
+  }
+}
 
 function closeQr(): void {
   qrAborted = true
+  cleanupQrRealtime()
   qrOpen.value = false
 }
 
@@ -69,10 +93,41 @@ watch(qrOpen, (open) => {
 
 onBeforeUnmount(() => {
   qrAborted = true
+  cleanupQrRealtime()
   if (typeof document !== 'undefined') document.body.classList.remove('modal-open')
 })
 
+function applyQrPayload(payload: Cloud115QrPoll): boolean {
+  const st = Number(payload.status ?? 0)
+  const detail = String(payload.detail ?? payload.message ?? '')
+  const cookie = String(payload.cookie ?? '')
+
+  if (st === 2 && cookie) {
+    store.setField('cloud115_cookie', cookie)
+    qrStatus.value = '扫码成功，Cookie 已自动填入（请点击保存）'
+    toast.success('扫码成功，Cookie 已填入')
+    cleanupQrRealtime()
+    qrOpen.value = false
+    return true
+  }
+  if (st === 2 && !cookie) {
+    qrStatus.value = `扫码完成，但未拿到 Cookie：${detail || 'unknown'}`
+    toast.error('扫码完成但未获取到 Cookie')
+    cleanupQrRealtime()
+    return true
+  }
+  if (st === -1 || st === -2) {
+    qrStatus.value = `扫码失败：${detail || '已过期/已取消'}`
+    toast.error(`扫码失败：${detail || '已过期/已取消'}`)
+    cleanupQrRealtime()
+    return true
+  }
+  if (detail) qrStatus.value = detail
+  return false
+}
+
 async function openQrLogin(): Promise<void> {
+  cleanupQrRealtime()
   qrAborted = false
   qrSessionId += 1
   const session = qrSessionId
@@ -119,39 +174,21 @@ async function openQrLogin(): Promise<void> {
   }
 
   // 订阅 WebSocket 频道接收实时状态
-  const unsubscribe = ws.subscribe(wsChannel, (event) => {
+  qrWsUnsubscribe = ws.subscribe(wsChannel, (event) => {
     if (qrAborted || session !== qrSessionId || !qrOpen.value) return
-
-    const payload = event?.data ?? {}
-    const st = Number(payload.status ?? 0)
-    const detail = String(payload.detail ?? '')
-    const cookie = String(payload.cookie ?? '')
-
-    if (st === 2 && cookie) {
-      store.setField('cloud115_cookie', cookie)
-      qrStatus.value = '扫码成功，Cookie 已自动填入（请点击保存）'
-      toast.success('扫码成功，Cookie 已填入')
-      qrOpen.value = false
-    } else if (st === 2 && !cookie) {
-      qrStatus.value = `扫码完成，但未拿到 Cookie：${detail || 'unknown'}`
-      toast.error('扫码完成但未获取到 Cookie')
-    } else if (st === -1 || st === -2) {
-      qrStatus.value = `扫码失败：${detail || '已过期/已取消'}`
-      toast.error(`扫码失败：${detail || '已过期/已取消'}`)
-    } else if (detail) {
-      qrStatus.value = detail
-    }
+    applyQrPayload(event?.data ?? {})
   })
 
-  // 清理函数：关闭时取消订阅
-  const cleanup = () => {
-    if (unsubscribe) unsubscribe()
-  }
+  qrWsDegradedUnsubscribe = ws.onDegradedChange((degraded) => {
+    if (!degraded || qrAborted || session !== qrSessionId || !qrOpen.value) return
+    qrStatus.value = '实时推送中断，切换到轮询模式…'
+    startQrPolling(qid, qtoken, session)
+  })
 
   // 监听关闭事件
   const stopWatch = watch(qrOpen, (open) => {
     if (!open && session === qrSessionId) {
-      cleanup()
+      cleanupQrRealtime()
       stopWatch()
     }
   })
@@ -160,13 +197,14 @@ async function openQrLogin(): Promise<void> {
   setTimeout(() => {
     if (!qrAborted && session === qrSessionId && qrOpen.value) {
       qrStatus.value = '扫码超时，请关闭后重试'
-      cleanup()
+      cleanupQrRealtime()
     }
   }, 2 * 60 * 1000)
 }
 
 // 轮询 fallback（WebSocket 降级时使用）
 function startQrPolling(qid: string, qtoken: string, session: number): void {
+  if (qrPollTimer != null) return
   const pollInterval = 2000
   let pollCount = 0
   const maxPolls = 60 // 2 分钟超时
@@ -175,45 +213,29 @@ function startQrPolling(qid: string, qtoken: string, session: number): void {
     if (qrAborted || session !== qrSessionId || !qrOpen.value) return
     if (pollCount >= maxPolls) {
       qrStatus.value = '轮询超时，请关闭后重试'
+      stopQrPolling()
       return
     }
 
     pollCount++
     try {
+      qrPollTimer = null
       const result = await store.api.cloud115.pollQrRaw(qid, qtoken)
       if (qrAborted || session !== qrSessionId || !qrOpen.value) return
 
-      const payload = result?.data ?? {}
-      const st = Number(payload.status ?? 0)
-      const detail = String(payload.detail ?? '')
-      const cookie = String(payload.cookie ?? '')
-
-      if (st === 2 && cookie) {
-        store.setField('cloud115_cookie', cookie)
-        qrStatus.value = '扫码成功，Cookie 已自动填入（请点击保存）'
-        toast.success('扫码成功，Cookie 已填入')
-        qrOpen.value = false
+      if (applyQrPayload(result)) {
         return
-      } else if (st === 2 && !cookie) {
-        qrStatus.value = `扫码完成，但未拿到 Cookie：${detail || 'unknown'}`
-        toast.error('扫码完成但未获取到 Cookie')
-        return
-      } else if (st === -1 || st === -2) {
-        qrStatus.value = `扫码失败：${detail || '已过期/已取消'}`
-        toast.error(`扫码失败：${detail || '已过期/已取消'}`)
-        return
-      } else if (detail) {
-        qrStatus.value = detail
       }
 
       // 继续轮询
-      setTimeout(poll, pollInterval)
+      qrPollTimer = setTimeout(poll, pollInterval)
     } catch (err) {
+      qrPollTimer = null
       if (qrAborted || session !== qrSessionId || !qrOpen.value) return
       const msg = err instanceof Error ? err.message : '轮询失败'
       qrStatus.value = `轮询失败：${msg}`
       // 失败后继续重试
-      setTimeout(poll, pollInterval)
+      qrPollTimer = setTimeout(poll, pollInterval)
     }
   }
 

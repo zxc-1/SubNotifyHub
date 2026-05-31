@@ -279,9 +279,6 @@ export function useDedupApi() {
       resume(taskId: string) {
         return P<{ ok?: boolean }>(`/scan/${encodeURIComponent(taskId)}/resume`)
       },
-      sseUrl(taskId: string): string {
-        return `${PREFIX}/scan/${encodeURIComponent(taskId)}/sse`
-      },
     },
 
     // ===== groups =====

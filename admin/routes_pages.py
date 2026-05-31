@@ -139,117 +139,67 @@ async def admin_recent_json(
 
 
 # ---------------------------------------------------------------------------
-# 调试页（test1-8）—— 仅 admin 可见，保留用于本地排查；不属于 SPA。PR-3 时
-# 一并清理。
+# 调试页（test1-8）—— 仅 admin 可见，只保留轻量 smoke，不再加载旧 shell/页面静态资产。
 # ---------------------------------------------------------------------------
+
+
+def _debug_html(title: str, body: str) -> HTMLResponse:
+    return HTMLResponse(f"""<!DOCTYPE html>
+<html><head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<style>
+body {{ margin: 0; min-height: 100vh; background: #0f1115; color: #f5f7fb; font-family: system-ui, -apple-system, sans-serif; }}
+main {{ padding: 24px; }}
+p {{ color: #a9b1c7; }}
+</style>
+</head><body><main><h1>{title}</h1><p>{body}</p></main></body></html>""")
 
 
 @router.get("/admin/test")
 async def admin_test_page(user: str = Depends(get_admin_user)):
-    from core.static_assets import static_url
-
-    css_base = static_url("css/base.css")
-    return HTMLResponse(f"""<!DOCTYPE html>
-<html><head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
-<link rel="stylesheet" href="{css_base}">
-</head><body>
-<h1 style="color:white;padding:20px;">TEST OK</h1>
-<p style="color:#ccc;padding:20px;">If you see this, the page loaded.</p>
-</body></html>""")
+    return _debug_html("TEST OK", "If you see this, the page loaded.")
 
 
 @router.get("/admin/test2")
 async def admin_test_page2(user: str = Depends(get_admin_user)):
-    from core.static_assets import static_url
-
-    css_base = static_url("css/base.css")
-    css_dash = static_url("css/dashboard.css")
-    css_theme = static_url("css/theme-light.css")
-    css_anim = static_url("css/animations.css")
-    css_resp = static_url("css/responsive.css")
-    css_hotlist = static_url("css/hotlist.css")
-    css_settings = static_url("css/settings.css")
-
-    js_common = static_url("js/common.js")
-    js_dash = static_url("js/dashboard.js")
-
-    return HTMLResponse(f"""<!DOCTYPE html>
-<html><head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
-<link rel="stylesheet" href="{css_base}">
-<link rel="stylesheet" href="{css_dash}">
-<link rel="stylesheet" href="{css_theme}">
-<link rel="stylesheet" href="{css_anim}">
-<link rel="stylesheet" href="{css_resp}">
-<link rel="stylesheet" href="{css_hotlist}">
-<link rel="stylesheet" href="{css_settings}">
-</head><body>
-<h1 style="color:white;padding:20px;">TEST2 - All CSS loaded</h1>
-<script src="{js_common}"></script>
-<script src="{js_dash}"></script>
-</body></html>""")
+    return _debug_html("TEST2 OK", "Legacy CSS/JS bundle probe has been retired; SPA assets are validated by /admin routes.")
 
 
 @router.get("/admin/test3")
 async def admin_test_page3(user: str = Depends(get_admin_user)):
-    import pathlib
-
-    html = pathlib.Path("/tmp/half1.html").read_text()
-    return HTMLResponse(html)
+    return _debug_html("TEST3 OK", "Retired local /tmp HTML probe.")
 
 
 @router.get("/admin/test4")
 async def admin_test_page4(user: str = Depends(get_admin_user)):
-    import pathlib
-
-    p = pathlib.Path("/app/static/test_full.html")
-    if not p.exists():
-        return HTMLResponse("file not found", status_code=404)
-    return HTMLResponse(p.read_text(encoding="utf-8"))
+    return _debug_html("TEST4 OK", "Retired legacy full-page static probe.")
 
 
 @router.get("/admin/test5")
 async def admin_test_page5(user: str = Depends(get_admin_user)):
     import asyncio
-    import pathlib
 
     await asyncio.sleep(1.5)  # 模拟旧 _build_dashboard_context 的延迟
-    p = pathlib.Path("/app/static/test_full.html")
-    if not p.exists():
-        return HTMLResponse("file not found", status_code=404)
-    return HTMLResponse(p.read_text(encoding="utf-8"))
+    return _debug_html("TEST5 OK", "Delayed debug response without legacy static assets.")
 
 
 @router.get("/admin/test6")
 async def admin_test_page6(user: str = Depends(get_admin_user)):
     import asyncio
-    import pathlib
 
     await asyncio.sleep(0.5)
-    p = pathlib.Path("/app/static/test_full.html")
-    if not p.exists():
-        return HTMLResponse("file not found", status_code=404)
-    return HTMLResponse(p.read_text(encoding="utf-8"))
+    return _debug_html("TEST6 OK", "Delayed debug response without legacy static assets.")
 
 
 @router.get("/admin/test7")
 async def admin_test_page7(user: str = Depends(get_admin_user)):
     import asyncio
-    import pathlib
 
     await asyncio.sleep(0.1)
-    p = pathlib.Path("/app/static/test_full.html")
-    if not p.exists():
-        return HTMLResponse("file not found", status_code=404)
-    return HTMLResponse(p.read_text(encoding="utf-8"))
+    return _debug_html("TEST7 OK", "Delayed debug response without legacy static assets.")
 
 
 @router.get("/admin/test8")
 async def admin_test_page8(user: str = Depends(get_admin_user)):
-    import pathlib
-
-    p = pathlib.Path("/app/static/test_full.html")
-    return HTMLResponse(p.read_text(encoding="utf-8"))
+    return _debug_html("TEST8 OK", "Retired legacy full-page static probe.")

@@ -3,10 +3,11 @@
 // 旧版蓝本：templates/pages/admin_hotlist.html section#page-builtins + static/admin_hotlist/src/pages/builtins.js
 // 区块：HotlistChrome > builtins-grid(builtin-card * N) + AddSubModal
 
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { storeToRefs } from 'pinia'
 import { useToast } from '@/composables/useToast'
 import { useConfirm } from '@/composables/useConfirm'
+import { useVirtualList } from '@/composables/useVirtualList'
 
 import HotlistChrome from './components/HotlistChrome.vue'
 import AddSubModal from './components/AddSubModal.vue'
@@ -38,6 +39,44 @@ const decorated = computed<Decorated[]>(() => {
     return { ...b, subscribed: sk.has(b.key), type: meta.type, icon: meta.icon }
   })
 })
+const builtinColumns = ref(1)
+const {
+  containerRef: virtualBuiltinsContainerRef,
+  containerStyle: virtualBuiltinsContainerStyle,
+  wrapperStyle: virtualBuiltinsWrapperStyle,
+  visibleItems: virtualBuiltins,
+} = useVirtualList<Decorated>({
+  items: decorated,
+  itemHeight: 140,
+  itemGap: 14,
+  itemsPerRow: builtinColumns,
+  containerHeight: 720,
+  overscan: 6,
+})
+let builtinsResizeObserver: ResizeObserver | null = null
+
+function updateBuiltinColumns(el = virtualBuiltinsContainerRef.value): void {
+  if (!el) {
+    builtinColumns.value = 1
+    return
+  }
+  const minWidth = 280
+  const gap = 14
+  const width = el.clientWidth || 0
+  builtinColumns.value = Math.max(1, Math.floor((width + gap) / (minWidth + gap)))
+}
+
+function bindBuiltinsResizeObserver(el: HTMLElement | null): void {
+  builtinsResizeObserver?.disconnect()
+  builtinsResizeObserver = null
+  if (!el || typeof ResizeObserver === 'undefined') {
+    updateBuiltinColumns(el)
+    return
+  }
+  updateBuiltinColumns(el)
+  builtinsResizeObserver = new ResizeObserver(() => updateBuiltinColumns(el))
+  builtinsResizeObserver.observe(el)
+}
 
 async function onQuickSubscribe(item: Decorated): Promise<void> {
   const chatId = store.prefChatId
@@ -105,8 +144,11 @@ onMounted(() => {
   void store.loadList()
 })
 onBeforeUnmount(() => {
+  builtinsResizeObserver?.disconnect()
+  builtinsResizeObserver = null
   store.dispose()
 })
+watch(virtualBuiltinsContainerRef, bindBuiltinsResizeObserver, { flush: 'post' })
 </script>
 
 <template>
@@ -124,78 +166,86 @@ onBeforeUnmount(() => {
         <h2>暂无内置榜单</h2>
         <p>后端 builtins 暂未返回数据</p>
       </div>
-      <div v-else class="builtins-grid" id="builtinsGrid">
-        <article
-          v-for="item in decorated"
-          :key="item.key"
-          class="builtin-card"
-          :class="{ subscribed: item.subscribed }"
-        >
-          <div class="builtin-card-header">
-            <div class="builtin-icon" aria-hidden="true">
-              <svg v-if="item.icon === 'film'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <rect x="2" y="2" width="20" height="20" rx="2" ry="2"/>
-                <line x1="7" y1="2" x2="7" y2="22"/>
-                <line x1="17" y1="2" x2="17" y2="22"/>
-                <line x1="2" y1="12" x2="22" y2="12"/>
-                <line x1="2" y1="7" x2="7" y2="7"/>
-                <line x1="2" y1="17" x2="7" y2="17"/>
-                <line x1="17" y1="17" x2="22" y2="17"/>
-                <line x1="17" y1="7" x2="22" y2="7"/>
-              </svg>
-              <svg v-else-if="item.icon === 'tv'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <rect x="2" y="7" width="20" height="15" rx="2" ry="2"/>
-                <polyline points="17 2 12 7 7 2"/>
-              </svg>
-              <svg v-else-if="item.icon === 'book'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/>
-                <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/>
-              </svg>
-              <svg v-else viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-                <path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.072-2.143-.224-4.054 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.153.433-2.294 1-3a2.5 2.5 0 0 0 2.5 2.5z"/>
-              </svg>
+      <div
+        v-else
+        id="builtinsGrid"
+        ref="virtualBuiltinsContainerRef"
+        class="builtins-grid builtins-grid-virtual"
+        :style="virtualBuiltinsContainerStyle"
+      >
+        <div :style="virtualBuiltinsWrapperStyle">
+          <article
+            v-for="{ data: item } in virtualBuiltins"
+            :key="item.key"
+            class="builtin-card"
+            :class="{ subscribed: item.subscribed }"
+          >
+            <div class="builtin-card-header">
+              <div class="builtin-icon" aria-hidden="true">
+                <svg v-if="item.icon === 'film'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <rect x="2" y="2" width="20" height="20" rx="2" ry="2"/>
+                  <line x1="7" y1="2" x2="7" y2="22"/>
+                  <line x1="17" y1="2" x2="17" y2="22"/>
+                  <line x1="2" y1="12" x2="22" y2="12"/>
+                  <line x1="2" y1="7" x2="7" y2="7"/>
+                  <line x1="2" y1="17" x2="7" y2="17"/>
+                  <line x1="17" y1="17" x2="22" y2="17"/>
+                  <line x1="17" y1="7" x2="22" y2="7"/>
+                </svg>
+                <svg v-else-if="item.icon === 'tv'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <rect x="2" y="7" width="20" height="15" rx="2" ry="2"/>
+                  <polyline points="17 2 12 7 7 2"/>
+                </svg>
+                <svg v-else-if="item.icon === 'book'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/>
+                  <path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/>
+                </svg>
+                <svg v-else viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.072-2.143-.224-4.054 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.153.433-2.294 1-3a2.5 2.5 0 0 0 2.5 2.5z"/>
+                </svg>
+              </div>
+              <div class="builtin-info">
+                <div class="builtin-title" :title="item.title">{{ item.title || item.key }}</div>
+                <div class="builtin-key">{{ item.key }}</div>
+              </div>
+              <span v-if="item.subscribed" class="builtin-badge subscribed">已订阅</span>
+              <span v-else class="builtin-badge available">{{ item.type }}</span>
             </div>
-            <div class="builtin-info">
-              <div class="builtin-title" :title="item.title">{{ item.title || item.key }}</div>
-              <div class="builtin-key">{{ item.key }}</div>
+            <div class="builtin-actions">
+              <button
+                v-if="item.subscribed"
+                type="button"
+                class="btn btn-secondary btn-sm"
+                @click="onUnsubscribe(item)"
+              >取消订阅</button>
+              <button
+                v-else
+                type="button"
+                class="btn btn-primary btn-sm"
+                @click="onQuickSubscribe(item)"
+              >
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <line x1="12" y1="5" x2="12" y2="19"/>
+                  <line x1="5" y1="12" x2="19" y2="12"/>
+                </svg>
+                订阅
+              </button>
+              <a
+                class="btn btn-ghost btn-sm"
+                :href="doubanUrl(item)"
+                target="_blank"
+                rel="noopener noreferrer"
+              >
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>
+                  <polyline points="15 3 21 3 21 9"/>
+                  <line x1="10" y1="14" x2="21" y2="3"/>
+                </svg>
+                查看豆瓣
+              </a>
             </div>
-            <span v-if="item.subscribed" class="builtin-badge subscribed">已订阅</span>
-            <span v-else class="builtin-badge available">{{ item.type }}</span>
-          </div>
-          <div class="builtin-actions">
-            <button
-              v-if="item.subscribed"
-              type="button"
-              class="btn btn-secondary btn-sm"
-              @click="onUnsubscribe(item)"
-            >取消订阅</button>
-            <button
-              v-else
-              type="button"
-              class="btn btn-primary btn-sm"
-              @click="onQuickSubscribe(item)"
-            >
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <line x1="12" y1="5" x2="12" y2="19"/>
-                <line x1="5" y1="12" x2="19" y2="12"/>
-              </svg>
-              订阅
-            </button>
-            <a
-              class="btn btn-ghost btn-sm"
-              :href="doubanUrl(item)"
-              target="_blank"
-              rel="noopener noreferrer"
-            >
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/>
-                <polyline points="15 3 21 3 21 9"/>
-                <line x1="10" y1="14" x2="21" y2="3"/>
-              </svg>
-              查看豆瓣
-            </a>
-          </div>
-        </article>
+          </article>
+        </div>
       </div>
     </section>
 

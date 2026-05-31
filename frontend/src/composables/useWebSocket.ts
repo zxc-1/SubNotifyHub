@@ -22,6 +22,7 @@ export interface WSEvent {
 }
 
 export type WSHandler = (evt: WSEvent) => void
+export type WSDegradedHandler = (degraded: boolean) => void
 
 export interface WSState {
   connected: boolean
@@ -40,7 +41,20 @@ let _reconnectTimer: ReturnType<typeof setTimeout> | null = null
 let _intentionalClose = false
 // channel -> handler 集合
 const _handlers = new Map<string, Set<WSHandler>>()
+const _degradedHandlers = new Set<WSDegradedHandler>()
 const _state = reactive<WSState>({ connected: false, degraded: false })
+
+function _setDegraded(next: boolean): void {
+  if (_state.degraded === next) return
+  _state.degraded = next
+  for (const handler of _degradedHandlers) {
+    try {
+      handler(next)
+    } catch (err) {
+      console.warn('ws degraded handler failed:', err)
+    }
+  }
+}
 
 function _wsUrl(): string {
   const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:'
@@ -97,7 +111,7 @@ function _scheduleReconnect(): void {
   if (_reconnectTimer != null) return
   if (_retries >= MAX_RETRIES) {
     // 达到上限：标记降级，停止重连，调用方切到轮询。
-    _state.degraded = true
+    _setDegraded(true)
     return
   }
   const delay = Math.min(RECONNECT_BASE_MS * 2 ** _retries, RECONNECT_MAX_MS)
@@ -125,7 +139,7 @@ function _connect(): void {
 
   _ws.onopen = () => {
     _state.connected = true
-    _state.degraded = false
+    _setDegraded(false)
     _retries = 0
     _resubscribeAll()
   }
@@ -190,9 +204,17 @@ export function useWebSocket() {
     }
   }
 
+  function onDegradedChange(handler: WSDegradedHandler): () => void {
+    _degradedHandlers.add(handler)
+    return () => {
+      _degradedHandlers.delete(handler)
+    }
+  }
+
   return {
     state: _state,
     subscribe,
     unsubscribe,
+    onDegradedChange,
   }
 }

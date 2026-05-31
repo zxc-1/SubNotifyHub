@@ -191,24 +191,24 @@ export const useDashboardStore = defineStore('dashboard', () => {
 
   function _onRapidTaskEvent(_evt: WSEvent): void {
     // Rapid 任务变更：刷新 stats（任务计数）和 recent（最近活动）
-    void refreshStats()
-    void refreshRecent(12)
+    void refreshStats({ refresh: true })
+    void refreshRecent(12, { refresh: true })
   }
 
   function _onCrawlerTaskEvent(_evt: WSEvent): void {
     // Crawler 任务变更：刷新 stats（任务计数）和 recent（最近活动）
-    void refreshStats()
-    void refreshRecent(12)
+    void refreshStats({ refresh: true })
+    void refreshRecent(12, { refresh: true })
   }
 
   function _onHotlistSnapshotEvent(_evt: WSEvent): void {
     // Hotlist 快照更新：刷新 hotlist section
-    void refreshHotlist()
+    void refreshHotlist({ refresh: true })
   }
 
   function _onHealthEvent(_evt: WSEvent): void {
     // Dashboard 健康状态更新：刷新 services section
-    void refreshServices()
+    void refreshServices({ refresh: true })
   }
 
   function setChartRange(range: ChartRange): void {

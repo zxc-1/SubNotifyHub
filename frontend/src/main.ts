@@ -12,8 +12,7 @@ import './design/tokens.css'
 import './design/base.css'
 import './design/utilities.css'
 
-// Legacy shell CSS（旧 templates/dashboard.html 的 admin_dashboard_shell 全局样式）
-// 合并自 shell-v2/{tokens,base,topbar,nav,shell,responsive} + shell/{animations,admin-shared-panels}
+// SPA Shell CSS：统一承载顶栏、导航、页面外壳和共享面板样式。
 import './styles/shell.css'
 
 const app = createApp(App)

@@ -127,6 +127,31 @@ describe('ApiClient', () => {
     expect(fetchMock).toHaveBeenCalledTimes(2)
   })
 
+
+  it('success=false envelope 抛 ApiError 并保留 details payload', async () => {
+    fetchMock.mockResolvedValueOnce(
+      jsonResponse({
+        success: false,
+        error: {
+          code: 'QR_COOKIE_MISSING',
+          message: '扫码完成但未获取到 Cookie',
+          details: { payload: { status: 2, detail: 'missing cookie' } },
+        },
+      }),
+    )
+    const api = new ApiClient()
+
+    try {
+      await api.get('/qr')
+      throw new Error('should have thrown')
+    } catch (e) {
+      expect(e).toBeInstanceOf(ApiError)
+      const err = e as ApiError
+      expect(err.code).toBe('QR_COOKIE_MISSING')
+      expect(err.details).toEqual({ payload: { status: 2, detail: 'missing cookie' } })
+    }
+  })
+
   it('headers() 在每次请求时调用，CSRF 等动态值会被注入', async () => {
     fetchMock.mockImplementation(() => Promise.resolve(jsonResponse({ ok: true })))
     let token = 't1'

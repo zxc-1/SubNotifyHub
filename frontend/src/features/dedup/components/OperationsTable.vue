@@ -6,6 +6,7 @@ import { computed, onMounted } from 'vue'
 import { storeToRefs } from 'pinia'
 import { useToast } from '@/composables/useToast'
 import { useConfirm } from '@/composables/useConfirm'
+import { useVirtualList } from '@/composables/useVirtualList'
 import { useDedupStore } from '../store'
 import type { OperationItem } from '../api'
 import { formatBytes, formatDateTime, formatNumber, relativeTime } from '../utils'
@@ -18,6 +19,18 @@ const { settings } = storeToRefs(store)
 const totalPages = computed(() =>
   Math.max(1, Math.ceil(settings.value.operations.total / settings.value.operations.page_size)),
 )
+const {
+  containerRef: virtualOpsContainerRef,
+  containerStyle: virtualOpsContainerStyle,
+  visibleItems: virtualOps,
+  paddingTop: virtualOpsPaddingTop,
+  paddingBottom: virtualOpsPaddingBottom,
+} = useVirtualList<OperationItem>({
+  items: computed(() => settings.value.operations.items),
+  itemHeight: 58,
+  containerHeight: 540,
+  overscan: 6,
+})
 
 function setPage(p: number): void {
   settings.value.operations.page = Math.max(1, Math.min(totalPages.value, p))
@@ -109,7 +122,12 @@ onMounted(() => {
         </div>
       </div>
       <div class="dedup-card-body" style="padding: 0">
-        <div class="ops-wrap" id="ops-wrap">
+        <div
+          id="ops-wrap"
+          ref="virtualOpsContainerRef"
+          class="ops-wrap"
+          :style="virtualOpsContainerStyle"
+        >
           <template v-if="!settings.operations.items.length && !settings.operations.loading">
             <div class="empty-state"><h3>暂无操作日志</h3></div>
           </template>
@@ -127,7 +145,10 @@ onMounted(() => {
                 </tr>
               </thead>
               <tbody>
-                <tr v-for="op in settings.operations.items" :key="op.op_id" :data-op-id="op.op_id">
+                <tr v-if="virtualOpsPaddingTop !== '0px'" class="virtual-spacer" aria-hidden="true">
+                  <td :style="{ height: virtualOpsPaddingTop, padding: 0, borderBottom: 0 }" colspan="7"></td>
+                </tr>
+                <tr v-for="{ data: op } in virtualOps" :key="op.op_id" :data-op-id="op.op_id">
                   <td>
                     <span class="chip" :class="badgeOpType(op).cls">{{ badgeOpType(op).text }}</span>
                   </td>
@@ -151,6 +172,9 @@ onMounted(() => {
                       @click="onUndo(op)"
                     >撤销</button>
                   </td>
+                </tr>
+                <tr v-if="virtualOpsPaddingBottom !== '0px'" class="virtual-spacer" aria-hidden="true">
+                  <td :style="{ height: virtualOpsPaddingBottom, padding: 0, borderBottom: 0 }" colspan="7"></td>
                 </tr>
               </tbody>
             </table>

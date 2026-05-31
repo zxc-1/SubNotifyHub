@@ -5,22 +5,24 @@
 import { ref, onMounted } from 'vue'
 
 const posterUrls = ref<string[]>([])
+const fallbackPosterUrls = Array.from({ length: 8 }, () => '/static/img/poster_placeholder.svg')
 
 onMounted(async () => {
   try {
     // 从后端获取海报墙数据
     const response = await fetch('/admin/api/dashboard/home')
     const json = await response.json()
-    if (json.success && json.data?.poster_wall_urls) {
-      posterUrls.value = json.data.poster_wall_urls
+    const urls = json.success && Array.isArray(json.data?.poster_wall_urls)
+      ? json.data.poster_wall_urls.filter((url: unknown) => typeof url === 'string' && url)
+      : []
+    if (urls.length) {
+      posterUrls.value = urls
     } else {
-      // 使用占位图片
-      posterUrls.value = Array.from({ length: 8 }, (_, i) => `/static/img/placeholder-${i % 4}.jpg`)
+      posterUrls.value = fallbackPosterUrls
     }
   } catch (err) {
     console.warn('Failed to load poster wall:', err)
-    // 使用占位图片
-    posterUrls.value = Array.from({ length: 8 }, (_, i) => `/static/img/placeholder-${i % 4}.jpg`)
+    posterUrls.value = fallbackPosterUrls
   }
 })
 </script>

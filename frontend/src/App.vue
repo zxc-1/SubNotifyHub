@@ -12,8 +12,7 @@ import { useTheme } from '@/composables/useTheme'
 import { useBodyScrollState } from '@/composables/useBodyScrollState'
 
 useGlobalKeyboard()
-// 旧版 5 子页 main.js 各自写 body.scrolled，由 shell-v2/topbar.css + 各 bundle 的
-// .topbar 规则消费；shell 化后统一在 App.vue 装一次。
+// SPA 统一维护 body.scrolled，供 src/styles/shell.css 和页面动效消费。
 useBodyScrollState({ scrolled: 8 })
 
 const route = useRoute()

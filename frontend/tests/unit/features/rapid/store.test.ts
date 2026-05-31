@@ -15,11 +15,13 @@ type WSHandler = (evt: { channel: string; type: string; data: Record<string, unk
 let _wsSubscriptions: Map<string, WSHandler>
 let _wsState: { connected: boolean; degraded: boolean }
 let _wsUnsubscribeCalls: string[]
+let _wsDegradedHandlers: Set<(degraded: boolean) => void>
 
 function resetWsMock(): void {
   _wsSubscriptions = new Map()
   _wsState = reactive({ connected: true, degraded: false })
   _wsUnsubscribeCalls = []
+  _wsDegradedHandlers = new Set()
 }
 
 vi.mock('@/composables/useWebSocket', () => ({
@@ -33,6 +35,10 @@ vi.mock('@/composables/useWebSocket', () => ({
       }
     },
     unsubscribe: vi.fn(),
+    onDegradedChange: (handler: (degraded: boolean) => void) => {
+      _wsDegradedHandlers.add(handler)
+      return () => _wsDegradedHandlers.delete(handler)
+    },
   }),
 }))
 
@@ -320,6 +326,25 @@ describe('useRapidStore', () => {
       currentMockApi.mocks.tasksGet.mockResolvedValue(makeTask({ task_id: 't1', status: 'rapiding' }))
       await vi.advanceTimersByTimeAsync(2000)
 
+      expect(currentMockApi.mocks.tasksGet).toHaveBeenCalledWith('t1')
+
+      store.dispose()
+    })
+
+
+    it('订阅后运行中 degraded 会启动轮询 fallback', async () => {
+      const tasks = [makeTask({ task_id: 't1', status: 'rapiding' })]
+      currentMockApi.mocks.tasksList.mockResolvedValue(makePage(tasks))
+
+      const store = await getStore()
+      await store.loadTasks()
+
+      expect(_wsSubscriptions.has('rapid.tasks')).toBe(true)
+      currentMockApi.mocks.tasksGet.mockResolvedValue(makeTask({ task_id: 't1', status: 'rapiding' }))
+      _wsState.degraded = true
+      _wsDegradedHandlers.forEach((handler) => handler(true))
+
+      await vi.advanceTimersByTimeAsync(2000)
       expect(currentMockApi.mocks.tasksGet).toHaveBeenCalledWith('t1')
 
       store.dispose()

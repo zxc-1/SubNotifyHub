@@ -41,6 +41,15 @@
   flex-direction: column;
   gap: 12px;
 }
+.rapid-task-list-virtual {
+  padding-right: 4px;
+  scrollbar-gutter: stable;
+}
+.rapid-task-list-virtual-inner {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
 
 /* ============ 任务卡片 ============ */
 .rapid-task-card {

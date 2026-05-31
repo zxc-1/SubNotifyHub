@@ -1,0 +1,94 @@
+// Dashboard store 单元测试
+// 重点覆盖 WebSocket 事件触发刷新必须绕过 GET cache。
+
+import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { setActivePinia, createPinia } from 'pinia'
+import type { ChartRange } from '@/features/dashboard/api'
+
+type WSHandler = (evt: { channel: string; type: string; data: Record<string, unknown>; ts: number }) => void
+
+const mockApi = {
+  fetchStats: vi.fn(),
+  fetchServices: vi.fn(),
+  fetchHotlist: vi.fn(),
+  fetchRecent: vi.fn(),
+  fetchChart: vi.fn(),
+  fetchHome: vi.fn(),
+  clearCache: vi.fn(),
+}
+const mockMarkSynced = vi.fn()
+const mockOnRefresh = vi.fn<(fn: () => void) => () => void>(() => vi.fn())
+let wsSubscriptions: Map<string, WSHandler>
+
+vi.mock('@/features/dashboard/api', () => ({
+  useDashboardApi: () => mockApi,
+}))
+
+vi.mock('@/stores/app', () => ({
+  useAppStore: () => ({
+    markSynced: mockMarkSynced,
+    onRefresh: mockOnRefresh,
+  }),
+}))
+
+vi.mock('@/composables/useWebSocket', () => ({
+  useWebSocket: () => ({
+    state: { connected: true, degraded: false },
+    subscribe: (channel: string, handler: WSHandler) => {
+      wsSubscriptions.set(channel, handler)
+      return () => wsSubscriptions.delete(channel)
+    },
+    unsubscribe: vi.fn(),
+    onDegradedChange: vi.fn(),
+  }),
+}))
+
+function envelope<T>(data: T) {
+  return { data, partial: false, degraded: [], timestamp: null }
+}
+
+function resetApiMocks(): void {
+  mockApi.fetchStats.mockResolvedValue(envelope({ media_total: 1, weekly_additions: 0, hotlist_count: 0, active_lists: 0, pending_count: 0 }))
+  mockApi.fetchServices.mockResolvedValue(envelope({ emby: { status: 'online' }, telegram: { status: 'online' }, cloud115: { status: 'online' }, mediahelp: { status: 'online' }, updated_at: null }))
+  mockApi.fetchHotlist.mockResolvedValue(envelope({ subscriptions: [], total_count: 0 }))
+  mockApi.fetchRecent.mockResolvedValue(envelope({ ok: true, source: 'none', items: [] }))
+  mockApi.fetchChart.mockImplementation((range: ChartRange = 'week') => Promise.resolve(envelope({ labels: [], values: [], range, total: 0 })))
+  mockApi.fetchHome.mockResolvedValue(envelope({ featured_pick: { name: '', desc: '' }, upcoming_items: [], watching_items: [], push_items: [], poster_wall_urls: [] }))
+}
+
+describe('useDashboardStore', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia())
+    vi.clearAllMocks()
+    wsSubscriptions = new Map()
+    mockOnRefresh.mockReturnValue(vi.fn())
+    resetApiMocks()
+  })
+
+  it('WebSocket 事件刷新 stats/recent 时强制 refresh，避免命中 5 分钟缓存', async () => {
+    const { useDashboardStore } = await import('@/features/dashboard/store')
+    const store = useDashboardStore()
+    await store.loadAll()
+
+    wsSubscriptions.get('rapid.tasks')?.({ channel: 'rapid.tasks', type: 'task.updated', data: {}, ts: 1 })
+
+    await vi.waitFor(() => {
+      expect(mockApi.fetchStats).toHaveBeenLastCalledWith({ refresh: true })
+      expect(mockApi.fetchRecent).toHaveBeenLastCalledWith(12, { refresh: true })
+    })
+  })
+
+  it('Hotlist 和 health WebSocket 事件刷新时强制 refresh', async () => {
+    const { useDashboardStore } = await import('@/features/dashboard/store')
+    const store = useDashboardStore()
+    await store.loadAll()
+
+    wsSubscriptions.get('hotlist.snapshots')?.({ channel: 'hotlist.snapshots', type: 'snapshot.updated', data: {}, ts: 1 })
+    wsSubscriptions.get('dashboard.health')?.({ channel: 'dashboard.health', type: 'health.updated', data: {}, ts: 2 })
+
+    await vi.waitFor(() => {
+      expect(mockApi.fetchHotlist).toHaveBeenLastCalledWith({ refresh: true })
+      expect(mockApi.fetchServices).toHaveBeenLastCalledWith({ refresh: true })
+    })
+  })
+})

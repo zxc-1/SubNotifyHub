@@ -6,6 +6,7 @@ import { computed, onBeforeUnmount, onMounted } from 'vue'
 import { storeToRefs } from 'pinia'
 import { useRapidStore } from './store'
 import { useToast } from '@/composables/useToast'
+import { useVirtualList } from '@/composables/useVirtualList'
 import LoadingCard from '@/components/LoadingCard.vue'
 import ErrorCard from '@/components/ErrorCard.vue'
 import Icon from '@/components/Icon.vue'
@@ -23,6 +24,18 @@ import './rapid.css'
 const store = useRapidStore()
 const toast = useToast()
 const { list, visibleItems } = storeToRefs(store)
+const {
+  containerRef: virtualTaskContainerRef,
+  containerStyle: virtualTaskContainerStyle,
+  wrapperStyle: virtualTaskWrapperStyle,
+  visibleItems: virtualTaskItems,
+} = useVirtualList({
+  items: visibleItems,
+  itemHeight: 172,
+  itemGap: 12,
+  containerHeight: 720,
+  overscan: 4,
+})
 
 const counts = computed(() => {
   const all = list.value.items.length
@@ -86,15 +99,23 @@ onBeforeUnmount(() => {
           <div v-else-if="!visibleItems.length" class="empty-state">
             <p>暂无任务</p>
           </div>
-          <div v-else class="rapid-task-list">
-            <RapidTaskCard
-              v-for="t in visibleItems"
-              :key="t.task_id"
-              :task="t"
-              @open="store.openTask"
-              @retry="onRetry"
-              @cancel="onCancel"
-            />
+          <div
+            v-else
+            ref="virtualTaskContainerRef"
+            class="rapid-task-list rapid-task-list-virtual"
+            :style="virtualTaskContainerStyle"
+          >
+            <div class="rapid-task-list-virtual-inner" :style="virtualTaskWrapperStyle">
+              <RapidTaskCard
+                v-for="{ index, data: t } in virtualTaskItems"
+                :key="t.task_id"
+                :task="t"
+                :data-index="index"
+                @open="store.openTask"
+                @retry="onRetry"
+                @cancel="onCancel"
+              />
+            </div>
           </div>
         </section>
       </div>

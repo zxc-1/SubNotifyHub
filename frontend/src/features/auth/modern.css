@@ -337,22 +337,6 @@
   cursor: not-allowed;
 }
 
-/* 其他元素 */
-.modern-remember {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  font-size: 15px;
-  color: rgba(255, 255, 255, 0.6);
-}
-
-.modern-remember input[type="checkbox"] {
-  width: 20px;
-  height: 20px;
-  accent-color: #6366f1;
-  cursor: pointer;
-}
-
 .modern-link {
   color: #a78bfa;
   font-size: 15px;
