@@ -1,12 +1,12 @@
 <script setup lang="ts">
-import { ref, onMounted, computed } from 'vue'
+import { ref, onMounted, computed, nextTick } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useToast } from '@/composables/useToast'
 import Icon from '@/components/Icon.vue'
-import GlassIntro from './components/GlassIntro.vue'
+import CinematicIntro from './components/CinematicIntro.vue'
 import { useAuthStore } from '@/stores/auth'
 import { useAuthApi } from './api'
-import './modern.css'
+import './cinematic.css'
 
 const route = useRoute()
 const router = useRouter()
@@ -19,6 +19,8 @@ const password = ref('')
 const showPw = ref(false)
 const submitting = ref(false)
 const errorMsg = ref('')
+const errorShake = ref(false)
+const userInputRef = ref<HTMLInputElement | null>(null)
 
 const redirectTo = computed(() => {
   const q = route.query.redirect
@@ -32,19 +34,25 @@ onMounted(() => {
   }
 })
 
+function onIntroReady(): void {
+  void nextTick(() => userInputRef.value?.focus())
+}
+
+function triggerShake(): void {
+  errorShake.value = false
+  void nextTick(() => {
+    errorShake.value = true
+    window.setTimeout(() => { errorShake.value = false }, 500)
+  })
+}
+
 async function onSubmit(): Promise<void> {
   if (submitting.value) return
   errorMsg.value = ''
   const u = username.value.trim()
   const p = password.value.trim()
-  if (!u) {
-    errorMsg.value = '请输入用户名'
-    return
-  }
-  if (!p) {
-    errorMsg.value = '请输入密码'
-    return
-  }
+  if (!u) { errorMsg.value = '请输入用户名'; triggerShake(); return }
+  if (!p) { errorMsg.value = '请输入密码'; triggerShake(); return }
   submitting.value = true
   try {
     const res = await authApi.login({ username: u, password: p })
@@ -58,6 +66,7 @@ async function onSubmit(): Promise<void> {
   } catch (err) {
     const msg = err instanceof Error ? err.message : '登录失败'
     errorMsg.value = msg === 'invalid credentials' ? '用户名或密码错误' : msg
+    triggerShake()
   } finally {
     submitting.value = false
   }
@@ -65,100 +74,75 @@ async function onSubmit(): Promise<void> {
 </script>
 
 <template>
-  <GlassIntro />
-  <div class="modern-auth-wrap">
-    <!-- 左侧：3D 网格 + 动态光效 -->
-    <div class="modern-left">
-      <div class="modern-grid-bg"></div>
-      <div class="modern-glow modern-glow-1"></div>
-      <div class="modern-glow modern-glow-2"></div>
+  <CinematicIntro variant="login" title="SUBNOTIFYHUB" subtitle="A SUBSCRIPTION OVERTURE" @ready="onIntroReady">
+    <section
+      class="cm-card"
+      :class="{ 'is-entered': true, 'is-error': errorShake }"
+      data-variant="login"
+      role="dialog"
+      aria-label="管理员登录"
+    >
+      <header class="cm-card__head">
+        <img class="cm-card__logo" src="/static/img/icon.png" alt="SubNotifyHub" width="56" height="56" />
+        <p class="cm-card__wordmark">SUBNOTIFYHUB</p>
+        <h1 class="cm-card__title">管理员登录</h1>
+        <p class="cm-card__desc">登录后进入媒体订阅控制中心</p>
+      </header>
 
-      <div class="modern-particles">
-        <div
-          v-for="i in 30"
-          :key="i"
-          class="modern-particle"
-          :style="{
-            left: Math.random() * 100 + '%',
-            animationDelay: Math.random() * 15 + 's',
-            animationDuration: (15 + Math.random() * 10) + 's'
-          }"
-        ></div>
-      </div>
+      <p v-if="errorMsg" class="cm-alert" role="alert">{{ errorMsg }}</p>
 
-      <div class="modern-brand">
-        <img
-          class="modern-brand-logo"
-          src="/static/img/icon.png"
-          alt="SubNotifyHub"
-          width="120"
-          height="120"
-        />
-        <h1 class="modern-brand-title">SubNotifyHub</h1>
-        <p class="modern-brand-subtitle">YOUR MEDIA HUB</p>
-      </div>
-    </div>
-
-    <!-- 右侧：登录表单 -->
-    <div class="modern-right">
-      <div class="modern-form-container" role="dialog" aria-label="管理员登录">
-        <header class="modern-form-header">
-          <h2 class="modern-form-title">管理员登录</h2>
-          <p class="modern-form-desc">登录后进入管理后台</p>
-        </header>
-
-        <div v-if="errorMsg" class="modern-alert">{{ errorMsg }}</div>
-
-        <form class="modern-form" @submit.prevent="onSubmit">
-          <div class="modern-field">
-            <label class="modern-label">用户名</label>
+      <form class="cm-form" @submit.prevent="onSubmit" novalidate>
+        <div class="cm-field">
+          <label class="cm-label" for="cm-login-user">用户名</label>
+          <div class="cm-input-wrap">
             <input
+              id="cm-login-user"
+              ref="userInputRef"
               v-model.trim="username"
-              class="modern-input"
+              class="cm-input"
               type="text"
               autocomplete="username"
               placeholder="admin"
               spellcheck="false"
+              :disabled="submitting"
             />
           </div>
-
-          <div class="modern-field">
-            <label class="modern-label">密码</label>
-            <div class="modern-pw-wrap">
-              <input
-                v-model="password"
-                :type="showPw ? 'text' : 'password'"
-                class="modern-input"
-                autocomplete="current-password"
-                placeholder="请输入密码"
-                @keydown.enter.prevent="onSubmit"
-              />
-              <button
-                type="button"
-                class="modern-pw-eye"
-                :aria-label="showPw ? '隐藏密码' : '显示密码'"
-                @click="showPw = !showPw"
-              >
-                <Icon :name="showPw ? 'eye-off' : 'eye'" :size="18" />
-              </button>
-            </div>
-          </div>
-
-          <button type="submit" class="modern-btn" :disabled="submitting">
-            {{ submitting ? '登录中…' : '登录' }}
-          </button>
-
-          <RouterLink class="modern-link" to="/password">忘记/重置密码</RouterLink>
-        </form>
-
-        <div class="modern-hint">
-          默认账号：<b>admin</b> / 默认密码：<b>admin</b>（首次登录后请立即修改）
         </div>
-      </div>
-    </div>
-  </div>
-</template>
 
-<style scoped>
-/* 所有样式已移至 modern.css */
-</style>
+        <div class="cm-field">
+          <label class="cm-label" for="cm-login-pw">密码</label>
+          <div class="cm-input-wrap">
+            <input
+              id="cm-login-pw"
+              v-model="password"
+              :type="showPw ? 'text' : 'password'"
+              class="cm-input has-eye"
+              autocomplete="current-password"
+              placeholder="请输入密码"
+              :disabled="submitting"
+              @keydown.enter.prevent="onSubmit"
+            />
+            <button
+              type="button"
+              class="cm-eye"
+              :aria-label="showPw ? '隐藏密码' : '显示密码'"
+              @click="showPw = !showPw"
+            >
+              <Icon :name="showPw ? 'eye-off' : 'eye'" :size="18" />
+            </button>
+          </div>
+        </div>
+
+        <button type="submit" class="cm-btn" :disabled="submitting">
+          {{ submitting ? '登录中…' : '登录' }}
+        </button>
+
+        <RouterLink class="cm-link" to="/password">忘记 / 重置密码</RouterLink>
+      </form>
+
+      <p class="cm-hint">
+        默认账号 <b>admin</b> · 默认密码 <b>admin</b>，登录后请立即修改
+      </p>
+    </section>
+  </CinematicIntro>
+</template>
