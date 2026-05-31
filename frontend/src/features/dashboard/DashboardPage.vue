@@ -41,7 +41,7 @@ function refreshServicesAction(): void {
   void store.refreshServices({ refresh: true })
 }
 
-// dashboard.bundle.css 用 `.legacy-page-dashboard:not(.is-ready) .content { display: none }`
+// 页面根节点挂载 `.is-ready`，用于沿用的 dashboard.css 首屏显隐规则。
 // 隐藏未就绪的页面；旧版 ESM 在 mount 后给 body 加 is-ready，这里改在 wrapper 上同步切换
 const isReady = ref(false)
 

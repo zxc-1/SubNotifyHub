@@ -16,7 +16,7 @@ import type { Task } from './api'
 import { useBodyScrollState } from '@/composables/useBodyScrollState'
 
 // 旧 admin_crawler/src/main.js 在 tasks 页 scroll > 120 时写 body.header-compact，
-// crawler.bundle.css 内的 page-title 压缩态规则消费这个 class。scrolled 由 App.vue 全局处理。
+// crawler.css 内的 page-title 压缩态规则消费这个 class。scrolled 由 App.vue 全局处理。
 useBodyScrollState({ scrolled: null, compact: 120 })
 
 const store = useCrawlerStore()

@@ -33,7 +33,6 @@ const {
   items: visibleItems,
   itemHeight: 172,
   itemGap: 12,
-  containerHeight: 720,
   overscan: 4,
 })
 

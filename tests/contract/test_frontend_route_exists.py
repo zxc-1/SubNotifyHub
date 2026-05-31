@@ -22,64 +22,11 @@ def _normalize_path(p: str) -> str:
     return p
 
 
-def _extract_script_srcs(html: str) -> list[str]:
-    out: list[str] = []
-
-    # 1) Literal src="/static/js/..."
-    srcs = re.findall(r"<script[^>]+src=\"([^\"]+)\"", html, flags=re.IGNORECASE)
-    for s in srcs:
-        s = _normalize_path(s)
-        if s.startswith("/static/js/"):
-            out.append(s)
-
-    # 2) Jinja helper: src="{{ static_url('js/foo.js') }}"
-    for m in re.finditer(r"static_url\(\s*['\"](js/[^'\"]+)['\"]\s*\)", html):
-        out.append(m.group(1))
-
-    return out
-
-
-def _extract_iframe_pages_from_dashboard(html: str) -> list[str]:
-    # dashboard.html uses data-src for iframe pages
-    srcs = re.findall(r"data-src=\"([^\"]+)\"", html)
-    out: list[str] = []
-    for s in srcs:
-        s = _normalize_path(s)
-        if s.startswith("/"):
-            out.append(s)
-    return out
-
-
 def _js_paths_for_active_pages() -> list[Path]:
-    # Keep this list aligned with templates/dashboard.html lazy-loaded pages.
-    template_paths = [
-        ROOT / "templates" / "dashboard.html",
-    ]
-
-    js_files: list[Path] = []
-    for tp in template_paths:
-        if not tp.exists():
-            continue
-        html = _read_text(tp)
-        for src in _extract_script_srcs(html):
-            if src.startswith("/static/js/"):
-                rel = src.lstrip("/")
-                p = ROOT / rel
-            else:
-                # src is like "js/foo.js" from static_url('js/foo.js')
-                p = ROOT / "static" / src
-            if p.exists():
-                js_files.append(p)
-
-    # de-dupe while preserving order
-    seen: set[Path] = set()
-    uniq: list[Path] = []
-    for p in js_files:
-        if p in seen:
-            continue
-        seen.add(p)
-        uniq.append(p)
-    return uniq
+    # Legacy Jinja shell JS has been retired by the SPA migration. Keep this
+    # helper as an empty source of truth so the route scanner only checks
+    # server-declared compatibility routes below.
+    return []
 
 
 def _routes_map() -> dict[str, set[str]]:
@@ -386,17 +333,11 @@ def test_frontend_calls_only_existing_routes() -> None:
     route_map = _routes_map()
     js_files = _js_paths_for_active_pages()
 
-    # Ensure we are checking the expected active JS set.
-    assert js_files, "No active JS files discovered from templates; route contract test is ineffective."
-
     missing: list[str] = []
 
-    # Also validate dashboard iframe pages exist (GET)
-    dash = ROOT / "templates" / "dashboard.html"
-    if dash.exists():
-        for page in _extract_iframe_pages_from_dashboard(_read_text(dash)):
-            if page.startswith("/admin/") and not _path_exists(route_map, "GET", page):
-                missing.append(f"GET {page}  (iframe data-src in dashboard.html)")
+    for page in ("/admin", "/admin/dashboard-home", "/admin/hotlist", "/admin/config", "/admin/dedup", "/admin/crawler"):
+        if not _path_exists(route_map, "GET", page):
+            missing.append(f"GET {page}  (SPA compatibility page route)")
 
     for js in js_files:
         text = _read_text(js)

@@ -1,5 +1,5 @@
 /* features/rapid/rapid.css —— 秒传任务监控私有样式
- * 复用 dedup.bundle.css 的 chip/btn/drawer/card 体系，这里只补充 rapid 特有的进度条、任务卡片布局、详情行。
+ * 复用媒体管理页的 chip/btn/drawer/card 体系，这里只补充 rapid 特有的进度条、任务卡片布局、详情行。
  */
 
 /* ============ 页面头部 ============ */

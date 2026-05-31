@@ -11,23 +11,9 @@ def _read_text(path: Path) -> str:
     return path.read_text(encoding="utf-8", errors="ignore")
 
 
-def _extract_data_srcs(html: str) -> set[str]:
-    import re
-
-    return set(re.findall(r'data-src=["\']([^"\']+)["\']', html))
-
-
 @pytest.mark.contract
-def test_dashboard_shell_keeps_iframe_model_and_not_inline_nav_loader() -> None:
-    html = _read_text(ROOT / "templates" / "dashboard.html")
-
-    expected_pages = {
-        "/admin/hotlist",
-        "/admin/config",
-        "/admin/dedup",
-        "/admin/crawler",
-    }
-    assert expected_pages.issubset(_extract_data_srcs(html))
+def test_spa_entry_template_does_not_reintroduce_legacy_iframe_loader() -> None:
+    html = _read_text(ROOT / "templates" / "index.html.j2")
 
     forbidden_inline_markers = [
         "document.createElement('iframe')",
@@ -35,6 +21,7 @@ def test_dashboard_shell_keeps_iframe_model_and_not_inline_nav_loader() -> None:
         ".nav a[data-page]",
         "ensureSubpageLoaded(",
         "switchPage(",
+        "data-src=",
     ]
     offenders = [marker for marker in forbidden_inline_markers if marker in html]
-    assert not offenders, "dashboard.html should remain a shell-only template; move nav/iframe behavior into dashboard.js"
+    assert not offenders, "SPA entry should stay a Vue mount shell; route/page loading belongs to Vue Router."

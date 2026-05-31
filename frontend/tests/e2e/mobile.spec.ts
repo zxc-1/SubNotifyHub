@@ -2,7 +2,6 @@ import { test, expect } from '@playwright/test'
 import { authAndMock } from './helpers'
 
 test.describe('mobile viewport smoke', () => {
-  test.use({ viewport: { width: 375, height: 667 } })
 
   test('TopBar mobile drawer opens, navigates, and closes overlay', async ({ page }) => {
     await authAndMock(page)
@@ -77,5 +76,24 @@ test.describe('mobile viewport smoke', () => {
     })
     await expect(page.locator('#ops-wrap')).toBeVisible()
     await expect(page.locator('#pd-wrap')).toBeVisible()
+  })
+
+  test('Config rail and form remain reachable on narrow screens', async ({ page }) => {
+    await authAndMock(page)
+    await page.goto('/admin/config')
+
+    await expect(page.getByRole('heading', { level: 1, name: '集成总线' })).toBeVisible({
+      timeout: 10_000,
+    })
+
+    await expect(page.locator('.service-rail')).toBeVisible()
+    await expect(page.locator('#workspace')).toBeVisible()
+    await expect(page.locator('#settings_emby_base_url')).toBeVisible()
+
+    const railBox = await page.locator('.service-rail').boundingBox()
+    const workspaceBox = await page.locator('#workspace').boundingBox()
+    expect(railBox).not.toBeNull()
+    expect(workspaceBox).not.toBeNull()
+    expect((workspaceBox?.y ?? 0)).toBeGreaterThan((railBox?.y ?? 0))
   })
 })

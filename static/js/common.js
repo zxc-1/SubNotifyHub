@@ -1080,7 +1080,7 @@ function triggerHaptic(style = 'light', elForVisual = null) {
     return false;
 }
 
-// 暴露给其他脚本使用（dashboard.js 会用到）
+// 暴露给仍在复用 static/common.js 的页面脚本使用
 window.triggerHaptic = triggerHaptic;
 
 // --- Mobile nav: portal + a11y + focus trap ---
