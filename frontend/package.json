@@ -14,8 +14,7 @@
     "test:unit": "vitest run",
     "test:e2e": "playwright test",
     "dump:openapi": "node scripts/dump-openapi.mjs",
-    "generate-types": "openapi-typescript ./openapi.json -o src/types/api.ts",
-    "build:legacy-css": "node scripts/build-legacy-css.mjs"
+    "generate-types": "openapi-typescript ./openapi.json -o src/types/api.ts"
   },
   "dependencies": {
     "@vueuse/core": "^12.5.0",

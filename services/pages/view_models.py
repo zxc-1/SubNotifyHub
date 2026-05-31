@@ -1,6 +1,6 @@
 """Admin UI view-models and dashboard context builder.
 
-The dashboard template (dashboard.html) expects several objects to always exist
+Dashboard home API and historical admin templates expect several objects to always exist
 in the render context (notably `services`, `stats`, and `weekly`). If any are
 missing, Jinja2 will raise `UndefinedError` and the admin page will 500.
 
@@ -245,7 +245,7 @@ def _ago_label(dt: datetime) -> str:
 
 @dataclass
 class ServicesVM:
-    # Backward-compatible booleans used by dashboard.html for CSS classes.
+    # Backward-compatible booleans used by dashboard home payload/UI classes.
     emby: bool = False
     telegram: bool = False
     telegram_mode: str = "Polling"

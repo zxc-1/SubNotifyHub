@@ -40,7 +40,6 @@ const {
 } = useVirtualList<PendingItem>({
   items: computed(() => settings.value.pending.items),
   itemHeight: 92,
-  containerHeight: 540,
   overscan: 5,
 })
 

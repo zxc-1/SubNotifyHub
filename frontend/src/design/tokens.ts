@@ -25,7 +25,7 @@ export function normalizeAccentIndex(i: number): number {
 export function applyAccentVars(root: HTMLElement, index: number): void {
   const t = ACCENT_PALETTE[normalizeAccentIndex(index)]
   root.style.setProperty('--accent', t.accent)
-  // 兼容 legacy CSS：所有 *.bundle.css 用 var(--accent2)（无横线），SPA 也写带横线版以兼容新代码
+  // 兼容迁移期样式：旧 CSS 片段用 var(--accent2)（无横线），SPA 也写带横线版以兼容新代码
   root.style.setProperty('--accent2', t.accent2)
   root.style.setProperty('--accent-2', t.accent2)
   root.style.setProperty('--accent-glow', t.accent + '3d')

@@ -170,14 +170,14 @@ frontend/src/
     crawler/                NSFW crawler (2 tabs: Wall, Tasks)
   components/               Shared (TopBar, CmdPalette, Toast, Confirm)
   composables/              Shared hooks (useApi, useTheme, useCmdPalette)
-  assets/legacy/            Bundled CSS from legacy SSR pages
+  styles/                   Shared SPA shell and page-level CSS
 ```
 
 ### Key Patterns
 
 - **Envelope response**: All backend JSON APIs return `{success, data, error, timestamp, trace_id}`. `ApiClient` auto-unwraps this — feature api.ts files don't need manual unwrap.
 - **SPA history mode**: Backend serves SPA HTML for any 404 with `Accept: text/html` on non-API paths (`bootstrap/http_errors.py`).
-- **Legacy CSS**: Each feature page imports its own `*.bundle.css` from `assets/legacy/` — these are compiled from the original SSR page styles.
+- **SPA CSS**: Shared shell styles live in `src/styles/`; feature pages import their scoped page CSS directly from `src/features/*/`.
 - **Accent theming**: 6-color palette rotates every 15s on dashboard. CSS vars: `--accent`, `--accent2`, `--accent-glow`. Applied via `applyAccentVars()` in `design/tokens.ts`.
 
 ### Backend API Prefix Convention

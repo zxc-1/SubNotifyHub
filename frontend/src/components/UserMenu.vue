@@ -3,8 +3,10 @@
 import { ref, onMounted, onBeforeUnmount } from 'vue'
 import { useAuthStore } from '@/stores/auth'
 import Icon from './Icon.vue'
+import { useAuthApi } from '@/features/auth/api'
 
 const auth = useAuthStore()
+const authApi = useAuthApi()
 const open = ref(false)
 const rootRef = ref<HTMLElement | null>(null)
 
@@ -23,7 +25,7 @@ onBeforeUnmount(() => document.removeEventListener('click', onDocClick))
 async function logout(): Promise<void> {
   open.value = false
   try {
-    await fetch('/admin/api/auth/logout', { method: 'POST', credentials: 'same-origin' })
+    await authApi.logout()
   } catch {
     /* ignore */
   }

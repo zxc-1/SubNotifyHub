@@ -3,23 +3,15 @@
 // 复用 Dashboard 的海报数据源，添加模糊和视差动画
 
 import { ref, onMounted } from 'vue'
+import { fetchDashboardHomePosters } from '../api'
 
 const posterUrls = ref<string[]>([])
 const fallbackPosterUrls = Array.from({ length: 8 }, () => '/static/img/poster_placeholder.svg')
 
 onMounted(async () => {
   try {
-    // 从后端获取海报墙数据
-    const response = await fetch('/admin/api/dashboard/home')
-    const json = await response.json()
-    const urls = json.success && Array.isArray(json.data?.poster_wall_urls)
-      ? json.data.poster_wall_urls.filter((url: unknown) => typeof url === 'string' && url)
-      : []
-    if (urls.length) {
-      posterUrls.value = urls
-    } else {
-      posterUrls.value = fallbackPosterUrls
-    }
+    const urls = await fetchDashboardHomePosters()
+    posterUrls.value = urls.length ? urls : fallbackPosterUrls
   } catch (err) {
     console.warn('Failed to load poster wall:', err)
     posterUrls.value = fallbackPosterUrls
