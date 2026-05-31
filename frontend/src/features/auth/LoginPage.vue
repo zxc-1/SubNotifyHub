@@ -102,7 +102,7 @@ async function onSubmit(): Promise<void> {
 
     <!-- 右侧：登录表单 -->
     <div class="modern-right">
-      <div class="modern-form-container">
+      <div class="modern-form-container" role="dialog" aria-label="管理员登录">
         <header class="modern-form-header">
           <h2 class="modern-form-title">管理员登录</h2>
           <p class="modern-form-desc">登录后进入管理后台</p>

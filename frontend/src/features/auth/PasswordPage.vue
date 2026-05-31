@@ -101,7 +101,7 @@ async function onSubmit(): Promise<void> {
 
     <!-- 右侧：表单区 -->
     <div class="modern-right">
-      <div class="modern-form-container">
+      <div class="modern-form-container" role="dialog" aria-label="修改密码">
         <header class="modern-form-header">
           <h2 class="modern-form-title">{{ mustChange ? '设置新密码' : '修改密码' }}</h2>
           <p class="modern-form-desc">
