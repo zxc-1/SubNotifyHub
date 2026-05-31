@@ -5,9 +5,11 @@ import { ref, computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useToast } from '@/composables/useToast'
 import Icon from '@/components/Icon.vue'
-import Button from '@/components/Button.vue'
+import AuthLayout from './components/AuthLayout.vue'
+import PwdStrength from './components/PwdStrength.vue'
 import { useAuthApi } from './api'
 import { useAuthStore } from '@/stores/auth'
+import './auth.css'
 
 const route = useRoute()
 const router = useRouter()
@@ -67,186 +69,85 @@ async function onSubmit(): Promise<void> {
 </script>
 
 <template>
-  <div class="login-wrap">
-    <section class="login-card" role="dialog" aria-label="修改密码">
-      <header class="brand">
-        <img class="logo" :src="`/static/img/icon.png`" alt="SubNotifyHub" width="44" height="44" />
-        <div class="title">
+  <AuthLayout>
+    <section class="auth-card" role="dialog" aria-label="修改密码">
+      <header class="auth-brand">
+        <img
+          class="auth-logo"
+          :src="`/static/img/icon.png`"
+          alt="SubNotifyHub"
+          width="56"
+          height="56"
+        />
+        <div class="auth-title">
           <div class="app">修改密码</div>
           <div v-if="mustChange" class="sub">检测到你需要修改初始密码</div>
           <div v-else class="sub">账号：{{ userName }}</div>
         </div>
       </header>
 
-      <p v-if="errorMsg" class="alert">{{ errorMsg }}</p>
+      <p v-if="errorMsg" class="auth-alert">{{ errorMsg }}</p>
 
-      <form class="form" @submit.prevent="onSubmit">
-        <label v-if="!mustChange" class="f-label">
+      <form class="auth-form" @submit.prevent="onSubmit">
+        <label v-if="!mustChange" class="auth-label">
           <span>当前密码</span>
-          <div class="pw-wrap">
+          <div class="auth-pw-wrap">
             <input
               v-model="currentPw"
               :type="showPw ? 'text' : 'password'"
-              class="f-input"
+              class="auth-input"
               autocomplete="current-password"
               placeholder="请输入当前密码"
             />
           </div>
         </label>
 
-        <label class="f-label">
+        <label class="auth-label">
           <span>新密码</span>
-          <div class="pw-wrap">
+          <div class="auth-pw-wrap">
             <input
               v-model="newPw"
               :type="showPw ? 'text' : 'password'"
-              class="f-input"
+              class="auth-input"
               autocomplete="new-password"
               placeholder="至少 8 位"
             />
             <button
               type="button"
-              class="pw-eye"
+              class="auth-pw-eye"
               :aria-label="showPw ? '隐藏密码' : '显示密码'"
               @click="showPw = !showPw"
             >
-              <Icon :name="showPw ? 'eye-off' : 'eye'" :size="16" />
+              <Icon :name="showPw ? 'eye-off' : 'eye'" :size="18" />
             </button>
           </div>
+          <!-- 密码强度指示器 -->
+          <PwdStrength :password="newPw" :min-length="8" />
         </label>
 
-        <label class="f-label">
+        <label class="auth-label">
           <span>确认新密码</span>
           <input
             v-model="newPw2"
             :type="showPw ? 'text' : 'password'"
-            class="f-input"
+            class="auth-input"
             autocomplete="new-password"
             placeholder="再次输入新密码"
           />
         </label>
 
-        <Button type="submit" variant="primary" :disabled="submitting" :full-width="true">
+        <button type="submit" class="auth-btn-primary" :disabled="submitting">
           {{ submitting ? '保存中…' : '保存新密码' }}
-        </Button>
+        </button>
 
-        <footer class="foot">
-          <RouterLink v-if="!mustChange" class="link" to="/dashboard">返回</RouterLink>
+        <footer class="auth-footer">
+          <RouterLink v-if="!mustChange" class="auth-link" to="/dashboard">返回</RouterLink>
         </footer>
       </form>
     </section>
-  </div>
+  </AuthLayout>
 </template>
 
 <style scoped>
-.login-wrap {
-  min-height: 100dvh;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: 24px;
-  background: var(--bg);
-}
-.login-card {
-  width: 100%;
-  max-width: 420px;
-  padding: 28px;
-  background: var(--surface-1);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg, 16px);
-  box-shadow: var(--shadow-lg, 0 12px 32px rgba(0, 0, 0, 0.3));
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-}
-.brand {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-}
-.logo {
-  width: 44px;
-  height: 44px;
-  border-radius: 12px;
-}
-.title .app {
-  font-size: 18px;
-  font-weight: 600;
-}
-.title .sub {
-  margin-top: 2px;
-  font-size: 12px;
-  color: var(--text-muted);
-}
-.alert {
-  margin: 0;
-  padding: 8px 12px;
-  border-radius: 8px;
-  background: color-mix(in srgb, var(--state-error, #d24) 12%, transparent);
-  color: var(--state-error, #d24);
-  font-size: 12px;
-}
-.form {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-}
-.f-label {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  font-size: 12px;
-  color: var(--text-muted);
-}
-.f-input {
-  width: 100%;
-  padding: 10px 12px;
-  background: var(--surface-2, var(--surface-1));
-  border: 1px solid var(--border);
-  border-radius: 8px;
-  color: var(--text);
-  font-size: 13px;
-}
-.f-input:focus {
-  outline: none;
-  border-color: var(--accent);
-}
-.pw-wrap {
-  position: relative;
-}
-.pw-wrap .f-input {
-  padding-right: 38px;
-}
-.pw-eye {
-  position: absolute;
-  right: 6px;
-  top: 50%;
-  transform: translateY(-50%);
-  width: 28px;
-  height: 28px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  background: transparent;
-  border: 0;
-  color: var(--text-muted);
-  cursor: pointer;
-  border-radius: 6px;
-}
-.pw-eye:hover {
-  color: var(--text);
-  background: color-mix(in srgb, var(--text-muted) 14%, transparent);
-}
-.foot {
-  display: flex;
-  justify-content: flex-end;
-}
-.link {
-  color: var(--accent);
-  font-size: 12px;
-  text-decoration: none;
-}
-.link:hover {
-  text-decoration: underline;
-}
+/* 所有样式已移至 auth.css */
 </style>
