@@ -3,6 +3,7 @@ import { ref, onMounted, computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useToast } from '@/composables/useToast'
 import Icon from '@/components/Icon.vue'
+import GlassIntro from './components/GlassIntro.vue'
 import { useAuthStore } from '@/stores/auth'
 import { useAuthApi } from './api'
 import './modern.css'
@@ -65,6 +66,7 @@ async function onSubmit(): Promise<void> {
 </script>
 
 <template>
+  <GlassIntro />
   <div class="modern-auth-wrap">
     <!-- 左侧：3D 网格 + 动态光效 -->
     <div class="modern-left">
