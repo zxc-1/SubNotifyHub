@@ -58,13 +58,8 @@ def wire_hotlist_realtime_push() -> None:
 
             from core.suppress import suppress
 
-            suppress(
-                site="hotlist:websocket_push",
-                exc=None,
-                logger=None,
-                fallback=None,
-                call=lambda: event_bus.emit(HOTLIST_SNAPSHOTS, "snapshot.updated", {"snapshot": snapshot_data}),
-            )
+            # 直接调用 emit，suppress 只用于外层异常捕获
+            event_bus.emit(HOTLIST_SNAPSHOTS, "snapshot.updated", {"snapshot": snapshot_data})
             biz.detail("Hotlist 快照变更已推送", list_key=list_key, status=status)
         except Exception as e:
             # 外层异常：导入失败等，静默忽略（WebSocket 推送是非阻塞增强功能）
