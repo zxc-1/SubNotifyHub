@@ -81,6 +81,7 @@ class NetdiskRapidRuntimeFactory:
 
         persistent_runtime = self._store is not None or _has_any_runtime_transport(self.settings, config)
         store = self._store or (PersistentNetdiskRapidStore() if persistent_runtime else AsyncInMemoryNetdiskRapidStore())
+        _wire_realtime_push(store, self.settings)
         components = await self._build_runtime_components(store, config)
         runner = self._usecase or components.runner
         worker = NetdiskRapidWorker(usecase=runner)
@@ -216,6 +217,58 @@ def _has_any_runtime_transport(settings: Any, config) -> bool:
     normal_configured = bool(str(getattr(settings, "CLOUD115_COOKIE", "") or "").strip())
     open_configured = bool(str(getattr(settings, "CLOUD115_OPEN_ACCESS_TOKEN", "") or "").strip())
     return openlist_configured or normal_configured or open_configured
+
+
+def _wire_realtime_push(store: Any, settings: Any) -> None:
+    """为 store 注入 WebSocket 实时推送回调（任务状态变更 → 广播到 rapid.tasks 频道）。
+
+    设计：
+    - 回调只在 ``WEBSOCKET_ENABLED`` 开启时挂载；关闭则保持 None（零开销）。
+    - 回调内部全程 try/except 兜底：实时推送是增强能力，绝不能拖垮任务主流程。
+    - payload 用 ``task_view`` 构造（已剔除密码字段）+ ``jsonable_encoder`` 序列化，
+      与 REST 响应同构，前端可直接 patch 本地任务列表。
+    - emit 前用 ``event_bus.is_active`` 短路：分发服务未启动时跳过昂贵的序列化。
+    """
+    try:
+        if not bool(getattr(settings, "WEBSOCKET_ENABLED", True)):
+            return
+    except Exception:
+        return
+
+    from fastapi.encoders import jsonable_encoder
+
+    from core.websocket import emit, get_event_bus
+    from core.websocket.channels import RAPID_TASKS
+    from services.netdisk_rapid.task_service import task_view
+
+    bus = get_event_bus()
+
+    def _on_task_change(record: Any, event_type: str) -> None:
+        if not bus.is_active:
+            return
+        try:
+            payload = jsonable_encoder(task_view(record))
+            emit(RAPID_TASKS, event_type, {"task": payload})
+        except Exception:
+            _log = _get_factory_logger()
+            if _log is not None:
+                _log.warn_once(
+                    "⚠️ 非关键异常已忽略：秒传任务实时推送失败（已抑制，不影响任务执行）。"
+                    "建议：查看 traceback 确认序列化/事件总线状态；必要时设置 BIZ_DETAIL=1 输出细节。",
+                    key="netdisk_rapid.realtime_push.failed",
+                    exc_info=True,
+                )
+
+    store.on_task_change = _on_task_change
+
+
+def _get_factory_logger():
+    try:
+        from core.logging import get_biz_logger_adapter
+
+        return get_biz_logger_adapter(__name__)
+    except Exception:
+        return None
 
 
 class _DisabledRapidTarget:

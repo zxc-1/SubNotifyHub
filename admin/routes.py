@@ -27,6 +27,7 @@ from .routes_netdisk_rapid import router as netdisk_rapid_router
 from .routes_pages import router as pages_router
 from .routes_session import router as session_router
 from .routes_ui import router as ui_router
+from .routes_ws import router as ws_router
 
 router = APIRouter()
 
@@ -47,6 +48,8 @@ router.include_router(dedup_api_router)
 router.include_router(config_router)
 router.include_router(crawler_router)
 router.include_router(crawler_api_router)
+# WebSocket 实时推送端点（/ws）：放在 admin router 内以复用 SessionMiddleware 认证。
+router.include_router(ws_router)
 
 
 __all__ = ["router"]

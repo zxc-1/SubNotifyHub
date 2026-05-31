@@ -1,9 +1,10 @@
 // features/rapid/store.ts —— 网盘秒传任务监控状态
-// SSE 实时推送 + fallback 轮询模式
+// WebSocket 实时推送（主）+ 轮询兜底
 
 import { defineStore } from 'pinia'
 import { reactive, ref } from 'vue'
 import { AbortError } from '@/api/errors'
+import { useWebSocket, type WSEvent } from '@/composables/useWebSocket'
 import { useAppStore } from '@/stores/app'
 import { useRapidApi } from './api'
 import type { RapidBatchView, RapidTaskView, StatusFilter } from './types'
@@ -19,13 +20,13 @@ function describeError(err: unknown): string {
 
 const POLL_INTERVAL_MS = 2000
 const DEFAULT_LIMIT = 50
-const SSE_MAX_RETRIES = 3
-const SSE_RECONNECT_BASE_MS = 1000
-const SSE_RECONNECT_MAX_MS = 30000
+// 所有秒传任务状态变更都推到这一个频道（与后端 core/websocket/channels.py 的 RAPID_TASKS 对齐）。
+const RAPID_TASKS_CHANNEL = 'rapid.tasks'
 
 export const useRapidStore = defineStore('rapid', () => {
   const api = useRapidApi()
   const appStore = useAppStore()
+  const ws = useWebSocket()
 
   // —— 列表状态 ——
   const list = reactive({
@@ -49,10 +50,7 @@ export const useRapidStore = defineStore('rapid', () => {
 
   let _poll: ReturnType<typeof setInterval> | null = null
   let _listAbort: AbortController | null = null
-  let _sse: EventSource | null = null
-  let _sseRetries = 0
-  let _sseReconnectTimer: ReturnType<typeof setTimeout> | null = null
-  let _useFallbackPolling = false
+  let _wsOff: (() => void) | null = null
 
   // 按筛选展示的列表（running/all 走前端过滤）
   const visibleItems = ref<RapidTaskView[]>([])
@@ -81,11 +79,8 @@ export const useRapidStore = defineStore('rapid', () => {
       list.loaded = true
       recomputeVisible()
       appStore.markSynced()
-      if (hasRunning()) startSSE()
-      else {
-        stopSSE()
-        stopPolling()
-      }
+      if (hasRunning()) startRealtime()
+      else stopRealtime()
     } catch (err) {
       if (!isAbort(err)) list.error = describeError(err)
     } finally {
@@ -99,64 +94,32 @@ export const useRapidStore = defineStore('rapid', () => {
     void loadTasks()
   }
 
-  // ============ SSE 实时推送 ============
+  // ============ 实时推送：WebSocket 主，轮询兜底 ============
 
-  function startSSE(): void {
-    stopSSE()
-    if (_useFallbackPolling) {
-      startPolling()
-      return
+  function startRealtime(): void {
+    // 订阅 WebSocket 频道（幂等：重复调用不会重复订阅，handler 引用相同）。
+    if (_wsOff == null) {
+      _wsOff = ws.subscribe(RAPID_TASKS_CHANNEL, _onWsEvent)
     }
-
-    try {
-      _sse = new EventSource('/api/netdisk-rapid/tasks/stream')
-
-      _sse.addEventListener('task_update', (e: MessageEvent) => {
-        try {
-          const running = JSON.parse(e.data) as RapidTaskView[]
-          running.forEach((fresh) => patchTask(fresh))
-          recomputeVisible()
-          _sseRetries = 0 // 成功接收，重置重试计数
-        } catch (err) {
-          console.warn('rapid SSE parse failed:', err)
-        }
-      })
-
-      _sse.addEventListener('heartbeat', () => {
-        _sseRetries = 0
-      })
-
-      _sse.onerror = () => {
-        stopSSE()
-        _sseRetries++
-        if (_sseRetries >= SSE_MAX_RETRIES) {
-          console.warn('rapid SSE failed 3 times, fallback to polling')
-          _useFallbackPolling = true
-          startPolling()
-        } else {
-          // 指数退避重连
-          const delay = Math.min(SSE_RECONNECT_BASE_MS * 2 ** (_sseRetries - 1), SSE_RECONNECT_MAX_MS)
-          _sseReconnectTimer = setTimeout(() => {
-            if (hasRunning()) startSSE()
-          }, delay)
-        }
-      }
-    } catch (err) {
-      console.warn('rapid SSE init failed:', err)
-      _useFallbackPolling = true
-      startPolling()
-    }
+    // WS 已降级（连续失败达上限）：直接起轮询兜底。
+    if (ws.state.degraded) startPolling()
   }
 
-  function stopSSE(): void {
-    if (_sse != null) {
-      _sse.close()
-      _sse = null
+  function stopRealtime(): void {
+    if (_wsOff != null) {
+      _wsOff()
+      _wsOff = null
     }
-    if (_sseReconnectTimer != null) {
-      clearTimeout(_sseReconnectTimer)
-      _sseReconnectTimer = null
-    }
+    stopPolling()
+  }
+
+  function _onWsEvent(evt: WSEvent): void {
+    // 后端 payload 形如 {task: RapidTaskView}；type ∈ {task.created, task.updated}。
+    const task = (evt.data?.task ?? null) as RapidTaskView | null
+    if (task == null) return
+    patchTask(task)
+    recomputeVisible()
+    if (!hasRunning()) stopPolling()
   }
 
   // ============ Fallback 轮询：只刷新运行中的任务 ============
@@ -238,7 +201,7 @@ export const useRapidStore = defineStore('rapid', () => {
     const fresh = await api.tasks.get(taskId)
     patchTask(fresh)
     recomputeVisible()
-    if (isRunningTask(String(fresh.status)) || fresh.status === 'pending') startSSE()
+    if (isRunningTask(String(fresh.status)) || fresh.status === 'pending') startRealtime()
   }
 
   async function cancelTask(taskId: string): Promise<void> {
@@ -246,8 +209,7 @@ export const useRapidStore = defineStore('rapid', () => {
     patchTask(updated)
     recomputeVisible()
     if (isTerminalTask(String(updated.status)) && !hasRunning()) {
-      stopSSE()
-      stopPolling()
+      stopRealtime()
     }
   }
 
@@ -270,8 +232,7 @@ export const useRapidStore = defineStore('rapid', () => {
   })
 
   function dispose(): void {
-    stopSSE()
-    stopPolling()
+    stopRealtime()
     _listAbort?.abort()
     offRefresh()
   }

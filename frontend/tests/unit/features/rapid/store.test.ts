@@ -1,62 +1,40 @@
 // 网盘秒传 store 单元测试
-// Mock 策略：vi.mock useRapidApi / useAppStore / EventSource，隔离 API 与全局状态
+// Mock 策略：vi.mock useRapidApi / useAppStore / useWebSocket，隔离 API 与全局状态
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { setActivePinia, createPinia } from 'pinia'
 import { AbortError } from '@/api/errors'
 import type { RapidApi } from '@/features/rapid/api'
 import type { RapidBatchView, RapidTaskPage, RapidTaskView, RapidSubmitReceipt } from '@/features/rapid/types'
+import { reactive } from 'vue'
 
-// ============ Mock EventSource ============
+// ============ Mock useWebSocket ============
 
-class MockEventSource {
-  url: string
-  readyState: number = 0
-  onopen: ((event: Event) => void) | null = null
-  onmessage: ((event: MessageEvent) => void) | null = null
-  onerror: ((event: Event) => void) | null = null
-  private listeners: Map<string, Set<(event: MessageEvent) => void>> = new Map()
+type WSHandler = (evt: { channel: string; type: string; data: Record<string, unknown>; ts: number }) => void
 
-  constructor(url: string) {
-    this.url = url
-    this.readyState = 1 // OPEN
-  }
+let _wsSubscriptions: Map<string, WSHandler>
+let _wsState: { connected: boolean; degraded: boolean }
+let _wsUnsubscribeCalls: string[]
 
-  addEventListener(type: string, listener: (event: MessageEvent) => void): void {
-    if (!this.listeners.has(type)) {
-      this.listeners.set(type, new Set())
-    }
-    this.listeners.get(type)!.add(listener)
-  }
-
-  removeEventListener(type: string, listener: (event: MessageEvent) => void): void {
-    this.listeners.get(type)?.delete(listener)
-  }
-
-  close(): void {
-    this.readyState = 2 // CLOSED
-  }
-
-  // 测试辅助：模拟接收事件
-  _emit(type: string, data: string): void {
-    const event = new MessageEvent(type, { data })
-    this.listeners.get(type)?.forEach((listener) => listener(event))
-  }
-
-  // 测试辅助：模拟错误
-  _emitError(): void {
-    if (this.onerror) {
-      this.onerror(new Event('error'))
-    }
-  }
+function resetWsMock(): void {
+  _wsSubscriptions = new Map()
+  _wsState = reactive({ connected: true, degraded: false })
+  _wsUnsubscribeCalls = []
 }
 
-let mockEventSourceInstance: MockEventSource | null = null
-
-global.EventSource = vi.fn((url: string) => {
-  mockEventSourceInstance = new MockEventSource(url)
-  return mockEventSourceInstance
-}) as unknown as typeof EventSource
+vi.mock('@/composables/useWebSocket', () => ({
+  useWebSocket: () => ({
+    state: _wsState,
+    subscribe: (channel: string, handler: WSHandler) => {
+      _wsSubscriptions.set(channel, handler)
+      return () => {
+        _wsSubscriptions.delete(channel)
+        _wsUnsubscribeCalls.push(channel)
+      }
+    },
+    unsubscribe: vi.fn(),
+  }),
+}))
 
 // ============ Mock 工厂 ============
 
@@ -176,7 +154,7 @@ describe('useRapidStore', () => {
     mockMarkSynced.mockClear()
     mockOnRefresh.mockClear()
     mockOnRefresh.mockReturnValue(vi.fn())
-    mockEventSourceInstance = null
+    resetWsMock()
   })
 
   afterEach(() => {
@@ -228,27 +206,26 @@ describe('useRapidStore', () => {
       expect(store.list.loading).toBe(false)
     })
 
-    it('有运行中任务时自动启动 SSE', async () => {
+    it('有运行中任务时自动启动 WebSocket 订阅', async () => {
       const tasks = [makeTask({ task_id: 't1', status: 'rapiding' })]
       currentMockApi.mocks.tasksList.mockResolvedValue(makePage(tasks))
 
       const store = await getStore()
       await store.loadTasks()
 
-      // SSE 已启动
-      expect(mockEventSourceInstance).not.toBeNull()
-      expect(mockEventSourceInstance?.url).toBe('/api/netdisk-rapid/tasks/stream')
+      // WebSocket 已订阅 rapid.tasks 频道
+      expect(_wsSubscriptions.has('rapid.tasks')).toBe(true)
       store.dispose()
     })
 
-    it('全部终态时不启动 SSE', async () => {
+    it('全部终态时不启动 WebSocket 订阅', async () => {
       const tasks = [makeTask({ task_id: 't1', status: 'success' })]
       currentMockApi.mocks.tasksList.mockResolvedValue(makePage(tasks))
 
       const store = await getStore()
       await store.loadTasks()
 
-      expect(mockEventSourceInstance).toBeNull()
+      expect(_wsSubscriptions.has('rapid.tasks')).toBe(false)
       store.dispose()
     })
   })
@@ -310,19 +287,19 @@ describe('useRapidStore', () => {
     })
   })
 
-  // ============ SSE 实时推送 ============
+  // ============ WebSocket 实时推送 ============
 
-  describe('SSE streaming', () => {
-    it('SSE 接收 task_update 事件后更新任务', async () => {
+  describe('WebSocket streaming', () => {
+    it('WS 接收 task.updated 事件后更新任务', async () => {
       const tasks = [makeTask({ task_id: 't1', status: 'rapiding' })]
       currentMockApi.mocks.tasksList.mockResolvedValue(makePage(tasks))
 
       const store = await getStore()
       await store.loadTasks()
 
-      // 模拟 SSE 推送更新
-      const updated = makeTask({ task_id: 't1', status: 'success' })
-      mockEventSourceInstance?._emit('task_update', JSON.stringify([updated]))
+      // 模拟 WS 推送更新
+      const handler = _wsSubscriptions.get('rapid.tasks')!
+      handler({ channel: 'rapid.tasks', type: 'task.updated', data: { task: makeTask({ task_id: 't1', status: 'success' }) }, ts: 1 })
 
       await vi.waitFor(() => {
         expect(store.list.items[0].status).toBe('success')
@@ -331,41 +308,16 @@ describe('useRapidStore', () => {
       store.dispose()
     })
 
-    it('SSE 接收 heartbeat 事件重置重试计数', async () => {
+    it('WS 降级后启动轮询', async () => {
+      _wsState.degraded = true
       const tasks = [makeTask({ task_id: 't1', status: 'rapiding' })]
       currentMockApi.mocks.tasksList.mockResolvedValue(makePage(tasks))
 
       const store = await getStore()
       await store.loadTasks()
-
-      // 模拟心跳
-      mockEventSourceInstance?._emit('heartbeat', '{}')
-
-      // 不应有副作用，只是重置内部计数
-      expect(store.list.items[0].status).toBe('rapiding')
-
-      store.dispose()
-    })
-
-    it('SSE 连接失败 3 次后回退到轮询', async () => {
-      const tasks = [makeTask({ task_id: 't1', status: 'rapiding' })]
-      currentMockApi.mocks.tasksList.mockResolvedValue(makePage(tasks))
-
-      const store = await getStore()
-      await store.loadTasks()
-
-      // 模拟 3 次连接失败
-      mockEventSourceInstance?._emitError()
-      await vi.advanceTimersByTimeAsync(1000)
-
-      mockEventSourceInstance?._emitError()
-      await vi.advanceTimersByTimeAsync(2000)
-
-      mockEventSourceInstance?._emitError()
-      await vi.advanceTimersByTimeAsync(4000)
 
       // 应回退到轮询模式
-      currentMockApi.mocks.tasksGet.mockResolvedValue(makeTask({ task_id: 't1', status: 'success' }))
+      currentMockApi.mocks.tasksGet.mockResolvedValue(makeTask({ task_id: 't1', status: 'rapiding' }))
       await vi.advanceTimersByTimeAsync(2000)
 
       expect(currentMockApi.mocks.tasksGet).toHaveBeenCalledWith('t1')
@@ -373,45 +325,26 @@ describe('useRapidStore', () => {
       store.dispose()
     })
 
-    it('SSE 连接失败后指数退避重连', async () => {
+    it('dispose 时取消 WS 订阅', async () => {
       const tasks = [makeTask({ task_id: 't1', status: 'rapiding' })]
       currentMockApi.mocks.tasksList.mockResolvedValue(makePage(tasks))
 
       const store = await getStore()
       await store.loadTasks()
 
-      const firstInstance = mockEventSourceInstance
-
-      // 第一次失败
-      mockEventSourceInstance?._emitError()
-      await vi.advanceTimersByTimeAsync(1000)
-
-      // 应该创建新的 EventSource
-      expect(mockEventSourceInstance).not.toBe(firstInstance)
-
-      store.dispose()
-    })
-
-    it('dispose 时关闭 SSE 连接', async () => {
-      const tasks = [makeTask({ task_id: 't1', status: 'rapiding' })]
-      currentMockApi.mocks.tasksList.mockResolvedValue(makePage(tasks))
-
-      const store = await getStore()
-      await store.loadTasks()
-
-      const instance = mockEventSourceInstance
-      expect(instance?.readyState).toBe(1) // OPEN
+      expect(_wsSubscriptions.has('rapid.tasks')).toBe(true)
 
       store.dispose()
 
-      expect(instance?.readyState).toBe(2) // CLOSED
+      expect(_wsUnsubscribeCalls).toContain('rapid.tasks')
     })
   })
 
   // ============ Fallback 轮询逻辑 ============
 
   describe('fallback polling', () => {
-    it('startPolling 每 2s 轮询运行中任务', async () => {
+    it('WS 降级后每 2s 轮询运行中任务', async () => {
+      _wsState.degraded = true
       const tasks = [
         makeTask({ task_id: 't1', status: 'rapiding' }),
         makeTask({ task_id: 't2', status: 'success' }),
@@ -420,14 +353,6 @@ describe('useRapidStore', () => {
 
       const store = await getStore()
       await store.loadTasks()
-
-      // 强制使用轮询模式（模拟 SSE 失败 3 次）
-      mockEventSourceInstance?._emitError()
-      await vi.advanceTimersByTimeAsync(1000)
-      mockEventSourceInstance?._emitError()
-      await vi.advanceTimersByTimeAsync(2000)
-      mockEventSourceInstance?._emitError()
-      await vi.advanceTimersByTimeAsync(4000)
 
       // 清除之前的调用记录
       currentMockApi.mocks.tasksGet.mockClear()
@@ -447,19 +372,12 @@ describe('useRapidStore', () => {
     })
 
     it('任务进入终态后自动停止轮询', async () => {
+      _wsState.degraded = true
       const tasks = [makeTask({ task_id: 't1', status: 'rapiding' })]
       currentMockApi.mocks.tasksList.mockResolvedValue(makePage(tasks))
 
       const store = await getStore()
       await store.loadTasks()
-
-      // 强制使用轮询模式
-      mockEventSourceInstance?._emitError()
-      await vi.advanceTimersByTimeAsync(1000)
-      mockEventSourceInstance?._emitError()
-      await vi.advanceTimersByTimeAsync(2000)
-      mockEventSourceInstance?._emitError()
-      await vi.advanceTimersByTimeAsync(4000)
 
       // 轮询返回终态
       currentMockApi.mocks.tasksGet.mockResolvedValue(makeTask({ task_id: 't1', status: 'success' }))
@@ -474,6 +392,7 @@ describe('useRapidStore', () => {
     })
 
     it('stopPolling 清除定时器', async () => {
+      _wsState.degraded = true
       const tasks = [makeTask({ task_id: 't1', status: 'rapiding' })]
       currentMockApi.mocks.tasksList.mockResolvedValue(makePage(tasks))
 
@@ -490,19 +409,12 @@ describe('useRapidStore', () => {
     })
 
     it('轮询中 API 错误不中断后续轮询', async () => {
+      _wsState.degraded = true
       const tasks = [makeTask({ task_id: 't1', status: 'rapiding' })]
       currentMockApi.mocks.tasksList.mockResolvedValue(makePage(tasks))
 
       const store = await getStore()
       await store.loadTasks()
-
-      // 强制使用轮询模式
-      mockEventSourceInstance?._emitError()
-      await vi.advanceTimersByTimeAsync(1000)
-      mockEventSourceInstance?._emitError()
-      await vi.advanceTimersByTimeAsync(2000)
-      mockEventSourceInstance?._emitError()
-      await vi.advanceTimersByTimeAsync(4000)
 
       // 清除之前的调用记录
       currentMockApi.mocks.tasksGet.mockClear()
@@ -632,7 +544,7 @@ describe('useRapidStore', () => {
       expect(store.list.items[0].status).toBe('pending')
     })
 
-    it('重试后任务运行中则启动 SSE', async () => {
+    it('重试后任务运行中则启动 WebSocket 订阅', async () => {
       const tasks = [makeTask({ task_id: 't1', status: 'failed' })]
       currentMockApi.mocks.tasksList.mockResolvedValue(makePage(tasks))
 
@@ -644,8 +556,8 @@ describe('useRapidStore', () => {
 
       await store.retryTask('t1')
 
-      // SSE 已启动
-      expect(mockEventSourceInstance).not.toBeNull()
+      // WebSocket 已订阅
+      expect(_wsSubscriptions.has('rapid.tasks')).toBe(true)
 
       store.dispose()
     })
@@ -689,7 +601,7 @@ describe('useRapidStore', () => {
       store.dispose()
     })
 
-    it('取消后全部终态则停止 SSE 和轮询', async () => {
+    it('取消后全部终态则停止 WebSocket 订阅和轮询', async () => {
       const tasks = [makeTask({ task_id: 't1', status: 'rapiding' })]
       currentMockApi.mocks.tasksList.mockResolvedValue(makePage(tasks))
 
@@ -701,8 +613,8 @@ describe('useRapidStore', () => {
 
       await store.cancelTask('t1')
 
-      // SSE 应已关闭
-      expect(mockEventSourceInstance?.readyState).toBe(2) // CLOSED
+      // WebSocket 应已取消订阅
+      expect(_wsUnsubscribeCalls).toContain('rapid.tasks')
 
       // 轮询应已停止
       currentMockApi.mocks.tasksGet.mockClear()
@@ -806,19 +718,17 @@ describe('useRapidStore', () => {
   // ============ dispose ============
 
   describe('dispose', () => {
-    it('停止 SSE 和轮询并中止请求', async () => {
+    it('停止 WebSocket 订阅和轮询并中止请求', async () => {
       const tasks = [makeTask({ task_id: 't1', status: 'rapiding' })]
       currentMockApi.mocks.tasksList.mockResolvedValue(makePage(tasks))
 
       const store = await getStore()
       await store.loadTasks()
 
-      const instance = mockEventSourceInstance
-
       store.dispose()
 
-      // SSE 已关闭
-      expect(instance?.readyState).toBe(2) // CLOSED
+      // WebSocket 已取消订阅
+      expect(_wsUnsubscribeCalls).toContain('rapid.tasks')
 
       // 轮询已停止
       currentMockApi.mocks.tasksGet.mockClear()

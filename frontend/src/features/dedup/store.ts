@@ -4,6 +4,7 @@
 import { defineStore } from 'pinia'
 import { ref, reactive, computed } from 'vue'
 import { useAppStore } from '@/stores/app'
+import { useWebSocket, type WSEvent } from '@/composables/useWebSocket'
 import { AbortError } from '@/api/errors'
 import {
   useDedupApi,
@@ -114,6 +115,7 @@ function emptyPaged<T>(pageSize = 20): PagedSection<T> {
 export const useDedupStore = defineStore('dedup', () => {
   const api = useDedupApi()
   const appStore = useAppStore()
+  const ws = useWebSocket()
 
   // ----- state -----
   const ready = ref(false)
@@ -174,9 +176,7 @@ export const useDedupStore = defineStore('dedup', () => {
 
   // ----- scan -----
   let _scanPoll: ReturnType<typeof setInterval> | null = null
-  let _scanSSE: EventSource | null = null
-  let _sseRetries = 0
-  const MAX_SSE_RETRIES = 3
+  let _wsOff: (() => void) | null = null
 
   async function refreshActiveScan(): Promise<void> {
     try {
@@ -216,72 +216,44 @@ export const useDedupStore = defineStore('dedup', () => {
 
   function startScanPolling(): void {
     if (!scan.task_id) return
-    // 优先 SSE，失败回退轮询
-    if (typeof EventSource !== 'undefined' && _sseRetries < MAX_SSE_RETRIES) {
-      _startScanSSE(scan.task_id)
-    } else {
-      _startPollFallback()
-    }
+    // WebSocket 实时推送（主），失败降级时走轮询。
+    _startScanRealtime(scan.task_id)
   }
 
-  function _startScanSSE(taskId: string): void {
+  function _startScanRealtime(taskId: string): void {
     stopScanPolling()
-    const url = api.scan.sseUrl(taskId)
-    _scanSSE = new EventSource(url)
+    // 订阅该扫描任务的频道（与后端 dedup_scan_channel(task_id) 对齐）。
+    _wsOff = ws.subscribe(`dedup.scan.${taskId}`, _onScanWsEvent)
+    // WS 已降级：直接起轮询兜底。
+    if (ws.state.degraded) _startPollFallback()
+  }
 
-    _scanSSE.addEventListener('progress', (e: MessageEvent) => {
-      _sseRetries = 0
-      try {
-        const data = JSON.parse(e.data)
-        _applySseProgress(data)
-      } catch { /* ignore parse errors */ }
-    })
-
-    _scanSSE.addEventListener('complete', (e: MessageEvent) => {
-      try {
-        const data = JSON.parse(e.data)
-        _applySseProgress(data)
-        scan.status = String(data.status ?? 'completed')
-      } catch { /* ignore */ }
+  function _onScanWsEvent(evt: WSEvent): void {
+    // 后端 payload 形如 {task: ScanTaskStatus.to_dict()}；type = scan.updated。
+    const data = (evt.data?.task ?? null) as Record<string, unknown> | null
+    if (data == null) return
+    _applySseProgress(data)
+    const status = String(data.status ?? scan.status)
+    scan.status = status
+    if (status === 'completed') {
       stopScanPolling()
       kpi.last_scan_at = Date.now()
       void loadGroups()
-    })
-
-    _scanSSE.addEventListener('scan_error', (e: MessageEvent) => {
-      try {
-        const data = JSON.parse(e.data)
-        scan.status = 'error'
-        console.warn('scan SSE error:', data.message)
-      } catch { /* ignore */ }
+    } else if (status === 'failed' || status === 'cancelled') {
+      if (status === 'failed') scan.status = 'error'
       stopScanPolling()
-    })
-
-    _scanSSE.onerror = () => {
-      _sseRetries++
-      _closeScanSSE()
-      if (_sseRetries < MAX_SSE_RETRIES && scan.task_id) {
-        // 重连
-        setTimeout(() => {
-          if (scan.task_id) _startScanSSE(scan.task_id)
-        }, Math.min(1000 * 2 ** _sseRetries, 10000))
-      } else {
-        // 回退轮询
-        console.warn('scan SSE failed, fallback to polling')
-        _startPollFallback()
-      }
     }
   }
 
-  function _closeScanSSE(): void {
-    if (_scanSSE) {
-      _scanSSE.close()
-      _scanSSE = null
+  function _stopScanRealtime(): void {
+    if (_wsOff != null) {
+      _wsOff()
+      _wsOff = null
     }
   }
 
   function _startPollFallback(): void {
-    stopScanPolling()
+    if (_scanPoll != null) return
     _scanPoll = setInterval(async () => {
       if (!scan.task_id) return
       try {
@@ -294,7 +266,7 @@ export const useDedupStore = defineStore('dedup', () => {
   }
 
   function stopScanPolling(): void {
-    _closeScanSSE()
+    _stopScanRealtime()
     if (_scanPoll != null) {
       clearInterval(_scanPoll)
       _scanPoll = null

@@ -1,10 +1,36 @@
 // Dedup store 单元测试
-// Mock 策略：vi.mock useDedupApi / useAppStore，隔离 API 与全局状态
+// Mock 策略：vi.mock useDedupApi / useAppStore / useWebSocket，隔离 API 与全局状态
 
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { setActivePinia, createPinia } from 'pinia'
 import { AbortError } from '@/api/errors'
 import type { DedupApi, GroupListItem, GroupDetail, ScanStatus } from '@/features/dedup/api'
+import { reactive } from 'vue'
+
+// ============ Mock useWebSocket ============
+
+type WSHandler = (evt: { channel: string; type: string; data: Record<string, unknown>; ts: number }) => void
+
+let _wsSubscriptions: Map<string, WSHandler>
+let _wsState: { connected: boolean; degraded: boolean }
+
+function resetWsMock(): void {
+  _wsSubscriptions = new Map()
+  _wsState = reactive({ connected: true, degraded: false })
+}
+
+vi.mock('@/composables/useWebSocket', () => ({
+  useWebSocket: () => ({
+    state: _wsState,
+    subscribe: (channel: string, handler: WSHandler) => {
+      _wsSubscriptions.set(channel, handler)
+      return () => {
+        _wsSubscriptions.delete(channel)
+      }
+    },
+    unsubscribe: vi.fn(),
+  }),
+}))
 
 // ============ Mock 工厂 ============
 
@@ -186,6 +212,7 @@ describe('useDedupStore', () => {
     mockMarkSynced.mockClear()
     mockOnRefresh.mockClear()
     mockOnRefresh.mockReturnValue(vi.fn())
+    resetWsMock()
   })
 
   afterEach(() => {
@@ -341,6 +368,7 @@ describe('useDedupStore', () => {
 
   describe('scan polling', () => {
     it('startScanPolling 每 1.5s 轮询扫描状态', async () => {
+      _wsState.degraded = true // 强制轮询模式
       currentMockApi.mocks.scanStart.mockResolvedValue(makeScanStatus({ task_id: 'scan-1', status: 'running' }))
       currentMockApi.mocks.scanStatus.mockResolvedValue(makeScanStatus({ scanned: 60 }))
 
@@ -383,6 +411,7 @@ describe('useDedupStore', () => {
     })
 
     it('轮询中 API 错误不中断后续轮询', async () => {
+      _wsState.degraded = true // 强制轮询模式
       currentMockApi.mocks.scanStart.mockResolvedValue(makeScanStatus({ task_id: 'scan-1', status: 'running' }))
 
       const store = useDedupStore()
