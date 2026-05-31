@@ -104,6 +104,9 @@ services/admin_config/usecases.py::_rollback_env_changes
 services/admin_config/usecases.py::_run_post_apply_hook
 services/admin_config/usecases.py::build_unified_config
 services/admin_config/usecases.py::save_config
+services/cloud115/usecases.py::_cloud115_qr_exchange_cookie
+services/cloud115/usecases.py::_cloud115_qr_poll_status
+services/cloud115/usecases.py::_emit_qr_status
 services/cloud115/usecases.py::_run
 services/cloud115/usecases.py::list_downpath
 services/cloud115/usecases.py::qrcode_start
