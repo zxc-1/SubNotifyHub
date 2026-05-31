@@ -28,7 +28,6 @@ const {
 } = useVirtualList<OperationItem>({
   items: computed(() => settings.value.operations.items),
   itemHeight: 58,
-  containerHeight: 540,
   overscan: 6,
 })
 

@@ -42,6 +42,27 @@ async function postJson<T>(url: string, body: unknown): Promise<T> {
   return data as T
 }
 
+export async function fetchDashboardHomePosters(): Promise<string[]> {
+  const csrf = window.__APP_CONFIG__?.csrf
+  const headers: Record<string, string> = { Accept: 'application/json' }
+  if (csrf) headers['X-CSRF-Token'] = csrf
+
+  const res = await fetch('/admin/api/dashboard/home', {
+    method: 'GET',
+    headers,
+    credentials: 'include',
+  })
+  if (!res.ok) throw new ApiError(`HTTP ${res.status}`, res.status)
+
+  const json = await res.json()
+  const raw =
+    typeof json === 'object' && json !== null && 'success' in json && (json as { success?: unknown }).success === true
+      ? (json as { data?: { poster_wall_urls?: unknown } }).data?.poster_wall_urls
+      : undefined
+
+  return Array.isArray(raw) ? raw.filter((url): url is string => typeof url === 'string' && url.length > 0) : []
+}
+
 export function useAuthApi() {
   return {
     login(input: { username: string; password: string }) {

@@ -180,7 +180,7 @@ async def admin_test_page4(user: str = Depends(get_admin_user)):
 async def admin_test_page5(user: str = Depends(get_admin_user)):
     import asyncio
 
-    await asyncio.sleep(1.5)  # 模拟旧 _build_dashboard_context 的延迟
+    await asyncio.sleep(1.5)  # 模拟调试慢响应
     return _debug_html("TEST5 OK", "Delayed debug response without legacy static assets.")
 
 

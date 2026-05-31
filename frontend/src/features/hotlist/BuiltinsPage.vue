@@ -50,7 +50,6 @@ const {
   itemHeight: 140,
   itemGap: 14,
   itemsPerRow: builtinColumns,
-  containerHeight: 720,
   overscan: 6,
 })
 let builtinsResizeObserver: ResizeObserver | null = null

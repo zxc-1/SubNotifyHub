@@ -247,7 +247,7 @@ input:focus:not(:focus-visible),
  *   2. 字号统一 --fs-base（13px）控件文字；--fs-sm 辅助；--fs-md 品牌
  *   3. 间距严格 4/8 倍数（--space-1..6）
  *   4. 主操作 cmd-bar 用 accent ring 提升视觉权重
- *   5. 所有图标走 SVG（详见 dashboard.html）
+ *   5. 所有图标走 SVG，图标语义由组件 aria-label / aria-hidden 标注
  *   6. 状态色都有图标 + 文字，不只靠颜色（aria-live polite）
  */
 

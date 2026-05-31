@@ -43,11 +43,23 @@ function resolveMaybeRef(value: MaybeRef<number> | undefined, fallback: number):
   return Number.isFinite(raw) ? raw : fallback
 }
 
+function readViewportHeight(): number {
+  if (typeof window === 'undefined') return 600
+  const visualViewportHeight = Number(window.visualViewport?.height ?? 0)
+  if (Number.isFinite(visualViewportHeight) && visualViewportHeight > 0) return visualViewportHeight
+  const innerHeight = Number(window.innerHeight ?? 0)
+  return Number.isFinite(innerHeight) && innerHeight > 0 ? innerHeight : 600
+}
+
 export function useVirtualList<T>(options: VirtualListOptions<T>): VirtualListReturn<T> {
   const { items } = options
   const itemHeightPx = computed(() => Math.max(1, resolveMaybeRef(options.itemHeight, 1)))
   const overscanCount = computed(() => Math.max(0, Math.floor(resolveMaybeRef(options.overscan, 5))))
-  const containerHeightPx = computed(() => Math.max(1, resolveMaybeRef(options.containerHeight, 600)))
+  const viewportHeight = ref(readViewportHeight())
+  const containerHeightPx = computed(() => {
+    const fallbackHeight = Math.max(320, Math.min(720, viewportHeight.value - 160))
+    return Math.max(1, resolveMaybeRef(options.containerHeight, fallbackHeight))
+  })
   const itemGapPx = computed(() => Math.max(0, resolveMaybeRef(options.itemGap, 0)))
   const itemsPerRow = computed(() => Math.max(1, Math.floor(resolveMaybeRef(options.itemsPerRow, 1))))
   const itemStride = computed(() => itemHeightPx.value + itemGapPx.value)
@@ -143,13 +155,25 @@ export function useVirtualList<T>(options: VirtualListOptions<T>): VirtualListRe
     }
   }
 
+  function updateViewportHeight(): void {
+    viewportHeight.value = readViewportHeight()
+  }
+
   // 挂载/卸载；列表在异步加载后才渲染时，ref 会从 null 变为元素，需要动态补绑监听。
   onMounted(() => {
     bindScrollElement(containerRef.value)
+    if (typeof window !== 'undefined') {
+      window.addEventListener('resize', updateViewportHeight, { passive: true })
+      window.visualViewport?.addEventListener('resize', updateViewportHeight)
+    }
   })
 
   onBeforeUnmount(() => {
     bindScrollElement(null)
+    if (typeof window !== 'undefined') {
+      window.removeEventListener('resize', updateViewportHeight)
+      window.visualViewport?.removeEventListener('resize', updateViewportHeight)
+    }
   })
 
   watch(containerRef, (el) => bindScrollElement(el), { flush: 'post' })

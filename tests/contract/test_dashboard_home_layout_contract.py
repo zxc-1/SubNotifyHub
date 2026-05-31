@@ -12,8 +12,8 @@ def _read_text(path: Path) -> str:
 
 
 @pytest.mark.contract
-def test_dashboard_home_shell_no_longer_renders_quick_action_shortcuts() -> None:
-    html = _read_text(ROOT / "templates" / "dashboard.html")
+def test_spa_entry_shell_no_legacy_quick_action_shortcuts() -> None:
+    html = _read_text(ROOT / "templates" / "index.html.j2")
 
     assert "quick-actions-panel" not in html
     assert "quick-action-card" not in html

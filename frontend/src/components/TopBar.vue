@@ -7,12 +7,14 @@ import { useAuthStore } from '@/stores/auth'
 import { useAppStore } from '@/stores/app'
 import { useTheme } from '@/composables/useTheme'
 import { useCmdPalette } from '@/composables/useCmdPalette'
+import { useAuthApi } from '@/features/auth/api'
 
 const route = useRoute()
 const auth = useAuthStore()
 const appStore = useAppStore()
 const { theme, toggleTheme } = useTheme()
 const cmd = useCmdPalette()
+const authApi = useAuthApi()
 
 const navOpen = ref(false)
 const userOpen = ref(false)
@@ -96,7 +98,7 @@ async function logout(e: Event): Promise<void> {
   e.preventDefault()
   userOpen.value = false
   try {
-    await fetch('/admin/api/auth/logout', { method: 'POST', credentials: 'same-origin' })
+    await authApi.logout()
   } catch {
     /* ignore */
   }

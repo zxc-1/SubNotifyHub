@@ -28,7 +28,6 @@ const {
   itemHeight: gridItemHeight,
   itemGap: computed(() => (groups.value.density === 'compact' ? 6 : 16)),
   itemsPerRow: gridItemsPerRow,
-  containerHeight: 720,
   overscan: computed(() => (groups.value.density === 'compact' ? 8 : 4)),
 })
 

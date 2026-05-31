@@ -1,6 +1,6 @@
 /* accent-palette.js —— 6 套强调色调色板（外壳 + 各子页共享）
  * 通过同步 <script> 加载，挂载到 window.ACCENT_THEMES。
- * 被 common.js / dashboard.html anti-FOUC / 各子页 theme.js / 子页 anti-FOUC 共用，
+ * 被 common.js / SPA anti-FOUC / 各子页 theme.js / 子页 anti-FOUC 共用，
  * 避免硬编码漂移。
  *
  * 配色与 SubNotifyHub 主题视觉一致：暖橙黄基调 + 4 个对比方向。

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-// App.vue —— 根组件：旧版 templates/dashboard.html 的 .content 容器 + TopBar
+// App.vue —— SPA 根组件：提供主布局容器、TopBar 和路由出口
 import { computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import TopBar from '@/components/TopBar.vue'
