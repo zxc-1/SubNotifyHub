@@ -29,6 +29,10 @@ def is_dedup_scan_channel(channel: str) -> bool:
 # 所有爬虫任务的状态变更都推到这一个频道，前端按 plan_id 匹配更新。
 CRAWLER_TASKS = "crawler.tasks"
 
+# ---- Hotlist（豆瓣热榜快照）----
+# 所有热榜快照的更新都推到这一个频道，前端按 list_key 匹配更新。
+HOTLIST_SNAPSHOTS = "hotlist.snapshots"
+
 
 def is_subscribable_channel(channel: str) -> bool:
     """判断频道是否在允许订阅的白名单内。
@@ -40,10 +44,12 @@ def is_subscribable_channel(channel: str) -> bool:
         return True
     if channel == CRAWLER_TASKS:
         return True
+    if channel == HOTLIST_SNAPSHOTS:
+        return True
     if is_dedup_scan_channel(channel) and len(channel) > len(_DEDUP_SCAN_PREFIX):
         # 必须带非空 task_id，``dedup.scan.`` 裸前缀不可订阅。
         return True
     return False
 
 
-__all__ = ["RAPID_TASKS", "CRAWLER_TASKS", "dedup_scan_channel", "is_dedup_scan_channel", "is_subscribable_channel"]
+__all__ = ["RAPID_TASKS", "CRAWLER_TASKS", "HOTLIST_SNAPSHOTS", "dedup_scan_channel", "is_dedup_scan_channel", "is_subscribable_channel"]

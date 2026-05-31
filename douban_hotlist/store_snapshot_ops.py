@@ -1,10 +1,20 @@
 from __future__ import annotations
 
 import json
-from typing import Dict, Iterable, Optional
+from typing import Callable, Dict, Iterable, Optional
 
 from .models import HotlistItem
 from .store_shared import _db, _now, biz, init_db
+
+
+# ---- WebSocket 回调钩子 ----
+_on_snapshot_change: Callable[[dict], None] | None = None
+
+
+def set_on_snapshot_change(callback: Callable[[dict], None]) -> None:
+    """注入快照变更回调（用于 WebSocket 实时推送）。"""
+    global _on_snapshot_change
+    _on_snapshot_change = callback
 
 
 def get_snapshot(list_key: str) -> Optional[Dict[str, object]]:
@@ -85,6 +95,22 @@ def update_snapshot_success(*, list_key: str, list_title: str, items: Iterable[H
 
     _db._with_retry(_w, retries=2)
 
+    # Emit WebSocket event
+    if _on_snapshot_change:
+        try:
+            _on_snapshot_change(
+                {
+                    "list_key": lk,
+                    "list_title": str(list_title or ""),
+                    "last_success_ts": ts,
+                    "last_items": item_list,
+                    "last_hash": str(items_hash or ""),
+                    "status": "success",
+                }
+            )
+        except Exception as e:
+            biz.warn("WebSocket 推送失败：快照已更新，实时通知已忽略。", list_key=lk, error=str(e))
+
 
 def update_snapshot_error(*, list_key: str, reason: str, detail: str = "") -> None:
     init_db()
@@ -110,3 +136,18 @@ def update_snapshot_error(*, list_key: str, reason: str, detail: str = "") -> No
         )
 
     _db._with_retry(_w, retries=2)
+
+    # Emit WebSocket event
+    if _on_snapshot_change:
+        try:
+            _on_snapshot_change(
+                {
+                    "list_key": lk,
+                    "last_error_ts": ts,
+                    "last_error_reason": str(reason or ""),
+                    "last_error_detail": str(detail or ""),
+                    "status": "error",
+                }
+            )
+        except Exception as e:
+            biz.warn("WebSocket 推送失败：错误已记录，实时通知已忽略。", list_key=lk, error=str(e))

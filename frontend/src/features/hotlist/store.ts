@@ -4,6 +4,7 @@ import { defineStore } from 'pinia'
 import { ref, computed, reactive } from 'vue'
 import { useAppStore } from '@/stores/app'
 import { AbortError } from '@/api/errors'
+import { useWebSocket, type WSEvent } from '@/composables/useWebSocket'
 import {
   useHotlistApi,
   type AutoRules,
@@ -12,6 +13,8 @@ import {
   type Subscription,
 } from './api'
 import { countRulesDiff, normalizeRules } from './utils'
+
+const HOTLIST_SNAPSHOTS_CHANNEL = 'hotlist.snapshots'
 
 interface FilterState {
   search: string
@@ -58,6 +61,7 @@ function describeError(err: unknown): string {
 export const useHotlistStore = defineStore('hotlist', () => {
   const api = useHotlistApi()
   const appStore = useAppStore()
+  const ws = useWebSocket()
 
   const subs = ref<Subscription[]>([])
   const builtins = ref<Builtin[]>([])
@@ -70,6 +74,8 @@ export const useHotlistStore = defineStore('hotlist', () => {
   const loading = ref(false)
   const error = ref<string | null>(null)
   const degradedDetail = ref<string | null>(null)
+
+  let _wsOff: (() => void) | null = null
 
   const filters = reactive<FilterState>({
     search: '',
@@ -123,10 +129,60 @@ export const useHotlistStore = defineStore('hotlist', () => {
       if (data.degraded) degradedDetail.value = data.detail ?? '热榜数据降级返回'
       ready.value = true
       appStore.markSynced()
+      startRealtimeSnapshotUpdates()
     } catch (err) {
       if (!isAbort(err)) error.value = describeError(err)
     } finally {
       loading.value = false
+    }
+  }
+
+  function startRealtimeSnapshotUpdates(): void {
+    if (_wsOff == null) {
+      _wsOff = ws.subscribe(HOTLIST_SNAPSHOTS_CHANNEL, _onSnapshotWsEvent)
+    }
+  }
+
+  function stopRealtimeSnapshotUpdates(): void {
+    if (_wsOff != null) {
+      _wsOff()
+      _wsOff = null
+    }
+  }
+
+  function _onSnapshotWsEvent(evt: WSEvent): void {
+    const snapshot = (evt.data?.snapshot ?? null) as Snapshot | null
+    if (snapshot == null || !snapshot.list_key) return
+    patchSnapshot(snapshot)
+  }
+
+  function patchSnapshot(fresh: Snapshot): void {
+    const listKey = fresh.list_key
+    if (!listKey) return
+    const existing = snapshots.value[listKey]
+
+    if (fresh.status === 'success') {
+      snapshots.value[listKey] = {
+        list_key: listKey,
+        list_title: fresh.list_title ?? existing?.list_title ?? '',
+        last_success_ts: fresh.last_success_ts ?? 0,
+        last_items: fresh.last_items ?? [],
+        last_hash: fresh.last_hash ?? '',
+        last_error_ts: existing?.last_error_ts ?? 0,
+        last_error_reason: existing?.last_error_reason ?? '',
+        last_error_detail: existing?.last_error_detail ?? '',
+      }
+    } else if (fresh.status === 'error') {
+      snapshots.value[listKey] = {
+        list_key: listKey,
+        list_title: existing?.list_title ?? '',
+        last_success_ts: existing?.last_success_ts ?? 0,
+        last_items: existing?.last_items ?? [],
+        last_hash: existing?.last_hash ?? '',
+        last_error_ts: fresh.last_error_ts ?? 0,
+        last_error_reason: fresh.last_error_reason ?? '',
+        last_error_detail: fresh.last_error_detail ?? '',
+      }
     }
   }
 
@@ -183,6 +239,7 @@ export const useHotlistStore = defineStore('hotlist', () => {
   })
 
   function dispose(): void {
+    stopRealtimeSnapshotUpdates()
     offRefresh()
   }
 
