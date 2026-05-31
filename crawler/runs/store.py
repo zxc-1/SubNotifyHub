@@ -106,7 +106,7 @@ async def create_run(
                 }
             )
         except Exception as e:
-            biz.warn("WebSocket 推送失败（不影响任务创建）", run_id=created_run_id, error=str(e))
+            biz.warn("WebSocket 推送失败：任务已创建，实时通知已忽略。", run_id=created_run_id, error=str(e))
 
     return created_run_id
 
@@ -428,6 +428,6 @@ async def try_finalize_run(pool, *, run_id: str) -> bool:
                 }
             )
         except Exception as e:
-            biz.warn("WebSocket 推送失败（不影响任务完成）", run_id=run_id, error=str(e))
+            biz.warn("WebSocket 推送失败：任务已完成，实时通知已忽略。", run_id=run_id, error=str(e))
 
     return True
