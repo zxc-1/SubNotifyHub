@@ -3,11 +3,15 @@
 //   GET /admin/api/dashboard/stats     -> envelope { data: DashboardStats }
 //   GET /admin/api/dashboard/services  -> envelope { data: DashboardServices }
 //   GET /admin/api/dashboard/hotlist   -> envelope { data: { subscriptions, total_count } }
-//   GET /admin/api/dashboard/recent    -> 原始 { ok, source, items }（不走 envelope）
+//   GET /admin/api/dashboard/recent    -> 原始 { ok, source, items }（被 envelope 中间件包成 envelope）
 //   GET /admin/api/dashboard/chart     -> envelope { data: ChartData }
+//
+// envelope 拆包由 api/client.ts:unwrapEnvelope 统一处理，前端拿到的就是裸 data。
+// 注意：后端 _success_response 顶层带 partial/degraded_components，但
+// core/middleware/response_envelope.py 在标准化时只保留 success/data/error/timestamp/trace_id，
+// 这两个字段在中间件层就丢了，没有任何 UI 消费方。
 
 import { useApi } from '@/composables/useApi'
-import { ApiError } from '@/api/errors'
 
 const DASHBOARD_PREFIX = '/admin/api/dashboard'
 const CACHE_TTL_MS = 5 * 60 * 1000
@@ -127,8 +131,6 @@ interface SuccessEnvelope<T> {
   data: T
   timestamp: string
   trace_id?: string
-  partial: boolean
-  degraded_components: string[]
 }
 
 interface ErrorEnvelope {
@@ -138,10 +140,8 @@ interface ErrorEnvelope {
   trace_id?: string
 }
 
-export interface UnwrappedResponse<T> {
+export interface DashboardSection<T> {
   data: T
-  partial: boolean
-  degraded: string[]
   timestamp: string | null
 }
 
@@ -154,86 +154,79 @@ function isEnvelope(raw: unknown): raw is SuccessEnvelope<unknown> | ErrorEnvelo
   )
 }
 
-function unwrap<T>(raw: unknown): UnwrappedResponse<T> {
-  if (isEnvelope(raw)) {
-    if (raw.success) {
-      const env = raw as SuccessEnvelope<T>
-      return {
-        data: env.data,
-        partial: !!env.partial,
-        degraded: env.degraded_components ?? [],
-        timestamp: env.timestamp ?? null,
-      }
-    }
-    const err = raw as ErrorEnvelope
-    throw new ApiError(err.error?.message ?? '操作失败', 400, err.error?.code)
+// 经 api/client.ts:unwrapEnvelope 后，成功体已被剥成裸 data；这里仅在裸 data 仍是 envelope
+// 形态（极少见的兜底情况，比如某些 endpoint 自己返回 envelope dict）时再剥一次。
+function takeData<T>(raw: unknown): DashboardSection<T> {
+  if (isEnvelope(raw) && raw.success) {
+    const env = raw as SuccessEnvelope<T>
+    return { data: env.data, timestamp: env.timestamp ?? null }
   }
-  return { data: raw as T, partial: false, degraded: [], timestamp: null }
+  return { data: raw as T, timestamp: null }
 }
 
 export function useDashboardApi() {
   const api = useApi()
 
   return {
-    async fetchStats(opts: { refresh?: boolean } = {}): Promise<UnwrappedResponse<DashboardStats>> {
+    async fetchStats(opts: { refresh?: boolean } = {}): Promise<DashboardSection<DashboardStats>> {
       const raw = await api.get<unknown>(`${DASHBOARD_PREFIX}/stats`, undefined, {
         cacheMs: CACHE_TTL_MS,
         noCache: !!opts.refresh,
       })
-      return unwrap<DashboardStats>(raw)
+      return takeData<DashboardStats>(raw)
     },
 
     async fetchServices(
       opts: { refresh?: boolean } = {},
-    ): Promise<UnwrappedResponse<DashboardServices>> {
+    ): Promise<DashboardSection<DashboardServices>> {
       const params = opts.refresh ? { refresh: 1 } : undefined
       const raw = await api.get<unknown>(`${DASHBOARD_PREFIX}/services`, params, {
         cacheMs: CACHE_TTL_MS,
         noCache: !!opts.refresh,
       })
-      return unwrap<DashboardServices>(raw)
+      return takeData<DashboardServices>(raw)
     },
 
     async fetchHotlist(
       opts: { refresh?: boolean } = {},
-    ): Promise<UnwrappedResponse<DashboardHotlist>> {
+    ): Promise<DashboardSection<DashboardHotlist>> {
       const raw = await api.get<unknown>(`${DASHBOARD_PREFIX}/hotlist`, undefined, {
         cacheMs: CACHE_TTL_MS,
         noCache: !!opts.refresh,
       })
-      return unwrap<DashboardHotlist>(raw)
+      return takeData<DashboardHotlist>(raw)
     },
 
     async fetchRecent(
       limit = 12,
       opts: { refresh?: boolean } = {},
-    ): Promise<UnwrappedResponse<DashboardRecent>> {
+    ): Promise<DashboardSection<DashboardRecent>> {
       const raw = await api.get<unknown>(
         `${DASHBOARD_PREFIX}/recent`,
         { limit },
         { cacheMs: CACHE_TTL_MS, noCache: !!opts.refresh },
       )
-      return unwrap<DashboardRecent>(raw)
+      return takeData<DashboardRecent>(raw)
     },
 
     async fetchChart(
       range: ChartRange = 'week',
       opts: { refresh?: boolean } = {},
-    ): Promise<UnwrappedResponse<DashboardChart>> {
+    ): Promise<DashboardSection<DashboardChart>> {
       const raw = await api.get<unknown>(
         `${DASHBOARD_PREFIX}/chart`,
         { range },
         { cacheMs: CACHE_TTL_MS, noCache: !!opts.refresh },
       )
-      return unwrap<DashboardChart>(raw)
+      return takeData<DashboardChart>(raw)
     },
 
-    async fetchHome(opts: { refresh?: boolean } = {}): Promise<UnwrappedResponse<DashboardHome>> {
+    async fetchHome(opts: { refresh?: boolean } = {}): Promise<DashboardSection<DashboardHome>> {
       const raw = await api.get<unknown>(`${DASHBOARD_PREFIX}/home`, undefined, {
         cacheMs: CACHE_TTL_MS,
         noCache: !!opts.refresh,
       })
-      return unwrap<DashboardHome>(raw)
+      return takeData<DashboardHome>(raw)
     },
 
     clearCache(): void {

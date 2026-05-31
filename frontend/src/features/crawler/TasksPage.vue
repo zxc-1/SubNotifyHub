@@ -6,7 +6,8 @@ import '@/styles/shared-base.css'
 import './crawler.css'
 import './crawler-subnav.css'
 
-import { onBeforeUnmount, onMounted, ref } from 'vue'
+import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 
 import CrawlerTabSeg from './components/CrawlerTabSeg.vue'
 import CrawlerSettingsModal from './components/CrawlerSettingsModal.vue'
@@ -23,6 +24,8 @@ import { useBodyScrollState } from '@/composables/useBodyScrollState'
 useBodyScrollState({ scrolled: null, compact: 120 })
 
 const store = useCrawlerStore()
+const route = useRoute()
+const router = useRouter()
 
 const modalOpen = ref(false)
 const editingTask = ref<Task | null>(null)
@@ -50,9 +53,25 @@ async function refreshAll(): Promise<void> {
   ])
 }
 
-onMounted(() => {
-  void refreshAll()
+// 与旧 SSR main.js btnEmptyNewTask 行为对齐：
+// 跳到任务页时若带 ?new=1 query，自动打开新建 modal。
+// meta 加载后再打开，确保 source 默认值能渲染 chip。
+function maybeOpenNewFromQuery(): void {
+  if (route.query.new !== '1') return
+  onNew()
+  router.replace({ path: route.path, query: {} }).catch(() => undefined)
+}
+
+onMounted(async () => {
+  await refreshAll()
+  maybeOpenNewFromQuery()
 })
+watch(
+  () => route.query.new,
+  (v) => {
+    if (v === '1' && !modalOpen.value) maybeOpenNewFromQuery()
+  },
+)
 onBeforeUnmount(() => {
   store.dispose()
 })

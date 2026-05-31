@@ -17,7 +17,11 @@ const toast = useToast()
 
 const target = ref<'115' | 'cd2'>('115')
 const savePath = ref('')
-const cookie115 = ref('')
+// 旧 SSR 行为：表单只显示当前 target 对应的 save_path；
+// 另一侧的路径从后端读到后保留在内存里，保存时一起回传，避免被 patch 清空。
+const savePath115 = ref('')
+const savePathCd2 = ref('')
+const cookie115 = ref('') // 仅本地一次性输入，从不读后端、从不发到 /settings
 const cd2Url = ref('')
 const browserType = ref<'chromium' | 'firefox'>('chromium')
 const notifyEnabled = ref(true)
@@ -26,16 +30,36 @@ const saving = ref(false)
 const testing115 = ref(false)
 const testingCd2 = ref(false)
 
+interface SettingsView {
+  defaults?: {
+    target?: string
+    save_path?: string
+    save_path_115?: string
+    save_path_cd2?: string
+  }
+  notify_enabled?: boolean
+  browser_type?: string
+  cd2_url?: string
+  [key: string]: unknown
+}
+
+function fillForm(s: SettingsView): void {
+  const defaults = s.defaults ?? {}
+  target.value = String(defaults.target ?? '115') === 'cd2' ? 'cd2' : '115'
+  savePath115.value = String(defaults.save_path_115 ?? '')
+  savePathCd2.value = String(defaults.save_path_cd2 ?? '')
+  savePath.value = String(defaults.save_path ?? '')
+  cookie115.value = '' // 与旧 SSR 一致：每次打开都清空
+  cd2Url.value = String(s.cd2_url ?? '')
+  browserType.value = String(s.browser_type ?? 'chromium') === 'firefox' ? 'firefox' : 'chromium'
+  notifyEnabled.value = s.notify_enabled !== false
+}
+
 async function loadSettings(): Promise<void> {
   loading.value = true
   try {
-    const s = (await api.settings.load()) as Record<string, unknown>
-    target.value = (s.target as string) === 'cd2' ? 'cd2' : '115'
-    savePath.value = String(s.save_path ?? '')
-    cookie115.value = String(s.cookie_115 ?? '')
-    cd2Url.value = String(s.cd2_url ?? '')
-    browserType.value = String(s.browser_type ?? 'chromium') === 'firefox' ? 'firefox' : 'chromium'
-    notifyEnabled.value = s.notify_enabled !== false
+    const s = (await api.settings.load()) as SettingsView
+    fillForm(s)
   } catch (err) {
     toast.error(`加载设置失败：${err instanceof Error ? err.message : String(err)}`)
   } finally {
@@ -54,14 +78,21 @@ async function onSave(): Promise<void> {
   if (saving.value) return
   saving.value = true
   try {
-    await api.settings.save({
+    // 与旧 SSR readSettingsPayload 对齐：当前 target 的路径来自 savePath 输入框，
+    // 另一侧从内存里取（首次加载时由 fillForm 注入），避免后端 patch 把另一边清空。
+    const path = savePath.value.trim()
+    const path115 = target.value === '115' ? path : savePath115.value
+    const pathCd2 = target.value === 'cd2' ? path : savePathCd2.value
+    const saved = (await api.settings.save({
       target: target.value,
-      save_path: savePath.value,
-      cookie_115: cookie115.value,
-      cd2_url: cd2Url.value,
+      save_path: path,
+      save_path_115: path115,
+      save_path_cd2: pathCd2,
+      cd2_url: cd2Url.value.trim(),
       browser_type: browserType.value,
       notify_enabled: notifyEnabled.value,
-    })
+    })) as SettingsView
+    fillForm(saved)
     toast.success('设置已保存')
     emit('close')
   } catch (err) {
@@ -89,9 +120,9 @@ async function onTestCd2(): Promise<void> {
   if (testingCd2.value) return
   testingCd2.value = true
   try {
+    // 后端 /settings/test-cd2 把整个 body 当 cfg 转发；旧 SSR 只发 base_url 让后端用其他默认值兜底。
     const r = await api.settings.testCd2({
-      cd2_url: cd2Url.value,
-      browser_type: browserType.value,
+      base_url: cd2Url.value.trim(),
     })
     if (r.ok) toast.success(r.message || 'CloudDrive2 连接成功')
     else toast.error(r.message || 'CloudDrive2 连接失败')

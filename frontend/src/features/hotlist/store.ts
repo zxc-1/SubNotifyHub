@@ -227,24 +227,55 @@ export const useHotlistStore = defineStore('hotlist', () => {
     }
   }
 
-  async function addSubscription(input: Parameters<typeof api.addSubscription>[0]) {
-    return api.addSubscription(input)
+  // 4 个 mutation 统一返回 {ok, detail} —— 后端经 envelope 中间件 _strip_ok_field 后
+  // 成功体里没有 ok 字段，失败走 HTTPException → ApiError throw；这里 try/catch 兜底，
+  // 让 BuiltinsPage / MySubsPage 现有的 r?.ok === false 检查在网络/HTTP 错误时真正生效。
+  async function addSubscription(
+    input: Parameters<typeof api.addSubscription>[0],
+  ): Promise<{ ok: boolean; detail?: string }> {
+    try {
+      await api.addSubscription(input)
+      return { ok: true }
+    } catch (err) {
+      return { ok: false, detail: describeError(err) }
+    }
   }
 
-  async function removeSubscription(chatId: number, listKey: string) {
-    return api.deleteSubscription(chatId, listKey)
+  async function removeSubscription(
+    chatId: number,
+    listKey: string,
+  ): Promise<{ ok: boolean; detail?: string }> {
+    try {
+      await api.deleteSubscription(chatId, listKey)
+      return { ok: true }
+    } catch (err) {
+      return { ok: false, detail: describeError(err) }
+    }
   }
 
   async function patchSubscription(
     chatId: number,
     listKey: string,
     patch: Parameters<typeof api.patchSubscription>[2],
-  ) {
-    return api.patchSubscription(chatId, listKey, patch)
+  ): Promise<{ ok: boolean; detail?: string }> {
+    try {
+      await api.patchSubscription(chatId, listKey, patch)
+      return { ok: true }
+    } catch (err) {
+      return { ok: false, detail: describeError(err) }
+    }
   }
 
-  async function backfillNext(chatId: number, listKey: string) {
-    return api.backfillNext(chatId, listKey)
+  async function backfillNext(
+    chatId: number,
+    listKey: string,
+  ): Promise<{ ok: boolean; detail?: string }> {
+    try {
+      await api.backfillNext(chatId, listKey)
+      return { ok: true }
+    } catch (err) {
+      return { ok: false, detail: describeError(err) }
+    }
   }
 
   function setDirtyField<K extends keyof AutoRules>(field: K, value: AutoRules[K] | undefined): void {
