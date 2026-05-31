@@ -91,6 +91,14 @@ class CrawlerService:
         except Exception as e:
             suppress(site="crawler/service:expose_db_pool", exc=e, logger=biz, fallback=None)
 
+        # Wire WebSocket real-time push for crawler run status changes
+        try:
+            from crawler.websocket_wiring import wire_crawler_realtime_push
+
+            wire_crawler_realtime_push()
+        except Exception as e:
+            suppress(site="crawler/service:wire_websocket", exc=e, logger=biz, fallback=None)
+
         ctx: dict[str, Any] = {
             "_crawler_service": self,
             "t66y_sections": cfg.t66y_sections,

@@ -1,7 +1,7 @@
 """WebSocket 频道定义。
 
 频道是客户端订阅的逻辑单位。约定用点分命名空间，参数化频道用构造函数生成，
-避免业务层手写字符串拼接出错。Phase 1 仅 Rapid / Dedup，后续阶段在此追加。
+避免业务层手写字符串拼接出错。Phase 1 仅 Rapid / Dedup，Phase 2 追加 Crawler。
 """
 
 from __future__ import annotations
@@ -25,13 +25,20 @@ def is_dedup_scan_channel(channel: str) -> bool:
     return channel.startswith(_DEDUP_SCAN_PREFIX)
 
 
+# ---- Crawler（NSFW 爬虫任务）----
+# 所有爬虫任务的状态变更都推到这一个频道，前端按 plan_id 匹配更新。
+CRAWLER_TASKS = "crawler.tasks"
+
+
 def is_subscribable_channel(channel: str) -> bool:
-    """判断频道是否在 Phase 1 允许订阅的白名单内。
+    """判断频道是否在允许订阅的白名单内。
 
     单管理员鉴权模型下，已登录即可订阅任意已知频道；此函数只拦截未知/越界频道名，
     防止客户端订阅任意字符串污染订阅表。后续阶段在此扩展新频道。
     """
     if channel == RAPID_TASKS:
+        return True
+    if channel == CRAWLER_TASKS:
         return True
     if is_dedup_scan_channel(channel) and len(channel) > len(_DEDUP_SCAN_PREFIX):
         # 必须带非空 task_id，``dedup.scan.`` 裸前缀不可订阅。
@@ -39,4 +46,4 @@ def is_subscribable_channel(channel: str) -> bool:
     return False
 
 
-__all__ = ["RAPID_TASKS", "dedup_scan_channel", "is_dedup_scan_channel", "is_subscribable_channel"]
+__all__ = ["RAPID_TASKS", "CRAWLER_TASKS", "dedup_scan_channel", "is_dedup_scan_channel", "is_subscribable_channel"]

@@ -5,6 +5,7 @@ import { defineStore } from 'pinia'
 import { computed, reactive, ref } from 'vue'
 import { useAppStore } from '@/stores/app'
 import { AbortError } from '@/api/errors'
+import { useWebSocket, type WSEvent } from '@/composables/useWebSocket'
 import {
   useCrawlerApi,
   type CrawlerMeta,
@@ -62,13 +63,19 @@ function isAbort(err: unknown): boolean {
   return err instanceof AbortError
 }
 
+// Crawler 任务状态变更频道（与后端 core/websocket/channels.py 的 CRAWLER_TASKS 对齐）
+const CRAWLER_TASKS_CHANNEL = 'crawler.tasks'
+
 export const useCrawlerStore = defineStore('crawler', () => {
   const api = useCrawlerApi()
   const appStore = useAppStore()
+  const ws = useWebSocket()
 
   const ready = ref(false)
   const meta = ref<CrawlerMeta>({ sources: [], sections_by_source: {} })
   const settings = ref<CrawlerSettings | null>(null)
+
+  let _wsOff: (() => void) | null = null
 
   const wall = reactive<WallState>({
     posters: [],
@@ -227,10 +234,45 @@ export const useCrawlerStore = defineStore('crawler', () => {
     tasks.error = null
     try {
       tasks.items = await api.tasks.list()
+      startRealtimeTaskUpdates()
     } catch (err) {
       if (!isAbort(err)) tasks.error = describeError(err)
     } finally {
       tasks.loading = false
+    }
+  }
+
+  // ============ 实时推送：WebSocket 订阅任务状态变更 ============
+
+  function startRealtimeTaskUpdates(): void {
+    // 订阅 WebSocket 频道（幂等：重复调用不会重复订阅）
+    if (_wsOff == null) {
+      _wsOff = ws.subscribe(CRAWLER_TASKS_CHANNEL, _onTaskWsEvent)
+    }
+  }
+
+  function stopRealtimeTaskUpdates(): void {
+    if (_wsOff != null) {
+      _wsOff()
+      _wsOff = null
+    }
+  }
+
+  function _onTaskWsEvent(evt: WSEvent): void {
+    // 后端 payload 形如 {task: Task}；type = 'task.updated'
+    const task = (evt.data?.task ?? null) as Task | null
+    if (task == null) return
+    patchTask(task)
+  }
+
+  function patchTask(fresh: Task): void {
+    const idx = tasks.items.findIndex((t) => t.id === fresh.id)
+    if (idx >= 0) {
+      // 合并更新：保留本地字段，只更新后端推送的字段
+      tasks.items[idx] = { ...tasks.items[idx], ...fresh }
+    } else {
+      // 新任务：追加到列表
+      tasks.items = [...tasks.items, fresh]
     }
   }
 
@@ -351,6 +393,7 @@ export const useCrawlerStore = defineStore('crawler', () => {
   })
 
   function dispose(): void {
+    stopRealtimeTaskUpdates()
     offRefresh()
   }
 
