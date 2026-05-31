@@ -31,6 +31,8 @@ const userName = computed(() => auth.user?.name ?? '管理员')
 
 function onIntroReady(): void {
   void nextTick(() => {
+    const active = document.activeElement
+    if (active instanceof HTMLElement && active !== document.body && active !== document.documentElement) return
     if (mustChange.value) newPwRef.value?.focus()
     else curPwRef.value?.focus()
   })

@@ -31,15 +31,22 @@ const emit = defineEmits<{
   (e: 'ready'): void
 }>()
 
+function prefersReducedMotion(): boolean {
+  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false
+  return window.matchMedia('(prefers-reduced-motion: reduce)').matches
+}
+
+const initiallySkipIntro = prefersReducedMotion() || introSeenInSpaSession
+
 // 阶段状态
-const phase = ref<Phase>('intro')
+const phase = ref<Phase>(initiallySkipIntro ? 'settled' : 'intro')
 const activePoster = ref(0)
-const grainOn = ref(false)
+const grainOn = ref(initiallySkipIntro)
 const titling = ref(false)
 const titleLeaving = ref(false)
-const cardEntered = ref(false)
+const cardEntered = ref(initiallySkipIntro)
 const shutterFlashing = ref(false)
-const settled = ref(false)
+const settled = ref(initiallySkipIntro)
 
 // 海报数据
 const posters = ref<string[]>([])
@@ -62,8 +69,7 @@ const clearTimers = (): void => {
 
 // 减动画检测
 const reduceMotion = computed(() => {
-  if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return false
-  return window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  return prefersReducedMotion()
 })
 
 // 是否跳过完整开场：减动画用户、或本会话已看过
@@ -197,8 +203,13 @@ const stageClass = computed(() => ({
 const wordmark = computed(() => (props.variant === 'password' ? 'SECURE CHANNEL · 安全通道' : 'SNH · OVERTURE'))
 
 onMounted(async () => {
-  await preparePosters()
   window.addEventListener('keydown', onStageKeydown)
+  if (skipIntro.value) {
+    startStoryboard()
+    void preparePosters()
+    return
+  }
+  await preparePosters()
   // 给浏览器一帧时间渲染海报层，避免开场第一帧闪烁
   window.requestAnimationFrame(() => startStoryboard())
 })

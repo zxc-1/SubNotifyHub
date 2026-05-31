@@ -35,7 +35,11 @@ onMounted(() => {
 })
 
 function onIntroReady(): void {
-  void nextTick(() => userInputRef.value?.focus())
+  void nextTick(() => {
+    const active = document.activeElement
+    if (active instanceof HTMLElement && active !== document.body && active !== document.documentElement) return
+    userInputRef.value?.focus()
+  })
 }
 
 function triggerShake(): void {
