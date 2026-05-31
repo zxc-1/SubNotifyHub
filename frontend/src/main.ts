@@ -14,6 +14,8 @@ import './design/utilities.css'
 
 // SPA Shell CSS：统一承载顶栏、导航、页面外壳和共享面板样式。
 import './styles/shell.css'
+// 页内浮岛 topbar（4 个 admin 子页共用，对齐旧 SSR 页面 .topbar）
+import './styles/local-topbar.css'
 
 const app = createApp(App)
 

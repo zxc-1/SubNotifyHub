@@ -4,12 +4,15 @@
 
 import '@/styles/shared-base.css'
 import './crawler.css'
+import './crawler-subnav.css'
 
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { storeToRefs } from 'pinia'
 import { useToast } from '@/composables/useToast'
 
 import CrawlerTabSeg from './components/CrawlerTabSeg.vue'
+import CrawlerSettingsModal from './components/CrawlerSettingsModal.vue'
+import LocalTopbar from '@/components/LocalTopbar.vue'
 import PosterGrid from './components/PosterGrid.vue'
 import { useCrawlerStore } from './store'
 import { canDeliver, deliverLabel, formatTime, paginate } from './utils'
@@ -90,6 +93,14 @@ async function onRefresh(): Promise<void> {
   toast.success('已刷新海报墙')
 }
 
+const settingsOpen = ref(false)
+function openSettings(): void {
+  settingsOpen.value = true
+}
+function closeSettings(): void {
+  settingsOpen.value = false
+}
+
 async function onDeliver(id: Poster['id']): Promise<void> {
   const p = wall.value.posters.find((x) => String(x.id) === String(id))
   if (p) toast.info(`正在投递「${p.title.slice(0, 20)}…」`)
@@ -122,6 +133,28 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="legacy-page-crawler">
+    <LocalTopbar
+      brand="NSFW"
+      context="WALL"
+      search-placeholder="搜索 / 跳转 / 命令"
+      sync-title="点击刷新海报墙"
+      @refresh="onRefresh"
+    >
+      <template #actions>
+        <button
+          type="button"
+          class="local-icon-btn"
+          title="设置"
+          aria-label="设置"
+          @click="openSettings"
+        >
+          <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true">
+            <circle cx="12" cy="12" r="3" />
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 8 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H2a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 3.6 8a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H8a1.65 1.65 0 0 0 1-1.51V2a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V8a1.65 1.65 0 0 0 1.51 1H22a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+          </svg>
+        </button>
+      </template>
+    </LocalTopbar>
     <CrawlerTabSeg />
     <main class="page" id="page-wall">
       <div class="page-inner">
@@ -285,6 +318,8 @@ onBeforeUnmount(() => {
         </div>
       </div>
     </main>
+
+    <CrawlerSettingsModal :open="settingsOpen" @close="closeSettings" />
 
     <div
       v-if="wall.detailOpen"

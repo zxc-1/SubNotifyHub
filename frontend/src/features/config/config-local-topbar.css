@@ -1,0 +1,65 @@
+/* features/config/config-local-topbar.css —— config 页 slot 内 import/export 按钮
+   说明：旧 .topbar 整体已迁到全局 components/LocalTopbar.vue，此处仅保留：
+   1. `.config-local-btn` 图标+文字按钮（截图圈定保留的两条）
+   2. `.hub-hero` 宽度对齐 LocalTopbar (1440px) 的覆盖
+   原 `.config-local-topbar` 容器 / `.config-local-brand*` / `.config-local-actions` 已不再使用 */
+
+.legacy-page-config .config-local-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 10px;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--muted);
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  cursor: pointer;
+  transition:
+    color 160ms ease,
+    background 160ms ease,
+    border-color 160ms ease;
+}
+
+.legacy-page-config .config-local-btn:hover {
+  color: var(--text);
+  background: rgba(255, 255, 255, 0.08);
+  border-color: var(--border-strong);
+}
+
+.legacy-page-config .config-local-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.legacy-page-config .config-local-btn svg {
+  width: 14px;
+  height: 14px;
+  flex: none;
+}
+
+:root[data-theme='light'] .legacy-page-config .config-local-btn {
+  background: rgba(15, 23, 42, 0.04);
+}
+
+:root[data-theme='light'] .legacy-page-config .config-local-btn:hover {
+  background: rgba(15, 23, 42, 0.08);
+}
+
+/* hub-hero 宽度对齐 LocalTopbar（1440 居中浮岛） */
+.legacy-page-config .hub-hero {
+  max-width: var(--topbar-max-width);
+  margin: 14px auto 0;
+}
+
+@media (max-width: 720px) {
+  .legacy-page-config .hub-hero {
+    margin: 12px 12px 0;
+  }
+  .legacy-page-config .config-local-btn span {
+    display: none;
+  }
+}
