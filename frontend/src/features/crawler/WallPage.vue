@@ -12,7 +12,6 @@ import { useToast } from '@/composables/useToast'
 
 import CrawlerTabSeg from './components/CrawlerTabSeg.vue'
 import CrawlerSettingsModal from './components/CrawlerSettingsModal.vue'
-import LocalTopbar from '@/components/LocalTopbar.vue'
 import PosterGrid from './components/PosterGrid.vue'
 import { useCrawlerStore } from './store'
 import { canDeliver, deliverLabel, formatTime, paginate } from './utils'
@@ -133,17 +132,11 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="legacy-page-crawler">
-    <LocalTopbar
-      brand="NSFW"
-      context="WALL"
-      search-placeholder="搜索 / 跳转 / 命令"
-      sync-title="点击刷新海报墙"
-      @refresh="onRefresh"
-    >
+    <CrawlerTabSeg>
       <template #actions>
         <button
           type="button"
-          class="local-icon-btn"
+          class="icon-btn"
           title="设置"
           aria-label="设置"
           @click="openSettings"
@@ -154,8 +147,7 @@ onBeforeUnmount(() => {
           </svg>
         </button>
       </template>
-    </LocalTopbar>
-    <CrawlerTabSeg />
+    </CrawlerTabSeg>
     <main class="page" id="page-wall">
       <div class="page-inner">
         <div class="page-header">

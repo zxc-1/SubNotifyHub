@@ -94,10 +94,6 @@
 body {
     height: 100%;
     min-height: 100dvh;
-    background:
-        radial-gradient(1200px 600px at 80% -10%, rgba(255, 107, 53, 0.08), transparent 60%),
-        radial-gradient(900px 500px at -10% 110%, rgba(255, 186, 8, 0.06), transparent 55%),
-        var(--bg);
     color: var(--text);
     font-family: "Outfit", "SF Pro Display", "PingFang SC", "Microsoft YaHei", sans-serif;
     line-height: 1.5;
@@ -526,7 +522,7 @@ body {
 
 /* ===== config/hero.css ===== */
 /* hero.css —— LIVE Hero（仿 NSFW hero-status 简化版） */.legacy-page-config .hub-hero {
-    margin: 18px 16px 0;
+    margin: 0 16px 0;
     padding: 18px 22px;
     background: var(--glass-bg);
     backdrop-filter: blur(20px) saturate(1.4);
@@ -603,7 +599,7 @@ body {
     display: flex; flex-direction: column; align-items: flex-end;
     font-size: 12px;
     color: var(--faint);
-}.legacy-page-config .hub-saved-info b { color: var(--muted); font-weight: 600; }@media (max-width: 720px) {.legacy-page-config .hub-hero { margin: 14px 12px 0; padding: 14px 16px; }.legacy-page-config .hub-hero-content { flex-direction: column; align-items: stretch; }.legacy-page-config .hub-hero-right { justify-content: space-between; }
+}.legacy-page-config .hub-saved-info b { color: var(--muted); font-weight: 600; }@media (max-width: 720px) {.legacy-page-config .hub-hero { margin: 0 12px 0; padding: 14px 16px; }.legacy-page-config .hub-hero-content { flex-direction: column; align-items: stretch; }.legacy-page-config .hub-hero-right { justify-content: space-between; }
 }
 
 
@@ -1188,5 +1184,5 @@ body {
 /* ===== config/responsive.css ===== */
 /* responsive.css —— 断点合集（最后加载，覆盖前面） */@media (max-width: 1180px) {.legacy-page-config { --rail-w: 240px; }
 }@media (max-width: 920px) {/* hub-shell 切回单列：见 rail.css */.legacy-page-config .topbar-inner { flex-wrap: wrap; gap: 10px; padding: 10px 12px; }.legacy-page-config .cmd-bar { order: 3; flex-basis: 100%; max-width: none; }
-}@media (max-width: 480px) {.legacy-page-config .topbar { margin: 10px 8px 0; }.legacy-page-config .hub-hero { margin: 10px 8px 0; padding: 12px; }.legacy-page-config .hub-shell { padding: 0 8px 120px; }.legacy-page-config .modal { border-radius: 14px; }.legacy-page-config .cmd-overlay { padding-top: 6dvh; }
+}@media (max-width: 480px) {.legacy-page-config .topbar { margin: 10px 8px 0; }.legacy-page-config .hub-hero { margin: 0 8px 0; padding: 12px; }.legacy-page-config .hub-shell { padding: 0 8px 120px; }.legacy-page-config .modal { border-radius: 14px; }.legacy-page-config .cmd-overlay { padding-top: 6dvh; }
 }

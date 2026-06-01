@@ -28,6 +28,7 @@ const chartData = computed(() => store.chart.data)
 const breakdown = computed(() => stats.value?.weekly_breakdown ?? null)
 const home = computed(() => store.home.data)
 const posterWallUrls = computed(() => home.value?.poster_wall_urls ?? [])
+void posterWallUrls.value // 保留供 auth 页 fetchDashboardHomePosters 复用，GlobalBackground 独立拉取
 const featuredPick = computed(() => home.value?.featured_pick ?? null)
 const upcomingItems = computed(() => home.value?.upcoming_items ?? [])
 const watchingItems = computed(() => home.value?.watching_items ?? [])
@@ -48,11 +49,11 @@ const isReady = ref(false)
 // `body.dashboard-home-frame { ... }` 在 base.css/responsive.css 控制首页全屏背景与海报墙
 // 高度，build-legacy-css 保留 body.X 选择器，所以这里也对齐旧版把 marker 写到真实 body。
 let accentTimer: ReturnType<typeof setInterval> | undefined
+
 onMounted(() => {
   document.body.classList.add('dashboard-home-frame')
   void store.loadAll()
   isReady.value = true
-  // 首页 accent 自动轮播（legacy 行为：每 15 秒切换强调色）
   accentTimer = setInterval(() => appStore.cycleAccent(), 15000)
 })
 onBeforeUnmount(() => {
@@ -67,19 +68,6 @@ onBeforeUnmount(() => {
     class="legacy-page legacy-page-dashboard"
     :class="{ 'is-ready': isReady }"
   >
-    <div class="hero-bg">
-      <div class="poster-wall" id="posterWall" data-source="ssr">
-        <img
-          v-for="(u, i) in posterWallUrls"
-          :key="i"
-          :src="u"
-          alt=""
-          loading="lazy"
-          decoding="async"
-          referrerpolicy="no-referrer"
-        />
-      </div>
-    </div>
     <div class="hero-overlay"></div>
 
     <div class="content admin-dashboard-content">

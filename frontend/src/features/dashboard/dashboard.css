@@ -475,11 +475,12 @@
 
 /* ===== dashboard/hero.css ===== */
 /* hero.css —— hero stats / right panels */.legacy-page-dashboard .hero {
-    margin-bottom: 64px;
+    margin-bottom: 32px;
 }.legacy-page-dashboard .hero-content {
     display: flex;
     align-items: center;
     gap: 40px;
+    padding-top: 24px;
 }.legacy-page-dashboard .hero-left {
     flex: 1;
     min-width: 0;
@@ -814,43 +815,14 @@
 
 
 /* ===== dashboard/posters.css ===== */
-/* posters.css —— 海报墙 + 最近入库 */.legacy-page-dashboard .hero-bg {
-    position: fixed;
-    inset: 0 0 auto;
-    height: 100vh;
-    z-index: 0;
-    overflow: hidden;
-    pointer-events: none;
-}.legacy-page-dashboard .poster-wall {
-    position: fixed;
-    inset: 0;
-    z-index: 0;
-    display: grid;
-    grid-template-columns: repeat(8, minmax(0, 1fr));
-    gap: 0;
-    overflow: hidden;
-    transform: rotate(-5deg) scale(1.2) translateY(-5%);
-    opacity: 1;
-    background: #000;
-    filter: brightness(0.35) contrast(1.35) saturate(1.25);
-}.legacy-page-dashboard .poster-wall img {
-    width: 100%;
-    aspect-ratio: 2 / 3;
-    object-fit: cover;
-    border-radius: 0;
-    opacity: 1;
-    transition: opacity 0.32s ease, transform 0.32s ease;
-}.legacy-page-dashboard #posterWall img.fade-out {
-    opacity: 0.12;
-    transform: scale(0.98);
-}.legacy-page-dashboard .hero-overlay {
+/* posters.css —— 海报墙 + 最近入库 */.legacy-page-dashboard .hero-overlay {
     position: fixed;
     inset: 0;
     z-index: 1;
     pointer-events: none;
     background:
-        linear-gradient(90deg, rgba(8, 8, 8, 0.72) 0%, rgba(8, 8, 8, 0.38) 38%, rgba(8, 8, 8, 0.18) 100%),
-        linear-gradient(180deg, rgba(8, 8, 8, 0.10) 0%, rgba(8, 8, 8, 0.52) 42%, rgba(8, 8, 8, 0.96) 72%);
+        linear-gradient(105deg, rgba(8,8,8,0.62) 0%, rgba(8,8,8,0.22) 48%, rgba(8,8,8,0.04) 100%),
+        linear-gradient(180deg, rgba(8,8,8,0.04) 0%, rgba(8,8,8,0.28) 50%, rgba(8,8,8,0.82) 82%);
 }.legacy-page-dashboard .poster-grid {
     display: grid;
     grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -1081,7 +1053,7 @@
         flex: 1 1 0;
         width: auto;
     }.legacy-page-dashboard .poster-wall {
-        grid-template-columns: repeat(6, minmax(0, 1fr));
+        grid-template-columns: repeat(4, minmax(0, 1fr));
     }
 }@media (max-width: 900px) {.legacy-page-dashboard .flex-grid {
         flex-direction: column;
@@ -1126,7 +1098,7 @@
         grid-template-columns: repeat(2, minmax(0, 1fr));
         gap: 12px;
     }.legacy-page-dashboard .poster-wall {
-        grid-template-columns: repeat(4, minmax(0, 1fr));
+        grid-template-columns: repeat(3, minmax(0, 1fr));
     }.legacy-page-dashboard .service-posters {
         grid-template-columns: repeat(3, minmax(0, 1fr));
     }.legacy-page-dashboard .pie-chart-wrap {
@@ -1143,7 +1115,7 @@
 .legacy-page-dashboard .poster-grid {
         grid-template-columns: 1fr;
     }.legacy-page-dashboard .poster-wall {
-        grid-template-columns: repeat(3, minmax(0, 1fr));
+        grid-template-columns: repeat(2, minmax(0, 1fr));
         transform: rotate(-3deg) scale(1.15) translateY(-4%);
     }.legacy-page-dashboard .toast-stack {
         left: 12px;

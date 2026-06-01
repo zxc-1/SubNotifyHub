@@ -11,7 +11,6 @@ import { useRoute, useRouter } from 'vue-router'
 
 import CrawlerTabSeg from './components/CrawlerTabSeg.vue'
 import CrawlerSettingsModal from './components/CrawlerSettingsModal.vue'
-import LocalTopbar from '@/components/LocalTopbar.vue'
 import TasksDashboard from './components/TasksDashboard.vue'
 import TasksTable from './components/TasksTable.vue'
 import TasksModal from './components/TasksModal.vue'
@@ -79,17 +78,23 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="legacy-page-crawler">
-    <LocalTopbar
-      brand="NSFW"
-      context="TASKS"
-      search-placeholder="搜索任务 / 命令"
-      sync-title="点击刷新任务数据"
-      @refresh="refreshAll"
-    >
+    <CrawlerTabSeg>
       <template #actions>
         <button
           type="button"
-          class="local-icon-btn"
+          class="icon-btn"
+          title="刷新任务数据"
+          aria-label="刷新任务数据"
+          @click="refreshAll"
+        >
+          <svg fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M21 12a9 9 0 1 1-2.64-6.36" />
+            <polyline points="21 3 21 9 15 9" />
+          </svg>
+        </button>
+        <button
+          type="button"
+          class="icon-btn"
           title="设置"
           aria-label="设置"
           @click="settingsOpen = true"
@@ -100,8 +105,7 @@ onBeforeUnmount(() => {
           </svg>
         </button>
       </template>
-    </LocalTopbar>
-    <CrawlerTabSeg />
+    </CrawlerTabSeg>
     <main class="page" id="page-tasks">
       <div class="page-inner">
         <TasksDashboard />

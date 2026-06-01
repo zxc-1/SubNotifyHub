@@ -3,6 +3,7 @@
 import { computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import TopBar from '@/components/TopBar.vue'
+import GlobalBackground from '@/components/GlobalBackground.vue'
 import ToastStack from '@/components/ToastStack.vue'
 import ConfirmDialog from '@/components/ConfirmDialog.vue'
 import CmdPalette from '@/components/CmdPalette.vue'
@@ -39,6 +40,7 @@ cmd.registerGlobal([
     <router-view />
   </template>
   <template v-else>
+    <GlobalBackground />
     <div class="content">
       <TopBar />
       <main id="page-home" class="page-content">
