@@ -110,10 +110,6 @@
 /* base.css —— reset + topbar 浮岛 + page 布局 + page-fade + a11y + theme-toggle */.legacy-page-dedup,
 body {
     height: 100%;
-    background:
-        radial-gradient(1200px 600px at 80% -10%, rgba(255, 107, 53, 0.08), transparent 60%),
-        radial-gradient(900px 500px at -10% 110%, rgba(255, 186, 8, 0.06), transparent 55%),
-        var(--bg);
     color: var(--text);
     font-family: "Outfit", "SF Pro Display", "PingFang SC", "Microsoft YaHei", sans-serif;
     line-height: 1.5;
@@ -810,7 +806,7 @@ body {
 
 /* ===== dedup/hero.css ===== */
 /* hero.css —— 媒体管理 Hero 横条 + LIVE 指示 + 4 KPI + 主 CTA */.legacy-page-dedup .media-hero {
-    margin: 22px 16px 18px;
+    margin: 24px 16px 18px;
     max-width: 1400px;
     margin-left: auto;
     margin-right: auto;
@@ -899,6 +895,13 @@ body {
     flex-direction: column;
     align-items: flex-end;
     gap: 10px;
+}.legacy-page-dedup .media-hero-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}.legacy-page-dedup .media-hero-actions .icon-btn {
+    width: 38px;
+    height: 38px;
 }.legacy-page-dedup .hero-cta {
     position: relative;
     display: inline-flex;
@@ -947,7 +950,7 @@ body {
     background: rgba(255,107,53,0.1);
     color: var(--text);
 }@media (max-width: 1024px) {.legacy-page-dedup .media-hero { grid-template-columns: 1fr; }.legacy-page-dedup .hero-right { align-items: flex-start; }.legacy-page-dedup .hero-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-}@media (max-width: 768px) {.legacy-page-dedup .media-hero { margin: 14px 8px 16px; padding: 18px; }.legacy-page-dedup .hero-title h1 { font-size: 22px; }.legacy-page-dedup .hero-kpi-value { font-size: 22px; }
+}@media (max-width: 768px) {.legacy-page-dedup .media-hero { margin: 16px 8px 16px; padding: 18px; }.legacy-page-dedup .hero-title h1 { font-size: 22px; }.legacy-page-dedup .hero-kpi-value { font-size: 22px; }
 }
 
 

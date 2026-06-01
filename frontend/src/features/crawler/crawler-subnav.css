@@ -7,8 +7,31 @@
   align-items: center;
   gap: 4px;
   max-width: 1400px;
-  margin: 16px auto 0;
-  padding: 0 32px;
+  margin: 24px auto 0;
+  padding: 6px 12px;
+  background: var(--glass-bg);
+  backdrop-filter: blur(var(--glass-blur)) saturate(1.4);
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(1.4);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-lg);
+}
+
+.legacy-page-crawler .crawler-subnav-tabs {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.legacy-page-crawler .crawler-subnav-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+
+.legacy-page-crawler .crawler-subnav-actions .icon-btn {
+  width: 32px;
+  height: 32px;
 }
 
 .legacy-page-crawler .crawler-subnav-btn {
@@ -55,6 +78,6 @@
 
 @media (max-width: 768px) {
   .legacy-page-crawler .crawler-subnav {
-    padding: 0 16px;
+    padding: 6px 10px;
   }
 }

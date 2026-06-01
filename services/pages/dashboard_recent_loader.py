@@ -21,7 +21,13 @@ def _build_poster_wall(recent_items: list[Any]) -> list[str]:
     poster_urls: list[str] = []
     for item in recent_items:
         try:
-            poster = getattr(item, "poster_url", None) or getattr(item, "web_cover_url", None) or getattr(item, "cover_url", None)
+            poster = (
+                getattr(item, "poster_url", None)
+                or getattr(item, "web_cover_url", None)
+                or getattr(item, "cover_url", None)
+                or getattr(item, "backdrop_url", None)
+                or getattr(item, "emby_backdrop_url", None)
+            )
             if poster:
                 poster_urls.append(str(poster))
         except Exception:
@@ -31,7 +37,7 @@ def _build_poster_wall(recent_items: list[Any]) -> list[str]:
                 site="dashboard_recent_loader._build_poster_wall",
                 exc_info=True,
             )
-    return _fill_posters(poster_urls, 24)
+    return _fill_posters(poster_urls, 25)
 
 
 def _build_push_items(recent_items: list[Any]) -> list[PushLogItemVM]:
