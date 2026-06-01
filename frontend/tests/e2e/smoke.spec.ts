@@ -17,16 +17,16 @@ test.describe('SPA smoke', () => {
     await page.goto('/login')
 
     await expect(page.getByRole('dialog', { name: '管理员登录' })).toBeVisible()
-    await expect(page.getByPlaceholder('admin')).toBeVisible()
-    await expect(page.getByPlaceholder('请输入密码')).toBeVisible()
-    await expect(page.getByRole('button', { name: '登录', exact: true })).toBeVisible()
-    await expect(page.getByRole('link', { name: '忘记/重置密码' })).toBeVisible()
+    await expect(page.getByPlaceholder('用户名')).toBeVisible()
+    await expect(page.getByPlaceholder('密码', { exact: true })).toBeVisible()
+    await expect(page.getByRole('button', { name: '进入控制台' })).toBeVisible()
+    await expect(page.getByRole('button', { name: '忘记密码？' })).toBeVisible()
   })
 
   test('password visibility toggle works', async ({ page }) => {
     await page.goto('/login')
 
-    const passwordInput = page.getByPlaceholder('请输入密码')
+    const passwordInput = page.getByPlaceholder('密码', { exact: true })
     await expect(passwordInput).toHaveAttribute('type', 'password')
 
     await page.getByRole('button', { name: '显示密码' }).click()
