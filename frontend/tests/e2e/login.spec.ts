@@ -34,9 +34,9 @@ test.describe('Login flow', () => {
     })
 
     await page.goto('/login')
-    await page.getByPlaceholder('admin').fill('admin')
-    await page.getByPlaceholder('请输入密码').fill('admin')
-    await page.getByRole('button', { name: '登录', exact: true }).click()
+    await page.getByPlaceholder('用户名').fill('admin')
+    await page.getByPlaceholder('密码', { exact: true }).fill('admin')
+    await page.getByRole('button', { name: '进入控制台' }).click()
 
     await expect(page).toHaveURL(/\/dashboard/)
   })
@@ -53,9 +53,9 @@ test.describe('Login flow', () => {
     })
 
     await page.goto('/login')
-    await page.getByPlaceholder('admin').fill('admin')
-    await page.getByPlaceholder('请输入密码').fill('admin')
-    await page.getByRole('button', { name: '登录', exact: true }).click()
+    await page.getByPlaceholder('用户名').fill('admin')
+    await page.getByPlaceholder('密码', { exact: true }).fill('admin')
+    await page.getByRole('button', { name: '进入控制台' }).click()
 
     await expect(page).toHaveURL(/\/password\?must=1/)
   })
@@ -70,9 +70,9 @@ test.describe('Login flow', () => {
     })
 
     await page.goto('/login')
-    await page.getByPlaceholder('admin').fill('admin')
-    await page.getByPlaceholder('请输入密码').fill('wrong')
-    await page.getByRole('button', { name: '登录', exact: true }).click()
+    await page.getByPlaceholder('用户名').fill('admin')
+    await page.getByPlaceholder('密码', { exact: true }).fill('wrong')
+    await page.getByRole('button', { name: '进入控制台' }).click()
 
     await expect(page.getByText('用户名或密码错误')).toBeVisible()
     await expect(page).toHaveURL(/\/login/)
