@@ -16,6 +16,7 @@ const routes: RouteRecordRaw[] = [
   { path: '/admin', redirect: '/dashboard' },
   { path: '/admin/dashboard', redirect: '/dashboard' },
   { path: '/admin/login', redirect: '/login' },
+  { path: '/admin/password', redirect: '/password' },
 
   {
     path: '/login',

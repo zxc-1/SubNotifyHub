@@ -274,7 +274,7 @@ async function logout(e: Event): Promise<void> {
             role="menu"
             aria-labelledby="userBtn"
           >
-            <a href="/admin/password" role="menuitem">修改密码</a>
+            <RouterLink to="/password" role="menuitem" @click="userOpen = false">修改密码</RouterLink>
             <a href="/admin/logout" class="danger" role="menuitem" @click="logout">退出登录</a>
           </div>
         </div>
