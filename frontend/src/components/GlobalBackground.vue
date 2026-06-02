@@ -1,16 +1,16 @@
 <script setup lang="ts">
 // GlobalBackground.vue —— 全局 marquee 海报墙背景，挂在 App.vue 根层，所有页面共享。
 import { ref, computed, onMounted } from 'vue'
+import { useDashboardApi } from '@/features/dashboard/api'
 
+const dashboardApi = useDashboardApi()
 const urls = ref<string[]>([])
 
 onMounted(async () => {
   try {
-    const res = await fetch('/admin/api/dashboard/home', { credentials: 'include' })
-    if (!res.ok) return
-    const json = await res.json()
-    const raw = json?.data?.poster_wall_urls
-    if (Array.isArray(raw)) urls.value = raw.filter((u: unknown): u is string => typeof u === 'string' && u.length > 0)
+    const home = await dashboardApi.fetchHome()
+    const raw = home.data.poster_wall_urls
+    urls.value = Array.isArray(raw) ? raw.filter((u): u is string => typeof u === 'string' && u.length > 0) : []
   } catch {
     // 静默降级
   }
