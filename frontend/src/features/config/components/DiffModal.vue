@@ -31,6 +31,7 @@ const SERVICE_LABELS: Record<ServiceId, string> = {
   notifier: 'Notifier',
   telegram: 'Telegram',
   cloud115: '115 网盘',
+  rapid: 'Rapid 转存',
   forward: 'Forward Bridge',
   hdhive: 'HDHive',
 }

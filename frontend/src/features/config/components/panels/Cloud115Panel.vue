@@ -8,7 +8,6 @@ import { useWebSocket } from '@/composables/useWebSocket'
 import type { Cloud115QrPoll } from '../../api'
 import FieldInput from '../FieldInput.vue'
 import FieldSecret from '../FieldSecret.vue'
-import FieldList from '../FieldList.vue'
 import FieldSegment from '../FieldSegment.vue'
 import FieldCheckbox from '../FieldCheckbox.vue'
 import PanelHeader from '../PanelHeader.vue'
@@ -298,78 +297,6 @@ void isPhantom // suppress unused
         <div class="form-check-group">
           <FieldCheckbox id="cloud115_health_enabled" label="启用健康检查" />
           <FieldCheckbox id="cloud115_poll_on_submit" label="提交后轮询状态" />
-        </div>
-      </details>
-
-      <details class="svc-section">
-        <summary>Rapid 转存（实验）</summary>
-        <div class="form-check-group">
-          <FieldCheckbox id="cloud115_rapid_enabled" label="启用 Rapid 转存入口" />
-          <FieldCheckbox
-            id="cloud115_rapid_allow_hybrid_hash"
-            label="允许流式计算 SHA1 后秒传"
-          />
-        </div>
-        <div class="svc-grid-2">
-          <FieldInput
-            id="cloud115_rapid_openlist_base_url"
-            label="OpenList Base URL"
-            type="url"
-            placeholder="https://openlist.example.test"
-          />
-          <FieldSecret
-            id="cloud115_rapid_openlist_token"
-            label="OpenList Token"
-            placeholder="OpenList API Token"
-            hint="敏感字段，只写入请求体，不在页面 diff 中明文展示"
-          />
-        </div>
-        <div class="svc-grid-2">
-          <FieldInput
-            id="cloud115_rapid_hybrid_max_bytes"
-            label="Hybrid 最大字节数"
-            type="number"
-            :min="0"
-          />
-          <FieldInput
-            id="cloud115_rapid_upload_fallback_max_bytes"
-            label="上传 fallback 最大字节数"
-            type="number"
-            :min="0"
-          />
-        </div>
-        <div class="form-check-group">
-          <FieldCheckbox
-            id="cloud115_rapid_upload_fallback_enabled"
-            label="允许 rapid miss 后上传 fallback"
-          />
-        </div>
-        <FieldList
-          id="cloud115_rapid_dynamic_openlist_providers"
-          label="动态 OpenList provider 白名单"
-          placeholder="quark_share, uc_share"
-          hint="逗号分隔；只允许可信内部配置，不信任外部用户传入 provider_hint"
-        />
-        <div class="svc-grid-3">
-          <FieldInput
-            id="cloud115_rapid_batch_max_concurrency"
-            label="批量并发上限"
-            type="number"
-            :min="1"
-            :max="8"
-          />
-          <FieldInput
-            id="cloud115_rapid_temp_resource_ttl_seconds"
-            label="临时资源 TTL（秒）"
-            type="number"
-            :min="60"
-          />
-          <FieldInput
-            id="cloud115_rapid_cleanup_batch_size"
-            label="清理批大小"
-            type="number"
-            :min="1"
-          />
         </div>
       </details>
     </div>

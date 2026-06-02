@@ -10,7 +10,7 @@ import {
 } from '@/features/config/fieldRegistry'
 
 describe('FIELD_REGISTRY', () => {
-  it('covers all 8 services', () => {
+  it('covers all 9 rail services', () => {
     const services = new Set(Object.values(FIELD_REGISTRY).map((m) => m.service))
     expect(services.has('emby')).toBe(true)
     expect(services.has('tmdb')).toBe(true)
@@ -18,8 +18,20 @@ describe('FIELD_REGISTRY', () => {
     expect(services.has('notifier')).toBe(true)
     expect(services.has('telegram')).toBe(true)
     expect(services.has('cloud115')).toBe(true)
+    expect(services.has('rapid')).toBe(true)
     expect(services.has('forward')).toBe(true)
     expect(services.has('hdhive')).toBe(true)
+  })
+
+  it('exposes rapid fields as the rapid service but keeps them in the cloud115 group', () => {
+    // Rapid 转存在 rail 上独立成页（service=rapid），保存/加载 payload 仍走 cloud115 group，
+    // 后端契约不变。group 与 service 解耦是这次拆分的核心不变量，回归时不得破坏。
+    const rapidIds = Object.keys(FIELD_REGISTRY).filter((id) => id.startsWith('cloud115_rapid_'))
+    expect(rapidIds).toHaveLength(11)
+    for (const id of rapidIds) {
+      expect(FIELD_REGISTRY[id]?.service).toBe('rapid')
+      expect(FIELD_REGISTRY[id]?.group).toBe('cloud115')
+    }
   })
 
   it('marks sensitive fields', () => {
@@ -82,6 +94,34 @@ describe('flattenConfig / unflattenPayload', () => {
     const nested = unflattenPayload({ unknown_key: 1, telegram_bot_token: 't' })
     expect(nested['telegram']).toEqual({ bot_token: 't' })
     expect(Object.keys(nested)).toHaveLength(1)
+  })
+
+  it('routes rapid OpenList fields into the cloud115 save payload', () => {
+    // 写入验证：「Rapid 转存」页填的 OpenList 配置，保存时必须落到 cloud115 group，
+    // 字段名去掉 id 前缀（cloud115_rapid_openlist_base_url → cloud115.rapid_openlist_base_url）。
+    const nested = unflattenPayload({
+      cloud115_rapid_openlist_base_url: 'https://openlist.example.test',
+      cloud115_rapid_openlist_token: 'secret-token',
+      cloud115_rapid_enabled: true,
+      cloud115_cookie: 'c',
+    })
+    expect(Object.keys(nested)).toEqual(['cloud115'])
+    expect(nested['cloud115']).toEqual({
+      rapid_openlist_base_url: 'https://openlist.example.test',
+      rapid_openlist_token: 'secret-token',
+      rapid_enabled: true,
+      cookie: 'c',
+    })
+  })
+
+  it('round-trips rapid config through flatten then unflatten unchanged', () => {
+    const serverConfig = {
+      cloud115: { rapid_openlist_base_url: 'https://o.test', rapid_batch_max_concurrency: 4 },
+    }
+    const flat = flattenConfig(serverConfig)
+    expect(flat['cloud115_rapid_openlist_base_url']).toBe('https://o.test')
+    expect(flat['cloud115_rapid_batch_max_concurrency']).toBe(4)
+    expect(unflattenPayload(flat)['cloud115']).toMatchObject(serverConfig.cloud115)
   })
 
   it('flatten skips groups not present', () => {

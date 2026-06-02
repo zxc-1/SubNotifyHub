@@ -75,6 +75,7 @@ export type ServiceId =
   | 'notifier'
   | 'telegram'
   | 'cloud115'
+  | 'rapid'
   | 'forward'
   | 'hdhive'
 
