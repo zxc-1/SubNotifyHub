@@ -15,6 +15,7 @@ import NotifierPanel from './components/panels/NotifierPanel.vue'
 import TelegramPanel from './components/panels/TelegramPanel.vue'
 import ForwardPanel from './components/panels/ForwardPanel.vue'
 import Cloud115Panel from './components/panels/Cloud115Panel.vue'
+import RapidPanel from './components/panels/RapidPanel.vue'
 import HdhivePanel from './components/panels/HdhivePanel.vue'
 import { useConfigStore } from './store'
 import { useToast } from '@/composables/useToast'
@@ -47,6 +48,8 @@ const activePanel = computed(() => {
       return ForwardPanel
     case 'cloud115':
       return Cloud115Panel
+    case 'rapid':
+      return RapidPanel
     case 'hdhive':
       return HdhivePanel
     default:
@@ -54,7 +57,7 @@ const activePanel = computed(() => {
   }
 })
 
-const metricTotal = 8
+const metricTotal = 9
 const metricOk = computed(
   () => Object.values(services.value).filter((s) => s?.status === 'ok').length,
 )

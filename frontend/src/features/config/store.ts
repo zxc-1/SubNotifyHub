@@ -45,6 +45,7 @@ export const useConfigStore = defineStore('config', () => {
     notifier: { status: 'idle' },
     telegram: { status: 'idle' },
     cloud115: { status: 'idle' },
+    rapid: { status: 'idle' },
     forward: { status: 'idle' },
     hdhive: { status: 'idle' },
   })
