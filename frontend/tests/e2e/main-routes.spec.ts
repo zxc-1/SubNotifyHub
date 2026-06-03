@@ -6,7 +6,7 @@ const MAIN_ROUTES: Array<{ path: string; title: string | RegExp; name: string }>
   { path: '/admin/config', title: '集成总线', name: 'config' },
   { path: '/admin/crawler', title: '海报墙', name: 'crawler' },
   { path: '/admin/dedup', title: '媒体管理', name: 'dedup' },
-  { path: '/admin/hotlist', title: '订阅指挥中心', name: 'hotlist' },
+  { path: '/admin/hotlist', title: '媒体管理', name: 'hotlist' },
 ]
 
 for (const route of MAIN_ROUTES) {
@@ -32,7 +32,7 @@ test.describe('cross-route navigation', () => {
       timeout: 10_000,
     })
 
-    // TopBar 顶部横向 nav 渲染 5 个 tab；点 "配置" 跳 /admin/config
+    // TopBar 顶部横向 nav 渲染 4 个 tab；点 "配置" 跳 /admin/config
     const configLink = page.locator('nav.nav a[href="/admin/config"]').first()
     await configLink.click()
     await expect(page).toHaveURL(/\/admin\/config/)

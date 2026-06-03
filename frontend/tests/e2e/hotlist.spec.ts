@@ -39,7 +39,7 @@ test.describe('admin_hotlist 业务流程', () => {
     })
 
     await page.goto('/admin/hotlist')
-    await expect(page.getByRole('heading', { level: 1, name: '订阅指挥中心' })).toBeVisible({
+    await expect(page.getByRole('heading', { level: 1, name: '媒体管理' })).toBeVisible({
       timeout: 10_000,
     })
 

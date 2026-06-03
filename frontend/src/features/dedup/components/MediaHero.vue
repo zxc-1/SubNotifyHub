@@ -1,23 +1,52 @@
 <script setup lang="ts">
-// features/dedup/components/MediaHero.vue —— 3 个 dedup 子页共享的 hero
-// 旧版蓝本：templates/pages/admin_dedup.html .media-hero + static/admin_dedup/src/components/heroStatus.js
+// features/dedup/components/MediaHero.vue —— 媒体管理统一 hero
+// 「热榜 / 去重」模块分段（位置 1，紧贴标题）；KPI 与主操作随当前模块自适应。
+// 约束：仅本组件可改，下方 tab-seg（DedupTabSeg / 热榜 tab）保持不动。
 
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { storeToRefs } from 'pinia'
 import { useDedupStore } from '../store'
-import { formatBytes, formatNumber, relativeTime } from '../utils'
+import { useHotlistStore } from '../../hotlist/store'
+import { formatBytes, formatNumber } from '../utils'
 import type { ScanTarget } from '../api'
 import { useToast } from '@/composables/useToast'
 
-const store = useDedupStore()
-const { kpi, scan } = storeToRefs(store)
+const dedup = useDedupStore()
+const hotlist = useHotlistStore()
+const { kpi, scan } = storeToRefs(dedup)
+const { subs } = storeToRefs(hotlist)
 const toast = useToast()
 const route = useRoute()
 const router = useRouter()
 
-function refreshDedup(): void {
-  void store.loadGroups()
+// —— 当前模块：优先 route.meta.group，回退按路径推导 ——
+type Group = 'subs' | 'media'
+const SUBS_PREFIXES = ['/admin/hotlist', '/admin/dedup/subs', '/admin/dedup/builtins', '/admin/dedup/defaults']
+const group = computed<Group>(() => {
+  const g = route.meta?.group as string | undefined
+  if (g === 'subs' || g === 'media') return g
+  return SUBS_PREFIXES.some((p) => route.path.startsWith(p)) ? 'subs' : 'media'
+})
+
+function gotoModule(target: Group): void {
+  if (target === group.value) return
+  void router.push(target === 'subs' ? '/admin/hotlist' : '/admin/dedup')
+}
+
+// —— 热榜 KPI ——
+const subsTotal = computed(() => subs.value.length)
+const subsActive = computed(
+  () => subs.value.filter((s) => (s.filters?.notify_new_items ?? true) !== false).length,
+)
+
+function refresh(): void {
+  if (group.value === 'subs') void hotlist.loadList()
+  else void dedup.loadGroups()
+}
+
+function openAddSub(): void {
+  hotlist.openAddModal()
 }
 
 function gotoSettings(): void {
@@ -25,15 +54,14 @@ function gotoSettings(): void {
   void router.push('/admin/dedup/settings')
 }
 
+// —— 去重扫描（保留 .hero-cta* 结构与 data-target，e2e 依赖）——
 const TARGETS: Array<{ id: ScanTarget; label: string }> = [
   { id: '115', label: '115 网盘' },
   { id: 'emby', label: 'Emby 媒体库' },
   { id: 'all', label: '全部 (115 + Emby)' },
 ]
 
-const running = computed(
-  () => scan.value.status === 'running' || scan.value.status === 'queued',
-)
+const running = computed(() => scan.value.status === 'running' || scan.value.status === 'queued')
 
 const ctaLabel = computed(() => {
   const t = TARGETS.find((x) => x.id === scan.value.target)
@@ -52,7 +80,7 @@ async function startScan(target: ScanTarget): Promise<void> {
   scan.value.target = target
   popoverOpen.value = false
   try {
-    await store.startScan(target)
+    await dedup.startScan(target)
     toast.success('扫描已启动')
   } catch (err) {
     toast.error(err instanceof Error ? err.message : '扫描启动失败')
@@ -66,106 +94,92 @@ function onDocumentClick(e: MouseEvent): void {
 }
 
 onMounted(() => {
-  if (typeof document !== 'undefined') {
-    document.addEventListener('click', onDocumentClick)
-  }
+  if (typeof document !== 'undefined') document.addEventListener('click', onDocumentClick)
 })
 onBeforeUnmount(() => {
-  if (typeof document !== 'undefined') {
-    document.removeEventListener('click', onDocumentClick)
-  }
+  if (typeof document !== 'undefined') document.removeEventListener('click', onDocumentClick)
 })
 </script>
 
 <template>
-  <section class="media-hero" aria-label="媒体管理状态">
-      <div class="hero-left">
-        <div v-show="running" class="live-indicator" id="heroLive">
+  <section ref="rootEl" class="media-hero" :data-group="group" aria-label="媒体管理">
+    <div class="mh-row">
+      <!-- 段1：标题 + 模块分段（位置 1，紧贴标题） -->
+      <div class="mh-id">
+        <h1>媒体管理</h1>
+        <div class="mh-modseg" role="tablist" aria-label="模块切换">
+          <button
+            type="button"
+            role="tab"
+            class="mh-mod"
+            :class="{ on: group === 'subs' }"
+            :aria-selected="group === 'subs' ? 'true' : 'false'"
+            @click="gotoModule('subs')"
+          >
+            热榜<span class="mh-mod-c">{{ subsTotal }}</span>
+          </button>
+          <button
+            type="button"
+            role="tab"
+            class="mh-mod"
+            :class="{ on: group === 'media' }"
+            :aria-selected="group === 'media' ? 'true' : 'false'"
+            @click="gotoModule('media')"
+          >
+            去重<span class="mh-mod-c">{{ formatNumber(kpi.groups) }}</span>
+          </button>
+        </div>
+      </div>
+
+      <!-- 段2：状态摘要 + 操作区 -->
+      <div class="mh-acts">
+        <div v-show="group === 'media' && running" class="live-indicator">
           <span class="live-dot" />
           <span>SCANNING</span>
         </div>
-        <div class="hero-title">
-          <h1>媒体管理</h1>
-          <p>重复清理 · 入库监控 · 自动化运维</p>
-        </div>
-        <div class="hero-kpis">
-          <div class="hero-kpi">
-            <div class="hero-kpi-label">重复组</div>
-            <div class="hero-kpi-value"><span>{{ formatNumber(kpi.groups) }}</span></div>
-          </div>
-          <div class="hero-kpi">
-            <div class="hero-kpi-label">重复文件</div>
-            <div class="hero-kpi-value"><span>{{ formatNumber(kpi.files) }}</span></div>
-          </div>
-          <div class="hero-kpi releasable">
-            <div class="hero-kpi-label">可释空间</div>
-            <div class="hero-kpi-value"><span>{{ formatBytes(kpi.reclaimable) }}</span></div>
-          </div>
-          <div class="hero-kpi">
-            <div class="hero-kpi-label">最近扫描</div>
-            <div class="hero-kpi-value">
-              <span>{{ kpi.last_scan_at ? relativeTime(kpi.last_scan_at) : '从未' }}</span>
-            </div>
-          </div>
-        </div>
-      </div>
-      <div class="hero-right">
-        <div class="media-hero-actions">
-          <button
-            type="button"
-            class="icon-btn"
-            title="刷新数据"
-            aria-label="刷新数据"
-            @click="refreshDedup"
-          >
-            <svg fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24" aria-hidden="true">
-              <path d="M21 12a9 9 0 1 1-2.64-6.36" />
-              <polyline points="21 3 21 9 15 9" />
-            </svg>
-          </button>
-          <button
-            type="button"
-            class="icon-btn"
-            title="设置"
-            aria-label="设置"
-            @click="gotoSettings"
-          >
-            <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true">
-              <circle cx="12" cy="12" r="3" />
-              <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 8 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H2a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 3.6 8a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H8a1.65 1.65 0 0 0 1-1.51V2a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V8a1.65 1.65 0 0 0 1.51 1H22a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
-            </svg>
-          </button>
-        </div>
-        <div
-          id="heroCta"
-          ref="rootEl"
-          class="hero-cta"
-          :class="{ open: popoverOpen }"
-        >
-          <button
-            type="button"
-            class="btn btn-primary"
-            id="heroCtaMain"
-            @click="startScan(scan.target)"
-          >
+
+        <p v-if="group === 'subs'" class="mh-stat">
+          <b>{{ subsActive }}</b> 活跃 · 共 <b>{{ subsTotal }}</b> 订阅
+        </p>
+        <p v-else class="mh-stat">
+          <b>{{ formatNumber(kpi.files) }}</b> 重复文件 · 可释 <b>{{ formatBytes(kpi.reclaimable) }}</b>
+        </p>
+
+        <button type="button" class="icon-btn" title="刷新数据" aria-label="刷新数据" @click="refresh">
+          <svg fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M21 12a9 9 0 1 1-2.64-6.36" />
+            <polyline points="21 3 21 9 15 9" />
+          </svg>
+        </button>
+        <button type="button" class="icon-btn" title="设置" aria-label="设置" @click="gotoSettings">
+          <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true">
+            <circle cx="12" cy="12" r="3" />
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 8 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H2a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 3.6 8a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H8a1.65 1.65 0 0 0 1-1.51V2a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V8a1.65 1.65 0 0 0 1.51 1H22a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+          </svg>
+        </button>
+
+        <!-- 主操作：热榜 = 添加订阅；去重 = 扫描（保留 .hero-cta* 结构供 e2e） -->
+        <button v-if="group === 'subs'" type="button" class="btn btn-primary" @click="openAddSub">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <line x1="12" y1="5" x2="12" y2="19" />
+            <line x1="5" y1="12" x2="19" y2="12" />
+          </svg>
+          <span>添加订阅</span>
+        </button>
+        <div v-else class="hero-cta" :class="{ open: popoverOpen }">
+          <button type="button" class="btn btn-primary" @click="startScan(scan.target)">
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <circle cx="11" cy="11" r="8" />
               <line x1="21" y1="21" x2="16.65" y2="16.65" />
             </svg>
             <span>{{ ctaLabel }}</span>
           </button>
-          <button
-            type="button"
-            class="hero-cta-split"
-            id="heroCtaSplit"
-            aria-label="选择扫描目标"
-            @click="togglePopover"
-          >
+          <button type="button" class="hero-cta-split" aria-label="选择扫描目标" @click="togglePopover">
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <polyline points="6 9 12 15 18 9" />
             </svg>
           </button>
-          <div class="popover" id="heroCtaPopover" role="menu">
+          <div class="popover" role="menu">
             <button
               v-for="t in TARGETS"
               :key="t.id"
@@ -179,5 +193,108 @@ onBeforeUnmount(() => {
           </div>
         </div>
       </div>
-    </section>
+    </div>
+  </section>
 </template>
+
+<style scoped>
+/* 统一 hero —— 自包含布局，不依赖 .legacy-page-* 外壳；原子样式（.btn/.icon-btn/.hero-cta/.popover）由页面 CSS 提供 */
+.media-hero {
+  margin: 24px 16px 18px;
+  max-width: 1400px;
+  margin-left: auto;
+  margin-right: auto;
+  padding: 20px 28px;
+  background:
+    radial-gradient(800px 280px at 0% 50%, rgba(255, 107, 53, 0.10), transparent 70%),
+    radial-gradient(800px 280px at 100% 50%, rgba(255, 186, 8, 0.07), transparent 70%),
+    var(--surface-1);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-xl);
+  box-shadow: var(--shadow-sm);
+}
+.mh-row {
+  display: flex;
+  align-items: center;
+  gap: 24px;
+}
+.mh-id {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  min-width: 0;
+}
+.mh-id h1 {
+  font-size: 22px;
+  font-weight: 600;
+  letter-spacing: -0.4px;
+  line-height: 1.2;
+  white-space: nowrap;
+  background: linear-gradient(135deg, var(--hero-grad-start, var(--text)) 0%, var(--hero-grad-end, var(--muted)) 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+.mh-modseg {
+  display: inline-flex;
+  gap: 2px;
+  padding: 3px;
+  background: rgba(0, 0, 0, 0.22);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+}
+.mh-mod {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 18px;
+  border-radius: var(--radius-sm);
+  font-size: 13.5px;
+  font-weight: 550;
+  color: var(--muted);
+  cursor: pointer;
+  border: none;
+  background: transparent;
+  transition: color var(--motion-fast) var(--easing), background var(--motion-fast) var(--easing);
+}
+.mh-mod:hover { color: var(--text); }
+.mh-mod.on {
+  background: linear-gradient(135deg, rgba(255, 107, 53, 0.18), rgba(255, 186, 8, 0.10));
+  color: var(--text);
+  font-weight: 600;
+  box-shadow: inset 0 0 0 1px rgba(255, 107, 53, 0.32);
+}
+.mh-mod-c {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--faint);
+  font-variant-numeric: tabular-nums;
+}
+.mh-mod.on .mh-mod-c { color: var(--accent); }
+.mh-acts {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-left: auto;
+}
+.mh-stat {
+  font-size: 12.5px;
+  color: var(--faint);
+  white-space: nowrap;
+}
+.mh-stat b {
+  color: var(--text);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+@media (max-width: 1024px) {
+  .mh-row { flex-wrap: wrap; }
+  .mh-acts { width: 100%; flex-wrap: wrap; }
+  .mh-stat { order: -1; }
+}
+@media (max-width: 768px) {
+  .media-hero { margin: 16px 8px 16px; padding: 16px 18px; }
+  .mh-id { flex-wrap: wrap; gap: 10px; }
+  .mh-id h1 { font-size: 20px; }
+}
+</style>
