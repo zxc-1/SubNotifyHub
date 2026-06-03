@@ -258,20 +258,17 @@ async def run_once(app: Any) -> Dict[str, Any]:
 
         bus = get_event_bus()
         if bus.is_active:
-            suppress(
-                site="dashboard_health:run_once:websocket_push",
-                exc=None,
-                logger=None,
-                fallback=None,
-                call=lambda: emit(
+            try:
+                emit(
                     DASHBOARD_HEALTH,
                     "health.updated",
                     {
                         "services": state.get("services", {}),
                         "updated_at": state.get("updated_at", ""),
                     },
-                ),
-            )
+                )
+            except Exception as push_err:
+                suppress(site="dashboard_health:run_once:websocket_push", exc=push_err, logger=None, fallback=None)
     except Exception as e:
         # 外层异常：导入失败、事件总线未初始化等，静默忽略（WebSocket 推送是非阻塞增强功能）
         suppress(site="dashboard_health:websocket_outer", exc=e, logger=None, fallback=None)
