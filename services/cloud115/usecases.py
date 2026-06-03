@@ -47,13 +47,10 @@ def _emit_qr_status(qid: str, state: Dict[str, Any]) -> None:
             "cookie": str(state.get("cookie") or ""),
             "updated_at": float(state.get("updated_at") or 0),
         }
-        suppress(
-            site="cloud115:qr_websocket_push",
-            exc=None,
-            logger=None,
-            fallback=None,
-            call=lambda: emit(config_cloud115_qr_channel(qid), "status_change", payload),
-        )
+        try:
+            emit(config_cloud115_qr_channel(qid), "status_change", payload)
+        except Exception as push_err:
+            suppress(site="cloud115:qr_websocket_push", exc=push_err, logger=None, fallback=None)
     except Exception as e:
         # 外层异常：导入失败、事件总线未初始化等，静默忽略（WebSocket 推送是非阻塞增强功能）
         from core.suppress import suppress
