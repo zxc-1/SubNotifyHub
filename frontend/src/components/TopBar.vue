@@ -68,9 +68,8 @@ const syncLabel = computed(() => {
 
 const TABS = [
   { to: '/dashboard', label: '首页', match: (p: string) => p === '/' || p === '/dashboard' || p === '/admin' },
-  { to: '/admin/hotlist', label: '热榜', match: (p: string) => p.startsWith('/admin/hotlist') },
   { to: '/admin/config', label: '配置', match: (p: string) => p.startsWith('/admin/config') },
-  { to: '/admin/dedup', label: '媒体管理', match: (p: string) => p.startsWith('/admin/dedup') || p.startsWith('/admin/rapid') },
+  { to: '/admin/dedup', label: '媒体管理', match: (p: string) => p.startsWith('/admin/dedup') || p.startsWith('/admin/rapid') || p.startsWith('/admin/hotlist') },
   { to: '/admin/crawler', label: 'NSFW', match: (p: string) => p.startsWith('/admin/crawler') },
 ] as const
 

@@ -62,45 +62,45 @@ const routes: RouteRecordRaw[] = [
     path: '/admin/dedup',
     name: 'dedup',
     component: () => import('@/features/dedup/DuplicatesPage.vue'),
-    meta: { title: '重复检测' },
+    meta: { title: '重复检测', group: 'media' },
   },
   {
     path: '/admin/dedup/monitor',
     name: 'dedup-monitor',
     component: () => import('@/features/dedup/MonitorPage.vue'),
-    meta: { title: '去重监控' },
+    meta: { title: '去重监控', group: 'media' },
   },
   {
     path: '/admin/dedup/settings',
     name: 'dedup-settings',
     component: () => import('@/features/dedup/SettingsPage.vue'),
-    meta: { title: '去重设置' },
+    meta: { title: '去重设置', group: 'media' },
   },
 
   {
     path: '/admin/rapid',
     name: 'rapid-tasks',
     component: () => import('@/features/rapid/RapidTasksPage.vue'),
-    meta: { title: '秒传任务' },
+    meta: { title: '秒传任务', group: 'media' },
   },
 
   {
     path: '/admin/hotlist',
     name: 'hotlist',
     component: () => import('@/features/hotlist/MySubsPage.vue'),
-    meta: { title: '订阅' },
+    meta: { title: '订阅', group: 'subs' },
   },
   {
     path: '/admin/hotlist/builtins',
     name: 'hotlist-builtins',
     component: () => import('@/features/hotlist/BuiltinsPage.vue'),
-    meta: { title: '内置榜单' },
+    meta: { title: '内置榜单', group: 'subs' },
   },
   {
     path: '/admin/hotlist/defaults',
     name: 'hotlist-defaults',
     component: () => import('@/features/hotlist/DefaultsPage.vue'),
-    meta: { title: '默认订阅' },
+    meta: { title: '默认订阅', group: 'subs' },
   },
 
   {
