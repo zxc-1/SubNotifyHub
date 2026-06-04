@@ -149,11 +149,12 @@
     --glass-border: rgba(15, 23, 42, 0.08);
     --glass-border-strong: rgba(15, 23, 42, 0.16);
 
-    --shadow-sm: 0 2px 8px rgba(15, 23, 42, 0.06);
-    --shadow-md: 0 8px 24px rgba(15, 23, 42, 0.10);
-    --shadow-lg: 0 18px 50px rgba(15, 23, 42, 0.14);
-    --shadow-topbar: 0 4px 16px rgba(15, 23, 42, 0.08);
-    --shadow-topbar-scrolled: 0 10px 32px rgba(15, 23, 42, 0.12), 0 0 0 1px var(--border-strong);
+    /* 明亮模式：移除容器投影（box-shadow），保留 accent 彩色光晕 */
+    --shadow-sm: none;
+    --shadow-md: none;
+    --shadow-lg: none;
+    --shadow-topbar: none;
+    --shadow-topbar-scrolled: none;
 
     --accent-soft: rgba(255, 107, 53, 0.10);
     --accent-ring: rgba(255, 107, 53, 0.28);
@@ -259,21 +260,13 @@ input:focus:not(:focus-visible),
     width: 100%;
     max-width: var(--topbar-max-width);
     margin: max(var(--topbar-inset), env(safe-area-inset-top)) auto 0;
-    background: var(--glass-bg);
-    backdrop-filter: blur(var(--glass-blur)) saturate(1.4);
-    -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(1.4);
-    border: 1px solid var(--border-strong);
     border-radius: var(--radius-lg);
     box-shadow: var(--shadow-topbar);
-    transition:
-        box-shadow var(--motion-base) var(--easing),
-        background var(--motion-base) var(--easing),
-        border-color var(--motion-base) var(--easing);
+    transition: box-shadow var(--motion-base) var(--easing);
 }
 
 body.scrolled .topbar {
     box-shadow: var(--shadow-topbar-scrolled);
-    border-color: var(--border-strong);
 }
 
 body.mobile-nav-open .topbar,

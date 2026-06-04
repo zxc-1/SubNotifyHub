@@ -69,7 +69,6 @@
     --dedup-thumb-w:     176px;
     --dedup-drawer-w:    520px;
     --dedup-dock-w:      360px;
-    --dedup-hero-h:      132px;
 
 
     --hero-grad-start:   #ffffff;
@@ -805,25 +804,8 @@ body {
 
 
 /* ===== dedup/hero.css ===== */
-/* hero.css —— 媒体管理 Hero 横条 + LIVE 指示 + 4 KPI + 主 CTA */.legacy-page-dedup .media-hero {
-    margin: 24px 16px 18px;
-    max-width: 1400px;
-    margin-left: auto;
-    margin-right: auto;
-    padding: 24px 28px;
-    min-height: var(--dedup-hero-h);
-    background:
-        radial-gradient(800px 280px at 0% 50%, rgba(255, 107, 53, 0.10), transparent 70%),
-        radial-gradient(800px 280px at 100% 50%, rgba(255, 186, 8, 0.07), transparent 70%),
-        var(--surface-1);
-    border: 1px solid var(--border-strong);
-    border-radius: var(--radius-xl);
-    box-shadow: var(--shadow-sm);
-    display: grid;
-    grid-template-columns: 1fr auto;
-    align-items: center;
-    gap: 24px;
-}.legacy-page-dedup .hero-left { display: flex; flex-direction: column; gap: 12px; min-width: 0; }.legacy-page-dedup .live-indicator {
+/* hero.css —— 媒体管理 Hero 横条（.media-hero 由统一组件 MediaHero.vue 的 scoped 样式提供，此处不再覆盖，确保去重/秒传页与热榜页 hero 尺寸一致） */
+.legacy-page-dedup .hero-left { display: flex; flex-direction: column; gap: 12px; min-width: 0; }.legacy-page-dedup .live-indicator {
     display: inline-flex;
     align-items: center;
     gap: 6px;

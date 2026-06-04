@@ -66,7 +66,7 @@ const row3 = computed(() => sliceRow(14, 8))
   gap: 8px;
   transform: rotate(-6deg) scale(1.22) translateY(-2%);
   transform-origin: 50% 50%;
-  filter: brightness(0.72) saturate(1.12) blur(1px);
+  filter: brightness(0.92) saturate(1.1);
 }
 .gb-row {
   display: flex;
@@ -89,8 +89,14 @@ const row3 = computed(() => sliceRow(14, 8))
   position: absolute;
   inset: 0;
   background:
-    linear-gradient(105deg, rgba(8,8,8,0.62) 0%, rgba(8,8,8,0.22) 48%, rgba(8,8,8,0.04) 100%),
-    linear-gradient(180deg, rgba(8,8,8,0.04) 0%, rgba(8,8,8,0.28) 50%, rgba(8,8,8,0.82) 82%);
+    linear-gradient(105deg, rgba(8,8,8,0.42) 0%, rgba(8,8,8,0.12) 48%, rgba(8,8,8,0.02) 100%),
+    linear-gradient(180deg, rgba(8,8,8,0.02) 0%, rgba(8,8,8,0.18) 50%, rgba(8,8,8,0.72) 82%);
+}
+/* 明亮模式：统一的淡亮层（所有页共享，亮度低于旧版主页专属 hero-overlay） */
+:root[data-theme="light"] .gb-overlay {
+  background:
+    linear-gradient(180deg, rgba(248,250,252,0.06) 0%, rgba(248,250,252,0.40) 48%, rgba(248,250,252,0.72) 82%),
+    linear-gradient(105deg, rgba(248,250,252,0.46) 0%, rgba(248,250,252,0.12) 48%, rgba(248,250,252,0.02) 100%);
 }
 @keyframes gb-left  { from { transform: translateX(0); }    to { transform: translateX(-50%); } }
 @keyframes gb-right { from { transform: translateX(-50%); } to { transform: translateX(0); } }

@@ -81,7 +81,7 @@ const routes: RouteRecordRaw[] = [
     path: '/admin/rapid',
     name: 'rapid-tasks',
     component: () => import('@/features/rapid/RapidTasksPage.vue'),
-    meta: { title: '秒传任务', group: 'media' },
+    meta: { title: '秒传任务', group: 'rapid' },
   },
 
   {

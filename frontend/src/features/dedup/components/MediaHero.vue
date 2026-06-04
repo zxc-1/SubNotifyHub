@@ -8,30 +8,40 @@ import { useRoute, useRouter } from 'vue-router'
 import { storeToRefs } from 'pinia'
 import { useDedupStore } from '../store'
 import { useHotlistStore } from '../../hotlist/store'
+import { useRapidStore } from '../../rapid/store'
 import { formatBytes, formatNumber } from '../utils'
+import { isRunningTask } from '../../rapid/utils'
 import type { ScanTarget } from '../api'
 import { useToast } from '@/composables/useToast'
 
 const dedup = useDedupStore()
 const hotlist = useHotlistStore()
+const rapid = useRapidStore()
 const { kpi, scan } = storeToRefs(dedup)
 const { subs } = storeToRefs(hotlist)
+const { list: rapidList } = storeToRefs(rapid)
 const toast = useToast()
 const route = useRoute()
 const router = useRouter()
 
 // —— 当前模块：优先 route.meta.group，回退按路径推导 ——
-type Group = 'subs' | 'media'
+type Group = 'subs' | 'media' | 'rapid'
 const SUBS_PREFIXES = ['/admin/hotlist', '/admin/dedup/subs', '/admin/dedup/builtins', '/admin/dedup/defaults']
 const group = computed<Group>(() => {
   const g = route.meta?.group as string | undefined
-  if (g === 'subs' || g === 'media') return g
+  if (g === 'subs' || g === 'media' || g === 'rapid') return g
+  if (route.path.startsWith('/admin/rapid')) return 'rapid'
   return SUBS_PREFIXES.some((p) => route.path.startsWith(p)) ? 'subs' : 'media'
 })
 
+const MODULE_PATH: Record<Group, string> = {
+  subs: '/admin/hotlist',
+  media: '/admin/dedup',
+  rapid: '/admin/rapid',
+}
 function gotoModule(target: Group): void {
   if (target === group.value) return
-  void router.push(target === 'subs' ? '/admin/hotlist' : '/admin/dedup')
+  void router.push(MODULE_PATH[target])
 }
 
 // —— 热榜 KPI ——
@@ -40,9 +50,21 @@ const subsActive = computed(
   () => subs.value.filter((s) => (s.filters?.notify_new_items ?? true) !== false).length,
 )
 
+// —— 秒传 KPI ——
+const rapidTotal = computed(() => rapidList.value.items.length)
+const rapidRunning = computed(
+  () => rapidList.value.items.filter((t) => isRunningTask(String(t.status))).length,
+)
+
 function refresh(): void {
   if (group.value === 'subs') void hotlist.loadList()
+  else if (group.value === 'rapid') void rapid.loadTasks()
   else void dedup.loadGroups()
+}
+
+function gotoRapidConfig(): void {
+  if (route.path.startsWith('/admin/config')) return
+  void router.push('/admin/config')
 }
 
 function openAddSub(): void {
@@ -128,6 +150,16 @@ onBeforeUnmount(() => {
           >
             去重<span class="mh-mod-c">{{ formatNumber(kpi.groups) }}</span>
           </button>
+          <button
+            type="button"
+            role="tab"
+            class="mh-mod"
+            :class="{ on: group === 'rapid' }"
+            :aria-selected="group === 'rapid' ? 'true' : 'false'"
+            @click="gotoModule('rapid')"
+          >
+            秒传<span class="mh-mod-c">{{ rapidTotal }}</span>
+          </button>
         </div>
       </div>
 
@@ -141,6 +173,9 @@ onBeforeUnmount(() => {
         <p v-if="group === 'subs'" class="mh-stat">
           <b>{{ subsActive }}</b> 活跃 · 共 <b>{{ subsTotal }}</b> 订阅
         </p>
+        <p v-else-if="group === 'rapid'" class="mh-stat">
+          <b>{{ rapidRunning }}</b> 进行中 · 共 <b>{{ rapidTotal }}</b> 任务
+        </p>
         <p v-else class="mh-stat">
           <b>{{ formatNumber(kpi.files) }}</b> 重复文件 · 可释 <b>{{ formatBytes(kpi.reclaimable) }}</b>
         </p>
@@ -151,7 +186,7 @@ onBeforeUnmount(() => {
             <polyline points="21 3 21 9 15 9" />
           </svg>
         </button>
-        <button type="button" class="icon-btn" title="设置" aria-label="设置" @click="gotoSettings">
+        <button v-if="group !== 'rapid'" type="button" class="icon-btn" title="设置" aria-label="设置" @click="gotoSettings">
           <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true">
             <circle cx="12" cy="12" r="3" />
             <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 8 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H2a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 3.6 8a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H8a1.65 1.65 0 0 0 1-1.51V2a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V8a1.65 1.65 0 0 0 1.51 1H22a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
@@ -165,6 +200,13 @@ onBeforeUnmount(() => {
             <line x1="5" y1="12" x2="19" y2="12" />
           </svg>
           <span>添加订阅</span>
+        </button>
+        <button v-else-if="group === 'rapid'" type="button" class="btn btn-primary" @click="gotoRapidConfig">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="3" />
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 8 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H2a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 3.6 8a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H8a1.65 1.65 0 0 0 1-1.51V2a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V8a1.65 1.65 0 0 0 1.51 1H22a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+          </svg>
+          <span>去配置</span>
         </button>
         <div v-else class="hero-cta" :class="{ open: popoverOpen }">
           <button type="button" class="btn btn-primary" @click="startScan(scan.target)">
