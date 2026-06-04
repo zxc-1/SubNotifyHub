@@ -19,6 +19,14 @@ from settings.runtime import get_settings, reload_settings, set_settings
 REPO_ROOT = Path(__file__).resolve().parents[3]
 
 
+@pytest.fixture(autouse=True)
+def _reset_settings_singleton_after_test():
+    """重置全局 settings 单例。本文件多个插件测试会设置 fake PLUGINS 并 reload，
+    若不在 teardown 复位，会泄漏到后续文件（如 ws 集成测试）导致 import 假插件失败。"""
+    yield
+    set_settings(None)
+
+
 def _read(rel: str) -> str:
     return (REPO_ROOT / rel).read_text("utf-8")
 
