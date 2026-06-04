@@ -19,6 +19,14 @@ from settings.runtime import get_settings, reload_settings, set_settings
 REPO_ROOT = Path(__file__).resolve().parents[3]
 
 
+@pytest.fixture(autouse=True)
+def _reset_settings_singleton_after_test():
+    """重置全局 settings 单例。本文件多个插件测试会设置 fake PLUGINS 并 reload，
+    若不在 teardown 复位，会泄漏到后续文件（如 ws 集成测试）导致 import 假插件失败。"""
+    yield
+    set_settings(None)
+
+
 def _read(rel: str) -> str:
     return (REPO_ROOT / rel).read_text("utf-8")
 
@@ -45,7 +53,9 @@ def test_pr51_removed_silent_fallback_patterns() -> None:
     assert not offenders, "发现仍未清理的静默降级/吞没片段:\n" + "\n---\n".join(offenders)
 
 
-def test_admin_credentials_default_password_requires_explicit_policy(monkeypatch, tmp_path) -> None:
+def test_admin_credentials_default_to_admin_with_forced_change(monkeypatch, tmp_path) -> None:
+    # 产品策略：未配置 ADMIN_INITIAL_PASSWORD 时默认初始口令为 admin（便于开箱登录），
+    # 并以 must_change_password=True 强制首次改密作为安全兜底。
     monkeypatch.delenv("ADMIN_INITIAL_PASSWORD", raising=False)
     monkeypatch.setenv("ADMIN_PASSWORD_FILE", str(tmp_path / "admin_password.json"))
     monkeypatch.setenv("ADMIN_INIT_PASSWORD_PATH", str(tmp_path / ".admin_init_password"))
@@ -60,8 +70,7 @@ def test_admin_credentials_default_password_requires_explicit_policy(monkeypatch
     admin_record = json.loads((tmp_path / "admin_password.json").read_text(encoding="utf-8"))
     bootstrap_password = (tmp_path / ".admin_init_password").read_text(encoding="utf-8").strip()
 
-    assert bootstrap_password
-    assert bootstrap_password != "admin"
+    assert bootstrap_password == "admin"
     assert admin_record["must_change_password"] is True
     assert verify_password(bootstrap_password, admin_record["password_hash"]) is True
 

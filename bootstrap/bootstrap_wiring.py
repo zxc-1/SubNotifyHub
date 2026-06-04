@@ -9,7 +9,6 @@ from typing import Any, Optional, Tuple
 
 from application.recent_entries import RecentEntriesConfig, RecentEntriesStore
 from core.admin_auth import (
-    generate_random_password,
     hash_password,
     load_admin_credentials,
     save_admin_credentials,
@@ -70,14 +69,15 @@ def _resolve_initial_admin_password() -> str:
     if configured:
         return configured
 
-    generated = generate_random_password()
+    # 未配置 ADMIN_INITIAL_PASSWORD 时使用固定默认口令 admin，便于首次开箱登录；
+    # 首次登录强制改密（init 时 must_change_password=True）作为安全兜底。
     biz.warn(
-        "⚠️ 未显式配置 ADMIN_INITIAL_PASSWORD：已生成一次性随机初始密码，并写入本地文件供首次登录使用。建议：请尽快登录后台并修改密码。",
+        "⚠️ 未配置 ADMIN_INITIAL_PASSWORD：使用默认初始密码 admin，首次登录将强制改密。建议：生产环境请通过 ADMIN_INITIAL_PASSWORD 设置强密码。",
         stage="bootstrap",
         module="admin_auth",
-        policy="generated-on-first-run",
+        policy="default-admin-force-change",
     )
-    return generated
+    return "admin"
 
 
 def _resolve_initial_admin_password_path(settings: Any) -> Path:
@@ -522,6 +522,172 @@ async def start_worker(*, app: Any, handler: callable) -> NotificationWorker:
     return worker
 
 
+def _init_storage_adapters() -> Tuple[Any, Any]:
+    """Storage adapters: attach to ctx to avoid module-level singletons."""
+    try:
+        from core.storage import get_blob_store, get_kv_store
+
+        return get_kv_store(), get_blob_store()
+    except (ValueError, TypeError, AttributeError, ImportError) as e:
+        _warn_bootstrap(
+            f"⚠️ 存储适配器初始化失败：已降级为空存储适配器，依赖存储的能力可能不可用。建议：检查 core.storage 配置。原因={type(e).__name__}",
+            key="bootstrap:storage_adapter_init_failed",
+            site="bootstrap.build_context_and_expose.init_storage_adapters",
+            reason="storage_adapter_init_failed",
+            exc=e,
+        )
+        return None, None
+
+
+def _init_http_client() -> Any:
+    """HTTP client + Telegram runtime (ports -> integrations)."""
+    try:
+        from integrations.httpx_adapter import HttpxAsyncClientAdapter
+        from integrations.telegram_runtime import configure_telegram_runtime
+        from settings.urls import get_telegram_api_url
+
+        http_client = HttpxAsyncClientAdapter()
+        configure_telegram_runtime(build_api_url=get_telegram_api_url)
+        return http_client
+    except (ValueError, TypeError, AttributeError, ImportError) as e:
+        _warn_bootstrap(
+            "⚠️ HTTP 客户端初始化失败：已降级为空 HTTP client，依赖外部请求的能力可能不可用。"
+            f"建议：检查 httpx adapter 与 Telegram runtime 配置。原因={type(e).__name__}",
+            key="bootstrap:http_client_init_failed",
+            site="bootstrap.build_context_and_expose.init_http_client",
+            reason="http_client_init_failed",
+            exc=e,
+        )
+        return None
+
+
+def _init_tmdb_gateway(*, http_client: Any) -> Any:
+    try:
+        from integrations.tmdb_gateway import DefaultTmdbGateway
+        from integrations.tmdb_match.runtime_config import configure_tmdb_match_runtime
+        from settings.retries import RetryCategory, get_retry_config
+        from settings.runtime import get_settings as _get_settings
+        from settings.timeouts import TimeoutCategory, get_timeout
+        from settings.urls import get_tmdb_api_url
+
+        retry_cfg = get_retry_config(RetryCategory.EXTERNAL_SERVICE)
+        configure_tmdb_match_runtime(
+            build_api_url=get_tmdb_api_url,
+            timeout_s=get_timeout(TimeoutCategory.TMDB_API),
+            retry_max_attempts=retry_cfg.max_retries,
+            retry_backoff=retry_cfg.backoff,
+        )
+        if http_client is not None:
+            return DefaultTmdbGateway(
+                http=http_client,
+                settings=_get_settings(),
+                build_api_url=get_tmdb_api_url,
+                timeout_s=get_timeout(TimeoutCategory.TMDB_API),
+            )
+        return None
+    except (ValueError, TypeError, AttributeError, ImportError) as e:
+        _warn_bootstrap(
+            f"⚠️ TMDB 网关初始化失败：已降级为空 TMDB gateway，TMDB 查询能力可能不可用。建议：检查 TMDB 配置与超时重试设置。原因={type(e).__name__}",
+            key="bootstrap:tmdb_gateway_init_failed",
+            site="bootstrap.build_context_and_expose.init_tmdb_gateway",
+            reason="tmdb_gateway_init_failed",
+            exc=e,
+        )
+        return None
+
+
+def _init_tmdb_matcher() -> Any:
+    """TMDB matcher port (used by application share_resolver)."""
+    try:
+        from application.usecases.share_resolver.port_registry import set_tmdb_matcher
+        from integrations.tmdb_matcher_adapter import DefaultTmdbMatcher
+
+        tmdb_matcher = DefaultTmdbMatcher()
+        set_tmdb_matcher(tmdb_matcher)
+        return tmdb_matcher
+    except (ValueError, TypeError, AttributeError, ImportError) as e:
+        _warn_bootstrap(
+            f"⚠️ TMDB 匹配器初始化失败：已降级为空 TMDB matcher，分享解析匹配能力可能受限。建议：检查 tmdb matcher adapter。原因={type(e).__name__}",
+            key="bootstrap:tmdb_matcher_init_failed",
+            site="bootstrap.build_context_and_expose.init_tmdb_matcher",
+            reason="tmdb_matcher_init_failed",
+            exc=e,
+        )
+        try:
+            from application.usecases.share_resolver.port_registry import set_tmdb_matcher
+
+            set_tmdb_matcher(None)
+        except (ValueError, TypeError, AttributeError, ImportError):
+            pass
+        return None
+
+
+def _init_share115_gateway() -> Any:
+    """115 gateway port (used by application share_resolver)."""
+    try:
+        from application.usecases.share_resolver.port_registry import set_share115_gateway
+        from integrations.share115_gateway import DefaultShare115Gateway
+        from settings.runtime import get_settings as _get_settings
+
+        share115_gateway = DefaultShare115Gateway(settings=_get_settings())
+        set_share115_gateway(share115_gateway)
+        return share115_gateway
+    except (ValueError, TypeError, AttributeError, ImportError) as e:
+        _warn_bootstrap(
+            f"⚠️ 115 网关初始化失败：已降级为空 115 gateway，115 离线能力可能不可用。建议：检查 115 配置与网关依赖。原因={type(e).__name__}",
+            key="bootstrap:share115_gateway_init_failed",
+            site="bootstrap.build_context_and_expose.init_share115_gateway",
+            reason="share115_gateway_init_failed",
+            exc=e,
+        )
+        try:
+            from application.usecases.share_resolver.port_registry import set_share115_gateway
+
+            set_share115_gateway(None)
+        except (ValueError, TypeError, AttributeError, ImportError):
+            pass
+        return None
+
+
+def _init_webhook_outbox_shadow(*, settings: Any) -> Any:
+    try:
+        from integrations.webhook_outbox_shadow import SQLiteWebhookOutboxShadow
+        from settings.timeouts import TimeoutCategory, get_timeout
+
+        return SQLiteWebhookOutboxShadow(
+            settings=settings,
+            db_connect_timeout=get_timeout(TimeoutCategory.DB_CONNECT),
+        )
+    except (ValueError, TypeError, AttributeError, ImportError) as e:
+        _warn_bootstrap(
+            f"⚠️ Webhook outbox shadow 初始化失败：已降级为空 outbox shadow，影子队列能力可能不可用。建议：检查 SQLite outbox 配置。原因={type(e).__name__}",
+            key="bootstrap:webhook_outbox_shadow_init_failed",
+            site="bootstrap.build_context_and_expose.init_webhook_outbox_shadow",
+            reason="webhook_outbox_shadow_init_failed",
+            exc=e,
+        )
+        return None
+
+
+def _bind_mediahelp_auth_state(*, ctx: AppContext) -> None:
+    """Forward bridge auth state (bind into ctx to avoid module-level split-brain)."""
+    try:
+        from forward_bridge.auth_state import bind_mediahelp_state, get_mediahelp_state
+
+        st = get_mediahelp_state()
+        ctx.mediahelp_auth = st
+        bind_mediahelp_state(st)
+    except (ValueError, TypeError, AttributeError, ImportError) as e:
+        _warn_bootstrap(
+            "⚠️ mediahelp 认证状态绑定失败：已忽略 auth state 绑定失败，forward bridge 主流程继续。"
+            f"建议：检查 forward_bridge auth_state 初始化。原因={type(e).__name__}",
+            key="bootstrap:mediahelp_auth_state_bind_failed",
+            site="bootstrap.build_context_and_expose.bind_mediahelp_auth_state",
+            reason="mediahelp_auth_state_bind_failed",
+            exc=e,
+        )
+
+
 def build_context_and_expose(
     *,
     app: Any,
@@ -542,142 +708,12 @@ def build_context_and_expose(
     recent_notify_attempt_times = deque(maxlen=2000)
     recent_webhook_times = deque(maxlen=2000)
 
-    # Storage adapters: attach to ctx to avoid module-level singletons.
-    try:
-        from core.storage import get_blob_store, get_kv_store
-
-        kv_store = get_kv_store()
-        blob_store = get_blob_store()
-    except (ValueError, TypeError, AttributeError, ImportError) as e:
-        _warn_bootstrap(
-            f"⚠️ 存储适配器初始化失败：已降级为空存储适配器，依赖存储的能力可能不可用。建议：检查 core.storage 配置。原因={type(e).__name__}",
-            key="bootstrap:storage_adapter_init_failed",
-            site="bootstrap.build_context_and_expose.init_storage_adapters",
-            reason="storage_adapter_init_failed",
-            exc=e,
-        )
-        kv_store = None
-        blob_store = None
-
-    # Infra adapters (ports -> integrations)
-    http_client = None
-    tmdb_gateway = None
-    tmdb_matcher = None
-    share115_gateway = None
-    webhook_outbox_shadow = None
-    try:
-        from integrations.httpx_adapter import HttpxAsyncClientAdapter
-        from integrations.telegram_runtime import configure_telegram_runtime
-        from settings.urls import get_telegram_api_url
-
-        http_client = HttpxAsyncClientAdapter()
-        configure_telegram_runtime(build_api_url=get_telegram_api_url)
-    except (ValueError, TypeError, AttributeError, ImportError) as e:
-        _warn_bootstrap(
-            "⚠️ HTTP 客户端初始化失败：已降级为空 HTTP client，依赖外部请求的能力可能不可用。"
-            f"建议：检查 httpx adapter 与 Telegram runtime 配置。原因={type(e).__name__}",
-            key="bootstrap:http_client_init_failed",
-            site="bootstrap.build_context_and_expose.init_http_client",
-            reason="http_client_init_failed",
-            exc=e,
-        )
-        http_client = None
-
-    try:
-        from integrations.tmdb_gateway import DefaultTmdbGateway
-        from integrations.tmdb_match.runtime_config import configure_tmdb_match_runtime
-        from settings.retries import RetryCategory, get_retry_config
-        from settings.runtime import get_settings as _get_settings
-        from settings.timeouts import TimeoutCategory, get_timeout
-        from settings.urls import get_tmdb_api_url
-
-        retry_cfg = get_retry_config(RetryCategory.EXTERNAL_SERVICE)
-        configure_tmdb_match_runtime(
-            build_api_url=get_tmdb_api_url,
-            timeout_s=get_timeout(TimeoutCategory.TMDB_API),
-            retry_max_attempts=retry_cfg.max_retries,
-            retry_backoff=retry_cfg.backoff,
-        )
-        if http_client is not None:
-            tmdb_gateway = DefaultTmdbGateway(
-                http=http_client,
-                settings=_get_settings(),
-                build_api_url=get_tmdb_api_url,
-                timeout_s=get_timeout(TimeoutCategory.TMDB_API),
-            )
-    except (ValueError, TypeError, AttributeError, ImportError) as e:
-        _warn_bootstrap(
-            f"⚠️ TMDB 网关初始化失败：已降级为空 TMDB gateway，TMDB 查询能力可能不可用。建议：检查 TMDB 配置与超时重试设置。原因={type(e).__name__}",
-            key="bootstrap:tmdb_gateway_init_failed",
-            site="bootstrap.build_context_and_expose.init_tmdb_gateway",
-            reason="tmdb_gateway_init_failed",
-            exc=e,
-        )
-        tmdb_gateway = None
-
-    # TMDB matcher + 115 gateway ports (used by application share_resolver)
-    try:
-        from application.usecases.share_resolver.port_registry import set_tmdb_matcher
-        from integrations.tmdb_matcher_adapter import DefaultTmdbMatcher
-
-        tmdb_matcher = DefaultTmdbMatcher()
-        set_tmdb_matcher(tmdb_matcher)
-    except (ValueError, TypeError, AttributeError, ImportError) as e:
-        _warn_bootstrap(
-            f"⚠️ TMDB 匹配器初始化失败：已降级为空 TMDB matcher，分享解析匹配能力可能受限。建议：检查 tmdb matcher adapter。原因={type(e).__name__}",
-            key="bootstrap:tmdb_matcher_init_failed",
-            site="bootstrap.build_context_and_expose.init_tmdb_matcher",
-            reason="tmdb_matcher_init_failed",
-            exc=e,
-        )
-        tmdb_matcher = None
-        try:
-            from application.usecases.share_resolver.port_registry import set_tmdb_matcher
-
-            set_tmdb_matcher(None)
-        except (ValueError, TypeError, AttributeError, ImportError):
-            pass
-
-    try:
-        from application.usecases.share_resolver.port_registry import set_share115_gateway
-        from integrations.share115_gateway import DefaultShare115Gateway
-        from settings.runtime import get_settings as _get_settings
-
-        share115_gateway = DefaultShare115Gateway(settings=_get_settings())
-        set_share115_gateway(share115_gateway)
-    except (ValueError, TypeError, AttributeError, ImportError) as e:
-        _warn_bootstrap(
-            f"⚠️ 115 网关初始化失败：已降级为空 115 gateway，115 离线能力可能不可用。建议：检查 115 配置与网关依赖。原因={type(e).__name__}",
-            key="bootstrap:share115_gateway_init_failed",
-            site="bootstrap.build_context_and_expose.init_share115_gateway",
-            reason="share115_gateway_init_failed",
-            exc=e,
-        )
-        share115_gateway = None
-        try:
-            from application.usecases.share_resolver.port_registry import set_share115_gateway
-
-            set_share115_gateway(None)
-        except (ValueError, TypeError, AttributeError, ImportError):
-            pass
-
-    try:
-        from integrations.webhook_outbox_shadow import SQLiteWebhookOutboxShadow
-        from settings.timeouts import TimeoutCategory, get_timeout
-
-        webhook_outbox_shadow = SQLiteWebhookOutboxShadow(
-            settings=settings,
-            db_connect_timeout=get_timeout(TimeoutCategory.DB_CONNECT),
-        )
-    except (ValueError, TypeError, AttributeError, ImportError) as e:
-        _warn_bootstrap(
-            f"⚠️ Webhook outbox shadow 初始化失败：已降级为空 outbox shadow，影子队列能力可能不可用。建议：检查 SQLite outbox 配置。原因={type(e).__name__}",
-            key="bootstrap:webhook_outbox_shadow_init_failed",
-            site="bootstrap.build_context_and_expose.init_webhook_outbox_shadow",
-            reason="webhook_outbox_shadow_init_failed",
-            exc=e,
-        )
-        webhook_outbox_shadow = None
+    kv_store, blob_store = _init_storage_adapters()
+    http_client = _init_http_client()
+    tmdb_gateway = _init_tmdb_gateway(http_client=http_client)
+    tmdb_matcher = _init_tmdb_matcher()
+    share115_gateway = _init_share115_gateway()
+    webhook_outbox_shadow = _init_webhook_outbox_shadow(settings=settings)
 
     ctx = AppContext(
         poster_cache=poster_cache,
@@ -702,23 +738,7 @@ def build_context_and_expose(
         webhook_outbox_shadow=webhook_outbox_shadow,
     )
 
-    # Forward bridge auth state (bind into ctx to avoid module-level split-brain).
-    try:
-        from forward_bridge.auth_state import bind_mediahelp_state, get_mediahelp_state
-
-        st = get_mediahelp_state()
-        ctx.mediahelp_auth = st
-        bind_mediahelp_state(st)
-    except (ValueError, TypeError, AttributeError, ImportError) as e:
-        _warn_bootstrap(
-            "⚠️ mediahelp 认证状态绑定失败：已忽略 auth state 绑定失败，forward bridge 主流程继续。"
-            f"建议：检查 forward_bridge auth_state 初始化。原因={type(e).__name__}",
-            key="bootstrap:mediahelp_auth_state_bind_failed",
-            site="bootstrap.build_context_and_expose.bind_mediahelp_auth_state",
-            reason="mediahelp_auth_state_bind_failed",
-            exc=e,
-        )
-        pass
+    _bind_mediahelp_auth_state(ctx=ctx)
 
     expose_ctx(app, ctx)
     return ctx
