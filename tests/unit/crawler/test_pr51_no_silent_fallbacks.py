@@ -45,7 +45,9 @@ def test_pr51_removed_silent_fallback_patterns() -> None:
     assert not offenders, "发现仍未清理的静默降级/吞没片段:\n" + "\n---\n".join(offenders)
 
 
-def test_admin_credentials_default_password_requires_explicit_policy(monkeypatch, tmp_path) -> None:
+def test_admin_credentials_default_to_admin_with_forced_change(monkeypatch, tmp_path) -> None:
+    # 产品策略：未配置 ADMIN_INITIAL_PASSWORD 时默认初始口令为 admin（便于开箱登录），
+    # 并以 must_change_password=True 强制首次改密作为安全兜底。
     monkeypatch.delenv("ADMIN_INITIAL_PASSWORD", raising=False)
     monkeypatch.setenv("ADMIN_PASSWORD_FILE", str(tmp_path / "admin_password.json"))
     monkeypatch.setenv("ADMIN_INIT_PASSWORD_PATH", str(tmp_path / ".admin_init_password"))
@@ -60,8 +62,7 @@ def test_admin_credentials_default_password_requires_explicit_policy(monkeypatch
     admin_record = json.loads((tmp_path / "admin_password.json").read_text(encoding="utf-8"))
     bootstrap_password = (tmp_path / ".admin_init_password").read_text(encoding="utf-8").strip()
 
-    assert bootstrap_password
-    assert bootstrap_password != "admin"
+    assert bootstrap_password == "admin"
     assert admin_record["must_change_password"] is True
     assert verify_password(bootstrap_password, admin_record["password_hash"]) is True
 
