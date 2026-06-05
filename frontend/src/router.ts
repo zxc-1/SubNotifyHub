@@ -133,7 +133,13 @@ router.afterEach((to: RouteLocationNormalized) => {
 router.beforeEach((to: RouteLocationNormalized) => {
   if (to.meta?.public) return true
   const auth = useAuthStore()
-  if (auth.isLoggedIn) return true
+  if (auth.isLoggedIn) {
+    // 初始/默认密码未改时,任何入口(含直接访问/刷新)都强制停留改密页,直到改完。
+    if (auth.mustChangePassword && to.path !== '/password') {
+      return { path: '/password', query: { must: '1' } }
+    }
+    return true
+  }
   if (to.path === '/login') return true
   return { path: '/login', query: { redirect: to.fullPath } }
 })

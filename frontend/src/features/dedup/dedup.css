@@ -595,8 +595,8 @@ body {
 }.legacy-page-dedup .chip.success { color: var(--state-success); border-color: rgba(34,197,94,0.3); background: rgba(34,197,94,0.08); }.legacy-page-dedup .chip.warning { color: var(--state-warning); border-color: rgba(245,158,11,0.3); background: rgba(245,158,11,0.08); }.legacy-page-dedup .chip.error { color: var(--state-error); border-color: rgba(239,68,68,0.3); background: rgba(239,68,68,0.08); }.legacy-page-dedup .chip.info { color: var(--state-info); border-color: rgba(59,130,246,0.3); background: rgba(59,130,246,0.08); }.legacy-page-dedup .chip.accent { color: var(--accent); border-color: rgba(255,107,53,0.3); background: rgba(255,107,53,0.08); }/* ============ Filter chip (popover) ============ */.legacy-page-dedup .filter-chip {
     position: relative;
     display: inline-flex;
-    align-items: center;
-    gap: 6px;
+    z-index: var(--z-filter-bar);
+}.legacy-page-dedup .filter-chip .chip-btn {
     height: 32px;
     padding: 0 12px;
     background: rgba(255,255,255,0.04);
@@ -604,18 +604,16 @@ body {
     border-radius: var(--radius-sm);
     color: var(--muted);
     font-size: 13px;
-    cursor: pointer;
     transition: all var(--motion-fast) var(--easing);
-    z-index: var(--z-filter-bar);
-}.legacy-page-dedup .filter-chip:hover {
+}.legacy-page-dedup .filter-chip:hover .chip-btn {
     background: rgba(255,255,255,0.06);
     border-color: var(--border-strong);
     color: var(--text);
-}.legacy-page-dedup .filter-chip.has-value {
+}.legacy-page-dedup .filter-chip.has-value .chip-btn {
     color: var(--accent);
     border-color: rgba(255,107,53,0.4);
     background: rgba(255,107,53,0.08);
-}.legacy-page-dedup .filter-chip.open { z-index: var(--z-filter-chip-open); }.legacy-page-dedup .filter-chip svg { width: 12px; height: 12px; }.legacy-page-dedup .popover {
+}.legacy-page-dedup .filter-chip.open { z-index: var(--z-popover); }.legacy-page-dedup .filter-chip svg { width: 12px; height: 12px; }.legacy-page-dedup .popover {
     position: absolute;
     top: calc(100% + 6px);
     left: 0;

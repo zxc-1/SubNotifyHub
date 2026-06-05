@@ -98,8 +98,8 @@
     --shadow-sm: 0 2px 8px rgba(0, 0, 0, 0.20);
     --shadow-md: 0 8px 24px rgba(0, 0, 0, 0.30);
     --shadow-lg: 0 18px 50px rgba(0, 0, 0, 0.42);
-    --shadow-topbar: 0 8px 28px rgba(0, 0, 0, 0.32);
-    --shadow-topbar-scrolled: 0 14px 40px rgba(0, 0, 0, 0.50), 0 0 0 1px var(--border-strong);
+    --shadow-topbar: none;
+    --shadow-topbar-scrolled: none;
     --shadow-accent: 0 6px 18px var(--accent-glow);
 
     /* ============ Motion ============ */
@@ -390,6 +390,8 @@ body.mobile-nav-open .topbar,
     font-size: var(--fs-base);
     cursor: pointer;
     touch-action: manipulation;
+    backdrop-filter: blur(8px) saturate(1.2);
+    -webkit-backdrop-filter: blur(8px) saturate(1.2);
     transition:
         background var(--motion-fast) var(--easing),
         border-color var(--motion-fast) var(--easing),

@@ -16,6 +16,15 @@ interface ResetPasswordResponse {
   new_password?: string
 }
 
+// 后端对所有响应统一包了 envelope：成功 {success:true,data:{...}}，失败 {success:false,error:{message}}。
+function extractEnvelopeError(payload: unknown): string {
+  if (typeof payload !== 'object' || payload === null) return ''
+  const p = payload as { error?: { message?: string } | string; detail?: string }
+  if (typeof p.error === 'object' && p.error?.message) return p.error.message
+  if (typeof p.error === 'string') return p.error
+  return p.detail ?? ''
+}
+
 async function postJson<T>(url: string, body: unknown): Promise<T> {
   const csrf = window.__APP_CONFIG__?.csrf
   const headers: Record<string, string> = { 'Content-Type': 'application/json' }
@@ -26,20 +35,23 @@ async function postJson<T>(url: string, body: unknown): Promise<T> {
     body: JSON.stringify(body ?? {}),
     credentials: 'include',
   })
-  let data: unknown = null
+  let payload: unknown = null
   try {
-    data = await res.json()
+    payload = await res.json()
   } catch {
     /* ignore parse errors */
   }
   if (!res.ok) {
-    const detail =
-      typeof data === 'object' && data !== null && 'detail' in data
-        ? String((data as { detail?: string }).detail ?? '')
-        : ''
-    throw new ApiError(detail || `HTTP ${res.status}`, res.status)
+    throw new ApiError(extractEnvelopeError(payload) || `HTTP ${res.status}`, res.status)
   }
-  return data as T
+  // auth 路由(/admin/login 等)不在 /admin/api 下、不走 ApiClient 自动解包，这里手动解包 envelope：
+  // 把 success 暴露为 ok，并把 data 字段提到顶层，否则 res.must_change_password / res.new_password 永远 undefined。
+  if (typeof payload === 'object' && payload !== null && 'success' in payload && 'data' in payload) {
+    const env = payload as { success?: boolean; data?: unknown }
+    const data = typeof env.data === 'object' && env.data !== null ? env.data : {}
+    return { ok: env.success === true, ...data } as T
+  }
+  return payload as T
 }
 
 export async function fetchDashboardHomePosters(): Promise<string[]> {

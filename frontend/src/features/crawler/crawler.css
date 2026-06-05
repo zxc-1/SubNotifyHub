@@ -440,6 +440,8 @@ body.header-compact .page-meta-row { display: none; }/* ============ Empty state
     box-shadow: none;
 }.legacy-page-crawler .btn-secondary {
     background: rgba(255,255,255,0.04);
+    backdrop-filter: blur(8px) saturate(1.2);
+    -webkit-backdrop-filter: blur(8px) saturate(1.2);
     border: 1px solid var(--border);
     color: var(--text);
 }.legacy-page-crawler .btn-secondary:hover { background: rgba(255,255,255,0.08); border-color: var(--border-strong); }.legacy-page-crawler .btn-danger-ghost {
@@ -553,7 +555,7 @@ body.header-compact .page-meta-row { display: none; }/* ============ Empty state
     align-items: center;
     margin-bottom: 22px;
     flex-wrap: wrap;
-}/* 不让打开的 chip 的 stacking 被兄弟压住 */.legacy-page-crawler .filter-chip.open { z-index: var(--z-filter-chip-open); }.legacy-page-crawler .filter-search {
+}/* 不让打开的 chip 的 stacking 被兄弟压住 */.legacy-page-crawler .filter-chip.open { z-index: var(--z-popover); }.legacy-page-crawler .filter-search {
     flex: 1;
     min-width: 280px;
     display: flex;
@@ -595,6 +597,7 @@ body.header-compact .page-meta-row { display: none; }/* ============ Empty state
     padding: 0 14px;
     background: var(--glass-bg);
     backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
     border: 1px solid var(--border);
     border-radius: var(--radius-pill);
     color: var(--text);
@@ -602,7 +605,9 @@ body.header-compact .page-meta-row { display: none; }/* ============ Empty state
     cursor: pointer;
     white-space: nowrap;
     transition: all var(--motion-fast) var(--easing);
-}.legacy-page-crawler .filter-chip:hover { border-color: rgba(255,107,53,0.4); }.legacy-page-crawler .filter-chip.has-value { border-color: var(--accent); color: var(--accent); }.legacy-page-crawler .filter-chip svg.caret { width: 12px; height: 12px; opacity: 0.6; }.legacy-page-crawler .popover {
+}.legacy-page-crawler .filter-chip:hover { border-color: rgba(255,107,53,0.4); }.legacy-page-crawler .filter-chip.has-value { border-color: var(--accent); color: var(--accent); }.legacy-page-crawler .filter-chip.open {
+    z-index: var(--z-popover);
+}.legacy-page-crawler .filter-chip svg.caret { width: 12px; height: 12px; opacity: 0.6; }.legacy-page-crawler .popover {
     position: absolute;
     top: calc(100% + 6px);
     left: 0;
@@ -610,6 +615,8 @@ body.header-compact .page-meta-row { display: none; }/* ============ Empty state
     min-width: 160px;
     padding: 6px;
     background: var(--glass-bg-strong);
+    backdrop-filter: blur(12px) saturate(1.3);
+    -webkit-backdrop-filter: blur(12px) saturate(1.3);
     border: 1px solid var(--border-strong);
     border-radius: var(--radius-md);
     box-shadow: var(--shadow-md);
@@ -1271,6 +1278,8 @@ body.header-compact .page-meta-row { display: none; }/* ============ Empty state
     border: 1px solid var(--border);
     border-radius: var(--radius-lg);
     overflow: hidden;
+}/* 状态筛选弹层打开时放开卡片裁剪，避免 .tasks-table-card 的 overflow:hidden 截断 popover 下半（任务少/卡片矮时尤甚）。关闭后恢复裁剪，保持表格圆角。 */.legacy-page-crawler .tasks-table-card:has(.filter-chip.open) {
+    overflow: visible;
 }.legacy-page-crawler .tasks-table-head {
     display: flex;
     align-items: center;

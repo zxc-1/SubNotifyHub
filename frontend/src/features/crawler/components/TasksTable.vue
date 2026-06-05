@@ -2,7 +2,7 @@
 // features/crawler/components/TasksTable.vue —— 旧版蓝本：static/admin_crawler/src/pages/tasks/table.js
 // 结构：.tasks-table-card > [tasks-table-head + bulk-action-bar#bulkBar + .tasks-table grid + empty-state#taskEmpty]
 
-import { computed, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { storeToRefs } from 'pinia'
 import { useToast } from '@/composables/useToast'
 import { useConfirm } from '@/composables/useConfirm'
@@ -48,6 +48,14 @@ function pickStatus(v: string): void {
 function toggleStatusChip(): void {
   statusOpen.value = !statusOpen.value
 }
+
+// 点击筛选芯片外部时关闭状态弹层（与 WallPage 行为一致；旧版任务页缺失此逻辑导致“筛选不会收回”）
+function onDocClick(e: MouseEvent): void {
+  const target = e.target as HTMLElement
+  if (!target.closest('.filter-chip')) statusOpen.value = false
+}
+onMounted(() => document.addEventListener('click', onDocClick))
+onBeforeUnmount(() => document.removeEventListener('click', onDocClick))
 
 const totalCount = computed(() => tasks.value.items.length)
 const enabledCount = computed(() => tasks.value.items.filter((t) => t.enabled).length)

@@ -1,19 +1,35 @@
 <script setup lang="ts">
 // GlobalBackground.vue —— 全局 marquee 海报墙背景，挂在 App.vue 根层，所有页面共享。
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
+import { AbortError } from '@/api/errors'
 import { useDashboardApi } from '@/features/dashboard/api'
 
 const dashboardApi = useDashboardApi()
 const urls = ref<string[]>([])
+const loaded = ref(false)
+let retryTimer: number | undefined
 
-onMounted(async () => {
+async function loadPosters(attempt = 0): Promise<void> {
   try {
     const home = await dashboardApi.fetchHome()
     const raw = home.data.poster_wall_urls
     urls.value = Array.isArray(raw) ? raw.filter((u): u is string => typeof u === 'string' && u.length > 0) : []
-  } catch {
+    loaded.value = true
+  } catch (err) {
+    if (err instanceof AbortError && attempt < 3) {
+      retryTimer = window.setTimeout(() => void loadPosters(attempt + 1), 160)
+      return
+    }
     // 静默降级
+    loaded.value = true
   }
+}
+
+onMounted(() => {
+  void loadPosters()
+})
+onBeforeUnmount(() => {
+  if (retryTimer !== undefined) window.clearTimeout(retryTimer)
 })
 
 // 把 URL 列表分成 3 行，每行 8 张，不足则循环补齐
@@ -29,19 +45,19 @@ const row3 = computed(() => sliceRow(14, 8))
 </script>
 
 <template>
-  <div class="global-bg" aria-hidden="true">
+  <div class="global-bg" :class="{ 'is-loaded': loaded && urls.length > 0 }" aria-hidden="true">
     <div class="gb-wall">
       <div class="gb-row gb-row--left">
-        <div v-for="u in row1" :key="'a'+u" class="gb-tile" :style="{ backgroundImage: `url(${u})` }"></div>
-        <div v-for="u in row1" :key="'b'+u" class="gb-tile" :style="{ backgroundImage: `url(${u})` }"></div>
+        <div v-for="(u, i) in row1" :key="'a'+i+'-'+u" class="gb-tile" :style="{ backgroundImage: `url(${u})` }"></div>
+        <div v-for="(u, i) in row1" :key="'b'+i+'-'+u" class="gb-tile" :style="{ backgroundImage: `url(${u})` }"></div>
       </div>
       <div class="gb-row gb-row--right">
-        <div v-for="u in row2" :key="'c'+u" class="gb-tile" :style="{ backgroundImage: `url(${u})` }"></div>
-        <div v-for="u in row2" :key="'d'+u" class="gb-tile" :style="{ backgroundImage: `url(${u})` }"></div>
+        <div v-for="(u, i) in row2" :key="'c'+i+'-'+u" class="gb-tile" :style="{ backgroundImage: `url(${u})` }"></div>
+        <div v-for="(u, i) in row2" :key="'d'+i+'-'+u" class="gb-tile" :style="{ backgroundImage: `url(${u})` }"></div>
       </div>
       <div class="gb-row gb-row--left2">
-        <div v-for="u in row3" :key="'e'+u" class="gb-tile" :style="{ backgroundImage: `url(${u})` }"></div>
-        <div v-for="u in row3" :key="'f'+u" class="gb-tile" :style="{ backgroundImage: `url(${u})` }"></div>
+        <div v-for="(u, i) in row3" :key="'e'+i+'-'+u" class="gb-tile" :style="{ backgroundImage: `url(${u})` }"></div>
+        <div v-for="(u, i) in row3" :key="'f'+i+'-'+u" class="gb-tile" :style="{ backgroundImage: `url(${u})` }"></div>
       </div>
     </div>
     <div class="gb-overlay"></div>
@@ -67,12 +83,21 @@ const row3 = computed(() => sliceRow(14, 8))
   transform: rotate(-6deg) scale(1.22) translateY(-2%);
   transform-origin: 50% 50%;
   filter: brightness(0.92) saturate(1.1);
+  opacity: 0;
+  transition: opacity 600ms ease-out;
+}
+.global-bg.is-loaded .gb-wall {
+  opacity: 1;
 }
 .gb-row {
   display: flex;
   gap: 8px;
   flex-shrink: 0;
   width: max-content;
+  /* 每行提升为独立 GPU 合成层：marquee 平移时只搬运缓存层，
+     避免带 filter 的全屏固定背景每帧整层重栅格化导致的黑屏闪烁/跳动。 */
+  will-change: transform;
+  backface-visibility: hidden;
 }
 .gb-row--left  { animation: gb-left  35s linear infinite; }
 .gb-row--right { animation: gb-right 28s linear infinite; }
@@ -102,5 +127,6 @@ const row3 = computed(() => sliceRow(14, 8))
 @keyframes gb-right { from { transform: translateX(-50%); } to { transform: translateX(0); } }
 @media (prefers-reduced-motion: reduce) {
   .gb-row--left, .gb-row--right, .gb-row--left2 { animation: none; }
+  .gb-wall { transition: none; }
 }
 </style>

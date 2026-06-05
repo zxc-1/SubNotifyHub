@@ -65,6 +65,14 @@ function pickSort(v: string): void {
   openChip.value = null
 }
 
+// 点击外部关闭筛选器
+function onDocClick(e: MouseEvent): void {
+  const target = e.target as HTMLElement
+  if (!target.closest('.filter-chip')) {
+    openChip.value = null
+  }
+}
+
 const queryModel = computed({
   get: () => wall.value.filters.query,
   set: (v: string) => store.setWallFilter('query', v),
@@ -124,9 +132,11 @@ async function onDeliverFromModal(): Promise<void> {
 
 onMounted(() => {
   void store.loadPosters()
+  document.addEventListener('click', onDocClick)
 })
 onBeforeUnmount(() => {
   store.dispose()
+  document.removeEventListener('click', onDocClick)
 })
 </script>
 
