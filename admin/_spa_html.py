@@ -25,20 +25,35 @@ _VITE_MANIFEST = _PROJECT_ROOT / "frontend" / "dist" / ".vite" / "manifest.json"
 _ASSETS_BASE = "/"  # P8 起 SPA 资源直接挂在根：/assets/<hash>.{js,css}
 
 
-@lru_cache(maxsize=1)
-def _load_manifest() -> Optional[Dict[str, Any]]:
-    if not _VITE_MANIFEST.exists():
-        return None
+@lru_cache(maxsize=4)
+def _read_manifest(_mtime_ns: int) -> Optional[Dict[str, Any]]:
+    """读取并解析 manifest；以 manifest 文件 mtime(纳秒) 作为缓存键。
+
+    mtime 变化（即 ``pnpm build`` 重新生成 manifest）会自然成为新的缓存键 →
+    缓存未命中 → 重新读取，因此**构建后无需重启后端**即可热生效。
+    """
     try:
         return json.loads(_VITE_MANIFEST.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
         logger.warn_once(
-            "⚠️ Vite manifest 解析失败：将返回'SPA 未构建'提示页。建议：在 frontend/ 目录运行 `pnpm install && pnpm build` 后重启。",
+            "⚠️ Vite manifest 解析失败：将返回'SPA 未构建'提示页。建议：在 frontend/ 目录运行 `pnpm install && pnpm build`（构建后无需重启后端即可生效）。",
             key="admin:spa:manifest_parse_failed",
             路径=str(_VITE_MANIFEST),
             错误=type(exc).__name__,
         )
         return None
+
+
+def _load_manifest() -> Optional[Dict[str, Any]]:
+    """加载 Vite manifest，按文件 mtime 缓存（构建后自动热生效，无需重启后端）。
+
+    每次仅多一次 ``stat()``（开销可忽略）；文件缺失/不可读时按“未构建”处理。
+    """
+    try:
+        mtime_ns = _VITE_MANIFEST.stat().st_mtime_ns
+    except OSError:
+        return None  # 不存在或不可读 → 视为尚未构建
+    return _read_manifest(mtime_ns)
 
 
 def _resolve_entry() -> tuple[Optional[str], Optional[str]]:
@@ -85,6 +100,8 @@ def render_spa_html(request: Request) -> HTMLResponse:
             user_payload = {"name": str(admin_user)}
 
     csrf = request.session.get("csrf_token") if hasattr(request, "session") else None
+    # 初始/默认密码未改时,session 标记 must_change_password;注入 app_config 供前端路由守卫强制改密。
+    must_change_password = bool(request.session.get("must_change_password", False)) if hasattr(request, "session") else False
 
     app_info = _routes_base.get_app_info(request)
 
@@ -99,6 +116,7 @@ def render_spa_html(request: Request) -> HTMLResponse:
             "app_config": {
                 "csrf": csrf,
                 "user": user_payload,
+                "must_change_password": must_change_password,
                 "app_name": app_info.get("app_name", "SubNotifyHub"),
                 "app_version": app_info.get("app_version", ""),
             },

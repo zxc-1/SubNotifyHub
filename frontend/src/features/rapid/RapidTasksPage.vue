@@ -1,6 +1,6 @@
 <script setup lang="ts">
 // features/rapid/RapidTasksPage.vue —— 秒传任务监控主页
-// 复用 dedup 页面外壳（.legacy-page-dedup + MediaHero + DedupTabSeg）+ 自有列表/筛选/抽屉。
+// 复用 dedup 页面外壳（.legacy-page-dedup + MediaHero，秒传为独立一级模块不再挂 DedupTabSeg）+ 自有列表/筛选/抽屉。
 
 import { computed, onBeforeUnmount, onMounted } from 'vue'
 import { storeToRefs } from 'pinia'
@@ -14,7 +14,6 @@ import Icon from '@/components/Icon.vue'
 import RapidStatusTabs from './components/RapidStatusTabs.vue'
 import RapidTaskCard from './components/RapidTaskCard.vue'
 import RapidTaskDetail from './components/RapidTaskDetail.vue'
-import DedupTabSeg from '../dedup/components/DedupTabSeg.vue'
 import MediaHero from '../dedup/components/MediaHero.vue'
 
 import '@/styles/shared-base.css'
@@ -78,7 +77,6 @@ onBeforeUnmount(() => {
 <template>
   <div class="legacy-page legacy-page-dedup">
     <MediaHero />
-    <DedupTabSeg />
 
     <main class="dedup-page">
       <div class="dedup-inner">

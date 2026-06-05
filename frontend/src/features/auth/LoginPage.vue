@@ -61,6 +61,7 @@ async function onSubmit(): Promise<void> {
   try {
     const res = await authApi.login({ username: u, password: p })
     auth.setUser({ name: u })
+    auth.setMustChangePassword(res.must_change_password === true)
     toast.success('登录成功')
     if (res.must_change_password) {
       await router.replace({ path: '/password', query: { must: '1' } })
@@ -69,7 +70,12 @@ async function onSubmit(): Promise<void> {
     }
   } catch (err) {
     const msg = err instanceof Error ? err.message : '登录失败'
-    errorMsg.value = msg === 'invalid credentials' ? '用户名或密码错误' : msg
+    // 处理各种认证失败的错误信息
+    if (msg === 'invalid credentials' || msg === 'UNAUTHORIZED' || msg.includes('401')) {
+      errorMsg.value = '用户名或密码错误'
+    } else {
+      errorMsg.value = msg
+    }
     triggerShake()
   } finally {
     submitting.value = false

@@ -891,9 +891,8 @@
     background: transparent;
     filter: brightness(0.85) contrast(1.05) saturate(1.05);
 }:root[data-theme="light"] .legacy-page-dashboard .hero-overlay {
-    background:
-        linear-gradient(180deg, rgba(248, 250, 252, 0.02) 0%, rgba(248, 250, 252, 0.56) 48%, rgba(248, 250, 252, 0.94) 76%),
-        linear-gradient(90deg, rgba(248, 250, 252, 0.62) 0%, rgba(248, 250, 252, 0.18) 36%, rgba(248, 250, 252, 0.04) 100%);
+    /* 亮层已统一到全局 GlobalBackground 的 .gb-overlay，主页不再叠加专属亮层（避免双层过亮） */
+    background: transparent;
 }:root[data-theme="light"] .legacy-page-dashboard .poster-tag {
     background: rgba(15, 23, 42, 0.06);
     color: var(--muted);

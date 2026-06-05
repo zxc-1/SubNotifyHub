@@ -1,6 +1,6 @@
 <script setup lang="ts">
 // components/FilterChip.vue —— 下拉过滤芯片（最小可用版；P5 admin_dedup 迁移时扩展）
-import { ref, onMounted, onBeforeUnmount } from 'vue'
+import { computed, ref, onMounted, onBeforeUnmount } from 'vue'
 import Icon from './Icon.vue'
 
 const props = defineProps<{
@@ -12,6 +12,7 @@ const emit = defineEmits<{ 'update:modelValue': [value: string] }>()
 
 const open = ref(false)
 const rootRef = ref<HTMLElement | null>(null)
+const hasValue = computed(() => props.modelValue !== '')
 
 function onDocClick(e: MouseEvent): void {
   if (!rootRef.value) return
@@ -31,27 +32,30 @@ function currentLabel(): string {
 </script>
 
 <template>
-  <div ref="rootRef" class="filter-chip" :class="{ 'is-open': open }">
+  <div
+    ref="rootRef"
+    class="filter-chip"
+    :class="{ 'is-open': open, open, 'has-value': hasValue }"
+  >
     <button type="button" class="chip-btn" @click="open = !open">
       <span>{{ label }}：{{ currentLabel() }}</span>
       <Icon name="caret" :size="14" />
     </button>
-    <Transition name="popover">
-      <div v-if="open" class="popover" role="listbox">
-        <button
-          v-for="o in options"
-          :key="o.value"
-          type="button"
-          class="popover-item"
-          :class="{ active: o.value === modelValue }"
-          role="option"
-          :aria-selected="o.value === modelValue"
-          @click="pick(o.value)"
-        >
-          {{ o.label }}
-        </button>
-      </div>
-    </Transition>
+    <!-- 显隐用 v-if + 纯 CSS 动画；不再用 <Transition>，避免与旧版页面 .popover{display:none}/.filter-chip.open 切换相互作用导致卡在 enter-from(opacity:0) -->
+    <div v-if="open" class="popover" role="listbox">
+      <button
+        v-for="o in options"
+        :key="o.value"
+        type="button"
+        class="popover-item"
+        :class="{ active: o.value === modelValue }"
+        role="option"
+        :aria-selected="o.value === modelValue"
+        @click="pick(o.value)"
+      >
+        {{ o.label }}
+      </button>
+    </div>
   </div>
 </template>
 
@@ -82,6 +86,8 @@ function currentLabel(): string {
   left: 0;
   min-width: 140px;
   background: var(--glass-bg-strong);
+  backdrop-filter: blur(12px) saturate(1.3);
+  -webkit-backdrop-filter: blur(12px) saturate(1.3);
   border: 1px solid var(--glass-border);
   border-radius: var(--radius-md);
   box-shadow: var(--shadow-md);
@@ -105,13 +111,19 @@ function currentLabel(): string {
   color: var(--accent);
 }
 
-.popover-enter-active,
-.popover-leave-active {
-  transition: all var(--motion-fast) var(--easing);
+/* 稳健淡入：CSS animation 自行运行/收尾，不依赖 Vue <Transition> 的帧切换；
+   reduced-motion 下旧版页面会把 animation 置 none，弹层直接以 opacity:1 呈现。 */
+.popover {
+  animation: filterchip-pop var(--motion-fast) var(--easing);
 }
-.popover-enter-from,
-.popover-leave-to {
-  opacity: 0;
-  transform: translateY(-4px);
+@keyframes filterchip-pop {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
 }
 </style>

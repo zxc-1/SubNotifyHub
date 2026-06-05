@@ -65,6 +65,7 @@ async function onSubmit(): Promise<void> {
       new_password: np,
       current_password: mustChange.value ? undefined : cur,
     })
+    auth.setMustChangePassword(false)
     toast.success('密码已更新')
     await router.replace('/dashboard')
   } catch (err) {

@@ -15,6 +15,7 @@ declare global {
     __APP_CONFIG__?: {
       csrf?: string
       user?: { name?: string; avatar?: string } | null
+      must_change_password?: boolean
     }
   }
 }

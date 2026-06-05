@@ -10,7 +10,6 @@ const route = useRoute()
 const TABS = [
   { key: 'duplicates', to: '/admin/dedup', label: '重复清理', controls: 'page-duplicates' },
   { key: 'monitor', to: '/admin/dedup/monitor', label: '入库监控', controls: 'page-monitor' },
-  { key: 'rapid', to: '/admin/rapid', label: '秒传', controls: 'page-rapid' },
   { key: 'settings', to: '/admin/dedup/settings', label: '设置', controls: 'page-settings' },
 ] as const
 
@@ -19,7 +18,6 @@ type TabKey = (typeof TABS)[number]['key']
 const active = computed<TabKey>(() => {
   if (route.path.startsWith('/admin/dedup/monitor')) return 'monitor'
   if (route.path.startsWith('/admin/dedup/settings')) return 'settings'
-  if (route.path.startsWith('/admin/rapid')) return 'rapid'
   return 'duplicates'
 })
 </script>
