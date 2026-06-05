@@ -24,7 +24,7 @@
     /* ============ 2. Semantic（dark 默认） ============ */
 
     /* 背景 */
-    --bg: #080808;
+    --bg: #0d0e12;
     --surface-1: #101014;
     --surface-2: #16171d;
     --surface-3: #1c1d24;
@@ -127,34 +127,36 @@
     --topbar-gap: 12px;             /* 一级分区间距 */
 }
 
-/* ============ Light 主题覆盖 ============ */
+/* ============ Light 主题覆盖（柔和米白·有层次） ============ */
 :root[data-theme="light"] {
-    --bg: #f8fafc;
-    --surface-1: #ffffff;
-    --surface-2: #f1f5f9;
-    --surface-3: #e2e8f0;
+    /* off-white 灰底 + 近白卡片：背景与卡片拉开亮度差，避免大面积纯白 glare */
+    --bg: #eef1f5;
+    --surface-1: #fdfdfe;
+    --surface-2: #f1f4f8;
+    --surface-3: #e6eaf0;
 
+    /* 文字加深：muted/faint 在近白底上达 WCAG AA（≥4.5:1） */
     --text: #0f172a;
     --text-strong: #020617;
-    --text-secondary: #334155;
-    --muted: #475569;
-    --faint: #64748b;
+    --text-secondary: #2f3a49;
+    --muted: #44505f;
+    --faint: #5a6675;
 
     --border: rgba(15, 23, 42, 0.10);
     --border-strong: rgba(15, 23, 42, 0.18);
     --divider: rgba(15, 23, 42, 0.08);
 
-    --glass-bg: rgba(255, 255, 255, 0.85);
+    --glass-bg: rgba(255, 255, 255, 0.86);
     --glass-bg-strong: rgba(255, 255, 255, 0.95);
     --glass-border: rgba(15, 23, 42, 0.08);
     --glass-border-strong: rgba(15, 23, 42, 0.16);
 
-    /* 明亮模式：移除容器投影（box-shadow），保留 accent 彩色光晕 */
-    --shadow-sm: none;
-    --shadow-md: none;
-    --shadow-lg: none;
-    --shadow-topbar: none;
-    --shadow-topbar-scrolled: none;
+    /* 明亮模式恢复柔和投影：用 shadow 建立卡片景深/层次（Material Design 亮色做法） */
+    --shadow-sm: 0 1px 3px rgba(15, 23, 42, 0.06), 0 4px 12px rgba(15, 23, 42, 0.05);
+    --shadow-md: 0 4px 10px rgba(15, 23, 42, 0.07), 0 12px 28px rgba(15, 23, 42, 0.08);
+    --shadow-lg: 0 12px 28px rgba(15, 23, 42, 0.10), 0 24px 60px rgba(15, 23, 42, 0.12);
+    --shadow-topbar: 0 2px 10px rgba(15, 23, 42, 0.06);
+    --shadow-topbar-scrolled: 0 6px 20px rgba(15, 23, 42, 0.10);
 
     --accent-soft: rgba(255, 107, 53, 0.10);
     --accent-ring: rgba(255, 107, 53, 0.28);

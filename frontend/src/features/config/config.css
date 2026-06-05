@@ -10,7 +10,7 @@
     --accent-2: #ffba08;
     --accent-glow: rgba(255, 107, 53, 0.4);
 
-    --bg: #080808;
+    --bg: #0d0e12;
     --surface-1: #101014;
     --surface-2: #16171d;
 
@@ -59,13 +59,13 @@
     --z-cmd-palette: 1300;
     --z-toast: 1500;
 }:root[data-theme="light"] .legacy-page-config {
-    --bg: #f8fafc;
-    --surface-1: #ffffff;
-    --surface-2: #f1f5f9;
+    --bg: #eef1f5;
+    --surface-1: #fdfdfe;
+    --surface-2: #f1f4f8;
     --text: #0f172a;
     --text-strong: #020617;
-    --muted: #475569;
-    --faint: #475569;
+    --muted: #44505f;
+    --faint: #5a6675;
     --border: rgba(15, 23, 42, 0.10);
     --border-strong: rgba(15, 23, 42, 0.18);
     --glass-bg: rgba(255, 255, 255, 0.85);
