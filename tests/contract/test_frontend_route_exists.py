@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
+from fastapi.testclient import TestClient
 
 from app import app
 
@@ -75,6 +76,15 @@ def _route_path_matches(route_path: str, candidate: str) -> bool:
             continue
         return False
     return True
+
+
+@pytest.mark.contract
+def test_password_deep_link_redirects_to_login_for_html_guest() -> None:
+    with TestClient(app, raise_server_exceptions=False) as client:
+        resp = client.get("/password", headers={"accept": "text/html"}, follow_redirects=False)
+
+    assert resp.status_code in {302, 303}
+    assert resp.headers.get("location") == "/admin/login"
 
 
 @dataclass
@@ -335,7 +345,24 @@ def test_frontend_calls_only_existing_routes() -> None:
 
     missing: list[str] = []
 
-    for page in ("/admin", "/admin/dashboard-home", "/admin/hotlist", "/admin/config", "/admin/dedup", "/admin/crawler"):
+    for page in (
+        "/",
+        "/login",
+        "/password",
+        "/dashboard",
+        "/admin",
+        "/admin/dashboard-home",
+        "/admin/hotlist",
+        "/admin/hotlist/builtins",
+        "/admin/hotlist/defaults",
+        "/admin/config",
+        "/admin/dedup",
+        "/admin/dedup/monitor",
+        "/admin/dedup/settings",
+        "/admin/crawler",
+        "/admin/crawler/tasks",
+        "/admin/rapid",
+    ):
         if not _path_exists(route_map, "GET", page):
             missing.append(f"GET {page}  (SPA compatibility page route)")
 

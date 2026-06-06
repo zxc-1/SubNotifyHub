@@ -6,7 +6,7 @@ import { authAndMock } from './helpers'
 test.describe('global interactions', () => {
   test('ThemeToggle flips data-theme between dark and light', async ({ page }) => {
     await authAndMock(page)
-    await page.goto('/dashboard')
+    await page.goto('/dashboard', { waitUntil: 'domcontentloaded' })
 
     await expect(page.getByRole('heading', { level: 1, name: /你的.*私人.*影视库/ })).toBeVisible({
       timeout: 10_000,
@@ -27,7 +27,7 @@ test.describe('global interactions', () => {
 
   test('Cmd+K opens the command palette and Esc closes it', async ({ page }) => {
     await authAndMock(page)
-    await page.goto('/dashboard')
+    await page.goto('/dashboard', { waitUntil: 'domcontentloaded' })
 
     await expect(page.getByRole('heading', { level: 1, name: /你的.*私人.*影视库/ })).toBeVisible({
       timeout: 10_000,

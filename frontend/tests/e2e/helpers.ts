@@ -167,6 +167,30 @@ export async function authAndMock(page: Page) {
       if (url.includes('/hotlist/default-rules')) {
         return reply({ success: true, data: {} })
       }
+
+      if (url.includes('/netdisk-rapid/tasks')) {
+        return reply({
+          success: true,
+          data: {
+            items: [],
+            next_cursor: null,
+          },
+        })
+      }
+      if (url.includes('/netdisk-rapid/batches/')) {
+        return reply({
+          success: true,
+          data: {
+            batch_id: 'batch-1',
+            total_count: 1,
+            success_count: 0,
+            failed_count: 1,
+            skipped_count: 0,
+            running_count: 0,
+            discovered_count: 1,
+          },
+        })
+      }
     }
 
     // 默认成功 envelope（未细化的 POST/PUT/DELETE）

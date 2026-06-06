@@ -12,6 +12,8 @@
 import { ref, onMounted, onBeforeUnmount } from 'vue'
 import '../warp.css'
 
+const ICON_URL = '/static/img/icon.png'
+
 type Variant = 'login' | 'password'
 
 // 模块级标记：同一 SPA 会话只完整放一次开场（/login ↔ /password 内跳过，整页刷新重放）
@@ -312,7 +314,7 @@ onBeforeUnmount(() => {
     />
     <div v-if="!introHidden" class="legend" :class="{ show: legendShow }" aria-hidden="true">
       <div class="legend-inner">
-        <img class="legend-icon" src="/static/img/icon.png" alt="SubNotifyHub" />
+        <img class="legend-icon" :src="ICON_URL" alt="SubNotifyHub" />
         <div class="wm">SUBNOTIFYHUB</div>
       </div>
     </div>
@@ -327,7 +329,7 @@ onBeforeUnmount(() => {
       <div class="grain" aria-hidden="true" />
 
       <div class="bar">
-        <img class="mk-img" src="/static/img/icon.png" alt="SubNotifyHub" />
+        <img class="mk-img" :src="ICON_URL" alt="SubNotifyHub" />
         <span class="wm">SUBNOTIFYHUB</span>
         <div class="live"><i></i>LIVE · 推送服务在线</div>
       </div>
@@ -337,7 +339,7 @@ onBeforeUnmount(() => {
           <div class="hero-badge">
             <span class="badge-ring" aria-hidden="true"></span>
             <span class="badge-ring r2" aria-hidden="true"></span>
-            <img class="badge-icon" src="/static/img/icon.png" alt="SubNotifyHub" />
+            <img class="badge-icon" :src="ICON_URL" alt="SubNotifyHub" />
           </div>
           <h1 class="title">你的<em>私人</em>影视库</h1>
           <p class="tag">{{ tag }}</p>

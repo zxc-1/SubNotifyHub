@@ -7,14 +7,14 @@ test.describe('SPA smoke', () => {
       if (res.url().includes('/admin/api/')) responses.push(res.url())
     })
 
-    await page.goto('/')
+    await page.goto('/', { waitUntil: 'domcontentloaded' })
 
     await expect(page).toHaveURL(/\/login\?redirect=%?2?[fF]?\/?dashboard/)
     await expect(page).toHaveTitle('SubNotifyHub')
   })
 
   test('login page renders core form elements', async ({ page }) => {
-    await page.goto('/login')
+    await page.goto('/login', { waitUntil: 'domcontentloaded' })
 
     await expect(page.getByRole('dialog', { name: '管理员登录' })).toBeVisible()
     await expect(page.getByPlaceholder('用户名')).toBeVisible()
@@ -24,7 +24,7 @@ test.describe('SPA smoke', () => {
   })
 
   test('password visibility toggle works', async ({ page }) => {
-    await page.goto('/login')
+    await page.goto('/login', { waitUntil: 'domcontentloaded' })
 
     const passwordInput = page.getByPlaceholder('密码', { exact: true })
     await expect(passwordInput).toHaveAttribute('type', 'password')
@@ -34,14 +34,14 @@ test.describe('SPA smoke', () => {
   })
 
   test('protected routes (/admin/config) redirect to /login', async ({ page }) => {
-    await page.goto('/admin/config')
+    await page.goto('/admin/config', { waitUntil: 'domcontentloaded' })
 
     await expect(page).toHaveURL(/\/login\?redirect=/)
   })
 
-  test('public /password page is accessible without auth', async ({ page }) => {
-    await page.goto('/password')
+  test('protected /password page redirects to /login without auth', async ({ page }) => {
+    await page.goto('/password', { waitUntil: 'domcontentloaded' })
 
-    await expect(page).toHaveURL(/\/password/)
+    await expect(page).toHaveURL(/\/login\?redirect=/)
   })
 })

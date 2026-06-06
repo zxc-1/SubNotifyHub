@@ -19,7 +19,7 @@ test.describe('admin_config 业务流程', () => {
       return route.fallback()
     })
 
-    await page.goto('/admin/config')
+    await page.goto('/admin/config', { waitUntil: 'domcontentloaded' })
     await expect(page.getByRole('heading', { level: 1, name: '集成总线' })).toBeVisible({
       timeout: 10_000,
     })
@@ -57,7 +57,7 @@ test.describe('admin_config 业务流程', () => {
 
   test('放弃未保存的变更：confirm → discard → DirtyDock 消失', async ({ page }) => {
     await authAndMock(page)
-    await page.goto('/admin/config')
+    await page.goto('/admin/config', { waitUntil: 'domcontentloaded' })
     await expect(page.getByRole('heading', { level: 1, name: '集成总线' })).toBeVisible({
       timeout: 10_000,
     })
@@ -99,7 +99,7 @@ test.describe('admin_config 业务流程', () => {
       return route.fallback()
     })
 
-    await page.goto('/admin/config')
+    await page.goto('/admin/config', { waitUntil: 'domcontentloaded' })
     await expect(page.getByRole('heading', { level: 1, name: '集成总线' })).toBeVisible({
       timeout: 10_000,
     })

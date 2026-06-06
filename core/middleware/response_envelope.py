@@ -96,13 +96,17 @@ def _normalize_existing_envelope(payload: dict[str, Any], *, trace_id: str) -> d
     success = bool(payload.get("success"))
     data = _strip_ok_field(payload.get("data")) if "data" in payload else None
     error = payload.get("error")
-    return {
+    normalized = {
         "success": success,
         "data": data if success else None,
         "error": None if success else error,
         "timestamp": str(payload.get("timestamp") or _utc_now_z()),
         "trace_id": str(payload.get("trace_id") or trace_id),
     }
+    for key, value in payload.items():
+        if key not in normalized and key not in {"ok", "success", "data", "error", "timestamp", "trace_id"}:
+            normalized[key] = value
+    return normalized
 
 
 def _normalize_plain_payload(payload: Any, *, status_code: int, trace_id: str) -> dict[str, Any]:

@@ -44,7 +44,7 @@ vi.mock('@/composables/useWebSocket', () => ({
 }))
 
 function envelope<T>(data: T) {
-  return { data, partial: false, degraded: [], timestamp: null }
+  return { data, partial: false, degradedComponents: [], timestamp: null, traceId: null }
 }
 
 function resetApiMocks(): void {
@@ -90,5 +90,23 @@ describe('useDashboardStore', () => {
       expect(mockApi.fetchHotlist).toHaveBeenLastCalledWith({ refresh: true })
       expect(mockApi.fetchServices).toHaveBeenLastCalledWith({ refresh: true })
     })
+  })
+
+  it('保留 dashboard section 的 partial/degraded/traceId 元数据', async () => {
+    mockApi.fetchStats.mockResolvedValueOnce({
+      data: { media_total: 2, weekly_additions: 0, hotlist_count: 0, active_lists: 0, pending_count: 0 },
+      partial: true,
+      degradedComponents: ['dashboard_health.state'],
+      timestamp: '2026-06-06T00:00:00Z',
+      traceId: 'trace-dashboard',
+    })
+    const { useDashboardStore } = await import('@/features/dashboard/store')
+    const store = useDashboardStore()
+
+    await store.refreshStats()
+
+    expect(store.stats.partial).toBe(true)
+    expect(store.stats.degradedComponents).toEqual(['dashboard_health.state'])
+    expect(store.stats.traceId).toBe('trace-dashboard')
   })
 })

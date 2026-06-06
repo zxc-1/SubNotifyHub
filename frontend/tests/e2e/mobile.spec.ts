@@ -5,7 +5,7 @@ test.describe('mobile viewport smoke', () => {
 
   test('TopBar mobile drawer opens, navigates, and closes overlay', async ({ page }) => {
     await authAndMock(page)
-    await page.goto('/dashboard')
+    await page.goto('/dashboard', { waitUntil: 'domcontentloaded' })
 
     const nav = page.locator('#mainNav')
     await expect(page.getByRole('heading', { level: 1, name: /你的.*私人.*影视库/ })).toBeVisible({
@@ -61,7 +61,7 @@ test.describe('mobile viewport smoke', () => {
       })
     })
 
-    await page.goto('/admin/rapid')
+    await page.goto('/admin/rapid', { waitUntil: 'domcontentloaded' })
     await expect(page.getByRole('heading', { level: 2, name: '秒传任务' })).toBeVisible({
       timeout: 10_000,
     })
@@ -70,7 +70,7 @@ test.describe('mobile viewport smoke', () => {
     expect(renderedCards).toBeGreaterThan(0)
     expect(renderedCards).toBeLessThan(40)
 
-    await page.goto('/admin/dedup/settings')
+    await page.goto('/admin/dedup/settings', { waitUntil: 'domcontentloaded' })
     await expect(page.getByRole('heading', { level: 1, name: '媒体管理' })).toBeVisible({
       timeout: 10_000,
     })
@@ -80,7 +80,7 @@ test.describe('mobile viewport smoke', () => {
 
   test('Config rail and form remain reachable on narrow screens', async ({ page }) => {
     await authAndMock(page)
-    await page.goto('/admin/config')
+    await page.goto('/admin/config', { waitUntil: 'domcontentloaded' })
 
     await expect(page.getByRole('heading', { level: 1, name: '集成总线' })).toBeVisible({
       timeout: 10_000,

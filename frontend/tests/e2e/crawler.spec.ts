@@ -41,7 +41,7 @@ test.describe('admin_crawler 业务流程', () => {
       return route.fallback()
     })
 
-    await page.goto('/admin/crawler')
+    await page.goto('/admin/crawler', { waitUntil: 'domcontentloaded' })
     await expect(page.getByRole('heading', { level: 1, name: '海报墙' })).toBeVisible({
       timeout: 10_000,
     })
@@ -76,7 +76,7 @@ test.describe('admin_crawler 业务流程', () => {
       })
     })
 
-    await page.goto('/admin/crawler')
+    await page.goto('/admin/crawler', { waitUntil: 'domcontentloaded' })
     await expect(page.getByRole('heading', { level: 1, name: '海报墙' })).toBeVisible({
       timeout: 10_000,
     })
@@ -91,13 +91,13 @@ test.describe('admin_crawler 业务流程', () => {
 
   test('跳转到任务面板：URL 进入 TasksPage 渲染 hero-status + tasks-table', async ({ page }) => {
     await authAndMock(page)
-    await page.goto('/admin/crawler')
+    await page.goto('/admin/crawler', { waitUntil: 'domcontentloaded' })
     await expect(page.getByRole('heading', { level: 1, name: '海报墙' })).toBeVisible({
       timeout: 10_000,
     })
 
     // 直接通过 URL 进入任务面板
-    await page.goto('/admin/crawler/tasks')
+    await page.goto('/admin/crawler/tasks', { waitUntil: 'domcontentloaded' })
 
     // TasksPage 主结构：hero-status 区域 + tasks-table-title h2 "任务"
     await expect(page.locator('#heroStatus')).toBeVisible({ timeout: 10_000 })

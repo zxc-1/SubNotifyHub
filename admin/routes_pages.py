@@ -46,6 +46,16 @@ def _authed_handler(label: str):
     return _h
 
 
+def _password_handler(label: str):
+    async def _h(request: Request):
+        log_fetch(logger, f"📄 打开页面：{label}（SPA）")
+        if not request.session.get("admin_logged_in"):
+            return _redirect_login()
+        return render_spa_html(request)
+
+    return _h
+
+
 async def _login_page(request: Request):
     log_fetch(logger, "📄 打开页面：管理员登录页（SPA）")
     if request.session.get("admin_logged_in"):
@@ -71,20 +81,29 @@ async def _favicon():
 for _p, _lbl in (
     ("/admin", "后台首页"),
     ("/", "后台首页"),
+    ("/dashboard", "仪表盘首页"),
     ("/admin/dashboard-home", "仪表盘首页"),
 ):
     router.add_api_route(_p, _home_handler(_lbl), methods=["GET"])
 
 # SPA 入口（强制依赖 admin user，避免无 session 访问）
 for _p, _lbl in (
-    ("/admin/password", "修改密码页"),
     ("/admin/config", "统一配置页"),
+    ("/admin/rapid", "网盘秒传页"),
 ):
     router.add_api_route(_p, _authed_handler(_lbl), methods=["GET"])
+
+# 修改密码页：顶层深链接也要保留浏览器友好的未登录跳转，而不是 JSON 401。
+for _p, _lbl in (
+    ("/admin/password", "修改密码页"),
+    ("/password", "修改密码页"),
+):
+    router.add_api_route(_p, _password_handler(_lbl), methods=["GET"])
 
 # login / logout / favicon
 for _p, _f in (
     ("/admin/login", _login_page),
+    ("/login", _login_page),
     ("/admin/logout", _logout_page),
     ("/favicon.ico", _favicon),
 ):

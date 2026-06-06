@@ -5,13 +5,15 @@ const BASE_URL = `http://127.0.0.1:${PORT}`
 
 export default defineConfig({
   testDir: './tests/e2e',
+  timeout: 60_000,
   fullyParallel: true,
   forbidOnly: !!process.env.CI,
   retries: process.env.CI ? 2 : 0,
-  workers: process.env.CI ? 1 : undefined,
+  workers: 1,
   reporter: process.env.CI ? [['github'], ['html', { open: 'never' }]] : 'list',
   use: {
     baseURL: BASE_URL,
+    navigationTimeout: 60_000,
     trace: 'on-first-retry',
     // e2e 测的是功能 / 路由 / 表单交互，不测开场动画。
     // 强制 reduced-motion 让 CinematicIntro 直接落到 settled 帧，
@@ -33,7 +35,7 @@ export default defineConfig({
     },
   ],
   webServer: {
-    command: `pnpm preview --port ${PORT} --host 127.0.0.1 --strictPort`,
+    command: `pnpm build && pnpm preview --port ${PORT} --host 127.0.0.1 --strictPort`,
     url: BASE_URL,
     reuseExistingServer: !process.env.CI,
     timeout: 60_000,

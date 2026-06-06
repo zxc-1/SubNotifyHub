@@ -33,3 +33,11 @@ def test_routes_pages_declares_dashboard_home_route() -> None:
     text = _read("admin/routes_pages.py")
 
     assert "/admin/dashboard-home" in text
+
+
+@pytest.mark.contract
+def test_templates_directory_is_not_public_static_mount() -> None:
+    """Jinja templates are server-side sources, not public static assets."""
+    text = _read("bootstrap/bootstrap_app_factory.py")
+
+    assert 'app.mount("/templates"' not in text

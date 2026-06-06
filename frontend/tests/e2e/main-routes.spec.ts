@@ -13,7 +13,7 @@ for (const route of MAIN_ROUTES) {
   test.describe(`${route.name} page`, () => {
     test(`renders PageHeader when authenticated`, async ({ page }) => {
       await authAndMock(page)
-      await page.goto(route.path)
+      await page.goto(route.path, { waitUntil: 'domcontentloaded' })
 
       // 等到主标题出现说明 page 已 mount（路由 + 异步 load 收尾）
       await expect(page.getByRole('heading', { level: 1, name: route.title })).toBeVisible({
@@ -26,7 +26,7 @@ for (const route of MAIN_ROUTES) {
 test.describe('cross-route navigation', () => {
   test('TopBar nav links navigate between main routes', async ({ page }) => {
     await authAndMock(page)
-    await page.goto('/dashboard')
+    await page.goto('/dashboard', { waitUntil: 'domcontentloaded' })
 
     await expect(page.getByRole('heading', { level: 1, name: /你的.*私人.*影视库/ })).toBeVisible({
       timeout: 10_000,

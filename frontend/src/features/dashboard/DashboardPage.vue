@@ -200,7 +200,7 @@ onBeforeUnmount(() => {
                   </svg>
                   最近入库
                 </div>
-                <a class="view-all" id="recentViewAllLink" href="/admin/dedup">查看全部 →</a>
+                <RouterLink class="view-all" id="recentViewAllLink" to="/admin/dedup">查看全部 →</RouterLink>
               </div>
               <RecentList :items="recentItems" />
             </div>
