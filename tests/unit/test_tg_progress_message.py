@@ -62,3 +62,45 @@ async def test_progress_set_with_kb_does_not_cache_text_before_successful_edit(m
 
     assert len(calls) == 2
     assert progress._last_text == calls[-1]
+
+
+async def test_progress_ensure_does_not_cache_initial_text_when_send_returns_none(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def fake_send(_chat_id: int, _text: str):
+        return None
+
+    monkeypatch.setattr("tg_bot.common.progress.tg_send_message_ret", fake_send)
+
+    progress = await TgProgressMessage.ensure(
+        chat_id=1,
+        message_id=None,
+        job_id="job-1",
+        title="任务",
+        initial="启动中",
+    )
+
+    assert progress.message_id == 0
+    assert progress._last_text == ""
+
+
+async def test_tg_send_message_ret_stops_after_first_chunk_failure(monkeypatch: pytest.MonkeyPatch) -> None:
+    from tg_bot.infra import telegram_send_ops
+
+    calls: list[str] = []
+
+    monkeypatch.setattr(telegram_send_ops.core_api, "_coerce_text_and_markup", lambda text, reply_markup: (str(text), reply_markup), raising=False)
+    monkeypatch.setattr(telegram_send_ops.core_api, "_split_tg_text", lambda _text: ["chunk-1", "chunk-2"], raising=False)
+    monkeypatch.setattr(telegram_send_ops.core_api, "_tg_audit_max_len", lambda: None, raising=False)
+    monkeypatch.setattr(telegram_send_ops.core_api, "_needs_html_parse_mode", lambda _chunk: False, raising=False)
+    monkeypatch.setattr(telegram_send_ops.core_api, "_tg_audit_hash", lambda _text: "hash", raising=False)
+    monkeypatch.setattr(telegram_send_ops.core_api, "_warn_ignored_html_parse_mode", lambda: None, raising=False)
+
+    async def fake_call(_chat_id: int, _method: str, *, json_payload=None):
+        calls.append(str((json_payload or {}).get("text") or ""))
+        return None
+
+    monkeypatch.setattr(telegram_send_ops.core_api, "_tg_call_json_ordered", fake_call, raising=False)
+
+    message_id = await telegram_send_ops.tg_send_message_ret(123, "long text")
+
+    assert message_id is None
+    assert calls == ["chunk-1"]

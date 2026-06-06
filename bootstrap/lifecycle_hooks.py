@@ -373,17 +373,7 @@ async def _start_services(app: FastAPI, bag: Any) -> None:
 async def _start_dedup_scheduler(app: FastAPI, bag: Any) -> None:
     from services.dedup import get_scheduler
 
-    async def _scan_callback(*, target: str, incremental: bool) -> str:
-        from services.dedup import ScanOptions, get_media_scanner
-
-        scanner = get_media_scanner()
-        options = ScanOptions(
-            target=target,
-            incremental=incremental,
-        )
-        return await scanner.start_scan(options)
-
-    scheduler = get_scheduler(scan_callback=_scan_callback)
+    scheduler = get_scheduler()
     await scheduler.start()
 
 

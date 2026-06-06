@@ -91,13 +91,13 @@ def _default_config_from_env() -> dict[str, Any]:
         c = load_crawler_config()
         crawler_enabled = bool(getattr(c, "enabled", False))
         http_conc = int(getattr(c, "http_concurrency", 10) or 10)
-        poll_ms = int(getattr(c, "poll_interval_ms", 30000) or 30000)
-        planner_enabled = bool(getattr(c, "planner_enabled", True))
-        planner_cron = str(getattr(c, "planner_cron", "0 3 * * *") or "0 3 * * *")
+        poll_ms = int(getattr(c, "poll_interval_ms", 500) or 500)
+        planner_enabled = bool(getattr(c, "planner_enabled", False))
+        planner_cron = str(getattr(c, "planner_cron", "") or "")
         planner_run_on_start = bool(getattr(c, "planner_run_on_start", False))
         ua = str(getattr(c, "network_user_agent", "") or "")
         proxy_url = str(getattr(c, "network_proxy_url", "") or "")
-        timeout_s = int(getattr(c, "network_timeout_s", 15) or 15)
+        timeout_s = int(getattr(c, "network_timeout_s", 25) or 25)
         browser_type = _normalize_browser_type(getattr(c, "browser_type", "chromium"))
 
         web_access_enabled = bool(getattr(c, "web_access_enabled", True))
@@ -110,7 +110,7 @@ def _default_config_from_env() -> dict[str, Any]:
         circuit_cool_down_s = float(getattr(c, "circuit_cool_down_s", 60.0) or 60.0)
         circuit_cool_down_jitter_s = float(getattr(c, "circuit_cool_down_jitter_s", 30.0) or 30.0)
 
-        d115_enabled = bool(getattr(c, "deliver_115_enabled", True))
+        d115_enabled = bool(getattr(c, "deliver_115_enabled", False))
         d115_retry = int(getattr(c, "deliver_115_retry", 3) or 3)
         d115_timeout = int(getattr(c, "deliver_115_timeout_s", 30) or 30)
         d115_path = str(getattr(c, "deliver_115_save_path", "") or "")
@@ -120,6 +120,8 @@ def _default_config_from_env() -> dict[str, Any]:
         cd2_api_key = str(getattr(c, "deliver_cd2_api_key", "") or "")
         cd2_path = str(getattr(c, "deliver_cd2_save_path", "") or "")
         deliver_notify_enabled = bool(getattr(c, "deliver_notify_enabled", True))
+        deliver_notify_success = bool(getattr(c, "deliver_notify_success", deliver_notify_enabled))
+        deliver_notify_failed = bool(getattr(c, "deliver_notify_failed", deliver_notify_enabled))
     except Exception as e:
         biz.warn(
             "⚠️ 读取 crawler 配置失败：已回退到环境变量（通过 env_utils 解析）。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
@@ -128,16 +130,16 @@ def _default_config_from_env() -> dict[str, Any]:
         )
         crawler_enabled = env_bool("CRAWLER_ENABLED", True)
         http_conc = env_int("CRAWLER_HTTP_CONCURRENCY", 10, min_value=1)
-        poll_ms = env_int("CRAWLER_POLL_INTERVAL_MS", 30000, min_value=100)
-        planner_enabled = env_bool("CRAWLER_PLANNER_ENABLED", True)
-        planner_cron = env_str("CRAWLER_PLANNER_CRON", "0 3 * * *") or "0 3 * * *"
+        poll_ms = env_int("CRAWLER_JOB_POLL_INTERVAL_MS", 500, min_value=100)
+        planner_enabled = env_bool("CRAWLER_PLANNER_ENABLED", False)
+        planner_cron = env_str("CRAWLER_PLANNER_CRON", "") or ""
         planner_run_on_start = env_bool("CRAWLER_PLANNER_RUN_ON_START", False)
         ua = env_str(
             "CRAWLER_USER_AGENT",
             "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/123.0.0.0 Safari/537.36",
         )
         proxy_url = env_str("CRAWLER_PROXY_URL", "")
-        timeout_s = env_int("CRAWLER_HTTP_TIMEOUT_S", 15, min_value=3)
+        timeout_s = env_int("CRAWLER_HTTP_TIMEOUT_S", 25, min_value=3)
         browser_type = _normalize_browser_type(env_str("CRAWLER_BROWSER_TYPE", "chromium"))
 
         web_access_enabled = env_bool("CRAWLER_WEB_ACCESS_ENABLED", True)
@@ -149,7 +151,7 @@ def _default_config_from_env() -> dict[str, Any]:
         circuit_fail_threshold = env_int("CRAWLER_CIRCUIT_FAIL_THRESHOLD", 4, min_value=1)
         circuit_cool_down_s = env_float("CRAWLER_CIRCUIT_COOL_DOWN_S", 60.0, min_value=1.0)
         circuit_cool_down_jitter_s = env_float("CRAWLER_CIRCUIT_COOL_DOWN_JITTER_S", 30.0, min_value=0.0)
-        d115_enabled = env_bool("CRAWLER_DELIVER_115_ENABLED", True)
+        d115_enabled = env_bool("CRAWLER_DELIVER_115_ENABLED", False)
         d115_retry = env_int("CRAWLER_DELIVER_115_RETRY", 3, min_value=0)
         d115_timeout = env_int("CRAWLER_DELIVER_115_TIMEOUT_S", 30, min_value=5)
         d115_path = env_str("CRAWLER_SAVE_PATH_115", "") or ""
@@ -158,6 +160,8 @@ def _default_config_from_env() -> dict[str, Any]:
         cd2_api_key = env_str("CD2_API_KEY", "")
         cd2_path = env_str("CRAWLER_SAVE_PATH_CD2", "") or ""
         deliver_notify_enabled = env_bool("CRAWLER_DELIVER_NOTIFY_ENABLED", True)
+        deliver_notify_success = bool(deliver_notify_enabled)
+        deliver_notify_failed = bool(deliver_notify_enabled)
 
     return {
         "crawler": {
@@ -178,7 +182,7 @@ def _default_config_from_env() -> dict[str, Any]:
         },
         "planner": {
             "enabled": bool(planner_enabled),
-            "cron": planner_cron or "0 3 * * *",
+            "cron": planner_cron or "",
             "run_on_start": bool(planner_run_on_start),
         },
         "network": {
@@ -198,8 +202,8 @@ def _default_config_from_env() -> dict[str, Any]:
         "deliver": {
             # Global delivery result notification switch (115 + CD2)
             "notify_enabled": bool(deliver_notify_enabled),
-            "notify_success": bool(getattr(c, "deliver_notify_success", True)),
-            "notify_failed": bool(getattr(c, "deliver_notify_failed", True)),
+            "notify_success": bool(deliver_notify_success),
+            "notify_failed": bool(deliver_notify_failed),
         },
         "deliver_cd2": {
             "enabled": bool(cd2_enabled),

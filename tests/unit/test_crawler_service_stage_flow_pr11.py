@@ -89,6 +89,49 @@ async def test_service_loops_submit_wrapper_delegates(monkeypatch: pytest.Monkey
 
 
 @pytest.mark.asyncio
+async def test_submit_115_delivery_marks_missing_magnet_failed(monkeypatch: pytest.MonkeyPatch) -> None:
+    from crawler import loop_submit_flow
+
+    calls: list[dict[str, str]] = []
+
+    async def _mark_invalid(pool: object, task_id: str, *, error: str) -> None:
+        calls.append({"pool": str(pool), "task_id": task_id, "error": error})
+
+    monkeypatch.setattr(loop_submit_flow, "mark_delivery_invalid", _mark_invalid, raising=False)
+
+    await loop_submit_flow.submit_115_delivery(
+        pool="pool-1",  # type: ignore[arg-type]
+        task={"id": "task-115", "magnet": ""},
+        cfg=SimpleNamespace(),
+        fallback_path_id=None,
+        logger=SimpleNamespace(detail=lambda *_args, **_kwargs: None),
+    )
+
+    assert calls == [{"pool": "pool-1", "task_id": "task-115", "error": "missing_magnet"}]
+
+
+@pytest.mark.asyncio
+async def test_submit_cd2_delivery_marks_missing_magnet_failed(monkeypatch: pytest.MonkeyPatch) -> None:
+    from crawler import loop_submit_flow
+
+    calls: list[dict[str, str]] = []
+
+    async def _mark_invalid(pool: object, task_id: str, *, error: str) -> None:
+        calls.append({"pool": str(pool), "task_id": task_id, "error": error})
+
+    monkeypatch.setattr(loop_submit_flow, "mark_delivery_invalid", _mark_invalid, raising=False)
+
+    await loop_submit_flow.submit_cd2_delivery(
+        pool="pool-1",  # type: ignore[arg-type]
+        task={"id": "task-cd2", "magnet": ""},
+        cfg=SimpleNamespace(deliver_cd2_save_path="/downloads"),
+        logger=SimpleNamespace(detail=lambda *_args, **_kwargs: None),
+    )
+
+    assert calls == [{"pool": "pool-1", "task_id": "task-cd2", "error": "missing_magnet"}]
+
+
+@pytest.mark.asyncio
 async def test_service_loops_terminal_wrapper_delegates(monkeypatch: pytest.MonkeyPatch) -> None:
     from crawler import loop_terminal_flow, service_loops
 

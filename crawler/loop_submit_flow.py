@@ -4,7 +4,7 @@ from typing import Any
 
 from core.logging import get_biz_logger
 from core.suppress import suppress
-from crawler.queue.delivery import mark_delivery_submitted, mark_delivery_success
+from crawler.queue.delivery import mark_delivery_invalid, mark_delivery_submitted
 from integrations.cd2_bridge import submit_to_cd2
 from integrations.cd2_client import Cd2Client, Cd2Config
 from services.dedup.factory import get_cloud115_client
@@ -44,10 +44,10 @@ async def submit_115_delivery(
     magnet = str(task.get("magnet") or "").strip()
     if not magnet:
         logger.detail(
-            "ℹ️ 跳过 115 投递：该投递任务缺少磁力链接（已标记为完成，避免卡住队列）。",
+            "⚠️ 115 投递失败：该投递任务缺少磁力链接，已标记为 failed，避免把非法任务记为成功。",
             投递任务ID=str(task.get("id")),
         )
-        await mark_delivery_success(pool, str(task.get("id")))
+        await mark_delivery_invalid(pool, str(task.get("id")), error="missing_magnet")
         return
     client = get_cloud115_client()
     if client is None:
@@ -103,10 +103,10 @@ async def submit_cd2_delivery(*, pool: Any, task: dict[str, Any], cfg: Any, logg
     magnet = str(task.get("magnet") or "").strip()
     if not magnet:
         logger.detail(
-            "ℹ️ 跳过 CD2 投递：该投递任务缺少磁力链接（已标记为完成，避免卡住队列）。",
+            "⚠️ CD2 投递失败：该投递任务缺少磁力链接，已标记为 failed，避免把非法任务记为成功。",
             投递任务ID=str(task.get("id")),
         )
-        await mark_delivery_success(pool, str(task.get("id")))
+        await mark_delivery_invalid(pool, str(task.get("id")), error="missing_magnet")
         return
     save_path = str(task.get("save_path") or getattr(cfg, "deliver_cd2_save_path", "") or "")
     if not save_path.strip():

@@ -9,6 +9,7 @@ from ports.telegram import TelegramCaller
 from settings.runtime import get_settings
 from settings.timeouts import TimeoutCategory, get_timeout
 
+from ..errors import PermanentNotifyError
 from ..notifiers.base import Notifier
 from ..notifiers.registry import register
 from . import telegram_fallback_caller, telegram_send_pipeline
@@ -47,7 +48,7 @@ class TelegramNotifier(Notifier):
                 原因="缺少配置",
                 reason="missing_config",
             )
-            return False
+            raise PermanentNotifyError("Telegram notifier missing TG_BOT_TOKEN or TG_CHAT_ID")
         return True
 
     def _ensure_caller(self) -> bool:
@@ -63,7 +64,7 @@ class TelegramNotifier(Notifier):
                 原因="缺少Token",
                 reason="missing_token",
             )
-            return False
+            raise PermanentNotifyError("Telegram notifier missing TG_BOT_TOKEN")
         self._tg = telegram_fallback_caller.LocalTelegramFallbackCaller(
             token,
             timeout=get_timeout(TimeoutCategory.HTTP_LONG),

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import builtins
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
@@ -133,3 +134,20 @@ def test_dashboard_health_check_cloud115_probe_failure_returns_stable_tuple(monk
     assert err == "RuntimeError:cloud115 import failed"
     assert isinstance(latency_ms, int)
     assert latency_ms >= 0
+
+
+def test_dashboard_health_websocket_suppression_survives_suppress_import_failure(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(dashboard_health, "get_settings", lambda: _UnconfiguredSettings())
+    original_import = builtins.__import__
+
+    def _fail_suppress_import(name: str, globals=None, locals=None, fromlist=(), level: int = 0):
+        if name == "core.suppress":
+            raise RuntimeError("suppress import unavailable")
+        return original_import(name, globals, locals, fromlist, level)
+
+    monkeypatch.setattr(builtins, "__import__", _fail_suppress_import)
+
+    state = asyncio.run(dashboard_health.run_once(SimpleNamespace(state=SimpleNamespace())))
+
+    assert state["updated_at"]
+    assert set(state["services"]) == {"emby", "telegram", "cloud115", "mediahelp"}
