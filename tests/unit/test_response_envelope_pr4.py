@@ -29,6 +29,7 @@ def test_response_envelope_preserves_existing_envelope_metadata() -> None:
             "trace_id": "trace-existing",
             "partial": True,
             "degraded_components": ["dashboard_health.state"],
+            "status_code": 200,
         },
         trace_id="trace-fallback",
     )
@@ -39,6 +40,7 @@ def test_response_envelope_preserves_existing_envelope_metadata() -> None:
     assert payload["trace_id"] == "trace-existing"
     assert payload["partial"] is True
     assert payload["degraded_components"] == ["dashboard_health.state"]
+    assert "status_code" not in payload
 
 
 @pytest.mark.asyncio
