@@ -197,6 +197,25 @@ class DedupScheduler:
         self._scheduler_task: Optional[asyncio.Task] = None
         self._stop_event = asyncio.Event()
 
+    def configure_callbacks(
+        self,
+        *,
+        scan_callback: Optional[Callable[..., Any]] = None,
+        clean_callback: Optional[Callable[..., Any]] = None,
+        notify_callback: Optional[Callable[..., Any]] = None,
+    ) -> None:
+        """补注入运行时回调。
+
+        全局单例可能先被 API 以无回调模式创建，随后启动钩子才提供真实扫描回调。
+        仅补齐空位，避免后续无关调用覆盖已经注入的执行器。
+        """
+        if scan_callback is not None and self._scan_callback is None:
+            self._scan_callback = scan_callback
+        if clean_callback is not None and self._clean_callback is None:
+            self._clean_callback = clean_callback
+        if notify_callback is not None and self._notify_callback is None:
+            self._notify_callback = notify_callback
+
     async def _load_from_store(self) -> None:
         """从 ConfigStore 加载 config + status (仅首次 get_config/get_status 时调用)。
 
@@ -346,9 +365,6 @@ class DedupScheduler:
             return
 
         next_time = last_run + timedelta(hours=self._config.interval_hours)
-        if next_time <= now:
-            next_time = now + timedelta(minutes=1)
-
         self._status.next_run_time = next_time.isoformat()
 
     def _start_scheduler(self) -> None:
@@ -400,6 +416,10 @@ class DedupScheduler:
             return CronParser.matches(self._config.cron_expression, now)
 
         # 间隔模式
+        next_run = parse_iso_datetime_utc(self._status.next_run_time)
+        if next_run is not None and now < next_run:
+            return False
+
         if not self._status.last_run_time:
             return True
 
@@ -422,15 +442,21 @@ class DedupScheduler:
             biz.detail("🕐 开始执行定时扫描任务")
 
             # 执行扫描
-            if self._scan_callback:
-                task_id = await self._scan_callback(
-                    target=self._config.scan_target,
-                    incremental=self._config.use_incremental,
-                )
-                self._status.last_run_task_id = task_id
+            if self._scan_callback is None:
+                raise RuntimeError("dedup scheduler scan callback is not configured")
+
+            task_id = await self._scan_callback(
+                target=self._config.scan_target,
+                incremental=self._config.use_incremental,
+            )
+            if not task_id:
+                raise RuntimeError("dedup scheduler scan callback returned empty task_id")
+            self._status.last_run_task_id = task_id
 
             # 如果启用自动清理
-            if self._config.auto_clean and self._clean_callback:
+            if self._config.auto_clean:
+                if self._clean_callback is None:
+                    raise RuntimeError("dedup scheduler clean callback is not configured")
                 biz.detail("🧹 执行自动清理")
                 await self._clean_callback(
                     task_id=task_id,
@@ -493,6 +519,7 @@ class DedupScheduler:
         """启动调度器（如果已启用）"""
         await self._load_from_store()
         if self._config.enabled:
+            self._update_next_run_time()
             self._start_scheduler()
 
     async def stop(self) -> None:
@@ -547,6 +574,12 @@ def get_scheduler(
             clean_callback=clean_callback,
             notify_callback=notify_callback,
             config_store=config_store,
+        )
+    else:
+        _scheduler.configure_callbacks(
+            scan_callback=scan_callback,
+            clean_callback=clean_callback,
+            notify_callback=notify_callback,
         )
     return _scheduler
 

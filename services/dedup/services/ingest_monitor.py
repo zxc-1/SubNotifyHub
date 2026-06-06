@@ -120,24 +120,34 @@ class IngestMonitor:
         """首次访问监控日志 / known_files 时, 从 log_store 暖启动内存缓存。
 
         仅在 ``self._log_store`` 存在时生效; store 故障会被
-        ``suppress`` 吃掉, 让流程降级为纯内存。重复调用 idempotent。
+        ``suppress`` 记录后保留未加载状态, 让下一次访问有机会重试。
+        重复调用 idempotent。
         """
         if self._log_store is None or self._loaded_from_store:
             return
         try:
             logs = await self._log_store.list_logs(limit=1000)
-            # list_logs 返回 timestamp DESC；内存区原本是追加顺序 (oldest first)
-            self._logs = list(reversed(logs))
         except Exception as exc:
             suppress(site="services/dedup/ingest_monitor:load_logs", exc=exc, fallback=None)
+            return
+
         try:
             files = await self._log_store.list_known_files()
-            for f in files:
-                if f.media_id:
-                    self._known_files[f.media_id] = f
         except Exception as exc:
             suppress(site="services/dedup/ingest_monitor:load_known_files", exc=exc, fallback=None)
-        # 无论成功与否都标记为已加载, 避免下一次访问反复请求 store。
+            return
+
+        # 两段都成功后再一次性替换热缓存，避免部分加载失败时污染内存态。
+        # list_logs 返回 timestamp DESC；内存区原本是追加顺序 (oldest first)。
+        hydrated_logs = list(reversed(logs))
+        seen_log_ids = {log.log_id for log in hydrated_logs if log.log_id}
+        self._logs = [
+            *hydrated_logs,
+            *(log for log in self._logs if not log.log_id or log.log_id not in seen_log_ids),
+        ]
+        hydrated_files = {f.media_id: f for f in files if f.media_id}
+        hydrated_files.update(self._known_files)
+        self._known_files = hydrated_files
         self._loaded_from_store = True
 
     async def _persist_known_file(self, file: MediaFile) -> None:
