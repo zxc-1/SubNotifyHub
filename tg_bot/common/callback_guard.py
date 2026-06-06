@@ -61,6 +61,7 @@ class CallbackGuard:
         mu: asyncio.Lock = st["mu"]  # type: ignore[assignment]
         locks: Dict[str, Tuple[asyncio.Lock, float]] = st["locks"]  # type: ignore[assignment]
 
+        duplicate = False
         async with mu:
             # remove expired entries that are not locked
             for kk, (lk0, exp0) in list(locks.items()):
@@ -73,11 +74,15 @@ class CallbackGuard:
                 locks[k] = (lk, now + float(ttl_sec))
             # Already running
             if lk.locked():
-                yield False
-                return
+                duplicate = True
             # Acquire immediately under mutex to avoid race
-            await lk.acquire()
-            locks[k] = (lk, now + float(ttl_sec))
+            if not duplicate:
+                await lk.acquire()
+                locks[k] = (lk, now + float(ttl_sec))
+
+        if duplicate:
+            yield False
+            return
 
         try:
             yield True

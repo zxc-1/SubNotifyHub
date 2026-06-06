@@ -110,8 +110,6 @@ class TgProgressMessage:
             now = _now_ms()
             if throttle_ms and self._last_edit_ms and (now - int(self._last_edit_ms)) < int(throttle_ms):
                 return
-            self._last_edit_ms = now
-            self._last_text = text0
             try:
                 await tg_edit_message_clear_kb(int(self.chat_id), int(self.message_id), text0)
             except Exception:
@@ -122,6 +120,9 @@ class TgProgressMessage:
                     message_id=int(self.message_id),
                     exc_info=True,
                 )
+                return
+            self._last_edit_ms = now
+            self._last_text = text0
 
     async def set_with_kb(self, body: str, reply_markup: dict | None, *, throttle_ms: int = 900) -> None:
         """Edit progress message with keyboard (throttled)."""
@@ -134,8 +135,6 @@ class TgProgressMessage:
             now = _now_ms()
             if throttle_ms and self._last_edit_ms and (now - int(self._last_edit_ms)) < int(throttle_ms):
                 return
-            self._last_edit_ms = now
-            self._last_text = text0
             try:
                 await tg_edit_message_kb(int(self.chat_id), int(self.message_id), text0, reply_markup=reply_markup)
             except Exception:
@@ -146,6 +145,9 @@ class TgProgressMessage:
                     message_id=int(self.message_id),
                     exc_info=True,
                 )
+                return
+            self._last_edit_ms = now
+            self._last_text = text0
 
     async def step(self, idx: int, total: int, desc: str, *, ok: bool | None = None) -> None:
         mark = "✅" if ok is True else ("❌" if ok is False else "⏳")
