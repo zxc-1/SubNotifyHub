@@ -184,6 +184,18 @@ class TestAdminConfigEnvCodecProperty:
 
         assert decoded == values
 
+    @given(st.lists(st.integers(min_value=-(10**12), max_value=10**12).filter(lambda value: value != 0), max_size=10))
+    @hyp_settings(max_examples=50, deadline=None)
+    def test_codec_roundtrip_chat_id_list_fields(self, values: list[int]) -> None:
+        from services.admin_config.env_codec import AdminConfigEnvCodec
+
+        codec = AdminConfigEnvCodec()
+
+        encoded = codec.to_env_value(values, env_key="TG_BOT_ALLOWED_CHAT_IDS")
+        decoded = codec.decode_list_value(encoded, env_key="TG_BOT_ALLOWED_CHAT_IDS")
+
+        assert decoded == values
+
     @given(
         st.lists(
             st.text(

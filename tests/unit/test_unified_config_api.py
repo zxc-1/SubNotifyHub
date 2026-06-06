@@ -370,6 +370,14 @@ def test_admin_config_env_codec_int_list_only_falls_back_for_json_decode_error()
             codec.decode_list_value("[1,2]", env_key="TG_BOT_ALLOWED_USER_IDS")
 
 
+def test_admin_config_env_codec_chat_id_list_is_integer_list() -> None:
+    from services.admin_config.env_codec import AdminConfigEnvCodec
+
+    codec = AdminConfigEnvCodec()
+
+    assert codec.decode_list_value("[-100123, -42]", env_key="TG_BOT_ALLOWED_CHAT_IDS") == [-100123, -42]
+
+
 def test_admin_config_env_codec_string_list_only_falls_back_for_json_decode_error() -> None:
     import services.admin_config.env_codec as env_codec
     from services.admin_config.env_codec import AdminConfigEnvCodec

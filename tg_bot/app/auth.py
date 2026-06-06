@@ -12,9 +12,9 @@ biz = get_biz_logger(__name__)
 def _normalize_allowed_chat_ids(val: Any) -> set[int]:
     """Normalize TG_BOT_ALLOWED_CHAT_IDS into a set[int].
 
-    Accepts the same forms as _normalize_allowed_user_ids.
+    Telegram group/channel chat IDs can be negative; only zero is invalid.
     """
-    return _normalize_allowed_user_ids(val)
+    return _normalize_allowed_ids(val, allow_negative=True, label="聊天 ID")
 
 
 def _normalize_allowed_user_ids(val: Any) -> set[int]:
@@ -24,6 +24,20 @@ def _normalize_allowed_user_ids(val: Any) -> set[int]:
     - list/tuple/set of ints/strings
     - a comma/space separated string like "123,456"
     """
+    return _normalize_allowed_ids(val, allow_negative=False, label="用户 ID")
+
+
+def _chat_allowlist_configured(val: Any) -> bool:
+    if val is None:
+        return False
+    if isinstance(val, str):
+        return bool(val.strip())
+    if isinstance(val, (list, tuple, set)):
+        return any(str(x).strip() for x in val if x is not None)
+    return True
+
+
+def _normalize_allowed_ids(val: Any, *, allow_negative: bool, label: str) -> set[int]:
     if val is None:
         return set()
     items: list[Any]
@@ -40,13 +54,13 @@ def _normalize_allowed_user_ids(val: Any) -> set[int]:
     for x in items:
         try:
             xi = int(str(x).strip())
-            if xi > 0:
+            if xi > 0 or (allow_negative and xi < 0):
                 out.add(xi)
         except Exception:
             biz.detail(
-                "ℹ️ [用户ID解析]失败：无法将配置值转换为有效的用户 ID。"
+                f"ℹ️ [{label}解析]失败：无法将配置值转换为有效的{label}。"
                 "可能原因：配置值不是数字、包含非法字符、格式错误。"
-                "影响：该用户 ID 将被忽略，对应用户可能无法使用机器人",
+                f"影响：该{label}将被忽略，对应对象可能无法使用机器人",
                 原始值=str(x),
                 exc_info=True,
             )
@@ -80,8 +94,9 @@ def _is_authorized(*, user_id: int, chat_type: str, chat_id: int) -> tuple[bool,
         # and (for most callbacks) we also validate the embedded payload chat_id in the
         # handler itself. So we only enforce a chat_id allowlist when the operator
         # explicitly sets TG_BOT_ALLOWED_CHAT_IDS.
-        allowed_chats = _normalize_allowed_chat_ids(getattr(s, "TG_BOT_ALLOWED_CHAT_IDS", None))
-        if allowed_chats and int(chat_id or 0) not in allowed_chats:
+        raw_allowed_chats = getattr(s, "TG_BOT_ALLOWED_CHAT_IDS", None)
+        allowed_chats = _normalize_allowed_chat_ids(raw_allowed_chats)
+        if _chat_allowlist_configured(raw_allowed_chats) and int(chat_id or 0) not in allowed_chats:
             return (False, allowed_ids)
 
     return (True, allowed_ids)
@@ -95,5 +110,6 @@ __all__ = [
     "is_authorized",
     "normalize_allowed_user_ids",
     "_is_authorized",
+    "_normalize_allowed_chat_ids",
     "_normalize_allowed_user_ids",
 ]
