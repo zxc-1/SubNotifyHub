@@ -73,6 +73,41 @@ def test_policy_resolver_supports_multiple_stealth_backends_and_explicit_overrid
     assert rows[0]["allowed_stealth_backends"] == ["undetected_chromedriver", "cloakbrowser"]
 
 
+def test_policy_resolver_host_suffix_matches_domain_boundary(tmp_path) -> None:
+    config_path = tmp_path / "profiles.yaml"
+    config_path.write_text(
+        textwrap.dedent(
+            """
+            profiles:
+              default:
+                primary_mode: http
+                allow_stealth_fallback: true
+                timeout_ms: 15000
+                stealth_backend: undetected_chromedriver
+                allowed_stealth_backends: [undetected_chromedriver]
+              x1080x:
+                primary_mode: http
+                allow_stealth_fallback: true
+                timeout_ms: 15000
+                stealth_backend: undetected_chromedriver
+                allowed_stealth_backends: [undetected_chromedriver]
+            domain_rules:
+              - source: x1080x
+                host_suffix: agaghhh.cc
+                profile: x1080x
+                owner: crawler
+            """
+        ),
+        encoding="utf-8",
+    )
+
+    resolver = PolicyResolver(config_path=str(config_path))
+
+    assert resolver.resolve_policy(PageRequest(source="x1080x", url="https://agaghhh.cc/list", purpose="list")).name == "x1080x"
+    assert resolver.resolve_policy(PageRequest(source="x1080x", url="https://www.agaghhh.cc/list", purpose="list")).name == "x1080x"
+    assert resolver.resolve_policy(PageRequest(source="x1080x", url="https://evilagaghhh.cc/list", purpose="list")).name == "default"
+
+
 def test_policy_resolver_keeps_challenge_runtime_hints() -> None:
     resolver = PolicyResolver()
 

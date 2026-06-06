@@ -17,7 +17,7 @@ def _host_matches(cookie_domain: str, host: str) -> bool:
     tgt = str(host or "").strip().lstrip(".").lower()
     if not dom or not tgt:
         return False
-    return dom == tgt or tgt.endswith("." + dom) or dom.endswith("." + tgt)
+    return dom == tgt or tgt.endswith("." + dom)
 
 
 def _cookie_dict_from_bundle(bundle: dict[str, Any] | None, *, host: str) -> dict[str, str]:

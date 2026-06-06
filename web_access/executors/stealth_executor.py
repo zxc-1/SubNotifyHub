@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from web_access.constants import PAGE_STATE_UNKNOWN, STEALTH_MODE
+from web_access.constants import PAGE_STATE_SUCCESS, PAGE_STATE_UNKNOWN, STEALTH_MODE
 from web_access.exceptions import ExecutorFailedError
 from web_access.models import AccessPolicy, PageRequest, PageSnapshot
 from web_access.sessions import SessionContext
@@ -27,8 +27,9 @@ class StealthExecutor:
                 metadata=getattr(exc, "metadata", None),
                 error_code=getattr(exc, "error_code", None),
             ) from exc
+        page_state = str(dict(result.metadata or {}).get("page_state") or (PAGE_STATE_SUCCESS if result.transport_ok else PAGE_STATE_UNKNOWN))
         return PageSnapshot(
-            ok=False,
+            ok=bool(result.transport_ok) and page_state == PAGE_STATE_SUCCESS,
             url=request.url,
             final_url=result.final_url,
             mode=self.mode,
@@ -37,10 +38,10 @@ class StealthExecutor:
             text=result.text,
             title=result.title,
             metadata={
-                "transport_ok": result.transport_ok,
-                "stealth_backend": self.backend.name,
                 **dict(result.metadata or {}),
+                "transport_ok": bool(result.transport_ok),
+                "stealth_backend": self.backend.name,
             },
             errors=[],
-            page_state=PAGE_STATE_UNKNOWN,
+            page_state=page_state,
         )

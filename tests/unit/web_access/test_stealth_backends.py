@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import shutil
 import sys
 import types
 from pathlib import Path
@@ -7,6 +8,8 @@ from pathlib import Path
 import pytest
 
 from web_access.executors.stealth_backends import build_stealth_backend
+from web_access.executors.stealth_backends.cloak_challenge_state import CloakChallengeOwner
+from web_access.executors.stealth_backends.uc_backend import _create_proxy_extension
 from web_access.models import AccessPolicy, PageRequest
 from web_access.sessions import SessionContext
 
@@ -14,6 +17,30 @@ from web_access.sessions import SessionContext
 def test_cloak_backend_removed_from_broad_exception_baseline() -> None:
     baseline = Path("tools/baselines/broad_exception_paths.txt").read_text(encoding="utf-8").splitlines()
     assert "web_access/executors/stealth_backends/cloak_backend.py::run" not in baseline
+
+
+def test_clearance_cookie_domain_only_matches_same_host_or_subdomain() -> None:
+    assert CloakChallengeOwner.host_matches(".example.com", "example.com") is True
+    assert CloakChallengeOwner.host_matches(".example.com", "sub.example.com") is True
+    assert CloakChallengeOwner.host_matches("sub.example.com", "example.com") is False
+
+
+def test_uc_proxy_extension_escapes_proxy_credentials() -> None:
+    proxy_dir = _create_proxy_extension(
+        {
+            "url": "http://proxy.example:8080",
+            "username": 'user"; chrome.runtime.reload();//',
+            "password": "pa\\ss'word",
+        }
+    )
+    try:
+        background = (Path(proxy_dir) / "background.js").read_text(encoding="utf-8")
+    finally:
+        shutil.rmtree(proxy_dir, ignore_errors=True)
+
+    assert 'username: "user\\"; chrome.runtime.reload();//"' in background
+    assert 'password: "pa\\\\ss\\u0027word"' not in background
+    assert 'password: "pa\\\\ss\'word"' in background
 
 
 class _FakeLocator:

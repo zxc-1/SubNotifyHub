@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import pytest
 
-from web_access.asset_service import AssetService
+from web_access.asset_service import AssetService, _host_matches
 from web_access.models import AssetRequest
 
 
@@ -71,6 +71,12 @@ class _FakeGateway:
     def get_session_client(self, session_key: str, backend_name: str | None = None):  # type: ignore[no-untyped-def]
         self.session_calls.append({"session_key": session_key, "backend_name": backend_name})
         return self.session_client
+
+
+def test_asset_cookie_domain_only_matches_same_host_or_subdomain() -> None:
+    assert _host_matches(".example.com", "example.com") is True
+    assert _host_matches(".example.com", "img.example.com") is True
+    assert _host_matches("img.example.com", "example.com") is False
 
 
 @pytest.mark.asyncio

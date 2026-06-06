@@ -154,8 +154,10 @@ class PolicyResolver:
                     return False
             elif host_match != host:
                 return False
-        if host_suffix and not host.endswith(host_suffix):
-            return False
+        if host_suffix:
+            suffix = host_suffix.lstrip(".")
+            if host != suffix and not host.endswith("." + suffix):
+                return False
         if path_prefix and not path.startswith(path_prefix):
             return False
         return True
