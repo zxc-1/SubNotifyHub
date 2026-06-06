@@ -11,6 +11,7 @@ from core.env_utils import env_float
 from core.exceptions import build_degraded_context
 from core.http import get_http_client
 from core.logging import get_biz_logger_adapter
+from core.suppress import suppress
 from core.task_registry import TaskRegistry
 from ports.tg_bot_api import tg_call_json
 from settings.runtime import get_settings
@@ -252,7 +253,6 @@ async def run_once(app: Any) -> Dict[str, Any]:
 
     # 推送健康状态变化到 WebSocket
     try:
-        from core.suppress import suppress
         from core.websocket import emit, get_event_bus
         from core.websocket.channels import DASHBOARD_HEALTH
 

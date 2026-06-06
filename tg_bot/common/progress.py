@@ -81,6 +81,14 @@ class TgProgressMessage:
             # No message id; return a dummy object to keep callers running.
             return cls(int(chat_id), 0, str(job_id), str(title), _now_ms(), 0, "", asyncio.Lock())
 
+        if mid2 is None:
+            biz.fail(
+                "❌ 发送进度消息失败：Telegram 未返回有效 message_id。影响：用户看不到进度提示。建议：检查发送响应、机器人权限和网络状态。",
+                chat_id=int(chat_id),
+                reason="missing_message_id",
+            )
+            return cls(int(chat_id), 0, str(job_id), str(title), _now_ms(), 0, "", asyncio.Lock())
+
         return cls(int(chat_id), int(mid2 or 0), str(job_id), str(title), _now_ms(), _now_ms(), text0, asyncio.Lock())
 
     @staticmethod

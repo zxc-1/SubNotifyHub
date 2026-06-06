@@ -8,7 +8,7 @@ from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 
 from api.deps import get_ctx
-from api.responses import ErrorCodes, success_response
+from api.responses import ErrorCodes, error_response, success_response
 from application.errors import AppError, TemporaryError
 from application.usecases.ingest_emby_webhook import ingest_emby_webhook
 from core.exceptions.base import ValidationError as AppValidationError
@@ -245,7 +245,7 @@ async def parse_webhook_request(request: Request) -> Cd2WebhookContext | JSONRes
                 "⚠️ CD2 Webhook 已拒绝：token 校验失败，当前请求不会更新本地任务。建议检查 X-CD2-Token 或 token 参数是否与配置一致。",
                 reason="cd2_token_mismatch",
             )
-            return JSONResponse({"code": ErrorCodes.FORBIDDEN, "message": "forbidden"}, status_code=403)
+            return error_response(ErrorCodes.FORBIDDEN, "forbidden", status_code=403)
 
     try:
         payload = await request.json()
@@ -255,7 +255,15 @@ async def parse_webhook_request(request: Request) -> Cd2WebhookContext | JSONRes
             错误=type(exc).__name__,
             reason="cd2_invalid_json",
         )
-        return JSONResponse({"code": ErrorCodes.INVALID_JSON, "message": "invalid json"}, status_code=400)
+        return error_response(ErrorCodes.INVALID_JSON, "invalid json", status_code=400)
+
+    if not isinstance(payload, dict):
+        biz.warn(
+            "⚠️ CD2 Webhook 已拒绝：请求体 JSON 不是对象，无法读取任务状态字段。建议检查 CD2 回调 payload 是否为 object。",
+            payload_type=type(payload).__name__,
+            reason="cd2_payload_not_object",
+        )
+        return error_response(ErrorCodes.VALIDATION_ERROR, "json_object_required", status_code=400)
 
     task_id = str(payload.get("task_id") or payload.get("taskId") or payload.get("id") or "").strip()
     if not task_id:
@@ -264,7 +272,7 @@ async def parse_webhook_request(request: Request) -> Cd2WebhookContext | JSONRes
             "建议检查 CD2 回调 payload 是否包含 task_id/id 字段。",
             reason="cd2_task_id_missing",
         )
-        return JSONResponse({"code": ErrorCodes.VALIDATION_ERROR, "message": "task_id_required"}, status_code=400)
+        return error_response(ErrorCodes.VALIDATION_ERROR, "task_id_required", status_code=400)
 
     pool = getattr(request.app.state, "crawler_db_pool", None)
     if not pool:
@@ -273,7 +281,7 @@ async def parse_webhook_request(request: Request) -> Cd2WebhookContext | JSONRes
             "建议检查 crawler 数据库连接与启动顺序。",
             reason="crawler_db_pool_not_ready",
         )
-        return JSONResponse({"code": ErrorCodes.CONTEXT_NOT_READY, "message": "crawler_db_pool_not_ready"}, status_code=503)
+        return error_response(ErrorCodes.CONTEXT_NOT_READY, "crawler_db_pool_not_ready", status_code=503)
 
     return Cd2WebhookContext(
         request=request,
