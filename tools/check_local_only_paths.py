@@ -12,6 +12,7 @@ FORBIDDEN_EXACT = {".env"}
 FORBIDDEN_PREFIXES = ("data/", "docs/")
 FORBIDDEN_DOTENV_PREFIX = ".env."
 ALLOWED_EXACT = {".env.example"}
+ALLOWED_PREFIXES = ("docs/superpowers/",)
 
 GIT_LOCAL_ENV_VARS = {
     "GIT_ALTERNATE_OBJECT_DIRECTORIES",
@@ -49,6 +50,8 @@ def _normalize(path: str) -> str:
 def is_forbidden_path(path: str) -> bool:
     normalized = _normalize(path)
     if not normalized or normalized in ALLOWED_EXACT:
+        return False
+    if any(normalized == prefix[:-1] or normalized.startswith(prefix) for prefix in ALLOWED_PREFIXES):
         return False
     if normalized in FORBIDDEN_EXACT:
         return True

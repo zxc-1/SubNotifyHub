@@ -20,7 +20,7 @@ repos:
         types_or: [python, pyi]
       - id: compileall
         name: compileall
-        entry: env PYTHONPATH=. .venv/bin/python -m compileall -q .
+        entry: bash -c 'tmp="$(mktemp -d)"; trap "rm -rf \"$tmp\"" EXIT; PYTHONPATH=. PYTHONPYCACHEPREFIX="$tmp" .venv/bin/python -m compileall -q .'
         language: system
         pass_filenames: false
       - id: check-layering-baseline

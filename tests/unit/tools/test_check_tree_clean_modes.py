@@ -103,6 +103,22 @@ def test_release_surface_flags_tracked_cache_directory_content(tmp_path: Path) -
     assert "__pycache__/" in result.bad
 
 
+def test_release_surface_flags_tracked_root_pnpm_lock_only(tmp_path: Path) -> None:
+    repo = _make_repo(
+        tmp_path,
+        tracked_files={
+            "pnpm-lock.yaml": "root lock\n",
+            "frontend/pnpm-lock.yaml": "frontend lock\n",
+            "app.py": "print('ok')\n",
+        },
+    )
+
+    result = check_tree_clean.scan(repo, mode="release-surface")
+
+    assert "pnpm-lock.yaml" in result.bad
+    assert "frontend/pnpm-lock.yaml" not in result.bad
+
+
 def test_worktree_hygiene_flags_virtualenv_and_caches(tmp_path: Path) -> None:
     repo = _make_repo(
         tmp_path,
@@ -114,6 +130,17 @@ def test_worktree_hygiene_flags_virtualenv_and_caches(tmp_path: Path) -> None:
 
     assert ".venv/" in result.bad
     assert "__pycache__/" in result.bad
+
+
+def test_transients_mode_flags_root_pnpm_lock_but_allows_frontend_lock(tmp_path: Path) -> None:
+    repo = _make_repo(tmp_path, tracked_files={"app.py": "print('ok')\n"})
+    _write(repo / "pnpm-lock.yaml", "root lock\n")
+    _write(repo / "frontend" / "pnpm-lock.yaml", "frontend lock\n")
+
+    result = check_tree_clean.scan(repo, mode="transients")
+
+    assert "pnpm-lock.yaml" in result.bad
+    assert "frontend/pnpm-lock.yaml" not in result.bad
 
 
 def test_transients_mode_ignores_virtualenv_but_flags_caches(tmp_path: Path) -> None:

@@ -8,8 +8,8 @@
 3. 业务逻辑失败：使用 biz.warn 记录业务日志
 
 Usage:
-    python -m tools.fix_swallowed_exceptions --dry-run  # 预览更改
-    python -m tools.fix_swallowed_exceptions  # 执行更改
+    python -m tools.fix_swallowed_exceptions  # 预览更改
+    python -m tools.fix_swallowed_exceptions --apply --paths tg_bot  # 执行指定路径更改
 """
 
 from __future__ import annotations
@@ -122,13 +122,18 @@ def fix_file(file_path: Path, dry_run: bool = False) -> Tuple[int, List[str]]:
     return len(matches), changes
 
 
-def main():
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="修复项目中的 Swallowed Exception")
-    parser.add_argument("--dry-run", action="store_true", help="预览更改而不实际修改文件")
+    parser.add_argument("--apply", action="store_true", help="实际修改文件；默认只预览")
+    parser.add_argument("--dry-run", action="store_true", help="预览更改而不实际修改文件（默认行为，保留兼容）")
     parser.add_argument("--paths", nargs="+", help="指定要处理的目录或文件")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
 
     repo_root = Path(__file__).resolve().parents[1]
+    dry_run = not bool(args.apply)
+    if args.apply and not args.paths:
+        print("拒绝执行：--apply 必须同时指定 --paths，避免全仓 codemod 误写。")
+        return 2
 
     # 确定要扫描的路径
     if args.paths:
@@ -148,18 +153,21 @@ def main():
     exclude_dirs = {".venv", "venv", "__pycache__", ".git", "node_modules"}
     py_files = [f for f in py_files if not any(ex in f.parts for ex in exclude_dirs)]
 
-    print(f"{'[预览模式]' if args.dry_run else '[执行模式]'} 扫描 {len(py_files)} 个 Python 文件...")
+    print(f"{'[预览模式]' if dry_run else '[执行模式]'} 扫描 {len(py_files)} 个 Python 文件...")
     print()
 
     total_fixes = 0
     fixed_files = []
 
     for py_file in sorted(py_files):
-        count, changes = fix_file(py_file, dry_run=args.dry_run)
+        count, changes = fix_file(py_file, dry_run=dry_run)
         if count > 0:
             total_fixes += count
             fixed_files.append((py_file, count, changes))
-            rel_path = py_file.relative_to(repo_root)
+            try:
+                rel_path = py_file.relative_to(repo_root)
+            except ValueError:
+                rel_path = py_file
             print(f"✓ {rel_path}: {count} 处修复")
             for change in changes:
                 print(change)
@@ -169,12 +177,13 @@ def main():
     print(f"总计: {total_fixes} 处 Swallowed Exception")
     print(f"涉及文件: {len(fixed_files)} 个")
 
-    if args.dry_run:
+    if dry_run:
         print("\n这是预览模式。要实际执行修改，请运行:")
-        print("  python -m tools.fix_swallowed_exceptions")
+        print("  python -m tools.fix_swallowed_exceptions --apply --paths <path>")
     else:
         print("\n✅ 修复完成！")
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

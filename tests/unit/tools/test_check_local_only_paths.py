@@ -30,6 +30,7 @@ def test_path_checker_blocks_local_runtime_data_docs_and_dotenv() -> None:
         [
             "data/tg_bot.db",
             "docs/local-plan.md",
+            "docs/superpowers/plans/2026-06-06-review-fixes.md",
             ".env",
             ".env.local",
             ".env.example",

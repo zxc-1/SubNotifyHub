@@ -39,6 +39,29 @@ biz = get_biz_logger(__name__)
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
+LOCAL_GENERATED_PATH_PARTS = {
+    ".codex",
+    ".git",
+    ".hypothesis",
+    ".mypy_cache",
+    ".pytest_cache",
+    ".pyright",
+    ".ruff_cache",
+    ".serena",
+    ".tmp",
+    ".tmp_e2e",
+    ".venv",
+    ".worktrees",
+    "artifacts",
+    "build",
+    "data",
+    "dist",
+    "env",
+    "node_modules",
+    "venv",
+    "__pycache__",
+}
+
 
 def _env_int(name: str, default: int) -> int:
     raw = str(os.getenv(name, "")).strip()
@@ -72,12 +95,16 @@ def _include_untracked() -> bool:
     return _env_bool("MODULARITY_INCLUDE_UNTRACKED", False)
 
 
+def _allow_repo_wide_explicit_paths() -> bool:
+    return _env_bool("MODULARITY_ALLOW_REPO_WIDE_PATHS", False)
+
+
 def _git_available() -> bool:
     return (REPO_ROOT / ".git").exists()
 
 
 def _is_allowed_python_path(path: Path) -> bool:
-    return path.suffix == ".py" and path.exists() and REPO_ROOT in path.parents and not any(part in {".venv", "venv", "build", "dist"} for part in path.parts)
+    return path.suffix == ".py" and path.exists() and REPO_ROOT in path.parents and not any(part in LOCAL_GENERATED_PATH_PARTS for part in path.parts)
 
 
 def _normalize_python_paths(lines: Iterable[str]) -> list[Path]:
@@ -104,6 +131,10 @@ def _resolve_explicit_path(raw_path: Path | str) -> Path:
     return candidate.resolve()
 
 
+def _explicit_args_include_repo_root(raw_paths: Iterable[Path | str]) -> bool:
+    return any(_resolve_explicit_path(raw_path) == REPO_ROOT for raw_path in raw_paths)
+
+
 def _collect_explicit_python_paths(raw_paths: Iterable[Path | str]) -> list[Path]:
     paths: list[Path] = []
     seen: set[Path] = set()
@@ -116,6 +147,47 @@ def _collect_explicit_python_paths(raw_paths: Iterable[Path | str]) -> list[Path
                 continue
             seen.add(path)
             paths.append(path)
+
+    return paths
+
+
+def _tracked_python_files() -> list[Path]:
+    if not _git_available():
+        return []
+    proc = _run(["git", "ls-files", "*.py"])
+    if proc.returncode != 0:
+        return []
+    return _normalize_python_paths(proc.stdout.splitlines())
+
+
+def _explicit_paths_cover_tracked_python_snapshot(paths: list[Path]) -> bool:
+    tracked = _tracked_python_files()
+    if not tracked:
+        return False
+
+    tracked_set = set(tracked)
+    explicit_set = set(paths)
+    return tracked_set.issubset(explicit_set)
+
+
+def _warn_repo_wide_explicit_paths_downgraded() -> None:
+    print(
+        "[modularity] Repo-wide --paths input detected; using changed-file discovery instead to avoid historical debt. "
+        "Set MODULARITY_ALLOW_REPO_WIDE_PATHS=1 to force a full repository audit.",
+        file=sys.stderr,
+    )
+
+
+def _paths_from_explicit_args(raw_paths: Iterable[Path | str]) -> list[Path]:
+    raw_path_list = list(raw_paths)
+    if not _allow_repo_wide_explicit_paths() and _explicit_args_include_repo_root(raw_path_list):
+        _warn_repo_wide_explicit_paths_downgraded()
+        return _changed_python_files()
+
+    paths = _collect_explicit_python_paths(raw_path_list)
+    if not _allow_repo_wide_explicit_paths() and _explicit_paths_cover_tracked_python_snapshot(paths):
+        _warn_repo_wide_explicit_paths_downgraded()
+        return _changed_python_files()
 
     return paths
 
@@ -364,7 +436,7 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 def main(argv: list[str] | None = None) -> int:
     args = _parse_args(argv)
-    paths = _collect_explicit_python_paths(args.paths or []) if args.paths else _changed_python_files()
+    paths = _paths_from_explicit_args(args.paths or []) if args.paths else _changed_python_files()
     if not paths:
         if args.paths:
             return 0

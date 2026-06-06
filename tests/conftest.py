@@ -216,12 +216,9 @@ def _isolate_state(request):
     monkeypatch.setenv("ADMIN_PASSWORD_FILE", str(tmp_path / "admin_password.txt"))
 
     # Ensure settings singleton picks up the patched env.
-    try:
-        from settings.runtime import reload_settings
+    from settings.runtime import reload_settings
 
-        reload_settings()
-    except (ImportError, AttributeError, RuntimeError):
-        logger.debug("测试环境配置重载失败（已忽略） - 使用默认配置")
+    reload_settings()
 
     yield
 

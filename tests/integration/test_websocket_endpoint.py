@@ -14,6 +14,7 @@ from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
 from core.bootstrap import create_app
+from core.websocket.manager import get_connection_manager
 
 
 def _login(client: TestClient) -> None:
@@ -37,6 +38,12 @@ def _read_init_password() -> str:
     if init_file and init_file.exists():
         return init_file.read_text(encoding="utf-8").strip()
     raise RuntimeError("无法获取初始管理员密码")
+
+
+def _channel_subscriptions_snapshot() -> dict[str, list[str]]:
+    """Return a deterministic snapshot from the app event-loop thread."""
+    manager = get_connection_manager()
+    return {channel: sorted(conn_ids) for channel, conn_ids in manager._channels.items()}
 
 
 @pytest.mark.no_state_isolation
@@ -64,15 +71,12 @@ def test_ws_subscribe_and_receive_emitted_event(tmp_path, monkeypatch) -> None:
 
         with client.websocket_connect("/ws") as ws:
             ws.send_json({"type": "subscribe", "channel": "rapid.tasks"})
+            assert "rapid.tasks" in client.portal.call(_channel_subscriptions_snapshot)
 
             # 在 app 事件循环内 emit（跨线程安全：portal.call 调度到 app loop）
             def _emit() -> None:
                 get_event_bus().emit("rapid.tasks", "task.updated", {"task": {"task_id": "t1"}})
 
-            # 给订阅消息一点时间被服务端处理，再 emit
-            import time
-
-            time.sleep(0.2)
             client.portal.call(_emit)
 
             # 读到目标事件（可能先收到 ping 心跳，循环跳过）
@@ -105,9 +109,6 @@ def test_ws_rejects_non_whitelisted_channel(tmp_path, monkeypatch) -> None:
             ws.send_json({"type": "subscribe", "channel": "malicious.channel"})
 
             # 循环读取消息，跳过 ping，查找错误响应
-            import time
-
-            time.sleep(0.1)
             error_found = False
             for _ in range(10):
                 msg = ws.receive_json()
@@ -147,16 +148,12 @@ def test_ws_accepts_whitelisted_channels(tmp_path, monkeypatch) -> None:
         with client.websocket_connect("/ws") as ws:
             for channel in whitelisted_channels:
                 ws.send_json({"type": "subscribe", "channel": channel})
-                # 给订阅消息时间处理
-                import time
+                snapshot = client.portal.call(_channel_subscriptions_snapshot)
+                assert channel in snapshot
 
-                time.sleep(0.05)
-
-            # 如果没有错误，连接应该仍然活跃
-            ws.send_json({"type": "ping"})
-            msg = ws.receive_json()
-            # 应该收到 pong 或其他正常消息（不是错误）
-            assert msg.get("type") != "error"
+            snapshot = client.portal.call(_channel_subscriptions_snapshot)
+            for channel in whitelisted_channels:
+                assert channel in snapshot
 
 
 @pytest.mark.no_state_isolation
