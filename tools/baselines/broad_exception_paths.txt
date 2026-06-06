@@ -217,9 +217,11 @@ services/hotlist/usecases.py::list_subscriptions
 services/hotlist/usecases.py::patch_subscription
 services/mediahelp/usecases.py::login
 services/mediahelp/usecases.py::test
+services/netdisk_rapid/batch_coordinator.py::_run
 services/netdisk_rapid/runtime_factory.py::_get_factory_logger
 services/netdisk_rapid/runtime_factory.py::_on_task_change
 services/netdisk_rapid/runtime_factory.py::_wire_realtime_push
+services/netdisk_rapid/worker.py::_process
 services/pages/dashboard/assemblers.py::build_weekly_from_recent_items
 services/pages/dashboard/providers_emby.py::load_emby_recent_added
 services/pages/dashboard/providers_health.py::get_service_health

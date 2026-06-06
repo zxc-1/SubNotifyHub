@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import asyncio
+
 import pytest
 
 from services.netdisk_rapid.batch_coordinator import BatchExpansionWorker
@@ -147,3 +149,26 @@ async def test_batch_expansion_worker_runs_submitted_directory_in_background() -
     assert batch.expansion_status is BatchExpansionStatus.COMPLETED
     assert [item.source_path for item in items] == ["/movies/a.mkv", "/movies/sub", "/movies/b.mkv"]
     assert worker.enqueued
+
+
+async def test_batch_expansion_worker_continues_after_unhandled_exception() -> None:
+    seen: list[str] = []
+
+    class TransportFailure(Exception):
+        pass
+
+    class Coordinator:
+        async def start(self, batch_id: str) -> None:
+            if batch_id == "batch-1":
+                raise TransportFailure("openlist transport failed")
+            seen.append(batch_id)
+
+    batch_worker = BatchExpansionWorker(coordinator=Coordinator())
+    await batch_worker.start()
+    await batch_worker.enqueue_batch("batch-1")
+    await batch_worker.enqueue_batch("batch-2")
+    await asyncio.wait_for(batch_worker.join(), timeout=1)
+    await batch_worker.drain_or_cancel()
+
+    assert seen == ["batch-2"]
+    assert "batch-1" in batch_worker.last_errors

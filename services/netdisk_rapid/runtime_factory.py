@@ -210,6 +210,8 @@ class NetdiskRapidRuntimeFactory:
         if runtime is None:
             return
         await runtime.shutdown()
+        self._runtime = None
+        app.state.netdisk_rapid = None
 
 
 def _has_any_runtime_transport(settings: Any, config) -> bool:

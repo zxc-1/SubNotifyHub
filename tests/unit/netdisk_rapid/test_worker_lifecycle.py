@@ -47,3 +47,45 @@ async def test_worker_cancel_token_is_visible_to_context():
     await worker.drain_or_cancel()
 
     assert seen == [True]
+
+
+async def test_worker_clear_cancel_removes_stale_retry_token():
+    seen = []
+
+    class Usecase:
+        async def run_task(self, task_id: str, context):
+            seen.append(context.cancel_requested())
+
+    worker = NetdiskRapidWorker(usecase=Usecase())
+    worker.request_cancel("task-1")
+    worker.clear_cancel("task-1")
+    await worker.start()
+    await worker.enqueue_task("task-1")
+    await asyncio.wait_for(worker.join(), timeout=1)
+    await worker.drain_or_cancel()
+
+    assert seen == [False]
+
+
+async def test_worker_continues_after_unhandled_task_exception():
+    seen = []
+
+    class TransportFailure(Exception):
+        pass
+
+    class Usecase:
+        async def run_task(self, task_id: str, context):
+            del context
+            if task_id == "task-1":
+                raise TransportFailure("temporary transport failure")
+            seen.append(task_id)
+
+    worker = NetdiskRapidWorker(usecase=Usecase())
+    await worker.start()
+    await worker.enqueue_task("task-1")
+    await worker.enqueue_task("task-2")
+    await asyncio.wait_for(worker.join(), timeout=1)
+    await worker.drain_or_cancel()
+
+    assert seen == ["task-2"]
+    assert "task-1" in worker.last_errors
