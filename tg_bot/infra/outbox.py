@@ -94,6 +94,7 @@ class TgOutbox:
 
         st = self._state()
 
+        bypass_queue_full = False
         async with st.lock:
             q = st.queues.get(cid)
             if q is None:
@@ -101,7 +102,6 @@ class TgOutbox:
                 st.queues[cid] = q
             # Enqueue (bounded); on overflow, bypass outbox (best-effort).
             if q.full():
-                metrics.inc("tg_outbox_dropped", labels={"reason": "queue_full"})
                 metrics.inc("tg_outbox_bypass", labels={"reason": "queue_full"})
                 # Do NOT raise: keep bot responsive. Ordering is not guaranteed in bypass mode.
                 try:
@@ -117,12 +117,16 @@ class TgOutbox:
                         错误=str(e),
                     )
                     pass
-                return await fn()
-            q.put_nowait(job)
-            st.last_active[cid] = time.time()
+                bypass_queue_full = True
+            else:
+                q.put_nowait(job)
+                st.last_active[cid] = time.time()
 
-            if cid not in st.workers or st.workers[cid].done():
-                st.workers[cid] = create_task_logged(self._worker_loop(cid, st), name=f"tg_outbox_worker:{cid}", log=biz)
+                if cid not in st.workers or st.workers[cid].done():
+                    st.workers[cid] = create_task_logged(self._worker_loop(cid, st), name=f"tg_outbox_worker:{cid}", log=biz)
+
+        if bypass_queue_full:
+            return await fn()
 
         return await fut
 
