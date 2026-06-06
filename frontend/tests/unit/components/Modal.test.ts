@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach } from 'vitest'
 import { mount } from '@vue/test-utils'
+import { nextTick } from 'vue'
 import Modal from '@/components/Modal.vue'
 
 describe('Modal', () => {
@@ -66,5 +67,40 @@ describe('Modal', () => {
       attachTo: document.body,
     })
     expect(document.querySelector('.modal-footer .footer-btn')?.textContent).toBe('OK')
+  })
+
+  it('focuses dialog, labels it by title, and restores previous focus', async () => {
+    const trigger = document.createElement('button')
+    trigger.textContent = 'open'
+    document.body.appendChild(trigger)
+    trigger.focus()
+
+    const wrapper = mount(Modal, {
+      props: { open: true, title: 'Demo' },
+      attachTo: document.body,
+    })
+    await nextTick()
+
+    const dialog = document.querySelector('.modal') as HTMLElement
+    const title = document.querySelector('.modal h3') as HTMLElement
+    expect(document.activeElement).toBe(dialog)
+    expect(dialog.getAttribute('aria-labelledby')).toBe(title.id)
+
+    await wrapper.setProps({ open: false })
+    await nextTick()
+    expect(document.activeElement).toBe(trigger)
+  })
+
+  it('pressing Escape emits close when dismissible', async () => {
+    const wrapper = mount(Modal, {
+      props: { open: true, title: 'Demo' },
+      attachTo: document.body,
+    })
+    await nextTick()
+
+    const dialog = document.querySelector('.modal') as HTMLElement
+    dialog.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+
+    expect(wrapper.emitted('close')).toBeTruthy()
   })
 })

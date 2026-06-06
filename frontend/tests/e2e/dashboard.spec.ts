@@ -4,7 +4,7 @@ import { authAndMock } from './helpers'
 test.describe('admin_dashboard 业务流程', () => {
   test('卡片加载：4 个核心 section 都正常渲染', async ({ page }) => {
     await authAndMock(page)
-    await page.goto('/dashboard')
+    await page.goto('/dashboard', { waitUntil: 'domcontentloaded' })
 
     await expect(page.getByRole('heading', { level: 1, name: /你的.*私人.*影视库/ })).toBeVisible({
       timeout: 10_000,
@@ -20,7 +20,7 @@ test.describe('admin_dashboard 业务流程', () => {
 
   test('卡片内容反映 mock 数据：近况统计渲染 mock 提供的具体数值', async ({ page }) => {
     await authAndMock(page)
-    await page.goto('/dashboard')
+    await page.goto('/dashboard', { waitUntil: 'domcontentloaded' })
 
     await expect(page.getByRole('heading', { level: 1, name: /你的.*私人.*影视库/ })).toBeVisible({
       timeout: 10_000,
@@ -39,7 +39,7 @@ test.describe('admin_dashboard 业务流程', () => {
       if (req.url().includes('/dashboard/services')) servicesCount++
     })
 
-    await page.goto('/dashboard')
+    await page.goto('/dashboard', { waitUntil: 'domcontentloaded' })
     await expect(page.getByRole('heading', { level: 1, name: /你的.*私人.*影视库/ })).toBeVisible({
       timeout: 10_000,
     })

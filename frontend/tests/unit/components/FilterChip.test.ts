@@ -31,6 +31,10 @@ describe('FilterChip', () => {
     expect(wrapper.find('.popover').exists()).toBe(false)
     await wrapper.find('.chip-btn').trigger('click')
     expect(wrapper.find('.popover').exists()).toBe(true)
+    expect(wrapper.find('.chip-btn').attributes('aria-expanded')).toBe('true')
+    expect(wrapper.find('.chip-btn').attributes('aria-controls')).toBe(
+      wrapper.find('.popover').attributes('id'),
+    )
     const items = wrapper.findAll('.popover-item')
     expect(items.map((i) => i.text())).toEqual(['全部', '正常', '失败'])
   })
@@ -54,5 +58,26 @@ describe('FilterChip', () => {
     const active = wrapper.find('.popover-item.active')
     expect(active.text()).toBe('正常')
     expect(active.attributes('aria-selected')).toBe('true')
+  })
+
+  it('supports keyboard open, arrow navigation, selection, and Escape close', async () => {
+    const wrapper = mount(FilterChip, {
+      props: { label: '状态', modelValue: 'ok', options },
+      attachTo: document.body,
+    })
+    const button = wrapper.find<HTMLButtonElement>('.chip-btn')
+
+    await button.trigger('keydown', { key: 'ArrowDown' })
+    expect(wrapper.find('.popover').exists()).toBe(true)
+
+    await wrapper.find('.popover').trigger('keydown', { key: 'ArrowDown' })
+    await wrapper.find('.popover').trigger('keydown', { key: 'Enter' })
+    expect(wrapper.emitted('update:modelValue')?.[0]).toEqual(['err'])
+    expect(wrapper.find('.popover').exists()).toBe(false)
+
+    await button.trigger('keydown', { key: 'ArrowDown' })
+    expect(wrapper.find('.popover').exists()).toBe(true)
+    await wrapper.find('.popover').trigger('keydown', { key: 'Escape' })
+    expect(wrapper.find('.popover').exists()).toBe(false)
   })
 })

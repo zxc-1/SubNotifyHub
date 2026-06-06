@@ -33,7 +33,7 @@ test.describe('Login flow', () => {
       })
     })
 
-    await page.goto('/login')
+    await page.goto('/login', { waitUntil: 'domcontentloaded' })
     await page.getByPlaceholder('用户名').fill('admin')
     await page.getByPlaceholder('密码', { exact: true }).fill('admin')
     await page.getByRole('button', { name: '进入控制台' }).click()
@@ -52,7 +52,7 @@ test.describe('Login flow', () => {
       })
     })
 
-    await page.goto('/login')
+    await page.goto('/login', { waitUntil: 'domcontentloaded' })
     await page.getByPlaceholder('用户名').fill('admin')
     await page.getByPlaceholder('密码', { exact: true }).fill('admin')
     await page.getByRole('button', { name: '进入控制台' }).click()
@@ -69,7 +69,7 @@ test.describe('Login flow', () => {
       })
     })
 
-    await page.goto('/login')
+    await page.goto('/login', { waitUntil: 'domcontentloaded' })
     await page.getByPlaceholder('用户名').fill('admin')
     await page.getByPlaceholder('密码', { exact: true }).fill('wrong')
     await page.getByRole('button', { name: '进入控制台' }).click()

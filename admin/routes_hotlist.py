@@ -28,12 +28,15 @@ logger = _routes_base.logger
 _uc = HotlistUsecase()
 
 
-@router.get("/admin/hotlist", response_class=HTMLResponse)
 def admin_hotlist_page(request: Request, user: str = Depends(get_admin_user)):
     """订阅热榜入口 — Vue Router 接管渲染 MySubsPage / BuiltinsPage / DefaultsPage."""
     from ._spa_html import render_spa_html
 
     return render_spa_html(request)
+
+
+for _path in ("/admin/hotlist", "/admin/hotlist/builtins", "/admin/hotlist/defaults"):
+    router.add_api_route(_path, admin_hotlist_page, methods=["GET"], response_class=HTMLResponse)
 
 
 @router.get("/admin/api/hotlist/list", response_class=JSONResponse)

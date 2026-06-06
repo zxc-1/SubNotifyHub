@@ -21,6 +21,23 @@ export interface RequestOptions {
   timeoutMs?: number
 }
 
+export interface ApiEnvelopeError {
+  code?: string
+  message?: string
+  details?: unknown
+}
+
+export interface ApiEnvelope<T = unknown> {
+  success: boolean
+  data?: T
+  error?: ApiEnvelopeError | null
+  timestamp?: string
+  trace_id?: string
+  partial?: boolean
+  degraded_components?: string[]
+  [key: string]: unknown
+}
+
 function joinUrl(base: string, path: string): string {
   if (/^https?:\/\//i.test(path)) return path
   if (!base) return path
@@ -78,6 +95,22 @@ export class ApiClient {
     return data
   }
 
+  async getEnvelope<T = unknown>(
+    path: string,
+    params?: Record<string, unknown>,
+    opts: RequestOptions = {},
+  ): Promise<ApiEnvelope<T>> {
+    const url = appendQuery(joinUrl(this.base, path), params)
+    const key = cacheKey('GET_ENVELOPE', url)
+    if (opts.cacheMs && !opts.noCache) {
+      const hit = cacheGet<ApiEnvelope<T>>(key)
+      if (hit !== undefined) return hit
+    }
+    const envelope = normalizeEnvelope<T>(await this.requestRaw('GET', url, undefined, opts))
+    if (opts.cacheMs) cacheSet(key, envelope, opts.cacheMs)
+    return envelope
+  }
+
   post<T = unknown>(path: string, body?: unknown, opts?: RequestOptions): Promise<T> {
     return this.request<T>('POST', joinUrl(this.base, path), body, opts)
   }
@@ -109,6 +142,15 @@ export class ApiClient {
     body: unknown,
     opts: RequestOptions = {},
   ): Promise<T> {
+    return unwrapEnvelope<T>(await this.requestRaw(method, url, body, opts))
+  }
+
+  private async requestRaw(
+    method: string,
+    url: string,
+    body: unknown,
+    opts: RequestOptions = {},
+  ): Promise<unknown> {
     const headers = new Headers(this.opts.headers?.() ?? {})
     if (opts.headers) new Headers(opts.headers).forEach((v, k) => headers.set(k, v))
 
@@ -161,29 +203,42 @@ export class ApiClient {
       throw apiErr
     }
 
-    if (res.status === 204) return undefined as T
+    if (res.status === 204) return undefined
     const ct = res.headers.get('content-type') ?? ''
     if (ct.includes('application/json')) {
-      const json = await res.json()
-      return unwrapEnvelope<T>(json)
+      return await res.json()
     }
-    return (await res.text()) as unknown as T
+    return await res.text()
   }
 }
 
+function isEnvelope(raw: unknown): raw is ApiEnvelope<unknown> {
+  return (
+    typeof raw === 'object' &&
+    raw !== null &&
+    'success' in raw &&
+    typeof (raw as { success: unknown }).success === 'boolean'
+  )
+}
+
 function unwrapEnvelope<T>(raw: unknown): T {
-  if (
-    typeof raw !== 'object' ||
-    raw === null ||
-    !('success' in raw) ||
-    typeof (raw as { success: unknown }).success !== 'boolean'
-  ) {
+  if (!isEnvelope(raw)) {
     return raw as T
   }
-  const envelope = raw as { success: boolean; data?: unknown; error?: { code?: string; message?: string; details?: unknown } }
-  if (envelope.success) return envelope.data as T
-  const err = envelope.error
+  if (raw.success) return raw.data as T
+  const err = raw.error
   throw new ApiError(err?.message ?? '操作失败', 400, err?.code, err?.details)
+}
+
+function normalizeEnvelope<T>(raw: unknown): ApiEnvelope<T> {
+  if (!isEnvelope(raw)) {
+    return { success: true, data: raw as T, error: null }
+  }
+  if (!raw.success) {
+    const err = raw.error
+    throw new ApiError(err?.message ?? '操作失败', 400, err?.code, err?.details)
+  }
+  return raw as ApiEnvelope<T>
 }
 
 export { ApiError, AbortError, NetworkError, TimeoutError } from './errors'

@@ -127,6 +127,28 @@ describe('ApiClient', () => {
     expect(fetchMock).toHaveBeenCalledTimes(2)
   })
 
+  it('getEnvelope 保留 envelope 元数据供 dashboard 消费', async () => {
+    fetchMock.mockResolvedValueOnce(
+      jsonResponse({
+        success: true,
+        data: { media_total: 7 },
+        timestamp: '2026-06-06T00:00:00Z',
+        trace_id: 'trace-dashboard',
+        partial: true,
+        degraded_components: ['dashboard_health.state'],
+      }),
+    )
+    const api = new ApiClient()
+
+    const envelope = await api.getEnvelope<{ media_total: number }>('/dashboard/stats')
+
+    expect(envelope.data?.media_total).toBe(7)
+    expect(envelope.timestamp).toBe('2026-06-06T00:00:00Z')
+    expect(envelope.trace_id).toBe('trace-dashboard')
+    expect(envelope.partial).toBe(true)
+    expect(envelope.degraded_components).toEqual(['dashboard_health.state'])
+  })
+
 
   it('success=false envelope 抛 ApiError 并保留 details payload', async () => {
     fetchMock.mockResolvedValueOnce(

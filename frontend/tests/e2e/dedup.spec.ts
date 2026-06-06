@@ -21,7 +21,7 @@ test.describe('admin_dedup 业务流程', () => {
       return route.fallback()
     })
 
-    await page.goto('/admin/dedup')
+    await page.goto('/admin/dedup', { waitUntil: 'domcontentloaded' })
     await expect(page.getByRole('heading', { level: 1, name: '媒体管理' })).toBeVisible({
       timeout: 10_000,
     })
@@ -47,7 +47,7 @@ test.describe('admin_dedup 业务流程', () => {
       else if (u.includes('/dedup/monitor/logs')) counts.logs++
     })
 
-    await page.goto('/admin/dedup/monitor')
+    await page.goto('/admin/dedup/monitor', { waitUntil: 'domcontentloaded' })
     await expect(page.getByRole('heading', { level: 1, name: '媒体管理' })).toBeVisible({
       timeout: 10_000,
     })
@@ -79,7 +79,7 @@ test.describe('admin_dedup 业务流程', () => {
       return route.fallback()
     })
 
-    await page.goto('/admin/dedup/settings')
+    await page.goto('/admin/dedup/settings', { waitUntil: 'domcontentloaded' })
     await expect(page.getByRole('heading', { level: 1, name: '媒体管理' })).toBeVisible({
       timeout: 10_000,
     })
