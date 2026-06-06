@@ -43,6 +43,7 @@ DEFAULT_PUBLIC_CONFIG_FIELDS: dict[str, tuple[str, ...]] = {
         "inbound_enabled",
         "outbox_enabled",
         "allowed_user_ids",
+        "allowed_chat_ids",
         "webhook_secret",
     ),
     "cloud115": (

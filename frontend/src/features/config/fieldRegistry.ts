@@ -59,6 +59,7 @@ export const FIELD_REGISTRY: Record<string, FieldMeta> = {
   telegram_inbound_enabled: { group: 'telegram', field: 'inbound_enabled', service: 'telegram', type: 'checkbox' },
   telegram_outbox_enabled: { group: 'telegram', field: 'outbox_enabled', service: 'telegram', type: 'checkbox' },
   telegram_allowed_user_ids: { group: 'telegram', field: 'allowed_user_ids', service: 'telegram', type: 'list' },
+  telegram_allowed_chat_ids: { group: 'telegram', field: 'allowed_chat_ids', service: 'telegram', type: 'list' },
   telegram_webhook_secret: { group: 'telegram', field: 'webhook_secret', service: 'telegram', type: 'string', sensitive: true },
 
   // ===== Cloud115 =====

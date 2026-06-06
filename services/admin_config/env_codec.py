@@ -7,7 +7,7 @@ from core.secret_mask import mask_sensitive
 from services.admin_config.field_registry import FIELD_REGISTRY, AdminConfigField
 from services.admin_config.schema import DEFAULT_PUBLIC_CONFIG_FIELDS
 
-_INT_LIST_ENV_KEYS = frozenset({"TG_BOT_ALLOWED_USER_IDS"})
+_INT_LIST_ENV_KEYS = frozenset({"TG_BOT_ALLOWED_USER_IDS", "TG_BOT_ALLOWED_CHAT_IDS"})
 _COMPLEX_LIST_ENV_KEYS = frozenset({"HDHIVE_ACCOUNTS"})
 
 

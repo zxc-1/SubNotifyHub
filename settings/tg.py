@@ -14,6 +14,16 @@ from .parsers import parse_env_int_list, parse_env_str_list
 biz = get_biz_logger(__name__)
 
 
+def _configured_list_value(v: Any) -> bool:
+    if v is None:
+        return False
+    if isinstance(v, str):
+        return bool(v.strip())
+    if isinstance(v, (list, tuple, set)):
+        return any(str(item).strip() for item in v if item is not None)
+    return True
+
+
 @dataclass(frozen=True)
 class TelegramSettingsView:
     BOT_TOKEN: Optional[str]
@@ -57,6 +67,7 @@ class TgSettings:
     TG_BOT_INBOUND_ENABLED: bool = True
     TG_BOT_WEBHOOK_SECRET: Optional[str] = None
     TG_BOT_ALLOWED_USER_IDS: List[int] = Field(default_factory=list)
+    TG_BOT_ALLOWED_CHAT_IDS: List[int] = Field(default_factory=list)
     TG_BOT_MODE: str = "polling"
     TG_BOT_POLL_TIMEOUT: int = Field(default=25, ge=5, le=60)
     TG_BOT_POLL_OFFSET_PATH: str = "/data/tg_bot_offset.json"
@@ -121,12 +132,16 @@ class TgSettings:
             raise ValidationError("TG_PARSE_MODE 仅支持 markdown / markdownv2 / html")
         return mapping[raw]
 
-    @field_validator("TG_BOT_ALLOWED_USER_IDS", mode="before")
+    @field_validator("TG_BOT_ALLOWED_USER_IDS", "TG_BOT_ALLOWED_CHAT_IDS", mode="before")
     @classmethod
-    def _parse_allowed_user_ids(cls, v: Any, info):
+    def _parse_allowed_ids(cls, v: Any, info):
         # Canonical: JSON array (e.g. [123,456]).
         # UI/API should normalize user input; settings layer is strict.
-        return parse_env_int_list(v, field=str(getattr(info, "field_name", "") or ""))
+        field = str(getattr(info, "field_name", "") or "")
+        parsed = parse_env_int_list(v, field=field)
+        if field == "TG_BOT_ALLOWED_CHAT_IDS" and _configured_list_value(v) and not parsed:
+            return [0]
+        return parsed
 
     @field_validator("TG_BOT_FEATURES", "TG_BOT_FEATURES_EXTRA", "TG_BOT_FEATURES_DISABLED", mode="before")
     @classmethod
