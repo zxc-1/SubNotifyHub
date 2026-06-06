@@ -183,13 +183,13 @@ class MediaHelpAuthState:
     # token helpers
     # ------------------------------------------------------------------
 
-    def set_token(self, token: str) -> None:
+    def set_token(self, token: str, *, persist: bool = True) -> None:
         with self._lock:
             t = _normalize_bearer(str(token or ""))
             self.token = t or None
             self.token_time = time.time() if self.token else 0.0
             # persist to disk for fast restart (best-effort)
-            if self.token:
+            if self.token and persist:
                 self._save_token_to_disk_locked()
 
     def have_token(self, *, strict_ttl: bool = True) -> bool:

@@ -7,7 +7,7 @@ from typing import Any, Dict
 from core.logging import get_biz_logger
 
 from .models import ForwardSubscribePayload
-from .notify_ctx import set_notify_ctx
+from .notify_ctx import reset_notify_ctx, set_notify_ctx
 from .subscription_workflow import build_default_subscription_workflow
 from .subscriptions_core import SUB_CACHE, mh_delete_subscription, mh_update_subscription_seasons, refresh_sub_cache
 
@@ -69,9 +69,12 @@ async def _create_mediahelp_sub_task_impl(
         year=getattr(p, "year", None),
         season=getattr(p, "season", None),
     )
-    set_notify_ctx({k: v for k, v in _build_notify_context(p).items() if v is not None and str(v).strip()})
-    workflow = build_default_subscription_workflow()
-    return await workflow.ensure_subscription(p)
+    token = set_notify_ctx({k: v for k, v in _build_notify_context(p).items() if v is not None and str(v).strip()})
+    try:
+        workflow = build_default_subscription_workflow()
+        return await workflow.ensure_subscription(p)
+    finally:
+        reset_notify_ctx(token)
 
 
 async def unsubscribe_with_season(tmdb_id: int, season: int) -> Dict[str, Any]:

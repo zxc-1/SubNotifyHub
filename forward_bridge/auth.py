@@ -43,7 +43,7 @@ def set_mediahelp_token(token: str, *, persist: bool = True, source: str = "") -
         st.init_runtime(load_disk=True, load_settings=True)
         if not token or not str(token).strip():
             return False
-        st.set_token(str(token))
+        st.set_token(str(token), persist=bool(persist))
         if source:
             log(f"✅ MediaHelp token 已更新（source={source}）")
         else:
