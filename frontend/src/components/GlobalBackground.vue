@@ -117,11 +117,11 @@ const row3 = computed(() => sliceRow(14, 8))
     linear-gradient(105deg, rgba(8,8,8,0.42) 0%, rgba(8,8,8,0.12) 48%, rgba(8,8,8,0.02) 100%),
     linear-gradient(180deg, rgba(8,8,8,0.02) 0%, rgba(8,8,8,0.18) 50%, rgba(8,8,8,0.72) 82%);
 }
-/* 明亮模式：统一的淡亮层（所有页共享，亮度低于旧版主页专属 hero-overlay） */
+/* 明亮模式：统一的淡亮层（淡出色对齐页面底色 --bg #eef1f5 = rgb(238,241,245)，避免海报墙与页面色差接缝） */
 :root[data-theme="light"] .gb-overlay {
   background:
-    linear-gradient(180deg, rgba(248,250,252,0.06) 0%, rgba(248,250,252,0.40) 48%, rgba(248,250,252,0.72) 82%),
-    linear-gradient(105deg, rgba(248,250,252,0.46) 0%, rgba(248,250,252,0.12) 48%, rgba(248,250,252,0.02) 100%);
+    linear-gradient(180deg, rgba(238,241,245,0.10) 0%, rgba(238,241,245,0.46) 48%, rgba(238,241,245,0.78) 82%),
+    linear-gradient(105deg, rgba(238,241,245,0.52) 0%, rgba(238,241,245,0.16) 48%, rgba(238,241,245,0.04) 100%);
 }
 @keyframes gb-left  { from { transform: translateX(0); }    to { transform: translateX(-50%); } }
 @keyframes gb-right { from { transform: translateX(-50%); } to { transform: translateX(0); } }
