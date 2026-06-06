@@ -103,8 +103,9 @@ def _normalize_existing_envelope(payload: dict[str, Any], *, trace_id: str) -> d
         "timestamp": str(payload.get("timestamp") or _utc_now_z()),
         "trace_id": str(payload.get("trace_id") or trace_id),
     }
+    internal_keys = {"ok", "success", "data", "error", "timestamp", "trace_id", "status_code"}
     for key, value in payload.items():
-        if key not in normalized and key not in {"ok", "success", "data", "error", "timestamp", "trace_id"}:
+        if key not in normalized and key not in internal_keys:
             normalized[key] = value
     return normalized
 
