@@ -48,7 +48,7 @@ class HotlistUsecase:
         if not list_key:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="missing list_key")
         try:
-            hotlist_store.patch_subscription(chat_id=chat_id, list_key=list_key, patch=patch)
+            hotlist_store.patch_subscription_filters(chat_id=chat_id, list_key=list_key, patch=patch)
         except Exception as e:
             logger.warn_once("热榜订阅：更新订阅失败。建议：如需排查请查看 traceback；必要时可设置 BIZ_DETAIL=1 输出更多调试细节。", exc=e)
             raise HTTPException(status_code=500, detail="failed to patch subscription") from e
