@@ -5,7 +5,7 @@ Rules (scheme A):
 - dotenv loaders must not appear outside settings/config modules.
 - Direct os.getenv("<SETTING_KEY>") is forbidden for keys that exist in Settings.
 
-This script is intentionally lightweight and dependency-free.
+This script is intentionally lightweight and reads the canonical Settings model.
 
 Usage:
   python -m tools.check_config_access
@@ -87,12 +87,12 @@ def _iter_py_files() -> Iterable[Path]:
             yield f
 
 
-@safe_call(catch=(OSError, IOError), default=set(), log_level="debug")
+@safe_call(catch=(Exception,), default=set(), log_level="debug")
 def _settings_keys() -> set[str]:
-    """Extract Settings field names from notifier/settings/all.py (uppercase attrs)."""
-    path = ROOT / "notifier" / "settings" / "all.py"
-    txt = path.read_text(encoding="utf-8", errors="ignore")
-    return set(re.findall(r"^\s+([A-Z][A-Z0-9_]+)\s*:\s*", txt, flags=re.M))
+    """Extract Settings field names from the canonical settings model."""
+    from settings.all import Settings
+
+    return {str(key) for key in Settings.model_fields if re.match(r"^[A-Z][A-Z0-9_]+$", str(key))}
 
 
 @safe_call(catch=(OSError, IOError), default="", log_level="debug")

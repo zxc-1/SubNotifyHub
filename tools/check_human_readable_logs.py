@@ -33,7 +33,8 @@ def main() -> int:
 
         try:
             text = p.read_text(encoding="utf-8")
-        except Exception:
+        except Exception as exc:
+            offenders.append(f"failed to read python file: {p} ({type(exc).__name__}: {exc})")
             continue
 
         # Allow the word "humanize_message" inside tooling/tests (docs/checkers),

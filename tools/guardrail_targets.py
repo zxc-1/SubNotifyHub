@@ -7,6 +7,7 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 from pathlib import Path, PurePosixPath
 from typing import Any, Callable, Sequence
 
@@ -627,7 +628,10 @@ def _run_ruff_stage() -> int:
 
 
 def _run_compile_stage() -> int:
-    return _run_command(_python_cmd("-m", "compileall", "-q", "."), env=_repo_env())
+    env = _repo_env()
+    with tempfile.TemporaryDirectory() as pycache_dir:
+        env["PYTHONPYCACHEPREFIX"] = pycache_dir
+        return _run_command(_python_cmd("-m", "compileall", "-q", "."), env=env)
 
 
 def _run_ban_patterns_stage() -> int:

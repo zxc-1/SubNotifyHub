@@ -83,7 +83,7 @@ async def async_request_with_retry_json(
         data_json: Any = None
         try:
             data_json = response.json()
-        except (ValueError, TypeError, json.JSONDecodeError) as e:
+        except (ValueError, TypeError) as e:
             biz.detail(f"JSON 解析失败（返回 None）：{type(e).__name__}")
             data_json = None
         return response.status_code, data_json, snip
@@ -250,6 +250,7 @@ async def async_request_with_retry(
     # - None  => use default retry statuses
     # - empty set => do NOT retry on any status codes
     retry_statuses = _RETRYABLE_STATUS if retry_statuses is None else retry_statuses
+    max_attempts = max(1, int(max_attempts or 0))
     if client is None:
         client = await get_http_client()
     http_client: httpx.AsyncClient = client

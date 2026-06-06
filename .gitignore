@@ -9,7 +9,9 @@ Thumbs.db
 
 # Local runtime data and design notes
 data/
-docs/
+docs/*
+!docs/superpowers/
+!docs/superpowers/**
 
 # Python
 .venv/

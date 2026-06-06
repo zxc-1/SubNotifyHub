@@ -9,8 +9,6 @@
 
 from __future__ import annotations
 
-import time
-
 import pytest
 
 from core.exceptions import (
@@ -18,6 +16,14 @@ from core.exceptions import (
     CircuitState,
     RetryStrategy,
 )
+
+
+def _advance_circuit_breaker_past_recovery_timeout(cb: CircuitBreaker) -> None:
+    """Age the breaker deterministically without wall-clock sleeps."""
+    with cb._lock:
+        if cb._last_failure_time is not None:
+            cb._last_failure_time -= cb.recovery_timeout + 1.0
+
 
 try:
     from hypothesis import assume, given, settings
@@ -341,7 +347,7 @@ if HAS_HYPOTHESIS:
                 cb.record_failure()
             assert cb.state == CircuitState.OPEN
 
-            time.sleep(0.01)
+            _advance_circuit_breaker_past_recovery_timeout(cb)
 
             assert cb.can_execute() is True
             assert cb.state == CircuitState.HALF_OPEN
@@ -372,7 +378,7 @@ if HAS_HYPOTHESIS:
                 cb.record_failure()
             assert cb.state == CircuitState.OPEN
 
-            time.sleep(0.01)
+            _advance_circuit_breaker_past_recovery_timeout(cb)
 
             assert cb.can_execute() is True
             assert cb.state == CircuitState.HALF_OPEN

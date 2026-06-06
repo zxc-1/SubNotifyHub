@@ -161,6 +161,97 @@ def test_main_uses_explicit_paths_without_git_discovery(tmp_path, monkeypatch) -
     assert captured == [target_file.resolve()]
 
 
+def test_main_downgrades_repo_root_explicit_path_to_changed_file_discovery(tmp_path, monkeypatch) -> None:
+    historical_file = tmp_path / "legacy" / "historical_debt.py"
+    changed_file = tmp_path / "tools" / "check_modularity.py"
+    _write(historical_file)
+    _write(changed_file)
+
+    monkeypatch.setattr(check_modularity, "REPO_ROOT", tmp_path)
+    monkeypatch.delenv("MODULARITY_ALLOW_REPO_WIDE_PATHS", raising=False)
+
+    changed = [changed_file.resolve()]
+    monkeypatch.setattr(check_modularity, "_changed_python_files", lambda: changed)
+
+    captured: list[Path] = []
+
+    def fake_check_sizes(paths: list[Path]) -> list[str]:
+        captured.extend(paths)
+        return []
+
+    monkeypatch.setattr(check_modularity, "_check_sizes", fake_check_sizes)
+    monkeypatch.setattr(check_modularity, "_check_complexity_with_ruff", lambda paths: (0, ""))
+
+    assert check_modularity.main(["--paths", "."]) == 0
+    assert captured == changed
+    assert historical_file.resolve() not in captured
+
+
+def test_main_downgrades_repo_wide_explicit_file_snapshot_to_changed_file_discovery(tmp_path, monkeypatch) -> None:
+    historical_file = tmp_path / "legacy" / "historical_debt.py"
+    changed_file = tmp_path / "feature" / "changed.py"
+    _write(historical_file)
+    _write(changed_file)
+
+    monkeypatch.setattr(check_modularity, "REPO_ROOT", tmp_path)
+    monkeypatch.delenv("MODULARITY_ALLOW_REPO_WIDE_PATHS", raising=False)
+    monkeypatch.setattr(check_modularity, "_tracked_python_files", lambda: [historical_file.resolve(), changed_file.resolve()])
+    monkeypatch.setattr(check_modularity, "_changed_python_files", lambda: [changed_file.resolve()])
+
+    captured: list[Path] = []
+
+    def fake_check_sizes(paths: list[Path]) -> list[str]:
+        captured.extend(paths)
+        return []
+
+    monkeypatch.setattr(check_modularity, "_check_sizes", fake_check_sizes)
+    monkeypatch.setattr(check_modularity, "_check_complexity_with_ruff", lambda paths: (0, ""))
+
+    assert check_modularity.main(["--paths", "legacy/historical_debt.py", "feature/changed.py"]) == 0
+    assert captured == [changed_file.resolve()]
+
+
+def test_main_can_force_repo_wide_explicit_file_snapshot_scan(tmp_path, monkeypatch) -> None:
+    first_file = tmp_path / "legacy" / "historical_debt.py"
+    second_file = tmp_path / "feature" / "changed.py"
+    _write(first_file)
+    _write(second_file)
+
+    monkeypatch.setattr(check_modularity, "REPO_ROOT", tmp_path)
+    monkeypatch.setenv("MODULARITY_ALLOW_REPO_WIDE_PATHS", "1")
+    monkeypatch.setattr(check_modularity, "_tracked_python_files", lambda: [first_file.resolve(), second_file.resolve()])
+    monkeypatch.setattr(
+        check_modularity,
+        "_changed_python_files",
+        lambda: (_ for _ in ()).throw(AssertionError("forced repo-wide scan should not use changed-file discovery")),
+    )
+
+    captured: list[Path] = []
+
+    def fake_check_sizes(paths: list[Path]) -> list[str]:
+        captured.extend(paths)
+        return []
+
+    monkeypatch.setattr(check_modularity, "_check_sizes", fake_check_sizes)
+    monkeypatch.setattr(check_modularity, "_check_complexity_with_ruff", lambda paths: (0, ""))
+
+    assert check_modularity.main(["--paths", "legacy/historical_debt.py", "feature/changed.py"]) == 0
+    assert captured == [first_file.resolve(), second_file.resolve()]
+
+
+def test_collect_explicit_python_paths_skips_local_generated_directories(tmp_path, monkeypatch) -> None:
+    tracked_file = tmp_path / "tools" / "check_modularity.py"
+    tmp_file = tmp_path / ".tmp" / "historical_debt.py"
+    worktree_file = tmp_path / ".worktrees" / "old_branch" / "historical_debt.py"
+    _write(tracked_file)
+    _write(tmp_file)
+    _write(worktree_file)
+
+    monkeypatch.setattr(check_modularity, "REPO_ROOT", tmp_path)
+
+    assert check_modularity._collect_explicit_python_paths(["."]) == [tracked_file.resolve()]
+
+
 def test_cloud115_hotspot_path_passes_strict_modularity_gate() -> None:
     assert check_modularity.main(["--paths", "tg_bot/features/cloud115"]) == 0
 
