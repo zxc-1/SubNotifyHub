@@ -61,6 +61,10 @@ def _create_proxy_extension(proxy: dict[str, str]) -> str:
     port = parsed.port
     username = proxy["username"]
     password = proxy["password"]
+    scheme_js = json.dumps(scheme)
+    host_js = json.dumps(host)
+    username_js = json.dumps(username)
+    password_js = json.dumps(password)
     manifest = {
         "version": "1.0.0",
         "manifest_version": 3,
@@ -75,8 +79,8 @@ var config = {{
     mode: "fixed_servers",
     rules: {{
         singleProxy: {{
-            scheme: "{scheme}",
-            host: "{host}",
+            scheme: {scheme_js},
+            host: {host_js},
             port: {int(port or 80)}
         }},
         bypassList: ["localhost"]
@@ -88,8 +92,8 @@ chrome.proxy.settings.set({{value: config, scope: "regular"}}, function() {{}});
 function callbackFn(details) {{
     return {{
         authCredentials: {{
-            username: "{username}",
-            password: "{password}"
+            username: {username_js},
+            password: {password_js}
         }}
     }};
 }}
