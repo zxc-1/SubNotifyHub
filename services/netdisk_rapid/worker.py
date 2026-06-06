@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from typing import Any, Awaitable, Callable
 
 from services.netdisk_rapid.async_utils import maybe_await
+from services.netdisk_rapid.sanitization import redact_sensitive_text
 
 
 @dataclass(frozen=True)
@@ -21,6 +22,7 @@ class NetdiskRapidWorker:
         self._runner: asyncio.Task | None = None
         self._accepting = True
         self._cancel_requested: set[str] = set()
+        self.last_errors: dict[str, str] = {}
 
     @property
     def accepting(self) -> bool:
@@ -39,6 +41,9 @@ class NetdiskRapidWorker:
 
     def request_cancel(self, task_id: str) -> None:
         self._cancel_requested.add(task_id)
+
+    def clear_cancel(self, task_id: str) -> None:
+        self._cancel_requested.discard(task_id)
 
     async def join(self) -> None:
         await self._queue.join()
@@ -73,4 +78,7 @@ class NetdiskRapidWorker:
         run_task = getattr(self.usecase, "run_task", None)
         if callable(run_task):
             context = WorkerTaskContext(task_id=task_id, cancel_requested=lambda: task_id in self._cancel_requested)
-            await maybe_await(run_task(task_id, context))
+            try:
+                await maybe_await(run_task(task_id, context))
+            except Exception as exc:
+                self.last_errors[task_id] = redact_sensitive_text(exc)

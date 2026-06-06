@@ -47,6 +47,12 @@ async def test_runtime_factory_enabled_attaches_singleton_and_shutdown_stops(tmp
     assert runtime.worker.accepting is False
     assert runtime.batch_worker.accepting is False
     assert runtime.cleanup_task.done() is True
+    assert getattr(app.state, "netdisk_rapid", None) is None
+
+    restarted = await factory.startup(app)
+    assert restarted is not runtime
+    assert restarted.worker.accepting is True
+    await factory.shutdown(app)
 
 
 async def test_runtime_factory_default_enabled_without_any_transport_uses_ephemeral_runtime():

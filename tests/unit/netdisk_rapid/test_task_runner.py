@@ -163,6 +163,21 @@ async def test_runner_fails_fast_when_target_transport_missing() -> None:
     assert [attempt.error_code for attempt in await store.list_attempts("task-1")] == ["TARGET_TRANSPORT_NOT_CONFIGURED"]
 
 
+async def test_runner_skips_terminal_cancelled_task_without_execute() -> None:
+    store = AsyncInMemoryNetdiskRapidStore()
+    task = make_task()
+    await store.create_task(task.__class__(**{**task.__dict__, "status": TaskStatus.CANCELLED}))
+    usecase = FakeUsecase()
+    runner = NetdiskRapidTaskRunner(store=store, usecase=usecase, target_configured={"115_normal": True})
+
+    await runner.run_task("task-1", SimpleNamespace(cancel_requested=lambda: False))
+
+    task = await store.get_task("task-1")
+    assert task.status is TaskStatus.CANCELLED
+    assert usecase.calls == []
+    assert await store.list_attempts("task-1") == ()
+
+
 async def test_runner_updates_batch_child_item_and_batch_aggregate() -> None:
     store = AsyncInMemoryNetdiskRapidStore()
     now = datetime.now(UTC)

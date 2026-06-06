@@ -214,7 +214,7 @@ class BatchExpansionWorker:
             batch_id = await self._queue.get()
             try:
                 await self.coordinator.start(batch_id)
-            except (KeyError, NetdiskRapidError, RuntimeError, TypeError, ValueError) as exc:
+            except Exception as exc:
                 self.last_errors[batch_id] = redact_sensitive_text(exc)
             finally:
                 self._queue.task_done()

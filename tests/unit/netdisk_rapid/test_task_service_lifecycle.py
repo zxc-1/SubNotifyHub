@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+from datetime import UTC, datetime
+
 import pytest
 
 from services.netdisk_rapid.errors import NetdiskRapidError
-from services.netdisk_rapid.models import BatchStatus, BatchTaskPatch, TaskStatus, TransferTaskPatch
+from services.netdisk_rapid.models import BatchItemRecord, BatchStatus, BatchTaskPatch, TaskStatus, TransferTaskPatch
 from services.netdisk_rapid.options import RapidBatchOptions, RapidGlobalOptions, RapidOptions
 from services.netdisk_rapid.task_service import NetdiskRapidTaskService
 from services.netdisk_rapid.task_store import AsyncInMemoryNetdiskRapidStore
@@ -15,12 +17,16 @@ class RecordingWorker:
     def __init__(self) -> None:
         self.enqueued: list[str] = []
         self.cancelled: list[str] = []
+        self.cleared: list[str] = []
 
     async def enqueue_task(self, task_id: str) -> None:
         self.enqueued.append(task_id)
 
     def request_cancel(self, task_id: str) -> None:
         self.cancelled.append(task_id)
+
+    def clear_cancel(self, task_id: str) -> None:
+        self.cleared.append(task_id)
 
 
 async def service() -> tuple[NetdiskRapidTaskService, AsyncInMemoryNetdiskRapidStore, RecordingWorker]:
@@ -116,6 +122,7 @@ async def test_retry_task_reuses_id_increments_run_no_and_appends_attempt():
     assert (await store.get_task(receipt.task_id)).run_no == 2
     assert [attempt.phase for attempt in await store.list_attempts(receipt.task_id)] == ["submit", "retry"]
     assert worker.enqueued == [receipt.task_id, receipt.task_id]
+    assert worker.cleared == [receipt.task_id]
 
 
 async def test_retry_task_rejects_success_and_running_states():
@@ -137,12 +144,56 @@ async def test_cancel_task_marks_pending_cancelled_and_running_cancel_requested(
     pending = await svc.submit_openlist_path(path="/a.mkv", target_cid="0", target_type="115_normal", options=RapidOptions())
     pending_view = await svc.cancel_task(pending.task_id)
     assert pending_view.status == "cancelled"
+    assert pending.task_id in worker.cancelled
 
     running = await svc.submit_openlist_path(path="/b.mkv", target_cid="0", target_type="115_normal", options=RapidOptions())
     await store.update_task(running.task_id, TransferTaskPatch(status=TaskStatus.HASHING))
     running_view = await svc.cancel_task(running.task_id)
     assert running_view.status == "cancel_requested"
     assert running.task_id in worker.cancelled
+
+
+async def test_retry_batch_resets_child_task_and_requeues_retryable_children():
+    svc, store, worker = await service()
+    receipt = await svc.submit_openlist_directory(path="/dir", target_cid="0", target_type="115_normal", options=RapidBatchOptions())
+    child = await svc.create_batch_child_task(
+        batch_id=receipt.batch_id,
+        source_identity="openlist:/dir/a.mkv",
+        source_path="/dir/a.mkv",
+        target_cid="0",
+        target_type="115_normal",
+    )
+    now = datetime.now(UTC)
+    await store.upsert_batch_item(
+        BatchItemRecord(
+            receipt.batch_id,
+            "openlist:/dir/a.mkv",
+            "115_normal",
+            "0",
+            "/dir/a.mkv",
+            TaskStatus.FAILED,
+            now,
+            now,
+            task_id=child.task_id,
+            error_code="ERR",
+            error_message="boom",
+        )
+    )
+    await store.update_task(child.task_id, TransferTaskPatch(status=TaskStatus.FAILED, error_code="ERR", error_message="boom"))
+    await store.update_batch(receipt.batch_id, BatchTaskPatch(status=BatchStatus.PARTIAL_SUCCESS))
+    worker.enqueued.clear()
+
+    retried = await svc.retry_batch(receipt.batch_id)
+
+    assert retried.status == "pending"
+    task = await store.get_task(child.task_id)
+    assert task.status is TaskStatus.PENDING
+    assert task.run_no == 2
+    assert task.error_code is None
+    assert task.error_message is None
+    assert worker.cleared == [child.task_id]
+    assert worker.enqueued == [child.task_id]
+    assert [attempt.phase for attempt in await store.list_attempts(child.task_id)][-1] == "retry_batch"
 
 
 async def test_batch_create_get_retry_cancel_semantics():
@@ -181,3 +232,47 @@ async def test_resume_pending_and_interrupted_requeues_same_tasks():
     assert worker.enqueued == [pending.task_id, running.task_id]
     assert (await store.get_task(running.task_id)).run_no == 2
     assert [attempt.phase for attempt in await store.list_attempts(running.task_id)][-1] == "resume"
+
+
+async def test_resume_does_not_requeue_cancel_requested_task():
+    svc, store, worker = await service()
+    receipt = await svc.submit_openlist_path(path="/a.mkv", target_cid="0", target_type="115_normal", options=RapidOptions())
+    await store.update_task(receipt.task_id, TransferTaskPatch(status=TaskStatus.CANCEL_REQUESTED))
+    worker.enqueued.clear()
+
+    resumed = await svc.resume_pending_and_interrupted()
+
+    assert resumed == ()
+    assert worker.enqueued == []
+    assert (await store.get_task(receipt.task_id)).status is TaskStatus.CANCELLED
+    assert [attempt.phase for attempt in await store.list_attempts(receipt.task_id)][-1] == "resume_cancelled"
+
+
+async def test_resume_fails_secret_required_task_when_plain_secret_is_missing():
+    svc, store, worker = await service()
+    receipt = await svc.submit_share(raw_url="https://115.com/s/swn123", password="pw", target_cid="0", target_type="115_normal", options=RapidOptions())
+    record = await store.get_task(receipt.task_id)
+    await store.update_task(receipt.task_id, TransferTaskPatch(status=TaskStatus.HASHING))
+    await store.create_task(record.__class__(**{**record.__dict__, "status": TaskStatus.HASHING, "source_password": None, "source_password_required": True}))
+    worker.enqueued.clear()
+
+    resumed = await svc.resume_pending_and_interrupted()
+
+    task = await store.get_task(receipt.task_id)
+    assert resumed == ()
+    assert worker.enqueued == []
+    assert task.status is TaskStatus.FAILED
+    assert task.error_code == "TASK_SECRET_UNAVAILABLE_AFTER_RESTART"
+
+
+async def test_new_service_instances_do_not_reuse_task_ids_on_same_store():
+    _svc, store, _worker = await service()
+    first_worker = RecordingWorker()
+    first = NetdiskRapidTaskService(store=store, worker=first_worker)
+    second_worker = RecordingWorker()
+    second = NetdiskRapidTaskService(store=store, worker=second_worker)
+
+    first_receipt = await first.submit_openlist_path(path="/a.mkv", target_cid="0", target_type="115_normal", options=RapidOptions())
+    second_receipt = await second.submit_openlist_path(path="/b.mkv", target_cid="0", target_type="115_normal", options=RapidOptions())
+
+    assert first_receipt.task_id != second_receipt.task_id
