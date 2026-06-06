@@ -132,8 +132,8 @@ class DedupNotifier:
         Args:
             config: 新的通知配置
         """
-        self._config = config
         await self._save_config(config)
+        self._config = config
 
     async def notify_scan_complete(self, result: "ScanTaskStatus") -> bool:
         """通知扫描完成
@@ -486,6 +486,7 @@ class DedupNotifier:
                 "⚠️ 保存通知配置失败：新配置未落盘，重启后不会保留。建议：请检查目录权限或磁盘状态后重试。",
                 exc=e,
             )
+            raise
 
     def clear_cache(self) -> None:
         """清除缓存，强制下次重新加载"""
@@ -495,6 +496,15 @@ class DedupNotifier:
 
 # 全局单例
 _notifier: Optional[DedupNotifier] = None
+
+
+def _default_config_path() -> str | None:
+    try:
+        from ..stores.config_store import get_default_config_path
+
+        return str(get_default_config_path().parent / "dedup_notify_config.json")
+    except Exception:
+        return None
 
 
 def get_dedup_notifier(config_path: Optional[str] = None) -> DedupNotifier:
@@ -508,5 +518,5 @@ def get_dedup_notifier(config_path: Optional[str] = None) -> DedupNotifier:
     """
     global _notifier
     if _notifier is None:
-        _notifier = DedupNotifier(config_path)
+        _notifier = DedupNotifier(config_path or _default_config_path())
     return _notifier

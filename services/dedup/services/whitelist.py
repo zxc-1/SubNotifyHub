@@ -53,16 +53,18 @@ class WhitelistManager:
         self._data = WhitelistData()
         return self._data
 
-    async def _save_data(self) -> None:
+    async def _save_data(self, data: Optional[WhitelistData] = None) -> None:
         """保存白名单数据"""
-        if self._data is None:
+        target = data if data is not None else self._data
+        if target is None:
             return
 
         if self._config_store is not None:
             try:
-                await self._config_store.set_raw(WHITELIST_KEY, self._data.to_json())
+                await self._config_store.set_raw(WHITELIST_KEY, target.to_json())
             except Exception as exc:
                 suppress(site="services/dedup/whitelist:save_data", exc=exc, fallback=None)
+                raise
 
     async def add_file(
         self,
@@ -96,8 +98,10 @@ class WhitelistManager:
             added_by="user",
         )
 
-        data.add_item(item)
-        await self._save_data()
+        next_data = WhitelistData.from_json(data.to_json())
+        next_data.add_item(item)
+        await self._save_data(next_data)
+        self._data = next_data
 
         return item
 
@@ -134,8 +138,10 @@ class WhitelistManager:
             added_by="user",
         )
 
-        data.add_item(item)
-        await self._save_data()
+        next_data = WhitelistData.from_json(data.to_json())
+        next_data.add_item(item)
+        await self._save_data(next_data)
+        self._data = next_data
 
         return item
 
@@ -150,9 +156,11 @@ class WhitelistManager:
         """
         data = await self._load_data()
 
-        result = data.remove_item(item_id)
+        next_data = WhitelistData.from_json(data.to_json())
+        result = next_data.remove_item(item_id)
         if result:
-            await self._save_data()
+            await self._save_data(next_data)
+            self._data = next_data
 
         return result
 
@@ -234,8 +242,9 @@ class WhitelistManager:
         data = await self._load_data()
         count = len(data.items)
 
-        self._data = WhitelistData()
-        await self._save_data()
+        next_data = WhitelistData()
+        await self._save_data(next_data)
+        self._data = next_data
 
         return count
 
@@ -282,5 +291,12 @@ def get_whitelist_manager(
     """
     global _whitelist_manager
     if _whitelist_manager is None:
+        if config_store is None:
+            try:
+                from ..stores.config_store import get_config_store
+
+                config_store = get_config_store()
+            except Exception:
+                config_store = None
         _whitelist_manager = WhitelistManager(config_store)
     return _whitelist_manager

@@ -12,7 +12,7 @@ import asyncio
 from pathlib import Path
 from typing import Any, Dict
 
-from services.dedup.models import MonitorConfig
+from services.dedup.models import MediaFile, MonitorConfig, MonitorLog
 from services.dedup.services.ingest_monitor import IngestMonitor
 from services.dedup.stores.monitor_log_store import MonitorLogStore
 
@@ -189,3 +189,106 @@ def test_load_from_store_is_idempotent(tmp_path: Path) -> None:
         await new._ensure_loaded()
         assert len(new._logs) == first_count
         assert new._known_files == first_known
+
+    _run(_go())
+
+
+class _FlakyMonitorLogStore:
+    def __init__(
+        self,
+        *,
+        logs: list[MonitorLog],
+        files: list[MediaFile],
+        fail_logs_once: bool = False,
+        fail_known_once: bool = False,
+    ) -> None:
+        self.logs = logs
+        self.files = files
+        self.fail_logs_once = fail_logs_once
+        self.fail_known_once = fail_known_once
+
+    async def list_logs(self, *, limit: int = 1000) -> list[MonitorLog]:
+        if self.fail_logs_once:
+            self.fail_logs_once = False
+            raise RuntimeError("logs temporarily unavailable")
+        return self.logs[:limit]
+
+    async def list_known_files(self) -> list[MediaFile]:
+        if self.fail_known_once:
+            self.fail_known_once = False
+            raise RuntimeError("known files temporarily unavailable")
+        return list(self.files)
+
+
+def test_ensure_loaded_retries_after_initial_list_logs_failure() -> None:
+    async def _go() -> None:
+        store = _FlakyMonitorLogStore(
+            logs=[
+                MonitorLog(
+                    log_id="log-retry",
+                    file_path="/library/retry.mkv",
+                    file_name="retry.mkv",
+                    media_id="tt-retry",
+                )
+            ],
+            files=[
+                MediaFile(
+                    file_id="file-retry",
+                    path="/library/retry.mkv",
+                    name="retry.mkv",
+                    size=100,
+                    media_id="tt-retry",
+                )
+            ],
+            fail_logs_once=True,
+        )
+        monitor = IngestMonitor(log_store=store)
+
+        await monitor._ensure_loaded()
+        assert monitor._loaded_from_store is False
+        assert monitor._logs == []
+        assert monitor._known_files == {}
+
+        await monitor._ensure_loaded()
+        assert monitor._loaded_from_store is True
+        assert [log.log_id for log in monitor._logs] == ["log-retry"]
+        assert set(monitor._known_files) == {"tt-retry"}
+
+    _run(_go())
+
+
+def test_ensure_loaded_retries_after_initial_list_known_files_failure() -> None:
+    async def _go() -> None:
+        store = _FlakyMonitorLogStore(
+            logs=[
+                MonitorLog(
+                    log_id="log-known-retry",
+                    file_path="/library/known-retry.mkv",
+                    file_name="known-retry.mkv",
+                    media_id="tt-known-retry",
+                )
+            ],
+            files=[
+                MediaFile(
+                    file_id="file-known-retry",
+                    path="/library/known-retry.mkv",
+                    name="known-retry.mkv",
+                    size=100,
+                    media_id="tt-known-retry",
+                )
+            ],
+            fail_known_once=True,
+        )
+        monitor = IngestMonitor(log_store=store)
+
+        await monitor._ensure_loaded()
+        assert monitor._loaded_from_store is False
+        assert monitor._logs == []
+        assert monitor._known_files == {}
+
+        await monitor._ensure_loaded()
+        assert monitor._loaded_from_store is True
+        assert [log.log_id for log in monitor._logs] == ["log-known-retry"]
+        assert set(monitor._known_files) == {"tt-known-retry"}
+
+    _run(_go())

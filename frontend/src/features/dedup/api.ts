@@ -200,6 +200,7 @@ export interface WhitelistItem {
   kind: 'file' | 'directory'
   value: string
   added_at?: number
+  reason?: string
   [key: string]: unknown
 }
 
@@ -505,11 +506,11 @@ export function useDedupApi() {
         const r = await G<{ items?: WhitelistItem[]; total_count?: number }>('/whitelist', params)
         return { items: r.items ?? [], total: r.total_count ?? 0 }
       },
-      addFile(value: string) {
-        return P<WhitelistItem>('/whitelist/file', { value })
+      addFile(value: string, reason?: string) {
+        return P<WhitelistItem>('/whitelist/file', reason ? { value, reason } : { value })
       },
-      addDirectory(value: string) {
-        return P<WhitelistItem>('/whitelist/directory', { value })
+      addDirectory(value: string, reason?: string) {
+        return P<WhitelistItem>('/whitelist/directory', reason ? { value, reason } : { value })
       },
       addBatch(body: { kind: 'file' | 'directory'; values: string[] }) {
         return P<{ ok?: boolean }>('/files/whitelist/batch', body)
