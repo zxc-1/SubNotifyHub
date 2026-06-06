@@ -13,7 +13,7 @@ P1–P8 已上线：从原 5 套独立 admin 子页 + iframe 外壳整体重写�
 cd frontend
 pnpm install --frozen-lockfile
 
-# 开发态：Vite dev server :5173，自动 proxy /admin/api → :8000
+# 开发态：Vite dev server :5173，自动 proxy /admin/api → :18001
 pnpm dev
 
 # 构建产物：dist/assets/<hash>.{js,css} + dist/.vite/manifest.json
@@ -29,7 +29,10 @@ pnpm test:e2e
 # 类型检查
 pnpm typecheck
 
-# 同步后端 OpenAPI → src/types/api.ts
+# 同步后端 OpenAPI fixture（默认 BACKEND_URL=http://127.0.0.1:18001）
+pnpm dump:openapi
+
+# 根据 openapi.json 生成 src/types/api.ts
 pnpm generate-types
 ```
 

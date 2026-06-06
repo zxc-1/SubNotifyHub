@@ -28,7 +28,7 @@ const routes: RouteRecordRaw[] = [
     path: '/password',
     name: 'password',
     component: () => import('@/features/auth/PasswordPage.vue'),
-    meta: { layout: 'blank' },
+    meta: { layout: 'blank', title: '修改密码' },
   },
 
   {
