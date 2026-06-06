@@ -176,6 +176,7 @@ services/dedup/services/ingest_monitor.py::clear_logs_async
 services/dedup/services/ingest_monitor.py::get_config
 services/dedup/services/ingest_monitor.py::get_ingest_monitor
 services/dedup/services/ingest_monitor.py::update_config
+services/dedup/services/notifier.py::_default_config_path
 services/dedup/services/notifier.py::_ensure_settings
 services/dedup/services/notifier.py::_load_config
 services/dedup/services/notifier.py::_save_config
@@ -192,6 +193,7 @@ services/dedup/services/scheduler.py::_scheduler_loop
 services/dedup/services/scheduler.py::get_scheduler
 services/dedup/services/whitelist.py::_load_data
 services/dedup/services/whitelist.py::_save_data
+services/dedup/services/whitelist.py::get_whitelist_manager
 services/dedup/stores/config_store.py::_load_config
 services/dedup/stores/config_store.py::get_raw
 services/dedup/stores/incremental_store.py::_load
