@@ -109,70 +109,79 @@ class CompositeNotifier(Notifier):
         if ok == 0 and first_exc is not None:
             raise first_exc
 
-    async def _send_parallel(self, content: NotificationContent) -> None:
-        # Build tasks with names so we can attribute failures.
+    def _parallel_tasks(self, content: NotificationContent) -> tuple[list[asyncio.Task], dict[asyncio.Task, str]]:
         tasks: list[asyncio.Task] = []
         task_names: dict[asyncio.Task, str] = {}
-        for n in self._notifiers:
-            name = self._channel_name(n)
-            t = create_task_logged(self._send_one(n, content), name=f"notify:{name}")
-            tasks.append(t)
-            task_names[t] = name
+        for notifier in self._notifiers:
+            name = self._channel_name(notifier)
+            task = create_task_logged(self._send_one(notifier, content), name=f"notify:{name}")
+            tasks.append(task)
+            task_names[task] = name
+        return tasks, task_names
 
-        if not self._require_all:
-            # Soft mode: gather all, require at least one success.
-            results = await asyncio.gather(*tasks, return_exceptions=True)
-            for _r in results:
-                if isinstance(_r, Exception):
-                    biz.warn_once(
-                        f"⚠️ 非关键异常已忽略：并行任务失败（已忽略）：{type(_r).__name__}。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
-                        错误=str(_r),
-                    )
-            ok = 0
-            first_exc: Optional[BaseException] = None
-            failures: list[tuple[str, str]] = []
-            for t, r in zip(tasks, results, strict=False):
-                name = task_names.get(t, "")
-                if isinstance(r, BaseException):
-                    failures.append((name, type(r).__name__))
-                    if first_exc is None:
-                        first_exc = r
-                else:
-                    ok += 1
-            if failures:
-                biz.warn(
-                    "⚠️ CompositeNotifier 部分渠道失败（并行模式，require_all=False）：详情见字段。"
-                    "建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
-                    失败列表=failures,
-                    超时秒=self._timeout_sec,
+    def _warn_parallel_task_exceptions(self, results: list[object]) -> None:
+        for result in results:
+            if isinstance(result, Exception):
+                biz.warn_once(
+                    f"⚠️ 非关键异常已忽略：并行任务失败（已忽略）：{type(result).__name__}。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
+                    错误=str(result),
                 )
-            if ok == 0 and first_exc is not None:
-                raise first_exc
-            return
 
-        # require_all=True: fail fast, cancel pending tasks when any fails.
+    def _collect_parallel_results(
+        self,
+        tasks: list[asyncio.Task],
+        task_names: dict[asyncio.Task, str],
+        results: list[object],
+    ) -> tuple[int, Optional[BaseException], list[tuple[str, str]]]:
+        ok = 0
+        first_exc: Optional[BaseException] = None
+        failures: list[tuple[str, str]] = []
+        for task, result in zip(tasks, results, strict=False):
+            if isinstance(result, BaseException):
+                failures.append((task_names.get(task, ""), type(result).__name__))
+                if first_exc is None:
+                    first_exc = result
+            else:
+                ok += 1
+        return ok, first_exc, failures
+
+    async def _send_parallel_soft(self, tasks: list[asyncio.Task], task_names: dict[asyncio.Task, str]) -> None:
+        results = await asyncio.gather(*tasks, return_exceptions=True)
+        self._warn_parallel_task_exceptions(list(results))
+        ok, first_exc, failures = self._collect_parallel_results(tasks, task_names, list(results))
+        if failures:
+            biz.warn(
+                "⚠️ CompositeNotifier 部分渠道失败（并行模式，require_all=False）：详情见字段。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
+                失败列表=failures,
+                超时秒=self._timeout_sec,
+            )
+        if ok == 0 and first_exc is not None:
+            raise first_exc
+
+    async def _cancel_pending_parallel_tasks(self, pending: set[asyncio.Task], task_names: dict[asyncio.Task, str]) -> None:
+        for task in pending:
+            try:
+                task.cancel()
+            except (RuntimeError, ValueError) as e:
+                biz.detail(f"取消通知任务失败 - task={task_names.get(task, '')}, 原因={type(e).__name__}")
+        if pending:
+            await asyncio.gather(*pending, return_exceptions=True)
+
+    async def _send_parallel_require_all(self, tasks: list[asyncio.Task], task_names: dict[asyncio.Task, str]) -> None:
         pending = set(tasks)
         first_exc: Optional[BaseException] = None
         failures: list[tuple[str, str]] = []
         while pending:
             done, pending = await asyncio.wait(pending, return_when=asyncio.FIRST_EXCEPTION)
-            for t in done:
+            for task in done:
                 try:
-                    _ = t.result()
+                    _ = task.result()
                 except Exception as exc:
                     first_exc = exc
-                    failures.append((task_names.get(t, ""), type(exc).__name__))
+                    failures.append((task_names.get(task, ""), type(exc).__name__))
             if first_exc is not None:
-                # Cancel the rest
-                for t in pending:
-                    try:
-                        t.cancel()
-                    except (RuntimeError, ValueError) as e:
-                        biz.detail(f"取消通知任务失败 - task={task_names.get(t, '')}, 原因={type(e).__name__}")
-                if pending:
-                    await asyncio.gather(*pending, return_exceptions=True)
+                await self._cancel_pending_parallel_tasks(pending, task_names)
                 break
-
         if failures:
             biz.fail(
                 "❌ CompositeNotifier 渠道失败（并行模式）：详情见字段。建议：请查看错误堆栈与日志字段中的关键参数，修复后重试或回滚变更。",
@@ -181,3 +190,10 @@ class CompositeNotifier(Notifier):
             )
         if first_exc is not None:
             raise first_exc
+
+    async def _send_parallel(self, content: NotificationContent) -> None:
+        tasks, task_names = self._parallel_tasks(content)
+        if not self._require_all:
+            await self._send_parallel_soft(tasks, task_names)
+            return
+        await self._send_parallel_require_all(tasks, task_names)

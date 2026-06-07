@@ -156,163 +156,144 @@ class HttpRetryStrategy(RetryStrategy):
         return is_retryable_http_exception(exc)
 
 
+def _log_http_retry(kind: str, *, func_name: str, attempt: int, total: int, delay: float, exc: Exception, status_code: Any = None) -> None:
+    prefix = f"HTTP 请求将重试：{func_name} 第 {attempt}/{total} 次失败"
+    messages = {
+        "timeout": f"{prefix}（{type(exc).__name__} 超时），{delay:.2f}s 后重试。建议：检查网络/代理/目标服务延迟，必要时调大超时。",
+        "connect": f"{prefix}（{type(exc).__name__} 连接错误），{delay:.2f}s 后重试。建议：检查 DNS/代理/目标服务可达性。",
+        "server": f"{prefix}（5xx={status_code}），{delay:.2f}s 后重试。建议：检查目标服务状态或稍后再试。",
+        "other": f"{prefix}（{type(exc).__name__}），{delay:.2f}s 后重试。建议：检查网络/代理/目标服务状态。",
+    }
+    _logger.warn(
+        messages[kind],
+        function=func_name,
+        attempt=attempt,
+        total=total,
+        delay=delay,
+        exc_type=type(exc).__name__,
+        status_code=status_code,
+    )
+
+
+def _warn_http_retry_callback_once(label: str, *, func_name: str, callback_exc: Exception) -> None:
+    _biz.warn_once(
+        f"重试回调执行失败：{label} 在 {func_name} 抛出 {type(callback_exc).__name__}（{callback_exc}）。"
+        "建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。建议：检查回调实现，避免在回调里再次抛异常。",
+        key=f"http_retry_cb|{label}|{func_name}|{type(callback_exc).__name__}",
+        function=func_name,
+        callback=label,
+        callback_exc_type=type(callback_exc).__name__,
+    )
+
+
+def _http_retry_kind(exc: Exception) -> str:
+    if is_timeout_error(exc):
+        return "timeout"
+    if is_connection_error(exc):
+        return "connect"
+    if is_server_error(exc):
+        return "server"
+    return "other"
+
+
+def _make_http_pre_retry_check(func_name: str):
+    def _pre_retry_check(exc: Exception) -> None:
+        if not is_client_error(exc):
+            return
+        status_code = getattr(getattr(exc, "response", None), "status_code", None)
+        runtime_policy_details = _http_runtime_policy_details(error_code="http.retry.client_error", failure_stage="http_retry")
+        _logger.fail(
+            f"HTTP 请求失败：{func_name} 返回 {status_code}（4xx 客户端错误），已停止重试。建议：检查请求参数/鉴权/URL 是否正确。",
+            function=func_name,
+            status_code=status_code,
+            exc_type=type(exc).__name__,
+            exc=exc,
+            **runtime_policy_details,
+        )
+        raise attach_runtime_policy_details(
+            ExternalServiceError(str(exc), cause=exc, error_code=runtime_policy_details["error_code"]),
+            **runtime_policy_details,
+        ) from exc
+
+    return _pre_retry_check
+
+
+def _make_http_log_retry_attempt(func_name: str):
+    def _log_retry_attempt(exc: Exception, attempt: int, total_attempts: int, delay: float) -> None:
+        _log_http_retry(
+            _http_retry_kind(exc),
+            func_name=func_name,
+            attempt=attempt,
+            total=total_attempts,
+            delay=delay,
+            exc=exc,
+            status_code=getattr(getattr(exc, "response", None), "status_code", None),
+        )
+
+    return _log_retry_attempt
+
+
+def _make_http_final_failure(strategy: HttpRetryStrategy, func_name: str):
+    def _raise_final_failure(exc: Exception, total_attempts: int) -> Exception:
+        runtime_policy_details = _http_runtime_policy_details(error_code="http.retry.exhausted", failure_stage="http_retry")
+        _logger.fail(
+            f"HTTP 请求重试耗尽：{func_name} 连续失败 {total_attempts} 次，已放弃。建议：检查网络/代理/目标服务状态，并考虑降级或调大超时/重试次数。",
+            function=func_name,
+            max_retries=strategy.max_retries,
+            last_exc_type=type(exc).__name__,
+            exc=exc,
+            **runtime_policy_details,
+        )
+        error_cls = NetworkError if is_timeout_error(exc) or is_connection_error(exc) else ExternalServiceError
+        return attach_runtime_policy_details(
+            error_cls(str(exc), cause=exc, error_code=runtime_policy_details["error_code"]),
+            **runtime_policy_details,
+        )
+
+    return _raise_final_failure
+
+
+def _make_http_warn_callback_failure(func_name: str):
+    def _warn_callback_failure(label: str, callback_exc: Exception) -> None:
+        _warn_http_retry_callback_once(label, func_name=func_name, callback_exc=callback_exc)
+
+    return _warn_callback_failure
+
+
 def with_http_retry(
     *,
     strategy: Optional[HttpRetryStrategy] = None,
     on_retry: Optional[Callable[[Exception, int], None]] = None,
     on_failure: Optional[Callable[[Exception], None]] = None,
 ) -> Callable[[F], F]:
-    """HTTP 操作重试装饰器。
-
-    日志要求（人话版业务日志）：
-    - 每次重试：⚠️ ...：...。建议/后续步骤
-    - 最终失败：❌ ...：...。建议/后续步骤
-    """
-
-    if strategy is None:
-        strategy = HttpRetryStrategy()
-
-    def _log_retry(kind: str, *, func_name: str, attempt: int, total: int, delay: float, exc: Exception, status_code: Any = None) -> None:
-        exc_type = type(exc).__name__
-        if kind == "timeout":
-            msg = (
-                f"HTTP 请求将重试：{func_name} 第 {attempt}/{total} 次失败（{exc_type} 超时），{delay:.2f}s 后重试。"
-                "建议：检查网络/代理/目标服务延迟，必要时调大超时。"
-            )
-        elif kind == "connect":
-            msg = f"HTTP 请求将重试：{func_name} 第 {attempt}/{total} 次失败（{exc_type} 连接错误），{delay:.2f}s 后重试。建议：检查 DNS/代理/目标服务可达性。"
-        elif kind == "server":
-            msg = f"HTTP 请求将重试：{func_name} 第 {attempt}/{total} 次失败（5xx={status_code}），{delay:.2f}s 后重试。建议：检查目标服务状态或稍后再试。"
-        else:
-            msg = f"HTTP 请求将重试：{func_name} 第 {attempt}/{total} 次失败（{exc_type}），{delay:.2f}s 后重试。建议：检查网络/代理/目标服务状态。"
-        _logger.warn(
-            msg,
-            function=func_name,
-            attempt=attempt,
-            total=total,
-            delay=delay,
-            exc_type=exc_type,
-            status_code=status_code,
-        )
-
-    def _warn_callback_once(label: str, *, func_name: str, callback_exc: Exception) -> None:
-        _biz.warn_once(
-            f"重试回调执行失败：{label} 在 {func_name} 抛出 {type(callback_exc).__name__}（{callback_exc}）。"
-            "建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。"
-            "建议：检查回调实现，避免在回调里再次抛异常。",
-            key=f"http_retry_cb|{label}|{func_name}|{type(callback_exc).__name__}",
-            function=func_name,
-            callback=label,
-            callback_exc_type=type(callback_exc).__name__,
-        )
+    """HTTP 操作重试装饰器。"""
+    retry_strategy = strategy or HttpRetryStrategy()
 
     def decorator(func: F) -> F:
         func_name = getattr(func, "__name__", "<unknown>")
-
-        def _warn_callback_failure(label: str, callback_exc: Exception) -> None:
-            _warn_callback_once(label, func_name=func_name, callback_exc=callback_exc)
-
-        def _pre_retry_check(exc: Exception) -> None:
-            if not is_client_error(exc):
-                return
-
-            status_code = getattr(getattr(exc, "response", None), "status_code", None)
-            runtime_policy_details = _http_runtime_policy_details(
-                error_code="http.retry.client_error",
-                failure_stage="http_retry",
-            )
-            _logger.fail(
-                f"HTTP 请求失败：{func_name} 返回 {status_code}（4xx 客户端错误），已停止重试。建议：检查请求参数/鉴权/URL 是否正确。",
-                function=func_name,
-                status_code=status_code,
-                exc_type=type(exc).__name__,
-                exc=exc,
-                **runtime_policy_details,
-            )
-            raise attach_runtime_policy_details(
-                ExternalServiceError(str(exc), cause=exc, error_code=runtime_policy_details["error_code"]),
-                **runtime_policy_details,
-            ) from exc
-
-        def _log_retry_attempt(exc: Exception, attempt: int, total_attempts: int, delay: float) -> None:
-            status_code = getattr(getattr(exc, "response", None), "status_code", None)
-
-            if is_timeout_error(exc):
-                _log_retry("timeout", func_name=func_name, attempt=attempt, total=total_attempts, delay=delay, exc=exc)
-            elif is_connection_error(exc):
-                _log_retry("connect", func_name=func_name, attempt=attempt, total=total_attempts, delay=delay, exc=exc)
-            elif is_server_error(exc):
-                _log_retry(
-                    "server",
-                    func_name=func_name,
-                    attempt=attempt,
-                    total=total_attempts,
-                    delay=delay,
-                    exc=exc,
-                    status_code=status_code,
-                )
-            else:
-                _log_retry("other", func_name=func_name, attempt=attempt, total=total_attempts, delay=delay, exc=exc)
-
-        def _raise_final_failure(exc: Exception, total_attempts: int) -> Exception:
-            runtime_policy_details = _http_runtime_policy_details(
-                error_code="http.retry.exhausted",
-                failure_stage="http_retry",
-            )
-            _logger.fail(
-                f"HTTP 请求重试耗尽：{func_name} 连续失败 {total_attempts} 次，已放弃。建议：检查网络/代理/目标服务状态，并考虑降级或调大超时/重试次数。",
-                function=func_name,
-                max_retries=strategy.max_retries,
-                last_exc_type=type(exc).__name__,
-                exc=exc,
-                **runtime_policy_details,
-            )
-
-            if is_timeout_error(exc) or is_connection_error(exc):
-                return attach_runtime_policy_details(
-                    NetworkError(str(exc), cause=exc, error_code=runtime_policy_details["error_code"]),
-                    **runtime_policy_details,
-                )
-            return attach_runtime_policy_details(
-                ExternalServiceError(str(exc), cause=exc, error_code=runtime_policy_details["error_code"]),
-                **runtime_policy_details,
-            )
-
+        retry_kwargs = {
+            "max_retries": retry_strategy.max_retries,
+            "should_retry": retry_strategy.should_retry,
+            "get_delay": retry_strategy.get_delay,
+            "log_retry": _make_http_log_retry_attempt(func_name),
+            "warn_callback_failure": _make_http_warn_callback_failure(func_name),
+            "raise_final_failure": _make_http_final_failure(retry_strategy, func_name),
+            "on_retry": on_retry,
+            "on_failure": on_failure,
+            "pre_retry_hook": _make_http_pre_retry_check(func_name),
+            "unexpected_state_factory": lambda: ExternalServiceError("Unexpected state in http retry logic"),
+        }
         if inspect.iscoroutinefunction(func):
 
             @wraps(func)
             async def async_wrapper(*args: Any, **kwargs: Any) -> Any:
-                return await execute_retry_async(
-                    lambda: func(*args, **kwargs),
-                    max_retries=strategy.max_retries,
-                    should_retry=strategy.should_retry,
-                    get_delay=strategy.get_delay,
-                    log_retry=_log_retry_attempt,
-                    warn_callback_failure=_warn_callback_failure,
-                    raise_final_failure=_raise_final_failure,
-                    on_retry=on_retry,
-                    on_failure=on_failure,
-                    pre_retry_hook=_pre_retry_check,
-                    unexpected_state_factory=lambda: ExternalServiceError("Unexpected state in http retry logic"),
-                )
+                return await execute_retry_async(lambda: func(*args, **kwargs), **retry_kwargs)
 
             return async_wrapper  # type: ignore[return-value]
 
         @wraps(func)
         def sync_wrapper(*args: Any, **kwargs: Any) -> Any:
-            return execute_retry_sync(
-                lambda: func(*args, **kwargs),
-                max_retries=strategy.max_retries,
-                should_retry=strategy.should_retry,
-                get_delay=strategy.get_delay,
-                log_retry=_log_retry_attempt,
-                warn_callback_failure=_warn_callback_failure,
-                raise_final_failure=_raise_final_failure,
-                on_retry=on_retry,
-                on_failure=on_failure,
-                pre_retry_hook=_pre_retry_check,
-                unexpected_state_factory=lambda: ExternalServiceError("Unexpected state in http retry logic"),
-            )
+            return execute_retry_sync(lambda: func(*args, **kwargs), **retry_kwargs)
 
         return sync_wrapper  # type: ignore[return-value]
 

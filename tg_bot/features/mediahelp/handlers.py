@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import re
+from dataclasses import dataclass
 from importlib import import_module
 from types import ModuleType
 from typing import Any, Dict, List, Optional
@@ -212,139 +213,159 @@ async def _ensure_sub_title(ent: Dict[str, Any]) -> None:
             ent["year"] = detail.get("year")
 
 
-async def process_menu_callback(cb: Dict[str, Any]) -> None:
-    """Handle callbacks from tg_bot.common.menu (prefix tgm:)."""
+@dataclass(frozen=True)
+class _MenuCallbackContext:
+    data: str
+    cbid: str
+    chat_id: int
+    user_id: int
+    chat_type: str
+    message_id: int
+    kind: str
+    act: str
+    arg: str
+
+
+def _menu_callback_context(cb: Dict[str, Any]) -> _MenuCallbackContext:
     data = str(cb.get("data") or "").strip()
-    cbid = str(cb.get("id") or "").strip()
     msg = cb.get("message") or {}
     chat = (msg or {}).get("chat") or {}
     frm = cb.get("from") or {}
-    chat_id = int((chat or {}).get("id") or 0)
-    user_id = int((frm or {}).get("id") or 0)
-    chat_type = str((chat or {}).get("type") or "")
-    message_id = int((msg or {}).get("message_id") or 0)
+    rest = data[len(_menu_cb_prefix()) :]
+    parts = rest.split(":", 2)
+    return _MenuCallbackContext(
+        data=data,
+        cbid=str(cb.get("id") or "").strip(),
+        chat_id=int((chat or {}).get("id") or 0),
+        user_id=int((frm or {}).get("id") or 0),
+        chat_type=str((chat or {}).get("type") or ""),
+        message_id=int((msg or {}).get("message_id") or 0),
+        kind=(parts[0] or "").strip(),
+        act=(parts[1] or "").strip() if len(parts) > 1 else "",
+        arg=(parts[2] or "").strip() if len(parts) > 2 else "",
+    )
 
+
+def _int_arg(value: str, default: int, *, detail: str) -> int:
     try:
-        rest = data[len(_menu_cb_prefix()) :]
-        parts = rest.split(":", 2)
-        kind = (parts[0] or "").strip()
-        act = (parts[1] or "").strip() if len(parts) > 1 else ""
-        arg = (parts[2] or "").strip() if len(parts) > 2 else ""
+        return int(value or default)
+    except Exception:
+        biz.detail(detail)
+        return default
+
+
+async def _handle_menu_go(ctx: _MenuCallbackContext) -> None:
+    await tg_answer_callback(ctx.cbid, "")
+    if ctx.act in ("main", "start"):
+        await _send_main_menu(ctx.chat_id, ctx.user_id, edit_message_id=ctx.message_id)
+    elif ctx.act == "lixian":
+        await _send_lixian_menu(ctx.chat_id, ctx.user_id, edit_message_id=ctx.message_id)
+    elif ctx.act == "link":
+        await _send_link_menu(ctx.chat_id, ctx.user_id, edit_message_id=ctx.message_id)
+    elif ctx.act == "hotlist":
+        await _hotlist_ui_pages_module().show_hotlist_root(
+            chat_id=ctx.chat_id,
+            user_id=ctx.user_id,
+            chat_type=str(ctx.chat_type or ""),
+            message_id=ctx.message_id,
+        )
+    elif ctx.act == "account":
+        await send_account_panel(ctx.chat_id, ctx.user_id, edit_message_id=ctx.message_id)
+    elif ctx.act == "help":
+        await _send_help_view(ctx.chat_id, ctx.user_id, edit_message_id=ctx.message_id)
+    else:
+        await tg_answer_callback(ctx.cbid, "未知页面")
+
+
+async def _handle_menu_sub_detail(ctx: _MenuCallbackContext) -> None:
+    tid = _int_arg(ctx.act, 0, detail="ℹ️ 解析 tid 失败：无法将回调参数转换为 TMDB ID。可能原因：参数格式不正确。影响：将使用默认值 0")
+    back_page = _int_arg(ctx.arg, 1, detail="ℹ️ 解析 back_page 失败：无法将回调参数转换为页码。可能原因：参数格式不正确。影响：将使用默认页码 1")
+    await send_sub_detail(ctx.chat_id, ctx.user_id, tid, back_page=back_page, edit_message_id=ctx.message_id)
+
+
+async def _handle_menu_run(ctx: _MenuCallbackContext) -> None:
+    await tg_answer_callback(ctx.cbid, "执行中…")
+    await handle_cmd_run(ctx.chat_id, [ctx.act])
+
+
+async def _handle_dirreset_action(ctx: _MenuCallbackContext) -> None:
+    try:
+        ok = await persist_cloud115_dir_async("0", "115 默认目录")
+    except Exception:
+        biz.detail("ℹ️ 重置目录失败：无法将 115 目录设置重置为默认值。可能原因：配置文件权限不足或磁盘 I/O 错误。影响：目录设置未更改")
+        ok = False
+    await tg_send_message(ctx.chat_id, "✅ 已恢复为 115 默认目录" if ok else "❌ 保存失败：请检查 /data/.env 权限")
+
+
+async def _handle_dirpick_action(ctx: _MenuCallbackContext) -> None:
+    mode = await asyncio.to_thread(toggle_lixian_dir_pick_mode, ctx.user_id)
+    await _send_lixian_menu(ctx.chat_id, ctx.user_id, edit_message_id=ctx.message_id)
+    tip = "🧭 已开启：提交前弹出目录选择" if mode == "ask" else "🧭 已关闭：使用默认目录直接提交"
+    await tg_send_message(ctx.chat_id, tip)
+
+
+async def _handle_paged_sub_action(ctx: _MenuCallbackContext) -> None:
+    page = _int_arg(ctx.arg, 1, detail="ℹ️ 解析页码失败：无法将回调参数转换为订阅列表页码。可能原因：参数格式不正确。影响：将使用默认页码 1")
+    await send_sub_menu(ctx.chat_id, ctx.user_id, page=page, edit_message_id=ctx.message_id)
+
+
+async def _handle_paged_run_action(ctx: _MenuCallbackContext) -> None:
+    page = _int_arg(ctx.arg, 1, detail="ℹ️ 解析页码失败：无法将回调参数转换为执行菜单页码。可能原因：参数格式不正确。影响：将使用默认页码 1")
+    await send_run_menu(ctx.chat_id, ctx.user_id, page=page, edit_message_id=ctx.message_id)
+
+
+async def _handle_menu_action(ctx: _MenuCallbackContext) -> None:
+    await tg_answer_callback(ctx.cbid, "")
+    if ctx.act == "chatid":
+        await tg_send_message(ctx.chat_id, f"Chat ID: {ctx.chat_id}\nUser ID: {ctx.user_id}\nChatType: {ctx.chat_type}")
+    elif ctx.act == "115login":
+        await _handle_115login_action(ctx)
+    elif ctx.act == "dir":
+        await _start_dir_browser(ctx.chat_id, ctx.user_id, edit_message_id=ctx.message_id)
+    elif ctx.act == "dirreset":
+        await _handle_dirreset_action(ctx)
+    elif ctx.act == "dirpick":
+        await _handle_dirpick_action(ctx)
+    elif ctx.act == "queue":
+        await _handle_cmd_queue(ctx.chat_id)
+    elif ctx.act == "sub":
+        await _handle_paged_sub_action(ctx)
+    elif ctx.act == "runmenu":
+        await _handle_paged_run_action(ctx)
+    elif ctx.act in {"bind_help", "map_help", "unbind_help"}:
+        await render_link_help_view(ctx.chat_id, ctx.user_id, ctx.message_id, ctx.act)
+    else:
+        await tg_send_message(ctx.chat_id, "未识别按钮操作")
+
+
+async def _handle_115login_action(ctx: _MenuCallbackContext) -> None:
+    if ctx.chat_type and ctx.chat_type != "private":
+        await tg_send_message(ctx.chat_id, "⚠️ 为保护 Cookie，请在私聊中使用 115 扫码登录。")
+        return
+    await handle_cloud115_qrcode_login(ctx.chat_id, ctx.user_id)
+
+
+async def process_menu_callback(cb: Dict[str, Any]) -> None:
+    """Handle callbacks from tg_bot.common.menu (prefix tgm:)."""
+    try:
+        ctx = _menu_callback_context(cb)
     except Exception:
         biz.detail("ℹ️ 解析菜单回调参数失败：无法从回调数据中提取操作参数。可能原因：回调数据格式不正确。影响：将返回参数错误提示")
-        await tg_answer_callback(cbid, "参数错误")
+        await tg_answer_callback(str(cb.get("id") or "").strip(), "参数错误")
         return
 
-    if kind == "go":
-        await tg_answer_callback(cbid, "")
-        if act in ("main", "start"):
-            await _send_main_menu(chat_id, user_id, edit_message_id=message_id)
-            return
-        if act == "lixian":
-            await _send_lixian_menu(chat_id, user_id, edit_message_id=message_id)
-            return
-        if act == "link":
-            await _send_link_menu(chat_id, user_id, edit_message_id=message_id)
-            return
-        if act == "hotlist":
-            # Keep menu routing centralized: jump to the Hotlist interactive menu.
-            # NOTE: show_hotlist_root does not take a `page` argument.
-            await _hotlist_ui_pages_module().show_hotlist_root(
-                chat_id=chat_id,
-                user_id=user_id,
-                chat_type=str(chat_type or ""),
-                message_id=message_id,
-            )
-            return
-        if act == "account":
-            await send_account_panel(chat_id, user_id, edit_message_id=message_id)
-            return
-        if act == "help":
-            await _send_help_view(chat_id, user_id, edit_message_id=message_id)
-            return
-        await tg_answer_callback(cbid, "未知页面")
-        return
-
-    if kind == "noop":
-        await tg_answer_callback(cbid, "")
-        return
-    if kind == "sub":
-        try:
-            tid = int(act or 0)
-        except Exception:
-            biz.detail("ℹ️ 解析 tid 失败：无法将回调参数转换为 TMDB ID。可能原因：参数格式不正确。影响：将使用默认值 0")
-            tid = 0
-        try:
-            back_page = int(arg or 1)
-        except Exception:
-            biz.detail("ℹ️ 解析 back_page 失败：无法将回调参数转换为页码。可能原因：参数格式不正确。影响：将使用默认页码 1")
-            back_page = 1
-        await send_sub_detail(chat_id, user_id, tid, back_page=back_page, edit_message_id=message_id)
-        return
-
-    if kind == "run":
-        await tg_answer_callback(cbid, "执行中…")
-        await handle_cmd_run(chat_id, [act])
-        return
-
-    if kind != "act":
-        await tg_answer_callback(cbid, "未知操作")
-        return
-
-    await tg_answer_callback(cbid, "")
-    if act == "chatid":
-        await tg_send_message(chat_id, f"Chat ID: {chat_id}\nUser ID: {user_id}\nChatType: {chat_type}")
-        return
-    if act == "115login":
-        if chat_type and chat_type != "private":
-            await tg_send_message(chat_id, "⚠️ 为保护 Cookie，请在私聊中使用 115 扫码登录。")
-            return
-        await handle_cloud115_qrcode_login(chat_id, user_id)
-        return
-    if act == "dir":
-        await _start_dir_browser(chat_id, user_id, edit_message_id=message_id)
-        return
-    if act == "dirreset":
-        try:
-            ok = await persist_cloud115_dir_async("0", "115 默认目录")
-        except Exception:
-            biz.detail("ℹ️ 重置目录失败：无法将 115 目录设置重置为默认值。可能原因：配置文件权限不足或磁盘 I/O 错误。影响：目录设置未更改")
-            ok = False
-        await tg_send_message(chat_id, "✅ 已恢复为 115 默认目录" if ok else "❌ 保存失败：请检查 /data/.env 权限")
-        return
-    if act == "dirpick":
-        mode = await asyncio.to_thread(toggle_lixian_dir_pick_mode, user_id)
-        # Refresh menu in-place
-        await _send_lixian_menu(chat_id, user_id, edit_message_id=message_id)
-        tip = "🧭 已开启：提交前弹出目录选择" if mode == "ask" else "🧭 已关闭：使用默认目录直接提交"
-        await tg_send_message(chat_id, tip)
-        return
-    if act == "queue":
-        await _handle_cmd_queue(chat_id)
-        return
-    if act == "sub":
-        try:
-            p = int(arg or 1)
-        except Exception:
-            biz.detail("ℹ️ 解析页码失败：无法将回调参数转换为订阅列表页码。可能原因：参数格式不正确。影响：将使用默认页码 1")
-            p = 1
-        await send_sub_menu(chat_id, user_id, page=p, edit_message_id=message_id)
-        return
-    if act == "runmenu":
-        try:
-            p = int(arg or 1)
-        except Exception:
-            biz.detail("ℹ️ 解析页码失败：无法将回调参数转换为执行菜单页码。可能原因：参数格式不正确。影响：将使用默认页码 1")
-            p = 1
-        await send_run_menu(chat_id, user_id, page=p, edit_message_id=message_id)
-        return
-
-    # Help views for binding/mapping are handled in share_flow to avoid circular imports
-    if act in {"bind_help", "map_help", "unbind_help"}:
-        await render_link_help_view(chat_id, user_id, message_id, act)
-        return
-
-    await tg_send_message(chat_id, "未识别按钮操作")
+    if ctx.kind == "go":
+        await _handle_menu_go(ctx)
+    elif ctx.kind == "noop":
+        await tg_answer_callback(ctx.cbid, "")
+    elif ctx.kind == "sub":
+        await _handle_menu_sub_detail(ctx)
+    elif ctx.kind == "run":
+        await _handle_menu_run(ctx)
+    elif ctx.kind == "act":
+        await _handle_menu_action(ctx)
+    else:
+        await tg_answer_callback(ctx.cbid, "未知操作")
 
 
 async def handle_cmd_sub(chat_id: int) -> None:

@@ -138,77 +138,65 @@ class BatchOpsService:
             by_group=by_group,
         )
 
+    def _matches_recommendation_options(self, file: MediaFile, criteria: BatchSelectCriteria) -> bool:
+        if criteria.select_non_recommended and file.is_recommended:
+            return False
+        if criteria.select_duplicates_only and file.is_recommended:
+            return False
+        return True
+
+    def _matches_include_exclude(self, value: Optional[str], include: List[str], exclude: List[str]) -> bool:
+        if include and value not in include:
+            return False
+        if exclude and value in exclude:
+            return False
+        return True
+
+    def _matches_adult_options(self, file: MediaFile, criteria: BatchSelectCriteria) -> bool:
+        if not file.is_adult:
+            return True
+        if criteria.subtitle_types and file.subtitle_type not in criteria.subtitle_types:
+            return False
+        if criteria.mosaic_status and file.mosaic_status not in criteria.mosaic_status:
+            return False
+        return True
+
+    def _matches_score_range(self, file: MediaFile, criteria: BatchSelectCriteria) -> bool:
+        if criteria.min_score is not None and file.quality_score < criteria.min_score:
+            return False
+        if criteria.max_score is not None and file.quality_score > criteria.max_score:
+            return False
+        return True
+
+    def _matches_size_range(self, file: MediaFile, criteria: BatchSelectCriteria) -> bool:
+        if criteria.min_size is not None and file.size < criteria.min_size:
+            return False
+        if criteria.max_size is not None and file.size > criteria.max_size:
+            return False
+        return True
+
+    def _matches_path_filters(self, file: MediaFile, criteria: BatchSelectCriteria) -> bool:
+        path = file.path.lower()
+        if criteria.path_contains and criteria.path_contains.lower() not in path:
+            return False
+        if criteria.path_not_contains and criteria.path_not_contains.lower() in path:
+            return False
+        return True
+
     def _match_criteria(self, file: MediaFile, criteria: BatchSelectCriteria) -> bool:
         """检查文件是否匹配选择条件"""
-
-        # 特殊选项：选择非推荐版本
-        if criteria.select_non_recommended:
-            if file.is_recommended:
-                return False
-
-        # 特殊选项：仅选择重复文件
-        if criteria.select_duplicates_only:
-            if file.is_recommended:
-                return False
-
-        # 分辨率筛选
-        if criteria.resolutions:
-            if file.resolution not in criteria.resolutions:
-                return False
-        if criteria.exclude_resolutions:
-            if file.resolution in criteria.exclude_resolutions:
-                return False
-
-        # 编码筛选
-        if criteria.codecs:
-            if file.codec not in criteria.codecs:
-                return False
-        if criteria.exclude_codecs:
-            if file.codec in criteria.exclude_codecs:
-                return False
-
-        # 来源筛选
-        if criteria.sources:
-            if file.source not in criteria.sources:
-                return False
-        if criteria.exclude_sources:
-            if file.source in criteria.exclude_sources:
-                return False
-
-        # 成人内容筛选
-        if file.is_adult:
-            if criteria.subtitle_types:
-                if file.subtitle_type not in criteria.subtitle_types:
-                    return False
-            if criteria.mosaic_status:
-                if file.mosaic_status not in criteria.mosaic_status:
-                    return False
-
-        # 评分筛选
-        if criteria.min_score is not None:
-            if file.quality_score < criteria.min_score:
-                return False
-        if criteria.max_score is not None:
-            if file.quality_score > criteria.max_score:
-                return False
-
-        # 大小筛选
-        if criteria.min_size is not None:
-            if file.size < criteria.min_size:
-                return False
-        if criteria.max_size is not None:
-            if file.size > criteria.max_size:
-                return False
-
-        # 路径筛选
-        if criteria.path_contains:
-            if criteria.path_contains.lower() not in file.path.lower():
-                return False
-        if criteria.path_not_contains:
-            if criteria.path_not_contains.lower() in file.path.lower():
-                return False
-
-        return True
+        return all(
+            (
+                self._matches_recommendation_options(file, criteria),
+                self._matches_include_exclude(file.resolution, criteria.resolutions, criteria.exclude_resolutions),
+                self._matches_include_exclude(file.codec, criteria.codecs, criteria.exclude_codecs),
+                self._matches_include_exclude(file.source, criteria.sources, criteria.exclude_sources),
+                self._matches_adult_options(file, criteria),
+                self._matches_score_range(file, criteria),
+                self._matches_size_range(file, criteria),
+                self._matches_path_filters(file, criteria),
+            )
+        )
 
     def select_all_non_recommended(
         self,

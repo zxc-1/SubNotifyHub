@@ -33,74 +33,82 @@ def _to_int(tok: str, *, names: dict[str, int] | None = None) -> int:
         raise ValueError(f"invalid number: {tok}") from e
 
 
-def _parse_field(raw: str, *, min_v: int, max_v: int, names: dict[str, int] | None = None, allow_sunday_7: bool = False) -> tuple[set[int], bool]:
-    """Parse one cron field.
+def _add_cron_range(out: set[int], *, start: int, end: int, step: int, min_v: int, max_v: int) -> None:
+    if step <= 0:
+        raise ValueError("step must be > 0")
+    if start > end:
+        raise ValueError("range start > end")
+    if start < min_v or end > max_v:
+        raise ValueError(f"value out of bounds [{min_v},{max_v}]")
+    for value in range(start, end + 1, step):
+        out.add(value)
 
-    Supports: *, ?, numbers, names (MON/JAN), ranges (a-b), steps (*/n, a-b/n, a/n),
-    lists (a,b,c), and combined forms.
-    Returns (values, is_any) where is_any is True when raw is '*' or '?'.
-    """
+
+def _split_cron_step(part: str) -> tuple[str, int, bool]:
+    if "/" not in part:
+        return part, 1, False
+    base, step_s = part.split("/", 1)
+    step = _to_int(step_s.strip())
+    if step <= 0:
+        raise ValueError("invalid step")
+    return base.strip(), step, True
+
+
+def _normalize_cron_sunday(value: int, *, allow_sunday_7: bool) -> int:
+    return 0 if allow_sunday_7 and value == 7 else value
+
+
+def _parse_cron_range_base(base: str, *, names: dict[str, int] | None, allow_sunday_7: bool) -> tuple[int, int] | None:
+    if "-" not in base:
+        return None
+    a, b = base.split("-", 1)
+    start = _normalize_cron_sunday(_to_int(a, names=names), allow_sunday_7=allow_sunday_7)
+    end = _normalize_cron_sunday(_to_int(b, names=names), allow_sunday_7=allow_sunday_7)
+    return start, end
+
+
+def _parse_cron_field_part(
+    out: set[int],
+    part: str,
+    *,
+    min_v: int,
+    max_v: int,
+    names: dict[str, int] | None,
+    allow_sunday_7: bool,
+) -> None:
+    part = part.strip()
+    if not part:
+        raise ValueError("empty list item")
+
+    base, step, has_step = _split_cron_step(part)
+    if base in ("*", "?") or base == "":
+        _add_cron_range(out, start=min_v, end=max_v, step=step, min_v=min_v, max_v=max_v)
+        return
+
+    range_bounds = _parse_cron_range_base(base, names=names, allow_sunday_7=allow_sunday_7)
+    if range_bounds is not None:
+        start, end = range_bounds
+        _add_cron_range(out, start=start, end=end, step=step, min_v=min_v, max_v=max_v)
+        return
+
+    value = _normalize_cron_sunday(_to_int(base, names=names), allow_sunday_7=allow_sunday_7)
+    if value < min_v or value > max_v:
+        raise ValueError(f"value out of bounds [{min_v},{max_v}]: {value}")
+    if has_step:
+        _add_cron_range(out, start=value, end=max_v, step=step, min_v=min_v, max_v=max_v)
+    else:
+        out.add(value)
+
+
+def _parse_field(raw: str, *, min_v: int, max_v: int, names: dict[str, int] | None = None, allow_sunday_7: bool = False) -> tuple[set[int], bool]:
+    """Parse one cron field."""
     raw = (raw or "").strip()
     if raw in ("*", "?") or raw == "":
         return set(range(min_v, max_v + 1)), True
 
     out: set[int] = set()
-
-    def add_range(start: int, end: int, step: int = 1) -> None:
-        if step <= 0:
-            raise ValueError("step must be > 0")
-        if start > end:
-            raise ValueError("range start > end")
-        if start < min_v or end > max_v:
-            raise ValueError(f"value out of bounds [{min_v},{max_v}]")
-        for v in range(start, end + 1, step):
-            out.add(v)
-
     for part in raw.split(","):
-        part = part.strip()
-        if not part:
-            raise ValueError("empty list item")
-
-        step = 1
-        base = part
-        if "/" in part:
-            base, step_s = part.split("/", 1)
-            base = base.strip()
-            step_s = step_s.strip()
-            step = _to_int(step_s)
-            if step <= 0:
-                raise ValueError("invalid step")
-
-        if base in ("*", "?") or base == "":
-            add_range(min_v, max_v, step)
-            continue
-
-        # range?
-        if "-" in base:
-            a, b = base.split("-", 1)
-            start = _to_int(a, names=names)
-            end = _to_int(b, names=names)
-            # Sunday may be 7 in some crons
-            if allow_sunday_7:
-                if start == 7:
-                    start = 0
-                if end == 7:
-                    end = 0
-            # If user writes 5-0 (wrap), treat as invalid (explicitly).
-            add_range(start, end, step)
-            continue
-
-        # single value with optional step "a/n" meaning a..max step n
-        val = _to_int(base, names=names)
-        if allow_sunday_7 and val == 7:
-            val = 0
-        if val < min_v or val > max_v:
-            raise ValueError(f"value out of bounds [{min_v},{max_v}]: {val}")
-        if "/" in part:
-            add_range(val, max_v, step)
-        else:
-            out.add(val)
-
+        _parse_cron_field_part(out, part, min_v=min_v, max_v=max_v, names=names, allow_sunday_7=allow_sunday_7)
     if not out:
         raise ValueError("field matches nothing")
     return out, False

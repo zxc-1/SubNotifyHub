@@ -56,76 +56,93 @@ def _looks_like_tech_number(num_token: str, prev_tok: str, next_tok: str) -> boo
     return False
 
 
-def _extract_tmdb_id_from_tokens(tokens: List[str]) -> Optional[int]:
-    if not tokens:
+def _valid_tmdb_number(raw: str) -> Optional[int]:
+    if not raw or not raw.isdigit() or len(raw) < 5:
         return None
-    window = 6
-    for i, tok in enumerate(tokens):
-        if "tmdb" not in tok:
+    try:
+        value = int(raw)
+    except (TypeError, ValueError):
+        return None
+    return None if 1900 <= value <= 2099 else value
+
+
+def _tmdb_number_in_token(token: str) -> Optional[int]:
+    match = _DIGITS_RE.search(token)
+    return _valid_tmdb_number(match.group(0)) if match else None
+
+
+def _tmdb_number_after_token(tokens: List[str], start_index: int, *, window: int = 6) -> Optional[int]:
+    for index in range(start_index + 1, min(len(tokens), start_index + 1 + window)):
+        token = tokens[index]
+        value = _valid_tmdb_number(token)
+        if value is None:
             continue
-        m = _DIGITS_RE.search(tok)
-        if m:
-            num = m.group(0)
-            if num and num.isdigit() and len(num) >= 5:
-                try:
-                    n = int(num)
-                except (TypeError, ValueError):
-                    continue
-                else:
-                    if not (1900 <= n <= 2099):
-                        return n
-        for j in range(i + 1, min(len(tokens), i + 1 + window)):
-            t = tokens[j]
-            if not t.isdigit():
-                continue
-            if not (5 <= len(t) <= 10):
-                continue
-            try:
-                n = int(t)
-            except (TypeError, ValueError):
-                continue
-            if 1900 <= n <= 2099:
-                continue
-            prev_tok = tokens[j - 1] if j - 1 >= 0 else ""
-            next_tok = tokens[j + 1] if j + 1 < len(tokens) else ""
-            if _looks_like_tech_number(t, prev_tok, next_tok):
-                continue
-            return n
+        prev_tok = tokens[index - 1] if index - 1 >= 0 else ""
+        next_tok = tokens[index + 1] if index + 1 < len(tokens) else ""
+        if not _looks_like_tech_number(token, prev_tok, next_tok):
+            return value
+    return None
+
+
+def _extract_tmdb_id_from_tokens(tokens: List[str]) -> Optional[int]:
+    for index, token in enumerate(tokens or []):
+        if "tmdb" not in token:
+            continue
+        value = _tmdb_number_in_token(token)
+        if value is not None:
+            return value
+        value = _tmdb_number_after_token(tokens, index)
+        if value is not None:
+            return value
+    return None
+
+
+def _explicit_tmdb_id_from_text(s: str) -> Optional[int]:
+    try:
+        match = TMDB_EXPLICIT_RE.search(s)
+        value = match.group(1) if match else None
+        return int(value) if value and str(value).isdigit() else None
+    except (TypeError, ValueError, AttributeError):
+        return None
+
+
+def _tmdb_id_from_url(s: str) -> Optional[int]:
+    try:
+        parsed = urlparse(s)
+        if not (parsed.scheme and parsed.netloc):
+            return None
+        tid = _tmdb_id_from_query(parsed.query or "")
+        if tid:
+            return tid
+        if parsed.fragment and "tmdb" in parsed.fragment.lower():
+            return _extract_tmdb_id_from_tokens(_normalize_for_id(parsed.fragment).split())
+    except (TypeError, ValueError, AttributeError):
+        return None
+    return None
+
+
+def _tmdb_id_from_query(query: str) -> Optional[int]:
+    for key, values in (parse_qs(query or "") or {}).items():
+        if "tmdb" not in (key or "").lower():
+            continue
+        for value in values or []:
+            match = _DIGITS_RE.search(str(value))
+            if match:
+                return int(match.group(0))
     return None
 
 
 def extract_tmdb_id_from_text(s: str) -> Optional[int]:
     """Extract an explicit TMDB id from a text/URL fragment."""
-
     if not isinstance(s, str) or not s.strip():
         return None
-    try:
-        m0 = TMDB_EXPLICIT_RE.search(s)
-        if m0:
-            v0 = m0.group(1)
-            if v0 and str(v0).isdigit():
-                return int(v0)
-    except (TypeError, ValueError, AttributeError):
-        pass
 
-    try:
-        u = urlparse(s)
-        if u.scheme and u.netloc:
-            qs = parse_qs(u.query or "")
-            for k, vs in (qs or {}).items():
-                if "tmdb" not in (k or "").lower():
-                    continue
-                for v in vs or []:
-                    mv = _DIGITS_RE.search(str(v))
-                    if mv:
-                        return int(mv.group(0))
-            if u.fragment and "tmdb" in u.fragment.lower():
-                norm_f = _normalize_for_id(u.fragment)
-                tid = _extract_tmdb_id_from_tokens(norm_f.split())
-                if tid:
-                    return tid
-    except (TypeError, ValueError, AttributeError):
-        pass
+    explicit = _explicit_tmdb_id_from_text(s)
+    if explicit is not None:
+        return explicit
+    url_id = _tmdb_id_from_url(s)
+    if url_id is not None:
+        return url_id
 
     norm = _normalize_for_id(s)
     if not norm or "tmdb" not in norm:

@@ -260,5 +260,265 @@ def test_douban_hotlist_path_passes_strict_modularity_gate() -> None:
     assert check_modularity.main(["--paths", "douban_hotlist"]) == 0
 
 
+def test_tmdb_search_path_passes_strict_modularity_gate() -> None:
+    assert check_modularity.main(["--paths", "integrations/tmdb_match/search.py"]) == 0
+
+
+def test_bootstrap_http_errors_path_passes_strict_modularity_gate() -> None:
+    assert check_modularity.main(["--paths", "bootstrap/http_errors.py"]) == 0
+
+
+def test_core_recovery_path_passes_strict_modularity_gate() -> None:
+    assert check_modularity.main(["--paths", "core/exceptions/recovery.py"]) == 0
+
+
+def test_core_http_exception_handler_path_passes_strict_modularity_gate() -> None:
+    assert check_modularity.main(["--paths", "core/http/exception_handler.py"]) == 0
+
+
+def test_crawler_delivery_path_passes_strict_modularity_gate() -> None:
+    assert check_modularity.main(["--paths", "crawler/queue/delivery.py"]) == 0
+
+
+def test_forward_sub_cache_path_passes_strict_modularity_gate() -> None:
+    assert check_modularity.main(["--paths", "forward_bridge/sub_cache.py"]) == 0
+
+
+def test_services_runtime_usecases_path_passes_strict_modularity_gate() -> None:
+    assert check_modularity.main(["--paths", "services/runtime/usecases.py"]) == 0
+
+
+def test_tg_parse_urls_path_passes_strict_modularity_gate() -> None:
+    assert check_modularity.main(["--paths", "tg_bot/app/parse_urls.py"]) == 0
+
+
 def test_crawler_data_plane_paths_passes_strict_modularity_gate() -> None:
     assert check_modularity.main(["--paths", "crawler/config.py", "crawler/pipeline/run_job.py", "crawler/subscriptions/loop.py"]) == 0
+
+
+def test_tg_crawler_handlers_path_passes_strict_modularity_gate() -> None:
+    assert check_modularity.main(["--paths", "tg_bot/features/crawler/handlers.py"]) == 0
+
+
+def test_tg_type_hub_usecase_path_passes_strict_modularity_gate() -> None:
+    assert check_modularity.main(["--paths", "tg_bot/features/type_hub/type_hub_usecase.py"]) == 0
+
+
+def test_tg_hdhive_callbacks_path_passes_strict_modularity_gate() -> None:
+    assert check_modularity.main(["--paths", "tg_bot/features/hdhive/callbacks.py"]) == 0
+
+
+def test_admin_hdhive_routes_path_passes_strict_modularity_gate() -> None:
+    assert check_modularity.main(["--paths", "admin/routes_hdhive.py"]) == 0
+
+
+def test_bootstrap_request_logging_path_passes_strict_modularity_gate() -> None:
+    assert check_modularity.main(["--paths", "bootstrap/request_logging.py"]) == 0
+
+
+def test_core_cache_poster_evict_path_passes_strict_modularity_gate() -> None:
+    assert check_modularity.main(["--paths", "core/cache/poster_cache_evict.py"]) == 0
+
+
+def test_core_db_sync_pool_path_passes_strict_modularity_gate() -> None:
+    assert check_modularity.main(["--paths", "core/db/sync_pool.py"]) == 0
+
+
+def test_core_env_dump_paths_pass_strict_modularity_gate() -> None:
+    assert check_modularity.main(["--paths", "core/fs.py", "core/storage/fs.py"]) == 0
+
+
+def test_core_plugins_loader_path_passes_strict_modularity_gate() -> None:
+    assert check_modularity.main(["--paths", "core/plugins/loader.py"]) == 0
+
+
+def test_core_storage_env_store_path_passes_strict_modularity_gate() -> None:
+    assert check_modularity.main(["--paths", "core/storage/env_store.py"]) == 0
+
+
+def test_crawler_scheduler_cron_path_passes_strict_modularity_gate() -> None:
+    assert check_modularity.main(["--paths", "crawler/scheduler/cron.py"]) == 0
+
+
+def test_crawler_utils_torrent_path_passes_strict_modularity_gate() -> None:
+    assert check_modularity.main(["--paths", "crawler/utils/torrent.py"]) == 0
+
+
+def test_domain_share115_url_path_passes_strict_modularity_gate() -> None:
+    assert check_modularity.main(["--paths", "domain/share115/url.py"]) == 0
+
+
+def test_domain_tmdb_norm_path_passes_strict_modularity_gate() -> None:
+    assert check_modularity.main(["--paths", "domain/tmdb_match/norm.py"]) == 0
+
+
+def test_domain_tmdb_scoring_path_passes_strict_modularity_gate() -> None:
+    assert check_modularity.main(["--paths", "domain/tmdb_match/scoring.py"]) == 0
+
+
+def test_tg_dispatch_audit_path_passes_strict_modularity_gate() -> None:
+    assert check_modularity.main(["--paths", "tg_bot/app/dispatch_audit.py"]) == 0
+
+
+def test_services_dedup_quality_scorer_path_passes_strict_modularity_gate() -> None:
+    assert check_modularity.main(["--paths", "services/dedup/core/quality_scorer.py"]) == 0
+
+
+def test_web_access_policies_path_passes_strict_modularity_gate() -> None:
+    assert check_modularity.main(["--paths", "web_access/policies.py"]) == 0
+
+
+def test_tg_dispatch_text_enrichment_path_passes_strict_modularity_gate() -> None:
+    assert check_modularity.main(["--paths", "tg_bot/app/dispatch_text_enrichment.py"]) == 0
+
+
+def test_notifier_zh_cn_av_template_path_passes_strict_modularity_gate() -> None:
+    assert check_modularity.main(["--paths", "notifier/templates/zh_cn_av.py"]) == 0
+
+
+def test_notifier_zh_cn_movie_template_path_passes_strict_modularity_gate() -> None:
+    assert check_modularity.main(["--paths", "notifier/templates/zh_cn_movie.py"]) == 0
+
+
+def test_notifier_zh_cn_series_template_path_passes_strict_modularity_gate() -> None:
+    assert check_modularity.main(["--paths", "notifier/templates/zh_cn_series.py"]) == 0
+
+
+def test_notifier_utils_path_passes_strict_modularity_gate() -> None:
+    assert check_modularity.main(["--paths", "notifier/utils.py"]) == 0
+
+
+def test_notifier_composite_path_passes_strict_modularity_gate() -> None:
+    assert check_modularity.main(["--paths", "notifier/notifiers/composite.py"]) == 0
+
+
+def test_tg_parser_commands_path_passes_strict_modularity_gate() -> None:
+    assert check_modularity.main(["--paths", "tg_bot/common/parser_commands.py"]) == 0
+
+
+def test_notifier_metadata_emby_meta_path_passes_strict_modularity_gate() -> None:
+    assert check_modularity.main(["--paths", "notifier/metadata/emby_meta.py"]) == 0
+
+
+def test_notifier_metadata_av_nfo_path_passes_strict_modularity_gate() -> None:
+    assert check_modularity.main(["--paths", "notifier/metadata/av_nfo.py"]) == 0
+
+
+def test_notifier_metadata_mediainfo_path_passes_strict_modularity_gate() -> None:
+    assert check_modularity.main(["--paths", "notifier/metadata/mediainfo.py"]) == 0
+
+
+def test_notifier_metadata_tmdb_client_path_passes_strict_modularity_gate() -> None:
+    assert check_modularity.main(["--paths", "notifier/metadata/tmdb_client.py"]) == 0
+
+
+def test_settings_parsers_path_passes_strict_modularity_gate() -> None:
+    assert check_modularity.main(["--paths", "settings/parsers.py"]) == 0
+
+
+def test_integrations_tmdb_gateway_path_passes_strict_modularity_gate() -> None:
+    assert check_modularity.main(["--paths", "integrations/tmdb_gateway.py"]) == 0
+
+
+def test_integrations_tmdb_alias_enrichment_path_passes_strict_modularity_gate() -> None:
+    assert check_modularity.main(["--paths", "integrations/tmdb_match/alias_enrichment.py"]) == 0
+
+
+def test_integrations_tmdb_autopick_logic_path_passes_strict_modularity_gate() -> None:
+    assert check_modularity.main(["--paths", "integrations/tmdb_match/autopick_logic.py"]) == 0
+
+
+def test_integrations_tmdb_external_id_recall_path_passes_strict_modularity_gate() -> None:
+    assert check_modularity.main(["--paths", "integrations/tmdb_match/external_id_recall.py"]) == 0
+
+
+def test_integrations_tmdb_guess_path_passes_strict_modularity_gate() -> None:
+    assert check_modularity.main(["--paths", "integrations/tmdb_match/tmdb_guess.py"]) == 0
+
+
+def test_services_pages_dashboard_providers_emby_path_passes_strict_modularity_gate() -> None:
+    assert check_modularity.main(["--paths", "services/pages/dashboard/providers_emby.py"]) == 0
+
+
+def test_services_pages_dashboard_discovery_loader_path_passes_strict_modularity_gate() -> None:
+    assert check_modularity.main(["--paths", "services/pages/dashboard_discovery_loader.py"]) == 0
+
+
+def test_services_pages_dashboard_service_loader_path_passes_strict_modularity_gate() -> None:
+    assert check_modularity.main(["--paths", "services/pages/dashboard_service_loader.py"]) == 0
+
+
+def test_services_pages_dashboard_watch_loader_path_passes_strict_modularity_gate() -> None:
+    assert check_modularity.main(["--paths", "services/pages/dashboard_watch_loader.py"]) == 0
+
+
+def test_services_pages_usecases_path_passes_strict_modularity_gate() -> None:
+    assert check_modularity.main(["--paths", "services/pages/usecases.py"]) == 0
+
+
+def test_services_dashboard_usecases_path_passes_strict_modularity_gate() -> None:
+    assert check_modularity.main(["--paths", "services/dashboard/usecases.py"]) == 0
+
+
+def test_services_dedup_cloud115_ops_path_passes_strict_modularity_gate() -> None:
+    assert check_modularity.main(["--paths", "services/dedup/integrations/cloud115_ops.py"]) == 0
+
+
+def test_services_dedup_batch_ops_path_passes_strict_modularity_gate() -> None:
+    assert check_modularity.main(["--paths", "services/dedup/services/batch_ops.py"]) == 0
+
+
+def test_services_mediahelp_usecases_path_passes_strict_modularity_gate() -> None:
+    assert check_modularity.main(["--paths", "services/mediahelp/usecases.py"]) == 0
+
+
+def test_services_settings_usecases_path_passes_strict_modularity_gate() -> None:
+    assert check_modularity.main(["--paths", "services/settings/usecases.py"]) == 0
+
+
+def test_tg_command_router_path_passes_strict_modularity_gate() -> None:
+    assert check_modularity.main(["--paths", "tg_bot/app/command_router.py"]) == 0
+
+
+def test_tg_dispatch_callback_path_passes_strict_modularity_gate() -> None:
+    assert check_modularity.main(["--paths", "tg_bot/app/dispatch_callback.py"]) == 0
+
+
+def test_tg_handlers_cloud115_path_passes_strict_modularity_gate() -> None:
+    assert check_modularity.main(["--paths", "tg_bot/app/handlers_cloud115.py"]) == 0
+
+
+def test_tg_handlers_share_path_passes_strict_modularity_gate() -> None:
+    assert check_modularity.main(["--paths", "tg_bot/app/handlers_share.py"]) == 0
+
+
+def test_tg_features_account_handlers_path_passes_strict_modularity_gate() -> None:
+    assert check_modularity.main(["--paths", "tg_bot/features/account/handlers.py"]) == 0
+
+
+def test_tg_features_hdhive_handlers_path_passes_strict_modularity_gate() -> None:
+    assert check_modularity.main(["--paths", "tg_bot/features/hdhive/handlers.py"]) == 0
+
+
+def test_tg_features_hdhive_views_path_passes_strict_modularity_gate() -> None:
+    assert check_modularity.main(["--paths", "tg_bot/features/hdhive/views.py"]) == 0
+
+
+def test_tg_features_mediahelp_handlers_path_passes_strict_modularity_gate() -> None:
+    assert check_modularity.main(["--paths", "tg_bot/features/mediahelp/handlers.py"]) == 0
+
+
+def test_forward_bridge_endpoints_path_passes_strict_modularity_gate() -> None:
+    assert check_modularity.main(["--paths", "forward_bridge/endpoints.py"]) == 0
+
+
+def test_forward_bridge_mh_api_path_passes_strict_modularity_gate() -> None:
+    assert check_modularity.main(["--paths", "forward_bridge/mh_api.py"]) == 0
+
+
+def test_forward_bridge_routes_subscription_path_passes_strict_modularity_gate() -> None:
+    assert check_modularity.main(["--paths", "forward_bridge/routes_subscription.py"]) == 0
+
+
+def test_forward_bridge_seasons_path_passes_strict_modularity_gate() -> None:
+    assert check_modularity.main(["--paths", "forward_bridge/seasons.py"]) == 0

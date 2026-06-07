@@ -86,6 +86,131 @@ def _clean_episode_title(raw: str, series_name: str) -> str:
     return title
 
 
+def _series_actor_names(local: LocalMeta, tmdb: Optional[TmdbMeta]) -> List[str]:
+    actor_names = list(getattr(local, "actors", []) or [])
+    if actor_names or not (tmdb and tmdb.raw):
+        return actor_names
+    cast = (tmdb.raw.get("credits") or {}).get("cast") or []
+    for cast_member in cast:
+        name = (cast_member.get("name") or "").strip()
+        if name:
+            actor_names.append(name)
+    return list(dict.fromkeys(actor_names))
+
+
+def _series_genres(local: LocalMeta, tmdb: Optional[TmdbMeta]) -> List[str]:
+    if tmdb and tmdb.genres:
+        return tmdb.genres
+    return local.genres or []
+
+
+def _append_series_header(lines: List[str]) -> None:
+    lines.append("🛰 Emby · 新资源已抵达 · 正在为您呈现")
+    lines.append(LINE)
+    lines.append("#剧集")
+    lines.append("")
+
+
+def _format_series_episode_code(local: LocalMeta) -> str:
+    season = getattr(local, "season_number", None)
+    episode = getattr(local, "episode_number", None)
+    if season is not None and episode is not None:
+        try:
+            return f"S{int(season):02d}E{int(episode):02d}"
+        except Exception as e:
+            biz.warn_once("⚠️ 格式化季集号失败。建议：如需排查请查看 traceback；必要时可设置 BIZ_DETAIL=1 输出更多调试细节。", exc=e)
+            return f"S{season}E{episode}"
+    if episode is not None:
+        try:
+            return f"E{int(episode):02d}"
+        except Exception as e:
+            biz.warn_once("⚠️ 格式化集号失败。建议：如需排查请查看 traceback；必要时可设置 BIZ_DETAIL=1 输出更多调试细节。", exc=e)
+            return f"E{episode}"
+    return ""
+
+
+def _append_series_identity(lines: List[str], local: LocalMeta, tmdb: Optional[TmdbMeta]) -> None:
+    series_name = getattr(local, "series_name", None) or local.title or ""
+    episode_name = _clean_episode_title(getattr(local, "episode_name", None) or "", series_name)
+    episode_code = _format_series_episode_code(local)
+    lines.append(f"📺 剧集：{series_name}")
+    if episode_code and episode_name:
+        lines.append(f"📼 集数：{episode_code}·{episode_name}")
+    elif episode_code:
+        lines.append(f"📼 集数：{episode_code}")
+
+    year = local.year or (tmdb.year if tmdb and tmdb.year else None)
+    if year:
+        lines.append(f"📅 播出：{year}")
+
+
+def _append_series_date_added(lines: List[str], local: LocalMeta) -> None:
+    if not isinstance(getattr(local, "date_added", None), datetime):
+        return
+    dt = local.date_added
+    if dt.tzinfo is not None:
+        dt = dt.astimezone()
+    lines.append(f"📥 入库时间：{dt.strftime('%Y-%m-%d %H:%M:%S')}")
+
+
+def _series_category_parts(local: LocalMeta) -> List[str]:
+    parts = ["电视剧"]
+    if getattr(local, "region_bucket", None):
+        parts.append(local.region_bucket)
+    elif local.library_name:
+        parts.append(local.library_name)
+    elif getattr(local, "country", None):
+        parts.append(local.country)
+    return parts
+
+
+def _append_series_details(lines: List[str], local: LocalMeta, *, genres: List[str], spec: str, actor_str: str) -> None:
+    lines.append("📂 类别：" + " · ".join(_series_category_parts(local)))
+    if local.language:
+        lines.append(f"🌍 语言：{local.language}")
+    if genres:
+        lines.append("🎭 类型：" + " / ".join(genres))
+    if spec:
+        lines.append(f"🧾 规格：{spec}")
+    if actor_str:
+        lines.append(f"👥 演员：{actor_str}")
+
+
+def _append_series_rating(lines: List[str], local: LocalMeta, tmdb: Optional[TmdbMeta]) -> None:
+    if tmdb and tmdb.score:
+        lines.append(f"⭐ 评分：{tmdb.score:.1f}")
+    elif local.community_rating:
+        lines.append(f"⭐ 评分：{local.community_rating:.1f}")
+
+
+def _append_series_plot(lines: List[str], plot_short: str) -> None:
+    if plot_short:
+        lines.append("")
+        lines.append("📖 剧情：")
+        lines.append(plot_short)
+
+
+def _series_link_parts(local: LocalMeta, tmdb: Optional[TmdbMeta]) -> List[str]:
+    parts: List[str] = []
+    tmdb_url = build_tmdb_url(tmdb, media_type="series")
+    imdb_url = build_imdb_url(local.imdb_id)
+    douban_url = getattr(local, "douban_url", None)
+    if tmdb_url:
+        parts.append(f"[TMDB]({tmdb_url})")
+    if imdb_url:
+        parts.append(f"[IMDB]({imdb_url})")
+    if douban_url:
+        parts.append(f"[豆瓣]({douban_url})")
+    return parts
+
+
+def _append_series_links(lines: List[str], local: LocalMeta, tmdb: Optional[TmdbMeta]) -> None:
+    link_parts = _series_link_parts(local, tmdb)
+    if link_parts:
+        lines.append("")
+        lines.append("📎 外链：" + " / ".join(link_parts))
+
+
 def render_series_notification(
     local: LocalMeta,
     tmdb: Optional[TmdbMeta],
@@ -94,138 +219,17 @@ def render_series_notification(
 ) -> str:
     """普通剧集模板渲染。"""
     spec = format_specs(mediainfo)
-
-    # 演员：优先 Emby，本地没有就从 TMDB credits 里兜底
-    actor_names = list(getattr(local, "actors", []) or [])
-    if (not actor_names) and tmdb and tmdb.raw:
-        credits = tmdb.raw.get("credits") or {}
-        cast = credits.get("cast") or []
-        for c in cast:
-            name = (c.get("name") or "").strip()
-            if name:
-                actor_names.append(name)
-        seen = set()
-        actor_names = [n for n in actor_names if not (n in seen or seen.add(n))]
-    actor_str = format_actors(actor_names, max_count=3)
-
-    genres: List[str] = []
-    if tmdb and tmdb.genres:
-        genres = tmdb.genres
-    elif local.genres:
-        genres = local.genres
-
+    actor_str = format_actors(_series_actor_names(local, tmdb), max_count=3)
+    genres = _series_genres(local, tmdb)
     plot = local.overview or (tmdb.overview if tmdb else None)
-    plot_short = truncate(plot, max_chars=100)
-
     lines: List[str] = []
 
-    # 头部
-    lines.append("🛰 Emby · 新资源已抵达 · 正在为您呈现")
-    lines.append(LINE)
-    lines.append("#剧集")
+    _append_series_header(lines)
+    _append_series_identity(lines, local, tmdb)
+    _append_series_date_added(lines, local)
     lines.append("")
-
-    # 标题 & 集数
-    series_name = getattr(local, "series_name", None) or local.title or ""
-    # Episode title should come from Emby episode name (item.Name) when available.
-    # Do NOT fall back to local.title here because it is often a filename-like string.
-    episode_name_raw = getattr(local, "episode_name", None) or ""
-    season = getattr(local, "season_number", None)
-    ep = getattr(local, "episode_number", None)
-
-    lines.append(f"📺 剧集：{series_name}")
-
-    se = ""
-    if season is not None and ep is not None:
-        try:
-            se = f"S{int(season):02d}E{int(ep):02d}"
-        except Exception as e:
-            biz.warn_once("⚠️ 格式化季集号失败。建议：如需排查请查看 traceback；必要时可设置 BIZ_DETAIL=1 输出更多调试细节。", exc=e)
-            se = f"S{season}E{ep}"
-    elif ep is not None:
-        try:
-            se = f"E{int(ep):02d}"
-        except Exception as e:
-            biz.warn_once("⚠️ 格式化集号失败。建议：如需排查请查看 traceback；必要时可设置 BIZ_DETAIL=1 输出更多调试细节。", exc=e)
-            se = f"E{ep}"
-
-    ep_title = _clean_episode_title(episode_name_raw, series_name)
-    if se:
-        if ep_title:
-            # Requirement: "📼 集数：S01E16·集标题" (no spaces around '·')
-            lines.append(f"📼 集数：{se}·{ep_title}")
-        else:
-            lines.append(f"📼 集数：{se}")
-
-    # 播出年
-    year = local.year or (tmdb.year if tmdb and tmdb.year else None)
-    if year:
-        lines.append(f"📅 播出：{year}")
-
-    # 入库时间（UTC -> 本地时区）
-    if isinstance(getattr(local, "date_added", None), datetime):
-        dt = local.date_added
-        if dt.tzinfo is not None:
-            dt = dt.astimezone()
-        lines.append(f"📥 入库时间：{dt.strftime('%Y-%m-%d %H:%M:%S')}")
-
-    lines.append("")
-
-    # 类别：电视剧 · 华语/欧美/韩国/日本（如果判断不出就退回库名/国家）
-    cat_parts = ["电视剧"]
-    if getattr(local, "region_bucket", None):
-        cat_parts.append(local.region_bucket)
-    elif local.library_name:
-        cat_parts.append(local.library_name)
-    elif getattr(local, "country", None):
-        cat_parts.append(local.country)
-    lines.append("📂 类别：" + " · ".join(cat_parts))
-
-    # 语言
-    if local.language:
-        lines.append(f"🌍 语言：{local.language}")
-
-    # 类型
-    if genres:
-        lines.append("🎭 类型：" + " / ".join(genres))
-
-    # 规格
-    if spec:
-        lines.append(f"🧾 规格：{spec}")
-
-    # 演员
-    if actor_str:
-        lines.append(f"👥 演员：{actor_str}")
-
-    # 评分
-    if tmdb and tmdb.score:
-        lines.append(f"⭐ 评分：{tmdb.score:.1f}")
-    elif local.community_rating:
-        lines.append(f"⭐ 评分：{local.community_rating:.1f}")
-
-    # 剧情
-    if plot_short:
-        lines.append("")
-        lines.append("📖 剧情：")
-        lines.append(plot_short)
-
-    # 外链：TMDB / IMDB / 豆瓣
-    link_parts: List[str] = []
-
-    tmdb_url = build_tmdb_url(tmdb, media_type="series")
-    if tmdb_url:
-        link_parts.append(f"[TMDB]({tmdb_url})")
-
-    imdb_url = build_imdb_url(local.imdb_id)
-    if imdb_url:
-        link_parts.append(f"[IMDB]({imdb_url})")
-
-    douban_url = getattr(local, "douban_url", None)
-    if douban_url:
-        link_parts.append(f"[豆瓣]({douban_url})")
-
-    if link_parts:
-        lines.append("")
-        lines.append("📎 外链：" + " / ".join(link_parts))
-
+    _append_series_details(lines, local, genres=genres, spec=spec, actor_str=actor_str)
+    _append_series_rating(lines, local, tmdb)
+    _append_series_plot(lines, truncate(plot, max_chars=100))
+    _append_series_links(lines, local, tmdb)
     return "\n".join(lines)

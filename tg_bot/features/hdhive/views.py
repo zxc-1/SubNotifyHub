@@ -9,82 +9,79 @@ from .constants import PAN_ICONS, PAN_NAMES
 _P = "hdhive:"
 
 
-def _resource_label(res: dict, idx: int) -> str:
-    """Build an inline-keyboard label for a single resource.
+def _join_resource_value(v: Any, sep: str = "/") -> str:
+    if not v:
+        return ""
+    if isinstance(v, list):
+        items = [str(x).strip() for x in v if str(x).strip()]
+        return sep.join(items)
+    return str(v).strip()
 
-    Target mobile-friendly 2-line style (close to HDHive UI):
-      🆓 白可乐 · 4K · 22.91GB
-      简中·内嵌 · WEB-DL/WEBRip
 
-    Notes:
-      - We avoid silent truncation: only shorten when absolutely necessary.
-      - Keep the index prefix on the first line for easy tapping.
-    """
-
-    def _join(v, sep: str = "/") -> str:
-        if not v:
-            return ""
-        if isinstance(v, list):
-            items = [str(x).strip() for x in v if str(x).strip()]
-            return sep.join(items)
-        return str(v).strip()
-
-    # --- line 1: 免费/解锁状态 + 分享者 + 分辨率 + 大小 ---
-    line1_parts: list[str] = []
-    line2_parts: list[str] = []
-
+def _resource_lock_label(res: dict) -> str:
     points = res.get("unlock_points")
     is_unlocked = bool(res.get("is_unlocked", False))
     if points is None or points == 0:
-        line1_parts.append("🆓")
-    elif is_unlocked:
-        line1_parts.append("🔓")
-    else:
-        line1_parts.append(f"🔒{points}分")
+        return "🆓"
+    if is_unlocked:
+        return "🔓"
+    return f"🔒{points}分"
 
+
+def _resource_nickname(res: dict) -> str:
     nickname = ((res.get("user") or {}) if isinstance(res.get("user"), dict) else {}).get("nickname")
-    nickname = (nickname or "").strip()
-    if nickname:
-        line1_parts.append(nickname)
+    return (nickname or "").strip()
 
-    resolution = _join(res.get("video_resolution"))
-    if resolution:
-        line1_parts.append(resolution)
 
-    size = _join(res.get("share_size"), sep=" ")
-    if size:
-        line1_parts.append(size)
+def _resource_line1(res: dict) -> str:
+    parts = [
+        _resource_lock_label(res),
+        _resource_nickname(res),
+        _join_resource_value(res.get("video_resolution")),
+        _join_resource_value(res.get("share_size"), sep=" "),
+    ]
+    return " · ".join([p for p in parts if p])
 
-    # --- line 2: 字幕信息 + 来源 ---
-    sub_lang = _join(res.get("subtitle_language"))
-    sub_type = _join(res.get("subtitle_type"))
+
+def _resource_line2(res: dict) -> str:
+    sub_lang = _join_resource_value(res.get("subtitle_language"))
+    sub_type = _join_resource_value(res.get("subtitle_type"))
     subtitle = "·".join([x for x in [sub_lang, sub_type] if x])
-    if subtitle:
-        line2_parts.append(subtitle)
+    parts = [subtitle, _join_resource_value(res.get("source"))]
+    return " · ".join([p for p in parts if p])
 
-    source = _join(res.get("source"))
-    if source:
-        line2_parts.append(source)
 
-    line1 = " · ".join([p for p in line1_parts if p])
-    line2 = " · ".join([p for p in line2_parts if p])
-
-    # Telegram inline keyboard buttons generally support '\n' (client-dependent).
+def _compose_resource_label(line1: str, line2: str) -> str:
     label = line1 + (f"\n{line2}" if line2 else "")
+    return _truncate_resource_label(label, line1, line2)
 
-    # Conservative truncation (keep both lines if possible).
-    # Empirically, keeping under ~64 chars avoids most mobile UI issues.
+
+def _truncate_line2(line2: str, *, max_line2: int) -> str:
+    if max_line2 >= len(line2):
+        return line2
+    if max_line2 >= 3:
+        return line2[: max(0, max_line2 - 3)] + "..."
+    return "..."
+
+
+def _truncate_resource_label(label: str, line1: str, line2: str) -> str:
+    if len(label) <= 64:
+        return label
+    if line2:
+        max_line2 = max(0, 64 - len(line1) - 1)
+        line2 = _truncate_line2(line2, max_line2=max_line2)
+        label = line1 + f"\n{line2}"
     if len(label) > 64:
-        # Prefer shortening the second line first.
-        if line2:
-            max_line2 = max(0, 64 - len(line1) - 1)  # -1 for '\n'
-            if max_line2 < len(line2):
-                line2 = (line2[: max(0, max_line2 - 3)] + "...") if max_line2 >= 3 else "..."
-                label = line1 + f"\n{line2}"
-        # If still too long, shorten line1.
-        if len(label) > 64:
-            line1 = line1[:61] + "..."
-            label = line1 + (f"\n{line2}" if line2 else "")
+        line1 = line1[:61] + "..."
+        label = line1 + (f"\n{line2}" if line2 else "")
+    return label
+
+
+def _resource_label(res: dict, idx: int) -> str:
+    """Build an inline-keyboard label for a single resource."""
+    line1 = _resource_line1(res)
+    line2 = _resource_line2(res)
+    label = _compose_resource_label(line1, line2)
 
     return f"{idx + 1}. {label}"
 

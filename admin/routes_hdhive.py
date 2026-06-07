@@ -123,139 +123,137 @@ async def _notify_manual_checkin(text: str) -> None:
             logger.warn("⚠️ 手动签到通知发送失败：已忽略（不影响签到结果）。", uid=str(uid), trace_id=get_trace_id(), exc_info=True)
 
 
-@router.post("/admin/api/hdhive/checkin/run", response_class=JSONResponse)
-async def admin_hdhive_checkin_run(request: Request, user: str = Depends(get_admin_user)) -> Dict[str, Any]:
-    """Run HDHive check-in now."""
-
+async def _manual_checkin_payload(request: Request) -> tuple[str, str]:
     try:
         payload = await request.json()
     except Exception:
         payload = {}
+    if not isinstance(payload, dict):
+        return "", ""
+    username = str(payload.get("username") or "").strip()
+    scope = str(payload.get("scope") or "").strip()
+    return username, scope
 
-    username = ""
-    scope = ""
-    if isinstance(payload, dict):
-        username = str(payload.get("username") or "").strip()
-        scope = str(payload.get("scope") or "").strip()
 
-    from tg_bot.features.hdhive.checkin import _parse_accounts_from_settings, checkin_account, checkin_all_accounts
+def _single_checkin_not_found(username: str, user: str) -> Dict[str, Any]:
+    logger.warn(
+        "⚠️ 立即签到失败：未找到指定账号（可能已被删除或未保存）。建议：刷新页面后重试，或先在“配置”中保存该账号。",
+        用户=user or None,
+        用户名=username,
+        trace_id=get_trace_id(),
+    )
+    return {"ok": False, "detail": "未找到该账号，请刷新页面后重试"}
 
-    # Single account
-    if username:
-        accounts = await asyncio.to_thread(_parse_accounts_from_settings)
-        acc = next((a for a in accounts if a.username == username), None)
-        if not acc:
-            logger.warn(
-                "⚠️ 立即签到失败：未找到指定账号（可能已被删除或未保存）。建议：刷新页面后重试，或先在“配置”中保存该账号。",
-                用户=user or None,
-                用户名=username,
-                trace_id=get_trace_id(),
-            )
-            return {"ok": False, "detail": "未找到该账号，请刷新页面后重试"}
 
-        logger.info(
-            "🔁 触发 HDHive 立即签到（单账号）。",
+async def _cache_single_checkin_result(username: str, result: dict[str, Any], *, user: str) -> None:
+    try:
+        from core.storage.blob_store import get_kv_store_async
+        from tg_bot.features.hdhive.checkin import _LAST_CHECKIN_TTL_SEC
+
+        ts = datetime.now().isoformat(timespec="seconds")
+        payload_last = {
+            "kind": str(result.get("kind") or ""),
+            "ok": bool(result.get("ok") is True),
+            "message": str(result.get("message") or ""),
+            "description": str(result.get("description") or ""),
+            "points": result.get("points", None),
+            "ts": ts,
+        }
+        store = get_kv_store_async()
+        await store.set_json(f"hdhive:checkin:last:{username}", payload_last, ttl_sec=int(_LAST_CHECKIN_TTL_SEC))
+        result["ts"] = ts
+    except Exception:
+        logger.warn(
+            "⚠️ 写入签到结果缓存失败：已忽略该异常，不影响本次签到返回。建议：检查 KV 存储/权限；如需展示上次签到状态请修复后重试。",
             用户=user or None,
             目标账号=username,
             trace_id=get_trace_id(),
+            exc_info=True,
         )
 
-        try:
-            r = await asyncio.to_thread(checkin_account, username=acc.username, password=acc.password)
-        except Exception as e:
-            logger.fail(
-                "❌ 立即签到异常：执行过程中发生未处理异常。建议：查看堆栈并检查网络/账号密码后重试。",
+
+def _attach_single_account_fields(result: dict[str, Any], *, username: str, account: Any) -> None:
+    result["username"] = username
+    try:
+        result["remark"] = str(getattr(account, "remark", "") or "")
+    except Exception:
+        result["remark"] = ""
+
+
+def _log_single_checkin_result(result: dict[str, Any], *, username: str, user: str) -> None:
+    try:
+        kind = str(result.get("kind") or "")
+        if result.get("ok") is True and kind == "success":
+            logger.info(
+                "✅ 立即签到完成（单账号）。",
                 用户=user or None,
                 目标账号=username,
+                结果="成功",
+                提示=str(result.get("message") or "") or None,
+                积分=result.get("points") or None,
                 trace_id=get_trace_id(),
-                exc=e,
             )
-            return {"ok": False, "detail": f"签到异常：{type(e).__name__}"}
-
-        # persist last checkin cache + ts (async KV; avoid blocking event loop)
-        try:
-            from core.storage.blob_store import get_kv_store_async
-            from tg_bot.features.hdhive.checkin import _LAST_CHECKIN_TTL_SEC
-
-            ts = datetime.now().isoformat(timespec="seconds")
-            payload_last = {
-                "kind": str(r.get("kind") or ""),
-                "ok": bool(r.get("ok") is True),
-                "message": str(r.get("message") or ""),
-                "description": str(r.get("description") or ""),
-                "points": r.get("points", None),
-                "ts": ts,
-            }
-            store = get_kv_store_async()
-            await store.set_json(f"hdhive:checkin:last:{username}", payload_last, ttl_sec=int(_LAST_CHECKIN_TTL_SEC))
-            r["ts"] = ts
-        except Exception:
+        elif result.get("ok") is True and kind == "already":
+            logger.info(
+                "✅ 立即签到完成（单账号）。",
+                用户=user or None,
+                目标账号=username,
+                结果="已签到",
+                提示=str(result.get("description") or result.get("message") or "") or None,
+                trace_id=get_trace_id(),
+            )
+        else:
             logger.warn(
-                "⚠️ 写入签到结果缓存失败：已忽略该异常，不影响本次签到返回。建议：检查 KV 存储/权限；如需展示上次签到状态请修复后重试。",
+                "❌ 立即签到完成（单账号）：失败。建议：检查账号/密码是否正确，并查看 message/description 字段定位原因。",
                 用户=user or None,
                 目标账号=username,
+                提示=str(result.get("description") or result.get("message") or "") or None,
                 trace_id=get_trace_id(),
-                exc_info=True,
             )
+    except Exception:
+        logger.warn("⚠️ 记录立即签到总结日志失败：已忽略该异常，不影响接口返回。建议：检查日志字段序列化/输出通道。", trace_id=get_trace_id(), exc_info=True)
 
-        r["username"] = username
-        try:
-            r["remark"] = str(getattr(acc, "remark", "") or "")
-        except Exception:
-            r["remark"] = ""
 
-        # Human-readable final summary log (always print the conclusion).
-        try:
-            kind = str(r.get("kind") or "")
-            if r.get("ok") is True and kind == "success":
-                logger.info(
-                    "✅ 立即签到完成（单账号）。",
-                    用户=user or None,
-                    目标账号=username,
-                    结果="成功",
-                    提示=str(r.get("message") or "") or None,
-                    积分=r.get("points") or None,
-                    trace_id=get_trace_id(),
-                )
-            elif r.get("ok") is True and kind == "already":
-                logger.info(
-                    "✅ 立即签到完成（单账号）。",
-                    用户=user or None,
-                    目标账号=username,
-                    结果="已签到",
-                    提示=str(r.get("description") or r.get("message") or "") or None,
-                    trace_id=get_trace_id(),
-                )
-            else:
-                logger.warn(
-                    "❌ 立即签到完成（单账号）：失败。建议：检查账号/密码是否正确，并查看 message/description 字段定位原因。",
-                    用户=user or None,
-                    目标账号=username,
-                    提示=str(r.get("description") or r.get("message") or "") or None,
-                    trace_id=get_trace_id(),
-                )
-        except Exception:
-            logger.warn("⚠️ 记录立即签到总结日志失败：已忽略该异常，不影响接口返回。建议：检查日志字段序列化/输出通道。", trace_id=get_trace_id(), exc_info=True)
+async def _notify_manual_checkin_results(results: list[dict[str, Any]]) -> None:
+    try:
+        await _notify_manual_checkin(_build_manual_checkin_summary(results))
+    except Exception:
+        logger.warn("⚠️ 手动签到通知失败：已忽略（不影响接口返回）。", trace_id=get_trace_id(), exc_info=True)
 
-        # Scheme A: manual trigger also sends Telegram notification.
-        try:
-            await _notify_manual_checkin(_build_manual_checkin_summary([r]))
-        except Exception:
-            logger.warn("⚠️ 手动签到通知失败：已忽略（不影响接口返回）。", trace_id=get_trace_id(), exc_info=True)
 
-        return {"ok": True, "results": [r]}
+async def _run_single_hdhive_checkin(username: str, *, user: str) -> Dict[str, Any]:
+    from tg_bot.features.hdhive.checkin import _parse_accounts_from_settings, checkin_account
 
-    # All accounts (default)
-    logger.info(
-        "🔁 触发 HDHive 立即签到（全部账号）。",
-        用户=user or None,
-        mode=(scope or "all"),
-        trace_id=get_trace_id(),
-    )
+    accounts = await asyncio.to_thread(_parse_accounts_from_settings)
+    account = next((a for a in accounts if a.username == username), None)
+    if not account:
+        return _single_checkin_not_found(username, user)
 
+    logger.info("🔁 触发 HDHive 立即签到（单账号）。", 用户=user or None, 目标账号=username, trace_id=get_trace_id())
+    try:
+        result = await asyncio.to_thread(checkin_account, username=account.username, password=account.password)
+    except Exception as e:
+        logger.fail(
+            "❌ 立即签到异常：执行过程中发生未处理异常。建议：查看堆栈并检查网络/账号密码后重试。",
+            用户=user or None,
+            目标账号=username,
+            trace_id=get_trace_id(),
+            exc=e,
+        )
+        return {"ok": False, "detail": f"签到异常：{type(e).__name__}"}
+
+    await _cache_single_checkin_result(username, result, user=user)
+    _attach_single_account_fields(result, username=username, account=account)
+    _log_single_checkin_result(result, username=username, user=user)
+    await _notify_manual_checkin_results([result])
+    return {"ok": True, "results": [result]}
+
+
+async def _run_all_hdhive_checkin(*, user: str, scope: str) -> Dict[str, Any]:
+    from tg_bot.features.hdhive.checkin import checkin_all_accounts
+
+    logger.info("🔁 触发 HDHive 立即签到（全部账号）。", 用户=user or None, mode=(scope or "all"), trace_id=get_trace_id())
     results = await asyncio.to_thread(checkin_all_accounts)
-
-    # Human-readable summary log + notify
     try:
         logger.info(
             "✅ 立即签到完成（全部账号）。",
@@ -267,13 +265,18 @@ async def admin_hdhive_checkin_run(request: Request, user: str = Depends(get_adm
         )
     except Exception:
         logger.warn("⚠️ 记录立即签到汇总日志失败：已忽略该异常，不影响接口返回。建议：检查日志字段序列化/输出通道。", trace_id=get_trace_id(), exc_info=True)
-
-    try:
-        await _notify_manual_checkin(_build_manual_checkin_summary(results))
-    except Exception:
-        logger.warn("⚠️ 手动签到通知失败：已忽略（不影响接口返回）。", trace_id=get_trace_id(), exc_info=True)
-
+    await _notify_manual_checkin_results(results)
     return {"ok": True, "results": results}
+
+
+@router.post("/admin/api/hdhive/checkin/run", response_class=JSONResponse)
+async def admin_hdhive_checkin_run(request: Request, user: str = Depends(get_admin_user)) -> Dict[str, Any]:
+    """Run HDHive check-in now."""
+
+    username, scope = await _manual_checkin_payload(request)
+    if username:
+        return await _run_single_hdhive_checkin(username, user=user)
+    return await _run_all_hdhive_checkin(user=user, scope=scope)
 
 
 __all__ = ["router"]

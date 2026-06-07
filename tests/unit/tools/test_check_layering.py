@@ -10,6 +10,16 @@ def _write(path: Path, text: str) -> None:
     path.write_text(text, encoding="utf-8")
 
 
+def test_import_rule_helpers_resolve_layer_rules() -> None:
+    assert check_layering._import_root_from_line("from tg_bot.foo import bar") == "tg_bot"
+    assert check_layering._import_root_from_line("import integrations.tmdb_gateway") == "integrations"
+    assert check_layering._import_root_from_line("print('no import')") is None
+
+    assert check_layering._layer_import_rule("core", "core/services/demo.py", "tg_bot") == "core_services_must_not_import_feature_layers"
+    assert check_layering._layer_import_rule("core", "core/bootstrap_app.py", "tg_bot") is None
+    assert check_layering._layer_import_rule("integrations", "integrations/demo.py", "admin") == "integrations_must_not_import_interface"
+
+
 def test_check_layering_without_baseline_reports_violation(tmp_path, monkeypatch, capsys) -> None:
     _write(tmp_path / "core" / "services" / "demo.py", "from tg_bot.foo import bar\n")
     monkeypatch.setattr(check_layering, "ROOT", tmp_path)

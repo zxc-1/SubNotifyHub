@@ -37,9 +37,7 @@ def extract_inline_keyboard_urls(msg: dict[str, Any]) -> list[str]:
         return []
 
 
-def enrich_message_text(*, msg: dict[str, Any], text: str) -> str:
-    enriched = str(text or "").strip()
-
+def _append_text_link_urls(*, msg: dict[str, Any], enriched: str) -> str:
     try:
         entities = msg.get("entities") if msg.get("text") else msg.get("caption_entities")
         if isinstance(entities, list):
@@ -53,47 +51,71 @@ def enrich_message_text(*, msg: dict[str, Any], text: str) -> str:
                     enriched = (enriched + " " + url).strip()
     except (KeyError, TypeError, AttributeError) as exc:
         biz.warn_once("⚠️ 提取 text_link 实体失败。建议：如需排查请查看 traceback；必要时可设置 BIZ_DETAIL=1 输出更多调试细节。", exc=exc)
+    return enriched
 
+
+def _append_button_urls(enriched: str, button_urls: list[str], *, cap: int) -> tuple[str, int]:
+    used = 0
+    for url in button_urls[:cap]:
+        if url and (url not in enriched):
+            enriched = (enriched + " " + url).strip()
+            used += 1
+    return enriched, used
+
+
+def _button_url_domains(button_urls: list[str], *, cap: int) -> str:
+    domains: list[str] = []
+    for url in button_urls[:cap]:
+        try:
+            host = str(urlparse(url).netloc or "").lower()
+            if host and host not in domains:
+                domains.append(host)
+        except Exception:
+            continue
+    return ",".join(domains[:6])
+
+
+def _log_button_url_extraction(*, button_urls: list[str], used: int, cap: int) -> None:
+    try:
+        domains_s = _button_url_domains(button_urls, cap=cap)
+        if domains_s:
+            biz.info(
+                "ℹ️ 已从消息按钮中提取链接用于识别",
+                stage="tg_inbound",
+                url_count=len(button_urls),
+                used=used,
+                domains=domains_s,
+                truncated=(len(button_urls) > cap),
+            )
+    except Exception:
+        biz.warn_once(
+            "⚠️ 非关键异常已忽略：⚠️ 记录按钮链接提取日志失败（已忽略）。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
+            exc_info=True,
+        )
+
+
+def _append_inline_keyboard_urls(*, msg: dict[str, Any], enriched: str) -> str:
     try:
         button_urls = extract_inline_keyboard_urls(msg)
-        if button_urls:
-            cap = 30
-            used = 0
-            for url in button_urls[:cap]:
-                if url and (url not in enriched):
-                    enriched = (enriched + " " + url).strip()
-                    used += 1
-            try:
-                domains: list[str] = []
-                for url in button_urls[:cap]:
-                    try:
-                        host = str(urlparse(url).netloc or "").lower()
-                        if host and host not in domains:
-                            domains.append(host)
-                    except Exception:
-                        continue
-                domains_s = ",".join(domains[:6])
-                if domains_s:
-                    biz.info(
-                        "ℹ️ 已从消息按钮中提取链接用于识别",
-                        stage="tg_inbound",
-                        url_count=len(button_urls),
-                        used=used,
-                        domains=domains_s,
-                        truncated=(len(button_urls) > cap),
-                    )
-            except Exception:
-                biz.warn_once(
-                    "⚠️ 非关键异常已忽略：⚠️ 记录按钮链接提取日志失败（已忽略）。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
-                    exc_info=True,
-                )
+        if not button_urls:
+            return enriched
+        cap = 30
+        enriched, used = _append_button_urls(enriched, button_urls, cap=cap)
+        _log_button_url_extraction(button_urls=button_urls, used=used, cap=cap)
+        return enriched
     except Exception:
         biz.warn_once(
             "⚠️ 提取消息按钮链接失败：已忽略（不影响消息处理）。建议：如频繁出现请检查 Telegram 消息结构解析逻辑。",
             key="tg_inbound:extract_inline_kb_urls",
             exc_info=True,
         )
+        return enriched
 
+
+def enrich_message_text(*, msg: dict[str, Any], text: str) -> str:
+    enriched = str(text or "").strip()
+    enriched = _append_text_link_urls(msg=msg, enriched=enriched)
+    enriched = _append_inline_keyboard_urls(msg=msg, enriched=enriched)
     return enriched
 
 

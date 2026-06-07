@@ -59,124 +59,81 @@ def _first_non_empty_str(*values: Optional[str]) -> Optional[str]:
     return None
 
 
-async def mh_search_media_by_name(
-    name: str,
-    media_type: str,
-    prefer_tmdb_id: int | None = None,
-    prefer_year: str | int | None = None,
-) -> Optional[dict]:
-    """Search media in MediaHelp by name with better disambiguation.
+def _search_endpoint(media_type: str) -> tuple[str, str]:
+    if (media_type or "").strip().lower() == "tv":
+        return _url_search_tv_shows(), "search-tv-shows"
+    return _url_search_movies(), "search-movies"
 
-    选择策略（按优先级）：
-      1) 若返回列表中存在 id == prefer_tmdb_id（或 tmdb_id == prefer_tmdb_id），优先选它
-      2) 否则若提供 prefer_year，则按 year / release_date / first_air_date 过滤
-      3) 最后回退 items[0]
 
-    - movie -> /search-movies
-    - tv    -> /search-tv-shows
-    其它情况统一按 movie 处理。
-    """
-    if not name:
+def _norm_int(v: Any) -> int | None:
+    try:
+        if v is None or v == "" or isinstance(v, bool):
+            return None
+        return int(v)
+    except (ValueError, TypeError):
+        biz.detail("整数转换失败（已降级）", raw_value=repr(v))
         return None
 
-    media_type = (media_type or "").strip().lower()
-    if media_type == "tv":
-        url = _url_search_tv_shows()
-        label = "search-tv-shows"
-    else:
-        url = _url_search_movies()
-        label = "search-movies"
 
-    params = {"query": name}
-    status_code, data, err, text_snip = await mh_request_json(
-        "GET",
-        url,
-        ctx=label,
-        default={},
-        params=params,
-        timeout=int(get_timeout(TimeoutCategory.MH_API)),
-    )
-
-    if status_code != 200:
-        log(f"❌ {label} 失败: {status_code} {text_snip}")
+def _extract_item_year(item: dict) -> str | None:
+    if not isinstance(item, dict):
         return None
-
-    if err:
-        log(f"⚠️ {err}")
-        return None
-    data = data or {}
-
-    items = data.get("data") or []
-    if not items:
-        log(f"⚠️ {label} 返回空列表")
-        return None
-
-    def _norm_int(v) -> int | None:
+    year = item.get("year")
+    if isinstance(year, (int, float)) and not isinstance(year, bool):
         try:
-            if v is None or v == "":
-                return None
-            if isinstance(v, bool):
-                return None
-            return int(v)
+            return str(int(year))
         except (ValueError, TypeError):
-            biz.detail("整数转换失败（已降级）", raw_value=repr(v))
-            return None
+            biz.detail("年份转换失败（已降级）", raw_value=repr(year))
+    if isinstance(year, str) and year.strip()[:4].isdigit():
+        return year.strip()[:4]
+    return _extract_year_from_date_fields(item)
 
-    def _extract_year(it: dict) -> str | None:
-        if not isinstance(it, dict):
-            return None
-        y = it.get("year")
-        if isinstance(y, (int, float)) and not isinstance(y, bool):
-            try:
-                return str(int(y))
-            except (ValueError, TypeError):
-                biz.detail("年份转换失败（已降级）", raw_value=repr(y))
-        if isinstance(y, str):
-            yy = y.strip()
-            if yy[:4].isdigit():
-                return yy[:4]
-        # try dates
-        for k in ("release_date", "first_air_date", "air_date"):
-            d = it.get(k)
-            if isinstance(d, str):
-                dd = d.strip()
-                if len(dd) >= 4 and dd[:4].isdigit():
-                    return dd[:4]
-        return None
 
-    best = None
+def _extract_year_from_date_fields(item: dict) -> str | None:
+    for key in ("release_date", "first_air_date", "air_date"):
+        value = item.get(key)
+        if isinstance(value, str) and len(value.strip()) >= 4 and value.strip()[:4].isdigit():
+            return value.strip()[:4]
+    return None
 
-    # 1) Prefer exact TMDB id match
+
+def _prefer_by_tmdb_id(items: list[Any], prefer_tmdb_id: int | None) -> tuple[dict | None, int | None]:
     pref_id = _norm_int(prefer_tmdb_id)
-    if pref_id is not None:
-        for it in items:
-            if not isinstance(it, dict):
-                continue
-            cand = _norm_int(it.get("id"))
-            cand2 = _norm_int(it.get("tmdb_id") or it.get("tmdbid"))
-            if cand == pref_id or cand2 == pref_id:
-                best = it
-                break
+    if pref_id is None:
+        return None, None
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        cand = _norm_int(item.get("id"))
+        cand2 = _norm_int(item.get("tmdb_id") or item.get("tmdbid"))
+        if cand == pref_id or cand2 == pref_id:
+            return item, pref_id
+    return None, pref_id
 
-    # 2) Prefer year match (only when id not found)
-    if best is None and prefer_year is not None:
-        try:
-            py = str(int(prefer_year)) if isinstance(prefer_year, (int, float)) and not isinstance(prefer_year, bool) else str(prefer_year)
-            py = (py or "").strip()
-            py = py[:4] if py[:4].isdigit() else py
-        except (ValueError, TypeError):
-            biz.detail("年份解析失败（已降级）", raw_value=repr(prefer_year))
-            py = ""
-        if py and py[:4].isdigit():
-            for it in items:
-                if isinstance(it, dict) and _extract_year(it) == py[:4]:
-                    best = it
-                    break
 
-    # 3) Fallback
-    if best is None:
-        best = items[0]
+def _normalize_prefer_year(prefer_year: str | int | None) -> str:
+    if prefer_year is None:
+        return ""
+    try:
+        value = str(int(prefer_year)) if isinstance(prefer_year, (int, float)) and not isinstance(prefer_year, bool) else str(prefer_year)
+    except (ValueError, TypeError):
+        biz.detail("年份解析失败（已降级）", raw_value=repr(prefer_year))
+        return ""
+    value = (value or "").strip()
+    return value[:4] if value[:4].isdigit() else value
 
+
+def _prefer_by_year(items: list[Any], prefer_year: str | int | None) -> dict | None:
+    year = _normalize_prefer_year(prefer_year)
+    if not year or not year[:4].isdigit():
+        return None
+    for item in items:
+        if isinstance(item, dict) and _extract_item_year(item) == year[:4]:
+            return item
+    return None
+
+
+def _log_search_hit(label: str, best: Any, *, pref_id: int | None, prefer_year: str | int | None) -> None:
     try:
         log(
             f"✅ {label} 命中: id={best.get('id') if isinstance(best, dict) else None} "
@@ -186,6 +143,52 @@ async def mh_search_media_by_name(
     except (ValueError, TypeError, AttributeError):
         biz.detail("日志打印失败（已降级）", label=label)
         log(f"✅ {label} 命中")
+
+
+async def _request_mediahelp_search(name: str, url: str, label: str) -> Optional[list[Any]]:
+    status_code, data, err, text_snip = await mh_request_json(
+        "GET",
+        url,
+        ctx=label,
+        default={},
+        params={"query": name},
+        timeout=int(get_timeout(TimeoutCategory.MH_API)),
+    )
+    if status_code != 200:
+        log(f"❌ {label} 失败: {status_code} {text_snip}")
+        return None
+    if err:
+        log(f"⚠️ {err}")
+        return None
+    items = (data or {}).get("data") or []
+    if not items:
+        log(f"⚠️ {label} 返回空列表")
+        return None
+    return items if isinstance(items, list) else None
+
+
+async def mh_search_media_by_name(
+    name: str,
+    media_type: str,
+    prefer_tmdb_id: int | None = None,
+    prefer_year: str | int | None = None,
+) -> Optional[dict]:
+    """Search media in MediaHelp by name with better disambiguation."""
+    if not name:
+        return None
+
+    url, label = _search_endpoint(media_type)
+    items = await _request_mediahelp_search(name, url, label)
+    if not items:
+        return None
+
+    best, pref_id = _prefer_by_tmdb_id(items, prefer_tmdb_id)
+    if best is None:
+        best = _prefer_by_year(items, prefer_year)
+    if best is None:
+        best = items[0]
+
+    _log_search_hit(label, best, pref_id=pref_id, prefer_year=prefer_year)
     return best
 
 
@@ -242,78 +245,82 @@ async def mh_get_defaults() -> Dict[str, Any]:
     return {}
 
 
+def _page_int(value: Any, fallback: Optional[int] = None) -> Optional[int]:
+    try:
+        return int(value) if value is not None else fallback
+    except (ValueError, TypeError):
+        biz.detail("分页字段转换失败（已降级）", raw_value=repr(value))
+        return fallback
+
+
+async def _request_subscription_page(page: int, page_size: int) -> tuple[dict[str, Any] | None, bool]:
+    status_code, root, err, text_snip = await mh_request_json(
+        "GET",
+        _url_list_sub(),
+        ctx="subscriptions/list",
+        default={},
+        params={"page": page, "page_size": page_size},
+        timeout=int(get_timeout(TimeoutCategory.HTTP_LONG)),
+    )
+    if status_code != 200:
+        log(f"❌ subscriptions/list 失败: {status_code} {text_snip}")
+        return None, False
+    if err:
+        log(f"⚠️ {err}")
+        return None, False
+    return (root, True) if isinstance(root, dict) else (None, False)
+
+
+def _extract_subscription_items(root: dict[str, Any], page_size: int) -> tuple[list[dict], Optional[int], int]:
+    data = root.get("data")
+    total: Optional[int] = None
+    next_page_size = page_size
+
+    if isinstance(data, list):
+        items_obj = data
+    elif isinstance(data, dict):
+        items_obj = data.get("items") or data.get("subscriptions") or data.get("rows") or data.get("list") or []
+        total = _page_int(data.get("total"))
+        next_page_size = int(_page_int(data.get("page_size"), page_size) or page_size)
+    else:
+        items_obj = root.get("items") or root.get("subscriptions") or []
+
+    items = [item for item in items_obj if isinstance(item, dict)] if isinstance(items_obj, list) else []
+    return items, total, next_page_size
+
+
+def _append_unique_subscriptions(out: List[dict], seen: set[str], items: List[dict]) -> None:
+    for item in items:
+        uid = str(item.get("uuid") or item.get("id") or "")
+        if uid and uid in seen:
+            continue
+        if uid:
+            seen.add(uid)
+        out.append(item)
+
+
+def _is_last_subscription_page(items: List[dict], out: List[dict], *, page_size: int, total: Optional[int]) -> bool:
+    if not items or len(items) < page_size:
+        return True
+    return bool(total is not None and len(out) >= total)
+
+
 async def mh_list_subscriptions() -> List[dict]:
     """List MediaHelp subscriptions, handling common envelope + pagination."""
-
     page = 1
     page_size = 20
     out: List[dict] = []
     seen: set[str] = set()
 
-    # hard safety cap to prevent infinite loops on buggy servers
     for _ in range(1, 51):
-        params = {"page": page, "page_size": page_size}
-        status_code, root, err, text_snip = await mh_request_json(
-            "GET",
-            _url_list_sub(),
-            ctx="subscriptions/list",
-            default={},
-            params=params,
-            timeout=int(get_timeout(TimeoutCategory.HTTP_LONG)),
-        )
-
-        if status_code != 200:
-            log(f"❌ subscriptions/list 失败: {status_code} {text_snip}")
-            break
-        if err:
-            log(f"⚠️ {err}")
-            break
-        if not isinstance(root, dict):
+        root, ok = await _request_subscription_page(page, page_size)
+        if not ok or root is None:
             break
 
-        data = root.get("data")
-        items_obj: Any = None
-        total: Optional[int] = None
-
-        if isinstance(data, list):
-            items_obj = data
-        elif isinstance(data, dict):
-            items_obj = data.get("items") or data.get("subscriptions") or data.get("rows") or data.get("list") or []
-            # pagination hints (best-effort)
-            try:
-                total = int(data.get("total")) if data.get("total") is not None else None
-            except (ValueError, TypeError):
-                biz.detail("total 转换失败（已降级）", raw_value=repr(data.get("total")))
-                total = None
-            try:
-                page_size = int(data.get("page_size") or page_size)
-            except (ValueError, TypeError):
-                biz.detail("page_size 转换失败（已降级）", raw_value=repr(data.get("page_size")))
-        else:
-            items_obj = root.get("items") or root.get("subscriptions") or []
-
-        if not isinstance(items_obj, list):
+        items, total, page_size = _extract_subscription_items(root, page_size)
+        _append_unique_subscriptions(out, seen, items)
+        if _is_last_subscription_page(items, out, page_size=page_size, total=total):
             break
-
-        items: List[dict] = [x for x in items_obj if isinstance(x, dict)]
-        if not items:
-            break
-
-        # de-dup by uuid/id when available
-        for it in items:
-            uid = str(it.get("uuid") or it.get("id") or "")
-            if uid and uid in seen:
-                continue
-            if uid:
-                seen.add(uid)
-            out.append(it)
-
-        # stop when last page
-        if len(items) < page_size:
-            break
-        if total is not None and len(out) >= total:
-            break
-
         page += 1
 
     return out

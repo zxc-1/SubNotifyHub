@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import time
 import uuid
+from dataclasses import dataclass
 from importlib import import_module
 from types import ModuleType
 from typing import Any, Dict, List, Optional
@@ -342,166 +343,205 @@ async def _run_action_job(
             suppress(site="type_hub:cancel_heartbeat_task", exc=exc, logger=biz, fallback=None)
 
 
-async def process_type_hub_callback(cb: Dict[str, Any]) -> None:
-    """Handle callbacks whose data starts with TYPE_HUB prefix."""
-    data = str(cb.get("data") or "").strip()
-    cbid = str(cb.get("id") or "").strip()
+@dataclass(frozen=True)
+class _TypeHubCallbackContext:
+    data: str
+    cbid: str
+    chat_id: int
+    user_id: int
+    message_id: int
+    prefix: str
+    parts: list[str]
+    action: str
+    tok: str
 
+
+def _type_hub_callback_context(cb: Dict[str, Any]) -> _TypeHubCallbackContext:
+    data = str(cb.get("data") or "").strip()
     msg = cb.get("message") or {}
     chat = (msg or {}).get("chat") or {}
     frm = cb.get("from") or {}
-    chat_id = int((chat or {}).get("id") or 0)
-    user_id = int((frm or {}).get("id") or 0)
-    message_id = int((msg or {}).get("message_id") or 0)
     prefix = _type_hub_cb_prefix()
+    rest = data[len(prefix) :] if data.startswith(prefix) else ""
+    parts = rest.split(":") if data.startswith(prefix) else []
 
-    if not data.startswith(prefix):
-        await tg_answer_callback(cbid, "已忽略")
-        return
+    return _TypeHubCallbackContext(
+        data=data,
+        cbid=str(cb.get("id") or "").strip(),
+        chat_id=int((chat or {}).get("id") or 0),
+        user_id=int((frm or {}).get("id") or 0),
+        message_id=int((msg or {}).get("message_id") or 0),
+        prefix=prefix,
+        parts=parts,
+        action=parts[0] if parts else "",
+        tok=parts[1] if len(parts) >= 2 else "",
+    )
 
+
+async def _ack_type_hub_callback(ctx: _TypeHubCallbackContext) -> None:
     try:
-        rest = data[len(prefix) :]
-        parts = rest.split(":")
-        action = parts[0]
-        tok = parts[1] if len(parts) >= 2 else ""
-    except Exception as e:
-        biz.warn(
-            "⚠️ 类型汇总回调参数解析失败：无法解析 callback_data。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。"
-            "可能原因：回调数据格式异常或被截断。"
-            "影响：本次点击无效，请重新发送链接",
-            stage="type_hub",
-            reason=type(e).__name__,
-        )
-        await tg_answer_callback(cbid, "参数错误")
-        return
-
-    # ACK ASAP (Plan-1/2): stop TG spinner within 500ms.
-    try:
-        await tg_answer_callback(cbid, "已收到，后台处理中…")
+        await tg_answer_callback(ctx.cbid, "已收到，后台处理中…")
     except Exception:
-        # Don't block the flow; log and continue.
         biz.warn_once(
             "⚠️ 回调 ACK 失败：已忽略（不影响后台处理）。建议：检查 Telegram API/网络连通性。",
-            key=f"type_hub:ack:{chat_id}:{user_id}:{tok}",
+            key=f"type_hub:ack:{ctx.chat_id}:{ctx.user_id}:{ctx.tok}",
             exc_info=True,
         )
 
-    # Validate session (avoid double answerCallbackQuery).
-    if not tok:
-        return
-    it = SESSION_MANAGER.get_item(_SCOPE, tok, touch=True)
-    if not it:
-        try:
-            await tg_clear_keyboard(chat_id, message_id)
-        except Exception:
-            biz.warn_once(
-                "⚠️ 清除过期键盘失败：已忽略。建议：检查消息是否已删除/权限是否不足。",
-                key=f"type_hub:clear_kb_expired:{chat_id}:{message_id}",
-                exc_info=True,
-            )
-        try:
-            await tg_edit_message_clear_kb(chat_id, message_id, "⏳ 会话已过期，请重新发送链接")
-        except Exception:
-            biz.warn_once(
-                "⚠️ 更新过期提示失败：已忽略。建议：检查 Telegram API/网络连通性。",
-                key=f"type_hub:edit_expired:{chat_id}:{message_id}",
-                exc_info=True,
-            )
-        return
-    if int(it.chat_id or 0) != int(chat_id or 0) or int(it.user_id or 0) != int(user_id or 0):
-        try:
-            await tg_edit_message_clear_kb(chat_id, message_id, "❌ 无权限：该按钮只允许原发送者操作")
-        except Exception:
-            biz.warn_once(
-                "⚠️ 更新无权限提示失败：已忽略。建议：检查 Telegram API/网络连通性。",
-                key=f"type_hub:edit_forbid:{chat_id}:{message_id}",
-                exc_info=True,
-            )
-        return
 
-    meta = it.data
+async def _show_type_hub_expired(ctx: _TypeHubCallbackContext) -> None:
+    try:
+        await tg_clear_keyboard(ctx.chat_id, ctx.message_id)
+    except Exception:
+        biz.warn_once(
+            "⚠️ 清除过期键盘失败：已忽略。建议：检查消息是否已删除/权限是否不足。",
+            key=f"type_hub:clear_kb_expired:{ctx.chat_id}:{ctx.message_id}",
+            exc_info=True,
+        )
+    try:
+        await tg_edit_message_clear_kb(ctx.chat_id, ctx.message_id, "⏳ 会话已过期，请重新发送链接")
+    except Exception:
+        biz.warn_once(
+            "⚠️ 更新过期提示失败：已忽略。建议：检查 Telegram API/网络连通性。",
+            key=f"type_hub:edit_expired:{ctx.chat_id}:{ctx.message_id}",
+            exc_info=True,
+        )
 
-    # Idempotency guard: avoid double-click causing double processing.
-    if bool(meta.get("done")) and action not in ("close",):
-        # Already acked above.
-        return
 
-    # Close
-    if action in ("close",):
-        SESSION_MANAGER.pop(_SCOPE, tok)
-        # Already acked.
-        try:
-            await tg_edit_message_clear_kb(chat_id, message_id, "❌ 已取消")
-        except Exception:
-            biz.warn_once(
-                "⚠️ 非关键异常已忽略：清除键盘失败（已忽略）。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。", stage="type_hub", exc_info=True
-            )
-        return
+async def _load_type_hub_session(ctx: _TypeHubCallbackContext):
+    if not ctx.tok:
+        return None
 
-    # Single-flight per session token (avoid double-click double submits)
-    guard_key = f"{_SCOPE}:{tok}:{chat_id}:{user_id}"
+    item = SESSION_MANAGER.get_item(_SCOPE, ctx.tok, touch=True)
+    if not item:
+        await _show_type_hub_expired(ctx)
+        return None
+
+    if int(item.chat_id or 0) == int(ctx.chat_id or 0) and int(item.user_id or 0) == int(ctx.user_id or 0):
+        return item
+
+    try:
+        await tg_edit_message_clear_kb(ctx.chat_id, ctx.message_id, "❌ 无权限：该按钮只允许原发送者操作")
+    except Exception:
+        biz.warn_once(
+            "⚠️ 更新无权限提示失败：已忽略。建议：检查 Telegram API/网络连通性。",
+            key=f"type_hub:edit_forbid:{ctx.chat_id}:{ctx.message_id}",
+            exc_info=True,
+        )
+    return None
+
+
+async def _handle_type_hub_close(ctx: _TypeHubCallbackContext) -> bool:
+    if ctx.action != "close":
+        return False
+
+    SESSION_MANAGER.pop(_SCOPE, ctx.tok)
+    try:
+        await tg_edit_message_clear_kb(ctx.chat_id, ctx.message_id, "❌ 已取消")
+    except Exception:
+        biz.warn_once(
+            "⚠️ 非关键异常已忽略：清除键盘失败（已忽略）。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
+            stage="type_hub",
+            exc_info=True,
+        )
+    return True
+
+
+def _type_hub_job_payload(meta: Dict[str, Any]) -> Dict[str, Any]:
+    return {
+        "share_urls": list(meta.get("share_urls") or []),
+        "offline_urls": list(meta.get("offline_urls") or []),
+        "hdhive_urls": list(meta.get("hdhive_urls") or []),
+        "wp_path_id": meta.get("wp_path_id"),
+        "tmdb_id": meta.get("tmdb_id"),
+        "season": meta.get("season"),
+        "hint_text": meta.get("hint_text"),
+        "hint_text_raw": meta.get("hint_text_raw"),
+        "chat_type": str(meta.get("chat_type") or "").lower() or "private",
+    }
+
+
+def _log_type_hub_choice(ctx: _TypeHubCallbackContext, payload: Dict[str, Any]) -> None:
+    biz.info(
+        "ℹ️ 用户在类型汇总卡中做出选择",
+        stage="type_hub",
+        action=ctx.action,
+        chat_id=ctx.chat_id,
+        user_id=ctx.user_id,
+        share_n=len(payload["share_urls"]),
+        offline_n=len(payload["offline_urls"]),
+        hdhive_n=len(payload["hdhive_urls"]),
+    )
+
+
+async def _create_type_hub_progress(ctx: _TypeHubCallbackContext, job_id: str) -> TgProgressMessage:
+    return await TgProgressMessage.ensure(
+        chat_id=ctx.chat_id,
+        message_id=ctx.message_id,
+        job_id=job_id,
+        title="⏳ 处理中",
+        initial="已收到你的选择：已进入后台队列，稍后会更新结果。",
+    )
+
+
+async def _spawn_type_hub_action_job(ctx: _TypeHubCallbackContext, payload: Dict[str, Any]) -> None:
+    jid = _new_job_id()
+    pm = await _create_type_hub_progress(ctx, jid)
+    await spawn_bg_task(
+        _run_action_job(
+            action=ctx.action,
+            pm=pm,
+            chat_id=ctx.chat_id,
+            user_id=ctx.user_id,
+            chat_type=payload["chat_type"],
+            share_urls=payload["share_urls"],
+            offline_urls=payload["offline_urls"],
+            hdhive_urls=payload["hdhive_urls"],
+            wp_path_id=(int(payload["wp_path_id"]) if payload["wp_path_id"] is not None else None),
+            tmdb_id=(int(payload["tmdb_id"]) if payload["tmdb_id"] is not None else None),
+            season=(int(payload["season"]) if payload["season"] is not None else None),
+            hint_text=(str(payload["hint_text"]) if payload["hint_text"] else None),
+            hint_text_raw=(str(payload["hint_text_raw"]) if payload["hint_text_raw"] else None),
+            job_id=jid,
+            tok=ctx.tok,
+        ),
+        name=f"type_hub:{ctx.action}:{jid}",
+        domain="TG类型汇总",
+        action=str(ctx.action),
+        job_id=jid,
+        chat_id=ctx.chat_id,
+        user_id=ctx.user_id,
+    )
+
+
+async def _guard_and_spawn_type_hub_action(ctx: _TypeHubCallbackContext, meta: Dict[str, Any]) -> None:
+    guard_key = f"{_SCOPE}:{ctx.tok}:{ctx.chat_id}:{ctx.user_id}"
     async with CALLBACK_GUARD.guard(guard_key, ttl_sec=30.0) as ok:
         if not ok:
-            # Already acked.
             return
 
         meta["done"] = True
+        payload = _type_hub_job_payload(meta)
+        _log_type_hub_choice(ctx, payload)
+        await _spawn_type_hub_action_job(ctx, payload)
 
-        share_urls = list(meta.get("share_urls") or [])
-        offline_urls = list(meta.get("offline_urls") or [])
-        hdhive_urls = list(meta.get("hdhive_urls") or [])
-        wp_path_id = meta.get("wp_path_id")
-        tmdb_id = meta.get("tmdb_id")
-        season = meta.get("season")
-        hint_text = meta.get("hint_text")
-        hint_text_raw = meta.get("hint_text_raw")
-        chat_type = str(meta.get("chat_type") or "").lower() or "private"
 
-        biz.info(
-            "ℹ️ 用户在类型汇总卡中做出选择",
-            stage="type_hub",
-            action=action,
-            chat_id=chat_id,
-            user_id=user_id,
-            share_n=len(share_urls),
-            offline_n=len(offline_urls),
-            hdhive_n=len(hdhive_urls),
-        )
-
-        # Convert the selection card into a progress placeholder (with job_id).
-        jid = _new_job_id()
-        pm = await TgProgressMessage.ensure(
-            chat_id=chat_id,
-            message_id=message_id,
-            job_id=jid,
-            title="⏳ 处理中",
-            initial="已收到你的选择：已进入后台队列，稍后会更新结果。",
-        )
-
-        # Schedule heavy work into background (Plan-1).
-        await spawn_bg_task(
-            _run_action_job(
-                action=action,
-                pm=pm,
-                chat_id=chat_id,
-                user_id=user_id,
-                chat_type=chat_type,
-                share_urls=share_urls,
-                offline_urls=offline_urls,
-                hdhive_urls=hdhive_urls,
-                wp_path_id=(int(wp_path_id) if wp_path_id is not None else None),
-                tmdb_id=(int(tmdb_id) if tmdb_id is not None else None),
-                season=(int(season) if season is not None else None),
-                hint_text=(str(hint_text) if hint_text else None),
-                hint_text_raw=(str(hint_text_raw) if hint_text_raw else None),
-                job_id=jid,
-                tok=tok,
-            ),
-            name=f"type_hub:{action}:{jid}",
-            domain="TG类型汇总",
-            action=str(action),
-            job_id=jid,
-            chat_id=chat_id,
-            user_id=user_id,
-        )
+async def process_type_hub_callback(cb: Dict[str, Any]) -> None:
+    """Handle callbacks whose data starts with TYPE_HUB prefix."""
+    ctx = _type_hub_callback_context(cb)
+    if not ctx.data.startswith(ctx.prefix):
+        await tg_answer_callback(ctx.cbid, "已忽略")
         return
+
+    await _ack_type_hub_callback(ctx)
+    item = await _load_type_hub_session(ctx)
+    if not item:
+        return
+
+    meta = item.data
+    if bool(meta.get("done")) and ctx.action != "close":
+        return
+    if await _handle_type_hub_close(ctx):
+        return
+
+    await _guard_and_spawn_type_hub_action(ctx, meta)

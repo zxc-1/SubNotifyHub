@@ -190,61 +190,46 @@ async def cd2_update_poll_result(
     await pool.execute(sql, *args)
 
 
-async def mark_delivery_failed(
-    pool: SQLitePool,
-    task_or_id: str | dict[str, Any],
-    *,
-    error: str,
-    next_run_after_sec: int,
-) -> None:
-    """Reschedule a delivery task.
-
-    - Accepts either a task_id (str) or a task dict.
-    - If task.meta contains fallback candidates, it will automatically switch
-      to the next candidate when the current one exceeds its retry budget.
-    """
-
+def _delivery_task_dict(task_or_id: str | dict[str, Any]) -> dict[str, Any] | None:
     if task_or_id is None:
-        return
+        return None
+    return {"id": task_or_id} if isinstance(task_or_id, str) else task_or_id
 
-    task: dict[str, Any]
-    if isinstance(task_or_id, str):
-        task = {"id": task_or_id}
-    else:
-        task = task_or_id
 
-    task_id = str(task.get("id"))
+def _delivery_meta(task: dict[str, Any]) -> dict[str, Any]:
     meta = task.get("meta") or {}
-    if isinstance(meta, str):
-        try:
-            meta = json.loads(meta) or {}
-        except Exception:
-            meta = {}
-    candidates = meta.get("candidates") or []
+    if not isinstance(meta, str):
+        return meta if isinstance(meta, dict) else {}
+    try:
+        loaded = json.loads(meta) or {}
+        return loaded if isinstance(loaded, dict) else {}
+    except Exception:
+        return {}
 
-    if not isinstance(candidates, list) or not candidates:
-        await pool.execute(
-            """
-            UPDATE crawler.crawler_delivery_tasks
-            SET attempt=attempt+1,
-                status=CASE WHEN (attempt+1) >= max_attempt THEN 'failed' ELSE 'pending' END,
-                run_after=CASE WHEN (attempt+1) >= max_attempt THEN run_after ELSE now() + make_interval(secs => $3) END,
-                locked_at=NULL,
-                lock_owner=NULL,
-                last_error=$2,
-                updated_at=now()
-            WHERE id=$1
-            """,
-            task_id,
-            error,
-            int(next_run_after_sec),
-        )
-        return
 
+async def _mark_failed_without_candidates(pool: SQLitePool, *, task_id: str, error: str, next_run_after_sec: int) -> None:
+    await pool.execute(
+        """
+        UPDATE crawler.crawler_delivery_tasks
+        SET attempt=attempt+1,
+            status=CASE WHEN (attempt+1) >= max_attempt THEN 'failed' ELSE 'pending' END,
+            run_after=CASE WHEN (attempt+1) >= max_attempt THEN run_after ELSE now() + make_interval(secs => $3) END,
+            locked_at=NULL,
+            lock_owner=NULL,
+            last_error=$2,
+            updated_at=now()
+        WHERE id=$1
+        """,
+        task_id,
+        error,
+        int(next_run_after_sec),
+    )
+
+
+def _record_candidate_attempt(task: dict[str, Any], meta: dict[str, Any], error: str) -> tuple[int, int, int]:
     cand_idx = int(meta.get("candidate_index") or 0)
     cand_attempt = int(meta.get("candidate_attempt") or 0) + 1
     cand_max = int(meta.get("candidate_max_attempt") or 2)
-
     meta["candidate_attempt"] = cand_attempt
     attempts = meta.get("attempts")
     if not isinstance(attempts, list):
@@ -258,89 +243,110 @@ async def mark_delivery_failed(
         }
     )
     meta["attempts"] = attempts
+    return cand_idx, cand_attempt, cand_max
 
-    # retry same candidate
-    if cand_attempt < cand_max:
-        await pool.execute(
-            """
-            UPDATE crawler.crawler_delivery_tasks
-            SET attempt=attempt+1,
-                status=CASE WHEN (attempt+1) >= max_attempt THEN 'failed' ELSE 'pending' END,
-                run_after=CASE WHEN (attempt+1) >= max_attempt THEN run_after ELSE now() + make_interval(secs => $3) END,
-                locked_at=NULL,
-                lock_owner=NULL,
-                last_error=$2,
-                meta=$4::jsonb,
-                updated_at=now()
-            WHERE id=$1
-            """,
-            task_id,
-            error,
-            int(next_run_after_sec),
-            json.dumps(meta, ensure_ascii=False),
-        )
-        return
 
-    # switch candidate
-    next_idx = cand_idx + 1
-    deliver_to = str(task.get("deliver_to") or "")
-    save_path = str(task.get("save_path") or "")
+async def _retry_same_candidate(pool: SQLitePool, *, task_id: str, error: str, next_run_after_sec: int, meta: dict[str, Any]) -> None:
+    await pool.execute(
+        """
+        UPDATE crawler.crawler_delivery_tasks
+        SET attempt=attempt+1,
+            status=CASE WHEN (attempt+1) >= max_attempt THEN 'failed' ELSE 'pending' END,
+            run_after=CASE WHEN (attempt+1) >= max_attempt THEN run_after ELSE now() + make_interval(secs => $3) END,
+            locked_at=NULL,
+            lock_owner=NULL,
+            last_error=$2,
+            meta=$4::jsonb,
+            updated_at=now()
+        WHERE id=$1
+        """,
+        task_id,
+        error,
+        int(next_run_after_sec),
+        json.dumps(meta, ensure_ascii=False),
+    )
 
-    while next_idx < len(candidates):
-        cand = candidates[next_idx] or {}
-        new_article_id = str(cand.get("article_id") or cand.get("item_id") or "")
-        new_magnet = str(cand.get("magnet") or "")
-        if not new_article_id or not new_magnet:
-            next_idx += 1
-            continue
-        try:
-            new_article_id_int = int(new_article_id)
-        except Exception:
-            next_idx += 1
-            continue
 
-        exists = await pool.fetchone_optional(
+def _candidate_payload(candidate: Any) -> tuple[int, str] | None:
+    if not isinstance(candidate, dict):
+        return None
+    article_id = str(candidate.get("article_id") or candidate.get("item_id") or "")
+    magnet = str(candidate.get("magnet") or "")
+    if not article_id or not magnet:
+        return None
+    try:
+        return int(article_id), magnet
+    except Exception:
+        return None
+
+
+async def _candidate_exists(pool: SQLitePool, *, article_id: int, deliver_to: str, save_path: str, task_id: str) -> bool:
+    return bool(
+        await pool.fetchone_optional(
             """
             SELECT 1 FROM crawler.crawler_delivery_tasks
             WHERE article_id=$1 AND deliver_to=$2 AND save_path=$3 AND id<>$4
             LIMIT 1
             """,
-            new_article_id_int,
+            article_id,
             deliver_to,
             save_path,
             task_id,
         )
-        if exists:
-            next_idx += 1
+    )
+
+
+async def _next_fallback_candidate(pool: SQLitePool, *, task: dict[str, Any], candidates: list[Any], start_idx: int) -> tuple[int, int, str] | None:
+    deliver_to = str(task.get("deliver_to") or "")
+    save_path = str(task.get("save_path") or "")
+    task_id = str(task.get("id"))
+    for idx in range(start_idx, len(candidates)):
+        payload = _candidate_payload(candidates[idx])
+        if payload is None:
             continue
+        article_id, magnet = payload
+        if await _candidate_exists(pool, article_id=article_id, deliver_to=deliver_to, save_path=save_path, task_id=task_id):
+            continue
+        return idx, article_id, magnet
+    return None
 
-        meta["candidate_index"] = next_idx
-        meta["candidate_attempt"] = 0
 
-        await pool.execute(
-            """
-            UPDATE crawler.crawler_delivery_tasks
-            SET attempt=attempt+1,
-                status=CASE WHEN (attempt+1) >= max_attempt THEN 'failed' ELSE 'pending' END,
-                run_after=CASE WHEN (attempt+1) >= max_attempt THEN run_after ELSE now() END,
-                locked_at=NULL,
-                lock_owner=NULL,
-                last_error=$2,
-                article_id=$3,
-                magnet=$4,
-                meta=$5::jsonb,
-                updated_at=now()
-            WHERE id=$1
-            """,
-            task_id,
-            f"{error} | fallback_to_{next_idx}",
-            new_article_id_int,
-            new_magnet,
-            json.dumps(meta, ensure_ascii=False),
-        )
-        return
+async def _switch_fallback_candidate(
+    pool: SQLitePool,
+    *,
+    task_id: str,
+    error: str,
+    meta: dict[str, Any],
+    next_idx: int,
+    article_id: int,
+    magnet: str,
+) -> None:
+    meta["candidate_index"] = next_idx
+    meta["candidate_attempt"] = 0
+    await pool.execute(
+        """
+        UPDATE crawler.crawler_delivery_tasks
+        SET attempt=attempt+1,
+            status=CASE WHEN (attempt+1) >= max_attempt THEN 'failed' ELSE 'pending' END,
+            run_after=CASE WHEN (attempt+1) >= max_attempt THEN run_after ELSE now() END,
+            locked_at=NULL,
+            lock_owner=NULL,
+            last_error=$2,
+            article_id=$3,
+            magnet=$4,
+            meta=$5::jsonb,
+            updated_at=now()
+        WHERE id=$1
+        """,
+        task_id,
+        f"{error} | fallback_to_{next_idx}",
+        article_id,
+        magnet,
+        json.dumps(meta, ensure_ascii=False),
+    )
 
-    # exhausted
+
+async def _mark_fallback_exhausted(pool: SQLitePool, *, task_id: str, error: str, meta: dict[str, Any]) -> None:
     await pool.execute(
         """
         UPDATE crawler.crawler_delivery_tasks
@@ -355,3 +361,32 @@ async def mark_delivery_failed(
         f"{error} | fallback_exhausted",
         json.dumps(meta, ensure_ascii=False),
     )
+
+
+async def mark_delivery_failed(
+    pool: SQLitePool,
+    task_or_id: str | dict[str, Any],
+    *,
+    error: str,
+    next_run_after_sec: int,
+) -> None:
+    """Reschedule a delivery task and advance fallback candidates when available."""
+    task = _delivery_task_dict(task_or_id)
+    if task is None:
+        return
+    task_id = str(task.get("id"))
+    meta = _delivery_meta(task)
+    candidates = meta.get("candidates") or []
+    if not isinstance(candidates, list) or not candidates:
+        await _mark_failed_without_candidates(pool, task_id=task_id, error=error, next_run_after_sec=next_run_after_sec)
+        return
+    cand_idx, cand_attempt, cand_max = _record_candidate_attempt(task, meta, error)
+    if cand_attempt < cand_max:
+        await _retry_same_candidate(pool, task_id=task_id, error=error, next_run_after_sec=next_run_after_sec, meta=meta)
+        return
+    fallback = await _next_fallback_candidate(pool, task=task, candidates=candidates, start_idx=cand_idx + 1)
+    if fallback is None:
+        await _mark_fallback_exhausted(pool, task_id=task_id, error=error, meta=meta)
+        return
+    next_idx, article_id, magnet = fallback
+    await _switch_fallback_candidate(pool, task_id=task_id, error=error, meta=meta, next_idx=next_idx, article_id=article_id, magnet=magnet)

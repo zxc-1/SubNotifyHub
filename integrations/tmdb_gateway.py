@@ -11,6 +11,59 @@ from ports.tmdb import TmdbGateway
 biz = get_biz_logger(__name__)
 
 
+def _load_optional_metrics(path: str):
+    try:
+        from core.metrics import metrics  # type: ignore
+
+        return metrics
+    except (ImportError, AttributeError):
+        biz.detail("metrics 模块导入失败，将跳过 metrics 记录", 路径=path)
+        return None
+
+
+def _observe_tmdb_request(metrics_obj: Any, dt_ms: int, path: str) -> None:
+    try:
+        if metrics_obj:
+            metrics_obj.observe("external_request_ms", float(dt_ms), labels={"service": "tmdb"})
+    except (ValueError, TypeError, AttributeError, RuntimeError):
+        biz.detail("metrics 记录失败", 耗时=dt_ms, 路径=path)
+
+
+def _inc_tmdb_metric(metrics_obj: Any, metric_name: str, path: str, **fields: Any) -> None:
+    try:
+        if metrics_obj:
+            metrics_obj.inc(metric_name, labels={"service": "tmdb"})
+    except (ValueError, TypeError, AttributeError, RuntimeError):
+        biz.detail("metrics 计数失败", 路径=path, **fields)
+
+
+def _tmdb_json_from_response(resp: Any, path: str, metrics_obj: Any) -> dict[str, Any] | None:
+    if int(resp.status_code) != 200:
+        body_snip = (resp.text or "")[:800]
+        biz.warn("TMDB 请求失败，状态码非 200：详情见字段。", 路径=path, status=resp.status_code, body_snip=body_snip)
+        _inc_tmdb_metric(metrics_obj, "external_error_total", path, status=resp.status_code)
+        return None
+    try:
+        data = resp.json()
+    except (ValueError, TypeError):
+        biz.detail("JSON 解析失败", 路径=path, status=resp.status_code)
+        return None
+    if isinstance(data, dict):
+        _inc_tmdb_metric(metrics_obj, "external_success_total", path)
+        return data
+    return None
+
+
+async def _tmdb_http_get(http: AsyncHttpClient, url: str, *, params: dict[str, Any], timeout_s: float, path: str, attempt: int, metrics_obj: Any):
+    t0 = time.monotonic()
+    biz.detail("TMDB API 请求开始", stage="tmdb_request", 路径=path, attempt=attempt + 1)
+    resp = await http.get(url, params=params, timeout=timeout_s)
+    dt_ms = int((time.monotonic() - t0) * 1000)
+    biz.ok("TMDB API 请求完成", 路径=path, status=resp.status_code, 耗时=dt_ms)
+    _observe_tmdb_request(metrics_obj, dt_ms, path)
+    return resp
+
+
 class DefaultTmdbGateway(TmdbGateway):
     """TMDB gateway adapter using :class:`ports.http_client.AsyncHttpClient`."""
 
@@ -42,81 +95,18 @@ class DefaultTmdbGateway(TmdbGateway):
 
         url = self._build_api_url(path)
         merged = {**base_params, **dict(params or {})}
-
-        # Metrics are optional.
-        try:
-            from core.metrics import metrics  # type: ignore
-        except (ImportError, AttributeError):
-            biz.detail("metrics 模块导入失败，将跳过 metrics 记录", 路径=path)
-            metrics = None  # type: ignore
-
+        metrics_obj = _load_optional_metrics(path)
         last_exc: Exception | None = None
+
         for attempt in range(3):
             try:
-                t0 = time.monotonic()
-                biz.detail("TMDB API 请求开始", stage="tmdb_request", 路径=path, attempt=attempt + 1)
-                resp = await self._http.get(url, params=merged, timeout=self._timeout_s)
-                dt = int((time.monotonic() - t0) * 1000)
-                biz.ok("TMDB API 请求完成", 路径=path, status=resp.status_code, 耗时=dt)
-                try:
-                    if metrics:
-                        metrics.observe("external_request_ms", float(dt), labels={"service": "tmdb"})
-                except (ValueError, TypeError, AttributeError, RuntimeError):
-                    biz.detail("metrics 记录失败", 耗时=dt, 路径=path)
-
-                if int(resp.status_code) != 200:
-                    body_snip = (resp.text or "")[:800]
-                    biz.warn("TMDB 请求失败，状态码非 200：详情见字段。", 路径=path, status=resp.status_code, body_snip=body_snip)
-                    try:
-                        if metrics:
-                            metrics.inc("external_error_total", labels={"service": "tmdb"})
-                    except (ValueError, TypeError, AttributeError, RuntimeError):
-                        biz.detail("metrics 错误计数失败", status=resp.status_code, 路径=path)
-                    return None
-
-                try:
-                    data = resp.json()
-                except (ValueError, TypeError):
-                    biz.detail("JSON 解析失败", 路径=path, status=resp.status_code)
-                    data = None
-                if isinstance(data, dict):
-                    try:
-                        if metrics:
-                            metrics.inc("external_success_total", labels={"service": "tmdb"})
-                    except (ValueError, TypeError, AttributeError, RuntimeError):
-                        biz.detail("metrics 成功计数失败", 路径=path)
-                    return data
-                return None
-
+                resp = await _tmdb_http_get(self._http, url, params=merged, timeout_s=self._timeout_s, path=path, attempt=attempt, metrics_obj=metrics_obj)
+                return _tmdb_json_from_response(resp, path, metrics_obj)
             except (HttpTimeoutError, HttpRequestError) as exc:
                 last_exc = exc
-                biz.warn(
-                    "TMDB 请求临时失败：将自动重试。建议：如频繁出现请检查网络/代理连通性与 TMDB 限流情况。",
-                    path=path,
-                    attempt=attempt + 1,
-                    error=str(exc),
-                )
-                try:
-                    if metrics:
-                        metrics.inc("external_error_total", labels={"service": "tmdb"})
-                except (ValueError, TypeError, AttributeError, RuntimeError):
-                    biz.detail("metrics 错误计数失败", 路径=path, 错误=type(exc).__name__)
-                if attempt < 2:
-                    await asyncio.sleep(2**attempt)
-                continue
+                await self._handle_retryable_tmdb_error(path, attempt, exc, metrics_obj)
             except Exception as exc:
-                last_exc = exc
-                biz.fail(
-                    "TMDB 请求发生意外错误：请求过程中抛出异常，已中止本次调用。建议：检查网络/代理、TMDB API Key 是否正确，或稍后重试。",
-                    path=path,
-                    error=str(exc),
-                    exc_info=True,
-                )
-                try:
-                    if metrics:
-                        metrics.inc("external_error_total", labels={"service": "tmdb"})
-                except (ValueError, TypeError, AttributeError, RuntimeError):
-                    biz.detail("metrics 错误计数失败", 路径=path, 错误=type(exc).__name__)
+                self._handle_unexpected_tmdb_error(path, exc, metrics_obj)
                 return None
 
         biz.fail(
@@ -125,6 +115,26 @@ class DefaultTmdbGateway(TmdbGateway):
             error=str(last_exc),
         )
         return None
+
+    async def _handle_retryable_tmdb_error(self, path: str, attempt: int, exc: Exception, metrics_obj: Any) -> None:
+        biz.warn(
+            "TMDB 请求临时失败：将自动重试。建议：如频繁出现请检查网络/代理连通性与 TMDB 限流情况。",
+            path=path,
+            attempt=attempt + 1,
+            error=str(exc),
+        )
+        _inc_tmdb_metric(metrics_obj, "external_error_total", path, 错误=type(exc).__name__)
+        if attempt < 2:
+            await asyncio.sleep(2**attempt)
+
+    def _handle_unexpected_tmdb_error(self, path: str, exc: Exception, metrics_obj: Any) -> None:
+        biz.fail(
+            "TMDB 请求发生意外错误：请求过程中抛出异常，已中止本次调用。建议：检查网络/代理、TMDB API Key 是否正确，或稍后重试。",
+            path=path,
+            error=str(exc),
+            exc_info=True,
+        )
+        _inc_tmdb_metric(metrics_obj, "external_error_total", path, 错误=type(exc).__name__)
 
     async def search(
         self,

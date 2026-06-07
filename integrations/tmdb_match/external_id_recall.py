@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import re
 import urllib.parse
-from typing import Optional, Tuple
+from typing import Any, Optional, Tuple
 
 from core.cache.ttl_cache import TTLCache
 from core.http import async_request_with_retry_json, get_http_client
@@ -64,42 +64,72 @@ def _cache_set(provider: str, title: str, year: Optional[int], imdb_id: str) -> 
         )
 
 
-async def resolve_imdb_via_imdb_suggest(title: str, year: Optional[int]) -> Optional[str]:
-    """Resolve IMDb tt-id via IMDb suggestion endpoint."""
-    t = str(title or "").strip()
-    if not t:
-        return None
+def _external_recall_timeout() -> float:
+    return float(getattr(get_settings(), "TMDB_EXTERNAL_ID_RECALL_TIMEOUT_SEC", 6) or 6)
 
-    cached = _cache_get("imdb_suggest", t, year)
-    if cached:
-        return cached
 
-    q = _norm(t)
-    if not q:
-        return None
+def _score_title_year_match(query_tokens: set[str], item_title: str, *, query_year: Optional[int], item_year: object) -> float:
+    score = 0.0
+    if isinstance(query_year, int) and isinstance(item_year, int) and item_year == query_year:
+        score += 2.0
+    item_tokens = set(_norm(item_title).split())
+    if query_tokens and item_tokens:
+        score += len(query_tokens & item_tokens) / max(1, len(query_tokens))
+    return score
 
-    first = q[0]
-    url = f"https://v3.sg.media-imdb.com/suggestion/{first}/{urllib.parse.quote(q)}.json"
 
-    s = get_settings()
-    timeout = float(getattr(s, "TMDB_EXTERNAL_ID_RECALL_TIMEOUT_SEC", 6) or 6)
+def _best_imdb_suggest_item(items: list[Any], title: str, year: Optional[int]) -> Optional[str]:
+    best_tt: Optional[str] = None
+    best_score = -1.0
+    query_tokens = set(_norm(title).split())
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        tt = str(item.get("id") or "").strip().lower()
+        item_title = str(item.get("l") or "").strip()
+        if not (_IMDB_ID_RE.match(tt) and item_title):
+            continue
+        score = _score_title_year_match(query_tokens, item_title, query_year=year, item_year=item.get("y"))
+        if score > best_score:
+            best_score = score
+            best_tt = tt
+    return best_tt
 
-    cl = await get_http_client()
-    status, obj, snip = await async_request_with_retry_json(
-        cl,
+
+async def _fetch_imdb_suggest_payload(title: str) -> tuple[int, Any, str]:
+    query = _norm(title)
+    first = query[0]
+    url = f"https://v3.sg.media-imdb.com/suggestion/{first}/{urllib.parse.quote(query)}.json"
+    client = await get_http_client()
+    return await async_request_with_retry_json(
+        client,
         "GET",
         url,
         headers={
             "Accept": "application/json",
             "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120 Safari/537.36",
         },
-        timeout=timeout,
+        timeout=_external_recall_timeout(),
         max_attempts=2,
         backoff=(0.25, 1.0),
         log_ctx="imdb_suggest",
         text_snip_len=200,
     )
 
+
+async def resolve_imdb_via_imdb_suggest(title: str, year: Optional[int]) -> Optional[str]:
+    """Resolve IMDb tt-id via IMDb suggestion endpoint."""
+    normalized_title = str(title or "").strip()
+    if not normalized_title:
+        return None
+
+    cached = _cache_get("imdb_suggest", normalized_title, year)
+    if cached:
+        return cached
+    if not _norm(normalized_title):
+        return None
+
+    status, obj, snip = await _fetch_imdb_suggest_payload(normalized_title)
     if int(status) < 200 or int(status) >= 300 or not isinstance(obj, dict):
         logger.detail(f"IMDb Suggest：HTTP 响应非 2xx 或 JSON 无效 - status={status} snip={snip}")
         return None
@@ -107,100 +137,74 @@ async def resolve_imdb_via_imdb_suggest(title: str, year: Optional[int]) -> Opti
     items = obj.get("d")
     if not isinstance(items, list) or not items:
         return None
+    best_tt = _best_imdb_suggest_item(items, normalized_title, year)
+    if best_tt:
+        _cache_set("imdb_suggest", normalized_title, year, best_tt)
+    return best_tt
 
-    best_tt: Optional[str] = None
+
+def _score_douban_suggest_item(item: dict[str, Any], query_tokens: set[str], year: Optional[int]) -> tuple[float, str]:
+    sid = str(item.get("id") or "").strip()
+    if not sid.isdigit():
+        return -1.0, ""
+    item_year = str(item.get("year") or "").strip()
+    item_title = str(item.get("title") or "").strip()
+    item_sub = str(item.get("sub_title") or "").strip()
+    score = 2.0 if isinstance(year, int) and item_year.isdigit() and int(item_year) == year else 0.0
+    probe_tokens = set(_norm(item_sub or item_title).split())
+    if query_tokens and probe_tokens:
+        score += len(query_tokens & probe_tokens) / max(1, len(query_tokens))
+    return score, sid
+
+
+def _best_douban_subject_id(items: list[Any], title: str, year: Optional[int]) -> Optional[str]:
+    best_sid: Optional[str] = None
     best_score = -1.0
-
-    q_tokens = set(_norm(t).split())
-
-    for it in items:
-        if not isinstance(it, dict):
+    query_tokens = set(_norm(title).split())
+    for item in items:
+        if not isinstance(item, dict):
             continue
-        tt = str(it.get("id") or "").strip().lower()
-        if not _IMDB_ID_RE.match(tt):
-            continue
-        it_year = it.get("y")
-        it_title = str(it.get("l") or "").strip()
-        if not it_title:
-            continue
-
-        score = 0.0
-        if isinstance(year, int) and isinstance(it_year, int) and it_year == year:
-            score += 2.0
-        it_tokens = set(_norm(it_title).split())
-        if q_tokens and it_tokens:
-            score += len(q_tokens & it_tokens) / max(1, len(q_tokens))
-
+        score, sid = _score_douban_suggest_item(item, query_tokens, year)
         if score > best_score:
             best_score = score
-            best_tt = tt
+            best_sid = sid
+    return best_sid
 
-    if best_tt:
-        _cache_set("imdb_suggest", t, year, best_tt)
-    return best_tt
+
+async def _fetch_douban_suggest(title: str) -> tuple[int, Any]:
+    status, obj, _snip = await douban_fetch_json(
+        "https://movie.douban.com/j/subject_suggest",
+        params={"q": title},
+        headers={"Referer": "https://movie.douban.com/"},
+        timeout=_external_recall_timeout(),
+    )
+    return status, obj
 
 
 async def resolve_imdb_via_douban_suggest(title: str, year: Optional[int]) -> Optional[str]:
     """Resolve IMDb tt-id via Douban subject suggest -> subject page -> IMDb field."""
-    t = str(title or "").strip()
-    if not t:
+    normalized_title = str(title or "").strip()
+    if not normalized_title:
         return None
 
-    cached = _cache_get("douban_suggest", t, year)
+    cached = _cache_get("douban_suggest", normalized_title, year)
     if cached:
         return cached
 
-    status, obj, _snip = await douban_fetch_json(
-        "https://movie.douban.com/j/subject_suggest",
-        params={"q": t},
-        headers={"Referer": "https://movie.douban.com/"},
-        timeout=float(getattr(get_settings(), "TMDB_EXTERNAL_ID_RECALL_TIMEOUT_SEC", 6) or 6),
-    )
+    status, obj = await _fetch_douban_suggest(normalized_title)
     if int(status) < 200 or int(status) >= 300 or not isinstance(obj, list) or not obj:
         return None
 
-    best_sid: Optional[str] = None
-    best_score = -1.0
-    q_tokens = set(_norm(t).split())
-
-    for it in obj:
-        if not isinstance(it, dict):
-            continue
-        sid = str(it.get("id") or "").strip()
-        if not sid.isdigit():
-            continue
-        it_year = str(it.get("year") or "").strip()
-        it_title = str(it.get("title") or "").strip()
-        it_sub = str(it.get("sub_title") or "").strip()
-
-        score = 0.0
-        if isinstance(year, int) and it_year.isdigit() and int(it_year) == year:
-            score += 2.0
-
-        probe = it_sub or it_title
-        p_tokens = set(_norm(probe).split())
-        if q_tokens and p_tokens:
-            score += len(q_tokens & p_tokens) / max(1, len(q_tokens))
-
-        if score > best_score:
-            best_score = score
-            best_sid = sid
-
+    best_sid = _best_douban_subject_id(obj, normalized_title, year)
     if not best_sid:
         return None
 
-    html = await douban_fetch_text(
-        f"https://movie.douban.com/subject/{best_sid}/",
-        timeout=float(getattr(get_settings(), "TMDB_EXTERNAL_ID_RECALL_TIMEOUT_SEC", 6) or 6),
-    )
-    if not html:
-        return None
-
-    imdb = str(extract_imdb_id_from_html(html) or "").strip().lower()
+    html = await douban_fetch_text(f"https://movie.douban.com/subject/{best_sid}/", timeout=_external_recall_timeout())
+    imdb = str(extract_imdb_id_from_html(html) or "").strip().lower() if html else ""
     if not _IMDB_ID_RE.match(imdb):
         return None
 
-    _cache_set("douban_suggest", t, year, imdb)
+    _cache_set("douban_suggest", normalized_title, year, imdb)
     return imdb
 
 

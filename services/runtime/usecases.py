@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import asdict
-from typing import Any, List, Optional
+from typing import Any, List
 
 from core.exceptions import build_degraded_context
 from core.logging import get_biz_logger_adapter, get_trace_id
@@ -160,174 +160,312 @@ async def stop_task(task: asyncio.Task, *, timeout: float = 5.0, log: Any = None
         )
 
 
+def _desired_tg_polling(settings: Any) -> bool:
+    return (
+        bool(getattr(settings, "TG_BOT_INBOUND_ENABLED", False))
+        and str(getattr(settings, "TG_BOT_MODE", "") or "").lower() == "polling"
+        and bool(str(getattr(settings, "TG_BOT_TOKEN", "") or "").strip())
+    )
+
+
+def _find_tg_polling_service(app: Any, *, log: Any) -> Any | None:
+    svc_mgr = getattr(app.state, "service_manager", None)
+    if svc_mgr is None:
+        return None
+    try:
+        return next((svc for svc in getattr(svc_mgr, "services", []) or [] if getattr(svc, "name", "") == "tg_polling"), None)
+    except Exception as exc:
+        log.warn_once(
+            "TG 轮询：读取服务管理器失败（已降级到 legacy 轮询检查）。建议：检查 service_manager.services 是否可迭代。",
+            **_runtime_policy_log_kwargs(
+                key="services.runtime.apply_tg_polling:service_manager_probe_failed",
+                site="services.runtime.apply_tg_polling.service_manager",
+                reason="service_manager_probe_failed",
+                exception_policy="degrade-with-log",
+                exc=exc,
+            ),
+        )
+        return None
+
+
+def _legacy_polling_state(app: Any) -> tuple[Any, Any, bool]:
+    task = getattr(app.state, "tg_poll_task", None)
+    stop_evt = getattr(app.state, "tg_poll_stop", None)
+    running = bool(task is not None and hasattr(task, "done") and (not task.done()))
+    return task, stop_evt, running
+
+
+def _set_stop_event(stop_evt: Any, *, log: Any, key: str, site: str, reason: str) -> None:
+    if stop_evt is None:
+        return
+    try:
+        stop_evt.set()
+    except Exception as exc:
+        log.warn_once(
+            "TG 轮询：设置 stop 事件失败（已忽略）。建议：如需排查请查看 traceback；必要时可设置 BIZ_DETAIL=1 输出更多调试细节。",
+            **_runtime_policy_log_kwargs(key=key, site=site, reason=reason, exception_policy="best-effort", exc=exc),
+        )
+
+
+async def _stop_legacy_tg_polling(app: Any, *, log: Any, key_suffix: str, warn_duplicate: bool = False) -> None:
+    task, stop_evt, running = _legacy_polling_state(app)
+    if not running:
+        return
+    if warn_duplicate:
+        log.warn(
+            "⚠️ 检测到重复的 Telegram 轮询任务：将停止旧任务以避免 getUpdates 冲突。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
+            phase="tg_poll",
+            step="dedup",
+            trace_id=get_trace_id(),
+        )
+    _set_stop_event(
+        stop_evt,
+        log=log,
+        key=f"services.runtime.apply_tg_polling:{key_suffix}",
+        site=f"services.runtime.apply_tg_polling.{key_suffix}",
+        reason=f"{key_suffix}_failed",
+    )
+    await stop_task(task, log=log)
+    app.state.tg_poll_task = None
+    app.state.tg_poll_stop = None
+
+
+async def _apply_managed_tg_service(app: Any, svc: Any, *, desired: bool, log: Any) -> None:
+    await _stop_legacy_tg_polling(app, log=log, key_suffix="legacy_stop_event", warn_duplicate=True)
+    if desired:
+        log.run("▶️ TG 轮询：启动轮询服务", phase="tg_poll", step="service_start", trace_id=get_trace_id())
+        await svc.start()
+        log.ok("✅ TG 轮询：轮询服务已运行", phase="tg_poll", step="service_start", trace_id=get_trace_id())
+    else:
+        log.run("▶️ TG 轮询：停止轮询服务", phase="tg_poll", step="service_stop", trace_id=get_trace_id())
+        await svc.stop()
+        log.ok("✅ TG 轮询：轮询服务已停止", phase="tg_poll", step="service_stop", trace_id=get_trace_id())
+
+
+def _legacy_polling_needs_restart(changed_keys: List[str], running: bool) -> bool:
+    restart_keys = {"TG_BOT_POLL_OFFSET_PATH", "TG_BOT_POLL_DROP_PENDING_UPDATES"}
+    return bool(running and any(key in changed_keys for key in restart_keys))
+
+
+async def _start_legacy_tg_polling(app: Any, *, log: Any, restart: bool) -> None:
+    step = "restart" if restart else "start"
+    log.run(f"▶️ TG 轮询：{'重启' if restart else '启动'}轮询任务", phase="tg_poll", step=step, trace_id=get_trace_id())
+    from tg_bot.infra.polling import run_polling  # local import to avoid import-time side effects
+
+    stop_evt = asyncio.Event()
+    app.state.tg_poll_stop = stop_evt
+    app.state.tg_poll_task = create_task_logged(run_polling(stop_evt), name="tg_polling", log=log)
+    log.ok("✅ TG 轮询：轮询任务已运行", phase="tg_poll", step="start", trace_id=get_trace_id())
+
+
+async def _apply_legacy_tg_polling(app: Any, changed_keys: List[str], *, desired: bool, log: Any) -> None:
+    _task, _stop_evt, running = _legacy_polling_state(app)
+    need_restart = _legacy_polling_needs_restart(changed_keys, running)
+    if not desired:
+        if running:
+            log.run("▶️ TG 轮询：停止轮询任务", phase="tg_poll", step="stop", trace_id=get_trace_id())
+            await _stop_legacy_tg_polling(app, log=log, key_suffix="stop_event")
+            log.ok("✅ TG 轮询：轮询任务已停止", phase="tg_poll", step="stop", trace_id=get_trace_id())
+        return
+    if running and not need_restart:
+        return
+    if running:
+        await _stop_legacy_tg_polling(app, log=log, key_suffix="restart_stop_event")
+    await _start_legacy_tg_polling(app, log=log, restart=running)
+
+
 async def apply_tg_polling(app: Any, changed_keys: List[str], *, log: Any = None) -> None:
-    """Start/stop Telegram polling mode after settings are saved.
-
-    Root problem we must prevent:
-      - Telegram allows only ONE concurrent getUpdates per bot token.
-      - This repo has a managed TgPollingService (ServiceManager) AND a legacy
-        app.state task starter.
-      - If both run, Telegram returns 409 Conflict ("terminated by other getUpdates request").
-
-    Policy:
-      - If ServiceManager+TgPollingService exists -> delegate there (single owner).
-      - Also stop any legacy app.state.tg_poll_task to avoid duplicates.
-      - Only if ServiceManager is not available -> fallback to legacy app.state task.
-
-    This function is best-effort and must never break config save.
-    """
+    """Start/stop Telegram polling mode after settings are saved."""
     log = log or _logger
-
     if app is None:
         log.detail("TG 轮询：app 为空，已跳过", trace_id=get_trace_id())
         return
-
     try:
-        s = get_settings()
-        desired = (
-            bool(getattr(s, "TG_BOT_INBOUND_ENABLED", False))
-            and str(getattr(s, "TG_BOT_MODE", "") or "").lower() == "polling"
-            and bool(str(getattr(s, "TG_BOT_TOKEN", "") or "").strip())
-        )
-
-        # 1) Preferred: managed service (single owner)
-        svc_mgr = getattr(app.state, "service_manager", None)
-        svc = None
-        if svc_mgr is not None:
-            try:
-                for x in getattr(svc_mgr, "services", []) or []:
-                    if getattr(x, "name", "") == "tg_polling":
-                        svc = x
-                        break
-            except Exception as e:
-                log.warn_once(
-                    "TG 轮询：读取服务管理器失败（已降级到 legacy 轮询检查）。建议：检查 service_manager.services 是否可迭代。",
-                    **_runtime_policy_log_kwargs(
-                        key="services.runtime.apply_tg_polling:service_manager_probe_failed",
-                        site="services.runtime.apply_tg_polling.service_manager",
-                        reason="service_manager_probe_failed",
-                        exception_policy="degrade-with-log",
-                        exc=e,
-                    ),
-                )
-                svc = None
-
-        if svc is not None:
-            # Stop any legacy poll task if it exists (avoid duplicate getUpdates).
-            legacy_task = getattr(app.state, "tg_poll_task", None)
-            legacy_evt = getattr(app.state, "tg_poll_stop", None)
-            legacy_running = bool(legacy_task is not None and hasattr(legacy_task, "done") and (not legacy_task.done()))
-            if legacy_running:
-                log.warn(
-                    "⚠️ 检测到重复的 Telegram 轮询任务：将停止旧任务以避免 getUpdates 冲突。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
-                    phase="tg_poll",
-                    step="dedup",
-                    trace_id=get_trace_id(),
-                )
-                try:
-                    if legacy_evt is not None:
-                        legacy_evt.set()
-                except Exception as e:
-                    log.warn_once(
-                        "TG 轮询：设置旧 stop 事件失败（已忽略）。建议：如需排查请查看 traceback；必要时可设置 BIZ_DETAIL=1 输出更多调试细节。",
-                        **_runtime_policy_log_kwargs(
-                            key="services.runtime.apply_tg_polling:legacy_stop_event_failed",
-                            site="services.runtime.apply_tg_polling.legacy_stop_event",
-                            reason="legacy_stop_event_failed",
-                            exception_policy="best-effort",
-                            exc=e,
-                        ),
-                    )
-                await stop_task(legacy_task, log=log)
-                app.state.tg_poll_task = None
-                app.state.tg_poll_stop = None
-
-            if desired:
-                log.run("▶️ TG 轮询：启动轮询服务", phase="tg_poll", step="service_start", trace_id=get_trace_id())
-                await svc.start()
-                log.ok("✅ TG 轮询：轮询服务已运行", phase="tg_poll", step="service_start", trace_id=get_trace_id())
-            else:
-                log.run("▶️ TG 轮询：停止轮询服务", phase="tg_poll", step="service_stop", trace_id=get_trace_id())
-                await svc.stop()
-                log.ok("✅ TG 轮询：轮询服务已停止", phase="tg_poll", step="service_stop", trace_id=get_trace_id())
+        desired = _desired_tg_polling(get_settings())
+        service = _find_tg_polling_service(app, log=log)
+        if service is not None:
+            await _apply_managed_tg_service(app, service, desired=desired, log=log)
             return
-
-        # 2) Fallback: legacy app.state task (api-only deployments)
-        task = getattr(app.state, "tg_poll_task", None)
-        stop_evt = getattr(app.state, "tg_poll_stop", None)
-        running = bool(task is not None and hasattr(task, "done") and (not task.done()))
-
-        restart_keys = {
-            "TG_BOT_POLL_OFFSET_PATH",
-            "TG_BOT_POLL_DROP_PENDING_UPDATES",
-        }
-        need_restart = bool(running and any(k in changed_keys for k in restart_keys))
-
-        if not desired:
-            if running:
-                log.run("▶️ TG 轮询：停止轮询任务", phase="tg_poll", step="stop", trace_id=get_trace_id())
-                try:
-                    if stop_evt is not None:
-                        stop_evt.set()
-                except Exception as e:
-                    log.warn_once(
-                        "TG 轮询：设置 stop 事件失败（已忽略）。建议：如需排查请查看 traceback；必要时可设置 BIZ_DETAIL=1 输出更多调试细节。",
-                        **_runtime_policy_log_kwargs(
-                            key="services.runtime.apply_tg_polling:stop_event_failed",
-                            site="services.runtime.apply_tg_polling.stop_event",
-                            reason="stop_event_failed",
-                            exception_policy="best-effort",
-                            exc=e,
-                        ),
-                    )
-
-                await stop_task(task, log=log)
-                app.state.tg_poll_task = None
-                app.state.tg_poll_stop = None
-                log.ok("✅ TG 轮询：轮询任务已停止", phase="tg_poll", step="stop", trace_id=get_trace_id())
-            return
-
-        # desired
-        if running and not need_restart:
-            return
-
-        if running:
-            log.run("▶️ TG 轮询：重启轮询任务", phase="tg_poll", step="restart", trace_id=get_trace_id())
-            try:
-                if stop_evt is not None:
-                    stop_evt.set()
-            except Exception as e:
-                log.warn_once(
-                    "TG 轮询：设置 stop 事件失败（已忽略）。建议：如需排查请查看 traceback；必要时可设置 BIZ_DETAIL=1 输出更多调试细节。",
-                    **_runtime_policy_log_kwargs(
-                        key="services.runtime.apply_tg_polling:restart_stop_event_failed",
-                        site="services.runtime.apply_tg_polling.restart_stop_event",
-                        reason="restart_stop_event_failed",
-                        exception_policy="best-effort",
-                        exc=e,
-                    ),
-                )
-            await stop_task(task, log=log)
-        else:
-            log.run("▶️ TG 轮询：启动轮询任务", phase="tg_poll", step="start", trace_id=get_trace_id())
-
-        from tg_bot.infra.polling import run_polling  # local import to avoid import-time side effects
-
-        stop_evt = asyncio.Event()
-        app.state.tg_poll_stop = stop_evt
-        app.state.tg_poll_task = create_task_logged(run_polling(stop_evt), name="tg_polling", log=log)
-        log.ok("✅ TG 轮询：轮询任务已运行", phase="tg_poll", step="start", trace_id=get_trace_id())
-
-    except Exception as e:
-        # Best-effort: runtime apply should never break config save.
+        await _apply_legacy_tg_polling(app, changed_keys, desired=desired, log=log)
+    except Exception as exc:
         log.warn(
-            f"应用 TG 轮询状态失败（已忽略） - 原因={type(e).__name__}：详情见字段。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
+            f"应用 TG 轮询状态失败（已忽略） - 原因={type(exc).__name__}：详情见字段。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
             **_runtime_policy_log_kwargs(
                 key="services.runtime.apply_tg_polling:tg_polling_apply_failed",
                 site="services.runtime.apply_tg_polling",
                 reason="tg_polling_apply_failed",
                 exception_policy="degrade-with-log",
-                exc=e,
+                exc=exc,
+            ),
+        )
+
+
+def _expose_ctx_best_effort(app: Any, ctx: Any, *, log: Any, key: str, site: str, reason: str) -> None:
+    try:
+        from core.state_compat import expose_ctx
+
+        expose_ctx(app, ctx)
+    except (ImportError, AttributeError):
+        log.warn_once(
+            "⚠️ 非关键异常已忽略：expose_ctx 不可用（已忽略）。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
+            **_runtime_policy_log_kwargs(key=key, site=site, reason=reason, exception_policy="best-effort"),
+        )
+
+
+async def _rebuild_notifier(app: Any, current_settings: Any, *, log: Any) -> None:
+    try:
+        ctx = getattr(app.state, "ctx", None)
+        on_sent = getattr(ctx, "on_sent", None) if ctx is not None else None
+        hooked = HookedNotifier(build_base_notifier(current_settings), on_sent)
+        app.state.notifier = build_notifier(current_settings, downstream=hooked, task_registry=getattr(app.state, "task_registry", None))
+        if ctx is not None:
+            ctx.notifier = app.state.notifier
+            _expose_ctx_best_effort(
+                app,
+                ctx,
+                log=log,
+                key="services.runtime.apply_runtime_settings:notifier_expose_ctx_unavailable",
+                site="services.runtime.apply_runtime_settings.notifier_expose_ctx",
+                reason="notifier_expose_ctx_unavailable",
+            )
+    except (ImportError, RuntimeError, ValueError) as exc:
+        log.warn(
+            "重建通知器失败：配置热重载时无法重新构建通知器（已降级继续）。建议：检查刚修改的通知配置项与依赖导入，必要时重启服务。",
+            **_runtime_policy_log_kwargs(
+                key="services.runtime.apply_runtime_settings:notifier_rebuild_failed",
+                site="services.runtime.apply_runtime_settings.rebuild_notifier",
+                reason="notifier_rebuild_failed",
+                exception_policy="degrade-with-log",
+                exc=exc,
+            ),
+        )
+
+
+def _deduper_changed(changed_keys: List[str]) -> bool:
+    return any(key in changed_keys for key in ("DEDUP_TTL_SECONDS", "DEDUP_MAX_SIZE", "DEDUP_PERSISTENT"))
+
+
+async def _rebuild_deduper_if_needed(app: Any, current_settings: Any, changed_keys: List[str], *, log: Any) -> None:
+    if not _deduper_changed(changed_keys):
+        return
+    try:
+        app.state.deduper = Deduper(
+            ttl_seconds=current_settings.DEDUP_TTL_SECONDS,
+            max_size=current_settings.DEDUP_MAX_SIZE,
+            persistent=bool(getattr(current_settings, "DEDUP_PERSISTENT", False)),
+        )
+        ctx = getattr(app.state, "ctx", None)
+        if ctx is not None:
+            ctx.deduper = app.state.deduper
+            _expose_ctx_best_effort(
+                app,
+                ctx,
+                log=log,
+                key="services.runtime.apply_runtime_settings:deduper_expose_ctx_unavailable",
+                site="services.runtime.apply_runtime_settings.deduper_expose_ctx",
+                reason="deduper_expose_ctx_unavailable",
+            )
+    except (ImportError, RuntimeError, ValueError) as exc:
+        log.warn(
+            "重建去重器失败：配置热重载时无法重新构建去重器（已降级继续）。建议：检查 DEDUP_* 配置值类型/范围，必要时重启服务。",
+            **_runtime_policy_log_kwargs(
+                key="services.runtime.apply_runtime_settings:deduper_rebuild_failed",
+                site="services.runtime.apply_runtime_settings.rebuild_deduper",
+                reason="deduper_rebuild_failed",
+                exception_policy="degrade-with-log",
+                exc=exc,
+            ),
+        )
+
+
+def _worker_changed(changed_keys: List[str]) -> bool:
+    return any(key in changed_keys for key in ("NOTIFIER_MAX_QUEUE_SIZE", "NOTIFIER_WORKER_CONCURRENCY"))
+
+
+async def _stop_old_worker(worker: NotificationWorker | None, *, log: Any) -> None:
+    if worker is None:
+        return
+    try:
+        await worker.stop()
+    except (RuntimeError, ValueError) as exc:
+        log.warn(
+            "停止旧 worker 失败：旧 worker 无法正常停止（已降级继续启动新 worker）。建议：查看 traceback 并检查队列/任务线程状态。",
+            **_runtime_policy_log_kwargs(
+                key="services.runtime.apply_runtime_settings:worker_stop_failed",
+                site="services.runtime.apply_runtime_settings.stop_worker",
+                reason="worker_stop_failed",
+                exception_policy="degrade-with-log",
+                exc=exc,
+            ),
+        )
+
+
+async def _restart_worker_if_needed(app: Any, changed_keys: List[str], *, log: Any) -> None:
+    if not _worker_changed(changed_keys):
+        return
+    handler = getattr(app.state, "notifier_handler", None)
+    if handler is None:
+        log.warn(
+            "通知处理器未就绪：已跳过 worker 重启。建议：检查启动顺序/依赖注入是否正确，或重启服务以恢复 worker。",
+            **_runtime_policy_log_kwargs(
+                key="services.runtime.apply_runtime_settings:worker_handler_missing",
+                site="services.runtime.apply_runtime_settings.worker_handler",
+                reason="worker_handler_missing",
+                exception_policy="degrade-with-log",
+            ),
+        )
+        return
+    await _stop_old_worker(getattr(app.state, "notifier_worker", None), log=log)
+    await _start_new_worker(app, handler, log=log)
+
+
+async def _start_new_worker(app: Any, handler: Any, *, log: Any) -> None:
+    try:
+        new_worker = NotificationWorker(handler)
+        await new_worker.start()
+        app.state.notifier_worker = new_worker
+        ctx = getattr(app.state, "ctx", None)
+        if ctx is not None:
+            ctx.notifier_worker = new_worker
+            _expose_ctx_best_effort(
+                app,
+                ctx,
+                log=log,
+                key="services.runtime.apply_runtime_settings:worker_expose_ctx_unavailable",
+                site="services.runtime.apply_runtime_settings.worker_expose_ctx",
+                reason="worker_expose_ctx_unavailable",
+            )
+        set_enqueue_func(new_worker.enqueue)
+    except (ImportError, RuntimeError, ValueError) as exc:
+        log.warn(
+            "启动新 worker 失败：无法创建或启动通知 worker。建议：检查 NOTIFIER_* 配置值与依赖导入，必要时重启服务。",
+            **_runtime_policy_log_kwargs(
+                key="services.runtime.apply_runtime_settings:worker_start_failed",
+                site="services.runtime.apply_runtime_settings.start_worker",
+                reason="worker_start_failed",
+                exception_policy="degrade-with-log",
+                exc=exc,
+            ),
+        )
+
+
+async def _sync_mediahelp_token(current_settings: Any, changed_keys: List[str], *, log: Any) -> None:
+    try:
+        token = str(getattr(current_settings, "MEDIAHELP_TOKEN", "") or "").strip()
+        if not token or not any(key in changed_keys for key in ("MEDIAHELP_TOKEN", "MEDIAHELP_BASE")):
+            return
+        from forward_bridge.http_client import set_mediahelp_token
+
+        await asyncio.to_thread(set_mediahelp_token, token, persist=False, source="admin_settings")
+    except Exception as exc:
+        log.warn_once(
+            "无法 sync mediahelp token to runtime。建议：如需排查请查看 traceback；必要时可设置 BIZ_DETAIL=1 输出更多调试细节。",
+            **_runtime_policy_log_kwargs(
+                key="services.runtime.apply_runtime_settings:mediahelp_token_sync_failed",
+                site="services.runtime.apply_runtime_settings.mediahelp_token_sync",
+                reason="mediahelp_token_sync_failed",
+                exception_policy="degrade-with-log",
+                exc=exc,
             ),
         )
 
@@ -336,167 +474,8 @@ async def apply_runtime_settings(app: Any, changed_keys: List[str], *, log: Any 
     """Apply a subset of setting changes without restarting the container."""
     log = log or _logger
     current_settings = get_settings()
-
-    # notifier: rebuild (keep on_sent hook if available)
-    try:
-        on_sent = None
-        ctx = getattr(app.state, "ctx", None)
-        if ctx is not None:
-            on_sent = getattr(ctx, "on_sent", None)
-
-        base = build_base_notifier(current_settings)
-        hooked = HookedNotifier(base, on_sent)
-
-        # Keep TaskRegistry in hot-reload rebuilds.
-        tr = getattr(app.state, "task_registry", None)
-        app.state.notifier = build_notifier(current_settings, downstream=hooked, task_registry=tr)
-        if ctx is not None:
-            ctx.notifier = app.state.notifier
-            try:
-                from core.state_compat import expose_ctx
-
-                expose_ctx(app, ctx)
-            except (ImportError, AttributeError):
-                log.warn_once(
-                    "⚠️ 非关键异常已忽略：expose_ctx 不可用（已忽略）。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
-                    **_runtime_policy_log_kwargs(
-                        key="services.runtime.apply_runtime_settings:notifier_expose_ctx_unavailable",
-                        site="services.runtime.apply_runtime_settings.notifier_expose_ctx",
-                        reason="notifier_expose_ctx_unavailable",
-                        exception_policy="best-effort",
-                    ),
-                )
-    except (ImportError, RuntimeError, ValueError) as e:
-        log.warn(
-            "重建通知器失败：配置热重载时无法重新构建通知器（已降级继续）。建议：检查刚修改的通知配置项与依赖导入，必要时重启服务。",
-            **_runtime_policy_log_kwargs(
-                key="services.runtime.apply_runtime_settings:notifier_rebuild_failed",
-                site="services.runtime.apply_runtime_settings.rebuild_notifier",
-                reason="notifier_rebuild_failed",
-                exception_policy="degrade-with-log",
-                exc=e,
-            ),
-        )
-
-    # deduper: rebuild
-    if any(k in changed_keys for k in ("DEDUP_TTL_SECONDS", "DEDUP_MAX_SIZE", "DEDUP_PERSISTENT")):
-        try:
-            app.state.deduper = Deduper(
-                ttl_seconds=current_settings.DEDUP_TTL_SECONDS,
-                max_size=current_settings.DEDUP_MAX_SIZE,
-                persistent=bool(getattr(current_settings, "DEDUP_PERSISTENT", False)),
-            )
-            ctx = getattr(app.state, "ctx", None)
-            if ctx is not None:
-                ctx.deduper = app.state.deduper
-                try:
-                    from core.state_compat import expose_ctx
-
-                    expose_ctx(app, ctx)
-                except (ImportError, AttributeError):
-                    log.warn_once(
-                        "⚠️ 非关键异常已忽略：expose_ctx 不可用（已忽略）。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
-                        **_runtime_policy_log_kwargs(
-                            key="services.runtime.apply_runtime_settings:deduper_expose_ctx_unavailable",
-                            site="services.runtime.apply_runtime_settings.deduper_expose_ctx",
-                            reason="deduper_expose_ctx_unavailable",
-                            exception_policy="best-effort",
-                        ),
-                    )
-        except (ImportError, RuntimeError, ValueError) as e:
-            log.warn(
-                "重建去重器失败：配置热重载时无法重新构建去重器（已降级继续）。建议：检查 DEDUP_* 配置值类型/范围，必要时重启服务。",
-                **_runtime_policy_log_kwargs(
-                    key="services.runtime.apply_runtime_settings:deduper_rebuild_failed",
-                    site="services.runtime.apply_runtime_settings.rebuild_deduper",
-                    reason="deduper_rebuild_failed",
-                    exception_policy="degrade-with-log",
-                    exc=e,
-                ),
-            )
-
-    # worker: restart if queue/concurrency changes
-    if any(k in changed_keys for k in ("NOTIFIER_MAX_QUEUE_SIZE", "NOTIFIER_WORKER_CONCURRENCY")):
-        worker: Optional[NotificationWorker] = getattr(app.state, "notifier_worker", None)
-        handler = getattr(app.state, "notifier_handler", None)
-        if handler is None:
-            log.warn(
-                "通知处理器未就绪：已跳过 worker 重启。建议：检查启动顺序/依赖注入是否正确，或重启服务以恢复 worker。",
-                **_runtime_policy_log_kwargs(
-                    key="services.runtime.apply_runtime_settings:worker_handler_missing",
-                    site="services.runtime.apply_runtime_settings.worker_handler",
-                    reason="worker_handler_missing",
-                    exception_policy="degrade-with-log",
-                ),
-            )
-        else:
-            if worker is not None:
-                try:
-                    await worker.stop()
-                except (RuntimeError, ValueError) as e:
-                    log.warn(
-                        "停止旧 worker 失败：旧 worker 无法正常停止（已降级继续启动新 worker）。建议：查看 traceback 并检查队列/任务线程状态。",
-                        **_runtime_policy_log_kwargs(
-                            key="services.runtime.apply_runtime_settings:worker_stop_failed",
-                            site="services.runtime.apply_runtime_settings.stop_worker",
-                            reason="worker_stop_failed",
-                            exception_policy="degrade-with-log",
-                            exc=e,
-                        ),
-                    )
-
-            try:
-                new_worker = NotificationWorker(handler)
-                await new_worker.start()
-                app.state.notifier_worker = new_worker
-                ctx = getattr(app.state, "ctx", None)
-                if ctx is not None:
-                    ctx.notifier_worker = new_worker
-                    try:
-                        from core.state_compat import expose_ctx
-
-                        expose_ctx(app, ctx)
-                    except (ImportError, AttributeError):
-                        log.warn_once(
-                            "⚠️ 非关键异常已忽略：expose_ctx 不可用（已忽略）。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
-                            **_runtime_policy_log_kwargs(
-                                key="services.runtime.apply_runtime_settings:worker_expose_ctx_unavailable",
-                                site="services.runtime.apply_runtime_settings.worker_expose_ctx",
-                                reason="worker_expose_ctx_unavailable",
-                                exception_policy="best-effort",
-                            ),
-                        )
-                set_enqueue_func(new_worker.enqueue)
-            except (ImportError, RuntimeError, ValueError) as e:
-                log.warn(
-                    "启动新 worker 失败：无法创建或启动通知 worker。建议：检查 NOTIFIER_* 配置值与依赖导入，必要时重启服务。",
-                    **_runtime_policy_log_kwargs(
-                        key="services.runtime.apply_runtime_settings:worker_start_failed",
-                        site="services.runtime.apply_runtime_settings.start_worker",
-                        reason="worker_start_failed",
-                        exception_policy="degrade-with-log",
-                        exc=e,
-                    ),
-                )
-
-    # TG bot polling: start/stop without restart
+    await _rebuild_notifier(app, current_settings, log=log)
+    await _rebuild_deduper_if_needed(app, current_settings, changed_keys, log=log)
+    await _restart_worker_if_needed(app, changed_keys, log=log)
     await apply_tg_polling(app, changed_keys, log=log)
-
-    # Forward-bridge runtime token sync
-    try:
-        tok = str(getattr(current_settings, "MEDIAHELP_TOKEN", "") or "").strip()
-        if tok and any(k in changed_keys for k in ("MEDIAHELP_TOKEN", "MEDIAHELP_BASE")):
-            from forward_bridge.http_client import set_mediahelp_token
-
-            await asyncio.to_thread(set_mediahelp_token, tok, persist=False, source="admin_settings")
-    except Exception as e:
-        log.warn_once(
-            "无法 sync mediahelp token to runtime。建议：如需排查请查看 traceback；必要时可设置 BIZ_DETAIL=1 输出更多调试细节。",
-            **_runtime_policy_log_kwargs(
-                key="services.runtime.apply_runtime_settings:mediahelp_token_sync_failed",
-                site="services.runtime.apply_runtime_settings.mediahelp_token_sync",
-                reason="mediahelp_token_sync_failed",
-                exception_policy="degrade-with-log",
-                exc=e,
-            ),
-        )
+    await _sync_mediahelp_token(current_settings, changed_keys, log=log)

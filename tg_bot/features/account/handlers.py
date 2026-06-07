@@ -203,82 +203,77 @@ def _fmt_used_total(used: Optional[float], total: Optional[float]) -> str:
     return f"{_fmt_bytes(used)}/{_fmt_bytes(total)} ({pct:.2f}%)"
 
 
+def _deep_pick_package(obj: Any) -> Any:
+    if isinstance(obj, dict):
+        if "package" in obj and isinstance(obj.get("package"), dict):
+            return obj.get("package")
+        for value in obj.values():
+            got = _deep_pick_package(value)
+            if got is not None:
+                return got
+    return None
+
+
+def _quota_package_payload(resp: Any) -> Any:
+    pkg = None
+    if isinstance(resp, dict):
+        pkg = resp.get("package")
+        if pkg is None and isinstance(resp.get("data"), dict):
+            pkg = (resp.get("data") or {}).get("package")
+    return pkg if isinstance(pkg, dict) else _deep_pick_package(resp)
+
+
+def _quota_int(info: dict[str, Any], field: str, *, default: int, label: str, impact: str) -> int:
+    try:
+        return int(info.get(field) or default)
+    except (ValueError, TypeError) as e:
+        _biz().detail(
+            f"ℹ️ {label}解析失败：无法将 {field} 字段转换为整数。可能原因：API 返回的数据格式异常或字段值为空。影响：{impact}",
+            input=info.get(field),
+            reason=type(e).__name__,
+        )
+        return default
+
+
+def _quota_row(info: Any) -> dict[str, Any] | None:
+    if not isinstance(info, dict):
+        return None
+    count = _quota_int(info, "count", default=0, label="配额总数", impact="该配额包将使用默认值 0，不影响其他配额包的显示")
+    used = _quota_int(info, "used", default=0, label="配额已用", impact="该配额包将使用默认值 0，不影响其他配额包的显示")
+    surplus = _quota_int(
+        info,
+        "surplus",
+        default=max(0, count - used),
+        label="配额剩余",
+        impact="将使用计算值（总数-已用）作为剩余配额",
+    )
+    if count <= 0 and used <= 0 and surplus <= 0:
+        return None
+    return {"name": str(info.get("name") or "").strip(), "count": count, "used": used, "surplus": surplus}
+
+
+def _quota_rank(row: dict[str, Any]) -> tuple[int, int, int]:
+    name = str(row.get("name") or "").lower()
+    vip = 0 if ("vip" in name or "会员" in name) else 1
+    return (vip, -int(row.get("count") or 0), -int(row.get("surplus") or 0))
+
+
 def _fmt_quota_packages(resp: Any) -> str:
     try:
-        pkg = None
-        if isinstance(resp, dict):
-            pkg = resp.get("package")
-            if pkg is None and isinstance(resp.get("data"), dict):
-                pkg = (resp.get("data") or {}).get("package")
-        if not isinstance(pkg, dict):
-
-            def _deep_pick_package(o: Any) -> Any:
-                if isinstance(o, dict):
-                    if "package" in o and isinstance(o.get("package"), dict):
-                        return o.get("package")
-                    for v in o.values():
-                        got = _deep_pick_package(v)
-                        if got is not None:
-                            return got
-                return None
-
-            pkg = _deep_pick_package(resp)
+        pkg = _quota_package_payload(resp)
         if not isinstance(pkg, dict) or not pkg:
             return "（暂无数据）"
 
         rows: list[dict[str, Any]] = []
         for _, info in pkg.items():
-            if not isinstance(info, dict):
-                continue
-            name = str(info.get("name") or "").strip()
-            try:
-                count = int(info.get("count") or 0)
-            except (ValueError, TypeError) as e:
-                _biz().detail(
-                    "ℹ️ 配额总数解析失败：无法将 count 字段转换为整数。"
-                    "可能原因：API 返回的数据格式异常或字段值为空。"
-                    "影响：该配额包将使用默认值 0，不影响其他配额包的显示",
-                    input=info.get("count"),
-                    reason=type(e).__name__,
-                )
-                count = 0
-            try:
-                used = int(info.get("used") or 0)
-            except (ValueError, TypeError) as e:
-                _biz().detail(
-                    "ℹ️ 配额已用解析失败：无法将 used 字段转换为整数。"
-                    "可能原因：API 返回的数据格式异常或字段值为空。"
-                    "影响：该配额包将使用默认值 0，不影响其他配额包的显示",
-                    input=info.get("used"),
-                    reason=type(e).__name__,
-                )
-                used = 0
-            try:
-                surplus = int(info.get("surplus") or max(0, count - used))
-            except (ValueError, TypeError) as e:
-                _biz().detail(
-                    "ℹ️ 配额剩余解析失败：无法将 surplus 字段转换为整数。"
-                    "可能原因：API 返回的数据格式异常或字段值为空。"
-                    "影响：将使用计算值（总数-已用）作为剩余配额",
-                    input=info.get("surplus"),
-                    reason=type(e).__name__,
-                )
-                surplus = max(0, count - used)
-
-            if count <= 0 and used <= 0 and surplus <= 0:
-                continue
-
-            rows.append({"name": name, "count": count, "used": used, "surplus": surplus})
+            row = _quota_row(info)
+            if row is not None:
+                rows.append(row)
 
         if not rows:
             return "（暂无数据）"
 
-        def _rank(r: dict[str, Any]) -> tuple[int, int, int]:
-            nm = str(r.get("name") or "").lower()
-            vip = 0 if ("vip" in nm or "会员" in nm) else 1
-            return (vip, -int(r.get("count") or 0), -int(r.get("surplus") or 0))
-
-        rows.sort(key=_rank)
+        rows.sort(key=_quota_rank)
         r = rows[0]
         return f"总量 {r['count']}，已用 {r['used']}，剩余 {r['surplus']}"
     except (ValueError, TypeError, KeyError, AttributeError) as e:

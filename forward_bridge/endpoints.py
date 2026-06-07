@@ -26,6 +26,135 @@ def build_subscription_execute_url(uuid: str) -> str:
     return _build_subscription_execute_url(uuid)
 
 
+def _mediahelp_http_settings(timeout: float) -> tuple[int, float, float, float]:
+    try:
+        from settings.runtime import get_settings
+
+        settings = get_settings()
+        max_attempts = int(getattr(settings, "MEDIAHELP_HTTP_MAX_ATTEMPTS", 3) or 3)
+        timeout = float(getattr(settings, "MEDIAHELP_HTTP_TIMEOUT_SEC", timeout) or timeout)
+        bo_first = float(getattr(settings, "MEDIAHELP_HTTP_BACKOFF_FIRST_SEC", 0.0) or 0.0)
+        bo_base = float(getattr(settings, "MEDIAHELP_HTTP_BACKOFF_BASE_SEC", 1.0) or 1.0)
+        return max_attempts, timeout, bo_first, bo_base
+    except (ValueError, TypeError, AttributeError) as e:
+        biz.detail("MediaHelp HTTP 配置解析失败（使用默认值）", 原因=type(e).__name__)
+        return 3, timeout, 0.0, 1.0
+
+
+def _observe_mediahelp_request(status: int, dur_ms: int) -> None:
+    try:
+        metrics.observe("external_request_ms", dur_ms, labels={"service": "mediahelp"})
+        if 200 <= int(status) < 400:
+            metrics.inc("external_success_total", labels={"service": "mediahelp"})
+        else:
+            metrics.inc("external_error_total", labels={"service": "mediahelp", "status": str(int(status))})
+    except (ValueError, TypeError, AttributeError) as e:
+        biz.warn_once(
+            "⚠️ 非关键异常已忽略：指标记录失败（已忽略）。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
+            status=status,
+            原因=type(e).__name__,
+        )
+
+
+async def _do_mediahelp_json_request(
+    client: Any,
+    *,
+    method: str,
+    url: str,
+    headers: Dict[str, str],
+    params: Any,
+    json_body: Any,
+    data: Any,
+    files: Any,
+    timeout: float,
+    max_attempts: int,
+    backoff: tuple[float, float],
+    ctx: str,
+    text_snip_len: int,
+) -> tuple[int, Any, str, int]:
+    t0 = time.perf_counter()
+    status, data_obj, text_snip = await async_request_with_retry_json(
+        client,
+        method,
+        url,
+        params=params,
+        json=json_body,
+        data=data,
+        files=files,
+        headers=headers,
+        timeout=timeout,
+        max_attempts=max_attempts,
+        backoff=backoff,
+        log_ctx=f"mediahelp:{ctx or url}",
+        text_snip_len=text_snip_len,
+    )
+    dur_ms = int((time.perf_counter() - t0) * 1000)
+    _observe_mediahelp_request(int(status), dur_ms)
+    return int(status), data_obj, text_snip, dur_ms
+
+
+async def _notify_mediahelp_best_effort(event: str, payload: dict[str, Any], *, log_event: str) -> None:
+    try:
+        await notify_mediahelp(event, payload)
+    except (ValueError, TypeError, httpx.HTTPError) as e:
+        biz.warn_once(
+            "⚠️ 非关键异常已忽略：MediaHelp 通知发送失败（已忽略）。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
+            event=log_event,
+            原因=type(e).__name__,
+        )
+
+
+def _can_retry_mediahelp_401(*, status: int, retry_on_401: bool, with_auth: bool) -> bool:
+    state = get_mediahelp_state()
+    return bool(status == 401 and retry_on_401 and with_auth and state.login_username and state.login_password)
+
+
+async def _retry_mediahelp_json_after_401(
+    *,
+    status: int,
+    data_obj: Any,
+    text_snip: str,
+    retry_on_401: bool,
+    with_auth: bool,
+    original_headers: dict[str, str],
+    request_once: Any,
+) -> tuple[int, Any, str]:
+    if not _can_retry_mediahelp_401(status=status, retry_on_401=retry_on_401, with_auth=with_auth):
+        return status, data_obj, text_snip
+
+    log("⚠️ MediaHelp 返回 401，尝试自动重新登录并重试一次")
+    await _notify_mediahelp_best_effort(
+        "mediahelp_not_authenticated",
+        {"detail": "HTTP 401 / Not authenticated", "login_via": "forward"},
+        log_event="not_authenticated",
+    )
+    state = get_mediahelp_state()
+    ok = await login_mediahelp(state.login_username, state.login_password)  # type: ignore[arg-type]
+    if not ok:
+        log("❌ 重新登录 MediaHelp 失败，放弃重试")
+        await _notify_mediahelp_best_effort(
+            "mediahelp_login_failed",
+            {
+                "username": (get_mediahelp_state().login_username or ""),
+                "status_code": 401,
+                "reason": "HTTP 401 / Not authenticated",
+                "login_via": "forward",
+            },
+            log_event="login_failed",
+        )
+        return status, data_obj, text_snip
+
+    await _notify_mediahelp_best_effort(
+        "mediahelp_login_success",
+        {"username": state.login_username or "", "login_via": "forward"},
+        log_event="login_success",
+    )
+    retry_headers = mediahelp_headers(with_auth=True)
+    retry_headers.update(original_headers)
+    status, data_obj, text_snip, _dur_ms = await request_once(retry_headers)
+    return status, data_obj, text_snip
+
+
 async def mh_request_json(
     method: str,
     url: str,
@@ -51,21 +180,7 @@ async def mh_request_json(
     base_headers.update(headers)
 
     client = await get_client()
-
-    # Resolve retry/timeout from settings (defaults are safe).
-    try:
-        from settings.runtime import get_settings
-
-        s = get_settings()
-        max_attempts = int(getattr(s, "MEDIAHELP_HTTP_MAX_ATTEMPTS", 3) or 3)
-        timeout = float(getattr(s, "MEDIAHELP_HTTP_TIMEOUT_SEC", timeout) or timeout)
-        bo_first = float(getattr(s, "MEDIAHELP_HTTP_BACKOFF_FIRST_SEC", 0.0) or 0.0)
-        bo_base = float(getattr(s, "MEDIAHELP_HTTP_BACKOFF_BASE_SEC", 1.0) or 1.0)
-    except (ValueError, TypeError, AttributeError) as e:
-        biz.detail("MediaHelp HTTP 配置解析失败（使用默认值）", 原因=type(e).__name__)
-        max_attempts = 3
-        bo_first = 0.0
-        bo_base = 1.0
+    max_attempts, timeout, bo_first, bo_base = _mediahelp_http_settings(timeout)
 
     url = mh_abs_url(url)
     if not (url.startswith("http://") or url.startswith("https://")):
@@ -78,88 +193,32 @@ async def mh_request_json(
     files = kwargs.pop("files", None)
 
     async def _do_request(hdrs: Dict[str, str]) -> tuple[int, Any, str, int]:
-        t0 = time.perf_counter()
-        status, data_obj, text_snip = await async_request_with_retry_json(
+        return await _do_mediahelp_json_request(
             client,
-            method,
-            url,
+            method=method,
+            url=url,
             params=params,
-            json=json_body,
+            json_body=json_body,
             data=data,
             files=files,
             headers=hdrs,
             timeout=timeout,
             max_attempts=max_attempts,
             backoff=(bo_first, bo_base),
-            log_ctx=f"mediahelp:{ctx or url}",
+            ctx=ctx,
             text_snip_len=text_snip_len,
         )
-        dur_ms = int((time.perf_counter() - t0) * 1000)
-        # metrics
-        try:
-            metrics.observe("external_request_ms", dur_ms, labels={"service": "mediahelp"})
-            if 200 <= int(status) < 400:
-                metrics.inc("external_success_total", labels={"service": "mediahelp"})
-            else:
-                metrics.inc("external_error_total", labels={"service": "mediahelp", "status": str(int(status))})
-        except (ValueError, TypeError, AttributeError) as e:
-            biz.warn_once(
-                "⚠️ 非关键异常已忽略：指标记录失败（已忽略）。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
-                status=status,
-                原因=type(e).__name__,
-            )
-        return int(status), data_obj, text_snip, dur_ms
 
     status, data_obj, text_snip, _ = await _do_request(base_headers)
-
-    if status == 401 and retry_on_401 and with_auth and (get_mediahelp_state().login_username) and (get_mediahelp_state().login_password):
-        log("⚠️ MediaHelp 返回 401，尝试自动重新登录并重试一次")
-        try:
-            await notify_mediahelp(
-                "mediahelp_not_authenticated",
-                {"detail": "HTTP 401 / Not authenticated", "login_via": "forward"},
-            )
-        except (ValueError, TypeError, httpx.HTTPError) as e:
-            biz.warn_once(
-                "⚠️ 非关键异常已忽略：MediaHelp 通知发送失败（已忽略）。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
-                event="not_authenticated",
-                原因=type(e).__name__,
-            )
-        st = get_mediahelp_state()
-        ok = await login_mediahelp(st.login_username, st.login_password)  # type: ignore[arg-type]
-        if ok:
-            try:
-                await notify_mediahelp(
-                    "mediahelp_login_success",
-                    {"username": st.login_username or "", "login_via": "forward"},
-                )
-            except (ValueError, TypeError, httpx.HTTPError) as e:
-                biz.warn_once(
-                    "⚠️ 非关键异常已忽略：MediaHelp 通知发送失败（已忽略）。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
-                    event="login_success",
-                    原因=type(e).__name__,
-                )
-            base_headers = mediahelp_headers(with_auth=True)
-            base_headers.update(headers)
-            status, data_obj, text_snip, _ = await _do_request(base_headers)
-        else:
-            log("❌ 重新登录 MediaHelp 失败，放弃重试")
-            try:
-                await notify_mediahelp(
-                    "mediahelp_login_failed",
-                    {
-                        "username": (get_mediahelp_state().login_username or ""),
-                        "status_code": 401,
-                        "reason": "HTTP 401 / Not authenticated",
-                        "login_via": "forward",
-                    },
-                )
-            except (ValueError, TypeError, httpx.HTTPError) as e:
-                biz.warn_once(
-                    "⚠️ 非关键异常已忽略：MediaHelp 通知发送失败（已忽略）。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
-                    event="login_failed",
-                    原因=type(e).__name__,
-                )
+    status, data_obj, text_snip = await _retry_mediahelp_json_after_401(
+        status=status,
+        data_obj=data_obj,
+        text_snip=text_snip,
+        retry_on_401=retry_on_401,
+        with_auth=with_auth,
+        original_headers=headers,
+        request_once=_do_request,
+    )
 
     # Normalize return fields
     if data_obj is None:
