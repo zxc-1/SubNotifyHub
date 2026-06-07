@@ -243,3 +243,7 @@ def test_core_plugins_loader_path_passes_strict_modularity_gate() -> None:
 
 def test_core_storage_env_store_path_passes_strict_modularity_gate() -> None:
     assert check_modularity.main(["--paths", "core/storage/env_store.py"]) == 0
+
+
+def test_crawler_scheduler_cron_path_passes_strict_modularity_gate() -> None:
+    assert check_modularity.main(["--paths", "crawler/scheduler/cron.py"]) == 0
