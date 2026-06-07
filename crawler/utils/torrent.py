@@ -15,82 +15,82 @@ class BencodeError(ValueError):
     pass
 
 
+class _BencodeDecoder:
+    def __init__(self, data: bytes):
+        self.buf = bytes(data)
+        self.n = len(self.buf)
+        self.i = 0
+
+    def parse(self) -> Any:
+        if self.i >= self.n:
+            raise BencodeError("unexpected EOF")
+        token = self.buf[self.i : self.i + 1]
+        if token == b"i":
+            return self._parse_int()
+        if token == b"l":
+            return self._parse_list()
+        if token == b"d":
+            return self._parse_dict()
+        if token.isdigit():
+            return self._parse_bytes()
+        raise BencodeError(f"invalid token at {self.i}: {token!r}")
+
+    def _parse_int(self) -> int:
+        self.i += 1
+        end = self.buf.find(b"e", self.i)
+        if end < 0:
+            raise BencodeError("unterminated int")
+        raw = self.buf[self.i : end]
+        self.i = end + 1
+        try:
+            return int(raw)
+        except Exception as e:
+            raise BencodeError(f"invalid int: {raw!r}") from e
+
+    def _parse_list(self) -> list[Any]:
+        self.i += 1
+        out = []
+        while not self._consume_end_marker():
+            out.append(self.parse())
+        return out
+
+    def _parse_dict(self) -> dict[Any, Any]:
+        self.i += 1
+        out = {}
+        while not self._consume_end_marker():
+            key = self.parse()
+            out[key] = self.parse()
+        return out
+
+    def _consume_end_marker(self) -> bool:
+        if self.i >= self.n:
+            raise BencodeError("unterminated list/dict")
+        if self.buf[self.i : self.i + 1] != b"e":
+            return False
+        self.i += 1
+        return True
+
+    def _parse_bytes(self) -> bytes:
+        colon = self.buf.find(b":", self.i)
+        if colon < 0:
+            raise BencodeError("invalid string length")
+        try:
+            length = int(self.buf[self.i : colon])
+        except Exception as e:
+            raise BencodeError("invalid string length") from e
+        self.i = colon + 1
+        if self.i + length > self.n:
+            raise BencodeError("truncated string")
+        value = self.buf[self.i : self.i + length]
+        self.i += length
+        return value
+
+
 def bdecode(data: bytes) -> Any:
     """Decode bencoded bytes."""
-
     if not isinstance(data, (bytes, bytearray)):
         raise BencodeError("bdecode expects bytes")
-
-    buf = bytes(data)
-    n = len(buf)
-    i = 0
-
-    def parse() -> Any:
-        nonlocal i
-        if i >= n:
-            raise BencodeError("unexpected EOF")
-
-        c = buf[i : i + 1]
-
-        # integer: i<num>e
-        if c == b"i":
-            i += 1
-            end = buf.find(b"e", i)
-            if end < 0:
-                raise BencodeError("unterminated int")
-            raw = buf[i:end]
-            i = end + 1
-            try:
-                return int(raw)
-            except Exception as e:
-                raise BencodeError(f"invalid int: {raw!r}") from e
-
-        # list: l...e
-        if c == b"l":
-            i += 1
-            out = []
-            while True:
-                if i >= n:
-                    raise BencodeError("unterminated list")
-                if buf[i : i + 1] == b"e":
-                    i += 1
-                    return out
-                out.append(parse())
-
-        # dict: d...e
-        if c == b"d":
-            i += 1
-            out = {}
-            while True:
-                if i >= n:
-                    raise BencodeError("unterminated dict")
-                if buf[i : i + 1] == b"e":
-                    i += 1
-                    return out
-                k = parse()
-                v = parse()
-                out[k] = v
-
-        # byte string: <len>:<bytes>
-        if c.isdigit():
-            colon = buf.find(b":", i)
-            if colon < 0:
-                raise BencodeError("invalid string length")
-            try:
-                ln = int(buf[i:colon])
-            except Exception as e:
-                raise BencodeError("invalid string length") from e
-            i = colon + 1
-            if i + ln > n:
-                raise BencodeError("truncated string")
-            s = buf[i : i + ln]
-            i += ln
-            return s
-
-        raise BencodeError(f"invalid token at {i}: {c!r}")
-
-    val = parse()
-    return val
+    return _BencodeDecoder(bytes(data)).parse()
 
 
 def bencode(x: Any) -> bytes:
