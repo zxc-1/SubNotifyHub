@@ -315,3 +315,7 @@ def test_notifier_metadata_av_nfo_path_passes_strict_modularity_gate() -> None:
 
 def test_notifier_metadata_mediainfo_path_passes_strict_modularity_gate() -> None:
     assert check_modularity.main(["--paths", "notifier/metadata/mediainfo.py"]) == 0
+
+
+def test_notifier_metadata_tmdb_client_path_passes_strict_modularity_gate() -> None:
+    assert check_modularity.main(["--paths", "notifier/metadata/tmdb_client.py"]) == 0
