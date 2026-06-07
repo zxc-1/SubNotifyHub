@@ -363,3 +363,7 @@ def test_services_pages_dashboard_watch_loader_path_passes_strict_modularity_gat
 
 def test_services_pages_usecases_path_passes_strict_modularity_gate() -> None:
     assert check_modularity.main(["--paths", "services/pages/usecases.py"]) == 0
+
+
+def test_services_dashboard_usecases_path_passes_strict_modularity_gate() -> None:
+    assert check_modularity.main(["--paths", "services/dashboard/usecases.py"]) == 0
