@@ -77,10 +77,7 @@ _RETIRED_DOC_CONTRACT_TESTS: dict[str, set[str] | None] = {
     "tests/contract/test_parser_phase_b_gate_ledger_contract.py": None,
     "tests/contract/test_r4_runtime_settings_scope_contract.py": None,
     "tests/contract/test_tg_entry_chain_r1_scope_contract.py": None,
-    "tests/contract/test_backend_fail_open_risk_register.py": {
-        "test_fail_open_risk_register_exists_and_lists_required_categories",
-        "test_fail_open_risk_register_covers_backend_hardening_risks",
-    },
+    "tests/contract/test_backend_fail_open_risk_register.py": None,
     "tests/contract/test_engineering_guardrails_rollout_contract.py": {
         "test_engineering_docs_publish_the_current_guardrail_vocabulary",
         "test_engineering_docs_publish_accumulated_truth_source_surface_rule",
@@ -100,19 +97,14 @@ _RETIRED_DOC_CONTRACT_TESTS: dict[str, set[str] | None] = {
         "test_exception_handling_doc_locks_key_runtime_path_policy_mapping",
         "test_exception_handling_doc_marks_no_new_bare_except_exception_paths",
     },
-    "tests/contract/test_governance_guardrails_contract.py": {
-        "test_governance_ledger_exists_and_defines_required_rules",
-        "test_governance_ledger_declares_strict_hotspot_registry_ownership",
-        "test_ci_strategy_points_strict_hotspot_docs_to_shared_registry",
-        "test_real_heat_hotspots_are_synced_across_guardrail_surfaces",
-        "test_exception_doc_explains_git_baseline_anomaly_fallback",
-        "test_ci_strategy_declares_single_active_layering_truth_source",
-    },
+    "tests/contract/test_governance_guardrails_contract.py": None,
     "tests/contract/test_guardrail_truth_source_rollout_contract.py": {
+        "test_guardrail_manifest_lists_contract_guardrail_bundle",
         "test_guardrail_docs_point_to_registry_and_precedence_instead_of_copying_config",
     },
     "tests/contract/test_hotspot_guardrails_phase2_contract.py": {
         "test_phase2_hotspots_are_locked_in_shared_registry_and_docs_explain_ownership",
+        "test_ci_contract_step_mentions_phase2_guardrails",
         "test_docs_record_guardrails_20_expansion",
         "test_docs_lock_current_layering_gate_and_broad_exception_contract",
     },
@@ -144,12 +136,21 @@ _RETIRED_DOC_CONTRACT_TESTS: dict[str, set[str] | None] = {
     },
 }
 
+_RETIRED_DOC_CONTRACT_TRUTH_PATHS = (
+    "docs/CI_LAYERED_STRATEGY.md",
+    "docs/EXCEPTION_HANDLING.md",
+    "docs/GOVERNANCE_LEDGER.md",
+    "docs/compatibility-debt-ledger.md",
+    "docs/superpowers/plans/2026-04-06-hotspot-governance-rollout.md",
+    "docs/superpowers/specs/2026-04-30-backend-fail-open-risk-register.md",
+)
+
 
 def _docs_contracts_are_retired() -> bool:
     git_dir = ROOT / ".git"
     if git_dir.exists():
         result = subprocess.run(
-            ["git", "ls-files", "docs"],
+            ["git", "ls-files", "--", *_RETIRED_DOC_CONTRACT_TRUTH_PATHS],
             cwd=ROOT,
             check=False,
             capture_output=True,
@@ -159,7 +160,8 @@ def _docs_contracts_are_retired() -> bool:
             return not result.stdout.strip()
 
     gitignore = ROOT / ".gitignore"
-    return "docs/" in gitignore.read_text(encoding="utf-8") if gitignore.exists() else False
+    docs_ignored = "docs/" in gitignore.read_text(encoding="utf-8") if gitignore.exists() else False
+    return docs_ignored and not any((ROOT / path).exists() for path in _RETIRED_DOC_CONTRACT_TRUTH_PATHS)
 
 
 def pytest_collection_modifyitems(config, items):  # type: ignore[override]
