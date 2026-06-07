@@ -92,6 +92,78 @@ class SyncConnectionPool:
             biz.detail(f"连接健康检查失败：{e}")
             return False
 
+    def _close_quietly(self, conn: sqlite3.Connection) -> None:
+        try:
+            conn.close()
+        except (RuntimeError, ValueError, OSError):
+            pass
+
+    def _pooled_connection_is_usable(self, conn: sqlite3.Connection, created_at: float) -> bool:
+        if time.time() - created_at > self._config.max_idle_time:
+            biz.detail("连接已过期，关闭并丢弃")
+            self._close_quietly(conn)
+            return False
+        if not self._is_healthy(conn):
+            biz.detail("连接健康检查失败，关闭并丢弃")
+            self._close_quietly(conn)
+            return False
+        return True
+
+    def _mark_pooled_connection_acquired(self, conn: sqlite3.Connection) -> None:
+        with self._lock:
+            self._active_count += 1
+            self._total_reused += 1
+            self._in_use.add(id(conn))
+
+    def _take_usable_pooled_connection_nowait(self) -> Optional[sqlite3.Connection]:
+        while True:
+            try:
+                conn, created_at = self._pool.get_nowait()
+            except Empty:
+                return None
+            if self._pooled_connection_is_usable(conn, created_at):
+                self._mark_pooled_connection_acquired(conn)
+                return conn
+
+    def _take_usable_pooled_connection_wait(self, wait_time: float) -> Optional[sqlite3.Connection]:
+        try:
+            conn, created_at = self._pool.get(timeout=wait_time)
+        except Empty:
+            return None
+        if not self._pooled_connection_is_usable(conn, created_at):
+            return None
+        self._mark_pooled_connection_acquired(conn)
+        return conn
+
+    def _reserve_new_connection_slot(self) -> bool:
+        with self._lock:
+            if self._active_count >= self._config.max_size:
+                return False
+            self._active_count += 1
+            return True
+
+    def _create_reserved_connection(self) -> sqlite3.Connection:
+        try:
+            conn = self._create_connection()
+            with self._lock:
+                self._in_use.add(id(conn))
+            return conn
+        except Exception:
+            with self._lock:
+                self._active_count -= 1
+            raise
+
+    def _raise_pool_timeout(self, wait_timeout: float) -> None:
+        biz.warn(
+            f"同步连接池已耗尽且等待超时：当前活跃 {self._active_count}/{self._config.max_size}，等待 {wait_timeout} 秒后仍无可用连接。"
+            "建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
+            active=self._active_count,
+            max_size=self._config.max_size,
+            db_path=self._db_path,
+            timeout=wait_timeout,
+        )
+        raise DatabaseError(f"Pool exhausted: {self._active_count}/{self._config.max_size} (timeout={wait_timeout}s)")
+
     def acquire(self, timeout: Optional[float] = None) -> sqlite3.Connection:
         """
         获取连接
@@ -110,93 +182,19 @@ class SyncConnectionPool:
 
         wait_timeout = timeout if timeout is not None else self._config.connection_timeout
         deadline = time.time() + wait_timeout
-
         while True:
-            # 尝试从池中获取
-            while True:
-                try:
-                    conn, created_at = self._pool.get_nowait()
-                    # 检查是否过期
-                    if time.time() - created_at > self._config.max_idle_time:
-                        biz.detail("连接已过期，关闭并丢弃")
-                        try:
-                            conn.close()
-                        except (RuntimeError, ValueError, OSError):
-                            pass
-                        continue
-                    # 健康检查
-                    if not self._is_healthy(conn):
-                        biz.detail("连接健康检查失败，关闭并丢弃")
-                        try:
-                            conn.close()
-                        except (RuntimeError, ValueError, OSError):
-                            pass
-                        continue
-                    with self._lock:
-                        self._active_count += 1
-                        self._total_reused += 1
-                        self._in_use.add(id(conn))
-                    return conn
-                except Empty:
-                    break
+            conn = self._take_usable_pooled_connection_nowait()
+            if conn is not None:
+                return conn
+            if self._reserve_new_connection_slot():
+                return self._create_reserved_connection()
 
-            # 尝试创建新连接
-            can_create = False
-            with self._lock:
-                if self._active_count < self._config.max_size:
-                    # 预留位置
-                    self._active_count += 1
-                    can_create = True
-
-            if can_create:
-                try:
-                    conn = self._create_connection()
-                    with self._lock:
-                        self._in_use.add(id(conn))
-                    return conn
-                except Exception:
-                    with self._lock:
-                        self._active_count -= 1
-                    raise
-
-            # 池已满，检查是否超时
             remaining = deadline - time.time()
             if remaining <= 0:
-                biz.warn(
-                    f"同步连接池已耗尽且等待超时：当前活跃 {self._active_count}/{self._config.max_size}，等待 {wait_timeout} 秒后仍无可用连接。"
-                    "建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
-                    active=self._active_count,
-                    max_size=self._config.max_size,
-                    db_path=self._db_path,
-                    timeout=wait_timeout,
-                )
-                raise DatabaseError(f"Pool exhausted: {self._active_count}/{self._config.max_size} (timeout={wait_timeout}s)")
-
-            # 等待连接释放（最多等待 0.1 秒或剩余时间）
-            wait_time = min(0.1, remaining)
-            try:
-                conn, created_at = self._pool.get(timeout=wait_time)
-                # 检查连接有效性
-                if time.time() - created_at > self._config.max_idle_time:
-                    try:
-                        conn.close()
-                    except (RuntimeError, ValueError, OSError):
-                        pass
-                    continue
-                if not self._is_healthy(conn):
-                    try:
-                        conn.close()
-                    except (RuntimeError, ValueError, OSError):
-                        pass
-                    continue
-                with self._lock:
-                    self._active_count += 1
-                    self._total_reused += 1
-                    self._in_use.add(id(conn))
+                self._raise_pool_timeout(wait_timeout)
+            conn = self._take_usable_pooled_connection_wait(min(0.1, remaining))
+            if conn is not None:
                 return conn
-            except Empty:
-                # 继续循环等待
-                continue
 
     def release(self, conn: sqlite3.Connection, *, discard: bool = False) -> None:
         """
