@@ -29,7 +29,7 @@ p115client==0.0.8.3.3
 
 # Release name parser (optional but recommended for robust TMDB matching)
 guessit==3.8.0
-opencc-python-reimplemented>=0.1.7
+opencc-python-reimplemented==0.1.7
 
 # SSE (Server-Sent Events) for real-time progress updates
 sse-starlette==2.1.3

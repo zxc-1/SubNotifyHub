@@ -7,8 +7,8 @@ FROM python:${PYTHON_VERSION}-slim AS builder
 WORKDIR /build
 
 # 安装 pip 依赖到独立目录
-COPY requirements/requirements.txt requirements.txt
-RUN pip install --no-cache-dir --target=/build/deps -r requirements.txt
+COPY requirements/requirements.lock requirements.lock
+RUN pip install --no-cache-dir --target=/build/deps -r requirements.lock
 
 # ============================================
 # Stage 2: Runtime Lite - 最小运行环境（不含浏览器）

@@ -17,7 +17,9 @@ services:
       TZ: Asia/Shanghai
       CRAWLER_DB_PATH: "/data/crawler/crawler.db"
     volumes:
-      - /home/MediaHelp/strm:/media
+      # Set MEDIA_DIR=/path/to/media on new hosts; the default preserves the
+      # historical deployment path for existing installs.
+      - ${MEDIA_DIR:-/home/MediaHelp/strm}:/media
       - subnotifyhub_data:/data
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://localhost:8000/readyz"]
