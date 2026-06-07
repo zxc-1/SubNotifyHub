@@ -91,7 +91,6 @@
     --toolbar-shadow: 0 14px 32px rgba(15, 23, 42, 0.10);
 }
 
-
 /* ===== dashboard/base.css ===== */
 /* base.css —— reset / page skeleton / cards / a11y */.legacy-page-dashboard *,
 .legacy-page-dashboard *::before,
@@ -126,12 +125,6 @@
     padding: 16px 0 48px;
 }.legacy-page-dashboard:not(.is-ready) .content.admin-dashboard-content {
     display: none;
-}.legacy-page-dashboard.is-ready .skeleton-root {
-    opacity: 0;
-    visibility: hidden;
-    max-height: 0;
-    overflow: hidden;
-    pointer-events: none;
 }body.modal-open {
     overflow: hidden;
 }.legacy-page-dashboard ::selection {
@@ -185,41 +178,7 @@
     max-width: 1400px;
     margin: 0 auto;
     padding: 0 24px;
-}.legacy-page-dashboard .skeleton-root {
-    position: relative;
-    z-index: var(--z-base);
-    max-width: 1400px;
-    margin: 0 auto;
-    padding: 0 24px;
-}.legacy-page-dashboard .skeleton-shell,
-.legacy-page-dashboard .skeleton-card {
-    background: var(--glass-bg-soft);
-    border: 1px solid var(--glass-border-soft);
-    border-radius: var(--radius-lg);
-    box-shadow: var(--shadow-sm);
-}.legacy-page-dashboard .skeleton-hero {
-    min-height: 280px;
-    margin-bottom: 24px;
-    padding: 28px;
-}.legacy-page-dashboard .skeleton-lines,
-.legacy-page-dashboard .skeleton-stats,
-.legacy-page-dashboard .skeleton-grid {
-    display: flex;
-    gap: 14px;
-}.legacy-page-dashboard .skeleton-lines {
-    flex-direction: column;
-    margin-bottom: 24px;
-}.legacy-page-dashboard .skeleton-stats {
-    flex-wrap: wrap;
-}.legacy-page-dashboard .skeleton-line,
-.legacy-page-dashboard .skeleton-pill,
-.legacy-page-dashboard .skeleton-block {
-    display: block;
-    background: linear-gradient(90deg, rgba(255,255,255,0.06), rgba(255,255,255,0.16), rgba(255,255,255,0.06));
-    background-size: 200% 100%;
-    border-radius: 999px;
-    animation: skeleton-shimmer 1.4s linear infinite;
-}.legacy-page-dashboard .skeleton-line-lg { width: min(420px, 72%); height: 28px; }.legacy-page-dashboard .skeleton-line-md { width: min(560px, 100%); height: 16px; }.legacy-page-dashboard .skeleton-line-sm { width: 120px; height: 14px; margin-bottom: 18px; }.legacy-page-dashboard .skeleton-pill { width: 120px; height: 84px; border-radius: 22px; }.legacy-page-dashboard .skeleton-block-chart { width: 100%; height: 260px; border-radius: 20px; }.legacy-page-dashboard .skeleton-block-poster { flex: 1 1 0; min-height: 180px; border-radius: 18px; }.legacy-page-dashboard .skeleton-block-side { width: 100%; min-height: 220px; border-radius: 20px; }@keyframes skeleton-shimmer {0% { background-position: 200% 0; }100% { background-position: -200% 0; }
+}@keyframes skeleton-shimmer {0% { background-position: 200% 0; }100% { background-position: -200% 0; }
 }.legacy-page-dashboard .hero,
 .legacy-page-dashboard .section,
 .legacy-page-dashboard .card,
@@ -322,19 +281,8 @@
     }
 }
 
-
 /* ===== dashboard/buttons.css ===== */
-/* buttons.css —— floating toolbar / icon-btn / sync pill */.legacy-page-dashboard .floating-toolbar {
-    position: sticky;
-    top: 16px;
-    z-index: var(--z-topbar);
-    display: flex;
-    align-items: center;
-    justify-content: flex-end;
-    gap: 12px;
-    padding: 0 24px;
-    margin: 0 auto 14px;
-}.legacy-page-dashboard .cmd-bar,
+/* buttons.css —— floating toolbar / icon-btn / sync pill */.legacy-page-dashboard .cmd-bar,
 .legacy-page-dashboard .sync-pill,
 .legacy-page-dashboard .frame-theme-toggle,
 .legacy-page-dashboard .icon-btn {
@@ -413,20 +361,6 @@
     background: transparent;
     box-shadow: none;
     animation: dash-spin 0.8s linear infinite;
-}.legacy-page-dashboard .frame-theme-toggle {
-    width: 42px;
-    height: 42px;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    border-radius: 999px;
-}.legacy-page-dashboard .frame-theme-toggle .icon,
-.legacy-page-dashboard .frame-theme-toggle .icon svg {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 18px;
-    height: 18px;
 }.legacy-page-dashboard .icon-btn {
     display: inline-flex;
     align-items: center;
@@ -448,8 +382,6 @@
 }.legacy-page-dashboard .icon-btn svg {
     width: 16px;
     height: 16px;
-}.legacy-page-dashboard .icon-btn.spin svg {
-    animation: dash-spin 0.8s linear infinite;
 }.legacy-page-dashboard .view-all {
     font-size: 14px;
     color: var(--accent);
@@ -457,7 +389,6 @@
     text-decoration: underline;
 }@keyframes dash-spin {from { transform: rotate(0deg); }to { transform: rotate(360deg); }
 }
-
 
 /* ===== dashboard/forms.css ===== */
 /* forms.css —— Dashboard Home 当前仅承载命令面板输入控件 */.legacy-page-dashboard .cmd-input-wrap input {
@@ -471,7 +402,6 @@
 }.legacy-page-dashboard .cmd-input-wrap input::placeholder {
     color: var(--text-faint);
 }
-
 
 /* ===== dashboard/hero.css ===== */
 /* hero.css —— hero stats / right panels */.legacy-page-dashboard .hero {
@@ -652,8 +582,6 @@
     background: linear-gradient(90deg, var(--accent), var(--accent2));
 }.legacy-page-dashboard .hot-row {
     font-size: 13px;
-}.legacy-page-dashboard .hot-row.empty {
-    color: var(--muted);
 }.legacy-page-dashboard .hot-num {
     width: 20px;
     height: 20px;
@@ -686,7 +614,6 @@
     background-clip: text;
     -webkit-text-fill-color: transparent;
 }
-
 
 /* ===== dashboard/services.css ===== */
 /* services.css —— 服务状态卡片 */.legacy-page-dashboard .service-posters {
@@ -749,12 +676,9 @@
     background: var(--state-warning);
 }.legacy-page-dashboard .service-poster.offline .service-poster-status::before {
     background: var(--state-error);
-}.legacy-page-dashboard .service-poster.spin svg {
-    animation: service-spin 1s linear infinite;
 }@keyframes service-pulse {0%, 100% { opacity: 1; transform: scale(1); }50% { opacity: 0.5; transform: scale(1.2); }
 }@keyframes service-spin {to { transform: rotate(360deg); }
 }
-
 
 /* ===== dashboard/charts.css ===== */
 /* charts.css —— 入库趋势 + 饼图 */.legacy-page-dashboard .chart-wrapper {
@@ -812,7 +736,6 @@
     flex: 0 0 auto;
     border-radius: 50%;
 }
-
 
 /* ===== dashboard/posters.css ===== */
 /* posters.css —— 海报墙 + 最近入库 */.legacy-page-dashboard .hero-overlay {
@@ -886,10 +809,6 @@
 }.legacy-page-dashboard .adult-badge {
     background: rgba(239, 68, 68, 0.18);
     color: #fda4af;
-}:root[data-theme="light"] .legacy-page-dashboard .poster-wall {
-    opacity: 0.62;
-    background: transparent;
-    filter: brightness(0.85) contrast(1.05) saturate(1.05);
 }:root[data-theme="light"] .legacy-page-dashboard .hero-overlay {
     /* 亮层已统一到全局 GlobalBackground 的 .gb-overlay，主页不再叠加专属亮层（避免双层过亮） */
     background: transparent;
@@ -900,7 +819,6 @@
     background: rgba(239, 68, 68, 0.12);
     color: #be123c;
 }
-
 
 /* ===== dashboard/modals.css ===== */
 /* modals.css —— toast / command palette */.legacy-page-dashboard .toast-stack {
@@ -964,8 +882,6 @@
     gap: 12px;
     padding: 18px 20px;
     border-bottom: 1px solid var(--border);
-}.legacy-page-dashboard .cmd-search-icon {
-    font-size: 18px;
 }.legacy-page-dashboard .cmd-list {
     max-height: min(48vh, 420px);
     overflow: auto;
@@ -988,27 +904,6 @@
 }.legacy-page-dashboard .cmd-item.is-active,
 .legacy-page-dashboard .cmd-item:hover {
     background: var(--panel-muted-bg);
-}.legacy-page-dashboard .cmd-icon,
-.legacy-page-dashboard .cmd-icon svg {
-    width: 18px;
-    height: 18px;
-    flex: 0 0 auto;
-    color: var(--accent);
-}.legacy-page-dashboard .cmd-label {
-    flex: 1;
-    min-width: 0;
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-    font-size: 14px;
-}.legacy-page-dashboard .cmd-label small {
-    color: var(--text-faint);
-    font-size: 12px;
-}.legacy-page-dashboard .cmd-shortcut {
-    display: inline-flex;
-    align-items: center;
-    gap: 4px;
-    margin-left: auto;
 }.legacy-page-dashboard .cmd-footer {
     display: flex;
     align-items: center;
@@ -1039,7 +934,6 @@
     }
 }
 
-
 /* ===== dashboard/responsive.css ===== */
 /* responsive.css —— dashboard home iframe only */@media (max-width: 1200px) {.legacy-page-dashboard .hero-content {
         align-items: stretch;
@@ -1051,8 +945,6 @@
     }.legacy-page-dashboard .hero-right-panel {
         flex: 1 1 0;
         width: auto;
-    }.legacy-page-dashboard .poster-wall {
-        grid-template-columns: repeat(4, minmax(0, 1fr));
     }
 }@media (max-width: 900px) {.legacy-page-dashboard .flex-grid {
         flex-direction: column;
@@ -1065,11 +957,7 @@
     }.legacy-page-dashboard .hero-left h1 {
         white-space: normal;
     }
-}@media (max-width: 768px) {.legacy-page-dashboard .floating-toolbar {
-        top: 10px;
-        padding: 0 12px;
-        gap: 8px;
-    }.legacy-page-dashboard .cmd-bar-text,
+}@media (max-width: 768px) {.legacy-page-dashboard .cmd-bar-text,
 .legacy-page-dashboard .sync-text {
         display: none;
     }body.dashboard-home-frame {
@@ -1096,8 +984,6 @@
     }.legacy-page-dashboard .poster-grid {
         grid-template-columns: repeat(2, minmax(0, 1fr));
         gap: 12px;
-    }.legacy-page-dashboard .poster-wall {
-        grid-template-columns: repeat(3, minmax(0, 1fr));
     }.legacy-page-dashboard .service-posters {
         grid-template-columns: repeat(3, minmax(0, 1fr));
     }.legacy-page-dashboard .pie-chart-wrap {
@@ -1113,9 +999,6 @@
     }.legacy-page-dashboard .service-posters,
 .legacy-page-dashboard .poster-grid {
         grid-template-columns: 1fr;
-    }.legacy-page-dashboard .poster-wall {
-        grid-template-columns: repeat(2, minmax(0, 1fr));
-        transform: rotate(-3deg) scale(1.15) translateY(-4%);
     }.legacy-page-dashboard .toast-stack {
         left: 12px;
         right: 12px;
