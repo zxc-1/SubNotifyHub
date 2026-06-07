@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from importlib import import_module
 from types import ModuleType
@@ -180,7 +181,7 @@ async def _cancel_hdhive_heartbeat(hb_task: asyncio.Task[Any], hb_stop: asyncio.
 async def _unlock_or_prepare_hdhive_resource(
     *,
     pm: TgProgressMessage,
-    service: ModuleType,
+    unlock_resource: Callable[[str, str], Any],
     st: StageTimer,
     slug: str,
     pan_type: str,
@@ -192,14 +193,15 @@ async def _unlock_or_prepare_hdhive_resource(
 
     t1 = time.perf_counter()
     await pm.step(2, 4, "正在解锁资源（可能需要扣点/网络请求）")
-    result = await asyncio.to_thread(service.unlock_resource, slug, pan_type)
+    result = await asyncio.to_thread(unlock_resource, slug, pan_type)
     st.mark("hdhive_unlock", t1)
     return result if isinstance(result, dict) else {}
 
 
 async def _fetch_hdhive_resource_url(
     *,
-    service: ModuleType,
+    get_resource_url: Callable[[str, str], Any],
+    build_full_url: Callable[[Any], str],
     st: StageTimer,
     slug: str,
     pan_type: str,
@@ -208,9 +210,9 @@ async def _fetch_hdhive_resource_url(
     t2 = time.perf_counter()
     current: Any = result if isinstance(result, dict) else {}
     if not current.get("url") and not current.get("full_url"):
-        current = await asyncio.to_thread(service.get_resource_url, slug, pan_type)
+        current = await asyncio.to_thread(get_resource_url, slug, pan_type)
     st.mark("hdhive_get_url", t2)
-    return service.build_full_url(current)
+    return build_full_url(current)
 
 
 def _extract_hdhive_share_hints(media_info: dict, res_info: dict) -> tuple[str | None, str | None, int | None]:
@@ -288,12 +290,13 @@ async def _render_hdhive_fetch_result(
     url: str,
     res_info: dict,
     media_info: dict,
-    service: ModuleType,
-    views: ModuleType,
+    is_115_url: Callable[[str], bool],
+    build_115_auto_message: Callable[[str, dict], str],
+    build_result_message: Callable[[str, str, str, dict], tuple[str, Any]],
     hb_task: asyncio.Task[Any],
     hb_stop: asyncio.Event,
 ) -> bool:
-    if service.is_115_url(url):
+    if is_115_url(url):
         await _handle_115_fetch_result(
             pm=pm,
             chat_id=chat_id,
@@ -304,13 +307,13 @@ async def _render_hdhive_fetch_result(
             url=url,
             res_info=res_info,
             media_info=media_info,
-            views=views,
+            build_115_auto_message=build_115_auto_message,
             hb_task=hb_task,
             hb_stop=hb_stop,
         )
         return True
 
-    text, kb = views.build_result_message(tok, url, pan_type, res_info)
+    text, kb = build_result_message(tok, url, pan_type, res_info)
     await pm.set_with_kb(text, kb)
     return False
 
@@ -350,14 +353,15 @@ async def _hdhive_fetch_job(
         await pm.step(1, 4, "已收到请求，开始后台获取资源链接", ok=True)
         result = await _unlock_or_prepare_hdhive_resource(
             pm=pm,
-            service=service,
+            unlock_resource=service.unlock_resource,
             st=st,
             slug=slug,
             pan_type=pan_type,
             do_unlock=do_unlock,
         )
         url = await _fetch_hdhive_resource_url(
-            service=service,
+            get_resource_url=service.get_resource_url,
+            build_full_url=service.build_full_url,
             st=st,
             slug=slug,
             pan_type=pan_type,
@@ -375,8 +379,9 @@ async def _hdhive_fetch_job(
             url=url,
             res_info=res_info,
             media_info=media_info,
-            service=service,
-            views=views,
+            is_115_url=service.is_115_url,
+            build_115_auto_message=views.build_115_auto_message,
+            build_result_message=views.build_result_message,
             hb_task=hb_task,
             hb_stop=hb_stop,
         )
@@ -413,19 +418,29 @@ async def _hdhive_fetch_job(
         await _cancel_hdhive_heartbeat(hb_task, hb_stop)
 
 
-async def _handle_hdhive_back(ctx: _HdhiveCallbackContext, group_data: dict, media_info: dict) -> None:
-    text, kb = _views_module().build_main_menu(ctx.tok, group_data, media_info)
+async def _handle_hdhive_back(
+    ctx: _HdhiveCallbackContext,
+    group_data: dict,
+    media_info: dict,
+    build_main_menu: Callable[[str, dict, dict], tuple[str, Any]],
+) -> None:
+    text, kb = build_main_menu(ctx.tok, group_data, media_info)
     await tg_edit_message_kb(ctx.chat_id, ctx.message_id, text, reply_markup=kb)
 
 
-async def _handle_hdhive_pan(ctx: _HdhiveCallbackContext, group_data: dict, media_info: dict) -> None:
+async def _handle_hdhive_pan(
+    ctx: _HdhiveCallbackContext,
+    group_data: dict,
+    media_info: dict,
+    build_pan_menu: Callable[[str, str, list, dict], tuple[str, Any]],
+) -> None:
     pan_type = ctx.parts[2] if len(ctx.parts) >= 3 else ""
     resources = group_data.get(pan_type, [])
     if not resources:
         await tg_answer_callback(ctx.cbid, "该网盘下没有资源")
         return
 
-    text, kb = _views_module().build_pan_menu(ctx.tok, pan_type, resources, media_info)
+    text, kb = build_pan_menu(ctx.tok, pan_type, resources, media_info)
     await tg_edit_message_kb(ctx.chat_id, ctx.message_id, text, reply_markup=kb)
 
 
@@ -485,7 +500,12 @@ async def _spawn_hdhive_fetch(
     )
 
 
-async def _handle_hdhive_res(ctx: _HdhiveCallbackContext, group_data: dict, media_info: dict) -> None:
+async def _handle_hdhive_res(
+    ctx: _HdhiveCallbackContext,
+    group_data: dict,
+    media_info: dict,
+    build_unlock_confirm: Callable[[str, dict, str], tuple[str, Any]],
+) -> None:
     pan_type, res = _resource_by_callback_index(ctx, group_data)
     if res is None:
         await tg_answer_callback(ctx.cbid, "资源不存在")
@@ -494,7 +514,7 @@ async def _handle_hdhive_res(ctx: _HdhiveCallbackContext, group_data: dict, medi
     points = res.get("unlock_points")
     is_free = points is None or points == 0 or res.get("is_unlocked", False)
     if not is_free:
-        text, kb = _views_module().build_unlock_confirm(ctx.tok, res, pan_type)
+        text, kb = build_unlock_confirm(ctx.tok, res, pan_type)
         await tg_edit_message_kb(ctx.chat_id, ctx.message_id, text, reply_markup=kb)
         return
 
@@ -538,13 +558,21 @@ async def _handle_hdhive_unlock(ctx: _HdhiveCallbackContext, group_data: dict, m
     )
 
 
-async def _dispatch_hdhive_action(ctx: _HdhiveCallbackContext, group_data: dict, media_info: dict) -> None:
+async def _dispatch_hdhive_action(
+    ctx: _HdhiveCallbackContext,
+    group_data: dict,
+    media_info: dict,
+    *,
+    build_main_menu: Callable[[str, dict, dict], tuple[str, Any]],
+    build_pan_menu: Callable[[str, str, list, dict], tuple[str, Any]],
+    build_unlock_confirm: Callable[[str, dict, str], tuple[str, Any]],
+) -> None:
     if ctx.action == "back":
-        await _handle_hdhive_back(ctx, group_data, media_info)
+        await _handle_hdhive_back(ctx, group_data, media_info, build_main_menu)
     elif ctx.action == "pan":
-        await _handle_hdhive_pan(ctx, group_data, media_info)
+        await _handle_hdhive_pan(ctx, group_data, media_info, build_pan_menu)
     elif ctx.action == "res":
-        await _handle_hdhive_res(ctx, group_data, media_info)
+        await _handle_hdhive_res(ctx, group_data, media_info, build_unlock_confirm)
     elif ctx.action == "unlock":
         await _handle_hdhive_unlock(ctx, group_data, media_info)
     else:
@@ -562,5 +590,13 @@ async def process_hdhive_callback(cb: Dict[str, Any]) -> None:
     if not item:
         return
 
+    views = _views_module()
     meta = item.data
-    await _dispatch_hdhive_action(ctx, meta.get("group_data", {}), meta.get("media_info", {}))
+    await _dispatch_hdhive_action(
+        ctx,
+        meta.get("group_data", {}),
+        meta.get("media_info", {}),
+        build_main_menu=views.build_main_menu,
+        build_pan_menu=views.build_pan_menu,
+        build_unlock_confirm=views.build_unlock_confirm,
+    )

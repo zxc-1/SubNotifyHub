@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import uuid
+from collections.abc import Callable
 from importlib import import_module
 from types import ModuleType
 
@@ -55,9 +56,9 @@ async def _ensure_hdhive_progress_message(chat_id: int, edit_message_id: int | N
     return await tg_send_message_ret(chat_id, "⏳ 正在解析资源...")
 
 
-async def _fetch_hdhive_page(service: ModuleType, *, url: str, user_id: int) -> tuple[dict, dict] | Exception:
+async def _fetch_hdhive_page(fetch_main_page: Callable[[str], tuple[dict, dict]], *, url: str, user_id: int) -> tuple[dict, dict] | Exception:
     try:
-        return await asyncio.to_thread(service.fetch_main_page, url)
+        return await asyncio.to_thread(fetch_main_page, url)
     except Exception as e:
         biz.fail(
             "❌ 解析 HDHive 页面失败：请求或解析页面时发生异常，无法继续处理该链接。建议检查网络、登录状态或稍后重试。",
@@ -101,7 +102,7 @@ def _create_hdhive_session(
 
 
 async def _render_hdhive_main_menu(
-    views: ModuleType,
+    build_main_menu: Callable[[str, dict, dict], tuple[str, object]],
     *,
     chat_id: int,
     mid: int,
@@ -109,7 +110,7 @@ async def _render_hdhive_main_menu(
     group_data: dict,
     media_info: dict,
 ) -> None:
-    text, kb = views.build_main_menu(token, group_data, media_info)
+    text, kb = build_main_menu(token, group_data, media_info)
     if mid:
         await tg_edit_message_kb(chat_id, mid, text, reply_markup=kb)
     else:
@@ -132,7 +133,7 @@ async def handle_hdhive_link(
 
     biz.info("ℹ️ 收到 HDHive 链接：开始请求页面并解析资源信息。无需操作。", 用户=user_id, 地址=url)
     mid = await _ensure_hdhive_progress_message(chat_id, edit_message_id)
-    fetched = await _fetch_hdhive_page(service, url=url, user_id=user_id)
+    fetched = await _fetch_hdhive_page(service.fetch_main_page, url=url, user_id=user_id)
     if isinstance(fetched, Exception):
         await tg_edit_message_kb(chat_id, mid, f"❌ 解析失败: {fetched}", reply_markup=None)
         return
@@ -140,4 +141,4 @@ async def handle_hdhive_link(
     if not await _validate_hdhive_resources(chat_id=chat_id, mid=mid, group_data=group_data):
         return
     token = _create_hdhive_session(chat_id=chat_id, user_id=user_id, mid=mid, group_data=group_data, media_info=media_info)
-    await _render_hdhive_main_menu(views, chat_id=chat_id, mid=mid, token=token, group_data=group_data, media_info=media_info)
+    await _render_hdhive_main_menu(views.build_main_menu, chat_id=chat_id, mid=mid, token=token, group_data=group_data, media_info=media_info)
