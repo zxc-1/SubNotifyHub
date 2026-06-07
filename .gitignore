@@ -9,9 +9,11 @@ Thumbs.db
 
 # Local runtime data and design notes
 data/
+.localdev/
 docs/*
-!docs/superpowers/
-!docs/superpowers/**
+
+# Local task override; stable rules belong in AGENTS.md
+AGENTS.override.md
 
 # Python
 .venv/
