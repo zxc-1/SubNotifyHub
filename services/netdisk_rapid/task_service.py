@@ -167,7 +167,10 @@ class NetdiskRapidTaskService:
             raise NetdiskRapidError("TASK_ALREADY_RUNNING", "task is already running")
         if record.status not in _RETRYABLE:
             raise NetdiskRapidError("TASK_RETRY_NOT_ALLOWED", f"task status is not retryable: {record.status.value}")
-        updated = await self.store.update_task(task_id, TransferTaskPatch(status=TaskStatus.PENDING, increment_run_no=True))
+        updated = await self.store.update_task(
+            task_id,
+            TransferTaskPatch(status=TaskStatus.PENDING, error_code=None, error_message=None, increment_run_no=True),
+        )
         await self.store.append_attempt(task_id, TransferAttemptRecord(TransferMode.REJECT, phase="retry", run_no=updated.run_no))
         self._clear_cancel(task_id)
         await self._enqueue(task_id)
@@ -213,7 +216,13 @@ class NetdiskRapidTaskService:
             await self._enqueue(item.task_id)
         updated = await self.store.update_batch(
             batch_id,
-            BatchTaskPatch(status=BatchStatus.PENDING, expansion_status=BatchExpansionStatus.PENDING, increment_run_no=True),
+            BatchTaskPatch(
+                status=BatchStatus.PENDING,
+                expansion_status=BatchExpansionStatus.PENDING,
+                error_code=None,
+                error_message=None,
+                increment_run_no=True,
+            ),
         )
         if self.batch_worker is not None and hasattr(self.batch_worker, "enqueue_batch"):
             await self.batch_worker.enqueue_batch(batch_id)
