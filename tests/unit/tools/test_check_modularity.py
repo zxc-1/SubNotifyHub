@@ -251,3 +251,7 @@ def test_crawler_scheduler_cron_path_passes_strict_modularity_gate() -> None:
 
 def test_crawler_utils_torrent_path_passes_strict_modularity_gate() -> None:
     assert check_modularity.main(["--paths", "crawler/utils/torrent.py"]) == 0
+
+
+def test_domain_share115_url_path_passes_strict_modularity_gate() -> None:
+    assert check_modularity.main(["--paths", "domain/share115/url.py"]) == 0
