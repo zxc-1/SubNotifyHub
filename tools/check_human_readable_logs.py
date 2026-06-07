@@ -17,6 +17,11 @@ from pathlib import Path
 
 RE_HUMANIZE = re.compile(r"\bhumanize_message\b|from\s+\.humanize\s+import|import\s+humanize")
 RE_DETAIL_EXCINFO_LINE = re.compile(r"\.detail\([^\n)]*\bexc_info\s*=\s*True", re.I)
+SKIP_PATH_PARTS = {"venv", ".venv", "site-packages", "__pycache__", ".git", ".worktrees"}
+
+
+def _should_skip_python_path(path: Path) -> bool:
+    return any(part in SKIP_PATH_PARTS for part in path.parts)
 
 
 def main() -> int:
@@ -28,7 +33,7 @@ def main() -> int:
         offenders.append(f"humanize module must be removed: {humanize_path}")
 
     for p in root.rglob("*.py"):
-        if any(part in ("venv", ".venv", "site-packages", "__pycache__", ".git") for part in p.parts):
+        if _should_skip_python_path(p):
             continue
 
         try:
