@@ -27,6 +27,8 @@ biz = get_biz_logger(__name__)
 _SCHEDULE_STATE_KEY = "schedule_state"
 _SCHEDULE_CONFIG_KEY = "schedule_config"
 _SCHEDULE_STATUS_KEY = "schedule_status"
+_SCHEDULE_SCAN_POLL_SECONDS = 2.0
+_TERMINAL_SCAN_STATUSES = {"completed", "failed", "cancelled"}
 
 
 def _scheduler_now() -> datetime:
@@ -204,16 +206,12 @@ class DedupScheduler:
         clean_callback: Optional[Callable[..., Any]] = None,
         notify_callback: Optional[Callable[..., Any]] = None,
     ) -> None:
-        """补注入运行时回调。
-
-        全局单例可能先被 API 以无回调模式创建，随后启动钩子才提供真实扫描回调。
-        仅补齐空位，避免后续无关调用覆盖已经注入的执行器。
-        """
-        if scan_callback is not None and self._scan_callback is None:
+        """Update runtime callbacks without replacing persisted scheduler state."""
+        if scan_callback is not None:
             self._scan_callback = scan_callback
-        if clean_callback is not None and self._clean_callback is None:
+        if clean_callback is not None:
             self._clean_callback = clean_callback
-        if notify_callback is not None and self._notify_callback is None:
+        if notify_callback is not None:
             self._notify_callback = notify_callback
 
     async def _load_from_store(self) -> None:
@@ -365,6 +363,9 @@ class DedupScheduler:
             return
 
         next_time = last_run + timedelta(hours=self._config.interval_hours)
+        if next_time <= now:
+            next_time = now + timedelta(minutes=1)
+
         self._status.next_run_time = next_time.isoformat()
 
     def _start_scheduler(self) -> None:
@@ -416,10 +417,6 @@ class DedupScheduler:
             return CronParser.matches(self._config.cron_expression, now)
 
         # 间隔模式
-        next_run = parse_iso_datetime_utc(self._status.next_run_time)
-        if next_run is not None and now < next_run:
-            return False
-
         if not self._status.last_run_time:
             return True
 
@@ -444,14 +441,13 @@ class DedupScheduler:
             # 执行扫描
             if self._scan_callback is None:
                 raise RuntimeError("dedup scheduler scan callback is not configured")
-
             task_id = await self._scan_callback(
                 target=self._config.scan_target,
                 incremental=self._config.use_incremental,
             )
             if not task_id:
-                raise RuntimeError("dedup scheduler scan callback returned empty task_id")
-            self._status.last_run_task_id = task_id
+                raise RuntimeError("dedup scheduler scan callback did not return a task_id")
+            self._status.last_run_task_id = str(task_id)
 
             # 如果启用自动清理
             if self._config.auto_clean:
@@ -459,7 +455,7 @@ class DedupScheduler:
                     raise RuntimeError("dedup scheduler clean callback is not configured")
                 biz.detail("🧹 执行自动清理")
                 await self._clean_callback(
-                    task_id=task_id,
+                    task_id=str(task_id),
                     mode=self._config.clean_mode,
                 )
 
@@ -519,7 +515,6 @@ class DedupScheduler:
         """启动调度器（如果已启用）"""
         await self._load_from_store()
         if self._config.enabled:
-            self._update_next_run_time()
             self._start_scheduler()
 
     async def stop(self) -> None:
@@ -561,6 +556,9 @@ def get_scheduler(
     内存模式, 不影响调度本身。
     """
     global _scheduler
+    effective_scan_callback = scan_callback or _default_scan_callback
+    effective_clean_callback = clean_callback or _default_clean_callback
+    effective_notify_callback = notify_callback or _default_notify_callback
     if _scheduler is None:
         try:
             from ..stores.config_store import get_config_store
@@ -570,9 +568,9 @@ def get_scheduler(
             # 回退到无持久化模式 (典型场景: 测试 / ConfigStore 初始化失败)
             config_store = None
         _scheduler = DedupScheduler(
-            scan_callback=scan_callback,
-            clean_callback=clean_callback,
-            notify_callback=notify_callback,
+            scan_callback=effective_scan_callback,
+            clean_callback=effective_clean_callback,
+            notify_callback=effective_notify_callback,
             config_store=config_store,
         )
     else:
@@ -582,6 +580,53 @@ def get_scheduler(
             notify_callback=notify_callback,
         )
     return _scheduler
+
+
+async def _default_scan_callback(*, target: str, incremental: bool) -> str:
+    """Start the real MediaScanner task and wait until it reaches a terminal state."""
+    from services.dedup.models.scan import ScanOptions
+    from services.dedup.services.scanner import get_media_scanner
+
+    scanner = get_media_scanner()
+    task_id = await scanner.start_scan(ScanOptions(target=target, incremental=incremental))
+    while True:
+        status = await scanner.get_task_status(task_id)
+        if status is None:
+            raise RuntimeError(f"scheduled scan task disappeared: {task_id}")
+        if status.status in _TERMINAL_SCAN_STATUSES:
+            if status.status == "completed":
+                return task_id
+            raise RuntimeError(f"scheduled scan {status.status}: {status.error_message or task_id}")
+        await asyncio.sleep(_SCHEDULE_SCAN_POLL_SECONDS)
+
+
+async def _default_clean_callback(*, task_id: str, mode: str) -> None:
+    """Clean non-recommended files from the just-completed scheduled scan."""
+    from services.dedup.services.batch_ops import get_batch_ops_service
+    from services.dedup.services.scanner import get_media_scanner
+
+    scanner = get_media_scanner()
+    groups = await scanner.get_duplicate_groups(task_id)
+    if groups is None:
+        raise RuntimeError(f"scheduled clean cannot find scan results: {task_id}")
+    result = await get_batch_ops_service().clean_all_non_recommended(groups, action=str(mode or "trash"), dry_run=False)
+    if result.failed_count > 0 and result.success_count == 0:
+        raise RuntimeError(f"scheduled clean failed for all selected files: {result.failed_count}")
+
+
+async def _default_notify_callback(*, task_id: str | None, result: str) -> None:
+    """Send the existing dedup notification for scheduled scan completion/failure."""
+    from services.dedup.services.notifier import get_dedup_notifier
+    from services.dedup.services.scanner import get_media_scanner
+
+    notifier = get_dedup_notifier()
+    scanner = get_media_scanner()
+    status = await scanner.get_task_status(task_id) if task_id else None
+    if status is not None and result == "success":
+        await notifier.notify_scan_complete(status)
+        return
+    message = status.error_message if status is not None and status.error_message else result
+    await notifier.notify_error("dedup.schedule", message)
 
 
 def reset_scheduler() -> None:

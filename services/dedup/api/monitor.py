@@ -32,7 +32,7 @@ from ._schemas import (
     MonitorLogBatchResponse,
     UpdateMonitorConfigResponse,
 )
-from .base import _error_response, _success_response, get_admin_user, log_fetch, logger
+from .base import _error_response, _json_object_or_error, _success_response, get_admin_user, log_fetch, logger
 
 router = APIRouter(tags=["monitor"])
 
@@ -67,7 +67,7 @@ async def update_monitor_config(
     """Update ingest monitor configuration."""
     log_fetch(logger, "更新入库监控配置")
 
-    body = await request.json()
+    body = await _json_object_or_error(request)
 
     from services.dedup import MonitorConfig, get_ingest_monitor
 
@@ -347,7 +347,7 @@ async def batch_process_monitor_logs(
     """
     log_fetch(logger, "批量处理监控记录")
 
-    body = await request.json()
+    body = await _json_object_or_error(request)
     log_ids = body.get("log_ids", [])
     action = body.get("action", "ignore")
 

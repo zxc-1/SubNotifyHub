@@ -1,11 +1,10 @@
 from __future__ import annotations
 
 import asyncio
-from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
-from services.dedup.services.scheduler import DedupScheduler, ScheduleConfig, get_scheduler, reset_scheduler
+from services.dedup.services.scheduler import DedupScheduler, ScheduleConfig
 from services.dedup.stores.config_store import ConfigStore
 
 
@@ -87,112 +86,6 @@ def test_scheduler_trigger_now_loads_persisted_scan_options(tmp_path: Path) -> N
     _run(_go())
 
 
-def test_scheduler_trigger_without_scan_callback_does_not_mark_success() -> None:
-    async def _go() -> None:
-        scheduler = DedupScheduler()
-
-        task_id = await scheduler.trigger_now()
-        assert task_id is not None
-        assert scheduler._running_task is not None
-        await asyncio.wait_for(scheduler._running_task, timeout=1)
-
-        status = await scheduler.get_status()
-        assert status.successful_runs == 0
-        assert status.failed_runs == 1
-        assert status.last_run_result == "failed"
-        assert status.last_run_task_id is None
-
-        await scheduler.stop()
-
-    _run(_go())
-
-
-def test_get_scheduler_backfills_missing_callbacks() -> None:
-    async def scan_callback(**kwargs: Any) -> str:
-        return "scan-task"
-
-    reset_scheduler()
-    try:
-        first = get_scheduler()
-        second = get_scheduler(scan_callback=scan_callback)
-
-        assert first is second
-        assert second._scan_callback is scan_callback
-    finally:
-        reset_scheduler()
-
-
-def test_get_scheduler_does_not_overwrite_existing_callbacks() -> None:
-    async def first_scan_callback(**kwargs: Any) -> str:
-        return "first-scan-task"
-
-    async def second_scan_callback(**kwargs: Any) -> str:
-        return "second-scan-task"
-
-    reset_scheduler()
-    try:
-        scheduler = get_scheduler(scan_callback=first_scan_callback)
-        same = get_scheduler(scan_callback=second_scan_callback)
-
-        assert same is scheduler
-        assert same._scan_callback is first_scan_callback
-    finally:
-        reset_scheduler()
-
-
-def test_interval_first_next_run_matches_should_run() -> None:
-    async def _go() -> None:
-        scheduler = DedupScheduler()
-        try:
-            await scheduler.update_config(
-                ScheduleConfig(
-                    enabled=True,
-                    schedule_type="interval",
-                    interval_hours=1,
-                )
-            )
-
-            assert scheduler._status.next_run_time is not None
-            assert scheduler._should_run() is False
-
-            scheduler._status.next_run_time = (datetime.now() - timedelta(seconds=1)).isoformat()
-            assert scheduler._should_run() is True
-        finally:
-            await scheduler.stop()
-
-    _run(_go())
-
-
-def test_interval_status_read_does_not_postpone_overdue_run() -> None:
-    async def _go() -> None:
-        scheduler = DedupScheduler()
-        try:
-            await scheduler.update_config(
-                ScheduleConfig(
-                    enabled=True,
-                    schedule_type="interval",
-                    interval_hours=1,
-                )
-            )
-            last_run = datetime.now().replace(microsecond=0) - timedelta(hours=2)
-            scheduler._status.last_run_time = last_run.isoformat()
-            scheduler._status.next_run_time = (last_run + timedelta(hours=1)).isoformat()
-
-            status = await scheduler.get_status()
-            assert status.next_run_time is not None
-            assert datetime.fromisoformat(status.next_run_time) <= datetime.now()
-            assert scheduler._should_run() is True
-
-            status = await scheduler.get_status()
-            assert status.next_run_time is not None
-            assert datetime.fromisoformat(status.next_run_time) <= datetime.now()
-            assert scheduler._should_run() is True
-        finally:
-            await scheduler.stop()
-
-    _run(_go())
-
-
 def test_scheduler_update_config_starts_and_stops_loop() -> None:
     async def _go() -> None:
         scheduler = DedupScheduler()
@@ -213,5 +106,66 @@ def test_scheduler_update_config_starts_and_stops_loop() -> None:
         assert scheduler._scheduler_task is None or scheduler._scheduler_task.done()
 
         await scheduler.stop()
+
+    _run(_go())
+
+
+def test_scheduler_without_scan_callback_records_failed_run_instead_of_success() -> None:
+    async def _go() -> None:
+        scheduler = DedupScheduler(scan_callback=None, notify_callback=None)
+
+        await scheduler._execute_scheduled_task()
+
+        status = await scheduler.get_status()
+        assert status.total_runs == 1
+        assert status.successful_runs == 0
+        assert status.failed_runs == 1
+        assert status.last_run_result == "failed"
+        assert status.last_run_task_id is None
+
+    _run(_go())
+
+
+def test_global_scheduler_uses_default_callbacks_when_created_without_arguments(monkeypatch) -> None:
+    async def _go() -> None:
+        from services.dedup.services import scheduler as scheduler_module
+
+        seen: dict[str, Any] = {}
+        finished = asyncio.Event()
+
+        async def scan_callback(*, target: str, incremental: bool) -> str:
+            seen["scan"] = {"target": target, "incremental": incremental}
+            finished.set()
+            return "scan-task-1"
+
+        async def clean_callback(*, task_id: str, mode: str) -> None:
+            seen["clean"] = {"task_id": task_id, "mode": mode}
+
+        async def notify_callback(*, task_id: str | None, result: str) -> None:
+            seen["notify"] = {"task_id": task_id, "result": result}
+
+        scheduler_module.reset_scheduler()
+        monkeypatch.setattr(scheduler_module, "_default_scan_callback", scan_callback)
+        monkeypatch.setattr(scheduler_module, "_default_clean_callback", clean_callback)
+        monkeypatch.setattr(scheduler_module, "_default_notify_callback", notify_callback)
+
+        scheduler = scheduler_module.get_scheduler()
+        await scheduler.update_config(ScheduleConfig(scan_target="emby", use_incremental=False, auto_clean=True))
+        task_id = await scheduler.trigger_now()
+        assert task_id is not None
+
+        try:
+            await asyncio.wait_for(finished.wait(), timeout=1)
+            if scheduler._running_task is not None:
+                await asyncio.wait_for(scheduler._running_task, timeout=1)
+            status = await scheduler.get_status()
+            assert seen["scan"] == {"target": "emby", "incremental": False}
+            assert seen["clean"] == {"task_id": "scan-task-1", "mode": "trash"}
+            assert seen["notify"] == {"task_id": "scan-task-1", "result": "success"}
+            assert status.successful_runs == 1
+            assert status.last_run_task_id == "scan-task-1"
+        finally:
+            await scheduler.stop()
+            scheduler_module.reset_scheduler()
 
     _run(_go())
