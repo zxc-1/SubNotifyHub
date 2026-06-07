@@ -371,3 +371,7 @@ def test_services_dashboard_usecases_path_passes_strict_modularity_gate() -> Non
 
 def test_services_dedup_cloud115_ops_path_passes_strict_modularity_gate() -> None:
     assert check_modularity.main(["--paths", "services/dedup/integrations/cloud115_ops.py"]) == 0
+
+
+def test_services_dedup_batch_ops_path_passes_strict_modularity_gate() -> None:
+    assert check_modularity.main(["--paths", "services/dedup/services/batch_ops.py"]) == 0
