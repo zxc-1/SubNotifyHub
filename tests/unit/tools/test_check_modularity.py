@@ -299,3 +299,7 @@ def test_notifier_utils_path_passes_strict_modularity_gate() -> None:
 
 def test_notifier_composite_path_passes_strict_modularity_gate() -> None:
     assert check_modularity.main(["--paths", "notifier/notifiers/composite.py"]) == 0
+
+
+def test_tg_parser_commands_path_passes_strict_modularity_gate() -> None:
+    assert check_modularity.main(["--paths", "tg_bot/common/parser_commands.py"]) == 0
