@@ -64,6 +64,126 @@ def _split_legacy_tokens(raw: str) -> list[str]:
     return parts
 
 
+def _cast_items(items: Any, *, item_cast: Callable[[Any], T]) -> tuple[List[T], int]:
+    out: List[T] = []
+    dropped = 0
+    for item in items:
+        if item is None:
+            continue
+        try:
+            out.append(item_cast(item))
+        except Exception:
+            dropped += 1
+    return out, dropped
+
+
+def _parse_iterable_env_list(v: Any, *, item_cast: Callable[[Any], T], field: str) -> List[T]:
+    out, dropped = _cast_items(v, item_cast=item_cast)
+    if dropped:
+        biz.warn(
+            "⚠️ 列表配置解析出现无效元素：部分元素无法转换，已自动忽略。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。"
+            "可能原因：列表里混入了空值/非数字/非字符串。建议检查并重新保存配置。",
+            配置项=field or "(unknown)",
+            忽略数量=dropped,
+            当前值=_preview(field, v),
+        )
+    return out
+
+
+def _parse_scalar_env_list(v: Any, *, item_cast: Callable[[Any], T], field: str) -> List[T]:
+    try:
+        one = item_cast(v)
+        biz.warn(
+            "⚠️ 列表配置使用了单值：已自动转换为单元素数组。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。"
+            "建议在 UI 中使用 JSON 数组格式（例如 [..]）以避免歧义。",
+            配置项=field or "(unknown)",
+            当前值=_preview(field, v),
+        )
+        return [one]
+    except Exception:
+        biz.warn(
+            "⚠️ 列表配置解析失败：单值无法转换为目标类型，已降级为空列表。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。"
+            "建议检查配置值格式并重新保存。",
+            配置项=field or "(unknown)",
+            当前值=_preview(field, v),
+            目标类型=str(getattr(item_cast, "__name__", "cast")),
+        )
+        return []
+
+
+def _json_like_tokens(s: str, *, field: str) -> list[Any]:
+    try:
+        data = json.loads(s)
+    except Exception as e:
+        biz.warn(
+            "⚠️ 列表配置 JSON 解析失败：将尝试按旧格式（逗号/换行/分号分隔）兼容解析。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。"
+            "可能原因：缺少方括号、引号不匹配、多余逗号。建议在 UI 中重新保存以自动规范化为 JSON 数组。",
+            配置项=field or "(unknown)",
+            当前值=_preview(field, s),
+            原因=type(e).__name__,
+        )
+        return _split_legacy_tokens(s)
+    if isinstance(data, list):
+        return data
+    biz.warn(
+        "⚠️ 列表配置看起来像 JSON，但解析结果不是数组：已按单值处理。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。建议用 [...] 包裹多个值。",
+        配置项=field or "(unknown)",
+        当前值=_preview(field, s),
+        解析类型=type(data).__name__,
+    )
+    return [data]
+
+
+def _legacy_or_single_tokens(s: str, *, field: str) -> list[Any]:
+    if any(x in s for x in [",", ";", "\n", "\r"]):
+        biz.warn(
+            "⚠️ 检测到旧格式列表配置：已按逗号/换行/分号分隔解析。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。"
+            '建议在 UI 中重新保存，让系统写入标准 JSON 数组格式（例如 ["a","b"]）。',
+            配置项=field or "(unknown)",
+            当前值=_preview(field, s),
+        )
+        return _split_legacy_tokens(s)
+    biz.warn(
+        "⚠️ 列表配置使用了单个字符串：已自动转换为单元素数组。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。"
+        '建议在 UI 中使用 JSON 数组格式（例如 ["x"]）以避免歧义。',
+        配置项=field or "(unknown)",
+        当前值=_preview(field, s),
+    )
+    return [s]
+
+
+def _string_env_tokens(s: str, *, field: str) -> list[Any]:
+    if s.lstrip().startswith("["):
+        return _json_like_tokens(s, field=field)
+    return _legacy_or_single_tokens(s, field=field)
+
+
+def _cast_string_tokens(
+    tokens: list[Any],
+    *,
+    item_cast: Callable[[Any], T],
+    field: str,
+    source: str,
+) -> List[T]:
+    out, dropped = _cast_items(tokens, item_cast=item_cast)
+    if dropped:
+        biz.warn(
+            "⚠️ 列表配置解析出现无效元素：部分元素无法转换，已自动忽略。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。"
+            "可能原因：输入包含非法字符/类型不匹配。建议检查并重新保存配置。",
+            配置项=field or "(unknown)",
+            忽略数量=dropped,
+            当前值=_preview(field, source),
+            目标类型=str(getattr(item_cast, "__name__", "cast")),
+        )
+    if (not out) and tokens:
+        biz.warn(
+            "⚠️ 列表配置解析结果为空：所有元素都无效或被忽略。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。建议检查配置值并重新保存。",
+            配置项=field or "(unknown)",
+            当前值=_preview(field, source),
+        )
+    return out
+
+
 def parse_env_list(v: Any, *, item_cast: Callable[[Any], T], field: str = "") -> List[T]:
     """Parse env-provided value into a list (best-effort, with visible logs).
 
@@ -79,128 +199,17 @@ def parse_env_list(v: Any, *, item_cast: Callable[[Any], T], field: str = "") ->
     if v is None:
         return []
 
-    # Already iterable list
     if isinstance(v, (list, tuple, set)):
-        out: List[T] = []
-        dropped = 0
-        for x in v:
-            if x is None:
-                continue
-            try:
-                out.append(item_cast(x))
-            except Exception:
-                dropped += 1
-        if dropped:
-            biz.warn(
-                "⚠️ 列表配置解析出现无效元素：部分元素无法转换，已自动忽略。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。"
-                "可能原因：列表里混入了空值/非数字/非字符串。建议检查并重新保存配置。",
-                配置项=field or "(unknown)",
-                忽略数量=dropped,
-                当前值=_preview(field, v),
-            )
-        return out
+        return _parse_iterable_env_list(v, item_cast=item_cast, field=field)
 
-    # Scalar (non-string): auto-wrap
     if not isinstance(v, str):
-        try:
-            one = item_cast(v)
-            biz.warn(
-                "⚠️ 列表配置使用了单值：已自动转换为单元素数组。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。"
-                "建议在 UI 中使用 JSON 数组格式（例如 [..]）以避免歧义。",
-                配置项=field or "(unknown)",
-                当前值=_preview(field, v),
-            )
-            return [one]
-        except Exception:
-            biz.warn(
-                "⚠️ 列表配置解析失败：单值无法转换为目标类型，已降级为空列表。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。"
-                "建议检查配置值格式并重新保存。",
-                配置项=field or "(unknown)",
-                当前值=_preview(field, v),
-                目标类型=str(getattr(item_cast, "__name__", "cast")),
-            )
-            return []
+        return _parse_scalar_env_list(v, item_cast=item_cast, field=field)
 
-    # String
     s = v.strip()
     if not s:
         return []
-
-    tokens: list[Any] = []
-
-    if s.lstrip().startswith("["):
-        # Prefer JSON
-        try:
-            data = json.loads(s)
-            if isinstance(data, list):
-                tokens = data
-            else:
-                # JSON but not list -> treat as single
-                biz.warn(
-                    "⚠️ 列表配置看起来像 JSON，但解析结果不是数组：已按单值处理。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。"
-                    "建议用 [...] 包裹多个值。",
-                    配置项=field or "(unknown)",
-                    当前值=_preview(field, s),
-                    解析类型=type(data).__name__,
-                )
-                tokens = [data]
-        except Exception as e:
-            # Salvage
-            biz.warn(
-                "⚠️ 列表配置 JSON 解析失败：将尝试按旧格式（逗号/换行/分号分隔）兼容解析。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。"
-                "可能原因：缺少方括号、引号不匹配、多余逗号。建议在 UI 中重新保存以自动规范化为 JSON 数组。",
-                配置项=field or "(unknown)",
-                当前值=_preview(field, s),
-                原因=type(e).__name__,
-            )
-            tokens = _split_legacy_tokens(s)
-    else:
-        # Legacy: delimiter split or single
-        if any(x in s for x in [",", ";", "\n", "\r"]):
-            biz.warn(
-                "⚠️ 检测到旧格式列表配置：已按逗号/换行/分号分隔解析。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。"
-                '建议在 UI 中重新保存，让系统写入标准 JSON 数组格式（例如 ["a","b"]）。',
-                配置项=field or "(unknown)",
-                当前值=_preview(field, s),
-            )
-            tokens = _split_legacy_tokens(s)
-        else:
-            biz.warn(
-                "⚠️ 列表配置使用了单个字符串：已自动转换为单元素数组。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。"
-                '建议在 UI 中使用 JSON 数组格式（例如 ["x"]）以避免歧义。',
-                配置项=field or "(unknown)",
-                当前值=_preview(field, s),
-            )
-            tokens = [s]
-
-    out2: List[T] = []
-    dropped2 = 0
-    for tok in tokens:
-        if tok is None:
-            continue
-        try:
-            out2.append(item_cast(tok))
-        except Exception:
-            dropped2 += 1
-
-    if dropped2:
-        biz.warn(
-            "⚠️ 列表配置解析出现无效元素：部分元素无法转换，已自动忽略。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。"
-            "可能原因：输入包含非法字符/类型不匹配。建议检查并重新保存配置。",
-            配置项=field or "(unknown)",
-            忽略数量=dropped2,
-            当前值=_preview(field, s),
-            目标类型=str(getattr(item_cast, "__name__", "cast")),
-        )
-
-    if (not out2) and tokens:
-        biz.warn(
-            "⚠️ 列表配置解析结果为空：所有元素都无效或被忽略。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。建议检查配置值并重新保存。",
-            配置项=field or "(unknown)",
-            当前值=_preview(field, s),
-        )
-
-    return out2
+    tokens = _string_env_tokens(s, field=field)
+    return _cast_string_tokens(tokens, item_cast=item_cast, field=field, source=s)
 
 
 def parse_env_str_list(v: Any, *, field: str = "") -> List[str]:
