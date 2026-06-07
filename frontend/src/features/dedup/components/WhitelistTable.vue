@@ -45,14 +45,15 @@ function openAdd(kind: 'file' | 'directory'): void {
 
 async function onSubmit(): Promise<void> {
   const path = inputPath.value.trim()
+  const reason = inputReason.value.trim()
   if (!path) {
     toast.error('请填写路径')
     return
   }
   submitting.value = true
   try {
-    if (modalKind.value === 'file') await store.api.whitelist.addFile(path)
-    else await store.api.whitelist.addDirectory(path)
+    if (modalKind.value === 'file') await store.api.whitelist.addFile(path, reason || undefined)
+    else await store.api.whitelist.addDirectory(path, reason || undefined)
     toast.success('已加入白名单')
     modalOpen.value = false
     settings.value.whitelist.page = 1
@@ -178,7 +179,7 @@ onMounted(() => {
     <div
       v-if="modalOpen"
       id="wl-add-modal"
-      class="modal-overlay"
+      class="modal-overlay open"
       @click.self="modalOpen = false"
     >
       <div class="modal modal-md" role="dialog" aria-modal="true">
