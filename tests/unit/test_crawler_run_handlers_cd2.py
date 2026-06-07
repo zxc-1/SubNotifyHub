@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import builtins
 import sys
 import types
 from types import SimpleNamespace
@@ -279,3 +280,22 @@ async def test_test_cd2_maps_unexpected_exception_to_test_failed(monkeypatch: py
 
     assert seen["verify_called"] is True
     assert resp == _resp_err("CD2_TEST_FAILED", "CD2 测试失败：boom")
+
+
+@pytest.mark.asyncio
+async def test_test_cd2_maps_cd2_module_import_failure_to_test_failed(monkeypatch: pytest.MonkeyPatch) -> None:
+    original_import = builtins.__import__
+
+    def _raising_import(name: str, *args: Any, **kwargs: Any) -> Any:
+        if name == "integrations.cd2_client":
+            raise RuntimeError("broken cd2 import")
+        return original_import(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "__import__", _raising_import)
+
+    resp = await run_handlers.test_cd2(
+        run_service=_build_run_service(resp_ok=_resp_ok, resp_err=_resp_err),
+        cfg={"base_url": "https://request-base.example"},
+    )
+
+    assert resp == _resp_err("CD2_TEST_FAILED", "CD2 测试失败：broken cd2 import")
