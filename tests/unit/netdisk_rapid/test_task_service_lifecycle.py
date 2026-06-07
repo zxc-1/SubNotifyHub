@@ -130,7 +130,10 @@ async def test_retry_task_reuses_id_increments_run_no_and_appends_attempt():
     retried = await svc.retry_task(receipt.task_id)
 
     assert retried.task_id == receipt.task_id
-    assert (await store.get_task(receipt.task_id)).run_no == 2
+    task = await store.get_task(receipt.task_id)
+    assert task.run_no == 2
+    assert task.error_code is None
+    assert task.error_message is None
     assert [attempt.phase for attempt in await store.list_attempts(receipt.task_id)] == ["submit", "retry"]
     assert worker.enqueued == [receipt.task_id, receipt.task_id]
     assert worker.cleared == [receipt.task_id]
@@ -221,10 +224,13 @@ async def test_batch_create_get_retry_cancel_semantics():
         await svc.retry_batch(receipt.batch_id)
     assert success_exc.value.code == "BATCH_RETRY_NOT_ALLOWED"
 
-    await store.update_batch(receipt.batch_id, BatchTaskPatch(status=BatchStatus.FAILED))
+    await store.update_batch(receipt.batch_id, BatchTaskPatch(status=BatchStatus.FAILED, error_code="ERR", error_message="boom"))
     retried = await svc.retry_batch(receipt.batch_id)
     assert retried.status == "pending"
-    assert (await store.get_batch(receipt.batch_id)).run_no == 2
+    batch = await store.get_batch(receipt.batch_id)
+    assert batch.run_no == 2
+    assert batch.error_code is None
+    assert batch.error_message is None
 
     cancelled = await svc.cancel_batch(receipt.batch_id)
     assert cancelled.status == "cancelled"
