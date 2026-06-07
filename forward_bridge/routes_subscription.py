@@ -124,6 +124,17 @@ async def handle_forward_subscribe(payload: ForwardSubscribePayload):
             routes_module._resp(False, "tmdbid 无法解析为整数", data={"detail": detail}, code="INVALID_TMDBID"),
             status_code=422,
         )
+    if tmdb_id <= 0:
+        routes_module.biz.warn(
+            "⚠️ TMDB ID 校验失败：tmdbid=%s 不是正整数。建议检查 Forward 传参。",
+            repr(payload.tmdbid),
+            输入=repr(payload.tmdbid),
+        )
+        detail = f"invalid tmdbid: {payload.tmdbid} (must be positive)"
+        return JSONResponse(
+            routes_module._resp(False, "tmdbid 必须为正整数", data={"detail": detail}, code="INVALID_TMDBID"),
+            status_code=422,
+        )
 
     season: Optional[int] = None
     try:
@@ -285,6 +296,15 @@ async def handle_forward_unsubscribe(payload: ForwardSubscribePayload):
         msg = f"invalid tmdbid in unsubscribe: {payload.tmdbid}"
         routes_module.log(f"❌ {msg}")
         return JSONResponse(routes_module._resp(False, msg, data={"detail": msg}, code="INVALID_TMDBID"), status_code=422)
+    if tmdb_id <= 0:
+        routes_module.biz.warn(
+            "⚠️ TMDB ID 校验失败：tmdbid=%s 不是正整数。建议检查 Forward 传参。",
+            repr(payload.tmdbid),
+            输入=repr(payload.tmdbid),
+        )
+        msg = f"invalid tmdbid in unsubscribe: {payload.tmdbid} (must be positive)"
+        routes_module.log(f"❌ {msg}")
+        return JSONResponse(routes_module._resp(False, "tmdbid 必须为正整数", data={"detail": msg}, code="INVALID_TMDBID"), status_code=422)
 
     season: Optional[int] = None
     try:
