@@ -169,5 +169,9 @@ def test_douban_hotlist_path_passes_strict_modularity_gate() -> None:
     assert check_modularity.main(["--paths", "douban_hotlist"]) == 0
 
 
+def test_tmdb_search_path_passes_strict_modularity_gate() -> None:
+    assert check_modularity.main(["--paths", "integrations/tmdb_match/search.py"]) == 0
+
+
 def test_crawler_data_plane_paths_passes_strict_modularity_gate() -> None:
     assert check_modularity.main(["--paths", "crawler/config.py", "crawler/pipeline/run_job.py", "crawler/subscriptions/loop.py"]) == 0
