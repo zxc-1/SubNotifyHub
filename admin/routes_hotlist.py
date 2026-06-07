@@ -28,6 +28,13 @@ logger = _routes_base.logger
 _uc = HotlistUsecase()
 
 
+async def _read_json_object(request: Request) -> Dict[str, Any]:
+    body = await request.json()
+    if not isinstance(body, dict):
+        raise HTTPException(status_code=400, detail="JSON_OBJECT_REQUIRED")
+    return body
+
+
 def admin_hotlist_page(request: Request, user: str = Depends(get_admin_user)):
     """订阅热榜入口 — Vue Router 接管渲染 MySubsPage / BuiltinsPage / DefaultsPage."""
     from ._spa_html import render_spa_html
@@ -112,7 +119,7 @@ async def admin_hotlist_json(
 
 @router.post("/admin/api/hotlist/add", response_class=JSONResponse)
 async def admin_hotlist_add(request: Request, user: str = Depends(get_admin_user)) -> Dict[str, Any]:
-    body = await request.json()
+    body = await _read_json_object(request)
     chat_id = int(body.get("chat_id") or 0)
     if not chat_id:
         raise HTTPException(status_code=400, detail="BAD_REQUEST: missing chat_id")

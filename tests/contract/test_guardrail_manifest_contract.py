@@ -40,9 +40,9 @@ def test_guardrail_manifest_is_importable_and_lists_contract_bundle() -> None:
 
     assert result.returncode == 0, result.stderr
     targets = [item for item in result.stdout.strip().split("|") if item]
-    assert "tests/contract/test_governance_guardrails_contract.py" in targets
-    assert "tests/contract/test_guardrail_truth_source_rollout_contract.py" in targets
-    assert "tests/contract/test_hotspot_guardrails_phase2_contract.py" in targets
+    assert "tests/contract/test_admin_auth_surface_contract.py" in targets
+    assert "tests/contract/test_backend_hardening_guardrails.py" in targets
+    assert "tests/contract/test_tmdb_hotspot_scorecard_contract.py" in targets
     assert "tests/contract/test_no_broad_exception_outside_boundaries.py" in targets
     assert "tests/contract/test_warn_fail_has_next_steps.py" in targets
 
@@ -60,6 +60,22 @@ def test_guardrail_manifest_exports_pr_gate_contract_targets() -> None:
     targets = iter_pr_gate_contract_targets()
 
     assert "tests/contract/test_plan3_alignment_contract.py" in targets
-    assert "tests/contract/test_engineering_guardrails_rollout_contract.py" in targets
-    assert "tests/contract/test_governance_phase_d_contract.py" in targets
-    assert "tests/contract/test_guardrail_truth_source_rollout_contract.py" in targets
+    assert "tests/contract/test_netdisk_rapid_admin_api_contract.py" in targets
+    assert "tests/contract/test_netdisk_rapid_openlist_contract.py" in targets
+    assert "tests/contract/test_netdisk_rapid_e2e_contract.py" in targets
+
+
+def test_pr_gate_contract_targets_exclude_retired_ignored_docs_contracts() -> None:
+    from tools.guardrail_manifest import iter_pr_gate_contract_targets
+
+    targets = set(iter_pr_gate_contract_targets())
+    retired_docs_contracts = {
+        "tests/contract/test_backend_fail_open_risk_register.py",
+        "tests/contract/test_engineering_guardrails_rollout_contract.py",
+        "tests/contract/test_governance_guardrails_contract.py",
+        "tests/contract/test_governance_phase_d_contract.py",
+        "tests/contract/test_guardrail_truth_source_rollout_contract.py",
+        "tests/contract/test_hotspot_guardrails_phase2_contract.py",
+    }
+
+    assert targets.isdisjoint(retired_docs_contracts)

@@ -76,11 +76,13 @@ def test_pr_gate_test_jobs_delegate_to_guardrail_targets_runner() -> None:
         assert command in _step_run(job_name, step_name)
 
 
-def test_pr_gate_contract_step_includes_truth_source_rollout_contract() -> None:
-    contract_guardrail_tests = importlib.import_module("tools.guardrail_manifest").CONTRACT_GUARDRAIL_TESTS
+def test_pr_gate_contract_step_uses_manifest_without_retired_docs_contracts() -> None:
+    manifest = importlib.import_module("tools.guardrail_manifest")
     run_script = _step_run("tests_fast", "Run contract guardrail tests (PR gate)")
-    assert "tests/contract/test_guardrail_truth_source_rollout_contract.py" in contract_guardrail_tests
+
     assert "python -m tools.guardrail_targets pr-gate-contract" in run_script
+    assert "tests/contract/test_no_broad_exception_outside_boundaries.py" in manifest.CONTRACT_GUARDRAIL_TESTS
+    assert "tests/contract/test_guardrail_truth_source_rollout_contract.py" not in manifest.iter_pr_gate_contract_targets()
 
 
 def test_pre_commit_runs_log_policy_and_pre_push_pr_lint_gate() -> None:
