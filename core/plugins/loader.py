@@ -205,6 +205,102 @@ def _invoke_register(
         raise
 
 
+def _plugin_state_snapshot(registry: PluginRegistry, module_name: str) -> dict[str, Any]:
+    return {
+        "router_count": len(getattr(registry, "routers", [])),
+        "startup_hook_count": len(getattr(registry, "startup_hooks", [])),
+        "shutdown_hook_count": len(getattr(registry, "shutdown_hooks", [])),
+        "data": _snapshot_registry_data(getattr(registry, "data", {})),
+        "had_plugin_info": module_name in getattr(registry, "plugin_infos", {}),
+    }
+
+
+def _restore_plugin_state(registry: PluginRegistry, module_name: str, snapshot: dict[str, Any]) -> None:
+    if len(getattr(registry, "routers", [])) > snapshot["router_count"]:
+        del registry.routers[snapshot["router_count"] :]
+    if len(getattr(registry, "startup_hooks", [])) > snapshot["startup_hook_count"]:
+        del registry.startup_hooks[snapshot["startup_hook_count"] :]
+    if len(getattr(registry, "shutdown_hooks", [])) > snapshot["shutdown_hook_count"]:
+        del registry.shutdown_hooks[snapshot["shutdown_hook_count"] :]
+
+    current_data = getattr(registry, "data", {})
+    restored_data = _restore_registry_value(current_data, snapshot["data"])
+    if restored_data is not current_data:
+        registry.data = restored_data
+    if not snapshot["had_plugin_info"]:
+        getattr(registry, "plugin_infos", {}).pop(module_name, None)
+
+
+def _plugin_api_version_ok(module: Any, module_name: str, *, strict: bool) -> bool:
+    plugin_version = getattr(module, "PLUGIN_API_VERSION", None)
+    if plugin_version is None:
+        msg = f"插件 '{module_name}' 缺少 PLUGIN_API_VERSION 声明"
+        if strict:
+            raise ConfigurationError(msg)
+        biz.warn(msg, stage="plugin_load", module=module_name, strict=strict)
+        return True
+
+    try:
+        plugin_version_int = int(plugin_version)
+    except (ValueError, TypeError) as e:
+        biz.detail(f"插件 API 版本解析失败：插件={module_name}，版本值={plugin_version!r}，原因={type(e).__name__}")
+        plugin_version_int = -1
+    if plugin_version_int == int(PLUGIN_API_VERSION):
+        return True
+
+    msg = f"插件 '{module_name}' API 版本不兼容：当前版本={plugin_version_int}，期望版本={PLUGIN_API_VERSION}"
+    if strict:
+        raise ConfigurationError(msg)
+    biz.warn(msg, stage="plugin_load", module=module_name, strict=strict)
+    return False
+
+
+def _plugin_info_from_module(module: Any, module_name: str) -> PluginInfo:
+    raw_info = getattr(module, "PLUGIN_INFO", None)
+    if isinstance(raw_info, Mapping):
+        return PluginInfo.from_mapping(module_name, int(PLUGIN_API_VERSION), raw_info)
+    return PluginInfo(
+        module=module_name,
+        api_version=int(PLUGIN_API_VERSION),
+        name=getattr(module, "PLUGIN_NAME", None) or getattr(module, "__name__", None) or module_name,
+        version=str(getattr(module, "__version__", "") or getattr(module, "VERSION", "") or "").strip() or None,
+        description=str(getattr(module, "__doc__", "") or "").strip().splitlines()[0] or None,
+    )
+
+
+def _register_plugin_info(registry: PluginRegistry, module: Any, module_name: str) -> None:
+    try:
+        registry.set_plugin_info(module_name, _plugin_info_from_module(module, module_name))
+    except Exception as e:
+        biz.warn_once(
+            f"插件元数据解析失败：模块={module_name}。建议：请检查该插件是否按规范提供 PLUGIN_INFO/PLUGIN_NAME/版本信息，或暂时移除该插件后重试。",
+            exc=e,
+        )
+
+
+def _register_plugin_module(module: Any, module_name: str, *, registry: PluginRegistry, app: FastAPI | None, settings: Any, strict: bool) -> None:
+    register_fn = getattr(module, "register", None)
+    if not callable(register_fn):
+        biz.ok(f"插件已加载（副作用模式）：{module_name}")
+        return
+
+    registry.begin_plugin_registration(module_name, optional=not strict)
+    try:
+        _invoke_register(register_fn, registry=registry, app=app, settings=settings, module_name=module_name)
+    finally:
+        registry.end_plugin_registration()
+    biz.ok(f"插件已注册：{module_name}")
+
+
+def _load_one_plugin(module_name: str, *, settings: Any, registry: PluginRegistry, app: FastAPI | None, strict: bool) -> bool:
+    module = importlib.import_module(module_name)
+    if not _plugin_api_version_ok(module, module_name, strict=strict):
+        return False
+    _register_plugin_info(registry, module, module_name)
+    _register_plugin_module(module, module_name, registry=registry, app=app, settings=settings, strict=strict)
+    return True
+
+
 def load_plugins(
     settings: Any,
     *,
@@ -215,88 +311,19 @@ def load_plugins(
 
     Returns a list of imported module paths.
     """
-
     strict = bool(getattr(settings, "CONFIG_STRICT", False))
     modules = _parse_plugins(getattr(settings, "PLUGINS", ""))
-
-    if registry is None:
-        registry = PluginRegistry()
+    registry = registry or PluginRegistry()
 
     loaded: list[str] = []
-    for mod in modules:
-        before_router_count = len(getattr(registry, "routers", []))
-        before_startup_hook_count = len(getattr(registry, "startup_hooks", []))
-        before_shutdown_hook_count = len(getattr(registry, "shutdown_hooks", []))
-        before_data_snapshot = _snapshot_registry_data(getattr(registry, "data", {}))
-        had_plugin_info = mod in getattr(registry, "plugin_infos", {})
+    for module_name in modules:
+        snapshot = _plugin_state_snapshot(registry, module_name)
         try:
-            m = importlib.import_module(mod)
-            # Version gate (optional but recommended)
-            pv = getattr(m, "PLUGIN_API_VERSION", None)
-            if pv is None:
-                msg = f"插件 '{mod}' 缺少 PLUGIN_API_VERSION 声明"
-                if strict:
-                    raise ConfigurationError(msg)
-                biz.warn(msg, stage="plugin_load", module=mod, strict=strict)
-            else:
-                try:
-                    pv_int = int(pv)
-                except (ValueError, TypeError) as e:
-                    biz.detail(f"插件 API 版本解析失败：插件={mod}，版本值={pv!r}，原因={type(e).__name__}")
-                    pv_int = -1
-                if pv_int != int(PLUGIN_API_VERSION):
-                    msg = f"插件 '{mod}' API 版本不兼容：当前版本={pv_int}，期望版本={PLUGIN_API_VERSION}"
-                    if strict:
-                        raise ConfigurationError(msg)
-                    biz.warn(msg, stage="plugin_load", module=mod, strict=strict)
-                    continue
-            # Best-effort plugin metadata for /debug/plugins.
-            try:
-                raw_info = getattr(m, "PLUGIN_INFO", None)
-                if isinstance(raw_info, Mapping):
-                    pi = PluginInfo.from_mapping(mod, int(PLUGIN_API_VERSION), raw_info)
-                else:
-                    pi = PluginInfo(
-                        module=mod,
-                        api_version=int(PLUGIN_API_VERSION),
-                        name=getattr(m, "PLUGIN_NAME", None) or getattr(m, "__name__", None) or mod,
-                        version=str(getattr(m, "__version__", "") or getattr(m, "VERSION", "") or "").strip() or None,
-                        description=str(getattr(m, "__doc__", "") or "").strip().splitlines()[0] or None,
-                    )
-                registry.set_plugin_info(mod, pi)
-            except Exception as e:
-                biz.warn_once(
-                    f"插件元数据解析失败：模块={mod}。建议：请检查该插件是否按规范提供 PLUGIN_INFO/PLUGIN_NAME/版本信息，或暂时移除该插件后重试。",
-                    exc=e,
-                )
-
-            # Preferred: explicit register() hook.
-            reg_fn = getattr(m, "register", None)
-            if callable(reg_fn):
-                registry.begin_plugin_registration(mod, optional=not strict)
-                try:
-                    _invoke_register(reg_fn, registry=registry, app=app, settings=settings, module_name=mod)
-                finally:
-                    registry.end_plugin_registration()
-                biz.ok(f"插件已注册：{mod}")
-            else:
-                biz.ok(f"插件已加载（副作用模式）：{mod}")
-            loaded.append(mod)
+            if _load_one_plugin(module_name, settings=settings, registry=registry, app=app, strict=strict):
+                loaded.append(module_name)
         except Exception:
-            if len(getattr(registry, "routers", [])) > before_router_count:
-                del registry.routers[before_router_count:]
-            if len(getattr(registry, "startup_hooks", [])) > before_startup_hook_count:
-                del registry.startup_hooks[before_startup_hook_count:]
-            if len(getattr(registry, "shutdown_hooks", [])) > before_shutdown_hook_count:
-                del registry.shutdown_hooks[before_shutdown_hook_count:]
-            current_data = getattr(registry, "data", {})
-            restored_data = _restore_registry_value(current_data, before_data_snapshot)
-            if restored_data is not current_data:
-                registry.data = restored_data
-            if not had_plugin_info:
-                getattr(registry, "plugin_infos", {}).pop(mod, None)
-            biz.fail(f"插件加载失败：{mod}。建议：请查看错误堆栈与日志字段中的关键参数，修复后重试或回滚变更。", exc_info=True)
+            _restore_plugin_state(registry, module_name, snapshot)
+            biz.fail(f"插件加载失败：{module_name}。建议：请查看错误堆栈与日志字段中的关键参数，修复后重试或回滚变更。", exc_info=True)
             if strict:
                 raise
-
     return loaded

@@ -235,3 +235,7 @@ def test_core_db_sync_pool_path_passes_strict_modularity_gate() -> None:
 
 def test_core_env_dump_paths_pass_strict_modularity_gate() -> None:
     assert check_modularity.main(["--paths", "core/fs.py", "core/storage/fs.py"]) == 0
+
+
+def test_core_plugins_loader_path_passes_strict_modularity_gate() -> None:
+    assert check_modularity.main(["--paths", "core/plugins/loader.py"]) == 0
