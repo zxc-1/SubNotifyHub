@@ -263,3 +263,7 @@ def test_domain_tmdb_norm_path_passes_strict_modularity_gate() -> None:
 
 def test_domain_tmdb_scoring_path_passes_strict_modularity_gate() -> None:
     assert check_modularity.main(["--paths", "domain/tmdb_match/scoring.py"]) == 0
+
+
+def test_tg_dispatch_audit_path_passes_strict_modularity_gate() -> None:
+    assert check_modularity.main(["--paths", "tg_bot/app/dispatch_audit.py"]) == 0

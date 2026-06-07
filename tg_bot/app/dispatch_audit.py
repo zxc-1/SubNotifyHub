@@ -140,14 +140,16 @@ def semantic_action_from_text(meta: dict[str, Any]) -> str:
     return "发送消息"
 
 
-def semantic_action_from_callback(*, data: str, cb_meta: dict[str, Any], matched_route: str | None = None) -> str:
-    value = str(data or "")
-    prefix = cb_meta.get("cb_prefix")
+def _menu_callback_action(value: str) -> str:
+    rest = value[len("tgm:") :]
+    parts = rest.split(":")
+    normalized = f"{parts[0]}:{parts[1]}" if len(parts) >= 2 else rest.strip()
+    return _MENU_ACTION_MAP.get(normalized, "菜单操作")
+
+
+def _semantic_action_from_prefix(*, value: str, prefix: Any) -> str | None:
     if prefix == "tgm:":
-        rest = value[len("tgm:") :]
-        parts = rest.split(":")
-        normalized = f"{parts[0]}:{parts[1]}" if len(parts) >= 2 else rest.strip()
-        return _MENU_ACTION_MAP.get(normalized, "菜单操作")
+        return _menu_callback_action(value)
     if prefix == "tgp:":
         return "选择项"
     if prefix == "acc:":
@@ -160,21 +162,38 @@ def semantic_action_from_callback(*, data: str, cb_meta: dict[str, Any], matched
         return "115 去重操作"
     if prefix == "dbl:":
         return "热榜订阅操作"
+    return None
+
+
+def _semantic_action_from_route(route_name: str) -> str | None:
+    if not route_name:
+        return None
+    if "hotlist" in route_name or "douban" in route_name:
+        return "热榜订阅操作"
+    if "lixian" in route_name or "offline" in route_name:
+        return "离线下载操作"
+    if "share" in route_name or "link" in route_name:
+        return "分享链接操作"
+    if "account" in route_name or "acc" in route_name:
+        return "账号操作"
+    if "settings" in route_name or "config" in route_name:
+        return "设置操作"
+    if "dir" in route_name and ("pick" in route_name or "choose" in route_name):
+        return "选择目录"
+    return None
+
+
+def semantic_action_from_callback(*, data: str, cb_meta: dict[str, Any], matched_route: str | None = None) -> str:
+    value = str(data or "")
+    prefix = cb_meta.get("cb_prefix")
+    action = _semantic_action_from_prefix(value=value, prefix=prefix)
+    if action:
+        return action
 
     route_name = str(matched_route or "").lower()
-    if route_name:
-        if "hotlist" in route_name or "douban" in route_name:
-            return "热榜订阅操作"
-        if "lixian" in route_name or "offline" in route_name:
-            return "离线下载操作"
-        if "share" in route_name or "link" in route_name:
-            return "分享链接操作"
-        if "account" in route_name or "acc" in route_name:
-            return "账号操作"
-        if "settings" in route_name or "config" in route_name:
-            return "设置操作"
-        if "dir" in route_name and ("pick" in route_name or "choose" in route_name):
-            return "选择目录"
+    action = _semantic_action_from_route(route_name)
+    if action:
+        return action
     return "按钮操作"
 
 
