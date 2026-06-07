@@ -26,7 +26,10 @@ jobs:
           requirements-file: "requirements/requirements-dev.txt"
 
       - name: Compile sanity
-        run: python -m compileall -q .
+        run: |
+          tmp="$(mktemp -d)"
+          trap 'rm -rf "$tmp"' EXIT
+          PYTHONPYCACHEPREFIX="$tmp" python -m compileall -q .
 
       - name: Ban patterns (static gate)
         run: bash scripts/ci_ban_patterns.sh
