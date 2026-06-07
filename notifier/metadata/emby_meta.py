@@ -9,82 +9,67 @@ from domain.models import EmbyItem, LocalMeta
 biz = get_biz_logger(__name__)
 
 
-def _parse_premiere(date_val) -> Optional[datetime]:
-    """Parse Emby/.NET datetime variants to a Python datetime.
-
-    Emby (and .NET in general) often emits:
-      - 7-digit fractional seconds: 2025-01-01T00:00:00.0000000Z
-      - ISO variants with offsets: 2025-01-01T00:00:00+00:00
-
-    Python's %f supports up to 6 digits, so we trim extra digits.
-    """
-    if not date_val:
-        return None
-    if isinstance(date_val, datetime):
-        return date_val
-
-    s = str(date_val).strip()
-    if not s:
-        return None
-
-    def _trim_frac_seconds(x: str) -> str:
-        # Trim fractional seconds to at most 6 digits for fromisoformat/strptime.
-        try:
-            dot = x.find(".")
-            if dot < 0:
-                return x
-            j = dot + 1
-            while j < len(x) and x[j].isdigit():
-                j += 1
-            frac = x[dot + 1 : j]
-            if len(frac) > 6:
-                frac = frac[:6]
-                return x[: dot + 1] + frac + x[j:]
-            return x
-        except (ValueError, IndexError) as e:
-            biz.warn_once(
-                "⚠️ 非关键异常已忽略：时间戳小数秒截断失败（已忽略）。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
-                stage="emby_meta",
-                输入=x,
-                错误=type(e).__name__,
-            )
-            return x
-
-    s2 = _trim_frac_seconds(s)
-
-    # Prefer fromisoformat for broad compatibility (+00:00, etc.)
+def _trim_frac_seconds(value: str) -> str:
     try:
-        iso = s2
-        if iso.endswith("Z"):
-            iso = iso[:-1] + "+00:00"
-        if "T" in iso:
-            dt = datetime.fromisoformat(iso)
-            if dt.tzinfo is None:
-                dt = dt.replace(tzinfo=timezone.utc)
-            else:
-                dt = dt.astimezone(timezone.utc)
-            return dt
+        dot = value.find(".")
+        if dot < 0:
+            return value
+        end = dot + 1
+        while end < len(value) and value[end].isdigit():
+            end += 1
+        frac = value[dot + 1 : end]
+        return value[: dot + 1] + frac[:6] + value[end:] if len(frac) > 6 else value
+    except (ValueError, IndexError) as e:
+        biz.warn_once(
+            "⚠️ 非关键异常已忽略：时间戳小数秒截断失败（已忽略）。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
+            stage="emby_meta",
+            输入=value,
+            错误=type(e).__name__,
+        )
+        return value
+
+
+def _parse_iso_datetime(value: str) -> Optional[datetime]:
+    try:
+        iso = value[:-1] + "+00:00" if value.endswith("Z") else value
+        if "T" not in iso:
+            return None
+        dt = datetime.fromisoformat(iso)
+        return dt.replace(tzinfo=timezone.utc) if dt.tzinfo is None else dt.astimezone(timezone.utc)
     except Exception:
         biz.detail(
             "ℹ️ [ISO 时间格式解析]失败：无法解析 ISO 8601 格式的时间字符串。"
             "可能原因：时间格式不标准、时区信息缺失、或包含特殊字符。"
             "影响：将尝试使用备用格式解析，如果全部失败则返回 None",
-            value=s2,
+            value=value,
         )
+        return None
 
-    # Fallback: strict formats we historically supported (after trimming).
+
+def _parse_known_datetime_formats(value: str) -> Optional[datetime]:
     for fmt in ("%Y-%m-%dT%H:%M:%S.%fZ", "%Y-%m-%dT%H:%M:%SZ", "%Y-%m-%d"):
         try:
-            dt = datetime.strptime(s2, fmt)
-            if fmt.endswith("Z") and s2.endswith("Z"):
-                dt = dt.replace(tzinfo=timezone.utc)
-            elif dt.tzinfo is None:
-                dt = dt.replace(tzinfo=timezone.utc)
-            return dt
+            dt = datetime.strptime(value, fmt)
+            if fmt.endswith("Z") and value.endswith("Z"):
+                return dt.replace(tzinfo=timezone.utc)
+            return dt.replace(tzinfo=timezone.utc) if dt.tzinfo is None else dt
         except ValueError:
             continue
-
     return None
+
+
+def _parse_premiere(date_val) -> Optional[datetime]:
+    """Parse Emby/.NET datetime variants to a Python datetime."""
+    if not date_val:
+        return None
+    if isinstance(date_val, datetime):
+        return date_val
+
+    value = str(date_val).strip()
+    if not value:
+        return None
+    trimmed = _trim_frac_seconds(value)
+    return _parse_iso_datetime(trimmed) or _parse_known_datetime_formats(trimmed)
 
 
 def extract_local_meta(item: EmbyItem, library_name: Optional[str]) -> LocalMeta:

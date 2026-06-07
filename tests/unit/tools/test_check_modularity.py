@@ -303,3 +303,7 @@ def test_notifier_composite_path_passes_strict_modularity_gate() -> None:
 
 def test_tg_parser_commands_path_passes_strict_modularity_gate() -> None:
     assert check_modularity.main(["--paths", "tg_bot/common/parser_commands.py"]) == 0
+
+
+def test_notifier_metadata_emby_meta_path_passes_strict_modularity_gate() -> None:
+    assert check_modularity.main(["--paths", "notifier/metadata/emby_meta.py"]) == 0
