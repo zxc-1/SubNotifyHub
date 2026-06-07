@@ -242,8 +242,7 @@ class CrawlerService:
 
     async def stop(self) -> None:
         self._stop_event.set()
-        # Tasks are owned by TaskRegistry, so registry.shutdown() will cancel them.
-        # Here we only close DB pool.
+        await self._stop_background_loops()
         try:
             web_access_service = getattr(self.app.state, "crawler_web_access_service", None)
             if web_access_service is not None and hasattr(web_access_service, "close"):
@@ -260,6 +259,22 @@ class CrawlerService:
             await self._pool.close()
             self._pool = None
         biz.ok("✅ NSFW 采集服务已停止：不再执行采集/投递任务。")
+
+    async def _stop_background_loops(self, *, timeout: float = 10.0) -> None:
+        tasks = [task for task in self._tasks if not task.done()]
+        if not tasks:
+            self._tasks.clear()
+            return
+
+        for task in tasks:
+            task.cancel()
+
+        try:
+            await asyncio.wait_for(asyncio.gather(*tasks, return_exceptions=True), timeout=timeout)
+        except asyncio.TimeoutError as exc:
+            suppress(site="crawler/service:stop_background_loops_timeout", exc=exc, logger=biz, fallback=None)
+        finally:
+            self._tasks.clear()
 
     async def _worker_loop(self, pool: SQLitePool, *, queue: str, ctx: dict[str, Any], poll_interval_ms: int) -> None:
         await run_worker_loop(
