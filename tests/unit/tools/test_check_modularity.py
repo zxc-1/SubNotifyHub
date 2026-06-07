@@ -407,3 +407,7 @@ def test_tg_features_account_handlers_path_passes_strict_modularity_gate() -> No
 
 def test_tg_features_hdhive_handlers_path_passes_strict_modularity_gate() -> None:
     assert check_modularity.main(["--paths", "tg_bot/features/hdhive/handlers.py"]) == 0
+
+
+def test_tg_features_hdhive_views_path_passes_strict_modularity_gate() -> None:
+    assert check_modularity.main(["--paths", "tg_bot/features/hdhive/views.py"]) == 0
