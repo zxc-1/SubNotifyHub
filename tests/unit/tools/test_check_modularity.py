@@ -403,3 +403,7 @@ def test_tg_handlers_share_path_passes_strict_modularity_gate() -> None:
 
 def test_tg_features_account_handlers_path_passes_strict_modularity_gate() -> None:
     assert check_modularity.main(["--paths", "tg_bot/features/account/handlers.py"]) == 0
+
+
+def test_tg_features_hdhive_handlers_path_passes_strict_modularity_gate() -> None:
+    assert check_modularity.main(["--paths", "tg_bot/features/hdhive/handlers.py"]) == 0
