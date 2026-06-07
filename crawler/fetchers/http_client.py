@@ -6,6 +6,7 @@ from collections import deque
 import httpx
 
 from core.logging import get_biz_logger
+from core.loop_local import loop_local
 from core.suppress import suppress
 from core.task_registry import create_task_logged
 
@@ -14,7 +15,10 @@ biz = get_biz_logger(__name__)
 
 _CLIENTS: dict[tuple[int, str, str, float], httpx.AsyncClient] = {}
 _LRU: deque[tuple[int, str, str, float]] = deque()
-_LOCK = asyncio.Lock()
+
+
+def _get_lock() -> asyncio.Lock:
+    return loop_local("crawler:http_client_lock", asyncio.Lock)
 
 
 def _norm_str(v: str | None) -> str:
@@ -50,7 +54,7 @@ async def get_crawler_http_client(
         _LRU.append(key)
         return _CLIENTS[key]
 
-    async with _LOCK:
+    async with _get_lock():
         # Double-check under lock.
         if key in _CLIENTS:
             try:

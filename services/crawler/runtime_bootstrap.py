@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import weakref
 from dataclasses import dataclass
 from inspect import isawaitable
 from pathlib import Path
@@ -81,10 +82,15 @@ class CrawlerRuntimeBootstrap:
 
     def _get_init_lock(self, *, request: Request) -> asyncio.Lock:
         state = request.app.state
-        lock = getattr(state, "_crawler_db_pool_init_lock", None)
+        loop = asyncio.get_running_loop()
+        locks = getattr(state, "_crawler_db_pool_init_locks", None)
+        if not isinstance(locks, weakref.WeakKeyDictionary):
+            locks = weakref.WeakKeyDictionary()
+            state._crawler_db_pool_init_locks = locks
+        lock = locks.get(loop)
         if lock is None:
             lock = asyncio.Lock()
-            state._crawler_db_pool_init_lock = lock
+            locks[loop] = lock
         return lock
 
     async def get_pool(self, *, request: Request) -> Any:
