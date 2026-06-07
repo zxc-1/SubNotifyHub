@@ -180,6 +180,7 @@ async function openQrLogin(): Promise<void> {
 
   qrWsDegradedUnsubscribe = ws.onDegradedChange((degraded) => {
     if (!degraded || qrAborted || session !== qrSessionId || !qrOpen.value) return
+    stopQrPolling()
     qrStatus.value = '实时推送中断，切换到轮询模式…'
     startQrPolling(qid, qtoken, session)
   })
@@ -199,6 +200,15 @@ async function openQrLogin(): Promise<void> {
       cleanupQrRealtime()
     }
   }, 2 * 60 * 1000)
+
+  // 即使 WebSocket 连接未显式降级，也可能因为频道订阅/服务端推送缺失而收不到扫码状态。
+  // 2 秒内没有实时事件时启动轮询兜底；若实时事件先返回，cleanupQrRealtime 会取消该 timer。
+  qrPollTimer = setTimeout(() => {
+    qrPollTimer = null
+    if (qrAborted || session !== qrSessionId || !qrOpen.value) return
+    qrStatus.value = '实时推送未返回，使用轮询模式…'
+    startQrPolling(qid, qtoken, session)
+  }, 2000)
 }
 
 // 轮询 fallback（WebSocket 降级时使用）

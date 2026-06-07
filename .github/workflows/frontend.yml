@@ -4,6 +4,15 @@ on:
   pull_request:
     paths:
       - "frontend/**"
+      - "templates/index.html.j2"
+      - "admin/**"
+      - "api/**"
+      - "services/admin_config/**"
+      - "services/**/api/**"
+      - "services/dashboard/**"
+      - "settings/tg.py"
+      - "core/middleware/response_envelope.py"
+      - "bootstrap/bootstrap_app_factory.py"
       - ".github/workflows/frontend.yml"
   merge_group:
 

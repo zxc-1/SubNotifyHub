@@ -200,7 +200,6 @@ export interface WhitelistItem {
   kind: 'file' | 'directory'
   value: string
   added_at?: number
-  reason?: string
   [key: string]: unknown
 }
 
@@ -483,16 +482,9 @@ export function useDedupApi() {
         }>('/templates')
         return { items: r.templates ?? [], active: r.active_template ?? undefined }
       },
-      active() {
-        return G<TemplateItem | null>('/templates/active')
-      },
       setActive(name: string) {
-        return P<{ ok?: boolean; message?: string; display_name?: string }>(
-          `/templates/${encodeURIComponent(name)}/activate`,
-        )
-      },
-      save(name: string, body: TemplateItem) {
-        return PUT<TemplateItem>(`/templates/${encodeURIComponent(name)}`, body)
+        // 后端契约：PUT /templates/active，name 在 body（services/dedup/api/templates.py）。
+        return PUT<{ name?: string; display_name?: string; message?: string }>('/templates/active', { name })
       },
       remove(name: string) {
         return DEL<{ ok?: boolean }>(`/templates/${encodeURIComponent(name)}`)
@@ -506,11 +498,11 @@ export function useDedupApi() {
         const r = await G<{ items?: WhitelistItem[]; total_count?: number }>('/whitelist', params)
         return { items: r.items ?? [], total: r.total_count ?? 0 }
       },
-      addFile(value: string, reason?: string) {
-        return P<WhitelistItem>('/whitelist/file', reason ? { value, reason } : { value })
+      addFile(value: string) {
+        return P<WhitelistItem>('/whitelist/file', { value })
       },
-      addDirectory(value: string, reason?: string) {
-        return P<WhitelistItem>('/whitelist/directory', reason ? { value, reason } : { value })
+      addDirectory(value: string) {
+        return P<WhitelistItem>('/whitelist/directory', { value })
       },
       addBatch(body: { kind: 'file' | 'directory'; values: string[] }) {
         return P<{ ok?: boolean }>('/files/whitelist/batch', body)
