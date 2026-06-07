@@ -54,7 +54,7 @@ async def notify_mediahelp(
             from api.deps import get_ctx
 
             worker = getattr(get_ctx(request), "notifier_worker", None)
-        except (ImportError, AttributeError, RuntimeError) as e:
+        except (ImportError, AttributeError, RuntimeError, TemporaryError) as e:
             biz.warn(
                 "⚠️ MediaHelp 上下文获取失败：将使用备用 app.state 获取 Worker（不影响推送）。建议检查依赖注入 get_ctx 是否可用。",
                 错误=type(e).__name__,

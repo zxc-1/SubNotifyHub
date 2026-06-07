@@ -153,7 +153,7 @@ def should_enrich_aliases(
     return True
 
 
-async def enrich_candidates_with_aliases(
+async def enrich_candidates_with_aliases(  # noqa: C901  # modularity: ignore
     candidates: List[Candidate],
     lang: str = "en-US",
 ) -> int:

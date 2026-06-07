@@ -9,6 +9,7 @@ from core.db.aiosqlite_lifecycle import close_aiosqlite_connection
 from core.db.pool_config import PoolConfig
 from core.exceptions.base import ConfigurationError, DatabaseError
 from core.logging import get_biz_logger
+from settings import timeouts
 
 """
 异步 SQLite 连接池
@@ -87,7 +88,7 @@ class AsyncConnectionPool:
         await conn.execute("PRAGMA journal_mode=WAL;")
         await conn.execute("PRAGMA synchronous=NORMAL;")
         await conn.execute("PRAGMA foreign_keys=ON;")
-        await conn.execute(f"PRAGMA busy_timeout={int(self._config.connection_timeout * 1000)};")
+        await conn.execute(f"PRAGMA busy_timeout={timeouts.get_db_busy_timeout_ms()};")
 
         async with self._lock:
             self._total_created += 1

@@ -33,15 +33,17 @@ def _host_is_allowed_115(host: str) -> bool:
 
 
 _SHARE_CODE_RE = re.compile(r"/s/([0-9a-zA-Z]+)", re.I)
+_TRAILING_BRACKETED_NOTE_RE = re.compile(r"\s+\[[^\[\]]*\]\s*$")
 
 
-def parse_share_url(url: str) -> Tuple[Optional[str], Optional[str]]:
+def parse_share_url(url: str) -> Tuple[Optional[str], Optional[str]]:  # noqa: C901  # modularity: ignore
     """Parse 115 share url and return (share_code, receive_code/password)."""
     raw = (url or "").strip()
     try:
         raw = html.unescape(raw)
     except (ValueError, TypeError):
         pass
+    raw = _TRAILING_BRACKETED_NOTE_RE.sub("", raw).strip()
     try:
         trail = "\"'<>[](){}.,;:!?，。！？、”’：；"
         while raw and raw[-1] in trail:

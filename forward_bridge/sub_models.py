@@ -24,6 +24,8 @@ class SubCacheEntryModel(BaseModel):
     year: Optional[str] = None
     cron: Optional[str] = None
     selected_seasons: List[int] = Field(default_factory=list)
+    uuids: List[str] = Field(default_factory=list)
+    subscriptions: List[Dict[str, Any]] = Field(default_factory=list)
     raw: Dict[str, Any] = Field(default_factory=dict)
 
 
