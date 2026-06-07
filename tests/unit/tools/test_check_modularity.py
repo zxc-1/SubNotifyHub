@@ -193,5 +193,9 @@ def test_forward_sub_cache_path_passes_strict_modularity_gate() -> None:
     assert check_modularity.main(["--paths", "forward_bridge/sub_cache.py"]) == 0
 
 
+def test_services_runtime_usecases_path_passes_strict_modularity_gate() -> None:
+    assert check_modularity.main(["--paths", "services/runtime/usecases.py"]) == 0
+
+
 def test_crawler_data_plane_paths_passes_strict_modularity_gate() -> None:
     assert check_modularity.main(["--paths", "crawler/config.py", "crawler/pipeline/run_job.py", "crawler/subscriptions/loop.py"]) == 0
