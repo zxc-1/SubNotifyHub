@@ -68,6 +68,11 @@ class FakeUsecase:
         )
 
 
+class UnexpectedFailureUsecase(FakeUsecase):
+    async def transfer_openlist(self, source_input, *, target_cid: str, target_type: str, options=None):
+        raise Exception("unexpected failure with token=secret")
+
+
 async def test_runner_executes_openlist_path_and_updates_existing_task() -> None:
     store = AsyncInMemoryNetdiskRapidStore()
     await store.create_task(make_task())
@@ -161,6 +166,20 @@ async def test_runner_fails_fast_when_target_transport_missing() -> None:
     assert task.error_code == "TARGET_TRANSPORT_NOT_CONFIGURED"
     assert usecase.calls == []
     assert [attempt.error_code for attempt in await store.list_attempts("task-1")] == ["TARGET_TRANSPORT_NOT_CONFIGURED"]
+
+
+async def test_runner_marks_task_failed_when_usecase_raises_unexpected_exception() -> None:
+    store = AsyncInMemoryNetdiskRapidStore()
+    await store.create_task(make_task())
+    runner = NetdiskRapidTaskRunner(store=store, usecase=UnexpectedFailureUsecase(), target_configured={"115_normal": True})
+
+    await runner.run_task("task-1", SimpleNamespace(cancel_requested=lambda: False))
+
+    task = await store.get_task("task-1")
+    assert task.status is TaskStatus.FAILED
+    assert task.error_code == "NETDISK_RAPID_TASK_FAILED"
+    assert "secret" not in (task.error_message or "")
+    assert [attempt.error_code for attempt in await store.list_attempts("task-1")] == ["NETDISK_RAPID_TASK_FAILED"]
 
 
 async def test_runner_skips_terminal_cancelled_task_without_execute() -> None:

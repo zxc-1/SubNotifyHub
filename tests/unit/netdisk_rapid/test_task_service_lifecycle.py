@@ -29,6 +29,17 @@ class RecordingWorker:
         self.cleared.append(task_id)
 
 
+class SmallPageTaskStore(AsyncInMemoryNetdiskRapidStore):
+    async def list_tasks(
+        self,
+        *,
+        limit: int,
+        cursor: str | None,
+        status: str | None,
+    ):
+        return await super().list_tasks(limit=min(limit, 2), cursor=cursor, status=status)
+
+
 async def service() -> tuple[NetdiskRapidTaskService, AsyncInMemoryNetdiskRapidStore, RecordingWorker]:
     store = AsyncInMemoryNetdiskRapidStore()
     worker = RecordingWorker()
@@ -219,6 +230,60 @@ async def test_batch_create_get_retry_cancel_semantics():
     assert cancelled.status == "cancelled"
 
 
+async def test_cancel_batch_scans_all_task_pages_for_children():
+    store = SmallPageTaskStore()
+    worker = RecordingWorker()
+    svc = NetdiskRapidTaskService(store=store, worker=worker, global_options=RapidGlobalOptions())
+    batch = await svc.submit_openlist_directory(path="/dir", target_cid="0", target_type="115_normal", options=RapidBatchOptions())
+    children = [
+        await svc.create_batch_child_task(
+            batch_id=batch.batch_id,
+            source_identity=f"openlist:/dir/page-{index}.mkv",
+            source_path=f"/dir/page-{index}.mkv",
+            target_cid="0",
+            target_type="115_normal",
+        )
+        for index in range(5)
+    ]
+    worker.cancelled.clear()
+
+    cancelled = await svc.cancel_batch(batch.batch_id)
+
+    assert cancelled.status == "cancelled"
+    assert worker.cancelled == [child.task_id for child in children]
+    assert [await store.get_task(child.task_id) for child in children]
+    assert [(await store.get_task(child.task_id)).status for child in children] == [TaskStatus.CANCELLED] * 5
+
+
+async def test_create_batch_child_task_finds_existing_child_across_task_pages():
+    store = SmallPageTaskStore()
+    worker = RecordingWorker()
+    svc = NetdiskRapidTaskService(store=store, worker=worker, global_options=RapidGlobalOptions())
+    batch = await svc.submit_openlist_directory(path="/dir", target_cid="0", target_type="115_normal", options=RapidBatchOptions())
+    children = [
+        await svc.create_batch_child_task(
+            batch_id=batch.batch_id,
+            source_identity=f"openlist:/dir/page-{index}.mkv",
+            source_path=f"/dir/page-{index}.mkv",
+            target_cid="0",
+            target_type="115_normal",
+        )
+        for index in range(5)
+    ]
+    worker.enqueued.clear()
+
+    reused = await svc.create_batch_child_task(
+        batch_id=batch.batch_id,
+        source_identity="openlist:/dir/page-4.mkv",
+        source_path="/dir/page-4.mkv",
+        target_cid="0",
+        target_type="115_normal",
+    )
+
+    assert reused.task_id == children[4].task_id
+    assert worker.enqueued == [children[4].task_id]
+
+
 async def test_resume_pending_and_interrupted_requeues_same_tasks():
     svc, store, worker = await service()
     pending = await svc.submit_openlist_path(path="/a.mkv", target_cid="0", target_type="115_normal", options=RapidOptions())
@@ -232,6 +297,21 @@ async def test_resume_pending_and_interrupted_requeues_same_tasks():
     assert worker.enqueued == [pending.task_id, running.task_id]
     assert (await store.get_task(running.task_id)).run_no == 2
     assert [attempt.phase for attempt in await store.list_attempts(running.task_id)][-1] == "resume"
+
+
+async def test_resume_pending_and_interrupted_scans_all_task_pages():
+    store = SmallPageTaskStore()
+    worker = RecordingWorker()
+    svc = NetdiskRapidTaskService(store=store, worker=worker, global_options=RapidGlobalOptions())
+    receipts = [
+        await svc.submit_openlist_path(path=f"/page-{index}.mkv", target_cid="0", target_type="115_normal", options=RapidOptions()) for index in range(5)
+    ]
+    worker.enqueued.clear()
+
+    resumed = await svc.resume_pending_and_interrupted()
+
+    assert list(resumed) == [receipt.task_id for receipt in receipts]
+    assert worker.enqueued == [receipt.task_id for receipt in receipts]
 
 
 async def test_resume_does_not_requeue_cancel_requested_task():

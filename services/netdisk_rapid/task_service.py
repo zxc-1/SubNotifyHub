@@ -3,7 +3,7 @@ from __future__ import annotations
 import hashlib
 import uuid
 from datetime import UTC, datetime
-from typing import Literal
+from typing import AsyncIterator, Literal
 
 from services.netdisk_rapid.errors import NetdiskRapidError
 from services.netdisk_rapid.models import (
@@ -232,9 +232,8 @@ class NetdiskRapidTaskService:
         return batch_view(updated)
 
     async def resume_pending_and_interrupted(self) -> tuple[str, ...]:
-        rows, _cursor = await self.store.list_tasks(limit=10000, cursor=None, status=None)
         resumed: list[str] = []
-        for record in rows:
+        async for record in self._iter_all_tasks():
             if record.status is TaskStatus.CANCEL_REQUESTED:
                 updated = await self.store.update_task(record.task_id, TransferTaskPatch(status=TaskStatus.CANCELLED))
                 await self.store.append_attempt(record.task_id, TransferAttemptRecord(TransferMode.REJECT, phase="resume_cancelled", run_no=updated.run_no))
@@ -321,6 +320,18 @@ class NetdiskRapidTaskService:
         if self.worker is not None and hasattr(self.worker, "enqueue_task"):
             await self.worker.enqueue_task(task_id)
 
+    async def _iter_all_tasks(self, *, status: str | None = None, page_size: int = 500) -> AsyncIterator[TransferTaskRecord]:
+        cursor: str | None = None
+        seen_cursors: set[str] = set()
+        while True:
+            rows, next_cursor = await self.store.list_tasks(limit=page_size, cursor=cursor, status=status)
+            for record in rows:
+                yield record
+            if not next_cursor or next_cursor in seen_cursors:
+                return
+            seen_cursors.add(next_cursor)
+            cursor = next_cursor
+
     def _request_cancel(self, task_id: str) -> None:
         if self.worker is not None and hasattr(self.worker, "request_cancel"):
             self.worker.request_cancel(task_id)
@@ -370,8 +381,7 @@ class NetdiskRapidTaskService:
         target_type: TargetType,
         target_cid: str,
     ) -> TransferTaskRecord | None:
-        rows, _cursor = await self.store.list_tasks(limit=10000, cursor=None, status=None)
-        for record in rows:
+        async for record in self._iter_all_tasks():
             if (
                 record.batch_id == batch_id
                 and record.source_identity == source_identity
@@ -382,8 +392,7 @@ class NetdiskRapidTaskService:
         return None
 
     async def _cancel_batch_children(self, batch_id: str) -> None:
-        rows, _cursor = await self.store.list_tasks(limit=10000, cursor=None, status=None)
-        for record in rows:
+        async for record in self._iter_all_tasks():
             if record.batch_id != batch_id:
                 continue
             if record.status is TaskStatus.PENDING:

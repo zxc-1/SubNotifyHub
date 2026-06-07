@@ -9,6 +9,7 @@ from services.netdisk_rapid.models import (
     BatchExpansionStatus,
     BatchItemRecord,
     BatchStatus,
+    BatchTaskPatch,
     BatchTaskRecord,
     LinkCacheRecord,
     MaterialCacheKey,
@@ -76,6 +77,12 @@ async def test_create_update_task_and_attempts_are_stable_and_sanitized(store):
     retried = await store.update_task("task-1", TransferTaskPatch(status=TaskStatus.PENDING, increment_run_no=True))
     assert retried.task_id == "task-1"
     assert retried.run_no == 2
+    assert retried.error_code == "X"
+    assert retried.error_message == updated.error_message
+
+    cleared = await store.update_task("task-1", TransferTaskPatch(error_code=None, error_message=None))
+    assert cleared.error_code is None
+    assert cleared.error_message is None
 
     attempt = await store.append_attempt(
         "task-1",
@@ -133,6 +140,26 @@ async def test_batch_items_dedupe_counters_and_retry_reset(store):
     await store.reset_retryable_batch_children("batch-1")
     statuses = {item.source_identity: item.status for item in await store.list_batch_items("batch-1")}
     assert statuses == {"source-a": TaskStatus.SUCCESS, "source-b": TaskStatus.PENDING, "source-c": TaskStatus.SKIPPED}
+
+
+async def test_batch_patch_preserves_existing_error_when_error_fields_are_omitted(store):
+    ts = now()
+    batch = BatchTaskRecord("batch-1", BatchStatus.RUNNING, BatchExpansionStatus.RUNNING, "115_normal", "0", "/dir", ts, ts)
+    await store.create_batch(batch)
+    failed = await store.update_batch(
+        "batch-1",
+        BatchTaskPatch(status=BatchStatus.FAILED, error_code="BATCH_ERR", error_message="batch failed"),
+    )
+
+    retried = await store.update_batch("batch-1", BatchTaskPatch(status=BatchStatus.RUNNING, increment_run_no=True))
+
+    assert retried.run_no == failed.run_no + 1
+    assert retried.error_code == "BATCH_ERR"
+    assert retried.error_message == "batch failed"
+
+    cleared = await store.update_batch("batch-1", BatchTaskPatch(error_code=None, error_message=None))
+    assert cleared.error_code is None
+    assert cleared.error_message is None
 
 
 async def test_material_proof_link_and_temp_resource_contract(store):
@@ -223,3 +250,24 @@ async def test_persistent_task_does_not_write_share_password_plaintext(tmp_path)
     restored = await reopened.get_task("secret-task")
     assert restored.source_password is None
     assert restored.source_password_required is True
+
+
+async def test_persistent_list_tasks_keeps_in_process_share_password(tmp_path):
+    db_path = tmp_path / "runtime.db"
+    store = PersistentNetdiskRapidStore(db_path)
+    await store.create_task(
+        make_task("secret-task").__class__(
+            **{
+                **make_task("secret-task").__dict__,
+                "source_password": "secret-pass",
+                "source_password_required": True,
+            }
+        )
+    )
+
+    page, cursor = await store.list_tasks(limit=10, cursor=None, status=None)
+
+    assert cursor is None
+    assert page[0].task_id == "secret-task"
+    assert page[0].source_password == "secret-pass"
+    assert page[0].source_password_required is True
