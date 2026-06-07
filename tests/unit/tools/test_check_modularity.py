@@ -271,3 +271,7 @@ def test_tg_dispatch_audit_path_passes_strict_modularity_gate() -> None:
 
 def test_services_dedup_quality_scorer_path_passes_strict_modularity_gate() -> None:
     assert check_modularity.main(["--paths", "services/dedup/core/quality_scorer.py"]) == 0
+
+
+def test_web_access_policies_path_passes_strict_modularity_gate() -> None:
+    assert check_modularity.main(["--paths", "web_access/policies.py"]) == 0

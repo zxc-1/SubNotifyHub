@@ -167,49 +167,59 @@ class PolicyResolver:
             return base
         return self._apply_rule_overrides(base, rule)
 
-    def _apply_rule_overrides(self, policy: AccessPolicy, rule: dict[str, Any]) -> AccessPolicy:
-        updated = replace(policy)
-        if "timeout_ms" in rule:
-            updated.timeout_ms = int(rule["timeout_ms"])
-        if "use_session" in rule:
-            updated.use_session = bool(rule["use_session"])
-        if "session_required" in rule:
-            updated.session_required = bool(rule["session_required"])
-        if "cache_ttl_sec" in rule:
-            updated.cache_ttl_sec = int(rule["cache_ttl_sec"])
-        if "cache_policy" in rule:
-            updated.cache_policy = str(rule["cache_policy"])
-        if "cache_scope" in rule:
-            updated.cache_scope = self._coerce_cache_scope(rule.get("cache_scope"))
-        if "cache_failure_ttl_sec" in rule:
-            updated.cache_failure_ttl_sec = int(rule["cache_failure_ttl_sec"])
+    def _apply_scalar_overrides(self, updated: AccessPolicy, rule: dict[str, Any]) -> None:
+        scalar_fields = {
+            "timeout_ms": int,
+            "use_session": bool,
+            "session_required": bool,
+            "cache_ttl_sec": int,
+            "cache_policy": str,
+            "cache_failure_ttl_sec": int,
+            "require_visible_text": bool,
+            "owner": str,
+            "notes": str,
+            "circuit_breaker_threshold": int,
+            "circuit_breaker_cooldown_sec": int,
+        }
+        attr_names = {"wait_selector": "default_wait_selector", "require_visible_text": "default_require_visible_text"}
+        for key, caster in scalar_fields.items():
+            if key in rule:
+                setattr(updated, attr_names.get(key, key), caster(rule[key]))
         if "wait_selector" in rule:
             updated.default_wait_selector = str(rule.get("wait_selector") or "")
-        if "require_visible_text" in rule:
-            updated.default_require_visible_text = bool(rule["require_visible_text"])
-        if "runtime_hints" in rule:
-            merged_hints = dict(updated.default_runtime_hints)
-            merged_hints.update(self.sanitize_runtime_hints(rule.get("runtime_hints") or {}))
-            updated.default_runtime_hints = merged_hints
+        if "cache_scope" in rule:
+            updated.cache_scope = self._coerce_cache_scope(rule.get("cache_scope"))
+
+    def _apply_runtime_hints_override(self, updated: AccessPolicy, rule: dict[str, Any]) -> None:
+        if "runtime_hints" not in rule:
+            return
+        merged_hints = dict(updated.default_runtime_hints)
+        merged_hints.update(self.sanitize_runtime_hints(rule.get("runtime_hints") or {}))
+        updated.default_runtime_hints = merged_hints
+
+    def _apply_stealth_backend_overrides(self, updated: AccessPolicy, rule: dict[str, Any]) -> None:
         if "allowed_stealth_backends" in rule:
             updated.allowed_stealth_backends = self._coerce_allowed_backends(rule.get("allowed_stealth_backends"), updated.stealth_backend)
-        if "stealth_backend" in rule and str(rule["stealth_backend"]) in _VALID_STEALTH_BACKENDS:
-            updated.stealth_backend = str(rule["stealth_backend"])
-            if updated.stealth_backend not in updated.allowed_stealth_backends:
-                updated.allowed_stealth_backends = (updated.stealth_backend, *updated.allowed_stealth_backends)
+        if "stealth_backend" not in rule or str(rule["stealth_backend"]) not in _VALID_STEALTH_BACKENDS:
+            return
+        updated.stealth_backend = str(rule["stealth_backend"])
+        if updated.stealth_backend not in updated.allowed_stealth_backends:
+            updated.allowed_stealth_backends = (updated.stealth_backend, *updated.allowed_stealth_backends)
+
+    def _apply_backend_config_overrides(self, updated: AccessPolicy, rule: dict[str, Any]) -> None:
         for backend_name in _VALID_STEALTH_BACKENDS:
-            if backend_name in rule:
-                merged_config = dict(updated.stealth_configs.get(backend_name, {}))
-                merged_config.update(dict(rule.get(backend_name) or {}))
-                updated.stealth_configs[backend_name] = merged_config
-        if "owner" in rule:
-            updated.owner = str(rule["owner"])
-        if "notes" in rule:
-            updated.notes = str(rule["notes"])
-        if "circuit_breaker_threshold" in rule:
-            updated.circuit_breaker_threshold = int(rule["circuit_breaker_threshold"])
-        if "circuit_breaker_cooldown_sec" in rule:
-            updated.circuit_breaker_cooldown_sec = int(rule["circuit_breaker_cooldown_sec"])
+            if backend_name not in rule:
+                continue
+            merged_config = dict(updated.stealth_configs.get(backend_name, {}))
+            merged_config.update(dict(rule.get(backend_name) or {}))
+            updated.stealth_configs[backend_name] = merged_config
+
+    def _apply_rule_overrides(self, policy: AccessPolicy, rule: dict[str, Any]) -> AccessPolicy:
+        updated = replace(policy)
+        self._apply_scalar_overrides(updated, rule)
+        self._apply_runtime_hints_override(updated, rule)
+        self._apply_stealth_backend_overrides(updated, rule)
+        self._apply_backend_config_overrides(updated, rule)
         return updated
 
     def resolve_runtime_hints(self, request: PageRequest, policy: AccessPolicy) -> dict[str, Any]:
