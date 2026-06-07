@@ -147,89 +147,79 @@ def should_enrich_aliases(
     return True
 
 
-async def enrich_candidates_with_aliases(
-    candidates: List[Candidate],
-    lang: str = "en-US",
-) -> int:
-    """Enrich candidates with alternative titles from TMDB.
+def _apply_alias_cache(candidate: Candidate, lang: str) -> bool | None:
+    try:
+        media_type = "movie" if str(candidate.media_type).strip().lower() == "movie" else "tv"
+        key = (media_type, int(candidate.tmdb_id), lang)
+        cached = alias_cache_get(key)
+        if cached is None:
+            return None
+        if candidate.extra is None:
+            candidate.extra = {}
+        candidate.extra["_aliases"] = cached
+        return True
+    except (ValueError, TypeError, KeyError, AttributeError):
+        biz.warn_once(
+            f"⚠️ 非关键异常已忽略：alias cache 查询失败（已忽略） - tmdb_id={getattr(candidate, 'tmdb_id', None)}。"
+            "建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。"
+        )
+        return None
 
-    Args:
-        candidates: List of candidates to enrich
-        lang: Language for alias enrichment
 
-    Returns:
-        Number of cache hits
-    """
+def _split_alias_cache_hits(candidates: List[Candidate], lang: str) -> tuple[int, List[Candidate]]:
     cache_hit = 0
     miss: List[Candidate] = []
+    for candidate in candidates:
+        hit = _apply_alias_cache(candidate, lang)
+        if hit:
+            cache_hit += 1
+        else:
+            miss.append(candidate)
+    return cache_hit, miss
 
-    # Pre-check in-memory alias cache
-    for c in candidates:
-        try:
-            mt = "movie" if str(c.media_type).strip().lower() == "movie" else "tv"
-            key = (mt, int(c.tmdb_id), lang)
-            cached = alias_cache_get(key)
-            if cached is not None:
-                cache_hit += 1
-                if c.extra is None:
-                    c.extra = {}
-                c.extra["_aliases"] = cached
-            else:
-                miss.append(c)
-        except (ValueError, TypeError, KeyError, AttributeError):
-            biz.warn_once(
-                f"⚠️ 非关键异常已忽略：alias cache 查询失败（已忽略） - tmdb_id={getattr(c, 'tmdb_id', None)}。"
-                "建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。"
-            )
-            miss.append(c)
 
-    sem = _get_alias_enrich_sem()
-    t0 = time.monotonic()
+async def _enrich_alias_candidate(candidate: Candidate, sem: asyncio.Semaphore, lang: str) -> None:
+    try:
+        async with sem:
+            aliases = await fetch_tmdb_alias_titles(tmdb_id=int(candidate.tmdb_id), media_type=str(candidate.media_type), lang=lang)
+        if aliases:
+            if candidate.extra is None:
+                candidate.extra = {}
+            candidate.extra["_aliases"] = sorted(set((candidate.extra.get("_aliases") or []) + (aliases or [])))
+    except (httpx.HTTPError, OSError, asyncio.TimeoutError, RuntimeError, ValueError, TypeError):
+        biz.warn_once(
+            "⚠️ 非关键异常已忽略：alias fetch 失败（已忽略） - "
+            f"tmdb_id={getattr(candidate, 'tmdb_id', None)}, "
+            f"media_type={getattr(candidate, 'media_type', None)}。"
+            "建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。"
+        )
 
-    async def _enrich_one(c: Candidate) -> None:
-        try:
-            async with sem:
-                aliases = await fetch_tmdb_alias_titles(
-                    tmdb_id=int(c.tmdb_id),
-                    media_type=str(c.media_type),
-                    lang=lang,
-                )
-            if aliases:
-                if c.extra is None:
-                    c.extra = {}
-                c.extra["_aliases"] = sorted(set((c.extra.get("_aliases") or []) + (aliases or [])))
-        except (httpx.HTTPError, OSError, asyncio.TimeoutError, RuntimeError, ValueError, TypeError):
-            biz.warn_once(
-                f"⚠️ 非关键异常已忽略：alias fetch 失败（已忽略） - tmdb_id={getattr(c, 'tmdb_id', None)}, media_type={getattr(c, 'media_type', None)}。"
-                "建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。"
-            )
 
-    if miss:
-        res = await asyncio.gather(*[_enrich_one(c) for c in miss], return_exceptions=True)
-        for _r in res:
-            if isinstance(_r, Exception):
-                biz.warn_once(
-                    f"⚠️ 非关键异常已忽略：并行任务失败（已忽略）：{type(_r).__name__}。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
-                    错误=str(_r),
-                )
-        for r in res or []:
-            if isinstance(r, Exception):
-                biz.detail(
-                    "ℹ️ [TMDB匹配]alias_enrich 并行任务失败：获取别名的并行任务抛出异常。"
-                    "可能原因：网络连接失败、TMDB API 超时、响应解析异常。"
-                    "影响：部分候选缺少别名增强,可能降低召回/合并质量",
-                    exc_info=r,
-                )
+def _log_alias_task_exceptions(results: List[Any]) -> None:
+    for result in results or []:
+        if not isinstance(result, Exception):
+            continue
+        biz.warn_once(
+            f"⚠️ 非关键异常已忽略：并行任务失败（已忽略）：{type(result).__name__}。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
+            错误=str(result),
+        )
+        biz.detail(
+            "ℹ️ [TMDB匹配]alias_enrich 并行任务失败：获取别名的并行任务抛出异常。"
+            "可能原因：网络连接失败、TMDB API 超时、响应解析异常。"
+            "影响：部分候选缺少别名增强,可能降低召回/合并质量",
+            exc_info=result,
+        )
 
-    dt_ms = int((time.monotonic() - t0) * 1000)
+
+def _log_alias_summary(candidates: List[Candidate], *, cache_hit: int, miss_count: int, started_at: float) -> None:
     try:
         biz.detail(
             "alias_enrich：操作异常：fetched",
             n=len(candidates),
             cache_hit=cache_hit,
-            miss=len(miss),
-            http_calls_est=(len(miss) * 2),
-            duration_ms=dt_ms,
+            miss=miss_count,
+            http_calls_est=(miss_count * 2),
+            duration_ms=int((time.monotonic() - started_at) * 1000),
         )
     except (ValueError, TypeError, AttributeError):
         biz.detail(
@@ -239,6 +229,21 @@ async def enrich_candidates_with_aliases(
             exc_info=True,
         )
 
+
+async def enrich_candidates_with_aliases(
+    candidates: List[Candidate],
+    lang: str = "en-US",
+) -> int:
+    """Enrich candidates with alternative titles from TMDB."""
+    cache_hit, miss = _split_alias_cache_hits(candidates, lang)
+    sem = _get_alias_enrich_sem()
+    started_at = time.monotonic()
+
+    if miss:
+        results = await asyncio.gather(*[_enrich_alias_candidate(candidate, sem, lang) for candidate in miss], return_exceptions=True)
+        _log_alias_task_exceptions(list(results))
+
+    _log_alias_summary(candidates, cache_hit=cache_hit, miss_count=len(miss), started_at=started_at)
     return cache_hit
 
 
@@ -247,32 +252,22 @@ def pool_is_low_quality(
     title: str,
     year: Optional[int],
 ) -> bool:
-    """Check if the candidate pool is low quality.
-
-    Args:
-        merged: Dictionary of merged candidates
-        title: The query title
-        year: The query year
-
-    Returns:
-        True if the pool is considered low quality
-    """
+    """Check if the candidate pool still needs recall/enrichment help."""
     if not merged:
         return True
     try:
-        tmp0 = sorted(list(merged.values()), key=lambda x: float(x[1]), reverse=True)
-        best_c0, best_sc0, _ = tmp0[0]
-        second_sc0 = float(tmp0[1][1]) if len(tmp0) > 1 else 0.0
-        gap0 = float(best_sc0) - float(second_sc0)
+        ranked = sorted(list(merged.values()), key=lambda item: float(item[1]), reverse=True)
+        best_candidate, best_score, _ = ranked[0]
+        second_score = float(ranked[1][1]) if len(ranked) > 1 else 0.0
+        gap = float(best_score) - float(second_score)
         try:
-            _scx, covx, _ = score_candidate_meta(title, year, best_c0)
-            cov0 = float(covx)
+            _score, coverage, _ = score_candidate_meta(title, year, best_candidate)
+            coverage = float(coverage)
         except (ValueError, TypeError, AttributeError):
-            cov0 = 0.0
+            coverage = 0.0
 
-        # Small gaps can happen due to multilingual titles
-        if (float(best_sc0) >= 0.90) and (cov0 >= 0.80):
+        if (float(best_score) >= 0.90) and (coverage >= 0.80):
             return False
-        return (float(best_sc0) < 0.62) or (gap0 < 0.06) or (cov0 < 0.35)
+        return (float(best_score) < 0.62) or (gap < 0.06) or (coverage < 0.35)
     except (ValueError, TypeError, IndexError, AttributeError):
         return True
