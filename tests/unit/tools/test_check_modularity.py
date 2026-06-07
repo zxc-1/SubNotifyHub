@@ -323,3 +323,7 @@ def test_notifier_metadata_tmdb_client_path_passes_strict_modularity_gate() -> N
 
 def test_settings_parsers_path_passes_strict_modularity_gate() -> None:
     assert check_modularity.main(["--paths", "settings/parsers.py"]) == 0
+
+
+def test_integrations_tmdb_gateway_path_passes_strict_modularity_gate() -> None:
+    assert check_modularity.main(["--paths", "integrations/tmdb_gateway.py"]) == 0
