@@ -48,6 +48,23 @@ async def mark_delivery_success(pool: SQLitePool, task_id: str) -> None:
     )
 
 
+async def mark_delivery_invalid(pool: SQLitePool, task_id: str, *, error: str) -> None:
+    await pool.execute(
+        """
+        UPDATE crawler.crawler_delivery_tasks
+        SET status='failed',
+            locked_at=NULL,
+            lock_owner=NULL,
+            last_error=$2,
+            finished_at=now(),
+            updated_at=now()
+        WHERE id=$1
+        """,
+        task_id,
+        str(error or "invalid_delivery_task"),
+    )
+
+
 async def mark_delivery_submitted(
     pool: SQLitePool,
     *,

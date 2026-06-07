@@ -60,11 +60,20 @@ FORBIDDEN_FILENAMES = {
     ".DS_Store",
 }
 
+FORBIDDEN_ROOT_FILENAMES = {
+    "pnpm-lock.yaml",
+}
+
 FORBIDDEN_SUFFIXES = {
     ".pyc",
     ".pyo",
     ".orig",
     ".rej",
+}
+
+CLEANABLE_SUFFIXES = {
+    ".pyc",
+    ".pyo",
 }
 
 
@@ -111,6 +120,10 @@ def _tracked_files(repo_root: Path) -> list[Path]:
 
 def _record_forbidden_path(bad: set[str], rel: Path, *, include_local_dirs: bool) -> None:
     parts = rel.parts
+    if len(parts) == 1 and rel.name in FORBIDDEN_ROOT_FILENAMES:
+        bad.add(str(rel))
+        return
+
     for index, part in enumerate(parts[:-1]):
         if part not in FORBIDDEN_DIRNAMES:
             continue
@@ -152,6 +165,9 @@ def _scan_transients(repo_root: Path) -> TreeCleanResult:
         if path.is_dir():
             if path.name in {"__pycache__", ".pytest_cache", ".mypy_cache", ".ruff_cache", ".hypothesis", ".tmp_e2e"}:
                 bad.add(f"{rel}/")
+            continue
+        if len(rel.parts) == 1 and rel.name in FORBIDDEN_ROOT_FILENAMES:
+            bad.add(str(rel))
             continue
         if path.name in FORBIDDEN_FILENAMES or path.suffix.lower() in FORBIDDEN_SUFFIXES:
             bad.add(str(rel))
@@ -204,10 +220,13 @@ def clean_transients(repo_root: Path) -> None:
                 continue
             _safe_rmtree(path)
 
+    for filename in FORBIDDEN_ROOT_FILENAMES:
+        _safe_unlink(repo_root / filename)
+
     for path in repo_root.rglob("*"):
         if ".git" in path.parts or ".venv" in path.parts:
             continue
-        if path.is_file() and (path.name == ".DS_Store" or path.suffix.lower() in FORBIDDEN_SUFFIXES):
+        if path.is_file() and (path.name == ".DS_Store" or path.suffix.lower() in CLEANABLE_SUFFIXES):
             _safe_unlink(path)
 
 

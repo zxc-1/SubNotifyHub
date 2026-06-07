@@ -105,6 +105,55 @@ async def list_tasks(request: Request, limit: int = 50, cursor: str | None = Non
         return _error(exc)
 
 
+# ============ SSE 实时推送 ============
+
+TERMINAL_STATES = {"success", "failed", "skipped", "cancelled", "cleaned"}
+
+
+@router.get("/tasks/stream")
+async def stream_tasks(request: Request):
+    """SSE 端点：推送运行中任务的状态更新"""
+    facade = _facade(request)
+
+    async def _event_generator():
+        try:
+            while True:
+                # 检查客户端是否断开
+                if await request.is_disconnected():
+                    break
+
+                # 拉取最近任务（limit=50 与前端 DEFAULT_LIMIT 一致）
+                try:
+                    items, _ = await facade.list_task_page(limit=50, status=None)
+                    running = [t for t in items if t.status not in TERMINAL_STATES]
+
+                    if running:
+                        # 推送运行中任务
+                        data = _data(running)
+                        yield f"event: task_update\ndata: {json.dumps(data)}\n\n"
+                    else:
+                        # 无运行中任务时发送心跳
+                        yield "event: heartbeat\ndata: {}\n\n"
+                except NetdiskRapidError:
+                    # 静默忽略单次查询失败，避免断开连接
+                    yield "event: heartbeat\ndata: {}\n\n"
+
+                await asyncio.sleep(2)
+        except asyncio.CancelledError:
+            # 客户端断开时正常退出
+            pass
+
+    return StreamingResponse(
+        _event_generator(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",  # 禁用 nginx 缓冲
+        },
+    )
+
+
 @router.get("/tasks/{task_id}")
 async def get_task(request: Request, task_id: str):
     try:
@@ -155,52 +204,3 @@ async def cancel_batch(request: Request, batch_id: str):
         return success_response(_data(await _facade(request).cancel_batch(batch_id)))
     except NetdiskRapidError as exc:
         return _error(exc)
-
-
-# ============ SSE 实时推送 ============
-
-TERMINAL_STATES = {"success", "failed", "skipped", "cancelled", "cleaned"}
-
-
-@router.get("/tasks/stream")
-async def stream_tasks(request: Request):
-    """SSE 端点：推送运行中任务的状态更新"""
-    facade = _facade(request)
-
-    async def _event_generator():
-        try:
-            while True:
-                # 检查客户端是否断开
-                if await request.is_disconnected():
-                    break
-
-                # 拉取最近任务（limit=50 与前端 DEFAULT_LIMIT 一致）
-                try:
-                    items, _ = await facade.list_task_page(limit=50, status=None)
-                    running = [t for t in items if t.status not in TERMINAL_STATES]
-
-                    if running:
-                        # 推送运行中任务
-                        data = _data(running)
-                        yield f"event: task_update\ndata: {json.dumps(data)}\n\n"
-                    else:
-                        # 无运行中任务时发送心跳
-                        yield "event: heartbeat\ndata: {}\n\n"
-                except NetdiskRapidError:
-                    # 静默忽略单次查询失败，避免断开连接
-                    yield "event: heartbeat\ndata: {}\n\n"
-
-                await asyncio.sleep(2)
-        except asyncio.CancelledError:
-            # 客户端断开时正常退出
-            pass
-
-    return StreamingResponse(
-        _event_generator(),
-        media_type="text/event-stream",
-        headers={
-            "Cache-Control": "no-cache",
-            "Connection": "keep-alive",
-            "X-Accel-Buffering": "no",  # 禁用 nginx 缓冲
-        },
-    )

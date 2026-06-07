@@ -124,7 +124,7 @@ def _refresh_is_throttled(*, now: float, force: bool, locked: bool = False) -> b
     return bool(SUB_CACHE and (now - SUB_CACHE_TIME) < get_sub_cache_ttl())
 
 
-def _first_text_value(*sources: Dict[str, Any], keys: tuple[str, ...]) -> str:
+def _first_text_value(*, sources: tuple[Dict[str, Any], ...], keys: tuple[str, ...]) -> str:
     for source in sources:
         for key in keys:
             value = source.get(key)
@@ -188,8 +188,13 @@ def _merge_selected_seasons(existing: Dict[str, Any], *, is_all: bool, seasons_i
     existing["selected_seasons"] = [] if is_all_old or is_all else sorted(set(seasons_old).union(seasons_int))
 
 
-def _sub_cache_entry(item: Dict[str, Any], params: Dict[str, Any], sub_info: Dict[str, Any], selected: list[int]) -> Dict[str, Any]:
-    entry = {
+def _sub_record(
+    item: Dict[str, Any],
+    params: Dict[str, Any],
+    sub_info: Dict[str, Any],
+    selected: list[int],
+) -> Dict[str, Any]:
+    return {
         "uuid": sub_info.get("uuid") or item.get("uuid"),
         "name": _extract_sub_name(item, params, sub_info),
         "cron": params.get("cron") or sub_info.get("cron"),
@@ -197,6 +202,29 @@ def _sub_cache_entry(item: Dict[str, Any], params: Dict[str, Any], sub_info: Dic
         "media_type": _extract_media_type(item, params, sub_info),
         "year": _extract_year(item, params, sub_info),
         "raw": item if isinstance(item, dict) else {},
+    }
+
+
+def _append_subscription_identity(existing: Dict[str, Any], sub_record: Dict[str, Any]) -> None:
+    uuid = sub_record.get("uuid")
+    uuids = list(existing.get("uuids") or ([existing.get("uuid")] if existing.get("uuid") else []))
+    if uuid and str(uuid) not in {str(item) for item in uuids}:
+        uuids.append(str(uuid))
+    existing["uuids"] = uuids
+
+    subscriptions = list(existing.get("subscriptions") or [])
+    if not uuid or not any(str(record.get("uuid") or "") == str(uuid) for record in subscriptions if isinstance(record, dict)):
+        subscriptions.append(sub_record)
+    existing["subscriptions"] = subscriptions
+
+
+def _sub_cache_entry(item: Dict[str, Any], params: Dict[str, Any], sub_info: Dict[str, Any], selected: list[int]) -> Dict[str, Any]:
+    sub_record = _sub_record(item, params, sub_info, selected)
+    uuid = sub_record.get("uuid")
+    entry = {
+        **sub_record,
+        "uuids": [str(uuid)] if uuid else [],
+        "subscriptions": [sub_record],
     }
     try:
         return SubCacheEntryModel(**entry).model_dump()
@@ -216,10 +244,12 @@ def _add_subscription_item(new_cache: Dict[int, Dict[str, Any]], item: Dict[str,
     if tmdb_id is None:
         return
     is_all, seasons_int = _parse_selected_seasons(params.get("selected_seasons"))
+    selected = [] if is_all else seasons_int
     if existing := new_cache.get(tmdb_id):
         _merge_selected_seasons(existing, is_all=is_all, seasons_int=seasons_int)
+        _append_subscription_identity(existing, _sub_record(item, params, sub_info, selected))
         return
-    new_cache[tmdb_id] = _sub_cache_entry(item, params, sub_info, [] if is_all else seasons_int)
+    new_cache[tmdb_id] = _sub_cache_entry(item, params, sub_info, selected)
 
 
 def _build_subscription_cache(items: list[Dict[str, Any]]) -> Dict[int, Dict[str, Any]]:

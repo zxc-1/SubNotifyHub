@@ -1,9 +1,9 @@
 from __future__ import annotations
 
 import hashlib
+import uuid
 from datetime import UTC, datetime
-from itertools import count
-from typing import Literal
+from typing import AsyncIterator, Literal
 
 from services.netdisk_rapid.errors import NetdiskRapidError
 from services.netdisk_rapid.models import (
@@ -47,9 +47,6 @@ _BATCH_RETRYABLE = {BatchStatus.FAILED, BatchStatus.PARTIAL_SUCCESS, BatchStatus
 
 
 class NetdiskRapidTaskService:
-    _task_seq = count(1)
-    _batch_seq = count(1)
-
     def __init__(self, *, store, worker=None, global_options: RapidGlobalOptions | None = None, batch_worker=None) -> None:
         self.store = store
         self.worker = worker
@@ -123,7 +120,7 @@ class NetdiskRapidTaskService:
     ) -> RapidBatchSubmitReceipt:
         effective = build_effective_options(self.global_options, options)
         accepted_at = _now()
-        batch_id = f"netdisk-rapid-batch-{next(self._batch_seq)}"
+        batch_id = f"netdisk-rapid-batch-{uuid.uuid4().hex}"
         await self.store.create_batch(
             BatchTaskRecord(
                 batch_id=batch_id,
@@ -170,8 +167,12 @@ class NetdiskRapidTaskService:
             raise NetdiskRapidError("TASK_ALREADY_RUNNING", "task is already running")
         if record.status not in _RETRYABLE:
             raise NetdiskRapidError("TASK_RETRY_NOT_ALLOWED", f"task status is not retryable: {record.status.value}")
-        updated = await self.store.update_task(task_id, TransferTaskPatch(status=TaskStatus.PENDING, increment_run_no=True))
+        updated = await self.store.update_task(
+            task_id,
+            TransferTaskPatch(status=TaskStatus.PENDING, error_code=None, error_message=None, increment_run_no=True),
+        )
         await self.store.append_attempt(task_id, TransferAttemptRecord(TransferMode.REJECT, phase="retry", run_no=updated.run_no))
+        self._clear_cancel(task_id)
         await self._enqueue(task_id)
         return RapidSubmitReceipt(task_id, "task", "pending", updated.updated_at)
 
@@ -179,10 +180,10 @@ class NetdiskRapidTaskService:
         record = await self._task_or_raise(task_id)
         if record.status is TaskStatus.PENDING:
             updated = await self.store.update_task(task_id, TransferTaskPatch(status=TaskStatus.CANCELLED))
+            self._request_cancel(task_id)
         elif record.status in _RUNNING:
             updated = await self.store.update_task(task_id, TransferTaskPatch(status=TaskStatus.CANCEL_REQUESTED))
-            if self.worker is not None and hasattr(self.worker, "request_cancel"):
-                self.worker.request_cancel(task_id)
+            self._request_cancel(task_id)
         else:
             updated = record
         await self.store.append_attempt(task_id, TransferAttemptRecord(TransferMode.REJECT, phase="cancel", run_no=updated.run_no))
@@ -202,11 +203,29 @@ class NetdiskRapidTaskService:
             raise NetdiskRapidError("BATCH_ALREADY_RUNNING", "batch is already running")
         if batch.status not in _BATCH_RETRYABLE:
             raise NetdiskRapidError("BATCH_RETRY_NOT_ALLOWED", f"batch status is not retryable: {batch.status.value}")
-        await self.store.reset_retryable_batch_children(batch_id)
+        reset_items = await self.store.reset_retryable_batch_children(batch_id)
+        for item in reset_items:
+            if not item.task_id:
+                continue
+            task = await self.store.update_task(
+                item.task_id,
+                TransferTaskPatch(status=TaskStatus.PENDING, error_code=None, error_message=None, increment_run_no=True),
+            )
+            await self.store.append_attempt(item.task_id, TransferAttemptRecord(TransferMode.REJECT, phase="retry_batch", run_no=task.run_no))
+            self._clear_cancel(item.task_id)
+            await self._enqueue(item.task_id)
         updated = await self.store.update_batch(
             batch_id,
-            BatchTaskPatch(status=BatchStatus.PENDING, expansion_status=BatchExpansionStatus.PENDING, increment_run_no=True),
+            BatchTaskPatch(
+                status=BatchStatus.PENDING,
+                expansion_status=BatchExpansionStatus.PENDING,
+                error_code=None,
+                error_message=None,
+                increment_run_no=True,
+            ),
         )
+        if self.batch_worker is not None and hasattr(self.batch_worker, "enqueue_batch"):
+            await self.batch_worker.enqueue_batch(batch_id)
         return batch_view(updated)
 
     async def cancel_batch(self, batch_id: str) -> RapidBatchView:
@@ -222,10 +241,24 @@ class NetdiskRapidTaskService:
         return batch_view(updated)
 
     async def resume_pending_and_interrupted(self) -> tuple[str, ...]:
-        rows, _cursor = await self.store.list_tasks(limit=10000, cursor=None, status=None)
         resumed: list[str] = []
-        for record in rows:
+        async for record in self._iter_all_tasks():
+            if record.status is TaskStatus.CANCEL_REQUESTED:
+                updated = await self.store.update_task(record.task_id, TransferTaskPatch(status=TaskStatus.CANCELLED))
+                await self.store.append_attempt(record.task_id, TransferAttemptRecord(TransferMode.REJECT, phase="resume_cancelled", run_no=updated.run_no))
+                continue
             if record.status not in _RESUME:
+                continue
+            if record.source_password_required and not record.source_password:
+                updated = await self.store.update_task(
+                    record.task_id,
+                    TransferTaskPatch(
+                        status=TaskStatus.FAILED,
+                        error_code="TASK_SECRET_UNAVAILABLE_AFTER_RESTART",
+                        error_message="task secret is unavailable after restart; resubmit the task",
+                    ),
+                )
+                await self.store.append_attempt(record.task_id, TransferAttemptRecord(TransferMode.REJECT, phase="resume_failed", run_no=updated.run_no))
                 continue
             updated = record
             if record.status is not TaskStatus.PENDING:
@@ -251,7 +284,7 @@ class NetdiskRapidTaskService:
     ) -> RapidSubmitReceipt:
         effective_options = effective_options or build_effective_options(self.global_options, RapidOptions())
         accepted_at = _now()
-        task_id = f"netdisk-rapid-{next(self._task_seq)}"
+        task_id = f"netdisk-rapid-{uuid.uuid4().hex}"
         record = TransferTaskRecord(
             task_id=task_id,
             source_type=source_type,  # type: ignore[arg-type]
@@ -296,6 +329,26 @@ class NetdiskRapidTaskService:
         if self.worker is not None and hasattr(self.worker, "enqueue_task"):
             await self.worker.enqueue_task(task_id)
 
+    async def _iter_all_tasks(self, *, status: str | None = None, page_size: int = 500) -> AsyncIterator[TransferTaskRecord]:
+        cursor: str | None = None
+        seen_cursors: set[str] = set()
+        while True:
+            rows, next_cursor = await self.store.list_tasks(limit=page_size, cursor=cursor, status=status)
+            for record in rows:
+                yield record
+            if not next_cursor or next_cursor in seen_cursors:
+                return
+            seen_cursors.add(next_cursor)
+            cursor = next_cursor
+
+    def _request_cancel(self, task_id: str) -> None:
+        if self.worker is not None and hasattr(self.worker, "request_cancel"):
+            self.worker.request_cancel(task_id)
+
+    def _clear_cancel(self, task_id: str) -> None:
+        if self.worker is not None and hasattr(self.worker, "clear_cancel"):
+            self.worker.clear_cancel(task_id)
+
     async def create_batch_child_task(
         self,
         *,
@@ -337,8 +390,7 @@ class NetdiskRapidTaskService:
         target_type: TargetType,
         target_cid: str,
     ) -> TransferTaskRecord | None:
-        rows, _cursor = await self.store.list_tasks(limit=10000, cursor=None, status=None)
-        for record in rows:
+        async for record in self._iter_all_tasks():
             if (
                 record.batch_id == batch_id
                 and record.source_identity == source_identity
@@ -349,16 +401,15 @@ class NetdiskRapidTaskService:
         return None
 
     async def _cancel_batch_children(self, batch_id: str) -> None:
-        rows, _cursor = await self.store.list_tasks(limit=10000, cursor=None, status=None)
-        for record in rows:
+        async for record in self._iter_all_tasks():
             if record.batch_id != batch_id:
                 continue
             if record.status is TaskStatus.PENDING:
                 await self.store.update_task(record.task_id, TransferTaskPatch(status=TaskStatus.CANCELLED))
+                self._request_cancel(record.task_id)
             elif record.status in _RUNNING:
                 await self.store.update_task(record.task_id, TransferTaskPatch(status=TaskStatus.CANCEL_REQUESTED))
-                if self.worker is not None and hasattr(self.worker, "request_cancel"):
-                    self.worker.request_cancel(record.task_id)
+                self._request_cancel(record.task_id)
         if hasattr(self.store, "list_batch_items"):
             for item in await self.store.list_batch_items(batch_id):
                 if item.status is TaskStatus.PENDING:

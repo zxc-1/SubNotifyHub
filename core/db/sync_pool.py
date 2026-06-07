@@ -10,6 +10,7 @@ from typing import Any, Generator, Optional
 from core.db.pool_config import PoolConfig
 from core.exceptions.base import ConfigurationError, DatabaseError
 from core.logging import get_biz_logger
+from settings import timeouts
 
 """
 同步 SQLite 连接池
@@ -71,7 +72,7 @@ class SyncConnectionPool:
         conn.execute("PRAGMA journal_mode=WAL;")
         conn.execute("PRAGMA synchronous=NORMAL;")
         conn.execute("PRAGMA foreign_keys=ON;")
-        conn.execute(f"PRAGMA busy_timeout={int(self._config.connection_timeout * 1000)};")
+        conn.execute(f"PRAGMA busy_timeout={timeouts.get_db_busy_timeout_ms()};")
 
         with self._lock:
             self._total_created += 1

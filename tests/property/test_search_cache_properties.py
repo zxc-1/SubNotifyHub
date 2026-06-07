@@ -9,7 +9,6 @@ These tests verify that the search cache works correctly.
 
 from __future__ import annotations
 
-import time
 from typing import Dict, List, Optional
 
 import hypothesis.strategies as st
@@ -21,6 +20,14 @@ from application.usecases.share_resolver.search_cache import (
     get_search_cache,
     reset_search_cache,
 )
+
+
+def _force_expired(cache: LRUSearchCache, query: str, year: Optional[int], media_type: str) -> None:
+    """Move one cache entry past its TTL without wall-clock sleeping."""
+    key = cache._make_key(query, year, media_type)
+    with cache._lock:
+        cache._cache[key].timestamp -= cache._ttl_sec + 1.0
+
 
 # =============================================================================
 # Strategies
@@ -233,8 +240,7 @@ class TestSearchCacheTTL:
         # Should be there immediately
         assert cache.get("query", None, "movie") is not None
 
-        # Wait for expiration
-        time.sleep(0.15)
+        _force_expired(cache, "query", None, "movie")
 
         # Should be expired
         assert cache.get("query", None, "movie") is None
@@ -244,7 +250,7 @@ class TestSearchCacheTTL:
         cache = LRUSearchCache(max_size=10, ttl_sec=0.1)
 
         cache.set("query", None, "movie", [{"id": 1}])
-        time.sleep(0.15)
+        _force_expired(cache, "query", None, "movie")
         cache.get("query", None, "movie")  # Triggers expiration check
 
         stats = cache.get_stats()
@@ -257,7 +263,7 @@ class TestSearchCacheTTL:
         cache.set("query", None, "movie", [{"id": 1}])
         assert cache.contains("query", None, "movie") is True
 
-        time.sleep(0.15)
+        _force_expired(cache, "query", None, "movie")
         assert cache.contains("query", None, "movie") is False
 
 

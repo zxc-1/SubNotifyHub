@@ -8,6 +8,7 @@ from datetime import UTC, datetime
 from urllib.parse import urlparse
 
 from services.netdisk_rapid.models import (
+    UNSET_PATCH_VALUE,
     BatchItemRecord,
     BatchTaskPatch,
     BatchTaskRecord,
@@ -384,8 +385,12 @@ def _apply_task_patch(record: TransferTaskRecord, patch: TransferTaskPatch) -> T
         source_stage=patch.source_stage if patch.source_stage is not None else record.source_stage,
         progress_bytes=patch.progress_bytes if patch.progress_bytes is not None else record.progress_bytes,
         total_bytes=patch.total_bytes if patch.total_bytes is not None else record.total_bytes,
-        error_code=patch.error_code,
-        error_message=redact_sensitive_text(patch.error_message) if patch.error_message is not None else None,
+        error_code=patch.error_code if patch.error_code is not UNSET_PATCH_VALUE else record.error_code,
+        error_message=(
+            redact_sensitive_text(patch.error_message)
+            if isinstance(patch.error_message, str)
+            else (None if patch.error_message is None else record.error_message)
+        ),
         run_no=record.run_no + 1 if patch.increment_run_no else record.run_no,
         updated_at=patch.updated_at or _now(),
     )
@@ -408,8 +413,12 @@ def _apply_batch_patch(record: BatchTaskRecord, patch: BatchTaskPatch) -> BatchT
         total_bytes=patch.total_bytes if patch.total_bytes is not None else record.total_bytes,
         processed_bytes=patch.processed_bytes if patch.processed_bytes is not None else record.processed_bytes,
         cursor=patch.cursor if patch.cursor is not None else record.cursor,
-        error_code=patch.error_code,
-        error_message=redact_sensitive_text(patch.error_message) if patch.error_message is not None else None,
+        error_code=patch.error_code if patch.error_code is not UNSET_PATCH_VALUE else record.error_code,
+        error_message=(
+            redact_sensitive_text(patch.error_message)
+            if isinstance(patch.error_message, str)
+            else (None if patch.error_message is None else record.error_message)
+        ),
         run_no=record.run_no + 1 if patch.increment_run_no else record.run_no,
         updated_at=patch.updated_at or _now(),
     )

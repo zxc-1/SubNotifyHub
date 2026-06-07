@@ -120,7 +120,10 @@ class CrawlerRunService:
         try:
             from crawler.config import load_crawler_config
             from integrations.cd2_client import Cd2Client, Cd2Config, Cd2Error
+        except Exception as exc:
+            return self.context.resp_err("CD2_TEST_FAILED", f"CD2 测试失败：{exc}")
 
+        try:
             current_cfg = load_crawler_config()
             cd2_config = _build_test_cd2_config(cfg=cfg, current_cfg=current_cfg, cd2_config_cls=Cd2Config)
             cli = Cd2Client(cd2_config)

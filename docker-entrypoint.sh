@@ -67,4 +67,4 @@ case "${APP_ROLE}" in
     ;;
 esac
 
-exec su -s /bin/sh appuser -c "python -m uvicorn ${APP_MODULE} --host 0.0.0.0 --port ${APP_PORT} --workers 1 --no-access-log"
+exec su -s /bin/sh appuser -c 'exec python -m uvicorn "$APP_MODULE" --host 0.0.0.0 --port "$APP_PORT" --workers 1 --no-access-log'

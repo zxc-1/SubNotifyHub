@@ -24,13 +24,20 @@ log_ok = _routes_base.log_ok
 get_admin_user = _routes_base.get_admin_user
 
 
-@router.post("/admin/login")
-async def admin_login(request: Request):
-    log_run(logger, "▶️ 管理后台：尝试登录")
+async def _read_mapping_or_form(request: Request):
     try:
         data = await request.json()
     except ValueError:
-        data = dict(await request.form())
+        return dict(await request.form())
+    if not isinstance(data, dict):
+        raise HTTPException(status_code=400, detail="JSON_OBJECT_REQUIRED")
+    return data
+
+
+@router.post("/admin/login")
+async def admin_login(request: Request):
+    log_run(logger, "▶️ 管理后台：尝试登录")
+    data = await _read_mapping_or_form(request)
 
     username = (data.get("username") or "").strip()
     password = (data.get("password") or "").strip()
@@ -76,10 +83,7 @@ async def admin_change_password(request: Request, user: str = Depends(get_admin_
     - First-login forced change allows omitting current_password (session flag).
     """
     log_run(logger, "▶️ 管理后台：修改密码")
-    try:
-        data = await request.json()
-    except ValueError:
-        data = dict(await request.form())
+    data = await _read_mapping_or_form(request)
 
     new_password = (data.get("new_password") or "").strip()
     current_password = (data.get("current_password") or "").strip()

@@ -81,7 +81,7 @@ class ExceptionMetrics:
             labels={"category": category, "module": module},
         )
 
-        # 检查是否���过阈值
+        # 检查是否超过阈值
         self._check_and_warn(category)
 
     def get_counts(self) -> Dict[str, Dict[str, int]]:

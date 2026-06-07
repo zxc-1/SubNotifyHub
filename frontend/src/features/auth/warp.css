@@ -128,9 +128,6 @@
   outline: 2px solid var(--cool);
   outline-offset: 2px;
 }
-.warp-auth .intro-hidden {
-  display: none !important;
-}
 
 /* ============ 登录/重置场景 ============ */
 .warp-auth .scene {

@@ -6,6 +6,7 @@ from types import SimpleNamespace
 
 from fastapi import FastAPI, Request
 from fastapi.testclient import TestClient
+from starlette.routing import Match
 
 from admin.routes_base import get_admin_user
 from admin.routes_netdisk_rapid import router
@@ -202,3 +203,17 @@ def test_batch_http_surface_is_aggregate_only() -> None:
         assert resp.status_code == 200
         assert resp.json()["data"]["batch_id"] == "batch-1"
         assert client.get("/api/netdisk-rapid/batches/batch-1/tasks").status_code == 404
+
+
+def test_tasks_stream_route_is_matched_before_dynamic_task_id() -> None:
+    app = FastAPI()
+    app.include_router(router)
+    scope = {"type": "http", "method": "GET", "path": "/api/netdisk-rapid/tasks/stream", "root_path": "", "headers": []}
+
+    for route in app.router.routes:
+        match, _child_scope = route.matches(scope)
+        if match is Match.FULL:
+            assert getattr(route, "endpoint", None).__name__ == "stream_tasks"
+            return
+
+    raise AssertionError("GET /api/netdisk-rapid/tasks/stream was not registered")

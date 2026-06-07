@@ -81,6 +81,14 @@ class TgProgressMessage:
             # No message id; return a dummy object to keep callers running.
             return cls(int(chat_id), 0, str(job_id), str(title), _now_ms(), 0, "", asyncio.Lock())
 
+        if mid2 is None:
+            biz.fail(
+                "❌ 发送进度消息失败：Telegram 未返回有效 message_id。影响：用户看不到进度提示。建议：检查发送响应、机器人权限和网络状态。",
+                chat_id=int(chat_id),
+                reason="missing_message_id",
+            )
+            return cls(int(chat_id), 0, str(job_id), str(title), _now_ms(), 0, "", asyncio.Lock())
+
         return cls(int(chat_id), int(mid2 or 0), str(job_id), str(title), _now_ms(), _now_ms(), text0, asyncio.Lock())
 
     @staticmethod
@@ -110,8 +118,6 @@ class TgProgressMessage:
             now = _now_ms()
             if throttle_ms and self._last_edit_ms and (now - int(self._last_edit_ms)) < int(throttle_ms):
                 return
-            self._last_edit_ms = now
-            self._last_text = text0
             try:
                 await tg_edit_message_clear_kb(int(self.chat_id), int(self.message_id), text0)
             except Exception:
@@ -122,6 +128,9 @@ class TgProgressMessage:
                     message_id=int(self.message_id),
                     exc_info=True,
                 )
+                return
+            self._last_edit_ms = now
+            self._last_text = text0
 
     async def set_with_kb(self, body: str, reply_markup: dict | None, *, throttle_ms: int = 900) -> None:
         """Edit progress message with keyboard (throttled)."""
@@ -134,8 +143,6 @@ class TgProgressMessage:
             now = _now_ms()
             if throttle_ms and self._last_edit_ms and (now - int(self._last_edit_ms)) < int(throttle_ms):
                 return
-            self._last_edit_ms = now
-            self._last_text = text0
             try:
                 await tg_edit_message_kb(int(self.chat_id), int(self.message_id), text0, reply_markup=reply_markup)
             except Exception:
@@ -146,6 +153,9 @@ class TgProgressMessage:
                     message_id=int(self.message_id),
                     exc_info=True,
                 )
+                return
+            self._last_edit_ms = now
+            self._last_text = text0
 
     async def step(self, idx: int, total: int, desc: str, *, ok: bool | None = None) -> None:
         mark = "✅" if ok is True else ("❌" if ok is False else "⏳")

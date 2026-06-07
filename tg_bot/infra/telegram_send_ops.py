@@ -65,6 +65,8 @@ async def tg_send_message_with_token(
                 错误=str(exc),
             )
             first_mid = None
+        if first_mid is None:
+            return None
     return first_mid
 
 
@@ -124,6 +126,8 @@ async def tg_send_message_ret(
                 错误=str(exc),
             )
             first_mid = None
+        if first_mid is None:
+            return None
     return first_mid
 
 

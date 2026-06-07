@@ -1,7 +1,9 @@
 <script setup lang="ts">
 // components/Modal.vue —— 通用 modal 外框（结合 Teleport）
-import { watchEffect, onBeforeUnmount } from 'vue'
+import { nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import IconButton from './IconButton.vue'
+
+let modalIdSeq = 0
 
 const props = withDefaults(
   defineProps<{
@@ -14,15 +16,46 @@ const props = withDefaults(
 )
 const emit = defineEmits<{ close: [] }>()
 
-watchEffect(() => {
+const dialogRef = ref<HTMLElement | null>(null)
+const titleId = `modal-title-${++modalIdSeq}`
+let previouslyFocused: HTMLElement | null = null
+
+function restoreFocus(): void {
+  if (previouslyFocused?.isConnected) previouslyFocused.focus()
+  previouslyFocused = null
+}
+
+watch(
+  () => props.open,
+  async (open) => {
+    if (typeof document === 'undefined') return
+    document.body.classList.toggle('modal-open', open)
+    if (open) {
+      previouslyFocused = document.activeElement instanceof HTMLElement ? document.activeElement : null
+      await nextTick()
+      dialogRef.value?.focus()
+      return
+    }
+    restoreFocus()
+  },
+  { immediate: true },
+)
+
+onBeforeUnmount(() => {
   if (typeof document === 'undefined') return
-  document.body.classList.toggle('modal-open', props.open)
+  document.body.classList.remove('modal-open')
+  restoreFocus()
 })
-onBeforeUnmount(() => document.body.classList.remove('modal-open'))
 
 function onBackdrop(e: MouseEvent): void {
   if (!props.dismissible) return
   if (e.target === e.currentTarget) emit('close')
+}
+
+function onKeydown(e: KeyboardEvent): void {
+  if (!props.dismissible || e.key !== 'Escape') return
+  e.stopPropagation()
+  emit('close')
 }
 </script>
 
@@ -30,9 +63,18 @@ function onBackdrop(e: MouseEvent): void {
   <Teleport to="body">
     <Transition name="modal">
       <div v-if="open" class="modal-overlay" @click="onBackdrop">
-        <div class="modal" :class="`modal-${size}`" role="dialog" aria-modal="true">
+        <div
+          ref="dialogRef"
+          class="modal"
+          :class="`modal-${size}`"
+          role="dialog"
+          aria-modal="true"
+          :aria-labelledby="title ? titleId : undefined"
+          tabindex="-1"
+          @keydown="onKeydown"
+        >
           <div v-if="title || dismissible" class="modal-header">
-            <h3 v-if="title">{{ title }}</h3>
+            <h3 v-if="title" :id="titleId">{{ title }}</h3>
             <IconButton
               v-if="dismissible"
               icon="x"

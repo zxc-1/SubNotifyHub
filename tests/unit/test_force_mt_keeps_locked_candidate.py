@@ -55,3 +55,14 @@ async def test_force_mt_keeps_locked_candidate_even_when_forced_pool_exists(monk
     assert 5929 in tids
     # The safety belt: keep locked candidate even when force_mt pool is non-empty.
     assert 558582 in tids
+
+
+def test_force_mt_keeps_locked_candidate_with_same_tmdb_id_but_different_media_type() -> None:
+    from application.usecases.share_resolver.tmdb_lookup_parts import _apply_force_media_type_pool
+
+    forced_tv = {"tmdb_id": 42, "title": "Same ID TV", "media_type": "tv", "score": 0.8}
+    locked_movie = {"tmdb_id": 42, "title": "Same ID Movie", "media_type": "movie", "score": 0.9, "_locked": True}
+
+    result = _apply_force_media_type_pool([forced_tv, locked_movie], "tv")
+
+    assert result == [forced_tv, locked_movie]

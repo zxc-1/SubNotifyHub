@@ -4,6 +4,7 @@ import asyncio
 import random
 import time
 from dataclasses import dataclass
+from threading import RLock
 from typing import Any, Dict
 
 from core.env_utils import env_float, env_int
@@ -28,7 +29,7 @@ class CircuitBreaker:
 
     def __init__(self, policy: CircuitPolicy | None = None):
         self.policy = policy or CircuitPolicy()
-        self._lock = asyncio.Lock()
+        self._lock = RLock()
         self._fails: Dict[str, int] = {}
         self._open_until: Dict[str, float] = {}
 
@@ -36,7 +37,7 @@ class CircuitBreaker:
         h = (host or "").lower().strip()
         if not h:
             return 0.0
-        async with self._lock:
+        with self._lock:
             until = float(self._open_until.get(h, 0.0))
         now = time.monotonic()
         if until > now:
@@ -49,7 +50,7 @@ class CircuitBreaker:
         h = (host or "").lower().strip()
         if not h:
             return
-        async with self._lock:
+        with self._lock:
             self._fails.pop(h, None)
             self._open_until.pop(h, None)
 
@@ -57,7 +58,7 @@ class CircuitBreaker:
         h = (host or "").lower().strip()
         if not h:
             return
-        async with self._lock:
+        with self._lock:
             n = int(self._fails.get(h, 0)) + 1
             self._fails[h] = n
             if n >= int(self.policy.fail_threshold):
@@ -68,7 +69,7 @@ class CircuitBreaker:
         h = (host or "").lower().strip()
         if not h:
             return {"fails": 0, "open_until": 0.0, "cool_down_left_s": 0.0, "is_open": False}
-        async with self._lock:
+        with self._lock:
             fails = int(self._fails.get(h, 0))
             until = float(self._open_until.get(h, 0.0))
         now = time.monotonic()
@@ -81,7 +82,7 @@ class CircuitBreaker:
         }
 
     async def snapshot_all_hosts(self) -> dict[str, dict[str, float | int | bool]]:
-        async with self._lock:
+        with self._lock:
             hosts = set(self._fails.keys()) | set(self._open_until.keys())
             fails_map = {str(k): int(v) for k, v in self._fails.items()}
             until_map = {str(k): float(v) for k, v in self._open_until.items()}

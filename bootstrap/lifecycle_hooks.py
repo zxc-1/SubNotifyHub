@@ -393,7 +393,7 @@ def startup_hooks() -> List[Hook]:
         Hook("plugins: startup", _plugin_startup_hooks, critical=True, title="启动插件"),
         Hook("forward_bridge: enqueue", _set_forward_bridge_enqueue, critical=False, title="启用转发桥"),
         Hook("services: register", _register_services, critical=True, title="注册服务"),
-        Hook("tg_webhook: ensure", _ensure_tg_webhook_if_needed, critical=False, when=lambda _a, _b: is_worker_role(), title="确保 TG Webhook"),
+        Hook("tg_webhook: ensure", _ensure_tg_webhook_if_needed, critical=False, when=lambda _a, _b: is_api_role(), title="确保 TG Webhook"),
         Hook("services: start", _start_services, critical=True, title="启动服务"),
         Hook("dedup_scheduler: start", _start_dedup_scheduler, critical=False, title="启动去重定时任务"),
     ]

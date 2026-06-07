@@ -25,11 +25,10 @@ def _git_env() -> dict[str, str]:
     return env
 
 
-def test_path_checker_blocks_local_runtime_data_docs_and_dotenv() -> None:
+def test_path_checker_blocks_local_runtime_data_and_dotenv() -> None:
     offenders = check_local_only_paths.find_forbidden_paths(
         [
             "data/tg_bot.db",
-            "docs/local-plan.md",
             ".env",
             ".env.local",
             ".env.example",
@@ -37,7 +36,7 @@ def test_path_checker_blocks_local_runtime_data_docs_and_dotenv() -> None:
         ]
     )
 
-    assert offenders == ["data/tg_bot.db", "docs/local-plan.md", ".env", ".env.local"]
+    assert offenders == ["data/tg_bot.db", ".env", ".env.local"]
 
 
 def test_main_scans_tracked_files_when_no_paths_are_passed(tmp_path: Path, monkeypatch) -> None:

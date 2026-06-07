@@ -9,8 +9,6 @@ Tests:
 
 from __future__ import annotations
 
-import time
-
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
@@ -52,7 +50,6 @@ class TestStageMetrics:
         Stage duration SHALL always be non-negative.
         """
         metrics = StageMetrics(stage_name=stage_name)
-        time.sleep(0.001)  # Small delay
 
         assert metrics.duration_ms >= 0
 
@@ -225,7 +222,6 @@ class TestDecisionTrace:
 
         for name in stage_names:
             trace.start_stage(name)
-            time.sleep(0.001)
             trace.complete_stage()
 
         timing = trace.timing

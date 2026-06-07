@@ -28,12 +28,25 @@ logger = _routes_base.logger
 _uc = HotlistUsecase()
 
 
-@router.get("/admin/hotlist", response_class=HTMLResponse)
+async def _read_json_object(request: Request) -> Dict[str, Any]:
+    try:
+        body = await request.json()
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail="INVALID_JSON") from exc
+    if not isinstance(body, dict):
+        raise HTTPException(status_code=400, detail="JSON_OBJECT_REQUIRED")
+    return body
+
+
 def admin_hotlist_page(request: Request, user: str = Depends(get_admin_user)):
     """订阅热榜入口 — Vue Router 接管渲染 MySubsPage / BuiltinsPage / DefaultsPage."""
     from ._spa_html import render_spa_html
 
     return render_spa_html(request)
+
+
+for _path in ("/admin/hotlist", "/admin/hotlist/builtins", "/admin/hotlist/defaults"):
+    router.add_api_route(_path, admin_hotlist_page, methods=["GET"], response_class=HTMLResponse)
 
 
 @router.get("/admin/api/hotlist/list", response_class=JSONResponse)
@@ -109,7 +122,7 @@ async def admin_hotlist_json(
 
 @router.post("/admin/api/hotlist/add", response_class=JSONResponse)
 async def admin_hotlist_add(request: Request, user: str = Depends(get_admin_user)) -> Dict[str, Any]:
-    body = await request.json()
+    body = await _read_json_object(request)
     chat_id = int(body.get("chat_id") or 0)
     if not chat_id:
         raise HTTPException(status_code=400, detail="BAD_REQUEST: missing chat_id")
@@ -121,7 +134,7 @@ async def admin_hotlist_add(request: Request, user: str = Depends(get_admin_user
 
 @router.post("/admin/api/hotlist/delete", response_class=JSONResponse)
 async def admin_hotlist_delete(request: Request, user: str = Depends(get_admin_user)) -> Dict[str, Any]:
-    body = await request.json()
+    body = await _read_json_object(request)
     chat_id = int(body.get("chat_id") or 0)
     list_key = str(body.get("list_key") or body.get("url") or "")
     if not chat_id or not list_key:
@@ -131,7 +144,7 @@ async def admin_hotlist_delete(request: Request, user: str = Depends(get_admin_u
 
 @router.post("/admin/api/hotlist/patch", response_class=JSONResponse)
 async def admin_hotlist_patch(request: Request, user: str = Depends(get_admin_user)) -> Dict[str, Any]:
-    body = await request.json()
+    body = await _read_json_object(request)
     chat_id = int(body.get("chat_id") or 0)
     list_key = str(body.get("list_key") or "")
     patch = body.get("patch") if isinstance(body.get("patch"), dict) else {}
@@ -142,7 +155,7 @@ async def admin_hotlist_patch(request: Request, user: str = Depends(get_admin_us
 
 @router.post("/admin/api/hotlist/backfill-next", response_class=JSONResponse)
 async def admin_hotlist_backfill_next(request: Request, user: str = Depends(get_admin_user)) -> Dict[str, Any]:
-    body = await request.json()
+    body = await _read_json_object(request)
     chat_id = int(body.get("chat_id") or 0)
     list_key = str(body.get("list_key") or "")
     if not chat_id or not list_key:
@@ -159,7 +172,7 @@ async def admin_hotlist_default_rules(request: Request, user: str = Depends(get_
 
 @router.put("/admin/api/hotlist/default-rules", response_class=JSONResponse)
 async def admin_hotlist_default_rules_save(request: Request, user: str = Depends(get_admin_user)) -> Dict[str, Any]:
-    body = await request.json()
+    body = await _read_json_object(request)
     rules = body.get("rules") if isinstance(body, dict) else {}
     saved = save_default_rules(rules if isinstance(rules, dict) else {})
     log_ok(logger, "保存热榜默认规则成功")

@@ -281,7 +281,7 @@ async def config_test_notifier(user: str = Depends(get_admin_user)) -> Dict[str,
         "configured_types": requested or ["telegram"],  # 空配置默认 telegram
         "available_types": available,
         "queue_capacity": int(getattr(settings, "NOTIFIER_MAX_QUEUE_SIZE", 0) or 0),
-        "concurrency": int(getattr(settings, "NOTIFIER_CONCURRENCY", 0) or 0),
+        "concurrency": int(getattr(settings, "NOTIFIER_WORKER_CONCURRENCY", getattr(settings, "NOTIFIER_CONCURRENCY", 0)) or 0),
         "dry_run": bool(getattr(settings, "NOTIFIER_DRY_RUN", False)),
         "parallel": bool(getattr(settings, "NOTIFIER_SEND_PARALLEL", False)),
     }
@@ -297,7 +297,7 @@ async def config_test_webhook(user: str = Depends(get_admin_user)) -> Dict[str, 
     settings = get_settings()
     secret_set = bool(str(getattr(settings, "WEBHOOK_SECRET", "") or "").strip())
     allowed_ips = list(getattr(settings, "WEBHOOK_ALLOWED_IPS", []) or [])
-    trust_proxy = bool(getattr(settings, "WEBHOOK_TRUST_PROXY", False))
+    trust_proxy = bool(getattr(settings, "WEBHOOK_TRUST_PROXY_HEADERS", getattr(settings, "WEBHOOK_TRUST_PROXY", False)))
 
     issues: list[str] = []
     if not secret_set and not allowed_ips:

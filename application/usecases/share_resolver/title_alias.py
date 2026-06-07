@@ -330,7 +330,8 @@ async def boost_candidates_with_aliases(
 
             if best_alias and similarity >= min_similarity:
                 # Apply boost
-                current_score = float(cand.get("score") or cand.get("_fused_score") or 0.0)
+                base_score = cand.get("_fused_score") if cand.get("_fused_score") is not None else cand.get("score")
+                current_score = float(base_score or 0.0)
                 boosted_score = min(1.0, current_score + boost_factor)
 
                 # Update scores

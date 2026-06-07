@@ -182,6 +182,7 @@ services/dedup/services/ingest_monitor.py::clear_logs_async
 services/dedup/services/ingest_monitor.py::get_config
 services/dedup/services/ingest_monitor.py::get_ingest_monitor
 services/dedup/services/ingest_monitor.py::update_config
+services/dedup/services/notifier.py::_default_config_path
 services/dedup/services/notifier.py::_ensure_settings
 services/dedup/services/notifier.py::_load_config
 services/dedup/services/notifier.py::_save_config
@@ -198,6 +199,7 @@ services/dedup/services/scheduler.py::_scheduler_loop
 services/dedup/services/scheduler.py::get_scheduler
 services/dedup/services/whitelist.py::_load_data
 services/dedup/services/whitelist.py::_save_data
+services/dedup/services/whitelist.py::get_whitelist_manager
 services/dedup/stores/config_store.py::_load_config
 services/dedup/stores/config_store.py::get_raw
 services/dedup/stores/incremental_store.py::_load
@@ -221,9 +223,12 @@ services/hotlist/usecases.py::list_subscriptions
 services/hotlist/usecases.py::patch_subscription
 services/mediahelp/usecases.py::login
 services/mediahelp/usecases.py::test
+services/netdisk_rapid/batch_coordinator.py::_run
 services/netdisk_rapid/runtime_factory.py::_get_factory_logger
 services/netdisk_rapid/runtime_factory.py::_on_task_change
 services/netdisk_rapid/runtime_factory.py::_wire_realtime_push
+services/netdisk_rapid/task_runner.py::run_task
+services/netdisk_rapid/worker.py::_process
 services/pages/dashboard/assemblers.py::build_weekly_from_recent_items
 services/pages/dashboard/providers_emby.py::_http_client_from_app
 services/pages/dashboard/providers_emby.py::_parse_recent_added_dt

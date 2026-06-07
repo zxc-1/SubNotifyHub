@@ -2,9 +2,11 @@ from __future__ import annotations
 
 import asyncio
 import time
+from dataclasses import dataclass
 from typing import Any, Optional
 
 from core.logging import get_biz_logger_adapter
+from core.loop_local import loop_local
 from core.task_registry import create_task_logged
 from ports.settings_provider import get_settings
 
@@ -16,9 +18,20 @@ logger = get_biz_logger_adapter(__name__)
 
 
 _EVIDENCE_CACHE: dict[tuple[str, str], tuple[float, dict[str, Any]]] = {}
-_EVIDENCE_LOCKS: dict[str, asyncio.Lock] = {}
-_EVIDENCE_LOCKS_LAST: dict[str, float] = {}
-_EVIDENCE_LOCKS_GUARD = asyncio.Lock()
+
+
+@dataclass
+class _EvidenceLockState:
+    locks: dict[str, asyncio.Lock]
+    last_used: dict[str, float]
+    guard: asyncio.Lock
+
+
+def _lock_state() -> _EvidenceLockState:
+    return loop_local(
+        "share_resolver:snapshot_support:evidence_locks",
+        lambda: _EvidenceLockState(locks={}, last_used={}, guard=asyncio.Lock()),
+    )
 
 
 def _looks_temp_unavailable(reason: str) -> bool:
@@ -92,20 +105,21 @@ async def _get_lock(share_code: str) -> asyncio.Lock:
     sc = str(share_code or "").strip()
     if not sc:
         return asyncio.Lock()
-    async with _EVIDENCE_LOCKS_GUARD:
-        if len(_EVIDENCE_LOCKS) > 2048:
+    state = _lock_state()
+    async with state.guard:
+        if len(state.locks) > 2048:
             now = time.monotonic()
             stale_before = now - 1800.0
-            stale_keys = [k for k, t in _EVIDENCE_LOCKS_LAST.items() if t < stale_before]
+            stale_keys = [k for k, t in state.last_used.items() if t < stale_before]
             for k in stale_keys:
-                _EVIDENCE_LOCKS.pop(k, None)
-                _EVIDENCE_LOCKS_LAST.pop(k, None)
+                state.locks.pop(k, None)
+                state.last_used.pop(k, None)
 
-        lk = _EVIDENCE_LOCKS.get(sc)
+        lk = state.locks.get(sc)
         if lk is None:
             lk = asyncio.Lock()
-            _EVIDENCE_LOCKS[sc] = lk
-        _EVIDENCE_LOCKS_LAST[sc] = time.monotonic()
+            state.locks[sc] = lk
+        state.last_used[sc] = time.monotonic()
         return lk
 
 

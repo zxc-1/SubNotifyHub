@@ -233,14 +233,19 @@ def _apply_force_media_type_pool(
         return vals
 
     try:
-        forced_ids = {int(value.get("tmdb_id") or 0) for value in forced if isinstance(value, dict)}
+
+        def identity(value: Dict[str, Any]) -> tuple[int, str]:
+            return int(value.get("tmdb_id") or 0), str(value.get("media_type") or "").strip().lower()
+
+        forced_keys = {identity(value) for value in forced if isinstance(value, dict)}
         for value in vals:
             if not isinstance(value, dict) or not (bool(value.get("_locked")) or bool(value.get("locked"))):
                 continue
-            tid = int(value.get("tmdb_id") or 0)
-            if tid and tid not in forced_ids:
+            tid, media_type = identity(value)
+            key = (tid, media_type)
+            if tid and key not in forced_keys:
                 forced.append(value)
-                forced_ids.add(tid)
+                forced_keys.add(key)
     except Exception:
         logger.warn_once(
             "⚠️ 非关键异常已忽略：force_mt 保留锁定候选失败（已忽略）。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",

@@ -10,7 +10,7 @@ interface Props {
 }
 
 const props = withDefaults(defineProps<Props>(), {
-  placeholder: 'https://image.tmdb.org/t/p/w342/placeholder.jpg',
+  placeholder: '/static/img/poster_placeholder.svg',
 })
 
 interface PosterVM {

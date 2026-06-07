@@ -545,3 +545,36 @@ async def test_crawler_service_stop_requests_shared_web_access_session_cleanup()
     assert close_calls == [True]
     assert asset_close_calls == [True]
     assert pool.closed is True
+
+
+@pytest.mark.asyncio
+async def test_crawler_service_stop_waits_for_background_tasks_before_closing_pool() -> None:
+    order: list[str] = []
+    task_started = asyncio.Event()
+
+    class _Pool:
+        async def close(self) -> None:
+            order.append("pool-close")
+
+    async def _background_loop() -> None:
+        order.append("task-start")
+        task_started.set()
+        try:
+            await asyncio.sleep(3600)
+        except asyncio.CancelledError:
+            order.append("task-cancelled")
+            await asyncio.sleep(0)
+            order.append("task-finished")
+            raise
+
+    app = FastAPI()
+    service = crawler_service_mod.CrawlerService(app=app, registry=TaskRegistry())
+    task = asyncio.create_task(_background_loop(), name="crawler-test-loop")
+    service._tasks.append(task)
+    service._pool = _Pool()
+
+    await task_started.wait()
+    await service.stop()
+
+    assert task.cancelled()
+    assert order == ["task-start", "task-cancelled", "task-finished", "pool-close"]

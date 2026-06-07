@@ -185,6 +185,60 @@ def test_forward_bridge_subscription_route_returns_runtime_policy_fields_when_ta
     assert body["data"]["failure_stage"] == "forward_bridge"
 
 
+def test_forward_bridge_subscription_route_rejects_non_positive_tmdbid(monkeypatch) -> None:
+    async def fake_start() -> None:
+        return None
+
+    async def fake_shutdown() -> None:
+        return None
+
+    monkeypatch.setattr(route_dependencies, "get_forward_bridge_enabled", lambda: True)
+    monkeypatch.setattr(forward_config, "get_forward_bridge_token", lambda: "integration-token")
+    monkeypatch.setattr(routes._STATE, "start", fake_start)
+    monkeypatch.setattr(routes._STATE, "shutdown", fake_shutdown)
+    monkeypatch.setattr(routes, "create_task_logged", lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("must not schedule invalid tmdbid")))
+
+    with TestClient(routes.app) as client:
+        response = client.post(
+            "/api/v1/subscribe/",
+            headers={"X-Forward-Token": "integration-token"},
+            json={"tmdbid": "0", "season": 1, "name": "Invalid Show", "type": "tv"},
+        )
+
+    assert response.status_code == 422
+    body = response.json()
+    assert body["ok"] is False
+    assert body["code"] == "INVALID_TMDBID"
+    assert "positive" in body["data"]["detail"]
+
+
+def test_forward_bridge_subscription_route_rejects_minus_one_tmdbid(monkeypatch) -> None:
+    async def fake_start() -> None:
+        return None
+
+    async def fake_shutdown() -> None:
+        return None
+
+    monkeypatch.setattr(route_dependencies, "get_forward_bridge_enabled", lambda: True)
+    monkeypatch.setattr(forward_config, "get_forward_bridge_token", lambda: "integration-token")
+    monkeypatch.setattr(routes._STATE, "start", fake_start)
+    monkeypatch.setattr(routes._STATE, "shutdown", fake_shutdown)
+    monkeypatch.setattr(routes, "create_task_logged", lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("must not schedule invalid tmdbid")))
+
+    with TestClient(routes.app) as client:
+        response = client.post(
+            "/api/v1/subscribe/",
+            headers={"X-Forward-Token": "integration-token"},
+            json={"tmdbid": "-1", "season": 1, "name": "Invalid Show", "type": "tv"},
+        )
+
+    assert response.status_code == 422
+    body = response.json()
+    assert body["ok"] is False
+    assert body["code"] == "INVALID_TMDBID"
+    assert "positive" in body["data"]["detail"]
+
+
 def test_forward_bridge_unsubscribe_route_returns_runtime_policy_fields_when_task_creation_fails(monkeypatch) -> None:
     cleared_keys: list[tuple[int, int | None]] = []
 
@@ -230,3 +284,31 @@ def test_forward_bridge_unsubscribe_route_returns_runtime_policy_fields_when_tas
     assert body["data"]["error_class"] == "真故障异常"
     assert body["data"]["handling_semantics"] == "fail-fast"
     assert body["data"]["failure_stage"] == "forward_bridge"
+
+
+def test_forward_bridge_unsubscribe_route_rejects_non_positive_tmdbid(monkeypatch) -> None:
+    async def fake_start() -> None:
+        return None
+
+    async def fake_shutdown() -> None:
+        return None
+
+    monkeypatch.setattr(route_dependencies, "get_forward_bridge_enabled", lambda: True)
+    monkeypatch.setattr(forward_config, "get_forward_bridge_token", lambda: "integration-token")
+    monkeypatch.setattr(routes._STATE, "start", fake_start)
+    monkeypatch.setattr(routes._STATE, "shutdown", fake_shutdown)
+    monkeypatch.setattr(routes, "create_task_logged", lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("must not schedule invalid tmdbid")))
+
+    with TestClient(routes.app) as client:
+        response = client.request(
+            "DELETE",
+            "/api/v1/subscribe/",
+            headers={"X-Forward-Token": "integration-token"},
+            json={"tmdbid": "-5", "season": 2, "name": "Invalid Show", "type": "tv"},
+        )
+
+    assert response.status_code == 422
+    body = response.json()
+    assert body["ok"] is False
+    assert body["code"] == "INVALID_TMDBID"
+    assert "positive" in body["data"]["detail"]

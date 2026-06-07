@@ -108,3 +108,64 @@ def test_scheduler_update_config_starts_and_stops_loop() -> None:
         await scheduler.stop()
 
     _run(_go())
+
+
+def test_scheduler_without_scan_callback_records_failed_run_instead_of_success() -> None:
+    async def _go() -> None:
+        scheduler = DedupScheduler(scan_callback=None, notify_callback=None)
+
+        await scheduler._execute_scheduled_task()
+
+        status = await scheduler.get_status()
+        assert status.total_runs == 1
+        assert status.successful_runs == 0
+        assert status.failed_runs == 1
+        assert status.last_run_result == "failed"
+        assert status.last_run_task_id is None
+
+    _run(_go())
+
+
+def test_global_scheduler_uses_default_callbacks_when_created_without_arguments(monkeypatch) -> None:
+    async def _go() -> None:
+        from services.dedup.services import scheduler as scheduler_module
+
+        seen: dict[str, Any] = {}
+        finished = asyncio.Event()
+
+        async def scan_callback(*, target: str, incremental: bool) -> str:
+            seen["scan"] = {"target": target, "incremental": incremental}
+            finished.set()
+            return "scan-task-1"
+
+        async def clean_callback(*, task_id: str, mode: str) -> None:
+            seen["clean"] = {"task_id": task_id, "mode": mode}
+
+        async def notify_callback(*, task_id: str | None, result: str) -> None:
+            seen["notify"] = {"task_id": task_id, "result": result}
+
+        scheduler_module.reset_scheduler()
+        monkeypatch.setattr(scheduler_module, "_default_scan_callback", scan_callback)
+        monkeypatch.setattr(scheduler_module, "_default_clean_callback", clean_callback)
+        monkeypatch.setattr(scheduler_module, "_default_notify_callback", notify_callback)
+
+        scheduler = scheduler_module.get_scheduler()
+        await scheduler.update_config(ScheduleConfig(scan_target="emby", use_incremental=False, auto_clean=True))
+        task_id = await scheduler.trigger_now()
+        assert task_id is not None
+
+        try:
+            await asyncio.wait_for(finished.wait(), timeout=1)
+            if scheduler._running_task is not None:
+                await asyncio.wait_for(scheduler._running_task, timeout=1)
+            status = await scheduler.get_status()
+            assert seen["scan"] == {"target": "emby", "incremental": False}
+            assert seen["clean"] == {"task_id": "scan-task-1", "mode": "trash"}
+            assert seen["notify"] == {"task_id": "scan-task-1", "result": "success"}
+            assert status.successful_runs == 1
+            assert status.last_run_task_id == "scan-task-1"
+        finally:
+            await scheduler.stop()
+            scheduler_module.reset_scheduler()
+
+    _run(_go())

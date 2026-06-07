@@ -5,7 +5,6 @@ import json
 import pytest
 
 from tests.contract.test_engineering_guardrails_rollout_contract import (
-    CI_DOC,
     CI_FULL_BUILD_COMMAND_EDGE_CASES,
     CI_FULL_TESTS_ONLY_ROUTING_CASES,
     CI_WORKFLOW,
@@ -21,7 +20,6 @@ from tests.contract.test_engineering_guardrails_rollout_contract import (
     _pytest_targets_from_command,
     _run_ci_full_detect_and_build_steps_for_changed_files,
     _run_detect_step_for_changed_files,
-    _run_detect_step_for_doc_patch,
 )
 from tools.guardrail_targets import ACTIVE_GUARDRAIL_DOC_MARKERS
 
@@ -105,39 +103,6 @@ CLI_GUARDRAIL_SURFACE_EXECUTION_CASES = [
         },
         id="contract-surface",
     ),
-    *[
-        pytest.param(
-            {doc_path: ("普通说明：这里先放一段背景。\n", f"普通说明：这里先放一段背景。\n{markers[0]}\n")},
-            {
-                "docs_only": "false",
-                "guardrail_truth_sources": "true",
-                "active_guardrail_docs_surface": "true",
-            },
-            id=f"{doc_path}-active-docs-surface",
-        )
-        for doc_path, markers in ACTIVE_GUARDRAIL_DOC_MARKERS.items()
-    ],
-]
-
-ACTIVE_DOC_GENERIC_CASES = [
-    pytest.param(
-        doc_path,
-        "普通说明：这里先放一段背景。\n",
-        "普通说明：这里先放一段背景。\n这里是普通补充说明，不触碰受控 marker。\n",
-        id=f"{doc_path}-generic-doc-change",
-    )
-    for doc_path in ACTIVE_GUARDRAIL_DOC_MARKERS
-]
-
-ACTIVE_DOC_MARKER_CASES = [
-    pytest.param(
-        doc_path,
-        "普通说明：这里先放一段背景。\n",
-        f"普通说明：这里先放一段背景。\n{marker}\n",
-        id=f"{doc_path}-{index}",
-    )
-    for doc_path, markers in ACTIVE_GUARDRAIL_DOC_MARKERS.items()
-    for index, marker in enumerate(markers)
 ]
 
 
@@ -176,38 +141,11 @@ def test_ci_full_detect_step_delegates_change_planning_to_guardrail_targets_cli(
     assert '--write-github-output "$GITHUB_OUTPUT"' in run_script
     assert "git diff --name-only" not in run_script
     assert 'case "$f" in' not in run_script
-    assert "docs/*|*.md" not in run_script
     assert ".github/*" not in run_script
     assert "tests/*" not in run_script
 
     copied_patterns = [pattern for pattern in REQUIRED_GUARDRAIL_SURFACE_PATTERNS if pattern in run_script]
     assert not copied_patterns, copied_patterns
-
-
-@pytest.mark.parametrize(("doc_path", "base_text", "head_text"), ACTIVE_DOC_GENERIC_CASES)
-def test_pr_gate_detect_step_keeps_docs_only_for_generic_active_doc_terms(
-    doc_path: str,
-    base_text: str,
-    head_text: str,
-) -> None:
-    result, outputs = _run_detect_step_for_doc_patch(doc_path, base_text, head_text)
-
-    assert result.returncode == 0, result.stderr or result.stdout
-    assert outputs["docs_only"] == "true"
-    assert outputs["guardrail_truth_sources"] == "false"
-
-
-@pytest.mark.parametrize(("doc_path", "base_text", "head_text"), ACTIVE_DOC_MARKER_CASES)
-def test_pr_gate_detect_step_upgrades_registry_active_doc_markers_to_truth_sources(
-    doc_path: str,
-    base_text: str,
-    head_text: str,
-) -> None:
-    result, outputs = _run_detect_step_for_doc_patch(doc_path, base_text, head_text)
-
-    assert result.returncode == 0, result.stderr or result.stdout
-    assert outputs["docs_only"] == "false"
-    assert outputs["guardrail_truth_sources"] == "true"
 
 
 @pytest.mark.parametrize(("file_changes", "expected_outputs"), CLI_GUARDRAIL_SURFACE_EXECUTION_CASES)
@@ -246,13 +184,6 @@ def test_local_verify_entry_uses_repo_python_312_and_local_guardrails_mode() -> 
     assert 'git -C "$ROOT_DIR" rev-parse --git-common-dir' in script
     assert "../../.venv/bin/python3.12" not in script
     assert 'PYTHONPATH=. "$PY" -m tools.run_guardrails --mode local' in script
-
-
-def test_ci_strategy_doc_mentions_single_local_verify_entry() -> None:
-    text = CI_DOC.read_text(encoding="utf-8")
-
-    assert "scripts/dev_verify.sh" in text
-    assert "单一本地验证入口" in text
 
 
 def test_run_guardrails_usage_documents_repo_local_python312_entry() -> None:

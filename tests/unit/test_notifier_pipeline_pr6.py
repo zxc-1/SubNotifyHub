@@ -9,6 +9,9 @@ import pytest
 
 from domain.events import SourceEvent
 from domain.models import EmbyItem, LocalMeta, NotificationContent
+from notifier.errors import PermanentNotifyError
+from notifier.hooked_notifier import HookedNotifier
+from notifier.notifiers.composite import CompositeNotifier
 from notifier.service import enrich_covers, pipeline_content, pipeline_enrich, pipeline_extract
 from notifier.telegram.flow_types import TelegramSendContext
 from notifier.telegram.telegram_notifier import TelegramNotifier
@@ -131,6 +134,31 @@ def test_telegram_notifier_ensure_caller_delegates_to_fallback_owner(monkeypatch
     assert notifier._ensure_caller() is True
     assert isinstance(notifier._tg, _FakeCaller)
     assert created == {"token": "token", "timeout": 12.5}
+
+
+@pytest.mark.asyncio
+async def test_telegram_notifier_missing_config_fails_composite_require_all() -> None:
+    notifier = TelegramNotifier(settings=SimpleNamespace(TG_BOT_TOKEN="", TG_CHAT_ID="", TG_PARSE_MODE=""))
+    composite = CompositeNotifier([notifier], require_all=True)
+
+    with pytest.raises(PermanentNotifyError, match="TG_BOT_TOKEN"):
+        await composite.send(NotificationContent(text="demo"))
+
+
+@pytest.mark.asyncio
+async def test_hooked_notifier_does_not_fire_on_sent_when_telegram_config_missing() -> None:
+    notifier = TelegramNotifier(settings=SimpleNamespace(TG_BOT_TOKEN="", TG_CHAT_ID="", TG_PARSE_MODE=""))
+    sent: list[str] = []
+
+    async def on_sent(content: NotificationContent) -> None:
+        sent.append(content.text or "")
+
+    hooked = HookedNotifier(notifier, on_sent=on_sent)
+
+    with pytest.raises(PermanentNotifyError):
+        await hooked.send(NotificationContent(text="demo"))
+
+    assert sent == []
 
 
 @pytest.mark.asyncio

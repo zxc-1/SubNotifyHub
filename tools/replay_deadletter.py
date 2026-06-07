@@ -5,8 +5,11 @@ This is an operator tool for best-effort recovery after outages.
 Example:
   python -m tools.replay_deadletter --file /data/deadletter/notify_deadletter_20260101.jsonl \
       --endpoint http://127.0.0.1:8080/emby/webhook --token "$WEBHOOK_SECRET" --limit 50
+  python -m tools.replay_deadletter --apply --file /data/deadletter/notify_deadletter_20260101.jsonl \
+      --endpoint http://127.0.0.1:8080/emby/webhook --token "$WEBHOOK_SECRET" --limit 50
 
 Notes:
+  - Default mode is preview only; pass --apply to send webhook POST requests.
   - The dead-letter payload may be truncated if it contained huge strings; this tool
     replays what is recorded.
   - If WEBHOOK_ALLOWED_IPS is configured, replays must come from an allowed IP.
@@ -85,18 +88,34 @@ def main(argv: Optional[list[str]] = None) -> int:
     p.add_argument("--reason", default=None, help="filter by reason")
     p.add_argument("--trace-id", default=None, help="filter by trace_id")
     p.add_argument("--since", type=int, default=None, help="filter by ts >= since (unix seconds)")
-    p.add_argument("--limit", type=int, default=100, help="max records to replay")
+    p.add_argument("--limit", type=int, default=100, help="max matching records to inspect or replay")
     p.add_argument("--sleep", type=float, default=0.0, help="sleep seconds between requests")
     p.add_argument("--timeout", type=float, default=10.0, help="per request timeout seconds")
+    p.add_argument("--apply", action="store_true", help="send matched payloads to the webhook endpoint")
     args = p.parse_args(argv)
 
     path = Path(args.file)
     if not path.exists():
         raise SystemExit(f"file not found: {path}")
 
-    url = _build_url(args.endpoint, args.token)
+    url = _build_url(args.endpoint, args.token) if args.apply else ""
     sent = 0
     failed = 0
+    matched = 0
+
+    if not args.apply:
+        for rec in _iter_jsonl(path):
+            if not _match(rec, reason=args.reason, trace_id=args.trace_id, since_ts=args.since):
+                continue
+
+            payload = rec.get("payload")
+            if not isinstance(payload, dict):
+                continue
+            matched += 1
+            if matched >= int(args.limit or 0):
+                break
+        sys.stdout.write(f"preview matched={matched} apply=false\n")
+        return 0
 
     with httpx.Client(timeout=args.timeout) as client:
         for rec in _iter_jsonl(path):
@@ -106,7 +125,6 @@ def main(argv: Optional[list[str]] = None) -> int:
             payload = rec.get("payload")
             if not isinstance(payload, dict):
                 continue
-
             try:
                 r = client.post(url, json=payload)
                 if 200 <= r.status_code < 300:

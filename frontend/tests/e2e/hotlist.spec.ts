@@ -38,7 +38,7 @@ test.describe('admin_hotlist 业务流程', () => {
       })
     })
 
-    await page.goto('/admin/hotlist')
+    await page.goto('/admin/hotlist', { waitUntil: 'domcontentloaded' })
     await expect(page.getByRole('heading', { level: 1, name: '媒体管理' })).toBeVisible({
       timeout: 10_000,
     })
@@ -80,7 +80,7 @@ test.describe('admin_hotlist 业务流程', () => {
       return route.fallback()
     })
 
-    await page.goto('/admin/hotlist')
+    await page.goto('/admin/hotlist', { waitUntil: 'domcontentloaded' })
     await expect(page.locator('.sub-card')).toHaveCount(1, { timeout: 10_000 })
 
     // 点击 SubCard 的删除 icon button

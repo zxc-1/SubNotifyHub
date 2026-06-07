@@ -234,7 +234,7 @@ class CloakChallengeOwner:
         tgt = str(host or "").strip().lstrip(".").lower()
         if not dom or not tgt:
             return False
-        return dom == tgt or tgt.endswith("." + dom) or dom.endswith("." + tgt)
+        return dom == tgt or tgt.endswith("." + dom)
 
     @staticmethod
     def looks_like_challenge_payload(*, html: str | None, text: str | None, title: str | None) -> bool:

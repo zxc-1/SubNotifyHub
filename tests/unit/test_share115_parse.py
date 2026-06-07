@@ -85,6 +85,13 @@ def test_offline_extractor_excludes_anxia_share_links() -> None:
     assert off == []
 
 
+def test_parse_share_url_ignores_trailing_bracketed_title() -> None:
+    sc, rc = parse_share_url("https://115.com/s/abcd?password=y909 [字幕组]")
+
+    assert sc == "abcd"
+    assert rc == "y909"
+
+
 def test_parse_share_url_accepts_bare_domain_links() -> None:
     # Users often paste without scheme: "115.com/s/<code>?password=..."
     sc, rc = parse_share_url("115.com/s/abcd?password=y909")

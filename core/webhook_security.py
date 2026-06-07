@@ -172,7 +172,7 @@ def verify_mediahelp_notify(request: Request, provided_token: Optional[str]) -> 
 
     Policy:
       - If MEDIAHELP_TOKEN is set (non-empty), require a matching token.
-      - If MEDIAHELP_TOKEN is empty, DENY by default unless MEDIAHELP_ALLOW_PUBLIC_NOTIFY=true.
+      - If MEDIAHELP_TOKEN is empty, DENY by default unless FORWARD_BRIDGE_ALLOW_PUBLIC_NOTIFY=true.
 
     Logs never include the token value.
     """
@@ -180,7 +180,7 @@ def verify_mediahelp_notify(request: Request, provided_token: Optional[str]) -> 
     expected = _normalize_token(str(getattr(s, "MEDIAHELP_TOKEN", "") or ""))
 
     if not expected:
-        if bool(getattr(s, "MEDIAHELP_ALLOW_PUBLIC_NOTIFY", False)):
+        if bool(getattr(s, "FORWARD_BRIDGE_ALLOW_PUBLIC_NOTIFY", getattr(s, "MEDIAHELP_ALLOW_PUBLIC_NOTIFY", False))):
             return
         remote_ip = get_remote_ip(request)
         biz.warn("⚠️ MediaHelp 通知请求被拒绝：未配置 MEDIAHELP_TOKEN（默认拒绝）。", 来源IP=remote_ip)

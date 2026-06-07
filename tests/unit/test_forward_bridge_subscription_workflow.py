@@ -318,7 +318,7 @@ async def test_subscription_workflow_reconciles_season_after_create_exists_with_
 
 
 @pytest.mark.asyncio
-async def test_subscription_workflow_keeps_create_exists_idempotent_when_refresh_returns_empty() -> None:
+async def test_subscription_workflow_create_exists_refresh_empty_returns_failure() -> None:
     module = _load_workflow_module()
     case = _CaseSpec(
         name="exists_refresh_empty",
@@ -333,23 +333,24 @@ async def test_subscription_workflow_keeps_create_exists_idempotent_when_refresh
 
     ok, detail = await workflow.ensure_subscription(case.payload)
 
-    assert (ok, detail) == (True, '{"code":400,"message":"已存在相同配置"}')
+    assert ok is False
+    assert '{"code":400,"message":"已存在相同配置"}' in detail
     assert normalizer.calls == [case.payload]
     assert resolver.calls == [case.payload]
     assert repo.calls == [303]
     assert repo.refresh_calls == [303]
-    assert events.failures == []
-    assert len(events.successes) == 1
-    assert events.successes[0]["event"] == "already_subscribed"
-    assert events.successes[0]["kwargs"]["reason"] == "remote_exists_state_unavailable"
-    assert events.successes[0]["kwargs"]["selected_seasons"] == [2]
+    assert events.successes == []
+    assert len(events.failures) == 1
+    assert events.failures[0]["event"] == "create_failed"
+    assert events.failures[0]["kwargs"]["reason"] == "remote_exists_state_unavailable"
+    assert events.failures[0]["kwargs"]["selected_seasons"] == [2]
     assert gateway.update_calls == []
     assert len(gateway.create_calls) == 1
     assert gateway.create_calls[0]["selected_seasons"] == [2]
 
 
 @pytest.mark.asyncio
-async def test_subscription_workflow_keeps_create_exists_idempotent_when_refresh_fails() -> None:
+async def test_subscription_workflow_create_exists_refresh_failure_returns_failure() -> None:
     module = _load_workflow_module()
     case = _CaseSpec(
         name="exists_refresh_fails",
@@ -364,16 +365,18 @@ async def test_subscription_workflow_keeps_create_exists_idempotent_when_refresh
 
     ok, detail = await workflow.ensure_subscription(case.payload)
 
-    assert (ok, detail) == (True, '{"code":400,"message":"已存在相同配置"}')
+    assert ok is False
+    assert '{"code":400,"message":"已存在相同配置"}' in detail
+    assert "refresh unavailable" in detail
     assert normalizer.calls == [case.payload]
     assert resolver.calls == [case.payload]
     assert repo.calls == [404]
     assert repo.refresh_calls == [404]
-    assert events.failures == []
-    assert len(events.successes) == 1
-    assert events.successes[0]["event"] == "already_subscribed"
-    assert events.successes[0]["kwargs"]["reason"] == "remote_exists_state_unavailable"
-    assert events.successes[0]["kwargs"]["selected_seasons"] == [3]
+    assert events.successes == []
+    assert len(events.failures) == 1
+    assert events.failures[0]["event"] == "create_failed"
+    assert events.failures[0]["kwargs"]["reason"] == "remote_exists_state_unavailable"
+    assert events.failures[0]["kwargs"]["selected_seasons"] == [3]
     assert gateway.update_calls == []
     assert len(gateway.create_calls) == 1
     assert gateway.create_calls[0]["selected_seasons"] == [3]

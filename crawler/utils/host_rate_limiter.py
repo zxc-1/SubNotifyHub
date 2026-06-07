@@ -4,6 +4,7 @@ import asyncio
 import random
 import time
 from dataclasses import dataclass
+from threading import RLock
 from typing import Dict, Tuple
 from urllib.parse import urlparse
 
@@ -36,7 +37,7 @@ class HostRateLimiter:
 
     def __init__(self, policy: HostRatePolicy | None = None):
         self.policy = policy or HostRatePolicy()
-        self._lock = asyncio.Lock()
+        self._lock = RLock()
         self._last_ts: Dict[str, float] = {}
         self._count: Dict[str, int] = {}
 
@@ -61,7 +62,7 @@ class HostRateLimiter:
             await asyncio.sleep(random.uniform(0.2, 0.6))
             return
 
-        async with self._lock:
+        with self._lock:
             now = time.monotonic()
             last = self._last_ts.get(host, 0.0)
             # Random delay between requests

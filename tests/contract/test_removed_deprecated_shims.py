@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import importlib
-from pathlib import Path
 
 import pytest
 
@@ -22,10 +21,3 @@ def test_removed_deprecated_shims_stay_unimportable(module_name: str) -> None:
     """已退场的 deprecated shim 必须保持不可导入。"""
     with pytest.raises(ModuleNotFoundError):
         importlib.import_module(module_name)
-
-
-def test_active_ledger_does_not_list_removed_shims_as_active() -> None:
-    active = Path("docs/compatibility-debt-ledger.md").read_text(encoding="utf-8")
-    assert "settings/_legacy_all.py" not in active
-    assert "core/logging_setup.py" not in active
-    assert "notifier/config.py" not in active

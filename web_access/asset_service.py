@@ -17,7 +17,7 @@ def _host_matches(cookie_domain: str, host: str) -> bool:
     tgt = str(host or "").strip().lstrip(".").lower()
     if not dom or not tgt:
         return False
-    return dom == tgt or tgt.endswith("." + dom) or dom.endswith("." + tgt)
+    return dom == tgt or tgt.endswith("." + dom)
 
 
 def _cookie_dict_from_bundle(bundle: dict[str, Any] | None, *, host: str) -> dict[str, str]:
@@ -139,21 +139,25 @@ class AssetService:
         proxy_url = str(base_ctx.get("network_proxy_url") or "").strip() or None
         timeout_s = float((request.timeout_ms or 0) / 1000.0) if request.timeout_ms else float(base_ctx.get("network_timeout_s") or 25.0)
         fetcher = self._http_fetcher_factory(user_agent=user_agent, proxy_url=proxy_url, timeout_s=timeout_s)
-        body = await fetcher.get_bytes(
+        response = await fetcher.get_bytes_response(
             request.url,
             headers=self._request_headers(request) or None,
             cookies=cookies or None,
             timeout=timeout_s,
         )
+        status = int(response.status) if response.status is not None else None
+        headers_map = dict(response.headers or {})
+        content_type = str(headers_map.get("content-type") or headers_map.get("Content-Type") or "").strip() or None
+        ok = status is not None and 200 <= status < 300
         return AssetSnapshot(
-            ok=True,
+            ok=ok,
             mode=HTTP_MODE,
-            status=200,
-            content_type=None,
-            body=body,
-            final_url=request.url,
+            status=status,
+            content_type=content_type,
+            body=response.body,
+            final_url=str(response.final_url or request.url),
             metadata={"transport": "http", "cookies_used": sorted(cookies.keys())},
-            errors=[],
+            errors=[] if ok else [f"http_{status or 'unknown'}"],
         )
 
     @staticmethod

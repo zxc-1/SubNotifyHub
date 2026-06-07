@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from types import SimpleNamespace
 
 import pytest
@@ -64,3 +65,79 @@ async def test_cd2_task_webhook_uses_split_helpers(monkeypatch: pytest.MonkeyPat
 
     assert response.status_code == 200
     assert calls == ["parse", "load", "apply", "emit", "build"]
+
+
+def _decode_json_response(response: JSONResponse) -> dict:
+    return json.loads(response.body.decode("utf-8"))
+
+
+@pytest.mark.asyncio
+async def test_cd2_parse_webhook_request_preserves_error_envelope_for_forbidden(monkeypatch: pytest.MonkeyPatch) -> None:
+    from crawler import config as crawler_config
+
+    monkeypatch.setattr(crawler_config, "load_crawler_config", lambda: SimpleNamespace(deliver_cd2_webhook_secret="secret-1"))
+    request = SimpleNamespace(
+        headers={"X-CD2-Token": "wrong"},
+        query_params={},
+        app=SimpleNamespace(state=SimpleNamespace(crawler_db_pool=object())),
+    )
+
+    response = await webhook_module.parse_webhook_request(request)
+
+    assert isinstance(response, JSONResponse)
+    assert response.status_code == 403
+    body = _decode_json_response(response)
+    assert body["success"] is False
+    assert body["error"]["code"] == "FORBIDDEN"
+    assert body["error"]["message"] == "forbidden"
+
+
+@pytest.mark.asyncio
+async def test_cd2_parse_webhook_request_rejects_non_object_json(monkeypatch: pytest.MonkeyPatch) -> None:
+    from crawler import config as crawler_config
+
+    monkeypatch.setattr(crawler_config, "load_crawler_config", lambda: SimpleNamespace(deliver_cd2_webhook_secret=""))
+
+    class _Request:
+        headers = {}
+        query_params = {}
+        app = SimpleNamespace(state=SimpleNamespace(crawler_db_pool=object()))
+
+        async def json(self):
+            return []
+
+    response = await webhook_module.parse_webhook_request(_Request())
+
+    assert isinstance(response, JSONResponse)
+    assert response.status_code == 400
+    body = _decode_json_response(response)
+    assert body["success"] is False
+    assert body["error"]["code"] == "VALIDATION_ERROR"
+    assert body["error"]["message"] == "json_object_required"
+
+
+@pytest.mark.asyncio
+async def test_parse_cd2_webhook_rejects_when_config_cannot_load(monkeypatch: pytest.MonkeyPatch) -> None:
+    import crawler.config as crawler_config
+
+    async def _json_payload() -> dict[str, str]:
+        raise AssertionError("request body should not be parsed when auth config is unavailable")
+
+    request = SimpleNamespace(
+        app=SimpleNamespace(state=SimpleNamespace(crawler_db_pool=object())),
+        client=SimpleNamespace(host="127.0.0.1"),
+        headers={},
+        query_params={},
+        url=SimpleNamespace(path="/cd2/task"),
+        json=_json_payload,
+    )
+
+    def _raise_config_error():
+        raise RuntimeError("config unavailable")
+
+    monkeypatch.setattr(crawler_config, "load_crawler_config", _raise_config_error)
+
+    response = await webhook_module.parse_webhook_request(request)
+
+    assert isinstance(response, JSONResponse)
+    assert response.status_code == 503

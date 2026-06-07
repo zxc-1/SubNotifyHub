@@ -14,8 +14,6 @@ from .clients import get_http_client
 
 biz = get_biz_logger(__name__)
 
-# Get default retry config at module level for use in function signatures
-_DEFAULT_RETRY = get_retry_config(RetryCategory.HTTP_DEFAULT)
 
 _RETRYABLE_STATUS = {429, 500, 502, 503, 504}
 _RETRYABLE_EXC = (
@@ -41,8 +39,8 @@ async def async_request_with_retry_json(
     files: Any = None,
     headers: Optional[Dict[str, str]] = None,
     timeout: httpx.Timeout | float | None = None,
-    max_attempts: int = _DEFAULT_RETRY.max_retries,
-    backoff: Tuple[float, float] = _DEFAULT_RETRY.backoff,
+    max_attempts: int | None = None,
+    backoff: Tuple[float, float] | None = None,
     retry_statuses: Optional[set[int]] = None,
     log_ctx: str = "",
     text_snip_len: int = 0,
@@ -83,7 +81,7 @@ async def async_request_with_retry_json(
         data_json: Any = None
         try:
             data_json = response.json()
-        except (ValueError, TypeError, json.JSONDecodeError) as e:
+        except (ValueError, TypeError) as e:
             biz.detail(f"JSON 解析失败（返回 None）：{type(e).__name__}")
             data_json = None
         return response.status_code, data_json, snip
@@ -108,8 +106,8 @@ async def async_request_with_retry_text(
     files: Any = None,
     headers: Optional[Dict[str, str]] = None,
     timeout: httpx.Timeout | float | None = None,
-    max_attempts: int = _DEFAULT_RETRY.max_retries,
-    backoff: Tuple[float, float] = _DEFAULT_RETRY.backoff,
+    max_attempts: int | None = None,
+    backoff: Tuple[float, float] | None = None,
     retry_statuses: Optional[set[int]] = None,
     log_ctx: str = "",
     text_snip_len: int = 0,
@@ -165,8 +163,8 @@ async def async_request_with_retry_bytes(
     files: Any = None,
     headers: Optional[Dict[str, str]] = None,
     timeout: httpx.Timeout | float | None = None,
-    max_attempts: int = _DEFAULT_RETRY.max_retries,
-    backoff: Tuple[float, float] = _DEFAULT_RETRY.backoff,
+    max_attempts: int | None = None,
+    backoff: Tuple[float, float] | None = None,
     retry_statuses: Optional[set[int]] = None,
     log_ctx: str = "",
 ) -> tuple[int, bytes]:
@@ -220,7 +218,7 @@ def _parse_retry_after(resp: httpx.Response) -> Optional[float]:
     return None
 
 
-async def async_request_with_retry(
+async def async_request_with_retry(  # noqa: C901  # modularity: ignore
     client: httpx.AsyncClient | None,
     method: str,
     url: str,
@@ -231,8 +229,8 @@ async def async_request_with_retry(
     files: Any = None,
     headers: Optional[Dict[str, str]] = None,
     timeout: httpx.Timeout | float | None = None,
-    max_attempts: int = _DEFAULT_RETRY.max_retries,
-    backoff: Tuple[float, float] = _DEFAULT_RETRY.backoff,
+    max_attempts: int | None = None,
+    backoff: Tuple[float, float] | None = None,
     retry_statuses: Optional[set[int]] = None,
     log_ctx: str = "",
 ) -> httpx.Response:
@@ -250,6 +248,13 @@ async def async_request_with_retry(
     # - None  => use default retry statuses
     # - empty set => do NOT retry on any status codes
     retry_statuses = _RETRYABLE_STATUS if retry_statuses is None else retry_statuses
+    if max_attempts is None or backoff is None:
+        retry_config = get_retry_config(RetryCategory.HTTP_DEFAULT)
+        if max_attempts is None:
+            max_attempts = retry_config.max_retries
+        if backoff is None:
+            backoff = retry_config.backoff
+    max_attempts = max(1, int(max_attempts or 0))
     if client is None:
         client = await get_http_client()
     http_client: httpx.AsyncClient = client

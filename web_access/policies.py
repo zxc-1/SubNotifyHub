@@ -64,7 +64,7 @@ class PolicyResolver:
                 stealth_configs={backend_name: dict(spec.get(backend_name, {})) for backend_name in _VALID_STEALTH_BACKENDS},
                 default_wait_selector=spec.get("default_wait_selector"),
                 default_require_visible_text=bool(spec.get("default_require_visible_text", False)),
-                default_runtime_hints=self.sanitize_runtime_hints(spec.get("runtime_hints") or {}),
+                default_runtime_hints=self.sanitize_runtime_hints(spec.get("default_runtime_hints") or spec.get("runtime_hints") or {}),
                 owner=spec.get("owner"),
                 notes=spec.get("notes"),
                 circuit_breaker_threshold=int(spec.get("circuit_breaker_threshold", DEFAULT_CIRCUIT_BREAKER_THRESHOLD)),
@@ -154,8 +154,10 @@ class PolicyResolver:
                     return False
             elif host_match != host:
                 return False
-        if host_suffix and not host.endswith(host_suffix):
-            return False
+        if host_suffix:
+            suffix = host_suffix.lstrip(".")
+            if host != suffix and not host.endswith("." + suffix):
+                return False
         if path_prefix and not path.startswith(path_prefix):
             return False
         return True

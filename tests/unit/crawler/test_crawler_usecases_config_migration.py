@@ -83,6 +83,27 @@ def test_default_ui_config_exposes_global_deliver_notify_without_cd2_alias(monke
     assert "notify_failed" not in cfg["deliver_cd2"]
 
 
+def test_default_ui_config_fallback_keeps_crawler_config_defaults(monkeypatch) -> None:
+    def _fail_load_config():
+        raise RuntimeError("config unavailable")
+
+    monkeypatch.setattr(crawler_config, "load_crawler_config", _fail_load_config)
+    monkeypatch.delenv("CRAWLER_JOB_POLL_INTERVAL_MS", raising=False)
+    monkeypatch.delenv("CRAWLER_POLL_INTERVAL_MS", raising=False)
+    monkeypatch.delenv("CRAWLER_PLANNER_ENABLED", raising=False)
+    monkeypatch.delenv("CRAWLER_DELIVER_115_ENABLED", raising=False)
+    monkeypatch.delenv("CRAWLER_DELIVER_NOTIFY_ENABLED", raising=False)
+
+    cfg = crawler_usecases.overrides_store().default_config_from_env()
+
+    assert cfg["crawler"]["poll_interval_ms"] == 500
+    assert cfg["planner"]["enabled"] is False
+    assert cfg["deliver_115"]["enabled"] is False
+    assert cfg["deliver"]["notify_enabled"] is True
+    assert cfg["deliver"]["notify_success"] is True
+    assert cfg["deliver"]["notify_failed"] is True
+
+
 def test_default_ui_config_ignores_legacy_cd2_notify_alias_from_runtime_config(monkeypatch) -> None:
     monkeypatch.setattr(
         crawler_config,

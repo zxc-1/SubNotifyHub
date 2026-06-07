@@ -7,6 +7,7 @@ import { useAppStore } from '@/stores/app'
 import { useWebSocket, type WSEvent } from '@/composables/useWebSocket'
 import {
   useDashboardApi,
+  type DashboardSection,
   type DashboardStats,
   type DashboardServices,
   type DashboardHotlist,
@@ -28,10 +29,21 @@ interface SectionState<T> {
   error: string | null
   /** 数据时间戳（来自后端 envelope.timestamp 或本次完成时间） */
   ts: number | null
+  partial: boolean
+  degradedComponents: string[]
+  traceId: string | null
 }
 
 function emptySection<T>(): SectionState<T> {
-  return { data: null, loading: false, error: null, ts: null }
+  return {
+    data: null,
+    loading: false,
+    error: null,
+    ts: null,
+    partial: false,
+    degradedComponents: [],
+    traceId: null,
+  }
 }
 
 function isAbort(err: unknown): boolean {
@@ -74,10 +86,7 @@ export const useDashboardStore = defineStore('dashboard', () => {
 
   async function runSection<T>(
     section: { value: SectionState<T> },
-    loader: () => Promise<{
-      data: T
-      timestamp: string | null
-    }>,
+    loader: () => Promise<DashboardSection<T>>,
   ): Promise<void> {
     section.value = { ...section.value, loading: true, error: null }
     try {
@@ -87,6 +96,9 @@ export const useDashboardStore = defineStore('dashboard', () => {
         loading: false,
         error: null,
         ts: r.timestamp ? Date.parse(r.timestamp) || Date.now() : Date.now(),
+        partial: Boolean(r.partial),
+        degradedComponents: Array.isArray(r.degradedComponents) ? r.degradedComponents : [],
+        traceId: r.traceId ?? null,
       }
     } catch (err) {
       if (isAbort(err)) {

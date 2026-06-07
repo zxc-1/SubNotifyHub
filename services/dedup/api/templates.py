@@ -16,6 +16,8 @@ from typing import Any, Dict
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
 
+from services.dedup.stores.template_store import TemplateStoreError
+
 from ._schemas import (
     CreateTemplateResponse,
     DeleteTemplateResponse,
@@ -23,7 +25,7 @@ from ._schemas import (
     GetTemplatesResponse,
     SetActiveTemplateResponse,
 )
-from .base import _error_response, _success_response, get_admin_user, log_fetch, logger
+from .base import _error_response, _json_object_or_error, _success_response, get_admin_user, log_fetch, logger
 
 router = APIRouter(tags=["templates"])
 
@@ -100,7 +102,7 @@ async def create_template(
     """Create a custom template."""
     log_fetch(logger, "创建自定义模板")
 
-    body = await request.json()
+    body = await _json_object_or_error(request)
 
     from services.dedup import AdultScoringWeights, NormalScoringWeights, RuleTemplate, get_template_store
 
@@ -132,7 +134,10 @@ async def create_template(
         ),
     )
 
-    created = store.create_template(template)
+    try:
+        created = store.create_template(template)
+    except TemplateStoreError as exc:
+        return JSONResponse(status_code=409, content=_error_response("dedup.templates.conflict", str(exc)))
 
     return _success_response(
         {
@@ -159,7 +164,10 @@ async def delete_template(
     if store.is_builtin(name):
         return JSONResponse(status_code=400, content=_error_response("dedup.templates.cannot_delete_builtin", "内置模板不可删除"))
 
-    success = store.delete_template(name)
+    try:
+        success = store.delete_template(name)
+    except TemplateStoreError as exc:
+        return JSONResponse(status_code=400, content=_error_response("dedup.templates.cannot_delete_builtin", str(exc)))
 
     if not success:
         return JSONResponse(status_code=404, content=_error_response("dedup.templates.not_found", f"模板 {name} 不存在"))
@@ -181,7 +189,7 @@ async def set_active_template(
     """Set active template."""
     log_fetch(logger, "设置当前模板")
 
-    body = await request.json()
+    body = await _json_object_or_error(request)
     name = body.get("name")
 
     if not name:
@@ -190,7 +198,10 @@ async def set_active_template(
     from services.dedup import get_template_store
 
     store = get_template_store()
-    template = store.set_active_template(name)
+    try:
+        template = store.set_active_template(name)
+    except TemplateStoreError as exc:
+        return JSONResponse(status_code=404, content=_error_response("dedup.templates.not_found", str(exc)))
 
     return _success_response(
         {

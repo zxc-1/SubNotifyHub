@@ -9,6 +9,7 @@ from typing import Any
 from core.data_paths import resolve_file_with_data_fallback
 from core.exceptions.policy import build_runtime_policy_details
 from core.logging import get_biz_logger, get_trace_id
+from core.loop_local import loop_local
 from core.suppress import suppress
 from crawler.config import load_crawler_config
 from crawler.db.migrations import ensure_crawler_plan_keywords_column, run_crawler_migrations
@@ -26,7 +27,10 @@ biz = get_biz_logger(__name__)
 # 兼容：run_once 可能在没有 FastAPI app_state 的场景被调用（例如 TG bot）。
 # 这里提供一个进程级的共享连接池兜底，避免每次交互都创建新连接。
 _GLOBAL_POOL: SQLitePool | None = None
-_GLOBAL_POOL_LOCK: asyncio.Lock | None = None
+
+
+def _get_global_pool_lock() -> asyncio.Lock:
+    return loop_local("crawler:runtime:global_pool_lock", asyncio.Lock)
 
 
 class PlanNotFoundError(RuntimeError):
@@ -148,7 +152,7 @@ async def ensure_pool(app_state: Any | None = None) -> SQLitePool:  # noqa: C901
     even when a FastAPI Request/app_state is not available.
     """
 
-    global _GLOBAL_POOL, _GLOBAL_POOL_LOCK
+    global _GLOBAL_POOL
 
     # 1) app_state
     if app_state is not None:
@@ -165,11 +169,7 @@ async def ensure_pool(app_state: Any | None = None) -> SQLitePool:  # noqa: C901
                 suppress(site="crawler/runtime:expose_db_pool", exc=e, logger=biz, fallback=None)
         return _GLOBAL_POOL
 
-    # lock init
-    if _GLOBAL_POOL_LOCK is None:
-        _GLOBAL_POOL_LOCK = asyncio.Lock()
-
-    async with _GLOBAL_POOL_LOCK:
+    async with _get_global_pool_lock():
         # double-check
         if app_state is not None:
             pool1 = getattr(app_state, "crawler_db_pool", None)

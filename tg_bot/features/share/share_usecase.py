@@ -222,7 +222,12 @@ async def _ensure_existing_subscription_task(
             source_label="来源",
             source_value=(str(share_title or "").strip() or str(share_url or "").strip()),
         )
-        await create_mediahelp_sub_task(payload_fw)
+        ok_create, detail_create = await create_mediahelp_sub_task(payload_fw)
+        if not ok_create:
+            biz.detail(
+                "⚠️ 确保订阅存在未完成：Forward 逻辑返回失败。影响：将继续尝试更新订阅，但订阅创建/补季可能未成功。",
+                detail=str(detail_create or "")[:300],
+            )
     except Exception:
         biz.detail(
             "ℹ️ 确保订阅存在失败：无法通过 Forward 逻辑确认或更新订阅。"

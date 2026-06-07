@@ -18,6 +18,8 @@ inputs:
     required: false
     default: 'requirements/requirements.txt
 
+      requirements/requirements.lock
+
       requirements/requirements-dev.txt
 
       requirements/requirements-dev.lock

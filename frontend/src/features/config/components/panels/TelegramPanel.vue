@@ -100,7 +100,13 @@ async function onTest(): Promise<void> {
           id="telegram_allowed_user_ids"
           label="允许的用户 ID"
           placeholder="12345, 67890"
-          hint="逗号分隔；留空表示不限制"
+          hint="逗号分隔；留空时入站交互会被拒绝"
+        />
+        <FieldList
+          id="telegram_allowed_chat_ids"
+          label="允许的群组/频道 Chat ID"
+          placeholder="-1001234567890, -42"
+          hint="逗号分隔；可为负数；留空表示非私聊不额外限制"
         />
         <FieldSecret
           id="telegram_webhook_secret"

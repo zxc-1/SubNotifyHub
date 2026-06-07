@@ -73,6 +73,7 @@ FIELD_REGISTRY: dict[str, dict[str, AdminConfigField]] = {
         "inbound_enabled": _field("TG_BOT_INBOUND_ENABLED", default=False, restart_required=False),
         "outbox_enabled": _field("TG_BOT_OUTBOX_ENABLED", default=True, restart_required=True),
         "allowed_user_ids": _field("TG_BOT_ALLOWED_USER_IDS", default=(), restart_required=True),
+        "allowed_chat_ids": _field("TG_BOT_ALLOWED_CHAT_IDS", default=(), restart_required=True),
         "webhook_secret": _field("TG_BOT_WEBHOOK_SECRET", sensitive=True, default="", restart_required=True),
     },
     "cloud115": {

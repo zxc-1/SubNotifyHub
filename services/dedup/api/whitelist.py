@@ -20,7 +20,7 @@ from ._schemas import (
     GetWhitelistResponse,
     RemoveWhitelistResponse,
 )
-from .base import _error_response, _success_response, get_admin_user, log_fetch, logger
+from .base import _error_response, _json_object_or_error, _success_response, get_admin_user, log_fetch, logger
 
 router = APIRouter(tags=["whitelist"])
 
@@ -80,7 +80,7 @@ async def add_file_to_whitelist(
     """Add a file to whitelist."""
     log_fetch(logger, "添加文件到白名单")
 
-    body = await request.json()
+    body = await _json_object_or_error(request)
     # file_id is kept for backward compatibility; the current whitelist model
     # only stores path-level protection.
     file_id = body.get("file_id")
@@ -114,7 +114,7 @@ async def add_directory_to_whitelist(
     """Add a directory to whitelist."""
     log_fetch(logger, "添加目录到白名单")
 
-    body = await request.json()
+    body = await _json_object_or_error(request)
     path = body.get("path")
     reason = body.get("reason", "")
 

@@ -12,7 +12,7 @@ from crawler.utils.page_signals import (
 from web_access.challenge_detectors import detect_http_challenge_kind
 from web_access.challenge_engine import ChallengeEngine
 from web_access.challenge_solvers import default_challenge_solvers
-from web_access.constants import HTTP_MODE, PAGE_STATE_CHALLENGE, PAGE_STATE_SUCCESS, PAGE_STATE_UNKNOWN
+from web_access.constants import HTTP_MODE, PAGE_STATE_CHALLENGE, PAGE_STATE_HTTP_ERROR, PAGE_STATE_SUCCESS, PAGE_STATE_UNKNOWN
 from web_access.exceptions import ExecutorFailedError
 from web_access.models import PageRequest, PageSnapshot
 from web_access.sessions import SessionContext
@@ -93,17 +93,20 @@ class HttpExecutor:
             challenge_kind == "sehuatang_safe_gate" and self._has_positive_signal(request=request, html=html, final_url=response.final_url or request.url)
         )
         solver_ok = bool(solver_result.get("solver_ok")) if solver_result else False
-        if self._has_positive_signal(request=request, html=html, final_url=response.final_url or request.url):
+        status_ok = self._is_success_status(response.status)
+        if status_ok and self._has_positive_signal(request=request, html=html, final_url=response.final_url or request.url):
             page_state = PAGE_STATE_SUCCESS
         elif challenge_kind:
             page_state = PAGE_STATE_CHALLENGE
+        elif not status_ok:
+            page_state = PAGE_STATE_HTTP_ERROR
         else:
             page_state = PAGE_STATE_UNKNOWN
         http_retry_exhausted = bool(challenge_kind and page_state != PAGE_STATE_SUCCESS and not bool(solver_result.get("allow_replay")))
         if challenge_kind and page_state != PAGE_STATE_SUCCESS and bool(solver_result.get("allow_replay")):
             http_retry_exhausted = solver_replay_count >= max(1, int(solver_result.get("max_replay") or 0))
         metadata = {
-            "transport_ok": bool(html) and page_state == PAGE_STATE_SUCCESS,
+            "transport_ok": status_ok and page_state == PAGE_STATE_SUCCESS,
             "selector_found": page_state == PAGE_STATE_SUCCESS,
             "selector_wait_attempted": False,
             "host": str(urlparse(request.url).hostname or ""),
@@ -221,7 +224,13 @@ class HttpExecutor:
             return has_t66y_positive_signal(html, purpose=purpose)
         if source == "x1080x":
             return has_x1080x_positive_signal(html, purpose=purpose, url=str(final_url or request.url or ""))
-        return bool(html)
+        return False
+
+    @staticmethod
+    def _is_success_status(status: int | None) -> bool:
+        if status is None:
+            return False
+        return 200 <= int(status) < 400
 
     @staticmethod
     def _update_latest_solver_trace(session_state: dict, solver_result: dict[str, object]) -> None:

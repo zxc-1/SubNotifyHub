@@ -359,11 +359,8 @@ def create_app() -> FastAPI:
 
         log_run(biz, "▶️ 挂载静态资源：开始。", step="mount_static", phase="start")
         app.mount("/static", NoCacheStaticFiles(directory=str(base_dir / "static")), name="static")
-        # /templates serves HTML fragments for the admin UI. Force no-cache to
-        # avoid iOS/webview stale HTML after upgrades.
-        app.mount("/templates", NoCacheStaticFiles(directory=str(base_dir / "templates")), name="templates")
         _mount_spa_assets(app, base_dir)
-        log_ok(biz, "✅ 挂载静态资源完成：静态文件与模板已可访问。", step="mount_static", phase="done")
+        log_ok(biz, "✅ 挂载静态资源完成：静态文件已可访问。", step="mount_static", phase="done")
 
         # Poster cache mount (robust)
         try:

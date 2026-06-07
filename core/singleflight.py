@@ -50,6 +50,7 @@ class SingleFlightGuard:
 
         st = self._state()
         lk: asyncio.Lock
+        duplicate = False
 
         # Acquire global mutex to safely check/create the per-key lock.
         async with st.mu:
@@ -58,16 +59,21 @@ class SingleFlightGuard:
             lk, exp = st.locks.get(k, (asyncio.Lock(), 0.0))
 
             # If someone is already holding the lock, return ok=False quickly.
-            if lk.locked() and float(exp) >= float(now):
-                yield False
-                return
+            if lk.locked():
+                duplicate = True
 
             # Ensure the lock object is stored.
-            st.locks[k] = (lk, float(now) + float(ttl_sec))
+            if not duplicate:
+                st.locks[k] = (lk, float(now) + float(ttl_sec))
 
             # Acquire while still under mu to avoid races.
             # This should be immediate because we just checked !locked().
-            await lk.acquire()
+            if not duplicate:
+                await lk.acquire()
+
+        if duplicate:
+            yield False
+            return
 
         try:
             yield True

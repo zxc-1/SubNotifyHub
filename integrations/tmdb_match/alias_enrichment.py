@@ -8,11 +8,13 @@ from __future__ import annotations
 
 import asyncio
 import time
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Dict, List, Optional
 
 import httpx
 
 from core.logging import get_biz_logger, get_biz_logger_adapter
+from core.loop_local import loop_local
 from ports.settings_provider import get_settings
 
 from .cache import alias_cache_get
@@ -25,21 +27,25 @@ if TYPE_CHECKING:
 logger = get_biz_logger_adapter(__name__)
 biz = get_biz_logger(__name__)
 
-# Limit TMDB alias enrichment concurrency to avoid bursty /details calls.
-_ALIAS_ENRICH_SEM: Optional[asyncio.Semaphore] = None
+
+@dataclass
+class _AliasEnrichState:
+    sem: Optional[asyncio.Semaphore] = None
+    sem_n: int = 0
 
 
 def _get_alias_enrich_sem() -> asyncio.Semaphore:
     """Get or create the alias enrichment semaphore."""
-    global _ALIAS_ENRICH_SEM
-    if _ALIAS_ENRICH_SEM is None:
-        try:
-            n = int(getattr(get_settings(), "TMDB_ALIAS_ENRICH_CONCURRENCY", 4) or 4)
-        except (ValueError, TypeError, AttributeError):
-            n = 4
-        n = max(1, min(8, n))
-        _ALIAS_ENRICH_SEM = asyncio.Semaphore(n)
-    return _ALIAS_ENRICH_SEM
+    state = loop_local("tmdb_match:alias_enrichment:state", _AliasEnrichState)
+    try:
+        n = int(getattr(get_settings(), "TMDB_ALIAS_ENRICH_CONCURRENCY", 4) or 4)
+    except (ValueError, TypeError, AttributeError):
+        n = 4
+    n = max(1, min(8, n))
+    if state.sem is None or state.sem_n != n:
+        state.sem = asyncio.Semaphore(n)
+        state.sem_n = n
+    return state.sem
 
 
 def alias_match_quality(query_title: str, cand: Candidate) -> Optional[float]:

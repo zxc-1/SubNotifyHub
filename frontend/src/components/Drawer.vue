@@ -1,7 +1,9 @@
 <script setup lang="ts">
 // components/Drawer.vue —— 通用抽屉（P5 admin_dedup 迁移时扩展）
-import { watchEffect, onBeforeUnmount } from 'vue'
+import { nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import IconButton from './IconButton.vue'
+
+let drawerIdSeq = 0
 
 const props = withDefaults(
   defineProps<{
@@ -14,11 +16,42 @@ const props = withDefaults(
 )
 const emit = defineEmits<{ close: [] }>()
 
-watchEffect(() => {
+const drawerRef = ref<HTMLElement | null>(null)
+const titleId = `drawer-title-${++drawerIdSeq}`
+let previouslyFocused: HTMLElement | null = null
+
+function restoreFocus(): void {
+  if (previouslyFocused?.isConnected) previouslyFocused.focus()
+  previouslyFocused = null
+}
+
+watch(
+  () => props.open,
+  async (open) => {
+    if (typeof document === 'undefined') return
+    document.body.classList.toggle('modal-open', open)
+    if (open) {
+      previouslyFocused = document.activeElement instanceof HTMLElement ? document.activeElement : null
+      await nextTick()
+      drawerRef.value?.focus()
+      return
+    }
+    restoreFocus()
+  },
+  { immediate: true },
+)
+
+onBeforeUnmount(() => {
   if (typeof document === 'undefined') return
-  document.body.classList.toggle('modal-open', props.open)
+  document.body.classList.remove('modal-open')
+  restoreFocus()
 })
-onBeforeUnmount(() => document.body.classList.remove('modal-open'))
+
+function onKeydown(e: KeyboardEvent): void {
+  if (e.key !== 'Escape') return
+  e.stopPropagation()
+  emit('close')
+}
 </script>
 
 <template>
@@ -26,14 +59,18 @@ onBeforeUnmount(() => document.body.classList.remove('modal-open'))
     <Transition name="drawer">
       <div v-if="open" class="drawer-overlay" @click.self="emit('close')">
         <aside
+          ref="drawerRef"
           class="drawer"
           :class="`drawer-${side}`"
           :style="{ width }"
           role="dialog"
           aria-modal="true"
+          :aria-labelledby="title ? titleId : undefined"
+          tabindex="-1"
+          @keydown="onKeydown"
         >
           <header class="drawer-header">
-            <h3 v-if="title">{{ title }}</h3>
+            <h3 v-if="title" :id="titleId">{{ title }}</h3>
             <IconButton icon="x" aria-label="关闭" @click="emit('close')" />
           </header>
           <div class="drawer-body">

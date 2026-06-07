@@ -14,7 +14,7 @@ from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
 
 from ._schemas import GetNotifyConfigResponse, UpdateNotifyConfigResponse
-from .base import _success_response, get_admin_user, log_fetch, logger
+from .base import _json_object_or_error, _success_response, get_admin_user, log_fetch, logger
 
 router = APIRouter(tags=["notify"])
 
@@ -51,7 +51,7 @@ async def update_notify_config(
     """Update notification configuration."""
     log_fetch(logger, "更新通知配置")
 
-    body = await request.json()
+    body = await _json_object_or_error(request)
 
     from services.dedup import NotifyConfig, get_dedup_notifier
 

@@ -33,6 +33,7 @@ def _host_is_allowed_115(host: str) -> bool:
 
 
 _SHARE_CODE_RE = re.compile(r"/s/([0-9a-zA-Z]+)", re.I)
+_TRAILING_BRACKETED_NOTE_RE = re.compile(r"\s+\[[^\[\]]*\]\s*$")
 
 
 def _normalize_raw_share_url(url: str) -> str:
@@ -41,6 +42,7 @@ def _normalize_raw_share_url(url: str) -> str:
         raw = html.unescape(raw)
     except (ValueError, TypeError):
         pass
+    raw = _TRAILING_BRACKETED_NOTE_RE.sub("", raw).strip()
     try:
         raw = raw.rstrip("\"'<>[](){}.,;:!?，。！？、”’：；").strip()
     except (IndexError, TypeError):
@@ -149,6 +151,7 @@ def pick_share_host_from_url(url: str, *, configured_default: str | None = None)
         raw = html.unescape(raw)
     except (ValueError, TypeError):
         pass
+    raw = _TRAILING_BRACKETED_NOTE_RE.sub("", raw).strip()
     low0 = raw.lower()
     if low0.startswith("//"):
         raw2 = "https:" + raw

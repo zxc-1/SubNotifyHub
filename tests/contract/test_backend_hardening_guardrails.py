@@ -30,7 +30,6 @@ def test_backend_hardening_contracts_are_in_pr_guardrail_bundle() -> None:
 
     required = {
         "tests/contract/test_admin_auth_surface_contract.py",
-        "tests/contract/test_backend_fail_open_risk_register.py",
         "tests/contract/test_backend_hardening_guardrails.py",
     }
 

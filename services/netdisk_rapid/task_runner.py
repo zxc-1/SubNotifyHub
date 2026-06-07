@@ -27,6 +27,7 @@ _RUNNING_START_STATUS = {
     "openlist_share": TaskStatus.RESOLVING_OPENLIST,
     "dynamic_share": TaskStatus.RESOLVING_OPENLIST,
 }
+_RUNNABLE_STATUS = {TaskStatus.PENDING}
 
 
 class NetdiskRapidTaskRunner:
@@ -46,8 +47,10 @@ class NetdiskRapidTaskRunner:
         record = await maybe_await(self.store.get_task(task_id))
         if record is None:
             return
-        if self._cancel_requested(context):
+        if record.status is TaskStatus.CANCEL_REQUESTED or self._cancel_requested(context):
             await self._cancel(record)
+            return
+        if record.status not in _RUNNABLE_STATUS:
             return
         if not self.target_configured.get(record.target_type, True):
             await self._fail(record, "TARGET_TRANSPORT_NOT_CONFIGURED", f"target transport is not configured: {record.target_type}")
@@ -65,6 +68,9 @@ class NetdiskRapidTaskRunner:
             await self._fail(current, exc.code, exc.message)
             return
         except (OSError, RuntimeError, TypeError, ValueError) as exc:
+            await self._fail(current, "NETDISK_RAPID_TASK_FAILED", redact_sensitive_text(exc))
+            return
+        except Exception as exc:
             await self._fail(current, "NETDISK_RAPID_TASK_FAILED", redact_sensitive_text(exc))
             return
 

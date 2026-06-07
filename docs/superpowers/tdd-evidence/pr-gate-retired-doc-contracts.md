@@ -1,0 +1,9 @@
+# pr-gate-retired-doc-contracts TDD Evidence
+
+- Behavior: PR gate contract bundle excludes retired/stale contract tests that read ignored, untracked docs files from clean CI checkouts.
+- RED test: `tests/contract/test_guardrail_manifest_contract.py::test_pr_gate_contract_targets_exclude_retired_ignored_docs_contracts`
+- RED command: `PYTHONDONTWRITEBYTECODE=1 PYTEST_ADDOPTS='-p no:cacheprovider' PYTHONPATH=. /Users/dala/Desktop/项目/0322/SubNotifyHub/.venv/bin/python3.12 -m pytest -q tests/contract/test_guardrail_manifest_contract.py::test_pr_gate_contract_targets_exclude_retired_ignored_docs_contracts`
+- RED failure: `assert targets.isdisjoint(retired_docs_contracts)` failed because `iter_pr_gate_contract_targets()` still returned docs-backed contracts such as `test_backend_fail_open_risk_register.py`, `test_engineering_guardrails_rollout_contract.py`, `test_governance_phase_d_contract.py`, `test_governance_guardrails_contract.py`, `test_guardrail_truth_source_rollout_contract.py`, and `test_hotspot_guardrails_phase2_contract.py`.
+- Implementation files: `tools/guardrail_manifest.py`, `tests/contract/test_guardrail_manifest_contract.py`, `tests/contract/test_backend_hardening_guardrails.py`, `tests/contract/test_pr_gate_runner_delegation_contract.py`
+- GREEN command: `PYTHONDONTWRITEBYTECODE=1 PYTEST_ADDOPTS='-p no:cacheprovider' PYTHONPATH=. /Users/dala/Desktop/项目/0322/SubNotifyHub/.venv/bin/python3.12 -m pytest -q tests/contract/test_guardrail_manifest_contract.py::test_pr_gate_contract_targets_exclude_retired_ignored_docs_contracts tests/contract/test_pr_gate_runner_delegation_contract.py::test_pr_gate_contract_step_uses_manifest_without_retired_docs_contracts`
+- Broader verification: `PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=. /Users/dala/Desktop/项目/0322/SubNotifyHub/.venv/bin/python3.12 -m tools.guardrail_targets pr-gate-contract`

@@ -97,7 +97,7 @@ def get_forward_bridge_enabled() -> bool:
         return bool(getattr(_cur_settings(), "FORWARD_BRIDGE_ENABLED", True))
     except Exception:
         biz.fail("❌ 读取 ForwardBridge 开关失败：无法从运行时设置读取 FORWARD_BRIDGE_ENABLED。建议检查配置加载与热更新逻辑。", exc_info=True)
-        return True
+        return False
 
 
 def get_enable_season_filter() -> bool:

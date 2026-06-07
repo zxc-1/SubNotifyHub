@@ -127,6 +127,46 @@ describe('ApiClient', () => {
     expect(fetchMock).toHaveBeenCalledTimes(2)
   })
 
+  it('getEnvelope 保留 envelope 元数据供 dashboard 消费', async () => {
+    fetchMock.mockResolvedValueOnce(
+      jsonResponse({
+        success: true,
+        data: { media_total: 7 },
+        timestamp: '2026-06-06T00:00:00Z',
+        trace_id: 'trace-dashboard',
+        partial: true,
+        degraded_components: ['dashboard_health.state'],
+      }),
+    )
+    const api = new ApiClient()
+
+    const envelope = await api.getEnvelope<{ media_total: number }>('/dashboard/stats')
+
+    expect(envelope.data?.media_total).toBe(7)
+    expect(envelope.timestamp).toBe('2026-06-06T00:00:00Z')
+    expect(envelope.trace_id).toBe('trace-dashboard')
+    expect(envelope.partial).toBe(true)
+    expect(envelope.degraded_components).toEqual(['dashboard_health.state'])
+  })
+
+  it('getEnvelope 并发相同请求去重为一次 fetch（in-flight coalescing）', async () => {
+    let resolveFetch!: (r: Response) => void
+    fetchMock.mockImplementationOnce(
+      () => new Promise<Response>((res) => { resolveFetch = res }),
+    )
+    const api = new ApiClient()
+
+    // 两个消费者（如 dashboard store 与 GlobalBackground）在缓存写入前并发请求同一端点
+    const p1 = api.getEnvelope<{ v: number }>('/dashboard/home', undefined, { cacheMs: 5000 })
+    const p2 = api.getEnvelope<{ v: number }>('/dashboard/home', undefined, { cacheMs: 5000 })
+    resolveFetch(jsonResponse({ success: true, data: { v: 1 } }))
+    const [r1, r2] = await Promise.all([p1, p2])
+
+    expect(r1.data).toEqual({ v: 1 })
+    expect(r2.data).toEqual({ v: 1 })
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
 
   it('success=false envelope 抛 ApiError 并保留 details payload', async () => {
     fetchMock.mockResolvedValueOnce(

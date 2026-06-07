@@ -32,7 +32,7 @@
 - 这意味着 M3 实际接手的包装差异主要在**每个 endpoint 的 ``data``
   子结构**, envelope 本身的合同已由中间件理平。
 
-Validates: Batch 10 前置 (admin-dedup-improvements.md §6 Batch 10 前置条件)
+Behavior contract: dedup API envelope keys and route response-model coverage stay explicit.
 """
 
 from __future__ import annotations
