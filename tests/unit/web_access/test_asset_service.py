@@ -41,11 +41,25 @@ class _FakeContextRequest:
 
 
 class _FakeHttpFetcher:
-    def __init__(self, payload: bytes = b"http-bytes") -> None:
+    def __init__(
+        self,
+        payload: bytes = b"http-bytes",
+        *,
+        status: int | None = 200,
+        final_url: str = "https://img.example.com/gallery-1.jpg",
+        headers: dict[str, str] | None = None,
+    ) -> None:
         self.payload = payload
+        self.status = status
+        self.final_url = final_url
+        self.headers = headers or {"content-type": "image/jpeg"}
         self.calls: list[dict[str, object]] = []
 
     async def get_bytes(self, url: str, *, headers=None, cookies=None, timeout=None):  # type: ignore[no-untyped-def]
+        response = await self.get_bytes_response(url, headers=headers, cookies=cookies, timeout=timeout)
+        return response.body
+
+    async def get_bytes_response(self, url: str, *, headers=None, cookies=None, timeout=None):  # type: ignore[no-untyped-def]
         self.calls.append(
             {
                 "url": url,
@@ -54,7 +68,16 @@ class _FakeHttpFetcher:
                 "timeout": timeout,
             }
         )
-        return self.payload
+        return type(
+            "_FakeBytesResponse",
+            (),
+            {
+                "status": self.status,
+                "final_url": self.final_url or url,
+                "headers": self.headers,
+                "body": self.payload,
+            },
+        )()
 
 
 class _FakeGateway:
@@ -142,6 +165,44 @@ async def test_asset_service_falls_back_to_http_fetcher_with_cookies_when_no_con
 
     assert snapshot.ok is True
     assert snapshot.mode == "http"
+    assert snapshot.status == 200
+    assert snapshot.content_type == "image/jpeg"
     assert snapshot.body == b"http-bytes"
     assert http_fetcher.calls[0]["headers"]["Referer"] == "https://sehuatang.org/thread-1001-1-1.html"
     assert http_fetcher.calls[0]["cookies"] == {"cf_clearance": "token", "sid": "cookie-2"}
+
+
+@pytest.mark.asyncio
+async def test_asset_service_http_fallback_preserves_non_2xx_status() -> None:
+    http_fetcher = _FakeHttpFetcher(
+        payload=b"login page",
+        status=403,
+        final_url="https://img.example.com/login",
+        headers={"content-type": "text/html"},
+    )
+    gateway = _FakeGateway(
+        bundle={
+            "mode": "stealth",
+            "backend_name": "undetected_chromedriver",
+            "cookies": [{"name": "cf_clearance", "value": "token", "domain": ".img.example.com"}],
+        },
+        session_client={"driver": object()},
+    )
+    service = AssetService(page_gateway=gateway, http_fetcher_factory=lambda **_: http_fetcher)
+
+    snapshot = await service.fetch(
+        AssetRequest(
+            source="sehuatang",
+            url="https://img.example.com/gallery-1.jpg",
+            purpose="gallery",
+            session_key="sehuatang:sehuatang.org",
+            prefer_session=True,
+        )
+    )
+
+    assert snapshot.ok is False
+    assert snapshot.status == 403
+    assert snapshot.content_type == "text/html"
+    assert snapshot.final_url == "https://img.example.com/login"
+    assert snapshot.body == b"login page"
+    assert snapshot.errors == ["http_403"]

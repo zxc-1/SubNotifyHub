@@ -160,5 +160,9 @@ def test_x1080x_profile_prefers_cloak_backend_and_keeps_uc_fallback() -> None:
     assert policy.allowed_stealth_backends == ("cloakbrowser", "undetected_chromedriver")
     assert policy.stealth_configs["cloakbrowser"]["headless"] is True
     assert policy.stealth_configs["undetected_chromedriver"]["headless"] is False
+    assert policy.default_runtime_hints["wait_until"] == "load"
+    assert policy.default_runtime_hints["settle_ms"] == 1300
+    assert policy.default_runtime_hints["challenge_wait_ms"] == 20000
+    assert policy.default_runtime_hints["wait_selector_timeout_ms"] == 8000
     assert resolver.resolve_stealth_backends(request, policy) == ("cloakbrowser", "undetected_chromedriver")
     assert resolver.resolve_stealth_backend(request, policy) == "cloakbrowser"
