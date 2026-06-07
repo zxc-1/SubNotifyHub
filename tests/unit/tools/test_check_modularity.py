@@ -423,3 +423,7 @@ def test_forward_bridge_endpoints_path_passes_strict_modularity_gate() -> None:
 
 def test_forward_bridge_mh_api_path_passes_strict_modularity_gate() -> None:
     assert check_modularity.main(["--paths", "forward_bridge/mh_api.py"]) == 0
+
+
+def test_forward_bridge_routes_subscription_path_passes_strict_modularity_gate() -> None:
+    assert check_modularity.main(["--paths", "forward_bridge/routes_subscription.py"]) == 0
