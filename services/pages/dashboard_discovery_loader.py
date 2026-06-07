@@ -50,46 +50,97 @@ def _pick_provider(provider_data: dict[str, dict[str, Any]], *names: str) -> lis
     return []
 
 
+def _recent_title(item: Any) -> str:
+    return (getattr(item, "display_title", None) or getattr(item, "text", None) or "").strip()
+
+
+def _featured_from_providers(provider_data: dict[str, dict[str, Any]]) -> tuple[str, str]:
+    results = _pick_provider(provider_data, "tmdb_trending", "douban_trending", "imdb_trending", "bangumi_calendar")
+    if not results:
+        return "", ""
+    result0 = results[0] or {}
+    return _normalize_title(result0), str(result0.get("overview") or "").strip()
+
+
+def _featured_name_from_recent(recent_items: list[Any]) -> str:
+    for item in recent_items:
+        title = _recent_title(item)
+        if title:
+            return title
+    return ""
+
+
+def _dashboard_featured_pick(
+    provider_data: dict[str, dict[str, Any]],
+    recent_items: list[Any],
+) -> FeaturedPickVM:
+    name, desc = _featured_from_providers(provider_data)
+    if not name:
+        name = _featured_name_from_recent(recent_items)
+    if not desc:
+        desc = "根据你的入库与热榜动态，自动挑选当前最值得一看的内容。"
+    return FeaturedPickVM(name=name or "--", desc=desc)
+
+
+def _append_upcoming_from_rows(
+    upcoming: list[UpcomingItemVM],
+    rows: list[dict[str, Any]],
+    *,
+    time_label: str,
+    is_today: bool,
+    limit: int,
+) -> None:
+    for row in rows:
+        if len(upcoming) >= limit:
+            break
+        name = _normalize_title(row)
+        if name and all(item.name != name for item in upcoming):
+            upcoming.append(UpcomingItemVM(name=name, time_label=time_label, is_today=is_today))
+
+
+def _append_recent_upcoming(upcoming: list[UpcomingItemVM], recent_items: list[Any], *, limit: int) -> None:
+    for item in recent_items[:limit]:
+        title = _recent_title(item)
+        if title:
+            upcoming.append(UpcomingItemVM(name=title, time_label="近期", is_today=False))
+
+
+def _pad_upcoming(upcoming: list[UpcomingItemVM], *, limit: int) -> list[UpcomingItemVM]:
+    while len(upcoming) < limit:
+        upcoming.append(UpcomingItemVM(name="--", time_label="--", is_today=False))
+    return upcoming[:limit]
+
+
+def _dashboard_upcoming_items(
+    provider_data: dict[str, dict[str, Any]],
+    recent_items: list[Any],
+) -> list[UpcomingItemVM]:
+    upcoming: list[UpcomingItemVM] = []
+    _append_upcoming_from_rows(
+        upcoming,
+        _pick_provider(provider_data, "tmdb_airing_today", "bangumi_calendar")[:2],
+        time_label="今日",
+        is_today=True,
+        limit=3,
+    )
+    _append_upcoming_from_rows(
+        upcoming,
+        _pick_provider(provider_data, "tmdb_on_the_air", "douban_trending", "imdb_trending", "bangumi_calendar"),
+        time_label="本周",
+        is_today=False,
+        limit=3,
+    )
+    if not upcoming:
+        _append_recent_upcoming(upcoming, recent_items, limit=3)
+    return _pad_upcoming(upcoming, limit=3)
+
+
 async def load_dashboard_discovery_context(*, app: Any, recent_context_task: Any) -> dict[str, Any]:
     recent_context = await recent_context_task
     recent_items = list((recent_context or {}).get("recent_items") or [])
     provider_data = await _load_provider_data(app=app)
 
-    featured_name = ""
-    featured_desc = ""
-    results = _pick_provider(provider_data, "tmdb_trending", "douban_trending", "imdb_trending", "bangumi_calendar")
-    if results:
-        result0 = results[0] or {}
-        featured_name = _normalize_title(result0)
-        featured_desc = str(result0.get("overview") or "").strip()
-    if not featured_name:
-        for item in recent_items:
-            featured_name = (getattr(item, "display_title", None) or getattr(item, "text", None) or "").strip()
-            if featured_name:
-                break
-    if not featured_desc:
-        featured_desc = "根据你的入库与热榜动态，自动挑选当前最值得一看的内容。"
-
-    upcoming: list[UpcomingItemVM] = []
-    for row in _pick_provider(provider_data, "tmdb_airing_today", "bangumi_calendar")[:2]:
-        name = _normalize_title(row)
-        if name:
-            upcoming.append(UpcomingItemVM(name=name, time_label="今日", is_today=True))
-    for row in _pick_provider(provider_data, "tmdb_on_the_air", "douban_trending", "imdb_trending", "bangumi_calendar"):
-        if len(upcoming) >= 3:
-            break
-        name = _normalize_title(row)
-        if name and all(item.name != name for item in upcoming):
-            upcoming.append(UpcomingItemVM(name=name, time_label="本周", is_today=False))
-    if not upcoming:
-        for item in recent_items[:3]:
-            title = (getattr(item, "display_title", None) or getattr(item, "text", None) or "").strip()
-            if title:
-                upcoming.append(UpcomingItemVM(name=title, time_label="近期", is_today=False))
-    while len(upcoming) < 3:
-        upcoming.append(UpcomingItemVM(name="--", time_label="--", is_today=False))
-
     return {
-        "featured_pick": FeaturedPickVM(name=featured_name or "--", desc=featured_desc),
-        "upcoming_items": upcoming[:3],
+        "featured_pick": _dashboard_featured_pick(provider_data, recent_items),
+        "upcoming_items": _dashboard_upcoming_items(provider_data, recent_items),
     }

@@ -347,3 +347,7 @@ def test_integrations_tmdb_guess_path_passes_strict_modularity_gate() -> None:
 
 def test_services_pages_dashboard_providers_emby_path_passes_strict_modularity_gate() -> None:
     assert check_modularity.main(["--paths", "services/pages/dashboard/providers_emby.py"]) == 0
+
+
+def test_services_pages_dashboard_discovery_loader_path_passes_strict_modularity_gate() -> None:
+    assert check_modularity.main(["--paths", "services/pages/dashboard_discovery_loader.py"]) == 0
