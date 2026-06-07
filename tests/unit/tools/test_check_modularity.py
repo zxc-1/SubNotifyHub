@@ -219,3 +219,7 @@ def test_tg_hdhive_callbacks_path_passes_strict_modularity_gate() -> None:
 
 def test_admin_hdhive_routes_path_passes_strict_modularity_gate() -> None:
     assert check_modularity.main(["--paths", "admin/routes_hdhive.py"]) == 0
+
+
+def test_bootstrap_request_logging_path_passes_strict_modularity_gate() -> None:
+    assert check_modularity.main(["--paths", "bootstrap/request_logging.py"]) == 0
