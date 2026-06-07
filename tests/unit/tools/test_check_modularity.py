@@ -207,3 +207,7 @@ def test_crawler_data_plane_paths_passes_strict_modularity_gate() -> None:
 
 def test_tg_crawler_handlers_path_passes_strict_modularity_gate() -> None:
     assert check_modularity.main(["--paths", "tg_bot/features/crawler/handlers.py"]) == 0
+
+
+def test_tg_type_hub_usecase_path_passes_strict_modularity_gate() -> None:
+    assert check_modularity.main(["--paths", "tg_bot/features/type_hub/type_hub_usecase.py"]) == 0
