@@ -7,8 +7,8 @@ from core.static_assets import static_url
 
 
 def test_static_url_always_returns_source_path() -> None:
-    assert static_url("js/common.js") == "/static/js/common.js"
-    assert static_url("/css/dashboard.css") == "/static/css/dashboard.css"
+    assert static_url("img/icon.png") == "/static/img/icon.png"
+    assert static_url("/img/poster_placeholder.svg") == "/static/img/poster_placeholder.svg"
     assert static_url("") == "/static/"
 
 

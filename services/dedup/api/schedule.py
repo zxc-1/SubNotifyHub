@@ -9,7 +9,7 @@ The underlying scheduler implementation is :
 That scheduler currently supports a single schedule (cron or interval) which
 can run scan, and optionally auto-clean after scan.
 
-However, the admin UI (static/js/dedup.js) expects a slightly different schema
+However, the dedup admin UI expects a slightly different schema
 ("scan_cron" + "clean_cron"). To keep the UI stable, this API layer maps the
 UI schema to the actual scheduler fields:
 
