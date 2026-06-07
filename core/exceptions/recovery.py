@@ -164,6 +164,157 @@ def build_degraded_context(
     )
 
 
+@dataclass(frozen=True)
+class _RetryRuntime:
+    strategy: RetryStrategy
+    circuit_breaker: Optional[CircuitBreaker]
+    on_retry: Optional[Callable[[Exception, int], None]]
+    on_failure: Optional[Callable[[Exception], None]]
+    func_name: str
+
+
+async def _maybe_async_sleep(delay: float, *, is_async: bool) -> None:
+    if is_async:
+        await asyncio.sleep(delay)
+    else:
+        time.sleep(delay)
+
+
+def _warn_callback_once(label: str, *, func_name: str, callback_exc: Exception) -> None:
+    _biz.warn_once(
+        f"重试回调执行失败：{label} 在 {func_name} 抛出 {type(callback_exc).__name__}（{callback_exc}）。"
+        "建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。建议：检查回调实现，避免在回调里再次抛异常。",
+        key=f"retry_cb|{label}|{func_name}|{type(callback_exc).__name__}",
+        function=func_name,
+        callback=label,
+        callback_exc_type=type(callback_exc).__name__,
+        exc_info=True,
+    )
+
+
+def _check_circuit(runtime: _RetryRuntime) -> None:
+    circuit_breaker = runtime.circuit_breaker
+    if circuit_breaker is None or circuit_breaker.can_execute():
+        return
+    _biz.warn_once(
+        f"熔断器已打开：{circuit_breaker.name} 当前处于 OPEN 状态，已拒绝执行 {runtime.func_name}。"
+        "建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。建议：等待恢复窗口或先做降级处理。",
+        key=f"circuit_open|{circuit_breaker.name}|{runtime.func_name}",
+        circuit_name=circuit_breaker.name,
+        function=runtime.func_name,
+    )
+    raise CircuitBreakerOpenError(circuit_breaker.name)
+
+
+def _record_retry_failure(runtime: _RetryRuntime, exc: Exception) -> None:
+    if runtime.circuit_breaker is not None:
+        runtime.circuit_breaker.record_failure()
+
+
+def _record_retry_success(runtime: _RetryRuntime) -> None:
+    if runtime.circuit_breaker is not None:
+        runtime.circuit_breaker.record_success()
+
+
+def _log_retry_attempt(runtime: _RetryRuntime, *, exc: Exception, attempt: int, total_attempts: int, delay: float) -> None:
+    _logger.warn(
+        f"操作将重试：{runtime.func_name} 第 {attempt}/{total_attempts} 次失败（{type(exc).__name__}），{delay:.2f}s 后重试。"
+        "建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。建议：检查下游服务/网络，必要时调大超时或降级。",
+        function=runtime.func_name,
+        attempt=attempt,
+        total=total_attempts,
+        delay=delay,
+        exc_type=type(exc).__name__,
+    )
+
+
+def _run_retry_callback(runtime: _RetryRuntime, exc: Exception, attempt0: int) -> None:
+    if runtime.on_retry is None:
+        return
+    try:
+        runtime.on_retry(exc, attempt0)
+    except Exception as cb_exc:
+        _warn_callback_once("on_retry", func_name=runtime.func_name, callback_exc=cb_exc)
+
+
+def _run_failure_callback(runtime: _RetryRuntime, exc: Exception) -> None:
+    if runtime.on_failure is None:
+        return
+    try:
+        runtime.on_failure(exc)
+    except Exception as cb_exc:
+        _warn_callback_once("on_failure", func_name=runtime.func_name, callback_exc=cb_exc)
+
+
+def _raise_retry_exhausted(runtime: _RetryRuntime, last_exception: Optional[Exception]) -> None:
+    if last_exception is None:
+        raise ExternalServiceError("Unexpected state in retry logic")
+    _run_failure_callback(runtime, last_exception)
+    _logger.fail(
+        f"操作重试耗尽：{runtime.func_name} 连续失败 {runtime.strategy.max_retries + 1} 次，已放弃。"
+        "建议：请查看错误堆栈与日志字段中的关键参数，修复后重试或回滚变更。建议：检查下游服务/网络，并考虑降级或报警。",
+        function=runtime.func_name,
+        max_retries=runtime.strategy.max_retries,
+        last_exc_type=type(last_exception).__name__,
+        exc=last_exception,
+    )
+    raise last_exception
+
+
+async def _run_async_retry_loop(func: Callable[..., Any], runtime: _RetryRuntime, *args: Any, **kwargs: Any) -> Any:
+    _check_circuit(runtime)
+    last_exception: Optional[Exception] = None
+    total_attempts = runtime.strategy.max_retries + 1
+    for attempt0 in range(total_attempts):
+        try:
+            result = await func(*args, **kwargs)
+            _record_retry_success(runtime)
+            return result
+        except runtime.strategy.retryable_exceptions as exc:
+            last_exception = exc
+            if not await _handle_retry_exception(runtime, exc=exc, attempt0=attempt0, total_attempts=total_attempts, is_async=True):
+                break
+    _raise_retry_exhausted(runtime, last_exception)
+
+
+def _run_sync_retry_loop(func: Callable[..., Any], runtime: _RetryRuntime, *args: Any, **kwargs: Any) -> Any:
+    _check_circuit(runtime)
+    last_exception: Optional[Exception] = None
+    total_attempts = runtime.strategy.max_retries + 1
+    for attempt0 in range(total_attempts):
+        try:
+            result = func(*args, **kwargs)
+            _record_retry_success(runtime)
+            return result
+        except runtime.strategy.retryable_exceptions as exc:
+            last_exception = exc
+            if not _handle_sync_retry_exception(runtime, exc=exc, attempt0=attempt0, total_attempts=total_attempts):
+                break
+    _raise_retry_exhausted(runtime, last_exception)
+
+
+async def _handle_retry_exception(runtime: _RetryRuntime, *, exc: Exception, attempt0: int, total_attempts: int, is_async: bool) -> bool:
+    _record_retry_failure(runtime, exc)
+    if not runtime.strategy.should_retry(exc, attempt0):
+        return False
+    delay = runtime.strategy.get_delay(attempt0)
+    _log_retry_attempt(runtime, exc=exc, attempt=attempt0 + 1, total_attempts=total_attempts, delay=delay)
+    _run_retry_callback(runtime, exc, attempt0)
+    await _maybe_async_sleep(delay, is_async=is_async)
+    return True
+
+
+def _handle_sync_retry_exception(runtime: _RetryRuntime, *, exc: Exception, attempt0: int, total_attempts: int) -> bool:
+    _record_retry_failure(runtime, exc)
+    if not runtime.strategy.should_retry(exc, attempt0):
+        return False
+    delay = runtime.strategy.get_delay(attempt0)
+    _log_retry_attempt(runtime, exc=exc, attempt=attempt0 + 1, total_attempts=total_attempts, delay=delay)
+    _run_retry_callback(runtime, exc, attempt0)
+    time.sleep(delay)
+    return True
+
+
 def with_retry(
     *,
     strategy: Optional[RetryStrategy] = None,
@@ -172,162 +323,21 @@ def with_retry(
     on_failure: Optional[Callable[[Exception], None]] = None,
 ) -> Callable[[F], F]:
     """重试装饰器。"""
-
-    if strategy is None:
-        strategy = RetryStrategy()
-
-    def _warn_callback_once(label: str, *, func_name: str, callback_exc: Exception) -> None:
-        _biz.warn_once(
-            f"重试回调执行失败：{label} 在 {func_name} 抛出 {type(callback_exc).__name__}（{callback_exc}）。"
-            "建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。"
-            "建议：检查回调实现，避免在回调里再次抛异常。",
-            key=f"retry_cb|{label}|{func_name}|{type(callback_exc).__name__}",
-            function=func_name,
-            callback=label,
-            callback_exc_type=type(callback_exc).__name__,
-            exc_info=True,
-        )
+    retry_strategy = strategy or RetryStrategy()
 
     def decorator(func: F) -> F:
-        func_name = getattr(func, "__name__", "<unknown>")
-
-        def _check_circuit() -> None:
-            if circuit_breaker is not None and not circuit_breaker.can_execute():
-                _biz.warn_once(
-                    f"熔断器已打开：{circuit_breaker.name} 当前处于 OPEN 状态，已拒绝执行 {func_name}。"
-                    "建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。"
-                    "建议：等待恢复窗口或先做降级处理。",
-                    key=f"circuit_open|{circuit_breaker.name}|{func_name}",
-                    circuit_name=circuit_breaker.name,
-                    function=func_name,
-                )
-                raise CircuitBreakerOpenError(circuit_breaker.name)
-
+        runtime = _RetryRuntime(retry_strategy, circuit_breaker, on_retry, on_failure, getattr(func, "__name__", "<unknown>"))
         if inspect.iscoroutinefunction(func):
 
             @wraps(func)
             async def async_wrapper(*args: Any, **kwargs: Any) -> Any:
-                _check_circuit()
-
-                last_exception: Optional[Exception] = None
-                total_attempts = strategy.max_retries + 1
-
-                for attempt0 in range(total_attempts):
-                    attempt = attempt0 + 1
-                    try:
-                        result = await func(*args, **kwargs)
-                        if circuit_breaker is not None:
-                            circuit_breaker.record_success()
-                        return result
-                    except strategy.retryable_exceptions as e:
-                        last_exception = e
-                        if circuit_breaker is not None:
-                            circuit_breaker.record_failure()
-
-                        if not strategy.should_retry(e, attempt0):
-                            break
-
-                        delay = strategy.get_delay(attempt0)
-                        _logger.warn(
-                            f"操作将重试：{func_name} 第 {attempt}/{total_attempts} 次失败（{type(e).__name__}），{delay:.2f}s 后重试。"
-                            "建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。"
-                            "建议：检查下游服务/网络，必要时调大超时或降级。",
-                            function=func_name,
-                            attempt=attempt,
-                            total=total_attempts,
-                            delay=delay,
-                            exc_type=type(e).__name__,
-                        )
-
-                        if on_retry is not None:
-                            try:
-                                on_retry(e, attempt0)
-                            except Exception as cb_exc:
-                                _warn_callback_once("on_retry", func_name=func_name, callback_exc=cb_exc)
-
-                        await asyncio.sleep(delay)
-
-                if last_exception is not None:
-                    if on_failure is not None:
-                        try:
-                            on_failure(last_exception)
-                        except Exception as cb_exc:
-                            _warn_callback_once("on_failure", func_name=func_name, callback_exc=cb_exc)
-
-                    _logger.fail(
-                        f"操作重试耗尽：{func_name} 连续失败 {total_attempts} 次，已放弃。建议：请查看错误堆栈与日志字段中的关键参数，修复后重试或回滚变更。"
-                        "建议：检查下游服务/网络，并考虑降级或报警。",
-                        function=func_name,
-                        max_retries=strategy.max_retries,
-                        last_exc_type=type(last_exception).__name__,
-                        exc=last_exception,
-                    )
-                    raise last_exception
-
-                raise ExternalServiceError("Unexpected state in retry logic")
+                return await _run_async_retry_loop(func, runtime, *args, **kwargs)
 
             return async_wrapper  # type: ignore[return-value]
 
         @wraps(func)
         def sync_wrapper(*args: Any, **kwargs: Any) -> Any:
-            _check_circuit()
-
-            last_exception: Optional[Exception] = None
-            total_attempts = strategy.max_retries + 1
-
-            for attempt0 in range(total_attempts):
-                attempt = attempt0 + 1
-                try:
-                    result = func(*args, **kwargs)
-                    if circuit_breaker is not None:
-                        circuit_breaker.record_success()
-                    return result
-                except strategy.retryable_exceptions as e:
-                    last_exception = e
-                    if circuit_breaker is not None:
-                        circuit_breaker.record_failure()
-
-                    if not strategy.should_retry(e, attempt0):
-                        break
-
-                    delay = strategy.get_delay(attempt0)
-                    _logger.warn(
-                        f"操作将重试：{func_name} 第 {attempt}/{total_attempts} 次失败（{type(e).__name__}），{delay:.2f}s 后重试。"
-                        "建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。"
-                        "建议：检查下游服务/网络，必要时调大超时或降级。",
-                        function=func_name,
-                        attempt=attempt,
-                        total=total_attempts,
-                        delay=delay,
-                        exc_type=type(e).__name__,
-                    )
-
-                    if on_retry is not None:
-                        try:
-                            on_retry(e, attempt0)
-                        except Exception as cb_exc:
-                            _warn_callback_once("on_retry", func_name=func_name, callback_exc=cb_exc)
-
-                    time.sleep(delay)
-
-            if last_exception is not None:
-                if on_failure is not None:
-                    try:
-                        on_failure(last_exception)
-                    except Exception as cb_exc:
-                        _warn_callback_once("on_failure", func_name=func_name, callback_exc=cb_exc)
-
-                _logger.fail(
-                    f"操作重试耗尽：{func_name} 连续失败 {total_attempts} 次，已放弃。建议：请查看错误堆栈与日志字段中的关键参数，修复后重试或回滚变更。"
-                    "建议：检查下游服务/网络，并考虑降级或报警。",
-                    function=func_name,
-                    max_retries=strategy.max_retries,
-                    last_exc_type=type(last_exception).__name__,
-                    exc=last_exception,
-                )
-                raise last_exception
-
-            raise ExternalServiceError("Unexpected state in retry logic")
+            return _run_sync_retry_loop(func, runtime, *args, **kwargs)
 
         return sync_wrapper  # type: ignore[return-value]
 
