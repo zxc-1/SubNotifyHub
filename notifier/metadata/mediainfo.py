@@ -38,15 +38,10 @@ def _iter_candidates(video_path: Path) -> Iterable[Path]:
     yield base.with_suffix(".json")  # xxx.json
 
 
-def _parse_mediainfo_file(path: Path) -> Optional[MediaInfo]:
-    """
-    解析 mediainfo JSON：
-    - 支持旧版 MediaInfo JSON: {"media":{"track":[...]}}
-    - 支持 Emby 生成的 JSON: [{"MediaSourceInfo": {...}}]
-    """
+def _load_mediainfo_json(path: Path):
     try:
-        with path.open("r", encoding="utf-8") as f:
-            data = json.load(f)
+        with path.open("r", encoding="utf-8") as file:
+            return json.load(file)
     except Exception:
         biz.fail(
             "❌ 解析 MediaInfo 失败：无法读取或解析 mediainfo JSON 文件，将跳过技术信息提取。建议：请查看错误堆栈与日志字段中的关键参数，修复后重试或回滚变更。"
@@ -56,126 +51,114 @@ def _parse_mediainfo_file(path: Path) -> Optional[MediaInfo]:
         )
         return None
 
-    # ---------- 1) Emby 风格：顶层是 list ----------
-    if isinstance(data, list):
-        try:
-            first = data[0] if data else {}
-            source = first.get("MediaSourceInfo") or first.get("MediaSource") or first
-            if not isinstance(source, dict):
-                biz.warn(
-                    "⚠️ 解析 MediaInfo 已跳过：不支持的 Emby mediainfo 结构，无法提取音视频流信息。"
-                    "建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。"
-                    "建议检查 Emby 导出的 JSON 格式是否变更，或升级解析逻辑。",
-                    路径=str(path),
-                )
-                return None
 
-            streams = source.get("MediaStreams") or []
-            video_stream = None
-            audio_streams = []
+def _video_from_emby_stream(stream: dict) -> MediaInfoVideo:
+    return MediaInfoVideo(
+        width=_to_int(stream.get("Width")),
+        height=_to_int(stream.get("Height")),
+        codec=stream.get("Codec") or stream.get("CodecTag") or stream.get("Profile"),
+        bitrate=_to_int(stream.get("BitRate") or stream.get("Bitrate")),
+    )
 
-            for s in streams:
-                if not isinstance(s, dict):
-                    continue
-                if s.get("Type") == "Video" and video_stream is None:
-                    video_stream = s
-                elif s.get("Type") == "Audio":
-                    audio_streams.append(s)
 
-            # 视频信息
-            video_info = None
-            if video_stream:
-                video_info = MediaInfoVideo(
-                    width=_to_int(video_stream.get("Width")),
-                    height=_to_int(video_stream.get("Height")),
-                    codec=video_stream.get("Codec") or video_stream.get("CodecTag") or video_stream.get("Profile"),
-                    bitrate=_to_int(video_stream.get("BitRate") or video_stream.get("Bitrate")),
-                )
+def _audio_from_emby_stream(stream: dict) -> MediaInfoAudio:
+    return MediaInfoAudio(
+        codec=stream.get("Codec") or stream.get("CodecTag"),
+        channels=str(stream.get("Channels") or "") or None,
+        language=stream.get("Language"),
+    )
 
-            # 音频信息
-            audio_infos: list[MediaInfoAudio] = []
-            for a in audio_streams:
-                audio_infos.append(
-                    MediaInfoAudio(
-                        codec=a.get("Codec") or a.get("CodecTag"),
-                        channels=str(a.get("Channels") or "") or None,
-                        language=a.get("Language"),
-                    )
-                )
 
-            # 大小 & 时长
-            size_bytes = _to_int(source.get("Size"))
-            duration_ms = None
-            ticks = source.get("RunTimeTicks")
-            if ticks is not None:
-                try:
-                    # Emby: 1 tick = 100ns = 1e-7 s -> 毫秒约等于 ticks / 10_000
-                    duration_ms = int(ticks) // 10_000
-                except Exception as e:
-                    biz.warn_once("⚠️ 解析 RunTimeTicks 失败。建议：如需排查请查看 traceback；必要时可设置 BIZ_DETAIL=1 输出更多调试细节。", exc=e)
-                    duration_ms = None
+def _duration_from_emby_ticks(source: dict) -> Optional[int]:
+    ticks = source.get("RunTimeTicks")
+    if ticks is None:
+        return None
+    try:
+        return int(ticks) // 10_000
+    except Exception as e:
+        biz.warn_once("⚠️ 解析 RunTimeTicks 失败。建议：如需排查请查看 traceback；必要时可设置 BIZ_DETAIL=1 输出更多调试细节。", exc=e)
+        return None
 
-            return MediaInfo(
-                video=video_info,
-                audios=audio_infos,
-                duration_ms=duration_ms,
-                size_bytes=size_bytes,
-            )
-        except Exception:
-            biz.fail(
-                "❌ 解析 MediaInfo 失败：Emby mediainfo JSON 结构解析异常，将跳过技术信息提取。"
-                "建议：请查看错误堆栈与日志字段中的关键参数，修复后重试或回滚变更。"
-                "建议检查该 JSON 是否完整，或删除损坏文件后重新生成。",
+
+def _parse_emby_mediainfo(data: list, path: Path) -> Optional[MediaInfo]:
+    try:
+        first = data[0] if data else {}
+        source = first.get("MediaSourceInfo") or first.get("MediaSource") or first
+        if not isinstance(source, dict):
+            biz.warn(
+                "⚠️ 解析 MediaInfo 已跳过：不支持的 Emby mediainfo 结构，无法提取音视频流信息。"
+                "建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。"
+                "建议检查 Emby 导出的 JSON 格式是否变更，或升级解析逻辑。",
                 路径=str(path),
-                exc_info=True,
             )
             return None
-
-    # ---------- 2) 旧的 MediaInfo JSON：dict，有 "media" ----------
-    if isinstance(data, dict):
-        media = data.get("media") or {}
-        tracks = media.get("track") or []
-
-        video_info = None
-        audio_infos: list[MediaInfoAudio] = []
-        duration_ms = None
-        size_bytes = None
-
-        for t in tracks:
-            if t.get("@type") == "General":
-                duration_ms = _to_int(t.get("Duration"))
-                size_bytes = _to_int(t.get("FileSize"))
-            elif t.get("@type") == "Video" and not video_info:
-                video_info = MediaInfoVideo(
-                    width=_to_int(t.get("Width")),
-                    height=_to_int(t.get("Height")),
-                    codec=t.get("CodecID") or t.get("Format"),
-                    bitrate=_to_int(t.get("BitRate")),
-                )
-                if not duration_ms:
-                    duration_ms = _to_int(t.get("Duration"))
-            elif t.get("@type") == "Audio":
-                audio_infos.append(
-                    MediaInfoAudio(
-                        codec=t.get("CodecID") or t.get("Format"),
-                        channels=t.get("Channel_s_"),
-                        language=t.get("Language"),
-                    )
-                )
-
-        return MediaInfo(
-            video=video_info,
-            audios=audio_infos,
-            duration_ms=duration_ms,
-            size_bytes=size_bytes,
+        return _media_info_from_emby_source(source)
+    except Exception:
+        biz.fail(
+            "❌ 解析 MediaInfo 失败：Emby mediainfo JSON 结构解析异常，将跳过技术信息提取。"
+            "建议：请查看错误堆栈与日志字段中的关键参数，修复后重试或回滚变更。"
+            "建议检查该 JSON 是否完整，或删除损坏文件后重新生成。",
+            路径=str(path),
+            exc_info=True,
         )
+        return None
 
-    # 既不是 list 也不是 dict
-    biz.warn(
-        "⚠️ 解析 MediaInfo 已跳过：未知的 mediainfo JSON 顶层结构，无法提取技术信息。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。"
-        "建议检查 JSON 是否来自受支持的来源（MediaInfo/Emby），或更新解析器。",
-        路径=str(path),
+
+def _media_info_from_emby_source(source: dict) -> MediaInfo:
+    streams = source.get("MediaStreams") or []
+    video_stream = next((stream for stream in streams if isinstance(stream, dict) and stream.get("Type") == "Video"), None)
+    audio_streams = [stream for stream in streams if isinstance(stream, dict) and stream.get("Type") == "Audio"]
+    return MediaInfo(
+        video=_video_from_emby_stream(video_stream) if video_stream else None,
+        audios=[_audio_from_emby_stream(stream) for stream in audio_streams],
+        duration_ms=_duration_from_emby_ticks(source),
+        size_bytes=_to_int(source.get("Size")),
     )
+
+
+def _video_from_legacy_track(track: dict) -> MediaInfoVideo:
+    return MediaInfoVideo(
+        width=_to_int(track.get("Width")),
+        height=_to_int(track.get("Height")),
+        codec=track.get("CodecID") or track.get("Format"),
+        bitrate=_to_int(track.get("BitRate")),
+    )
+
+
+def _audio_from_legacy_track(track: dict) -> MediaInfoAudio:
+    return MediaInfoAudio(codec=track.get("CodecID") or track.get("Format"), channels=track.get("Channel_s_"), language=track.get("Language"))
+
+
+def _parse_legacy_mediainfo(data: dict) -> MediaInfo:
+    video_info = None
+    audio_infos: list[MediaInfoAudio] = []
+    duration_ms = None
+    size_bytes = None
+    for track in (data.get("media") or {}).get("track") or []:
+        if track.get("@type") == "General":
+            duration_ms = _to_int(track.get("Duration"))
+            size_bytes = _to_int(track.get("FileSize"))
+        elif track.get("@type") == "Video" and not video_info:
+            video_info = _video_from_legacy_track(track)
+            duration_ms = duration_ms or _to_int(track.get("Duration"))
+        elif track.get("@type") == "Audio":
+            audio_infos.append(_audio_from_legacy_track(track))
+    return MediaInfo(video=video_info, audios=audio_infos, duration_ms=duration_ms, size_bytes=size_bytes)
+
+
+def _parse_mediainfo_file(path: Path) -> Optional[MediaInfo]:
+    """解析 mediainfo JSON。"""
+    data = _load_mediainfo_json(path)
+    if isinstance(data, list):
+        return _parse_emby_mediainfo(data, path)
+    if isinstance(data, dict):
+        return _parse_legacy_mediainfo(data)
+    if data is not None:
+        biz.warn(
+            "⚠️ 解析 MediaInfo 已跳过：未知的 mediainfo JSON 顶层结构，无法提取技术信息。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。"
+            "建议检查 JSON 是否来自受支持的来源（MediaInfo/Emby），或更新解析器。",
+            路径=str(path),
+        )
     return None
 
 
