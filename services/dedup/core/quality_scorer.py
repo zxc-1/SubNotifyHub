@@ -86,6 +86,21 @@ AUDIO_RATIOS = {
     "AAC": 0.4,
 }
 
+_AUDIO_NORMALIZE_RULES = [
+    (("TRUEHD",), "TrueHD"),
+    (("DTS-X",), "DTS-X"),
+    (("DTSX",), "DTS-X"),
+    (("DTS-HD", "MA"), "DTS-HD.MA"),
+    (("DTS-HD",), "DTS-HD"),
+    (("DTS",), "DTS"),
+    (("FLAC",), "FLAC"),
+    (("EAC3",), "EAC3"),
+    (("E-AC3",), "EAC3"),
+    (("AC3",), "AC3"),
+    (("AC-3",), "AC3"),
+    (("AAC",), "AAC"),
+]
+
 # 成人内容 - 字幕评分比例
 SUBTITLE_RATIOS = {
     "中字内嵌": 1.0,
@@ -201,33 +216,29 @@ def _normalize_hdr(hdr: Optional[str]) -> Optional[str]:
     return h
 
 
+def _audio_has(value: str, *needles: str) -> bool:
+    return all(needle in value for needle in needles)
+
+
+def _normalize_atmos_audio(value: str) -> Optional[str]:
+    if "ATMOS" not in value:
+        return None
+    if "TRUEHD" in value:
+        return "TrueHD.Atmos"
+    return "Atmos"
+
+
 def _normalize_audio(audio: Optional[str]) -> Optional[str]:
     """标准化音轨格式"""
     if not audio:
         return None
     a = audio.upper().strip()
-    if "ATMOS" in a:
-        if "TRUEHD" in a:
-            return "TrueHD.Atmos"
-        return "Atmos"
-    if "TRUEHD" in a:
-        return "TrueHD"
-    if "DTS-X" in a or "DTSX" in a:
-        return "DTS-X"
-    if "DTS-HD" in a and "MA" in a:
-        return "DTS-HD.MA"
-    if "DTS-HD" in a:
-        return "DTS-HD"
-    if "DTS" in a:
-        return "DTS"
-    if "FLAC" in a:
-        return "FLAC"
-    if "EAC3" in a or "E-AC3" in a:
-        return "EAC3"
-    if "AC3" in a or "AC-3" in a:
-        return "AC3"
-    if "AAC" in a:
-        return "AAC"
+    atmos = _normalize_atmos_audio(a)
+    if atmos:
+        return atmos
+    for needles, normalized in _AUDIO_NORMALIZE_RULES:
+        if _audio_has(a, *needles):
+            return normalized
     return a
 
 
