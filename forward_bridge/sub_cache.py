@@ -102,184 +102,163 @@ async def refresh_sub_cache(force: bool = False) -> None:
             box["task"] = None
 
 
+def _read_min_refresh_interval(*, locked: bool = False) -> float:
+    try:
+        return float(get_sub_cache_min_interval_sec())
+    except (ValueError, TypeError) as exc:
+        msg = "在锁内重新解析" if locked else "解析"
+        biz.detail(
+            f"ℹ️ [刷新间隔解析]失败：无法{msg}缓存最小刷新间隔配置值。"
+            "可能原因：配置值不是数字、格式错误、环境变量未设置。影响：使用默认值 2.0 秒作为最小刷新间隔",
+            reason=type(exc).__name__,
+        )
+        return 2.0
+
+
+def _refresh_is_throttled(*, now: float, force: bool, locked: bool = False) -> bool:
+    if force:
+        return False
+    min_interval = _read_min_refresh_interval(locked=locked)
+    if min_interval > 0 and (now - float(SUB_CACHE_LAST_REFRESH_ATTEMPT)) < min_interval:
+        return True
+    return bool(SUB_CACHE and (now - SUB_CACHE_TIME) < get_sub_cache_ttl())
+
+
+def _first_text_value(*sources: Dict[str, Any], keys: tuple[str, ...]) -> str:
+    for source in sources:
+        for key in keys:
+            value = source.get(key)
+            if isinstance(value, str) and value.strip():
+                return value.strip()
+    return ""
+
+
+def _extract_sub_name(item: Dict[str, Any], params: Dict[str, Any], sub_info: Dict[str, Any]) -> str:
+    direct = _first_text_value(sources=(sub_info, params, item), keys=("name", "title"))
+    if direct:
+        return direct
+    meta_keys = ("title", "name", "original_title", "original_name", "display_title", "display_name")
+    for key in ("meta", "media", "tmdb", "tmdb_meta", "detail", "data"):
+        meta = item.get(key)
+        if isinstance(meta, dict) and (value := _first_text_value(sources=(meta,), keys=meta_keys)):
+            return value
+    return ""
+
+
+def _extract_media_type(item: Dict[str, Any], params: Dict[str, Any], sub_info: Dict[str, Any]) -> str:
+    return _first_text_value(sources=(sub_info, params, item), keys=("media_type", "type")).lower()
+
+
+def _extract_year(item: Dict[str, Any], params: Dict[str, Any], sub_info: Dict[str, Any]) -> str:
+    for value in (sub_info.get("year"), params.get("year"), item.get("year")):
+        if value is None:
+            continue
+        try:
+            text = str(value).strip()
+        except (ValueError, TypeError) as exc:
+            biz.detail(
+                "ℹ️ [年份解析]失败：无法将订阅数据中的年份字段转换为字符串。"
+                "可能原因：年份值类型异常、包含非法字符、转换方法不支持。影响：该订阅条目的年份信息将为空，可能影响媒体匹配准确性",
+                value=repr(value),
+                reason=type(exc).__name__,
+            )
+            text = ""
+        if text:
+            return text
+    return ""
+
+
+def _parse_tmdb_id(item: Dict[str, Any], params: Dict[str, Any], sub_info: Dict[str, Any]) -> int | None:
+    raw_tmdb = params.get("tmdb_id") or sub_info.get("tmdb_id") or item.get("tmdb_id")
+    if raw_tmdb is None:
+        return None
+    try:
+        return int(raw_tmdb)
+    except (ValueError, TypeError):
+        biz.detail(
+            "ℹ️ [TMDB ID解析]失败：订阅数据中的 TMDB ID 无法转换为整数，跳过该条目。"
+            "可能原因：TMDB ID 字段为空、包含非数字字符、类型不匹配。影响：该订阅条目将被忽略，不会加入缓存，可能导致重复订阅",
+            值=repr(raw_tmdb),
+        )
+        return None
+
+
+def _merge_selected_seasons(existing: Dict[str, Any], *, is_all: bool, seasons_int: list[int]) -> None:
+    is_all_old, seasons_old = _parse_selected_seasons(existing.get("selected_seasons"))
+    existing["selected_seasons"] = [] if is_all_old or is_all else sorted(set(seasons_old).union(seasons_int))
+
+
+def _sub_cache_entry(item: Dict[str, Any], params: Dict[str, Any], sub_info: Dict[str, Any], selected: list[int]) -> Dict[str, Any]:
+    entry = {
+        "uuid": sub_info.get("uuid") or item.get("uuid"),
+        "name": _extract_sub_name(item, params, sub_info),
+        "cron": params.get("cron") or sub_info.get("cron"),
+        "selected_seasons": list(selected or []),
+        "media_type": _extract_media_type(item, params, sub_info),
+        "year": _extract_year(item, params, sub_info),
+        "raw": item if isinstance(item, dict) else {},
+    }
+    try:
+        return SubCacheEntryModel(**entry).model_dump()
+    except Exception:
+        biz.detail(
+            "ℹ️ [缓存条目验证]失败：订阅条目数据结构不符合模型定义，使用原始数据。"
+            "可能原因：必需字段缺失、字段类型不匹配、数据格式变化。影响：该条目将以原始格式存储，可能导致后续访问时字段缺失",
+            exc_info=True,
+        )
+        return entry
+
+
+def _add_subscription_item(new_cache: Dict[int, Dict[str, Any]], item: Dict[str, Any]) -> None:
+    params = item.get("params") or {}
+    sub_info = item.get("subscription_info") or {}
+    tmdb_id = _parse_tmdb_id(item, params, sub_info)
+    if tmdb_id is None:
+        return
+    is_all, seasons_int = _parse_selected_seasons(params.get("selected_seasons"))
+    if existing := new_cache.get(tmdb_id):
+        _merge_selected_seasons(existing, is_all=is_all, seasons_int=seasons_int)
+        return
+    new_cache[tmdb_id] = _sub_cache_entry(item, params, sub_info, [] if is_all else seasons_int)
+
+
+def _build_subscription_cache(items: list[Dict[str, Any]]) -> Dict[int, Dict[str, Any]]:
+    new_cache: Dict[int, Dict[str, Any]] = {}
+    for item in items:
+        if isinstance(item, dict):
+            _add_subscription_item(new_cache, item)
+    return new_cache
+
+
+def _commit_subscription_cache(new_cache: Dict[int, Dict[str, Any]], *, now: float, force: bool) -> None:
+    global SUB_CACHE_TIME
+    if not new_cache and SUB_CACHE and not force:
+        log("⚠️ SUB_CACHE 刷新结果为空，保留旧缓存（可能是临时异常或返回结构变化）")
+        return
+    SUB_CACHE.clear()
+    SUB_CACHE.update(new_cache)
+    SUB_CACHE_TIME = now
+    log(f"✅ SUB_CACHE 刷新完成，共 {len(SUB_CACHE)} 条记录")
+
+
 async def _refresh_sub_cache_impl(force: bool = False) -> None:
     """Actual refresh implementation under the cache lock."""
-    global SUB_CACHE_TIME, SUB_CACHE_LAST_REFRESH_ATTEMPT
+    global SUB_CACHE_LAST_REFRESH_ATTEMPT
 
     biz.detail("开始刷新订阅缓存")
-
     if not have_token():
         log("⚠️ 当前没有 MEDIAHELP_TOKEN，跳过刷新 SUB_CACHE")
         return
-
-    now = time.time()
-
-    if not force:
-        try:
-            min_int = float(get_sub_cache_min_interval_sec())
-        except (ValueError, TypeError) as e:
-            biz.detail(
-                "ℹ️ [刷新间隔解析]失败：无法解析缓存最小刷新间隔配置值。"
-                "可能原因：配置值不是数字、格式错误、环境变量未设置。"
-                "影响：使用默认值 2.0 秒作为最小刷新间隔",
-                reason=type(e).__name__,
-            )
-            min_int = 2.0
-        if min_int > 0 and (now - float(SUB_CACHE_LAST_REFRESH_ATTEMPT)) < min_int:
-            return
-        if SUB_CACHE and (now - SUB_CACHE_TIME) < get_sub_cache_ttl():
-            return
+    if _refresh_is_throttled(now=time.time(), force=force):
+        return
 
     async with _get_sub_cache_lock():
         now = time.time()
-
-        if not force:
-            try:
-                min_int = float(get_sub_cache_min_interval_sec())
-            except (ValueError, TypeError) as e:
-                biz.detail(
-                    "ℹ️ [刷新间隔解析]失败：在锁内重新解析缓存最小刷新间隔配置值时发生异常。"
-                    "可能原因：配置值不是数字、格式错误、环境变量未设置。"
-                    "影响：使用默认值 2.0 秒作为最小刷新间隔",
-                    reason=type(e).__name__,
-                )
-                min_int = 2.0
-            if min_int > 0 and (now - float(SUB_CACHE_LAST_REFRESH_ATTEMPT)) < min_int:
-                return
-
+        if _refresh_is_throttled(now=now, force=force, locked=True):
+            return
         SUB_CACHE_LAST_REFRESH_ATTEMPT = now
-        if not force and SUB_CACHE and (now - SUB_CACHE_TIME) < get_sub_cache_ttl():
-            return
-
         items = await mh_list_subscriptions()
-        new_cache: Dict[int, Dict[str, Any]] = {}
-
-        def _extract_sub_name(item: Dict[str, Any], params: Dict[str, Any], sub_info: Dict[str, Any]) -> str:
-            for v in (
-                sub_info.get("name"),
-                sub_info.get("title"),
-                params.get("name"),
-                params.get("title"),
-                item.get("name"),
-                item.get("title"),
-            ):
-                if isinstance(v, str) and v.strip():
-                    return v.strip()
-
-            for k in ("meta", "media", "tmdb", "tmdb_meta", "detail", "data"):
-                meta = item.get(k)
-                if not isinstance(meta, dict):
-                    continue
-                for kk in (
-                    "title",
-                    "name",
-                    "original_title",
-                    "original_name",
-                    "display_title",
-                    "display_name",
-                ):
-                    vv = meta.get(kk)
-                    if isinstance(vv, str) and vv.strip():
-                        return vv.strip()
-
-            return ""
-
-        def _extract_media_type(item: Dict[str, Any], params: Dict[str, Any], sub_info: Dict[str, Any]) -> str:
-            for v in (
-                sub_info.get("media_type"),
-                sub_info.get("type"),
-                params.get("media_type"),
-                params.get("type"),
-                item.get("media_type"),
-                item.get("type"),
-            ):
-                if isinstance(v, str) and v.strip():
-                    return v.strip().lower()
-            return ""
-
-        def _extract_year(item: Dict[str, Any], params: Dict[str, Any], sub_info: Dict[str, Any]) -> str:
-            for v in (
-                sub_info.get("year"),
-                params.get("year"),
-                item.get("year"),
-            ):
-                if v is None:
-                    continue
-                try:
-                    s = str(v).strip()
-                except (ValueError, TypeError) as e:
-                    biz.detail(
-                        "ℹ️ [年份解析]失败：无法将订阅数据中的年份字段转换为字符串。"
-                        "可能原因：年份值类型异常、包含非法字符、转换方法不支持。"
-                        "影响：该订阅条目的年份信息将为空，可能影响媒体匹配准确性",
-                        value=repr(v),
-                        reason=type(e).__name__,
-                    )
-                    s = ""
-                if s:
-                    return s
-            return ""
-
-        for item in items:
-            params = item.get("params") or {}
-            sub_info = item.get("subscription_info") or {}
-
-            raw_tmdb = params.get("tmdb_id") or sub_info.get("tmdb_id") or item.get("tmdb_id")
-            if raw_tmdb is None:
-                continue
-
-            try:
-                tmdb_id = int(raw_tmdb)
-            except (ValueError, TypeError):
-                biz.detail(
-                    "ℹ️ [TMDB ID解析]失败：订阅数据中的 TMDB ID 无法转换为整数，跳过该条目。"
-                    "可能原因：TMDB ID 字段为空、包含非数字字符、类型不匹配。"
-                    "影响：该订阅条目将被忽略，不会加入缓存，可能导致重复订阅",
-                    值=repr(raw_tmdb),
-                )
-                continue
-
-            raw_selected = params.get("selected_seasons")
-            is_all, seasons_int = _parse_selected_seasons(raw_selected)
-            norm_selected = [] if is_all else seasons_int
-
-            existed = new_cache.get(tmdb_id)
-            if existed:
-                is_all_old, seasons_old = _parse_selected_seasons(existed.get("selected_seasons"))
-                if is_all_old or is_all:
-                    existed["selected_seasons"] = []
-                else:
-                    existed["selected_seasons"] = sorted(set(seasons_old).union(seasons_int))
-            else:
-                entry = {
-                    "uuid": sub_info.get("uuid") or item.get("uuid"),
-                    "name": _extract_sub_name(item, params, sub_info),
-                    "cron": params.get("cron") or sub_info.get("cron"),
-                    "selected_seasons": list(norm_selected or []),
-                    "media_type": _extract_media_type(item, params, sub_info),
-                    "year": _extract_year(item, params, sub_info),
-                    "raw": item if isinstance(item, dict) else {},
-                }
-                try:
-                    new_cache[tmdb_id] = SubCacheEntryModel(**entry).model_dump()
-                except Exception:
-                    biz.detail(
-                        "ℹ️ [缓存条目验证]失败：订阅条目数据结构不符合模型定义，使用原始数据。"
-                        "可能原因：必需字段缺失、字段类型不匹配、数据格式变化。"
-                        "影响：该条目将以原始格式存储，可能导致后续访问时字段缺失",
-                        exc_info=True,
-                    )
-                    new_cache[tmdb_id] = entry
-
-        # Guard: keep old cache on transient empties
-        if not new_cache and SUB_CACHE and not force:
-            log("⚠️ SUB_CACHE 刷新结果为空，保留旧缓存（可能是临时异常或返回结构变化）")
-            return
-
-        SUB_CACHE.clear()
-        SUB_CACHE.update(new_cache)
-        SUB_CACHE_TIME = now
-        log(f"✅ SUB_CACHE 刷新完成，共 {len(SUB_CACHE)} 条记录")
+        _commit_subscription_cache(_build_subscription_cache(list(items or [])), now=now, force=force)
 
 
 def is_season_subscribed_from_cache(tmdb_id: int, season: Optional[int]) -> bool:
