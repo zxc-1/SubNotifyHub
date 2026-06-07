@@ -12,90 +12,60 @@ from forward_bridge.notifications import notify_mediahelp
 from ports.settings_provider import get_settings, reload_settings
 
 
-async def login(payload: Dict[str, Any] | None) -> Dict[str, Any]:
-    """Login MediaHelp and persist MEDIAHELP_TOKEN."""
-    base = get_mediahelp_base()
-    if not base:
-        logger.warn("⚠️ MediaHelp 登录已拒绝：未配置 MEDIAHELP_BASE，无法访问 MediaHelp 服务。建议在设置中配置 MEDIAHELP_BASE 后重试。", trace_id=get_trace_id())
-        return {"ok": False, "detail": "MEDIAHELP_BASE missing"}
-
+def _login_credentials(payload: Dict[str, Any] | None) -> tuple[str, str]:
     body = payload or {}
     username = str(body.get("username") or "").strip()
     password = str(body.get("password") or "").strip()
-    if not username or not password:
-        logger.warn("⚠️ MediaHelp 登录已拒绝：缺少用户名或密码。建议在登录表单填写完整信息后重试。", trace_id=get_trace_id())
-        return {"ok": False, "detail": "username/password missing"}
+    return username, password
 
-    url = f"{base}/api/v1/auth/login"
-    log_run(logger, "▶️ MediaHelp 登录：开始请求 token 并尝试写入运行时/配置。失败将返回错误提示给前端。", step="admin_mediahelp_login", phase="start")
+
+async def _notify_login_failed(username: str, *, status_code: int, reason: str) -> None:
     try:
-        client = await get_http_client()
-        resp = await client.post(url, json={"username": username, "password": password})
-        try:
-            if resp.status_code != 200:
-                try:
-                    await notify_mediahelp(
-                        "mediahelp_login_failed",
-                        {
-                            "username": username,
-                            "status_code": int(resp.status_code),
-                            "reason": f"http_{int(resp.status_code)}",
-                            "login_via": "webui",
-                            "source_tag": "Web UI（TG Bot 页面）",
-                        },
-                    )
-                except (RuntimeError, ValueError):
-                    logger.warn_once(
-                        "⚠️ 非关键异常已忽略：发送 MediaHelp 登录失败通知失败（已忽略）。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。"
-                    )
-                return {"ok": False, "detail": f"http_{resp.status_code}"}
-
-            data = resp.json() or {}
-            token = ((data.get("data") or {}) if isinstance(data, dict) else {}).get("access_token")
-            if not token:
-                try:
-                    await notify_mediahelp(
-                        "mediahelp_login_failed",
-                        {
-                            "username": username,
-                            "status_code": 200,
-                            "reason": "no_access_token",
-                            "login_via": "webui",
-                            "source_tag": "Web UI（TG Bot 页面）",
-                        },
-                    )
-                except (RuntimeError, ValueError):
-                    logger.warn_once(
-                        "⚠️ 非关键异常已忽略：发送 MediaHelp 登录失败通知失败（已忽略）。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。"
-                    )
-                return {"ok": False, "detail": "no_access_token"}
-        finally:
-            try:
-                await resp.aclose()
-            except (RuntimeError, OSError):
-                logger.warn_once("⚠️ 非关键异常已忽略：关闭 HTTP 响应失败（已忽略）。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。")
-    except Exception as e:
-        logger.fail(
-            "❌ MediaHelp 登录失败：请求 MediaHelp 登录接口时发生异常。建议检查 MEDIAHELP_BASE/网络/账号是否正确。", exc_info=True, trace_id=get_trace_id()
+        await notify_mediahelp(
+            "mediahelp_login_failed",
+            {
+                "username": username,
+                "status_code": int(status_code),
+                "reason": reason,
+                "login_via": "webui",
+                "source_tag": "Web UI（TG Bot 页面）",
+            },
         )
-        try:
-            await notify_mediahelp(
-                "mediahelp_login_failed",
-                {
-                    "username": username,
-                    "status_code": 0,
-                    "reason": str(e),
-                    "login_via": "webui",
-                    "source_tag": "Web UI（TG Bot 页面）",
-                },
-            )
-        except (RuntimeError, ValueError):
-            logger.warn_once("⚠️ 非关键异常已忽略：发送 MediaHelp 登录失败通知失败（已忽略）。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。")
-        return {"ok": False, "detail": str(e)}
+    except (RuntimeError, ValueError):
+        logger.warn_once("⚠️ 非关键异常已忽略：发送 MediaHelp 登录失败通知失败（已忽略）。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。")
 
-    # update runtime token
+
+async def _close_login_response(resp: Any) -> None:
     try:
-        await asyncio.to_thread(set_mediahelp_token, str(token), persist=True, source="admin")
+        await resp.aclose()
+    except (RuntimeError, OSError):
+        logger.warn_once("⚠️ 非关键异常已忽略：关闭 HTTP 响应失败（已忽略）。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。")
+
+
+async def _extract_login_token(resp: Any, *, username: str) -> tuple[str | None, Dict[str, Any] | None]:
+    if resp.status_code != 200:
+        await _notify_login_failed(username, status_code=int(resp.status_code), reason=f"http_{int(resp.status_code)}")
+        return None, {"ok": False, "detail": f"http_{resp.status_code}"}
+    data = resp.json() or {}
+    token = ((data.get("data") or {}) if isinstance(data, dict) else {}).get("access_token")
+    if not token:
+        await _notify_login_failed(username, status_code=200, reason="no_access_token")
+        return None, {"ok": False, "detail": "no_access_token"}
+    return str(token), None
+
+
+async def _request_login_token(url: str, *, username: str, password: str) -> tuple[str | None, Dict[str, Any] | None]:
+    client = await get_http_client()
+    resp = await client.post(url, json={"username": username, "password": password})
+    try:
+        return await _extract_login_token(resp, username=username)
+    finally:
+        await _close_login_response(resp)
+
+
+async def _set_runtime_mediahelp_token(token: str) -> None:
+    try:
+        await asyncio.to_thread(set_mediahelp_token, token, persist=True, source="admin")
     except (OSError, RuntimeError) as e:
         logger.warn(
             "⚠️ MediaHelp Token 写入运行时失败：本次登录已成功但 token 可能未生效。建议检查配置持久化与权限后重试。",
@@ -103,11 +73,12 @@ async def login(payload: Dict[str, Any] | None) -> Dict[str, Any]:
             trace_id=get_trace_id(),
         )
 
-    # persist to .env (atomic)
+
+async def _persist_mediahelp_token(token: str) -> None:
     try:
         from core.storage import update_env_file
 
-        ok = await asyncio.to_thread(update_env_file, {"MEDIAHELP_TOKEN": str(token)})
+        ok = await asyncio.to_thread(update_env_file, {"MEDIAHELP_TOKEN": token})
         if ok:
             await asyncio.to_thread(reload_settings)
     except (OSError, RuntimeError, ValueError) as e:
@@ -117,8 +88,8 @@ async def login(payload: Dict[str, Any] | None) -> Dict[str, Any]:
             trace_id=get_trace_id(),
         )
 
-    log_ok(logger, "✅ MediaHelp 登录成功：token 已写入运行时并已尝试持久化。无需操作。")
 
+async def _notify_login_success(username: str) -> None:
     try:
         await notify_mediahelp(
             "mediahelp_login_success",
@@ -126,6 +97,38 @@ async def login(payload: Dict[str, Any] | None) -> Dict[str, Any]:
         )
     except (RuntimeError, ValueError):
         logger.warn_once("⚠️ 非关键异常已忽略：发送 MediaHelp 登录成功通知失败（已忽略）。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。")
+
+
+async def login(payload: Dict[str, Any] | None) -> Dict[str, Any]:
+    """Login MediaHelp and persist MEDIAHELP_TOKEN."""
+    base = get_mediahelp_base()
+    if not base:
+        logger.warn("⚠️ MediaHelp 登录已拒绝：未配置 MEDIAHELP_BASE，无法访问 MediaHelp 服务。建议在设置中配置 MEDIAHELP_BASE 后重试。", trace_id=get_trace_id())
+        return {"ok": False, "detail": "MEDIAHELP_BASE missing"}
+
+    username, password = _login_credentials(payload)
+    if not username or not password:
+        logger.warn("⚠️ MediaHelp 登录已拒绝：缺少用户名或密码。建议在登录表单填写完整信息后重试。", trace_id=get_trace_id())
+        return {"ok": False, "detail": "username/password missing"}
+
+    url = f"{base}/api/v1/auth/login"
+    log_run(logger, "▶️ MediaHelp 登录：开始请求 token 并尝试写入运行时/配置。失败将返回错误提示给前端。", step="admin_mediahelp_login", phase="start")
+    try:
+        token, failure = await _request_login_token(url, username=username, password=password)
+        if failure is not None:
+            return failure
+    except Exception as e:
+        logger.fail(
+            "❌ MediaHelp 登录失败：请求 MediaHelp 登录接口时发生异常。建议检查 MEDIAHELP_BASE/网络/账号是否正确。", exc_info=True, trace_id=get_trace_id()
+        )
+        await _notify_login_failed(username, status_code=0, reason=str(e))
+        return {"ok": False, "detail": str(e)}
+
+    await _set_runtime_mediahelp_token(str(token))
+    await _persist_mediahelp_token(str(token))
+
+    log_ok(logger, "✅ MediaHelp 登录成功：token 已写入运行时并已尝试持久化。无需操作。")
+    await _notify_login_success(username)
     return {"ok": True}
 
 
