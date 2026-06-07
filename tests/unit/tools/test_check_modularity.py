@@ -223,3 +223,7 @@ def test_admin_hdhive_routes_path_passes_strict_modularity_gate() -> None:
 
 def test_bootstrap_request_logging_path_passes_strict_modularity_gate() -> None:
     assert check_modularity.main(["--paths", "bootstrap/request_logging.py"]) == 0
+
+
+def test_core_cache_poster_evict_path_passes_strict_modularity_gate() -> None:
+    assert check_modularity.main(["--paths", "core/cache/poster_cache_evict.py"]) == 0
