@@ -379,3 +379,7 @@ def test_services_dedup_batch_ops_path_passes_strict_modularity_gate() -> None:
 
 def test_services_mediahelp_usecases_path_passes_strict_modularity_gate() -> None:
     assert check_modularity.main(["--paths", "services/mediahelp/usecases.py"]) == 0
+
+
+def test_services_settings_usecases_path_passes_strict_modularity_gate() -> None:
+    assert check_modularity.main(["--paths", "services/settings/usecases.py"]) == 0

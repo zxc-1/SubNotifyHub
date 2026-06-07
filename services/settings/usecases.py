@@ -51,6 +51,171 @@ def _settings_policy_log_kwargs(
     return payload
 
 
+async def _load_admin_env_snapshot(env_path: Any) -> Dict[str, str]:
+    try:
+        return await asyncio.to_thread(load_env_file, env_path)
+    except Exception as e:
+        logger.fail(
+            "❌ 读取当前 .env 快照失败：保存后可能无法回滚。建议：请查看错误堆栈与日志字段中的关键参数，修复后重试或回滚变更。"
+            "可能原因：文件不存在/权限不足/磁盘异常。",
+            **_settings_policy_log_kwargs(
+                key="services.settings.save_admin_settings:settings_snapshot_load_failed",
+                site="services.settings.save_admin_settings.load_snapshot",
+                reason="settings_snapshot_load_failed",
+                exception_policy="fail-fast",
+                exc=e,
+            ),
+            文件=str(env_path),
+        )
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="failed to load current env snapshot",
+        ) from e
+
+
+def _admin_settings_updates(form: Any) -> Dict[str, str | None]:
+    updates: Dict[str, str | None] = {}
+    for k, v in form.items():
+        key = str(k or "").strip()
+        if not key:
+            continue
+        if key in ADMIN_BOOL_KEYS:
+            updates[key] = "true" if str(v).lower() in {"1", "true", "on", "yes"} else "false"
+        elif key in ADMIN_LIST_KEYS:
+            updates[key] = to_env_value(key, v, list_keys=ADMIN_LIST_KEYS)
+        else:
+            updates[key] = to_env_value(key, v, list_keys=None)
+    return updates
+
+
+def _ensure_required_base_settings(
+    *,
+    old_env: Dict[str, str],
+    updates: Dict[str, str | None],
+    settings: Any,
+) -> None:
+    required_base_keys = {"EMBY_BASE_URL", "EMBY_API_KEY"}
+    env_required: Dict[str, str] = {key: str(getattr(settings, key, "") or "") for key in required_base_keys}
+    merged_effective = {**old_env, **{k: ("" if v is None else str(v)) for k, v in updates.items()}}
+    for key, cur_v in env_required.items():
+        if str(cur_v or "").strip():
+            continue
+        if not str(merged_effective.get(key, "") or "").strip():
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Missing required setting: {key}",
+            )
+
+
+def _masked_admin_updates(updates: Dict[str, str | None]) -> Dict[str, str | None]:
+    sensitive_keys = {"TG_BOT_TOKEN", "EMBY_API_KEY", "TMDB_API_KEY", "WEBHOOK_SECRET", "CLOUD115_COOKIE"}
+    return {k: (mask_sensitive(str(v)) if k in sensitive_keys and v is not None else v) for k, v in updates.items()}
+
+
+def _changed_keys_and_changes(
+    *,
+    old_env: Dict[str, str],
+    updates: Dict[str, str | None],
+) -> tuple[list[str], Dict[str, str | None]]:
+    changed_keys = [k for k, v in updates.items() if (old_env.get(k) if v is not None else None) != (None if v is None else str(v))]
+    changes = {k: (None if updates[k] is None else str(updates[k])) for k in updates}
+    return changed_keys, changes
+
+
+async def _persist_admin_settings_changes(changes: Dict[str, str | None], *, env_path: Any) -> None:
+    try:
+        ok = await asyncio.to_thread(update_env_file, changes, verify=True)
+        if not ok:
+            raise HTTPException(status_code=500, detail="failed to persist env")
+    except HTTPException:
+        raise
+    except Exception as e:
+        logger.fail(
+            "❌ 写入配置失败：无法更新 .env（保存未生效）。建议：请查看错误堆栈与日志字段中的关键参数，修复后重试或回滚变更。"
+            "可能原因：文件权限不足、磁盘空间不足、文件被锁定。",
+            **_settings_policy_log_kwargs(
+                key="services.settings.save_admin_settings:settings_write_failed",
+                site="services.settings.save_admin_settings.write_env",
+                reason="settings_write_failed",
+                exception_policy="fail-fast",
+                exc=e,
+            ),
+            文件=str(env_path),
+        )
+        raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e)) from e
+
+
+def _admin_rollback_values(*, changed_keys: list[str], old_env: Dict[str, str]) -> Dict[str, str | None]:
+    return {key: old_env.get(key) if key in old_env else None for key in changed_keys}
+
+
+async def _rollback_admin_settings_env(
+    *,
+    changed_keys: list[str],
+    old_env: Dict[str, str],
+    env_path: Any,
+) -> None:
+    try:
+        await asyncio.to_thread(update_env_file, _admin_rollback_values(changed_keys=changed_keys, old_env=old_env), verify=False)
+    except Exception as e:
+        logger.fail(
+            "❌ 回滚失败：无法恢复 .env 的旧值。建议：请查看错误堆栈与日志字段中的关键参数，修复后重试或回滚变更。"
+            "影响：当前 .env 可能处于不一致状态，请手动检查。",
+            **_settings_policy_log_kwargs(
+                key="services.settings.save_admin_settings:settings_rollback_failed",
+                site="services.settings.save_admin_settings.rollback_env",
+                reason="settings_rollback_failed",
+                exception_policy="degrade-with-log",
+                exc=e,
+            ),
+            文件=str(env_path),
+        )
+
+
+async def _reload_after_admin_rollback() -> None:
+    try:
+        await asyncio.to_thread(reload_settings)
+    except Exception as e:
+        logger.warn_once(
+            "⚠️ 非关键异常已忽略：回滚后重新加载配置失败（已忽略）。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
+            **_settings_policy_log_kwargs(
+                key="services.settings.save_admin_settings:settings_reload_after_rollback_failed",
+                site="services.settings.save_admin_settings.reload_after_rollback",
+                reason="settings_reload_after_rollback_failed",
+                exception_policy="best-effort",
+                exc=e,
+            ),
+        )
+
+
+async def _strict_reload_admin_or_rollback(
+    *,
+    changed_keys: list[str],
+    old_env: Dict[str, str],
+    env_path: Any,
+) -> None:
+    try:
+        await asyncio.to_thread(reload_settings_strict)
+    except Exception as e:
+        logger.fail(
+            "❌ 配置校验失败：你保存的配置无法生效，已触发自动回滚。建议：请查看错误堆栈与日志字段中的关键参数，修复后重试或回滚变更。"
+            "建议：检查刚修改的字段格式（尤其是列表/数字/URL），修复后再保存。",
+            **_settings_policy_log_kwargs(
+                key="services.settings.save_admin_settings:settings_strict_reload_failed",
+                site="services.settings.save_admin_settings.strict_reload",
+                reason="settings_strict_reload_failed",
+                exception_policy="fail-fast",
+                exc=e,
+            ),
+        )
+        await _rollback_admin_settings_env(changed_keys=changed_keys, old_env=old_env, env_path=env_path)
+        await _reload_after_admin_rollback()
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"配置校验失败：{type(e).__name__}: {e}",
+        ) from e
+
+
 class AdminSettingsUsecase:
     """Usecases backing admin settings/config endpoints.
 
@@ -67,139 +232,16 @@ class AdminSettingsUsecase:
         env_path = ENV_PATH
         log_run("保存配置：设置页面", 文件=str(env_path))
 
-        required_base_keys = {"EMBY_BASE_URL", "EMBY_API_KEY"}
-        sensitive_keys = {"TG_BOT_TOKEN", "EMBY_API_KEY", "TMDB_API_KEY", "WEBHOOK_SECRET", "CLOUD115_COOKIE"}
-
-        # Snapshot current env for rollback
-        try:
-            old_env: Dict[str, str] = await asyncio.to_thread(load_env_file, env_path)
-        except Exception as e:
-            logger.fail(
-                "❌ 读取当前 .env 快照失败：保存后可能无法回滚。建议：请查看错误堆栈与日志字段中的关键参数，修复后重试或回滚变更。"
-                "可能原因：文件不存在/权限不足/磁盘异常。",
-                **_settings_policy_log_kwargs(
-                    key="services.settings.save_admin_settings:settings_snapshot_load_failed",
-                    site="services.settings.save_admin_settings.load_snapshot",
-                    reason="settings_snapshot_load_failed",
-                    exception_policy="fail-fast",
-                    exc=e,
-                ),
-                文件=str(env_path),
-            )
-            raise HTTPException(
-                status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                detail="failed to load current env snapshot",
-            ) from e
-
+        old_env = await _load_admin_env_snapshot(env_path)
         settings = get_settings()
-        env_required: Dict[str, str] = {k: str(getattr(settings, k, "") or "") for k in required_base_keys}
+        updates = _admin_settings_updates(form)
+        _ensure_required_base_settings(old_env=old_env, updates=updates, settings=settings)
 
-        updates: Dict[str, str | None] = {}
-        for k, v in form.items():
-            key = str(k or "").strip()
-            if not key:
-                continue
-            if key in ADMIN_BOOL_KEYS:
-                updates[key] = "true" if str(v).lower() in {"1", "true", "on", "yes"} else "false"
-            elif key in ADMIN_LIST_KEYS:
-                # Canonical list storage: JSON array
-                updates[key] = to_env_value(key, v, list_keys=ADMIN_LIST_KEYS)
-            else:
-                updates[key] = to_env_value(key, v, list_keys=None)
+        masked = _masked_admin_updates(updates)
 
-        merged_effective = {**old_env, **{k: ("" if v is None else str(v)) for k, v in updates.items()}}
-        for k, cur_v in env_required.items():
-            if str(cur_v or "").strip():
-                continue
-            if not str(merged_effective.get(k, "") or "").strip():
-                raise HTTPException(
-                    status_code=status.HTTP_400_BAD_REQUEST,
-                    detail=f"Missing required setting: {k}",
-                )
-
-        # Masked response payload
-        masked = {k: (mask_sensitive(str(v)) if k in sensitive_keys and v is not None else v) for k, v in updates.items()}
-
-        # Persist
-        changed_keys = [k for k, v in updates.items() if (old_env.get(k) if v is not None else None) != (None if v is None else str(v))]
-        changes = {k: (None if updates[k] is None else str(updates[k])) for k in updates}
-
-        try:
-            ok = await asyncio.to_thread(update_env_file, changes, verify=True)
-            if not ok:
-                raise HTTPException(status_code=500, detail="failed to persist env")
-        except HTTPException:
-            raise
-        except Exception as e:
-            logger.fail(
-                "❌ 写入配置失败：无法更新 .env（保存未生效）。建议：请查看错误堆栈与日志字段中的关键参数，修复后重试或回滚变更。"
-                "可能原因：文件权限不足、磁盘空间不足、文件被锁定。",
-                **_settings_policy_log_kwargs(
-                    key="services.settings.save_admin_settings:settings_write_failed",
-                    site="services.settings.save_admin_settings.write_env",
-                    reason="settings_write_failed",
-                    exception_policy="fail-fast",
-                    exc=e,
-                ),
-                文件=str(env_path),
-            )
-            raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=str(e)) from e
-
-        # Strict reload for validation; rollback on failure
-        try:
-            await asyncio.to_thread(reload_settings_strict)
-        except Exception as e:
-            logger.fail(
-                "❌ 配置校验失败：你保存的配置无法生效，已触发自动回滚。建议：请查看错误堆栈与日志字段中的关键参数，修复后重试或回滚变更。"
-                "建议：检查刚修改的字段格式（尤其是列表/数字/URL），修复后再保存。",
-                **_settings_policy_log_kwargs(
-                    key="services.settings.save_admin_settings:settings_strict_reload_failed",
-                    site="services.settings.save_admin_settings.strict_reload",
-                    reason="settings_strict_reload_failed",
-                    exception_policy="fail-fast",
-                    exc=e,
-                ),
-            )
-
-            rollback: Dict[str, str | None] = {}
-            for k in changed_keys:
-                rollback[k] = old_env.get(k) if k in old_env else None
-
-            try:
-                await asyncio.to_thread(update_env_file, rollback, verify=False)
-            except Exception as e2:
-                logger.fail(
-                    "❌ 回滚失败：无法恢复 .env 的旧值。建议：请查看错误堆栈与日志字段中的关键参数，修复后重试或回滚变更。"
-                    "影响：当前 .env 可能处于不一致状态，请手动检查。",
-                    **_settings_policy_log_kwargs(
-                        key="services.settings.save_admin_settings:settings_rollback_failed",
-                        site="services.settings.save_admin_settings.rollback_env",
-                        reason="settings_rollback_failed",
-                        exception_policy="degrade-with-log",
-                        exc=e2,
-                    ),
-                    文件=str(env_path),
-                )
-
-            # best-effort reload old config back
-            try:
-                await asyncio.to_thread(reload_settings)
-            except Exception as e2:
-                logger.warn_once(
-                    "⚠️ 非关键异常已忽略：回滚后重新加载配置失败（已忽略）。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
-                    **_settings_policy_log_kwargs(
-                        key="services.settings.save_admin_settings:settings_reload_after_rollback_failed",
-                        site="services.settings.save_admin_settings.reload_after_rollback",
-                        reason="settings_reload_after_rollback_failed",
-                        exception_policy="best-effort",
-                        exc=e2,
-                    ),
-                )
-
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail=f"配置校验失败：{type(e).__name__}: {e}",
-            ) from e
+        changed_keys, changes = _changed_keys_and_changes(old_env=old_env, updates=updates)
+        await _persist_admin_settings_changes(changes, env_path=env_path)
+        await _strict_reload_admin_or_rollback(changed_keys=changed_keys, old_env=old_env, env_path=env_path)
 
         log_ok("✅ 保存配置完成：设置页面（已热重载生效）", 更新项=len(changed_keys))
         return {"ok": True, "updated": masked}
