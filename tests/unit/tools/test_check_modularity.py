@@ -399,3 +399,7 @@ def test_tg_handlers_cloud115_path_passes_strict_modularity_gate() -> None:
 
 def test_tg_handlers_share_path_passes_strict_modularity_gate() -> None:
     assert check_modularity.main(["--paths", "tg_bot/app/handlers_share.py"]) == 0
+
+
+def test_tg_features_account_handlers_path_passes_strict_modularity_gate() -> None:
+    assert check_modularity.main(["--paths", "tg_bot/features/account/handlers.py"]) == 0
