@@ -295,3 +295,7 @@ def test_notifier_zh_cn_series_template_path_passes_strict_modularity_gate() -> 
 
 def test_notifier_utils_path_passes_strict_modularity_gate() -> None:
     assert check_modularity.main(["--paths", "notifier/utils.py"]) == 0
+
+
+def test_notifier_composite_path_passes_strict_modularity_gate() -> None:
+    assert check_modularity.main(["--paths", "notifier/notifiers/composite.py"]) == 0
