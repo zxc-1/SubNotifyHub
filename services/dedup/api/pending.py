@@ -21,7 +21,7 @@ from ._schemas import (
     PendingBatchActionResponse,
     PendingItemActionResponse,
 )
-from .base import _error_response, _success_response, get_admin_user, log_fetch, logger
+from .base import _error_response, _json_object_or_error, _success_response, get_admin_user, log_fetch, logger
 
 router = APIRouter(tags=["pending"])
 
@@ -31,7 +31,7 @@ async def _json_body_or_empty(request: Request) -> Dict[str, Any]:
     raw = await request.body()
     if not raw:
         return {}
-    return await request.json()
+    return await _json_object_or_error(request)
 
 
 @router.get("/pending", response_class=JSONResponse, response_model=GetPendingListResponse)

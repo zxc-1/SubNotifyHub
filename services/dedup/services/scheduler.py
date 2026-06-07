@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import uuid
+import weakref
 from dataclasses import asdict, dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable, Dict, Literal, Optional
@@ -197,7 +198,15 @@ class DedupScheduler:
         self._status = ScheduleStatus()
         self._loaded = False  # ConfigStore 是否已 lazy 读过一次
         self._scheduler_task: Optional[asyncio.Task] = None
-        self._stop_event = asyncio.Event()
+        self._stop_events: "weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Event]" = weakref.WeakKeyDictionary()
+
+    def _get_stop_event(self) -> asyncio.Event:
+        loop = asyncio.get_running_loop()
+        stop_event = self._stop_events.get(loop)
+        if stop_event is None:
+            stop_event = asyncio.Event()
+            self._stop_events[loop] = stop_event
+        return stop_event
 
     def configure_callbacks(
         self,
@@ -373,18 +382,19 @@ class DedupScheduler:
         if self._scheduler_task and not self._scheduler_task.done():
             return
 
-        self._stop_event.clear()
+        self._get_stop_event().clear()
         self._scheduler_task = create_task_logged(self._scheduler_loop(), name="dedup_scheduler_loop", log=biz)
 
     def _stop_scheduler(self) -> None:
         """停止调度器"""
-        self._stop_event.set()
+        self._get_stop_event().set()
         if self._scheduler_task and not self._scheduler_task.done():
             self._scheduler_task.cancel()
 
     async def _scheduler_loop(self) -> None:
         """调度器主循环"""
-        while not self._stop_event.is_set():
+        stop_event = self._get_stop_event()
+        while not stop_event.is_set():
             try:
                 # 检查是否到达执行时间
                 if self._should_run():
@@ -392,7 +402,7 @@ class DedupScheduler:
 
                 # 等待一分钟
                 await asyncio.wait_for(
-                    self._stop_event.wait(),
+                    stop_event.wait(),
                     timeout=60.0,
                 )
             except asyncio.TimeoutError:

@@ -130,17 +130,17 @@ class AdminConfigUsecase:
         log_ok("✅ 统一配置：读取完成")
         return {"config": config}
 
-    async def _load_old_env_snapshot(self) -> dict[str, str]:
+    async def _load_old_env_snapshot(self) -> dict[str, str] | None:
         try:
             return dict(await _maybe_await(self.env_loader()) or {})
         except Exception as exc:
             if hasattr(self.logger, "warn"):
                 self.logger.warn(
-                    "⚠️ 读取当前配置快照失败：回滚能力受限（仍将继续保存）。建议：检查 .env 是否可读；如需可靠回滚请先修复后重试。",
+                    "⚠️ 读取当前配置快照失败：保存已中止，避免在无法可靠回滚的状态下写入新配置。建议：检查 .env 是否可读后重试。",
                     文件=str(self.env_path),
                     错误=type(exc).__name__,
                 )
-            return {}
+            return None
 
     def _resolve_env_value(self, *, env_key: str, value: Any, old_env: Mapping[str, str], user: str) -> str | None:
         if env_key == "HDHIVE_ACCOUNTS" and callable(self.hdhive_merger):
@@ -283,6 +283,8 @@ class AdminConfigUsecase:
             return {"ok": False, "detail": "invalid payload"}
 
         old_env = await self._load_old_env_snapshot()
+        if old_env is None:
+            return {"ok": False, "detail": "读取当前配置快照失败，保存已中止"}
         changes, changed_keys = self._collect_env_changes(payload=payload, old_env=old_env, user=user)
         if not changed_keys:
             return {"ok": True, "flash": {"title": "无变更", "body": "未检测到配置变更"}}

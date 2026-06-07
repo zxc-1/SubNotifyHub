@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import asyncio
 import time
+import weakref
 from dataclasses import asdict, dataclass
 from typing import Dict, Optional, Tuple
 
@@ -63,13 +64,22 @@ def _warn_state_once(message: str, *, key: str, site: str, reason: str, exc_info
 
 class ForwardState:
     def __init__(self) -> None:
-        self._lock = asyncio.Lock()
+        self._locks: "weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Lock]" = weakref.WeakKeyDictionary()
         self._pending: Dict[Key, PendingItem] = {}
         self._tasks: Dict[Key, asyncio.Task] = {}
         self._task_kind: Dict[Key, str] = {}
         self._tick_task: Optional[asyncio.Task] = None
         self._persist_key = "forward:pending:v1"
         self._last_persist_ts: float = 0.0
+
+    @property
+    def _lock(self) -> asyncio.Lock:
+        loop = asyncio.get_running_loop()
+        lk = self._locks.get(loop)
+        if lk is None:
+            lk = asyncio.Lock()
+            self._locks[loop] = lk
+        return lk
 
     def _build_persist_payload_locked(self) -> tuple[dict, int]:
         """Build payload for persistence.

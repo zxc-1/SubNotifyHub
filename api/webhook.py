@@ -232,11 +232,13 @@ async def parse_webhook_request(request: Request) -> Cd2WebhookContext | JSONRes
         secret = str(getattr(cfg0, "deliver_cd2_webhook_secret", "") or "").strip()
     except Exception as exc:
         biz.warn(
-            "⚠️ CD2 Webhook 配置读取失败：无法加载 crawler 配置，将跳过鉴权校验。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。"
+            "⚠️ CD2 Webhook 配置读取失败：无法加载 crawler 配置，已拒绝本次回调以避免跳过鉴权校验。"
+            "建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。"
             "建议检查 crawler 配置文件与依赖是否可导入。",
             错误=type(exc).__name__,
             reason="cd2_config_load_failed",
         )
+        return JSONResponse({"code": ErrorCodes.CONFIG_ERROR, "message": "config_unavailable"}, status_code=503)
 
     if secret:
         token = (request.headers.get("X-CD2-Token") or request.query_params.get("token") or "").strip()

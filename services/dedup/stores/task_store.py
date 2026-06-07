@@ -6,10 +6,10 @@
 
 from __future__ import annotations
 
-import asyncio
 import uuid
 from collections.abc import Callable
 from datetime import datetime, timezone
+from threading import RLock
 from typing import Any, Dict, List, Literal, Optional
 
 from core.time_utils import parse_iso_datetime_utc, utc_now_iso_z
@@ -23,7 +23,7 @@ class TaskStore:
     def __init__(self) -> None:
         self._tasks: Dict[str, ScanTaskStatus] = {}
         self._results: Dict[str, List[DuplicateGroup]] = {}
-        self._lock = asyncio.Lock()
+        self._lock = RLock()
         # 任务状态变更回调（实时推送注入点）。由工厂层注入，签名 (task_id, snapshot_dict)。
         # 默认 None：不推送。所有 start/complete/fail/cancel 都经由 update_task 收口，故只需在此一处触发。
         self.on_task_change: Callable[[str, dict[str, Any]], None] | None = None
@@ -42,7 +42,7 @@ class TaskStore:
         Returns:
             新创建的任务状态
         """
-        async with self._lock:
+        with self._lock:
             task_id = str(uuid.uuid4())
             task = ScanTaskStatus(
                 task_id=task_id,
@@ -72,7 +72,7 @@ class TaskStore:
         Returns:
             任务状态，不存在返回 None
         """
-        async with self._lock:
+        with self._lock:
             return self._tasks.get(task_id)
 
     async def update_task(
@@ -99,7 +99,7 @@ class TaskStore:
         Returns:
             更新后的任务状态，不存在返回 None
         """
-        async with self._lock:
+        with self._lock:
             task = self._tasks.get(task_id)
             if task is None:
                 return None
@@ -219,7 +219,7 @@ class TaskStore:
         Returns:
             是否删除成功
         """
-        async with self._lock:
+        with self._lock:
             if task_id in self._tasks:
                 del self._tasks[task_id]
                 self._results.pop(task_id, None)
@@ -240,7 +240,7 @@ class TaskStore:
         Returns:
             任务列表
         """
-        async with self._lock:
+        with self._lock:
             tasks = list(self._tasks.values())
             if status:
                 tasks = [t for t in tasks if t.status == status]
@@ -257,7 +257,7 @@ class TaskStore:
         Returns:
             最近完成的任务，无则返回 None
         """
-        async with self._lock:
+        with self._lock:
             completed_tasks = [t for t in self._tasks.values() if t.status == "completed"]
             if not completed_tasks:
                 return None
@@ -273,7 +273,7 @@ class TaskStore:
 
         主要用于前端刷新/重新进入页面时恢复扫描状态。
         """
-        async with self._lock:
+        with self._lock:
             active = [t for t in self._tasks.values() if t.status in ("pending", "running", "paused")]
             if not active:
                 return None
@@ -305,7 +305,7 @@ class TaskStore:
             task_id: 任务 ID
             groups: 重复组列表
         """
-        async with self._lock:
+        with self._lock:
             self._results[task_id] = groups
 
     async def get_results(
@@ -320,7 +320,7 @@ class TaskStore:
         Returns:
             重复组列表，不存在返回 None
         """
-        async with self._lock:
+        with self._lock:
             return self._results.get(task_id)
 
 

@@ -38,7 +38,7 @@ from ._schemas import (
     TriggerScheduleResponse,
     UpdateScheduleConfigResponse,
 )
-from .base import _error_response, _success_response, get_admin_user, log_fetch, logger
+from .base import _error_response, _json_object_or_error, _success_response, get_admin_user, log_fetch, logger
 
 router = APIRouter(tags=["schedule"])
 
@@ -90,7 +90,7 @@ async def update_schedule_config(
     """Update schedule configuration."""
     log_fetch(logger, "更新定时任务配置")
 
-    body = await request.json()
+    body = await _json_object_or_error(request)
 
     from services.dedup import ScheduleConfig, get_scheduler
 
@@ -175,7 +175,7 @@ async def trigger_scheduled_task(
     """
     log_fetch(logger, "手动触发定时任务")
 
-    body = await request.json()
+    body = await _json_object_or_error(request)
     task_type = str(body.get("task_type", "scan") or "scan")
 
     from services.dedup import get_scheduler
