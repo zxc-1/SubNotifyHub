@@ -220,96 +220,70 @@ def load_env_file(path: Path) -> Dict[str, str]:
     return data
 
 
+_ENV_KEY_LINE_RE = re.compile(r"^(?P<prefix>\s*(?:export\s+)?)(?P<key>[A-Za-z_][A-Za-z0-9_]*)\s*=\s*(?P<val>.*)$")
+
+
+def _env_kv_line(key: str, value: str, prefix: str = "") -> str:
+    return f"{prefix}{key}={_encode_env_value(value)}"
+
+
+def _chmod_env_path(path: Path, *, temp: bool = False) -> None:
+    try:
+        os.chmod(path, 0o600)
+    except (OSError, PermissionError) as e:
+        label = "临时文件" if temp else "文件"
+        logger.warn_once(
+            f"⚠️ 非关键异常已忽略：{label}权限设置失败（已忽略） - 文件={path}, 原因={type(e).__name__}。"
+            "建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。"
+        )
+
+
+def _replace_env_file(path: Path, lines: List[str], *, chmod_tmp: bool = False) -> None:
+    tmp = path.parent / (path.name + ".tmp")
+    tmp.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    if chmod_tmp:
+        _chmod_env_path(tmp, temp=True)
+    tmp.replace(path)
+    _chmod_env_path(path)
+
+
+def _merge_env_lines(raw_lines: List[str], data: Dict[str, str]) -> List[str]:
+    out: List[str] = []
+    seen: Dict[str, bool] = {}
+    for raw in raw_lines:
+        match = _ENV_KEY_LINE_RE.match(raw)
+        if not match:
+            out.append(raw)
+            continue
+        key = match.group("key")
+        if key in data:
+            out.append(_env_kv_line(key, data[key], prefix=match.group("prefix") or ""))
+            seen[key] = True
+    _append_new_env_items(out, data, seen)
+    return out
+
+
+def _append_new_env_items(out: List[str], data: Dict[str, str], seen: Dict[str, bool]) -> None:
+    new_items: List[Tuple[str, str]] = [(key, value) for key, value in data.items() if not seen.get(key)]
+    if not new_items:
+        return
+    if out and out[-1].strip() != "":
+        out.append("")
+    out.append("# Added by admin UI")
+    for key, value in sorted(new_items):
+        out.append(_env_kv_line(key, value))
+
+
 def dump_env_file(path: Path, data: Dict[str, str]) -> None:
-    """Write .env while preserving existing comments/blank lines/order.
-
-    Strategy:
-    - If file doesn't exist: write keys in deterministic order.
-    - If exists: replace only known keys, delete removed keys, preserve unknown lines.
-    - Append new keys at bottom with a marker comment.
-
-    NOTE: values are encoded with minimal quoting/escaping to avoid breaking dotenv syntax.
-    """
+    """Write .env while preserving existing comments/blank lines/order."""
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
-
-        def _kv_line(k: str, v: str, prefix: str = "") -> str:
-            return f"{prefix}{k}={_encode_env_value(v)}"
-
         if not path.exists():
-            lines = [_kv_line(k, v) for k, v in sorted(data.items())]
-            # NOTE: Path.with_suffix() is problematic for dotfiles like ".env"
-            # where suffix == "" and would create a generic ".tmp". Use an
-            # explicit temp filename to avoid collisions.
-            tmp = path.parent / (path.name + ".tmp")
-            tmp.write_text("\n".join(lines) + "\n", encoding="utf-8")
-            try:
-                os.chmod(tmp, 0o600)
-            except (OSError, PermissionError) as e:
-                logger.warn_once(
-                    f"⚠️ 非关键异常已忽略：临时文件权限设置失败（已忽略） - 文件={tmp}, 原因={type(e).__name__}。"
-                    "建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。"
-                )
-            tmp.replace(path)
-            try:
-                os.chmod(path, 0o600)
-            except (OSError, PermissionError) as e:
-                logger.warn_once(
-                    f"⚠️ 非关键异常已忽略：文件权限设置失败（已忽略） - 文件={path}, 原因={type(e).__name__}。"
-                    "建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。"
-                )
+            _replace_env_file(path, [_env_kv_line(k, v) for k, v in sorted(data.items())], chmod_tmp=True)
             return
 
-        try:
-            os.chmod(path, 0o600)
-        except (OSError, PermissionError) as e:
-            # chmod failure should not abort rewriting the file; this can happen
-            # on some filesystems (e.g. read-only mounts / Windows binds).
-            logger.warn_once(
-                f"⚠️ 非关键异常已忽略：文件权限设置失败（已忽略） - 文件={path}, 原因={type(e).__name__}。"
-                "建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。"
-            )
-
+        _chmod_env_path(path)
         raw_lines = path.read_text(encoding="utf-8").splitlines(keepends=False)
-
-        key_line_re = re.compile(r"^(?P<prefix>\s*(?:export\s+)?)(?P<key>[A-Za-z_][A-Za-z0-9_]*)\s*=\s*(?P<val>.*)$")
-
-        out: List[str] = []
-        seen: Dict[str, bool] = {}
-        for raw in raw_lines:
-            m = key_line_re.match(raw)
-            if not m:
-                out.append(raw)
-                continue
-
-            key = m.group("key")
-            prefix = m.group("prefix") or ""
-
-            if key in data:
-                out.append(_kv_line(key, data[key], prefix=prefix))
-                seen[key] = True
-            else:
-                # key removed: drop line
-                continue
-
-        new_items: List[Tuple[str, str]] = [(k, v) for k, v in data.items() if not seen.get(k)]
-        if new_items:
-            if out and out[-1].strip() != "":
-                out.append("")
-            out.append("# Added by admin UI")
-            for k, v in sorted(new_items):
-                out.append(_kv_line(k, v))
-
-        # See note above about dotfiles.
-        tmp = path.parent / (path.name + ".tmp")
-        tmp.write_text("\n".join(out) + "\n", encoding="utf-8")
-        tmp.replace(path)
-        try:
-            os.chmod(path, 0o600)
-        except (OSError, PermissionError) as e:
-            logger.warn_once(
-                f"⚠️ 非关键异常已忽略：文件权限设置失败（已忽略） - 文件={path}, 原因={type(e).__name__}。"
-                "建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。"
-            )
+        _replace_env_file(path, _merge_env_lines(raw_lines, data))
     except Exception:
         logger.fail("dump_env_file failed：操作异常：%s。建议：请查看错误堆栈与日志字段中的关键参数，修复后重试或回滚变更。", path, exc_info=True)
