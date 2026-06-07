@@ -422,8 +422,10 @@ async def _handle_hdhive_back(
     ctx: _HdhiveCallbackContext,
     group_data: dict,
     media_info: dict,
-    build_main_menu: Callable[[str, dict, dict], tuple[str, Any]],
+    build_main_menu: Callable[[str, dict, dict], tuple[str, Any]] | None,
 ) -> None:
+    if build_main_menu is None:
+        build_main_menu = _views_module().build_main_menu
     text, kb = build_main_menu(ctx.tok, group_data, media_info)
     await tg_edit_message_kb(ctx.chat_id, ctx.message_id, text, reply_markup=kb)
 
@@ -432,7 +434,7 @@ async def _handle_hdhive_pan(
     ctx: _HdhiveCallbackContext,
     group_data: dict,
     media_info: dict,
-    build_pan_menu: Callable[[str, str, list, dict], tuple[str, Any]],
+    build_pan_menu: Callable[[str, str, list, dict], tuple[str, Any]] | None,
 ) -> None:
     pan_type = ctx.parts[2] if len(ctx.parts) >= 3 else ""
     resources = group_data.get(pan_type, [])
@@ -440,6 +442,8 @@ async def _handle_hdhive_pan(
         await tg_answer_callback(ctx.cbid, "该网盘下没有资源")
         return
 
+    if build_pan_menu is None:
+        build_pan_menu = _views_module().build_pan_menu
     text, kb = build_pan_menu(ctx.tok, pan_type, resources, media_info)
     await tg_edit_message_kb(ctx.chat_id, ctx.message_id, text, reply_markup=kb)
 
@@ -504,7 +508,7 @@ async def _handle_hdhive_res(
     ctx: _HdhiveCallbackContext,
     group_data: dict,
     media_info: dict,
-    build_unlock_confirm: Callable[[str, dict, str], tuple[str, Any]],
+    build_unlock_confirm: Callable[[str, dict, str], tuple[str, Any]] | None,
 ) -> None:
     pan_type, res = _resource_by_callback_index(ctx, group_data)
     if res is None:
@@ -514,6 +518,8 @@ async def _handle_hdhive_res(
     points = res.get("unlock_points")
     is_free = points is None or points == 0 or res.get("is_unlocked", False)
     if not is_free:
+        if build_unlock_confirm is None:
+            build_unlock_confirm = _views_module().build_unlock_confirm
         text, kb = build_unlock_confirm(ctx.tok, res, pan_type)
         await tg_edit_message_kb(ctx.chat_id, ctx.message_id, text, reply_markup=kb)
         return
@@ -565,7 +571,7 @@ async def _dispatch_hdhive_action(
     *,
     build_main_menu: Callable[[str, dict, dict], tuple[str, Any]],
     build_pan_menu: Callable[[str, str, list, dict], tuple[str, Any]],
-    build_unlock_confirm: Callable[[str, dict, str], tuple[str, Any]],
+    build_unlock_confirm: Callable[[str, dict, str], tuple[str, Any]] | None,
 ) -> None:
     if ctx.action == "back":
         await _handle_hdhive_back(ctx, group_data, media_info, build_main_menu)
@@ -591,12 +597,15 @@ async def process_hdhive_callback(cb: Dict[str, Any]) -> None:
         return
 
     views = _views_module()
+    build_main_menu = views.build_main_menu if hasattr(views, "build_main_menu") else None
+    build_pan_menu = views.build_pan_menu if hasattr(views, "build_pan_menu") else None
+    build_unlock_confirm = views.build_unlock_confirm if hasattr(views, "build_unlock_confirm") else None
     meta = item.data
     await _dispatch_hdhive_action(
         ctx,
         meta.get("group_data", {}),
         meta.get("media_info", {}),
-        build_main_menu=views.build_main_menu,
-        build_pan_menu=views.build_pan_menu,
-        build_unlock_confirm=views.build_unlock_confirm,
+        build_main_menu=build_main_menu,
+        build_pan_menu=build_pan_menu,
+        build_unlock_confirm=build_unlock_confirm,
     )
