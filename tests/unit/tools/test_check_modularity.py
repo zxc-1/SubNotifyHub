@@ -185,5 +185,9 @@ def test_core_http_exception_handler_path_passes_strict_modularity_gate() -> Non
     assert check_modularity.main(["--paths", "core/http/exception_handler.py"]) == 0
 
 
+def test_crawler_delivery_path_passes_strict_modularity_gate() -> None:
+    assert check_modularity.main(["--paths", "crawler/queue/delivery.py"]) == 0
+
+
 def test_crawler_data_plane_paths_passes_strict_modularity_gate() -> None:
     assert check_modularity.main(["--paths", "crawler/config.py", "crawler/pipeline/run_job.py", "crawler/subscriptions/loop.py"]) == 0
