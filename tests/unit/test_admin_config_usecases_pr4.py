@@ -156,6 +156,31 @@ async def test_save_unified_config_rolls_back_on_runtime_apply_failure() -> None
 
 
 @pytest.mark.asyncio
+async def test_save_unified_config_stops_when_env_snapshot_cannot_load() -> None:
+    calls: list[tuple[dict[str, str | None], bool]] = []
+
+    def _load_boom() -> dict[str, str]:
+        raise OSError("env unreadable")
+
+    uc = AdminConfigUsecase(
+        env_loader=_load_boom,
+        env_updater=lambda changes, verify: calls.append((dict(changes), bool(verify))) or True,
+        reload_settings_fn=lambda: None,
+        runtime_applicator=lambda app, changed_keys=None: None,
+        iter_payload_fields=lambda payload: [("settings", "emby_base_url", "http://new.local")],
+        config_key_mapping={"settings": {"emby_base_url": "EMBY_BASE_URL"}},
+        value_encoder=lambda value, *, env_key: str(value),
+        inline_hint_checker=lambda value: False,
+        restart_keys_resolver=lambda changed_keys: [],
+    )
+
+    result = await uc.save_unified_config({"settings": {"emby_base_url": "http://new.local"}}, app=object(), user="admin")
+
+    assert result == {"ok": False, "detail": "读取当前配置快照失败，保存已中止"}
+    assert calls == []
+
+
+@pytest.mark.asyncio
 async def test_save_unified_config_falls_back_to_apply_app_only_on_type_error() -> None:
     applied: list[tuple[object, object]] = []
 

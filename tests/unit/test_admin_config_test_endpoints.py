@@ -288,7 +288,7 @@ def test_config_test_webhook_reports_unsecured_state(monkeypatch):
             continue
     fake.WEBHOOK_SECRET = ""
     fake.WEBHOOK_ALLOWED_IPS = []
-    fake.WEBHOOK_TRUST_PROXY = False
+    fake.WEBHOOK_TRUST_PROXY_HEADERS = False
     monkeypatch.setattr(rc, "get_settings", lambda: fake)
 
     with _make_client(monkeypatch) as c:
@@ -316,7 +316,7 @@ def test_config_test_webhook_reports_secure_state(monkeypatch):
             continue
     fake.WEBHOOK_SECRET = "super-secret"
     fake.WEBHOOK_ALLOWED_IPS = ["10.0.0.1", "10.0.0.2"]
-    fake.WEBHOOK_TRUST_PROXY = True
+    fake.WEBHOOK_TRUST_PROXY_HEADERS = True
     monkeypatch.setattr(rc, "get_settings", lambda: fake)
 
     with _make_client(monkeypatch) as c:

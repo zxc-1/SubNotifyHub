@@ -297,7 +297,7 @@ async def config_test_webhook(user: str = Depends(get_admin_user)) -> Dict[str, 
     settings = get_settings()
     secret_set = bool(str(getattr(settings, "WEBHOOK_SECRET", "") or "").strip())
     allowed_ips = list(getattr(settings, "WEBHOOK_ALLOWED_IPS", []) or [])
-    trust_proxy = bool(getattr(settings, "WEBHOOK_TRUST_PROXY", False))
+    trust_proxy = bool(getattr(settings, "WEBHOOK_TRUST_PROXY_HEADERS", False))
 
     issues: list[str] = []
     if not secret_set and not allowed_ips:

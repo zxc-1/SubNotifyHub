@@ -1,7 +1,11 @@
+import asyncio
 from pathlib import Path
+
+import pytest
 
 from settings import runtime
 from settings.runtime_binding import SettingsProxy
+from settings.runtime_reload import SettingsBus
 
 
 def test_runtime_module_imports_binding_owner() -> None:
@@ -26,6 +30,32 @@ def test_runtime_module_imports_reload_bus() -> None:
     assert "def get_settings_bus" not in text
     assert runtime.SettingsBus.__module__ == "settings.runtime_reload"
     assert runtime.get_settings_bus.__module__ == "settings.runtime_reload"
+
+
+def test_settings_bus_wait_events_are_event_loop_local() -> None:
+    bus = SettingsBus()
+    loop1 = asyncio.new_event_loop()
+    loop2 = asyncio.new_event_loop()
+
+    async def _long_wait() -> int:
+        return await bus.wait_for_update(0, timeout=10)
+
+    async def _short_wait() -> int:
+        return await bus.wait_for_update(0, timeout=0.01)
+
+    task = loop1.create_task(_long_wait())
+    try:
+        loop1.run_until_complete(asyncio.sleep(0))
+        with pytest.raises(asyncio.TimeoutError):
+            loop2.run_until_complete(_short_wait())
+    finally:
+        task.cancel()
+        try:
+            loop1.run_until_complete(task)
+        except (asyncio.CancelledError, asyncio.TimeoutError):
+            pass
+        loop1.close()
+        loop2.close()
 
 
 def test_runtime_module_imports_rescue_builder() -> None:

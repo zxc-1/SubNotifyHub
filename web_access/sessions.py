@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import copy
 import inspect
+import weakref
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from typing import Any, Callable
@@ -30,9 +31,18 @@ class SessionContext:
     rotation_reason: str | None = None
     last_preheat_at: datetime | None = None
     last_preheat_status: str | None = None
-    lock: asyncio.Lock = field(default_factory=asyncio.Lock)
     preheat_task: asyncio.Task[Any] | None = None
     _close: Callable[[], Any] | None = None
+    _locks: "weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Lock]" = field(default_factory=weakref.WeakKeyDictionary, init=False, repr=False)
+
+    @property
+    def lock(self) -> asyncio.Lock:
+        loop = asyncio.get_running_loop()
+        lk = self._locks.get(loop)
+        if lk is None:
+            lk = asyncio.Lock()
+            self._locks[loop] = lk
+        return lk
 
     def mark_success(self) -> None:
         self.last_success_at = datetime.now(timezone.utc)

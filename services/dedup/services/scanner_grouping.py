@@ -48,6 +48,24 @@ def extract_media_title(scanner: Any, files: List[Any]) -> str:
     return name.strip() or "未知"
 
 
+def _normalize_similarity_name(file_obj: Any) -> str:
+    raw = str(getattr(file_obj, "name", "") or getattr(file_obj, "path", "") or "")
+    name = raw.rsplit("/", 1)[-1].rsplit("\\", 1)[-1].lower()
+    name = re.sub(r"\.(?:mkv|mp4|avi|wmv|mov|flv|m4v|ts|m2ts|webm|rmvb|rm|iso|bdmv)$", "", name, flags=re.IGNORECASE)
+    for pattern in (r"\[.*?\]", r"\(.*?\)", r"\{.*?\}"):
+        name = re.sub(pattern, " ", name)
+    name = re.sub(r"[._\-]+", " ", name)
+    for pattern in (
+        r"\b(?:2160p|1080p|720p|480p|8k|4k|uhd)\b",
+        r"\b(?:hevc|x265|x264|avc|h\s*265|h\s*264)\b",
+        r"\b(?:remux|bluray|blu ray|web dl|webrip|hdtv|hdrip|bdrip)\b",
+        r"\b(?:dts|truehd|atmos|aac|ac3)\b",
+        r"\b(?:hdr|hdr10|dolby vision|dv)\b",
+    ):
+        name = re.sub(pattern, " ", name, flags=re.IGNORECASE)
+    return re.sub(r"\s+", " ", name).strip()
+
+
 def create_duplicate_group(
     scanner: Any,
     files: List[Any],
@@ -118,6 +136,21 @@ def _apply_media_id_groups(scanner: Any, media_id_groups: dict[str, List[Any]], 
             groups.append(create_duplicate_group(scanner, group_files, match_type="media_id", is_exact_duplicate=False))
 
 
+def _split_similarity_groups(files: List[Any]) -> dict[str, List[Any]]:
+    similarity_groups: dict[str, List[Any]] = {}
+    for media_file in files:
+        normalized = _normalize_similarity_name(media_file)
+        if normalized:
+            similarity_groups.setdefault(normalized, []).append(media_file)
+    return similarity_groups
+
+
+def _apply_similarity_groups(scanner: Any, similarity_groups: dict[str, List[Any]], groups: List[Any]) -> None:
+    for _normalized, group_files in similarity_groups.items():
+        if len(group_files) >= 2:
+            groups.append(create_duplicate_group(scanner, group_files, match_type="similarity", is_exact_duplicate=False))
+
+
 async def _notify_grouping_progress(scanner: Any, task_id: str, progress_callback: Optional[Callable[[Any], None]]) -> None:
     await scanner._task_store.update_task(task_id, progress=90.0, current_path="分组完成")
     if progress_callback:
@@ -140,7 +173,9 @@ async def group_duplicates(
     groups: List[Any] = []
     sha1_groups, remaining_files = _split_sha1_groups(files)
     remaining_after_sha1 = _apply_sha1_groups(scanner, sha1_groups, remaining_files, groups)
-    media_id_groups, _still_remaining = _split_media_id_groups(remaining_after_sha1)
+    media_id_groups, still_remaining = _split_media_id_groups(remaining_after_sha1)
     _apply_media_id_groups(scanner, media_id_groups, groups)
+    similarity_groups = _split_similarity_groups(still_remaining)
+    _apply_similarity_groups(scanner, similarity_groups, groups)
     await _notify_grouping_progress(scanner, task_id, progress_callback)
     return groups

@@ -29,6 +29,8 @@ class TaskRegistry:
 
     async def create_task(self, coro: Awaitable, *, name: Optional[str] = None) -> asyncio.Task:
         if self._closed:
+            if inspect.iscoroutine(coro):
+                coro.close()
             raise ConfigurationError("TaskRegistry is closed")
 
         task = asyncio.create_task(coro, name=name)

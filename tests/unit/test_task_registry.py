@@ -5,7 +5,10 @@ from __future__ import annotations
 import asyncio
 import gc
 
-from core.task_registry import create_task_logged
+import pytest
+
+from core.exceptions.base import ConfigurationError
+from core.task_registry import TaskRegistry, create_task_logged
 
 
 def run_async(coro):
@@ -29,6 +32,23 @@ def test_create_task_logged_closes_inner_coroutine_when_cancelled_before_first_s
         task = create_task_logged(inner(), name="cancel-before-start")
         task.cancel()
         await asyncio.gather(task, return_exceptions=True)
+
+    run_async(run_test())
+    gc.collect()
+
+    warnings = [str(warning.message) for warning in recwarn]
+    assert not any("was never awaited" in message for message in warnings)
+
+
+def test_task_registry_closes_coroutine_when_rejecting_after_shutdown(recwarn) -> None:
+    async def inner():
+        await asyncio.sleep(0)
+
+    async def run_test():
+        reg = TaskRegistry()
+        await reg.shutdown()
+        with pytest.raises(ConfigurationError, match="TaskRegistry is closed"):
+            await reg.create_task(inner(), name="closed-registry")
 
     run_async(run_test())
     gc.collect()
