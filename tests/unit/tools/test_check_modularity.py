@@ -331,3 +331,7 @@ def test_integrations_tmdb_gateway_path_passes_strict_modularity_gate() -> None:
 
 def test_integrations_tmdb_alias_enrichment_path_passes_strict_modularity_gate() -> None:
     assert check_modularity.main(["--paths", "integrations/tmdb_match/alias_enrichment.py"]) == 0
+
+
+def test_integrations_tmdb_autopick_logic_path_passes_strict_modularity_gate() -> None:
+    assert check_modularity.main(["--paths", "integrations/tmdb_match/autopick_logic.py"]) == 0
