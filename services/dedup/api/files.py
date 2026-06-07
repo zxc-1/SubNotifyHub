@@ -29,6 +29,55 @@ from .base import _error_response, _json_object_or_error, _success_response, get
 router = APIRouter(tags=["files"])
 
 
+_SCORE_DETAIL_FIELD_MAP = {
+    "分辨率": "resolution_score",
+    "编码": "codec_score",
+    "来源": "source_score",
+    "画质来源": "source_score",
+    "HDR": "hdr_score",
+    "音轨": "audio_score",
+    "大小/发布组": "release_group_score",
+    "字幕": "subtitle_score",
+    "马赛克": "mosaic_score",
+    "片商": "studio_score",
+    "特殊标签": "special_tags_score",
+}
+
+_SCORE_BREAKDOWN_FIELDS = (
+    "resolution_score",
+    "codec_score",
+    "source_score",
+    "hdr_score",
+    "audio_score",
+    "release_group_score",
+    "subtitle_score",
+    "mosaic_score",
+    "studio_score",
+    "special_tags_score",
+)
+
+
+def _score_breakdown_payload(score_breakdown: Any, *, total: Optional[float]) -> Any:
+    if score_breakdown is None:
+        return None
+    raw = score_breakdown.to_dict() if hasattr(score_breakdown, "to_dict") else score_breakdown
+    if not isinstance(raw, dict):
+        return raw
+    details_raw = raw.get("details")
+    details = details_raw if isinstance(details_raw, dict) else raw
+    numeric_details = [float(v) for v in details.values() if isinstance(v, (int, float))]
+    payload: Dict[str, Any] = {
+        "total": raw.get("total", total if total is not None else sum(numeric_details)),
+        "details": details,
+    }
+    for field in _SCORE_BREAKDOWN_FIELDS:
+        payload[field] = raw.get(field, 0.0)
+    for detail_key, field in _SCORE_DETAIL_FIELD_MAP.items():
+        if payload.get(field) == 0.0 and isinstance(details.get(detail_key), (int, float)):
+            payload[field] = details[detail_key]
+    return payload
+
+
 async def _read_optional_body_task_id(request: Request) -> Optional[str]:
     """Read legacy JSON body task_id for single-file whitelist compatibility."""
     content_type = request.headers.get("content-type", "")
@@ -80,7 +129,7 @@ async def get_file_detail(
             "is_recommended": detail.is_recommended,
             "is_adult": detail.is_adult,
             "data_source": detail.data_source,
-            "score_breakdown": detail.score_breakdown,
+            "score_breakdown": _score_breakdown_payload(detail.score_breakdown, total=detail.quality_score),
             "subtitle_type": detail.subtitle_type,
             "mosaic_status": detail.mosaic_status,
             "studio": detail.studio,
