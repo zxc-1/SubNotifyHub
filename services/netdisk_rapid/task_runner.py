@@ -70,6 +70,9 @@ class NetdiskRapidTaskRunner:
         except (OSError, RuntimeError, TypeError, ValueError) as exc:
             await self._fail(current, "NETDISK_RAPID_TASK_FAILED", redact_sensitive_text(exc))
             return
+        except Exception as exc:
+            await self._fail(current, "NETDISK_RAPID_TASK_FAILED", redact_sensitive_text(exc))
+            return
 
         for attempt in result.attempts:
             await maybe_await(self.store.append_attempt(task_id, replace(attempt, run_no=current.run_no)))

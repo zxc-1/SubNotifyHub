@@ -3,7 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from enum import Enum
-from typing import Literal, Protocol
+from typing import Final, Literal, Protocol
 
 
 class MaterialMode(str, Enum):
@@ -63,6 +63,13 @@ class BatchExpansionStatus(str, Enum):
     RUNNING = "running"
     COMPLETED = "completed"
     FAILED = "failed"
+
+
+class _UnsetPatchValue:
+    __slots__ = ()
+
+
+UNSET_PATCH_VALUE: Final = _UnsetPatchValue()
 
 
 @dataclass(frozen=True)
@@ -310,8 +317,8 @@ class TransferTaskPatch:
     source_stage: SourceStage | None = None
     progress_bytes: int | None = None
     total_bytes: int | None = None
-    error_code: str | None = None
-    error_message: str | None = None
+    error_code: str | None | _UnsetPatchValue = UNSET_PATCH_VALUE
+    error_message: str | None | _UnsetPatchValue = UNSET_PATCH_VALUE
     increment_run_no: bool = False
     updated_at: datetime | None = None
 
@@ -363,8 +370,8 @@ class BatchTaskPatch:
     total_bytes: int | None = None
     processed_bytes: int | None = None
     cursor: str | None = None
-    error_code: str | None = None
-    error_message: str | None = None
+    error_code: str | None | _UnsetPatchValue = UNSET_PATCH_VALUE
+    error_message: str | None | _UnsetPatchValue = UNSET_PATCH_VALUE
     increment_run_no: bool = False
     updated_at: datetime | None = None
 

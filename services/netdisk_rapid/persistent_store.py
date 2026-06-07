@@ -84,7 +84,18 @@ class PersistentNetdiskRapidStore(AsyncInMemoryNetdiskRapidStore):
         return updated
 
     async def list_tasks(self, *, limit: int, cursor: str | None, status: str | None) -> tuple[tuple[TransferTaskRecord, ...], str | None]:
-        tasks = [_decode_task(payload) for _key, payload in await self._list_kind("task")]
+        in_memory = dict(self._tasks)
+        tasks: list[TransferTaskRecord] = []
+        for _key, payload in await self._list_kind("task"):
+            task = _decode_task(payload)
+            current = in_memory.get(task.task_id)
+            if current is not None and current.source_password is not None:
+                task = replace(
+                    task,
+                    source_password=current.source_password,
+                    source_password_required=current.source_password_required or task.source_password_required,
+                )
+            tasks.append(task)
         self._tasks = {task.task_id: task for task in tasks}
         return await super().list_tasks(limit=limit, cursor=cursor, status=status)
 
