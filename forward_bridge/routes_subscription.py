@@ -20,6 +20,65 @@ def _routes_module():
     return routes_module
 
 
+def _invalid_tmdbid_response(routes_module, payload_tmdbid: object, *, action: str) -> JSONResponse | None:
+    try:
+        tmdb_id = int(payload_tmdbid)
+    except (ValueError, TypeError):
+        routes_module.biz.warn(
+            "⚠️ TMDB ID 解析失败：tmdbid=%s 无法解析为整数。建议检查 Forward 传参。",
+            repr(payload_tmdbid),
+            输入=repr(payload_tmdbid),
+        )
+        if action == "unsubscribe":
+            msg = f"invalid tmdbid in unsubscribe: {payload_tmdbid}"
+            routes_module.log(f"❌ {msg}")
+            return JSONResponse(routes_module._resp(False, msg, data={"detail": msg}, code="INVALID_TMDBID"), status_code=422)
+        detail = f"invalid tmdbid: {payload_tmdbid}"
+        return JSONResponse(
+            routes_module._resp(False, "tmdbid 无法解析为整数", data={"detail": detail}, code="INVALID_TMDBID"),
+            status_code=422,
+        )
+    if tmdb_id <= 0:
+        routes_module.biz.warn(
+            "⚠️ TMDB ID 校验失败：tmdbid=%s 不是正整数。建议检查 Forward 传参。",
+            repr(payload_tmdbid),
+            输入=repr(payload_tmdbid),
+        )
+        if action == "unsubscribe":
+            msg = f"invalid tmdbid in unsubscribe: {payload_tmdbid} (must be positive)"
+            routes_module.log(f"❌ {msg}")
+            return JSONResponse(
+                routes_module._resp(False, "tmdbid 必须为正整数", data={"detail": msg}, code="INVALID_TMDBID"),
+                status_code=422,
+            )
+        detail = f"invalid tmdbid: {payload_tmdbid} (must be positive)"
+        return JSONResponse(
+            routes_module._resp(False, "tmdbid 必须为正整数", data={"detail": detail}, code="INVALID_TMDBID"),
+            status_code=422,
+        )
+    return None
+
+
+def _parse_positive_tmdbid_or_response(routes_module, payload_tmdbid: object, *, action: str) -> tuple[int | None, JSONResponse | None]:
+    invalid_response = _invalid_tmdbid_response(routes_module, payload_tmdbid, action=action)
+    if invalid_response is not None:
+        return None, invalid_response
+    return int(payload_tmdbid), None
+
+
+def _parse_optional_season(routes_module, payload_season: object) -> Optional[int]:
+    try:
+        return int(payload_season) if payload_season is not None else None
+    except (ValueError, TypeError) as e:
+        routes_module.biz.info(
+            "ℹ️ 季数解析已忽略：season=%s 无法解析为整数，将按不指定季处理。无需操作。",
+            repr(payload_season),
+            input=repr(payload_season),
+            reason=type(e).__name__,
+        )
+        return None
+
+
 async def handle_forward_user_subscribe_list(username: str, refresh: bool = False):
     routes_module = _routes_module()
 
@@ -106,47 +165,12 @@ async def handle_forward_subscribe(payload: ForwardSubscribePayload):
         )
         routes_module.log("  payload = <print failed>")
 
-    if payload.tmdbid == "-1":
-        routes_module.biz.info("ℹ️ 测试订阅请求已忽略：tmdbid=-1 为 dry_run，不创建 MediaHelp 任务。无需操作。", stage="forward_bridge", 原因="dry_run")
-        routes_module.log("  tmdbid=-1，测试请求，不创建 MediaHelp 任务")
-        return routes_module._resp(True, "test only, no action")
+    tmdb_id, invalid_tmdbid_response = _parse_positive_tmdbid_or_response(routes_module, payload.tmdbid, action="subscribe")
+    if invalid_tmdbid_response is not None:
+        return invalid_tmdbid_response
+    assert tmdb_id is not None
 
-    try:
-        tmdb_id = int(payload.tmdbid)
-    except (ValueError, TypeError):
-        routes_module.biz.warn(
-            "⚠️ TMDB ID 解析失败：tmdbid=%s 无法解析为整数。建议检查 Forward 传参。",
-            repr(payload.tmdbid),
-            输入=repr(payload.tmdbid),
-        )
-        detail = f"invalid tmdbid: {payload.tmdbid}"
-        return JSONResponse(
-            routes_module._resp(False, "tmdbid 无法解析为整数", data={"detail": detail}, code="INVALID_TMDBID"),
-            status_code=422,
-        )
-    if tmdb_id <= 0:
-        routes_module.biz.warn(
-            "⚠️ TMDB ID 校验失败：tmdbid=%s 不是正整数。建议检查 Forward 传参。",
-            repr(payload.tmdbid),
-            输入=repr(payload.tmdbid),
-        )
-        detail = f"invalid tmdbid: {payload.tmdbid} (must be positive)"
-        return JSONResponse(
-            routes_module._resp(False, "tmdbid 必须为正整数", data={"detail": detail}, code="INVALID_TMDBID"),
-            status_code=422,
-        )
-
-    season: Optional[int] = None
-    try:
-        season = int(payload.season) if payload.season is not None else None
-    except (ValueError, TypeError) as e:
-        routes_module.biz.info(
-            "ℹ️ 季数解析已忽略：season=%s 无法解析为整数，将按不指定季处理。无需操作。",
-            repr(payload.season),
-            input=repr(payload.season),
-            reason=type(e).__name__,
-        )
-        season = None
+    season = _parse_optional_season(routes_module, payload.season)
 
     key = routes_module._pending_key(tmdb_id, season)
 
@@ -285,38 +309,12 @@ async def handle_forward_unsubscribe(payload: ForwardSubscribePayload):
         )
         routes_module.log("  payload = <print failed>")
 
-    try:
-        tmdb_id = int(payload.tmdbid)
-    except (ValueError, TypeError):
-        routes_module.biz.warn(
-            "⚠️ TMDB ID 解析失败：tmdbid=%s 无法解析为整数。建议检查 Forward 传参。",
-            repr(payload.tmdbid),
-            输入=repr(payload.tmdbid),
-        )
-        msg = f"invalid tmdbid in unsubscribe: {payload.tmdbid}"
-        routes_module.log(f"❌ {msg}")
-        return JSONResponse(routes_module._resp(False, msg, data={"detail": msg}, code="INVALID_TMDBID"), status_code=422)
-    if tmdb_id <= 0:
-        routes_module.biz.warn(
-            "⚠️ TMDB ID 校验失败：tmdbid=%s 不是正整数。建议检查 Forward 传参。",
-            repr(payload.tmdbid),
-            输入=repr(payload.tmdbid),
-        )
-        msg = f"invalid tmdbid in unsubscribe: {payload.tmdbid} (must be positive)"
-        routes_module.log(f"❌ {msg}")
-        return JSONResponse(routes_module._resp(False, "tmdbid 必须为正整数", data={"detail": msg}, code="INVALID_TMDBID"), status_code=422)
+    tmdb_id, invalid_tmdbid_response = _parse_positive_tmdbid_or_response(routes_module, payload.tmdbid, action="unsubscribe")
+    if invalid_tmdbid_response is not None:
+        return invalid_tmdbid_response
+    assert tmdb_id is not None
 
-    season: Optional[int] = None
-    try:
-        season = int(payload.season) if payload.season is not None else None
-    except (ValueError, TypeError) as e:
-        routes_module.biz.info(
-            "ℹ️ 季数解析已忽略：season=%s 无法解析为整数，将按不指定季处理。无需操作。",
-            repr(payload.season),
-            input=repr(payload.season),
-            reason=type(e).__name__,
-        )
-        season = None
+    season = _parse_optional_season(routes_module, payload.season)
 
     routes_module.biz.ok(
         "✅ 解析 tmdb_id：已解析订阅参数（tmdb_id=%s season=%s）。无需操作。",
