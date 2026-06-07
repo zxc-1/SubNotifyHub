@@ -97,6 +97,95 @@ class Cloud115FileOps:
         """获取批次大小"""
         return self._config.batch_size
 
+    async def _list_files_page(self, *, cid: int, offset: int) -> list[Any] | None:
+        try:
+            response = await self._client.list_files(  # type: ignore[union-attr]
+                cid=cid,
+                offset=offset,
+                limit=self._config.batch_size,
+            )
+        except Exception as e:
+            logger.detail(
+                "115 list_files 失败（已中止当前目录扫描） - cid=%s offset=%s limit=%s err=%s",
+                cid,
+                offset,
+                self._config.batch_size,
+                type(e).__name__,
+                exc_info=True,
+            )
+            return None
+        return response.get("data", [])
+
+    @staticmethod
+    def _emit_scan_progress(
+        progress_callback: Optional[ProgressCallback],
+        *,
+        scanned_count: int,
+        file_info: MediaFile,
+    ) -> None:
+        if progress_callback:
+            progress_callback(scanned_count, scanned_count, file_info.path or file_info.name)
+
+    def _collect_listed_items(
+        self,
+        items: list[Any],
+        *,
+        recursive: bool,
+        video_only: bool,
+        directories_to_scan: List[int],
+        all_files: List[MediaFile],
+        scanned_count: int,
+        progress_callback: Optional[ProgressCallback],
+    ) -> int:
+        for item in items:
+            file_info = self._extract_file_info(item)
+            if file_info.is_directory:
+                if recursive:
+                    directories_to_scan.append(int(file_info.file_id))
+            elif video_only and not self._is_video_file(file_info.name):
+                continue
+            else:
+                all_files.append(file_info)
+
+            scanned_count += 1
+            self._emit_scan_progress(progress_callback, scanned_count=scanned_count, file_info=file_info)
+        return scanned_count
+
+    async def _sleep_between_list_batches(self) -> None:
+        if self._config.delay_between_batches > 0:
+            await asyncio.sleep(self._config.delay_between_batches)
+
+    async def _scan_directory_files(
+        self,
+        *,
+        current_cid: int,
+        recursive: bool,
+        video_only: bool,
+        directories_to_scan: List[int],
+        all_files: List[MediaFile],
+        scanned_count: int,
+        progress_callback: Optional[ProgressCallback],
+    ) -> int:
+        offset = 0
+        while True:
+            items = await self._list_files_page(cid=current_cid, offset=offset)
+            if not items:
+                break
+            scanned_count = self._collect_listed_items(
+                items,
+                recursive=recursive,
+                video_only=video_only,
+                directories_to_scan=directories_to_scan,
+                all_files=all_files,
+                scanned_count=scanned_count,
+                progress_callback=progress_callback,
+            )
+            if len(items) < self._config.batch_size:
+                break
+            offset += self._config.batch_size
+            await self._sleep_between_list_batches()
+        return scanned_count
+
     async def list_all_files(
         self,
         cid: int = 0,
@@ -124,60 +213,15 @@ class Cloud115FileOps:
 
         while directories_to_scan:
             current_cid = directories_to_scan.pop(0)
-
-            # 分批获取当前目录的文件
-            offset = 0
-            while True:
-                try:
-                    response = await self._client.list_files(
-                        cid=current_cid,
-                        offset=offset,
-                        limit=self._config.batch_size,
-                    )
-                except Exception as e:
-                    logger.detail(
-                        "115 list_files 失败（已中止当前目录扫描） - cid=%s offset=%s limit=%s err=%s",
-                        current_cid,
-                        offset,
-                        self._config.batch_size,
-                        type(e).__name__,
-                        exc_info=True,
-                    )
-                    break
-
-                items = response.get("data", [])
-                if not items:
-                    break
-
-                for item in items:
-                    file_info = self._extract_file_info(item)
-
-                    if file_info.is_directory:
-                        if recursive:
-                            directories_to_scan.append(int(file_info.file_id))
-                    else:
-                        # 过滤视频文件
-                        if video_only and not self._is_video_file(file_info.name):
-                            continue
-                        all_files.append(file_info)
-
-                    scanned_count += 1
-                    if progress_callback:
-                        progress_callback(
-                            scanned_count,
-                            scanned_count,  # 总数未知时使用已扫描数
-                            file_info.path or file_info.name,
-                        )
-
-                # 检查是否还有更多
-                if len(items) < self._config.batch_size:
-                    break
-
-                offset += self._config.batch_size
-
-                # 批次间延迟
-                if self._config.delay_between_batches > 0:
-                    await asyncio.sleep(self._config.delay_between_batches)
+            scanned_count = await self._scan_directory_files(
+                current_cid=current_cid,
+                recursive=recursive,
+                video_only=video_only,
+                directories_to_scan=directories_to_scan,
+                all_files=all_files,
+                scanned_count=scanned_count,
+                progress_callback=progress_callback,
+            )
 
         return all_files
 
