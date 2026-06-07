@@ -510,27 +510,42 @@ async def handle_cmd_cdeliver(chat_id: int, user_id: int, chat_type: str, text: 
         await tg_send_message(chat_id, f"❌ 投递失败：{e}")
 
 
-async def process_crawler_callback(cb: Dict[str, Any]) -> None:
-    data = str(cb.get("data") or "")
-    cb_id = str(cb.get("id") or "")
+def _callback_context(cb: Dict[str, Any]) -> dict[str, Any]:
     msg = cb.get("message") or {}
     chat = msg.get("chat") or {}
-    chat_id = int(chat.get("id") or 0)
-    message_id = int(msg.get("message_id") or 0)
     user = cb.get("from") or {}
-    user_id = int(user.get("id") or 0)
-    chat_type = str(chat.get("type") or "")
+    return {
+        "data": str(cb.get("data") or ""),
+        "cb_id": str(cb.get("id") or ""),
+        "chat_id": int(chat.get("id") or 0),
+        "message_id": int(msg.get("message_id") or 0),
+        "user_id": int(user.get("id") or 0),
+        "chat_type": str(chat.get("type") or ""),
+    }
 
+
+def _int_param(params: Dict[str, Any], key: str, default: int = 0) -> int:
     try:
-        decoded = unpack(data)
+        return int(str(params.get(key) or str(default)) or default)
     except Exception:
-        await tg_answer_callback(cb_id, "⚠️ 无法解析操作")
-        return
+        return default
 
-    op = str(decoded.op or "").strip()
-    params = decoded.params or {}
 
-    # Always answer callback quickly to stop Telegram loading state
+def _recent_hours(params: Dict[str, Any]) -> int | None:
+    raw = str(params.get("rh") or "").strip()
+    if not raw:
+        return None
+    try:
+        return int(raw)
+    except Exception:
+        return None
+
+
+def _nav_params(params: Dict[str, Any]) -> tuple[str, int, int | None]:
+    return str(params.get("q") or ""), _int_param(params, "p"), _recent_hours(params)
+
+
+async def _answer_processing(cb_id: str) -> None:
     try:
         await tg_answer_callback(cb_id, "处理中…")
     except Exception:
@@ -541,154 +556,136 @@ async def process_crawler_callback(cb: Dict[str, Any]) -> None:
             exc_info=True,
         )
 
+
+async def _crawler_help(ctx: dict[str, Any]) -> None:
+    await tg_edit_message_kb(
+        ctx["chat_id"],
+        ctx["message_id"],
+        "🔞 NSFW 用法\n\n"
+        "- /csearch <关键词|TID>：搜索条目\n"
+        "- /cdeliver <TID> [115|cd2]：投递条目\n"
+        "- /crun：立即执行\n\n"
+        "也可以使用下方按钮：查看最近入库 / 点击详情后投递",
+        reply_markup=_kb(
+            [
+                [
+                    {"text": "🆕 最近 24h", "callback_data": pack("tgc:", "search", {"q": "", "p": "0", "rh": "24"})},
+                    {"text": "⏱️ 立即执行", "callback_data": pack("tgc:", "run", {})},
+                ],
+                [{"text": "返回面板", "callback_data": pack("tgc:", "panel", {})}],
+            ]
+        ),
+    )
+
+
+async def _crawler_search(ctx: dict[str, Any], params: Dict[str, Any]) -> None:
+    q, page, recent_hours = _nav_params(params)
+    await _show_search(
+        chat_id=ctx["chat_id"],
+        user_id=ctx["user_id"],
+        chat_type=ctx["chat_type"],
+        q=q,
+        page=page,
+        message_id=ctx["message_id"],
+        recent_hours=recent_hours,
+    )
+
+
+async def _crawler_item(ctx: dict[str, Any], params: Dict[str, Any]) -> None:
+    q, page, recent_hours = _nav_params(params)
+    await _show_item(
+        chat_id=ctx["chat_id"],
+        user_id=ctx["user_id"],
+        chat_type=ctx["chat_type"],
+        item_id=str(params.get("id") or ""),
+        message_id=ctx["message_id"],
+        back_q=q,
+        back_page=page,
+        recent_hours=recent_hours,
+    )
+
+
+async def _crawler_deliver(ctx: dict[str, Any], params: Dict[str, Any]) -> None:
+    item_id = str(params.get("id") or "")
+    q, page, recent_hours = _nav_params(params)
+    pool = await _get_pool()
+    item = await _get_item(pool, item_id)
+    if not item:
+        await tg_send_message(ctx["chat_id"], f"⚠️ 未找到条目：id={item_id}")
+        return
+    ok, msg2 = await _enqueue_delivery(pool, item=item, deliver_to=str(params.get("to") or "auto"))
+    await tg_send_message(ctx["chat_id"], ("✅ " if ok else "❌ ") + msg2)
+    await _show_item(
+        chat_id=ctx["chat_id"],
+        user_id=ctx["user_id"],
+        chat_type=ctx["chat_type"],
+        item_id=item_id,
+        message_id=ctx["message_id"],
+        back_q=q,
+        back_page=page,
+        recent_hours=recent_hours,
+    )
+
+
+async def _crawler_run(ctx: dict[str, Any]) -> None:
+    running_kb = _kb([[{"text": "（执行中）", "callback_data": pack("tgc:", "noop", {})}]])
+    await tg_edit_message_kb(ctx["chat_id"], ctx["message_id"], "⏱️ 正在执行【立即执行】…\n（运行中会产生详细业务日志）", reply_markup=running_kb)
+    from crawler.runtime import run_once
+
+    summary = await run_once(None)
+    text2 = (
+        "✅ 立即执行完成\n"
+        f"- 生成任务：{summary.get('planned')}\n"
+        f"- 执行任务：{summary.get('processed')}\n"
+        f"- 失败：{summary.get('failed')}\n"
+        f"- 耗时：{summary.get('duration_s')}s\n"
+        f"- 结束原因：{summary.get('stop_reason')}\n\n"
+        "你可以继续：查看最近入库内容 / 搜索 / 投递"
+    )
+    await tg_edit_message_kb(
+        ctx["chat_id"],
+        ctx["message_id"],
+        text2,
+        reply_markup=_kb(
+            [
+                [{"text": "🆕 最近 24h", "callback_data": pack("tgc:", "search", {"q": "", "p": "0", "rh": "24"})}],
+                [{"text": "返回面板", "callback_data": pack("tgc:", "panel", {})}],
+            ]
+        ),
+    )
+
+
+async def _dispatch_crawler_callback(ctx: dict[str, Any], op: str, params: Dict[str, Any]) -> None:
+    if op == "help":
+        await _crawler_help(ctx)
+    elif op == "panel":
+        await handle_cmd_crawler(chat_id=ctx["chat_id"], user_id=ctx["user_id"], chat_type=ctx["chat_type"], text="")
+    elif op == "search":
+        await _crawler_search(ctx, params)
+    elif op == "item":
+        await _crawler_item(ctx, params)
+    elif op == "deliver":
+        await _crawler_deliver(ctx, params)
+    elif op == "run":
+        await _crawler_run(ctx)
+    else:
+        await tg_answer_callback(ctx["cb_id"], "OK")
+
+
+async def process_crawler_callback(cb: Dict[str, Any]) -> None:
+    ctx = _callback_context(cb)
     try:
-        if op == "help":
-            await tg_edit_message_kb(
-                chat_id,
-                message_id,
-                "🔞 NSFW 用法\n\n"
-                "- /csearch <关键词|TID>：搜索条目\n"
-                "- /cdeliver <TID> [115|cd2]：投递条目\n"
-                "- /crun：立即执行\n\n"
-                "也可以使用下方按钮：查看最近入库 / 点击详情后投递",
-                reply_markup=_kb(
-                    [
-                        [
-                            {"text": "🆕 最近 24h", "callback_data": pack("tgc:", "search", {"q": "", "p": "0", "rh": "24"})},
-                            {"text": "⏱️ 立即执行", "callback_data": pack("tgc:", "run", {})},
-                        ],
-                        [{"text": "返回面板", "callback_data": pack("tgc:", "panel", {})}],
-                    ]
-                ),
-            )
-            return
-
-        if op == "panel":
-            await handle_cmd_crawler(chat_id=chat_id, user_id=user_id, chat_type=chat_type, text="")
-            return
-
-        if op == "search":
-            q = str(params.get("q") or "")
-            try:
-                page = int(str(params.get("p") or "0") or 0)
-            except Exception:
-                page = 0
-            rh_raw = str(params.get("rh") or "").strip()
-            recent_hours = None
-            if rh_raw:
-                try:
-                    recent_hours = int(rh_raw)
-                except Exception:
-                    recent_hours = None
-            await _show_search(chat_id=chat_id, user_id=user_id, chat_type=chat_type, q=q, page=page, message_id=message_id, recent_hours=recent_hours)
-            return
-
-        if op == "item":
-            iid = str(params.get("id") or "")
-            q = str(params.get("q") or "")
-            try:
-                page = int(str(params.get("p") or "0") or 0)
-            except Exception:
-                page = 0
-            rh_raw = str(params.get("rh") or "").strip()
-            recent_hours = None
-            if rh_raw:
-                try:
-                    recent_hours = int(rh_raw)
-                except Exception:
-                    recent_hours = None
-            await _show_item(
-                chat_id=chat_id,
-                user_id=user_id,
-                chat_type=chat_type,
-                item_id=iid,
-                message_id=message_id,
-                back_q=q,
-                back_page=page,
-                recent_hours=recent_hours,
-            )
-            return
-
-        if op == "deliver":
-            iid = str(params.get("id") or "")
-            deliver_to = str(params.get("to") or "auto")
-            q = str(params.get("q") or "")
-            try:
-                page = int(str(params.get("p") or "0") or 0)
-            except Exception:
-                page = 0
-            rh_raw = str(params.get("rh") or "").strip()
-            recent_hours = None
-            if rh_raw:
-                try:
-                    recent_hours = int(rh_raw)
-                except Exception:
-                    recent_hours = None
-
-            pool = await _get_pool()
-            it = await _get_item(pool, iid)
-            if not it:
-                await tg_send_message(chat_id, f"⚠️ 未找到条目：id={iid}")
-                return
-            ok, msg2 = await _enqueue_delivery(pool, item=it, deliver_to=deliver_to)
-            await tg_send_message(chat_id, ("✅ " if ok else "❌ ") + msg2)
-            # refresh detail view for better UX
-            await _show_item(
-                chat_id=chat_id,
-                user_id=user_id,
-                chat_type=chat_type,
-                item_id=iid,
-                message_id=message_id,
-                back_q=q,
-                back_page=page,
-                recent_hours=recent_hours,
-            )
-            return
-
-        if op == "run":
-            # Long running: show a progress text first
-            running_kb = _kb([[{"text": "（执行中）", "callback_data": pack("tgc:", "noop", {})}]])
-            await tg_edit_message_kb(
-                chat_id,
-                message_id,
-                "⏱️ 正在执行【立即执行】…\n（运行中会产生详细业务日志）",
-                reply_markup=running_kb,
-            )
-            from crawler.runtime import run_once
-
-            summary = await run_once(None)
-            text2 = (
-                "✅ 立即执行完成\n"
-                f"- 生成任务：{summary.get('planned')}\n"
-                f"- 执行任务：{summary.get('processed')}\n"
-                f"- 失败：{summary.get('failed')}\n"
-                f"- 耗时：{summary.get('duration_s')}s\n"
-                f"- 结束原因：{summary.get('stop_reason')}\n\n"
-                "你可以继续：查看最近入库内容 / 搜索 / 投递"
-            )
-            await tg_edit_message_kb(
-                chat_id,
-                message_id,
-                text2,
-                reply_markup=_kb(
-                    [
-                        [{"text": "🆕 最近 24h", "callback_data": pack("tgc:", "search", {"q": "", "p": "0", "rh": "24"})}],
-                        [{"text": "返回面板", "callback_data": pack("tgc:", "panel", {})}],
-                    ]
-                ),
-            )
-            return
-
-        # noop / unknown
-        await tg_answer_callback(cb_id, "OK")
-    except Exception as e:
-        biz.warn("⚠️ 采集回调处理失败：处理按钮回调时发生异常，操作已中止。建议检查回调参数与服务端日志。", 操作=op, 错误=str(e), exc_info=True)
+        decoded = unpack(ctx["data"])
+    except Exception:
+        await tg_answer_callback(ctx["cb_id"], "⚠️ 无法解析操作")
+        return
+    op = str(decoded.op or "").strip()
+    await _answer_processing(ctx["cb_id"])
+    try:
+        await _dispatch_crawler_callback(ctx, op, decoded.params or {})
+    except Exception as exc:
+        biz.warn("⚠️ 采集回调处理失败：处理按钮回调时发生异常，操作已中止。建议检查回调参数与服务端日志。", 操作=op, 错误=str(exc), exc_info=True)
         try:
-            await tg_send_message(chat_id, f"❌ 操作失败：{e}")
-        except Exception as e:
-            biz.warn_once(
-                "⚠️ 向用户发送失败提示消息失败：已忽略（不影响主流程）。",
-                key="tgc:send_fail_msg",
-                chat_id=chat_id,
-                exc_info=True,
-            )
+            await tg_send_message(ctx["chat_id"], f"❌ 操作失败：{exc}")
+        except Exception:
+            biz.warn_once("⚠️ 向用户发送失败提示消息失败：已忽略（不影响主流程）。", key="tgc:send_fail_msg", chat_id=ctx["chat_id"], exc_info=True)
