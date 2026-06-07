@@ -419,3 +419,7 @@ def test_tg_features_mediahelp_handlers_path_passes_strict_modularity_gate() -> 
 
 def test_forward_bridge_endpoints_path_passes_strict_modularity_gate() -> None:
     assert check_modularity.main(["--paths", "forward_bridge/endpoints.py"]) == 0
+
+
+def test_forward_bridge_mh_api_path_passes_strict_modularity_gate() -> None:
+    assert check_modularity.main(["--paths", "forward_bridge/mh_api.py"]) == 0
