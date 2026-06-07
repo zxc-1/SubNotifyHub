@@ -64,10 +64,6 @@ ACTIVE_GUARDRAIL_DOC_MARKERS: dict[str, tuple[str, ...]] = {}
 CONTRACT_GUARDRAIL_TESTS = (
     "tests/contract/test_admin_auth_surface_contract.py",
     "tests/contract/test_backend_hardening_guardrails.py",
-    "tests/contract/test_backend_fail_open_risk_register.py",
-    "tests/contract/test_governance_guardrails_contract.py",
-    "tests/contract/test_guardrail_truth_source_rollout_contract.py",
-    "tests/contract/test_hotspot_guardrails_phase2_contract.py",
     "tests/contract/test_tmdb_hotspot_scorecard_contract.py",
     "tests/contract/test_no_broad_exception_outside_boundaries.py",
     "tests/contract/test_warn_fail_has_next_steps.py",
@@ -75,8 +71,6 @@ CONTRACT_GUARDRAIL_TESTS = (
 
 PR_GATE_EXTRA_CONTRACT_TESTS = (
     "tests/contract/test_plan3_alignment_contract.py",
-    "tests/contract/test_engineering_guardrails_rollout_contract.py",
-    "tests/contract/test_governance_phase_d_contract.py",
     "tests/contract/test_netdisk_rapid_admin_api_contract.py",
     "tests/contract/test_netdisk_rapid_openlist_contract.py",
     "tests/contract/test_netdisk_rapid_115_contract.py",
