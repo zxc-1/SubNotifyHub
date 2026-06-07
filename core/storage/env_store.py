@@ -44,88 +44,101 @@ def env_local_path() -> Path:
     return env_path()
 
 
+def _apply_env_removals(cur: Dict[str, str], remove: Iterable[str] | None) -> None:
+    for key in remove or []:
+        normalized = str(key or "").strip()
+        if normalized:
+            cur.pop(normalized, None)
+
+
+def _apply_env_changes(cur: Dict[str, str], changes: Dict[str, Optional[str]]) -> None:
+    for key, value in (changes or {}).items():
+        normalized = str(key or "").strip()
+        if not normalized:
+            continue
+        if value is None:
+            cur.pop(normalized, None)
+        else:
+            cur[normalized] = str(value)
+
+
+def _verify_env_removals(chk: Dict[str, str], remove: Iterable[str] | None) -> None:
+    for key in remove or []:
+        normalized = str(key or "").strip()
+        if normalized and normalized in chk:
+            raise ConfigurationError("env verify failed: remove")
+
+
+def _verify_env_changes(chk: Dict[str, str], changes: Dict[str, Optional[str]]) -> None:
+    for key, value in (changes or {}).items():
+        normalized = str(key or "").strip()
+        if not normalized:
+            continue
+        if value is None and normalized in chk:
+            raise ConfigurationError("env verify failed: delete")
+        if value is not None and str(chk.get(normalized) or "") != str(value):
+            raise ConfigurationError("env verify failed: set")
+
+
+def _verify_env_update(path: Path, changes: Dict[str, Optional[str]], remove: Iterable[str] | None) -> None:
+    from core.storage.fs import load_env_file
+
+    chk = load_env_file(path)
+    _verify_env_removals(chk, remove)
+    _verify_env_changes(chk, changes)
+
+
+def _warn_env_update_failed(path: Path, exc: Exception) -> None:
+    biz.warn(
+        "⚠️ 环境变量更新失败（已回滚）：文件写入或验证失败。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
+        文件=str(path),
+        原因=type(exc).__name__,
+        exc=exc,
+    )
+
+
+def _rollback_env_file(path: Path, old: Dict[str, str] | None) -> None:
+    if old is None:
+        return
+    from core.storage.fs import dump_env_file
+
+    try:
+        dump_env_file(path, old)
+    except (OSError, PermissionError) as rollback_err:
+        biz.warn(
+            "⚠️ 环境变量回滚失败：无法恢复原始内容。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
+            文件=str(path),
+            原因=type(rollback_err).__name__,
+        )
+
+
 def update_env_file(
     changes: Dict[str, Optional[str]],
     *,
     remove: Iterable[str] | None = None,
     verify: bool = True,
 ) -> bool:
-    """Update /data/.env atomically-ish.
-
-    - Serializes load->modify->dump under a lock.
-    - Optionally verifies by reloading.
-    - Best-effort; returns success bool.
-    """
+    """Update /data/.env atomically-ish."""
     from core.storage.fs import dump_env_file, load_env_file
 
-    p = env_path()
-    # NOTE: Path.with_suffix() behaves poorly for dotfiles like ".env" where
-    # suffix == "" and would produce a generic ".lock" in the directory.
-    # Use an explicit filename to avoid collisions.
-    lock_p = p.parent / (p.name + ".lock")
-    remove = list(remove or [])
+    path = env_path()
+    lock_path = path.parent / (path.name + ".lock")
+    remove_items = list(remove or [])
 
-    with _file_lock(lock_p):
+    with _file_lock(lock_path):
         old: Dict[str, str] | None = None
         try:
-            cur = load_env_file(p)
+            cur = load_env_file(path)
             old = dict(cur)
-
-            # Apply removals first
-            for k in remove:
-                kk = str(k or "").strip()
-                if kk:
-                    cur.pop(kk, None)
-
-            for k, v in (changes or {}).items():
-                kk = str(k or "").strip()
-                if not kk:
-                    continue
-                if v is None:
-                    cur.pop(kk, None)
-                else:
-                    cur[kk] = str(v)
-
-            dump_env_file(p, cur)
-
+            _apply_env_removals(cur, remove_items)
+            _apply_env_changes(cur, changes)
+            dump_env_file(path, cur)
             if verify:
-                chk = load_env_file(p)
-                # Verify removals
-                for k in remove:
-                    kk = str(k or "").strip()
-                    if kk and kk in chk:
-                        raise ConfigurationError("env verify failed: remove")
-                # Verify changes
-                for k, v in (changes or {}).items():
-                    kk = str(k or "").strip()
-                    if not kk:
-                        continue
-                    if v is None:
-                        if kk in chk:
-                            raise ConfigurationError("env verify failed: delete")
-                    else:
-                        if str(chk.get(kk) or "") != str(v):
-                            raise ConfigurationError("env verify failed: set")
-
+                _verify_env_update(path, changes, remove_items)
             return True
         except (OSError, PermissionError, RuntimeError) as e:
-            # Rollback must happen while still holding the lock, otherwise we can clobber
-            # another process's successful update.
-            biz.warn(
-                "⚠️ 环境变量更新失败（已回滚）：文件写入或验证失败。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
-                文件=str(p),
-                原因=type(e).__name__,
-                exc=e,
-            )
-            if old is not None:
-                try:
-                    dump_env_file(p, old)
-                except (OSError, PermissionError) as rollback_err:
-                    biz.warn(
-                        "⚠️ 环境变量回滚失败：无法恢复原始内容。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
-                        文件=str(p),
-                        原因=type(rollback_err).__name__,
-                    )
+            _warn_env_update_failed(path, e)
+            _rollback_env_file(path, old)
             return False
 
 

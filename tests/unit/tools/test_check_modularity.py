@@ -239,3 +239,7 @@ def test_core_env_dump_paths_pass_strict_modularity_gate() -> None:
 
 def test_core_plugins_loader_path_passes_strict_modularity_gate() -> None:
     assert check_modularity.main(["--paths", "core/plugins/loader.py"]) == 0
+
+
+def test_core_storage_env_store_path_passes_strict_modularity_gate() -> None:
+    assert check_modularity.main(["--paths", "core/storage/env_store.py"]) == 0
