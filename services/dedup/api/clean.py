@@ -17,7 +17,7 @@ from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import JSONResponse
 
 from ._schemas import CleanResponse, ExportDuplicatesResponse
-from .base import _error_response, _success_response, get_admin_user, log_fetch, logger
+from .base import _error_response, _json_object_or_error, _success_response, get_admin_user, log_fetch, logger
 
 router = APIRouter(tags=["clean"])
 
@@ -66,7 +66,7 @@ def _is_all_skipped(result: Any) -> bool:
 @router.post("/clean/preview", response_class=JSONResponse, response_model=CleanResponse)
 async def clean_preview(request: Request, user: str = Depends(get_admin_user)) -> Dict[str, Any] | JSONResponse:
     """Compatibility alias for the UI: preview clean operation."""
-    body = await request.json()
+    body = await _json_object_or_error(request)
     body["dry_run"] = True
     # Reuse the main handler by synthesizing a new request-like object.
     # FastAPI Request is immutable, so just inline the core logic here.
@@ -88,7 +88,7 @@ async def clean_preview(request: Request, user: str = Depends(get_admin_user)) -
 @router.post("/clean/execute", response_class=JSONResponse, response_model=CleanResponse)
 async def clean_execute(request: Request, user: str = Depends(get_admin_user)) -> Dict[str, Any] | JSONResponse:
     """Compatibility alias for the UI: execute clean operation."""
-    body = await request.json()
+    body = await _json_object_or_error(request)
     body["dry_run"] = False
     file_ids = body.get("file_ids", [])
     action = body.get("action", "move")
@@ -118,7 +118,7 @@ async def clean_files(
     """Execute clean operation on selected files."""
     log_fetch(logger, "执行清理操作")
 
-    body = await request.json()
+    body = await _json_object_or_error(request)
     file_ids = body.get("file_ids", [])
     action = body.get("action", "move")
     target_dir = body.get("target_dir")

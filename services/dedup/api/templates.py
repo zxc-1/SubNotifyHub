@@ -23,7 +23,7 @@ from ._schemas import (
     GetTemplatesResponse,
     SetActiveTemplateResponse,
 )
-from .base import _error_response, _success_response, get_admin_user, log_fetch, logger
+from .base import _error_response, _json_object_or_error, _success_response, get_admin_user, log_fetch, logger
 
 router = APIRouter(tags=["templates"])
 
@@ -100,7 +100,7 @@ async def create_template(
     """Create a custom template."""
     log_fetch(logger, "创建自定义模板")
 
-    body = await request.json()
+    body = await _json_object_or_error(request)
 
     from services.dedup import AdultScoringWeights, NormalScoringWeights, RuleTemplate, get_template_store
 
@@ -181,7 +181,7 @@ async def set_active_template(
     """Set active template."""
     log_fetch(logger, "设置当前模板")
 
-    body = await request.json()
+    body = await _json_object_or_error(request)
     name = body.get("name")
 
     if not name:

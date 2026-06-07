@@ -42,7 +42,15 @@ def _error_response(code: str, message: str) -> Dict[str, Any]:
 
 
 async def _json_object_or_error(request: Request) -> Dict[str, Any]:
-    body = await request.json()
+    """Read a JSON object body for handlers that access ``body.get(...)``.
+
+    FastAPI accepts valid JSON arrays/strings/numbers. Those are not object
+    payloads for these endpoints and must not fall through to AttributeError.
+    """
+    try:
+        body = await request.json()
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail="INVALID_JSON") from exc
     if not isinstance(body, dict):
         raise HTTPException(status_code=400, detail="JSON_OBJECT_REQUIRED")
     return body

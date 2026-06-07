@@ -20,7 +20,7 @@ from ._schemas import (
     GetDedupConfigResponse,
     UpdateDedupConfigResponse,
 )
-from .base import _success_response, get_admin_user, log_fetch, logger
+from .base import _json_object_or_error, _success_response, get_admin_user, log_fetch, logger
 
 router = APIRouter(tags=["config"])
 
@@ -148,7 +148,7 @@ async def update_config(
     """Update dedup configuration."""
     log_fetch(logger, "更新媒体管理配置")
 
-    body = await request.json()
+    body = await _json_object_or_error(request)
 
     from services.dedup import (
         AdultScoringWeights,

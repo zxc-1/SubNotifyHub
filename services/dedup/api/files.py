@@ -24,7 +24,7 @@ from ._schemas import (
     GetFileThumbnailResponse,
     SetFileRecommendedResponse,
 )
-from .base import _error_response, _success_response, get_admin_user, log_fetch, logger
+from .base import _error_response, _json_object_or_error, _success_response, get_admin_user, log_fetch, logger
 
 router = APIRouter(tags=["files"])
 
@@ -138,7 +138,7 @@ async def clean_single_file(
     """
     log_fetch(logger, f"清理单个文件 - file_id={file_id}")
 
-    body = await request.json()
+    body = await _json_object_or_error(request)
     action = body.get("action", "move")
     target_dir = body.get("target_dir")
     task_id = body.get("task_id")
@@ -204,7 +204,7 @@ async def add_files_to_whitelist_batch(
     """
     log_fetch(logger, "批量将文件加入白名单")
 
-    body = await request.json()
+    body = await _json_object_or_error(request)
     file_ids = body.get("file_ids") or []
     task_id = body.get("task_id")
 
