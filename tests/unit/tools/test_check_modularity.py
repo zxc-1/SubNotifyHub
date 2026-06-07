@@ -279,3 +279,7 @@ def test_web_access_policies_path_passes_strict_modularity_gate() -> None:
 
 def test_tg_dispatch_text_enrichment_path_passes_strict_modularity_gate() -> None:
     assert check_modularity.main(["--paths", "tg_bot/app/dispatch_text_enrichment.py"]) == 0
+
+
+def test_notifier_zh_cn_av_template_path_passes_strict_modularity_gate() -> None:
+    assert check_modularity.main(["--paths", "notifier/templates/zh_cn_av.py"]) == 0

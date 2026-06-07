@@ -109,32 +109,20 @@ def _format_av_rating_lines(nfo: Optional[NfoMeta]) -> Tuple[Optional[str], Opti
     return overall, details
 
 
-def render_av_notification(
-    local: LocalMeta,
-    tmdb: Optional[TmdbMeta],
-    mediainfo: Optional[MediaInfo],
-    nfo: Optional[NfoMeta],
-) -> str:
-    """成人 AV 模板渲染。"""
+def _av_display_title(local: LocalMeta, nfo: Optional[NfoMeta]) -> tuple[str, str]:
     code = (nfo.code if nfo and nfo.code else local.code) or ""
     title = (nfo.title if nfo and nfo.title else local.title) or ""
+    title_clean = _strip_leading_code(title, code)
+    shown = (code + (" " + title_clean if title_clean else "")).strip() if code else title.strip()
+    return code, shown
 
-    lines: List[str] = []
 
-    # 头部
+def _append_av_header(lines: List[str], code: str) -> None:
     lines.append(f"🔞 注意车速：番 {code} 已就绪，系好安全带")
     lines.append(LINE)
 
-    # 片名：避免 `番号 + 标题里又带番号` 导致重复
-    title_clean = _strip_leading_code(title, code)
-    if code:
-        shown = (code + (" " + title_clean if title_clean else "")).strip()
-    else:
-        shown = title.strip()
-    lines.append(f"🎬 片名：{shown}")
-    lines.append("")
 
-    # 评分（综合 + 明细）
+def _append_av_ratings(lines: List[str], nfo: Optional[NfoMeta]) -> None:
     overall, details = _format_av_rating_lines(nfo)
     if overall:
         lines.append(overall)
@@ -143,49 +131,54 @@ def render_av_notification(
     if overall or details:
         lines.append("")
 
-    # 演员（女优）
+
+def _append_av_actresses(lines: List[str], local: LocalMeta, nfo: Optional[NfoMeta]) -> None:
     actresses = (nfo.actresses if nfo and nfo.actresses else local.actresses) or []
     actor_str = format_actors(actresses, max_count=3)
     if actor_str:
         lines.append(f"👩‍🎤 演员：{actor_str}")
 
-    # 片商 / 地区
+
+def _append_av_studio(lines: List[str], nfo: Optional[NfoMeta]) -> None:
     studio = getattr(nfo, "studio", None)
     country = getattr(nfo, "country", None)
-    if studio or country:
-        if studio and country:
-            lines.append(f"🏢 片商：{studio} · {country}")
-        elif studio:
-            lines.append(f"🏢 片商：{studio}")
-        else:
-            lines.append(f"🏢 片商：{country}")
+    if studio and country:
+        lines.append(f"🏢 片商：{studio} · {country}")
+    elif studio:
+        lines.append(f"🏢 片商：{studio}")
+    elif country:
+        lines.append(f"🏢 片商：{country}")
 
-    # 发行日
-    premiere: Optional[str] = None
+
+def _av_premiere(local: LocalMeta, nfo: Optional[NfoMeta]) -> Optional[str]:
     if getattr(nfo, "release_date", None):
-        premiere = nfo.release_date.strftime("%Y-%m-%d")  # type: ignore[attr-defined]
-    elif getattr(local, "premiere_date", None):
-        premiere = local.premiere_date.strftime("%Y-%m-%d")
-    elif local.year:
-        premiere = str(local.year)
+        return nfo.release_date.strftime("%Y-%m-%d")  # type: ignore[attr-defined]
+    if getattr(local, "premiere_date", None):
+        return local.premiere_date.strftime("%Y-%m-%d")
+    if local.year:
+        return str(local.year)
+    return None
+
+
+def _append_av_dates(lines: List[str], local: LocalMeta, nfo: Optional[NfoMeta]) -> None:
+    premiere = _av_premiere(local, nfo)
     if premiere:
         lines.append(f"📅 发行日：{premiere}")
 
-    # 入库时间：优先 NFO，再用 Emby（并转本地时区）
     date_added: Optional[datetime] = getattr(nfo, "date_added", None) or getattr(local, "date_added", None)
     if isinstance(date_added, datetime):
-        dt = date_added
-        if dt.tzinfo is not None:
-            dt = dt.astimezone()
+        dt = date_added.astimezone() if date_added.tzinfo is not None else date_added
         lines.append(f"📥 入库时间：{dt.strftime('%Y-%m-%d %H:%M:%S')}")
 
-    # 标签
+
+def _append_av_tags(lines: List[str], local: LocalMeta, nfo: Optional[NfoMeta]) -> None:
     tags = getattr(nfo, "tags", None) or local.tags or local.genres
     if tags:
         lines.append("🏷️ 标签：" + " / ".join(tags))
         lines.append("")
 
-    # 简介
+
+def _append_av_plot(lines: List[str], local: LocalMeta, nfo: Optional[NfoMeta]) -> None:
     plot = (nfo.plot if nfo and nfo.plot else local.overview) or ""
     plot_short = truncate(plot, max_chars=100)
     if plot_short:
@@ -193,7 +186,8 @@ def render_av_notification(
         lines.append(plot_short)
         lines.append("")
 
-    # 外链：详情 / 预告片
+
+def _append_av_links(lines: List[str], nfo: Optional[NfoMeta]) -> None:
     link_parts: List[str] = []
     website = getattr(nfo, "website", None)
     trailer_url = getattr(nfo, "trailer_url", None)
@@ -204,4 +198,25 @@ def render_av_notification(
     if link_parts:
         lines.append("📎 外链：" + " / ".join(link_parts))
 
+
+def render_av_notification(
+    local: LocalMeta,
+    tmdb: Optional[TmdbMeta],
+    mediainfo: Optional[MediaInfo],
+    nfo: Optional[NfoMeta],
+) -> str:
+    """成人 AV 模板渲染。"""
+    code, shown = _av_display_title(local, nfo)
+    lines: List[str] = []
+
+    _append_av_header(lines, code)
+    lines.append(f"🎬 片名：{shown}")
+    lines.append("")
+    _append_av_ratings(lines, nfo)
+    _append_av_actresses(lines, local, nfo)
+    _append_av_studio(lines, nfo)
+    _append_av_dates(lines, local, nfo)
+    _append_av_tags(lines, local, nfo)
+    _append_av_plot(lines, local, nfo)
+    _append_av_links(lines, nfo)
     return "\n".join(lines)
