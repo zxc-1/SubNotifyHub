@@ -283,3 +283,7 @@ def test_tg_dispatch_text_enrichment_path_passes_strict_modularity_gate() -> Non
 
 def test_notifier_zh_cn_av_template_path_passes_strict_modularity_gate() -> None:
     assert check_modularity.main(["--paths", "notifier/templates/zh_cn_av.py"]) == 0
+
+
+def test_notifier_zh_cn_movie_template_path_passes_strict_modularity_gate() -> None:
+    assert check_modularity.main(["--paths", "notifier/templates/zh_cn_movie.py"]) == 0
