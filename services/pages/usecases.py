@@ -21,6 +21,119 @@ ADMIN_PAGE_RECENT_TIMEOUT_SEC = 1.5
 ADMIN_PAGE_ADMIN_RECORD_TIMEOUT_SEC = 1.0
 
 
+def _recent_limit(limit: int) -> int:
+    return int(max(1, min(int(limit or 10), 50)))
+
+
+def _emby_recent_settings() -> tuple[str, str]:
+    settings = get_settings()
+    base = str(getattr(settings, "EMBY_BASE_URL", "") or "").strip().rstrip("/")
+    api_key = str(getattr(settings, "EMBY_API_KEY", "") or "").strip()
+    return base, api_key
+
+
+def _emby_primary_url(item: dict, cfg: Any) -> str:
+    item_id = str(item.get("Id") or item.get("id") or "").strip()
+    if not item_id:
+        return ""
+
+    media_type = str(item.get("Type") or item.get("type") or "").strip().lower()
+    series_id = str(item.get("SeriesId") or item.get("seriesId") or "").strip()
+    series_tag = str(item.get("SeriesPrimaryImageTag") or "").strip()
+
+    image_tags = item.get("ImageTags") or {}
+    primary_tag = ""
+    if isinstance(image_tags, dict):
+        primary_tag = str(image_tags.get("Primary") or image_tags.get("primary") or "").strip()
+
+    target_id = series_id if (media_type in ("episode", "season", "series") and series_id) else item_id
+    tag = series_tag if (target_id == series_id and series_tag) else primary_tag
+
+    if tag:
+        return f"{cfg.base_url}/Items/{target_id}/Images/Primary?tag={tag}&api_key={cfg.api_key}"
+    return f"{cfg.base_url}/Items/{target_id}/Images/Primary?api_key={cfg.api_key}"
+
+
+def _emby_detail_url(item: dict, cfg: Any) -> str:
+    item_id = str(item.get("Id") or item.get("id") or "").strip()
+    if not item_id:
+        return ""
+    return f"{cfg.base_url}/web/index.html#!/item?id={item_id}"
+
+
+def _emby_display_title(item: dict, *, media_type: str) -> str:
+    name = str(item.get("Name") or item.get("name") or "").strip()
+    series_name = str(item.get("SeriesName") or item.get("seriesName") or "").strip()
+    if media_type == "episode" and series_name and name:
+        return f"{series_name} · {name}"
+    if series_name and not name:
+        return series_name
+    return name
+
+
+def _emby_meta_line(item: dict, *, media_type: str, date_created: str) -> str:
+    season_name = str(item.get("SeasonName") or item.get("seasonName") or "").strip()
+    meta_parts: list[str] = []
+    if media_type in ("episode", "season") and season_name:
+        meta_parts.append(season_name)
+    elif media_type == "series":
+        meta_parts.append("剧集")
+    elif media_type == "movie":
+        meta_parts.append("电影")
+    if date_created:
+        meta_parts.append(date_created.split("T", 1)[0])
+    return " · ".join([p for p in meta_parts if p])
+
+
+def _emby_recent_json_item(item: dict, cfg: Any) -> dict[str, Any]:
+    media_type = str(item.get("Type") or item.get("type") or "").strip().lower()
+    date_created = str(item.get("DateCreated") or "").strip()
+    return {
+        "media_type": media_type,
+        "display_title": _emby_display_title(item, media_type=media_type) or "未知",
+        "display_meta_line": _emby_meta_line(item, media_type=media_type, date_created=date_created),
+        "poster_url": _emby_primary_url(item, cfg),
+        "detail_url": _emby_detail_url(item, cfg),
+        "added_at": date_created,
+        "is_adult": False,
+    }
+
+
+async def _recent_json_from_emby(*, limit: int, logger: Any) -> Dict[str, Any] | None:
+    base, api_key = _emby_recent_settings()
+    if not base or not api_key or EmbyClient is None:
+        return None
+    lim = _recent_limit(limit)
+    cfg = EmbyConfig(base_url=base, api_key=api_key)
+    client = EmbyClient(logger=logger)
+    raw_items = await client.recent_items(cfg, days=3650, limit=lim)
+    items = [_emby_recent_json_item(item, cfg) for item in (raw_items or [])[:lim] if isinstance(item, dict)]
+    return {"ok": True, "source": "emby", "items": items}
+
+
+def _recent_store_from_request(request: Any) -> Any:
+    ctx = getattr(request.app.state, "ctx", None)
+    return getattr(ctx, "recent_store", None) if ctx is not None else getattr(request.app.state, "recent_store", None)
+
+
+async def _recent_json_from_store(
+    *,
+    request: Any,
+    limit: int,
+    logger: Any,
+    trace_id: str,
+) -> Dict[str, Any]:
+    store = _recent_store_from_request(request)
+    if store is None:
+        return {"ok": True, "source": "none", "items": []}
+    try:
+        entries = await store.snapshot()
+    except Exception:
+        best_effort_log(logger, "ui.recent_json.recent_store_snapshot_failed", extra={"trace_id": trace_id}, exc_info=True)
+        entries = []
+    return {"ok": True, "source": "store", "items": entries[: _recent_limit(limit)]}
+
+
 class PagesUsecase:
     """Usecases for rendering admin UI pages and lightweight UI APIs."""
 
@@ -147,106 +260,11 @@ class PagesUsecase:
         trace_id = getattr(getattr(request, "state", None), "trace_id", None) or get_trace_id()
         logger = get_biz_logger_adapter("ui.pages")
 
-        # Prefer emby client if configured
         try:
-            s = get_settings()
-            base = str(getattr(s, "EMBY_BASE_URL", "") or "").strip().rstrip("/")
-            api_key = str(getattr(s, "EMBY_API_KEY", "") or "").strip()
-            if base and api_key and EmbyClient is not None:
-                lim = int(max(1, min(int(limit or 10), 50)))
-                cfg = EmbyConfig(base_url=base, api_key=api_key)
-
-                # NOTE: EmbyClient signature is EmbyClient(logger=...).
-                # The previous code incorrectly used EmbyClient(base_url=..., api_key=...)
-                # and called a non-existent get_recent_items(), causing an exception and
-                # silently falling back to stale recent_store data.
-                client = EmbyClient(logger=logger)
-
-                raw_items = await client.recent_items(cfg, days=3650, limit=lim)
-
-                def _primary_url(item: dict) -> str:
-                    item_id = str(item.get("Id") or item.get("id") or "").strip()
-                    if not item_id:
-                        return ""
-
-                    media_type = str(item.get("Type") or item.get("type") or "").strip().lower()
-                    series_id = str(item.get("SeriesId") or item.get("seriesId") or "").strip()
-                    series_tag = str(item.get("SeriesPrimaryImageTag") or "").strip()
-
-                    image_tags = item.get("ImageTags") or {}
-                    primary_tag = ""
-                    if isinstance(image_tags, dict):
-                        primary_tag = str(image_tags.get("Primary") or image_tags.get("primary") or "").strip()
-
-                    target_id = series_id if (media_type in ("episode", "season", "series") and series_id) else item_id
-                    tag = series_tag if (target_id == series_id and series_tag) else primary_tag
-
-                    if tag:
-                        return f"{cfg.base_url}/Items/{target_id}/Images/Primary?tag={tag}&api_key={cfg.api_key}"
-                    return f"{cfg.base_url}/Items/{target_id}/Images/Primary?api_key={cfg.api_key}"
-
-                def _detail_url(item: dict) -> str:
-                    item_id = str(item.get("Id") or item.get("id") or "").strip()
-                    if not item_id:
-                        return ""
-                    # Emby web UI item page (best-effort, works for most deployments)
-                    return f"{cfg.base_url}/web/index.html#!/item?id={item_id}"
-
-                items: list[dict] = []
-                for it in (raw_items or [])[:lim]:
-                    if not isinstance(it, dict):
-                        continue
-                    name = str(it.get("Name") or it.get("name") or "").strip()
-                    media_type = str(it.get("Type") or it.get("type") or "").strip().lower()
-                    series_name = str(it.get("SeriesName") or it.get("seriesName") or "").strip()
-                    season_name = str(it.get("SeasonName") or it.get("seasonName") or "").strip()
-
-                    display_title = name
-                    if media_type == "episode" and series_name and name:
-                        display_title = f"{series_name} · {name}"
-                    elif series_name and not name:
-                        display_title = series_name
-
-                    meta_parts: list[str] = []
-                    if media_type in ("episode", "season") and season_name:
-                        meta_parts.append(season_name)
-                    elif media_type == "series":
-                        meta_parts.append("剧集")
-                    elif media_type == "movie":
-                        meta_parts.append("电影")
-
-                    dc = str(it.get("DateCreated") or "").strip()
-                    if dc:
-                        meta_parts.append(dc.split("T", 1)[0])
-
-                    items.append(
-                        {
-                            "media_type": media_type,
-                            "display_title": display_title or "未知",
-                            "display_meta_line": " · ".join([p for p in meta_parts if p]),
-                            "poster_url": _primary_url(it),
-                            "detail_url": _detail_url(it),
-                            "added_at": dc,
-                            "is_adult": False,
-                        }
-                    )
-
-                return {"ok": True, "source": "emby", "items": items}
+            emby_result = await _recent_json_from_emby(limit=limit, logger=logger)
+            if emby_result is not None:
+                return emby_result
         except Exception:
             best_effort_log(logger, "ui.recent_json.emby_failed", extra={"trace_id": trace_id}, exc_info=True)
 
-        # Fallback: recent_store
-        ctx = getattr(request.app.state, "ctx", None)
-        store = getattr(ctx, "recent_store", None) if ctx is not None else getattr(request.app.state, "recent_store", None)
-        if store is None:
-            return {"ok": True, "source": "none", "items": []}
-
-        try:
-            entries = await store.snapshot()
-        except Exception:
-            best_effort_log(logger, "ui.recent_json.recent_store_snapshot_failed", extra={"trace_id": trace_id}, exc_info=True)
-            entries = []
-
-        # store entries may be dicts; keep front-end compatible
-        lim = int(max(1, min(int(limit or 10), 50)))
-        return {"ok": True, "source": "store", "items": entries[:lim]}
+        return await _recent_json_from_store(request=request, limit=limit, logger=logger, trace_id=trace_id)
