@@ -41,6 +41,13 @@ def _error_response(code: str, message: str) -> Dict[str, Any]:
     }
 
 
+async def _json_object_or_error(request: Request) -> Dict[str, Any]:
+    body = await request.json()
+    if not isinstance(body, dict):
+        raise HTTPException(status_code=400, detail="JSON_OBJECT_REQUIRED")
+    return body
+
+
 __all__ = [
     "logger",
     "log_fetch",
@@ -48,4 +55,5 @@ __all__ = [
     "get_admin_user",
     "_success_response",
     "_error_response",
+    "_json_object_or_error",
 ]
