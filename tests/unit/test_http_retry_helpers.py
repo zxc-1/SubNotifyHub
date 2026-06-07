@@ -52,3 +52,30 @@ async def test_async_request_with_retry_zero_attempts_still_sends_once() -> None
 
     assert result is response
     assert client.calls == 1
+
+
+class _SequenceClient:
+    def __init__(self, responses: list[_FakeResponse]) -> None:
+        self.responses = list(responses)
+        self.calls = 0
+
+    async def request(self, *_args, **_kwargs) -> _FakeResponse:  # type: ignore[no-untyped-def]
+        self.calls += 1
+        return self.responses.pop(0)
+
+
+@pytest.mark.asyncio
+async def test_async_request_with_retry_default_config_is_resolved_at_call_time(monkeypatch: pytest.MonkeyPatch) -> None:
+    import core.http.retry as retry_mod
+    from settings.retries import RetryConfig
+
+    monkeypatch.setattr(retry_mod, "get_retry_config", lambda _category: RetryConfig.create(1, 0.0, 0.0))
+    first = _FakeResponse(status_code=500, text="temporary")
+    second = _FakeResponse(status_code=200, text="ok")
+    client = _SequenceClient([first, second])
+
+    result = await retry_mod.async_request_with_retry(client, "GET", "https://example.invalid/api")
+
+    assert result is first
+    assert client.calls == 1
+    assert first.closed is False

@@ -102,7 +102,7 @@ async def refresh_sub_cache(force: bool = False) -> None:
             box["task"] = None
 
 
-async def _refresh_sub_cache_impl(force: bool = False) -> None:
+async def _refresh_sub_cache_impl(force: bool = False) -> None:  # noqa: C901  # modularity: ignore
     """Actual refresh implementation under the cache lock."""
     global SUB_CACHE_TIME, SUB_CACHE_LAST_REFRESH_ATTEMPT
 
@@ -243,6 +243,22 @@ async def _refresh_sub_cache_impl(force: bool = False) -> None:
             is_all, seasons_int = _parse_selected_seasons(raw_selected)
             norm_selected = [] if is_all else seasons_int
 
+            uuid = sub_info.get("uuid") or item.get("uuid")
+            name = _extract_sub_name(item, params, sub_info)
+            cron = params.get("cron") or sub_info.get("cron")
+            media_type = _extract_media_type(item, params, sub_info)
+            year = _extract_year(item, params, sub_info)
+            raw_item = item if isinstance(item, dict) else {}
+            sub_record = {
+                "uuid": uuid,
+                "name": name,
+                "cron": cron,
+                "selected_seasons": list(norm_selected or []),
+                "media_type": media_type,
+                "year": year,
+                "raw": raw_item,
+            }
+
             existed = new_cache.get(tmdb_id)
             if existed:
                 is_all_old, seasons_old = _parse_selected_seasons(existed.get("selected_seasons"))
@@ -250,15 +266,27 @@ async def _refresh_sub_cache_impl(force: bool = False) -> None:
                     existed["selected_seasons"] = []
                 else:
                     existed["selected_seasons"] = sorted(set(seasons_old).union(seasons_int))
+
+                uuids = list(existed.get("uuids") or ([existed.get("uuid")] if existed.get("uuid") else []))
+                if uuid and uuid not in uuids:
+                    uuids.append(str(uuid))
+                existed["uuids"] = uuids
+
+                subscriptions = list(existed.get("subscriptions") or [])
+                if not uuid or not any(str(record.get("uuid") or "") == str(uuid) for record in subscriptions if isinstance(record, dict)):
+                    subscriptions.append(sub_record)
+                existed["subscriptions"] = subscriptions
             else:
                 entry = {
-                    "uuid": sub_info.get("uuid") or item.get("uuid"),
-                    "name": _extract_sub_name(item, params, sub_info),
-                    "cron": params.get("cron") or sub_info.get("cron"),
+                    "uuid": uuid,
+                    "name": name,
+                    "cron": cron,
                     "selected_seasons": list(norm_selected or []),
-                    "media_type": _extract_media_type(item, params, sub_info),
-                    "year": _extract_year(item, params, sub_info),
-                    "raw": item if isinstance(item, dict) else {},
+                    "media_type": media_type,
+                    "year": year,
+                    "uuids": [str(uuid)] if uuid else [],
+                    "subscriptions": [sub_record],
+                    "raw": raw_item,
                 }
                 try:
                     new_cache[tmdb_id] = SubCacheEntryModel(**entry).model_dump()

@@ -188,7 +188,8 @@ def _attach_episode_metrics(
     candidate["_year_score"] = round(year_sc, 3)
 
     try:
-        base_sc = float(candidate.get("_fused_score") or candidate.get("score") or 0.0)
+        base_score = candidate.get("_fused_score") if candidate.get("_fused_score") is not None else candidate.get("score")
+        base_sc = float(base_score or 0.0)
     except (ValueError, TypeError):
         base_sc = 0.0
 
@@ -199,7 +200,8 @@ def _attach_episode_metrics(
 
 def _update_fused_score(candidate: Dict[str, Any], total: float) -> None:
     try:
-        prev = float(candidate.get("_fused_score") or candidate.get("score") or 0.0)
+        prev_score = candidate.get("_fused_score") if candidate.get("_fused_score") is not None else candidate.get("score")
+        prev = float(prev_score or 0.0)
     except (ValueError, TypeError):
         prev = 0.0
     if total > prev:

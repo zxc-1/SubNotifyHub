@@ -79,6 +79,37 @@ def _parse_optional_season(routes_module, payload_season: object) -> Optional[in
         return None
 
 
+_USERNAME_KEYS = ("username", "user_name", "mediahelp_username", "login_username", "owner", "owner_name", "created_by")
+_USERNAME_NESTED_KEYS = ("raw", "params", "subscription_info", "user", "owner", "account")
+
+
+def _normalize_username(value: object) -> str:
+    try:
+        return str(value or "").strip().lower()
+    except (ValueError, TypeError):
+        return ""
+
+
+def _iter_subscription_user_values(data: object):
+    if not isinstance(data, dict):
+        return
+    for key in _USERNAME_KEYS:
+        value = data.get(key)
+        if value not in (None, ""):
+            yield value
+    for key in _USERNAME_NESTED_KEYS:
+        nested = data.get(key)
+        if isinstance(nested, dict):
+            yield from _iter_subscription_user_values(nested)
+
+
+def _subscription_matches_username(entry: Dict[str, Any], username: str) -> bool:
+    target = _normalize_username(username)
+    if not target:
+        return False
+    return any(_normalize_username(value) == target for value in _iter_subscription_user_values(entry))
+
+
 async def handle_forward_user_subscribe_list(username: str, refresh: bool = False):
     routes_module = _routes_module()
 
@@ -101,11 +132,14 @@ async def handle_forward_user_subscribe_list(username: str, refresh: bool = Fals
         items = []
         for tmdb_id, entry in routes_module.get_subscriptions_snapshot().items():
             try:
+                if not _subscription_matches_username(entry, username):
+                    continue
                 items.append(
                     {
                         "tmdb_id": tmdb_id,
                         "name": entry.get("name"),
                         "uuid": entry.get("uuid"),
+                        "uuids": entry.get("uuids") or ([entry.get("uuid")] if entry.get("uuid") else []),
                         "cron": entry.get("cron"),
                         "selected_seasons": entry.get("selected_seasons") or [],
                         "full_season": not bool(entry.get("selected_seasons") or []),
