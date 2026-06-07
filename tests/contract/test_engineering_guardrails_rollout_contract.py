@@ -17,9 +17,6 @@ from tools.runtime_policy_targets import iter_integration_targets_for_lane
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 CI_WORKFLOW = PROJECT_ROOT / ".github" / "workflows" / "ci.yml"
 CI_FULL_WORKFLOW = PROJECT_ROOT / ".github" / "workflows" / "ci-full.yml"
-CI_DOC = PROJECT_ROOT / "docs" / "CI_LAYERED_STRATEGY.md"
-GOVERNANCE_LEDGER = PROJECT_ROOT / "docs" / "GOVERNANCE_LEDGER.md"
-EXCEPTION_HANDLING = PROJECT_ROOT / "docs" / "EXCEPTION_HANDLING.md"
 PRE_COMMIT_CONFIG = PROJECT_ROOT / ".pre-commit-config.yaml"
 DEV_VERIFY_SCRIPT = PROJECT_ROOT / "scripts" / "dev_verify.sh"
 RUN_GUARDRAILS = PROJECT_ROOT / "tools" / "run_guardrails.py"
@@ -209,145 +206,6 @@ REQUIRED_GUARDRAIL_SURFACE_PATTERNS = [
     "tests/contract/*",
 ]
 
-ACTIVE_DOC_SECTION_MATRIX = {
-    "docs/CI_LAYERED_STRATEGY.md": [
-        "### 1) PR Gate：`.github/workflows/ci.yml`",
-        CI_CLASSIFICATION_SECTION_HEADING,
-        "## 本地提交护栏",
-        "## 本地热点治理",
-        "### 2) Main Full：`.github/workflows/ci-full.yml`",
-        "### 3) Nightly Regression：`.github/workflows/ci-nightly.yml`",
-    ],
-    "docs/GOVERNANCE_LEDGER.md": [
-        GOVERNANCE_CLASSIFICATION_SECTION_HEADING,
-        "## strict hotspot bundle",
-    ],
-}
-
-CONTROLLED_DOC_FALLBACK_MARKERS = {
-    "docs/CI_LAYERED_STRATEGY.md": [
-        "### Layering truth source",
-        CI_BASELINE_TRUTH_SOURCE_LINE,
-        CI_CONTRACT_GUARDRAIL_LINE,
-        CI_GUARDRAIL_VOCAB_LINE,
-        CI_ACCUMULATED_VALIDATION_LINE,
-        CI_SURFACE_DETECT_LINE,
-        "`check_layering.py is the only active merge gate.`",
-        "`check_layering_imports.py stays offline until its rules match the live gate.`",
-    ],
-    "docs/GOVERNANCE_LEDGER.md": [
-        "- 但“当前已生效门禁”仍以本台账和仓库现行 CI / pre-commit / contract 配置为准，不能把 rollout 目标态当成现状。",
-        GOVERNANCE_ACTIVE_MERGE_GATE_LINE,
-        GOVERNANCE_MACHINE_TRUTH_SOURCE_LINE,
-        GOVERNANCE_BASELINE_TRUTH_SOURCE_LINE,
-        GOVERNANCE_CONTRACT_STEP_LINE,
-        GOVERNANCE_GUARDRAIL_VOCAB_LINE,
-        GOVERNANCE_ACCUMULATED_VALIDATION_LINE,
-        GOVERNANCE_FAST_GUARDRAIL_CHAIN_LINE,
-    ],
-}
-
-GENERIC_FALSE_POSITIVE_CASES = [
-    pytest.param(
-        "docs/CI_LAYERED_STRATEGY.md",
-        CI_BACKGROUND_TEXT,
-        CI_BACKGROUND_TEXT + "这里是现行流程的历史说明，只是提到 truth source，不代表受控条款。\n",
-        id="ci-strategy-generic-terms-do-not-upgrade",
-    ),
-    pytest.param(
-        "docs/GOVERNANCE_LEDGER.md",
-        GOVERNANCE_BACKGROUND_TEXT,
-        GOVERNANCE_BACKGROUND_TEXT + "这里补一段当前已生效门禁和 guardrail truth source 的历史背景，不是现行事实条目。\n",
-        id="governance-ledger-generic-terms-do-not-upgrade",
-    ),
-]
-
-CONTROLLED_DOC_PATCH_CASES = [
-    pytest.param(
-        "docs/CI_LAYERED_STRATEGY.md",
-        CI_BACKGROUND_TEXT,
-        CI_BACKGROUND_TEXT + "### 1) PR Gate：`.github/workflows/ci.yml`\n",
-        id="ci-strategy-controlled-heading-upgrades",
-    ),
-    pytest.param(
-        "docs/CI_LAYERED_STRATEGY.md",
-        CI_BACKGROUND_TEXT,
-        CI_BACKGROUND_TEXT + CI_CLASSIFICATION_SECTION_HEADING + "\n",
-        id="ci-strategy-classification-heading-upgrades",
-    ),
-    pytest.param(
-        "docs/CI_LAYERED_STRATEGY.md",
-        CI_BACKGROUND_TEXT,
-        CI_BACKGROUND_TEXT + CI_BASELINE_TRUTH_SOURCE_LINE + "\n",
-        id="ci-strategy-live-truth-source-line-upgrades",
-    ),
-    pytest.param(
-        "docs/CI_LAYERED_STRATEGY.md",
-        CI_BACKGROUND_TEXT,
-        CI_BACKGROUND_TEXT + CI_CONTRACT_GUARDRAIL_LINE + "\n",
-        id="ci-strategy-contract-step-line-upgrades",
-    ),
-    pytest.param(
-        "docs/CI_LAYERED_STRATEGY.md",
-        CI_BACKGROUND_TEXT,
-        CI_BACKGROUND_TEXT + "`check_layering.py is the only active merge gate.`\n",
-        id="ci-strategy-controlled-fallback-upgrades",
-    ),
-    pytest.param(
-        "docs/GOVERNANCE_LEDGER.md",
-        GOVERNANCE_BACKGROUND_TEXT,
-        GOVERNANCE_BACKGROUND_TEXT + GOVERNANCE_CLASSIFICATION_SECTION_HEADING + "\n",
-        id="governance-ledger-classification-heading-upgrades",
-    ),
-    pytest.param(
-        "docs/GOVERNANCE_LEDGER.md",
-        GOVERNANCE_BACKGROUND_TEXT,
-        GOVERNANCE_BACKGROUND_TEXT + "## strict hotspot bundle\n",
-        id="governance-ledger-controlled-heading-upgrades",
-    ),
-    pytest.param(
-        "docs/GOVERNANCE_LEDGER.md",
-        GOVERNANCE_BACKGROUND_TEXT,
-        GOVERNANCE_BACKGROUND_TEXT + GOVERNANCE_ACTIVE_MERGE_GATE_LINE + "\n",
-        id="governance-ledger-live-fact-line-upgrades",
-    ),
-    pytest.param(
-        "docs/GOVERNANCE_LEDGER.md",
-        GOVERNANCE_BACKGROUND_TEXT,
-        GOVERNANCE_BACKGROUND_TEXT + GOVERNANCE_GUARDRAIL_VOCAB_LINE + "\n",
-        id="governance-ledger-vocabulary-line-upgrades",
-    ),
-    pytest.param(
-        "docs/GOVERNANCE_LEDGER.md",
-        GOVERNANCE_BACKGROUND_TEXT,
-        GOVERNANCE_BACKGROUND_TEXT + GOVERNANCE_MACHINE_TRUTH_SOURCE_LINE + "\n",
-        id="governance-ledger-machine-truth-source-line-upgrades",
-    ),
-    pytest.param(
-        "docs/GOVERNANCE_LEDGER.md",
-        GOVERNANCE_BACKGROUND_TEXT,
-        GOVERNANCE_BACKGROUND_TEXT + GOVERNANCE_ACCUMULATED_VALIDATION_LINE + "\n",
-        id="governance-ledger-accumulated-validation-line-upgrades",
-    ),
-    pytest.param(
-        "docs/GOVERNANCE_LEDGER.md",
-        GOVERNANCE_BACKGROUND_TEXT,
-        GOVERNANCE_BACKGROUND_TEXT + GOVERNANCE_BASELINE_TRUTH_SOURCE_LINE + "\n",
-        id="governance-ledger-controlled-fallback-upgrades",
-    ),
-    pytest.param(
-        "docs/CI_LAYERED_STRATEGY.md",
-        CI_BACKGROUND_TEXT + CI_CONTRACT_GUARDRAIL_LINE + "\n",
-        CI_BACKGROUND_TEXT,
-        id="ci-strategy-delete-controlled-line-upgrades",
-    ),
-    pytest.param(
-        "docs/GOVERNANCE_LEDGER.md",
-        GOVERNANCE_BACKGROUND_TEXT + GOVERNANCE_MACHINE_TRUTH_SOURCE_LINE + "\n",
-        GOVERNANCE_BACKGROUND_TEXT + "这里补一条普通备注，不属于受控条款。\n",
-        id="governance-ledger-replace-controlled-line-upgrades",
-    ),
-]
 
 MAPFILE_COMPAT_SHIM = """
 mapfile() {
@@ -370,19 +228,6 @@ def _read(path: Path) -> str:
     return path.read_text(encoding="utf-8")
 
 
-def _read_active_doc(doc_path: str) -> str:
-    return _read(PROJECT_ROOT / doc_path)
-
-
-def _bash_block_lines_after(doc_path: Path, anchor_line: str) -> list[str]:
-    content = _read(doc_path)
-    anchor_index = content.index(anchor_line)
-    block_start = content.index("```bash", anchor_index)
-    block_end = content.index("```", block_start + len("```bash"))
-    block = content[block_start + len("```bash") : block_end]
-    return [line for line in block.strip().splitlines()]
-
-
 def _local_repo_hooks() -> dict[str, dict[str, Any]]:
     config = _load_yaml(PRE_COMMIT_CONFIG)
     for repo in config["repos"]:
@@ -393,17 +238,6 @@ def _local_repo_hooks() -> dict[str, dict[str, Any]]:
 
 def _strict_hotspot_ci_step() -> dict[str, Any]:
     return _named_step(_job(_load_yaml(CI_WORKFLOW), "lint"), "Modularity guardrail (strict hotspots)")
-
-
-def _doc_bound_controlled_markers() -> dict[str, list[str]]:
-    doc_paths = dict.fromkeys([*ACTIVE_DOC_SECTION_MATRIX, *CONTROLLED_DOC_FALLBACK_MARKERS])
-    return {
-        doc_path: [
-            *ACTIVE_DOC_SECTION_MATRIX.get(doc_path, []),
-            *CONTROLLED_DOC_FALLBACK_MARKERS.get(doc_path, []),
-        ]
-        for doc_path in doc_paths
-    }
 
 
 def _load_yaml(path: Path) -> dict[str, Any]:
@@ -594,14 +428,6 @@ def _run_detect_step_for_changed_files(
             outputs[key] = value
 
     return result, outputs
-
-
-def _run_detect_step_for_doc_patch(
-    doc_path: str,
-    base_text: str,
-    head_text: str,
-) -> tuple[subprocess.CompletedProcess[str], dict[str, str]]:
-    return _run_detect_step_for_changed_files({doc_path: (base_text, head_text)})
 
 
 def _run_ci_full_detect_step_for_changed_files(
@@ -1051,34 +877,6 @@ GUARDRAIL_SURFACE_EXECUTION_CASES = [
         },
         id="contract-surface",
     ),
-    pytest.param(
-        {
-            "docs/CI_LAYERED_STRATEGY.md": (
-                CI_BACKGROUND_TEXT,
-                CI_BACKGROUND_TEXT + CI_CLASSIFICATION_SECTION_HEADING + "\n",
-            )
-        },
-        {
-            "docs_only": "false",
-            "guardrail_truth_sources": "true",
-            "active_guardrail_docs_surface": "true",
-        },
-        id="active-docs-surface",
-    ),
-    pytest.param(
-        {
-            "docs/GOVERNANCE_LEDGER.md": (
-                GOVERNANCE_BACKGROUND_TEXT,
-                GOVERNANCE_BACKGROUND_TEXT + GOVERNANCE_CLASSIFICATION_SECTION_HEADING + "\n",
-            )
-        },
-        {
-            "docs_only": "false",
-            "guardrail_truth_sources": "true",
-            "active_guardrail_docs_surface": "true",
-        },
-        id="governance-ledger-active-docs-surface",
-    ),
 ]
 
 
@@ -1086,85 +884,6 @@ def test_pr_gate_does_not_skip_active_guardrail_docs_at_trigger_level() -> None:
     workflow = _load_yaml(CI_WORKFLOW)
     pull_request = _workflow_on(workflow)["pull_request"]
     assert "paths-ignore" not in pull_request
-
-
-def test_engineering_docs_publish_the_current_guardrail_vocabulary() -> None:
-    for doc_path in (CI_DOC, GOVERNANCE_LEDGER):
-        content = _read(doc_path)
-        missing = [term for term in REQUIRED_GUARDRAIL_VOCABULARY if term not in content]
-        assert not missing, (doc_path.name, missing)
-
-
-def test_engineering_docs_publish_accumulated_truth_source_surface_rule() -> None:
-    for doc_path in (CI_DOC, GOVERNANCE_LEDGER):
-        content = _read(doc_path)
-        assert "触碰到的 truth-source surface 累积最低必跑验证" in content, doc_path.name
-        assert "不是主标签裁决" in content or "不是先挑一个主标签拍板" in content, doc_path.name
-
-
-def test_docs_publish_git_and_local_env_fallback_rules() -> None:
-    combined = "\n".join(_read(doc_path) for doc_path in (CI_DOC, GOVERNANCE_LEDGER, EXCEPTION_HANDLING))
-    missing = [marker for marker in REQUIRED_FALLBACK_MARKERS if marker not in combined]
-    assert not missing, missing
-
-
-def test_ci_strategy_uses_repo_local_pre_commit_examples_and_paths_fallback() -> None:
-    content = _read(CI_DOC)
-    assert CI_REPO_LOCAL_PRECOMMIT_ENTRY_LINE in content
-    assert CI_LOCAL_ENV_FALLBACK_LINE in content
-    assert CI_GIT_BASELINE_PATHS_FALLBACK_LINE in content
-    assert (
-        _bash_block_lines_after(
-            CI_DOC,
-            CI_PRECOMMIT_BOOTSTRAP_INTRO_LINE,
-        )
-        == CI_PRECOMMIT_BOOTSTRAP_COMMANDS
-    )
-    assert "\npre-commit install\n" not in content
-    assert "\npre-commit run --all-files\n" not in content
-    assert "PYTHONPATH=. python -m tools.check_layering" not in content
-    assert "PYTHONPATH=. python -m tools.check_modularity" not in content
-    assert "PYTHONPATH=. python -m tools.scan_swallowed_exceptions" not in content
-
-
-def test_governance_ledger_publishes_active_gate_fallback_smoke_boundary() -> None:
-    content = _read(GOVERNANCE_LEDGER)
-    assert GOVERNANCE_ACTIVE_GATE_FALLBACK_BOUNDARY_LINE in content
-    assert GOVERNANCE_WORKFLOW_PRECOMMIT_SMOKE_LINE in content
-    assert GOVERNANCE_SCAN_CHANGED_ONLY_LINE in content
-    assert GOVERNANCE_SCAN_EXPLICIT_PATHS_LINE in content
-    assert GOVERNANCE_WORKFLOW_PRECOMMIT_SMOKE_LINE == GOVERNANCE_SMOKE_EXPECTED_LINE
-    assert GOVERNANCE_SCAN_CHANGED_ONLY_LINE == GOVERNANCE_SCAN_CHANGED_ONLY_EXPECTED_LINE
-    assert GOVERNANCE_SCAN_EXPLICIT_PATHS_LINE == GOVERNANCE_SCAN_EXPLICIT_PATHS_EXPECTED_LINE
-
-
-def test_governance_ledger_publishes_strict_hotspot_repo_local_command() -> None:
-    content = _read(GOVERNANCE_LEDGER)
-    assert GOVERNANCE_STRICT_HOTSPOT_COMMAND_LINE in content
-    assert GOVERNANCE_STRICT_HOTSPOT_COMMAND_LINE == GOVERNANCE_STRICT_HOTSPOT_EXPECTED_LINE
-
-
-def test_exception_handling_publishes_repo_local_env_failure_boundary() -> None:
-    content = _read(EXCEPTION_HANDLING)
-    assert EXCEPTION_LOCAL_ENV_SECTION_HEADING in content
-    assert EXCEPTION_VENV_MISSING_LINE in content
-    assert EXCEPTION_PYTHON_M_FALLBACK_LINE in content
-    assert EXCEPTION_FALLBACK_BOUNDARY_LINE in content
-    assert _bash_block_lines_after(
-        EXCEPTION_HANDLING,
-        EXCEPTION_SCAN_TOOLING_INTRO_LINE,
-    ) == [SCAN_SWALLOWED_EXCEPTIONS_BASE_COMMAND]
-    assert _bash_block_lines_after(
-        EXCEPTION_HANDLING,
-        EXCEPTION_SCAN_CHANGED_ONLY_INTRO_LINE,
-    ) == [SCAN_SWALLOWED_EXCEPTIONS_CHANGED_ONLY_COMMAND]
-    assert (
-        _bash_block_lines_after(
-            EXCEPTION_HANDLING,
-            EXCEPTION_SCAN_GIT_BASELINE_INTRO_LINE,
-        )
-        == EXCEPTION_SCAN_PATHS_BLOCK_LINES
-    )
 
 
 def test_repo_local_hook_entries_match_task4_contract_truth_source() -> None:
@@ -1183,16 +902,3 @@ def test_strict_hotspot_registry_is_shared_by_ci_and_pre_commit() -> None:
     assert strict_hook["entry"] == "env PYTHONPATH=. .venv/bin/python -m tools.guardrail_targets pre-commit-check-modularity"
     assert "files" not in strict_hook
     assert "args" not in strict_hook
-
-
-def test_ci_strategy_publishes_main_full_suite_routing_contract() -> None:
-    content = _read(CI_DOC)
-    assert MAIN_FULL_NOT_A_MERGE_GATE_LINE in content
-    assert MAIN_FULL_SUITE_ROUTING_LINE in content
-    assert MAIN_FULL_ROOT_LEVEL_TESTS_LINE in content
-    assert MAIN_FULL_TEST_SUPPORT_LINE in content
-
-
-def test_governance_ledger_does_not_publish_legacy_python_or_ci_files_rule() -> None:
-    content = _read(GOVERNANCE_LEDGER)
-    assert GOVERNANCE_LEGACY_PYTHON_OR_CI_FILES_RULE_LINE not in content

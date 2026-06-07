@@ -1,6 +1,5 @@
 """Contract: human-readable-logs, Property 3: BIZ_DETAIL control.
 
-Validates: design.md Property 3
 - When BIZ_DETAIL is unset/empty: biz.detail() and adapter.detail() emit nothing.
 - When BIZ_DETAIL=1: they emit output.
 """

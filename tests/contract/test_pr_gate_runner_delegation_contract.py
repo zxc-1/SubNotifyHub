@@ -153,9 +153,9 @@ def test_ci_detect_step_uses_guardrail_targets_classify_changes_cli() -> None:
 def test_ci_detect_step_finishes_single_truth_source_cutover() -> None:
     result, outputs = _run_detect_step_for_changed_files(
         {
-            "docs/CI_LAYERED_STRATEGY.md": (
-                "旧文档\n",
-                "旧文档\n## 当前工程门禁分类词表与累积验证\n",
+            "README.md": (
+                "old\n",
+                "new\n",
             ),
         }
     )

@@ -67,6 +67,7 @@ CONTRACT_GUARDRAIL_TESTS = (
     "tests/contract/test_tmdb_hotspot_scorecard_contract.py",
     "tests/contract/test_no_broad_exception_outside_boundaries.py",
     "tests/contract/test_warn_fail_has_next_steps.py",
+    "tests/contract/test_test_sources_self_contained_contract.py",
 )
 
 PR_GATE_EXTRA_CONTRACT_TESTS = (

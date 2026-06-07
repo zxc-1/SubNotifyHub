@@ -45,6 +45,7 @@ def test_guardrail_manifest_is_importable_and_lists_contract_bundle() -> None:
     assert "tests/contract/test_tmdb_hotspot_scorecard_contract.py" in targets
     assert "tests/contract/test_no_broad_exception_outside_boundaries.py" in targets
     assert "tests/contract/test_warn_fail_has_next_steps.py" in targets
+    assert "tests/contract/test_test_sources_self_contained_contract.py" in targets
 
 
 def test_guardrail_manifest_contract_bundle_only_lists_existing_files() -> None:

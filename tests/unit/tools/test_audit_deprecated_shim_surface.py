@@ -38,7 +38,7 @@ def test_scan_python_imports_detects_static_and_dynamic_imports(tmp_path: Path) 
 
 def test_scan_text_references_keeps_docs_and_string_literals(tmp_path: Path) -> None:
     root = tmp_path / "repo"
-    doc_file = root / "docs" / "guide.md"
+    doc_file = root / "notes" / "guide.md"
     doc_file.parent.mkdir(parents=True)
     doc_file.write_text(
         "请将 notifier.config 迁移到 settings.runtime\n",
@@ -74,7 +74,7 @@ def test_classify_path_uses_repo_zones(tmp_path: Path, monkeypatch) -> None:
     assert classify_path(root / "tests" / "a.py") == "tests"
     assert classify_path(root / "tools" / "a.py") == "tools"
     assert classify_path(root / "scripts" / "a.py") == "scripts"
-    assert classify_path(root / "docs" / "a.md") == "docs"
+    assert classify_path(root / "notes" / "a.md") == "docs"
     assert classify_path(root / "app" / "a.py") == "runtime"
 
 
@@ -83,7 +83,7 @@ def test_render_human_report_contains_summary_sections(tmp_path: Path, monkeypat
     runtime_file = root / "app" / "consumer.py"
     runtime_file.parent.mkdir(parents=True)
     runtime_file.write_text("from core.bizlogger_adapter import get_biz_logger_adapter\n", encoding="utf-8")
-    doc_file = root / "docs" / "guide.md"
+    doc_file = root / "notes" / "guide.md"
     doc_file.parent.mkdir(parents=True, exist_ok=True)
     doc_file.write_text("迁移 core.bizlogger_adapter 到 core.logging\n", encoding="utf-8")
 
