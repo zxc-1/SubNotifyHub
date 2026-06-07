@@ -343,3 +343,7 @@ def test_integrations_tmdb_external_id_recall_path_passes_strict_modularity_gate
 
 def test_integrations_tmdb_guess_path_passes_strict_modularity_gate() -> None:
     assert check_modularity.main(["--paths", "integrations/tmdb_match/tmdb_guess.py"]) == 0
+
+
+def test_services_pages_dashboard_providers_emby_path_passes_strict_modularity_gate() -> None:
+    assert check_modularity.main(["--paths", "services/pages/dashboard/providers_emby.py"]) == 0
