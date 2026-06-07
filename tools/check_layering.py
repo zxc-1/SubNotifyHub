@@ -88,87 +88,53 @@ def _read_file_lines(path: pathlib.Path) -> list[str]:
     return path.read_text(encoding="utf-8").splitlines()
 
 
+def _core_import_rule(rel: str, root_mod: str) -> str | None:
+    if _is_core_bootstrap(rel):
+        return None
+    if _is_core_services(rel):
+        return "core_services_must_not_import_feature_layers" if root_mod in {"notifier", "tg_bot", "api", "admin"} else None
+    if root_mod == "integrations":
+        return "core_util_must_not_import_integrations"
+    if root_mod in {"notifier", "tg_bot", "api", "admin"}:
+        return "core_util_must_not_import_feature_layers"
+    return None
+
+
+def _layer_import_rule(top: str, rel: str, root_mod: str) -> str | None:
+    if top == "core":
+        return _core_import_rule(rel, root_mod)
+    if top == "integrations" and root_mod in {"tg_bot", "api", "admin", "notifier", "application", "bootstrap", "settings"}:
+        return "integrations_must_not_import_interface"
+    if top == "notifier" and root_mod in {"integrations", "api", "admin", "bootstrap"}:
+        return "notifier_must_not_import_integrations"
+    if top == "domain" and root_mod in {"core", "integrations", "notifier", "tg_bot", "api", "admin", "settings", "application", "ports", "bootstrap"}:
+        return "domain_must_be_pure"
+    if top == "ports" and root_mod in {"integrations", "notifier", "tg_bot", "api", "admin", "settings", "bootstrap", "application"}:
+        return "ports_must_not_import_impl"
+    if top == "application" and root_mod in {"tg_bot", "api", "admin", "notifier", "integrations", "bootstrap", "settings"}:
+        return "application_must_not_import_interface_or_notifier"
+    return None
+
+
+def _import_root_from_line(line: str) -> str | None:
+    match = IMPORT_RE.match(line)
+    if not match:
+        return None
+    module = match.group(2) or match.group(3) or ""
+    return module.split(".")[0] if module else None
+
+
 def _check_file(path: pathlib.Path) -> list[Violation]:
     rel = path.relative_to(ROOT).as_posix()
     top = rel.split("/", 1)[0] if "/" in rel else rel
     violations: list[Violation] = []
-    lines = _read_file_lines(path)
-    if not lines:
-        return violations
-
-    def add(lineno: int, rule: str, line: str) -> None:
-        violations.append(Violation(path=path, lineno=lineno, rule=rule, line=line))
-
-    for i, line in enumerate(lines, 1):
-        m = IMPORT_RE.match(line)
-        if not m:
+    for lineno, line in enumerate(_read_file_lines(path), 1):
+        root_mod = _import_root_from_line(line)
+        if not root_mod:
             continue
-        mod = m.group(2) or m.group(3) or ""
-        if not mod:
-            continue
-        root_mod = mod.split(".")[0]
-
-        if top == "core":
-            # ``core`` should stay infrastructure-only.
-            # - bootstrap* files are wiring exceptions.
-            # - core/services may import integrations but must NOT import feature layers.
-            if _is_core_bootstrap(rel):
-                continue
-
-            if _is_core_services(rel):
-                if root_mod in {"notifier", "tg_bot", "api", "admin"}:
-                    add(i, "core_services_must_not_import_feature_layers", line)
-                continue
-
-            # core utility modules
-            if root_mod == "integrations":
-                add(i, "core_util_must_not_import_integrations", line)
-            if root_mod in {"notifier", "tg_bot", "api", "admin"}:
-                add(i, "core_util_must_not_import_feature_layers", line)
-
-        elif top == "integrations":
-            if root_mod in {"tg_bot", "api", "admin", "notifier", "application", "bootstrap", "settings"}:
-                add(i, "integrations_must_not_import_interface", line)
-
-        elif top == "notifier":
-            # notifier is a feature layer; it may depend on `ports` and `settings`, but must
-            # not reach into infrastructure implementations or interface layers.
-            if root_mod in {"integrations", "api", "admin", "bootstrap"}:
-                add(i, "notifier_must_not_import_integrations", line)
-
-        elif top == "domain":
-            if root_mod in {
-                "core",
-                "integrations",
-                "notifier",
-                "tg_bot",
-                "api",
-                "admin",
-                "settings",
-                "application",
-                "ports",
-                "bootstrap",
-            }:
-                add(i, "domain_must_be_pure", line)
-
-        elif top == "ports":
-            if root_mod in {
-                "integrations",
-                "notifier",
-                "tg_bot",
-                "api",
-                "admin",
-                "settings",
-                "bootstrap",
-                "application",
-            }:
-                add(i, "ports_must_not_import_impl", line)
-        elif top == "application":
-            # Application layer contains orchestration/usecases. It must not depend on interface
-            # layers (tg_bot/api/admin) or feature implementations (notifier).
-            if root_mod in {"tg_bot", "api", "admin", "notifier", "integrations", "bootstrap", "settings"}:
-                add(i, "application_must_not_import_interface_or_notifier", line)
-
+        rule = _layer_import_rule(top, rel, root_mod)
+        if rule:
+            violations.append(Violation(path=path, lineno=lineno, rule=rule, line=line))
     return violations
 
 
