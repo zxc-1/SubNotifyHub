@@ -237,7 +237,9 @@ services/pages/view_models.py::_fetch_imdb_trending
 services/pages/view_models.py::_fill_posters
 services/pages/view_models.py::_safe_await
 services/pages/view_models.py::build_dashboard_context
-services/runtime/usecases.py::apply_runtime_settings
+services/runtime/usecases.py::_find_tg_polling_service
+services/runtime/usecases.py::_set_stop_event
+services/runtime/usecases.py::_sync_mediahelp_token
 services/runtime/usecases.py::apply_tg_polling
 services/runtime/usecases.py::stop_task
 services/settings/usecases.py::save_admin_settings
@@ -249,8 +251,14 @@ services/tgbot/usecases.py::_reload_settings_or_rollback
 services/tgbot/usecases.py::apply_env_diff
 services/tgbot/usecases.py::build_tgbot_info_response
 services/ui_prefs/usecases.py::get_prefs
+tg_bot/app/parse_urls.py::_extract_hdhive_links
+tg_bot/app/parse_urls.py::_extract_offline_urls_safe
+tg_bot/app/parse_urls.py::_fetch_telegra_response
+tg_bot/app/parse_urls.py::_get_telegra_client
 tg_bot/app/parse_urls.py::_html_to_text
-tg_bot/app/parse_urls.py::_process_one
+tg_bot/app/parse_urls.py::_resolve_page_share_urls_safe
+tg_bot/app/parse_urls.py::_telegra_response_text
+tg_bot/app/parse_urls.py::_telegra_status_code
 tg_bot/app/parse_urls.py::resolve_telegra_and_normalize_url_sets
 tg_bot/common/parser_share.py::_attach_single_share_password_hint
 tg_bot/common/parser_share.py::_extract_valid_share_urls
