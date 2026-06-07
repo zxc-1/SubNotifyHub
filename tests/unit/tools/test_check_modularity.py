@@ -391,3 +391,7 @@ def test_tg_command_router_path_passes_strict_modularity_gate() -> None:
 
 def test_tg_dispatch_callback_path_passes_strict_modularity_gate() -> None:
     assert check_modularity.main(["--paths", "tg_bot/app/dispatch_callback.py"]) == 0
+
+
+def test_tg_handlers_cloud115_path_passes_strict_modularity_gate() -> None:
+    assert check_modularity.main(["--paths", "tg_bot/app/handlers_cloud115.py"]) == 0
