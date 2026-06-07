@@ -355,3 +355,7 @@ def test_services_pages_dashboard_discovery_loader_path_passes_strict_modularity
 
 def test_services_pages_dashboard_service_loader_path_passes_strict_modularity_gate() -> None:
     assert check_modularity.main(["--paths", "services/pages/dashboard_service_loader.py"]) == 0
+
+
+def test_services_pages_dashboard_watch_loader_path_passes_strict_modularity_gate() -> None:
+    assert check_modularity.main(["--paths", "services/pages/dashboard_watch_loader.py"]) == 0
