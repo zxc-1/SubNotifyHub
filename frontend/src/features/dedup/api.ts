@@ -482,16 +482,9 @@ export function useDedupApi() {
         }>('/templates')
         return { items: r.templates ?? [], active: r.active_template ?? undefined }
       },
-      active() {
-        return G<TemplateItem | null>('/templates/active')
-      },
       setActive(name: string) {
-        return P<{ ok?: boolean; message?: string; display_name?: string }>(
-          `/templates/${encodeURIComponent(name)}/activate`,
-        )
-      },
-      save(name: string, body: TemplateItem) {
-        return PUT<TemplateItem>(`/templates/${encodeURIComponent(name)}`, body)
+        // 后端契约：PUT /templates/active，name 在 body（services/dedup/api/templates.py）。
+        return PUT<{ name?: string; display_name?: string; message?: string }>('/templates/active', { name })
       },
       remove(name: string) {
         return DEL<{ ok?: boolean }>(`/templates/${encodeURIComponent(name)}`)

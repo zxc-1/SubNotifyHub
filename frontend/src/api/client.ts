@@ -60,6 +60,8 @@ function appendQuery(url: string, params?: Record<string, unknown>): string {
 
 export class ApiClient {
   private inflight = new Set<AbortController>()
+  /** 并发去重：cacheMs 启用的 getEnvelope 按 key 复用未完成的 Promise，避免缓存写入前的重复网络请求。 */
+  private inflightEnvelope = new Map<string, Promise<ApiEnvelope<unknown>>>()
 
   constructor(private opts: ApiClientOptions = {}) {}
 
@@ -102,13 +104,25 @@ export class ApiClient {
   ): Promise<ApiEnvelope<T>> {
     const url = appendQuery(joinUrl(this.base, path), params)
     const key = cacheKey('GET_ENVELOPE', url)
-    if (opts.cacheMs && !opts.noCache) {
+    const coalesce = !!opts.cacheMs && !opts.noCache
+    if (coalesce) {
       const hit = cacheGet<ApiEnvelope<T>>(key)
       if (hit !== undefined) return hit
+      const pending = this.inflightEnvelope.get(key)
+      if (pending) return pending as Promise<ApiEnvelope<T>>
     }
-    const envelope = normalizeEnvelope<T>(await this.requestRaw('GET', url, undefined, opts))
-    if (opts.cacheMs) cacheSet(key, envelope, opts.cacheMs)
-    return envelope
+    const exec = (async () => {
+      const envelope = normalizeEnvelope<T>(await this.requestRaw('GET', url, undefined, opts))
+      if (opts.cacheMs) cacheSet(key, envelope, opts.cacheMs)
+      return envelope
+    })()
+    if (!coalesce) return exec
+    this.inflightEnvelope.set(key, exec as Promise<ApiEnvelope<unknown>>)
+    try {
+      return await exec
+    } finally {
+      this.inflightEnvelope.delete(key)
+    }
   }
 
   post<T = unknown>(path: string, body?: unknown, opts?: RequestOptions): Promise<T> {
