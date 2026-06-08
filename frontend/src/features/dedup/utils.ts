@@ -56,13 +56,7 @@ export function formatDateTime(ts: number | string | null | undefined): string {
 
 // ============ scan helpers ============
 
-export const TERMINAL_SCAN_STATES = new Set([
-  'completed',
-  'failed',
-  'cancelled',
-  'done',
-  'error',
-])
+export const TERMINAL_SCAN_STATES = new Set(['completed', 'failed', 'cancelled', 'done', 'error'])
 
 export function isTerminalScan(status: ScanStatus | null | undefined): boolean {
   if (!status) return false

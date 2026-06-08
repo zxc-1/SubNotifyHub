@@ -75,11 +75,7 @@ async function onTest(): Promise<void> {
       </details>
       <details class="svc-section">
         <summary>鉴权</summary>
-        <FieldSecret
-          id="forward_token"
-          label="Bridge Token"
-          placeholder="留空表示不修改"
-        />
+        <FieldSecret id="forward_token" label="Bridge Token" placeholder="留空表示不修改" />
         <div class="form-check-group">
           <FieldCheckbox id="forward_allow_no_token" label="允许无 Token 访问" />
           <FieldCheckbox id="forward_allow_public_notify" label="允许公开通知" />

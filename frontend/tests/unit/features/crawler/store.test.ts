@@ -19,7 +19,12 @@ vi.mock('@/composables/useApi', () => ({
 const mockMarkSynced = vi.fn()
 const mockOnRefresh = vi.fn(() => vi.fn())
 
-type WSHandler = (evt: { channel: string; type: string; data: Record<string, unknown>; ts: number }) => void
+type WSHandler = (evt: {
+  channel: string
+  type: string
+  data: Record<string, unknown>
+  ts: number
+}) => void
 
 let wsSubscriptions: Map<string, WSHandler>
 let wsState: { connected: boolean; degraded: boolean }
@@ -221,8 +226,9 @@ describe('useCrawlerStore', () => {
       mockApi.tasks.toggle.mockResolvedValue({ ok: true })
       mockApi.tasks.list.mockResolvedValue([])
       const store = useCrawlerStore()
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      store.tasks.items = [{ id: 't1', name: 'T', enabled: true, sources: [], sections: [], freq: 'daily' }] as any
+      store.tasks.items = [
+        { id: 't1', name: 'T', enabled: true, sources: [], sections: [], freq: 'daily' },
+      ] as any // eslint-disable-line @typescript-eslint/no-explicit-any
       await store.toggleTask('t1', false)
       expect(mockApi.tasks.toggle).toHaveBeenCalledWith('t1', false)
     })
@@ -230,8 +236,9 @@ describe('useCrawlerStore', () => {
     it('deleteTask 调用 API 并从列表移除', async () => {
       mockApi.tasks.remove.mockResolvedValue({ ok: true })
       const store = useCrawlerStore()
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      store.tasks.items = [{ id: 't1', name: 'T', enabled: true, sources: [], sections: [], freq: 'daily' }] as any
+      store.tasks.items = [
+        { id: 't1', name: 'T', enabled: true, sources: [], sections: [], freq: 'daily' },
+      ] as any // eslint-disable-line @typescript-eslint/no-explicit-any
       const result = await store.deleteTask('t1')
       expect(mockApi.tasks.remove).toHaveBeenCalledWith('t1')
       expect(store.tasks.items).toHaveLength(0)

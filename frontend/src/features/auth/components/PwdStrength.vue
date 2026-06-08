@@ -89,12 +89,7 @@ const rules = computed(() => [
 
     <!-- 验证规则 -->
     <div class="pwd-rules">
-      <div
-        v-for="rule in rules"
-        :key="rule.id"
-        class="pwd-rule"
-        :class="{ valid: rule.valid }"
-      >
+      <div v-for="rule in rules" :key="rule.id" class="pwd-rule" :class="{ valid: rule.valid }">
         <svg
           class="pwd-rule-icon"
           viewBox="0 0 16 16"

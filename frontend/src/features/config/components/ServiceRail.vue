@@ -49,7 +49,13 @@ const ICONS = {
 }
 
 const SERVICES: ServiceMeta[] = [
-  { id: 'emby', name: 'Emby', subtitle: '媒体库元数据 · 通知锚点', section: 'media', icon: ICONS.emby },
+  {
+    id: 'emby',
+    name: 'Emby',
+    subtitle: '媒体库元数据 · 通知锚点',
+    section: 'media',
+    icon: ICONS.emby,
+  },
   { id: 'tmdb', name: 'TMDB', subtitle: '影视元数据补全', section: 'media', icon: ICONS.tmdb },
   {
     id: 'webhook',
@@ -183,11 +189,7 @@ async function onKeydown(e: KeyboardEvent): Promise<void> {
     @keydown="onKeydown"
   >
     <template v-for="(row, i) in rows" :key="i">
-      <hr
-        v-if="row.kind === 'divider'"
-        class="rail-divider"
-        :data-label="row.label"
-      />
+      <hr v-if="row.kind === 'divider'" class="rail-divider" :data-label="row.label" />
       <button
         v-else-if="row.service"
         type="button"

@@ -54,7 +54,17 @@ onMounted(() => {
     <div class="dedup-card">
       <div class="dedup-card-header">
         <div class="dedup-card-title">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <svg
+            width="16"
+            height="16"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            aria-hidden="true"
+          >
             <polygon points="12 2 2 7 12 12 22 7 12 2" />
             <polyline points="2 17 12 22 22 17" />
             <polyline points="2 12 12 17 22 12" />
@@ -62,7 +72,9 @@ onMounted(() => {
           <span>规则模板</span>
         </div>
         <div class="dedup-card-actions">
-          <button class="btn btn-ghost btn-sm" type="button" @click="store.loadTemplates()">刷新</button>
+          <button class="btn btn-ghost btn-sm" type="button" @click="store.loadTemplates()">
+            刷新
+          </button>
         </div>
       </div>
       <div class="dedup-card-body">
@@ -93,20 +105,21 @@ onMounted(() => {
                   class="btn btn-secondary btn-xs"
                   type="button"
                   disabled
-                >已生效</button>
-                <button
-                  v-else
-                  class="btn btn-primary btn-xs"
-                  type="button"
-                  @click="onApply(t)"
-                >应用</button>
+                >
+                  已生效
+                </button>
+                <button v-else class="btn btn-primary btn-xs" type="button" @click="onApply(t)">
+                  应用
+                </button>
                 <button
                   v-if="!t.is_builtin"
                   class="btn btn-ghost btn-xs"
                   type="button"
                   @click="onDelete(t)"
                   aria-label="删除"
-                >删除</button>
+                >
+                  删除
+                </button>
               </div>
             </article>
           </template>

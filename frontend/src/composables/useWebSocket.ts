@@ -123,7 +123,10 @@ function _scheduleReconnect(): void {
 }
 
 function _connect(): void {
-  if (_ws != null && (_ws.readyState === WebSocket.OPEN || _ws.readyState === WebSocket.CONNECTING)) {
+  if (
+    _ws != null &&
+    (_ws.readyState === WebSocket.OPEN || _ws.readyState === WebSocket.CONNECTING)
+  ) {
     return
   }
   if (_handlers.size === 0) return // 没有任何订阅时不维持连接

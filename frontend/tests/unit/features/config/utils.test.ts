@@ -1,5 +1,13 @@
 import { describe, it, expect } from 'vitest'
-import { isPhantom, diffKeys, dirtyByService, parseList, joinList, relativeTime, serviceOf } from '@/features/config/utils'
+import {
+  isPhantom,
+  diffKeys,
+  dirtyByService,
+  parseList,
+  joinList,
+  relativeTime,
+  serviceOf,
+} from '@/features/config/utils'
 
 describe('isPhantom', () => {
   it('detects phantom values', () => {

@@ -201,12 +201,7 @@ function next(): void {
         >
           <div class="dedup-group-poster">
             <span class="placeholder">{{ placeholder(g.representative_title) }}</span>
-            <img
-              v-if="posterFor(g)"
-              :data-src="posterFor(g)"
-              alt=""
-              loading="lazy"
-            />
+            <img v-if="posterFor(g)" :data-src="posterFor(g)" alt="" loading="lazy" />
             <div class="dedup-group-badge">{{ g.file_count }} 文件</div>
             <div class="dedup-group-tag-strip">
               <span class="chip" :class="matchTag(g).cls">{{ matchTag(g).label }}</span>

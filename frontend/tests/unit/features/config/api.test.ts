@@ -48,16 +48,18 @@ describe('useConfigApi Cloud115 QR', () => {
   })
 
   it('pollQrRaw 返回已 unwrap 的成功 payload', async () => {
-    const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(
-      jsonResponse({ success: true, data: { status: 0, detail: 'waiting' } }),
-    )
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValue(jsonResponse({ success: true, data: { status: 0, detail: 'waiting' } }))
     const { api, unmount } = withConfigApi(fetchMock)
 
     await expect(api.cloud115.pollQrRaw('qid-1', 'qt-1')).resolves.toEqual({
       status: 0,
       detail: 'waiting',
     })
-    expect(fetchMock.mock.calls[0]?.[0]).toBe('/admin/api/config/cloud115/qrcode/poll?qid=qid-1&qtoken=qt-1')
+    expect(fetchMock.mock.calls[0]?.[0]).toBe(
+      '/admin/api/config/cloud115/qrcode/poll?qid=qid-1&qtoken=qt-1',
+    )
     unmount()
   })
 

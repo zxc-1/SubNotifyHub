@@ -4,12 +4,7 @@
 
 import { useApi } from '@/composables/useApi'
 import { ApiError } from '@/api/errors'
-import type {
-  RapidBatchView,
-  RapidSubmitReceipt,
-  RapidTaskPage,
-  RapidTaskView,
-} from './types'
+import type { RapidBatchView, RapidSubmitReceipt, RapidTaskPage, RapidTaskView } from './types'
 
 const PREFIX = '/api/netdisk-rapid'
 
@@ -79,7 +74,9 @@ export function useRapidApi(): RapidApi {
         return unwrap<RapidTaskPage>(raw)
       },
       async get(taskId, signal) {
-        const raw = await api.get(`${PREFIX}/tasks/${encodeURIComponent(taskId)}`, undefined, { signal })
+        const raw = await api.get(`${PREFIX}/tasks/${encodeURIComponent(taskId)}`, undefined, {
+          signal,
+        })
         return unwrap<RapidTaskView>(raw)
       },
       async retry(taskId) {
@@ -93,7 +90,9 @@ export function useRapidApi(): RapidApi {
     },
     batches: {
       async get(batchId, signal) {
-        const raw = await api.get(`${PREFIX}/batches/${encodeURIComponent(batchId)}`, undefined, { signal })
+        const raw = await api.get(`${PREFIX}/batches/${encodeURIComponent(batchId)}`, undefined, {
+          signal,
+        })
         return unwrap<RapidBatchView>(raw)
       },
       async retry(batchId) {

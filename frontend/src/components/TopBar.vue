@@ -23,7 +23,9 @@ const rootRef = ref<HTMLElement | null>(null)
 
 const ICON_URL = '/static/img/icon.png'
 const APP_NAME = 'SubNotifyHub'
-const APP_VERSION = (window as unknown as { __APP_CONFIG__?: { app_version?: string } }).__APP_CONFIG__?.app_version || 'dev'
+const APP_VERSION =
+  (window as unknown as { __APP_CONFIG__?: { app_version?: string } }).__APP_CONFIG__
+    ?.app_version || 'dev'
 
 const now = ref(new Date())
 let tid: ReturnType<typeof setInterval> | undefined
@@ -68,8 +70,19 @@ const syncLabel = computed(() => {
 })
 
 const TABS = [
-  { to: '/dashboard', label: '首页', match: (p: string) => p === '/' || p === '/dashboard' || p === '/admin' },
-  { to: '/admin/dedup', label: '媒体管理', match: (p: string) => p.startsWith('/admin/dedup') || p.startsWith('/admin/rapid') || p.startsWith('/admin/hotlist') },
+  {
+    to: '/dashboard',
+    label: '首页',
+    match: (p: string) => p === '/' || p === '/dashboard' || p === '/admin',
+  },
+  {
+    to: '/admin/dedup',
+    label: '媒体管理',
+    match: (p: string) =>
+      p.startsWith('/admin/dedup') ||
+      p.startsWith('/admin/rapid') ||
+      p.startsWith('/admin/hotlist'),
+  },
   { to: '/admin/crawler', label: 'NSFW', match: (p: string) => p.startsWith('/admin/crawler') },
   { to: '/admin/config', label: '配置', match: (p: string) => p.startsWith('/admin/config') },
 ] as const
@@ -121,7 +134,8 @@ async function logout(e: Event): Promise<void> {
             <span class="brand-version">v{{ APP_VERSION }}</span>
           </span>
           <span class="brand-greeting">
-            <span>{{ greeting }}</span>，<span class="time">{{ timeText }}</span>
+            <span>{{ greeting }}</span
+            >，<span class="time">{{ timeText }}</span>
           </span>
         </span>
       </router-link>
@@ -221,7 +235,9 @@ async function logout(e: Event): Promise<void> {
             aria-hidden="true"
             focusable="false"
           >
-            <path d="M20.354 15.354A9 9 0 018.646 3.646 9.003 9.003 0 0012 21a9.003 9.003 0 008.354-5.646z" />
+            <path
+              d="M20.354 15.354A9 9 0 018.646 3.646 9.003 9.003 0 0012 21a9.003 9.003 0 008.354-5.646z"
+            />
           </svg>
           <svg
             v-else
@@ -236,7 +252,9 @@ async function logout(e: Event): Promise<void> {
             focusable="false"
           >
             <circle cx="12" cy="12" r="4" />
-            <path d="M12 3v1m0 16v1m9-9h-1M4 12H3m15.364 6.364l-.707-.707M6.343 6.343l-.707-.707m12.728 0l-.707.707M6.343 17.657l-.707.707" />
+            <path
+              d="M12 3v1m0 16v1m9-9h-1M4 12H3m15.364 6.364l-.707-.707M6.343 6.343l-.707-.707m12.728 0l-.707.707M6.343 17.657l-.707.707"
+            />
           </svg>
         </button>
 
@@ -285,7 +303,9 @@ async function logout(e: Event): Promise<void> {
             role="menu"
             aria-labelledby="userBtn"
           >
-            <RouterLink to="/password" role="menuitem" @click="userOpen = false">修改密码</RouterLink>
+            <RouterLink to="/password" role="menuitem" @click="userOpen = false"
+              >修改密码</RouterLink
+            >
             <a href="/admin/logout" class="danger" role="menuitem" @click="logout">退出登录</a>
           </div>
         </div>

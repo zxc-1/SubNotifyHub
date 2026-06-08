@@ -202,11 +202,7 @@ async function onCleanRecommended(): Promise<void> {
 <template>
   <Teleport to="body">
     <div class="legacy-page legacy-page-dedup">
-      <div
-        class="dedup-drawer-backdrop"
-        :class="{ open: drawer.open }"
-        @click="onBackdropClick"
-      />
+      <div class="dedup-drawer-backdrop" :class="{ open: drawer.open }" @click="onBackdropClick" />
       <aside
         id="groupDrawer"
         class="dedup-drawer"
@@ -217,7 +213,10 @@ async function onCleanRecommended(): Promise<void> {
       >
         <div class="dedup-drawer-header">
           <div class="dedup-drawer-title">
-            {{ detail?.representative_title || (drawer.groupId ? `重复组 ${drawer.groupId.slice(0, 8)}` : '详情') }}
+            {{
+              detail?.representative_title ||
+              (drawer.groupId ? `重复组 ${drawer.groupId.slice(0, 8)}` : '详情')
+            }}
           </div>
           <button class="icon-btn" type="button" aria-label="关闭" @click="onClose">
             <Icon name="x" :size="16" />
@@ -236,13 +235,17 @@ async function onCleanRecommended(): Promise<void> {
           </template>
           <template v-else-if="detail">
             <div class="dedup-drawer-summary">
-              <div><b>{{ detail.representative_title || '(未命名)' }}</b></div>
               <div>
-                共 <b>{{ formatNumber(detail.file_count || 0) }}</b> 个文件 ·
-                总 <b>{{ formatBytes(detail.total_size) }}</b> ·
-                可释 <b>{{ formatBytes(reclaimable) }}</b>
+                <b>{{ detail.representative_title || '(未命名)' }}</b>
               </div>
-              <div v-if="detail.match_type">匹配方式：<b>{{ detail.match_type }}</b></div>
+              <div>
+                共 <b>{{ formatNumber(detail.file_count || 0) }}</b> 个文件 · 总
+                <b>{{ formatBytes(detail.total_size) }}</b> · 可释
+                <b>{{ formatBytes(reclaimable) }}</b>
+              </div>
+              <div v-if="detail.match_type">
+                匹配方式：<b>{{ detail.match_type }}</b>
+              </div>
             </div>
 
             <div
@@ -272,7 +275,9 @@ async function onCleanRecommended(): Promise<void> {
                   <span>{{ formatBytes(f.size) }}</span>
                   <template v-if="f.quality_score != null">
                     <span class="pip">·</span>
-                    <span>评分 <b>{{ f.quality_score }}</b></span>
+                    <span
+                      >评分 <b>{{ f.quality_score }}</b></span
+                    >
                   </template>
                   <template v-for="(m, i) in fileMetaParts(f)" :key="`m-${f.file_id}-${i}`">
                     <span class="pip">·</span>

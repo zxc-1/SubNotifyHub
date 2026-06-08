@@ -31,7 +31,8 @@ watch(
     if (typeof document === 'undefined') return
     document.body.classList.toggle('modal-open', open)
     if (open) {
-      previouslyFocused = document.activeElement instanceof HTMLElement ? document.activeElement : null
+      previouslyFocused =
+        document.activeElement instanceof HTMLElement ? document.activeElement : null
       await nextTick()
       drawerRef.value?.focus()
       return

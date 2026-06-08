@@ -31,7 +31,8 @@ watch(
     if (typeof document === 'undefined') return
     document.body.classList.toggle('modal-open', open)
     if (open) {
-      previouslyFocused = document.activeElement instanceof HTMLElement ? document.activeElement : null
+      previouslyFocused =
+        document.activeElement instanceof HTMLElement ? document.activeElement : null
       await nextTick()
       dialogRef.value?.focus()
       return
@@ -75,12 +76,7 @@ function onKeydown(e: KeyboardEvent): void {
         >
           <div v-if="title || dismissible" class="modal-header">
             <h3 v-if="title" :id="titleId">{{ title }}</h3>
-            <IconButton
-              v-if="dismissible"
-              icon="x"
-              aria-label="关闭"
-              @click="emit('close')"
-            />
+            <IconButton v-if="dismissible" icon="x" aria-label="关闭" @click="emit('close')" />
           </div>
           <div class="modal-body">
             <slot />

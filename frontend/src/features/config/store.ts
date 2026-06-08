@@ -5,11 +5,7 @@ import { defineStore } from 'pinia'
 import { computed, reactive, ref } from 'vue'
 import { useAppStore } from '@/stores/app'
 import { AbortError } from '@/api/errors'
-import {
-  useConfigApi,
-  type ServiceId,
-  type ServiceState,
-} from './api'
+import { useConfigApi, type ServiceId, type ServiceState } from './api'
 import { diffKeys, dirtyByService } from './utils'
 import { flattenConfig, normalizeListFields, unflattenPayload } from './fieldRegistry'
 
@@ -169,7 +165,11 @@ export const useConfigStore = defineStore('config', () => {
           const r = (await fn()) as { ok?: boolean; message?: string }
           services[id] = { status: r?.ok ? 'ok' : 'err', message: r?.message, ts: Date.now() }
         } catch (err: unknown) {
-          services[id] = { status: 'err', message: err instanceof Error ? err.message : String(err), ts: Date.now() }
+          services[id] = {
+            status: 'err',
+            message: err instanceof Error ? err.message : String(err),
+            ts: Date.now(),
+          }
         }
       }),
     )

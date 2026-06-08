@@ -136,10 +136,17 @@ async function onTestCd2(): Promise<void> {
 
 <template>
   <div v-if="open" class="modal-overlay open" id="settingsModal" @click.self="emit('close')">
-    <div class="modal modal-md" role="dialog" aria-modal="true" aria-labelledby="crawlerSettingsTitle">
+    <div
+      class="modal modal-md"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="crawlerSettingsTitle"
+    >
       <div class="modal-header">
         <h3 id="crawlerSettingsTitle">设置</h3>
-        <button class="modal-close" type="button" @click="emit('close')" aria-label="关闭">×</button>
+        <button class="modal-close" type="button" @click="emit('close')" aria-label="关闭">
+          ×
+        </button>
       </div>
       <div class="modal-body">
         <div class="form-divider">默认投递目标</div>

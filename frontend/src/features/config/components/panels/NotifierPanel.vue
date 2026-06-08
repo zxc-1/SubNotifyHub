@@ -66,9 +66,25 @@ async function onTest(): Promise<void> {
         />
         <div class="svc-grid-2">
           <FieldInput id="notifier_notifier_queue_size" label="队列大小" type="number" :min="10" />
-          <FieldInput id="notifier_notifier_concurrency" label="工作线程数" type="number" :min="1" />
-          <FieldInput id="notifier_notifier_timeout" label="渠道超时（秒）" type="number" :min="1" :max="120" />
-          <FieldInput id="notifier_notifier_enqueue_timeout" label="入队超时（秒）" type="number" :min="0" />
+          <FieldInput
+            id="notifier_notifier_concurrency"
+            label="工作线程数"
+            type="number"
+            :min="1"
+          />
+          <FieldInput
+            id="notifier_notifier_timeout"
+            label="渠道超时（秒）"
+            type="number"
+            :min="1"
+            :max="120"
+          />
+          <FieldInput
+            id="notifier_notifier_enqueue_timeout"
+            label="入队超时（秒）"
+            type="number"
+            :min="0"
+          />
         </div>
         <div class="form-check-group">
           <FieldCheckbox id="notifier_notifier_parallel" label="并行发送到多渠道" />
@@ -80,17 +96,45 @@ async function onTest(): Promise<void> {
       <details class="svc-section" open>
         <summary>重试策略</summary>
         <div class="svc-grid-2">
-          <FieldInput id="notifier_notifier_max_retry" label="最大重试次数" type="number" :min="0" />
-          <FieldInput id="notifier_notifier_backoff_base" label="退避基数（秒）" type="number" :min="0" step="0.1" />
-          <FieldInput id="notifier_notifier_backoff_max" label="最大退避（秒）" type="number" :min="0" />
-          <FieldInput id="notifier_notifier_jitter" label="抖动比例" type="number" :min="0" :max="0.5" step="0.01" />
+          <FieldInput
+            id="notifier_notifier_max_retry"
+            label="最大重试次数"
+            type="number"
+            :min="0"
+          />
+          <FieldInput
+            id="notifier_notifier_backoff_base"
+            label="退避基数（秒）"
+            type="number"
+            :min="0"
+            step="0.1"
+          />
+          <FieldInput
+            id="notifier_notifier_backoff_max"
+            label="最大退避（秒）"
+            type="number"
+            :min="0"
+          />
+          <FieldInput
+            id="notifier_notifier_jitter"
+            label="抖动比例"
+            type="number"
+            :min="0"
+            :max="0.5"
+            step="0.01"
+          />
         </div>
       </details>
 
       <details class="svc-section">
         <summary>消息聚合</summary>
         <div class="svc-grid-2">
-          <FieldInput id="notifier_notifier_agg_window" label="聚合窗口（秒）" type="number" :min="0" />
+          <FieldInput
+            id="notifier_notifier_agg_window"
+            label="聚合窗口（秒）"
+            type="number"
+            :min="0"
+          />
           <FieldInput id="notifier_notifier_agg_max" label="最大聚合条数" type="number" :min="2" />
         </div>
       </details>

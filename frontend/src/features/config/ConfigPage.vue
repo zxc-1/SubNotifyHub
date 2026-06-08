@@ -62,7 +62,9 @@ const metricOk = computed(
   () => Object.values(services.value).filter((s) => s?.status === 'ok').length,
 )
 const metricWarn = computed(
-  () => Object.values(services.value).filter((s) => s?.status === 'warn' || s?.status === 'idle').length,
+  () =>
+    Object.values(services.value).filter((s) => s?.status === 'warn' || s?.status === 'idle')
+      .length,
 )
 const metricErr = computed(
   () => Object.values(services.value).filter((s) => s?.status === 'err').length,
@@ -150,15 +152,25 @@ onBeforeUnmount(() => {
         </div>
 
         <div class="hub-metrics">
-          <span class="hub-metric"><b id="metricTotal">{{ metricTotal }}</b> 服务</span>
+          <span class="hub-metric"
+            ><b id="metricTotal">{{ metricTotal }}</b> 服务</span
+          >
           <span class="hub-metric-divider" aria-hidden="true"></span>
-          <span class="hub-metric ok"><b id="metricOk">{{ metricOk }}</b> 在线</span>
+          <span class="hub-metric ok"
+            ><b id="metricOk">{{ metricOk }}</b> 在线</span
+          >
           <span class="hub-metric-divider" aria-hidden="true"></span>
-          <span class="hub-metric warn"><b id="metricWarn">{{ metricWarn }}</b> 待测</span>
+          <span class="hub-metric warn"
+            ><b id="metricWarn">{{ metricWarn }}</b> 待测</span
+          >
           <span class="hub-metric-divider" aria-hidden="true"></span>
-          <span class="hub-metric err"><b id="metricErr">{{ metricErr }}</b> 失败</span>
+          <span class="hub-metric err"
+            ><b id="metricErr">{{ metricErr }}</b> 失败</span
+          >
           <span class="hub-metric-divider" aria-hidden="true"></span>
-          <span class="hub-metric dirty"><b id="metricDirty">{{ dirtyCount }}</b> 待保存</span>
+          <span class="hub-metric dirty"
+            ><b id="metricDirty">{{ dirtyCount }}</b> 待保存</span
+          >
         </div>
 
         <div class="hub-hero-right">
@@ -170,7 +182,18 @@ onBeforeUnmount(() => {
               aria-label="重新加载"
               @click="store.loadConfig()"
             >
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg>
+              <svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M21 12a9 9 0 1 1-2.64-6.36" />
+                <polyline points="21 3 21 9 15 9" />
+              </svg>
               <span>重载</span>
             </button>
             <button
@@ -180,7 +203,19 @@ onBeforeUnmount(() => {
               aria-label="导入配置"
               @click="importConfig"
             >
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+              <svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                <polyline points="7 10 12 15 17 10" />
+                <line x1="12" y1="15" x2="12" y2="3" />
+              </svg>
               <span>导入</span>
             </button>
             <button
@@ -190,7 +225,19 @@ onBeforeUnmount(() => {
               aria-label="导出配置"
               @click="exportConfig"
             >
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+              <svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                <polyline points="17 8 12 3 7 8" />
+                <line x1="12" y1="3" x2="12" y2="15" />
+              </svg>
               <span>导出</span>
             </button>
           </div>
@@ -205,8 +252,14 @@ onBeforeUnmount(() => {
             :disabled="!isDirty || saving"
             @click="onApply"
           >
-            <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true">
-              <path d="M5 13l4 4L19 7"/>
+            <svg
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              viewBox="0 0 24 24"
+              aria-hidden="true"
+            >
+              <path d="M5 13l4 4L19 7" />
             </svg>
             {{ saving ? '保存中…' : '应用变更' }}
           </button>

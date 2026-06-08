@@ -10,11 +10,7 @@ const router = useRouter()
 <template>
   <div class="not-found">
     <PageHeader title="找不到页面" />
-    <EmptyState
-      icon="alert"
-      title="404 · 路径不存在"
-      description="可能链接已过期或被移动。"
-    >
+    <EmptyState icon="alert" title="404 · 路径不存在" description="可能链接已过期或被移动。">
       <Button variant="primary" @click="router.push('/dashboard')">回到首页</Button>
     </EmptyState>
   </div>

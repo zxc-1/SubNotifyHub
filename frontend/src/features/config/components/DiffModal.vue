@@ -104,12 +104,9 @@ onBeforeUnmount(() => {
         <div class="modal modal-lg">
           <div class="modal-header">
             <h3 id="diffModalTitle">未保存的变更</h3>
-            <button
-              class="modal-close"
-              type="button"
-              aria-label="关闭"
-              @click="emit('close')"
-            >&times;</button>
+            <button class="modal-close" type="button" aria-label="关闭" @click="emit('close')">
+              &times;
+            </button>
           </div>
           <div class="modal-body" id="diffModalBody">
             <div v-if="totalCount === 0" class="cmd-empty">没有未保存的更改</div>
@@ -133,7 +130,9 @@ onBeforeUnmount(() => {
               type="button"
               :disabled="props.saving"
               @click="emit('close')"
-            >关闭</button>
+            >
+              关闭
+            </button>
             <button
               class="btn btn-primary"
               type="button"
@@ -141,7 +140,13 @@ onBeforeUnmount(() => {
               :disabled="props.saving || totalCount === 0"
               @click="emit('confirm')"
             >
-              <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true">
+              <svg
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                viewBox="0 0 24 24"
+                aria-hidden="true"
+              >
                 <path d="M5 13l4 4L19 7" />
               </svg>
               {{ props.saving ? '保存中…' : `应用全部 (${totalCount})` }}

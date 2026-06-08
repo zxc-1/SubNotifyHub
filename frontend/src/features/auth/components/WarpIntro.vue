@@ -174,7 +174,15 @@ function startField(): void {
   let H = 0
   let DPR = 1
   let t = 0
-  let ps: Array<{ x: number; y: number; vx: number; vy: number; life: number; sp: number; hue: number }> = []
+  let ps: Array<{
+    x: number
+    y: number
+    vx: number
+    vy: number
+    life: number
+    sp: number
+    hue: number
+  }> = []
   const m = { x: -9999, y: -9999, a: false }
 
   const init = (): void => {
@@ -320,7 +328,9 @@ onBeforeUnmount(() => {
       </div>
     </div>
     <div v-if="!introHidden" class="flash" :class="{ go: flashGo }" aria-hidden="true" />
-    <button v-if="!introHidden && !skipIntro" type="button" class="skip" @click="skip">跳过开场 ▸</button>
+    <button v-if="!introHidden && !skipIntro" type="button" class="skip" @click="skip">
+      跳过开场 ▸
+    </button>
 
     <!-- 登录/重置场景 -->
     <div class="scene" :class="{ in: sceneIn }">

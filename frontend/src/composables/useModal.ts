@@ -14,7 +14,10 @@ const state = reactive<{ stack: ModalInstance[] }>({ stack: [] })
 let seq = 0
 
 export function useModal() {
-  function open<T = unknown>(component: Component, props: Record<string, unknown> = {}): Promise<T> {
+  function open<T = unknown>(
+    component: Component,
+    props: Record<string, unknown> = {},
+  ): Promise<T> {
     return new Promise<T>((resolve) => {
       state.stack.push({
         id: ++seq,

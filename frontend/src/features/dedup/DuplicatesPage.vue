@@ -45,10 +45,7 @@ onBeforeUnmount(() => {
             :message="groups.error"
             :retry="() => store.loadGroups()"
           />
-          <LoadingCard
-            v-else-if="groups.loading && !groups.items.length"
-            message="加载重复组…"
-          />
+          <LoadingCard v-else-if="groups.loading && !groups.items.length" message="加载重复组…" />
           <GroupGrid v-else />
         </section>
       </div>

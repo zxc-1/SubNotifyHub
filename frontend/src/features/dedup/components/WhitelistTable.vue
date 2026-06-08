@@ -30,7 +30,7 @@ function kindOf(it: WhitelistItem): 'file' | 'directory' {
   return v === 'directory' ? 'directory' : 'file'
 }
 function pathOf(it: WhitelistItem): string {
-  return ((it.path as string) ?? it.value) ?? ''
+  return (it.path as string) ?? it.value ?? ''
 }
 function reasonOf(it: WhitelistItem): string {
   return ((it.reason as string) ?? '') as string
@@ -97,14 +97,38 @@ onMounted(() => {
     <div class="dedup-card">
       <div class="dedup-card-header">
         <div class="dedup-card-title">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <svg
+            width="16"
+            height="16"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            aria-hidden="true"
+          >
             <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
           </svg>
           <span>白名单</span>
         </div>
         <div class="dedup-card-actions">
-          <button class="btn btn-secondary btn-sm" type="button" data-act="add-file" @click="openAdd('file')">＋ 文件</button>
-          <button class="btn btn-secondary btn-sm" type="button" data-act="add-dir" @click="openAdd('directory')">＋ 目录</button>
+          <button
+            class="btn btn-secondary btn-sm"
+            type="button"
+            data-act="add-file"
+            @click="openAdd('file')"
+          >
+            ＋ 文件
+          </button>
+          <button
+            class="btn btn-secondary btn-sm"
+            type="button"
+            data-act="add-dir"
+            @click="openAdd('directory')"
+          >
+            ＋ 目录
+          </button>
         </div>
       </div>
       <div class="dedup-card-body" style="padding: 0">
@@ -134,7 +158,9 @@ onMounted(() => {
                     </span>
                   </td>
                   <td>
-                    <code style="font-family: ui-monospace, Menlo, monospace; font-size: 12px">{{ pathOf(it) }}</code>
+                    <code style="font-family: ui-monospace, Menlo, monospace; font-size: 12px">{{
+                      pathOf(it)
+                    }}</code>
                   </td>
                   <td>{{ it.added_at ? formatDateTime(it.added_at) : '' }}</td>
                   <td>{{ reasonOf(it) }}</td>
@@ -145,7 +171,9 @@ onMounted(() => {
                       data-act="remove"
                       aria-label="删除"
                       @click="onDelete(it.item_id)"
-                    >删除</button>
+                    >
+                      删除
+                    </button>
                   </td>
                 </tr>
               </tbody>
@@ -160,9 +188,12 @@ onMounted(() => {
               data-act="prev"
               :disabled="settings.whitelist.page <= 1"
               @click="setPage(settings.whitelist.page - 1)"
-            >上一页</button>
+            >
+              上一页
+            </button>
             <span class="pager-info">
-              {{ settings.whitelist.page }} / {{ totalPages }} · 共 {{ formatNumber(settings.whitelist.total) }}
+              {{ settings.whitelist.page }} / {{ totalPages }} · 共
+              {{ formatNumber(settings.whitelist.total) }}
             </span>
             <button
               class="btn btn-secondary btn-sm"
@@ -170,7 +201,9 @@ onMounted(() => {
               data-act="next"
               :disabled="settings.whitelist.page >= totalPages"
               @click="setPage(settings.whitelist.page + 1)"
-            >下一页</button>
+            >
+              下一页
+            </button>
           </template>
         </div>
       </div>
@@ -184,8 +217,12 @@ onMounted(() => {
     >
       <div class="modal modal-md" role="dialog" aria-modal="true">
         <div class="modal-header">
-          <h3 id="wl-add-title">{{ modalKind === 'directory' ? '添加目录到白名单' : '添加文件到白名单' }}</h3>
-          <button class="modal-close" type="button" aria-label="关闭" @click="modalOpen = false">×</button>
+          <h3 id="wl-add-title">
+            {{ modalKind === 'directory' ? '添加目录到白名单' : '添加文件到白名单' }}
+          </h3>
+          <button class="modal-close" type="button" aria-label="关闭" @click="modalOpen = false">
+            ×
+          </button>
         </div>
         <div class="modal-body">
           <div class="form-field">
@@ -222,7 +259,9 @@ onMounted(() => {
             type="button"
             :disabled="submitting"
             @click="onSubmit"
-          >{{ submitting ? '添加中…' : '添加' }}</button>
+          >
+            {{ submitting ? '添加中…' : '添加' }}
+          </button>
         </div>
       </div>
     </div>

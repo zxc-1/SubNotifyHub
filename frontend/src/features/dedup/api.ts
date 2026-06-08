@@ -230,8 +230,11 @@ export interface Cloud115Folder {
 
 export function useDedupApi() {
   const api = useApi()
-  const G = async <T>(path: string, params?: Record<string, unknown>, opts?: { cacheMs?: number }): Promise<T> =>
-    unwrap<T>(await api.get<unknown>(`${PREFIX}${path}`, params, opts))
+  const G = async <T>(
+    path: string,
+    params?: Record<string, unknown>,
+    opts?: { cacheMs?: number },
+  ): Promise<T> => unwrap<T>(await api.get<unknown>(`${PREFIX}${path}`, params, opts))
   const P = async <T>(path: string, body?: unknown, params?: Record<string, unknown>): Promise<T> =>
     unwrap<T>(await api.post<unknown>(`${PREFIX}${path}` + qs(params), body))
   const PUT = async <T>(path: string, body?: unknown): Promise<T> =>
@@ -461,13 +464,19 @@ export function useDedupApi() {
     // ===== sources =====
     sources: {
       cloud115Folders(parent?: string) {
-        return G<{ items: Cloud115Folder[] }>('/sources/115/folders', parent ? { parent } : undefined, { cacheMs: 120000 })
+        return G<{ items: Cloud115Folder[] }>(
+          '/sources/115/folders',
+          parent ? { parent } : undefined,
+          { cacheMs: 120000 },
+        )
       },
       cloud115DownPaths() {
         return G<{ items: string[] }>('/sources/115/downpaths')
       },
       embyLibraries() {
-        return G<{ items: EmbyLibrary[] }>('/sources/emby/libraries', undefined, { cacheMs: 120000 })
+        return G<{ items: EmbyLibrary[] }>('/sources/emby/libraries', undefined, {
+          cacheMs: 120000,
+        })
       },
     },
 
@@ -484,7 +493,10 @@ export function useDedupApi() {
       },
       setActive(name: string) {
         // 后端契约：PUT /templates/active，name 在 body（services/dedup/api/templates.py）。
-        return PUT<{ name?: string; display_name?: string; message?: string }>('/templates/active', { name })
+        return PUT<{ name?: string; display_name?: string; message?: string }>(
+          '/templates/active',
+          { name },
+        )
       },
       remove(name: string) {
         return DEL<{ ok?: boolean }>(`/templates/${encodeURIComponent(name)}`)

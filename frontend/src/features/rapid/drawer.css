@@ -21,12 +21,14 @@
   display: flex;
   flex-direction: column;
 }
-.legacy-page-dedup .dedup-drawer.open { transform: translateX(0); }
+.legacy-page-dedup .dedup-drawer.open {
+  transform: translateX(0);
+}
 
 .legacy-page-dedup .dedup-drawer-backdrop {
   position: fixed;
   inset: 0;
-  background: rgba(0,0,0,0.45);
+  background: rgba(0, 0, 0, 0.45);
   backdrop-filter: blur(2px);
   -webkit-backdrop-filter: blur(2px);
   z-index: calc(var(--z-drawer) - 1);
@@ -34,7 +36,10 @@
   pointer-events: none;
   transition: opacity 220ms var(--easing);
 }
-.legacy-page-dedup .dedup-drawer-backdrop.open { opacity: 1; pointer-events: auto; }
+.legacy-page-dedup .dedup-drawer-backdrop.open {
+  opacity: 1;
+  pointer-events: auto;
+}
 
 .legacy-page-dedup .dedup-drawer-header {
   padding: 18px 22px;
@@ -75,14 +80,19 @@
   flex-direction: column;
   gap: 6px;
   padding: 10px 14px;
-  background: rgba(255,255,255,0.03);
+  background: rgba(255, 255, 255, 0.03);
   border-radius: var(--radius-sm);
   margin-bottom: 14px;
   font-size: 12.5px;
   color: var(--muted);
 }
-:root[data-theme="light"] .legacy-page-dedup .dedup-drawer-summary { background: rgba(15,23,42,0.03); }
-.legacy-page-dedup .dedup-drawer-summary b { color: var(--text); font-weight: 600; }
+:root[data-theme='light'] .legacy-page-dedup .dedup-drawer-summary {
+  background: rgba(15, 23, 42, 0.03);
+}
+.legacy-page-dedup .dedup-drawer-summary b {
+  color: var(--text);
+  font-weight: 600;
+}
 
 /* Drawer action bar (从 duplicates.css 提取) */
 .legacy-page-dedup .dedup-drawer-action-bar {
@@ -91,7 +101,12 @@
   gap: 8px;
   width: 100%;
 }
-.legacy-page-dedup .dedup-drawer-action-bar .row { display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
+.legacy-page-dedup .dedup-drawer-action-bar .row {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
 
 /* ============ 移动端全屏抽屉 ============ */
 @media (max-width: 768px) {

@@ -62,7 +62,10 @@ function onSubmit(): void {
     <form @submit.prevent="onSubmit" novalidate>
       <div class="field">
         <span class="ic-l" aria-hidden="true">
-          <svg viewBox="0 0 24 24"><circle cx="12" cy="8" r="4" /><path d="M4 21a8 8 0 0 1 16 0" /></svg>
+          <svg viewBox="0 0 24 24">
+            <circle cx="12" cy="8" r="4" />
+            <path d="M4 21a8 8 0 0 1 16 0" />
+          </svg>
         </span>
         <input
           ref="userInputRef"
@@ -79,7 +82,10 @@ function onSubmit(): void {
 
       <div class="field">
         <span class="ic-l" aria-hidden="true">
-          <svg viewBox="0 0 24 24"><rect x="4" y="11" width="16" height="9" rx="2" /><path d="M8 11V8a4 4 0 0 1 8 0v3" /></svg>
+          <svg viewBox="0 0 24 24">
+            <rect x="4" y="11" width="16" height="9" rx="2" />
+            <path d="M8 11V8a4 4 0 0 1 8 0v3" />
+          </svg>
         </span>
         <input
           v-model="password"
@@ -102,26 +108,40 @@ function onSubmit(): void {
       </div>
 
       <div class="opt-row">
-        <button type="button" class="link link-btn" :aria-expanded="helpOpen" @click="helpOpen = !helpOpen">
+        <button
+          type="button"
+          class="link link-btn"
+          :aria-expanded="helpOpen"
+          @click="helpOpen = !helpOpen"
+        >
           忘记密码？
         </button>
       </div>
 
       <button type="submit" class="btn" :disabled="submitting">
-        <svg class="bic" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="11" width="16" height="9" rx="2" /><path d="M8 11V8a4 4 0 0 1 8 0v3" /></svg>
+        <svg class="bic" viewBox="0 0 24 24" aria-hidden="true">
+          <rect x="4" y="11" width="16" height="9" rx="2" />
+          <path d="M8 11V8a4 4 0 0 1 8 0v3" />
+        </svg>
         {{ submitting ? '登录中…' : '进入控制台' }} <span class="arr" aria-hidden="true">→</span>
       </button>
     </form>
 
     <div v-if="helpOpen" class="reset-help" role="note">
       <p class="reset-help__title">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M12 8v4" /><path d="M12 16h.01" /></svg>
+        <svg viewBox="0 0 24 24" aria-hidden="true">
+          <circle cx="12" cy="12" r="9" />
+          <path d="M12 8v4" />
+          <path d="M12 16h.01" />
+        </svg>
         忘记密码怎么办
       </p>
       <p>管理员密码无法在线找回，需在<b>服务器端</b>重置：</p>
       <ol>
         <li>查看初始密码文件 <code>.admin_init_password</code>（与凭据同目录）；</li>
-        <li>或删除凭据文件 <code>emby_notifier_admin.json</code> 后重启服务，系统会重新生成初始密码。</li>
+        <li>
+          或删除凭据文件 <code>emby_notifier_admin.json</code> 后重启服务，系统会重新生成初始密码。
+        </li>
       </ol>
       <p class="reset-help__note">登录成功后可在「修改密码」页更新为自定义密码。</p>
     </div>

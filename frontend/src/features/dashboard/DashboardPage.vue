@@ -64,10 +64,7 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div
-    class="legacy-page legacy-page-dashboard"
-    :class="{ 'is-ready': isReady }"
-  >
+  <div class="legacy-page legacy-page-dashboard" :class="{ 'is-ready': isReady }">
     <div class="hero-overlay"></div>
 
     <div class="content admin-dashboard-content">
@@ -76,16 +73,16 @@ onBeforeUnmount(() => {
         <div class="hero-content">
           <div class="hero-left">
             <h1>你的<span>私人</span>影视库</h1>
-            <p>自动追踪 Emby 入库，实时推送 Telegram 通知，一键订阅豆瓣热榜，智能解析 115 分享链接。</p>
+            <p>
+              自动追踪 Emby 入库，实时推送 Telegram 通知，一键订阅豆瓣热榜，智能解析 115 分享链接。
+            </p>
             <div class="hero-stats">
               <div class="hero-stat">
                 <div class="hero-stat-value">{{ stats?.media_total ?? 0 }}</div>
                 <div class="hero-stat-label">媒体总数</div>
               </div>
               <div class="hero-stat">
-                <div class="hero-stat-value">
-                  {{ stats?.weekly_additions ?? 0 }}<span>+</span>
-                </div>
+                <div class="hero-stat-value">{{ stats?.weekly_additions ?? 0 }}<span>+</span></div>
                 <div class="hero-stat-label">本周入库</div>
               </div>
               <div class="hero-stat">
@@ -185,10 +182,7 @@ onBeforeUnmount(() => {
                   </button>
                 </div>
               </div>
-              <TrendBar
-                :labels="chartData?.labels ?? []"
-                :values="chartData?.values ?? []"
-              />
+              <TrendBar :labels="chartData?.labels ?? []" :values="chartData?.values ?? []" />
             </div>
 
             <!-- Recent -->
@@ -200,7 +194,9 @@ onBeforeUnmount(() => {
                   </svg>
                   最近入库
                 </div>
-                <RouterLink class="view-all" id="recentViewAllLink" to="/admin/dedup">查看全部 →</RouterLink>
+                <RouterLink class="view-all" id="recentViewAllLink" to="/admin/dedup"
+                  >查看全部 →</RouterLink
+                >
               </div>
               <RecentList :items="recentItems" />
             </div>
@@ -234,11 +230,7 @@ onBeforeUnmount(() => {
                 </button>
               </div>
               <div class="service-posters">
-                <ServiceCard
-                  service-key="emby"
-                  label="Emby"
-                  :state="services?.emby ?? null"
-                />
+                <ServiceCard service-key="emby" label="Emby" :state="services?.emby ?? null" />
                 <ServiceCard
                   service-key="telegram"
                   label="TG Bot"

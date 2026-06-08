@@ -9,7 +9,12 @@ import { reactive } from 'vue'
 
 // ============ Mock useWebSocket ============
 
-type WSHandler = (evt: { channel: string; type: string; data: Record<string, unknown>; ts: number }) => void
+type WSHandler = (evt: {
+  channel: string
+  type: string
+  data: Record<string, unknown>
+  ts: number
+}) => void
 
 let _wsSubscriptions: Map<string, WSHandler>
 let _wsState: { connected: boolean; degraded: boolean }
@@ -228,7 +233,10 @@ describe('useDedupStore', () => {
 
   describe('loadGroups', () => {
     it('正常加载：填充 items、total、kpi', async () => {
-      const items = [makeGroupItem({ group_id: 'g1' }), makeGroupItem({ group_id: 'g2', file_count: 5 })]
+      const items = [
+        makeGroupItem({ group_id: 'g1' }),
+        makeGroupItem({ group_id: 'g2', file_count: 5 }),
+      ]
       currentMockApi.mocks.groupsList.mockResolvedValue({ items, total: 2, page: 1, page_size: 50 })
 
       const store = useDedupStore()
@@ -264,12 +272,22 @@ describe('useDedupStore', () => {
     })
 
     it('分页：setGroupsPage 更新 page 并重新加载', async () => {
-      currentMockApi.mocks.groupsList.mockResolvedValue({ items: [], total: 100, page: 1, page_size: 50 })
+      currentMockApi.mocks.groupsList.mockResolvedValue({
+        items: [],
+        total: 100,
+        page: 1,
+        page_size: 50,
+      })
 
       const store = useDedupStore()
       await store.loadGroups()
 
-      currentMockApi.mocks.groupsList.mockResolvedValue({ items: [], total: 100, page: 2, page_size: 50 })
+      currentMockApi.mocks.groupsList.mockResolvedValue({
+        items: [],
+        total: 100,
+        page: 2,
+        page_size: 50,
+      })
       store.setGroupsPage(2)
 
       expect(store.groups.page).toBe(2)
@@ -279,7 +297,12 @@ describe('useDedupStore', () => {
     })
 
     it('排序：setGroupsSort 更新 sort 并重新加载', async () => {
-      currentMockApi.mocks.groupsList.mockResolvedValue({ items: [], total: 0, page: 1, page_size: 50 })
+      currentMockApi.mocks.groupsList.mockResolvedValue({
+        items: [],
+        total: 0,
+        page: 1,
+        page_size: 50,
+      })
 
       const store = useDedupStore()
       await store.loadGroups()
@@ -293,7 +316,12 @@ describe('useDedupStore', () => {
     })
 
     it('筛选：setGroupsFilter 重置 page 并重新加载', async () => {
-      currentMockApi.mocks.groupsList.mockResolvedValue({ items: [], total: 0, page: 1, page_size: 50 })
+      currentMockApi.mocks.groupsList.mockResolvedValue({
+        items: [],
+        total: 0,
+        page: 1,
+        page_size: 50,
+      })
 
       const store = useDedupStore()
       store.groups.page = 3
@@ -374,7 +402,9 @@ describe('useDedupStore', () => {
   describe('scan polling', () => {
     it('startScanPolling 每 1.5s 轮询扫描状态', async () => {
       _wsState.degraded = true // 强制轮询模式
-      currentMockApi.mocks.scanStart.mockResolvedValue(makeScanStatus({ task_id: 'scan-1', status: 'running' }))
+      currentMockApi.mocks.scanStart.mockResolvedValue(
+        makeScanStatus({ task_id: 'scan-1', status: 'running' }),
+      )
       currentMockApi.mocks.scanStatus.mockResolvedValue(makeScanStatus({ scanned: 60 }))
 
       const store = useDedupStore()
@@ -386,9 +416,10 @@ describe('useDedupStore', () => {
       store.stopScanPolling()
     })
 
-
     it('订阅后运行中 degraded 会启动扫描轮询 fallback', async () => {
-      currentMockApi.mocks.scanStart.mockResolvedValue(makeScanStatus({ task_id: 'scan-1', status: 'running' }))
+      currentMockApi.mocks.scanStart.mockResolvedValue(
+        makeScanStatus({ task_id: 'scan-1', status: 'running' }),
+      )
       currentMockApi.mocks.scanStatus.mockResolvedValue(makeScanStatus({ scanned: 60 }))
 
       const store = useDedupStore()
@@ -405,7 +436,9 @@ describe('useDedupStore', () => {
     })
 
     it('扫描完成后自动停止轮询', async () => {
-      currentMockApi.mocks.scanStart.mockResolvedValue(makeScanStatus({ task_id: 'scan-1', status: 'running' }))
+      currentMockApi.mocks.scanStart.mockResolvedValue(
+        makeScanStatus({ task_id: 'scan-1', status: 'running' }),
+      )
 
       const store = useDedupStore()
       await store.startScan('all')
@@ -421,7 +454,9 @@ describe('useDedupStore', () => {
     })
 
     it('stopScanPolling 清除定时器', async () => {
-      currentMockApi.mocks.scanStart.mockResolvedValue(makeScanStatus({ task_id: 'scan-1', status: 'running' }))
+      currentMockApi.mocks.scanStart.mockResolvedValue(
+        makeScanStatus({ task_id: 'scan-1', status: 'running' }),
+      )
 
       const store = useDedupStore()
       await store.startScan('all')
@@ -435,7 +470,9 @@ describe('useDedupStore', () => {
 
     it('轮询中 API 错误不中断后续轮询', async () => {
       _wsState.degraded = true // 强制轮询模式
-      currentMockApi.mocks.scanStart.mockResolvedValue(makeScanStatus({ task_id: 'scan-1', status: 'running' }))
+      currentMockApi.mocks.scanStart.mockResolvedValue(
+        makeScanStatus({ task_id: 'scan-1', status: 'running' }),
+      )
 
       const store = useDedupStore()
       await store.startScan('all')
@@ -453,7 +490,9 @@ describe('useDedupStore', () => {
     })
 
     it('轮询中 AbortError 不打印警告（静默忽略）', async () => {
-      currentMockApi.mocks.scanStart.mockResolvedValue(makeScanStatus({ task_id: 'scan-1', status: 'running' }))
+      currentMockApi.mocks.scanStart.mockResolvedValue(
+        makeScanStatus({ task_id: 'scan-1', status: 'running' }),
+      )
 
       const store = useDedupStore()
       await store.startScan('all')
@@ -543,7 +582,12 @@ describe('useDedupStore', () => {
     it('清理成功：清空选中、刷新详情和列表', async () => {
       currentMockApi.mocks.groupsDetail.mockResolvedValue(makeGroupDetail())
       currentMockApi.mocks.cleanExecute.mockResolvedValue({ ok: true })
-      currentMockApi.mocks.groupsList.mockResolvedValue({ items: [], total: 0, page: 1, page_size: 50 })
+      currentMockApi.mocks.groupsList.mockResolvedValue({
+        items: [],
+        total: 0,
+        page: 1,
+        page_size: 50,
+      })
 
       const store = useDedupStore()
       await store.openGroup('g1')
@@ -581,7 +625,9 @@ describe('useDedupStore', () => {
       const offFn = vi.fn()
       mockOnRefresh.mockReturnValue(offFn)
 
-      currentMockApi.mocks.scanStart.mockResolvedValue(makeScanStatus({ task_id: 'scan-1', status: 'running' }))
+      currentMockApi.mocks.scanStart.mockResolvedValue(
+        makeScanStatus({ task_id: 'scan-1', status: 'running' }),
+      )
 
       const store = useDedupStore()
       await store.startScan('all')

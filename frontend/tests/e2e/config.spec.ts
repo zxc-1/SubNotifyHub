@@ -2,7 +2,9 @@ import { test, expect } from '@playwright/test'
 import { authAndMock } from './helpers'
 
 test.describe('admin_config 业务流程', () => {
-  test('修改字段 → DirtyDock 出现 → DiffModal 预览 → 确认保存 → POST 拦截校验 body', async ({ page }) => {
+  test('修改字段 → DirtyDock 出现 → DiffModal 预览 → 确认保存 → POST 拦截校验 body', async ({
+    page,
+  }) => {
     await authAndMock(page)
 
     // 拦截 POST /admin/api/config/save，断言 body 形态并返回成功

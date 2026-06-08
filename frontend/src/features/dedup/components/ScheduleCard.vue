@@ -53,8 +53,9 @@ watch(
 
 const cfgRaw = computed(() => settings.value.schedule)
 const running = computed(
-  () => !!(cfgRaw.value as { running?: boolean; scheduler_running?: boolean })?.running
-    || !!(cfgRaw.value as { running?: boolean; scheduler_running?: boolean })?.scheduler_running,
+  () =>
+    !!(cfgRaw.value as { running?: boolean; scheduler_running?: boolean })?.running ||
+    !!(cfgRaw.value as { running?: boolean; scheduler_running?: boolean })?.scheduler_running,
 )
 const nextRun = computed(() => {
   const v = (cfgRaw.value as { next_scan_time?: number; next_run?: number })?.next_scan_time
@@ -113,7 +114,17 @@ onMounted(() => {
     <div class="dedup-card">
       <div class="dedup-card-header">
         <div class="dedup-card-title">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <svg
+            width="16"
+            height="16"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            aria-hidden="true"
+          >
             <circle cx="12" cy="12" r="10" />
             <polyline points="12 6 12 12 16 14" />
           </svg>
@@ -121,9 +132,13 @@ onMounted(() => {
         </div>
         <div class="dedup-card-actions">
           <span class="sc-status" id="sc-status">
-            <span class="chip" :class="{ success: running }">{{ running ? '运行中' : '空闲' }}</span>
+            <span class="chip" :class="{ success: running }">{{
+              running ? '运行中' : '空闲'
+            }}</span>
             <span class="muted">
-              下次：{{ nextRun ? formatDateTime(nextRun) : '--' }} · 上次：{{ lastRun ? formatDateTime(lastRun) : '--' }}
+              下次：{{ nextRun ? formatDateTime(nextRun) : '--' }} · 上次：{{
+                lastRun ? formatDateTime(lastRun) : '--'
+              }}
             </span>
           </span>
         </div>

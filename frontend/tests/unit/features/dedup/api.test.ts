@@ -36,7 +36,15 @@ describe('useDedupApi', () => {
     const get = vi.fn().mockResolvedValue({
       success: true,
       data: {
-        groups: [{ group_id: 'g1', file_count: 2, total_size: 100, reclaimable_size: 40, media_title: '片名' }],
+        groups: [
+          {
+            group_id: 'g1',
+            file_count: 2,
+            total_size: 100,
+            reclaimable_size: 40,
+            media_title: '片名',
+          },
+        ],
         total_count: 1,
         page: 2,
         page_size: 10,
@@ -46,11 +54,15 @@ describe('useDedupApi', () => {
 
     const result = await dedupApi.groups.list({ page: 2, page_size: 10, media_type: 'movie' })
 
-    expect(get).toHaveBeenCalledWith('/admin/api/dedup/groups', {
-      page: 2,
-      page_size: 10,
-      media_type: 'movie',
-    }, undefined)
+    expect(get).toHaveBeenCalledWith(
+      '/admin/api/dedup/groups',
+      {
+        page: 2,
+        page_size: 10,
+        media_type: 'movie',
+      },
+      undefined,
+    )
     expect(result).toEqual({
       items: [
         {

@@ -88,10 +88,13 @@ async function onAction(
   const r = await store.applyMonitorAction(log.log_id, action)
   if (r.ok) {
     const label =
-      action === 'merge' ? '已合并版本'
-      : action === 'keep_new' ? '已保留新版'
-      : action === 'keep_old' ? '已保留旧版'
-      : '已忽略'
+      action === 'merge'
+        ? '已合并版本'
+        : action === 'keep_new'
+          ? '已保留新版'
+          : action === 'keep_old'
+            ? '已保留旧版'
+            : '已忽略'
     toast.success(label)
   } else {
     toast.error(`操作失败：${r.detail ?? ''}`)
@@ -130,7 +133,9 @@ async function onAction(
             <span v-if="log.media_id">{{ log.media_id }}</span>
             <template v-if="log.duplicate_of">
               <span class="pip">·</span>
-              <span>对比 <code>{{ String(log.duplicate_of).slice(-12) }}</code></span>
+              <span
+                >对比 <code>{{ String(log.duplicate_of).slice(-12) }}</code></span
+              >
             </template>
             <template v-if="log.new_score != null || log.existing_score != null">
               <span class="pip">·</span>
@@ -152,10 +157,18 @@ async function onAction(
             <button class="btn btn-secondary btn-xs" type="button" @click="onAction(log, 'merge')">
               合并
             </button>
-            <button class="btn btn-secondary btn-xs" type="button" @click="onAction(log, 'keep_new')">
+            <button
+              class="btn btn-secondary btn-xs"
+              type="button"
+              @click="onAction(log, 'keep_new')"
+            >
               留新
             </button>
-            <button class="btn btn-secondary btn-xs" type="button" @click="onAction(log, 'keep_old')">
+            <button
+              class="btn btn-secondary btn-xs"
+              type="button"
+              @click="onAction(log, 'keep_old')"
+            >
               留旧
             </button>
             <button class="btn btn-ghost btn-xs" type="button" @click="onAction(log, 'ignore')">

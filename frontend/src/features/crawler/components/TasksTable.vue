@@ -41,7 +41,9 @@ const statusOpen = ref(false)
 const statusLabel = computed(() => STATUS_LABEL[tasks.value.filterStatus] ?? '状态：全部')
 
 function pickStatus(v: string): void {
-  tasks.value.filterStatus = v as Task['enabled'] extends boolean ? '' | 'paused' | 'failed' | 'running' | 'healthy' : never
+  tasks.value.filterStatus = v as Task['enabled'] extends boolean
+    ? '' | 'paused' | 'failed' | 'running' | 'healthy'
+    : never
   statusOpen.value = false
 }
 
@@ -202,13 +204,25 @@ async function onBulk(op: 'enable' | 'disable' | 'run' | 'delete'): Promise<void
     <div class="tasks-table-head">
       <div class="tasks-head-left">
         <h2 class="tasks-table-title">任务</h2>
-        <span class="tasks-count-pill"><b id="taskCount">{{ totalCount }}</b> 条</span>
-        <span class="tasks-count-pill ok"><b id="taskEnabled">{{ enabledCount }}</b> 启用</span>
-        <span class="tasks-count-pill muted"><b id="taskDisabled">{{ disabledCount }}</b> 暂停</span>
+        <span class="tasks-count-pill"
+          ><b id="taskCount">{{ totalCount }}</b> 条</span
+        >
+        <span class="tasks-count-pill ok"
+          ><b id="taskEnabled">{{ enabledCount }}</b> 启用</span
+        >
+        <span class="tasks-count-pill muted"
+          ><b id="taskDisabled">{{ disabledCount }}</b> 暂停</span
+        >
       </div>
       <div class="tasks-head-right">
         <div class="tasks-search">
-          <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true">
+          <svg
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+            viewBox="0 0 24 24"
+            aria-hidden="true"
+          >
             <circle cx="11" cy="11" r="8" />
             <path d="M21 21l-4.35-4.35" />
           </svg>
@@ -233,7 +247,14 @@ async function onBulk(op: 'enable' | 'disable' | 'run' | 'delete'): Promise<void
           @keydown.space.prevent="toggleStatusChip"
         >
           <span data-label>{{ statusLabel }}</span>
-          <svg class="caret" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true">
+          <svg
+            class="caret"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+            viewBox="0 0 24 24"
+            aria-hidden="true"
+          >
             <path d="M6 9l6 6 6-6" />
           </svg>
           <div class="popover" data-popover>
@@ -245,11 +266,19 @@ async function onBulk(op: 'enable' | 'disable' | 'run' | 'delete'): Promise<void
               :data-value="opt.value"
               type="button"
               @click.stop="pickStatus(opt.value)"
-            >{{ opt.label }}</button>
+            >
+              {{ opt.label }}
+            </button>
           </div>
         </div>
         <button class="btn btn-primary" id="btnNewTask" type="button" @click="emit('new')">
-          <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true">
+          <svg
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+            viewBox="0 0 24 24"
+            aria-hidden="true"
+          >
             <path d="M12 4v16M4 12h16" />
           </svg>
           新建任务
@@ -257,19 +286,47 @@ async function onBulk(op: 'enable' | 'disable' | 'run' | 'delete'): Promise<void
       </div>
     </div>
 
-    <div
-      class="bulk-action-bar"
-      id="bulkBar"
-      :hidden="visibleSelectedCount === 0"
-    >
-      <span class="bulk-count"><b id="bulkCount">{{ visibleSelectedCount }}</b> 个已选中</span>
+    <div class="bulk-action-bar" id="bulkBar" :hidden="visibleSelectedCount === 0">
+      <span class="bulk-count"
+        ><b id="bulkCount">{{ visibleSelectedCount }}</b> 个已选中</span
+      >
       <span class="bulk-divider" aria-hidden="true"></span>
-      <button class="btn btn-sm btn-secondary" type="button" data-bulk="enable" @click="onBulk('enable')">启用</button>
-      <button class="btn btn-sm btn-secondary" type="button" data-bulk="disable" @click="onBulk('disable')">暂停</button>
-      <button class="btn btn-sm btn-secondary" type="button" data-bulk="run" @click="onBulk('run')">立即运行</button>
+      <button
+        class="btn btn-sm btn-secondary"
+        type="button"
+        data-bulk="enable"
+        @click="onBulk('enable')"
+      >
+        启用
+      </button>
+      <button
+        class="btn btn-sm btn-secondary"
+        type="button"
+        data-bulk="disable"
+        @click="onBulk('disable')"
+      >
+        暂停
+      </button>
+      <button class="btn btn-sm btn-secondary" type="button" data-bulk="run" @click="onBulk('run')">
+        立即运行
+      </button>
       <span class="bulk-flex"></span>
-      <button class="btn btn-sm btn-danger-ghost" type="button" data-bulk="delete" @click="onBulk('delete')">删除</button>
-      <button class="btn btn-sm btn-secondary" type="button" data-bulk="clear" @click="store.clearTaskSelect()">取消</button>
+      <button
+        class="btn btn-sm btn-danger-ghost"
+        type="button"
+        data-bulk="delete"
+        @click="onBulk('delete')"
+      >
+        删除
+      </button>
+      <button
+        class="btn btn-sm btn-secondary"
+        type="button"
+        data-bulk="clear"
+        @click="store.clearTaskSelect()"
+      >
+        取消
+      </button>
     </div>
 
     <div class="tasks-table" role="grid" aria-label="任务列表">
@@ -324,7 +381,9 @@ async function onBulk(op: 'enable' | 'disable' | 'run' | 'delete'): Promise<void
               <template v-if="t.keywords && t.keywords.length">
                 <span v-for="k in t.keywords" :key="k" class="kw">#{{ k }}</span>
               </template>
-              <span v-else class="kw" style="color:var(--faint);opacity:0.5">按来源与板块抓取</span>
+              <span v-else class="kw" style="color: var(--faint); opacity: 0.5"
+                >按来源与板块抓取</span
+              >
             </span>
           </div>
           <div class="tasks-td col-source" role="cell">
@@ -332,11 +391,7 @@ async function onBulk(op: 'enable' | 'disable' | 'run' | 'delete'): Promise<void
             <span class="row-sections">{{ (t.sections || []).join(' / ') || '—' }}</span>
           </div>
           <div class="tasks-td col-spark" role="cell">
-            <div
-              class="row-spark"
-              :class="sparkCls(t)"
-              aria-label="近 7 天趋势"
-            >
+            <div class="row-spark" :class="sparkCls(t)" aria-label="近 7 天趋势">
               <span
                 v-for="(b, i) in sparkBars(t.spark || [])"
                 :key="i"
@@ -346,7 +401,9 @@ async function onBulk(op: 'enable' | 'disable' | 'run' | 'delete'): Promise<void
               ></span>
             </div>
           </div>
-          <div class="tasks-td col-health col-num" :class="healthCls(t)" role="cell">{{ healthText(t) }}</div>
+          <div class="tasks-td col-health col-num" :class="healthCls(t)" role="cell">
+            {{ healthText(t) }}
+          </div>
           <div class="tasks-td col-freq" role="cell">{{ fmtFreq(t.freq) }}</div>
           <div class="tasks-td col-next" role="cell">
             <span class="row-next-line" :class="{ idle: isIdle(t) }">{{ nextLabel(t) }}</span>
@@ -372,7 +429,13 @@ async function onBulk(op: 'enable' | 'disable' | 'run' | 'delete'): Promise<void
               aria-label="立即运行"
               @click="onRun(t)"
             >
-              <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true">
+              <svg
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                viewBox="0 0 24 24"
+                aria-hidden="true"
+              >
                 <polygon points="5 3 19 12 5 21 5 3" />
               </svg>
             </button>
@@ -385,7 +448,13 @@ async function onBulk(op: 'enable' | 'disable' | 'run' | 'delete'): Promise<void
               aria-label="编辑"
               @click="emit('edit', t)"
             >
-              <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true">
+              <svg
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                viewBox="0 0 24 24"
+                aria-hidden="true"
+              >
                 <path d="M11 4H4a2 2 0 00-2 2v14a2 2 0 002 2h14a2 2 0 002-2v-7" />
                 <path d="M18.5 2.5a2.121 2.121 0 013 3L12 15l-4 1 1-4 9.5-9.5z" />
               </svg>
@@ -395,12 +464,14 @@ async function onBulk(op: 'enable' | 'disable' | 'run' | 'delete'): Promise<void
       </div>
     </div>
 
-    <div
-      v-if="!filteredTasks.length && !tasks.loading"
-      class="empty-state"
-      id="taskEmpty"
-    >
-      <svg fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24" aria-hidden="true">
+    <div v-if="!filteredTasks.length && !tasks.loading" class="empty-state" id="taskEmpty">
+      <svg
+        fill="none"
+        stroke="currentColor"
+        stroke-width="1.5"
+        viewBox="0 0 24 24"
+        aria-hidden="true"
+      >
         <path d="M9 11l3 3 8-8" />
         <path d="M20 12v6a2 2 0 01-2 2H6a2 2 0 01-2-2V6a2 2 0 012-2h9" />
       </svg>

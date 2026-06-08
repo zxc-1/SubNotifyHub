@@ -5,12 +5,22 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { setActivePinia, createPinia } from 'pinia'
 import { AbortError } from '@/api/errors'
 import type { RapidApi } from '@/features/rapid/api'
-import type { RapidBatchView, RapidTaskPage, RapidTaskView, RapidSubmitReceipt } from '@/features/rapid/types'
+import type {
+  RapidBatchView,
+  RapidTaskPage,
+  RapidTaskView,
+  RapidSubmitReceipt,
+} from '@/features/rapid/types'
 import { reactive } from 'vue'
 
 // ============ Mock useWebSocket ============
 
-type WSHandler = (evt: { channel: string; type: string; data: Record<string, unknown>; ts: number }) => void
+type WSHandler = (evt: {
+  channel: string
+  type: string
+  data: Record<string, unknown>
+  ts: number
+}) => void
 
 let _wsSubscriptions: Map<string, WSHandler>
 let _wsState: { connected: boolean; degraded: boolean }
@@ -178,7 +188,10 @@ describe('useRapidStore', () => {
 
   describe('loadTasks', () => {
     it('正常加载：填充列表、标记已加载、调用 markSynced', async () => {
-      const tasks = [makeTask({ task_id: 't1', status: 'success' }), makeTask({ task_id: 't2', status: 'failed' })]
+      const tasks = [
+        makeTask({ task_id: 't1', status: 'success' }),
+        makeTask({ task_id: 't2', status: 'failed' }),
+      ]
       currentMockApi.mocks.tasksList.mockResolvedValue(makePage(tasks, 'cursor-2'))
 
       const store = await getStore()
@@ -305,7 +318,12 @@ describe('useRapidStore', () => {
 
       // 模拟 WS 推送更新
       const handler = _wsSubscriptions.get('rapid.tasks')!
-      handler({ channel: 'rapid.tasks', type: 'task.updated', data: { task: makeTask({ task_id: 't1', status: 'success' }) }, ts: 1 })
+      handler({
+        channel: 'rapid.tasks',
+        type: 'task.updated',
+        data: { task: makeTask({ task_id: 't1', status: 'success' }) },
+        ts: 1,
+      })
 
       await vi.waitFor(() => {
         expect(store.list.items[0].status).toBe('success')
@@ -323,14 +341,15 @@ describe('useRapidStore', () => {
       await store.loadTasks()
 
       // 应回退到轮询模式
-      currentMockApi.mocks.tasksGet.mockResolvedValue(makeTask({ task_id: 't1', status: 'rapiding' }))
+      currentMockApi.mocks.tasksGet.mockResolvedValue(
+        makeTask({ task_id: 't1', status: 'rapiding' }),
+      )
       await vi.advanceTimersByTimeAsync(2000)
 
       expect(currentMockApi.mocks.tasksGet).toHaveBeenCalledWith('t1')
 
       store.dispose()
     })
-
 
     it('订阅后运行中 degraded 会启动轮询 fallback', async () => {
       const tasks = [makeTask({ task_id: 't1', status: 'rapiding' })]
@@ -340,7 +359,9 @@ describe('useRapidStore', () => {
       await store.loadTasks()
 
       expect(_wsSubscriptions.has('rapid.tasks')).toBe(true)
-      currentMockApi.mocks.tasksGet.mockResolvedValue(makeTask({ task_id: 't1', status: 'rapiding' }))
+      currentMockApi.mocks.tasksGet.mockResolvedValue(
+        makeTask({ task_id: 't1', status: 'rapiding' }),
+      )
       _wsState.degraded = true
       _wsDegradedHandlers.forEach((handler) => handler(true))
 
@@ -383,13 +404,17 @@ describe('useRapidStore', () => {
       currentMockApi.mocks.tasksGet.mockClear()
 
       // 第一次轮询
-      currentMockApi.mocks.tasksGet.mockResolvedValue(makeTask({ task_id: 't1', status: 'rapiding' }))
+      currentMockApi.mocks.tasksGet.mockResolvedValue(
+        makeTask({ task_id: 't1', status: 'rapiding' }),
+      )
       await vi.advanceTimersByTimeAsync(2000)
       expect(currentMockApi.mocks.tasksGet).toHaveBeenCalledTimes(1)
       expect(currentMockApi.mocks.tasksGet).toHaveBeenCalledWith('t1')
 
       // 第二次轮询
-      currentMockApi.mocks.tasksGet.mockResolvedValue(makeTask({ task_id: 't1', status: 'rapiding' }))
+      currentMockApi.mocks.tasksGet.mockResolvedValue(
+        makeTask({ task_id: 't1', status: 'rapiding' }),
+      )
       await vi.advanceTimersByTimeAsync(2000)
       expect(currentMockApi.mocks.tasksGet).toHaveBeenCalledTimes(2)
 
@@ -405,7 +430,9 @@ describe('useRapidStore', () => {
       await store.loadTasks()
 
       // 轮询返回终态
-      currentMockApi.mocks.tasksGet.mockResolvedValue(makeTask({ task_id: 't1', status: 'success' }))
+      currentMockApi.mocks.tasksGet.mockResolvedValue(
+        makeTask({ task_id: 't1', status: 'success' }),
+      )
       await vi.advanceTimersByTimeAsync(2000)
 
       // 再推进不应再调用
@@ -426,7 +453,9 @@ describe('useRapidStore', () => {
 
       store.stopPolling()
 
-      currentMockApi.mocks.tasksGet.mockResolvedValue(makeTask({ task_id: 't1', status: 'rapiding' }))
+      currentMockApi.mocks.tasksGet.mockResolvedValue(
+        makeTask({ task_id: 't1', status: 'rapiding' }),
+      )
       await vi.advanceTimersByTimeAsync(4000)
       expect(currentMockApi.mocks.tasksGet).not.toHaveBeenCalled()
 
@@ -449,7 +478,9 @@ describe('useRapidStore', () => {
       await vi.advanceTimersByTimeAsync(2000)
 
       // 第二次轮询成功
-      currentMockApi.mocks.tasksGet.mockResolvedValue(makeTask({ task_id: 't1', status: 'rapiding' }))
+      currentMockApi.mocks.tasksGet.mockResolvedValue(
+        makeTask({ task_id: 't1', status: 'rapiding' }),
+      )
       await vi.advanceTimersByTimeAsync(2000)
       expect(currentMockApi.mocks.tasksGet).toHaveBeenCalledTimes(2)
 
@@ -560,7 +591,9 @@ describe('useRapidStore', () => {
         accepted_at: '2026-01-01T00:00:01Z',
       }
       currentMockApi.mocks.tasksRetry.mockResolvedValue(receipt)
-      currentMockApi.mocks.tasksGet.mockResolvedValue(makeTask({ task_id: 't1', status: 'pending' }))
+      currentMockApi.mocks.tasksGet.mockResolvedValue(
+        makeTask({ task_id: 't1', status: 'pending' }),
+      )
 
       await store.retryTask('t1')
 
@@ -576,8 +609,15 @@ describe('useRapidStore', () => {
       const store = await getStore()
       await store.loadTasks()
 
-      currentMockApi.mocks.tasksRetry.mockResolvedValue({ task_id: 't1', kind: 'task', status: 'pending', accepted_at: '' })
-      currentMockApi.mocks.tasksGet.mockResolvedValue(makeTask({ task_id: 't1', status: 'rapiding' }))
+      currentMockApi.mocks.tasksRetry.mockResolvedValue({
+        task_id: 't1',
+        kind: 'task',
+        status: 'pending',
+        accepted_at: '',
+      })
+      currentMockApi.mocks.tasksGet.mockResolvedValue(
+        makeTask({ task_id: 't1', status: 'rapiding' }),
+      )
 
       await store.retryTask('t1')
 
@@ -595,7 +635,12 @@ describe('useRapidStore', () => {
       await store.loadTasks()
       await store.openTask(tasks[0])
 
-      currentMockApi.mocks.tasksRetry.mockResolvedValue({ task_id: 't1', kind: 'task', status: 'pending', accepted_at: '' })
+      currentMockApi.mocks.tasksRetry.mockResolvedValue({
+        task_id: 't1',
+        kind: 'task',
+        status: 'pending',
+        accepted_at: '',
+      })
       const freshTask = makeTask({ task_id: 't1', status: 'pending' })
       currentMockApi.mocks.tasksGet.mockResolvedValue(freshTask)
 
@@ -684,7 +729,9 @@ describe('useRapidStore', () => {
 
       const updatedBatch = makeBatch({ batch_id: 'b1', status: 'running' })
       currentMockApi.mocks.batchesRetry.mockResolvedValue(updatedBatch)
-      currentMockApi.mocks.tasksList.mockResolvedValue(makePage([makeTask({ task_id: 't1', status: 'pending' })]))
+      currentMockApi.mocks.tasksList.mockResolvedValue(
+        makePage([makeTask({ task_id: 't1', status: 'pending' })]),
+      )
 
       await store.retryBatch('b1')
 
@@ -730,7 +777,9 @@ describe('useRapidStore', () => {
 
       const cancelledBatch = makeBatch({ batch_id: 'b1', status: 'cancelled' })
       currentMockApi.mocks.batchesCancel.mockResolvedValue(cancelledBatch)
-      currentMockApi.mocks.tasksList.mockResolvedValue(makePage([makeTask({ task_id: 't1', status: 'cancelled' })]))
+      currentMockApi.mocks.tasksList.mockResolvedValue(
+        makePage([makeTask({ task_id: 't1', status: 'cancelled' })]),
+      )
 
       await store.cancelBatch('b1')
 
@@ -793,7 +842,9 @@ describe('useRapidStore', () => {
 
       // 模拟 appStore.triggerRefresh
       expect(refreshCb).toBeDefined()
-      currentMockApi.mocks.tasksList.mockResolvedValue(makePage([makeTask({ task_id: 't-new', status: 'pending' })]))
+      currentMockApi.mocks.tasksList.mockResolvedValue(
+        makePage([makeTask({ task_id: 't-new', status: 'pending' })]),
+      )
       refreshCb!()
 
       await vi.waitFor(() => {

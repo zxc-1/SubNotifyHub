@@ -47,7 +47,8 @@ const mediaType = computed({
 })
 const matchType = computed({
   get: () => String(store.groups.filters.match_type ?? ''),
-  set: (v: string) => store.setGroupsFilter('match_type', v as '' | 'exact' | 'media_id' | 'similarity'),
+  set: (v: string) =>
+    store.setGroupsFilter('match_type', v as '' | 'exact' | 'media_id' | 'similarity'),
 })
 const sort = computed({
   get: () => store.groups.sort,

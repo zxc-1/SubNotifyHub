@@ -12,7 +12,12 @@ import { reactive } from 'vue'
 const mockMarkSynced = vi.fn()
 const mockOnRefresh = vi.fn<(fn: () => void) => () => void>(() => vi.fn())
 
-type WSHandler = (evt: { channel: string; type: string; data: Record<string, unknown>; ts: number }) => void
+type WSHandler = (evt: {
+  channel: string
+  type: string
+  data: Record<string, unknown>
+  ts: number
+}) => void
 
 let wsSubscriptions: Map<string, WSHandler>
 let wsState: { connected: boolean; degraded: boolean }
@@ -85,11 +90,13 @@ function makeListPayload(overrides: Partial<HotlistListPayload> = {}): HotlistLi
       { key: 'movie_top250', title: '豆瓣电影 Top250' },
       { key: 'tv_hot', title: '热播剧集' },
     ],
-    subscriptions: [
-      { chat_id: 123, list_key: 'movie_top250', mode: 'incremental' },
-    ],
+    subscriptions: [{ chat_id: 123, list_key: 'movie_top250', mode: 'incremental' }],
     snapshots: {
-      movie_top250: { list_key: 'movie_top250', list_title: '豆瓣电影 Top250', last_success_ts: 1700000000 },
+      movie_top250: {
+        list_key: 'movie_top250',
+        list_title: '豆瓣电影 Top250',
+        last_success_ts: 1700000000,
+      },
     },
     ignores: {},
     pref_chat_id: 123,
@@ -142,7 +149,9 @@ describe('useHotlistStore', () => {
     })
 
     it('初始化 dirty state（首次加载）', async () => {
-      currentMockApi.mocks.fetchList.mockResolvedValue(makeListPayload({ default_rules: { min_rating: 8 } }))
+      currentMockApi.mocks.fetchList.mockResolvedValue(
+        makeListPayload({ default_rules: { min_rating: 8 } }),
+      )
 
       const store = useHotlistStore()
       await store.loadList()
@@ -153,7 +162,9 @@ describe('useHotlistStore', () => {
     })
 
     it('二次加载不覆盖 dirty state', async () => {
-      currentMockApi.mocks.fetchList.mockResolvedValue(makeListPayload({ default_rules: { min_rating: 7 } }))
+      currentMockApi.mocks.fetchList.mockResolvedValue(
+        makeListPayload({ default_rules: { min_rating: 7 } }),
+      )
 
       const store = useHotlistStore()
       await store.loadList()
@@ -162,7 +173,9 @@ describe('useHotlistStore', () => {
       store.setDirtyField('min_rating', 9)
 
       // 再次加载
-      currentMockApi.mocks.fetchList.mockResolvedValue(makeListPayload({ default_rules: { min_rating: 7.5 } }))
+      currentMockApi.mocks.fetchList.mockResolvedValue(
+        makeListPayload({ default_rules: { min_rating: 7.5 } }),
+      )
       await store.loadList()
 
       // dirty 不被覆盖
@@ -250,7 +263,10 @@ describe('useHotlistStore', () => {
       const store = useHotlistStore()
       const result = await store.addSubscription({ chat_id: 123, list_key: 'tv_hot' })
 
-      expect(currentMockApi.mocks.addSubscription).toHaveBeenCalledWith({ chat_id: 123, list_key: 'tv_hot' })
+      expect(currentMockApi.mocks.addSubscription).toHaveBeenCalledWith({
+        chat_id: 123,
+        list_key: 'tv_hot',
+      })
       expect(result).toEqual({ ok: true })
     })
 
@@ -270,9 +286,9 @@ describe('useHotlistStore', () => {
       const store = useHotlistStore()
       await store.patchSubscription(123, 'movie_top250', { notify_new_items: false })
 
-      expect(currentMockApi.mocks.patchSubscription).toHaveBeenCalledWith(
-        123, 'movie_top250', { notify_new_items: false },
-      )
+      expect(currentMockApi.mocks.patchSubscription).toHaveBeenCalledWith(123, 'movie_top250', {
+        notify_new_items: false,
+      })
     })
   })
 
@@ -280,7 +296,9 @@ describe('useHotlistStore', () => {
 
   describe('dirty state management', () => {
     it('setDirtyField 更新 current', async () => {
-      currentMockApi.mocks.fetchList.mockResolvedValue(makeListPayload({ default_rules: { min_rating: 7 } }))
+      currentMockApi.mocks.fetchList.mockResolvedValue(
+        makeListPayload({ default_rules: { min_rating: 7 } }),
+      )
 
       const store = useHotlistStore()
       await store.loadList()
@@ -290,7 +308,9 @@ describe('useHotlistStore', () => {
     })
 
     it('setDirtyField undefined/null/空字符串 删除字段', async () => {
-      currentMockApi.mocks.fetchList.mockResolvedValue(makeListPayload({ default_rules: { min_rating: 7, media: 'movie' } }))
+      currentMockApi.mocks.fetchList.mockResolvedValue(
+        makeListPayload({ default_rules: { min_rating: 7, media: 'movie' } }),
+      )
 
       const store = useHotlistStore()
       await store.loadList()
@@ -300,7 +320,9 @@ describe('useHotlistStore', () => {
     })
 
     it('discardDirty 恢复到 original', async () => {
-      currentMockApi.mocks.fetchList.mockResolvedValue(makeListPayload({ default_rules: { min_rating: 7 } }))
+      currentMockApi.mocks.fetchList.mockResolvedValue(
+        makeListPayload({ default_rules: { min_rating: 7 } }),
+      )
 
       const store = useHotlistStore()
       await store.loadList()
@@ -312,7 +334,9 @@ describe('useHotlistStore', () => {
     })
 
     it('dirtyActive 计算属性', async () => {
-      currentMockApi.mocks.fetchList.mockResolvedValue(makeListPayload({ default_rules: { min_rating: 7 } }))
+      currentMockApi.mocks.fetchList.mockResolvedValue(
+        makeListPayload({ default_rules: { min_rating: 7 } }),
+      )
 
       const store = useHotlistStore()
       await store.loadList()
@@ -324,8 +348,13 @@ describe('useHotlistStore', () => {
     })
 
     it('saveDirty 成功：更新 original 和 defaultRules', async () => {
-      currentMockApi.mocks.fetchList.mockResolvedValue(makeListPayload({ default_rules: { min_rating: 7 } }))
-      currentMockApi.mocks.saveDefaultRules.mockResolvedValue({ ok: true, rules: { min_rating: 9 } })
+      currentMockApi.mocks.fetchList.mockResolvedValue(
+        makeListPayload({ default_rules: { min_rating: 7 } }),
+      )
+      currentMockApi.mocks.saveDefaultRules.mockResolvedValue({
+        ok: true,
+        rules: { min_rating: 9 },
+      })
 
       const store = useHotlistStore()
       await store.loadList()
@@ -340,7 +369,9 @@ describe('useHotlistStore', () => {
     })
 
     it('saveDirty 失败：返回错误信息', async () => {
-      currentMockApi.mocks.fetchList.mockResolvedValue(makeListPayload({ default_rules: { min_rating: 7 } }))
+      currentMockApi.mocks.fetchList.mockResolvedValue(
+        makeListPayload({ default_rules: { min_rating: 7 } }),
+      )
       currentMockApi.mocks.saveDefaultRules.mockRejectedValue(new Error('保存失败'))
 
       const store = useHotlistStore()
@@ -358,12 +389,14 @@ describe('useHotlistStore', () => {
 
   describe('helper methods', () => {
     it('subscribedKeys 返回已订阅的 key 集合', async () => {
-      currentMockApi.mocks.fetchList.mockResolvedValue(makeListPayload({
-        subscriptions: [
-          { chat_id: 123, list_key: 'movie_top250' },
-          { chat_id: 123, list_key: 'tv_hot' },
-        ],
-      }))
+      currentMockApi.mocks.fetchList.mockResolvedValue(
+        makeListPayload({
+          subscriptions: [
+            { chat_id: 123, list_key: 'movie_top250' },
+            { chat_id: 123, list_key: 'tv_hot' },
+          ],
+        }),
+      )
 
       const store = useHotlistStore()
       await store.loadList()

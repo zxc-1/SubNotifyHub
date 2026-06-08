@@ -30,7 +30,9 @@ const counts = computed(() => {
   const enabled = list.filter((t) => t.enabled).length
   const running = list.filter((t) => t.enabled && taskStatus(t) === 'running').length
   const failed = list.filter((t) => t.enabled && taskStatus(t) === 'failed').length
-  const healthy = list.filter((t) => t.enabled && ['success', 'ready'].includes(taskStatus(t))).length
+  const healthy = list.filter(
+    (t) => t.enabled && ['success', 'ready'].includes(taskStatus(t)),
+  ).length
   const idle = list.filter((t) => !t.enabled || taskStatus(t) === 'idle').length
   return { total, enabled, running, failed, healthy, idle }
 })
@@ -56,7 +58,8 @@ const rhythmBars = computed<Array<{ h: number; cls: string; title: string }>>(()
   const max = Math.max(1, ...rhythm)
   const now = new Date()
   const range = dash.value.range
-  const nowIdx = range === 'day' ? now.getHours() : range === 'week' ? now.getDay() : now.getDate() - 1
+  const nowIdx =
+    range === 'day' ? now.getHours() : range === 'week' ? now.getDay() : now.getDate() - 1
   return rhythm.map((v, i) => {
     const h = Math.max(2, Math.round((v / max) * 100))
     let cls = 'rhythm-bar'
@@ -115,7 +118,8 @@ function pickDbSource(v: string): void {
 
 // ── Stack sub ─────────────────────────────────────────────────
 const stackSub = computed(() => {
-  const rangeLabel = dash.value.range === 'day' ? '近 14 天' : dash.value.range === 'week' ? '近 8 周' : '近 6 月'
+  const rangeLabel =
+    dash.value.range === 'day' ? '近 14 天' : dash.value.range === 'week' ? '近 8 周' : '近 6 月'
   return dash.value.view === 'sections'
     ? `${rangeLabel}各来源板块累计贡献`
     : `${rangeLabel}各来源堆叠贡献`
@@ -213,7 +217,6 @@ onMounted(() => {
   <section class="hero-status" id="heroStatus" aria-label="任务系统实时状态">
     <div class="hero-status-bg" aria-hidden="true"></div>
     <div class="hero-status-content">
-
       <div class="hero-status-left">
         <div class="live-indicator" aria-label="实时数据">
           <span class="live-dot" aria-hidden="true"></span>
@@ -222,13 +225,21 @@ onMounted(() => {
         <div class="status-block">
           <h1 class="status-title" id="hsTitle" :class="hsTitle.cls">{{ hsTitle.text }}</h1>
           <div class="status-inline-metrics" role="group" aria-label="任务状态计数">
-            <span class="sim-item"><b id="hsTotal">{{ counts.total }}</b> 任务</span>
+            <span class="sim-item"
+              ><b id="hsTotal">{{ counts.total }}</b> 任务</span
+            >
             <span class="sim-divider" aria-hidden="true"></span>
-            <span class="sim-item ok"><b id="hsHealthy">{{ counts.healthy }}</b> 健康</span>
+            <span class="sim-item ok"
+              ><b id="hsHealthy">{{ counts.healthy }}</b> 健康</span
+            >
             <span class="sim-divider" aria-hidden="true"></span>
-            <span class="sim-item warn"><b id="hsIdle">{{ counts.idle }}</b> 闲置</span>
+            <span class="sim-item warn"
+              ><b id="hsIdle">{{ counts.idle }}</b> 闲置</span
+            >
             <span class="sim-divider" aria-hidden="true"></span>
-            <span class="sim-item err"><b id="hsFailed">{{ counts.failed }}</b> 失败</span>
+            <span class="sim-item err"
+              ><b id="hsFailed">{{ counts.failed }}</b> 失败</span
+            >
           </div>
         </div>
       </div>
@@ -258,7 +269,9 @@ onMounted(() => {
                 :class="{ active: dash.range === opt.value }"
                 :data-range="opt.value"
                 @click="pickRange(opt.value)"
-              >{{ opt.label }}</button>
+              >
+                {{ opt.label }}
+              </button>
             </div>
           </div>
           <div class="rhythm-bars" id="hsRhythm" aria-hidden="true">
@@ -292,32 +305,53 @@ onMounted(() => {
             :class="{ active: dash.view === opt.value }"
             :data-view="opt.value"
             @click="pickView(opt.value)"
-          >{{ opt.label }}</button>
+          >
+            {{ opt.label }}
+          </button>
         </div>
       </div>
 
-      <div class="section-bars" id="sectionBars" :style="{ display: dash.view === 'sections' ? '' : 'none' }">
-        <div
-          v-for="(row, i) in sectionBars"
-          :key="i"
-          class="sb-row"
-          :class="row.cls"
-        >
+      <div
+        class="section-bars"
+        id="sectionBars"
+        :style="{ display: dash.view === 'sections' ? '' : 'none' }"
+      >
+        <div v-for="(row, i) in sectionBars" :key="i" class="sb-row" :class="row.cls">
           <span class="sb-name" :title="row.name">{{ row.name }}</span>
-          <span class="sb-bar"><span class="sb-fill" :style="{ width: row.width + '%' }"></span></span>
+          <span class="sb-bar"
+            ><span class="sb-fill" :style="{ width: row.width + '%' }"></span
+          ></span>
           <span class="sb-val">{{ row.valueText }}</span>
           <span class="sb-pct">{{ row.pct }}%</span>
         </div>
       </div>
 
-      <div class="area-chart" id="areaChart" :style="{ display: dash.view === 'sources' ? '' : 'none' }">
-        <AreaChart v-if="dash.view === 'sources'" :daily="dash.data?.daily ?? []" :range="dash.range" />
+      <div
+        class="area-chart"
+        id="areaChart"
+        :style="{ display: dash.view === 'sources' ? '' : 'none' }"
+      >
+        <AreaChart
+          v-if="dash.view === 'sources'"
+          :daily="dash.data?.daily ?? []"
+          :range="dash.range"
+        />
       </div>
 
-      <div class="chart-legend" id="stackLegend" :style="{ display: dash.view === 'sources' ? '' : 'none' }">
-        <span class="lg-item" data-key="sht"><span class="dot" style="background:#ff6b35"></span>sehuatang</span>
-        <span class="lg-item" data-key="t66y"><span class="dot" style="background:#ffba08"></span>t66y</span>
-        <span class="lg-item" data-key="x1080x"><span class="dot" style="background:#a855f7"></span>x1080x</span>
+      <div
+        class="chart-legend"
+        id="stackLegend"
+        :style="{ display: dash.view === 'sources' ? '' : 'none' }"
+      >
+        <span class="lg-item" data-key="sht"
+          ><span class="dot" style="background: #ff6b35"></span>sehuatang</span
+        >
+        <span class="lg-item" data-key="t66y"
+          ><span class="dot" style="background: #ffba08"></span>t66y</span
+        >
+        <span class="lg-item" data-key="x1080x"
+          ><span class="dot" style="background: #a855f7"></span>x1080x</span
+        >
       </div>
     </div>
 
@@ -329,7 +363,14 @@ onMounted(() => {
         <div class="health-summary" id="healthSummary">
           <div class="health-mini-donut">
             <svg viewBox="0 0 78 78" role="img" aria-label="任务健康分布">
-              <circle cx="39" cy="39" r="28" stroke="rgba(255,255,255,0.05)" stroke-width="8" fill="none" />
+              <circle
+                cx="39"
+                cy="39"
+                r="28"
+                stroke="rgba(255,255,255,0.05)"
+                stroke-width="8"
+                fill="none"
+              />
               <path
                 v-for="(p, i) in healthSummary.paths"
                 :key="i"
@@ -345,10 +386,18 @@ onMounted(() => {
             </div>
           </div>
           <div class="health-counts">
-            <div class="hc-item ok"><b>{{ healthSummary.ok }}</b> 健康</div>
-            <div class="hc-item err"><b>{{ healthSummary.err }}</b> 失败</div>
-            <div class="hc-item idle"><b>{{ healthSummary.idle }}</b> 未启用</div>
-            <div class="hc-item warn"><b>{{ healthSummary.warn }}</b> 告警</div>
+            <div class="hc-item ok">
+              <b>{{ healthSummary.ok }}</b> 健康
+            </div>
+            <div class="hc-item err">
+              <b>{{ healthSummary.err }}</b> 失败
+            </div>
+            <div class="hc-item idle">
+              <b>{{ healthSummary.idle }}</b> 未启用
+            </div>
+            <div class="hc-item warn">
+              <b>{{ healthSummary.warn }}</b> 告警
+            </div>
           </div>
         </div>
       </div>
@@ -367,21 +416,23 @@ onMounted(() => {
               :class="{ active: dash.dbSource === opt.value }"
               :data-source="opt.value"
               @click="pickDbSource(opt.value)"
-            >{{ opt.label }}</button>
+            >
+              {{ opt.label }}
+            </button>
           </div>
         </div>
         <div class="db-stock-mini" id="dbStockMini">
-          <div
-            v-for="(row, i) in dbStockRows"
-            :key="i"
-            class="dsm-row"
-            :title="row.title"
-          >
+          <div v-for="(row, i) in dbStockRows" :key="i" class="dsm-row" :title="row.title">
             <span class="dsm-name">{{ row.name }}</span>
             <span class="dsm-track">
-              <span class="dsm-fill" :style="{ width: row.width + '%', background: row.color }"></span>
+              <span
+                class="dsm-fill"
+                :style="{ width: row.width + '%', background: row.color }"
+              ></span>
             </span>
-            <span class="dsm-val">{{ row.valueText }}<small>{{ row.pct }}%</small></span>
+            <span class="dsm-val"
+              >{{ row.valueText }}<small>{{ row.pct }}%</small></span
+            >
           </div>
         </div>
       </div>

@@ -32,9 +32,11 @@ function tsOf(l: MonitorLog): number {
 const rangeFiltered = computed<MonitorLog[]>(() => {
   const now = Date.now()
   const span =
-    monitor.value.range === '7d' ? 7 * 86_400_000
-    : monitor.value.range === '30d' ? 30 * 86_400_000
-    : 86_400_000
+    monitor.value.range === '7d'
+      ? 7 * 86_400_000
+      : monitor.value.range === '30d'
+        ? 30 * 86_400_000
+        : 86_400_000
   const start = now - span
   return monitor.value.logs.filter((l) => {
     const t = tsOf(l)
@@ -46,11 +48,12 @@ const rangeFiltered = computed<MonitorLog[]>(() => {
 
 const enabled = computed(() => !!monitor.value.config?.enabled)
 const total = computed(() => rangeFiltered.value.length)
-const autoCount = computed(() =>
-  rangeFiltered.value.filter((l) => {
-    const a = String(l.action_taken || '').toLowerCase()
-    return a && !['pending', 'manual'].includes(a)
-  }).length,
+const autoCount = computed(
+  () =>
+    rangeFiltered.value.filter((l) => {
+      const a = String(l.action_taken || '').toLowerCase()
+      return a && !['pending', 'manual'].includes(a)
+    }).length,
 )
 const lastTs = computed(() => {
   const arr = rangeFiltered.value.map(tsOf).filter(Boolean)

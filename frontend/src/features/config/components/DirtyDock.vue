@@ -51,7 +51,8 @@ function onSaveClick(): void {
     :class="{ 'is-visible': isDirty }"
   >
     <span class="dirty-dock-count">
-      <b id="dirtyCount">{{ dirtyCount }}</b>项未保存
+      <b id="dirtyCount">{{ dirtyCount }}</b
+      >项未保存
     </span>
     <button
       class="btn btn-sm btn-ghost"
@@ -60,7 +61,13 @@ function onSaveClick(): void {
       :disabled="saving"
       @click="openPreview"
     >
-      <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true">
+      <svg
+        fill="none"
+        stroke="currentColor"
+        stroke-width="2"
+        viewBox="0 0 24 24"
+        aria-hidden="true"
+      >
         <path d="M9 6L6 9l3 3" />
         <path d="M15 18l3-3-3-3" />
         <path d="M6 9h12" />
@@ -84,7 +91,13 @@ function onSaveClick(): void {
       :disabled="saving"
       @click="onSaveClick"
     >
-      <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true">
+      <svg
+        fill="none"
+        stroke="currentColor"
+        stroke-width="2"
+        viewBox="0 0 24 24"
+        aria-hidden="true"
+      >
         <path d="M5 13l4 4L19 7" />
       </svg>
       {{ saving ? '保存中…' : '保存' }}

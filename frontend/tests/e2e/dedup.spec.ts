@@ -53,7 +53,9 @@ test.describe('admin_dedup 业务流程', () => {
     })
 
     // 等到初次加载完成（config + logs 各至少 1 次）
-    await expect.poll(() => Math.min(counts.config, counts.logs), { timeout: 10_000 }).toBeGreaterThanOrEqual(1)
+    await expect
+      .poll(() => Math.min(counts.config, counts.logs), { timeout: 10_000 })
+      .toBeGreaterThanOrEqual(1)
 
     const before = { ...counts }
     // MonitorPage 内 dedup-card-actions 里的 #monitorRefresh 按钮
@@ -63,7 +65,9 @@ test.describe('admin_dedup 业务流程', () => {
     await expect.poll(() => counts.logs - before.logs, { timeout: 5_000 }).toBeGreaterThanOrEqual(1)
   })
 
-  test('设置页保存：修改 enabled → 点保存配置 → PUT /dedup/schedule/config 拦截校验 body', async ({ page }) => {
+  test('设置页保存：修改 enabled → 点保存配置 → PUT /dedup/schedule/config 拦截校验 body', async ({
+    page,
+  }) => {
     await authAndMock(page)
 
     let savedPayload: unknown = null

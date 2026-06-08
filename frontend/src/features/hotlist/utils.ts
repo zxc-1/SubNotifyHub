@@ -15,7 +15,7 @@ export const RULE_FIELD_KEYS: ReadonlyArray<keyof AutoRules> = [
 ] as const
 
 export function normalizeRules(rules: AutoRules | null | undefined): AutoRules {
-  const r = (rules && typeof rules === 'object') ? rules : {}
+  const r = rules && typeof rules === 'object' ? rules : {}
   const out: Record<string, unknown> = {}
   for (const k of RULE_FIELD_KEYS) {
     const v = (r as Record<string, unknown>)[k]
@@ -162,7 +162,7 @@ export function countRulesDiff(a: AutoRules, b: AutoRules): number {
   const keys = new Set<string>([
     ...Object.keys(ax),
     ...Object.keys(bx),
-    ...RULE_FIELD_KEYS as readonly string[],
+    ...(RULE_FIELD_KEYS as readonly string[]),
   ])
   let n = 0
   for (const k of keys) {

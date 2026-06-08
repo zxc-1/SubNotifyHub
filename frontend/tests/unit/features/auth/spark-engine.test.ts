@@ -1,5 +1,9 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest'
-import { createSparkEngine, resolveCenterX, bridgeOrphanCells } from '@/features/auth/spark/sparkEngine'
+import {
+  createSparkEngine,
+  resolveCenterX,
+  bridgeOrphanCells,
+} from '@/features/auth/spark/sparkEngine'
 import { LOGO_PATH, LOGO_VIEWBOX } from '@/features/auth/spark/logoPath'
 
 describe('bridgeOrphanCells · 孤儿格接回中心连通分量', () => {
@@ -10,7 +14,12 @@ describe('bridgeOrphanCells · 孤儿格接回中心连通分量', () => {
     for (let h = 0; h < q.length; h++) {
       const col = q[h] % gridN
       const row = Math.floor(q[h] / gridN)
-      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      for (const [dx, dy] of [
+        [1, 0],
+        [-1, 0],
+        [0, 1],
+        [0, -1],
+      ]) {
         const nc = col + dx
         const nr = row + dy
         const ni = nr * gridN + nc
@@ -27,7 +36,14 @@ describe('bridgeOrphanCells · 孤儿格接回中心连通分量', () => {
     const N = 11
     const center = 5 * N + 5 // (5,5)
     // 主体:中心一个十字;孤儿:(5,9) 离主体 3 格
-    const occupied = new Set<number>([center, center + 1, center - 1, center + N, center - N, 9 * N + 5])
+    const occupied = new Set<number>([
+      center,
+      center + 1,
+      center - 1,
+      center + N,
+      center - N,
+      9 * N + 5,
+    ])
     const before = reachCount(occupied, N, center)
     expect(before).toBeLessThan(occupied.size) // 起初有孤儿
 
@@ -129,7 +145,14 @@ function installFakeCanvas2D(filledRatio: number): void {
 describe('sparkEngine · real engine (faked canvas pixels)', () => {
   beforeEach(() => {
     installFakeCanvas2D(0.8)
-    vi.stubGlobal('DOMMatrix', class { scale() { return this } })
+    vi.stubGlobal(
+      'DOMMatrix',
+      class {
+        scale() {
+          return this
+        }
+      },
+    )
     vi.stubGlobal(
       'Path2D',
       class {
@@ -178,7 +201,12 @@ describe('sparkEngine · real engine (faked canvas pixels)', () => {
     const cv = document.createElement('canvas')
     let rect = { ...initial, top: 0, left: 0, right: initial.width, bottom: initial.height }
     Object.defineProperty(cv, 'getBoundingClientRect', { value: () => rect })
-    return { cv, setRect: (w: number, h: number) => { rect = { width: w, height: h, top: 0, left: 0, right: w, bottom: h } } }
+    return {
+      cv,
+      setRect: (w: number, h: number) => {
+        rect = { width: w, height: h, top: 0, left: 0, right: w, bottom: h }
+      },
+    }
   }
 
   it('resize() 不写死显式 style.width/height(交给 CSS 100%,避免钉死后无法跟随视口)', () => {

@@ -53,10 +53,18 @@ onBeforeUnmount(() => {
 <template>
   <Teleport to="body">
     <div v-if="open" class="legacy-page legacy-page-hotlist">
-      <aside class="hl-drawer open" id="itemsDrawer" role="dialog" aria-modal="true" aria-labelledby="itemsDrawerTitle">
+      <aside
+        class="hl-drawer open"
+        id="itemsDrawer"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="itemsDrawerTitle"
+      >
         <div class="hl-drawer-header">
           <h2 id="itemsDrawerTitle" class="hl-drawer-title">{{ title || '最近条目' }}</h2>
-          <button type="button" class="modal-close" aria-label="关闭" @click="emit('close')">&times;</button>
+          <button type="button" class="modal-close" aria-label="关闭" @click="emit('close')">
+            &times;
+          </button>
         </div>
         <div class="hl-drawer-body">
           <div v-if="meta" class="hl-drawer-meta">{{ meta }}</div>
@@ -97,7 +105,8 @@ onBeforeUnmount(() => {
               target="_blank"
               rel="noopener noreferrer"
               class="hl-item-link"
-            >详情</a>
+              >详情</a
+            >
           </div>
         </div>
       </aside>

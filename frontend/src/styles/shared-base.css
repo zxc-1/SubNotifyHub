@@ -13,7 +13,13 @@
 .legacy-page-crawler {
   /* ============ CSS Tokens ============ */
   /* Reset */
-  *, *::before, *::after { margin: 0; padding: 0; box-sizing: border-box; }
+  *,
+  *::before,
+  *::after {
+    margin: 0;
+    padding: 0;
+    box-sizing: border-box;
+  }
 
   /* CSS 变量已在全局 :root 中定义，这里不重复 */
 }
@@ -25,14 +31,23 @@
 .legacy-page-hotlist ::selection,
 .legacy-page-config ::selection,
 .legacy-page-dedup ::selection,
-.legacy-page-crawler ::selection { background: var(--accent); color: #fff; }
+.legacy-page-crawler ::selection {
+  background: var(--accent);
+  color: #fff;
+}
 
 .legacy-page button,
 .legacy-page-dashboard button,
 .legacy-page-hotlist button,
 .legacy-page-config button,
 .legacy-page-dedup button,
-.legacy-page-crawler button { font: inherit; color: inherit; background: none; border: none; cursor: pointer; }
+.legacy-page-crawler button {
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: none;
+  cursor: pointer;
+}
 
 .legacy-page input,
 .legacy-page select,
@@ -51,21 +66,29 @@
 .legacy-page-dedup textarea,
 .legacy-page-crawler input,
 .legacy-page-crawler select,
-.legacy-page-crawler textarea { font: inherit; color: inherit; }
+.legacy-page-crawler textarea {
+  font: inherit;
+  color: inherit;
+}
 
 .legacy-page a,
 .legacy-page-dashboard a,
 .legacy-page-hotlist a,
 .legacy-page-config a,
 .legacy-page-dedup a,
-.legacy-page-crawler a { color: inherit; text-decoration: none; }
+.legacy-page-crawler a {
+  color: inherit;
+  text-decoration: none;
+}
 
 .legacy-page [hidden],
 .legacy-page-dashboard [hidden],
 .legacy-page-hotlist [hidden],
 .legacy-page-config [hidden],
 .legacy-page-dedup [hidden],
-.legacy-page-crawler [hidden] { display: none !important; }
+.legacy-page-crawler [hidden] {
+  display: none !important;
+}
 
 /* Empty state */
 .legacy-page .empty-state,
@@ -94,13 +117,19 @@
 .legacy-page-hotlist .empty-state h3,
 .legacy-page-config .empty-state h3,
 .legacy-page-dedup .empty-state h3,
-.legacy-page-crawler .empty-state h3 { font-size: 17px; color: var(--text); margin-bottom: 6px; }
+.legacy-page-crawler .empty-state h3 {
+  font-size: 17px;
+  color: var(--text);
+  margin-bottom: 6px;
+}
 .legacy-page .empty-state p,
 .legacy-page-dashboard .empty-state p,
 .legacy-page-hotlist .empty-state p,
 .legacy-page-config .empty-state p,
 .legacy-page-dedup .empty-state p,
-.legacy-page-crawler .empty-state p { font-size: 13px; }
+.legacy-page-crawler .empty-state p {
+  font-size: 13px;
+}
 
 /* Icon button */
 .legacy-page .icon-btn,
@@ -123,19 +152,27 @@
 .legacy-page-hotlist .icon-btn:hover,
 .legacy-page-config .icon-btn:hover,
 .legacy-page-dedup .icon-btn:hover,
-.legacy-page-crawler .icon-btn:hover { color: var(--text); background: rgba(255,255,255,0.06); }
+.legacy-page-crawler .icon-btn:hover {
+  color: var(--text);
+  background: rgba(255, 255, 255, 0.06);
+}
 .legacy-page .icon-btn svg,
 .legacy-page-dashboard .icon-btn svg,
 .legacy-page-hotlist .icon-btn svg,
 .legacy-page-config .icon-btn svg,
 .legacy-page-dedup .icon-btn svg,
-.legacy-page-crawler .icon-btn svg { width: 18px; height: 18px; }
-:root[data-theme="light"] .legacy-page .icon-btn:hover,
-:root[data-theme="light"] .legacy-page-dashboard .icon-btn:hover,
-:root[data-theme="light"] .legacy-page-hotlist .icon-btn:hover,
-:root[data-theme="light"] .legacy-page-config .icon-btn:hover,
-:root[data-theme="light"] .legacy-page-dedup .icon-btn:hover,
-:root[data-theme="light"] .legacy-page-crawler .icon-btn:hover { background: rgba(15,23,42,0.05); }
+.legacy-page-crawler .icon-btn svg {
+  width: 18px;
+  height: 18px;
+}
+:root[data-theme='light'] .legacy-page .icon-btn:hover,
+:root[data-theme='light'] .legacy-page-dashboard .icon-btn:hover,
+:root[data-theme='light'] .legacy-page-hotlist .icon-btn:hover,
+:root[data-theme='light'] .legacy-page-config .icon-btn:hover,
+:root[data-theme='light'] .legacy-page-dedup .icon-btn:hover,
+:root[data-theme='light'] .legacy-page-crawler .icon-btn:hover {
+  background: rgba(15, 23, 42, 0.05);
+}
 
 /* A11y */
 .legacy-page :focus-visible,
@@ -190,19 +227,22 @@
 .legacy-page-hotlist .btn svg,
 .legacy-page-config .btn svg,
 .legacy-page-dedup .btn svg,
-.legacy-page-crawler .btn svg { width: 16px; height: 16px; }
+.legacy-page-crawler .btn svg {
+  width: 16px;
+  height: 16px;
+}
 .legacy-page .btn:disabled,
-.legacy-page .btn[aria-disabled="true"],
+.legacy-page .btn[aria-disabled='true'],
 .legacy-page-dashboard .btn:disabled,
-.legacy-page-dashboard .btn[aria-disabled="true"],
+.legacy-page-dashboard .btn[aria-disabled='true'],
 .legacy-page-hotlist .btn:disabled,
-.legacy-page-hotlist .btn[aria-disabled="true"],
+.legacy-page-hotlist .btn[aria-disabled='true'],
 .legacy-page-config .btn:disabled,
-.legacy-page-config .btn[aria-disabled="true"],
+.legacy-page-config .btn[aria-disabled='true'],
 .legacy-page-dedup .btn:disabled,
-.legacy-page-dedup .btn[aria-disabled="true"],
+.legacy-page-dedup .btn[aria-disabled='true'],
 .legacy-page-crawler .btn:disabled,
-.legacy-page-crawler .btn[aria-disabled="true"] {
+.legacy-page-crawler .btn[aria-disabled='true'] {
   opacity: 0.5;
   cursor: not-allowed;
   pointer-events: none;
@@ -223,7 +263,10 @@
 .legacy-page-hotlist .btn-primary:hover,
 .legacy-page-config .btn-primary:hover,
 .legacy-page-dedup .btn-primary:hover,
-.legacy-page-crawler .btn-primary:hover { transform: translateY(-1px); box-shadow: 0 6px 18px var(--accent-glow); }
+.legacy-page-crawler .btn-primary:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 6px 18px var(--accent-glow);
+}
 
 .legacy-page .btn-secondary,
 .legacy-page-dashboard .btn-secondary,
@@ -231,7 +274,7 @@
 .legacy-page-config .btn-secondary,
 .legacy-page-dedup .btn-secondary,
 .legacy-page-crawler .btn-secondary {
-  background: rgba(255,255,255,0.04);
+  background: rgba(255, 255, 255, 0.04);
   border-color: var(--border);
   color: var(--text);
 }
@@ -240,19 +283,26 @@
 .legacy-page-hotlist .btn-secondary:hover,
 .legacy-page-config .btn-secondary:hover,
 .legacy-page-dedup .btn-secondary:hover,
-.legacy-page-crawler .btn-secondary:hover { background: rgba(255,255,255,0.08); border-color: var(--border-strong); }
-:root[data-theme="light"] .legacy-page .btn-secondary,
-:root[data-theme="light"] .legacy-page-dashboard .btn-secondary,
-:root[data-theme="light"] .legacy-page-hotlist .btn-secondary,
-:root[data-theme="light"] .legacy-page-config .btn-secondary,
-:root[data-theme="light"] .legacy-page-dedup .btn-secondary,
-:root[data-theme="light"] .legacy-page-crawler .btn-secondary { background: rgba(15,23,42,0.03); }
-:root[data-theme="light"] .legacy-page .btn-secondary:hover,
-:root[data-theme="light"] .legacy-page-dashboard .btn-secondary:hover,
-:root[data-theme="light"] .legacy-page-hotlist .btn-secondary:hover,
-:root[data-theme="light"] .legacy-page-config .btn-secondary:hover,
-:root[data-theme="light"] .legacy-page-dedup .btn-secondary:hover,
-:root[data-theme="light"] .legacy-page-crawler .btn-secondary:hover { background: rgba(15,23,42,0.06); }
+.legacy-page-crawler .btn-secondary:hover {
+  background: rgba(255, 255, 255, 0.08);
+  border-color: var(--border-strong);
+}
+:root[data-theme='light'] .legacy-page .btn-secondary,
+:root[data-theme='light'] .legacy-page-dashboard .btn-secondary,
+:root[data-theme='light'] .legacy-page-hotlist .btn-secondary,
+:root[data-theme='light'] .legacy-page-config .btn-secondary,
+:root[data-theme='light'] .legacy-page-dedup .btn-secondary,
+:root[data-theme='light'] .legacy-page-crawler .btn-secondary {
+  background: rgba(15, 23, 42, 0.03);
+}
+:root[data-theme='light'] .legacy-page .btn-secondary:hover,
+:root[data-theme='light'] .legacy-page-dashboard .btn-secondary:hover,
+:root[data-theme='light'] .legacy-page-hotlist .btn-secondary:hover,
+:root[data-theme='light'] .legacy-page-config .btn-secondary:hover,
+:root[data-theme='light'] .legacy-page-dedup .btn-secondary:hover,
+:root[data-theme='light'] .legacy-page-crawler .btn-secondary:hover {
+  background: rgba(15, 23, 42, 0.06);
+}
 
 .legacy-page .btn-ghost,
 .legacy-page-dashboard .btn-ghost,
@@ -268,7 +318,10 @@
 .legacy-page-hotlist .btn-ghost:hover,
 .legacy-page-config .btn-ghost:hover,
 .legacy-page-dedup .btn-ghost:hover,
-.legacy-page-crawler .btn-ghost:hover { color: var(--text); background: rgba(255,255,255,0.04); }
+.legacy-page-crawler .btn-ghost:hover {
+  color: var(--text);
+  background: rgba(255, 255, 255, 0.04);
+}
 
 .legacy-page .btn-danger,
 .legacy-page-dashboard .btn-danger,
@@ -285,26 +338,40 @@
 .legacy-page-hotlist .btn-danger:hover,
 .legacy-page-config .btn-danger:hover,
 .legacy-page-dedup .btn-danger:hover,
-.legacy-page-crawler .btn-danger:hover { background: rgba(239, 68, 68, 0.2); border-color: var(--state-error); }
+.legacy-page-crawler .btn-danger:hover {
+  background: rgba(239, 68, 68, 0.2);
+  border-color: var(--state-error);
+}
 
 .legacy-page .btn-sm,
 .legacy-page-dashboard .btn-sm,
 .legacy-page-hotlist .btn-sm,
 .legacy-page-config .btn-sm,
 .legacy-page-dedup .btn-sm,
-.legacy-page-crawler .btn-sm { height: 32px; padding: 0 12px; font-size: 13px; }
+.legacy-page-crawler .btn-sm {
+  height: 32px;
+  padding: 0 12px;
+  font-size: 13px;
+}
 .legacy-page .btn-xs,
 .legacy-page-dashboard .btn-xs,
 .legacy-page-hotlist .btn-xs,
 .legacy-page-config .btn-xs,
 .legacy-page-dedup .btn-xs,
-.legacy-page-crawler .btn-xs { height: 26px; padding: 0 10px; font-size: 12px; gap: 4px; }
+.legacy-page-crawler .btn-xs {
+  height: 26px;
+  padding: 0 10px;
+  font-size: 12px;
+  gap: 4px;
+}
 .legacy-page .btn-block,
 .legacy-page-dashboard .btn-block,
 .legacy-page-hotlist .btn-block,
 .legacy-page-config .btn-block,
 .legacy-page-dedup .btn-block,
-.legacy-page-crawler .btn-block { width: 100%; }
+.legacy-page-crawler .btn-block {
+  width: 100%;
+}
 
 /* ============ Chips ============ */
 
@@ -319,7 +386,7 @@
   gap: 6px;
   height: 26px;
   padding: 0 10px;
-  background: rgba(255,255,255,0.05);
+  background: rgba(255, 255, 255, 0.05);
   border: 1px solid var(--border);
   border-radius: var(--radius-pill);
   font-size: 12px;
@@ -331,31 +398,51 @@
 .legacy-page-hotlist .chip.success,
 .legacy-page-config .chip.success,
 .legacy-page-dedup .chip.success,
-.legacy-page-crawler .chip.success { color: var(--state-success); border-color: rgba(34,197,94,0.3); background: rgba(34,197,94,0.08); }
+.legacy-page-crawler .chip.success {
+  color: var(--state-success);
+  border-color: rgba(34, 197, 94, 0.3);
+  background: rgba(34, 197, 94, 0.08);
+}
 .legacy-page .chip.warning,
 .legacy-page-dashboard .chip.warning,
 .legacy-page-hotlist .chip.warning,
 .legacy-page-config .chip.warning,
 .legacy-page-dedup .chip.warning,
-.legacy-page-crawler .chip.warning { color: var(--state-warning); border-color: rgba(245,158,11,0.3); background: rgba(245,158,11,0.08); }
+.legacy-page-crawler .chip.warning {
+  color: var(--state-warning);
+  border-color: rgba(245, 158, 11, 0.3);
+  background: rgba(245, 158, 11, 0.08);
+}
 .legacy-page .chip.error,
 .legacy-page-dashboard .chip.error,
 .legacy-page-hotlist .chip.error,
 .legacy-page-config .chip.error,
 .legacy-page-dedup .chip.error,
-.legacy-page-crawler .chip.error { color: var(--state-error); border-color: rgba(239,68,68,0.3); background: rgba(239,68,68,0.08); }
+.legacy-page-crawler .chip.error {
+  color: var(--state-error);
+  border-color: rgba(239, 68, 68, 0.3);
+  background: rgba(239, 68, 68, 0.08);
+}
 .legacy-page .chip.info,
 .legacy-page-dashboard .chip.info,
 .legacy-page-hotlist .chip.info,
 .legacy-page-config .chip.info,
 .legacy-page-dedup .chip.info,
-.legacy-page-crawler .chip.info { color: var(--state-info); border-color: rgba(59,130,246,0.3); background: rgba(59,130,246,0.08); }
+.legacy-page-crawler .chip.info {
+  color: var(--state-info);
+  border-color: rgba(59, 130, 246, 0.3);
+  background: rgba(59, 130, 246, 0.08);
+}
 .legacy-page .chip.accent,
 .legacy-page-dashboard .chip.accent,
 .legacy-page-hotlist .chip.accent,
 .legacy-page-config .chip.accent,
 .legacy-page-dedup .chip.accent,
-.legacy-page-crawler .chip.accent { color: var(--accent); border-color: rgba(255,107,53,0.3); background: rgba(255,107,53,0.08); }
+.legacy-page-crawler .chip.accent {
+  color: var(--accent);
+  border-color: rgba(255, 107, 53, 0.3);
+  background: rgba(255, 107, 53, 0.08);
+}
 
 /* ============ Tab Segmented ============ */
 
@@ -411,36 +498,46 @@
 .legacy-page-hotlist .tab-seg-btn svg,
 .legacy-page-config .tab-seg-btn svg,
 .legacy-page-dedup .tab-seg-btn svg,
-.legacy-page-crawler .tab-seg-btn svg { width: 14px; height: 14px; }
+.legacy-page-crawler .tab-seg-btn svg {
+  width: 14px;
+  height: 14px;
+}
 .legacy-page .tab-seg-btn:hover,
 .legacy-page-dashboard .tab-seg-btn:hover,
 .legacy-page-hotlist .tab-seg-btn:hover,
 .legacy-page-config .tab-seg-btn:hover,
 .legacy-page-dedup .tab-seg-btn:hover,
-.legacy-page-crawler .tab-seg-btn:hover { color: var(--text); background: rgba(255,255,255,0.04); }
-:root[data-theme="light"] .legacy-page .tab-seg-btn:hover,
-:root[data-theme="light"] .legacy-page-dashboard .tab-seg-btn:hover,
-:root[data-theme="light"] .legacy-page-hotlist .tab-seg-btn:hover,
-:root[data-theme="light"] .legacy-page-config .tab-seg-btn:hover,
-:root[data-theme="light"] .legacy-page-dedup .tab-seg-btn:hover,
-:root[data-theme="light"] .legacy-page-crawler .tab-seg-btn:hover { background: rgba(15,23,42,0.04); }
-.legacy-page .tab-seg-btn[aria-selected="true"],
-.legacy-page-dashboard .tab-seg-btn[aria-selected="true"],
-.legacy-page-hotlist .tab-seg-btn[aria-selected="true"],
-.legacy-page-config .tab-seg-btn[aria-selected="true"],
-.legacy-page-dedup .tab-seg-btn[aria-selected="true"],
-.legacy-page-crawler .tab-seg-btn[aria-selected="true"] {
-  background: linear-gradient(135deg, rgba(255,107,53,0.18), rgba(255,186,8,0.10));
+.legacy-page-crawler .tab-seg-btn:hover {
+  color: var(--text);
+  background: rgba(255, 255, 255, 0.04);
+}
+:root[data-theme='light'] .legacy-page .tab-seg-btn:hover,
+:root[data-theme='light'] .legacy-page-dashboard .tab-seg-btn:hover,
+:root[data-theme='light'] .legacy-page-hotlist .tab-seg-btn:hover,
+:root[data-theme='light'] .legacy-page-config .tab-seg-btn:hover,
+:root[data-theme='light'] .legacy-page-dedup .tab-seg-btn:hover,
+:root[data-theme='light'] .legacy-page-crawler .tab-seg-btn:hover {
+  background: rgba(15, 23, 42, 0.04);
+}
+.legacy-page .tab-seg-btn[aria-selected='true'],
+.legacy-page-dashboard .tab-seg-btn[aria-selected='true'],
+.legacy-page-hotlist .tab-seg-btn[aria-selected='true'],
+.legacy-page-config .tab-seg-btn[aria-selected='true'],
+.legacy-page-dedup .tab-seg-btn[aria-selected='true'],
+.legacy-page-crawler .tab-seg-btn[aria-selected='true'] {
+  background: linear-gradient(135deg, rgba(255, 107, 53, 0.18), rgba(255, 186, 8, 0.1));
   color: var(--text);
   font-weight: 600;
-  box-shadow: inset 0 0 0 1px rgba(255,107,53,0.32);
+  box-shadow: inset 0 0 0 1px rgba(255, 107, 53, 0.32);
 }
-.legacy-page .tab-seg-btn[aria-selected="true"] svg,
-.legacy-page-dashboard .tab-seg-btn[aria-selected="true"] svg,
-.legacy-page-hotlist .tab-seg-btn[aria-selected="true"] svg,
-.legacy-page-config .tab-seg-btn[aria-selected="true"] svg,
-.legacy-page-dedup .tab-seg-btn[aria-selected="true"] svg,
-.legacy-page-crawler .tab-seg-btn[aria-selected="true"] svg { color: var(--accent); }
+.legacy-page .tab-seg-btn[aria-selected='true'] svg,
+.legacy-page-dashboard .tab-seg-btn[aria-selected='true'] svg,
+.legacy-page-hotlist .tab-seg-btn[aria-selected='true'] svg,
+.legacy-page-config .tab-seg-btn[aria-selected='true'] svg,
+.legacy-page-dedup .tab-seg-btn[aria-selected='true'] svg,
+.legacy-page-crawler .tab-seg-btn[aria-selected='true'] svg {
+  color: var(--accent);
+}
 
 /* ============ Forms (基础) ============ */
 

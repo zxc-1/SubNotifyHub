@@ -68,24 +68,34 @@ test.describe('admin_hotlist 缺口交互', () => {
     await page.goto('/admin/hotlist/builtins', { waitUntil: 'domcontentloaded' })
     await expect(page.getByText('豆瓣电影一周口碑榜')).toBeVisible({ timeout: 10_000 })
 
-    await page.locator('.builtin-card', { hasText: BUILTIN.title }).getByRole('button', { name: '订阅', exact: true }).click()
-    await expect.poll(() => addPayload, { timeout: 5_000 }).toMatchObject({
-      chat_id: 123456,
-      list_key: BUILTIN.key,
-      url: BUILTIN.url,
-      filters: { auto_rules: { min_rating: 7.5 }, notify_new_items: true },
-    })
+    await page
+      .locator('.builtin-card', { hasText: BUILTIN.title })
+      .getByRole('button', { name: '订阅', exact: true })
+      .click()
+    await expect
+      .poll(() => addPayload, { timeout: 5_000 })
+      .toMatchObject({
+        chat_id: 123456,
+        list_key: BUILTIN.key,
+        url: BUILTIN.url,
+        filters: { auto_rules: { min_rating: 7.5 }, notify_new_items: true },
+      })
     await expect(page.getByText('订阅成功')).toBeVisible({ timeout: 5_000 })
     await expect(page.getByText('已订阅')).toBeVisible({ timeout: 5_000 })
 
-    await page.locator('.builtin-card', { hasText: BUILTIN.title }).getByRole('button', { name: '取消订阅', exact: true }).click()
+    await page
+      .locator('.builtin-card', { hasText: BUILTIN.title })
+      .getByRole('button', { name: '取消订阅', exact: true })
+      .click()
     const unsubscribeModal = page.locator('.modal').filter({ hasText: '取消订阅' })
     await expect(unsubscribeModal).toBeVisible()
     await unsubscribeModal.getByRole('button', { name: '取消订阅', exact: true }).click()
-    await expect.poll(() => deletePayload, { timeout: 5_000 }).toMatchObject({
-      chat_id: 123456,
-      list_key: BUILTIN.key,
-    })
+    await expect
+      .poll(() => deletePayload, { timeout: 5_000 })
+      .toMatchObject({
+        chat_id: 123456,
+        list_key: BUILTIN.key,
+      })
     await expect(page.getByText('已取消订阅')).toBeVisible({ timeout: 5_000 })
   })
 
@@ -113,7 +123,9 @@ test.describe('admin_hotlist 缺口交互', () => {
     })
 
     await page.goto('/admin/hotlist/defaults', { waitUntil: 'domcontentloaded' })
-    await expect(page.getByRole('heading', { level: 2, name: '全局默认规则' })).toBeVisible({ timeout: 10_000 })
+    await expect(page.getByRole('heading', { level: 2, name: '全局默认规则' })).toBeVisible({
+      timeout: 10_000,
+    })
 
     await page.locator('#dfMinRating').selectOption('8')
     await expect(page.locator('#hlDirtyDock')).toHaveClass(/is-visible/, { timeout: 5_000 })
@@ -129,10 +141,12 @@ test.describe('admin_hotlist 缺口交互', () => {
     await expect(page.locator('#hlDirtyDock')).toHaveClass(/is-visible/, { timeout: 5_000 })
 
     await page.locator('#hlDirtyDock [data-action="save-defaults"]').click()
-    await expect.poll(() => savedRules, { timeout: 5_000 }).toMatchObject({
-      min_rating: 7.5,
-      kw_white: ['科幻'],
-    })
+    await expect
+      .poll(() => savedRules, { timeout: 5_000 })
+      .toMatchObject({
+        min_rating: 7.5,
+        kw_white: ['科幻'],
+      })
     await expect(page.getByText('默认规则已保存')).toBeVisible({ timeout: 5_000 })
   })
 })

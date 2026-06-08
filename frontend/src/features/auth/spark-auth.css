@@ -13,14 +13,19 @@
   --terra-deep: #c9694c;
   --line: rgba(120, 100, 84, 0.16);
   --sp-ease: cubic-bezier(0.22, 0.61, 0.36, 1);
-  --sp-mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --sp-mono: 'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
   position: fixed;
   inset: 0;
   z-index: 900;
   overflow: hidden;
   background: var(--paper);
   color: var(--ink);
-  font-family: "Outfit", system-ui, -apple-system, "Segoe UI", sans-serif;
+  font-family:
+    'Outfit',
+    system-ui,
+    -apple-system,
+    'Segoe UI',
+    sans-serif;
   -webkit-font-smoothing: antialiased;
 }
 
@@ -46,7 +51,12 @@
   inset: 0;
   z-index: 1;
   pointer-events: none;
-  background: radial-gradient(60% 50% at 50% 52%, rgba(250, 249, 245, 0.82), rgba(250, 249, 245, 0.32) 70%, transparent 88%);
+  background: radial-gradient(
+    60% 50% at 50% 52%,
+    rgba(250, 249, 245, 0.82),
+    rgba(250, 249, 245, 0.32) 70%,
+    transparent 88%
+  );
 }
 
 .spark-auth .bar {
@@ -65,7 +75,9 @@
   height: 38px;
   border-radius: 10px;
   object-fit: cover;
-  box-shadow: 0 8px 22px -8px rgba(201, 105, 76, 0.45), inset 0 0 0 1px rgba(255, 255, 255, 0.4);
+  box-shadow:
+    0 8px 22px -8px rgba(201, 105, 76, 0.45),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.4);
 }
 .spark-auth .bar .wm {
   font-size: 12px;
@@ -92,8 +104,13 @@
   animation: sp-pulse 1.6s ease-in-out infinite;
 }
 @keyframes sp-pulse {
-  0%, 100% { opacity: 1; }
-  50% { opacity: 0.35; }
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.35;
+  }
 }
 
 .spark-auth .center {
@@ -214,7 +231,10 @@
   border-radius: 12px;
   outline: none;
   font-family: inherit;
-  transition: border-color 0.25s, box-shadow 0.25s, background 0.25s;
+  transition:
+    border-color 0.25s,
+    box-shadow 0.25s,
+    background 0.25s;
 }
 .spark-auth .input.has-eye {
   padding-right: 44px;
@@ -225,7 +245,9 @@
 .spark-auth .input:focus {
   border-color: var(--terra);
   background: #fff;
-  box-shadow: 0 0 0 3px rgba(217, 119, 87, 0.18), 0 8px 24px -12px rgba(217, 119, 87, 0.6);
+  box-shadow:
+    0 0 0 3px rgba(217, 119, 87, 0.18),
+    0 8px 24px -12px rgba(217, 119, 87, 0.6);
 }
 .spark-auth .input:focus ~ .ic-l {
   color: var(--terra-deep);
@@ -343,8 +365,12 @@
   color: #fff;
   overflow: hidden;
   background: linear-gradient(135deg, var(--terra-deep), var(--terra));
-  box-shadow: 0 14px 30px -12px rgba(201, 105, 76, 0.7), inset 0 1px 0 rgba(255, 255, 255, 0.4);
-  transition: transform 0.15s var(--sp-ease), box-shadow 0.2s;
+  box-shadow:
+    0 14px 30px -12px rgba(201, 105, 76, 0.7),
+    inset 0 1px 0 rgba(255, 255, 255, 0.4);
+  transition:
+    transform 0.15s var(--sp-ease),
+    box-shadow 0.2s;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -396,10 +422,23 @@
   animation: sp-shake 0.45s cubic-bezier(0.36, 0, 0.66, -0.56);
 }
 @keyframes sp-shake {
-  10%, 90% { transform: translateX(-2px); }
-  20%, 80% { transform: translateX(4px); }
-  30%, 50%, 70% { transform: translateX(-8px); }
-  40%, 60% { transform: translateX(8px); }
+  10%,
+  90% {
+    transform: translateX(-2px);
+  }
+  20%,
+  80% {
+    transform: translateX(4px);
+  }
+  30%,
+  50%,
+  70% {
+    transform: translateX(-8px);
+  }
+  40%,
+  60% {
+    transform: translateX(8px);
+  }
 }
 
 /* 场景入场 */
@@ -416,8 +455,16 @@
   animation: sp-fadeUp 0.8s var(--sp-ease) 0.5s both;
 }
 @keyframes sp-fadeUp {
-  from { opacity: 0; transform: translateY(18px); filter: blur(5px); }
-  to { opacity: 1; transform: none; filter: blur(0); }
+  from {
+    opacity: 0;
+    transform: translateY(18px);
+    filter: blur(5px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+    filter: blur(0);
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -436,6 +483,10 @@
 }
 
 @media (max-width: 479px) {
-  .spark-auth .bar { padding: 18px 20px; }
-  .spark-auth .title { font-size: 34px; }
+  .spark-auth .bar {
+    padding: 18px 20px;
+  }
+  .spark-auth .title {
+    font-size: 34px;
+  }
 }

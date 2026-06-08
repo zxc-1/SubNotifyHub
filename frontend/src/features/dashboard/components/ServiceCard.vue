@@ -80,11 +80,7 @@ const iconClass = computed(() => `service-poster-icon ${props.serviceKey}-icon`)
       <!-- Forward -->
       <svg v-else-if="serviceKey === 'forward'" viewBox="0 0 24 24" fill="#FF6F00">
         <circle cx="12" cy="12" r="11" fill="#FF6F00" />
-        <path
-          d="M8 12l4-4v3h4v2h-4v3l-4-4z"
-          fill="#fff"
-          transform="rotate(180 12 12)"
-        />
+        <path d="M8 12l4-4v3h4v2h-4v3l-4-4z" fill="#fff" transform="rotate(180 12 12)" />
       </svg>
     </div>
     <div class="service-poster-name">{{ label }}</div>
