@@ -1,8 +1,15 @@
 <script setup lang="ts">
 // components/ToastStack.vue —— useToast 的视图层（App.vue 内挂一个）
-import { useToast } from '@/composables/useToast'
+import { useToast, type ToastItem } from '@/composables/useToast'
 
 const { items, dismiss } = useToast()
+
+// 抽成具名方法：避免在 @click 内联写多语句——prettier 会把内联多语句
+// 拆成多行并丢分号，导致 Vue 模板编译报错（见 ToastStack.test.ts）。
+function onAction(t: ToastItem): void {
+  t.action?.onClick()
+  dismiss(t.id)
+}
 </script>
 
 <template>
@@ -21,7 +28,7 @@ const { items, dismiss } = useToast()
             v-if="t.action"
             class="toast-action"
             type="button"
-            @click="t.action.onClick(); dismiss(t.id)"
+            @click="onAction(t)"
           >
             {{ t.action.label }}
           </button>
