@@ -97,3 +97,115 @@ test.describe('mobile viewport smoke', () => {
     expect((workspaceBox?.y ?? 0)).toBeGreaterThan((railBox?.y ?? 0))
   })
 })
+
+// 横向溢出量（>1px 视为出现了水平滚动条 / 内容溢出视口）。
+async function horizontalOverflow(page: import('@playwright/test').Page): Promise<number> {
+  return page.evaluate(() => {
+    const doc = document.documentElement
+    return Math.max(doc.scrollWidth - doc.clientWidth, document.body.scrollWidth - doc.clientWidth)
+  })
+}
+
+const ULTRA_NARROW = { width: 320, height: 640 }
+const LANDSCAPE = { width: 667, height: 375 }
+
+test.describe('mobile ultra-narrow & landscape', () => {
+  test('Shell + dashboard 在 320 超窄屏与横屏下不横向溢出，抽屉仍可用', async ({ page }) => {
+    await authAndMock(page)
+
+    await page.setViewportSize(ULTRA_NARROW)
+    await page.goto('/dashboard', { waitUntil: 'domcontentloaded' })
+    await expect(page.getByRole('heading', { level: 1, name: /你的.*私人.*影视库/ })).toBeVisible({
+      timeout: 10_000,
+    })
+    await expect.poll(() => horizontalOverflow(page), { timeout: 5_000 }).toBeLessThanOrEqual(1)
+
+    // 横屏：抽屉导航仍要能开合并跳转
+    await page.setViewportSize(LANDSCAPE)
+    await expect.poll(() => horizontalOverflow(page), { timeout: 5_000 }).toBeLessThanOrEqual(1)
+    const nav = page.locator('#mainNav')
+    await page.getByRole('button', { name: '切换导航菜单' }).click()
+    await expect(nav).toHaveClass(/open/)
+    // 抽屉自身在横屏矮视口下不应把内容推到溢出
+    await expect.poll(() => horizontalOverflow(page), { timeout: 5_000 }).toBeLessThanOrEqual(1)
+    await page.locator('#mainNav a[href="/admin/config"]').click()
+    await expect(page).toHaveURL(/\/admin\/config/)
+    await expect(nav).not.toHaveClass(/open/)
+  })
+
+  test('Rapid 秒传页在 320 超窄屏下不横向溢出且任务卡渲染', async ({ page }) => {
+    await authAndMock(page)
+    await page.route('**/api/netdisk-rapid/tasks**', async (route) => {
+      if (route.request().method() !== 'GET') return route.fallback()
+      return route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          success: true,
+          data: {
+            items: Array.from({ length: 12 }, (_, i) => ({
+              task_id: `task-${i}`,
+              batch_id: null,
+              parent_task_id: null,
+              source_type: 'share_url',
+              provider: '115',
+              source_identity: `share-${i}`,
+              // 超长无空格文件名：最容易撑破窄屏的场景
+              source_path: `/mobile/超长文件名占位String.Without.Spaces.${i}.S01E0${i}.2160p.WEB-DL.x265.HEVC.mkv`,
+              target_type: '115_normal',
+              target_cid: '0',
+              status: i % 3 === 0 ? 'rapiding' : 'success',
+              transfer_mode: null,
+              material_mode: null,
+              source_stage: null,
+              progress_bytes: i * 10,
+              total_bytes: 1000,
+              error_code: null,
+              error_message: null,
+              created_at: '2026-01-01T00:00:00Z',
+              updated_at: '2026-01-01T00:00:00Z',
+            })),
+            next_cursor: null,
+          },
+        }),
+      })
+    })
+
+    await page.setViewportSize(ULTRA_NARROW)
+    await page.goto('/admin/rapid', { waitUntil: 'domcontentloaded' })
+    await expect(page.getByRole('heading', { level: 2, name: '秒传任务' })).toBeVisible({
+      timeout: 10_000,
+    })
+    await expect(page.locator('.rapid-task-card').first()).toBeVisible()
+    await expect.poll(() => horizontalOverflow(page), { timeout: 5_000 }).toBeLessThanOrEqual(1)
+  })
+
+  test('Crawler 海报墙在 320 超窄屏与横屏下不横向溢出', async ({ page }) => {
+    await authAndMock(page)
+
+    await page.setViewportSize(ULTRA_NARROW)
+    await page.goto('/admin/crawler', { waitUntil: 'domcontentloaded' })
+    await expect(page.getByRole('heading', { level: 1, name: '海报墙' })).toBeVisible({
+      timeout: 10_000,
+    })
+    await expect(page.locator('#searchInput')).toBeVisible()
+    await expect.poll(() => horizontalOverflow(page), { timeout: 5_000 }).toBeLessThanOrEqual(1)
+
+    await page.setViewportSize(LANDSCAPE)
+    await expect.poll(() => horizontalOverflow(page), { timeout: 5_000 }).toBeLessThanOrEqual(1)
+  })
+
+  test('Hotlist 媒体管理在 320 超窄屏与横屏下不横向溢出', async ({ page }) => {
+    await authAndMock(page)
+
+    await page.setViewportSize(ULTRA_NARROW)
+    await page.goto('/admin/hotlist', { waitUntil: 'domcontentloaded' })
+    await expect(page.getByRole('heading', { level: 1, name: '媒体管理' })).toBeVisible({
+      timeout: 10_000,
+    })
+    await expect.poll(() => horizontalOverflow(page), { timeout: 5_000 }).toBeLessThanOrEqual(1)
+
+    await page.setViewportSize(LANDSCAPE)
+    await expect.poll(() => horizontalOverflow(page), { timeout: 5_000 }).toBeLessThanOrEqual(1)
+  })
+})

@@ -16,6 +16,8 @@ export default defineConfigWithVueTs(
       '**/dist/**',
       '**/node_modules/**',
       '**/coverage/**',
+      '**/playwright-report/**',
+      '**/test-results/**',
       '*.config.{js,ts,mjs,cjs}',
       'scripts/**',
     ],

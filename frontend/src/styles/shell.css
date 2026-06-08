@@ -1016,6 +1016,35 @@ body.mobile-nav-open .topbar,
     .user-caret {
         display: none;
     }
+
+    /* 超窄屏：brand 允许收缩并截断标题，避免与右侧 actions 抢宽度导致横向溢出 */
+    .brand {
+        flex: 0 1 auto;
+        min-width: 0;
+    }
+
+    .brand-title {
+        min-width: 0;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+    }
+}
+
+/* ============ 超窄屏（≤360，如 iPhone SE / 320 设备） ============ */
+@media (max-width: 360px) {
+    /* sync-pill 仅是同步状态指示，超窄屏下让位给核心操作，回收 ~48px */
+    .sync-pill {
+        display: none;
+    }
+
+    .topbar-actions {
+        gap: var(--space-1);
+    }
+
+    .topbar-inner {
+        padding: var(--space-2) var(--space-1);
+    }
 }
 /* ========================================
    animations.css - 动画效果
