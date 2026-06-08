@@ -4,6 +4,7 @@ import { computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import TopBar from '@/components/TopBar.vue'
 import GlobalBackground from '@/components/GlobalBackground.vue'
+import SparkField from '@/features/auth/spark/SparkField.vue'
 import ToastStack from '@/components/ToastStack.vue'
 import ConfirmDialog from '@/components/ConfirmDialog.vue'
 import CmdPalette from '@/components/CmdPalette.vue'
@@ -22,7 +23,7 @@ const isBlankLayout = computed(() => route.meta?.layout === 'blank')
 
 // 注册全局命令（路由跳转）—— TopBar 的 cmd-bar 和 ⌘K 都会触发命令面板
 const cmd = useCmdPalette()
-const { toggleTheme, cycleAccent } = useTheme()
+const { toggleTheme, cycleAccent, toggleSkin, skin } = useTheme()
 
 cmd.registerGlobal([
   { id: 'go-dashboard', title: '跳转：首页', group: '导航', icon: 'home', scope: 'global', action: () => router.push('/dashboard') },
@@ -32,6 +33,7 @@ cmd.registerGlobal([
   { id: 'go-config', title: '跳转：配置', group: '导航', icon: 'settings', scope: 'global', action: () => router.push('/admin/config') },
   { id: 'toggle-theme', title: '切换暗/亮主题', group: '外观', icon: 'sun', scope: 'global', action: toggleTheme },
   { id: 'cycle-accent', title: '切换强调色', group: '外观', scope: 'global', action: cycleAccent },
+  { id: 'toggle-skin', title: '切换登录/背景皮肤（经典 / 火花）', group: '外观', icon: 'refresh', scope: 'global', action: toggleSkin },
 ])
 </script>
 
@@ -40,7 +42,8 @@ cmd.registerGlobal([
     <router-view />
   </template>
   <template v-else>
-    <GlobalBackground />
+    <SparkField v-if="skin === 'spark'" mode="background" />
+    <GlobalBackground v-else />
     <div class="content">
       <TopBar />
       <main id="page-home" class="page-content">

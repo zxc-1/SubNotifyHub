@@ -4,15 +4,21 @@ import { useRoute, useRouter } from 'vue-router'
 import { useToast } from '@/composables/useToast'
 import Icon from '@/components/Icon.vue'
 import WarpIntro from './components/WarpIntro.vue'
+import SparkAuthShell from './SparkAuthShell.vue'
 import PwdStrength from './components/PwdStrength.vue'
 import { useAuthApi } from './api'
 import { useAuthStore } from '@/stores/auth'
+import { useTheme } from '@/composables/useTheme'
 
 const route = useRoute()
 const router = useRouter()
 const toast = useToast()
 const authApi = useAuthApi()
 const auth = useAuthStore()
+const { skin } = useTheme()
+
+// 按皮肤选外壳(契约一致,见 LoginPage)
+const shell = computed(() => (skin.value === 'spark' ? SparkAuthShell : WarpIntro))
 
 const mustChange = computed(() => String(route.query.must ?? '') === '1')
 
@@ -82,7 +88,7 @@ async function onSubmit(): Promise<void> {
 </script>
 
 <template>
-  <WarpIntro variant="password" :tag="tagText" @ready="onIntroReady">
+  <component :is="shell" variant="password" :tag="tagText" @ready="onIntroReady">
     <section
       class="panel"
       :class="{ 'is-error': errorShake }"
@@ -170,5 +176,5 @@ async function onSubmit(): Promise<void> {
 
       <p class="hint">至少 8 位，建议混合<b>字母</b>、<b>数字</b>与<b>符号</b></p>
     </section>
-  </WarpIntro>
+  </component>
 </template>
