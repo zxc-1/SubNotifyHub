@@ -64,9 +64,27 @@ describe('CmdPalette', () => {
     mount(CmdPalette, { attachTo: document.body })
     let triggered = ''
     palette.registerGlobal([
-      { id: 'a', title: 'A', action: () => { triggered = 'a' } },
-      { id: 'b', title: 'B', action: () => { triggered = 'b' } },
-      { id: 'c', title: 'C', action: () => { triggered = 'c' } },
+      {
+        id: 'a',
+        title: 'A',
+        action: () => {
+          triggered = 'a'
+        },
+      },
+      {
+        id: 'b',
+        title: 'B',
+        action: () => {
+          triggered = 'b'
+        },
+      },
+      {
+        id: 'c',
+        title: 'C',
+        action: () => {
+          triggered = 'c'
+        },
+      },
     ])
     palette.open()
     await nextTick()
@@ -84,7 +102,15 @@ describe('CmdPalette', () => {
   it('clicking a cmd-item executes and closes', async () => {
     mount(CmdPalette, { attachTo: document.body })
     let triggered = false
-    palette.registerGlobal([{ id: 'a', title: 'A', action: () => { triggered = true } }])
+    palette.registerGlobal([
+      {
+        id: 'a',
+        title: 'A',
+        action: () => {
+          triggered = true
+        },
+      },
+    ])
     palette.open()
     await nextTick()
     const item = document.querySelector('.cmd-item') as HTMLButtonElement

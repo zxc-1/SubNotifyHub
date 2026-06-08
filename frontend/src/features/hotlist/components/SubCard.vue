@@ -58,7 +58,9 @@ const stats = computed(() => {
     :data-status="status"
   >
     <span class="sub-card-status-bar" :class="status" aria-hidden="true" />
-    <span v-if="ignoreCount" class="sub-card-badge" title="累计已忽略">{{ ignoreCount }} 已忽略</span>
+    <span v-if="ignoreCount" class="sub-card-badge" title="累计已忽略"
+      >{{ ignoreCount }} 已忽略</span
+    >
 
     <header class="sub-card-header">
       <div class="sub-card-info">
@@ -77,9 +79,15 @@ const stats = computed(() => {
     <RuleChipGroup :rules="rules" @inherited="emit('goto-defaults')" />
 
     <div v-if="stats" class="sub-card-stats">
-      <span><b>{{ stats.last }}</b> 命中</span>
-      <span v-if="stats.ignore" class="ignore"><b>{{ stats.ignore }}</b> 忽略</span>
-      <span v-if="stats.err" class="error"><b>{{ stats.err }}</b> 错误</span>
+      <span
+        ><b>{{ stats.last }}</b> 命中</span
+      >
+      <span v-if="stats.ignore" class="ignore"
+        ><b>{{ stats.ignore }}</b> 忽略</span
+      >
+      <span v-if="stats.err" class="error"
+        ><b>{{ stats.err }}</b> 错误</span
+      >
     </div>
 
     <div class="sub-card-actions">
@@ -90,7 +98,13 @@ const stats = computed(() => {
         aria-label="立即补抓"
         @click="emit('backfill', sub)"
       >
-        <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true">
+        <svg
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2"
+          viewBox="0 0 24 24"
+          aria-hidden="true"
+        >
           <polyline points="23 4 23 10 17 10" />
           <polyline points="1 20 1 14 7 14" />
           <path d="M3.51 9a9 9 0 0 1 14.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0 0 20.49 15" />
@@ -103,7 +117,13 @@ const stats = computed(() => {
         aria-label="编辑规则"
         @click="emit('edit-rules', sub)"
       >
-        <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true">
+        <svg
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2"
+          viewBox="0 0 24 24"
+          aria-hidden="true"
+        >
           <path d="M11 5H6a2 2 0 0 0-2 2v11a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2v-5" />
           <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z" />
         </svg>
@@ -115,7 +135,13 @@ const stats = computed(() => {
         aria-label="查看条目"
         @click="emit('view-items', sub)"
       >
-        <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true">
+        <svg
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2"
+          viewBox="0 0 24 24"
+          aria-hidden="true"
+        >
           <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
           <circle cx="12" cy="12" r="3" />
         </svg>
@@ -127,7 +153,13 @@ const stats = computed(() => {
         aria-label="删除订阅"
         @click="emit('delete', sub)"
       >
-        <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true">
+        <svg
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2"
+          viewBox="0 0 24 24"
+          aria-hidden="true"
+        >
           <polyline points="3 6 5 6 21 6" />
           <path d="M19 6l-2 14a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2L5 6" />
           <path d="M10 11v6" />

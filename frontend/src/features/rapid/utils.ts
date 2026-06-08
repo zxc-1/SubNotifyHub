@@ -68,7 +68,10 @@ export function canRetry(status: string | null | undefined): boolean {
 
 // 可取消：pending 或运行中
 export function canCancel(status: string | null | undefined): boolean {
-  return status === 'pending' || (!!status && RUNNING_STATES.has(status) && status !== 'cancel_requested')
+  return (
+    status === 'pending' ||
+    (!!status && RUNNING_STATES.has(status) && status !== 'cancel_requested')
+  )
 }
 
 // ============ 进度百分比 ============

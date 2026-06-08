@@ -16,20 +16,9 @@ function onAction(t: ToastItem): void {
   <Teleport to="body">
     <div class="toast-stack" aria-live="polite" aria-atomic="false">
       <TransitionGroup name="toast">
-        <div
-          v-for="t in items"
-          :key="t.id"
-          class="toast"
-          :class="`toast-${t.type}`"
-          role="status"
-        >
+        <div v-for="t in items" :key="t.id" class="toast" :class="`toast-${t.type}`" role="status">
           <span class="toast-message">{{ t.message }}</span>
-          <button
-            v-if="t.action"
-            class="toast-action"
-            type="button"
-            @click="onAction(t)"
-          >
+          <button v-if="t.action" class="toast-action" type="button" @click="onAction(t)">
             {{ t.action.label }}
           </button>
           <button class="toast-close" type="button" aria-label="关闭" @click="dismiss(t.id)">

@@ -41,10 +41,7 @@ const RAPID_ICON = `<svg width="1em" height="1em" viewBox="0 0 24 24" fill="none
         </div>
         <div class="form-check-group">
           <FieldCheckbox id="cloud115_rapid_enabled" label="启用 Rapid 转存入口" />
-          <FieldCheckbox
-            id="cloud115_rapid_allow_hybrid_hash"
-            label="允许流式计算 SHA1 后秒传"
-          />
+          <FieldCheckbox id="cloud115_rapid_allow_hybrid_hash" label="允许流式计算 SHA1 后秒传" />
         </div>
       </section>
 

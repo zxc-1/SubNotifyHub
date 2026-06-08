@@ -74,11 +74,12 @@ watch(
     const rules = filters.auto_rules ?? {}
     form.value = {
       minRating: rules.min_rating != null ? String(rules.min_rating) : '',
-      topN: rules.auto_top_n != null
-        ? String(rules.auto_top_n)
-        : filters.top_n != null
-          ? String(filters.top_n)
-          : '',
+      topN:
+        rules.auto_top_n != null
+          ? String(rules.auto_top_n)
+          : filters.top_n != null
+            ? String(filters.top_n)
+            : '',
       yearMin: rules.year_min != null ? String(rules.year_min) : '',
       yearMax: rules.year_max != null ? String(rules.year_max) : '',
       media: rules.media ?? '',
@@ -164,7 +165,9 @@ const submitLabel = computed(() => (saving.value ? '保存中…' : '保存'))
         <div class="modal modal-wide">
           <div class="modal-header">
             <h2 id="editRulesTitle">{{ dialogTitle }}</h2>
-            <button type="button" class="modal-close" aria-label="关闭" @click="emit('close')">&times;</button>
+            <button type="button" class="modal-close" aria-label="关闭" @click="emit('close')">
+              &times;
+            </button>
           </div>
           <div class="modal-body">
             <div class="form-row">
@@ -172,14 +175,18 @@ const submitLabel = computed(() => (saving.value ? '保存中…' : '保存'))
                 <label class="form-label" for="editMinRating">最低评分</label>
                 <select id="editMinRating" class="form-select" v-model="form.minRating">
                   <option value="">不限</option>
-                  <option v-for="v in RATING_OPTIONS" :key="v" :value="String(v)">{{ v }} 以上</option>
+                  <option v-for="v in RATING_OPTIONS" :key="v" :value="String(v)">
+                    {{ v }} 以上
+                  </option>
                 </select>
               </div>
               <div class="form-group">
                 <label class="form-label" for="editTopN">只取前 N 条</label>
                 <select id="editTopN" class="form-select" v-model="form.topN">
                   <option value="">全部</option>
-                  <option v-for="v in TOPN_OPTIONS" :key="v" :value="String(v)">前 {{ v }} 条</option>
+                  <option v-for="v in TOPN_OPTIONS" :key="v" :value="String(v)">
+                    前 {{ v }} 条
+                  </option>
                 </select>
               </div>
             </div>
@@ -233,7 +240,8 @@ const submitLabel = computed(() => (saving.value ? '保存中…' : '保存'))
                   @click="toggleWhite(t)"
                   @keydown.enter="toggleWhite(t)"
                   @keydown.space.prevent="toggleWhite(t)"
-                >{{ t }}</span>
+                  >{{ t }}</span
+                >
               </div>
             </div>
 
@@ -251,16 +259,17 @@ const submitLabel = computed(() => (saving.value ? '保存中…' : '保存'))
                   @click="toggleBlack(t)"
                   @keydown.enter="toggleBlack(t)"
                   @keydown.space.prevent="toggleBlack(t)"
-                >{{ t }}</span>
+                  >{{ t }}</span
+                >
               </div>
             </div>
 
             <div class="form-group">
-              <label class="radio-option" style="display:inline-flex;margin-right:16px">
+              <label class="radio-option" style="display: inline-flex; margin-right: 16px">
                 <input type="checkbox" v-model="form.blockUnrated" />
                 <span>过滤无评分</span>
               </label>
-              <label class="radio-option" style="display:inline-flex">
+              <label class="radio-option" style="display: inline-flex">
                 <input type="checkbox" v-model="form.notifyNew" />
                 <span>推送新条目</span>
               </label>

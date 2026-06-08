@@ -78,9 +78,7 @@ const nextRunDisplay = computed(() => {
   return `下一次运行：${next}`
 })
 
-const randomWindowOk = computed(() =>
-  isValidWindow(randomWindowStart.value, randomWindowEnd.value),
-)
+const randomWindowOk = computed(() => isValidWindow(randomWindowStart.value, randomWindowEnd.value))
 
 function isValidWindow(start: string, end: string): boolean {
   const m1 = start.match(/^(\d{1,2}):(\d{2})$/)
@@ -262,7 +260,9 @@ async function runCheckinAll(): Promise<void> {
   checkinAllBusy.value = true
   try {
     const data = await store.api.hdhive.runCheckin({ scope: 'all' })
-    const results = Array.isArray(data?.results) ? (data.results as Array<Record<string, unknown>>) : []
+    const results = Array.isArray(data?.results)
+      ? (data.results as Array<Record<string, unknown>>)
+      : []
     applyResults(results)
     const okN = results.filter((r) => r?.ok === true).length
     const failN = results.length - okN
@@ -281,7 +281,9 @@ async function runCheckinOne(username: string): Promise<void> {
   checkinBusy.value.add(username)
   try {
     const data = await store.api.hdhive.runCheckin({ username })
-    const results = Array.isArray(data?.results) ? (data.results as Array<Record<string, unknown>>) : []
+    const results = Array.isArray(data?.results)
+      ? (data.results as Array<Record<string, unknown>>)
+      : []
     applyResults(results)
     const r0 = results.find((r) => String((r as { username?: string }).username ?? '') === username)
     if (r0) {
@@ -354,7 +356,9 @@ async function runCheckinOne(username: string): Promise<void> {
             :data-username="acc.username"
           >
             <header class="hdhive-acc-head">
-              <span class="hdhive-acc-avatar" aria-hidden="true">{{ avatarFor(String(acc.username)) }}</span>
+              <span class="hdhive-acc-avatar" aria-hidden="true">{{
+                avatarFor(String(acc.username))
+              }}</span>
               <div class="hdhive-acc-id">
                 <span class="hdhive-acc-name">{{ acc.username }}</span>
                 <span class="hdhive-acc-subtitle">
@@ -435,7 +439,9 @@ async function runCheckinOne(username: string): Promise<void> {
         <div v-show="scheduleMode === 'random'" class="form-group" id="hdhiveRandomWindowGroup">
           <label class="form-label">自动签到时间（随机）</label>
           <div class="form-hint">每天在下方时间段内随机执行 1 次签到</div>
-          <div style="display:flex; gap:10px; flex-wrap:wrap; align-items:center; margin-top: 6px;">
+          <div
+            style="display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin-top: 6px"
+          >
             <span class="muted">每天在</span>
             <input
               id="hdhive_checkin_random_window_start"
@@ -443,7 +449,7 @@ async function runCheckinOne(username: string): Promise<void> {
               type="time"
               class="form-input"
               :class="{ 'input-error': !randomWindowOk }"
-              style="max-width: 140px;"
+              style="max-width: 140px"
             />
             <span class="muted">到</span>
             <input
@@ -452,11 +458,11 @@ async function runCheckinOne(username: string): Promise<void> {
               type="time"
               class="form-input"
               :class="{ 'input-error': !randomWindowOk }"
-              style="max-width: 140px;"
+              style="max-width: 140px"
             />
             <span class="muted">之间随机安排 1 次</span>
           </div>
-          <div id="hdhiveRandomNextRun" class="form-hint" style="margin-top: 6px;">
+          <div id="hdhiveRandomNextRun" class="form-hint" style="margin-top: 6px">
             {{ nextRunDisplay }}
           </div>
         </div>
@@ -473,7 +479,7 @@ async function runCheckinOne(username: string): Promise<void> {
       <div v-if="advanced" id="hdhiveAdvancedBox">
         <details class="svc-section" open>
           <summary>高级（排障用）</summary>
-          <div class="form-hint" style="margin-bottom: 10px;">
+          <div class="form-hint" style="margin-bottom: 10px">
             仅在 URL 加 <code>?advanced=1</code> 时显示。普通使用不需要改这里。
           </div>
           <div class="form-check-group">
@@ -532,12 +538,7 @@ async function runCheckinOne(username: string): Promise<void> {
           <div class="modal modal-md">
             <div class="modal-header">
               <h3 id="hdhiveAccountModalTitle">{{ modalTitle }}</h3>
-              <button
-                class="modal-close"
-                type="button"
-                aria-label="关闭"
-                @click="closeModal"
-              >
+              <button class="modal-close" type="button" aria-label="关闭" @click="closeModal">
                 ×
               </button>
             </div>
@@ -577,7 +578,9 @@ async function runCheckinOne(username: string): Promise<void> {
                   autocomplete="off"
                 />
               </div>
-              <div v-if="modalHint" class="form-hint" id="hdhiveAccountModalHint">{{ modalHint }}</div>
+              <div v-if="modalHint" class="form-hint" id="hdhiveAccountModalHint">
+                {{ modalHint }}
+              </div>
             </div>
             <div class="modal-footer">
               <button class="btn btn-secondary" type="button" @click="closeModal">取消</button>

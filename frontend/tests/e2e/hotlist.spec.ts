@@ -48,7 +48,9 @@ test.describe('admin_hotlist 业务流程', () => {
     await expect(page.locator('.sub-card .sub-card-meta')).toContainText('Chat 123456')
   })
 
-  test('删除订阅：点击删除 icon → 确认对话框 → POST /hotlist/delete 拦截 body', async ({ page }) => {
+  test('删除订阅：点击删除 icon → 确认对话框 → POST /hotlist/delete 拦截 body', async ({
+    page,
+  }) => {
     await authAndMock(page)
 
     await page.route('**/admin/api/hotlist/list', async (route) => {

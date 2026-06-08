@@ -58,7 +58,6 @@ function gotoTab(tab: TabDef): void {
 }
 </script>
 
-
 <template>
   <div class="legacy-page legacy-page-hotlist">
     <MediaHero />
@@ -75,12 +74,28 @@ function gotoTab(tab: TabDef): void {
           @click="gotoTab(tab)"
         >
           <template v-if="tab.to === '/admin/hotlist'">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <svg
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+            >
               <path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z" />
             </svg>
           </template>
           <template v-else-if="tab.to === '/admin/hotlist/builtins'">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <svg
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+            >
               <circle cx="12" cy="12" r="10" />
               <path d="M2 12h20" />
               <path d="M12 2a14.5 14.5 0 0 0 0 20" />
@@ -88,7 +103,15 @@ function gotoTab(tab: TabDef): void {
             </svg>
           </template>
           <template v-else>
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <svg
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+            >
               <path d="M3 6h18" />
               <path d="M7 12h10" />
               <path d="M11 18h6" />

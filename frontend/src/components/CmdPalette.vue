@@ -50,11 +50,7 @@ function onBackdrop(e: MouseEvent): void {
 <template>
   <Teleport to="body">
     <Transition name="cmd">
-      <div
-        v-if="cmd.state.open"
-        class="cmd-overlay"
-        @click="onBackdrop"
-      >
+      <div v-if="cmd.state.open" class="cmd-overlay" @click="onBackdrop">
         <div class="cmd-panel" role="dialog" aria-modal="true" aria-label="命令面板">
           <div class="cmd-input-wrap">
             <Icon name="search" :size="16" />

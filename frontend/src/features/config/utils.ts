@@ -10,10 +10,7 @@ export function isPhantom(v: unknown): boolean {
 }
 
 /** 比较两份配置，返回有变化的 key 列表（用于 dirty 计数） */
-export function diffKeys(
-  a: Record<string, unknown>,
-  b: Record<string, unknown>,
-): string[] {
+export function diffKeys(a: Record<string, unknown>, b: Record<string, unknown>): string[] {
   const diffs: string[] = []
   const keys = new Set([...Object.keys(a ?? {}), ...Object.keys(b ?? {})])
   for (const k of keys) {

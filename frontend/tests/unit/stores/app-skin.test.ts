@@ -83,9 +83,7 @@ describe('app store · skin', () => {
   it('syncs skin across tabs via storage event', async () => {
     const store = useAppStore()
     expect(store.skin).toBe('classic')
-    window.dispatchEvent(
-      new StorageEvent('storage', { key: STORAGE_KEYS.skin, newValue: 'spark' }),
-    )
+    window.dispatchEvent(new StorageEvent('storage', { key: STORAGE_KEYS.skin, newValue: 'spark' }))
     await nextTick()
     expect(store.skin).toBe('spark')
   })

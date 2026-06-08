@@ -78,11 +78,16 @@ const showCancel = computed(() => canCancel(String(props.task.status)))
         <div class="rapid-progress-fill" :style="{ width: percent + '%' }" />
       </div>
       <span class="rapid-progress-text">
-        {{ formatBytes(task.progress_bytes) }} / {{ formatBytes(task.total_bytes) }} ({{ percent }}%)
+        {{ formatBytes(task.progress_bytes) }} / {{ formatBytes(task.total_bytes) }} ({{
+          percent
+        }}%)
       </span>
     </div>
 
-    <div v-if="task.status === 'failed' && (task.error_code || task.error_message)" class="rapid-task-error">
+    <div
+      v-if="task.status === 'failed' && (task.error_code || task.error_message)"
+      class="rapid-task-error"
+    >
       <span v-if="task.error_code" class="rapid-err-code">{{ task.error_code }}</span>
       <span class="rapid-err-msg">{{ task.error_message || '' }}</span>
     </div>
@@ -106,9 +111,7 @@ const showCancel = computed(() => canCancel(String(props.task.status)))
       >
         取消
       </button>
-      <button type="button" class="btn btn-ghost btn-xs" @click="emit('open', task)">
-        详情
-      </button>
+      <button type="button" class="btn btn-ghost btn-xs" @click="emit('open', task)">详情</button>
     </div>
   </div>
 </template>

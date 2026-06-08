@@ -3,14 +3,7 @@
 // 数据：labels + values；视觉跟随 --accent / --accent-2 / --text-muted。
 
 import { ref, onMounted, onBeforeUnmount, watch } from 'vue'
-import {
-  Chart,
-  BarController,
-  BarElement,
-  LinearScale,
-  CategoryScale,
-  Tooltip,
-} from 'chart.js'
+import { Chart, BarController, BarElement, LinearScale, CategoryScale, Tooltip } from 'chart.js'
 
 Chart.register(BarController, BarElement, LinearScale, CategoryScale, Tooltip)
 

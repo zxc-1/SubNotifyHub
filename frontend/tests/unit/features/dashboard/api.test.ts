@@ -14,7 +14,13 @@ describe('useDashboardApi', () => {
   it('fetchStats 保留 envelope meta 并向 ApiClient 传递缓存/刷新选项', async () => {
     const getEnvelope = vi.fn().mockResolvedValue({
       success: true,
-      data: { media_total: 7, weekly_additions: 1, hotlist_count: 2, active_lists: 3, pending_count: 4 },
+      data: {
+        media_total: 7,
+        weekly_additions: 1,
+        hotlist_count: 2,
+        active_lists: 3,
+        pending_count: 4,
+      },
       timestamp: '2026-06-06T00:00:00Z',
       partial: true,
       degraded_components: ['dashboard_health.state'],

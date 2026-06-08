@@ -22,20 +22,16 @@ const active = computed<TabKey>(() => {
 <template>
   <nav class="crawler-subnav" aria-label="Crawler 子页面">
     <div class="crawler-subnav-tabs">
-      <router-link
-        v-for="t in TABS"
-        :key="t.key"
-        :to="t.to"
-        custom
-        v-slot="{ navigate }"
-      >
+      <router-link v-for="t in TABS" :key="t.key" :to="t.to" custom v-slot="{ navigate }">
         <button
           type="button"
           class="crawler-subnav-btn"
           :class="{ active: active === t.key }"
           :data-tab="t.key"
           @click="navigate"
-        >{{ t.label }}</button>
+        >
+          {{ t.label }}
+        </button>
       </router-link>
     </div>
     <div class="crawler-subnav-actions">

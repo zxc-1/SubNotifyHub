@@ -38,11 +38,7 @@ onMounted(() => {
     <main class="dedup-page">
       <div class="dedup-inner">
         <section id="page-monitor" class="dedup-tab-panel" role="tabpanel">
-          <ErrorCard
-            v-if="monitor.error"
-            :message="monitor.error"
-            :retry="reload"
-          />
+          <ErrorCard v-if="monitor.error" :message="monitor.error" :retry="reload" />
 
           <StatusHero />
 
@@ -53,7 +49,17 @@ onMounted(() => {
             <section class="dedup-card monitor-events">
               <div class="dedup-card-header">
                 <div class="dedup-card-title">
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <svg
+                    width="16"
+                    height="16"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="2"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                    aria-hidden="true"
+                  >
                     <polyline points="22 12 18 12 15 21 9 3 6 12 2 12" />
                   </svg>
                   <span>事件时间轴</span>

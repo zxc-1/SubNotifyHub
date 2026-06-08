@@ -10,12 +10,7 @@ import { useToast } from '@/composables/useToast'
 import HotlistChrome from './components/HotlistChrome.vue'
 
 import { useHotlistStore } from './store'
-import {
-  countInheriting,
-  loadDeliveryPrefs,
-  saveDeliveryPrefs,
-  type DeliveryPrefs,
-} from './utils'
+import { countInheriting, loadDeliveryPrefs, saveDeliveryPrefs, type DeliveryPrefs } from './utils'
 import type { AutoRules } from './api'
 
 import '@/styles/shared-base.css'
@@ -162,38 +157,105 @@ onBeforeUnmount(() => {
             :data-section="s.id"
             @click="activeSection = s.id"
           >
-            <svg v-if="s.icon === 'star'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <polygon points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"/>
+            <svg
+              v-if="s.icon === 'star'"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+            >
+              <polygon
+                points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"
+              />
             </svg>
-            <svg v-else-if="s.icon === 'fire'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.072-2.143-.224-4.054 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.153.433-2.294 1-3a2.5 2.5 0 0 0 2.5 2.5z"/>
+            <svg
+              v-else-if="s.icon === 'fire'"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+            >
+              <path
+                d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.072-2.143-.224-4.054 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.153.433-2.294 1-3a2.5 2.5 0 0 0 2.5 2.5z"
+              />
             </svg>
-            <svg v-else-if="s.icon === 'film'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <rect x="2" y="2" width="20" height="20" rx="2" ry="2"/>
-              <line x1="7" y1="2" x2="7" y2="22"/>
-              <line x1="17" y1="2" x2="17" y2="22"/>
-              <line x1="2" y1="12" x2="22" y2="12"/>
-              <line x1="2" y1="7" x2="7" y2="7"/>
-              <line x1="2" y1="17" x2="7" y2="17"/>
-              <line x1="17" y1="17" x2="22" y2="17"/>
-              <line x1="17" y1="7" x2="22" y2="7"/>
+            <svg
+              v-else-if="s.icon === 'film'"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+            >
+              <rect x="2" y="2" width="20" height="20" rx="2" ry="2" />
+              <line x1="7" y1="2" x2="7" y2="22" />
+              <line x1="17" y1="2" x2="17" y2="22" />
+              <line x1="2" y1="12" x2="22" y2="12" />
+              <line x1="2" y1="7" x2="7" y2="7" />
+              <line x1="2" y1="17" x2="7" y2="17" />
+              <line x1="17" y1="17" x2="22" y2="17" />
+              <line x1="17" y1="7" x2="22" y2="7" />
             </svg>
-            <svg v-else-if="s.icon === 'list'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <line x1="8" y1="6" x2="21" y2="6"/>
-              <line x1="8" y1="12" x2="21" y2="12"/>
-              <line x1="8" y1="18" x2="21" y2="18"/>
-              <line x1="3" y1="6" x2="3.01" y2="6"/>
-              <line x1="3" y1="12" x2="3.01" y2="12"/>
-              <line x1="3" y1="18" x2="3.01" y2="18"/>
+            <svg
+              v-else-if="s.icon === 'list'"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+            >
+              <line x1="8" y1="6" x2="21" y2="6" />
+              <line x1="8" y1="12" x2="21" y2="12" />
+              <line x1="8" y1="18" x2="21" y2="18" />
+              <line x1="3" y1="6" x2="3.01" y2="6" />
+              <line x1="3" y1="12" x2="3.01" y2="12" />
+              <line x1="3" y1="18" x2="3.01" y2="18" />
             </svg>
-            <svg v-else-if="s.icon === 'filter'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3"/>
+            <svg
+              v-else-if="s.icon === 'filter'"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+            >
+              <polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3" />
             </svg>
-            <svg v-else-if="s.icon === 'activity'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/>
+            <svg
+              v-else-if="s.icon === 'activity'"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+            >
+              <polyline points="22 12 18 12 15 21 9 3 6 12 2 12" />
             </svg>
-            <svg v-else viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-              <path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/>
+            <svg
+              v-else
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+            >
+              <path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z" />
             </svg>
             <span>{{ s.label }}</span>
           </button>
@@ -220,11 +282,15 @@ onBeforeUnmount(() => {
                     @change="selectValue('min_rating', $event)"
                   >
                     <option value="">不限</option>
-                    <option v-for="v in RATING_OPTIONS" :key="v" :value="String(v)">{{ v }} 以上</option>
+                    <option v-for="v in RATING_OPTIONS" :key="v" :value="String(v)">
+                      {{ v }} 以上
+                    </option>
                   </select>
                 </div>
               </div>
-              <p class="form-hint">命中评分阈值后才会推送 (无评分条目走"阈值"段的"过滤无评分"开关)。</p>
+              <p class="form-hint">
+                命中评分阈值后才会推送 (无评分条目走"阈值"段的"过滤无评分"开关)。
+              </p>
             </template>
 
             <template v-else-if="activeSection === 'time'">
@@ -239,7 +305,9 @@ onBeforeUnmount(() => {
                     @change="selectValue('year_min', $event)"
                   >
                     <option value="">不限</option>
-                    <option v-for="v in YEAR_MIN_OPTIONS" :key="v" :value="String(v)">{{ v }}</option>
+                    <option v-for="v in YEAR_MIN_OPTIONS" :key="v" :value="String(v)">
+                      {{ v }}
+                    </option>
                   </select>
                 </div>
                 <div class="form-group">
@@ -252,7 +320,9 @@ onBeforeUnmount(() => {
                     @change="selectValue('year_max', $event)"
                   >
                     <option value="">不限</option>
-                    <option v-for="v in YEAR_MAX_OPTIONS" :key="v" :value="String(v)">{{ v }}</option>
+                    <option v-for="v in YEAR_MAX_OPTIONS" :key="v" :value="String(v)">
+                      {{ v }}
+                    </option>
                   </select>
                 </div>
               </div>
@@ -305,7 +375,8 @@ onBeforeUnmount(() => {
                     @click="toggleTag('kw_white', t)"
                     @keydown.enter="toggleTag('kw_white', t)"
                     @keydown.space.prevent="toggleTag('kw_white', t)"
-                  >{{ t }}</span>
+                    >{{ t }}</span
+                  >
                 </div>
               </div>
               <p class="form-hint">命中任意一个标签即通过 (kw_white = 白名单)。</p>
@@ -326,7 +397,8 @@ onBeforeUnmount(() => {
                     @click="toggleTag('kw_black', t)"
                     @keydown.enter="toggleTag('kw_black', t)"
                     @keydown.space.prevent="toggleTag('kw_black', t)"
-                  >{{ t }}</span>
+                    >{{ t }}</span
+                  >
                 </div>
               </div>
               <p class="form-hint">命中任意一个关键词即丢弃 (kw_black = 黑名单)。</p>
@@ -344,10 +416,12 @@ onBeforeUnmount(() => {
                     @change="selectValue('auto_top_n', $event)"
                   >
                     <option value="">全部</option>
-                    <option v-for="v in TOPN_OPTIONS" :key="v" :value="String(v)">前 {{ v }} 条</option>
+                    <option v-for="v in TOPN_OPTIONS" :key="v" :value="String(v)">
+                      前 {{ v }} 条
+                    </option>
                   </select>
                 </div>
-                <div class="form-group" style="display:flex;align-items:flex-end">
+                <div class="form-group" style="display: flex; align-items: flex-end">
                   <label class="radio-option">
                     <input
                       type="checkbox"
@@ -392,7 +466,10 @@ onBeforeUnmount(() => {
                   </select>
                 </div>
               </div>
-              <p class="form-hint">这两项仅作用于"添加订阅"对话框默认值, 保存在本浏览器 (localStorage)。后端 default-rules 仅保存 auto_rules。</p>
+              <p class="form-hint">
+                这两项仅作用于"添加订阅"对话框默认值, 保存在本浏览器 (localStorage)。后端
+                default-rules 仅保存 auto_rules。
+              </p>
             </template>
           </div>
 
@@ -416,8 +493,12 @@ onBeforeUnmount(() => {
         :class="{ 'is-visible': dirtyActive }"
       >
         <div class="hl-dirty-dock-info">
-          <div class="hl-dirty-dock-title"><b id="hlDirtyCount">{{ dirtyDiffCount }}</b> 项未保存</div>
-          <div class="hl-dirty-dock-sub">预计影响 <b id="hlImpact">{{ impactCount }}</b> 个订阅</div>
+          <div class="hl-dirty-dock-title">
+            <b id="hlDirtyCount">{{ dirtyDiffCount }}</b> 项未保存
+          </div>
+          <div class="hl-dirty-dock-sub">
+            预计影响 <b id="hlImpact">{{ impactCount }}</b> 个订阅
+          </div>
         </div>
         <div class="hl-dirty-dock-actions">
           <button
@@ -425,7 +506,9 @@ onBeforeUnmount(() => {
             class="btn btn-sm btn-danger-ghost"
             data-action="discard-defaults"
             @click="onDiscard"
-          >放弃</button>
+          >
+            放弃
+          </button>
           <button
             type="button"
             class="btn btn-sm btn-primary"
@@ -433,8 +516,14 @@ onBeforeUnmount(() => {
             :disabled="saving"
             @click="onSave"
           >
-            <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true">
-              <path d="M5 13l4 4L19 7"/>
+            <svg
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              viewBox="0 0 24 24"
+              aria-hidden="true"
+            >
+              <path d="M5 13l4 4L19 7" />
             </svg>
             {{ saving ? '保存中…' : '保存' }}
           </button>

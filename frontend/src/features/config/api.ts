@@ -222,9 +222,7 @@ export function useConfigApi() {
     },
     hdhive: {
       runCheckin(input: { scope?: 'all' } | { username: string }) {
-        return unwrap<HdhiveCheckinResult>(
-          api.post('/admin/api/hdhive/checkin/run', input ?? {}),
-        )
+        return unwrap<HdhiveCheckinResult>(api.post('/admin/api/hdhive/checkin/run', input ?? {}))
       },
     },
   }

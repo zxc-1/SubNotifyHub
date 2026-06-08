@@ -16,7 +16,11 @@ vi.mock('@/features/auth/SparkAuthShell.vue', () => ({
   },
 }))
 vi.mock('@/features/auth/spark/SparkField.vue', () => ({
-  default: { name: 'SparkField', props: ['mode'], template: '<canvas class="spark-bg-stub" :data-mode="mode" />' },
+  default: {
+    name: 'SparkField',
+    props: ['mode'],
+    template: '<canvas class="spark-bg-stub" :data-mode="mode" />',
+  },
 }))
 vi.mock('@/components/GlobalBackground.vue', () => ({
   default: { name: 'GlobalBackground', template: '<div class="global-bg-stub" />' },
@@ -130,7 +134,13 @@ describe('skin wiring · App background', () => {
     const App = (await import('@/App.vue')).default
     const wrapper = mount(App, {
       global: {
-        stubs: { TopBar: true, CmdPalette: true, ConfirmDialog: true, ToastStack: true, RouterView: true },
+        stubs: {
+          TopBar: true,
+          CmdPalette: true,
+          ConfirmDialog: true,
+          ToastStack: true,
+          RouterView: true,
+        },
         mocks: { $route: { meta: {} } },
       },
       attachTo: document.body,
@@ -146,7 +156,13 @@ describe('skin wiring · App background', () => {
     const App = (await import('@/App.vue')).default
     const wrapper = mount(App, {
       global: {
-        stubs: { TopBar: true, CmdPalette: true, ConfirmDialog: true, ToastStack: true, RouterView: true },
+        stubs: {
+          TopBar: true,
+          CmdPalette: true,
+          ConfirmDialog: true,
+          ToastStack: true,
+          RouterView: true,
+        },
         mocks: { $route: { meta: {} } },
       },
       attachTo: document.body,

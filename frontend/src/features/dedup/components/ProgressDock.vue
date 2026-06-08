@@ -12,9 +12,7 @@ const store = useDedupStore()
 const toast = useToast()
 const { scan } = storeToRefs(store)
 
-const running = computed(
-  () => scan.value.status === 'running' || scan.value.status === 'queued',
-)
+const running = computed(() => scan.value.status === 'running' || scan.value.status === 'queued')
 const progress = computed(() => scanProgress(scan.value as never))
 const progressLabel = computed(() => `${progress.value.toFixed(1)}%`)
 const showDock = computed(() => running.value)

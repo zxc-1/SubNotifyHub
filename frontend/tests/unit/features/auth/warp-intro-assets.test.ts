@@ -4,7 +4,11 @@ import WarpIntro from '@/features/auth/components/WarpIntro.vue'
 
 // SkinToggle 已内嵌入 bar(依赖 pinia);此测试只关心品牌图标,故用替身隔离
 vi.mock('@/components/SkinToggle.vue', () => ({
-  default: { name: 'SkinToggle', props: ['variant'], template: '<button class="skin-toggle-stub" />' },
+  default: {
+    name: 'SkinToggle',
+    props: ['variant'],
+    template: '<button class="skin-toggle-stub" />',
+  },
 }))
 
 describe('WarpIntro icon rendering', () => {

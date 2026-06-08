@@ -59,7 +59,7 @@ function similarityOf(it: PendingItem): number | undefined {
   return (it as { similarity_score?: number }).similarity_score
 }
 function tsOf(it: PendingItem): number | string | undefined {
-  return ((it as { created_at?: number }).created_at) ?? it.ts
+  return (it as { created_at?: number }).created_at ?? it.ts
 }
 function scoreText(s?: number): string {
   return s == null ? '' : s.toFixed(1)
@@ -93,7 +93,10 @@ async function batchAction(kind: 'approve' | 'reject'): Promise<void> {
   }
   const ok = await confirm({
     title: kind === 'approve' ? `批量确认 ${ids.length} 条？` : `批量拒绝 ${ids.length} 条？`,
-    message: kind === 'approve' ? '将按当前监控策略对所选项执行处理。' : '拒绝后这些条目将从待确认列表移除。',
+    message:
+      kind === 'approve'
+        ? '将按当前监控策略对所选项执行处理。'
+        : '拒绝后这些条目将从待确认列表移除。',
     okText: kind === 'approve' ? '确认' : '拒绝',
     danger: kind === 'reject',
   })
@@ -130,8 +133,20 @@ onMounted(() => {
     <div class="dedup-card">
       <div class="dedup-card-header">
         <div class="dedup-card-title">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z" />
+          <svg
+            width="16"
+            height="16"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            aria-hidden="true"
+          >
+            <path
+              d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"
+            />
             <line x1="12" y1="9" x2="12" y2="13" />
             <line x1="12" y1="17" x2="12.01" y2="17" />
           </svg>
@@ -139,21 +154,32 @@ onMounted(() => {
           <span class="chip warning" id="pd-count">{{ settings.pending.total }}</span>
         </div>
         <div class="dedup-card-actions">
-          <button class="btn btn-ghost btn-sm" type="button" data-act="refresh" @click="store.loadPending()">刷新</button>
+          <button
+            class="btn btn-ghost btn-sm"
+            type="button"
+            data-act="refresh"
+            @click="store.loadPending()"
+          >
+            刷新
+          </button>
           <button
             class="btn btn-secondary btn-sm"
             type="button"
             data-act="batch-approve"
             :disabled="!settings.pendingSelected.size"
             @click="batchAction('approve')"
-          >批量确认</button>
+          >
+            批量确认
+          </button>
           <button
             class="btn btn-ghost btn-sm"
             type="button"
             data-act="batch-reject"
             :disabled="!settings.pendingSelected.size"
             @click="batchAction('reject')"
-          >批量拒绝</button>
+          >
+            批量拒绝
+          </button>
         </div>
       </div>
       <div class="dedup-card-body" style="padding: 0">
@@ -189,10 +215,21 @@ onMounted(() => {
                 </tr>
               </thead>
               <tbody>
-                <tr v-if="virtualPendingPaddingTop !== '0px'" class="virtual-spacer" aria-hidden="true">
-                  <td :style="{ height: virtualPendingPaddingTop, padding: 0, borderBottom: 0 }" colspan="6"></td>
+                <tr
+                  v-if="virtualPendingPaddingTop !== '0px'"
+                  class="virtual-spacer"
+                  aria-hidden="true"
+                >
+                  <td
+                    :style="{ height: virtualPendingPaddingTop, padding: 0, borderBottom: 0 }"
+                    colspan="6"
+                  ></td>
                 </tr>
-                <tr v-for="{ data: it } in virtualPending" :key="it.item_id" :data-item-id="it.item_id">
+                <tr
+                  v-for="{ data: it } in virtualPending"
+                  :key="it.item_id"
+                  :data-item-id="it.item_id"
+                >
                   <td>
                     <input
                       type="checkbox"
@@ -210,13 +247,17 @@ onMounted(() => {
                         <span class="pip">·</span>
                       </template>
                       <template v-if="newFileOf(it).quality_score != null">
-                        <span>评分 <b>{{ scoreText(newFileOf(it).quality_score) }}</b></span>
+                        <span
+                          >评分 <b>{{ scoreText(newFileOf(it).quality_score) }}</b></span
+                        >
                       </template>
                     </div>
                   </td>
                   <td>
                     <template v-if="existingFilesOf(it).length">
-                      <div class="evt-title" style="font-weight: 500">{{ existingFilesOf(it)[0].name || '' }}</div>
+                      <div class="evt-title" style="font-weight: 500">
+                        {{ existingFilesOf(it)[0].name || '' }}
+                      </div>
                       <div class="evt-path">{{ existingFilesOf(it)[0].path || '' }}</div>
                       <div class="evt-meta">
                         <template v-if="existingFilesOf(it)[0].size">
@@ -224,7 +265,9 @@ onMounted(() => {
                           <span class="pip">·</span>
                         </template>
                         <template v-if="existingFilesOf(it)[0].quality_score != null">
-                          <span>评分 <b>{{ scoreText(existingFilesOf(it)[0].quality_score) }}</b></span>
+                          <span
+                            >评分 <b>{{ scoreText(existingFilesOf(it)[0].quality_score) }}</b></span
+                          >
                         </template>
                         <template v-if="existingFilesOf(it).length > 1">
                           <span class="pip">·</span>
@@ -235,7 +278,9 @@ onMounted(() => {
                     <span v-else class="muted">--</span>
                   </td>
                   <td>
-                    <span class="chip" :class="{ success: matchTypeOf(it) === 'exact' }">{{ matchTypeOf(it) }}</span>
+                    <span class="chip" :class="{ success: matchTypeOf(it) === 'exact' }">{{
+                      matchTypeOf(it)
+                    }}</span>
                     <div
                       v-if="similarityOf(it) != null"
                       class="muted"
@@ -244,24 +289,37 @@ onMounted(() => {
                       {{ ((similarityOf(it) as number) * 100).toFixed(0) }}%
                     </div>
                   </td>
-                  <td><span class="muted">{{ formatDateTime(tsOf(it)) }}</span></td>
+                  <td>
+                    <span class="muted">{{ formatDateTime(tsOf(it)) }}</span>
+                  </td>
                   <td class="dt-row-actions">
                     <button
                       class="btn btn-secondary btn-xs"
                       type="button"
                       data-act="approve"
                       @click="singleAction(it, 'approve')"
-                    >确认</button>
+                    >
+                      确认
+                    </button>
                     <button
                       class="btn btn-ghost btn-xs"
                       type="button"
                       data-act="reject"
                       @click="singleAction(it, 'reject')"
-                    >拒绝</button>
+                    >
+                      拒绝
+                    </button>
                   </td>
                 </tr>
-                <tr v-if="virtualPendingPaddingBottom !== '0px'" class="virtual-spacer" aria-hidden="true">
-                  <td :style="{ height: virtualPendingPaddingBottom, padding: 0, borderBottom: 0 }" colspan="6"></td>
+                <tr
+                  v-if="virtualPendingPaddingBottom !== '0px'"
+                  class="virtual-spacer"
+                  aria-hidden="true"
+                >
+                  <td
+                    :style="{ height: virtualPendingPaddingBottom, padding: 0, borderBottom: 0 }"
+                    colspan="6"
+                  ></td>
                 </tr>
               </tbody>
             </table>
@@ -275,9 +333,12 @@ onMounted(() => {
               data-act="prev"
               :disabled="settings.pending.page <= 1"
               @click="setPage(settings.pending.page - 1)"
-            >上一页</button>
+            >
+              上一页
+            </button>
             <span class="pager-info">
-              {{ settings.pending.page }} / {{ totalPages }} · 共 {{ formatNumber(settings.pending.total) }}
+              {{ settings.pending.page }} / {{ totalPages }} · 共
+              {{ formatNumber(settings.pending.total) }}
             </span>
             <button
               class="btn btn-secondary btn-sm"
@@ -285,7 +346,9 @@ onMounted(() => {
               data-act="next"
               :disabled="settings.pending.page >= totalPages"
               @click="setPage(settings.pending.page + 1)"
-            >下一页</button>
+            >
+              下一页
+            </button>
           </template>
         </div>
       </div>

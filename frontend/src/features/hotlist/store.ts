@@ -278,7 +278,10 @@ export const useHotlistStore = defineStore('hotlist', () => {
     }
   }
 
-  function setDirtyField<K extends keyof AutoRules>(field: K, value: AutoRules[K] | undefined): void {
+  function setDirtyField<K extends keyof AutoRules>(
+    field: K,
+    value: AutoRules[K] | undefined,
+  ): void {
     const next = { ...dirty.current } as AutoRules
     if (value === undefined || value === null || (value as unknown) === '') {
       delete (next as Record<string, unknown>)[field as string]

@@ -5,7 +5,12 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { setActivePinia, createPinia } from 'pinia'
 import type { ChartRange } from '@/features/dashboard/api'
 
-type WSHandler = (evt: { channel: string; type: string; data: Record<string, unknown>; ts: number }) => void
+type WSHandler = (evt: {
+  channel: string
+  type: string
+  data: Record<string, unknown>
+  ts: number
+}) => void
 
 const mockApi = {
   fetchStats: vi.fn(),
@@ -48,12 +53,38 @@ function envelope<T>(data: T) {
 }
 
 function resetApiMocks(): void {
-  mockApi.fetchStats.mockResolvedValue(envelope({ media_total: 1, weekly_additions: 0, hotlist_count: 0, active_lists: 0, pending_count: 0 }))
-  mockApi.fetchServices.mockResolvedValue(envelope({ emby: { status: 'online' }, telegram: { status: 'online' }, cloud115: { status: 'online' }, mediahelp: { status: 'online' }, updated_at: null }))
+  mockApi.fetchStats.mockResolvedValue(
+    envelope({
+      media_total: 1,
+      weekly_additions: 0,
+      hotlist_count: 0,
+      active_lists: 0,
+      pending_count: 0,
+    }),
+  )
+  mockApi.fetchServices.mockResolvedValue(
+    envelope({
+      emby: { status: 'online' },
+      telegram: { status: 'online' },
+      cloud115: { status: 'online' },
+      mediahelp: { status: 'online' },
+      updated_at: null,
+    }),
+  )
   mockApi.fetchHotlist.mockResolvedValue(envelope({ subscriptions: [], total_count: 0 }))
   mockApi.fetchRecent.mockResolvedValue(envelope({ ok: true, source: 'none', items: [] }))
-  mockApi.fetchChart.mockImplementation((range: ChartRange = 'week') => Promise.resolve(envelope({ labels: [], values: [], range, total: 0 })))
-  mockApi.fetchHome.mockResolvedValue(envelope({ featured_pick: { name: '', desc: '' }, upcoming_items: [], watching_items: [], push_items: [], poster_wall_urls: [] }))
+  mockApi.fetchChart.mockImplementation((range: ChartRange = 'week') =>
+    Promise.resolve(envelope({ labels: [], values: [], range, total: 0 })),
+  )
+  mockApi.fetchHome.mockResolvedValue(
+    envelope({
+      featured_pick: { name: '', desc: '' },
+      upcoming_items: [],
+      watching_items: [],
+      push_items: [],
+      poster_wall_urls: [],
+    }),
+  )
 }
 
 describe('useDashboardStore', () => {
@@ -70,7 +101,12 @@ describe('useDashboardStore', () => {
     const store = useDashboardStore()
     await store.loadAll()
 
-    wsSubscriptions.get('rapid.tasks')?.({ channel: 'rapid.tasks', type: 'task.updated', data: {}, ts: 1 })
+    wsSubscriptions.get('rapid.tasks')?.({
+      channel: 'rapid.tasks',
+      type: 'task.updated',
+      data: {},
+      ts: 1,
+    })
 
     await vi.waitFor(() => {
       expect(mockApi.fetchStats).toHaveBeenLastCalledWith({ refresh: true })
@@ -83,8 +119,18 @@ describe('useDashboardStore', () => {
     const store = useDashboardStore()
     await store.loadAll()
 
-    wsSubscriptions.get('hotlist.snapshots')?.({ channel: 'hotlist.snapshots', type: 'snapshot.updated', data: {}, ts: 1 })
-    wsSubscriptions.get('dashboard.health')?.({ channel: 'dashboard.health', type: 'health.updated', data: {}, ts: 2 })
+    wsSubscriptions.get('hotlist.snapshots')?.({
+      channel: 'hotlist.snapshots',
+      type: 'snapshot.updated',
+      data: {},
+      ts: 1,
+    })
+    wsSubscriptions.get('dashboard.health')?.({
+      channel: 'dashboard.health',
+      type: 'health.updated',
+      data: {},
+      ts: 2,
+    })
 
     await vi.waitFor(() => {
       expect(mockApi.fetchHotlist).toHaveBeenLastCalledWith({ refresh: true })
@@ -94,7 +140,13 @@ describe('useDashboardStore', () => {
 
   it('保留 dashboard section 的 partial/degraded/traceId 元数据', async () => {
     mockApi.fetchStats.mockResolvedValueOnce({
-      data: { media_total: 2, weekly_additions: 0, hotlist_count: 0, active_lists: 0, pending_count: 0 },
+      data: {
+        media_total: 2,
+        weekly_additions: 0,
+        hotlist_count: 0,
+        active_lists: 0,
+        pending_count: 0,
+      },
       partial: true,
       degradedComponents: ['dashboard_health.state'],
       timestamp: '2026-06-06T00:00:00Z',

@@ -194,12 +194,15 @@ async function openQrLogin(): Promise<void> {
   })
 
   // 超时保护（2 分钟）
-  setTimeout(() => {
-    if (!qrAborted && session === qrSessionId && qrOpen.value) {
-      qrStatus.value = '扫码超时，请关闭后重试'
-      cleanupQrRealtime()
-    }
-  }, 2 * 60 * 1000)
+  setTimeout(
+    () => {
+      if (!qrAborted && session === qrSessionId && qrOpen.value) {
+        qrStatus.value = '扫码超时，请关闭后重试'
+        cleanupQrRealtime()
+      }
+    },
+    2 * 60 * 1000,
+  )
 
   // 即使 WebSocket 连接未显式降级，也可能因为频道订阅/服务端推送缺失而收不到扫码状态。
   // 2 秒内没有实时事件时启动轮询兜底；若实时事件先返回，cleanupQrRealtime 会取消该 timer。
@@ -277,17 +280,13 @@ void isPhantom // suppress unused
           hint="可从浏览器开发者工具复制；或使用下方扫码登录自动填入"
         />
         <div class="svc-grid-2">
-          <FieldSegment
-            id="cloud115_qr_app"
-            label="扫码登录方式"
-            :options="QR_APP_OPTIONS"
-          />
+          <FieldSegment id="cloud115_qr_app" label="扫码登录方式" :options="QR_APP_OPTIONS" />
           <div class="form-group">
             <label class="form-label">扫码操作</label>
             <button
               class="btn btn-secondary"
               type="button"
-              style="width: 100%; justify-content: center;"
+              style="width: 100%; justify-content: center"
               data-action="show-qr-login"
               @click="openQrLogin"
             >
@@ -319,7 +318,12 @@ void isPhantom // suppress unused
           :class="{ open: qrOpen }"
           @click.self="closeQr"
         >
-          <div class="modal modal-md" role="dialog" aria-modal="true" aria-labelledby="cloud115QrModalTitle">
+          <div
+            class="modal modal-md"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="cloud115QrModalTitle"
+          >
             <div class="modal-header">
               <h3 id="cloud115QrModalTitle">115 扫码登录</h3>
               <button class="modal-close" type="button" aria-label="关闭" @click="closeQr">
@@ -327,16 +331,16 @@ void isPhantom // suppress unused
               </button>
             </div>
             <div class="modal-body">
-              <div class="form-hint" style="margin-bottom: 12px;">{{ qrStatus }}</div>
-              <div style="display:flex; justify-content:center;">
+              <div class="form-hint" style="margin-bottom: 12px">{{ qrStatus }}</div>
+              <div style="display: flex; justify-content: center">
                 <img
                   v-if="qrImage"
                   :src="qrImage"
                   alt="115 QR"
-                  style="max-width: 260px; width: 100%; border-radius: 12px; background: #fff;"
+                  style="max-width: 260px; width: 100%; border-radius: 12px; background: #fff"
                 />
               </div>
-              <div class="form-hint" style="margin-top: 12px;">
+              <div class="form-hint" style="margin-top: 12px">
                 扫码成功后会自动把 Cookie 填入上方输入框（请记得点击应用变更保存）。
               </div>
             </div>

@@ -152,7 +152,10 @@ describe('ApiClient', () => {
   it('getEnvelope 并发相同请求去重为一次 fetch（in-flight coalescing）', async () => {
     let resolveFetch!: (r: Response) => void
     fetchMock.mockImplementationOnce(
-      () => new Promise<Response>((res) => { resolveFetch = res }),
+      () =>
+        new Promise<Response>((res) => {
+          resolveFetch = res
+        }),
     )
     const api = new ApiClient()
 
@@ -166,7 +169,6 @@ describe('ApiClient', () => {
     expect(r2.data).toEqual({ v: 1 })
     expect(fetchMock).toHaveBeenCalledTimes(1)
   })
-
 
   it('success=false envelope 抛 ApiError 并保留 details payload', async () => {
     fetchMock.mockResolvedValueOnce(

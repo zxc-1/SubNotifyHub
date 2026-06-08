@@ -13,14 +13,19 @@
   --w-faint: rgba(210, 230, 245, 0.42);
   --w-stroke: rgba(140, 190, 225, 0.16);
   --w-ease: cubic-bezier(0.22, 0.61, 0.36, 1);
-  --w-mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --w-mono: 'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
   position: fixed;
   inset: 0;
   z-index: 900;
   background: #000;
   color: var(--w-fg);
   overflow: hidden;
-  font-family: "Outfit", system-ui, -apple-system, "Segoe UI", sans-serif;
+  font-family:
+    'Outfit',
+    system-ui,
+    -apple-system,
+    'Segoe UI',
+    sans-serif;
   -webkit-font-smoothing: antialiased;
 }
 
@@ -64,9 +69,18 @@
   animation: w-badgePop 1.2s var(--w-ease) forwards;
 }
 @keyframes w-badgePop {
-  0% { opacity: 0; transform: scale(0.6) rotate(-12deg); }
-  55% { opacity: 1; transform: scale(1.08) rotate(3deg); }
-  100% { opacity: 1; transform: scale(1) rotate(0); }
+  0% {
+    opacity: 0;
+    transform: scale(0.6) rotate(-12deg);
+  }
+  55% {
+    opacity: 1;
+    transform: scale(1.08) rotate(3deg);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) rotate(0);
+  }
 }
 .warp-auth .legend .wm {
   font-family: var(--w-mono);
@@ -83,9 +97,16 @@
   animation: w-wmpulse 1.4s var(--w-ease);
 }
 @keyframes w-wmpulse {
-  0% { letter-spacing: 0.2em; opacity: 0; }
-  40% { opacity: 1; }
-  100% { letter-spacing: 0.5em; }
+  0% {
+    letter-spacing: 0.2em;
+    opacity: 0;
+  }
+  40% {
+    opacity: 1;
+  }
+  100% {
+    letter-spacing: 0.5em;
+  }
 }
 .warp-auth .flash {
   position: absolute;
@@ -99,9 +120,15 @@
   animation: w-flash 0.5s ease-out forwards;
 }
 @keyframes w-flash {
-  0% { opacity: 0; }
-  8% { opacity: 0.9; }
-  100% { opacity: 0; }
+  0% {
+    opacity: 0;
+  }
+  8% {
+    opacity: 0.9;
+  }
+  100% {
+    opacity: 0;
+  }
 }
 .warp-auth .skip {
   position: absolute;
@@ -117,7 +144,9 @@
   border-radius: 30px;
   padding: 8px 16px;
   cursor: pointer;
-  transition: color 0.25s, border-color 0.25s;
+  transition:
+    color 0.25s,
+    border-color 0.25s;
   backdrop-filter: blur(6px);
 }
 .warp-auth .skip:hover {
@@ -220,8 +249,13 @@
   animation: w-pulse 1.6s ease-in-out infinite;
 }
 @keyframes w-pulse {
-  0%, 100% { opacity: 1; }
-  50% { opacity: 0.35; }
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.35;
+  }
 }
 
 .warp-auth .center {
@@ -274,9 +308,17 @@
   animation-duration: 3.8s;
 }
 @keyframes w-ringPulse {
-  0% { transform: scale(0.92); opacity: 0.8; }
-  70% { transform: scale(1.08); opacity: 0; }
-  100% { opacity: 0; }
+  0% {
+    transform: scale(0.92);
+    opacity: 0.8;
+  }
+  70% {
+    transform: scale(1.08);
+    opacity: 0;
+  }
+  100% {
+    opacity: 0;
+  }
 }
 
 .warp-auth .title {
@@ -316,14 +358,22 @@
   -webkit-backdrop-filter: blur(22px) saturate(1.35);
 }
 .warp-auth .panel::before {
-  content: "";
+  content: '';
   position: absolute;
   inset: 0;
   border-radius: 22px;
   padding: 1px;
   pointer-events: none;
-  background: linear-gradient(140deg, rgba(190, 230, 250, 0.6), transparent 38%, transparent 66%, rgba(255, 185, 120, 0.32));
-  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  background: linear-gradient(
+    140deg,
+    rgba(190, 230, 250, 0.6),
+    transparent 38%,
+    transparent 66%,
+    rgba(255, 185, 120, 0.32)
+  );
+  -webkit-mask:
+    linear-gradient(#000 0 0) content-box,
+    linear-gradient(#000 0 0);
   -webkit-mask-composite: xor;
   mask-composite: exclude;
   opacity: 0.85;
@@ -371,7 +421,10 @@
   border-radius: 12px;
   outline: none;
   font-family: inherit;
-  transition: border-color 0.25s, box-shadow 0.25s, background 0.25s;
+  transition:
+    border-color 0.25s,
+    box-shadow 0.25s,
+    background 0.25s;
 }
 .warp-auth .input.has-eye {
   padding-right: 44px;
@@ -382,7 +435,9 @@
 .warp-auth .input:focus {
   border-color: var(--cool);
   background: rgba(200, 230, 250, 0.07);
-  box-shadow: 0 0 0 3px color-mix(in srgb, var(--cool) 22%, transparent), 0 8px 26px -10px var(--cool);
+  box-shadow:
+    0 0 0 3px color-mix(in srgb, var(--cool) 22%, transparent),
+    0 8px 26px -10px var(--cool);
 }
 .warp-auth .input:focus ~ .ic-l {
   color: var(--cool);
@@ -503,8 +558,12 @@
   color: #0a1420;
   overflow: hidden;
   background: linear-gradient(135deg, var(--accent2), var(--accent));
-  box-shadow: 0 14px 32px -12px var(--accent), inset 0 1px 0 rgba(255, 255, 255, 0.45);
-  transition: transform 0.15s var(--w-ease), box-shadow 0.2s;
+  box-shadow:
+    0 14px 32px -12px var(--accent),
+    inset 0 1px 0 rgba(255, 255, 255, 0.45);
+  transition:
+    transform 0.15s var(--w-ease),
+    box-shadow 0.2s;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -534,7 +593,7 @@
   flex: 0 0 auto;
 }
 .warp-auth .btn::after {
-  content: "";
+  content: '';
   position: absolute;
   top: 0;
   left: -60%;
@@ -545,8 +604,14 @@
   animation: w-sheen 4s ease-in-out infinite;
 }
 @keyframes w-sheen {
-  0%, 58% { left: -60%; }
-  78%, 100% { left: 135%; }
+  0%,
+  58% {
+    left: -60%;
+  }
+  78%,
+  100% {
+    left: 135%;
+  }
 }
 
 .warp-auth .row {
@@ -571,10 +636,23 @@
   animation: w-shake 0.45s cubic-bezier(0.36, 0, 0.66, -0.56);
 }
 @keyframes w-shake {
-  10%, 90% { transform: translateX(-2px); }
-  20%, 80% { transform: translateX(4px); }
-  30%, 50%, 70% { transform: translateX(-8px); }
-  40%, 60% { transform: translateX(8px); }
+  10%,
+  90% {
+    transform: translateX(-2px);
+  }
+  20%,
+  80% {
+    transform: translateX(4px);
+  }
+  30%,
+  50%,
+  70% {
+    transform: translateX(-8px);
+  }
+  40%,
+  60% {
+    transform: translateX(8px);
+  }
 }
 
 /* 场景内容入场（穿越定格后逐级浮现） */
@@ -594,17 +672,40 @@
   animation: w-fadeUp 0.7s var(--w-ease) 0.7s both;
 }
 @keyframes w-badgeIn {
-  from { opacity: 0; transform: translateY(20px) scale(0.7); }
-  60% { opacity: 1; transform: translateY(0) scale(1.06); }
-  to { opacity: 1; transform: scale(1); }
+  from {
+    opacity: 0;
+    transform: translateY(20px) scale(0.7);
+  }
+  60% {
+    opacity: 1;
+    transform: translateY(0) scale(1.06);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
 }
 @keyframes w-fadeUp {
-  from { opacity: 0; transform: translateY(18px); filter: blur(6px); }
-  to { opacity: 1; transform: none; filter: blur(0); }
+  from {
+    opacity: 0;
+    transform: translateY(18px);
+    filter: blur(6px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+    filter: blur(0);
+  }
 }
 @keyframes w-panelIn {
-  from { opacity: 0; transform: translateY(22px) scale(0.97); }
-  to { opacity: 1; transform: none; }
+  from {
+    opacity: 0;
+    transform: translateY(22px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
 }
 
 /* 跳过开场后不重复入场动画（减少 CPU），但首次仍要播 —— 由 .in 控制即可 */
@@ -635,7 +736,14 @@
 }
 
 @media (max-width: 479px) {
-  .warp-auth .bar { padding: 18px 20px; }
-  .warp-auth .title { font-size: 34px; }
-  .warp-auth .skip { right: 16px; bottom: 18px; }
+  .warp-auth .bar {
+    padding: 18px 20px;
+  }
+  .warp-auth .title {
+    font-size: 34px;
+  }
+  .warp-auth .skip {
+    right: 16px;
+    bottom: 18px;
+  }
 }

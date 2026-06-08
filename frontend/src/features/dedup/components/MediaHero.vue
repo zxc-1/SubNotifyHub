@@ -26,7 +26,12 @@ const router = useRouter()
 
 // —— 当前模块：优先 route.meta.group，回退按路径推导 ——
 type Group = 'subs' | 'media' | 'rapid'
-const SUBS_PREFIXES = ['/admin/hotlist', '/admin/dedup/subs', '/admin/dedup/builtins', '/admin/dedup/defaults']
+const SUBS_PREFIXES = [
+  '/admin/hotlist',
+  '/admin/dedup/subs',
+  '/admin/dedup/builtins',
+  '/admin/dedup/defaults',
+]
 const group = computed<Group>(() => {
   const g = route.meta?.group as string | undefined
   if (g === 'subs' || g === 'media' || g === 'rapid') return g
@@ -177,47 +182,127 @@ onBeforeUnmount(() => {
           <b>{{ rapidRunning }}</b> 进行中 · 共 <b>{{ rapidTotal }}</b> 任务
         </p>
         <p v-else class="mh-stat">
-          <b>{{ formatNumber(kpi.files) }}</b> 重复文件 · 可释 <b>{{ formatBytes(kpi.reclaimable) }}</b>
+          <b>{{ formatNumber(kpi.files) }}</b> 重复文件 · 可释
+          <b>{{ formatBytes(kpi.reclaimable) }}</b>
         </p>
 
-        <button type="button" class="icon-btn" title="刷新数据" aria-label="刷新数据" @click="refresh">
-          <svg fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" viewBox="0 0 24 24" aria-hidden="true">
+        <button
+          type="button"
+          class="icon-btn"
+          title="刷新数据"
+          aria-label="刷新数据"
+          @click="refresh"
+        >
+          <svg
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            viewBox="0 0 24 24"
+            aria-hidden="true"
+          >
             <path d="M21 12a9 9 0 1 1-2.64-6.36" />
             <polyline points="21 3 21 9 15 9" />
           </svg>
         </button>
-        <button v-if="group !== 'rapid'" type="button" class="icon-btn" title="设置" aria-label="设置" @click="gotoSettings">
-          <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true">
+        <button
+          v-if="group !== 'rapid'"
+          type="button"
+          class="icon-btn"
+          title="设置"
+          aria-label="设置"
+          @click="gotoSettings"
+        >
+          <svg
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+            viewBox="0 0 24 24"
+            aria-hidden="true"
+          >
             <circle cx="12" cy="12" r="3" />
-            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 8 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H2a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 3.6 8a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H8a1.65 1.65 0 0 0 1-1.51V2a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V8a1.65 1.65 0 0 0 1.51 1H22a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+            <path
+              d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 8 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H2a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 3.6 8a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H8a1.65 1.65 0 0 0 1-1.51V2a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V8a1.65 1.65 0 0 0 1.51 1H22a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"
+            />
           </svg>
         </button>
 
         <!-- 主操作：热榜 = 添加订阅；去重 = 扫描（保留 .hero-cta* 结构供 e2e） -->
         <button v-if="group === 'subs'" type="button" class="btn btn-primary" @click="openAddSub">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <svg
+            width="16"
+            height="16"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            aria-hidden="true"
+          >
             <line x1="12" y1="5" x2="12" y2="19" />
             <line x1="5" y1="12" x2="19" y2="12" />
           </svg>
           <span>添加订阅</span>
         </button>
-        <button v-else-if="group === 'rapid'" type="button" class="btn btn-primary" @click="gotoRapidConfig">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+        <button
+          v-else-if="group === 'rapid'"
+          type="button"
+          class="btn btn-primary"
+          @click="gotoRapidConfig"
+        >
+          <svg
+            width="16"
+            height="16"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            aria-hidden="true"
+          >
             <circle cx="12" cy="12" r="3" />
-            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 8 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H2a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 3.6 8a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H8a1.65 1.65 0 0 0 1-1.51V2a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V8a1.65 1.65 0 0 0 1.51 1H22a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+            <path
+              d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 8 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H2a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 3.6 8a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H8a1.65 1.65 0 0 0 1-1.51V2a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V8a1.65 1.65 0 0 0 1.51 1H22a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"
+            />
           </svg>
           <span>去配置</span>
         </button>
         <div v-else class="hero-cta" :class="{ open: popoverOpen }">
           <button type="button" class="btn btn-primary" @click="startScan(scan.target)">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <svg
+              width="16"
+              height="16"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+            >
               <circle cx="11" cy="11" r="8" />
               <line x1="21" y1="21" x2="16.65" y2="16.65" />
             </svg>
             <span>{{ ctaLabel }}</span>
           </button>
-          <button type="button" class="hero-cta-split" aria-label="选择扫描目标" @click="togglePopover">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <button
+            type="button"
+            class="hero-cta-split"
+            aria-label="选择扫描目标"
+            @click="togglePopover"
+          >
+            <svg
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+            >
               <polyline points="6 9 12 15 18 9" />
             </svg>
           </button>
@@ -248,7 +333,7 @@ onBeforeUnmount(() => {
   margin-right: auto;
   padding: 20px 28px;
   background:
-    radial-gradient(800px 280px at 0% 50%, rgba(255, 107, 53, 0.10), transparent 70%),
+    radial-gradient(800px 280px at 0% 50%, rgba(255, 107, 53, 0.1), transparent 70%),
     radial-gradient(800px 280px at 100% 50%, rgba(255, 186, 8, 0.07), transparent 70%),
     var(--surface-1);
   border: 1px solid var(--border-strong);
@@ -272,7 +357,11 @@ onBeforeUnmount(() => {
   letter-spacing: -0.4px;
   line-height: 1.2;
   white-space: nowrap;
-  background: linear-gradient(135deg, var(--hero-grad-start, var(--text)) 0%, var(--hero-grad-end, var(--muted)) 100%);
+  background: linear-gradient(
+    135deg,
+    var(--hero-grad-start, var(--text)) 0%,
+    var(--hero-grad-end, var(--muted)) 100%
+  );
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
@@ -297,11 +386,15 @@ onBeforeUnmount(() => {
   cursor: pointer;
   border: none;
   background: transparent;
-  transition: color var(--motion-fast) var(--easing), background var(--motion-fast) var(--easing);
+  transition:
+    color var(--motion-fast) var(--easing),
+    background var(--motion-fast) var(--easing);
 }
-.mh-mod:hover { color: var(--text); }
+.mh-mod:hover {
+  color: var(--text);
+}
 .mh-mod.on {
-  background: linear-gradient(135deg, rgba(255, 107, 53, 0.18), rgba(255, 186, 8, 0.10));
+  background: linear-gradient(135deg, rgba(255, 107, 53, 0.18), rgba(255, 186, 8, 0.1));
   color: var(--text);
   font-weight: 600;
   box-shadow: inset 0 0 0 1px rgba(255, 107, 53, 0.32);
@@ -312,7 +405,9 @@ onBeforeUnmount(() => {
   color: var(--faint);
   font-variant-numeric: tabular-nums;
 }
-.mh-mod.on .mh-mod-c { color: var(--accent); }
+.mh-mod.on .mh-mod-c {
+  color: var(--accent);
+}
 .mh-acts {
   display: flex;
   align-items: center;
@@ -330,13 +425,28 @@ onBeforeUnmount(() => {
   font-variant-numeric: tabular-nums;
 }
 @media (max-width: 1024px) {
-  .mh-row { flex-wrap: wrap; }
-  .mh-acts { width: 100%; flex-wrap: wrap; }
-  .mh-stat { order: -1; }
+  .mh-row {
+    flex-wrap: wrap;
+  }
+  .mh-acts {
+    width: 100%;
+    flex-wrap: wrap;
+  }
+  .mh-stat {
+    order: -1;
+  }
 }
 @media (max-width: 768px) {
-  .media-hero { margin: 16px 8px 16px; padding: 16px 18px; }
-  .mh-id { flex-wrap: wrap; gap: 10px; }
-  .mh-id h1 { font-size: 20px; }
+  .media-hero {
+    margin: 16px 8px 16px;
+    padding: 16px 18px;
+  }
+  .mh-id {
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+  .mh-id h1 {
+    font-size: 20px;
+  }
 }
 </style>

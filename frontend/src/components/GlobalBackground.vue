@@ -13,7 +13,9 @@ async function loadPosters(attempt = 0): Promise<void> {
   try {
     const home = await dashboardApi.fetchHome()
     const raw = home.data.poster_wall_urls
-    urls.value = Array.isArray(raw) ? raw.filter((u): u is string => typeof u === 'string' && u.length > 0) : []
+    urls.value = Array.isArray(raw)
+      ? raw.filter((u): u is string => typeof u === 'string' && u.length > 0)
+      : []
     loaded.value = true
   } catch (err) {
     if (err instanceof AbortError && attempt < 3) {
@@ -48,16 +50,46 @@ const row3 = computed(() => sliceRow(14, 8))
   <div class="global-bg" :class="{ 'is-loaded': loaded && urls.length > 0 }" aria-hidden="true">
     <div class="gb-wall">
       <div class="gb-row gb-row--left">
-        <div v-for="(u, i) in row1" :key="'a'+i+'-'+u" class="gb-tile" :style="{ backgroundImage: `url(${u})` }"></div>
-        <div v-for="(u, i) in row1" :key="'b'+i+'-'+u" class="gb-tile" :style="{ backgroundImage: `url(${u})` }"></div>
+        <div
+          v-for="(u, i) in row1"
+          :key="'a' + i + '-' + u"
+          class="gb-tile"
+          :style="{ backgroundImage: `url(${u})` }"
+        ></div>
+        <div
+          v-for="(u, i) in row1"
+          :key="'b' + i + '-' + u"
+          class="gb-tile"
+          :style="{ backgroundImage: `url(${u})` }"
+        ></div>
       </div>
       <div class="gb-row gb-row--right">
-        <div v-for="(u, i) in row2" :key="'c'+i+'-'+u" class="gb-tile" :style="{ backgroundImage: `url(${u})` }"></div>
-        <div v-for="(u, i) in row2" :key="'d'+i+'-'+u" class="gb-tile" :style="{ backgroundImage: `url(${u})` }"></div>
+        <div
+          v-for="(u, i) in row2"
+          :key="'c' + i + '-' + u"
+          class="gb-tile"
+          :style="{ backgroundImage: `url(${u})` }"
+        ></div>
+        <div
+          v-for="(u, i) in row2"
+          :key="'d' + i + '-' + u"
+          class="gb-tile"
+          :style="{ backgroundImage: `url(${u})` }"
+        ></div>
       </div>
       <div class="gb-row gb-row--left2">
-        <div v-for="(u, i) in row3" :key="'e'+i+'-'+u" class="gb-tile" :style="{ backgroundImage: `url(${u})` }"></div>
-        <div v-for="(u, i) in row3" :key="'f'+i+'-'+u" class="gb-tile" :style="{ backgroundImage: `url(${u})` }"></div>
+        <div
+          v-for="(u, i) in row3"
+          :key="'e' + i + '-' + u"
+          class="gb-tile"
+          :style="{ backgroundImage: `url(${u})` }"
+        ></div>
+        <div
+          v-for="(u, i) in row3"
+          :key="'f' + i + '-' + u"
+          class="gb-tile"
+          :style="{ backgroundImage: `url(${u})` }"
+        ></div>
       </div>
     </div>
     <div class="gb-overlay"></div>
@@ -99,9 +131,15 @@ const row3 = computed(() => sliceRow(14, 8))
   will-change: transform;
   backface-visibility: hidden;
 }
-.gb-row--left  { animation: gb-left  35s linear infinite; }
-.gb-row--right { animation: gb-right 28s linear infinite; }
-.gb-row--left2 { animation: gb-left  42s linear infinite; }
+.gb-row--left {
+  animation: gb-left 35s linear infinite;
+}
+.gb-row--right {
+  animation: gb-right 28s linear infinite;
+}
+.gb-row--left2 {
+  animation: gb-left 42s linear infinite;
+}
 .gb-tile {
   width: 160px;
   height: 240px;
@@ -114,19 +152,59 @@ const row3 = computed(() => sliceRow(14, 8))
   position: absolute;
   inset: 0;
   background:
-    linear-gradient(105deg, rgba(8,8,8,0.42) 0%, rgba(8,8,8,0.12) 48%, rgba(8,8,8,0.02) 100%),
-    linear-gradient(180deg, rgba(8,8,8,0.02) 0%, rgba(8,8,8,0.18) 50%, rgba(8,8,8,0.72) 82%);
+    linear-gradient(
+      105deg,
+      rgba(8, 8, 8, 0.42) 0%,
+      rgba(8, 8, 8, 0.12) 48%,
+      rgba(8, 8, 8, 0.02) 100%
+    ),
+    linear-gradient(
+      180deg,
+      rgba(8, 8, 8, 0.02) 0%,
+      rgba(8, 8, 8, 0.18) 50%,
+      rgba(8, 8, 8, 0.72) 82%
+    );
 }
 /* 明亮模式：统一的淡亮层（淡出色对齐页面底色 --bg #eef1f5 = rgb(238,241,245)，避免海报墙与页面色差接缝） */
-:root[data-theme="light"] .gb-overlay {
+:root[data-theme='light'] .gb-overlay {
   background:
-    linear-gradient(180deg, rgba(238,241,245,0.10) 0%, rgba(238,241,245,0.46) 48%, rgba(238,241,245,0.78) 82%),
-    linear-gradient(105deg, rgba(238,241,245,0.52) 0%, rgba(238,241,245,0.16) 48%, rgba(238,241,245,0.04) 100%);
+    linear-gradient(
+      180deg,
+      rgba(238, 241, 245, 0.1) 0%,
+      rgba(238, 241, 245, 0.46) 48%,
+      rgba(238, 241, 245, 0.78) 82%
+    ),
+    linear-gradient(
+      105deg,
+      rgba(238, 241, 245, 0.52) 0%,
+      rgba(238, 241, 245, 0.16) 48%,
+      rgba(238, 241, 245, 0.04) 100%
+    );
 }
-@keyframes gb-left  { from { transform: translateX(0); }    to { transform: translateX(-50%); } }
-@keyframes gb-right { from { transform: translateX(-50%); } to { transform: translateX(0); } }
+@keyframes gb-left {
+  from {
+    transform: translateX(0);
+  }
+  to {
+    transform: translateX(-50%);
+  }
+}
+@keyframes gb-right {
+  from {
+    transform: translateX(-50%);
+  }
+  to {
+    transform: translateX(0);
+  }
+}
 @media (prefers-reduced-motion: reduce) {
-  .gb-row--left, .gb-row--right, .gb-row--left2 { animation: none; }
-  .gb-wall { transition: none; }
+  .gb-row--left,
+  .gb-row--right,
+  .gb-row--left2 {
+    animation: none;
+  }
+  .gb-wall {
+    transition: none;
+  }
 }
 </style>

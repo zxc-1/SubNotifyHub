@@ -46,7 +46,12 @@ async function postJson<T>(url: string, body: unknown): Promise<T> {
   }
   // auth 路由(/admin/login 等)不在 /admin/api 下、不走 ApiClient 自动解包，这里手动解包 envelope：
   // 把 success 暴露为 ok，并把 data 字段提到顶层，否则 res.must_change_password / res.new_password 永远 undefined。
-  if (typeof payload === 'object' && payload !== null && 'success' in payload && 'data' in payload) {
+  if (
+    typeof payload === 'object' &&
+    payload !== null &&
+    'success' in payload &&
+    'data' in payload
+  ) {
     const env = payload as { success?: boolean; data?: unknown }
     const data = typeof env.data === 'object' && env.data !== null ? env.data : {}
     return { ok: env.success === true, ...data } as T
@@ -68,11 +73,16 @@ export async function fetchDashboardHomePosters(): Promise<string[]> {
 
   const json = await res.json()
   const raw =
-    typeof json === 'object' && json !== null && 'success' in json && (json as { success?: unknown }).success === true
+    typeof json === 'object' &&
+    json !== null &&
+    'success' in json &&
+    (json as { success?: unknown }).success === true
       ? (json as { data?: { poster_wall_urls?: unknown } }).data?.poster_wall_urls
       : undefined
 
-  return Array.isArray(raw) ? raw.filter((url): url is string => typeof url === 'string' && url.length > 0) : []
+  return Array.isArray(raw)
+    ? raw.filter((url): url is string => typeof url === 'string' && url.length > 0)
+    : []
 }
 
 export function useAuthApi() {

@@ -16,7 +16,11 @@ export interface SparkEngineOptions {
 // 把不与中心四连通的"孤儿"格沿网格直线接回主体,返回需补的格 index 集合。
 // 火花从中心泛洪生长,只能填到可达格;轨道球/环尖等离主体差 1~2 格的细节会变孤儿、永远长不出来。
 // 这里按最短曼哈顿路径补桥,补出的格正好充当"轨道连线",语义自洽,且通常只需极少格(实测 1 格)。
-export function bridgeOrphanCells(occupied: Set<number>, gridN: number, centerIdx: number): Set<number> {
+export function bridgeOrphanCells(
+  occupied: Set<number>,
+  gridN: number,
+  centerIdx: number,
+): Set<number> {
   const added = new Set<number>()
   if (!occupied.has(centerIdx)) return added
   const rc = (i: number): [number, number] => [i % gridN, Math.floor(i / gridN)]
@@ -25,7 +29,12 @@ export function bridgeOrphanCells(occupied: Set<number>, gridN: number, centerId
     const queue = [centerIdx]
     for (let head = 0; head < queue.length; head += 1) {
       const [col, row] = rc(queue[head])
-      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+      for (const [dx, dy] of [
+        [1, 0],
+        [-1, 0],
+        [0, 1],
+        [0, -1],
+      ]) {
         const nc = col + dx
         const nr = row + dy
         const ni = nr * gridN + nc
@@ -41,7 +50,10 @@ export function bridgeOrphanCells(occupied: Set<number>, gridN: number, centerId
     const reach = reachable()
     let orphan = -1
     for (const idx of occupied) {
-      if (!reach.has(idx)) { orphan = idx; break }
+      if (!reach.has(idx)) {
+        orphan = idx
+        break
+      }
     }
     if (orphan < 0) break
     const [ox, oy] = rc(orphan)
@@ -50,7 +62,10 @@ export function bridgeOrphanCells(occupied: Set<number>, gridN: number, centerId
     for (const idx of reach) {
       const [rx, ry] = rc(idx)
       const d = Math.abs(rx - ox) + Math.abs(ry - oy)
-      if (d < bestDist) { bestDist = d; best = [rx, ry] }
+      if (d < bestDist) {
+        bestDist = d
+        best = [rx, ry]
+      }
     }
     if (!best) break
     let [x, y] = [ox, oy]
@@ -59,7 +74,10 @@ export function bridgeOrphanCells(occupied: Set<number>, gridN: number, centerId
       if (Math.abs(tx - x) >= Math.abs(ty - y)) x += Math.sign(tx - x)
       else y += Math.sign(ty - y)
       const ni = y * gridN + x
-      if (!occupied.has(ni)) { occupied.add(ni); added.add(ni) }
+      if (!occupied.has(ni)) {
+        occupied.add(ni)
+        added.add(ni)
+      }
     }
   }
   return added
@@ -150,7 +168,10 @@ interface Agent {
   dieAt: number
 }
 
-export function createSparkEngine(canvas: HTMLCanvasElement, opts: SparkEngineOptions): SparkEngine {
+export function createSparkEngine(
+  canvas: HTMLCanvasElement,
+  opts: SparkEngineOptions,
+): SparkEngine {
   const ctx = canvas.getContext('2d', { alpha: true }) as CanvasRenderingContext2D
   // 网格分辨率(必须为奇数,保证有正中心格)。19 → 简洁密实,最适配本引擎的生长观感。
   const GRID_N = 19
@@ -196,7 +217,13 @@ export function createSparkEngine(canvas: HTMLCanvasElement, opts: SparkEngineOp
       const nextCol = col + dx
       const nextRow = row + dy
       const next = nextRow * GRID_N + nextCol
-      if (nextCol >= 0 && nextRow >= 0 && nextCol < GRID_N && nextRow < GRID_N && shapeSet.has(next)) {
+      if (
+        nextCol >= 0 &&
+        nextRow >= 0 &&
+        nextCol < GRID_N &&
+        nextRow < GRID_N &&
+        shapeSet.has(next)
+      ) {
         result.push(next)
       }
     }
@@ -205,7 +232,9 @@ export function createSparkEngine(canvas: HTMLCanvasElement, opts: SparkEngineOp
 
   function buildShapeCells(): ShapeCell[] {
     const mask = makeCanvas(MASK_PX)
-    const maskContext = mask.getContext('2d', { willReadFrequently: true }) as CanvasRenderingContext2D
+    const maskContext = mask.getContext('2d', {
+      willReadFrequently: true,
+    }) as CanvasRenderingContext2D
     const path = new Path2D(opts.logoPath)
     const normalized = new Path2D()
     normalized.addPath(path, new DOMMatrix().scale(1 / opts.viewBox, 1 / opts.viewBox))
@@ -392,7 +421,13 @@ export function createSparkEngine(canvas: HTMLCanvasElement, opts: SparkEngineOp
       ]) {
         const nextX = x + dx
         const nextY = y + dy
-        if (nextX >= 0 && nextY >= 0 && nextX < GRID_N && nextY < GRID_N && !added.has(index(nextX, nextY))) {
+        if (
+          nextX >= 0 &&
+          nextY >= 0 &&
+          nextX < GRID_N &&
+          nextY < GRID_N &&
+          !added.has(index(nextX, nextY))
+        ) {
           frontier.push({ gx: nextX, gy: nextY })
         }
       }
@@ -410,13 +445,20 @@ export function createSparkEngine(canvas: HTMLCanvasElement, opts: SparkEngineOp
         ].filter(([dx, dy]) => {
           const nextX = x + dx
           const nextY = y + dy
-          return nextX >= 0 && nextY >= 0 && nextX < GRID_N && nextY < GRID_N && !added.has(index(nextX, nextY))
+          return (
+            nextX >= 0 &&
+            nextY >= 0 &&
+            nextX < GRID_N &&
+            nextY < GRID_N &&
+            !added.has(index(nextX, nextY))
+          )
         })
         if (!options.length) break
         let chosen = options[0]
         let score = -Infinity
         for (const option of options) {
-          const optionScore = Math.hypot(x + option[0] - CENTER, y + option[1] - CENTER) + 1.2 * rand()
+          const optionScore =
+            Math.hypot(x + option[0] - CENTER, y + option[1] - CENTER) + 1.2 * rand()
           if (optionScore > score) {
             score = optionScore
             chosen = option
@@ -564,7 +606,9 @@ export function createSparkEngine(canvas: HTMLCanvasElement, opts: SparkEngineOp
           if (tickTime - agent.dieAt < 350) nextAgents.push(agent)
           continue
         }
-        const options = neighbors(agent.idx).filter((idx) => !state.cells.has(idx) && !liveSet.has(idx))
+        const options = neighbors(agent.idx).filter(
+          (idx) => !state.cells.has(idx) && !liveSet.has(idx),
+        )
         state.cells.set(agent.idx, tickTime)
         if (!options.length) {
           agent.dieAt = tickTime

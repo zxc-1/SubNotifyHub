@@ -83,7 +83,9 @@ const kpiNew24h = computed(() => {
   const now = Date.now()
   return wall.value.posters.filter((p) => now - p.ts < 86_400_000).length
 })
-const kpiDelivered = computed(() => wall.value.posters.filter((p) => p.status === 'delivered').length)
+const kpiDelivered = computed(
+  () => wall.value.posters.filter((p) => p.status === 'delivered').length,
+)
 
 const pageList = computed<Array<number | '…'>>(() => paginate(wall.value.page, totalPages.value))
 
@@ -144,16 +146,18 @@ onBeforeUnmount(() => {
   <div class="legacy-page-crawler">
     <CrawlerTabSeg>
       <template #actions>
-        <button
-          type="button"
-          class="icon-btn"
-          title="设置"
-          aria-label="设置"
-          @click="openSettings"
-        >
-          <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true">
+        <button type="button" class="icon-btn" title="设置" aria-label="设置" @click="openSettings">
+          <svg
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+            viewBox="0 0 24 24"
+            aria-hidden="true"
+          >
             <circle cx="12" cy="12" r="3" />
-            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 8 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H2a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 3.6 8a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H8a1.65 1.65 0 0 0 1-1.51V2a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V8a1.65 1.65 0 0 0 1.51 1H22a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+            <path
+              d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 8 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H2a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 3.6 8a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H8a1.65 1.65 0 0 0 1-1.51V2a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V8a1.65 1.65 0 0 0 1.51 1H22a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"
+            />
           </svg>
         </button>
       </template>
@@ -164,16 +168,28 @@ onBeforeUnmount(() => {
           <div class="page-header-text">
             <h1 class="page-title">海报墙</h1>
             <div class="page-meta-row">
-              <span class="meta-chip"><b id="wallCount">{{ kpiTotal }}</b> 条</span>
+              <span class="meta-chip"
+                ><b id="wallCount">{{ kpiTotal }}</b> 条</span
+              >
               <span class="meta-divider"></span>
-              <span class="meta-chip"><b id="wallNew24h">{{ kpiNew24h }}</b> 24h 新增</span>
+              <span class="meta-chip"
+                ><b id="wallNew24h">{{ kpiNew24h }}</b> 24h 新增</span
+              >
               <span class="meta-divider"></span>
-              <span class="meta-chip success"><b id="wallDelivered">{{ kpiDelivered }}</b> 已投递</span>
+              <span class="meta-chip success"
+                ><b id="wallDelivered">{{ kpiDelivered }}</b> 已投递</span
+              >
             </div>
           </div>
           <div class="page-header-actions">
             <button class="btn btn-secondary" id="btnRefresh" type="button" @click="onRefresh">
-              <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true">
+              <svg
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                viewBox="0 0 24 24"
+                aria-hidden="true"
+              >
                 <path d="M23 4v6h-6M1 20v-6h6" />
                 <path d="M3.51 9a9 9 0 0114.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0020.49 15" />
               </svg>
@@ -184,7 +200,13 @@ onBeforeUnmount(() => {
 
         <div class="filter-bar-compact">
           <div class="filter-search">
-            <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true">
+            <svg
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              viewBox="0 0 24 24"
+              aria-hidden="true"
+            >
               <circle cx="11" cy="11" r="8" />
               <path d="M21 21l-4.35-4.35" />
             </svg>
@@ -210,7 +232,15 @@ onBeforeUnmount(() => {
             @keydown.space.prevent="toggleChip('source')"
           >
             <span data-label>来源：{{ sourceLabel }}</span>
-            <svg class="caret" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6" /></svg>
+            <svg
+              class="caret"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              viewBox="0 0 24 24"
+            >
+              <path d="M6 9l6 6 6-6" />
+            </svg>
             <div class="popover" data-popover>
               <button
                 v-for="opt in SOURCE_OPTIONS"
@@ -220,7 +250,9 @@ onBeforeUnmount(() => {
                 :data-value="opt.value"
                 type="button"
                 @click.stop="pickSource(opt.value)"
-              >{{ opt.label }}</button>
+              >
+                {{ opt.label }}
+              </button>
             </div>
           </div>
 
@@ -235,7 +267,15 @@ onBeforeUnmount(() => {
             @keydown.space.prevent="toggleChip('time')"
           >
             <span data-label>时间：{{ timeLabel }}</span>
-            <svg class="caret" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6" /></svg>
+            <svg
+              class="caret"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              viewBox="0 0 24 24"
+            >
+              <path d="M6 9l6 6 6-6" />
+            </svg>
             <div class="popover" data-popover>
               <button
                 v-for="opt in TIME_OPTIONS"
@@ -245,7 +285,9 @@ onBeforeUnmount(() => {
                 :data-value="opt.value"
                 type="button"
                 @click.stop="pickTime(opt.value)"
-              >{{ opt.label }}</button>
+              >
+                {{ opt.label }}
+              </button>
             </div>
           </div>
 
@@ -254,13 +296,24 @@ onBeforeUnmount(() => {
             data-filter="sort"
             tabindex="0"
             role="button"
-            :class="{ open: openChip === 'sort', 'has-value': String(wall.filters.sort) !== 'newest' }"
+            :class="{
+              open: openChip === 'sort',
+              'has-value': String(wall.filters.sort) !== 'newest',
+            }"
             @click="toggleChip('sort')"
             @keydown.enter.prevent="toggleChip('sort')"
             @keydown.space.prevent="toggleChip('sort')"
           >
             <span data-label>排序：{{ sortLabel }}</span>
-            <svg class="caret" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6" /></svg>
+            <svg
+              class="caret"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              viewBox="0 0 24 24"
+            >
+              <path d="M6 9l6 6 6-6" />
+            </svg>
             <div class="popover" data-popover>
               <button
                 v-for="opt in SORT_OPTIONS"
@@ -270,7 +323,9 @@ onBeforeUnmount(() => {
                 :data-value="opt.value"
                 type="button"
                 @click.stop="pickSort(opt.value)"
-              >{{ opt.label }}</button>
+              >
+                {{ opt.label }}
+              </button>
             </div>
           </div>
         </div>
@@ -278,7 +333,13 @@ onBeforeUnmount(() => {
         <PosterGrid v-if="filteredPosters.length > 0" @open="onOpen" @deliver="onDeliver" />
 
         <div v-else-if="!wall.loading" class="empty-state" id="wallEmpty">
-          <svg fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24" aria-hidden="true">
+          <svg
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.5"
+            viewBox="0 0 24 24"
+            aria-hidden="true"
+          >
             <rect x="3" y="3" width="18" height="18" rx="2" />
             <circle cx="9" cy="9" r="2" />
             <path d="M21 15l-5-5L5 21" />
@@ -290,9 +351,20 @@ onBeforeUnmount(() => {
             :to="{ path: '/admin/crawler/tasks', query: { new: '1' } }"
             class="btn btn-primary btn-sm"
             id="btnEmptyNewTask"
-            style="margin-top:12px"
+            style="margin-top: 12px"
           >
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+            <svg
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+            >
+              <line x1="12" y1="5" x2="12" y2="19" />
+              <line x1="5" y1="12" x2="19" y2="12" />
+            </svg>
             新建抓取任务
           </router-link>
         </div>
@@ -304,7 +376,9 @@ onBeforeUnmount(() => {
             :disabled="wall.page <= 1"
             aria-label="上一页"
             @click="goto(wall.page - 1)"
-          >‹</button>
+          >
+            ‹
+          </button>
           <template v-for="(p, i) in pageList" :key="i">
             <button
               v-if="p !== '…'"
@@ -312,7 +386,9 @@ onBeforeUnmount(() => {
               type="button"
               :class="{ active: p === wall.page }"
               @click="goto(p)"
-            >{{ p }}</button>
+            >
+              {{ p }}
+            </button>
             <span v-else class="pager-ellipsis">…</span>
           </template>
           <button
@@ -321,7 +397,9 @@ onBeforeUnmount(() => {
             :disabled="wall.page >= totalPages"
             aria-label="下一页"
             @click="goto(wall.page + 1)"
-          >›</button>
+          >
+            ›
+          </button>
           <span class="pager-info">共 {{ filteredPosters.length }} 条 · {{ totalPages }} 页</span>
         </div>
       </div>
@@ -329,12 +407,7 @@ onBeforeUnmount(() => {
 
     <CrawlerSettingsModal :open="settingsOpen" @close="closeSettings" />
 
-    <div
-      v-if="wall.detailOpen"
-      class="modal-overlay open"
-      id="posterModal"
-      @click.self="onClose"
-    >
+    <div v-if="wall.detailOpen" class="modal-overlay open" id="posterModal" @click.self="onClose">
       <div class="modal modal-poster" role="dialog" aria-modal="true">
         <button class="modal-close" type="button" aria-label="关闭" @click="onClose">×</button>
         <div class="poster-modal-body">
@@ -349,7 +422,9 @@ onBeforeUnmount(() => {
           <div class="poster-modal-info">
             <div class="poster-modal-meta">
               <span class="chip chip-accent" id="modalSource">{{ wall.detail?.source }}</span>
-              <span v-if="wall.detail?.section" class="chip" id="modalSection">{{ wall.detail.section }}</span>
+              <span v-if="wall.detail?.section" class="chip" id="modalSection">{{
+                wall.detail.section
+              }}</span>
             </div>
             <h2 class="poster-modal-title" id="modalTitle">{{ wall.detail?.title }}</h2>
             <div class="poster-modal-desc" id="modalDesc">
@@ -358,11 +433,7 @@ onBeforeUnmount(() => {
               <template v-else>暂无详情摘要</template>
             </div>
             <div class="poster-modal-tags" id="modalTags">
-              <span
-                v-for="t in wall.detail?.tags || []"
-                :key="t"
-                class="chip"
-              >{{ t }}</span>
+              <span v-for="t in wall.detail?.tags || []" :key="t" class="chip">{{ t }}</span>
             </div>
             <div class="poster-modal-info-row">
               <span class="meta-k">TID</span>
@@ -370,7 +441,9 @@ onBeforeUnmount(() => {
             </div>
             <div class="poster-modal-info-row">
               <span class="meta-k">采集时间</span>
-              <span class="meta-v" id="modalTime">{{ wall.detail ? formatTime(wall.detail.ts) : '—' }}</span>
+              <span class="meta-v" id="modalTime">{{
+                wall.detail ? formatTime(wall.detail.ts) : '—'
+              }}</span>
             </div>
             <div class="poster-modal-actions">
               <a
@@ -381,7 +454,13 @@ onBeforeUnmount(() => {
                 target="_blank"
                 rel="noopener noreferrer"
               >
-                <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true">
+                <svg
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="2"
+                  viewBox="0 0 24 24"
+                  aria-hidden="true"
+                >
                   <path d="M10 13a5 5 0 007.54.54l3-3a5 5 0 00-7.07-7.07l-1.72 1.71" />
                   <path d="M14 11a5 5 0 00-7.54-.54l-3 3a5 5 0 007.07 7.07l1.71-1.71" />
                 </svg>
@@ -394,7 +473,13 @@ onBeforeUnmount(() => {
                 type="button"
                 @click="onDeliverFromModal"
               >
-                <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24" aria-hidden="true">
+                <svg
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="2"
+                  viewBox="0 0 24 24"
+                  aria-hidden="true"
+                >
                   <path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4" />
                   <path d="M7 10l5 5 5-5" />
                   <path d="M12 15V3" />

@@ -179,7 +179,11 @@ const drawerTitle = computed(() => {
 
 async function onSaveRules(patch: Parameters<typeof store.patchSubscription>[2]): Promise<void> {
   if (!editingSub.value) return
-  const r = await store.patchSubscription(editingSub.value.chat_id, editingSub.value.list_key, patch)
+  const r = await store.patchSubscription(
+    editingSub.value.chat_id,
+    editingSub.value.list_key,
+    patch,
+  )
   if (r?.ok === false) {
     toast.error(`保存失败：${r.detail ?? ''}`)
     return
@@ -225,7 +229,15 @@ onBeforeUnmount(() => {
           @click.stop="toggleChip('status')"
         >
           <span class="fc-label">{{ chipLabel('status', STATUS_OPTS, '状态') }}</span>
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+          <svg
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+            aria-hidden="true"
+          >
+            <path d="M6 9l6 6 6-6" />
+          </svg>
           <div class="popover" role="listbox" @click.stop>
             <button
               v-for="o in STATUS_OPTS"
@@ -236,7 +248,9 @@ onBeforeUnmount(() => {
               role="option"
               :aria-selected="filters.status === o.value ? 'true' : 'false'"
               @click="pickChip('status', o.value)"
-            >{{ o.label }}</button>
+            >
+              {{ o.label }}
+            </button>
           </div>
         </div>
 
@@ -249,7 +263,15 @@ onBeforeUnmount(() => {
           @click.stop="toggleChip('media')"
         >
           <span class="fc-label">{{ chipLabel('media', MEDIA_OPTS, '媒体') }}</span>
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+          <svg
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+            aria-hidden="true"
+          >
+            <path d="M6 9l6 6 6-6" />
+          </svg>
           <div class="popover" role="listbox" @click.stop>
             <button
               v-for="o in MEDIA_OPTS"
@@ -260,7 +282,9 @@ onBeforeUnmount(() => {
               role="option"
               :aria-selected="filters.media === o.value ? 'true' : 'false'"
               @click="pickChip('media', o.value)"
-            >{{ o.label }}</button>
+            >
+              {{ o.label }}
+            </button>
           </div>
         </div>
 
@@ -273,7 +297,15 @@ onBeforeUnmount(() => {
           @click.stop="toggleChip('mode')"
         >
           <span class="fc-label">{{ chipLabel('mode', MODE_OPTS, '模式') }}</span>
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+          <svg
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+            aria-hidden="true"
+          >
+            <path d="M6 9l6 6 6-6" />
+          </svg>
           <div class="popover" role="listbox" @click.stop>
             <button
               v-for="o in MODE_OPTS"
@@ -284,7 +316,9 @@ onBeforeUnmount(() => {
               role="option"
               :aria-selected="filters.mode === o.value ? 'true' : 'false'"
               @click="pickChip('mode', o.value)"
-            >{{ o.label }}</button>
+            >
+              {{ o.label }}
+            </button>
           </div>
         </div>
 
@@ -300,7 +334,13 @@ onBeforeUnmount(() => {
         <h2>加载中…</h2>
       </div>
       <div v-else-if="!subs.length" class="empty-state" id="mysubsEmpty">
-        <svg fill="none" stroke="currentColor" stroke-width="1.5" viewBox="0 0 24 24" aria-hidden="true">
+        <svg
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.5"
+          viewBox="0 0 24 24"
+          aria-hidden="true"
+        >
           <path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z" />
         </svg>
         <h2>暂无订阅</h2>

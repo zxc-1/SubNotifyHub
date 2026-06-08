@@ -30,7 +30,7 @@
   font-weight: 600;
   color: var(--muted);
 }
-.tab-seg-btn[aria-selected="true"] .rapid-tab-count {
+.tab-seg-btn[aria-selected='true'] .rapid-tab-count {
   background: rgba(255, 255, 255, 0.15);
   color: var(--text);
 }

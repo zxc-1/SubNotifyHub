@@ -53,7 +53,7 @@ const STATUS_LABEL: Record<string, { text: string; cls: string }> = {
 }
 
 function badgeOpType(op: OperationItem): { text: string; cls: string } {
-  const key = String(((op as { op_type?: string }).op_type ?? op.kind) ?? '').toLowerCase()
+  const key = String((op as { op_type?: string }).op_type ?? op.kind ?? '').toLowerCase()
   return OP_TYPE_LABEL[key] ?? { text: key || '—', cls: '' }
 }
 function badgeStatus(op: OperationItem): { text: string; cls: string } {
@@ -61,16 +61,16 @@ function badgeStatus(op: OperationItem): { text: string; cls: string } {
   return STATUS_LABEL[key] ?? { text: op.status ?? '—', cls: '' }
 }
 function tsOf(op: OperationItem): number | string | undefined {
-  return ((op as { created_at?: number }).created_at) ?? op.ts
+  return (op as { created_at?: number }).created_at ?? op.ts
 }
 function fileCountOf(op: OperationItem): number | undefined {
-  return ((op as { file_count?: number }).file_count) ?? op.target_count
+  return (op as { file_count?: number }).file_count ?? op.target_count
 }
 function totalSizeOf(op: OperationItem): number {
   return Number((op as { total_size?: number }).total_size ?? 0)
 }
 function canUndo(op: OperationItem): boolean {
-  return Boolean(((op as { can_undo?: boolean }).can_undo) ?? op.undoable)
+  return Boolean((op as { can_undo?: boolean }).can_undo ?? op.undoable)
 }
 function undoneAt(op: OperationItem): number | undefined {
   return (op as { undone_at?: number }).undone_at
@@ -106,7 +106,17 @@ onMounted(() => {
     <div class="dedup-card">
       <div class="dedup-card-header">
         <div class="dedup-card-title">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <svg
+            width="16"
+            height="16"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            aria-hidden="true"
+          >
             <line x1="8" y1="6" x2="21" y2="6" />
             <line x1="8" y1="12" x2="21" y2="12" />
             <line x1="8" y1="18" x2="21" y2="18" />
@@ -117,7 +127,14 @@ onMounted(() => {
           <span>操作日志</span>
         </div>
         <div class="dedup-card-actions">
-          <button class="btn btn-ghost btn-sm" type="button" data-act="refresh" @click="store.loadOperations()">刷新</button>
+          <button
+            class="btn btn-ghost btn-sm"
+            type="button"
+            data-act="refresh"
+            @click="store.loadOperations()"
+          >
+            刷新
+          </button>
         </div>
       </div>
       <div class="dedup-card-body" style="padding: 0">
@@ -145,21 +162,30 @@ onMounted(() => {
               </thead>
               <tbody>
                 <tr v-if="virtualOpsPaddingTop !== '0px'" class="virtual-spacer" aria-hidden="true">
-                  <td :style="{ height: virtualOpsPaddingTop, padding: 0, borderBottom: 0 }" colspan="7"></td>
+                  <td
+                    :style="{ height: virtualOpsPaddingTop, padding: 0, borderBottom: 0 }"
+                    colspan="7"
+                  ></td>
                 </tr>
                 <tr v-for="{ data: op } in virtualOps" :key="op.op_id" :data-op-id="op.op_id">
                   <td>
-                    <span class="chip" :class="badgeOpType(op).cls">{{ badgeOpType(op).text }}</span>
+                    <span class="chip" :class="badgeOpType(op).cls">{{
+                      badgeOpType(op).text
+                    }}</span>
                   </td>
                   <td>
                     <span class="muted">{{ formatDateTime(tsOf(op)) }}</span>
                     <br />
-                    <span class="faint" style="font-size: 11px; color: var(--faint)">{{ relativeTime(tsOf(op)) }}</span>
+                    <span class="faint" style="font-size: 11px; color: var(--faint)">{{
+                      relativeTime(tsOf(op))
+                    }}</span>
                   </td>
                   <td>{{ formatNumber(fileCountOf(op)) }}</td>
                   <td>{{ formatBytes(totalSizeOf(op)) }}</td>
                   <td>
-                    <span class="chip" :class="badgeStatus(op).cls">{{ badgeStatus(op).text }}</span>
+                    <span class="chip" :class="badgeStatus(op).cls">{{
+                      badgeStatus(op).text
+                    }}</span>
                   </td>
                   <td>{{ undoLeftText(op) }}</td>
                   <td class="dt-row-actions">
@@ -169,11 +195,20 @@ onMounted(() => {
                       type="button"
                       data-act="undo"
                       @click="onUndo(op)"
-                    >撤销</button>
+                    >
+                      撤销
+                    </button>
                   </td>
                 </tr>
-                <tr v-if="virtualOpsPaddingBottom !== '0px'" class="virtual-spacer" aria-hidden="true">
-                  <td :style="{ height: virtualOpsPaddingBottom, padding: 0, borderBottom: 0 }" colspan="7"></td>
+                <tr
+                  v-if="virtualOpsPaddingBottom !== '0px'"
+                  class="virtual-spacer"
+                  aria-hidden="true"
+                >
+                  <td
+                    :style="{ height: virtualOpsPaddingBottom, padding: 0, borderBottom: 0 }"
+                    colspan="7"
+                  ></td>
                 </tr>
               </tbody>
             </table>
@@ -187,9 +222,12 @@ onMounted(() => {
               data-act="prev"
               :disabled="settings.operations.page <= 1"
               @click="setPage(settings.operations.page - 1)"
-            >上一页</button>
+            >
+              上一页
+            </button>
             <span class="pager-info">
-              {{ settings.operations.page }} / {{ totalPages }} · 共 {{ formatNumber(settings.operations.total) }}
+              {{ settings.operations.page }} / {{ totalPages }} · 共
+              {{ formatNumber(settings.operations.total) }}
             </span>
             <button
               class="btn btn-secondary btn-sm"
@@ -197,7 +235,9 @@ onMounted(() => {
               data-act="next"
               :disabled="settings.operations.page >= totalPages"
               @click="setPage(settings.operations.page + 1)"
-            >下一页</button>
+            >
+              下一页
+            </button>
           </template>
         </div>
       </div>

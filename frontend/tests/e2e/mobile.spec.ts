@@ -2,7 +2,6 @@ import { test, expect } from '@playwright/test'
 import { authAndMock } from './helpers'
 
 test.describe('mobile viewport smoke', () => {
-
   test('TopBar mobile drawer opens, navigates, and closes overlay', async ({ page }) => {
     await authAndMock(page)
     await page.goto('/dashboard', { waitUntil: 'domcontentloaded' })
@@ -94,7 +93,7 @@ test.describe('mobile viewport smoke', () => {
     const workspaceBox = await page.locator('#workspace').boundingBox()
     expect(railBox).not.toBeNull()
     expect(workspaceBox).not.toBeNull()
-    expect((workspaceBox?.y ?? 0)).toBeGreaterThan((railBox?.y ?? 0))
+    expect(workspaceBox?.y ?? 0).toBeGreaterThan(railBox?.y ?? 0)
   })
 })
 

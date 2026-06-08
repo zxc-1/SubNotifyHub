@@ -17,7 +17,9 @@ const { current } = storeToRefs(store)
 const EMBY_ICON = `<svg width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 10l4.553-2.276A1 1 0 0 1 21 8.618v6.764a1 1 0 0 1-1.447.894L15 14"/><rect x="3" y="6" width="12" height="12" rx="2"/></svg>`
 
 async function onTest(): Promise<void> {
-  const url = String(current.value.settings_emby_base_url ?? '').trim().replace(/\/$/, '')
+  const url = String(current.value.settings_emby_base_url ?? '')
+    .trim()
+    .replace(/\/$/, '')
   const key = String(current.value.settings_emby_api_key ?? '').trim()
   if (!url || !key) {
     toast.warn('请先填写 Emby 地址和 API Key')
@@ -78,10 +80,7 @@ async function onTest(): Promise<void> {
         <div class="svc-grid-2">
           <div class="form-group">
             <label class="form-label">封面图片等待</label>
-            <FieldCheckbox
-              id="settings_emby_wait_image"
-              label="通知前等待 Emby 抓取封面"
-            />
+            <FieldCheckbox id="settings_emby_wait_image" label="通知前等待 Emby 抓取封面" />
           </div>
           <FieldInput
             id="settings_emby_wait_image_max"

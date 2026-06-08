@@ -39,12 +39,24 @@ const counts = computed(() => {
   const all = list.value.items.length
   const running = list.value.items.filter((t) => {
     const s = String(t.status)
-    return s === 'pending' || s === 'detecting' || s === 'probing_native' || s === 'receiving' ||
-           s === 'resolving_openlist' || s === 'preflighting' || s === 'hashing' ||
-           s === 'rapiding' || s === 'uploading' || s === 'cancel_requested' || s === 'cleaning'
+    return (
+      s === 'pending' ||
+      s === 'detecting' ||
+      s === 'probing_native' ||
+      s === 'receiving' ||
+      s === 'resolving_openlist' ||
+      s === 'preflighting' ||
+      s === 'hashing' ||
+      s === 'rapiding' ||
+      s === 'uploading' ||
+      s === 'cancel_requested' ||
+      s === 'cleaning'
+    )
   }).length
   const failed = list.value.items.filter((t) => t.status === 'failed').length
-  const success = list.value.items.filter((t) => t.status === 'success' || t.status === 'cleaned').length
+  const success = list.value.items.filter(
+    (t) => t.status === 'success' || t.status === 'cleaned',
+  ).length
   return { all, running, failed, success }
 })
 

@@ -168,10 +168,14 @@ export function useDashboardApi() {
     async fetchHotlist(
       opts: { refresh?: boolean } = {},
     ): Promise<DashboardSection<DashboardHotlist>> {
-      const raw = await api.getEnvelope<DashboardHotlist>(`${DASHBOARD_PREFIX}/hotlist`, undefined, {
-        cacheMs: CACHE_TTL_MS,
-        noCache: !!opts.refresh,
-      })
+      const raw = await api.getEnvelope<DashboardHotlist>(
+        `${DASHBOARD_PREFIX}/hotlist`,
+        undefined,
+        {
+          cacheMs: CACHE_TTL_MS,
+          noCache: !!opts.refresh,
+        },
+      )
       return takeEnvelope<DashboardHotlist>(raw)
     },
 

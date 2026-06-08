@@ -39,7 +39,12 @@ onMounted(() => {
 function onIntroReady(): void {
   void nextTick(() => {
     const active = document.activeElement
-    if (active instanceof HTMLElement && active !== document.body && active !== document.documentElement) return
+    if (
+      active instanceof HTMLElement &&
+      active !== document.body &&
+      active !== document.documentElement
+    )
+      return
     formRef.value?.focusUser()
   })
 }

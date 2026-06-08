@@ -47,7 +47,11 @@ const { skin, toggleSkin } = useTheme()
   cursor: pointer;
   backdrop-filter: blur(8px);
   -webkit-backdrop-filter: blur(8px);
-  transition: color 0.2s, border-color 0.2s, background 0.2s, transform 0.15s;
+  transition:
+    color 0.2s,
+    border-color 0.2s,
+    background 0.2s,
+    transform 0.15s;
 }
 .skin-fab:hover {
   transform: translateY(-1px);

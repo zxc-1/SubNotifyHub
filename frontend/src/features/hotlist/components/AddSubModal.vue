@@ -122,10 +122,12 @@ const submitLabel = computed(() => (saving.value ? '添加中…' : '添加'))
         <div class="modal modal-md">
           <div class="modal-header">
             <h2 id="addSubTitle">添加订阅</h2>
-            <button type="button" class="modal-close" aria-label="关闭" @click="emit('close')">&times;</button>
+            <button type="button" class="modal-close" aria-label="关闭" @click="emit('close')">
+              &times;
+            </button>
           </div>
           <div class="modal-body">
-            <div class="form-group" style="margin-bottom:14px">
+            <div class="form-group" style="margin-bottom: 14px">
               <label class="form-label" for="addSubChatId">目标 Chat ID</label>
               <input
                 type="text"
@@ -137,7 +139,7 @@ const submitLabel = computed(() => (saving.value ? '添加中…' : '添加'))
                 placeholder="例如 123456789"
               />
             </div>
-            <div class="form-group" style="margin-bottom:14px">
+            <div class="form-group" style="margin-bottom: 14px">
               <label class="form-label" for="addSubUrl">
                 榜单链接 / Key <span class="form-required" aria-hidden="true">*</span>
               </label>
@@ -162,9 +164,11 @@ const submitLabel = computed(() => (saving.value ? '添加中…' : '添加'))
                 role="alert"
                 aria-live="polite"
                 :hidden="!urlError"
-              >{{ urlError }}</div>
+              >
+                {{ urlError }}
+              </div>
             </div>
-            <fieldset class="form-fieldset" style="margin-bottom:14px">
+            <fieldset class="form-fieldset" style="margin-bottom: 14px">
               <legend class="form-label">订阅策略</legend>
               <div class="radio-group">
                 <label class="radio-option">
@@ -178,7 +182,7 @@ const submitLabel = computed(() => (saving.value ? '添加中…' : '添加'))
               </div>
             </fieldset>
             <div class="form-group">
-              <label class="radio-option" style="display:inline-flex">
+              <label class="radio-option" style="display: inline-flex">
                 <input type="checkbox" id="addSubUseDefaultRules" v-model="useDefaults" />
                 <span>继承全局默认规则</span>
               </label>

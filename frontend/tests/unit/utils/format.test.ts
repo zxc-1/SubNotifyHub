@@ -1,10 +1,5 @@
 import { describe, it, expect, vi } from 'vitest'
-import {
-  formatNumber,
-  formatRelativeTime,
-  formatDateTime,
-  formatBytes,
-} from '@/utils/format'
+import { formatNumber, formatRelativeTime, formatDateTime, formatBytes } from '@/utils/format'
 
 describe('formatNumber', () => {
   it('returns dash for nullish or non-finite', () => {

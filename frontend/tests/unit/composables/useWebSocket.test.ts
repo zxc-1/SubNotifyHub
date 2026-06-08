@@ -91,7 +91,12 @@ describe('useWebSocket', () => {
     ws.subscribe('rapid.tasks', (evt) => received.push(evt))
     const sock = MockWebSocket.last()
     sock._open()
-    sock._emit({ channel: 'rapid.tasks', type: 'task.updated', data: { task: { task_id: 't1' } }, ts: 1 })
+    sock._emit({
+      channel: 'rapid.tasks',
+      type: 'task.updated',
+      data: { task: { task_id: 't1' } },
+      ts: 1,
+    })
     expect(received).toHaveLength(1)
     expect((received[0] as { data: { task: { task_id: string } } }).data.task.task_id).toBe('t1')
   })
@@ -136,7 +141,6 @@ describe('useWebSocket', () => {
     }
     expect(ws.state.degraded).toBe(true)
   })
-
 
   it('notifies degraded listeners when retry budget is exhausted', async () => {
     const useWebSocket = await freshUseWebSocket()

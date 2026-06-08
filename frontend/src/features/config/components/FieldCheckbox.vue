@@ -24,5 +24,5 @@ const store = useConfigStore()
     />
     <span>{{ label }}</span>
   </label>
-  <span v-if="hint" class="form-hint" style="margin-left: 24px;">{{ hint }}</span>
+  <span v-if="hint" class="form-hint" style="margin-left: 24px">{{ hint }}</span>
 </template>

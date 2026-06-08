@@ -89,7 +89,9 @@ const sectionsByCurrentSources = computed<Record<string, string[]>>(() => {
 })
 
 const pageLimitMeta = computed(() => {
-  const metas = form.value.sources.map((s) => sourcesList.value.find((x) => x.id === s)).filter(Boolean) as SourceMeta[]
+  const metas = form.value.sources
+    .map((s) => sourcesList.value.find((x) => x.id === s))
+    .filter(Boolean) as SourceMeta[]
   const supported = metas.filter((s) => s.supports_page_limit)
   if (!supported.length) {
     return {
@@ -218,16 +220,13 @@ async function onDelete(): Promise<void> {
 </script>
 
 <template>
-  <div
-    v-if="open"
-    class="modal-overlay open"
-    id="taskModal"
-    @click.self="emit('close')"
-  >
+  <div v-if="open" class="modal-overlay open" id="taskModal" @click.self="emit('close')">
     <div class="modal modal-md" role="dialog" aria-modal="true">
       <div class="modal-header">
         <h3 id="taskModalTitle">{{ task ? '编辑任务' : '新建任务' }}</h3>
-        <button class="modal-close" type="button" aria-label="关闭" @click="emit('close')">×</button>
+        <button class="modal-close" type="button" aria-label="关闭" @click="emit('close')">
+          ×
+        </button>
       </div>
 
       <div class="modal-body">
@@ -245,11 +244,7 @@ async function onDelete(): Promise<void> {
         <div class="form-group">
           <label class="form-label">来源</label>
           <div class="chip-group" id="taskSources">
-            <label
-              v-for="s in sourcesList"
-              :key="s.id"
-              class="chip-check"
-            >
+            <label v-for="s in sourcesList" :key="s.id" class="chip-check">
               <input
                 type="checkbox"
                 :value="s.id"
@@ -275,11 +270,7 @@ async function onDelete(): Promise<void> {
                 <div class="form-label">{{ sourceLabel(String(src)) }}</div>
                 <div v-if="!sections.length" class="form-hint">当前来源暂无可选板块</div>
                 <div v-else class="chip-group">
-                  <label
-                    v-for="sec in sections"
-                    :key="sec"
-                    class="chip-check"
-                  >
+                  <label v-for="sec in sections" :key="sec" class="chip-check">
                     <input
                       type="checkbox"
                       :value="sec"
@@ -333,17 +324,8 @@ async function onDelete(): Promise<void> {
         <div class="form-group">
           <label class="form-label">运行频率</label>
           <div class="radio-group">
-            <label
-              v-for="f in FREQ_OPTIONS"
-              :key="f.value"
-              class="radio-option"
-            >
-              <input
-                type="radio"
-                name="freq"
-                :value="f.value"
-                v-model="form.freq"
-              />
+            <label v-for="f in FREQ_OPTIONS" :key="f.value" class="radio-option">
+              <input type="radio" name="freq" :value="f.value" v-model="form.freq" />
               <span>{{ f.label }}</span>
             </label>
           </div>
@@ -357,8 +339,10 @@ async function onDelete(): Promise<void> {
           id="btnDeleteTask"
           type="button"
           @click="onDelete"
-        >删除</button>
-        <span v-else style="display:none"></span>
+        >
+          删除
+        </button>
+        <span v-else style="display: none"></span>
         <div class="modal-footer-right">
           <button class="btn btn-secondary" type="button" @click="emit('close')">取消</button>
           <button
@@ -367,7 +351,9 @@ async function onDelete(): Promise<void> {
             type="button"
             :disabled="saving"
             @click="onSave"
-          >{{ saving ? '保存中…' : '保存' }}</button>
+          >
+            {{ saving ? '保存中…' : '保存' }}
+          </button>
         </div>
       </div>
     </div>

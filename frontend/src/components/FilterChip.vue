@@ -70,7 +70,9 @@ function toggleMenu(): void {
 }
 
 function activeItemIndex(): number {
-  const items = Array.from(rootRef.value?.querySelectorAll<HTMLButtonElement>('.popover-item') ?? [])
+  const items = Array.from(
+    rootRef.value?.querySelectorAll<HTMLButtonElement>('.popover-item') ?? [],
+  )
   const index = items.indexOf(document.activeElement as HTMLButtonElement)
   return index >= 0 ? index : selectedIndex()
 }
@@ -124,11 +126,7 @@ function onListKeydown(e: KeyboardEvent): void {
 </script>
 
 <template>
-  <div
-    ref="rootRef"
-    class="filter-chip"
-    :class="{ 'is-open': open, open, 'has-value': hasValue }"
-  >
+  <div ref="rootRef" class="filter-chip" :class="{ 'is-open': open, open, 'has-value': hasValue }">
     <button
       :id="buttonId"
       ref="buttonRef"

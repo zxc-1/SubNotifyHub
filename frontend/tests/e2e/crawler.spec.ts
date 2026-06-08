@@ -68,9 +68,33 @@ test.describe('admin_crawler 业务流程', () => {
         body: JSON.stringify({
           success: true,
           data: [
-            { id: 'p1', title: 'Alpha Movie', cover: '', source: 'sht', status: 'pending', ts: Date.now(), tags: [] },
-            { id: 'p2', title: 'Beta Movie', cover: '', source: 'sht', status: 'pending', ts: Date.now(), tags: [] },
-            { id: 'p3', title: 'Alpha Show', cover: '', source: 'sht', status: 'pending', ts: Date.now(), tags: [] },
+            {
+              id: 'p1',
+              title: 'Alpha Movie',
+              cover: '',
+              source: 'sht',
+              status: 'pending',
+              ts: Date.now(),
+              tags: [],
+            },
+            {
+              id: 'p2',
+              title: 'Beta Movie',
+              cover: '',
+              source: 'sht',
+              status: 'pending',
+              ts: Date.now(),
+              tags: [],
+            },
+            {
+              id: 'p3',
+              title: 'Alpha Show',
+              cover: '',
+              source: 'sht',
+              status: 'pending',
+              ts: Date.now(),
+              tags: [],
+            },
           ],
         }),
       })

@@ -32,12 +32,7 @@ const value = computed({
 <template>
   <div class="form-group">
     <label class="form-label" :for="id">{{ label }}</label>
-    <select
-      v-if="variant === 'select'"
-      :id="id"
-      v-model="value"
-      class="form-select"
-    >
+    <select v-if="variant === 'select'" :id="id" v-model="value" class="form-select">
       <option v-for="o in options" :key="o.value" :value="o.value">{{ o.label }}</option>
     </select>
     <div v-else class="segment" role="tablist">

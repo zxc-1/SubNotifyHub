@@ -54,14 +54,18 @@ function readViewportHeight(): number {
 export function useVirtualList<T>(options: VirtualListOptions<T>): VirtualListReturn<T> {
   const { items } = options
   const itemHeightPx = computed(() => Math.max(1, resolveMaybeRef(options.itemHeight, 1)))
-  const overscanCount = computed(() => Math.max(0, Math.floor(resolveMaybeRef(options.overscan, 5))))
+  const overscanCount = computed(() =>
+    Math.max(0, Math.floor(resolveMaybeRef(options.overscan, 5))),
+  )
   const viewportHeight = ref(readViewportHeight())
   const containerHeightPx = computed(() => {
     const fallbackHeight = Math.max(320, Math.min(720, viewportHeight.value - 160))
     return Math.max(1, resolveMaybeRef(options.containerHeight, fallbackHeight))
   })
   const itemGapPx = computed(() => Math.max(0, resolveMaybeRef(options.itemGap, 0)))
-  const itemsPerRow = computed(() => Math.max(1, Math.floor(resolveMaybeRef(options.itemsPerRow, 1))))
+  const itemsPerRow = computed(() =>
+    Math.max(1, Math.floor(resolveMaybeRef(options.itemsPerRow, 1))),
+  )
   const itemStride = computed(() => itemHeightPx.value + itemGapPx.value)
 
   const containerRef = ref<HTMLElement | null>(null)
@@ -121,9 +125,10 @@ export function useVirtualList<T>(options: VirtualListOptions<T>): VirtualListRe
     const visibleCount = visibleItems.value.length
     const visibleRows = Math.ceil(visibleCount / itemsPerRow.value)
     const offsetY = startRow * itemStride.value
-    const renderedHeight = visibleRows > 0
-      ? visibleRows * itemHeightPx.value + Math.max(0, visibleRows - 1) * itemGapPx.value
-      : 0
+    const renderedHeight =
+      visibleRows > 0
+        ? visibleRows * itemHeightPx.value + Math.max(0, visibleRows - 1) * itemGapPx.value
+        : 0
     return {
       paddingTop: `${offsetY}px`,
       paddingBottom: `${Math.max(0, totalHeight.value - offsetY - renderedHeight)}px`,

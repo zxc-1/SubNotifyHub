@@ -26,14 +26,63 @@ const cmd = useCmdPalette()
 const { toggleTheme, cycleAccent, toggleSkin, skin } = useTheme()
 
 cmd.registerGlobal([
-  { id: 'go-dashboard', title: '跳转：首页', group: '导航', icon: 'home', scope: 'global', action: () => router.push('/dashboard') },
-  { id: 'go-dedup', title: '跳转：媒体管理', group: '导航', icon: 'check', scope: 'global', action: () => router.push('/admin/dedup') },
-  { id: 'go-hotlist', title: '跳转：热榜', group: '导航', icon: 'search', scope: 'global', action: () => router.push('/admin/hotlist') },
-  { id: 'go-crawler', title: '跳转：NSFW', group: '导航', icon: 'refresh', scope: 'global', action: () => router.push('/admin/crawler') },
-  { id: 'go-config', title: '跳转：配置', group: '导航', icon: 'settings', scope: 'global', action: () => router.push('/admin/config') },
-  { id: 'toggle-theme', title: '切换暗/亮主题', group: '外观', icon: 'sun', scope: 'global', action: toggleTheme },
+  {
+    id: 'go-dashboard',
+    title: '跳转：首页',
+    group: '导航',
+    icon: 'home',
+    scope: 'global',
+    action: () => router.push('/dashboard'),
+  },
+  {
+    id: 'go-dedup',
+    title: '跳转：媒体管理',
+    group: '导航',
+    icon: 'check',
+    scope: 'global',
+    action: () => router.push('/admin/dedup'),
+  },
+  {
+    id: 'go-hotlist',
+    title: '跳转：热榜',
+    group: '导航',
+    icon: 'search',
+    scope: 'global',
+    action: () => router.push('/admin/hotlist'),
+  },
+  {
+    id: 'go-crawler',
+    title: '跳转：NSFW',
+    group: '导航',
+    icon: 'refresh',
+    scope: 'global',
+    action: () => router.push('/admin/crawler'),
+  },
+  {
+    id: 'go-config',
+    title: '跳转：配置',
+    group: '导航',
+    icon: 'settings',
+    scope: 'global',
+    action: () => router.push('/admin/config'),
+  },
+  {
+    id: 'toggle-theme',
+    title: '切换暗/亮主题',
+    group: '外观',
+    icon: 'sun',
+    scope: 'global',
+    action: toggleTheme,
+  },
   { id: 'cycle-accent', title: '切换强调色', group: '外观', scope: 'global', action: cycleAccent },
-  { id: 'toggle-skin', title: '切换登录/背景皮肤（经典 / 火花）', group: '外观', icon: 'refresh', scope: 'global', action: toggleSkin },
+  {
+    id: 'toggle-skin',
+    title: '切换登录/背景皮肤（经典 / 火花）',
+    group: '外观',
+    icon: 'refresh',
+    scope: 'global',
+    action: toggleSkin,
+  },
 ])
 </script>
 

@@ -79,13 +79,13 @@ test.describe('admin_rapid 业务流程', () => {
       const req = route.request()
       const url = new URL(req.url())
       const method = req.method()
-      const matchTask = req.url().match(/\/api\/netdisk-rapid\/tasks\/([^/?]+)(?:\/(retry|cancel))?$/)
+      const matchTask = req
+        .url()
+        .match(/\/api\/netdisk-rapid\/tasks\/([^/?]+)(?:\/(retry|cancel))?$/)
       if (method === 'GET' && !matchTask) {
         const status = url.searchParams.get('status')
         listStatuses.push(status)
-        const items = status === 'failed'
-          ? TASKS.filter((t) => t.status === 'failed')
-          : TASKS
+        const items = status === 'failed' ? TASKS.filter((t) => t.status === 'failed') : TASKS
         return route.fulfill({
           status: 200,
           contentType: 'application/json',
@@ -100,7 +100,10 @@ test.describe('admin_rapid 业务流程', () => {
           return route.fulfill({
             status: 200,
             contentType: 'application/json',
-            body: JSON.stringify({ success: true, data: { ...task, status: taskId === 'task-failed' ? 'rapiding' : task.status } }),
+            body: JSON.stringify({
+              success: true,
+              data: { ...task, status: taskId === 'task-failed' ? 'rapiding' : task.status },
+            }),
           })
         }
         if (method === 'POST' && action === 'retry') {
@@ -144,7 +147,9 @@ test.describe('admin_rapid 业务流程', () => {
     })
 
     await page.goto('/admin/rapid', { waitUntil: 'domcontentloaded' })
-    await expect(page.getByRole('heading', { level: 2, name: '秒传任务' })).toBeVisible({ timeout: 10_000 })
+    await expect(page.getByRole('heading', { level: 2, name: '秒传任务' })).toBeVisible({
+      timeout: 10_000,
+    })
     await expect(page.locator('.rapid-task-card')).toHaveCount(3, { timeout: 5_000 })
 
     await page.getByRole('tab', { name: /失败/ }).click()
@@ -152,7 +157,10 @@ test.describe('admin_rapid 业务流程', () => {
     await expect(page.locator('.rapid-task-card')).toHaveCount(1)
     await expect(page.locator('.rapid-task-card')).toContainText('Failed.mkv')
 
-    await page.locator('.rapid-task-card', { hasText: 'Failed.mkv' }).getByRole('button', { name: '详情', exact: true }).click()
+    await page
+      .locator('.rapid-task-card', { hasText: 'Failed.mkv' })
+      .getByRole('button', { name: '详情', exact: true })
+      .click()
     const drawer = page.locator('.dedup-drawer.open')
     await expect(drawer).toBeVisible()
     await expect(drawer).toContainText('任务 ID')
@@ -163,12 +171,18 @@ test.describe('admin_rapid 业务流程', () => {
     await expect.poll(() => retryCalls, { timeout: 5_000 }).toContain('task-failed')
     await expect(page.getByText('已重新发起任务')).toBeVisible({ timeout: 5_000 })
 
-    await drawer.locator('.dedup-drawer-footer').getByRole('button', { name: '关闭', exact: true }).click()
+    await drawer
+      .locator('.dedup-drawer-footer')
+      .getByRole('button', { name: '关闭', exact: true })
+      .click()
     await expect(drawer).not.toBeVisible()
 
     await page.getByRole('tab', { name: /全部/ }).click()
     await expect(page.locator('.rapid-task-card')).toHaveCount(3, { timeout: 5_000 })
-    await page.locator('.rapid-task-card', { hasText: 'Running.mkv' }).getByRole('button', { name: '取消', exact: true }).click()
+    await page
+      .locator('.rapid-task-card', { hasText: 'Running.mkv' })
+      .getByRole('button', { name: '取消', exact: true })
+      .click()
     await expect.poll(() => cancelCalls, { timeout: 5_000 }).toContain('task-running')
     await expect(page.getByText('已请求取消')).toBeVisible({ timeout: 5_000 })
   })

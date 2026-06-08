@@ -29,13 +29,7 @@ const value = computed({
 <template>
   <div class="form-group">
     <label class="form-label" :for="id">{{ label }}</label>
-    <input
-      :id="id"
-      v-model="value"
-      type="text"
-      class="form-input"
-      :placeholder="placeholder"
-    />
+    <input :id="id" v-model="value" type="text" class="form-input" :placeholder="placeholder" />
     <span v-if="hint" class="form-hint">{{ hint }}</span>
   </div>
 </template>

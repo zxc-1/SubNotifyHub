@@ -122,7 +122,13 @@ export const useDedupStore = defineStore('dedup', () => {
   const scan = reactive<ScanState>({
     status: 'idle',
     target: 'all',
-    options: { video_only: true, recursive: true, path_filter: '', scope_cid: null, emby_library: null },
+    options: {
+      video_only: true,
+      recursive: true,
+      path_filter: '',
+      scope_cid: null,
+      emby_library: null,
+    },
     total: 0,
     scanned: 0,
     found_groups: 0,

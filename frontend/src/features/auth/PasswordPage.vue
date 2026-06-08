@@ -40,7 +40,12 @@ const tagText = computed(() =>
 function onIntroReady(): void {
   void nextTick(() => {
     const active = document.activeElement
-    if (active instanceof HTMLElement && active !== document.body && active !== document.documentElement) return
+    if (
+      active instanceof HTMLElement &&
+      active !== document.body &&
+      active !== document.documentElement
+    )
+      return
     if (mustChange.value) newPwRef.value?.focus()
     else curPwRef.value?.focus()
   })
@@ -50,7 +55,9 @@ function triggerShake(): void {
   errorShake.value = false
   void nextTick(() => {
     errorShake.value = true
-    window.setTimeout(() => { errorShake.value = false }, 500)
+    window.setTimeout(() => {
+      errorShake.value = false
+    }, 500)
   })
 }
 
@@ -61,9 +68,21 @@ async function onSubmit(): Promise<void> {
   const np2 = newPw2.value.trim()
   const cur = currentPw.value.trim()
 
-  if (np.length < 8) { errorMsg.value = '新密码至少 8 位'; triggerShake(); return }
-  if (np !== np2) { errorMsg.value = '两次输入的新密码不一致'; triggerShake(); return }
-  if (!mustChange.value && !cur) { errorMsg.value = '请输入当前密码'; triggerShake(); return }
+  if (np.length < 8) {
+    errorMsg.value = '新密码至少 8 位'
+    triggerShake()
+    return
+  }
+  if (np !== np2) {
+    errorMsg.value = '两次输入的新密码不一致'
+    triggerShake()
+    return
+  }
+  if (!mustChange.value && !cur) {
+    errorMsg.value = '请输入当前密码'
+    triggerShake()
+    return
+  }
 
   submitting.value = true
   try {
@@ -89,18 +108,16 @@ async function onSubmit(): Promise<void> {
 
 <template>
   <component :is="shell" variant="password" :tag="tagText" @ready="onIntroReady">
-    <section
-      class="panel"
-      :class="{ 'is-error': errorShake }"
-      role="dialog"
-      aria-label="修改密码"
-    >
+    <section class="panel" :class="{ 'is-error': errorShake }" role="dialog" aria-label="修改密码">
       <p v-if="errorMsg" class="alert" role="alert">{{ errorMsg }}</p>
 
       <form @submit.prevent="onSubmit" novalidate>
         <div v-if="!mustChange" class="field">
           <span class="ic-l" aria-hidden="true">
-            <svg viewBox="0 0 24 24"><rect x="4" y="11" width="16" height="9" rx="2" /><path d="M8 11V8a4 4 0 0 1 8 0v3" /></svg>
+            <svg viewBox="0 0 24 24">
+              <rect x="4" y="11" width="16" height="9" rx="2" />
+              <path d="M8 11V8a4 4 0 0 1 8 0v3" />
+            </svg>
           </span>
           <input
             ref="curPwRef"
@@ -124,7 +141,10 @@ async function onSubmit(): Promise<void> {
 
         <div class="field">
           <span class="ic-l" aria-hidden="true">
-            <svg viewBox="0 0 24 24"><rect x="4" y="11" width="16" height="9" rx="2" /><path d="M8 11V8a4 4 0 0 1 8 0v3" /></svg>
+            <svg viewBox="0 0 24 24">
+              <rect x="4" y="11" width="16" height="9" rx="2" />
+              <path d="M8 11V8a4 4 0 0 1 8 0v3" />
+            </svg>
           </span>
           <input
             ref="newPwRef"

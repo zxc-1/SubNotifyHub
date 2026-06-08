@@ -121,8 +121,7 @@ export const useCrawlerStore = defineStore('crawler', () => {
     let list = wall.posters.slice()
     if (q) {
       list = list.filter(
-        (p) =>
-          (p.title ?? '').toLowerCase().includes(q) || String(p.tid ?? '').includes(q),
+        (p) => (p.title ?? '').toLowerCase().includes(q) || String(p.tid ?? '').includes(q),
       )
     }
     if (source) list = list.filter((p) => p.source === source)
@@ -190,7 +189,9 @@ export const useCrawlerStore = defineStore('crawler', () => {
     wall.detailOpen = false
   }
 
-  async function deliverPoster(id: number | string): Promise<{ ok: boolean; queued?: boolean; deliverTo?: string; detail?: string }> {
+  async function deliverPoster(
+    id: number | string,
+  ): Promise<{ ok: boolean; queued?: boolean; deliverTo?: string; detail?: string }> {
     try {
       const res = await api.posters.deliver(id)
       const p = wall.posters.find((x) => String(x.id) === String(id))
@@ -219,12 +220,7 @@ export const useCrawlerStore = defineStore('crawler', () => {
     }
     if (q) {
       list = list.filter((t) => {
-        const hay = [
-          t.name,
-          ...(t.sources ?? []),
-          ...(t.sections ?? []),
-          ...(t.keywords ?? []),
-        ]
+        const hay = [t.name, ...(t.sources ?? []), ...(t.sections ?? []), ...(t.keywords ?? [])]
           .join(' ')
           .toLowerCase()
         return hay.includes(q)
@@ -325,7 +321,10 @@ export const useCrawlerStore = defineStore('crawler', () => {
     }
   }
 
-  async function toggleTask(id: string, enabled: boolean): Promise<{ ok: boolean; detail?: string }> {
+  async function toggleTask(
+    id: string,
+    enabled: boolean,
+  ): Promise<{ ok: boolean; detail?: string }> {
     try {
       await api.tasks.toggle(id, enabled)
       const t = tasks.items.find((x) => x.id === id)
@@ -426,7 +425,13 @@ export const useCrawlerStore = defineStore('crawler', () => {
   // ----- composite -----
 
   async function refreshAll(): Promise<void> {
-    await Promise.allSettled([loadPosters(), loadTasks(), loadMeta(), loadDashboard(), loadDbStock()])
+    await Promise.allSettled([
+      loadPosters(),
+      loadTasks(),
+      loadMeta(),
+      loadDashboard(),
+      loadDbStock(),
+    ])
   }
 
   const offRefresh = appStore.onRefresh(() => {
