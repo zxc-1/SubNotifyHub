@@ -50,7 +50,10 @@ export const Z_INDEX = {
 
 export type Theme = 'dark' | 'light'
 
+export type Skin = 'classic' | 'spark'
+
 export const STORAGE_KEYS = {
   theme: 'snh_theme',
   accent: 'snh_accent',
+  skin: 'snh_skin',
 } as const

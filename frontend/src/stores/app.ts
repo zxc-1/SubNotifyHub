@@ -7,6 +7,7 @@ import {
   applyAccentVars,
   normalizeAccentIndex,
   STORAGE_KEYS,
+  type Skin,
   type Theme,
 } from '@/design/tokens'
 
@@ -25,18 +26,40 @@ export const useAppStore = defineStore('app', () => {
     (localStorage.getItem(STORAGE_KEYS.theme) as Theme | null) === 'light' ? 'light' : 'dark'
   const initialAccent = normalizeAccentIndex(Number(localStorage.getItem(STORAGE_KEYS.accent) || 0))
 
+  const initialSkin: Skin =
+    localStorage.getItem(STORAGE_KEYS.skin) === 'spark' ? 'spark' : 'classic'
+
   const theme = ref<Theme>(initialTheme)
   const accentIndex = ref<number>(initialAccent)
+  const skin = ref<Skin>(initialSkin)
   const lastSyncTs = ref<number>(Date.now())
   const user = ref(window.__APP_CONFIG__?.user ?? null)
 
   const accent = computed(() => ACCENT_PALETTE[accentIndex.value])
+  // spark 皮肤强制浅色;经典皮肤沿用用户基础明/暗偏好
+  const effectiveTheme = computed<Theme>(() => (skin.value === 'spark' ? 'light' : theme.value))
 
+  // 落 data-theme 用 effectiveTheme;但 localStorage 仍写用户基础 theme,
+  // 避免 spark 的强制 light 污染偏好,保证切回 classic 能还原。
+  watch(
+    effectiveTheme,
+    (v) => {
+      document.documentElement.setAttribute('data-theme', v)
+    },
+    { immediate: true },
+  )
   watch(
     theme,
     (v) => {
-      document.documentElement.setAttribute('data-theme', v)
       localStorage.setItem(STORAGE_KEYS.theme, v)
+    },
+    { immediate: true },
+  )
+  watch(
+    skin,
+    (v) => {
+      document.documentElement.setAttribute('data-skin', v)
+      localStorage.setItem(STORAGE_KEYS.skin, v)
     },
     { immediate: true },
   )
@@ -58,6 +81,10 @@ export const useAppStore = defineStore('app', () => {
       const i = normalizeAccentIndex(Number(e.newValue))
       if (i !== accentIndex.value) accentIndex.value = i
     }
+    if (e.key === STORAGE_KEYS.skin && e.newValue) {
+      const next: Skin = e.newValue === 'spark' ? 'spark' : 'classic'
+      if (next !== skin.value) skin.value = next
+    }
   })
 
   function toggleTheme(): void {
@@ -68,6 +95,12 @@ export const useAppStore = defineStore('app', () => {
   }
   function setAccent(i: number): void {
     accentIndex.value = normalizeAccentIndex(i)
+  }
+  function toggleSkin(): void {
+    skin.value = skin.value === 'spark' ? 'classic' : 'spark'
+  }
+  function setSkin(s: Skin): void {
+    skin.value = s
   }
   function markSynced(ts: number = Date.now()): void {
     lastSyncTs.value = ts
@@ -86,11 +119,15 @@ export const useAppStore = defineStore('app', () => {
     theme,
     accentIndex,
     accent,
+    skin,
+    effectiveTheme,
     lastSyncTs,
     user,
     toggleTheme,
     cycleAccent,
     setAccent,
+    toggleSkin,
+    setSkin,
     markSynced,
     onRefresh,
     triggerRefresh,

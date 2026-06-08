@@ -8,11 +8,12 @@ import { useAppStore } from '@/stores/app'
 import { useTheme } from '@/composables/useTheme'
 import { useCmdPalette } from '@/composables/useCmdPalette'
 import { useAuthApi } from '@/features/auth/api'
+import SkinIcon from '@/components/SkinIcon.vue'
 
 const route = useRoute()
 const auth = useAuthStore()
 const appStore = useAppStore()
-const { theme, toggleTheme } = useTheme()
+const { theme, toggleTheme, skin, toggleSkin } = useTheme()
 const cmd = useCmdPalette()
 const authApi = useAuthApi()
 
@@ -237,6 +238,17 @@ async function logout(e: Event): Promise<void> {
             <circle cx="12" cy="12" r="4" />
             <path d="M12 3v1m0 16v1m9-9h-1M4 12H3m15.364 6.364l-.707-.707M6.343 6.343l-.707-.707m12.728 0l-.707.707M6.343 17.657l-.707.707" />
           </svg>
+        </button>
+
+        <button
+          class="theme-toggle skin-toggle"
+          type="button"
+          :title="skin === 'spark' ? '切换到经典皮肤' : '切换到火花皮肤'"
+          :aria-label="skin === 'spark' ? '切换到经典皮肤' : '切换到火花皮肤'"
+          :aria-pressed="skin === 'spark'"
+          @click="toggleSkin"
+        >
+          <SkinIcon :skin="skin" />
         </button>
 
         <div class="user-menu" id="userMenu">

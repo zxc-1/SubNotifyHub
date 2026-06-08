@@ -10,6 +10,7 @@
 //  slot: 默认插槽 = 玻璃面板内容（表单）
 
 import { ref, onMounted, onBeforeUnmount } from 'vue'
+import SkinToggle from '@/components/SkinToggle.vue'
 import '../warp.css'
 
 const ICON_URL = '/static/img/icon.png'
@@ -332,6 +333,8 @@ onBeforeUnmount(() => {
         <img class="mk-img" :src="ICON_URL" alt="SubNotifyHub" />
         <span class="wm">SUBNOTIFYHUB</span>
         <div class="live"><i></i>LIVE · 推送服务在线</div>
+        <!-- ⑦ 皮肤切换并入 bar 流(非浮层),与首页顶栏入口图标语言一致(SkinIcon) -->
+        <SkinToggle variant="bar" />
       </div>
 
       <div class="center">

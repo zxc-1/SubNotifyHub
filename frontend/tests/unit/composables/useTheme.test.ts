@@ -50,4 +50,12 @@ describe('useTheme', () => {
     await nextTick()
     expect(t.accentIndex.value).toBeLessThan(ACCENT_PALETTE.length)
   })
+
+  it('exposes skin ref and toggleSkin flipping classic ↔ spark', async () => {
+    const t = useTheme()
+    expect(t.skin.value).toBe('classic')
+    t.toggleSkin()
+    await nextTick()
+    expect(t.skin.value).toBe('spark')
+  })
 })
