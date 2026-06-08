@@ -1,0 +1,9 @@
+# 自动生成的文件——由 `pnpm generate-types` 从 openapi.json 生成，
+# 格式由 openapi-typescript 决定；CI 会重新生成并 diff，prettier 不得改写它。
+src/types/api.ts
+
+# 构建产物与测试报告
+dist
+coverage
+playwright-report
+test-results
