@@ -56,6 +56,7 @@ function createMockApi(): {
       pollQr: vi.fn(),
       pollQrRaw: vi.fn(),
       downpath: vi.fn(),
+      syncFromMediahelp: vi.fn(),
     },
     hdhive: {
       runCheckin: vi.fn(),

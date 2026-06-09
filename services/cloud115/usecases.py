@@ -12,6 +12,7 @@ from typing import Any, Dict, List
 from core.logging import get_biz_logger
 from core.logging.logctx import get_trace_id
 from core.task_registry import create_task_logged
+from forward_bridge.mh_api import mh_fetch_default_115_cookie
 from integrations.cloud115.client import Cloud115Client
 from ports.settings_provider import get_settings
 from ports.stores import get_kv_store, get_kv_store_async
@@ -408,6 +409,42 @@ async def test_cookie() -> Dict[str, Any]:
         return await _test_cookie_with_cookie(cookie=cookie)
     except Exception as e:
         return {"ok": False, "detail": str(e)}
+
+
+async def sync_cookie_from_mediahelp() -> Dict[str, Any]:
+    """从 MediaHelp 拉取默认 115 账号的 cookie，探活通过后返回给前端填表单。
+
+    设计：不直接写入 CLOUD115_COOKIE；返回 cookie 由前端填入配置表单后走统一保存
+    （与扫码登录一致）。探活失败时不返回 cookie，避免填入无效 cookie。
+
+    Returns: {"ok": bool, "cookie"?, "account_name"?, "detail"?}
+    """
+    settings = get_settings()
+    base = str(getattr(settings, "MEDIAHELP_BASE", "") or "").strip()
+    token = str(getattr(settings, "MEDIAHELP_TOKEN", "") or "").strip()
+    if not base:
+        return {"ok": False, "detail": "未配置 MEDIAHELP_BASE，请先在设置中配置 MediaHelp 地址"}
+    if not token:
+        return {"ok": False, "detail": "未配置 MEDIAHELP_TOKEN，请先登录 MediaHelp"}
+
+    fetched = await mh_fetch_default_115_cookie()
+    if not fetched.get("ok"):
+        return {"ok": False, "detail": str(fetched.get("detail") or "从 MediaHelp 获取 115 cookie 失败")}
+
+    cookie = str(fetched.get("cookie") or "").strip()
+    account_name = str(fetched.get("account_name") or "")
+
+    probe = await _test_cookie_with_cookie(cookie=cookie)
+    if not probe.get("ok"):
+        return {
+            "ok": False,
+            "detail": f"从 MediaHelp 获取的 115 cookie 探活失败：{probe.get('detail') or '未知原因'}",
+        }
+
+    result: Dict[str, Any] = {"ok": True, "cookie": cookie}
+    if account_name:
+        result["account_name"] = account_name
+    return result
 
 
 async def qrcode_start(payload: Dict[str, Any] | None) -> Dict[str, Any]:
