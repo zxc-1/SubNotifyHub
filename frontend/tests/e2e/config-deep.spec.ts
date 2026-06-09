@@ -104,7 +104,7 @@ test.describe('admin_config 深度交互', () => {
         response.url().includes('/admin/api/config/cloud115/qrcode/poll') &&
         response.request().method() === 'GET',
     )
-    await page.getByRole('button', { name: /打开扫码登录/ }).click()
+    await page.locator('[data-action="show-qr-login"]').click()
     await expect(page.getByRole('heading', { name: '115 扫码登录' })).toBeVisible()
     await expect.poll(() => qrStartPayload, { timeout: 5_000 }).toMatchObject({ app: 'web' })
     await expect(page.locator('#cloud115QrModal')).toContainText('请使用 115 App 扫码')

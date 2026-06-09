@@ -51,6 +51,72 @@ def build_subscription_execute_url(uuid: str) -> str:
     return _mh_url(f"/api/v1/subscription/{uuid}/execute")
 
 
+def _url_cloud_accounts() -> str:
+    return _mh_url("/api/v1/cloud-accounts")
+
+
+def _extract_cloud_accounts(root: Any) -> list[dict[str, Any]]:
+    """从 envelope 中取出云账号列表，兼容 data.accounts / data(list) / 顶层 accounts。"""
+    if not isinstance(root, dict):
+        return []
+    data = root.get("data")
+    if isinstance(data, dict):
+        items = data.get("accounts") or data.get("items") or data.get("rows") or []
+    elif isinstance(data, list):
+        items = data
+    else:
+        items = root.get("accounts") or []
+    return [it for it in items if isinstance(it, dict)] if isinstance(items, list) else []
+
+
+def _select_drive115_account(accounts: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """挑选 115 账号：要求 cloud_type==drive115、is_active、cookie 非空；优先 is_default。"""
+    candidates = [
+        acc
+        for acc in accounts
+        if str(acc.get("cloud_type") or "").strip() == "drive115" and bool(acc.get("is_active")) and str(acc.get("cookie") or "").strip()
+    ]
+    if not candidates:
+        return None
+    return next((acc for acc in candidates if bool(acc.get("is_default"))), candidates[0])
+
+
+async def mh_fetch_default_115_cookie() -> Dict[str, Any]:
+    """从 MediaHelp 拉取默认 115（drive115）账号的 cookie。
+
+    Returns: {"ok": bool, "cookie"?, "external_id"?, "account_name"?, "detail"?}
+    选取规则：cloud_type==drive115 且 is_active 且 cookie 非空，优先 is_default。
+    """
+    base = get_mediahelp_base()
+    if not base:
+        return {"ok": False, "detail": "MEDIAHELP_BASE 未配置"}
+
+    status_code, root, err, text_snip = await mh_request_json(
+        "GET",
+        _url_cloud_accounts(),
+        ctx="cloud-accounts/list",
+        default={},
+        timeout=int(get_timeout(TimeoutCategory.MH_API)),
+    )
+    if status_code != 200:
+        log(f"❌ cloud-accounts 拉取失败: {status_code} {text_snip}")
+        return {"ok": False, "detail": f"http_{status_code}"}
+    if err:
+        return {"ok": False, "detail": str(err)}
+
+    accounts = _extract_cloud_accounts(root)
+    selected = _select_drive115_account(accounts)
+    if selected is None:
+        return {"ok": False, "detail": "MediaHelp 中未找到可用的 115 账号"}
+
+    return {
+        "ok": True,
+        "cookie": str(selected.get("cookie") or "").strip(),
+        "external_id": str(selected.get("external_id") or ""),
+        "account_name": str(selected.get("name") or ""),
+    }
+
+
 def _first_non_empty_str(*values: Optional[str]) -> Optional[str]:
     """返回第一个非空非空格字符串，没有就 None。"""
     for v in values:
@@ -338,4 +404,5 @@ __all__ = [
     "mh_search_media_by_name",
     "mh_get_defaults",
     "mh_list_subscriptions",
+    "mh_fetch_default_115_cookie",
 ]

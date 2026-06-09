@@ -39,4 +39,9 @@ async def admin_cloud115_downpath(user: str = Depends(get_admin_user)) -> Dict[s
     return await cloud115_uc.list_downpath()
 
 
+@router.post("/admin/api/config/cloud115/sync-from-mediahelp", response_class=JSONResponse)
+async def admin_cloud115_sync_from_mediahelp(user: str = Depends(get_admin_user)) -> Dict[str, Any]:
+    return await cloud115_uc.sync_cookie_from_mediahelp()
+
+
 __all__ = ["router"]

@@ -4,6 +4,7 @@
 
 import { onBeforeUnmount, ref, watch } from 'vue'
 import { useToast } from '@/composables/useToast'
+import { useConfirm } from '@/composables/useConfirm'
 import { useWebSocket } from '@/composables/useWebSocket'
 import type { Cloud115QrPoll } from '../../api'
 import FieldInput from '../FieldInput.vue'
@@ -16,6 +17,7 @@ import { isPhantom } from '../../utils'
 
 const store = useConfigStore()
 const toast = useToast()
+const { confirm } = useConfirm()
 const ws = useWebSocket()
 
 const CLOUD_ICON = `<svg width="1em" height="1em" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 10h-1.26A8 8 0 1 0 9 20h9a5 5 0 0 0 0-10z"/></svg>`
@@ -46,6 +48,55 @@ async function onTest(): Promise<void> {
     const msg = err instanceof Error ? err.message : '测试失败'
     store.setServiceState('cloud115', { status: 'err', message: msg })
     toast.error(`115 云盘不可用：${msg}`)
+  }
+}
+
+const mhSyncing = ref(false)
+
+// MediaHelp 未配置（缺 BASE/TOKEN）时后端返回的 detail 关键字。
+function isMediahelpNotConfigured(detail: string): boolean {
+  return detail.includes('MEDIAHELP_BASE') || detail.includes('MEDIAHELP_TOKEN')
+}
+
+// 未配置时弹确认框：点「去配置」切换到 Forward(MediaHelp) 面板，点「取消」留在原地。
+async function promptGoConfigureMediahelp(detail: string): Promise<void> {
+  const go = await confirm({
+    title: '尚未配置 MediaHelp',
+    message: `${detail}。是否前往配置？`,
+    okText: '去配置',
+    cancelText: '取消',
+  })
+  if (go) store.setActiveService('forward')
+}
+
+// 从 MediaHelp 拉取默认 115 账号的 cookie，探活通过后填入表单（与扫码一致，需点保存生效）。
+async function syncFromMediahelp(): Promise<void> {
+  if (mhSyncing.value) return
+  mhSyncing.value = true
+  try {
+    const data = await store.api.cloud115.syncFromMediahelp()
+    const detail = String(data.detail ?? '').trim()
+    if (data.ok === false) {
+      if (isMediahelpNotConfigured(detail)) {
+        await promptGoConfigureMediahelp(detail)
+      } else {
+        toast.error(detail || '从 MediaHelp 同步失败')
+      }
+      return
+    }
+    const cookie = String(data.cookie ?? '').trim()
+    if (!cookie) {
+      toast.error(detail || '未从 MediaHelp 获取到 115 Cookie')
+      return
+    }
+    store.setField('cloud115_cookie', cookie)
+    const name = data.account_name ? `（${data.account_name}）` : ''
+    toast.success(`已从 MediaHelp 同步 115 Cookie${name}，请点击保存`)
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : '同步失败'
+    toast.error(`从 MediaHelp 同步失败：${msg}`)
+  } finally {
+    mhSyncing.value = false
   }
 }
 
@@ -282,17 +333,29 @@ void isPhantom // suppress unused
         <div class="svc-grid-2">
           <FieldSegment id="cloud115_qr_app" label="扫码登录方式" :options="QR_APP_OPTIONS" />
           <div class="form-group">
-            <label class="form-label">扫码操作</label>
-            <button
-              class="btn btn-secondary"
-              type="button"
-              style="width: 100%; justify-content: center"
-              data-action="show-qr-login"
-              @click="openQrLogin"
-            >
-              <span v-html="QR_ICON" />
-              打开扫码登录
-            </button>
+            <label class="form-label">登录操作</label>
+            <div style="display: flex; gap: 8px">
+              <button
+                class="btn btn-secondary"
+                type="button"
+                style="flex: 1; justify-content: center"
+                data-action="show-qr-login"
+                @click="openQrLogin"
+              >
+                <span v-html="QR_ICON" />
+                扫码登录
+              </button>
+              <button
+                class="btn btn-secondary"
+                type="button"
+                style="flex: 1; justify-content: center"
+                data-action="sync-from-mediahelp"
+                :disabled="mhSyncing"
+                @click="syncFromMediahelp"
+              >
+                {{ mhSyncing ? '同步中…' : '从 MediaHelp 同步' }}
+              </button>
+            </div>
           </div>
         </div>
       </section>

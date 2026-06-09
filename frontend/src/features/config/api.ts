@@ -253,6 +253,12 @@ export function useConfigApi() {
       downpath() {
         return G<{ path?: string }>('/cloud115/downpath')
       },
+      syncFromMediahelp() {
+        return P<{ ok?: boolean; cookie?: string; account_name?: string; detail?: string }>(
+          '/cloud115/sync-from-mediahelp',
+          {},
+        )
+      },
     },
     hdhive: {
       runCheckin(input: { scope?: 'all' } | { username: string }) {
