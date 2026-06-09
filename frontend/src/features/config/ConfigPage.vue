@@ -20,6 +20,7 @@ import HdhivePanel from './components/panels/HdhivePanel.vue'
 import { useConfigStore } from './store'
 import { useToast } from '@/composables/useToast'
 import { useConfirm } from '@/composables/useConfirm'
+import { usePrompt } from '@/composables/usePrompt'
 import { relativeTime } from './utils'
 
 import '@/styles/shared-base.css'
@@ -29,6 +30,7 @@ import './config-local-topbar.css'
 const store = useConfigStore()
 const toast = useToast()
 const { confirm } = useConfirm()
+const { prompt } = usePrompt()
 const { activeService, loading, error, ready, services, dirtyCount, isDirty, saving, lastSavedAt } =
   storeToRefs(store)
 
@@ -92,16 +94,63 @@ async function onDiscardHero(): Promise<void> {
   toast.info('已放弃所有未保存改动')
 }
 
-function exportConfig(): void {
-  const data = store.getConfigSnapshot()
-  const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' })
+function downloadJson(obj: unknown, includesSecrets: boolean): void {
+  const blob = new Blob([JSON.stringify(obj, null, 2)], { type: 'application/json' })
   const url = URL.createObjectURL(blob)
   const a = document.createElement('a')
+  const tag = includesSecrets ? '-secrets' : ''
   a.href = url
-  a.download = `config-${new Date().toISOString().slice(0, 10)}.json`
+  a.download = `subnotifyhub-config${tag}-${new Date().toISOString().slice(0, 10)}.json`
   a.click()
   URL.revokeObjectURL(url)
-  toast.success('配置已导出')
+}
+
+async function exportConfig(): Promise<void> {
+  // 是否含明文密钥：真实迁移需要明文，但属高危，二次确认。
+  const includeSecrets = await confirm({
+    title: '导出含明文密钥？',
+    message:
+      '选择「含密钥」可在另一实例完整迁移（含 Emby/115/Telegram 等密钥明文）。该文件含敏感信息，请妥善保管。\n\n选择「取消」则仅导出脱敏配置（密钥显示为掩码，无法直接迁移）。',
+    okText: '含密钥导出',
+    cancelText: '仅脱敏导出',
+    danger: true,
+  })
+
+  // 含密钥时强制口令加密，避免明文密钥裸落地。
+  let passphrase = ''
+  if (includeSecrets) {
+    const pw = await prompt({
+      title: '设置导出口令',
+      message:
+        '用于 AES-256-GCM 加密导出文件，导入时需输入相同口令。\n留空则不加密、直接明文导出（高危）。',
+      placeholder: '输入口令，留空=不加密',
+      password: true,
+      okText: '导出',
+      danger: true,
+    })
+    if (pw === null) return // 用户取消
+    passphrase = pw.trim()
+  }
+
+  try {
+    const res = await store.api.migration.export({
+      include_secrets: includeSecrets,
+      ...(passphrase ? { passphrase } : {}),
+    })
+    downloadJson(res.payload, includeSecrets)
+    toast.success(res.encrypted ? '已导出（口令加密）' : '配置已导出')
+  } catch (err: unknown) {
+    toast.error(`导出失败：${err instanceof Error ? err.message : String(err)}`)
+  }
+}
+
+function isEncryptedFile(obj: unknown): boolean {
+  return (
+    typeof obj === 'object' &&
+    obj !== null &&
+    (obj as Record<string, unknown>).alg === 'AES-256-GCM' &&
+    'ciphertext' in (obj as Record<string, unknown>)
+  )
 }
 
 function importConfig(): void {
@@ -112,13 +161,44 @@ function importConfig(): void {
     const file = (e.target as HTMLInputElement).files?.[0]
     if (!file) return
     try {
-      const text = await file.text()
-      const raw = JSON.parse(text)
+      const raw = JSON.parse(await file.text())
       if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
         throw new Error('无效的配置文件（应为 JSON 对象）')
       }
-      store.applyImportedConfig(raw)
-      toast.success('配置已导入，请检查后保存')
+
+      const encrypted = isEncryptedFile(raw)
+      let passphrase = ''
+      if (encrypted) {
+        const pw = await prompt({
+          title: '输入导入口令',
+          message: '该文件已加密，请输入导出时设置的口令。',
+          placeholder: '输入口令',
+          password: true,
+          okText: '解密导入',
+        })
+        if (pw === null) return
+        passphrase = pw.trim()
+        if (!passphrase) {
+          toast.error('导入失败：加密文件需要口令')
+          return
+        }
+      }
+
+      // 导入直接落库生效，先二次确认。
+      const ok = await confirm({
+        title: '确认导入并立即生效？',
+        message: '导入的配置将直接保存到当前实例并热重载生效，覆盖同名字段。此操作无法自动撤销。',
+        okText: '导入并生效',
+        danger: true,
+      })
+      if (!ok) return
+
+      await store.api.migration.import({
+        file: raw,
+        ...(passphrase ? { passphrase } : {}),
+      })
+      await store.loadConfig()
+      toast.success('配置已导入并生效')
     } catch (err: unknown) {
       toast.error(`导入失败：${err instanceof Error ? err.message : String(err)}`)
     }
