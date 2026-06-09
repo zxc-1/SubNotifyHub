@@ -83,3 +83,73 @@ describe('useConfigApi Cloud115 QR', () => {
     unmount()
   })
 })
+
+describe('useConfigApi 迁移 export/import', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    vi.restoreAllMocks()
+  })
+
+  it('export 以 POST /export 发送 include_secrets/passphrase 并返回 unwrap 后的 payload', async () => {
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(
+      jsonResponse({
+        success: true,
+        data: { encrypted: false, payload: { meta: { kind: 'config-export' }, config: {} } },
+      }),
+    )
+    const { api, unmount } = withConfigApi(fetchMock)
+
+    await expect(
+      api.migration.export({ include_secrets: true, passphrase: 'pw-123' }),
+    ).resolves.toEqual({
+      encrypted: false,
+      payload: { meta: { kind: 'config-export' }, config: {} },
+    })
+
+    const [url, init] = fetchMock.mock.calls[0] ?? []
+    expect(url).toBe('/admin/api/config/export')
+    expect(init?.method).toBe('POST')
+    expect(JSON.parse(String(init?.body))).toEqual({
+      include_secrets: true,
+      passphrase: 'pw-123',
+    })
+    unmount()
+  })
+
+  it('export 兼容旧 ok-shape 信封并剥掉 ok', async () => {
+    const fetchMock = vi.fn<typeof fetch>().mockResolvedValue(
+      jsonResponse({
+        ok: true,
+        encrypted: true,
+        payload: { alg: 'AES-256-GCM', ciphertext: 'xxx' },
+      }),
+    )
+    const { api, unmount } = withConfigApi(fetchMock)
+
+    await expect(api.migration.export({ include_secrets: false })).resolves.toEqual({
+      encrypted: true,
+      payload: { alg: 'AES-256-GCM', ciphertext: 'xxx' },
+    })
+    unmount()
+  })
+
+  it('import 以 POST /import 发送 file/passphrase 并返回保存结果', async () => {
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValue(
+        jsonResponse({ success: true, data: { flash: { type: 'success', message: 'ok' } } }),
+      )
+    const { api, unmount } = withConfigApi(fetchMock)
+
+    const file = { meta: { kind: 'config-export' }, config: { emby: {} } }
+    await expect(api.migration.import({ file, passphrase: 'pw' })).resolves.toEqual({
+      flash: { type: 'success', message: 'ok' },
+    })
+
+    const [url, init] = fetchMock.mock.calls[0] ?? []
+    expect(url).toBe('/admin/api/config/import')
+    expect(init?.method).toBe('POST')
+    expect(JSON.parse(String(init?.body))).toEqual({ file, passphrase: 'pw' })
+    unmount()
+  })
+})

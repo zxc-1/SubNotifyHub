@@ -144,6 +144,40 @@ export interface HdhiveCheckinResult {
   [key: string]: unknown
 }
 
+// ============ 迁移 export/import ============
+
+// AES-256-GCM 加密信封（口令加密时 payload 的形状）
+export interface EncryptedEnvelope {
+  alg: string
+  kdf: string
+  iters: number
+  salt: string
+  nonce: string
+  ciphertext: string
+  tag: string
+}
+
+// 明文导出信封
+export interface PlainExportFile {
+  meta: Record<string, unknown>
+  config: Record<string, unknown>
+}
+
+export interface ExportResult {
+  encrypted: boolean
+  payload: PlainExportFile | EncryptedEnvelope
+}
+
+export interface ExportInput {
+  include_secrets: boolean
+  passphrase?: string
+}
+
+export interface ImportInput {
+  file: PlainExportFile | EncryptedEnvelope | Record<string, unknown>
+  passphrase?: string
+}
+
 // ============ 主 API 工厂 ============
 
 export function useConfigApi() {
@@ -223,6 +257,22 @@ export function useConfigApi() {
     hdhive: {
       runCheckin(input: { scope?: 'all' } | { username: string }) {
         return unwrap<HdhiveCheckinResult>(api.post('/admin/api/hdhive/checkin/run', input ?? {}))
+      },
+    },
+    migration: {
+      // 真实迁移导出：仅后端持有明文密钥，故走 POST。passphrase 存在时后端 AES-256-GCM 加密整个信封。
+      export(input: ExportInput) {
+        return P<ExportResult>('/export', {
+          include_secrets: input.include_secrets,
+          ...(input.passphrase ? { passphrase: input.passphrase } : {}),
+        })
+      },
+      // 导入：明文信封或加密信封都由后端识别处理，加密信封需 passphrase 解密。直接落库热重载。
+      import(input: ImportInput) {
+        return P<SaveResult>('/import', {
+          file: input.file,
+          ...(input.passphrase ? { passphrase: input.passphrase } : {}),
+        })
       },
     },
   }

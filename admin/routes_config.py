@@ -135,6 +135,76 @@ async def save_admin_config(request: Request, user: str = Depends(get_admin_user
 admin_config_save = save_admin_config
 
 
+def _is_encrypted_envelope(obj: Any) -> bool:
+    return isinstance(obj, dict) and obj.get("alg") == "AES-256-GCM" and "ciphertext" in obj
+
+
+@router.post("/admin/api/config/export", response_class=JSONResponse)
+async def export_admin_config(request: Request, user: str = Depends(get_admin_user)) -> Dict[str, Any]:
+    """导出配置。
+
+    body: {"include_secrets": bool, "passphrase"?: str}
+    - include_secrets=true 时返回明文密钥（高危，前端需二次确认）。
+    - 提供 passphrase 时用 AES-256-GCM 口令加密整个信封后返回（encrypted=true）。
+    """
+    try:
+        body = await request.json()
+    except ValueError as e:
+        raise _routes_base.HTTPException(status_code=400, detail="请求体必须是 JSON 对象") from e
+    if not isinstance(body, dict):
+        raise _routes_base.HTTPException(status_code=400, detail="请求体必须是 JSON 对象")
+
+    include_secrets = bool(body.get("include_secrets"))
+    passphrase = str(body.get("passphrase") or "")
+
+    envelope = await _build_admin_config_usecase().export_config(include_secrets=include_secrets)
+    # export_config 返回 {"ok": True, "meta": ..., "config": ...}；剥掉 ok 只留可迁移的信封。
+    payload = {"meta": envelope["meta"], "config": envelope["config"]}
+
+    if passphrase:
+        from services.admin_config.secret_box import encrypt_json
+
+        return {"ok": True, "encrypted": True, "payload": encrypt_json(payload, passphrase)}
+    return {"ok": True, "encrypted": False, "payload": payload}
+
+
+@router.post("/admin/api/config/import", response_class=JSONResponse)
+async def import_admin_config(request: Request, user: str = Depends(get_admin_user)) -> Dict[str, Any]:
+    """导入配置并落库热重载。
+
+    body: {"file": <信封或加密信封>, "passphrase"?: str}
+    - file 为 AES-256-GCM 加密信封时，用 passphrase 解密后再导入。
+    - file 为明文信封时直接导入（需 meta.kind=config-export）。
+    """
+    try:
+        body = await request.json()
+    except ValueError as e:
+        raise _routes_base.HTTPException(status_code=400, detail="请求体必须是 JSON 对象") from e
+    if not isinstance(body, dict):
+        raise _routes_base.HTTPException(status_code=400, detail="请求体必须是 JSON 对象")
+
+    file_obj = body.get("file")
+    passphrase = str(body.get("passphrase") or "")
+
+    if _is_encrypted_envelope(file_obj):
+        from services.admin_config.secret_box import BadPassphraseError, decrypt_json
+
+        if not passphrase:
+            raise _routes_base.HTTPException(status_code=400, detail="该文件已加密，请提供口令")
+        try:
+            file_obj = decrypt_json(file_obj, passphrase)
+        except BadPassphraseError as e:
+            raise _routes_base.HTTPException(status_code=400, detail="口令错误或文件已损坏/被篡改") from e
+
+    if not isinstance(file_obj, dict):
+        raise _routes_base.HTTPException(status_code=400, detail="无效的配置导出文件")
+
+    try:
+        return await _build_admin_config_usecase().import_config(file_obj, app=getattr(request, "app", None), user=user)
+    except ValueError as e:
+        raise _routes_base.HTTPException(status_code=400, detail=str(e)) from e
+
+
 @router.post("/admin/api/config/test/emby", response_class=JSONResponse)
 async def test_emby_connection(request: Request, user: str = Depends(get_admin_user)) -> Dict[str, Any]:
     try:

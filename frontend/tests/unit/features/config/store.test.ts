@@ -60,6 +60,10 @@ function createMockApi(): {
     hdhive: {
       runCheckin: vi.fn(),
     },
+    migration: {
+      export: vi.fn(),
+      import: vi.fn(),
+    },
   }
   return { api, mocks }
 }

@@ -37,6 +37,7 @@ class AdminConfigEnvCodec:
         *,
         overrides: Mapping[str, Mapping[str, Any]] | None = None,
         projection_fields: Mapping[str, Iterable[str]] | None = None,
+        reveal_secrets: bool = False,
     ) -> dict[str, dict[str, Any]]:
         config: dict[str, dict[str, Any]] = {}
         overrides0 = overrides or {}
@@ -50,7 +51,7 @@ class AdminConfigEnvCodec:
                 if field_name in section_overrides:
                     section_values[field_name] = self._resolve_override(section_overrides[field_name], settings)
                     continue
-                section_values[field_name] = self.read_field_value(settings, section=section, field_name=field_name)
+                section_values[field_name] = self.read_field_value(settings, section=section, field_name=field_name, reveal_secrets=reveal_secrets)
 
             for field_name, value in section_overrides.items():
                 if field_name in section_values:
@@ -68,7 +69,7 @@ class AdminConfigEnvCodec:
 
         return config
 
-    def read_field_value(self, settings: Any, *, section: str, field_name: str) -> Any:
+    def read_field_value(self, settings: Any, *, section: str, field_name: str, reveal_secrets: bool = False) -> Any:
         field = self._field_registry.get(section, {}).get(field_name)
         if field is None:
             return None
@@ -80,7 +81,7 @@ class AdminConfigEnvCodec:
             return self.decode_list_value(raw, env_key=field.env_key)
 
         value = self._coerce_scalar(raw, default=field.default)
-        if field.sensitive:
+        if field.sensitive and not reveal_secrets:
             return self.mask_if_needed(section, field_name, value)
         return value
 

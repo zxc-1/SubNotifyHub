@@ -7,6 +7,7 @@ import GlobalBackground from '@/components/GlobalBackground.vue'
 import SparkField from '@/features/auth/spark/SparkField.vue'
 import ToastStack from '@/components/ToastStack.vue'
 import ConfirmDialog from '@/components/ConfirmDialog.vue'
+import PromptDialog from '@/components/PromptDialog.vue'
 import CmdPalette from '@/components/CmdPalette.vue'
 import { useGlobalKeyboard } from '@/composables/useKeyboard'
 import { useCmdPalette } from '@/composables/useCmdPalette'
@@ -107,6 +108,7 @@ cmd.registerGlobal([
 
   <CmdPalette />
   <ConfirmDialog />
+  <PromptDialog />
   <ToastStack />
 </template>
 

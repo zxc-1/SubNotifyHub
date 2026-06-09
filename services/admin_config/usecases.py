@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from inspect import isawaitable, signature
 from typing import Any, Callable, Iterable, Mapping
 
@@ -304,6 +305,59 @@ class AdminConfigUsecase:
             return post_apply_error
 
         return await self._build_save_success_response(changed_keys)
+
+    async def export_config(self, *, include_secrets: bool) -> dict[str, Any]:
+        """导出配置为带 meta 头的明文信封。
+
+        include_secrets=False：敏感字段保持脱敏（与 GET /get 一致），用于非密钥配置参考/备份。
+        include_secrets=True：敏感标量字段返回明文，且 HDHIVE_ACCOUNTS 用生 JSON 解析为含明文密码的
+        账号列表（覆盖默认的脱敏 hdhive override），用于跨实例真实迁移。调用方负责口令加密。
+        """
+        settings = self.settings_provider()
+        overrides: dict[str, Mapping[str, Any]] = dict(self.config_projection_overrides or {})
+        if include_secrets:
+            from services.admin_config.hdhive_accounts import parse_hdhive_accounts_raw
+
+            def _hdhive_plain(s: Any) -> list[dict[str, Any]]:
+                return parse_hdhive_accounts_raw(str(getattr(s, "HDHIVE_ACCOUNTS", "") or ""))
+
+            hdhive_over = dict(overrides.get("hdhive") or {})
+            hdhive_over["hdhive_accounts"] = _hdhive_plain
+            overrides["hdhive"] = hdhive_over
+
+        config = self.codec.build_public_config(
+            settings,
+            projection_fields=self.config_projection_fields,
+            overrides=overrides,
+            reveal_secrets=include_secrets,
+        )
+        return {
+            "ok": True,
+            "meta": {
+                "app": "SubNotifyHub",
+                "kind": "config-export",
+                "schema_version": 1,
+                "includes_secrets": include_secrets,
+                "exported_at": datetime.now(timezone.utc).isoformat(),
+            },
+            "config": config,
+        }
+
+    async def import_config(self, payload: dict[str, Any], *, app: Any | None, user: str) -> dict[str, Any]:
+        """校验导出文件信封后，把 config 段走 save_unified_config 落库并热重载。
+
+        只接受 meta.kind == config-export 的文件；config 必须是嵌套 {group:{field}} 结构。
+        明文密钥（不含 '*'）会正常写入；脱敏值（含 '*'）由 save 链路的 masked-skip 自动保留旧值。
+        """
+        if not isinstance(payload, dict):
+            raise ValueError("无效的配置导出文件：必须是 JSON 对象")
+        meta = payload.get("meta")
+        if not isinstance(meta, dict) or meta.get("kind") != "config-export":
+            raise ValueError("无效的配置导出文件：缺少 meta.kind=config-export")
+        config = payload.get("config")
+        if not isinstance(config, dict):
+            raise ValueError("无效的配置导出文件：缺少 config 字段")
+        return await self.save_unified_config(config, app=app, user=user)
 
     async def get_config_json(self) -> dict[str, Any]:
         """Backward-compatible legacy API."""
