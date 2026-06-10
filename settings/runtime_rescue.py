@@ -71,7 +71,12 @@ def construct_rescue_settings(*, overrides: dict[str, object] | None = None) -> 
 def build_settings_or_raise() -> Settings:
     """Strict build: may raise (used by admin save for rollback)."""
 
-    s = Settings()
+    # 显式传入运行时 .env 路径，避免依赖 Settings.model_config 在 *import 期* 冻结
+    # 的 env_file。冻结路径在启动早期（ENV_PATH 尚未就位、或迁移后重载）会指向旧
+    # 文件，导致 reload_settings() 读不到迁移/最新写入的值。
+    from core.runtime_env import get_env_path
+
+    s = Settings(_env_file=str(get_env_path()))  # type: ignore[call-arg]
     s.validate_required()
     return s
 

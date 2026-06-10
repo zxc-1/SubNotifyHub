@@ -100,6 +100,59 @@ def test_cloud115_public_config_exposes_netdisk_rapid_fields() -> None:
     assert config["cloud115"]["rapid_dynamic_openlist_providers"] == []
 
 
+def test_crawler_cd2_registered_in_field_registry_with_env_keys() -> None:
+    cd2 = FIELD_REGISTRY.get("crawler_cd2")
+    assert cd2 is not None
+
+    expected_env_keys = {
+        "enabled": "CRAWLER_DELIVER_CD2_ENABLED",
+        "save_path": "CRAWLER_SAVE_PATH_CD2",
+        "mode": "CRAWLER_DELIVER_CD2_MODE",
+        "base_url": "CRAWLER_DELIVER_CD2_BASE_URL",
+        "username": "CRAWLER_DELIVER_CD2_USERNAME",
+        "password": "CRAWLER_DELIVER_CD2_PASSWORD",
+        "grpc_addr": "CRAWLER_DELIVER_CD2_GRPC_ADDR",
+        "token": "CRAWLER_DELIVER_CD2_TOKEN",
+        "cloud_name": "CRAWLER_DELIVER_CD2_CLOUD_NAME",
+        "cloud_account_id": "CRAWLER_DELIVER_CD2_CLOUD_ACCOUNT_ID",
+        "auto_mkdir": "CRAWLER_DELIVER_CD2_AUTO_MKDIR",
+        "webhook_secret": "CRAWLER_DELIVER_CD2_WEBHOOK_SECRET",
+    }
+    assert {name: field.env_key for name, field in cd2.items()} == expected_env_keys
+
+    sensitive = {name for name, field in cd2.items() if field.sensitive}
+    assert sensitive == {"password", "token", "webhook_secret"}
+
+
+def test_crawler_cd2_public_config_round_trip_masks_secrets() -> None:
+    from services.admin_config.env_codec import AdminConfigEnvCodec
+    from services.admin_config.schema import DEFAULT_PUBLIC_CONFIG_FIELDS
+
+    cd2_fields = set(FIELD_REGISTRY["crawler_cd2"])
+    assert cd2_fields <= set(DEFAULT_PUBLIC_CONFIG_FIELDS["crawler_cd2"])
+
+    settings = SimpleNamespace(
+        CRAWLER_DELIVER_CD2_ENABLED=True,
+        CRAWLER_SAVE_PATH_CD2="/media/cd2",
+        CRAWLER_DELIVER_CD2_MODE="cloudapi",
+        CRAWLER_DELIVER_CD2_BASE_URL="http://cd2.local",
+        CRAWLER_DELIVER_CD2_TOKEN="super-secret-token",
+        CRAWLER_DELIVER_CD2_PASSWORD="super-secret-pass",
+        CRAWLER_DELIVER_CD2_WEBHOOK_SECRET="super-secret-hook",
+        CRAWLER_DELIVER_CD2_AUTO_MKDIR=True,
+    )
+    config = AdminConfigEnvCodec().build_public_config(settings)["crawler_cd2"]
+
+    assert config["enabled"] is True
+    assert config["save_path"] == "/media/cd2"
+    assert config["base_url"] == "http://cd2.local"
+    assert config["auto_mkdir"] is True
+    # 敏感字段在默认投影里必须被掩码
+    assert "super-secret-token" not in str(config["token"])
+    assert "super-secret-pass" not in str(config["password"])
+    assert "super-secret-hook" not in str(config["webhook_secret"])
+
+
 def test_cloud115_rapid_frontend_registry_removed_with_legacy_static() -> None:
     """SPA 迁移完成后, 旧 static/admin_config/ 已删除; 前端契约由 Vue 组件保证。"""
     assert not Path("static/admin_config/src/utils/fieldRegistry.js").exists()

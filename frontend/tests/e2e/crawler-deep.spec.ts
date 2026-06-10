@@ -43,8 +43,6 @@ test.describe('admin_crawler 深度交互', () => {
     const runIds: string[] = []
     const removeIds: string[] = []
     let settingsPayload: unknown = null
-    let test115Payload: unknown = null
-    let testCd2Payload: unknown = null
 
     await page.route('**/crawler/api/meta**', async (route) => {
       if (route.request().method() !== 'GET') return route.fallback()
@@ -134,25 +132,8 @@ test.describe('admin_crawler 深度交互', () => {
               },
               notify_enabled: true,
               browser_type: 'chromium',
-              cd2_url: 'http://cd2-old',
             },
           }),
-        })
-      }
-      if (req.method() === 'POST' && req.url().includes('/settings/test-115')) {
-        test115Payload = JSON.parse(req.postData() ?? '{}')
-        return route.fulfill({
-          status: 200,
-          contentType: 'application/json',
-          body: JSON.stringify({ success: true, data: { ok: true, message: '115 ok' } }),
-        })
-      }
-      if (req.method() === 'POST' && req.url().includes('/settings/test-cd2')) {
-        testCd2Payload = JSON.parse(req.postData() ?? '{}')
-        return route.fulfill({
-          status: 200,
-          contentType: 'application/json',
-          body: JSON.stringify({ success: true, data: { ok: true, message: 'cd2 ok' } }),
         })
       }
       if (req.method() === 'POST') {
@@ -171,7 +152,6 @@ test.describe('admin_crawler 深度交互', () => {
               },
               notify_enabled: false,
               browser_type: 'firefox',
-              cd2_url: 'http://cd2-new',
             },
           }),
         })
@@ -228,29 +208,22 @@ test.describe('admin_crawler 深度交互', () => {
 
     await page.getByRole('button', { name: '设置' }).click()
     await expect(page.getByRole('heading', { name: '设置' })).toBeVisible()
+    // cd2 的连接配置与保存路径已迁移到配置页：选中 cd2 时保存路径只读并给出提示。
     await page.locator('#settingsModal .radio-option', { hasText: 'CloudDrive2' }).click()
-    await page.locator('#settingsSavePath').fill('/cd2-new')
-    await page.locator('#settingsCookie115').fill('UID=test-cookie')
-    await page.locator('#settingsModal').getByRole('button', { name: '测试', exact: true }).click()
-    await expect
-      .poll(() => test115Payload, { timeout: 5_000 })
-      .toMatchObject({ cookie: 'UID=test-cookie' })
-    await page.locator('#settingsCd2Url').fill('http://cd2-new')
-    await page.getByRole('button', { name: '测试连接' }).click()
-    await expect
-      .poll(() => testCd2Payload, { timeout: 5_000 })
-      .toMatchObject({ base_url: 'http://cd2-new' })
+    await expect(page.locator('#settingsSavePath')).toHaveAttribute('readonly', '')
+    await expect(page.locator('#settingsModal .form-hint')).toContainText('配置页')
+    // 切回 115，弹窗只管 115 保存路径 / 浏览器 / 通知偏好。
+    await page.locator('#settingsModal .radio-option', { hasText: '115 网盘' }).click()
+    await page.locator('#settingsSavePath').fill('/new-115')
     await page.locator('#settingsModal .radio-option', { hasText: 'Firefox' }).click()
     await page.locator('#settingsModal .radio-option', { hasText: '开启投递结果通知' }).click()
     await page.locator('#settingsModal').getByRole('button', { name: '保存', exact: true }).click()
     await expect
       .poll(() => settingsPayload, { timeout: 5_000 })
       .toMatchObject({
-        target: 'cd2',
-        save_path: '/cd2-new',
-        save_path_115: '/old',
-        save_path_cd2: '/cd2-new',
-        cd2_url: 'http://cd2-new',
+        target: '115',
+        save_path: '/new-115',
+        save_path_115: '/new-115',
         browser_type: 'firefox',
         notify_enabled: false,
       })

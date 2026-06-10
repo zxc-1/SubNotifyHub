@@ -27,7 +27,8 @@ from core.plugins import load_plugins
 from core.roles import is_api_role, is_worker_role
 from core.runtime_env import get_admin_session_secret_path
 from ports.settings_provider import set_settings_provider
-from settings.runtime import get_settings, set_settings
+from services.crawler.cd2_env_migration import migrate_cd2_overrides_to_env
+from settings.runtime import get_settings, reload_settings, set_settings
 
 biz = get_biz_logger(__name__)
 
@@ -266,13 +267,30 @@ def _mount_spa_assets(app: FastAPI, base_dir: Path) -> None:
     )
 
 
+def _run_startup_env_migrations() -> None:
+    """启动期一次性 env 迁移（最佳努力），必须在首次构建 Settings 单例之前完成。
+
+    - Backward-compat: v1.5.x used ENV_LOCAL_PATH (.env.local). v1.6.x uses a
+      single ENV_PATH (.env). Migrate legacy keys so upgrades don't look like a
+      "fresh install".
+    - cd2 投递配置已迁移到统一配置中心（.env + pydantic Settings）。把历史上存放
+      在 crawler_overrides.json 的 deliver_cd2 块一次性搬进 .env（幂等、最佳努力），
+      避免已部署用户的 cd2 配置在升级后“看起来被清空”。
+    - 上面的迁移会写入 .env。但 import 期的副作用（如 forward_bridge.auth 在模块
+      加载时调用 get_settings()）可能已用“迁移前”的 .env 构建并缓存了全局 Settings
+      单例。这里强制 best-effort 重载，丢弃陈旧单例、按迁移后的 .env 重建，否则首次
+      get_settings() 会返回迁移前的陈旧实例（cd2 等迁移值“看起来没生效”）。
+    """
+
+    migrate_env_local_to_env()
+    migrate_cd2_overrides_to_env()
+    reload_settings()
+
+
 def create_app() -> FastAPI:
     """Create the FastAPI app (logging, wiring, routers, lifespan)."""
 
-    # Backward-compat: v1.5.x used ENV_LOCAL_PATH (.env.local). v1.6.x uses a
-    # single ENV_PATH (.env). Migrate legacy keys so upgrades don't look like a
-    # "fresh install".
-    migrate_env_local_to_env()
+    _run_startup_env_migrations()
 
     s = get_settings()
     # Explicitly bind the singleton instance so all modules share the same object

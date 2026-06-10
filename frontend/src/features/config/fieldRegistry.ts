@@ -330,6 +330,43 @@ export const FIELD_REGISTRY: Record<string, FieldMeta> = {
     type: 'number',
   },
 
+  // ===== CloudDrive2（cd2）投递（独立 rail 入口，后端 group=crawler_cd2 / .env） =====
+  crawler_cd2_enabled: { group: 'crawler_cd2', field: 'enabled', service: 'cd2', type: 'checkbox' },
+  crawler_cd2_mode: { group: 'crawler_cd2', field: 'mode', service: 'cd2', type: 'string' },
+  crawler_cd2_base_url: { group: 'crawler_cd2', field: 'base_url', service: 'cd2', type: 'string' },
+  crawler_cd2_save_path: { group: 'crawler_cd2', field: 'save_path', service: 'cd2', type: 'string' },
+  crawler_cd2_username: { group: 'crawler_cd2', field: 'username', service: 'cd2', type: 'string' },
+  crawler_cd2_password: {
+    group: 'crawler_cd2',
+    field: 'password',
+    service: 'cd2',
+    type: 'string',
+    sensitive: true,
+  },
+  crawler_cd2_grpc_addr: { group: 'crawler_cd2', field: 'grpc_addr', service: 'cd2', type: 'string' },
+  crawler_cd2_token: {
+    group: 'crawler_cd2',
+    field: 'token',
+    service: 'cd2',
+    type: 'string',
+    sensitive: true,
+  },
+  crawler_cd2_cloud_name: { group: 'crawler_cd2', field: 'cloud_name', service: 'cd2', type: 'string' },
+  crawler_cd2_cloud_account_id: {
+    group: 'crawler_cd2',
+    field: 'cloud_account_id',
+    service: 'cd2',
+    type: 'string',
+  },
+  crawler_cd2_auto_mkdir: { group: 'crawler_cd2', field: 'auto_mkdir', service: 'cd2', type: 'checkbox' },
+  crawler_cd2_webhook_secret: {
+    group: 'crawler_cd2',
+    field: 'webhook_secret',
+    service: 'cd2',
+    type: 'string',
+    sensitive: true,
+  },
+
   // ===== Forward =====
   forward_enabled: { group: 'forward', field: 'enabled', service: 'forward', type: 'checkbox' },
   forward_debug: { group: 'forward', field: 'debug', service: 'forward', type: 'checkbox' },

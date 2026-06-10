@@ -112,6 +112,7 @@ services/cloud115/usecases.py::list_downpath
 services/cloud115/usecases.py::qrcode_start
 services/cloud115/usecases.py::test_cookie
 services/crawler/admin_runtime_snapshot.py::_default_config_from_env
+services/crawler/cd2_env_migration.py::migrate_cd2_overrides_to_env
 services/crawler/dashboard_service.py::task_dashboard
 services/crawler/delivery_handlers.py::_enqueue_delivery
 services/crawler/delivery_handlers.py::_ensure_article_id_column

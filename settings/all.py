@@ -14,6 +14,7 @@ from core.runtime_env import get_env_path
 from .admin import AdminSettings
 from .base import BaseSettingsCore, StorageSettingsView
 from .cloud115 import Cloud115Settings
+from .crawler_deliver import CrawlerDeliverSettings
 from .douban import DoubanSettings
 from .hardcoded import CacheSettings, DatabaseSettings, RetrySettings, TimeoutSettings, UrlSettings
 from .notifier import NotifierSettings
@@ -29,6 +30,7 @@ class Settings(
     TgSettings,
     TmdbSettings,
     Cloud115Settings,
+    CrawlerDeliverSettings,
     DoubanSettings,
     NotifierSettings,
     # Hardcoded-config unification (P6)

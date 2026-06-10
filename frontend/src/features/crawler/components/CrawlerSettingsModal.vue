@@ -1,7 +1,9 @@
 <script setup lang="ts">
 // features/crawler/components/CrawlerSettingsModal.vue —— 设置 modal
-// 旧版蓝本：templates/pages/admin_crawler.html #settingsModal + static/admin_crawler/src/api/settings.js
-// 字段：默认投递目标、保存路径、115 cookie + 测试、CD2 url + 测试、浏览器类型、通知开关
+// 字段：默认投递目标、保存路径、浏览器类型、通知开关
+// 注意：115 凭据测试与 cd2 连接配置已迁移到「配置页」统一管理（115 面板 / cd2 面板）。
+// 本弹窗只保留快速投递相关的偏好（投递目标、115 保存路径、浏览器、通知）。
+// target=cd2 时保存路径仅作只读回填展示，cd2 的保存路径由配置页统一管理。
 import { ref, watch } from 'vue'
 import { useCrawlerApi } from '../api'
 import { useToast } from '@/composables/useToast'
@@ -18,17 +20,14 @@ const toast = useToast()
 const target = ref<'115' | 'cd2'>('115')
 const savePath = ref('')
 // 旧 SSR 行为：表单只显示当前 target 对应的 save_path；
-// 另一侧的路径从后端读到后保留在内存里，保存时一起回传，避免被 patch 清空。
+// 115 一侧的路径从后端读到后保留在内存里，保存时一起回传，避免被 patch 清空。
+// cd2 一侧的保存路径已迁移到配置页统一管理，这里只读回填。
 const savePath115 = ref('')
 const savePathCd2 = ref('')
-const cookie115 = ref('') // 仅本地一次性输入，从不读后端、从不发到 /settings
-const cd2Url = ref('')
 const browserType = ref<'chromium' | 'firefox'>('chromium')
 const notifyEnabled = ref(true)
 const loading = ref(false)
 const saving = ref(false)
-const testing115 = ref(false)
-const testingCd2 = ref(false)
 
 interface SettingsView {
   defaults?: {
@@ -39,7 +38,6 @@ interface SettingsView {
   }
   notify_enabled?: boolean
   browser_type?: string
-  cd2_url?: string
   [key: string]: unknown
 }
 
@@ -49,8 +47,6 @@ function fillForm(s: SettingsView): void {
   savePath115.value = String(defaults.save_path_115 ?? '')
   savePathCd2.value = String(defaults.save_path_cd2 ?? '')
   savePath.value = String(defaults.save_path ?? '')
-  cookie115.value = '' // 与旧 SSR 一致：每次打开都清空
-  cd2Url.value = String(s.cd2_url ?? '')
   browserType.value = String(s.browser_type ?? 'chromium') === 'firefox' ? 'firefox' : 'chromium'
   notifyEnabled.value = s.notify_enabled !== false
 }
@@ -78,17 +74,15 @@ async function onSave(): Promise<void> {
   if (saving.value) return
   saving.value = true
   try {
-    // 与旧 SSR readSettingsPayload 对齐：当前 target 的路径来自 savePath 输入框，
-    // 另一侧从内存里取（首次加载时由 fillForm 注入），避免后端 patch 把另一边清空。
+    // 当前 target 的路径来自 savePath 输入框。
+    // 115 一侧另存内存值回传，避免后端 patch 把另一边清空；
+    // cd2 的保存路径由配置页统一管理，这里不回传（后端也已忽略）。
     const path = savePath.value.trim()
     const path115 = target.value === '115' ? path : savePath115.value
-    const pathCd2 = target.value === 'cd2' ? path : savePathCd2.value
     const saved = (await api.settings.save({
       target: target.value,
       save_path: path,
       save_path_115: path115,
-      save_path_cd2: pathCd2,
-      cd2_url: cd2Url.value.trim(),
       browser_type: browserType.value,
       notify_enabled: notifyEnabled.value,
     })) as SettingsView
@@ -99,37 +93,6 @@ async function onSave(): Promise<void> {
     toast.error(`保存失败：${err instanceof Error ? err.message : String(err)}`)
   } finally {
     saving.value = false
-  }
-}
-
-async function onTest115(): Promise<void> {
-  if (testing115.value) return
-  testing115.value = true
-  try {
-    const r = await api.settings.test115(cookie115.value)
-    if (r.ok) toast.success(r.message || '115 测试通过')
-    else toast.error(r.message || '115 测试失败')
-  } catch (err) {
-    toast.error(`测试失败：${err instanceof Error ? err.message : String(err)}`)
-  } finally {
-    testing115.value = false
-  }
-}
-
-async function onTestCd2(): Promise<void> {
-  if (testingCd2.value) return
-  testingCd2.value = true
-  try {
-    // 后端 /settings/test-cd2 把整个 body 当 cfg 转发；旧 SSR 只发 base_url 让后端用其他默认值兜底。
-    const r = await api.settings.testCd2({
-      base_url: cd2Url.value.trim(),
-    })
-    if (r.ok) toast.success(r.message || 'CloudDrive2 连接成功')
-    else toast.error(r.message || 'CloudDrive2 连接失败')
-  } catch (err) {
-    toast.error(`测试失败：${err instanceof Error ? err.message : String(err)}`)
-  } finally {
-    testingCd2.value = false
   }
 }
 </script>
@@ -170,55 +133,13 @@ async function onTestCd2(): Promise<void> {
             class="form-input"
             type="text"
             placeholder="/path/to/save"
+            :readonly="target === 'cd2'"
           />
+          <p v-if="target === 'cd2'" class="form-hint">
+            CloudDrive2 的连接配置与保存路径已迁移到「配置页 → CloudDrive2」统一管理，此处仅作只读展示。
+          </p>
         </div>
 
-        <div class="form-divider">115 凭据</div>
-        <div class="form-group">
-          <label class="form-label" for="settingsCookie115">Cookie（仅测试使用）</label>
-          <div class="form-row">
-            <input
-              id="settingsCookie115"
-              v-model="cookie115"
-              class="form-input"
-              type="password"
-              placeholder="粘贴 Cookie"
-              autocomplete="off"
-            />
-            <button
-              class="btn btn-secondary"
-              type="button"
-              :disabled="testing115"
-              @click="onTest115"
-            >
-              {{ testing115 ? '测试中…' : '测试' }}
-            </button>
-          </div>
-        </div>
-
-        <div class="form-divider">CloudDrive2</div>
-        <div class="form-group">
-          <label class="form-label" for="settingsCd2Url">服务地址</label>
-          <input
-            id="settingsCd2Url"
-            v-model="cd2Url"
-            class="form-input"
-            type="text"
-            placeholder="http://..."
-          />
-        </div>
-        <div class="form-group">
-          <div class="form-row">
-            <button
-              class="btn btn-secondary"
-              type="button"
-              :disabled="testingCd2"
-              @click="onTestCd2"
-            >
-              {{ testingCd2 ? '测试中…' : '测试连接' }}
-            </button>
-          </div>
-        </div>
         <div class="form-group">
           <label class="form-label">浏览器类型</label>
           <div class="radio-group">

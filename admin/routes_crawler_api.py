@@ -925,16 +925,15 @@ async def settings_update(
     target = str(body.get("target") or "115").strip().lower()
     save_path = str(body.get("save_path") or "").strip()
     save_path_115 = str(body.get("save_path_115") or "").strip()
-    save_path_cd2 = str(body.get("save_path_cd2") or "").strip()
-    cd2_url = str(body.get("cd2_url") or "").strip()
     browser_type = str(body.get("browser_type") or "chromium").strip().lower() or "chromium"
     notify_enabled = bool(body.get("notify_enabled", True))
 
     if target == "115" and not save_path_115:
         save_path_115 = save_path
-    if target == "cd2" and not save_path_cd2:
-        save_path_cd2 = save_path
 
+    # cd2 投递配置（连接参数 + 保存路径）已迁移到统一配置中心（.env + pydantic
+    # Settings），由配置页 cd2 面板统一管理。/settings 不再写入 deliver_cd2 块或
+    # deliver_defaults.save_path_cd2，避免两套来源打架、老弹窗改 cd2 静默失效。
     patch = {
         "deliver": {"notify_enabled": notify_enabled},
         "browser": {"type": browser_type},
@@ -942,10 +941,8 @@ async def settings_update(
             "target": target,
             "default_save_path": save_path,
             "save_path_115": save_path_115,
-            "save_path_cd2": save_path_cd2,
         },
         "deliver_115": {"save_path": save_path_115},
-        "deliver_cd2": {"save_path": save_path_cd2, "url": cd2_url},
     }
     resp = await _uc(request).config_update(patch=patch)
     ok, data, error = _unwrap_uc(resp)

@@ -43,6 +43,9 @@ const ICONS = {
   cloud: svg('<path d="M18 10h-1.26A8 8 0 1 0 9 20h9a5 5 0 0 0 0-10z"/>'),
   rapid: svg('<polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/>'),
   forward: svg('<polyline points="15 17 20 12 15 7"/><path d="M4 18v-2a4 4 0 0 1 4-4h12"/>'),
+  cd2: svg(
+    '<path d="M18 10h-1.26A8 8 0 1 0 9 20h9a5 5 0 0 0 0-10z"/><path d="M9 13l2 2 4-4"/>',
+  ),
   hive: svg(
     '<polygon points="12 2 22 8 22 16 12 22 2 16 2 8 12 2"/><line x1="12" y1="2" x2="12" y2="22"/><line x1="2" y1="8" x2="22" y2="16"/><line x1="22" y1="8" x2="2" y2="16"/>',
   ),
@@ -91,6 +94,13 @@ const SERVICES: ServiceMeta[] = [
     subtitle: 'OpenList 秒传 · 回退',
     section: 'storage',
     icon: ICONS.rapid,
+  },
+  {
+    id: 'cd2',
+    name: 'CloudDrive2',
+    subtitle: 'cd2 投递 · 连接 · 鉴权',
+    section: 'storage',
+    icon: ICONS.cd2,
   },
   {
     id: 'forward',
