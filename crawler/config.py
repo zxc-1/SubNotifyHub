@@ -384,6 +384,43 @@ def _section(cfg: dict, key: str) -> dict:
     return value if isinstance(value, dict) else {}
 
 
+def _cd2_section_from_settings() -> dict:
+    """cd2 投递配置的真相来源：统一配置中心（pydantic Settings 读 .env 文件）。
+
+    历史上 cd2 由 os.getenv 直读，而 .env 写入不会进 os.environ，导致配置页
+    保存的 cd2 值静默不生效。迁移后改由 get_settings() 提供，使 cd2 能在配置页
+    的 crawler_cd2 section 统一管理。url/api_key 为废弃别名，仅用于读取回退。
+    """
+    from settings.runtime import get_settings
+
+    s = get_settings()
+
+    def _s(attr: str) -> str:
+        return str(getattr(s, attr, "") or "").strip()
+
+    def _b(attr: str, default: bool) -> bool:
+        return bool(getattr(s, attr, default))
+
+    legacy_url = _s("CD2_URL")
+    legacy_api_key = _s("CD2_API_KEY")
+    return {
+        "enabled": _b("CRAWLER_DELIVER_CD2_ENABLED", False),
+        "url": legacy_url,
+        "api_key": legacy_api_key,
+        "save_path": _s("CRAWLER_SAVE_PATH_CD2"),
+        "mode": _s("CRAWLER_DELIVER_CD2_MODE") or "cloudapi",
+        "base_url": _s("CRAWLER_DELIVER_CD2_BASE_URL") or legacy_url,
+        "username": _s("CRAWLER_DELIVER_CD2_USERNAME"),
+        "password": _s("CRAWLER_DELIVER_CD2_PASSWORD"),
+        "grpc_addr": _s("CRAWLER_DELIVER_CD2_GRPC_ADDR"),
+        "token": _s("CRAWLER_DELIVER_CD2_TOKEN") or legacy_api_key,
+        "cloud_name": _s("CRAWLER_DELIVER_CD2_CLOUD_NAME"),
+        "cloud_account_id": _s("CRAWLER_DELIVER_CD2_CLOUD_ACCOUNT_ID"),
+        "auto_mkdir": _b("CRAWLER_DELIVER_CD2_AUTO_MKDIR", True),
+        "webhook_secret": _s("CRAWLER_DELIVER_CD2_WEBHOOK_SECRET"),
+    }
+
+
 def read_env_defaults() -> tuple[dict, CrawlerConfigRawSources]:
     enabled = env_int("CRAWLER_ENABLED", 1) == 1
     raw = CrawlerConfigRawSources(
@@ -447,20 +484,7 @@ def read_env_defaults() -> tuple[dict, CrawlerConfigRawSources]:
             "notify_success": bool(notify_enabled),
             "notify_failed": bool(notify_enabled),
         },
-        "deliver_cd2": {
-            "enabled": env_int("CRAWLER_DELIVER_CD2_ENABLED", 0) == 1,
-            "url": _env_str("CD2_URL", ""),
-            "api_key": _env_str("CD2_API_KEY", ""),
-            "save_path": _env_str("CRAWLER_SAVE_PATH_CD2", "").strip(),
-            "mode": _env_str("CRAWLER_DELIVER_CD2_MODE", "cloudapi") or "cloudapi",
-            "base_url": _env_str("CRAWLER_DELIVER_CD2_BASE_URL", "") or _env_str("CD2_URL", ""),
-            "username": _env_str("CRAWLER_DELIVER_CD2_USERNAME", ""),
-            "password": _env_str("CRAWLER_DELIVER_CD2_PASSWORD", ""),
-            "grpc_addr": _env_str("CRAWLER_DELIVER_CD2_GRPC_ADDR", ""),
-            "token": _env_str("CRAWLER_DELIVER_CD2_TOKEN", "") or _env_str("CD2_API_KEY", ""),
-            "auto_mkdir": env_int("CRAWLER_DELIVER_CD2_AUTO_MKDIR", 1) == 1,
-            "webhook_secret": _env_str("CRAWLER_DELIVER_CD2_WEBHOOK_SECRET", ""),
-        },
+        "deliver_cd2": _cd2_section_from_settings(),
         "sehuatang": {
             "sections": list(_parse_csv(_env_str("CRAWLER_SEHUATANG_SECTIONS", raw.default_sehuatang_sections))),
             "page_limit": max(1, env_int("CRAWLER_SEHUATANG_PAGE_LIMIT", 9)),
@@ -633,7 +657,8 @@ def load_crawler_config() -> CrawlerConfig:
         "runtime",
         "deliver_115",
         "deliver",
-        "deliver_cd2",
+        # 注意：deliver_cd2 已迁移到统一配置中心（.env + pydantic Settings），
+        # 不再从 override JSON 合并，避免两套配置来源打架。
         "deliver_saver",
         "sehuatang",
         "t66y",

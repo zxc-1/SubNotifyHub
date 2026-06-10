@@ -229,9 +229,6 @@ export function useCrawlerApi() {
       save(payload: CrawlerSettings) {
         return P<CrawlerSettings>('/settings', payload)
       },
-      test115(cookie = '') {
-        return P<{ ok?: boolean; message?: string }>('/settings/test-115', { cookie })
-      },
       testCd2(payload: Record<string, unknown> = {}) {
         return P<{ ok?: boolean; message?: string }>('/settings/test-cd2', payload)
       },

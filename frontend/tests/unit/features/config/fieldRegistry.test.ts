@@ -128,6 +128,30 @@ describe('flattenConfig / unflattenPayload', () => {
     const flat = flattenConfig({})
     expect(Object.keys(flat)).toHaveLength(0)
   })
+
+  it('maps crawler_cd2 group to crawler_cd2_* ids matching the cd2 panel bindings', () => {
+    // Cd2Panel.vue 用 id="crawler_cd2_*" 绑定字段；registry key 必须同名，
+    // 否则后端 crawler_cd2 段的值 flatten 后落不到面板输入框上（迁移后看似空）。
+    const serverConfig = {
+      crawler_cd2: {
+        enabled: true,
+        base_url: 'http://migrated-cd2:19798',
+        save_path: '/migrated/movies',
+        mode: 'grpc',
+        username: 'carol',
+        cloud_name: 'freshcloud',
+      },
+    }
+    const flat = flattenConfig(serverConfig)
+    expect(flat['crawler_cd2_enabled']).toBe(true)
+    expect(flat['crawler_cd2_base_url']).toBe('http://migrated-cd2:19798')
+    expect(flat['crawler_cd2_save_path']).toBe('/migrated/movies')
+    expect(flat['crawler_cd2_mode']).toBe('grpc')
+    expect(flat['crawler_cd2_username']).toBe('carol')
+    expect(flat['crawler_cd2_cloud_name']).toBe('freshcloud')
+    // 写回也要还原成 crawler_cd2 group。
+    expect(unflattenPayload(flat)['crawler_cd2']).toMatchObject(serverConfig.crawler_cd2)
+  })
 })
 
 describe('normalizeListFields', () => {

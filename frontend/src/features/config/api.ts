@@ -76,6 +76,7 @@ export type ServiceId =
   | 'telegram'
   | 'cloud115'
   | 'rapid'
+  | 'cd2'
   | 'forward'
   | 'hdhive'
 

@@ -1134,8 +1134,6 @@ def test_settings_config_roundtrip_and_helpers(client: TestClient, stub_uc: Stub
             "target": "cd2",
             "save_path": "/cd2-new",
             "save_path_115": "/115-new",
-            "save_path_cd2": "/cd2-new",
-            "cd2_url": "http://cd2-new.local",
             "notify_enabled": False,
             "browser_type": "chromium",
         },
@@ -1149,9 +1147,11 @@ def test_settings_config_roundtrip_and_helpers(client: TestClient, stub_uc: Stub
     assert kwargs["patch"]["deliver_defaults"]["target"] == "cd2"
     assert kwargs["patch"]["deliver_defaults"]["default_save_path"] == "/cd2-new"
     assert kwargs["patch"]["deliver_115"]["save_path"] == "/115-new"
-    assert kwargs["patch"]["deliver_cd2"]["save_path"] == "/cd2-new"
-    assert kwargs["patch"]["deliver_cd2"]["url"] == "http://cd2-new.local"
     assert kwargs["patch"]["browser"]["type"] == "chromium"
+    # cd2 投递配置（连接 + 保存路径）已迁移到统一配置中心（.env），不再经
+    # /settings 写入 override JSON，避免两套来源打架、老弹窗改 cd2 静默失效。
+    assert "deliver_cd2" not in kwargs["patch"]
+    assert "save_path_cd2" not in kwargs["patch"]["deliver_defaults"]
 
     resp = client.post("/admin/crawler/api/settings/test-115", json={"cookie": "cookie-1"})
     assert resp.status_code == 200, resp.text

@@ -16,6 +16,7 @@ import TelegramPanel from './components/panels/TelegramPanel.vue'
 import ForwardPanel from './components/panels/ForwardPanel.vue'
 import Cloud115Panel from './components/panels/Cloud115Panel.vue'
 import RapidPanel from './components/panels/RapidPanel.vue'
+import Cd2Panel from './components/panels/Cd2Panel.vue'
 import HdhivePanel from './components/panels/HdhivePanel.vue'
 import { useConfigStore } from './store'
 import { useToast } from '@/composables/useToast'
@@ -52,6 +53,8 @@ const activePanel = computed(() => {
       return Cloud115Panel
     case 'rapid':
       return RapidPanel
+    case 'cd2':
+      return Cd2Panel
     case 'hdhive':
       return HdhivePanel
     default:
