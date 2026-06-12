@@ -5,6 +5,7 @@
 import { computed, onMounted, ref, watch } from 'vue'
 import { storeToRefs } from 'pinia'
 import { useToast } from '@/composables/useToast'
+import CardShell from '@/components/CardShell.vue'
 import { useDedupStore } from '../store'
 import CronInput from './CronInput.vue'
 import type { ScheduleConfig } from '../api'
@@ -111,101 +112,96 @@ onMounted(() => {
 
 <template>
   <div class="schedule-card">
-    <div class="dedup-card">
-      <div class="dedup-card-header">
-        <div class="dedup-card-title">
-          <svg
-            width="16"
-            height="16"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="2"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-            aria-hidden="true"
-          >
-            <circle cx="12" cy="12" r="10" />
-            <polyline points="12 6 12 12 16 14" />
-          </svg>
-          <span>定时任务</span>
-        </div>
-        <div class="dedup-card-actions">
-          <span class="sc-status" id="sc-status">
-            <span class="chip" :class="{ success: running }">{{
-              running ? '运行中' : '空闲'
-            }}</span>
-            <span class="muted">
-              下次：{{ nextRun ? formatDateTime(nextRun) : '--' }} · 上次：{{
-                lastRun ? formatDateTime(lastRun) : '--'
-              }}
-            </span>
+    <CardShell>
+      <template #title>
+        <svg
+          width="16"
+          height="16"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          aria-hidden="true"
+        >
+          <circle cx="12" cy="12" r="10" />
+          <polyline points="12 6 12 12 16 14" />
+        </svg>
+        <span>定时任务</span>
+      </template>
+      <template #actions>
+        <span class="sc-status" id="sc-status">
+          <span class="chip" :class="{ success: running }">{{ running ? '运行中' : '空闲' }}</span>
+          <span class="muted">
+            下次：{{ nextRun ? formatDateTime(nextRun) : '--' }} · 上次：{{
+              lastRun ? formatDateTime(lastRun) : '--'
+            }}
           </span>
-        </div>
-      </div>
-      <div class="dedup-card-body">
-        <div class="sc-row">
-          <label class="form-check">
-            <input
-              type="checkbox"
-              id="sc-enabled"
-              :checked="current.enabled"
-              @change="current.enabled = ($event.target as HTMLInputElement).checked"
-            />
-            <span>启用定时扫描</span>
-          </label>
-        </div>
-        <div id="sc-scan-cron" style="margin-top: 12px">
-          <CronInput
-            ref="cronRef"
-            v-model="current.scan_cron"
-            label="扫描 cron"
-            placeholder="0 3 * * *"
+        </span>
+      </template>
+
+      <div class="sc-row">
+        <label class="form-check">
+          <input
+            type="checkbox"
+            id="sc-enabled"
+            :checked="current.enabled"
+            @change="current.enabled = ($event.target as HTMLInputElement).checked"
           />
-        </div>
-        <div class="sc-row" style="margin-top: 14px">
-          <label class="form-check">
-            <input
-              type="checkbox"
-              id="sc-clean-enabled"
-              :checked="current.clean_enabled"
-              @change="current.clean_enabled = ($event.target as HTMLInputElement).checked"
-            />
-            <span>扫描完成后自动清理（使用扫描的同一 cron）</span>
-          </label>
-        </div>
-        <div class="sc-row" style="margin-top: 14px">
-          <label class="form-check">
-            <input
-              type="checkbox"
-              id="sc-incremental"
-              :checked="current.use_incremental"
-              @change="current.use_incremental = ($event.target as HTMLInputElement).checked"
-            />
-            <span>使用增量扫描（跳过已记录文件）</span>
-          </label>
-        </div>
-        <div class="sc-actions">
-          <button
-            class="btn btn-secondary btn-sm"
-            data-act="trigger"
-            type="button"
-            :disabled="triggering"
-            @click="onTrigger"
-          >
-            {{ triggering ? '触发中…' : '立即触发' }}
-          </button>
-          <button
-            class="btn btn-primary btn-sm"
-            data-act="save"
-            type="button"
-            :disabled="saving"
-            @click="onSave"
-          >
-            {{ saving ? '保存中…' : '保存配置' }}
-          </button>
-        </div>
+          <span>启用定时扫描</span>
+        </label>
       </div>
-    </div>
+      <div id="sc-scan-cron" style="margin-top: 12px">
+        <CronInput
+          ref="cronRef"
+          v-model="current.scan_cron"
+          label="扫描 cron"
+          placeholder="0 3 * * *"
+        />
+      </div>
+      <div class="sc-row" style="margin-top: 14px">
+        <label class="form-check">
+          <input
+            type="checkbox"
+            id="sc-clean-enabled"
+            :checked="current.clean_enabled"
+            @change="current.clean_enabled = ($event.target as HTMLInputElement).checked"
+          />
+          <span>扫描完成后自动清理（使用扫描的同一 cron）</span>
+        </label>
+      </div>
+      <div class="sc-row" style="margin-top: 14px">
+        <label class="form-check">
+          <input
+            type="checkbox"
+            id="sc-incremental"
+            :checked="current.use_incremental"
+            @change="current.use_incremental = ($event.target as HTMLInputElement).checked"
+          />
+          <span>使用增量扫描（跳过已记录文件）</span>
+        </label>
+      </div>
+      <div class="sc-actions">
+        <button
+          class="btn btn-secondary btn-sm"
+          data-act="trigger"
+          type="button"
+          :disabled="triggering"
+          @click="onTrigger"
+        >
+          {{ triggering ? '触发中…' : '立即触发' }}
+        </button>
+        <button
+          class="btn btn-primary btn-sm"
+          data-act="save"
+          type="button"
+          :disabled="saving"
+          @click="onSave"
+        >
+          {{ saving ? '保存中…' : '保存配置' }}
+        </button>
+      </div>
+    </CardShell>
   </div>
 </template>

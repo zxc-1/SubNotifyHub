@@ -15,6 +15,7 @@
 //   单元格默认渲染 row[key]，可用具名插槽 cell-<key> 覆盖（绝大多数列都会用）。
 import { computed } from 'vue'
 import { useVirtualList } from '@/composables/useVirtualList'
+import CardShell from './CardShell.vue'
 
 export interface DataTableColumn {
   key: string
@@ -98,18 +99,16 @@ function goPage(p: number): void {
 </script>
 
 <template>
-  <div class="dedup-card">
-    <div class="dedup-card-header">
-      <div class="dedup-card-title"><slot name="title" /></div>
-      <div class="dedup-card-actions"><slot name="actions" /></div>
-    </div>
-    <div class="dedup-card-body" style="padding: 0">
-      <div
-        :id="wrapId"
-        ref="containerRef"
-        :class="wrapClass"
-        :style="virtual ? containerStyle : undefined"
-      >
+  <CardShell :body-padding="false">
+    <template #title><slot name="title" /></template>
+    <template #actions><slot name="actions" /></template>
+
+    <div
+      :id="wrapId"
+      ref="containerRef"
+      :class="wrapClass"
+      :style="virtual ? containerStyle : undefined"
+    >
         <slot v-if="isEmpty" name="empty">
           <div class="empty-state"><h3>暂无数据</h3></div>
         </slot>
@@ -185,6 +184,5 @@ function goPage(p: number): void {
           </button>
         </template>
       </div>
-    </div>
-  </div>
+  </CardShell>
 </template>
