@@ -6,6 +6,7 @@ import { computed, ref, watch } from 'vue'
 import { storeToRefs } from 'pinia'
 import { useToast } from '@/composables/useToast'
 import { useConfirm } from '@/composables/useConfirm'
+import { useDialogA11y } from '@/composables/useDialogA11y'
 import { useCrawlerStore } from '../store'
 import type { SourceMeta, Task, TaskFreq } from '../api'
 
@@ -15,6 +16,13 @@ interface Props {
 }
 const props = defineProps<Props>()
 const emit = defineEmits<{ close: []; saved: [] }>()
+
+const dialogRef = ref<HTMLElement | null>(null)
+useDialogA11y({
+  isOpen: () => props.open,
+  container: dialogRef,
+  onClose: () => emit('close'),
+})
 
 const store = useCrawlerStore()
 const toast = useToast()
@@ -221,7 +229,14 @@ async function onDelete(): Promise<void> {
 
 <template>
   <div v-if="open" class="modal-overlay open" id="taskModal" @click.self="emit('close')">
-    <div class="modal modal-md" role="dialog" aria-modal="true">
+    <div
+      ref="dialogRef"
+      class="modal modal-md"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="taskModalTitle"
+      tabindex="-1"
+    >
       <div class="modal-header">
         <h3 id="taskModalTitle">{{ task ? '编辑任务' : '新建任务' }}</h3>
         <button class="modal-close" type="button" aria-label="关闭" @click="emit('close')">

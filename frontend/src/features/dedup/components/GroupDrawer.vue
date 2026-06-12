@@ -10,6 +10,7 @@ import { storeToRefs } from 'pinia'
 import Icon from '@/components/Icon.vue'
 import { useToast } from '@/composables/useToast'
 import { useConfirm } from '@/composables/useConfirm'
+import { useDialogA11y } from '@/composables/useDialogA11y'
 import { useDedupStore } from '../store'
 import type { GroupFile } from '../api'
 import { formatBytes, formatNumber } from '../utils'
@@ -18,6 +19,15 @@ const store = useDedupStore()
 const toast = useToast()
 const { confirm } = useConfirm()
 const { drawer } = storeToRefs(store)
+
+const drawerRef = ref<HTMLElement | null>(null)
+useDialogA11y({
+  isOpen: () => drawer.value.open,
+  container: drawerRef,
+  onClose: () => {
+    if (!busy.value) store.closeDrawer()
+  },
+})
 
 const detail = computed(() => drawer.value.detail)
 const files = computed<GroupFile[]>(() => (detail.value?.files ?? []) as GroupFile[])
@@ -204,12 +214,14 @@ async function onCleanRecommended(): Promise<void> {
     <div class="legacy-page legacy-page-dedup">
       <div class="dedup-drawer-backdrop" :class="{ open: drawer.open }" @click="onBackdropClick" />
       <aside
+        ref="drawerRef"
         id="groupDrawer"
         class="dedup-drawer"
         :class="{ open: drawer.open }"
         :aria-hidden="drawer.open ? 'false' : 'true'"
         role="dialog"
         aria-modal="true"
+        tabindex="-1"
       >
         <div class="dedup-drawer-header">
           <div class="dedup-drawer-title">

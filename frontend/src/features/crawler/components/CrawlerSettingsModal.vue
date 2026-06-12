@@ -7,6 +7,7 @@
 import { ref, watch } from 'vue'
 import { useCrawlerApi } from '../api'
 import { useToast } from '@/composables/useToast'
+import { useDialogA11y } from '@/composables/useDialogA11y'
 
 interface Props {
   open: boolean
@@ -16,6 +17,13 @@ const emit = defineEmits<{ (e: 'close'): void }>()
 
 const api = useCrawlerApi()
 const toast = useToast()
+
+const dialogRef = ref<HTMLElement | null>(null)
+useDialogA11y({
+  isOpen: () => props.open,
+  container: dialogRef,
+  onClose: () => emit('close'),
+})
 
 const target = ref<'115' | 'cd2'>('115')
 const savePath = ref('')
@@ -100,10 +108,12 @@ async function onSave(): Promise<void> {
 <template>
   <div v-if="open" class="modal-overlay open" id="settingsModal" @click.self="emit('close')">
     <div
+      ref="dialogRef"
       class="modal modal-md"
       role="dialog"
       aria-modal="true"
       aria-labelledby="crawlerSettingsTitle"
+      tabindex="-1"
     >
       <div class="modal-header">
         <h3 id="crawlerSettingsTitle">设置</h3>

@@ -4,14 +4,23 @@
 // 区块：modal-overlay.open > modal.modal-lg > modal-header/body/footer; body 用 .diff-list > .diff-group(.diff-group-head + .diff-row * N)
 // 按服务分组展示 dirtyKeys 的 before → after，敏感字段值被 mask。
 
-import { computed, onBeforeUnmount, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { storeToRefs } from 'pinia'
 import { useConfigStore } from '../store'
+import { useDialogA11y } from '@/composables/useDialogA11y'
 import { FIELD_REGISTRY } from '../fieldRegistry'
 import type { ServiceId } from '../api'
 
 const props = defineProps<{ open: boolean; saving?: boolean }>()
 const emit = defineEmits<{ close: []; confirm: [] }>()
+
+const dialogRef = ref<HTMLElement | null>(null)
+useDialogA11y({
+  isOpen: () => props.open,
+  container: dialogRef,
+  onClose: () => emit('close'),
+  lockScroll: false,
+})
 
 const store = useConfigStore()
 const { original, current, dirtyKeys } = storeToRefs(store)
@@ -102,7 +111,7 @@ onBeforeUnmount(() => {
         aria-labelledby="diffModalTitle"
         @click="onBackdrop"
       >
-        <div class="modal modal-lg">
+        <div ref="dialogRef" class="modal modal-lg" tabindex="-1">
           <div class="modal-header">
             <h3 id="diffModalTitle">未保存的变更</h3>
             <button class="modal-close" type="button" aria-label="关闭" @click="emit('close')">
