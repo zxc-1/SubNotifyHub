@@ -162,7 +162,6 @@ body.modal-open {
 @media (max-width: 768px), (prefers-reduced-transparency: reduce) {
   .legacy-page-config .topbar,
   .legacy-page-config .modal,
-  .legacy-page-config .toast,
   .legacy-page-config .cmd-panel,
   .legacy-page-config .modal-overlay,
   .legacy-page-config .svc-panel,
@@ -372,14 +371,7 @@ body.scrolled .topbar {
   max-width: 1480px;
   margin: 0 auto;
   padding: 22px 16px 80px;
-} /* ============ 页面切换淡入淡出（与 NSFW 一致） ============ */
-.legacy-page-config .is-entering {
-  animation: fadeIn 240ms var(--easing);
-}
-.legacy-page-config .is-leaving {
-  animation: fadeOut 220ms var(--easing) forwards;
-}
-@keyframes fadeIn {
+} @keyframes fadeIn {
   from {
     opacity: 0;
     transform: translateY(4px);
@@ -410,9 +402,7 @@ body.scrolled .topbar {
     box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 0%, transparent);
   }
 }
-.legacy-page-config .is-flash {
-  animation: fieldFlash 1.2s var(--easing);
-} /* ============ :focus-visible 全局焦点环（键盘导航可视，鼠标点击不出现） ============ */
+ /* ============ :focus-visible 全局焦点环（键盘导航可视，鼠标点击不出现） ============ */
 .legacy-page-config :focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
@@ -429,16 +419,13 @@ body.scrolled .topbar {
 .legacy-page-config .service-card:focus-visible,
 .legacy-page-config .segment-item:focus-visible,
 .legacy-page-config .cmd-item:focus-visible,
-.legacy-page-config .field-list-tag button:focus-visible,
 .legacy-page-config .field-secret-actions button:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 } /* 表单组件已有 box-shadow focus 环，避免双重环 */
 .legacy-page-config .form-input:focus-visible,
 .legacy-page-config .form-select:focus-visible,
-.legacy-page-config .form-textarea:focus-visible,
-.legacy-page-config .cmd-input-wrap input:focus-visible,
-.legacy-page-config .field-list-input:focus-visible {
+.legacy-page-config .cmd-input-wrap input:focus-visible{
   outline: none;
 } /* ============ prefers-reduced-motion 兑底 ============ */
 @media (prefers-reduced-motion: reduce) {
@@ -455,9 +442,6 @@ body.scrolled .topbar {
   .legacy-page-config .service-card[data-status='loading'] .svc-meta::before,
   .legacy-page-config .live-dot,
   .legacy-page-config .spin {
-    animation: none !important;
-  }
-  .legacy-page-config .is-flash {
     animation: none !important;
   }
 }
@@ -652,8 +636,7 @@ body.scrolled .topbar {
   color: var(--state-error);
 }
 .legacy-page-config .form-input,
-.legacy-page-config .form-select,
-.legacy-page-config .form-textarea {
+.legacy-page-config .form-select{
   width: 100%;
   height: 38px;
   padding: 0 12px;
@@ -665,24 +648,20 @@ body.scrolled .topbar {
   transition: all var(--motion-fast) var(--easing);
 }
 .legacy-page-config .form-input:hover,
-.legacy-page-config .form-select:hover,
-.legacy-page-config .form-textarea:hover {
+.legacy-page-config .form-select:hover{
   border-color: var(--border-strong);
 }
 .legacy-page-config .form-input:focus,
-.legacy-page-config .form-select:focus,
-.legacy-page-config .form-textarea:focus {
+.legacy-page-config .form-select:focus{
   outline: none;
   border-color: var(--accent);
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 15%, transparent);
 }
-.legacy-page-config .form-input::placeholder,
-.legacy-page-config .form-textarea::placeholder {
+.legacy-page-config .form-input::placeholder{
   color: var(--faint);
 }
 .legacy-page-config .form-input.input-error,
-.legacy-page-config .form-select.input-error,
-.legacy-page-config .form-textarea.input-error {
+.legacy-page-config .form-select.input-error{
   border-color: var(--state-error);
   box-shadow: 0 0 0 3px rgba(239, 68, 68, 0.18);
 }
@@ -1705,86 +1684,14 @@ body.scrolled .topbar {
   border-top: 1px solid var(--border);
   font-size: 11px;
   color: var(--faint);
-} /* ===== Toast Stack ===== */
-.legacy-page-config .toast-stack {
-  position: fixed;
-  bottom: max(24px, env(safe-area-inset-bottom));
-  right: max(24px, env(safe-area-inset-right));
-  z-index: var(--z-toast);
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  max-width: 380px;
-  pointer-events: none;
 }
-.legacy-page-config .toast {
-  display: flex;
-  align-items: flex-start;
-  gap: 10px;
-  padding: 12px 14px;
-  background: var(--glass-bg-strong);
-  backdrop-filter: blur(20px) saturate(1.4);
-  -webkit-backdrop-filter: blur(20px) saturate(1.4);
-  border: 1px solid var(--border-strong);
-  border-radius: 12px;
-  box-shadow: var(--shadow-md);
-  color: var(--text);
-  font-size: 13px;
-  pointer-events: auto;
-  animation: toastIn 200ms var(--easing);
-}
-.legacy-page-config .toast.success {
-  border-left: 3px solid var(--state-success);
-}
-.legacy-page-config .toast.error {
-  border-left: 3px solid var(--state-error);
-}
-.legacy-page-config .toast.info {
-  border-left: 3px solid var(--state-info);
-}
-.legacy-page-config .toast.warning {
-  border-left: 3px solid var(--state-warning);
-}
-.legacy-page-config .toast-icon {
-  width: 16px;
-  height: 16px;
-  flex-shrink: 0;
-  margin-top: 1px;
-  color: var(--muted);
-}
-.legacy-page-config .toast.success .toast-icon {
-  color: var(--state-success);
-}
-.legacy-page-config .toast.error .toast-icon {
-  color: var(--state-error);
-}
-.legacy-page-config .toast.info .toast-icon {
-  color: var(--state-info);
-}
-.legacy-page-config .toast.warning .toast-icon {
-  color: var(--state-warning);
-}
-.legacy-page-config .toast-msg {
-  flex: 1;
-  line-height: 1.4;
-  word-break: break-word;
-}
-.legacy-page-config .toast-action {
-  color: var(--accent);
-  font-weight: 600;
-  cursor: pointer;
-  flex-shrink: 0;
-}
-@keyframes toastIn {
-  from {
-    opacity: 0;
-    transform: translateX(20px);
-  }
-  to {
-    opacity: 1;
-    transform: translateX(0);
-  }
-} /* ===== Diff Modal 内部样式 ===== */
+
+
+
+
+
+
+ /* ===== Diff Modal 内部样式 ===== */
 .legacy-page-config .diff-list {
   display: flex;
   flex-direction: column;
@@ -1845,12 +1752,7 @@ body.scrolled .topbar {
   .legacy-page-config .diff-row > .diff-arrow {
     display: none;
   }
-  .legacy-page-config .toast-stack {
-    left: 12px;
-    right: 12px;
-    bottom: 12px;
-    max-width: none;
-  }
+
   .legacy-page-config .modal {
     max-height: calc(100dvh - 40px);
   }

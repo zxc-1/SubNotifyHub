@@ -252,23 +252,7 @@ body.scrolled .topbar {
 .legacy-page-hotlist .hl-tab-panel {
   transition: opacity var(--motion) var(--easing);
 }
-.legacy-page-hotlist .hl-tab-panel.is-leaving {
-  opacity: 0;
-  pointer-events: none;
-}
-.legacy-page-hotlist .hl-tab-panel.is-entering {
-  animation: pageEnter var(--motion) var(--easing);
-}
-@keyframes pageEnter {
-  from {
-    opacity: 0;
-    transform: translateY(4px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
-} /* ============ Empty state ============ */
+ /* ============ Empty state ============ */
 .legacy-page-hotlist .empty-state {
   text-align: center;
   padding: 80px 20px;
@@ -298,55 +282,7 @@ body.scrolled .topbar {
   outline: 2px solid var(--accent);
   outline-offset: 3px;
 }
-.legacy-page-hotlist .sr-only {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  padding: 0;
-  margin: -1px;
-  overflow: hidden;
-  clip: rect(0, 0, 0, 0);
-  white-space: nowrap;
-  border: 0;
-} /* ============ Skeleton ============ */
-.legacy-page-hotlist .is-skeleton {
-  pointer-events: none;
-  position: relative;
-}
-.legacy-page-hotlist .is-skeleton::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  border-radius: inherit;
-  background: linear-gradient(
-    110deg,
-    rgba(255, 255, 255, 0.04) 0%,
-    rgba(255, 255, 255, 0.1) 40%,
-    rgba(255, 255, 255, 0.04) 80%
-  );
-  background-size: 200% 100%;
-  animation: shimmer 1.6s linear infinite;
-  z-index: 1;
-}
-:root[data-theme='light'] .legacy-page-hotlist .is-skeleton::after {
-  background: linear-gradient(
-    110deg,
-    rgba(15, 23, 42, 0.04) 0%,
-    rgba(15, 23, 42, 0.08) 40%,
-    rgba(15, 23, 42, 0.04) 80%
-  );
-}
-.legacy-page-hotlist .is-skeleton > * {
-  opacity: 0.25;
-}
-@keyframes shimmer {
-  0% {
-    background-position: -100% 0;
-  }
-  100% {
-    background-position: 200% 0;
-  }
-} /* ============ reduced motion ============ */
+  /* ============ reduced motion ============ */
 @media (prefers-reduced-motion: reduce) {
   .legacy-page-hotlist *,
   .legacy-page-hotlist *::before,
@@ -358,9 +294,7 @@ body.scrolled .topbar {
   } /* 显式停止持续脉冲/闪烁动画，避免极短 duration 仍触发动画名 */
   .legacy-page-hotlist .live-indicator .live-dot,
   .legacy-page-hotlist .sync-pill .sync-dot.ok,
-  .legacy-page-hotlist .sync-pill .sync-dot.loading,
-  .legacy-page-hotlist .is-skeleton::after,
-  .legacy-page-hotlist .brand-context.is-flipping {
+  .legacy-page-hotlist .sync-pill .sync-dot.loading {
     animation: none !important;
   }
 } /* ============ Theme toggle ============ */
@@ -503,9 +437,7 @@ body.scrolled .topbar {
   font-size: 12px;
   gap: 4px;
 }
-.legacy-page-hotlist .btn-block {
-  width: 100%;
-} /* ============ 业务卡片小图标按钮 ============ */
+ /* ============ 业务卡片小图标按钮 ============ */
 .legacy-page-hotlist .btn-icon {
   width: 44px;
   height: 44px;
@@ -536,9 +468,6 @@ body.scrolled .topbar {
 .legacy-page-hotlist .btn-icon:disabled {
   opacity: 0.55;
   cursor: not-allowed;
-}
-.legacy-page-hotlist .btn-icon.is-spinning svg {
-  animation: hl-spin 0.9s linear infinite;
 }
 @keyframes hl-spin {
   to {
@@ -757,19 +686,16 @@ body.scrolled .topbar {
   flex-shrink: 0;
 }
 .legacy-page-hotlist .form-input.is-invalid,
-.legacy-page-hotlist .form-select.is-invalid,
-.legacy-page-hotlist .form-textarea.is-invalid {
+.legacy-page-hotlist .form-select.is-invalid{
   border-color: var(--state-error);
   background: rgba(239, 68, 68, 0.04);
 }
 .legacy-page-hotlist .form-input.is-invalid:focus,
-.legacy-page-hotlist .form-select.is-invalid:focus,
-.legacy-page-hotlist .form-textarea.is-invalid:focus {
+.legacy-page-hotlist .form-select.is-invalid:focus{
   box-shadow: 0 0 0 3px rgba(239, 68, 68, 0.15);
 }
 .legacy-page-hotlist .form-input,
-.legacy-page-hotlist .form-select,
-.legacy-page-hotlist .form-textarea {
+.legacy-page-hotlist .form-select{
   width: 100%;
   height: 38px;
   padding: 0 12px;
@@ -781,18 +707,15 @@ body.scrolled .topbar {
   font-family: inherit;
   transition: all var(--motion-fast) var(--easing);
 }
-.legacy-page-hotlist .form-input::placeholder,
-.legacy-page-hotlist .form-textarea::placeholder {
+.legacy-page-hotlist .form-input::placeholder{
   color: var(--faint);
 }
 .legacy-page-hotlist .form-input:hover,
-.legacy-page-hotlist .form-select:hover,
-.legacy-page-hotlist .form-textarea:hover {
+.legacy-page-hotlist .form-select:hover{
   border-color: var(--border-strong);
 }
 .legacy-page-hotlist .form-input:focus,
-.legacy-page-hotlist .form-select:focus,
-.legacy-page-hotlist .form-textarea:focus {
+.legacy-page-hotlist .form-select:focus{
   outline: none;
   border-color: var(--accent);
   background: rgba(255, 255, 255, 0.05);
@@ -802,8 +725,7 @@ body.scrolled .topbar {
   cursor: default;
 }
 :root[data-theme='light'] .legacy-page-hotlist .form-input,
-:root[data-theme='light'] .legacy-page-hotlist .form-select,
-:root[data-theme='light'] .legacy-page-hotlist .form-textarea {
+:root[data-theme='light'] .legacy-page-hotlist .form-select{
   background: #fff;
 }
 .legacy-page-hotlist .form-select {
@@ -1234,83 +1156,14 @@ body.scrolled .topbar {
   text-align: center;
   font-size: 13px;
   color: var(--faint);
-} /* ============ Toast stack ============ */
-.legacy-page-hotlist .toast-stack {
-  position: fixed;
-  top: 8px;
-  right: 8px;
-  z-index: var(--z-toast);
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  pointer-events: none;
-  max-width: calc(100vw - 16px);
 }
-.legacy-page-hotlist .toast {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 12px 16px;
-  background: var(--glass-bg-strong);
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-md);
-  box-shadow: var(--shadow-lg);
-  color: var(--text);
-  font-size: 13.5px;
-  pointer-events: auto;
-  animation: toastIn 180ms var(--easing);
-  max-width: 380px;
-}
-.legacy-page-hotlist .toast.success {
-  border-color: rgba(34, 197, 94, 0.4);
-}
-.legacy-page-hotlist .toast.success .toast-icon {
-  color: var(--state-success);
-}
-.legacy-page-hotlist .toast.error {
-  border-color: rgba(239, 68, 68, 0.4);
-}
-.legacy-page-hotlist .toast.error .toast-icon {
-  color: var(--state-error);
-}
-.legacy-page-hotlist .toast.info {
-  border-color: rgba(59, 130, 246, 0.4);
-}
-.legacy-page-hotlist .toast.info .toast-icon {
-  color: var(--state-info);
-}
-.legacy-page-hotlist .toast.warning {
-  border-color: rgba(245, 158, 11, 0.4);
-}
-.legacy-page-hotlist .toast.warning .toast-icon {
-  color: var(--state-warning);
-}
-.legacy-page-hotlist .toast .toast-icon {
-  width: 18px;
-  height: 18px;
-  flex-shrink: 0;
-}
-.legacy-page-hotlist .toast-msg {
-  flex: 1;
-}
-.legacy-page-hotlist .toast-action {
-  padding: 4px 10px;
-  border-radius: 6px;
-  background: rgba(255, 255, 255, 0.06);
-  font-size: 12px;
-  cursor: pointer;
-  color: var(--accent);
-}
-@keyframes toastIn {
-  from {
-    opacity: 0;
-    transform: translateX(20px);
-  }
-  to {
-    opacity: 1;
-    transform: translateX(0);
-  }
-}
+
+
+
+
+
+
+
 
 /* ===== hotlist/hero.css ===== */
 /* hero.css —— 订阅指挥中心 Hero 横条 + LIVE + 4 KPI + range-switch */
@@ -1436,11 +1289,7 @@ body.scrolled .topbar {
   border-color: var(--accent);
   box-shadow: var(--shadow-md);
 }
-.legacy-page-hotlist .sub-card.is-leaving {
-  opacity: 0;
-  transform: scale(0.94);
-  pointer-events: none;
-} /* —— 左侧 4px 状态条 —— */
+ /* —— 左侧 4px 状态条 —— */
 .legacy-page-hotlist .sub-card-status-bar {
   position: absolute;
   left: 0;
@@ -2021,17 +1870,7 @@ body.scrolled .topbar {
     width: 36px;
     min-width: 36px;
   }
-  .legacy-page-hotlist #btnAddSub .btn-label {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    padding: 0;
-    margin: -1px;
-    overflow: hidden;
-    clip: rect(0, 0, 0, 0);
-    white-space: nowrap;
-    border: 0;
-  } /* 间距收紧 */
+  /* 间距收紧 */
   .legacy-page-hotlist .topbar-inner {
     gap: 8px;
     padding: 10px 12px;
@@ -2107,11 +1946,6 @@ body.scrolled .topbar {
   .legacy-page-hotlist .cmd-overlay {
     padding-top: 96px;
   }
-  .legacy-page-hotlist .toast-stack {
-    top: 20px;
-    right: 20px;
-    max-width: 380px;
-  }
   .legacy-page-hotlist .hl-dirty-dock {
     right: 24px;
     bottom: 24px;
@@ -2159,10 +1993,6 @@ body.scrolled .topbar {
   .legacy-page-hotlist .cmd-panel {
     backdrop-filter: blur(20px);
     -webkit-backdrop-filter: blur(20px);
-  }
-  .legacy-page-hotlist .toast {
-    backdrop-filter: blur(12px);
-    -webkit-backdrop-filter: blur(12px);
   }
   .legacy-page-hotlist .hl-drawer {
     backdrop-filter: blur(16px);
@@ -2214,7 +2044,6 @@ body.scrolled .topbar {
   .legacy-page-hotlist .topbar,
   .legacy-page-hotlist .modal-overlay,
   .legacy-page-hotlist .cmd-panel,
-  .legacy-page-hotlist .toast,
   .legacy-page-hotlist .hl-drawer,
   .legacy-page-hotlist .hl-dirty-dock {
     backdrop-filter: none;

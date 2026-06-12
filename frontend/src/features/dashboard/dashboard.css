@@ -213,8 +213,7 @@ body.modal-open {
 .legacy-page-dashboard .card,
 .legacy-page-dashboard .hero-right-panel,
 .legacy-page-dashboard .modal-overlay,
-.legacy-page-dashboard .cmd-panel,
-.legacy-page-dashboard .toast {
+.legacy-page-dashboard .cmd-panel{
   position: relative;
   z-index: var(--z-card);
 }
@@ -311,10 +310,8 @@ body.modal-open {
   .legacy-page-dashboard .card,
   .legacy-page-dashboard .hero-right-panel,
   .legacy-page-dashboard .cmd-panel,
-  .legacy-page-dashboard .toast,
   .legacy-page-dashboard .cmd-bar,
-  .legacy-page-dashboard .sync-pill,
-  .legacy-page-dashboard .frame-theme-toggle {
+  .legacy-page-dashboard .sync-pill{
     backdrop-filter: none !important;
     -webkit-backdrop-filter: none !important;
   }
@@ -334,7 +331,6 @@ body.modal-open {
 /* buttons.css —— floating toolbar / icon-btn / sync pill */
 .legacy-page-dashboard .cmd-bar,
 .legacy-page-dashboard .sync-pill,
-.legacy-page-dashboard .frame-theme-toggle,
 .legacy-page-dashboard .icon-btn {
   transition:
     transform var(--motion-fast) var(--easing),
@@ -344,8 +340,7 @@ body.modal-open {
     color var(--motion-fast) var(--easing);
 }
 .legacy-page-dashboard .cmd-bar,
-.legacy-page-dashboard .sync-pill,
-.legacy-page-dashboard .frame-theme-toggle {
+.legacy-page-dashboard .sync-pill{
   border: 1px solid var(--floating-border);
   background: var(--floating-surface);
   color: var(--text);
@@ -365,17 +360,14 @@ body.modal-open {
 }
 .legacy-page-dashboard .cmd-bar:hover,
 .legacy-page-dashboard .sync-pill:hover,
-.legacy-page-dashboard .frame-theme-toggle:hover,
 .legacy-page-dashboard .icon-btn:hover {
   transform: translateY(-1px);
 }
 .legacy-page-dashboard .cmd-bar:hover,
-.legacy-page-dashboard .sync-pill:hover,
-.legacy-page-dashboard .frame-theme-toggle:hover {
+.legacy-page-dashboard .sync-pill:hover{
   border-color: var(--border-strong);
 }
 .legacy-page-dashboard .cmd-bar-icon,
-.legacy-page-dashboard .cmd-search-icon,
 .legacy-page-dashboard .kbd-hint {
   color: var(--text-faint);
 }
@@ -1012,60 +1004,13 @@ body.modal-open {
   color: #be123c;
 }
 
-/* ===== dashboard/modals.css ===== */
-/* modals.css —— toast / command palette */
-.legacy-page-dashboard .toast-stack {
-  position: fixed;
-  right: 20px;
-  bottom: 20px;
-  z-index: var(--z-toast);
-  display: grid;
-  gap: 10px;
-}
-.legacy-page-dashboard .toast {
-  display: inline-flex;
-  align-items: center;
-  gap: 10px;
-  min-width: 240px;
-  max-width: 360px;
-  padding: 12px 14px;
-  border-radius: 14px;
-  border: 1px solid var(--glass-border-strong);
-  background: rgba(10, 14, 24, 0.88);
-  color: #fff;
-  box-shadow: var(--shadow-md);
-  animation: toast-slide-in 0.28s var(--easing);
-}
-.legacy-page-dashboard .toast.success {
-  border-left: 3px solid var(--state-success);
-}
-.legacy-page-dashboard .toast.error {
-  border-left: 3px solid var(--state-error);
-}
-.legacy-page-dashboard .toast.warning {
-  border-left: 3px solid var(--state-warning);
-}
-.legacy-page-dashboard .toast.info {
-  border-left: 3px solid var(--state-info);
-}
-.legacy-page-dashboard .toast-icon {
-  width: 18px;
-  height: 18px;
-  flex: 0 0 auto;
-}
-.legacy-page-dashboard .toast-msg {
-  flex: 1;
-  min-width: 0;
-  font-size: 13px;
-}
-.legacy-page-dashboard .toast-action {
-  flex: 0 0 auto;
-  padding: 4px 8px;
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.08);
-  font-size: 12px;
-  cursor: pointer;
-}
+
+
+
+
+
+
+
 .legacy-page-dashboard .modal-overlay.cmd-overlay {
   position: fixed;
   inset: 0;
@@ -1102,7 +1047,6 @@ body.modal-open {
   padding: 8px;
 }
 .legacy-page-dashboard .cmd-empty,
-.legacy-page-dashboard .cmd-section-label,
 .legacy-page-dashboard .cmd-footer {
   padding: 10px 16px;
   font-size: 12px;
@@ -1130,8 +1074,7 @@ body.modal-open {
   gap: 12px;
   border-top: 1px solid var(--border);
 }
-.legacy-page-dashboard .cmd-footer kbd,
-.legacy-page-dashboard .cmd-shortcut kbd {
+.legacy-page-dashboard .cmd-footer kbd{
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -1143,10 +1086,7 @@ body.modal-open {
   border: 1px solid var(--border);
   font-size: 11px;
 }
-:root[data-theme='light'] .legacy-page-dashboard .toast {
-  background: rgba(255, 255, 255, 0.94);
-  color: var(--text-strong);
-}
+
 @keyframes toast-slide-in {
   from {
     opacity: 0;
@@ -1253,16 +1193,8 @@ body.modal-open {
   .legacy-page-dashboard .poster-grid {
     grid-template-columns: 1fr;
   }
-  .legacy-page-dashboard .toast-stack {
-    left: 12px;
-    right: 12px;
-    bottom: 12px;
-  }
-  .legacy-page-dashboard .toast {
-    min-width: 0;
-    width: 100%;
-    max-width: none;
-  }
+
+
 }
 @media (prefers-reduced-motion: reduce) {
   .legacy-page-dashboard *,
