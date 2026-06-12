@@ -19,13 +19,7 @@
 :root {
   /* ============ 1. Primitive ============ */
 
-  /* 品牌色 —— 橙黄渐变（NSFW Hub 主色，保留） */
-  --accent: #ff6b35;
-  --accent-2: #ffba08;
-  --accent2: var(--accent-2); /* 向后兼容 */
-  --accent-glow: rgba(255, 107, 53, 0.4);
-  --accent-soft: rgba(255, 107, 53, 0.12);
-  --accent-ring: rgba(255, 107, 53, 0.32);
+  /* 品牌强调色统一由 design/tokens.css 定义（单一来源），运行时经 applyAccentVars 注入 --accent / --accent-2 / --accent-glow / --accent-soft / --accent-ring；此处不再重复声明，避免覆盖设计系统 */
 
   /* ============ 2. Semantic（dark 默认） ============ */
 
@@ -163,9 +157,6 @@
   --shadow-lg: 0 12px 28px rgba(15, 23, 42, 0.1), 0 24px 60px rgba(15, 23, 42, 0.12);
   --shadow-topbar: 0 2px 10px rgba(15, 23, 42, 0.06);
   --shadow-topbar-scrolled: 0 6px 20px rgba(15, 23, 42, 0.1);
-
-  --accent-soft: rgba(255, 107, 53, 0.1);
-  --accent-ring: rgba(255, 107, 53, 0.28);
 }
 /* base.css —— reset / body 暗底渐光 / 全局 a11y / reduce-motion 兑底
  * 视觉对齐：static/admin_config/src/styles/base.css
@@ -184,8 +175,8 @@ html {
 
 body {
   background:
-    radial-gradient(1200px 600px at 80% -10%, rgba(255, 107, 53, 0.08), transparent 60%),
-    radial-gradient(900px 500px at -10% 110%, rgba(255, 186, 8, 0.06), transparent 55%), var(--bg);
+    radial-gradient(1200px 600px at 80% -10%, color-mix(in srgb, var(--accent) 8%, transparent), transparent 60%),
+    radial-gradient(900px 500px at -10% 110%, color-mix(in srgb, var(--accent-2) 6%, transparent), transparent 55%), var(--bg);
   color: var(--text);
   font-family: 'Outfit', 'SF Pro Display', 'PingFang SC', 'Microsoft YaHei', sans-serif;
   font-variant-numeric: tabular-nums;
@@ -1319,7 +1310,7 @@ body.mobile-nav-open .topbar,
   left: 0;
   right: 0;
   height: 60%;
-  background: linear-gradient(180deg, rgba(255, 107, 53, 0.15) 0%, transparent 100%);
+  background: linear-gradient(180deg, color-mix(in srgb, var(--accent) 15%, transparent) 0%, transparent 100%);
   opacity: 0;
   transition: opacity 0.3s;
   border-radius: 12px 12px 0 0;
@@ -1348,7 +1339,7 @@ body.mobile-nav-open .topbar,
 .form-select:focus {
   outline: none;
   border-color: var(--accent);
-  box-shadow: 0 0 0 3px rgba(255, 107, 53, 0.15);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 15%, transparent);
 }
 
 /* 导航链接下划线动画 */

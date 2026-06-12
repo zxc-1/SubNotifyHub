@@ -1,10 +1,7 @@
 /* ===== dashboard/tokens.css ===== */
 /* tokens.css —— Dashboard Home 设计令牌 + light theme 覆盖 */
 .legacy-page-dashboard {
-  --accent: #e85d04;
-  --accent2: #ffba08;
-  --accent-glow: rgba(232, 93, 4, 0.24);
-
+  /* accent 不再固定：继承 root 运行时注入（design/tokens.css 单一来源），跟随全站强调色 15s 轮换 */
   --bg: #0d0e12;
   --surface-1: #101014;
   --surface-2: #16171d;

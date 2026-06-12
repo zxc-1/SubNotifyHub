@@ -440,8 +440,8 @@
 .legacy-page-dedup .chip.accent,
 .legacy-page-crawler .chip.accent {
   color: var(--accent);
-  border-color: rgba(255, 107, 53, 0.3);
-  background: rgba(255, 107, 53, 0.08);
+  border-color: color-mix(in srgb, var(--accent) 30%, transparent);
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
 }
 
 /* ============ Tab Segmented ============ */
@@ -525,10 +525,10 @@
 .legacy-page-config .tab-seg-btn[aria-selected='true'],
 .legacy-page-dedup .tab-seg-btn[aria-selected='true'],
 .legacy-page-crawler .tab-seg-btn[aria-selected='true'] {
-  background: linear-gradient(135deg, rgba(255, 107, 53, 0.18), rgba(255, 186, 8, 0.1));
+  background: linear-gradient(135deg, color-mix(in srgb, var(--accent) 18%, transparent), color-mix(in srgb, var(--accent-2) 10%, transparent));
   color: var(--text);
   font-weight: 600;
-  box-shadow: inset 0 0 0 1px rgba(255, 107, 53, 0.32);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 32%, transparent);
 }
 .legacy-page .tab-seg-btn[aria-selected='true'] svg,
 .legacy-page-dashboard .tab-seg-btn[aria-selected='true'] svg,

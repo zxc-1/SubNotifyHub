@@ -15,10 +15,7 @@
 }
 .legacy-page-dedup {
   /* z-index 阶梯 */ /* —— admin_dedup 私有 token —— */ /* hero 标题渐变 (dark): 从亮白到次级亮灰, 暗底视觉对比强 */
-  --accent: #ff6b35;
-  --accent2: #ffba08;
-  --accent-2: #ffba08;
-  --accent-glow: rgba(255, 107, 53, 0.4);
+  /* accent 不再固定：继承 root 运行时注入（design/tokens.css 单一来源），跟随全站强调色轮换 */
 
   --bg: #0d0e12;
   --surface-1: #101014;
@@ -100,8 +97,8 @@
 }
 :root[data-theme='light'] body {
   background:
-    radial-gradient(1200px 600px at 80% -10%, rgba(255, 107, 53, 0.05), transparent 60%),
-    radial-gradient(900px 500px at -10% 110%, rgba(255, 186, 8, 0.04), transparent 55%), var(--bg);
+    radial-gradient(1200px 600px at 80% -10%, color-mix(in srgb, var(--accent) 5%, transparent), transparent 60%),
+    radial-gradient(900px 500px at -10% 110%, color-mix(in srgb, var(--accent-2) 4%, transparent), transparent 55%), var(--bg);
 }
 :root[data-theme='light'] .legacy-page-dedup .topbar {
   background: rgba(255, 255, 255, 0.78);
@@ -887,8 +884,8 @@ body.scrolled .topbar {
 }
 .legacy-page-dedup .chip.accent {
   color: var(--accent);
-  border-color: rgba(255, 107, 53, 0.3);
-  background: rgba(255, 107, 53, 0.08);
+  border-color: color-mix(in srgb, var(--accent) 30%, transparent);
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
 } /* ============ Filter chip (popover) ============ */
 .legacy-page-dedup .filter-chip {
   position: relative;
@@ -912,8 +909,8 @@ body.scrolled .topbar {
 }
 .legacy-page-dedup .filter-chip.has-value .chip-btn {
   color: var(--accent);
-  border-color: rgba(255, 107, 53, 0.4);
-  background: rgba(255, 107, 53, 0.08);
+  border-color: color-mix(in srgb, var(--accent) 40%, transparent);
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
 }
 .legacy-page-dedup .filter-chip.open {
   z-index: var(--z-popover);
@@ -956,7 +953,7 @@ body.scrolled .topbar {
   color: var(--text);
 }
 .legacy-page-dedup .popover-item.active {
-  background: rgba(255, 107, 53, 0.12);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
   color: var(--accent);
 }
 :root[data-theme='light'] .legacy-page-dedup .popover-item:hover {
@@ -1127,12 +1124,12 @@ body.scrolled .topbar {
 }
 .legacy-page-dedup .cmd-item:hover,
 .legacy-page-dedup .cmd-item.active {
-  background: rgba(255, 107, 53, 0.1);
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
   color: var(--text);
 }
 :root[data-theme='light'] .legacy-page-dedup .cmd-item:hover,
 :root[data-theme='light'] .legacy-page-dedup .cmd-item.active {
-  background: rgba(255, 107, 53, 0.12);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
 }
 .legacy-page-dedup .cmd-item svg {
   width: 16px;
@@ -1327,7 +1324,7 @@ body.scrolled .topbar {
   transition: all var(--motion-fast) var(--easing);
 }
 .legacy-page-dedup .hero-cta-target-row:hover {
-  background: rgba(255, 107, 53, 0.1);
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
   color: var(--text);
 }
 @media (max-width: 1024px) {
@@ -1388,10 +1385,10 @@ body.scrolled .topbar {
   background: rgba(15, 23, 42, 0.04);
 }
 .legacy-page-dedup .tab-seg-btn[aria-selected='true'] {
-  background: linear-gradient(135deg, rgba(255, 107, 53, 0.18), rgba(255, 186, 8, 0.1));
+  background: linear-gradient(135deg, color-mix(in srgb, var(--accent) 18%, transparent), color-mix(in srgb, var(--accent-2) 10%, transparent));
   color: var(--text);
   font-weight: 600;
-  box-shadow: inset 0 0 0 1px rgba(255, 107, 53, 0.32);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 32%, transparent);
 }
 .legacy-page-dedup .tab-seg-btn[aria-selected='true'] svg {
   color: var(--accent);
@@ -1399,7 +1396,7 @@ body.scrolled .topbar {
 .legacy-page-dedup .tab-seg-btn .badge {
   margin-left: 4px;
   padding: 1px 6px;
-  background: rgba(255, 107, 53, 0.18);
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
   color: var(--accent);
   border-radius: 10px;
   font-size: 11px;
@@ -1472,7 +1469,7 @@ body.scrolled .topbar {
   flex-direction: column;
 }
 .legacy-page-dedup .dedup-group-card:hover {
-  border-color: rgba(255, 107, 53, 0.4);
+  border-color: color-mix(in srgb, var(--accent) 40%, transparent);
   transform: translateY(-2px);
   box-shadow: 0 14px 30px rgba(0, 0, 0, 0.3);
 }
@@ -1483,7 +1480,7 @@ body.scrolled .topbar {
   position: relative;
   aspect-ratio: 2 / 3;
   background:
-    linear-gradient(135deg, rgba(255, 107, 53, 0.08), rgba(255, 186, 8, 0.04)), var(--surface-2);
+    linear-gradient(135deg, color-mix(in srgb, var(--accent) 8%, transparent), color-mix(in srgb, var(--accent-2) 4%, transparent)), var(--surface-2);
   overflow: hidden;
   display: flex;
   align-items: center;
@@ -1626,7 +1623,7 @@ body.scrolled .topbar {
   font-size: 13px;
 }
 .legacy-page-dedup .dedup-file-row.recommended {
-  border-color: rgba(255, 107, 53, 0.5);
+  border-color: color-mix(in srgb, var(--accent) 50%, transparent);
   box-shadow: inset 0 2px 0 0 var(--accent);
 }
 .legacy-page-dedup .dedup-file-row .file-name {
@@ -1970,7 +1967,7 @@ body.scrolled .topbar {
   box-shadow: var(--shadow-sm);
 }
 .legacy-page-dedup .template-card.is-active {
-  border-color: rgba(255, 107, 53, 0.5);
+  border-color: color-mix(in srgb, var(--accent) 50%, transparent);
   box-shadow:
     inset 0 2px 0 0 var(--accent),
     var(--shadow-sm);

@@ -11,11 +11,7 @@
   box-sizing: border-box;
 }
 .legacy-page-crawler {
-  /* —— accent 双向别名（同时支持 --accent2 和 --accent-2） */ /* —— 统一 z-index 阶梯（避免 popover 串入 topbar / toast 被压在 cmd-palette 下） */
-  --accent: #ff6b35;
-  --accent2: #ffba08;
-  --accent-glow: rgba(255, 107, 53, 0.4);
-
+  /* —— accent 不再在此固定：继承 root 的运行时注入值（design/tokens.css 单一来源），使爬虫页跟随全站强调色轮换 */ /* —— 统一 z-index 阶梯（避免 popover 串入 topbar / toast 被压在 cmd-palette 下） */
   --bg: #0d0e12;
   --surface-1: #101014;
   --surface-2: #16171d;
@@ -51,8 +47,6 @@
   --motion-base: 220ms;
   --easing: cubic-bezier(0.2, 0, 0, 1);
 
-  --accent-2: #ffba08;
-
   --z-base: 1;
   --z-card: 10;
   --z-filter-bar: 50;
@@ -81,8 +75,8 @@
 }
 :root[data-theme='light'] body {
   background:
-    radial-gradient(1200px 600px at 80% -10%, rgba(255, 107, 53, 0.05), transparent 60%),
-    radial-gradient(900px 500px at -10% 110%, rgba(255, 186, 8, 0.04), transparent 55%), var(--bg);
+    radial-gradient(1200px 600px at 80% -10%, color-mix(in srgb, var(--accent) 5%, transparent), transparent 60%),
+    radial-gradient(900px 500px at -10% 110%, color-mix(in srgb, var(--accent-2) 4%, transparent), transparent 55%), var(--bg);
 }
 :root[data-theme='light'] .legacy-page-crawler .topbar {
   background: rgba(255, 255, 255, 0.78);
@@ -794,7 +788,7 @@ body.header-compact .page-meta-row {
   transition: all var(--motion-fast) var(--easing);
 }
 .legacy-page-crawler .filter-chip:hover {
-  border-color: rgba(255, 107, 53, 0.4);
+  border-color: color-mix(in srgb, var(--accent) 40%, transparent);
 }
 .legacy-page-crawler .filter-chip.has-value {
   border-color: var(--accent);
@@ -842,7 +836,7 @@ body.header-compact .page-meta-row {
   outline: none;
 }
 .legacy-page-crawler .popover-item.active {
-  background: rgba(255, 107, 53, 0.18);
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
   color: var(--accent);
 } /* ============ Pager ============ */
 .legacy-page-crawler .pager {
@@ -1018,7 +1012,7 @@ body.header-compact .page-meta-row {
   color: var(--text);
 }
 .legacy-page-crawler .chip-check input:checked + span {
-  background: rgba(255, 107, 53, 0.18);
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
   border-color: var(--accent);
   color: var(--accent);
 } /* Radio group */
@@ -1049,7 +1043,7 @@ body.header-compact .page-meta-row {
   color: var(--text);
 }
 .legacy-page-crawler .radio-option input:checked + span {
-  background: linear-gradient(135deg, rgba(255, 107, 53, 0.16), rgba(255, 186, 8, 0.1));
+  background: linear-gradient(135deg, color-mix(in srgb, var(--accent) 16%, transparent), color-mix(in srgb, var(--accent-2) 10%, transparent));
   border-color: var(--accent);
   color: #fff;
 } /* Keyword input */
@@ -1071,8 +1065,8 @@ body.header-compact .page-meta-row {
   align-items: center;
   gap: 6px;
   padding: 4px 10px;
-  background: rgba(255, 186, 8, 0.12);
-  border: 1px solid rgba(255, 186, 8, 0.3);
+  background: color-mix(in srgb, var(--accent-2) 12%, transparent);
+  border: 1px solid color-mix(in srgb, var(--accent-2) 30%, transparent);
   border-radius: var(--radius-pill);
   font-size: 12px;
   color: #f5c542;
@@ -1215,7 +1209,7 @@ body.header-compact .page-meta-row {
   opacity: 0.9;
 }
 .legacy-page-crawler .poster-badge.new {
-  background: rgba(255, 107, 53, 0.85);
+  background: color-mix(in srgb, var(--accent) 85%, transparent);
   color: #fff;
 }
 .legacy-page-crawler .poster-badge.delivered {
@@ -1366,7 +1360,7 @@ body.header-compact .page-meta-row {
   margin-bottom: 18px;
   padding: 16px 22px;
   background:
-    linear-gradient(135deg, rgba(255, 107, 53, 0.05), rgba(255, 186, 8, 0.03)), var(--glass-bg);
+    linear-gradient(135deg, color-mix(in srgb, var(--accent) 5%, transparent), color-mix(in srgb, var(--accent-2) 3%, transparent)), var(--glass-bg);
   backdrop-filter: blur(12px);
   -webkit-backdrop-filter: blur(12px);
   border: 1px solid var(--border-strong);
@@ -1377,8 +1371,8 @@ body.header-compact .page-meta-row {
   position: absolute;
   inset: 0;
   background:
-    radial-gradient(800px 240px at 0% 50%, rgba(255, 107, 53, 0.1), transparent 60%),
-    radial-gradient(600px 200px at 100% 50%, rgba(255, 186, 8, 0.06), transparent 55%);
+    radial-gradient(800px 240px at 0% 50%, color-mix(in srgb, var(--accent) 10%, transparent), transparent 60%),
+    radial-gradient(600px 200px at 100% 50%, color-mix(in srgb, var(--accent-2) 6%, transparent), transparent 55%);
   pointer-events: none;
 }
 .legacy-page-crawler .hero-status-content {
@@ -1505,8 +1499,8 @@ body.header-compact .page-meta-row {
   align-items: center;
   gap: 10px 12px;
   padding: 10px 14px;
-  background: rgba(255, 107, 53, 0.06);
-  border: 1px solid rgba(255, 107, 53, 0.22);
+  background: color-mix(in srgb, var(--accent) 6%, transparent);
+  border: 1px solid color-mix(in srgb, var(--accent) 22%, transparent);
   border-radius: var(--radius-md);
 }
 .legacy-page-crawler .nr-label {
@@ -1550,7 +1544,7 @@ body.header-compact .page-meta-row {
   inset: 0 auto 0 0;
   border-radius: 2px;
   background: linear-gradient(90deg, var(--accent), var(--accent2));
-  box-shadow: 0 0 8px rgba(255, 107, 53, 0.4);
+  box-shadow: 0 0 8px color-mix(in srgb, var(--accent) 40%, transparent);
   transition: width 800ms cubic-bezier(0.4, 0, 0.2, 1);
 } /* 节奏轴 */
 .legacy-page-crawler .rhythm-axis {
@@ -1595,7 +1589,7 @@ body.header-compact .page-meta-row {
 }
 .legacy-page-crawler .rhythm-bar.now {
   background: linear-gradient(180deg, var(--accent), var(--accent2));
-  box-shadow: 0 0 6px rgba(255, 107, 53, 0.6);
+  box-shadow: 0 0 6px color-mix(in srgb, var(--accent) 60%, transparent);
   animation: rhythmNow 1.4s ease-in-out infinite;
 }
 @keyframes rhythmNow {
@@ -1897,8 +1891,8 @@ body.header-compact .page-meta-row {
   align-items: center;
   gap: 10px;
   padding: 10px 18px;
-  background: rgba(255, 107, 53, 0.1);
-  border-bottom: 1px solid rgba(255, 107, 53, 0.3);
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+  border-bottom: 1px solid color-mix(in srgb, var(--accent) 30%, transparent);
   animation: bulkSlideIn 220ms var(--easing);
 } /* 显式还原 hidden 属性的隐藏行为（class 选择器优先级高于 UA [hidden]） */
 .legacy-page-crawler .bulk-action-bar[hidden] {
@@ -1990,10 +1984,10 @@ body.header-compact .page-meta-row {
   background: rgba(15, 23, 42, 0.025);
 }
 .legacy-page-crawler .tasks-row.is-selected {
-  background: rgba(255, 107, 53, 0.08);
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
 }
 .legacy-page-crawler .tasks-row.is-selected:hover {
-  background: rgba(255, 107, 53, 0.12);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
 }
 .legacy-page-crawler .tasks-row.is-focused {
   outline: 2px solid var(--accent);
@@ -2198,7 +2192,7 @@ body.header-compact .page-meta-row {
 }
 .legacy-page-crawler .row-action.run:hover {
   color: var(--accent);
-  border-color: rgba(255, 107, 53, 0.4);
+  border-color: color-mix(in srgb, var(--accent) 40%, transparent);
 }
 .legacy-page-crawler .row-action.delete:hover {
   color: var(--state-error);
@@ -2216,17 +2210,17 @@ body.header-compact .page-meta-row {
   transform: translateX(14px);
 } /* 高亮（从命令面板/外部跳来） */
 .legacy-page-crawler .tasks-row.flash {
-  background: rgba(255, 107, 53, 0.18) !important;
+  background: color-mix(in srgb, var(--accent) 18%, transparent) !important;
   animation: rowFlash 1.2s var(--easing);
 }
 @keyframes rowFlash {
   0%,
   100% {
-    background: rgba(255, 107, 53, 0.18);
+    background: color-mix(in srgb, var(--accent) 18%, transparent);
   }
   30%,
   60% {
-    background: rgba(255, 107, 53, 0.32);
+    background: color-mix(in srgb, var(--accent) 32%, transparent);
   }
 } /* 响应式：窄屏隐藏次要列 */
 @media (max-width: 1280px) {
@@ -2368,7 +2362,7 @@ body.header-compact .page-meta-row {
 } /* legend pattern：与 stack-seg 的非颜色冗余对齐 */
 .legacy-page-crawler .chart-legend .lg-item[data-key='t66y'] .dot {
   background:
-    repeating-linear-gradient(135deg, rgba(0, 0, 0, 0.25) 0 1.5px, transparent 1.5px 3px), #ffba08 !important;
+    repeating-linear-gradient(135deg, rgba(0, 0, 0, 0.25) 0 1.5px, transparent 1.5px 3px), var(--accent-2) !important;
 }
 .legacy-page-crawler .chart-legend .lg-item[data-key='x1080x'] .dot {
   background:
@@ -2429,14 +2423,14 @@ body.header-compact .page-meta-row {
   border-radius: 7px;
   background: linear-gradient(90deg, var(--accent), var(--accent2));
   transition: width 360ms var(--easing);
-  box-shadow: 0 0 12px rgba(255, 107, 53, 0.3);
+  box-shadow: 0 0 12px color-mix(in srgb, var(--accent) 30%, transparent);
 }
 .legacy-page-crawler .sb-row.dim .sb-fill {
   background: rgba(255, 255, 255, 0.18);
   box-shadow: none;
 }
 .legacy-page-crawler .sb-row.top1 .sb-fill {
-  background: linear-gradient(90deg, #ff6b35, #ffba08);
+  background: linear-gradient(90deg, var(--accent), var(--accent-2));
 }
 .legacy-page-crawler .sb-val {
   text-align: right;
@@ -2457,7 +2451,7 @@ body.header-compact .page-meta-row {
   }
   20%,
   60% {
-    background: rgba(255, 107, 53, 0.25);
+    background: color-mix(in srgb, var(--accent) 25%, transparent);
   }
 } /* Fail table */ /* —— KPI progress ring（第 4 卡专用，替代空 sparkline） */ /* —— KPI 数字入场（透明 → 1） */
 @keyframes kpiPop {

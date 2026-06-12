@@ -14,11 +14,7 @@
 }
 .legacy-page-hotlist {
   /* z-index 阶梯 */ /* hero 标题渐变 (dark) */ /* —— admin_hotlist 私有 token —— */
-  --accent: #ff6b35;
-  --accent2: #ffba08;
-  --accent-2: #ffba08;
-  --accent-glow: rgba(255, 107, 53, 0.4);
-
+  /* accent 不再固定：继承 root 运行时注入（design/tokens.css 单一来源），跟随全站强调色轮换 */
   --bg: #0d0e12;
   --surface-1: #101014;
   --surface-2: #16171d;
@@ -102,8 +98,8 @@
 }
 :root[data-theme='light'] body {
   background:
-    radial-gradient(1200px 600px at 80% -10%, rgba(255, 107, 53, 0.05), transparent 60%),
-    radial-gradient(900px 500px at -10% 110%, rgba(255, 186, 8, 0.04), transparent 55%), var(--bg);
+    radial-gradient(1200px 600px at 80% -10%, color-mix(in srgb, var(--accent) 5%, transparent), transparent 60%),
+    radial-gradient(900px 500px at -10% 110%, color-mix(in srgb, var(--accent-2) 4%, transparent), transparent 55%), var(--bg);
 }
 :root[data-theme='light'] .legacy-page-hotlist .topbar {
   background: rgba(255, 255, 255, 0.98);
@@ -529,8 +525,8 @@ body.scrolled .topbar {
 }
 .legacy-page-hotlist .btn-icon:hover {
   color: var(--accent);
-  background: rgba(255, 107, 53, 0.1);
-  border-color: rgba(255, 107, 53, 0.32);
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 32%, transparent);
 }
 .legacy-page-hotlist .btn-icon.danger:hover {
   color: var(--state-error);
@@ -846,7 +842,7 @@ body.scrolled .topbar {
 }
 .legacy-page-hotlist .radio-option:has(input:checked) {
   border-color: var(--accent);
-  background: rgba(255, 107, 53, 0.08);
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
   color: var(--accent);
 }
 :root[data-theme='light'] .legacy-page-hotlist .radio-option {
@@ -874,8 +870,8 @@ body.scrolled .topbar {
 }
 .legacy-page-hotlist .tag-option.selected {
   color: var(--accent);
-  background: rgba(255, 107, 53, 0.1);
-  border-color: rgba(255, 107, 53, 0.4);
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 40%, transparent);
 } /* ============ Chip 通用 ============ */
 .legacy-page-hotlist .chip {
   display: inline-flex;
@@ -911,8 +907,8 @@ body.scrolled .topbar {
 }
 .legacy-page-hotlist .chip.accent {
   color: var(--accent);
-  border-color: rgba(255, 107, 53, 0.3);
-  background: rgba(255, 107, 53, 0.08);
+  border-color: color-mix(in srgb, var(--accent) 30%, transparent);
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
 }
 
 /* ===== hotlist/filterBar.css ===== */
@@ -980,8 +976,8 @@ body.scrolled .topbar {
 }
 .legacy-page-hotlist .filter-chip.has-value {
   color: var(--accent);
-  border-color: rgba(255, 107, 53, 0.4);
-  background: rgba(255, 107, 53, 0.08);
+  border-color: color-mix(in srgb, var(--accent) 40%, transparent);
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
 }
 .legacy-page-hotlist .filter-chip.open {
   z-index: var(--z-filter-chip-open);
@@ -1041,7 +1037,7 @@ body.scrolled .topbar {
   color: var(--text);
 }
 .legacy-page-hotlist .popover-item.active {
-  background: rgba(255, 107, 53, 0.12);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
   color: var(--accent);
 }
 :root[data-theme='light'] .legacy-page-hotlist .popover-item:hover {
@@ -1212,12 +1208,12 @@ body.scrolled .topbar {
 }
 .legacy-page-hotlist .cmd-item:hover,
 .legacy-page-hotlist .cmd-item.active {
-  background: rgba(255, 107, 53, 0.1);
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
   color: var(--text);
 }
 :root[data-theme='light'] .legacy-page-hotlist .cmd-item:hover,
 :root[data-theme='light'] .legacy-page-hotlist .cmd-item.active {
-  background: rgba(255, 107, 53, 0.12);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
 }
 .legacy-page-hotlist .cmd-item svg {
   width: 16px;
@@ -1400,10 +1396,10 @@ body.scrolled .topbar {
   background: rgba(15, 23, 42, 0.04);
 }
 .legacy-page-hotlist .tab-seg-btn[aria-selected='true'] {
-  background: linear-gradient(135deg, rgba(255, 107, 53, 0.18), rgba(255, 186, 8, 0.1));
+  background: linear-gradient(135deg, color-mix(in srgb, var(--accent) 18%, transparent), color-mix(in srgb, var(--accent-2) 10%, transparent));
   color: var(--text);
   font-weight: 600;
-  box-shadow: inset 0 0 0 1px rgba(255, 107, 53, 0.32);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 32%, transparent);
 }
 .legacy-page-hotlist .tab-seg-btn[aria-selected='true'] svg {
   color: var(--accent);
@@ -1419,7 +1415,7 @@ body.scrolled .topbar {
 .legacy-page-hotlist .sub-card {
   position: relative;
   background:
-    linear-gradient(135deg, rgba(255, 107, 53, 0.04), rgba(255, 186, 8, 0.02)), var(--surface-1);
+    linear-gradient(135deg, color-mix(in srgb, var(--accent) 4%, transparent), color-mix(in srgb, var(--accent-2) 2%, transparent)), var(--surface-1);
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-sm);
@@ -1521,7 +1517,7 @@ body.scrolled .topbar {
   flex: 1;
   aspect-ratio: 2/3;
   border-radius: var(--radius-sm);
-  background: linear-gradient(135deg, rgba(255, 107, 53, 0.08), rgba(255, 186, 8, 0.04));
+  background: linear-gradient(135deg, color-mix(in srgb, var(--accent) 8%, transparent), color-mix(in srgb, var(--accent-2) 4%, transparent));
   overflow: hidden;
   position: relative;
 }
@@ -1536,7 +1532,7 @@ body.scrolled .topbar {
   transform: scale(1.04);
 }
 .legacy-page-hotlist .sub-card-poster.is-empty {
-  background: linear-gradient(135deg, rgba(255, 107, 53, 0.05), rgba(255, 186, 8, 0.03));
+  background: linear-gradient(135deg, color-mix(in srgb, var(--accent) 5%, transparent), color-mix(in srgb, var(--accent-2) 3%, transparent));
 }
 .legacy-page-hotlist .sub-card-poster.is-empty::after {
   content: '—';
@@ -1567,8 +1563,8 @@ body.scrolled .topbar {
 .legacy-page-hotlist .rule-chip {
   padding: 2px 9px;
   border-radius: var(--radius-pill);
-  background: rgba(255, 107, 53, 0.08);
-  border: 1px solid rgba(255, 107, 53, 0.28);
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+  border: 1px solid color-mix(in srgb, var(--accent) 28%, transparent);
   color: var(--accent);
   font-size: 11px;
   line-height: 1.5;
@@ -1646,9 +1642,9 @@ body.scrolled .topbar {
   box-shadow: var(--shadow-md);
 }
 .legacy-page-hotlist .builtin-card.subscribed {
-  border-color: rgba(255, 107, 53, 0.35);
+  border-color: color-mix(in srgb, var(--accent) 35%, transparent);
   background:
-    linear-gradient(135deg, rgba(255, 107, 53, 0.04), rgba(255, 186, 8, 0.02)), var(--surface-1);
+    linear-gradient(135deg, color-mix(in srgb, var(--accent) 4%, transparent), color-mix(in srgb, var(--accent-2) 2%, transparent)), var(--surface-1);
 }
 .legacy-page-hotlist .builtin-card-header {
   display: flex;
@@ -1659,7 +1655,7 @@ body.scrolled .topbar {
   width: 36px;
   height: 36px;
   border-radius: var(--radius-sm);
-  background: linear-gradient(135deg, rgba(255, 107, 53, 0.14), rgba(255, 186, 8, 0.08));
+  background: linear-gradient(135deg, color-mix(in srgb, var(--accent) 14%, transparent), color-mix(in srgb, var(--accent-2) 8%, transparent));
   display: flex;
   align-items: center;
   justify-content: center;
@@ -1705,8 +1701,8 @@ body.scrolled .topbar {
   color: var(--muted);
 }
 .legacy-page-hotlist .builtin-badge.subscribed {
-  background: rgba(255, 107, 53, 0.12);
-  border: 1px solid rgba(255, 107, 53, 0.32);
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  border: 1px solid color-mix(in srgb, var(--accent) 32%, transparent);
   color: var(--accent);
 }
 .legacy-page-hotlist .builtin-actions {
@@ -1756,10 +1752,10 @@ body.scrolled .topbar {
   background: rgba(255, 255, 255, 0.04);
 }
 .legacy-page-hotlist .defaults-rail-item.active {
-  background: linear-gradient(135deg, rgba(255, 107, 53, 0.14), rgba(255, 186, 8, 0.06));
+  background: linear-gradient(135deg, color-mix(in srgb, var(--accent) 14%, transparent), color-mix(in srgb, var(--accent-2) 6%, transparent));
   color: var(--accent);
   font-weight: 600;
-  box-shadow: inset 0 0 0 1px rgba(255, 107, 53, 0.25);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 25%, transparent);
 }
 .legacy-page-hotlist .defaults-rail-item svg {
   width: 14px;
@@ -1806,8 +1802,8 @@ body.scrolled .topbar {
   color: var(--muted);
   padding: 8px 12px;
   border-radius: var(--radius-sm);
-  background: rgba(255, 107, 53, 0.06);
-  border: 1px dashed rgba(255, 107, 53, 0.25);
+  background: color-mix(in srgb, var(--accent) 6%, transparent);
+  border: 1px dashed color-mix(in srgb, var(--accent) 25%, transparent);
 }
 .legacy-page-hotlist .defaults-impact b {
   color: var(--accent);
@@ -1894,7 +1890,7 @@ body.scrolled .topbar {
   width: 56px;
   height: 78px;
   border-radius: var(--radius-sm);
-  background: linear-gradient(135deg, rgba(255, 107, 53, 0.1), rgba(255, 186, 8, 0.06));
+  background: linear-gradient(135deg, color-mix(in srgb, var(--accent) 10%, transparent), color-mix(in srgb, var(--accent-2) 6%, transparent));
   object-fit: cover;
   display: block;
 }
@@ -1938,7 +1934,7 @@ body.scrolled .topbar {
   border-radius: var(--radius-sm);
 }
 .legacy-page-hotlist .hl-item-link:hover {
-  background: rgba(255, 107, 53, 0.1);
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
 }
 .legacy-page-hotlist .hl-drawer-empty {
   padding: 56px 16px;
