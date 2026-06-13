@@ -301,25 +301,6 @@ body.header-compact .page-title {
 body.header-compact .page-meta-row {
   display: none;
 } /* ============ Empty state ============ */
-.legacy-page-crawler .empty-state {
-  text-align: center;
-  padding: 80px 20px;
-  color: var(--muted);
-}
-.legacy-page-crawler .empty-state svg {
-  width: 56px;
-  height: 56px;
-  margin: 0 auto 16px;
-  opacity: 0.45;
-}
-.legacy-page-crawler .empty-state h3 {
-  font-size: 17px;
-  color: var(--text);
-  margin-bottom: 6px;
-}
-.legacy-page-crawler .empty-state p {
-  font-size: 13px;
-} /* ============ A11y ============ */
 .legacy-page-crawler :focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;

@@ -216,25 +216,10 @@ body.scrolled .topbar {
   transition: opacity var(--motion) var(--easing);
 }
  /* ============ Empty state ============ */
-.legacy-page-hotlist .empty-state {
-  text-align: center;
-  padding: 80px 20px;
-  color: var(--muted);
-}
-.legacy-page-hotlist .empty-state svg {
-  width: 56px;
-  height: 56px;
-  margin: 0 auto 16px;
-  opacity: 0.45;
-}
-.legacy-page-hotlist .empty-state h2,
-.legacy-page-hotlist .empty-state h3 {
+.legacy-page-hotlist .empty-state h2 {
   font-size: 17px;
   color: var(--text);
   margin-bottom: 6px;
-}
-.legacy-page-hotlist .empty-state p {
-  font-size: 13px;
 } /* ============ A11y ============ */
 .legacy-page-hotlist :focus-visible {
   outline: 2px solid var(--accent);

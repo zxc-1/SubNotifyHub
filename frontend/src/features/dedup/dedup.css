@@ -242,25 +242,6 @@ body.scrolled .topbar {
 .legacy-page-dedup .dedup-tab-panel {
   transition: opacity var(--motion) var(--easing);
 } /* ============ Empty state ============ */
-.legacy-page-dedup .empty-state {
-  text-align: center;
-  padding: 80px 20px;
-  color: var(--muted);
-}
-.legacy-page-dedup .empty-state svg {
-  width: 56px;
-  height: 56px;
-  margin: 0 auto 16px;
-  opacity: 0.45;
-}
-.legacy-page-dedup .empty-state h3 {
-  font-size: 17px;
-  color: var(--text);
-  margin-bottom: 6px;
-}
-.legacy-page-dedup .empty-state p {
-  font-size: 13px;
-} /* ============ A11y ============ */
 .legacy-page-dedup :focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
