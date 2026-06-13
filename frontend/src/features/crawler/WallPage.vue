@@ -9,6 +9,7 @@ import './crawler-subnav.css'
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { storeToRefs } from 'pinia'
 import { useToast } from '@/composables/useToast'
+import { useDialogA11y } from '@/composables/useDialogA11y'
 
 import CrawlerTabSeg from './components/CrawlerTabSeg.vue'
 import CrawlerSettingsModal from './components/CrawlerSettingsModal.vue'
@@ -125,6 +126,13 @@ async function onOpen(id: Poster['id']): Promise<void> {
 function onClose(): void {
   store.closePosterDetail()
 }
+
+const posterModalRef = ref<HTMLElement | null>(null)
+useDialogA11y({
+  isOpen: () => wall.value.detailOpen,
+  container: posterModalRef,
+  onClose,
+})
 
 async function onDeliverFromModal(): Promise<void> {
   if (!wall.value.detail) return
@@ -408,7 +416,7 @@ onBeforeUnmount(() => {
     <CrawlerSettingsModal :open="settingsOpen" @close="closeSettings" />
 
     <div v-if="wall.detailOpen" class="modal-overlay open" id="posterModal" @click.self="onClose">
-      <div class="modal modal-poster" role="dialog" aria-modal="true">
+      <div ref="posterModalRef" class="modal modal-poster" role="dialog" aria-modal="true" tabindex="-1">
         <button class="modal-close" type="button" aria-label="关闭" @click="onClose">×</button>
         <div class="poster-modal-body">
           <div class="poster-modal-img">

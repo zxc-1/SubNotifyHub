@@ -6,6 +6,7 @@ import { computed, onMounted, ref } from 'vue'
 import { storeToRefs } from 'pinia'
 import { useToast } from '@/composables/useToast'
 import { useConfirm } from '@/composables/useConfirm'
+import { useDialogA11y } from '@/composables/useDialogA11y'
 import DataTable, { type DataTableColumn } from '@/components/DataTable.vue'
 import { useDedupStore } from '../store'
 import type { WhitelistItem } from '../api'
@@ -25,6 +26,14 @@ const WL_COLUMNS: DataTableColumn[] = [
 ]
 
 const modalOpen = ref(false)
+const modalRef = ref<HTMLElement | null>(null)
+useDialogA11y({
+  isOpen: () => modalOpen.value,
+  container: modalRef,
+  onClose: () => {
+    modalOpen.value = false
+  },
+})
 const modalKind = ref<'file' | 'directory'>('file')
 const inputPath = ref('')
 const inputReason = ref('')
@@ -197,7 +206,7 @@ onMounted(() => {
       class="modal-overlay open"
       @click.self="modalOpen = false"
     >
-      <div class="modal modal-md" role="dialog" aria-modal="true">
+      <div ref="modalRef" class="modal modal-md" role="dialog" aria-modal="true" tabindex="-1">
         <div class="modal-header">
           <h3 id="wl-add-title">
             {{ modalKind === 'directory' ? '添加目录到白名单' : '添加文件到白名单' }}

@@ -6,6 +6,7 @@ import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { useToast } from '@/composables/useToast'
 import { useConfirm } from '@/composables/useConfirm'
+import { useDialogA11y } from '@/composables/useDialogA11y'
 import FieldInput from '../FieldInput.vue'
 import FieldSecret from '../FieldSecret.vue'
 import FieldCheckbox from '../FieldCheckbox.vue'
@@ -132,6 +133,15 @@ const modalPassword = ref('')
 const modalRemark = ref('')
 const modalHint = ref('')
 const editingUsername = ref<string | null>(null)
+const modalRef = ref<HTMLElement | null>(null)
+useDialogA11y({
+  isOpen: () => modalOpen.value,
+  container: modalRef,
+  onClose: () => {
+    modalOpen.value = false
+  },
+  lockScroll: false,
+})
 
 watch(modalOpen, (open) => {
   if (typeof document === 'undefined') return
@@ -535,7 +545,7 @@ async function runCheckinOne(username: string): Promise<void> {
           aria-labelledby="hdhiveAccountModalTitle"
           @click.self="closeModal"
         >
-          <div class="modal modal-md">
+          <div ref="modalRef" class="modal modal-md" tabindex="-1">
             <div class="modal-header">
               <h3 id="hdhiveAccountModalTitle">{{ modalTitle }}</h3>
               <button class="modal-close" type="button" aria-label="关闭" @click="closeModal">
