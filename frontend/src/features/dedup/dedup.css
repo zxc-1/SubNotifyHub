@@ -730,44 +730,7 @@ body.scrolled .topbar {
   background: #fff;
   border: 2px solid var(--accent);
 } /* Input with suffix */ /* ============ Chip ============ */
-.legacy-page-dedup .chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: 26px;
-  padding: 0 10px;
-  background: rgba(255, 255, 255, 0.05);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-pill);
-  font-size: 12px;
-  color: var(--muted);
-  cursor: default;
-}
-.legacy-page-dedup .chip.success {
-  color: var(--state-success);
-  border-color: rgba(34, 197, 94, 0.3);
-  background: rgba(34, 197, 94, 0.08);
-}
-.legacy-page-dedup .chip.warning {
-  color: var(--state-warning);
-  border-color: rgba(245, 158, 11, 0.3);
-  background: rgba(245, 158, 11, 0.08);
-}
-.legacy-page-dedup .chip.error {
-  color: var(--state-error);
-  border-color: rgba(239, 68, 68, 0.3);
-  background: rgba(239, 68, 68, 0.08);
-}
-.legacy-page-dedup .chip.info {
-  color: var(--state-info);
-  border-color: rgba(59, 130, 246, 0.3);
-  background: rgba(59, 130, 246, 0.08);
-}
-.legacy-page-dedup .chip.accent {
-  color: var(--accent);
-  border-color: color-mix(in srgb, var(--accent) 30%, transparent);
-  background: color-mix(in srgb, var(--accent) 8%, transparent);
-} /* ============ Filter chip (popover) ============ */
+/* ============ Filter chip (popover) ============ */
 .legacy-page-dedup .filter-chip {
   position: relative;
   display: inline-flex;

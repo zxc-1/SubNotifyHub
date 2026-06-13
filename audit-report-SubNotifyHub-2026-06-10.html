@@ -1,0 +1,1147 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>SubNotifyHub 审计报告</title>
+<style>
+  :root {
+    --sidebar-bg: #1a1f2e;
+    --sidebar-hover: #242a3d;
+    --sidebar-active: #2d3555;
+    --bg: #f0f3f7;
+    --card-bg: #ffffff;
+    --border: #e6eaef;
+    --text: #1e2233;
+    --text-secondary: #6b7394;
+    --accent: #3370ff;
+    --accent-light: #e8f0ff;
+    --success: #34c759;
+    --warning: #ff9500;
+    --danger: #ff3b30;
+    --info: #5ac8fa;
+    --badge-critical: #ff3b30;
+    --badge-high: #ff9500;
+    --badge-medium: #3370ff;
+    --badge-low: #8e8e93;
+    --badge-info: #5ac8fa;
+    --bar-bg: #e8eaed;
+  }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    line-height: 1.8;
+    display: flex;
+    min-height: 100vh;
+    font-size: 15px;
+  }
+  .sidebar { width: 240px; background: var(--sidebar-bg); color: #fff; flex-shrink: 0; display: flex; flex-direction: column; position: sticky; top: 0; height: 100vh; overflow-y: auto; }
+  .sidebar-header { padding: 20px 20px 16px; border-bottom: 1px solid rgba(255,255,255,.06); }
+  .sidebar-header h1 { font-size: 18px; font-weight: 700; letter-spacing: .5px; }
+  .sidebar-header .sub { font-size: 12px; color: rgba(255,255,255,.4); margin-top: 4px; }
+  .sidebar-nav { padding: 8px 0; flex: 1; }
+  .sidebar-nav a { display: flex; align-items: center; gap: 12px; padding: 14px 20px; color: rgba(255,255,255,.6); text-decoration: none; font-size: 14px; transition: all .15s; border-left: 3px solid transparent; }
+  .sidebar-nav a:hover { background: var(--sidebar-hover); color: #fff; }
+  .sidebar-nav a.active { background: var(--sidebar-active); color: #fff; border-left-color: var(--accent); }
+  .sidebar-nav a .icon { width: 18px; text-align: center; font-size: 14px; }
+  .sidebar-footer { padding: 12px 20px; border-top: 1px solid rgba(255,255,255,.06); font-size: 11px; color: rgba(255,255,255,.3); }
+  .main { flex: 1; min-width: 0; padding: 32px 40px 80px; }
+  .page-header { margin-bottom: 32px; }
+  .page-header h2 { font-size: 26px; font-weight: 700; }
+  .page-header .meta { font-size: 14px; color: var(--text-secondary); margin-top: 6px; display: flex; gap: 20px; flex-wrap: wrap; }
+  .page-header .meta span { display: flex; align-items: center; gap: 4px; }
+  .card { background: var(--card-bg); border-radius: 10px; border: 1px solid var(--border); margin-bottom: 20px; overflow: hidden; }
+  .card-header { display: flex; align-items: center; justify-content: space-between; padding: 18px 24px; border-bottom: 1px solid var(--border); font-weight: 600; font-size: 15px; }
+  .card-body { padding: 24px; }
+  .score-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; }
+  .score-item { display: flex; flex-direction: column; gap: 8px; padding: 18px 20px; background: #f8fafc; border-radius: 8px; border: 1px solid var(--border); }
+  .score-item .label { font-size: 13px; font-weight: 600; color: var(--text-secondary); text-transform: uppercase; letter-spacing: .4px; }
+  .score-item .bar-row { display: flex; align-items: center; gap: 12px; }
+  .score-item .bar-track { flex: 1; height: 10px; background: var(--bar-bg); border-radius: 5px; overflow: hidden; }
+  .score-item .bar-fill { height: 100%; border-radius: 5px; transition: width .6s ease; }
+  .score-item .value { font-size: 22px; font-weight: 700; min-width: 52px; text-align: right; }
+  .score-item .grade { font-size: 15px; font-weight: 700; min-width: 22px; text-align: center; }
+  .bar-fill.s { background: linear-gradient(90deg, #34c759, #30d158); }
+  .bar-fill.a { background: linear-gradient(90deg, #3370ff, #5e8cff); }
+  .bar-fill.b { background: linear-gradient(90deg, #ff9500, #ffb340); }
+  .bar-fill.c { background: linear-gradient(90deg, #ff3b30, #ff6b61); }
+  .bar-fill.d { background: linear-gradient(90deg, #ff6b61, #ff9f91); }
+  .bar-fill.f { background: linear-gradient(90deg, #9b1d1a, #d63031); }
+  .grade-s { color: #34c759; } .grade-a { color: #3370ff; }
+  .grade-b { color: #ff9500; } .grade-c { color: #ff3b30; }
+  .grade-d { color: #ff6b61; } .grade-f { color: #9b1d1a; }
+  .overall-row { grid-column: 1 / -1; background: linear-gradient(135deg, #1a1f2e, #2d3555); border-color: transparent; }
+  .overall-row .label { color: rgba(255,255,255,.6); }
+  .overall-row .value { color: #fff; }
+  .overall-row .grade { color: #34c759; }
+  .overall-row .bar-fill { background: linear-gradient(90deg, #34c759, #30d158); }
+  .stats-row { display: flex; gap: 12px; flex-wrap: wrap; margin-bottom: 20px; }
+  .stat-card { flex: 1; min-width: 140px; padding: 20px 24px; background: var(--card-bg); border-radius: 10px; border: 1px solid var(--border); text-align: center; }
+  .stat-card .num { font-size: 32px; font-weight: 700; line-height: 1.3; }
+  .stat-card .desc { font-size: 13px; color: var(--text-secondary); margin-top: 4px; }
+  .finding { border-left: 4px solid var(--border); margin-bottom: 20px; padding: 20px 24px; border-radius: 0 10px 10px 0; background: #fafbfc; border: 1px solid var(--border); border-left-width: 4px; }
+  .finding.severity-critical { border-left-color: var(--badge-critical); }
+  .finding.severity-high { border-left-color: var(--badge-high); }
+  .finding.severity-medium { border-left-color: var(--badge-medium); }
+  .finding.severity-low { border-left-color: var(--badge-low); }
+  .finding.severity-info { border-left-color: var(--badge-info); }
+  .finding-header { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 8px; }
+  .finding-header h4 { font-size: 16px; font-weight: 600; flex: 1; }
+  .badge { display: inline-block; padding: 3px 12px; border-radius: 12px; font-size: 12px; font-weight: 600; line-height: 1.6; }
+  .badge-critical { background: #ffeae9; color: var(--badge-critical); }
+  .badge-high { background: #fff3e0; color: var(--badge-high); }
+  .badge-medium { background: var(--accent-light); color: var(--badge-medium); }
+  .badge-low { background: #f2f2f5; color: var(--badge-low); }
+  .badge-info { background: #e4f5ff; color: #007aff; }
+  .badge-confirmed { background: #e8ffe8; color: #248a3d; }
+  .badge-suspected { background: #fff8e1; color: #b8860b; }
+  .badge-s { background: #e8ffe8; color: #248a3d; }
+  .badge-a { background: var(--accent-light); color: var(--accent); }
+  .badge-b { background: #fff3e0; color: var(--warning); }
+  .badge-c { background: #ffeae9; color: var(--danger); }
+  .finding-meta { display: flex; gap: 16px; flex-wrap: wrap; font-size: 13px; color: var(--text-secondary); margin-bottom: 12px; }
+  .finding-meta span { display: flex; align-items: center; gap: 4px; }
+  .finding .evidence { margin: 12px 0; padding: 14px 18px; background: #f0f2f5; border-radius: 8px; font-family: "SF Mono","Fira Code","Consolas",monospace; font-size: 13px; line-height: 1.8; overflow-x: auto; white-space: pre-wrap; word-break: break-all; }
+  .finding .problem { font-size: 14px; margin: 12px 0; color: var(--text); line-height: 1.8; }
+  .finding .fix-box { margin-top: 12px; padding: 14px 18px; background: #f0f7ff; border-radius: 8px; border: 1px solid #d6e4ff; font-size: 13px; }
+  .finding .fix-box code { display: block; margin-top: 6px; padding: 12px 16px; background: #1e2233; color: #cdd6f4; border-radius: 6px; font-family: "SF Mono","Fira Code","Consolas",monospace; font-size: 13px; line-height: 1.7; white-space: pre-wrap; word-break: break-all; }
+  .fix-label { font-weight: 600; font-size: 11px; color: var(--accent); text-transform: uppercase; letter-spacing: .3px; }
+  .section-title { font-size: 20px; font-weight: 700; margin: 36px 0 20px; padding-bottom: 10px; border-bottom: 2px solid var(--border); display: flex; align-items: center; gap: 8px; }
+  .table-wrap { overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; }
+  th { text-align: left; padding: 12px 16px; font-weight: 600; color: var(--text-secondary); font-size: 12px; text-transform: uppercase; letter-spacing: .4px; border-bottom: 2px solid var(--border); background: #f8fafc; }
+  td { padding: 12px 16px; border-bottom: 1px solid var(--border); }
+  tr:last-child td { border-bottom: none; }
+  .check-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 6px; }
+  .check-item { display: flex; align-items: center; gap: 10px; padding: 8px 12px; font-size: 14px; line-height: 1.6; }
+  .check-item .check { color: var(--success); font-weight: 700; }
+  .check-item .cross { color: var(--danger); font-weight: 700; }
+  .win-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 12px; }
+  .win-card { padding: 16px; background: linear-gradient(135deg, #f0f7ff, #e8f0ff); border-radius: 8px; border: 1px solid #d6e4ff; }
+  .win-card .win-title { font-weight: 600; font-size: 13px; margin-bottom: 4px; }
+  .win-card .win-meta { font-size: 11px; color: var(--text-secondary); }
+  .small { font-size: 13px; color: var(--text-secondary); }
+  .code-block { margin: 8px 0; padding: 14px 18px; background: #1e2233; color: #cdd6f4; border-radius: 6px; font-family: "SF Mono","Fira Code","Consolas",monospace; font-size: 13px; overflow-x: auto; white-space: pre; line-height: 1.7; }
+  .hl { color: #f7768e; font-weight: 600; } .cm { color: #565f89; }
+  .kw { color: #bb9af7; } .fn { color: #7aa2f7; }
+  .ty { color: #ff9e64; } .op { color: #89ddff; }
+  .str { color: #9ece6a; } .nu { color: #ff9e64; }
+  @media (max-width: 768px) { .sidebar { display: none; } .main { padding: 16px; } .score-grid { grid-template-columns: 1fr; } .stats-row { flex-direction: column; } .check-list { grid-template-columns: 1fr; } .win-grid { grid-template-columns: 1fr; } }
+  ::-webkit-scrollbar { width: 6px; height: 6px; }
+  ::-webkit-scrollbar-track { background: transparent; }
+  ::-webkit-scrollbar-thumb { background: #c1c7d0; border-radius: 3px; }
+  ::-webkit-scrollbar-thumb:hover { background: #a8adb8; }
+</style>
+</head>
+<body>
+
+<nav class="sidebar">
+  <div class="sidebar-header">
+    <h1>SubNotifyHub</h1>
+    <div class="sub">full · 2026-06-10</div>
+  </div>
+  <div class="sidebar-nav">
+    <a href="#summary"><span class="icon">📊</span> 评分</a>
+    <a href="#executive-summary"><span class="icon">📝</span> 总体评估</a>
+    <a href="#top-risks"><span class="icon">⚠️</span> Top Risks</a>
+    <a href="#findings"><span class="icon">🔍</span> 详细发现</a>
+    <a href="#architecture"><span class="icon">🏛️</span> Architecture</a>
+    <a href="#security"><span class="icon">🔒</span> Security</a>
+    <a href="#stability"><span class="icon">⚡</span> Stability</a>
+    <a href="#performance"><span class="icon">🚀</span> Performance</a>
+    <a href="#testing"><span class="icon">🧪</span> Testing</a>
+    <a href="#maintainability"><span class="icon">📐</span> Maintainability</a>
+    <a href="#design"><span class="icon">🧭</span> Design</a>
+    <a href="#release"><span class="icon">🚢</span> Release</a>
+    <a href="#documentation"><span class="icon">📚</span> Documentation</a>
+    <a href="#configuration"><span class="icon">⚙️</span> Configuration</a>
+    <a href="#observability"><span class="icon">📈</span> Observability</a>
+    <a href="#fallback"><span class="icon">🛟</span> Fallback</a>
+    <a href="#testing-authenticity"><span class="icon">🧫</span> Testing Authenticity</a>
+    <a href="#type-safety"><span class="icon">🧷</span> Type Safety</a>
+    <a href="#frontend-state"><span class="icon">🖥️</span> Frontend State</a>
+    <a href="#backend-api"><span class="icon">🔌</span> Backend API</a>
+    <a href="#dependency-weight"><span class="icon">📦</span> Dependency Weight</a>
+    <a href="#code-consistency"><span class="icon">🧩</span> Code Consistency</a>
+    <a href="#comment-coverage"><span class="icon">💬</span> Comment Coverage</a>
+    <a href="#principles"><span class="icon">📋</span> Principles</a>
+    <a href="#fix-order"><span class="icon">🎯</span> Fix Order</a>
+    <a href="#quick-wins"><span class="icon">⚡</span> Quick Wins</a>
+  </div>
+  <div class="sidebar-footer">Fuck My Shit Mountain v1.0</div>
+</nav>
+
+<div class="main">
+  <div class="page-header" id="summary">
+    <h2>SubNotifyHub 代码库 Full 审计报告</h2>
+    <div class="meta">
+      <span>📅 2026-06-10</span>
+      <span>🔍 full（19 个维度）</span>
+      <span>🛠 Codex / fuck-my-shit-mountain</span>
+      <span>📦 根目录：/Users/dala/Desktop/项目/0322/SubNotifyHub</span>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="card-header">📊 评分面板</div>
+    <div class="card-body"><div class="score-grid">
+        <div class="score-item">
+          <div class="label">Security</div>
+          <div class="bar-row">
+            <div class="bar-track"><div class="bar-fill b" style="width:64%"></div></div>
+            <span class="value grade-b">6.4</span>
+            <span class="grade grade-b">B</span>
+          </div>
+          <div class="small">CD2 回调在未配置 secret 时可直接更新任务，metrics 与默认 admin 配置也需要上线前收紧。</div>
+        </div>
+        <div class="score-item">
+          <div class="label">Stability</div>
+          <div class="bar-row">
+            <div class="bar-track"><div class="bar-fill a" style="width:71%"></div></div>
+            <span class="value grade-a">7.1</span>
+            <span class="grade grade-a">A</span>
+          </div>
+          <div class="small">整体有 health/readyz、队列和异常治理，但 115 去重扫描可在局部失败后仍以成功语义返回。</div>
+        </div>
+        <div class="score-item">
+          <div class="label">Performance</div>
+          <div class="bar-row">
+            <div class="bar-track"><div class="bar-fill a" style="width:72%"></div></div>
+            <span class="value grade-a">7.2</span>
+            <span class="grade grade-a">A</span>
+          </div>
+          <div class="small">缓存、队列和前端构建基础较完整，但封面缓存 LRU 在热路径每次全树遍历。</div>
+        </div>
+        <div class="score-item">
+          <div class="label">Testing</div>
+          <div class="bar-row">
+            <div class="bar-track"><div class="bar-fill a" style="width:76%"></div></div>
+            <span class="value grade-a">7.6</span>
+            <span class="grade grade-a">A</span>
+          </div>
+          <div class="small">后端 unit/contract、前端 lint/typecheck/unit 覆盖较强，但大量 shim/fake-module 测试削弱重构信心。</div>
+        </div>
+        <div class="score-item">
+          <div class="label">Maintainability</div>
+          <div class="bar-row">
+            <div class="bar-track"><div class="bar-fill b" style="width:62%"></div></div>
+            <span class="value grade-b">6.2</span>
+            <span class="grade grade-b">B</span>
+          </div>
+          <div class="small">大型 Python 函数、Vue SFC 与兼容 envelope 形状把变更风险集中在少数热点。</div>
+        </div>
+        <div class="score-item">
+          <div class="label">Design</div>
+          <div class="bar-row">
+            <div class="bar-track"><div class="bar-fill b" style="width:64%"></div></div>
+            <span class="value grade-b">6.4</span>
+            <span class="grade grade-b">B</span>
+          </div>
+          <div class="small">分层和 ports 思路清晰，但 SRP、Fail-fast 与边界类型验证存在集中违反。</div>
+        </div>
+        <div class="score-item">
+          <div class="label">Release</div>
+          <div class="bar-row">
+            <div class="bar-track"><div class="bar-fill a" style="width:80%"></div></div>
+            <span class="value grade-a">8.0</span>
+            <span class="grade grade-a">A</span>
+          </div>
+          <div class="small">CI、Docker、lockfile、nightly baseline 和前端门禁完整，剩余主要是安全默认值与文档同步。</div>
+        </div>
+        <div class="score-item overall-row">
+          <div class="label">Overall</div>
+          <div class="bar-row">
+            <div class="bar-track" style="background:rgba(255,255,255,.12)"><div class="bar-fill" style="width:70%;background:linear-gradient(90deg,#34c759,#30d158)"></div></div>
+            <span class="value" style="color:#fff">7.0</span>
+            <span class="grade" style="color:#34c759">A</span>
+          </div>
+          <div class="small" style="color:rgba(255,255,255,.68)">7.0/A 边界：工程基础扎实，但上线前应先收紧 webhook、默认凭据和可观测性暴露。</div>
+        </div>
+    </div></div>
+  </div>
+
+  <h3 class="section-title" id="executive-summary">📝 总体评估</h3>
+  <div class="card">
+    <div class="card-header">📋 总体评估</div>
+    <div class="card-body">
+      <p><strong>项目概况：</strong>SubNotifyHub 是 Python 3.12 为主、Vue 3/TypeScript 前端配套的大型订阅采集、运行时交付、通知分发与机器人交互系统。本次 full 审计覆盖 2211 个候选文件，其中 Python 1892 个、前端相关 248 个、tests 811 个，并结合路由、配置、CI、Docker、前端状态和静态复杂度数据进行判断。</p>
+      <p style="margin-top:12px"><strong>主要风险：</strong>最需要优先处理的是外部输入边界：CD2 webhook 在 secret 为空时会接受状态更新，metrics 细节端点未见鉴权，默认 admin 初始口令与 cookie secure 默认值依赖部署者主动收紧。稳定性方面，115 扫描的局部失败会以成功语义返回，容易形成“绿色但不完整”的结果。</p>
+      <p style="margin-top:12px"><strong>亮点：</strong>项目不是无序堆叠：目录分层、APIRouter 聚合、contract/property tests、Ruff/Pyright/ESLint/Vitest/Playwright CI、Docker 非 root runtime 与 healthcheck 都已经具备。审计期间验证命令显示当前后端和前端基础门禁为绿色。</p>
+      <p style="margin-top:12px"><strong>优先修复：</strong>先收紧 CD2 webhook、默认管理员配置和 metrics 暴露；随后修复 115 扫描 partial 语义与封面缓存热路径；再分批拆分复杂函数/组件、治理测试真实性和统一 response envelope。</p>
+      <p style="margin-top:12px"><strong>总评：</strong>Overall 7.0 / A（边界）。这是一个工程基础扎实但存在真实上线风险的仓库；不需要重写，但需要在稳定公开发布前清掉几个安全默认值和状态一致性问题。</p>
+    </div>
+  </div>
+
+  <div class="stats-row">
+    <div class="stat-card"><div class="num">12</div><div class="desc">总发现</div></div>
+    <div class="stat-card"><div class="num" style="color:var(--badge-critical)">0</div><div class="desc">Critical</div></div>
+    <div class="stat-card"><div class="num" style="color:var(--badge-high)">1</div><div class="desc">High</div></div>
+    <div class="stat-card"><div class="num" style="color:var(--badge-medium)">7</div><div class="desc">Medium</div></div>
+    <div class="stat-card"><div class="num" style="color:var(--badge-low)">4</div><div class="desc">Low</div></div>
+    <div class="stat-card"><div class="num" style="color:var(--badge-info)">0</div><div class="desc">Info</div></div>
+  </div>
+
+  <h3 class="section-title" id="top-risks">⚠️ Top Risks</h3>
+  <div class="card"><div class="card-body" style="padding:0"><div class="table-wrap"><table>
+    <thead><tr><th style="width:60px">#</th><th>发现</th><th style="width:100px">严重程度</th><th style="width:120px">类别</th></tr></thead>
+    <tbody><tr><td>1</td><td>CD2 webhook 未配置 secret 时公开接受任务状态回调</td><td><span class="badge badge-high">High</span></td><td>Security</td></tr>
+<tr><td>2</td><td>默认管理员初始密码为 admin，且 session cookie 默认非 Secure</td><td><span class="badge badge-medium">Medium</span></td><td>Security</td></tr>
+<tr><td>3</td><td>指标与异常端点公开暴露运行状态</td><td><span class="badge badge-medium">Medium</span></td><td>Security</td></tr>
+<tr><td>4</td><td>115 去重扫描目录失败后跳过并仍返回成功文件列表</td><td><span class="badge badge-medium">Medium</span></td><td>Stability</td></tr>
+<tr><td>5</td><td>封面缓存每次命中或写入都全目录 rglob 执行 LRU</td><td><span class="badge badge-medium">Medium</span></td><td>Performance</td></tr>
+<tr><td>6</td><td>后端长函数与前端大型 SFC 将多个职责集中到少数热点</td><td><span class="badge badge-medium">Medium</span></td><td>Maintainability</td></tr>
+<tr><td>7</td><td>测试数量很大，但 shim/fake-module/实现细节测试比例偏高</td><td><span class="badge badge-medium">Medium</span></td><td>Testing</td></tr>
+<tr><td>8</td><td>响应 envelope 存在中间件封装、辅助函数和 ok-shape 兼容三套形状</td><td><span class="badge badge-medium">Medium</span></td><td>Backend API</td></tr>
+<tr><td>9</td><td>前端 WebSocket payload 直接断言为 WSEvent，缺少运行时 schema 验证</td><td><span class="badge badge-low">Low</span></td><td>Type Safety</td></tr>
+<tr><td>10</td><td>useLocalStorage 不校验 JSON 结构且未注销 storage listener</td><td><span class="badge badge-low">Low</span></td><td>Type Safety</td></tr>
+<tr><td>11</td><td>前端文档局部过时，与当前 E2E、TypeScript 和 ApiClient 实现不一致</td><td><span class="badge badge-low">Low</span></td><td>Documentation</td></tr>
+<tr><td>12</td><td>@vueuse/core 是直接依赖但当前源码未使用</td><td><span class="badge badge-low">Low</span></td><td>Dependency Weight</td></tr></tbody>
+  </table></div></div></div>
+
+  <h3 class="section-title" id="findings">🔍 Detailed Findings</h3>
+  <div class="finding severity-high">
+    <div class="finding-header">
+      <h4>1. CD2 webhook 未配置 secret 时公开接受任务状态回调</h4>
+      <span class="badge badge-high">High</span>
+      <span class="badge badge-confirmed">Confirmed</span>
+    </div>
+    <div class="finding-meta">
+      <span>📁 Security / Backend API / Configuration</span>
+      <span>📍 /Users/dala/Desktop/项目/0322/SubNotifyHub/api/webhook.py:190-250</span>
+      <span>🎯 cd2_task_webhook / parse_webhook_request</span>
+      <span>📊 Confidence: High</span>
+    </div>
+    <div class="problem">
+      <strong>问题：</strong>这是一个会改变本地 CD2 投递任务状态的外部回调入口。当前配置读取失败会 503 拒绝，这是好的；但配置存在且 secret 为空时不会拒绝请求，任何能访问该路由的调用方都可以伪造 task_id/status/progress/error/result_paths。<br>
+      <strong>为什么重要：</strong>任务状态属于业务状态；未鉴权的状态变更会造成误通知、错误终态、用户误判下载结果，且后续轮询/重试可能被提前截断。<br>
+      <strong>现实失败场景：</strong>部署把 API 暴露到公网或反向代理内网；攻击者 POST /cd2/task，构造已知或猜测的 task_id，把任务标记为 success/failed，触发本地副作用与通知。<br>
+      <strong>违反原则：</strong>Fail-Fast (4.4), Fail on Missing Configuration (9.2), Principle of Least Privilege (4.6)
+    </div>
+    <div class="evidence">/Users/dala/Desktop/项目/0322/SubNotifyHub/api/webhook.py:190 @router.post(&quot;/cd2/task&quot;)
+/Users/dala/Desktop/项目/0322/SubNotifyHub/api/webhook.py:224-232 从 crawler config 读取 deliver_cd2_webhook_secret，默认可为空字符串。
+/Users/dala/Desktop/项目/0322/SubNotifyHub/api/webhook.py:243-250 仅 if secret: 才校验 X-CD2-Token 或 query token；secret 为空时直接进入 payload 解析与状态更新。
+/Users/dala/Desktop/项目/0322/SubNotifyHub/crawler/config.py:462 webhook_secret = _env_str(&quot;CRAWLER_DELIVER_CD2_WEBHOOK_SECRET&quot;, &quot;&quot;)，默认空。</div>
+    <div class="fix-box">
+      <div class="fix-label">Minimal / Long-term Fix</div>
+      <code>最小修复：默认拒绝未配置 secret 的 CD2 回调：除非显式开启 allow_insecure_cd2_webhook/dev 模式，否则 secret 为空直接返回 403/503；同时记录清晰配置错误。
+
+长期修复：为 webhook 建立统一的鉴权策略：强制 secret、可选 IP allowlist、重放保护、事件签名和审计日志，并把配置校验前移到启动期。</code>
+    </div>
+    <div class="fix-box" style="margin-top:6px;background:#fff8e1;border-color:#ffe082">
+      <strong>⏱ 预计工作量：</strong> 2-4 小时 &nbsp;·&nbsp; <strong>回归测试建议：</strong> 新增 FastAPI 单测：未配置 CRAWLER_DELIVER_CD2_WEBHOOK_SECRET 时 POST /cd2/task 返回 403/503 且 apply_task_transition 不被调用；配置 secret 后 token 正确才更新。
+    </div>
+  </div>
+
+  <div class="finding severity-medium">
+    <div class="finding-header">
+      <h4>2. 默认管理员初始密码为 admin，且 session cookie 默认非 Secure</h4>
+      <span class="badge badge-medium">Medium</span>
+      <span class="badge badge-confirmed">Confirmed</span>
+    </div>
+    <div class="finding-meta">
+      <span>📁 Security / Configuration / Release</span>
+      <span>📍 /Users/dala/Desktop/项目/0322/SubNotifyHub/bootstrap/bootstrap_wiring.py:67-80; /Users/dala/Desktop/项目/0322/SubNotifyHub/settings/admin.py:16-22</span>
+      <span>🎯 _resolve_initial_admin_password / AdminSettings</span>
+      <span>📊 Confidence: High</span>
+    </div>
+    <div class="problem">
+      <strong>问题：</strong>项目为开箱体验保留了默认 admin/admin。强制改密降低了持续暴露时间，但首次启动窗口、日志/文档传播和自动化部署遗漏都可能让弱口令进入真实环境；cookie 默认非 Secure 也会让 HTTPS 部署下的安全姿势依赖人工配置。<br>
+      <strong>为什么重要：</strong>管理后台控制配置、订阅和通知链路；弱初始凭据与非 Secure session 都会放大部署疏忽的影响。<br>
+      <strong>现实失败场景：</strong>新实例以 docker-compose 默认环境启动并临时映射端口；管理员尚未首次登录，外部扫描或同网段用户使用 admin/admin 登录并接管后台。<br>
+      <strong>违反原则：</strong>Fail on Missing Configuration (9.2), Configuration Over Hardcoding (9.1)
+    </div>
+    <div class="evidence">/Users/dala/Desktop/项目/0322/SubNotifyHub/bootstrap/bootstrap_wiring.py:68-80 未设置 ADMIN_INITIAL_PASSWORD 时返回固定字符串 &quot;admin&quot;。
+/Users/dala/Desktop/项目/0322/SubNotifyHub/settings/admin.py:16 ADMIN_USERNAME 默认 &quot;admin&quot;。
+/Users/dala/Desktop/项目/0322/SubNotifyHub/settings/admin.py:21 ADMIN_SESSION_HTTPS_ONLY 默认 False。
+代码注释和日志说明已有首次登录强制改密兜底，但默认弱口令与非 Secure cookie 仍是部署安全风险。</div>
+    <div class="fix-box">
+      <div class="fix-label">Minimal / Long-term Fix</div>
+      <code>最小修复：生产模式下 ADMIN_INITIAL_PASSWORD 必填；或启动时生成一次性随机初始密码并只写入受限文件。将 ADMIN_SESSION_HTTPS_ONLY 在明确生产/HTTPS 场景默认为 true。
+
+长期修复：引入部署 profile：dev 允许默认体验，prod 对默认凭据、session secret、cookie secure、allowed hosts 做启动期 hard fail。</code>
+    </div>
+    <div class="fix-box" style="margin-top:6px;background:#fff8e1;border-color:#ffe082">
+      <strong>⏱ 预计工作量：</strong> 半天 &nbsp;·&nbsp; <strong>回归测试建议：</strong> 新增配置测试：生产 profile 未设置 ADMIN_INITIAL_PASSWORD 时启动失败；设置 HTTPS_ONLY 后 Set-Cookie 包含 Secure。
+    </div>
+  </div>
+
+  <div class="finding severity-medium">
+    <div class="finding-header">
+      <h4>3. 指标与异常端点公开暴露运行状态</h4>
+      <span class="badge badge-medium">Medium</span>
+      <span class="badge badge-confirmed">Confirmed</span>
+    </div>
+    <div class="finding-meta">
+      <span>📁 Security / Observability / Backend API</span>
+      <span>📍 /Users/dala/Desktop/项目/0322/SubNotifyHub/api/metrics.py:17-60; /Users/dala/Desktop/项目/0322/SubNotifyHub/api/router.py:13-17</span>
+      <span>🎯 metrics_endpoint / exception_metrics_endpoint / db_pool_metrics_endpoint</span>
+      <span>📊 Confidence: High</span>
+    </div>
+    <div class="problem">
+      <strong>问题：</strong>可观测性端点对排障有价值，但异常类别、模块名、连接池状态和请求指标对攻击者同样有价值。当前没有内置鉴权、开关或 allowlist，安全边界完全依赖外层反向代理。<br>
+      <strong>为什么重要：</strong>运行状态泄露会帮助定位热点接口、异常路径和部署形态，也会让后续攻击更精准。<br>
+      <strong>现实失败场景：</strong>公网暴露 API 后，未登录访问 /metrics/db-pools 获得连接池数量与活跃连接信息，再结合 /metrics/exceptions/counts 判断哪些模块正在失败。<br>
+      <strong>违反原则：</strong>Principle of Least Privilege (4.6)
+    </div>
+    <div class="evidence">/Users/dala/Desktop/项目/0322/SubNotifyHub/api/metrics.py:17 /metrics 返回 Prometheus 文本。
+/Users/dala/Desktop/项目/0322/SubNotifyHub/api/metrics.py:24 /metrics/exceptions 返回异常摘要。
+/Users/dala/Desktop/项目/0322/SubNotifyHub/api/metrics.py:36 /metrics/exceptions/counts 返回按 category/module 聚合的异常计数。
+/Users/dala/Desktop/项目/0322/SubNotifyHub/api/metrics.py:48 /metrics/db-pools 返回 sync/async pool 统计。
+/Users/dala/Desktop/项目/0322/SubNotifyHub/api/router.py:15-17 build_api_router 直接 include metrics_router，未见依赖鉴权或开关。</div>
+    <div class="fix-box">
+      <div class="fix-label">Minimal / Long-term Fix</div>
+      <code>最小修复：增加 METRICS_ENABLED/METRICS_AUTH_TOKEN 或复用 admin 鉴权；默认只在 localhost 或显式启用时暴露细节端点。
+
+长期修复：把公开 health/readiness 与受保护诊断指标拆分路由，Prometheus 抓取使用独立 token 或 mTLS/内网 allowlist。</code>
+    </div>
+    <div class="fix-box" style="margin-top:6px;background:#fff8e1;border-color:#ffe082">
+      <strong>⏱ 预计工作量：</strong> 2-4 小时 &nbsp;·&nbsp; <strong>回归测试建议：</strong> 新增 API contract：未配置 metrics token 时 /metrics/exceptions 和 /metrics/db-pools 返回 404/403；配置 token 后正常返回。
+    </div>
+  </div>
+
+  <div class="finding severity-medium">
+    <div class="finding-header">
+      <h4>4. 115 去重扫描目录失败后跳过并仍返回成功文件列表</h4>
+      <span class="badge badge-medium">Medium</span>
+      <span class="badge badge-confirmed">Confirmed</span>
+    </div>
+    <div class="finding-meta">
+      <span>📁 Stability / Fallback / Observability</span>
+      <span>📍 /Users/dala/Desktop/项目/0322/SubNotifyHub/services/dedup/services/scanner_sources_cloud115.py:18-70</span>
+      <span>🎯 scan_cloud115_source</span>
+      <span>📊 Confidence: High</span>
+    </div>
+    <div class="problem">
+      <strong>问题：</strong>目录级失败被降级为 warn 后，最终结果仍是普通文件列表和成功日志。对去重任务来说，漏扫比失败更危险：用户会相信扫描覆盖了全部目录。<br>
+      <strong>为什么重要：</strong>风控、限流、目录权限或临时网络错误都会造成局部缺失；若结果被用于删除/合并建议，会产生错误决策。<br>
+      <strong>现实失败场景：</strong>115 接口对某个大目录限流，扫描跳过该目录但返回已有 files；去重界面显示完成，用户基于不完整数据处理重复项。<br>
+      <strong>违反原则：</strong>Don&#x27;t Swallow Errors (6.1), Fail-Fast (4.4), Principle of Least Surprise (3.1)
+    </div>
+    <div class="evidence">/Users/dala/Desktop/项目/0322/SubNotifyHub/services/dedup/services/scanner_sources_cloud115.py:43-54 对每个目录调用 _scan_115_directory。
+/Users/dala/Desktop/项目/0322/SubNotifyHub/services/dedup/services/scanner_sources_cloud115.py:55-60 捕获 Exception 后只 warn，并继续后续目录。
+/Users/dala/Desktop/项目/0322/SubNotifyHub/services/dedup/services/scanner_sources_cloud115.py:62 记录 &quot;115 扫描完成&quot;。
+/Users/dala/Desktop/项目/0322/SubNotifyHub/services/dedup/services/scanner_sources_cloud115.py:70 return files，调用方无法区分全量成功与局部失败。</div>
+    <div class="fix-box">
+      <div class="fix-label">Minimal / Long-term Fix</div>
+      <code>最小修复：累计 failed_dirs，并在返回对象或 scanner 状态中标记 partial/degraded；默认把目录失败视为任务失败或至少向 UI 暴露 partial=true。
+
+长期修复：引入扫描结果类型 ScanResult(files, failed_dirs, partial, retry_after)，支持按目录重试和用户可见的失败摘要。</code>
+    </div>
+    <div class="fix-box" style="margin-top:6px;background:#fff8e1;border-color:#ffe082">
+      <strong>⏱ 预计工作量：</strong> 半天-1 天 &nbsp;·&nbsp; <strong>回归测试建议：</strong> 新增单测：mock _scan_115_directory 对某 cid 抛异常，断言任务状态为 partial/failed，日志和返回值包含 failed cid，不能只返回成功 files。
+    </div>
+  </div>
+
+  <div class="finding severity-medium">
+    <div class="finding-header">
+      <h4>5. 封面缓存每次命中或写入都全目录 rglob 执行 LRU</h4>
+      <span class="badge badge-medium">Medium</span>
+      <span class="badge badge-confirmed">Confirmed</span>
+    </div>
+    <div class="finding-meta">
+      <span>📁 Performance / Stability</span>
+      <span>📍 /Users/dala/Desktop/项目/0322/SubNotifyHub/crawler/cover_cache.py:217-245, 360-440, 473-479</span>
+      <span>🎯 ensure_cache_limits / get_or_build_cover</span>
+      <span>📊 Confidence: High</span>
+    </div>
+    <div class="problem">
+      <strong>问题：</strong>缓存限额本身是必要的，但把全目录 rglob/stat/sort 放到每个封面请求的命中和写入路径，会让海报墙、批量刷新和高并发访问随着缓存规模变慢。<br>
+      <strong>为什么重要：</strong>当缓存接近 2 万文件时，一次普通命中也可能触发大量文件系统 I/O，影响 API 延迟并放大磁盘抖动。<br>
+      <strong>现实失败场景：</strong>用户打开包含大量条目的海报墙；每个 cover 请求命中缓存后都遍历 poster_cache，页面延迟飙升，磁盘 I/O 成为瓶颈。<br>
+      <strong>违反原则：</strong>Unbounded Resources Must Not Grow Forever (10.2) — 已有上限但执行策略位于热路径
+    </div>
+    <div class="evidence">/Users/dala/Desktop/项目/0322/SubNotifyHub/crawler/cover_cache.py:224-238 ensure_cache_limits 对 cache_dir().rglob(&quot;*&quot;) 做全树遍历并 stat 每个文件。
+/Users/dala/Desktop/项目/0322/SubNotifyHub/crawler/cover_cache.py:240-245 超限时排序删除最旧文件。
+/Users/dala/Desktop/项目/0322/SubNotifyHub/crawler/cover_cache.py:369 _store_raw_cover 写入后调用 ensure_cache_limits。
+/Users/dala/Desktop/项目/0322/SubNotifyHub/crawler/cover_cache.py:440 _store_processed_cover 写入后调用 ensure_cache_limits。
+/Users/dala/Desktop/项目/0322/SubNotifyHub/crawler/cover_cache.py:478 缓存命中也调用 ensure_cache_limits。
+默认上限 COVER_CACHE_MAX_FILES=20000、COVER_CACHE_MAX_GB=20.0；热路径全树扫描会随缓存规模线性增长。</div>
+    <div class="fix-box">
+      <div class="fix-label">Minimal / Long-term Fix</div>
+      <code>最小修复：只在写入后按采样或节流执行 LRU，例如每 N 次写入/每 60 秒最多一次；缓存命中只 touch，不做全量 eviction。
+
+长期修复：维护轻量索引或后台清理任务，把 eviction 从请求路径移到异步维护流程，并记录耗时指标。</code>
+    </div>
+    <div class="fix-box" style="margin-top:6px;background:#fff8e1;border-color:#ffe082">
+      <strong>⏱ 预计工作量：</strong> 半天 &nbsp;·&nbsp; <strong>回归测试建议：</strong> 新增性能/行为测试：预置多个缓存文件，连续命中同一 cover 时 ensure_cache_limits 不应每次被调用；写入节流窗口内最多执行一次。
+    </div>
+  </div>
+
+  <div class="finding severity-medium">
+    <div class="finding-header">
+      <h4>6. 后端长函数与前端大型 SFC 将多个职责集中到少数热点</h4>
+      <span class="badge badge-medium">Medium</span>
+      <span class="badge badge-confirmed">Confirmed</span>
+    </div>
+    <div class="finding-meta">
+      <span>📁 Maintainability / Architecture / Frontend State</span>
+      <span>📍 /Users/dala/Desktop/项目/0322/SubNotifyHub/tg_bot/features/http_other/http_other_usecase.py:225-593; /Users/dala/Desktop/项目/0322/SubNotifyHub/crawler/plugins/sehuatang.py:238-573; /Users/dala/Desktop/项目/0322/SubNotifyHub/frontend/src/features/config/components/panels/HdhivePanel.vue:1-594</span>
+      <span>🎯 process_http_other_callback / discover / HdhivePanel.vue 等</span>
+      <span>📊 Confidence: High</span>
+    </div>
+    <div class="problem">
+      <strong>问题：</strong>这些热点函数/组件通常同时承担输入解析、状态机、远端调用、日志、UI 状态和结果格式化。即使当前测试能通过，变更时也需要理解大量分支组合，容易在局部修复时破坏其它行为。<br>
+      <strong>为什么重要：</strong>高复杂度会抬高 review 和测试成本；后续新增平台、字段或 UI 状态时，修改点会继续集中在这些大文件。<br>
+      <strong>现实失败场景：</strong>需要调整 http_other 某一按钮回调逻辑；开发者修改 369 行函数中的一个分支，但遗漏另一个状态路径，导致跨功能回调回归。<br>
+      <strong>违反原则：</strong>Single Responsibility (1.1), Function/Method Size (1.3), Cyclomatic Complexity (1.6), File Size Limit (1.2)
+    </div>
+    <div class="evidence">静态扫描覆盖 2211 个候选文件。最长生产函数：
+/Users/dala/Desktop/项目/0322/SubNotifyHub/tg_bot/features/http_other/http_other_usecase.py:225-593 process_http_other_callback 长 369 行、85 个分支、嵌套 6 层。
+/Users/dala/Desktop/项目/0322/SubNotifyHub/crawler/plugins/sehuatang.py:238-573 discover 长 336 行、101 个分支。
+/Users/dala/Desktop/项目/0322/SubNotifyHub/integrations/tmdb_match/tmdb_match_guess.py:88-365 guess_tmdb_from_filename 长 278 行、嵌套 8 层。
+大型 Vue 组件：HdhivePanel.vue 594 行、DefaultsPage.vue 534 行、WallPage.vue 495 行、TasksTable.vue 482 行、MediaHero.vue 452 行、TasksDashboard.vue 441 行、Cloud115Panel.vue 418 行。</div>
+    <div class="fix-box">
+      <div class="fix-label">Minimal / Long-term Fix</div>
+      <code>最小修复：不要大重写；为最热路径先提取纯函数/策略表，例如状态解析、权限检查、远端提交、响应渲染分离，并用现有测试锁住行为。
+
+长期修复：按 feature/usecase/component boundary 拆分：后端使用小用例 + adapter，前端把大型 SFC 拆成容器组件、展示组件和 composable。</code>
+    </div>
+    <div class="fix-box" style="margin-top:6px;background:#fff8e1;border-color:#ffe082">
+      <strong>⏱ 预计工作量：</strong> 3-7 天分批 &nbsp;·&nbsp; <strong>回归测试建议：</strong> 每次提取前先补 characterization tests：固定输入状态和外部 adapter fake，断言可观察输出、日志字段和状态转移不变。
+    </div>
+  </div>
+
+  <div class="finding severity-medium">
+    <div class="finding-header">
+      <h4>7. 测试数量很大，但 shim/fake-module/实现细节测试比例偏高</h4>
+      <span class="badge badge-medium">Medium</span>
+      <span class="badge badge-suspected">Suspected</span>
+    </div>
+    <div class="finding-meta">
+      <span>📁 Testing / Testing-Authenticity</span>
+      <span>📍 /Users/dala/Desktop/项目/0322/SubNotifyHub/tests/unit/*; /Users/dala/Desktop/项目/0322/SubNotifyHub/tests/contract/*</span>
+      <span>🎯 pytest suites / monkeypatch module aliases / fake modules</span>
+      <span>📊 Confidence: Medium</span>
+    </div>
+    <div class="problem">
+      <strong>问题：</strong>大量 direct/submodule/shim/fake-module 测试通常说明测试在锁内部结构、导入路径和委托细节，而不是只锁用户可见行为。这样的测试会让重构成本升高，并可能在真实集成路径变化时仍保持绿色。<br>
+      <strong>为什么重要：</strong>当测试过度依赖内部模块名和 monkeypatch 细节时，绿色结果不一定等价于真实运行链路可用。<br>
+      <strong>现实失败场景：</strong>一次重构移动 usecase 子模块，行为未变但大量 direct_submodule 测试失败；或者 fake module 覆盖了真实导入边界，CI 未发现真实 adapter 初始化失败。<br>
+      <strong>违反原则：</strong>Test Behavior, Not Implementation (8.1), Don&#x27;t Mock What You Don&#x27;t Own (8.4)
+    </div>
+    <div class="evidence">静态审计计数：test files ≈ 786；pytest mock/patch 相关样本 4723；monkeypatch module alias ≈ 250；fake module loader ≈ 105；direct_submodules_filename ≈ 155。
+/Users/dala/Desktop/项目/0322/SubNotifyHub/tests/unit/test_http_other_usecase_direct_cross_feature_submodules_pr181.py
+/Users/dala/Desktop/项目/0322/SubNotifyHub/tests/unit/test_mediahelp_handlers_cross_feature_delegate_pr60.py
+/Users/dala/Desktop/项目/0322/SubNotifyHub/tests/unit/test_share_resolver_usecase_direct_decision_rules_pr285.py
+同时验证命令显示后端 unit+contract、前端 unit/typecheck/lint 当前均通过；本发现关注的是长期信心质量，不是否定当前测试价值。</div>
+    <div class="fix-box">
+      <div class="fix-label">Minimal / Long-term Fix</div>
+      <code>最小修复：为每个热点功能保留少量 contract/behavior tests 作为主断言；把 shim 测试降级为迁移保护，并在命名或标记上区分。
+
+长期修复：建立测试金字塔策略：端到端 contract 锁契约，unit 测纯函数/用例，不直接测试跨 feature 私有子模块导入链。</code>
+    </div>
+    <div class="fix-box" style="margin-top:6px;background:#fff8e1;border-color:#ffe082">
+      <strong>⏱ 预计工作量：</strong> 2-5 天滚动治理 &nbsp;·&nbsp; <strong>回归测试建议：</strong> 选一个已有 direct_submodule 测试，补一条从公开入口触发的行为测试；重构时保证行为测试保留，内部实现测试可删除或收窄。
+    </div>
+  </div>
+
+  <div class="finding severity-medium">
+    <div class="finding-header">
+      <h4>8. 响应 envelope 存在中间件封装、辅助函数和 ok-shape 兼容三套形状</h4>
+      <span class="badge badge-medium">Medium</span>
+      <span class="badge badge-confirmed">Confirmed</span>
+    </div>
+    <div class="finding-meta">
+      <span>📁 Backend API / Code Consistency / Maintainability</span>
+      <span>📍 /Users/dala/Desktop/项目/0322/SubNotifyHub/core/middleware/response_envelope.py:59-140; /Users/dala/Desktop/项目/0322/SubNotifyHub/api/responses.py:61-99; /Users/dala/Desktop/项目/0322/SubNotifyHub/admin/routes_dashboard_api.py:26-50; /Users/dala/Desktop/项目/0322/SubNotifyHub/frontend/src/features/config/api.ts:30-49</span>
+      <span>🎯 response_envelope middleware / success_response / unwrap</span>
+      <span>📊 Confidence: High</span>
+    </div>
+    <div class="problem">
+      <strong>问题：</strong>兼容层是迁移期常见手段，但现在 envelope 逻辑散落在 middleware、API helper、dashboard route 和前端 unwrap。每新增一个端点或错误字段，都要理解哪一层会包、哪一层会透传、哪一层会剥 ok。<br>
+      <strong>为什么重要：</strong>多套响应形状会增加 contract 测试和前端 unwrap 复杂度，也提高局部路由绕过标准格式的概率。<br>
+      <strong>现实失败场景：</strong>某 admin 路由返回 {ok:false, detail:&quot;...&quot;}，middleware 转成 HTTP_ERROR；前端 config unwrap 又走 ok-shape 兼容，导致同类错误在不同页面呈现不一致。<br>
+      <strong>违反原则：</strong>DRY (4.1), KISS (4.3), Backend API Consistency
+    </div>
+    <div class="evidence">/Users/dala/Desktop/项目/0322/SubNotifyHub/core/middleware/response_envelope.py:59-63 对 /api 或 /admin JSON 响应做统一封装。
+/Users/dala/Desktop/项目/0322/SubNotifyHub/core/middleware/response_envelope.py:85-119 同时识别 existing envelope 与旧 ok 字段。
+/Users/dala/Desktop/项目/0322/SubNotifyHub/api/responses.py:61-99 另有 success_response/error_response 辅助函数直接生成 envelope。
+/Users/dala/Desktop/项目/0322/SubNotifyHub/admin/routes_dashboard_api.py:26-50 又实现局部 _success_response/_error_response。
+/Users/dala/Desktop/项目/0322/SubNotifyHub/frontend/src/features/config/api.ts:30-49 unwrap 同时兼容 envelope 与旧 ok-shape。</div>
+    <div class="fix-box">
+      <div class="fix-label">Minimal / Long-term Fix</div>
+      <code>最小修复：定义迁移截止线：新增端点禁止 ok-shape；保留 middleware 只做最后兜底；局部 route helper 改用 api.responses 或共享 admin response helper。
+
+长期修复：用 OpenAPI contract 固化单一 envelope，前端生成类型只消费一种响应形状；移除 ok-shape 兼容前先保留 deprecation 统计。</code>
+    </div>
+    <div class="fix-box" style="margin-top:6px;background:#fff8e1;border-color:#ffe082">
+      <strong>⏱ 预计工作量：</strong> 1-2 天 &nbsp;·&nbsp; <strong>回归测试建议：</strong> 新增 contract：所有 /admin/api 与 /api JSON 响应只允许 success/data/error/timestamp/trace_id 标准字段；旧 ok-shape 仅列入白名单并输出迁移告警。
+    </div>
+  </div>
+
+  <div class="finding severity-low">
+    <div class="finding-header">
+      <h4>9. 前端 WebSocket payload 直接断言为 WSEvent，缺少运行时 schema 验证</h4>
+      <span class="badge badge-low">Low</span>
+      <span class="badge badge-confirmed">Confirmed</span>
+    </div>
+    <div class="finding-meta">
+      <span>📁 Type Safety / Frontend State / Stability</span>
+      <span>📍 /Users/dala/Desktop/项目/0322/SubNotifyHub/frontend/src/composables/useWebSocket.ts:93-107</span>
+      <span>🎯 _onMessage / _dispatch</span>
+      <span>📊 Confidence: High</span>
+    </div>
+    <div class="problem">
+      <strong>问题：</strong>WebSocket 是运行时输入边界，TypeScript 断言不会验证 payload。当前只确认 channel 为 string，其它字段是否满足具体事件处理器预期完全依赖发送方。<br>
+      <strong>为什么重要：</strong>服务端字段漂移、代理注入或旧版本 payload 都可能让 handler 读取不存在或类型错误的字段；handler 虽捕获异常，但 UI 状态可能已部分更新或事件被静默丢弃。<br>
+      <strong>现实失败场景：</strong>后端某频道把 progress 从 number 改成 string；前端 handler 按 number 计算百分比，UI 显示 NaN 或事件处理失败但用户只看到状态不刷新。<br>
+      <strong>违反原则：</strong>Defensive Programming at External Boundaries (4.5), Type Safety at Boundary
+    </div>
+    <div class="evidence">/Users/dala/Desktop/项目/0322/SubNotifyHub/frontend/src/composables/useWebSocket.ts:96 JSON.parse(raw.data)。
+/Users/dala/Desktop/项目/0322/SubNotifyHub/frontend/src/composables/useWebSocket.ts:100-103 仅特殊处理 ping。
+/Users/dala/Desktop/项目/0322/SubNotifyHub/frontend/src/composables/useWebSocket.ts:105-106 只检查 typeof msg.channel === &quot;string&quot;，随后 _dispatch(msg as unknown as WSEvent)。</div>
+    <div class="fix-box">
+      <div class="fix-label">Minimal / Long-term Fix</div>
+      <code>最小修复：为 WSEvent 增加窄化函数 isWSEvent(raw)，至少校验 channel/type/payload 基本结构；未知事件记录 warn 并丢弃。
+
+长期修复：从 OpenAPI/共享 schema 生成 WebSocket event 类型与运行时 validator，按 channel 分发到强类型 handler。</code>
+    </div>
+    <div class="fix-box" style="margin-top:6px;background:#fff8e1;border-color:#ffe082">
+      <strong>⏱ 预计工作量：</strong> 2-4 小时 &nbsp;·&nbsp; <strong>回归测试建议：</strong> 新增 useWebSocket 单测：无 channel、payload 类型错误、未知 channel 不调用 handler；合法事件正常 dispatch。
+    </div>
+  </div>
+
+  <div class="finding severity-low">
+    <div class="finding-header">
+      <h4>10. useLocalStorage 不校验 JSON 结构且未注销 storage listener</h4>
+      <span class="badge badge-low">Low</span>
+      <span class="badge badge-confirmed">Confirmed</span>
+    </div>
+    <div class="finding-meta">
+      <span>📁 Type Safety / Frontend State</span>
+      <span>📍 /Users/dala/Desktop/项目/0322/SubNotifyHub/frontend/src/composables/useLocalStorage.ts:6-40</span>
+      <span>🎯 useLocalStorage</span>
+      <span>📊 Confidence: High</span>
+    </div>
+    <div class="problem">
+      <strong>问题：</strong>泛型 T 在运行时不会校验结构，localStorage 又可能被旧版本、用户或其它 tab 写入。未注销 listener 在组件多次挂载时会累积。<br>
+      <strong>为什么重要：</strong>如果未来开始使用该 composable，错误结构可能污染响应式状态；长期挂载/卸载会出现重复事件处理和轻微内存泄漏。<br>
+      <strong>现实失败场景：</strong>某页面多次进入离开，每次创建 useLocalStorage；其它 tab 修改同一 key 后触发多个 listener，导致重复写入和 UI 抖动。<br>
+      <strong>违反原则：</strong>Type Safety at Boundary, Resource Cleanup (10.x)
+    </div>
+    <div class="evidence">/Users/dala/Desktop/项目/0322/SubNotifyHub/frontend/src/composables/useLocalStorage.ts:11 JSON.parse(raw) as T。
+/Users/dala/Desktop/项目/0322/SubNotifyHub/frontend/src/composables/useLocalStorage.ts:13 fallback raw as unknown as T。
+/Users/dala/Desktop/项目/0322/SubNotifyHub/frontend/src/composables/useLocalStorage.ts:30 window.addEventListener(&quot;storage&quot;, ...) 未保存 handler，也无 onUnmounted/removeEventListener。
+当前 rg useLocalStorage( frontend/src frontend/tests 未发现实际调用；因此按低优先级未来风险处理。</div>
+    <div class="fix-box">
+      <div class="fix-label">Minimal / Long-term Fix</div>
+      <code>最小修复：若继续保留，增加 validator 参数并在 onUnmounted 中 removeEventListener；未使用则删除该封装并直接采用 @vueuse/core/useStorage 或项目标准工具。
+
+长期修复：统一前端持久化层，对每个 key 声明 schema、版本迁移和默认值策略。</code>
+    </div>
+    <div class="fix-box" style="margin-top:6px;background:#fff8e1;border-color:#ffe082">
+      <strong>⏱ 预计工作量：</strong> 1-2 小时 &nbsp;·&nbsp; <strong>回归测试建议：</strong> 新增 composable 单测：非法 JSON/结构回落到 defaultValue；组件卸载后 storage 事件不再更新 ref。
+    </div>
+  </div>
+
+  <div class="finding severity-low">
+    <div class="finding-header">
+      <h4>11. 前端文档局部过时，与当前 E2E、TypeScript 和 ApiClient 实现不一致</h4>
+      <span class="badge badge-low">Low</span>
+      <span class="badge badge-confirmed">Confirmed</span>
+    </div>
+    <div class="finding-meta">
+      <span>📁 Documentation / Comment Coverage / Release</span>
+      <span>📍 /Users/dala/Desktop/项目/0322/SubNotifyHub/frontend/README.md:89-100; /Users/dala/Desktop/项目/0322/SubNotifyHub/frontend/ARCHITECTURE.md:62-78; /Users/dala/Desktop/项目/0322/SubNotifyHub/frontend/tsconfig.json:8-12</span>
+      <span>🎯 README / ARCHITECTURE ADR</span>
+      <span>📊 Confidence: High</span>
+    </div>
+    <div class="problem">
+      <strong>问题：</strong>文档描述的是旧迁移阶段，当前实现和 CI 已前进。新维护者按文档理解项目时，会低估 ApiClient 复杂度、误判 E2E 状态和 TypeScript 门禁。<br>
+      <strong>为什么重要：</strong>过时文档会直接影响 onboarding、发布 checklist 和审查重点。<br>
+      <strong>现实失败场景：</strong>开发者以为 E2E 尚未接入，修改关键 UI 后只跑 unit；实际 CI 跑 E2E 才发现失败，反馈周期变长。<br>
+      <strong>违反原则：</strong>Documentation Accuracy, Principle of Least Surprise (3.1)
+    </div>
+    <div class="evidence">/Users/dala/Desktop/项目/0322/SubNotifyHub/frontend/README.md:89 写 e2e 为 Playwright（计划中），但 frontend/package.json:15 已有 test:e2e，.github/workflows/frontend.yml:86-90 会安装浏览器并运行 E2E。
+/Users/dala/Desktop/项目/0322/SubNotifyHub/frontend/README.md:96 与 ARCHITECTURE.md:76 仍称 ApiClient 是 &quot;20 行 fetch 封装&quot;，实际 frontend/src/api/client.ts 已包含缓存、inflight、timeout、envelope 归一化等复杂逻辑。
+/Users/dala/Desktop/项目/0322/SubNotifyHub/frontend/ARCHITECTURE.md:62-66 写 noImplicitAny:false 起步，frontend/tsconfig.json:8-12 已 strict:true、noImplicitAny:true。</div>
+    <div class="fix-box">
+      <div class="fix-label">Minimal / Long-term Fix</div>
+      <code>最小修复：更新 README/ARCHITECTURE 的 E2E、ApiClient 和 TS strict 描述；把 ADR 状态标记为 superseded/updated。
+
+长期修复：为文档增加轻量 drift check，例如 README 中命令与 package scripts 的一致性检查。</code>
+    </div>
+    <div class="fix-box" style="margin-top:6px;background:#fff8e1;border-color:#ffe082">
+      <strong>⏱ 预计工作量：</strong> 1 小时 &nbsp;·&nbsp; <strong>回归测试建议：</strong> 新增文档检查或 CI grep：frontend/package.json 存在 test:e2e 时 README 不得包含 &quot;计划中&quot;；tsconfig noImplicitAny 与 ADR 状态一致。
+    </div>
+  </div>
+
+  <div class="finding severity-low">
+    <div class="finding-header">
+      <h4>12. @vueuse/core 是直接依赖但当前源码未使用</h4>
+      <span class="badge badge-low">Low</span>
+      <span class="badge badge-confirmed">Confirmed</span>
+    </div>
+    <div class="finding-meta">
+      <span>📁 Dependency Weight / Release</span>
+      <span>📍 /Users/dala/Desktop/项目/0322/SubNotifyHub/frontend/package.json:19-25; /Users/dala/Desktop/项目/0322/SubNotifyHub/frontend/src/composables/useLocalStorage.ts:1-2</span>
+      <span>🎯 package dependencies</span>
+      <span>📊 Confidence: High</span>
+    </div>
+    <div class="problem">
+      <strong>问题：</strong>依赖存在但未使用，会增加锁文件体积、审计面和升级成本。低风险但容易长期滞留。<br>
+      <strong>为什么重要：</strong>release gate 已有 pnpm audit；无用依赖会制造额外供应链和维护噪音。<br>
+      <strong>现实失败场景：</strong>@vueuse/core 未来出现 audit advisory 或 peer 版本冲突，即使项目没有使用也会阻塞前端发布。<br>
+      <strong>违反原则：</strong>YAGNI (4.2), Dependency Weight
+    </div>
+    <div class="evidence">/Users/dala/Desktop/项目/0322/SubNotifyHub/frontend/package.json:20 声明 @vueuse/core。
+命令 cd frontend &amp;&amp; pnpm why @vueuse/core 显示它是 subnotifyhub-frontend 的直接 dependencies。
+rg &quot;@vueuse/core&quot; frontend/src frontend/tests 仅命中 useLocalStorage.ts 注释，没有实际 import。
+/Users/dala/Desktop/项目/0322/SubNotifyHub/frontend/src/composables/useLocalStorage.ts:2 注释称如已引入 @vueuse/core 可用 useStorage，但实际保留自研封装。</div>
+    <div class="fix-box">
+      <div class="fix-label">Minimal / Long-term Fix</div>
+      <code>最小修复：二选一：删除 @vueuse/core 依赖；或真正用 useStorage 替换自研 useLocalStorage 并保留测试。
+
+长期修复：加入 depcheck/knip 或自定义 unused dependency 检查到前端 CI。</code>
+    </div>
+    <div class="fix-box" style="margin-top:6px;background:#fff8e1;border-color:#ffe082">
+      <strong>⏱ 预计工作量：</strong> 30-60 分钟 &nbsp;·&nbsp; <strong>回归测试建议：</strong> 执行 pnpm lint/typecheck/test:unit 后再 pnpm why @vueuse/core；若删除依赖，断言 lockfile 更新且源码无 import 缺失。
+    </div>
+  </div>
+
+  <h3 class="section-title" id="architecture">🏛️ Architecture / Module Boundaries</h3>
+  <div class="card">
+    <div class="card-header">已确认/疑似 <span style="font-weight:400;font-size:13px;color:var(--text-secondary)">· 2 个相关发现</span></div>
+    <div class="card-body" style="padding:0">
+      <div class="table-wrap"><table>
+        <thead><tr><th>发现</th><th style="width:100px">严重程度</th><th style="width:110px">状态</th></tr></thead>
+        <tbody><tr><td>后端长函数与前端大型 SFC 将多个职责集中到少数热点</td><td><span class="badge badge-medium">Medium</span></td><td><span class="badge badge-confirmed">Confirmed</span></td></tr>
+<tr><td>响应 envelope 存在中间件封装、辅助函数和 ok-shape 兼容三套形状</td><td><span class="badge badge-medium">Medium</span></td><td><span class="badge badge-confirmed">Confirmed</span></td></tr></tbody>
+      </table></div>
+    </div>
+  </div>
+  <div class="card">
+    <div class="card-header">✅ 已验证事项</div>
+    <div class="card-body"><div class="check-list"><div class="check-item"><span class="check">✓</span> 仓库有明确分层：application/domain/services/ports/integrations/admin/api/frontend。</div>
+<div class="check-item"><span class="check">✓</span> admin/routes.py 通过 include_router 聚合子路由，入口组合关系清晰。</div>
+<div class="check-item"><span class="check">✓</span> 已有 contract 测试覆盖部分模块独立性与运行时交付契约。</div></div></div>
+  </div>
+
+  <h3 class="section-title" id="security">🔒 Security</h3>
+  <div class="card">
+    <div class="card-header">已确认/疑似 <span style="font-weight:400;font-size:13px;color:var(--text-secondary)">· 3 个相关发现</span></div>
+    <div class="card-body" style="padding:0">
+      <div class="table-wrap"><table>
+        <thead><tr><th>发现</th><th style="width:100px">严重程度</th><th style="width:110px">状态</th></tr></thead>
+        <tbody><tr><td>CD2 webhook 未配置 secret 时公开接受任务状态回调</td><td><span class="badge badge-high">High</span></td><td><span class="badge badge-confirmed">Confirmed</span></td></tr>
+<tr><td>默认管理员初始密码为 admin，且 session cookie 默认非 Secure</td><td><span class="badge badge-medium">Medium</span></td><td><span class="badge badge-confirmed">Confirmed</span></td></tr>
+<tr><td>指标与异常端点公开暴露运行状态</td><td><span class="badge badge-medium">Medium</span></td><td><span class="badge badge-confirmed">Confirmed</span></td></tr></tbody>
+      </table></div>
+    </div>
+  </div>
+  <div class="card">
+    <div class="card-header">✅ 已验证事项</div>
+    <div class="card-body"><div class="check-list"><div class="check-item"><span class="check">✓</span> Emby webhook 调用了 verify_emby_webhook；Telegram webhook 使用路径 secret 且 polling 模式禁用 webhook。</div>
+<div class="check-item"><span class="check">✓</span> 管理员密码存储使用本地密码文件与 PBKDF2 迭代参数，且首次登录强制改密作为缓解。</div>
+<div class="check-item"><span class="check">✓</span> docker-entrypoint.sh 会收紧 /data/.env 权限为 600。</div></div></div>
+  </div>
+
+  <h3 class="section-title" id="stability">⚡ Stability / Error Handling</h3>
+  <div class="card">
+    <div class="card-header">已确认/疑似 <span style="font-weight:400;font-size:13px;color:var(--text-secondary)">· 3 个相关发现</span></div>
+    <div class="card-body" style="padding:0">
+      <div class="table-wrap"><table>
+        <thead><tr><th>发现</th><th style="width:100px">严重程度</th><th style="width:110px">状态</th></tr></thead>
+        <tbody><tr><td>115 去重扫描目录失败后跳过并仍返回成功文件列表</td><td><span class="badge badge-medium">Medium</span></td><td><span class="badge badge-confirmed">Confirmed</span></td></tr>
+<tr><td>封面缓存每次命中或写入都全目录 rglob 执行 LRU</td><td><span class="badge badge-medium">Medium</span></td><td><span class="badge badge-confirmed">Confirmed</span></td></tr>
+<tr><td>前端 WebSocket payload 直接断言为 WSEvent，缺少运行时 schema 验证</td><td><span class="badge badge-low">Low</span></td><td><span class="badge badge-confirmed">Confirmed</span></td></tr></tbody>
+      </table></div>
+    </div>
+  </div>
+  <div class="card">
+    <div class="card-header">✅ 已验证事项</div>
+    <div class="card-body"><div class="check-list"><div class="check-item"><span class="check">✓</span> 存在 /health、/readyz 和 Docker HEALTHCHECK。</div>
+<div class="check-item"><span class="check">✓</span> CI nightly 覆盖 unit/integration/contract/property 与 runtime baseline。</div>
+<div class="check-item"><span class="check">✓</span> CD2 webhook 配置读取失败时拒绝请求，避免鉴权配置不可读时继续处理。</div></div></div>
+  </div>
+
+  <h3 class="section-title" id="performance">🚀 Performance / Scalability</h3>
+  <div class="card">
+    <div class="card-header">已确认/疑似 <span style="font-weight:400;font-size:13px;color:var(--text-secondary)">· 1 个相关发现</span></div>
+    <div class="card-body" style="padding:0">
+      <div class="table-wrap"><table>
+        <thead><tr><th>发现</th><th style="width:100px">严重程度</th><th style="width:110px">状态</th></tr></thead>
+        <tbody><tr><td>封面缓存每次命中或写入都全目录 rglob 执行 LRU</td><td><span class="badge badge-medium">Medium</span></td><td><span class="badge badge-confirmed">Confirmed</span></td></tr></tbody>
+      </table></div>
+    </div>
+  </div>
+  <div class="card">
+    <div class="card-header">✅ 已验证事项</div>
+    <div class="card-body"><div class="check-list"><div class="check-item"><span class="check">✓</span> 前端 ApiClient 有 GET cache、AbortController 和 inflight envelope coalescing。</div>
+<div class="check-item"><span class="check">✓</span> 封面缓存有文件数/容量上限，风险集中在执行时机而非完全无界。</div>
+<div class="check-item"><span class="check">✓</span> 前端 CI 包含 build、coverage 与 E2E，能发现部分体积和运行时问题。</div></div></div>
+  </div>
+
+  <h3 class="section-title" id="testing">🧪 Testing Quality</h3>
+  <div class="card">
+    <div class="card-header">已确认/疑似 <span style="font-weight:400;font-size:13px;color:var(--text-secondary)">· 1 个相关发现</span></div>
+    <div class="card-body" style="padding:0">
+      <div class="table-wrap"><table>
+        <thead><tr><th>发现</th><th style="width:100px">严重程度</th><th style="width:110px">状态</th></tr></thead>
+        <tbody><tr><td>测试数量很大，但 shim/fake-module/实现细节测试比例偏高</td><td><span class="badge badge-medium">Medium</span></td><td><span class="badge badge-suspected">Suspected</span></td></tr></tbody>
+      </table></div>
+    </div>
+  </div>
+  <div class="card">
+    <div class="card-header">✅ 已验证事项</div>
+    <div class="card-body"><div class="check-list"><div class="check-item"><span class="check">✓</span> 本次审计继承的验证显示：后端 unit+contract、ruff、pyright phase1、前端 lint/typecheck/unit 均通过。</div>
+<div class="check-item"><span class="check">✓</span> tests/contract 与 tests/property 存在，CI nightly 会运行更重的回归集合。</div>
+<div class="check-item"><span class="check">✓</span> 前端 Vitest 覆盖 44 个文件 / 370 个测试。</div></div></div>
+  </div>
+
+  <h3 class="section-title" id="maintainability">📐 Maintainability</h3>
+  <div class="card">
+    <div class="card-header">已确认/疑似 <span style="font-weight:400;font-size:13px;color:var(--text-secondary)">· 3 个相关发现</span></div>
+    <div class="card-body" style="padding:0">
+      <div class="table-wrap"><table>
+        <thead><tr><th>发现</th><th style="width:100px">严重程度</th><th style="width:110px">状态</th></tr></thead>
+        <tbody><tr><td>后端长函数与前端大型 SFC 将多个职责集中到少数热点</td><td><span class="badge badge-medium">Medium</span></td><td><span class="badge badge-confirmed">Confirmed</span></td></tr>
+<tr><td>@vueuse/core 是直接依赖但当前源码未使用</td><td><span class="badge badge-low">Low</span></td><td><span class="badge badge-confirmed">Confirmed</span></td></tr>
+<tr><td>响应 envelope 存在中间件封装、辅助函数和 ok-shape 兼容三套形状</td><td><span class="badge badge-medium">Medium</span></td><td><span class="badge badge-confirmed">Confirmed</span></td></tr></tbody>
+      </table></div>
+    </div>
+  </div>
+  <div class="card">
+    <div class="card-header">✅ 已验证事项</div>
+    <div class="card-body"><div class="check-list"><div class="check-item"><span class="check">✓</span> 大量模块已按 feature/usecase/adapter 命名，目录职责总体可辨认。</div>
+<div class="check-item"><span class="check">✓</span> Ruff、ESLint、Prettier 与 Pyright 门禁已接入。</div>
+<div class="check-item"><span class="check">✓</span> AGENTS.md 明确了路径风险、验证命令和变更边界。</div></div></div>
+  </div>
+
+  <h3 class="section-title" id="design">🧭 Design Principles Compliance</h3>
+  <div class="card">
+    <div class="card-header">已确认/疑似 <span style="font-weight:400;font-size:13px;color:var(--text-secondary)">· 4 个相关发现</span></div>
+    <div class="card-body" style="padding:0">
+      <div class="table-wrap"><table>
+        <thead><tr><th>发现</th><th style="width:100px">严重程度</th><th style="width:110px">状态</th></tr></thead>
+        <tbody><tr><td>CD2 webhook 未配置 secret 时公开接受任务状态回调</td><td><span class="badge badge-high">High</span></td><td><span class="badge badge-confirmed">Confirmed</span></td></tr>
+<tr><td>115 去重扫描目录失败后跳过并仍返回成功文件列表</td><td><span class="badge badge-medium">Medium</span></td><td><span class="badge badge-confirmed">Confirmed</span></td></tr>
+<tr><td>后端长函数与前端大型 SFC 将多个职责集中到少数热点</td><td><span class="badge badge-medium">Medium</span></td><td><span class="badge badge-confirmed">Confirmed</span></td></tr>
+<tr><td>响应 envelope 存在中间件封装、辅助函数和 ok-shape 兼容三套形状</td><td><span class="badge badge-medium">Medium</span></td><td><span class="badge badge-confirmed">Confirmed</span></td></tr></tbody>
+      </table></div>
+    </div>
+  </div>
+  <div class="card">
+    <div class="card-header">✅ 已验证事项</div>
+    <div class="card-body"><div class="check-list"><div class="check-item"><span class="check">✓</span> 项目已引入 domain/application/ports 等抽象，说明核心分层方向正确。</div>
+<div class="check-item"><span class="check">✓</span> Docker 使用非 root appuser 运行，符合最小权限方向。</div>
+<div class="check-item"><span class="check">✓</span> 部分错误策略已经显式记录 reason/site，便于收敛后续 fail-fast 改造。</div></div></div>
+  </div>
+
+  <h3 class="section-title" id="release">🚢 Release / Deployment</h3>
+  <div class="card">
+    <div class="card-header">已确认/疑似 <span style="font-weight:400;font-size:13px;color:var(--text-secondary)">· 4 个相关发现</span></div>
+    <div class="card-body" style="padding:0">
+      <div class="table-wrap"><table>
+        <thead><tr><th>发现</th><th style="width:100px">严重程度</th><th style="width:110px">状态</th></tr></thead>
+        <tbody><tr><td>默认管理员初始密码为 admin，且 session cookie 默认非 Secure</td><td><span class="badge badge-medium">Medium</span></td><td><span class="badge badge-confirmed">Confirmed</span></td></tr>
+<tr><td>指标与异常端点公开暴露运行状态</td><td><span class="badge badge-medium">Medium</span></td><td><span class="badge badge-confirmed">Confirmed</span></td></tr>
+<tr><td>前端文档局部过时，与当前 E2E、TypeScript 和 ApiClient 实现不一致</td><td><span class="badge badge-low">Low</span></td><td><span class="badge badge-confirmed">Confirmed</span></td></tr>
+<tr><td>@vueuse/core 是直接依赖但当前源码未使用</td><td><span class="badge badge-low">Low</span></td><td><span class="badge badge-confirmed">Confirmed</span></td></tr></tbody>
+      </table></div>
+    </div>
+  </div>
+  <div class="card">
+    <div class="card-header">✅ 已验证事项</div>
+    <div class="card-body"><div class="check-list"><div class="check-item"><span class="check">✓</span> .github/workflows/ci.yml 有 PR gate：ruff、compile、ban-patterns、layering、modularity、typecheck。</div>
+<div class="check-item"><span class="check">✓</span> .github/workflows/frontend.yml 有 pnpm audit、lint、typecheck、coverage、build、Playwright E2E。</div>
+<div class="check-item"><span class="check">✓</span> Dockerfile 是多阶段镜像，docker-compose.yaml 有 healthcheck 和 named volume。</div></div></div>
+  </div>
+
+  <h3 class="section-title" id="documentation">📚 Documentation Accuracy</h3>
+  <div class="card">
+    <div class="card-header">已确认/疑似 <span style="font-weight:400;font-size:13px;color:var(--text-secondary)">· 1 个相关发现</span></div>
+    <div class="card-body" style="padding:0">
+      <div class="table-wrap"><table>
+        <thead><tr><th>发现</th><th style="width:100px">严重程度</th><th style="width:110px">状态</th></tr></thead>
+        <tbody><tr><td>前端文档局部过时，与当前 E2E、TypeScript 和 ApiClient 实现不一致</td><td><span class="badge badge-low">Low</span></td><td><span class="badge badge-confirmed">Confirmed</span></td></tr></tbody>
+      </table></div>
+    </div>
+  </div>
+  <div class="card">
+    <div class="card-header">✅ 已验证事项</div>
+    <div class="card-body"><div class="check-list"><div class="check-item"><span class="check">✓</span> frontend/ARCHITECTURE.md 记录了 Vue、Pinia、ApiClient、CSS scoped 等 ADR 背景。</div>
+<div class="check-item"><span class="check">✓</span> 项目级 AGENTS.md 对命令、风险目录和交付标准描述具体。</div>
+<div class="check-item"><span class="check">✓</span> 多个模块有 docstring 解释职责与返回格式。</div></div></div>
+  </div>
+
+  <h3 class="section-title" id="configuration">⚙️ Configuration Safety</h3>
+  <div class="card">
+    <div class="card-header">已确认/疑似 <span style="font-weight:400;font-size:13px;color:var(--text-secondary)">· 2 个相关发现</span></div>
+    <div class="card-body" style="padding:0">
+      <div class="table-wrap"><table>
+        <thead><tr><th>发现</th><th style="width:100px">严重程度</th><th style="width:110px">状态</th></tr></thead>
+        <tbody><tr><td>CD2 webhook 未配置 secret 时公开接受任务状态回调</td><td><span class="badge badge-high">High</span></td><td><span class="badge badge-confirmed">Confirmed</span></td></tr>
+<tr><td>默认管理员初始密码为 admin，且 session cookie 默认非 Secure</td><td><span class="badge badge-medium">Medium</span></td><td><span class="badge badge-confirmed">Confirmed</span></td></tr></tbody>
+      </table></div>
+    </div>
+  </div>
+  <div class="card">
+    <div class="card-header">✅ 已验证事项</div>
+    <div class="card-body"><div class="check-list"><div class="check-item"><span class="check">✓</span> crawler/config.py 集中解析 CD2/115 等运行时配置。</div>
+<div class="check-item"><span class="check">✓</span> settings/admin.py 对 ADMIN_PASSWORD_FILE 做路径归一化与 fallback。</div>
+<div class="check-item"><span class="check">✓</span> docker-compose.yaml 显式映射 /data 与 MEDIA_DIR，降低首次部署路径不确定性。</div></div></div>
+  </div>
+
+  <h3 class="section-title" id="observability">📈 Observability</h3>
+  <div class="card">
+    <div class="card-header">已确认/疑似 <span style="font-weight:400;font-size:13px;color:var(--text-secondary)">· 2 个相关发现</span></div>
+    <div class="card-body" style="padding:0">
+      <div class="table-wrap"><table>
+        <thead><tr><th>发现</th><th style="width:100px">严重程度</th><th style="width:110px">状态</th></tr></thead>
+        <tbody><tr><td>指标与异常端点公开暴露运行状态</td><td><span class="badge badge-medium">Medium</span></td><td><span class="badge badge-confirmed">Confirmed</span></td></tr>
+<tr><td>115 去重扫描目录失败后跳过并仍返回成功文件列表</td><td><span class="badge badge-medium">Medium</span></td><td><span class="badge badge-confirmed">Confirmed</span></td></tr></tbody>
+      </table></div>
+    </div>
+  </div>
+  <div class="card">
+    <div class="card-header">✅ 已验证事项</div>
+    <div class="card-body"><div class="check-list"><div class="check-item"><span class="check">✓</span> bootstrap/request_logging.py 记录 http_requests 与 http_request_duration_ms。</div>
+<div class="check-item"><span class="check">✓</span> core/middleware/response_envelope.py 会注入/透传 trace_id。</div>
+<div class="check-item"><span class="check">✓</span> 业务日志中普遍包含 reason/site/任务ID 等字段，便于定位。</div></div></div>
+  </div>
+
+  <h3 class="section-title" id="fallback">🛟 Fallback / Defensive Code</h3>
+  <div class="card">
+    <div class="card-header">已确认/疑似 <span style="font-weight:400;font-size:13px;color:var(--text-secondary)">· 2 个相关发现</span></div>
+    <div class="card-body" style="padding:0">
+      <div class="table-wrap"><table>
+        <thead><tr><th>发现</th><th style="width:100px">严重程度</th><th style="width:110px">状态</th></tr></thead>
+        <tbody><tr><td>115 去重扫描目录失败后跳过并仍返回成功文件列表</td><td><span class="badge badge-medium">Medium</span></td><td><span class="badge badge-confirmed">Confirmed</span></td></tr>
+<tr><td>useLocalStorage 不校验 JSON 结构且未注销 storage listener</td><td><span class="badge badge-low">Low</span></td><td><span class="badge badge-confirmed">Confirmed</span></td></tr></tbody>
+      </table></div>
+    </div>
+  </div>
+  <div class="card">
+    <div class="card-header">✅ 已验证事项</div>
+    <div class="card-body"><div class="check-list"><div class="check-item"><span class="check">✓</span> CD2 配置不可读时选择拒绝回调，而不是静默绕过鉴权。</div>
+<div class="check-item"><span class="check">✓</span> docker-entrypoint.sh 对目录创建/chown 失败会 warn，不直接吞掉启动上下文。</div>
+<div class="check-item"><span class="check">✓</span> 审计扫描显示大量 fallback 都有 warn 文案与建议，问题主要集中在局部成功语义。</div></div></div>
+  </div>
+
+  <h3 class="section-title" id="testing-authenticity">🧫 Testing Authenticity</h3>
+  <div class="card">
+    <div class="card-header">已确认/疑似 <span style="font-weight:400;font-size:13px;color:var(--text-secondary)">· 1 个相关发现</span></div>
+    <div class="card-body" style="padding:0">
+      <div class="table-wrap"><table>
+        <thead><tr><th>发现</th><th style="width:100px">严重程度</th><th style="width:110px">状态</th></tr></thead>
+        <tbody><tr><td>测试数量很大，但 shim/fake-module/实现细节测试比例偏高</td><td><span class="badge badge-medium">Medium</span></td><td><span class="badge badge-suspected">Suspected</span></td></tr></tbody>
+      </table></div>
+    </div>
+  </div>
+  <div class="card">
+    <div class="card-header">✅ 已验证事项</div>
+    <div class="card-body"><div class="check-list"><div class="check-item"><span class="check">✓</span> contract tests 覆盖 API envelope、runtime delivery、logging properties 等跨模块契约。</div>
+<div class="check-item"><span class="check">✓</span> frontend E2E 已接入 CI，能覆盖部分真实浏览器路径。</div>
+<div class="check-item"><span class="check">✓</span> 本次针对 Cloud115/MediaHelp 的定向测试 11 passed，可验证当前改动相关路径。</div></div></div>
+  </div>
+
+  <h3 class="section-title" id="type-safety">🧷 Type Safety</h3>
+  <div class="card">
+    <div class="card-header">已确认/疑似 <span style="font-weight:400;font-size:13px;color:var(--text-secondary)">· 2 个相关发现</span></div>
+    <div class="card-body" style="padding:0">
+      <div class="table-wrap"><table>
+        <thead><tr><th>发现</th><th style="width:100px">严重程度</th><th style="width:110px">状态</th></tr></thead>
+        <tbody><tr><td>前端 WebSocket payload 直接断言为 WSEvent，缺少运行时 schema 验证</td><td><span class="badge badge-low">Low</span></td><td><span class="badge badge-confirmed">Confirmed</span></td></tr>
+<tr><td>useLocalStorage 不校验 JSON 结构且未注销 storage listener</td><td><span class="badge badge-low">Low</span></td><td><span class="badge badge-confirmed">Confirmed</span></td></tr></tbody>
+      </table></div>
+    </div>
+  </div>
+  <div class="card">
+    <div class="card-header">✅ 已验证事项</div>
+    <div class="card-body"><div class="check-list"><div class="check-item"><span class="check">✓</span> frontend/tsconfig.json 开启 strict、noImplicitAny、noUnusedLocals、noUnusedParameters。</div>
+<div class="check-item"><span class="check">✓</span> pyright phase1 当前 0 diagnostics。</div>
+<div class="check-item"><span class="check">✓</span> 前端无 @ts-ignore 样本，unsafe 主要集中在显式 unknown/as 边界。</div></div></div>
+  </div>
+
+  <h3 class="section-title" id="frontend-state">🖥️ Frontend State</h3>
+  <div class="card">
+    <div class="card-header">已确认/疑似 <span style="font-weight:400;font-size:13px;color:var(--text-secondary)">· 3 个相关发现</span></div>
+    <div class="card-body" style="padding:0">
+      <div class="table-wrap"><table>
+        <thead><tr><th>发现</th><th style="width:100px">严重程度</th><th style="width:110px">状态</th></tr></thead>
+        <tbody><tr><td>后端长函数与前端大型 SFC 将多个职责集中到少数热点</td><td><span class="badge badge-medium">Medium</span></td><td><span class="badge badge-confirmed">Confirmed</span></td></tr>
+<tr><td>前端 WebSocket payload 直接断言为 WSEvent，缺少运行时 schema 验证</td><td><span class="badge badge-low">Low</span></td><td><span class="badge badge-confirmed">Confirmed</span></td></tr>
+<tr><td>useLocalStorage 不校验 JSON 结构且未注销 storage listener</td><td><span class="badge badge-low">Low</span></td><td><span class="badge badge-confirmed">Confirmed</span></td></tr></tbody>
+      </table></div>
+    </div>
+  </div>
+  <div class="card">
+    <div class="card-header">✅ 已验证事项</div>
+    <div class="card-body"><div class="check-list"><div class="check-item"><span class="check">✓</span> 前端使用 Pinia 管理跨组件状态，避免完全自研全局 reactive store。</div>
+<div class="check-item"><span class="check">✓</span> ApiClient 支持 abortInflight，能在路由切换等场景清理请求。</div>
+<div class="check-item"><span class="check">✓</span> 组件状态多数限制在 feature 子目录内，跨域共享较少。</div></div></div>
+  </div>
+
+  <h3 class="section-title" id="backend-api">🔌 Backend API</h3>
+  <div class="card">
+    <div class="card-header">已确认/疑似 <span style="font-weight:400;font-size:13px;color:var(--text-secondary)">· 3 个相关发现</span></div>
+    <div class="card-body" style="padding:0">
+      <div class="table-wrap"><table>
+        <thead><tr><th>发现</th><th style="width:100px">严重程度</th><th style="width:110px">状态</th></tr></thead>
+        <tbody><tr><td>CD2 webhook 未配置 secret 时公开接受任务状态回调</td><td><span class="badge badge-high">High</span></td><td><span class="badge badge-confirmed">Confirmed</span></td></tr>
+<tr><td>指标与异常端点公开暴露运行状态</td><td><span class="badge badge-medium">Medium</span></td><td><span class="badge badge-confirmed">Confirmed</span></td></tr>
+<tr><td>响应 envelope 存在中间件封装、辅助函数和 ok-shape 兼容三套形状</td><td><span class="badge badge-medium">Medium</span></td><td><span class="badge badge-confirmed">Confirmed</span></td></tr></tbody>
+      </table></div>
+    </div>
+  </div>
+  <div class="card">
+    <div class="card-header">✅ 已验证事项</div>
+    <div class="card-body"><div class="check-list"><div class="check-item"><span class="check">✓</span> api/router.py 与 admin/routes.py 统一聚合 APIRouter，路由注册路径清晰。</div>
+<div class="check-item"><span class="check">✓</span> api.responses 定义 success/error envelope，响应中带 timestamp/trace_id。</div>
+<div class="check-item"><span class="check">✓</span> 已有 contract 测试覆盖部分响应 envelope 与 admin legacy alias 边界。</div></div></div>
+  </div>
+
+  <h3 class="section-title" id="dependency-weight">📦 Dependency Weight</h3>
+  <div class="card">
+    <div class="card-header">已确认/疑似 <span style="font-weight:400;font-size:13px;color:var(--text-secondary)">· 1 个相关发现</span></div>
+    <div class="card-body" style="padding:0">
+      <div class="table-wrap"><table>
+        <thead><tr><th>发现</th><th style="width:100px">严重程度</th><th style="width:110px">状态</th></tr></thead>
+        <tbody><tr><td>@vueuse/core 是直接依赖但当前源码未使用</td><td><span class="badge badge-low">Low</span></td><td><span class="badge badge-confirmed">Confirmed</span></td></tr></tbody>
+      </table></div>
+    </div>
+  </div>
+  <div class="card">
+    <div class="card-header">✅ 已验证事项</div>
+    <div class="card-body"><div class="check-list"><div class="check-item"><span class="check">✓</span> requirements/requirements.lock 与 frontend/pnpm-lock.yaml 存在，可复现安装。</div>
+<div class="check-item"><span class="check">✓</span> 前端选择 fetch 而非 axios，减少一个常见重量依赖。</div>
+<div class="check-item"><span class="check">✓</span> frontend CI 执行 pnpm audit --audit-level high。</div></div></div>
+  </div>
+
+  <h3 class="section-title" id="code-consistency">🧩 Code Consistency</h3>
+  <div class="card">
+    <div class="card-header">已确认/疑似 <span style="font-weight:400;font-size:13px;color:var(--text-secondary)">· 2 个相关发现</span></div>
+    <div class="card-body" style="padding:0">
+      <div class="table-wrap"><table>
+        <thead><tr><th>发现</th><th style="width:100px">严重程度</th><th style="width:110px">状态</th></tr></thead>
+        <tbody><tr><td>后端长函数与前端大型 SFC 将多个职责集中到少数热点</td><td><span class="badge badge-medium">Medium</span></td><td><span class="badge badge-confirmed">Confirmed</span></td></tr>
+<tr><td>响应 envelope 存在中间件封装、辅助函数和 ok-shape 兼容三套形状</td><td><span class="badge badge-medium">Medium</span></td><td><span class="badge badge-confirmed">Confirmed</span></td></tr></tbody>
+      </table></div>
+    </div>
+  </div>
+  <div class="card">
+    <div class="card-header">✅ 已验证事项</div>
+    <div class="card-body"><div class="check-list"><div class="check-item"><span class="check">✓</span> Ruff select E/F/W/I/B，前端 ESLint --max-warnings 0，格式与导入门禁较强。</div>
+<div class="check-item"><span class="check">✓</span> 命名中大量使用 routes_*/usecases/services，整体工程词汇较统一。</div>
+<div class="check-item"><span class="check">✓</span> AGENTS.md 明确禁止削弱测试断言与静默 fallback，和代码审计方向一致。</div></div></div>
+  </div>
+
+  <h3 class="section-title" id="comment-coverage">💬 Comment Coverage</h3>
+  <div class="card">
+    <div class="card-header">已确认/疑似 <span style="font-weight:400;font-size:13px;color:var(--text-secondary)">· 1 个相关发现</span></div>
+    <div class="card-body" style="padding:0">
+      <div class="table-wrap"><table>
+        <thead><tr><th>发现</th><th style="width:100px">严重程度</th><th style="width:110px">状态</th></tr></thead>
+        <tbody><tr><td>前端文档局部过时，与当前 E2E、TypeScript 和 ApiClient 实现不一致</td><td><span class="badge badge-low">Low</span></td><td><span class="badge badge-confirmed">Confirmed</span></td></tr></tbody>
+      </table></div>
+    </div>
+  </div>
+  <div class="card">
+    <div class="card-header">✅ 已验证事项</div>
+    <div class="card-body"><div class="check-list"><div class="check-item"><span class="check">✓</span> 多个关键模块 docstring 说明职责、响应格式和迁移背景。</div>
+<div class="check-item"><span class="check">✓</span> 代码内注释多数解释业务限制或部署原因，而不是机械复述语句。</div>
+<div class="check-item"><span class="check">✓</span> 发现的 stale 注释集中在 frontend 文档/ADR，修复范围可控。</div></div></div>
+  </div>
+
+  <h3 class="section-title" id="principles">📋 Design Principles</h3>
+  <div class="card">
+    <div class="card-header">原则违反摘要</div>
+    <div class="card-body" style="padding:0"><div class="table-wrap"><table>
+      <thead><tr><th>原则</th><th style="width:100px">数量</th><th style="width:100px">严重程度</th><th>区域</th></tr></thead>
+      <tbody><tr><td>9.2 Fail on Missing Configuration</td><td>2</td><td><span class="badge badge-high">High</span></td><td>CD2 webhook secret、ADMIN_INITIAL_PASSWORD 默认值</td></tr>
+<tr><td>4.4 Fail-Fast / 6.1 Don&#x27;t Swallow Errors</td><td>2</td><td><span class="badge badge-medium">Medium</span></td><td>115 扫描 partial success、localStorage fallback</td></tr>
+<tr><td>1.1 SRP / 1.3 Function Size / 1.6 Complexity</td><td>多处</td><td><span class="badge badge-medium">Medium</span></td><td>tg_bot、crawler plugin、tmdb_match、Vue SFC</td></tr>
+<tr><td>8.1 Test Behavior, Not Implementation</td><td>疑似集中</td><td><span class="badge badge-medium">Medium</span></td><td>shim/fake-module/direct_submodule 测试</td></tr>
+<tr><td>4.1 DRY / 4.3 KISS</td><td>1</td><td><span class="badge badge-medium">Medium</span></td><td>response envelope 多套兼容形状</td></tr>
+<tr><td>4.2 YAGNI</td><td>1</td><td><span class="badge badge-low">Low</span></td><td>@vueuse/core 直接依赖未使用</td></tr></tbody>
+    </table></div></div>
+  </div>
+  <div class="card">
+    <div class="card-header">✅ 已遵循的原则</div>
+    <div class="card-body"><div class="check-list"><div class="check-item"><span class="check">✓</span> 7.1 Dependency Rule — 主目录有 api/admin/application/domain/services/ports/integrations 分层。</div>
+<div class="check-item"><span class="check">✓</span> 4.6 Least Privilege — Docker runtime 使用 appuser 非 root 启动。</div>
+<div class="check-item"><span class="check">✓</span> 8.x Testing Discipline — CI 包含 lint、typecheck、unit、contract、property、frontend E2E。</div>
+<div class="check-item"><span class="check">✓</span> 6.2 Error Context — 业务日志大量包含 reason/site/trace_id/任务ID 字段。</div></div></div>
+  </div>
+
+  <h3 class="section-title" id="fix-order">🎯 Fix Order</h3>
+  <div class="card">
+    <div class="card-header"><span>⚡ 立即处理</span><span class="badge badge-high">High</span></div>
+    <div class="card-body" style="padding:0">
+      <div class="table-wrap"><table>
+        <thead><tr><th style="width:60px">#</th><th>修复项</th><th style="width:120px">工作量</th><th>风险降低</th></tr></thead>
+        <tbody><tr><td>1</td><td>CD2 webhook 默认必须鉴权，未配置 secret 时拒绝状态变更。</td><td>2-4 小时</td><td>避免外部伪造任务终态。</td></tr>
+<tr><td>2</td><td>生产 profile 下禁止 admin/admin 初始口令，并将 HTTPS session cookie 默认收紧。</td><td>半天</td><td>降低首次部署被接管风险。</td></tr>
+<tr><td>3</td><td>为 /metrics/* 细节端点增加开关、token 或 allowlist。</td><td>2-4 小时</td><td>避免运行状态暴露。</td></tr></tbody>
+      </table></div>
+    </div>
+  </div>
+  <div class="card">
+    <div class="card-header"><span>📅 本迭代安排</span><span class="badge badge-medium">Medium</span></div>
+    <div class="card-body" style="padding:0">
+      <div class="table-wrap"><table>
+        <thead><tr><th style="width:60px">#</th><th>修复项</th><th style="width:120px">工作量</th><th>风险降低</th></tr></thead>
+        <tbody><tr><td>4</td><td>115 扫描返回 partial/failed 语义，UI 展示失败目录。</td><td>半天-1 天</td><td>避免用户基于漏扫结果操作。</td></tr>
+<tr><td>5</td><td>封面缓存 LRU 从命中热路径移除，写入后节流或后台清理。</td><td>半天</td><td>降低海报墙延迟和磁盘 I/O。</td></tr>
+<tr><td>6</td><td>统一 API envelope 迁移线，新增端点禁止 ok-shape。</td><td>1-2 天</td><td>减少前后端兼容分支。</td></tr></tbody>
+      </table></div>
+    </div>
+  </div>
+  <div class="card">
+    <div class="card-header"><span>🧱 分批治理</span><span class="badge badge-low">Low</span></div>
+    <div class="card-body" style="padding:0">
+      <div class="table-wrap"><table>
+        <thead><tr><th style="width:60px">#</th><th>修复项</th><th style="width:120px">工作量</th><th>风险降低</th></tr></thead>
+        <tbody><tr><td>7</td><td>拆分最复杂长函数与大型 Vue SFC，先 characterization tests 后提取。</td><td>3-7 天</td><td>降低后续功能变更风险。</td></tr>
+<tr><td>8</td><td>把 shim/fake-module 测试逐步替换为公开入口 behavior/contract tests。</td><td>2-5 天</td><td>提升绿色测试真实性。</td></tr>
+<tr><td>9</td><td>补 WebSocket/localStorage 运行时 validator 与 cleanup。</td><td>半天</td><td>减少前端边界类型漂移。</td></tr>
+<tr><td>10</td><td>更新前端 README/ADR 并处理未使用 @vueuse/core。</td><td>1-2 小时</td><td>降低维护噪音。</td></tr></tbody>
+      </table></div>
+    </div>
+  </div>
+
+  <h3 class="section-title" id="quick-wins">⚡ Quick Wins</h3>
+  <div class="win-grid"><div class="win-card"><div class="win-title">配置 CRAWLER_DELIVER_CD2_WEBHOOK_SECRET</div><div class="win-meta">High · 立刻降低未鉴权回调风险</div></div>
+<div class="win-card"><div class="win-title">配置 ADMIN_INITIAL_PASSWORD 与 ADMIN_SESSION_HTTPS_ONLY=true</div><div class="win-meta">Medium · 发布前安全默认值</div></div>
+<div class="win-card"><div class="win-title">反向代理限制 /metrics* 或加 token</div><div class="win-meta">Medium · 不改业务即可缓解</div></div>
+<div class="win-card"><div class="win-title">删除或落地 @vueuse/core</div><div class="win-meta">Low · 依赖面快速收敛</div></div>
+<div class="win-card"><div class="win-title">更新 frontend README/ARCHITECTURE</div><div class="win-meta">Low · 1 小时内消除文档漂移</div></div>
+<div class="win-card"><div class="win-title">给 useWebSocket 增加 isWSEvent guard</div><div class="win-meta">Low · 边界类型快速补强</div></div></div>
+
+  <div style="text-align:center;padding:40px 0 20px;color:var(--text-secondary);font-size:12px">
+    生成时间：2026-06-10 · 模式：full · 报告语言：中文 · 输出格式：HTML · 未修改业务代码
+  </div>
+</div>
+
+<script>
+  const sections = document.querySelectorAll('[id]');
+  const navLinks = document.querySelectorAll('.sidebar-nav a');
+
+  const observer = new IntersectionObserver((entries) => {
+    let activeId = null;
+    entries.forEach(entry => {
+      if (entry.isIntersecting) activeId = entry.target.id;
+    });
+    if (activeId) {
+      navLinks.forEach(a => {
+        a.classList.toggle('active', a.getAttribute('href') === '#' + activeId);
+      });
+    }
+  }, { rootMargin: '-10% 0px -60% 0px' });
+
+  sections.forEach(s => observer.observe(s));
+
+  navLinks.forEach(a => {
+    a.addEventListener('click', function(e) {
+      e.preventDefault();
+      const target = document.querySelector(this.getAttribute('href'));
+      if (target) target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    });
+  });
+</script>
+
+</body>
+</html>
