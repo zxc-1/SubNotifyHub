@@ -333,8 +333,8 @@ onBeforeUnmount(() => {
   margin-right: auto;
   padding: 20px 28px;
   background:
-    radial-gradient(800px 280px at 0% 50%, rgba(255, 107, 53, 0.1), transparent 70%),
-    radial-gradient(800px 280px at 100% 50%, rgba(255, 186, 8, 0.07), transparent 70%),
+    radial-gradient(800px 280px at 0% 50%, color-mix(in srgb, var(--accent) 10%, transparent), transparent 70%),
+    radial-gradient(800px 280px at 100% 50%, color-mix(in srgb, var(--accent-2) 7%, transparent), transparent 70%),
     var(--surface-1);
   border: 1px solid var(--border-strong);
   border-radius: var(--radius-xl);
@@ -394,10 +394,10 @@ onBeforeUnmount(() => {
   color: var(--text);
 }
 .mh-mod.on {
-  background: linear-gradient(135deg, rgba(255, 107, 53, 0.18), rgba(255, 186, 8, 0.1));
+  background: linear-gradient(135deg, color-mix(in srgb, var(--accent) 18%, transparent), color-mix(in srgb, var(--accent-2) 10%, transparent));
   color: var(--text);
   font-weight: 600;
-  box-shadow: inset 0 0 0 1px rgba(255, 107, 53, 0.32);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 32%, transparent);
 }
 .mh-mod-c {
   font-size: 11px;
