@@ -94,11 +94,21 @@ export function useDialogA11y(opts: DialogA11yOptions): void {
         previouslyFocused =
           document.activeElement instanceof HTMLElement ? document.activeElement : null
         await nextTick()
-        const root = opts.container.value
-        if (root) {
+        // 聚焦首个可聚焦元素。部分弹窗用 visibility 过渡（带延迟）切换，过渡期间
+        // focus() 静默失败；故用基于定时器的有界重试（每 40ms，最多 ~600ms），命中即停。
+        // 用 setTimeout 而非 rAF：headless/后台标签页会节流 rAF，定时器更可靠。
+        let tries = 0
+        const focusFirst = (): void => {
+          const root = opts.container.value
+          if (!root || !opts.isOpen()) return
+          if (root.contains(document.activeElement)) return
           const items = focusableWithin(root)
           ;(items[0] ?? root).focus()
+          if (!root.contains(document.activeElement) && tries++ < 15) {
+            setTimeout(focusFirst, 40)
+          }
         }
+        focusFirst()
         return
       }
       restoreFocus()
