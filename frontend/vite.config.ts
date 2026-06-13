@@ -8,6 +8,13 @@ export default defineConfig({
   // SPA 挂在根路径 '/'。
   base: process.env.VITE_BASE ?? '/',
   plugins: [vue()],
+  // esbuild 0.28.1 起把 Safari 14.0 标记为缺少 destructuring 原生支持（实为 14.0 的边角 bug，
+  // Safari 14.1 已修复）。Vite 默认 build.target('modules') 含 safari14，导致最终 transpile pass
+  // 试图把 destructuring 降级，而该降级在 esbuild 中「尚未实现」从而构建失败。本项目生成代码仅用
+  // 基础 destructuring，所有目标浏览器均可原生运行，故显式声明受支持以跳过该降级。
+  esbuild: {
+    supported: { destructuring: true },
+  },
   resolve: {
     alias: {
       '@': fileURLToPath(new URL('./src', import.meta.url)),

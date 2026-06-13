@@ -2,6 +2,10 @@ allowBuilds:
   esbuild: true
   simple-git-hooks: true
   vue-demi: true
+overrides:
+  # 修复 GHSA-gv7w-rqvm-qjhr：vite/vitest 传递依赖的 esbuild 仅 0.25.x（含漏洞），
+  # 强制提升到已修复线 >=0.28.1。esbuild transform/optimize API 在这些 minor 间稳定。
+  esbuild: '>=0.28.1'
 minimumReleaseAgeExclude:
   - '@vitest/coverage-v8@4.1.8'
   - '@vitest/expect@4.1.8'
@@ -13,3 +17,4 @@ minimumReleaseAgeExclude:
   - '@vitest/utils@4.1.8'
   - vite@6.4.3
   - vitest@4.1.8
+  - esbuild@0.28.1
