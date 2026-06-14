@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import importlib
 import sys
 from types import ModuleType
@@ -76,6 +77,51 @@ def test_reset_clients_clears_public_registry(monkeypatch: pytest.MonkeyPatch) -
 
     assert registry._cloud115_client is None
     assert registry._cloud115_ops is None
+    assert registry._emby_ops is None
+
+
+def test_reset_clients_closes_emby_owned_fallback_http_client(monkeypatch: pytest.MonkeyPatch) -> None:
+    bootstrap = importlib.import_module("services.dedup.bootstrap")
+    registry = bootstrap.get_client_registry()
+    core_http = importlib.import_module("core.http")
+
+    class FakeAsyncClient:
+        instances: list["FakeAsyncClient"] = []
+
+        def __init__(self, *args, **kwargs) -> None:
+            self.args = args
+            self.kwargs = kwargs
+            self.closed = False
+            self.aclose_calls = 0
+            self.__class__.instances.append(self)
+
+        async def aclose(self) -> None:
+            self.aclose_calls += 1
+            self.closed = True
+
+    async def _raise_get_http_client():
+        raise RuntimeError("shared client unavailable")
+
+    fake_httpx = ModuleType("httpx")
+    fake_httpx.AsyncClient = FakeAsyncClient
+
+    monkeypatch.setattr(registry, "_config_provider", _FakeConfigProvider(emby=("http://emby.local", "api-key")))
+    monkeypatch.setattr(core_http, "get_http_client", _raise_get_http_client, raising=False)
+    monkeypatch.setitem(sys.modules, "httpx", fake_httpx)
+
+    emby_ops = bootstrap.get_emby_ops()
+
+    assert emby_ops is not None
+    fallback_http_client = asyncio.run(emby_ops._get_http_client())
+
+    assert registry._emby_ops is emby_ops
+    assert fallback_http_client is FakeAsyncClient.instances[0]
+    assert fallback_http_client.closed is False
+
+    bootstrap.reset_clients()
+
+    assert fallback_http_client.closed is True
+    assert fallback_http_client.aclose_calls == 1
     assert registry._emby_ops is None
 
 
