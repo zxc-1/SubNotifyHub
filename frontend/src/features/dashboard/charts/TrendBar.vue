@@ -118,3 +118,14 @@ onBeforeUnmount(() => {
     <canvas ref="canvasRef" id="trendChart" />
   </div>
 </template>
+
+<style scoped>
+/* 入库趋势柱状图 —— 从 dashboard.css charts 块迁入（scoped） */
+.chart-wrapper {
+  height: 180px;
+}
+.chart-wrapper canvas {
+  width: 100% !important;
+  height: 100% !important;
+}
+</style>

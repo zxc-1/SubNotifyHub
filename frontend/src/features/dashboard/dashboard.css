@@ -712,13 +712,6 @@ body.modal-open {
 
 /* ===== dashboard/charts.css ===== */
 /* charts.css —— 入库趋势 + 饼图 */
-.legacy-page-dashboard .chart-wrapper {
-  height: 180px;
-}
-.legacy-page-dashboard .chart-wrapper canvas {
-  width: 100% !important;
-  height: 100% !important;
-}
 .legacy-page-dashboard .chart-tabs {
   display: inline-flex;
   align-items: center;
@@ -747,38 +740,6 @@ body.modal-open {
   background: var(--tile-bg);
   border-color: var(--tile-border);
 }
-.legacy-page-dashboard .pie-chart-wrap {
-  display: flex;
-  align-items: center;
-  gap: 20px;
-}
-.legacy-page-dashboard .pie-chart-wrap canvas {
-  flex: 0 0 auto;
-  max-width: 160px;
-}
-.legacy-page-dashboard .pie-legend {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-.legacy-page-dashboard .legend-item {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 12px;
-}
-.legacy-page-dashboard .legend-item b {
-  margin-left: auto;
-  font-weight: 700;
-}
-.legacy-page-dashboard .legend-dot {
-  width: 10px;
-  height: 10px;
-  flex: 0 0 auto;
-  border-radius: 50%;
-}
-
 /* ===== dashboard/posters.css ===== */
 /* posters.css —— 海报墙 + 最近入库 */
 .legacy-page-dashboard .hero-overlay {
