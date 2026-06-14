@@ -82,13 +82,6 @@ body.modal-open {
   color: var(--muted);
   font-size: 13px;
 }
-.legacy-page-config .kbd-hint {
-  font-size: 11px;
-  color: var(--faint);
-  padding: 1px 6px;
-  border: 1px solid var(--border);
-  border-radius: 4px;
-}
 .legacy-page-config kbd {
   display: inline-block;
   min-width: 18px;
@@ -108,7 +101,6 @@ body.modal-open {
 @media (max-width: 768px), (prefers-reduced-transparency: reduce) {
   .legacy-page-config .topbar,
   .legacy-page-config .modal,
-  .legacy-page-config .cmd-panel,
   .legacy-page-config .modal-overlay,
   .legacy-page-config .svc-panel,
   .legacy-page-config .hub-hero,
@@ -173,91 +165,6 @@ body.scrolled .topbar {
 }
 .legacy-page-config .brand-text {
   color: var(--text-strong);
-}
-.legacy-page-config .cmd-bar {
-  flex: 1;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 8px 12px;
-  background: var(--surface-2);
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  color: var(--muted);
-  font-size: 13px;
-  position: relative;
-  transition:
-    border-color var(--motion-fast) var(--easing),
-    background var(--motion-fast) var(--easing);
-  max-width: 520px;
-} /* 命中区扩展到 ≥44px 高（cmd-bar 是 button） */
-.legacy-page-config .cmd-bar::after {
-  content: '';
-  position: absolute;
-  inset: -6px 0;
-  border-radius: inherit;
-}
-.legacy-page-config .cmd-bar:hover {
-  border-color: var(--border-strong);
-  background: var(--surface-1);
-}
-.legacy-page-config .cmd-bar svg {
-  width: 14px;
-  height: 14px;
-  flex-shrink: 0;
-}
-.legacy-page-config .cmd-bar-text {
-  flex: 1;
-  text-align: left;
-}
-.legacy-page-config .sync-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 6px 10px;
-  background: var(--surface-2);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-pill);
-  font-size: 12px;
-  color: var(--muted);
-  position: relative;
-  transition: all var(--motion-fast) var(--easing);
-} /* 命中区扩展到 44px 高（sync-pill 是 button） */
-.legacy-page-config .sync-pill::after {
-  content: '';
-  position: absolute;
-  inset: -8px 0;
-  border-radius: inherit;
-}
-.legacy-page-config .sync-pill:hover {
-  border-color: var(--border-strong);
-}
-.legacy-page-config .sync-pill.is-warn {
-  border-color: rgba(245, 158, 11, 0.4);
-  color: var(--state-warning);
-}
-.legacy-page-config .sync-pill.is-err {
-  border-color: rgba(239, 68, 68, 0.4);
-  color: var(--state-error);
-}
-.legacy-page-config .sync-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--state-success);
-  box-shadow: 0 0 6px rgba(34, 197, 94, 0.6);
-}
-.legacy-page-config .sync-dot.warn {
-  background: var(--state-warning);
-  box-shadow: 0 0 6px rgba(245, 158, 11, 0.6);
-}
-.legacy-page-config .sync-dot.err {
-  background: var(--state-error);
-  box-shadow: 0 0 6px rgba(239, 68, 68, 0.6);
-}
-.legacy-page-config .sync-dot.loading {
-  background: var(--accent);
-  animation: pulseDot 1.2s infinite;
 }
 @keyframes pulseDot {
   0%,
@@ -360,18 +267,14 @@ body.scrolled .topbar {
 .legacy-page-config .modal-close:focus-visible,
 .legacy-page-config .btn-mini:focus-visible,
 .legacy-page-config .btn-sm:focus-visible,
-.legacy-page-config .cmd-bar:focus-visible,
-.legacy-page-config .sync-pill:focus-visible,
 .legacy-page-config .service-card:focus-visible,
 .legacy-page-config .segment-item:focus-visible,
-.legacy-page-config .cmd-item:focus-visible,
 .legacy-page-config .field-secret-actions button:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 } /* 表单组件已有 box-shadow focus 环，避免双重环 */
 .legacy-page-config .form-input:focus-visible,
-.legacy-page-config .form-select:focus-visible,
-.legacy-page-config .cmd-input-wrap input:focus-visible{
+.legacy-page-config .form-select:focus-visible {
   outline: none;
 } /* ============ prefers-reduced-motion 兑底 ============ */
 @media (prefers-reduced-motion: reduce) {
@@ -383,7 +286,6 @@ body.scrolled .topbar {
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
   }
-  .legacy-page-config .sync-dot.loading,
   .legacy-page-config .status-pill.loading::before,
   .legacy-page-config .service-card[data-status='loading'] .svc-meta::before,
   .legacy-page-config .live-dot,
@@ -1548,94 +1450,14 @@ body.scrolled .topbar {
 }
 .legacy-page-config .modal-footer-spread {
   justify-content: space-between;
-} /* ===== Command Palette ===== */
-.legacy-page-config .cmd-overlay {
-  align-items: flex-start;
-  padding-top: 12dvh;
-  z-index: var(--z-cmd-palette);
-  background: rgba(0, 0, 0, 0.6);
 }
-.legacy-page-config .cmd-panel {
-  width: 100%;
-  max-width: 560px;
-  background: var(--glass-bg-strong);
-  backdrop-filter: blur(24px) saturate(1.5);
-  -webkit-backdrop-filter: blur(24px) saturate(1.5);
-  border: 1px solid var(--border-strong);
-  border-radius: 16px;
-  box-shadow: var(--shadow-lg);
-  overflow: hidden;
-  transform: scale(0.96) translateY(-6px);
-  transition: transform var(--motion-fast) var(--easing);
-}
-.legacy-page-config .cmd-overlay.open .cmd-panel {
-  transform: scale(1) translateY(0);
-}
-.legacy-page-config .cmd-input-wrap {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 12px 16px;
-  border-bottom: 1px solid var(--border);
-}
-.legacy-page-config .cmd-input-wrap svg {
-  width: 16px;
-  height: 16px;
-  color: var(--muted);
-  flex-shrink: 0;
-}
-.legacy-page-config .cmd-input-wrap input {
-  flex: 1;
-  border: none;
-  outline: none;
-  background: transparent;
-  color: var(--text);
-  font-size: 15px;
-}
-.legacy-page-config .cmd-input-wrap input::placeholder {
-  color: var(--faint);
-}
-.legacy-page-config .cmd-list {
-  max-height: 50dvh;
-  overflow-y: auto;
-  padding: 6px;
-}
-.legacy-page-config .cmd-item {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 8px 12px;
-  border-radius: 10px;
-  color: var(--muted);
-  cursor: pointer;
-  font-size: 13px;
-  transition: all var(--motion-fast) var(--easing);
-}
-.legacy-page-config .cmd-item:hover,
-.legacy-page-config .cmd-item.is-active {
-  background: color-mix(in srgb, var(--accent) 10%, transparent);
-  color: var(--text-strong);
-}
+/* .cmd-empty —— 复用于 DiffModal 空状态（命令面板其余样式已删） */
 .legacy-page-config .cmd-empty {
   padding: 24px;
   text-align: center;
   color: var(--faint);
   font-size: 13px;
 }
-.legacy-page-config .cmd-footer {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  padding: 8px 16px;
-  border-top: 1px solid var(--border);
-  font-size: 11px;
-  color: var(--faint);
-}
-
-
-
-
-
 
  /* ===== Diff Modal 内部样式 ===== */
 .legacy-page-config .diff-list {
@@ -1718,11 +1540,6 @@ body.scrolled .topbar {
     gap: 10px;
     padding: 10px 12px;
   }
-  .legacy-page-config .cmd-bar {
-    order: 3;
-    flex-basis: 100%;
-    max-width: none;
-  }
 }
 @media (max-width: 480px) {
   .legacy-page-config .topbar {
@@ -1737,8 +1554,5 @@ body.scrolled .topbar {
   }
   .legacy-page-config .modal {
     border-radius: 14px;
-  }
-  .legacy-page-config .cmd-overlay {
-    padding-top: 6dvh;
   }
 }
