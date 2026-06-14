@@ -23,12 +23,8 @@
   --tile-border: rgba(255, 255, 255, 0.08);
   --panel-muted-bg: rgba(255, 255, 255, 0.035);
 
-
   --radius-lg: 16px;
-
   --toolbar-shadow: 0 18px 40px rgba(0, 0, 0, 0.24);
-
-
 }
 :root[data-theme='light'] .legacy-page-dashboard {
 
@@ -175,8 +171,7 @@ body.modal-open {
 .legacy-page-dashboard .section,
 .legacy-page-dashboard .card,
 .legacy-page-dashboard .hero-right-panel,
-.legacy-page-dashboard .modal-overlay,
-.legacy-page-dashboard .cmd-panel{
+.legacy-page-dashboard .modal-overlay {
   position: relative;
   z-index: var(--z-card);
 }
@@ -271,10 +266,7 @@ body.modal-open {
 }
 @media (max-width: 768px), (prefers-reduced-transparency: reduce) {
   .legacy-page-dashboard .card,
-  .legacy-page-dashboard .hero-right-panel,
-  .legacy-page-dashboard .cmd-panel,
-  .legacy-page-dashboard .cmd-bar,
-  .legacy-page-dashboard .sync-pill{
+  .legacy-page-dashboard .hero-right-panel {
     backdrop-filter: none !important;
     -webkit-backdrop-filter: none !important;
   }
@@ -291,9 +283,9 @@ body.modal-open {
 }
 
 /* ===== dashboard/buttons.css ===== */
-/* buttons.css —— floating toolbar / icon-btn / sync pill */
-.legacy-page-dashboard .cmd-bar,
-.legacy-page-dashboard .sync-pill,
+/* buttons.css —— icon-btn / view-all
+ * 命令面板 cmd-bar / sync-pill / sync-dot / kbd-hint 族已删除：dashboard 页面内无此 UI
+ * （命令面板与同步胶囊是全局 TopBar 的功能，用 shell.css，此处的 .legacy-page-dashboard 版本是死代码）。 */
 .legacy-page-dashboard .icon-btn {
   transition:
     transform var(--motion-fast) var(--easing),
@@ -302,92 +294,8 @@ body.modal-open {
     background-color var(--motion-fast) var(--easing),
     color var(--motion-fast) var(--easing);
 }
-.legacy-page-dashboard .cmd-bar,
-.legacy-page-dashboard .sync-pill{
-  border: 1px solid var(--floating-border);
-  background: var(--floating-surface);
-  color: var(--text);
-  box-shadow: var(--toolbar-shadow);
-}
-.legacy-page-dashboard .cmd-bar,
-.legacy-page-dashboard .sync-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 10px;
-  min-height: 42px;
-  padding: 10px 14px;
-  border-radius: var(--radius-pill);
-}
-.legacy-page-dashboard .cmd-bar {
-  cursor: pointer;
-}
-.legacy-page-dashboard .cmd-bar:hover,
-.legacy-page-dashboard .sync-pill:hover,
 .legacy-page-dashboard .icon-btn:hover {
   transform: translateY(-1px);
-}
-.legacy-page-dashboard .cmd-bar:hover,
-.legacy-page-dashboard .sync-pill:hover{
-  border-color: var(--border-strong);
-}
-.legacy-page-dashboard .cmd-bar-icon,
-.legacy-page-dashboard .kbd-hint {
-  color: var(--text-faint);
-}
-.legacy-page-dashboard .cmd-bar-icon {
-  font-weight: 700;
-}
-.legacy-page-dashboard .cmd-bar-text,
-.legacy-page-dashboard .sync-text {
-  font-size: 13px;
-  white-space: nowrap;
-}
-.legacy-page-dashboard .kbd-hint {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 22px;
-  height: 22px;
-  padding: 0 7px;
-  border-radius: 999px;
-  background: var(--panel-muted-bg);
-  border: 1px solid var(--border);
-  font-size: 11px;
-  line-height: 1;
-}
-.legacy-page-dashboard .sync-pill {
-  cursor: pointer;
-}
-.legacy-page-dashboard .sync-pill.is-warn {
-  border-color: rgba(245, 158, 11, 0.28);
-}
-.legacy-page-dashboard .sync-pill.is-err {
-  border-color: rgba(239, 68, 68, 0.28);
-}
-.legacy-page-dashboard .sync-dot {
-  width: 10px;
-  height: 10px;
-  border-radius: 50%;
-  flex: 0 0 auto;
-  box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.05);
-}
-.legacy-page-dashboard .sync-dot.ok {
-  background: var(--state-success);
-}
-.legacy-page-dashboard .sync-dot.warn {
-  background: var(--state-warning);
-}
-.legacy-page-dashboard .sync-dot.err {
-  background: var(--state-error);
-}
-.legacy-page-dashboard .sync-dot.loading {
-  width: 14px;
-  height: 14px;
-  border: 2px solid rgba(255, 255, 255, 0.14);
-  border-top-color: var(--accent);
-  background: transparent;
-  box-shadow: none;
-  animation: dash-spin 0.8s linear infinite;
 }
 .legacy-page-dashboard .icon-btn {
   display: inline-flex;
@@ -420,29 +328,6 @@ body.modal-open {
 }
 .legacy-page-dashboard .view-all:hover {
   text-decoration: underline;
-}
-@keyframes dash-spin {
-  from {
-    transform: rotate(0deg);
-  }
-  to {
-    transform: rotate(360deg);
-  }
-}
-
-/* ===== dashboard/forms.css ===== */
-/* forms.css —— Dashboard Home 当前仅承载命令面板输入控件 */
-.legacy-page-dashboard .cmd-input-wrap input {
-  flex: 1;
-  min-width: 0;
-  font-size: 15px;
-  color: inherit;
-  background: transparent;
-  border: 0;
-  outline: none;
-}
-.legacy-page-dashboard .cmd-input-wrap input::placeholder {
-  color: var(--text-faint);
 }
 
 /* ===== dashboard/hero.css ===== */
@@ -848,100 +733,6 @@ body.modal-open {
   color: #be123c;
 }
 
-
-
-
-
-
-
-
-.legacy-page-dashboard .modal-overlay.cmd-overlay {
-  position: fixed;
-  inset: 0;
-  z-index: var(--z-cmd-palette);
-  display: none;
-  align-items: flex-start;
-  justify-content: center;
-  padding: 10vh 20px 20px;
-  background: rgba(2, 6, 23, 0.52);
-  backdrop-filter: blur(8px);
-  -webkit-backdrop-filter: blur(8px);
-}
-.legacy-page-dashboard .modal-overlay.cmd-overlay.open {
-  display: flex;
-}
-.legacy-page-dashboard .cmd-panel {
-  width: min(720px, 100%);
-  overflow: hidden;
-  border-radius: 24px;
-  border: 1px solid var(--glass-border-strong);
-  background: var(--glass-bg-strong);
-  box-shadow: 0 30px 80px rgba(0, 0, 0, 0.35);
-}
-.legacy-page-dashboard .cmd-input-wrap {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 18px 20px;
-  border-bottom: 1px solid var(--border);
-}
-.legacy-page-dashboard .cmd-list {
-  max-height: min(48vh, 420px);
-  overflow: auto;
-  padding: 8px;
-}
-.legacy-page-dashboard .cmd-empty,
-.legacy-page-dashboard .cmd-footer {
-  padding: 10px 16px;
-  font-size: 12px;
-  color: var(--text-muted);
-}
-.legacy-page-dashboard .cmd-empty {
-  padding: 20px 16px;
-}
-.legacy-page-dashboard .cmd-item {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 10px 12px;
-  border-radius: 14px;
-  cursor: pointer;
-}
-.legacy-page-dashboard .cmd-item.is-active,
-.legacy-page-dashboard .cmd-item:hover {
-  background: var(--panel-muted-bg);
-}
-.legacy-page-dashboard .cmd-footer {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 12px;
-  border-top: 1px solid var(--border);
-}
-.legacy-page-dashboard .cmd-footer kbd{
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 20px;
-  height: 20px;
-  padding: 0 6px;
-  border-radius: 6px;
-  background: var(--panel-muted-bg);
-  border: 1px solid var(--border);
-  font-size: 11px;
-}
-
-@keyframes toast-slide-in {
-  from {
-    opacity: 0;
-    transform: translateY(10px) translateX(12px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0) translateX(0);
-  }
-}
-
 /* ===== dashboard/responsive.css ===== */
 /* responsive.css —— dashboard home iframe only */
 @media (max-width: 1200px) {
@@ -977,10 +768,6 @@ body.modal-open {
   }
 }
 @media (max-width: 768px) {
-  .legacy-page-dashboard .cmd-bar-text,
-  .legacy-page-dashboard .sync-text {
-    display: none;
-  }
   body.dashboard-home-frame {
     padding-top: 10px;
   }
