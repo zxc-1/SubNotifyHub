@@ -378,3 +378,165 @@ async function onCleanRecommended(): Promise<void> {
     </div>
   </Teleport>
 </template>
+
+<style scoped>
+/* 通用右侧抽屉（原 dedup.css drawer 段 + duplicates 段内 drawer 内容迁入，去 .legacy-page-dedup 前缀）。
+   经 Teleport 到 body 但自带 .legacy-page-dedup 根,--dedup-drawer-w 等变量继承正常;
+   reduced-transparency 降级横切层保留在 dedup.css 全局层。 */
+.dedup-drawer {
+  position: fixed;
+  top: 0;
+  right: 0;
+  height: 100vh;
+  width: var(--dedup-drawer-w);
+  max-width: 92vw;
+  background: var(--glass-bg-strong);
+  border-left: 1px solid var(--border-strong);
+  box-shadow: var(--shadow-lg);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  z-index: var(--z-drawer);
+  transform: translateX(100%);
+  transition: transform 260ms var(--easing);
+  display: flex;
+  flex-direction: column;
+}
+.dedup-drawer.open {
+  transform: translateX(0);
+}
+.dedup-drawer-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.45);
+  backdrop-filter: blur(2px);
+  -webkit-backdrop-filter: blur(2px);
+  z-index: calc(var(--z-drawer) - 1);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 220ms var(--easing);
+}
+.dedup-drawer-backdrop.open {
+  opacity: 1;
+  pointer-events: auto;
+}
+.dedup-drawer-header {
+  padding: 18px 22px;
+  border-bottom: 1px solid var(--border);
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  flex-shrink: 0;
+}
+.dedup-drawer-title {
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 1;
+  min-width: 0;
+}
+.dedup-drawer-body {
+  flex: 1;
+  overflow-y: auto;
+  padding: 20px 22px;
+}
+.dedup-drawer-footer {
+  padding: 14px 22px;
+  border-top: 1px solid var(--border);
+  display: flex;
+  gap: 10px;
+  justify-content: flex-end;
+  flex-shrink: 0;
+}
+.dedup-drawer-summary {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 14px;
+  background: rgba(255, 255, 255, 0.03);
+  border-radius: var(--radius-sm);
+  margin-bottom: 14px;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+:root[data-theme='light'] .dedup-drawer-summary {
+  background: rgba(15, 23, 42, 0.03);
+}
+.dedup-drawer-summary b {
+  color: var(--text);
+  font-weight: 600;
+}
+.dedup-file-row {
+  position: relative;
+  display: grid;
+  grid-template-columns: 28px 1fr auto;
+  align-items: start;
+  gap: 10px;
+  padding: 12px 14px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  margin-bottom: 8px;
+  font-size: 13px;
+}
+.dedup-file-row.recommended {
+  border-color: color-mix(in srgb, var(--accent) 50%, transparent);
+  box-shadow: inset 0 2px 0 0 var(--accent);
+}
+.dedup-file-row .file-name {
+  font-weight: 600;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dedup-file-row .file-path {
+  font-size: 11.5px;
+  color: var(--faint);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  margin-top: 2px;
+}
+.dedup-file-row .file-meta {
+  margin-top: 6px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 11.5px;
+}
+.dedup-file-row .file-meta .pip {
+  color: var(--faint);
+}
+.dedup-file-row .file-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  align-items: stretch;
+}
+.dedup-file-row .file-actions .btn-xs {
+  min-width: 64px;
+}
+.dedup-drawer-action-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 100%;
+}
+.dedup-drawer-action-bar .row {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+@media (max-width: 768px) {
+  .dedup-drawer {
+    width: 92vw;
+  }
+}
+</style>
