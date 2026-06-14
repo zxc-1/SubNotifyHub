@@ -223,9 +223,7 @@ body.scrolled .topbar {
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
   } /* 显式停止持续脉冲/闪烁动画，避免极短 duration 仍触发动画名 */
-  .legacy-page-hotlist .live-indicator .live-dot,
-  .legacy-page-hotlist .sync-pill .sync-dot.ok,
-  .legacy-page-hotlist .sync-pill .sync-dot.loading {
+  .legacy-page-hotlist .live-indicator .live-dot {
     animation: none !important;
   }
 } /* ============ Theme toggle ============ */
@@ -269,7 +267,7 @@ body.scrolled .topbar {
 }
 
 /* ===== hotlist/buttons.css ===== */
-/* buttons.css —— btn / icon-btn / cmd-bar / sync-pill / segmented + 业务图标按钮 */ /* ============ Buttons ============ */
+/* buttons.css —— btn / icon-btn / segmented + 业务图标按钮 */ /* ============ Buttons ============ */
 .legacy-page-hotlist .btn {
   display: inline-flex;
   align-items: center;
@@ -350,120 +348,9 @@ body.scrolled .topbar {
   to {
     transform: rotate(360deg);
   }
-} /* ============ Spinner ============ */ /* ============ Cmd-bar (Topbar 中央) ============ */
-.legacy-page-hotlist .cmd-bar {
-  flex: 1;
-  max-width: 360px;
-  height: 36px;
-  margin: 0 auto;
-  padding: 0 12px;
-  display: none;
-  align-items: center;
-  gap: 10px;
-  background: rgba(255, 255, 255, 0.03);
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  color: var(--muted);
-  font-size: 13px;
-  font-family: inherit;
-  cursor: text;
-  transition:
-    background var(--motion-fast) var(--easing),
-    border-color var(--motion-fast) var(--easing);
-}
-.legacy-page-hotlist .cmd-bar:hover {
-  background: rgba(255, 255, 255, 0.05);
-  border-color: var(--border-strong);
-  color: var(--text);
-}
-:root[data-theme='light'] .legacy-page-hotlist .cmd-bar:hover {
-  background: rgba(15, 23, 42, 0.05);
-}
-.legacy-page-hotlist .cmd-bar svg {
-  width: 14px;
-  height: 14px;
-  flex-shrink: 0;
-}
-.legacy-page-hotlist .cmd-bar-text {
-  flex: 1;
-  text-align: left;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.legacy-page-hotlist .cmd-bar .kbd-hint {
-  padding: 2px 6px;
-  border-radius: 4px;
-  background: rgba(255, 255, 255, 0.06);
-  font-size: 11px;
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  color: var(--faint);
-}
-:root[data-theme='light'] .legacy-page-hotlist .cmd-bar .kbd-hint {
-  background: rgba(15, 23, 42, 0.06);
-} /* ============ Sync pill ============ */
-.legacy-page-hotlist .sync-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 8px 12px;
-  background: rgba(255, 255, 255, 0.04);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-pill);
-  font-size: 12px;
-  color: var(--muted);
-  font-family: inherit;
-  cursor: pointer;
-  flex-shrink: 0;
-  transition: all var(--motion-fast) var(--easing);
-}
-.legacy-page-hotlist .sync-pill:hover {
-  background: rgba(255, 255, 255, 0.08);
-  border-color: var(--border-strong);
-  color: var(--text);
-}
-.legacy-page-hotlist .sync-pill.is-err {
-  border-color: rgba(239, 68, 68, 0.5);
-  background: rgba(239, 68, 68, 0.08);
-  color: var(--state-error);
-}
-.legacy-page-hotlist .sync-pill.is-warn {
-  border-color: rgba(245, 158, 11, 0.45);
-  background: rgba(245, 158, 11, 0.08);
-  color: var(--state-warning);
-}
-.legacy-page-hotlist .sync-pill .sync-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  flex-shrink: 0;
-}
-.legacy-page-hotlist .sync-pill .sync-dot.ok {
-  background: var(--state-success);
-  box-shadow: 0 0 6px rgba(34, 197, 94, 0.6);
-  animation: syncPulse 2.4s ease-in-out infinite;
-}
-.legacy-page-hotlist .sync-pill .sync-dot.warn {
-  background: var(--state-warning);
-  box-shadow: 0 0 6px rgba(245, 158, 11, 0.5);
-}
-.legacy-page-hotlist .sync-pill .sync-dot.err {
-  background: var(--state-error);
-  box-shadow: 0 0 6px rgba(239, 68, 68, 0.5);
-}
-.legacy-page-hotlist .sync-pill .sync-dot.loading {
-  background: var(--accent);
-  animation: syncPulse 1s ease-in-out infinite;
-}
-@keyframes syncPulse {
-  0%,
-  100% {
-    opacity: 1;
-  }
-  50% {
-    opacity: 0.35;
-  }
-} /* ============ Segmented control (range-switch 复用) ============ */
+} /* ============ Spinner ============ */
+
+/* ============ Segmented control (range-switch 复用) ============ */
 .legacy-page-hotlist .seg {
   display: inline-flex;
   background: rgba(255, 255, 255, 0.04);
@@ -903,109 +790,7 @@ body.scrolled .topbar {
   display: flex;
   justify-content: flex-end;
   gap: 10px;
-} /* ============ Cmd palette ============ */
-.legacy-page-hotlist .cmd-overlay {
-  z-index: var(--z-cmd-palette);
-  align-items: flex-start;
-  padding-top: 64px;
 }
-.legacy-page-hotlist .cmd-panel {
-  width: 100%;
-  max-width: 580px;
-  background: var(--glass-bg-strong);
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-lg);
-  overflow: hidden;
-  animation: modalIn var(--motion) var(--easing);
-}
-.legacy-page-hotlist .cmd-input-wrap {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 14px 18px;
-  border-bottom: 1px solid var(--border);
-}
-.legacy-page-hotlist .cmd-input-wrap svg {
-  width: 16px;
-  height: 16px;
-  color: var(--muted);
-  flex-shrink: 0;
-}
-.legacy-page-hotlist .cmd-input-wrap input {
-  flex: 1;
-  height: 28px;
-  background: none;
-  border: none;
-  outline: none;
-  color: var(--text);
-  font-size: 15px;
-}
-.legacy-page-hotlist .cmd-input-wrap input::placeholder {
-  color: var(--faint);
-}
-.legacy-page-hotlist .cmd-input-wrap .kbd-hint {
-  padding: 2px 6px;
-  border-radius: 4px;
-  background: rgba(255, 255, 255, 0.06);
-  font-size: 11px;
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  color: var(--faint);
-}
-:root[data-theme='light'] .legacy-page-hotlist .cmd-input-wrap .kbd-hint {
-  background: rgba(15, 23, 42, 0.06);
-}
-.legacy-page-hotlist .cmd-list {
-  max-height: 360px;
-  overflow-y: auto;
-  padding: 6px;
-}
-.legacy-page-hotlist .cmd-item {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 9px 12px;
-  border-radius: 8px;
-  color: var(--muted);
-  cursor: pointer;
-  transition: all var(--motion-fast) var(--easing);
-}
-.legacy-page-hotlist .cmd-item:hover,
-.legacy-page-hotlist .cmd-item.active {
-  background: color-mix(in srgb, var(--accent) 10%, transparent);
-  color: var(--text);
-}
-:root[data-theme='light'] .legacy-page-hotlist .cmd-item:hover,
-:root[data-theme='light'] .legacy-page-hotlist .cmd-item.active {
-  background: color-mix(in srgb, var(--accent) 12%, transparent);
-}
-.legacy-page-hotlist .cmd-item svg {
-  width: 16px;
-  height: 16px;
-  flex-shrink: 0;
-  color: var(--muted);
-}
-.legacy-page-hotlist .cmd-item-hint {
-  font-size: 11px;
-  color: var(--faint);
-  padding: 2px 6px;
-  background: rgba(255, 255, 255, 0.05);
-  border-radius: 4px;
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-}
-.legacy-page-hotlist .cmd-empty {
-  padding: 28px 18px;
-  text-align: center;
-  font-size: 13px;
-  color: var(--faint);
-}
-
-
-
-
-
-
-
 
 /* ===== hotlist/hero.css ===== */
 /* hero.css —— 订阅指挥中心 Hero 横条 + LIVE + 4 KPI + range-switch */
@@ -1680,13 +1465,7 @@ body.scrolled .topbar {
  */ /* ============ 移动端紧凑 topbar (≤767px，避免 320 横滚) ============ */
 @media (max-width: 767px) {
   /* topbar 上的次要文字标签全部隐藏，仅保留品牌+图标 */
-  .legacy-page-hotlist .sync-pill {
-    padding: 6px 8px;
-    gap: 0;
-  }
-  .legacy-page-hotlist .sync-pill .sync-text {
-    display: none;
-  } /* 主操作按钮：仅留 + 图标，文字 sr-only 化以保留可读语义 */
+  /* 主操作按钮：仅留 + 图标，文字 sr-only 化以保留可读语义 */
   .legacy-page-hotlist #btnAddSub {
     padding: 0;
     width: 36px;
@@ -1711,9 +1490,6 @@ body.scrolled .topbar {
   .legacy-page-hotlist .topbar-inner {
     padding: 10px 18px;
     gap: 14px;
-  }
-  .legacy-page-hotlist .cmd-bar {
-    display: flex;
   }
   .legacy-page-hotlist .icon-btn {
     width: 40px;
@@ -1742,9 +1518,6 @@ body.scrolled .topbar {
     min-height: 36px;
     font-size: 22px;
   }
-  .legacy-page-hotlist .sync-pill {
-    padding: 5px 10px;
-  }
   .legacy-page-hotlist .hl-inner {
     padding: 10px 18px 60px;
   }
@@ -1764,9 +1537,6 @@ body.scrolled .topbar {
   }
   .legacy-page-hotlist .modal-overlay {
     padding: 20px;
-  }
-  .legacy-page-hotlist .cmd-overlay {
-    padding-top: 96px;
   }
   .legacy-page-hotlist .hl-dirty-dock {
     right: 24px;
@@ -1811,10 +1581,6 @@ body.scrolled .topbar {
     background: rgba(0, 0, 0, 0.72);
     backdrop-filter: blur(8px);
     -webkit-backdrop-filter: blur(8px);
-  }
-  .legacy-page-hotlist .cmd-panel {
-    backdrop-filter: blur(20px);
-    -webkit-backdrop-filter: blur(20px);
   }
   .legacy-page-hotlist .hl-drawer {
     backdrop-filter: blur(16px);
@@ -1865,7 +1631,6 @@ body.scrolled .topbar {
   }
   .legacy-page-hotlist .topbar,
   .legacy-page-hotlist .modal-overlay,
-  .legacy-page-hotlist .cmd-panel,
   .legacy-page-hotlist .hl-drawer,
   .legacy-page-hotlist .hl-dirty-dock {
     backdrop-filter: none;
