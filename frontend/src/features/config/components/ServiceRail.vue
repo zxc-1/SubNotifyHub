@@ -227,3 +227,184 @@ async function onKeydown(e: KeyboardEvent): Promise<void> {
     </template>
   </aside>
 </template>
+
+<style scoped>
+/* 左侧服务 Rail（原 config.css rail 段迁入，去掉 .legacy-page-config 前缀）。
+   .hub-shell 两栏容器留在 config.css；图标经 v-html 注入，用 :deep 穿透 scoped。 */
+.service-rail {
+  position: sticky;
+  top: 84px;
+  z-index: var(--z-rail);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px;
+  background: var(--glass-bg);
+  backdrop-filter: blur(16px) saturate(1.4);
+  -webkit-backdrop-filter: blur(16px) saturate(1.4);
+  border: 1px solid var(--border-strong);
+  border-radius: 16px;
+  box-shadow: var(--shadow-sm);
+  max-height: calc(100dvh - 100px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.rail-divider {
+  border: none;
+  margin: 8px 4px 4px;
+  height: 16px;
+  position: relative;
+  color: var(--faint);
+}
+.rail-divider::before {
+  content: attr(data-label);
+  position: absolute;
+  left: 6px;
+  top: 50%;
+  transform: translateY(-50%);
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.12em;
+  background: transparent;
+  padding-right: 6px;
+}
+.rail-divider::after {
+  content: '';
+  position: absolute;
+  right: 4px;
+  left: 60px;
+  top: 50%;
+  height: 1px;
+  background: var(--border);
+}
+.service-card {
+  display: grid;
+  grid-template-columns: 32px 1fr auto;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 12px;
+  text-align: left;
+  transition: all var(--motion-fast) var(--easing);
+  color: var(--muted);
+  width: 100%;
+}
+.service-card:hover {
+  background: var(--surface-2);
+  border-color: var(--border);
+  color: var(--text);
+}
+.service-card.active {
+  background: linear-gradient(135deg, color-mix(in srgb, var(--accent) 12%, transparent), color-mix(in srgb, var(--accent-2) 6%, transparent));
+  border-color: color-mix(in srgb, var(--accent) 32%, transparent);
+  color: var(--text-strong);
+  box-shadow: 0 4px 12px color-mix(in srgb, var(--accent) 18%, transparent);
+}
+.service-card.active .svc-icon {
+  background: linear-gradient(135deg, var(--accent), var(--accent2));
+  color: #1a0e07;
+}
+.svc-icon {
+  width: 32px;
+  height: 32px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 9px;
+  background: var(--surface-2);
+  color: var(--text);
+  transition: all var(--motion-fast) var(--easing);
+}
+.svc-icon :deep(svg) {
+  width: 16px;
+  height: 16px;
+}
+.svc-text {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.svc-name {
+  font-size: 13px;
+  font-weight: 600;
+  color: inherit;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.svc-meta {
+  font-size: 10px;
+  color: var(--faint);
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+}
+.svc-meta::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--state-idle);
+  flex-shrink: 0;
+}
+.service-card[data-status='ok'] .svc-meta::before {
+  background: var(--state-success);
+  box-shadow: 0 0 4px rgba(34, 197, 94, 0.6);
+}
+.service-card[data-status='warn'] .svc-meta::before {
+  background: var(--state-warning);
+  box-shadow: 0 0 4px rgba(245, 158, 11, 0.6);
+}
+.service-card[data-status='err'] .svc-meta::before {
+  background: var(--state-error);
+  box-shadow: 0 0 4px rgba(239, 68, 68, 0.6);
+}
+.service-card[data-status='loading'] .svc-meta::before {
+  background: var(--accent);
+  animation: pulseDot 1.2s infinite;
+}
+.svc-trail {
+  display: flex;
+  align-items: center;
+  color: var(--faint);
+  font-size: 10px;
+}
+.svc-dirty-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 6px color-mix(in srgb, var(--accent) 70%, transparent);
+  display: none;
+}
+.service-card.is-dirty .svc-dirty-dot {
+  display: inline-block;
+}
+@media (max-width: 920px) {
+  .service-rail {
+    position: static;
+    flex-direction: row;
+    max-height: none;
+    overflow-x: auto;
+    overflow-y: hidden;
+    gap: 8px;
+    padding: 8px;
+  }
+  .rail-divider {
+    display: none;
+  }
+  .service-card {
+    grid-template-columns: 28px 1fr;
+    flex-shrink: 0;
+    min-width: 160px;
+    padding: 8px 10px;
+  }
+  .svc-trail {
+    display: none;
+  }
+}
+</style>

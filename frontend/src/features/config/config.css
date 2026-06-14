@@ -789,7 +789,8 @@ body.scrolled .topbar {
 }
 
 /* ===== config/rail.css ===== */
-/* rail.css —— 左侧服务 Rail */
+/* hub-shell —— rail + workspace 两栏布局容器
+   （rail 私有样式已迁移到 ServiceRail.vue <style scoped>） */
 .legacy-page-config .hub-shell {
   display: grid;
   grid-template-columns: var(--rail-w) 1fr;
@@ -799,185 +800,11 @@ body.scrolled .topbar {
   padding: 0 16px 96px;
   align-items: start;
 }
-.legacy-page-config .service-rail {
-  position: sticky;
-  top: 84px;
-  z-index: var(--z-rail);
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  padding: 12px;
-  background: var(--glass-bg);
-  backdrop-filter: blur(16px) saturate(1.4);
-  -webkit-backdrop-filter: blur(16px) saturate(1.4);
-  border: 1px solid var(--border-strong);
-  border-radius: 16px;
-  box-shadow: var(--shadow-sm);
-  max-height: calc(100dvh - 100px);
-  overflow-y: auto;
-  overscroll-behavior: contain;
-}
-.legacy-page-config .rail-divider {
-  border: none;
-  margin: 8px 4px 4px;
-  height: 16px;
-  position: relative;
-  color: var(--faint);
-}
-.legacy-page-config .rail-divider::before {
-  content: attr(data-label);
-  position: absolute;
-  left: 6px;
-  top: 50%;
-  transform: translateY(-50%);
-  font-size: 10px;
-  text-transform: uppercase;
-  letter-spacing: 0.12em;
-  background: transparent;
-  padding-right: 6px;
-}
-.legacy-page-config .rail-divider::after {
-  content: '';
-  position: absolute;
-  right: 4px;
-  left: 60px;
-  top: 50%;
-  height: 1px;
-  background: var(--border);
-}
-.legacy-page-config .service-card {
-  display: grid;
-  grid-template-columns: 32px 1fr auto;
-  align-items: center;
-  gap: 10px;
-  padding: 10px 12px;
-  background: transparent;
-  border: 1px solid transparent;
-  border-radius: 12px;
-  text-align: left;
-  transition: all var(--motion-fast) var(--easing);
-  color: var(--muted);
-  width: 100%;
-}
-.legacy-page-config .service-card:hover {
-  background: var(--surface-2);
-  border-color: var(--border);
-  color: var(--text);
-}
-.legacy-page-config .service-card.active {
-  background: linear-gradient(135deg, color-mix(in srgb, var(--accent) 12%, transparent), color-mix(in srgb, var(--accent-2) 6%, transparent));
-  border-color: color-mix(in srgb, var(--accent) 32%, transparent);
-  color: var(--text-strong);
-  box-shadow: 0 4px 12px color-mix(in srgb, var(--accent) 18%, transparent);
-}
-.legacy-page-config .service-card.active .svc-icon {
-  background: linear-gradient(135deg, var(--accent), var(--accent2));
-  color: #1a0e07;
-}
-.legacy-page-config .svc-icon {
-  width: 32px;
-  height: 32px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: 9px;
-  background: var(--surface-2);
-  color: var(--text);
-  transition: all var(--motion-fast) var(--easing);
-}
-.legacy-page-config .svc-icon svg {
-  width: 16px;
-  height: 16px;
-}
-.legacy-page-config .svc-text {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  min-width: 0;
-}
-.legacy-page-config .svc-name {
-  font-size: 13px;
-  font-weight: 600;
-  color: inherit;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.legacy-page-config .svc-meta {
-  font-size: 10px;
-  color: var(--faint);
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  white-space: nowrap;
-}
-.legacy-page-config .svc-meta::before {
-  content: '';
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--state-idle);
-  flex-shrink: 0;
-}
-.legacy-page-config .service-card[data-status='ok'] .svc-meta::before {
-  background: var(--state-success);
-  box-shadow: 0 0 4px rgba(34, 197, 94, 0.6);
-}
-.legacy-page-config .service-card[data-status='warn'] .svc-meta::before {
-  background: var(--state-warning);
-  box-shadow: 0 0 4px rgba(245, 158, 11, 0.6);
-}
-.legacy-page-config .service-card[data-status='err'] .svc-meta::before {
-  background: var(--state-error);
-  box-shadow: 0 0 4px rgba(239, 68, 68, 0.6);
-}
-.legacy-page-config .service-card[data-status='loading'] .svc-meta::before {
-  background: var(--accent);
-  animation: pulseDot 1.2s infinite;
-}
-.legacy-page-config .svc-trail {
-  display: flex;
-  align-items: center;
-  color: var(--faint);
-  font-size: 10px;
-}
-.legacy-page-config .svc-dirty-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--accent);
-  box-shadow: 0 0 6px color-mix(in srgb, var(--accent) 70%, transparent);
-  display: none;
-}
-.legacy-page-config .service-card.is-dirty .svc-dirty-dot {
-  display: inline-block;
-}
 @media (max-width: 920px) {
   .legacy-page-config .hub-shell {
     grid-template-columns: 1fr;
     gap: 12px;
     padding: 0 12px 120px;
-  }
-  .legacy-page-config .service-rail {
-    position: static;
-    flex-direction: row;
-    max-height: none;
-    overflow-x: auto;
-    overflow-y: hidden;
-    gap: 8px;
-    padding: 8px;
-  }
-  .legacy-page-config .rail-divider {
-    display: none;
-  }
-  .legacy-page-config .service-card {
-    grid-template-columns: 28px 1fr;
-    flex-shrink: 0;
-    min-width: 160px;
-    padding: 8px 10px;
-  }
-  .legacy-page-config .svc-trail {
-    display: none;
   }
 }
 
