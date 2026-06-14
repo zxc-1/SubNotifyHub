@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from typing import Any, Optional
 
 from core.logging import get_biz_logger_adapter
@@ -109,21 +110,27 @@ class ForwardUsecase:
         # Derive bridge_ok for the admin status API:
         # - must be enabled and have a MediaHelp base URL
         # - if tokens are required, must be connected and (if expiry is known) not expired
-        from datetime import datetime, timezone
 
         bridge_ok = bool(enabled and mediahelp_base)
         if bridge_ok:
             if not allow_no_token:
                 bridge_ok = bool(mh_connected)
-                # If we know expiry, ensure it is in the future.
+                # get_token_expiry 当前返回的是签发时间戳，不是真实过期时间。
+                # 仅当拿到真正 datetime-like 值时，才参与 expiry 判断。
                 if bridge_ok and token_expires is not None:
                     try:
                         exp = token_expires
-                        if isinstance(exp, str):
+                        if isinstance(exp, (int, float)):
+                            exp = None
+                        elif isinstance(exp, str):
                             exp = datetime.fromisoformat(exp)
-                        if exp.tzinfo is None:
+                        if exp is None:
+                            pass
+                        elif exp.tzinfo is None:
                             exp = exp.replace(tzinfo=timezone.utc)
-                        bridge_ok = exp > datetime.now(timezone.utc)
+                            bridge_ok = exp > datetime.now(timezone.utc)
+                        else:
+                            bridge_ok = exp > datetime.now(timezone.utc)
                     except Exception:
                         # If parsing fails, be conservative: treat as not OK.
                         bridge_ok = False
