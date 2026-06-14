@@ -957,68 +957,8 @@ body.scrolled .topbar {
   font-size: 13px;
 }
 
- /* ===== Diff Modal 内部样式 ===== */
-.legacy-page-config .diff-list {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  max-height: 60dvh;
-  overflow-y: auto;
-}
-.legacy-page-config .diff-group {
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  overflow: hidden;
-}
-.legacy-page-config .diff-group-head {
-  padding: 8px 12px;
-  background: var(--surface-2);
-  font-size: 11px;
-  font-weight: 700;
-  text-transform: uppercase;
-  letter-spacing: 0.08em;
-  color: var(--muted);
-}
-.legacy-page-config .diff-row {
-  display: grid;
-  grid-template-columns: minmax(160px, 1fr) auto minmax(160px, 1fr);
-  gap: 8px;
-  padding: 8px 12px;
-  border-top: 1px solid var(--border);
-  align-items: center;
-  font-size: 12px;
-}
-.legacy-page-config .diff-row > .diff-key {
-  font-weight: 600;
-  color: var(--text);
-}
-.legacy-page-config .diff-row > .diff-arrow {
-  color: var(--faint);
-  text-align: center;
-}
-.legacy-page-config .diff-row > .diff-val {
-  color: var(--muted);
-  font-family: 'SFMono-Regular', 'Menlo', monospace;
-  font-size: 12px;
-  word-break: break-all;
-}
-.legacy-page-config .diff-val.new {
-  color: var(--state-success);
-}
-.legacy-page-config .diff-val.old {
-  color: var(--state-error);
-  text-decoration: line-through;
-  opacity: 0.8;
-}
-@media (max-width: 720px) {
-  .legacy-page-config .diff-row {
-    grid-template-columns: 1fr;
-    gap: 4px;
-  }
-  .legacy-page-config .diff-row > .diff-arrow {
-    display: none;
-  }
 
+@media (max-width: 720px) {
   .legacy-page-config .modal {
     max-height: calc(100dvh - 40px);
   }

@@ -167,3 +167,70 @@ onBeforeUnmount(() => {
     </div>
   </Teleport>
 </template>
+
+<style scoped>
+/* Diff Modal 内部样式（原 config.css modals 段 diff 部分迁入，去 .legacy-page-config 前缀）。
+   .cmd-empty 空状态 / .modal* 容器属共享 shell,保留在 config.css 全局层。
+   本组件经 Teleport 到 body 但自带 .legacy-page-config 根,CSS 变量继承正常。 */
+.diff-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-height: 60dvh;
+  overflow-y: auto;
+}
+.diff-group {
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  overflow: hidden;
+}
+.diff-group-head {
+  padding: 8px 12px;
+  background: var(--surface-2);
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--muted);
+}
+.diff-row {
+  display: grid;
+  grid-template-columns: minmax(160px, 1fr) auto minmax(160px, 1fr);
+  gap: 8px;
+  padding: 8px 12px;
+  border-top: 1px solid var(--border);
+  align-items: center;
+  font-size: 12px;
+}
+.diff-row > .diff-key {
+  font-weight: 600;
+  color: var(--text);
+}
+.diff-row > .diff-arrow {
+  color: var(--faint);
+  text-align: center;
+}
+.diff-row > .diff-val {
+  color: var(--muted);
+  font-family: 'SFMono-Regular', 'Menlo', monospace;
+  font-size: 12px;
+  word-break: break-all;
+}
+.diff-val.new {
+  color: var(--state-success);
+}
+.diff-val.old {
+  color: var(--state-error);
+  text-decoration: line-through;
+  opacity: 0.8;
+}
+@media (max-width: 720px) {
+  .diff-row {
+    grid-template-columns: 1fr;
+    gap: 4px;
+  }
+  .diff-row > .diff-arrow {
+    display: none;
+  }
+}
+</style>
