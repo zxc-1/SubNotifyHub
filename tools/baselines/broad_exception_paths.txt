@@ -158,6 +158,7 @@ services/dedup/cloud115_gateway.py::delete_files
 services/dedup/cloud115_gateway.py::move_files
 services/dedup/config_provider.py::get_cloud115_cookie
 services/dedup/config_provider.py::get_emby_config
+services/dedup/emby_gateway.py::_aclose_owned_http_client
 services/dedup/emby_gateway.py::_get_http_client
 services/dedup/emby_gateway.py::_get_item_counts
 services/dedup/emby_gateway.py::_get_libraries

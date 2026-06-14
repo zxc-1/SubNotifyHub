@@ -8,13 +8,14 @@ from .models import PageRequest, PageSnapshot
 
 class SnapshotCache:
     def __init__(self) -> None:
-        self._items: dict[tuple[str, str, str], tuple[float, PageSnapshot]] = {}
+        self._items: dict[tuple[str, str, str, str], tuple[float, PageSnapshot]] = {}
 
     @staticmethod
-    def _key(request: PageRequest, *, scope: str) -> tuple[str, str, str]:
+    def _key(request: PageRequest, *, scope: str) -> tuple[str, str, str, str]:
+        requested_mode = request.force_mode or "auto"
         if scope == "public":
-            return (scope, request.source, request.url)
-        return (scope, request.source, request.session_key or request.url)
+            return (scope, request.source, request.url, requested_mode)
+        return (scope, request.source, request.session_key or request.url, requested_mode)
 
     def get(self, request: PageRequest, *, scope: str) -> PageSnapshot | None:
         item = self._items.get(self._key(request, scope=scope))

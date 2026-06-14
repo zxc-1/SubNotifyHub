@@ -31,6 +31,10 @@ class ClientRegistry:
         self._emby_ops: Optional[emby_gateway.EmbyGateway] = None
 
     def reset(self) -> None:
+        if self._emby_ops is not None:
+            close_owned_http_client = getattr(self._emby_ops, "close_owned_http_client", None)
+            if callable(close_owned_http_client):
+                close_owned_http_client()
         self._cloud115_client = None
         self._cloud115_ops = None
         self._emby_ops = None

@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from typing import Any, Dict
 
 from core.logging import get_biz_logger_adapter
@@ -17,6 +18,7 @@ class EmbyGateway:
         self._base_url = base_url.rstrip("/")
         self._api_key = api_key
         self._http_client = None
+        self._owns_http_client = False
         self._size_cache_ts: float = 0.0
         self._size_cache_value: int = 0
 
@@ -26,15 +28,41 @@ class EmbyGateway:
                 from core.http import get_http_client
 
                 self._http_client = await get_http_client()
+                self._owns_http_client = False
             except Exception:
                 try:
                     import httpx
 
                     self._http_client = httpx.AsyncClient(timeout=30.0)
+                    self._owns_http_client = True
                 except ImportError:
                     logger.fail("❌ HTTP 客户端创建失败：无法进行 Emby API 调用。建议检查网络库依赖与运行时环境。")
                     return None
         return self._http_client
+
+    async def _aclose_owned_http_client(self, http_client) -> None:
+        try:
+            await http_client.aclose()
+        except Exception as exc:
+            logger.warn("⚠️ 关闭 Emby fallback HTTP 客户端失败：已忽略并继续重置流程。", 错误=type(exc).__name__, exc_info=True)
+
+    def close_owned_http_client(self) -> None:
+        http_client = self._http_client
+        owns_http_client = self._owns_http_client
+        self._http_client = None
+        self._owns_http_client = False
+
+        if http_client is None or not owns_http_client:
+            return
+
+        close_coro = self._aclose_owned_http_client(http_client)
+        try:
+            loop = asyncio.get_running_loop()
+        except RuntimeError:
+            asyncio.run(close_coro)
+            return
+
+        loop.create_task(close_coro)
 
     async def get_library_stats(self) -> Dict[str, Any]:
         http = await self._get_http_client()

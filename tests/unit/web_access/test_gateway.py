@@ -33,6 +33,61 @@ class _FakePolicyResolver:
         return []
 
 
+class _CachingPolicyResolver(_FakePolicyResolver):
+    def resolve_cache_ttl(self, policy: AccessPolicy, *, snapshot_state: str) -> int:
+        del policy, snapshot_state
+        return 60
+
+
+@pytest.mark.asyncio
+async def test_gateway_cache_key_separates_force_mode() -> None:
+    http_snapshot = PageSnapshot(
+        ok=True,
+        url="https://agaghhh.cc/forum.php?mod=forumdisplay&fid=244&page=1",
+        final_url="https://agaghhh.cc/forum.php?mod=forumdisplay&fid=244&page=1",
+        mode=HTTP_MODE,
+        status=200,
+        html=_x1080x_list_success_html(),
+        text=("http-thread-ok " * 40),
+        title="Forum",
+        metadata={"transport_ok": True},
+        errors=[],
+        page_state=PAGE_STATE_SUCCESS,
+    )
+    stealth_snapshot = PageSnapshot(
+        ok=True,
+        url=http_snapshot.url,
+        final_url=http_snapshot.final_url,
+        mode=STEALTH_MODE,
+        status=200,
+        html=_x1080x_list_success_html(),
+        text=("stealth-thread-ok " * 40),
+        title="Forum",
+        metadata={"transport_ok": True},
+        errors=[],
+        page_state=PAGE_STATE_SUCCESS,
+    )
+    executor = _FakeExecutorManager({HTTP_MODE: [http_snapshot], STEALTH_MODE: [stealth_snapshot]})
+    gateway = PageGateway(
+        base_ctx={"network_timeout_s": 25},
+        policy_resolver=_CachingPolicyResolver(_policy(primary_mode=HTTP_MODE, allow_stealth_fallback=False)),
+        executor_manager=executor,
+    )
+    base_request = PageRequest(
+        source="x1080x",
+        url=http_snapshot.url,
+        purpose="list",
+        session_key="x1080x:cache-force-mode",
+    )
+
+    first = await gateway.open(replace(base_request, force_mode=HTTP_MODE))
+    second = await gateway.open(replace(base_request, force_mode=STEALTH_MODE))
+
+    assert first.mode == HTTP_MODE
+    assert second.mode == STEALTH_MODE
+    assert [call["mode"] for call in executor.calls] == [HTTP_MODE, STEALTH_MODE]
+
+
 class _FakeOrderedBackendPolicyResolver(_FakePolicyResolver):
     def __init__(self, policy: AccessPolicy, backends: tuple[str, ...]) -> None:
         super().__init__(policy)
