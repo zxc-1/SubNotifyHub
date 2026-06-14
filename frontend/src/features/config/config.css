@@ -1296,61 +1296,6 @@ body.scrolled .topbar {
   margin-right: 0;
 }
 
-/* ===== config/dock.css ===== */
-/* dock.css —— 右下浮动未保存抽屉 */
-.legacy-page-config .dirty-dock {
-  position: fixed;
-  right: max(24px, env(safe-area-inset-right));
-  bottom: max(24px, env(safe-area-inset-bottom));
-  z-index: var(--z-dock);
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 10px 12px;
-  background: var(--glass-bg-strong);
-  backdrop-filter: blur(20px) saturate(1.4);
-  -webkit-backdrop-filter: blur(20px) saturate(1.4);
-  border: 1px solid var(--border-strong);
-  border-radius: 14px;
-  box-shadow: var(--shadow-lg);
-  transform: translateY(120%);
-  opacity: 0;
-  pointer-events: none;
-  transition:
-    transform var(--motion) var(--easing),
-    opacity var(--motion) var(--easing);
-}
-.legacy-page-config .dirty-dock.is-visible {
-  transform: translateY(0);
-  opacity: 1;
-  pointer-events: auto;
-}
-.legacy-page-config .dirty-dock-count {
-  font-size: 13px;
-  color: var(--muted);
-  padding-right: 6px;
-  border-right: 1px solid var(--border);
-  margin-right: 4px;
-  white-space: nowrap;
-}
-.legacy-page-config .dirty-dock-count b {
-  color: var(--accent);
-  font-weight: 700;
-  font-size: 16px;
-  margin-right: 4px;
-}
-@media (max-width: 720px) {
-  .legacy-page-config .dirty-dock {
-    left: max(12px, env(safe-area-inset-left));
-    right: max(12px, env(safe-area-inset-right));
-    bottom: max(12px, env(safe-area-inset-bottom));
-    justify-content: stretch;
-  }
-  .legacy-page-config .dirty-dock-count {
-    flex: 1;
-  }
-}
-
 /* ===== config/modals.css ===== */
 /* modals.css —— Modal 容器 / 命令面板 / Toast */ /* ===== Modal Overlay ===== */
 .legacy-page-config .modal-overlay {
