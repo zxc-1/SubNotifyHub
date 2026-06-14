@@ -15,7 +15,7 @@ import LibraryDonut from './charts/LibraryDonut.vue'
 
 import { useDashboardStore } from './store'
 import { useAppStore } from '@/stores/app'
-import type { ChartRange } from './api'
+import type { ChartRange, ServiceState } from './api'
 
 const store = useDashboardStore()
 const appStore = useAppStore()
@@ -33,6 +33,9 @@ const featuredPick = computed(() => home.value?.featured_pick ?? null)
 const upcomingItems = computed(() => home.value?.upcoming_items ?? [])
 const watchingItems = computed(() => home.value?.watching_items ?? [])
 const pushItems = computed(() => home.value?.push_items ?? [])
+
+// Forward 状态固定为运行中（不接 services API）；用 ServiceCard 渲染以复用其 scoped .service-poster 样式，消除原 template 硬编码
+const forwardState: ServiceState = { status: 'online', detail: '运行中' }
 
 function setRange(range: ChartRange): void {
   store.setChartRange(range)
@@ -246,20 +249,7 @@ onBeforeUnmount(() => {
                   label="MediaHelp"
                   :state="services?.mediahelp ?? null"
                 />
-                <div class="service-poster online">
-                  <div class="service-poster-icon forward-icon">
-                    <svg viewBox="0 0 24 24" fill="#FF6F00">
-                      <circle cx="12" cy="12" r="11" fill="#FF6F00" />
-                      <path
-                        d="M8 12l4-4v3h4v2h-4v3l-4-4z"
-                        fill="#fff"
-                        transform="rotate(180 12 12)"
-                      />
-                    </svg>
-                  </div>
-                  <div class="service-poster-name">Forward</div>
-                  <div class="service-poster-status">运行中</div>
-                </div>
+                <ServiceCard service-key="forward" label="Forward" :state="forwardState" />
               </div>
             </div>
 
