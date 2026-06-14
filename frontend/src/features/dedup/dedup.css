@@ -88,7 +88,6 @@ body {
 @media (max-width: 768px), (prefers-reduced-transparency: reduce) {
   .legacy-page-dedup .topbar,
   .legacy-page-dedup .modal,
-  .legacy-page-dedup .cmd-panel,
   .legacy-page-dedup .modal-overlay,
   .legacy-page-dedup .dedup-drawer,
   .legacy-page-dedup .progress-dock {
@@ -359,111 +358,9 @@ body.scrolled .topbar {
 }
 .legacy-page-dedup .switch input:checked + .switch-slider::before {
   transform: translateX(16px);
-} /* ============ Cmd-bar (Topbar 中央) ============ */
-.legacy-page-dedup .cmd-bar {
-  flex: 1;
-  max-width: 360px;
-  height: 36px;
-  margin: 0 auto;
-  padding: 0 12px;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  background: rgba(255, 255, 255, 0.03);
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  color: var(--muted);
-  font-size: 13px;
-  font-family: inherit;
-  cursor: text;
-  transition:
-    background var(--motion-fast) var(--easing),
-    border-color var(--motion-fast) var(--easing);
 }
-.legacy-page-dedup .cmd-bar:hover {
-  background: rgba(255, 255, 255, 0.05);
-  border-color: var(--border-strong);
-  color: var(--text);
-}
-:root[data-theme='light'] .legacy-page-dedup .cmd-bar:hover {
-  background: rgba(15, 23, 42, 0.05);
-}
-.legacy-page-dedup .cmd-bar svg {
-  width: 14px;
-  height: 14px;
-  flex-shrink: 0;
-}
-.legacy-page-dedup .cmd-bar-text {
-  flex: 1;
-  text-align: left;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.legacy-page-dedup .cmd-bar .kbd-hint {
-  padding: 2px 6px;
-  border-radius: 4px;
-  background: rgba(255, 255, 255, 0.06);
-  font-size: 11px;
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  color: var(--faint);
-}
-:root[data-theme='light'] .legacy-page-dedup .cmd-bar .kbd-hint {
-  background: rgba(15, 23, 42, 0.06);
-} /* ============ Sync pill ============ */
-.legacy-page-dedup .sync-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 5px 10px;
-  background: rgba(255, 255, 255, 0.04);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-pill);
-  font-size: 12px;
-  color: var(--muted);
-  font-family: inherit;
-  cursor: pointer;
-  flex-shrink: 0;
-  transition: all var(--motion-fast) var(--easing);
-}
-.legacy-page-dedup .sync-pill:hover {
-  background: rgba(255, 255, 255, 0.08);
-  border-color: var(--border-strong);
-  color: var(--text);
-}
-.legacy-page-dedup .sync-pill.is-err {
-  border-color: rgba(239, 68, 68, 0.5);
-  background: rgba(239, 68, 68, 0.08);
-  color: var(--state-error);
-}
-.legacy-page-dedup .sync-pill.is-warn {
-  border-color: rgba(245, 158, 11, 0.45);
-  background: rgba(245, 158, 11, 0.08);
-  color: var(--state-warning);
-}
-.legacy-page-dedup .sync-pill .sync-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  flex-shrink: 0;
-}
-.legacy-page-dedup .sync-pill .sync-dot.ok {
-  background: var(--state-success);
-  box-shadow: 0 0 6px rgba(34, 197, 94, 0.6);
-  animation: syncPulse 2.4s ease-in-out infinite;
-}
-.legacy-page-dedup .sync-pill .sync-dot.warn {
-  background: var(--state-warning);
-  box-shadow: 0 0 6px rgba(245, 158, 11, 0.5);
-}
-.legacy-page-dedup .sync-pill .sync-dot.err {
-  background: var(--state-error);
-  box-shadow: 0 0 6px rgba(239, 68, 68, 0.5);
-}
-.legacy-page-dedup .sync-pill .sync-dot.loading {
-  background: var(--accent);
-  animation: syncPulse 1s ease-in-out infinite;
-}
+/* @keyframes syncPulse 保留——progress-dock 的状态点在用（见下方约 1860 行）；
+ * cmd-bar / sync-pill / sync-dot 等命令面板与同步胶囊 UI 是全局 TopBar 功能，dedup 页无此 DOM，死副本已删 */
 @keyframes syncPulse {
   0%,
   100% {
@@ -759,103 +656,6 @@ body.scrolled .topbar {
 }
 .legacy-page-dedup .modal-footer-spread {
   justify-content: space-between;
-} /* ============ Cmd palette ============ */
-.legacy-page-dedup .cmd-overlay {
-  z-index: var(--z-cmd-palette);
-  align-items: flex-start;
-  padding-top: 96px;
-}
-.legacy-page-dedup .cmd-panel {
-  width: 100%;
-  max-width: 580px;
-  background: var(--glass-bg-strong);
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-lg);
-  backdrop-filter: blur(20px);
-  -webkit-backdrop-filter: blur(20px);
-  overflow: hidden;
-  animation: modalIn var(--motion) var(--easing);
-}
-.legacy-page-dedup .cmd-input-wrap {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 14px 18px;
-  border-bottom: 1px solid var(--border);
-}
-.legacy-page-dedup .cmd-input-wrap svg {
-  width: 16px;
-  height: 16px;
-  color: var(--muted);
-  flex-shrink: 0;
-}
-.legacy-page-dedup .cmd-input-wrap input {
-  flex: 1;
-  height: 28px;
-  background: none;
-  border: none;
-  outline: none;
-  color: var(--text);
-  font-size: 15px;
-}
-.legacy-page-dedup .cmd-input-wrap input::placeholder {
-  color: var(--faint);
-}
-.legacy-page-dedup .cmd-input-wrap .kbd-hint {
-  padding: 2px 6px;
-  border-radius: 4px;
-  background: rgba(255, 255, 255, 0.06);
-  font-size: 11px;
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  color: var(--faint);
-}
-:root[data-theme='light'] .legacy-page-dedup .cmd-input-wrap .kbd-hint {
-  background: rgba(15, 23, 42, 0.06);
-}
-.legacy-page-dedup .cmd-list {
-  max-height: 360px;
-  overflow-y: auto;
-  padding: 6px;
-}
-.legacy-page-dedup .cmd-item {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 9px 12px;
-  border-radius: 8px;
-  color: var(--muted);
-  cursor: pointer;
-  transition: all var(--motion-fast) var(--easing);
-}
-.legacy-page-dedup .cmd-item:hover,
-.legacy-page-dedup .cmd-item.active {
-  background: color-mix(in srgb, var(--accent) 10%, transparent);
-  color: var(--text);
-}
-:root[data-theme='light'] .legacy-page-dedup .cmd-item:hover,
-:root[data-theme='light'] .legacy-page-dedup .cmd-item.active {
-  background: color-mix(in srgb, var(--accent) 12%, transparent);
-}
-.legacy-page-dedup .cmd-item svg {
-  width: 16px;
-  height: 16px;
-  flex-shrink: 0;
-  color: var(--muted);
-}
-.legacy-page-dedup .cmd-item-hint {
-  font-size: 11px;
-  color: var(--faint);
-  padding: 2px 6px;
-  background: rgba(255, 255, 255, 0.05);
-  border-radius: 4px;
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-}
-.legacy-page-dedup .cmd-empty {
-  padding: 28px 18px;
-  text-align: center;
-  font-size: 13px;
-  color: var(--faint);
 }
 
 /* ===== dedup/hero.css ===== */
@@ -1930,13 +1730,9 @@ body.scrolled .topbar {
   }
   .legacy-page-dedup .modal-overlay {
     padding: 12px;
-  }
-  .legacy-page-dedup .cmd-overlay {
-    padding-top: 64px;
   } /* iOS Safari 在 input font-size < 16px 时会自动放大整页, focus 后退出会破坏布局 */
   .legacy-page-dedup .form-input,
-  .legacy-page-dedup .form-select,
-  .legacy-page-dedup .cmd-input-wrap input {
+  .legacy-page-dedup .form-select {
     font-size: 16px;
   }
 }
