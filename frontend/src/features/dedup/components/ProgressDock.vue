@@ -62,3 +62,100 @@ async function onCancel(): Promise<void> {
     </div>
   </Teleport>
 </template>
+
+<style scoped>
+/* 扫描/清理进度浮岛（右下）（原 dedup.css dock 段迁入，去 .legacy-page-dedup 前缀）。
+   经 Teleport 到 body 但自带 .legacy-page-dedup 根,--dedup-dock-w 等变量继承正常;
+   syncPulse keyframes 与 reduced-transparency 降级横切层保留在 dedup.css 全局层。 */
+.progress-dock {
+  position: fixed;
+  right: 24px;
+  bottom: 24px;
+  width: var(--dedup-dock-w);
+  max-width: calc(100vw - 48px);
+  background: var(--glass-bg-strong);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-lg);
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  z-index: var(--z-dock);
+  transform: translateY(120%);
+  opacity: 0;
+  transition:
+    transform 260ms var(--easing),
+    opacity 220ms var(--easing);
+  overflow: hidden;
+}
+.progress-dock.show {
+  transform: translateY(0);
+  opacity: 1;
+}
+.progress-dock-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--border);
+}
+.progress-dock-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--text);
+}
+.progress-dock-title .dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 8px var(--accent-glow);
+  animation: syncPulse 1.4s ease-in-out infinite;
+}
+.progress-dock-body {
+  padding: 14px 16px;
+}
+.progress-dock-line {
+  display: flex;
+  justify-content: space-between;
+  font-size: 12px;
+  color: var(--muted);
+  margin-bottom: 8px;
+}
+.progress-dock-bar {
+  height: 6px;
+  border-radius: 3px;
+  background: rgba(255, 255, 255, 0.08);
+  overflow: hidden;
+}
+.progress-dock-bar > i {
+  display: block;
+  height: 100%;
+  width: 0%;
+  background: linear-gradient(90deg, var(--accent), var(--accent2));
+  transition: width 320ms var(--easing);
+}
+.progress-dock-meta {
+  margin-top: 10px;
+  font-size: 12px;
+  color: var(--faint);
+  display: -webkit-box;
+  -webkit-line-clamp: 1;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.progress-dock-actions {
+  display: flex;
+  gap: 8px;
+  padding: 0 16px 14px;
+}
+@media (max-width: 768px) {
+  .progress-dock {
+    right: 12px;
+    bottom: 12px;
+    width: calc(100vw - 24px);
+  }
+}
+</style>
