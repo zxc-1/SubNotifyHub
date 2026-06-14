@@ -6,7 +6,7 @@ import { computed, onMounted } from 'vue'
 import { storeToRefs } from 'pinia'
 import { useToast } from '@/composables/useToast'
 import { useConfirm } from '@/composables/useConfirm'
-import { useVirtualList } from '@/composables/useVirtualList'
+import DataTable, { type DataTableColumn } from '@/components/DataTable.vue'
 import { useDedupStore } from '../store'
 import type { PendingItem } from '../api'
 import { formatBytes, formatDateTime, formatNumber } from '../utils'
@@ -15,6 +15,15 @@ const store = useDedupStore()
 const toast = useToast()
 const { confirm } = useConfirm()
 const { settings } = storeToRefs(store)
+
+const PD_COLUMNS: DataTableColumn[] = [
+  { key: 'select', header: '', width: '36px' },
+  { key: 'newFile', header: '新文件' },
+  { key: 'existing', header: '对照' },
+  { key: 'match', header: '匹配', width: '90px' },
+  { key: 'time', header: '时间', width: '140px' },
+  { key: 'actions', width: '170px', cellClass: 'dt-row-actions' },
+]
 
 interface FileLike {
   name?: string
@@ -30,17 +39,6 @@ const totalPages = computed(() =>
 const allSelected = computed(() => {
   const items = settings.value.pending.items
   return items.length > 0 && items.every((it) => settings.value.pendingSelected.has(it.item_id))
-})
-const {
-  containerRef: virtualPendingContainerRef,
-  containerStyle: virtualPendingContainerStyle,
-  visibleItems: virtualPending,
-  paddingTop: virtualPendingPaddingTop,
-  paddingBottom: virtualPendingPaddingBottom,
-} = useVirtualList<PendingItem>({
-  items: computed(() => settings.value.pending.items),
-  itemHeight: 92,
-  overscan: 5,
 })
 
 function newFileOf(it: PendingItem): FileLike {
@@ -130,228 +128,169 @@ onMounted(() => {
 
 <template>
   <div class="pending-card">
-    <div class="dedup-card">
-      <div class="dedup-card-header">
-        <div class="dedup-card-title">
-          <svg
-            width="16"
-            height="16"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="2"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-            aria-hidden="true"
-          >
-            <path
-              d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"
-            />
-            <line x1="12" y1="9" x2="12" y2="13" />
-            <line x1="12" y1="17" x2="12.01" y2="17" />
-          </svg>
-          <span>待确认队列</span>
-          <span class="chip warning" id="pd-count">{{ settings.pending.total }}</span>
-        </div>
-        <div class="dedup-card-actions">
-          <button
-            class="btn btn-ghost btn-sm"
-            type="button"
-            data-act="refresh"
-            @click="store.loadPending()"
-          >
-            刷新
-          </button>
-          <button
-            class="btn btn-secondary btn-sm"
-            type="button"
-            data-act="batch-approve"
-            :disabled="!settings.pendingSelected.size"
-            @click="batchAction('approve')"
-          >
-            批量确认
-          </button>
-          <button
-            class="btn btn-ghost btn-sm"
-            type="button"
-            data-act="batch-reject"
-            :disabled="!settings.pendingSelected.size"
-            @click="batchAction('reject')"
-          >
-            批量拒绝
-          </button>
-        </div>
-      </div>
-      <div class="dedup-card-body" style="padding: 0">
-        <div
-          id="pd-wrap"
-          ref="virtualPendingContainerRef"
-          class="pd-wrap"
-          :style="virtualPendingContainerStyle"
+    <DataTable
+      :columns="PD_COLUMNS"
+      :items="settings.pending.items"
+      :row-key="(it: PendingItem) => it.item_id"
+      :loading="settings.pending.loading"
+      wrap-id="pd-wrap"
+      wrap-class="pd-wrap"
+      table-class="pd-table"
+      :row-attrs="(it: PendingItem) => ({ 'data-item-id': it.item_id })"
+      :virtual="{ itemHeight: 92, overscan: 5 }"
+      :pagination="{
+        page: settings.pending.page,
+        total: settings.pending.total,
+        pageSize: settings.pending.page_size,
+      }"
+      @update:page="setPage"
+    >
+      <template #title>
+        <svg
+          width="16"
+          height="16"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          aria-hidden="true"
         >
-          <template v-if="!settings.pending.items.length && !settings.pending.loading">
-            <div class="empty-state">
-              <h3>队列为空</h3>
-              <p>当监控策略为「加入待确认」时，重复事件会出现在这里</p>
-            </div>
+          <path
+            d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"
+          />
+          <line x1="12" y1="9" x2="12" y2="13" />
+          <line x1="12" y1="17" x2="12.01" y2="17" />
+        </svg>
+        <span>待确认队列</span>
+        <span class="chip warning" id="pd-count">{{ settings.pending.total }}</span>
+      </template>
+      <template #actions>
+        <button
+          class="btn btn-ghost btn-sm"
+          type="button"
+          data-act="refresh"
+          @click="store.loadPending()"
+        >
+          刷新
+        </button>
+        <button
+          class="btn btn-secondary btn-sm"
+          type="button"
+          data-act="batch-approve"
+          :disabled="!settings.pendingSelected.size"
+          @click="batchAction('approve')"
+        >
+          批量确认
+        </button>
+        <button
+          class="btn btn-ghost btn-sm"
+          type="button"
+          data-act="batch-reject"
+          :disabled="!settings.pendingSelected.size"
+          @click="batchAction('reject')"
+        >
+          批量拒绝
+        </button>
+      </template>
+
+      <template #empty>
+        <div class="empty-state">
+          <h3>队列为空</h3>
+          <p>当监控策略为「加入待确认」时，重复事件会出现在这里</p>
+        </div>
+      </template>
+
+      <template #header-select>
+        <input type="checkbox" id="pd-check-all" :checked="allSelected" @change="toggleAll" />
+      </template>
+
+      <template #cell-select="{ row: it }">
+        <input
+          type="checkbox"
+          class="pd-check"
+          :checked="settings.pendingSelected.has(it.item_id)"
+          @change="toggle(it.item_id)"
+        />
+      </template>
+      <template #cell-newFile="{ row: it }">
+        <div class="evt-title">{{ newFileOf(it).name || '(unnamed)' }}</div>
+        <div class="evt-path">{{ newFileOf(it).path || '' }}</div>
+        <div class="evt-meta">
+          <template v-if="newFileOf(it).size">
+            <span>{{ formatBytes(newFileOf(it).size) }}</span>
+            <span class="pip">·</span>
           </template>
-          <template v-else>
-            <table class="dt-table pd-table">
-              <thead>
-                <tr>
-                  <th style="width: 36px">
-                    <input
-                      type="checkbox"
-                      id="pd-check-all"
-                      :checked="allSelected"
-                      @change="toggleAll"
-                    />
-                  </th>
-                  <th>新文件</th>
-                  <th>对照</th>
-                  <th style="width: 90px">匹配</th>
-                  <th style="width: 140px">时间</th>
-                  <th style="width: 170px"></th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr
-                  v-if="virtualPendingPaddingTop !== '0px'"
-                  class="virtual-spacer"
-                  aria-hidden="true"
-                >
-                  <td
-                    :style="{ height: virtualPendingPaddingTop, padding: 0, borderBottom: 0 }"
-                    colspan="6"
-                  ></td>
-                </tr>
-                <tr
-                  v-for="{ data: it } in virtualPending"
-                  :key="it.item_id"
-                  :data-item-id="it.item_id"
-                >
-                  <td>
-                    <input
-                      type="checkbox"
-                      class="pd-check"
-                      :checked="settings.pendingSelected.has(it.item_id)"
-                      @change="toggle(it.item_id)"
-                    />
-                  </td>
-                  <td>
-                    <div class="evt-title">{{ newFileOf(it).name || '(unnamed)' }}</div>
-                    <div class="evt-path">{{ newFileOf(it).path || '' }}</div>
-                    <div class="evt-meta">
-                      <template v-if="newFileOf(it).size">
-                        <span>{{ formatBytes(newFileOf(it).size) }}</span>
-                        <span class="pip">·</span>
-                      </template>
-                      <template v-if="newFileOf(it).quality_score != null">
-                        <span
-                          >评分 <b>{{ scoreText(newFileOf(it).quality_score) }}</b></span
-                        >
-                      </template>
-                    </div>
-                  </td>
-                  <td>
-                    <template v-if="existingFilesOf(it).length">
-                      <div class="evt-title" style="font-weight: 500">
-                        {{ existingFilesOf(it)[0].name || '' }}
-                      </div>
-                      <div class="evt-path">{{ existingFilesOf(it)[0].path || '' }}</div>
-                      <div class="evt-meta">
-                        <template v-if="existingFilesOf(it)[0].size">
-                          <span>{{ formatBytes(existingFilesOf(it)[0].size) }}</span>
-                          <span class="pip">·</span>
-                        </template>
-                        <template v-if="existingFilesOf(it)[0].quality_score != null">
-                          <span
-                            >评分 <b>{{ scoreText(existingFilesOf(it)[0].quality_score) }}</b></span
-                          >
-                        </template>
-                        <template v-if="existingFilesOf(it).length > 1">
-                          <span class="pip">·</span>
-                          <span>+{{ existingFilesOf(it).length - 1 }}</span>
-                        </template>
-                      </div>
-                    </template>
-                    <span v-else class="muted">--</span>
-                  </td>
-                  <td>
-                    <span class="chip" :class="{ success: matchTypeOf(it) === 'exact' }">{{
-                      matchTypeOf(it)
-                    }}</span>
-                    <div
-                      v-if="similarityOf(it) != null"
-                      class="muted"
-                      style="font-size: 11px; margin-top: 4px"
-                    >
-                      {{ ((similarityOf(it) as number) * 100).toFixed(0) }}%
-                    </div>
-                  </td>
-                  <td>
-                    <span class="muted">{{ formatDateTime(tsOf(it)) }}</span>
-                  </td>
-                  <td class="dt-row-actions">
-                    <button
-                      class="btn btn-secondary btn-xs"
-                      type="button"
-                      data-act="approve"
-                      @click="singleAction(it, 'approve')"
-                    >
-                      确认
-                    </button>
-                    <button
-                      class="btn btn-ghost btn-xs"
-                      type="button"
-                      data-act="reject"
-                      @click="singleAction(it, 'reject')"
-                    >
-                      拒绝
-                    </button>
-                  </td>
-                </tr>
-                <tr
-                  v-if="virtualPendingPaddingBottom !== '0px'"
-                  class="virtual-spacer"
-                  aria-hidden="true"
-                >
-                  <td
-                    :style="{ height: virtualPendingPaddingBottom, padding: 0, borderBottom: 0 }"
-                    colspan="6"
-                  ></td>
-                </tr>
-              </tbody>
-            </table>
+          <template v-if="newFileOf(it).quality_score != null">
+            <span
+              >评分 <b>{{ scoreText(newFileOf(it).quality_score) }}</b></span
+            >
           </template>
         </div>
-        <div class="dedup-pager" id="pd-pager">
-          <template v-if="settings.pending.total > 0">
-            <button
-              class="btn btn-secondary btn-sm"
-              type="button"
-              data-act="prev"
-              :disabled="settings.pending.page <= 1"
-              @click="setPage(settings.pending.page - 1)"
-            >
-              上一页
-            </button>
-            <span class="pager-info">
-              {{ settings.pending.page }} / {{ totalPages }} · 共
-              {{ formatNumber(settings.pending.total) }}
-            </span>
-            <button
-              class="btn btn-secondary btn-sm"
-              type="button"
-              data-act="next"
-              :disabled="settings.pending.page >= totalPages"
-              @click="setPage(settings.pending.page + 1)"
-            >
-              下一页
-            </button>
-          </template>
+      </template>
+      <template #cell-existing="{ row: it }">
+        <template v-if="existingFilesOf(it).length">
+          <div class="evt-title" style="font-weight: 500">
+            {{ existingFilesOf(it)[0].name || '' }}
+          </div>
+          <div class="evt-path">{{ existingFilesOf(it)[0].path || '' }}</div>
+          <div class="evt-meta">
+            <template v-if="existingFilesOf(it)[0].size">
+              <span>{{ formatBytes(existingFilesOf(it)[0].size) }}</span>
+              <span class="pip">·</span>
+            </template>
+            <template v-if="existingFilesOf(it)[0].quality_score != null">
+              <span
+                >评分 <b>{{ scoreText(existingFilesOf(it)[0].quality_score) }}</b></span
+              >
+            </template>
+            <template v-if="existingFilesOf(it).length > 1">
+              <span class="pip">·</span>
+              <span>+{{ existingFilesOf(it).length - 1 }}</span>
+            </template>
+          </div>
+        </template>
+        <span v-else class="muted">--</span>
+      </template>
+      <template #cell-match="{ row: it }">
+        <span class="chip" :class="{ success: matchTypeOf(it) === 'exact' }">{{
+          matchTypeOf(it)
+        }}</span>
+        <div
+          v-if="similarityOf(it) != null"
+          class="muted"
+          style="font-size: 11px; margin-top: 4px"
+        >
+          {{ ((similarityOf(it) as number) * 100).toFixed(0) }}%
         </div>
-      </div>
-    </div>
+      </template>
+      <template #cell-time="{ row: it }">
+        <span class="muted">{{ formatDateTime(tsOf(it)) }}</span>
+      </template>
+      <template #cell-actions="{ row: it }">
+        <button
+          class="btn btn-secondary btn-xs"
+          type="button"
+          data-act="approve"
+          @click="singleAction(it, 'approve')"
+        >
+          确认
+        </button>
+        <button
+          class="btn btn-ghost btn-xs"
+          type="button"
+          data-act="reject"
+          @click="singleAction(it, 'reject')"
+        >
+          拒绝
+        </button>
+      </template>
+
+      <template #pager-info>
+        {{ settings.pending.page }} / {{ totalPages }} · 共
+        {{ formatNumber(settings.pending.total) }}
+      </template>
+    </DataTable>
   </div>
 </template>

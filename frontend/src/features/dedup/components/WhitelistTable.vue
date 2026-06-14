@@ -6,6 +6,8 @@ import { computed, onMounted, ref } from 'vue'
 import { storeToRefs } from 'pinia'
 import { useToast } from '@/composables/useToast'
 import { useConfirm } from '@/composables/useConfirm'
+import { useDialogA11y } from '@/composables/useDialogA11y'
+import DataTable, { type DataTableColumn } from '@/components/DataTable.vue'
 import { useDedupStore } from '../store'
 import type { WhitelistItem } from '../api'
 import { formatDateTime, formatNumber } from '../utils'
@@ -15,7 +17,23 @@ const toast = useToast()
 const { confirm } = useConfirm()
 const { settings } = storeToRefs(store)
 
+const WL_COLUMNS: DataTableColumn[] = [
+  { key: 'type', header: '类型', width: '60px' },
+  { key: 'path', header: '路径' },
+  { key: 'added', header: '添加于', width: '140px' },
+  { key: 'reason', header: '原因' },
+  { key: 'actions', width: '60px', cellClass: 'dt-row-actions' },
+]
+
 const modalOpen = ref(false)
+const modalRef = ref<HTMLElement | null>(null)
+useDialogA11y({
+  isOpen: () => modalOpen.value,
+  container: modalRef,
+  onClose: () => {
+    modalOpen.value = false
+  },
+})
 const modalKind = ref<'file' | 'directory'>('file')
 const inputPath = ref('')
 const inputReason = ref('')
@@ -94,120 +112,93 @@ onMounted(() => {
 
 <template>
   <div class="whitelist-card">
-    <div class="dedup-card">
-      <div class="dedup-card-header">
-        <div class="dedup-card-title">
-          <svg
-            width="16"
-            height="16"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="2"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-            aria-hidden="true"
-          >
-            <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
-          </svg>
-          <span>白名单</span>
+    <DataTable
+      :columns="WL_COLUMNS"
+      :items="settings.whitelist.items"
+      :row-key="(it: WhitelistItem) => it.item_id"
+      :loading="settings.whitelist.loading"
+      wrap-id="wl-table-wrap"
+      wrap-class="wl-table-wrap"
+      :pagination="{
+        page: settings.whitelist.page,
+        total: settings.whitelist.total,
+        pageSize: settings.whitelist.page_size,
+      }"
+      @update:page="setPage"
+    >
+      <template #title>
+        <svg
+          width="16"
+          height="16"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          aria-hidden="true"
+        >
+          <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+        </svg>
+        <span>白名单</span>
+      </template>
+      <template #actions>
+        <button
+          class="btn btn-secondary btn-sm"
+          type="button"
+          data-act="add-file"
+          @click="openAdd('file')"
+        >
+          ＋ 文件
+        </button>
+        <button
+          class="btn btn-secondary btn-sm"
+          type="button"
+          data-act="add-dir"
+          @click="openAdd('directory')"
+        >
+          ＋ 目录
+        </button>
+      </template>
+
+      <template #empty>
+        <div class="empty-state">
+          <h3>白名单为空</h3>
+          <p>从重复组抽屉的「加白」按钮可快速添加</p>
         </div>
-        <div class="dedup-card-actions">
-          <button
-            class="btn btn-secondary btn-sm"
-            type="button"
-            data-act="add-file"
-            @click="openAdd('file')"
-          >
-            ＋ 文件
-          </button>
-          <button
-            class="btn btn-secondary btn-sm"
-            type="button"
-            data-act="add-dir"
-            @click="openAdd('directory')"
-          >
-            ＋ 目录
-          </button>
-        </div>
-      </div>
-      <div class="dedup-card-body" style="padding: 0">
-        <div class="wl-table-wrap" id="wl-table-wrap">
-          <template v-if="!settings.whitelist.items.length && !settings.whitelist.loading">
-            <div class="empty-state">
-              <h3>白名单为空</h3>
-              <p>从重复组抽屉的「加白」按钮可快速添加</p>
-            </div>
-          </template>
-          <template v-else>
-            <table class="dt-table">
-              <thead>
-                <tr>
-                  <th style="width: 60px">类型</th>
-                  <th>路径</th>
-                  <th style="width: 140px">添加于</th>
-                  <th>原因</th>
-                  <th style="width: 60px"></th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr v-for="it in settings.whitelist.items" :key="it.item_id">
-                  <td>
-                    <span class="chip" :class="{ info: kindOf(it) === 'directory' }">
-                      {{ kindOf(it) === 'directory' ? '目录' : '文件' }}
-                    </span>
-                  </td>
-                  <td>
-                    <code style="font-family: ui-monospace, Menlo, monospace; font-size: 12px">{{
-                      pathOf(it)
-                    }}</code>
-                  </td>
-                  <td>{{ it.added_at ? formatDateTime(it.added_at) : '' }}</td>
-                  <td>{{ reasonOf(it) }}</td>
-                  <td class="dt-row-actions">
-                    <button
-                      class="btn btn-ghost btn-xs"
-                      type="button"
-                      data-act="remove"
-                      aria-label="删除"
-                      @click="onDelete(it.item_id)"
-                    >
-                      删除
-                    </button>
-                  </td>
-                </tr>
-              </tbody>
-            </table>
-          </template>
-        </div>
-        <div class="dedup-pager" id="wl-pager">
-          <template v-if="settings.whitelist.total > 0">
-            <button
-              class="btn btn-secondary btn-sm"
-              type="button"
-              data-act="prev"
-              :disabled="settings.whitelist.page <= 1"
-              @click="setPage(settings.whitelist.page - 1)"
-            >
-              上一页
-            </button>
-            <span class="pager-info">
-              {{ settings.whitelist.page }} / {{ totalPages }} · 共
-              {{ formatNumber(settings.whitelist.total) }}
-            </span>
-            <button
-              class="btn btn-secondary btn-sm"
-              type="button"
-              data-act="next"
-              :disabled="settings.whitelist.page >= totalPages"
-              @click="setPage(settings.whitelist.page + 1)"
-            >
-              下一页
-            </button>
-          </template>
-        </div>
-      </div>
-    </div>
+      </template>
+
+      <template #cell-type="{ row: it }">
+        <span class="chip" :class="{ info: kindOf(it) === 'directory' }">
+          {{ kindOf(it) === 'directory' ? '目录' : '文件' }}
+        </span>
+      </template>
+      <template #cell-path="{ row: it }">
+        <code style="font-family: ui-monospace, Menlo, monospace; font-size: 12px">{{
+          pathOf(it)
+        }}</code>
+      </template>
+      <template #cell-added="{ row: it }">
+        {{ it.added_at ? formatDateTime(it.added_at) : '' }}
+      </template>
+      <template #cell-reason="{ row: it }">{{ reasonOf(it) }}</template>
+      <template #cell-actions="{ row: it }">
+        <button
+          class="btn btn-ghost btn-xs"
+          type="button"
+          data-act="remove"
+          aria-label="删除"
+          @click="onDelete(it.item_id)"
+        >
+          删除
+        </button>
+      </template>
+
+      <template #pager-info>
+        {{ settings.whitelist.page }} / {{ totalPages }} · 共
+        {{ formatNumber(settings.whitelist.total) }}
+      </template>
+    </DataTable>
 
     <div
       v-if="modalOpen"
@@ -215,7 +206,7 @@ onMounted(() => {
       class="modal-overlay open"
       @click.self="modalOpen = false"
     >
-      <div class="modal modal-md" role="dialog" aria-modal="true">
+      <div ref="modalRef" class="modal modal-md" role="dialog" aria-modal="true" tabindex="-1">
         <div class="modal-header">
           <h3 id="wl-add-title">
             {{ modalKind === 'directory' ? '添加目录到白名单' : '添加文件到白名单' }}

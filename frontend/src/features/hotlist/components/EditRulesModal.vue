@@ -4,6 +4,7 @@
 // 区块：modal-overlay > modal.modal-wide > modal-header/body/footer; form-row > form-group + form-label + form-select; tag-select > tag-option; radio-option
 
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { useDialogA11y } from '@/composables/useDialogA11y'
 import type { AutoRules, Subscription } from '../api'
 
 interface Props {
@@ -17,6 +18,14 @@ const emit = defineEmits<{
   close: []
   save: [patch: { notify_new_items: boolean; auto_rules: AutoRules; top_n?: number }]
 }>()
+
+const dialogRef = ref<HTMLElement | null>(null)
+useDialogA11y({
+  isOpen: () => props.open,
+  container: dialogRef,
+  onClose: () => emit('close'),
+  lockScroll: false,
+})
 
 const RATING_OPTIONS = [6, 6.5, 7, 7.5, 8, 8.5, 9]
 const TOPN_OPTIONS = [5, 10, 20, 50]
@@ -162,7 +171,7 @@ const submitLabel = computed(() => (saving.value ? '保存中…' : '保存'))
         aria-labelledby="editRulesTitle"
         @click="onBackdrop"
       >
-        <div class="modal modal-wide">
+        <div ref="dialogRef" class="modal modal-wide" tabindex="-1">
           <div class="modal-header">
             <h2 id="editRulesTitle">{{ dialogTitle }}</h2>
             <button type="button" class="modal-close" aria-label="关闭" @click="emit('close')">

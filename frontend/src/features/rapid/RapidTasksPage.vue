@@ -7,8 +7,7 @@ import { storeToRefs } from 'pinia'
 import { useRapidStore } from './store'
 import { useToast } from '@/composables/useToast'
 import { useVirtualList } from '@/composables/useVirtualList'
-import LoadingCard from '@/components/LoadingCard.vue'
-import ErrorCard from '@/components/ErrorCard.vue'
+import AsyncState from '@/components/AsyncState.vue'
 import Icon from '@/components/Icon.vue'
 
 import RapidStatusTabs from './components/RapidStatusTabs.vue'
@@ -103,29 +102,32 @@ onBeforeUnmount(() => {
 
           <RapidStatusTabs :active="list.filter" :counts="counts" @change="store.setFilter" />
 
-          <ErrorCard v-if="list.error" :message="list.error" :retry="() => store.loadTasks()" />
-          <LoadingCard v-else-if="list.loading && !list.loaded" message="加载任务列表…" />
-          <div v-else-if="!visibleItems.length" class="empty-state">
-            <p>暂无任务</p>
-          </div>
-          <div
-            v-else
-            ref="virtualTaskContainerRef"
-            class="rapid-task-list rapid-task-list-virtual"
-            :style="virtualTaskContainerStyle"
+          <AsyncState
+            :loading="list.loading && !list.loaded"
+            :error="list.error"
+            :empty="!visibleItems.length"
+            loading-message="加载任务列表…"
+            empty-title="暂无任务"
+            :retry="() => store.loadTasks()"
           >
-            <div class="rapid-task-list-virtual-inner" :style="virtualTaskWrapperStyle">
-              <RapidTaskCard
-                v-for="{ index, data: t } in virtualTaskItems"
-                :key="t.task_id"
-                :task="t"
-                :data-index="index"
-                @open="store.openTask"
-                @retry="onRetry"
-                @cancel="onCancel"
-              />
+            <div
+              ref="virtualTaskContainerRef"
+              class="rapid-task-list rapid-task-list-virtual"
+              :style="virtualTaskContainerStyle"
+            >
+              <div class="rapid-task-list-virtual-inner" :style="virtualTaskWrapperStyle">
+                <RapidTaskCard
+                  v-for="{ index, data: t } in virtualTaskItems"
+                  :key="t.task_id"
+                  :task="t"
+                  :data-index="index"
+                  @open="store.openTask"
+                  @retry="onRetry"
+                  @cancel="onCancel"
+                />
+              </div>
             </div>
-          </div>
+          </AsyncState>
         </section>
       </div>
     </main>

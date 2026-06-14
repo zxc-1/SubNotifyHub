@@ -8,7 +8,10 @@
   /* —— 强调色（运行时由 useTheme 注入 --accent / --accent-2 / --accent-glow，本块作兜底） —— */
   --accent: #e85d04;
   --accent-2: #ffba08;
+  --accent2: var(--accent-2); /* 旧 CSS 片段兼容别名（无横线），勿在新代码使用 */
   --accent-glow: rgba(232, 93, 4, 0.24);
+  --accent-soft: rgba(232, 93, 4, 0.12);
+  --accent-ring: rgba(232, 93, 4, 0.32);
 
   /* —— 文字 —— */
   --text: #f5f5f7;
@@ -52,6 +55,7 @@
   --shadow-sm: 0 4px 12px rgba(0, 0, 0, 0.3);
   --shadow-md: 0 10px 28px rgba(0, 0, 0, 0.36);
   --shadow-lg: 0 24px 60px rgba(0, 0, 0, 0.5);
+  --shadow-accent: 0 6px 18px var(--accent-glow);
 
   /* —— 动效 —— */
   --motion-fast: 120ms;
@@ -96,6 +100,21 @@
   --z-mobile-nav: 10200;
 }
 
+/* —— 响应式断点规范（约定，非变量）——
+ * plain CSS 的 var() 不能用在 @media 条件里，故断点以「约定」形式固化于此，
+ * 而非 CSS 变量。新增媒体查询请对齐下列标准档，勿再引入新档位：
+ *   --bp-xs   ≤ 480px   窄屏手机（次要信息隐藏、单列）
+ *   --bp-sm   ≤ 768px   手机/竖屏平板（抽屉式导航、触摸目标 44px）
+ *   --bp-md   ≤ 1024px  横屏平板（控件放大、间距收紧）
+ *   --bp-lg   ≤ 1280px  中桌面（紧凑模式）
+ *   --bp-xl   ≤ 1400px  大桌面（浮岛布局上限）
+ * 配对规范：min/max 成对出现时用 -1px 边界避免重叠
+ *   例：@media (max-width: 767px) 搭配 @media (min-width: 768px)，
+ *       @media (max-width: 1023px) 搭配 @media (min-width: 1024px)。
+ *   故 767/479/1023/1279 等「-1」值是有意为之，勿归一到整档。
+ * 组件级微调（如 720/900/1100）允许，但优先复用标准档。
+ */
+
 /* —— 亮色主题覆盖（柔和米白·有层次：off-white 灰底 + 近白卡片 + 柔投影） —— */
 :root[data-theme='light'] {
   --text: #0f172a;
@@ -120,4 +139,8 @@
   --shadow-sm: 0 1px 3px rgba(15, 23, 42, 0.06), 0 4px 12px rgba(15, 23, 42, 0.05);
   --shadow-md: 0 4px 10px rgba(15, 23, 42, 0.07), 0 12px 28px rgba(15, 23, 42, 0.08);
   --shadow-lg: 0 12px 28px rgba(15, 23, 42, 0.1), 0 24px 60px rgba(15, 23, 42, 0.12);
+
+  /* 亮色下强调色派生：略降不透明度，避免米白底上过曝 */
+  --accent-soft: rgba(232, 93, 4, 0.1);
+  --accent-ring: rgba(232, 93, 4, 0.28);
 }

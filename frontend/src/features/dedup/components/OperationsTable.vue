@@ -6,7 +6,7 @@ import { computed, onMounted } from 'vue'
 import { storeToRefs } from 'pinia'
 import { useToast } from '@/composables/useToast'
 import { useConfirm } from '@/composables/useConfirm'
-import { useVirtualList } from '@/composables/useVirtualList'
+import DataTable, { type DataTableColumn } from '@/components/DataTable.vue'
 import { useDedupStore } from '../store'
 import type { OperationItem } from '../api'
 import { formatBytes, formatDateTime, formatNumber, relativeTime } from '../utils'
@@ -16,20 +16,19 @@ const toast = useToast()
 const { confirm } = useConfirm()
 const { settings } = storeToRefs(store)
 
+const OPS_COLUMNS: DataTableColumn[] = [
+  { key: 'type', header: '类型', width: '90px' },
+  { key: 'time', header: '时间', width: '140px' },
+  { key: 'files', header: '文件', width: '80px' },
+  { key: 'size', header: '大小', width: '120px' },
+  { key: 'status', header: '状态', width: '100px' },
+  { key: 'undoLeft', header: '撤销前可用', width: '130px' },
+  { key: 'actions', width: '90px', cellClass: 'dt-row-actions' },
+]
+
 const totalPages = computed(() =>
   Math.max(1, Math.ceil(settings.value.operations.total / settings.value.operations.page_size)),
 )
-const {
-  containerRef: virtualOpsContainerRef,
-  containerStyle: virtualOpsContainerStyle,
-  visibleItems: virtualOps,
-  paddingTop: virtualOpsPaddingTop,
-  paddingBottom: virtualOpsPaddingBottom,
-} = useVirtualList<OperationItem>({
-  items: computed(() => settings.value.operations.items),
-  itemHeight: 58,
-  overscan: 6,
-})
 
 function setPage(p: number): void {
   settings.value.operations.page = Math.max(1, Math.min(totalPages.value, p))
@@ -103,144 +102,90 @@ onMounted(() => {
 
 <template>
   <div class="operations-card">
-    <div class="dedup-card">
-      <div class="dedup-card-header">
-        <div class="dedup-card-title">
-          <svg
-            width="16"
-            height="16"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="2"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-            aria-hidden="true"
-          >
-            <line x1="8" y1="6" x2="21" y2="6" />
-            <line x1="8" y1="12" x2="21" y2="12" />
-            <line x1="8" y1="18" x2="21" y2="18" />
-            <line x1="3" y1="6" x2="3.01" y2="6" />
-            <line x1="3" y1="12" x2="3.01" y2="12" />
-            <line x1="3" y1="18" x2="3.01" y2="18" />
-          </svg>
-          <span>操作日志</span>
-        </div>
-        <div class="dedup-card-actions">
-          <button
-            class="btn btn-ghost btn-sm"
-            type="button"
-            data-act="refresh"
-            @click="store.loadOperations()"
-          >
-            刷新
-          </button>
-        </div>
-      </div>
-      <div class="dedup-card-body" style="padding: 0">
-        <div
-          id="ops-wrap"
-          ref="virtualOpsContainerRef"
-          class="ops-wrap"
-          :style="virtualOpsContainerStyle"
+    <DataTable
+      :columns="OPS_COLUMNS"
+      :items="settings.operations.items"
+      :row-key="(op: OperationItem) => op.op_id"
+      :loading="settings.operations.loading"
+      wrap-id="ops-wrap"
+      wrap-class="ops-wrap"
+      :row-attrs="(op: OperationItem) => ({ 'data-op-id': op.op_id })"
+      :virtual="{ itemHeight: 58, overscan: 6 }"
+      :pagination="{
+        page: settings.operations.page,
+        total: settings.operations.total,
+        pageSize: settings.operations.page_size,
+      }"
+      @update:page="setPage"
+    >
+      <template #title>
+        <svg
+          width="16"
+          height="16"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          aria-hidden="true"
         >
-          <template v-if="!settings.operations.items.length && !settings.operations.loading">
-            <div class="empty-state"><h3>暂无操作日志</h3></div>
-          </template>
-          <template v-else>
-            <table class="dt-table">
-              <thead>
-                <tr>
-                  <th style="width: 90px">类型</th>
-                  <th style="width: 140px">时间</th>
-                  <th style="width: 80px">文件</th>
-                  <th style="width: 120px">大小</th>
-                  <th style="width: 100px">状态</th>
-                  <th style="width: 130px">撤销前可用</th>
-                  <th style="width: 90px"></th>
-                </tr>
-              </thead>
-              <tbody>
-                <tr v-if="virtualOpsPaddingTop !== '0px'" class="virtual-spacer" aria-hidden="true">
-                  <td
-                    :style="{ height: virtualOpsPaddingTop, padding: 0, borderBottom: 0 }"
-                    colspan="7"
-                  ></td>
-                </tr>
-                <tr v-for="{ data: op } in virtualOps" :key="op.op_id" :data-op-id="op.op_id">
-                  <td>
-                    <span class="chip" :class="badgeOpType(op).cls">{{
-                      badgeOpType(op).text
-                    }}</span>
-                  </td>
-                  <td>
-                    <span class="muted">{{ formatDateTime(tsOf(op)) }}</span>
-                    <br />
-                    <span class="faint" style="font-size: 11px; color: var(--faint)">{{
-                      relativeTime(tsOf(op))
-                    }}</span>
-                  </td>
-                  <td>{{ formatNumber(fileCountOf(op)) }}</td>
-                  <td>{{ formatBytes(totalSizeOf(op)) }}</td>
-                  <td>
-                    <span class="chip" :class="badgeStatus(op).cls">{{
-                      badgeStatus(op).text
-                    }}</span>
-                  </td>
-                  <td>{{ undoLeftText(op) }}</td>
-                  <td class="dt-row-actions">
-                    <button
-                      v-if="canUndo(op)"
-                      class="btn btn-secondary btn-xs"
-                      type="button"
-                      data-act="undo"
-                      @click="onUndo(op)"
-                    >
-                      撤销
-                    </button>
-                  </td>
-                </tr>
-                <tr
-                  v-if="virtualOpsPaddingBottom !== '0px'"
-                  class="virtual-spacer"
-                  aria-hidden="true"
-                >
-                  <td
-                    :style="{ height: virtualOpsPaddingBottom, padding: 0, borderBottom: 0 }"
-                    colspan="7"
-                  ></td>
-                </tr>
-              </tbody>
-            </table>
-          </template>
-        </div>
-        <div class="dedup-pager" id="ops-pager">
-          <template v-if="settings.operations.total > 0">
-            <button
-              class="btn btn-secondary btn-sm"
-              type="button"
-              data-act="prev"
-              :disabled="settings.operations.page <= 1"
-              @click="setPage(settings.operations.page - 1)"
-            >
-              上一页
-            </button>
-            <span class="pager-info">
-              {{ settings.operations.page }} / {{ totalPages }} · 共
-              {{ formatNumber(settings.operations.total) }}
-            </span>
-            <button
-              class="btn btn-secondary btn-sm"
-              type="button"
-              data-act="next"
-              :disabled="settings.operations.page >= totalPages"
-              @click="setPage(settings.operations.page + 1)"
-            >
-              下一页
-            </button>
-          </template>
-        </div>
-      </div>
-    </div>
+          <line x1="8" y1="6" x2="21" y2="6" />
+          <line x1="8" y1="12" x2="21" y2="12" />
+          <line x1="8" y1="18" x2="21" y2="18" />
+          <line x1="3" y1="6" x2="3.01" y2="6" />
+          <line x1="3" y1="12" x2="3.01" y2="12" />
+          <line x1="3" y1="18" x2="3.01" y2="18" />
+        </svg>
+        <span>操作日志</span>
+      </template>
+      <template #actions>
+        <button
+          class="btn btn-ghost btn-sm"
+          type="button"
+          data-act="refresh"
+          @click="store.loadOperations()"
+        >
+          刷新
+        </button>
+      </template>
+
+      <template #empty>
+        <div class="empty-state"><h3>暂无操作日志</h3></div>
+      </template>
+
+      <template #cell-type="{ row: op }">
+        <span class="chip" :class="badgeOpType(op).cls">{{ badgeOpType(op).text }}</span>
+      </template>
+      <template #cell-time="{ row: op }">
+        <span class="muted">{{ formatDateTime(tsOf(op)) }}</span>
+        <br />
+        <span class="faint" style="font-size: 11px; color: var(--faint)">{{
+          relativeTime(tsOf(op))
+        }}</span>
+      </template>
+      <template #cell-files="{ row: op }">{{ formatNumber(fileCountOf(op)) }}</template>
+      <template #cell-size="{ row: op }">{{ formatBytes(totalSizeOf(op)) }}</template>
+      <template #cell-status="{ row: op }">
+        <span class="chip" :class="badgeStatus(op).cls">{{ badgeStatus(op).text }}</span>
+      </template>
+      <template #cell-undoLeft="{ row: op }">{{ undoLeftText(op) }}</template>
+      <template #cell-actions="{ row: op }">
+        <button
+          v-if="canUndo(op)"
+          class="btn btn-secondary btn-xs"
+          type="button"
+          data-act="undo"
+          @click="onUndo(op)"
+        >
+          撤销
+        </button>
+      </template>
+
+      <template #pager-info>
+        {{ settings.operations.page }} / {{ totalPages }} · 共
+        {{ formatNumber(settings.operations.total) }}
+      </template>
+    </DataTable>
   </div>
 </template>

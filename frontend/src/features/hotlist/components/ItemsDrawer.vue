@@ -3,7 +3,8 @@
 // 旧版蓝本：templates/pages/admin_hotlist.html #itemsDrawer + static/admin_hotlist/src/pages/mysubs/itemsDrawer.js
 // 区块：hl-drawer.open > hl-drawer-header(title + modal-close) + hl-drawer-body > hl-drawer-meta + hl-item * N (cover/info/title/meta/rating/link)
 
-import { computed, onBeforeUnmount, watch } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { useDialogA11y } from '@/composables/useDialogA11y'
 import type { Snapshot, SnapshotItem } from '../api'
 import { ratingClass, ratingText, relativeTime } from '../utils'
 
@@ -15,6 +16,14 @@ interface Props {
 
 const props = withDefaults(defineProps<Props>(), { snapshot: null })
 const emit = defineEmits<{ close: [] }>()
+
+const drawerRef = ref<HTMLElement | null>(null)
+useDialogA11y({
+  isOpen: () => props.open,
+  container: drawerRef,
+  onClose: () => emit('close'),
+  lockScroll: false,
+})
 
 const items = computed<SnapshotItem[]>(() => props.snapshot?.last_items ?? [])
 
@@ -54,11 +63,13 @@ onBeforeUnmount(() => {
   <Teleport to="body">
     <div v-if="open" class="legacy-page legacy-page-hotlist">
       <aside
+        ref="drawerRef"
         class="hl-drawer open"
         id="itemsDrawer"
         role="dialog"
         aria-modal="true"
         aria-labelledby="itemsDrawerTitle"
+        tabindex="-1"
       >
         <div class="hl-drawer-header">
           <h2 id="itemsDrawerTitle" class="hl-drawer-title">{{ title || '最近条目' }}</h2>

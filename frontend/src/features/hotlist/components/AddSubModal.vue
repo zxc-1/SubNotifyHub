@@ -4,6 +4,7 @@
 // 区块：modal-overlay > modal.modal-md > modal-header/body/footer; form-group / form-input / form-error / form-fieldset / radio-option
 
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { useDialogA11y } from '@/composables/useDialogA11y'
 import type { AddSubscriptionInput, AutoRules, SubscriptionFilters } from '../api'
 import type { DeliveryPrefs } from '../utils'
 
@@ -19,6 +20,14 @@ const emit = defineEmits<{
   close: []
   submit: [input: AddSubscriptionInput]
 }>()
+
+const dialogRef = ref<HTMLElement | null>(null)
+useDialogA11y({
+  isOpen: () => props.open,
+  container: dialogRef,
+  onClose: () => emit('close'),
+  lockScroll: false,
+})
 
 const URL_RE = /^https?:\/\/\S+$/i
 const KEY_RE = /^[a-z0-9][a-z0-9_-]{2,63}$/i
@@ -119,7 +128,7 @@ const submitLabel = computed(() => (saving.value ? '添加中…' : '添加'))
         aria-labelledby="addSubTitle"
         @click="onBackdrop"
       >
-        <div class="modal modal-md">
+        <div ref="dialogRef" class="modal modal-md" tabindex="-1">
           <div class="modal-header">
             <h2 id="addSubTitle">添加订阅</h2>
             <button type="button" class="modal-close" aria-label="关闭" @click="emit('close')">

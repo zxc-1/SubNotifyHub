@@ -6,6 +6,7 @@ import { onMounted } from 'vue'
 import { storeToRefs } from 'pinia'
 import ErrorCard from '@/components/ErrorCard.vue'
 import LoadingCard from '@/components/LoadingCard.vue'
+import CardShell from '@/components/CardShell.vue'
 
 import MediaHero from './components/MediaHero.vue'
 import DedupTabSeg from './components/DedupTabSeg.vue'
@@ -46,43 +47,40 @@ onMounted(() => {
             <aside class="monitor-config" id="monitorConfig">
               <ConfigForm />
             </aside>
-            <section class="dedup-card monitor-events">
-              <div class="dedup-card-header">
-                <div class="dedup-card-title">
-                  <svg
-                    width="16"
-                    height="16"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    stroke-width="2"
-                    stroke-linecap="round"
-                    stroke-linejoin="round"
-                    aria-hidden="true"
-                  >
-                    <polyline points="22 12 18 12 15 21 9 3 6 12 2 12" />
-                  </svg>
-                  <span>事件时间轴</span>
-                </div>
-                <div class="dedup-card-actions">
-                  <button
-                    class="btn btn-ghost btn-sm"
-                    id="monitorRefresh"
-                    type="button"
-                    @click="store.loadMonitorLogs()"
-                  >
-                    刷新
-                  </button>
-                </div>
-              </div>
-              <div class="dedup-card-body" style="padding: 0">
-                <LoadingCard
-                  v-if="monitor.loading && !monitor.logs.length"
-                  message="加载监控事件…"
-                />
-                <EventTimeline v-else />
-              </div>
-            </section>
+            <CardShell class="monitor-events" :body-padding="false">
+              <template #title>
+                <svg
+                  width="16"
+                  height="16"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="2"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
+                >
+                  <polyline points="22 12 18 12 15 21 9 3 6 12 2 12" />
+                </svg>
+                <span>事件时间轴</span>
+              </template>
+              <template #actions>
+                <button
+                  class="btn btn-ghost btn-sm"
+                  id="monitorRefresh"
+                  type="button"
+                  @click="store.loadMonitorLogs()"
+                >
+                  刷新
+                </button>
+              </template>
+
+              <LoadingCard
+                v-if="monitor.loading && !monitor.logs.length"
+                message="加载监控事件…"
+              />
+              <EventTimeline v-else />
+            </CardShell>
           </div>
         </section>
       </div>

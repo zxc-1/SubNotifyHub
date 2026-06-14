@@ -7,6 +7,7 @@ import { storeToRefs } from 'pinia'
 import Icon from '@/components/Icon.vue'
 import { useToast } from '@/composables/useToast'
 import { useConfirm } from '@/composables/useConfirm'
+import { useDialogA11y } from '@/composables/useDialogA11y'
 import { useRapidStore } from '../store'
 import {
   canCancel,
@@ -28,6 +29,15 @@ const { drawer } = storeToRefs(store)
 const task = computed(() => drawer.value.task)
 const batch = computed(() => drawer.value.batch)
 const busy = ref(false)
+
+const drawerRef = ref<HTMLElement | null>(null)
+useDialogA11y({
+  isOpen: () => drawer.value.open,
+  container: drawerRef,
+  onClose: () => {
+    if (!busy.value) store.closeDrawer()
+  },
+})
 
 const title = computed(() => {
   const t = task.value
@@ -140,11 +150,13 @@ async function onBatchCancel(): Promise<void> {
     <div class="legacy-page legacy-page-dedup">
       <div class="dedup-drawer-backdrop" :class="{ open: drawer.open }" @click="onBackdropClick" />
       <aside
+        ref="drawerRef"
         class="dedup-drawer"
         :class="{ open: drawer.open }"
         :aria-hidden="drawer.open ? 'false' : 'true'"
         role="dialog"
         aria-modal="true"
+        tabindex="-1"
       >
         <div class="dedup-drawer-header">
           <div class="dedup-drawer-title">{{ title }}</div>

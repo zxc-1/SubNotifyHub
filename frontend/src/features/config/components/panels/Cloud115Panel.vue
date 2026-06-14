@@ -5,6 +5,7 @@
 import { onBeforeUnmount, ref, watch } from 'vue'
 import { useToast } from '@/composables/useToast'
 import { useConfirm } from '@/composables/useConfirm'
+import { useDialogA11y } from '@/composables/useDialogA11y'
 import { useWebSocket } from '@/composables/useWebSocket'
 import type { Cloud115QrPoll } from '../../api'
 import FieldInput from '../FieldInput.vue'
@@ -135,6 +136,14 @@ function closeQr(): void {
   cleanupQrRealtime()
   qrOpen.value = false
 }
+
+const qrModalRef = ref<HTMLElement | null>(null)
+useDialogA11y({
+  isOpen: () => qrOpen.value,
+  container: qrModalRef,
+  onClose: closeQr,
+  lockScroll: false,
+})
 
 watch(qrOpen, (open) => {
   if (typeof document === 'undefined') return
@@ -382,10 +391,12 @@ void isPhantom // suppress unused
           @click.self="closeQr"
         >
           <div
+            ref="qrModalRef"
             class="modal modal-md"
             role="dialog"
             aria-modal="true"
             aria-labelledby="cloud115QrModalTitle"
+            tabindex="-1"
           >
             <div class="modal-header">
               <h3 id="cloud115QrModalTitle">115 扫码登录</h3>

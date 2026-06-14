@@ -4,8 +4,7 @@
 
 import { onBeforeUnmount, onMounted } from 'vue'
 import { storeToRefs } from 'pinia'
-import LoadingCard from '@/components/LoadingCard.vue'
-import ErrorCard from '@/components/ErrorCard.vue'
+import AsyncState from '@/components/AsyncState.vue'
 
 import MediaHero from './components/MediaHero.vue'
 import DedupTabSeg from './components/DedupTabSeg.vue'
@@ -40,13 +39,14 @@ onBeforeUnmount(() => {
         <section id="page-duplicates" class="dedup-tab-panel" role="tabpanel">
           <FilterBar />
 
-          <ErrorCard
-            v-if="groups.error"
-            :message="groups.error"
+          <AsyncState
+            :loading="groups.loading && !groups.items.length"
+            :error="groups.error"
+            loading-message="加载重复组…"
             :retry="() => store.loadGroups()"
-          />
-          <LoadingCard v-else-if="groups.loading && !groups.items.length" message="加载重复组…" />
-          <GroupGrid v-else />
+          >
+            <GroupGrid />
+          </AsyncState>
         </section>
       </div>
     </main>
