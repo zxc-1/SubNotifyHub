@@ -795,42 +795,15 @@ body.scrolled .topbar {
    内已无任何引用（live 指示灯走 shell.css 全局 .live-dot + @keyframes livePulse）。死代码已删。 */
 
 /* ===== hotlist/tabs.css ===== */
-/* tabs.css —— Tab segmented (我的订阅 / 发现榜单 / 默认规则) */
-.legacy-page-hotlist .tab-seg-wrap {
-  display: flex;
-  justify-content: center;
-  margin: 0 16px 22px;
-}
-.legacy-page-hotlist .tab-seg {
-  max-width: 1400px;
-  margin-left: auto;
-  margin-right: auto;
-  padding: 4px;
-  display: inline-flex;
-  background: var(--surface-1);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  box-shadow: var(--shadow-sm);
-  gap: 2px;
-}
+/* tabs.css —— tab-seg / tab-seg-wrap / tab-seg-btn 基样式（含 :hover、light hover、
+   aria-selected、≤768px 横滚）由 shared-base.css 共享层统一提供（多页 .legacy-page-* 选择器，含 hotlist）；
+   button 透明底 / 无边框由 shared-base.css 全局 button reset 提供。
+   此处仅保留 hotlist 私有 override：移动端 44px 触控高度 + padding 0 16px（≥768px responsive 段回落 36px / 0 18px）。 */
 .legacy-page-hotlist .tab-seg-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
   height: 44px;
   padding: 0 16px;
-  border-radius: var(--radius-sm);
-  font-size: 13.5px;
-  font-weight: 500;
-  color: var(--muted);
-  transition: all var(--motion-fast) var(--easing);
-  cursor: pointer;
-  position: relative;
-  background: transparent;
-  border: none;
-}:root[data-theme='light'] .legacy-page-hotlist .tab-seg-btn:hover {
-  background: rgba(15, 23, 42, 0.04);
-}/* ===== hotlist/subCard.css ===== */
+}
+/* ===== hotlist/subCard.css ===== */
 /* subCard.css —— 我的订阅卡片 (Tab1) */
 .legacy-page-hotlist .sub-grid {
   display: grid;
