@@ -180,3 +180,128 @@ async function onAction(
     </template>
   </div>
 </template>
+
+<style scoped>
+/* 事件时间轴私有样式（原 dedup.css monitor 段 .monitor-timeline / .evt-* / .score-* 迁入，去 .legacy-page-dedup 前缀）。
+   .empty-state / .chip 为共享原子，留全局。 */
+.monitor-timeline {
+  max-height: 720px;
+  overflow-y: auto;
+  padding: 4px;
+}
+.evt-row {
+  display: grid;
+  grid-template-columns: 144px 1fr auto;
+  gap: 14px;
+  padding: 14px 18px;
+  border-bottom: 1px solid var(--border);
+  align-items: center;
+  transition: background var(--motion-fast) var(--easing);
+}
+.evt-row:last-child {
+  border-bottom: none;
+}
+.evt-row:hover {
+  background: rgba(255, 255, 255, 0.025);
+}
+:root[data-theme='light'] .evt-row:hover {
+  background: rgba(15, 23, 42, 0.025);
+}
+.evt-row.is-pending {
+  border-left: 3px solid var(--state-warning);
+  padding-left: 15px;
+}
+.evt-left {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.evt-time {
+  font-size: 12px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.evt-mid {
+  min-width: 0;
+}
+.evt-title {
+  font-weight: 600;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  margin-bottom: 2px;
+}
+.evt-path {
+  font-size: 11.5px;
+  color: var(--faint);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.evt-meta {
+  margin-top: 6px;
+  font-size: 11.5px;
+  color: var(--muted);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: baseline;
+}
+.evt-meta .pip {
+  color: var(--faint);
+}
+.evt-meta code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+  color: var(--text-strong);
+  background: rgba(255, 255, 255, 0.04);
+  padding: 1px 5px;
+  border-radius: 4px;
+}
+:root[data-theme='light'] .evt-meta code {
+  background: rgba(15, 23, 42, 0.05);
+}
+.score-pair {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+}
+.score-pair b {
+  color: var(--text);
+  font-weight: 600;
+}
+.score-pair .muted {
+  color: var(--faint);
+}
+.score-up {
+  color: var(--state-success);
+  font-weight: 600;
+}
+.score-down {
+  color: var(--state-error);
+  font-weight: 600;
+}
+.score-flat {
+  color: var(--faint);
+}
+.evt-actions {
+  display: flex;
+  gap: 4px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+@media (max-width: 768px) {
+  .evt-row {
+    grid-template-columns: 1fr;
+  }
+  .evt-left {
+    flex-direction: row;
+    align-items: center;
+  }
+  .evt-actions {
+    justify-content: flex-start;
+  }
+}
+</style>

@@ -197,3 +197,42 @@ onMounted(() => {
     </CardShell>
   </div>
 </template>
+
+<style scoped>
+/* 监控配置卡私有样式（原 dedup.css monitor 段 .monitor-config-form / .mc-* / .seg 覆盖迁入，去 .legacy-page-dedup 前缀）。
+   .seg / .seg-item 原子基础样式留全局 dedup.css，此处仅 monitor 专属覆盖；slot 内容属本组件作用域，scoped 生效。 */
+.monitor-config-form {
+  width: 100%;
+}
+.monitor-config-form .mc-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 6px 0;
+}
+.monitor-config-form .mc-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 18px;
+}
+.monitor-config-form .mc-dirty {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  color: var(--state-warning);
+  padding: 2px 8px;
+  background: rgba(245, 158, 11, 0.12);
+  border-radius: var(--radius-pill);
+}
+.monitor-config-form .seg {
+  width: 100%;
+  flex-wrap: wrap;
+}
+.monitor-config-form .seg-item {
+  flex: 1;
+  min-width: fit-content;
+}
+</style>
