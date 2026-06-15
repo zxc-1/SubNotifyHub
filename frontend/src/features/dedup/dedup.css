@@ -872,6 +872,39 @@ body.scrolled .topbar {
    ConfigForm.vue（.monitor-config-form / .mc-* / .seg 覆盖）、EventTimeline.vue（.monitor-timeline / .evt-* / .score-*）。
    .monitor-events 原为空规则已删；@keyframes livePulse 仍由本文件全局层提供（StatusHero .msh-live .live-dot 引用）。 */
 
+/* ===== dedup/evt-shared.css ===== */
+/* evt-shared —— .evt-title / .evt-path / .evt-meta / .evt-meta .pip 由 EventTimeline 与
+   PendingTable（settings 段）跨组件共享，按"跨组件共享留全局"原则保留在 dedup.css 全局层；
+   EventTimeline 私有的 .monitor-timeline / .evt-row / .evt-meta code / .score-* 等已迁其 scoped。 */
+.legacy-page-dedup .evt-title {
+  font-weight: 600;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  margin-bottom: 2px;
+}
+.legacy-page-dedup .evt-path {
+  font-size: 11.5px;
+  color: var(--faint);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.legacy-page-dedup .evt-meta {
+  margin-top: 6px;
+  font-size: 11.5px;
+  color: var(--muted);
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: baseline;
+}
+.legacy-page-dedup .evt-meta .pip {
+  color: var(--faint);
+}
+
 /* ===== dedup/settings.css ===== */
 /* settings.css —— Tab3 设置 (12 列网格 / 6 张卡 / cron / 通知 / 白名单 / 操作日志 / 待确认) */ /* ============ 12 列网格 ============ */
 .legacy-page-dedup .settings-grid {

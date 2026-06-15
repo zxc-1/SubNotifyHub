@@ -224,34 +224,8 @@ async function onAction(
 .evt-mid {
   min-width: 0;
 }
-.evt-title {
-  font-weight: 600;
-  color: var(--text);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  margin-bottom: 2px;
-}
-.evt-path {
-  font-size: 11.5px;
-  color: var(--faint);
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.evt-meta {
-  margin-top: 6px;
-  font-size: 11.5px;
-  color: var(--muted);
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  align-items: baseline;
-}
-.evt-meta .pip {
-  color: var(--faint);
-}
+/* .evt-title / .evt-path / .evt-meta / .evt-meta .pip 由 EventTimeline 与 PendingTable
+   共享，留在全局 dedup.css evt-shared 段（不可迁 scoped，否则 PendingTable 丢样式）。 */
 .evt-meta code {
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   font-size: 11px;
