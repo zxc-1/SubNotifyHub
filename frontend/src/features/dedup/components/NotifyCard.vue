@@ -164,3 +164,33 @@ onMounted(() => {
     </CardShell>
   </div>
 </template>
+
+<style scoped>
+/* Telegram 通知卡私有样式（原 dedup.css settings 段 .nf-* 迁入，去 .legacy-page-dedup 前缀）。
+   .switch / .form-check / .btn* / .muted 为共享原子，留全局。 */
+.nf-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--border);
+  margin-bottom: 12px;
+}
+.nf-sub {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-left: 4px;
+  transition: opacity var(--motion-fast) var(--easing);
+}
+.nf-sub.is-disabled {
+  opacity: 0.45;
+  pointer-events: none;
+}
+.nf-actions {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 16px;
+}
+</style>

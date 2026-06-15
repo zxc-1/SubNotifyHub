@@ -906,134 +906,14 @@ body.scrolled .topbar {
 }
 
 /* ===== dedup/settings.css ===== */
-/* settings.css —— Tab3 设置 (12 列网格 / 6 张卡 / cron / 通知 / 白名单 / 操作日志 / 待确认) */ /* ============ 12 列网格 ============ */
-.legacy-page-dedup .settings-grid {
-  display: grid;
-  grid-template-columns: repeat(12, minmax(0, 1fr));
-  gap: 18px;
-}
-.legacy-page-dedup .settings-grid .cell {
-  min-width: 0;
-}
-.legacy-page-dedup .settings-grid .col-6 {
-  grid-column: span 6;
-}
-.legacy-page-dedup .settings-grid .col-12 {
-  grid-column: span 12;
-}
-@media (max-width: 1024px) {
-  .legacy-page-dedup .settings-grid .col-6 {
-    grid-column: span 12;
-  }
-} /* ============ 模板网格 ============ */
-.legacy-page-dedup .templates-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
-  gap: 12px;
-}
-.legacy-page-dedup .template-card {
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  padding: 12px 14px;
-  background: var(--surface-2);
-  transition: all var(--motion-fast) var(--easing);
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  min-height: 132px;
-}
-.legacy-page-dedup .template-card:hover {
-  border-color: var(--border-strong);
-  transform: translateY(-1px);
-  box-shadow: var(--shadow-sm);
-}
-.legacy-page-dedup .template-card.is-active {
-  border-color: color-mix(in srgb, var(--accent) 50%, transparent);
-  box-shadow:
-    inset 0 2px 0 0 var(--accent),
-    var(--shadow-sm);
-}
-.legacy-page-dedup .template-card .tc-head {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 8px;
-}
-.legacy-page-dedup .template-card .tc-title {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  flex-wrap: wrap;
-}
-.legacy-page-dedup .template-card .tc-name {
-  font-weight: 600;
-  color: var(--text);
-  font-size: 13.5px;
-}
-.legacy-page-dedup .template-card .tc-desc {
-  flex: 1;
-  color: var(--muted);
-  font-size: 12.5px;
-  line-height: 1.5;
-  display: -webkit-box;
-  -webkit-line-clamp: 3;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-}
-.legacy-page-dedup .template-card .tc-actions {
-  display: flex;
-  gap: 6px;
-  justify-content: flex-end;
-  margin-top: auto;
-} /* ============ Schedule card ============ */
-.legacy-page-dedup .sc-row {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-.legacy-page-dedup .sc-status {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 12.5px;
-}
-.legacy-page-dedup .sc-status .muted {
-  color: var(--muted);
-}
-.legacy-page-dedup .sc-actions {
-  display: flex;
-  justify-content: flex-end;
-  gap: 8px;
-  margin-top: 18px;
-} /* ============ cronInput ============ */
-.legacy-page-dedup .cron-input .form-hint.error {
-  color: var(--state-error);
-} /* ============ Notify card ============ */
-.legacy-page-dedup .nf-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 10px;
-  padding: 6px 0;
-  border-bottom: 1px solid var(--border);
-  margin-bottom: 12px;
-}
-.legacy-page-dedup .nf-sub {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding-left: 4px;
-  transition: opacity var(--motion-fast) var(--easing);
-}
-.legacy-page-dedup .nf-sub.is-disabled {
-  opacity: 0.45;
-  pointer-events: none;
-}
-.legacy-page-dedup .nf-actions {
-  display: flex;
-  justify-content: flex-end;
-  margin-top: 16px;
-} /* ============ Whitelist / Operations / Pending tables ============ */
+/* settings.css —— Tab3 设置：私有样式已迁入各 scoped SFC：
+   SettingsPage.vue（.settings-grid / .cell / .col-*）、TemplatesGrid.vue（.templates-grid / .template-card*）、
+   ScheduleCard.vue（.sc-*）、NotifyCard.vue（.nf-*）。
+   死代码已删：.cron-input .form-hint.error（CronInput 用自有 scoped .err，无 .form-hint）、
+   .pd-table .evt-*（空占位规则）。
+   下方表格规则留全局：.wl-table-wrap / .ops-wrap / .pd-wrap / .dt-table* 等由共享组件 DataTable.vue
+   渲染（DOM 带 DataTable 的 data-v），迁 feature 组件 scoped 会因作用域隔离失效。 */
+/* ============ Whitelist / Operations / Pending tables ============ */
 .legacy-page-dedup .wl-table-wrap,
 .legacy-page-dedup .ops-wrap,
 .legacy-page-dedup .pd-wrap {
@@ -1050,12 +930,8 @@ body.scrolled .topbar {
 .legacy-page-dedup .dt-table .faint {
   color: var(--faint);
   font-size: 11px;
-} /* pending 表内复用 evt-* 样式 (在 monitor.css 已定义) */
-.legacy-page-dedup .pd-table .evt-title,
-.legacy-page-dedup .pd-table .evt-path,
-.legacy-page-dedup .pd-table .evt-meta {
-  /* 继承 monitor.css 中的 .evt-* 规则 */
 }
+/* .pd-table .evt-title/.evt-path/.evt-meta 继承全局 evt-shared 段（跨 EventTimeline/PendingTable 共享）。 */
 .legacy-page-dedup .pd-table tbody td {
   vertical-align: top;
   padding-top: 12px;

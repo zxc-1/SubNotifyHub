@@ -71,3 +71,26 @@ onMounted(() => {
     <ProgressDock />
   </div>
 </template>
+
+<style scoped>
+/* 设置页 12 列网格（原 dedup.css settings 段 .settings-grid / .cell / .col-* 迁入，去 .legacy-page-dedup 前缀）。 */
+.settings-grid {
+  display: grid;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  gap: 18px;
+}
+.settings-grid .cell {
+  min-width: 0;
+}
+.settings-grid .col-6 {
+  grid-column: span 6;
+}
+.settings-grid .col-12 {
+  grid-column: span 12;
+}
+@media (max-width: 1024px) {
+  .settings-grid .col-6 {
+    grid-column: span 12;
+  }
+}
+</style>
