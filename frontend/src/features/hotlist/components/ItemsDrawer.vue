@@ -124,3 +124,157 @@ onBeforeUnmount(() => {
     </div>
   </Teleport>
 </template>
+
+<style scoped>
+/* 单订阅最近条目抽屉私有样式（原 hotlist.css drawer 段 + responsive ≥768px 右侧抽屉布局迁入，去 .legacy-page-hotlist 前缀）。
+   组件 Teleport 自带 .legacy-page-hotlist 根，token / 变量（--hl-drawer-w 等）继承正常。
+   留全局：.modal-close 共享原子；玻璃态横切层（backdrop-filter / prefers-reduced-transparency）仍在 hotlist.css。 */
+.hl-drawer {
+  position: fixed;
+  top: auto;
+  right: 0;
+  left: 0;
+  bottom: 0;
+  width: auto;
+  max-width: none;
+  height: 80vh;
+  background: var(--glass-bg-strong);
+  border-top: 1px solid var(--border-strong);
+  border-radius: 18px 18px 0 0;
+  box-shadow: var(--shadow-lg);
+  z-index: var(--z-drawer);
+  transform: translateY(100%);
+  transition: transform 260ms var(--easing);
+  display: flex;
+  flex-direction: column;
+}
+.hl-drawer.open {
+  transform: translateY(0);
+}
+.hl-drawer-header {
+  padding: 18px 22px;
+  border-bottom: 1px solid var(--border);
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  flex-shrink: 0;
+}
+.hl-drawer-title {
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 1;
+  min-width: 0;
+}
+.hl-drawer-body {
+  flex: 1;
+  overflow-y: auto;
+  padding: 16px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.hl-drawer-meta {
+  font-size: 12px;
+  color: var(--faint);
+  margin: -4px 4px 6px;
+}
+/* —— Drawer 内条目项 —— */
+.hl-item {
+  display: grid;
+  grid-template-columns: 56px 1fr auto;
+  gap: 12px;
+  align-items: center;
+  padding: 10px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  transition: all var(--motion-fast) var(--easing);
+}
+.hl-item:hover {
+  border-color: var(--border-strong);
+  background: rgba(255, 255, 255, 0.05);
+}
+:root[data-theme='light'] .hl-item {
+  background: #fff;
+}
+.hl-item-cover {
+  width: 56px;
+  height: 78px;
+  border-radius: var(--radius-sm);
+  background: linear-gradient(135deg, color-mix(in srgb, var(--accent) 10%, transparent), color-mix(in srgb, var(--accent-2) 6%, transparent));
+  object-fit: cover;
+  display: block;
+}
+.hl-item-info {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.hl-item-title {
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.hl-item-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+.hl-item-rating {
+  font-weight: 600;
+}
+.hl-item-rating.high {
+  color: var(--hl-rating-high);
+}
+.hl-item-rating.mid {
+  color: var(--hl-rating-mid);
+}
+.hl-item-rating.low {
+  color: var(--hl-rating-low);
+}
+.hl-item-link {
+  font-size: 12px;
+  color: var(--accent);
+  padding: 4px 8px;
+  border-radius: var(--radius-sm);
+}
+.hl-item-link:hover {
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+}
+.hl-drawer-empty {
+  padding: 56px 16px;
+  text-align: center;
+  color: var(--muted);
+  font-size: 13px;
+}
+/* ≥768px：切回右侧竖直抽屉（原 responsive 段 ≥768 块迁入；backdrop-filter 玻璃态横切留全局）。 */
+@media (min-width: 768px) {
+  .hl-drawer {
+    top: 0;
+    right: 0;
+    left: auto;
+    bottom: auto;
+    height: 100vh;
+    width: var(--hl-drawer-w);
+    max-width: 92vw;
+    border-top: none;
+    border-left: 1px solid var(--border-strong);
+    border-radius: 0;
+    transform: translateX(100%);
+  }
+  .hl-drawer.open {
+    transform: translateX(0);
+  }
+}
+</style>
