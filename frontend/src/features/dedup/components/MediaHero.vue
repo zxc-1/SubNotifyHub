@@ -449,4 +449,95 @@ onBeforeUnmount(() => {
     font-size: 20px;
   }
 }
+
+/* —— hero 私有样式（原 dedup.css hero 段迁入，去 .legacy-page-dedup 前缀）——
+   留在全局 dedup.css 的：@keyframes livePulse（monitor .msh-live .live-dot 亦引用）、
+   base .popover 原子（FilterChip 共享）。本组件覆盖规则用 .media-hero 前缀提升特异性，
+   确保盖过全局 base .popover，不依赖 CSS 注入顺序。 */
+.live-indicator {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 10px 3px 8px;
+  background: rgba(34, 197, 94, 0.12);
+  border: 1px solid rgba(34, 197, 94, 0.32);
+  border-radius: var(--radius-pill);
+  color: var(--state-success);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.6px;
+  width: fit-content;
+}
+.live-indicator .live-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--state-success);
+  box-shadow: 0 0 8px rgba(34, 197, 94, 0.6);
+  animation: livePulse 1.6s ease-in-out infinite;
+}
+.hero-cta {
+  position: relative;
+  display: inline-flex;
+  align-items: stretch;
+}
+.hero-cta :deep(.btn-primary) {
+  padding-right: 14px;
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+}
+.hero-cta-split {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 40px;
+  width: 38px;
+  background: linear-gradient(135deg, var(--accent), var(--accent2));
+  color: #fff;
+  border-top-right-radius: var(--radius-sm);
+  border-bottom-right-radius: var(--radius-sm);
+  box-shadow: 0 4px 12px var(--accent-glow);
+  position: relative;
+  cursor: pointer;
+  transition: filter var(--motion-fast) var(--easing);
+}
+.hero-cta-split::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 8px;
+  bottom: 8px;
+  width: 1px;
+  background: rgba(255, 255, 255, 0.25);
+}
+.hero-cta-split:hover {
+  filter: brightness(1.06);
+}
+.hero-cta-split svg {
+  width: 14px;
+  height: 14px;
+}
+.media-hero .hero-cta :deep(.popover) {
+  top: calc(100% + 8px);
+  right: 0;
+  left: auto;
+  min-width: 220px;
+}
+.media-hero .hero-cta.open :deep(.popover) {
+  display: flex;
+}
+.hero-cta-target-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  cursor: pointer;
+  color: var(--muted);
+  transition: all var(--motion-fast) var(--easing);
+}
+.hero-cta-target-row:hover {
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+  color: var(--text);
+}
 </style>
