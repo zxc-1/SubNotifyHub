@@ -222,9 +222,6 @@ body.scrolled .topbar {
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
-  } /* 显式停止持续脉冲/闪烁动画，避免极短 duration 仍触发动画名 */
-  .legacy-page-hotlist .live-indicator .live-dot {
-    animation: none !important;
   }
 } /* ============ Theme toggle ============ */
 .legacy-page-hotlist .theme-toggle {
@@ -793,41 +790,9 @@ body.scrolled .topbar {
 }
 
 /* ===== hotlist/hero.css ===== */
-/* hero.css —— 订阅指挥中心 Hero 横条 + LIVE + 4 KPI + range-switch */
-.legacy-page-hotlist .live-indicator {
-  /* 文字采用主题文本色而非半透明绿，绿色语义靠 dot + border 体现，
-       这样 dark/light 两种主题都能稳过 WCAG AA (4.5:1 普通文本)。 */
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 3px 10px 3px 8px;
-  background: rgba(34, 197, 94, 0.18);
-  border: 1px solid rgba(34, 197, 94, 0.45);
-  border-radius: var(--radius-pill);
-
-  color: var(--text);
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 0.6px;
-  width: fit-content;
-}
-.legacy-page-hotlist .live-indicator .live-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--state-success);
-  box-shadow: 0 0 8px rgba(34, 197, 94, 0.6);
-  animation: livePulse 1.6s ease-in-out infinite;
-}
-@keyframes livePulse {
-  0%,
-  100% {
-    opacity: 1;
-  }
-  50% {
-    opacity: 0.45;
-  }
-}
+/* hero.css —— Hero 横条已统一为 MediaHero（dedup/components/MediaHero.vue）。
+   原 .live-indicator / .live-indicator .live-dot 私有规则与 @keyframes livePulse 在 hotlist
+   内已无任何引用（live 指示灯走 shell.css 全局 .live-dot + @keyframes livePulse）。死代码已删。 */
 
 /* ===== hotlist/tabs.css ===== */
 /* tabs.css —— Tab segmented (我的订阅 / 发现榜单 / 默认规则) */
