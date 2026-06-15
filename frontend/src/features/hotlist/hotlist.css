@@ -1069,105 +1069,8 @@ body.scrolled .topbar {
    + ≥768px 的 .builtins-grid 覆盖）。--hl-builtin-min 等 token 仍由本文件全局层提供。 */
 
 /* ===== hotlist/defaults.css ===== */
-/* defaults.css —— 默认规则编辑器 (Tab3) · rail + workspace */
-.legacy-page-hotlist .defaults-workspace {
-  display: grid;
-  grid-template-columns: 1fr;
-  gap: 24px;
-  align-items: start;
-}
-.legacy-page-hotlist .defaults-rail {
-  position: static;
-  background: var(--surface-1);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  padding: 8px;
-  box-shadow: var(--shadow-sm);
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  max-height: none;
-  overflow-y: auto;
-}
-.legacy-page-hotlist .defaults-rail-item {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  height: 36px;
-  padding: 0 12px;
-  border-radius: var(--radius-sm);
-  color: var(--muted);
-  font-size: 13px;
-  cursor: pointer;
-  transition: all var(--motion-fast) var(--easing);
-  background: transparent;
-  border: none;
-  text-align: left;
-}
-.legacy-page-hotlist .defaults-rail-item:hover {
-  color: var(--text);
-  background: rgba(255, 255, 255, 0.04);
-}
-.legacy-page-hotlist .defaults-rail-item.active {
-  background: linear-gradient(135deg, color-mix(in srgb, var(--accent) 14%, transparent), color-mix(in srgb, var(--accent-2) 6%, transparent));
-  color: var(--accent);
-  font-weight: 600;
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 25%, transparent);
-}
-.legacy-page-hotlist .defaults-rail-item svg {
-  width: 14px;
-  height: 14px;
-  flex-shrink: 0;
-}
-.legacy-page-hotlist .defaults-main {
-  background: var(--surface-1);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  padding: 20px 22px;
-  box-shadow: var(--shadow-sm);
-  display: flex;
-  flex-direction: column;
-  gap: 18px;
-}
-.legacy-page-hotlist .defaults-header {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-.legacy-page-hotlist .defaults-header h2 {
-  font-size: 17px;
-  font-weight: 600;
-  color: var(--text);
-}
-.legacy-page-hotlist .defaults-header p {
-  font-size: 12px;
-  color: var(--muted);
-}
-.legacy-page-hotlist .defaults-header b {
-  color: var(--accent);
-  font-variant-numeric: tabular-nums;
-  margin: 0 2px;
-}
-.legacy-page-hotlist .defaults-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
-  gap: 14px;
-}
-.legacy-page-hotlist .defaults-impact {
-  margin-top: 4px;
-  font-size: 12.5px;
-  color: var(--muted);
-  padding: 8px 12px;
-  border-radius: var(--radius-sm);
-  background: color-mix(in srgb, var(--accent) 6%, transparent);
-  border: 1px dashed color-mix(in srgb, var(--accent) 25%, transparent);
-}
-.legacy-page-hotlist .defaults-impact b {
-  color: var(--accent);
-  font-weight: 700;
-  font-variant-numeric: tabular-nums;
-  margin: 0 2px;
-}
+/* defaults.css —— 默认规则编辑器私有样式已迁入 DefaultsPage.vue scoped
+   （.defaults-workspace/rail*/main/header/grid/impact + ≥1024px workspace/rail 覆盖）。 */
 
 /* ===== hotlist/drawer.css ===== */
 /* drawer.css —— 右侧抽屉私有样式已迁入 ItemsDrawer.vue scoped（.hl-drawer* / .hl-item* +
@@ -1175,61 +1078,9 @@ body.scrolled .topbar {
    仍由本文件 responsive 段全局提供（与 topbar / modal-overlay 耦合）。 */
 
 /* ===== hotlist/dock.css ===== */
-/* dock.css —— 默认规则页右下未保存浮岛 (Dirty Dock) */
-.legacy-page-hotlist .hl-dirty-dock {
-  position: fixed;
-  right: 12px;
-  bottom: 12px;
-  left: 12px;
-  max-width: none;
-  padding: 12px 14px;
-  background: var(--glass-bg-strong);
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-lg);
-  z-index: var(--z-dock);
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  transform: translateY(120%);
-  opacity: 0;
-  transition:
-    transform 240ms var(--easing),
-    opacity 200ms var(--easing);
-}
-.legacy-page-hotlist .hl-dirty-dock.is-visible {
-  transform: translateY(0);
-  opacity: 1;
-}
-.legacy-page-hotlist .hl-dirty-dock-info {
-  flex: 1;
-  min-width: 0;
-}
-.legacy-page-hotlist .hl-dirty-dock-title {
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--text);
-  line-height: 1.2;
-}
-.legacy-page-hotlist .hl-dirty-dock-title b {
-  color: var(--accent);
-  font-variant-numeric: tabular-nums;
-  margin-right: 2px;
-}
-.legacy-page-hotlist .hl-dirty-dock-sub {
-  font-size: 11px;
-  color: var(--muted);
-  margin-top: 2px;
-}
-.legacy-page-hotlist .hl-dirty-dock-actions {
-  display: flex;
-  gap: 6px;
-  flex-shrink: 0;
-}
-.legacy-page-hotlist .hl-dirty-dock .btn-sm svg {
-  width: 13px;
-  height: 13px;
-}
+/* dock.css —— 默认规则页右下未保存浮岛私有样式已迁入 DefaultsPage.vue scoped
+   （.hl-dirty-dock* + ≥768px 右下定位）。dock 的 backdrop-filter 玻璃态横切层
+   （≥768px 启用 / prefers-reduced-transparency 关闭）仍由本文件 responsive 段全局提供。 */
 
 /* ===== hotlist/responsive.css ===== */
 /* responsive.css —— mobile-first 渐进增强 (置于 @import 末位)
@@ -1310,13 +1161,8 @@ body.scrolled .topbar {
   .legacy-page-hotlist .modal-overlay {
     padding: 20px;
   }
-  .legacy-page-hotlist .hl-dirty-dock {
-    right: 24px;
-    bottom: 24px;
-    left: auto;
-    width: var(--hl-dock-w);
-    max-width: calc(100vw - 48px);
-  } /* drawer ≥768 右侧抽屉布局已迁 ItemsDrawer.vue scoped */ /* —— 玻璃态：桌面默认启用 backdrop-filter 与半透明 glass-bg —— */
+  /* dock ≥768 右下定位已迁 DefaultsPage.vue scoped；drawer ≥768 右侧抽屉布局已迁 ItemsDrawer.vue scoped */
+  /* —— 玻璃态：桌面默认启用 backdrop-filter 与半透明 glass-bg —— */
   .legacy-page-hotlist {
     --glass-bg: rgba(20, 20, 24, 0.75);
     --glass-bg-strong: rgba(16, 16, 18, 0.92);
@@ -1351,14 +1197,7 @@ body.scrolled .topbar {
   .legacy-page-hotlist .hl-inner {
     padding: 10px 24px 60px;
   }
-  .legacy-page-hotlist .defaults-workspace {
-    grid-template-columns: 220px 1fr;
-  }
-  .legacy-page-hotlist .defaults-rail {
-    position: sticky;
-    top: 90px;
-    max-height: calc(100vh - 110px);
-  }
+  /* .defaults-workspace / .defaults-rail ≥1024 覆盖已迁 DefaultsPage.vue scoped */
 } /* ============ ≥1280px · 大桌面增强 ============ */
 @media (min-width: 1280px) {
   .legacy-page-hotlist .hl-inner {
