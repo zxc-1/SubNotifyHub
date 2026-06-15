@@ -674,49 +674,9 @@ body.scrolled .topbar {
 }
 
 /* ===== dedup/tabs.css ===== */
-/* tabs.css —— Tab segmented 浮岛 (重复清理 / 入库监控 / 设置) */
-.legacy-page-dedup .tab-seg {
-  margin: 0 16px 18px;
-  max-width: 1400px;
-  margin-left: auto;
-  margin-right: auto;
-  padding: 4px;
-  display: inline-flex;
-  background: var(--surface-1);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  box-shadow: var(--shadow-sm);
-  gap: 2px;
-}
-.legacy-page-dedup .tab-seg-wrap {
-  display: flex;
-  justify-content: center;
-  margin: 0 16px 22px;
-}
-.legacy-page-dedup .tab-seg-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: 36px;
-  padding: 0 18px;
-  border-radius: var(--radius-sm);
-  font-size: 13.5px;
-  font-weight: 500;
-  color: var(--muted);
-  transition: all var(--motion-fast) var(--easing);
-  cursor: pointer;
-  position: relative;
-}
-.legacy-page-dedup .tab-seg-btn .badge {
-  margin-left: 4px;
-  padding: 1px 6px;
-  background: color-mix(in srgb, var(--accent) 18%, transparent);
-  color: var(--accent);
-  border-radius: 10px;
-  font-size: 11px;
-  font-weight: 600;
-  line-height: 1.4;
-}
+/* tabs.css —— DedupTabSeg 的 .tab-seg / .tab-seg-wrap / .tab-seg-btn 样式由
+   src/styles/shared-base.css 跨 5 feature 统一提供（dedup 无特定覆盖）；
+   原 dedup.css 副本为逐字重复，.tab-seg-btn .badge 为死代码（模板无此元素），已删。 */
 
 /* ===== dedup/duplicates.css ===== */
 /* duplicates.css —— Tab1 重复清理 (filterBar + groupGrid + treePicker) */ /* ============ Filter bar ============ */
