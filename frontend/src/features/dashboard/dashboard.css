@@ -483,7 +483,6 @@ body.modal-open {
 }
 .legacy-page-dashboard .upcoming-row,
 .legacy-page-dashboard .watching-row,
-.legacy-page-dashboard .hot-row,
 .legacy-page-dashboard .push-row {
   display: flex;
   align-items: center;
@@ -493,7 +492,6 @@ body.modal-open {
 }
 .legacy-page-dashboard .upcoming-row:last-child,
 .legacy-page-dashboard .watching-row:last-child,
-.legacy-page-dashboard .hot-row:last-child,
 .legacy-page-dashboard .push-row:last-child {
   padding-bottom: 0;
   border-bottom: 0;
@@ -517,7 +515,6 @@ body.modal-open {
 }
 .legacy-page-dashboard .upcoming-time,
 .legacy-page-dashboard .push-ago,
-.legacy-page-dashboard .hot-cnt,
 .legacy-page-dashboard .watching-ep {
   font-size: 13px;
   color: var(--muted);
@@ -540,25 +537,9 @@ body.modal-open {
   border-radius: inherit;
   background: linear-gradient(90deg, var(--accent), var(--accent2));
 }
-.legacy-page-dashboard .hot-row {
-  font-size: 13px;
-}
-.legacy-page-dashboard .hot-num {
-  width: 20px;
-  height: 20px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  flex: 0 0 auto;
-  border-radius: 6px;
-  background: linear-gradient(135deg, var(--accent), var(--accent2));
-  color: #fff;
-  font-size: 12px;
-  font-weight: 700;
-}
-.legacy-page-dashboard .hot-cnt {
-  margin-left: auto;
-}
+/* .hot-row 私有样式（含逗号组共享声明）已迁入 HotlistMini.vue scoped */
+/* .hot-num 私有样式已迁入 HotlistMini.vue scoped */
+/* .hot-cnt 私有样式（含逗号组共享声明）已迁入 HotlistMini.vue scoped */
 .legacy-page-dashboard .push-row {
   font-size: 14px;
 }
