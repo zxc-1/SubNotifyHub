@@ -297,4 +297,46 @@ const stats = computed(() => {
   gap: 6px;
   padding-top: 4px;
 }
+/* btn-icon 图标按钮私有样式（从 hotlist.css 迁入，去 .legacy-page-hotlist 前缀；hotlist 内仅 SubCard 渲染）。 */
+.btn-icon {
+  width: 44px;
+  height: 44px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--muted);
+  border-radius: var(--radius-sm);
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid var(--border);
+  transition: all var(--motion-fast) var(--easing);
+  position: relative;
+}
+.btn-icon svg {
+  width: 18px;
+  height: 18px;
+}
+.btn-icon:hover {
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 32%, transparent);
+}
+.btn-icon.danger:hover {
+  color: var(--state-error);
+  background: rgba(239, 68, 68, 0.1);
+  border-color: rgba(239, 68, 68, 0.32);
+}
+.btn-icon:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+@media (max-width: 767px) {
+  .btn-icon {
+    width: 32px;
+    height: 32px;
+  }
+  .btn-icon svg {
+    width: 14px;
+    height: 14px;
+  }
+}
 </style>

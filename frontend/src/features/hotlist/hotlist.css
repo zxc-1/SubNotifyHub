@@ -263,37 +263,7 @@ body.scrolled .topbar {
   background: rgba(239, 68, 68, 0.1);
   color: #991b1b;
 }/* ============ 业务卡片小图标按钮 ============ */
-.legacy-page-hotlist .btn-icon {
-  width: 44px;
-  height: 44px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  color: var(--muted);
-  border-radius: var(--radius-sm);
-  background: rgba(255, 255, 255, 0.03);
-  border: 1px solid var(--border);
-  transition: all var(--motion-fast) var(--easing);
-  position: relative;
-}
-.legacy-page-hotlist .btn-icon svg {
-  width: 18px;
-  height: 18px;
-}
-.legacy-page-hotlist .btn-icon:hover {
-  color: var(--accent);
-  background: color-mix(in srgb, var(--accent) 10%, transparent);
-  border-color: color-mix(in srgb, var(--accent) 32%, transparent);
-}
-.legacy-page-hotlist .btn-icon.danger:hover {
-  color: var(--state-error);
-  background: rgba(239, 68, 68, 0.1);
-  border-color: rgba(239, 68, 68, 0.32);
-}
-.legacy-page-hotlist .btn-icon:disabled {
-  opacity: 0.55;
-  cursor: not-allowed;
-}
+/* .btn-icon(+svg/hover/danger/disabled + ≤767px 尺寸覆盖)私有样式已迁入 SubCard.vue scoped */
 /* @keyframes hl-spin 已删：hotlist 内无任何 animation 引用（死代码）。 */
 
 /* ============ Segmented control (range-switch 复用) ============ */
@@ -549,9 +519,7 @@ body.scrolled .topbar {
 .legacy-page-hotlist .modal-lg {
   max-width: 760px;
 }
-.legacy-page-hotlist .modal-wide {
-  max-width: 720px;
-}
+/* .modal-wide 已迁入 EditRulesModal.vue scoped；.modal 容器留全局 */
 @keyframes modalIn {
   from {
     opacity: 0;
@@ -690,14 +658,7 @@ body.scrolled .topbar {
     width: 40px;
     height: 40px;
   }
-  .legacy-page-hotlist .btn-icon {
-    width: 32px;
-    height: 32px;
-  }
-  .legacy-page-hotlist .btn-icon svg {
-    width: 14px;
-    height: 14px;
-  }
+  /* .btn-icon ≤767px 尺寸覆盖已迁入 SubCard.vue scoped */
   .legacy-page-hotlist .tab-seg-btn {
     height: 36px;
     padding: 0 18px;

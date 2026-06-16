@@ -295,3 +295,10 @@ const submitLabel = computed(() => (saving.value ? '保存中…' : '保存'))
     </div>
   </Teleport>
 </template>
+
+<style scoped>
+/* .modal-wide 宽度变体私有样式（从 hotlist.css 迁入）；.modal/.modal-overlay 容器与 .form-row 留全局。 */
+.modal-wide {
+  max-width: 720px;
+}
+</style>
