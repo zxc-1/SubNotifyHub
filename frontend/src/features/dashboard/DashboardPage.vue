@@ -594,4 +594,7 @@ onBeforeUnmount(() => {
     grid-template-columns: 1fr;
   }
 }
+.card-chart {
+  min-width: 0;
+}
 </style>

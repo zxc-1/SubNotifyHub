@@ -195,9 +195,7 @@ body.modal-open {
   transform: translateY(-4px);
   box-shadow: var(--shadow-md);
 }
-.legacy-page-dashboard .card-chart {
-  min-width: 0;
-}
+/* .card-chart 私有样式已迁入 DashboardPage.vue scoped（DashboardPage 模板直接渲染，非死代码）*/
 /* .card-recent(min-width + flex 列)私有样式已迁入 DashboardPage.vue scoped */
 .legacy-page-dashboard .card-header {
   display: flex;
