@@ -208,3 +208,48 @@ const submitLabel = computed(() => (saving.value ? '添加中…' : '添加'))
     </div>
   </Teleport>
 </template>
+
+<style scoped>
+/* 新增订阅弹层表单私有样式（从 hotlist.css 迁入，去 .legacy-page-hotlist 前缀；全仓仅 AddSubModal 渲染）。
+   .form-fieldset 内 .form-label/legend.form-label 后代覆盖；.form-input/.form-select 等共享原子留全局。 */
+.form-fieldset {
+  border: none;
+  padding: 0;
+  margin: 0;
+  min-width: 0;
+}
+.form-fieldset .form-label,
+.form-fieldset legend.form-label {
+  display: block;
+  margin-bottom: 8px;
+  padding: 0;
+} /* —— 必填星号 —— */
+.form-required {
+  color: var(--state-error);
+  margin-left: 2px;
+  font-weight: 700;
+} /* —— 字段内错误 (inline validation) —— */
+.form-error {
+  margin-top: 6px;
+  font-size: 12px;
+  color: var(--state-error);
+  line-height: 1.4;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.form-error::before {
+  content: '!';
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  background: var(--state-error);
+  color: #fff;
+  border-radius: 50%;
+  font-size: 10px;
+  font-weight: 700;
+  flex-shrink: 0;
+}
+</style>

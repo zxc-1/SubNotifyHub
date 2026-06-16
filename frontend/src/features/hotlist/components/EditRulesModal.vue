@@ -301,4 +301,16 @@ const submitLabel = computed(() => (saving.value ? '保存中…' : '保存'))
 .modal-wide {
   max-width: 720px;
 }
+/* .form-row 双列布局私有样式（从 hotlist.css 迁入；全仓仅 EditRulesModal 渲染）。 */
+.form-row {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 14px;
+  margin-bottom: 14px;
+}
+@media (min-width: 768px) {
+  .form-row {
+    grid-template-columns: 1fr 1fr;
+  }
+}
 </style>
