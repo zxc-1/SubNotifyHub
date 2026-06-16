@@ -378,28 +378,11 @@ body.scrolled .topbar {
   padding: 3px;
   gap: 2px;
 }
-.legacy-page-dedup .seg-item {
-  height: 28px;
-  padding: 0 12px;
-  border-radius: 6px;
-  font-size: 13px;
-  color: var(--muted);
-  transition: all var(--motion-fast) var(--easing);
-}
-.legacy-page-dedup .seg-item:hover {
-  color: var(--text);
-}
-.legacy-page-dedup .seg-item.active {
-  background: var(--surface-1);
-  color: var(--text);
-  box-shadow: var(--shadow-sm);
-}
+/* .seg-item(+hover/active) 私有样式已迁入 ConfigForm.vue scoped；.seg 容器留全局（DedupTabSeg 共享）。 */
 :root[data-theme='light'] .legacy-page-dedup .seg {
   background: rgba(15, 23, 42, 0.04);
 }
-:root[data-theme='light'] .legacy-page-dedup .seg-item.active {
-  background: #fff;
-}
+/* :root[light] .seg-item.active 已随 .seg-item 迁入 ConfigForm.vue scoped */
 .legacy-page-dedup .form-hint {
   font-size: 12px;
   color: var(--faint);
@@ -449,46 +432,7 @@ body.scrolled .topbar {
   background-position: right 12px center;
   padding-right: 36px;
 } /* Range slider */
-.legacy-page-dedup .form-range {
-  width: 100%;
-  height: 24px;
-  -webkit-appearance: none;
-  appearance: none;
-  background: transparent;
-  cursor: pointer;
-}
-.legacy-page-dedup .form-range::-webkit-slider-runnable-track {
-  height: 4px;
-  border-radius: 2px;
-  background: linear-gradient(
-    to right,
-    var(--accent),
-    var(--accent2) var(--range-pct, 50%),
-    rgba(255, 255, 255, 0.1) var(--range-pct, 50%)
-  );
-}
-.legacy-page-dedup .form-range::-moz-range-track {
-  height: 4px;
-  border-radius: 2px;
-  background: rgba(255, 255, 255, 0.1);
-}
-.legacy-page-dedup .form-range::-webkit-slider-thumb {
-  -webkit-appearance: none;
-  width: 16px;
-  height: 16px;
-  margin-top: -6px;
-  border-radius: 50%;
-  background: #fff;
-  border: 2px solid var(--accent);
-  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.3);
-}
-.legacy-page-dedup .form-range::-moz-range-thumb {
-  width: 16px;
-  height: 16px;
-  border-radius: 50%;
-  background: #fff;
-  border: 2px solid var(--accent);
-} /* Input with suffix */ /* ============ Chip ============ */
+/* .form-range(滑块+webkit/moz track/thumb)私有样式已迁入 ConfigForm.vue scoped */ /* Input with suffix */ /* ============ Chip ============ */
 /* ============ Filter chip (popover) ============ */
 .legacy-page-dedup .filter-chip {
   position: relative;

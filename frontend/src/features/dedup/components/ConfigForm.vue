@@ -235,4 +235,65 @@ onMounted(() => {
   flex: 1;
   min-width: fit-content;
 }
+/* seg-item 分段控件项 + form-range 范围滑块私有样式（从 dedup.css 迁入，去 .legacy-page-dedup 前缀）。
+   .seg 容器留全局（DedupTabSeg 共享）。:root[light] .seg-item.active scoped 后 data-v 落在目标元素。 */
+.seg-item {
+  height: 28px;
+  padding: 0 12px;
+  border-radius: 6px;
+  font-size: 13px;
+  color: var(--muted);
+  transition: all var(--motion-fast) var(--easing);
+}
+.seg-item:hover {
+  color: var(--text);
+}
+.seg-item.active {
+  background: var(--surface-1);
+  color: var(--text);
+  box-shadow: var(--shadow-sm);
+}
+:root[data-theme='light'] .seg-item.active {
+  background: #fff;
+}
+.form-range {
+  width: 100%;
+  height: 24px;
+  -webkit-appearance: none;
+  appearance: none;
+  background: transparent;
+  cursor: pointer;
+}
+.form-range::-webkit-slider-runnable-track {
+  height: 4px;
+  border-radius: 2px;
+  background: linear-gradient(
+    to right,
+    var(--accent),
+    var(--accent2) var(--range-pct, 50%),
+    rgba(255, 255, 255, 0.1) var(--range-pct, 50%)
+  );
+}
+.form-range::-moz-range-track {
+  height: 4px;
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.1);
+}
+.form-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 16px;
+  height: 16px;
+  margin-top: -6px;
+  border-radius: 50%;
+  background: #fff;
+  border: 2px solid var(--accent);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.3);
+}
+.form-range::-moz-range-thumb {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #fff;
+  border: 2px solid var(--accent);
+}
 </style>
