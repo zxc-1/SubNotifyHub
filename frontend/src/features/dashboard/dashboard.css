@@ -195,15 +195,10 @@ body.modal-open {
   transform: translateY(-4px);
   box-shadow: var(--shadow-md);
 }
-.legacy-page-dashboard .card-chart,
-.legacy-page-dashboard .card-recent {
+.legacy-page-dashboard .card-chart {
   min-width: 0;
 }
-.legacy-page-dashboard .card-recent {
-  display: flex;
-  flex-direction: column;
-  overflow: hidden;
-}
+/* .card-recent(min-width + flex 列)私有样式已迁入 DashboardPage.vue scoped */
 .legacy-page-dashboard .card-header {
   display: flex;
   align-items: center;
@@ -226,9 +221,7 @@ body.modal-open {
   font-size: 14px;
   color: var(--muted);
 }
-.legacy-page-dashboard .card-title-row {
-  gap: 10px;
-}
+/* .card-title-row 已迁入 DashboardPage.vue scoped */
 .legacy-page-dashboard .card-title svg {
   width: 16px;
   height: 16px;
@@ -303,13 +296,7 @@ body.modal-open {
   width: 16px;
   height: 16px;
 }
-.legacy-page-dashboard .view-all {
-  font-size: 14px;
-  color: var(--accent);
-}
-.legacy-page-dashboard .view-all:hover {
-  text-decoration: underline;
-}
+/* .view-all(+hover)已迁入 DashboardPage.vue scoped */
 
 /* ===== dashboard/hero.css ===== */
 /* hero.css —— hero stats / right panels */

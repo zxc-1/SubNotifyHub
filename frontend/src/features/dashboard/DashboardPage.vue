@@ -305,4 +305,21 @@ onBeforeUnmount(() => {
     flex: 1 1 260px;
   }
 }
+/* 卡片容器/标题/查看全部私有样式（.card-chart min-width 死代码留全局；.card 基样共享留全局）。 */
+.card-recent {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.card-title-row {
+  gap: 10px;
+}
+.view-all {
+  font-size: 14px;
+  color: var(--accent);
+}
+.view-all:hover {
+  text-decoration: underline;
+}
 </style>
