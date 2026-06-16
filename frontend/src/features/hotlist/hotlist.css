@@ -804,133 +804,12 @@ body.scrolled .topbar {
   padding: 0 16px;
 }
 /* ===== hotlist/subCard.css ===== */
-/* subCard.css —— 我的订阅卡片 (Tab1) */
-.legacy-page-hotlist .sub-grid {
-  display: grid;
-  grid-template-columns: 1fr;
-  gap: 16px;
-}
-.legacy-page-hotlist .sub-card {
-  position: relative;
-  background:
-    linear-gradient(135deg, color-mix(in srgb, var(--accent) 4%, transparent), color-mix(in srgb, var(--accent-2) 2%, transparent)), var(--surface-1);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-sm);
-  padding: 16px 16px 14px 22px;
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  overflow: hidden;
-  transition:
-    transform var(--motion-fast) var(--easing),
-    border-color var(--motion-fast) var(--easing),
-    box-shadow var(--motion-fast) var(--easing),
-    opacity 240ms var(--easing);
-  z-index: var(--z-card);
-}
-.legacy-page-hotlist .sub-card:hover {
-  transform: translateY(-3px);
-  border-color: var(--accent);
-  box-shadow: var(--shadow-md);
-}
- /* —— 左侧 4px 状态条 —— */
-.legacy-page-hotlist .sub-card-status-bar {
-  position: absolute;
-  left: 0;
-  top: 0;
-  bottom: 0;
-  width: 4px;
-  background: var(--state-idle);
-}
-.legacy-page-hotlist .sub-card-status-bar.active {
-  background: linear-gradient(180deg, var(--accent), var(--accent2));
-}
-.legacy-page-hotlist .sub-card-status-bar.paused {
-  background: var(--hl-paused);
-}
-.legacy-page-hotlist .sub-card-status-bar.error {
-  background: var(--state-error);
-} /* —— 右上角忽略数 —— */
-.legacy-page-hotlist .sub-card-badge {
-  position: absolute;
-  top: 12px;
-  right: 12px;
-  padding: 2px 8px;
-  background: rgba(245, 158, 11, 0.1);
-  border: 1px solid rgba(245, 158, 11, 0.3);
-  border-radius: var(--radius-pill);
-  color: var(--state-warning);
-  font-size: 11px;
-  font-weight: 600;
-  line-height: 1.4;
-}
-.legacy-page-hotlist .sub-card-header {
-  display: flex;
-  align-items: flex-start;
-  gap: 8px;
-  padding-right: 60px;
-  min-width: 0;
-}
-.legacy-page-hotlist .sub-card-info {
-  min-width: 0;
-  flex: 1;
-}
-.legacy-page-hotlist .sub-card-title {
-  font-size: 15px;
-  font-weight: 600;
-  color: var(--text);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.legacy-page-hotlist .sub-card-meta {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px 8px;
-  font-size: 11.5px;
-  color: var(--muted);
-  margin-top: 4px;
-}
-.legacy-page-hotlist .sub-card-meta .dot {
-  color: var(--faint);
-  margin: 0 2px;
-}
-.legacy-page-hotlist .sub-card-meta .mode-incremental {
-  color: var(--accent);
-}
-.legacy-page-hotlist .sub-card-meta .mode-digest {
-  color: var(--hl-digest);
-} /* —— Poster strip：.sub-card-posters / .sub-card-poster(+ img / .is-empty / ::after) /
-     .sub-card-poster-empty 私有样式已迁入 PosterStrip.vue scoped —— */
-/* —— 规则 chip：.sub-card-rules / .rule-chip(+ .inherited / :hover) 私有样式已迁入 RuleChipGroup.vue scoped —— */
-/* —— 命中条 —— */
-.legacy-page-hotlist .sub-card-stats {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px 10px;
-  font-size: 11.5px;
-  color: var(--muted);
-  border-top: 1px solid var(--border);
-  padding-top: 10px;
-}
-.legacy-page-hotlist .sub-card-stats span b {
-  color: var(--text);
-  font-variant-numeric: tabular-nums;
-  margin-right: 2px;
-  font-weight: 600;
-}
-.legacy-page-hotlist .sub-card-stats span.error b {
-  color: var(--state-error);
-}
-.legacy-page-hotlist .sub-card-stats span.ignore b {
-  color: var(--state-warning);
-} /* —— 操作行 —— */
-.legacy-page-hotlist .sub-card-actions {
-  display: flex;
-  gap: 6px;
-  padding-top: 4px;
-}
+/* subCard.css —— 我的订阅卡片 (Tab1) 私有样式已全部迁入 scoped SFC：
+   .sub-grid（+ ≥768px auto-fill 网格）→ MySubsPage.vue；
+   .sub-card / status-bar(+.active/.paused/.error) / badge / header / info / title /
+   meta(+.dot/.mode-incremental/.mode-digest) / stats(+span b/.error/.ignore) / actions → SubCard.vue；
+   .sub-card-posters / .sub-card-poster* → PosterStrip.vue；.sub-card-rules / .rule-chip* → RuleChipGroup.vue。
+   --hl-card-w-min 等 token 仍由本文件 tokens 段全局提供；.btn-icon 为共享原子留全局。 */
 
 /* ===== hotlist/builtins.css ===== */
 /* builtins.css —— 发现榜单卡 (Tab2) 私有样式已迁入 BuiltinsPage.vue scoped
@@ -1016,9 +895,7 @@ body.scrolled .topbar {
   .legacy-page-hotlist .hl-inner {
     padding: 10px 18px 60px;
   }
-  .legacy-page-hotlist .sub-grid {
-    grid-template-columns: repeat(auto-fill, minmax(var(--hl-card-w-min), 1fr));
-  }
+  /* .sub-grid ≥768px auto-fill 网格已迁 MySubsPage.vue scoped */
   .legacy-page-hotlist .filter-bar {
     flex-wrap: wrap;
     overflow-x: visible;

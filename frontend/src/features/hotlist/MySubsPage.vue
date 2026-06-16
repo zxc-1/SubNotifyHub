@@ -382,3 +382,19 @@ onBeforeUnmount(() => {
     />
   </HotlistChrome>
 </template>
+
+<style scoped>
+/* 我的订阅网格容器私有样式（原 hotlist.css subCard 段 .sub-grid + responsive ≥768px 迁入，去 .legacy-page-hotlist 前缀）。
+   .sub-grid 在本页 HotlistChrome slot 内（无 Teleport）；卡片本体样式见 SubCard.vue scoped。
+   --hl-card-w-min 由 hotlist.css tokens 段全局提供，继承正常。 */
+.sub-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 16px;
+}
+@media (min-width: 768px) {
+  .sub-grid {
+    grid-template-columns: repeat(auto-fill, minmax(var(--hl-card-w-min), 1fr));
+  }
+}
+</style>
