@@ -971,9 +971,6 @@ body.header-compact .page-meta-row {
 .legacy-page-crawler .modal-md {
   max-width: 560px;
 }
-.legacy-page-crawler .modal-poster {
-  max-width: 960px;
-}
 @keyframes modalIn {
   from {
     opacity: 0;
@@ -1035,85 +1032,6 @@ body.header-compact .page-meta-row {
   display: flex;
   gap: 10px;
 } /* Poster modal */
-.legacy-page-crawler .poster-modal-body {
-  display: grid;
-  grid-template-columns: 360px 1fr;
-  min-height: 480px;
-}
-.legacy-page-crawler .poster-modal-img {
-  background: #000;
-  overflow: hidden;
-}
-.legacy-page-crawler .poster-modal-img img {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-}
-.legacy-page-crawler .poster-modal-info {
-  padding: 28px 28px;
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-  overflow-y: auto;
-  position: relative;
-}
-.legacy-page-crawler .poster-modal-meta {
-  display: flex;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-.legacy-page-crawler .poster-modal-title {
-  font-size: 22px;
-  font-weight: 600;
-  line-height: 1.35;
-  color: var(--text);
-}
-.legacy-page-crawler .poster-modal-desc {
-  font-size: 14px;
-  color: var(--muted);
-  line-height: 1.7;
-}
-.legacy-page-crawler .poster-modal-tags {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-.legacy-page-crawler .poster-modal-info-row {
-  display: flex;
-  justify-content: space-between;
-  padding: 8px 0;
-  border-top: 1px solid var(--border);
-  font-size: 13px;
-}
-.legacy-page-crawler .meta-k {
-  color: var(--muted);
-}
-.legacy-page-crawler .meta-v {
-  color: var(--text);
-  font-family: 'SF Mono', ui-monospace, monospace;
-  font-variant-numeric: tabular-nums;
-}
-.legacy-page-crawler .poster-modal-actions {
-  margin-top: auto;
-  padding-top: 16px;
-  padding-bottom: 4px;
-  display: flex;
-  gap: 10px;
-  position: sticky;
-  bottom: 0;
-  background: linear-gradient(to top, var(--glass-bg-strong) 70%, transparent);
-}
-.legacy-page-crawler .poster-modal-actions .btn {
-  flex: 1;
-}
-@media (max-width: 720px) {
-  .legacy-page-crawler .poster-modal-body {
-    grid-template-columns: 1fr;
-  }
-  .legacy-page-crawler .poster-modal-img {
-    aspect-ratio: 3/4;
-  }
-}
 
 
 

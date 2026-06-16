@@ -501,3 +501,90 @@ onBeforeUnmount(() => {
     </div>
   </div>
 </template>
+
+<style scoped>
+/* poster 详情弹层私有样式（从 crawler.css modals 段迁入，去 .legacy-page-crawler 前缀）。
+   .modal-overlay/.modal/.modal-close|header|body|footer 容器与 @keyframes modalIn 仍由 crawler.css 全局提供（多 modal 共享）。 */
+.modal-poster {
+  max-width: 960px;
+}
+.poster-modal-body {
+  display: grid;
+  grid-template-columns: 360px 1fr;
+  min-height: 480px;
+}
+.poster-modal-img {
+  background: #000;
+  overflow: hidden;
+}
+.poster-modal-img img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.poster-modal-info {
+  padding: 28px 28px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  overflow-y: auto;
+  position: relative;
+}
+.poster-modal-meta {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.poster-modal-title {
+  font-size: 22px;
+  font-weight: 600;
+  line-height: 1.35;
+  color: var(--text);
+}
+.poster-modal-desc {
+  font-size: 14px;
+  color: var(--muted);
+  line-height: 1.7;
+}
+.poster-modal-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.poster-modal-info-row {
+  display: flex;
+  justify-content: space-between;
+  padding: 8px 0;
+  border-top: 1px solid var(--border);
+  font-size: 13px;
+}
+.meta-k {
+  color: var(--muted);
+}
+.meta-v {
+  color: var(--text);
+  font-family: 'SF Mono', ui-monospace, monospace;
+  font-variant-numeric: tabular-nums;
+}
+.poster-modal-actions {
+  margin-top: auto;
+  padding-top: 16px;
+  padding-bottom: 4px;
+  display: flex;
+  gap: 10px;
+  position: sticky;
+  bottom: 0;
+  background: linear-gradient(to top, var(--glass-bg-strong) 70%, transparent);
+}
+.poster-modal-actions .btn {
+  flex: 1;
+}
+@media (max-width: 720px) {
+  .poster-modal-body {
+    grid-template-columns: 1fr;
+  }
+  .poster-modal-img {
+    aspect-ratio: 3/4;
+  }
+}
+</style>
