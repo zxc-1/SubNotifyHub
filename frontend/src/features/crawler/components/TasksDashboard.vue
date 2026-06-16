@@ -967,4 +967,105 @@ onMounted(() => {
   font-size: 11px;
   font-variant-numeric: tabular-nums;
 }
+/* range-switch 时间范围切换 + chart-card/legend 图表容器私有样式（从 crawler.css charts 段迁入）。
+   :root[data-theme=light] .range-switch 变体 scoped 后 data-v 落在 .range-switch 上、:root 祖先保留。
+   .chart-card 的 prefers-reduced-transparency backdrop 关闭仍由 crawler.css line-72 全局横切组提供。 */
+.range-switch {
+  position: relative;
+  display: inline-flex;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+  padding: 3px;
+  gap: 2px;
+}
+:root[data-theme='light'] .range-switch {
+  background: rgba(15, 23, 42, 0.04);
+} /* —— 滑动高亮条：JS 计算 left/width，CSS 负责渐变 + 过渡 */
+.range-btn {
+  position: relative;
+  z-index: 1;
+  padding: 8px 14px;
+  min-height: 32px;
+  font-size: 12px;
+  color: var(--muted);
+  border-radius: var(--radius-pill);
+  background: transparent;
+  box-shadow: none;
+  transition: color var(--motion-fast) var(--easing);
+}
+.range-btn::after {
+  content: '';
+  position: absolute;
+  inset: -6px;
+}
+.range-btn:hover {
+  color: var(--text);
+}
+.range-btn.active {
+  color: #fff;
+  background: transparent;
+  box-shadow: none;
+} /* 兜底：若 JS 没初始化（首屏闪烁前），退回原来的 active 渐变背景 */
+.range-switch:not([data-enhanced]) .range-btn.active {
+  background: linear-gradient(135deg, var(--accent), var(--accent2));
+  box-shadow: 0 2px 8px var(--accent-glow);
+}
+
+.chart-card {
+  background: var(--glass-bg);
+  backdrop-filter: blur(12px);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  padding: 18px 20px;
+}
+.chart-head {
+  margin-bottom: 16px;
+}
+.chart-head h3 {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text);
+  margin-bottom: 4px;
+}
+.chart-sub {
+  font-size: 12px;
+  color: var(--muted);
+}
+.chart-legend {
+  display: flex;
+  gap: 18px;
+  margin-top: 14px;
+  flex-wrap: wrap;
+  justify-content: center;
+}
+.chart-legend .lg-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--muted);
+} /* legend dot 默认实色 */
+.chart-legend .dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+} /* legend pattern：与 stack-seg 的非颜色冗余对齐 */
+.chart-legend .lg-item[data-key='t66y'] .dot {
+  background:
+    repeating-linear-gradient(135deg, rgba(0, 0, 0, 0.25) 0 1.5px, transparent 1.5px 3px), var(--accent-2) !important;
+}
+.chart-legend .lg-item[data-key='x1080x'] .dot {
+  background:
+    radial-gradient(rgba(255, 255, 255, 0.45) 0.6px, transparent 0.9px) 0 0/2.5px 2.5px,
+    #a855f7 !important;
+}
+
+.range-switch-sm {
+  padding: 2px;
+}
+.range-switch-sm .range-btn {
+  padding: 4px 10px;
+  font-size: 11px;
+}
 </style>
