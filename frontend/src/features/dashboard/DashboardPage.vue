@@ -527,4 +527,71 @@ onBeforeUnmount(() => {
     min-width: 100%;
   }
 }
+/* 服务海报网格 / 入库趋势图 tab / hero 遮罩层私有样式。
+   .service-posters ≤480px 原与共享 .poster-grid 逗号共组，拆出复制进本块；.poster-grid 留全局。 */
+.service-posters {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+.chart-tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+  padding: 2px;
+  border-radius: 999px;
+  border: 1px solid var(--tile-border);
+  background: var(--panel-muted-bg);
+}
+.chart-tab {
+  min-width: 34px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+}
+.chart-tab:hover {
+  color: var(--text);
+}
+.chart-tab.active {
+  color: var(--text);
+  background: var(--tile-bg);
+  border-color: var(--tile-border);
+}
+.hero-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  background:
+    linear-gradient(
+      105deg,
+      rgba(8, 8, 8, 0.62) 0%,
+      rgba(8, 8, 8, 0.22) 48%,
+      rgba(8, 8, 8, 0.04) 100%
+    ),
+    linear-gradient(
+      180deg,
+      rgba(8, 8, 8, 0.04) 0%,
+      rgba(8, 8, 8, 0.28) 50%,
+      rgba(8, 8, 8, 0.82) 82%
+    );
+}
+:root[data-theme='light'] .hero-overlay {
+  background: transparent;
+}
+@media (max-width: 768px) {
+  .service-posters {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+@media (max-width: 480px) {
+  .service-posters {
+    grid-template-columns: 1fr;
+  }
+}
 </style>

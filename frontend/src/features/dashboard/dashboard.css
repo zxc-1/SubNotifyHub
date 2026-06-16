@@ -386,11 +386,7 @@ body.modal-open {
 
 /* ===== dashboard/services.css ===== */
 /* services.css —— 服务状态卡片 */
-.legacy-page-dashboard .service-posters {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 10px;
-}
+/* .service-posters(+≤768/480px)私有样式已迁入 DashboardPage.vue scoped */
 @keyframes service-spin {
   to {
     transform: rotate(360deg);
@@ -399,55 +395,10 @@ body.modal-open {
 
 /* ===== dashboard/charts.css ===== */
 /* charts.css —— 入库趋势 + 饼图 */
-.legacy-page-dashboard .chart-tabs {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  margin-left: auto;
-  padding: 2px;
-  border-radius: 999px;
-  border: 1px solid var(--tile-border);
-  background: var(--panel-muted-bg);
-}
-.legacy-page-dashboard .chart-tab {
-  min-width: 34px;
-  padding: 5px 10px;
-  border-radius: 999px;
-  border: 1px solid transparent;
-  background: transparent;
-  color: var(--muted);
-  font-size: 11px;
-  font-weight: 600;
-}
-.legacy-page-dashboard .chart-tab:hover {
-  color: var(--text);
-}
-.legacy-page-dashboard .chart-tab.active {
-  color: var(--text);
-  background: var(--tile-bg);
-  border-color: var(--tile-border);
-}
+/* .chart-tabs/.chart-tab(+hover/active)私有样式已迁入 DashboardPage.vue scoped */
 /* ===== dashboard/posters.css ===== */
 /* posters.css —— 海报墙 + 最近入库 */
-.legacy-page-dashboard .hero-overlay {
-  position: fixed;
-  inset: 0;
-  z-index: 1;
-  pointer-events: none;
-  background:
-    linear-gradient(
-      105deg,
-      rgba(8, 8, 8, 0.62) 0%,
-      rgba(8, 8, 8, 0.22) 48%,
-      rgba(8, 8, 8, 0.04) 100%
-    ),
-    linear-gradient(
-      180deg,
-      rgba(8, 8, 8, 0.04) 0%,
-      rgba(8, 8, 8, 0.28) 50%,
-      rgba(8, 8, 8, 0.82) 82%
-    );
-}
+/* .hero-overlay(+light)私有样式已迁入 DashboardPage.vue scoped */
 .legacy-page-dashboard .poster-grid {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -492,10 +443,7 @@ body.modal-open {
   color: var(--muted);
 }
 /* .poster-tags/.poster-tag/.adult-badge(+light)私有样式已迁入 RecentList.vue scoped */
-:root[data-theme='light'] .legacy-page-dashboard .hero-overlay {
-  /* 亮层已统一到全局 GlobalBackground 的 .gb-overlay，主页不再叠加专属亮层（避免双层过亮） */
-  background: transparent;
-}
+/* :root[light] .hero-overlay 已随 hero-overlay 迁入 DashboardPage.vue scoped */
 /* :root[light] .poster-tag/.adult-badge 已随组迁入 RecentList.vue scoped */
 
 /* ===== dashboard/responsive.css ===== */
@@ -539,9 +487,7 @@ body.modal-open {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 12px;
   }
-  .legacy-page-dashboard .service-posters {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
+  /* .service-posters ≤768px 已迁入 DashboardPage.vue scoped */
   /* .pie-chart-wrap ≤768px 已迁入 LibraryDonut.vue scoped */
 }
 @media (max-width: 480px) {
@@ -552,10 +498,10 @@ body.modal-open {
     font-size: 24px;
   }
   /* .hero-stat ≤480px 已迁入 DashboardPage.vue scoped */
-  .legacy-page-dashboard .service-posters,
   .legacy-page-dashboard .poster-grid {
     grid-template-columns: 1fr;
   }
+  /* .service-posters ≤480px 已迁入 DashboardPage.vue scoped */
 
 
 }
