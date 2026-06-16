@@ -557,55 +557,8 @@ body.header-compact .page-meta-row {
   border-color: var(--state-error);
   box-shadow: 0 0 0 3px rgba(239, 68, 68, 0.15);
 }
-.legacy-page-crawler .form-error {
-  margin-top: 6px;
-  font-size: 12px;
-  color: var(--state-error);
-  font-weight: 500;
-  line-height: 1.4;
-  display: flex;
-  align-items: center;
-  gap: 4px;
-}
-.legacy-page-crawler .form-error::before {
-  content: '!';
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 14px;
-  height: 14px;
-  border-radius: 50%;
-  background: var(--state-error);
-  color: #fff;
-  font-size: 10px;
-  font-weight: 700;
-  flex-shrink: 0;
-}
-.legacy-page-crawler .form-input:not(.is-invalid) ~ .form-error,
-.legacy-page-crawler .form-input[aria-invalid='false'] ~ .form-error {
-  display: none;
-}
-.legacy-page-crawler .form-row {
-  display: flex;
-  gap: 10px;
-  align-items: center;
-}
-.legacy-page-crawler .form-row .form-input {
-  flex: 1;
-}
-.legacy-page-crawler .form-divider {
-  font-size: 11px;
-  font-weight: 700;
-  color: var(--accent);
-  text-transform: uppercase;
-  letter-spacing: 1.5px;
-  margin: 22px 0 14px;
-  padding-bottom: 8px;
-  border-bottom: 1px solid var(--border);
-}
-.legacy-page-crawler .form-divider:first-child {
-  margin-top: 0;
-} /* Chip group (multi-select) */
+/* .form-error(+::before+校验隐藏) / .form-row(+.form-input) 在 crawler 命名空间零组件消费，死代码已删（用这些类的是 hotlist 的 modal，属 .legacy-page-hotlist 命名空间）。 */
+/* .form-divider(+:first-child) 私有样式已迁入 CrawlerSettingsModal.vue scoped */ /* Chip group (multi-select) */
 /* .chip-group/.chip-check(+input|span|hover|checked) 私有样式已迁入 TasksModal.vue scoped */ /* Radio group */
 .legacy-page-crawler .radio-group {
   display: flex;

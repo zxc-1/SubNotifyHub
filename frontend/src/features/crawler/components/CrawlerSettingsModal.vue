@@ -179,3 +179,21 @@ async function onSave(): Promise<void> {
     </div>
   </div>
 </template>
+
+<style scoped>
+/* 设置弹层分组标题分隔线私有样式（从 crawler.css forms 段迁入，去 .legacy-page-crawler 前缀）。
+   .modal/.form-* 等容器与原子仍由 crawler.css 全局提供（多组件共享）。 */
+.form-divider {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--accent);
+  text-transform: uppercase;
+  letter-spacing: 1.5px;
+  margin: 22px 0 14px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--border);
+}
+.form-divider:first-child {
+  margin-top: 0;
+}
+</style>
