@@ -665,14 +665,9 @@ body.scrolled .topbar {
     backdrop-filter: blur(16px);
     -webkit-backdrop-filter: blur(16px);
   }
-} /* ============ ≥1024px · 桌面增强 ============ */
-@media (min-width: 1024px) {
-  /* .hl-inner ≥1024px padding 覆盖已迁入 HotlistChrome.vue scoped */
-  /* .defaults-workspace / .defaults-rail ≥1024 覆盖已迁 DefaultsPage.vue scoped */
-} /* ============ ≥1280px · 大桌面增强 ============ */
-@media (min-width: 1280px) {
-  /* .hl-inner ≥1280px padding 覆盖已迁入 HotlistChrome.vue scoped */
-} /* ============ ≥1440px · 超大屏增强 ============ */
+} /* ============ ≥1024px / ≥1280px 桌面增强 ============ */
+/* .hl-inner padding 覆盖已迁 HotlistChrome.vue scoped；.defaults-workspace/.defaults-rail 已迁 DefaultsPage.vue scoped（原空壳 @media 已移除）。 */
+/* ============ ≥1440px · 超大屏增强 ============ */
 @media (min-width: 1440px) {
   /* .hl-inner ≥1440px padding 覆盖已迁入 HotlistChrome.vue scoped */
   .legacy-page-hotlist .topbar-inner {
