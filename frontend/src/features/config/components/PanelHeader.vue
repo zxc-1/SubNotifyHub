@@ -90,3 +90,76 @@ const pillText = computed(() => {
     </div>
   </header>
 </template>
+
+<style scoped>
+/* 服务面板顶部私有样式（从 config.css workspace 段迁入，去 .legacy-page-config 前缀）。
+   .svc-panel-icon 的 svg 经 v-html 注入，用 :deep(svg) 命中。
+   .svc-panel 容器/.svc-panel-body/.svc-section 仍由 config.css 全局提供（10 panel 各自渲染）。 */
+.svc-panel-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 20px 24px 16px;
+  border-bottom: 1px solid var(--border);
+  background: radial-gradient(360px 120px at 0% 0%, color-mix(in srgb, var(--accent) 8%, transparent), transparent 70%);
+}
+.svc-panel-titlewrap {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-width: 0;
+}
+.svc-panel-icon {
+  width: 44px;
+  height: 44px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 12px;
+  background: linear-gradient(135deg, var(--accent), var(--accent2));
+  color: #1a0e07;
+  box-shadow: 0 4px 14px color-mix(in srgb, var(--accent) 32%, transparent);
+  flex-shrink: 0;
+}
+.svc-panel-icon :deep(svg) {
+  width: 22px;
+  height: 22px;
+}
+.svc-panel-title {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.svc-panel-title h2 {
+  font-size: 18px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  color: var(--text-strong);
+}
+.svc-panel-title p {
+  font-size: 12px;
+  color: var(--muted);
+}
+.svc-panel-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+@media (max-width: 720px) {
+  .svc-panel-head {
+    padding: 16px 16px 12px;
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .svc-panel-titlewrap {
+    gap: 12px;
+  }
+  .svc-panel-icon {
+    width: 38px;
+    height: 38px;
+  }
+}
+</style>
