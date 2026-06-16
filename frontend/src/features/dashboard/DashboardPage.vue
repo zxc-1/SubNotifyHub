@@ -383,4 +383,148 @@ onBeforeUnmount(() => {
   border-radius: inherit;
   background: linear-gradient(90deg, var(--accent), var(--accent2));
 }
+/* hero 区私有样式：stats/stat(+分隔线)/right-panel(玻璃面板)/panel-section/featured-pick。
+   .hero-right-panel 的 position/z-index 与 backdrop 关闭原与共享 .card/.hero 等逗号共组，拆出复制进本块。 */
+.hero-stats {
+  display: flex;
+  gap: 56px;
+}
+.hero-stat {
+  position: relative;
+  min-width: 0;
+}
+.hero-stat::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  right: -28px;
+  width: 1px;
+  height: 40px;
+  transform: translateY(-50%);
+  background: var(--border);
+}
+.hero-stat:last-child::after {
+  display: none;
+}
+.hero-stat-value {
+  font-size: 52px;
+  font-weight: 700;
+  line-height: 1;
+  background: linear-gradient(180deg, #fff 0%, rgba(255, 255, 255, 0.72) 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+}
+.hero-stat-value span {
+  font-size: 28px;
+  background: linear-gradient(135deg, var(--accent), var(--accent2));
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+}
+:root[data-theme='light'] .hero-stat-value {
+  background: linear-gradient(180deg, var(--text-strong) 0%, rgba(15, 23, 42, 0.72) 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+}
+.hero-stat-label {
+  margin-top: 8px;
+  font-size: 13px;
+  letter-spacing: 1px;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.hero-right-panels {
+  display: flex;
+  gap: 16px;
+  flex-shrink: 0;
+}
+.hero-right-panel {
+  position: relative;
+  z-index: var(--z-card);
+  width: 280px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 20px;
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--glass-border-strong);
+  background: var(--glass-bg-strong);
+  backdrop-filter: blur(var(--glass-blur-strong));
+  -webkit-backdrop-filter: blur(var(--glass-blur-strong));
+  box-shadow: var(--shadow-sm);
+}
+.hero-panel-section {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding-bottom: 16px;
+  border-bottom: 1px solid var(--border);
+}
+.hero-panel-section:last-child {
+  padding-bottom: 0;
+  border-bottom: 0;
+}
+.featured-pick {
+  padding: 16px;
+  border-radius: 12px;
+  background: var(--panel-muted-bg);
+  border: 1px solid var(--border);
+}
+.pick-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 10px;
+  margin-bottom: 10px;
+  border-radius: 6px;
+  background: linear-gradient(135deg, var(--accent), var(--accent2));
+  color: #fff;
+  font-size: 12px;
+  font-weight: 700;
+}
+.pick-name {
+  margin-bottom: 4px;
+  font-size: 20px;
+  font-weight: 700;
+}
+.pick-desc {
+  font-size: 13px;
+  color: var(--muted);
+}
+@media (max-width: 1200px) {
+  .hero-right-panels {
+    width: 100%;
+  }
+  .hero-right-panel {
+    flex: 1 1 0;
+    width: auto;
+  }
+}
+@media (max-width: 768px), (prefers-reduced-transparency: reduce) {
+  .hero-right-panel {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+  }
+}
+@media (max-width: 768px) {
+  .hero-stats {
+    flex-wrap: wrap;
+    gap: 16px;
+  }
+  .hero-stat {
+    min-width: 45%;
+  }
+  .hero-stat::after {
+    display: none;
+  }
+  .hero-right-panels {
+    flex-direction: column;
+  }
+}
+@media (max-width: 480px) {
+  .hero-stat {
+    min-width: 100%;
+  }
+}
 </style>

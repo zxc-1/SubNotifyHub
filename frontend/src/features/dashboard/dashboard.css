@@ -170,11 +170,11 @@ body.modal-open {
 .legacy-page-dashboard .hero,
 .legacy-page-dashboard .section,
 .legacy-page-dashboard .card,
-.legacy-page-dashboard .hero-right-panel,
 .legacy-page-dashboard .modal-overlay {
   position: relative;
   z-index: var(--z-card);
 }
+/* .hero-right-panel position/z-index 已随 hero 私有样式迁入 DashboardPage.vue scoped */
 .legacy-page-dashboard .section {
   margin-bottom: 56px;
 }
@@ -239,11 +239,11 @@ body.modal-open {
   scroll-margin-top: 110px;
 }
 @media (max-width: 768px), (prefers-reduced-transparency: reduce) {
-  .legacy-page-dashboard .card,
-  .legacy-page-dashboard .hero-right-panel {
+  .legacy-page-dashboard .card {
     backdrop-filter: none !important;
     -webkit-backdrop-filter: none !important;
   }
+  /* .hero-right-panel backdrop 关闭已迁入 DashboardPage.vue scoped（@media 768/reduced-transparency） */
   .legacy-page-dashboard {
     --glass-bg-soft: rgba(20, 20, 24, 0.94);
     --glass-bg-strong: rgba(16, 16, 18, 0.98);
@@ -335,79 +335,8 @@ body.modal-open {
   line-height: 1.8;
   color: var(--muted);
 }
-.legacy-page-dashboard .hero-stats {
-  display: flex;
-  gap: 56px;
-}
-.legacy-page-dashboard .hero-stat {
-  position: relative;
-  min-width: 0;
-}
-.legacy-page-dashboard .hero-stat::after {
-  content: '';
-  position: absolute;
-  top: 50%;
-  right: -28px;
-  width: 1px;
-  height: 40px;
-  transform: translateY(-50%);
-  background: var(--border);
-}
-.legacy-page-dashboard .hero-stat:last-child::after {
-  display: none;
-}
-.legacy-page-dashboard .hero-stat-value {
-  font-size: 52px;
-  font-weight: 700;
-  line-height: 1;
-  background: linear-gradient(180deg, #fff 0%, rgba(255, 255, 255, 0.72) 100%);
-  -webkit-background-clip: text;
-  background-clip: text;
-  -webkit-text-fill-color: transparent;
-}
-.legacy-page-dashboard .hero-stat-value span {
-  font-size: 28px;
-  background: linear-gradient(135deg, var(--accent), var(--accent2));
-  -webkit-background-clip: text;
-  background-clip: text;
-  -webkit-text-fill-color: transparent;
-}
-.legacy-page-dashboard .hero-stat-label {
-  margin-top: 8px;
-  font-size: 13px;
-  letter-spacing: 1px;
-  text-transform: uppercase;
-  color: var(--muted);
-}
-.legacy-page-dashboard .hero-right-panels {
-  display: flex;
-  gap: 16px;
-  flex-shrink: 0;
-}
-.legacy-page-dashboard .hero-right-panel {
-  width: 280px;
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-  padding: 20px;
-  border-radius: var(--radius-lg);
-  border: 1px solid var(--glass-border-strong);
-  background: var(--glass-bg-strong);
-  backdrop-filter: blur(var(--glass-blur-strong));
-  -webkit-backdrop-filter: blur(var(--glass-blur-strong));
-  box-shadow: var(--shadow-sm);
-}
-.legacy-page-dashboard .hero-panel-section {
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-  padding-bottom: 16px;
-  border-bottom: 1px solid var(--border);
-}
-.legacy-page-dashboard .hero-panel-section:last-child {
-  padding-bottom: 0;
-  border-bottom: 0;
-}
+/* .hero-stats/.hero-stat(+::after/:last-child)/.hero-stat-value(+span/light)/.hero-stat-label 私有样式已迁入 DashboardPage.vue scoped */
+/* .hero-right-panels/.hero-right-panel(+z-index/backdrop/responsive)/.hero-panel-section(+:last-child)私有样式已迁入 DashboardPage.vue scoped */
 .legacy-page-dashboard .panel-title {
   font-size: 13px;
   font-weight: 600;
@@ -415,32 +344,7 @@ body.modal-open {
   text-transform: uppercase;
   color: var(--muted);
 }
-.legacy-page-dashboard .featured-pick {
-  padding: 16px;
-  border-radius: 12px;
-  background: var(--panel-muted-bg);
-  border: 1px solid var(--border);
-}
-.legacy-page-dashboard .pick-badge {
-  display: inline-flex;
-  align-items: center;
-  padding: 4px 10px;
-  margin-bottom: 10px;
-  border-radius: 6px;
-  background: linear-gradient(135deg, var(--accent), var(--accent2));
-  color: #fff;
-  font-size: 12px;
-  font-weight: 700;
-}
-.legacy-page-dashboard .pick-name {
-  margin-bottom: 4px;
-  font-size: 20px;
-  font-weight: 700;
-}
-.legacy-page-dashboard .pick-desc {
-  font-size: 13px;
-  color: var(--muted);
-}
+/* .featured-pick/.pick-badge/.pick-name/.pick-desc 私有样式已迁入 DashboardPage.vue scoped */
 .legacy-page-dashboard .upcoming-items,
 .legacy-page-dashboard .watching-items,
 .legacy-page-dashboard .hotlist-mini,
@@ -478,12 +382,7 @@ body.modal-open {
 :root[data-theme='light'] .legacy-page-dashboard .hero-left h1 {
   color: var(--text-strong);
 }
-:root[data-theme='light'] .legacy-page-dashboard .hero-stat-value {
-  background: linear-gradient(180deg, var(--text-strong) 0%, rgba(15, 23, 42, 0.72) 100%);
-  -webkit-background-clip: text;
-  background-clip: text;
-  -webkit-text-fill-color: transparent;
-}
+/* :root[light] .hero-stat-value 已随 hero 迁入 DashboardPage.vue scoped */
 
 /* ===== dashboard/services.css ===== */
 /* services.css —— 服务状态卡片 */
@@ -609,13 +508,7 @@ body.modal-open {
   .legacy-page-dashboard .hero-left {
     padding-left: 0;
   }
-  .legacy-page-dashboard .hero-right-panels {
-    width: 100%;
-  }
-  .legacy-page-dashboard .hero-right-panel {
-    flex: 1 1 0;
-    width: auto;
-  }
+  /* .hero-right-panels/.hero-right-panel ≤1200px 已迁入 DashboardPage.vue scoped */
 }
 @media (max-width: 900px) {
   /* .flex-grid/.side-col(+.card) ≤900px 已迁入 DashboardPage.vue scoped */
@@ -641,19 +534,7 @@ body.modal-open {
     margin-bottom: 24px;
     font-size: 15px;
   }
-  .legacy-page-dashboard .hero-stats {
-    flex-wrap: wrap;
-    gap: 16px;
-  }
-  .legacy-page-dashboard .hero-stat {
-    min-width: 45%;
-  }
-  .legacy-page-dashboard .hero-stat::after {
-    display: none;
-  }
-  .legacy-page-dashboard .hero-right-panels {
-    flex-direction: column;
-  }
+  /* .hero-stats/.hero-stat(+::after)/.hero-right-panels ≤768px 已迁入 DashboardPage.vue scoped */
   .legacy-page-dashboard .poster-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 12px;
@@ -670,9 +551,7 @@ body.modal-open {
   .legacy-page-dashboard .hero-left h1 {
     font-size: 24px;
   }
-  .legacy-page-dashboard .hero-stat {
-    min-width: 100%;
-  }
+  /* .hero-stat ≤480px 已迁入 DashboardPage.vue scoped */
   .legacy-page-dashboard .service-posters,
   .legacy-page-dashboard .poster-grid {
     grid-template-columns: 1fr;
