@@ -664,15 +664,7 @@ body.modal-open {
 .legacy-page-dashboard .poster-card:hover {
   background: var(--tile-hover);
 }
-.legacy-page-dashboard .poster-thumb {
-  width: 70px;
-  height: 105px;
-  flex: 0 0 auto;
-  border-radius: 8px;
-  background-size: cover;
-  background-position: center;
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.4);
-}
+/* .poster-thumb 私有样式已迁入 RecentList.vue scoped */
 .legacy-page-dashboard .poster-info {
   flex: 1;
   min-width: 0;
@@ -697,41 +689,12 @@ body.modal-open {
   font-size: 13px;
   color: var(--muted);
 }
-.legacy-page-dashboard .poster-tags {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px;
-}
-.legacy-page-dashboard .poster-tag,
-.legacy-page-dashboard .adult-badge {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  padding: 3px 8px;
-  border-radius: 999px;
-  font-size: 12px;
-  line-height: 1;
-}
-.legacy-page-dashboard .poster-tag {
-  background: rgba(255, 255, 255, 0.08);
-  color: rgba(255, 255, 255, 0.76);
-}
-.legacy-page-dashboard .adult-badge {
-  background: rgba(239, 68, 68, 0.18);
-  color: #fda4af;
-}
+/* .poster-tags/.poster-tag/.adult-badge(+light)私有样式已迁入 RecentList.vue scoped */
 :root[data-theme='light'] .legacy-page-dashboard .hero-overlay {
   /* 亮层已统一到全局 GlobalBackground 的 .gb-overlay，主页不再叠加专属亮层（避免双层过亮） */
   background: transparent;
 }
-:root[data-theme='light'] .legacy-page-dashboard .poster-tag {
-  background: rgba(15, 23, 42, 0.06);
-  color: var(--muted);
-}
-:root[data-theme='light'] .legacy-page-dashboard .adult-badge {
-  background: rgba(239, 68, 68, 0.12);
-  color: #be123c;
-}
+/* :root[light] .poster-tag/.adult-badge 已随组迁入 RecentList.vue scoped */
 
 /* ===== dashboard/responsive.css ===== */
 /* responsive.css —— dashboard home iframe only */
@@ -805,10 +768,7 @@ body.modal-open {
   .legacy-page-dashboard .service-posters {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
-  .legacy-page-dashboard .pie-chart-wrap {
-    flex-direction: column;
-    align-items: flex-start;
-  }
+  /* .pie-chart-wrap ≤768px 已迁入 LibraryDonut.vue scoped */
 }
 @media (max-width: 480px) {
   .legacy-page-dashboard .content.admin-dashboard-content {

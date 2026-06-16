@@ -96,7 +96,7 @@ onBeforeUnmount(() => {
 
 <style scoped>
 /* 本周入库分布饼图 —— 从 dashboard.css charts 块迁入（scoped）。
- * responsive 列布局暂留 dashboard.css 的共享 @media 块，后续随 DashboardPage 整体迁移时归并。 */
+ * ≤768px 列布局 responsive 已一并迁入本块（原 dashboard.css 共享 @media）。 */
 .pie-chart-wrap {
   display: flex;
   align-items: center;
@@ -127,5 +127,11 @@ onBeforeUnmount(() => {
   height: 10px;
   flex: 0 0 auto;
   border-radius: 50%;
+}
+@media (max-width: 768px) {
+  .pie-chart-wrap {
+    flex-direction: column;
+    align-items: flex-start;
+  }
 }
 </style>
