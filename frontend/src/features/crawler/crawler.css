@@ -237,36 +237,7 @@ body.scrolled .topbar {
   font-size: 13px;
   color: var(--muted);
 }
-.legacy-page-crawler .meta-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-}
-.legacy-page-crawler .meta-chip b {
-  color: var(--text);
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-  font-size: 14px;
-}
-.legacy-page-crawler .meta-chip.success b {
-  color: #22c55e;
-}
-.legacy-page-crawler .meta-chip.warn b {
-  color: #f59e0b;
-}
-.legacy-page-crawler .meta-chip.danger b {
-  color: #ef4444;
-}
-.legacy-page-crawler .meta-chip.muted b {
-  color: var(--faint);
-}
-.legacy-page-crawler .meta-divider {
-  width: 3px;
-  height: 3px;
-  border-radius: 50%;
-  background: var(--faint);
-  opacity: 0.6;
-} /* 趋势小标记：↑12 / ↓3 */ /* 任务页：仪表盘工具条（page-header 与 KPI 之间） */ /* sticky 压缩态：滚动后 page-title 缩小，meta/副标题隐藏 */
+/* .meta-chip(+success|warn|danger|muted)/.meta-divider 私有样式已迁入 WallPage.vue scoped */ /* 趋势小标记：↑12 / ↓3 */ /* 任务页：仪表盘工具条（page-header 与 KPI 之间） */ /* sticky 压缩态：滚动后 page-title 缩小，meta/副标题隐藏 */
 body.header-compact .page-title {
   font-size: 18px;
   letter-spacing: -0.2px;

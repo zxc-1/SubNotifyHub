@@ -505,6 +505,37 @@ onBeforeUnmount(() => {
 <style scoped>
 /* poster 详情弹层私有样式（从 crawler.css modals 段迁入，去 .legacy-page-crawler 前缀）。
    .modal-overlay/.modal/.modal-close|header|body|footer 容器与 @keyframes modalIn 仍由 crawler.css 全局提供（多 modal 共享）。 */
+/* page-header meta-row 统计 chips 私有样式（从 crawler.css base 段迁入）。 */
+.meta-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.meta-chip b {
+  color: var(--text);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  font-size: 14px;
+}
+.meta-chip.success b {
+  color: #22c55e;
+}
+.meta-chip.warn b {
+  color: #f59e0b;
+}
+.meta-chip.danger b {
+  color: #ef4444;
+}
+.meta-chip.muted b {
+  color: var(--faint);
+}
+.meta-divider {
+  width: 3px;
+  height: 3px;
+  border-radius: 50%;
+  background: var(--faint);
+  opacity: 0.6;
+}
 .modal-poster {
   max-width: 960px;
 }
