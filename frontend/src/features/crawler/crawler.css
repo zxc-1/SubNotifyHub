@@ -606,37 +606,7 @@ body.header-compact .page-meta-row {
 .legacy-page-crawler .form-divider:first-child {
   margin-top: 0;
 } /* Chip group (multi-select) */
-.legacy-page-crawler .chip-group {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-}
-.legacy-page-crawler .chip-check {
-  cursor: pointer;
-  user-select: none;
-}
-.legacy-page-crawler .chip-check input {
-  display: none;
-}
-.legacy-page-crawler .chip-check span {
-  display: inline-block;
-  padding: 7px 14px;
-  background: rgba(255, 255, 255, 0.04);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-pill);
-  font-size: 13px;
-  color: var(--muted);
-  transition: all var(--motion-fast) var(--easing);
-}
-.legacy-page-crawler .chip-check:hover span {
-  border-color: rgba(255, 255, 255, 0.2);
-  color: var(--text);
-}
-.legacy-page-crawler .chip-check input:checked + span {
-  background: color-mix(in srgb, var(--accent) 18%, transparent);
-  border-color: var(--accent);
-  color: var(--accent);
-} /* Radio group */
+/* .chip-group/.chip-check(+input|span|hover|checked) 私有样式已迁入 TasksModal.vue scoped */ /* Radio group */
 .legacy-page-crawler .radio-group {
   display: flex;
   flex-wrap: wrap;
@@ -668,39 +638,7 @@ body.header-compact .page-meta-row {
   border-color: var(--accent);
   color: #fff;
 } /* Keyword input */
-.legacy-page-crawler .kw-input-wrap {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-.legacy-page-crawler .kw-tags {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-.legacy-page-crawler .kw-tags:empty {
-  display: none;
-}
-.legacy-page-crawler .kw-tag {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 4px 10px;
-  background: color-mix(in srgb, var(--accent-2) 12%, transparent);
-  border: 1px solid color-mix(in srgb, var(--accent-2) 30%, transparent);
-  border-radius: var(--radius-pill);
-  font-size: 12px;
-  color: #f5c542;
-}
-.legacy-page-crawler .kw-tag-x {
-  cursor: pointer;
-  font-size: 14px;
-  line-height: 1;
-  opacity: 0.7;
-}
-.legacy-page-crawler .kw-tag-x:hover {
-  opacity: 1;
-}
+/* .kw-input-wrap/.kw-tags/.kw-tag/.kw-tag-x 关键词输入私有样式已迁入 TasksModal.vue scoped */
 
 /* ===== crawler/wall.css ===== */
 /* wall.css */ /* ============ Poster Grid ============ */
@@ -954,13 +892,7 @@ body.header-compact .page-meta-row {
   justify-content: flex-end;
   gap: 10px;
 }
-.legacy-page-crawler .modal-footer-spread {
-  justify-content: space-between;
-}
-.legacy-page-crawler .modal-footer-right {
-  display: flex;
-  gap: 10px;
-} /* Poster modal */
+/* .modal-footer-spread/.modal-footer-right 私有样式已迁入 TasksModal.vue scoped；.modal-footer 容器留全局 */ /* Poster modal */
 
 
 
