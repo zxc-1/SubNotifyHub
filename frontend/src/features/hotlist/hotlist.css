@@ -560,137 +560,9 @@ body.scrolled .topbar {
   font-size: 11.5px;
   color: var(--muted);
 }/* ===== hotlist/filterBar.css ===== */
-/* filterBar.css —— Tab1 顶部筛选条 (chip + popover) */
-.legacy-page-hotlist .filter-bar {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: nowrap;
-  overflow-x: auto;
-  -webkit-overflow-scrolling: touch;
-  margin-bottom: 14px;
-  padding: 10px 12px 16px;
-  background: var(--surface-1);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  box-shadow: var(--shadow-sm);
-  position: relative;
-  z-index: var(--z-filter-bar);
-}
-.legacy-page-hotlist .filter-bar-search {
-  flex: 1;
-  min-width: 180px;
-  height: 32px;
-  padding: 0 12px 0 32px;
-  background: rgba(255, 255, 255, 0.03);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  color: var(--text);
-  font-size: 13px;
-  font-family: inherit;
-  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%23b3b3b3' stroke-width='2'><circle cx='11' cy='11' r='8'/><path d='M21 21l-4.35-4.35'/></svg>");
-  background-repeat: no-repeat;
-  background-position: 10px center;
-  transition: all var(--motion-fast) var(--easing);
-}
-.legacy-page-hotlist .filter-bar-search:focus {
-  outline: none;
-  border-color: var(--accent);
-  background-color: rgba(255, 255, 255, 0.05);
-}
-:root[data-theme='light'] .legacy-page-hotlist .filter-bar-search {
-  background-color: #fff;
-}
-.legacy-page-hotlist .filter-chip {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: 32px;
-  padding: 0 12px;
-  background: rgba(255, 255, 255, 0.04);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  color: var(--muted);
-  font-size: 13px;
-  cursor: pointer;
-  transition: all var(--motion-fast) var(--easing);
-  z-index: var(--z-filter-bar);
-}
-.legacy-page-hotlist .filter-chip:hover {
-  background: rgba(255, 255, 255, 0.06);
-  border-color: var(--border-strong);
-  color: var(--text);
-}
-.legacy-page-hotlist .filter-chip.has-value {
-  color: var(--accent);
-  border-color: color-mix(in srgb, var(--accent) 40%, transparent);
-  background: color-mix(in srgb, var(--accent) 8%, transparent);
-}
-.legacy-page-hotlist .filter-chip.open {
-  z-index: var(--z-filter-chip-open);
-}
-.legacy-page-hotlist .filter-chip svg {
-  width: 12px;
-  height: 12px;
-}
-.legacy-page-hotlist .filter-bar-clear {
-  background: transparent;
-  border: none;
-  color: var(--faint);
-  font-size: 12px;
-  padding: 4px 8px;
-  border-radius: var(--radius-sm);
-  cursor: pointer;
-  transition: all var(--motion-fast) var(--easing);
-}
-.legacy-page-hotlist .filter-bar-clear:hover {
-  color: var(--state-error);
-  background: rgba(239, 68, 68, 0.08);
-} /* popover (复用 dedup) */
-.legacy-page-hotlist .popover {
-  position: absolute;
-  top: calc(100% + 6px);
-  left: 0;
-  min-width: 180px;
-  padding: 6px;
-  background: var(--glass-bg-strong);
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-md);
-  box-shadow: var(--shadow-lg);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
-  z-index: var(--z-popover);
-  display: none;
-  flex-direction: column;
-  gap: 2px;
-}
-.legacy-page-hotlist .filter-chip.open .popover {
-  display: flex;
-}
-.legacy-page-hotlist .popover-item {
-  height: 32px;
-  padding: 0 10px;
-  border-radius: 6px;
-  font-size: 13px;
-  color: var(--muted);
-  text-align: left;
-  border: none;
-  background: transparent;
-  cursor: pointer;
-  transition: all var(--motion-fast) var(--easing);
-}
-.legacy-page-hotlist .popover-item:hover {
-  background: rgba(255, 255, 255, 0.06);
-  color: var(--text);
-}
-.legacy-page-hotlist .popover-item.active {
-  background: color-mix(in srgb, var(--accent) 12%, transparent);
-  color: var(--accent);
-}
-:root[data-theme='light'] .legacy-page-hotlist .popover-item:hover {
-  background: rgba(15, 23, 42, 0.05);
-}
+/* filterBar.css —— Tab1 顶部筛选条私有样式（.filter-bar / .filter-bar-search / .filter-chip /
+   .filter-bar-clear + 内联 .popover / .popover-item，含 ≥768px flex-wrap）已迁入 MySubsPage.vue scoped。
+   z-index token（--z-filter-bar / --z-filter-chip-open / --z-popover）仍由本文件 tokens 段全局提供。 */
 
 /* ===== hotlist/modals.css ===== */
 /* modals.css —— modal-overlay / modal / cmd-palette / toast */ /* ============ Modal overlay ============ */
@@ -896,11 +768,7 @@ body.scrolled .topbar {
     padding: 10px 18px 60px;
   }
   /* .sub-grid ≥768px auto-fill 网格已迁 MySubsPage.vue scoped */
-  .legacy-page-hotlist .filter-bar {
-    flex-wrap: wrap;
-    overflow-x: visible;
-    padding: 10px 12px;
-  }
+  /* .filter-bar ≥768px flex-wrap 已迁 MySubsPage.vue scoped */
   .legacy-page-hotlist .form-row {
     grid-template-columns: 1fr 1fr;
   }
