@@ -720,4 +720,177 @@ onMounted(() => {
     grid-column: 2;
   }
 }
+/* ========== 2. Insights row（原 crawler.css tasks-insights 段迁入，去 .legacy-page-crawler 前缀）==========
+   insights-row / insight-trend|aside / aside-* / health-* / hc-item / db-stock-mini / dsm-* 全部仅 TasksDashboard 消费；
+   .insight-trend|.insight-aside 的 .chart-card 容器骨架仍由 crawler.css charts 段全局提供（多组件共享）。 */
+.insights-row {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+  gap: 14px;
+  margin-bottom: 18px;
+}
+.insight-trend {
+  padding: 18px 20px;
+}
+.insight-aside {
+  padding: 16px 18px;
+  display: flex;
+  flex-direction: column;
+}
+.aside-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.aside-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.aside-head h4 {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+}
+.aside-divider {
+  height: 1px;
+  background: var(--border);
+  margin: 14px 0;
+}
+/* 任务健康 mini donut + counts */
+.health-summary {
+  display: grid;
+  grid-template-columns: 78px 1fr;
+  gap: 14px;
+  align-items: center;
+}
+.health-mini-donut {
+  width: 78px;
+  height: 78px;
+  position: relative;
+}
+.health-mini-donut svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+  transform: rotate(-90deg);
+}
+.health-mini-center {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  line-height: 1;
+}
+.health-mini-center .num {
+  font-size: 20px;
+  font-weight: 700;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+.health-mini-center .lbl {
+  font-size: 9px;
+  color: var(--faint);
+  margin-top: 2px;
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+}
+.health-counts {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px 14px;
+}
+.hc-item {
+  display: flex;
+  align-items: baseline;
+  gap: 5px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.hc-item b {
+  font-size: 14px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.hc-item.ok b {
+  color: #22c55e;
+}
+.hc-item.warn b {
+  color: #f59e0b;
+}
+.hc-item.err b {
+  color: #ef4444;
+}
+.hc-item.idle b {
+  color: var(--faint);
+}
+/* 数据库板块库存 mini bars（不再用 donut） */
+.db-stock-mini {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  max-height: 260px;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+.db-stock-mini::-webkit-scrollbar {
+  width: 4px;
+}
+.db-stock-mini::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.08);
+  border-radius: 2px;
+}
+.dsm-row {
+  display: grid;
+  grid-template-columns: minmax(60px, auto) minmax(0, 1fr) 56px;
+  align-items: center;
+  gap: 10px;
+  font-size: 11.5px;
+}
+.dsm-name {
+  color: var(--text);
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.dsm-track {
+  height: 6px;
+  background: rgba(255, 255, 255, 0.05);
+  border-radius: 3px;
+  overflow: hidden;
+  position: relative;
+}
+:root[data-theme='light'] .dsm-track {
+  background: rgba(15, 23, 42, 0.06);
+}
+.dsm-fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  border-radius: 3px;
+  background: linear-gradient(90deg, var(--accent), var(--accent2));
+  transition: width 360ms var(--easing);
+}
+.dsm-val {
+  text-align: right;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+.dsm-val small {
+  color: var(--faint);
+  font-size: 10px;
+  font-weight: 500;
+  margin-left: 2px;
+}
+/* 窄屏：insight row 单列 */
+@media (max-width: 1100px) {
+  .insights-row {
+    grid-template-columns: 1fr;
+  }
+}
 </style>
