@@ -178,29 +178,10 @@ body.modal-open {
 .legacy-page-dashboard .section {
   margin-bottom: 56px;
 }
-.legacy-page-dashboard .flex-grid {
-  display: flex;
-  align-items: stretch;
-  gap: 20px;
-}
-.legacy-page-dashboard .main-col {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 16px;
-}
-.legacy-page-dashboard .side-col {
-  width: 340px;
-  flex-shrink: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-}
-.legacy-page-dashboard .main-col .card:last-child,
-.legacy-page-dashboard .side-col .card:last-child {
-  flex: 1;
-}
+/* .flex-grid 私有样式（+≤900px 列）已迁入 DashboardPage.vue scoped */
+/* .main-col 私有样式已迁入 DashboardPage.vue scoped */
+/* .side-col 私有样式（+≤900px 行/.card）已迁入 DashboardPage.vue scoped */
+/* .main-col/.side-col .card:last-child 已迁入 DashboardPage.vue scoped（.card 为 DashboardPage 直接子元素，无需 :deep）*/
 .legacy-page-dashboard .card {
   background: var(--glass-bg-soft);
   backdrop-filter: blur(var(--glass-blur-soft));
@@ -696,17 +677,7 @@ body.modal-open {
   }
 }
 @media (max-width: 900px) {
-  .legacy-page-dashboard .flex-grid {
-    flex-direction: column;
-  }
-  .legacy-page-dashboard .side-col {
-    width: 100%;
-    flex-direction: row;
-    flex-wrap: wrap;
-  }
-  .legacy-page-dashboard .side-col .card {
-    flex: 1 1 260px;
-  }
+  /* .flex-grid/.side-col(+.card) ≤900px 已迁入 DashboardPage.vue scoped */
   .legacy-page-dashboard .hero-left h1 {
     white-space: normal;
   }

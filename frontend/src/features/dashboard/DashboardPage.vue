@@ -264,3 +264,45 @@ onBeforeUnmount(() => {
     </div>
   </div>
 </template>
+
+<style scoped>
+/* DashboardPage 主页私有样式（从 dashboard.css 迁入，去 .legacy-page-dashboard 前缀）。
+   .card/.hero/.section/.modal-overlay 等共享 base 类与 .poster-grid 留全局；
+   .main-col/.side-col .card 后代中的 .card 为 DashboardPage 直接子元素，scoped 无需 :deep。 */
+.flex-grid {
+  display: flex;
+  align-items: stretch;
+  gap: 20px;
+}
+.main-col {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.side-col {
+  width: 340px;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.main-col .card:last-child,
+.side-col .card:last-child {
+  flex: 1;
+}
+@media (max-width: 900px) {
+  .flex-grid {
+    flex-direction: column;
+  }
+  .side-col {
+    width: 100%;
+    flex-direction: row;
+    flex-wrap: wrap;
+  }
+  .side-col .card {
+    flex: 1 1 260px;
+  }
+}
+</style>
