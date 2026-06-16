@@ -275,10 +275,8 @@ body.header-compact .page-title {
 body.header-compact .page-meta-row {
   display: none;
 } /* ============ Empty state ============ */
-.legacy-page-crawler :focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
-}
+/* :focus-visible 顶层基础块（outline 2px / offset 2px）与 shared-base.css 逐字节重复已删；
+   shared-base 先加载提供同规则。下方 offset 3px 组合块含 crawler 私有 .poster-quick，保留。 */
 .legacy-page-crawler .filter-chip:focus-visible,
 .legacy-page-crawler .icon-btn:focus-visible,
 .legacy-page-crawler .btn:focus-visible,
@@ -341,20 +339,9 @@ body.header-compact .page-meta-row {
 
 /* ===== crawler/buttons.css ===== */
 /* buttons.css —— btn / icon-btn / switch */ /* ============ Buttons ============ */
-.legacy-page-crawler .btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  height: 40px;
-  padding: 0 18px;
-  font-size: 14px;
-  font-weight: 500;
-  border-radius: var(--radius-sm);
-  cursor: pointer;
-  transition: all var(--motion-fast) var(--easing);
-  white-space: nowrap;
-}.legacy-page-crawler .btn:disabled {
+/* .btn 基础块（display/height/padding/font/radius/transition…）与 shared-base.css 同值重复已删；
+   shared-base 先加载且含 border:1px solid transparent，crawler 仅保留下方私有覆盖。 */
+.legacy-page-crawler .btn:disabled {
   opacity: 0.45;
   cursor: not-allowed;
   transform: none;
