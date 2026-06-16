@@ -322,4 +322,65 @@ onBeforeUnmount(() => {
 .view-all:hover {
   text-decoration: underline;
 }
+/* upcoming/watching/push 列表行私有样式。.push-row/.push-ago 原与 .upcoming-row/.watching-row 跨成员逗号共组，
+   拆组后共享声明体复制进本块；全局 dashboard.css 保留 .upcoming-row/.watching-row/.upcoming-time/.watching-ep。 */
+.push-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--border);
+  font-size: 14px;
+}
+.push-row:last-child {
+  padding-bottom: 0;
+  border-bottom: 0;
+}
+.push-dot-mini {
+  width: 6px;
+  height: 6px;
+  flex: 0 0 auto;
+  border-radius: 50%;
+  background: var(--accent);
+}
+.push-ago {
+  font-size: 13px;
+  color: var(--muted);
+  margin-left: auto;
+}
+.upcoming-dot {
+  width: 8px;
+  height: 8px;
+  flex: 0 0 auto;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.28);
+}
+.upcoming-dot.today {
+  background: var(--accent);
+  box-shadow: 0 0 10px var(--accent-glow);
+}
+.upcoming-name {
+  flex: 1;
+  min-width: 0;
+  font-size: 15px;
+  font-weight: 500;
+}
+.watching-name {
+  width: 84px;
+  flex: 0 0 auto;
+  font-size: 14px;
+  font-weight: 500;
+}
+.watching-progress {
+  flex: 1;
+  height: 6px;
+  border-radius: 999px;
+  overflow: hidden;
+  background: rgba(255, 255, 255, 0.1);
+}
+.watching-bar {
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, var(--accent), var(--accent2));
+}
 </style>

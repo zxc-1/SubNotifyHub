@@ -450,77 +450,31 @@ body.modal-open {
   gap: 10px;
 }
 .legacy-page-dashboard .upcoming-row,
-.legacy-page-dashboard .watching-row,
-.legacy-page-dashboard .push-row {
+.legacy-page-dashboard .watching-row {
   display: flex;
   align-items: center;
   gap: 10px;
   padding-bottom: 10px;
   border-bottom: 1px solid var(--border);
 }
+/* .push-row 私有样式（含逗号组共享声明）已迁入 DashboardPage.vue scoped */
 .legacy-page-dashboard .upcoming-row:last-child,
-.legacy-page-dashboard .watching-row:last-child,
-.legacy-page-dashboard .push-row:last-child {
+.legacy-page-dashboard .watching-row:last-child {
   padding-bottom: 0;
   border-bottom: 0;
 }
-.legacy-page-dashboard .upcoming-dot {
-  width: 8px;
-  height: 8px;
-  flex: 0 0 auto;
-  border-radius: 50%;
-  background: rgba(255, 255, 255, 0.28);
-}
-.legacy-page-dashboard .upcoming-dot.today {
-  background: var(--accent);
-  box-shadow: 0 0 10px var(--accent-glow);
-}
-.legacy-page-dashboard .upcoming-name {
-  flex: 1;
-  min-width: 0;
-  font-size: 15px;
-  font-weight: 500;
-}
+/* .upcoming-dot(+today)已迁入 DashboardPage.vue scoped */
+/* .upcoming-name 已迁入 DashboardPage.vue scoped */
 .legacy-page-dashboard .upcoming-time,
-.legacy-page-dashboard .push-ago,
 .legacy-page-dashboard .watching-ep {
   font-size: 13px;
   color: var(--muted);
 }
-.legacy-page-dashboard .watching-name {
-  width: 84px;
-  flex: 0 0 auto;
-  font-size: 14px;
-  font-weight: 500;
-}
-.legacy-page-dashboard .watching-progress {
-  flex: 1;
-  height: 6px;
-  border-radius: 999px;
-  overflow: hidden;
-  background: rgba(255, 255, 255, 0.1);
-}
-.legacy-page-dashboard .watching-bar {
-  height: 100%;
-  border-radius: inherit;
-  background: linear-gradient(90deg, var(--accent), var(--accent2));
-}
+/* .watching-name/.watching-progress/.watching-bar 已迁入 DashboardPage.vue scoped */
 /* .hot-row 私有样式（含逗号组共享声明）已迁入 HotlistMini.vue scoped */
 /* .hot-num 私有样式已迁入 HotlistMini.vue scoped */
 /* .hot-cnt 私有样式（含逗号组共享声明）已迁入 HotlistMini.vue scoped */
-.legacy-page-dashboard .push-row {
-  font-size: 14px;
-}
-.legacy-page-dashboard .push-dot-mini {
-  width: 6px;
-  height: 6px;
-  flex: 0 0 auto;
-  border-radius: 50%;
-  background: var(--accent);
-}
-.legacy-page-dashboard .push-ago {
-  margin-left: auto;
-}
+/* .push-row(font)/.push-dot-mini/.push-ago(margin)已迁入 DashboardPage.vue scoped */
 :root[data-theme='light'] .legacy-page-dashboard .hero-left h1 {
   color: var(--text-strong);
 }
