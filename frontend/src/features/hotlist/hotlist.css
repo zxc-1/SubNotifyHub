@@ -646,7 +646,7 @@ body.scrolled .topbar {
 
 /* ===== hotlist/defaults.css ===== */
 /* defaults.css —— 默认规则编辑器私有样式已迁入 DefaultsPage.vue scoped
-   （.defaults-workspace/rail*/main/header/grid/impact + ≥1024px workspace/rail 覆盖）。 */
+   （.defaults-workspace / .defaults-rail 全家 / main / header / grid / impact + ≥1024px workspace、rail 覆盖）。 */
 
 /* ===== hotlist/drawer.css ===== */
 /* drawer.css —— 右侧抽屉私有样式已迁入 ItemsDrawer.vue scoped（.hl-drawer* / .hl-item* +
