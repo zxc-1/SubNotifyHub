@@ -439,3 +439,285 @@ onMounted(() => {
     </div>
   </div>
 </template>
+
+<style scoped>
+/* Mission Control Hero LIVE 状态条私有样式（原 crawler.css tasks-hero 段迁入，去 .legacy-page-crawler 前缀）。
+   全部 class 仅 TasksDashboard 消费；.live-indicator / .live-dot 为 crawler 私有 override
+   （8px / scale 脉冲，区别于 shell.css 全局 6px / box-shadow 脉冲）——本块 scoped 特异性胜出。
+   @keyframes livePulse / rhythmNow 随用随迁（Vue scoped 同块改名 keyframe 与 animation 引用，
+   本地 livePulse 不污染 shell.css 全局同名 keyframe）。
+   :root[data-theme='light'] 祖先选择器保留（scoped 把 data-v 加在末段元素上，命中正常）。
+   留全局：.poster-quick 等横切层不涉及；玻璃态 backdrop-filter 由 .hero-status 自带（非横切层共享）。 */
+/* ========== Hero LIVE 状态条 ========== */
+.hero-status {
+  position: relative;
+  margin-bottom: 18px;
+  padding: 16px 22px;
+  background:
+    linear-gradient(135deg, color-mix(in srgb, var(--accent) 5%, transparent), color-mix(in srgb, var(--accent-2) 3%, transparent)), var(--glass-bg);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+}
+.hero-status-bg {
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(800px 240px at 0% 50%, color-mix(in srgb, var(--accent) 10%, transparent), transparent 60%),
+    radial-gradient(600px 200px at 100% 50%, color-mix(in srgb, var(--accent-2) 6%, transparent), transparent 55%);
+  pointer-events: none;
+}
+.hero-status-content {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(280px, auto) minmax(0, 1fr);
+  gap: 24px;
+  align-items: center;
+}
+.hero-status-left {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  min-width: 0;
+}
+/* LIVE 标 */
+.live-indicator {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px 4px 8px;
+  background: rgba(34, 197, 94, 0.14);
+  border: 1px solid rgba(34, 197, 94, 0.4);
+  border-radius: var(--radius-pill);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.6px;
+  color: #22c55e;
+  flex-shrink: 0;
+}
+.live-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #22c55e;
+  box-shadow: 0 0 6px rgba(34, 197, 94, 0.7);
+  animation: livePulse 2s ease-in-out infinite;
+}
+@keyframes livePulse {
+  0%,
+  100% {
+    transform: scale(1);
+    opacity: 1;
+  }
+  50% {
+    transform: scale(1.25);
+    opacity: 0.6;
+  }
+}
+/* 状态标题 + 内联指标 */
+.status-block {
+  min-width: 0;
+}
+.status-title {
+  font-size: 22px;
+  font-weight: 700;
+  letter-spacing: -0.3px;
+  line-height: 1.15;
+  background: linear-gradient(135deg, #fff 0%, #d6d6da 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+}
+:root[data-theme='light'] .status-title {
+  background: linear-gradient(135deg, #0f172a 0%, #1e293b 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+}
+.status-title.danger {
+  background: linear-gradient(135deg, #f87171 0%, #ef4444 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+}
+.status-title.warn {
+  background: linear-gradient(135deg, #fbbf24 0%, #f59e0b 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+}
+.status-inline-metrics {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 4px;
+  font-size: 12px;
+  color: var(--muted);
+  flex-wrap: wrap;
+}
+.sim-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+.sim-item b {
+  color: var(--text);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  font-size: 13px;
+}
+.sim-item.ok b {
+  color: #22c55e;
+}
+.sim-item.err b {
+  color: #ef4444;
+}
+.sim-item.warn b {
+  color: var(--faint);
+}
+.sim-divider {
+  width: 3px;
+  height: 3px;
+  border-radius: 50%;
+  background: var(--faint);
+  opacity: 0.5;
+}
+/* 右半：当前抓取 + 节奏轴 */
+.hero-status-right {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+.now-running {
+  display: grid;
+  grid-template-columns: auto 1fr auto auto;
+  align-items: center;
+  gap: 10px 12px;
+  padding: 10px 14px;
+  background: color-mix(in srgb, var(--accent) 6%, transparent);
+  border: 1px solid color-mix(in srgb, var(--accent) 22%, transparent);
+  border-radius: var(--radius-md);
+}
+.nr-label {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.6px;
+  text-transform: uppercase;
+  color: var(--accent);
+  flex-shrink: 0;
+}
+.nr-target {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+  font-family: 'SF Mono', ui-monospace, Menlo, monospace;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+.nr-progress-text {
+  font-size: 11px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+}
+.nr-progress-track {
+  width: 120px;
+  height: 4px;
+  background: rgba(255, 255, 255, 0.08);
+  border-radius: 2px;
+  overflow: hidden;
+  position: relative;
+  flex-shrink: 0;
+}
+:root[data-theme='light'] .nr-progress-track {
+  background: rgba(15, 23, 42, 0.08);
+}
+.nr-progress-fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  border-radius: 2px;
+  background: linear-gradient(90deg, var(--accent), var(--accent2));
+  box-shadow: 0 0 8px color-mix(in srgb, var(--accent) 40%, transparent);
+  transition: width 800ms cubic-bezier(0.4, 0, 0.2, 1);
+}
+/* 节奏轴 */
+.rhythm-axis {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.rhythm-label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.rhythm-text {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.6px;
+  text-transform: uppercase;
+  color: var(--faint);
+}
+.rhythm-bars {
+  display: flex;
+  align-items: flex-end;
+  height: 26px;
+  gap: 2px;
+}
+.rhythm-bar {
+  flex: 1;
+  min-height: 2px;
+  background: rgba(255, 255, 255, 0.1);
+  border-radius: 1.5px;
+  transition:
+    opacity var(--motion-fast) var(--easing),
+    background var(--motion-fast) var(--easing);
+}
+:root[data-theme='light'] .rhythm-bar {
+  background: rgba(15, 23, 42, 0.1);
+}
+.rhythm-bar.active {
+  background: linear-gradient(180deg, var(--accent), var(--accent2));
+  opacity: 0.85;
+}
+.rhythm-bar.now {
+  background: linear-gradient(180deg, var(--accent), var(--accent2));
+  box-shadow: 0 0 6px color-mix(in srgb, var(--accent) 60%, transparent);
+  animation: rhythmNow 1.4s ease-in-out infinite;
+}
+@keyframes rhythmNow {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.55;
+  }
+}
+.rhythm-bar.future {
+  opacity: 0.3;
+}
+/* 窄屏：hero 内容堆叠 */
+@media (max-width: 880px) {
+  .hero-status-content {
+    grid-template-columns: 1fr;
+    gap: 14px;
+  }
+  .now-running {
+    grid-template-columns: auto 1fr;
+    grid-template-rows: auto auto;
+  }
+  .nr-progress-text {
+    grid-column: 1;
+  }
+  .nr-progress-track {
+    width: 100%;
+    grid-column: 2;
+  }
+}
+</style>
