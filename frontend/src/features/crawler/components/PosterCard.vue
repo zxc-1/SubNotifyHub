@@ -104,3 +104,232 @@ function onImgLoad(e: Event): void {
     </div>
   </div>
 </template>
+
+<style scoped>
+/* 海报卡私有样式（原 crawler.css wall 段主体迁入，去 .legacy-page-crawler 前缀）。
+   .poster-card / skeleton-cover / img / poster-badge(+状态) / poster-quick / poster-info-overlay 均在本组件模板内。
+   @keyframes skel / shimmer 为 crawler 私有，随用随迁（Vue scoped 同块改名 keyframe 与 animation 引用）；
+   .poster-quick.is-loading svg 的 spin 走 shell.css 全局 @keyframes spin（本块不再重复定义）。
+   .poster-card .skeleton-cover(skel) 比 .skeleton-cover(shimmer) 更具体，实际生效前者——忠实保留原有层级。 */
+.poster-card {
+  position: relative;
+  aspect-ratio: 3 / 4;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+  cursor: pointer;
+  transition:
+    transform var(--motion) var(--easing),
+    border-color var(--motion-fast) var(--easing),
+    box-shadow var(--motion) var(--easing);
+}
+.poster-card:hover {
+  transform: translateY(-3px);
+  border-color: var(--accent);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.5);
+}
+.poster-card .skeleton-cover {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    100deg,
+    rgba(255, 255, 255, 0.03) 25%,
+    rgba(255, 255, 255, 0.08) 40%,
+    rgba(255, 255, 255, 0.03) 60%
+  );
+  background-size: 200% 100%;
+  animation: skel 1.4s linear infinite;
+}
+@keyframes skel {
+  from {
+    background-position: 200% 0;
+  }
+  to {
+    background-position: -200% 0;
+  }
+}
+.poster-card img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  opacity: 0;
+  transition:
+    opacity var(--motion) var(--easing),
+    transform var(--motion) var(--easing);
+}
+.poster-card img.loaded {
+  opacity: 1;
+}
+.poster-card:hover img.loaded {
+  transform: scale(1.06);
+}
+/* 信息 overlay 浮在图上 */
+.poster-info-overlay {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  padding: 50px 12px 12px;
+  background: linear-gradient(
+    to top,
+    rgba(0, 0, 0, 0.92) 0%,
+    rgba(0, 0, 0, 0.55) 60%,
+    transparent 100%
+  );
+  pointer-events: none;
+}
+.poster-info-overlay .poster-title {
+  font-size: 13.5px;
+  font-weight: 600;
+  line-height: 1.35;
+  color: #fff;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  margin-bottom: 6px;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.5);
+}
+.poster-info-overlay .poster-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  color: rgba(255, 255, 255, 0.78);
+}
+.poster-info-overlay .poster-meta .dot {
+  width: 3px;
+  height: 3px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.4);
+}
+/* 状态徽章：统一胶囊风格（颜色编码状态） */
+.poster-badge {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  z-index: 2;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 10px;
+  font-size: 11px;
+  font-weight: 600;
+  border-radius: var(--radius-pill);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  color: #fff;
+  cursor: default;
+  transition: transform var(--motion-fast) var(--easing);
+}
+.poster-badge::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  opacity: 0.9;
+}
+.poster-badge.new {
+  background: color-mix(in srgb, var(--accent) 85%, transparent);
+  color: #fff;
+}
+.poster-badge.delivered {
+  background: rgba(34, 197, 94, 0.85);
+  color: #fff;
+}
+.poster-badge.queued {
+  background: rgba(59, 130, 246, 0.85);
+  color: #fff;
+}
+.poster-badge.failed {
+  background: rgba(239, 68, 68, 0.85);
+  color: #fff;
+  cursor: pointer;
+}
+.poster-badge.failed:hover {
+  transform: translateY(-1px);
+}
+/* 右下角常驻 quick-deliver 圆形按钮 */
+.poster-quick {
+  position: absolute;
+  right: 10px;
+  bottom: 10px;
+  z-index: 3;
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  background: rgba(0, 0, 0, 0.55);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  color: #fff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: all var(--motion-fast) var(--easing);
+  opacity: 0.85;
+}
+.poster-quick:hover {
+  opacity: 1;
+  background: linear-gradient(135deg, var(--accent), var(--accent2));
+  border-color: transparent;
+  transform: scale(1.06);
+  box-shadow: 0 6px 16px var(--accent-glow);
+}
+.poster-quick:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+  transform: none;
+  box-shadow: none;
+}
+.poster-quick:disabled:hover {
+  background: rgba(0, 0, 0, 0.55);
+  border-color: rgba(255, 255, 255, 0.2);
+}
+.poster-quick svg {
+  width: 20px;
+  height: 20px;
+}
+.poster-quick.is-loading {
+  pointer-events: none;
+  opacity: 0.6;
+}
+.poster-quick.is-loading svg {
+  animation: spin 0.8s linear infinite;
+}
+/* Shimmer skeleton（注：被上方更具体的 .poster-card .skeleton-cover 覆盖，仅 border-radius/light 生效，忠实保留） */
+.skeleton-cover {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    110deg,
+    rgba(255, 255, 255, 0.04) 0%,
+    rgba(255, 255, 255, 0.1) 40%,
+    rgba(255, 255, 255, 0.04) 80%
+  );
+  background-size: 200% 100%;
+  animation: shimmer 1.6s linear infinite;
+  border-radius: inherit;
+}
+:root[data-theme='light'] .skeleton-cover {
+  background: linear-gradient(
+    110deg,
+    rgba(15, 23, 42, 0.04) 0%,
+    rgba(15, 23, 42, 0.08) 40%,
+    rgba(15, 23, 42, 0.04) 80%
+  );
+  background-size: 200% 100%;
+}
+@keyframes shimmer {
+  from {
+    background-position: 200% 0;
+  }
+  to {
+    background-position: -200% 0;
+  }
+}
+</style>
