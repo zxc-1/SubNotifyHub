@@ -788,11 +788,7 @@ body.header-compact .page-meta-row {
 
 /* ===== crawler/wall.css ===== */
 /* wall.css */ /* ============ Poster Grid ============ */
-.legacy-page-crawler .poster-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
-  gap: 18px;
-}
+/* .poster-grid（base + ≤768px）私有样式已迁入 PosterGrid.vue scoped。 */
 .legacy-page-crawler .poster-card {
   position: relative;
   aspect-ratio: 3 / 4;
@@ -2381,8 +2377,5 @@ body.header-compact .page-meta-row {
   .legacy-page-crawler .filter-search {
     min-width: 100%;
   }
-  .legacy-page-crawler .poster-grid {
-    grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
-    gap: 12px;
-  }
+  /* .poster-grid ≤768px 网格已迁 PosterGrid.vue scoped */
     }

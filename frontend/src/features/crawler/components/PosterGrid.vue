@@ -27,3 +27,19 @@ const emit = defineEmits<{
     />
   </div>
 </template>
+
+<style scoped>
+/* 海报墙网格容器私有样式（原 crawler.css wall 段 .poster-grid + ≤768px 迁入，去 .legacy-page-crawler 前缀）。
+   .poster-grid 在本组件模板内；卡片本体样式见 PosterCard.vue scoped。 */
+.poster-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 18px;
+}
+@media (max-width: 768px) {
+  .poster-grid {
+    grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+    gap: 12px;
+  }
+}
+</style>
