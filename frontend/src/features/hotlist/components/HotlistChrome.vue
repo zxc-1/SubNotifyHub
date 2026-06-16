@@ -138,3 +138,36 @@ function gotoTab(tab: TabDef): void {
     />
   </div>
 </template>
+
+<style scoped>
+/* hotlist 页面布局容器私有样式（从 hotlist.css 迁入，去 .legacy-page-hotlist 前缀）。
+   .hl-tab-panel 过渡等留全局。 */
+.hl-page {
+  min-height: calc(100vh - 65px);
+}
+.hl-inner {
+  max-width: 1400px;
+  margin: 0 auto;
+  padding: 8px 12px 60px;
+}
+@media (min-width: 768px) {
+  .hl-inner {
+    padding: 10px 18px 60px;
+  }
+}
+@media (min-width: 1024px) {
+  .hl-inner {
+    padding: 10px 24px 60px;
+  }
+}
+@media (min-width: 1280px) {
+  .hl-inner {
+    padding: 10px 32px 60px;
+  }
+}
+@media (min-width: 1440px) {
+  .hl-inner {
+    padding: 12px 40px 60px;
+  }
+}
+</style>

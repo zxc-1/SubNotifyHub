@@ -178,14 +178,7 @@ body.scrolled .topbar {
 /* .icon-btn 全家（base / light hover / focus-visible / responsive）已删：hotlist 无任何 .icon-btn 或
    <IconButton> 使用（死代码）；其它页面的 .icon-btn 由 shared-base.css 共享层统一提供。 */
 /* ============ Page 容器 ============ */
-.legacy-page-hotlist .hl-page {
-  min-height: calc(100vh - 65px);
-}
-.legacy-page-hotlist .hl-inner {
-  max-width: 1400px;
-  margin: 0 auto;
-  padding: 8px 12px 60px;
-} /* page fade */
+/* .hl-page/.hl-inner 布局容器（+≥768/1024/1280/1440px padding 覆盖）私有样式已迁入 HotlistChrome.vue scoped */ /* page fade */
 .legacy-page-hotlist .hl-tab-panel {
   transition: opacity var(--motion) var(--easing);
 }
@@ -716,9 +709,7 @@ body.scrolled .topbar {
     min-height: 36px;
     font-size: 22px;
   }
-  .legacy-page-hotlist .hl-inner {
-    padding: 10px 18px 60px;
-  }
+  /* .hl-inner ≥768px padding 覆盖已迁入 HotlistChrome.vue scoped */
   /* .sub-grid ≥768px auto-fill 网格已迁 MySubsPage.vue scoped */
   /* .filter-bar ≥768px flex-wrap 已迁 MySubsPage.vue scoped */
   .legacy-page-hotlist .form-row {
@@ -760,20 +751,14 @@ body.scrolled .topbar {
   }
 } /* ============ ≥1024px · 桌面增强 ============ */
 @media (min-width: 1024px) {
-  .legacy-page-hotlist .hl-inner {
-    padding: 10px 24px 60px;
-  }
+  /* .hl-inner ≥1024px padding 覆盖已迁入 HotlistChrome.vue scoped */
   /* .defaults-workspace / .defaults-rail ≥1024 覆盖已迁 DefaultsPage.vue scoped */
 } /* ============ ≥1280px · 大桌面增强 ============ */
 @media (min-width: 1280px) {
-  .legacy-page-hotlist .hl-inner {
-    padding: 10px 32px 60px;
-  }
+  /* .hl-inner ≥1280px padding 覆盖已迁入 HotlistChrome.vue scoped */
 } /* ============ ≥1440px · 超大屏增强 ============ */
 @media (min-width: 1440px) {
-  .legacy-page-hotlist .hl-inner {
-    padding: 12px 40px 60px;
-  }
+  /* .hl-inner ≥1440px padding 覆盖已迁入 HotlistChrome.vue scoped */
   .legacy-page-hotlist .topbar-inner {
     padding: 12px 24px;
   }
