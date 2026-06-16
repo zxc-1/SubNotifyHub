@@ -233,4 +233,8 @@ onBeforeUnmount(() => {
     display: none;
   }
 }
+/* .modal-lg 宽度变体私有样式（从 config.css 迁入）；.modal/.modal-header 容器留全局（多 modal 共享）。 */
+.modal-lg {
+  max-width: 760px;
+}
 </style>

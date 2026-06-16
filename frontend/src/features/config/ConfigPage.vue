@@ -522,4 +522,26 @@ onBeforeUnmount(() => {
     padding: 12px;
   }
 }
+/* hub-shell rail+workspace 两栏布局容器私有样式（从 config.css 迁入）。--rail-w 全局变量继承不受 scoped 影响；ServiceRail 子组件 rail 样式各自 scoped。 */
+.hub-shell {
+  display: grid;
+  grid-template-columns: var(--rail-w) 1fr;
+  gap: 18px;
+  max-width: 1480px;
+  margin: 18px auto 0;
+  padding: 0 16px 96px;
+  align-items: start;
+}
+@media (max-width: 920px) {
+  .hub-shell {
+    grid-template-columns: 1fr;
+    gap: 12px;
+    padding: 0 12px 120px;
+  }
+}
+@media (max-width: 480px) {
+  .hub-shell {
+    padding: 0 8px 120px;
+  }
+}
 </style>

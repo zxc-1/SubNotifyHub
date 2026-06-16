@@ -591,22 +591,7 @@ body.scrolled .topbar {
 /* ===== config/rail.css ===== */
 /* hub-shell —— rail + workspace 两栏布局容器
    （rail 私有样式已迁移到 ServiceRail.vue <style scoped>） */
-.legacy-page-config .hub-shell {
-  display: grid;
-  grid-template-columns: var(--rail-w) 1fr;
-  gap: 18px;
-  max-width: 1480px;
-  margin: 18px auto 0;
-  padding: 0 16px 96px;
-  align-items: start;
-}
-@media (max-width: 920px) {
-  .legacy-page-config .hub-shell {
-    grid-template-columns: 1fr;
-    gap: 12px;
-    padding: 0 12px 120px;
-  }
-}
+/* .hub-shell 两栏布局容器（+≤920px 单列）私有样式已迁入 ConfigPage.vue scoped */
 
 /* ===== config/workspace.css ===== */
 /* workspace.css —— 右侧服务详情 panel + 三段式（连接 / 行为 / 高级） */
@@ -775,9 +760,7 @@ body.scrolled .topbar {
 .legacy-page-config .modal-md {
   max-width: 600px;
 }
-.legacy-page-config .modal-lg {
-  max-width: 760px;
-}
+/* .modal-lg 已迁入 DiffModal.vue scoped；.modal/.modal-header 容器留全局 */
 .legacy-page-config .modal-header {
   display: flex;
   align-items: center;
@@ -861,9 +844,7 @@ body.scrolled .topbar {
   .legacy-page-config .topbar {
     margin: 10px 8px 0;
   }
-  .legacy-page-config .hub-shell {
-    padding: 0 8px 120px;
-  }
+  /* .hub-shell ≤480px padding 覆盖已迁入 ConfigPage.vue scoped */
   .legacy-page-config .modal {
     border-radius: 14px;
   }
