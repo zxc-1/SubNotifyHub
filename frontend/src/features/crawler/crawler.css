@@ -617,7 +617,7 @@ body.header-compact .page-meta-row {
 /* ===== crawler/tasks-insights.css ===== */
 /* tasks-insights.css —— Insights row 私有样式已迁入 TasksDashboard.vue scoped
    （.insights-row / .insight-trend|aside / .aside-* / .health-* / .hc-item / .db-stock-mini / .dsm-*
-   + ≤1100px insights-row 单列覆盖）。.chart-card 容器骨架仍由 charts 段全局提供。 */
+   + ≤1100px insights-row 单列覆盖）。.insight-trend|aside 同元素的 .chart-card 容器骨架也已迁入 TasksDashboard scoped。 */
 
 
 /* ===== crawler/tasks-table.css ===== */
