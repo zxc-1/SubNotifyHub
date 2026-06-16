@@ -528,45 +528,8 @@ body.scrolled .topbar {
   background-position: right 12px center;
   padding-right: 32px;
 } /* 双列 / 三列网格（响应式） */ /* ============ Field Secret（密码 + 显隐切换 + 复制） ============ */
-.legacy-page-config .field-secret {
-  position: relative;
-}
-.legacy-page-config .field-secret .form-input {
-  padding-right: 76px;
-}
-.legacy-page-config .field-secret-actions {
-  position: absolute;
-  right: 6px;
-  top: 50%;
-  transform: translateY(-50%);
-  display: flex;
-  gap: 2px;
-}
-.legacy-page-config .field-secret-actions button {
-  width: 28px;
-  height: 28px;
-  border-radius: 6px;
-  color: var(--muted);
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  position: relative;
-  transition: all var(--motion-fast) var(--easing);
-} /* 命中区扩展到 44×44 */
-.legacy-page-config .field-secret-actions button::before {
-  content: '';
-  position: absolute;
-  inset: -8px;
-  border-radius: inherit;
-}
-.legacy-page-config .field-secret-actions button:hover {
-  background: var(--surface-1);
-  color: var(--text);
-}
-.legacy-page-config .field-secret-actions svg {
-  width: 14px;
-  height: 14px;
-} /* ============ Checkbox 行 ============ */
+/* .field-secret(+.form-input/.field-secret-actions+button/::before/hover/svg)私有样式已迁入 FieldSecret.vue scoped；
+   .field-secret-actions button:focus-visible 仍在全局共享 a11y 逗号组（与 service-card/segment-item 同组）。 */ /* ============ Checkbox 行 ============ */
 .legacy-page-config .form-check {
   display: inline-flex;
   align-items: center;
@@ -619,30 +582,8 @@ body.scrolled .topbar {
   padding: 3px;
   gap: 2px;
 }
-.legacy-page-config .segment-item {
-  padding: 8px 14px;
-  border-radius: 7px;
-  font-size: 12px;
-  font-weight: 500;
-  color: var(--muted);
-  cursor: pointer;
-  position: relative;
-  transition: all var(--motion-fast) var(--easing);
-} /* 命中区扩展到 44px 高 */
-.legacy-page-config .segment-item::before {
-  content: '';
-  position: absolute;
-  inset: -8px 0;
-  border-radius: inherit;
-}
-.legacy-page-config .segment-item:hover {
-  color: var(--text);
-}
-.legacy-page-config .segment-item.active {
-  background: var(--surface-1);
-  color: var(--text-strong);
-  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.25);
-}
+/* .segment-item(+::before/hover/active)私有样式已迁入 FieldSegment.vue scoped；
+   .segment-item:focus-visible 仍在全局共享 a11y 逗号组。 */
 .legacy-page-config .segment input[type='radio'] {
   display: none;
 } /* ============ List Input（标签列表） ============ */
