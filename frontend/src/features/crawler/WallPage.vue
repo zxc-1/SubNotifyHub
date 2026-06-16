@@ -618,4 +618,65 @@ onBeforeUnmount(() => {
     aspect-ratio: 3/4;
   }
 }
+/* filter-bar-compact 紧凑过滤条 + pager-btn 分页按钮私有样式（从 crawler.css forms/responsive 段迁入）。
+   .filter-search 输入框 / .pager|.pager-info 容器基样仍由 crawler.css 全局提供（多组件共享），
+   本块内 .filter-bar-compact .filter-search responsive 覆盖经 scoped data-v 提特异性胜出。 */
+.filter-bar-compact {
+  position: relative;
+  z-index: var(--z-filter-bar);
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  margin-bottom: 22px;
+  flex-wrap: wrap;
+}
+.pager-btn {
+  position: relative;
+  min-width: 36px;
+  height: 36px;
+  padding: 0 10px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  color: var(--text);
+  font-size: 13px;
+  transition: all var(--motion-fast) var(--easing);
+}
+.pager-btn::after {
+  content: '';
+  position: absolute;
+  inset: -6px;
+}
+.pager-btn:hover:not(:disabled):not(.active) {
+  background: rgba(255, 255, 255, 0.08);
+  border-color: var(--border-strong);
+}
+.pager-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+.pager-btn.active {
+  background: linear-gradient(135deg, var(--accent), var(--accent2));
+  border-color: transparent;
+  color: #fff;
+  font-weight: 600;
+}
+.pager-ellipsis {
+  color: var(--muted);
+  padding: 0 4px;
+}
+@media (min-width: 768px) and (max-width: 1024px) {
+  .filter-bar-compact {
+    flex-wrap: wrap;
+  }
+  .filter-bar-compact .filter-search {
+    flex-basis: 100%;
+    min-width: 0;
+  }
+}
+@media (max-width: 768px) {
+  .filter-bar-compact {
+    gap: 8px;
+  }
+}
 </style>

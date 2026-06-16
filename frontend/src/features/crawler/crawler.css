@@ -372,15 +372,7 @@ body.header-compact .page-meta-row {
 
 /* ===== crawler/forms.css ===== */
 /* forms.css */ /* ============ C10: 紧凑过滤栏 ============ */
-.legacy-page-crawler .filter-bar-compact {
-  position: relative;
-  z-index: var(--z-filter-bar);
-  display: flex;
-  gap: 10px;
-  align-items: center;
-  margin-bottom: 22px;
-  flex-wrap: wrap;
-} /* 不让打开的 chip 的 stacking 被兄弟压住 */
+/* .filter-bar-compact(主体+responsive)私有样式已迁入 WallPage.vue scoped */ /* 不让打开的 chip 的 stacking 被兄弟压住 */
 .legacy-page-crawler .filter-chip.open {
   z-index: var(--z-popover);
 }
@@ -518,41 +510,7 @@ body.header-compact .page-meta-row {
     justify-content: center;
   }
 }
-.legacy-page-crawler .pager-btn {
-  position: relative;
-  min-width: 36px;
-  height: 36px;
-  padding: 0 10px;
-  background: rgba(255, 255, 255, 0.04);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  color: var(--text);
-  font-size: 13px;
-  transition: all var(--motion-fast) var(--easing);
-}
-.legacy-page-crawler .pager-btn::after {
-  content: '';
-  position: absolute;
-  inset: -6px;
-}
-.legacy-page-crawler .pager-btn:hover:not(:disabled):not(.active) {
-  background: rgba(255, 255, 255, 0.08);
-  border-color: var(--border-strong);
-}
-.legacy-page-crawler .pager-btn:disabled {
-  opacity: 0.35;
-  cursor: not-allowed;
-}
-.legacy-page-crawler .pager-btn.active {
-  background: linear-gradient(135deg, var(--accent), var(--accent2));
-  border-color: transparent;
-  color: #fff;
-  font-weight: 600;
-}
-.legacy-page-crawler .pager-ellipsis {
-  color: var(--muted);
-  padding: 0 4px;
-}
+/* .pager-btn(+::after|hover|disabled|active)/.pager-ellipsis 私有样式已迁入 WallPage.vue scoped；.pager/.pager-info 容器留全局（DataTable/GroupGrid 共享）。 */
 .legacy-page-crawler .pager-info {
   margin-left: 12px;
   color: var(--muted);
@@ -1010,15 +968,6 @@ body.header-compact .page-meta-row {
 
 /* ===== crawler/responsive.css ===== */
 /* responsive.css */ /* ============ Responsive ============ */ /* —— filter bar 中间断点：搜索独占第一行，chip 第二行排齐 */
-@media (min-width: 768px) and (max-width: 1024px) {
-  .legacy-page-crawler .filter-bar-compact {
-    flex-wrap: wrap;
-  }
-  .legacy-page-crawler .filter-bar-compact .filter-search {
-    flex-basis: 100%;
-    min-width: 0;
-  }
-}
 @media (max-width: 768px) {
   .legacy-page-crawler .topbar {
     margin: 8px 8px 0;
@@ -1033,9 +982,6 @@ body.header-compact .page-meta-row {
   .legacy-page-crawler .page-header {
     flex-direction: column;
     align-items: flex-start;
-  }
-  .legacy-page-crawler .filter-bar-compact {
-    gap: 8px;
   }
   .legacy-page-crawler .filter-search {
     min-width: 100%;
