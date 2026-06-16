@@ -265,31 +265,9 @@ body.scrolled .topbar {
 
 /* ===== hotlist/buttons.css ===== */
 /* buttons.css —— btn / icon-btn / segmented + 业务图标按钮 */ /* ============ Buttons ============ */
-.legacy-page-hotlist .btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  height: 40px;
-  padding: 0 18px;
-  font-size: 14px;
-  font-weight: 500;
-  border-radius: var(--radius-sm);
-  cursor: pointer;
-  transition: all var(--motion-fast) var(--easing);
-  white-space: nowrap;
-  border: 1px solid transparent;
-}.legacy-page-hotlist .btn:disabled,
-.legacy-page-hotlist .btn[aria-disabled='true'] {
-  opacity: 0.5;
-  cursor: not-allowed;
-  pointer-events: none;
-}:root[data-theme='light'] .legacy-page-hotlist .btn-secondary {
-  background: rgba(15, 23, 42, 0.03);
-}
-:root[data-theme='light'] .legacy-page-hotlist .btn-secondary:hover {
-  background: rgba(15, 23, 42, 0.06);
-}.legacy-page-hotlist .btn-danger-ghost {
+/* .btn base / .btn:disabled / :root[light] .btn-secondary(+:hover) 与 shared-base.css 共享层逐字重复，已删。
+   下列为 hotlist 私有按钮原子：.btn-danger-ghost（玻璃 dock 上 WCAG 对比专用配色）/ .btn-icon / .seg。 */
+.legacy-page-hotlist .btn-danger-ghost {
   /* 在玻璃 dock 上 #ef4444(--state-error) 仅约 3.7:1，未达 13px 普通文本 4.5:1。
        提亮到 #fca5a5 (red-300) 让暗色主题对比 ≥ 7:1；亮色主题用 #b91c1c (red-700) ≥ 6:1。 */
   background: transparent;
@@ -341,11 +319,7 @@ body.scrolled .topbar {
   opacity: 0.55;
   cursor: not-allowed;
 }
-@keyframes hl-spin {
-  to {
-    transform: rotate(360deg);
-  }
-} /* ============ Spinner ============ */
+/* @keyframes hl-spin 已删：hotlist 内无任何 animation 引用（死代码）。 */
 
 /* ============ Segmented control (range-switch 复用) ============ */
 .legacy-page-hotlist .seg {
