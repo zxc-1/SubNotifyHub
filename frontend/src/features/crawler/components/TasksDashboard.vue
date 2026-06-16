@@ -893,4 +893,78 @@ onMounted(() => {
     grid-template-columns: 1fr;
   }
 }
+
+/* charts.css —— TasksDashboard 独占图表私有样式（从 crawler.css 迁入）
+   .chart-head-row|text / .section-bars / .sb-*（横向条形排行）。
+   跨组件共享的 .range-switch* / .chart-card|head|sub|legend 保留全局。 */
+.chart-head-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.chart-head-text {
+  min-width: 0;
+}
+
+/* ============ Section Bars (横向条形排行) ============ */
+.section-bars {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  padding: 4px 0 2px;
+}
+.sb-row {
+  display: grid;
+  grid-template-columns: 88px 1fr 44px 36px;
+  align-items: center;
+  gap: 12px;
+  font-size: 12px;
+  transition: transform var(--motion-fast) var(--easing);
+}
+.sb-row:hover {
+  transform: translateX(2px);
+}
+.sb-name {
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-weight: 500;
+}
+.sb-bar {
+  height: 14px;
+  background: rgba(255, 255, 255, 0.05);
+  border-radius: 7px;
+  position: relative;
+  overflow: hidden;
+}
+.sb-fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  border-radius: 7px;
+  background: linear-gradient(90deg, var(--accent), var(--accent2));
+  transition: width 360ms var(--easing);
+  box-shadow: 0 0 12px color-mix(in srgb, var(--accent) 30%, transparent);
+}
+.sb-row.dim .sb-fill {
+  background: rgba(255, 255, 255, 0.18);
+  box-shadow: none;
+}
+.sb-row.top1 .sb-fill {
+  background: linear-gradient(90deg, var(--accent), var(--accent-2));
+}
+.sb-val {
+  text-align: right;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+.sb-pct {
+  text-align: right;
+  color: var(--faint);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
 </style>
