@@ -141,24 +141,7 @@ body.scrolled .topbar {
   letter-spacing: -0.2px;
   flex: none;
 }
-@keyframes brandFlip {
-  0% {
-    transform: translateY(0);
-    opacity: 1;
-  }
-  40% {
-    transform: translateY(-100%);
-    opacity: 0;
-  }
-  41% {
-    transform: translateY(100%);
-    opacity: 0;
-  }
-  100% {
-    transform: translateY(0);
-    opacity: 1;
-  }
-} /* topnav 按钮：active 改 pill 高亮（取代外置下划线） */
+/* 死代码 @keyframes brandFlip（旧 logo 翻转动画，全仓零引用）已删除。 */ /* topnav 按钮：active 改 pill 高亮（取代外置下划线） */
 .legacy-page-crawler .topbar-actions {
   display: flex;
   align-items: center;
