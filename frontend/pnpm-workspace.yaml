@@ -6,6 +6,9 @@ overrides:
   # 修复 GHSA-gv7w-rqvm-qjhr：vite/vitest 传递依赖的 esbuild 仅 0.25.x（含漏洞），
   # 强制提升到已修复线 >=0.28.1。esbuild transform/optimize API 在这些 minor 间稳定。
   esbuild: '>=0.28.1'
+  # 修复 GHSA-hmw2-7cc7-3qxx：jsdom/vitest 传递依赖的 form-data 4.0.5（CRLF 注入，
+  # 漏洞范围 >=4.0.0 <4.0.6），强制提升到已修复线 >=4.0.6。
+  'form-data@>=4.0.0 <4.0.6': '>=4.0.6'
 minimumReleaseAgeExclude:
   - '@vitest/coverage-v8@4.1.8'
   - '@vitest/expect@4.1.8'
