@@ -81,6 +81,16 @@ onMounted(() => {
 }
 .settings-grid .cell {
   min-width: 0;
+  display: flex;
+}
+/* 卡片根填满单元格宽度；配合下方 :deep 让 CardShell 外壳填满被高卡片撑起的行高，
+   消除矮卡（定时任务/通知）底部到下一行之间的残余空白，使各行间距统一为 gap。 */
+.settings-grid .cell > * {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.settings-grid .cell :deep(.dedup-card) {
+  height: 100%;
 }
 .settings-grid .col-6 {
   grid-column: span 6;

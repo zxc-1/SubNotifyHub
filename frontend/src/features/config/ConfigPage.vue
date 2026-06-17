@@ -379,7 +379,8 @@ onBeforeUnmount(() => {
 /* LIVE Hero（原 config.css hero 段迁入，去掉 .legacy-page-config 前缀）。
    .hub-shell 容器与横切层(reduced-transparency / reduced-motion)保留在 config.css 全局层。 */
 .hub-hero {
-  margin: 0 16px 0;
+  max-width: 1480px;
+  margin: 24px auto 0;
   padding: 18px 22px;
   background: var(--glass-bg);
   backdrop-filter: blur(20px) saturate(1.4);
@@ -505,7 +506,7 @@ onBeforeUnmount(() => {
 }
 @media (max-width: 720px) {
   .hub-hero {
-    margin: 0 12px 0;
+    margin: 16px 12px 0;
     padding: 14px 16px;
   }
   .hub-hero-content {
@@ -518,7 +519,7 @@ onBeforeUnmount(() => {
 }
 @media (max-width: 480px) {
   .hub-hero {
-    margin: 0 8px 0;
+    margin: 12px 8px 0;
     padding: 12px;
   }
 }
