@@ -224,37 +224,7 @@ body.scrolled .topbar {
   max-width: 1480px;
   margin: 0 auto;
   padding: 22px 16px 80px;
-} @keyframes fadeIn {
-  from {
-    opacity: 0;
-    transform: translateY(4px);
-  }
-  to {
-    opacity: 1;
-    transform: none;
-  }
-}
-@keyframes fadeOut {
-  from {
-    opacity: 1;
-  }
-  to {
-    opacity: 0;
-    transform: translateY(-2px);
-  }
-} /* ============ 字段闪烁高亮（命令面板字段直跳后） ============ */
-@keyframes fieldFlash {
-  0%,
-  100% {
-    box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 0%, transparent);
-  }
-  20% {
-    box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 35%, transparent);
-  }
-  100% {
-    box-shadow: 0 0 0 0 color-mix(in srgb, var(--accent) 0%, transparent);
-  }
-}
+} /* 死代码 @keyframes fadeIn / fadeOut / fieldFlash（全仓零 animation 引用）已删除。 */
  /* ============ :focus-visible 全局焦点环（键盘导航可视，鼠标点击不出现） ============ */
 .legacy-page-config :focus-visible {
   outline: 2px solid var(--accent);
