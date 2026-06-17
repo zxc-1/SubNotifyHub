@@ -159,14 +159,7 @@ body.modal-open {
   margin: 0 auto;
   padding: 0 24px;
 }
-@keyframes skeleton-shimmer {
-  0% {
-    background-position: 200% 0;
-  }
-  100% {
-    background-position: -200% 0;
-  }
-}
+/* 死代码 @keyframes skeleton-shimmer（零引用）已删除。 */
 .legacy-page-dashboard .hero,
 .legacy-page-dashboard .section,
 .legacy-page-dashboard .card,
@@ -385,11 +378,7 @@ body.modal-open {
 /* ===== dashboard/services.css ===== */
 /* services.css —— 服务状态卡片 */
 /* .service-posters(+≤768/480px)私有样式已迁入 DashboardPage.vue scoped */
-@keyframes service-spin {
-  to {
-    transform: rotate(360deg);
-  }
-}
+/* 死代码 @keyframes service-spin（零引用）已删除。 */
 
 /* ===== dashboard/charts.css ===== */
 /* charts.css —— 入库趋势 + 饼图 */
