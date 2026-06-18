@@ -6,6 +6,7 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { storeToRefs } from 'pinia'
 import { useToast } from '@/composables/useToast'
 import { useConfirm } from '@/composables/useConfirm'
+import { useDebouncedSync } from '@/composables/useDebouncedSync'
 import { useCrawlerStore } from '../store'
 import { fmtFreq, formatTime, nextRunStr } from '../utils'
 import type { Task } from '../api'
@@ -14,6 +15,15 @@ const store = useCrawlerStore()
 const toast = useToast()
 const { confirm } = useConfirm()
 const { tasks, filteredTasks } = storeToRefs(store)
+
+// 搜索框防抖写回 store，避免每次击键触发 filteredTasks 重算
+const { model: searchModel, flush: flushSearch } = useDebouncedSync(
+  () => tasks.value.search,
+  (v) => {
+    tasks.value.search = v
+  },
+  300,
+)
 
 const emit = defineEmits<{
   edit: [task: Task]
@@ -227,11 +237,13 @@ async function onBulk(op: 'enable' | 'disable' | 'run' | 'delete'): Promise<void
             <path d="M21 21l-4.35-4.35" />
           </svg>
           <input
-            v-model="tasks.search"
+            v-model="searchModel"
             id="tasksSearch"
             type="text"
             placeholder="搜索任务名 / 来源 / 关键词…"
             aria-label="搜索任务"
+            @change="flushSearch"
+            @keydown.enter.prevent="flushSearch"
           />
         </div>
         <div

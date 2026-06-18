@@ -8,6 +8,7 @@ import { storeToRefs } from 'pinia'
 import { useRouter } from 'vue-router'
 import { useToast } from '@/composables/useToast'
 import { useConfirm } from '@/composables/useConfirm'
+import { useDebouncedSync } from '@/composables/useDebouncedSync'
 
 import HotlistChrome from './components/HotlistChrome.vue'
 import SubCard from './components/SubCard.vue'
@@ -48,6 +49,15 @@ const MODE_OPTS: ChipOpt[] = [
 ]
 
 const openChip = ref<'' | 'status' | 'media' | 'mode'>('')
+
+// 搜索框防抖写回 store filter，避免每次击键触发 filtered 重算
+const { model: searchModel, flush: flushSearch } = useDebouncedSync(
+  () => filters.value.search || '',
+  (v) => {
+    filters.value.search = v
+  },
+  300,
+)
 
 function toggleChip(key: 'status' | 'media' | 'mode'): void {
   openChip.value = openChip.value === key ? '' : key
@@ -213,11 +223,13 @@ onBeforeUnmount(() => {
     <section class="hl-tab-panel" role="tabpanel" aria-labelledby="tab-mysubs">
       <div class="filter-bar" id="mysubsFilterBar">
         <input
-          v-model="filters.search"
+          v-model="searchModel"
           type="search"
           class="filter-bar-search"
           placeholder="搜索订阅…"
           aria-label="搜索订阅"
+          @change="flushSearch"
+          @keydown.enter.prevent="flushSearch"
         />
 
         <div
