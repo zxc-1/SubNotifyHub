@@ -532,3 +532,182 @@ onBeforeUnmount(() => {
     </section>
   </HotlistChrome>
 </template>
+
+<style scoped>
+/* 默认规则编辑器私有样式（原 hotlist.css defaults 段 + dock 段迁入，去 .legacy-page-hotlist 前缀）。
+   defaults-workspace/rail/main + hl-dirty-dock 均在本页 HotlistChrome slot 内（无 Teleport），
+   scoped data-v 可命中且全局 token / --glass-bg-strong 继承正常。
+   .btn* / .form-* / .chip 为共享原子留全局；dock 的 backdrop-filter 玻璃态横切层
+   （与 topbar / modal-overlay / hl-drawer 耦合）仍由 hotlist.css responsive 段全局提供。 */
+.defaults-workspace {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 24px;
+  align-items: start;
+}
+.defaults-rail {
+  position: static;
+  background: var(--surface-1);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  padding: 8px;
+  box-shadow: var(--shadow-sm);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: none;
+  overflow-y: auto;
+}
+.defaults-rail-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 36px;
+  padding: 0 12px;
+  border-radius: var(--radius-sm);
+  color: var(--muted);
+  font-size: 13px;
+  cursor: pointer;
+  transition: all var(--motion-fast) var(--easing);
+  background: transparent;
+  border: none;
+  text-align: left;
+}
+.defaults-rail-item:hover {
+  color: var(--text);
+  background: rgba(255, 255, 255, 0.04);
+}
+.defaults-rail-item.active {
+  background: linear-gradient(135deg, color-mix(in srgb, var(--accent) 14%, transparent), color-mix(in srgb, var(--accent-2) 6%, transparent));
+  color: var(--accent);
+  font-weight: 600;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 25%, transparent);
+}
+.defaults-rail-item svg {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+}
+.defaults-main {
+  background: var(--surface-1);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  padding: 20px 22px;
+  box-shadow: var(--shadow-sm);
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+.defaults-header {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.defaults-header h2 {
+  font-size: 17px;
+  font-weight: 600;
+  color: var(--text);
+}
+.defaults-header p {
+  font-size: 12px;
+  color: var(--muted);
+}
+.defaults-header b {
+  color: var(--accent);
+  font-variant-numeric: tabular-nums;
+  margin: 0 2px;
+}
+.defaults-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 14px;
+}
+.defaults-impact {
+  margin-top: 4px;
+  font-size: 12.5px;
+  color: var(--muted);
+  padding: 8px 12px;
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--accent) 6%, transparent);
+  border: 1px dashed color-mix(in srgb, var(--accent) 25%, transparent);
+}
+.defaults-impact b {
+  color: var(--accent);
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  margin: 0 2px;
+}
+.hl-dirty-dock {
+  position: fixed;
+  right: 12px;
+  bottom: 12px;
+  left: 12px;
+  max-width: none;
+  padding: 12px 14px;
+  background: var(--glass-bg-strong);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-lg);
+  z-index: var(--z-dock);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  transform: translateY(120%);
+  opacity: 0;
+  transition:
+    transform 240ms var(--easing),
+    opacity 200ms var(--easing);
+}
+.hl-dirty-dock.is-visible {
+  transform: translateY(0);
+  opacity: 1;
+}
+.hl-dirty-dock-info {
+  flex: 1;
+  min-width: 0;
+}
+.hl-dirty-dock-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+  line-height: 1.2;
+}
+.hl-dirty-dock-title b {
+  color: var(--accent);
+  font-variant-numeric: tabular-nums;
+  margin-right: 2px;
+}
+.hl-dirty-dock-sub {
+  font-size: 11px;
+  color: var(--muted);
+  margin-top: 2px;
+}
+.hl-dirty-dock-actions {
+  display: flex;
+  gap: 6px;
+  flex-shrink: 0;
+}
+.hl-dirty-dock .btn-sm svg {
+  width: 13px;
+  height: 13px;
+}
+@media (min-width: 768px) {
+  .hl-dirty-dock {
+    right: 24px;
+    bottom: 24px;
+    left: auto;
+    width: var(--hl-dock-w);
+    max-width: calc(100vw - 48px);
+  }
+}
+@media (min-width: 1024px) {
+  .defaults-workspace {
+    grid-template-columns: 220px 1fr;
+  }
+  .defaults-rail {
+    position: sticky;
+    top: 90px;
+    max-height: calc(100vh - 110px);
+  }
+}
+</style>

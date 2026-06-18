@@ -170,3 +170,173 @@ const stats = computed(() => {
     </div>
   </article>
 </template>
+
+<style scoped>
+/* 单订阅卡片私有样式（原 hotlist.css subCard 段主体迁入，去 .legacy-page-hotlist 前缀）。
+   .sub-card / status-bar(+.active/.paused/.error) / badge / header / info / title /
+   meta(+.dot/.mode-incremental/.mode-digest) / stats(+span b/.error/.ignore) / actions 均在本组件模板内。
+   子组件 PosterStrip / RuleChipGroup 各自 scoped；.btn-icon 为共享原子留全局；全局 token 继承正常。 */
+.sub-card {
+  position: relative;
+  background:
+    linear-gradient(135deg, color-mix(in srgb, var(--accent) 4%, transparent), color-mix(in srgb, var(--accent-2) 2%, transparent)), var(--surface-1);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-sm);
+  padding: 16px 16px 14px 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  overflow: hidden;
+  transition:
+    transform var(--motion-fast) var(--easing),
+    border-color var(--motion-fast) var(--easing),
+    box-shadow var(--motion-fast) var(--easing),
+    opacity 240ms var(--easing);
+  z-index: var(--z-card);
+}
+.sub-card:hover {
+  transform: translateY(-3px);
+  border-color: var(--accent);
+  box-shadow: var(--shadow-md);
+}
+/* —— 左侧 4px 状态条 —— */
+.sub-card-status-bar {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 4px;
+  background: var(--state-idle);
+}
+.sub-card-status-bar.active {
+  background: linear-gradient(180deg, var(--accent), var(--accent2));
+}
+.sub-card-status-bar.paused {
+  background: var(--hl-paused);
+}
+.sub-card-status-bar.error {
+  background: var(--state-error);
+}
+/* —— 右上角忽略数 —— */
+.sub-card-badge {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  padding: 2px 8px;
+  background: rgba(245, 158, 11, 0.1);
+  border: 1px solid rgba(245, 158, 11, 0.3);
+  border-radius: var(--radius-pill);
+  color: var(--state-warning);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+.sub-card-header {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding-right: 60px;
+  min-width: 0;
+}
+.sub-card-info {
+  min-width: 0;
+  flex: 1;
+}
+.sub-card-title {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sub-card-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  font-size: 11.5px;
+  color: var(--muted);
+  margin-top: 4px;
+}
+.sub-card-meta .dot {
+  color: var(--faint);
+  margin: 0 2px;
+}
+.sub-card-meta .mode-incremental {
+  color: var(--accent);
+}
+.sub-card-meta .mode-digest {
+  color: var(--hl-digest);
+}
+/* —— 命中条 —— */
+.sub-card-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  font-size: 11.5px;
+  color: var(--muted);
+  border-top: 1px solid var(--border);
+  padding-top: 10px;
+}
+.sub-card-stats span b {
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+  margin-right: 2px;
+  font-weight: 600;
+}
+.sub-card-stats span.error b {
+  color: var(--state-error);
+}
+.sub-card-stats span.ignore b {
+  color: var(--state-warning);
+}
+/* —— 操作行 —— */
+.sub-card-actions {
+  display: flex;
+  gap: 6px;
+  padding-top: 4px;
+}
+/* btn-icon 图标按钮私有样式（从 hotlist.css 迁入，去 .legacy-page-hotlist 前缀；hotlist 内仅 SubCard 渲染）。 */
+.btn-icon {
+  width: 44px;
+  height: 44px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--muted);
+  border-radius: var(--radius-sm);
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid var(--border);
+  transition: all var(--motion-fast) var(--easing);
+  position: relative;
+}
+.btn-icon svg {
+  width: 18px;
+  height: 18px;
+}
+.btn-icon:hover {
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 32%, transparent);
+}
+.btn-icon.danger:hover {
+  color: var(--state-error);
+  background: rgba(239, 68, 68, 0.1);
+  border-color: rgba(239, 68, 68, 0.32);
+}
+.btn-icon:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+@media (max-width: 767px) {
+  .btn-icon {
+    width: 32px;
+    height: 32px;
+  }
+  .btn-icon svg {
+    width: 14px;
+    height: 14px;
+  }
+}
+</style>

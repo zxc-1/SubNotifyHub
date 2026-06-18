@@ -309,3 +309,115 @@ watch(virtualBuiltinsContainerRef, bindBuiltinsResizeObserver, { flush: 'post' }
     />
   </HotlistChrome>
 </template>
+
+<style scoped>
+/* 发现榜单卡私有样式（原 hotlist.css builtins 段 .builtins-grid* / .builtin-* 迁入，去 .legacy-page-hotlist 前缀）。
+   .btn* / .empty-state / .chip 为共享原子留全局；--hl-builtin-min 为全局 token。
+   .builtins-grid-virtual > div 命中本模板直接渲染的 wrapper div，scoped data-v 可命中，无需 :deep()。 */
+.builtins-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 14px;
+}
+/* 虚拟滚动容器 */
+.builtins-grid-virtual {
+  display: block;
+  width: 100%;
+}
+.builtins-grid-virtual > div {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(var(--hl-builtin-min), 1fr));
+  gap: 14px;
+}
+.builtin-card {
+  background: var(--surface-1);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-sm);
+  padding: 16px;
+  min-height: 140px; /* 固定最小高度，与 CARD_HEIGHT 一致 */
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  transition: all var(--motion-fast) var(--easing);
+}
+.builtin-card:hover {
+  transform: translateY(-2px);
+  border-color: var(--border-strong);
+  box-shadow: var(--shadow-md);
+}
+.builtin-card.subscribed {
+  border-color: color-mix(in srgb, var(--accent) 35%, transparent);
+  background:
+    linear-gradient(135deg, color-mix(in srgb, var(--accent) 4%, transparent), color-mix(in srgb, var(--accent-2) 2%, transparent)), var(--surface-1);
+}
+.builtin-card-header {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+.builtin-icon {
+  width: 36px;
+  height: 36px;
+  border-radius: var(--radius-sm);
+  background: linear-gradient(135deg, color-mix(in srgb, var(--accent) 14%, transparent), color-mix(in srgb, var(--accent-2) 8%, transparent));
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--accent);
+  flex-shrink: 0;
+}
+.builtin-icon svg {
+  width: 18px;
+  height: 18px;
+}
+.builtin-info {
+  min-width: 0;
+  flex: 1;
+}
+.builtin-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.builtin-key {
+  font-size: 11px;
+  color: var(--faint);
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  margin-top: 2px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.builtin-badge {
+  padding: 2px 8px;
+  border-radius: var(--radius-pill);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.4;
+  flex-shrink: 0;
+}
+.builtin-badge.available {
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--border);
+  color: var(--muted);
+}
+.builtin-badge.subscribed {
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  border: 1px solid color-mix(in srgb, var(--accent) 32%, transparent);
+  color: var(--accent);
+}
+.builtin-actions {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+@media (min-width: 768px) {
+  .builtins-grid {
+    grid-template-columns: repeat(auto-fill, minmax(var(--hl-builtin-min), 1fr));
+  }
+}
+</style>

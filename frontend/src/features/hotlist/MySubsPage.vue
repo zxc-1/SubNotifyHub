@@ -382,3 +382,162 @@ onBeforeUnmount(() => {
     />
   </HotlistChrome>
 </template>
+
+<style scoped>
+/* 我的订阅网格容器私有样式（原 hotlist.css subCard 段 .sub-grid + responsive ≥768px 迁入，去 .legacy-page-hotlist 前缀）。
+   .sub-grid 在本页 HotlistChrome slot 内（无 Teleport）；卡片本体样式见 SubCard.vue scoped。
+   --hl-card-w-min 由 hotlist.css tokens 段全局提供，继承正常。 */
+.sub-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 16px;
+}
+@media (min-width: 768px) {
+  .sub-grid {
+    grid-template-columns: repeat(auto-fill, minmax(var(--hl-card-w-min), 1fr));
+  }
+}
+
+/* Tab1 顶部筛选条（原 hotlist.css filterBar 段迁入，去 .legacy-page-hotlist 前缀）。
+   .filter-bar / .filter-bar-search / .filter-chip / .filter-bar-clear 及内联 .popover / .popover-item
+   均在本页 filter-bar 模板内（三个 filter-chip 各含一个 popover）。popover 与 dedup 同名但各自独立。
+   z-index token（--z-filter-bar / --z-filter-chip-open / --z-popover）与玻璃态 token 由全局提供。 */
+.filter-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: nowrap;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  margin-bottom: 14px;
+  padding: 10px 12px 16px;
+  background: var(--surface-1);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-sm);
+  position: relative;
+  z-index: var(--z-filter-bar);
+}
+.filter-bar-search {
+  flex: 1;
+  min-width: 180px;
+  height: 32px;
+  padding: 0 12px 0 32px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  color: var(--text);
+  font-size: 13px;
+  font-family: inherit;
+  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%23b3b3b3' stroke-width='2'><circle cx='11' cy='11' r='8'/><path d='M21 21l-4.35-4.35'/></svg>");
+  background-repeat: no-repeat;
+  background-position: 10px center;
+  transition: all var(--motion-fast) var(--easing);
+}
+.filter-bar-search:focus {
+  outline: none;
+  border-color: var(--accent);
+  background-color: rgba(255, 255, 255, 0.05);
+}
+:root[data-theme='light'] .filter-bar-search {
+  background-color: #fff;
+}
+.filter-chip {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 12px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  color: var(--muted);
+  font-size: 13px;
+  cursor: pointer;
+  transition: all var(--motion-fast) var(--easing);
+  z-index: var(--z-filter-bar);
+}
+.filter-chip:hover {
+  background: rgba(255, 255, 255, 0.06);
+  border-color: var(--border-strong);
+  color: var(--text);
+}
+.filter-chip.has-value {
+  color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 40%, transparent);
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+}
+.filter-chip.open {
+  z-index: var(--z-filter-chip-open);
+}
+.filter-chip svg {
+  width: 12px;
+  height: 12px;
+}
+.filter-bar-clear {
+  background: transparent;
+  border: none;
+  color: var(--faint);
+  font-size: 12px;
+  padding: 4px 8px;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  transition: all var(--motion-fast) var(--easing);
+}
+.filter-bar-clear:hover {
+  color: var(--state-error);
+  background: rgba(239, 68, 68, 0.08);
+}
+/* popover（与 dedup 同名，各自独立） */
+.popover {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  min-width: 180px;
+  padding: 6px;
+  background: var(--glass-bg-strong);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-lg);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  z-index: var(--z-popover);
+  display: none;
+  flex-direction: column;
+  gap: 2px;
+}
+.filter-chip.open .popover {
+  display: flex;
+}
+.popover-item {
+  height: 32px;
+  padding: 0 10px;
+  border-radius: 6px;
+  font-size: 13px;
+  color: var(--muted);
+  text-align: left;
+  border: none;
+  background: transparent;
+  cursor: pointer;
+  transition: all var(--motion-fast) var(--easing);
+}
+.popover-item:hover {
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--text);
+}
+.popover-item.active {
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  color: var(--accent);
+}
+:root[data-theme='light'] .popover-item:hover {
+  background: rgba(15, 23, 42, 0.05);
+}
+@media (min-width: 768px) {
+  .filter-bar {
+    flex-wrap: wrap;
+    overflow-x: visible;
+    padding: 10px 12px;
+  }
+}
+</style>

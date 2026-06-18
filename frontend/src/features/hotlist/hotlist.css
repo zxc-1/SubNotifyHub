@@ -144,24 +144,7 @@ body.scrolled .topbar {
   letter-spacing: -0.2px;
   flex: none;
 }
-@keyframes brandFlip {
-  0% {
-    transform: translateY(0);
-    opacity: 1;
-  }
-  40% {
-    transform: translateY(-100%);
-    opacity: 0;
-  }
-  41% {
-    transform: translateY(100%);
-    opacity: 0;
-  }
-  100% {
-    transform: translateY(0);
-    opacity: 1;
-  }
-}
+/* 死代码 @keyframes brandFlip（旧 logo 翻转动画，全仓零引用）已删除。 */
 .legacy-page-hotlist .topbar-actions {
   display: flex;
   align-items: center;
@@ -175,26 +158,10 @@ body.scrolled .topbar {
   background: var(--border);
   margin: 0 4px;
 }
-.legacy-page-hotlist .icon-btn {
-  width: 44px;
-  height: 44px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  color: var(--muted);
-  border-radius: var(--radius-sm);
-  transition: all var(--motion-fast) var(--easing);
-}:root[data-theme='light'] .legacy-page-hotlist .icon-btn:hover {
-  background: rgba(15, 23, 42, 0.05);
-} /* ============ Page 容器 ============ */
-.legacy-page-hotlist .hl-page {
-  min-height: calc(100vh - 65px);
-}
-.legacy-page-hotlist .hl-inner {
-  max-width: 1400px;
-  margin: 0 auto;
-  padding: 8px 12px 60px;
-} /* page fade */
+/* .icon-btn 全家（base / light hover / focus-visible / responsive）已删：hotlist 无任何 .icon-btn 或
+   <IconButton> 使用（死代码）；其它页面的 .icon-btn 由 shared-base.css 共享层统一提供。 */
+/* ============ Page 容器 ============ */
+/* .hl-page/.hl-inner 布局容器（+≥768/1024/1280/1440px padding 覆盖）私有样式已迁入 HotlistChrome.vue scoped */ /* page fade */
 .legacy-page-hotlist .hl-tab-panel {
   transition: opacity var(--motion) var(--easing);
 }
@@ -203,16 +170,7 @@ body.scrolled .topbar {
   font-size: 17px;
   color: var(--text);
   margin-bottom: 6px;
-} /* ============ A11y ============ */
-.legacy-page-hotlist :focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 2px;
-}
-.legacy-page-hotlist .icon-btn:focus-visible,
-.legacy-page-hotlist .btn:focus-visible {
-  outline: 2px solid var(--accent);
-  outline-offset: 3px;
-}
+} /* ============ A11y —— :focus-visible 与 .icon-btn|.btn:focus-visible 描边均与 shared-base.css 共享层逐字重复，已删 ============ */
   /* ============ reduced motion ============ */
 @media (prefers-reduced-motion: reduce) {
   .legacy-page-hotlist *,
@@ -222,11 +180,6 @@ body.scrolled .topbar {
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
-  } /* 显式停止持续脉冲/闪烁动画，避免极短 duration 仍触发动画名 */
-  .legacy-page-hotlist .live-indicator .live-dot,
-  .legacy-page-hotlist .sync-pill .sync-dot.ok,
-  .legacy-page-hotlist .sync-pill .sync-dot.loading {
-    animation: none !important;
   }
 } /* ============ Theme toggle ============ */
 .legacy-page-hotlist .theme-toggle {
@@ -269,32 +222,10 @@ body.scrolled .topbar {
 }
 
 /* ===== hotlist/buttons.css ===== */
-/* buttons.css —— btn / icon-btn / cmd-bar / sync-pill / segmented + 业务图标按钮 */ /* ============ Buttons ============ */
-.legacy-page-hotlist .btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  height: 40px;
-  padding: 0 18px;
-  font-size: 14px;
-  font-weight: 500;
-  border-radius: var(--radius-sm);
-  cursor: pointer;
-  transition: all var(--motion-fast) var(--easing);
-  white-space: nowrap;
-  border: 1px solid transparent;
-}.legacy-page-hotlist .btn:disabled,
-.legacy-page-hotlist .btn[aria-disabled='true'] {
-  opacity: 0.5;
-  cursor: not-allowed;
-  pointer-events: none;
-}:root[data-theme='light'] .legacy-page-hotlist .btn-secondary {
-  background: rgba(15, 23, 42, 0.03);
-}
-:root[data-theme='light'] .legacy-page-hotlist .btn-secondary:hover {
-  background: rgba(15, 23, 42, 0.06);
-}.legacy-page-hotlist .btn-danger-ghost {
+/* buttons.css —— btn / icon-btn / segmented + 业务图标按钮 */ /* ============ Buttons ============ */
+/* .btn base / .btn:disabled / :root[light] .btn-secondary(+:hover) 与 shared-base.css 共享层逐字重复，已删。
+   下列为 hotlist 私有按钮原子：.btn-danger-ghost（玻璃 dock 上 WCAG 对比专用配色）/ .btn-icon / .seg。 */
+.legacy-page-hotlist .btn-danger-ghost {
   /* 在玻璃 dock 上 #ef4444(--state-error) 仅约 3.7:1，未达 13px 普通文本 4.5:1。
        提亮到 #fca5a5 (red-300) 让暗色主题对比 ≥ 7:1；亮色主题用 #b91c1c (red-700) ≥ 6:1。 */
   background: transparent;
@@ -315,155 +246,10 @@ body.scrolled .topbar {
   background: rgba(239, 68, 68, 0.1);
   color: #991b1b;
 }/* ============ 业务卡片小图标按钮 ============ */
-.legacy-page-hotlist .btn-icon {
-  width: 44px;
-  height: 44px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  color: var(--muted);
-  border-radius: var(--radius-sm);
-  background: rgba(255, 255, 255, 0.03);
-  border: 1px solid var(--border);
-  transition: all var(--motion-fast) var(--easing);
-  position: relative;
-}
-.legacy-page-hotlist .btn-icon svg {
-  width: 18px;
-  height: 18px;
-}
-.legacy-page-hotlist .btn-icon:hover {
-  color: var(--accent);
-  background: color-mix(in srgb, var(--accent) 10%, transparent);
-  border-color: color-mix(in srgb, var(--accent) 32%, transparent);
-}
-.legacy-page-hotlist .btn-icon.danger:hover {
-  color: var(--state-error);
-  background: rgba(239, 68, 68, 0.1);
-  border-color: rgba(239, 68, 68, 0.32);
-}
-.legacy-page-hotlist .btn-icon:disabled {
-  opacity: 0.55;
-  cursor: not-allowed;
-}
-@keyframes hl-spin {
-  to {
-    transform: rotate(360deg);
-  }
-} /* ============ Spinner ============ */ /* ============ Cmd-bar (Topbar 中央) ============ */
-.legacy-page-hotlist .cmd-bar {
-  flex: 1;
-  max-width: 360px;
-  height: 36px;
-  margin: 0 auto;
-  padding: 0 12px;
-  display: none;
-  align-items: center;
-  gap: 10px;
-  background: rgba(255, 255, 255, 0.03);
-  border: 1px solid var(--border);
-  border-radius: 10px;
-  color: var(--muted);
-  font-size: 13px;
-  font-family: inherit;
-  cursor: text;
-  transition:
-    background var(--motion-fast) var(--easing),
-    border-color var(--motion-fast) var(--easing);
-}
-.legacy-page-hotlist .cmd-bar:hover {
-  background: rgba(255, 255, 255, 0.05);
-  border-color: var(--border-strong);
-  color: var(--text);
-}
-:root[data-theme='light'] .legacy-page-hotlist .cmd-bar:hover {
-  background: rgba(15, 23, 42, 0.05);
-}
-.legacy-page-hotlist .cmd-bar svg {
-  width: 14px;
-  height: 14px;
-  flex-shrink: 0;
-}
-.legacy-page-hotlist .cmd-bar-text {
-  flex: 1;
-  text-align: left;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.legacy-page-hotlist .cmd-bar .kbd-hint {
-  padding: 2px 6px;
-  border-radius: 4px;
-  background: rgba(255, 255, 255, 0.06);
-  font-size: 11px;
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  color: var(--faint);
-}
-:root[data-theme='light'] .legacy-page-hotlist .cmd-bar .kbd-hint {
-  background: rgba(15, 23, 42, 0.06);
-} /* ============ Sync pill ============ */
-.legacy-page-hotlist .sync-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 8px 12px;
-  background: rgba(255, 255, 255, 0.04);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-pill);
-  font-size: 12px;
-  color: var(--muted);
-  font-family: inherit;
-  cursor: pointer;
-  flex-shrink: 0;
-  transition: all var(--motion-fast) var(--easing);
-}
-.legacy-page-hotlist .sync-pill:hover {
-  background: rgba(255, 255, 255, 0.08);
-  border-color: var(--border-strong);
-  color: var(--text);
-}
-.legacy-page-hotlist .sync-pill.is-err {
-  border-color: rgba(239, 68, 68, 0.5);
-  background: rgba(239, 68, 68, 0.08);
-  color: var(--state-error);
-}
-.legacy-page-hotlist .sync-pill.is-warn {
-  border-color: rgba(245, 158, 11, 0.45);
-  background: rgba(245, 158, 11, 0.08);
-  color: var(--state-warning);
-}
-.legacy-page-hotlist .sync-pill .sync-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  flex-shrink: 0;
-}
-.legacy-page-hotlist .sync-pill .sync-dot.ok {
-  background: var(--state-success);
-  box-shadow: 0 0 6px rgba(34, 197, 94, 0.6);
-  animation: syncPulse 2.4s ease-in-out infinite;
-}
-.legacy-page-hotlist .sync-pill .sync-dot.warn {
-  background: var(--state-warning);
-  box-shadow: 0 0 6px rgba(245, 158, 11, 0.5);
-}
-.legacy-page-hotlist .sync-pill .sync-dot.err {
-  background: var(--state-error);
-  box-shadow: 0 0 6px rgba(239, 68, 68, 0.5);
-}
-.legacy-page-hotlist .sync-pill .sync-dot.loading {
-  background: var(--accent);
-  animation: syncPulse 1s ease-in-out infinite;
-}
-@keyframes syncPulse {
-  0%,
-  100% {
-    opacity: 1;
-  }
-  50% {
-    opacity: 0.35;
-  }
-} /* ============ Segmented control (range-switch 复用) ============ */
+/* .btn-icon(+svg/hover/danger/disabled + ≤767px 尺寸覆盖)私有样式已迁入 SubCard.vue scoped */
+/* @keyframes hl-spin 已删：hotlist 内无任何 animation 引用（死代码）。 */
+
+/* ============ Segmented control (range-switch 复用) ============ */
 .legacy-page-hotlist .seg {
   display: inline-flex;
   background: rgba(255, 255, 255, 0.04);
@@ -505,55 +291,12 @@ body.scrolled .topbar {
   gap: 6px;
   min-width: 0;
 }
-.legacy-page-hotlist .form-row {
-  display: grid;
-  grid-template-columns: 1fr;
-  gap: 14px;
-  margin-bottom: 14px;
-}.legacy-page-hotlist .form-hint {
+/* .form-row(+≥768px 双列)私有样式已迁入 EditRulesModal.vue scoped */.legacy-page-hotlist .form-hint {
   font-size: 12px;
   color: var(--faint);
 } /* —— fieldset 重置 (订阅策略等 a11y 语义化分组) —— */
-.legacy-page-hotlist .form-fieldset {
-  border: none;
-  padding: 0;
-  margin: 0;
-  min-width: 0;
-}
-.legacy-page-hotlist .form-fieldset .form-label,
-.legacy-page-hotlist .form-fieldset legend.form-label {
-  display: block;
-  margin-bottom: 8px;
-  padding: 0;
-} /* —— 必填星号 —— */
-.legacy-page-hotlist .form-required {
-  color: var(--state-error);
-  margin-left: 2px;
-  font-weight: 700;
-} /* —— 字段内错误 (inline validation) —— */
-.legacy-page-hotlist .form-error {
-  margin-top: 6px;
-  font-size: 12px;
-  color: var(--state-error);
-  line-height: 1.4;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-}
-.legacy-page-hotlist .form-error::before {
-  content: '!';
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 14px;
-  height: 14px;
-  background: var(--state-error);
-  color: #fff;
-  border-radius: 50%;
-  font-size: 10px;
-  font-weight: 700;
-  flex-shrink: 0;
-}
+/* .form-fieldset(+.form-label/legend 后代)/.form-required/.form-error(+::before)私有样式已迁入 AddSubModal.vue scoped；
+   .form-input.is-invalid/.form-select.is-invalid 共享原子留全局。 */
 .legacy-page-hotlist .form-input.is-invalid,
 .legacy-page-hotlist .form-select.is-invalid{
   border-color: var(--state-error);
@@ -676,137 +419,9 @@ body.scrolled .topbar {
   font-size: 11.5px;
   color: var(--muted);
 }/* ===== hotlist/filterBar.css ===== */
-/* filterBar.css —— Tab1 顶部筛选条 (chip + popover) */
-.legacy-page-hotlist .filter-bar {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: nowrap;
-  overflow-x: auto;
-  -webkit-overflow-scrolling: touch;
-  margin-bottom: 14px;
-  padding: 10px 12px 16px;
-  background: var(--surface-1);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  box-shadow: var(--shadow-sm);
-  position: relative;
-  z-index: var(--z-filter-bar);
-}
-.legacy-page-hotlist .filter-bar-search {
-  flex: 1;
-  min-width: 180px;
-  height: 32px;
-  padding: 0 12px 0 32px;
-  background: rgba(255, 255, 255, 0.03);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  color: var(--text);
-  font-size: 13px;
-  font-family: inherit;
-  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%23b3b3b3' stroke-width='2'><circle cx='11' cy='11' r='8'/><path d='M21 21l-4.35-4.35'/></svg>");
-  background-repeat: no-repeat;
-  background-position: 10px center;
-  transition: all var(--motion-fast) var(--easing);
-}
-.legacy-page-hotlist .filter-bar-search:focus {
-  outline: none;
-  border-color: var(--accent);
-  background-color: rgba(255, 255, 255, 0.05);
-}
-:root[data-theme='light'] .legacy-page-hotlist .filter-bar-search {
-  background-color: #fff;
-}
-.legacy-page-hotlist .filter-chip {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: 32px;
-  padding: 0 12px;
-  background: rgba(255, 255, 255, 0.04);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-sm);
-  color: var(--muted);
-  font-size: 13px;
-  cursor: pointer;
-  transition: all var(--motion-fast) var(--easing);
-  z-index: var(--z-filter-bar);
-}
-.legacy-page-hotlist .filter-chip:hover {
-  background: rgba(255, 255, 255, 0.06);
-  border-color: var(--border-strong);
-  color: var(--text);
-}
-.legacy-page-hotlist .filter-chip.has-value {
-  color: var(--accent);
-  border-color: color-mix(in srgb, var(--accent) 40%, transparent);
-  background: color-mix(in srgb, var(--accent) 8%, transparent);
-}
-.legacy-page-hotlist .filter-chip.open {
-  z-index: var(--z-filter-chip-open);
-}
-.legacy-page-hotlist .filter-chip svg {
-  width: 12px;
-  height: 12px;
-}
-.legacy-page-hotlist .filter-bar-clear {
-  background: transparent;
-  border: none;
-  color: var(--faint);
-  font-size: 12px;
-  padding: 4px 8px;
-  border-radius: var(--radius-sm);
-  cursor: pointer;
-  transition: all var(--motion-fast) var(--easing);
-}
-.legacy-page-hotlist .filter-bar-clear:hover {
-  color: var(--state-error);
-  background: rgba(239, 68, 68, 0.08);
-} /* popover (复用 dedup) */
-.legacy-page-hotlist .popover {
-  position: absolute;
-  top: calc(100% + 6px);
-  left: 0;
-  min-width: 180px;
-  padding: 6px;
-  background: var(--glass-bg-strong);
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-md);
-  box-shadow: var(--shadow-lg);
-  backdrop-filter: blur(12px);
-  -webkit-backdrop-filter: blur(12px);
-  z-index: var(--z-popover);
-  display: none;
-  flex-direction: column;
-  gap: 2px;
-}
-.legacy-page-hotlist .filter-chip.open .popover {
-  display: flex;
-}
-.legacy-page-hotlist .popover-item {
-  height: 32px;
-  padding: 0 10px;
-  border-radius: 6px;
-  font-size: 13px;
-  color: var(--muted);
-  text-align: left;
-  border: none;
-  background: transparent;
-  cursor: pointer;
-  transition: all var(--motion-fast) var(--easing);
-}
-.legacy-page-hotlist .popover-item:hover {
-  background: rgba(255, 255, 255, 0.06);
-  color: var(--text);
-}
-.legacy-page-hotlist .popover-item.active {
-  background: color-mix(in srgb, var(--accent) 12%, transparent);
-  color: var(--accent);
-}
-:root[data-theme='light'] .legacy-page-hotlist .popover-item:hover {
-  background: rgba(15, 23, 42, 0.05);
-}
+/* filterBar.css —— Tab1 顶部筛选条私有样式（.filter-bar / .filter-bar-search / .filter-chip /
+   .filter-bar-clear + 内联 .popover / .popover-item，含 ≥768px flex-wrap）已迁入 MySubsPage.vue scoped。
+   z-index token（--z-filter-bar / --z-filter-chip-open / --z-popover）仍由本文件 tokens 段全局提供。 */
 
 /* ===== hotlist/modals.css ===== */
 /* modals.css —— modal-overlay / modal / cmd-palette / toast */ /* ============ Modal overlay ============ */
@@ -844,9 +459,7 @@ body.scrolled .topbar {
 .legacy-page-hotlist .modal-lg {
   max-width: 760px;
 }
-.legacy-page-hotlist .modal-wide {
-  max-width: 720px;
-}
+/* .modal-wide 已迁入 EditRulesModal.vue scoped；.modal 容器留全局 */
 @keyframes modalIn {
   from {
     opacity: 0;
@@ -903,773 +516,48 @@ body.scrolled .topbar {
   display: flex;
   justify-content: flex-end;
   gap: 10px;
-} /* ============ Cmd palette ============ */
-.legacy-page-hotlist .cmd-overlay {
-  z-index: var(--z-cmd-palette);
-  align-items: flex-start;
-  padding-top: 64px;
 }
-.legacy-page-hotlist .cmd-panel {
-  width: 100%;
-  max-width: 580px;
-  background: var(--glass-bg-strong);
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-lg);
-  overflow: hidden;
-  animation: modalIn var(--motion) var(--easing);
-}
-.legacy-page-hotlist .cmd-input-wrap {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 14px 18px;
-  border-bottom: 1px solid var(--border);
-}
-.legacy-page-hotlist .cmd-input-wrap svg {
-  width: 16px;
-  height: 16px;
-  color: var(--muted);
-  flex-shrink: 0;
-}
-.legacy-page-hotlist .cmd-input-wrap input {
-  flex: 1;
-  height: 28px;
-  background: none;
-  border: none;
-  outline: none;
-  color: var(--text);
-  font-size: 15px;
-}
-.legacy-page-hotlist .cmd-input-wrap input::placeholder {
-  color: var(--faint);
-}
-.legacy-page-hotlist .cmd-input-wrap .kbd-hint {
-  padding: 2px 6px;
-  border-radius: 4px;
-  background: rgba(255, 255, 255, 0.06);
-  font-size: 11px;
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  color: var(--faint);
-}
-:root[data-theme='light'] .legacy-page-hotlist .cmd-input-wrap .kbd-hint {
-  background: rgba(15, 23, 42, 0.06);
-}
-.legacy-page-hotlist .cmd-list {
-  max-height: 360px;
-  overflow-y: auto;
-  padding: 6px;
-}
-.legacy-page-hotlist .cmd-item {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 9px 12px;
-  border-radius: 8px;
-  color: var(--muted);
-  cursor: pointer;
-  transition: all var(--motion-fast) var(--easing);
-}
-.legacy-page-hotlist .cmd-item:hover,
-.legacy-page-hotlist .cmd-item.active {
-  background: color-mix(in srgb, var(--accent) 10%, transparent);
-  color: var(--text);
-}
-:root[data-theme='light'] .legacy-page-hotlist .cmd-item:hover,
-:root[data-theme='light'] .legacy-page-hotlist .cmd-item.active {
-  background: color-mix(in srgb, var(--accent) 12%, transparent);
-}
-.legacy-page-hotlist .cmd-item svg {
-  width: 16px;
-  height: 16px;
-  flex-shrink: 0;
-  color: var(--muted);
-}
-.legacy-page-hotlist .cmd-item-hint {
-  font-size: 11px;
-  color: var(--faint);
-  padding: 2px 6px;
-  background: rgba(255, 255, 255, 0.05);
-  border-radius: 4px;
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-}
-.legacy-page-hotlist .cmd-empty {
-  padding: 28px 18px;
-  text-align: center;
-  font-size: 13px;
-  color: var(--faint);
-}
-
-
-
-
-
-
-
 
 /* ===== hotlist/hero.css ===== */
-/* hero.css —— 订阅指挥中心 Hero 横条 + LIVE + 4 KPI + range-switch */
-.legacy-page-hotlist .live-indicator {
-  /* 文字采用主题文本色而非半透明绿，绿色语义靠 dot + border 体现，
-       这样 dark/light 两种主题都能稳过 WCAG AA (4.5:1 普通文本)。 */
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 3px 10px 3px 8px;
-  background: rgba(34, 197, 94, 0.18);
-  border: 1px solid rgba(34, 197, 94, 0.45);
-  border-radius: var(--radius-pill);
-
-  color: var(--text);
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 0.6px;
-  width: fit-content;
-}
-.legacy-page-hotlist .live-indicator .live-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--state-success);
-  box-shadow: 0 0 8px rgba(34, 197, 94, 0.6);
-  animation: livePulse 1.6s ease-in-out infinite;
-}
-@keyframes livePulse {
-  0%,
-  100% {
-    opacity: 1;
-  }
-  50% {
-    opacity: 0.45;
-  }
-}
+/* hero.css —— Hero 横条已统一为 MediaHero（dedup/components/MediaHero.vue）。
+   原 .live-indicator / .live-indicator .live-dot 私有规则与 @keyframes livePulse 在 hotlist
+   内已无任何引用（live 指示灯走 shell.css 全局 .live-dot + @keyframes livePulse）。死代码已删。 */
 
 /* ===== hotlist/tabs.css ===== */
-/* tabs.css —— Tab segmented (我的订阅 / 发现榜单 / 默认规则) */
-.legacy-page-hotlist .tab-seg-wrap {
-  display: flex;
-  justify-content: center;
-  margin: 0 16px 22px;
-}
-.legacy-page-hotlist .tab-seg {
-  max-width: 1400px;
-  margin-left: auto;
-  margin-right: auto;
-  padding: 4px;
-  display: inline-flex;
-  background: var(--surface-1);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  box-shadow: var(--shadow-sm);
-  gap: 2px;
-}
+/* tabs.css —— tab-seg / tab-seg-wrap / tab-seg-btn 基样式（含 :hover、light hover、
+   aria-selected、≤768px 横滚）由 shared-base.css 共享层统一提供（多页 .legacy-page-* 选择器，含 hotlist）；
+   button 透明底 / 无边框由 shared-base.css 全局 button reset 提供。
+   此处仅保留 hotlist 私有 override：移动端 44px 触控高度 + padding 0 16px（≥768px responsive 段回落 36px / 0 18px）。 */
 .legacy-page-hotlist .tab-seg-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
   height: 44px;
   padding: 0 16px;
-  border-radius: var(--radius-sm);
-  font-size: 13.5px;
-  font-weight: 500;
-  color: var(--muted);
-  transition: all var(--motion-fast) var(--easing);
-  cursor: pointer;
-  position: relative;
-  background: transparent;
-  border: none;
-}:root[data-theme='light'] .legacy-page-hotlist .tab-seg-btn:hover {
-  background: rgba(15, 23, 42, 0.04);
-}/* ===== hotlist/subCard.css ===== */
-/* subCard.css —— 我的订阅卡片 (Tab1) */
-.legacy-page-hotlist .sub-grid {
-  display: grid;
-  grid-template-columns: 1fr;
-  gap: 16px;
 }
-.legacy-page-hotlist .sub-card {
-  position: relative;
-  background:
-    linear-gradient(135deg, color-mix(in srgb, var(--accent) 4%, transparent), color-mix(in srgb, var(--accent-2) 2%, transparent)), var(--surface-1);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-sm);
-  padding: 16px 16px 14px 22px;
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  overflow: hidden;
-  transition:
-    transform var(--motion-fast) var(--easing),
-    border-color var(--motion-fast) var(--easing),
-    box-shadow var(--motion-fast) var(--easing),
-    opacity 240ms var(--easing);
-  z-index: var(--z-card);
-}
-.legacy-page-hotlist .sub-card:hover {
-  transform: translateY(-3px);
-  border-color: var(--accent);
-  box-shadow: var(--shadow-md);
-}
- /* —— 左侧 4px 状态条 —— */
-.legacy-page-hotlist .sub-card-status-bar {
-  position: absolute;
-  left: 0;
-  top: 0;
-  bottom: 0;
-  width: 4px;
-  background: var(--state-idle);
-}
-.legacy-page-hotlist .sub-card-status-bar.active {
-  background: linear-gradient(180deg, var(--accent), var(--accent2));
-}
-.legacy-page-hotlist .sub-card-status-bar.paused {
-  background: var(--hl-paused);
-}
-.legacy-page-hotlist .sub-card-status-bar.error {
-  background: var(--state-error);
-} /* —— 右上角忽略数 —— */
-.legacy-page-hotlist .sub-card-badge {
-  position: absolute;
-  top: 12px;
-  right: 12px;
-  padding: 2px 8px;
-  background: rgba(245, 158, 11, 0.1);
-  border: 1px solid rgba(245, 158, 11, 0.3);
-  border-radius: var(--radius-pill);
-  color: var(--state-warning);
-  font-size: 11px;
-  font-weight: 600;
-  line-height: 1.4;
-}
-.legacy-page-hotlist .sub-card-header {
-  display: flex;
-  align-items: flex-start;
-  gap: 8px;
-  padding-right: 60px;
-  min-width: 0;
-}
-.legacy-page-hotlist .sub-card-info {
-  min-width: 0;
-  flex: 1;
-}
-.legacy-page-hotlist .sub-card-title {
-  font-size: 15px;
-  font-weight: 600;
-  color: var(--text);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.legacy-page-hotlist .sub-card-meta {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px 8px;
-  font-size: 11.5px;
-  color: var(--muted);
-  margin-top: 4px;
-}
-.legacy-page-hotlist .sub-card-meta .dot {
-  color: var(--faint);
-  margin: 0 2px;
-}
-.legacy-page-hotlist .sub-card-meta .mode-incremental {
-  color: var(--accent);
-}
-.legacy-page-hotlist .sub-card-meta .mode-digest {
-  color: var(--hl-digest);
-} /* —— Poster strip —— */
-.legacy-page-hotlist .sub-card-posters {
-  display: flex;
-  gap: 6px;
-  overflow: hidden;
-}
-.legacy-page-hotlist .sub-card-poster {
-  flex: 1;
-  aspect-ratio: 2/3;
-  border-radius: var(--radius-sm);
-  background: linear-gradient(135deg, color-mix(in srgb, var(--accent) 8%, transparent), color-mix(in srgb, var(--accent-2) 4%, transparent));
-  overflow: hidden;
-  position: relative;
-}
-.legacy-page-hotlist .sub-card-poster img {
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  display: block;
-  transition: transform 220ms var(--easing);
-}
-.legacy-page-hotlist .sub-card-poster:hover img {
-  transform: scale(1.04);
-}
-.legacy-page-hotlist .sub-card-poster.is-empty {
-  background: linear-gradient(135deg, color-mix(in srgb, var(--accent) 5%, transparent), color-mix(in srgb, var(--accent-2) 3%, transparent));
-}
-.legacy-page-hotlist .sub-card-poster.is-empty::after {
-  content: '—';
-  position: absolute;
-  inset: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  color: var(--faint);
-  font-size: 12px;
-}
-.legacy-page-hotlist .sub-card-poster-empty {
-  aspect-ratio: 2/3;
-  border-radius: var(--radius-sm);
-  background: linear-gradient(135deg, rgba(255, 255, 255, 0.04), rgba(255, 255, 255, 0.02));
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  color: var(--faint);
-  font-size: 11px;
-} /* —— 规则 chip —— */
-.legacy-page-hotlist .sub-card-rules {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 5px;
-  min-height: 22px;
-}
-.legacy-page-hotlist .rule-chip {
-  padding: 2px 9px;
-  border-radius: var(--radius-pill);
-  background: color-mix(in srgb, var(--accent) 8%, transparent);
-  border: 1px solid color-mix(in srgb, var(--accent) 28%, transparent);
-  color: var(--accent);
-  font-size: 11px;
-  line-height: 1.5;
-}
-.legacy-page-hotlist .rule-chip.inherited {
-  background: rgba(255, 255, 255, 0.04);
-  border-color: var(--border);
-  color: var(--muted);
-  cursor: pointer;
-  transition: all var(--motion-fast) var(--easing);
-}
-.legacy-page-hotlist .rule-chip.inherited:hover {
-  color: var(--text);
-  border-color: var(--border-strong);
-} /* —— 命中条 —— */
-.legacy-page-hotlist .sub-card-stats {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 4px 10px;
-  font-size: 11.5px;
-  color: var(--muted);
-  border-top: 1px solid var(--border);
-  padding-top: 10px;
-}
-.legacy-page-hotlist .sub-card-stats span b {
-  color: var(--text);
-  font-variant-numeric: tabular-nums;
-  margin-right: 2px;
-  font-weight: 600;
-}
-.legacy-page-hotlist .sub-card-stats span.error b {
-  color: var(--state-error);
-}
-.legacy-page-hotlist .sub-card-stats span.ignore b {
-  color: var(--state-warning);
-} /* —— 操作行 —— */
-.legacy-page-hotlist .sub-card-actions {
-  display: flex;
-  gap: 6px;
-  padding-top: 4px;
-}
+/* ===== hotlist/subCard.css ===== */
+/* subCard.css —— 我的订阅卡片 (Tab1) 私有样式已全部迁入 scoped SFC：
+   .sub-grid（+ ≥768px auto-fill 网格）→ MySubsPage.vue；
+   .sub-card / status-bar(+.active/.paused/.error) / badge / header / info / title /
+   meta(+.dot/.mode-incremental/.mode-digest) / stats(+span b/.error/.ignore) / actions → SubCard.vue；
+   .sub-card-posters / .sub-card-poster* → PosterStrip.vue；.sub-card-rules / .rule-chip* → RuleChipGroup.vue。
+   --hl-card-w-min 等 token 仍由本文件 tokens 段全局提供；.btn-icon 为共享原子留全局。 */
 
 /* ===== hotlist/builtins.css ===== */
-/* builtins.css —— 发现榜单卡 (Tab2) */
-.legacy-page-hotlist .builtins-grid {
-  display: grid;
-  grid-template-columns: 1fr;
-  gap: 14px;
-}
-/* 虚拟滚动容器 */
-.legacy-page-hotlist .builtins-grid-virtual {
-  display: block;
-  width: 100%;
-}
-.legacy-page-hotlist .builtins-grid-virtual > div {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(var(--hl-builtin-min), 1fr));
-  gap: 14px;
-}
-.legacy-page-hotlist .builtin-card {
-  background: var(--surface-1);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-sm);
-  padding: 16px;
-  min-height: 140px; /* 固定最小高度，与 CARD_HEIGHT 一致 */
-  display: flex;
-  flex-direction: column;
-  gap: 14px;
-  transition: all var(--motion-fast) var(--easing);
-}
-.legacy-page-hotlist .builtin-card:hover {
-  transform: translateY(-2px);
-  border-color: var(--border-strong);
-  box-shadow: var(--shadow-md);
-}
-.legacy-page-hotlist .builtin-card.subscribed {
-  border-color: color-mix(in srgb, var(--accent) 35%, transparent);
-  background:
-    linear-gradient(135deg, color-mix(in srgb, var(--accent) 4%, transparent), color-mix(in srgb, var(--accent-2) 2%, transparent)), var(--surface-1);
-}
-.legacy-page-hotlist .builtin-card-header {
-  display: flex;
-  align-items: flex-start;
-  gap: 10px;
-}
-.legacy-page-hotlist .builtin-icon {
-  width: 36px;
-  height: 36px;
-  border-radius: var(--radius-sm);
-  background: linear-gradient(135deg, color-mix(in srgb, var(--accent) 14%, transparent), color-mix(in srgb, var(--accent-2) 8%, transparent));
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  color: var(--accent);
-  flex-shrink: 0;
-}
-.legacy-page-hotlist .builtin-icon svg {
-  width: 18px;
-  height: 18px;
-}
-.legacy-page-hotlist .builtin-info {
-  min-width: 0;
-  flex: 1;
-}
-.legacy-page-hotlist .builtin-title {
-  font-size: 14px;
-  font-weight: 600;
-  color: var(--text);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.legacy-page-hotlist .builtin-key {
-  font-size: 11px;
-  color: var(--faint);
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  margin-top: 2px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.legacy-page-hotlist .builtin-badge {
-  padding: 2px 8px;
-  border-radius: var(--radius-pill);
-  font-size: 11px;
-  font-weight: 600;
-  line-height: 1.4;
-  flex-shrink: 0;
-}
-.legacy-page-hotlist .builtin-badge.available {
-  background: rgba(255, 255, 255, 0.04);
-  border: 1px solid var(--border);
-  color: var(--muted);
-}
-.legacy-page-hotlist .builtin-badge.subscribed {
-  background: color-mix(in srgb, var(--accent) 12%, transparent);
-  border: 1px solid color-mix(in srgb, var(--accent) 32%, transparent);
-  color: var(--accent);
-}
-.legacy-page-hotlist .builtin-actions {
-  display: flex;
-  gap: 8px;
-  align-items: center;
-}
+/* builtins.css —— 发现榜单卡 (Tab2) 私有样式已迁入 BuiltinsPage.vue scoped
+   （.builtins-grid* / .builtin-card* / .builtin-icon / .builtin-badge* / .builtin-actions
+   + ≥768px 的 .builtins-grid 覆盖）。--hl-builtin-min 等 token 仍由本文件全局层提供。 */
 
 /* ===== hotlist/defaults.css ===== */
-/* defaults.css —— 默认规则编辑器 (Tab3) · rail + workspace */
-.legacy-page-hotlist .defaults-workspace {
-  display: grid;
-  grid-template-columns: 1fr;
-  gap: 24px;
-  align-items: start;
-}
-.legacy-page-hotlist .defaults-rail {
-  position: static;
-  background: var(--surface-1);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  padding: 8px;
-  box-shadow: var(--shadow-sm);
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  max-height: none;
-  overflow-y: auto;
-}
-.legacy-page-hotlist .defaults-rail-item {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  height: 36px;
-  padding: 0 12px;
-  border-radius: var(--radius-sm);
-  color: var(--muted);
-  font-size: 13px;
-  cursor: pointer;
-  transition: all var(--motion-fast) var(--easing);
-  background: transparent;
-  border: none;
-  text-align: left;
-}
-.legacy-page-hotlist .defaults-rail-item:hover {
-  color: var(--text);
-  background: rgba(255, 255, 255, 0.04);
-}
-.legacy-page-hotlist .defaults-rail-item.active {
-  background: linear-gradient(135deg, color-mix(in srgb, var(--accent) 14%, transparent), color-mix(in srgb, var(--accent-2) 6%, transparent));
-  color: var(--accent);
-  font-weight: 600;
-  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 25%, transparent);
-}
-.legacy-page-hotlist .defaults-rail-item svg {
-  width: 14px;
-  height: 14px;
-  flex-shrink: 0;
-}
-.legacy-page-hotlist .defaults-main {
-  background: var(--surface-1);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  padding: 20px 22px;
-  box-shadow: var(--shadow-sm);
-  display: flex;
-  flex-direction: column;
-  gap: 18px;
-}
-.legacy-page-hotlist .defaults-header {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-.legacy-page-hotlist .defaults-header h2 {
-  font-size: 17px;
-  font-weight: 600;
-  color: var(--text);
-}
-.legacy-page-hotlist .defaults-header p {
-  font-size: 12px;
-  color: var(--muted);
-}
-.legacy-page-hotlist .defaults-header b {
-  color: var(--accent);
-  font-variant-numeric: tabular-nums;
-  margin: 0 2px;
-}
-.legacy-page-hotlist .defaults-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
-  gap: 14px;
-}
-.legacy-page-hotlist .defaults-impact {
-  margin-top: 4px;
-  font-size: 12.5px;
-  color: var(--muted);
-  padding: 8px 12px;
-  border-radius: var(--radius-sm);
-  background: color-mix(in srgb, var(--accent) 6%, transparent);
-  border: 1px dashed color-mix(in srgb, var(--accent) 25%, transparent);
-}
-.legacy-page-hotlist .defaults-impact b {
-  color: var(--accent);
-  font-weight: 700;
-  font-variant-numeric: tabular-nums;
-  margin: 0 2px;
-}
+/* defaults.css —— 默认规则编辑器私有样式已迁入 DefaultsPage.vue scoped
+   （.defaults-workspace / .defaults-rail 全家 / main / header / grid / impact + ≥1024px workspace、rail 覆盖）。 */
 
 /* ===== hotlist/drawer.css ===== */
-/* drawer.css —— 右侧抽屉 (520px) · 单订阅"最近条目" */
-.legacy-page-hotlist .hl-drawer {
-  position: fixed;
-  top: auto;
-  right: 0;
-  left: 0;
-  bottom: 0;
-  width: auto;
-  max-width: none;
-  height: 80vh;
-  background: var(--glass-bg-strong);
-  border-top: 1px solid var(--border-strong);
-  border-radius: 18px 18px 0 0;
-  box-shadow: var(--shadow-lg);
-  z-index: var(--z-drawer);
-  transform: translateY(100%);
-  transition: transform 260ms var(--easing);
-  display: flex;
-  flex-direction: column;
-}
-.legacy-page-hotlist .hl-drawer.open {
-  transform: translateY(0);
-}
-.legacy-page-hotlist .hl-drawer-header {
-  padding: 18px 22px;
-  border-bottom: 1px solid var(--border);
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 12px;
-  flex-shrink: 0;
-}
-.legacy-page-hotlist .hl-drawer-title {
-  font-size: 16px;
-  font-weight: 600;
-  color: var(--text);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  flex: 1;
-  min-width: 0;
-}
-.legacy-page-hotlist .hl-drawer-body {
-  flex: 1;
-  overflow-y: auto;
-  padding: 16px 18px;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-.legacy-page-hotlist .hl-drawer-meta {
-  font-size: 12px;
-  color: var(--faint);
-  margin: -4px 4px 6px;
-} /* —— Drawer 内条目项 —— */
-.legacy-page-hotlist .hl-item {
-  display: grid;
-  grid-template-columns: 56px 1fr auto;
-  gap: 12px;
-  align-items: center;
-  padding: 10px;
-  background: rgba(255, 255, 255, 0.03);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  transition: all var(--motion-fast) var(--easing);
-}
-.legacy-page-hotlist .hl-item:hover {
-  border-color: var(--border-strong);
-  background: rgba(255, 255, 255, 0.05);
-}
-:root[data-theme='light'] .legacy-page-hotlist .hl-item {
-  background: #fff;
-}
-.legacy-page-hotlist .hl-item-cover {
-  width: 56px;
-  height: 78px;
-  border-radius: var(--radius-sm);
-  background: linear-gradient(135deg, color-mix(in srgb, var(--accent) 10%, transparent), color-mix(in srgb, var(--accent-2) 6%, transparent));
-  object-fit: cover;
-  display: block;
-}
-.legacy-page-hotlist .hl-item-info {
-  min-width: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-.legacy-page-hotlist .hl-item-title {
-  font-size: 14px;
-  font-weight: 500;
-  color: var(--text);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.legacy-page-hotlist .hl-item-meta {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  font-size: 11.5px;
-  color: var(--muted);
-}
-.legacy-page-hotlist .hl-item-rating {
-  font-weight: 600;
-}
-.legacy-page-hotlist .hl-item-rating.high {
-  color: var(--hl-rating-high);
-}
-.legacy-page-hotlist .hl-item-rating.mid {
-  color: var(--hl-rating-mid);
-}
-.legacy-page-hotlist .hl-item-rating.low {
-  color: var(--hl-rating-low);
-}
-.legacy-page-hotlist .hl-item-link {
-  font-size: 12px;
-  color: var(--accent);
-  padding: 4px 8px;
-  border-radius: var(--radius-sm);
-}
-.legacy-page-hotlist .hl-item-link:hover {
-  background: color-mix(in srgb, var(--accent) 10%, transparent);
-}
-.legacy-page-hotlist .hl-drawer-empty {
-  padding: 56px 16px;
-  text-align: center;
-  color: var(--muted);
-  font-size: 13px;
-}
+/* drawer.css —— 右侧抽屉私有样式已迁入 ItemsDrawer.vue scoped（.hl-drawer* / .hl-item* +
+   responsive ≥768px 右侧抽屉布局）。玻璃态横切层（backdrop-filter / prefers-reduced-transparency）
+   仍由本文件 responsive 段全局提供（与 topbar / modal-overlay 耦合）。 */
 
 /* ===== hotlist/dock.css ===== */
-/* dock.css —— 默认规则页右下未保存浮岛 (Dirty Dock) */
-.legacy-page-hotlist .hl-dirty-dock {
-  position: fixed;
-  right: 12px;
-  bottom: 12px;
-  left: 12px;
-  max-width: none;
-  padding: 12px 14px;
-  background: var(--glass-bg-strong);
-  border: 1px solid var(--border-strong);
-  border-radius: var(--radius-lg);
-  box-shadow: var(--shadow-lg);
-  z-index: var(--z-dock);
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  transform: translateY(120%);
-  opacity: 0;
-  transition:
-    transform 240ms var(--easing),
-    opacity 200ms var(--easing);
-}
-.legacy-page-hotlist .hl-dirty-dock.is-visible {
-  transform: translateY(0);
-  opacity: 1;
-}
-.legacy-page-hotlist .hl-dirty-dock-info {
-  flex: 1;
-  min-width: 0;
-}
-.legacy-page-hotlist .hl-dirty-dock-title {
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--text);
-  line-height: 1.2;
-}
-.legacy-page-hotlist .hl-dirty-dock-title b {
-  color: var(--accent);
-  font-variant-numeric: tabular-nums;
-  margin-right: 2px;
-}
-.legacy-page-hotlist .hl-dirty-dock-sub {
-  font-size: 11px;
-  color: var(--muted);
-  margin-top: 2px;
-}
-.legacy-page-hotlist .hl-dirty-dock-actions {
-  display: flex;
-  gap: 6px;
-  flex-shrink: 0;
-}
-.legacy-page-hotlist .hl-dirty-dock .btn-sm svg {
-  width: 13px;
-  height: 13px;
-}
+/* dock.css —— 默认规则页右下未保存浮岛私有样式已迁入 DefaultsPage.vue scoped
+   （.hl-dirty-dock* + ≥768px 右下定位）。dock 的 backdrop-filter 玻璃态横切层
+   （≥768px 启用 / prefers-reduced-transparency 关闭）仍由本文件 responsive 段全局提供。 */
 
 /* ===== hotlist/responsive.css ===== */
 /* responsive.css —— mobile-first 渐进增强 (置于 @import 末位)
@@ -1680,13 +568,7 @@ body.scrolled .topbar {
  */ /* ============ 移动端紧凑 topbar (≤767px，避免 320 横滚) ============ */
 @media (max-width: 767px) {
   /* topbar 上的次要文字标签全部隐藏，仅保留品牌+图标 */
-  .legacy-page-hotlist .sync-pill {
-    padding: 6px 8px;
-    gap: 0;
-  }
-  .legacy-page-hotlist .sync-pill .sync-text {
-    display: none;
-  } /* 主操作按钮：仅留 + 图标，文字 sr-only 化以保留可读语义 */
+  /* 主操作按钮：仅留 + 图标，文字 sr-only 化以保留可读语义 */
   .legacy-page-hotlist #btnAddSub {
     padding: 0;
     width: 36px;
@@ -1712,25 +594,11 @@ body.scrolled .topbar {
     padding: 10px 18px;
     gap: 14px;
   }
-  .legacy-page-hotlist .cmd-bar {
-    display: flex;
-  }
-  .legacy-page-hotlist .icon-btn {
-    width: 40px;
-    height: 40px;
-  }
   .legacy-page-hotlist .theme-toggle {
     width: 40px;
     height: 40px;
   }
-  .legacy-page-hotlist .btn-icon {
-    width: 32px;
-    height: 32px;
-  }
-  .legacy-page-hotlist .btn-icon svg {
-    width: 14px;
-    height: 14px;
-  }
+  /* .btn-icon ≤767px 尺寸覆盖已迁入 SubCard.vue scoped */
   .legacy-page-hotlist .tab-seg-btn {
     height: 36px;
     padding: 0 18px;
@@ -1742,55 +610,15 @@ body.scrolled .topbar {
     min-height: 36px;
     font-size: 22px;
   }
-  .legacy-page-hotlist .sync-pill {
-    padding: 5px 10px;
-  }
-  .legacy-page-hotlist .hl-inner {
-    padding: 10px 18px 60px;
-  }
-  .legacy-page-hotlist .sub-grid {
-    grid-template-columns: repeat(auto-fill, minmax(var(--hl-card-w-min), 1fr));
-  }
-  .legacy-page-hotlist .builtins-grid {
-    grid-template-columns: repeat(auto-fill, minmax(var(--hl-builtin-min), 1fr));
-  }
-  .legacy-page-hotlist .filter-bar {
-    flex-wrap: wrap;
-    overflow-x: visible;
-    padding: 10px 12px;
-  }
-  .legacy-page-hotlist .form-row {
-    grid-template-columns: 1fr 1fr;
-  }
+  /* .hl-inner ≥768px padding 覆盖已迁入 HotlistChrome.vue scoped */
+  /* .sub-grid ≥768px auto-fill 网格已迁 MySubsPage.vue scoped */
+  /* .filter-bar ≥768px flex-wrap 已迁 MySubsPage.vue scoped */
+  /* .form-row ≥768px 双列已迁入 EditRulesModal.vue scoped */
   .legacy-page-hotlist .modal-overlay {
     padding: 20px;
   }
-  .legacy-page-hotlist .cmd-overlay {
-    padding-top: 96px;
-  }
-  .legacy-page-hotlist .hl-dirty-dock {
-    right: 24px;
-    bottom: 24px;
-    left: auto;
-    width: var(--hl-dock-w);
-    max-width: calc(100vw - 48px);
-  } /* drawer 切回右侧抽屉 */
-  .legacy-page-hotlist .hl-drawer {
-    top: 0;
-    right: 0;
-    left: auto;
-    bottom: auto;
-    height: 100vh;
-    width: var(--hl-drawer-w);
-    max-width: 92vw;
-    border-top: none;
-    border-left: 1px solid var(--border-strong);
-    border-radius: 0;
-    transform: translateX(100%);
-  }
-  .legacy-page-hotlist .hl-drawer.open {
-    transform: translateX(0);
-  } /* —— 玻璃态：桌面默认启用 backdrop-filter 与半透明 glass-bg —— */
+  /* dock ≥768 右下定位已迁 DefaultsPage.vue scoped；drawer ≥768 右侧抽屉布局已迁 ItemsDrawer.vue scoped */
+  /* —— 玻璃态：桌面默认启用 backdrop-filter 与半透明 glass-bg —— */
   .legacy-page-hotlist {
     --glass-bg: rgba(20, 20, 24, 0.75);
     --glass-bg-strong: rgba(16, 16, 18, 0.92);
@@ -1812,10 +640,6 @@ body.scrolled .topbar {
     backdrop-filter: blur(8px);
     -webkit-backdrop-filter: blur(8px);
   }
-  .legacy-page-hotlist .cmd-panel {
-    backdrop-filter: blur(20px);
-    -webkit-backdrop-filter: blur(20px);
-  }
   .legacy-page-hotlist .hl-drawer {
     backdrop-filter: blur(16px);
     -webkit-backdrop-filter: blur(16px);
@@ -1824,29 +648,11 @@ body.scrolled .topbar {
     backdrop-filter: blur(16px);
     -webkit-backdrop-filter: blur(16px);
   }
-} /* ============ ≥1024px · 桌面增强 ============ */
-@media (min-width: 1024px) {
-  .legacy-page-hotlist .hl-inner {
-    padding: 10px 24px 60px;
-  }
-  .legacy-page-hotlist .defaults-workspace {
-    grid-template-columns: 220px 1fr;
-  }
-  .legacy-page-hotlist .defaults-rail {
-    position: sticky;
-    top: 90px;
-    max-height: calc(100vh - 110px);
-  }
-} /* ============ ≥1280px · 大桌面增强 ============ */
-@media (min-width: 1280px) {
-  .legacy-page-hotlist .hl-inner {
-    padding: 10px 32px 60px;
-  }
-} /* ============ ≥1440px · 超大屏增强 ============ */
+} /* ============ ≥1024px / ≥1280px 桌面增强 ============ */
+/* .hl-inner padding 覆盖已迁 HotlistChrome.vue scoped；.defaults-workspace/.defaults-rail 已迁 DefaultsPage.vue scoped（原空壳 @media 已移除）。 */
+/* ============ ≥1440px · 超大屏增强 ============ */
 @media (min-width: 1440px) {
-  .legacy-page-hotlist .hl-inner {
-    padding: 12px 40px 60px;
-  }
+  /* .hl-inner ≥1440px padding 覆盖已迁入 HotlistChrome.vue scoped */
   .legacy-page-hotlist .topbar-inner {
     padding: 12px 24px;
   }
@@ -1865,7 +671,6 @@ body.scrolled .topbar {
   }
   .legacy-page-hotlist .topbar,
   .legacy-page-hotlist .modal-overlay,
-  .legacy-page-hotlist .cmd-panel,
   .legacy-page-hotlist .hl-drawer,
   .legacy-page-hotlist .hl-dirty-dock {
     backdrop-filter: none;
