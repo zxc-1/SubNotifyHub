@@ -19,7 +19,9 @@ withDefaults(
     class="btn"
     :class="[`btn-${variant}`, `btn-${size}`, { 'is-loading': loading, 'btn-full': fullWidth }]"
     :disabled="disabled || loading"
+    :aria-busy="loading ? 'true' : undefined"
   >
+    <span v-if="loading" class="btn-spinner" aria-hidden="true" />
     <slot />
   </button>
 </template>
@@ -63,6 +65,27 @@ withDefaults(
 }
 .btn:not(:disabled):active {
   transform: translateY(1px);
+}
+
+.btn-spinner {
+  width: 1em;
+  height: 1em;
+  border-radius: 50%;
+  border: 2px solid currentColor;
+  border-top-color: transparent;
+  opacity: 0.85;
+  animation: btn-spin 0.7s linear infinite;
+  flex: none;
+}
+@keyframes btn-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .btn-spinner {
+    animation-duration: 1.4s;
+  }
 }
 
 .btn-primary {

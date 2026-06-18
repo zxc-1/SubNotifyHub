@@ -322,7 +322,15 @@ async function onDelete(): Promise<void> {
             <div class="kw-tags" id="kwTags">
               <span v-for="k in form.keywords" :key="k" class="kw-tag">
                 #{{ k }}
-                <span class="kw-tag-x" :data-kw="k" @click="removeKeyword(k)">×</span>
+                <button
+                  type="button"
+                  class="kw-tag-x"
+                  :data-kw="k"
+                  :aria-label="`移除关键词 ${k}`"
+                  @click="removeKeyword(k)"
+                >
+                  ×
+                </button>
               </span>
             </div>
             <input
@@ -439,8 +447,22 @@ async function onDelete(): Promise<void> {
   font-size: 14px;
   line-height: 1;
   opacity: 0.7;
+  background: transparent;
+  border: none;
+  padding: 2px;
+  margin: -2px -2px -2px 0;
+  color: inherit;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 4px;
 }
 .kw-tag-x:hover {
+  opacity: 1;
+}
+.kw-tag-x:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
   opacity: 1;
 }
 .modal-footer-spread {

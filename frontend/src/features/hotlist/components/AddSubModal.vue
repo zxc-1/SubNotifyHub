@@ -13,9 +13,10 @@ interface Props {
   prefChatId: number
   defaultRules: AutoRules
   prefs: DeliveryPrefs
+  submitting?: boolean
 }
 
-const props = defineProps<Props>()
+const props = withDefaults(defineProps<Props>(), { submitting: false })
 const emit = defineEmits<{
   close: []
   submit: [input: AddSubscriptionInput]
@@ -37,7 +38,7 @@ const url = ref('')
 const useDefaults = ref(true)
 const policy = ref<'new_only' | 'paged'>('new_only')
 const urlError = ref('')
-const saving = ref(false)
+const chatIdError = ref('')
 
 function validateUrl(v: string): string {
   const t = v.trim()
@@ -57,6 +58,7 @@ watch(
     chatId.value = props.prefChatId ? String(props.prefChatId) : ''
     url.value = ''
     urlError.value = ''
+    chatIdError.value = ''
     useDefaults.value = true
     policy.value = props.prefs.sub_policy
   },
@@ -82,15 +84,20 @@ function onBackdrop(e: MouseEvent): void {
 }
 
 function onSubmit(): void {
+  if (props.submitting) return
+  urlError.value = ''
+  chatIdError.value = ''
   const trimmed = url.value.trim()
   const err = validateUrl(trimmed)
   if (err) {
     urlError.value = err
+    focusInvalid('addSubUrl')
     return
   }
   const cid = parseInt(chatId.value || '0', 10) || props.prefChatId
   if (!cid) {
-    urlError.value = '缺少 Chat ID, 请先配置 TG_CHAT_ID'
+    chatIdError.value = '缺少 Chat ID, 请先配置 TG_CHAT_ID'
+    focusInvalid('addSubChatId')
     return
   }
   const filters: SubscriptionFilters | undefined =
@@ -106,15 +113,16 @@ function onSubmit(): void {
     backfill_first: policy.value === 'paged',
     filters,
   }
-  saving.value = true
-  try {
-    emit('submit', input)
-  } finally {
-    saving.value = false
-  }
+  emit('submit', input)
 }
 
-const submitLabel = computed(() => (saving.value ? '添加中…' : '添加'))
+// 校验失败后把焦点移到首个出错字段（focus-management）
+function focusInvalid(id: string): void {
+  if (typeof document === 'undefined') return
+  requestAnimationFrame(() => document.getElementById(id)?.focus())
+}
+
+const submitLabel = computed(() => (props.submitting ? '添加中…' : '添加'))
 </script>
 
 <template>
@@ -137,16 +145,31 @@ const submitLabel = computed(() => (saving.value ? '添加中…' : '添加'))
           </div>
           <div class="modal-body">
             <div class="form-group" style="margin-bottom: 14px">
-              <label class="form-label" for="addSubChatId">目标 Chat ID</label>
+              <label class="form-label" for="addSubChatId">
+                目标 Chat ID <span class="form-required" aria-hidden="true">*</span>
+              </label>
               <input
                 type="text"
                 id="addSubChatId"
                 class="form-input"
+                :class="{ 'is-invalid': chatIdError }"
                 v-model="chatId"
                 inputmode="numeric"
                 autocomplete="off"
                 placeholder="例如 123456789"
+                aria-required="true"
+                aria-describedby="addSubChatIdError"
+                :aria-invalid="chatIdError ? 'true' : undefined"
               />
+              <div
+                class="form-error"
+                id="addSubChatIdError"
+                role="alert"
+                aria-live="polite"
+                :hidden="!chatIdError"
+              >
+                {{ chatIdError }}
+              </div>
             </div>
             <div class="form-group" style="margin-bottom: 14px">
               <label class="form-label" for="addSubUrl">
@@ -199,7 +222,15 @@ const submitLabel = computed(() => (saving.value ? '添加中…' : '添加'))
           </div>
           <div class="modal-footer">
             <button type="button" class="btn btn-secondary" @click="emit('close')">取消</button>
-            <button type="button" class="btn btn-primary" :disabled="saving" @click="onSubmit">
+            <button
+              type="button"
+              class="btn btn-primary"
+              :class="{ 'is-loading': submitting }"
+              :disabled="submitting"
+              :aria-busy="submitting ? 'true' : undefined"
+              @click="onSubmit"
+            >
+              <span v-if="submitting" class="btn-spinner" aria-hidden="true" />
               {{ submitLabel }}
             </button>
           </div>
@@ -251,5 +282,26 @@ const submitLabel = computed(() => (saving.value ? '添加中…' : '添加'))
   font-size: 10px;
   font-weight: 700;
   flex-shrink: 0;
+}
+/* —— 提交按钮加载指示（本按钮是裸 .btn，非 Button 组件） —— */
+.btn-spinner {
+  width: 1em;
+  height: 1em;
+  border-radius: 50%;
+  border: 2px solid currentColor;
+  border-top-color: transparent;
+  opacity: 0.85;
+  animation: add-sub-spin 0.7s linear infinite;
+  flex: none;
+}
+@keyframes add-sub-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .btn-spinner {
+    animation-duration: 1.4s;
+  }
 }
 </style>
