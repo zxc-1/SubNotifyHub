@@ -45,7 +45,7 @@ const RAPID_ICON = `<svg width="1em" height="1em" viewBox="0 0 24 24" fill="none
         </div>
       </section>
 
-      <details class="svc-section" open>
+      <details class="svc-section">
         <summary>秒传与回退</summary>
         <div class="svc-grid-2">
           <FieldInput

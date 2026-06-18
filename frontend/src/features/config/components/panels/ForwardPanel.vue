@@ -52,7 +52,7 @@ async function onTest(): Promise<void> {
         </div>
         <FieldInput id="forward_sub_cache_ttl" label="订阅缓存 TTL（秒）" type="number" :min="0" />
       </section>
-      <details class="svc-section" open>
+      <details class="svc-section">
         <summary>MediaHelp</summary>
         <FieldInput
           id="forward_mediahelp_base"

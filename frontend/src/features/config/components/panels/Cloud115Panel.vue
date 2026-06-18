@@ -369,7 +369,7 @@ void isPhantom // suppress unused
         </div>
       </section>
 
-      <details class="svc-section" open>
+      <details class="svc-section">
         <summary>去重</summary>
         <div class="svc-grid-2">
           <FieldSegment id="cloud115_dup_mode" label="去重模式" :options="DUP_MODE_OPTIONS" />
