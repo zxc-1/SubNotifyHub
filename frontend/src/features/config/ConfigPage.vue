@@ -374,3 +374,174 @@ onBeforeUnmount(() => {
     <DirtyDock @discard="onDiscardHero" />
   </div>
 </template>
+
+<style scoped>
+/* LIVE Hero（原 config.css hero 段迁入，去掉 .legacy-page-config 前缀）。
+   .hub-shell 容器与横切层(reduced-transparency / reduced-motion)保留在 config.css 全局层。 */
+.hub-hero {
+  margin: 0 16px 0;
+  padding: 18px 22px;
+  background: var(--glass-bg);
+  backdrop-filter: blur(20px) saturate(1.4);
+  -webkit-backdrop-filter: blur(20px) saturate(1.4);
+  border: 1px solid var(--border-strong);
+  border-radius: 16px;
+  box-shadow: var(--shadow-md);
+  position: relative;
+  overflow: hidden;
+}
+.hub-hero::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(400px 200px at 90% 0%, color-mix(in srgb, var(--accent) 10%, transparent), transparent 60%),
+    radial-gradient(300px 160px at 0% 100%, color-mix(in srgb, var(--accent-2) 8%, transparent), transparent 60%);
+  pointer-events: none;
+}
+.hub-hero-content {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+  flex-wrap: wrap;
+}
+.hub-hero-left {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+.live-indicator {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  background: rgba(239, 68, 68, 0.1);
+  border: 1px solid rgba(239, 68, 68, 0.32);
+  border-radius: var(--radius-pill);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.1em;
+  color: var(--state-error);
+}
+.live-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--state-error);
+  box-shadow: 0 0 8px rgba(239, 68, 68, 0.7);
+  animation: pulseDot 1.4s infinite;
+}
+.hub-hero-title {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.hub-hero-title h1 {
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  background: linear-gradient(135deg, var(--text-strong), var(--muted));
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+.hub-hero-title p {
+  font-size: 12px;
+  color: var(--muted);
+}
+.hub-metrics {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+.hub-metric {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 5px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.hub-metric b {
+  font-size: 18px;
+  font-weight: 700;
+  color: var(--text-strong);
+  letter-spacing: -0.01em;
+}
+.hub-metric.ok b {
+  color: var(--state-success);
+}
+.hub-metric.warn b {
+  color: var(--state-warning);
+}
+.hub-metric.err b {
+  color: var(--state-error);
+}
+.hub-metric.dirty b {
+  color: var(--accent);
+}
+.hub-metric-divider {
+  width: 1px;
+  height: 16px;
+  background: var(--border);
+}
+.hub-hero-right {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+.hub-saved-info {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  font-size: 12px;
+  color: var(--faint);
+}
+.hub-saved-info b {
+  color: var(--muted);
+  font-weight: 600;
+}
+@media (max-width: 720px) {
+  .hub-hero {
+    margin: 0 12px 0;
+    padding: 14px 16px;
+  }
+  .hub-hero-content {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .hub-hero-right {
+    justify-content: space-between;
+  }
+}
+@media (max-width: 480px) {
+  .hub-hero {
+    margin: 0 8px 0;
+    padding: 12px;
+  }
+}
+/* hub-shell rail+workspace 两栏布局容器私有样式（从 config.css 迁入）。--rail-w 全局变量继承不受 scoped 影响；ServiceRail 子组件 rail 样式各自 scoped。 */
+.hub-shell {
+  display: grid;
+  grid-template-columns: var(--rail-w) 1fr;
+  gap: 18px;
+  max-width: 1480px;
+  margin: 18px auto 0;
+  padding: 0 16px 96px;
+  align-items: start;
+}
+@media (max-width: 920px) {
+  .hub-shell {
+    grid-template-columns: 1fr;
+    gap: 12px;
+    padding: 0 12px 120px;
+  }
+}
+@media (max-width: 480px) {
+  .hub-shell {
+    padding: 0 8px 120px;
+  }
+}
+</style>

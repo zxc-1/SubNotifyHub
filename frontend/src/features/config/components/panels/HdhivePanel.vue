@@ -602,3 +602,143 @@ async function runCheckinOne(username: string): Promise<void> {
     </Teleport>
   </article>
 </template>
+
+<style scoped>
+/* HDHive 账号表（原 config.css workspace 段 hdhive 部分迁入，去 .legacy-page-config 前缀）。
+   .btn-mini 的 focus-visible 横切层保留在 config.css 全局层；账号卡片在 article 主体内（非 Teleport modal），变量继承正常。 */
+.btn-mini {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 28px;
+  padding: 0 10px;
+  font-size: 11px;
+  border-radius: 6px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface-2);
+  color: var(--text);
+  margin-right: 4px;
+  position: relative;
+  transition: all var(--motion-fast) var(--easing);
+}
+/* 命中区扩展到 ≥44px 高（避免在表格内压低密度） */
+.btn-mini::before {
+  content: '';
+  position: absolute;
+  inset: -8px 0;
+  border-radius: inherit;
+}
+.btn-mini:hover {
+  background: var(--surface-1);
+  border-color: var(--accent);
+}
+.btn-mini.btn-primary {
+  background: linear-gradient(135deg, var(--accent), var(--accent2));
+  color: #1a0e07;
+  border-color: transparent;
+}
+.btn-mini.btn-danger {
+  color: var(--state-error);
+  border-color: rgba(239, 68, 68, 0.32);
+}
+.btn-mini.btn-danger:hover {
+  background: rgba(239, 68, 68, 0.1);
+}
+/* HDHive 账号卡片网格 */
+.hdhive-acc-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: 12px;
+}
+.hdhive-empty {
+  grid-column: 1 / -1;
+  padding: 28px 16px;
+  text-align: center;
+  font-size: 13px;
+  color: var(--faint);
+  border: 1px dashed var(--border-strong);
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.02);
+}
+.hdhive-acc {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  transition: all var(--motion-fast) var(--easing);
+}
+.hdhive-acc:hover {
+  border-color: var(--border-strong);
+  transform: translateY(-1px);
+  box-shadow: var(--shadow-sm);
+}
+.hdhive-acc-head {
+  display: grid;
+  grid-template-columns: 36px 1fr auto;
+  align-items: center;
+  gap: 10px;
+}
+.hdhive-acc-avatar {
+  width: 36px;
+  height: 36px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 10px;
+  background: linear-gradient(135deg, var(--accent), var(--accent2));
+  color: #1a0e07;
+  font-weight: 700;
+  font-size: 15px;
+  letter-spacing: 0.02em;
+}
+.hdhive-acc-id {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.hdhive-acc-name {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-strong);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.hdhive-acc-subtitle {
+  font-size: 12px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.hdhive-acc-subtitle-empty {
+  color: var(--faint);
+  font-style: italic;
+}
+.hdhive-acc-meta {
+  min-height: 16px;
+  font-size: 12px;
+  color: var(--faint);
+}
+.hdhive-acc-meta-msg {
+  color: var(--state-error);
+}
+.hdhive-acc-meta-ts {
+  color: var(--muted);
+}
+.hdhive-acc-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+  margin: 0;
+}
+.hdhive-acc-actions .btn-mini {
+  margin-right: 0;
+}
+</style>

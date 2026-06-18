@@ -51,3 +51,32 @@ const value = computed({
     <span v-if="hint" class="form-hint">{{ hint }}</span>
   </div>
 </template>
+
+<style scoped>
+/* 分段选择项私有样式（从 config.css 迁入，去 .legacy-page-config 前缀）。
+   :focus-visible 仍在 config.css 全局共享 a11y 逗号组。 */
+.segment-item {
+  padding: 8px 14px;
+  border-radius: 7px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--muted);
+  cursor: pointer;
+  position: relative;
+  transition: all var(--motion-fast) var(--easing);
+} /* 命中区扩展到 44px 高 */
+.segment-item::before {
+  content: '';
+  position: absolute;
+  inset: -8px 0;
+  border-radius: inherit;
+}
+.segment-item:hover {
+  color: var(--text);
+}
+.segment-item.active {
+  background: var(--surface-1);
+  color: var(--text-strong);
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.25);
+}
+</style>

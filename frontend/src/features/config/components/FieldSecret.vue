@@ -88,3 +88,48 @@ async function onCopy(): Promise<void> {
     <span v-if="hint" class="form-hint">{{ hint }}</span>
   </div>
 </template>
+
+<style scoped>
+/* 密钥字段（显隐/复制按钮）私有样式（从 config.css 迁入，去 .legacy-page-config 前缀）。
+   .form-input 基样仍由 shared-base/config.css 全局提供，此处仅 .field-secret 内的定位覆盖。
+   button:focus-visible 仍在 config.css 全局共享 a11y 逗号组。 */
+.field-secret {
+  position: relative;
+}
+.field-secret .form-input {
+  padding-right: 76px;
+}
+.field-secret-actions {
+  position: absolute;
+  right: 6px;
+  top: 50%;
+  transform: translateY(-50%);
+  display: flex;
+  gap: 2px;
+}
+.field-secret-actions button {
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
+  color: var(--muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+  transition: all var(--motion-fast) var(--easing);
+} /* 命中区扩展到 44×44 */
+.field-secret-actions button::before {
+  content: '';
+  position: absolute;
+  inset: -8px;
+  border-radius: inherit;
+}
+.field-secret-actions button:hover {
+  background: var(--surface-1);
+  color: var(--text);
+}
+.field-secret-actions svg {
+  width: 14px;
+  height: 14px;
+}
+</style>
