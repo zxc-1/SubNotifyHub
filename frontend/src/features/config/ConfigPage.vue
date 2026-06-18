@@ -481,7 +481,7 @@ onBeforeUnmount(() => {
   color: var(--state-error);
 }
 .hub-metric.dirty b {
-  color: var(--accent);
+  color: var(--accent-text);
 }
 .hub-metric-divider {
   width: 1px;

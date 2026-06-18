@@ -464,7 +464,7 @@ onBeforeUnmount(() => {
   color: var(--text);
 }
 .filter-chip.has-value {
-  color: var(--accent);
+  color: var(--accent-text);
   border-color: color-mix(in srgb, var(--accent) 40%, transparent);
   background: color-mix(in srgb, var(--accent) 8%, transparent);
 }
@@ -528,7 +528,7 @@ onBeforeUnmount(() => {
 }
 .popover-item.active {
   background: color-mix(in srgb, var(--accent) 12%, transparent);
-  color: var(--accent);
+  color: var(--accent-text);
 }
 :root[data-theme='light'] .popover-item:hover {
   background: rgba(15, 23, 42, 0.05);

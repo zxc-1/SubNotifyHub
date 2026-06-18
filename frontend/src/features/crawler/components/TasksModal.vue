@@ -408,7 +408,7 @@ async function onDelete(): Promise<void> {
 .chip-check input:checked + span {
   background: color-mix(in srgb, var(--accent) 18%, transparent);
   border-color: var(--accent);
-  color: var(--accent);
+  color: var(--accent-text);
 }
 .kw-input-wrap {
   display: flex;

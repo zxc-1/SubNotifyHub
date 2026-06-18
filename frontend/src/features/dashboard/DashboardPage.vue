@@ -158,14 +158,14 @@ onBeforeUnmount(() => {
             <!-- Chart -->
             <div class="card card-chart">
               <div class="card-header">
-                <div class="card-title">
+                <h2 class="card-title">
                   <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
                     <path
                       d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z"
                     />
                   </svg>
                   入库趋势
-                </div>
+                </h2>
                 <div class="chart-tabs">
                   <button
                     type="button"
@@ -191,12 +191,12 @@ onBeforeUnmount(() => {
             <!-- Recent -->
             <div class="card card-recent" id="recentSection">
               <div class="card-header">
-                <div class="card-title">
+                <h2 class="card-title">
                   <svg fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
                     <path d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
                   </svg>
                   最近入库
-                </div>
+                </h2>
                 <RouterLink class="view-all" id="recentViewAllLink" to="/admin/dedup"
                   >查看全部 →</RouterLink
                 >
@@ -210,7 +210,7 @@ onBeforeUnmount(() => {
             <!-- 服务状态 -->
             <div class="card">
               <div class="card-title small card-title-row">
-                <span>服务状态</span>
+                <h2 class="card-title-text">服务状态</h2>
                 <button
                   id="btnRefreshServices"
                   class="icon-btn"
@@ -255,7 +255,7 @@ onBeforeUnmount(() => {
 
             <!-- Emby库饼状图 -->
             <div class="card">
-              <div class="card-title small">本周入库分布</div>
+              <h2 class="card-title small">本周入库分布</h2>
               <LibraryDonut :data="breakdown" />
             </div>
           </div>
@@ -315,9 +315,15 @@ onBeforeUnmount(() => {
 .card-title-row {
   gap: 10px;
 }
+/* 服务状态卡标题：h2 语义，但视觉随 .card-title.small 容器（font 由父继承，去除 UA h2 默认尺寸） */
+.card-title-text {
+  font: inherit;
+  color: inherit;
+  margin: 0;
+}
 .view-all {
   font-size: 14px;
-  color: var(--accent);
+  color: var(--accent-text);
 }
 .view-all:hover {
   text-decoration: underline;
@@ -479,7 +485,7 @@ onBeforeUnmount(() => {
   margin-bottom: 10px;
   border-radius: 6px;
   background: linear-gradient(135deg, var(--accent), var(--accent2));
-  color: #fff;
+  color: var(--text-on-accent);
   font-size: 12px;
   font-weight: 700;
 }
@@ -558,9 +564,9 @@ onBeforeUnmount(() => {
   color: var(--text);
 }
 .chart-tab.active {
-  color: var(--text);
-  background: var(--tile-bg);
-  border-color: var(--tile-border);
+  color: var(--text-strong);
+  background: var(--surface-2);
+  border-color: var(--border-strong);
 }
 .hero-overlay {
   position: fixed;

@@ -293,7 +293,7 @@ onMounted(() => {
     <div class="chart-card insight-trend">
       <div class="chart-head chart-head-row">
         <div class="chart-head-text">
-          <h3>来源贡献趋势</h3>
+          <h2>来源贡献趋势</h2>
           <p class="chart-sub" id="stackSub">{{ stackSub }}</p>
         </div>
         <div class="range-switch range-switch-sm" id="sourceView" aria-label="视图切换">
@@ -358,7 +358,7 @@ onMounted(() => {
     <div class="chart-card insight-aside">
       <div class="aside-section">
         <div class="aside-head">
-          <h4>任务健康</h4>
+          <h3>任务健康</h3>
         </div>
         <div class="health-summary" id="healthSummary">
           <div class="health-mini-donut">
@@ -406,7 +406,7 @@ onMounted(() => {
 
       <div class="aside-section">
         <div class="aside-head">
-          <h4>数据库板块库存</h4>
+          <h3>数据库板块库存</h3>
           <div class="range-switch range-switch-sm" id="dbSourceSwitch" aria-label="来源切换">
             <button
               v-for="opt in DB_SOURCE_OPTIONS"
@@ -494,7 +494,7 @@ onMounted(() => {
   font-size: 11px;
   font-weight: 700;
   letter-spacing: 0.6px;
-  color: #22c55e;
+  color: var(--state-success);
   flex-shrink: 0;
 }
 .live-dot {
@@ -568,10 +568,10 @@ onMounted(() => {
   font-size: 13px;
 }
 .sim-item.ok b {
-  color: #22c55e;
+  color: var(--state-success);
 }
 .sim-item.err b {
-  color: #ef4444;
+  color: var(--state-error);
 }
 .sim-item.warn b {
   color: var(--faint);
@@ -605,7 +605,7 @@ onMounted(() => {
   font-weight: 700;
   letter-spacing: 0.6px;
   text-transform: uppercase;
-  color: var(--accent);
+  color: var(--accent-text);
   flex-shrink: 0;
 }
 .nr-target {
@@ -749,7 +749,7 @@ onMounted(() => {
   gap: 8px;
   flex-wrap: wrap;
 }
-.aside-head h4 {
+.aside-head h3 {
   font-size: 13px;
   font-weight: 600;
   color: var(--text);
@@ -817,13 +817,13 @@ onMounted(() => {
   font-variant-numeric: tabular-nums;
 }
 .hc-item.ok b {
-  color: #22c55e;
+  color: var(--state-success);
 }
 .hc-item.warn b {
-  color: #f59e0b;
+  color: var(--state-warning);
 }
 .hc-item.err b {
-  color: #ef4444;
+  color: var(--state-error);
 }
 .hc-item.idle b {
   color: var(--faint);
@@ -1022,7 +1022,7 @@ onMounted(() => {
 .chart-head {
   margin-bottom: 16px;
 }
-.chart-head h3 {
+.chart-head h2 {
   font-size: 15px;
   font-weight: 600;
   color: var(--text);

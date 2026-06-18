@@ -264,7 +264,7 @@ const stats = computed(() => {
   margin: 0 2px;
 }
 .sub-card-meta .mode-incremental {
-  color: var(--accent);
+  color: var(--accent-text);
 }
 .sub-card-meta .mode-digest {
   color: var(--hl-digest);
@@ -316,7 +316,7 @@ const stats = computed(() => {
   height: 18px;
 }
 .btn-icon:hover {
-  color: var(--accent);
+  color: var(--accent-text);
   background: color-mix(in srgb, var(--accent) 10%, transparent);
   border-color: color-mix(in srgb, var(--accent) 32%, transparent);
 }

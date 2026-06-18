@@ -402,11 +402,11 @@ onBeforeUnmount(() => {
 .mh-mod-c {
   font-size: 11px;
   font-weight: 600;
-  color: var(--faint);
+  color: var(--muted);
   font-variant-numeric: tabular-nums;
 }
 .mh-mod.on .mh-mod-c {
-  color: var(--accent);
+  color: var(--accent-text);
 }
 .mh-acts {
   display: flex;
@@ -493,7 +493,7 @@ onBeforeUnmount(() => {
   height: 40px;
   width: 38px;
   background: linear-gradient(135deg, var(--accent), var(--accent2));
-  color: #fff;
+  color: var(--text-on-accent);
   border-top-right-radius: var(--radius-sm);
   border-bottom-right-radius: var(--radius-sm);
   box-shadow: 0 4px 12px var(--accent-glow);

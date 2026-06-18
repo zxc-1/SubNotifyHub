@@ -186,7 +186,7 @@ async function onSave(): Promise<void> {
 .form-divider {
   font-size: 11px;
   font-weight: 700;
-  color: var(--accent);
+  color: var(--accent-text);
   text-transform: uppercase;
   letter-spacing: 1.5px;
   margin: 22px 0 14px;

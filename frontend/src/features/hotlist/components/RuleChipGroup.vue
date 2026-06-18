@@ -54,7 +54,7 @@ const tags = computed(() => summarizeRules(props.rules))
   border-radius: var(--radius-pill);
   background: color-mix(in srgb, var(--accent) 8%, transparent);
   border: 1px solid color-mix(in srgb, var(--accent) 28%, transparent);
-  color: var(--accent);
+  color: var(--accent-text);
   font-size: 11px;
   line-height: 1.5;
 }

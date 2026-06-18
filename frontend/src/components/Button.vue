@@ -67,7 +67,7 @@ withDefaults(
 
 .btn-primary {
   background: linear-gradient(135deg, var(--accent), var(--accent-2));
-  color: #fff;
+  color: var(--text-on-accent);
   border: 1px solid transparent;
   box-shadow: 0 6px 18px var(--accent-glow);
 }

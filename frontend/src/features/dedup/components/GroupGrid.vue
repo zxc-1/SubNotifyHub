@@ -349,7 +349,7 @@ function next(): void {
   font-variant-numeric: tabular-nums;
 }
 .dedup-group-meta .release {
-  color: var(--accent);
+  color: var(--accent-text);
   font-weight: 600;
 }
 .dedup-group-grid.density-compact {

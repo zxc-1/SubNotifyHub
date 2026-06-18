@@ -315,7 +315,7 @@ body.header-compact .page-meta-row {
 }.legacy-page-crawler .btn-danger-ghost {
   background: transparent;
   border: 1px solid rgba(239, 68, 68, 0.3);
-  color: #ef4444;
+  color: var(--state-error);
 }
 .legacy-page-crawler .btn-danger-ghost:hover {
   background: rgba(239, 68, 68, 0.1);
@@ -435,7 +435,7 @@ body.header-compact .page-meta-row {
 }
 .legacy-page-crawler .filter-chip.has-value {
   border-color: var(--accent);
-  color: var(--accent);
+  color: var(--accent-text);
 }
 .legacy-page-crawler .filter-chip.open {
   z-index: var(--z-popover);
@@ -480,7 +480,7 @@ body.header-compact .page-meta-row {
 }
 .legacy-page-crawler .popover-item.active {
   background: color-mix(in srgb, var(--accent) 18%, transparent);
-  color: var(--accent);
+  color: var(--accent-text);
 } /* ============ Pager ============ */
 .legacy-page-crawler .pager {
   margin-top: 28px;

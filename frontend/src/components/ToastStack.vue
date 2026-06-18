@@ -73,7 +73,7 @@ function onAction(t: ToastItem): void {
 }
 .toast-action {
   font-size: var(--fs-sm);
-  color: var(--accent);
+  color: var(--accent-text);
   font-weight: 500;
 }
 .toast-close {

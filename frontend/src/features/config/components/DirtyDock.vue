@@ -149,7 +149,7 @@ function onSaveClick(): void {
   white-space: nowrap;
 }
 .dirty-dock-count b {
-  color: var(--accent);
+  color: var(--accent-text);
   font-weight: 700;
   font-size: 16px;
   margin-right: 4px;

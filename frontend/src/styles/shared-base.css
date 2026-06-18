@@ -72,6 +72,13 @@
   --shadow-sm: 0 4px 12px rgba(15, 23, 42, 0.06);
   --shadow-md: 0 10px 28px rgba(15, 23, 42, 0.1);
   --shadow-lg: 0 18px 50px rgba(15, 23, 42, 0.14);
+  /* 亮色下语义色加深：暗色版（#22c55e/#ef4444/#f59e0b/#3b82f6）作正文配近白底
+   * 对比仅 2.3~3.7，不过 AA 4.5。下列暗一档色在 #fff/#f1f4f8 上均 ≥4.5，
+   * 同时作小圆点/边框仍清晰可见。dark 主题保持原值（上方基线）。 */
+  --state-success: #15803d;
+  --state-warning: #b45309;
+  --state-error: #c81e1e;
+  --state-info: #1d4ed8;
 }
 
 /* ============ Base Styles ============ */
@@ -305,7 +312,7 @@
 .legacy-page-dedup .btn-primary,
 .legacy-page-crawler .btn-primary {
   background: linear-gradient(135deg, var(--accent), var(--accent2));
-  color: #fff;
+  color: var(--text-on-accent);
   box-shadow: 0 4px 12px var(--accent-glow);
 }
 .legacy-page .btn-primary:hover,
@@ -473,7 +480,7 @@
 .legacy-page-config .chip.accent,
 .legacy-page-dedup .chip.accent,
 .legacy-page-crawler .chip.accent {
-  color: var(--accent);
+  color: var(--accent-text);
   border-color: color-mix(in srgb, var(--accent) 30%, transparent);
   background: color-mix(in srgb, var(--accent) 8%, transparent);
 }
@@ -570,7 +577,7 @@
 .legacy-page-config .tab-seg-btn[aria-selected='true'] svg,
 .legacy-page-dedup .tab-seg-btn[aria-selected='true'] svg,
 .legacy-page-crawler .tab-seg-btn[aria-selected='true'] svg {
-  color: var(--accent);
+  color: var(--accent-text);
 }
 
 /* ============ Forms (基础) ============ */

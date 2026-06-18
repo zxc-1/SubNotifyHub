@@ -48,7 +48,7 @@ defineProps<Props>()
   flex: 0 0 auto;
   border-radius: 6px;
   background: linear-gradient(135deg, var(--accent), var(--accent2));
-  color: #fff;
+  color: var(--text-on-accent);
   font-size: 12px;
   font-weight: 700;
 }

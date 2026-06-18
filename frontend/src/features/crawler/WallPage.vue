@@ -222,6 +222,7 @@ onBeforeUnmount(() => {
               v-model="queryModel"
               id="searchInput"
               type="text"
+              aria-label="搜索海报（标题或 TID）"
               placeholder="搜索标题 / TID..."
               autocomplete="off"
               spellcheck="false"
@@ -518,13 +519,13 @@ onBeforeUnmount(() => {
   font-size: 14px;
 }
 .meta-chip.success b {
-  color: #22c55e;
+  color: var(--state-success);
 }
 .meta-chip.warn b {
-  color: #f59e0b;
+  color: var(--state-warning);
 }
 .meta-chip.danger b {
-  color: #ef4444;
+  color: var(--state-error);
 }
 .meta-chip.muted b {
   color: var(--faint);
@@ -658,7 +659,7 @@ onBeforeUnmount(() => {
 .pager-btn.active {
   background: linear-gradient(135deg, var(--accent), var(--accent2));
   border-color: transparent;
-  color: #fff;
+  color: var(--text-on-accent);
   font-weight: 600;
 }
 .pager-ellipsis {

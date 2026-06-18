@@ -216,7 +216,7 @@ body.modal-open {
 .legacy-page-dashboard .card-title svg {
   width: 16px;
   height: 16px;
-  color: var(--accent);
+  color: var(--accent-text);
   flex: 0 0 auto;
 }
 .legacy-page-dashboard .empty-state {
@@ -269,13 +269,12 @@ body.modal-open {
   width: 28px;
   height: 28px;
   border-radius: 10px;
-  border: 1px solid var(--tile-border);
-  background: var(--tile-bg);
+  border: 1px solid var(--border);
+  background: var(--surface-2);
   color: var(--muted);
-  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.02);
 }
 .legacy-page-dashboard .icon-btn:hover {
-  background: var(--tile-hover);
+  background: var(--surface-3);
   color: var(--text);
 }
 .legacy-page-dashboard .icon-btn:disabled {

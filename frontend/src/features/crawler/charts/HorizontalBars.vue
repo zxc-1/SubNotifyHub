@@ -58,7 +58,7 @@ function widthPct(v: number): number {
   font-size: 12px;
 }
 .row.top1 .name {
-  color: var(--accent);
+  color: var(--accent-text);
   font-weight: 600;
 }
 .row.dim {

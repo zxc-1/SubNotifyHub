@@ -438,7 +438,7 @@ body.scrolled .topbar {
   color: var(--text);
 }
 .legacy-page-dedup .filter-chip.has-value .chip-btn {
-  color: var(--accent);
+  color: var(--accent-text);
   border-color: color-mix(in srgb, var(--accent) 40%, transparent);
   background: color-mix(in srgb, var(--accent) 8%, transparent);
 }
@@ -484,7 +484,7 @@ body.scrolled .topbar {
 }
 .legacy-page-dedup .popover-item.active {
   background: color-mix(in srgb, var(--accent) 12%, transparent);
-  color: var(--accent);
+  color: var(--accent-text);
 }
 :root[data-theme='light'] .legacy-page-dedup .popover-item:hover {
   background: rgba(15, 23, 42, 0.05);

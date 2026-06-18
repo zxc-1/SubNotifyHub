@@ -154,7 +154,7 @@ onMounted(() => {
       <div class="form-field" style="margin-top: 14px">
         <label class="form-label">
           评分差阈值
-          <span style="color: var(--accent); font-weight: 600" id="mc-th-text">
+          <span style="color: var(--accent-text); font-weight: 600" id="mc-th-text">
             {{ thresholdTenths.toFixed(1) }}
           </span>
           / 10
