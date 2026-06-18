@@ -533,7 +533,7 @@ async function onBulk(op: 'enable' | 'disable' | 'run' | 'delete'): Promise<void
   font-variant-numeric: tabular-nums;
 }
 .tasks-count-pill.ok b {
-  color: #22c55e;
+  color: var(--state-success);
 }
 .tasks-count-pill.muted b {
   color: var(--faint);
@@ -603,7 +603,7 @@ async function onBulk(op: 'enable' | 'disable' | 'run' | 'delete'): Promise<void
   color: var(--muted);
 }
 .bulk-count b {
-  color: var(--accent);
+  color: var(--accent-text);
   font-size: 14px;
   font-weight: 700;
   font-variant-numeric: tabular-nums;
@@ -711,10 +711,10 @@ async function onBulk(op: 'enable' | 'disable' | 'run' | 'delete'): Promise<void
   background: var(--faint);
 }
 .row-status-text.on {
-  color: #22c55e;
+  color: var(--state-success);
 }
 .row-status-text.err {
-  color: #ef4444;
+  color: var(--state-error);
 }
 .row-status-text.idle {
   color: var(--faint);
@@ -809,13 +809,13 @@ async function onBulk(op: 'enable' | 'disable' | 'run' | 'delete'): Promise<void
   font-size: 13px;
 }
 .col-health.good {
-  color: #22c55e;
+  color: var(--state-success);
 }
 .col-health.warn {
-  color: #f59e0b;
+  color: var(--state-warning);
 }
 .col-health.bad {
-  color: #ef4444;
+  color: var(--state-error);
 }
 .col-health.idle {
   color: var(--faint);
@@ -877,7 +877,7 @@ async function onBulk(op: 'enable' | 'disable' | 'run' | 'delete'): Promise<void
   border-color: var(--border);
 }
 .row-action.run:hover {
-  color: var(--accent);
+  color: var(--accent-text);
   border-color: color-mix(in srgb, var(--accent) 40%, transparent);
 }
 .row-action.delete:hover {

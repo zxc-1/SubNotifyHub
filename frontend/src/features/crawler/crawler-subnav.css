@@ -80,4 +80,10 @@
   .legacy-page-crawler .crawler-subnav {
     padding: 6px 10px;
   }
+  /* 移动端触控目标 ≥44px（WCAG 2.5.5 / HIG）：桌面 ~32px 偏小易误触 */
+  .legacy-page-crawler .crawler-subnav-btn {
+    display: inline-flex;
+    align-items: center;
+    min-height: 44px;
+  }
 }

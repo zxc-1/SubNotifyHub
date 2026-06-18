@@ -364,7 +364,7 @@ watch(virtualBuiltinsContainerRef, bindBuiltinsResizeObserver, { flush: 'post' }
   display: flex;
   align-items: center;
   justify-content: center;
-  color: var(--accent);
+  color: var(--accent-text);
   flex-shrink: 0;
 }
 .builtin-icon svg {
@@ -408,7 +408,7 @@ watch(virtualBuiltinsContainerRef, bindBuiltinsResizeObserver, { flush: 'post' }
 .builtin-badge.subscribed {
   background: color-mix(in srgb, var(--accent) 12%, transparent);
   border: 1px solid color-mix(in srgb, var(--accent) 32%, transparent);
-  color: var(--accent);
+  color: var(--accent-text);
 }
 .builtin-actions {
   display: flex;

@@ -286,7 +286,7 @@ body.scrolled .topbar {
 }
 .legacy-page-config .btn-primary {
   background: linear-gradient(135deg, var(--accent), var(--accent2));
-  color: #1a0e07;
+  color: var(--text-on-accent);
   box-shadow: 0 4px 14px color-mix(in srgb, var(--accent) 32%, transparent);
 }
 .legacy-page-config .btn-primary:hover {
@@ -391,7 +391,7 @@ body.scrolled .topbar {
   box-shadow: 0 0 6px rgba(239, 68, 68, 0.6);
 }
 .legacy-page-config .status-pill.loading {
-  color: var(--accent);
+  color: var(--accent-text);
 }
 .legacy-page-config .status-pill.loading::before {
   background: var(--accent);

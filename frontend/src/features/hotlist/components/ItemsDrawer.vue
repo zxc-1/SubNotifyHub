@@ -245,7 +245,7 @@ onBeforeUnmount(() => {
 }
 .hl-item-link {
   font-size: 12px;
-  color: var(--accent);
+  color: var(--accent-text);
   padding: 4px 8px;
   border-radius: var(--radius-sm);
 }

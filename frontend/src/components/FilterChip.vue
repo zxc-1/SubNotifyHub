@@ -216,7 +216,7 @@ function onListKeydown(e: KeyboardEvent): void {
   background: var(--surface-2);
 }
 .popover-item.active {
-  color: var(--accent);
+  color: var(--accent-text);
 }
 
 /* 稳健淡入：CSS animation 自行运行/收尾，不依赖 Vue <Transition> 的帧切换；

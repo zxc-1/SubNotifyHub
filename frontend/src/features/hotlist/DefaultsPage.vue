@@ -579,7 +579,7 @@ onBeforeUnmount(() => {
 }
 .defaults-rail-item.active {
   background: linear-gradient(135deg, color-mix(in srgb, var(--accent) 14%, transparent), color-mix(in srgb, var(--accent-2) 6%, transparent));
-  color: var(--accent);
+  color: var(--accent-text);
   font-weight: 600;
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 25%, transparent);
 }
@@ -613,7 +613,7 @@ onBeforeUnmount(() => {
   color: var(--muted);
 }
 .defaults-header b {
-  color: var(--accent);
+  color: var(--accent-text);
   font-variant-numeric: tabular-nums;
   margin: 0 2px;
 }
@@ -632,7 +632,7 @@ onBeforeUnmount(() => {
   border: 1px dashed color-mix(in srgb, var(--accent) 25%, transparent);
 }
 .defaults-impact b {
-  color: var(--accent);
+  color: var(--accent-text);
   font-weight: 700;
   font-variant-numeric: tabular-nums;
   margin: 0 2px;
@@ -673,7 +673,7 @@ onBeforeUnmount(() => {
   line-height: 1.2;
 }
 .hl-dirty-dock-title b {
-  color: var(--accent);
+  color: var(--accent-text);
   font-variant-numeric: tabular-nums;
   margin-right: 2px;
 }

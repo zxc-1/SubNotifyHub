@@ -381,7 +381,7 @@ body.mobile-nav-open .topbar,
 }
 
 .brand-greeting .time {
-  color: var(--accent);
+  color: var(--accent-text);
   font-weight: 600;
   font-variant-numeric: tabular-nums;
 }
@@ -490,7 +490,7 @@ body.mobile-nav-open .topbar,
   justify-content: center;
   width: 16px;
   height: 16px;
-  color: var(--accent);
+  color: var(--accent-text);
   flex: 0 0 auto;
 }
 
@@ -529,7 +529,7 @@ body.mobile-nav-open .topbar,
 }
 
 .sync-pill.is-loading {
-  color: var(--accent);
+  color: var(--accent-text);
   border-color: var(--accent-ring);
 }
 .sync-pill.is-warn {
@@ -626,7 +626,7 @@ body.mobile-nav-open .topbar,
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  color: #fff;
+  color: var(--text-on-accent);
   font-size: 11px;
   font-weight: 700;
   letter-spacing: 0;
@@ -739,7 +739,7 @@ body.mobile-nav-open .topbar,
 .mobile-nav-open .hamburger-btn {
   background: var(--accent-soft);
   border-color: var(--accent-ring);
-  color: var(--accent);
+  color: var(--accent-text);
 }
 
 /* ============ Skip link（键盘可达性） ============ */
@@ -750,7 +750,7 @@ body.mobile-nav-open .topbar,
   z-index: var(--z-modal);
   padding: var(--space-2) var(--space-3);
   background: var(--accent);
-  color: #fff;
+  color: var(--text-on-accent);
   font-size: var(--fs-base);
   font-weight: 600;
   border-radius: var(--radius-sm);
@@ -802,14 +802,9 @@ body.mobile-nav-open .topbar,
 }
 
 .nav a.active {
-  color: #fff;
+  color: var(--text-on-accent);
   background: linear-gradient(135deg, var(--accent), var(--accent-2));
   box-shadow: var(--shadow-accent);
-}
-
-/* light 模式下 active 文字保持白色（保证对比度） */
-[data-theme='light'] .nav a.active {
-  color: #fff;
 }
 
 /* ============ 触屏 / coarse pointer 反馈 ============ */
@@ -1398,7 +1393,7 @@ body.mobile-nav-open .topbar,
   background: rgba(239, 68, 68, 0.1);
   border: 1px solid rgba(239, 68, 68, 0.3);
   border-radius: 8px;
-  color: #ef4444;
+  color: var(--state-error);
   cursor: pointer;
   transition: all 0.2s;
 }

@@ -28,6 +28,7 @@ const active = computed<TabKey>(() => {
           class="crawler-subnav-btn"
           :class="{ active: active === t.key }"
           :data-tab="t.key"
+          :aria-current="active === t.key ? 'page' : undefined"
           @click="navigate"
         >
           {{ t.label }}
