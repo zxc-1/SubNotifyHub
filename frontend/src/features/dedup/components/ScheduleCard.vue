@@ -205,3 +205,28 @@ onMounted(() => {
     </CardShell>
   </div>
 </template>
+
+<style scoped>
+/* 定时任务卡私有样式（原 dedup.css settings 段 .sc-* 迁入，去 .legacy-page-dedup 前缀）。
+   .chip / .btn* / .form-check / .muted 为共享原子，留全局。CronInput 自带 scoped。 */
+.sc-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.sc-status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+}
+.sc-status .muted {
+  color: var(--muted);
+}
+.sc-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 18px;
+}
+</style>

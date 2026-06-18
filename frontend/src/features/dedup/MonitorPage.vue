@@ -89,3 +89,18 @@ onMounted(() => {
     <ProgressDock />
   </div>
 </template>
+
+<style scoped>
+/* 监控页双栏布局（原 dedup.css monitor 段 .monitor-grid 迁入，去 .legacy-page-dedup 前缀）。 */
+.monitor-grid {
+  display: grid;
+  grid-template-columns: 360px 1fr;
+  gap: 18px;
+  align-items: start;
+}
+@media (max-width: 1024px) {
+  .monitor-grid {
+    grid-template-columns: 1fr;
+  }
+}
+</style>

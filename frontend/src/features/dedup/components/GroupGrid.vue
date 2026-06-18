@@ -243,3 +243,142 @@ function next(): void {
     </button>
   </div>
 </template>
+
+<style scoped>
+/* 重复组卡片网格私有样式（原 dedup.css duplicates 段 .dedup-group-* 全家 + compact density 迁入，去 .legacy-page-dedup 前缀）。
+   .chip / .empty-state 为共享原子，.dedup-pager / .pager-info 由 DataTable 共享组件复用故留全局。 */
+.dedup-group-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(var(--dedup-thumb-w), 1fr));
+  gap: 16px;
+}
+.dedup-group-grid-virtual {
+  display: block;
+}
+.dedup-group-grid-scroll {
+  width: 100%;
+}
+.dedup-group-grid-window {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(var(--dedup-thumb-w), 1fr));
+  gap: 16px;
+}
+.dedup-group-card {
+  background: var(--surface-1);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  overflow: hidden;
+  cursor: pointer;
+  position: relative;
+  transition: all var(--motion-fast) var(--easing);
+  display: flex;
+  flex-direction: column;
+}
+.dedup-group-card:hover {
+  border-color: color-mix(in srgb, var(--accent) 40%, transparent);
+  transform: translateY(-2px);
+  box-shadow: 0 14px 30px rgba(0, 0, 0, 0.3);
+}
+.dedup-group-card.recommended {
+  box-shadow: inset 0 2px 0 0 var(--accent);
+}
+.dedup-group-poster {
+  position: relative;
+  aspect-ratio: 2 / 3;
+  background:
+    linear-gradient(135deg, color-mix(in srgb, var(--accent) 8%, transparent), color-mix(in srgb, var(--accent-2) 4%, transparent)), var(--surface-2);
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.dedup-group-poster img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.dedup-group-poster .placeholder {
+  font-size: 36px;
+  font-weight: 700;
+  color: var(--faint);
+  letter-spacing: -1px;
+  opacity: 0.55;
+}
+.dedup-group-badge {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  padding: 3px 8px;
+  background: rgba(0, 0, 0, 0.62);
+  color: #fff;
+  border-radius: var(--radius-pill);
+  font-size: 11px;
+  font-weight: 600;
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+}
+.dedup-group-tag-strip {
+  position: absolute;
+  left: 8px;
+  bottom: 8px;
+  display: flex;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+.dedup-group-info {
+  padding: 10px 12px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.dedup-group-title {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dedup-group-meta {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 12px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.dedup-group-meta .release {
+  color: var(--accent);
+  font-weight: 600;
+}
+.dedup-group-grid.density-compact {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.dedup-group-grid-virtual.density-compact {
+  display: block;
+}
+.dedup-group-grid.density-compact .dedup-group-grid-window {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.dedup-group-grid.density-compact .dedup-group-card {
+  flex-direction: row;
+  align-items: center;
+  padding: 8px 12px;
+}
+.dedup-group-grid.density-compact .dedup-group-poster {
+  width: 48px;
+  height: 64px;
+  flex: none;
+  border-radius: 6px;
+  aspect-ratio: auto;
+}
+.dedup-group-grid.density-compact .dedup-group-info {
+  flex: 1;
+  padding: 0 0 0 12px;
+}
+</style>

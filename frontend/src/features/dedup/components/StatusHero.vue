@@ -112,3 +112,86 @@ function setRange(v: '24h' | '7d' | '30d'): void {
     </div>
   </div>
 </template>
+
+<style scoped>
+/* 监控状态条私有样式（原 dedup.css monitor 段 .monitor-status-hero / .msh-* 迁入，去 .legacy-page-dedup 前缀）。
+   @keyframes livePulse 留全局 dedup.css（hero 段顶部），.msh-live[data-running] .live-dot 引用。 */
+.monitor-status-hero {
+  background: var(--surface-1);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  padding: 18px 22px;
+  margin-bottom: 18px;
+  box-shadow: var(--shadow-sm);
+}
+.monitor-status-hero .msh-row-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 16px;
+  margin-bottom: 14px;
+  flex-wrap: wrap;
+}
+.monitor-status-hero .msh-left {
+  display: flex;
+  align-items: center;
+  gap: 22px;
+  flex-wrap: wrap;
+}
+.msh-live {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 12px;
+  background: rgba(100, 116, 139, 0.12);
+  border: 1px solid rgba(100, 116, 139, 0.3);
+  border-radius: var(--radius-pill);
+  color: var(--state-idle, #64748b);
+  font-size: 12.5px;
+  font-weight: 600;
+  letter-spacing: 0.4px;
+}
+.msh-live .live-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--state-idle, #64748b);
+}
+.msh-live[data-running='true'] {
+  color: var(--state-success);
+  background: rgba(34, 197, 94, 0.12);
+  border-color: rgba(34, 197, 94, 0.32);
+}
+.msh-live[data-running='true'] .live-dot {
+  background: var(--state-success);
+  box-shadow: 0 0 8px rgba(34, 197, 94, 0.6);
+  animation: livePulse 1.6s ease-in-out infinite;
+}
+.msh-stats {
+  display: flex;
+  gap: 22px;
+}
+.msh-stat .label {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--faint);
+  letter-spacing: 0.5px;
+  text-transform: uppercase;
+}
+.msh-stat .value {
+  font-size: 18px;
+  font-weight: 600;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+  margin-top: 2px;
+}
+.msh-right {
+  flex-shrink: 0;
+}
+.msh-stripe {
+  position: relative;
+  width: 100%;
+  min-height: 56px;
+}
+</style>

@@ -103,3 +103,43 @@ watch(debouncedPathFilter, applyPathFilter)
     </div>
   </div>
 </template>
+
+<style scoped>
+/* 重复组筛选条私有样式（原 dedup.css duplicates 段 .dedup-filter-* 迁入，去 .legacy-page-dedup 前缀）。
+   .form-input 为共享原子、FilterChip 自带样式，留全局。 */
+.dedup-filter-bar {
+  position: sticky;
+  top: 88px;
+  z-index: var(--z-filter-bar);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 14px;
+  background: var(--surface-1);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-sm);
+  margin-bottom: 18px;
+}
+.dedup-filter-spacer {
+  flex: 1;
+}
+.dedup-filter-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+.dedup-filter-meta b {
+  color: var(--text);
+  font-weight: 600;
+}
+.dedup-filter-search {
+  width: min(260px, 100%);
+  min-height: 32px;
+  padding: 6px 10px;
+  font-size: 13px;
+}
+</style>

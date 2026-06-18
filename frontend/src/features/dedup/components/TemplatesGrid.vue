@@ -126,3 +126,68 @@ onMounted(() => {
     </CardShell>
   </div>
 </template>
+
+<style scoped>
+/* 规则模板网格私有样式（原 dedup.css settings 段 .templates-grid / .template-card* 迁入，去 .legacy-page-dedup 前缀）。
+   .chip / .btn* / .empty-state 为共享原子，留全局。 */
+.templates-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 12px;
+}
+.template-card {
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: 12px 14px;
+  background: var(--surface-2);
+  transition: all var(--motion-fast) var(--easing);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 132px;
+}
+.template-card:hover {
+  border-color: var(--border-strong);
+  transform: translateY(-1px);
+  box-shadow: var(--shadow-sm);
+}
+.template-card.is-active {
+  border-color: color-mix(in srgb, var(--accent) 50%, transparent);
+  box-shadow:
+    inset 0 2px 0 0 var(--accent),
+    var(--shadow-sm);
+}
+.template-card .tc-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+.template-card .tc-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.template-card .tc-name {
+  font-weight: 600;
+  color: var(--text);
+  font-size: 13.5px;
+}
+.template-card .tc-desc {
+  flex: 1;
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 1.5;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.template-card .tc-actions {
+  display: flex;
+  gap: 6px;
+  justify-content: flex-end;
+  margin-top: auto;
+}
+</style>
