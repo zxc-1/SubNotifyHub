@@ -1003,7 +1003,7 @@ onMounted(() => {
   color: var(--text);
 }
 .range-btn.active {
-  color: #fff;
+  color: var(--text-on-accent);
   background: transparent;
   box-shadow: none;
 } /* 兜底：若 JS 没初始化（首屏闪烁前），退回原来的 active 渐变背景 */

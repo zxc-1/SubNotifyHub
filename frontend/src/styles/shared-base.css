@@ -75,7 +75,7 @@
   /* 亮色下语义色加深：暗色版（#22c55e/#ef4444/#f59e0b/#3b82f6）作正文配近白底
    * 对比仅 2.3~3.7，不过 AA 4.5。下列暗一档色在 #fff/#f1f4f8 上均 ≥4.5，
    * 同时作小圆点/边框仍清晰可见。dark 主题保持原值（上方基线）。 */
-  --state-success: #15803d;
+  --state-success: #116534;
   --state-warning: #b45309;
   --state-error: #c81e1e;
   --state-info: #1d4ed8;
