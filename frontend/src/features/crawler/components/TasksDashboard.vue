@@ -439,3 +439,633 @@ onMounted(() => {
     </div>
   </div>
 </template>
+
+<style scoped>
+/* Mission Control Hero LIVE 状态条私有样式（原 crawler.css tasks-hero 段迁入，去 .legacy-page-crawler 前缀）。
+   全部 class 仅 TasksDashboard 消费；.live-indicator / .live-dot 为 crawler 私有 override
+   （8px / scale 脉冲，区别于 shell.css 全局 6px / box-shadow 脉冲）——本块 scoped 特异性胜出。
+   @keyframes livePulse / rhythmNow 随用随迁（Vue scoped 同块改名 keyframe 与 animation 引用，
+   本地 livePulse 不污染 shell.css 全局同名 keyframe）。
+   :root[data-theme='light'] 祖先选择器保留（scoped 把 data-v 加在末段元素上，命中正常）。
+   留全局：.poster-quick 等横切层不涉及；玻璃态 backdrop-filter 由 .hero-status 自带（非横切层共享）。 */
+/* ========== Hero LIVE 状态条 ========== */
+.hero-status {
+  position: relative;
+  margin-bottom: 18px;
+  padding: 16px 22px;
+  background:
+    linear-gradient(135deg, color-mix(in srgb, var(--accent) 5%, transparent), color-mix(in srgb, var(--accent-2) 3%, transparent)), var(--glass-bg);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+}
+.hero-status-bg {
+  position: absolute;
+  inset: 0;
+  background:
+    radial-gradient(800px 240px at 0% 50%, color-mix(in srgb, var(--accent) 10%, transparent), transparent 60%),
+    radial-gradient(600px 200px at 100% 50%, color-mix(in srgb, var(--accent-2) 6%, transparent), transparent 55%);
+  pointer-events: none;
+}
+.hero-status-content {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(280px, auto) minmax(0, 1fr);
+  gap: 24px;
+  align-items: center;
+}
+.hero-status-left {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  min-width: 0;
+}
+/* LIVE 标 */
+.live-indicator {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px 4px 8px;
+  background: rgba(34, 197, 94, 0.14);
+  border: 1px solid rgba(34, 197, 94, 0.4);
+  border-radius: var(--radius-pill);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.6px;
+  color: #22c55e;
+  flex-shrink: 0;
+}
+.live-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #22c55e;
+  box-shadow: 0 0 6px rgba(34, 197, 94, 0.7);
+  animation: livePulse 2s ease-in-out infinite;
+}
+@keyframes livePulse {
+  0%,
+  100% {
+    transform: scale(1);
+    opacity: 1;
+  }
+  50% {
+    transform: scale(1.25);
+    opacity: 0.6;
+  }
+}
+/* 状态标题 + 内联指标 */
+.status-block {
+  min-width: 0;
+}
+.status-title {
+  font-size: 22px;
+  font-weight: 700;
+  letter-spacing: -0.3px;
+  line-height: 1.15;
+  background: linear-gradient(135deg, #fff 0%, #d6d6da 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+}
+:root[data-theme='light'] .status-title {
+  background: linear-gradient(135deg, #0f172a 0%, #1e293b 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+}
+.status-title.danger {
+  background: linear-gradient(135deg, #f87171 0%, #ef4444 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+}
+.status-title.warn {
+  background: linear-gradient(135deg, #fbbf24 0%, #f59e0b 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+}
+.status-inline-metrics {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 4px;
+  font-size: 12px;
+  color: var(--muted);
+  flex-wrap: wrap;
+}
+.sim-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+.sim-item b {
+  color: var(--text);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  font-size: 13px;
+}
+.sim-item.ok b {
+  color: #22c55e;
+}
+.sim-item.err b {
+  color: #ef4444;
+}
+.sim-item.warn b {
+  color: var(--faint);
+}
+.sim-divider {
+  width: 3px;
+  height: 3px;
+  border-radius: 50%;
+  background: var(--faint);
+  opacity: 0.5;
+}
+/* 右半：当前抓取 + 节奏轴 */
+.hero-status-right {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+.now-running {
+  display: grid;
+  grid-template-columns: auto 1fr auto auto;
+  align-items: center;
+  gap: 10px 12px;
+  padding: 10px 14px;
+  background: color-mix(in srgb, var(--accent) 6%, transparent);
+  border: 1px solid color-mix(in srgb, var(--accent) 22%, transparent);
+  border-radius: var(--radius-md);
+}
+.nr-label {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.6px;
+  text-transform: uppercase;
+  color: var(--accent);
+  flex-shrink: 0;
+}
+.nr-target {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+  font-family: 'SF Mono', ui-monospace, Menlo, monospace;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+.nr-progress-text {
+  font-size: 11px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  flex-shrink: 0;
+}
+.nr-progress-track {
+  width: 120px;
+  height: 4px;
+  background: rgba(255, 255, 255, 0.08);
+  border-radius: 2px;
+  overflow: hidden;
+  position: relative;
+  flex-shrink: 0;
+}
+:root[data-theme='light'] .nr-progress-track {
+  background: rgba(15, 23, 42, 0.08);
+}
+.nr-progress-fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  border-radius: 2px;
+  background: linear-gradient(90deg, var(--accent), var(--accent2));
+  box-shadow: 0 0 8px color-mix(in srgb, var(--accent) 40%, transparent);
+  transition: width 800ms cubic-bezier(0.4, 0, 0.2, 1);
+}
+/* 节奏轴 */
+.rhythm-axis {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.rhythm-label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.rhythm-text {
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.6px;
+  text-transform: uppercase;
+  color: var(--faint);
+}
+.rhythm-bars {
+  display: flex;
+  align-items: flex-end;
+  height: 26px;
+  gap: 2px;
+}
+.rhythm-bar {
+  flex: 1;
+  min-height: 2px;
+  background: rgba(255, 255, 255, 0.1);
+  border-radius: 1.5px;
+  transition:
+    opacity var(--motion-fast) var(--easing),
+    background var(--motion-fast) var(--easing);
+}
+:root[data-theme='light'] .rhythm-bar {
+  background: rgba(15, 23, 42, 0.1);
+}
+.rhythm-bar.active {
+  background: linear-gradient(180deg, var(--accent), var(--accent2));
+  opacity: 0.85;
+}
+.rhythm-bar.now {
+  background: linear-gradient(180deg, var(--accent), var(--accent2));
+  box-shadow: 0 0 6px color-mix(in srgb, var(--accent) 60%, transparent);
+  animation: rhythmNow 1.4s ease-in-out infinite;
+}
+@keyframes rhythmNow {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.55;
+  }
+}
+.rhythm-bar.future {
+  opacity: 0.3;
+}
+/* 窄屏：hero 内容堆叠 */
+@media (max-width: 880px) {
+  .hero-status-content {
+    grid-template-columns: 1fr;
+    gap: 14px;
+  }
+  .now-running {
+    grid-template-columns: auto 1fr;
+    grid-template-rows: auto auto;
+  }
+  .nr-progress-text {
+    grid-column: 1;
+  }
+  .nr-progress-track {
+    width: 100%;
+    grid-column: 2;
+  }
+}
+/* ========== 2. Insights row（原 crawler.css tasks-insights 段迁入，去 .legacy-page-crawler 前缀）==========
+   insights-row / insight-trend|aside / aside-* / health-* / hc-item / db-stock-mini / dsm-* 全部仅 TasksDashboard 消费；
+   .insight-trend|.insight-aside 的 .chart-card 容器骨架仍由 crawler.css charts 段全局提供（多组件共享）。 */
+.insights-row {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr);
+  gap: 14px;
+  margin-bottom: 18px;
+}
+.insight-trend {
+  padding: 18px 20px;
+}
+.insight-aside {
+  padding: 16px 18px;
+  display: flex;
+  flex-direction: column;
+}
+.aside-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.aside-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.aside-head h4 {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+}
+.aside-divider {
+  height: 1px;
+  background: var(--border);
+  margin: 14px 0;
+}
+/* 任务健康 mini donut + counts */
+.health-summary {
+  display: grid;
+  grid-template-columns: 78px 1fr;
+  gap: 14px;
+  align-items: center;
+}
+.health-mini-donut {
+  width: 78px;
+  height: 78px;
+  position: relative;
+}
+.health-mini-donut svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+  transform: rotate(-90deg);
+}
+.health-mini-center {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  line-height: 1;
+}
+.health-mini-center .num {
+  font-size: 20px;
+  font-weight: 700;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+.health-mini-center .lbl {
+  font-size: 9px;
+  color: var(--faint);
+  margin-top: 2px;
+  text-transform: uppercase;
+  letter-spacing: 0.4px;
+}
+.health-counts {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px 14px;
+}
+.hc-item {
+  display: flex;
+  align-items: baseline;
+  gap: 5px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.hc-item b {
+  font-size: 14px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.hc-item.ok b {
+  color: #22c55e;
+}
+.hc-item.warn b {
+  color: #f59e0b;
+}
+.hc-item.err b {
+  color: #ef4444;
+}
+.hc-item.idle b {
+  color: var(--faint);
+}
+/* 数据库板块库存 mini bars（不再用 donut） */
+.db-stock-mini {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  max-height: 260px;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+.db-stock-mini::-webkit-scrollbar {
+  width: 4px;
+}
+.db-stock-mini::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.08);
+  border-radius: 2px;
+}
+.dsm-row {
+  display: grid;
+  grid-template-columns: minmax(60px, auto) minmax(0, 1fr) 56px;
+  align-items: center;
+  gap: 10px;
+  font-size: 11.5px;
+}
+.dsm-name {
+  color: var(--text);
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.dsm-track {
+  height: 6px;
+  background: rgba(255, 255, 255, 0.05);
+  border-radius: 3px;
+  overflow: hidden;
+  position: relative;
+}
+:root[data-theme='light'] .dsm-track {
+  background: rgba(15, 23, 42, 0.06);
+}
+.dsm-fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  border-radius: 3px;
+  background: linear-gradient(90deg, var(--accent), var(--accent2));
+  transition: width 360ms var(--easing);
+}
+.dsm-val {
+  text-align: right;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+.dsm-val small {
+  color: var(--faint);
+  font-size: 10px;
+  font-weight: 500;
+  margin-left: 2px;
+}
+/* 窄屏：insight row 单列 */
+@media (max-width: 1100px) {
+  .insights-row {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* charts.css —— TasksDashboard 独占图表私有样式（从 crawler.css 迁入）
+   .chart-head-row|text / .section-bars / .sb-*（横向条形排行）。
+   跨组件共享的 .range-switch* / .chart-card|head|sub|legend 保留全局。 */
+.chart-head-row {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.chart-head-text {
+  min-width: 0;
+}
+
+/* ============ Section Bars (横向条形排行) ============ */
+.section-bars {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  padding: 4px 0 2px;
+}
+.sb-row {
+  display: grid;
+  grid-template-columns: 88px 1fr 44px 36px;
+  align-items: center;
+  gap: 12px;
+  font-size: 12px;
+  transition: transform var(--motion-fast) var(--easing);
+}
+.sb-row:hover {
+  transform: translateX(2px);
+}
+.sb-name {
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-weight: 500;
+}
+.sb-bar {
+  height: 14px;
+  background: rgba(255, 255, 255, 0.05);
+  border-radius: 7px;
+  position: relative;
+  overflow: hidden;
+}
+.sb-fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  border-radius: 7px;
+  background: linear-gradient(90deg, var(--accent), var(--accent2));
+  transition: width 360ms var(--easing);
+  box-shadow: 0 0 12px color-mix(in srgb, var(--accent) 30%, transparent);
+}
+.sb-row.dim .sb-fill {
+  background: rgba(255, 255, 255, 0.18);
+  box-shadow: none;
+}
+.sb-row.top1 .sb-fill {
+  background: linear-gradient(90deg, var(--accent), var(--accent-2));
+}
+.sb-val {
+  text-align: right;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+.sb-pct {
+  text-align: right;
+  color: var(--faint);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+/* range-switch 时间范围切换 + chart-card/legend 图表容器私有样式（从 crawler.css charts 段迁入）。
+   :root[data-theme=light] .range-switch 变体 scoped 后 data-v 落在 .range-switch 上、:root 祖先保留。
+   .chart-card 的 prefers-reduced-transparency backdrop 关闭仍由 crawler.css line-72 全局横切组提供。 */
+.range-switch {
+  position: relative;
+  display: inline-flex;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+  padding: 3px;
+  gap: 2px;
+}
+:root[data-theme='light'] .range-switch {
+  background: rgba(15, 23, 42, 0.04);
+} /* —— 滑动高亮条：JS 计算 left/width，CSS 负责渐变 + 过渡 */
+.range-btn {
+  position: relative;
+  z-index: 1;
+  padding: 8px 14px;
+  min-height: 32px;
+  font-size: 12px;
+  color: var(--muted);
+  border-radius: var(--radius-pill);
+  background: transparent;
+  box-shadow: none;
+  transition: color var(--motion-fast) var(--easing);
+}
+.range-btn::after {
+  content: '';
+  position: absolute;
+  inset: -6px;
+}
+.range-btn:hover {
+  color: var(--text);
+}
+.range-btn.active {
+  color: #fff;
+  background: transparent;
+  box-shadow: none;
+} /* 兜底：若 JS 没初始化（首屏闪烁前），退回原来的 active 渐变背景 */
+.range-switch:not([data-enhanced]) .range-btn.active {
+  background: linear-gradient(135deg, var(--accent), var(--accent2));
+  box-shadow: 0 2px 8px var(--accent-glow);
+}
+
+.chart-card {
+  background: var(--glass-bg);
+  backdrop-filter: blur(12px);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  padding: 18px 20px;
+}
+.chart-head {
+  margin-bottom: 16px;
+}
+.chart-head h3 {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text);
+  margin-bottom: 4px;
+}
+.chart-sub {
+  font-size: 12px;
+  color: var(--muted);
+}
+.chart-legend {
+  display: flex;
+  gap: 18px;
+  margin-top: 14px;
+  flex-wrap: wrap;
+  justify-content: center;
+}
+.chart-legend .lg-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--muted);
+} /* legend dot 默认实色 */
+.chart-legend .dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+} /* legend pattern：与 stack-seg 的非颜色冗余对齐 */
+.chart-legend .lg-item[data-key='t66y'] .dot {
+  background:
+    repeating-linear-gradient(135deg, rgba(0, 0, 0, 0.25) 0 1.5px, transparent 1.5px 3px), var(--accent-2) !important;
+}
+.chart-legend .lg-item[data-key='x1080x'] .dot {
+  background:
+    radial-gradient(rgba(255, 255, 255, 0.45) 0.6px, transparent 0.9px) 0 0/2.5px 2.5px,
+    #a855f7 !important;
+}
+
+.range-switch-sm {
+  padding: 2px;
+}
+.range-switch-sm .range-btn {
+  padding: 4px 10px;
+  font-size: 11px;
+}
+</style>

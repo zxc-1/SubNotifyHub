@@ -374,3 +374,80 @@ async function onDelete(): Promise<void> {
     </div>
   </div>
 </template>
+
+<style scoped>
+/* 任务编辑弹层私有样式（从 crawler.css forms/modals 段迁入，去 .legacy-page-crawler 前缀）。
+   .chip-group/.chip-check 来源&分区多选 + .kw-* 关键词标签 + .modal-footer 对齐变体。
+   .modal/.modal-header|body|footer 容器与 .radio-* / .form-* 原子仍由 crawler.css 全局提供（多组件共享）。 */
+.chip-group {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.chip-check {
+  cursor: pointer;
+  user-select: none;
+}
+.chip-check input {
+  display: none;
+}
+.chip-check span {
+  display: inline-block;
+  padding: 7px 14px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+  font-size: 13px;
+  color: var(--muted);
+  transition: all var(--motion-fast) var(--easing);
+}
+.chip-check:hover span {
+  border-color: rgba(255, 255, 255, 0.2);
+  color: var(--text);
+}
+.chip-check input:checked + span {
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.kw-input-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.kw-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.kw-tags:empty {
+  display: none;
+}
+.kw-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  background: color-mix(in srgb, var(--accent-2) 12%, transparent);
+  border: 1px solid color-mix(in srgb, var(--accent-2) 30%, transparent);
+  border-radius: var(--radius-pill);
+  font-size: 12px;
+  color: #f5c542;
+}
+.kw-tag-x {
+  cursor: pointer;
+  font-size: 14px;
+  line-height: 1;
+  opacity: 0.7;
+}
+.kw-tag-x:hover {
+  opacity: 1;
+}
+.modal-footer-spread {
+  justify-content: space-between;
+}
+.modal-footer-right {
+  display: flex;
+  gap: 10px;
+}
+</style>

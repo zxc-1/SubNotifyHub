@@ -501,3 +501,182 @@ onBeforeUnmount(() => {
     </div>
   </div>
 </template>
+
+<style scoped>
+/* poster 详情弹层私有样式（从 crawler.css modals 段迁入，去 .legacy-page-crawler 前缀）。
+   .modal-overlay/.modal/.modal-close|header|body|footer 容器与 @keyframes modalIn 仍由 crawler.css 全局提供（多 modal 共享）。 */
+/* page-header meta-row 统计 chips 私有样式（从 crawler.css base 段迁入）。 */
+.meta-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.meta-chip b {
+  color: var(--text);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  font-size: 14px;
+}
+.meta-chip.success b {
+  color: #22c55e;
+}
+.meta-chip.warn b {
+  color: #f59e0b;
+}
+.meta-chip.danger b {
+  color: #ef4444;
+}
+.meta-chip.muted b {
+  color: var(--faint);
+}
+.meta-divider {
+  width: 3px;
+  height: 3px;
+  border-radius: 50%;
+  background: var(--faint);
+  opacity: 0.6;
+}
+.modal-poster {
+  max-width: 960px;
+}
+.poster-modal-body {
+  display: grid;
+  grid-template-columns: 360px 1fr;
+  min-height: 480px;
+}
+.poster-modal-img {
+  background: #000;
+  overflow: hidden;
+}
+.poster-modal-img img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.poster-modal-info {
+  padding: 28px 28px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  overflow-y: auto;
+  position: relative;
+}
+.poster-modal-meta {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.poster-modal-title {
+  font-size: 22px;
+  font-weight: 600;
+  line-height: 1.35;
+  color: var(--text);
+}
+.poster-modal-desc {
+  font-size: 14px;
+  color: var(--muted);
+  line-height: 1.7;
+}
+.poster-modal-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.poster-modal-info-row {
+  display: flex;
+  justify-content: space-between;
+  padding: 8px 0;
+  border-top: 1px solid var(--border);
+  font-size: 13px;
+}
+.meta-k {
+  color: var(--muted);
+}
+.meta-v {
+  color: var(--text);
+  font-family: 'SF Mono', ui-monospace, monospace;
+  font-variant-numeric: tabular-nums;
+}
+.poster-modal-actions {
+  margin-top: auto;
+  padding-top: 16px;
+  padding-bottom: 4px;
+  display: flex;
+  gap: 10px;
+  position: sticky;
+  bottom: 0;
+  background: linear-gradient(to top, var(--glass-bg-strong) 70%, transparent);
+}
+.poster-modal-actions .btn {
+  flex: 1;
+}
+@media (max-width: 720px) {
+  .poster-modal-body {
+    grid-template-columns: 1fr;
+  }
+  .poster-modal-img {
+    aspect-ratio: 3/4;
+  }
+}
+/* filter-bar-compact 紧凑过滤条 + pager-btn 分页按钮私有样式（从 crawler.css forms/responsive 段迁入）。
+   .filter-search 输入框 / .pager|.pager-info 容器基样仍由 crawler.css 全局提供（多组件共享），
+   本块内 .filter-bar-compact .filter-search responsive 覆盖经 scoped data-v 提特异性胜出。 */
+.filter-bar-compact {
+  position: relative;
+  z-index: var(--z-filter-bar);
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  margin-bottom: 22px;
+  flex-wrap: wrap;
+}
+.pager-btn {
+  position: relative;
+  min-width: 36px;
+  height: 36px;
+  padding: 0 10px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  color: var(--text);
+  font-size: 13px;
+  transition: all var(--motion-fast) var(--easing);
+}
+.pager-btn::after {
+  content: '';
+  position: absolute;
+  inset: -6px;
+}
+.pager-btn:hover:not(:disabled):not(.active) {
+  background: rgba(255, 255, 255, 0.08);
+  border-color: var(--border-strong);
+}
+.pager-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+.pager-btn.active {
+  background: linear-gradient(135deg, var(--accent), var(--accent2));
+  border-color: transparent;
+  color: #fff;
+  font-weight: 600;
+}
+.pager-ellipsis {
+  color: var(--muted);
+  padding: 0 4px;
+}
+@media (min-width: 768px) and (max-width: 1024px) {
+  .filter-bar-compact {
+    flex-wrap: wrap;
+  }
+  .filter-bar-compact .filter-search {
+    flex-basis: 100%;
+    min-width: 0;
+  }
+}
+@media (max-width: 768px) {
+  .filter-bar-compact {
+    gap: 8px;
+  }
+}
+</style>
