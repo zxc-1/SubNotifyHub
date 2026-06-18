@@ -687,6 +687,16 @@ body.scrolled .topbar {
 .legacy-page-config .svc-grid-3 > .form-group + .form-group {
   margin-top: 0;
 }
+/* 网格单元格内：复选框作为「控件」与并排输入框对齐时，
+   .form-check 默认高度（~26px + padding 6px）比 38px 输入框矮，
+   导致同排基线错位。撑到 38px 并垂直居中即可与右格输入框齐平。
+   仅命中 .form-group 直接子级的 .form-check（单控件），
+   不影响 .form-check-group 内的竖排多选项。 */
+.legacy-page-config .svc-grid-2 > .form-group > .form-check,
+.legacy-page-config .svc-grid-3 > .form-group > .form-check {
+  min-height: 38px;
+  padding: 0;
+}
 @media (max-width: 720px) {
   .legacy-page-config .svc-grid-2,
   .legacy-page-config .svc-grid-3 {
