@@ -94,7 +94,7 @@ onBeforeUnmount(() => {
         <section id="page-rapid" class="dedup-tab-panel" role="tabpanel">
           <div class="rapid-header">
             <h2 class="rapid-title">秒传任务</h2>
-            <router-link to="/admin/config" class="btn btn-ghost btn-sm">
+            <router-link to="/admin/config" class="btn btn-secondary btn-sm">
               <Icon name="settings" :size="14" />
               去配置
             </router-link>

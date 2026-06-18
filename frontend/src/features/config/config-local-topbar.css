@@ -2,7 +2,7 @@
    说明：页内 LocalTopbar 已移除，hub-hero 成为合并后的唯一顶部浮岛。此处保留：
    1. `.config-local-btn` 图标+文字按钮（重载 / 导入 / 导出，已迁入 hub-hero-right）
    2. `.hub-hero-tools` 工具组布局
-   3. `.hub-hero` 对齐首页内容宽度（1400 居中）、顶距 24px 的覆盖 */
+   （.hub-hero 自身定位[max-width/margin/居中/顶距]由 ConfigPage.vue scoped 统一管理） */
 
 .legacy-page-config .config-local-btn {
   display: inline-flex;
@@ -49,12 +49,6 @@
   background: rgba(15, 23, 42, 0.08);
 }
 
-/* hub-hero 作为合并后的顶部浮岛：对齐首页内容宽度（1400 居中），顶距 24px */
-.legacy-page-config .hub-hero {
-  max-width: 1400px;
-  margin: 24px auto 0;
-}
-
 /* hero 右侧工具组（重载 / 导入 / 导出） */
 .legacy-page-config .hub-hero-tools {
   display: flex;
@@ -63,9 +57,6 @@
 }
 
 @media (max-width: 720px) {
-  .legacy-page-config .hub-hero {
-    margin: 16px 12px 0;
-  }
   .legacy-page-config .config-local-btn span {
     display: none;
   }
