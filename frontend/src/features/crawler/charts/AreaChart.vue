@@ -2,11 +2,21 @@
 // features/crawler/charts/AreaChart.vue —— 堆叠面积图（每来源 / 每日）
 // 使用 Chart.js line + fill:'origin'
 
-import { Chart, registerables, type ChartConfiguration } from 'chart.js'
-import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import {
+  Chart,
+  LineController,
+  LineElement,
+  PointElement,
+  Filler,
+  LinearScale,
+  CategoryScale,
+  Tooltip,
+  type ChartConfiguration,
+} from 'chart.js'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import type { DashDailyPoint, DashRange } from '../api'
 
-Chart.register(...registerables)
+Chart.register(LineController, LineElement, PointElement, Filler, LinearScale, CategoryScale, Tooltip)
 
 interface Props {
   daily: DashDailyPoint[]
@@ -22,6 +32,18 @@ const SERIES: Array<{ key: string; color: string; label: string }> = [
 
 const canvasRef = ref<HTMLCanvasElement | null>(null)
 let chart: Chart | null = null
+
+const hasData = computed(() =>
+  props.daily.some((p) => SERIES.some((s) => ((p.by_source?.[s.key] as number) ?? 0) > 0)),
+)
+const ariaSummary = computed(() => {
+  if (!hasData.value) return '来源贡献趋势：暂无数据'
+  const total = props.daily.reduce(
+    (sum, p) => sum + SERIES.reduce((s2, s) => s2 + (((p.by_source?.[s.key] as number) ?? 0)), 0),
+    0,
+  )
+  return `来源贡献趋势：${props.daily.length} 个时间点，共 ${total} 项`
+})
 
 function labelFor(p: DashDailyPoint): string {
   return p.date.slice(5) || p.date
@@ -84,8 +106,9 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="area-chart">
-    <canvas ref="canvasRef" />
+  <div class="area-chart" role="img" :aria-label="ariaSummary">
+    <canvas ref="canvasRef" :class="{ 'is-empty': !hasData }" />
+    <p v-if="!hasData" class="area-empty">暂无来源数据</p>
   </div>
 </template>
 
@@ -94,5 +117,18 @@ onBeforeUnmount(() => {
   position: relative;
   width: 100%;
   height: 220px;
+}
+.area-chart canvas.is-empty {
+  opacity: 0;
+}
+.area-empty {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 13px;
+  color: var(--text-muted);
+  pointer-events: none;
 }
 </style>

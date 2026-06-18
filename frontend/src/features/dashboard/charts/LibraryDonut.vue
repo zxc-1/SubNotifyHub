@@ -17,7 +17,12 @@ const props = withDefaults(defineProps<Props>(), { size: 160 })
 const canvasRef = ref<HTMLCanvasElement | null>(null)
 let chart: Chart<'doughnut'> | null = null
 
-const COLORS_ACTIVE = ['#e85d04', '#3b82f6', '#22c55e'] as const
+function readCssVar(name: string, fallback: string): string {
+  if (typeof document === 'undefined') return fallback
+  const v = getComputedStyle(document.documentElement).getPropertyValue(name).trim()
+  return v || fallback
+}
+
 const COLORS_EMPTY = ['#4b5563', '#6b7280', '#9ca3af'] as const
 
 const values = computed<[number, number, number]>(() => {
@@ -29,8 +34,20 @@ const values = computed<[number, number, number]>(() => {
 const hasData = computed(() => values.value.some((v) => v > 0))
 const displayValues = computed(() => (hasData.value ? values.value : [1, 1, 1]))
 
+const ariaSummary = computed(() =>
+  hasData.value
+    ? `本周入库分布：电影 ${values.value[0]}，剧集 ${values.value[1]}，其他 ${values.value[2]}`
+    : '本周入库分布：暂无数据',
+)
+
+// 活跃配色跟随主题：第一段用全站强调色（随轮换变化），其余用语义色
 function colors(): readonly string[] {
-  return hasData.value ? COLORS_ACTIVE : COLORS_EMPTY
+  if (!hasData.value) return COLORS_EMPTY
+  return [
+    readCssVar('--accent', '#e85d04'),
+    readCssVar('--state-info', '#3b82f6'),
+    readCssVar('--state-success', '#22c55e'),
+  ]
 }
 
 function ensureChart(): void {
@@ -70,25 +87,37 @@ function updateChart(): void {
 
 watch(() => props.data, updateChart, { deep: true })
 
-onMounted(ensureChart)
+let themeObserver: MutationObserver | null = null
+
+onMounted(() => {
+  ensureChart()
+  // accent 轮换 / 主题切换时重新着色
+  themeObserver = new MutationObserver(updateChart)
+  themeObserver.observe(document.documentElement, {
+    attributes: true,
+    attributeFilter: ['data-theme', 'style'],
+  })
+})
 onBeforeUnmount(() => {
+  themeObserver?.disconnect()
+  themeObserver = null
   chart?.destroy()
   chart = null
 })
 </script>
 
 <template>
-  <div class="pie-chart-wrap">
+  <div class="pie-chart-wrap" role="img" :aria-label="ariaSummary">
     <canvas ref="canvasRef" id="libraryChart" :width="size" :height="size" />
     <div class="pie-legend">
       <div class="legend-item">
-        <span class="legend-dot" style="background: #e85d04" />电影 <b>{{ values[0] }}</b>
+        <span class="legend-dot dot-movie" />电影 <b>{{ values[0] }}</b>
       </div>
       <div class="legend-item">
-        <span class="legend-dot" style="background: #3b82f6" />剧集 <b>{{ values[1] }}</b>
+        <span class="legend-dot dot-series" />剧集 <b>{{ values[1] }}</b>
       </div>
       <div class="legend-item">
-        <span class="legend-dot" style="background: #22c55e" />其他 <b>{{ values[2] }}</b>
+        <span class="legend-dot dot-other" />其他 <b>{{ values[2] }}</b>
       </div>
     </div>
   </div>
@@ -127,6 +156,15 @@ onBeforeUnmount(() => {
   height: 10px;
   flex: 0 0 auto;
   border-radius: 50%;
+}
+.dot-movie {
+  background: var(--accent);
+}
+.dot-series {
+  background: var(--state-info);
+}
+.dot-other {
+  background: var(--state-success);
 }
 @media (max-width: 768px) {
   .pie-chart-wrap {

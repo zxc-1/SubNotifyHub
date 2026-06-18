@@ -2,7 +2,7 @@
 // charts/TrendBar.vue —— 入库趋势柱状图（旧版视觉，#trendChart canvas）
 // 数据：labels + values；视觉跟随 --accent / --accent-2 / --text-muted。
 
-import { ref, onMounted, onBeforeUnmount, watch } from 'vue'
+import { ref, computed, onMounted, onBeforeUnmount, watch } from 'vue'
 import { Chart, BarController, BarElement, LinearScale, CategoryScale, Tooltip } from 'chart.js'
 
 Chart.register(BarController, BarElement, LinearScale, CategoryScale, Tooltip)
@@ -16,6 +16,14 @@ const props = defineProps<Props>()
 
 const canvasRef = ref<HTMLCanvasElement | null>(null)
 let chart: Chart<'bar'> | null = null
+
+const hasData = computed(() => props.values.some((v) => v > 0))
+const ariaSummary = computed(() => {
+  if (!hasData.value) return '近期入库趋势：暂无数据'
+  const peak = Math.max(...props.values)
+  const total = props.values.reduce((a, b) => a + b, 0)
+  return `近期入库趋势：共 ${total} 项，单日峰值 ${peak} 项`
+})
 
 function readCssVar(name: string, fallback: string): string {
   const v = getComputedStyle(document.documentElement).getPropertyValue(name).trim()
@@ -114,8 +122,9 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div class="chart-wrapper">
-    <canvas ref="canvasRef" id="trendChart" />
+  <div class="chart-wrapper" role="img" :aria-label="ariaSummary">
+    <canvas ref="canvasRef" id="trendChart" :class="{ 'is-empty': !hasData }" />
+    <p v-if="!hasData" class="chart-empty">暂无入库数据</p>
   </div>
 </template>
 
@@ -123,9 +132,23 @@ onBeforeUnmount(() => {
 /* 入库趋势柱状图 —— 从 dashboard.css charts 块迁入（scoped） */
 .chart-wrapper {
   height: 180px;
+  position: relative;
 }
 .chart-wrapper canvas {
   width: 100% !important;
   height: 100% !important;
+}
+.chart-wrapper canvas.is-empty {
+  opacity: 0;
+}
+.chart-empty {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 13px;
+  color: var(--text-muted);
+  pointer-events: none;
 }
 </style>
