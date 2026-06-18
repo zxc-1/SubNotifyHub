@@ -64,7 +64,7 @@ async function onTest(): Promise<void> {
           hint="客户端在 Header 中携带；留空表示不校验"
         />
       </section>
-      <details class="svc-section" open>
+      <details class="svc-section">
         <summary>来源限制</summary>
         <FieldList
           id="settings_webhook_allowed_ips"

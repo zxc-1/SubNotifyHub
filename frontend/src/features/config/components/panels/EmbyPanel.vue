@@ -75,7 +75,7 @@ async function onTest(): Promise<void> {
           />
         </div>
       </section>
-      <details class="svc-section" open>
+      <details class="svc-section">
         <summary>行为</summary>
         <div class="svc-grid-2">
           <div class="form-group">

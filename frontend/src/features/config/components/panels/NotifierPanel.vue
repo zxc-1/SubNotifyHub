@@ -93,7 +93,7 @@ async function onTest(): Promise<void> {
         </div>
       </section>
 
-      <details class="svc-section" open>
+      <details class="svc-section">
         <summary>重试策略</summary>
         <div class="svc-grid-2">
           <FieldInput

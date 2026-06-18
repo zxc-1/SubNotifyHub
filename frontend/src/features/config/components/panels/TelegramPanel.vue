@@ -77,7 +77,7 @@ async function onTest(): Promise<void> {
           hint="群组 ID 通常以 - 开头"
         />
       </section>
-      <details class="svc-section" open>
+      <details class="svc-section">
         <summary>运行模式</summary>
         <div class="svc-grid-2">
           <FieldSegment id="telegram_bot_mode" label="运行模式" :options="MODE_OPTIONS" />

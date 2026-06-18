@@ -89,7 +89,7 @@ async function onTest(): Promise<void> {
         </div>
       </section>
 
-      <details class="svc-section" open>
+      <details class="svc-section">
         <summary>账号与鉴权</summary>
         <div class="svc-grid-2">
           <FieldInput id="crawler_cd2_username" label="用户名" placeholder="CloudDrive2 用户名" />
