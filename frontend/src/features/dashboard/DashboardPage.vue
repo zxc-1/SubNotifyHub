@@ -15,7 +15,7 @@ import LibraryDonut from './charts/LibraryDonut.vue'
 
 import { useDashboardStore } from './store'
 import { useAppStore } from '@/stores/app'
-import type { ChartRange } from './api'
+import type { ChartRange, ServiceState } from './api'
 
 const store = useDashboardStore()
 const appStore = useAppStore()
@@ -33,6 +33,9 @@ const featuredPick = computed(() => home.value?.featured_pick ?? null)
 const upcomingItems = computed(() => home.value?.upcoming_items ?? [])
 const watchingItems = computed(() => home.value?.watching_items ?? [])
 const pushItems = computed(() => home.value?.push_items ?? [])
+
+// Forward 状态固定为运行中（不接 services API）；用 ServiceCard 渲染以复用其 scoped .service-poster 样式，消除原 template 硬编码
+const forwardState: ServiceState = { status: 'online', detail: '运行中' }
 
 function setRange(range: ChartRange): void {
   store.setChartRange(range)
@@ -246,20 +249,7 @@ onBeforeUnmount(() => {
                   label="MediaHelp"
                   :state="services?.mediahelp ?? null"
                 />
-                <div class="service-poster online">
-                  <div class="service-poster-icon forward-icon">
-                    <svg viewBox="0 0 24 24" fill="#FF6F00">
-                      <circle cx="12" cy="12" r="11" fill="#FF6F00" />
-                      <path
-                        d="M8 12l4-4v3h4v2h-4v3l-4-4z"
-                        fill="#fff"
-                        transform="rotate(180 12 12)"
-                      />
-                    </svg>
-                  </div>
-                  <div class="service-poster-name">Forward</div>
-                  <div class="service-poster-status">运行中</div>
-                </div>
+                <ServiceCard service-key="forward" label="Forward" :state="forwardState" />
               </div>
             </div>
 
@@ -274,3 +264,337 @@ onBeforeUnmount(() => {
     </div>
   </div>
 </template>
+
+<style scoped>
+/* DashboardPage 主页私有样式（从 dashboard.css 迁入，去 .legacy-page-dashboard 前缀）。
+   .card/.hero/.section/.modal-overlay 等共享 base 类与 .poster-grid 留全局；
+   .main-col/.side-col .card 后代中的 .card 为 DashboardPage 直接子元素，scoped 无需 :deep。 */
+.flex-grid {
+  display: flex;
+  align-items: stretch;
+  gap: 20px;
+}
+.main-col {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.side-col {
+  width: 340px;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.main-col .card:last-child,
+.side-col .card:last-child {
+  flex: 1;
+}
+@media (max-width: 900px) {
+  .flex-grid {
+    flex-direction: column;
+  }
+  .side-col {
+    width: 100%;
+    flex-direction: row;
+    flex-wrap: wrap;
+  }
+  .side-col .card {
+    flex: 1 1 260px;
+  }
+}
+/* 卡片容器/标题/查看全部私有样式（.card-chart min-width 死代码留全局；.card 基样共享留全局）。 */
+.card-recent {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.card-title-row {
+  gap: 10px;
+}
+.view-all {
+  font-size: 14px;
+  color: var(--accent);
+}
+.view-all:hover {
+  text-decoration: underline;
+}
+/* upcoming/watching/push 列表行私有样式。.push-row/.push-ago 原与 .upcoming-row/.watching-row 跨成员逗号共组，
+   拆组后共享声明体复制进本块；全局 dashboard.css 保留 .upcoming-row/.watching-row/.upcoming-time/.watching-ep。 */
+.push-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--border);
+  font-size: 14px;
+}
+.push-row:last-child {
+  padding-bottom: 0;
+  border-bottom: 0;
+}
+.push-dot-mini {
+  width: 6px;
+  height: 6px;
+  flex: 0 0 auto;
+  border-radius: 50%;
+  background: var(--accent);
+}
+.push-ago {
+  font-size: 13px;
+  color: var(--muted);
+  margin-left: auto;
+}
+.upcoming-dot {
+  width: 8px;
+  height: 8px;
+  flex: 0 0 auto;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.28);
+}
+.upcoming-dot.today {
+  background: var(--accent);
+  box-shadow: 0 0 10px var(--accent-glow);
+}
+.upcoming-name {
+  flex: 1;
+  min-width: 0;
+  font-size: 15px;
+  font-weight: 500;
+}
+.watching-name {
+  width: 84px;
+  flex: 0 0 auto;
+  font-size: 14px;
+  font-weight: 500;
+}
+.watching-progress {
+  flex: 1;
+  height: 6px;
+  border-radius: 999px;
+  overflow: hidden;
+  background: rgba(255, 255, 255, 0.1);
+}
+.watching-bar {
+  height: 100%;
+  border-radius: inherit;
+  background: linear-gradient(90deg, var(--accent), var(--accent2));
+}
+/* hero 区私有样式：stats/stat(+分隔线)/right-panel(玻璃面板)/panel-section/featured-pick。
+   .hero-right-panel 的 position/z-index 与 backdrop 关闭原与共享 .card/.hero 等逗号共组，拆出复制进本块。 */
+.hero-stats {
+  display: flex;
+  gap: 56px;
+}
+.hero-stat {
+  position: relative;
+  min-width: 0;
+}
+.hero-stat::after {
+  content: '';
+  position: absolute;
+  top: 50%;
+  right: -28px;
+  width: 1px;
+  height: 40px;
+  transform: translateY(-50%);
+  background: var(--border);
+}
+.hero-stat:last-child::after {
+  display: none;
+}
+.hero-stat-value {
+  font-size: 52px;
+  font-weight: 700;
+  line-height: 1;
+  background: linear-gradient(180deg, #fff 0%, rgba(255, 255, 255, 0.72) 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+}
+.hero-stat-value span {
+  font-size: 28px;
+  background: linear-gradient(135deg, var(--accent), var(--accent2));
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+}
+:root[data-theme='light'] .hero-stat-value {
+  background: linear-gradient(180deg, var(--text-strong) 0%, rgba(15, 23, 42, 0.72) 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+}
+.hero-stat-label {
+  margin-top: 8px;
+  font-size: 13px;
+  letter-spacing: 1px;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+.hero-right-panels {
+  display: flex;
+  gap: 16px;
+  flex-shrink: 0;
+}
+.hero-right-panel {
+  position: relative;
+  z-index: var(--z-card);
+  width: 280px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 20px;
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--glass-border-strong);
+  background: var(--glass-bg-strong);
+  backdrop-filter: blur(var(--glass-blur-strong));
+  -webkit-backdrop-filter: blur(var(--glass-blur-strong));
+  box-shadow: var(--shadow-sm);
+}
+.hero-panel-section {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding-bottom: 16px;
+  border-bottom: 1px solid var(--border);
+}
+.hero-panel-section:last-child {
+  padding-bottom: 0;
+  border-bottom: 0;
+}
+.featured-pick {
+  padding: 16px;
+  border-radius: 12px;
+  background: var(--panel-muted-bg);
+  border: 1px solid var(--border);
+}
+.pick-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 10px;
+  margin-bottom: 10px;
+  border-radius: 6px;
+  background: linear-gradient(135deg, var(--accent), var(--accent2));
+  color: #fff;
+  font-size: 12px;
+  font-weight: 700;
+}
+.pick-name {
+  margin-bottom: 4px;
+  font-size: 20px;
+  font-weight: 700;
+}
+.pick-desc {
+  font-size: 13px;
+  color: var(--muted);
+}
+@media (max-width: 1200px) {
+  .hero-right-panels {
+    width: 100%;
+  }
+  .hero-right-panel {
+    flex: 1 1 0;
+    width: auto;
+  }
+}
+@media (max-width: 768px), (prefers-reduced-transparency: reduce) {
+  .hero-right-panel {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+  }
+}
+@media (max-width: 768px) {
+  .hero-stats {
+    flex-wrap: wrap;
+    gap: 16px;
+  }
+  .hero-stat {
+    min-width: 45%;
+  }
+  .hero-stat::after {
+    display: none;
+  }
+  .hero-right-panels {
+    flex-direction: column;
+  }
+}
+@media (max-width: 480px) {
+  .hero-stat {
+    min-width: 100%;
+  }
+}
+/* 服务海报网格 / 入库趋势图 tab / hero 遮罩层私有样式。
+   .service-posters ≤480px 原与共享 .poster-grid 逗号共组，拆出复制进本块；.poster-grid 留全局。 */
+.service-posters {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+.chart-tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+  padding: 2px;
+  border-radius: 999px;
+  border: 1px solid var(--tile-border);
+  background: var(--panel-muted-bg);
+}
+.chart-tab {
+  min-width: 34px;
+  padding: 5px 10px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+}
+.chart-tab:hover {
+  color: var(--text);
+}
+.chart-tab.active {
+  color: var(--text);
+  background: var(--tile-bg);
+  border-color: var(--tile-border);
+}
+.hero-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 1;
+  pointer-events: none;
+  background:
+    linear-gradient(
+      105deg,
+      rgba(8, 8, 8, 0.62) 0%,
+      rgba(8, 8, 8, 0.22) 48%,
+      rgba(8, 8, 8, 0.04) 100%
+    ),
+    linear-gradient(
+      180deg,
+      rgba(8, 8, 8, 0.04) 0%,
+      rgba(8, 8, 8, 0.28) 50%,
+      rgba(8, 8, 8, 0.82) 82%
+    );
+}
+:root[data-theme='light'] .hero-overlay {
+  background: transparent;
+}
+@media (max-width: 768px) {
+  .service-posters {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+@media (max-width: 480px) {
+  .service-posters {
+    grid-template-columns: 1fr;
+  }
+}
+.card-chart {
+  min-width: 0;
+}
+</style>

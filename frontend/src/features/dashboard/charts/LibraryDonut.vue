@@ -93,3 +93,45 @@ onBeforeUnmount(() => {
     </div>
   </div>
 </template>
+
+<style scoped>
+/* 本周入库分布饼图 —— 从 dashboard.css charts 块迁入（scoped）。
+ * ≤768px 列布局 responsive 已一并迁入本块（原 dashboard.css 共享 @media）。 */
+.pie-chart-wrap {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+}
+.pie-chart-wrap canvas {
+  flex: 0 0 auto;
+  max-width: 160px;
+}
+.pie-legend {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.legend-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+}
+.legend-item b {
+  margin-left: auto;
+  font-weight: 700;
+}
+.legend-dot {
+  width: 10px;
+  height: 10px;
+  flex: 0 0 auto;
+  border-radius: 50%;
+}
+@media (max-width: 768px) {
+  .pie-chart-wrap {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+}
+</style>

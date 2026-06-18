@@ -87,3 +87,88 @@ const iconClass = computed(() => `service-poster-icon ${props.serviceKey}-icon`)
     <div class="service-poster-status">{{ statusLabel }}</div>
   </div>
 </template>
+
+<style scoped>
+/* 服务状态卡片 —— 从 dashboard.css services 块迁入（scoped）。
+ * 所用 token（tile / muted / state 系列）由 .legacy-page-dashboard 外壳继承，scoped 不影响 CSS 变量解析。 */
+.service-poster {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 16px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--tile-border);
+  background: var(--tile-bg);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.02);
+}
+.service-poster:hover {
+  background: var(--tile-hover);
+}
+.service-poster-icon {
+  width: 36px;
+  height: 36px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin-bottom: 4px;
+}
+.service-poster-icon svg {
+  width: 28px;
+  height: 28px;
+}
+.service-poster-name {
+  font-size: 15px;
+  font-weight: 600;
+}
+.service-poster-status {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.service-poster.online .service-poster-icon svg,
+.service-poster.online .service-poster-status {
+  color: var(--state-success);
+}
+.service-poster.warning .service-poster-icon svg,
+.service-poster.warning .service-poster-status {
+  color: var(--state-warning);
+}
+.service-poster.offline .service-poster-icon svg,
+.service-poster.offline .service-poster-status {
+  color: var(--state-error);
+}
+.service-poster.online .service-poster-status::before,
+.service-poster.warning .service-poster-status::before,
+.service-poster.offline .service-poster-status::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex: 0 0 auto;
+}
+.service-poster.online .service-poster-status::before {
+  background: var(--state-success);
+  animation: service-pulse 2s infinite;
+}
+.service-poster.warning .service-poster-status::before {
+  background: var(--state-warning);
+}
+.service-poster.offline .service-poster-status::before {
+  background: var(--state-error);
+}
+@keyframes service-pulse {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.5;
+    transform: scale(1.2);
+  }
+}
+</style>

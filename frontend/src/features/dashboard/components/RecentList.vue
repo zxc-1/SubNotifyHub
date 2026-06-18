@@ -99,3 +99,49 @@ function open(card: PosterVM): void {
     </div>
   </div>
 </template>
+
+<style scoped>
+/* 近期入库卡片私有样式（从 dashboard.css 迁入，去 .legacy-page-dashboard 前缀）。
+   .poster-tag/.adult-badge 同组件逗号组整迁；light 变体 scoped 后 data-v 落在目标元素。
+   .poster-info 等未在迁移范围的类仍由 dashboard.css 全局提供。 */
+.poster-thumb {
+  width: 70px;
+  height: 105px;
+  flex: 0 0 auto;
+  border-radius: 8px;
+  background-size: cover;
+  background-position: center;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.4);
+}
+.poster-tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.poster-tag,
+.adult-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 3px 8px;
+  border-radius: 999px;
+  font-size: 12px;
+  line-height: 1;
+}
+.poster-tag {
+  background: rgba(255, 255, 255, 0.08);
+  color: rgba(255, 255, 255, 0.76);
+}
+.adult-badge {
+  background: rgba(239, 68, 68, 0.18);
+  color: #fda4af;
+}
+:root[data-theme='light'] .poster-tag {
+  background: rgba(15, 23, 42, 0.06);
+  color: var(--muted);
+}
+:root[data-theme='light'] .adult-badge {
+  background: rgba(239, 68, 68, 0.12);
+  color: #be123c;
+}
+</style>
