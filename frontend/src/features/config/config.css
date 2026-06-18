@@ -427,6 +427,7 @@ body.scrolled .topbar {
   display: flex;
   flex-direction: column;
   gap: 6px;
+  min-width: 0;
 }
 .legacy-page-config .form-group[hidden] {
   display: none;
@@ -669,11 +670,26 @@ body.scrolled .topbar {
 }
 .legacy-page-config .svc-grid-2 {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   gap: 14px;
+  align-items: start;
+}
+.legacy-page-config .svc-grid-3 {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 14px;
+  align-items: start;
+}
+/* 网格内左右相邻的 .form-group 是 DOM 兄弟，会误命中
+   `.form-group + .form-group { margin-top:14px }`（本为竖排间距），
+   导致同排右列比左列低 14px。行距已由 grid gap 负责，这里归零。 */
+.legacy-page-config .svc-grid-2 > .form-group + .form-group,
+.legacy-page-config .svc-grid-3 > .form-group + .form-group {
+  margin-top: 0;
 }
 @media (max-width: 720px) {
-  .legacy-page-config .svc-grid-2 {
+  .legacy-page-config .svc-grid-2,
+  .legacy-page-config .svc-grid-3 {
     grid-template-columns: 1fr;
   }
   /* svc-panel-head/titlewrap/icon ≤720px 覆盖已迁入 PanelHeader.vue scoped */

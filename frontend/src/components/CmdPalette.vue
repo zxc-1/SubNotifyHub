@@ -59,6 +59,7 @@ function onBackdrop(e: MouseEvent): void {
               v-model="cmd.state.query"
               type="text"
               placeholder="搜索命令..."
+              aria-label="搜索命令"
               autocomplete="off"
               spellcheck="false"
               @keydown="onKey"

@@ -18,7 +18,7 @@ withDefaults(
 <template>
   <div class="dedup-card">
     <div class="dedup-card-header">
-      <div class="dedup-card-title"><slot name="title" /></div>
+      <h2 class="dedup-card-title"><slot name="title" /></h2>
       <div class="dedup-card-actions"><slot name="actions" /></div>
     </div>
     <div class="dedup-card-body" :style="bodyPadding ? undefined : { padding: 0 }">

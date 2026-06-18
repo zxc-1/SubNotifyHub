@@ -387,7 +387,7 @@ async function onCleanRecommended(): Promise<void> {
   position: fixed;
   top: 0;
   right: 0;
-  height: 100vh;
+  height: 100dvh;
   width: var(--dedup-drawer-w);
   max-width: 92vw;
   background: var(--glass-bg-strong);

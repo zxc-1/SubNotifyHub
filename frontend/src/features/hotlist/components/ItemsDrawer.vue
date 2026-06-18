@@ -265,7 +265,7 @@ onBeforeUnmount(() => {
     right: 0;
     left: auto;
     bottom: auto;
-    height: 100vh;
+    height: 100dvh;
     width: var(--hl-drawer-w);
     max-width: 92vw;
     border-top: none;
