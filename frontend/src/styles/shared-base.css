@@ -324,7 +324,7 @@
 .legacy-page-config .btn-secondary,
 .legacy-page-dedup .btn-secondary,
 .legacy-page-crawler .btn-secondary {
-  background: rgba(255, 255, 255, 0.04);
+  background: var(--surface-2);
   border-color: var(--border);
   color: var(--text);
 }
@@ -334,24 +334,8 @@
 .legacy-page-config .btn-secondary:hover,
 .legacy-page-dedup .btn-secondary:hover,
 .legacy-page-crawler .btn-secondary:hover {
-  background: rgba(255, 255, 255, 0.08);
+  background: var(--surface-3);
   border-color: var(--border-strong);
-}
-:root[data-theme='light'] .legacy-page .btn-secondary,
-:root[data-theme='light'] .legacy-page-dashboard .btn-secondary,
-:root[data-theme='light'] .legacy-page-hotlist .btn-secondary,
-:root[data-theme='light'] .legacy-page-config .btn-secondary,
-:root[data-theme='light'] .legacy-page-dedup .btn-secondary,
-:root[data-theme='light'] .legacy-page-crawler .btn-secondary {
-  background: rgba(15, 23, 42, 0.03);
-}
-:root[data-theme='light'] .legacy-page .btn-secondary:hover,
-:root[data-theme='light'] .legacy-page-dashboard .btn-secondary:hover,
-:root[data-theme='light'] .legacy-page-hotlist .btn-secondary:hover,
-:root[data-theme='light'] .legacy-page-config .btn-secondary:hover,
-:root[data-theme='light'] .legacy-page-dedup .btn-secondary:hover,
-:root[data-theme='light'] .legacy-page-crawler .btn-secondary:hover {
-  background: rgba(15, 23, 42, 0.06);
 }
 
 .legacy-page .btn-ghost,
