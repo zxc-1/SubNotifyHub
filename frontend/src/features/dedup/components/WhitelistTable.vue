@@ -37,6 +37,7 @@ useDialogA11y({
 const modalKind = ref<'file' | 'directory'>('file')
 const inputPath = ref('')
 const inputReason = ref('')
+const pathError = ref('')
 const submitting = ref(false)
 
 const totalPages = computed(() =>
@@ -58,6 +59,7 @@ function openAdd(kind: 'file' | 'directory'): void {
   modalKind.value = kind
   inputPath.value = ''
   inputReason.value = ''
+  pathError.value = ''
   modalOpen.value = true
 }
 
@@ -65,9 +67,13 @@ async function onSubmit(): Promise<void> {
   const path = inputPath.value.trim()
   const reason = inputReason.value.trim()
   if (!path) {
-    toast.error('请填写路径')
+    pathError.value = '请填写路径'
+    if (typeof document !== 'undefined') {
+      requestAnimationFrame(() => document.getElementById('wl-add-path')?.focus())
+    }
     return
   }
+  pathError.value = ''
   submitting.value = true
   try {
     if (modalKind.value === 'file') await store.api.whitelist.addFile(path, reason || undefined)
@@ -217,17 +223,32 @@ onMounted(() => {
         </div>
         <div class="modal-body">
           <div class="form-field">
-            <label class="form-label">路径</label>
+            <label class="form-label" for="wl-add-path">
+              路径 <span class="wl-required" aria-hidden="true">*</span>
+            </label>
             <input
               v-model="inputPath"
               type="text"
               class="form-input code"
+              :class="{ 'is-invalid': pathError }"
               id="wl-add-path"
               placeholder="/媒体/电影/My Title.mkv"
               autocomplete="off"
               spellcheck="false"
               autocapitalize="off"
+              aria-required="true"
+              aria-describedby="wl-add-path-error"
+              :aria-invalid="pathError ? 'true' : undefined"
+              @input="pathError = ''"
             />
+            <span
+              v-if="pathError"
+              class="wl-error"
+              id="wl-add-path-error"
+              role="alert"
+              aria-live="polite"
+              >{{ pathError }}</span
+            >
             <span class="form-hint">支持完整路径；目录类型按前缀匹配</span>
           </div>
           <div class="form-field" style="margin-top: 12px">
@@ -258,3 +279,26 @@ onMounted(() => {
     </div>
   </div>
 </template>
+
+<style scoped>
+/* 白名单新增弹窗：路径必填的内联校验样式（与 hotlist .is-invalid 视觉对齐） */
+.form-input.is-invalid {
+  border-color: var(--state-error);
+  background: color-mix(in srgb, var(--state-error) 4%, transparent);
+}
+.form-input.is-invalid:focus {
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--state-error) 15%, transparent);
+}
+.wl-required {
+  color: var(--state-error);
+  margin-left: 2px;
+  font-weight: 700;
+}
+.wl-error {
+  display: block;
+  margin-top: 6px;
+  font-size: 12px;
+  color: var(--state-error);
+  line-height: 1.4;
+}
+</style>

@@ -552,6 +552,7 @@ onBeforeUnmount(() => {
 .poster-modal-img {
   background: #000;
   overflow: hidden;
+  aspect-ratio: 2 / 3;
 }
 .poster-modal-img img {
   width: 100%;
