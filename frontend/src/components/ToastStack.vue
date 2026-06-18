@@ -2,7 +2,7 @@
 // components/ToastStack.vue —— useToast 的视图层（App.vue 内挂一个）
 import { useToast, type ToastItem } from '@/composables/useToast'
 
-const { items, dismiss, pause, resume } = useToast()
+const { items, dismiss } = useToast()
 
 // 抽成具名方法：避免在 @click 内联写多语句——prettier 会把内联多语句
 // 拆成多行并丢分号，导致 Vue 模板编译报错（见 ToastStack.test.ts）。
@@ -16,22 +16,12 @@ function onAction(t: ToastItem): void {
   <Teleport to="body">
     <div class="toast-stack" aria-live="polite" aria-atomic="false">
       <TransitionGroup name="toast">
-        <div
-          v-for="t in items"
-          :key="t.id"
-          class="toast"
-          :class="`toast-${t.type}`"
-          role="status"
-          @mouseenter="pause(t.id)"
-          @mouseleave="resume(t.id)"
-          @focusin="pause(t.id)"
-          @focusout="resume(t.id)"
-        >
+        <div v-for="t in items" :key="t.id" class="toast" :class="`toast-${t.type}`" role="status">
           <span class="toast-message">{{ t.message }}</span>
           <button v-if="t.action" class="toast-action" type="button" @click="onAction(t)">
             {{ t.action.label }}
           </button>
-          <button class="toast-close" type="button" aria-label="关闭" @click="dismiss(t.id)">
+          <button class="toast-close" type="button" aria-label="关闭通知" @click="dismiss(t.id)">
             ×
           </button>
         </div>
