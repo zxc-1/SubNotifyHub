@@ -43,7 +43,7 @@ function onAction(t: ToastItem): void {
   max-width: min(90vw, 420px);
 }
 .toast {
-  pointer-events: auto;
+  pointer-events: none;
   display: flex;
   align-items: center;
   gap: var(--space-3);
