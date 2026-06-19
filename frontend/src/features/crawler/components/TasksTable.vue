@@ -6,6 +6,7 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { storeToRefs } from 'pinia'
 import { useToast } from '@/composables/useToast'
 import { useConfirm } from '@/composables/useConfirm'
+import Icon from '@/components/Icon.vue'
 import { useDebouncedSync } from '@/composables/useDebouncedSync'
 import { useCrawlerStore } from '../store'
 import { fmtFreq, formatTime, nextRunStr } from '../utils'
@@ -226,16 +227,7 @@ async function onBulk(op: 'enable' | 'disable' | 'run' | 'delete'): Promise<void
       </div>
       <div class="tasks-head-right">
         <div class="tasks-search">
-          <svg
-            fill="none"
-            stroke="currentColor"
-            stroke-width="2"
-            viewBox="0 0 24 24"
-            aria-hidden="true"
-          >
-            <circle cx="11" cy="11" r="8" />
-            <path d="M21 21l-4.35-4.35" />
-          </svg>
+          <Icon name="search" />
           <input
             v-model="searchModel"
             id="tasksSearch"
@@ -259,16 +251,7 @@ async function onBulk(op: 'enable' | 'disable' | 'run' | 'delete'): Promise<void
           @keydown.space.prevent="toggleStatusChip"
         >
           <span data-label>{{ statusLabel }}</span>
-          <svg
-            class="caret"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="2"
-            viewBox="0 0 24 24"
-            aria-hidden="true"
-          >
-            <path d="M6 9l6 6 6-6" />
-          </svg>
+          <Icon name="caret" class="caret" />
           <div class="popover" data-popover>
             <button
               v-for="opt in STATUS_OPTIONS"
@@ -441,15 +424,7 @@ async function onBulk(op: 'enable' | 'disable' | 'run' | 'delete'): Promise<void
               aria-label="立即运行"
               @click="onRun(t)"
             >
-              <svg
-                fill="none"
-                stroke="currentColor"
-                stroke-width="2"
-                viewBox="0 0 24 24"
-                aria-hidden="true"
-              >
-                <polygon points="5 3 19 12 5 21 5 3" />
-              </svg>
+              <Icon name="play" />
             </button>
             <button
               class="row-action"

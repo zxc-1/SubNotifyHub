@@ -13,6 +13,7 @@ import { useDialogA11y } from '@/composables/useDialogA11y'
 import { useDebouncedSync } from '@/composables/useDebouncedSync'
 
 import CrawlerTabSeg from './components/CrawlerTabSeg.vue'
+import Icon from '@/components/Icon.vue'
 import CrawlerSettingsModal from './components/CrawlerSettingsModal.vue'
 import PosterGrid from './components/PosterGrid.vue'
 import { useCrawlerStore } from './store'
@@ -193,16 +194,7 @@ onBeforeUnmount(() => {
           </div>
           <div class="page-header-actions">
             <button class="btn btn-secondary" id="btnRefresh" type="button" @click="onRefresh">
-              <svg
-                fill="none"
-                stroke="currentColor"
-                stroke-width="2"
-                viewBox="0 0 24 24"
-                aria-hidden="true"
-              >
-                <path d="M23 4v6h-6M1 20v-6h6" />
-                <path d="M3.51 9a9 9 0 0114.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0020.49 15" />
-              </svg>
+              <Icon name="refresh" />
               刷新
             </button>
           </div>
@@ -210,16 +202,7 @@ onBeforeUnmount(() => {
 
         <div class="filter-bar-compact">
           <div class="filter-search">
-            <svg
-              fill="none"
-              stroke="currentColor"
-              stroke-width="2"
-              viewBox="0 0 24 24"
-              aria-hidden="true"
-            >
-              <circle cx="11" cy="11" r="8" />
-              <path d="M21 21l-4.35-4.35" />
-            </svg>
+            <Icon name="search" />
             <input
               v-model="queryModel"
               id="searchInput"
@@ -245,15 +228,7 @@ onBeforeUnmount(() => {
             @keydown.space.prevent="toggleChip('source')"
           >
             <span data-label>来源：{{ sourceLabel }}</span>
-            <svg
-              class="caret"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="2"
-              viewBox="0 0 24 24"
-            >
-              <path d="M6 9l6 6 6-6" />
-            </svg>
+            <Icon name="caret" class="caret" />
             <div class="popover" data-popover>
               <button
                 v-for="opt in SOURCE_OPTIONS"
@@ -280,15 +255,7 @@ onBeforeUnmount(() => {
             @keydown.space.prevent="toggleChip('time')"
           >
             <span data-label>时间：{{ timeLabel }}</span>
-            <svg
-              class="caret"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="2"
-              viewBox="0 0 24 24"
-            >
-              <path d="M6 9l6 6 6-6" />
-            </svg>
+            <Icon name="caret" class="caret" />
             <div class="popover" data-popover>
               <button
                 v-for="opt in TIME_OPTIONS"
@@ -318,15 +285,7 @@ onBeforeUnmount(() => {
             @keydown.space.prevent="toggleChip('sort')"
           >
             <span data-label>排序：{{ sortLabel }}</span>
-            <svg
-              class="caret"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="2"
-              viewBox="0 0 24 24"
-            >
-              <path d="M6 9l6 6 6-6" />
-            </svg>
+            <Icon name="caret" class="caret" />
             <div class="popover" data-popover>
               <button
                 v-for="opt in SORT_OPTIONS"
@@ -366,18 +325,7 @@ onBeforeUnmount(() => {
             id="btnEmptyNewTask"
             style="margin-top: 12px"
           >
-            <svg
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="2"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-              aria-hidden="true"
-            >
-              <line x1="12" y1="5" x2="12" y2="19" />
-              <line x1="5" y1="12" x2="19" y2="12" />
-            </svg>
+            <Icon name="plus" />
             新建抓取任务
           </router-link>
         </div>

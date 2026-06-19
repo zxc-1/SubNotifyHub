@@ -9,6 +9,7 @@ import { useTheme } from '@/composables/useTheme'
 import { useCmdPalette } from '@/composables/useCmdPalette'
 import { useAuthApi } from '@/features/auth/api'
 import SkinIcon from '@/components/SkinIcon.vue'
+import Icon from '@/components/Icon.vue'
 
 const route = useRoute()
 const auth = useAuthStore()
@@ -283,17 +284,7 @@ async function logout(e: Event): Promise<void> {
             <span class="user-avatar" aria-hidden="true">{{ userInitial }}</span>
             <span class="user-name">{{ userName }}</span>
             <span class="user-caret" aria-hidden="true">
-              <svg
-                fill="none"
-                stroke="currentColor"
-                stroke-width="2"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-                viewBox="0 0 24 24"
-                focusable="false"
-              >
-                <path d="M6 9l6 6 6-6" />
-              </svg>
+              <Icon name="caret" />
             </span>
           </button>
           <div

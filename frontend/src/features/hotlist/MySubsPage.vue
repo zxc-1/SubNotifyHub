@@ -11,6 +11,7 @@ import { useConfirm } from '@/composables/useConfirm'
 import { useDebouncedSync } from '@/composables/useDebouncedSync'
 
 import HotlistChrome from './components/HotlistChrome.vue'
+import Icon from '@/components/Icon.vue'
 import SubCard from './components/SubCard.vue'
 import ItemsDrawer from './components/ItemsDrawer.vue'
 import EditRulesModal from './components/EditRulesModal.vue'
@@ -241,15 +242,7 @@ onBeforeUnmount(() => {
           @click.stop="toggleChip('status')"
         >
           <span class="fc-label">{{ chipLabel('status', STATUS_OPTS, '状态') }}</span>
-          <svg
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="2"
-            aria-hidden="true"
-          >
-            <path d="M6 9l6 6 6-6" />
-          </svg>
+          <Icon name="caret" />
           <div class="popover" role="listbox" @click.stop>
             <button
               v-for="o in STATUS_OPTS"
@@ -275,15 +268,7 @@ onBeforeUnmount(() => {
           @click.stop="toggleChip('media')"
         >
           <span class="fc-label">{{ chipLabel('media', MEDIA_OPTS, '媒体') }}</span>
-          <svg
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="2"
-            aria-hidden="true"
-          >
-            <path d="M6 9l6 6 6-6" />
-          </svg>
+          <Icon name="caret" />
           <div class="popover" role="listbox" @click.stop>
             <button
               v-for="o in MEDIA_OPTS"
@@ -309,15 +294,7 @@ onBeforeUnmount(() => {
           @click.stop="toggleChip('mode')"
         >
           <span class="fc-label">{{ chipLabel('mode', MODE_OPTS, '模式') }}</span>
-          <svg
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="2"
-            aria-hidden="true"
-          >
-            <path d="M6 9l6 6 6-6" />
-          </svg>
+          <Icon name="caret" />
           <div class="popover" role="listbox" @click.stop>
             <button
               v-for="o in MODE_OPTS"
