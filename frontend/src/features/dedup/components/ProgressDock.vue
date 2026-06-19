@@ -49,7 +49,7 @@ async function onCancel(): Promise<void> {
             <span class="right">{{ progressLabel }}</span>
           </div>
           <div class="progress-dock-bar">
-            <i :style="{ width: progress + '%' }" />
+            <i :style="{ transform: `scaleX(${progress / 100})` }" />
           </div>
           <div class="progress-dock-meta" :title="scan.current_path">
             {{ scan.current_path || '准备中…' }}
@@ -133,9 +133,11 @@ async function onCancel(): Promise<void> {
 .progress-dock-bar > i {
   display: block;
   height: 100%;
-  width: 0%;
+  width: 100%;
+  transform-origin: left center;
+  transform: scaleX(0);
   background: linear-gradient(90deg, var(--accent), var(--accent2));
-  transition: width 320ms var(--easing);
+  transition: transform 320ms var(--easing);
 }
 .progress-dock-meta {
   margin-top: 10px;

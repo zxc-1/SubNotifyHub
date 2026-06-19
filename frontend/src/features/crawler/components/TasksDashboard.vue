@@ -253,7 +253,7 @@ onMounted(() => {
             <span
               class="nr-progress-fill"
               id="hsProgressFill"
-              :style="{ width: nowRunning.progressPct + '%' }"
+              :style="{ transform: `scaleX(${nowRunning.progressPct / 100})` }"
             ></span>
           </span>
         </div>
@@ -319,7 +319,7 @@ onMounted(() => {
         <div v-for="(row, i) in sectionBars" :key="i" class="sb-row" :class="row.cls">
           <span class="sb-name" :title="row.name">{{ row.name }}</span>
           <span class="sb-bar"
-            ><span class="sb-fill" :style="{ width: row.width + '%' }"></span
+            ><span class="sb-fill" :style="{ transform: `scaleX(${row.width / 100})` }"></span
           ></span>
           <span class="sb-val">{{ row.valueText }}</span>
           <span class="sb-pct">{{ row.pct }}%</span>
@@ -427,7 +427,7 @@ onMounted(() => {
             <span class="dsm-track">
               <span
                 class="dsm-fill"
-                :style="{ width: row.width + '%', background: row.color }"
+                :style="{ transform: `scaleX(${row.width / 100})`, background: row.color }"
               ></span>
             </span>
             <span class="dsm-val"
@@ -639,10 +639,13 @@ onMounted(() => {
 .nr-progress-fill {
   position: absolute;
   inset: 0 auto 0 0;
+  width: 100%;
+  transform-origin: left center;
+  transform: scaleX(0);
   border-radius: 2px;
   background: linear-gradient(90deg, var(--accent), var(--accent2));
   box-shadow: 0 0 8px color-mix(in srgb, var(--accent) 40%, transparent);
-  transition: width 800ms cubic-bezier(0.4, 0, 0.2, 1);
+  transition: transform 800ms cubic-bezier(0.4, 0, 0.2, 1);
 }
 /* 节奏轴 */
 .rhythm-axis {
@@ -871,9 +874,12 @@ onMounted(() => {
 .dsm-fill {
   position: absolute;
   inset: 0 auto 0 0;
+  width: 100%;
+  transform-origin: left center;
+  transform: scaleX(0);
   border-radius: 3px;
   background: linear-gradient(90deg, var(--accent), var(--accent2));
-  transition: width 360ms var(--easing);
+  transition: transform 360ms var(--easing);
 }
 .dsm-val {
   text-align: right;
@@ -943,9 +949,12 @@ onMounted(() => {
 .sb-fill {
   position: absolute;
   inset: 0 auto 0 0;
+  width: 100%;
+  transform-origin: left center;
+  transform: scaleX(0);
   border-radius: 7px;
   background: linear-gradient(90deg, var(--accent), var(--accent2));
-  transition: width 360ms var(--easing);
+  transition: transform 360ms var(--easing);
   box-shadow: 0 0 12px color-mix(in srgb, var(--accent) 30%, transparent);
 }
 .sb-row.dim .sb-fill {
