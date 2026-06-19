@@ -221,7 +221,7 @@ onMounted(() => {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  font-size: 12px;
+  font-size: var(--fs-sm);
   color: var(--state-warning);
   padding: 2px 8px;
   background: rgba(245, 158, 11, 0.12);
@@ -241,7 +241,7 @@ onMounted(() => {
   height: 28px;
   padding: 0 12px;
   border-radius: 6px;
-  font-size: 13px;
+  font-size: var(--fs-base);
   color: var(--muted);
   transition: all var(--motion-fast) var(--easing);
 }

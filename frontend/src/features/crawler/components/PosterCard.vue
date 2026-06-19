@@ -180,7 +180,7 @@ function onImgLoad(e: Event): void {
   pointer-events: none;
 }
 .poster-info-overlay .poster-title {
-  font-size: 13.5px;
+  font-size: var(--fs-md);
   font-weight: 600;
   line-height: 1.35;
   color: #fff;
@@ -196,7 +196,7 @@ function onImgLoad(e: Event): void {
   display: flex;
   align-items: center;
   gap: 6px;
-  font-size: 11px;
+  font-size: var(--fs-xs);
   color: rgba(255, 255, 255, 0.78);
 }
 .poster-info-overlay .poster-meta .dot {
@@ -215,7 +215,7 @@ function onImgLoad(e: Event): void {
   align-items: center;
   gap: 4px;
   padding: 4px 10px;
-  font-size: 11px;
+  font-size: var(--fs-xs);
   font-weight: 600;
   border-radius: var(--radius-pill);
   backdrop-filter: blur(8px);

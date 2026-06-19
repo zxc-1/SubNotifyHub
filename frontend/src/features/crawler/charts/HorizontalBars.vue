@@ -58,7 +58,7 @@ function widthPct(v: number): number {
   grid-template-columns: minmax(80px, 130px) 1fr 60px 40px;
   align-items: center;
   gap: 8px;
-  font-size: 12px;
+  font-size: var(--fs-sm);
 }
 .row.top1 .name {
   color: var(--accent-text);
@@ -93,7 +93,7 @@ function widthPct(v: number): number {
   text-align: right;
 }
 .pct {
-  font-size: 11px;
+  font-size: var(--fs-xs);
   color: var(--text-muted);
   text-align: right;
 }

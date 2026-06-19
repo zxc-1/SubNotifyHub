@@ -26,7 +26,7 @@
   margin-left: 6px;
   background: rgba(255, 255, 255, 0.1);
   border-radius: 9px;
-  font-size: 11px;
+  font-size: var(--fs-xs);
   font-weight: 600;
   color: var(--muted);
 }
@@ -73,7 +73,7 @@
 }
 .rapid-task-name {
   flex: 1;
-  font-size: 14px;
+  font-size: var(--fs-md);
   font-weight: 500;
   color: var(--text);
   overflow: hidden;
@@ -81,7 +81,7 @@
   white-space: nowrap;
 }
 .rapid-task-time {
-  font-size: 12px;
+  font-size: var(--fs-sm);
   color: var(--faint);
 }
 
@@ -89,7 +89,7 @@
   display: flex;
   align-items: center;
   gap: 6px;
-  font-size: 12px;
+  font-size: var(--fs-sm);
   color: var(--muted);
   margin-bottom: 10px;
 }
@@ -112,7 +112,7 @@
   transition: width 0.3s ease;
 }
 .rapid-progress-text {
-  font-size: 11px;
+  font-size: var(--fs-xs);
   color: var(--faint);
 }
 
@@ -128,13 +128,13 @@
   margin-bottom: 10px;
 }
 .rapid-err-code {
-  font-size: 11px;
+  font-size: var(--fs-xs);
   font-weight: 600;
   color: var(--state-error);
   font-family: var(--font-mono, monospace);
 }
 .rapid-err-msg {
-  font-size: 12px;
+  font-size: var(--fs-sm);
   color: var(--muted);
 }
 
@@ -157,7 +157,7 @@
 .rapid-detail-row {
   display: flex;
   gap: 12px;
-  font-size: 13px;
+  font-size: var(--fs-base);
 }
 .rapid-detail-k {
   flex-shrink: 0;
@@ -178,7 +178,7 @@
   border-radius: var(--radius-sm);
 }
 .rapid-detail-error-title {
-  font-size: 13px;
+  font-size: var(--fs-base);
   font-weight: 600;
   color: var(--text);
   margin-bottom: 8px;
@@ -221,9 +221,9 @@
   }
   .rapid-detail-k {
     width: 90px;
-    font-size: 12px;
+    font-size: var(--fs-sm);
   }
   .rapid-detail-v {
-    font-size: 12px;
+    font-size: var(--fs-sm);
   }
 }

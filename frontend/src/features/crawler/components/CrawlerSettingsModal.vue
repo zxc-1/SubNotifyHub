@@ -184,7 +184,7 @@ async function onSave(): Promise<void> {
 /* 设置弹层分组标题分隔线私有样式（从 crawler.css forms 段迁入，去 .legacy-page-crawler 前缀）。
    .modal/.form-* 等容器与原子仍由 crawler.css 全局提供（多组件共享）。 */
 .form-divider {
-  font-size: 11px;
+  font-size: var(--fs-xs);
   font-weight: 700;
   color: var(--accent-text);
   text-transform: uppercase;

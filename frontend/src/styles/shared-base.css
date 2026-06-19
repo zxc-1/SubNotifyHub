@@ -185,7 +185,7 @@
 .legacy-page-config .empty-state p,
 .legacy-page-dedup .empty-state p,
 .legacy-page-crawler .empty-state p {
-  font-size: 13px;
+  font-size: var(--fs-base);
 }
 
 /* Icon button */
@@ -271,7 +271,7 @@
   gap: 8px;
   height: 40px;
   padding: 0 18px;
-  font-size: 14px;
+  font-size: var(--fs-md);
   font-weight: 500;
   border-radius: var(--radius-sm);
   cursor: pointer;
@@ -392,7 +392,7 @@
 .legacy-page-crawler .btn-sm {
   height: 32px;
   padding: 0 12px;
-  font-size: 13px;
+  font-size: var(--fs-base);
 }
 .legacy-page .btn-xs,
 .legacy-page-dashboard .btn-xs,
@@ -402,7 +402,7 @@
 .legacy-page-crawler .btn-xs {
   height: 26px;
   padding: 0 10px;
-  font-size: 12px;
+  font-size: var(--fs-sm);
   gap: 4px;
 }
 .legacy-page .btn-block,
@@ -430,7 +430,7 @@
   background: rgba(255, 255, 255, 0.05);
   border: 1px solid var(--border);
   border-radius: var(--radius-pill);
-  font-size: 12px;
+  font-size: var(--fs-sm);
   color: var(--muted);
   cursor: default;
 }
@@ -527,7 +527,7 @@
   height: 36px;
   padding: 0 18px;
   border-radius: var(--radius-sm);
-  font-size: 13.5px;
+  font-size: var(--fs-md);
   font-weight: 500;
   color: var(--muted);
   transition: all var(--motion-fast) var(--easing);
@@ -599,7 +599,7 @@
 .legacy-page-config .form-label,
 .legacy-page-dedup .form-label,
 .legacy-page-crawler .form-label {
-  font-size: 12px;
+  font-size: var(--fs-sm);
   font-weight: 600;
   color: var(--muted);
   letter-spacing: 0.2px;
@@ -614,7 +614,7 @@
   display: inline-flex;
   align-items: center;
   gap: 8px;
-  font-size: 13px;
+  font-size: var(--fs-base);
   color: var(--text);
   cursor: pointer;
   user-select: none;

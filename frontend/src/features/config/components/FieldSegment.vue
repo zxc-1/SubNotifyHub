@@ -58,7 +58,7 @@ const value = computed({
 .segment-item {
   padding: 8px 14px;
   border-radius: 7px;
-  font-size: 12px;
+  font-size: var(--fs-sm);
   font-weight: 500;
   color: var(--muted);
   cursor: pointer;

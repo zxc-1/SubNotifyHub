@@ -491,7 +491,7 @@ onMounted(() => {
   background: rgba(34, 197, 94, 0.14);
   border: 1px solid rgba(34, 197, 94, 0.4);
   border-radius: var(--radius-pill);
-  font-size: 11px;
+  font-size: var(--fs-xs);
   font-weight: 700;
   letter-spacing: 0.6px;
   color: var(--state-success);
@@ -552,7 +552,7 @@ onMounted(() => {
   align-items: center;
   gap: 10px;
   margin-top: 4px;
-  font-size: 12px;
+  font-size: var(--fs-sm);
   color: var(--muted);
   flex-wrap: wrap;
 }
@@ -565,7 +565,7 @@ onMounted(() => {
   color: var(--text);
   font-weight: 600;
   font-variant-numeric: tabular-nums;
-  font-size: 13px;
+  font-size: var(--fs-base);
 }
 .sim-item.ok b {
   color: var(--state-success);
@@ -609,7 +609,7 @@ onMounted(() => {
   flex-shrink: 0;
 }
 .nr-target {
-  font-size: 13px;
+  font-size: var(--fs-base);
   font-weight: 600;
   color: var(--text);
   font-family: 'SF Mono', ui-monospace, Menlo, monospace;
@@ -619,7 +619,7 @@ onMounted(() => {
   min-width: 0;
 }
 .nr-progress-text {
-  font-size: 11px;
+  font-size: var(--fs-xs);
   color: var(--muted);
   font-variant-numeric: tabular-nums;
   flex-shrink: 0;
@@ -753,7 +753,7 @@ onMounted(() => {
   flex-wrap: wrap;
 }
 .aside-head h3 {
-  font-size: 13px;
+  font-size: var(--fs-base);
   font-weight: 600;
   color: var(--text);
 }
@@ -811,11 +811,11 @@ onMounted(() => {
   display: flex;
   align-items: baseline;
   gap: 5px;
-  font-size: 12px;
+  font-size: var(--fs-sm);
   color: var(--muted);
 }
 .hc-item b {
-  font-size: 14px;
+  font-size: var(--fs-md);
   font-weight: 700;
   font-variant-numeric: tabular-nums;
 }
@@ -852,7 +852,7 @@ onMounted(() => {
   grid-template-columns: minmax(60px, auto) minmax(0, 1fr) 56px;
   align-items: center;
   gap: 10px;
-  font-size: 11.5px;
+  font-size: var(--fs-sm);
 }
 .dsm-name {
   color: var(--text);
@@ -926,7 +926,7 @@ onMounted(() => {
   grid-template-columns: 88px 1fr 44px 36px;
   align-items: center;
   gap: 12px;
-  font-size: 12px;
+  font-size: var(--fs-sm);
   transition: transform var(--motion-fast) var(--easing);
 }
 .sb-row:hover {
@@ -973,7 +973,7 @@ onMounted(() => {
 .sb-pct {
   text-align: right;
   color: var(--faint);
-  font-size: 11px;
+  font-size: var(--fs-xs);
   font-variant-numeric: tabular-nums;
 }
 /* range-switch 时间范围切换 + chart-card/legend 图表容器私有样式（从 crawler.css charts 段迁入）。
@@ -996,7 +996,7 @@ onMounted(() => {
   z-index: 1;
   padding: 8px 14px;
   min-height: 32px;
-  font-size: 12px;
+  font-size: var(--fs-sm);
   color: var(--muted);
   border-radius: var(--radius-pill);
   background: transparent;
@@ -1038,7 +1038,7 @@ onMounted(() => {
   margin-bottom: 4px;
 }
 .chart-sub {
-  font-size: 12px;
+  font-size: var(--fs-sm);
   color: var(--muted);
 }
 .chart-legend {
@@ -1052,7 +1052,7 @@ onMounted(() => {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  font-size: 12px;
+  font-size: var(--fs-sm);
   color: var(--muted);
 } /* legend dot 默认实色 */
 .chart-legend .dot {
@@ -1075,6 +1075,6 @@ onMounted(() => {
 }
 .range-switch-sm .range-btn {
   padding: 4px 10px;
-  font-size: 11px;
+  font-size: var(--fs-xs);
 }
 </style>

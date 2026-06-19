@@ -260,7 +260,7 @@ onMounted(() => {
         <div
           v-if="similarityOf(it) != null"
           class="muted"
-          style="font-size: 11px; margin-top: 4px"
+          style="font-size: var(--fs-xs); margin-top: 4px"
         >
           {{ ((similarityOf(it) as number) * 100).toFixed(0) }}%
         </div>

@@ -328,7 +328,7 @@ async function onKeydown(e: KeyboardEvent): Promise<void> {
   min-width: 0;
 }
 .svc-name {
-  font-size: 13px;
+  font-size: var(--fs-base);
   font-weight: 600;
   color: inherit;
   white-space: nowrap;

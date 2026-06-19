@@ -140,7 +140,7 @@ body.scrolled .topbar {
   align-items: center;
   gap: 8px;
   font-weight: 700;
-  font-size: 16px;
+  font-size: var(--fs-lg);
   letter-spacing: -0.2px;
   flex: none;
 }
@@ -262,7 +262,7 @@ body.scrolled .topbar {
   height: 28px;
   padding: 0 12px;
   border-radius: 6px;
-  font-size: 13px;
+  font-size: var(--fs-base);
   color: var(--muted);
   transition: all var(--motion-fast) var(--easing);
   border: none;
@@ -292,7 +292,7 @@ body.scrolled .topbar {
   min-width: 0;
 }
 /* .form-row(+≥768px 双列)私有样式已迁入 EditRulesModal.vue scoped */.legacy-page-hotlist .form-hint {
-  font-size: 12px;
+  font-size: var(--fs-sm);
   color: var(--faint);
 } /* —— fieldset 重置 (订阅策略等 a11y 语义化分组) —— */
 /* .form-fieldset(+.form-label/legend 后代)/.form-required/.form-error(+::before)私有样式已迁入 AddSubModal.vue scoped；
@@ -315,7 +315,7 @@ body.scrolled .topbar {
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   color: var(--text);
-  font-size: 16px;
+  font-size: var(--fs-lg);
   font-family: inherit;
   transition: all var(--motion-fast) var(--easing);
 }
@@ -362,7 +362,7 @@ body.scrolled .topbar {
   border-radius: var(--radius-sm);
   cursor: pointer;
   color: var(--text);
-  font-size: 13px;
+  font-size: var(--fs-base);
   transition: all var(--motion-fast) var(--easing);
   user-select: none;
 }
@@ -390,7 +390,7 @@ body.scrolled .topbar {
 .legacy-page-hotlist .tag-option {
   padding: 6px 12px;
   border-radius: var(--radius-pill);
-  font-size: 12px;
+  font-size: var(--fs-sm);
   color: var(--muted);
   background: rgba(255, 255, 255, 0.04);
   border: 1px solid var(--border);
@@ -416,7 +416,7 @@ body.scrolled .topbar {
   background: rgba(255, 255, 255, 0.05);
   border: 1px solid var(--border);
   border-radius: var(--radius-pill);
-  font-size: 11.5px;
+  font-size: var(--fs-sm);
   color: var(--muted);
 }/* ===== hotlist/filterBar.css ===== */
 /* filterBar.css —— Tab1 顶部筛选条私有样式（.filter-bar / .filter-bar-search / .filter-chip /

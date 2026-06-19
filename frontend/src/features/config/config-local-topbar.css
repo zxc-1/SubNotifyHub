@@ -11,7 +11,7 @@
   height: 32px;
   padding: 0 10px;
   font: inherit;
-  font-size: 12px;
+  font-size: var(--fs-sm);
   font-weight: 500;
   color: var(--muted);
   background: rgba(255, 255, 255, 0.04);

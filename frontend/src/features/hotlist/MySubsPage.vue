@@ -439,7 +439,7 @@ onBeforeUnmount(() => {
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   color: var(--text);
-  font-size: 13px;
+  font-size: var(--fs-base);
   font-family: inherit;
   background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%23b3b3b3' stroke-width='2'><circle cx='11' cy='11' r='8'/><path d='M21 21l-4.35-4.35'/></svg>");
   background-repeat: no-repeat;
@@ -465,7 +465,7 @@ onBeforeUnmount(() => {
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   color: var(--muted);
-  font-size: 13px;
+  font-size: var(--fs-base);
   cursor: pointer;
   transition: all var(--motion-fast) var(--easing);
   z-index: var(--z-filter-bar);
@@ -491,7 +491,7 @@ onBeforeUnmount(() => {
   background: transparent;
   border: none;
   color: var(--faint);
-  font-size: 12px;
+  font-size: var(--fs-sm);
   padding: 4px 8px;
   border-radius: var(--radius-sm);
   cursor: pointer;
@@ -526,7 +526,7 @@ onBeforeUnmount(() => {
   height: 32px;
   padding: 0 10px;
   border-radius: 6px;
-  font-size: 13px;
+  font-size: var(--fs-base);
   color: var(--muted);
   text-align: left;
   border: none;

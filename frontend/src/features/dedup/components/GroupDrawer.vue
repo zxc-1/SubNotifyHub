@@ -429,7 +429,7 @@ async function onCleanRecommended(): Promise<void> {
   flex-shrink: 0;
 }
 .dedup-drawer-title {
-  font-size: 16px;
+  font-size: var(--fs-lg);
   font-weight: 600;
   color: var(--text);
   overflow: hidden;
@@ -459,7 +459,7 @@ async function onCleanRecommended(): Promise<void> {
   background: rgba(255, 255, 255, 0.03);
   border-radius: var(--radius-sm);
   margin-bottom: 14px;
-  font-size: 12.5px;
+  font-size: var(--fs-base);
   color: var(--muted);
 }
 :root[data-theme='light'] .dedup-drawer-summary {
@@ -480,7 +480,7 @@ async function onCleanRecommended(): Promise<void> {
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   margin-bottom: 8px;
-  font-size: 13px;
+  font-size: var(--fs-base);
 }
 .dedup-file-row.recommended {
   border-color: color-mix(in srgb, var(--accent) 50%, transparent);
@@ -494,7 +494,7 @@ async function onCleanRecommended(): Promise<void> {
   white-space: nowrap;
 }
 .dedup-file-row .file-path {
-  font-size: 11.5px;
+  font-size: var(--fs-sm);
   color: var(--faint);
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   overflow: hidden;
@@ -508,7 +508,7 @@ async function onCleanRecommended(): Promise<void> {
   flex-wrap: wrap;
   gap: 6px;
   color: var(--muted);
-  font-size: 11.5px;
+  font-size: var(--fs-sm);
 }
 .dedup-file-row .file-meta .pip {
   color: var(--faint);

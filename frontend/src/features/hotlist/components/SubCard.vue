@@ -228,7 +228,7 @@ const stats = computed(() => {
   border: 1px solid rgba(245, 158, 11, 0.3);
   border-radius: var(--radius-pill);
   color: var(--state-warning);
-  font-size: 11px;
+  font-size: var(--fs-xs);
   font-weight: 600;
   line-height: 1.4;
 }
@@ -255,7 +255,7 @@ const stats = computed(() => {
   display: flex;
   flex-wrap: wrap;
   gap: 4px 8px;
-  font-size: 11.5px;
+  font-size: var(--fs-sm);
   color: var(--muted);
   margin-top: 4px;
 }
@@ -274,7 +274,7 @@ const stats = computed(() => {
   display: flex;
   flex-wrap: wrap;
   gap: 4px 10px;
-  font-size: 11.5px;
+  font-size: var(--fs-sm);
   color: var(--muted);
   border-top: 1px solid var(--border);
   padding-top: 10px;

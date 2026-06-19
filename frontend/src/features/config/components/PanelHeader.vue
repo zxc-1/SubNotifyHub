@@ -139,7 +139,7 @@ const pillText = computed(() => {
   color: var(--text-strong);
 }
 .svc-panel-title p {
-  font-size: 12px;
+  font-size: var(--fs-sm);
   color: var(--muted);
 }
 .svc-panel-actions {

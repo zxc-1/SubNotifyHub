@@ -523,7 +523,7 @@ async function onBulk(op: 'enable' | 'disable' | 'run' | 'delete'): Promise<void
   flex-wrap: wrap;
 }
 .tasks-table-title {
-  font-size: 16px;
+  font-size: var(--fs-lg);
   font-weight: 600;
   color: var(--text);
   margin-right: 4px;
@@ -533,7 +533,7 @@ async function onBulk(op: 'enable' | 'disable' | 'run' | 'delete'): Promise<void
   align-items: center;
   gap: 4px;
   padding: 3px 9px;
-  font-size: 11px;
+  font-size: var(--fs-xs);
   color: var(--muted);
   background: rgba(255, 255, 255, 0.04);
   border: 1px solid var(--border);
@@ -583,7 +583,7 @@ async function onBulk(op: 'enable' | 'disable' | 'run' | 'delete'): Promise<void
   border: none;
   outline: none;
   color: var(--text);
-  font-size: 13px;
+  font-size: var(--fs-base);
 }
 .tasks-search input::placeholder {
   color: var(--faint);
@@ -611,12 +611,12 @@ async function onBulk(op: 'enable' | 'disable' | 'run' | 'delete'): Promise<void
   }
 }
 .bulk-count {
-  font-size: 12px;
+  font-size: var(--fs-sm);
   color: var(--muted);
 }
 .bulk-count b {
   color: var(--accent-text);
-  font-size: 14px;
+  font-size: var(--fs-md);
   font-weight: 700;
   font-variant-numeric: tabular-nums;
   margin-right: 2px;
@@ -656,7 +656,7 @@ async function onBulk(op: 'enable' | 'disable' | 'run' | 'delete'): Promise<void
   min-height: 36px;
   background: rgba(255, 255, 255, 0.02);
   color: var(--faint);
-  font-size: 10.5px;
+  font-size: var(--fs-xs);
   font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 0.6px;
@@ -701,7 +701,7 @@ async function onBulk(op: 'enable' | 'disable' | 'run' | 'delete'): Promise<void
   display: flex;
   align-items: center;
   gap: 6px;
-  font-size: 11px;
+  font-size: var(--fs-xs);
   font-weight: 600;
   color: var(--muted);
 }
@@ -738,7 +738,7 @@ async function onBulk(op: 'enable' | 'disable' | 'run' | 'delete'): Promise<void
   min-width: 0;
 }
 .row-name-text {
-  font-size: 13.5px;
+  font-size: var(--fs-md);
   font-weight: 600;
   color: var(--text);
   overflow: hidden;
@@ -746,7 +746,7 @@ async function onBulk(op: 'enable' | 'disable' | 'run' | 'delete'): Promise<void
   white-space: nowrap;
 }
 .row-keywords {
-  font-size: 11px;
+  font-size: var(--fs-xs);
   color: var(--faint);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -762,7 +762,7 @@ async function onBulk(op: 'enable' | 'disable' | 'run' | 'delete'): Promise<void
   flex-direction: column;
   gap: 1px;
   min-width: 0;
-  font-size: 12px;
+  font-size: var(--fs-sm);
 }
 .row-sources {
   color: var(--text);
@@ -773,7 +773,7 @@ async function onBulk(op: 'enable' | 'disable' | 'run' | 'delete'): Promise<void
 }
 .row-sections {
   color: var(--faint);
-  font-size: 11px;
+  font-size: var(--fs-xs);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -818,7 +818,7 @@ async function onBulk(op: 'enable' | 'disable' | 'run' | 'delete'): Promise<void
   text-align: right;
   font-variant-numeric: tabular-nums;
   font-weight: 700;
-  font-size: 13px;
+  font-size: var(--fs-base);
 }
 .col-health.good {
   color: var(--state-success);
@@ -834,14 +834,14 @@ async function onBulk(op: 'enable' | 'disable' | 'run' | 'delete'): Promise<void
   font-weight: 500;
 }
 .tasks-row .col-freq {
-  font-size: 12px;
+  font-size: var(--fs-sm);
   color: var(--muted);
 }
 .tasks-row .col-next {
   display: flex;
   flex-direction: column;
   line-height: 1.25;
-  font-size: 11.5px;
+  font-size: var(--fs-sm);
 }
 .row-next-line {
   color: var(--text);
@@ -852,7 +852,7 @@ async function onBulk(op: 'enable' | 'disable' | 'run' | 'delete'): Promise<void
 }
 .row-last-line {
   color: var(--faint);
-  font-size: 10.5px;
+  font-size: var(--fs-xs);
 }
 .tasks-row .col-actions {
   display: flex;

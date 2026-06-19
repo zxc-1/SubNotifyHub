@@ -384,7 +384,7 @@ watch(virtualBuiltinsContainerRef, bindBuiltinsResizeObserver, { flush: 'post' }
   flex: 1;
 }
 .builtin-title {
-  font-size: 14px;
+  font-size: var(--fs-md);
   font-weight: 600;
   color: var(--text);
   overflow: hidden;
@@ -392,7 +392,7 @@ watch(virtualBuiltinsContainerRef, bindBuiltinsResizeObserver, { flush: 'post' }
   white-space: nowrap;
 }
 .builtin-key {
-  font-size: 11px;
+  font-size: var(--fs-xs);
   color: var(--faint);
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   margin-top: 2px;
@@ -403,7 +403,7 @@ watch(virtualBuiltinsContainerRef, bindBuiltinsResizeObserver, { flush: 'post' }
 .builtin-badge {
   padding: 2px 8px;
   border-radius: var(--radius-pill);
-  font-size: 11px;
+  font-size: var(--fs-xs);
   font-weight: 600;
   line-height: 1.4;
   flex-shrink: 0;

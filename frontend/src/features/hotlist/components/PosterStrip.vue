@@ -88,7 +88,7 @@ function onImgError(e: Event): void {
   align-items: center;
   justify-content: center;
   color: var(--faint);
-  font-size: 12px;
+  font-size: var(--fs-sm);
 }
 .sub-card-poster-empty {
   aspect-ratio: 2/3;
@@ -98,6 +98,6 @@ function onImgError(e: Event): void {
   align-items: center;
   justify-content: center;
   color: var(--faint);
-  font-size: 11px;
+  font-size: var(--fs-xs);
 }
 </style>

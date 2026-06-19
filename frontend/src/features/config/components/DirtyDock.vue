@@ -141,7 +141,7 @@ function onSaveClick(): void {
   pointer-events: auto;
 }
 .dirty-dock-count {
-  font-size: 13px;
+  font-size: var(--fs-base);
   color: var(--muted);
   padding-right: 6px;
   border-right: 1px solid var(--border);
@@ -151,7 +151,7 @@ function onSaveClick(): void {
 .dirty-dock-count b {
   color: var(--accent-text);
   font-weight: 700;
-  font-size: 16px;
+  font-size: var(--fs-lg);
   margin-right: 4px;
 }
 @media (max-width: 720px) {

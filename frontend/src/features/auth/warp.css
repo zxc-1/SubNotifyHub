@@ -84,7 +84,7 @@
 }
 .warp-auth .legend .wm {
   font-family: var(--w-mono);
-  font-size: 13px;
+  font-size: var(--fs-base);
   letter-spacing: 0.5em;
   color: var(--cool);
   opacity: 0;
@@ -136,7 +136,7 @@
   bottom: 24px;
   z-index: 46;
   font-family: var(--w-mono);
-  font-size: 12px;
+  font-size: var(--fs-sm);
   letter-spacing: 0.12em;
   color: var(--w-faint);
   background: rgba(0, 0, 0, 0.35);
@@ -225,7 +225,7 @@
     inset 0 0 0 1px rgba(255, 255, 255, 0.08);
 }
 .warp-auth .bar .wm {
-  font-size: 12px;
+  font-size: var(--fs-sm);
   letter-spacing: 0.4em;
   color: var(--w-faint);
   font-weight: 600;
@@ -236,7 +236,7 @@
   align-items: center;
   gap: 7px;
   font-family: var(--w-mono);
-  font-size: 11px;
+  font-size: var(--fs-xs);
   color: #8be0ad;
   letter-spacing: 0.08em;
 }
@@ -336,7 +336,7 @@
   color: transparent;
 }
 .warp-auth .tag {
-  font-size: 13.5px;
+  font-size: var(--fs-md);
   color: var(--w-muted);
   margin-bottom: 26px;
 }
@@ -383,7 +383,7 @@
   margin: 0 0 16px;
   padding: 10px 14px;
   border-radius: 11px;
-  font-size: 13px;
+  font-size: var(--fs-base);
   color: #ffd2c2;
   background: rgba(232, 93, 4, 0.14);
   border: 1px solid rgba(232, 93, 4, 0.35);
@@ -474,7 +474,7 @@
 }
 .warp-auth .link {
   color: var(--w-muted);
-  font-size: 13px;
+  font-size: var(--fs-base);
   text-decoration: none;
   cursor: pointer;
   transition: color 0.2s;
@@ -496,7 +496,7 @@
   border-radius: 13px;
   background: rgba(34, 211, 238, 0.06);
   border: 1px solid rgba(34, 211, 238, 0.18);
-  font-size: 12.5px;
+  font-size: var(--fs-base);
   line-height: 1.7;
   color: var(--w-muted);
   animation: w-fadeUp 0.4s var(--w-ease) both;
@@ -506,7 +506,7 @@
   align-items: center;
   gap: 7px;
   margin: 0 0 8px;
-  font-size: 13px;
+  font-size: var(--fs-base);
   font-weight: 600;
   color: var(--cool);
 }
@@ -530,7 +530,7 @@
 }
 .warp-auth .reset-help code {
   font-family: var(--w-mono);
-  font-size: 11.5px;
+  font-size: var(--fs-sm);
   padding: 1px 5px;
   border-radius: 5px;
   background: rgba(140, 190, 225, 0.12);
@@ -541,7 +541,7 @@
 }
 .warp-auth .reset-help__note {
   margin-top: 8px !important;
-  font-size: 11.5px;
+  font-size: var(--fs-sm);
   color: var(--w-faint);
 }
 
@@ -623,7 +623,7 @@
 .warp-auth .hint {
   margin-top: 22px;
   text-align: center;
-  font-size: 11.5px;
+  font-size: var(--fs-sm);
   color: var(--w-faint);
   line-height: 1.7;
 }

@@ -133,7 +133,7 @@ const rules = computed(() => [
 }
 
 .pwd-strength-label {
-  font-size: 12px;
+  font-size: var(--fs-sm);
   font-weight: 500;
   transition: color var(--motion) var(--easing);
 }
@@ -148,7 +148,7 @@ const rules = computed(() => [
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: 12px;
+  font-size: var(--fs-sm);
   color: var(--text-muted);
   transition: color var(--motion) var(--easing);
 }

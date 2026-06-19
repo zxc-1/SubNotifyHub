@@ -520,7 +520,7 @@ onBeforeUnmount(() => {
   color: var(--text);
   font-weight: 600;
   font-variant-numeric: tabular-nums;
-  font-size: 14px;
+  font-size: var(--fs-md);
 }
 .meta-chip.success b {
   color: var(--state-success);
@@ -579,7 +579,7 @@ onBeforeUnmount(() => {
   color: var(--text);
 }
 .poster-modal-desc {
-  font-size: 14px;
+  font-size: var(--fs-md);
   color: var(--muted);
   line-height: 1.7;
 }
@@ -593,7 +593,7 @@ onBeforeUnmount(() => {
   justify-content: space-between;
   padding: 8px 0;
   border-top: 1px solid var(--border);
-  font-size: 13px;
+  font-size: var(--fs-base);
 }
 .meta-k {
   color: var(--muted);
@@ -645,7 +645,7 @@ onBeforeUnmount(() => {
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   color: var(--text);
-  font-size: 13px;
+  font-size: var(--fs-base);
   transition: all var(--motion-fast) var(--easing);
 }
 .pager-btn::after {

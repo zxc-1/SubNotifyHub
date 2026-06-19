@@ -51,7 +51,7 @@
   flex-shrink: 0;
 }
 .legacy-page-dedup .dedup-drawer-title {
-  font-size: 16px;
+  font-size: var(--fs-lg);
   font-weight: 600;
   color: var(--text);
   overflow: hidden;
@@ -83,7 +83,7 @@
   background: rgba(255, 255, 255, 0.03);
   border-radius: var(--radius-sm);
   margin-bottom: 14px;
-  font-size: 12.5px;
+  font-size: var(--fs-base);
   color: var(--muted);
 }
 :root[data-theme='light'] .legacy-page-dedup .dedup-drawer-summary {

@@ -80,7 +80,7 @@ body.modal-open {
   color: inherit;
 }.legacy-page-config .muted {
   color: var(--muted);
-  font-size: 13px;
+  font-size: var(--fs-base);
 }
 .legacy-page-config kbd {
   display: inline-block;
@@ -161,7 +161,7 @@ body.scrolled .topbar {
   font-weight: 700;
   letter-spacing: 0.06em;
   text-transform: uppercase;
-  font-size: 13px;
+  font-size: var(--fs-base);
 }
 .legacy-page-config .brand-text {
   color: var(--text-strong);
@@ -272,7 +272,7 @@ body.scrolled .topbar {
   gap: 8px;
   height: 36px;
   padding: 0 14px;
-  font-size: 13px;
+  font-size: var(--fs-base);
   font-weight: 600;
   border-radius: 10px;
   border: 1px solid transparent;
@@ -329,7 +329,7 @@ body.scrolled .topbar {
 .legacy-page-config .btn-sm {
   height: 32px;
   padding: 0 12px;
-  font-size: 12px;
+  font-size: var(--fs-sm);
   border-radius: 8px;
   position: relative;
 }
@@ -352,7 +352,7 @@ body.scrolled .topbar {
   background: var(--surface-2);
   border: 1px solid var(--border);
   border-radius: var(--radius-pill);
-  font-size: 12px;
+  font-size: var(--fs-sm);
   font-weight: 500;
   color: var(--muted);
   transition: all var(--motion-fast) var(--easing);
@@ -403,7 +403,7 @@ body.scrolled .topbar {
   gap: 8px;
   cursor: pointer;
   user-select: none;
-  font-size: 13px;
+  font-size: var(--fs-base);
   color: var(--muted);
 }
 .legacy-page-config .switch input {
@@ -436,7 +436,7 @@ body.scrolled .topbar {
   margin-top: 14px;
 }
 .legacy-page-config .form-label {
-  font-size: 12px;
+  font-size: var(--fs-sm);
   font-weight: 600;
   letter-spacing: 0.02em;
   color: var(--text-strong);
@@ -446,12 +446,12 @@ body.scrolled .topbar {
   margin-left: 2px;
 }
 .legacy-page-config .form-hint {
-  font-size: 12px;
+  font-size: var(--fs-sm);
   color: var(--faint);
   line-height: 1.5;
 }
 .legacy-page-config .form-error {
-  font-size: 12px;
+  font-size: var(--fs-sm);
   color: var(--state-error);
 }
 .legacy-page-config .form-input,
@@ -463,7 +463,7 @@ body.scrolled .topbar {
   border: 1px solid var(--border);
   border-radius: 10px;
   color: var(--text);
-  font-size: 13px;
+  font-size: var(--fs-base);
   transition: all var(--motion-fast) var(--easing);
 }
 .legacy-page-config .form-input:hover,
@@ -507,7 +507,7 @@ body.scrolled .topbar {
   gap: 8px;
   cursor: pointer;
   user-select: none;
-  font-size: 13px;
+  font-size: var(--fs-base);
   color: var(--text);
   padding: 6px 0;
 }
@@ -604,7 +604,7 @@ body.scrolled .topbar {
   margin-bottom: 12px;
 }
 .legacy-page-config .svc-section-title {
-  font-size: 11px;
+  font-size: var(--fs-xs);
   font-weight: 700;
   letter-spacing: 0.12em;
   text-transform: uppercase;
@@ -620,7 +620,7 @@ body.scrolled .topbar {
   background: linear-gradient(90deg, var(--accent), transparent);
 }
 .legacy-page-config .svc-section-meta {
-  font-size: 12px;
+  font-size: var(--fs-sm);
   color: var(--faint);
 } /* details / summary 折叠 */
 .legacy-page-config details.svc-section[open] > summary {
@@ -633,7 +633,7 @@ body.scrolled .topbar {
   align-items: center;
   gap: 6px;
   color: var(--muted);
-  font-size: 12px;
+  font-size: var(--fs-sm);
   font-weight: 700;
   letter-spacing: 0.12em;
   text-transform: uppercase;
@@ -765,7 +765,7 @@ body.scrolled .topbar {
   border-bottom: 1px solid var(--border);
 }
 .legacy-page-config .modal-header h3 {
-  font-size: 16px;
+  font-size: var(--fs-lg);
   font-weight: 700;
   color: var(--text-strong);
 }
@@ -811,7 +811,7 @@ body.scrolled .topbar {
   padding: 24px;
   text-align: center;
   color: var(--faint);
-  font-size: 13px;
+  font-size: var(--fs-base);
 }
 
 

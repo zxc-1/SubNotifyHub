@@ -172,12 +172,12 @@ onMounted(() => {
 .template-card .tc-name {
   font-weight: 600;
   color: var(--text);
-  font-size: 13.5px;
+  font-size: var(--fs-md);
 }
 .template-card .tc-desc {
   flex: 1;
   color: var(--muted);
-  font-size: 12.5px;
+  font-size: var(--fs-base);
   line-height: 1.5;
   display: -webkit-box;
   -webkit-line-clamp: 3;

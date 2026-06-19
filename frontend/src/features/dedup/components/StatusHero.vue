@@ -147,7 +147,7 @@ function setRange(v: '24h' | '7d' | '30d'): void {
   border: 1px solid rgba(100, 116, 139, 0.3);
   border-radius: var(--radius-pill);
   color: var(--state-idle, #64748b);
-  font-size: 12.5px;
+  font-size: var(--fs-base);
   font-weight: 600;
   letter-spacing: 0.4px;
 }
@@ -172,7 +172,7 @@ function setRange(v: '24h' | '7d' | '30d'): void {
   gap: 22px;
 }
 .msh-stat .label {
-  font-size: 11px;
+  font-size: var(--fs-xs);
   font-weight: 600;
   color: var(--faint);
   letter-spacing: 0.5px;

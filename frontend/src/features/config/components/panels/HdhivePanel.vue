@@ -612,7 +612,7 @@ async function runCheckinOne(username: string): Promise<void> {
   gap: 4px;
   height: 28px;
   padding: 0 10px;
-  font-size: 11px;
+  font-size: var(--fs-xs);
   border-radius: 6px;
   border: 1px solid var(--border-strong);
   background: var(--surface-2);
@@ -654,7 +654,7 @@ async function runCheckinOne(username: string): Promise<void> {
   grid-column: 1 / -1;
   padding: 28px 16px;
   text-align: center;
-  font-size: 13px;
+  font-size: var(--fs-base);
   color: var(--faint);
   border: 1px dashed var(--border-strong);
   border-radius: 12px;
@@ -701,7 +701,7 @@ async function runCheckinOne(username: string): Promise<void> {
   min-width: 0;
 }
 .hdhive-acc-name {
-  font-size: 14px;
+  font-size: var(--fs-md);
   font-weight: 600;
   color: var(--text-strong);
   white-space: nowrap;
@@ -709,7 +709,7 @@ async function runCheckinOne(username: string): Promise<void> {
   text-overflow: ellipsis;
 }
 .hdhive-acc-subtitle {
-  font-size: 12px;
+  font-size: var(--fs-sm);
   color: var(--muted);
   white-space: nowrap;
   overflow: hidden;
@@ -721,7 +721,7 @@ async function runCheckinOne(username: string): Promise<void> {
 }
 .hdhive-acc-meta {
   min-height: 16px;
-  font-size: 12px;
+  font-size: var(--fs-sm);
   color: var(--faint);
 }
 .hdhive-acc-meta-msg {

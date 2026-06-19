@@ -102,7 +102,7 @@ async function onCancel(): Promise<void> {
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: 13.5px;
+  font-size: var(--fs-md);
   font-weight: 600;
   color: var(--text);
 }
@@ -120,7 +120,7 @@ async function onCancel(): Promise<void> {
 .progress-dock-line {
   display: flex;
   justify-content: space-between;
-  font-size: 12px;
+  font-size: var(--fs-sm);
   color: var(--muted);
   margin-bottom: 8px;
 }
@@ -141,7 +141,7 @@ async function onCancel(): Promise<void> {
 }
 .progress-dock-meta {
   margin-top: 10px;
-  font-size: 12px;
+  font-size: var(--fs-sm);
   color: var(--faint);
   display: -webkit-box;
   -webkit-line-clamp: 1;

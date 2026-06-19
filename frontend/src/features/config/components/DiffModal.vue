@@ -187,7 +187,7 @@ onBeforeUnmount(() => {
 .diff-group-head {
   padding: 8px 12px;
   background: var(--surface-2);
-  font-size: 11px;
+  font-size: var(--fs-xs);
   font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 0.08em;
@@ -200,7 +200,7 @@ onBeforeUnmount(() => {
   padding: 8px 12px;
   border-top: 1px solid var(--border);
   align-items: center;
-  font-size: 12px;
+  font-size: var(--fs-sm);
 }
 .diff-row > .diff-key {
   font-weight: 600;
@@ -213,7 +213,7 @@ onBeforeUnmount(() => {
 .diff-row > .diff-val {
   color: var(--muted);
   font-family: 'SFMono-Regular', 'Menlo', monospace;
-  font-size: 12px;
+  font-size: var(--fs-sm);
   word-break: break-all;
 }
 .diff-val.new {

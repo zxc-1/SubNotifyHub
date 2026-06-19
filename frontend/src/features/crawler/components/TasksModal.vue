@@ -405,7 +405,7 @@ async function onDelete(): Promise<void> {
   background: rgba(255, 255, 255, 0.04);
   border: 1px solid var(--border);
   border-radius: var(--radius-pill);
-  font-size: 13px;
+  font-size: var(--fs-base);
   color: var(--muted);
   transition: all var(--motion-fast) var(--easing);
 }
@@ -439,12 +439,12 @@ async function onDelete(): Promise<void> {
   background: color-mix(in srgb, var(--accent-2) 12%, transparent);
   border: 1px solid color-mix(in srgb, var(--accent-2) 30%, transparent);
   border-radius: var(--radius-pill);
-  font-size: 12px;
+  font-size: var(--fs-sm);
   color: #f5c542;
 }
 .kw-tag-x {
   cursor: pointer;
-  font-size: 14px;
+  font-size: var(--fs-md);
   line-height: 1;
   opacity: 0.7;
   background: transparent;

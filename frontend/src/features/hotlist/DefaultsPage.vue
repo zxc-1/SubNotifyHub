@@ -566,7 +566,7 @@ onBeforeUnmount(() => {
   padding: 0 12px;
   border-radius: var(--radius-sm);
   color: var(--muted);
-  font-size: 13px;
+  font-size: var(--fs-base);
   cursor: pointer;
   transition: all var(--motion-fast) var(--easing);
   background: transparent;
@@ -609,7 +609,7 @@ onBeforeUnmount(() => {
   color: var(--text);
 }
 .defaults-header p {
-  font-size: 12px;
+  font-size: var(--fs-sm);
   color: var(--muted);
 }
 .defaults-header b {
@@ -624,7 +624,7 @@ onBeforeUnmount(() => {
 }
 .defaults-impact {
   margin-top: 4px;
-  font-size: 12.5px;
+  font-size: var(--fs-base);
   color: var(--muted);
   padding: 8px 12px;
   border-radius: var(--radius-sm);
@@ -667,7 +667,7 @@ onBeforeUnmount(() => {
   min-width: 0;
 }
 .hl-dirty-dock-title {
-  font-size: 13px;
+  font-size: var(--fs-base);
   font-weight: 600;
   color: var(--text);
   line-height: 1.2;
@@ -678,7 +678,7 @@ onBeforeUnmount(() => {
   margin-right: 2px;
 }
 .hl-dirty-dock-sub {
-  font-size: 11px;
+  font-size: var(--fs-xs);
   color: var(--muted);
   margin-top: 2px;
 }

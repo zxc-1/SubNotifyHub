@@ -101,7 +101,7 @@ onMounted(() => {
         <span>Telegram 通知</span>
       </template>
       <template #actions>
-        <span v-show="dirty" class="muted" style="font-size: 11px; color: var(--accent)"
+        <span v-show="dirty" class="muted" style="font-size: var(--fs-xs); color: var(--accent)"
           >有未保存改动</span
         >
       </template>

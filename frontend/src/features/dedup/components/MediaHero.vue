@@ -380,7 +380,7 @@ onBeforeUnmount(() => {
   gap: 7px;
   padding: 7px 18px;
   border-radius: var(--radius-sm);
-  font-size: 13.5px;
+  font-size: var(--fs-md);
   font-weight: 550;
   color: var(--muted);
   cursor: pointer;
@@ -400,7 +400,7 @@ onBeforeUnmount(() => {
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 32%, transparent);
 }
 .mh-mod-c {
-  font-size: 11px;
+  font-size: var(--fs-xs);
   font-weight: 600;
   color: var(--muted);
   font-variant-numeric: tabular-nums;
@@ -415,7 +415,7 @@ onBeforeUnmount(() => {
   margin-left: auto;
 }
 .mh-stat {
-  font-size: 12.5px;
+  font-size: var(--fs-base);
   color: var(--faint);
   white-space: nowrap;
 }
@@ -463,7 +463,7 @@ onBeforeUnmount(() => {
   border: 1px solid rgba(34, 197, 94, 0.32);
   border-radius: var(--radius-pill);
   color: var(--state-success);
-  font-size: 11px;
+  font-size: var(--fs-xs);
   font-weight: 700;
   letter-spacing: 0.6px;
   width: fit-content;

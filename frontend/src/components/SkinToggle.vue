@@ -37,7 +37,7 @@ const { skin, toggleSkin } = useTheme()
   align-items: center;
   gap: 7px;
   padding: 8px 14px;
-  font-size: 12px;
+  font-size: var(--fs-sm);
   font-weight: 600;
   letter-spacing: 0.04em;
   color: var(--w-fg, #eef3f7);

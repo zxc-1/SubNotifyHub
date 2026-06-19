@@ -55,7 +55,7 @@ const tags = computed(() => summarizeRules(props.rules))
   background: color-mix(in srgb, var(--accent) 8%, transparent);
   border: 1px solid color-mix(in srgb, var(--accent) 28%, transparent);
   color: var(--accent-text);
-  font-size: 11px;
+  font-size: var(--fs-xs);
   line-height: 1.5;
 }
 .rule-chip.inherited {

@@ -74,7 +74,7 @@ function open(card: PosterVM): void {
       class="empty-state"
       style="grid-column: 1/-1; text-align: center; padding: 40px"
     >
-      <div style="color: var(--text-muted); font-size: 14px">暂无入库记录</div>
+      <div style="color: var(--text-muted); font-size: var(--fs-md)">暂无入库记录</div>
     </div>
     <div
       v-for="card in cards"
@@ -125,7 +125,7 @@ function open(card: PosterVM): void {
   justify-content: center;
   padding: 3px 8px;
   border-radius: 999px;
-  font-size: 12px;
+  font-size: var(--fs-sm);
   line-height: 1;
 }
 .poster-tag {

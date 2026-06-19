@@ -449,7 +449,7 @@ onBeforeUnmount(() => {
   color: transparent;
 }
 .hub-hero-title p {
-  font-size: 12px;
+  font-size: var(--fs-sm);
   color: var(--muted);
 }
 .hub-metrics {
@@ -462,7 +462,7 @@ onBeforeUnmount(() => {
   display: inline-flex;
   align-items: baseline;
   gap: 5px;
-  font-size: 12px;
+  font-size: var(--fs-sm);
   color: var(--muted);
 }
 .hub-metric b {
@@ -497,7 +497,7 @@ onBeforeUnmount(() => {
   display: flex;
   flex-direction: column;
   align-items: flex-end;
-  font-size: 12px;
+  font-size: var(--fs-sm);
   color: var(--faint);
 }
 .hub-saved-info b {

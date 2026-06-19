@@ -102,7 +102,7 @@ body.modal-open {
   color: inherit;
 }.legacy-page-crawler .muted {
   color: var(--muted);
-  font-size: 13px;
+  font-size: var(--fs-base);
 } /* ============ Topbar (浮岛) ============ */
 .legacy-page-crawler .topbar {
   position: sticky;
@@ -137,7 +137,7 @@ body.scrolled .topbar {
   align-items: center;
   gap: 8px;
   font-weight: 700;
-  font-size: 16px;
+  font-size: var(--fs-lg);
   letter-spacing: -0.2px;
   flex: none;
 }
@@ -222,7 +222,7 @@ body.scrolled .topbar {
   gap: 10px;
   margin-top: 8px;
   flex-wrap: wrap;
-  font-size: 13px;
+  font-size: var(--fs-base);
   color: var(--muted);
 }
 /* .meta-chip(+success|warn|danger|muted)/.meta-divider 私有样式已迁入 WallPage.vue scoped */ /* 趋势小标记：↑12 / ↓3 */ /* 任务页：仪表盘工具条（page-header 与 KPI 之间） */ /* sticky 压缩态：滚动后 page-title 缩小，meta/副标题隐藏 */
@@ -395,7 +395,7 @@ body.header-compact .page-meta-row {
   border: none;
   outline: none;
   color: var(--text);
-  font-size: 14px;
+  font-size: var(--fs-md);
 }
 .legacy-page-crawler .filter-search input::placeholder {
   color: var(--faint);
@@ -404,7 +404,7 @@ body.header-compact .page-meta-row {
   display: inline-flex;
   align-items: center;
   padding: 2px 6px;
-  font-size: 11px;
+  font-size: var(--fs-xs);
   font-family: 'SF Mono', ui-monospace, monospace;
   color: var(--muted);
   background: rgba(255, 255, 255, 0.06);
@@ -425,7 +425,7 @@ body.header-compact .page-meta-row {
   border: 1px solid var(--border);
   border-radius: var(--radius-pill);
   color: var(--text);
-  font-size: 13px;
+  font-size: var(--fs-base);
   cursor: pointer;
   white-space: nowrap;
   transition: all var(--motion-fast) var(--easing);
@@ -467,7 +467,7 @@ body.header-compact .page-meta-row {
   display: block;
   width: 100%;
   padding: 8px 12px;
-  font-size: 13px;
+  font-size: var(--fs-base);
   color: var(--text);
   border-radius: var(--radius-sm);
   text-align: left;
@@ -502,7 +502,7 @@ body.header-compact .page-meta-row {
 .legacy-page-crawler .pager-info {
   margin-left: 12px;
   color: var(--muted);
-  font-size: 13px;
+  font-size: var(--fs-base);
 } /* ============ Form ============ */
 .legacy-page-crawler .form-group {
   margin-bottom: 18px;
@@ -512,7 +512,7 @@ body.header-compact .page-meta-row {
 }
 .legacy-page-crawler .form-label {
   display: block;
-  font-size: 13px;
+  font-size: var(--fs-base);
   font-weight: 600;
   color: var(--text-strong);
   margin-bottom: 8px;
@@ -525,7 +525,7 @@ body.header-compact .page-meta-row {
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   color: var(--text);
-  font-size: 14px;
+  font-size: var(--fs-md);
   outline: none;
   transition: border-color var(--motion-fast) var(--easing);
 }
@@ -566,7 +566,7 @@ body.header-compact .page-meta-row {
   background: rgba(255, 255, 255, 0.03);
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
-  font-size: 13px;
+  font-size: var(--fs-base);
   color: var(--muted);
   transition: all var(--motion-fast) var(--easing);
 }

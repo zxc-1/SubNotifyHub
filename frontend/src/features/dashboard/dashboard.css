@@ -204,12 +204,12 @@ body.modal-open {
   align-items: center;
   gap: 8px;
   min-width: 0;
-  font-size: 13px;
+  font-size: var(--fs-base);
   font-weight: 600;
   color: var(--text);
 }
 .legacy-page-dashboard .card-title.small {
-  font-size: 14px;
+  font-size: var(--fs-md);
   color: var(--muted);
 }
 /* .card-title-row 已迁入 DashboardPage.vue scoped */
@@ -328,7 +328,7 @@ body.modal-open {
 /* .hero-stats/.hero-stat(+::after/:last-child)/.hero-stat-value(+span/light)/.hero-stat-label 私有样式已迁入 DashboardPage.vue scoped */
 /* .hero-right-panels/.hero-right-panel(+z-index/backdrop/responsive)/.hero-panel-section(+:last-child)私有样式已迁入 DashboardPage.vue scoped */
 .legacy-page-dashboard .panel-title {
-  font-size: 13px;
+  font-size: var(--fs-base);
   font-weight: 600;
   letter-spacing: 1px;
   text-transform: uppercase;
@@ -361,7 +361,7 @@ body.modal-open {
 /* .upcoming-name 已迁入 DashboardPage.vue scoped */
 .legacy-page-dashboard .upcoming-time,
 .legacy-page-dashboard .watching-ep {
-  font-size: 13px;
+  font-size: var(--fs-base);
   color: var(--muted);
 }
 /* .watching-name/.watching-progress/.watching-bar 已迁入 DashboardPage.vue scoped */
@@ -417,7 +417,7 @@ body.modal-open {
   align-items: center;
   gap: 6px;
   min-width: 0;
-  font-size: 16px;
+  font-size: var(--fs-lg);
   font-weight: 600;
   line-height: 1.3;
   white-space: nowrap;
@@ -425,7 +425,7 @@ body.modal-open {
   text-overflow: ellipsis;
 }
 .legacy-page-dashboard .poster-meta {
-  font-size: 13px;
+  font-size: var(--fs-base);
   color: var(--muted);
 }
 /* .poster-tags/.poster-tag/.adult-badge(+light)私有样式已迁入 RecentList.vue scoped */
