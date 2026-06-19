@@ -57,7 +57,13 @@ onMounted(() => {
   document.body.classList.add('dashboard-home-frame')
   void store.loadAll()
   isReady.value = true
-  accentTimer = setInterval(() => appStore.cycleAccent(), 15000)
+  // 尊重 prefers-reduced-motion：不自动轮换 accent 配色（JS 驱动的周期变色，全局 CSS 压不住）
+  const reduceMotion =
+    typeof window !== 'undefined' &&
+    window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+  if (!reduceMotion) {
+    accentTimer = setInterval(() => appStore.cycleAccent(), 15000)
+  }
 })
 onBeforeUnmount(() => {
   document.body.classList.remove('dashboard-home-frame')

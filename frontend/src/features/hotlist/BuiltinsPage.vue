@@ -25,6 +25,7 @@ const { confirm } = useConfirm()
 const { builtins, addModal } = storeToRefs(store)
 
 const prefs = ref<DeliveryPrefs>(loadDeliveryPrefs())
+const addSubmitting = ref(false)
 
 interface Decorated extends Builtin {
   subscribed: boolean
@@ -124,14 +125,20 @@ async function onUnsubscribe(item: Decorated): Promise<void> {
 }
 
 async function onSubmitAdd(input: AddSubscriptionInput): Promise<void> {
-  const r = await store.addSubscription(input)
-  if (r?.ok === false) {
-    toast.error(`添加失败：${r.detail ?? ''}`)
-    return
+  if (addSubmitting.value) return
+  addSubmitting.value = true
+  try {
+    const r = await store.addSubscription(input)
+    if (r?.ok === false) {
+      toast.error(`添加失败：${r.detail ?? ''}`)
+      return
+    }
+    toast.success('添加成功')
+    store.closeAddModal()
+    await store.loadList()
+  } finally {
+    addSubmitting.value = false
   }
-  toast.success('添加成功')
-  store.closeAddModal()
-  await store.loadList()
 }
 
 function doubanUrl(item: Decorated): string {
@@ -304,6 +311,7 @@ watch(virtualBuiltinsContainerRef, bindBuiltinsResizeObserver, { flush: 'post' }
       :pref-chat-id="store.prefChatId"
       :default-rules="store.defaultRules"
       :prefs="prefs"
+      :submitting="addSubmitting"
       @close="store.closeAddModal()"
       @submit="onSubmitAdd"
     />

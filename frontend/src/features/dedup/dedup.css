@@ -191,7 +191,7 @@ body.scrolled .topbar {
   margin: 0 4px;
 } /* ============ Page 容器 ============ */
 .legacy-page-dedup .dedup-page {
-  min-height: calc(100vh - 65px);
+  min-height: calc(100dvh - 65px);
 }
 .legacy-page-dedup .dedup-inner {
   max-width: 1400px;
@@ -284,6 +284,7 @@ body.scrolled .topbar {
   display: flex;
   align-items: center;
   gap: 8px;
+  margin: 0;
   font-size: 15px;
   font-weight: 600;
   color: var(--text);

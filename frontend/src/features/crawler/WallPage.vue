@@ -10,6 +10,7 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { storeToRefs } from 'pinia'
 import { useToast } from '@/composables/useToast'
 import { useDialogA11y } from '@/composables/useDialogA11y'
+import { useDebouncedSync } from '@/composables/useDebouncedSync'
 
 import CrawlerTabSeg from './components/CrawlerTabSeg.vue'
 import CrawlerSettingsModal from './components/CrawlerSettingsModal.vue'
@@ -74,10 +75,11 @@ function onDocClick(e: MouseEvent): void {
   }
 }
 
-const queryModel = computed({
-  get: () => wall.value.filters.query,
-  set: (v: string) => store.setWallFilter('query', v),
-})
+const { model: queryModel, flush: flushQuery } = useDebouncedSync(
+  () => wall.value.filters.query,
+  (v) => store.setWallFilter('query', v),
+  300,
+)
 
 const kpiTotal = computed(() => wall.value.posters.length)
 const kpiNew24h = computed(() => {
@@ -226,6 +228,8 @@ onBeforeUnmount(() => {
               placeholder="搜索标题 / TID..."
               autocomplete="off"
               spellcheck="false"
+              @change="flushQuery"
+              @keydown.enter.prevent="flushQuery"
             />
             <span class="kbd-hint">/</span>
           </div>
@@ -548,6 +552,7 @@ onBeforeUnmount(() => {
 .poster-modal-img {
   background: #000;
   overflow: hidden;
+  aspect-ratio: 2 / 3;
 }
 .poster-modal-img img {
   width: 100%;

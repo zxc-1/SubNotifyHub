@@ -143,7 +143,7 @@ function gotoTab(tab: TabDef): void {
 /* hotlist 页面布局容器私有样式（从 hotlist.css 迁入，去 .legacy-page-hotlist 前缀）。
    .hl-tab-panel 过渡等留全局。 */
 .hl-page {
-  min-height: calc(100vh - 65px);
+  min-height: calc(100dvh - 65px);
 }
 .hl-inner {
   max-width: 1400px;

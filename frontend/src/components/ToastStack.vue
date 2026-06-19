@@ -21,7 +21,7 @@ function onAction(t: ToastItem): void {
           <button v-if="t.action" class="toast-action" type="button" @click="onAction(t)">
             {{ t.action.label }}
           </button>
-          <button class="toast-close" type="button" aria-label="关闭" @click="dismiss(t.id)">
+          <button class="toast-close" type="button" aria-label="关闭通知" @click="dismiss(t.id)">
             ×
           </button>
         </div>
@@ -43,7 +43,7 @@ function onAction(t: ToastItem): void {
   max-width: min(90vw, 420px);
 }
 .toast {
-  pointer-events: auto;
+  pointer-events: none;
   display: flex;
   align-items: center;
   gap: var(--space-3);

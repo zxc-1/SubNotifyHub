@@ -170,7 +170,7 @@ body.scrolled .topbar {
   background: var(--surface-2);
 }/* ============ Page ============ */
 .legacy-page-crawler .page {
-  min-height: calc(100vh - 65px);
+  min-height: calc(100dvh - 65px);
 }
 .legacy-page-crawler .page-inner {
   max-width: 1400px;
