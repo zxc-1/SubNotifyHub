@@ -38,6 +38,18 @@ export default defineConfig({
     manifest: true,
     rollupOptions: {
       input: fileURLToPath(new URL('./index.html', import.meta.url)),
+      output: {
+        // 框架核心拆 vendor chunk：业务代码变动时 vendor 哈希不变，利于浏览器长缓存。
+        // chart.js 不并入 vendor——它仅被懒加载的 dashboard/crawler 路由用到，
+        // 留独立 chunk 可继续按需加载，不拖累首屏。
+        manualChunks(id) {
+          if (id.includes('node_modules')) {
+            if (/[\\/]node_modules[\\/](vue|vue-router|pinia|@vue)[\\/]/.test(id)) {
+              return 'vendor'
+            }
+          }
+        },
+      },
     },
   },
 })
