@@ -254,6 +254,60 @@ describe('useCrawlerStore', () => {
     })
   })
 
+  describe('tasks pagination', () => {
+    function makeTasks(n: number) {
+      return Array.from({ length: n }, (_, i) => ({
+        id: `t${i}`,
+        name: `Task${i}`,
+        enabled: true,
+        sources: ['sht'],
+        sections: [],
+        freq: 'daily',
+      }))
+    }
+
+    it('pagedTasks 仅返回当前页的一页量', () => {
+      const store = useCrawlerStore()
+      store.tasks.items = makeTasks(60) as any // eslint-disable-line @typescript-eslint/no-explicit-any
+      expect(store.tasks.page).toBe(1)
+      expect(store.pagedTasks).toHaveLength(store.tasks.pageSize)
+      expect(store.pagedTasks[0].id).toBe('t0')
+    })
+
+    it('setTasksPage 切到第二页返回下一段', () => {
+      const store = useCrawlerStore()
+      store.tasks.items = makeTasks(60) as any // eslint-disable-line @typescript-eslint/no-explicit-any
+      const size = store.tasks.pageSize
+      store.setTasksPage(2)
+      expect(store.tasks.page).toBe(2)
+      expect(store.pagedTasks[0].id).toBe(`t${size}`)
+    })
+
+    it('tasksTotalPages 随过滤后的总数计算', () => {
+      const store = useCrawlerStore()
+      store.tasks.items = makeTasks(60) as any // eslint-disable-line @typescript-eslint/no-explicit-any
+      const size = store.tasks.pageSize
+      expect(store.tasksTotalPages).toBe(Math.ceil(60 / size))
+    })
+
+    it('setTasksPage 越界被夹紧到合法范围', () => {
+      const store = useCrawlerStore()
+      store.tasks.items = makeTasks(30) as any // eslint-disable-line @typescript-eslint/no-explicit-any
+      store.setTasksPage(999)
+      expect(store.tasks.page).toBe(store.tasksTotalPages)
+      store.setTasksPage(-5)
+      expect(store.tasks.page).toBe(1)
+    })
+
+    it('搜索改变后回到第一页，避免停在空页', () => {
+      const store = useCrawlerStore()
+      store.tasks.items = makeTasks(60) as any // eslint-disable-line @typescript-eslint/no-explicit-any
+      store.setTasksPage(3)
+      store.setTasksSearch('Task1')
+      expect(store.tasks.page).toBe(1)
+    })
+  })
+
   describe('dispose', () => {
     it('调用 offRefresh', () => {
       const store = useCrawlerStore()

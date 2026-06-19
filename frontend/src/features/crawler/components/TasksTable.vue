@@ -9,22 +9,31 @@ import { useConfirm } from '@/composables/useConfirm'
 import Icon from '@/components/Icon.vue'
 import { useDebouncedSync } from '@/composables/useDebouncedSync'
 import { useCrawlerStore } from '../store'
-import { fmtFreq, formatTime, nextRunStr } from '../utils'
+import { fmtFreq, formatTime, nextRunStr, paginate } from '../utils'
 import type { Task } from '../api'
 
 const store = useCrawlerStore()
 const toast = useToast()
 const { confirm } = useConfirm()
-const { tasks, filteredTasks } = storeToRefs(store)
+const { tasks, filteredTasks, pagedTasks, tasksTotalPages } = storeToRefs(store)
 
-// 搜索框防抖写回 store，避免每次击键触发 filteredTasks 重算
+// 搜索框防抖写回 store（经 setTasksSearch 重置到第一页），避免每次击键触发重算
 const { model: searchModel, flush: flushSearch } = useDebouncedSync(
   () => tasks.value.search,
   (v) => {
-    tasks.value.search = v
+    store.setTasksSearch(v)
   },
   300,
 )
+
+// 分页器（与海报墙同模式）
+const pageList = computed<Array<number | '…'>>(() =>
+  paginate(tasks.value.page, tasksTotalPages.value),
+)
+function gotoPage(p: number | '…'): void {
+  if (p === '…') return
+  store.setTasksPage(p)
+}
 
 const emit = defineEmits<{
   edit: [task: Task]
@@ -348,7 +357,7 @@ async function onBulk(op: 'enable' | 'disable' | 'run' | 'delete'): Promise<void
 
       <div id="tasksTableBody">
         <div
-          v-for="t in filteredTasks"
+          v-for="t in pagedTasks"
           :key="t.id"
           class="tasks-tr tasks-row"
           :class="{ 'is-selected': tasks.selected.has(t.id) }"
@@ -451,6 +460,40 @@ async function onBulk(op: 'enable' | 'disable' | 'run' | 'delete'): Promise<void
       </div>
     </div>
 
+    <div v-if="filteredTasks.length > 0 && tasksTotalPages > 1" class="pager" id="tasksPager">
+      <button
+        class="pager-btn"
+        type="button"
+        :disabled="tasks.page <= 1"
+        aria-label="上一页"
+        @click="gotoPage(tasks.page - 1)"
+      >
+        ‹
+      </button>
+      <template v-for="(p, i) in pageList" :key="i">
+        <button
+          v-if="p !== '…'"
+          class="pager-btn"
+          type="button"
+          :class="{ active: p === tasks.page }"
+          @click="gotoPage(p)"
+        >
+          {{ p }}
+        </button>
+        <span v-else class="pager-ellipsis">…</span>
+      </template>
+      <button
+        class="pager-btn"
+        type="button"
+        :disabled="tasks.page >= tasksTotalPages"
+        aria-label="下一页"
+        @click="gotoPage(tasks.page + 1)"
+      >
+        ›
+      </button>
+      <span class="pager-info">共 {{ filteredTasks.length }} 条 · {{ tasksTotalPages }} 页</span>
+    </div>
+
     <div v-if="!filteredTasks.length && !tasks.loading" class="empty-state" id="taskEmpty">
       <svg
         fill="none"
@@ -471,6 +514,42 @@ async function onBulk(op: 'enable' | 'disable' | 'run' | 'delete'): Promise<void
 <style scoped>
 /* tasks-table.css —— Tasks 数据表私有样式（从 crawler.css 迁入）
    含 @keyframes bulkSlideIn / rowFlash（scoped 重命名）+ ≤1280/1024/768px 响应式列收缩。 */
+/* 分页器按钮（.pager/.pager-info 容器由 crawler.css 全局提供；.pager-btn/.pager-ellipsis 与 WallPage 同源私有样式）。 */
+.pager-btn {
+  position: relative;
+  min-width: 36px;
+  height: 36px;
+  padding: 0 10px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  color: var(--text);
+  font-size: var(--fs-base);
+  transition: all var(--motion-fast) var(--easing);
+}
+.pager-btn::after {
+  content: '';
+  position: absolute;
+  inset: -6px;
+}
+.pager-btn:hover:not(:disabled):not(.active) {
+  background: rgba(255, 255, 255, 0.08);
+  border-color: var(--border-strong);
+}
+.pager-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+.pager-btn.active {
+  background: linear-gradient(135deg, var(--accent), var(--accent2));
+  border-color: transparent;
+  color: var(--text-on-accent);
+  font-weight: 600;
+}
+.pager-ellipsis {
+  color: var(--muted);
+  padding: 0 4px;
+}
 .tasks-table-card {
   background: var(--glass-bg);
   backdrop-filter: blur(12px);

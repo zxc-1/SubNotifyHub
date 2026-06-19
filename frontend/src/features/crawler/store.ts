@@ -41,6 +41,8 @@ interface TasksState {
   search: string
   filterStatus: '' | 'paused' | 'failed' | 'running' | 'healthy'
   editingId: string | null
+  page: number
+  pageSize: number
   loading: boolean
   error: string | null
 }
@@ -99,6 +101,8 @@ export const useCrawlerStore = defineStore('crawler', () => {
     search: '',
     filterStatus: '',
     editingId: null,
+    page: 1,
+    pageSize: 25,
     loading: false,
     error: null,
   })
@@ -228,6 +232,26 @@ export const useCrawlerStore = defineStore('crawler', () => {
     }
     return list
   })
+
+  // ----- tasks 分页（与海报墙同模式：store 切片，UI 翻页） -----
+  const tasksTotalPages = computed(() =>
+    Math.max(1, Math.ceil(filteredTasks.value.length / Math.max(1, tasks.pageSize))),
+  )
+
+  const pagedTasks = computed<Task[]>(() => {
+    const start = (tasks.page - 1) * tasks.pageSize
+    return filteredTasks.value.slice(start, start + tasks.pageSize)
+  })
+
+  function setTasksPage(p: number): void {
+    tasks.page = Math.max(1, Math.min(tasksTotalPages.value, p))
+  }
+
+  // 搜索变化回到第一页，避免停在空页（过滤后总数变小）
+  function setTasksSearch(q: string): void {
+    tasks.search = q
+    tasks.page = 1
+  }
 
   async function loadTasks(): Promise<void> {
     tasks.loading = true
@@ -454,6 +478,10 @@ export const useCrawlerStore = defineStore('crawler', () => {
     pagedPosters,
     totalPages,
     filteredTasks,
+    pagedTasks,
+    tasksTotalPages,
+    setTasksPage,
+    setTasksSearch,
     // wall
     loadPosters,
     setWallFilter,

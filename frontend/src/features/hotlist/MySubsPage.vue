@@ -17,7 +17,7 @@ import ItemsDrawer from './components/ItemsDrawer.vue'
 import EditRulesModal from './components/EditRulesModal.vue'
 
 import { useHotlistStore } from './store'
-import { getListTitle } from './utils'
+import { getListTitle, slicePage } from './utils'
 import type { Subscription } from './api'
 
 import '@/styles/shared-base.css'
@@ -51,11 +51,11 @@ const MODE_OPTS: ChipOpt[] = [
 
 const openChip = ref<'' | 'status' | 'media' | 'mode'>('')
 
-// 搜索框防抖写回 store filter，避免每次击键触发 filtered 重算
+// 搜索框防抖写回 store（经 setFilterSearch 重置到第一页），避免每次击键触发 filtered 重算
 const { model: searchModel, flush: flushSearch } = useDebouncedSync(
   () => filters.value.search || '',
   (v) => {
-    filters.value.search = v
+    store.setFilterSearch(v)
   },
   300,
 )
@@ -71,6 +71,7 @@ function pickChip(key: 'status' | 'media' | 'mode', value: string): void {
     filters.value[key] = value as never
   }
   openChip.value = ''
+  store.setSubsPage(1) // 筛选变化回到第一页
 }
 function chipLabel(key: 'status' | 'media' | 'mode', opts: ChipOpt[], head: string): string {
   const v = filters.value[key]
@@ -122,6 +123,37 @@ const filtered = computed<Subscription[]>(() => {
     return true
   })
 })
+
+// 分页（卡片变高不能虚拟化，改分页；store 持页码，组件切片）
+const { subsPage, subsPageSize } = storeToRefs(store)
+const subsTotalPages = computed(() =>
+  Math.max(1, Math.ceil(filtered.value.length / Math.max(1, subsPageSize.value))),
+)
+const pagedSubs = computed<Subscription[]>(() =>
+  slicePage(filtered.value, subsPage.value, subsPageSize.value),
+)
+// 当前页超出范围（删订阅/筛选致总页数变小）时夹回
+watch(subsTotalPages, (tp) => {
+  if (subsPage.value > tp) store.setSubsPage(tp)
+})
+// 省略号分页序列：首尾 + 当前页邻域
+const pageList = computed<Array<number | '…'>>(() => {
+  const total = subsTotalPages.value
+  const cur = subsPage.value
+  if (total <= 7) return Array.from({ length: total }, (_, i) => i + 1)
+  const out: Array<number | '…'> = [1]
+  const lo = Math.max(2, cur - 1)
+  const hi = Math.min(total - 1, cur + 1)
+  if (lo > 2) out.push('…')
+  for (let p = lo; p <= hi; p++) out.push(p)
+  if (hi < total - 1) out.push('…')
+  out.push(total)
+  return out
+})
+function gotoSubsPage(p: number | '…'): void {
+  if (p === '…') return
+  store.setSubsPage(p)
+}
 
 async function onBackfill(sub: Subscription): Promise<void> {
   const r = await store.backfillNext(sub.chat_id, sub.list_key)
@@ -341,7 +373,7 @@ onBeforeUnmount(() => {
       </div>
       <div v-else class="sub-grid" id="subsGrid">
         <SubCard
-          v-for="sub in filtered"
+          v-for="sub in pagedSubs"
           :key="`${sub.chat_id}:${sub.list_key}`"
           :sub="sub"
           :snapshot="store.snapshotFor(sub.list_key) ?? null"
@@ -353,6 +385,39 @@ onBeforeUnmount(() => {
           @delete="onDelete"
           @goto-defaults="onGotoDefaults"
         />
+      </div>
+      <div v-if="filtered.length > 0 && subsTotalPages > 1" class="hl-pager" id="subsPager">
+        <button
+          class="hl-pager-btn"
+          type="button"
+          :disabled="subsPage <= 1"
+          aria-label="上一页"
+          @click="gotoSubsPage(subsPage - 1)"
+        >
+          ‹
+        </button>
+        <template v-for="(p, i) in pageList" :key="i">
+          <button
+            v-if="p !== '…'"
+            class="hl-pager-btn"
+            type="button"
+            :class="{ active: p === subsPage }"
+            @click="gotoSubsPage(p)"
+          >
+            {{ p }}
+          </button>
+          <span v-else class="hl-pager-ellipsis">…</span>
+        </template>
+        <button
+          class="hl-pager-btn"
+          type="button"
+          :disabled="subsPage >= subsTotalPages"
+          aria-label="下一页"
+          @click="gotoSubsPage(subsPage + 1)"
+        >
+          ›
+        </button>
+        <span class="hl-pager-info">共 {{ filtered.length }} 条 · {{ subsTotalPages }} 页</span>
       </div>
     </section>
 
@@ -528,5 +593,50 @@ onBeforeUnmount(() => {
     overflow-x: visible;
     padding: 10px 12px;
   }
+}
+
+/* 订阅列表分页器（与海报墙视觉一致；hl- 前缀避免与全局 .pager 冲突） */
+.hl-pager {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  margin-top: 20px;
+}
+.hl-pager-btn {
+  position: relative;
+  min-width: 36px;
+  height: 36px;
+  padding: 0 10px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  color: var(--text);
+  font-size: var(--fs-base);
+  transition: all var(--motion-fast) var(--easing);
+}
+.hl-pager-btn:hover:not(:disabled):not(.active) {
+  background: var(--surface-3);
+  border-color: var(--border-strong);
+}
+.hl-pager-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+.hl-pager-btn.active {
+  background: linear-gradient(135deg, var(--accent), var(--accent2));
+  border-color: transparent;
+  color: var(--text-on-accent);
+  font-weight: 600;
+}
+.hl-pager-ellipsis {
+  color: var(--muted);
+  padding: 0 4px;
+}
+.hl-pager-info {
+  margin-left: 8px;
+  font-size: var(--fs-sm);
+  color: var(--muted);
 }
 </style>
