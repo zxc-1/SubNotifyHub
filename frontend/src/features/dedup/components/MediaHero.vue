@@ -7,6 +7,7 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { storeToRefs } from 'pinia'
 import { useDedupStore } from '../store'
+import Icon from '@/components/Icon.vue'
 import { useHotlistStore } from '../../hotlist/store'
 import { useRapidStore } from '../../rapid/store'
 import { formatBytes, formatNumber } from '../utils'
@@ -230,20 +231,7 @@ onBeforeUnmount(() => {
 
         <!-- 主操作：热榜 = 添加订阅；去重 = 扫描（保留 .hero-cta* 结构供 e2e） -->
         <button v-if="group === 'subs'" type="button" class="btn btn-primary" @click="openAddSub">
-          <svg
-            width="16"
-            height="16"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="2"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-            aria-hidden="true"
-          >
-            <line x1="12" y1="5" x2="12" y2="19" />
-            <line x1="5" y1="12" x2="19" y2="12" />
-          </svg>
+          <Icon name="plus" />
           <span>添加订阅</span>
         </button>
         <button

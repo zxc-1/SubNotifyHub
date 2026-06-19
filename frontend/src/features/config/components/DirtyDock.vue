@@ -9,6 +9,7 @@ import { storeToRefs } from 'pinia'
 import { useToast } from '@/composables/useToast'
 import { useConfigStore } from '../store'
 import DiffModal from './DiffModal.vue'
+import Icon from '@/components/Icon.vue'
 
 const emit = defineEmits<{ discard: [] }>()
 
@@ -91,15 +92,7 @@ function onSaveClick(): void {
       :disabled="saving"
       @click="onSaveClick"
     >
-      <svg
-        fill="none"
-        stroke="currentColor"
-        stroke-width="2"
-        viewBox="0 0 24 24"
-        aria-hidden="true"
-      >
-        <path d="M5 13l4 4L19 7" />
-      </svg>
+      <Icon name="check" />
       {{ saving ? '保存中…' : '保存' }}
     </button>
   </div>

@@ -8,6 +8,7 @@ import { storeToRefs } from 'pinia'
 import { useToast } from '@/composables/useToast'
 
 import HotlistChrome from './components/HotlistChrome.vue'
+import Icon from '@/components/Icon.vue'
 
 import { useHotlistStore } from './store'
 import { countInheriting, loadDeliveryPrefs, saveDeliveryPrefs, type DeliveryPrefs } from './utils'
@@ -516,15 +517,7 @@ onBeforeUnmount(() => {
             :disabled="saving"
             @click="onSave"
           >
-            <svg
-              fill="none"
-              stroke="currentColor"
-              stroke-width="2"
-              viewBox="0 0 24 24"
-              aria-hidden="true"
-            >
-              <path d="M5 13l4 4L19 7" />
-            </svg>
+            <Icon name="check" />
             {{ saving ? '保存中…' : '保存' }}
           </button>
         </div>

@@ -7,6 +7,7 @@ import { computed, onBeforeUnmount, onMounted } from 'vue'
 import { storeToRefs } from 'pinia'
 
 import ServiceRail from './components/ServiceRail.vue'
+import Icon from '@/components/Icon.vue'
 import DirtyDock from './components/DirtyDock.vue'
 import EmbyPanel from './components/panels/EmbyPanel.vue'
 import TmdbPanel from './components/panels/TmdbPanel.vue'
@@ -335,15 +336,7 @@ onBeforeUnmount(() => {
             :disabled="!isDirty || saving"
             @click="onApply"
           >
-            <svg
-              fill="none"
-              stroke="currentColor"
-              stroke-width="2"
-              viewBox="0 0 24 24"
-              aria-hidden="true"
-            >
-              <path d="M5 13l4 4L19 7" />
-            </svg>
+            <Icon name="check" />
             {{ saving ? '保存中…' : '应用变更' }}
           </button>
         </div>

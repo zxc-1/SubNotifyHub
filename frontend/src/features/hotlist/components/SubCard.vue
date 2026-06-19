@@ -7,6 +7,7 @@ import { computed } from 'vue'
 import type { Builtin, Snapshot, Subscription } from '../api'
 import { deriveStatus, getListTitle, relativeTime } from '../utils'
 import PosterStrip from './PosterStrip.vue'
+import Icon from '@/components/Icon.vue'
 import RuleChipGroup from './RuleChipGroup.vue'
 
 interface Props {
@@ -135,16 +136,7 @@ const stats = computed(() => {
         aria-label="查看条目"
         @click="emit('view-items', sub)"
       >
-        <svg
-          fill="none"
-          stroke="currentColor"
-          stroke-width="2"
-          viewBox="0 0 24 24"
-          aria-hidden="true"
-        >
-          <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
-          <circle cx="12" cy="12" r="3" />
-        </svg>
+        <Icon name="eye" />
       </button>
       <button
         type="button"

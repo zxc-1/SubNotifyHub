@@ -7,6 +7,7 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { storeToRefs } from 'pinia'
 import { useConfigStore } from '../store'
+import Icon from '@/components/Icon.vue'
 import { useDialogA11y } from '@/composables/useDialogA11y'
 import { FIELD_REGISTRY } from '../fieldRegistry'
 import type { ServiceId } from '../api'
@@ -150,15 +151,7 @@ onBeforeUnmount(() => {
               :disabled="props.saving || totalCount === 0"
               @click="emit('confirm')"
             >
-              <svg
-                fill="none"
-                stroke="currentColor"
-                stroke-width="2"
-                viewBox="0 0 24 24"
-                aria-hidden="true"
-              >
-                <path d="M5 13l4 4L19 7" />
-              </svg>
+              <Icon name="check" />
               {{ props.saving ? '保存中…' : `应用全部 (${totalCount})` }}
             </button>
           </div>
