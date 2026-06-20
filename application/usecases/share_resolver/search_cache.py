@@ -18,6 +18,7 @@ from __future__ import annotations
 import threading
 import time
 from collections import OrderedDict
+from copy import deepcopy
 from dataclasses import dataclass
 from typing import Any, Callable, Dict, List, Optional, TypeVar
 
@@ -152,7 +153,7 @@ class LRUSearchCache:
             self._cache.move_to_end(key)
             self._stats.hits += 1
 
-            return entry.value
+            return deepcopy(entry.value)
 
     def set(
         self,
@@ -174,7 +175,7 @@ class LRUSearchCache:
         with self._lock:
             # If key exists, update and move to end
             if key in self._cache:
-                self._cache[key] = CacheEntry(value=results, timestamp=time.monotonic())
+                self._cache[key] = CacheEntry(value=deepcopy(results), timestamp=time.monotonic())
                 self._cache.move_to_end(key)
                 return
 
@@ -186,7 +187,7 @@ class LRUSearchCache:
                 self._stats.evictions += 1
 
             # Add new entry
-            self._cache[key] = CacheEntry(value=results, timestamp=time.monotonic())
+            self._cache[key] = CacheEntry(value=deepcopy(results), timestamp=time.monotonic())
 
     def get_stats(self) -> Dict[str, Any]:
         """Get cache statistics.

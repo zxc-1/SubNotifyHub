@@ -201,7 +201,7 @@ def retry(
             base_delay=base_delay,
             max_delay=max_delay,
             exponential_base=exponential_base,
-            retryable_exceptions=retryable_exceptions or {Exception},
+            retryable_exceptions=retryable_exceptions if retryable_exceptions is not None else {Exception},
         )
         helper = RetryHelper(config)
 

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from typing import Optional
 
 from pydantic import Field, field_validator
@@ -89,7 +90,15 @@ class Cloud115Settings:
         if value is None:
             return []
         if isinstance(value, str):
-            raw_items = value.replace("\n", ",").replace(";", ",").split(",")
+            text = value.strip()
+            if text.startswith("["):
+                try:
+                    parsed = json.loads(text)
+                    raw_items = parsed if isinstance(parsed, list) else [parsed]
+                except json.JSONDecodeError:
+                    raw_items = text.replace("\n", ",").replace(";", ",").split(",")
+            else:
+                raw_items = text.replace("\n", ",").replace(";", ",").split(",")
         elif isinstance(value, (list, tuple, set)):
             raw_items = list(value)
         else:

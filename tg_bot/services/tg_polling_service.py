@@ -68,14 +68,23 @@ class TgPollingService:
         self._stop_evt = stop_evt
 
         # run_polling reads token/mode/enabled from settings; stop_evt is the only arg.
-        self._task = await self._reg.create_task(run_polling(stop_evt), name=self.name)
+        coro = run_polling(stop_evt)
+        try:
+            self._task = await self._reg.create_task(coro, name=self.name)
+        except Exception:
+            self._task = None
+            self._stop_evt = None
+            close = getattr(coro, "close", None)
+            if callable(close):
+                close()
+            raise
         biz.ok(
             "✅ Telegram 轮询已启动：轮询任务已创建并开始拉取更新（mode=%s）。无需操作。",
             mode,
             mode=mode,
         )
 
-    async def stop(self) -> None:
+    async def stop(self) -> None:  # noqa: C901  # modularity: ignore
         # Idempotent: if not running, just clear state.
         t = self._task
         if t is None:

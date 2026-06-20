@@ -160,57 +160,96 @@ def pick_best_candidate(cands: Iterable[Dict[str, Any]]) -> Optional[Dict[str, A
     return xs[0] if xs else None
 
 
+def _candidate_tmdb_id(candidate: Dict[str, Any]) -> Optional[int]:
+    try:
+        tid = int(candidate.get("tmdb_id") or 0)
+    except (ValueError, TypeError) as e:
+        logger.detail(f"TMDB ID 解析失败（跳过候选） - value={candidate.get('tmdb_id') if isinstance(candidate, dict) else None}, 原因={type(e).__name__}")
+        return None
+    return tid if tid > 0 else None
+
+
+def _candidate_year(candidate: Dict[str, Any]) -> Optional[int]:
+    try:
+        return int(candidate.get("year")) if candidate.get("year") not in (None, "") else None
+    except (ValueError, TypeError) as e:
+        logger.detail(f"年份解析失败（视为无年份） - value={candidate.get('year') if isinstance(candidate, dict) else None}, 原因={type(e).__name__}")
+        return None
+
+
+def _candidate_numeric(candidate: Dict[str, Any], key: str, default: float = 0.0) -> float:
+    try:
+        return float(candidate.get(key) or default)
+    except (ValueError, TypeError) as e:
+        logger.detail(f"评分解析失败（使用 {default}） - value={candidate.get(key) if isinstance(candidate, dict) else None}, 原因={type(e).__name__}")
+        return default
+
+
+def _candidate_vote_count(candidate: Dict[str, Any]) -> int:
+    try:
+        return int(candidate.get("vote_count") or 0)
+    except (ValueError, TypeError) as e:
+        logger.detail(f"投票数解析失败（使用 0） - value={candidate.get('vote_count') if isinstance(candidate, dict) else None}, 原因={type(e).__name__}")
+        return 0
+
+
+def _candidate_extra_with_match(candidate: Dict[str, Any]) -> Dict[str, Any]:
+    extra = dict(candidate)
+    if "coverage" not in candidate:
+        return extra
+    extra.setdefault("_match", {})
+    try:
+        extra["_match"]["coverage"] = float(candidate.get("coverage") or 0.0)
+    except (ValueError, TypeError) as e:
+        coverage_value = candidate.get("coverage") if isinstance(candidate, dict) else None
+        logger.warn_once(
+            f"⚠️ 非关键异常已忽略：覆盖率解析失败（已忽略） - value={coverage_value}, 原因={type(e).__name__}。"
+            "建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。"
+        )
+    return extra
+
+
+def _candidate_score_value(candidate: Dict[str, Any]) -> float:
+    try:
+        return float(candidate.get("_fused_score") if candidate.get("_fused_score") is not None else (candidate.get("score") or 0.0))
+    except (ValueError, TypeError) as e:
+        logger.detail(f"分数解析失败（使用 0.0） - value={candidate.get('_fused_score') if isinstance(candidate, dict) else None}, 原因={type(e).__name__}")
+        return 0.0
+
+
+def _scored_candidate_from_dict(candidate: Dict[str, Any]) -> Optional[tuple[CandidateShim, float]]:
+    tid = _candidate_tmdb_id(candidate)
+    if tid is None:
+        return None
+    cand = CandidateShim(
+        tmdb_id=tid,
+        media_type=str(candidate.get("media_type") or "movie").strip().lower() or "movie",
+        title=str(candidate.get("title") or candidate.get("name") or "").strip(),
+        year=_candidate_year(candidate),
+        rating=_candidate_numeric(candidate, "rating", 0.0),
+        vote_count=_candidate_vote_count(candidate),
+        score=1.0,
+        extra=_candidate_extra_with_match(candidate),
+    )
+    return cand, _candidate_score_value(candidate)
+
+
+def _scored_candidates(candidates: Iterable[Dict[str, Any]]) -> list[tuple[CandidateShim, float]]:
+    scored: list[tuple[CandidateShim, float]] = []
+    for candidate in candidates:
+        if not isinstance(candidate, dict):
+            continue
+        scored_candidate = _scored_candidate_from_dict(candidate)
+        if scored_candidate is not None:
+            scored.append(scored_candidate)
+    return scored
+
+
 def should_auto_pick_from_candidates(cands: Iterable[Dict[str, Any]]) -> bool:
     """Auto-pick decision using injected tmdb matcher port."""
     try:
         xs = sort_candidates(cands)
-        scored: list[tuple[CandidateShim, float]] = []
-        for d in xs:
-            if not isinstance(d, dict):
-                continue
-            try:
-                tid = int(d.get("tmdb_id") or 0)
-            except (ValueError, TypeError) as e:
-                logger.detail(f"TMDB ID 解析失败（跳过候选） - value={d.get('tmdb_id') if isinstance(d, dict) else None}, 原因={type(e).__name__}")
-                continue
-            if tid <= 0:
-                continue
-            mt = str(d.get("media_type") or "movie").strip().lower() or "movie"
-            title = str(d.get("title") or d.get("name") or "").strip()
-            try:
-                year = int(d.get("year")) if d.get("year") not in (None, "") else None
-            except (ValueError, TypeError) as e:
-                logger.detail(f"年份解析失败（视为无年份） - value={d.get('year') if isinstance(d, dict) else None}, 原因={type(e).__name__}")
-                year = None
-            try:
-                rating = float(d.get("rating") or 0.0)
-            except (ValueError, TypeError) as e:
-                logger.detail(f"评分解析失败（使用 0.0） - value={d.get('rating') if isinstance(d, dict) else None}, 原因={type(e).__name__}")
-                rating = 0.0
-            try:
-                vc = int(d.get("vote_count") or 0)
-            except (ValueError, TypeError) as e:
-                logger.detail(f"投票数解析失败（使用 0） - value={d.get('vote_count') if isinstance(d, dict) else None}, 原因={type(e).__name__}")
-                vc = 0
-            extra = dict(d)
-            # preserve coverage if present
-            if "coverage" in d:
-                extra.setdefault("_match", {})
-                try:
-                    extra["_match"]["coverage"] = float(d.get("coverage") or 0.0)
-                except (ValueError, TypeError) as e:
-                    logger.warn_once(
-                        f"⚠️ 非关键异常已忽略：覆盖率解析失败（已忽略） - value={d.get('coverage') if isinstance(d, dict) else None}, 原因={type(e).__name__}。"
-                        "建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。"
-                    )
-            cand = CandidateShim(tmdb_id=tid, media_type=mt, title=title, year=year, rating=rating, vote_count=vc, score=1.0, extra=extra)
-            try:
-                sc = float(d.get("_fused_score") if d.get("_fused_score") is not None else (d.get("score") or 0.0))
-            except (ValueError, TypeError) as e:
-                logger.detail(f"分数解析失败（使用 0.0） - value={d.get('_fused_score') if isinstance(d, dict) else None}, 原因={type(e).__name__}")
-                sc = 0.0
-            scored.append((cand, sc))
-        return bool(tmdb().should_auto_pick(scored))
+        return bool(tmdb().should_auto_pick(_scored_candidates(xs)))
     except (ValueError, TypeError, AttributeError, KeyError) as e:
         logger.detail(f"自动选择判断失败（返回 False） - 原因={type(e).__name__}")
         return False

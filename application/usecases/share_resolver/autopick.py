@@ -195,7 +195,7 @@ def check_part_movie_gate(
 def _compute_top_metrics(candidates: List[Dict[str, Any]]) -> Tuple[float, float, float]:
     top = candidates[0]
     try:
-        score = float(top.get("_fused_score") or top.get("score") or 0.0)
+        score = float(top.get("_fused_score") if top.get("_fused_score") is not None else top.get("score") or 0.0)
     except (ValueError, TypeError):
         score = 0.0
 
@@ -208,7 +208,7 @@ def _compute_top_metrics(candidates: List[Dict[str, Any]]) -> Tuple[float, float
         return score, coverage, 0.20
 
     try:
-        second_score = float(candidates[1].get("_fused_score") or candidates[1].get("score") or 0.0)
+        second_score = float(candidates[1].get("_fused_score") if candidates[1].get("_fused_score") is not None else candidates[1].get("score") or 0.0)
     except (ValueError, TypeError):
         second_score = 0.0
     return score, coverage, score - second_score

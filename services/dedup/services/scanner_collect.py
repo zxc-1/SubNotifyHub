@@ -62,6 +62,11 @@ async def _apply_incremental_scan(scanner: Any, options: Any, files: List[Any]) 
         target=options.target,
         current_files=_serialize_files(files),
     )
+    # ``filtered_files`` is for duplicate grouping only. The incremental store
+    # must still be refreshed with the full source snapshot; otherwise a scan
+    # where every file is ``existing`` would overwrite state with an empty list
+    # and make those files look ``new`` again next time.
+    incremental_result.state_files = list(files)
     filtered_files = _apply_incremental_flags(files, incremental_result)
     core.logger.detail(
         "增量扫描 - 需处理文件数=%d (新增=%d, 修改=%d)",
@@ -83,7 +88,14 @@ async def _notify_collect_progress(scanner: Any, task_id: str, files: List[Any],
     if progress_callback:
         task = await scanner._task_store.get_task(task_id)
         if task:
-            progress_callback(task)
+            try:
+                progress_callback(task)
+            except Exception:
+                core.logger.warn(
+                    "⚠️ 扫描进度通知已降级：collect 阶段进度回调抛出异常，已忽略回调失败并继续扫描。建议检查上层订阅者实现。",
+                    任务ID=task_id,
+                    exc_info=True,
+                )
 
 
 async def collect_files(

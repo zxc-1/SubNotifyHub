@@ -88,8 +88,8 @@ async def _get_json(
         backoff=runtime.retry_backoff,
         log_ctx="115_qr:get_json",
     )
-    resp.raise_for_status()
     try:
+        resp.raise_for_status()
         return resp.json()
     finally:
         try:
@@ -274,6 +274,10 @@ async def exchange_qrcode_for_cookie(uid: str) -> str:  # noqa: C901  # modulari
                     from core.suppress import suppress
 
                     suppress(site="cloud115:qrcode:detail_cookie_keys", exc=e, fallback=None)
+                try:
+                    QR_SESSIONS.pop(uid, None)
+                except (KeyError, TypeError):
+                    pass
                 return ";".join([f"{k}={v}" for k, v in cookie_pairs])
 
         try:

@@ -176,6 +176,18 @@ class TestExceptionMetrics:
         assert "unknown" in counts
         assert "unknown" in counts["unknown"]
 
+    def test_record_treats_whitespace_only_values_as_unknown(self) -> None:
+        """纯空白 category/module 也应归一为 unknown。"""
+        from core.exceptions import ExceptionMetrics
+
+        metrics = ExceptionMetrics.__new__(ExceptionMetrics)
+        metrics._init()
+
+        metrics.record("   ", " 	 ")
+        counts = metrics.get_counts()
+
+        assert counts == {"unknown": {"unknown": 1}}
+
     def test_convenience_functions(self) -> None:
         """测试便捷函数。"""
         from core.exceptions import (

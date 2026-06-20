@@ -1,5 +1,7 @@
 import asyncio
+from types import SimpleNamespace
 
+import notifier.worker as worker_module
 from core.logging import get_biz_logger_adapter
 from notifier.worker import NotificationWorker
 from ports.worker import EnqueueStatus
@@ -63,3 +65,44 @@ def test_enqueue_returns_duplicate_when_dedup_hits(monkeypatch, tmp_path):
         assert r2.status == EnqueueStatus.DUPLICATE
 
     asyncio.run(_run())
+
+
+def test_notification_worker_treats_false_string_dedup_persistent_as_disabled(monkeypatch):
+    monkeypatch.setattr(
+        worker_module,
+        "get_settings",
+        lambda: SimpleNamespace(
+            NOTIFIER_MAX_QUEUE_SIZE=10,
+            ENQUEUE_DEDUP_PERSISTENT=None,
+            DEDUP_PERSISTENT="false",
+            ENQUEUE_DEDUP_KEY_PREFIX="dedup:enqueue:",
+            DEDUP_TTL_SECONDS=600,
+            DEDUP_MAX_SIZE=5000,
+        ),
+    )
+
+    w = NotificationWorker(handler=_noop_handler)
+
+    assert w._enqueue_deduper.persistent is False
+
+
+def test_notification_worker_retry_backoff_survives_invalid_numeric_settings(monkeypatch):
+    monkeypatch.setattr(
+        worker_module,
+        "get_settings",
+        lambda: SimpleNamespace(
+            NOTIFIER_MAX_QUEUE_SIZE=10,
+            ENQUEUE_DEDUP_PERSISTENT=False,
+            DEDUP_PERSISTENT=False,
+            ENQUEUE_DEDUP_KEY_PREFIX="dedup:enqueue:",
+            DEDUP_TTL_SECONDS=600,
+            DEDUP_MAX_SIZE=5000,
+            NOTIFIER_RETRY_BACKOFF_MAX_SEC="oops",
+            NOTIFIER_RETRY_JITTER_RATIO="bad",
+        ),
+    )
+    w = NotificationWorker(handler=_noop_handler)
+
+    delay = w._compute_retry_backoff(RuntimeError("boom"), attempts=1, base_backoff=2.0)
+
+    assert delay == 2.0

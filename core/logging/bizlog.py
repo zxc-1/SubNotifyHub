@@ -26,7 +26,8 @@ from .logctx import get_phase, get_span_id, inc_indent, set_phase, set_span, set
 logger = logging.getLogger(__name__)
 
 
-_BIZLOG_PREFIX_MARKERS = ("❌", "⚠", "⚠️", "✅", "▶", "▶️", "ℹ", "ℹ️")
+# Match longer emoji sequences before their text-presentation base glyphs.
+_BIZLOG_PREFIX_MARKERS = ("❌", "⚠️", "⚠", "✅", "▶️", "▶", "ℹ️", "ℹ")
 
 
 def _split_leading_padding(text: str) -> tuple[str, str]:
@@ -94,6 +95,8 @@ def is_detail_enabled(domain: str | None = None) -> bool:
     low = raw.lower()
     if low in {"1", "true", "yes", "y", "on", "all"}:
         return True
+    if low in {"0", "false", "no", "n", "off"}:
+        return False
     dom = str(domain or (get_phase() or "")).strip()
     if not dom:
         return False

@@ -254,7 +254,11 @@ async def _run_hooks(hooks: Iterable[Hook | PluginHookSpec], *, app: FastAPI, se
             # Prefer keyword injection; hooks can accept any subset of these.
             kwargs: dict[str, Any] = {"app": app, "settings": settings}
             sig = inspect.signature(fn)
-            call_kwargs = {k: v for k, v in kwargs.items() if k in sig.parameters}
+            accepts_var_kwargs = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values())
+            if accepts_var_kwargs:
+                call_kwargs = kwargs
+            else:
+                call_kwargs = {k: v for k, v in kwargs.items() if k in sig.parameters}
             await _maybe_await(fn(**call_kwargs))
             biz.ok(f"插件钩子执行成功：{hook_name}（{phase}）{module_suffix}")
         except Exception as exc:

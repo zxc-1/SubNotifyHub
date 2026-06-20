@@ -4,7 +4,17 @@ import asyncio
 import time
 from typing import Any
 
+from core.suppress import safe_int
+
 from .flow_types import FinalizeBranchState, ResolveShareCommand, ResolveShareState, finalize_branch_state_from_payload
+
+
+def _optional_int(value: Any) -> int | None:
+    return safe_int(value) if value is not None else None
+
+
+def _int_value(value: Any, default: int = 0) -> int:
+    return safe_int(value, default=default) or default
 
 
 def _emit_finish(
@@ -57,7 +67,7 @@ def _build_finalize_kwargs(
         "filename": state.filename,
         "hint_name": state.hint_name,
         "q_title": str(state.q_title or ""),
-        "q_year": (int(state.q_year) if state.q_year is not None else None),
+        "q_year": _optional_int(state.q_year),
         "used_title": str(branch_state.used_title or state.used_title or ""),
         "used_year": branch_state.used_year,
         "used_mt": str(branch_state.used_mt or state.used_mt or ""),
@@ -65,7 +75,7 @@ def _build_finalize_kwargs(
         "force_mt": state.force_mt,
         "evidence_temp_unavailable": bool(state.evidence_temp_unavailable),
         "evidence_weak": bool(state.evidence_weak),
-        "evidence_level": int(state.evidence_level),
+        "evidence_level": _int_value(state.evidence_level),
         "evidence_level_desc": str(state.evidence_level_desc),
         "has_msg_hints": bool(state.hints_msg),
         "decision_trace": state.decision_trace,

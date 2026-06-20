@@ -4,6 +4,7 @@ import asyncio
 import time
 from typing import Any, Dict, List, Tuple
 
+from core.bool_flags import parse_bool_flag
 from core.cloud115_urls import cloud115_origin, cloud115_referer, cloud115_webapi_url
 from integrations import cloud115_transport
 from integrations.cloud115 import client as core
@@ -75,7 +76,7 @@ def _coerce_int(value: Any) -> int:
 def _build_downpath_item(raw_item: Dict[str, Any], selected_file_id: int) -> core.Cloud115Item:
     file_id = _coerce_int(raw_item.get("file_id") or raw_item.get("id") or 0)
     name = str(raw_item.get("name") or raw_item.get("file_name") or "")
-    is_selected = (file_id == selected_file_id) if selected_file_id else bool(raw_item.get("is_selected") or raw_item.get("selected"))
+    is_selected = (file_id == selected_file_id) if selected_file_id else parse_bool_flag(raw_item.get("is_selected", raw_item.get("selected")), default=False)
     return core.Cloud115Item(name=name, file_id=file_id, is_selected=is_selected)
 
 

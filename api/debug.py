@@ -37,20 +37,19 @@ async def debug_render(request: Request) -> JSONResponse:
     _ensure_debug_enabled()
 
     try:
-        payload_raw: Any = await request.json()
+        payload = await request.json()
     except Exception as e:
         raise AppValidationError(
             "Invalid JSON body",
             error_code=ErrorCodes.INVALID_JSON,
             status_code=400,
         ) from e
-    if not isinstance(payload_raw, dict):
+    if not isinstance(payload, dict):
         raise AppValidationError(
             "JSON body must be an object",
             error_code=ErrorCodes.VALIDATION_ERROR,
             status_code=400,
         )
-    payload = payload_raw
 
     content = await process_emby_item(payload)
     if not content:
@@ -310,6 +309,34 @@ def _tail_lines(path: Path, n: int = 50, max_bytes: int = 256 * 1024) -> List[st
         return []
 
 
+def _safe_deadletter_file(dl_dir: Path, file: str | None) -> Path | None:
+    if not file:
+        return None
+    raw = Path(str(file))
+    if raw.is_absolute() or raw.name != str(file):
+        return None
+    candidate = dl_dir / raw.name
+    try:
+        base = dl_dir.resolve()
+        resolved = candidate.resolve()
+        if resolved.parent != base:
+            return None
+    except (OSError, ValueError):
+        return None
+    if candidate.exists() and candidate.is_file():
+        return candidate
+    return None
+
+
+def _is_relative_deadletter_path_escape(file: str | None) -> bool:
+    if not file:
+        return False
+    raw = Path(str(file))
+    if raw.is_absolute():
+        return False
+    return raw.name != str(file) or any(part == ".." for part in raw.parts)
+
+
 @router.get("/deadletter", response_class=JSONResponse)
 async def debug_deadletter(file: Optional[str] = None, tail: int = 50, limit_files: int = 30) -> JSONResponse:
     """List deadletter files and show last records summary."""
@@ -348,23 +375,11 @@ async def debug_deadletter(file: Optional[str] = None, tail: int = 50, limit_fil
             logger.detail(f"文件状态获取失败（使用 None） - file={p.name}, 原因={type(e).__name__}")
             files.append({"name": p.name, "size": None, "mtime": None})
 
-    target: Optional[Path] = None
-    if file:
-        try:
-            base_dir = dl_dir.resolve()
-            fp = (dl_dir / str(file)).resolve()
-            fp.relative_to(base_dir)
-        except (OSError, RuntimeError, ValueError) as e:
-            logger.detail(f"deadletter 文件路径拒绝：file={file}, 原因={type(e).__name__}")
-            return error_response(
-                ErrorCodes.VALIDATION_ERROR,
-                "deadletter file must stay under deadletter dir",
-                details={"file": str(file)},
-                status_code=400,
-            )
-        if fp.exists() and fp.is_file():
-            target = fp
-    if target is None and cand:
+    if _is_relative_deadletter_path_escape(file):
+        return error_response(ErrorCodes.VALIDATION_ERROR, "invalid deadletter file path", status_code=400)
+
+    target = _safe_deadletter_file(dl_dir, file)
+    if target is None and not file and cand:
         target = cand[0]
 
     last_items: List[Dict[str, Any]] = []

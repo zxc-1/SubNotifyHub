@@ -11,7 +11,6 @@ from importlib import import_module
 from typing import TYPE_CHECKING, Any, Dict, List, Optional, Set, Tuple
 
 from core.logging import get_biz_logger_adapter
-from services.dedup.services.errors import OperationLogPersistenceError
 
 from ..models import (
     CleanFileDetail,
@@ -21,6 +20,8 @@ from ..models import (
     MediaFile,
     OperationFile,
 )
+from .delete_policy import permanent_delete_unsupported_message
+from .errors import OperationLogPersistenceError
 
 if TYPE_CHECKING:
     from .whitelist import WhitelistManager
@@ -30,6 +31,14 @@ logger = get_biz_logger_adapter(__name__)
 
 def _bootstrap_module():
     return import_module("services.dedup.bootstrap")
+
+
+def _clone_media_file(file: MediaFile) -> MediaFile:
+    return MediaFile.from_dict(file.to_dict())
+
+
+def _clone_group(group: DuplicateGroup) -> DuplicateGroup:
+    return DuplicateGroup.from_dict(group.to_dict())
 
 
 class Cleaner:
@@ -58,14 +67,12 @@ class Cleaner:
         Args:
             cloud115_ops: 115 网盘文件操作客户端（可选，用于实际执行清理）
             whitelist_manager: 白名单管理器（可选，用于检查文件保护状态）
-            operation_log_store: 操作日志存储（可选，用于记录真实清理变更）
         """
         self._cloud115_ops = cloud115_ops
         self._whitelist_manager = whitelist_manager
         self._operation_log_store = operation_log_store
         self._file_cache: Dict[str, MediaFile] = {}
         self._group_cache: Dict[str, DuplicateGroup] = {}
-        self._cache_source: Optional[str] = None
 
     def set_whitelist_manager(self, manager: "WhitelistManager") -> None:
         """设置白名单管理器
@@ -75,34 +82,27 @@ class Cleaner:
         """
         self._whitelist_manager = manager
 
-    def set_file_cache(self, files: List[MediaFile], *, source: str = "manual") -> None:
+    def set_file_cache(self, files: List[MediaFile]) -> None:
         """设置文件缓存，用于获取文件大小等信息
 
         Args:
             files: 媒体文件列表
         """
-        self._file_cache = {f.file_id: f for f in files}
-        self._group_cache = {}
-        self._cache_source = source
+        self._file_cache = {f.file_id: _clone_media_file(f) for f in files}
 
-    def set_group_cache(self, groups: List[DuplicateGroup], *, source: str = "manual") -> None:
+    def set_group_cache(self, groups: List[DuplicateGroup]) -> None:
         """设置重复组缓存，用于追踪受影响的组
 
         Args:
             groups: 重复组列表
         """
-        self._group_cache = {g.group_id: g for g in groups}
+        cloned_groups = [_clone_group(g) for g in groups]
+        self._group_cache = {g.group_id: g for g in cloned_groups}
+        # 同时按本次扫描结果重建文件缓存，避免旧任务残留文件污染预览/清理结果。
         self._file_cache = {}
-        # 同时重建文件缓存，避免旧扫描结果中的文件跨请求残留。
-        for group in groups:
+        for group in cloned_groups:
             for f in group.files:
-                self._file_cache[f.file_id] = f
-        self._cache_source = source
-
-    def _clear_task_cache(self) -> None:
-        self._group_cache.clear()
-        self._file_cache.clear()
-        self._cache_source = None
+                self._file_cache[f.file_id] = _clone_media_file(f)
 
     async def _hydrate_cache_from_task(self, task_id: Optional[str]) -> None:
         """根据 task_id 从 TaskStore 水合文件/组缓存。
@@ -110,7 +110,7 @@ class Cleaner:
         与 FileOpsService._find_file 行为对齐：
         - task_id 非空时拉取该任务的扫描结果；
         - task_id 为 None 时回退到最近一次完成的扫描任务；
-        - 缺失/空结果时清空既有缓存，避免复用上一请求的陈旧扫描结果。
+        - 缺失结果时保持既有缓存不变（不抛异常，让后续白名单/大小上报按空缓存降级）。
 
         这是 /clean/* 端点修复空缓存绕过白名单漏洞的核心入口；
         调用方必须先调用本方法再进入清理主流程。
@@ -123,21 +123,26 @@ class Cleaner:
 
             store = get_task_store()
             groups = None
+            attempted_lookup = False
             if task_id:
+                attempted_lookup = True
                 groups = await store.get_results(task_id)
             else:
                 latest = await store.get_latest_completed_task()
                 if latest:
+                    attempted_lookup = True
                     groups = await store.get_results(latest.task_id)
             if groups:
-                self.set_group_cache(groups, source="task")
-            elif task_id or self._cache_source == "task":
-                self._clear_task_cache()
+                self.set_group_cache(groups)
+            elif attempted_lookup:
+                self._group_cache = {}
+                self._file_cache = {}
         except Exception as exc:
-            if task_id or self._cache_source == "task":
-                self._clear_task_cache()
+            if task_id:
+                self._group_cache = {}
+                self._file_cache = {}
             logger.warn(
-                "⚠️ 清理缓存水合失败：无法从 TaskStore 读取扫描结果，已清除 task 来源缓存以避免复用陈旧扫描结果。建议检查 TaskStore 可用性。",
+                "⚠️ 清理缓存水合失败：无法从 TaskStore 读取扫描结果，将继续执行但白名单/大小上报可能降级。建议检查 TaskStore 可用性。",
                 错误=type(exc).__name__,
                 task_id=str(task_id) if task_id else "",
                 exc_info=True,
@@ -157,15 +162,14 @@ class Cleaner:
         Returns:
             清理结果
         """
+        if request.dry_run:
+            return await self.preview_clean(request, file_cache=file_cache)
+
         # 先从任务 store 水合缓存（task_id 非空时使用特定任务，否则回退到最近完成任务）；
         # 这是 /clean/* 端点修复空缓存绕过白名单漏洞的关键步骤。
         await self._hydrate_cache_from_task(request.task_id)
         if file_cache:
             self._file_cache.update(file_cache)
-
-        # dry_run 模式：只预览不执行
-        if request.dry_run:
-            return await self._preview_clean(request)
 
         result = CleanResult()
         affected_groups: Set[str] = set()
@@ -196,6 +200,28 @@ class Cleaner:
                         size=file_size,
                         status="skipped",
                         reason="白名单保护",
+                    )
+                )
+                continue
+
+            if request.action == "delete":
+                reason = permanent_delete_unsupported_message()
+                logger.warn("⚠️ 清理操作已拒绝：永久删除当前不可用，避免把回收站降级误报为永久删除成功。", 文件ID=file_id, 操作=request.action)
+                result.failed_count += 1
+                result.failed_files.append(
+                    {
+                        "file_id": file_id,
+                        "error": reason,
+                    }
+                )
+                result.file_details.append(
+                    CleanFileDetail(
+                        file_id=file_id,
+                        path=file_info.path if file_info else "",
+                        name=file_info.name if file_info else "",
+                        size=file_size,
+                        status="failed",
+                        reason=reason,
                     )
                 )
                 continue
@@ -264,53 +290,39 @@ class Cleaner:
                 )
 
         result.affected_groups = list(affected_groups)
-        await self._log_clean_operation(request, result)
+        await self._log_clean_operation(request=request, result=result)
         return result
 
-    async def _log_clean_operation(self, request: CleanRequest, result: CleanResult) -> None:
-        """记录真实清理操作。
-
-        OperationLogStore 同时承担 undo 账本，因此只记录实际成功变更的文件；
-        failed/skipped 文件不能进入 files payload，避免后续撤销时误恢复未变更文件。
-        """
-        if request.dry_run or self._operation_log_store is None or result.success_count <= 0:
+    async def _log_clean_operation(self, *, request: CleanRequest, result: CleanResult) -> None:
+        if self._operation_log_store is None or result.success_count <= 0:
             return
-
-        files = [
-            OperationFile(
-                file_id=detail.file_id,
-                path=detail.path,
-                name=detail.name,
-                size=detail.size,
-                original_path=detail.path,
-                target_path=request.target_dir or "" if request.action == "move" else "",
+        successful_files: list[OperationFile] = []
+        for detail in result.file_details:
+            if getattr(detail, "status", "") != "success":
+                continue
+            file_info = self._file_cache.get(detail.file_id)
+            successful_files.append(
+                OperationFile(
+                    file_id=detail.file_id,
+                    path=detail.path or (file_info.path if file_info else ""),
+                    name=detail.name or (file_info.name if file_info else ""),
+                    size=detail.size if detail.size else (file_info.size if file_info else 0),
+                    original_path=detail.path or (file_info.path if file_info else ""),
+                    target_path=str(request.target_dir or "") if request.action == "move" else "",
+                )
             )
-            for detail in result.file_details
-            if detail.status == "success"
-        ]
-        if not files:
+        if not successful_files:
             return
-
-        is_partial = result.failed_count > 0 or result.skipped_count > 0
-        error_message = ""
-        if is_partial:
-            error_message = f"failed={result.failed_count} skipped={result.skipped_count}"
-
+        status = "success" if result.failed_count == 0 else "partial"
+        error_message = "" if result.failed_count == 0 else f"failed={result.failed_count}"
         try:
             await self._operation_log_store.log_operation(
                 op_type=request.action,
-                files=files,
-                status="partial" if is_partial else "success",
+                files=successful_files,
+                status=status,
                 error_message=error_message,
             )
         except Exception as exc:
-            logger.fail(
-                "❌ 操作日志写入失败：清理操作已完成但撤销账本未保存。建议暂停继续清理并检查 operation log 存储。",
-                操作=str(request.action),
-                成功文件数=len(files),
-                错误=type(exc).__name__,
-                exc_info=True,
-            )
             raise OperationLogPersistenceError("operation log was not persisted") from exc
 
     def _track_affected_group(self, file_id: str, affected_groups: Set[str]) -> None:
@@ -454,7 +466,8 @@ class Cleaner:
                 return await self._cloud115_ops.delete_file(file_id, to_recycle=True)
 
             elif action == "delete":
-                return await self._cloud115_ops.delete_file(file_id, to_recycle=False)
+                logger.warn("⚠️ 清理操作已拒绝：永久删除当前不可用，避免把回收站降级误报为永久删除成功。", 文件ID=file_id, 操作=action)
+                return False
 
             else:
                 logger.warn("⚠️ 清理操作已拒绝：未知的清理方式。建议使用 move/trash/delete 之一。", 操作=str(action))

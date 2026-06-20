@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import os
 import shutil
 import threading
 import time
@@ -58,7 +59,7 @@ class PosterCache:
     def __init__(self, cache_dir: Path, config: Optional[PosterCacheConfig] = None) -> None:
         self.cache_dir = cache_dir
         self.cfg = config or PosterCacheConfig(
-            mount_path=env_str("POSTER_CACHE_MOUNT_PATH", "/poster_cache"),
+            mount_path=env_str("POSTER_CACHE_MOUNT_PATH", "").strip() or "/poster_cache",
             max_files=env_int("POSTER_CACHE_MAX_FILES", 500, min_value=0),
             max_total_mb=env_int("POSTER_CACHE_MAX_TOTAL_MB", 200, min_value=0),
             max_age_days=env_int("POSTER_CACHE_MAX_AGE_DAYS", 7, min_value=0),
@@ -189,17 +190,31 @@ class PosterCache:
             ext = src.suffix.lower() if src.suffix else ".jpg"
             dst = self.cache_dir / f"{key}{ext}"
 
+            src_mtime = int(src.stat().st_mtime)
             with self._fs_lock:
                 with file_lock(self._disk_lock_path):
-                    if not dst.exists():
-                        self.cache_dir.mkdir(parents=True, exist_ok=True)
+                    self.cache_dir.mkdir(parents=True, exist_ok=True)
+                    need_refresh = True
+                    if dst.exists():
+                        try:
+                            need_refresh = int(dst.stat().st_mtime) != src_mtime
+                        except Exception:
+                            need_refresh = True
+                    if need_refresh:
                         tmp = dst.with_suffix(dst.suffix + ".tmp")
                         shutil.copyfile(src, tmp)
                         tmp.replace(dst)
+                        try:
+                            os.utime(dst, (src_mtime, src_mtime))
+                        except Exception as e:
+                            logger.warn_once(
+                                "海报缓存：同步本地缓存 mtime 失败: %s。影响：缓存仍可使用，但后续可能重新复制该文件。",
+                                str(dst),
+                                exc=e,
+                            )
                         self._maybe_evict_locked()
 
-            v = int(src.stat().st_mtime)
-            return self._build_url(dst.name, v)
+            return self._build_url(dst.name, src_mtime)
         except Exception as e:
             logger.warn_once(
                 "海报缓存：cache_local_file 失败: %s。建议：如需排查请查看 traceback；必要时可设置 BIZ_DETAIL=1 输出更多调试细节。", local_path, exc=e
@@ -225,7 +240,7 @@ class PosterCache:
             client = await get_http_client()
 
             # Reasonable default headers; can be overridden via env for strict sites.
-            ua = (env_str("POSTER_CACHE_UA", "") or env_str("HOTLIST_UA", "")).strip()
+            ua = env_str("POSTER_CACHE_UA", "").strip() or env_str("HOTLIST_UA", "").strip()
             if not ua:
                 ua = "Mozilla/5.0 (Linux; Android 12) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0 Mobile Safari/537.36"
             headers = {

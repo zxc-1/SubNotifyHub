@@ -129,6 +129,41 @@ def test_http_other_warn_helper_enables_exc_info_when_exc_is_passed(monkeypatch:
     assert recorder.events[0]["kwargs"]["exc_info"] is True
 
 
+@pytest.mark.asyncio
+async def test_http_other_summary_session_data_is_json_safe(monkeypatch: pytest.MonkeyPatch) -> None:
+    captured: dict[str, Any] = {}
+
+    class _SessionManager:
+        def create(self, *_args: Any, data: dict[str, Any], **_kwargs: Any) -> str:
+            json.dumps(data, ensure_ascii=False)
+            captured["data"] = data
+            return "tok-json"
+
+        def get_item(self, *_args: Any, **_kwargs: Any) -> None:
+            return None
+
+    monkeypatch.setattr(http_other_usecase, "_cleanup_h_sessions", lambda: None)
+    monkeypatch.setattr(http_other_usecase, "SESSION_MANAGER", _SessionManager())
+    monkeypatch.setattr(http_other_usecase, "classify_url", lambda *_args, **_kwargs: ("recent", True))
+    monkeypatch.setattr(http_other_usecase, "build_summary_text", lambda *_args, **_kwargs: "summary")
+    monkeypatch.setattr(http_other_usecase, "build_summary_keyboard", lambda *_args, **_kwargs: {"inline_keyboard": []})
+
+    async def _send_message_ret(*_args: Any, **_kwargs: Any) -> int:
+        return 0
+
+    monkeypatch.setattr(http_other_usecase, "tg_send_message_ret", _send_message_ret)
+
+    await http_other_usecase.send_http_other_summary(
+        chat_id=10,
+        user_id=30,
+        share_urls=[],
+        http_other_urls=["https://example.com/a"],
+        http_other_ctx={"https://example.com/a": "recent"},
+    )
+
+    assert captured["data"]["sel"] == [0]
+
+
 def test_session_cleanup_warn_uses_session_owner_fields(monkeypatch: pytest.MonkeyPatch) -> None:
     recorder = _WarnRecorder()
     monkeypatch.setattr(http_other_usecase, "biz", recorder)
@@ -237,6 +272,55 @@ async def test_share_retry_delegate_warn_uses_share_resolve_owner_fields(monkeyp
         expected_site="tg_bot.features.share.resolve_no_tmdb.handle_share_without_tmdb",
         expected_reason="share_resolve_delegate_failed",
     )
+
+
+@pytest.mark.asyncio
+async def test_share_retry_continues_after_one_share_delegate_failure(monkeypatch: pytest.MonkeyPatch) -> None:
+    recorder = _WarnRecorder()
+    monkeypatch.setattr(http_other_usecase, "biz", recorder)
+    monkeypatch.setattr(http_other_usecase, "_http_other_cb_prefix", lambda: "http_other:")
+    monkeypatch.setattr(http_other_usecase, "tg_answer_callback", _noop_async)
+
+    async def _require_callback(*_args: Any, **_kwargs: Any) -> dict[str, Any]:
+        return {
+            "urls": [],
+            "groups": [],
+            "sel": [],
+            "share_urls": ["https://115.com/s/bad", "https://115.com/s/good"],
+            "hint_text": "demo",
+            "season": None,
+            "tmdb_id": None,
+        }
+
+    monkeypatch.setattr(
+        http_other_usecase,
+        "SESSION_MANAGER",
+        SimpleNamespace(require_callback=_require_callback, pop=lambda *_args, **_kwargs: None),
+    )
+
+    tasks: list[Any] = []
+    monkeypatch.setattr(http_other_usecase, "create_task_logged", lambda coro, **_kwargs: tasks.append(coro))
+    seen: list[str] = []
+
+    async def _share_without_tmdb(*_args: Any, share_url: str, **_kwargs: Any) -> None:
+        seen.append(share_url)
+        if share_url.endswith("/bad"):
+            raise RuntimeError("share delegate failed")
+
+    monkeypatch.setattr(http_other_usecase, "handle_share_without_tmdb", _share_without_tmdb)
+
+    await http_other_usecase.process_http_other_callback(
+        {
+            "data": "http_other:share:tok",
+            "id": "cb",
+            "message": {"chat": {"id": 10}, "message_id": 20},
+            "from": {"id": 30},
+        }
+    )
+    await tasks[0]
+
+    assert seen == ["https://115.com/s/bad", "https://115.com/s/good"]
+    assert len(recorder.events) == 1
 
 
 @pytest.mark.asyncio

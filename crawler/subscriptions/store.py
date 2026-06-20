@@ -124,6 +124,7 @@ async def enqueue_delivery_for_article(
     if scan_id:
         # Ensure UUID type compatibility
         scan_uuid = uuid.UUID(str(scan_id))
+    notify_flag = parse_bool_flag(notify_enabled, default=True) if notify_enabled is not None else None
     # Defaults: only notify terminal failures (success optional).
     res = await pool.execute(
         sql,
@@ -135,8 +136,8 @@ async def enqueue_delivery_for_article(
         magnet,
         save_path,
         json.dumps(meta or {}, ensure_ascii=False),
-        bool(notify_enabled) if notify_enabled is not None else False,
-        bool(notify_enabled) if notify_enabled is not None else True,
+        notify_flag if notify_flag is not None else False,
+        notify_flag if notify_flag is not None else True,
     )
     # Some DB clients return command-tag strings like "INSERT 0 1" / "INSERT 0 0"
     return str(res).strip().endswith(" 1")

@@ -179,3 +179,85 @@ async def test_cloud115_usecase_test_cookie_propagates_cancelled_error(monkeypat
 
     with pytest.raises(asyncio.CancelledError):
         await uc.test_cookie(cookie="explicit-cookie")
+
+
+@pytest.mark.asyncio
+async def test_cloud115_usecase_qrcode_and_downpath_methods_delegate_with_module_signatures(monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: dict[str, Any] = {}
+
+    async def fake_qrcode_start(payload: dict[str, Any] | None) -> dict[str, Any]:
+        seen["qrcode_start_payload"] = payload
+        return {"ok": True, "stage": "start"}
+
+    async def fake_qrcode_poll(qid: str = "", qtoken: str = "") -> dict[str, Any]:
+        seen["qrcode_poll"] = {"qid": qid, "qtoken": qtoken}
+        return {"ok": True, "stage": "poll"}
+
+    async def fake_list_downpath() -> dict[str, Any]:
+        seen["list_downpath"] = True
+        return {"ok": True, "items": [{"name": "Downloads", "file_id": "1", "is_selected": True}]}
+
+    monkeypatch.setattr(cloud115_usecases, "qrcode_start", fake_qrcode_start)
+    monkeypatch.setattr(cloud115_usecases, "qrcode_poll", fake_qrcode_poll)
+    monkeypatch.setattr(cloud115_usecases, "list_downpath", fake_list_downpath)
+
+    uc = cloud115_usecases.Cloud115Usecase(request=SimpleNamespace())
+
+    assert await uc.qrcode_start(payload={"app": "web"}) == {"ok": True, "stage": "start"}
+    assert await uc.qrcode_poll(qid="qid-1", qtoken="token-1") == {"ok": True, "stage": "poll"}
+    assert await uc.list_downpath() == {"ok": True, "items": [{"name": "Downloads", "file_id": "1", "is_selected": True}]}
+    assert seen == {
+        "qrcode_start_payload": {"app": "web"},
+        "qrcode_poll": {"qid": "qid-1", "qtoken": "token-1"},
+        "list_downpath": True,
+    }
+
+
+@pytest.mark.asyncio
+async def test_qrcode_poll_tolerates_non_numeric_cached_status(monkeypatch: pytest.MonkeyPatch) -> None:
+    token = {"uid": "u1", "time": "t1", "sign": "s1"}
+    key = cloud115_usecases._cloud115_qr_key(token)
+
+    async def fake_gc() -> None:
+        return None
+
+    async def fake_read_state(read_key: str) -> dict[str, Any]:
+        assert read_key == key
+        return {"status": "oops", "detail": "cached", "cookie": ""}
+
+    monkeypatch.setattr(cloud115_usecases, "_cloud115_qr_gc_async", fake_gc)
+    monkeypatch.setattr(cloud115_usecases, "_cloud115_qr_read_state_async", fake_read_state)
+    monkeypatch.setattr(cloud115_usecases, "_cloud115_qr_ensure_poller", lambda *args, **kwargs: None)
+
+    result = await cloud115_usecases.qrcode_poll(qtoken=cloud115_usecases._cloud115_qr_pack_token(token))
+
+    assert result == {"ok": True, "status": 0, "detail": "cached"}
+
+
+@pytest.mark.asyncio
+async def test_list_downpath_tolerates_dirty_timeout_setting(monkeypatch: pytest.MonkeyPatch) -> None:
+    seen: dict[str, Any] = {}
+
+    class DummyClient:
+        def __init__(self, cookie: str, *, timeout: float) -> None:
+            seen["cookie"] = cookie
+            seen["timeout"] = timeout
+
+        async def list_downpath(self) -> list[Any]:
+            seen["listed"] = True
+            return []
+
+        async def close(self) -> None:
+            seen["closed"] = True
+
+    monkeypatch.setattr(
+        cloud115_usecases,
+        "get_settings",
+        lambda: SimpleNamespace(CLOUD115_COOKIE="env-cookie", CLOUD115_API_TIMEOUT_SEC="oops"),
+    )
+    monkeypatch.setattr(cloud115_usecases, "Cloud115Client", DummyClient)
+
+    result = await cloud115_usecases.list_downpath()
+
+    assert result == {"ok": True, "items": []}
+    assert seen == {"cookie": "env-cookie", "timeout": 30.0, "listed": True, "closed": True}

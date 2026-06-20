@@ -26,6 +26,23 @@ DEFAULT_MIN_COVERAGE = 0.45
 DEFAULT_MAX_SHOW = 8
 
 
+def _candidate_score(candidate: Dict[str, Any]) -> float:
+    try:
+        fused = candidate.get("_fused_score")
+        if fused is not None:
+            return float(fused)
+        return float(candidate.get("score") or 0.0)
+    except (ValueError, TypeError):
+        return 0.0
+
+
+def _candidate_coverage(candidate: Dict[str, Any]) -> float:
+    try:
+        return float(candidate.get("coverage") or 0.0)
+    except (ValueError, TypeError):
+        return 0.0
+
+
 def is_ui_keepable(
     candidate: Dict[str, Any],
     min_score: float = DEFAULT_MIN_SCORE,
@@ -50,20 +67,10 @@ def is_ui_keepable(
         return False
 
     # Get score (prefer fused_score)
-    try:
-        fused = candidate.get("_fused_score")
-        if fused is not None:
-            sc = float(fused)
-        else:
-            sc = float(candidate.get("score") or 0.0)
-    except (ValueError, TypeError):
-        sc = 0.0
+    sc = _candidate_score(candidate)
 
     # Get coverage
-    try:
-        cov = float(candidate.get("coverage") or 0.0)
-    except (ValueError, TypeError):
-        cov = 0.0
+    cov = _candidate_coverage(candidate)
 
     # Check title
     title = str(candidate.get("title") or candidate.get("name") or "").strip()
@@ -154,7 +161,7 @@ def get_ui_candidates(
     if sort_by_fused:
         candidates = sorted(
             candidates,
-            key=lambda x: float(x.get("_fused_score") if x.get("_fused_score") is not None else x.get("score") or 0),
+            key=lambda x: _candidate_score(x) if isinstance(x, dict) else 0.0,
             reverse=True,
         )
 
@@ -241,19 +248,8 @@ def compute_ui_stats(
             garbage += 1
             continue
 
-        try:
-            fused = c.get("_fused_score")
-            if fused is not None:
-                sc = float(fused)
-            else:
-                sc = float(c.get("score") or 0.0)
-        except (ValueError, TypeError):
-            sc = 0.0
-
-        try:
-            cov = float(c.get("coverage") or 0.0)
-        except (ValueError, TypeError):
-            cov = 0.0
+        sc = _candidate_score(c)
+        cov = _candidate_coverage(c)
 
         if sc >= min_score and cov >= min_coverage:
             above += 1
@@ -262,19 +258,8 @@ def compute_ui_stats(
 
     # Top-1 stats
     top1 = candidates[0] if candidates else {}
-    try:
-        fused = top1.get("_fused_score")
-        if fused is not None:
-            top1_score = float(fused)
-        else:
-            top1_score = float(top1.get("score") or 0.0)
-    except (ValueError, TypeError):
-        top1_score = 0.0
-
-    try:
-        top1_coverage = float(top1.get("coverage") or 0.0)
-    except (ValueError, TypeError):
-        top1_coverage = 0.0
+    top1_score = _candidate_score(top1) if isinstance(top1, dict) else 0.0
+    top1_coverage = _candidate_coverage(top1) if isinstance(top1, dict) else 0.0
 
     top1_passes = is_ui_keepable(top1, min_score, min_coverage) if top1 else False
 

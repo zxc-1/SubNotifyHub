@@ -15,8 +15,8 @@ def test_r4d_dashboard_health_and_sqlite_are_scanned_by_broad_exception_contract
     baseline = _read(BASELINE)
     contract = _read(NO_BROAD_EXCEPTION_CONTRACT)
 
-    assert "services/dashboard/usecases.py::_dashboard_health" in baseline
-    assert "services/dashboard/usecases.py::_refresh_dashboard_health" in baseline
+    assert "services/dashboard/usecases.py::get_stats" in baseline
+    assert "services/dashboard/usecases.py::get_services" in baseline
     assert 'Path("core/services/dashboard_health.py")' in contract
     assert 'Path("crawler/db/sqlite.py")' in contract
     assert "core/services/dashboard_health.py::_check_emby" in baseline

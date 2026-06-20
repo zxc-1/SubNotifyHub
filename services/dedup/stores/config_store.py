@@ -42,6 +42,10 @@ class ConfigValidationError(Exception):
     pass
 
 
+def _clone_config(config: DedupConfig) -> DedupConfig:
+    return DedupConfig.from_json(config.to_json())
+
+
 class ConfigStore:
     """配置存储
 
@@ -79,7 +83,7 @@ class ConfigStore:
         """
         if not self._loaded:
             await self._load_config()
-        return self._config or self._default_config()
+        return _clone_config(self._config or self._default_config())
 
     async def save_config(self, config: DedupConfig) -> None:
         """保存配置
@@ -97,7 +101,7 @@ class ConfigStore:
             await self._save_to_file(config)
 
         # 持久化成功后再提交内存状态，避免写盘失败造成内存/磁盘分裂。
-        self._config = config
+        self._config = _clone_config(config)
         self._loaded = True
 
     def validate_config(self, config: DedupConfig) -> None:
@@ -185,7 +189,7 @@ class ConfigStore:
             config = DedupConfig.from_dict(data)
             if not isinstance(config.adult_dirs, list):
                 raise ConfigValidationError("adult_dirs must be a list")
-            self._config = config
+            self._config = _clone_config(config)
         except Exception:
             self._config = self._default_config()
 
@@ -209,9 +213,9 @@ class ConfigStore:
         default_config = DedupConfig()
         if self._storage_path:
             await self._save_to_file(default_config)
-        self._config = default_config
+        self._config = _clone_config(default_config)
         self._loaded = True
-        return default_config
+        return _clone_config(default_config)
 
     async def update_adult_dirs(self, dirs: List[str]) -> None:
         """更新成人目录列表"""

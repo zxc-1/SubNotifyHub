@@ -118,6 +118,9 @@ class RateLimiter:
             if self._tokens < 1:
                 wait_time = (1 - self._tokens) / self._config.rate_limit_per_second
                 await asyncio.sleep(wait_time)
+                # 该请求消耗了等待后生成的 token；刷新 refill 时钟，
+                # 避免下一个请求立即把同一段等待时间再次折算为可用 token。
+                self._last_update = time.monotonic()
                 self._tokens = 0
             else:
                 self._tokens -= 1

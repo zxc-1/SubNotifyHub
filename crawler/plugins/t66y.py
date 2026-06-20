@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 import re
 from datetime import datetime
 from typing import Any
@@ -28,6 +29,21 @@ def _require_bs4() -> None:
         raise ConfigurationError("Missing optional dependency: bs4 (beautifulsoup4)")
 
 
+def _float_or_default(value: Any, default: float) -> float:
+    try:
+        parsed = float(value or default)
+    except (TypeError, ValueError):
+        return float(default)
+    return parsed if math.isfinite(parsed) else float(default)
+
+
+def _int_or_default(value: Any, default: int) -> int:
+    try:
+        return int(value or default)
+    except (TypeError, ValueError):
+        return int(default)
+
+
 class T66yPlugin:
     """T66Y crawler plugin (direct scraping aligned with SHT anti-bot style).
 
@@ -44,7 +60,7 @@ class T66yPlugin:
     def __init__(self, ctx: dict[str, Any]):
         self._ctx = ctx
         ua = str(ctx.get("network_user_agent") or "").strip() or None
-        timeout_s = float(ctx.get("network_timeout_s") or 25)
+        timeout_s = _float_or_default(ctx.get("network_timeout_s"), 25.0)
 
         self.ua = ua or (
             "Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.5 Mobile/15E148 Safari/604.1"
@@ -56,12 +72,12 @@ class T66yPlugin:
         self.list_path = str(ctx.get("t66y_list_path") or "/thread0806.php").strip() or "/thread0806.php"
 
         pol = HostRatePolicy(
-            min_delay_s=float(ctx.get("crawler_min_delay_s") or env_float("CRAWLER_MIN_DELAY_S", 1.6)),
-            max_delay_s=float(ctx.get("crawler_max_delay_s") or env_float("CRAWLER_MAX_DELAY_S", 3.8)),
-            burst_every=int(ctx.get("crawler_burst_every") or env_int("CRAWLER_BURST_EVERY", 8)),
+            min_delay_s=_float_or_default(ctx.get("crawler_min_delay_s"), env_float("CRAWLER_MIN_DELAY_S", 1.6)),
+            max_delay_s=_float_or_default(ctx.get("crawler_max_delay_s"), env_float("CRAWLER_MAX_DELAY_S", 3.8)),
+            burst_every=_int_or_default(ctx.get("crawler_burst_every"), env_int("CRAWLER_BURST_EVERY", 8)),
             burst_rest_range_s=(
-                float(ctx.get("crawler_burst_rest_min_s") or env_float("CRAWLER_BURST_REST_MIN_S", 5.0)),
-                float(ctx.get("crawler_burst_rest_max_s") or env_float("CRAWLER_BURST_REST_MAX_S", 10.0)),
+                _float_or_default(ctx.get("crawler_burst_rest_min_s"), env_float("CRAWLER_BURST_REST_MIN_S", 5.0)),
+                _float_or_default(ctx.get("crawler_burst_rest_max_s"), env_float("CRAWLER_BURST_REST_MAX_S", 10.0)),
             ),
         )
         self.limiter = HostRateLimiter(pol)

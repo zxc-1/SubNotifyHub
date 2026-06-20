@@ -17,6 +17,7 @@ from typing import Any, Dict, Optional
 
 from ports.tg_bot_api import TgBotApiPort
 from tg_bot.infra.telegram_api import (
+    _resolve_token,
     tg_answer_callback,
     tg_call_json,
     tg_clear_keyboard,
@@ -129,7 +130,12 @@ class TelegramBotApiAdapter(TgBotApiPort):
         timeout: int | None = None,
         allowed_updates: list[str] | None = None,
     ) -> list[dict[str, Any]]:
-        return await tg_get_updates(offset=offset, timeout=timeout, allowed_updates=allowed_updates)
+        return await tg_get_updates(
+            _resolve_token(),
+            offset=0 if offset is None else offset,
+            timeout=25 if timeout is None else timeout,
+            allowed_updates=allowed_updates,
+        )
 
 
 __all__ = ["TelegramBotApiAdapter"]

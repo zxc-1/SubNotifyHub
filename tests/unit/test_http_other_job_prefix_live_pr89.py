@@ -31,6 +31,18 @@ def _make_module(name: str, **attrs: object) -> ModuleType:
 
 
 def _build_package_modules(usecase: ModuleType) -> dict[str, ModuleType]:
+    def _settings_bool(value, *, default: bool = False):  # type: ignore[no-untyped-def]
+        if isinstance(value, str):
+            normalized = value.strip().lower()
+            if normalized in {"1", "true", "yes", "on"}:
+                return True
+            if normalized in {"0", "false", "no", "off", ""}:
+                return False
+            return bool(default)
+        if value is None:
+            return bool(default)
+        return bool(value)
+
     return {
         "tg_bot": _make_package("tg_bot"),
         "tg_bot.features": _make_package("tg_bot.features"),
@@ -41,6 +53,7 @@ def _build_package_modules(usecase: ModuleType) -> dict[str, ModuleType]:
         "ports": _make_package("ports"),
         "tg_bot.callbacks": _make_package("tg_bot.callbacks"),
         "tg_bot.common": _make_package("tg_bot.common"),
+        "tg_bot.common.settings_flags": _make_module("tg_bot.common.settings_flags", settings_bool=_settings_bool),
         "tg_bot.storage.tables": _make_package("tg_bot.storage.tables"),
         "tg_bot.features.http_other.http_other_usecase": usecase,
     }
@@ -274,6 +287,52 @@ def test_http_other_callback_ignores_stale_prefix_after_live_prefix_switch(monke
 
     assert answers == ["已忽略"]
     assert edit_clear_calls == []
+    assert edit_kb_calls == []
+    assert create_job_calls == []
+    assert create_task_calls == []
+
+
+def test_http_other_commit_treats_false_string_job_flag_as_disabled(monkeypatch) -> None:
+    usecase, prefixes_module, answers, edit_clear_calls, edit_kb_calls, create_job_calls, create_task_calls = _load_http_other_usecase_for_job_prefix(
+        monkeypatch
+    )
+    inline_calls: list[dict[str, object]] = []
+
+    meta = {
+        "urls": ["https://example.com/a"],
+        "groups": ["rec"],
+        "sel": {0},
+        "share_urls": [],
+        "wp_path_id": None,
+    }
+
+    async def _require_callback(*args, **kwargs):
+        del args, kwargs
+        return meta
+
+    async def _handle_cloud115_offline(**kwargs):
+        inline_calls.append(dict(kwargs))
+        return []
+
+    usecase.SESSION_MANAGER.require_callback = _require_callback
+    usecase.get_settings = lambda: SimpleNamespace(TG_JOB_ENABLED="false")
+    usecase.handle_cloud115_offline = _handle_cloud115_offline
+    prefixes_module.CBPrefix = SimpleNamespace(HTTP_OTHER="http_other_new:", JOB="job_new:")
+
+    asyncio.run(
+        usecase.process_http_other_callback(
+            {
+                "data": "http_other_new:commit:tok-new",
+                "id": "cb-new",
+                "message": {"chat": {"id": 1}, "message_id": 2},
+                "from": {"id": 3},
+            }
+        )
+    )
+
+    assert answers == ["已提交"]
+    assert edit_clear_calls[-1] == (1, 2, "📥 ⏳ 已收到 1 条离线任务，正在处理…")
+    assert inline_calls == [{"chat_id": 1, "urls": ["https://example.com/a"], "wp_path_id_override": None, "user_id": 3}]
     assert edit_kb_calls == []
     assert create_job_calls == []
     assert create_task_calls == []

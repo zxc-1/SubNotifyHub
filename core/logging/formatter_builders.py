@@ -252,6 +252,12 @@ class BizTextFormatter(logging.Formatter):
 class JsonLineFormatter(logging.Formatter):
     """One-line JSON log formatter for files/collectors."""
 
+    def _indent(self, record: logging.LogRecord) -> int:
+        try:
+            return int(getattr(record, "indent", 0) or 0)
+        except Exception:
+            return 0
+
     def format(self, record: logging.LogRecord) -> str:
         payload: Dict[str, Any] = {
             "ts": _format_ts(record, ms=_env_flag("LOG_TS_MS", False)),
@@ -266,7 +272,7 @@ class JsonLineFormatter(logging.Formatter):
             "req_method": str(getattr(record, "req_method", "") or get_req_method() or ""),
             "req_path": str(getattr(record, "req_path", "") or get_req_path() or ""),
             "trace_id": str(getattr(record, "trace_id", "") or get_trace_id() or ""),
-            "indent": int(getattr(record, "indent", 0) or 0),
+            "indent": self._indent(record),
             "span_id": str(getattr(record, "span_id", "") or get_span_id() or ""),
             "parent_span_id": str(getattr(record, "parent_span_id", "") or get_parent_span_id() or ""),
         }

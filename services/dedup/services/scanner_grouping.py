@@ -81,6 +81,7 @@ def create_duplicate_group(
     media_title = extract_media_title(scanner, scored_files)
     media_id = scored_files[0].media_id or core.extract_media_id_from_path(scored_files[0].path) or ""
     media_type = "adult" if scored_files[0].is_adult else "movie"
+    scores = [float(getattr(media_file, "quality_score", 0.0) or 0.0) for media_file in scored_files]
 
     return core.DuplicateGroup(
         group_id=str(uuid.uuid4()),
@@ -92,6 +93,8 @@ def create_duplicate_group(
         reclaimable_size=reclaimable_size,
         files=scored_files,
         recommended_file_id=recommended.file_id,
+        best_score=max(scores) if scores else 0.0,
+        worst_score=min(scores) if scores else 0.0,
         match_type=match_type,
         is_exact_duplicate=is_exact_duplicate,
     )

@@ -57,6 +57,26 @@ CN_NUMBERS = {
     "十": 10,
 }
 
+
+def _parse_season_number(num_str: str) -> Optional[int]:
+    """Parse Arabic or simple Chinese season numbers."""
+    if num_str in CN_NUMBERS:
+        return CN_NUMBERS[num_str]
+    try:
+        return int(num_str)
+    except ValueError:
+        pass
+
+    if "十" not in num_str:
+        return None
+    left, right = num_str.split("十", 1)
+    tens = 1 if not left else CN_NUMBERS.get(left)
+    ones = 0 if not right else CN_NUMBERS.get(right)
+    if tens is None or ones is None:
+        return None
+    return tens * 10 + ones
+
+
 # Hiragana range: U+3040 - U+309F
 # Katakana range: U+30A0 - U+30FF
 HIRAGANA_RANGE = (0x3040, 0x309F)
@@ -278,13 +298,9 @@ def normalize_season_suffix(title: str) -> Tuple[str, Optional[int]]:
         if match:
             # Extract season number
             num_str = match.group(1)
-            if num_str in CN_NUMBERS:
-                season_num = CN_NUMBERS[num_str]
-            else:
-                try:
-                    season_num = int(num_str)
-                except ValueError:
-                    continue
+            season_num = _parse_season_number(num_str)
+            if season_num is None:
+                continue
 
             # Replace with normalized form
             normalized = re.sub(pattern, replacement.format(season_num), normalized, flags=re.IGNORECASE)

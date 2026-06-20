@@ -282,3 +282,63 @@ def test_type_hub_usecase_source_does_not_freeze_prefix() -> None:
 
     assert "from ...callbacks.prefixes import CBPrefix" not in source
     assert "_PREFIX = CBPrefix.TYPE_HUB" not in source
+
+
+def test_type_hub_usecase_resets_done_when_background_spawn_fails(monkeypatch) -> None:
+    usecase, prefixes_module, _answers, _sent_keyboards, _cleared, _edited, _popped_tokens, session_items = _load_type_hub_usecase_with_fake_prefix_modules(
+        monkeypatch
+    )
+    prefixes_module.CBPrefix = SimpleNamespace(TYPE_HUB="type_hub:")
+    session_items["tok-fail"] = SimpleNamespace(
+        chat_id=1,
+        user_id=3,
+        message_id=2,
+        data={
+            "done": False,
+            "chat_type": "private",
+            "share_urls": ["https://115.com/s/demo"],
+            "offline_urls": [],
+            "hdhive_urls": [],
+        },
+    )
+
+    class _Guard:
+        async def __aenter__(self):
+            return True
+
+        async def __aexit__(self, exc_type, exc, tb):
+            return False
+
+    class _FakeProgress:
+        message_id = 2
+
+        @classmethod
+        async def ensure(cls, *args, **kwargs):
+            del args, kwargs
+            return cls()
+
+    async def _raise_spawn(*args, **kwargs):
+        del args, kwargs
+        raise RuntimeError("spawn failed")
+
+    usecase.CALLBACK_GUARD = SimpleNamespace(guard=lambda *args, **kwargs: _Guard())
+    usecase.TgProgressMessage = _FakeProgress
+    usecase.spawn_bg_task = _raise_spawn
+
+    try:
+        asyncio.run(
+            usecase.process_type_hub_callback(
+                {
+                    "data": "type_hub:share:tok-fail",
+                    "id": "cb-fail",
+                    "message": {"chat": {"id": 1}, "message_id": 2},
+                    "from": {"id": 3},
+                }
+            )
+        )
+    except RuntimeError as exc:
+        assert str(exc) == "spawn failed"
+    else:  # pragma: no cover - defensive assertion
+        raise AssertionError("spawn failure should propagate to the callback wrapper")
+
+    assert session_items["tok-fail"].data["done"] is False

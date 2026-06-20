@@ -9,6 +9,19 @@ from core.logging import get_biz_logger
 biz = get_biz_logger(__name__)
 
 
+def _settings_bool(value: object, *, default: bool = True) -> bool:
+    if isinstance(value, str):
+        normalized = value.strip().lower()
+        if normalized in {"1", "true", "yes", "on"}:
+            return True
+        if normalized in {"0", "false", "no", "off", ""}:
+            return False
+        return bool(default)
+    if value is None:
+        return bool(default)
+    return bool(value)
+
+
 def wire_crawler_realtime_push() -> None:
     """为 crawler run store 注入 WebSocket 实时推送回调（任务状态变更 → 广播到 crawler.tasks 频道）。
 
@@ -22,7 +35,7 @@ def wire_crawler_realtime_push() -> None:
         from settings.runtime import get_settings
 
         settings = get_settings()
-        if not bool(getattr(settings, "WEBSOCKET_ENABLED", True)):
+        if not _settings_bool(getattr(settings, "WEBSOCKET_ENABLED", True), default=True):
             return
     except Exception:
         return

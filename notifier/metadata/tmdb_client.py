@@ -25,6 +25,19 @@ _tmdb_cache_params: Tuple[int, int] = (0, 0)
 _logged_tmdb_gateway_missing: bool = False
 
 
+def _settings_bool(value: object, *, default: bool = True) -> bool:
+    if isinstance(value, str):
+        normalized = value.strip().lower()
+        if normalized in {"1", "true", "yes", "on"}:
+            return True
+        if normalized in {"0", "false", "no", "off", ""}:
+            return False
+        return bool(default)
+    if value is None:
+        return bool(default)
+    return bool(value)
+
+
 def _warn_tmdb_gateway_missing_once(action: str) -> None:
     """Warn once (then detail) when TMDB gateway is missing to avoid log spam."""
     global _logged_tmdb_gateway_missing
@@ -164,88 +177,95 @@ def _media_type_from_item(item: EmbyItem) -> str:
     return "movie" if t == "movie" else "tv"
 
 
-def _tmdb_cache_namespace() -> str:
-    settings = get_settings()
-    lang = str(getattr(settings, "TMDB_LANGUAGE", "") or "").strip()
-    region = str(getattr(settings, "TMDB_REGION", "") or "").strip()
-    return f"{lang}:{region}" if (lang or region) else "default"
+async def fetch_tmdb_for(item: EmbyItem, local: LocalMeta) -> Optional[TmdbMeta]:  # noqa: C901  # modularity: ignore
+    """
+    先按 tmdb_id / imdb_id 查询，不行再按 title+year 搜索。
+    """
+    media_type = _media_type_from_item(item)
 
+    s = get_settings()
+    lang = str(getattr(s, "TMDB_LANGUAGE", "") or "").strip()
+    region = str(getattr(s, "TMDB_REGION", "") or "").strip()
+    cache_ns = f"{lang}:{region}" if (lang or region) else "default"
 
-def _tmdb_append_to_response() -> str:
+    # Decide whether to include images in detail response (for backdrop fallback).
     append_detail = "credits,external_ids"
     try:
-        if bool(getattr(get_settings(), "TMDB_BACKDROP_FROM_IMAGES_ENABLED", True)):
-            append_detail += ",images"
+        if _settings_bool(getattr(s, "TMDB_BACKDROP_FROM_IMAGES_ENABLED", True), default=True):
+            append_detail = append_detail + ",images"
     except Exception as e:
         biz.warn_once(
-            "⚠️ TMDB 配置读取失败：无法判断 TMDB_BACKDROP_FROM_IMAGES_ENABLED，将使用默认行为（开启 images 兜底）。建议：如需排查请查看 traceback。",
-            exc=e,
+            "⚠️ TMDB 配置读取失败：无法判断 TMDB_BACKDROP_FROM_IMAGES_ENABLED，将使用默认行为（开启 images 兜底）。建议：如需排查请查看 traceback。", exc=e
         )
-        append_detail += ",images"
-    return append_detail
+        append_detail = append_detail + ",images"
 
+    # 1. 通过 tmdb_id
+    if local.tmdb_id:
+        key: CacheKey = ("id", f"{cache_ns}:{media_type}:{local.tmdb_id}")
+        cache = _get_tmdb_cache()
+        cached = cache.get(key)
+        if cached:
+            return TmdbMeta(**cached)
 
-async def _fetch_tmdb_by_id(media_type: str, tmdb_id: Any, *, cache_ns: str, append_detail: str) -> Optional[TmdbMeta]:
-    key: CacheKey = ("id", f"{cache_ns}:{media_type}:{tmdb_id}")
-    cache = _get_tmdb_cache()
-    cached = cache.get(key)
-    if cached:
-        return TmdbMeta(**cached)
+        data = await _tmdb_fetch_detail(
+            media_type,
+            local.tmdb_id,
+            append_to_response=append_detail,
+        )
 
-    data = await _tmdb_fetch_detail(media_type, tmdb_id, append_to_response=append_detail)
-    if not data:
-        return None
-    meta = _to_tmdb_meta(data, media_type)
-    cache.set(key, meta.model_dump())
-    return meta
+        if data:
+            meta = _to_tmdb_meta(data, media_type)
+            cache.set(key, meta.model_dump())
+            return meta
 
+    # 2. 搜索
+    # 默认用本地标题；对于剧集 / 集数，优先用剧集名（SeriesName）去搜 TMDB
+    search_title = local.title or item.Name
+    if media_type == "tv":
+        series_name = getattr(local, "series_name", None)
+        if series_name:
+            search_title = series_name
 
-def _tmdb_search_title(item: EmbyItem, local: LocalMeta, media_type: str) -> str:
-    if media_type == "tv" and getattr(local, "series_name", None):
-        return str(local.series_name)
-    return str(local.title or item.Name)
-
-
-def _tmdb_search_year(item: EmbyItem, local: LocalMeta) -> Optional[int]:
     year = local.year or item.ProductionYear
     try:
-        return int(year) if year is not None else None
+        year_i: Optional[int] = int(year) if year is not None else None
     except Exception as e:
         biz.warn_once("⚠️ 解析年份失败。建议：如需排查请查看 traceback；必要时可设置 BIZ_DETAIL=1 输出更多调试细节。", exc=e)
-        return None
-
-
-async def _search_tmdb_meta(media_type: str, search_title: str, year: Optional[int], *, cache_ns: str, append_detail: str) -> Optional[TmdbMeta]:
-    search_key: CacheKey = ("search", f"{cache_ns}:{media_type}:{search_title}:{year or ''}")
+        year_i = None
+    search_key: CacheKey = ("search", f"{cache_ns}:{media_type}:{search_title}:{year_i or ''}")
     cache = _get_tmdb_cache()
     cached = cache.get(search_key)
     if cached:
         return TmdbMeta(**cached)
 
-    data = await _tmdb_search(media_type, query=search_title, year=year, tv_year_fallback=bool(getattr(get_settings(), "TMDB_TV_YEAR_FALLBACK", True)))
-    best = _pick_best_tmdb_candidate((data or {}).get("results") or [], year)
+    data = await _tmdb_search(
+        media_type,
+        query=search_title,
+        year=year_i,
+        tv_year_fallback=_settings_bool(getattr(s, "TMDB_TV_YEAR_FALLBACK", True), default=True),
+    )
+    results = (data or {}).get("results") or []
+
+    if not results:
+        return None
+
+    best = _pick_best_tmdb_candidate(results, year_i)
     if not best:
         return None
-    detail = await _tmdb_fetch_detail(media_type, best.get("id"), append_to_response=append_detail)
-    meta = _to_tmdb_meta(detail or best, media_type)
+
+    # 再查详情拿更完整信息
+    tmdb_id = best.get("id")
+    detail = await _tmdb_fetch_detail(
+        media_type,
+        tmdb_id,
+        append_to_response=append_detail,
+    )
+    if not detail:
+        detail = best
+
+    meta = _to_tmdb_meta(detail, media_type)
     cache.set(search_key, meta.model_dump())
     return meta
-
-
-async def fetch_tmdb_for(item: EmbyItem, local: LocalMeta) -> Optional[TmdbMeta]:
-    """先按 tmdb_id / imdb_id 查询，不行再按 title+year 搜索。"""
-    media_type = _media_type_from_item(item)
-    append_detail = _tmdb_append_to_response()
-    cache_ns = _tmdb_cache_namespace()
-
-    if local.tmdb_id:
-        meta = await _fetch_tmdb_by_id(media_type, local.tmdb_id, cache_ns=cache_ns, append_detail=append_detail)
-        if meta:
-            return meta
-
-    search_title = _tmdb_search_title(item, local, media_type)
-    year = _tmdb_search_year(item, local)
-    return await _search_tmdb_meta(media_type, search_title, year, cache_ns=cache_ns, append_detail=append_detail)
 
 
 def _pick_best_tmdb_candidate(results: list[Dict[str, Any]], year: Optional[int]) -> Optional[Dict[str, Any]]:
@@ -266,114 +286,133 @@ def _pick_best_tmdb_candidate(results: list[Dict[str, Any]], year: Optional[int]
         except ValueError:
             return None
 
+    def _safe_int(value: Any) -> int:
+        try:
+            return int(value or 0)
+        except (TypeError, ValueError):
+            return 0
+
+    def _safe_float(value: Any) -> float:
+        try:
+            return float(value or 0.0)
+        except (TypeError, ValueError):
+            return 0.0
+
     if year:
 
         def _score(item: Dict[str, Any]) -> tuple:
             item_year = _safe_year(item)
             gap = abs(item_year - year) if item_year is not None else 9999
-            votes = item.get("vote_count") or 0
-            pop = item.get("popularity") or 0.0
-            return (gap, -int(votes), -float(pop))
+            votes = _safe_int(item.get("vote_count"))
+            pop = _safe_float(item.get("popularity"))
+            return (gap, -votes, -pop)
 
         return min(results, key=_score)
 
     def _score_no_year(item: Dict[str, Any]) -> tuple:
-        votes = item.get("vote_count") or 0
-        pop = item.get("popularity") or 0.0
-        return (-int(votes), -float(pop))
+        votes = _safe_int(item.get("vote_count"))
+        pop = _safe_float(item.get("popularity"))
+        return (-votes, -pop)
 
     return sorted(results, key=_score_no_year)[0]
 
 
-def _tmdb_release_fields(raw: Dict[str, Any]) -> tuple[Optional[datetime], Optional[int]]:
-    date_str = raw.get("release_date") or raw.get("first_air_date")
-    year = int(date_str[:4]) if date_str else None
-    if not date_str:
-        return None, year
-    try:
-        return datetime.strptime(date_str, "%Y-%m-%d").replace(tzinfo=timezone.utc), year
-    except ValueError:
-        return None, year
-
-
-def _backdrop_images_enabled() -> bool:
-    try:
-        return bool(getattr(get_settings(), "TMDB_BACKDROP_FROM_IMAGES_ENABLED", True))
-    except Exception as e:
-        biz.warn_once("⚠️ TMDB 配置读取失败：无法读取 TMDB_BACKDROP_FROM_IMAGES_ENABLED，将默认开启 images 兜底。建议：如需排查请查看 traceback。", exc=e)
-        return True
-
-
-def _backdrop_score(backdrop: dict) -> tuple[int, float, int]:
-    try:
-        vote_count = int(backdrop.get("vote_count") or 0)
-    except Exception:
-        vote_count = 0
-    try:
-        vote_avg = float(backdrop.get("vote_average") or 0.0)
-    except Exception:
-        vote_avg = 0.0
-    try:
-        width = int(backdrop.get("width") or 0)
-    except Exception:
-        width = 0
-    return vote_count, vote_avg, width
-
-
-def _fallback_backdrop_path(raw: Dict[str, Any]) -> Optional[str]:
-    if not _backdrop_images_enabled():
-        return None
-    best_fp: Optional[str] = None
-    best_score: tuple[int, float, int] = (-1, -1.0, -1)
-    for backdrop in (raw.get("images") or {}).get("backdrops") or []:
-        if not isinstance(backdrop, dict) or not isinstance(backdrop.get("file_path"), str):
-            continue
-        score = _backdrop_score(backdrop)
-        if score > best_score:
-            best_score = score
-            best_fp = backdrop.get("file_path")
-    if best_fp:
-        biz.detail(
-            "ℹ️ TMDB Backdrop 兜底命中：detail.backdrop_path 为空，已从 images.backdrops 选择候选并继续。",
-            选择来源="images.backdrops",
-            file_path=best_fp,
-            score=str(best_score),
-        )
-    return best_fp
-
-
-def _tmdb_list_field(raw: Dict[str, Any], key: str, value_key: str) -> list[Any]:
-    return [item.get(value_key) for item in raw.get(key) or [] if item.get(value_key)]
-
-
-def _tmdb_imdb_id(raw: Dict[str, Any]) -> Any:
-    imdb_id = raw.get("imdb_id")
-    if imdb_id:
-        return imdb_id
-    return (raw.get("external_ids") or {}).get("imdb_id")
-
-
-def _to_tmdb_meta(raw: Dict[str, Any], media_type: str) -> TmdbMeta:
+def _to_tmdb_meta(raw: Dict[str, Any], media_type: str) -> TmdbMeta:  # noqa: C901  # modularity: ignore
     title = raw.get("title") or raw.get("name")
     original_title = raw.get("original_title") or raw.get("original_name")
-    release_dt, year = _tmdb_release_fields(raw)
+    overview = raw.get("overview")
+    date_str = raw.get("release_date") or raw.get("first_air_date")
+    year = None
+    if date_str:
+        try:
+            year = int(str(date_str)[:4])
+        except (ValueError, TypeError):
+            # 个别条目可能只有年份或非法日期，忽略解析错误
+            year = None
+    release_dt = None
+    if date_str:
+        try:
+            release_dt = datetime.strptime(str(date_str), "%Y-%m-%d").replace(tzinfo=timezone.utc)
+        except (ValueError, TypeError):
+            # 个别条目可能只有年份或非法日期，忽略解析错误
+            release_dt = None
+
     poster_path = raw.get("poster_path")
-    backdrop_path = raw.get("backdrop_path") or _fallback_backdrop_path(raw)
+    backdrop_path = raw.get("backdrop_path")
+
+    # PR2: Fallback backdrop from images.backdrops when detail.backdrop_path is missing.
+    if not backdrop_path:
+        try:
+            s = get_settings()
+            enabled = _settings_bool(getattr(s, "TMDB_BACKDROP_FROM_IMAGES_ENABLED", True), default=True)
+        except Exception as e:
+            biz.warn_once("⚠️ TMDB 配置读取失败：无法读取 TMDB_BACKDROP_FROM_IMAGES_ENABLED，将默认开启 images 兜底。建议：如需排查请查看 traceback。", exc=e)
+            enabled = True
+        if enabled:
+            images = raw.get("images") or {}
+            backdrops = images.get("backdrops") or []
+            best_fp: Optional[str] = None
+            best_score: tuple[int, float, int] = (-1, -1.0, -1)
+            for bd in backdrops:
+                if not isinstance(bd, dict):
+                    continue
+                fp = bd.get("file_path")
+                if not fp or not isinstance(fp, str):
+                    continue
+                try:
+                    vote_count = int(bd.get("vote_count") or 0)
+                except Exception:
+                    vote_count = 0
+                try:
+                    vote_avg = float(bd.get("vote_average") or 0.0)
+                except Exception:
+                    vote_avg = 0.0
+                try:
+                    width = int(bd.get("width") or 0)
+                except Exception:
+                    width = 0
+                score = (vote_count, vote_avg, width)
+                if score > best_score:
+                    best_score = score
+                    best_fp = fp
+            if best_fp:
+                backdrop_path = best_fp
+                biz.detail(
+                    "ℹ️ TMDB Backdrop 兜底命中：detail.backdrop_path 为空，已从 images.backdrops 选择候选并继续。",
+                    选择来源="images.backdrops",
+                    file_path=best_fp,
+                    score=str(best_score),
+                )
+    poster_url = get_tmdb_image_url(poster_path) if poster_path else None
+    backdrop_url = get_tmdb_image_url(backdrop_path) if backdrop_path else None
+
+    genres = [g.get("name") for g in raw.get("genres") or [] if g.get("name")]
+    spoken_languages = [lang.get("iso_639_1") for lang in raw.get("spoken_languages") or [] if lang.get("iso_639_1")]
+
+    # 地区信息：origin_country / production_countries
+    origin_countries = [c for c in (raw.get("origin_country") or []) if c]
+    production_countries = raw.get("production_countries") or []
+
+    # ⭐ 先尝试顶层 imdb_id，再看 external_ids.imdb_id
+    imdb_id = raw.get("imdb_id")
+    if not imdb_id:
+        external_ids = raw.get("external_ids") or {}
+        imdb_id = external_ids.get("imdb_id")
 
     return TmdbMeta(
         tmdb_id=raw.get("id"),
-        imdb_id=_tmdb_imdb_id(raw),
+        imdb_id=imdb_id,
         original_title=original_title,
         title=title,
-        overview=raw.get("overview"),
-        poster_url=get_tmdb_image_url(poster_path) if poster_path else None,
-        backdrop_url=get_tmdb_image_url(backdrop_path) if backdrop_path else None,
+        overview=overview,
+        poster_url=poster_url,
+        backdrop_url=backdrop_url,
         score=raw.get("vote_average"),
         vote_count=raw.get("vote_count"),
-        genres=_tmdb_list_field(raw, "genres", "name"),
-        spoken_languages=_tmdb_list_field(raw, "spoken_languages", "iso_639_1"),
-        origin_countries=[country for country in (raw.get("origin_country") or []) if country],
-        production_countries=raw.get("production_countries") or [],
+        genres=genres,
+        spoken_languages=spoken_languages,
+        origin_countries=origin_countries,
+        production_countries=production_countries,
         release_date=release_dt,
         year=year,
         raw=raw,

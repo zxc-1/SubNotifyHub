@@ -523,7 +523,11 @@ async def _guard_and_spawn_type_hub_action(ctx: _TypeHubCallbackContext, meta: D
         meta["done"] = True
         payload = _type_hub_job_payload(meta)
         _log_type_hub_choice(ctx, payload)
-        await _spawn_type_hub_action_job(ctx, payload)
+        try:
+            await _spawn_type_hub_action_job(ctx, payload)
+        except Exception:
+            meta["done"] = False
+            raise
 
 
 async def process_type_hub_callback(cb: Dict[str, Any]) -> None:

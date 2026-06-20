@@ -136,6 +136,18 @@ def test_collect_explicit_python_paths_recurses_directories_and_deduplicates(tmp
     assert paths == [nested_file.resolve(), direct_file.resolve()]
 
 
+def test_collect_explicit_python_paths_allows_repo_under_worktrees_dir(tmp_path, monkeypatch) -> None:
+    repo_root = tmp_path / "project" / ".worktrees" / "feature"
+    target_file = repo_root / "services" / "dashboard" / "usecases.py"
+    _write(target_file)
+
+    monkeypatch.setattr(check_modularity, "REPO_ROOT", repo_root)
+
+    paths = check_modularity._collect_explicit_python_paths(["services/dashboard/usecases.py"])
+
+    assert paths == [target_file.resolve()]
+
+
 def test_main_uses_explicit_paths_without_git_discovery(tmp_path, monkeypatch) -> None:
     target_dir = tmp_path / "notifier" / "service"
     target_file = target_dir / "dispatch.py"

@@ -29,8 +29,23 @@ def test_provider_hint_overrides_with_medium_confidence():
     assert detected.confidence == "medium"
 
 
+def test_provider_hint_still_uses_provider_specific_share_id_parser():
+    detected = ShareProviderDetector().detect(ShareInput("https://cloud.189.cn/t/share?code=CODE123", None, provider_hint="189_share"))
+
+    assert detected.provider == "189_share"
+    assert detected.share_id == "CODE123"
+    assert detected.confidence == "medium"
+
+
 def test_rejects_malformed_url():
     with pytest.raises(NetdiskRapidError) as exc:
         ShareProviderDetector().detect(ShareInput("not a url", None))
 
     assert exc.value.code == "SOURCE_SHARE_PARSE_FAILED"
+
+
+def test_detects_supported_share_url_with_explicit_port():
+    detected = ShareProviderDetector().detect(ShareInput("https://115.com:443/s/swn123?password=abcd", "abcd"))
+
+    assert detected.provider == "115_share"
+    assert detected.share_id == "swn123"

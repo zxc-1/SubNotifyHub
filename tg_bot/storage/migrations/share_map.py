@@ -8,6 +8,7 @@ biz = get_biz_logger(__name__)
 
 SHARE_MAP_COLUMN_MIGRATIONS = (
     ("ALTER TABLE share_tmdb_map ADD COLUMN season INTEGER", "season"),
+    ("ALTER TABLE share_tmdb_map ADD COLUMN share_host TEXT", "share_host"),
     ("ALTER TABLE share_tmdb_map ADD COLUMN strength TEXT", "strength"),
     ("ALTER TABLE share_tmdb_map ADD COLUMN confidence REAL", "confidence"),
     ("ALTER TABLE share_tmdb_map ADD COLUMN evidence_title TEXT", "evidence_title"),
@@ -21,6 +22,7 @@ CREATE TABLE IF NOT EXISTS share_tmdb_map_v2 (
     share_code TEXT NOT NULL,
     content_hash TEXT NOT NULL DEFAULT '',
     receive_code TEXT,
+    share_host TEXT,
     tmdb_id INTEGER NOT NULL,
     media_type TEXT NOT NULL,
     title TEXT,
@@ -38,7 +40,7 @@ CREATE TABLE IF NOT EXISTS share_tmdb_map_v2 (
 
 SHARE_TMDB_MAP_V2_COPY = """
 INSERT OR REPLACE INTO share_tmdb_map_v2 (
-    share_code, content_hash, receive_code, tmdb_id, media_type, title, year, season,
+    share_code, content_hash, receive_code, share_host, tmdb_id, media_type, title, year, season,
     strength, confidence, evidence_title, evidence_year, file_sig, updated_at
 )
 SELECT
@@ -50,6 +52,7 @@ SELECT
         ELSE COALESCE(NULLIF(file_sig, ''), '')
     END),
     receive_code,
+    COALESCE(share_host, ''),
     tmdb_id,
     media_type,
     title,
@@ -155,6 +158,7 @@ def _rebuild_share_tmdb_map_if_needed(conn: sqlite3.Connection) -> None:
     try:
         if not _share_tmdb_map_needs_rebuild(conn):
             return
+        ensure_share_map_columns(conn)
         conn.execute(SHARE_TMDB_MAP_V2_CREATE)
         _copy_share_tmdb_rows(conn)
         _swap_share_tmdb_tables(conn, backup="share_tmdb_map_bak")
@@ -228,7 +232,10 @@ def _swap_share_tmdb_tables(conn: sqlite3.Connection, *, backup: str) -> None:
 
 def _restore_share_tmdb_backup(conn: sqlite3.Connection, *, backup: str) -> None:
     try:
-        conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='share_tmdb_map'")
+        row = conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='share_tmdb_map'").fetchone()
+        if row:
+            return
+        conn.execute(f"ALTER TABLE {backup} RENAME TO share_tmdb_map")
     except Exception:
         try:
             conn.execute(f"ALTER TABLE {backup} RENAME TO share_tmdb_map")

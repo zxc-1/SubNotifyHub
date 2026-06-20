@@ -62,6 +62,8 @@ def _cache_key(ctx: dict) -> tuple:
         str(ctx.get("crawler_circuit_fail_threshold") or ""),
         str(ctx.get("crawler_circuit_cool_down_s") or ""),
         str(ctx.get("crawler_circuit_cool_down_jitter_s") or ""),
+        str(ctx.get("sehuatang_section_map") or ""),
+        str(ctx.get("x1080x_section_map") or ""),
         _cache_value(ctx, "web_access_enabled"),
         _cache_value(ctx, "web_access_timeout_s"),
         _cache_value(ctx, "web_access_max_attempts"),

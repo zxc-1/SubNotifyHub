@@ -131,6 +131,68 @@ def compute_backoff_delay(attempt: int, base_delay: float = 1.0, max_delay: floa
     return delay
 
 
+def _retryable_exception_types(retryable_exceptions: Optional[Tuple[Type[Exception], ...]]) -> Tuple[Type[Exception], ...]:
+    return retryable_exceptions if retryable_exceptions is not None else RETRYABLE_EXCEPTIONS
+
+
+def _retry_delay_for_error(error: Exception, attempt: int, base_delay: float, max_delay: float) -> float:
+    delay = compute_backoff_delay(attempt, base_delay, max_delay)
+    if isinstance(error, TMDBRateLimitError) and error.retry_after:
+        return max(delay, float(error.retry_after))
+    return delay
+
+
+def _log_retry_attempt(error: Exception, attempt: int, max_retries: int, delay: float) -> None:
+    biz.warn(
+        "⚠️ TMDB API 调用失败，将在稍后重试：详情见字段。",
+        stage="tmdb_retry",
+        attempt=attempt + 1,
+        max_retries=max_retries,
+        delay_sec=round(delay, 3),
+        err=type(error).__name__,
+        reason=str(error)[:200],
+    )
+
+
+def _notify_retry_callback(on_retry: Optional[Callable[[Exception, int], None]], error: Exception, attempt: int) -> None:
+    if not on_retry:
+        return
+    try:
+        on_retry(error, attempt)
+    except Exception as e2:
+        suppress(site="share_resolver/retry:on_retry", exc=e2, fallback=None)
+
+
+async def _call_with_retry(
+    func: Callable[..., Any],
+    args: tuple[Any, ...],
+    kwargs: dict[str, Any],
+    *,
+    max_retries: int,
+    base_delay: float,
+    max_delay: float,
+    retryable_exceptions: Tuple[Type[Exception], ...],
+    on_retry: Optional[Callable[[Exception, int], None]],
+) -> Any:
+    last_exception = None
+    for attempt in range(max_retries + 1):
+        try:
+            return await func(*args, **kwargs)
+        except retryable_exceptions as e:
+            last_exception = e
+            if attempt >= max_retries:
+                break
+            delay = _retry_delay_for_error(e, attempt, base_delay, max_delay)
+            _log_retry_attempt(e, attempt, max_retries, delay)
+            _notify_retry_callback(on_retry, e, attempt)
+            await asyncio.sleep(delay)
+        except NON_RETRYABLE_EXCEPTIONS:
+            raise
+    if last_exception:
+        raise last_exception
+    raise ExternalServiceError("Retry logic error")
+
+
 def with_retry(
     max_retries: int = 2,
     base_delay: float = 1.0,
@@ -139,43 +201,21 @@ def with_retry(
     on_retry: Optional[Callable[[Exception, int], None]] = None,
 ):
     """Decorator for async functions with exponential backoff retry."""
-    if retryable_exceptions is None:
-        retryable_exceptions = RETRYABLE_EXCEPTIONS
+    retryable_exceptions = _retryable_exception_types(retryable_exceptions)
 
     def decorator(func):
         @functools.wraps(func)
         async def wrapper(*args, **kwargs):
-            last_exception = None
-            for attempt in range(max_retries + 1):
-                try:
-                    return await func(*args, **kwargs)
-                except retryable_exceptions as e:
-                    last_exception = e
-                    if attempt >= max_retries:
-                        break
-                    delay = compute_backoff_delay(attempt, base_delay, max_delay)
-                    if isinstance(e, TMDBRateLimitError) and e.retry_after:
-                        delay = max(delay, float(e.retry_after))
-                    biz.warn(
-                        "⚠️ TMDB API 调用失败，将在稍后重试：详情见字段。",
-                        stage="tmdb_retry",
-                        attempt=attempt + 1,
-                        max_retries=max_retries,
-                        delay_sec=round(delay, 3),
-                        err=type(e).__name__,
-                        reason=str(e)[:200],
-                    )
-                    if on_retry:
-                        try:
-                            on_retry(e, attempt)
-                        except Exception as e2:
-                            suppress(site="share_resolver/retry:on_retry", exc=e2, fallback=None)
-                    await asyncio.sleep(delay)
-                except NON_RETRYABLE_EXCEPTIONS:
-                    raise
-            if last_exception:
-                raise last_exception
-            raise ExternalServiceError("Retry logic error")
+            return await _call_with_retry(
+                func,
+                args,
+                kwargs,
+                max_retries=max_retries,
+                base_delay=base_delay,
+                max_delay=max_delay,
+                retryable_exceptions=retryable_exceptions,
+                on_retry=on_retry,
+            )
 
         return wrapper
 
@@ -224,10 +264,10 @@ def classify_http_error(status_code: int, response_text: Optional[str] = None, c
     if status_code == 404:
         return TMDBNotFoundError(message=response_text or "Resource not found", context=ctx)
     elif status_code == 429:
-        retry_after = ctx.get("retry_after")
+        retry_after = _parse_retry_after(ctx.get("retry_after"))
         return TMDBRateLimitError(
             message=response_text or "Rate limit exceeded",
-            retry_after=int(retry_after) if retry_after else None,
+            retry_after=retry_after,
             context=ctx,
         )
     elif 500 <= status_code < 600:
@@ -255,6 +295,16 @@ def is_temporary_unavailable(error: Exception) -> bool:
     if isinstance(error, (ConnectionError, OSError)):
         return True
     return False
+
+
+def _parse_retry_after(value: Any) -> Optional[int]:
+    if value in (None, ""):
+        return None
+    try:
+        retry_after = int(value)
+    except (TypeError, ValueError):
+        return None
+    return retry_after if retry_after >= 0 else None
 
 
 class RetryContext:

@@ -338,11 +338,13 @@ class KVBackedDedupStore:
 
 
 _KV_SINGLETON: KVStore | None = None
+_KV_SINGLETON_KEY: str | None = None
+_KV_SINGLETON_BACKEND: str | None = None  # legacy test/reset alias
 _ASYNC_KV_SINGLETON: AsyncKVStore | None = None
+_ASYNC_KV_SINGLETON_KEY: str | None = None
+_ASYNC_KV_SINGLETON_BACKEND: str | None = None  # legacy test/reset alias
 _BLOB_SINGLETON: BlobStore | None = None
-_KV_SINGLETON_KEY: str = ""
-_ASYNC_KV_SINGLETON_KEY: str = ""
-_BLOB_SINGLETON_KEY: str = ""
+_BLOB_SINGLETON_ROOT: str | None = None
 
 
 def get_kv_store() -> KVStore:
@@ -376,14 +378,14 @@ def get_kv_store() -> KVStore:
         backend = ""
     backend = backend or "sqlite"
 
-    global _KV_SINGLETON, _KV_SINGLETON_KEY
-    fallback_key = f"{backend}:memory-fallback"
-    if _KV_SINGLETON is not None and _KV_SINGLETON_KEY in {backend, fallback_key}:
+    global _KV_SINGLETON, _KV_SINGLETON_KEY, _KV_SINGLETON_BACKEND
+    if _KV_SINGLETON is not None and _KV_SINGLETON_KEY == backend:
         return _KV_SINGLETON
 
     if backend == "memory":
         _KV_SINGLETON = MemoryKVStore()
         _KV_SINGLETON_KEY = backend
+        _KV_SINGLETON_BACKEND = backend
         return _KV_SINGLETON
 
     # Default: sqlite, but auto-fallback to memory if sqlite isn't usable.
@@ -405,11 +407,15 @@ def get_kv_store() -> KVStore:
 
         _KV_SINGLETON = sqlite_store
         _KV_SINGLETON_KEY = backend
+        _KV_SINGLETON_BACKEND = backend
         return _KV_SINGLETON
     except Exception:
         biz.warn("KV 存储：SQLite 后端不可用，回退到内存存储。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。", exc_info=True)
+        if isinstance(_KV_SINGLETON, MemoryKVStore) and _KV_SINGLETON_KEY == f"{backend}:memory-fallback":
+            return _KV_SINGLETON
         _KV_SINGLETON = MemoryKVStore()
-        _KV_SINGLETON_KEY = fallback_key
+        _KV_SINGLETON_KEY = f"{backend}:memory-fallback"
+        _KV_SINGLETON_BACKEND = _KV_SINGLETON_KEY
         return _KV_SINGLETON
 
 
@@ -444,27 +450,30 @@ def get_kv_store_async() -> AsyncKVStore:
         backend = ""
     backend = backend or "sqlite"
 
-    global _ASYNC_KV_SINGLETON, _ASYNC_KV_SINGLETON_KEY
-    fallback_key = f"{backend}:memory-fallback"
-    if isinstance(_KV_SINGLETON, MemoryKVStore) and _KV_SINGLETON_KEY == fallback_key:
-        if _ASYNC_KV_SINGLETON is not None and _ASYNC_KV_SINGLETON_KEY == fallback_key:
-            return _ASYNC_KV_SINGLETON
-        _ASYNC_KV_SINGLETON = AsyncMemoryKVStore(inner=_KV_SINGLETON)
-        _ASYNC_KV_SINGLETON_KEY = fallback_key
-        return _ASYNC_KV_SINGLETON
-
-    if _ASYNC_KV_SINGLETON is not None and _ASYNC_KV_SINGLETON_KEY == backend:
+    global _ASYNC_KV_SINGLETON, _ASYNC_KV_SINGLETON_KEY, _ASYNC_KV_SINGLETON_BACKEND
+    sync_fallback_active = isinstance(_KV_SINGLETON, MemoryKVStore) and _KV_SINGLETON_KEY == f"{backend}:memory-fallback"
+    if _ASYNC_KV_SINGLETON is not None and (
+        _ASYNC_KV_SINGLETON_KEY == f"{backend}:memory-fallback" or (_ASYNC_KV_SINGLETON_KEY == backend and not sync_fallback_active)
+    ):
         return _ASYNC_KV_SINGLETON
 
     if backend == "memory":
         _ASYNC_KV_SINGLETON = AsyncMemoryKVStore()
         _ASYNC_KV_SINGLETON_KEY = backend
+        _ASYNC_KV_SINGLETON_BACKEND = backend
+        return _ASYNC_KV_SINGLETON
+
+    if sync_fallback_active:
+        _ASYNC_KV_SINGLETON = AsyncMemoryKVStore(inner=_KV_SINGLETON)
+        _ASYNC_KV_SINGLETON_KEY = _KV_SINGLETON_KEY
+        _ASYNC_KV_SINGLETON_BACKEND = _ASYNC_KV_SINGLETON_KEY
         return _ASYNC_KV_SINGLETON
 
     # Default: sqlite. No synchronous warm-up here to avoid accidentally
     # creating/running event loops in library code.
     _ASYNC_KV_SINGLETON = AsyncSQLiteKVStore()
     _ASYNC_KV_SINGLETON_KEY = backend
+    _ASYNC_KV_SINGLETON_BACKEND = backend
     return _ASYNC_KV_SINGLETON
 
 
@@ -494,13 +503,9 @@ def get_blob_store() -> BlobStore:
         )
         root = ""
     root = root or "/data/blob_store"
-    resolved, _used_fallback = resolve_file_with_data_fallback(root, fallback_name="blob_store", managed_prefix="/data")
+    resolved, _used_fallback = resolve_file_with_data_fallback(root, fallback_name="blob_store", managed_prefix="/data", is_dir=True)
 
     p = Path(resolved)
-    global _BLOB_SINGLETON, _BLOB_SINGLETON_KEY
-    if _BLOB_SINGLETON is not None and _BLOB_SINGLETON_KEY == str(p):
-        return _BLOB_SINGLETON
-
     try:
         p.mkdir(parents=True, exist_ok=True)
         # writability probe
@@ -525,8 +530,11 @@ def get_blob_store() -> BlobStore:
         )
         p = fallback
 
-    if _BLOB_SINGLETON is not None and _BLOB_SINGLETON_KEY == str(p):
+    global _BLOB_SINGLETON, _BLOB_SINGLETON_ROOT
+    root_key = str(p)
+    if _BLOB_SINGLETON is not None and _BLOB_SINGLETON_ROOT == root_key:
         return _BLOB_SINGLETON
+
     _BLOB_SINGLETON = FSBlobStore(p)
-    _BLOB_SINGLETON_KEY = str(p)
+    _BLOB_SINGLETON_ROOT = root_key
     return _BLOB_SINGLETON

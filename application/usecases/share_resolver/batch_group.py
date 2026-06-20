@@ -81,40 +81,36 @@ _AUDIO = [
 ]
 
 
+def _resolution_quality_weight(text: str) -> float:
+    for res, weight in _RESOLUTION:
+        if f"{res}P" in text:
+            return weight
+    return 0.0
+
+
+def _pattern_quality_weight(text: str, patterns: Iterable[Tuple[str, float]]) -> float:
+    for pattern, weight in patterns:
+        if re.search(pattern, text):
+            return weight
+    return 0.0
+
+
+def _quality_signal_weights(text: str) -> Tuple[float, ...]:
+    return (
+        _pattern_quality_weight(text, _HDR),
+        _pattern_quality_weight(text, _CODEC),
+        _pattern_quality_weight(text, _SOURCE),
+        _pattern_quality_weight(text, _AUDIO),
+    )
+
+
 def quality_score(name: str) -> float:
     """Heuristic quality score from filename tokens."""
     s = str(name or "")
     if not s:
         return 0.0
     u = s.upper()
-    sc = 0.0
-
-    for res, w in _RESOLUTION:
-        if f"{res}P" in u:
-            sc += w
-            break
-
-    for pat, w in _HDR:
-        if re.search(pat, u):
-            sc += w
-            break
-
-    for pat, w in _CODEC:
-        if re.search(pat, u):
-            sc += w
-            break
-
-    for pat, w in _SOURCE:
-        if re.search(pat, u):
-            sc += w
-            break
-
-    for pat, w in _AUDIO:
-        if re.search(pat, u):
-            sc += w
-            break
-
-    return sc
+    return _resolution_quality_weight(u) + sum(_quality_signal_weights(u))
 
 
 def dedup_by_episode(

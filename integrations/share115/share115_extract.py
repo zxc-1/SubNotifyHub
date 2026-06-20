@@ -98,11 +98,18 @@ def _is_fileish_name(name: str) -> bool:
     return bool(has_ext and ext and ext not in {".", ".."})
 
 
+def _flag_is_truthy(value: Any) -> bool:
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, int):
+        return value != 0
+    if isinstance(value, str):
+        return value.strip().lower() in ("1", "true", "yes", "2")
+    return bool(value)
+
+
 def _infer_is_dir(item: Dict[str, Any], name: str) -> bool:
-    raw_is_dir = item.get("is_dir") or item.get("is_folder") or item.get("folder") or item.get("isFolder")
-    is_dir = str(raw_is_dir or "0").strip().lower() in ("1", "true", "yes", "2")
-    if (not is_dir) and isinstance(raw_is_dir, int) and raw_is_dir != 0:
-        is_dir = True
+    is_dir = any(_flag_is_truthy(item.get(key)) for key in ("is_dir", "is_folder", "folder", "isFolder"))
 
     folder_type = item.get("ico") or item.get("type") or item.get("file_category") or item.get("fc")
     folder_type = str(folder_type).lower().strip() if folder_type is not None else ""
@@ -124,12 +131,12 @@ def _normalized_item_ids(item: Dict[str, Any]) -> tuple[str, str]:
     return cid, fid
 
 
-def _should_force_directory(item: Dict[str, Any], *, fileish: bool, fid: str, cid: str) -> bool:
-    if fileish:
+def _should_force_directory(item: Dict[str, Any], *, fileish: bool, fid: str, cid: str, size: int) -> bool:
+    if fileish or fid or size != 0:
         return False
     pc = item.get("pick_code") or item.get("pc")
     has_pick = bool(str(pc).strip()) if pc is not None else False
-    return (not has_pick) and bool(fid or (cid and cid not in ("0", "None")))
+    return (not has_pick) and bool(cid and cid not in ("0", "None"))
 
 
 def extract_share_files(payload: Dict[str, Any]) -> List[ShareFile]:
@@ -154,7 +161,7 @@ def extract_share_files(payload: Dict[str, Any]) -> List[ShareFile]:
         fileish = _is_fileish_name(name)
         size = _as_int(it.get("s") or it.get("file_size") or it.get("size") or 0)
         cid, fid = _normalized_item_ids(it)
-        if (not is_dir) and _should_force_directory(it, fileish=fileish, fid=fid, cid=cid):
+        if (not is_dir) and _should_force_directory(it, fileish=fileish, fid=fid, cid=cid, size=size):
             is_dir = True
 
         # NOTE:

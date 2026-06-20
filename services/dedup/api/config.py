@@ -51,6 +51,33 @@ def _weight_value(data: dict[str, Any], field: str, default: int) -> int | None:
     return value
 
 
+def _prevalidate_weight_object(data: Any, prefix: str) -> JSONResponse | None:
+    if data is None:
+        return None
+    if not isinstance(data, dict):
+        return JSONResponse(status_code=400, content=_error_response("dedup.config.invalid_scoring_config", "JSON_OBJECT_REQUIRED"))
+    for key, value in data.items():
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            return JSONResponse(status_code=400, content=_error_response("dedup.config.invalid_scoring_weights", f"{prefix}.{key} 必须是数字"))
+    return None
+
+
+def _prevalidate_update_body(body: dict[str, Any]) -> JSONResponse | None:
+    scoring_data = body.get("scoring_config")
+    if scoring_data is not None:
+        if not isinstance(scoring_data, dict):
+            return JSONResponse(status_code=400, content=_error_response("dedup.config.invalid_scoring_config", "JSON_OBJECT_REQUIRED"))
+        for name in ("normal_weights", "adult_weights"):
+            error = _prevalidate_weight_object(scoring_data.get(name), f"scoring_config.{name}")
+            if error is not None:
+                return error
+    adult_dirs = body.get("adult_dirs")
+    if adult_dirs is not None:
+        if not isinstance(adult_dirs, list) or any(not isinstance(item, str) for item in adult_dirs):
+            return JSONResponse(status_code=400, content=_error_response("dedup.config.invalid_adult_dirs", "adult_dirs 必须是字符串数组"))
+    return None
+
+
 def _bootstrap_module():
     return import_module("services.dedup.bootstrap")
 
@@ -181,6 +208,9 @@ async def update_config(
     log_fetch(logger, "更新媒体管理配置")
 
     body = await _json_object_or_error(request)
+    prevalidation_error = _prevalidate_update_body(body)
+    if prevalidation_error is not None:
+        return prevalidation_error
 
     from services.dedup import (
         AdultScoringWeights,

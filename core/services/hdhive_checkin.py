@@ -21,6 +21,19 @@ from .hdhive_checkin_planner import HDHiveCheckinPlan, HDHiveCheckinPlanner
 biz = get_biz_logger(__name__)
 
 
+def _settings_bool(value: object, *, default: bool = False) -> bool:
+    if isinstance(value, bool):
+        return value
+    if value is None:
+        return default
+    raw = str(value).strip().lower()
+    if raw in {"1", "true", "yes", "on"}:
+        return True
+    if raw in {"0", "false", "no", "off", ""}:
+        return False
+    return bool(value)
+
+
 @dataclass(slots=True)
 class HDHiveCheckinWorkflowResult:
     owner_chain: list[str]
@@ -176,7 +189,7 @@ async def _apply_notify_policy(results: list[dict[str, Any]]) -> tuple[int, list
     s = get_settings()
     threshold = int(getattr(s, "HDHIVE_CHECKIN_FAIL_NOTIFY_THRESHOLD", 3) or 3)
     threshold = max(1, min(threshold, 10))
-    notify_recovery = bool(getattr(s, "HDHIVE_CHECKIN_NOTIFY_RECOVERY", True))
+    notify_recovery = _settings_bool(getattr(s, "HDHIVE_CHECKIN_NOTIFY_RECOVERY", True), default=True)
 
     today = datetime.now().date().isoformat()
 
@@ -501,7 +514,7 @@ class HDHiveCheckinService:
 
     async def start(self) -> None:
         s = get_settings()
-        if not bool(getattr(s, "HDHIVE_CHECKIN_ENABLED", False)):
+        if not _settings_bool(getattr(s, "HDHIVE_CHECKIN_ENABLED", False)):
             return
 
         stop_evt = asyncio.Event()

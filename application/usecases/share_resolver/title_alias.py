@@ -39,6 +39,16 @@ class AliasCache:
     media_type: str
 
 
+def _clone_alias_cache(entry: AliasCache) -> AliasCache:
+    return AliasCache(
+        aliases=list(entry.aliases),
+        normalized_aliases=list(entry.normalized_aliases),
+        timestamp=entry.timestamp,
+        tmdb_id=entry.tmdb_id,
+        media_type=entry.media_type,
+    )
+
+
 # In-memory cache with TTL
 _ALIAS_CACHE: Dict[Tuple[int, str], AliasCache] = {}
 _ALIAS_CACHE_LOCK = threading.Lock()
@@ -141,7 +151,7 @@ def _get_cached_aliases(tmdb_id: int, media_type: str) -> Optional[AliasCache]:
             del _ALIAS_CACHE[key]
             return None
 
-        return entry
+        return _clone_alias_cache(entry)
 
 
 def _set_cached_aliases(
@@ -154,9 +164,10 @@ def _set_cached_aliases(
 
     # Pre-compute normalized aliases
     normalized = [normalize_alias(a) for a in aliases if a]
+    cached_aliases = list(aliases)
 
     entry = AliasCache(
-        aliases=aliases,
+        aliases=cached_aliases,
         normalized_aliases=normalized,
         timestamp=time.time(),
         tmdb_id=int(tmdb_id),

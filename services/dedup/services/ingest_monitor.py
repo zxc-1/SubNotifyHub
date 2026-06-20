@@ -23,6 +23,23 @@ from services.dedup.models import (
 from services.dedup.services.errors import ConfigPersistenceError, MonitorLogLoadError, MonitorPersistenceError
 
 
+def _clone_monitor_config(config: MonitorConfig) -> MonitorConfig:
+    return MonitorConfig.from_dict(config.to_dict())
+
+
+def _clone_monitor_log(log: MonitorLog) -> MonitorLog:
+    return MonitorLog.from_dict(log.to_dict())
+
+
+def _coerce_file_size(value: Any) -> int:
+    if isinstance(value, bool):
+        return 0
+    try:
+        return max(int(value), 0)
+    except (TypeError, ValueError):
+        return 0
+
+
 def _monitor_log_time_sort_key(log: MonitorLog) -> datetime:
     parsed = parse_iso_datetime_utc(log.timestamp)
     return parsed if parsed is not None else datetime.min
@@ -106,7 +123,7 @@ class IngestMonitor:
                     self._config = MonitorConfig.from_dict(data)
             except Exception as exc:
                 suppress(site="services/dedup/ingest_monitor:get_config", exc=exc, fallback=None)
-        return self._config
+        return _clone_monitor_config(self._config)
 
     async def update_config(self, config: MonitorConfig) -> None:
         """更新监控配置
@@ -120,7 +137,7 @@ class IngestMonitor:
             except Exception as exc:
                 suppress(site="services/dedup/ingest_monitor:update_config", exc=exc, fallback=None)
                 raise ConfigPersistenceError("monitor config was not persisted") from exc
-        self._config = config
+        self._config = _clone_monitor_config(config)
 
     async def _ensure_loaded(self, *, fail_fast: bool = False) -> None:
         """首次访问监控日志 / known_files 时, 从 log_store 暖启动内存缓存。
@@ -197,7 +214,8 @@ class IngestMonitor:
         Returns:
             重复匹配结果，如果没有重复则返回 None
         """
-        if not self._config.enabled:
+        config = await self.get_config()
+        if not config.enabled:
             return None
 
         await self._ensure_loaded(fail_fast=True)
@@ -235,22 +253,25 @@ class IngestMonitor:
     def _extract_file_from_event(self, event: Dict[str, Any]) -> Optional[MediaFile]:
         """从 Emby webhook 事件中提取文件信息"""
         try:
-            item = event.get("Item", {})
-            path = item.get("Path", "")
-            name = item.get("Name", "") or path.split("/")[-1] if path else ""
+            item_payload = event.get("Item")
+            item = item_payload if isinstance(item_payload, dict) else {}
+            path = str(item.get("Path") or event.get("ItemPath") or "")
+            name = str(item.get("Name") or event.get("ItemName") or (path.split("/")[-1] if path else ""))
 
             if not path:
                 return None
 
             # 获取 TMDB ID，确保正确处理 None 和空字符串
-            tmdb_id = item.get("ProviderIds", {}).get("Tmdb")
+            provider_ids = item.get("ProviderIds") if isinstance(item.get("ProviderIds"), dict) else event.get("ProviderIds")
+            provider_ids = provider_ids if isinstance(provider_ids, dict) else {}
+            tmdb_id = provider_ids.get("Tmdb")
             media_id = str(tmdb_id) if tmdb_id else None
 
             return MediaFile(
-                file_id=str(item.get("Id", uuid.uuid4())),
+                file_id=str(item.get("Id") or event.get("ItemId") or uuid.uuid4()),
                 path=path,
                 name=name,
-                size=item.get("Size", 0) or 0,
+                size=_coerce_file_size(item.get("Size") if "Size" in item else event.get("ItemSize")),
                 media_id=media_id,
             )
         except Exception:
@@ -361,7 +382,7 @@ class IngestMonitor:
             key=_monitor_log_time_sort_key,
             reverse=True,
         )
-        return sorted_logs[:limit]
+        return [_clone_monitor_log(log) for log in sorted_logs[:limit]]
 
     async def _log_detection(self, match: DuplicateMatch) -> None:
         """记录检测日志"""
@@ -771,7 +792,7 @@ class IngestMonitor:
             key=_monitor_log_time_sort_key,
             reverse=True,
         )
-        return sorted_logs[:limit]
+        return [_clone_monitor_log(log) for log in sorted_logs[:limit]]
 
 
 # 全局单例

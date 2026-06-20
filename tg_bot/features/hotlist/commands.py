@@ -62,6 +62,13 @@ def _owner_chat_id(current_chat_id: int) -> int:
         return int(current_chat_id)
 
 
+def _command_args(text: str, command_name: str) -> list[str]:
+    parts = str(text or "").strip().split()
+    if parts and parts[0].lstrip("/").split("@", 1)[0] == command_name:
+        return parts[1:]
+    return parts
+
+
 async def _send_disabled_if_needed(chat_id: int) -> bool:
     if is_hotlist_enabled():
         return False
@@ -159,8 +166,8 @@ async def handle_cmd_hotlist_rule(chat_id: int, user_id: int, chat_type: str, te
         return
     owner_id = _owner_chat_id(chat_id)
     # /hotlist_rule <list_key> ...
-    parts = str(text or "").strip().split()
-    if len(parts) < 3:
+    parts = _command_args(text, "hotlist_rule")
+    if len(parts) < 2:
         await tg_send_message(
             chat_id,
             "用法：/hotlist_rule <list_key> min_rating=8 auto_top_n=10 media=movie|tv year_min=2010 year_max=2024 kw_black=综艺,真人秀 tag_black=纪录片\n"
@@ -168,7 +175,7 @@ async def handle_cmd_hotlist_rule(chat_id: int, user_id: int, chat_type: str, te
             "删除：/hotlist_rule <list_key> del=kw_black",
         )
         return
-    lk = str(parts[1]).strip()
+    lk = str(parts[0]).strip()
     if not lk:
         await tg_send_message(chat_id, "参数错误：缺少 list_key")
         return
@@ -182,13 +189,15 @@ async def handle_cmd_hotlist_rule(chat_id: int, user_id: int, chat_type: str, te
     rules = read_auto_rules(f)
 
     # clear
-    if len(parts) == 3 and parts[2].lower() in ("clear", "reset"):
+    rule_tokens = parts[1:]
+
+    if len(rule_tokens) == 1 and rule_tokens[0].lower() in ("clear", "reset"):
         patch_subscription_filters(chat_id=owner_id, list_key=lk, patch={"auto_rules": {}})
         await tg_send_message(chat_id, f"🧹 已清空规则：{lk}")
         return
 
-    updated_rules = remove_rule_keys(rules, collect_deleted_rule_keys(parts[2:]))
-    updated_rules = apply_rule_tokens(updated_rules, parts[2:])
+    updated_rules = remove_rule_keys(rules, collect_deleted_rule_keys(rule_tokens))
+    updated_rules = apply_rule_tokens(updated_rules, rule_tokens)
     patch_subscription_filters(chat_id=owner_id, list_key=lk, patch={"auto_rules": updated_rules})
     await tg_send_message(chat_id, f"✅ 已更新规则：{lk}\n当前：{format_auto_rules(updated_rules)}")
 
@@ -198,8 +207,8 @@ async def handle_cmd_hotlist_add(chat_id: int, user_id: int, chat_type: str, tex
         return
     owner_id = _owner_chat_id(chat_id)
     # /hotlist_add <url>
-    rest = str(text or "").strip().split(maxsplit=1)
-    arg = rest[1].strip() if len(rest) > 1 else ""
+    args = _command_args(text, "hotlist_add")
+    arg = args[0].strip() if args else ""
     if not arg:
         await tg_send_message(chat_id, "用法：/hotlist_add <豆瓣榜单链接>")
         return

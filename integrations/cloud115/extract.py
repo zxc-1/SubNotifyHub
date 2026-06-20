@@ -528,7 +528,12 @@ def _extract_cloud115_offline_urls(text: str, *, limit: Optional[int] = None) ->
     if not text:
         return []
 
-    lim: int = int(limit) if (limit is not None and int(limit) > 0) else 0  # 0 => unlimited
+    try:
+        lim = int(limit) if limit is not None else 0
+    except (TypeError, ValueError):
+        lim = 0
+    if lim <= 0:
+        lim = 0  # 0 => unlimited
 
     urls: List[str] = []
     seen: set[str] = set()

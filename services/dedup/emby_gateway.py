@@ -108,7 +108,7 @@ class EmbyGateway:
                     name = str(library.get("Name") or "").strip()
                     collection_type = str(library.get("CollectionType") or "").lower().strip()
                     if ("成人" in name) or ("adult" in name.lower()) or collection_type == "adult":
-                        adult_count = adult_count or 0
+                        adult_count += 1
             except Exception:
                 logger.warn_once(
                     "⚠️ 已忽略异常并继续执行：__init__ 内部发生异常，已降级继续（不影响主流程）。",
@@ -135,7 +135,7 @@ class EmbyGateway:
             )
             return self._default_stats()
 
-    async def _get_total_size_fast(self, http, max_seconds: float = 5.0) -> tuple[int, str | None]:
+    async def _get_total_size_fast(self, http, max_seconds: float = 5.0) -> tuple[int, str | None]:  # noqa: C901  # modularity: ignore
         import time
 
         now = time.monotonic()
@@ -262,7 +262,7 @@ class EmbyGateway:
             logger.fail("❌ 获取 Emby 项目计数失败：请求 Emby API 时发生异常。建议检查 Emby 服务状态/网络/限流。", 错误=type(exc).__name__, exc_info=True)
             return {}
 
-    async def _get_total_size(self, http) -> int:
+    async def _get_total_size(self, http) -> int:  # noqa: C901  # modularity: ignore
         total = 0
         try:
             import time

@@ -37,7 +37,8 @@ def migrate_env_local_to_env() -> None:
     env_path = Path(get_env_path())
 
     # v1.5.x supported ENV_LOCAL_PATH (default: /data/.env.local)
-    legacy_path = Path(env_str("ENV_LOCAL_PATH", str(env_path.parent / ".env.local")))
+    legacy_raw = env_str("ENV_LOCAL_PATH", "").strip()
+    legacy_path = Path(legacy_raw or str(env_path.parent / ".env.local"))
 
     try:
         if not legacy_path.exists():

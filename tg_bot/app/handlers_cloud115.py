@@ -89,6 +89,8 @@ async def _await_with_soft_budget(
 ) -> tuple[T, None] | tuple[list[Any], str]:
     """Run offline submit with a soft UX budget and a hard safety cap."""
     task = asyncio.create_task(coro, name=f"cloud115_offline:{mid or chat_id}:{job_id or ''}")
+    loop = asyncio.get_running_loop()
+    started_at = loop.time()
     if soft_sec and soft_sec > 0:
         try:
             return await asyncio.wait_for(asyncio.shield(task), timeout=float(soft_sec)), None
@@ -96,7 +98,8 @@ async def _await_with_soft_budget(
             await _edit_soft_budget_notice(chat_id=chat_id, mid=mid, soft_sec=soft_sec)
     try:
         if hard_sec and hard_sec > 0:
-            return await asyncio.wait_for(task, timeout=float(hard_sec)), None
+            remaining = max(0.0, float(hard_sec) - max(0.0, loop.time() - started_at))
+            return await asyncio.wait_for(task, timeout=remaining), None
         return await task, None
     except asyncio.TimeoutError:
         await _cancel_timeout_task(task)

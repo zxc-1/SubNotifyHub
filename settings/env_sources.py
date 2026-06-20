@@ -25,28 +25,36 @@ from core.runtime_env import get_env_path
 biz = get_biz_logger(__name__)
 
 _DOTENV_CACHE: Optional[Dict[str, str]] = None
+_DOTENV_CACHE_PATH: Optional[str] = None
 
 
 def invalidate_dotenv_cache() -> None:
     """Invalidate cached dotenv content (called on settings reload)."""
 
-    global _DOTENV_CACHE
+    global _DOTENV_CACHE, _DOTENV_CACHE_PATH
     _DOTENV_CACHE = None
+    _DOTENV_CACHE_PATH = None
 
 
 def _load_dotenv_once() -> Dict[str, str]:
-    global _DOTENV_CACHE
-    if _DOTENV_CACHE is not None:
-        return _DOTENV_CACHE
+    global _DOTENV_CACHE, _DOTENV_CACHE_PATH
 
+    path = None
     try:
         from core.storage.fs import load_env_file
 
-        _DOTENV_CACHE = load_env_file(get_env_path())
+        path = get_env_path()
+        cache_key = str(path)
+        if _DOTENV_CACHE is not None and _DOTENV_CACHE_PATH == cache_key:
+            return _DOTENV_CACHE
+
+        _DOTENV_CACHE = load_env_file(path)
+        _DOTENV_CACHE_PATH = cache_key
     except Exception:
         # Dotenv file is optional. Fail quietly.
         biz.warn_once("⚠️ 非关键异常已忽略：dotenv 读取失败（已忽略）。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。", exc_info=True)
         _DOTENV_CACHE = {}
+        _DOTENV_CACHE_PATH = str(path) if path is not None else None
     return _DOTENV_CACHE
 
 

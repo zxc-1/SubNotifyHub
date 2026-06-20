@@ -101,7 +101,7 @@ def render_spa_html(request: Request) -> HTMLResponse:
 
     csrf = request.session.get("csrf_token") if hasattr(request, "session") else None
     # 初始/默认密码未改时,session 标记 must_change_password;注入 app_config 供前端路由守卫强制改密。
-    must_change_password = bool(request.session.get("must_change_password", False)) if hasattr(request, "session") else False
+    must_change_password = _routes_base.session_bool(request.session.get("must_change_password", False)) if hasattr(request, "session") else False
 
     app_info = _routes_base.get_app_info(request)
 

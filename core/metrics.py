@@ -60,9 +60,19 @@ class Metrics:
             self._counters[key] += int(value or 0)
 
     def set_gauge(self, name: str, value: float, *, labels: Optional[Mapping[str, object]] = None) -> None:
+        try:
+            gauge_value = float(value)
+        except (ValueError, TypeError) as e:
+            logger.warn_once(
+                f"⚠️ 非关键异常已忽略：指标仪表盘值转换失败（已忽略） - 指标名={name}, 输入值={value!r}, 原因={type(e).__name__}。"
+                "建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。"
+            )
+            return
+        if math.isnan(gauge_value) or math.isinf(gauge_value):
+            return
         with self._lock:
             key = (str(name or "").strip(), _norm_labels(labels))
-            self._gauges[key] = float(value)
+            self._gauges[key] = gauge_value
 
     def observe(self, name: str, value: float, *, labels: Optional[Mapping[str, object]] = None) -> None:
         """Record an observed value.

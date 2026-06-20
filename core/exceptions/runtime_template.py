@@ -279,6 +279,7 @@ def safe_context_template(
     close_on_error: bool,
     close_resource: CloseResourceSync[R],
     warn_close_failure: Callable[[Exception], None],
+    warn_callback_failure: Optional[WarnCallbackFailure] = None,
     handlers: Sequence[SafeContextHandler[R]],
 ) -> Generator[None, None, None]:
     """执行同步 safe context 骨架。"""
@@ -291,7 +292,13 @@ def safe_context_template(
                 continue
 
             if handler.on_exception is not None:
-                handler.on_exception(exc)
+                try:
+                    handler.on_exception(exc)
+                except Exception as callback_exc:
+                    if warn_callback_failure is not None:
+                        warn_callback_failure("on_exception", callback_exc)
+                    else:
+                        warn_close_failure(callback_exc)
 
             _close_resource_sync(
                 resource=resource,
@@ -317,6 +324,7 @@ async def async_safe_context_template(
     close_on_error: bool,
     close_resource: CloseResourceAsync[R],
     warn_close_failure: Callable[[Exception], None],
+    warn_callback_failure: Optional[WarnCallbackFailure] = None,
     handlers: Sequence[SafeContextHandler[R]],
 ) -> AsyncGenerator[None, None]:
     """执行异步 safe context 骨架。"""
@@ -329,7 +337,13 @@ async def async_safe_context_template(
                 continue
 
             if handler.on_exception is not None:
-                handler.on_exception(exc)
+                try:
+                    handler.on_exception(exc)
+                except Exception as callback_exc:
+                    if warn_callback_failure is not None:
+                        warn_callback_failure("on_exception", callback_exc)
+                    else:
+                        warn_close_failure(callback_exc)
 
             await _close_resource_async(
                 resource=resource,

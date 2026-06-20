@@ -44,7 +44,8 @@ def _summarize_tasks(tasks: List[Dict], *, limit: int = 200) -> str:
     total = len(tasks)
     stat: Dict[str, int] = {}
     for t in tasks[: max(0, int(limit or 200))]:
-        st = str((t or {}).get("status") or (t or {}).get("state") or "").strip() or "unknown"
+        item = t if isinstance(t, dict) else {}
+        st = str(item.get("status") or item.get("state") or "").strip() or "unknown"
         stat[st] = stat.get(st, 0) + 1
 
     parts = [f"📥 离线任务概览\n总数：{total}"]

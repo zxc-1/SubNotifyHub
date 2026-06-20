@@ -18,6 +18,7 @@ from __future__ import annotations
 
 from typing import Optional
 
+from core.bool_flags import parse_bool_flag
 from core.cache import kv_cache_delete, kv_cache_get_json, kv_cache_set_json
 from core.logging import get_biz_logger
 from ports.settings_provider import get_settings
@@ -45,12 +46,15 @@ def _override_action_id() -> str:
 
 def _discovery_enabled() -> bool:
     s = get_settings()
-    return bool(getattr(s, "HDHIVE_RESOURCE_UNLOCK_DISCOVERY_ENABLED", True))
+    return parse_bool_flag(getattr(s, "HDHIVE_RESOURCE_UNLOCK_DISCOVERY_ENABLED", True), default=True)
 
 
 def _cache_ttl_sec() -> int:
     s = get_settings()
-    ttl = int(getattr(s, "HDHIVE_RESOURCE_UNLOCK_DISCOVERY_TTL_SEC", 30 * 86400) or 30 * 86400)
+    try:
+        ttl = int(getattr(s, "HDHIVE_RESOURCE_UNLOCK_DISCOVERY_TTL_SEC", 30 * 86400) or 30 * 86400)
+    except (TypeError, ValueError):
+        ttl = 30 * 86400
     return max(3600, ttl)
 
 

@@ -119,8 +119,9 @@ def _load_tmdb_candidate_flow_with_stale_alias(monkeypatch) -> ModuleType:
     live_lookup_flow.tmdb = None
 
     async def _build_candidate_sets_flow(**kwargs):  # type: ignore[no-untyped-def]
-        tmdb_value = live_lookup_flow.tmdb() if callable(live_lookup_flow.tmdb) else live_lookup_flow.tmdb
-        return {"tmdb_value": tmdb_value, "kwargs": kwargs}
+        factory = kwargs["tmdb_factory"]
+        tmdb_value = factory() if callable(factory) else factory
+        return {"tmdb_value": tmdb_value, "kwargs": {key: value for key, value in kwargs.items() if key != "tmdb_factory"}}
 
     live_lookup_flow.build_candidate_sets_flow = _build_candidate_sets_flow
 

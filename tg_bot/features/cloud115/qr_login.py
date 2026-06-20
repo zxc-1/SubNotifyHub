@@ -647,6 +647,7 @@ async def _process_115qrsel_callback_impl(cb: Dict[str, Any]) -> None:
     if action != "pick":
         await tg_api.tg_answer_callback(qid, "未知操作")
         return
+    SESSION_MANAGER.pop(QRSEL_META_SCOPE, token)
     await _handle_qrsel_pick(chat_id, message_id, user_id, app=app, default_app=str(meta.get("default_app") or "alipaymini"))
 
 

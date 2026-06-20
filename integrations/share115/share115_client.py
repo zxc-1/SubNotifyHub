@@ -32,6 +32,25 @@ parsing logic. Higher-level BFS scanning lives in `share115_resolve.py`.
 biz = get_biz_logger(__name__)
 
 __all__ = ["Share115Client"]
+_BOOL_TRUE = {"1", "true", "yes", "on"}
+_BOOL_FALSE = {"0", "false", "no", "off", ""}
+
+
+def _settings_bool(settings: Any, attr: str, default: bool = False) -> bool:
+    try:
+        value = getattr(settings, attr, default)
+    except (AttributeError, TypeError):
+        return default
+    if isinstance(value, bool):
+        return value
+    if value is None:
+        return default
+    raw = str(value).strip().lower()
+    if raw in _BOOL_TRUE:
+        return True
+    if raw in _BOOL_FALSE:
+        return False
+    return bool(value)
 
 
 def _retry_delay(backoff: Tuple[float, float], attempt: int) -> float:
@@ -58,7 +77,7 @@ class Share115Client:
         # Per-request timeout is still respected via httpx request parameters.
         try:
             s = get_settings()
-            self._use_shared_http = bool(getattr(s, "SHARE115_USE_SHARED_HTTP_CLIENT", True))
+            self._use_shared_http = _settings_bool(s, "SHARE115_USE_SHARED_HTTP_CLIENT", True)
         except (AttributeError, TypeError) as e:
             biz.detail("115 分享客户端配置读取失败，使用默认值", 错误=type(e).__name__)
             self._use_shared_http = True

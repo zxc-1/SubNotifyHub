@@ -206,19 +206,26 @@ class AdminConfigEnvCodec:
             return AdminConfigEnvCodec._coerce_bool(raw, default=default)
 
         if isinstance(default, int) and not isinstance(default, bool):
+            if raw is None:
+                return default
             try:
-                return int(raw or default)
+                return int(raw)
             except (AttributeError, TypeError, ValueError):
                 return default
 
         if isinstance(default, float):
+            if raw is None:
+                return default
             try:
-                return float(raw or default)
+                return float(raw)
             except (AttributeError, TypeError, ValueError):
                 return default
 
         try:
-            return str(raw or default)
+            if raw is None:
+                return default
+            text = str(raw)
+            return text if text else str(default)
         except (AttributeError, TypeError):
             return default
 

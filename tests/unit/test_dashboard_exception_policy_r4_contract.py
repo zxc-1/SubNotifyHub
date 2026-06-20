@@ -51,6 +51,20 @@ def test_services_state_read_failure_is_visible_degradation() -> None:
     assert "dashboard_health.state" in result["degraded_components"]
 
 
+def test_services_settings_read_failure_returns_stable_offline_payload() -> None:
+    set_settings_provider(lambda: (_ for _ in ()).throw(RuntimeError("settings unavailable")))
+    uc = get_dashboard_usecase(logger=_logger())
+
+    result = asyncio.run(uc.get_services(app=SimpleNamespace(state=SimpleNamespace()), refresh=False, trace_id="svc-settings-r4"))
+
+    assert result["payload"]["emby"]["status"] == "offline"
+    assert result["payload"]["telegram"]["status"] == "offline"
+    assert result["payload"]["cloud115"]["status"] == "offline"
+    assert result["payload"]["mediahelp"]["status"] == "offline"
+    assert result["partial"] is True
+    assert "settings" in result["degraded_components"]
+
+
 def test_stats_preserves_payload_and_all_degraded_components_when_emby_and_store_fail(monkeypatch) -> None:
     set_settings_provider(lambda: _ConfiguredSettings())
     uc = get_dashboard_usecase(logger=_logger())

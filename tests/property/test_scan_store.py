@@ -415,6 +415,42 @@ class TestScanStoreListAndDelete:
             finally:
                 store.close()
 
+    def test_list_history_orders_iso_offsets_by_utc_instant(self):
+        """历史列表应按真实 UTC instant 倒序，而不是按 ISO 字符串字面排序"""
+        with tempfile.TemporaryDirectory() as tmpdir:
+            db_path = str(Path(tmpdir) / "scan_history.db")
+            store = ScanStore(db_path)
+
+            try:
+                older = ScanResult(
+                    task_id="older-positive-offset",
+                    scan_time="2026-05-17T13:30:00+14:00",
+                    options=ScanOptions(),
+                    summary=ScanSummary(),
+                    groups=[],
+                    status="completed",
+                )
+                newer = ScanResult(
+                    task_id="newer-negative-offset",
+                    scan_time="2026-05-16T23:30:00-01:00",
+                    options=ScanOptions(),
+                    summary=ScanSummary(),
+                    groups=[],
+                    status="completed",
+                )
+                run_async(store.save(older))
+                run_async(store.save(newer))
+
+                entries, total = run_async(store.list_history(page=1, page_size=2))
+
+                assert total == 2
+                assert [entry.task_id for entry in entries] == [
+                    "newer-negative-offset",
+                    "older-positive-offset",
+                ]
+            finally:
+                store.close()
+
     def test_delete_record(self):
         """测试删除记录"""
         with tempfile.TemporaryDirectory() as tmpdir:

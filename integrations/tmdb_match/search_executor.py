@@ -23,6 +23,25 @@ from .tmdb_match_api import (
 from .tmdb_match_core import Candidate, score_candidate_meta
 
 biz = get_biz_logger(__name__)
+_BOOL_TRUE = {"1", "true", "yes", "on"}
+_BOOL_FALSE = {"0", "false", "no", "off", ""}
+
+
+def _settings_bool(settings: object, attr: str, default: bool = False) -> bool:
+    try:
+        value = getattr(settings, attr, default)
+    except (AttributeError, TypeError):
+        return default
+    if isinstance(value, bool):
+        return value
+    if value is None:
+        return default
+    raw = str(value).strip().lower()
+    if raw in _BOOL_TRUE:
+        return True
+    if raw in _BOOL_FALSE:
+        return False
+    return bool(value)
 
 
 def compute_recall_limits(
@@ -116,7 +135,7 @@ def safe_early_stop_ok(
         True if early stopping is safe
     """
     try:
-        if not bool(getattr(get_settings(), "TMDB_SAFE_EARLY_STOP", True)):
+        if not _settings_bool(get_settings(), "TMDB_SAFE_EARLY_STOP", True):
             return False
     except (ValueError, TypeError, AttributeError):
         biz.detail(

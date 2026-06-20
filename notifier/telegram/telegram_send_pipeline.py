@@ -32,6 +32,19 @@ class _ImageCandidate:
     value: str
 
 
+def _settings_bool(value: object, *, default: bool = False) -> bool:
+    if isinstance(value, str):
+        normalized = value.strip().lower()
+        if normalized in {"1", "true", "yes", "on"}:
+            return True
+        if normalized in {"0", "false", "no", "off", ""}:
+            return False
+        return bool(default)
+    if value is None:
+        return bool(default)
+    return bool(value)
+
+
 def _resolve_emby_host() -> str:
     settings = get_settings()
     emby_base = str(getattr(settings, "EMBY_BASE_URL", "") or "").strip()
@@ -459,7 +472,7 @@ async def resolve_send_image(ctx: TelegramSendContext) -> TelegramSendContext:
         ctx.send_mode = "noop"
         ctx.fallback_reason = "missing_content"
         return ctx
-    if bool(getattr(ctx.content, "prefer_text_only", False)):
+    if _settings_bool(getattr(ctx.content, "prefer_text_only", False), default=False):
         ctx.send_mode = "text_only"
         ctx.fallback_reason = "prefer_text_only"
         return ctx
@@ -476,7 +489,7 @@ async def try_primary_send(notifier: Any, ctx: TelegramSendContext) -> bool:
         ctx.fallback_reason = ctx.fallback_reason or "missing_context"
         return False
 
-    if bool(getattr(ctx.content, "prefer_text_only", False)):
+    if _settings_bool(getattr(ctx.content, "prefer_text_only", False), default=False):
         await _send_text_only(notifier, ctx.transport, ctx.formatted_text)
         ctx.sent_via = "text_only"
         return True

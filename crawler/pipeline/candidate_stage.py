@@ -376,11 +376,10 @@ async def persist_discovered_candidates(context: DiscoverJobContext, state: Disc
             )
 
         for index, cand in enumerate(state.candidates, 1):
-            queued_for_detail = await _process_discover_candidate(context, state, cand)
-            if not queued_for_detail and (index == total or index % 10 == 0):
-                await _mark_discover_heartbeat(
-                    context,
-                    progress_done=index,
-                    progress_total=total,
-                    site="crawler/run_job:heartbeat_progress",
-                )
+            await _process_discover_candidate(context, state, cand)
+            await _mark_discover_heartbeat(
+                context,
+                progress_done=index,
+                progress_total=total,
+                site="crawler/run_job:heartbeat_progress",
+            )

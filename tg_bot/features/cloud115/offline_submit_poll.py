@@ -110,7 +110,8 @@ def _apply_task_title_index(succeeded: List[Dict[str, str]], by_key: Dict[str, s
 async def poll_tasks(cl: Cloud115Client, tries: int = 3, interval: float = 2.0) -> List[Dict[str, Any]]:
     """Poll 115 offline task list and return a list of task dicts (best-effort)."""
     last_tasks: List[Dict[str, Any]] = []
-    for i in range(max(1, int(tries or 1))):
+    attempts = max(1, int(tries or 1))
+    for i in range(attempts):
         try:
             resp = await cl.fetch_task_list(page=1)
         except Exception as e:
@@ -126,7 +127,8 @@ async def poll_tasks(cl: Cloud115Client, tries: int = 3, interval: float = 2.0) 
         if tasks:
             last_tasks = tasks
             break
-        await asyncio.sleep(interval)
+        if i < attempts - 1:
+            await asyncio.sleep(interval)
     return last_tasks
 
 

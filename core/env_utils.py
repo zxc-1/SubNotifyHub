@@ -8,6 +8,7 @@ at import/startup time.
 from __future__ import annotations
 
 import logging
+import math
 import os
 from typing import Optional
 
@@ -65,6 +66,8 @@ def env_float(name: str, default: float, *, min_value: Optional[float] = None, m
     else:
         try:
             v = float(raw)
+            if not math.isfinite(v):
+                raise ValueError("non-finite float")
         except (ValueError, TypeError) as e:
             _detail(
                 "环境变量解析失败，使用默认值 - 变量名=%s, 原始值=%r, 默认值=%s, 原因=%s",

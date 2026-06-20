@@ -350,36 +350,57 @@ def _allow_share_flow_fast_path(
     return None
 
 
+def _candidate_vote_count(candidate: Candidate) -> Any:
+    return (candidate.extra or {}).get("vote_count") or candidate.vote_count or 0
+
+
+def _allow_single_candidate_base_rule(candidate: Candidate, best: float) -> bool:
+    vote_count = _safe_int(_candidate_vote_count(candidate), 0)
+    best_cov = _cov(candidate)
+    if best >= 0.82 and best_cov >= 0.55:
+        return True
+    if best >= 0.78 and best_cov >= 0.65:
+        return True
+    if best >= 0.70 and vote_count >= 1500 and best_cov >= 0.35:
+        return True
+    return False
+
+
+def _allow_multi_candidate_gap_rule(best: float, second: float, best_cov: float) -> Optional[bool]:
+    gap = best - second
+    if best_cov < 0.45:
+        return False
+    if best >= 0.86 and gap >= 0.08 and best_cov >= 0.65:
+        return True
+    if best >= 0.82 and best_cov >= 0.90 and gap >= 0.03:
+        return True
+    return None
+
+
+def _allow_vote_prior_gap_rule(scores: List[Tuple[Candidate, float]], best: float, second: float, best_cov: float) -> Optional[bool]:
+    if not (best >= 0.82 and (best - second) >= 0.06 and best_cov >= 0.60):
+        return None
+    try:
+        vote_a = float(_candidate_vote_count(scores[0][0]))
+        vote_b = float(_candidate_vote_count(scores[1][0]))
+    except (TypeError, ValueError, AttributeError):
+        return None
+    if vote_a >= 4 * max(1.0, vote_b) or (vote_a - vote_b >= 500):
+        return True
+    return None
+
+
 def _allow_base_rules(scores: List[Tuple[Candidate, float]]) -> Optional[bool]:
     best_candidate, best_score = scores[0]
     best = float(best_score)
     if len(scores) == 1:
-        vote_count = _safe_int((best_candidate.extra or {}).get("vote_count") or best_candidate.vote_count or 0, 0)
-        best_cov = _cov(best_candidate)
-        if best >= 0.82 and best_cov >= 0.55:
-            return True
-        if best >= 0.78 and best_cov >= 0.65:
-            return True
-        if best >= 0.70 and vote_count >= 1500 and best_cov >= 0.35:
-            return True
-        return False
+        return _allow_single_candidate_base_rule(best_candidate, best)
     second = float(scores[1][1])
     best_cov = _cov(best_candidate)
-    if best_cov < 0.45:
-        return False
-    if best >= 0.86 and (best - second) >= 0.08 and best_cov >= 0.65:
-        return True
-    if best >= 0.82 and best_cov >= 0.90 and (best - second) >= 0.03:
-        return True
-    if best >= 0.82 and (best - second) >= 0.06 and best_cov >= 0.60:
-        try:
-            vote_a = float((scores[0][0].extra or {}).get("vote_count") or scores[0][0].vote_count or 0)
-            vote_b = float((scores[1][0].extra or {}).get("vote_count") or scores[1][0].vote_count or 0)
-        except (TypeError, ValueError, AttributeError):
-            return None
-        if vote_a >= 4 * max(1.0, vote_b) or (vote_a - vote_b >= 500):
-            return True
-    return None
+    gap_rule = _allow_multi_candidate_gap_rule(best, second, best_cov)
+    if gap_rule is not None:
+        return gap_rule
+    return _allow_vote_prior_gap_rule(scores, best, second, best_cov)
 
 
 def _tie_break_features(candidate: Candidate, *, query_year: Optional[int]) -> tuple[int, float, int, float]:

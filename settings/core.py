@@ -109,13 +109,13 @@ class BaseSettingsCore(BaseSettings):
     @classmethod
     def _normalize_blob_store_dir(cls, v: str) -> str:
         configured = str(v or "/data/blob_store").strip() or "/data/blob_store"
-        resolved, _used_fallback = resolve_file_with_data_fallback(configured, fallback_name="blob_store", managed_prefix="/data")
+        resolved, _used_fallback = resolve_file_with_data_fallback(configured, fallback_name="blob_store", managed_prefix="/data", is_dir=True)
         return str(resolved)
 
     @field_validator("LOG_LEVEL")
     @classmethod
     def _normalize_log_level(cls, v: str) -> str:
-        return v.upper()
+        return str(v or "").strip().upper()
 
     @field_validator("EMBY_BASE_URL", "MEDIAHELP_BASE", mode="before")
     @classmethod

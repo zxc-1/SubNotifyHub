@@ -4,6 +4,7 @@ import asyncio
 import time
 from typing import Any, List, Optional
 
+from core.bool_flags import parse_bool_flag
 from core.logging import get_biz_logger, set_kind, set_trace_id
 from core.task_registry import create_task_logged
 from notifier.worker_deadletter import write_deadletter_async
@@ -19,6 +20,13 @@ from .errors import categorize_exc, should_retry
 from .metrics import metrics
 
 biz = get_biz_logger(__name__)
+
+
+def _safe_float(value: Any, default: float = 0.0) -> float:
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return default
 
 
 class NotificationWorker:
@@ -40,12 +48,12 @@ class NotificationWorker:
         s = get_settings()
         enqueue_persistent = getattr(s, "ENQUEUE_DEDUP_PERSISTENT", None)
         if enqueue_persistent is None:
-            enqueue_persistent = bool(getattr(s, "DEDUP_PERSISTENT", False))
+            enqueue_persistent = parse_bool_flag(getattr(s, "DEDUP_PERSISTENT", False), default=False)
         key_prefix = str(getattr(s, "ENQUEUE_DEDUP_KEY_PREFIX", "dedup:enqueue:") or "dedup:enqueue:")
         self._enqueue_deduper = Deduper(
             ttl_seconds=s.DEDUP_TTL_SECONDS,
             max_size=s.DEDUP_MAX_SIZE,
-            persistent=bool(enqueue_persistent),
+            persistent=parse_bool_flag(enqueue_persistent, default=False),
             key_prefix=key_prefix,
         )
         # In-process inflight guard to avoid concurrent duplicate enqueues
@@ -376,9 +384,9 @@ class NotificationWorker:
 
     def _compute_retry_backoff(self, exc: Exception, *, attempts: int, base_backoff: float) -> float:
         settings = get_settings()
-        cap_val = float(getattr(settings, "NOTIFIER_RETRY_BACKOFF_MAX_SEC", 0.0) or 0.0)
+        cap_val = _safe_float(getattr(settings, "NOTIFIER_RETRY_BACKOFF_MAX_SEC", 0.0) or 0.0, 0.0)
         cap = cap_val if cap_val > 0 else None
-        jitter_ratio = float(getattr(settings, "NOTIFIER_RETRY_JITTER_RATIO", 0.0) or 0.0)
+        jitter_ratio = _safe_float(getattr(settings, "NOTIFIER_RETRY_JITTER_RATIO", 0.0) or 0.0, 0.0)
 
         retry_after = get_retry_after_seconds(exc)
         if cap is not None and retry_after is not None:

@@ -191,6 +191,7 @@ def _stop_heartbeat(hb_task: Any, hb_stop: Any) -> None:
 
 
 async def _handle_empty_route(*, chat_id: int, user_id: int, chat_type: str, route_ctx: _RouteContext) -> None:
+    had_http_other = bool(route_ctx.http_other_urls)
     try:
         handlers = build_url_handlers()
         await dispatch_and_consume_urls(
@@ -208,6 +209,9 @@ async def _handle_empty_route(*, chat_id: int, user_id: int, chat_type: str, rou
             "影响：网页链接不会被特性处理器处理，将继续按兜底提示处理",
             exc_info=True,
         )
+
+    if had_http_other and not route_ctx.http_other_urls:
+        return
 
     message = "⚠️ 仅检测到网页链接，未发现 115/离线/HDhive；请粘贴真实 115 分享或 magnet/ed2k。"
     await tg_send_message(chat_id, _with_telegra_tip(message, route_ctx.telegra_tip))

@@ -66,9 +66,13 @@ def _build_push_items(recent_items: list[Any]) -> list[PushLogItemVM]:
 
 async def load_dashboard_recent_context(*, store: Any, recent_total: int) -> dict[str, Any]:
     recent_items = await _load_recent_items(store=store)
+    try:
+        recent_count = int(recent_total or 0)
+    except Exception:
+        recent_count = 0
     return {
         "recent_items": recent_items,
         "poster_wall_urls": _build_poster_wall(recent_items),
         "push_items": _build_push_items(recent_items),
-        "stats": {"recent_count": int(recent_total or 0)},
+        "stats": {"recent_count": recent_count},
     }

@@ -214,3 +214,9 @@ def test_offline_submit_dedup_source_does_not_keep_storage_package_root_import_b
     source = MODULE_PATH.read_text(encoding="utf-8")
 
     assert "from tg_bot.storage import (" not in source
+
+
+def test_real_offline_storage_submodule_exposes_init_db_for_direct_dedup() -> None:
+    from tg_bot.storage.tables import offline
+
+    assert callable(getattr(offline, "init_db", None))

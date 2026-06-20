@@ -170,6 +170,10 @@ def _safe_int_or_none(value: Any) -> int | None:
         return None
 
 
+def _payload_list(value: Any) -> list[Any]:
+    return list(value) if isinstance(value, (list, tuple)) else []
+
+
 @dataclass(slots=True)
 class CandidateBuildContext:
     q_title: str = ""
@@ -240,13 +244,13 @@ def candidate_build_context_from_payload(payload: dict[str, Any]) -> CandidateBu
 
     return CandidateBuildContext(
         q_title=str(data.get("q_title") or ""),
-        q_year=data.get("q_year"),
+        q_year=_safe_int_or_none(data.get("q_year")),
         used_title=str(data.get("used_title") or ""),
-        used_year=data.get("used_year"),
+        used_year=_safe_int_or_none(data.get("used_year")),
         used_mt=str(data.get("used_mt") or ""),
-        used_season=data.get("used_season"),
+        used_season=_safe_int_or_none(data.get("used_season")),
         force_mt=force_mt,
-        selected_hints=list(data.get("selected_hints") or []),
+        selected_hints=_payload_list(data.get("selected_hints")),
         has_main_hint=bool(data.get("has_main_hint")),
         cached_strong=cached_strong,
         cached_weak=cached_weak,
@@ -295,13 +299,13 @@ def tmdb_candidate_pack_from_payload(payload: dict[str, Any]) -> TmdbCandidatePa
     used_mt = str(data.get("used_mt") or "")
 
     return TmdbCandidatePackState(
-        cands_all=list(data.get("cands_all") or []),
-        cands_show=list(data.get("cands_show") or []),
+        cands_all=_payload_list(data.get("cands_all")),
+        cands_show=_payload_list(data.get("cands_show")),
         used_season=used_season,
         used_title=used_title,
         used_year=used_year,
         used_mt=used_mt,
-        selected_hints=list(data.get("selected_hints") or []),
+        selected_hints=_payload_list(data.get("selected_hints")),
         hint_src=dict(hint_src_payload) if isinstance(hint_src_payload, dict) else {},
         has_main_hint=bool(data.get("has_main_hint")),
         skip_stage_b_reason=str(data.get("skip_stage_b_reason") or ""),
@@ -367,8 +371,8 @@ def finalize_branch_state_from_payload(payload: dict[str, Any]) -> FinalizeBranc
         used_year=_safe_int_or_none(data.get("used_year")),
         used_mt=str(data.get("used_mt") or ""),
         used_season=_safe_int_or_none(data.get("used_season")),
-        cands_all=list(data.get("cands_all") or []),
-        cands_show=list(data.get("cands_show") or []),
+        cands_all=_payload_list(data.get("cands_all")),
+        cands_show=_payload_list(data.get("cands_show")),
         picked=picked,
         ok_pick=bool(data.get("ok_pick")),
         auto_strength=str(data.get("auto_strength") or ""),
@@ -451,7 +455,7 @@ def candidate_decision_state_from_payload(payload: dict[str, Any]) -> CandidateD
         auto_strength=str(data.get("auto_strength") or ""),
         decision=str(data.get("decision") or ""),
         decision_code=decision_code,
-        cands_all=list(data.get("cands_all") or []),
+        cands_all=_payload_list(data.get("cands_all")),
         auto_score=auto_score,
         auto_cov=auto_cov,
         auto_gap=auto_gap,
@@ -523,10 +527,10 @@ def hint_pack_state_from_payload(payload: dict[str, Any]) -> HintPackState:
     clean_media_hint = str(data.get("clean_media_hint") or "").strip() or None
 
     return HintPackState(
-        hints_main=list(data.get("hints_main") or []),
-        hints_msg=list(data.get("hints_msg") or []),
-        hints_extra=list(data.get("hints_extra") or []),
-        hints2=list(data.get("hints2") or []),
+        hints_main=_payload_list(data.get("hints_main")),
+        hints_msg=_payload_list(data.get("hints_msg")),
+        hints_extra=_payload_list(data.get("hints_extra")),
+        hints2=_payload_list(data.get("hints2")),
         q_title=str(data.get("q_title") or ""),
         q_year=data.get("q_year"),
         tvish=bool(data.get("tvish")),
@@ -537,22 +541,22 @@ def hint_pack_state_from_payload(payload: dict[str, Any]) -> HintPackState:
         clean_conf=clean_conf,
         clean_media_hint=clean_media_hint,
         standard_rate=standard_rate,
-        episode_set=list(data.get("episode_set") or []),
-        episode_best_files=list(data.get("episode_best_files") or []),
+        episode_set=_payload_list(data.get("episode_set")),
+        episode_best_files=_payload_list(data.get("episode_best_files")),
         episode_dup_count=episode_dup_count,
         count_mismatch=bool(data.get("count_mismatch")),
         share_title=str(data.get("share_title") or ""),
         filename=str(data.get("filename") or ""),
         hint_name=str(data.get("hint_name") or ""),
-        dir_path=list(data.get("dir_path") or []),
-        video_samples=list(data.get("video_samples") or []),
+        dir_path=_payload_list(data.get("dir_path")),
+        video_samples=_payload_list(data.get("video_samples")),
         video_count=video_count,
         vc_reliable=bool(data.get("vc_reliable")),
         evidence_temp_unavailable=bool(data.get("evidence_temp_unavailable")),
         evidence_weak=bool(data.get("evidence_weak")),
         evidence_level=evidence_level,
         evidence_level_desc=str(data.get("evidence_level_desc") or ""),
-        selected_hints=list(data.get("selected_hints") or []),
+        selected_hints=_payload_list(data.get("selected_hints")),
         has_main_hint=bool(data.get("has_main_hint")),
     )
 
@@ -585,10 +589,10 @@ def share_evidence_state_from_payload(payload: dict[str, Any]) -> ShareEvidenceS
         share_title=str(best.get("share_title") or ""),
         filename=str(best.get("filename") or ""),
         hint_name=str(best.get("hint_name") or ""),
-        dir_path=list(best.get("dir_path") or []),
-        video_samples=list(best.get("video_samples") or []),
-        video_file_names=list(best.get("video_file_names") or []),
-        video_files=list(best.get("video_files") or []),
+        dir_path=_payload_list(best.get("dir_path")),
+        video_samples=_payload_list(best.get("video_samples")),
+        video_file_names=_payload_list(best.get("video_file_names")),
+        video_files=_payload_list(best.get("video_files")),
         video_count=video_count,
         vc_reliable=bool(best.get("vc_reliable")),
         file_sig=str(data.get("file_sig") or ""),

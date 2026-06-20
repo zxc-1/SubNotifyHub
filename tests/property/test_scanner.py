@@ -375,7 +375,9 @@ class TestHelperFunctions:
         assert detect_resolution("/movies/Movie.1080i.mkv") == "1080p"
         assert detect_resolution("/movies/Movie.720p.mkv") == "720p"
         assert detect_resolution("/movies/Movie.480p.mkv") == "480p"
+        assert detect_resolution("/movies/Movie.SD.mkv") == "480p"
         assert detect_resolution("/movies/Movie.mkv") is None
+        assert detect_resolution("/movies/Wednesday.S01E01.mkv") is None
 
     def test_detect_codec(self):
         """检测编码"""

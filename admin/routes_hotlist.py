@@ -38,6 +38,13 @@ async def _read_json_object(request: Request) -> Dict[str, Any]:
     return body
 
 
+def _body_chat_id(body: Dict[str, Any]) -> int:
+    try:
+        return int(body.get("chat_id") or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
 def admin_hotlist_page(request: Request, user: str = Depends(get_admin_user)):
     """订阅热榜入口 — Vue Router 接管渲染 MySubsPage / BuiltinsPage / DefaultsPage."""
     from ._spa_html import render_spa_html
@@ -123,7 +130,7 @@ async def admin_hotlist_json(
 @router.post("/admin/api/hotlist/add", response_class=JSONResponse)
 async def admin_hotlist_add(request: Request, user: str = Depends(get_admin_user)) -> Dict[str, Any]:
     body = await _read_json_object(request)
-    chat_id = int(body.get("chat_id") or 0)
+    chat_id = _body_chat_id(body)
     if not chat_id:
         raise HTTPException(status_code=400, detail="BAD_REQUEST: missing chat_id")
     list_url = str(body.get("url") or body.get("list_url") or body.get("list_key") or "")
@@ -135,7 +142,7 @@ async def admin_hotlist_add(request: Request, user: str = Depends(get_admin_user
 @router.post("/admin/api/hotlist/delete", response_class=JSONResponse)
 async def admin_hotlist_delete(request: Request, user: str = Depends(get_admin_user)) -> Dict[str, Any]:
     body = await _read_json_object(request)
-    chat_id = int(body.get("chat_id") or 0)
+    chat_id = _body_chat_id(body)
     list_key = str(body.get("list_key") or body.get("url") or "")
     if not chat_id or not list_key:
         raise HTTPException(status_code=400, detail="BAD_REQUEST")
@@ -145,7 +152,7 @@ async def admin_hotlist_delete(request: Request, user: str = Depends(get_admin_u
 @router.post("/admin/api/hotlist/patch", response_class=JSONResponse)
 async def admin_hotlist_patch(request: Request, user: str = Depends(get_admin_user)) -> Dict[str, Any]:
     body = await _read_json_object(request)
-    chat_id = int(body.get("chat_id") or 0)
+    chat_id = _body_chat_id(body)
     list_key = str(body.get("list_key") or "")
     patch = body.get("patch") if isinstance(body.get("patch"), dict) else {}
     if not chat_id or not list_key:
@@ -156,7 +163,7 @@ async def admin_hotlist_patch(request: Request, user: str = Depends(get_admin_us
 @router.post("/admin/api/hotlist/backfill-next", response_class=JSONResponse)
 async def admin_hotlist_backfill_next(request: Request, user: str = Depends(get_admin_user)) -> Dict[str, Any]:
     body = await _read_json_object(request)
-    chat_id = int(body.get("chat_id") or 0)
+    chat_id = _body_chat_id(body)
     list_key = str(body.get("list_key") or "")
     if not chat_id or not list_key:
         raise HTTPException(status_code=400, detail="BAD_REQUEST")

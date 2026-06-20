@@ -65,19 +65,23 @@ class DuplicateDetector:
         groups: List[DuplicateGroup] = []
         processed_ids: Set[str] = set()
 
+        remaining = files
+
         # 第一轮：SHA1 精确匹配
-        sha1_groups, remaining = self._group_by_sha1(files)
-        for group in sha1_groups:
-            groups.append(group)
-            for f in group.files:
-                processed_ids.add(f.file_id)
+        if self._config.enable_sha1_match:
+            sha1_groups, remaining = self._group_by_sha1(remaining)
+            for group in sha1_groups:
+                groups.append(group)
+                for f in group.files:
+                    processed_ids.add(f.file_id)
 
         # 第二轮：媒体 ID 匹配（TMDB ID / 番号）
-        media_id_groups, remaining = self._group_by_media_id(remaining)
-        for group in media_id_groups:
-            groups.append(group)
-            for f in group.files:
-                processed_ids.add(f.file_id)
+        if self._config.enable_media_id_match:
+            media_id_groups, remaining = self._group_by_media_id(remaining)
+            for group in media_id_groups:
+                groups.append(group)
+                for f in group.files:
+                    processed_ids.add(f.file_id)
 
         # 第三轮：相似度匹配（可选）
         if self._config.enable_similarity_match:
@@ -188,13 +192,16 @@ class DuplicateDetector:
         """
         # 简化实现：按标准化文件名分组
         name_map: Dict[str, List[MediaFile]] = {}
+        remaining: List[MediaFile] = []
 
         for f in files:
             normalized = self._normalize_filename(f.name or f.path)
+            if not normalized:
+                remaining.append(f)
+                continue
             name_map.setdefault(normalized, []).append(f)
 
         groups: List[DuplicateGroup] = []
-        remaining: List[MediaFile] = []
 
         for _name, group_files in name_map.items():
             if len(group_files) >= 2:

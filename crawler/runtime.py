@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 from core.data_paths import resolve_file_with_data_fallback
-from core.env_utils import env_float, env_int
+from core.env_utils import env_bool, env_float, env_int
 from core.exceptions.policy import build_runtime_policy_details
 from core.logging import get_biz_logger, get_trace_id
 from core.loop_local import loop_local
@@ -104,7 +104,7 @@ async def _wait_for_delayed_run_job(
         return "budget_time"
 
     delay = _seconds_until_run_after(pending_snapshot.get("next_run_after"))
-    poll_cap = max(0.1, float(os.environ.get("CRAWLER_RUN_ONCE_RETRY_POLL_MAX_SECONDS", "30")))
+    poll_cap = env_float("CRAWLER_RUN_ONCE_RETRY_POLL_MAX_SECONDS", 30.0, min_value=0.1)
     sleep_s = min(max(0.1, delay), remaining, poll_cap)
     biz.detail(
         "当前无 ready job，但本 run 仍有延迟重试任务；等待后继续轮询。",
@@ -242,7 +242,7 @@ def _build_ctx(cfg) -> dict[str, Any]:
         "sehuatang_page_limit": int(cfg.sehuatang_page_limit),
         "sehuatang_discover_mode": str(cfg.sehuatang_discover_mode or "").strip() or "stop_tid",
         # cover download
-        "cover_download_enabled": True,
+        "cover_download_enabled": env_bool("CRAWLER_COVER_DOWNLOAD", True),
         "cover_dir": os.environ.get("CRAWLER_COVER_DIR", _default_cover_dir()),
         # base urls (can be overridden by env)
         "sehuatang_domain": os.environ.get("CRAWLER_SEHUATANG_DOMAIN", "https://sehuatang.org").strip(),

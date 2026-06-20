@@ -25,6 +25,7 @@ async def build_candidate_sets_flow(
     episode_set: Optional[List[int]] = None,
     cached_fp_tid: Optional[int] = None,
     seed_candidates: Optional[List[Dict[str, Any]]] = None,
+    tmdb_factory: Any | None = None,
 ) -> Dict[str, Any]:
     return await _tmdb_lookup_parts_module().build_candidate_sets_flow(
         hints_main=hints_main,
@@ -38,5 +39,5 @@ async def build_candidate_sets_flow(
         episode_set=episode_set,
         cached_fp_tid=cached_fp_tid,
         seed_candidates=seed_candidates,
-        tmdb_factory=tmdb,
+        tmdb_factory=tmdb_factory or tmdb,
     )

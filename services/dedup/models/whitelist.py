@@ -92,8 +92,10 @@ class WhitelistData:
         for item in self.items:
             if item.item_type == "file" and item.path == path:
                 return True
-            if item.item_type == "directory" and path.startswith(item.path):
-                return True
+            if item.item_type == "directory":
+                directory_path = item.path.rstrip("/")
+                if path == directory_path or path.startswith(f"{directory_path}/"):
+                    return True
         return False
 
     def to_dict(self) -> dict:

@@ -66,12 +66,12 @@ def _valid_tmdb_number(raw: str) -> Optional[int]:
     return None if 1900 <= value <= 2099 else value
 
 
-def _tmdb_number_in_token(token: str) -> Optional[int]:
+def _candidate_token_tmdb_id(token: str) -> Optional[int]:
     match = _DIGITS_RE.search(token)
     return _valid_tmdb_number(match.group(0)) if match else None
 
 
-def _tmdb_number_after_token(tokens: List[str], start_index: int, *, window: int = 6) -> Optional[int]:
+def _tmdb_id_from_token_window(tokens: List[str], start_index: int, *, window: int = 6) -> Optional[int]:
     for index in range(start_index + 1, min(len(tokens), start_index + 1 + window)):
         token = tokens[index]
         value = _valid_tmdb_number(token)
@@ -84,20 +84,7 @@ def _tmdb_number_after_token(tokens: List[str], start_index: int, *, window: int
     return None
 
 
-def _extract_tmdb_id_from_tokens(tokens: List[str]) -> Optional[int]:
-    for index, token in enumerate(tokens or []):
-        if "tmdb" not in token:
-            continue
-        value = _tmdb_number_in_token(token)
-        if value is not None:
-            return value
-        value = _tmdb_number_after_token(tokens, index)
-        if value is not None:
-            return value
-    return None
-
-
-def _explicit_tmdb_id_from_text(s: str) -> Optional[int]:
+def _tmdb_id_from_explicit_pattern(s: str) -> Optional[int]:
     try:
         match = TMDB_EXPLICIT_RE.search(s)
         value = match.group(1) if match else None
@@ -106,30 +93,54 @@ def _explicit_tmdb_id_from_text(s: str) -> Optional[int]:
         return None
 
 
+def _tmdb_id_from_url_query(query: str) -> Optional[int]:
+    for key, values in (parse_qs(query or "") or {}).items():
+        if "tmdb" not in (key or "").lower():
+            continue
+        for value in values or []:
+            token_id = _candidate_token_tmdb_id(str(value))
+            if token_id is not None:
+                return token_id
+    return None
+
+
+def _tmdb_id_from_url_fragment(fragment: str) -> Optional[int]:
+    if fragment and "tmdb" in fragment.lower():
+        return _extract_tmdb_id_from_tokens(_normalize_for_id(fragment).split())
+    return None
+
+
 def _tmdb_id_from_url(s: str) -> Optional[int]:
     try:
         parsed = urlparse(s)
         if not (parsed.scheme and parsed.netloc):
             return None
-        tid = _tmdb_id_from_query(parsed.query or "")
+        tid = _tmdb_id_from_url_query(parsed.query or "")
         if tid:
             return tid
-        if parsed.fragment and "tmdb" in parsed.fragment.lower():
-            return _extract_tmdb_id_from_tokens(_normalize_for_id(parsed.fragment).split())
+        return _tmdb_id_from_url_fragment(parsed.fragment or "")
     except (TypeError, ValueError, AttributeError):
         return None
-    return None
 
 
-def _tmdb_id_from_query(query: str) -> Optional[int]:
-    for key, values in (parse_qs(query or "") or {}).items():
-        if "tmdb" not in (key or "").lower():
+def _extract_tmdb_id_from_tokens(tokens: List[str]) -> Optional[int]:
+    for index, token in enumerate(tokens or []):
+        if "tmdb" not in token:
             continue
-        for value in values or []:
-            match = _DIGITS_RE.search(str(value))
-            if match:
-                return int(match.group(0))
+        value = _candidate_token_tmdb_id(token)
+        if value is not None:
+            return value
+        value = _tmdb_id_from_token_window(tokens, index)
+        if value is not None:
+            return value
     return None
+
+
+def _relaxed_tmdb_id_from_text(s: str) -> Optional[int]:
+    norm = _normalize_for_id(s)
+    if not norm or "tmdb" not in norm:
+        return None
+    return _extract_tmdb_id_from_tokens(norm.split())
 
 
 def extract_tmdb_id_from_text(s: str) -> Optional[int]:
@@ -137,17 +148,13 @@ def extract_tmdb_id_from_text(s: str) -> Optional[int]:
     if not isinstance(s, str) or not s.strip():
         return None
 
-    explicit = _explicit_tmdb_id_from_text(s)
+    explicit = _tmdb_id_from_explicit_pattern(s)
     if explicit is not None:
         return explicit
     url_id = _tmdb_id_from_url(s)
     if url_id is not None:
         return url_id
-
-    norm = _normalize_for_id(s)
-    if not norm or "tmdb" not in norm:
-        return None
-    return _extract_tmdb_id_from_tokens(norm.split())
+    return _relaxed_tmdb_id_from_text(s)
 
 
 def normalize_title(s: str, *, cn_tag_cleanup_mode: str = "conservative") -> str:

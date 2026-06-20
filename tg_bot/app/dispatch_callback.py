@@ -108,6 +108,23 @@ async def _answer_unauthorized_callback(qid: str) -> None:
     )
 
 
+async def _answer_unknown_callback(qid: str) -> None:
+    await _answer_callback_best_effort(
+        qid,
+        "未知操作",
+        warn_text="⚠️ 回复未知回调失败。建议：如需排查请查看 traceback；必要时可设置 BIZ_DETAIL=1 输出更多调试细节。",
+    )
+
+
+def _safe_int(value: Any, *, default: int = 0) -> int:
+    if value in (None, ""):
+        return default
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return default
+
+
 def _callback_routes_safe(get_cb_routes: Any) -> Sequence[Any]:
     try:
         return get_cb_routes()
@@ -176,8 +193,8 @@ async def process_callback_update(*, update: dict[str, Any], ctx: UpdateContext,
     chat = message.get("chat") or {}
     chat_type = str((chat.get("type") or "")).lower()
     user = cb.get("from") or {}
-    user_id = int(user.get("id") or 0) if isinstance(user, dict) else 0
-    chat_id = int(chat.get("id") or 0)
+    user_id = _safe_int(user.get("id") if isinstance(user, dict) else 0)
+    chat_id = _safe_int(chat.get("id"))
 
     ok, _allowed_ids = authorize_callback_user(user_id=user_id, chat_type=chat_type, chat_id=chat_id)
     if not ok:
@@ -193,6 +210,7 @@ async def process_callback_update(*, update: dict[str, Any], ctx: UpdateContext,
     callback_ctx = _callback_context(update=update, ctx=ctx, chat_id=chat_id, user_id=user_id, chat_type=chat_type)
     ok = await dispatch_callback(cb, routes, ctx=callback_ctx)
     if not ok:
+        await _answer_unknown_callback(qid)
         return
 
 

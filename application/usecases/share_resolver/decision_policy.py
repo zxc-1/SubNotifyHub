@@ -4,7 +4,7 @@ import re
 from dataclasses import dataclass
 
 from core.logging import get_biz_logger_adapter
-from core.suppress import safe_int
+from core.suppress import safe_float, safe_int
 
 from .constants import (
     DECIDE_FASTPASS_BATCH_MIN_COVERAGE,
@@ -210,7 +210,7 @@ def _mk_scored_candidates(cs):
             vc0 = 0
 
         extra0 = dict(d)
-        extra0["_match"] = {"coverage": float(d.get("coverage") or 0.0)}
+        extra0["_match"] = {"coverage": _get_coverage(d)}
         out.append(
             (
                 CandidateShim(
@@ -312,13 +312,15 @@ async def _maybe_rescore_top_candidates(
                 media_type=str(det.get("media_type") or (mt0 or "movie")),
                 title=str(det.get("title") or "").strip(),
                 year=det.get("year"),
-                rating=float(det.get("rating") or 0.0),
-                vote_count=int(det.get("vote_count") or 0),
+                rating=safe_float(det.get("rating"), default=0.0) or 0.0,
+                vote_count=safe_int(det.get("vote_count"), default=0) or 0,
                 score=1.0,
                 extra=det,
             )
             ns, nc, _ = tmdb_matcher_factory().score_candidate_meta(q_title, q_year, cand0)
-            d0["score"] = round(max(float(d0.get("score") or 0.0), float(ns)), 3)
+            rescored = round(max(float(d0.get("score") or 0.0), float(ns)), 3)
+            d0["score"] = rescored
+            d0["_fused_score"] = rescored
             d0["coverage"] = round(max(float(d0.get("coverage") or 0.0), float(nc)), 3)
             d0["_details_checked"] = True
 
@@ -330,6 +332,72 @@ async def _maybe_rescore_top_candidates(
             exc_info=True,
         )
         return cands_all, ok_pick
+
+
+def _single_candidate_query_text(q_title, used_title):
+    return str((q_title or used_title or "")).strip()
+
+
+def _picked_candidate_identity(picked):
+    tid0 = int(picked.get("tmdb_id") or 0)
+    mt0 = str(picked.get("media_type") or "").strip().lower() or None
+    return (tid0, mt0) if tid0 > 0 else None
+
+
+def _single_candidate_from_detail(det, tid0, mt0):
+    return CandidateShim(
+        tmdb_id=tid0,
+        media_type=str(det.get("media_type") or (mt0 or "movie")),
+        title=str(det.get("title") or "").strip(),
+        year=det.get("year"),
+        rating=safe_float(det.get("rating"), default=0.0) or 0.0,
+        vote_count=safe_int(det.get("vote_count"), default=0) or 0,
+        score=1.0,
+        extra=det,
+    )
+
+
+def _update_single_candidate_scores(*, result, picked, cands_all, current_score, current_cov, new_score, new_coverage):
+    result.auto_score = float(max(float(current_score), float(new_score)))
+    result.auto_cov = float(max(float(current_cov), float(new_coverage)))
+    picked["score"] = round(result.auto_score, 3)
+    picked["coverage"] = round(result.auto_cov, 3)
+    try:
+        cands_all[0]["score"] = picked["score"]
+        cands_all[0]["coverage"] = picked["coverage"]
+        cands_all[0]["_details_checked"] = True
+    except (KeyError, IndexError, TypeError) as e:
+        logger.warn_once(
+            f"⚠️ 非关键异常已忽略：候选列表更新失败（已忽略） - 原因={type(e).__name__}。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。"
+        )
+
+
+def _single_candidate_year_conflicts(det, q_year):
+    det_y = safe_int(det.get("year"))
+    return q_year is not None and det_y is not None and abs(int(det_y) - int(q_year)) >= DECIDE_SINGLE_UPGRADE_MAX_YEAR_DIFF
+
+
+def _single_candidate_thresholds(token_count, collision_risky):
+    if token_count <= 1 or collision_risky:
+        return DECIDE_SINGLE_UPGRADE_COLLISION_MIN_SCORE, DECIDE_SINGLE_UPGRADE_COLLISION_MIN_COVERAGE
+    return DECIDE_SINGLE_UPGRADE_MIN_SCORE, DECIDE_SINGLE_UPGRADE_MIN_COVERAGE
+
+
+def _single_candidate_media_type_blocked(force_mt, picked):
+    return force_mt == "tv" and str(picked.get("media_type") or "").strip().lower() == "movie"
+
+
+def _mark_single_candidate_upgrade(*, result, picked, cands_all, current_gap):
+    result.upgraded = True
+    result.auto_gap = max(float(current_gap or 0.0), DECIDE_SINGLE_UPGRADE_GAP)
+    picked["gap"] = result.auto_gap
+    try:
+        cands_all[0]["gap"] = result.auto_gap
+        cands_all[0]["_single_candidate_auto_strong"] = True
+    except (KeyError, IndexError, TypeError) as e:
+        logger.warn_once(
+            f"⚠️ 非关键异常已忽略：候选列表更新失败（已忽略） - 原因={type(e).__name__}。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。"
+        )
 
 
 async def _single_candidate_auto_upgrade(
@@ -360,17 +428,17 @@ async def _single_candidate_auto_upgrade(
     if len(cands_all) != 1 or not has_main_hint:
         return result
 
-    q_eff = str((q_title or used_title or "")).strip()
+    q_eff = _single_candidate_query_text(q_title, used_title)
     if not q_eff:
         return result
 
     try:
         collision_risky, tc = _is_collision_risky(q_eff)
 
-        tid0 = int(picked.get("tmdb_id") or 0)
-        mt0 = str(picked.get("media_type") or "").strip().lower() or None
-        if tid0 <= 0:
+        identity = _picked_candidate_identity(picked)
+        if identity is None:
             return result
+        tid0, mt0 = identity
 
         det = await tmdb_detail_fetcher(tid0, prefer_media_type=mt0, timeout=3.0)
         if not isinstance(det, dict) or not det:
@@ -378,55 +446,28 @@ async def _single_candidate_auto_upgrade(
 
         result.detail_fetched = True
 
-        cand0 = CandidateShim(
-            tmdb_id=tid0,
-            media_type=str(det.get("media_type") or (mt0 or "movie")),
-            title=str(det.get("title") or "").strip(),
-            year=det.get("year"),
-            rating=float(det.get("rating") or 0.0),
-            vote_count=int(det.get("vote_count") or 0),
-            score=1.0,
-            extra=det,
+        cand0 = _single_candidate_from_detail(det, tid0, mt0)
+        ns, nc, _ = tmdb_matcher_factory().score_candidate_meta(q_eff, q_year, cand0)
+        _update_single_candidate_scores(
+            result=result,
+            picked=picked,
+            cands_all=cands_all,
+            current_score=current_score,
+            current_cov=current_cov,
+            new_score=ns,
+            new_coverage=nc,
         )
 
-        ns, nc, _ = tmdb_matcher_factory().score_candidate_meta(q_eff, q_year, cand0)
-        result.auto_score = float(max(float(current_score), float(ns)))
-        result.auto_cov = float(max(float(current_cov), float(nc)))
-
-        picked["score"] = round(result.auto_score, 3)
-        picked["coverage"] = round(result.auto_cov, 3)
-        try:
-            cands_all[0]["score"] = picked["score"]
-            cands_all[0]["coverage"] = picked["coverage"]
-            cands_all[0]["_details_checked"] = True
-        except (KeyError, IndexError, TypeError) as e:
-            logger.warn_once(
-                f"⚠️ 非关键异常已忽略：候选列表更新失败（已忽略） - 原因={type(e).__name__}。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。"
-            )
-
-        det_y = safe_int(det.get("year"))
-        if q_year is not None and det_y is not None and abs(int(det_y) - int(q_year)) >= DECIDE_SINGLE_UPGRADE_MAX_YEAR_DIFF:
+        if _single_candidate_year_conflicts(det, q_year):
             return result
 
-        th_s, th_c = DECIDE_SINGLE_UPGRADE_MIN_SCORE, DECIDE_SINGLE_UPGRADE_MIN_COVERAGE
-        if tc <= 1 or collision_risky:
-            th_s, th_c = DECIDE_SINGLE_UPGRADE_COLLISION_MIN_SCORE, DECIDE_SINGLE_UPGRADE_COLLISION_MIN_COVERAGE
+        th_s, th_c = _single_candidate_thresholds(tc, collision_risky)
 
-        if force_mt == "tv" and str(picked.get("media_type") or "").strip().lower() == "movie":
+        if _single_candidate_media_type_blocked(force_mt, picked):
             return result
 
         if result.auto_score >= th_s and result.auto_cov >= th_c:
-            result.upgraded = True
-            result.auto_gap = max(float(current_gap or 0.0), DECIDE_SINGLE_UPGRADE_GAP)
-            picked["gap"] = result.auto_gap
-            try:
-                cands_all[0]["gap"] = result.auto_gap
-                cands_all[0]["_single_candidate_auto_strong"] = True
-            except (KeyError, IndexError, TypeError) as e:
-                logger.warn_once(
-                    f"⚠️ 非关键异常已忽略：候选列表更新失败（已忽略） - 原因={type(e).__name__}。"
-                    "建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。"
-                )
+            _mark_single_candidate_upgrade(result=result, picked=picked, cands_all=cands_all, current_gap=current_gap)
 
         return result
     except Exception:

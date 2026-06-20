@@ -19,7 +19,7 @@ _clients: "weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, httpx.AsyncClien
 _retired_clients: "weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, list[httpx.AsyncClient]]" = weakref.WeakKeyDictionary()
 _retired_close_tasks: "weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, set[asyncio.Task[None]]]" = weakref.WeakKeyDictionary()
 _locks: "weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Lock]" = weakref.WeakKeyDictionary()
-_client_versions: "weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, int]" = weakref.WeakKeyDictionary()
+_client_versions: "weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, tuple[int, float]]" = weakref.WeakKeyDictionary()
 _HTTP_CLIENT_RETIRE_GRACE_SEC = 30.0
 
 
@@ -58,6 +58,10 @@ def _settings_version() -> int:
     except (AttributeError, RuntimeError, TypeError, ValueError) as exc:
         biz.detail(f"settings version 读取失败（按 0 处理）：{type(exc).__name__}")
         return 0
+
+
+def _client_signature() -> tuple[int, float]:
+    return (_settings_version(), float(get_timeout(TimeoutCategory.HTTP_DEFAULT)))
 
 
 async def _close_client_best_effort(client: httpx.AsyncClient) -> bool:
@@ -178,7 +182,7 @@ def _make_client() -> httpx.AsyncClient:
 async def create_http_client() -> httpx.AsyncClient:
     """Create (or return) the shared httpx client for the current event loop."""
     loop = _loop()
-    version = _settings_version()
+    version = _client_signature()
     c = _clients.get(loop)
     if c is not None and _client_versions.get(loop) == version:
         return c
@@ -188,7 +192,11 @@ async def create_http_client() -> httpx.AsyncClient:
         if c is not None and _client_versions.get(loop) == version:
             return c
         if c is not None:
-            _retire_client(loop, c)
+            previous_version = _client_versions.get(loop)
+            if previous_version is not None and previous_version[1] != version[1]:
+                await _close_client_best_effort(c)
+            else:
+                _retire_client(loop, c)
 
         http_timeout = get_timeout(TimeoutCategory.HTTP_DEFAULT)
         biz.ok(f"HTTP 客户端已创建：默认超时 {http_timeout} 秒，最大连接数 100，保活连接数 30")
@@ -201,7 +209,7 @@ async def create_http_client() -> httpx.AsyncClient:
 async def get_http_client() -> httpx.AsyncClient:
     loop = _loop()
     c = _clients.get(loop)
-    if c is None or _client_versions.get(loop) != _settings_version():
+    if c is None or _client_versions.get(loop) != _client_signature():
         c = await create_http_client()
     return c
 

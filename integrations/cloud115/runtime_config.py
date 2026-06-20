@@ -20,7 +20,28 @@ _runtime_config = Cloud115RuntimeConfig()
 def _normalize_retry_backoff(value: tuple[float, float] | None) -> tuple[float, float]:
     if value is None:
         return _runtime_config.retry_backoff
-    return (float(value[0]), float(value[1]))
+    try:
+        if len(value) < 2:
+            return _runtime_config.retry_backoff
+        return (float(value[0]), float(value[1]))
+    except (TypeError, ValueError):
+        return _runtime_config.retry_backoff
+
+
+def _positive_float(value: float | None, default: float) -> float:
+    try:
+        parsed = float(default if value is None else value)
+    except (TypeError, ValueError):
+        return default
+    return parsed if parsed > 0 else default
+
+
+def _min_int(value: int | None, default: int, minimum: int) -> int:
+    try:
+        parsed = int(default if value is None else value)
+    except (TypeError, ValueError):
+        return default
+    return max(minimum, parsed)
 
 
 def configure_cloud115_runtime(
@@ -38,9 +59,9 @@ def configure_cloud115_runtime(
         qrcode_base_url=str(qrcode_base_url or _runtime_config.qrcode_base_url).rstrip("/"),
         passport_base_url=str(passport_base_url or _runtime_config.passport_base_url).rstrip("/"),
         referer_url=str(referer_url or _runtime_config.referer_url).rstrip("/") + "/",
-        cloud115_timeout_s=float(cloud115_timeout_s if cloud115_timeout_s is not None else _runtime_config.cloud115_timeout_s),
-        http_default_timeout_s=float(http_default_timeout_s if http_default_timeout_s is not None else _runtime_config.http_default_timeout_s),
-        retry_max_attempts=int(retry_max_attempts if retry_max_attempts is not None else _runtime_config.retry_max_attempts),
+        cloud115_timeout_s=_positive_float(cloud115_timeout_s, _runtime_config.cloud115_timeout_s),
+        http_default_timeout_s=_positive_float(http_default_timeout_s, _runtime_config.http_default_timeout_s),
+        retry_max_attempts=_min_int(retry_max_attempts, _runtime_config.retry_max_attempts, 1),
         retry_backoff=_normalize_retry_backoff(retry_backoff),
     )
 

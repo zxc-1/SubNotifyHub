@@ -188,6 +188,87 @@ async def _collect_async_safe_context_trace() -> list[tuple]:
     return trace
 
 
+def test_safe_context_runtime_template_on_exception_callback_fail_open_sync() -> None:
+    trace: list[tuple] = []
+
+    class Resource:
+        def close(self) -> None:
+            trace.append(("close",))
+
+    def on_exception(exc: Exception) -> None:
+        trace.append(("on_exception", type(exc).__name__))
+        raise RuntimeError("boom")
+
+    def map_value_error(exc: Exception) -> Exception:
+        trace.append(("map_exception", type(exc).__name__))
+        return LookupError(f"mapped:{type(exc).__name__}")
+
+    with pytest.raises(LookupError, match="mapped:ValueError"):
+        with safe_context_template(
+            resource=Resource(),
+            close_on_error=True,
+            close_resource=lambda resource: resource.close(),
+            warn_close_failure=lambda close_exc: trace.append(("warn_close_failure", type(close_exc).__name__)),
+            warn_callback_failure=lambda label, callback_exc: trace.append(("warn_callback_failure", label, type(callback_exc).__name__)),
+            handlers=[
+                SafeContextHandler(
+                    predicate=lambda exc: isinstance(exc, ValueError),
+                    map_exception=map_value_error,
+                    on_exception=on_exception,
+                )
+            ],
+        ):
+            raise ValueError("boom")
+
+    assert trace == [
+        ("on_exception", "ValueError"),
+        ("warn_callback_failure", "on_exception", "RuntimeError"),
+        ("close",),
+        ("map_exception", "ValueError"),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_safe_context_runtime_template_on_exception_callback_fail_open_async() -> None:
+    trace: list[tuple] = []
+
+    class Resource:
+        async def aclose(self) -> None:
+            trace.append(("close",))
+
+    def on_exception(exc: Exception) -> None:
+        trace.append(("on_exception", type(exc).__name__))
+        raise RuntimeError("boom")
+
+    def map_value_error(exc: Exception) -> Exception:
+        trace.append(("map_exception", type(exc).__name__))
+        return LookupError(f"mapped:{type(exc).__name__}")
+
+    with pytest.raises(LookupError, match="mapped:ValueError"):
+        async with async_safe_context_template(
+            resource=Resource(),
+            close_on_error=True,
+            close_resource=lambda resource: resource.aclose(),
+            warn_close_failure=lambda close_exc: trace.append(("warn_close_failure", type(close_exc).__name__)),
+            warn_callback_failure=lambda label, callback_exc: trace.append(("warn_callback_failure", label, type(callback_exc).__name__)),
+            handlers=[
+                SafeContextHandler(
+                    predicate=lambda exc: isinstance(exc, ValueError),
+                    map_exception=map_value_error,
+                    on_exception=on_exception,
+                )
+            ],
+        ):
+            raise ValueError("boom")
+
+    assert trace == [
+        ("on_exception", "ValueError"),
+        ("warn_callback_failure", "on_exception", "RuntimeError"),
+        ("close",),
+        ("map_exception", "ValueError"),
+    ]
+
+
 def test_retry_runtime_template_sync_async_share_fail_open_policy() -> None:
     sync_trace = _collect_sync_retry_trace()
     async_trace = asyncio.run(_collect_async_retry_trace())

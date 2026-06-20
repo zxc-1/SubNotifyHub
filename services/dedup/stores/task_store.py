@@ -17,6 +17,26 @@ from core.time_utils import parse_iso_datetime_utc, utc_now_iso_z
 from ..models import DuplicateGroup, ScanTaskStatus
 
 
+def _clone_group(group: DuplicateGroup) -> DuplicateGroup:
+    return DuplicateGroup.from_dict(group.to_dict())
+
+
+def _clone_groups(groups: List[DuplicateGroup]) -> List[DuplicateGroup]:
+    return [_clone_group(group) for group in groups]
+
+
+def _settings_bool(value: Any, default: bool = False) -> bool:
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, str):
+        raw = value.strip().lower()
+        if raw in {"1", "true", "yes", "on"}:
+            return True
+        if raw in {"0", "false", "no", "off", ""}:
+            return False
+    return default
+
+
 class TaskStore:
     """扫描任务存储"""
 
@@ -282,7 +302,7 @@ class TaskStore:
                     return started_at
                 return _normalized_task_time(getattr(task, "created_at", None))
 
-            active.sort(key=_task_time, reverse=True)
+            active.sort(key=lambda task: (_task_time(task), task.task_id), reverse=True)
             return active[0]
 
     async def set_results(
@@ -297,7 +317,7 @@ class TaskStore:
             groups: 重复组列表
         """
         with self._lock:
-            self._results[task_id] = groups
+            self._results[task_id] = _clone_groups(groups)
 
     async def get_results(
         self,
@@ -312,7 +332,8 @@ class TaskStore:
             重复组列表，不存在返回 None
         """
         with self._lock:
-            return self._results.get(task_id)
+            groups = self._results.get(task_id)
+            return _clone_groups(groups) if groups is not None else None
 
 
 # 全局单例
@@ -340,7 +361,7 @@ def _wire_realtime_push(store: TaskStore) -> None:
     try:
         from settings.runtime import get_settings
 
-        if not bool(getattr(get_settings(), "WEBSOCKET_ENABLED", True)):
+        if not _settings_bool(getattr(get_settings(), "WEBSOCKET_ENABLED", True), default=True):
             return
     except Exception:
         return

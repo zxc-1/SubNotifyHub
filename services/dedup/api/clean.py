@@ -24,9 +24,6 @@ from .base import _error_response, _json_object_or_error, _success_response, get
 
 router = APIRouter(tags=["clean"])
 
-_DRY_RUN_BOOL_TEXT = {"1", "true", "yes", "on", "0", "false", "no", "off"}
-_VALID_CLEAN_ACTIONS = {"move", "trash", "delete"}
-
 
 def _clean_result_payload(result: Any, *, dry_run: bool) -> Dict[str, Any]:
     return {
@@ -37,6 +34,88 @@ def _clean_result_payload(result: Any, *, dry_run: bool) -> Dict[str, Any]:
         "failed_files": result.failed_files,
         "dry_run": dry_run,
     }
+
+
+def _file_ids_or_error(value: Any) -> list[str] | JSONResponse:
+    if not isinstance(value, list):
+        return JSONResponse(
+            status_code=400,
+            content=_error_response("dedup.clean.invalid_file_ids", "file_ids 必须是非空数组"),
+        )
+    if not value:
+        return JSONResponse(status_code=400, content=_error_response("dedup.clean.no_files", "未指定要清理的文件"))
+    file_ids = [str(item).strip() for item in value if isinstance(item, str) and str(item).strip()]
+    if len(file_ids) != len(value):
+        return JSONResponse(status_code=400, content=_error_response("dedup.clean.invalid_file_ids", "file_ids 必须是非空字符串数组"))
+    return file_ids
+
+
+def _parse_dry_run_or_error(value: Any) -> bool | JSONResponse:
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, str):
+        text = value.strip().lower()
+        if not text:
+            return JSONResponse(status_code=400, content=_error_response("dedup.clean.invalid_dry_run", "dry_run 必须是布尔值"))
+        if text in {"1", "true", "yes", "on"}:
+            return True
+        if text in {"0", "false", "no", "off"}:
+            return False
+        return JSONResponse(status_code=400, content=_error_response("dedup.clean.invalid_dry_run", "dry_run 必须是布尔值"))
+    return parse_bool_flag(value, default=False)
+
+
+def _action_or_error(body: dict[str, Any]) -> str | JSONResponse:
+    if "action" not in body:
+        return JSONResponse(status_code=400, content=_error_response("dedup.clean.missing_action", "必须显式指定清理方式"))
+    action = str(body.get("action") or "").strip()
+    if action not in ("move", "trash", "delete"):
+        return JSONResponse(status_code=400, content=_error_response("dedup.clean.invalid_action", f"无效的清理方式: {action}"))
+    return action
+
+
+def _target_dir_or_error(action: str, value: Any) -> str | None | JSONResponse:
+    if value is None:
+        return None
+    if action != "move":
+        return str(value).strip()
+    if not isinstance(value, (str, int)):
+        return JSONResponse(status_code=400, content=_error_response("dedup.clean.invalid_target_dir", "移动目标目录必须是有效目录 ID"))
+    target_dir = str(value).strip()
+    if not target_dir or not target_dir.isdigit():
+        return JSONResponse(status_code=400, content=_error_response("dedup.clean.invalid_target_dir", "移动目标目录必须是有效目录 ID"))
+    return target_dir
+
+
+def _task_id_or_error(body: dict[str, Any]) -> str | None | JSONResponse:
+    if "task_id" not in body or body.get("task_id") is None:
+        return None
+    value = body.get("task_id")
+    if not isinstance(value, str):
+        return JSONResponse(status_code=400, content=_error_response("dedup.clean.invalid_task_id", "task_id 必须是非空字符串"))
+    task_id = value.strip()
+    if not task_id:
+        return JSONResponse(status_code=400, content=_error_response("dedup.clean.invalid_task_id", "task_id 必须是非空字符串"))
+    return task_id
+
+
+async def _ensure_explicit_task_results(task_id: str | None) -> JSONResponse | None:
+    if task_id is None:
+        return None
+    from services.dedup.stores.task_store import get_task_store
+
+    results = await get_task_store().get_results(task_id)
+    if not results:
+        return JSONResponse(status_code=404, content=_error_response("dedup.clean.no_scan_result", "没有扫描结果"))
+    return None
+
+
+def _clean_error_response(exc: Exception) -> JSONResponse | None:
+    if isinstance(exc, OperationLogPersistenceError):
+        return JSONResponse(status_code=500, content=_error_response("dedup.clean.operation_log_failed", "操作日志未保存，清理结果未提交"))
+    if isinstance(exc, WhitelistPersistenceError):
+        return JSONResponse(status_code=503, content=_error_response("dedup.clean.whitelist_failed", "白名单读取失败，已拒绝清理以保护文件"))
+    return None
 
 
 def _clean_failed_response(result: Any) -> JSONResponse:
@@ -55,97 +134,6 @@ def _clean_all_skipped_response(result: Any) -> JSONResponse:
     return JSONResponse(status_code=400, content=_error_response("dedup.clean.all_skipped", message))
 
 
-def _clean_whitelist_failed_response() -> JSONResponse:
-    return JSONResponse(
-        status_code=503,
-        content=_error_response("dedup.clean.whitelist_failed", "白名单读取失败，已停止清理以避免误删受保护文件"),
-    )
-
-
-def _clean_operation_log_failed_response() -> JSONResponse:
-    return JSONResponse(
-        status_code=500,
-        content=_error_response("dedup.clean.operation_log_failed", "清理操作已执行，但操作日志未保存，请检查操作日志存储状态"),
-    )
-
-
-def _clean_missing_action_response() -> JSONResponse:
-    return JSONResponse(status_code=400, content=_error_response("dedup.clean.missing_action", "缺少清理方式 action"))
-
-
-def _clean_invalid_target_dir_response() -> JSONResponse:
-    return JSONResponse(status_code=400, content=_error_response("dedup.clean.invalid_target_dir", "target_dir 必须是目录 cid（整数）"))
-
-
-def _clean_invalid_task_id_response() -> JSONResponse:
-    return JSONResponse(status_code=400, content=_error_response("dedup.clean.invalid_task_id", "task_id 必须是非空字符串"))
-
-
-def _normalize_optional_task_id(task_id: Any) -> str | None:
-    if not isinstance(task_id, str):
-        return None
-    normalized = task_id.strip()
-    return normalized or None
-
-
-def _validate_optional_task_id(body: Dict[str, Any]) -> JSONResponse | None:
-    if "task_id" not in body:
-        return None
-    task_id = body.get("task_id")
-    if not isinstance(task_id, str) or not task_id.strip():
-        return _clean_invalid_task_id_response()
-    return None
-
-
-def _clean_no_scan_result_response() -> JSONResponse:
-    return JSONResponse(status_code=404, content=_error_response("dedup.clean.no_scan_result", "没有扫描结果"))
-
-
-def _clean_load_failed_response() -> JSONResponse:
-    return JSONResponse(status_code=500, content=_error_response("dedup.clean.load_failed", "扫描结果读取失败，请检查扫描结果存储状态"))
-
-
-def _normalize_file_ids(value: Any) -> list[str] | None:
-    if not isinstance(value, list):
-        return None
-    cleaned: list[str] = []
-    for item in value:
-        if not isinstance(item, str):
-            return None
-        file_id = item.strip()
-        if not file_id:
-            return None
-        cleaned.append(file_id)
-    return cleaned
-
-
-def _parse_dry_run(value: Any) -> bool | None:
-    if isinstance(value, str):
-        text = value.strip().lower()
-        if not text or text not in _DRY_RUN_BOOL_TEXT:
-            return None
-    return parse_bool_flag(value, default=False)
-
-
-def _validate_clean_action(action: Any) -> JSONResponse | None:
-    if action not in _VALID_CLEAN_ACTIONS:
-        return JSONResponse(status_code=400, content=_error_response("dedup.clean.invalid_action", f"无效的清理方式: {action}"))
-    return None
-
-
-def _validate_target_dir(action: Any, target_dir: Any) -> JSONResponse | None:
-    if target_dir is None:
-        return None
-    if not isinstance(target_dir, str) or not target_dir.strip():
-        return _clean_invalid_target_dir_response()
-    if action == "move":
-        try:
-            int(target_dir)
-        except ValueError:
-            return _clean_invalid_target_dir_response()
-    return None
-
-
 def _is_total_clean_failure(result: Any) -> bool:
     return result.failed_count > 0 and result.success_count == 0
 
@@ -153,15 +141,6 @@ def _is_total_clean_failure(result: Any) -> bool:
 def _is_all_skipped(result: Any) -> bool:
     """所有目标都被跳过, 没有失败也没有成功。"""
     return getattr(result, "skipped_count", 0) > 0 and result.success_count == 0 and result.failed_count == 0
-
-
-async def _explicit_task_has_results(task_id: Any) -> bool:
-    normalized_task_id = _normalize_optional_task_id(task_id)
-    if normalized_task_id is None:
-        return True
-    from services.dedup.stores.task_store import get_task_store
-
-    return await get_task_store().get_results(normalized_task_id) is not None
 
 
 # ---------------------------------------------------------------------------
@@ -173,37 +152,30 @@ async def _explicit_task_has_results(task_id: Any) -> bool:
 async def clean_preview(request: Request, user: str = Depends(get_admin_user)) -> Dict[str, Any] | JSONResponse:
     """Compatibility alias for the UI: preview clean operation."""
     body = await _json_object_or_error(request)
-    body["dry_run"] = True
     # Reuse the main handler by synthesizing a new request-like object.
     # FastAPI Request is immutable, so just inline the core logic here.
-    file_ids = _normalize_file_ids(body.get("file_ids", []))
-    if file_ids is None:
-        return JSONResponse(status_code=400, content=_error_response("dedup.clean.invalid_file_ids", "file_ids 必须是非空字符串列表"))
-    if "action" not in body:
-        return _clean_missing_action_response()
-    action = body.get("action")
-    target_dir = body.get("target_dir")
-    task_id = _normalize_optional_task_id(body.get("task_id"))
-    if not file_ids:
-        return JSONResponse(status_code=400, content=_error_response("dedup.clean.no_files", "未指定要清理的文件"))
-    invalid_action_response = _validate_clean_action(action)
-    if invalid_action_response is not None:
-        return invalid_action_response
-    invalid_target_dir_response = _validate_target_dir(action, target_dir)
-    if invalid_target_dir_response is not None:
-        return invalid_target_dir_response
-    invalid_task_id_response = _validate_optional_task_id(body)
-    if invalid_task_id_response is not None:
-        return invalid_task_id_response
-    if not await _explicit_task_has_results(task_id):
-        return _clean_no_scan_result_response()
+    file_ids = _file_ids_or_error(body.get("file_ids", []))
+    action = _action_or_error(body)
+    if isinstance(action, JSONResponse):
+        return action
+    target_dir = _target_dir_or_error(action, body.get("target_dir"))
+    task_id = _task_id_or_error(body)
+    if isinstance(file_ids, JSONResponse):
+        return file_ids
+    if isinstance(target_dir, JSONResponse):
+        return target_dir
+    if isinstance(task_id, JSONResponse):
+        return task_id
+    task_error = await _ensure_explicit_task_results(task_id)
+    if task_error is not None:
+        return task_error
     from services.dedup import CleanRequest, get_cleaner
 
     cleaner = get_cleaner()
     try:
         result = await cleaner.preview_clean(CleanRequest(file_ids=file_ids, action=action, target_dir=target_dir, task_id=task_id))
-    except WhitelistPersistenceError:
-        return _clean_whitelist_failed_response()
+    except (OperationLogPersistenceError, WhitelistPersistenceError) as exc:
+        return _clean_error_response(exc) or JSONResponse(status_code=500, content=_error_response("dedup.clean.unhandled", str(exc)))
     return _success_response(_clean_result_payload(result, dry_run=True))
 
 
@@ -211,37 +183,28 @@ async def clean_preview(request: Request, user: str = Depends(get_admin_user)) -
 async def clean_execute(request: Request, user: str = Depends(get_admin_user)) -> Dict[str, Any] | JSONResponse:
     """Compatibility alias for the UI: execute clean operation."""
     body = await _json_object_or_error(request)
-    body["dry_run"] = False
-    file_ids = _normalize_file_ids(body.get("file_ids", []))
-    if file_ids is None:
-        return JSONResponse(status_code=400, content=_error_response("dedup.clean.invalid_file_ids", "file_ids 必须是非空字符串列表"))
-    if "action" not in body:
-        return _clean_missing_action_response()
-    action = body.get("action")
-    target_dir = body.get("target_dir")
-    task_id = _normalize_optional_task_id(body.get("task_id"))
-    if not file_ids:
-        return JSONResponse(status_code=400, content=_error_response("dedup.clean.no_files", "未指定要清理的文件"))
-    invalid_action_response = _validate_clean_action(action)
-    if invalid_action_response is not None:
-        return invalid_action_response
-    invalid_target_dir_response = _validate_target_dir(action, target_dir)
-    if invalid_target_dir_response is not None:
-        return invalid_target_dir_response
-    invalid_task_id_response = _validate_optional_task_id(body)
-    if invalid_task_id_response is not None:
-        return invalid_task_id_response
-    if not await _explicit_task_has_results(task_id):
-        return _clean_no_scan_result_response()
+    file_ids = _file_ids_or_error(body.get("file_ids", []))
+    action = _action_or_error(body)
+    if isinstance(action, JSONResponse):
+        return action
+    target_dir = _target_dir_or_error(action, body.get("target_dir"))
+    task_id = _task_id_or_error(body)
+    if isinstance(file_ids, JSONResponse):
+        return file_ids
+    if isinstance(target_dir, JSONResponse):
+        return target_dir
+    if isinstance(task_id, JSONResponse):
+        return task_id
+    task_error = await _ensure_explicit_task_results(task_id)
+    if task_error is not None:
+        return task_error
     from services.dedup import CleanRequest, get_cleaner
 
     cleaner = get_cleaner()
     try:
         result = await cleaner.clean_files(CleanRequest(file_ids=file_ids, action=action, target_dir=target_dir, task_id=task_id))
-    except WhitelistPersistenceError:
-        return _clean_whitelist_failed_response()
-    except OperationLogPersistenceError:
-        return _clean_operation_log_failed_response()
+    except (OperationLogPersistenceError, WhitelistPersistenceError) as exc:
+        return _clean_error_response(exc) or JSONResponse(status_code=500, content=_error_response("dedup.clean.unhandled", str(exc)))
     if _is_all_skipped(result):
         return _clean_all_skipped_response(result)
     if _is_total_clean_failure(result):
@@ -259,32 +222,25 @@ async def clean_files(
     log_fetch(logger, "执行清理操作")
 
     body = await _json_object_or_error(request)
-    file_ids = _normalize_file_ids(body.get("file_ids", []))
-    if file_ids is None:
-        return JSONResponse(status_code=400, content=_error_response("dedup.clean.invalid_file_ids", "file_ids 必须是非空字符串列表"))
-    if "action" not in body:
-        return _clean_missing_action_response()
-    action = body.get("action")
-    target_dir = body.get("target_dir")
-    dry_run = _parse_dry_run(body.get("dry_run", False))
-    if dry_run is None:
-        return JSONResponse(status_code=400, content=_error_response("dedup.clean.invalid_dry_run", "dry_run 必须是布尔值"))
-    task_id = _normalize_optional_task_id(body.get("task_id"))
+    file_ids = _file_ids_or_error(body.get("file_ids", []))
+    action = _action_or_error(body)
+    if isinstance(action, JSONResponse):
+        return action
+    target_dir = _target_dir_or_error(action, body.get("target_dir"))
+    dry_run = _parse_dry_run_or_error(body.get("dry_run", False))
+    task_id = _task_id_or_error(body)
 
-    if not file_ids:
-        return JSONResponse(status_code=400, content=_error_response("dedup.clean.no_files", "未指定要清理的文件"))
-
-    invalid_action_response = _validate_clean_action(action)
-    if invalid_action_response is not None:
-        return invalid_action_response
-    invalid_target_dir_response = _validate_target_dir(action, target_dir)
-    if invalid_target_dir_response is not None:
-        return invalid_target_dir_response
-    invalid_task_id_response = _validate_optional_task_id(body)
-    if invalid_task_id_response is not None:
-        return invalid_task_id_response
-    if not await _explicit_task_has_results(task_id):
-        return _clean_no_scan_result_response()
+    if isinstance(file_ids, JSONResponse):
+        return file_ids
+    if isinstance(target_dir, JSONResponse):
+        return target_dir
+    if isinstance(dry_run, JSONResponse):
+        return dry_run
+    if isinstance(task_id, JSONResponse):
+        return task_id
+    task_error = await _ensure_explicit_task_results(task_id)
+    if task_error is not None:
+        return task_error
 
     from services.dedup import CleanRequest, get_cleaner
 
@@ -296,19 +252,14 @@ async def clean_files(
         task_id=task_id,
     )
 
-    if dry_run:
-        # Preview mode - just return what would be cleaned
-        try:
+    try:
+        if dry_run:
+            # Preview mode - just return what would be cleaned
             result = await cleaner.preview_clean(clean_request)
-        except WhitelistPersistenceError:
-            return _clean_whitelist_failed_response()
-    else:
-        try:
+        else:
             result = await cleaner.clean_files(clean_request)
-        except WhitelistPersistenceError:
-            return _clean_whitelist_failed_response()
-        except OperationLogPersistenceError:
-            return _clean_operation_log_failed_response()
+    except (OperationLogPersistenceError, WhitelistPersistenceError) as exc:
+        return _clean_error_response(exc) or JSONResponse(status_code=500, content=_error_response("dedup.clean.unhandled", str(exc)))
 
     if not dry_run:
         if _is_all_skipped(result):
@@ -337,16 +288,18 @@ async def export_duplicates(
 
     if format != "json":
         return JSONResponse(status_code=400, content=_error_response("dedup.clean.unsupported_format", f"暂不支持 {format} 格式导出"))
-    if task_id is not None and not task_id.strip():
-        return _clean_invalid_task_id_response()
-    normalized_task_id = task_id.strip() if task_id is not None else None
+
+    if task_id is not None:
+        task_id = task_id.strip()
+        if not task_id:
+            return JSONResponse(status_code=400, content=_error_response("dedup.clean.invalid_task_id", "task_id 必须是非空字符串"))
 
     try:
-        groups = await scanner.get_duplicate_groups(normalized_task_id)
-    except Exception:
-        return _clean_load_failed_response()
+        groups = await scanner.get_duplicate_groups(task_id)
+    except Exception as exc:
+        return JSONResponse(status_code=500, content=_error_response("dedup.clean.load_failed", str(exc)))
     if groups is None:
-        return _clean_no_scan_result_response()
+        return JSONResponse(status_code=404, content=_error_response("dedup.clean.no_scan_result", "没有扫描结果"))
 
     export_payload = cleaner.export_duplicates(groups, include_recommended=include_recommended)
     try:

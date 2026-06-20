@@ -50,7 +50,6 @@ class AsyncConnectionPool:
         self._config = config or PoolConfig()
         self._pool: asyncio.Queue[tuple[AioSqliteConnection, float]] = asyncio.Queue()
         self._lock = asyncio.Lock()
-        self._init_lock = asyncio.Lock()
         self._active_count = 0
         self._in_use: set[int] = set()
         self._total_created = 0
@@ -63,7 +62,7 @@ class AsyncConnectionPool:
         if self._initialized:
             return
 
-        async with self._init_lock:
+        async with self._lock:
             if self._initialized:
                 return
 
@@ -91,8 +90,10 @@ class AsyncConnectionPool:
         await conn.execute("PRAGMA foreign_keys=ON;")
         await conn.execute(f"PRAGMA busy_timeout={timeouts.get_db_busy_timeout_ms()};")
 
-        async with self._lock:
-            self._total_created += 1
+        # Do not acquire self._lock here: _ensure_initialized() creates the
+        # minimum idle connections while holding that lock. asyncio locks are
+        # not re-entrant, and the increment itself contains no await point.
+        self._total_created += 1
 
         biz.detail(
             f"创建新异步数据库连接：{self._db_path}，累计已创建 {self._total_created} 个",

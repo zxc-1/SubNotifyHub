@@ -308,27 +308,31 @@ async def _http_get_json_with_retry(  # noqa: C901  # modularity: ignore
     st = _state()
     sem = _get_tmdb_http_sem()
 
+    existing_fut: asyncio.Future[Any] | None = None
     async with st.inflight_lock:
         fut = st.inflight.get(cache_key)
         if fut is not None and not fut.done():
-            r = None
-            try:
-                r = await fut
-                if isinstance(r, tuple) and len(r) == 3:
-                    return int(r[0]), r[1], str(r[2] or "")
-            except (ValueError, TypeError, IndexError, asyncio.CancelledError):
-                biz.detail(
-                    "ℹ️ [TMDB客户端]DB 缓存数据解析失败：无法解析正在进行的请求返回的缓存数据。"
-                    "可能原因：数据结构异常、数据类型错误、索引越界、或请求被取消。"
-                    "影响：忽略该缓存数据,继续发起新的 HTTP 请求",
-                    data=repr(r),
-                    exc_info=True,
-                )
-                pass
+            existing_fut = fut
+        else:
+            loop = asyncio.get_running_loop()
+            fut = loop.create_future()
+            st.inflight[cache_key] = fut
 
-        loop = asyncio.get_running_loop()
-        fut = loop.create_future()
-        st.inflight[cache_key] = fut
+    if existing_fut is not None:
+        r = None
+        try:
+            r = await asyncio.shield(existing_fut)
+            if isinstance(r, tuple) and len(r) == 3:
+                return int(r[0]), r[1], str(r[2] or "")
+        except (ValueError, TypeError, IndexError):
+            biz.detail(
+                "ℹ️ [TMDB客户端]DB 缓存数据解析失败：无法解析正在进行的请求返回的缓存数据。"
+                "可能原因：数据结构异常、数据类型错误、或索引越界。"
+                "影响：忽略该缓存数据,返回空结果",
+                data=repr(r),
+                exc_info=True,
+            )
+        return 0, None, ""
 
     async def _do() -> HttpJsonResult:
         async with sem:
@@ -402,6 +406,9 @@ async def _http_get_json_with_retry(  # noqa: C901  # modularity: ignore
             pass
         fut.set_result(r)
         return r
+    except asyncio.CancelledError:
+        fut.cancel()
+        raise
     except Exception as e:
         try:
             fut.set_exception(e)
@@ -417,7 +424,8 @@ async def _http_get_json_with_retry(  # noqa: C901  # modularity: ignore
         return 0, None, (str(e) or type(e).__name__)
     finally:
         async with st.inflight_lock:
-            st.inflight.pop(cache_key, None)
+            if st.inflight.get(cache_key) is fut:
+                st.inflight.pop(cache_key, None)
 
 
 async def http_get_json_with_retry(
@@ -897,17 +905,22 @@ async def fetch_tv_season_episode_count(  # noqa: C901  # modularity: ignore
 
     # Dedup inflight requests per-loop to avoid bursts.
     st = _state()
+    existing_fut: asyncio.Future[Any] | None = None
     async with st.inflight_lock:
         fut = st.inflight.get(ck)
-        if fut is not None:
-            try:
-                v = await fut
-                return int(v) if v is not None else None
-            except (ValueError, TypeError, asyncio.CancelledError):
-                return None
-        loop = asyncio.get_running_loop()
-        fut = loop.create_future()
-        st.inflight[ck] = fut
+        if fut is not None and not fut.done():
+            existing_fut = fut
+        else:
+            loop = asyncio.get_running_loop()
+            fut = loop.create_future()
+            st.inflight[ck] = fut
+
+    if existing_fut is not None:
+        try:
+            v = await asyncio.shield(existing_fut)
+            return int(v) if v is not None else None
+        except (ValueError, TypeError):
+            return None
 
     try:
         client = await get_http_client()
@@ -949,6 +962,9 @@ async def fetch_tv_season_episode_count(  # noqa: C901  # modularity: ignore
                     exc_info=True,
                 )
         return int(tot)
+    except asyncio.CancelledError:
+        fut.cancel()
+        raise
     except (httpx.HTTPError, OSError, asyncio.TimeoutError, RuntimeError, ValueError, TypeError):
         biz.detail(
             "ℹ️ [TMDB客户端]fetch_tv_season_episode_count 失败：无法获取剧集季度的集数信息。"
@@ -967,6 +983,7 @@ async def fetch_tv_season_episode_count(  # noqa: C901  # modularity: ignore
             pass
         try:
             async with st.inflight_lock:
-                st.inflight.pop(ck, None)
+                if st.inflight.get(ck) is fut:
+                    st.inflight.pop(ck, None)
         except (RuntimeError, KeyError):
             pass

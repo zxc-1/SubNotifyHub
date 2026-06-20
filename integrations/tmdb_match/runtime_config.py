@@ -27,7 +27,28 @@ _runtime_config = TmdbMatchRuntimeConfig()
 def _normalize_retry_backoff(value: tuple[float, float] | None) -> tuple[float, float]:
     if value is None:
         return _runtime_config.retry_backoff
-    return (float(value[0]), float(value[1]))
+    try:
+        if len(value) < 2:
+            return _runtime_config.retry_backoff
+        return (float(value[0]), float(value[1]))
+    except (TypeError, ValueError, IndexError):
+        return _runtime_config.retry_backoff
+
+
+def _positive_float(value: float | None, default: float) -> float:
+    try:
+        parsed = float(default if value is None else value)
+    except (TypeError, ValueError):
+        return default
+    return parsed if parsed > 0 else default
+
+
+def _min_int(value: int | None, default: int, minimum: int) -> int:
+    try:
+        parsed = int(default if value is None else value)
+    except (TypeError, ValueError):
+        return default
+    return max(minimum, parsed)
 
 
 def configure_tmdb_match_runtime(
@@ -40,8 +61,8 @@ def configure_tmdb_match_runtime(
     global _runtime_config
     _runtime_config = TmdbMatchRuntimeConfig(
         build_api_url=build_api_url or _runtime_config.build_api_url,
-        timeout_s=float(timeout_s if timeout_s is not None else _runtime_config.timeout_s),
-        retry_max_attempts=int(retry_max_attempts if retry_max_attempts is not None else _runtime_config.retry_max_attempts),
+        timeout_s=_positive_float(timeout_s, _runtime_config.timeout_s),
+        retry_max_attempts=_min_int(retry_max_attempts, _runtime_config.retry_max_attempts, 1),
         retry_backoff=_normalize_retry_backoff(retry_backoff),
     )
 

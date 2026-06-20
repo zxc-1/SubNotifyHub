@@ -16,15 +16,23 @@ def _safe_is_file(path: Path) -> bool:
         return False
 
 
+def _find_child_file_case_insensitive(directory: Path, names: set[str]) -> Optional[str]:
+    wanted = {name.lower() for name in names}
+    try:
+        for child in directory.iterdir():
+            if child.name.lower() in wanted and child.is_file():
+                return str(child)
+    except OSError:
+        return None
+    return None
+
+
 def _match_same_name_nfo(media_path: Path, media_dir: Path) -> Optional[str]:
     try:
         if not media_path.is_file():
             return None
         stem = media_path.stem
-        for suf in (".nfo", ".NFO"):
-            cand = media_dir / f"{stem}{suf}"
-            if cand.is_file():
-                return str(cand)
+        return _find_child_file_case_insensitive(media_dir, {f"{stem}.nfo"})
     except OSError:
         biz.warn_once(
             "⚠️ 非关键异常已忽略：ℹ️ NFO 同名匹配失败（已忽略）。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
@@ -35,15 +43,7 @@ def _match_same_name_nfo(media_path: Path, media_dir: Path) -> Optional[str]:
 
 
 def _match_fixed_name_nfo(media_dir: Path) -> Optional[str]:
-    for cand in (
-        media_dir / "movie.nfo",
-        media_dir / "MOVIE.NFO",
-        media_dir / "index.nfo",
-        media_dir / "INDEX.NFO",
-    ):
-        if _safe_is_file(cand):
-            return str(cand)
-    return None
+    return _find_child_file_case_insensitive(media_dir, {"movie.nfo", "index.nfo"})
 
 
 def _match_dir_named_nfo(media_dir: Path) -> Optional[str]:
@@ -51,10 +51,7 @@ def _match_dir_named_nfo(media_dir: Path) -> Optional[str]:
         dname = media_dir.name
         if not dname:
             return None
-        for suf in (".nfo", ".NFO"):
-            cand = media_dir / f"{dname}{suf}"
-            if cand.is_file():
-                return str(cand)
+        return _find_child_file_case_insensitive(media_dir, {f"{dname}.nfo"})
     except OSError:
         biz.warn_once(
             "⚠️ 非关键异常已忽略：ℹ️ NFO 目录同名匹配失败（已忽略）。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
@@ -66,8 +63,7 @@ def _match_dir_named_nfo(media_dir: Path) -> Optional[str]:
 
 def _pick_best_globbed_nfo(media_dir: Path) -> Optional[str]:
     try:
-        nf = sorted([x for x in media_dir.glob("*.nfo") if x.is_file()])
-        nf += sorted([x for x in media_dir.glob("*.NFO") if x.is_file()])
+        nf = sorted([x for x in media_dir.iterdir() if x.suffix.lower() == ".nfo" and x.is_file()])
     except OSError:
         biz.warn_once(
             "⚠️ 非关键异常已忽略：ℹ️ 扫描目录 NFO 失败（已忽略）。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
@@ -97,10 +93,9 @@ def _find_series_nfo_upwards(media_dir: Path, *, max_levels: int = 2) -> Optiona
     try:
         cur = media_dir
         for _ in range(max(0, int(max_levels)) + 1):
-            for name in ("series.nfo", "SERIES.NFO"):
-                cand = cur / name
-                if cand.is_file():
-                    return str(cand)
+            found = _find_child_file_case_insensitive(cur, {"series.nfo"})
+            if found:
+                return found
             if cur.parent == cur:
                 break
             cur = cur.parent

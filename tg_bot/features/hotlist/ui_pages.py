@@ -31,6 +31,28 @@ from .ui_keyboard import _build_keyboard
 biz = get_biz_logger(__name__)
 
 
+def _safe_int(value: Any, default: int) -> int:
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return default
+
+
+def _parse_bool_flag(value: Any, default: bool = False) -> bool:
+    if isinstance(value, bool):
+        return value
+    if value is None:
+        return default
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return bool(value)
+    text = str(value).strip().lower()
+    if text in {"1", "true", "yes", "on", "y"}:
+        return True
+    if text in {"0", "false", "no", "off", "n", ""}:
+        return False
+    return default
+
+
 def _hotlist_cb_prefix() -> str:
     return str(import_module("tg_bot.callbacks.prefixes").CBPrefix.HOTLIST)
 
@@ -182,7 +204,7 @@ async def _render_rules_panel_in_message(
         list_title=str(snapshot.get("list_title") or "").strip() or str(list_key),
         list_key=str(list_key),
         cur_rating=cur_rating,
-        block_unrated=bool(rules.get("block_unrated")),
+        block_unrated=_parse_bool_flag(rules.get("block_unrated"), default=False),
         cur_atop=cur_atop,
         y_min=rules.get("year_min"),
         y_max=rules.get("year_max"),
@@ -190,7 +212,7 @@ async def _render_rules_panel_in_message(
         kw_b=list(rules.get("kw_black") or []),
         tg_w=list(rules.get("tag_white") or []),
         tg_b=list(rules.get("tag_black") or []),
-        strict=True if rules.get("strict_meta") is None else bool(rules.get("strict_meta")),
+        strict=True if rules.get("strict_meta") is None else _parse_bool_flag(rules.get("strict_meta"), default=True),
         rules_one=format_auto_rules(rules),
         now_ts=datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
     )
@@ -302,8 +324,8 @@ async def show_hotlist_config_page(*, chat_id: int, user_id: int, chat_type: str
     tok = put_payload(payload, ttl_sec=3600)
     prefix = _hotlist_cb_prefix()
 
-    poll_sec = int(getattr(s, "HOTLIST_POLL_INTERVAL_SEC", 3600) or 3600)
-    auto_on = bool(getattr(s, "HOTLIST_AUTO_CREATE_SUBS", True))
+    poll_sec = _safe_int(getattr(s, "HOTLIST_POLL_INTERVAL_SEC", 3600) or 3600, 3600)
+    auto_on = _parse_bool_flag(getattr(s, "HOTLIST_AUTO_CREATE_SUBS", True), default=True)
 
     txt = f"⚙️ 配置（只读）\n- 轮询间隔：{poll_sec} 秒\n- 自动建订阅任务：{'开启' if auto_on else '关闭'}\n"
     kb = [[{"text": "🏠 首页", "callback_data": f"{prefix}root:{tok}"}]]

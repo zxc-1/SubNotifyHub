@@ -28,14 +28,26 @@ YEAR_MIN_RULE_ALIASES = {"year_min", "ymin"}
 YEAR_MAX_RULE_ALIASES = {"year_max", "ymax"}
 
 
+def _rule_bool(value: object, *, default: bool = False) -> bool:
+    if isinstance(value, str):
+        normalized = value.strip().lower()
+        if normalized in {"1", "true", "yes", "on"}:
+            return True
+        if normalized in {"0", "false", "no", "off", ""}:
+            return False
+        return bool(default)
+    if value is None:
+        return bool(default)
+    return bool(value)
+
+
 def toggle_rule_flag(rules: dict[str, Any], key: str) -> bool:
     key0 = str(key or "").strip().lower()
     if key0 == "block_unrated":
-        rules["block_unrated"] = not bool(rules.get("block_unrated"))
+        rules["block_unrated"] = not _rule_bool(rules.get("block_unrated"), default=False)
         return True
     if key0 == "strict_meta":
-        current = rules.get("strict_meta")
-        rules["strict_meta"] = not (True if current is None else bool(current))
+        rules["strict_meta"] = not _rule_bool(rules.get("strict_meta"), default=True)
         return True
     return False
 

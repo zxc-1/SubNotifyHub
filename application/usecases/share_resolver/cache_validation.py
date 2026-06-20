@@ -26,6 +26,13 @@ from .constants import (
 logger = get_biz_logger_adapter(__name__)
 
 
+def _year_diff_or_reason(query_year: Any, cached_year: Any) -> Tuple[Optional[int], Optional[str]]:
+    try:
+        return abs(int(query_year) - int(cached_year)), None
+    except (TypeError, ValueError):
+        return None, "year_invalid"
+
+
 def validate_title_cache_hit(
     confidence: float,
     coverage: float,
@@ -55,8 +62,10 @@ def validate_title_cache_hit(
 
     # Optional year check
     if query_year is not None and cached_year is not None:
-        year_diff = abs(int(query_year) - int(cached_year))
-        if year_diff > SERIES_CACHE_MAX_YEAR_DIFF:
+        year_diff, year_reason = _year_diff_or_reason(query_year, cached_year)
+        if year_reason:
+            return False, year_reason
+        if year_diff is not None and year_diff > SERIES_CACHE_MAX_YEAR_DIFF:
             return False, f"year_mismatch:{year_diff}>{SERIES_CACHE_MAX_YEAR_DIFF}"
 
     return True, None
@@ -86,8 +95,10 @@ def validate_series_cache_hit(
 
     # Year check is required for series cache
     if query_year is not None and cached_year is not None:
-        year_diff = abs(int(query_year) - int(cached_year))
-        if year_diff > SERIES_CACHE_MAX_YEAR_DIFF:
+        year_diff, year_reason = _year_diff_or_reason(query_year, cached_year)
+        if year_reason:
+            return False, year_reason
+        if year_diff is not None and year_diff > SERIES_CACHE_MAX_YEAR_DIFF:
             return False, f"year_mismatch:{year_diff}>{SERIES_CACHE_MAX_YEAR_DIFF}"
 
     return True, None
@@ -189,6 +200,10 @@ def validate_cache_hit(
         validation_details["series_check"] = {"valid": valid, "reason": reason}
         if not valid:
             rejection_reasons.append(reason)
+    else:
+        reason = f"unknown_cache_type:{cache_type}"
+        validation_details["cache_type_check"] = {"valid": False, "reason": reason}
+        rejection_reasons.append(reason)
 
     # Check media type consistency
     mt_valid, mt_reason = check_media_type_consistency(evidence_media_type, cached_media_type, strong_tv_evidence)

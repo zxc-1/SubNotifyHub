@@ -109,16 +109,27 @@ def _detect_mixed_content(texts: List[str]) -> dict:
         re.compile(r"(?i)\bBDMV\b"),
     ]
 
-    combined_text = " ".join(str(t or "") for t in texts)
+    def _has_tv_marker(value: str) -> bool:
+        return any(pat.search(value) for pat in tv_patterns)
 
-    for pat in tv_patterns:
-        if pat.search(combined_text):
-            has_tv = True
-            break
+    def _has_standalone_movie_marker(value: str) -> bool:
+        # WEBRip/BluRay/REMUX are quality/source tags that also appear in TV
+        # episode filenames; only treat them as movie evidence when the same
+        # evidence line is not already clearly episodic.
+        return not _has_tv_marker(value) and any(pat.search(value) for pat in movie_patterns)
 
-    for pat in movie_patterns:
-        if pat.search(combined_text):
-            has_movie = True
+    for text in texts:
+        raw_text = str(text or "")
+        units = raw_text.splitlines() or [raw_text]
+        for unit in units:
+            t = unit.strip()
+            if not t:
+                continue
+            has_tv = has_tv or _has_tv_marker(t)
+            has_movie = has_movie or _has_standalone_movie_marker(t)
+            if has_tv and has_movie:
+                break
+        if has_tv and has_movie:
             break
 
     # Additional heuristic: if we have both episode markers AND no season markers,

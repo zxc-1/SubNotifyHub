@@ -13,6 +13,7 @@ import re
 from typing import Any, Optional
 
 # 番号提取：ABP-123 / ABP123 / FC2-PPV-1234567 / FC2PPV1234567 等
+FC2_CODE_PATTERN = re.compile(r"(?i)\bfc2\s*[-_ ]?\s*(?:ppv\s*[-_ ]?)?(\d{5,9})\b")
 CODE_PATTERN = re.compile(r"(?i)(?<![A-Za-z0-9])([A-Za-z]{2,6}[0-9]{0,2})[-_]?(\d{3,7})(?!\d)")
 
 
@@ -34,6 +35,9 @@ def extract_code(path_or_name: Any) -> Optional[str]:
         return None
 
     try:
+        fc2 = FC2_CODE_PATTERN.search(s)
+        if fc2:
+            return f"FC2-{fc2.group(1)}"
         m = CODE_PATTERN.search(s)
     except Exception:
         return None

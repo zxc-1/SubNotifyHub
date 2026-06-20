@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
 from typing import Any
 
 from integrations import cd2_client as core
@@ -80,13 +81,17 @@ async def _call_cloudapi_rpc(client: Any, rpc_name: str, req: Any | None) -> Any
     if fn is None:
         raise AttributeError(rpc_name)
     try:
-        if req is None:
-            return await fn(async_=True)  # type: ignore[misc]
-        return await fn(req, async_=True)  # type: ignore[misc]
-    except TypeError:
-        if req is None:
-            return fn()  # type: ignore[misc]
-        return fn(req)  # type: ignore[misc]
+        sig = inspect.signature(fn)
+        supports_async = "async_" in sig.parameters or any(param.kind == inspect.Parameter.VAR_KEYWORD for param in sig.parameters.values())
+    except (TypeError, ValueError):
+        supports_async = True
+    if supports_async:
+        result = fn(async_=True) if req is None else fn(req, async_=True)  # type: ignore[misc]
+    else:
+        result = fn() if req is None else fn(req)  # type: ignore[misc]
+    if inspect.isawaitable(result):
+        return await result
+    return result
 
 
 def _find_grpc_callable(stubs: dict[str, Any], rpc_name: str) -> Any:

@@ -26,6 +26,7 @@ import httpx
 from core.cache import kv_cache_delete, kv_cache_get_json, kv_cache_set_json
 from core.logging import get_biz_logger
 from ports.settings_provider import get_settings
+from tg_bot.common.settings_flags import settings_bool
 
 from .action_discovery import discover_checkin_action_id
 from .constants import CHECKIN_ACTION_ID, HDHIVE_BASE_URL
@@ -251,10 +252,13 @@ def _resolve_checkin_action_id(*, cookies: dict[str, str], force_refresh: bool =
         biz.info("ℹ️ HDHive 签到：使用手动指定的动作ID（HDHIVE_CHECKIN_ACTION_ID_OVERRIDE）。", 动作ID=override[:10] + "…")
         return override
 
-    if not bool(getattr(s, "HDHIVE_CHECKIN_DISCOVERY_ENABLED", True)):
+    if not settings_bool(getattr(s, "HDHIVE_CHECKIN_DISCOVERY_ENABLED", True), default=True):
         return ""
 
-    ttl = int(getattr(s, "HDHIVE_CHECKIN_DISCOVERY_TTL_SEC", 30 * 86400) or 30 * 86400)
+    try:
+        ttl = int(getattr(s, "HDHIVE_CHECKIN_DISCOVERY_TTL_SEC", 30 * 86400) or 30 * 86400)
+    except (TypeError, ValueError):
+        ttl = 30 * 86400
     ttl = max(3600, min(ttl, 180 * 86400))
 
     if force_refresh:
@@ -456,7 +460,7 @@ def checkin_account(*, username: str, password: str) -> dict[str, Any]:
 
     # If it looks like actionId mismatch, only then run discovery and retry.
     if _looks_like_action_mismatch(resp, payload):
-        if not bool(getattr(get_settings(), "HDHIVE_CHECKIN_DISCOVERY_ENABLED", True)):
+        if not settings_bool(getattr(get_settings(), "HDHIVE_CHECKIN_DISCOVERY_ENABLED", True), default=True):
             biz.fail(
                 "❌ HDHive 签到失败：首选动作ID疑似失效，但已关闭自动识别"
                 "（HDHIVE_CHECKIN_DISCOVERY_ENABLED=false）。建议："

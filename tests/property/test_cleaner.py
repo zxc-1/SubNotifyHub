@@ -777,8 +777,8 @@ class TestProperty31DryRunConsistency:
 
         asyncio.run(_test())
 
-    def test_actual_clean_does_delete(self):
-        """实际清理应调用删除操作
+    def test_actual_trash_moves_to_recycle(self):
+        """实际 trash 清理应调用回收站删除操作
 
         **Validates: Requirements 13.5**
         """
@@ -799,13 +799,13 @@ class TestProperty31DryRunConsistency:
 
             request = CleanRequest(
                 file_ids=[f.file_id for f in files],
-                action="delete",
+                action="trash",
                 dry_run=False,
             )
 
             await cleaner.clean_files(request)
 
-            # 验证实际调用了删除
+            # 验证实际调用了回收站删除
             assert len(delete_calls) == 3
 
         asyncio.run(_test())
@@ -850,7 +850,7 @@ class TestProperty31DryRunConsistency:
 
             request = CleanRequest(
                 file_ids=[protected_file.file_id, normal_file.file_id],
-                action="delete",
+                action="trash",
                 dry_run=False,
             )
 

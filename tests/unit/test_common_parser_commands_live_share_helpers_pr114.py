@@ -22,6 +22,12 @@ def test_parser_commands_bind_uses_live_parser_share_helpers(monkeypatch: pytest
     assert out["share_urls"] == ["clean-v2"]
 
 
+def test_parser_commands_bind_only_matches_exact_command() -> None:
+    from tg_bot.common import parser_commands as m
+
+    assert m.parse_command("/bindfoo 123 https://115.com/s/demo?password=abcd") is None
+
+
 def test_parser_commands_source_does_not_keep_static_parser_share_helper_imports() -> None:
     source = MODULE_PATH.read_text(encoding="utf-8")
 

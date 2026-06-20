@@ -173,3 +173,67 @@ def test_handlers_cloud115_offline_submit_returns_empty_input_contract(monkeypat
         "processing_message_id": None,
         "terminal": True,
     }
+
+
+def test_handlers_cloud115_offline_submit_uses_remaining_hard_budget_after_soft_timeout(monkeypatch) -> None:
+    handlers_module, modules = _load_handlers_cloud115_with_fake_modules(monkeypatch)
+    wait_for_timeouts: list[float | None] = []
+
+    class _FakeLoop:
+        now = 0.0
+
+        def time(self) -> float:
+            return self.now
+
+    fake_loop = _FakeLoop()
+
+    async def _return_done(*args, **kwargs):
+        return [modules["tg_bot.common.outmsg"].TgOutMessage.plain("done")]
+
+    async def _fake_send_message_ret(chat_id: int, text: str):
+        return 55
+
+    async def _fake_edit_message(chat_id: int, message_id: int, text: str):
+        return None
+
+    async def _fake_wait_for(awaitable, timeout=None):
+        wait_for_timeouts.append(timeout)
+        if len(wait_for_timeouts) == 1:
+            fake_loop.now += float(timeout or 0.0)
+            raise asyncio.TimeoutError()
+        return await awaitable
+
+    modules["tg_bot.storage"].get_lixian_dir_pick_mode = lambda _user_id: "direct"
+
+    def _settings():
+        return type(
+            "Settings",
+            (),
+            {
+                "CLOUD115_OFFLINE_FLOW_TIMEOUT": 30.0,
+                "TG_BUDGET_OFFLINE_MAX_SEC": 60.0,
+                "TG_BUDGET_TOTAL_SEC": 20.0,
+            },
+        )()
+
+    modules["ports.settings_provider"].get_settings = _settings
+    handlers_module.get_settings = _settings
+    modules["tg_bot.features.cloud115"].handle_cloud115_offline = _return_done
+    handlers_module.tg_send_message_ret = _fake_send_message_ret
+    handlers_module.tg_edit_message = _fake_edit_message
+    monkeypatch.setattr(handlers_module.asyncio, "get_running_loop", lambda: fake_loop)
+    monkeypatch.setattr(handlers_module.asyncio, "wait_for", _fake_wait_for)
+
+    result = asyncio.run(
+        handlers_module.run_cloud115_offline_submit(
+            chat_id=10,
+            user_id=20,
+            urls=["magnet:?xt=urn:btih:abc"],
+            wp_path_id_override=None,
+            edit_message_id=None,
+            job_id="job-budget",
+        )
+    )
+
+    assert result["error_code"] is None
+    assert wait_for_timeouts == [20.0, 10.0]

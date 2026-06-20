@@ -56,6 +56,12 @@ def test_collect_language_candidates_includes_all_major_sources() -> None:
     assert "en" in candidates
 
 
+def test_guess_language_does_not_treat_season_as_english() -> None:
+    local = LocalMeta(title="Episode 1", language=None, path="/media/Penguin/Season 01/S01E01.mkv")
+
+    assert enrich_region_lang._guess_language(local, None, None, {}) is None  # type: ignore[attr-defined]
+
+
 def test_build_emby_image_candidates_prefers_series_assets_for_episode() -> None:
     item = EmbyItem(Id="EP1", Name="Episode 1", Type="Episode")
     local = LocalMeta(title="Episode 1", media_type="episode")
@@ -94,6 +100,17 @@ def test_find_series_nfo_upwards_only_checks_two_levels(tmp_path: Path) -> None:
     found = local_files._find_series_nfo_upwards(episode_dir, max_levels=2)  # type: ignore[attr-defined]
 
     assert found == str(level2)
+
+
+def test_find_nfo_for_path_accepts_mixed_case_movie_nfo(tmp_path: Path) -> None:
+    media_dir = tmp_path / "Movie"
+    media_dir.mkdir()
+    nfo = media_dir / "Movie.nfo"
+    nfo.write_text("ok", encoding="utf-8")
+    video = media_dir / "movie.mkv"
+    video.write_bytes(b"video")
+
+    assert local_files._find_nfo_for_path(str(video)) == str(nfo)  # type: ignore[attr-defined]
 
 
 def test_existing_cover_path_requires_non_empty_file(tmp_path: Path) -> None:

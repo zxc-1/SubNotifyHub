@@ -16,7 +16,7 @@ def static_url(rel_path: str) -> str:
         URL path starting with /static/.
     """
 
-    rp = (rel_path or "").lstrip("/").strip()
+    rp = (rel_path or "").strip().lstrip("/")
     if not rp:
         return "/static/"
     return f"/static/{rp}"

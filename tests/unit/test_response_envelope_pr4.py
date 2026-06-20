@@ -43,6 +43,18 @@ def test_response_envelope_preserves_existing_envelope_metadata() -> None:
     assert "status_code" not in payload
 
 
+def test_response_envelope_preserves_http_error_detail_payload() -> None:
+    original = {"detail": {"reason": "missing_scope", "scope": "admin"}, "message": "Forbidden"}
+
+    payload = envelope_module._normalize_plain_payload(original, status_code=403, trace_id="trace-error")
+
+    assert payload["success"] is False
+    assert payload["data"] is None
+    assert payload["error"]["message"] == "Forbidden"
+    assert payload["error"]["details"] == {"http_status": 403, "payload": original}
+    assert payload["trace_id"] == "trace-error"
+
+
 @pytest.mark.asyncio
 async def test_response_envelope_wraps_json_api_payload() -> None:
     async def app(scope, receive, send):

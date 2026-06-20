@@ -290,3 +290,39 @@ async def test_optional_plugin_shutdown_hook_failure_degrades() -> None:
     await registry.run_shutdown(app=FastAPI(), settings=object())
 
     assert called["optional"] is True
+
+
+@pytest.mark.asyncio
+async def test_plugin_hook_with_var_keyword_receives_runtime_kwargs() -> None:
+    registry = PluginRegistry()
+    seen: dict[str, object] = {}
+
+    @registry.on_startup
+    async def startup_hook(**kwargs):
+        seen.update(kwargs)
+
+    app = FastAPI()
+    settings = object()
+
+    await registry.run_startup(app=app, settings=settings)
+
+    assert seen["app"] is app
+    assert seen["settings"] is settings
+
+
+def test_plugin_loader_treats_false_string_config_strict_as_non_strict(monkeypatch):
+    import importlib
+
+    def fake_import(name):
+        assert name == "tests._missing_optional_plugin"
+        raise ImportError("missing optional plugin")
+
+    monkeypatch.setattr(importlib, "import_module", fake_import)
+
+    loaded = load_plugins(
+        type("_Settings", (), {"CONFIG_STRICT": "false", "PLUGINS": "tests._missing_optional_plugin"})(),
+        registry=PluginRegistry(),
+        app=None,
+    )
+
+    assert loaded == []

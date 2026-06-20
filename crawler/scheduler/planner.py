@@ -7,6 +7,7 @@ import uuid
 from datetime import date, datetime, timedelta, timezone
 from typing import Any
 
+from core.bool_flags import parse_bool_flag
 from core.logging import get_biz_logger, get_trace_id
 from core.suppress import suppress
 from crawler.config import CrawlerConfig, load_crawler_config
@@ -556,8 +557,9 @@ async def planner_loop(pool: SQLitePool, cfg: CrawlerConfig, ctx: dict[str, Any]
     """
 
     async def _tick(cur: CrawlerConfig, *, trigger: str = "cron", force_all: bool = False) -> None:
-        with biz.entry(domain="NSFW", action="任务规划(PR2)", 触发=trigger, planner_enabled=bool(getattr(cur, "planner_enabled", True))):
-            if not getattr(cur, "planner_enabled", True):
+        planner_enabled = parse_bool_flag(getattr(cur, "planner_enabled", True), default=True)
+        with biz.entry(domain="NSFW", action="任务规划(PR2)", 触发=trigger, planner_enabled=planner_enabled):
+            if not planner_enabled:
                 biz.warn(
                     "⚠️ 已跳过本轮任务规划：Planner 已被禁用（enabled=false）。建议：如需定时采集请在配置中启用 planner_enabled。",
                     说明="你仍可以在 UI 里对单个计划点击“立即执行”。",
@@ -581,7 +583,7 @@ async def planner_loop(pool: SQLitePool, cfg: CrawlerConfig, ctx: dict[str, Any]
         suppress(site="crawler/planner:reload_config(start)", exc=e, logger=biz, fallback=None)
 
     # Optional: run on start
-    if getattr(cfg, "planner_run_on_start", False):
+    if parse_bool_flag(getattr(cfg, "planner_run_on_start", False), default=False):
         await _tick(cfg, trigger="startup", force_all=True)
 
     # Main loop: check due plans periodically.
@@ -592,7 +594,7 @@ async def planner_loop(pool: SQLitePool, cfg: CrawlerConfig, ctx: dict[str, Any]
             suppress(site="crawler/planner:reload_config(loop)", exc=e, logger=biz, fallback=None)
 
         # allow disabling planner without killing crawler
-        if not getattr(cfg, "planner_enabled", True) or not getattr(cfg, "enabled", True):
+        if not parse_bool_flag(getattr(cfg, "planner_enabled", True), default=True) or not parse_bool_flag(getattr(cfg, "enabled", True), default=True):
             await _planner_sleep(stop_event, 2.0)
             continue
 

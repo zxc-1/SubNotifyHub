@@ -12,6 +12,10 @@ def test_static_url_always_returns_source_path() -> None:
     assert static_url("") == "/static/"
 
 
+def test_static_url_trims_whitespace_before_normalizing_slash() -> None:
+    assert static_url("  /js/common.js  ") == "/static/js/common.js"
+
+
 def test_static_mount_uses_no_cache_staticfiles() -> None:
     static_mount = next(route for route in app.routes if isinstance(route, Mount) and getattr(route, "path", None) == "/static")
 

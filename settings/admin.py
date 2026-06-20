@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Optional
+from typing import Any, Optional
 
 from pydantic import field_validator
 
@@ -29,9 +29,9 @@ class AdminSettings:
         resolved, _used_fallback = resolve_file_with_data_fallback(configured, fallback_name="emby_notifier_admin.json")
         return str(resolved)
 
-    @field_validator("ADMIN_PBKDF2_ITERATIONS")
+    @field_validator("ADMIN_PBKDF2_ITERATIONS", mode="before")
     @classmethod
-    def _clamp_admin_iters(cls, v: int) -> int:
+    def _clamp_admin_iters(cls, v: Any) -> int:
         try:
             iv = int(v)
         except Exception as e:

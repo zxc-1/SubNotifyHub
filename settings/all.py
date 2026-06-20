@@ -5,7 +5,7 @@ This module intentionally contains *no* parsing/validation logic.
 
 from __future__ import annotations
 
-from typing import List, Optional  # noqa: F401 (for pydantic forward refs)
+from typing import Any, List, Optional  # noqa: F401 (for pydantic forward refs)
 
 from pydantic_settings import SettingsConfigDict
 
@@ -50,6 +50,10 @@ class Settings(
         validate_assignment=True,
         env_ignore_empty=True,
     )
+
+    def __init__(self, **values: Any) -> None:
+        values.setdefault("_env_file", get_env_path())
+        super().__init__(**values)
 
 
 __all__ = [

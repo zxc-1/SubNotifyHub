@@ -127,7 +127,7 @@ def parse_command(text: str) -> Optional[Dict[str, Any]]:
     if not t.startswith("/"):
         return None
     cmd0 = _command_token(t)
-    if t.startswith("/bind"):
+    if cmd0.lower() == "/bind":
         return _parse_bind_command(t)
     if cmd0 in ("/115login", "/login115", "/115qr"):
         return {"kind": "cloud115_qrcode_login"}

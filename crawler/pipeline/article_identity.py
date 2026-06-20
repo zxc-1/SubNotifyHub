@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from typing import Any
 from urllib.parse import parse_qs, urlencode, urlparse, urlunparse
 
-_BTIH_RE = re.compile(r"btih:([a-fA-F0-9]{40})")
+_BTIH_RE = re.compile(r"btih:([a-fA-F0-9]{40}|[A-Za-z2-7]{32})")
 _TID_QUERY_RE = re.compile(r"[?&]tid=(\d+)")
 _THREAD_RE = re.compile(r"thread-(\d+)-")
 _T66Y_HTML_RE = re.compile(r"/(\d+)\.html(?:$|[?#])")

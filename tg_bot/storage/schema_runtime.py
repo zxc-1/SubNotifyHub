@@ -43,7 +43,7 @@ def init_db() -> None:
         return
     with _db._INIT_LOCK:
         db_path = _db._db_path()
-        if _db._DB_INITIALIZED and _db._DB_INITIALIZED_FOR == db_path:
+        if _can_skip_init(db_path):
             return
         conn = _db._conn()
         try:

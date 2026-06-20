@@ -103,3 +103,51 @@ async def test_dashboard_loader_delegates_to_extracted_helpers(monkeypatch: pyte
     assert result["services"]["emby_label"] == "delegated-label"
     assert result["stats"]["recent_count"] == 9
     assert result["weekly"].total == 6
+
+
+@pytest.mark.asyncio
+async def test_dashboard_service_loader_treats_invalid_recent_total_as_zero() -> None:
+    loader = importlib.import_module("services.pages.dashboard_service_loader")
+
+    result = await loader.load_dashboard_service_context(
+        app=SimpleNamespace(state=SimpleNamespace()),
+        cur_settings=SimpleNamespace(
+            EMBY_BASE_URL="",
+            EMBY_API_KEY="",
+            TG_BOT_TOKEN="",
+            CLOUD115_COOKIE="",
+            MEDIAHELP_BASE="",
+            MEDIAHELP_BASE_URL="",
+            TG_BOT_MODE="polling",
+        ),
+        runtime_mediahelp={},
+        health={},
+        recent_context_task=asyncio.sleep(0, result={"recent_items": []}),
+        recent_total="bad",
+    )
+
+    assert result["stats"]["recent_count"] == 0
+
+
+@pytest.mark.asyncio
+async def test_dashboard_service_loader_treats_invalid_health_latency_as_zero() -> None:
+    loader = importlib.import_module("services.pages.dashboard_service_loader")
+
+    result = await loader.load_dashboard_service_context(
+        app=SimpleNamespace(state=SimpleNamespace()),
+        cur_settings=SimpleNamespace(
+            EMBY_BASE_URL="http://emby.local",
+            EMBY_API_KEY="token",
+            TG_BOT_TOKEN="",
+            CLOUD115_COOKIE="",
+            MEDIAHELP_BASE="",
+            MEDIAHELP_BASE_URL="",
+            TG_BOT_MODE="polling",
+        ),
+        runtime_mediahelp={},
+        health={"services": {"emby": {"ok": True, "latency_ms": "bad", "error": ""}}},
+        recent_context_task=asyncio.sleep(0, result={"recent_items": []}),
+        recent_total=1,
+    )
+
+    assert result["services"]["emby_label"] == "OK"

@@ -15,7 +15,7 @@ import asyncio
 from typing import Any, Dict, List, Optional
 
 from core.logging import get_biz_logger_adapter
-from core.suppress import safe_int
+from core.suppress import safe_float, safe_int
 from ports.settings_provider import get_settings
 
 from .ports_access import tmdb
@@ -40,8 +40,8 @@ def _normalize_auto_strength(auto_strength: Optional[str], ok_pick: bool) -> str
     return strength if strength in {"strong", "medium", "weak"} else "weak"
 
 
-def _season_value(used_season: Optional[int]) -> Optional[int]:
-    return int(used_season) if used_season is not None else None
+def _season_value(used_season: Any) -> Optional[int]:
+    return safe_int(used_season) if used_season is not None else None
 
 
 def _can_learn_global_mappings(evidence_weak: bool, ev_lv: int) -> bool:
@@ -58,6 +58,10 @@ def _evidence_year(q_year: Optional[int], used_year: Optional[int], picked: Opti
 
 def _picked_media_type(picked: Dict[str, Any], used_mt: str) -> str:
     return str(picked.get("media_type") or used_mt or "movie").strip().lower() or "movie"
+
+
+def _candidate_confidence(candidate: Dict[str, Any]) -> float:
+    return safe_float((candidate or {}).get("score"), default=0.0) or 0.0
 
 
 async def _persist_auto_mapping(
@@ -85,7 +89,7 @@ async def _persist_auto_mapping(
         year=safe_int(picked.get("year")) or (q_year or used_year),
         season=_season_value(used_season),
         strength=auto_strength_eff,
-        confidence=float(picked.get("score") or 0.0),
+        confidence=_candidate_confidence(picked),
         evidence_title=q_title or used_title,
         evidence_year=q_year or used_year,
         file_sig=file_sig,
@@ -120,7 +124,7 @@ async def _learn_title_mapping(
         title=str(picked.get("title") or ""),
         year=ev_y,
         season=ev_s,
-        confidence=float(picked.get("score") or 0.0),
+        confidence=_candidate_confidence(picked),
         source="auto",
     )
     if ev_s is None:
@@ -134,7 +138,7 @@ async def _learn_title_mapping(
         title=str(picked.get("title") or ""),
         year=ev_y,
         season=None,
-        confidence=float(picked.get("score") or 0.0),
+        confidence=_candidate_confidence(picked),
         source="auto",
     )
 
@@ -208,7 +212,7 @@ async def _learn_series_mapping(
                 media_type="tv",
                 title=str(picked.get("title") or ""),
                 year=safe_int(picked.get("year")) or year_pref,
-                confidence=float(picked.get("score") or 0.0),
+                confidence=_candidate_confidence(picked),
                 source="auto_strong",
             )
 
@@ -662,7 +666,7 @@ async def finalize(
 ) -> Dict[str, Any]:
     # Keep the learning gate explicit at the facade level for审计/测试：
     # only learn when `not evidence_weak` and evidence_level >= 2.
-    _can_learn = (not evidence_weak) and int(evidence_level or 0) >= 2
+    _can_learn = (not evidence_weak) and _coerce_evidence_level(evidence_level) >= 2
     del _can_learn
     return await _finalize_impl(
         from_source=from_source,

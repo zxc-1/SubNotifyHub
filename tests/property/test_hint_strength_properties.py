@@ -135,6 +135,13 @@ class TestTechnicalTagDetection:
         assert result["has_technical_tags"] is True
         assert result["tag_count"] >= 3
 
+    def test_detects_plus_suffix_technical_tags(self):
+        """Technical tags ending in non-word characters SHALL be detected."""
+        result = detect_technical_tags("Movie.Title.HDR10+")
+
+        assert result["has_technical_tags"] is True
+        assert "hdr10+" in result["matched_tags"]
+
 
 class TestContainsOnlyTechnicalTags:
     """Tests for technical-only content detection."""

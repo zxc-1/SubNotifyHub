@@ -137,11 +137,21 @@ def _normalize_plain_payload(payload: Any, *, status_code: int, trace_id: str) -
             "trace_id": trace_id,
         }
     if status_code >= 400:
-        message = payload if isinstance(payload, str) else "Request failed"
+        if isinstance(payload, dict):
+            message = "Request failed"
+            for key in ("message", "error", "detail"):
+                value = payload.get(key)
+                if isinstance(value, str) and value.strip():
+                    message = value
+                    break
+            details = {"http_status": status_code, "payload": payload}
+        else:
+            message = payload if isinstance(payload, str) else "Request failed"
+            details = {"http_status": status_code}
         return {
             "success": False,
             "data": None,
-            "error": {"code": "HTTP_ERROR", "message": str(message), "details": {"http_status": status_code}},
+            "error": {"code": "HTTP_ERROR", "message": str(message), "details": details},
             "timestamp": _utc_now_z(),
             "trace_id": trace_id,
         }

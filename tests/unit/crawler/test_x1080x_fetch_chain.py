@@ -51,6 +51,36 @@ def test_x1080x_forum_url_prefers_archiver_list_shape_to_reduce_cf() -> None:
     assert plugin._forum_url(page=1, typeid=5479) == ("https://agaghhh.cc/forum.php?mod=forumdisplay&fid=244&archiver=1&page=1&filter=typeid&typeid=5479")
 
 
+def test_x1080x_plugin_ignores_malformed_numeric_context_values() -> None:
+    plugin = X1080xPlugin(
+        {
+            "x1080x_base_url": "https://agaghhh.cc",
+            "x1080x_fid": "oops",
+            "x1080x_page_limit": "oops",
+            "crawler_min_delay_s": "oops",
+            "crawler_max_delay_s": "oops",
+            "crawler_burst_every": "oops",
+            "crawler_burst_rest_min_s": "oops",
+            "crawler_burst_rest_max_s": "oops",
+        }
+    )
+
+    assert plugin.fid == 244
+    assert plugin.page_limit == 9
+    assert plugin.limiter.policy.min_delay_s == 1.6
+    assert plugin.limiter.policy.max_delay_s == 3.8
+    assert plugin.limiter.policy.burst_every == 8
+    assert plugin.limiter.policy.burst_rest_range_s == (5.0, 10.0)
+
+
+def test_x1080x_discover_ignores_malformed_page_limit_before_unknown_section() -> None:
+    plugin = X1080xPlugin({"x1080x_base_url": "https://agaghhh.cc", "x1080x_fid": 244})
+
+    cands = asyncio.run(plugin.discover({"section": "不存在", "page_limit": "oops"}))
+
+    assert cands == []
+
+
 @pytest.mark.asyncio
 async def test_x1080x_fetch_html_always_uses_web_access_and_passes_list_wait_selector(monkeypatch: pytest.MonkeyPatch) -> None:
     service = _FakePageService()

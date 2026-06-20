@@ -109,6 +109,39 @@ async def test_weak_cache_external_detail_failure_degrades_with_traceback(monkey
 
 
 @pytest.mark.asyncio
+async def test_weak_cache_external_detail_bad_numeric_fields_do_not_abort() -> None:
+    async def _fetch_tmdb_detail(*_args: Any, **_kwargs: Any) -> dict[str, Any]:
+        return {
+            "title": "Demo",
+            "media_type": "movie",
+            "year": 2024,
+            "rating": "not-a-rating",
+            "vote_count": "not-a-count",
+        }
+
+    def _score_candidate(*_args: Any, **_kwargs: Any) -> float:
+        return 0.9
+
+    result = await pre_resolve._resolve_from_weak_cache(
+        cached_weak={"tmdb_id": 123, "media_type": "movie"},
+        q_title="Demo",
+        q_year=2024,
+        used_season=None,
+        prefer_mt="movie",
+        cached_fp_tid=None,
+        tmdb_matcher=SimpleNamespace(
+            fetch_tmdb_detail=_fetch_tmdb_detail,
+            score_candidate=_score_candidate,
+        ),
+        decision_trace=[],
+    )
+
+    assert result is not None
+    assert result["picked"]["tmdb_id"] == 123
+    assert result["picked"]["score"] == 0.9
+
+
+@pytest.mark.asyncio
 async def test_series_cache_external_detail_failure_degrades_with_specific_reason(monkeypatch: pytest.MonkeyPatch) -> None:
     recorder = _WarnRecorder()
     monkeypatch.setattr(pre_resolve, "logger", recorder)

@@ -73,8 +73,8 @@ CN_SEQUEL_MARKERS = ["续集", "前传", "第二部", "第三部", "第四部", 
 SEQUEL_PATTERNS = [
     # Arabic numerals at end: "Title 2", "Title 3"
     (r"\s+(\d+)\s*$", "arabic"),
-    # Roman numerals: "Title II", "Title III"
-    (r"\s+(I{1,3}|IV|V|VI{0,3}|IX|X{1,3}|XI{0,3}|XIV|XV)\s*$", "roman"),
+    # Roman numerals: "Title II", "Title III" (standalone "I" is often a pronoun)
+    (r"\s+(II|III|IV|V|VI{0,3}|IX|X{1,3}|XI{0,3}|XIV|XV)\s*$", "roman"),
     # Part patterns: "Part 2", "Part II"
     (r"\bPart\s*(\d+|I{1,3}|IV|V|VI{0,3}|IX|X)\b", "part"),
     # Chinese patterns: "第二部", "第三部"

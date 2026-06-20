@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 import re
 from datetime import datetime
 from typing import Any, Optional
@@ -37,6 +38,21 @@ def _parse_date(s: str) -> str:
     return parse_date_only(s, now=datetime.now())
 
 
+def _float_or_default(value: Any, default: float) -> float:
+    try:
+        parsed = float(value or default)
+    except (TypeError, ValueError):
+        return float(default)
+    return parsed if math.isfinite(parsed) else float(default)
+
+
+def _int_or_default(value: Any, default: int) -> int:
+    try:
+        return int(value or default)
+    except (TypeError, ValueError):
+        return int(default)
+
+
 class X1080xPlugin:
     """x1080x (agaghhh) crawler plugin."""
 
@@ -56,7 +72,7 @@ class X1080xPlugin:
         except Exception:
             self.fid = 244
 
-        self.page_limit = int(ctx.get("x1080x_page_limit") or env_str("CRAWLER_X1080X_PAGE_LIMIT", "9"))
+        self.page_limit = _int_or_default(ctx.get("x1080x_page_limit") or env_str("CRAWLER_X1080X_PAGE_LIMIT", "9"), 9)
 
         self.section_map: dict[str, int] = {}
         raw_map = ctx.get("x1080x_section_map")
@@ -86,12 +102,12 @@ class X1080xPlugin:
             self.section_map = mp
 
         pol = HostRatePolicy(
-            min_delay_s=float(ctx.get("crawler_min_delay_s") or 1.6),
-            max_delay_s=float(ctx.get("crawler_max_delay_s") or 3.8),
-            burst_every=int(ctx.get("crawler_burst_every") or 8),
+            min_delay_s=_float_or_default(ctx.get("crawler_min_delay_s"), 1.6),
+            max_delay_s=_float_or_default(ctx.get("crawler_max_delay_s"), 3.8),
+            burst_every=_int_or_default(ctx.get("crawler_burst_every"), 8),
             burst_rest_range_s=(
-                float(ctx.get("crawler_burst_rest_min_s") or 5.0),
-                float(ctx.get("crawler_burst_rest_max_s") or 10.0),
+                _float_or_default(ctx.get("crawler_burst_rest_min_s"), 5.0),
+                _float_or_default(ctx.get("crawler_burst_rest_max_s"), 10.0),
             ),
         )
         self.limiter = HostRateLimiter(pol)
@@ -657,7 +673,7 @@ class X1080xPlugin:
             params = {}
 
         section = str(params.get("section") or ctx.get("section") or "").strip()
-        page_limit = int(params.get("page_limit") or ctx.get("page_limit") or self.page_limit)
+        page_limit = _int_or_default(params.get("page_limit") or ctx.get("page_limit") or self.page_limit, self.page_limit)
         page_limit = max(1, page_limit)
 
         typeid = self._section_typeid(section) if section else None

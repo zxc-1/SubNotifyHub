@@ -4,8 +4,9 @@ import asyncio
 import time
 from typing import Any, Mapping
 
+from core.bool_flags import parse_bool_flag
 from core.logging import get_biz_logger
-from ports.http_client import AsyncHttpClient, HttpRequestError, HttpTimeoutError
+from ports.http_client import AsyncHttpClient, HttpDecodeError, HttpRequestError, HttpTimeoutError
 from ports.tmdb import TmdbGateway
 
 biz = get_biz_logger(__name__)
@@ -44,8 +45,8 @@ def _tmdb_json_from_response(resp: Any, path: str, metrics_obj: Any) -> dict[str
         _inc_tmdb_metric(metrics_obj, "external_error_total", path, status=resp.status_code)
         return None
     try:
-        data = resp.json()
-    except (ValueError, TypeError):
+        data = resp.json(strict=True)
+    except (HttpDecodeError, ValueError, TypeError):
         biz.detail("JSON 解析失败", 路径=path, status=resp.status_code)
         return None
     if isinstance(data, dict):
@@ -153,7 +154,7 @@ class DefaultTmdbGateway(TmdbGateway):
         if page is not None:
             params["page"] = int(page)
         if include_adult is not None:
-            params["include_adult"] = bool(include_adult)
+            params["include_adult"] = parse_bool_flag(include_adult, default=False)
         if mt == "movie":
             if year is not None:
                 params["year"] = int(year)

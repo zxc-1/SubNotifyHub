@@ -22,7 +22,7 @@ class _Biz:
         return None
 
 
-def _load_polling_with_fake_storage_modules(monkeypatch) -> ModuleType:
+def _load_polling_with_fake_storage_modules(monkeypatch) -> ModuleType:  # noqa: C901  # modularity: ignore
     core_pkg = ModuleType("core")
     core_pkg.__path__ = []  # type: ignore[attr-defined]
     ports_pkg = ModuleType("ports")
@@ -31,6 +31,8 @@ def _load_polling_with_fake_storage_modules(monkeypatch) -> ModuleType:
     tg_bot_pkg.__path__ = []  # type: ignore[attr-defined]
     tg_bot_app_pkg = ModuleType("tg_bot.app")
     tg_bot_app_pkg.__path__ = []  # type: ignore[attr-defined]
+    tg_bot_common_pkg = ModuleType("tg_bot.common")
+    tg_bot_common_pkg.__path__ = []  # type: ignore[attr-defined]
     tg_bot_storage_pkg = ModuleType("tg_bot.storage")
     tg_bot_storage_pkg.__path__ = []  # type: ignore[attr-defined]
     tg_bot_storage_tables_pkg = ModuleType("tg_bot.storage.tables")
@@ -73,6 +75,22 @@ def _load_polling_with_fake_storage_modules(monkeypatch) -> ModuleType:
 
     dispatcher_module.process_update = _process_update
 
+    settings_flags_module = ModuleType("tg_bot.common.settings_flags")
+
+    def _settings_bool(value, *, default: bool = False):  # type: ignore[no-untyped-def]
+        if isinstance(value, str):
+            normalized = value.strip().lower()
+            if normalized in {"1", "true", "yes", "on"}:
+                return True
+            if normalized in {"0", "false", "no", "off", ""}:
+                return False
+            return bool(default)
+        if value is None:
+            return bool(default)
+        return bool(value)
+
+    settings_flags_module.settings_bool = _settings_bool
+
     telegram_api_module = ModuleType("tg_bot.infra.telegram_api")
 
     async def _noop_async(*_args, **_kwargs):
@@ -106,6 +124,8 @@ def _load_polling_with_fake_storage_modules(monkeypatch) -> ModuleType:
         "tg_bot": tg_bot_pkg,
         "tg_bot.app": tg_bot_app_pkg,
         "tg_bot.app.dispatcher": dispatcher_module,
+        "tg_bot.common": tg_bot_common_pkg,
+        "tg_bot.common.settings_flags": settings_flags_module,
         "tg_bot.storage": tg_bot_storage_pkg,
         "tg_bot.storage.schema": schema_module,
         "tg_bot.storage.tables": tg_bot_storage_tables_pkg,
@@ -202,3 +222,57 @@ def test_polling_source_does_not_keep_storage_package_root_failed_update_imports
 
     assert "from tg_bot.storage import init_db as _tgdb_init" not in source
     assert "from tg_bot.storage import purge_failed_updates_throttled, record_failed_update" not in source
+
+
+def test_poll_timeout_falls_back_to_default_for_invalid_config(monkeypatch) -> None:
+    polling_module = _load_polling_with_fake_storage_modules(monkeypatch)
+
+    assert polling_module._poll_timeout(SimpleNamespace(TG_BOT_POLL_TIMEOUT="oops")) == 25
+
+
+def test_ensure_polling_mode_treats_false_string_drop_pending_as_false(monkeypatch) -> None:
+    polling_module = _load_polling_with_fake_storage_modules(monkeypatch)
+    payloads: list[dict[str, object]] = []
+
+    monkeypatch.setattr(
+        polling_module,
+        "get_settings",
+        lambda: SimpleNamespace(TG_BOT_MODE="polling", TG_BOT_POLL_DROP_PENDING_UPDATES="false"),
+    )
+
+    async def _fake_tg_call_json(*_args, **kwargs):  # type: ignore[no-untyped-def]
+        payloads.append(dict(kwargs.get("json_payload") or {}))
+        return {"ok": True}
+
+    monkeypatch.setattr(polling_module, "tg_call_json", _fake_tg_call_json)
+
+    asyncio.run(polling_module.ensure_polling_mode(token="bot-token"))
+
+    assert payloads == [{"drop_pending_updates": False}]
+
+
+def test_run_polling_treats_false_string_inbound_flag_as_idle(monkeypatch) -> None:
+    polling_module = _load_polling_with_fake_storage_modules(monkeypatch)
+    stop_event = asyncio.Event()
+    seen_enabled: list[bool] = []
+
+    monkeypatch.setattr(
+        polling_module,
+        "get_settings",
+        lambda: SimpleNamespace(TG_BOT_TOKEN="bot-token", TG_BOT_INBOUND_ENABLED="false", TG_BOT_MODE="polling"),
+    )
+
+    async def _fake_enter_idle(_runtime, *, token: str, enabled: bool, mode: str):  # type: ignore[no-untyped-def]
+        del token, mode
+        seen_enabled.append(enabled)
+        stop_event.set()
+
+    async def _unexpected_get_updates(*_args, **_kwargs):
+        raise AssertionError("disabled inbound flag should keep polling idle")
+
+    monkeypatch.setattr(polling_module, "_enter_polling_idle_state", _fake_enter_idle)
+    monkeypatch.setattr(polling_module, "tg_get_updates", _unexpected_get_updates)
+
+    asyncio.run(asyncio.wait_for(polling_module.run_polling(stop_event), timeout=0.05))
+
+    assert seen_enabled == [False]

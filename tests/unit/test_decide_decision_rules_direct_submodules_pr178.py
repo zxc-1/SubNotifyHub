@@ -872,3 +872,148 @@ def test_decide_private_helper_wrappers_use_live_decision_rules_submodule(monkey
     assert fill_top_year is module._marker_fill_top_year  # type: ignore[attr-defined]
     assert rescored == module._marker_rescore  # type: ignore[attr-defined]
     assert upgraded == module._marker_upgrade  # type: ignore[attr-defined]
+
+
+def test_rescore_top_candidates_updates_fused_score_before_sorting_and_repick(monkeypatch) -> None:
+    from application.usecases.share_resolver import decision_policy
+
+    monkeypatch.setattr(decision_policy, "DECIDE_RESCORE_MIN_SCORE", 0.0)
+    monkeypatch.setattr(decision_policy, "DECIDE_RESCORE_MAX_GAP", 1.0)
+    monkeypatch.setattr(decision_policy, "DECIDE_RESCORE_MIN_COVERAGE", 0.0)
+
+    class _Matcher:
+        def score_candidate_meta(self, _q_title, _q_year, candidate):  # type: ignore[no-untyped-def]
+            if candidate.tmdb_id == 2:
+                return 0.96, 0.91, None
+            return 0.72, 0.65, None
+
+        def should_auto_pick(self, scored_candidates, *, ctx):  # type: ignore[no-untyped-def]
+            return scored_candidates[0][0].tmdb_id == 2 and scored_candidates[0][1] == 0.96
+
+    async def _detail_fetcher(tmdb_id, **_kwargs):  # type: ignore[no-untyped-def]
+        return {
+            "tmdb_id": tmdb_id,
+            "media_type": "movie",
+            "title": "Dune" if tmdb_id == 1 else "Dune: Part Two",
+            "year": 2024,
+            "rating": 8.0,
+            "vote_count": 1000,
+        }
+
+    cands_all = [
+        {"tmdb_id": 1, "title": "Dune", "media_type": "movie", "score": 0.71, "coverage": 0.6, "_fused_score": 0.91},
+        {"tmdb_id": 2, "title": "Dune: Part Two", "media_type": "movie", "score": 0.7, "coverage": 0.6, "_fused_score": 0.89},
+    ]
+
+    rescored, ok_pick = asyncio.run(
+        decision_policy._maybe_rescore_top_candidates(
+            cands_all=cands_all,
+            q_title="Dune: Part Two",
+            q_year=2024,
+            ctx={"ctx": "test"},
+            ok_pick=False,
+            tmdb_matcher_factory=lambda: _Matcher(),
+            tmdb_detail_fetcher=_detail_fetcher,
+        )
+    )
+
+    assert ok_pick is True
+    assert rescored[0]["tmdb_id"] == 2
+    assert rescored[0]["score"] == 0.96
+    assert rescored[0]["_fused_score"] == 0.96
+
+
+def test_rescore_top_candidates_treats_invalid_detail_rating_vote_count_as_zero(monkeypatch) -> None:
+    from application.usecases.share_resolver import decision_policy
+
+    monkeypatch.setattr(decision_policy, "DECIDE_RESCORE_MIN_SCORE", 0.0)
+    monkeypatch.setattr(decision_policy, "DECIDE_RESCORE_MAX_GAP", 1.0)
+    monkeypatch.setattr(decision_policy, "DECIDE_RESCORE_MIN_COVERAGE", 0.0)
+
+    seen: list[tuple[int, float, int]] = []
+
+    class _Matcher:
+        def score_candidate_meta(self, _q_title, _q_year, candidate):  # type: ignore[no-untyped-def]
+            seen.append((candidate.tmdb_id, candidate.rating, candidate.vote_count))
+            if candidate.tmdb_id == 2:
+                return 0.96, 0.91, None
+            return 0.72, 0.65, None
+
+        def should_auto_pick(self, scored_candidates, *, ctx):  # type: ignore[no-untyped-def]
+            return scored_candidates[0][0].tmdb_id == 2 and scored_candidates[0][1] == 0.96
+
+    async def _detail_fetcher(tmdb_id, **_kwargs):  # type: ignore[no-untyped-def]
+        return {
+            "tmdb_id": tmdb_id,
+            "media_type": "movie",
+            "title": "Dune" if tmdb_id == 1 else "Dune: Part Two",
+            "year": 2024,
+            "rating": "bad-rating",
+            "vote_count": "bad-votes",
+        }
+
+    cands_all = [
+        {"tmdb_id": 1, "title": "Dune", "media_type": "movie", "score": 0.71, "coverage": 0.6},
+        {"tmdb_id": 2, "title": "Dune: Part Two", "media_type": "movie", "score": 0.7, "coverage": 0.6},
+    ]
+
+    rescored, ok_pick = asyncio.run(
+        decision_policy._maybe_rescore_top_candidates(
+            cands_all=cands_all,
+            q_title="Dune: Part Two",
+            q_year=2024,
+            ctx={"ctx": "test"},
+            ok_pick=False,
+            tmdb_matcher_factory=lambda: _Matcher(),
+            tmdb_detail_fetcher=_detail_fetcher,
+        )
+    )
+
+    assert seen == [(1, 0.0, 0), (2, 0.0, 0)]
+    assert ok_pick is True
+    assert rescored[0]["tmdb_id"] == 2
+    assert rescored[0]["score"] == 0.96
+
+
+def test_mk_scored_candidates_treats_invalid_coverage_as_zero() -> None:
+    from application.usecases.share_resolver import decision_policy
+
+    scored = decision_policy._mk_scored_candidates(
+        [
+            {
+                "tmdb_id": 42,
+                "title": "Dune",
+                "media_type": "movie",
+                "coverage": "not-a-number",
+                "score": 0.7,
+            }
+        ]
+    )
+
+    candidate, score = scored[0]
+    assert candidate.tmdb_id == 42
+    assert score == 0.7
+    assert candidate.extra["_match"]["coverage"] == 0.0
+
+
+def test_compute_auto_metrics_treats_invalid_numeric_fields_as_zero() -> None:
+    from application.usecases.share_resolver import decision_result
+
+    auto_score, auto_cov, auto_gap, auto_year = decision_result._compute_auto_metrics(
+        picked={
+            "score": "not-a-number",
+            "coverage": "bad-coverage",
+            "gap": "bad-gap",
+            "year": "bad-year",
+            "title": "Dune",
+        },
+        cands_all=[
+            {"score": "bad-top-score"},
+            {"score": "bad-second-score"},
+        ],
+    )
+
+    assert auto_score == 0.0
+    assert auto_cov == 0.0
+    assert auto_gap == 0.0
+    assert auto_year is None

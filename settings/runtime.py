@@ -57,6 +57,7 @@ _RUNTIME_RESCUE_EXPORTS = (
     format_settings_error,
 )
 _SETTINGS_SINGLETON: Optional[SettingsProxy] = None
+_SETTINGS_SINGLETON_EXPLICIT: bool = False
 
 
 @lru_cache()
@@ -69,16 +70,27 @@ def _load_settings() -> Settings:
 def set_settings(settings: Settings | SettingsProxy | None) -> None:
     """Explicitly set (or clear) the global Settings singleton."""
 
-    global _SETTINGS_SINGLETON
+    global _SETTINGS_SINGLETON, _SETTINGS_SINGLETON_EXPLICIT
     _load_settings.cache_clear()
     invalidate_dotenv_cache()
     if settings is None:
         _SETTINGS_SINGLETON = None
+        _SETTINGS_SINGLETON_EXPLICIT = False
         return
     if isinstance(settings, SettingsProxy):
         _SETTINGS_SINGLETON = settings
+        _SETTINGS_SINGLETON_EXPLICIT = True
+        record_settings_build_success(settings.unwrap())
     else:
         _SETTINGS_SINGLETON = SettingsProxy(settings)
+        _SETTINGS_SINGLETON_EXPLICIT = True
+        record_settings_build_success(settings)
+
+
+def has_explicit_settings() -> bool:
+    """Return True when the global singleton was explicitly injected via set_settings()."""
+
+    return bool(_SETTINGS_SINGLETON_EXPLICIT)
 
 
 def get_settings() -> SettingsProxy:
@@ -96,9 +108,10 @@ def get_settings() -> SettingsProxy:
     except Exception as e:
         biz.warn_once("获取注入的 settings 失败（将使用全局 settings）。建议：如需排查请查看 traceback；必要时可设置 BIZ_DETAIL=1 输出更多调试细节。", exc=e)
 
-    global _SETTINGS_SINGLETON
+    global _SETTINGS_SINGLETON, _SETTINGS_SINGLETON_EXPLICIT
     if _SETTINGS_SINGLETON is None:
         _SETTINGS_SINGLETON = SettingsProxy(_load_settings())
+        _SETTINGS_SINGLETON_EXPLICIT = False
         biz.ok("✅ 配置首次加载完成，已生成全局 Settings 单例")
     return _SETTINGS_SINGLETON
 
@@ -110,7 +123,7 @@ def reload_settings() -> None:
     - 若新配置不合法：自动使用 last-known-good 或救援配置
     """
 
-    global _SETTINGS_SINGLETON
+    global _SETTINGS_SINGLETON, _SETTINGS_SINGLETON_EXPLICIT
     _load_settings.cache_clear()
     invalidate_dotenv_cache()
 
@@ -118,11 +131,13 @@ def reload_settings() -> None:
 
     if _SETTINGS_SINGLETON is None:
         _SETTINGS_SINGLETON = SettingsProxy(new_settings)
+        _SETTINGS_SINGLETON_EXPLICIT = False
         v = get_settings_bus().publish()
         biz.ok("✅ 配置加载完成（新单例已生效）", 版本=v, safe_mode=in_safe_mode())
         return
 
     _SETTINGS_SINGLETON.swap(new_settings)
+    _SETTINGS_SINGLETON_EXPLICIT = False
     v = get_settings_bus().publish()
     biz.ok("✅ 配置热重载完成，新设置已生效（无需重启）", 版本=v, safe_mode=in_safe_mode())
 
@@ -134,7 +149,7 @@ def reload_settings_strict() -> None:
     - 不会影响进程存活：异常应由调用方捕获并返回给用户
     """
 
-    global _SETTINGS_SINGLETON
+    global _SETTINGS_SINGLETON, _SETTINGS_SINGLETON_EXPLICIT
 
     _load_settings.cache_clear()
     invalidate_dotenv_cache()
@@ -159,6 +174,7 @@ def reload_settings_strict() -> None:
         _SETTINGS_SINGLETON = SettingsProxy(s)
     else:
         _SETTINGS_SINGLETON.swap(s)
+    _SETTINGS_SINGLETON_EXPLICIT = False
 
     v = get_settings_bus().publish()
     biz.ok("✅ 配置热重载完成（严格模式），新设置已生效", 版本=v)

@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 from typing import Any
 
+from core.bool_flags import parse_bool_flag
 from core.suppress import suppress
 from crawler.config import load_crawler_config
 from crawler.service_runtime import CrawlerLoopRuntime, DeliveryLoopContext, reload_worker_runtime
@@ -36,9 +37,9 @@ async def load_optional_cfg(
     except Exception as exc:
         suppress(site=site, exc=exc, logger=logger, fallback=None)
         return None, poll_interval_ms, False
-    if not getattr(cfg, "enabled", True):
+    if not parse_bool_flag(getattr(cfg, "enabled", True), default=True):
         return cfg, poll_interval_ms, False
-    return cfg, poll_interval_ms, bool(getattr(cfg, enabled_attr, default_enabled))
+    return cfg, poll_interval_ms, parse_bool_flag(getattr(cfg, enabled_attr, default_enabled), default=default_enabled)
 
 
 async def reload_worker_loop_context(

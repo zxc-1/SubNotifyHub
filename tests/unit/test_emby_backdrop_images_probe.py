@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+from types import SimpleNamespace
 
 import pytest
 
@@ -94,3 +95,107 @@ async def test_covers_fast_probe_uses_emby_images(monkeypatch: pytest.MonkeyPatc
     assert fanart_url is not None
     assert "Backdrop/0" in fanart_url
     assert local_final.emby_backdrop_url is not None
+
+
+@pytest.mark.asyncio
+async def test_covers_fast_probe_parses_string_false_enabled(monkeypatch: pytest.MonkeyPatch) -> None:
+    from domain.models import EmbyItem, LocalMeta
+    from notifier.service import enrich_covers_probe_ops as probe_ops
+
+    async def _boom(*args, **kwargs):
+        raise AssertionError("fast probe should stay disabled")
+
+    monkeypatch.setattr(probe_ops, "try_emby_fast_probe", _boom)
+    monkeypatch.setattr(probe_ops, "try_tmdb_fast_probe", _boom)
+
+    item = EmbyItem(Id="I1", Name="X", Type="Episode")
+    local = LocalMeta(title="X", media_type="episode")
+
+    result, tmdb_meta = await probe_ops.run_fast_probe_if_enabled(
+        settings=SimpleNamespace(COVERS_FAST_PROBE_ENABLED="false", COVERS_FAST_PROBE_BUDGET_MS=200),
+        item_id="I1",
+        item_raw={"Id": "I1"},
+        item=item,
+        local_meta=local,
+        tmdb_meta=None,
+        nfo_meta=None,
+        is_adult=False,
+        fanart_path=None,
+        fanart_url=None,
+    )
+
+    assert result is None
+    assert tmdb_meta is None
+
+
+@pytest.mark.asyncio
+async def test_covers_fast_probe_defaults_corrupt_budget(monkeypatch: pytest.MonkeyPatch) -> None:
+    from domain.models import EmbyItem, LocalMeta
+    from notifier.service import enrich_covers_probe_ops as probe_ops
+
+    async def _boom(*args, **kwargs):
+        raise AssertionError("corrupt budget should disable fast probe")
+
+    monkeypatch.setattr(probe_ops, "try_emby_fast_probe", _boom)
+    monkeypatch.setattr(probe_ops, "try_tmdb_fast_probe", _boom)
+
+    item = EmbyItem(Id="I1", Name="X", Type="Episode")
+    local = LocalMeta(title="X", media_type="episode")
+
+    result, tmdb_meta = await probe_ops.run_fast_probe_if_enabled(
+        settings=SimpleNamespace(COVERS_FAST_PROBE_ENABLED=True, COVERS_FAST_PROBE_BUDGET_MS="oops"),
+        item_id="I1",
+        item_raw={"Id": "I1"},
+        item=item,
+        local_meta=local,
+        tmdb_meta=None,
+        nfo_meta=None,
+        is_adult=False,
+        fanart_path=None,
+        fanart_url=None,
+    )
+
+    assert result is None
+    assert tmdb_meta is None
+
+
+@pytest.mark.asyncio
+async def test_covers_fast_probe_parses_string_false_emby_images(monkeypatch: pytest.MonkeyPatch) -> None:
+    from domain.models import EmbyItem, LocalMeta
+    from notifier.service import enrich_covers_probe_ops as probe_ops
+
+    calls: list[str] = []
+
+    async def _boom_emby(*args, **kwargs):
+        raise AssertionError("emby image probe should stay disabled")
+
+    async def _fake_tmdb(*args, **kwargs):
+        calls.append("tmdb")
+        return None
+
+    monkeypatch.setattr(probe_ops, "try_emby_fast_probe", _boom_emby)
+    monkeypatch.setattr(probe_ops, "try_tmdb_fast_probe", _fake_tmdb)
+
+    item = EmbyItem(Id="I1", Name="X", Type="Episode")
+    local = LocalMeta(title="X", media_type="episode")
+
+    result, tmdb_meta = await probe_ops.run_fast_probe_if_enabled(
+        settings=SimpleNamespace(
+            COVERS_FAST_PROBE_ENABLED=True,
+            COVERS_FAST_PROBE_BUDGET_MS=200,
+            EMBY_COVER_PROBE_IMAGES_ENABLED="false",
+        ),
+        item_id="I1",
+        item_raw={"Id": "I1"},
+        item=item,
+        local_meta=local,
+        tmdb_meta=None,
+        nfo_meta=None,
+        is_adult=False,
+        fanart_path=None,
+        fanart_url=None,
+    )
+
+    assert result is None
+    assert tmdb_meta is None
+    assert calls == ["tmdb"]

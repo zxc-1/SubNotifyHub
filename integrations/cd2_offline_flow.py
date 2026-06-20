@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import inspect
 from typing import Any, Iterable
 
 from integrations import cd2_client as core
@@ -194,7 +195,21 @@ def _extract_task_id_from_list(resp: Any) -> str:
     return str(core.extract_attr(found, _TASK_ID_FIELDS) or "").strip()
 
 
+def _has_explicit_failed_success_flag(resp: Any) -> bool:
+    flag = core.extract_attr(resp, ("success", "ok", "succeed", "succeeded", "result"))
+    if isinstance(flag, bool):
+        return not flag
+    if isinstance(flag, (int, float)):
+        return int(flag) == 0
+    if isinstance(flag, str):
+        return flag.strip().lower() in {"0", "false", "no", "n", "off", "fail", "failed", "error"}
+    return False
+
+
 def build_add_offline_out(resp: Any) -> dict[str, Any]:
+    if _has_explicit_failed_success_flag(resp):
+        raise core.Cd2Error("cd2_add_offline_failed")
+
     task_id = str(core.extract_attr(resp, _TASK_ID_FIELDS) or "").strip()
     if not task_id:
         task_id = _extract_task_id_from_nested(resp)
@@ -319,7 +334,8 @@ def _iter_cloudapi_candidates(client: Any) -> Iterable[tuple[str, Any]]:
 async def _call_cloudapi_payload_variants(fn: Any, payload: dict[str, Any]) -> Any | None:
     for kwargs in ({"async_": True}, {}):
         try:
-            return await fn(payload, **kwargs)
+            result = fn(payload, **kwargs)
+            return await result if inspect.isawaitable(result) else result
         except TypeError:
             continue
     return None
@@ -340,7 +356,8 @@ async def _call_cloudapi_kw_variants(fn: Any, magnet: str, save_path: str, title
     for kw in _iter_cloudapi_kw_variants(magnet, save_path, title):
         for kwargs in ({"async_": True, **kw}, kw):
             try:
-                return await fn(**kwargs)
+                result = fn(**kwargs)
+                return await result if inspect.isawaitable(result) else result
             except TypeError:
                 continue
     return None
@@ -350,7 +367,8 @@ async def _call_cloudapi_positional_variants(fn: Any, magnet: str, save_path: st
     for args in ((magnet, save_path, title), (magnet, save_path), (magnet,)):
         for kwargs in ({"async_": True}, {}):
             try:
-                return await fn(*args, **kwargs)
+                result = fn(*args, **kwargs)
+                return await result if inspect.isawaitable(result) else result
             except TypeError:
                 continue
     raise TypeError("no_compatible_signature")

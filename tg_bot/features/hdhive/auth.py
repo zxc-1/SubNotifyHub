@@ -395,6 +395,9 @@ def get_token(*, force_refresh: bool = False) -> Optional[str]:
         # 距过期不足 1 天则刷新
         if not force_refresh and _cached_token and (_cached_exp - now) > 86400:
             return _cached_token
+        if force_refresh:
+            _cached_token = None
+            _cached_exp = 0.0
 
         username, password = _get_credentials()
         if not username or not password:

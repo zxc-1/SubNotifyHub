@@ -39,7 +39,8 @@ _VIDEO_EXTS = {
 # We still keep them as candidates if nothing else exists, but we try hard not to pick them as the representative file.
 _BAD_VIDEO_NAME_RE = re.compile(
     r"(?:\b(extras?|extra|sample|trailer|teaser|featurette|behind(?:\s*the\s*scenes)?|making|interview|promo|preview)\b|"
-    r"(?:花絮|预告|片花|特辑|制作|采访|番外|彩蛋|PV|CM|NCOP|NCED|SP|OVA))",
+    r"(?:花絮|预告|片花|特辑|制作|采访|番外|彩蛋)|"
+    r"(?<![A-Za-z0-9])(?:PV|CM|NCOP|NCED|SP\d*|OVA\d*)(?![A-Za-z0-9]))",
     re.IGNORECASE,
 )
 

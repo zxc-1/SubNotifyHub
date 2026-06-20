@@ -72,10 +72,6 @@ class HDHiveCheckinPlanner:
                 return HDHiveCheckinPlan(mode=mode, should_continue_loop=not stopped, should_execute=False)
 
             self._logger.info("ℹ️ HDHive 自动签到：已计算下一次执行时间（cron）。", next_run=next_run_at.isoformat(), cron=cron_expr)
-            stopped = await self._sleep_until(self._stop_evt, next_run_at)
-            if stopped:
-                return HDHiveCheckinPlan(mode=mode, should_continue_loop=False, should_execute=False, next_run_at=next_run_at)
-
             schedule_kv = {"mode": "cron", "cron": cron_expr, "next_run_at": next_run_at.isoformat(), "updated_at": now.isoformat()}
             try:
                 await self._set_schedule_cache(schedule_kv)
@@ -88,6 +84,10 @@ class HDHiveCheckinPlanner:
                     next_run=next_run_at.isoformat(),
                     exc_info=True,
                 )
+
+            stopped = await self._sleep_until(self._stop_evt, next_run_at)
+            if stopped:
+                return HDHiveCheckinPlan(mode=mode, should_continue_loop=False, should_execute=False, next_run_at=next_run_at)
 
             return HDHiveCheckinPlan(mode=mode, should_continue_loop=True, should_execute=True, next_run_at=next_run_at)
 
