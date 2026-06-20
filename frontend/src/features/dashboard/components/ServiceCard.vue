@@ -126,7 +126,7 @@ const iconClass = computed(() => `service-poster-icon ${props.serviceKey}-icon`)
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  font-size: 13px;
+  font-size: var(--fs-base);
   color: var(--muted);
 }
 .service-poster.online .service-poster-icon svg,

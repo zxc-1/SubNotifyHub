@@ -11,6 +11,7 @@ import { useVirtualList } from '@/composables/useVirtualList'
 
 import HotlistChrome from './components/HotlistChrome.vue'
 import AddSubModal from './components/AddSubModal.vue'
+import Icon from '@/components/Icon.vue'
 
 import { useHotlistStore } from './store'
 import { inferMeta, loadDeliveryPrefs, type DeliveryPrefs } from './utils'
@@ -265,18 +266,7 @@ watch(virtualBuiltinsContainerRef, bindBuiltinsResizeObserver, { flush: 'post' }
                 class="btn btn-primary btn-sm"
                 @click="onQuickSubscribe(item)"
               >
-                <svg
-                  viewBox="0 0 24 24"
-                  fill="none"
-                  stroke="currentColor"
-                  stroke-width="2"
-                  stroke-linecap="round"
-                  stroke-linejoin="round"
-                  aria-hidden="true"
-                >
-                  <line x1="12" y1="5" x2="12" y2="19" />
-                  <line x1="5" y1="12" x2="19" y2="12" />
-                </svg>
+                <Icon name="plus" />
                 订阅
               </button>
               <a
@@ -384,7 +374,7 @@ watch(virtualBuiltinsContainerRef, bindBuiltinsResizeObserver, { flush: 'post' }
   flex: 1;
 }
 .builtin-title {
-  font-size: 14px;
+  font-size: var(--fs-md);
   font-weight: 600;
   color: var(--text);
   overflow: hidden;
@@ -392,7 +382,7 @@ watch(virtualBuiltinsContainerRef, bindBuiltinsResizeObserver, { flush: 'post' }
   white-space: nowrap;
 }
 .builtin-key {
-  font-size: 11px;
+  font-size: var(--fs-xs);
   color: var(--faint);
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   margin-top: 2px;
@@ -403,7 +393,7 @@ watch(virtualBuiltinsContainerRef, bindBuiltinsResizeObserver, { flush: 'post' }
 .builtin-badge {
   padding: 2px 8px;
   border-radius: var(--radius-pill);
-  font-size: 11px;
+  font-size: var(--fs-xs);
   font-weight: 600;
   line-height: 1.4;
   flex-shrink: 0;

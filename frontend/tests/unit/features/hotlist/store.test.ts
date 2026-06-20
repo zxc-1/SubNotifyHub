@@ -482,6 +482,41 @@ describe('useHotlistStore', () => {
     })
   })
 
+  describe('subs 分页', () => {
+    it('默认在第一页，pageSize 为正整数', () => {
+      const store = useHotlistStore()
+      expect(store.subsPage).toBe(1)
+      expect(store.subsPageSize).toBeGreaterThan(0)
+    })
+
+    it('setSubsPage 越界被夹到 >=1', () => {
+      const store = useHotlistStore()
+      store.setSubsPage(-3)
+      expect(store.subsPage).toBe(1)
+    })
+
+    it('setSubsPage 设置合法页码', () => {
+      const store = useHotlistStore()
+      store.setSubsPage(2)
+      expect(store.subsPage).toBe(2)
+    })
+
+    it('resetFilters 后回到第一页', () => {
+      const store = useHotlistStore()
+      store.setSubsPage(3)
+      store.resetFilters()
+      expect(store.subsPage).toBe(1)
+    })
+
+    it('setFilterSearch 改搜索后回到第一页', () => {
+      const store = useHotlistStore()
+      store.setSubsPage(3)
+      store.setFilterSearch('abc')
+      expect(store.subsPage).toBe(1)
+      expect(store.filters.search).toBe('abc')
+    })
+  })
+
   // ============ dispose ============
 
   describe('dispose', () => {

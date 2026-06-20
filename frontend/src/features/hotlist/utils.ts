@@ -2,6 +2,15 @@
 
 import type { AutoRules, Builtin, Snapshot, Subscription } from './api'
 
+// 纯分页切片：page 从 1 起，page<1 视为第 1 页，越界返回空数组。
+export function slicePage<T>(items: T[], page: number, pageSize: number): T[] {
+  const p = Math.max(1, Math.floor(page))
+  const size = Math.max(1, Math.floor(pageSize))
+  const start = (p - 1) * size
+  return items.slice(start, start + size)
+}
+
+
 export const RULE_FIELD_KEYS: ReadonlyArray<keyof AutoRules> = [
   'min_rating',
   'auto_top_n',

@@ -7,6 +7,7 @@ import { computed } from 'vue'
 import type { Builtin, Snapshot, Subscription } from '../api'
 import { deriveStatus, getListTitle, relativeTime } from '../utils'
 import PosterStrip from './PosterStrip.vue'
+import Icon from '@/components/Icon.vue'
 import RuleChipGroup from './RuleChipGroup.vue'
 
 interface Props {
@@ -135,16 +136,7 @@ const stats = computed(() => {
         aria-label="查看条目"
         @click="emit('view-items', sub)"
       >
-        <svg
-          fill="none"
-          stroke="currentColor"
-          stroke-width="2"
-          viewBox="0 0 24 24"
-          aria-hidden="true"
-        >
-          <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
-          <circle cx="12" cy="12" r="3" />
-        </svg>
+        <Icon name="eye" />
       </button>
       <button
         type="button"
@@ -228,7 +220,7 @@ const stats = computed(() => {
   border: 1px solid rgba(245, 158, 11, 0.3);
   border-radius: var(--radius-pill);
   color: var(--state-warning);
-  font-size: 11px;
+  font-size: var(--fs-xs);
   font-weight: 600;
   line-height: 1.4;
 }
@@ -255,7 +247,7 @@ const stats = computed(() => {
   display: flex;
   flex-wrap: wrap;
   gap: 4px 8px;
-  font-size: 11.5px;
+  font-size: var(--fs-sm);
   color: var(--muted);
   margin-top: 4px;
 }
@@ -274,7 +266,7 @@ const stats = computed(() => {
   display: flex;
   flex-wrap: wrap;
   gap: 4px 10px;
-  font-size: 11.5px;
+  font-size: var(--fs-sm);
   color: var(--muted);
   border-top: 1px solid var(--border);
   padding-top: 10px;

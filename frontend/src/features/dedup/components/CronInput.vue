@@ -59,7 +59,7 @@ function onInput(e: Event): void {
   gap: 4px;
 }
 .label {
-  font-size: 12px;
+  font-size: var(--fs-sm);
   color: var(--text-muted);
 }
 .input {
@@ -69,13 +69,13 @@ function onInput(e: Event): void {
   border: 1px solid var(--border);
   border-radius: var(--radius-sm, 8px);
   color: var(--text);
-  font-size: 13px;
+  font-size: var(--fs-base);
 }
 .input.invalid {
   border-color: var(--state-error, #d24);
 }
 .status {
-  font-size: 11px;
+  font-size: var(--fs-xs);
   min-height: 14px;
 }
 .hint {

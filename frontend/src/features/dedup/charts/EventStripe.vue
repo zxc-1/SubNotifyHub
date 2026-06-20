@@ -114,7 +114,7 @@ function fmtBucket(idx: number): string {
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 11px;
+  font-size: var(--fs-xs);
   color: var(--text-muted);
   pointer-events: none;
 }

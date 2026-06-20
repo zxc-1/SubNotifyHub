@@ -35,7 +35,10 @@ function widthPct(v: number): number {
       <span class="bar">
         <span
           class="fill"
-          :style="{ width: widthPct(s.value) + '%', background: s.color || 'var(--accent)' }"
+          :style="{
+            transform: `scaleX(${widthPct(s.value) / 100})`,
+            background: s.color || 'var(--accent)',
+          }"
         />
       </span>
       <span class="val">{{ s.value.toLocaleString('en-US') }}</span>
@@ -55,7 +58,7 @@ function widthPct(v: number): number {
   grid-template-columns: minmax(80px, 130px) 1fr 60px 40px;
   align-items: center;
   gap: 8px;
-  font-size: 12px;
+  font-size: var(--fs-sm);
 }
 .row.top1 .name {
   color: var(--accent-text);
@@ -78,9 +81,11 @@ function widthPct(v: number): number {
 }
 .fill {
   display: block;
+  width: 100%;
   height: 100%;
-  border-radius: 4px;
-  transition: width 0.25s ease;
+  transform-origin: left center;
+  transform: scaleX(0);
+  transition: transform 0.25s ease;
 }
 .val {
   font-variant-numeric: tabular-nums;
@@ -88,7 +93,7 @@ function widthPct(v: number): number {
   text-align: right;
 }
 .pct {
-  font-size: 11px;
+  font-size: var(--fs-xs);
   color: var(--text-muted);
   text-align: right;
 }

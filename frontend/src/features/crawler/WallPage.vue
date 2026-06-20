@@ -13,6 +13,7 @@ import { useDialogA11y } from '@/composables/useDialogA11y'
 import { useDebouncedSync } from '@/composables/useDebouncedSync'
 
 import CrawlerTabSeg from './components/CrawlerTabSeg.vue'
+import Icon from '@/components/Icon.vue'
 import CrawlerSettingsModal from './components/CrawlerSettingsModal.vue'
 import PosterGrid from './components/PosterGrid.vue'
 import { useCrawlerStore } from './store'
@@ -157,18 +158,7 @@ onBeforeUnmount(() => {
     <CrawlerTabSeg>
       <template #actions>
         <button type="button" class="icon-btn" title="设置" aria-label="设置" @click="openSettings">
-          <svg
-            fill="none"
-            stroke="currentColor"
-            stroke-width="2"
-            viewBox="0 0 24 24"
-            aria-hidden="true"
-          >
-            <circle cx="12" cy="12" r="3" />
-            <path
-              d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 8 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H2a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 3.6 8a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H8a1.65 1.65 0 0 0 1-1.51V2a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V8a1.65 1.65 0 0 0 1.51 1H22a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"
-            />
-          </svg>
+          <Icon name="settings" />
         </button>
       </template>
     </CrawlerTabSeg>
@@ -193,16 +183,7 @@ onBeforeUnmount(() => {
           </div>
           <div class="page-header-actions">
             <button class="btn btn-secondary" id="btnRefresh" type="button" @click="onRefresh">
-              <svg
-                fill="none"
-                stroke="currentColor"
-                stroke-width="2"
-                viewBox="0 0 24 24"
-                aria-hidden="true"
-              >
-                <path d="M23 4v6h-6M1 20v-6h6" />
-                <path d="M3.51 9a9 9 0 0114.85-3.36L23 10M1 14l4.64 4.36A9 9 0 0020.49 15" />
-              </svg>
+              <Icon name="refresh" />
               刷新
             </button>
           </div>
@@ -210,16 +191,7 @@ onBeforeUnmount(() => {
 
         <div class="filter-bar-compact">
           <div class="filter-search">
-            <svg
-              fill="none"
-              stroke="currentColor"
-              stroke-width="2"
-              viewBox="0 0 24 24"
-              aria-hidden="true"
-            >
-              <circle cx="11" cy="11" r="8" />
-              <path d="M21 21l-4.35-4.35" />
-            </svg>
+            <Icon name="search" />
             <input
               v-model="queryModel"
               id="searchInput"
@@ -245,15 +217,7 @@ onBeforeUnmount(() => {
             @keydown.space.prevent="toggleChip('source')"
           >
             <span data-label>来源：{{ sourceLabel }}</span>
-            <svg
-              class="caret"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="2"
-              viewBox="0 0 24 24"
-            >
-              <path d="M6 9l6 6 6-6" />
-            </svg>
+            <Icon name="caret" class="caret" />
             <div class="popover" data-popover>
               <button
                 v-for="opt in SOURCE_OPTIONS"
@@ -280,15 +244,7 @@ onBeforeUnmount(() => {
             @keydown.space.prevent="toggleChip('time')"
           >
             <span data-label>时间：{{ timeLabel }}</span>
-            <svg
-              class="caret"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="2"
-              viewBox="0 0 24 24"
-            >
-              <path d="M6 9l6 6 6-6" />
-            </svg>
+            <Icon name="caret" class="caret" />
             <div class="popover" data-popover>
               <button
                 v-for="opt in TIME_OPTIONS"
@@ -318,15 +274,7 @@ onBeforeUnmount(() => {
             @keydown.space.prevent="toggleChip('sort')"
           >
             <span data-label>排序：{{ sortLabel }}</span>
-            <svg
-              class="caret"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="2"
-              viewBox="0 0 24 24"
-            >
-              <path d="M6 9l6 6 6-6" />
-            </svg>
+            <Icon name="caret" class="caret" />
             <div class="popover" data-popover>
               <button
                 v-for="opt in SORT_OPTIONS"
@@ -366,18 +314,7 @@ onBeforeUnmount(() => {
             id="btnEmptyNewTask"
             style="margin-top: 12px"
           >
-            <svg
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="2"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-              aria-hidden="true"
-            >
-              <line x1="12" y1="5" x2="12" y2="19" />
-              <line x1="5" y1="12" x2="19" y2="12" />
-            </svg>
+            <Icon name="plus" />
             新建抓取任务
           </router-link>
         </div>
@@ -520,7 +457,7 @@ onBeforeUnmount(() => {
   color: var(--text);
   font-weight: 600;
   font-variant-numeric: tabular-nums;
-  font-size: 14px;
+  font-size: var(--fs-md);
 }
 .meta-chip.success b {
   color: var(--state-success);
@@ -579,7 +516,7 @@ onBeforeUnmount(() => {
   color: var(--text);
 }
 .poster-modal-desc {
-  font-size: 14px;
+  font-size: var(--fs-md);
   color: var(--muted);
   line-height: 1.7;
 }
@@ -593,7 +530,7 @@ onBeforeUnmount(() => {
   justify-content: space-between;
   padding: 8px 0;
   border-top: 1px solid var(--border);
-  font-size: 13px;
+  font-size: var(--fs-base);
 }
 .meta-k {
   color: var(--muted);
@@ -645,7 +582,7 @@ onBeforeUnmount(() => {
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   color: var(--text);
-  font-size: 13px;
+  font-size: var(--fs-base);
   transition: all var(--motion-fast) var(--easing);
 }
 .pager-btn::after {

@@ -180,7 +180,7 @@ onMounted(() => {
         </span>
       </template>
       <template #cell-path="{ row: it }">
-        <code style="font-family: ui-monospace, Menlo, monospace; font-size: 12px">{{
+        <code style="font-family: ui-monospace, Menlo, monospace; font-size: var(--fs-sm)">{{
           pathOf(it)
         }}</code>
       </template>
@@ -297,7 +297,7 @@ onMounted(() => {
 .wl-error {
   display: block;
   margin-top: 6px;
-  font-size: 12px;
+  font-size: var(--fs-sm);
   color: var(--state-error);
   line-height: 1.4;
 }

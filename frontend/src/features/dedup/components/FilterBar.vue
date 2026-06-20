@@ -129,7 +129,7 @@ watch(debouncedPathFilter, applyPathFilter)
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  font-size: 12.5px;
+  font-size: var(--fs-base);
   color: var(--muted);
 }
 .dedup-filter-meta b {
@@ -140,6 +140,6 @@ watch(debouncedPathFilter, applyPathFilter)
   width: min(260px, 100%);
   min-height: 32px;
   padding: 6px 10px;
-  font-size: 13px;
+  font-size: var(--fs-base);
 }
 </style>

@@ -218,7 +218,7 @@ onMounted(() => {
   display: flex;
   align-items: center;
   gap: 8px;
-  font-size: 12.5px;
+  font-size: var(--fs-base);
 }
 .sc-status .muted {
   color: var(--muted);

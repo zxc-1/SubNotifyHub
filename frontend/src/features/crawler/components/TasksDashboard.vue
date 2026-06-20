@@ -253,7 +253,7 @@ onMounted(() => {
             <span
               class="nr-progress-fill"
               id="hsProgressFill"
-              :style="{ width: nowRunning.progressPct + '%' }"
+              :style="{ transform: `scaleX(${nowRunning.progressPct / 100})` }"
             ></span>
           </span>
         </div>
@@ -319,7 +319,7 @@ onMounted(() => {
         <div v-for="(row, i) in sectionBars" :key="i" class="sb-row" :class="row.cls">
           <span class="sb-name" :title="row.name">{{ row.name }}</span>
           <span class="sb-bar"
-            ><span class="sb-fill" :style="{ width: row.width + '%' }"></span
+            ><span class="sb-fill" :style="{ transform: `scaleX(${row.width / 100})` }"></span
           ></span>
           <span class="sb-val">{{ row.valueText }}</span>
           <span class="sb-pct">{{ row.pct }}%</span>
@@ -427,7 +427,7 @@ onMounted(() => {
             <span class="dsm-track">
               <span
                 class="dsm-fill"
-                :style="{ width: row.width + '%', background: row.color }"
+                :style="{ transform: `scaleX(${row.width / 100})`, background: row.color }"
               ></span>
             </span>
             <span class="dsm-val"
@@ -491,7 +491,7 @@ onMounted(() => {
   background: rgba(34, 197, 94, 0.14);
   border: 1px solid rgba(34, 197, 94, 0.4);
   border-radius: var(--radius-pill);
-  font-size: 11px;
+  font-size: var(--fs-xs);
   font-weight: 700;
   letter-spacing: 0.6px;
   color: var(--state-success);
@@ -552,7 +552,7 @@ onMounted(() => {
   align-items: center;
   gap: 10px;
   margin-top: 4px;
-  font-size: 12px;
+  font-size: var(--fs-sm);
   color: var(--muted);
   flex-wrap: wrap;
 }
@@ -565,7 +565,7 @@ onMounted(() => {
   color: var(--text);
   font-weight: 600;
   font-variant-numeric: tabular-nums;
-  font-size: 13px;
+  font-size: var(--fs-base);
 }
 .sim-item.ok b {
   color: var(--state-success);
@@ -609,7 +609,7 @@ onMounted(() => {
   flex-shrink: 0;
 }
 .nr-target {
-  font-size: 13px;
+  font-size: var(--fs-base);
   font-weight: 600;
   color: var(--text);
   font-family: 'SF Mono', ui-monospace, Menlo, monospace;
@@ -619,7 +619,7 @@ onMounted(() => {
   min-width: 0;
 }
 .nr-progress-text {
-  font-size: 11px;
+  font-size: var(--fs-xs);
   color: var(--muted);
   font-variant-numeric: tabular-nums;
   flex-shrink: 0;
@@ -639,10 +639,13 @@ onMounted(() => {
 .nr-progress-fill {
   position: absolute;
   inset: 0 auto 0 0;
+  width: 100%;
+  transform-origin: left center;
+  transform: scaleX(0);
   border-radius: 2px;
   background: linear-gradient(90deg, var(--accent), var(--accent2));
   box-shadow: 0 0 8px color-mix(in srgb, var(--accent) 40%, transparent);
-  transition: width 800ms cubic-bezier(0.4, 0, 0.2, 1);
+  transition: transform 800ms cubic-bezier(0.4, 0, 0.2, 1);
 }
 /* 节奏轴 */
 .rhythm-axis {
@@ -750,7 +753,7 @@ onMounted(() => {
   flex-wrap: wrap;
 }
 .aside-head h3 {
-  font-size: 13px;
+  font-size: var(--fs-base);
   font-weight: 600;
   color: var(--text);
 }
@@ -808,11 +811,11 @@ onMounted(() => {
   display: flex;
   align-items: baseline;
   gap: 5px;
-  font-size: 12px;
+  font-size: var(--fs-sm);
   color: var(--muted);
 }
 .hc-item b {
-  font-size: 14px;
+  font-size: var(--fs-md);
   font-weight: 700;
   font-variant-numeric: tabular-nums;
 }
@@ -849,7 +852,7 @@ onMounted(() => {
   grid-template-columns: minmax(60px, auto) minmax(0, 1fr) 56px;
   align-items: center;
   gap: 10px;
-  font-size: 11.5px;
+  font-size: var(--fs-sm);
 }
 .dsm-name {
   color: var(--text);
@@ -871,9 +874,12 @@ onMounted(() => {
 .dsm-fill {
   position: absolute;
   inset: 0 auto 0 0;
+  width: 100%;
+  transform-origin: left center;
+  transform: scaleX(0);
   border-radius: 3px;
   background: linear-gradient(90deg, var(--accent), var(--accent2));
-  transition: width 360ms var(--easing);
+  transition: transform 360ms var(--easing);
 }
 .dsm-val {
   text-align: right;
@@ -920,7 +926,7 @@ onMounted(() => {
   grid-template-columns: 88px 1fr 44px 36px;
   align-items: center;
   gap: 12px;
-  font-size: 12px;
+  font-size: var(--fs-sm);
   transition: transform var(--motion-fast) var(--easing);
 }
 .sb-row:hover {
@@ -943,9 +949,12 @@ onMounted(() => {
 .sb-fill {
   position: absolute;
   inset: 0 auto 0 0;
+  width: 100%;
+  transform-origin: left center;
+  transform: scaleX(0);
   border-radius: 7px;
   background: linear-gradient(90deg, var(--accent), var(--accent2));
-  transition: width 360ms var(--easing);
+  transition: transform 360ms var(--easing);
   box-shadow: 0 0 12px color-mix(in srgb, var(--accent) 30%, transparent);
 }
 .sb-row.dim .sb-fill {
@@ -964,7 +973,7 @@ onMounted(() => {
 .sb-pct {
   text-align: right;
   color: var(--faint);
-  font-size: 11px;
+  font-size: var(--fs-xs);
   font-variant-numeric: tabular-nums;
 }
 /* range-switch 时间范围切换 + chart-card/legend 图表容器私有样式（从 crawler.css charts 段迁入）。
@@ -987,7 +996,7 @@ onMounted(() => {
   z-index: 1;
   padding: 8px 14px;
   min-height: 32px;
-  font-size: 12px;
+  font-size: var(--fs-sm);
   color: var(--muted);
   border-radius: var(--radius-pill);
   background: transparent;
@@ -1029,7 +1038,7 @@ onMounted(() => {
   margin-bottom: 4px;
 }
 .chart-sub {
-  font-size: 12px;
+  font-size: var(--fs-sm);
   color: var(--muted);
 }
 .chart-legend {
@@ -1043,7 +1052,7 @@ onMounted(() => {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  font-size: 12px;
+  font-size: var(--fs-sm);
   color: var(--muted);
 } /* legend dot 默认实色 */
 .chart-legend .dot {
@@ -1066,6 +1075,6 @@ onMounted(() => {
 }
 .range-switch-sm .range-btn {
   padding: 4px 10px;
-  font-size: 11px;
+  font-size: var(--fs-xs);
 }
 </style>

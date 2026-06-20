@@ -7,6 +7,7 @@ import { storeToRefs } from 'pinia'
 import { useToast } from '@/composables/useToast'
 import { useConfirm } from '@/composables/useConfirm'
 import CardShell from '@/components/CardShell.vue'
+import Icon from '@/components/Icon.vue'
 import { useDedupStore } from '../store'
 import type { TemplateItem } from '../api'
 
@@ -54,21 +55,7 @@ onMounted(() => {
   <div class="templates-grid-card">
     <CardShell>
       <template #title>
-        <svg
-          width="16"
-          height="16"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="2"
-          stroke-linecap="round"
-          stroke-linejoin="round"
-          aria-hidden="true"
-        >
-          <polygon points="12 2 2 7 12 12 22 7 12 2" />
-          <polyline points="2 17 12 22 22 17" />
-          <polyline points="2 12 12 17 22 12" />
-        </svg>
+        <Icon name="layers" />
         <span>规则模板</span>
       </template>
       <template #actions>
@@ -172,12 +159,12 @@ onMounted(() => {
 .template-card .tc-name {
   font-weight: 600;
   color: var(--text);
-  font-size: 13.5px;
+  font-size: var(--fs-md);
 }
 .template-card .tc-desc {
   flex: 1;
   color: var(--muted);
-  font-size: 12.5px;
+  font-size: var(--fs-base);
   line-height: 1.5;
   display: -webkit-box;
   -webkit-line-clamp: 3;

@@ -7,6 +7,7 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { storeToRefs } from 'pinia'
 import { useConfigStore } from '../store'
+import Icon from '@/components/Icon.vue'
 import { useDialogA11y } from '@/composables/useDialogA11y'
 import { FIELD_REGISTRY } from '../fieldRegistry'
 import type { ServiceId } from '../api'
@@ -150,15 +151,7 @@ onBeforeUnmount(() => {
               :disabled="props.saving || totalCount === 0"
               @click="emit('confirm')"
             >
-              <svg
-                fill="none"
-                stroke="currentColor"
-                stroke-width="2"
-                viewBox="0 0 24 24"
-                aria-hidden="true"
-              >
-                <path d="M5 13l4 4L19 7" />
-              </svg>
+              <Icon name="check" />
               {{ props.saving ? '保存中…' : `应用全部 (${totalCount})` }}
             </button>
           </div>
@@ -187,7 +180,7 @@ onBeforeUnmount(() => {
 .diff-group-head {
   padding: 8px 12px;
   background: var(--surface-2);
-  font-size: 11px;
+  font-size: var(--fs-xs);
   font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 0.08em;
@@ -200,7 +193,7 @@ onBeforeUnmount(() => {
   padding: 8px 12px;
   border-top: 1px solid var(--border);
   align-items: center;
-  font-size: 12px;
+  font-size: var(--fs-sm);
 }
 .diff-row > .diff-key {
   font-weight: 600;
@@ -213,7 +206,7 @@ onBeforeUnmount(() => {
 .diff-row > .diff-val {
   color: var(--muted);
   font-family: 'SFMono-Regular', 'Menlo', monospace;
-  font-size: 12px;
+  font-size: var(--fs-sm);
   word-break: break-all;
 }
 .diff-val.new {

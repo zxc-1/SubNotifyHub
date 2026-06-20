@@ -127,7 +127,7 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 13px;
+  font-size: var(--fs-base);
   color: var(--text-muted);
   pointer-events: none;
 }

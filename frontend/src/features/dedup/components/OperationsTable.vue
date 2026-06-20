@@ -160,7 +160,7 @@ onMounted(() => {
       <template #cell-time="{ row: op }">
         <span class="muted">{{ formatDateTime(tsOf(op)) }}</span>
         <br />
-        <span class="faint" style="font-size: 11px; color: var(--faint)">{{
+        <span class="faint" style="font-size: var(--fs-xs); color: var(--faint)">{{
           relativeTime(tsOf(op))
         }}</span>
       </template>

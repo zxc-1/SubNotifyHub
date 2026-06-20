@@ -33,7 +33,7 @@ defineProps<Props>()
   gap: 10px;
   padding-bottom: 10px;
   border-bottom: 1px solid var(--border);
-  font-size: 13px;
+  font-size: var(--fs-base);
 }
 .hot-row:last-child {
   padding-bottom: 0;
@@ -49,11 +49,11 @@ defineProps<Props>()
   border-radius: 6px;
   background: linear-gradient(135deg, var(--accent), var(--accent2));
   color: var(--text-on-accent);
-  font-size: 12px;
+  font-size: var(--fs-sm);
   font-weight: 700;
 }
 .hot-cnt {
-  font-size: 13px;
+  font-size: var(--fs-base);
   color: var(--muted);
   margin-left: auto;
 }

@@ -318,11 +318,26 @@ export const useHotlistStore = defineStore('hotlist', () => {
     offRefresh()
   }
 
+  // ----- 订阅列表分页（filtered 在组件侧，store 只持有页码/页大小与重置语义） -----
+  const subsPage = ref(1)
+  const subsPageSize = ref(24)
+
+  function setSubsPage(p: number): void {
+    subsPage.value = Math.max(1, Math.floor(p))
+  }
+
+  // 搜索变化回到第一页，避免停在空页
+  function setFilterSearch(q: string): void {
+    filters.search = q
+    subsPage.value = 1
+  }
+
   function resetFilters(): void {
     filters.search = ''
     filters.status = ''
     filters.media = ''
     filters.mode = ''
+    subsPage.value = 1
   }
 
   function openDrawer(listKey: string, chatId: number): void {
@@ -362,6 +377,10 @@ export const useHotlistStore = defineStore('hotlist', () => {
     error,
     degradedDetail,
     filters,
+    subsPage,
+    subsPageSize,
+    setSubsPage,
+    setFilterSearch,
     drawer,
     editing,
     addModal,

@@ -312,7 +312,7 @@ function next(): void {
   background: rgba(0, 0, 0, 0.62);
   color: #fff;
   border-radius: var(--radius-pill);
-  font-size: 11px;
+  font-size: var(--fs-xs);
   font-weight: 600;
   backdrop-filter: blur(6px);
   -webkit-backdrop-filter: blur(6px);
@@ -333,7 +333,7 @@ function next(): void {
   min-width: 0;
 }
 .dedup-group-title {
-  font-size: 13.5px;
+  font-size: var(--fs-md);
   font-weight: 600;
   color: var(--text);
   overflow: hidden;
@@ -344,7 +344,7 @@ function next(): void {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  font-size: 12px;
+  font-size: var(--fs-sm);
   color: var(--muted);
   font-variant-numeric: tabular-nums;
 }

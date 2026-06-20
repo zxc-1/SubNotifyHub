@@ -8,6 +8,7 @@ import { storeToRefs } from 'pinia'
 import { useToast } from '@/composables/useToast'
 
 import HotlistChrome from './components/HotlistChrome.vue'
+import Icon from '@/components/Icon.vue'
 
 import { useHotlistStore } from './store'
 import { countInheriting, loadDeliveryPrefs, saveDeliveryPrefs, type DeliveryPrefs } from './utils'
@@ -516,15 +517,7 @@ onBeforeUnmount(() => {
             :disabled="saving"
             @click="onSave"
           >
-            <svg
-              fill="none"
-              stroke="currentColor"
-              stroke-width="2"
-              viewBox="0 0 24 24"
-              aria-hidden="true"
-            >
-              <path d="M5 13l4 4L19 7" />
-            </svg>
+            <Icon name="check" />
             {{ saving ? '保存中…' : '保存' }}
           </button>
         </div>
@@ -566,7 +559,7 @@ onBeforeUnmount(() => {
   padding: 0 12px;
   border-radius: var(--radius-sm);
   color: var(--muted);
-  font-size: 13px;
+  font-size: var(--fs-base);
   cursor: pointer;
   transition: all var(--motion-fast) var(--easing);
   background: transparent;
@@ -609,7 +602,7 @@ onBeforeUnmount(() => {
   color: var(--text);
 }
 .defaults-header p {
-  font-size: 12px;
+  font-size: var(--fs-sm);
   color: var(--muted);
 }
 .defaults-header b {
@@ -624,7 +617,7 @@ onBeforeUnmount(() => {
 }
 .defaults-impact {
   margin-top: 4px;
-  font-size: 12.5px;
+  font-size: var(--fs-base);
   color: var(--muted);
   padding: 8px 12px;
   border-radius: var(--radius-sm);
@@ -667,7 +660,7 @@ onBeforeUnmount(() => {
   min-width: 0;
 }
 .hl-dirty-dock-title {
-  font-size: 13px;
+  font-size: var(--fs-base);
   font-weight: 600;
   color: var(--text);
   line-height: 1.2;
@@ -678,7 +671,7 @@ onBeforeUnmount(() => {
   margin-right: 2px;
 }
 .hl-dirty-dock-sub {
-  font-size: 11px;
+  font-size: var(--fs-xs);
   color: var(--muted);
   margin-top: 2px;
 }

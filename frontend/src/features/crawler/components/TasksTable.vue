@@ -6,24 +6,34 @@ import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { storeToRefs } from 'pinia'
 import { useToast } from '@/composables/useToast'
 import { useConfirm } from '@/composables/useConfirm'
+import Icon from '@/components/Icon.vue'
 import { useDebouncedSync } from '@/composables/useDebouncedSync'
 import { useCrawlerStore } from '../store'
-import { fmtFreq, formatTime, nextRunStr } from '../utils'
+import { fmtFreq, formatTime, nextRunStr, paginate } from '../utils'
 import type { Task } from '../api'
 
 const store = useCrawlerStore()
 const toast = useToast()
 const { confirm } = useConfirm()
-const { tasks, filteredTasks } = storeToRefs(store)
+const { tasks, filteredTasks, pagedTasks, tasksTotalPages } = storeToRefs(store)
 
-// 搜索框防抖写回 store，避免每次击键触发 filteredTasks 重算
+// 搜索框防抖写回 store（经 setTasksSearch 重置到第一页），避免每次击键触发重算
 const { model: searchModel, flush: flushSearch } = useDebouncedSync(
   () => tasks.value.search,
   (v) => {
-    tasks.value.search = v
+    store.setTasksSearch(v)
   },
   300,
 )
+
+// 分页器（与海报墙同模式）
+const pageList = computed<Array<number | '…'>>(() =>
+  paginate(tasks.value.page, tasksTotalPages.value),
+)
+function gotoPage(p: number | '…'): void {
+  if (p === '…') return
+  store.setTasksPage(p)
+}
 
 const emit = defineEmits<{
   edit: [task: Task]
@@ -226,16 +236,7 @@ async function onBulk(op: 'enable' | 'disable' | 'run' | 'delete'): Promise<void
       </div>
       <div class="tasks-head-right">
         <div class="tasks-search">
-          <svg
-            fill="none"
-            stroke="currentColor"
-            stroke-width="2"
-            viewBox="0 0 24 24"
-            aria-hidden="true"
-          >
-            <circle cx="11" cy="11" r="8" />
-            <path d="M21 21l-4.35-4.35" />
-          </svg>
+          <Icon name="search" />
           <input
             v-model="searchModel"
             id="tasksSearch"
@@ -259,16 +260,7 @@ async function onBulk(op: 'enable' | 'disable' | 'run' | 'delete'): Promise<void
           @keydown.space.prevent="toggleStatusChip"
         >
           <span data-label>{{ statusLabel }}</span>
-          <svg
-            class="caret"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="2"
-            viewBox="0 0 24 24"
-            aria-hidden="true"
-          >
-            <path d="M6 9l6 6 6-6" />
-          </svg>
+          <Icon name="caret" class="caret" />
           <div class="popover" data-popover>
             <button
               v-for="opt in STATUS_OPTIONS"
@@ -365,7 +357,7 @@ async function onBulk(op: 'enable' | 'disable' | 'run' | 'delete'): Promise<void
 
       <div id="tasksTableBody">
         <div
-          v-for="t in filteredTasks"
+          v-for="t in pagedTasks"
           :key="t.id"
           class="tasks-tr tasks-row"
           :class="{ 'is-selected': tasks.selected.has(t.id) }"
@@ -441,15 +433,7 @@ async function onBulk(op: 'enable' | 'disable' | 'run' | 'delete'): Promise<void
               aria-label="立即运行"
               @click="onRun(t)"
             >
-              <svg
-                fill="none"
-                stroke="currentColor"
-                stroke-width="2"
-                viewBox="0 0 24 24"
-                aria-hidden="true"
-              >
-                <polygon points="5 3 19 12 5 21 5 3" />
-              </svg>
+              <Icon name="play" />
             </button>
             <button
               class="row-action"
@@ -476,6 +460,40 @@ async function onBulk(op: 'enable' | 'disable' | 'run' | 'delete'): Promise<void
       </div>
     </div>
 
+    <div v-if="filteredTasks.length > 0 && tasksTotalPages > 1" class="pager" id="tasksPager">
+      <button
+        class="pager-btn"
+        type="button"
+        :disabled="tasks.page <= 1"
+        aria-label="上一页"
+        @click="gotoPage(tasks.page - 1)"
+      >
+        ‹
+      </button>
+      <template v-for="(p, i) in pageList" :key="i">
+        <button
+          v-if="p !== '…'"
+          class="pager-btn"
+          type="button"
+          :class="{ active: p === tasks.page }"
+          @click="gotoPage(p)"
+        >
+          {{ p }}
+        </button>
+        <span v-else class="pager-ellipsis">…</span>
+      </template>
+      <button
+        class="pager-btn"
+        type="button"
+        :disabled="tasks.page >= tasksTotalPages"
+        aria-label="下一页"
+        @click="gotoPage(tasks.page + 1)"
+      >
+        ›
+      </button>
+      <span class="pager-info">共 {{ filteredTasks.length }} 条 · {{ tasksTotalPages }} 页</span>
+    </div>
+
     <div v-if="!filteredTasks.length && !tasks.loading" class="empty-state" id="taskEmpty">
       <svg
         fill="none"
@@ -496,6 +514,42 @@ async function onBulk(op: 'enable' | 'disable' | 'run' | 'delete'): Promise<void
 <style scoped>
 /* tasks-table.css —— Tasks 数据表私有样式（从 crawler.css 迁入）
    含 @keyframes bulkSlideIn / rowFlash（scoped 重命名）+ ≤1280/1024/768px 响应式列收缩。 */
+/* 分页器按钮（.pager/.pager-info 容器由 crawler.css 全局提供；.pager-btn/.pager-ellipsis 与 WallPage 同源私有样式）。 */
+.pager-btn {
+  position: relative;
+  min-width: 36px;
+  height: 36px;
+  padding: 0 10px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  color: var(--text);
+  font-size: var(--fs-base);
+  transition: all var(--motion-fast) var(--easing);
+}
+.pager-btn::after {
+  content: '';
+  position: absolute;
+  inset: -6px;
+}
+.pager-btn:hover:not(:disabled):not(.active) {
+  background: rgba(255, 255, 255, 0.08);
+  border-color: var(--border-strong);
+}
+.pager-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+.pager-btn.active {
+  background: linear-gradient(135deg, var(--accent), var(--accent2));
+  border-color: transparent;
+  color: var(--text-on-accent);
+  font-weight: 600;
+}
+.pager-ellipsis {
+  color: var(--muted);
+  padding: 0 4px;
+}
 .tasks-table-card {
   background: var(--glass-bg);
   backdrop-filter: blur(12px);
@@ -523,7 +577,7 @@ async function onBulk(op: 'enable' | 'disable' | 'run' | 'delete'): Promise<void
   flex-wrap: wrap;
 }
 .tasks-table-title {
-  font-size: 16px;
+  font-size: var(--fs-lg);
   font-weight: 600;
   color: var(--text);
   margin-right: 4px;
@@ -533,7 +587,7 @@ async function onBulk(op: 'enable' | 'disable' | 'run' | 'delete'): Promise<void
   align-items: center;
   gap: 4px;
   padding: 3px 9px;
-  font-size: 11px;
+  font-size: var(--fs-xs);
   color: var(--muted);
   background: rgba(255, 255, 255, 0.04);
   border: 1px solid var(--border);
@@ -583,7 +637,7 @@ async function onBulk(op: 'enable' | 'disable' | 'run' | 'delete'): Promise<void
   border: none;
   outline: none;
   color: var(--text);
-  font-size: 13px;
+  font-size: var(--fs-base);
 }
 .tasks-search input::placeholder {
   color: var(--faint);
@@ -611,12 +665,12 @@ async function onBulk(op: 'enable' | 'disable' | 'run' | 'delete'): Promise<void
   }
 }
 .bulk-count {
-  font-size: 12px;
+  font-size: var(--fs-sm);
   color: var(--muted);
 }
 .bulk-count b {
   color: var(--accent-text);
-  font-size: 14px;
+  font-size: var(--fs-md);
   font-weight: 700;
   font-variant-numeric: tabular-nums;
   margin-right: 2px;
@@ -656,7 +710,7 @@ async function onBulk(op: 'enable' | 'disable' | 'run' | 'delete'): Promise<void
   min-height: 36px;
   background: rgba(255, 255, 255, 0.02);
   color: var(--faint);
-  font-size: 10.5px;
+  font-size: var(--fs-xs);
   font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 0.6px;
@@ -701,7 +755,7 @@ async function onBulk(op: 'enable' | 'disable' | 'run' | 'delete'): Promise<void
   display: flex;
   align-items: center;
   gap: 6px;
-  font-size: 11px;
+  font-size: var(--fs-xs);
   font-weight: 600;
   color: var(--muted);
 }
@@ -738,7 +792,7 @@ async function onBulk(op: 'enable' | 'disable' | 'run' | 'delete'): Promise<void
   min-width: 0;
 }
 .row-name-text {
-  font-size: 13.5px;
+  font-size: var(--fs-md);
   font-weight: 600;
   color: var(--text);
   overflow: hidden;
@@ -746,7 +800,7 @@ async function onBulk(op: 'enable' | 'disable' | 'run' | 'delete'): Promise<void
   white-space: nowrap;
 }
 .row-keywords {
-  font-size: 11px;
+  font-size: var(--fs-xs);
   color: var(--faint);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -762,7 +816,7 @@ async function onBulk(op: 'enable' | 'disable' | 'run' | 'delete'): Promise<void
   flex-direction: column;
   gap: 1px;
   min-width: 0;
-  font-size: 12px;
+  font-size: var(--fs-sm);
 }
 .row-sources {
   color: var(--text);
@@ -773,7 +827,7 @@ async function onBulk(op: 'enable' | 'disable' | 'run' | 'delete'): Promise<void
 }
 .row-sections {
   color: var(--faint);
-  font-size: 11px;
+  font-size: var(--fs-xs);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -818,7 +872,7 @@ async function onBulk(op: 'enable' | 'disable' | 'run' | 'delete'): Promise<void
   text-align: right;
   font-variant-numeric: tabular-nums;
   font-weight: 700;
-  font-size: 13px;
+  font-size: var(--fs-base);
 }
 .col-health.good {
   color: var(--state-success);
@@ -834,14 +888,14 @@ async function onBulk(op: 'enable' | 'disable' | 'run' | 'delete'): Promise<void
   font-weight: 500;
 }
 .tasks-row .col-freq {
-  font-size: 12px;
+  font-size: var(--fs-sm);
   color: var(--muted);
 }
 .tasks-row .col-next {
   display: flex;
   flex-direction: column;
   line-height: 1.25;
-  font-size: 11.5px;
+  font-size: var(--fs-sm);
 }
 .row-next-line {
   color: var(--text);
@@ -852,7 +906,7 @@ async function onBulk(op: 'enable' | 'disable' | 'run' | 'delete'): Promise<void
 }
 .row-last-line {
   color: var(--faint);
-  font-size: 10.5px;
+  font-size: var(--fs-xs);
 }
 .tasks-row .col-actions {
   display: flex;

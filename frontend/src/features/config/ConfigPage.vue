@@ -7,6 +7,7 @@ import { computed, onBeforeUnmount, onMounted } from 'vue'
 import { storeToRefs } from 'pinia'
 
 import ServiceRail from './components/ServiceRail.vue'
+import Icon from '@/components/Icon.vue'
 import DirtyDock from './components/DirtyDock.vue'
 import EmbyPanel from './components/panels/EmbyPanel.vue'
 import TmdbPanel from './components/panels/TmdbPanel.vue'
@@ -286,19 +287,7 @@ onBeforeUnmount(() => {
               aria-label="导入配置"
               @click="importConfig"
             >
-              <svg
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="2"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-                aria-hidden="true"
-              >
-                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
-                <polyline points="7 10 12 15 17 10" />
-                <line x1="12" y1="15" x2="12" y2="3" />
-              </svg>
+              <Icon name="export" />
               <span>导入</span>
             </button>
             <button
@@ -308,19 +297,7 @@ onBeforeUnmount(() => {
               aria-label="导出配置"
               @click="exportConfig"
             >
-              <svg
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="2"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-                aria-hidden="true"
-              >
-                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
-                <polyline points="17 8 12 3 7 8" />
-                <line x1="12" y1="3" x2="12" y2="15" />
-              </svg>
+              <Icon name="import" />
               <span>导出</span>
             </button>
           </div>
@@ -335,15 +312,7 @@ onBeforeUnmount(() => {
             :disabled="!isDirty || saving"
             @click="onApply"
           >
-            <svg
-              fill="none"
-              stroke="currentColor"
-              stroke-width="2"
-              viewBox="0 0 24 24"
-              aria-hidden="true"
-            >
-              <path d="M5 13l4 4L19 7" />
-            </svg>
+            <Icon name="check" />
             {{ saving ? '保存中…' : '应用变更' }}
           </button>
         </div>
@@ -449,7 +418,7 @@ onBeforeUnmount(() => {
   color: transparent;
 }
 .hub-hero-title p {
-  font-size: 12px;
+  font-size: var(--fs-sm);
   color: var(--muted);
 }
 .hub-metrics {
@@ -462,7 +431,7 @@ onBeforeUnmount(() => {
   display: inline-flex;
   align-items: baseline;
   gap: 5px;
-  font-size: 12px;
+  font-size: var(--fs-sm);
   color: var(--muted);
 }
 .hub-metric b {
@@ -497,7 +466,7 @@ onBeforeUnmount(() => {
   display: flex;
   flex-direction: column;
   align-items: flex-end;
-  font-size: 12px;
+  font-size: var(--fs-sm);
   color: var(--faint);
 }
 .hub-saved-info b {

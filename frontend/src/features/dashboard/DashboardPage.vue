@@ -328,7 +328,7 @@ onBeforeUnmount(() => {
   margin: 0;
 }
 .view-all {
-  font-size: 14px;
+  font-size: var(--fs-md);
   color: var(--accent-text);
 }
 .view-all:hover {
@@ -342,7 +342,7 @@ onBeforeUnmount(() => {
   gap: 10px;
   padding-bottom: 10px;
   border-bottom: 1px solid var(--border);
-  font-size: 14px;
+  font-size: var(--fs-md);
 }
 .push-row:last-child {
   padding-bottom: 0;
@@ -356,7 +356,7 @@ onBeforeUnmount(() => {
   background: var(--accent);
 }
 .push-ago {
-  font-size: 13px;
+  font-size: var(--fs-base);
   color: var(--muted);
   margin-left: auto;
 }
@@ -380,7 +380,7 @@ onBeforeUnmount(() => {
 .watching-name {
   width: 84px;
   flex: 0 0 auto;
-  font-size: 14px;
+  font-size: var(--fs-md);
   font-weight: 500;
 }
 .watching-progress {
@@ -442,7 +442,7 @@ onBeforeUnmount(() => {
 }
 .hero-stat-label {
   margin-top: 8px;
-  font-size: 13px;
+  font-size: var(--fs-base);
   letter-spacing: 1px;
   text-transform: uppercase;
   color: var(--muted);
@@ -492,7 +492,7 @@ onBeforeUnmount(() => {
   border-radius: 6px;
   background: linear-gradient(135deg, var(--accent), var(--accent2));
   color: var(--text-on-accent);
-  font-size: 12px;
+  font-size: var(--fs-sm);
   font-weight: 700;
 }
 .pick-name {
@@ -501,7 +501,7 @@ onBeforeUnmount(() => {
   font-weight: 700;
 }
 .pick-desc {
-  font-size: 13px;
+  font-size: var(--fs-base);
   color: var(--muted);
 }
 @media (max-width: 1200px) {
@@ -563,7 +563,7 @@ onBeforeUnmount(() => {
   border: 1px solid transparent;
   background: transparent;
   color: var(--muted);
-  font-size: 11px;
+  font-size: var(--fs-xs);
   font-weight: 600;
 }
 .chart-tab:hover {

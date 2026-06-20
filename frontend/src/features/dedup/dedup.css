@@ -172,7 +172,7 @@ body.scrolled .topbar {
   align-items: center;
   gap: 8px;
   font-weight: 700;
-  font-size: 16px;
+  font-size: var(--fs-lg);
   letter-spacing: -0.2px;
   flex: none;
 }
@@ -368,11 +368,11 @@ body.scrolled .topbar {
 }
 /* :root[light] .seg-item.active 已随 .seg-item 迁入 ConfigForm.vue scoped */
 .legacy-page-dedup .form-hint {
-  font-size: 12px;
+  font-size: var(--fs-sm);
   color: var(--faint);
 }
 .legacy-page-dedup .form-error {
-  font-size: 12px;
+  font-size: var(--fs-sm);
   color: var(--state-error);
 }
 .legacy-page-dedup .form-input,
@@ -384,7 +384,7 @@ body.scrolled .topbar {
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   color: var(--text);
-  font-size: 14px;
+  font-size: var(--fs-md);
   font-family: inherit;
   transition: all var(--motion-fast) var(--easing);
 }
@@ -403,7 +403,7 @@ body.scrolled .topbar {
 }
 .legacy-page-dedup .form-input.code {
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 13px;
+  font-size: var(--fs-base);
 }
 :root[data-theme='light'] .legacy-page-dedup .form-input,
 :root[data-theme='light'] .legacy-page-dedup .form-select {
@@ -430,7 +430,7 @@ body.scrolled .topbar {
   border: 1px solid var(--border);
   border-radius: var(--radius-sm);
   color: var(--muted);
-  font-size: 13px;
+  font-size: var(--fs-base);
   transition: all var(--motion-fast) var(--easing);
 }
 .legacy-page-dedup .filter-chip:hover .chip-btn {
@@ -474,7 +474,7 @@ body.scrolled .topbar {
   height: 32px;
   padding: 0 10px;
   border-radius: 6px;
-  font-size: 13px;
+  font-size: var(--fs-base);
   color: var(--muted);
   text-align: left;
   transition: all var(--motion-fast) var(--easing);
@@ -620,7 +620,7 @@ body.scrolled .topbar {
   margin-top: 22px;
   padding: 12px;
   color: var(--muted);
-  font-size: 13px;
+  font-size: var(--fs-base);
 }
 .legacy-page-dedup .dedup-pager .btn-sm {
   min-width: 72px;
@@ -648,7 +648,7 @@ body.scrolled .topbar {
   margin-bottom: 2px;
 }
 .legacy-page-dedup .evt-path {
-  font-size: 11.5px;
+  font-size: var(--fs-sm);
   color: var(--faint);
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
   overflow: hidden;
@@ -657,7 +657,7 @@ body.scrolled .topbar {
 }
 .legacy-page-dedup .evt-meta {
   margin-top: 6px;
-  font-size: 11.5px;
+  font-size: var(--fs-sm);
   color: var(--muted);
   display: flex;
   flex-wrap: wrap;
@@ -688,11 +688,11 @@ body.scrolled .topbar {
 }
 .legacy-page-dedup .dt-table .muted {
   color: var(--muted);
-  font-size: 12.5px;
+  font-size: var(--fs-base);
 }
 .legacy-page-dedup .dt-table .faint {
   color: var(--faint);
-  font-size: 11px;
+  font-size: var(--fs-xs);
 }
 /* .pd-table .evt-title/.evt-path/.evt-meta 继承全局 evt-shared 段（跨 EventTimeline/PendingTable 共享）。 */
 .legacy-page-dedup .pd-table tbody td {
@@ -706,12 +706,12 @@ body.scrolled .topbar {
 .legacy-page-dedup .dt-table {
   width: 100%;
   border-collapse: collapse;
-  font-size: 13px;
+  font-size: var(--fs-base);
 }
 .legacy-page-dedup .dt-table thead th {
   text-align: left;
   padding: 10px 12px;
-  font-size: 11.5px;
+  font-size: var(--fs-sm);
   font-weight: 600;
   color: var(--muted);
   letter-spacing: 0.5px;
@@ -775,6 +775,6 @@ body.scrolled .topbar {
   } /* iOS Safari 在 input font-size < 16px 时会自动放大整页, focus 后退出会破坏布局 */
   .legacy-page-dedup .form-input,
   .legacy-page-dedup .form-select {
-    font-size: 16px;
+    font-size: var(--fs-lg);
   }
 }

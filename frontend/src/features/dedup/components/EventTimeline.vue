@@ -217,7 +217,7 @@ async function onAction(
   gap: 6px;
 }
 .evt-time {
-  font-size: 12px;
+  font-size: var(--fs-sm);
   color: var(--muted);
   font-variant-numeric: tabular-nums;
 }
@@ -228,7 +228,7 @@ async function onAction(
    共享，留在全局 dedup.css evt-shared 段（不可迁 scoped，否则 PendingTable 丢样式）。 */
 .evt-meta code {
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 11px;
+  font-size: var(--fs-xs);
   color: var(--text-strong);
   background: rgba(255, 255, 255, 0.04);
   padding: 1px 5px;

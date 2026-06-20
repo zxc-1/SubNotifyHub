@@ -38,7 +38,7 @@
   position: relative;
   padding: 7px 14px;
   font: inherit;
-  font-size: 13.5px;
+  font-size: var(--fs-md);
   font-weight: 500;
   color: var(--muted);
   background: transparent;

@@ -161,7 +161,7 @@ onBeforeUnmount(() => {
   flex-shrink: 0;
 }
 .hl-drawer-title {
-  font-size: 16px;
+  font-size: var(--fs-lg);
   font-weight: 600;
   color: var(--text);
   overflow: hidden;
@@ -179,7 +179,7 @@ onBeforeUnmount(() => {
   gap: 10px;
 }
 .hl-drawer-meta {
-  font-size: 12px;
+  font-size: var(--fs-sm);
   color: var(--faint);
   margin: -4px 4px 6px;
 }
@@ -217,7 +217,7 @@ onBeforeUnmount(() => {
   gap: 4px;
 }
 .hl-item-title {
-  font-size: 14px;
+  font-size: var(--fs-md);
   font-weight: 500;
   color: var(--text);
   overflow: hidden;
@@ -228,7 +228,7 @@ onBeforeUnmount(() => {
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
-  font-size: 11.5px;
+  font-size: var(--fs-sm);
   color: var(--muted);
 }
 .hl-item-rating {
@@ -244,7 +244,7 @@ onBeforeUnmount(() => {
   color: var(--hl-rating-low);
 }
 .hl-item-link {
-  font-size: 12px;
+  font-size: var(--fs-sm);
   color: var(--accent-text);
   padding: 4px 8px;
   border-radius: var(--radius-sm);
@@ -256,7 +256,7 @@ onBeforeUnmount(() => {
   padding: 56px 16px;
   text-align: center;
   color: var(--muted);
-  font-size: 13px;
+  font-size: var(--fs-base);
 }
 /* ≥768px：切回右侧竖直抽屉（原 responsive 段 ≥768 块迁入；backdrop-filter 玻璃态横切留全局）。 */
 @media (min-width: 768px) {

@@ -262,7 +262,7 @@ const submitLabel = computed(() => (props.submitting ? '添加中…' : '添加'
 } /* —— 字段内错误 (inline validation) —— */
 .form-error {
   margin-top: 6px;
-  font-size: 12px;
+  font-size: var(--fs-sm);
   color: var(--state-error);
   line-height: 1.4;
   display: flex;
