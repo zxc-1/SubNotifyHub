@@ -181,9 +181,13 @@ async def _register_task_best_effort(
     key: Any,
     kind: str,
     task: Any,
+    claim: Any | None = None,
 ) -> None:
     try:
-        await routes_module._STATE.register_task(key, kind, task)
+        if claim is not None:
+            await routes_module._STATE.register_task(key, kind, task, claim=claim)
+        else:
+            await routes_module._STATE.register_task(key, kind, task)
     except (ValueError, KeyError) as e:
         routes_module.biz.warn(
             "⚠️ 后台任务注册失败：无法登记任务到状态表（%s），不影响后台任务执行。建议检查状态管理实现。",
@@ -236,10 +240,11 @@ async def _schedule_forward_task(
     policy_key: str,
     fail_log: str,
     response_message: str,
+    pending_claim: Any | None = None,
 ) -> Any | None:
     try:
         task = routes_module.create_task_logged(task_coro, name=task_name, log=routes_module.biz)
-        await _register_task_best_effort(routes_module, key=key, kind=kind, task=task)
+        await _register_task_best_effort(routes_module, key=key, kind=kind, task=task, claim=pending_claim)
         routes_module.biz.ok(ok_log, tmdb_id, season, tmdb_id=tmdb_id, season=season)
         return None
     except (RuntimeError, ValueError) as e:
@@ -254,6 +259,31 @@ async def _schedule_forward_task(
             fail_log=fail_log,
             response_message=response_message,
         )
+
+
+async def _claim_pending_or_duplicate_response(
+    routes_module: Any,
+    *,
+    key: Any,
+    kind: str,
+    tmdb_id: int,
+    season: Optional[int],
+    warn_text: str,
+    info_text: str,
+) -> tuple[Any | None, Any | None]:
+    try:
+        claimed_pending = await routes_module._STATE.claim_pending(key, kind)
+    except (AttributeError, ValueError, KeyError, RuntimeError) as e:
+        _warn_state_operation(routes_module, warn_text, e, key=key)
+        return None, None
+
+    if not claimed_pending:
+        routes_module.biz.info(info_text, tmdb_id=tmdb_id, season=season)
+        routes_module.biz.step("HTTP 返回：返回 Forward 端响应并提示任务是否已受理。无需操作。", i=4, total=4)
+        return None, routes_module._resp(True, "accepted")
+
+    pending_claim = claimed_pending if hasattr(claimed_pending, "generation") else None
+    return pending_claim, None
 
 
 _USERNAME_KEYS = ("username", "user_name", "mediahelp_username", "login_username", "owner", "owner_name", "created_by")
@@ -397,116 +427,56 @@ async def handle_forward_subscribe(payload: ForwardSubscribePayload):
         return invalid_season_response
 
     key = routes_module._pending_key(tmdb_id, season)
-
     routes_module.biz.step("pending 去重/互斥：避免同一 tmdb/season 并发重复订阅。失败将继续处理但可能重复。", i=2, total=4)
 
-    if routes_module._STATE.pending_active(key, kind="sub") and (routes_module._STATE.task_kind(key) == "sub"):
-        try:
-            await routes_module._STATE.mark_pending(key, "sub")
-        except (ValueError, KeyError, RuntimeError) as e:
-            routes_module.biz.warn(
-                "⚠️ pending TTL 延长失败：无法刷新 pending 状态（%s），不影响订阅处理。建议检查 KV 缓存/状态管理。",
-                type(e).__name__,
-                key=str(key),
-                reason=type(e).__name__,
-            )
-        routes_module.biz.info(
-            "ℹ️ 重复订阅请求已合并：同一 tmdb_id/season 任务已在处理中，仅延长 pending TTL。无需操作。",
-            tmdb_id=tmdb_id,
-            season=season,
-        )
-        routes_module.biz.step("HTTP 返回：返回 Forward 端响应并提示任务是否已受理。无需操作。", i=4, total=4)
-        return routes_module._resp(True, "accepted")
+    duplicate_response = await _duplicate_pending_response(
+        routes_module,
+        key=key,
+        kind="sub",
+        tmdb_id=tmdb_id,
+        season=season,
+        warn_text="⚠️ pending TTL 延长失败：无法刷新 pending 状态（%s），不影响订阅处理。建议检查 KV 缓存/状态管理。",
+        info_text="ℹ️ 重复订阅请求已合并：同一 tmdb_id/season 任务已在处理中，仅延长 pending TTL。无需操作。",
+    )
+    if duplicate_response is not None:
+        return duplicate_response
 
-    if routes_module._STATE.task_kind(key) == "unsub":
-        try:
-            await routes_module._STATE.cancel_task(key)
-        except (ValueError, KeyError, RuntimeError) as e:
-            routes_module.biz.warn(
-                "⚠️ 取消反向任务失败：无法取消正在执行的反向任务（%s），将继续按当前操作处理。建议检查任务状态管理。",
-                type(e).__name__,
-                key=str(key),
-                reason=type(e).__name__,
-            )
+    await _cancel_opposite_task(
+        routes_module,
+        key=key,
+        opposite_kind="unsub",
+        warn_text="⚠️ 取消反向任务失败：无法取消正在执行的反向任务（%s），将继续按当前操作处理。建议检查任务状态管理。",
+    )
 
-    pending_claim = None
-    try:
-        claimed_pending = await routes_module._STATE.claim_pending(key, "sub")
-    except (AttributeError, ValueError, KeyError, RuntimeError) as e:
-        routes_module.biz.warn(
-            "⚠️ 标记 pending 失败：无法写入 pending 状态（%s），Forward 端可能短暂显示不同步。建议检查 KV 缓存/状态管理。",
-            type(e).__name__,
-            key=str(key),
-            reason=type(e).__name__,
-        )
-    else:
-        if not claimed_pending:
-            routes_module.biz.info(
-                "ℹ️ 重复订阅请求已合并：同一 tmdb_id/season 任务已在处理中，仅延长 pending TTL。无需操作。",
-                tmdb_id=tmdb_id,
-                season=season,
-            )
-            routes_module.biz.step("HTTP 返回：返回 Forward 端响应并提示任务是否已受理。无需操作。", i=4, total=4)
-            return routes_module._resp(True, "accepted")
-        pending_claim = claimed_pending if hasattr(claimed_pending, "generation") else None
+    pending_claim, duplicate_response = await _claim_pending_or_duplicate_response(
+        routes_module,
+        key=key,
+        kind="sub",
+        tmdb_id=tmdb_id,
+        season=season,
+        warn_text="⚠️ 标记 pending 失败：无法写入 pending 状态（%s），Forward 端可能短暂显示不同步。建议检查 KV 缓存/状态管理。",
+        info_text="ℹ️ 重复订阅请求已合并：同一 tmdb_id/season 任务已在处理中，仅延长 pending TTL。无需操作。",
+    )
+    if duplicate_response is not None:
+        return duplicate_response
 
     routes_module.biz.step("调度后台任务：创建后台订阅任务并维护 pending 心跳。失败将返回 500。", i=3, total=4, action="subscribe")
-    task_coro = routes_module.ensure_sub_job(payload, tmdb_id, season)
-    try:
-        task = routes_module.create_task_logged(
-            task_coro,
-            name=f"forward_bg_sub:{tmdb_id}:{season}",
-            log=routes_module.biz,
-        )
-        try:
-            if pending_claim is not None:
-                await routes_module._STATE.register_task(key, "sub", task, claim=pending_claim)
-            else:
-                await routes_module._STATE.register_task(key, "sub", task)
-        except (ValueError, KeyError) as e:
-            routes_module.biz.warn(
-                "⚠️ 后台任务注册失败：无法登记任务到状态表（%s），不影响后台任务执行。建议检查状态管理实现。",
-                type(e).__name__,
-                key=str(key),
-                reason=type(e).__name__,
-            )
-        routes_module.biz.ok(
-            "✅ 已受理订阅请求：订阅任务已进入后台处理（tmdb_id=%s season=%s）。无需操作。",
-            tmdb_id,
-            season,
-            tmdb_id=tmdb_id,
-            season=season,
-        )
-    except (RuntimeError, ValueError) as e:
-        try:
-            await routes_module._STATE.clear_pending(key)
-        except (ValueError, KeyError, TypeError):
-            pass
-        try:
-            task_coro.close()
-        except (AttributeError, RuntimeError):
-            pass
-        routes_module.biz.fail(
-            "❌ 创建订阅后台任务失败：无法调度订阅后台任务（%s）。建议检查事件循环/任务队列容量。",
-            str(e)[:80],
-            tmdb_id=tmdb_id,
-            season=season,
-            error=str(e)[:80],
-            **runtime_policy_log_kwargs("forward.bridge.subscribe_task_failed"),
-        )
-        runtime_policy = build_runtime_policy_details("forward.bridge.subscribe_task_failed")
-        return JSONResponse(
-            routes_module._resp(
-                False,
-                "forward bridge 调度后台订阅任务失败",
-                data={
-                    "detail": str(e)[:80],
-                    **runtime_policy,
-                },
-                code="forward.bridge.subscribe_task_failed",
-            ),
-            status_code=500,
-        )
+    task_error_response = await _schedule_forward_task(
+        routes_module,
+        key=key,
+        kind="sub",
+        task_coro=routes_module.ensure_sub_job(payload, tmdb_id, season),
+        task_name=f"forward_bg_sub:{tmdb_id}:{season}",
+        tmdb_id=tmdb_id,
+        season=season,
+        ok_log="✅ 已受理订阅请求：订阅任务已进入后台处理（tmdb_id=%s season=%s）。无需操作。",
+        policy_key="forward.bridge.subscribe_task_failed",
+        fail_log="❌ 创建订阅后台任务失败：无法调度订阅后台任务（%s）。建议检查事件循环/任务队列容量。",
+        response_message="forward bridge 调度后台订阅任务失败",
+        pending_claim=pending_claim,
+    )
+    if task_error_response is not None:
+        return task_error_response
 
     return routes_module._resp(True, "accepted")
 
@@ -569,7 +539,7 @@ async def handle_forward_unsubscribe(payload: ForwardSubscribePayload):
         kind="unsub",
         tmdb_id=tmdb_id,
         season=season,
-        warn_text="⚠️ pending TTL 延长失败：无法刷新 pending 状态，不影响取消订阅处理。建议检查 KV 缓存/状态管理。",
+        warn_text="⚠️ pending TTL 延长失败：无法刷新 pending 状态（%s），不影响取消订阅处理。建议检查 KV 缓存/状态管理。",
         info_text="ℹ️ 重复取消订阅请求已合并：同一 tmdb_id/season 任务已在处理中，仅延长 pending TTL。无需操作。",
     )
     if duplicate_response is not None:
@@ -579,7 +549,7 @@ async def handle_forward_unsubscribe(payload: ForwardSubscribePayload):
         routes_module,
         key=key,
         opposite_kind="sub",
-        warn_text="⚠️ 取消反向任务失败：无法取消正在执行的反向任务，将继续按当前操作处理。建议检查任务状态管理。",
+        warn_text="⚠️ 取消反向任务失败：无法取消正在执行的反向任务（%s），将继续按当前操作处理。建议检查任务状态管理。",
     )
 
     pending_claim = None
@@ -587,7 +557,7 @@ async def handle_forward_unsubscribe(payload: ForwardSubscribePayload):
         claimed_pending = await routes_module._STATE.claim_pending(key, "unsub")
     except (AttributeError, ValueError, KeyError, RuntimeError):
         routes_module.biz.warn(
-            "⚠️ 标记 pending 失败：无法写入 pending 状态，Forward 端可能短暂显示不同步。建议检查 KV 缓存/状态管理。",
+            "⚠️ 标记 pending 失败：无法写入 pending 状态（%s），Forward 端可能短暂显示不同步。建议检查 KV 缓存/状态管理。",
             key=str(key),
         )
     else:
@@ -693,134 +663,74 @@ async def handle_forward_unsubscribe_by_mediaid(
     routes_module.log(f"📩 Forward 取消订阅请求(mediaid): {mediaid} season={season}")
 
     tmdb_id = routes_module._parse_tmdb_from_mediaid(mediaid)
-    if tmdb_id is not None:
-        routes_module.biz.ok(
-            "✅ 解析 tmdb_id：已解析 mediaid 对应 tmdb_id（tmdb_id=%s season=%s）。无需操作。",
-            tmdb_id,
-            season,
-            tmdb_id=tmdb_id,
-            season=season,
-        )
-    routes_module.biz.step("pending 去重/互斥：避免同一 mediaid 并发重复取消订阅。失败将继续处理但可能重复。", i=2, total=4)
     if tmdb_id is None:
+        routes_module.biz.step("pending 去重/互斥：避免同一 mediaid 并发重复取消订阅。失败将继续处理但可能重复。", i=2, total=4)
         msg = f"invalid mediaid in unsubscribe: {mediaid}"
         routes_module.log(f"❌ {msg}")
         return JSONResponse(routes_module._resp(False, msg, data={"detail": msg}, code="INVALID_MEDIAID"), status_code=422)
+
+    routes_module.biz.ok(
+        "✅ 解析 tmdb_id：已解析 mediaid 对应 tmdb_id（tmdb_id=%s season=%s）。无需操作。",
+        tmdb_id,
+        season,
+        tmdb_id=tmdb_id,
+        season=season,
+    )
+    routes_module.biz.step("pending 去重/互斥：避免同一 mediaid 并发重复取消订阅。失败将继续处理但可能重复。", i=2, total=4)
 
     season, invalid_season_response = _parse_optional_season_or_response(routes_module, season, action="unsubscribe_by_mediaid")
     if invalid_season_response is not None:
         return invalid_season_response
 
     key = routes_module._pending_key(tmdb_id, season)
+    duplicate_response = await _duplicate_pending_response(
+        routes_module,
+        key=key,
+        kind="unsub",
+        tmdb_id=tmdb_id,
+        season=season,
+        warn_text="⚠️ pending TTL 延长失败：无法刷新 pending 状态（%s），不影响取消订阅处理。建议检查 KV 缓存/状态管理。",
+        info_text="ℹ️ 重复取消订阅请求已合并：同一 tmdb_id/season 任务已在处理中，仅延长 pending TTL。无需操作。",
+    )
+    if duplicate_response is not None:
+        return duplicate_response
 
-    if routes_module._STATE.pending_active(key, kind="unsub") and (routes_module._STATE.task_kind(key) == "unsub"):
-        try:
-            await routes_module._STATE.mark_pending(key, "unsub")
-        except (ValueError, KeyError, RuntimeError) as e:
-            routes_module.biz.warn(
-                "⚠️ pending TTL 延长失败：无法刷新 pending 状态（%s），不影响取消订阅处理。建议检查 KV 缓存/状态管理。",
-                type(e).__name__,
-                key=str(key),
-                reason=type(e).__name__,
-            )
-        routes_module.biz.info(
-            "ℹ️ 重复取消订阅请求已合并：同一 tmdb_id/season 任务已在处理中，仅延长 pending TTL。无需操作。",
-            tmdb_id=tmdb_id,
-            season=season,
-        )
-        routes_module.biz.step("HTTP 返回：返回 Forward 端响应并提示任务是否已受理。无需操作。", i=4, total=4)
-        return routes_module._resp(True, "accepted")
+    await _cancel_opposite_task(
+        routes_module,
+        key=key,
+        opposite_kind="sub",
+        warn_text="⚠️ 取消反向任务失败：无法取消正在执行的反向任务（%s），将继续按当前操作处理。建议检查任务状态管理。",
+    )
 
-    if routes_module._STATE.task_kind(key) == "sub":
-        try:
-            await routes_module._STATE.cancel_task(key)
-        except (ValueError, KeyError, RuntimeError) as e:
-            routes_module.biz.warn(
-                "⚠️ 取消反向任务失败：无法取消正在执行的反向任务（%s），将继续按当前操作处理。建议检查任务状态管理。",
-                type(e).__name__,
-                key=str(key),
-                reason=type(e).__name__,
-            )
-
-    pending_claim = None
-    try:
-        claimed_pending = await routes_module._STATE.claim_pending(key, "unsub")
-    except (AttributeError, ValueError, KeyError, RuntimeError) as e:
-        routes_module.biz.warn(
-            "⚠️ 标记 pending 失败：无法写入 pending 状态（%s），Forward 端可能短暂显示不同步。建议检查 KV 缓存/状态管理。",
-            type(e).__name__,
-            key=str(key),
-            reason=type(e).__name__,
-        )
-    else:
-        if not claimed_pending:
-            routes_module.biz.info(
-                "ℹ️ 重复取消订阅请求已合并：同一 tmdb_id/season 任务已在处理中，仅延长 pending TTL。无需操作。",
-                tmdb_id=tmdb_id,
-                season=season,
-            )
-            routes_module.biz.step("HTTP 返回：返回 Forward 端响应并提示任务是否已受理。无需操作。", i=4, total=4)
-            return routes_module._resp(True, "accepted")
-        pending_claim = claimed_pending if hasattr(claimed_pending, "generation") else None
+    pending_claim, duplicate_response = await _claim_pending_or_duplicate_response(
+        routes_module,
+        key=key,
+        kind="unsub",
+        tmdb_id=tmdb_id,
+        season=season,
+        warn_text="⚠️ 标记 pending 失败：无法写入 pending 状态（%s），Forward 端可能短暂显示不同步。建议检查 KV 缓存/状态管理。",
+        info_text="ℹ️ 重复取消订阅请求已合并：同一 tmdb_id/season 任务已在处理中，仅延长 pending TTL。无需操作。",
+    )
+    if duplicate_response is not None:
+        return duplicate_response
 
     routes_module.biz.step("调度后台任务：创建后台取消订阅任务并维护 pending 心跳。失败将返回 500。", i=3, total=4, action="unsubscribe")
-
-    task_coro = routes_module.ensure_unsub_job(int(tmdb_id), season)
-    try:
-        task = routes_module.create_task_logged(
-            task_coro,
-            name=f"forward_bg_unsub:{tmdb_id}:{season}",
-            log=routes_module.biz,
-        )
-        try:
-            if pending_claim is not None:
-                await routes_module._STATE.register_task(key, "unsub", task, claim=pending_claim)
-            else:
-                await routes_module._STATE.register_task(key, "unsub", task)
-        except (ValueError, KeyError) as e:
-            routes_module.biz.warn(
-                "⚠️ 后台任务注册失败：无法登记任务到状态表（%s），不影响后台任务执行。建议检查状态管理实现。",
-                type(e).__name__,
-                key=str(key),
-                reason=type(e).__name__,
-            )
-        routes_module.biz.ok(
-            "✅ 已受理取消订阅：取消订阅任务已进入后台处理（tmdb_id=%s season=%s）。无需操作。",
-            tmdb_id,
-            season,
-            tmdb_id=tmdb_id,
-            season=season,
-        )
-    except (RuntimeError, ValueError) as e:
-        try:
-            await routes_module._STATE.clear_pending(key)
-        except (ValueError, KeyError, TypeError):
-            pass
-        try:
-            task_coro.close()
-        except (AttributeError, RuntimeError):
-            pass
-        routes_module.biz.fail(
-            "❌ 创建取消订阅后台任务失败：无法调度取消订阅后台任务（%s）。建议检查事件循环/任务队列容量。",
-            str(e)[:80],
-            tmdb_id=tmdb_id,
-            season=season,
-            error=str(e)[:80],
-            **runtime_policy_log_kwargs("forward.bridge.unsubscribe_task_failed"),
-        )
-        runtime_policy = build_runtime_policy_details("forward.bridge.unsubscribe_task_failed")
-        return JSONResponse(
-            routes_module._resp(
-                False,
-                "forward bridge 调度后台取消订阅任务失败",
-                data={
-                    "detail": str(e)[:80],
-                    **runtime_policy,
-                },
-                code="forward.bridge.unsubscribe_task_failed",
-            ),
-            status_code=500,
-        )
+    task_error_response = await _schedule_forward_task(
+        routes_module,
+        key=key,
+        kind="unsub",
+        task_coro=routes_module.ensure_unsub_job(int(tmdb_id), season),
+        task_name=f"forward_bg_unsub:{tmdb_id}:{season}",
+        tmdb_id=tmdb_id,
+        season=season,
+        ok_log="✅ 已受理取消订阅：取消订阅任务已进入后台处理（tmdb_id=%s season=%s）。无需操作。",
+        policy_key="forward.bridge.unsubscribe_task_failed",
+        fail_log="❌ 创建取消订阅后台任务失败：无法调度取消订阅后台任务（%s）。建议检查事件循环/任务队列容量。",
+        response_message="forward bridge 调度后台取消订阅任务失败",
+        pending_claim=pending_claim,
+    )
+    if task_error_response is not None:
+        return task_error_response
 
     return routes_module._resp(True, "accepted")
 
