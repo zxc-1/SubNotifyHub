@@ -308,7 +308,7 @@ def test_monitor_logs_include_log_id_for_actionable_rows(monkeypatch: pytest.Mon
     from services.dedup.models import MonitorLog
 
     class _Monitor:
-        async def get_logs(self, limit: int = 50):  # noqa: ARG002
+        async def get_logs(self, limit: int = 50, *, fail_fast: bool = False):  # noqa: ARG002
             return [
                 MonitorLog(
                     log_id="log-actionable-1",
@@ -507,7 +507,7 @@ def test_monitor_logs_pending_empty_envelope_baseline(monkeypatch: pytest.Monkey
     """``/monitor/logs/pending`` 空列表时返回 ``{items: [], total_count: 0}``。"""
 
     class _Monitor:
-        async def get_pending_logs(self, limit: int):  # noqa: ARG002
+        async def get_pending_logs(self, limit: int, *, fail_fast: bool = False):  # noqa: ARG002
             return []
 
     monkeypatch.setattr(dedup_module, "get_ingest_monitor", lambda: _Monitor())
@@ -531,7 +531,7 @@ def test_monitor_log_detail_not_found_error_envelope_baseline(monkeypatch: pytes
     """``/monitor/logs/{log_id}`` 不存在时返回 ``dedup.monitor.log_not_found`` 错误。"""
 
     class _Monitor:
-        async def get_log_by_id(self, log_id: str):  # noqa: ARG002
+        async def get_log_by_id(self, log_id: str, *, fail_fast: bool = False):  # noqa: ARG002
             return None
 
     monkeypatch.setattr(dedup_module, "get_ingest_monitor", lambda: _Monitor())

@@ -25,6 +25,10 @@ class TmdbSettings:
     TMDB_CACHE_TTL: int = 3600
     TMDB_CACHE_MAX_SIZE: int = 512
     TMDB_ENABLE_EXTERNAL_ID_FIND: bool = True
+    TMDB_SAFE_EARLY_STOP: bool = True
+    TMDB_ENABLE_EXTERNAL_ID_RECALL: bool = True
+    TMDB_EXTERNAL_ID_RECALL_TIMEOUT_SEC: float = Field(default=6.0, ge=0.1, le=60.0)
+    TMDB_EXTERNAL_ID_RECALL_PROVIDERS: str = "imdb_suggest,douban_suggest"
     TMDB_ENABLE_GUESSIT: bool = True
     TMDB_TV_YEAR_FALLBACK: bool = True
     # When TMDB detail has empty backdrop_path, optionally fallback to images.backdrops (requires append_to_response=images).

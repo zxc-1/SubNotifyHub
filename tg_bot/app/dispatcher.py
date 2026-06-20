@@ -241,12 +241,17 @@ def _tg_semantic_action_from_callback(*, data: str, cb_meta: Dict[str, Any], mat
 # Lazily build ordered callback route table (order defines priority).
 # Avoid heavy import-time side effects (settings load/validation) during unit tests or tooling.
 _cb_routes_cache: Any = None
+_cb_routes_cache_version: int | None = None
 
 
 def _get_cb_routes() -> Any:
-    global _cb_routes_cache
-    if _cb_routes_cache is None:
+    global _cb_routes_cache, _cb_routes_cache_version
+    from settings.runtime_reload import get_settings_bus
+
+    current_version = get_settings_bus().version()
+    if _cb_routes_cache is None or _cb_routes_cache_version != current_version:
         _cb_routes_cache = build_callback_routes()
+        _cb_routes_cache_version = current_version
     return _cb_routes_cache
 
 

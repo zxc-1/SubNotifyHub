@@ -68,6 +68,41 @@ async def test_deliver_item_delegates_typed_delivery_service_to_delivery_handler
     assert seen == {"delivery_service": seen["delivery_service"], "item_id": "101", "body": body}
 
 
+def test_resolve_delivery_target_rejects_unknown_target() -> None:
+    from services.crawler.delivery_handlers import _resolve_delivery_target
+
+    errors: list[tuple[str, str]] = []
+
+    def _resp_err(code: str, message: str, **_kwargs: Any) -> dict[str, Any]:
+        errors.append((code, message))
+        return {"ok": False, "error": {"code": code, "message": message}}
+
+    deliver_to, _save_path, _notify_enabled, _global_notify, early_resp = _resolve_delivery_target(
+        body={"deliver_to": "aria2", "save_path": "/downloads"},
+        cfg=SimpleNamespace(deliver_115_enabled=True, deliver_cd2_enabled=True),
+        resp_err=_resp_err,
+    )
+
+    assert deliver_to == "aria2"
+    assert early_resp == {"ok": False, "error": {"code": "INVALID_PARAM", "message": "unknown_deliver_target"}}
+    assert errors == [("INVALID_PARAM", "unknown_deliver_target")]
+
+
+def test_resolve_delivery_target_parses_string_false_notify_enabled() -> None:
+    from services.crawler.delivery_handlers import _resolve_delivery_target
+
+    deliver_to, _save_path, notify_enabled, global_notify, early_resp = _resolve_delivery_target(
+        body={"deliver_to": "115", "save_path": "/downloads", "notify_enabled": "false"},
+        cfg=SimpleNamespace(deliver_115_enabled=True, deliver_cd2_enabled=True, deliver_notify_enabled=True),
+        resp_err=lambda code, message, **_kwargs: {"ok": False, "error": {"code": code, "message": message}},
+    )
+
+    assert early_resp is None
+    assert deliver_to == "115"
+    assert notify_enabled is False
+    assert global_notify is True
+
+
 def test_item_handlers_no_longer_exports_legacy_delivery_retry_side_doors() -> None:
     import services.crawler.item_handlers as item_handlers
 

@@ -59,6 +59,9 @@ def _install_fake_cd2_module(
             if verify_exc is not None:
                 raise verify_exc
 
+        async def aclose(self) -> None:
+            seen["closed"] = True
+
     fake_module = types.ModuleType("integrations.cd2_client")
     fake_module.Cd2Client = FakeCd2Client
     fake_module.Cd2Config = FakeCd2Config
@@ -117,6 +120,35 @@ async def test_test_cd2_builds_config_with_request_priority_and_success_envelope
 
 
 @pytest.mark.asyncio
+async def test_test_cd2_closes_transient_grpc_client_in_finally(monkeypatch: pytest.MonkeyPatch) -> None:
+    cur = SimpleNamespace(
+        deliver_cd2_base_url="https://global-base.example",
+        deliver_cd2_url="https://global-url.example",
+        deliver_cd2_mode="grpc",
+        deliver_cd2_username="global-user",
+        deliver_cd2_password="global-pass",
+        deliver_cd2_grpc_addr="global-grpc:50051",
+        deliver_cd2_token="global-token",
+        deliver_cd2_api_key="global-api-key",
+        deliver_cd2_save_path="/global/save/path",
+        deliver_cd2_auto_mkdir=True,
+        deliver_cd2_cloud_name="global-cloud",
+        deliver_cd2_cloud_account_id="global-account",
+    )
+    seen = _install_fake_cd2_module(monkeypatch)
+    monkeypatch.setattr("crawler.config.load_crawler_config", lambda: cur)
+
+    resp = await run_handlers.test_cd2(
+        run_service=_build_run_service(resp_ok=_resp_ok, resp_err=_resp_err),
+        cfg={"mode": "grpc", "grpc_addr": "request-grpc:50051", "token": "request-token"},
+    )
+
+    assert seen["verify_called"] is True
+    assert seen["closed"] is True
+    assert resp == _resp_ok({"status": "OK", "message": "✅ CD2 可用：已成功连接并读取根目录"})
+
+
+@pytest.mark.asyncio
 async def test_test_cd2_prefers_primary_keys_and_preserves_auto_mkdir_override_semantics(monkeypatch: pytest.MonkeyPatch) -> None:
     cur = SimpleNamespace(
         deliver_cd2_base_url=" https://global-base.example ",
@@ -165,6 +197,33 @@ async def test_test_cd2_prefers_primary_keys_and_preserves_auto_mkdir_override_s
         "cloud_name": "request-cloud-primary",
         "cloud_account_id": "request-account-primary",
     }
+
+
+@pytest.mark.asyncio
+async def test_test_cd2_parses_string_false_auto_mkdir_like_runtime_config(monkeypatch: pytest.MonkeyPatch) -> None:
+    cur = SimpleNamespace(
+        deliver_cd2_base_url="https://global-base.example",
+        deliver_cd2_url="https://global-url.example",
+        deliver_cd2_mode="cloudapi",
+        deliver_cd2_username="global-user",
+        deliver_cd2_password="global-pass",
+        deliver_cd2_grpc_addr="global-grpc:50051",
+        deliver_cd2_token="global-token",
+        deliver_cd2_api_key="global-api-key",
+        deliver_cd2_save_path="/global/save/path",
+        deliver_cd2_auto_mkdir=True,
+        deliver_cd2_cloud_name="global-cloud",
+        deliver_cd2_cloud_account_id="global-account",
+    )
+    seen = _install_fake_cd2_module(monkeypatch)
+    monkeypatch.setattr("crawler.config.load_crawler_config", lambda: cur)
+
+    await run_handlers.test_cd2(
+        run_service=_build_run_service(resp_ok=_resp_ok, resp_err=_resp_err),
+        cfg={"auto_mkdir": "false"},
+    )
+
+    assert seen["config_kwargs"]["auto_mkdir"] is False
 
 
 @pytest.mark.asyncio

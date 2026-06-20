@@ -45,6 +45,7 @@ class TestGetConfigEndpoint:
             WEBHOOK_SECRET="webhook_secret",
             WEBHOOK_ALLOWED_IPS="127.0.0.1",
             WEBHOOK_TRUST_PROXY_HEADERS=False,
+            WEBHOOK_TRUSTED_PROXY_IPS=["10.0.0.1/32"],
             NOTIFIER_TYPES="telegram",
             NOTIFIER_MAX_QUEUE_SIZE=100,
             NOTIFIER_WORKER_CONCURRENCY=3,
@@ -68,8 +69,9 @@ class TestGetConfigEndpoint:
             TG_BOT_MODE="polling",
             TG_BOT_POLL_TIMEOUT=25,
             TG_BOT_INBOUND_ENABLED=True,
-            TG_BOT_OUTBOX_ENABLED=True,
+            TG_OUTBOX_ENABLED=True,
             TG_BOT_ALLOWED_USER_IDS=[123456789],
+            TG_BOT_ALLOWED_CHAT_IDS=[-1001234567890],
             TG_BOT_WEBHOOK_SECRET="tg_webhook_secret",
             CLOUD115_COOKIE="cloud115_cookie_12345678",
             CLOUD115_QR_APP="alipaymini",
@@ -132,11 +134,27 @@ class TestGetConfigEndpoint:
             assert "forward" in config
             assert "hdhive" in config
 
+            assert config["settings"]["webhook_trusted_proxy_ips"] == ["10.0.0.1/32"]
+            assert config["telegram"]["allowed_chat_ids"] == [-1001234567890]
+            assert config["forward"]["allow_no_token"] is True
+
             assert set(config["hdhive"].keys()) == {
                 "hdhive_accounts",
                 "login_discovery_enabled",
                 "login_action_id_override",
                 "login_discovery_ttl_sec",
+                "resource_unlock_discovery_enabled",
+                "resource_unlock_action_id_override",
+                "resource_unlock_discovery_ttl_sec",
+                "resource_url_discovery_enabled",
+                "resource_url_action_id_override",
+                "resource_url_discovery_ttl_sec",
+                "encrypt_discovery_enabled",
+                "encrypt_action_id_override",
+                "encrypt_discovery_ttl_sec",
+                "decrypt_discovery_enabled",
+                "decrypt_action_id_override",
+                "decrypt_discovery_ttl_sec",
                 "checkin_enabled",
                 "checkin_schedule_mode",
                 "checkin_random_window_start",

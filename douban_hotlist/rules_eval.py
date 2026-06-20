@@ -41,7 +41,7 @@ def needs_subject_meta(rules: Dict[str, Any]) -> bool:
 
 
 def should_auto_create_meta(meta: Dict[str, Any], rules: Dict[str, Any]) -> bool:
-    return _rules.should_auto_create_meta(meta, rules)
+    return _rules.should_auto_create_meta(meta, rules=rules)
 
 
 def should_auto_create_item(item: HotlistItem, rules: Dict[str, Any], fallback_top_n: Optional[int] = None) -> bool:

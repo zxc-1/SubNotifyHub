@@ -28,6 +28,32 @@ _RETRYABLE_EXC = (
 )
 
 
+def _resolve_http_retry_defaults(
+    max_attempts: int | None,
+    backoff: Tuple[float, float] | None,
+) -> tuple[int | None, Tuple[float, float] | None, float | None]:
+    default_retry = get_retry_config(RetryCategory.HTTP_DEFAULT)
+    backoff_max = getattr(default_retry, "backoff_max", None)
+    if max_attempts is None:
+        max_attempts = default_retry.max_retries
+    if backoff is None:
+        backoff = default_retry.backoff
+    return max_attempts, backoff, backoff_max
+
+
+def _cap_retry_delay(delay: float, backoff_max: float | None) -> float:
+    delay = max(0.0, float(delay))
+    if backoff_max is None:
+        return delay
+    try:
+        cap = float(backoff_max)
+    except (TypeError, ValueError):
+        return delay
+    if cap < 0:
+        return delay
+    return min(delay, cap)
+
+
 async def async_request_with_retry_json(
     client: httpx.AsyncClient | None,
     method: str,
@@ -248,12 +274,7 @@ async def async_request_with_retry(  # noqa: C901  # modularity: ignore
     # - None  => use default retry statuses
     # - empty set => do NOT retry on any status codes
     retry_statuses = _RETRYABLE_STATUS if retry_statuses is None else retry_statuses
-    if max_attempts is None or backoff is None:
-        retry_config = get_retry_config(RetryCategory.HTTP_DEFAULT)
-        if max_attempts is None:
-            max_attempts = retry_config.max_retries
-        if backoff is None:
-            backoff = retry_config.backoff
+    max_attempts, backoff, backoff_max = _resolve_http_retry_defaults(max_attempts, backoff)
     max_attempts = max(1, int(max_attempts or 0))
     if client is None:
         client = await get_http_client()
@@ -279,7 +300,7 @@ async def async_request_with_retry(  # noqa: C901  # modularity: ignore
             if resp.status_code in retry_statuses and attempt < (max_attempts - 1):
                 ra = _parse_retry_after(resp)
                 delay = ra if ra is not None else (backoff[0] if attempt == 0 else backoff[1] * (2 ** (attempt - 1)))
-                delay = max(0.0, float(delay))
+                delay = _cap_retry_delay(delay, backoff_max)
                 msg = (
                     f"HTTP 请求重试：{method} {log_ctx or url} 返回状态码 {resp.status_code}，耗时 {dt}ms，"
                     f"第 {attempt + 1}/{max_attempts} 次尝试，{delay:.2f} 秒后重试"
@@ -311,7 +332,7 @@ async def async_request_with_retry(  # noqa: C901  # modularity: ignore
             last_exc = exc
             if attempt < (max_attempts - 1):
                 delay = backoff[0] if attempt == 0 else backoff[1] * (2 ** (attempt - 1))
-                delay = max(0.0, float(delay))
+                delay = _cap_retry_delay(delay, backoff_max)
                 msg = (
                     f"HTTP 请求重试：{method} {log_ctx or url} 遇到临时网络错误 {type(exc).__name__}，"
                     f"第 {attempt + 1}/{max_attempts} 次尝试，{delay:.2f} 秒后重试"

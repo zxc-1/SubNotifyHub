@@ -59,7 +59,7 @@ async def mh_request(
         timeout = float(getattr(s, "MEDIAHELP_HTTP_TIMEOUT_SEC", timeout) or timeout)
         bo_first = float(getattr(s, "MEDIAHELP_HTTP_BACKOFF_FIRST_SEC", 0.0) or 0.0)
         bo_base = float(getattr(s, "MEDIAHELP_HTTP_BACKOFF_BASE_SEC", 1.0) or 1.0)
-    except (ValueError, TypeError, AttributeError, ImportError):
+    except (ValueError, TypeError, AttributeError, ImportError, RuntimeError):
         biz.detail("配置读取失败（已使用默认值）", default_retry=3, 超时=timeout)
         max_attempts = 3
         bo_first = 0.0
@@ -114,25 +114,26 @@ async def mh_request(
                 "mediahelp_not_authenticated",
                 {"detail": "HTTP 401 / Not authenticated", "login_via": "forward"},
             )
-        except (ValueError, TypeError, KeyError, RuntimeError):
+        except (ValueError, TypeError, KeyError, RuntimeError, httpx.HTTPError):
             biz.warn_once("⚠️ 非关键异常已忽略：发送未认证通知失败（已忽略）。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。", 状态码=401)
-        # close before retry to avoid pool leak
-        try:
-            await resp.aclose()
-        except (RuntimeError, OSError):
-            biz.warn_once(
-                "⚠️ 非关键异常已忽略：响应关闭失败（已忽略）。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
-                状态码=getattr(resp, "status_code", "?"),
-            )
         st = get_mediahelp_state()
         ok = await login_mediahelp(st.login_username, st.login_password)  # type: ignore[arg-type]
         if ok:
+            # close before retry to avoid pool leak; if relogin fails, return the
+            # original still-open response for the caller-owned lifecycle.
+            try:
+                await resp.aclose()
+            except (RuntimeError, OSError, httpx.HTTPError):
+                biz.warn_once(
+                    "⚠️ 非关键异常已忽略：响应关闭失败（已忽略）。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
+                    状态码=getattr(resp, "status_code", "?"),
+                )
             try:
                 await notify_mediahelp(
                     "mediahelp_login_success",
                     {"username": st.login_username or "", "login_via": "forward"},
                 )
-            except (ValueError, TypeError, KeyError, RuntimeError):
+            except (ValueError, TypeError, KeyError, RuntimeError, httpx.HTTPError):
                 biz.warn_once(
                     "⚠️ 非关键异常已忽略：发送登录成功通知失败（已忽略）。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
                     username=st.login_username,
@@ -152,7 +153,7 @@ async def mh_request(
                         "login_via": "forward",
                     },
                 )
-            except (ValueError, TypeError, KeyError, RuntimeError):
+            except (ValueError, TypeError, KeyError, RuntimeError, httpx.HTTPError):
                 biz.warn_once(
                     "⚠️ 非关键异常已忽略：发送登录失败通知失败（已忽略）。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
                     username=get_mediahelp_state().login_username,

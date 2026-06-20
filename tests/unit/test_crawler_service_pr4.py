@@ -202,6 +202,26 @@ def test_run_worker_loop_builds_delivery_context_before_reload(monkeypatch) -> N
     assert built["ctx"].poll_interval_ms == 250
 
 
+def test_try_reload_worker_runtime_fail_closes_worker(monkeypatch) -> None:
+    from crawler import loop_sleep_flow
+
+    def fail_load_config():  # type: ignore[no-untyped-def]
+        raise RuntimeError("config unavailable")
+
+    monkeypatch.setattr(loop_sleep_flow, "load_crawler_config", fail_load_config)
+
+    runtime = asyncio.run(
+        loop_sleep_flow.try_reload_worker_runtime(
+            {},
+            poll_interval_ms=250,
+            logger=_LoopLogger(),
+        )
+    )
+
+    assert runtime.enabled is False
+    assert runtime.poll_interval_ms == 250
+
+
 def test_run_115_poll_loop_builds_delivery_context_before_optional_cfg(monkeypatch) -> None:
     from crawler import service_loops
     from crawler.service_runtime import CrawlerLoopRuntime, DeliveryLoopContext

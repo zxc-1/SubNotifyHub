@@ -307,6 +307,7 @@ def _register_auto_candidate(
     auto_state_map: dict[str, dict[str, Any]],
     state: HotlistPollState,
     meta_need_ids: set[str],
+    defer_meta: bool = True,
 ) -> None:
     cfg: HotlistSubscriberConfig = blob.get("cfg")
     subject_id = str(item.subject_id or "").strip()
@@ -324,7 +325,7 @@ def _register_auto_candidate(
         _set_auto_reason(state.auto_reason, key, "backfill")
     else:
         _set_auto_reason(state.auto_reason, key, "retry")
-    if needs_subject_meta(cfg.auto_rules):
+    if defer_meta and needs_subject_meta(cfg.auto_rules):
         meta_need_ids.add(subject_id)
     else:
         state.auto_need_keys.add(key)
@@ -352,11 +353,18 @@ def _collect_auto_candidates(
     return meta_need_ids
 
 
+def _positive_int_setting(settings: Any, name: str, default: int) -> int:
+    try:
+        return max(1, int(getattr(settings, name, default) or default))
+    except (TypeError, ValueError):
+        return max(1, int(default))
+
+
 async def _load_meta_cache(meta_need_ids: set[str], *, settings: Any) -> dict[str, dict[str, Any]]:
     if not meta_need_ids:
         return {}
     meta_cache: dict[str, dict[str, Any]] = {}
-    sem = asyncio.Semaphore(int(getattr(settings, "HOTLIST_META_CONCURRENCY", 6) or 6))
+    sem = asyncio.Semaphore(_positive_int_setting(settings, "HOTLIST_META_CONCURRENCY", 6))
 
     async def _one(subject_id: str) -> None:
         async with sem:
@@ -408,7 +416,15 @@ def _apply_meta_rules(
                 continue
             if not should_auto_create_meta(state.meta_cache.get(subject_id) or {}, rules=cfg.auto_rules):
                 continue
-            _register_auto_candidate(list_key=ctx.list_key, blob=blob, item=item, auto_state_map=auto_state_map, state=state, meta_need_ids=set())
+            _register_auto_candidate(
+                list_key=ctx.list_key,
+                blob=blob,
+                item=item,
+                auto_state_map=auto_state_map,
+                state=state,
+                meta_need_ids=set(),
+                defer_meta=False,
+            )
 
 
 def _baseline_pending(ctx: HotlistPollContext) -> bool:
@@ -468,7 +484,15 @@ def _advance_seen_and_baseline(ctx: HotlistPollContext, state: HotlistPollState,
         if not window_ids:
             continue
         if not cfg.baseline_ready:
-            add_seen_many(chat_id=chat_id, list_key=ctx.list_key, subject_ids=window_ids, source="baseline_poll")
+            seen_written = add_seen_many(chat_id=chat_id, list_key=ctx.list_key, subject_ids=window_ids, source="baseline_poll")
+            if seen_written <= 0:
+                biz.warn(
+                    "基线 seen 写入未成功：暂不标记 baseline_ready，等待下次轮询重试。建议检查数据库锁/权限与热榜 seen 表状态。",
+                    聊天ID=chat_id,
+                    榜单=ctx.list_key,
+                    条目数=len(window_ids),
+                )
+                continue
             try:
                 patch_subscription_filters(chat_id=chat_id, list_key=ctx.list_key, patch={"baseline_ready": True, "baseline_sync_ts": now_ts})
             except Exception as e:

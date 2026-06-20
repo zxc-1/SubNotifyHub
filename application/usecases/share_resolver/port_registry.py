@@ -23,3 +23,8 @@ def set_share115_gateway(gateway: Share115Gateway | None) -> None:
 
 def get_share115_gateway() -> Share115Gateway | None:
     return _share115_gateway
+
+
+def clear_ports() -> None:
+    set_tmdb_matcher(None)
+    set_share115_gateway(None)

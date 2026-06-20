@@ -244,11 +244,9 @@ class TaskStore:
             tasks = list(self._tasks.values())
             if status:
                 tasks = [t for t in tasks if t.status == status]
-            # 按创建时间倒序（started_at 或 task_id）
-            tasks.sort(
-                key=lambda t: t.started_at or t.task_id,
-                reverse=True,
-            )
+
+            # 按可用时间倒序；未启动任务使用 created_at，坏时间戳稳定落到最后。
+            tasks.sort(key=lambda t: (_normalized_task_time(t.started_at or t.created_at), t.task_id), reverse=True)
             return tasks[:limit]
 
     async def get_latest_completed_task(self) -> Optional[ScanTaskStatus]:
@@ -263,7 +261,7 @@ class TaskStore:
                 return None
             # 按完成时间倒序
             completed_tasks.sort(
-                key=lambda t: t.completed_at or "",
+                key=lambda t: (_normalized_task_time(t.completed_at), t.task_id),
                 reverse=True,
             )
             return completed_tasks[0]
@@ -278,20 +276,13 @@ class TaskStore:
             if not active:
                 return None
 
-            def _ts(s: Optional[str]) -> datetime:
-                """Parse ISO timestamps into *UTC aware* datetimes for safe sorting.
+            def _task_time(task: ScanTaskStatus) -> datetime:
+                started_at = _normalized_task_time(task.started_at)
+                if started_at != datetime.min:
+                    return started_at
+                return _normalized_task_time(getattr(task, "created_at", None))
 
-                Never mix naive and aware datetimes in sort keys (would raise TypeError).
-                Accept legacy values without tzinfo by assuming UTC.
-                """
-                if not s:
-                    return datetime.min.replace(tzinfo=timezone.utc)
-                dt = parse_iso_datetime_utc(s)
-                if dt is None:
-                    return datetime.min.replace(tzinfo=timezone.utc)
-                return dt
-
-            active.sort(key=lambda t: _ts(t.started_at) if t.started_at else _ts(getattr(t, "created_at", None)), reverse=True)
+            active.sort(key=_task_time, reverse=True)
             return active[0]
 
     async def set_results(
@@ -374,6 +365,18 @@ def _wire_realtime_push(store: TaskStore) -> None:
             )
 
     store.on_task_change = _on_task_change
+
+
+def _normalized_task_time(value: Optional[str]) -> datetime:
+    """Parse a task timestamp into naive UTC for stable ordering."""
+    if not value:
+        return datetime.min
+    dt = parse_iso_datetime_utc(value)
+    if dt is None:
+        return datetime.min
+    if dt.tzinfo is not None:
+        return dt.astimezone(timezone.utc).replace(tzinfo=None)
+    return dt
 
 
 def _apply_task_updates(

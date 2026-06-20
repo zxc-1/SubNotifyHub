@@ -15,6 +15,7 @@ def test_forward_bridge_subscription_route_requires_token_and_schedules_backgrou
         "task_names": [],
         "register_calls": [],
         "mark_pending": [],
+        "claim_pending": [],
         "cancel_task": [],
         "state_started": 0,
         "state_shutdown": 0,
@@ -28,6 +29,10 @@ def test_forward_bridge_subscription_route_requires_token_and_schedules_backgrou
 
     async def fake_mark_pending(key, kind: str) -> None:
         seen["mark_pending"].append((key, kind))
+
+    async def fake_claim_pending(key, kind: str) -> bool:
+        seen["claim_pending"].append((key, kind))
+        return True
 
     async def fake_register_task(key, kind: str, task) -> None:
         seen["register_calls"].append((key, kind, task))
@@ -60,6 +65,7 @@ def test_forward_bridge_subscription_route_requires_token_and_schedules_backgrou
     monkeypatch.setattr(routes._STATE, "pending_active", lambda key, kind=None: False)
     monkeypatch.setattr(routes._STATE, "task_kind", lambda key: None)
     monkeypatch.setattr(routes._STATE, "mark_pending", fake_mark_pending)
+    monkeypatch.setattr(routes._STATE, "claim_pending", fake_claim_pending)
     monkeypatch.setattr(routes._STATE, "register_task", fake_register_task)
     monkeypatch.setattr(routes._STATE, "cancel_task", fake_cancel_task)
     monkeypatch.setattr(routes._STATE, "clear_pending", lambda key: None)
@@ -86,7 +92,8 @@ def test_forward_bridge_subscription_route_requires_token_and_schedules_backgrou
 
     assert seen["state_started"] == 1
     assert seen["state_shutdown"] == 1
-    assert seen["mark_pending"] == [((321, 2), "sub")]
+    assert seen["mark_pending"] == []
+    assert seen["claim_pending"] == [((321, 2), "sub")]
     assert seen["task_names"] == ["forward_bg_sub:321:2"]
     assert len(seen["register_calls"]) == 1
     assert seen["register_calls"][0][0] == (321, 2)
@@ -146,6 +153,9 @@ def test_forward_bridge_subscription_route_merges_duplicate_pending_request(monk
 
 
 def test_forward_bridge_subscription_route_returns_runtime_policy_fields_when_task_creation_fails(monkeypatch) -> None:
+    claim_calls: list[tuple[tuple[int, int | None], str]] = []
+    cleared_keys: list[tuple[int, int | None]] = []
+
     async def fake_start() -> None:
         return None
 
@@ -156,6 +166,13 @@ def test_forward_bridge_subscription_route_returns_runtime_policy_fields_when_ta
         del key, kind
         return None
 
+    async def fake_claim_pending(key, kind: str) -> bool:
+        claim_calls.append((key, kind))
+        return True
+
+    async def fake_clear_pending(key) -> None:
+        cleared_keys.append(key)
+
     monkeypatch.setattr(route_dependencies, "get_forward_bridge_enabled", lambda: True)
     monkeypatch.setattr(forward_config, "get_forward_bridge_token", lambda: "integration-token")
     monkeypatch.setattr(routes._STATE, "start", fake_start)
@@ -163,7 +180,8 @@ def test_forward_bridge_subscription_route_returns_runtime_policy_fields_when_ta
     monkeypatch.setattr(routes._STATE, "pending_active", lambda key, kind=None: False)
     monkeypatch.setattr(routes._STATE, "task_kind", lambda key: None)
     monkeypatch.setattr(routes._STATE, "mark_pending", fake_mark_pending)
-    monkeypatch.setattr(routes._STATE, "clear_pending", lambda key: None)
+    monkeypatch.setattr(routes._STATE, "claim_pending", fake_claim_pending)
+    monkeypatch.setattr(routes._STATE, "clear_pending", fake_clear_pending)
     monkeypatch.setattr(routes, "create_task_logged", lambda *args, **kwargs: (_ for _ in ()).throw(RuntimeError("task scheduling exploded")))
 
     with TestClient(routes.app) as client:
@@ -175,6 +193,8 @@ def test_forward_bridge_subscription_route_returns_runtime_policy_fields_when_ta
 
     assert response.status_code == 500
     body = response.json()
+    assert claim_calls == [((777, 1), "sub")]
+    assert cleared_keys == [(777, 1)]
     assert body["ok"] is False
     assert body["code"] == "forward.bridge.subscribe_task_failed"
     assert body["data"]["detail"] == "task scheduling exploded"
@@ -240,6 +260,7 @@ def test_forward_bridge_subscription_route_rejects_minus_one_tmdbid(monkeypatch)
 
 
 def test_forward_bridge_unsubscribe_route_returns_runtime_policy_fields_when_task_creation_fails(monkeypatch) -> None:
+    claim_calls: list[tuple[tuple[int, int | None], str]] = []
     cleared_keys: list[tuple[int, int | None]] = []
 
     async def fake_start() -> None:
@@ -252,6 +273,10 @@ def test_forward_bridge_unsubscribe_route_returns_runtime_policy_fields_when_tas
         assert key == (888, 2)
         assert kind == "unsub"
 
+    async def fake_claim_pending(key, kind: str) -> bool:
+        claim_calls.append((key, kind))
+        return True
+
     async def fake_clear_pending(key) -> None:
         cleared_keys.append(key)
 
@@ -262,6 +287,7 @@ def test_forward_bridge_unsubscribe_route_returns_runtime_policy_fields_when_tas
     monkeypatch.setattr(routes._STATE, "pending_active", lambda key, kind=None: False)
     monkeypatch.setattr(routes._STATE, "task_kind", lambda key: None)
     monkeypatch.setattr(routes._STATE, "mark_pending", fake_mark_pending)
+    monkeypatch.setattr(routes._STATE, "claim_pending", fake_claim_pending)
     monkeypatch.setattr(routes._STATE, "clear_pending", fake_clear_pending)
     monkeypatch.setattr(routes, "create_task_logged", lambda *args, **kwargs: (_ for _ in ()).throw(RuntimeError("unsubscribe scheduling exploded")))
 
@@ -274,6 +300,7 @@ def test_forward_bridge_unsubscribe_route_returns_runtime_policy_fields_when_tas
         )
 
     assert response.status_code == 500
+    assert claim_calls == [((888, 2), "unsub")]
     assert cleared_keys == [(888, 2)]
     body = response.json()
     assert body["ok"] is False

@@ -21,7 +21,7 @@ import httpx
 
 from core.logging import get_biz_logger
 
-from .auth import clear_token, get_token
+from .auth import build_token_cookies, clear_token, get_token
 from .cipher_action import (
     get_decrypt_action_id,
     get_encrypt_action_id,
@@ -49,7 +49,7 @@ def _get_session() -> Optional[httpx.Client]:
         headers={
             "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
         },
-        cookies={"token": token},
+        cookies=build_token_cookies(token),
         timeout=20.0,
         follow_redirects=False,
     )

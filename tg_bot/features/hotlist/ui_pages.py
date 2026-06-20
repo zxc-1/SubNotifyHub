@@ -24,6 +24,7 @@ from ports.settings_provider import get_settings
 from ports.tg_bot_api import tg_edit_message_kb, tg_send_message_ret
 from tg_bot.storage.tables.callback_tokens import put_payload
 
+from .availability import HOTLIST_DISABLED_MESSAGE, is_hotlist_enabled
 from .ui_format import _read_flags
 from .ui_keyboard import _build_keyboard
 
@@ -61,6 +62,16 @@ def owner_chat_id(current_chat_id: int) -> int:
     """Public wrapper for resolving the hotlist owner chat id."""
 
     return _owner_chat_id(current_chat_id)
+
+
+async def _show_disabled_if_needed(chat_id: int, message_id: Optional[int] = None) -> bool:
+    if is_hotlist_enabled():
+        return False
+    if message_id:
+        await tg_edit_message_kb(chat_id, int(message_id), HOTLIST_DISABLED_MESSAGE, reply_markup={"inline_keyboard": []})
+    else:
+        await tg_send_message_ret(chat_id, HOTLIST_DISABLED_MESSAGE)
+    return True
 
 
 async def _render_hotlist_panel_in_message(
@@ -222,6 +233,9 @@ def is_douban_hotlist_url(url: str) -> bool:
 async def show_hotlist_root(*, chat_id: int, user_id: int, chat_type: str, message_id: Optional[int] = None) -> None:
     """/holist 入口：五宫格导航。"""
 
+    if await _show_disabled_if_needed(chat_id, message_id):
+        return
+
     root_payload = {"kind": "root", "chat_id": int(chat_id), "user_id": int(user_id), "chat_type": str(chat_type or "")}
     root_token = put_payload(root_payload, ttl_sec=3600)
     prefix = _hotlist_cb_prefix()
@@ -253,6 +267,9 @@ async def show_hotlist_root(*, chat_id: int, user_id: int, chat_type: str, messa
 async def show_hotlist_add_help(*, chat_id: int, user_id: int, chat_type: str, message_id: Optional[int] = None) -> None:
     """订阅说明页（订阅默认追新，历史在更多）。"""
 
+    if await _show_disabled_if_needed(chat_id, message_id):
+        return
+
     payload = {"kind": "help", "chat_id": int(chat_id), "user_id": int(user_id), "chat_type": str(chat_type or "")}
     tok = put_payload(payload, ttl_sec=3600)
     prefix = _hotlist_cb_prefix()
@@ -277,6 +294,9 @@ async def show_hotlist_add_help(*, chat_id: int, user_id: int, chat_type: str, m
 async def show_hotlist_config_page(*, chat_id: int, user_id: int, chat_type: str, message_id: Optional[int] = None) -> None:
     """配置页：展示默认值（只读）。"""
 
+    if await _show_disabled_if_needed(chat_id, message_id):
+        return
+
     s = get_settings()
     payload = {"kind": "cfg", "chat_id": int(chat_id), "user_id": int(user_id), "chat_type": str(chat_type or "")}
     tok = put_payload(payload, ttl_sec=3600)
@@ -298,6 +318,9 @@ async def show_hotlist_config_page(*, chat_id: int, user_id: int, chat_type: str
 
 async def show_hotlist_rules_hint(*, chat_id: int, user_id: int, chat_type: str, message_id: Optional[int] = None) -> None:
     """规则说明页：引导用户从面板进入规则编辑。"""
+
+    if await _show_disabled_if_needed(chat_id, message_id):
+        return
 
     payload = {"kind": "ruleshint", "chat_id": int(chat_id), "user_id": int(user_id), "chat_type": str(chat_type or "")}
     tok = put_payload(payload, ttl_sec=3600)
@@ -395,6 +418,9 @@ def _build_hotlist_menu_message(*, items: list[Any], page: int, pages: int) -> s
 async def show_hotlist_menu(*, chat_id: int, user_id: int, chat_type: str, page: int = 0, message_id: Optional[int] = None) -> None:
     """我的榜单：列出已订阅的榜单（分页）。"""
 
+    if await _show_disabled_if_needed(chat_id, message_id):
+        return
+
     from douban_hotlist.store import list_subscriptions
 
     owner_id = _owner_chat_id(chat_id)
@@ -460,6 +486,9 @@ async def show_hotlist_builtins_menu(
 ) -> None:
     """内置常用榜单列表（分页）。"""
 
+    if await _show_disabled_if_needed(chat_id, message_id):
+        return
+
     from douban_hotlist.builtins import get_builtin_lists
 
     presets = list(get_builtin_lists() or [])
@@ -516,6 +545,9 @@ async def show_hotlist_preview(
     url: str,
     message_id: Optional[int] = None,
 ) -> None:
+    if await _show_disabled_if_needed(chat_id, message_id):
+        return
+
     list_key = extract_list_key(url)
     if not list_key:
         return

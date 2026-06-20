@@ -70,7 +70,7 @@ async def handle_login_access_token(request: Request):
                         "source_tag": "Forward 客户端",
                     },
                 )
-            except (ValueError, TypeError, KeyError) as e:
+            except (ValueError, TypeError, KeyError, RuntimeError) as e:
                 routes_module.biz.warn(
                     "⚠️ 登录失败通知发送失败：无法通知 MediaHelp（%s）。建议检查通知配置/网络连通性。",
                     type(e).__name__,
@@ -88,7 +88,7 @@ async def handle_login_access_token(request: Request):
                 "mediahelp_login_success",
                 {"username": username, "login_via": "forward", "source_tag": "Forward 客户端"},
             )
-        except (ValueError, TypeError, KeyError) as e:
+        except (ValueError, TypeError, KeyError, RuntimeError) as e:
             routes_module.biz.warn(
                 "⚠️ 登录成功通知发送失败：无法通知 MediaHelp（%s）。建议检查通知配置/网络连通性。",
                 type(e).__name__,
@@ -97,8 +97,14 @@ async def handle_login_access_token(request: Request):
 
         routes_module.biz.step("▶️ 持久化 token：将 MediaHelp token 写入 .env 供其它模块复用。失败不影响本次登录。", i=3, total=4)
         try:
-            await routes_module.asyncio.to_thread(routes_module.persist_mediahelp_token_to_env, source="forward_test_login")
-            routes_module.biz.ok("✅ token 已持久化：MediaHelp token 已同步写入 .env 并热更新配置。无需操作。")
+            persisted = await routes_module.asyncio.to_thread(routes_module.persist_mediahelp_token_to_env, source="forward_test_login")
+            if persisted:
+                routes_module.biz.ok("✅ token 已持久化：MediaHelp token 已同步写入 .env 并热更新配置。无需操作。")
+            else:
+                routes_module.biz.warn(
+                    "⚠️ token 持久化失败：无法写入 .env。建议检查 /data/.env 权限、磁盘可写性或 token 内容是否为空。",
+                    err="persist_mediahelp_token_to_env returned false",
+                )
         except Exception as e:
             routes_module.biz.warn(
                 "⚠️ token 持久化失败：无法写入 .env（%s）。建议检查 /data/.env 权限与磁盘可写性。",
@@ -111,8 +117,16 @@ async def handle_login_access_token(request: Request):
             )
 
         routes_module.biz.step("▶️ 刷新订阅缓存：强制刷新订阅快照供 Forward 查询接口使用。失败将退化为旧缓存。", i=4, total=4, force=True)
-        await routes_module.refresh_sub_cache(force=True)
-        routes_module.biz.ok("✅ 订阅缓存已刷新：已刷新订阅快照，后续查询将使用最新数据。无需操作。")
+        try:
+            await routes_module.refresh_sub_cache(force=True)
+        except (RuntimeError, ValueError, OSError) as e:
+            routes_module.biz.warn_once(
+                "⚠️ 非关键异常已忽略：登录成功后的订阅缓存刷新失败（已退化为旧缓存）。建议：请检查 MediaHelp 连接与缓存刷新链路。",
+                原因=type(e).__name__,
+                错误=str(e),
+            )
+        else:
+            routes_module.biz.ok("✅ 订阅缓存已刷新：已刷新订阅快照，后续查询将使用最新数据。无需操作。")
 
         return JSONResponse(
             {

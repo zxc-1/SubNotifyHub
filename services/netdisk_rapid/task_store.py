@@ -139,7 +139,7 @@ class AsyncInMemoryNetdiskRapidStore:
         if cursor is not None:
             cursor_index = next((idx for idx, record in enumerate(ordered) if record.task_id == cursor), -1)
             ordered = ordered[cursor_index + 1 :] if cursor_index >= 0 else ordered
-        page = ordered[: max(1, limit)]
+        page = ordered[: _positive_int(limit)]
         next_cursor = page[-1].task_id if len(ordered) > len(page) else None
         return tuple(page), next_cursor
 
@@ -190,8 +190,8 @@ class AsyncInMemoryNetdiskRapidStore:
         skipped = sum(1 for item in items if item.status is TaskStatus.SKIPPED)
         running = sum(1 for item in items if item.status in _RUNNING_TASK_STATUSES)
         cancelled = sum(1 for item in items if item.status is TaskStatus.CANCELLED)
-        total_bytes = sum(max(0, item.size) for item in items)
-        processed_bytes = sum(max(0, item.size) for item in items if item.status in _TERMINAL_TASK_STATUSES)
+        total_bytes = sum(_non_negative_int(item.size) for item in items)
+        processed_bytes = sum(_non_negative_int(item.size) for item in items if item.status in _TERMINAL_TASK_STATUSES)
         updated = replace(
             batch,
             discovered_count=discovered,
@@ -279,7 +279,7 @@ class AsyncInMemoryNetdiskRapidStore:
                 continue
             due.append(record)
         due.sort(key=lambda item: (item.expires_at, item.resource_id))
-        return tuple(due[: max(1, limit)])
+        return tuple(due[: _positive_int(limit)])
 
     async def mark_temp_cleanup_done(self, resource_id: str) -> TemporaryResourceRecord:
         record = self._require_temp(resource_id)
@@ -346,6 +346,19 @@ def _page_order(records) -> list[TransferTaskRecord]:
     return sorted(records, key=lambda record: (record.created_at, record.task_id))
 
 
+def _positive_int(value: object, default: int = 1) -> int:
+    try:
+        return max(1, int(value))
+    except (TypeError, ValueError):
+        return default
+
+
+def _non_negative_int(value: object) -> int:
+    if not isinstance(value, int) or isinstance(value, bool):
+        return 0
+    return max(0, value)
+
+
 def _sanitize_attempt(record: TransferAttemptRecord) -> TransferAttemptRecord:
     if record.error_message is None:
         return record
@@ -383,8 +396,8 @@ def _apply_task_patch(record: TransferTaskRecord, patch: TransferTaskPatch) -> T
         transfer_mode=patch.transfer_mode if patch.transfer_mode is not None else record.transfer_mode,
         material_mode=patch.material_mode if patch.material_mode is not None else record.material_mode,
         source_stage=patch.source_stage if patch.source_stage is not None else record.source_stage,
-        progress_bytes=patch.progress_bytes if patch.progress_bytes is not None else record.progress_bytes,
-        total_bytes=patch.total_bytes if patch.total_bytes is not None else record.total_bytes,
+        progress_bytes=_non_negative_int(patch.progress_bytes) if patch.progress_bytes is not None else record.progress_bytes,
+        total_bytes=_non_negative_int(patch.total_bytes) if patch.total_bytes is not None else record.total_bytes,
         error_code=patch.error_code if patch.error_code is not UNSET_PATCH_VALUE else record.error_code,
         error_message=(
             redact_sensitive_text(patch.error_message)
@@ -402,16 +415,16 @@ def _apply_batch_patch(record: BatchTaskRecord, patch: BatchTaskPatch) -> BatchT
         record,
         status=patch.status if patch.status is not None else record.status,
         expansion_status=patch.expansion_status if patch.expansion_status is not None else record.expansion_status,
-        total_count=patch.total_count if patch.total_count is not None else record.total_count,
-        discovered_count=patch.discovered_count if patch.discovered_count is not None else record.discovered_count,
-        runnable_count=patch.runnable_count if patch.runnable_count is not None else record.runnable_count,
-        success_count=patch.success_count if patch.success_count is not None else record.success_count,
-        failed_count=patch.failed_count if patch.failed_count is not None else record.failed_count,
-        skipped_count=patch.skipped_count if patch.skipped_count is not None else record.skipped_count,
-        running_count=patch.running_count if patch.running_count is not None else record.running_count,
-        cancelled_count=patch.cancelled_count if patch.cancelled_count is not None else record.cancelled_count,
-        total_bytes=patch.total_bytes if patch.total_bytes is not None else record.total_bytes,
-        processed_bytes=patch.processed_bytes if patch.processed_bytes is not None else record.processed_bytes,
+        total_count=_non_negative_int(patch.total_count) if patch.total_count is not None else record.total_count,
+        discovered_count=_non_negative_int(patch.discovered_count) if patch.discovered_count is not None else record.discovered_count,
+        runnable_count=_non_negative_int(patch.runnable_count) if patch.runnable_count is not None else record.runnable_count,
+        success_count=_non_negative_int(patch.success_count) if patch.success_count is not None else record.success_count,
+        failed_count=_non_negative_int(patch.failed_count) if patch.failed_count is not None else record.failed_count,
+        skipped_count=_non_negative_int(patch.skipped_count) if patch.skipped_count is not None else record.skipped_count,
+        running_count=_non_negative_int(patch.running_count) if patch.running_count is not None else record.running_count,
+        cancelled_count=_non_negative_int(patch.cancelled_count) if patch.cancelled_count is not None else record.cancelled_count,
+        total_bytes=_non_negative_int(patch.total_bytes) if patch.total_bytes is not None else record.total_bytes,
+        processed_bytes=_non_negative_int(patch.processed_bytes) if patch.processed_bytes is not None else record.processed_bytes,
         cursor=patch.cursor if patch.cursor is not None else record.cursor,
         error_code=patch.error_code if patch.error_code is not UNSET_PATCH_VALUE else record.error_code,
         error_message=(

@@ -97,9 +97,9 @@ class DashboardUsecase:
         c115_configured = bool(getattr(settings, "CLOUD115_COOKIE", ""))
         mh_configured = bool(getattr(settings, "MEDIAHELP_BASE", "") or getattr(settings, "MEDIAHELP_BASE_URL", ""))
         return (
-            {"configured": emby_configured, "ok": emby_configured, "status": "configured"},
-            {"configured": tg_configured, "ok": tg_configured, "status": "configured"},
-            {"configured": c115_configured, "ok": c115_configured, "status": "configured"},
+            {"configured": emby_configured, "ok": False, "status": "configured"},
+            {"configured": tg_configured, "ok": False, "status": "configured"},
+            {"configured": c115_configured, "ok": False, "status": "configured"},
             {"configured": mh_configured, "ok": False, "status": "unknown"},
         )
 
@@ -110,8 +110,11 @@ class DashboardUsecase:
         ok = bool(service.get("ok"))
         error = str(service.get("error") or "").strip()
         latency_ms = service.get("latency_ms")
+        raw_status = str(service.get("status") or "").strip().lower()
         if not configured:
             return {**service, "status": "offline", "detail": not_configured_label}
+        if raw_status == "configured" and not ok:
+            return {**service, "status": "warning", "detail": "待检测"}
         if ok and isinstance(latency_ms, (int, float)) and int(latency_ms) > 0:
             return {**service, "status": "online", "detail": f"OK {int(latency_ms)}ms"}
         if ok:
@@ -203,6 +206,8 @@ class DashboardUsecase:
                     added_at = getattr(item, "added_at", None) or getattr(item, "timestamp", None)
                     if isinstance(added_at, str):
                         added_at = parse_iso_datetime_utc(added_at)
+                    elif isinstance(added_at, datetime) and added_at.tzinfo is not None:
+                        added_at = added_at.astimezone(timezone.utc).replace(tzinfo=None)
                     if added_at and added_at > cutoff:
                         count += 1
                 except Exception:
@@ -250,6 +255,7 @@ class DashboardUsecase:
     async def get_hotlist_preview(self, *, trace_id: str = "") -> Dict[str, Any]:
         degraded: Set[str] = set()
         subscriptions: List[Dict[str, Any]] = []
+        total_count = 0
         try:
             import asyncio
 
@@ -268,6 +274,7 @@ class DashboardUsecase:
                 list_counts[list_key]["item_count"] += 1
 
             sorted_lists = sorted(list_counts.values(), key=lambda x: x["item_count"], reverse=True)
+            total_count = len(sorted_lists)
             subscriptions = sorted_lists[:3]
         except Exception:
             self._degrade(
@@ -279,7 +286,7 @@ class DashboardUsecase:
             )
 
         return {
-            "payload": {"subscriptions": subscriptions, "total_count": len(subscriptions)},
+            "payload": {"subscriptions": subscriptions, "total_count": total_count},
             "partial": bool(degraded),
             "degraded_components": sorted(degraded),
         }
@@ -321,12 +328,14 @@ class DashboardUsecase:
     async def _fill_chart_from_store(self, values: List[int], store: Any, *, days: int, degraded: Set[str], trace_id: str) -> None:
         try:
             items = await store.snapshot()
-            cutoff = datetime.now(timezone.utc) - timedelta(days=days)
+            cutoff = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(days=days)
             for item in items or []:
                 try:
                     added_at = getattr(item, "added_at", None) or getattr(item, "timestamp", None)
                     if isinstance(added_at, str):
                         added_at = parse_iso_datetime_utc(added_at)
+                    elif isinstance(added_at, datetime) and added_at.tzinfo is not None:
+                        added_at = added_at.astimezone(timezone.utc).replace(tzinfo=None)
                     if added_at and added_at > cutoff:
                         self._increment_chart_value(values, item_date=added_at.date(), days=days)
                 except Exception:

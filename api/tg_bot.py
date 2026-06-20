@@ -7,6 +7,7 @@ from fastapi.responses import JSONResponse
 
 from api.responses import ErrorCodes, success_response
 from application.errors import AppError
+from core.bool_flags import parse_bool_flag
 from core.exceptions.base import ValidationError as AppValidationError
 from core.logging import get_biz_logger, get_trace_id
 from ports.settings_provider import get_settings
@@ -30,7 +31,7 @@ async def tg_webhook(secret: str, request: Request) -> JSONResponse:
     trace_id = get_trace_id()
     remote_ip = getattr(getattr(request, "client", None), "host", None)
 
-    if not s.TG_BOT_INBOUND_ENABLED:
+    if not parse_bool_flag(getattr(s, "TG_BOT_INBOUND_ENABLED", False), default=False):
         biz.warn(
             "⚠️ Telegram Webhook 已拒绝：入站功能已禁用（TG_BOT_INBOUND_ENABLED=false）。如需接收消息请在配置中启用入站功能。",
             trace_id=trace_id,
@@ -69,7 +70,7 @@ async def tg_webhook(secret: str, request: Request) -> JSONResponse:
         )
 
     try:
-        payload: Dict[str, Any] = await request.json()
+        payload_raw: Any = await request.json()
     except Exception as e:
         biz.warn(
             "⚠️ Telegram Webhook 请求解析失败：请求体不是合法 JSON。建议检查反向代理/上游是否发送了有效 JSON。",
@@ -82,6 +83,19 @@ async def tg_webhook(secret: str, request: Request) -> JSONResponse:
             error_code=ErrorCodes.INVALID_JSON,
             status_code=400,
         ) from e
+    if not isinstance(payload_raw, dict):
+        biz.warn(
+            "⚠️ Telegram Webhook 请求解析失败：请求体 JSON 不是对象，无法按 update 处理。建议检查上游是否发送 Telegram update object。",
+            trace_id=trace_id,
+            远端IP=remote_ip,
+            payload_type=type(payload_raw).__name__,
+        )
+        raise AppValidationError(
+            "JSON body must be an object",
+            error_code=ErrorCodes.VALIDATION_ERROR,
+            status_code=400,
+        )
+    payload: Dict[str, Any] = payload_raw
 
     # Fire-and-forget is not allowed here; process inline but be safe.
     try:
@@ -95,12 +109,13 @@ async def tg_webhook(secret: str, request: Request) -> JSONResponse:
         )
         # By default return 200 to avoid Telegram retry storms.
         # If you want Telegram to retry on failures, set TG_BOT_WEBHOOK_RETURN_OK_ON_ERROR=false
-        if not bool(getattr(s, "TG_BOT_WEBHOOK_RETURN_OK_ON_ERROR", True)):
+        if not parse_bool_flag(getattr(s, "TG_BOT_WEBHOOK_RETURN_OK_ON_ERROR", True), default=True):
             raise AppError(
                 "Process update failed",
                 error_code=ErrorCodes.INTERNAL_ERROR,
                 status_code=500,
             ) from e
+        return success_response(data={"processed": False, "acknowledged": True, "error": "process_update_failed"})
 
     biz.ok(
         "✅ Telegram Webhook 处理完成：已成功处理本次 update。无需操作。",

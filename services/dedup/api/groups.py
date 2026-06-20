@@ -22,6 +22,43 @@ from .base import _error_response, _success_response, get_admin_user, log_fetch,
 router = APIRouter(tags=["groups"])
 
 
+def _groups_load_failed_response() -> JSONResponse:
+    return JSONResponse(status_code=500, content=_error_response("dedup.groups.load_failed", "重复组读取失败，请检查扫描结果存储状态"))
+
+
+def _groups_invalid_task_id_response() -> JSONResponse:
+    return JSONResponse(status_code=400, content=_error_response("dedup.clean.invalid_task_id", "task_id 必须是非空字符串"))
+
+
+def _normalize_task_id(task_id: Optional[str]) -> Optional[str]:
+    if task_id is None:
+        return None
+    normalized = task_id.strip()
+    return normalized or None
+
+
+def _normalize_media_type_filter(media_type: Optional[str]) -> Optional[str]:
+    if media_type is None:
+        return None
+    normalized = media_type.strip().lower()
+    if not normalized:
+        return None
+    if normalized == "series":
+        return "tv"
+    return normalized
+
+
+def _match_type_filter_values(match_type: Optional[str]) -> set[str]:
+    if match_type is None:
+        return set()
+    normalized = match_type.strip().lower()
+    if not normalized:
+        return set()
+    if normalized in {"similar", "similarity"}:
+        return {"similar", "similarity"}
+    return {normalized}
+
+
 @router.get("/groups", response_class=JSONResponse, response_model=GetGroupsListResponse)
 async def get_duplicate_groups(
     request: Request,
@@ -45,13 +82,19 @@ async def get_duplicate_groups(
     Requirements: 22.1, 22.2, 22.3, 22.4, 22.5, 22.6, 22.7
     """
     log_fetch(logger, f"获取重复组列表 - task_id={task_id}, page={page}, sort_by={sort_by}")
+    normalized_task_id = _normalize_task_id(task_id)
+    if task_id is not None and normalized_task_id is None:
+        return _groups_invalid_task_id_response()
 
     from services.dedup import get_media_scanner
 
     scanner = get_media_scanner()
 
     # Get groups from scanner (uses latest task if task_id not specified)
-    groups = await scanner.get_duplicate_groups(task_id)
+    try:
+        groups = await scanner.get_duplicate_groups(normalized_task_id)
+    except Exception:
+        return _groups_load_failed_response()
 
     if groups is None:
         return _success_response(
@@ -75,12 +118,14 @@ async def get_duplicate_groups(
     filtered_groups = groups
 
     # Filter by media type (movie, series, adult)
-    if media_type:
-        filtered_groups = [g for g in filtered_groups if g.media_type == media_type]
+    normalized_media_type = _normalize_media_type_filter(media_type)
+    if normalized_media_type:
+        filtered_groups = [g for g in filtered_groups if str(g.media_type).strip().lower() == normalized_media_type]
 
     # Filter by match type (exact, media_id, similarity)
-    if match_type:
-        filtered_groups = [g for g in filtered_groups if g.match_type == match_type]
+    match_type_values = _match_type_filter_values(match_type)
+    if match_type_values:
+        filtered_groups = [g for g in filtered_groups if str(g.match_type).strip().lower() in match_type_values]
 
     # Filter by directory path (partial match on any file in the group)
     if path_filter:
@@ -156,11 +201,17 @@ async def get_duplicate_group_detail(
 ) -> Dict[str, Any] | JSONResponse:
     """Get duplicate group detail with all files and score breakdowns."""
     log_fetch(logger, f"获取重复组详情 - group_id={group_id}")
+    normalized_task_id = _normalize_task_id(task_id)
+    if task_id is not None and normalized_task_id is None:
+        return _groups_invalid_task_id_response()
 
     from services.dedup import get_media_scanner
 
     scanner = get_media_scanner()
-    groups = await scanner.get_duplicate_groups(task_id)
+    try:
+        groups = await scanner.get_duplicate_groups(normalized_task_id)
+    except Exception:
+        return _groups_load_failed_response()
 
     if groups is None:
         return JSONResponse(status_code=404, content=_error_response("dedup.groups.no_scan_result", "没有扫描结果"))

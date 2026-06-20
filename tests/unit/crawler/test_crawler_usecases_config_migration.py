@@ -52,6 +52,20 @@ def test_default_ui_config_exposes_web_access_block(monkeypatch) -> None:
     assert cfg["browser"]["type"] == "firefox"
 
 
+def test_default_ui_config_preserves_subminute_web_access_session_ttl(monkeypatch) -> None:
+    monkeypatch.setattr(
+        crawler_config,
+        "load_crawler_config",
+        lambda: SimpleNamespace(
+            web_access_session_ttl_s=30.0,
+        ),
+    )
+
+    cfg = crawler_usecases.overrides_store().default_config_from_env()
+
+    assert cfg["crawler"]["web_access"]["session_ttl_s"] == 30.0
+
+
 def test_default_ui_config_exposes_global_deliver_notify_without_cd2_alias(monkeypatch) -> None:
     monkeypatch.setattr(
         crawler_config,
@@ -190,6 +204,49 @@ async def test_config_update_preserves_public_keys(monkeypatch) -> None:
     assert isinstance(resp["data"]["crawler"], dict)
     assert resp["data"]["browser"]["type"] == "firefox"
     assert written["browser"]["type"] == "firefox"
+
+
+@pytest.mark.asyncio
+async def test_config_update_rejects_scalar_top_level_sections(monkeypatch) -> None:
+    request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace()))
+    uc = crawler_usecases.CrawlerAdminUsecase(request)
+    writes: list[dict[str, object]] = []
+
+    _patch_public_runtime_boundary(
+        monkeypatch,
+        read_overrides=lambda: {"crawler": {"enabled": True}},
+        write_overrides=lambda payload: writes.append(payload),
+        default_config_from_env=lambda: {"crawler": {"enabled": True}, "browser": {}},
+        build_ui_config=lambda: {"crawler": {"enabled": True}, "browser": {}},
+    )
+
+    resp = await uc.config_update({"crawler": 1})
+
+    assert resp["ok"] is False
+    assert resp["error"]["code"] == "invalid_config_patch"
+    assert writes == []
+
+
+@pytest.mark.asyncio
+async def test_config_update_rejects_non_object_crawler_web_access_patch(monkeypatch) -> None:
+    request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace()))
+    uc = crawler_usecases.CrawlerAdminUsecase(request)
+    writes: list[dict[str, object]] = []
+
+    _patch_public_runtime_boundary(
+        monkeypatch,
+        read_overrides=lambda: {"crawler": {"web_access": {"enabled": True}}},
+        write_overrides=lambda payload: writes.append(payload),
+        default_config_from_env=lambda: {"crawler": {"web_access": {"enabled": True}}, "browser": {}},
+        build_ui_config=lambda: {"crawler": {"web_access": {"enabled": True}}, "browser": {}},
+    )
+
+    resp = await uc.config_update({"crawler": {"web_access": 1}})
+
+    assert resp["ok"] is False
+    assert resp["error"]["code"] == "invalid_config_patch"
+    assert resp["error"]["details"]["sections"] == ["crawler.web_access"]
+    assert writes == []
 
 
 @pytest.mark.asyncio

@@ -11,6 +11,18 @@ from core.logging import get_biz_logger_adapter
 logger = get_biz_logger_adapter(__name__)
 
 
+class EmbyGatewayError(RuntimeError):
+    """Raised when an Emby gateway operation cannot return trustworthy data."""
+
+
+class EmbyUpstreamError(EmbyGatewayError):
+    """Raised when Emby responds but rejects or fails the upstream request."""
+
+    def __init__(self, status_code: int):
+        self.status_code = int(status_code)
+        super().__init__(f"Emby library request failed with HTTP {self.status_code}")
+
+
 class EmbyGateway:
     """Emby 空间操作适配器。"""
 
@@ -22,7 +34,23 @@ class EmbyGateway:
         self._size_cache_ts: float = 0.0
         self._size_cache_value: int = 0
 
+    def _cached_http_client_closed(self) -> bool:
+        client = self._http_client
+        if client is None:
+            return False
+        for attr in ("is_closed", "closed"):
+            try:
+                value = getattr(client, attr)
+            except Exception:
+                continue
+            if bool(value):
+                return True
+        return False
+
     async def _get_http_client(self):
+        if self._cached_http_client_closed():
+            self._http_client = None
+            self._owns_http_client = False
         if self._http_client is None:
             try:
                 from core.http import get_http_client
@@ -110,15 +138,15 @@ class EmbyGateway:
     async def _get_total_size_fast(self, http, max_seconds: float = 5.0) -> tuple[int, str | None]:
         import time
 
+        now = time.monotonic()
+        if self._size_cache_ts and (now - self._size_cache_ts) < 300:
+            return int(self._size_cache_value or 0), None
+
         deadline = time.monotonic() + float(max_seconds or 0)
         total = 0
         start_index = 0
         page_size = 200
         partial = False
-
-        cached = getattr(self, "_size_cache", None)
-        if isinstance(cached, int) and cached > 0:
-            total = cached
 
         while True:
             remaining = deadline - time.monotonic()
@@ -142,7 +170,13 @@ class EmbyGateway:
                     break
 
                 data = response.json() or {}
+                if not isinstance(data, dict):
+                    logger.warn("⚠️ 获取 Emby 总占用失败：Emby Items 返回 JSON 不是对象，已停止统计并返回当前结果。建议检查 /Items 响应格式。")
+                    break
                 items = data.get("Items") or []
+                if not isinstance(items, list):
+                    logger.warn("⚠️ 获取 Emby 总占用失败：Emby Items 字段不是列表，已停止统计并返回当前结果。建议检查 /Items 响应格式。")
+                    break
                 if not items:
                     break
 
@@ -165,8 +199,11 @@ class EmbyGateway:
                 partial = True
                 break
 
+        if partial:
+            return int(total or 0), "Emby 总占用统计较慢：已返回部分统计，可稍后点『刷新』重试"
         try:
-            self._size_cache = int(total or 0)
+            self._size_cache_ts = time.monotonic()
+            self._size_cache_value = int(total or 0)
         except Exception:
             logger.warn_once(
                 "⚠️ 已忽略异常并继续执行：__init__ 内部发生异常，已降级继续（不影响主流程）。",
@@ -174,9 +211,6 @@ class EmbyGateway:
                 site="__init__",
                 exc_info=True,
             )
-
-        if partial:
-            return int(total or 0), "Emby 总占用统计较慢：已返回部分统计，可点『刷新』继续累计"
         return int(total or 0), None
 
     async def list_libraries(self) -> list:
@@ -187,7 +221,7 @@ class EmbyGateway:
         """
         http = await self._get_http_client()
         if http is None:
-            return []
+            raise EmbyGatewayError("Emby HTTP client is unavailable")
         return await self._get_libraries(http)
 
     async def _get_libraries(self, http) -> list:
@@ -197,15 +231,19 @@ class EmbyGateway:
             response = await http.get(url, params=params, timeout=30.0)
             if response.status_code >= 400:
                 logger.warn("⚠️ 获取 Emby 媒体库失败：Emby 返回非 2xx 状态码。建议检查 Emby 服务状态与 API Key 权限。", 状态码=int(response.status_code))
+                raise EmbyUpstreamError(int(response.status_code))
+            payload = response.json() or []
+            if not isinstance(payload, list):
+                logger.warn("⚠️ 获取 Emby 媒体库失败：Emby 返回 JSON 不是列表，已降级为空媒体库。建议检查 /Library/VirtualFolders 响应格式。")
                 return []
-            return response.json() or []
+            return payload
         except Exception as exc:
             logger.fail(
                 "❌ 获取 Emby 媒体库失败：请求 Emby API 时发生异常。建议检查 EMBY_BASE_URL/EMBY_API_KEY 以及网络连通性。",
                 错误=type(exc).__name__,
                 exc_info=True,
             )
-            return []
+            raise
 
     async def _get_item_counts(self, http) -> Dict[str, int]:
         try:
@@ -215,7 +253,11 @@ class EmbyGateway:
             if response.status_code >= 400:
                 logger.warn("⚠️ 获取 Emby 项目计数失败：Emby 返回非 2xx 状态码。建议检查 Emby 服务状态与 API Key 权限。", 状态码=int(response.status_code))
                 return {}
-            return response.json() or {}
+            payload = response.json() or {}
+            if not isinstance(payload, dict):
+                logger.warn("⚠️ 获取 Emby 项目计数失败：Emby 返回 JSON 不是对象，已降级为空统计。建议检查 Emby /Items/Counts 响应格式。")
+                return {}
+            return payload
         except Exception as exc:
             logger.fail("❌ 获取 Emby 项目计数失败：请求 Emby API 时发生异常。建议检查 Emby 服务状态/网络/限流。", 错误=type(exc).__name__, exc_info=True)
             return {}
@@ -247,17 +289,35 @@ class EmbyGateway:
                     logger.warn("⚠️ 获取 Emby Items 失败：Emby 返回非 2xx 状态码。建议检查 Emby 服务状态与 API Key 权限。", 状态码=int(response.status_code))
                     break
                 payload = response.json() or {}
+                if not isinstance(payload, dict):
+                    logger.warn("⚠️ 统计 Emby 总大小失败：Emby Items 返回 JSON 不是对象，已停止统计并返回当前结果。建议检查 /Items 响应格式。")
+                    break
                 items = payload.get("Items") or []
+                if not isinstance(items, list):
+                    logger.warn("⚠️ 统计 Emby 总大小失败：Emby Items 字段不是列表，已停止统计并返回当前结果。建议检查 /Items 响应格式。")
+                    break
                 if not items:
                     break
                 for item in items:
-                    for media_source in item.get("MediaSources") or []:
+                    if not isinstance(item, dict):
+                        continue
+                    media_sources = item.get("MediaSources") or []
+                    if isinstance(media_sources, dict):
+                        media_sources = [media_sources]
+                    if not isinstance(media_sources, list):
+                        continue
+                    for media_source in media_sources:
+                        if not isinstance(media_source, dict):
+                            continue
                         try:
                             total += int(media_source.get("Size") or 0)
                         except Exception:
                             continue
                 start += len(items)
-                total_count = int(payload.get("TotalRecordCount") or 0)
+                try:
+                    total_count = int(payload.get("TotalRecordCount") or 0)
+                except (TypeError, ValueError):
+                    total_count = 0
                 if total_count and start >= total_count:
                     break
                 if len(items) < limit:

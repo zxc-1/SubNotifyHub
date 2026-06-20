@@ -41,6 +41,14 @@ class PendingItem:
     kind: str  # 'sub' | 'unsub'
     start_ts: float
     exp_ts: float
+    generation: int = 0
+
+
+@dataclass(frozen=True)
+class PendingClaim:
+    key: Key
+    kind: str
+    generation: int
 
 
 def _warn_state_once(message: str, *, key: str, site: str, reason: str, exc_info: bool = True, **kwargs: object) -> None:
@@ -71,6 +79,11 @@ class ForwardState:
         self._tick_task: Optional[asyncio.Task] = None
         self._persist_key = "forward:pending:v1"
         self._last_persist_ts: float = 0.0
+        self._generation: int = 0
+
+    def _next_generation_locked(self) -> int:
+        self._generation += 1
+        return self._generation
 
     @property
     def _lock(self) -> asyncio.Lock:
@@ -162,7 +175,8 @@ class ForwardState:
                         continue
                     if (now - start_ts) > max_age:
                         continue
-                    self._pending[self.key(tmdb_id, season_v)] = PendingItem(kind=kind, start_ts=start_ts, exp_ts=exp_ts)
+                    generation = self._next_generation_locked()
+                    self._pending[self.key(tmdb_id, season_v)] = PendingItem(kind=kind, start_ts=start_ts, exp_ts=exp_ts, generation=generation)
                     self._task_kind[self.key(tmdb_id, season_v)] = kind
                 except (ValueError, TypeError, KeyError) as e:
                     _warn_state_once(
@@ -306,57 +320,95 @@ class ForwardState:
             reason="shutdown_persist_cleanup_failed",
         )
 
-    async def register_task(self, key: Key, kind: str, task: asyncio.Task) -> None:
+    async def register_task(self, key: Key, kind: str, task: asyncio.Task, *, claim: PendingClaim | None = None) -> bool:
         """Register a background task and mark pending.
 
         If an older task exists for the same key:
         - if it's the *same kind*: we keep the older task running and ignore the new registration
           (caller should check pending_active before scheduling).
         - if it's different kind: cancel the older task (last write wins).
+        When a claim is supplied, registration is compare-and-set guarded so a
+        stale handler cannot overwrite a newer reverse claim.
         """
         k = (int(key[0]), (int(key[1]) if key[1] is not None else None))
+        normalized_kind = str(kind or "").strip() or "sub"
         now = self._now()
         ttl = self._ttl()
 
         payload: dict | None = None
         ttl_sec: int = int(max(30.0, float(self._max_age()) + 60.0))
+        stale_task: asyncio.Task | None = None
 
         async with self._lock:
-            old = self._tasks.get(k)
-            old_kind = self._task_kind.get(k)
-            if old and (not old.done()) and old_kind and (old_kind != kind):
+            if claim is not None:
+                current = self._pending.get(k)
+                if (
+                    claim.key != k
+                    or claim.kind != normalized_kind
+                    or current is None
+                    or str(current.kind) != normalized_kind
+                    or int(getattr(current, "generation", 0)) != int(claim.generation)
+                ):
+                    stale_task = task
+                    task = None  # type: ignore[assignment]
+                else:
+                    stale_task = None
+
+            if stale_task is not None:
+                pass
+            else:
+                generation = int(claim.generation) if claim is not None else self._next_generation_locked()
+                old = self._tasks.get(k)
+                old_kind = self._task_kind.get(k)
+                if old and (not old.done()) and old_kind and (old_kind != normalized_kind):
+                    try:
+                        old.cancel()
+                    except (RuntimeError, ValueError) as e:
+                        _warn_state_once(
+                            "⚠️ 非关键异常已忽略：取消旧任务失败（已忽略）。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
+                            key="forward_state:register_task_cancel_old_failed",
+                            site="forward_state.register_task.cancel_old_task",
+                            reason="register_task_cancel_old_failed",
+                            pending_key=str(k),
+                            原因=type(e).__name__,
+                        )
+                        pass
+
+                self._tasks[k] = task
+                self._task_kind[k] = normalized_kind
+                self._pending[k] = PendingItem(kind=normalized_kind, start_ts=now, exp_ts=(now + ttl), generation=generation)
+
+                # Persist pending markers (best-effort) - build payload under lock
                 try:
-                    old.cancel()
-                except (RuntimeError, ValueError) as e:
+                    payload, ttl_sec = self._build_persist_payload_locked()
+                except (ValueError, TypeError) as e:
                     _warn_state_once(
-                        "⚠️ 非关键异常已忽略：取消旧任务失败（已忽略）。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
-                        key="forward_state:register_task_cancel_old_failed",
-                        site="forward_state.register_task.cancel_old_task",
-                        reason="register_task_cancel_old_failed",
-                        pending_key=str(k),
+                        "⚠️ 非关键异常已忽略：构建持久化 payload 失败（已忽略）。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
+                        key="forward_state:register_task_persist_payload_build_failed",
+                        site="forward_state.register_task.build_persist_payload",
+                        reason="register_task_persist_payload_build_failed",
                         原因=type(e).__name__,
                     )
-                    pass
+                    payload = None
 
-            self._tasks[k] = task
-            self._task_kind[k] = str(kind or "").strip() or "sub"
-            self._pending[k] = PendingItem(kind=self._task_kind[k], start_ts=now, exp_ts=(now + ttl))
-
-            # Persist pending markers (best-effort) - build payload under lock
+        if stale_task is not None:
             try:
-                payload, ttl_sec = self._build_persist_payload_locked()
-            except (ValueError, TypeError) as e:
+                if not stale_task.done():
+                    stale_task.cancel()
+            except (RuntimeError, ValueError) as e:
                 _warn_state_once(
-                    "⚠️ 非关键异常已忽略：构建持久化 payload 失败（已忽略）。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
-                    key="forward_state:register_task_persist_payload_build_failed",
-                    site="forward_state.register_task.build_persist_payload",
-                    reason="register_task_persist_payload_build_failed",
+                    "⚠️ 非关键异常已忽略：取消过期任务失败（已忽略）。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
+                    key="forward_state:register_task_cancel_stale_failed",
+                    site="forward_state.register_task.cancel_stale_task",
+                    reason="register_task_cancel_stale_failed",
+                    pending_key=str(k),
                     原因=type(e).__name__,
                 )
-                payload = None
+            return False
 
         if payload is not None:
             await self._persist_pending_best_effort(payload, ttl_sec)
+        return True
 
     async def clear_pending(self, key: Key) -> None:
         payload: dict | None = None
@@ -386,8 +438,12 @@ class ForwardState:
         payload: dict | None = None
         ttl_sec: int = int(max(30.0, float(self._max_age()) + 60.0))
         async with self._lock:
-            self._pending[key] = PendingItem(kind=str(kind or "sub"), start_ts=now, exp_ts=(now + ttl))
-            self._task_kind[key] = str(kind or "sub")
+            k = (int(key[0]), (int(key[1]) if key[1] is not None else None))
+            normalized_kind = str(kind or "sub").strip() or "sub"
+            current = self._pending.get(k)
+            generation = int(current.generation) if current and str(current.kind) == normalized_kind else self._next_generation_locked()
+            self._pending[k] = PendingItem(kind=normalized_kind, start_ts=now, exp_ts=(now + ttl), generation=generation)
+            self._task_kind[k] = normalized_kind
             try:
                 payload, ttl_sec = self._build_persist_payload_locked()
             except (ValueError, TypeError) as e:
@@ -402,6 +458,57 @@ class ForwardState:
 
         if payload is not None:
             await self._persist_pending_best_effort(payload, ttl_sec)
+
+    async def claim_pending(self, key: Key, kind: str) -> PendingClaim | bool:
+        """Atomically claim a pending slot for ``key`` and ``kind``.
+
+        Returns a truthy ``PendingClaim`` when the caller owns a new claim and
+        may schedule a background task. Returns ``False`` when an active
+        same-kind pending item already exists; in that case the TTL is
+        refreshed and callers should merge the request without scheduling a
+        duplicate task.
+        """
+        k = (int(key[0]), (int(key[1]) if key[1] is not None else None))
+        normalized_kind = str(kind or "sub").strip() or "sub"
+        now = self._now()
+        ttl = self._ttl()
+        max_age = self._max_age()
+        payload: dict | None = None
+        ttl_sec: int = int(max(30.0, float(max_age) + 60.0))
+        claimed: PendingClaim | bool = True
+
+        async with self._lock:
+            current = self._pending.get(k)
+            if current and str(current.kind) == normalized_kind and (now - float(current.start_ts)) <= max_age and float(current.exp_ts) > now:
+                self._pending[k] = PendingItem(
+                    kind=normalized_kind,
+                    start_ts=current.start_ts,
+                    exp_ts=(now + ttl),
+                    generation=int(current.generation),
+                )
+                self._task_kind[k] = normalized_kind
+                claimed = False
+            else:
+                generation = self._next_generation_locked()
+                self._pending[k] = PendingItem(kind=normalized_kind, start_ts=now, exp_ts=(now + ttl), generation=generation)
+                self._task_kind[k] = normalized_kind
+                claimed = PendingClaim(key=k, kind=normalized_kind, generation=generation)
+
+            try:
+                payload, ttl_sec = self._build_persist_payload_locked()
+            except (ValueError, TypeError) as e:
+                _warn_state_once(
+                    "⚠️ 非关键异常已忽略：构建持久化 payload 失败（已忽略）。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
+                    key="forward_state:claim_pending_persist_payload_build_failed",
+                    site="forward_state.claim_pending.build_persist_payload",
+                    reason="claim_pending_persist_payload_build_failed",
+                    原因=type(e).__name__,
+                )
+                payload = None
+
+        if payload is not None:
+            await self._persist_pending_best_effort(payload, ttl_sec)
+        return claimed
 
     async def cancel_task(self, key: Key) -> None:
         payload: dict | None = None

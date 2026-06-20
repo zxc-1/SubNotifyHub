@@ -23,6 +23,7 @@ _EVIDENCE_CACHE: dict[tuple[str, str], tuple[float, dict[str, Any]]] = {}
 @dataclass
 class _EvidenceLockState:
     locks: dict[str, asyncio.Lock]
+    lock_loops: dict[str, asyncio.AbstractEventLoop]
     last_used: dict[str, float]
     guard: asyncio.Lock
 
@@ -30,8 +31,13 @@ class _EvidenceLockState:
 def _lock_state() -> _EvidenceLockState:
     return loop_local(
         "share_resolver:snapshot_support:evidence_locks",
-        lambda: _EvidenceLockState(locks={}, last_used={}, guard=asyncio.Lock()),
+        lambda: _EvidenceLockState(locks={}, lock_loops={}, last_used={}, guard=asyncio.Lock()),
     )
+
+
+def _bound_to_other_loop(lock: asyncio.Lock, current_loop: asyncio.AbstractEventLoop) -> bool:
+    bound_loop = getattr(lock, "_loop", None)
+    return bound_loop is not None and bound_loop is not current_loop
 
 
 def _looks_temp_unavailable(reason: str) -> bool:
@@ -106,6 +112,11 @@ async def _get_lock(share_code: str) -> asyncio.Lock:
     if not sc:
         return asyncio.Lock()
     state = _lock_state()
+    current_loop = asyncio.get_running_loop()
+    if not hasattr(state, "lock_loops"):
+        state.lock_loops = {}
+    if _bound_to_other_loop(state.guard, current_loop):
+        state.guard = asyncio.Lock()
     async with state.guard:
         if len(state.locks) > 2048:
             now = time.monotonic()
@@ -113,12 +124,15 @@ async def _get_lock(share_code: str) -> asyncio.Lock:
             stale_keys = [k for k, t in state.last_used.items() if t < stale_before]
             for k in stale_keys:
                 state.locks.pop(k, None)
+                state.lock_loops.pop(k, None)
                 state.last_used.pop(k, None)
 
         lk = state.locks.get(sc)
-        if lk is None:
+        lock_loop = state.lock_loops.get(sc)
+        if lk is None or (lock_loop is not None and lock_loop is not current_loop) or _bound_to_other_loop(lk, current_loop):
             lk = asyncio.Lock()
             state.locks[sc] = lk
+            state.lock_loops[sc] = current_loop
         state.last_used[sc] = time.monotonic()
         return lk
 

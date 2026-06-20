@@ -25,6 +25,29 @@ from .base import _error_response, _json_object_or_error, _success_response, get
 router = APIRouter(tags=["whitelist"])
 
 
+def _normalize_path(value: Any) -> str | None:
+    if value is None:
+        return ""
+    if not isinstance(value, str):
+        return None
+    return value.strip()
+
+
+def _is_root_directory_path(path: str) -> bool:
+    return path.rstrip("/") == ""
+
+
+def _is_safe_absolute_path(path: str) -> bool:
+    return path.startswith("/") and ".." not in path.split("/")
+
+
+def _whitelist_persist_failed_response() -> JSONResponse:
+    return JSONResponse(
+        status_code=500,
+        content=_error_response("dedup.whitelist.persist_failed", "白名单保存失败，请检查白名单存储状态"),
+    )
+
+
 @router.get("/whitelist", response_class=JSONResponse, response_model=GetWhitelistResponse)
 async def get_whitelist(
     request: Request,
@@ -38,7 +61,10 @@ async def get_whitelist(
     from services.dedup import get_whitelist_manager
 
     manager = get_whitelist_manager()
-    data = await manager.list_all()
+    try:
+        data = await manager.list_all()
+    except Exception:
+        return _whitelist_persist_failed_response()
     all_items = list(getattr(data, "items", []) or [])
     total = len(all_items)
 
@@ -84,16 +110,25 @@ async def add_file_to_whitelist(
     # file_id is kept for backward compatibility; the current whitelist model
     # only stores path-level protection.
     file_id = body.get("file_id")
-    path = body.get("path")
+    path = _normalize_path(body.get("path"))
     reason = body.get("reason", "")
 
+    if path is None:
+        return JSONResponse(status_code=400, content=_error_response("dedup.whitelist.invalid_path", "path 必须是字符串"))
     if not path:
         return JSONResponse(status_code=400, content=_error_response("dedup.whitelist.missing_params", "缺少 path 参数"))
+    if _is_root_directory_path(path) or path.endswith("/"):
+        return JSONResponse(status_code=400, content=_error_response("dedup.whitelist.invalid_path", "文件白名单不能指向根目录或目录路径"))
+    if not _is_safe_absolute_path(path):
+        return JSONResponse(status_code=400, content=_error_response("dedup.whitelist.invalid_path", "文件白名单必须是安全的绝对路径"))
 
     from services.dedup import get_whitelist_manager
 
     manager = get_whitelist_manager()
-    item = await manager.add_file(str(file_id or ""), path, reason)
+    try:
+        item = await manager.add_file(str(file_id or ""), path, reason)
+    except Exception:
+        return _whitelist_persist_failed_response()
 
     return _success_response(
         {
@@ -115,16 +150,23 @@ async def add_directory_to_whitelist(
     log_fetch(logger, "添加目录到白名单")
 
     body = await _json_object_or_error(request)
-    path = body.get("path")
+    path = _normalize_path(body.get("path"))
     reason = body.get("reason", "")
 
+    if path is None:
+        return JSONResponse(status_code=400, content=_error_response("dedup.whitelist.invalid_path", "path 必须是字符串"))
     if not path:
         return JSONResponse(status_code=400, content=_error_response("dedup.whitelist.missing_params", "缺少 path 参数"))
+    if _is_root_directory_path(path) or not _is_safe_absolute_path(path):
+        return JSONResponse(status_code=400, content=_error_response("dedup.whitelist.invalid_path", "目录白名单必须是安全的绝对路径"))
 
     from services.dedup import get_whitelist_manager
 
     manager = get_whitelist_manager()
-    item = await manager.add_directory(path, reason)
+    try:
+        item = await manager.add_directory(path, reason)
+    except Exception:
+        return _whitelist_persist_failed_response()
 
     return _success_response(
         {
@@ -149,10 +191,19 @@ async def remove_from_whitelist(
     from services.dedup import get_whitelist_manager
 
     manager = get_whitelist_manager()
-    success = await manager.remove(item_id)
+    try:
+        success = await manager.remove(item_id)
+    except Exception:
+        return _whitelist_persist_failed_response()
 
     if not success:
-        return JSONResponse(status_code=404, content=_error_response("dedup.whitelist.not_found", f"白名单项 {item_id} 不存在"))
+        return _success_response(
+            {
+                "item_id": item_id,
+                "removed": False,
+                "message": "白名单项不存在，无需移除",
+            }
+        )
 
     return _success_response(
         {

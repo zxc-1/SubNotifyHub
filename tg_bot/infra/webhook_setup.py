@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from core.bool_flags import parse_bool_flag
 from core.logging import get_biz_logger
 from ports.settings_provider import get_settings
 from settings.retries import RetryCategory, get_retry_config
@@ -8,9 +9,6 @@ from settings.timeouts import TimeoutCategory, get_timeout
 from .telegram_api import tg_call_json
 
 biz = get_biz_logger(__name__)
-
-# Get default retry config for Telegram API
-_TG_RETRY = get_retry_config(RetryCategory.TG_API)
 
 # 日志消息常量
 _LOG_WEBHOOK_DISABLED = "ℹ️ Telegram Webhook 设置已跳过：入站功能已禁用（TG_BOT_INBOUND_ENABLED=false），如需接收消息请启用"
@@ -24,6 +22,10 @@ _LOG_WEBHOOK_NO_RESPONSE = "❌ Telegram Webhook 设置失败：API 无响应，
 _LOG_WEBHOOK_SUCCESS = "✅ Telegram Webhook 设置成功，Telegram 服务器将把消息推送到此地址"
 
 _LOG_WEBHOOK_FAILED = "❌ Telegram Webhook 设置失败：{desc}。请检查 Webhook 地址是否可从公网访问、SSL 证书是否有效"
+
+_LOG_WEBHOOK_DELETE_SUCCESS = "✅ Telegram Webhook 已清理，Telegram 将不再向本地 Webhook 入口推送更新"
+
+_LOG_WEBHOOK_DELETE_FAILED = "⚠️ Telegram Webhook 清理失败：{desc}。建议检查 Telegram API 连通性后重新保存配置"
 
 
 def _build_webhook_url() -> str:
@@ -49,6 +51,47 @@ def _build_webhook_url() -> str:
 
     base = base.rstrip("/")
     return f"{base}/tg/webhook/{secret}"
+
+
+async def delete_webhook() -> None:
+    """Best-effort unregister Telegram webhook when webhook delivery is disabled."""
+    try:
+        s = get_settings()
+    except (AttributeError, RuntimeError) as e:
+        biz.detail(
+            "ℹ️ 获取配置失败：无法读取系统设置。可能原因：配置模块未初始化或环境变量缺失。影响：Webhook 清理将被跳过",
+            exc=e,
+        )
+        return
+
+    payload: dict = {}
+    if parse_bool_flag(getattr(s, "TG_BOT_WEBHOOK_DROP_PENDING_UPDATES", False), default=False):
+        payload["drop_pending_updates"] = True
+
+    retry_config = get_retry_config(RetryCategory.TG_API)
+    resp = await tg_call_json(
+        "deleteWebhook",
+        json_payload=payload,
+        timeout=get_timeout(TimeoutCategory.TG_API),
+        max_attempts=retry_config.max_retries,
+        backoff=retry_config.backoff,
+        log_ctx="tg:deleteWebhook",
+    )
+
+    if isinstance(resp, dict) and resp.get("ok") is True:
+        biz.ok(_LOG_WEBHOOK_DELETE_SUCCESS, stage="tg_webhook")
+        return
+
+    desc = ""
+    try:
+        if isinstance(resp, dict):
+            desc = str(resp.get("description") or resp.get("error_description") or "").strip()
+    except (AttributeError, TypeError) as e:
+        biz.detail(
+            "ℹ️ 解析 Webhook 清理错误描述失败：无法从 Telegram 响应中提取错误信息。影响：错误日志可能不包含详细原因",
+            exc=e,
+        )
+    biz.warn(_LOG_WEBHOOK_DELETE_FAILED.format(desc=desc[:200] if desc else "未知错误"), stage="tg_webhook")
 
 
 async def ensure_webhook() -> None:
@@ -78,7 +121,7 @@ async def ensure_webhook() -> None:
     if mode != "webhook":
         return
 
-    if not bool(getattr(s, "TG_BOT_INBOUND_ENABLED", False)):
+    if not parse_bool_flag(getattr(s, "TG_BOT_INBOUND_ENABLED", False), default=False):
         biz.detail(_LOG_WEBHOOK_DISABLED, stage="tg_webhook")
         return
 
@@ -88,15 +131,16 @@ async def ensure_webhook() -> None:
         return
 
     payload: dict = {"url": url}
-    if bool(getattr(s, "TG_BOT_WEBHOOK_DROP_PENDING_UPDATES", False)):
+    if parse_bool_flag(getattr(s, "TG_BOT_WEBHOOK_DROP_PENDING_UPDATES", False), default=False):
         payload["drop_pending_updates"] = True
 
+    retry_config = get_retry_config(RetryCategory.TG_API)
     resp = await tg_call_json(
         "setWebhook",
         json_payload=payload,
-        timeout=get_timeout(TimeoutCategory.MH_API),  # 15.0 seconds for webhook setup
-        max_attempts=_TG_RETRY.max_retries,
-        backoff=_TG_RETRY.backoff,
+        timeout=get_timeout(TimeoutCategory.TG_API),
+        max_attempts=retry_config.max_retries,
+        backoff=retry_config.backoff,
         log_ctx="tg:setWebhook",
     )
 

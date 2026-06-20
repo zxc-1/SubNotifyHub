@@ -32,8 +32,8 @@ class Pan115NormalRapidStrategy:
     async def rapid_upload(self, request: RapidUploadRequest, range_reader: RangeReader | None) -> RapidUploadResult:
         form = self.build_init_form(request)
         payload = await self._post(form)
-        if payload.get("reuse") is True or payload.get("status") == 2:
-            return RapidUploadResult(True, self._optional_str(payload.get("file_id")), self._status(payload, 2), True)
+        if payload.get("reuse") is True or self._status(payload, 0) == 2:
+            return self._success_result(payload, status_default=2)
         classified = self._classify_failure(payload)
         if classified.error_code != "TARGET_RAPID_MISS":
             return classified
@@ -54,7 +54,7 @@ class Pan115NormalRapidStrategy:
             second = await self._post(form)
             success = second.get("reuse") is True or self._status(second, 0) == 2
             if success:
-                return RapidUploadResult(True, self._optional_str(second.get("file_id")), self._status(second, 0), True)
+                return self._success_result(second, status_default=0)
             return self._classify_failure(second)
         return classified
 
@@ -79,10 +79,29 @@ class Pan115NormalRapidStrategy:
             return RapidUploadResult(False, None, http_status or status_code or error_number, False, "TARGET_RATE_LIMITED", self._message(payload))
         return RapidUploadResult(False, None, status_code, False, "TARGET_RAPID_MISS", "target rapid miss")
 
+    def _success_result(self, payload: dict[str, object], *, status_default: int) -> RapidUploadResult:
+        status_code = self._status(payload, status_default)
+        target_file_id = self._optional_str(payload.get("file_id"))
+        if target_file_id is None:
+            return RapidUploadResult(
+                False,
+                None,
+                status_code,
+                True,
+                "TARGET_RAPID_MISSING_TARGET_FILE_ID",
+                "target rapid response missing target file id",
+            )
+        return RapidUploadResult(True, target_file_id, status_code, True)
+
     def _status(self, payload: dict[str, object], default: int) -> int:
         value = payload.get("status")
+        if isinstance(value, bool):
+            return default
         if isinstance(value, int | str):
-            return int(value)
+            try:
+                return int(value)
+            except ValueError:
+                return default
         return default
 
     def _int_value(self, value: object) -> int:
@@ -98,7 +117,9 @@ class Pan115NormalRapidStrategy:
         return redact_sensitive_text(raw, extra_secrets=(self._cookie,))
 
     def _optional_str(self, value: object) -> str | None:
-        text = str(value or "")
+        if isinstance(value, bool):
+            return None
+        text = str(value or "").strip()
         return text or None
 
 
@@ -119,7 +140,7 @@ class Pan115NormalUploadStrategy:
                 "source_identity": request.source_identity,
             },
         )
-        upload_id = str(payload.get("upload_id") or payload.get("id") or "")
+        upload_id = self._optional_str(payload.get("upload_id")) or self._optional_str(payload.get("id"))
         if not upload_id:
             raise self._error(payload, "UPLOAD_FALLBACK_FAILED")
         return UploadSession(upload_id=upload_id, target_file_id=self._optional_str(payload.get("file_id")))
@@ -137,7 +158,17 @@ class Pan115NormalUploadStrategy:
         payload = await self._post("/complete", data={"upload_id": session.upload_id})
         if _payload_failed(payload):
             raise self._error(payload, "UPLOAD_FALLBACK_FAILED")
-        return RapidUploadResult(True, self._optional_str(payload.get("file_id") or payload.get("target_file_id")), 1, False)
+        target_file_id = self._optional_str(payload.get("file_id")) or self._optional_str(payload.get("target_file_id"))
+        if target_file_id is None:
+            return RapidUploadResult(
+                False,
+                None,
+                1,
+                False,
+                "UPLOAD_FALLBACK_MISSING_TARGET_FILE_ID",
+                "target upload response missing target file id",
+            )
+        return RapidUploadResult(True, target_file_id, 1, False)
 
     async def abort_upload(self, session: UploadSession) -> None:
         try:
@@ -158,7 +189,9 @@ class Pan115NormalUploadStrategy:
         return NetdiskRapidError(code, redact_sensitive_text(_payload_message(payload), extra_secrets=(self._cookie,)))
 
     def _optional_str(self, value: object) -> str | None:
-        text = str(value or "")
+        if isinstance(value, bool):
+            return None
+        text = str(value or "").strip()
         return text or None
 
 
@@ -166,6 +199,8 @@ def _payload_failed(payload: dict[str, object]) -> bool:
     if payload.get("state") is False or payload.get("ok") is False:
         return True
     http_status = payload.get("_http_status")
+    if isinstance(http_status, bool):
+        return True
     if isinstance(http_status, int | str):
         return int(http_status) >= 400
     return False

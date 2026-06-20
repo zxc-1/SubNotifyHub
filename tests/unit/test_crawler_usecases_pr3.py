@@ -82,6 +82,12 @@ def test_parse_items_query_normalizes_values() -> None:
     assert query["sort"] == "oldest"
 
 
+def test_parse_items_query_accepts_returned_queued_status() -> None:
+    query = parse_items_query(status=" Queued ")
+
+    assert query["status"] == "queued"
+
+
 def test_map_item_row_builds_cover_and_status() -> None:
     assert callable(map_item_row)
 
@@ -201,6 +207,57 @@ def _bind_service_pool(service: Any, pool: Any) -> None:
 
 
 @pytest.mark.asyncio
+async def test_plan_service_list_plans_uses_runtime_config_when_overrides_empty(monkeypatch: pytest.MonkeyPatch) -> None:
+    import crawler.config as crawler_config
+    import crawler.plans.store as plan_store
+
+    calls: dict[str, Any] = {}
+
+    async def _ensure_default_plan(_pool: Any, *, name: str, defaults: dict[str, Any]) -> None:
+        calls["name"] = name
+        calls["defaults"] = defaults
+
+    async def _list_plans(_pool: Any) -> list[dict[str, Any]]:
+        return [{"id": "plan-1", "name": "默认计划", "sources": calls["defaults"]["sources"]}]
+
+    monkeypatch.setattr(plan_store, "ensure_default_plan", _ensure_default_plan)
+    monkeypatch.setattr(plan_store, "list_plans", _list_plans)
+    monkeypatch.setattr(
+        crawler_config,
+        "load_crawler_config",
+        lambda: SimpleNamespace(
+            sources=("t66y", "x1080x"),
+            sehuatang_sections=("SHT-A",),
+            t66y_sections=("T66Y-A", "T66Y-B"),
+            x1080x_sections=("X1080-A",),
+            sehuatang_discover_mode="by_date",
+            sehuatang_page_limit=11,
+            planner_enabled=True,
+            planner_cron="*/20 * * * *",
+        ),
+    )
+
+    request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace()))
+    service = _build_plan_service(request=request, read_overrides=lambda: {})
+    _bind_service_pool(service, object())
+
+    resp = await service.list_plans()
+
+    assert resp["ok"] is True
+    assert resp["data"]["plans"] == [{"id": "plan-1", "name": "默认计划", "sources": ["t66y", "x1080x"]}]
+    assert calls["name"] == "默认计划"
+    assert calls["defaults"]["sources"] == ["t66y", "x1080x"]
+    assert calls["defaults"]["sections"] == {
+        "t66y": ["T66Y-A", "T66Y-B"],
+        "x1080x": ["X1080-A"],
+    }
+    assert calls["defaults"]["discover_mode"] == "by_date"
+    assert calls["defaults"]["page_limit"] == 11
+    assert calls["defaults"]["cron_enabled"] is True
+    assert calls["defaults"]["cron_expr"] == "*/20 * * * *"
+
+
+@pytest.mark.asyncio
 async def test_plan_service_list_plans_ensures_default_plan_with_default_source(monkeypatch: pytest.MonkeyPatch) -> None:
     import crawler.plans.store as plan_store
 
@@ -279,6 +336,34 @@ async def test_plan_service_create_plan_normalizes_sources_and_falls_back(
     assert calls["payload"]["name"] == "计划 A"
     assert calls["payload"]["sources"] == expected_sources
     assert resp["data"]["plan"]["sources"] == expected_sources
+
+
+@pytest.mark.asyncio
+async def test_plan_service_create_plan_parses_string_false_flags_as_false(monkeypatch: pytest.MonkeyPatch) -> None:
+    import crawler.plans.store as plan_store
+
+    calls: dict[str, Any] = {}
+
+    async def _create_plan(_pool: Any, **kwargs: Any) -> str:
+        calls["payload"] = kwargs
+        return "plan-1"
+
+    async def _get_plan(_pool: Any, plan_id: str) -> dict[str, Any]:
+        return {"id": plan_id, "enabled": calls["payload"]["enabled"], "cron_enabled": calls["payload"]["cron_enabled"]}
+
+    monkeypatch.setattr(plan_store, "create_plan", _create_plan)
+    monkeypatch.setattr(plan_store, "get_plan", _get_plan)
+
+    request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace()))
+    service = _build_plan_service(request=request)
+    _bind_service_pool(service, object())
+
+    resp = await service.create_plan(body={"name": "计划 A", "enabled": "false", "cron_enabled": "false"})
+
+    assert resp["ok"] is True
+    assert calls["payload"]["enabled"] is False
+    assert calls["payload"]["cron_enabled"] is False
+    assert resp["data"]["plan"] == {"id": "plan-1", "enabled": False, "cron_enabled": False}
 
 
 @pytest.mark.asyncio
@@ -625,6 +710,153 @@ async def test_query_service_item_detail_keeps_ok_when_delivery_tasks_query_fail
     assert resp["error"] is None
     assert resp["data"]["delivery_tasks"] == []
     assert resp["data"]["status"] == "undelivered"
+
+
+@pytest.mark.asyncio
+async def test_query_service_item_detail_marks_running_task_as_queued() -> None:
+    item_row = {
+        "id": "101",
+        "item_id": "101",
+        "title": "demo",
+        "preview_images": "",
+    }
+    task_row = {
+        "id": 1,
+        "article_id": 101,
+        "status": "running",
+        "subscription_id": 7,
+    }
+
+    class _Pool:
+        async def fetchone_optional(self, *_args: Any) -> dict[str, Any]:
+            return item_row
+
+        async def fetchall(self, *_args: Any) -> list[dict[str, Any]]:
+            return [task_row]
+
+    request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace()))
+
+    async def _delivery_tasks_table_exists(_pool: Any) -> bool:
+        return True
+
+    service = _build_query_service(
+        request=request,
+        delivery_tasks_table_exists=_delivery_tasks_table_exists,
+    )
+
+    async def _get_pool(_request: Any) -> _Pool:
+        return _Pool()
+
+    object.__setattr__(service.context, "get_pool", _get_pool)
+
+    resp = await service.item_detail(item_id="101")
+
+    assert resp["ok"] is True
+    assert resp["data"]["status"] == "queued"
+    assert resp["data"]["delivery_tasks"] == [task_row]
+
+
+@pytest.mark.asyncio
+async def test_query_service_item_detail_latest_running_overrides_historical_success() -> None:
+    item_row = {
+        "id": "101",
+        "item_id": "101",
+        "title": "demo",
+        "preview_images": "",
+    }
+    latest_running = {
+        "id": 2,
+        "article_id": 101,
+        "status": "running",
+        "subscription_id": 7,
+    }
+    older_success = {
+        "id": 1,
+        "article_id": 101,
+        "status": "success",
+        "subscription_id": 7,
+    }
+
+    class _Pool:
+        async def fetchone_optional(self, *_args: Any) -> dict[str, Any]:
+            return item_row
+
+        async def fetchall(self, *_args: Any) -> list[dict[str, Any]]:
+            return [latest_running, older_success]
+
+    request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace()))
+
+    async def _delivery_tasks_table_exists(_pool: Any) -> bool:
+        return True
+
+    service = _build_query_service(
+        request=request,
+        delivery_tasks_table_exists=_delivery_tasks_table_exists,
+    )
+
+    async def _get_pool(_request: Any) -> _Pool:
+        return _Pool()
+
+    object.__setattr__(service.context, "get_pool", _get_pool)
+
+    resp = await service.item_detail(item_id="101")
+
+    assert resp["ok"] is True
+    assert resp["data"]["status"] == "queued"
+    assert resp["data"]["queued"] is True
+    assert resp["data"]["delivered"] is False
+    assert resp["data"]["failed"] is False
+
+
+@pytest.mark.asyncio
+async def test_query_service_item_detail_uses_latest_task_for_effective_status() -> None:
+    item_row = {
+        "id": "101",
+        "item_id": "101",
+        "title": "demo",
+        "preview_images": "",
+    }
+    latest_failed = {
+        "id": 2,
+        "article_id": 101,
+        "status": "failed",
+        "subscription_id": 7,
+    }
+    older_running = {
+        "id": 1,
+        "article_id": 101,
+        "status": "running",
+        "subscription_id": 7,
+    }
+
+    class _Pool:
+        async def fetchone_optional(self, *_args: Any) -> dict[str, Any]:
+            return item_row
+
+        async def fetchall(self, *_args: Any) -> list[dict[str, Any]]:
+            return [latest_failed, older_running]
+
+    request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace()))
+
+    async def _delivery_tasks_table_exists(_pool: Any) -> bool:
+        return True
+
+    service = _build_query_service(
+        request=request,
+        delivery_tasks_table_exists=_delivery_tasks_table_exists,
+    )
+
+    async def _get_pool(_request: Any) -> _Pool:
+        return _Pool()
+
+    object.__setattr__(service.context, "get_pool", _get_pool)
+
+    resp = await service.item_detail(item_id="101")
+
+    assert resp["ok"] is True
+    assert resp["data"]["status"] == "failed"
+    assert resp["data"]["queued"] is False
+    assert resp["data"]["failed"] is True
 
 
 def test_query_service_no_longer_exposes_legacy_tasks_or_logs_methods() -> None:

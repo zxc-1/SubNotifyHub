@@ -18,7 +18,10 @@ biz = get_biz_logger("core.db.pool_manager")
 
 # 全局池字典
 _sync_pools: dict[str, SyncConnectionPool] = {}
+_sync_pool_configs: dict[str, PoolConfig] = {}
 _async_pools: dict[str, Any] = {}
+_async_pool_configs: dict[str, PoolConfig] = {}
+_retired_async_pools: list[tuple[str, Any]] = []
 _lock = threading.Lock()
 
 
@@ -34,9 +37,23 @@ def get_sync_pool(db_path: str, config: Optional[PoolConfig] = None) -> SyncConn
         同步连接池实例
     """
     with _lock:
+        cfg = config or PoolConfig.from_env()
+        existing = _sync_pools.get(db_path)
+        if existing is not None and _sync_pool_configs.get(db_path) != cfg:
+            try:
+                existing.close(timeout=5.0)
+            except Exception as e:
+                biz.fail(
+                    f"关闭旧同步连接池失败：{db_path}，原因：{e}。建议：请查看错误堆栈与日志字段中的关键参数，修复后重试或回滚变更。",
+                    db_path=db_path,
+                    exc=e,
+                )
+            _sync_pools.pop(db_path, None)
+            _sync_pool_configs.pop(db_path, None)
+
         if db_path not in _sync_pools:
-            cfg = config or PoolConfig.from_env()
             _sync_pools[db_path] = SyncConnectionPool(db_path, cfg)
+            _sync_pool_configs[db_path] = cfg
             biz.ok(
                 f"同步连接池已创建：数据库 {db_path}，最小连接数 {cfg.min_size}，最大连接数 {cfg.max_size}",
                 db_path=db_path,
@@ -61,8 +78,14 @@ def get_async_pool(
         异步连接池实例
     """
     with _lock:
+        cfg = config or PoolConfig.from_env()
+        existing = _async_pools.get(db_path)
+        if existing is not None and _async_pool_configs.get(db_path) != cfg:
+            _retired_async_pools.append((db_path, existing))
+            _async_pools.pop(db_path, None)
+            _async_pool_configs.pop(db_path, None)
+
         if db_path not in _async_pools:
-            cfg = config or PoolConfig.from_env()
             try:
                 from core.db.async_pool import AsyncConnectionPool
             except Exception as e:
@@ -72,6 +95,7 @@ def get_async_pool(
                     context={"db_path": db_path},
                 ) from e
             _async_pools[db_path] = AsyncConnectionPool(db_path, cfg)
+            _async_pool_configs[db_path] = cfg
             biz.ok(
                 f"异步连接池已创建：数据库 {db_path}，最小连接数 {cfg.min_size}，最大连接数 {cfg.max_size}",
                 db_path=db_path,
@@ -98,6 +122,7 @@ def close_all_pools(timeout: float = 5.0) -> None:
                     f"关闭同步连接池失败：{db_path}，原因：{e}。建议：请查看错误堆栈与日志字段中的关键参数，修复后重试或回滚变更。", db_path=db_path, exc=e
                 )
         _sync_pools.clear()
+        _sync_pool_configs.clear()
 
 
 async def close_all_async_pools(timeout: float = 5.0) -> None:
@@ -107,16 +132,18 @@ async def close_all_async_pools(timeout: float = 5.0) -> None:
     Args:
         timeout: 每个池的关闭超时时间（秒）
     """
-    pools_to_close = list(_async_pools.items())
+    with _lock:
+        pools_to_close = [*_async_pools.items(), *_retired_async_pools]
+        _async_pools.clear()
+        _async_pool_configs.clear()
+        _retired_async_pools.clear()
+
     for db_path, pool in pools_to_close:
         try:
             await pool.close(timeout=timeout)
             biz.ok(f"异步连接池已关闭：{db_path}，所有连接已释放", db_path=db_path)
         except Exception as e:
             biz.fail(f"关闭异步连接池失败：{db_path}，原因：{e}。建议：请查看错误堆栈与日志字段中的关键参数，修复后重试或回滚变更。", db_path=db_path, exc=e)
-
-    with _lock:
-        _async_pools.clear()
 
 
 def get_all_pool_stats() -> dict[str, Any]:
@@ -171,6 +198,7 @@ def remove_sync_pool(db_path: str, close: bool = True, timeout: float = 5.0) -> 
         if db_path not in _sync_pools:
             return False
         pool = _sync_pools.pop(db_path)
+        _sync_pool_configs.pop(db_path, None)
         if close:
             try:
                 pool.close(timeout=timeout)
@@ -194,13 +222,31 @@ async def remove_async_pool(db_path: str, close: bool = True, timeout: float = 5
         是否成功移除
     """
     with _lock:
-        if db_path not in _async_pools:
+        pools_to_close = []
+        active_pool = _async_pools.pop(db_path, None)
+        if active_pool is not None:
+            pools_to_close.append(active_pool)
+            _async_pool_configs.pop(db_path, None)
+
+        retired_to_keep = []
+        for retired_db_path, retired_pool in _retired_async_pools:
+            if retired_db_path == db_path:
+                pools_to_close.append(retired_pool)
+            else:
+                retired_to_keep.append((retired_db_path, retired_pool))
+        _retired_async_pools[:] = retired_to_keep
+
+        if not pools_to_close:
             return False
-        pool = _async_pools.pop(db_path)
 
     if close:
-        try:
-            await pool.close(timeout=timeout)
-        except Exception as e:
-            biz.fail(f"关闭异步连接池失败：{db_path}，原因：{e}。建议：请查看错误堆栈与日志字段中的关键参数，修复后重试或回滚变更。", db_path=db_path, exc=e)
+        for pool in pools_to_close:
+            try:
+                await pool.close(timeout=timeout)
+            except Exception as e:
+                biz.fail(
+                    f"关闭异步连接池失败：{db_path}，原因：{e}。建议：请查看错误堆栈与日志字段中的关键参数，修复后重试或回滚变更。",
+                    db_path=db_path,
+                    exc=e,
+                )
     return True

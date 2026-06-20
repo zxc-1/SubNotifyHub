@@ -79,3 +79,88 @@ async def test_async_request_with_retry_default_config_is_resolved_at_call_time(
     assert result is first
     assert client.calls == 1
     assert first.closed is False
+
+
+@pytest.mark.asyncio
+async def test_async_request_with_retry_json_reads_default_retry_config_at_call_time(monkeypatch) -> None:
+    from types import SimpleNamespace
+
+    from core.http import retry as retry_module
+
+    response = _FakeResponse(status_code=500, text="retry")
+    client = _FakeClient(response)
+
+    monkeypatch.setattr(
+        retry_module,
+        "get_retry_config",
+        lambda _category: SimpleNamespace(max_retries=2, backoff=(0.0, 0.0)),
+    )
+
+    async def fake_sleep(_delay: float) -> None:
+        return None
+
+    monkeypatch.setattr(retry_module.asyncio, "sleep", fake_sleep)
+
+    await retry_module.async_request_with_retry_json(client, "GET", "https://example.invalid/retry")
+
+    assert client.calls == 2
+
+
+@pytest.mark.asyncio
+async def test_async_request_with_retry_caps_delay_by_backoff_max(monkeypatch) -> None:
+    from types import SimpleNamespace
+
+    from core.http import retry as retry_module
+
+    response = _FakeResponse(status_code=500, text="retry")
+    client = _FakeClient(response)
+    delays: list[float] = []
+
+    monkeypatch.setattr(
+        retry_module,
+        "get_retry_config",
+        lambda _category: SimpleNamespace(max_retries=4, backoff=(0.0, 10.0), backoff_max=12.0),
+    )
+
+    async def fake_sleep(delay: float) -> None:
+        delays.append(delay)
+
+    monkeypatch.setattr(retry_module.asyncio, "sleep", fake_sleep)
+
+    await retry_module.async_request_with_retry(client, "GET", "https://example.invalid/retry")
+
+    assert client.calls == 4
+    assert delays == [10.0, 12.0]
+
+
+@pytest.mark.asyncio
+async def test_async_request_with_retry_caps_delay_when_backoff_and_attempts_are_explicit(monkeypatch) -> None:
+    from types import SimpleNamespace
+
+    from core.http import retry as retry_module
+
+    response = _FakeResponse(status_code=500, text="retry")
+    client = _FakeClient(response)
+    delays: list[float] = []
+
+    monkeypatch.setattr(
+        retry_module,
+        "get_retry_config",
+        lambda _category: SimpleNamespace(max_retries=9, backoff=(0.0, 99.0), backoff_max=12.0),
+    )
+
+    async def fake_sleep(delay: float) -> None:
+        delays.append(delay)
+
+    monkeypatch.setattr(retry_module.asyncio, "sleep", fake_sleep)
+
+    await retry_module.async_request_with_retry(
+        client,
+        "GET",
+        "https://example.invalid/retry",
+        max_attempts=4,
+        backoff=(0.0, 10.0),
+    )
+
+    assert client.calls == 4
+    assert delays == [10.0, 12.0]

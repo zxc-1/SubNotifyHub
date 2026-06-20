@@ -7,6 +7,7 @@ from typing import Any, Dict
 from fastapi import Depends, Request, status
 from fastapi.responses import HTMLResponse, RedirectResponse
 
+from core.admin_auth import ADMIN_SESSION_VERSION_SESSION_KEY
 from services.pages.usecases import PagesUsecase
 
 from . import routes_base as _routes_base
@@ -28,10 +29,18 @@ def _redirect_login() -> RedirectResponse:
     return RedirectResponse(url="/admin/login", status_code=status.HTTP_302_FOUND)
 
 
+def _has_current_admin_session(request: Request) -> bool:
+    try:
+        get_admin_user(request)
+    except _routes_base.HTTPException:
+        return False
+    return True
+
+
 def _home_handler(label: str):
     async def _h(request: Request):
         log_fetch(logger, f"📄 打开页面：{label}（SPA）")
-        if not request.session.get("admin_logged_in"):
+        if not _has_current_admin_session(request):
             return _redirect_login()
         return render_spa_html(request)
 
@@ -49,7 +58,7 @@ def _authed_handler(label: str):
 def _password_handler(label: str):
     async def _h(request: Request):
         log_fetch(logger, f"📄 打开页面：{label}（SPA）")
-        if not request.session.get("admin_logged_in"):
+        if not _has_current_admin_session(request):
             return _redirect_login()
         return render_spa_html(request)
 
@@ -58,7 +67,7 @@ def _password_handler(label: str):
 
 async def _login_page(request: Request):
     log_fetch(logger, "📄 打开页面：管理员登录页（SPA）")
-    if request.session.get("admin_logged_in"):
+    if _has_current_admin_session(request):
         return RedirectResponse(url="/admin", status_code=status.HTTP_302_FOUND)
     return render_spa_html(request)
 
@@ -68,7 +77,7 @@ async def _logout_page(request: Request):
     try:
         request.session.clear()
     except Exception:
-        for _k in ("admin_logged_in", "must_change_password"):
+        for _k in ("admin_logged_in", "must_change_password", ADMIN_SESSION_VERSION_SESSION_KEY):
             request.session.pop(_k, None)
     return _redirect_login()
 

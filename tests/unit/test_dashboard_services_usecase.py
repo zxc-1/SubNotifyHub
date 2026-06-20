@@ -39,6 +39,35 @@ def test_dashboard_services_fallback_config_only_no_configured():
     assert r["degraded_components"] == []
 
 
+def test_dashboard_services_configured_without_health_snapshot_is_not_online():
+    class S(_DummySettings):
+        EMBY_BASE_URL = "http://emby.local"
+        EMBY_API_KEY = "emby-key"
+        TG_BOT_TOKEN = "tg-token"
+        CLOUD115_COOKIE = "UID=demo"
+
+    set_settings_provider(lambda: S())
+
+    app = types.SimpleNamespace(state=types.SimpleNamespace(dashboard_health=None))
+    logger = types.SimpleNamespace(
+        detail=lambda *a, **k: None,
+        info=lambda *a, **k: None,
+        warning=lambda *a, **k: None,
+    )
+    uc = get_dashboard_usecase(logger=logger)
+
+    r = asyncio.run(uc.get_services(app=app, refresh=False, trace_id="t-configured"))
+    payload = r["payload"]
+
+    for name in ("emby", "telegram", "cloud115"):
+        assert payload[name]["configured"] is True
+        assert payload[name]["ok"] is False
+        assert payload[name]["status"] == "warning"
+        assert payload[name]["detail"] == "待检测"
+        assert name in r["degraded_components"]
+    assert r["partial"] is True
+
+
 def test_dashboard_services_marks_degraded_when_configured_but_not_online():
     # dashboard_health has a configured service but ok=False -> should degrade
     class S(_DummySettings):

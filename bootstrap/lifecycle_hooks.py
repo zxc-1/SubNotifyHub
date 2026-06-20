@@ -30,15 +30,18 @@ def build_bag(
     store_max: int,
     display_max: int,
     api_max: int,
+    settings_provider: Any = None,
 ) -> SimpleNamespace:
     return SimpleNamespace(
         settings=settings,
+        settings_provider=settings_provider,
         poster_cache_dir=poster_cache_dir,
         recent_store_path=recent_store_path,
         store_max=int(store_max or 0),
         display_max=int(display_max or 0),
         api_max=int(api_max or 0),
         # Filled during startup
+        tg_bot_api=None,
         poster_cache=None,
         recent_store=None,
         history=None,
@@ -47,6 +50,7 @@ def build_bag(
         handler=None,
         on_sent=None,
         worker=None,
+        forward_bridge_enqueue=None,
         task_registry=None,
         service_manager=None,
     )
@@ -74,7 +78,9 @@ async def _inject_telegram_port(app: FastAPI, bag: Any) -> None:
     from ports.tg_bot_api import set_tg_bot_api
     from tg_bot.infra.telegram_api_adapter import TelegramBotApiAdapter
 
-    set_tg_bot_api(TelegramBotApiAdapter())
+    api = TelegramBotApiAdapter()
+    bag.tg_bot_api = api
+    set_tg_bot_api(api)
 
 
 async def _init_build_info_metric(app: FastAPI, bag: Any) -> None:
@@ -233,7 +239,8 @@ async def _set_forward_bridge_enqueue(app: FastAPI, bag: Any) -> None:
 
     if bag.worker is None:
         return
-    set_enqueue_func(bag.worker.enqueue)
+    bag.forward_bridge_enqueue = bag.worker.enqueue
+    set_enqueue_func(bag.forward_bridge_enqueue)
 
 
 def _register_websocket_dispatch(svc_mgr: Any, bag: Any) -> None:
@@ -411,6 +418,12 @@ async def _plugin_shutdown_hooks(app: FastAPI, bag: Any) -> None:
     await reg.run_shutdown(app=app, settings=bag.settings)
 
 
+async def _unregister_plugin_dispatch_registries(app: FastAPI, bag: Any) -> None:
+    from notifier.service.dispatch import unregister_plugin_parsers_and_handlers
+
+    unregister_plugin_parsers_and_handlers(app)
+
+
 async def _stop_services(app: FastAPI, bag: Any) -> None:
     sm = getattr(app.state, "service_manager", None)
     if sm is None:
@@ -420,9 +433,13 @@ async def _stop_services(app: FastAPI, bag: Any) -> None:
 
 async def _stop_dedup_scheduler(app: FastAPI, bag: Any) -> None:
     from services.dedup import get_scheduler
+    from services.dedup.services.scheduler import reset_scheduler
 
     scheduler = get_scheduler()
-    await scheduler.stop()
+    try:
+        await scheduler.stop()
+    finally:
+        reset_scheduler()
 
 
 async def _recent_store_stop_accepting(app: FastAPI, bag: Any) -> None:
@@ -436,10 +453,19 @@ async def _recent_store_stop_accepting(app: FastAPI, bag: Any) -> None:
 
 
 async def _stop_worker(app: FastAPI, bag: Any) -> None:
-    worker = getattr(app.state, "notifier_worker", None)
+    worker = getattr(app.state, "notifier_worker", None) or getattr(bag, "worker", None)
     if worker is None:
         return
-    await worker.stop()
+    try:
+        await worker.stop()
+    finally:
+        from notifier.mediahelp_notify import clear_enqueue_func
+
+        current_enqueue = getattr(worker, "enqueue", None)
+        if current_enqueue is not None and not clear_enqueue_func(current_enqueue):
+            if getattr(bag, "forward_bridge_enqueue", None) is not None:
+                clear_enqueue_func(bag.forward_bridge_enqueue)
+        bag.forward_bridge_enqueue = None
 
 
 async def _shutdown_netdisk_rapid_runtime(app: FastAPI, bag: Any) -> None:
@@ -455,7 +481,12 @@ async def _shutdown_task_registry(app: FastAPI, bag: Any) -> None:
     tr = getattr(app.state, "task_registry", None)
     if tr is None:
         return
-    await tr.shutdown(timeout=25)
+    try:
+        await tr.shutdown(timeout=25)
+    finally:
+        from ports.task_registry import clear_task_registry
+
+        clear_task_registry(tr)
 
 
 async def _close_recent_store(app: FastAPI, bag: Any) -> None:
@@ -487,9 +518,42 @@ async def _close_db_pools(app: FastAPI, bag: Any) -> None:
     await close_all_async_pools(timeout=5.0)
 
 
+async def _clear_app_context(app: FastAPI, bag: Any) -> None:
+    from ports.app_context import clear_ctx
+
+    ctx = getattr(app.state, "ctx", None)
+    if ctx is not None:
+        clear_ctx(ctx)
+
+
+async def _clear_settings_provider(app: FastAPI, bag: Any) -> None:
+    from ports.settings_provider import clear_settings_provider
+
+    clear_settings_provider(getattr(bag, "settings_provider", None))
+
+
+async def _clear_share_resolver_ports(app: FastAPI, bag: Any) -> None:
+    from application.usecases.share_resolver.port_registry import clear_ports
+
+    clear_ports()
+
+
+async def _clear_settings_singleton(app: FastAPI, bag: Any) -> None:
+    from settings.runtime import set_settings
+
+    set_settings(None)
+
+
+async def _clear_telegram_port(app: FastAPI, bag: Any) -> None:
+    from ports.tg_bot_api import clear_tg_bot_api
+
+    clear_tg_bot_api(getattr(bag, "tg_bot_api", None))
+
+
 def shutdown_hooks() -> List[Hook]:
     return [
         Hook("plugins: shutdown", _plugin_shutdown_hooks, critical=False),
+        Hook("plugins: dispatch_registry", _unregister_plugin_dispatch_registries, critical=False),
         Hook("dedup_scheduler: stop", _stop_dedup_scheduler, critical=False, title="停止去重定时任务"),
         Hook("services: stop", _stop_services, critical=False),
         Hook("recent_store: stop_accepting", _recent_store_stop_accepting, critical=False),
@@ -499,4 +563,9 @@ def shutdown_hooks() -> List[Hook]:
         Hook("recent_store: close", _close_recent_store, critical=False),
         Hook("http_client: close", _close_http, critical=False),
         Hook("db_pools: close", _close_db_pools, critical=False),
+        Hook("app_context: clear", _clear_app_context, critical=False),
+        Hook("settings_provider: clear", _clear_settings_provider, critical=False),
+        Hook("share_resolver_ports: clear", _clear_share_resolver_ports, critical=False),
+        Hook("settings: clear", _clear_settings_singleton, critical=False),
+        Hook("telegram_api: clear", _clear_telegram_port, critical=False),
     ]

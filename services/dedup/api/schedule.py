@@ -30,7 +30,8 @@ from typing import Any, Dict, Optional
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
 
-from services.dedup.services.errors import ConfigPersistenceError
+from core.bool_flags import parse_bool_flag
+from services.dedup.services.errors import ConfigPersistenceError, ScheduleConfigLoadError
 
 from ._schemas import (
     GetScheduleConfigResponse,
@@ -42,12 +43,33 @@ from .base import _error_response, _json_object_or_error, _success_response, get
 
 router = APIRouter(tags=["schedule"])
 
+_TRUE_BOOL_VALUES = {"1", "true", "yes", "on"}
+_FALSE_BOOL_VALUES = {"0", "false", "no", "off"}
+
 
 def _coalesce_str(*values: Optional[str], default: str = "") -> str:
     for v in values:
         if isinstance(v, str) and v.strip() != "":
             return v
     return default
+
+
+def _schedule_invalid_bool_response(field: str) -> JSONResponse:
+    return JSONResponse(
+        status_code=400,
+        content=_error_response("dedup.schedule.invalid_bool_field", f"定时任务配置字段 {field} 必须是布尔值"),
+    )
+
+
+def _parse_schedule_bool_field(body: Dict[str, Any], field: str, default: bool) -> bool | JSONResponse:
+    if field not in body:
+        return default
+    value = body.get(field)
+    if isinstance(value, str):
+        text = value.strip().lower()
+        if text and text not in _TRUE_BOOL_VALUES and text not in _FALSE_BOOL_VALUES:
+            return _schedule_invalid_bool_response(field)
+    return parse_bool_flag(value, default=default)
 
 
 @router.get("/schedule/config", response_class=JSONResponse, response_model=GetScheduleConfigResponse)
@@ -61,7 +83,13 @@ async def get_schedule_config(
     from services.dedup import get_scheduler
 
     scheduler = get_scheduler()
-    config = await scheduler.get_config()
+    try:
+        config = await scheduler.get_config()
+    except ScheduleConfigLoadError:
+        return JSONResponse(
+            status_code=500,
+            content=_error_response("dedup.schedule.config_load_failed", "定时任务配置读取失败，请检查配置存储权限或文件内容"),
+        )
 
     # UI expects these names
     scan_cron = _coalesce_str(getattr(config, "cron_expression", None), default="0 3 * * *")
@@ -95,12 +123,29 @@ async def update_schedule_config(
     from services.dedup import ScheduleConfig, get_scheduler
 
     scheduler = get_scheduler()
-    old = await scheduler.get_config()
+    try:
+        old = await scheduler.get_config()
+    except ScheduleConfigLoadError:
+        return JSONResponse(
+            status_code=500,
+            content=_error_response("dedup.schedule.config_load_failed", "定时任务配置读取失败，请检查配置存储权限或文件内容"),
+        )
 
-    enabled = bool(body.get("enabled", False))
+    old_enabled = parse_bool_flag(getattr(old, "enabled", False), default=False)
+    enabled = _parse_schedule_bool_field(body, "enabled", old_enabled)
+    if isinstance(enabled, JSONResponse):
+        return enabled
+    if "scan_cron" in body and not isinstance(body.get("scan_cron"), str):
+        return JSONResponse(status_code=400, content=_error_response("dedup.schedule.invalid_scan_cron", "scan_cron 必须是字符串"))
     scan_cron = _coalesce_str(body.get("scan_cron"), getattr(old, "cron_expression", None), default="0 3 * * *")
-    clean_enabled = bool(body.get("clean_enabled", getattr(old, "auto_clean", False)))
-    use_incremental = bool(body.get("use_incremental", getattr(old, "use_incremental", True)))
+    old_clean_enabled = parse_bool_flag(getattr(old, "auto_clean", False), default=False)
+    old_use_incremental = parse_bool_flag(getattr(old, "use_incremental", True), default=True)
+    clean_enabled = _parse_schedule_bool_field(body, "clean_enabled", old_clean_enabled)
+    if isinstance(clean_enabled, JSONResponse):
+        return clean_enabled
+    use_incremental = _parse_schedule_bool_field(body, "use_incremental", old_use_incremental)
+    if isinstance(use_incremental, JSONResponse):
+        return use_incremental
 
     # Map to real scheduler config
     # - schedule_type should be cron when enabled (UI only provides cron)
@@ -149,7 +194,13 @@ async def get_schedule_status(
     from services.dedup import get_scheduler
 
     scheduler = get_scheduler()
-    status = await scheduler.get_status()
+    try:
+        status = await scheduler.get_status()
+    except ScheduleConfigLoadError:
+        return JSONResponse(
+            status_code=500,
+            content=_error_response("dedup.schedule.status_load_failed", "定时任务状态读取失败，请检查配置存储权限或文件内容"),
+        )
 
     return _success_response(
         {
@@ -175,13 +226,23 @@ async def trigger_scheduled_task(
     """
     log_fetch(logger, "手动触发定时任务")
 
-    body = await _json_object_or_error(request)
+    read_body = getattr(request, "body", None)
+    raw_body = await read_body() if callable(read_body) else None
+    if raw_body == b"":
+        body = {}
+    else:
+        body = await _json_object_or_error(request)
     task_type = str(body.get("task_type", "scan") or "scan")
+    if task_type != "scan":
+        return JSONResponse(status_code=400, content=_error_response("dedup.schedule.invalid_task_type", "当前仅支持触发 scan 任务"))
 
     from services.dedup import get_scheduler
 
     scheduler = get_scheduler()
-    task_id = await scheduler.trigger_now()
+    try:
+        task_id = await scheduler.trigger_now()
+    except Exception:
+        return JSONResponse(status_code=500, content=_error_response("dedup.schedule.trigger_failed", "定时任务触发失败，请检查调度器状态"))
 
     if task_id is None:
         return JSONResponse(status_code=409, content=_error_response("dedup.schedule.already_running", "当前已有定时任务运行中"))

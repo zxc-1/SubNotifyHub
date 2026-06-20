@@ -5,6 +5,7 @@ from typing import Optional
 
 from fastapi import Header, HTTPException, Request
 
+from core.bool_flags import parse_bool_flag
 from core.logging import get_biz_logger
 from settings.runtime import get_settings
 
@@ -94,7 +95,7 @@ def get_forward_bridge_enabled() -> bool:
     # Runtime flag (hot-reload via Settings singleton).
     # Default is True (see Settings.FORWARD_BRIDGE_ENABLED).
     try:
-        return bool(getattr(_cur_settings(), "FORWARD_BRIDGE_ENABLED", True))
+        return parse_bool_flag(getattr(_cur_settings(), "FORWARD_BRIDGE_ENABLED", True), default=True)
     except Exception:
         biz.fail("❌ 读取 ForwardBridge 开关失败：无法从运行时设置读取 FORWARD_BRIDGE_ENABLED。建议检查配置加载与热更新逻辑。", exc_info=True)
         return False
@@ -106,7 +107,7 @@ def get_enable_season_filter() -> bool:
     Kept for backward compatibility with v40.
     """
     try:
-        return bool(getattr(_cur_settings(), "ENABLE_SEASON_FILTER", False))
+        return parse_bool_flag(getattr(_cur_settings(), "ENABLE_SEASON_FILTER", False), default=False)
     except Exception:
         biz.fail("❌ 读取季过滤开关失败：无法从运行时设置读取 ENABLE_SEASON_FILTER。建议检查配置加载与热更新逻辑。", exc_info=True)
         return False
@@ -138,8 +139,9 @@ def get_mediahelp_token_ttl() -> int:
 
 
 def get_sub_cache_ttl() -> int:
-    raw = getattr(_cur_settings(), "FORWARD_BRIDGE_SUB_CACHE_TTL", 600)
+    raw = 600
     try:
+        raw = getattr(_cur_settings(), "FORWARD_BRIDGE_SUB_CACHE_TTL", 600)
         return int(raw or 600)
     except Exception as e:
         biz.fail(
@@ -157,8 +159,9 @@ def get_sub_cache_min_interval_sec() -> float:
     This is mainly to protect MediaHelp when Forward polls status frequently.
     Default: 2.0s.
     """
-    raw = getattr(_cur_settings(), "FORWARD_BRIDGE_SUB_CACHE_MIN_INTERVAL_SEC", 2.0)
+    raw = 2.0
     try:
+        raw = getattr(_cur_settings(), "FORWARD_BRIDGE_SUB_CACHE_MIN_INTERVAL_SEC", 2.0)
         return float(raw or 2.0)
     except Exception as e:
         biz.fail(
@@ -216,7 +219,7 @@ def get_forward_pending_heartbeat_sec() -> float:
 
 
 def get_forward_bridge_debug() -> bool:
-    return bool(getattr(_cur_settings(), "FORWARD_BRIDGE_DEBUG", False))
+    return parse_bool_flag(getattr(_cur_settings(), "FORWARD_BRIDGE_DEBUG", False), default=False)
 
 
 def get_forward_allow_no_token() -> bool:
@@ -251,8 +254,9 @@ def get_forward_allow_no_token() -> bool:
         return True
     if s in {"0", "false", "no", "off"}:
         return False
-    # Unknown values fall back to default allow
-    return True
+    # Unknown explicit values are fail-closed; only an unset/empty flag keeps
+    # the historical default allow behavior.
+    return False
 
 
 async def verify_forward_token(

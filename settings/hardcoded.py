@@ -322,6 +322,7 @@ class UrlSettings:
     URL_TMDB_API: str = "https://api.themoviedb.org/3"
     URL_TMDB_IMAGE: str = "https://image.tmdb.org/t/p"
     URL_TMDB_WEB: str = "https://www.themoviedb.org"
+    URL_CLOUD115_WEB: str = "https://115.com"
     URL_CLOUD115_WEBAPI: str = "https://webapi.115.com"
     URL_CLOUD115_QRCODE: str = "https://qrcodeapi.115.com"
     URL_CLOUD115_PASSPORT: str = "https://passportapi.115.com"
@@ -336,6 +337,7 @@ class UrlSettings:
         "URL_TMDB_API",
         "URL_TMDB_IMAGE",
         "URL_TMDB_WEB",
+        "URL_CLOUD115_WEB",
         "URL_CLOUD115_WEBAPI",
         "URL_CLOUD115_QRCODE",
         "URL_CLOUD115_PASSPORT",

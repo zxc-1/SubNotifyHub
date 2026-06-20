@@ -31,8 +31,6 @@ class NotifierSettings:
     PIPELINE_STEPS: str = "extract,enrich,render,covers,content"
     # Optional per-source override. Format: "emby=extract,enrich,render,covers,content; jellyfin=extract_jf,..."
     PIPELINE_STEPS_BY_SOURCE: str = ""
-    # P2: per-source step chain override, format: "emby=...; jellyfin=..."
-    PIPELINE_STEPS_BY_SOURCE: str = ""
     PIPELINE_STRICT: Optional[bool] = None
     ENQUEUE_DEDUP_PERSISTENT: Optional[bool] = None
     ENQUEUE_DEDUP_KEY_PREFIX: str = "dedup:enqueue:"

@@ -376,8 +376,8 @@ class RecentEntriesStore:
                 if (getattr(e, "series_name", None) or "").strip() != series_name:
                     keep.append(e)
 
-            # items are expected newest-first
-            for it in items:
+            # items are expected newest-first; appendleft in reverse to keep that order at the front.
+            for it in reversed(items):
                 keep.appendleft(it)
 
             self._dq = keep
@@ -388,11 +388,12 @@ class RecentEntriesStore:
 
     async def list_for_ui(self) -> List[NotificationContent]:
         async with self._lock:
-            items = list(self._dq)[: self.cfg.display_max]
+            items = list(self._dq)
 
         # Optional: compact episode entries for UI friendliness.
         if self._compact_episodes:
             items = _compact_episode_entries(items)
+        items = items[: self.cfg.display_max]
 
         # Enrich UI fields.
         out: List[NotificationContent] = []

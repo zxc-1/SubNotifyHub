@@ -16,6 +16,8 @@ from typing import Any, Dict, Optional
 from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import JSONResponse
 
+from services.dedup.services.errors import OperationLogPersistenceError, WhitelistPersistenceError
+
 from ._schemas import (
     AddFileToWhitelistResponse,
     BatchAddFilesToWhitelistResponse,
@@ -78,19 +80,89 @@ def _score_breakdown_payload(score_breakdown: Any, *, total: Optional[float]) ->
     return payload
 
 
-async def _read_optional_body_task_id(request: Request) -> Optional[str]:
+def _clean_file_ids(values: Any) -> list[str] | None:
+    if not isinstance(values, list):
+        return None
+    if not values:
+        return []
+    cleaned: list[str] = []
+    for value in values:
+        if not isinstance(value, str):
+            return None
+        file_id = value.strip()
+        if not file_id:
+            return None
+        cleaned.append(file_id)
+    return cleaned
+
+
+def _files_operation_log_failed_response() -> JSONResponse:
+    return JSONResponse(
+        status_code=500,
+        content=_error_response("dedup.files.operation_log_failed", "文件已清理，但操作日志未保存，请检查操作日志存储状态"),
+    )
+
+
+def _files_whitelist_failed_response() -> JSONResponse:
+    return JSONResponse(
+        status_code=500,
+        content=_error_response("dedup.files.whitelist_failed", "白名单保存失败，请检查白名单存储状态"),
+    )
+
+
+def _files_invalid_task_id_response() -> JSONResponse:
+    return JSONResponse(status_code=400, content=_error_response("dedup.files.invalid_task_id", "task_id 必须是非空字符串"))
+
+
+def _normalize_optional_task_id(value: str | None) -> str | None:
+    if value is None:
+        return None
+    normalized = value.strip()
+    return normalized or None
+
+
+def _validate_optional_task_id(value: Any, *, present: bool) -> JSONResponse | None:
+    if not present:
+        return None
+    if not isinstance(value, str) or not value.strip():
+        return _files_invalid_task_id_response()
+    return None
+
+
+def _clean_single_file_failed_response(file_id: str, result: Any) -> JSONResponse:
+    message = result.error_message or "清理失败"
+    if getattr(result, "error_code", "") == "not_found" or message == "文件不存在":
+        return JSONResponse(status_code=404, content=_error_response("dedup.files.not_found", f"文件 {file_id} 不存在"))
+    if getattr(result, "error_code", "") == "invalid_action" or message.startswith("无效的清理方式"):
+        return JSONResponse(status_code=400, content=_error_response("dedup.files.invalid_action", message))
+    if getattr(result, "error_code", "") == "recommended_not_cleanable" or message == "不能清理推荐保留版本":
+        return JSONResponse(
+            status_code=400,
+            content=_error_response("dedup.files.recommended_not_cleanable", message),
+        )
+    if getattr(result, "error_code", "") == "cloud115_unavailable" or message == "Cloud115 文件操作客户端不可用":
+        return JSONResponse(status_code=503, content=_error_response("dedup.files.cloud115_unavailable", message))
+    if getattr(result, "error_code", "") == "target_dir_required" or message == "move 操作需要 target_dir":
+        return JSONResponse(status_code=400, content=_error_response("dedup.files.target_dir_required", message))
+    if getattr(result, "error_code", "") == "invalid_target_dir" or message == "target_dir 必须是目录 cid（整数）":
+        return JSONResponse(status_code=400, content=_error_response("dedup.files.invalid_target_dir", message))
+    return JSONResponse(status_code=400, content=_error_response("dedup.files.clean_failed", message))
+
+
+async def _read_optional_body_task_id(request: Request) -> tuple[Optional[str], JSONResponse | None]:
     """Read legacy JSON body task_id for single-file whitelist compatibility."""
     content_type = request.headers.get("content-type", "")
     if "application/json" not in content_type:
-        return None
-    try:
-        body = await request.json()
-    except ValueError:
-        return None
-    if not isinstance(body, dict):
-        return None
+        return None, None
+    raw_body = await request.body()
+    if raw_body == b"":
+        return None, None
+    body = await _json_object_or_error(request)
+    invalid_task_id_response = _validate_optional_task_id(body.get("task_id"), present="task_id" in body)
+    if invalid_task_id_response is not None:
+        return None, invalid_task_id_response
     value = body.get("task_id")
-    return value if isinstance(value, str) and value else None
+    return _normalize_optional_task_id(value if isinstance(value, str) else None), None
 
 
 @router.get("/files/{file_id}", response_class=JSONResponse, response_model=GetFileDetailResponse)
@@ -108,8 +180,13 @@ async def get_file_detail(
 
     from services.dedup import get_file_ops_service
 
+    invalid_task_id_response = _validate_optional_task_id(task_id, present=task_id is not None)
+    if invalid_task_id_response is not None:
+        return invalid_task_id_response
+    normalized_task_id = _normalize_optional_task_id(task_id)
+
     service = get_file_ops_service()
-    detail = await service.get_file_detail(file_id, task_id)
+    detail = await service.get_file_detail(file_id, normalized_task_id)
 
     if detail is None:
         return JSONResponse(status_code=404, content=_error_response("dedup.files.not_found", f"文件 {file_id} 不存在"))
@@ -158,10 +235,17 @@ async def set_file_recommended(
 
     from services.dedup import get_file_ops_service
 
+    invalid_task_id_response = _validate_optional_task_id(task_id, present=task_id is not None)
+    if invalid_task_id_response is not None:
+        return invalid_task_id_response
+    normalized_task_id = _normalize_optional_task_id(task_id)
+
     service = get_file_ops_service()
-    result = await service.set_recommended(file_id, task_id)
+    result = await service.set_recommended(file_id, normalized_task_id)
 
     if not result.success:
+        if getattr(result, "error_code", "") == "not_found" or result.message == "文件不存在":
+            return JSONResponse(status_code=404, content=_error_response("dedup.files.not_found", f"文件 {file_id} 不存在"))
         return JSONResponse(status_code=400, content=_error_response("dedup.files.set_recommend_failed", result.message))
 
     return _success_response(
@@ -191,14 +275,21 @@ async def clean_single_file(
     action = body.get("action", "move")
     target_dir = body.get("target_dir")
     task_id = body.get("task_id")
+    invalid_task_id_response = _validate_optional_task_id(task_id, present="task_id" in body)
+    if invalid_task_id_response is not None:
+        return invalid_task_id_response
+    normalized_task_id = _normalize_optional_task_id(task_id if isinstance(task_id, str) else None)
 
     from services.dedup import get_file_ops_service
 
     service = get_file_ops_service()
-    result = await service.clean_file(file_id, action, target_dir, task_id)
+    try:
+        result = await service.clean_file(file_id, action, target_dir, normalized_task_id)
+    except OperationLogPersistenceError:
+        return _files_operation_log_failed_response()
 
     if not result.success:
-        return JSONResponse(status_code=400, content=_error_response("dedup.files.clean_failed", result.error_message or "清理失败"))
+        return _clean_single_file_failed_response(file_id, result)
 
     return _success_response(
         {
@@ -226,9 +317,18 @@ async def add_file_to_whitelist_by_id(
 
     from services.dedup import get_file_ops_service
 
-    resolved_task_id = task_id or await _read_optional_body_task_id(request)
+    invalid_task_id_response = _validate_optional_task_id(task_id, present=task_id is not None)
+    if invalid_task_id_response is not None:
+        return invalid_task_id_response
+    body_task_id, invalid_task_id_response = await _read_optional_body_task_id(request)
+    if invalid_task_id_response is not None:
+        return invalid_task_id_response
+    resolved_task_id = _normalize_optional_task_id(task_id) or body_task_id
     service = get_file_ops_service()
-    success = await service.add_to_whitelist(file_id, resolved_task_id)
+    try:
+        success = await service.add_to_whitelist(file_id, resolved_task_id)
+    except WhitelistPersistenceError:
+        return _files_whitelist_failed_response()
 
     if not success:
         return JSONResponse(status_code=404, content=_error_response("dedup.files.not_found", f"文件 {file_id} 不存在"))
@@ -254,16 +354,26 @@ async def add_files_to_whitelist_batch(
     log_fetch(logger, "批量将文件加入白名单")
 
     body = await _json_object_or_error(request)
-    file_ids = body.get("file_ids") or []
+    file_ids = _clean_file_ids(body.get("file_ids", []))
     task_id = body.get("task_id")
+    invalid_task_id_response = _validate_optional_task_id(task_id, present="task_id" in body)
+    if invalid_task_id_response is not None:
+        return invalid_task_id_response
+    normalized_task_id = _normalize_optional_task_id(task_id if isinstance(task_id, str) else None)
 
-    if not isinstance(file_ids, list) or not file_ids:
+    if file_ids is None:
+        return JSONResponse(status_code=400, content=_error_response("dedup.files.invalid_file_ids", "file_ids 必须是非空字符串列表"))
+
+    if not file_ids:
         return JSONResponse(status_code=400, content=_error_response("dedup.files.no_files", "未指定要加白的文件"))
 
     from services.dedup import get_file_ops_service
 
     service = get_file_ops_service()
-    result = await service.add_files_to_whitelist_batch(file_ids, task_id)
+    try:
+        result = await service.add_files_to_whitelist_batch(file_ids, normalized_task_id)
+    except WhitelistPersistenceError:
+        return _files_whitelist_failed_response()
 
     return _success_response(
         {
@@ -290,8 +400,13 @@ async def get_file_thumbnail(
 
     from services.dedup import get_file_ops_service
 
+    invalid_task_id_response = _validate_optional_task_id(task_id, present=task_id is not None)
+    if invalid_task_id_response is not None:
+        return invalid_task_id_response
+    normalized_task_id = _normalize_optional_task_id(task_id)
+
     service = get_file_ops_service()
-    detail = await service.get_file_detail(file_id, task_id)
+    detail = await service.get_file_detail(file_id, normalized_task_id)
 
     if detail is None:
         return JSONResponse(status_code=404, content=_error_response("dedup.files.not_found", f"文件 {file_id} 不存在"))

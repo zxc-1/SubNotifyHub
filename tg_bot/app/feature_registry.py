@@ -20,6 +20,7 @@ from typing import Any, Awaitable, Callable, Dict, Iterable, List, Sequence
 
 from core.logging import get_biz_logger
 from ports.settings_provider import get_settings
+from tg_bot.app.feature_flags import is_feature_module_enabled
 
 biz = get_biz_logger(__name__)
 
@@ -56,6 +57,8 @@ def _get_feature_module_names(settings: Any | None = None) -> Sequence[str]:
     for name in list(base) + list(extra):
         n = str(name or "").strip()
         if not n or n in disabled or n in seen:
+            continue
+        if not is_feature_module_enabled(n, s):
             continue
         seen.add(n)
         out.append(n)

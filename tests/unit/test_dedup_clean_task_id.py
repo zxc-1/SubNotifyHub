@@ -100,6 +100,12 @@ def test_clean_endpoint_propagates_task_id_into_clean_request(
     这是根治 /clean 空缓存绕过白名单的契约前提."""
 
     captured: dict[str, Any] = {}
+    task_store_mod = importlib.import_module("services.dedup.stores.task_store")
+
+    class _Store:
+        async def get_results(self, task_id: str) -> list[object]:
+            assert task_id == "scan-abc"
+            return [object()]
 
     class _Cleaner:
         async def clean_files(self, request: Any) -> CleanResult:
@@ -107,6 +113,7 @@ def test_clean_endpoint_propagates_task_id_into_clean_request(
             captured["file_ids"] = request.file_ids
             return CleanResult(success_count=1, failed_count=0, released_size=42)
 
+    monkeypatch.setattr(task_store_mod, "get_task_store", lambda: _Store())
     monkeypatch.setattr(dedup_module, "get_cleaner", lambda: _Cleaner())
 
     with _make_client() as client:
@@ -130,12 +137,19 @@ def test_clean_preview_alias_propagates_task_id(monkeypatch: pytest.MonkeyPatch)
     仍会因 cache 空而被绕过."""
 
     captured: dict[str, Any] = {}
+    task_store_mod = importlib.import_module("services.dedup.stores.task_store")
+
+    class _Store:
+        async def get_results(self, task_id: str) -> list[object]:
+            assert task_id == "scan-xyz"
+            return [object()]
 
     class _Cleaner:
         async def preview_clean(self, request: Any) -> CleanResult:
             captured["task_id"] = request.task_id
             return CleanResult(success_count=0, failed_count=0, is_dry_run=True)
 
+    monkeypatch.setattr(task_store_mod, "get_task_store", lambda: _Store())
     monkeypatch.setattr(dedup_module, "get_cleaner", lambda: _Cleaner())
 
     import asyncio
@@ -153,16 +167,189 @@ def test_clean_preview_alias_propagates_task_id(monkeypatch: pytest.MonkeyPatch)
     assert captured["task_id"] == "scan-xyz"
 
 
+def test_clean_preview_alias_strips_task_id_before_store_and_clean_request(monkeypatch: pytest.MonkeyPatch) -> None:
+    captured: dict[str, Any] = {}
+    task_store_mod = importlib.import_module("services.dedup.stores.task_store")
+
+    class _Store:
+        async def get_results(self, task_id: str) -> list[object]:
+            captured["lookup_task_id"] = task_id
+            return [object()]
+
+    class _Cleaner:
+        async def preview_clean(self, request: Any) -> CleanResult:
+            captured["request_task_id"] = request.task_id
+            return CleanResult(success_count=0, failed_count=0, is_dry_run=True)
+
+    monkeypatch.setattr(task_store_mod, "get_task_store", lambda: _Store())
+    monkeypatch.setattr(dedup_module, "get_cleaner", lambda: _Cleaner())
+
+    clean_api = importlib.import_module("services.dedup.api.clean")
+    body = {"file_ids": ["f1"], "action": "trash", "task_id": " scan-xyz "}
+    res = importlib.import_module("asyncio").run(
+        clean_api.clean_preview(
+            _make_json_request("/admin/api/dedup/clean/preview", body),
+            user="admin",
+        )
+    )
+
+    assert res["success"] is True
+    assert captured["lookup_task_id"] == "scan-xyz"
+    assert captured["request_task_id"] == "scan-xyz"
+
+
+def test_clean_preview_returns_404_when_explicit_task_id_has_no_results(monkeypatch: pytest.MonkeyPatch) -> None:
+    task_store_mod = importlib.import_module("services.dedup.stores.task_store")
+
+    class _Store:
+        async def get_results(self, task_id: str) -> Any:  # noqa: ARG002
+            return None
+
+        async def get_latest_completed_task(self) -> Any:
+            raise AssertionError("explicit task_id must not fall back to latest")
+
+    monkeypatch.setattr(task_store_mod, "get_task_store", lambda: _Store())
+
+    with _make_client() as client:
+        response = client.post(
+            "/admin/api/dedup/clean/preview",
+            json={"file_ids": ["file-a"], "action": "trash", "task_id": "missing-task"},
+        )
+
+    assert response.status_code == 404
+    payload = response.json()
+    assert payload["success"] is False
+    assert payload["error"]["code"] == "dedup.clean.no_scan_result"
+
+
+def test_clean_execute_returns_404_when_explicit_task_id_has_no_results(monkeypatch: pytest.MonkeyPatch) -> None:
+    task_store_mod = importlib.import_module("services.dedup.stores.task_store")
+
+    class _Store:
+        async def get_results(self, task_id: str) -> Any:  # noqa: ARG002
+            return None
+
+        async def get_latest_completed_task(self) -> Any:
+            raise AssertionError("explicit task_id must not fall back to latest")
+
+    monkeypatch.setattr(task_store_mod, "get_task_store", lambda: _Store())
+
+    with _make_client() as client:
+        response = client.post(
+            "/admin/api/dedup/clean/execute",
+            json={"file_ids": ["file-a"], "action": "trash", "task_id": "missing-task"},
+        )
+
+    assert response.status_code == 404
+    payload = response.json()
+    assert payload["success"] is False
+    assert payload["error"]["code"] == "dedup.clean.no_scan_result"
+
+
+def test_clean_endpoint_execute_returns_404_when_explicit_task_id_has_no_results(monkeypatch: pytest.MonkeyPatch) -> None:
+    task_store_mod = importlib.import_module("services.dedup.stores.task_store")
+
+    class _Store:
+        async def get_results(self, task_id: str) -> Any:  # noqa: ARG002
+            return None
+
+        async def get_latest_completed_task(self) -> Any:
+            raise AssertionError("explicit task_id must not fall back to latest")
+
+    monkeypatch.setattr(task_store_mod, "get_task_store", lambda: _Store())
+
+    with _make_client() as client:
+        response = client.post(
+            "/admin/api/dedup/clean",
+            json={"file_ids": ["file-a"], "action": "trash", "dry_run": False, "task_id": "missing-task"},
+        )
+
+    assert response.status_code == 404
+    payload = response.json()
+    assert payload["success"] is False
+    assert payload["error"]["code"] == "dedup.clean.no_scan_result"
+
+
+def test_clean_endpoint_dry_run_returns_404_when_explicit_task_id_has_no_results(monkeypatch: pytest.MonkeyPatch) -> None:
+    task_store_mod = importlib.import_module("services.dedup.stores.task_store")
+
+    class _Store:
+        async def get_results(self, task_id: str) -> Any:  # noqa: ARG002
+            return None
+
+        async def get_latest_completed_task(self) -> Any:
+            raise AssertionError("explicit task_id must not fall back to latest")
+
+    monkeypatch.setattr(task_store_mod, "get_task_store", lambda: _Store())
+
+    with _make_client() as client:
+        response = client.post(
+            "/admin/api/dedup/clean",
+            json={"file_ids": ["file-a"], "action": "trash", "dry_run": True, "task_id": "missing-task"},
+        )
+
+    assert response.status_code == 404
+    payload = response.json()
+    assert payload["success"] is False
+    assert payload["error"]["code"] == "dedup.clean.no_scan_result"
+
+
+@pytest.mark.parametrize(
+    ("path", "payload"),
+    [
+        ("/admin/api/dedup/clean", {"file_ids": ["file-a"], "action": "trash", "dry_run": False, "task_id": ""}),
+        ("/admin/api/dedup/clean", {"file_ids": ["file-a"], "action": "trash", "dry_run": True, "task_id": "   "}),
+        ("/admin/api/dedup/clean/preview", {"file_ids": ["file-a"], "action": "trash", "task_id": ""}),
+        ("/admin/api/dedup/clean/preview", {"file_ids": ["file-a"], "action": "trash", "task_id": 123}),
+        ("/admin/api/dedup/clean/execute", {"file_ids": ["file-a"], "action": "trash", "task_id": "   "}),
+        ("/admin/api/dedup/clean/execute", {"file_ids": ["file-a"], "action": "trash", "task_id": 123}),
+    ],
+)
+def test_clean_endpoints_reject_invalid_task_id_when_present(
+    monkeypatch: pytest.MonkeyPatch,
+    path: str,
+    payload: dict[str, Any],
+) -> None:
+    cleaner_calls: list[Any] = []
+
+    class _Cleaner:
+        async def preview_clean(self, request: Any) -> CleanResult:
+            cleaner_calls.append(request.task_id)
+            return CleanResult(success_count=1, failed_count=0, released_size=100, is_dry_run=True)
+
+        async def clean_files(self, request: Any) -> CleanResult:
+            cleaner_calls.append(request.task_id)
+            return CleanResult(success_count=1, failed_count=0, released_size=100)
+
+    monkeypatch.setattr(dedup_module, "get_cleaner", lambda: _Cleaner())
+
+    with _make_client() as client:
+        response = client.post(path, json=payload)
+
+    assert response.status_code == 400
+    response_payload = response.json()
+    assert response_payload["success"] is False
+    assert response_payload["error"]["code"] == "dedup.clean.invalid_task_id"
+    assert cleaner_calls == []
+
+
 def test_clean_execute_alias_propagates_task_id(monkeypatch: pytest.MonkeyPatch) -> None:
     """``POST /clean/execute`` 必须透传 task_id."""
 
     captured: dict[str, Any] = {}
+    task_store_mod = importlib.import_module("services.dedup.stores.task_store")
+
+    class _Store:
+        async def get_results(self, task_id: str) -> list[object]:
+            assert task_id == "scan-def"
+            return [object()]
 
     class _Cleaner:
         async def clean_files(self, request: Any) -> CleanResult:
             captured["task_id"] = request.task_id
             return CleanResult(success_count=1, failed_count=0, released_size=100)
 
+    monkeypatch.setattr(task_store_mod, "get_task_store", lambda: _Store())
     monkeypatch.setattr(dedup_module, "get_cleaner", lambda: _Cleaner())
 
     with _make_client() as client:
@@ -173,6 +360,34 @@ def test_clean_execute_alias_propagates_task_id(monkeypatch: pytest.MonkeyPatch)
 
     assert response.status_code == 200
     assert captured["task_id"] == "scan-def"
+
+
+def test_clean_execute_alias_strips_task_id_before_store_and_clean_request(monkeypatch: pytest.MonkeyPatch) -> None:
+    captured: dict[str, Any] = {}
+    task_store_mod = importlib.import_module("services.dedup.stores.task_store")
+
+    class _Store:
+        async def get_results(self, task_id: str) -> list[object]:
+            captured["lookup_task_id"] = task_id
+            return [object()]
+
+    class _Cleaner:
+        async def clean_files(self, request: Any) -> CleanResult:
+            captured["request_task_id"] = request.task_id
+            return CleanResult(success_count=1, failed_count=0, released_size=100)
+
+    monkeypatch.setattr(task_store_mod, "get_task_store", lambda: _Store())
+    monkeypatch.setattr(dedup_module, "get_cleaner", lambda: _Cleaner())
+
+    with _make_client() as client:
+        response = client.post(
+            "/admin/api/dedup/clean/execute",
+            json={"file_ids": ["file-b"], "action": "trash", "task_id": " scan-def "},
+        )
+
+    assert response.status_code == 200
+    assert captured["lookup_task_id"] == "scan-def"
+    assert captured["request_task_id"] == "scan-def"
 
 
 def test_clean_endpoint_backward_compat_without_task_id(
@@ -199,6 +414,41 @@ def test_clean_endpoint_backward_compat_without_task_id(
     # skipped_count == 1 → 全部跳过 (all_skipped) → 400
     assert response.status_code == 400
     assert captured["task_id"] is None
+
+
+def test_clean_endpoint_strips_task_id_before_store_and_clean_request(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    captured: dict[str, Any] = {}
+    task_store_mod = importlib.import_module("services.dedup.stores.task_store")
+
+    class _Store:
+        async def get_results(self, task_id: str) -> list[object]:
+            captured["lookup_task_id"] = task_id
+            return [object()]
+
+    class _Cleaner:
+        async def clean_files(self, request: Any) -> CleanResult:
+            captured["request_task_id"] = request.task_id
+            return CleanResult(success_count=1, failed_count=0, released_size=42)
+
+    monkeypatch.setattr(task_store_mod, "get_task_store", lambda: _Store())
+    monkeypatch.setattr(dedup_module, "get_cleaner", lambda: _Cleaner())
+
+    with _make_client() as client:
+        response = client.post(
+            "/admin/api/dedup/clean",
+            json={
+                "file_ids": ["file-a"],
+                "action": "trash",
+                "dry_run": False,
+                "task_id": " scan-abc ",
+            },
+        )
+
+    assert response.status_code == 200
+    assert captured["lookup_task_id"] == "scan-abc"
+    assert captured["request_task_id"] == "scan-abc"
 
 
 # ---------------------------------------------------------------------------

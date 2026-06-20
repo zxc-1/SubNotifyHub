@@ -49,8 +49,8 @@ class UploadTargetStrategy(Protocol):
 
 class UploadFallbackUploader:
     def __init__(self, *, chunk_size: int = 4 * 1024 * 1024, max_retries: int = 2) -> None:
-        self.chunk_size = max(1, int(chunk_size))
-        self.max_retries = max(0, int(max_retries))
+        self.chunk_size = _safe_int(chunk_size, default=4 * 1024 * 1024, minimum=1)
+        self.max_retries = _safe_int(max_retries, default=2, minimum=0)
 
     async def upload(
         self,
@@ -61,6 +61,8 @@ class UploadFallbackUploader:
         progress_sink: UploadProgressSink | Callable[[int, int], Awaitable[None] | None] | None = None,
         cancel_token: CancelToken | None = None,
     ) -> RapidUploadResult:
+        if not isinstance(request.file_size, int) or isinstance(request.file_size, bool) or request.file_size < 0:
+            return RapidUploadResult(False, None, None, False, "UPLOAD_FALLBACK_FAILED", "file_size must be non-negative")
         if reader is None:
             return RapidUploadResult(False, None, None, False, "UPLOAD_FALLBACK_SOURCE_UNAVAILABLE", "source reader is unavailable")
         session: UploadSession | None = None
@@ -76,6 +78,9 @@ class UploadFallbackUploader:
                 if not data:
                     await self._abort(target_strategy, session)
                     return RapidUploadResult(False, None, None, False, "UPLOAD_FALLBACK_FAILED", f"empty source chunk at offset {offset}")
+                if len(data) != length:
+                    await self._abort(target_strategy, session)
+                    return RapidUploadResult(False, None, None, False, "UPLOAD_FALLBACK_FAILED", f"source chunk length mismatch at offset {offset}")
                 chunk = UploadChunk(offset=offset, data=data)
                 uploaded = await self._upload_chunk_with_retries(target_strategy, session, chunk)
                 if uploaded is not None:
@@ -126,5 +131,13 @@ def _cancel_requested(cancel_token: CancelToken | None) -> bool:
         value = checker()
         if inspect.isawaitable(value):
             raise RuntimeError("async cancel token is not supported in sync check")
-        return bool(value)
+        return value is True
     return False
+
+
+def _safe_int(value: object, *, default: int, minimum: int) -> int:
+    try:
+        parsed = int(value)
+    except (TypeError, ValueError):
+        parsed = default
+    return max(minimum, parsed)

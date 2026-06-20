@@ -91,6 +91,43 @@ def test_menu_keyboards_follow_live_prefix_module(monkeypatch) -> None:
     assert help_kb["inline_keyboard"][0][0]["callback_data"].startswith("menu_new:")
 
 
+def test_menu_hides_hotlist_entries_when_hotlist_disabled(monkeypatch) -> None:
+    menu_module, _prefixes_module = _load_menu_with_fake_prefix_modules(monkeypatch)
+
+    monkeypatch.setattr(
+        menu_module,
+        "get_settings",
+        lambda: SimpleNamespace(APP_VERSION="test", HOTLIST_ENABLED=False),
+    )
+
+    assert "/hotlist" not in menu_module._help_text()
+    main_kb = menu_module._kb_main()
+    buttons = [button for row in main_kb["inline_keyboard"] for button in row]
+    assert not any(button.get("callback_data") == "menu:go:hotlist" for button in buttons)
+
+
+def test_main_menu_text_hides_hotlist_when_hotlist_disabled(monkeypatch) -> None:
+    menu_module, _prefixes_module = _load_menu_with_fake_prefix_modules(monkeypatch)
+    sent: list[dict[str, object]] = []
+
+    async def _capture_send(chat_id, text, reply_markup=None):  # type: ignore[no-untyped-def]
+        sent.append({"chat_id": chat_id, "text": text, "reply_markup": reply_markup})
+
+    monkeypatch.setattr(
+        menu_module,
+        "get_settings",
+        lambda: SimpleNamespace(APP_VERSION="test", HOTLIST_ENABLED=False),
+    )
+    monkeypatch.setattr(menu_module, "tg_send_message", _capture_send)
+
+    asyncio.run(menu_module._send_main_menu(1, 2))
+
+    assert sent
+    assert "hotlist" not in str(sent[0]["text"]).lower()
+    buttons = [button for row in sent[0]["reply_markup"]["inline_keyboard"] for button in row]  # type: ignore[index]
+    assert not any(button.get("callback_data") == "menu:go:hotlist" for button in buttons)
+
+
 def test_menu_source_does_not_freeze_prefix() -> None:
     source = MENU_PATH.read_text(encoding="utf-8")
 

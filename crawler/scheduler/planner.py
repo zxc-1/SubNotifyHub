@@ -55,9 +55,20 @@ async def _subscription_sections(pool: SQLitePool, *, source: str, keep_empty: b
     rows = await pool.fetchall(
         """
         SELECT DISTINCT
-            COALESCE(NULLIF(rule->>'section',''), '') AS section
-        FROM crawler.crawler_subscriptions
-        WHERE sub_type='rule' AND is_enabled=true AND rule->>'source'=$1
+            COALESCE(NULLIF(canonical_section.value, ''), NULLIF(s.rule->>'section',''), '') AS section
+        FROM crawler.crawler_subscriptions s
+        LEFT JOIN json_each(s.rule, '$.sections_by_source.' || $1) AS canonical_section ON TRUE
+        WHERE lower(trim(sub_type))='rule'
+          AND is_enabled=true
+          AND (
+            s.rule->>'source'=$1
+            OR EXISTS (
+                SELECT 1
+                FROM json_each(s.rule, '$.sources') AS source_item
+                WHERE source_item.value=$1
+            )
+            OR json_type(s.rule, '$.sections_by_source.' || $1) IS NOT NULL
+          )
         """,
         source,
     )

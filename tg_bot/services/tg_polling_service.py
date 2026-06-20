@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 
+from core.bool_flags import parse_bool_flag
 from core.logging import get_biz_logger
 from core.task_registry import TaskRegistry
 from ports.settings_provider import get_settings
@@ -9,6 +10,13 @@ from settings.timeouts import TimeoutCategory, get_timeout
 from tg_bot.infra.polling import run_polling
 
 biz = get_biz_logger(__name__)
+
+
+def _current_task_is_cancelling() -> bool:
+    current = asyncio.current_task()
+    if current is None:
+        return False
+    return bool(current.cancelling())
 
 
 class TgPollingService:
@@ -39,7 +47,7 @@ class TgPollingService:
 
         s = get_settings()
         mode = str(getattr(s, "TG_BOT_MODE", "") or "").strip().lower()
-        enabled = bool(getattr(s, "TG_BOT_INBOUND_ENABLED", False))
+        enabled = parse_bool_flag(getattr(s, "TG_BOT_INBOUND_ENABLED", False), default=False)
         token = str(getattr(s, "TG_BOT_TOKEN", "") or "").strip()
 
         if mode not in {"polling", "poll"}:
@@ -76,6 +84,12 @@ class TgPollingService:
             biz.info("ℹ️ Telegram 轮询无需停止：当前未检测到运行中的轮询任务。无需操作。")
             return
 
+        def _task_done() -> bool:
+            try:
+                return bool(t.done())
+            except Exception:
+                return False
+
         try:
             if self._stop_evt is not None:
                 self._stop_evt.set()
@@ -85,23 +99,42 @@ class TgPollingService:
                 exc_info=True,
             )
 
+        stopped = False
         try:
-            await asyncio.wait_for(t, timeout=get_timeout(TimeoutCategory.TASK_LONG))
-        except asyncio.TimeoutError:
             try:
-                t.cancel()
-                await asyncio.wait_for(t, timeout=2.0)
+                await asyncio.wait_for(t, timeout=get_timeout(TimeoutCategory.TASK_LONG))
+            except asyncio.CancelledError:
+                if _current_task_is_cancelling():
+                    raise
+                pass
+            except asyncio.TimeoutError:
+                try:
+                    t.cancel()
+                    await asyncio.wait_for(t, timeout=2.0)
+                except asyncio.CancelledError:
+                    if _current_task_is_cancelling():
+                        raise
+                    pass
+                except Exception:
+                    biz.warn(
+                        "⚠️ Telegram 轮询强制取消失败：任务可能未及时结束，可能存在资源占用。建议检查事件循环与任务泄漏。",
+                        exc_info=True,
+                    )
             except Exception:
                 biz.warn(
-                    "⚠️ Telegram 轮询强制取消失败：任务可能未及时结束，可能存在资源占用。建议检查事件循环与任务泄漏。",
+                    "⚠️ Telegram 轮询停止等待异常：任务可能未正常结束，服务状态可能不一致。建议查看异常堆栈并重启服务。",
                     exc_info=True,
                 )
-        except Exception:
-            biz.warn(
-                "⚠️ Telegram 轮询停止等待异常：任务可能未正常结束，服务状态可能不一致。建议查看异常堆栈并重启服务。",
-                exc_info=True,
-            )
-
-        self._task = None
-        self._stop_evt = None
+        finally:
+            stopped = _task_done()
+            if stopped:
+                self._task = None
+                self._stop_evt = None
+            else:
+                biz.warn(
+                    "⚠️ Telegram 轮询停止未完成：任务仍处于运行状态，已保留内部状态以阻止重复启动。建议检查事件循环与 getUpdates 任务泄漏。",
+                    exc_info=False,
+                )
+        if not stopped:
+            return
         biz.ok("✅ Telegram 轮询已停止：轮询任务已结束并清理完成。无需操作。")

@@ -32,6 +32,7 @@ def build_lifespan(
     store_max: int,
     display_max: int,
     api_max: int,
+    settings_provider: Any = None,
 ):
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -43,6 +44,7 @@ def build_lifespan(
             store_max=store_max,
             display_max=display_max,
             api_max=api_max,
+            settings_provider=settings_provider,
         )
 
         # Expose for debugging/health endpoints.
@@ -71,7 +73,25 @@ def build_lifespan(
             )
 
         logger.run("startup", step="bootstrap", phase="start")
-        await run_hooks(app, bag, startup_hooks(), phase="startup")
+        try:
+            await run_hooks(app, bag, startup_hooks(), phase="startup")
+        except Exception:
+            logger.warn(
+                "⚠️ 启动阶段执行 hooks 异常：将尝试清理已初始化资源后继续抛出原始错误。建议查看 startup traceback 并修复对应 hook。",
+                exc_info=True,
+                step="bootstrap",
+                phase="startup",
+            )
+            try:
+                await run_hooks(app, bag, shutdown_hooks(), phase="shutdown")
+            except Exception:
+                logger.warn(
+                    "⚠️ 启动失败后的清理 hooks 异常：已忽略以保留原始启动错误。建议查看 shutdown traceback 并修复对应 hook。",
+                    exc_info=True,
+                    step="bootstrap",
+                    phase="startup_cleanup",
+                )
+            raise
         logger.ok("✅ 启动完成：服务已就绪。无需操作。", step="bootstrap", phase="done")
 
         try:

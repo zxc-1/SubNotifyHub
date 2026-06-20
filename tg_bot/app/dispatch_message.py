@@ -3,6 +3,7 @@ from __future__ import annotations
 from dataclasses import asdict
 from typing import Any
 
+from core.bool_flags import parse_bool_flag
 from core.exceptions import build_degraded_context
 from core.logging import get_biz_logger
 from core.metrics import metrics
@@ -235,11 +236,13 @@ async def _download_tg_file_bytes(*, file_id: str, settings: Any) -> bytes | Non
         )
         return None
 
+    safe_download_url = f"{base}/file/bot<redacted>/{file_path.lstrip('/')}"
     try:
         from core.http import get_http_client
 
         client = await get_http_client()
-        response = await client.get(f"{base}/file/bot{token}/{file_path.lstrip('/')}")
+        download_url = f"{base}/file/bot{token}/{file_path.lstrip('/')}"
+        response = await client.get(download_url)
         response.raise_for_status()
         return bytes(response.content or b"")
     except Exception:
@@ -248,7 +251,7 @@ async def _download_tg_file_bytes(*, file_id: str, settings: Any) -> bytes | Non
             "可能原因：网络不可达、代理问题或 Telegram 限流。"
             "影响：本次文件解析无法继续。"
             "建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
-            地址=f"{base}/file/bot{token}/{file_path.lstrip('/')}"[:120] + "…",
+            地址=safe_download_url[:120] + "…",
             exc_info=True,
         )
         return None
@@ -303,6 +306,16 @@ async def _handle_document_decode_failure(*, chat_id: int, message_id: int, file
         文件名=file_name,
         文件大小=file_size or None,
     )
+    return True
+
+
+async def _handle_document_empty_offline_urls(*, chat_id: int, message_id: int, file_name: str) -> bool:
+    text = "⚠️ 未识别到可提交的离线链接（magnet/ed2k/thunder）。\n建议：确认链接完整，磁力不要被换行截断。"
+    if message_id:
+        await tg_edit_message(chat_id, message_id, text)
+    else:
+        await tg_send_message_ret(chat_id, text)
+    biz.warn("⚠️ 文件解析完成但未发现可提交链接：不会创建确认会话。建议检查文件内容是否包含完整链接。", 文件名=file_name)
     return True
 
 
@@ -396,7 +409,7 @@ def normalize_message_or_edited_message(update: dict[str, Any]) -> dict[str, Any
 async def authorize_message_user(*, chat_id: int, user_id: int, chat_type: str, settings: Any) -> bool:
     if chat_type and chat_type != "private":
         return False
-    if not bool(getattr(settings, "TG_BOT_INBOUND_ENABLED", False)):
+    if not parse_bool_flag(getattr(settings, "TG_BOT_INBOUND_ENABLED", False), default=False):
         return False
     allowed_ids = normalize_allowed_user_ids(getattr(settings, "TG_BOT_ALLOWED_USER_IDS", None))
     if allowed_ids and (user_id in allowed_ids):
@@ -433,6 +446,8 @@ async def _handle_document_message(*, msg: dict[str, Any], text: str, chat_id: i
     merged_text = _merge_document_and_caption(decoded=decoded, text=text)
     parsed = parse_incoming_message(merged_text)
     urls = _extract_offline_urls(parsed)
+    if not urls:
+        return await _handle_document_empty_offline_urls(chat_id=chat_id, message_id=message_id_i, file_name=file_name)
     magnet_n, ed2k_n, other_n = _offline_url_summary(urls)
     return await _finalize_document_parse(
         chat_id=chat_id,

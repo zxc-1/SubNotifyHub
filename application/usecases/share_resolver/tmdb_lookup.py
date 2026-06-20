@@ -33,6 +33,7 @@ async def pre_resolve_from_names_and_caches(
     hint_name: str,
     share_title: str,
     dir_path: List[str],
+    force_mt: Optional[str] = None,
     cached_weak: Optional[Dict[str, Any]] = None,
     decision_trace: Optional[List[str]] = None,
 ) -> Dict[str, Any]:
@@ -49,6 +50,7 @@ async def pre_resolve_from_names_and_caches(
         hint_name=hint_name,
         share_title=share_title,
         dir_path=dir_path,
+        force_mt=force_mt,
         cached_weak=cached_weak,
         decision_trace=decision_trace,
     )

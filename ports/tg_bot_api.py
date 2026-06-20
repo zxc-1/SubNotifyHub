@@ -39,11 +39,11 @@ class TgBotApiPort(Protocol):
     async def send_message_ret(self, chat_id: int, text: Any, reply_markup: Optional[Dict[str, Any]] = None) -> Optional[int]: ...
     async def send_photo_ret(self, chat_id: int, png_bytes: bytes, caption: str = "", reply_markup: Optional[Dict[str, Any]] = None) -> Optional[int]: ...
     async def answer_callback(self, callback_query_id: str, text: Any) -> None: ...
-    async def edit_message(self, chat_id: int, message_id: int, text: Any) -> None: ...
-    async def edit_message_kb(self, chat_id: int, message_id: int, text: Any, reply_markup: Optional[Dict[str, Any]] = None) -> None: ...
-    async def edit_message_caption_kb(self, chat_id: int, message_id: int, text: Any, reply_markup: Optional[Dict[str, Any]] = None) -> None: ...
-    async def edit_message_clear_kb(self, chat_id: int, message_id: int, text: Any) -> None: ...
-    async def edit_message_caption_clear_kb(self, chat_id: int, message_id: int, text: Any) -> None: ...
+    async def edit_message(self, chat_id: int, message_id: int, text: Any) -> Optional[bool]: ...
+    async def edit_message_kb(self, chat_id: int, message_id: int, text: Any, reply_markup: Optional[Dict[str, Any]] = None) -> Optional[bool]: ...
+    async def edit_message_caption_kb(self, chat_id: int, message_id: int, text: Any, reply_markup: Optional[Dict[str, Any]] = None) -> Optional[bool]: ...
+    async def edit_message_clear_kb(self, chat_id: int, message_id: int, text: Any) -> Optional[bool]: ...
+    async def edit_message_caption_clear_kb(self, chat_id: int, message_id: int, text: Any) -> Optional[bool]: ...
     async def clear_keyboard(self, chat_id: int, message_id: int) -> None: ...
     async def delete_message(self, chat_id: int, message_id: int) -> None: ...
 
@@ -56,6 +56,14 @@ _API: TgBotApiPort | None = None
 def set_tg_bot_api(api: TgBotApiPort | None) -> None:
     global _API
     _API = api
+
+
+def clear_tg_bot_api(expected: TgBotApiPort | None = None) -> bool:
+    global _API
+    if expected is not None and _API is not expected:
+        return False
+    _API = None
+    return True
 
 
 def get_tg_bot_api() -> TgBotApiPort:
@@ -122,8 +130,8 @@ async def tg_answer_callback(callback_query_id: str, text: Any) -> None:
     await get_tg_bot_api().answer_callback(callback_query_id, text)
 
 
-async def tg_edit_message(chat_id: int, message_id: int, text: Any) -> None:
-    await get_tg_bot_api().edit_message(chat_id, message_id, text)
+async def tg_edit_message(chat_id: int, message_id: int, text: Any) -> Optional[bool]:
+    return await get_tg_bot_api().edit_message(chat_id, message_id, text)
 
 
 async def tg_edit_message_kb(
@@ -131,8 +139,8 @@ async def tg_edit_message_kb(
     message_id: int,
     text: Any,
     reply_markup: Optional[Dict[str, Any]] = None,
-) -> None:
-    await get_tg_bot_api().edit_message_kb(chat_id, message_id, text, reply_markup=reply_markup)
+) -> Optional[bool]:
+    return await get_tg_bot_api().edit_message_kb(chat_id, message_id, text, reply_markup=reply_markup)
 
 
 async def tg_edit_message_caption_kb(
@@ -140,16 +148,16 @@ async def tg_edit_message_caption_kb(
     message_id: int,
     text: Any,
     reply_markup: Optional[Dict[str, Any]] = None,
-) -> None:
-    await get_tg_bot_api().edit_message_caption_kb(chat_id, message_id, text, reply_markup=reply_markup)
+) -> Optional[bool]:
+    return await get_tg_bot_api().edit_message_caption_kb(chat_id, message_id, text, reply_markup=reply_markup)
 
 
-async def tg_edit_message_clear_kb(chat_id: int, message_id: int, text: Any) -> None:
-    await get_tg_bot_api().edit_message_clear_kb(chat_id, message_id, text)
+async def tg_edit_message_clear_kb(chat_id: int, message_id: int, text: Any) -> Optional[bool]:
+    return await get_tg_bot_api().edit_message_clear_kb(chat_id, message_id, text)
 
 
-async def tg_edit_message_caption_clear_kb(chat_id: int, message_id: int, text: Any) -> None:
-    await get_tg_bot_api().edit_message_caption_clear_kb(chat_id, message_id, text)
+async def tg_edit_message_caption_clear_kb(chat_id: int, message_id: int, text: Any) -> Optional[bool]:
+    return await get_tg_bot_api().edit_message_caption_clear_kb(chat_id, message_id, text)
 
 
 async def tg_clear_keyboard(chat_id: int, message_id: int) -> None:

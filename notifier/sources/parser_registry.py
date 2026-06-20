@@ -50,6 +50,18 @@ class ParserRegistry:
             return None
         return self._parsers.get(key)
 
+    def unregister(self, source: str, expected: ParserFn | None = None) -> bool:
+        key = str(source or "").strip().lower()
+        if not key:
+            return False
+        current = self._parsers.get(key)
+        if current is None:
+            return False
+        if expected is not None and current is not expected:
+            return False
+        self._parsers.pop(key, None)
+        return True
+
     def list_registered(self) -> list[str]:
         return sorted(self._parsers.keys())
 
@@ -95,3 +107,7 @@ def list_registered() -> list[str]:
 
 def is_registered(source: str) -> bool:
     return default_registry.is_registered(source)
+
+
+def unregister(source: str, expected: ParserFn | None = None) -> bool:
+    return default_registry.unregister(source, expected=expected)

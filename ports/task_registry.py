@@ -31,6 +31,16 @@ def set_task_registry(reg: TaskRegistry | None) -> None:
     _REG = reg
 
 
+def clear_task_registry(expected: TaskRegistry | None = None) -> bool:
+    """Clear the process-wide TaskRegistry if it still matches ``expected``."""
+
+    global _REG
+    if expected is not None and _REG is not expected:
+        return False
+    _REG = None
+    return True
+
+
 def get_task_registry_optional() -> Optional[TaskRegistry]:
     """Return TaskRegistry if available."""
 

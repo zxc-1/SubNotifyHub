@@ -52,6 +52,15 @@ def test_load_crawler_config_reads_web_access_controls(monkeypatch):
     assert cfg.web_access_preheat_interval_s == 480.0
 
 
+def test_load_crawler_config_preserves_subminute_web_access_session_ttl(monkeypatch):
+    monkeypatch.setattr(crawler_config, "read_override_file", lambda: {})
+    monkeypatch.setenv("CRAWLER_WEB_ACCESS_SESSION_TTL_S", "30")
+
+    cfg = load_crawler_config()
+
+    assert cfg.web_access_session_ttl_s == 30.0
+
+
 def test_load_crawler_config_reads_web_access_values_without_legacy_aliases(monkeypatch):
     monkeypatch.setenv("CRAWLER_WEB_ACCESS_TIMEOUT_S", "18")
     monkeypatch.setenv("CRAWLER_WEB_ACCESS_MAX_ATTEMPTS", "4")

@@ -118,7 +118,13 @@ def _handle_emby_refetch_response(
         return None, f"status_{status_code}"
 
     data = resp.json() or {}
+    if not isinstance(data, dict):
+        _record_emby_result_metric(False)
+        return None, "invalid_shape"
     items = data.get("Items") or []
+    if not isinstance(items, list):
+        _record_emby_result_metric(False)
+        return None, "invalid_shape"
     _record_emby_result_metric(True)
     if not items:
         return None, "empty"

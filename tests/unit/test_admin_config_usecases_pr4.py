@@ -33,6 +33,196 @@ def test_admin_config_usecase_exposes_pr4_methods() -> None:
     assert callable(getattr(AdminConfigUsecase, "save_unified_config", None))
 
 
+def test_env_codec_reads_telegram_outbox_enabled_from_runtime_key() -> None:
+    config = AdminConfigEnvCodec().build_public_config(SimpleNamespace(TG_OUTBOX_ENABLED=False))
+
+    assert config["telegram"]["outbox_enabled"] is False
+
+
+@pytest.mark.asyncio
+async def test_save_unified_config_writes_telegram_outbox_runtime_key() -> None:
+    calls: list[tuple[dict[str, str | None], bool]] = []
+
+    async def _apply_runtime_settings(_app, _changed_keys=None) -> None:
+        return None
+
+    uc = AdminConfigUsecase(
+        env_loader=lambda: {"TG_OUTBOX_ENABLED": "0"},
+        env_updater=lambda changes, verify: calls.append((dict(changes), bool(verify))) or True,
+        reload_settings_fn=lambda: None,
+        runtime_applicator=_apply_runtime_settings,
+        config_key_mapping=build_env_key_mapping(),
+        codec=AdminConfigEnvCodec(),
+        inline_hint_checker=lambda value: False,
+        restart_keys_resolver=lambda changed_keys: [],
+    )
+
+    result = await uc.save_unified_config({"telegram": {"outbox_enabled": True}}, app=object(), user="admin")
+
+    assert result["ok"] is True
+    assert calls == [
+        ({"TG_OUTBOX_ENABLED": "1"}, True),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_save_unified_config_rejects_invalid_forward_allow_no_token_string() -> None:
+    updates: list[tuple[dict[str, str | None], bool]] = []
+    uc = AdminConfigUsecase(
+        env_loader=lambda: {},
+        env_updater=lambda changes, verify=True: updates.append((dict(changes), verify)) or True,
+        strict_reload_settings_fn=lambda: None,
+        config_key_mapping=build_env_key_mapping(),
+    )
+
+    result = await uc.save_unified_config({"forward": {"allow_no_token": "maybe"}}, app=None, user="admin")
+
+    assert result["ok"] is False
+    assert "forward.allow_no_token" in str(result.get("detail") or "")
+    assert updates == []
+
+
+@pytest.mark.asyncio
+async def test_save_unified_config_rejects_invalid_webhook_allowed_ips() -> None:
+    updates: list[tuple[dict[str, str | None], bool]] = []
+    uc = AdminConfigUsecase(
+        env_loader=lambda: {},
+        env_updater=lambda changes, verify=True: updates.append((dict(changes), verify)) or True,
+        strict_reload_settings_fn=lambda: None,
+        config_key_mapping=build_env_key_mapping(),
+    )
+
+    result = await uc.save_unified_config({"settings": {"webhook_allowed_ips": ["not-a-cidr"]}}, app=None, user="admin")
+
+    assert result["ok"] is False
+    assert "settings.webhook_allowed_ips" in str(result.get("detail") or "")
+    assert updates == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("raw", ["not-a-chat-id", "()"])
+async def test_save_unified_config_rejects_invalid_telegram_allowed_chat_ids_string(raw: str) -> None:
+    updates: list[tuple[dict[str, str | None], bool]] = []
+    uc = AdminConfigUsecase(
+        env_loader=lambda: {},
+        env_updater=lambda changes, verify=True: updates.append((dict(changes), verify)) or True,
+        strict_reload_settings_fn=lambda: None,
+        config_key_mapping=build_env_key_mapping(),
+    )
+
+    result = await uc.save_unified_config({"telegram": {"allowed_chat_ids": raw}}, app=None, user="admin")
+
+    assert result["ok"] is False
+    assert "telegram.allowed_chat_ids" in str(result.get("detail") or "")
+    assert updates == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("payload_value", "expected_env"),
+    [
+        (["127.0.0.1", "10.0.0.0/24"], '["127.0.0.1", "10.0.0.0/24"]'),
+        ("127.0.0.1,10.0.0.0/24", '["127.0.0.1", "10.0.0.0/24"]'),
+    ],
+)
+async def test_save_unified_config_accepts_valid_webhook_allowed_ips(payload_value: object, expected_env: str) -> None:
+    updates: list[tuple[dict[str, str | None], bool]] = []
+    uc = AdminConfigUsecase(
+        env_loader=lambda: {},
+        env_updater=lambda changes, verify=True: updates.append((dict(changes), verify)) or True,
+        strict_reload_settings_fn=lambda: None,
+        config_key_mapping=build_env_key_mapping(),
+    )
+
+    result = await uc.save_unified_config({"settings": {"webhook_allowed_ips": payload_value}}, app=None, user="admin")
+
+    assert result["ok"] is True
+    assert updates == [({"WEBHOOK_ALLOWED_IPS": expected_env}, True)]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("payload_value", "expected_env"),
+    [
+        (["10.0.0.1/32"], '["10.0.0.1/32"]'),
+        ("10.0.0.1/32,10.0.0.2", '["10.0.0.1/32", "10.0.0.2"]'),
+    ],
+)
+async def test_save_unified_config_accepts_valid_webhook_trusted_proxy_ips(payload_value: object, expected_env: str) -> None:
+    updates: list[tuple[dict[str, str | None], bool]] = []
+    uc = AdminConfigUsecase(
+        env_loader=lambda: {},
+        env_updater=lambda changes, verify=True: updates.append((dict(changes), verify)) or True,
+        strict_reload_settings_fn=lambda: None,
+        config_key_mapping=build_env_key_mapping(),
+    )
+
+    result = await uc.save_unified_config({"settings": {"webhook_trusted_proxy_ips": payload_value}}, app=None, user="admin")
+
+    assert result["ok"] is True
+    assert updates == [({"WEBHOOK_TRUSTED_PROXY_IPS": expected_env}, True)]
+
+
+@pytest.mark.asyncio
+async def test_save_unified_config_rejects_invalid_webhook_trusted_proxy_ips() -> None:
+    updates: list[tuple[dict[str, str | None], bool]] = []
+    uc = AdminConfigUsecase(
+        env_loader=lambda: {},
+        env_updater=lambda changes, verify=True: updates.append((dict(changes), verify)) or True,
+        strict_reload_settings_fn=lambda: None,
+        config_key_mapping=build_env_key_mapping(),
+    )
+
+    result = await uc.save_unified_config({"settings": {"webhook_trusted_proxy_ips": ["not-a-cidr"]}}, app=None, user="admin")
+
+    assert result["ok"] is False
+    assert "settings.webhook_trusted_proxy_ips" in str(result.get("detail") or "")
+    assert updates == []
+
+
+@pytest.mark.parametrize("raw", ["false", "0", "no", "off", False])
+def test_env_codec_reads_string_false_bool_field_as_false(raw: object) -> None:
+    settings = SimpleNamespace(FORWARD_BRIDGE_ALLOW_NO_TOKEN=raw)
+
+    value = AdminConfigEnvCodec().read_field_value(settings, section="forward", field_name="allow_no_token")
+
+    assert value is False
+
+
+@pytest.mark.parametrize(
+    ("section", "field_name", "env_key", "raw", "expected"),
+    [
+        ("forward", "allow_no_token", "FORWARD_BRIDGE_ALLOW_NO_TOKEN", "", True),
+        ("forward", "allow_no_token", "FORWARD_BRIDGE_ALLOW_NO_TOKEN", "maybe", False),
+        ("forward", "allow_no_token", "FORWARD_BRIDGE_ALLOW_NO_TOKEN", None, True),
+        ("forward", "allow_public_notify", "FORWARD_BRIDGE_ALLOW_PUBLIC_NOTIFY", "", False),
+        ("forward", "allow_public_notify", "FORWARD_BRIDGE_ALLOW_PUBLIC_NOTIFY", "maybe", False),
+        ("forward", "allow_public_notify", "FORWARD_BRIDGE_ALLOW_PUBLIC_NOTIFY", None, False),
+    ],
+)
+def test_env_codec_bool_field_falls_back_to_field_default(
+    section: str,
+    field_name: str,
+    env_key: str,
+    raw: object,
+    expected: bool,
+) -> None:
+    settings = SimpleNamespace() if raw is None else SimpleNamespace(**{env_key: raw})
+
+    value = AdminConfigEnvCodec().read_field_value(settings, section=section, field_name=field_name)
+
+    assert value is expected
+
+
+@pytest.mark.parametrize("raw", ["true", "1", "yes", "on", True, "", None])
+def test_env_codec_reads_string_true_or_empty_bool_field_as_default_true(raw: object) -> None:
+    settings = SimpleNamespace(FORWARD_BRIDGE_ALLOW_NO_TOKEN=raw)
+
+    value = AdminConfigEnvCodec().read_field_value(settings, section="forward", field_name="allow_no_token")
+
+    assert value is True
+
+
 def test_resolve_restart_required_keys_excludes_runtime_notifier_retry_tuning() -> None:
     assert resolve_restart_required_keys(
         [
@@ -100,6 +290,161 @@ async def test_save_unified_config_ignores_masked_secret() -> None:
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("old_env", "payload", "unexpected_key"),
+    [
+        ({"TG_BOT_POLL_TIMEOUT": "20"}, {"telegram": {"poll_timeout": 30}}, "TG_BOT_POLL_TIMEOUT"),
+        ({"TG_BOT_ALLOWED_USER_IDS": "[]"}, {"telegram": {"allowed_user_ids": [123]}}, "TG_BOT_ALLOWED_USER_IDS"),
+        ({"TG_BOT_ALLOWED_CHAT_IDS": "[]"}, {"telegram": {"allowed_chat_ids": [456]}}, "TG_BOT_ALLOWED_CHAT_IDS"),
+        ({"TG_BOT_WEBHOOK_SECRET": "old"}, {"telegram": {"webhook_secret": "new"}}, "TG_BOT_WEBHOOK_SECRET"),
+        ({"TG_OUTBOX_ENABLED": "0"}, {"telegram": {"outbox_enabled": True}}, "TG_OUTBOX_ENABLED"),
+    ],
+)
+async def test_save_unified_config_does_not_mark_hot_read_tg_fields_as_restart_required(
+    old_env: dict[str, str],
+    payload: dict[str, dict[str, object]],
+    unexpected_key: str,
+) -> None:
+    async def _apply_runtime_settings(_app, _changed_keys=None) -> None:
+        return None
+
+    uc = AdminConfigUsecase(
+        env_loader=lambda: dict(old_env),
+        env_updater=lambda changes, verify: True,
+        reload_settings_fn=lambda: None,
+        runtime_applicator=_apply_runtime_settings,
+        config_key_mapping=build_env_key_mapping(),
+        codec=AdminConfigEnvCodec(),
+        inline_hint_checker=lambda value: False,
+        restart_keys_resolver=resolve_restart_required_keys,
+    )
+
+    result = await uc.save_unified_config(payload, app=object(), user="admin")
+
+    assert result["ok"] is True
+    assert unexpected_key not in result["restart_required_keys"]
+
+
+@pytest.mark.asyncio
+async def test_save_unified_config_forward_allow_no_token_is_hot_read_and_not_restart_required() -> None:
+    calls: list[tuple[dict[str, str | None], bool]] = []
+
+    async def _apply_runtime_settings(_app, _changed_keys=None) -> None:
+        return None
+
+    uc = AdminConfigUsecase(
+        env_loader=lambda: {"FORWARD_BRIDGE_ALLOW_NO_TOKEN": "1"},
+        env_updater=lambda changes, verify: calls.append((dict(changes), bool(verify))) or True,
+        reload_settings_fn=lambda: None,
+        runtime_applicator=_apply_runtime_settings,
+        config_key_mapping=build_env_key_mapping(),
+        codec=AdminConfigEnvCodec(),
+        inline_hint_checker=lambda value: False,
+        restart_keys_resolver=resolve_restart_required_keys,
+    )
+
+    result = await uc.save_unified_config({"forward": {"allow_no_token": False}}, app=object(), user="admin")
+
+    assert result["ok"] is True
+    assert calls == [({"FORWARD_BRIDGE_ALLOW_NO_TOKEN": "0"}, True)]
+    assert "FORWARD_BRIDGE_ALLOW_NO_TOKEN" not in result["restart_required_keys"]
+
+
+@pytest.mark.asyncio
+async def test_save_unified_config_persists_sensitive_secret_containing_asterisk() -> None:
+    calls: list[tuple[dict[str, str | None], bool]] = []
+
+    async def _apply_runtime_settings(_app, _changed_keys=None) -> None:
+        return None
+
+    uc = AdminConfigUsecase(
+        env_loader=lambda: {"WEBHOOK_SECRET": "old-secret"},
+        env_updater=lambda changes, verify: calls.append((dict(changes), bool(verify))) or True,
+        reload_settings_fn=lambda: None,
+        runtime_applicator=_apply_runtime_settings,
+        iter_payload_fields=lambda payload: [("settings", "webhook_secret", "ab*cd123")],
+        config_key_mapping={"settings": {"webhook_secret": "WEBHOOK_SECRET"}},
+        value_encoder=lambda value, *, env_key: str(value),
+        inline_hint_checker=lambda value: False,
+        restart_keys_resolver=lambda changed_keys: [],
+    )
+
+    result = await uc.save_unified_config({"settings": {"webhook_secret": "ab*cd123"}}, app=None, user="admin")
+
+    assert result["ok"] is True
+    assert result["flash"]["title"] == "已保存"
+    assert calls == [
+        ({"WEBHOOK_SECRET": "ab*cd123"}, True),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_save_unified_config_rejects_invalid_nested_group_payload_instead_of_noop_success() -> None:
+    uc = AdminConfigUsecase(
+        env_loader=lambda: {"EMBY_BASE_URL": "http://old.local"},
+        env_updater=lambda changes, verify: True,
+        reload_settings_fn=lambda: None,
+        runtime_applicator=lambda app, changed_keys=None: None,
+        config_key_mapping={"settings": {"emby_base_url": "EMBY_BASE_URL"}},
+        value_encoder=lambda value, *, env_key: str(value),
+        inline_hint_checker=lambda value: False,
+        restart_keys_resolver=lambda changed_keys: [],
+    )
+
+    result = await uc.save_unified_config({"settings": []}, app=None, user="admin")
+
+    assert result["ok"] is False
+    assert "settings" in result["detail"]
+
+
+@pytest.mark.asyncio
+async def test_save_unified_config_rejects_invalid_hdhive_accounts_instead_of_noop_success() -> None:
+    from services.admin_config.hdhive_accounts import merge_hdhive_accounts
+
+    old_accounts = '[{"username":"alice","password":"old-secret","remark":"main"}]'
+    calls: list[tuple[dict[str, str | None], bool]] = []
+    uc = AdminConfigUsecase(
+        env_loader=lambda: {"HDHIVE_ACCOUNTS": old_accounts},
+        env_updater=lambda changes, verify: calls.append((dict(changes), bool(verify))) or True,
+        reload_settings_fn=lambda: None,
+        runtime_applicator=lambda app, changed_keys=None: None,
+        config_key_mapping=build_env_key_mapping(),
+        codec=AdminConfigEnvCodec(),
+        inline_hint_checker=lambda value: False,
+        hdhive_merger=merge_hdhive_accounts,
+        restart_keys_resolver=lambda changed_keys: [],
+    )
+
+    result = await uc.save_unified_config({"hdhive": {"hdhive_accounts": "bad-payload"}}, app=None, user="admin")
+
+    assert result["ok"] is False
+    assert "hdhive.hdhive_accounts" in result["detail"]
+    assert calls == []
+
+
+@pytest.mark.asyncio
+async def test_save_unified_config_rejects_unknown_group_or_field() -> None:
+    uc = AdminConfigUsecase(
+        env_loader=lambda: {"EMBY_BASE_URL": "http://old.local"},
+        env_updater=lambda changes, verify: True,
+        reload_settings_fn=lambda: None,
+        runtime_applicator=lambda app, changed_keys=None: None,
+        config_key_mapping={"settings": {"emby_base_url": "EMBY_BASE_URL"}},
+        value_encoder=lambda value, *, env_key: str(value),
+        inline_hint_checker=lambda value: False,
+        restart_keys_resolver=lambda changed_keys: [],
+    )
+
+    unknown_group = await uc.save_unified_config({"unknown": {"field": "value"}}, app=None, user="admin")
+    unknown_field = await uc.save_unified_config({"settings": {"typo_field": "value"}}, app=None, user="admin")
+
+    assert unknown_group["ok"] is False
+    assert "unknown.field" in unknown_group["detail"]
+    assert unknown_field["ok"] is False
+    assert "settings.typo_field" in unknown_field["detail"]
+
+
+@pytest.mark.asyncio
 async def test_save_unified_config_persists_non_sensitive_cron_with_asterisks() -> None:
     calls: list[tuple[dict[str, str | None], bool]] = []
 
@@ -123,6 +468,35 @@ async def test_save_unified_config_persists_non_sensitive_cron_with_asterisks() 
     assert result["ok"] is True
     assert calls == [
         ({"HDHIVE_CHECKIN_CRON": "15 6 * * *"}, True),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_save_unified_config_rolls_back_on_runtime_apply_result_failure() -> None:
+    calls: list[tuple[dict[str, str | None], bool]] = []
+
+    async def _apply_runtime_settings(_app, _changed_keys=None) -> SimpleNamespace:
+        return SimpleNamespace(ok=False, failures=["worker_start_failed"])
+
+    uc = AdminConfigUsecase(
+        env_loader=lambda: {"NOTIFIER_MAX_QUEUE_SIZE": "10"},
+        env_updater=lambda changes, verify: calls.append((dict(changes), bool(verify))) or True,
+        reload_settings_fn=lambda: None,
+        runtime_applicator=_apply_runtime_settings,
+        iter_payload_fields=lambda payload: [("settings", "notifier_queue_size", 20)],
+        config_key_mapping={"settings": {"notifier_queue_size": "NOTIFIER_MAX_QUEUE_SIZE"}},
+        value_encoder=lambda value, *, env_key: str(value),
+        inline_hint_checker=lambda value: False,
+        restart_keys_resolver=lambda changed_keys: [],
+    )
+
+    result = await uc.save_unified_config({"settings": {"notifier_queue_size": 20}}, app=object(), user="admin")
+
+    assert result["ok"] is False
+    assert "worker_start_failed" in result["detail"]
+    assert calls == [
+        ({"NOTIFIER_MAX_QUEUE_SIZE": "20"}, True),
+        ({"NOTIFIER_MAX_QUEUE_SIZE": "10"}, False),
     ]
 
 
@@ -156,16 +530,17 @@ async def test_save_unified_config_rolls_back_on_runtime_apply_failure() -> None
 
 
 @pytest.mark.asyncio
-async def test_save_unified_config_stops_when_env_snapshot_cannot_load() -> None:
+async def test_save_unified_config_aborts_when_env_snapshot_unreadable() -> None:
     calls: list[tuple[dict[str, str | None], bool]] = []
 
-    def _load_boom() -> dict[str, str]:
-        raise OSError("env unreadable")
+    def _load_env() -> dict[str, str]:
+        raise OSError("cannot read env")
 
     uc = AdminConfigUsecase(
-        env_loader=_load_boom,
+        env_loader=_load_env,
         env_updater=lambda changes, verify: calls.append((dict(changes), bool(verify))) or True,
         reload_settings_fn=lambda: None,
+        strict_reload_settings_fn=lambda: None,
         runtime_applicator=lambda app, changed_keys=None: None,
         iter_payload_fields=lambda payload: [("settings", "emby_base_url", "http://new.local")],
         config_key_mapping={"settings": {"emby_base_url": "EMBY_BASE_URL"}},
@@ -176,18 +551,50 @@ async def test_save_unified_config_stops_when_env_snapshot_cannot_load() -> None
 
     result = await uc.save_unified_config({"settings": {"emby_base_url": "http://new.local"}}, app=object(), user="admin")
 
-    assert result == {"ok": False, "detail": "读取当前配置快照失败，保存已中止"}
+    assert result["ok"] is False
+    assert "读取当前配置快照失败" in result["detail"]
     assert calls == []
 
 
 @pytest.mark.asyncio
-async def test_save_unified_config_falls_back_to_apply_app_only_on_type_error() -> None:
+async def test_save_unified_config_rejects_invalid_value_when_strict_reload_fails() -> None:
+    calls: list[tuple[dict[str, str | None], bool]] = []
+    strict_calls: list[str] = []
+
+    async def _strict_reload_settings() -> None:
+        strict_calls.append("strict")
+        raise ValueError("invalid config")
+
+    uc = AdminConfigUsecase(
+        env_loader=lambda: {"EMBY_BASE_URL": "http://old.local"},
+        env_updater=lambda changes, verify: calls.append((dict(changes), bool(verify))) or True,
+        reload_settings_fn=lambda: None,
+        strict_reload_settings_fn=_strict_reload_settings,
+        runtime_applicator=lambda app, changed_keys=None: None,
+        iter_payload_fields=lambda payload: [("settings", "emby_base_url", "not-a-url")],
+        config_key_mapping={"settings": {"emby_base_url": "EMBY_BASE_URL"}},
+        value_encoder=lambda value, *, env_key: str(value),
+        inline_hint_checker=lambda value: False,
+        restart_keys_resolver=lambda changed_keys: [],
+    )
+
+    result = await uc.save_unified_config({"settings": {"emby_base_url": "not-a-url"}}, app=object(), user="admin")
+
+    assert result["ok"] is False
+    assert "配置校验失败" in result["detail"]
+    assert strict_calls == ["strict"]
+    assert calls == [
+        ({"EMBY_BASE_URL": "not-a-url"}, True),
+        ({"EMBY_BASE_URL": "http://old.local"}, False),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_save_unified_config_supports_legacy_runtime_applicator_signature() -> None:
     applied: list[tuple[object, object]] = []
 
-    async def _apply_runtime_settings(app, changed_keys=None) -> None:
-        applied.append((app, changed_keys))
-        if changed_keys is not None:
-            raise TypeError("legacy signature")
+    async def _apply_runtime_settings(app) -> None:
+        applied.append((app, None))
 
     uc = AdminConfigUsecase(
         env_loader=lambda: {"EMBY_BASE_URL": "http://old.local"},
@@ -205,7 +612,40 @@ async def test_save_unified_config_falls_back_to_apply_app_only_on_type_error() 
 
     assert result["ok"] is True
     assert result["restart_required_keys"] == ["EMBY_BASE_URL"]
-    assert applied == [("app", ["EMBY_BASE_URL"]), ("app", None)]
+    assert applied == [("app", None)]
+
+
+@pytest.mark.asyncio
+async def test_save_unified_config_does_not_fallback_on_internal_typeerror_from_runtime_applicator() -> None:
+    updates: list[tuple[dict[str, str | None], bool]] = []
+    applied: list[tuple[object, list[str] | None]] = []
+
+    async def _apply_runtime_settings(app, changed_keys=None) -> None:
+        applied.append((app, None if changed_keys is None else list(changed_keys)))
+        if changed_keys is not None:
+            raise TypeError("internal bug")
+
+    uc = AdminConfigUsecase(
+        env_loader=lambda: {"EMBY_BASE_URL": "http://old.local"},
+        env_updater=lambda changes, verify: updates.append((dict(changes), bool(verify))) or True,
+        reload_settings_fn=lambda: None,
+        runtime_applicator=_apply_runtime_settings,
+        iter_payload_fields=lambda payload: [("settings", "emby_base_url", "http://new.local")],
+        config_key_mapping={"settings": {"emby_base_url": "EMBY_BASE_URL"}},
+        value_encoder=lambda value, *, env_key: str(value),
+        inline_hint_checker=lambda value: False,
+        restart_keys_resolver=lambda changed_keys: [],
+    )
+
+    result = await uc.save_unified_config({"settings": {"emby_base_url": "http://new.local"}}, app="app", user="admin")
+
+    assert result["ok"] is False
+    assert "配置校验失败" in result["detail"]
+    assert applied == [("app", ["EMBY_BASE_URL"])]
+    assert updates == [
+        ({"EMBY_BASE_URL": "http://new.local"}, True),
+        ({"EMBY_BASE_URL": "http://old.local"}, False),
+    ]
 
 
 @pytest.mark.asyncio
@@ -420,18 +860,19 @@ def test_should_reset_dedup_clients_for_cloud115_and_rapid_keys() -> None:
 
     assert routes_config._should_reset_dedup_clients(["CLOUD115_COOKIE"]) is True
     assert routes_config._should_reset_dedup_clients(["NETDISK_RAPID_ENABLED"]) is True
-    assert routes_config._should_reset_dedup_clients(["EMBY_BASE_URL"]) is False
+    assert routes_config._should_reset_dedup_clients(["EMBY_BASE_URL"]) is True
+    assert routes_config._should_reset_dedup_clients(["EMBY_API_KEY"]) is True
 
 
 @pytest.mark.asyncio
-async def test_post_apply_config_hook_resets_dedup_clients_only_for_cloud115_or_rapid(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_post_apply_config_hook_resets_dedup_clients_for_external_client_keys(monkeypatch: pytest.MonkeyPatch) -> None:
     import admin.routes_config as routes_config
 
     calls: list[str] = []
     monkeypatch.setattr(routes_config.dedup_bootstrap, "reset_clients", lambda: calls.append("reset"))
 
     await routes_config._post_apply_config_hook(app=None, changed_keys=["EMBY_BASE_URL"])
-    assert calls == []
+    assert calls == ["reset"]
 
     await routes_config._post_apply_config_hook(app=None, changed_keys=["NETDISK_RAPID_ENABLED"])
-    assert calls == ["reset"]
+    assert calls == ["reset", "reset"]

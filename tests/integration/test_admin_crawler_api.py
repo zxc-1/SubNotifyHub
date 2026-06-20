@@ -837,6 +837,20 @@ def test_payload_to_plan_wrong_shape_keywords_normalizes_to_empty_list() -> None
     assert payload["keywords"] == []
 
 
+def test_payload_to_plan_wrong_shape_sources_normalizes_to_empty_list() -> None:
+    payload = crawler_api._payload_to_plan(
+        {
+            "name": "计划 A",
+            "sources": "sht",
+            "sections": ["亚洲无码"],
+            "freq": "manual",
+        }
+    )
+
+    assert payload["sources"] == []
+    assert payload["sections"] == {}
+
+
 def test_payload_to_plan_update_omits_keywords_when_field_absent() -> None:
     payload = crawler_api._payload_to_plan(
         {
@@ -1165,3 +1179,26 @@ def test_settings_config_roundtrip_and_helpers(client: TestClient, stub_uc: Stub
     assert test_cd2_calls, "test_cd2 was not called"
     _name, kwargs = test_cd2_calls[-1]
     assert kwargs["cfg"]["base_url"] == "http://cd2-new.local"
+
+
+def test_settings_update_parses_string_false_notify_enabled(client: TestClient, stub_uc: StubUsecase) -> None:
+    stub_uc._set(
+        "config_update",
+        {
+            "ok": True,
+            "data": {"deliver": {"notify_enabled": False}},
+            "meta": {},
+            "error": None,
+        },
+    )
+
+    resp = client.post(
+        "/admin/crawler/api/settings",
+        json={"notify_enabled": "false"},
+    )
+
+    assert resp.status_code == 200, resp.text
+    update_calls = [c for c in stub_uc.calls if c[0] == "config_update"]
+    assert update_calls, "config_update was not called"
+    _name, kwargs = update_calls[-1]
+    assert kwargs["patch"]["deliver"]["notify_enabled"] is False

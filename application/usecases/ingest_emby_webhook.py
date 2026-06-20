@@ -30,10 +30,24 @@ def _extract_item_fields(payload: Any) -> tuple[str, str, str]:
         if isinstance(payload, dict):
             item = payload.get("Item") or payload.get("item") or {}
             if not isinstance(item, dict):
-                return "", "", ""
+                item = {}
             item_id = str(item.get("Id") or item.get("id") or "")
             item_name = str(item.get("Name") or item.get("name") or "")
             created_raw = str(item.get("DateCreated") or item.get("DateAdded") or item.get("PremiereDate") or "")
+            if not item_id:
+                item_id = str(payload.get("ItemId") or payload.get("itemId") or "")
+            if not item_name:
+                item_name = str(payload.get("ItemName") or payload.get("itemName") or "")
+            if not created_raw:
+                created_raw = str(
+                    payload.get("DateCreated")
+                    or payload.get("dateCreated")
+                    or payload.get("DateAdded")
+                    or payload.get("dateAdded")
+                    or payload.get("PremiereDate")
+                    or payload.get("premiereDate")
+                    or ""
+                )
             return item_id, item_name, created_raw
     except (ValueError, TypeError, AttributeError, KeyError) as e:
         logger.detail(f"条目字段提取失败（返回空值） - 原因={type(e).__name__}")
@@ -177,7 +191,7 @@ async def ingest_emby_webhook(  # noqa: C901  # modularity: ignore
                     item_name=item_name,
                     created_raw=created_raw,
                 )
-        except (ValueError, TypeError, AttributeError) as e:
+        except (ValueError, TypeError, AttributeError, RuntimeError, OSError) as e:
             # If dedup check fails, proceed with enqueue (fail-open).
             logger.detail(f"去重检查失败（继续入队） - dedup_key={dedup_key}, 原因={type(e).__name__}")
 
@@ -209,7 +223,7 @@ async def ingest_emby_webhook(  # noqa: C901  # modularity: ignore
         try:
             if getattr(deduper, "mark", None):
                 deduper.mark(dedup_key)
-        except (ValueError, TypeError, AttributeError) as e:
+        except (ValueError, TypeError, AttributeError, RuntimeError, OSError) as e:
             logger.warn_once(
                 f"⚠️ 非关键异常已忽略：去重标记失败（已忽略） - dedup_key={dedup_key}, 原因={type(e).__name__}。"
                 "建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。"

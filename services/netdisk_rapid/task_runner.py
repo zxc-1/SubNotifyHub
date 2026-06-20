@@ -234,4 +234,4 @@ class NetdiskRapidTaskRunner:
 
     def _cancel_requested(self, context: Any) -> bool:
         checker = getattr(context, "cancel_requested", None)
-        return bool(callable(checker) and checker())
+        return callable(checker) and checker() is True

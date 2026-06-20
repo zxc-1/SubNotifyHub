@@ -4,6 +4,7 @@ import asyncio
 from dataclasses import dataclass
 
 from core.admin_auth import (
+    admin_session_version_from_record,
     generate_random_password,
     hash_password,
     is_legacy_hash,
@@ -23,6 +24,13 @@ logger = get_biz_logger_adapter("emby_notifier.services.admin_auth")
 class AdminLoginResult:
     ok: bool
     must_change_password: bool = False
+    session_version: str = ""
+
+
+@dataclass
+class AdminPasswordResetResult:
+    new_password: str
+    session_version: str
 
 
 class AdminAuthUsecase:
@@ -45,32 +53,44 @@ class AdminAuthUsecase:
             logger.warn("⚠️ 管理员登录失败：用户名或密码不正确，已拒绝登录。建议确认账号信息后重试。", 用户名=username, trace_id=get_trace_id())
             return AdminLoginResult(ok=False)
 
-        # Auto-upgrade legacy hashes on successful login.
+        session_version = admin_session_version_from_record(rec)
+
+        # Auto-upgrade legacy hashes on successful login; also backfill
+        # session_version for credential records created by older builds.
         try:
-            if is_legacy_hash(stored_hash):
-                new_hash = hash_password(password)
-                await asyncio.to_thread(
+            if is_legacy_hash(stored_hash) or not session_version:
+                password_hash = hash_password(password) if is_legacy_hash(stored_hash) else stored_hash
+                session_version = await asyncio.to_thread(
                     save_admin_credentials,
                     settings.ADMIN_USERNAME,
-                    new_hash,
+                    password_hash,
                     settings=settings,
                     must_change_password=must_change_password,
                 )
-        except (OSError, RuntimeError, ValueError):
+        except (OSError, RuntimeError, ValueError) as e:
             best_effort_log(
                 logger,
                 "⚠️ 管理员密码哈希升级已跳过：写入新哈希失败，但本次登录不受影响。建议检查凭据文件写权限。",
                 component="admin_auth",
             )
+            if not session_version:
+                raise RuntimeError("admin session version backfill failed") from e
+
+        if not session_version:
+            raise RuntimeError("admin session version unavailable")
 
         logger.ok("✅ 管理员登录成功：身份验证通过，已建立会话。无需操作。", 用户名=username, trace_id=get_trace_id())
-        return AdminLoginResult(ok=True, must_change_password=bool(must_change_password))
+        return AdminLoginResult(
+            ok=True,
+            must_change_password=bool(must_change_password),
+            session_version=session_version,
+        )
 
-    async def reset_password(self) -> str:
+    async def reset_password(self) -> AdminPasswordResetResult:
         settings = get_settings()
         new_password = generate_random_password(8)
         password_hash = hash_password(new_password)
-        await asyncio.to_thread(
+        session_version = await asyncio.to_thread(
             save_admin_credentials,
             settings.ADMIN_USERNAME,
             password_hash,
@@ -78,7 +98,7 @@ class AdminAuthUsecase:
             must_change_password=True,
         )
         logger.warn("⚠️ 管理员已触发重置密码：将生成新密码（不会写入日志）。建议立即复制新密码并尽快修改为自定义密码。", trace_id=get_trace_id())
-        return new_password
+        return AdminPasswordResetResult(new_password=new_password, session_version=session_version)
 
     async def change_password(
         self,
@@ -86,7 +106,7 @@ class AdminAuthUsecase:
         new_password: str,
         current_password: str = "",
         allow_skip_current: bool = False,
-    ) -> None:
+    ) -> str:
         new_password = (new_password or "").strip()
         current_password = (current_password or "").strip()
 
@@ -107,7 +127,7 @@ class AdminAuthUsecase:
             raise PermissionError("CURRENT_PASSWORD_INVALID")
 
         password_hash = hash_password(new_password)
-        await asyncio.to_thread(
+        session_version = await asyncio.to_thread(
             save_admin_credentials,
             settings.ADMIN_USERNAME,
             password_hash,
@@ -124,6 +144,7 @@ class AdminAuthUsecase:
                 p.unlink(missing_ok=True)  # py3.11+
         except Exception:
             best_effort_log(logger, "⚠️ 清理初始化密码标记失败：不会影响登录，但可能导致页面仍提示初始化状态。建议检查文件权限后重试。", component="admin_auth")
+        return session_version
 
     async def session_probe(self, current_flag: bool) -> bool:
         # prefer persisted record

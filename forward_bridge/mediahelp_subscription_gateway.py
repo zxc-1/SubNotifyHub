@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+import asyncio
 from typing import Any
+
+import httpx
 
 from core.logging import get_biz_logger
 from core.metrics import metrics
@@ -22,6 +25,29 @@ from .subscriptions_core import (
 )
 
 biz = get_biz_logger(__name__)
+
+
+def _str_default(value: Any, default: str = "") -> str:
+    if isinstance(value, str):
+        return value
+    if value is None:
+        return default
+    return default
+
+
+def _schedule_refresh_sub_cache_best_effort() -> None:
+    coro = refresh_sub_cache(force=True)
+    try:
+        create_task_logged(coro, name="refresh_sub_cache", log=biz)
+    except (RuntimeError, ValueError) as e:
+        try:
+            coro.close()
+        except RuntimeError:
+            pass
+        biz.warn_once(
+            "⚠️ 非关键异常已忽略：创建订阅后调度刷新订阅缓存失败（已忽略）。建议：稍后手动刷新或等待下一轮同步。",
+            原因=type(e).__name__,
+        )
 
 
 class MediaHelpSubscriptionGateway:
@@ -59,18 +85,17 @@ class MediaHelpSubscriptionGateway:
         )
         return await self._submit_create_request(body=body, title=title, selected_seasons=selected_seasons)
 
-    async def execute_subscription(self, uuid: str) -> None:
-        await mh_execute_subscription(uuid)
+    async def execute_subscription(self, uuid: str) -> tuple[bool, str]:
+        return await mh_execute_subscription(uuid)
 
     def _extract_defaults(self, defaults: dict[str, Any]) -> tuple[str, str, str, str, str]:
-        cloud_type = str((defaults or {}).get("cloud_type") or "")
-        account_identifier = str((defaults or {}).get("account_identifier") or "")
-        target_directory = str((defaults or {}).get("save_dir") or (defaults or {}).get("target_directory") or "")
-        cron = str((defaults or {}).get("cron") or "0 */6 * * *")
+        defaults = defaults if isinstance(defaults, dict) else {}
+        cloud_type = _str_default(defaults.get("cloud_type"))
+        account_identifier = _str_default(defaults.get("account_identifier"))
+        target_directory = _str_default(defaults.get("save_dir") or defaults.get("target_directory"))
+        cron = _str_default(defaults.get("cron"), "0 */6 * * *") or "0 */6 * * *"
 
-        raw_quality = ""
-        if isinstance(defaults, dict):
-            raw_quality = str(defaults.get("quality") or defaults.get("quality_preference") or "").strip().lower()
+        raw_quality = _str_default(defaults.get("quality") or defaults.get("quality_preference")).strip().lower()
         quality_pref = "auto" if not raw_quality or raw_quality == "1080p" else raw_quality
         return cloud_type, account_identifier, target_directory, cron, quality_pref
 
@@ -89,12 +114,16 @@ class MediaHelpSubscriptionGateway:
             meta = await mh_search_media_by_name(str(tmdb_id), media_type, prefer_tmdb_id=tmdb_id, prefer_year=payload.year)
 
         if tmdb_id and isinstance(meta, dict):
-            hit_id = meta.get("id") or meta.get("tmdb_id") or meta.get("tmdbid")
-            try:
-                hit_id_int = int(hit_id) if hit_id not in (None, "") else None
-            except (ValueError, TypeError):
-                hit_id_int = None
-            if hit_id_int is not None and hit_id_int != tmdb_id:
+            hit_ids: list[int] = []
+            for key in ("id", "tmdb_id", "tmdbid"):
+                raw_hit_id = meta.get(key)
+                if raw_hit_id in (None, "") or isinstance(raw_hit_id, bool):
+                    continue
+                try:
+                    hit_ids.append(int(raw_hit_id))
+                except (ValueError, TypeError):
+                    continue
+            if hit_ids and tmdb_id not in hit_ids:
                 meta = None
 
         if not tmdb_id:
@@ -174,13 +203,24 @@ class MediaHelpSubscriptionGateway:
             original_title = (meta.get("original_title") or meta.get("original_name") or title) if isinstance(meta, dict) else title
             release_date = (meta.get("release_date") or meta.get("first_air_date") or "") if isinstance(meta, dict) else ""
             overview = meta.get("overview") or "" if isinstance(meta, dict) else ""
-            poster_path = meta.get("poster_path") or "" if isinstance(meta, dict) else ""
+            poster_value = meta.get("poster_path") if isinstance(meta, dict) else ""
+            poster_path = poster_value if isinstance(poster_value, str) else ""
             if poster_path and not poster_path.startswith("http"):
                 poster_path = get_tmdb_image_url(poster_path)
             if tmdb_id and not poster_path:
-                meta_poster = await fetch_tmdb_by_id(tmdb_id, media_type)
+                try:
+                    meta_poster = await fetch_tmdb_by_id(tmdb_id, media_type)
+                except (httpx.HTTPError, OSError, asyncio.TimeoutError, RuntimeError, ValueError, TypeError) as e:
+                    biz.warn_once(
+                        "⚠️ 非关键异常已忽略：TMDB 海报补拉失败（已忽略），将继续创建订阅。建议稍后检查 TMDB 连通性或手动刷新海报。",
+                        tmdb_id=tmdb_id,
+                        media_type=media_type,
+                        原因=type(e).__name__,
+                    )
+                    meta_poster = None
                 if isinstance(meta_poster, dict):
-                    poster_path = meta_poster.get("poster_path") or ""
+                    poster_value = meta_poster.get("poster_path") or ""
+                    poster_path = poster_value if isinstance(poster_value, str) else ""
                     if poster_path and not poster_path.startswith("http"):
                         poster_path = get_tmdb_image_url(poster_path)
             vote_average = meta.get("vote_average") or 0 if isinstance(meta, dict) else 0
@@ -221,7 +261,12 @@ class MediaHelpSubscriptionGateway:
             return "failed", resp_text or detail, {"title": title, "selected_seasons": list(selected_seasons), "detail": detail}
 
         if not isinstance(data, dict):
-            data = {}
+            detail = "MediaHelp 创建返回非对象 JSON"
+            return "failed", resp_text or detail, {"title": title, "selected_seasons": list(selected_seasons), "detail": detail}
+
+        if not data:
+            detail = "MediaHelp 创建返回非 JSON" if resp_text else "MediaHelp 创建返回空 JSON"
+            return "failed", resp_text or detail, {"title": title, "selected_seasons": list(selected_seasons), "detail": detail}
 
         code = data.get("code")
         message = str(data.get("message") or "").strip()
@@ -229,7 +274,7 @@ class MediaHelpSubscriptionGateway:
             detail = f"MediaHelp 创建订阅失败: code={code}, message={message}"
             return "failed", resp_text or detail, {"title": title, "selected_seasons": list(selected_seasons), "detail": detail}
 
-        create_task_logged(refresh_sub_cache(force=True), name="refresh_sub_cache", log=biz)
+        _schedule_refresh_sub_cache_best_effort()
         metrics.inc("forwardbridge_sub_create")
         return "created", resp_text or message or "created", {"title": title, "selected_seasons": list(selected_seasons)}
 

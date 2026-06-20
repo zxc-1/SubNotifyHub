@@ -20,6 +20,7 @@ class CrawlerConfigService:
         load_ui_config: Callable[[], dict[str, Any]] | None = None,
         default_config_from_env: Callable[[], dict[str, Any]] | None = None,
         resp_ok: Callable[..., dict[str, Any]] | None = None,
+        resp_err: Callable[..., dict[str, Any]] | None = None,
     ) -> None:
         if context is not None:
             read_overrides = context.read_overrides
@@ -38,6 +39,7 @@ class CrawlerConfigService:
         self.load_ui_config = load_ui_config
         self.default_config_from_env = default_config_from_env or (lambda: {})
         self.resp_ok = resp_ok
+        self.resp_err = resp_err
 
     def _public_config(self, config: Any) -> dict[str, Any]:
         base = self.default_config_from_env()
@@ -57,6 +59,45 @@ class CrawlerConfigService:
             }
         return ensure_response_envelope(self.resp_ok(payload), resp_ok=self.resp_ok)
 
+    def _wrap_err(self, code: str, message: str, *, details: Any = None) -> dict[str, Any]:
+        if self.resp_err is None:
+            return {
+                "ok": False,
+                "data": None,
+                "meta": {},
+                "error": {"code": code, "message": message or code, "details": details},
+            }
+        payload = self.resp_err(code, message, details=details)
+        if isinstance(payload, dict):
+            normalized = dict(payload)
+            normalized.setdefault("ok", False)
+            normalized.setdefault("data", None)
+            normalized.setdefault("meta", {})
+            normalized.setdefault("error", {"code": code, "message": message or code, "details": details})
+            return normalized
+        return {
+            "ok": False,
+            "data": None,
+            "meta": {},
+            "error": {"code": code, "message": message or code, "details": details},
+        }
+
+    def _invalid_top_level_sections(self, patch: Any) -> list[str]:
+        if patch is None:
+            return []
+        if not isinstance(patch, dict):
+            return ["<root>"]
+        return sorted(str(key) for key, value in patch.items() if not isinstance(value, dict))
+
+    def _invalid_nested_object_sections(self, patch: Any) -> list[str]:
+        if not isinstance(patch, dict):
+            return []
+        invalid: list[str] = []
+        crawler_patch = patch.get("crawler")
+        if isinstance(crawler_patch, dict) and "web_access" in crawler_patch and not isinstance(crawler_patch.get("web_access"), dict):
+            invalid.append("crawler.web_access")
+        return sorted(invalid)
+
     def get_ui_config(self) -> dict[str, Any]:
         return self.load_ui_config()
 
@@ -72,6 +113,14 @@ class CrawlerConfigService:
         return self._wrap_ok(config)
 
     async def config_update(self, patch: dict[str, Any]) -> dict[str, Any]:
+        invalid_sections = self._invalid_top_level_sections(patch)
+        invalid_sections.extend(self._invalid_nested_object_sections(patch))
+        if invalid_sections:
+            return self._wrap_err(
+                "invalid_config_patch",
+                "crawler config patch sections must be objects",
+                details={"sections": invalid_sections},
+            )
         self.update_ui_config(patch)
         config = self._public_config(self.get_ui_config())
         return self._wrap_ok(config)

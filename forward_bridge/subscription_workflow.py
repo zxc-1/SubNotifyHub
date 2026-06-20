@@ -5,6 +5,7 @@ from typing import Any
 from core.metrics import metrics
 
 from .catalog_resolver import CatalogResolver
+from .config import get_enable_season_filter
 from .mediahelp_subscription_gateway import MediaHelpSubscriptionGateway
 from .models import ForwardSubscribePayload
 from .payload_normalizer import PayloadNormalizer
@@ -12,7 +13,6 @@ from .subscription_events import SubscriptionEvents
 from .subscription_state_repo import SubscriptionStateRepo
 from .subscriptions_core import (
     _parse_selected_seasons,
-    get_settings,
     guess_media_type,
 )
 
@@ -28,7 +28,7 @@ def _build_notify_context(payload: ForwardSubscribePayload, media_type: str) -> 
 
 
 def _selected_seasons_for_create(payload: ForwardSubscribePayload, media_type: str) -> list[int]:
-    if get_settings().ENABLE_SEASON_FILTER and payload.season is not None and media_type == "tv":
+    if get_enable_season_filter() and payload.season is not None and media_type == "tv":
         return [int(payload.season)]
     return []
 
@@ -78,7 +78,7 @@ class SubscriptionWorkflow:
         ctx_notify: dict[str, Any],
     ) -> tuple[bool, str]:
         title = entry.get("name") or payload.name or ""
-        if (not get_settings().ENABLE_SEASON_FILTER) or media_type != "tv" or payload.season is None:
+        if (not get_enable_season_filter()) or media_type != "tv" or payload.season is None:
             await self._events.emit_success(
                 "already_subscribed",
                 payload,
@@ -137,7 +137,22 @@ class SubscriptionWorkflow:
 
         sub_uuid = entry.get("uuid") or (entry.get("raw") or {}).get("uuid")
         if sub_uuid:
-            await self._gateway.execute_subscription(str(sub_uuid))
+            execute_ok, execute_detail = await self._gateway.execute_subscription(str(sub_uuid))
+            if not execute_ok:
+                failure_detail = execute_detail or "execute subscription failed"
+                metrics.inc("forwardbridge_sub_create_failed")
+                await self._events.emit_failure(
+                    "create_failed",
+                    payload,
+                    tmdb_id=tmdb_id,
+                    title=title,
+                    season=payload.season,
+                    selected_seasons=new_seasons,
+                    reason="execute_failed",
+                    detail=failure_detail,
+                    media_type=media_type,
+                )
+                return False, failure_detail
 
         await self._events.emit_success(
             "updated_seasons",

@@ -57,6 +57,21 @@ def test_dashboard_chart_keeps_partial_when_emby_fallback_runs(monkeypatch) -> N
     assert result["payload"]["total"] == 1
 
 
+def test_dashboard_chart_counts_recent_store_iso_z_timestamps(monkeypatch) -> None:
+    set_settings_provider(lambda: _UnconfiguredSettings())
+    uc = get_dashboard_usecase(logger=_logger())
+    added_at = (datetime.now(timezone.utc) - timedelta(days=1)).isoformat().replace("+00:00", "Z")
+
+    async def _snapshot():
+        return [SimpleNamespace(added_at=added_at)]
+
+    app = SimpleNamespace(state=SimpleNamespace(recent_store=SimpleNamespace(snapshot=_snapshot)))
+    result = asyncio.run(uc.get_chart(app=app, time_range="week", trace_id="chart-iso-z"))
+
+    assert result["partial"] is False
+    assert result["payload"]["total"] == 1
+
+
 def test_dashboard_chart_marks_store_fallback_as_degraded(monkeypatch) -> None:
     set_settings_provider(lambda: _UnconfiguredSettings())
     uc = get_dashboard_usecase(logger=_logger())

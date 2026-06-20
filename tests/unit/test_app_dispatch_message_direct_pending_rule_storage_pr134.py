@@ -3,11 +3,13 @@ from __future__ import annotations
 import asyncio
 import importlib
 from pathlib import Path
+from types import SimpleNamespace
 
 import douban_hotlist.rules as rules_module
 import douban_hotlist.store as store_module
 import douban_hotlist.utils as utils_module
 import tg_bot.app.dispatch_message as message_module
+from ports import settings_provider
 
 MODULE_PATH = Path(message_module.__file__)
 
@@ -92,6 +94,51 @@ def test_dispatch_message_pending_rule_input_uses_direct_storage_submodule(monke
     assert handled is True
     assert seen == ["live-get", "live-delete"]
     assert sent == [(10, "已取消输入")]
+
+
+def test_dispatch_message_pending_rule_hotlist_disabled_clears_pending_without_rule_update(monkeypatch) -> None:
+    sent: list[tuple[int, str]] = []
+    deleted: list[dict] = []
+
+    monkeypatch.setattr(settings_provider, "_PROVIDER_SINGLETON", lambda: SimpleNamespace(HOTLIST_ENABLED=False))
+    monkeypatch.setattr(
+        message_module,
+        "_get_pending_rule_input",
+        lambda **_kwargs: {
+            "owner_chat_id": 99,
+            "list_key": "hk",
+            "list_url": "https://example.com/list",
+            "chat_type": "private",
+            "message_id": 0,
+            "panel_token": "",
+            "field": "kw_white",
+        },
+    )
+    monkeypatch.setattr(message_module, "_delete_pending_rule_input", lambda **kwargs: deleted.append(kwargs) or 1)
+    monkeypatch.setattr(
+        message_module,
+        "_pending_rule_modules",
+        lambda: (_ for _ in ()).throw(AssertionError("rule modules should not load when hotlist is disabled")),
+    )
+
+    async def _fake_send_message(chat_id: int, text: str) -> None:
+        sent.append((chat_id, text))
+
+    monkeypatch.setattr(message_module, "tg_send_message", _fake_send_message)
+
+    handled = asyncio.run(
+        message_module._handle_pending_rule_input(
+            text="drama",
+            chat_id=10,
+            user_id=20,
+            chat_type="private",
+        )
+    )
+
+    assert handled is True
+    assert deleted == [{"chat_id": 10, "user_id": 20}]
+    assert len(sent) == 1
+    assert "热榜功能未启用" in sent[0][1]
 
 
 def test_dispatch_message_source_does_not_keep_storage_package_root_import_for_pending_rule_input() -> None:

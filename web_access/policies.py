@@ -9,6 +9,8 @@ from urllib.parse import urlparse
 
 import yaml
 
+from core.bool_flags import parse_bool_flag
+
 from .constants import (
     DEFAULT_CIRCUIT_BREAKER_COOLDOWN_SEC,
     DEFAULT_CIRCUIT_BREAKER_THRESHOLD,
@@ -51,10 +53,10 @@ class PolicyResolver:
             profiles[name] = AccessPolicy(
                 name=name,
                 primary_mode=primary_mode,
-                allow_stealth_fallback=bool(spec.get("allow_stealth_fallback", True)),
+                allow_stealth_fallback=parse_bool_flag(spec.get("allow_stealth_fallback", True), default=True),
                 timeout_ms=int(spec.get("timeout_ms", 15000)),
-                use_session=bool(spec.get("use_session", True)),
-                session_required=bool(spec.get("session_required", False)),
+                use_session=parse_bool_flag(spec.get("use_session", True), default=True),
+                session_required=parse_bool_flag(spec.get("session_required", False), default=False),
                 cache_ttl_sec=int(spec.get("cache_ttl_sec", 0)),
                 cache_policy=str(spec.get("cache_policy", "policy")),
                 cache_scope=self._coerce_cache_scope(spec.get("cache_scope", "request")),
@@ -63,7 +65,7 @@ class PolicyResolver:
                 allowed_stealth_backends=allowed_backends,
                 stealth_configs={backend_name: dict(spec.get(backend_name, {})) for backend_name in _VALID_STEALTH_BACKENDS},
                 default_wait_selector=spec.get("default_wait_selector"),
-                default_require_visible_text=bool(spec.get("default_require_visible_text", False)),
+                default_require_visible_text=parse_bool_flag(spec.get("default_require_visible_text", False), default=False),
                 default_runtime_hints=self.sanitize_runtime_hints(spec.get("default_runtime_hints") or spec.get("runtime_hints") or {}),
                 owner=spec.get("owner"),
                 notes=spec.get("notes"),
@@ -172,12 +174,12 @@ class PolicyResolver:
     def _apply_scalar_overrides(self, updated: AccessPolicy, rule: dict[str, Any]) -> None:
         scalar_fields = {
             "timeout_ms": int,
-            "use_session": bool,
-            "session_required": bool,
+            "use_session": lambda value: parse_bool_flag(value, default=updated.use_session),
+            "session_required": lambda value: parse_bool_flag(value, default=updated.session_required),
             "cache_ttl_sec": int,
             "cache_policy": str,
             "cache_failure_ttl_sec": int,
-            "require_visible_text": bool,
+            "require_visible_text": lambda value: parse_bool_flag(value, default=updated.default_require_visible_text),
             "owner": str,
             "notes": str,
             "circuit_breaker_threshold": int,

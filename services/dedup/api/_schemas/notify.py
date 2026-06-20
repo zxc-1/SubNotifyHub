@@ -13,6 +13,7 @@ class NotifyConfigData(_StrictData):
     on_scan_complete: bool
     on_clean_complete: bool
     on_duplicate_found: bool
+    on_error: bool
 
 
 class NotifyConfigUpdateData(NotifyConfigData):

@@ -30,7 +30,7 @@ class HttpRangeReader:
         self.last_headers: dict[str, str] = {}
 
     async def read_range(self, offset: int, length: int) -> bytes:
-        if offset < 0 or length < 0:
+        if not isinstance(offset, int) or not isinstance(length, int) or isinstance(offset, bool) or isinstance(length, bool) or offset < 0 or length < 0:
             raise NetdiskRapidError("SOURCE_RANGE_INVALID", "offset and length must be non-negative")
         if length == 0:
             return b""
@@ -51,12 +51,17 @@ class HttpRangeReader:
         response_url = getattr(response, "url", None)
         if response_url is not None:
             _validate_safe_source_url(str(response_url))
-        if 300 <= int(getattr(response, "status_code", 0) or 0) < 400:
+        status_code = getattr(response, "status_code", None)
+        if not isinstance(status_code, int) or isinstance(status_code, bool):
+            return
+        if 300 <= status_code < 400:
             location = self.last_headers.get("Location") or self.last_headers.get("location")
             if location:
                 _validate_safe_source_url(urljoin(self.url, location))
 
     def _raise_for_status(self, status_code: int) -> None:
+        if not isinstance(status_code, int) or isinstance(status_code, bool):
+            raise NetdiskRapidError("SOURCE_RANGE_UNAVAILABLE", f"unexpected range status {status_code}")
         if status_code == 206:
             return
         code = {
@@ -78,10 +83,18 @@ class HttpRangeReader:
         end = int(match.group(2))
         if start != offset or end != offset + length - 1:
             raise NetdiskRapidError("SOURCE_CONTENT_RANGE_INVALID", "Content-Range does not match requested range")
+        total = match.group(3)
+        if total != "*" and end >= int(total):
+            raise NetdiskRapidError("SOURCE_CONTENT_RANGE_INVALID", "Content-Range total does not include requested range")
         expected_len = end - start + 1
         content_len = self.last_headers.get("Content-Length") or self.last_headers.get("content-length")
-        if content_len is not None and int(content_len) != expected_len:
-            raise NetdiskRapidError("SOURCE_RANGE_LENGTH_MISMATCH", "Content-Length does not match Content-Range")
+        if content_len is not None:
+            try:
+                actual_content_len = int(content_len)
+            except ValueError as exc:
+                raise NetdiskRapidError("SOURCE_RANGE_LENGTH_MISMATCH", "Content-Length does not match Content-Range") from exc
+            if actual_content_len != expected_len:
+                raise NetdiskRapidError("SOURCE_RANGE_LENGTH_MISMATCH", "Content-Length does not match Content-Range")
         if len(content) != expected_len:
             raise NetdiskRapidError("SOURCE_RANGE_LENGTH_MISMATCH", "response body length does not match requested range")
 

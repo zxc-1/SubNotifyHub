@@ -111,3 +111,89 @@ async def test_http_range_reader_blocks_unsafe_redirect_location() -> None:
         await reader.read_range(0, 1)
 
     assert exc_info.value.code == "SOURCE_URL_BLOCKED"
+
+
+async def test_http_range_reader_rejects_content_range_end_beyond_total_size() -> None:
+    reader = HttpRangeReader(
+        "https://example.invalid/file",
+        {},
+        client=FakeClient(FakeResponse(206, b"abc", {"Content-Range": "bytes 0-2/2", "Content-Length": "3"})),
+    )
+
+    with pytest.raises(NetdiskRapidError) as exc_info:
+        await reader.read_range(0, 3)
+
+    assert exc_info.value.code == "SOURCE_CONTENT_RANGE_INVALID"
+
+
+async def test_http_range_reader_rejects_nonnumeric_content_length_with_domain_error() -> None:
+    reader = HttpRangeReader(
+        "https://example.invalid/file",
+        {},
+        client=FakeClient(FakeResponse(206, b"abc", {"Content-Range": "bytes 0-2/20", "Content-Length": "abc"})),
+    )
+
+    with pytest.raises(NetdiskRapidError) as exc_info:
+        await reader.read_range(0, 3)
+
+    assert exc_info.value.code == "SOURCE_RANGE_LENGTH_MISMATCH"
+
+
+async def test_http_range_reader_rejects_boolean_offset_or_length_before_request() -> None:
+    client = RaisingClient()
+    reader = HttpRangeReader("https://example.invalid/file", {}, client=client)
+
+    with pytest.raises(NetdiskRapidError) as exc_info:
+        await reader.read_range(True, 1)
+
+    assert exc_info.value.code == "SOURCE_RANGE_INVALID"
+    assert client.requests == []
+
+    with pytest.raises(NetdiskRapidError) as exc_info:
+        await reader.read_range(0, True)
+
+    assert exc_info.value.code == "SOURCE_RANGE_INVALID"
+    assert client.requests == []
+
+
+async def test_http_range_reader_rejects_noninteger_offset_or_length_before_request() -> None:
+    client = RaisingClient()
+    reader = HttpRangeReader("https://example.invalid/file", {}, client=client)
+
+    with pytest.raises(NetdiskRapidError) as exc_info:
+        await reader.read_range("0", 1)
+
+    assert exc_info.value.code == "SOURCE_RANGE_INVALID"
+    assert client.requests == []
+
+    with pytest.raises(NetdiskRapidError) as exc_info:
+        await reader.read_range(0, "1")
+
+    assert exc_info.value.code == "SOURCE_RANGE_INVALID"
+    assert client.requests == []
+
+
+async def test_http_range_reader_rejects_noninteger_status_code_with_domain_error() -> None:
+    reader = HttpRangeReader(
+        "https://example.invalid/file",
+        {},
+        client=FakeClient(FakeResponse("206", b"abc", {"Content-Range": "bytes 0-2/20", "Content-Length": "3"})),
+    )
+
+    with pytest.raises(NetdiskRapidError) as exc_info:
+        await reader.read_range(0, 3)
+
+    assert exc_info.value.code == "SOURCE_RANGE_UNAVAILABLE"
+
+
+async def test_http_range_reader_rejects_nonnumeric_status_code_with_domain_error() -> None:
+    reader = HttpRangeReader(
+        "https://example.invalid/file",
+        {},
+        client=FakeClient(FakeResponse("abc", b"abc", {"Content-Range": "bytes 0-2/20", "Content-Length": "3"})),
+    )
+
+    with pytest.raises(NetdiskRapidError) as exc_info:
+        await reader.read_range(0, 3)
+
+    assert exc_info.value.code == "SOURCE_RANGE_UNAVAILABLE"

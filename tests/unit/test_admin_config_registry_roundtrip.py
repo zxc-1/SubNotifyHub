@@ -49,6 +49,18 @@ def test_codec_public_projection_defaults_to_hdhive_contract_shape() -> None:
         "login_discovery_enabled",
         "login_action_id_override",
         "login_discovery_ttl_sec",
+        "resource_unlock_discovery_enabled",
+        "resource_unlock_action_id_override",
+        "resource_unlock_discovery_ttl_sec",
+        "resource_url_discovery_enabled",
+        "resource_url_action_id_override",
+        "resource_url_discovery_ttl_sec",
+        "encrypt_discovery_enabled",
+        "encrypt_action_id_override",
+        "encrypt_discovery_ttl_sec",
+        "decrypt_discovery_enabled",
+        "decrypt_action_id_override",
+        "decrypt_discovery_ttl_sec",
         "checkin_enabled",
         "checkin_schedule_mode",
         "checkin_random_window_start",
@@ -58,6 +70,18 @@ def test_codec_public_projection_defaults_to_hdhive_contract_shape() -> None:
         "checkin_action_id_override",
         "checkin_discovery_ttl_sec",
     }
+
+
+def test_webhook_trusted_proxy_ips_is_exposed_in_registry_and_public_projection() -> None:
+    from services.admin_config.env_codec import AdminConfigEnvCodec
+    from services.admin_config.schema import DEFAULT_PUBLIC_CONFIG_FIELDS
+
+    assert "webhook_trusted_proxy_ips" in FIELD_REGISTRY["settings"]
+    assert "webhook_trusted_proxy_ips" in DEFAULT_PUBLIC_CONFIG_FIELDS["settings"]
+
+    config = AdminConfigEnvCodec().build_public_config(SimpleNamespace(WEBHOOK_TRUSTED_PROXY_IPS=["10.0.0.1/32"]))
+
+    assert config["settings"]["webhook_trusted_proxy_ips"] == ["10.0.0.1/32"]
 
 
 def test_public_config_projection_excludes_internal_cover_probe_fields() -> None:
@@ -75,6 +99,31 @@ def test_public_config_projection_excludes_internal_cover_probe_fields() -> None
     assert not (internal_fields & set(AdminConfigEnvCodec().build_public_config(SimpleNamespace())["settings"]))
 
 
+def test_tmdb_matching_runtime_knobs_are_declared_and_publicly_projected() -> None:
+    from services.admin_config.env_codec import AdminConfigEnvCodec
+    from services.admin_config.schema import DEFAULT_PUBLIC_CONFIG_FIELDS
+    from settings.all import Settings
+
+    fields = {
+        "tmdb_safe_early_stop": "TMDB_SAFE_EARLY_STOP",
+        "tmdb_enable_external_id_recall": "TMDB_ENABLE_EXTERNAL_ID_RECALL",
+        "tmdb_external_id_recall_timeout_sec": "TMDB_EXTERNAL_ID_RECALL_TIMEOUT_SEC",
+        "tmdb_external_id_recall_providers": "TMDB_EXTERNAL_ID_RECALL_PROVIDERS",
+    }
+
+    settings = Settings(_env_file=None)  # type: ignore[call-arg]
+    for public_name, env_key in fields.items():
+        assert hasattr(settings, env_key)
+        assert FIELD_REGISTRY["settings"][public_name].env_key == env_key
+        assert public_name in DEFAULT_PUBLIC_CONFIG_FIELDS["settings"]
+
+    config = AdminConfigEnvCodec().build_public_config(SimpleNamespace())
+    assert config["settings"]["tmdb_safe_early_stop"] is True
+    assert config["settings"]["tmdb_enable_external_id_recall"] is True
+    assert config["settings"]["tmdb_external_id_recall_timeout_sec"] == 6.0
+    assert config["settings"]["tmdb_external_id_recall_providers"] == "imdb_suggest,douban_suggest"
+
+
 def test_cloud115_public_config_exposes_netdisk_rapid_fields() -> None:
     from services.admin_config.env_codec import AdminConfigEnvCodec
     from services.admin_config.schema import DEFAULT_PUBLIC_CONFIG_FIELDS
@@ -88,6 +137,10 @@ def test_cloud115_public_config_exposes_netdisk_rapid_fields() -> None:
         "rapid_upload_fallback_enabled",
         "rapid_upload_fallback_max_bytes",
         "rapid_dynamic_openlist_providers",
+        "rapid_batch_max_concurrency",
+        "rapid_temp_resource_ttl_seconds",
+        "rapid_cleanup_interval_seconds",
+        "rapid_cleanup_batch_size",
     }
 
     assert rapid_fields <= set(FIELD_REGISTRY["cloud115"])
@@ -98,6 +151,8 @@ def test_cloud115_public_config_exposes_netdisk_rapid_fields() -> None:
     assert config["cloud115"]["rapid_enabled"] is True
     assert config["cloud115"]["rapid_openlist_token"] == ""
     assert config["cloud115"]["rapid_dynamic_openlist_providers"] == []
+    assert config["cloud115"]["rapid_cleanup_interval_seconds"] == 300
+    assert config["cloud115"]["rapid_cleanup_batch_size"] == 20
 
 
 def test_crawler_cd2_registered_in_field_registry_with_env_keys() -> None:

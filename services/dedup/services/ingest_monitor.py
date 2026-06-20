@@ -13,13 +13,19 @@ from datetime import datetime, timezone
 from typing import Any, Callable, Dict, List, Literal, Optional, cast
 
 from core.suppress import suppress
+from core.time_utils import parse_iso_datetime_utc
 from services.dedup.models import (
     DuplicateMatch,
     MediaFile,
     MonitorConfig,
     MonitorLog,
 )
-from services.dedup.services.errors import ConfigPersistenceError
+from services.dedup.services.errors import ConfigPersistenceError, MonitorLogLoadError, MonitorPersistenceError
+
+
+def _monitor_log_time_sort_key(log: MonitorLog) -> datetime:
+    parsed = parse_iso_datetime_utc(log.timestamp)
+    return parsed if parsed is not None else datetime.min
 
 
 @dataclass
@@ -116,7 +122,7 @@ class IngestMonitor:
                 raise ConfigPersistenceError("monitor config was not persisted") from exc
         self._config = config
 
-    async def _ensure_loaded(self) -> None:
+    async def _ensure_loaded(self, *, fail_fast: bool = False) -> None:
         """首次访问监控日志 / known_files 时, 从 log_store 暖启动内存缓存。
 
         仅在 ``self._log_store`` 存在时生效; store 故障会被
@@ -129,12 +135,16 @@ class IngestMonitor:
             logs = await self._log_store.list_logs(limit=1000)
         except Exception as exc:
             suppress(site="services/dedup/ingest_monitor:load_logs", exc=exc, fallback=None)
+            if fail_fast:
+                raise MonitorLogLoadError("monitor logs were not loaded") from exc
             return
 
         try:
             files = await self._log_store.list_known_files()
         except Exception as exc:
             suppress(site="services/dedup/ingest_monitor:load_known_files", exc=exc, fallback=None)
+            if fail_fast:
+                raise MonitorLogLoadError("monitor known files were not loaded") from exc
             return
 
         # 两段都成功后再一次性替换热缓存，避免部分加载失败时污染内存态。
@@ -150,7 +160,7 @@ class IngestMonitor:
         self._known_files = hydrated_files
         self._loaded_from_store = True
 
-    async def _persist_known_file(self, file: MediaFile) -> None:
+    async def _persist_known_file(self, file: MediaFile, *, fail_fast: bool = False) -> None:
         """在 ``_known_files`` 有变动时同步落库。store 为 None 时是 no-op。"""
         if self._log_store is None or not file.media_id:
             return
@@ -158,8 +168,10 @@ class IngestMonitor:
             await self._log_store.set_known_file(file)
         except Exception as exc:
             suppress(site="services/dedup/ingest_monitor:persist_known_file", exc=exc, fallback=None)
+            if fail_fast:
+                raise MonitorPersistenceError("monitor known file was not persisted") from exc
 
-    async def _persist_log(self, log: MonitorLog) -> None:
+    async def _persist_log(self, log: MonitorLog, *, fail_fast: bool = False) -> None:
         """将 :class:`MonitorLog` 写入 / 更新到 ``log_store`` (UPSERT)。
 
         作为补充路径, 本函数不会修改内存状态 —— 由调用方负责先更新
@@ -171,6 +183,8 @@ class IngestMonitor:
             await self._log_store.add_log(log)
         except Exception as exc:
             suppress(site="services/dedup/ingest_monitor:persist_log", exc=exc, fallback=None)
+            if fail_fast:
+                raise MonitorPersistenceError("monitor log was not persisted") from exc
 
     async def on_media_added(self, event: Dict[str, Any]) -> Optional[DuplicateMatch]:
         """处理 Emby 媒体添加事件
@@ -186,7 +200,7 @@ class IngestMonitor:
         if not self._config.enabled:
             return None
 
-        await self._ensure_loaded()
+        await self._ensure_loaded(fail_fast=True)
 
         # 从事件中提取文件信息
         file = self._extract_file_from_event(event)
@@ -331,7 +345,7 @@ class IngestMonitor:
 
         return None
 
-    async def get_logs(self, limit: int = 50) -> List[MonitorLog]:
+    async def get_logs(self, limit: int = 50, *, fail_fast: bool = False) -> List[MonitorLog]:
         """获取监控日志
 
         Args:
@@ -340,11 +354,11 @@ class IngestMonitor:
         Returns:
             监控日志列表（按时间倒序）
         """
-        await self._ensure_loaded()
+        await self._ensure_loaded(fail_fast=fail_fast)
         # 按时间倒序排序
         sorted_logs = sorted(
             self._logs,
-            key=lambda x: x.timestamp,
+            key=_monitor_log_time_sort_key,
             reverse=True,
         )
         return sorted_logs[:limit]
@@ -412,15 +426,16 @@ class IngestMonitor:
                 await self._persist_log(log)
                 break
 
-    async def _notify_duplicate(self, match: DuplicateMatch) -> None:
+    async def _notify_duplicate(self, match: DuplicateMatch) -> bool:
         """通过 Telegram 通知重复检测结果"""
         if not self._notifier:
-            return
+            return False
 
         try:
-            await self._notifier.notify_duplicate_detected(match)
+            return bool(await self._notifier.notify_duplicate_detected(match))
         except Exception as exc:
             suppress(site="services/dedup/ingest_monitor:notify_duplicate", exc=exc, fallback=None)
+            return False
 
     def set_on_duplicate_detected(
         self,
@@ -481,7 +496,26 @@ class IngestMonitor:
                 return log
         return None
 
-    async def get_log_by_id(self, log_id: str) -> Optional[MonitorLog]:
+    async def _apply_log_action(
+        self,
+        log: MonitorLog,
+        *,
+        result: Literal["merged", "kept_new", "kept_existing", "ignored", "pending"],
+        action_taken: str,
+    ) -> None:
+        """更新日志状态；若落库失败则回滚本次内存变更。"""
+        old_status = log.result
+        old_action_taken = log.action_taken
+        try:
+            log.result = result
+            log.action_taken = action_taken
+            await self._persist_log(log, fail_fast=True)
+        except MonitorPersistenceError:
+            log.result = old_status
+            log.action_taken = old_action_taken
+            raise
+
+    async def get_log_by_id(self, log_id: str, *, fail_fast: bool = False) -> Optional[MonitorLog]:
         """获取单条监控日志
 
         Args:
@@ -490,7 +524,7 @@ class IngestMonitor:
         Returns:
             监控日志，如果不存在则返回 None
         """
-        await self._ensure_loaded()
+        await self._ensure_loaded(fail_fast=fail_fast)
         return self._find_log_by_id(log_id)
 
     async def merge_versions(self, log_id: str) -> LogActionResult:
@@ -504,7 +538,7 @@ class IngestMonitor:
         Returns:
             操作结果
         """
-        await self._ensure_loaded()
+        await self._ensure_loaded(fail_fast=True)
         log = self._find_log_by_id(log_id)
         if not log:
             return LogActionResult(
@@ -517,10 +551,7 @@ class IngestMonitor:
         old_status = log.result
 
         # 合并版本：两个文件都保留
-        # 更新日志状态
-        log.result = "merged"
-        log.action_taken = "merge_versions"
-        await self._persist_log(log)
+        await self._apply_log_action(log, result="merged", action_taken="merge_versions")
 
         return LogActionResult(
             success=True,
@@ -543,7 +574,7 @@ class IngestMonitor:
         Returns:
             操作结果
         """
-        await self._ensure_loaded()
+        await self._ensure_loaded(fail_fast=True)
         log = self._find_log_by_id(log_id)
         if not log:
             return LogActionResult(
@@ -554,24 +585,34 @@ class IngestMonitor:
             )
 
         old_status = log.result
+        old_action_taken = log.action_taken
+        old_known_file = self._known_files.get(log.media_id) if log.media_id else None
+        had_known_file = bool(log.media_id and log.media_id in self._known_files)
 
-        # 保留新版：更新已知文件为新文件
-        if log.media_id and log.file_path:
-            # 创建新文件对象
-            new_file = MediaFile(
-                file_id=str(uuid.uuid4()),
-                path=log.file_path,
-                name=log.file_name,
-                size=0,
-                media_id=log.media_id,
-            )
-            self._known_files[log.media_id] = new_file
-            await self._persist_known_file(new_file)
+        try:
+            # 保留新版：更新已知文件为新文件
+            if log.media_id and log.file_path:
+                # 创建新文件对象
+                new_file = MediaFile(
+                    file_id=str(uuid.uuid4()),
+                    path=log.file_path,
+                    name=log.file_name,
+                    size=0,
+                    media_id=log.media_id,
+                )
+                self._known_files[log.media_id] = new_file
+                await self._persist_known_file(new_file, fail_fast=True)
 
-        # 更新日志状态
-        log.result = "kept_new"
-        log.action_taken = "keep_new"
-        await self._persist_log(log)
+            await self._apply_log_action(log, result="kept_new", action_taken="keep_new")
+        except MonitorPersistenceError:
+            if log.media_id:
+                if had_known_file and old_known_file is not None:
+                    self._known_files[log.media_id] = old_known_file
+                else:
+                    self._known_files.pop(log.media_id, None)
+            log.result = old_status
+            log.action_taken = old_action_taken
+            raise
 
         return LogActionResult(
             success=True,
@@ -594,7 +635,7 @@ class IngestMonitor:
         Returns:
             操作结果
         """
-        await self._ensure_loaded()
+        await self._ensure_loaded(fail_fast=True)
         log = self._find_log_by_id(log_id)
         if not log:
             return LogActionResult(
@@ -607,10 +648,7 @@ class IngestMonitor:
         old_status = log.result
 
         # 保留旧版：不需要更新已知文件（已经是旧文件）
-        # 更新日志状态
-        log.result = "kept_existing"
-        log.action_taken = "keep_old"
-        await self._persist_log(log)
+        await self._apply_log_action(log, result="kept_existing", action_taken="keep_old")
 
         return LogActionResult(
             success=True,
@@ -633,7 +671,7 @@ class IngestMonitor:
         Returns:
             操作结果
         """
-        await self._ensure_loaded()
+        await self._ensure_loaded(fail_fast=True)
         log = self._find_log_by_id(log_id)
         if not log:
             return LogActionResult(
@@ -646,9 +684,7 @@ class IngestMonitor:
         old_status = log.result
 
         # 忽略：只更新状态
-        log.result = "ignored"
-        log.action_taken = "ignore"
-        await self._persist_log(log)
+        await self._apply_log_action(log, result="ignored", action_taken="ignore")
 
         return LogActionResult(
             success=True,
@@ -718,7 +754,7 @@ class IngestMonitor:
             results=results,
         )
 
-    async def get_pending_logs(self, limit: int = 50) -> List[MonitorLog]:
+    async def get_pending_logs(self, limit: int = 50, *, fail_fast: bool = False) -> List[MonitorLog]:
         """获取待处理的监控日志
 
         Args:
@@ -727,12 +763,12 @@ class IngestMonitor:
         Returns:
             待处理的监控日志列表（按时间倒序）
         """
-        await self._ensure_loaded()
+        await self._ensure_loaded(fail_fast=fail_fast)
         pending_logs = [log for log in self._logs if log.result in ("detected", "pending")]
         # 按时间倒序排序
         sorted_logs = sorted(
             pending_logs,
-            key=lambda x: x.timestamp,
+            key=_monitor_log_time_sort_key,
             reverse=True,
         )
         return sorted_logs[:limit]

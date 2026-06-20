@@ -44,9 +44,9 @@ class OpenListDynamicTemplate:
 
     def __post_init__(self) -> None:
         validate_dynamic_provider_names([self.provider])
-        if not self.template_id.strip():
+        if not _required_template_text(self.template_id):
             raise NetdiskRapidError("OPENLIST_DYNAMIC_TEMPLATE_INVALID", "template_id is required")
-        if not self.template_version.strip():
+        if not _required_template_text(self.template_version):
             raise NetdiskRapidError("OPENLIST_DYNAMIC_TEMPLATE_INVALID", "template_version is required")
 
     def resource_id_for(self, detected: DetectedShare) -> str:
@@ -100,8 +100,9 @@ class DynamicOpenListStorageManager:
         self.store = store
         self.adapter = adapter
         self.template_registry = template_registry
-        self.ttl_seconds = max(60, int(ttl_seconds))
-        self.owner_lease_seconds = max(60, int(owner_lease_seconds or ttl_seconds))
+        self.ttl_seconds = max(60, _positive_int(ttl_seconds, default=60))
+        lease_seconds = owner_lease_seconds if owner_lease_seconds is not None else self.ttl_seconds
+        self.owner_lease_seconds = max(60, _positive_int(lease_seconds, default=self.ttl_seconds))
         self._locks: dict[str, asyncio.Lock] = {}
 
     async def acquire(self, detected: DetectedShare, *, owner_id: str) -> DynamicOpenListStorageLease:
@@ -110,12 +111,12 @@ class DynamicOpenListStorageManager:
         now = datetime.now(UTC)
         async with self._resource_lock(resource_id):
             current = await self.store.get_temp_resource(resource_id)
-            if current is None:
+            if current is None or current.expires_at <= now:
                 current = await self._create_storage_record(detected, template, resource_id, now)
                 current = await self.store.upsert_temp_resource(current)
             await self.store.acquire_temp_resource(resource_id, owner_id, now + timedelta(seconds=self.owner_lease_seconds))
         item = await self._get_dynamic_item(current)
-        source = self.adapter.source_object_from_item(str(item.get("path") or current.mount_path or "/"), item)
+        source = self.adapter.source_object_from_item(_item_path(item, current), item)
         return DynamicOpenListStorageLease(current, source, await maybe_await(self.adapter.range_reader_for(source)))
 
     def _resource_lock(self, resource_id: str) -> asyncio.Lock:
@@ -148,8 +149,8 @@ class DynamicOpenListStorageManager:
             resource_id=resource_id,
             resource_type="openlist_storage",
             provider=detected.provider,
-            mount_path=created.mount_path,
-            file_id=created.resource_id,
+            mount_path=_path_text(created.mount_path),
+            file_id=_path_text(created.resource_id),
             source_identity=f"{detected.provider}:{template.resource_id_for(detected)}",
             expires_at=now + timedelta(seconds=self.ttl_seconds),
             cleanup_status="pending",
@@ -171,7 +172,7 @@ class TempResourceCleanupService:
     def __init__(self, *, store, adapter: DynamicOpenListAdapter, batch_size: int) -> None:
         self.store = store
         self.adapter = adapter
-        self.batch_size = max(1, int(batch_size))
+        self.batch_size = _positive_int(batch_size, default=1)
 
     async def run_once(self, now: datetime | None = None) -> int:
         now = now or datetime.now(UTC)
@@ -196,6 +197,8 @@ class TempResourceCleanupService:
 
 
 def validate_dynamic_provider_names(providers: Iterable[str]) -> tuple[str, ...]:
+    if isinstance(providers, str):
+        providers = (providers,)
     result: list[str] = []
     for item in providers:
         provider = str(item or "").strip()
@@ -206,3 +209,28 @@ def validate_dynamic_provider_names(providers: Iterable[str]) -> tuple[str, ...]
         if provider not in result:
             result.append(provider)
     return tuple(result)
+
+
+def _item_path(item: dict[str, object], current: TemporaryResourceRecord) -> str:
+    return _path_text(item.get("path")) or _path_text(current.mount_path) or "/"
+
+
+def _path_text(value: object) -> str | None:
+    if not isinstance(value, str):
+        return None
+    text = value.strip()
+    return text or None
+
+
+def _required_template_text(value: object) -> str | None:
+    if not isinstance(value, str):
+        return None
+    text = value.strip()
+    return text or None
+
+
+def _positive_int(value: object, *, default: int) -> int:
+    try:
+        return max(1, int(value))
+    except (TypeError, ValueError):
+        return default

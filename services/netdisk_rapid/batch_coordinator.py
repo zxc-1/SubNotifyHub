@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Mapping
 from datetime import UTC, datetime
 from typing import Any
 
@@ -23,7 +24,7 @@ class BatchTransferCoordinator:
         self.store = store
         self.task_service = task_service
         self.openlist_adapter = openlist_adapter
-        self.default_per_page = max(1, int(default_per_page))
+        self.default_per_page = _positive_int(default_per_page, default=100)
 
     async def start(self, batch_id: str) -> None:
         batch = await self.store.get_batch(batch_id)
@@ -154,7 +155,12 @@ class BatchTransferCoordinator:
             raw = await maybe_await(self.openlist_adapter._list_path(path, page=page_no, per_page=per_page))
         if isinstance(raw, OpenListPage):
             return raw
-        items = tuple(raw or ())
+        if raw is None or isinstance(raw, bool) or isinstance(raw, Mapping) or isinstance(raw, (str, bytes, bytearray)):
+            raise NetdiskRapidError("OPENLIST_RESPONSE_INVALID", "OpenList list response items are invalid")
+        try:
+            items = tuple(raw)
+        except TypeError as exc:
+            raise NetdiskRapidError("OPENLIST_RESPONSE_INVALID", "OpenList list response items are invalid") from exc
         return OpenListPage(items=items, page=page_no, per_page=per_page, has_more=False)
 
     async def _source_from_page_item(self, parent_path: str, item: object) -> SourceObject:
@@ -163,7 +169,10 @@ class BatchTransferCoordinator:
         if isinstance(item, dict):
             converter = getattr(self.openlist_adapter, "source_object_from_item", None)
             if callable(converter):
-                return converter(str(item.get("path") or parent_path), item)
+                raw_path = item.get("path")
+                if not isinstance(raw_path, str):
+                    return converter(parent_path, {**item, "path": parent_path})
+                return converter(raw_path or parent_path, item)
         raise TypeError(f"unsupported OpenList directory item: {type(item)!r}")
 
 
@@ -218,6 +227,15 @@ class BatchExpansionWorker:
                 self.last_errors[batch_id] = redact_sensitive_text(exc)
             finally:
                 self._queue.task_done()
+
+
+def _positive_int(value: object, *, default: int) -> int:
+    if isinstance(value, bool):
+        return default
+    try:
+        return max(1, int(value))
+    except (TypeError, ValueError):
+        return default
 
 
 __all__ = ["BatchTransferCoordinator", "BatchExpansionWorker"]

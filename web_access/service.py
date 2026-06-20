@@ -99,6 +99,6 @@ def get_or_create_page_service(ctx: dict[str, Any]) -> GatewayService:
     current = ctx.get("web_access_service")
     if isinstance(current, GatewayService):
         return current
-    service = GatewayService(PageGateway(base_ctx=ctx, session_manager=SHARED_SESSION_MANAGER))
+    service = GatewayService(PageGateway(base_ctx=ctx))
     ctx["web_access_service"] = service
     return service

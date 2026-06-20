@@ -54,10 +54,11 @@ async def scan_cloud115_source(
                 )
             except Exception as e:
                 core.logger.warn(
-                    "⚠️ 115 目录扫描失败：当前目录遍历失败，将跳过该目录继续后续扫描。建议检查 115 接口是否风控/限流并稍后重试。",
+                    "⚠️ 115 目录扫描失败：当前目录遍历失败，已停止本次扫描以避免用不完整结果推进基线。建议检查 115 接口是否风控/限流并稍后重试。",
                     cid=current_cid,
                     错误=type(e).__name__,
                 )
+                raise
 
         core.logger.ok("✅ 115 扫描完成：已收集媒体文件列表。无需操作。", 任务ID=task_id, 文件数=len(files))
     except Exception as e:
@@ -67,4 +68,5 @@ async def scan_cloud115_source(
             错误=type(e).__name__,
             exc_info=True,
         )
+        raise
     return files

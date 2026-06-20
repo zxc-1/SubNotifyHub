@@ -223,6 +223,7 @@ class NotificationWorker:
             await asyncio.sleep(max(0.0, float(delay)))
             if self._stopped:
                 metrics.inc("notify_retry_dropped")
+                await self._write_retry_stopped_deadletter(env)
                 return
             try:
                 self._queue.put_nowait(env)
@@ -233,16 +234,29 @@ class NotificationWorker:
                     await asyncio.wait_for(self._queue.put(env), timeout=1.0)
                     metrics.inc("notify_retry_enqueued")
                 except (asyncio.TimeoutError, RuntimeError):
+                    try:
+                        await self._write_deadletter_async(
+                            reason="retry_requeue_queue_full",
+                            env=env,
+                            exc=worker_failure_exception("retry_requeue_queue_full", trace_id=env.trace_id),
+                        )
+                    except (OSError, RuntimeError):
+                        biz.warn(
+                            "⚠️ 重试任务写死信失败：队列已满且死信写入失败，任务可能丢失。建议检查死信目录权限/磁盘空间。",
+                            stage="retry_requeue",
+                            reason="retry_requeue_deadletter_write_failed",
+                        )
                     biz.fail(
-                        "❌ 重试任务入队失败：队列已满导致重试任务丢弃。建议提高队列容量/并发或排查是否出现消息风暴。",
+                        "❌ 重试任务入队失败：队列已满，任务已写入死信文件。建议提高队列容量/并发或排查是否出现消息风暴，修复后重放死信。",
                         stage="retry_requeue",
                         queue_size=self._queue.qsize(),
                         max_queue=self._queue.maxsize,
-                        reason="queue_full",
+                        reason="retry_requeue_queue_full",
                     )
                     metrics.inc("notify_retry_dropped")
         except asyncio.CancelledError:
-            # shutdown
+            metrics.inc("notify_retry_dropped")
+            await self._write_retry_stopped_deadletter(env)
             return
         except (RuntimeError, ValueError, OSError) as e:
             biz.fail(
@@ -252,6 +266,20 @@ class NotificationWorker:
                 exc_info=True,
             )
             metrics.inc("notify_retry_dropped")
+
+    async def _write_retry_stopped_deadletter(self, env: TaskEnvelope) -> None:
+        try:
+            await self._write_deadletter_async(
+                reason="retry_requeue_worker_stopped",
+                env=env,
+                exc=worker_failure_exception("retry_requeue_worker_stopped", trace_id=env.trace_id),
+            )
+        except (OSError, RuntimeError):
+            biz.warn(
+                "⚠️ 重试任务写死信失败：Worker 停止时延迟重试被中断且死信写入失败，任务可能丢失。建议检查死信目录权限/磁盘空间。",
+                stage="retry_requeue",
+                reason="retry_requeue_worker_stopped_deadletter_write_failed",
+            )
 
     # ---------------------- 内部循环 ----------------------
 
@@ -378,9 +406,12 @@ class NotificationWorker:
     ) -> None:
         backoff = self._compute_retry_backoff(exc, attempts=attempts, base_backoff=base_backoff)
         metrics.inc("notify_retry_scheduled")
+        envelope = self._ensure_task_envelope(env, payload, trace_id=trace_id, kind=kind, attempts=attempts)
+        retry_coro = None
         try:
-            envelope = self._ensure_task_envelope(env, payload, trace_id=trace_id, kind=kind, attempts=attempts)
-            task = create_task_logged(self._delayed_requeue(envelope, backoff), name="notifier_delayed_requeue", log=biz)
+            retry_coro = self._delayed_requeue(envelope, backoff)
+            task = create_task_logged(retry_coro, name="notifier_delayed_requeue", log=biz)
+            retry_coro = None
             self._delayed_tasks.add(task)
             task.add_done_callback(lambda t: self._delayed_tasks.discard(t))
             biz.info(
@@ -390,12 +421,29 @@ class NotificationWorker:
                 max_attempts=max_attempts,
                 reason="retry_scheduled",
             )
-        except (RuntimeError, ValueError):
+        except (RuntimeError, ValueError) as schedule_exc:
+            if retry_coro is not None:
+                retry_coro.close()
             metrics.inc("notify_retry_dropped")
+            try:
+                await self._write_deadletter_async(
+                    reason="retry_schedule_failed",
+                    env=envelope,
+                    exc=worker_failure_exception("retry_schedule_failed", trace_id=trace_id),
+                )
+            except (OSError, RuntimeError):
+                biz.warn(
+                    "⚠️ 安排重试失败且写死信失败：无法创建延迟重入队任务，也无法写入死信文件，任务可能丢失。建议检查事件循环状态、死信目录权限与磁盘空间。",
+                    backoff_sec=round(float(backoff), 2),
+                    reason="retry_schedule_failed_deadletter_write_failed",
+                    错误=type(schedule_exc).__name__,
+                )
+                return
             biz.warn(
-                "⚠️ 安排重试失败：无法创建延迟重入队任务，本次任务可能丢失。建议检查事件循环状态与队列容量。",
+                "⚠️ 安排重试失败：无法创建延迟重入队任务，任务已写入死信文件。建议检查事件循环状态，修复后重放死信。",
                 backoff_sec=round(float(backoff), 2),
                 reason="retry_schedule_failed",
+                错误=type(schedule_exc).__name__,
             )
 
     async def _handle_max_retries_exceeded(

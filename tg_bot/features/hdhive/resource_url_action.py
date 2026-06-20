@@ -24,7 +24,7 @@ from core.logging import get_biz_logger
 from ports.settings_provider import get_settings
 
 from .action_discovery import discover_resource_url_action_id
-from .auth import get_token
+from .auth import build_token_cookies, get_token
 
 biz = get_biz_logger(__name__)
 
@@ -120,7 +120,7 @@ def get_resource_url_action_id(*, referer_path: str, slug: str, force_refresh: b
         return ""
 
     with biz.entry(domain="HDHive", action="识别资源链接动作ID"):
-        res = discover_resource_url_action_id(referer_path=referer_path, slug=slug, cookies={"token": token})
+        res = discover_resource_url_action_id(referer_path=referer_path, slug=slug, cookies=build_token_cookies(token))
         if res and res.action_id:
             _cache_set_last(kind=kind, action_id=res.action_id, build_id=res.build_id, score=res.score, ts=res.ts)
             return res.action_id

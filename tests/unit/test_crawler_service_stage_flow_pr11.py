@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from types import SimpleNamespace
 from typing import Any
 
@@ -152,3 +153,47 @@ async def test_service_loops_terminal_wrapper_delegates(monkeypatch: pytest.Monk
 
     assert seen["task"]["id"] == "task-2"
     assert seen["cli"] is not None
+
+
+@pytest.mark.asyncio
+async def test_run_cd2_poll_loop_closes_batch_client_after_poll(monkeypatch: pytest.MonkeyPatch) -> None:
+    from crawler import service_loops
+
+    stop_event = asyncio.Event()
+    calls: list[str] = []
+
+    async def _fake_load_optional(*_args: Any, **_kwargs: Any) -> tuple[SimpleNamespace, bool]:
+        return SimpleNamespace(deliver_cd2_enabled=True), True
+
+    async def _fake_pick_tasks(_pool: Any, *, limit: int) -> list[dict[str, str]]:
+        assert limit == 50
+        return [{"id": "task-1"}]
+
+    class _Client:
+        async def aclose(self) -> None:
+            calls.append("close")
+
+    client = _Client()
+
+    def _fake_build_client(_cfg: Any) -> _Client:
+        calls.append("build")
+        return client
+
+    async def _fake_poll_one(**kwargs: Any) -> None:
+        assert kwargs["cli"] is client
+        calls.append("poll")
+        stop_event.set()
+
+    monkeypatch.setattr(service_loops, "_load_optional_cfg_for_context", _fake_load_optional)
+    monkeypatch.setattr(service_loops, "cd2_pick_tasks_to_poll", _fake_pick_tasks)
+    monkeypatch.setattr(service_loops, "_build_cd2_client", _fake_build_client)
+    monkeypatch.setattr(service_loops, "_poll_one_cd2_task", _fake_poll_one)
+
+    await service_loops.run_cd2_poll_loop(
+        stop_event=stop_event,
+        pool=object(),  # type: ignore[arg-type]
+        poll_interval_ms=500,
+        logger=SimpleNamespace(detail=lambda *_args, **_kwargs: None),
+    )
+
+    assert calls == ["build", "poll", "close"]

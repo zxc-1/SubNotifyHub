@@ -145,7 +145,7 @@ def _default_config_from_env() -> dict[str, Any]:
         web_access_enabled = env_bool("CRAWLER_WEB_ACCESS_ENABLED", True)
         web_access_timeout_s = max(3.0, env_float("CRAWLER_WEB_ACCESS_TIMEOUT_S", float(env_int("CRAWLER_HTTP_TIMEOUT_S", 25)), min_value=1.0))
         web_access_max_attempts = max(1, env_int("CRAWLER_WEB_ACCESS_MAX_ATTEMPTS", 2))
-        web_access_session_ttl_s = max(60.0, env_float("CRAWLER_WEB_ACCESS_SESSION_TTL_S", 12 * 3600.0, min_value=1.0))
+        web_access_session_ttl_s = max(1.0, env_float("CRAWLER_WEB_ACCESS_SESSION_TTL_S", 12 * 3600.0, min_value=1.0))
         web_access_preheat_enabled = env_bool("CRAWLER_WEB_ACCESS_PREHEAT_ENABLED", False)
         web_access_preheat_interval_s = max(30.0, env_float("CRAWLER_WEB_ACCESS_PREHEAT_INTERVAL_S", 900.0, min_value=1.0))
         circuit_fail_threshold = env_int("CRAWLER_CIRCUIT_FAIL_THRESHOLD", 4, min_value=1)
@@ -172,7 +172,7 @@ def _default_config_from_env() -> dict[str, Any]:
                 "enabled": bool(web_access_enabled),
                 "timeout_s": max(3.0, float(web_access_timeout_s or 25.0)),
                 "max_attempts": max(1, int(web_access_max_attempts or 2)),
-                "session_ttl_s": max(60.0, float(web_access_session_ttl_s or 12 * 3600.0)),
+                "session_ttl_s": max(1.0, float(web_access_session_ttl_s or 12 * 3600.0)),
                 "preheat_enabled": bool(web_access_preheat_enabled),
                 "preheat_interval_s": max(30.0, float(web_access_preheat_interval_s or 900.0)),
                 "circuit_fail_threshold": max(1, int(circuit_fail_threshold or 4)),

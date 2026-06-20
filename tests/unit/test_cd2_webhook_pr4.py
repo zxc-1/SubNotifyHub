@@ -72,6 +72,33 @@ def _decode_json_response(response: JSONResponse) -> dict:
 
 
 @pytest.mark.asyncio
+async def test_cd2_parse_webhook_request_fails_closed_when_config_load_fails(monkeypatch: pytest.MonkeyPatch) -> None:
+    from crawler import config as crawler_config
+
+    def _fail_load():
+        raise RuntimeError("config import broken")
+
+    monkeypatch.setattr(crawler_config, "load_crawler_config", _fail_load)
+
+    class _Request:
+        headers = {}
+        query_params = {}
+        app = SimpleNamespace(state=SimpleNamespace(crawler_db_pool=object()))
+
+        async def json(self):
+            return {"task_id": "remote-1", "status": "success"}
+
+    response = await webhook_module.parse_webhook_request(_Request())
+
+    assert isinstance(response, JSONResponse)
+    assert response.status_code == 503
+    body = _decode_json_response(response)
+    assert body["success"] is False
+    assert body["error"]["code"] == "CONTEXT_NOT_READY"
+    assert body["error"]["message"] == "crawler_config_not_ready"
+
+
+@pytest.mark.asyncio
 async def test_cd2_parse_webhook_request_preserves_error_envelope_for_forbidden(monkeypatch: pytest.MonkeyPatch) -> None:
     from crawler import config as crawler_config
 
@@ -141,3 +168,23 @@ async def test_parse_cd2_webhook_rejects_when_config_cannot_load(monkeypatch: py
 
     assert isinstance(response, JSONResponse)
     assert response.status_code == 503
+
+
+@pytest.mark.asyncio
+async def test_cd2_parse_webhook_request_preserves_zero_progress_value(monkeypatch: pytest.MonkeyPatch) -> None:
+    from crawler import config as crawler_config
+
+    monkeypatch.setattr(crawler_config, "load_crawler_config", lambda: SimpleNamespace(deliver_cd2_webhook_secret=""))
+
+    class _Request:
+        headers = {}
+        query_params = {}
+        app = SimpleNamespace(state=SimpleNamespace(crawler_db_pool=object()))
+
+        async def json(self):
+            return {"task_id": "remote-1", "status": "running", "progress": 0, "percent": 55}
+
+    context = await webhook_module.parse_webhook_request(_Request())
+
+    assert not isinstance(context, JSONResponse)
+    assert context.progress == 0

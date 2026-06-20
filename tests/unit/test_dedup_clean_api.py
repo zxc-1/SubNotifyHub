@@ -14,6 +14,7 @@ from admin.routes_base import get_admin_user
 from core.bootstrap import create_app
 from services.dedup.api.base import get_admin_user as get_dedup_admin_user
 from services.dedup.models import CleanResult
+from services.dedup.services.errors import OperationLogPersistenceError
 
 
 def _make_json_request(path: str, body: dict[str, Any]) -> Request:
@@ -81,6 +82,147 @@ async def test_clean_dry_run_uses_public_preview_contract(monkeypatch: pytest.Mo
     assert seen["request"].file_ids == ["missing"]
 
 
+@pytest.mark.asyncio
+async def test_clean_api_parses_string_false_dry_run_as_execute(monkeypatch: pytest.MonkeyPatch) -> None:
+    clean_api = importlib.import_module("services.dedup.api.clean")
+    calls: list[str] = []
+
+    class _Cleaner:
+        async def preview_clean(self, request: Any) -> CleanResult:  # noqa: ARG002
+            calls.append("preview")
+            return CleanResult(success_count=0, failed_count=0, is_dry_run=True)
+
+        async def clean_files(self, request: Any) -> CleanResult:
+            calls.append("clean")
+            assert request.file_ids == ["file-1"]
+            assert request.action == "trash"
+            return CleanResult(success_count=1, failed_count=0, released_size=1024)
+
+    monkeypatch.setattr(dedup_module, "get_cleaner", lambda: _Cleaner())
+
+    result = await clean_api.clean_files(
+        _make_json_request(
+            "/admin/api/dedup/clean",
+            {"file_ids": ["file-1"], "action": "trash", "dry_run": "false"},
+        ),
+        user="admin",
+    )
+
+    assert result["success"] is True
+    assert result["data"]["dry_run"] is False
+    assert result["data"]["success_count"] == 1
+    assert calls == ["clean"]
+
+
+def test_clean_api_rejects_unrecognized_dry_run_string_without_executing(monkeypatch: pytest.MonkeyPatch) -> None:
+    class _Cleaner:
+        async def preview_clean(self, request: Any) -> Any:  # noqa: ARG002
+            raise AssertionError("invalid dry_run must not reach preview")
+
+        async def clean_files(self, request: Any) -> Any:  # noqa: ARG002
+            raise AssertionError("invalid dry_run must not execute clean")
+
+    monkeypatch.setattr(dedup_module, "get_cleaner", lambda: _Cleaner())
+
+    with _make_client() as client:
+        response = client.post(
+            "/admin/api/dedup/clean",
+            json={"file_ids": ["f1"], "action": "trash", "dry_run": "oops"},
+        )
+
+    assert response.status_code == 400
+    payload = response.json()
+    assert payload["error"]["code"] == "dedup.clean.invalid_dry_run"
+
+
+def test_clean_api_rejects_blank_dry_run_string_without_executing(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[str] = []
+
+    class _Cleaner:
+        async def preview_clean(self, request: Any) -> CleanResult:  # noqa: ARG002
+            calls.append("preview")
+            return CleanResult(success_count=0, failed_count=0, is_dry_run=True)
+
+        async def clean_files(self, request: Any) -> CleanResult:  # noqa: ARG002
+            calls.append("clean")
+            return CleanResult(success_count=1, failed_count=0, released_size=1024)
+
+    monkeypatch.setattr(dedup_module, "get_cleaner", lambda: _Cleaner())
+
+    with _make_client() as client:
+        response = client.post(
+            "/admin/api/dedup/clean",
+            json={"file_ids": ["f1"], "action": "trash", "dry_run": ""},
+        )
+
+    assert response.status_code == 400
+    payload = response.json()
+    assert payload["error"]["code"] == "dedup.clean.invalid_dry_run"
+    assert calls == []
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/admin/api/dedup/clean",
+        "/admin/api/dedup/clean/preview",
+        "/admin/api/dedup/clean/execute",
+    ],
+)
+def test_clean_endpoints_require_explicit_action(monkeypatch: pytest.MonkeyPatch, path: str) -> None:
+    calls: list[str] = []
+
+    class _Cleaner:
+        async def preview_clean(self, request: Any) -> CleanResult:  # noqa: ARG002
+            calls.append("preview")
+            return CleanResult(success_count=0, failed_count=0, is_dry_run=True)
+
+        async def clean_files(self, request: Any) -> CleanResult:  # noqa: ARG002
+            calls.append("clean")
+            return CleanResult(success_count=1, failed_count=0, released_size=1024)
+
+    monkeypatch.setattr(dedup_module, "get_cleaner", lambda: _Cleaner())
+
+    with _make_client() as client:
+        response = client.post(path, json={"file_ids": ["f1"], "dry_run": False})
+
+    assert response.status_code == 400
+    payload = response.json()
+    assert payload["error"]["code"] == "dedup.clean.missing_action"
+    assert calls == []
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/admin/api/dedup/clean",
+        "/admin/api/dedup/clean/preview",
+        "/admin/api/dedup/clean/execute",
+    ],
+)
+@pytest.mark.parametrize("file_ids", ["abc", [123], ["   "]])
+def test_clean_endpoints_reject_invalid_file_ids(
+    monkeypatch: pytest.MonkeyPatch,
+    path: str,
+    file_ids: Any,
+) -> None:
+    class _Cleaner:
+        async def preview_clean(self, request: Any) -> Any:  # noqa: ARG002
+            raise AssertionError("invalid file_ids must not reach cleaner")
+
+        async def clean_files(self, request: Any) -> Any:  # noqa: ARG002
+            raise AssertionError("invalid file_ids must not reach cleaner")
+
+    monkeypatch.setattr(dedup_module, "get_cleaner", lambda: _Cleaner())
+
+    with _make_client() as client:
+        response = client.post(path, json={"file_ids": file_ids, "action": "trash"})
+
+    assert response.status_code == 400
+    payload = response.json()
+    assert payload["error"]["code"] == "dedup.clean.invalid_file_ids"
+
+
 def test_clean_api_returns_error_when_execute_cleans_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
     class _Cleaner:
         async def clean_files(self, request: Any) -> CleanResult:
@@ -110,12 +252,32 @@ def test_clean_api_returns_error_when_execute_cleans_nothing(monkeypatch: pytest
     assert "2 个文件清理失败" in payload["error"]["message"]
 
 
+def test_clean_api_returns_stable_error_when_operation_log_write_fails(monkeypatch: pytest.MonkeyPatch) -> None:
+    class _Cleaner:
+        async def clean_files(self, request: Any) -> CleanResult:  # noqa: ARG002
+            raise OperationLogPersistenceError("operation log was not persisted")
+
+    monkeypatch.setattr(dedup_module, "get_cleaner", lambda: _Cleaner())
+
+    with _make_client() as client:
+        response = client.post(
+            "/admin/api/dedup/clean",
+            json={"file_ids": ["file-1"], "action": "trash", "dry_run": False},
+        )
+
+    assert response.status_code == 500
+    payload = response.json()
+    assert payload["success"] is False
+    assert payload["error"]["code"] == "dedup.clean.operation_log_failed"
+    assert "操作日志未保存" in payload["error"]["message"]
+
+
 def test_clean_execute_alias_returns_error_when_execute_cleans_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
     class _Cleaner:
         async def clean_files(self, request: Any) -> CleanResult:
             assert request.file_ids == ["file-1"]
             assert request.action == "move"
-            assert request.target_dir == "target"
+            assert request.target_dir == "123"
             return CleanResult(
                 success_count=0,
                 failed_count=1,
@@ -127,7 +289,7 @@ def test_clean_execute_alias_returns_error_when_execute_cleans_nothing(monkeypat
     with _make_client() as client:
         response = client.post(
             "/admin/api/dedup/clean/execute",
-            json={"file_ids": ["file-1"], "action": "move", "target_dir": "target"},
+            json={"file_ids": ["file-1"], "action": "move", "target_dir": "123"},
         )
 
     assert response.status_code == 400
@@ -135,6 +297,53 @@ def test_clean_execute_alias_returns_error_when_execute_cleans_nothing(monkeypat
     assert payload["success"] is False
     assert payload["error"]["code"] == "dedup.clean.failed"
     assert "1 个文件清理失败" in payload["error"]["message"]
+
+
+@pytest.mark.parametrize("target_dir", [[1], "   "])
+def test_clean_execute_rejects_invalid_target_dir(monkeypatch: pytest.MonkeyPatch, target_dir: Any) -> None:
+    class _Cleaner:
+        async def clean_files(self, request: Any) -> Any:  # noqa: ARG002
+            raise AssertionError("invalid target_dir must not reach cleaner")
+
+    monkeypatch.setattr(dedup_module, "get_cleaner", lambda: _Cleaner())
+
+    with _make_client() as client:
+        response = client.post(
+            "/admin/api/dedup/clean/execute",
+            json={"file_ids": ["file-1"], "action": "move", "target_dir": target_dir},
+        )
+
+    assert response.status_code == 400
+    payload = response.json()
+    assert payload["success"] is False
+    assert payload["error"]["code"] == "dedup.clean.invalid_target_dir"
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "/admin/api/dedup/clean",
+        "/admin/api/dedup/clean/preview",
+        "/admin/api/dedup/clean/execute",
+    ],
+)
+def test_clean_endpoints_reject_non_numeric_move_target_dir(monkeypatch: pytest.MonkeyPatch, path: str) -> None:
+    class _Cleaner:
+        async def preview_clean(self, request: Any) -> Any:  # noqa: ARG002
+            raise AssertionError("invalid target_dir must not reach preview")
+
+        async def clean_files(self, request: Any) -> Any:  # noqa: ARG002
+            raise AssertionError("invalid target_dir must not reach cleaner")
+
+    monkeypatch.setattr(dedup_module, "get_cleaner", lambda: _Cleaner())
+
+    with _make_client() as client:
+        response = client.post(path, json={"file_ids": ["file-1"], "action": "move", "target_dir": "abc"})
+
+    assert response.status_code == 400
+    payload = response.json()
+    assert payload["success"] is False
+    assert payload["error"]["code"] == "dedup.clean.invalid_target_dir"
 
 
 def test_clean_api_returns_all_skipped_when_every_file_is_protected(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -222,6 +431,49 @@ def test_clean_api_exposes_skipped_count_in_success_payload(monkeypatch: pytest.
     assert payload["data"]["failed_count"] == 0
     assert payload["data"]["skipped_count"] == 1
     assert payload["data"]["released_size"] == 4096
+
+
+def test_clean_api_fails_closed_when_whitelist_store_read_fails(monkeypatch: pytest.MonkeyPatch) -> None:
+    from services.dedup.models import MediaFile
+    from services.dedup.services.cleaner import Cleaner
+    from services.dedup.services.whitelist import WhitelistManager
+
+    delete_calls: list[tuple[str, bool]] = []
+
+    class _BrokenWhitelistStore:
+        async def get_raw(self, _key: str) -> str:
+            raise OSError("whitelist store unavailable")
+
+    class _CloudOps:
+        async def delete_file(self, file_id: str, *, to_recycle: bool) -> bool:
+            delete_calls.append((file_id, to_recycle))
+            return True
+
+    cleaner = Cleaner(cloud115_ops=_CloudOps(), whitelist_manager=WhitelistManager(_BrokenWhitelistStore()))
+    cleaner.set_file_cache(
+        [
+            MediaFile(
+                file_id="file-protected",
+                path="/media/protected.mkv",
+                name="protected.mkv",
+                size=1024,
+            )
+        ]
+    )
+    monkeypatch.setattr(dedup_module, "get_cleaner", lambda: cleaner)
+
+    with _make_client() as client:
+        response = client.post(
+            "/admin/api/dedup/clean",
+            json={"file_ids": ["file-protected"], "action": "trash", "dry_run": False},
+        )
+
+    assert response.status_code == 503
+    payload = response.json()
+    assert payload["success"] is False
+    assert payload["error"]["code"] == "dedup.clean.whitelist_failed"
+    assert "白名单读取失败" in payload["error"]["message"]
+    assert delete_calls == []
 
 
 @pytest.mark.asyncio

@@ -80,17 +80,40 @@ def _parse_positive_tmdbid_or_response(
     return int(payload_tmdbid), None
 
 
-def _parse_optional_season(routes_module: Any, payload_season: object) -> Optional[int]:
+def _invalid_season_response(routes_module, payload_season: object, *, action: str, detail: str) -> JSONResponse:
+    routes_module.biz.warn(
+        "⚠️ 季数校验失败：season=%s 不是正整数。建议检查 Forward 传参。",
+        repr(payload_season),
+        输入=repr(payload_season),
+        action=action,
+        detail=detail,
+    )
+    msg = f"invalid season in {action}: {payload_season} ({detail})"
+    return JSONResponse(
+        routes_module._resp(False, "season 必须为正整数", data={"detail": msg}, code="INVALID_SEASON"),
+        status_code=422,
+    )
+
+
+def _parse_optional_season_or_response(
+    routes_module,
+    payload_season: object,
+    *,
+    action: str,
+) -> tuple[Optional[int], JSONResponse | None]:
+    if payload_season is None:
+        return None, None
+    if isinstance(payload_season, str) and not payload_season.strip():
+        return None, None
+    if isinstance(payload_season, bool):
+        return None, _invalid_season_response(routes_module, payload_season, action=action, detail="must be integer-like")
     try:
-        return int(payload_season) if payload_season is not None else None
+        season = int(payload_season)
     except (ValueError, TypeError) as e:
-        routes_module.biz.info(
-            "ℹ️ 季数解析已忽略：season=%s 无法解析为整数，将按不指定季处理。无需操作。",
-            repr(payload_season),
-            input=repr(payload_season),
-            reason=type(e).__name__,
-        )
-        return None
+        return None, _invalid_season_response(routes_module, payload_season, action=action, detail=type(e).__name__)
+    if season <= 0:
+        return None, _invalid_season_response(routes_module, payload_season, action=action, detail="must be positive")
+    return season, None
 
 
 def _warn_state_operation(routes_module: Any, warn_text: str, exc: Exception, *, key: Any) -> None:
@@ -158,9 +181,13 @@ async def _register_task_best_effort(
     key: Any,
     kind: str,
     task: Any,
+    claim: Any | None = None,
 ) -> None:
     try:
-        await routes_module._STATE.register_task(key, kind, task)
+        if claim is not None:
+            await routes_module._STATE.register_task(key, kind, task, claim=claim)
+        else:
+            await routes_module._STATE.register_task(key, kind, task)
     except (ValueError, KeyError) as e:
         routes_module.biz.warn(
             "⚠️ 后台任务注册失败：无法登记任务到状态表（%s），不影响后台任务执行。建议检查状态管理实现。",
@@ -213,10 +240,11 @@ async def _schedule_forward_task(
     policy_key: str,
     fail_log: str,
     response_message: str,
+    pending_claim: Any | None = None,
 ) -> Any | None:
     try:
         task = routes_module.create_task_logged(task_coro, name=task_name, log=routes_module.biz)
-        await _register_task_best_effort(routes_module, key=key, kind=kind, task=task)
+        await _register_task_best_effort(routes_module, key=key, kind=kind, task=task, claim=pending_claim)
         routes_module.biz.ok(ok_log, tmdb_id, season, tmdb_id=tmdb_id, season=season)
         return None
     except (RuntimeError, ValueError) as e:
@@ -231,6 +259,31 @@ async def _schedule_forward_task(
             fail_log=fail_log,
             response_message=response_message,
         )
+
+
+async def _claim_pending_or_duplicate_response(
+    routes_module: Any,
+    *,
+    key: Any,
+    kind: str,
+    tmdb_id: int,
+    season: Optional[int],
+    warn_text: str,
+    info_text: str,
+) -> tuple[Any | None, Any | None]:
+    try:
+        claimed_pending = await routes_module._STATE.claim_pending(key, kind)
+    except (AttributeError, ValueError, KeyError, RuntimeError) as e:
+        _warn_state_operation(routes_module, warn_text, e, key=key)
+        return None, None
+
+    if not claimed_pending:
+        routes_module.biz.info(info_text, tmdb_id=tmdb_id, season=season)
+        routes_module.biz.step("HTTP 返回：返回 Forward 端响应并提示任务是否已受理。无需操作。", i=4, total=4)
+        return None, routes_module._resp(True, "accepted")
+
+    pending_claim = claimed_pending if hasattr(claimed_pending, "generation") else None
+    return pending_claim, None
 
 
 _USERNAME_KEYS = ("username", "user_name", "mediahelp_username", "login_username", "owner", "owner_name", "created_by")
@@ -259,9 +312,15 @@ def _iter_subscription_user_values(data: object):
 
 def _subscription_matches_username(entry: Dict[str, Any], username: str) -> bool:
     target = _normalize_username(username)
+    values = [_normalize_username(value) for value in _iter_subscription_user_values(entry)]
+    values = [value for value in values if value]
+    if not values:
+        # Older cached snapshots did not record owner/user fields; keep them visible
+        # instead of silently hiding all subscriptions for legacy cache entries.
+        return True
     if not target:
         return False
-    return any(_normalize_username(value) == target for value in _iter_subscription_user_values(entry))
+    return any(value == target for value in values)
 
 
 async def handle_forward_user_subscribe_list(username: str, refresh: bool = False):
@@ -282,27 +341,36 @@ async def handle_forward_user_subscribe_list(username: str, refresh: bool = Fals
             refresh=bool(refresh),
             username=username,
         )
-        await routes_module.refresh_sub_cache(force=bool(refresh))
+        try:
+            await routes_module.refresh_sub_cache(force=bool(refresh))
+        except (RuntimeError, ValueError, OSError) as e:
+            routes_module.biz.warn_once(
+                "⚠️ 非关键异常已忽略：查询订阅列表时刷新订阅缓存失败（已退化为当前缓存）。建议检查 MediaHelp 连接与缓存刷新链路。",
+                username=username,
+                refresh=bool(refresh),
+                原因=type(e).__name__,
+                错误=str(e),
+            )
         items = []
         for tmdb_id, entry in routes_module.get_subscriptions_snapshot().items():
             try:
                 if not _subscription_matches_username(entry, username):
                     continue
-                items.append(
-                    {
-                        "tmdb_id": tmdb_id,
-                        "name": entry.get("name"),
-                        "uuid": entry.get("uuid"),
-                        "uuids": entry.get("uuids") or ([entry.get("uuid")] if entry.get("uuid") else []),
-                        "cron": entry.get("cron"),
-                        "selected_seasons": entry.get("selected_seasons") or [],
-                        "full_season": not bool(entry.get("selected_seasons") or []),
-                    }
-                )
+                tmdb_id_int = int(tmdb_id)
+                item = {
+                    "tmdb_id": tmdb_id_int,
+                    "name": entry.get("name"),
+                    "uuid": entry.get("uuid"),
+                    "cron": entry.get("cron"),
+                    "selected_seasons": entry.get("selected_seasons") or [],
+                    "full_season": not bool(entry.get("selected_seasons") or []),
+                }
+                if entry.get("uuids"):
+                    item["uuids"] = entry.get("uuids")
+                items.append(item)
             except (ValueError, TypeError, KeyError) as e:
                 routes_module.biz.detail(
-                    "ℹ️ 订阅列表项构造失败：该条记录已跳过（%s）。建议检查订阅缓存数据结构。",
-                    type(e).__name__,
+                    f"ℹ️ 订阅列表项构造失败：该条记录已跳过（{type(e).__name__}）。建议检查订阅缓存数据结构。",
                     reason=type(e).__name__,
                 )
                 continue
@@ -354,10 +422,11 @@ async def handle_forward_subscribe(payload: ForwardSubscribePayload):
         return invalid_tmdbid_response
     assert tmdb_id is not None
 
-    season = _parse_optional_season(routes_module, payload.season)
+    season, invalid_season_response = _parse_optional_season_or_response(routes_module, payload.season, action="subscribe")
+    if invalid_season_response is not None:
+        return invalid_season_response
 
     key = routes_module._pending_key(tmdb_id, season)
-
     routes_module.biz.step("pending 去重/互斥：避免同一 tmdb/season 并发重复订阅。失败将继续处理但可能重复。", i=2, total=4)
 
     duplicate_response = await _duplicate_pending_response(
@@ -379,15 +448,20 @@ async def handle_forward_subscribe(payload: ForwardSubscribePayload):
         warn_text="⚠️ 取消反向任务失败：无法取消正在执行的反向任务（%s），将继续按当前操作处理。建议检查任务状态管理。",
     )
 
-    await _mark_pending_kind(
+    pending_claim, duplicate_response = await _claim_pending_or_duplicate_response(
         routes_module,
         key=key,
         kind="sub",
+        tmdb_id=tmdb_id,
+        season=season,
         warn_text="⚠️ 标记 pending 失败：无法写入 pending 状态（%s），Forward 端可能短暂显示不同步。建议检查 KV 缓存/状态管理。",
+        info_text="ℹ️ 重复订阅请求已合并：同一 tmdb_id/season 任务已在处理中，仅延长 pending TTL。无需操作。",
     )
+    if duplicate_response is not None:
+        return duplicate_response
 
     routes_module.biz.step("调度后台任务：创建后台订阅任务并维护 pending 心跳。失败将返回 500。", i=3, total=4, action="subscribe")
-    failure_response = await _schedule_forward_task(
+    task_error_response = await _schedule_forward_task(
         routes_module,
         key=key,
         kind="sub",
@@ -399,9 +473,10 @@ async def handle_forward_subscribe(payload: ForwardSubscribePayload):
         policy_key="forward.bridge.subscribe_task_failed",
         fail_log="❌ 创建订阅后台任务失败：无法调度订阅后台任务（%s）。建议检查事件循环/任务队列容量。",
         response_message="forward bridge 调度后台订阅任务失败",
+        pending_claim=pending_claim,
     )
-    if failure_response is not None:
-        return failure_response
+    if task_error_response is not None:
+        return task_error_response
 
     return routes_module._resp(True, "accepted")
 
@@ -443,7 +518,9 @@ async def handle_forward_unsubscribe(payload: ForwardSubscribePayload):
         return invalid_tmdbid_response
     assert tmdb_id is not None
 
-    season = _parse_optional_season(routes_module, payload.season)
+    season, invalid_season_response = _parse_optional_season_or_response(routes_module, payload.season, action="unsubscribe")
+    if invalid_season_response is not None:
+        return invalid_season_response
 
     routes_module.biz.ok(
         "✅ 解析 tmdb_id：已解析订阅参数（tmdb_id=%s season=%s）。无需操作。",
@@ -462,7 +539,7 @@ async def handle_forward_unsubscribe(payload: ForwardSubscribePayload):
         kind="unsub",
         tmdb_id=tmdb_id,
         season=season,
-        warn_text="⚠️ pending TTL 延长失败：无法刷新 pending 状态，不影响取消订阅处理。建议检查 KV 缓存/状态管理。",
+        warn_text="⚠️ pending TTL 延长失败：无法刷新 pending 状态（%s），不影响取消订阅处理。建议检查 KV 缓存/状态管理。",
         info_text="ℹ️ 重复取消订阅请求已合并：同一 tmdb_id/season 任务已在处理中，仅延长 pending TTL。无需操作。",
     )
     if duplicate_response is not None:
@@ -472,125 +549,30 @@ async def handle_forward_unsubscribe(payload: ForwardSubscribePayload):
         routes_module,
         key=key,
         opposite_kind="sub",
-        warn_text="⚠️ 取消反向任务失败：无法取消正在执行的反向任务，将继续按当前操作处理。建议检查任务状态管理。",
+        warn_text="⚠️ 取消反向任务失败：无法取消正在执行的反向任务（%s），将继续按当前操作处理。建议检查任务状态管理。",
     )
 
-    await _mark_pending_kind(
-        routes_module,
-        key=key,
-        kind="unsub",
-        warn_text="⚠️ 标记 pending 失败：无法写入 pending 状态，Forward 端可能短暂显示不同步。建议检查 KV 缓存/状态管理。",
-    )
-
-    routes_module.biz.step("调度后台任务：创建后台取消订阅任务并维护 pending 心跳。失败将返回 500。", i=3, total=4, action="unsubscribe")
-    failure_response = await _schedule_forward_task(
-        routes_module,
-        key=key,
-        kind="unsub",
-        task_coro=routes_module.ensure_unsub_job(tmdb_id, season),
-        task_name=f"forward_bg_unsub:{tmdb_id}:{season}",
-        tmdb_id=tmdb_id,
-        season=season,
-        ok_log="✅ 已受理取消订阅：取消订阅任务已进入后台处理（tmdb_id=%s season=%s）。无需操作。",
-        policy_key="forward.bridge.unsubscribe_task_failed",
-        fail_log="❌ 创建取消订阅后台任务失败：无法调度取消订阅后台任务（%s）。建议检查事件循环/任务队列容量。",
-        response_message="forward bridge 调度后台取消订阅任务失败",
-    )
-    if failure_response is not None:
-        return failure_response
-
-    return routes_module._resp(True, "accepted")
-
-
-@subscription_router.delete(
-    "/api/v1/subscribe/",
-    response_model=ForwardResponse,
-    dependencies=[Depends(verify_forward_token), Depends(ensure_enabled)],
-)
-async def forward_unsubscribe(payload: ForwardSubscribePayload):
-    return await _routes_module().handle_forward_unsubscribe(payload)
-
-
-async def handle_forward_unsubscribe_by_mediaid(
-    mediaid: str,
-    season: Optional[int] = None,
-):
-    routes_module = _routes_module()
-
-    routes_module.biz.detail(
-        "📩 收到 Forward mediaid 取消订阅请求",
-        stage="forward_bridge",
-        mediaid=mediaid,
-        season=season,
-    )
-    routes_module.biz.step(
-        "解析 mediaid 取消订阅：解析 mediaid 并决定取消订阅范围（电影/剧集/季）。失败将返回 422。",
-        i=1,
-        total=4,
-        mediaid=mediaid,
-        season=season,
-    )
-    routes_module.log(f"📩 Forward 取消订阅请求(mediaid): {mediaid} season={season}")
-
-    tmdb_id = routes_module._parse_tmdb_from_mediaid(mediaid)
-    if tmdb_id is not None:
-        routes_module.biz.ok(
-            "✅ 解析 tmdb_id：已解析 mediaid 对应 tmdb_id（tmdb_id=%s season=%s）。无需操作。",
-            tmdb_id,
-            season,
-            tmdb_id=tmdb_id,
-            season=season,
-        )
-    routes_module.biz.step("pending 去重/互斥：避免同一 mediaid 并发重复取消订阅。失败将继续处理但可能重复。", i=2, total=4)
-    if tmdb_id is None:
-        msg = f"invalid mediaid in unsubscribe: {mediaid}"
-        routes_module.log(f"❌ {msg}")
-        return JSONResponse(routes_module._resp(False, msg, data={"detail": msg}, code="INVALID_MEDIAID"), status_code=422)
-
-    key = routes_module._pending_key(tmdb_id, season)
-
-    if routes_module._STATE.pending_active(key, kind="unsub") and (routes_module._STATE.task_kind(key) == "unsub"):
-        try:
-            await routes_module._STATE.mark_pending(key, "unsub")
-        except (ValueError, KeyError) as e:
-            routes_module.biz.warn(
-                "⚠️ pending TTL 延长失败：无法刷新 pending 状态（%s），不影响取消订阅处理。建议检查 KV 缓存/状态管理。",
-                type(e).__name__,
-                key=str(key),
-                reason=type(e).__name__,
-            )
-        routes_module.biz.info(
-            "ℹ️ 重复取消订阅请求已合并：同一 tmdb_id/season 任务已在处理中，仅延长 pending TTL。无需操作。",
-            tmdb_id=tmdb_id,
-            season=season,
-        )
-        routes_module.biz.step("HTTP 返回：返回 Forward 端响应并提示任务是否已受理。无需操作。", i=4, total=4)
-        return routes_module._resp(True, "accepted")
-
-    if routes_module._STATE.task_kind(key) == "sub":
-        try:
-            await routes_module._STATE.cancel_task(key)
-        except (ValueError, KeyError) as e:
-            routes_module.biz.warn(
-                "⚠️ 取消反向任务失败：无法取消正在执行的反向任务（%s），将继续按当前操作处理。建议检查任务状态管理。",
-                type(e).__name__,
-                key=str(key),
-                reason=type(e).__name__,
-            )
-
+    pending_claim = None
     try:
-        await routes_module._STATE.mark_pending(key, "unsub")
-    except (ValueError, KeyError) as e:
+        claimed_pending = await routes_module._STATE.claim_pending(key, "unsub")
+    except (AttributeError, ValueError, KeyError, RuntimeError):
         routes_module.biz.warn(
             "⚠️ 标记 pending 失败：无法写入 pending 状态（%s），Forward 端可能短暂显示不同步。建议检查 KV 缓存/状态管理。",
-            type(e).__name__,
             key=str(key),
-            reason=type(e).__name__,
         )
+    else:
+        if not claimed_pending:
+            routes_module.biz.info(
+                "ℹ️ 重复取消订阅请求已合并：同一 tmdb_id/season 任务已在处理中，仅延长 pending TTL。无需操作。",
+                tmdb_id=tmdb_id,
+                season=season,
+            )
+            routes_module.biz.step("HTTP 返回：返回 Forward 端响应并提示任务是否已受理。无需操作。", i=4, total=4)
+            return routes_module._resp(True, "accepted")
+        pending_claim = claimed_pending if hasattr(claimed_pending, "generation") else None
 
     routes_module.biz.step("调度后台任务：创建后台取消订阅任务并维护 pending 心跳。失败将返回 500。", i=3, total=4, action="unsubscribe")
-
-    task_coro = routes_module.ensure_unsub_job(int(tmdb_id), season)
+    task_coro = routes_module.ensure_unsub_job(tmdb_id, season)
     try:
         task = routes_module.create_task_logged(
             task_coro,
@@ -598,7 +580,10 @@ async def handle_forward_unsubscribe_by_mediaid(
             log=routes_module.biz,
         )
         try:
-            await routes_module._STATE.register_task(key, "unsub", task)
+            if pending_claim is not None:
+                await routes_module._STATE.register_task(key, "unsub", task, claim=pending_claim)
+            else:
+                await routes_module._STATE.register_task(key, "unsub", task)
         except (ValueError, KeyError) as e:
             routes_module.biz.warn(
                 "⚠️ 后台任务注册失败：无法登记任务到状态表（%s），不影响后台任务执行。建议检查状态管理实现。",
@@ -648,6 +633,109 @@ async def handle_forward_unsubscribe_by_mediaid(
 
 
 @subscription_router.delete(
+    "/api/v1/subscribe/",
+    response_model=ForwardResponse,
+    dependencies=[Depends(verify_forward_token), Depends(ensure_enabled)],
+)
+async def forward_unsubscribe(payload: ForwardSubscribePayload):
+    return await _routes_module().handle_forward_unsubscribe(payload)
+
+
+async def handle_forward_unsubscribe_by_mediaid(
+    mediaid: str,
+    season: Optional[int] = None,
+):
+    routes_module = _routes_module()
+
+    routes_module.biz.detail(
+        "📩 收到 Forward mediaid 取消订阅请求",
+        stage="forward_bridge",
+        mediaid=mediaid,
+        season=season,
+    )
+    routes_module.biz.step(
+        "解析 mediaid 取消订阅：解析 mediaid 并决定取消订阅范围（电影/剧集/季）。失败将返回 422。",
+        i=1,
+        total=4,
+        mediaid=mediaid,
+        season=season,
+    )
+    routes_module.log(f"📩 Forward 取消订阅请求(mediaid): {mediaid} season={season}")
+
+    tmdb_id = routes_module._parse_tmdb_from_mediaid(mediaid)
+    if tmdb_id is None:
+        routes_module.biz.step("pending 去重/互斥：避免同一 mediaid 并发重复取消订阅。失败将继续处理但可能重复。", i=2, total=4)
+        msg = f"invalid mediaid in unsubscribe: {mediaid}"
+        routes_module.log(f"❌ {msg}")
+        return JSONResponse(routes_module._resp(False, msg, data={"detail": msg}, code="INVALID_MEDIAID"), status_code=422)
+
+    routes_module.biz.ok(
+        "✅ 解析 tmdb_id：已解析 mediaid 对应 tmdb_id（tmdb_id=%s season=%s）。无需操作。",
+        tmdb_id,
+        season,
+        tmdb_id=tmdb_id,
+        season=season,
+    )
+    routes_module.biz.step("pending 去重/互斥：避免同一 mediaid 并发重复取消订阅。失败将继续处理但可能重复。", i=2, total=4)
+
+    season, invalid_season_response = _parse_optional_season_or_response(routes_module, season, action="unsubscribe_by_mediaid")
+    if invalid_season_response is not None:
+        return invalid_season_response
+
+    key = routes_module._pending_key(tmdb_id, season)
+    duplicate_response = await _duplicate_pending_response(
+        routes_module,
+        key=key,
+        kind="unsub",
+        tmdb_id=tmdb_id,
+        season=season,
+        warn_text="⚠️ pending TTL 延长失败：无法刷新 pending 状态（%s），不影响取消订阅处理。建议检查 KV 缓存/状态管理。",
+        info_text="ℹ️ 重复取消订阅请求已合并：同一 tmdb_id/season 任务已在处理中，仅延长 pending TTL。无需操作。",
+    )
+    if duplicate_response is not None:
+        return duplicate_response
+
+    await _cancel_opposite_task(
+        routes_module,
+        key=key,
+        opposite_kind="sub",
+        warn_text="⚠️ 取消反向任务失败：无法取消正在执行的反向任务（%s），将继续按当前操作处理。建议检查任务状态管理。",
+    )
+
+    pending_claim, duplicate_response = await _claim_pending_or_duplicate_response(
+        routes_module,
+        key=key,
+        kind="unsub",
+        tmdb_id=tmdb_id,
+        season=season,
+        warn_text="⚠️ 标记 pending 失败：无法写入 pending 状态（%s），Forward 端可能短暂显示不同步。建议检查 KV 缓存/状态管理。",
+        info_text="ℹ️ 重复取消订阅请求已合并：同一 tmdb_id/season 任务已在处理中，仅延长 pending TTL。无需操作。",
+    )
+    if duplicate_response is not None:
+        return duplicate_response
+
+    routes_module.biz.step("调度后台任务：创建后台取消订阅任务并维护 pending 心跳。失败将返回 500。", i=3, total=4, action="unsubscribe")
+    task_error_response = await _schedule_forward_task(
+        routes_module,
+        key=key,
+        kind="unsub",
+        task_coro=routes_module.ensure_unsub_job(int(tmdb_id), season),
+        task_name=f"forward_bg_unsub:{tmdb_id}:{season}",
+        tmdb_id=tmdb_id,
+        season=season,
+        ok_log="✅ 已受理取消订阅：取消订阅任务已进入后台处理（tmdb_id=%s season=%s）。无需操作。",
+        policy_key="forward.bridge.unsubscribe_task_failed",
+        fail_log="❌ 创建取消订阅后台任务失败：无法调度取消订阅后台任务（%s）。建议检查事件循环/任务队列容量。",
+        response_message="forward bridge 调度后台取消订阅任务失败",
+        pending_claim=pending_claim,
+    )
+    if task_error_response is not None:
+        return task_error_response
+
+    return routes_module._resp(True, "accepted")
+
+
+@subscription_router.delete(
     "/api/v1/subscribe/media/{mediaid}",
     response_model=ForwardDataResponse,
     dependencies=[Depends(verify_forward_token), Depends(ensure_enabled)],
@@ -673,15 +761,30 @@ async def handle_forward_subscribe_status(
         routes_module.log(f"⚠️ mediaid 解析 tmdb 失败: {mediaid}")
         return routes_module._resp(True, "ok", data={"subscribed": False, "status": "not_subscribed", "mediaid": mediaid})
 
+    season, invalid_season_response = _parse_optional_season_or_response(routes_module, season, action="subscribe_status")
+    if invalid_season_response is not None:
+        return invalid_season_response
+
     if routes_module._pending_unsub_active(tmdb_id, season):
         return routes_module._resp(True, "ok", data={"subscribed": False, "status": "pending_unsubscribe", "mediaid": mediaid})
     if routes_module._pending_active(tmdb_id, season):
         return routes_module._resp(True, "ok", data={"subscribed": True, "status": "pending_subscribe", "mediaid": mediaid})
 
-    if refresh:
-        await routes_module.refresh_sub_cache(force=True)
-    else:
-        await routes_module.refresh_sub_cache()
+    try:
+        if refresh:
+            await routes_module.refresh_sub_cache(force=True)
+        else:
+            await routes_module.refresh_sub_cache()
+    except (RuntimeError, ValueError, OSError) as e:
+        routes_module.biz.warn_once(
+            "⚠️ 非关键异常已忽略：查询订阅状态时刷新订阅缓存失败（已退化为当前缓存）。建议检查 MediaHelp 连接与缓存刷新链路。",
+            mediaid=mediaid,
+            tmdb_id=tmdb_id,
+            season=season,
+            refresh=bool(refresh),
+            原因=type(e).__name__,
+            错误=str(e),
+        )
 
     subscribed = routes_module.is_season_subscribed_from_cache(tmdb_id, season)
     entry = routes_module.get_sub_entry(tmdb_id)

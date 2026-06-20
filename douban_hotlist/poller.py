@@ -24,19 +24,20 @@ async def process_one_list(*, list_key: str, list_url: str, task_registry: Any =
 
 
 async def run_poll_loop(*, stop_evt: asyncio.Event, task_registry: Any = None) -> None:
-    settings = get_settings()
-    if not bool(getattr(settings, "HOTLIST_ENABLED", True)):
-        return
-    interval = float(getattr(settings, "HOTLIST_POLL_INTERVAL_SEC", 3600) or 3600)
-    jitter_ratio = float(getattr(settings, "HOTLIST_POLL_JITTER_RATIO", 0.10) or 0.10)
     while not stop_evt.is_set():
+        settings = get_settings()
+        if not bool(getattr(settings, "HOTLIST_ENABLED", True)):
+            return
+        interval = float(getattr(settings, "HOTLIST_POLL_INTERVAL_SEC", 3600) or 3600)
+        raw_jitter_ratio = getattr(settings, "HOTLIST_POLL_JITTER_RATIO", 0.10)
+        jitter_ratio = 0.10 if raw_jitter_ratio is None else float(raw_jitter_ratio)
         try:
             for list_key in list_distinct_list_keys():
                 if stop_evt.is_set():
                     break
-                subs = list_subscribers(list_key)
-                list_url = str(subs[0].get("list_url") or "") if subs else ""
                 try:
+                    subs = list_subscribers(list_key)
+                    list_url = str(subs[0].get("list_url") or "") if subs else ""
                     await process_one_list(list_key=list_key, list_url=list_url, task_registry=task_registry)
                 except Exception as e:
                     biz.warn(

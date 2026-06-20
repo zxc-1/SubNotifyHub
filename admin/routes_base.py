@@ -12,6 +12,7 @@ This module intentionally provides only:
 
 from __future__ import annotations
 
+import hmac
 from pathlib import Path
 from typing import Any, Dict, Set
 
@@ -20,6 +21,8 @@ from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 
 from core.admin_auth import (
+    ADMIN_SESSION_VERSION_SESSION_KEY,
+    admin_session_version_from_record,
     generate_random_password,
     hash_password,
     is_legacy_hash,
@@ -300,5 +303,14 @@ ADMIN_LIST_KEYS: Set[str] = {
 def get_admin_user(request: Request) -> str:
     user = request.session.get("admin_logged_in")
     if user:
-        return str(user)
+        session_version = str(request.session.get(ADMIN_SESSION_VERSION_SESSION_KEY) or "").strip()
+        rec = load_admin_record(settings=get_settings())
+        rec_user = str((rec or {}).get("username") or "")
+        rec_version = admin_session_version_from_record(rec)
+        if session_version and rec_version and rec_user == str(user) and hmac.compare_digest(session_version, rec_version):
+            return str(user)
+        try:
+            request.session.clear()
+        except Exception as e:
+            logger.warn_once("管理后台：清理失效会话失败（已忽略）。", exc=e)
     raise HTTPException(status_code=401, detail="UNAUTHORIZED")

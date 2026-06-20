@@ -73,6 +73,16 @@ class EventHandlerRegistry:
         # final fallback: global wildcard
         return self._handlers.get(("*", "*"))
 
+    def unregister(self, source: str, event: str | None = "*", expected: HandlerFn | None = None) -> bool:
+        key = (_norm_source(source), _norm_event(event))
+        current = self._handlers.get(key)
+        if current is None:
+            return False
+        if expected is not None and current is not expected:
+            return False
+        self._handlers.pop(key, None)
+        return True
+
     def list_registered(self) -> list[str]:
         return sorted([f"{s}:{e}" for (s, e) in self._handlers.keys()])
 
@@ -90,3 +100,7 @@ def get(source: str, event: str | None) -> Optional[HandlerFn]:
 
 def list_registered() -> list[str]:
     return default_registry.list_registered()
+
+
+def unregister(source: str, event: str | None = "*", expected: HandlerFn | None = None) -> bool:
+    return default_registry.unregister(source, event, expected=expected)

@@ -61,3 +61,12 @@ async def test_create_mediahelp_sub_task_resets_notify_ctx_after_failure(monkeyp
         assert get_notify_ctx() == {"source_tag": "outer"}
     finally:
         reset_notify_ctx(outer_token)
+
+
+def test_reset_notify_ctx_ignores_reused_token_runtime_error() -> None:
+    token = set_notify_ctx({"source_tag": "one-shot"})
+    reset_notify_ctx(token)
+
+    reset_notify_ctx(token)
+
+    assert get_notify_ctx() == {}

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from typing import Any, Dict, Optional, Tuple
 
+from core.bool_flags import parse_bool_flag
 from core.logging import get_biz_logger
 from forward_bridge.config import log
 from forward_bridge.http_client import mh_execute_subscription, mh_request_json
@@ -123,7 +124,7 @@ def _merge_user_custom_links(existing_links: Any, new_link: str) -> tuple[list[s
 
 def _merge_selected_seasons(params: Dict[str, Any], raw: Dict[str, Any], *, season: Optional[int], media_type: Optional[str]) -> bool:
     sub_mt = (params.get("media_type") or raw.get("media_type") or media_type or "").strip().lower()
-    if season is None or sub_mt != "tv" or not bool(getattr(get_settings(), "ENABLE_SEASON_FILTER", False)):
+    if season is None or sub_mt != "tv" or not parse_bool_flag(getattr(get_settings(), "ENABLE_SEASON_FILTER", False), default=False):
         return False
     is_all, seasons_int = parse_selected_seasons(params.get("selected_seasons"))
     if is_all or not seasons_int or int(season) in set(int(x) for x in seasons_int):

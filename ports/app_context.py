@@ -39,6 +39,16 @@ def set_ctx(ctx: AppContextPort | None) -> None:
     _CTX_SINGLETON = ctx
 
 
+def clear_ctx(expected: AppContextPort | None = None) -> bool:
+    """Clear process-wide ctx fallback if it still matches ``expected``."""
+
+    global _CTX_SINGLETON
+    if expected is not None and _CTX_SINGLETON is not expected:
+        return False
+    _CTX_SINGLETON = None
+    return True
+
+
 def get_ctx_optional() -> Optional[AppContextPort]:
     """Get ctx if available (task-bound preferred)."""
     try:

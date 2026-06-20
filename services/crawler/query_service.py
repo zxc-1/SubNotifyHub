@@ -15,6 +15,9 @@ from services.crawler.item_query_handlers import (
     build_items_response as _build_items_response,
 )
 from services.crawler.item_query_handlers import (
+    derive_delivery_state as _derive_delivery_state,
+)
+from services.crawler.item_query_handlers import (
     map_item_row as _map_item_row,
 )
 from services.crawler.item_query_handlers import (
@@ -152,6 +155,7 @@ class CrawlerQueryService:
 
         delivered = False
         failed = False
+        queued = False
         sub_hit = False
         tasks: list[dict[str, Any]] = []
         if await self.delivery_tasks_table_exists(pool):
@@ -183,15 +187,29 @@ class CrawlerQueryService:
                 tasks = []
 
         if tasks:
-            delivered = any(str(t.get("status") or "").lower() == "success" for t in tasks)
-            failed = (not delivered) and any(str(t.get("status") or "").lower() == "failed" for t in tasks)
+            latest_status = str(tasks[0].get("status") or "").strip().lower()
+            delivered = latest_status == "success"
+            failed = latest_status == "failed"
+            state = _derive_delivery_state(
+                delivered=delivered,
+                failed=failed,
+                last_task_status=tasks[0].get("status"),
+            )
+            delivered = state["delivered"]
+            queued = state["queued"]
+            failed = state["failed"]
             sub_hit = any(bool(t.get("subscription_id")) for t in tasks)
 
         out["delivery_tasks"] = tasks
         out["delivered"] = bool(delivered)
+        out["queued"] = bool(queued)
         out["failed"] = bool(failed)
         out["sub_hit"] = bool(sub_hit)
-        out["status"] = "delivered" if delivered else ("failed" if failed else "undelivered")
+        out["status"] = _derive_delivery_state(
+            delivered=delivered,
+            failed=failed,
+            last_task_status=tasks[0].get("status") if tasks else "",
+        )["status"]
         return self.context.resp_ok(out)
 
     async def cover(self, *, request: Any | None = None, item_id: int | str) -> Any:

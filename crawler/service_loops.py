@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
 from typing import Any
 
 from core.env_utils import env_str
@@ -491,6 +492,22 @@ async def _poll_one_cd2_task(*, pool: SQLitePool, cfg: Any, cli: Cd2Client, task
     return await loop_terminal_flow.poll_one_cd2_task(pool=pool, cfg=cfg, cli=cli, task=task, logger=logger)
 
 
+async def _close_client_best_effort(client: Any) -> None:
+    if client is None:
+        return
+    for name in ("aclose", "close"):
+        close = getattr(client, name, None)
+        if not callable(close):
+            continue
+        try:
+            result = close()
+            if inspect.isawaitable(result):
+                await result
+        except Exception:
+            return
+        return
+
+
 async def run_cd2_poll_loop(
     *,
     stop_event: asyncio.Event,
@@ -523,8 +540,11 @@ async def run_cd2_poll_loop(
                 await _sleep_for_loop(loop_ctx, minimum_sec=0.5)
                 continue
             cli = _build_cd2_client(cfg)
-            for task in due:
-                await _poll_one_cd2_task(pool=loop_ctx.pool, cfg=cfg, cli=cli, task=task, logger=loop_ctx.logger)
+            try:
+                for task in due:
+                    await _poll_one_cd2_task(pool=loop_ctx.pool, cfg=cfg, cli=cli, task=task, logger=loop_ctx.logger)
+            finally:
+                await _close_client_best_effort(cli)
         except asyncio.CancelledError:
             raise
         except Exception as exc:

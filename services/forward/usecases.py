@@ -11,6 +11,27 @@ from ports.settings_provider import get_settings
 
 logger = get_biz_logger_adapter("emby_notifier.services.forward")
 
+_TRUE_VALUES = {"1", "true", "yes", "on"}
+_FALSE_VALUES = {"0", "false", "no", "off"}
+
+
+def _coerce_bool(value: Any, *, default: bool = False) -> bool:
+    if value is None:
+        return default
+    if isinstance(value, bool):
+        return value
+    try:
+        text = str(value).strip().lower()
+    except (AttributeError, TypeError, ValueError):
+        return default
+    if not text:
+        return default
+    if text in _TRUE_VALUES:
+        return True
+    if text in _FALSE_VALUES:
+        return False
+    return bool(value) if not isinstance(value, str) else False
+
 
 @dataclass
 class ForwardConfig:
@@ -52,7 +73,7 @@ class ForwardUsecase:
 
         def get_bool(attr: str, default: bool = False) -> bool:
             try:
-                return bool(getattr(s, attr, default))
+                return _coerce_bool(getattr(s, attr, default), default=default)
             except (AttributeError, TypeError):
                 return default
 
@@ -77,9 +98,9 @@ class ForwardUsecase:
         mediahelp_base = ""
         allow_no_token = True
         try:
-            enabled = bool(getattr(s, "FORWARD_BRIDGE_ENABLED", True))
+            enabled = _coerce_bool(getattr(s, "FORWARD_BRIDGE_ENABLED", True), default=True)
             mediahelp_base = str(getattr(s, "MEDIAHELP_BASE", "") or "").strip()
-            allow_no_token = bool(getattr(s, "FORWARD_BRIDGE_ALLOW_NO_TOKEN", True))
+            allow_no_token = _coerce_bool(getattr(s, "FORWARD_BRIDGE_ALLOW_NO_TOKEN", True), default=True)
         except (AttributeError, TypeError):
             best_effort_log(logger, "forward: bridge status check failed", component="forward")
 
@@ -124,12 +145,9 @@ class ForwardUsecase:
                             exp = None
                         elif isinstance(exp, str):
                             exp = datetime.fromisoformat(exp)
-                        if exp is None:
-                            pass
-                        elif exp.tzinfo is None:
+                        if exp is not None and exp.tzinfo is None:
                             exp = exp.replace(tzinfo=timezone.utc)
-                            bridge_ok = exp > datetime.now(timezone.utc)
-                        else:
+                        if exp is not None:
                             bridge_ok = exp > datetime.now(timezone.utc)
                     except Exception:
                         # If parsing fails, be conservative: treat as not OK.

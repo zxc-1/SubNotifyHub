@@ -227,6 +227,26 @@ def test_generated_initial_password_defaults_next_to_admin_password_file(monkeyp
     assert derived_password_file.read_text(encoding="utf-8").strip()
 
 
+def test_init_admin_credentials_fails_fast_when_existing_admin_record_is_corrupt(monkeypatch, tmp_path) -> None:
+    admin_file = tmp_path / "admin_password.json"
+    admin_file.write_text("{not valid json", encoding="utf-8")
+    monkeypatch.delenv("ADMIN_INITIAL_PASSWORD", raising=False)
+    monkeypatch.setenv("ADMIN_PASSWORD_FILE", str(admin_file))
+    monkeypatch.setenv("ADMIN_INIT_PASSWORD_PATH", str(tmp_path / ".admin_init_password"))
+    set_settings(None)
+    reload_settings()
+
+    app = FastAPI()
+    settings = get_settings()
+
+    with pytest.raises(ConfigurationError, match="admin credentials not initialized"):
+        bootstrap_wiring.init_admin_credentials_or_raise(app=app, settings=settings)
+
+    assert app.state.admin_credentials_ready is False
+    assert admin_file.read_text(encoding="utf-8") == "{not valid json"
+    assert not (tmp_path / ".admin_init_password").exists()
+
+
 def test_optional_plugin_router_include_failure_stays_degrade_with_log(monkeypatch) -> None:
     plugin_module = types.SimpleNamespace()
     plugin_module.PLUGIN_API_VERSION = 1

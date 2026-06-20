@@ -36,6 +36,7 @@ async def on_job_callback(cb: Dict[str, Any]) -> None:
         return
 
     cb_id = str((cb or {}).get("id") or "")
+    actor_id = int(((cb or {}).get("from") or {}).get("id") or 0)
     msg = (cb or {}).get("message") or {}
     chat_id = int(((msg.get("chat") or {}).get("id")) or 0)
     message_id = int(msg.get("message_id") or 0)
@@ -47,9 +48,34 @@ async def on_job_callback(cb: Dict[str, Any]) -> None:
 
     if action == "cancel" and job_id:
         try:
+            job = jobs_tbl.get_job(job_id)
+        except Exception as e:
+            biz.warn_once("任务读取失败。建议：如需排查请查看 traceback；必要时可设置 BIZ_DETAIL=1 输出更多调试细节。", exc=e)
+            try:
+                await tg_answer_callback(cb_id, "取消失败，请稍后重试")
+            except Exception as answer_exc:
+                biz.warn_once("⚠️ 操作异常。建议：如需排查请查看 traceback；必要时可设置 BIZ_DETAIL=1 输出更多调试细节。", exc=answer_exc)
+                pass
+            return
+
+        if not _can_cancel_job(job, chat_id=chat_id, actor_id=actor_id):
+            try:
+                await tg_answer_callback(cb_id, "无权取消该任务")
+            except Exception as e:
+                biz.warn_once("⚠️ 操作异常。建议：如需排查请查看 traceback；必要时可设置 BIZ_DETAIL=1 输出更多调试细节。", exc=e)
+                pass
+            return
+
+        try:
             jobs_tbl.request_cancel(job_id)
         except Exception as e:
             biz.warn_once("任务取消写入失败。建议：如需排查请查看 traceback；必要时可设置 BIZ_DETAIL=1 输出更多调试细节。", exc=e)
+            try:
+                await tg_answer_callback(cb_id, "取消失败，请稍后重试")
+            except Exception as answer_exc:
+                biz.warn_once("⚠️ 操作异常。建议：如需排查请查看 traceback；必要时可设置 BIZ_DETAIL=1 输出更多调试细节。", exc=answer_exc)
+                pass
+            return
 
         try:
             await tg_answer_callback(cb_id, "已请求取消，稍后生效")
@@ -75,3 +101,15 @@ async def on_job_callback(cb: Dict[str, Any]) -> None:
     except Exception as e:
         biz.warn_once("⚠️ 操作异常。建议：如需排查请查看 traceback；必要时可设置 BIZ_DETAIL=1 输出更多调试细节。", exc=e)
         pass
+
+
+def _can_cancel_job(job: Dict[str, Any] | None, *, chat_id: int, actor_id: int) -> bool:
+    if not isinstance(job, dict):
+        return False
+    job_chat_id = int(job.get("chat_id") or 0)
+    if job_chat_id and chat_id != job_chat_id:
+        return False
+    job_user_id = int(job.get("user_id") or 0)
+    if job_user_id and actor_id != job_user_id:
+        return False
+    return True

@@ -18,17 +18,35 @@ def _scanner_sources_emby_module():
 def _resolve_start_cid(options: Any) -> int:
     try:
         if getattr(options, "scope_cid", None) is not None:
-            return int(options.scope_cid)
+            scope_cid = int(options.scope_cid)
+            return scope_cid if scope_cid >= 0 else 0
     except (ValueError, TypeError):
         return 0
     return 0
 
 
 def _extract_fs_items(resp: dict[str, Any]) -> list[Any]:
-    items = resp.get("data", [])
+    items = resp.get("data")
+    if items is None:
+        return []
     if isinstance(items, dict):
-        return items.get("data", [])
-    return items if isinstance(items, list) else []
+        nested_items = items.get("data", [])
+        if isinstance(nested_items, list):
+            return nested_items
+        raise ValueError("Cloud115 fs_list_folders data.data must be a list")
+    if isinstance(items, list):
+        return items
+    raise ValueError("Cloud115 fs_list_folders data must be a list")
+
+
+def _parse_cloud115_is_dir(value: Any) -> bool:
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, int) and not isinstance(value, bool):
+        return value != 0
+    if isinstance(value, str):
+        return value.strip().lower() in {"1", "true", "yes", "on"}
+    return False
 
 
 def _should_descend_into_directory(options: Any, file_info: Any) -> bool:
@@ -87,6 +105,8 @@ async def _consume_115_items(
     progress_callback: Optional[Callable[[Any], None]],
 ) -> int:
     for item in items:
+        if not isinstance(item, dict):
+            continue
         file_info = parse_115_item(scanner, item, current_cid)
         if file_info.is_directory:
             if _should_descend_into_directory(options, file_info):
@@ -94,6 +114,9 @@ async def _consume_115_items(
                     directories_to_scan.append(int(file_info.file_id))
                 except (ValueError, TypeError):
                     continue
+            continue
+
+        if not str(file_info.file_id or "").strip():
             continue
 
         if not _should_keep_115_file(options, file_info):
@@ -184,9 +207,11 @@ async def _load_emby_context(options: Any) -> Tuple[Any, str, str, list[str], st
                 continue
             if str(library.get("Name") or "").strip().lower() != lib_name.lower():
                 continue
+            parent_id = _normalize_emby_parent_id(library.get("ItemId") or library.get("Id"))
             locations = library.get("Locations") or []
-            normalized_locations = [str(loc).strip() for loc in locations if str(loc).strip()]
-            parent_id = str(library.get("ItemId") or library.get("Id") or "").strip() or None
+            if not isinstance(locations, list):
+                return http, base, api_key, [], parent_id
+            normalized_locations = [loc.strip() for loc in locations if isinstance(loc, str) and loc.strip()]
             return http, base, api_key, normalized_locations, parent_id
     except Exception:
         return http, base, api_key, [], None
@@ -207,21 +232,33 @@ def _build_emby_params(api_key: str, start: int, limit: int, parent_id: str | No
     return params
 
 
+def _normalize_emby_parent_id(value: Any) -> str | None:
+    if value is None or isinstance(value, bool) or not isinstance(value, (str, int, float)):
+        return None
+    return str(value).strip() or None
+
+
 def _path_matches_library(path: str, locations: list[str], parent_id: str | None) -> bool:
     if not locations or parent_id:
         return True
     normalized_path = path.replace("\\", "/").lower()
     for location in locations:
-        normalized_location = str(location).replace("\\", "/").lower()
-        if normalized_path.startswith(normalized_location):
+        normalized_location = str(location).replace("\\", "/").lower().rstrip("/")
+        if not normalized_location:
+            continue
+        if normalized_location == "/" or normalized_path == normalized_location or normalized_path.startswith(f"{normalized_location}/"):
             return True
     return False
 
 
 def _iter_media_sources(item: dict[str, Any]) -> list[dict[str, Any]]:
     media_sources = item.get("MediaSources") or []
-    if media_sources:
-        return [source for source in media_sources if isinstance(source, dict)]
+    if isinstance(media_sources, list) and media_sources:
+        valid_sources = [source for source in media_sources if isinstance(source, dict)]
+        if valid_sources:
+            return valid_sources
+    if isinstance(media_sources, dict):
+        return [media_sources]
     return [{"Path": item.get("Path"), "Size": 0}]
 
 
@@ -308,10 +345,14 @@ def parse_115_item(scanner: Any, item: dict, parent_cid: int = 0) -> Any:
 
     sha1 = str(item.get("sha") or item.get("sha1") or "")
     pick_code = str(item.get("pick_code") or item.get("pc") or "")
-    is_directory = bool((item.get("cid") and not item.get("fid")) or item.get("is_dir") or item.get("type") == "folder")
+    is_directory = bool(
+        (item.get("cid") and not item.get("fid")) or _parse_cloud115_is_dir(item.get("is_dir")) or str(item.get("type") or "").strip().lower() == "folder"
+    )
     path = str(item.get("path") or item.get("p") or "")
     if not path and name:
         path = f"/{name}"
+    if not name and path:
+        name = os.path.basename(path) or path
 
     mtime = None
     try:

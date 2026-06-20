@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+import inspect
 from dataclasses import dataclass
 from typing import Any
 
 from fastapi import HTTPException
 
+from core.bool_flags import parse_bool_flag
 from core.logging import get_biz_logger
 from services.crawler.handler_context import CrawlerHandlerContext
 
@@ -58,10 +60,29 @@ def _build_test_cd2_config(*, cfg: dict[str, Any] | None, current_cfg: Any, cd2_
         grpc_addr=(deliver.get("grpc_addr") or current_cfg.deliver_cd2_grpc_addr or "").strip(),
         token=token,
         default_dir=(current_cfg.deliver_cd2_save_path or "").strip(),
-        auto_mkdir=bool(deliver.get("auto_mkdir") if "auto_mkdir" in deliver else current_cfg.deliver_cd2_auto_mkdir),
+        auto_mkdir=parse_bool_flag(
+            deliver.get("auto_mkdir") if "auto_mkdir" in deliver else current_cfg.deliver_cd2_auto_mkdir,
+            default=True,
+        ),
         cloud_name=str(deliver.get("cloud_name") or deliver.get("cloudName") or current_cfg.deliver_cd2_cloud_name or "").strip(),
         cloud_account_id=str(deliver.get("cloud_account_id") or deliver.get("cloudAccountId") or current_cfg.deliver_cd2_cloud_account_id or "").strip(),
     )
+
+
+async def _close_client_best_effort(client: Any) -> None:
+    if client is None:
+        return
+    for name in ("aclose", "close"):
+        close = getattr(client, name, None)
+        if not callable(close):
+            continue
+        try:
+            result = close()
+            if inspect.isawaitable(result):
+                await result
+        except Exception:
+            return
+        return
 
 
 @dataclass(slots=True)
@@ -117,6 +138,7 @@ class CrawlerRunService:
         return await uc.test_cookie(cookie=resolved_cookie)
 
     async def test_cd2(self, *, cfg: dict[str, Any] | None = None) -> dict[str, Any]:
+        cli: Any | None = None
         try:
             from crawler.config import load_crawler_config
             from integrations.cd2_client import Cd2Client, Cd2Config, Cd2Error
@@ -134,6 +156,8 @@ class CrawlerRunService:
             return self.context.resp_err("CD2_INVALID", str(exc))
         except Exception as exc:
             return self.context.resp_err("CD2_TEST_FAILED", f"CD2 测试失败：{exc}")
+        finally:
+            await _close_client_best_effort(cli)
 
 
 async def run_plan_once(

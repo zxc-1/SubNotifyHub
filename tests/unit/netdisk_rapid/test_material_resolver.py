@@ -9,8 +9,10 @@ pytestmark = pytest.mark.asyncio
 class FakeReader:
     def __init__(self, chunks):
         self.chunks = chunks
+        self.calls = []
 
     async def read_range(self, offset: int, length: int) -> bytes:
+        self.calls.append((offset, length))
         return self.chunks[(offset, length)]
 
 
@@ -60,3 +62,71 @@ async def test_resolver_hybrid_hashes_streaming_chunks_when_allowed():
     assert material.mode is MaterialMode.HYBRID_HASH_THEN_RAPID
     assert material.source_stage is SourceStage.HYBRID
     assert material.full_sha1 == "1f8ac10f23c5b5bc1167bda84b833e5c057a77d2".upper()
+
+
+async def test_resolver_rejects_negative_size_before_hashing():
+    reader = FakeReader({})
+    resolver = RapidMaterialResolver(allow_hybrid_hash=True, hybrid_max_bytes=10, chunk_size=3)
+
+    material = await resolver.resolve_from_source(source(HashBundle(provenance="openlist"), size=-1), reader, SourceStage.OPENLIST)
+
+    assert material.mode is MaterialMode.REJECT
+    assert material.reason == "SOURCE_METADATA_INVALID"
+    assert reader.calls == []
+
+
+async def test_resolver_rejects_boolean_size_before_hashing():
+    reader = FakeReader({})
+    resolver = RapidMaterialResolver(allow_hybrid_hash=True, hybrid_max_bytes=10, chunk_size=3)
+
+    material = await resolver.resolve_from_source(source(HashBundle(provenance="openlist"), size=False), reader, SourceStage.OPENLIST)
+
+    assert material.mode is MaterialMode.REJECT
+    assert material.reason == "SOURCE_METADATA_INVALID"
+    assert reader.calls == []
+
+
+async def test_resolver_rejects_noninteger_size_before_hashing():
+    reader = FakeReader({})
+    resolver = RapidMaterialResolver(allow_hybrid_hash=True, hybrid_max_bytes=10, chunk_size=3)
+
+    material = await resolver.resolve_from_source(source(HashBundle(provenance="openlist"), size="6"), reader, SourceStage.OPENLIST)
+
+    assert material.mode is MaterialMode.REJECT
+    assert material.reason == "SOURCE_METADATA_INVALID"
+    assert reader.calls == []
+
+
+async def test_resolver_treats_string_false_allow_hybrid_hash_as_disabled():
+    reader = FakeReader({})
+    resolver = RapidMaterialResolver(allow_hybrid_hash="false")
+
+    material = await resolver.resolve_from_source(source(HashBundle(provenance="openlist")), reader, SourceStage.OPENLIST)
+
+    assert material.mode is MaterialMode.REJECT
+    assert material.reason == "SOURCE_HASH_UNAVAILABLE"
+    assert reader.calls == []
+
+
+async def test_resolver_clamps_zero_chunk_size_to_one_byte():
+    reader = FakeReader({(0, 1): b"a", (1, 1): b"b"})
+    resolver = RapidMaterialResolver(allow_hybrid_hash=True, hybrid_max_bytes=10, chunk_size=0)
+
+    material = await resolver.resolve_from_source(source(HashBundle(provenance="openlist"), size=2), reader, SourceStage.OPENLIST)
+
+    assert material.mode is MaterialMode.HYBRID_HASH_THEN_RAPID
+    assert reader.calls == [(0, 1), (1, 1)]
+
+
+async def test_resolver_clamps_negative_preid_size_before_strict_preid_read():
+    reader = FakeReader({(0, 0): b""})
+    resolver = RapidMaterialResolver(allow_hybrid_hash=False, preid_size=-1)
+
+    material = await resolver.resolve_from_source(
+        source(HashBundle(sha1="b" * 40, provenance="openlist")),
+        reader,
+        SourceStage.OPENLIST,
+    )
+
+    assert material.mode is MaterialMode.STRICT_RAPID
+    assert reader.calls == [(0, 0)]

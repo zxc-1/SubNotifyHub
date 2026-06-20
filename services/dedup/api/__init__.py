@@ -82,6 +82,8 @@ def _build_router() -> APIRouter:
     for module_name in _ROUTE_MODULES:
         combined_router.include_router(_route_module(module_name).router)
 
+    _prioritize_static_scan_routes(combined_router)
+
     for route in combined_router.routes:
         if isinstance(route, APIRoute) and not isinstance(route, DedupAPIRoute):
             route.__class__ = DedupAPIRoute
@@ -89,6 +91,21 @@ def _build_router() -> APIRouter:
             # 改 __class__ 之后必须重建一次, 让新 class 的 get_route_handler 生效。
             route.app = request_response(route.get_route_handler())
     return combined_router
+
+
+def _prioritize_static_scan_routes(combined_router: APIRouter) -> None:
+    """Keep static scan subroutes before ``/scan/{task_id}`` without changing module include order."""
+    try:
+        routes = combined_router.routes
+        history_index = next(index for index, route in enumerate(routes) if getattr(route, "path", "") == "/api/dedup/scan/history")
+        task_index = next(index for index, route in enumerate(routes) if getattr(route, "path", "") == "/api/dedup/scan/{task_id}")
+    except (AttributeError, StopIteration):
+        return
+    if history_index < task_index:
+        return
+    history_route = routes.pop(history_index)
+    task_index = next(index for index, route in enumerate(routes) if getattr(route, "path", "") == "/api/dedup/scan/{task_id}")
+    routes.insert(task_index, history_route)
 
 
 router = _build_router()

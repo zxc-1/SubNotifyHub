@@ -56,6 +56,17 @@ def test_dispatch_message_helper_wrappers_follow_owner_names(monkeypatch) -> Non
     assert message_module.tg_audit_max_len() == 17
     assert message_module.tg_audit_trim("hello", 17) == "trim:17:hello"
 
+    sent.clear()
+    disabled = asyncio.run(
+        message_module.authorize_message_user(
+            chat_id=10,
+            user_id=77,
+            chat_type="private",
+            settings=SimpleNamespace(TG_BOT_INBOUND_ENABLED="false", TG_BOT_ALLOWED_USER_IDS="77"),
+        )
+    )
+    assert disabled is False
+
     payload_calls: list[str] = []
     monkeypatch.setattr(message_module, "authorize_message_user", lambda **_kwargs: _async_return(True))
     monkeypatch.setattr(message_module, "_handle_document_message", lambda **_kwargs: _async_return(False))

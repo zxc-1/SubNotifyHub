@@ -313,25 +313,32 @@ class AggregatingNotifier(Notifier):
                 self._groups[key] = group
                 metrics.inc("notify_aggregate_started")
                 biz.detail("开始聚合剧集通知", series=content.series_name, window=f"{self._window:.1f}s")
-                if self._task_registry is not None:
-                    # TaskRegistry will track/cancel tasks on shutdown.
-                    await self._task_registry.create_task(self._flush_later(key), name=f"agg_flush:{key}")
-                else:
-                    # Best-effort local tracking when registry is not available.
-                    try:
-                        t = create_task_logged(self._flush_later(key), name=f"agg_flush:{key}", log=biz)
+                flush_coro = self._flush_later(key)
+                try:
+                    if self._task_registry is not None:
+                        # TaskRegistry will track/cancel tasks on shutdown.
+                        await self._task_registry.create_task(flush_coro, name=f"agg_flush:{key}")
+                    else:
+                        # Best-effort local tracking when registry is not available.
+                        t = create_task_logged(flush_coro, name=f"agg_flush:{key}", log=biz)
                         self._local_tasks.add(t)
                         t.add_done_callback(lambda _t: self._local_tasks.discard(_t))
-                    except (RuntimeError, ValueError) as e:
-                        biz.detail("创建聚合定时任务失败", key=key, 原因=type(e).__name__)
-                return
-
-            # Existing group: append and possibly flush immediately.
-            group.append(content)
-            metrics.inc("notify_aggregate_appended")
-            biz.detail("聚合剧集追加一集", series=content.series_name, count=len(group))
-            if len(group) >= self._max_items:
-                items_to_flush = self._groups.pop(key, None)
+                except (RuntimeError, ValueError) as e:
+                    try:
+                        flush_coro.close()
+                    except (RuntimeError, AttributeError):
+                        pass
+                    items_to_flush = self._groups.pop(key, None)
+                    biz.detail("创建聚合定时任务失败，已退化为立即发送", key=key, 原因=type(e).__name__)
+                else:
+                    return
+            else:
+                # Existing group: append and possibly flush immediately.
+                group.append(content)
+                metrics.inc("notify_aggregate_appended")
+                biz.detail("聚合剧集追加一集", series=content.series_name, count=len(group))
+                if len(group) >= self._max_items:
+                    items_to_flush = self._groups.pop(key, None)
 
         if items_to_flush:
             await self._flush_group(key, items_to_flush)

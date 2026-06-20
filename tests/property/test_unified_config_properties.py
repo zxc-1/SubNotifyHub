@@ -396,7 +396,7 @@ class TestApiResponseStructureProperty:
             TG_BOT_MODE="polling",
             TG_BOT_POLL_TIMEOUT=25,
             TG_BOT_INBOUND_ENABLED=True,
-            TG_BOT_OUTBOX_ENABLED=True,
+            TG_OUTBOX_ENABLED=True,
             TG_BOT_ALLOWED_USER_IDS=[123456789],
             TG_BOT_WEBHOOK_SECRET="tg_webhook_secret",
             CLOUD115_COOKIE="cloud115_cookie_12345678",

@@ -167,6 +167,19 @@ async def test_cancel_task_marks_pending_cancelled_and_running_cancel_requested(
     assert running.task_id in worker.cancelled
 
 
+async def test_cancel_task_is_idempotent_for_terminal_task_without_extra_attempt():
+    svc, store, worker = await service()
+    receipt = await svc.submit_openlist_path(path="/done.mkv", target_cid="0", target_type="115_normal", options=RapidOptions())
+    await store.update_task(receipt.task_id, TransferTaskPatch(status=TaskStatus.SUCCESS))
+    attempts_before = await store.list_attempts(receipt.task_id)
+
+    view = await svc.cancel_task(receipt.task_id)
+
+    assert view.status == "success"
+    assert await store.list_attempts(receipt.task_id) == attempts_before
+    assert receipt.task_id not in worker.cancelled
+
+
 async def test_retry_batch_resets_child_task_and_requeues_retryable_children():
     svc, store, worker = await service()
     receipt = await svc.submit_openlist_directory(path="/dir", target_cid="0", target_type="115_normal", options=RapidBatchOptions())
@@ -259,6 +272,73 @@ async def test_cancel_batch_scans_all_task_pages_for_children():
     assert worker.cancelled == [child.task_id for child in children]
     assert [await store.get_task(child.task_id) for child in children]
     assert [(await store.get_task(child.task_id)).status for child in children] == [TaskStatus.CANCELLED] * 5
+
+
+async def test_cancel_batch_appends_cancel_attempt_for_pending_child_tasks():
+    svc, store, _worker = await service()
+    batch = await svc.submit_openlist_directory(path="/dir", target_cid="0", target_type="115_normal", options=RapidBatchOptions())
+    child = await svc.create_batch_child_task(
+        batch_id=batch.batch_id,
+        source_identity="openlist:/dir/a.mkv",
+        source_path="/dir/a.mkv",
+        target_cid="0",
+        target_type="115_normal",
+    )
+
+    await svc.cancel_batch(batch.batch_id)
+
+    assert [attempt.phase for attempt in await store.list_attempts(child.task_id)] == ["submit", "cancel_batch"]
+
+
+async def test_cancel_batch_appends_cancel_attempt_for_running_child_tasks():
+    svc, store, _worker = await service()
+    batch = await svc.submit_openlist_directory(path="/dir", target_cid="0", target_type="115_normal", options=RapidBatchOptions())
+    child = await svc.create_batch_child_task(
+        batch_id=batch.batch_id,
+        source_identity="openlist:/dir/running.mkv",
+        source_path="/dir/running.mkv",
+        target_cid="0",
+        target_type="115_normal",
+    )
+    await store.update_task(child.task_id, TransferTaskPatch(status=TaskStatus.HASHING))
+
+    await svc.cancel_batch(batch.batch_id)
+
+    task = await store.get_task(child.task_id)
+    assert task.status is TaskStatus.CANCEL_REQUESTED
+    assert [attempt.phase for attempt in await store.list_attempts(child.task_id)] == ["submit", "cancel_batch"]
+
+
+async def test_cancel_batch_marks_running_batch_items_cancel_requested():
+    svc, store, _worker = await service()
+    batch = await svc.submit_openlist_directory(path="/dir", target_cid="0", target_type="115_normal", options=RapidBatchOptions())
+    child = await svc.create_batch_child_task(
+        batch_id=batch.batch_id,
+        source_identity="openlist:/dir/item-running.mkv",
+        source_path="/dir/item-running.mkv",
+        target_cid="0",
+        target_type="115_normal",
+    )
+    now = datetime.now(UTC)
+    await store.upsert_batch_item(
+        BatchItemRecord(
+            batch.batch_id,
+            "openlist:/dir/item-running.mkv",
+            "115_normal",
+            "0",
+            "/dir/item-running.mkv",
+            TaskStatus.HASHING,
+            now,
+            now,
+            task_id=child.task_id,
+        )
+    )
+    await store.update_task(child.task_id, TransferTaskPatch(status=TaskStatus.HASHING))
+
+    await svc.cancel_batch(batch.batch_id)
+
+    item = (await store.list_batch_items(batch.batch_id))[0]
+    assert item.status is TaskStatus.CANCEL_REQUESTED
 
 
 async def test_create_batch_child_task_finds_existing_child_across_task_pages():

@@ -192,6 +192,11 @@ class MediaHelpAuthState:
             if self.token and persist:
                 self._save_token_to_disk_locked()
 
+    def set_login_credentials(self, username: str, password: str) -> None:
+        with self._lock:
+            self.login_username = str(username or "").strip() or None
+            self.login_password = str(password or "").strip() or None
+
     def have_token(self, *, strict_ttl: bool = True) -> bool:
         with self._lock:
             if not self.token:

@@ -18,8 +18,9 @@ from typing import Any, Dict, Optional
 from core.logging import get_biz_logger_adapter
 
 from ..core.quality_scorer import QualityScorer, get_scorer
-from ..models import DuplicateGroup, MediaFile
+from ..models import DuplicateGroup, MediaFile, OperationFile
 from ..stores.task_store import TaskStore, get_task_store
+from .errors import OperationLogPersistenceError, WhitelistPersistenceError
 
 logger = get_biz_logger_adapter(__name__)
 
@@ -89,6 +90,7 @@ class CleanFileResult:
     released_size: int = 0
     target_path: Optional[str] = None
     error_message: Optional[str] = None
+    error_code: str = ""
 
 
 class FileOpsService:
@@ -98,9 +100,11 @@ class FileOpsService:
         self,
         task_store: Optional[TaskStore] = None,
         quality_scorer: Optional[QualityScorer] = None,
+        operation_log_store: Optional[Any] = None,
     ) -> None:
         self._task_store = task_store or get_task_store()
         self._quality_scorer = quality_scorer or get_scorer()
+        self._operation_log_store = operation_log_store
 
     async def get_file_detail(
         self,
@@ -243,6 +247,7 @@ class FileOpsService:
                 file_id=file_id,
                 action=action,
                 error_message=f"无效的清理方式: {action}",
+                error_code="invalid_action",
             )
 
         # 查找文件
@@ -253,6 +258,7 @@ class FileOpsService:
                 file_id=file_id,
                 action=action,
                 error_message="文件不存在",
+                error_code="not_found",
             )
 
         # 不允许清理推荐版本
@@ -262,6 +268,7 @@ class FileOpsService:
                 file_id=file_id,
                 action=action,
                 error_message="不能清理推荐保留版本",
+                error_code="recommended_not_cleanable",
             )
 
         # Execute real clean operation via Cloud115FileOps when available.
@@ -279,6 +286,7 @@ class FileOpsService:
                 released_size=0,
                 target_path=target_dir,
                 error_message="Cloud115 文件操作客户端不可用",
+                error_code="cloud115_unavailable",
             )
 
         try:
@@ -295,6 +303,7 @@ class FileOpsService:
                         released_size=0,
                         target_path=target_dir,
                         error_message="move 操作需要 target_dir",
+                        error_code="target_dir_required",
                     )
                 try:
                     target_cid = int(str(target_dir).strip())
@@ -306,6 +315,7 @@ class FileOpsService:
                         released_size=0,
                         target_path=target_dir,
                         error_message="target_dir 必须是目录 cid（整数）",
+                        error_code="invalid_target_dir",
                     )
                 res = await ops.move_files_batch([file_id], target_cid=target_cid)
                 if res.failed_items or res.errors:
@@ -318,6 +328,7 @@ class FileOpsService:
                         error_message=(res.errors[0] if res.errors else "移动失败"),
                     )
                 logger.ok("✅ 清理文件成功：已将文件移动到目标目录。无需操作。", file_id=file_id, target_cid=target_cid)
+                await self._log_clean_file_operation(file=file, action=action, target_path=target_dir or "")
                 return CleanFileResult(
                     success=True,
                     file_id=file_id,
@@ -338,12 +349,15 @@ class FileOpsService:
                     error_message=(res.errors[0] if res.errors else "删除失败"),
                 )
             logger.ok("✅ 清理文件成功：已完成文件清理操作。无需操作。", file_id=file_id, action=action)
+            await self._log_clean_file_operation(file=file, action=action, target_path="")
             return CleanFileResult(
                 success=True,
                 file_id=file_id,
                 action=action,
                 released_size=file.size,
             )
+        except OperationLogPersistenceError:
+            raise
         except Exception as e:
             logger.fail(
                 "❌ 清理文件失败：执行清理操作时发生异常，已返回失败结果。建议检查 115 客户端状态与错误堆栈。",
@@ -360,6 +374,36 @@ class FileOpsService:
                 target_path=target_dir,
                 error_message=f"清理异常：{type(e).__name__}",
             )
+
+    async def _log_clean_file_operation(self, *, file: MediaFile, action: str, target_path: str) -> None:
+        """记录单文件真实清理操作。"""
+        if self._operation_log_store is None:
+            return
+        try:
+            await self._operation_log_store.log_operation(
+                op_type=action,
+                files=[
+                    OperationFile(
+                        file_id=file.file_id,
+                        path=file.path,
+                        name=file.name,
+                        size=file.size,
+                        original_path=file.path,
+                        target_path=target_path if action == "move" else "",
+                    )
+                ],
+                status="success",
+                error_message="",
+            )
+        except Exception as exc:
+            logger.fail(
+                "❌ 操作日志写入失败：单文件清理已完成但撤销账本未保存。建议暂停继续清理并检查 operation log 存储。",
+                file_id=file.file_id,
+                action=action,
+                错误=type(exc).__name__,
+                exc_info=True,
+            )
+            raise OperationLogPersistenceError("operation log was not persisted") from exc
 
     async def add_to_whitelist(
         self,
@@ -386,7 +430,11 @@ class FileOpsService:
         from .whitelist import get_whitelist_manager
 
         whitelist = get_whitelist_manager()
-        await whitelist.add_file(file.file_id, file.path, reason=f"手动添加: {file.name}")
+        try:
+            await whitelist.add_file(file.file_id, file.path, reason=f"手动添加: {file.name}")
+        except Exception as exc:
+            logger.warn("⚠️ 单文件加白失败：文件加入白名单时发生异常，已停止并返回稳定错误。", file_id=file_id, exc_info=True)
+            raise WhitelistPersistenceError("whitelist data could not be persisted") from exc
 
         logger.ok("✅ 白名单更新成功：文件已加入白名单，后续去重清理将跳过该文件。无需操作。", file_id=file_id, 路径=str(getattr(file, "path", "") or ""))
 
@@ -414,18 +462,19 @@ class FileOpsService:
         whitelist = get_whitelist_manager()
         success: list[str] = []
         failed: list[str] = []
+        file_by_id = await self._get_file_lookup(task_id)
 
         for file_id in file_ids:
-            file, _ = await self._find_file(file_id, task_id)
+            file = file_by_id.get(file_id)
             if file is None:
                 failed.append(file_id)
                 continue
             try:
                 await whitelist.add_file(file.file_id, file.path, reason=f"手动添加: {file.name}")
                 success.append(file_id)
-            except Exception:
+            except Exception as exc:
                 logger.warn("⚠️ 批量加白失败：单个文件加入白名单时发生异常，已跳过该项继续。", file_id=file_id, exc_info=True)
-                failed.append(file_id)
+                raise WhitelistPersistenceError("whitelist data could not be persisted") from exc
 
         if success:
             logger.ok(
@@ -439,6 +488,12 @@ class FileOpsService:
             "failed_count": len(failed),
             "failed_ids": failed,
         }
+
+    async def _get_file_lookup(self, task_id: Optional[str] = None) -> dict[str, MediaFile]:
+        groups = await self._get_groups(task_id)
+        if not groups:
+            return {}
+        return {file.file_id: file for group in groups for file in group.files}
 
     def _get_thumbnail_url(self, file: MediaFile) -> Optional[str]:
         """获取文件缩略图 URL
@@ -469,15 +524,7 @@ class FileOpsService:
             (文件, 所属组)，不存在返回 (None, None)
         """
         # 获取扫描结果
-        if task_id:
-            groups = await self._task_store.get_results(task_id)
-        else:
-            # 获取最近一次完成的任务
-            latest_task = await self._task_store.get_latest_completed_task()
-            if latest_task:
-                groups = await self._task_store.get_results(latest_task.task_id)
-            else:
-                groups = None
+        groups = await self._get_groups(task_id)
 
         if not groups:
             return None, None
@@ -490,6 +537,18 @@ class FileOpsService:
 
         return None, None
 
+    async def _get_groups(self, task_id: Optional[str] = None) -> list[DuplicateGroup] | None:
+        if task_id is not None:
+            if not task_id.strip():
+                return None
+            return await self._task_store.get_results(task_id)
+
+        # 获取最近一次完成的任务
+        latest_task = await self._task_store.get_latest_completed_task()
+        if latest_task:
+            return await self._task_store.get_results(latest_task.task_id)
+        return None
+
 
 # 全局单例
 _file_ops_service: Optional[FileOpsService] = None
@@ -499,5 +558,7 @@ def get_file_ops_service() -> FileOpsService:
     """获取全局单文件操作服务实例"""
     global _file_ops_service
     if _file_ops_service is None:
-        _file_ops_service = FileOpsService()
+        from ..stores.operation_log import get_operation_log_store
+
+        _file_ops_service = FileOpsService(operation_log_store=get_operation_log_store())
     return _file_ops_service

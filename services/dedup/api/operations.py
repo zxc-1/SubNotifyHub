@@ -23,6 +23,24 @@ from .base import _error_response, _success_response, get_admin_user, log_fetch,
 
 router = APIRouter(tags=["operations"])
 
+_ALLOWED_OPERATION_TYPES = {"move", "trash", "delete"}
+
+
+def _operation_logs_load_failed_response() -> JSONResponse:
+    return JSONResponse(
+        status_code=500,
+        content=_error_response("dedup.operations.logs_load_failed", "操作日志读取失败，请检查操作日志存储权限或文件内容"),
+    )
+
+
+def _invalid_op_id_response() -> JSONResponse:
+    return JSONResponse(status_code=400, content=_error_response("dedup.operations.invalid_op_id", "op_id 必须是非空字符串"))
+
+
+def _normalize_op_id(op_id: str) -> str | None:
+    normalized = op_id.strip()
+    return normalized or None
+
 
 @router.get("/operations", response_class=JSONResponse, response_model=GetOperationsResponse)
 async def get_operation_logs(
@@ -35,14 +53,26 @@ async def get_operation_logs(
     """Get operation logs."""
     log_fetch(logger, f"获取操作日志 - page={page}")
 
+    normalized_op_type = op_type.strip() if isinstance(op_type, str) else op_type
+    if normalized_op_type == "":
+        normalized_op_type = None
+    if normalized_op_type is not None and normalized_op_type not in _ALLOWED_OPERATION_TYPES:
+        return JSONResponse(
+            status_code=400,
+            content=_error_response("dedup.operations.invalid_op_type", f"不支持的操作类型: {normalized_op_type}"),
+        )
+
     from services.dedup import get_operation_log_store
 
     store = get_operation_log_store()
-    logs, total = await store.get_logs(
-        page=page,
-        page_size=page_size,
-        op_type=op_type,
-    )
+    try:
+        logs, total = await store.get_logs(
+            page=page,
+            page_size=page_size,
+            op_type=normalized_op_type,
+        )
+    except Exception:
+        return _operation_logs_load_failed_response()
 
     logs_data = []
     for log in logs:
@@ -80,14 +110,20 @@ async def get_operation_detail(
 ) -> Dict[str, Any] | JSONResponse:
     """Get operation log detail."""
     log_fetch(logger, f"获取操作日志详情 - op_id={op_id}")
+    normalized_op_id = _normalize_op_id(op_id)
+    if normalized_op_id is None:
+        return _invalid_op_id_response()
 
     from services.dedup import get_operation_log_store
 
     store = get_operation_log_store()
-    log = await store.get_log(op_id)
+    try:
+        log = await store.get_log(normalized_op_id)
+    except Exception:
+        return _operation_logs_load_failed_response()
 
     if log is None:
-        return JSONResponse(status_code=404, content=_error_response("dedup.operations.not_found", f"操作记录 {op_id} 不存在"))
+        return JSONResponse(status_code=404, content=_error_response("dedup.operations.not_found", f"操作记录 {normalized_op_id} 不存在"))
 
     files_data = []
     for f in log.files:
@@ -124,11 +160,17 @@ async def undo_operation(
 ) -> Dict[str, Any] | JSONResponse:
     """Undo an operation."""
     log_fetch(logger, f"撤销操作 - op_id={op_id}")
+    normalized_op_id = _normalize_op_id(op_id)
+    if normalized_op_id is None:
+        return _invalid_op_id_response()
 
     from services.dedup import get_operation_log_store
 
     store = get_operation_log_store()
-    result = await store.undo_operation(op_id)
+    try:
+        result = await store.undo_operation(normalized_op_id)
+    except Exception:
+        return JSONResponse(status_code=500, content=_error_response("dedup.operations.undo_failed", "撤销操作失败，请检查操作日志存储状态"))
 
     if not result.success:
         if result.error_code == "not_found":
@@ -142,7 +184,7 @@ async def undo_operation(
 
     return _success_response(
         {
-            "op_id": result.op_id,
+            "op_id": normalized_op_id,
             "success": result.success,
             "restored_count": result.restored_count,
             "failed_count": result.failed_count,

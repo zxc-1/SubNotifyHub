@@ -89,8 +89,8 @@ class TelegramBotApiAdapter(TgBotApiPort):
     async def answer_callback(self, callback_query_id: str, text: Any) -> None:
         await tg_answer_callback(str(callback_query_id), text)
 
-    async def edit_message(self, chat_id: int, message_id: int, text: Any) -> None:
-        await tg_edit_message(int(chat_id), int(message_id), text)
+    async def edit_message(self, chat_id: int, message_id: int, text: Any) -> Optional[bool]:
+        return await tg_edit_message(int(chat_id), int(message_id), text)
 
     async def edit_message_kb(
         self,
@@ -98,8 +98,8 @@ class TelegramBotApiAdapter(TgBotApiPort):
         message_id: int,
         text: Any,
         reply_markup: Optional[Dict[str, Any]] = None,
-    ) -> None:
-        await tg_edit_message_kb(int(chat_id), int(message_id), text, reply_markup=reply_markup)
+    ) -> Optional[bool]:
+        return await tg_edit_message_kb(int(chat_id), int(message_id), text, reply_markup=reply_markup)
 
     async def edit_message_caption_kb(
         self,
@@ -107,14 +107,14 @@ class TelegramBotApiAdapter(TgBotApiPort):
         message_id: int,
         text: Any,
         reply_markup: Optional[Dict[str, Any]] = None,
-    ) -> None:
-        await tg_edit_message_caption_kb(int(chat_id), int(message_id), text, reply_markup=reply_markup)
+    ) -> Optional[bool]:
+        return await tg_edit_message_caption_kb(int(chat_id), int(message_id), text, reply_markup=reply_markup)
 
-    async def edit_message_clear_kb(self, chat_id: int, message_id: int, text: Any) -> None:
-        await tg_edit_message_clear_kb(int(chat_id), int(message_id), text)
+    async def edit_message_clear_kb(self, chat_id: int, message_id: int, text: Any) -> Optional[bool]:
+        return await tg_edit_message_clear_kb(int(chat_id), int(message_id), text)
 
-    async def edit_message_caption_clear_kb(self, chat_id: int, message_id: int, text: Any) -> None:
-        await tg_edit_message_caption_clear_kb(int(chat_id), int(message_id), text)
+    async def edit_message_caption_clear_kb(self, chat_id: int, message_id: int, text: Any) -> Optional[bool]:
+        return await tg_edit_message_caption_clear_kb(int(chat_id), int(message_id), text)
 
     async def clear_keyboard(self, chat_id: int, message_id: int) -> None:
         await tg_clear_keyboard(int(chat_id), int(message_id))

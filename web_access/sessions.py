@@ -32,6 +32,7 @@ class SessionContext:
     last_preheat_at: datetime | None = None
     last_preheat_status: str | None = None
     preheat_task: asyncio.Task[Any] | None = None
+    runtime_refresh_task: asyncio.Future[Any] | None = None
     _close: Callable[[], Any] | None = None
     _locks: "weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Lock]" = field(default_factory=weakref.WeakKeyDictionary, init=False, repr=False)
 
@@ -56,6 +57,8 @@ class SessionContext:
     def close(self) -> Any | None:
         if self.preheat_task is not None and not self.preheat_task.done():
             self.preheat_task.cancel()
+        if self.runtime_refresh_task is not None and not self.runtime_refresh_task.done():
+            self.runtime_refresh_task.cancel()
         if self._close is None:
             return None
         return self._close()
@@ -80,11 +83,11 @@ class SessionManager:
         metadata: dict[str, Any] | None = None,
         state: dict[str, Any] | None = None,
         ttl_minutes: int | None = None,
+        ttl_seconds: float | None = None,
     ) -> SessionContext:
         metadata = dict(metadata or {})
         state = self._normalize_state(state or metadata)
-        ttl_minutes = self.default_ttl_minutes if ttl_minutes is None else int(ttl_minutes)
-        expires_at = None if ttl_minutes <= 0 else datetime.now(timezone.utc) + timedelta(minutes=ttl_minutes)
+        expires_at = self._expires_at(ttl_minutes=ttl_minutes, ttl_seconds=ttl_seconds)
 
         if not session_key:
             if factory is not None:
@@ -168,6 +171,37 @@ class SessionManager:
         self._sessions[cache_key] = context
         return context
 
+    async def get_async(
+        self,
+        session_key: str | None,
+        mode: str,
+        factory: SessionFactory | None = None,
+        backend_name: str | None = None,
+        metadata: dict[str, Any] | None = None,
+        state: dict[str, Any] | None = None,
+        ttl_minutes: int | None = None,
+        ttl_seconds: float | None = None,
+    ) -> SessionContext:
+        context = self.get(
+            session_key=session_key,
+            mode=mode,
+            factory=factory,
+            backend_name=backend_name,
+            metadata=metadata,
+            state=state,
+            ttl_minutes=ttl_minutes,
+            ttl_seconds=ttl_seconds,
+        )
+        await self._await_runtime_refresh(context)
+        return context
+
+    def _expires_at(self, *, ttl_minutes: int | None, ttl_seconds: float | None) -> datetime | None:
+        if ttl_seconds is not None:
+            ttl_value = float(ttl_seconds)
+            return None if ttl_value <= 0 else datetime.now(timezone.utc) + timedelta(seconds=ttl_value)
+        ttl_value = self.default_ttl_minutes if ttl_minutes is None else int(ttl_minutes)
+        return None if ttl_value <= 0 else datetime.now(timezone.utc) + timedelta(minutes=ttl_value)
+
     @staticmethod
     def _normalize_state(raw: dict[str, Any]) -> dict[str, Any]:
         keep = {
@@ -222,6 +256,7 @@ class SessionManager:
             "viewport",
             "stealth_backend",
             "browser_type",
+            "stealth_profile",
         )
         for key in sticky_keys:
             if key in desired and current.get(key) != desired.get(key):
@@ -232,19 +267,51 @@ class SessionManager:
         changed = False
         timeout_s = desired.get("timeout_s")
         if timeout_s is not None and current.state.get("timeout_s") != timeout_s:
+            previous_timeout = current.state.get("timeout_s")
+            previous_timeout_exists = "timeout_s" in current.state
+            refresh_failed = False
             client = current.client
             if client is not None and hasattr(client, "refresh_runtime_config"):
                 try:
                     result = client.refresh_runtime_config(timeout_s=int(timeout_s))
                 except TypeError:
                     result = client.refresh_runtime_config(int(timeout_s))
+                except Exception as exc:
+                    suppress(site="web_access/sessions:runtime_refresh", exc=exc, fallback=None)
+                    refresh_failed = True
+                    result = None
                 if inspect.isawaitable(result):
                     try:
-                        asyncio.get_running_loop().create_task(result)
+                        asyncio.get_running_loop()
                     except RuntimeError:
-                        pass
-            current.state["timeout_s"] = int(timeout_s)
-            changed = True
+                        try:
+                            asyncio.run(self._await_runtime_refresh_result(result))
+                        except Exception as exc:
+                            suppress(site="web_access/sessions:runtime_refresh", exc=exc, fallback=None)
+                            refresh_failed = True
+                    else:
+                        task = asyncio.ensure_future(result)
+                        task._web_access_previous_timeout_s = previous_timeout
+                        task._web_access_previous_timeout_exists = previous_timeout_exists
+                        task._web_access_desired_timeout_s = int(timeout_s)
+                        current.runtime_refresh_task = task
+
+                        def _cleanup(done_task: asyncio.Future[Any], *, owner: SessionContext = current) -> None:
+                            try:
+                                self._observe_runtime_refresh_task(done_task, owner=owner)
+                            finally:
+                                if owner.runtime_refresh_task is done_task:
+                                    owner.runtime_refresh_task = None
+
+                        task.add_done_callback(_cleanup)
+            if refresh_failed:
+                if previous_timeout_exists:
+                    desired["timeout_s"] = previous_timeout
+                else:
+                    desired.pop("timeout_s", None)
+            else:
+                current.state["timeout_s"] = int(timeout_s)
+                changed = True
         for key in ("preheat_enabled", "preheat_interval_s"):
             if key in desired and current.state.get(key) != desired.get(key):
                 current.state[key] = desired.get(key)
@@ -253,6 +320,48 @@ class SessionManager:
         current.rotation_reason = None
         current.reused = True
         return changed
+
+    @staticmethod
+    async def _await_runtime_refresh_result(result: Any) -> None:
+        await result
+
+    @staticmethod
+    def _rollback_runtime_refresh_failure(task: asyncio.Future[Any], owner: SessionContext) -> None:
+        desired_timeout = getattr(task, "_web_access_desired_timeout_s", None)
+        if desired_timeout is not None and owner.state.get("timeout_s") == desired_timeout:
+            if bool(getattr(task, "_web_access_previous_timeout_exists", False)):
+                owner.state["timeout_s"] = getattr(task, "_web_access_previous_timeout_s", None)
+            else:
+                owner.state.pop("timeout_s", None)
+        if owner.last_transition == "refreshed":
+            owner.last_transition = "reused"
+            owner.rotation_reason = None
+
+    @staticmethod
+    def _observe_runtime_refresh_task(task: asyncio.Future[Any], *, owner: SessionContext | None = None) -> None:
+        if bool(getattr(task, "_web_access_runtime_refresh_observed", False)):
+            return
+        task._web_access_runtime_refresh_observed = True
+        try:
+            task.result()
+        except asyncio.CancelledError:
+            return
+        except Exception as exc:
+            if owner is not None:
+                SessionManager._rollback_runtime_refresh_failure(task, owner)
+            suppress(site="web_access/sessions:runtime_refresh_task", exc=exc, fallback=None)
+
+    async def _await_runtime_refresh(self, ctx: SessionContext) -> None:
+        task = ctx.runtime_refresh_task
+        if task is None:
+            return
+        try:
+            await asyncio.shield(task)
+        except Exception:
+            self._observe_runtime_refresh_task(task, owner=ctx)
+        finally:
+            if ctx.runtime_refresh_task is task:
+                ctx.runtime_refresh_task = None
 
     def destroy(self, session_key: str, backend_name: str | None = None, mode: str | None = None) -> None:
         doomed = [
@@ -376,6 +485,9 @@ class SessionManager:
     def record_page_success(self, ctx: SessionContext) -> None:
         self._snapshot_canonical_state(ctx)
 
+    async def record_page_success_async(self, ctx: SessionContext) -> None:
+        await self._snapshot_canonical_state_async(ctx)
+
     def _candidate_contexts(self, session_key: str, backend_name: str | None = None) -> list[SessionContext]:
         return [
             ctx for key, ctx in self._sessions.items() if key[0] == session_key and (backend_name is None or key[2] == backend_name or ctx.mode != "stealth")
@@ -417,6 +529,58 @@ class SessionManager:
         if isinstance(cookie_jar, list):
             return copy.deepcopy(cookie_jar)
         return []
+
+    @staticmethod
+    def _resolve_awaitable_sync(value: Any, *, site: str) -> Any:
+        if not inspect.isawaitable(value):
+            return value
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:
+            try:
+                return asyncio.run(value)
+            except Exception as exc:
+                suppress(site=site, exc=exc, fallback=None)
+                return None
+        if inspect.iscoroutine(value):
+            value.close()
+        suppress(
+            site=site,
+            exc=RuntimeError("awaitable browser state cannot be resolved from sync API while an event loop is running"),
+            fallback=None,
+        )
+        return None
+
+    @staticmethod
+    async def _resolve_awaitable_async(value: Any, *, site: str) -> Any:
+        if not inspect.isawaitable(value):
+            return value
+        try:
+            return await value
+        except Exception as exc:
+            suppress(site=site, exc=exc, fallback=None)
+            return None
+
+    async def _extract_context_cookies_async(self, ctx: SessionContext) -> list[dict[str, Any]]:
+        if ctx.mode == "http":
+            return self._cookie_dict_to_list(ctx.state.get("cookie_jar"))
+        return await self._extract_cookies_async(ctx.client)
+
+    async def _extract_context_user_agent_async(self, ctx: SessionContext) -> str | None:
+        if ctx.mode == "http":
+            ua = str(ctx.state.get("user_agent") or "").strip()
+            return ua or None
+        return await self._extract_user_agent_async(ctx.client) or str(ctx.state.get("user_agent") or "").strip() or None
+
+    async def _extract_context_storage_state_async(self, ctx: SessionContext) -> dict[str, Any] | None:
+        if ctx.mode == "http":
+            value = ctx.state.get("storage_state")
+            return copy.deepcopy(value) if isinstance(value, dict) else None
+        storage_state = await self._extract_storage_state_async(ctx.client)
+        if storage_state is not None:
+            return storage_state
+        value = ctx.state.get("storage_state")
+        return copy.deepcopy(value) if isinstance(value, dict) else None
 
     def _extract_context_cookies(self, ctx: SessionContext) -> list[dict[str, Any]]:
         if ctx.mode == "http":
@@ -501,6 +665,85 @@ class SessionManager:
         ctx.state["_canonical_storage_state"] = copy.deepcopy(self._extract_context_storage_state(ctx))
         ctx.state["_canonical_site_state"] = copy.deepcopy(ctx.state.get("site_state"))
 
+    async def _snapshot_canonical_state_async(self, ctx: SessionContext) -> None:
+        final_url = str(ctx.state.get("last_final_url") or "").strip() or None
+        if final_url:
+            ctx.state["page_referer"] = final_url
+        ctx.state["_canonical_cookies"] = copy.deepcopy(await self._extract_context_cookies_async(ctx))
+        ctx.state["_canonical_user_agent"] = await self._extract_context_user_agent_async(ctx)
+        ctx.state["_canonical_storage_state"] = copy.deepcopy(await self._extract_context_storage_state_async(ctx))
+        ctx.state["_canonical_site_state"] = copy.deepcopy(ctx.state.get("site_state"))
+
+    @staticmethod
+    async def _extract_cookies_async(client: Any) -> list[dict[str, Any]]:
+        if client is None:
+            return []
+        try:
+            if isinstance(client, dict):
+                direct = client.get("cookies")
+                if isinstance(direct, list):
+                    return direct
+            cookies = getattr(client, "cookies", None)
+            if callable(cookies):
+                value = await SessionManager._resolve_awaitable_async(cookies(), site="web_access/sessions:extract_cookies_async:client")
+                if isinstance(value, list):
+                    return value
+            if hasattr(cookies, "items"):
+                return [{"name": key, "value": value} for key, value in cookies.items()]
+            if isinstance(cookies, list):
+                return cookies
+        except Exception as exc:
+            suppress(site="web_access/sessions:extract_cookies_async:client", exc=exc, fallback=None)
+        try:
+            context = client.get("context") if isinstance(client, dict) else None
+            if context is not None and hasattr(context, "cookies"):
+                value = await SessionManager._resolve_awaitable_async(context.cookies(), site="web_access/sessions:extract_cookies_async:context")
+                return value if isinstance(value, list) else []
+        except Exception as exc:
+            suppress(site="web_access/sessions:extract_cookies_async:context", exc=exc, fallback=None)
+        return []
+
+    @staticmethod
+    async def _extract_user_agent_async(client: Any) -> str | None:
+        if client is None:
+            return None
+        try:
+            if isinstance(client, dict):
+                direct = str(client.get("user_agent") or "").strip()
+                if direct:
+                    return direct
+                page = client.get("page")
+                if page is not None and hasattr(page, "evaluate"):
+                    value = await SessionManager._resolve_awaitable_async(
+                        page.evaluate("() => navigator.userAgent"),
+                        site="web_access/sessions:extract_user_agent_async",
+                    )
+                    return str(value or "").strip() or None
+        except Exception as exc:
+            suppress(site="web_access/sessions:extract_user_agent_async", exc=exc, fallback=None)
+        return None
+
+    @staticmethod
+    async def _extract_storage_state_async(client: Any) -> dict[str, Any] | None:
+        if client is None:
+            return None
+        try:
+            if isinstance(client, dict):
+                direct = client.get("storage_state")
+                if isinstance(direct, dict):
+                    return direct
+            context = client.get("context") if isinstance(client, dict) else None
+            if context is not None and hasattr(context, "storage_state"):
+                value = await SessionManager._resolve_awaitable_async(
+                    context.storage_state(),
+                    site="web_access/sessions:extract_storage_state_async",
+                )
+                if isinstance(value, dict):
+                    return value
+        except Exception as exc:
+            suppress(site="web_access/sessions:extract_storage_state_async", exc=exc, fallback=None)
+        return None
+
     @staticmethod
     def _extract_cookies(client: Any) -> list[dict[str, Any]]:
         if client is None:
@@ -512,7 +755,7 @@ class SessionManager:
                     return direct
             cookies = getattr(client, "cookies", None)
             if callable(cookies):
-                value = cookies()
+                value = SessionManager._resolve_awaitable_sync(cookies(), site="web_access/sessions:extract_cookies:client")
                 if isinstance(value, list):
                     return value
             if hasattr(cookies, "items"):
@@ -524,7 +767,8 @@ class SessionManager:
         try:
             context = client.get("context") if isinstance(client, dict) else None
             if context is not None and hasattr(context, "cookies"):
-                return context.cookies()
+                value = SessionManager._resolve_awaitable_sync(context.cookies(), site="web_access/sessions:extract_cookies:context")
+                return value if isinstance(value, list) else []
         except Exception as exc:
             suppress(site="web_access/sessions:extract_cookies:context", exc=exc, fallback=None)
         return []
@@ -540,7 +784,8 @@ class SessionManager:
                     return direct
                 page = client.get("page")
                 if page is not None and hasattr(page, "evaluate"):
-                    return page.evaluate("() => navigator.userAgent")
+                    value = SessionManager._resolve_awaitable_sync(page.evaluate("() => navigator.userAgent"), site="web_access/sessions:extract_user_agent")
+                    return str(value or "").strip() or None
         except Exception as exc:
             suppress(site="web_access/sessions:extract_user_agent", exc=exc, fallback=None)
         return None
@@ -556,7 +801,7 @@ class SessionManager:
                     return direct
             context = client.get("context") if isinstance(client, dict) else None
             if context is not None and hasattr(context, "storage_state"):
-                value = context.storage_state()
+                value = SessionManager._resolve_awaitable_sync(context.storage_state(), site="web_access/sessions:extract_storage_state")
                 if isinstance(value, dict):
                     return value
         except Exception as exc:

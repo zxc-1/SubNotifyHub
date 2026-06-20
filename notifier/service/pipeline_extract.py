@@ -25,10 +25,16 @@ def _normalize_source_payload(payload: Dict[str, Any] | SourceEvent) -> tuple[So
     if isinstance(payload, SourceEvent):
         source_event = payload
         payload_dict: Dict[str, Any] = dict(source_event.raw or {})
+        if not (payload_dict.get("Item") or payload_dict.get("item")) and source_event.item_raw:
+            payload_dict["Item"] = dict(source_event.item_raw)
+        if source_event.library_name and not (payload_dict.get("LibraryName") or payload_dict.get("libraryName")):
+            payload_dict["LibraryName"] = source_event.library_name
+        if source_event.library_id and not (payload_dict.get("LibraryId") or payload_dict.get("libraryId")):
+            payload_dict["LibraryId"] = source_event.library_id
     else:
         payload_dict = payload or {}
         source_event = SourceEvent.from_payload(payload_dict)
-    item_raw = payload_dict.get("Item") or {}
+    item_raw = payload_dict.get("Item") or payload_dict.get("item") or {}
     return source_event, payload_dict, item_raw
 
 

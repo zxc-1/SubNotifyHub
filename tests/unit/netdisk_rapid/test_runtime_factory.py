@@ -2,14 +2,17 @@ from __future__ import annotations
 
 import asyncio
 from types import SimpleNamespace
+from typing import Any
 
 import pytest
 from fastapi import FastAPI
 
+from services.netdisk_rapid import runtime_factory as runtime_factory_module
 from services.netdisk_rapid.options import RapidOptions
 from services.netdisk_rapid.persistent_store import PersistentNetdiskRapidStore
-from services.netdisk_rapid.runtime_factory import NetdiskRapidRuntimeFactory, _cleanup_loop
+from services.netdisk_rapid.runtime_factory import NetdiskRapidRuntimeFactory, _cleanup_loop, _RuntimeUploadFallback
 from services.netdisk_rapid.task_store import AsyncInMemoryNetdiskRapidStore
+from services.netdisk_rapid.upload_uploader import UploadFallbackRequest, UploadSession
 
 pytestmark = pytest.mark.asyncio
 
@@ -70,6 +73,61 @@ async def test_runtime_factory_default_enabled_without_any_transport_uses_epheme
     await factory.shutdown(app)
 
 
+async def test_runtime_factory_realtime_push_respects_string_false_websocket_setting():
+    store = AsyncInMemoryNetdiskRapidStore()
+
+    runtime_factory_module._wire_realtime_push(store, SimpleNamespace(WEBSOCKET_ENABLED="false"))
+
+    assert store.on_task_change is None
+
+
+async def test_runtime_factory_treats_nonnumeric_batch_max_concurrency_as_default():
+    app = FastAPI()
+    settings = SimpleNamespace(NETDISK_RAPID_ENABLED=True, NETDISK_RAPID_BATCH_MAX_CONCURRENCY="abc")
+    factory = NetdiskRapidRuntimeFactory(settings=settings)
+
+    runtime = await factory.startup(app)
+
+    assert runtime is not None
+    assert runtime.task_service.global_options.batch_max_concurrency == 2
+
+    await factory.shutdown(app)
+
+
+async def test_runtime_factory_treats_boolean_integer_settings_as_defaults():
+    app = FastAPI()
+    settings = SimpleNamespace(
+        NETDISK_RAPID_ENABLED=True,
+        NETDISK_RAPID_BATCH_MAX_CONCURRENCY=True,
+        NETDISK_RAPID_CLEANUP_BATCH_SIZE=True,
+    )
+    factory = NetdiskRapidRuntimeFactory(settings=settings)
+
+    runtime = await factory.startup(app)
+    try:
+        config = runtime_factory_module.build_runtime_config(settings)
+        components = await factory._build_runtime_components(AsyncInMemoryNetdiskRapidStore(), config)
+
+        assert runtime is not None
+        assert runtime.task_service.global_options.batch_max_concurrency == 2
+        assert components.cleanup_service.batch_size == 20
+    finally:
+        await factory.shutdown(app)
+
+
+async def test_runtime_factory_treats_nonnumeric_cleanup_interval_as_default(tmp_path):
+    app = FastAPI()
+    settings = SimpleNamespace(NETDISK_RAPID_ENABLED=True, NETDISK_RAPID_CLEANUP_INTERVAL_SECONDS="abc")
+    factory = NetdiskRapidRuntimeFactory(settings=settings, store=PersistentNetdiskRapidStore(tmp_path / "runtime.db"))
+
+    runtime = await factory.startup(app)
+
+    assert runtime is not None
+    assert runtime.cleanup_task is not None
+
+    await factory.shutdown(app)
+
+
 async def test_runtime_factory_default_enabled_without_openlist_starts_and_openlist_task_fails_source_transport(tmp_path):
     app = FastAPI()
     settings = SimpleNamespace(
@@ -87,6 +145,27 @@ async def test_runtime_factory_default_enabled_without_openlist_starts_and_openl
     assert task.error_code == "SOURCE_TRANSPORT_NOT_CONFIGURED"
 
     await factory.shutdown(app)
+
+
+async def test_runtime_factory_treats_boolean_target_credentials_as_missing():
+    app = FastAPI()
+    settings = SimpleNamespace(
+        NETDISK_RAPID_ENABLED=True,
+        CLOUD115_COOKIE=True,
+        CLOUD115_OPEN_ACCESS_TOKEN=True,
+        CLOUD115_OPEN_REFRESH_TOKEN=True,
+    )
+    factory = NetdiskRapidRuntimeFactory(settings=settings, store=AsyncInMemoryNetdiskRapidStore())
+
+    runtime = await factory.startup(app)
+    try:
+        config = runtime_factory_module.build_runtime_config(settings)
+
+        assert runtime is not None
+        assert runtime.worker.usecase.target_configured == {"115_normal": False, "115_open": False}
+        assert runtime_factory_module._has_any_runtime_transport(settings, config) is False
+    finally:
+        await factory.shutdown(app)
 
 
 async def test_runtime_factory_default_runner_does_not_leave_submitted_task_pending_when_target_missing(tmp_path):
@@ -108,6 +187,79 @@ async def test_runtime_factory_default_runner_does_not_leave_submitted_task_pend
     assert task.error_code == "TARGET_TRANSPORT_NOT_CONFIGURED"
 
     await factory.shutdown(app)
+
+
+async def test_runtime_factory_runtime_graph_uses_current_shared_http_client_after_reload(monkeypatch):
+    class _Response:
+        def __init__(self, path: str) -> None:
+            self.path = path
+
+        def raise_for_status(self) -> None:
+            return None
+
+        def json(self) -> dict[str, Any]:
+            return {"code": 200, "data": {"name": "item", "path": self.path, "size": 1}}
+
+    class _Http:
+        def __init__(self, name: str) -> None:
+            self.name = name
+            self.closed = False
+            self.posts: list[tuple[str, dict[str, object]]] = []
+
+        def post(self, url: str, json: dict[str, object], **_kwargs: Any) -> _Response:
+            if self.closed:
+                raise AssertionError(f"closed client used: {self.name}")
+            self.posts.append((url, json))
+            return _Response(str(json.get("path") or ""))
+
+    first = _Http("first")
+    second = _Http("second")
+    calls = 0
+
+    async def _get_http_client() -> _Http:
+        nonlocal calls
+        calls += 1
+        return first if not first.closed else second
+
+    monkeypatch.setattr(runtime_factory_module, "get_http_client", _get_http_client)
+
+    settings = SimpleNamespace(
+        NETDISK_RAPID_ENABLED=True,
+        NETDISK_RAPID_OPENLIST_BASE_URL="https://openlist.example.test",
+        NETDISK_RAPID_OPENLIST_TOKEN="token",
+    )
+    factory = NetdiskRapidRuntimeFactory(settings=settings, store=AsyncInMemoryNetdiskRapidStore())
+    config = runtime_factory_module.build_runtime_config(settings)
+    components = await factory._build_runtime_components(AsyncInMemoryNetdiskRapidStore(), config)
+    api_client = components.openlist_adapter.api_client
+
+    await api_client.get_path_item("/first.mkv")
+    first.closed = True
+    await api_client.get_path_item("/second.mkv")
+
+    assert first.posts[-1][1]["path"] == "/first.mkv"
+    assert second.posts[-1][1]["path"] == "/second.mkv"
+    assert calls >= 2
+
+
+async def test_runtime_factory_treats_nonnumeric_temp_resource_ttl_as_default():
+    settings = SimpleNamespace(NETDISK_RAPID_ENABLED=True, NETDISK_RAPID_TEMP_RESOURCE_TTL_SECONDS="abc")
+    factory = NetdiskRapidRuntimeFactory(settings=settings)
+    config = runtime_factory_module.build_runtime_config(settings)
+
+    components = await factory._build_runtime_components(AsyncInMemoryNetdiskRapidStore(), config)
+
+    assert components.cleanup_service is not None
+
+
+async def test_runtime_factory_treats_nonnumeric_cleanup_batch_size_as_default():
+    settings = SimpleNamespace(NETDISK_RAPID_ENABLED=True, NETDISK_RAPID_CLEANUP_BATCH_SIZE="abc")
+    factory = NetdiskRapidRuntimeFactory(settings=settings)
+    config = runtime_factory_module.build_runtime_config(settings)
+
+    components = await factory._build_runtime_components(AsyncInMemoryNetdiskRapidStore(), config)
+
+    assert components.cleanup_service is not None
 
 
 async def test_runtime_factory_configures_115open_upload_fallback_and_native_probe(tmp_path):
@@ -133,6 +285,119 @@ async def test_runtime_factory_configures_115open_upload_fallback_and_native_pro
     assert "115_share" in usecase.native_registry._probes
 
     await factory.shutdown(app)
+
+
+async def test_runtime_upload_fallback_preserves_negative_file_size_for_uploader_validation():
+    class Reader:
+        async def read_range(self, offset: int, length: int) -> bytes:
+            return b""
+
+    class Target:
+        def __init__(self) -> None:
+            self.started: list[UploadFallbackRequest] = []
+            self.completed: list[UploadSession] = []
+
+        async def begin_upload(self, request: UploadFallbackRequest) -> UploadSession:
+            self.started.append(request)
+            return UploadSession(upload_id="upload-1")
+
+        async def upload_chunk(self, session: UploadSession, chunk) -> None:
+            raise AssertionError("negative size must not upload chunks")
+
+        async def complete_upload(self, session: UploadSession):
+            self.completed.append(session)
+            return runtime_factory_module.RapidUploadResult(True, "target-file", 1, False)
+
+        async def abort_upload(self, session: UploadSession) -> None:
+            return None
+
+    target = Target()
+    fallback = _RuntimeUploadFallback({"115_open": target})
+
+    result = await fallback.upload("source-1", Reader(), "0", file_name="a.mkv", file_size=-1, target_type="115_open")
+
+    assert result.success is False
+    assert result.error_code == "UPLOAD_FALLBACK_FAILED"
+    assert "file_size" in (result.error_message or "")
+    assert target.started == []
+    assert target.completed == []
+
+
+async def test_runtime_upload_fallback_preserves_boolean_file_size_for_uploader_validation():
+    class Reader:
+        async def read_range(self, offset: int, length: int) -> bytes:
+            return b""
+
+    class Target:
+        def __init__(self) -> None:
+            self.started: list[UploadFallbackRequest] = []
+            self.completed: list[UploadSession] = []
+
+        async def begin_upload(self, request: UploadFallbackRequest) -> UploadSession:
+            self.started.append(request)
+            return UploadSession(upload_id="upload-1")
+
+        async def upload_chunk(self, session: UploadSession, chunk) -> None:
+            raise AssertionError("boolean size must not upload chunks")
+
+        async def complete_upload(self, session: UploadSession):
+            self.completed.append(session)
+            return runtime_factory_module.RapidUploadResult(True, "target-file", 1, False)
+
+        async def abort_upload(self, session: UploadSession) -> None:
+            return None
+
+    target = Target()
+    fallback = _RuntimeUploadFallback({"115_open": target})
+
+    result = await fallback.upload("source-1", Reader(), "0", file_name="a.mkv", file_size=False, target_type="115_open")
+
+    assert result.success is False
+    assert result.error_code == "UPLOAD_FALLBACK_FAILED"
+    assert "file_size" in (result.error_message or "")
+    assert target.started == []
+    assert target.completed == []
+
+
+async def test_runtime_upload_fallback_preserves_noninteger_file_size_for_uploader_validation():
+    class Reader:
+        def __init__(self, data: bytes) -> None:
+            self.data = data
+
+        async def read_range(self, offset: int, length: int) -> bytes:
+            return self.data[offset : offset + length]
+
+    class Target:
+        def __init__(self) -> None:
+            self.started: list[UploadFallbackRequest] = []
+            self.completed: list[UploadSession] = []
+            self.chunks: list[bytes] = []
+
+        async def begin_upload(self, request: UploadFallbackRequest) -> UploadSession:
+            self.started.append(request)
+            return UploadSession(upload_id="upload-1")
+
+        async def upload_chunk(self, session: UploadSession, chunk) -> None:
+            self.chunks.append(chunk.data)
+
+        async def complete_upload(self, session: UploadSession):
+            self.completed.append(session)
+            return runtime_factory_module.RapidUploadResult(True, "target-file", 1, False)
+
+        async def abort_upload(self, session: UploadSession) -> None:
+            return None
+
+    target = Target()
+    fallback = _RuntimeUploadFallback({"115_open": target})
+
+    result = await fallback.upload("source-1", Reader(b"abcdef"), "0", file_name="a.mkv", file_size="6", target_type="115_open")
+
+    assert result.success is False
+    assert result.error_code == "UPLOAD_FALLBACK_FAILED"
+    assert "file_size" in (result.error_message or "")
+    assert target.started == []
+    assert target.completed == []
+    assert target.chunks == []
 
 
 async def test_cleanup_loop_cancel_waits_for_inflight_cleanup():

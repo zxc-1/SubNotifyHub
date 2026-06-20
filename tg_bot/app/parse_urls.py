@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import inspect
 import re
 from dataclasses import asdict
 from importlib import import_module
@@ -308,25 +309,41 @@ async def _process_one(u: str, *, out: list[str], out_offline: list[str], out_hd
     resp = await _fetch_telegra_response(url, stats)
     if resp is None:
         return
-    code = _telegra_status_code(resp)
-    if code != 200:
-        _record_non_ok_status(code, stats)
-        return
-    html = _telegra_response_text(resp)
-    plain_text = _html_to_text(html)
-    _extract_hdhive_links(html=html, plain_text=plain_text, out_hdhive=out_hdhive)
-    share_urls = _resolve_page_share_urls_safe(html=html, plain_text=plain_text)
-    _record_offline_urls(
-        offline_urls=_extract_offline_urls_safe(plain_text),
-        plain_text=plain_text,
-        out_offline=out_offline,
-        stats=stats,
-    )
-    if not share_urls:
-        stats["no_share"] += 1
-        return
-    stats["ok"] += 1
-    _append_unique(out, share_urls)
+    try:
+        code = _telegra_status_code(resp)
+        if code != 200:
+            _record_non_ok_status(code, stats)
+            return
+        html = _telegra_response_text(resp)
+        plain_text = _html_to_text(html)
+        _extract_hdhive_links(html=html, plain_text=plain_text, out_hdhive=out_hdhive)
+        share_urls = _resolve_page_share_urls_safe(html=html, plain_text=plain_text)
+        _record_offline_urls(
+            offline_urls=_extract_offline_urls_safe(plain_text),
+            plain_text=plain_text,
+            out_offline=out_offline,
+            stats=stats,
+        )
+        if not share_urls:
+            stats["no_share"] += 1
+            return
+        stats["ok"] += 1
+        _append_unique(out, share_urls)
+    finally:
+        close = getattr(resp, "aclose", None)
+        if callable(close):
+            try:
+                maybe_awaitable = close()
+                if inspect.isawaitable(maybe_awaitable):
+                    await maybe_awaitable
+            except Exception as exc:
+                _warn_parse_urls(
+                    "ℹ️ [URL解析]关闭 Telegraph 响应失败：已忽略。",
+                    site=f"{_TELEGRA_SITE}.close_response",
+                    reason="telegra_response_close_failed",
+                    exception_policy="best-effort",
+                    exc=exc,
+                )
 
 
 def _warn_telegra_gather_exception(exc: Exception) -> None:

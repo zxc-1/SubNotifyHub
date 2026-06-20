@@ -58,6 +58,7 @@ async def _find_title_cache_mapping(
     *,
     prefer_mt: str,
     strong_tv: bool,
+    force_mt: Optional[str] = None,
     decision_trace: Optional[List[str]],
 ) -> Tuple[Optional[Dict[str, Any]], str, Optional[int]]:
     """Pick the first media-type-consistent title cache mapping."""
@@ -78,8 +79,9 @@ async def _find_title_cache_mapping(
             continue
 
         mp_mt = str(mp.get("media_type") or "").strip().lower() or None
+        forced_mt = str(force_mt or "").strip().lower() or None
         is_consistent, reason = check_media_type_consistency(
-            evidence_media_type=prefer_mt if strong_tv else None,
+            evidence_media_type=forced_mt or (prefer_mt if strong_tv else None),
             cached_media_type=mp_mt,
             strong_tv_evidence=strong_tv,
         )
@@ -344,8 +346,9 @@ async def _disable_bad_series_mapping(
         _trace("pre:series_cache_disable_bad")
         await asyncio.to_thread(
             upsert_series_mapping,
-            series_key=str(best_sk),
+            sk=str(best_sk),
             tmdb_id=0,
+            media_type="tv",
             title="",
             year=None,
             confidence=0.0,

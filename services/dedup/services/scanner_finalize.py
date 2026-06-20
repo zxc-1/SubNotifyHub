@@ -4,6 +4,10 @@ import asyncio
 from importlib import import_module
 from typing import Any, Callable, Optional
 
+from core.time_utils import utc_now_iso_z
+
+from ..models import ScanOptions
+from ..stores.scan_store import ScanResult, ScanSummary
 from . import scanner as core
 
 
@@ -34,6 +38,57 @@ def _summarize_groups(groups: list[Any]) -> tuple[int, int, int]:
     total_files = sum(group.file_count for group in groups)
     total_reclaimable = sum(group.reclaimable_size for group in groups)
     return total_groups, total_files, total_reclaimable
+
+
+def _normalize_scan_options(options: Any) -> ScanOptions:
+    if isinstance(options, ScanOptions):
+        return options
+    target = getattr(options, "target", "all")
+    if target not in ("115", "emby", "all"):
+        target = "all"
+    return ScanOptions(
+        target=target,
+        video_only=bool(getattr(options, "video_only", True)),
+        recursive=bool(getattr(options, "recursive", True)),
+        path_filter=getattr(options, "path_filter", None),
+        scope_cid=getattr(options, "scope_cid", None),
+        emby_library=getattr(options, "emby_library", None),
+        incremental=bool(getattr(options, "incremental", False)),
+    )
+
+
+async def _persist_scan_history(
+    scanner: Any,
+    task_id: str,
+    options: Any,
+    groups: list[Any],
+    *,
+    total_groups: int,
+    total_files: int,
+    total_reclaimable: int,
+    total_scanned: int,
+) -> None:
+    if not all(hasattr(group, "to_dict") for group in groups):
+        return
+
+    from services.dedup import get_scan_store
+
+    task = await scanner._task_store.get_task(task_id)
+    scan_time = getattr(task, "completed_at", None) or utc_now_iso_z(timespec="seconds")
+    result = ScanResult(
+        task_id=task_id,
+        scan_time=scan_time,
+        options=_normalize_scan_options(options),
+        summary=ScanSummary(
+            duplicate_groups=total_groups,
+            duplicate_files=total_files,
+            reclaimable_size=total_reclaimable,
+            total_scanned=total_scanned,
+        ),
+        groups=groups,
+        status="completed",
+    )
+    await get_scan_store().save(result)
 
 
 def _cleanup_runtime_state(scanner: Any, task_id: str) -> None:
@@ -103,6 +158,16 @@ async def run_scan(
             duplicate_groups=total_groups,
             duplicate_files=total_files,
             reclaimable_size=total_reclaimable,
+        )
+        await _persist_scan_history(
+            scanner,
+            task_id,
+            options,
+            groups,
+            total_groups=total_groups,
+            total_files=total_files,
+            total_reclaimable=total_reclaimable,
+            total_scanned=len(files),
         )
         await _notify_completion(scanner, task_id, progress_callback)
     except asyncio.CancelledError:

@@ -32,6 +32,54 @@ biz = get_biz_logger(__name__)
 
 AnswerFn = Callable[[str, str, bool], Awaitable[None]]
 ClearKbFn = Callable[[int, int], Awaitable[None]]
+_MISSING = object()
+
+
+class _PersistentSessionData(dict):
+    def __init__(self, manager: "SessionManager", scope: str, token: str, data: Dict[str, Any]) -> None:
+        super().__init__(data or {})
+        self._manager = manager
+        self._scope = scope
+        self._token = token
+
+    def _commit(self) -> None:
+        self._manager.set_data(self._scope, self._token, dict(self))
+
+    def __setitem__(self, key: Any, value: Any) -> None:
+        super().__setitem__(key, value)
+        self._commit()
+
+    def __delitem__(self, key: Any) -> None:
+        super().__delitem__(key)
+        self._commit()
+
+    def clear(self) -> None:
+        super().clear()
+        self._commit()
+
+    def pop(self, key: Any, default: Any = _MISSING) -> Any:
+        if default is _MISSING:
+            value = super().pop(key)
+        else:
+            value = super().pop(key, default)
+        self._commit()
+        return value
+
+    def popitem(self) -> tuple[Any, Any]:
+        value = super().popitem()
+        self._commit()
+        return value
+
+    def setdefault(self, key: Any, default: Any = None) -> Any:
+        if key in self:
+            return super().get(key)
+        value = super().setdefault(key, default)
+        self._commit()
+        return value
+
+    def update(self, *args: Any, **kwargs: Any) -> None:
+        super().update(*args, **kwargs)
+        self._commit()
 
 
 @dataclass
@@ -391,7 +439,7 @@ class SessionManager:
                 pass
             return None
 
-        it = self.get_item(scope, tok, touch=touch)
+        it = self.get_item(scope, tok, touch=False)
         if not it:
             try:
                 await answer_cb(str(qid or ""), str(expire_text or "已过期"), bool(show_alert))
@@ -423,12 +471,26 @@ class SessionManager:
                 pass
             return None
 
+        if touch:
+            touched = self.get_item(scope, tok, touch=True)
+            if not touched:
+                try:
+                    await answer_cb(str(qid or ""), str(expire_text or "已过期"), bool(show_alert))
+                except Exception:
+                    biz.detail(
+                        "ℹ️ 过期回调应答失败：无法向用户发送会话过期提示。可能原因：网络连接问题或 Telegram API 限流。影响：用户可能看不到过期提示",
+                        exc_info=True,
+                    )
+                    pass
+                return None
+            it = touched
+
         # Make sure we remember the actual message_id (some flows create sessions
         # before message_id is known).
         if int(message_id or 0) > 0 and int(it.message_id or 0) <= 0:
             it.message_id = int(message_id)
 
-        return it.data
+        return _PersistentSessionData(self, it.scope, it.token, it.data)
 
 
 # One global manager for all scopes.

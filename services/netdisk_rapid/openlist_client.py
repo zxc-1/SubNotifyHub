@@ -39,41 +39,83 @@ class OpenListHttpApiClient:
         self.http_client = http_client
 
     async def get_path_item(self, path: str) -> dict[str, object]:
-        return await self._post_data("/api/fs/get", {"path": path})
+        if not isinstance(path, str) or not path.strip():
+            raise NetdiskRapidError("OPENLIST_REQUEST_INVALID", "OpenList get request path is required")
+        return await self._post_data("/api/fs/get", {"path": path.strip()})
 
     async def list_path(self, path: str, *, page: int = 1, per_page: int = 100) -> OpenListPage:
-        data = await self._post_data("/api/fs/list", {"path": path, "page": page, "per_page": per_page})
-        content = data.get("content") or data.get("items") or []
+        if not isinstance(path, str) or not path.strip():
+            raise NetdiskRapidError("OPENLIST_REQUEST_INVALID", "OpenList list request path is required")
+        if isinstance(page, bool) or not isinstance(page, int) or page < 1:
+            raise NetdiskRapidError("OPENLIST_REQUEST_INVALID", "OpenList list request page must be >= 1")
+        if isinstance(per_page, bool) or not isinstance(per_page, int) or per_page < 1:
+            raise NetdiskRapidError("OPENLIST_REQUEST_INVALID", "OpenList list request per_page must be >= 1")
+        data = await self._post_data("/api/fs/list", {"path": path.strip(), "page": page, "per_page": per_page})
+        if "content" in data:
+            content = data.get("content")
+            if not isinstance(content, list | tuple) and "items" in data:
+                content = data.get("items")
+        elif "items" in data:
+            content = data.get("items")
+        else:
+            content = []
         if not isinstance(content, list | tuple):
             raise NetdiskRapidError("OPENLIST_RESPONSE_INVALID", "OpenList list response content is invalid")
+        if any(not isinstance(item, dict) for item in content) and "content" in data and "items" in data:
+            content = data.get("items")
+            if not isinstance(content, list | tuple):
+                raise NetdiskRapidError("OPENLIST_RESPONSE_INVALID", "OpenList list response content is invalid")
+        if any(not isinstance(item, dict) for item in content):
+            raise NetdiskRapidError("OPENLIST_RESPONSE_INVALID", "OpenList list response content items are invalid")
         total_obj = data.get("total")
-        total = int(total_obj) if isinstance(total_obj, int | str) else None
-        return OpenListPage(items=tuple(dict(item) for item in content if isinstance(item, dict)), page=page, per_page=per_page, total=total)
+        try:
+            if isinstance(total_obj, bool | float):
+                raise ValueError
+            if total_obj is None:
+                total = None
+            elif isinstance(total_obj, int | str):
+                total = int(total_obj)
+            else:
+                raise ValueError
+            if total is not None and total < 0:
+                raise ValueError
+        except ValueError as exc:
+            raise NetdiskRapidError("OPENLIST_RESPONSE_INVALID", "OpenList list response total is invalid") from exc
+        return OpenListPage(items=tuple(dict(item) for item in content), page=page, per_page=per_page, total=total)
 
     async def get_share_item(self, share_id: str, password: str | None, entry_path: str | None = None) -> dict[str, object]:
-        payload: dict[str, object] = {"share_id": share_id}
-        if password:
-            payload["password"] = password
-        if entry_path:
-            payload["path"] = entry_path
+        if not isinstance(share_id, str) or not share_id.strip():
+            raise NetdiskRapidError("OPENLIST_REQUEST_INVALID", "OpenList share get request share_id is required")
+        payload: dict[str, object] = {"share_id": share_id.strip()}
+        if password is not None and not isinstance(password, str):
+            raise NetdiskRapidError("OPENLIST_REQUEST_INVALID", "OpenList share get request password is invalid")
+        if isinstance(password, str) and password.strip():
+            payload["password"] = password.strip()
+        if entry_path is not None and not isinstance(entry_path, str):
+            raise NetdiskRapidError("OPENLIST_REQUEST_INVALID", "OpenList share get request entry_path is invalid")
+        if isinstance(entry_path, str) and entry_path.strip():
+            payload["path"] = entry_path.strip()
         return await self._post_data("/api/fs/share/get", payload)
 
     async def get_link(self, path: str) -> OpenListLink:
-        data = await self._post_data("/api/fs/link", {"path": path})
-        url = str(data.get("url") or data.get("raw_url") or "").strip()
+        if not isinstance(path, str) or not path.strip():
+            raise NetdiskRapidError("OPENLIST_REQUEST_INVALID", "OpenList link request path is required")
+        data = await self._post_data("/api/fs/link", {"path": path.strip()})
+        url = self._first_non_blank_string(data.get("url"), data.get("raw_url")) or ""
         if not url:
             raise NetdiskRapidError("SOURCE_LINK_REFRESH_FAILED", "OpenList link response has no url")
-        headers_obj = data.get("header") or data.get("headers") or {}
-        headers = {str(key): str(value) for key, value in headers_obj.items()} if isinstance(headers_obj, dict) else {}
-        expires_at = None
-        expires_obj = data.get("expire") or data.get("expires_at")
-        if isinstance(expires_obj, int | float):
-            expires_at = datetime.now(UTC) + timedelta(seconds=max(0, int(expires_obj)))
-        elif isinstance(expires_obj, str) and expires_obj:
-            try:
-                expires_at = datetime.fromisoformat(expires_obj)
-            except ValueError:
-                expires_at = None
+        headers_obj = data.get("header")
+        if headers_obj is None and "headers" in data:
+            headers_obj = data.get("headers")
+        if headers_obj is not None and not isinstance(headers_obj, dict) and "headers" in data:
+            headers_obj = data.get("headers")
+        if headers_obj is None:
+            headers = {}
+        elif isinstance(headers_obj, dict):
+            headers = {key.strip(): value for key, value in headers_obj.items() if isinstance(key, str) and key.strip() and isinstance(value, str)}
+        else:
+            raise NetdiskRapidError("SOURCE_LINK_REFRESH_FAILED", "OpenList link response headers are invalid")
+        expires_at = self._link_expires_at(data.get("expire"), data.get("expires_at"))
         return OpenListLink(url=url, headers=headers, expires_at=expires_at)
 
     async def create_temporary_storage(self, detected: DetectedShare) -> TemporaryResourceRecord:
@@ -86,8 +128,32 @@ class OpenListHttpApiClient:
                 "raw_url": detected.raw_url,
             },
         )
-        resource_id = str(data.get("id") or data.get("resource_id") or f"openlist-dynamic:{detected.provider}:{detected.share_id}")
-        mount_path = str(data.get("mount_path") or data.get("mount") or f"/netdisk-rapid/{resource_id}")
+        resource_obj = data.get("id") if "id" in data else data.get("resource_id")
+        if resource_obj is not None and not isinstance(resource_obj, str) and "resource_id" in data:
+            resource_obj = data.get("resource_id")
+        if isinstance(resource_obj, str) and not resource_obj.strip() and "resource_id" in data:
+            resource_obj = data.get("resource_id")
+        if isinstance(resource_obj, str):
+            resource_obj = resource_obj.strip()
+        if resource_obj is None or resource_obj == "":
+            resource_id = f"openlist-dynamic:{detected.provider}:{detected.share_id}"
+        elif isinstance(resource_obj, str):
+            resource_id = resource_obj
+        else:
+            raise NetdiskRapidError("OPENLIST_DYNAMIC_STORAGE_CREATE_FAILED", "OpenList dynamic storage resource_id is invalid")
+        mount_obj = data.get("mount_path") if "mount_path" in data else data.get("mount")
+        if mount_obj is not None and not isinstance(mount_obj, str) and "mount" in data:
+            mount_obj = data.get("mount")
+        if isinstance(mount_obj, str) and not mount_obj.strip() and "mount" in data:
+            mount_obj = data.get("mount")
+        if isinstance(mount_obj, str):
+            mount_obj = mount_obj.strip()
+        if mount_obj is None or mount_obj == "":
+            mount_path = f"/netdisk-rapid/{resource_id}"
+        elif isinstance(mount_obj, str):
+            mount_path = mount_obj
+        else:
+            raise NetdiskRapidError("OPENLIST_DYNAMIC_STORAGE_CREATE_FAILED", "OpenList dynamic storage mount_path is invalid")
         expires_at = datetime.now(UTC) + timedelta(hours=1)
         return TemporaryResourceRecord(resource_id, "openlist_storage", detected.provider, mount_path, None, detected.share_id, expires_at, "pending")
 
@@ -97,7 +163,11 @@ class OpenListHttpApiClient:
         return await self.get_path_item(temporary.mount_path)
 
     async def delete_temporary_storage(self, temporary: TemporaryResourceRecord) -> None:
-        await self._post_data("/api/admin/storage/delete", {"id": temporary.resource_id, "mount_path": temporary.mount_path})
+        resource_id = self._delete_resource_id(temporary)
+        payload: dict[str, object] = {"id": resource_id}
+        if isinstance(temporary.mount_path, str) and temporary.mount_path.strip():
+            payload["mount_path"] = temporary.mount_path.strip()
+        await self._post_data("/api/admin/storage/delete", payload)
 
     async def _post_data(self, path: str, payload: dict[str, object]) -> dict[str, object]:
         if not self.base_url or not self.token:
@@ -111,10 +181,53 @@ class OpenListHttpApiClient:
         if not isinstance(body, dict):
             raise NetdiskRapidError("OPENLIST_RESPONSE_INVALID", "OpenList response is not an object")
         code = body.get("code")
-        if code not in (None, 0, 200, "0", "200"):
-            message = redact_sensitive_text(body.get("message") or body.get("msg") or "OpenList API failed", extra_secrets=(self.token,))
+        if not self._is_success_code(code):
+            message_obj = self._first_non_blank_string(body.get("message"), body.get("msg"), "OpenList API failed")
+            message = redact_sensitive_text(message_obj, extra_secrets=(self.token,))
             raise NetdiskRapidError("OPENLIST_API_FAILED", message)
         data = body.get("data", body)
         if not isinstance(data, dict):
             raise NetdiskRapidError("OPENLIST_RESPONSE_INVALID", "OpenList response data is not an object")
         return data
+
+    def _first_non_blank_string(self, *values: object) -> str | None:
+        for value in values:
+            if not isinstance(value, str):
+                continue
+            text = value.strip()
+            if text:
+                return text
+        return None
+
+    def _delete_resource_id(self, temporary: TemporaryResourceRecord) -> str:
+        if isinstance(temporary.file_id, str) and temporary.file_id.strip():
+            return temporary.file_id.strip()
+        if isinstance(temporary.resource_id, str) and temporary.resource_id.strip():
+            return temporary.resource_id.strip()
+        raise NetdiskRapidError("OPENLIST_DYNAMIC_STORAGE_CREATE_FAILED", "OpenList dynamic storage resource_id is invalid")
+
+    def _link_expires_at(self, *values: object) -> datetime | None:
+        for value in values:
+            if isinstance(value, bool) or value is None:
+                continue
+            if isinstance(value, int | float):
+                return datetime.now(UTC) + timedelta(seconds=max(0, int(value)))
+            if not isinstance(value, str):
+                continue
+            text = value.strip()
+            if not text:
+                continue
+            if text.isdecimal():
+                return datetime.now(UTC) + timedelta(seconds=int(text))
+            try:
+                return datetime.fromisoformat(text)
+            except ValueError:
+                continue
+        return None
+
+    def _is_success_code(self, code: object) -> bool:
+        if code is None:
+            return True
+        if isinstance(code, bool):
+            return False
+        return code in (0, 200, "0", "200")

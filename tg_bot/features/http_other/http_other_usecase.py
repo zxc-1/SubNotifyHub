@@ -128,6 +128,9 @@ def _job_cb_prefix() -> str:
 # Unified sessions scope
 _H_SCOPE = "h"
 _H_SESSION_TTL_SEC = 10 * 60
+_H_SHARE_DONE_KEY = "_share_done"
+_H_SHARE_DONE_URLS_KEY = "_share_done_urls"
+_H_SHARE_INFLIGHT_KEY = "_share_inflight"
 
 
 _SHORT_DOMAINS = {
@@ -312,19 +315,32 @@ async def process_http_other_callback(cb: Dict[str, Any]) -> None:  # noqa: C901
 
     # Share button: idempotent status/retry
     if action in ("share",):
-        share_urls = list(meta.get("share_urls") or [])
+        share_urls = [str(su) for su in list(meta.get("share_urls") or [])]
         if not share_urls:
             await tg_answer_callback(cbid, "本消息无 115 分享链接")
             return
+        done_urls = {str(su) for su in list(meta.get(_H_SHARE_DONE_URLS_KEY) or [])}
+        if done_urls and all(str(su) in done_urls for su in share_urls):
+            meta[_H_SHARE_DONE_KEY] = True
+        if meta.get(_H_SHARE_DONE_KEY):
+            await tg_answer_callback(cbid, "已处理，无需重复点击")
+            return
+        if meta.get(_H_SHARE_INFLIGHT_KEY):
+            await tg_answer_callback(cbid, "处理中，请勿重复点击")
+            return
 
+        meta[_H_SHARE_INFLIGHT_KEY] = True
         await tg_answer_callback(cbid, "分享已自动处理（已尝试重试）")
 
         async def _run() -> None:
             tmdb_id: Any = None
+            completed = False
             try:
                 tmdb_id = meta.get("tmdb_id")
                 season = meta.get("season")
                 hint_text = meta.get("hint_text")
+                done_urls = {str(su) for su in list(meta.get(_H_SHARE_DONE_URLS_KEY) or [])}
+                pending_urls = [str(su) for su in share_urls if str(su) not in done_urls]
 
                 if tmdb_id:
                     try:
@@ -340,6 +356,7 @@ async def process_http_other_callback(cb: Dict[str, Any]) -> None:  # noqa: C901
                         tmdb_id_i = 0
                     if tmdb_id_i <= 0:
                         await tg_send_message(chat_id, "❌ TMDB id 无效")
+                        completed = True
                         return
 
                     season_i: Optional[int] = None
@@ -350,26 +367,32 @@ async def process_http_other_callback(cb: Dict[str, Any]) -> None:  # noqa: C901
                             biz.detail("季数转换失败", season=season, 原因=type(e).__name__)
                             season_i = None
 
-                    for su in share_urls:
+                    for su in pending_urls:
                         reply = await handle_share_link(
                             chat_id,
                             tmdb_id_i,
-                            str(su),
+                            su,
                             season=season_i,
                             media_type=("tv" if season_i is not None else None),
                         )
+                        done_urls.add(su)
+                        meta[_H_SHARE_DONE_URLS_KEY] = list(done_urls)
                         await tg_send_message_ret(chat_id, reply.text, reply_markup=reply.reply_markup)
+                    completed = all(str(su) in done_urls for su in share_urls)
                     return
 
                 # No TMDB id: use the normal resolve flow
-                for su in share_urls:
+                for su in pending_urls:
                     await handle_share_without_tmdb(
                         chat_id=chat_id,
                         user_id=user_id,
-                        share_url=str(su),
+                        share_url=su,
                         hint_text=hint_text,
                         season_hint=(int(season) if season is not None and str(season).isdigit() else None),
                     )
+                    done_urls.add(su)
+                    meta[_H_SHARE_DONE_URLS_KEY] = list(done_urls)
+                completed = all(str(su) in done_urls for su in share_urls)
             except Exception as e:
                 if tmdb_id:
                     site = "tg_bot.features.share.resolve.handle_share_link"
@@ -387,8 +410,18 @@ async def process_http_other_callback(cb: Dict[str, Any]) -> None:  # noqa: C901
                     share_count=len(share_urls),
                     exc_info=True,
                 )
+            finally:
+                meta[_H_SHARE_INFLIGHT_KEY] = False
+                if completed:
+                    meta[_H_SHARE_DONE_KEY] = True
 
-        create_task_logged(_run(), name="http_other_flow", log=biz)
+        coro = _run()
+        try:
+            create_task_logged(coro, name="http_other_flow", log=biz)
+        except Exception:
+            meta[_H_SHARE_INFLIGHT_KEY] = False
+            coro.close()
+            raise
         return
 
     # Enter preview

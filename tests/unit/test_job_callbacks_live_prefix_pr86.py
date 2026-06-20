@@ -57,6 +57,7 @@ def _load_job_callbacks_with_fake_prefix_modules(monkeypatch):
 
     cancel_requests: list[str] = []
     jobs_module = ModuleType("tg_bot.storage.tables.jobs")
+    jobs_module.get_job = lambda job_id: {"job_id": job_id, "chat_id": 1, "user_id": 0}
     jobs_module.request_cancel = lambda job_id: cancel_requests.append(job_id)
 
     module = ModuleType("tg_bot.common.job_callbacks")
@@ -119,6 +120,75 @@ def test_job_callbacks_gate_follows_live_prefix_module(monkeypatch) -> None:
     assert cancel_requests == ["new-1"]
     assert answers == ["已请求取消，稍后生效"]
     assert edits[-1]["text"] == "new\n\n⏳ 取消请求已提交…"
+
+
+def test_job_callbacks_rejects_foreign_user_cancel(monkeypatch) -> None:
+    module, _prefixes_module, answers, edits, cancel_requests = _load_job_callbacks_with_fake_prefix_modules(monkeypatch)
+    module.jobs_tbl.get_job = lambda job_id: {"job_id": job_id, "chat_id": 100, "user_id": 1}
+
+    asyncio.run(
+        module.on_job_callback(
+            {
+                "data": "job:cancel:job-1",
+                "id": "cb-foreign",
+                "from": {"id": 2},
+                "message": {"chat": {"id": 100}, "message_id": 5, "text": "job"},
+            }
+        )
+    )
+
+    assert cancel_requests == []
+    assert answers == ["无权取消该任务"]
+    assert edits == []
+
+
+def test_job_callbacks_lookup_failure_returns_retryable_error(monkeypatch) -> None:
+    module, _prefixes_module, answers, edits, cancel_requests = _load_job_callbacks_with_fake_prefix_modules(monkeypatch)
+
+    def _fail_get_job(_job_id):
+        raise RuntimeError("db locked")
+
+    module.jobs_tbl.get_job = _fail_get_job
+
+    asyncio.run(
+        module.on_job_callback(
+            {
+                "data": "job:cancel:job-lookup-fail",
+                "id": "cb-lookup-fail",
+                "from": {"id": 7},
+                "message": {"chat": {"id": 1}, "message_id": 6, "text": "job"},
+            }
+        )
+    )
+
+    assert cancel_requests == []
+    assert answers == ["取消失败，请稍后重试"]
+    assert edits == []
+
+
+def test_job_callbacks_cancel_write_failure_does_not_report_success_or_clear_keyboard(monkeypatch) -> None:
+    module, _prefixes_module, answers, edits, cancel_requests = _load_job_callbacks_with_fake_prefix_modules(monkeypatch)
+
+    def _fail_request_cancel(job_id):
+        cancel_requests.append(job_id)
+        raise RuntimeError("db locked")
+
+    module.jobs_tbl.request_cancel = _fail_request_cancel
+
+    asyncio.run(
+        module.on_job_callback(
+            {
+                "data": "job:cancel:job-2",
+                "id": "cb-cancel-fail",
+                "from": {"id": 7},
+                "message": {"chat": {"id": 1}, "message_id": 6, "text": "job"},
+            }
+        )
+    )
+
+    assert cancel_requests == ["job-2"]
+    assert answers == ["取消失败，请稍后重试"]
+    assert edits == []
 
 
 def test_job_callbacks_source_does_not_freeze_prefix() -> None:

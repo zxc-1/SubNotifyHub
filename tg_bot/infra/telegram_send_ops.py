@@ -1,9 +1,11 @@
 from __future__ import annotations
 
+import inspect
 from importlib import import_module
 from typing import TYPE_CHECKING, Any, Dict, Optional
 
 from core.logging import get_biz_logger
+from tg_bot.infra.telegram_retry_ops import tg_api_retry_options
 
 
 class _TelegramApiProxy:
@@ -19,6 +21,34 @@ if TYPE_CHECKING:
     from tg_bot.infra.telegram_api import TextLike as TelegramTextLike
 else:
     TelegramTextLike = Any
+
+
+def _send_message_response_ok(response: Any) -> bool:
+    if not isinstance(response, dict):
+        return False
+    return response.get("ok") is not False
+
+
+def _call_supports_kwargs(fn: Any, option_keys: set[str]) -> bool:
+    try:
+        signature = inspect.signature(fn)
+    except (TypeError, ValueError):
+        return True
+    parameters = signature.parameters.values()
+    if any(param.kind is inspect.Parameter.VAR_KEYWORD for param in parameters):
+        return True
+    names = set(signature.parameters)
+    return option_keys.issubset(names)
+
+
+async def _call_send_message(chat_id: int, payload: Dict[str, Any], *, token: str | None = None) -> Any:
+    retry_options = tg_api_retry_options(log_ctx="tg:sendMessage")
+    kwargs: Dict[str, Any] = {"json_payload": payload}
+    if token is not None:
+        kwargs["token"] = token
+    if _call_supports_kwargs(core_api._tg_call_json_ordered, set(retry_options)):
+        kwargs.update(retry_options)
+    return await core_api._tg_call_json_ordered(int(chat_id), "sendMessage", **kwargs)
 
 
 async def tg_send_message_with_token(
@@ -45,16 +75,9 @@ async def tg_send_message_with_token(
         }
         if index == 0 and rm2 is not None:
             payload["reply_markup"] = rm2
-        response = await core_api._tg_call_json_ordered(
-            int(chat_id),
-            "sendMessage",
-            token=token,
-            json_payload=payload,
-            timeout=12.0,
-            max_attempts=2,
-            backoff=(0.0, 0.6),
-            log_ctx="tg:sendMessage",
-        )
+        response = await _call_send_message(int(chat_id), payload, token=token)
+        if not _send_message_response_ok(response):
+            return None
         if index != 0:
             continue
         try:
@@ -109,7 +132,9 @@ async def tg_send_message_ret(
         except Exception:
             core_api._warn_ignored_html_parse_mode()
 
-        response = await core_api._tg_call_json_ordered(int(chat_id), "sendMessage", json_payload=payload)
+        response = await _call_send_message(int(chat_id), payload)
+        if not _send_message_response_ok(response):
+            return None
         if index != 0:
             continue
 

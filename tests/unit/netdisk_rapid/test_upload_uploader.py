@@ -18,6 +18,17 @@ class FakeReader:
         return self.data[offset : offset + length]
 
 
+class ShortReader:
+    def __init__(self) -> None:
+        self.calls: list[tuple[int, int]] = []
+
+    async def read_range(self, offset: int, length: int) -> bytes:
+        self.calls.append((offset, length))
+        if offset == 0:
+            return b"ab"
+        return b"c"
+
+
 class FakeTargetStrategy:
     def __init__(self) -> None:
         self.started = []
@@ -52,6 +63,18 @@ class CancelToken:
     def cancel_requested(self) -> bool:
         self.calls += 1
         return self.cancel_after_calls is not None and self.calls > self.cancel_after_calls
+
+
+class StringFalseCancelToken:
+    def cancel_requested(self) -> str:
+        return "false"
+
+
+async def test_uploader_treats_nonnumeric_constructor_options_as_defaults() -> None:
+    uploader = UploadFallbackUploader(chunk_size="bad", max_retries="bad")
+
+    assert uploader.chunk_size == 4 * 1024 * 1024
+    assert uploader.max_retries == 2
 
 
 async def test_uploader_reads_chunks_updates_progress_and_completes() -> None:
@@ -111,4 +134,79 @@ async def test_uploader_cancel_aborts_and_returns_cancelled() -> None:
 
     assert result.success is False
     assert result.error_code == "UPLOAD_FALLBACK_CANCELLED"
+    assert target.aborted
+
+
+async def test_uploader_does_not_cancel_for_string_false_cancel_token() -> None:
+    target = FakeTargetStrategy()
+    uploader = UploadFallbackUploader(chunk_size=3, max_retries=1)
+
+    result = await uploader.upload(
+        UploadFallbackRequest("source-1", "a.mkv", 3, "0"),
+        FakeReader(b"abc"),
+        target,
+        cancel_token=StringFalseCancelToken(),
+    )
+
+    assert result.success is True
+    assert target.chunks == [b"abc"]
+    assert target.completed
+    assert target.aborted == []
+
+
+async def test_uploader_rejects_negative_file_size_before_starting_target_upload() -> None:
+    target = FakeTargetStrategy()
+    uploader = UploadFallbackUploader(chunk_size=3, max_retries=1)
+
+    result = await uploader.upload(UploadFallbackRequest("source-1", "a.mkv", -1, "0"), FakeReader(b"abc"), target)
+
+    assert result.success is False
+    assert result.error_code == "UPLOAD_FALLBACK_FAILED"
+    assert "file_size" in (result.error_message or "")
+    assert target.started == []
+    assert target.completed == []
+    assert target.aborted == []
+
+
+async def test_uploader_rejects_boolean_file_size_before_starting_target_upload() -> None:
+    target = FakeTargetStrategy()
+    uploader = UploadFallbackUploader(chunk_size=3, max_retries=1)
+
+    result = await uploader.upload(UploadFallbackRequest("source-1", "a.mkv", False, "0"), FakeReader(b"abc"), target)
+
+    assert result.success is False
+    assert result.error_code == "UPLOAD_FALLBACK_FAILED"
+    assert "file_size" in (result.error_message or "")
+    assert target.started == []
+    assert target.completed == []
+    assert target.aborted == []
+
+
+async def test_uploader_rejects_noninteger_file_size_before_starting_target_upload() -> None:
+    target = FakeTargetStrategy()
+    uploader = UploadFallbackUploader(chunk_size=3, max_retries=1)
+
+    result = await uploader.upload(UploadFallbackRequest("source-1", "a.mkv", "6", "0"), FakeReader(b"abc"), target)
+
+    assert result.success is False
+    assert result.error_code == "UPLOAD_FALLBACK_FAILED"
+    assert "file_size" in (result.error_message or "")
+    assert target.started == []
+    assert target.completed == []
+    assert target.aborted == []
+
+
+async def test_uploader_aborts_when_source_reader_returns_short_chunk() -> None:
+    target = FakeTargetStrategy()
+    reader = ShortReader()
+    uploader = UploadFallbackUploader(chunk_size=3, max_retries=1)
+
+    result = await uploader.upload(UploadFallbackRequest("source-1", "a.mkv", 3, "0"), reader, target)
+
+    assert result.success is False
+    assert result.error_code == "UPLOAD_FALLBACK_FAILED"
+    assert "chunk length" in (result.error_message or "")
+    assert reader.calls == [(0, 3)]
+    assert target.chunks == []
+    assert target.completed == []
     assert target.aborted

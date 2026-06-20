@@ -21,7 +21,7 @@ from core.logging import get_biz_logger
 from ports.settings_provider import get_settings
 
 from .action_discovery import discover_resource_cipher_action_id
-from .auth import get_token
+from .auth import build_token_cookies, get_token
 from .constants import DECRYPT_ACTION_ID, ENCRYPT_ACTION_ID
 
 biz = get_biz_logger(__name__)
@@ -130,7 +130,7 @@ def get_cipher_action_id(*, kind: str, referer_path: str, force_refresh: bool = 
         return _pinned(kind)
 
     with biz.entry(domain="HDHive", action=f"识别{'加密' if kind == 'encrypt' else '解密'}动作ID"):
-        res = discover_resource_cipher_action_id(kind=kind, referer_path=referer_path, cookies={"token": token})
+        res = discover_resource_cipher_action_id(kind=kind, referer_path=referer_path, cookies=build_token_cookies(token))
         if res and res.action_id:
             _cache_set_last(kind=kind, route_kind=rk, action_id=res.action_id, build_id=res.build_id, score=res.score, ts=res.ts)
             return res.action_id

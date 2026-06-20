@@ -12,6 +12,8 @@ class UploadFallbackPolicy:
     max_bytes: int
 
     def can_upload(self, size: int) -> bool:
+        if not isinstance(size, int) or isinstance(size, bool):
+            return False
         return self.enabled and 0 <= size <= self.max_bytes
 
 

@@ -468,6 +468,45 @@ async def test_flow_candidate_helpers_collect_share_evidence_uses_shared_parser_
 
 
 @pytest.mark.asyncio
+async def test_flow_candidate_helpers_collect_share_evidence_marks_fetch_exception_as_upstream_failure() -> None:
+    from application.usecases.share_resolver import flow_candidate_helpers
+    from application.usecases.share_resolver.flow_types import ResolveShareCommand, ResolveShareState
+
+    async def _fail_fetch_share_evidence(**_kwargs: Any) -> dict[str, Any]:
+        raise RuntimeError("share fetch boom")
+
+    class _Biz:
+        def step(self, *_args: Any, **_kwargs: Any) -> None:
+            return None
+
+        def ok(self, *_args: Any, **_kwargs: Any) -> None:
+            return None
+
+        def warn(self, *_args: Any, **_kwargs: Any) -> None:
+            return None
+
+    class _Logger:
+        def warn_once(self, *_args: Any, **_kwargs: Any) -> None:
+            return None
+
+    command = ResolveShareCommand(chat_id=1, user_id=2, share_url="https://115.com/s/demo")
+    state = ResolveShareState(share_code="demo", share_code_hash="hash-demo")
+
+    await flow_candidate_helpers._collect_share_evidence(
+        command,
+        state,
+        fetch_share_evidence_func=_fail_fetch_share_evidence,
+        biz=_Biz(),
+        logger=_Logger(),
+    )
+    result = flow_candidate_helpers._missing_hints_branch(state)
+
+    assert result is not None
+    assert result["out"]["reason"] == "share115_fetch_failed"
+    assert result["out"]["evidence_error"] == {"error": "RuntimeError", "message": "share fetch boom"}
+
+
+@pytest.mark.asyncio
 async def test_flow_explicit_resolve_explicit_flow_uses_shared_parser(monkeypatch: pytest.MonkeyPatch) -> None:
     from application.usecases.share_resolver import flow_explicit
     from application.usecases.share_resolver.flow_types import ResolveShareCommand, ResolveShareState, ShareEvidenceState

@@ -97,6 +97,19 @@ async def test_open_strategy_refreshes_access_token_once_on_401() -> None:
     assert http.posts[1][2] == {"Authorization": "Bearer access-2"}
 
 
+async def test_open_strategy_refreshes_access_token_once_when_status_code_is_boolean_true_and_body_reports_401() -> None:
+    http = FakeHttpClient([({"code": 401, "message": "expired access-1"}, True), {"status": 2, "file_id": "fid"}])
+    provider = FakeTokenProvider()
+    strategy = Pan115OpenRapidStrategy(token_provider=provider, http_client=http, proof_builder=proof_builder())
+
+    result = await strategy.rapid_upload(request(), FakeReader())
+
+    assert result.success is True
+    assert provider.refresh_count == 1
+    assert http.posts[0][2] == {"Authorization": "Bearer access-1"}
+    assert http.posts[1][2] == {"Authorization": "Bearer access-2"}
+
+
 async def test_open_strategy_refresh_failure_maps_auth_and_redacts_tokens() -> None:
     class FailingTokenProvider(FakeTokenProvider):
         async def refresh_access_token(self) -> str:
@@ -132,6 +145,39 @@ async def test_normal_rate_limit_maps_stable_code() -> None:
     assert "secret" not in result.error_message
 
 
+async def test_normal_strategy_treats_string_status_2_as_success() -> None:
+    http = FakeHttpClient([{"status": "2", "file_id": "target-fid"}])
+    strategy = Pan115NormalRapidStrategy(cookie="UID=secret", http_client=http, proof_builder=proof_builder())
+
+    result = await strategy.rapid_upload(request(), FakeReader())
+
+    assert result.success is True
+    assert result.target_file_id == "target-fid"
+    assert result.status_code == 2
+
+
+async def test_normal_strategy_rejects_rapid_success_without_file_id() -> None:
+    http = FakeHttpClient([{"status": "2"}])
+    strategy = Pan115NormalRapidStrategy(cookie="UID=secret", http_client=http, proof_builder=proof_builder())
+
+    result = await strategy.rapid_upload(request(), FakeReader())
+
+    assert result.success is False
+    assert result.error_code == "TARGET_RAPID_MISSING_TARGET_FILE_ID"
+    assert result.status_code == 2
+
+
+async def test_normal_strategy_maps_nonnumeric_status_to_stable_miss() -> None:
+    http = FakeHttpClient([{"status": "ok", "error": "unexpected"}])
+    strategy = Pan115NormalRapidStrategy(cookie="UID=secret", http_client=http, proof_builder=proof_builder())
+
+    result = await strategy.rapid_upload(request(), FakeReader())
+
+    assert result.success is False
+    assert result.error_code == "TARGET_RAPID_MISS"
+    assert result.status_code == 0
+
+
 async def test_open_rate_limit_with_method_only_provider_redacts_access_token() -> None:
     http = FakeHttpClient([{"status": 429, "message": "rate limit plainsecret"}])
     strategy = Pan115OpenRapidStrategy(token_provider=MethodOnlyTokenProvider(), http_client=http, proof_builder=proof_builder())
@@ -141,3 +187,36 @@ async def test_open_rate_limit_with_method_only_provider_redacts_access_token() 
     assert result.success is False
     assert result.error_code == "TARGET_RATE_LIMITED"
     assert "plainsecret" not in result.error_message
+
+
+async def test_open_strategy_treats_string_status_2_as_success() -> None:
+    http = FakeHttpClient([{"status": "2", "file_id": "target-fid"}])
+    strategy = Pan115OpenRapidStrategy(token_provider=MethodOnlyTokenProvider(), http_client=http, proof_builder=proof_builder())
+
+    result = await strategy.rapid_upload(request(), FakeReader())
+
+    assert result.success is True
+    assert result.target_file_id == "target-fid"
+    assert result.status_code == 2
+
+
+async def test_open_strategy_rejects_rapid_success_without_file_id() -> None:
+    http = FakeHttpClient([{"status": "2"}])
+    strategy = Pan115OpenRapidStrategy(token_provider=MethodOnlyTokenProvider(), http_client=http, proof_builder=proof_builder())
+
+    result = await strategy.rapid_upload(request(), FakeReader())
+
+    assert result.success is False
+    assert result.error_code == "TARGET_RAPID_MISSING_TARGET_FILE_ID"
+    assert result.status_code == 2
+
+
+async def test_open_strategy_maps_nonnumeric_status_to_stable_miss() -> None:
+    http = FakeHttpClient([{"status": "ok", "message": "unexpected"}])
+    strategy = Pan115OpenRapidStrategy(token_provider=MethodOnlyTokenProvider(), http_client=http, proof_builder=proof_builder())
+
+    result = await strategy.rapid_upload(request(), FakeReader())
+
+    assert result.success is False
+    assert result.error_code == "TARGET_RAPID_MISS"
+    assert result.status_code == 0

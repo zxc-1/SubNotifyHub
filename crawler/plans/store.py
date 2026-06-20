@@ -5,6 +5,7 @@ import uuid
 from datetime import datetime, timezone
 from typing import Any, Iterable
 
+from core.bool_flags import parse_bool_flag
 from core.logging import get_biz_logger
 
 biz = get_biz_logger(__name__)
@@ -193,13 +194,13 @@ async def create_plan(
         """,
         plan_id,
         name,
-        bool(enabled),
+        parse_bool_flag(enabled, default=True),
         _norm_sources(sources),
         _norm_sections(sections),
         _norm_keywords(_jsonable(keywords)),
         (discover_mode or "stop_tid"),
         int(page_limit or 9),
-        bool(cron_enabled),
+        parse_bool_flag(cron_enabled, default=False),
         (cron_expr or "0 3 * * *"),
     )
     return plan_id
@@ -217,7 +218,7 @@ async def update_plan(pool, plan_id: str, patch: dict[str, Any]) -> bool:
     if "name" in patch:
         add("name", "::text", str(patch.get("name") or ""))
     if "enabled" in patch:
-        add("enabled", "::boolean", bool(patch.get("enabled")))
+        add("enabled", "::boolean", parse_bool_flag(patch.get("enabled"), default=False))
     if "sources" in patch:
         add("sources", "::jsonb", _norm_sources(patch.get("sources") or []))
     if "sections" in patch:
@@ -229,7 +230,7 @@ async def update_plan(pool, plan_id: str, patch: dict[str, Any]) -> bool:
     if "page_limit" in patch:
         add("page_limit", "::int", int(patch.get("page_limit") or 9))
     if "cron_enabled" in patch:
-        add("cron_enabled", "::boolean", bool(patch.get("cron_enabled")))
+        add("cron_enabled", "::boolean", parse_bool_flag(patch.get("cron_enabled"), default=False))
     if "cron_expr" in patch:
         add("cron_expr", "::text", str(patch.get("cron_expr") or "0 3 * * *"))
 
@@ -259,13 +260,13 @@ async def ensure_default_plan(pool, *, name: str, defaults: dict[str, Any]) -> s
     plan_id = await create_plan(
         pool,
         name=name,
-        enabled=bool(defaults.get("enabled", True)),
+        enabled=parse_bool_flag(defaults.get("enabled", True), default=True),
         sources=_norm_sources(defaults.get("sources") or ["sehuatang"]),
         sections=_norm_sections(defaults.get("sections") or {}),
         keywords=_norm_keywords(_jsonable(defaults.get("keywords"))),
         discover_mode=str(defaults.get("discover_mode") or "stop_tid"),
         page_limit=int(defaults.get("page_limit") or 9),
-        cron_enabled=bool(defaults.get("cron_enabled", False)),
+        cron_enabled=parse_bool_flag(defaults.get("cron_enabled", False), default=False),
         cron_expr=str(defaults.get("cron_expr") or "0 3 * * *"),
     )
     biz.info("ℹ️ 已自动创建默认采集计划（PR1）", plan_id=plan_id, plan_name=name)

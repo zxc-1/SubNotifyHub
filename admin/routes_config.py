@@ -76,7 +76,7 @@ async def _fetch_hdhive_next_run() -> dict[str, Any] | None:
 def _should_reset_dedup_clients(changed_keys: list[str]) -> bool:
     for key in changed_keys or []:
         key0 = str(key or "").strip().upper()
-        if key0.startswith("CLOUD115_") or key0.startswith("NETDISK_RAPID_"):
+        if key0.startswith("CLOUD115_") or key0.startswith("NETDISK_RAPID_") or key0.startswith("EMBY_"):
             return True
     return False
 
@@ -205,6 +205,13 @@ async def import_admin_config(request: Request, user: str = Depends(get_admin_us
         raise _routes_base.HTTPException(status_code=400, detail=str(e)) from e
 
 
+def _emby_json_or_502(response: Any, *, label: str) -> Any:
+    try:
+        return response.json()
+    except ValueError as e:
+        raise _routes_base.HTTPException(status_code=502, detail=f"Emby {label}响应不是有效 JSON") from e
+
+
 @router.post("/admin/api/config/test/emby", response_class=JSONResponse)
 async def test_emby_connection(request: Request, user: str = Depends(get_admin_user)) -> Dict[str, Any]:
     try:
@@ -245,7 +252,7 @@ async def test_emby_connection(request: Request, user: str = Depends(get_admin_u
         ) from e
     if users_resp.status_code != 200:
         raise _routes_base.HTTPException(status_code=502, detail=f"Emby 用户接口异常: HTTP {users_resp.status_code}")
-    users = users_resp.json() or []
+    users = _emby_json_or_502(users_resp, label="用户接口") or []
     first_user = users[0] if isinstance(users, list) and users else {}
 
     try:
@@ -257,7 +264,7 @@ async def test_emby_connection(request: Request, user: str = Depends(get_admin_u
         ) from e
     if info_resp.status_code != 200:
         raise _routes_base.HTTPException(status_code=502, detail=f"Emby 信息接口异常: HTTP {info_resp.status_code}")
-    info = info_resp.json() or {}
+    info = _emby_json_or_502(info_resp, label="信息接口") or {}
 
     return {
         "uid": first_user.get("Id") or "",
@@ -294,7 +301,12 @@ async def config_test_telegram(request: Request, user: str = Depends(get_admin_u
         parsed = await request.json()
         if isinstance(parsed, dict):
             body = parsed
+        else:
+            raise _routes_base.HTTPException(status_code=400, detail="请求体必须是 JSON 对象")
     except ValueError:
+        raw_body = await request.body()
+        if raw_body != b"":
+            raise _routes_base.HTTPException(status_code=400, detail="请求体必须是 JSON 对象") from None
         body = {}
 
     token = str(body.get("token") or "").strip()
@@ -316,7 +328,12 @@ async def config_test_telegram(request: Request, user: str = Depends(get_admin_u
         log_ctx="admin_config:test_telegram",
     )
     if not isinstance(payload, dict) or not payload.get("ok"):
-        raise _routes_base.HTTPException(status_code=502, detail="Telegram API 响应异常或 token 无效")
+        detail = "Telegram API 响应异常或 token 无效"
+        if isinstance(payload, dict):
+            description = str(payload.get("description") or payload.get("error") or "").strip()
+            if description:
+                detail = f"{detail}: {description}"
+        raise _routes_base.HTTPException(status_code=502, detail=detail)
     bot = payload.get("result") or {}
     return {
         "ok": True,

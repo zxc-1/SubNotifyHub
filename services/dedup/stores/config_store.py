@@ -93,12 +93,12 @@ class ConfigStore:
         # 验证配置
         self.validate_config(config)
 
-        # 更新内存中的配置
-        self._config = config
-
-        # 持久化到文件
         if self._storage_path:
             await self._save_to_file(config)
+
+        # 持久化成功后再提交内存状态，避免写盘失败造成内存/磁盘分裂。
+        self._config = config
+        self._loaded = True
 
     def validate_config(self, config: DedupConfig) -> None:
         """验证配置
@@ -118,6 +118,11 @@ class ConfigStore:
         # 验证清理目标目录
         if config.clean_mode == "move" and not config.clean_target_dir:
             errors.append("移动模式需要指定目标目录")
+        if config.clean_mode == "move" and config.clean_target_dir:
+            try:
+                int(str(config.clean_target_dir).strip())
+            except (TypeError, ValueError):
+                errors.append("clean_target_dir 必须是目录 cid（整数）")
 
         # 验证监控策略
         if config.monitor_config.strategy not in self.VALID_MONITOR_STRATEGIES:
@@ -162,7 +167,25 @@ class ConfigStore:
         try:
             content = await asyncio.to_thread(self._storage_path.read_text, encoding="utf-8")
             data = json.loads(content)
-            self._config = DedupConfig.from_dict(data)
+            if isinstance(data, dict):
+                scoring_config = data.get("scoring_config")
+                if isinstance(scoring_config, dict) and not isinstance(scoring_config.get("normal_weights", {}), dict):
+                    data = dict(data)
+                    data["scoring_config"] = dict(scoring_config)
+                    data["scoring_config"]["normal_weights"] = {}
+                    scoring_config = data["scoring_config"]
+                if isinstance(scoring_config, dict) and not isinstance(scoring_config.get("adult_weights", {}), dict):
+                    data = dict(data)
+                    data["scoring_config"] = dict(scoring_config)
+                    data["scoring_config"]["adult_weights"] = {}
+                monitor_config = data.get("monitor_config")
+                if monitor_config is not None and not isinstance(monitor_config, dict):
+                    data = dict(data)
+                    data["monitor_config"] = {}
+            config = DedupConfig.from_dict(data)
+            if not isinstance(config.adult_dirs, list):
+                raise ConfigValidationError("adult_dirs must be a list")
+            self._config = config
         except Exception:
             self._config = self._default_config()
 
@@ -183,10 +206,12 @@ class ConfigStore:
         Returns:
             默认配置
         """
-        self._config = DedupConfig()
+        default_config = DedupConfig()
         if self._storage_path:
-            await self._save_to_file(self._config)
-        return self._config
+            await self._save_to_file(default_config)
+        self._config = default_config
+        self._loaded = True
+        return default_config
 
     async def update_adult_dirs(self, dirs: List[str]) -> None:
         """更新成人目录列表"""

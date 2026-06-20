@@ -29,6 +29,7 @@ from douban_hotlist.utils import (
 from ports.settings_provider import get_settings
 from ports.tg_bot_api import tg_send_message
 
+from .availability import HOTLIST_DISABLED_MESSAGE, is_hotlist_enabled
 from .rule_logic import apply_rule_tokens, collect_deleted_rule_keys, remove_rule_keys
 
 biz = get_biz_logger(__name__)
@@ -61,7 +62,16 @@ def _owner_chat_id(current_chat_id: int) -> int:
         return int(current_chat_id)
 
 
+async def _send_disabled_if_needed(chat_id: int) -> bool:
+    if is_hotlist_enabled():
+        return False
+    await tg_send_message(chat_id, HOTLIST_DISABLED_MESSAGE)
+    return True
+
+
 async def handle_cmd_hotlist(chat_id: int, user_id: int, chat_type: str, text: str) -> None:
+    if await _send_disabled_if_needed(chat_id):
+        return
     # Default: show interactive menu, like other subsystems.
     # Use `/hotlist ls` to show the legacy plain-text output.
     arg = str(text or "").strip().lower()
@@ -101,6 +111,8 @@ async def handle_cmd_hotlist(chat_id: int, user_id: int, chat_type: str, text: s
 
 async def handle_cmd_hotlist_builtin(chat_id: int, user_id: int, chat_type: str, text: str) -> None:
     """Show built-in hotlist presets (button UI)."""
+    if await _send_disabled_if_needed(chat_id):
+        return
     await _ui_pages_module().show_hotlist_builtins_menu(
         chat_id=chat_id,
         user_id=user_id,
@@ -111,6 +123,8 @@ async def handle_cmd_hotlist_builtin(chat_id: int, user_id: int, chat_type: str,
 
 
 async def handle_cmd_hotlist_rules(chat_id: int, user_id: int, chat_type: str, text: str) -> None:
+    if await _send_disabled_if_needed(chat_id):
+        return
     owner_id = _owner_chat_id(chat_id)
     # /hotlist_rules <list_key>
     parts = str(text or "").strip().split(maxsplit=1)
@@ -141,6 +155,8 @@ async def handle_cmd_hotlist_rules(chat_id: int, user_id: int, chat_type: str, t
 
 
 async def handle_cmd_hotlist_rule(chat_id: int, user_id: int, chat_type: str, text: str) -> None:
+    if await _send_disabled_if_needed(chat_id):
+        return
     owner_id = _owner_chat_id(chat_id)
     # /hotlist_rule <list_key> ...
     parts = str(text or "").strip().split()
@@ -178,6 +194,8 @@ async def handle_cmd_hotlist_rule(chat_id: int, user_id: int, chat_type: str, te
 
 
 async def handle_cmd_hotlist_add(chat_id: int, user_id: int, chat_type: str, text: str) -> None:
+    if await _send_disabled_if_needed(chat_id):
+        return
     owner_id = _owner_chat_id(chat_id)
     # /hotlist_add <url>
     rest = str(text or "").strip().split(maxsplit=1)
@@ -234,6 +252,8 @@ async def handle_cmd_hotlist_add(chat_id: int, user_id: int, chat_type: str, tex
 
 
 async def handle_cmd_hotlist_del(chat_id: int, user_id: int, chat_type: str, text: str) -> None:
+    if await _send_disabled_if_needed(chat_id):
+        return
     owner_id = _owner_chat_id(chat_id)
     rest = str(text or "").strip().split(maxsplit=1)
     arg = rest[1].strip() if len(rest) > 1 else ""
@@ -246,6 +266,8 @@ async def handle_cmd_hotlist_del(chat_id: int, user_id: int, chat_type: str, tex
 
 
 async def handle_cmd_hotlist_ignore(chat_id: int, user_id: int, chat_type: str, text: str) -> None:
+    if await _send_disabled_if_needed(chat_id):
+        return
     owner_id = _owner_chat_id(chat_id)
     # /hotlist_ignore <list_key> <subject_id|url>
     parts = str(text or "").strip().split()
@@ -265,6 +287,8 @@ async def handle_cmd_hotlist_ignore(chat_id: int, user_id: int, chat_type: str, 
 
 
 async def handle_cmd_hotlist_unignore(chat_id: int, user_id: int, chat_type: str, text: str) -> None:
+    if await _send_disabled_if_needed(chat_id):
+        return
     owner_id = _owner_chat_id(chat_id)
     # /hotlist_unignore <list_key> <subject_id|url>
     parts = str(text or "").strip().split()
@@ -284,6 +308,8 @@ async def handle_cmd_hotlist_unignore(chat_id: int, user_id: int, chat_type: str
 
 
 async def handle_cmd_hotlist_ignores(chat_id: int, user_id: int, chat_type: str, text: str) -> None:
+    if await _send_disabled_if_needed(chat_id):
+        return
     owner_id = _owner_chat_id(chat_id)
     # /hotlist_ignores [list_key]
     parts = str(text or "").strip().split(maxsplit=1)

@@ -636,8 +636,8 @@ async def _search_candidates_typed_via_tmdb(
     )
     norm_title = (title or "").strip().lower()
     year_norm = int(year) if year is not None else None
-    cache_key = (kind, norm_title, year_norm, int(options.limit), options.primary_lang.lower(), bool(options.enable_dual))
-    db_key = db_cache_key(kind, norm_title, year_norm, int(options.limit), options.primary_lang.lower(), bool(options.enable_dual))
+    cache_key = (kind, norm_title, year_norm, int(options.limit), options.primary_lang.lower(), bool(options.enable_dual), int(options.max_pages))
+    db_key = db_cache_key(*cache_key)
     cached = await _read_cached_candidates(cache_key=cache_key, db_key=db_key, ttl_s=options.ttl_s, neg_ttl_s=options.neg_ttl_s, site=site)
     if cached is not None:
         return cached
@@ -752,6 +752,7 @@ async def search_candidates_multi_via_tmdb(
         int(options.limit),
         options.primary_lang.lower(),
         bool(options.enable_dual),
+        int(options.max_pages),
     )
     db_key = db_cache_key(*cache_key)
     cached = await _read_cached_candidates(cache_key=cache_key, db_key=db_key, ttl_s=options.ttl_s, neg_ttl_s=options.neg_ttl_s, site=site)

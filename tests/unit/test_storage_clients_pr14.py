@@ -91,6 +91,26 @@ async def test_cd2_client_call_rpc_delegates(monkeypatch: pytest.MonkeyPatch) ->
 
 
 @pytest.mark.asyncio
+async def test_cd2_client_aclose_closes_grpc_channel_once() -> None:
+    client = _make_cd2_client()
+    calls: list[str] = []
+
+    class _Channel:
+        def close(self) -> None:
+            calls.append("close")
+
+    client._grpc_channel = _Channel()
+    client._client = object()
+
+    await client.aclose()
+    await client.aclose()
+
+    assert calls == ["close"]
+    assert client._client is None
+    assert client._grpc_channel is None
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("module_name", "func_name", "method_name", "args", "kwargs"),
     [

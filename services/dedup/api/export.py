@@ -20,6 +20,14 @@ from .base import _error_response, get_admin_user, log_fetch, logger
 router = APIRouter(tags=["export"])
 
 
+def _export_load_failed_response() -> JSONResponse:
+    return JSONResponse(status_code=500, content=_error_response("dedup.export.load_failed", "导出扫描结果读取失败，请检查扫描结果存储状态"))
+
+
+def _export_failed_response() -> JSONResponse:
+    return JSONResponse(status_code=500, content=_error_response("dedup.export.export_failed", "导出 CSV 失败，请检查扫描结果内容"))
+
+
 @router.get("/export/csv")
 async def export_duplicates_csv(
     request: Request,
@@ -36,22 +44,32 @@ async def export_duplicates_csv(
     """
     log_fetch(logger, f"导出重复文件列表 CSV - task_id={task_id}")
 
+    if task_id is not None and not task_id.strip():
+        return JSONResponse(status_code=400, content=_error_response("dedup.clean.invalid_task_id", "task_id 不能为空"))
+    normalized_task_id = task_id.strip() if task_id is not None else None
+
     from services.dedup import get_media_scanner
     from services.dedup.utils import export_to_csv
 
     scanner = get_media_scanner()
-    groups = await scanner.get_duplicate_groups(task_id)
+    try:
+        groups = await scanner.get_duplicate_groups(normalized_task_id)
+    except Exception:
+        return _export_load_failed_response()
 
     if groups is None:
         return JSONResponse(status_code=404, content=_error_response("dedup.export.no_scan_result", "没有扫描结果"))
 
     # 导出为 CSV
-    csv_content = export_to_csv(
-        groups,
-        include_recommended=include_recommended,
-        with_bom=True,
-        use_chinese_headers=use_chinese_headers,
-    )
+    try:
+        csv_content = export_to_csv(
+            groups,
+            include_recommended=include_recommended,
+            with_bom=True,
+            use_chinese_headers=use_chinese_headers,
+        )
+    except Exception:
+        return _export_failed_response()
 
     # 生成文件名
     timestamp = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")

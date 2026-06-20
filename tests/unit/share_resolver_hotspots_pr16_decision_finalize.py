@@ -823,6 +823,47 @@ async def test_flow_candidate_helpers_resolve_candidate_flow_uses_shared_finaliz
 
 
 @pytest.mark.asyncio
+async def test_flow_candidate_helpers_passes_force_mt_to_pre_resolve(monkeypatch: pytest.MonkeyPatch) -> None:
+    from application.usecases.share_resolver import flow_candidate_helpers
+    from application.usecases.share_resolver.flow_types import ResolveShareCommand, ResolveShareState
+
+    captured: dict[str, Any] = {}
+    marker = {"kind": "persist", "from_source": "pre-resolve"}
+
+    async def _fake_prepare_candidate_context(*_args: Any, **_kwargs: Any) -> None:
+        return None
+
+    async def _fake_pre_resolve_func(**kwargs: Any) -> dict[str, Any]:
+        captured.update(kwargs)
+        return {"picked": {"tmdb_id": 7, "media_type": "movie"}}
+
+    monkeypatch.setattr(flow_candidate_helpers, "_cache_hit_branch", lambda *args, **kwargs: None, raising=False)
+    monkeypatch.setattr(flow_candidate_helpers, "_prepare_candidate_context", _fake_prepare_candidate_context, raising=False)
+    monkeypatch.setattr(flow_candidate_helpers, "_pre_resolve_branch", lambda *args, **kwargs: marker, raising=False)
+
+    command = ResolveShareCommand(chat_id=1, user_id=2, share_url="https://115.com/s/demo")
+    state = ResolveShareState(q_title="斗牛", q_year=2009, force_mt="movie")
+
+    result = await flow_candidate_helpers.resolve_candidate_flow(
+        command,
+        state,
+        resolve_from_caches_initial_func=lambda **_kwargs: None,
+        resolve_from_caches_with_sig_func=lambda **_kwargs: None,
+        fetch_share_evidence_func=lambda **_kwargs: None,
+        build_hint_pack_func=lambda **_kwargs: None,
+        pre_resolve_func=_fake_pre_resolve_func,
+        build_candidate_sets_func=lambda **_kwargs: None,
+        decide_best_candidate_func=lambda **_kwargs: None,
+        upsert_mapping_func=lambda **_kwargs: None,
+        biz=object(),
+        logger=object(),
+    )
+
+    assert result is marker
+    assert captured["force_mt"] == "movie"
+
+
+@pytest.mark.asyncio
 async def test_flow_finalize_finalize_share_resolution_uses_shared_branch_state_parser_for_explicit_branch(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
