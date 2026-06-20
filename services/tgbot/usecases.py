@@ -605,61 +605,68 @@ def load_tgbot_info_snapshot(request: Request, *, settings: Any | None = None) -
     }
 
 
-async def build_tgbot_info_response(snapshot: Dict[str, Any], *, http_client: Any | None = None) -> Dict[str, Any]:
-    settings = snapshot.get("settings")
+def _tgbot_queue_size(snapshot: Dict[str, Any]) -> int:
     try:
-        queue_size = int(snapshot.get("queue_size") or 0)
+        return int(snapshot.get("queue_size") or 0)
     except (TypeError, ValueError):
-        queue_size = 0
+        return 0
 
-    bot_token = str(getattr(settings, "TG_BOT_TOKEN", "") or "").strip()
-    if not bot_token:
-        return {"ok": False, "detail": "Bot token not configured"}
 
-    bot_info = None
-    invalid_getme_response = False
-    getme_error_detail = None
+def _parse_tgbot_getme_data(data: Any) -> tuple[dict[str, Any] | None, bool, str | None]:
+    if not isinstance(data, dict):
+        return None, True, None
+    if data.get("ok") is False:
+        description = str(data.get("description") or data.get("error") or "").strip()
+        return None, False, f"Telegram getMe failed: {description}" if description else "Telegram getMe failed"
+    if not data.get("ok"):
+        return None, True, None
+
+    result = data.get("result")
+    if not isinstance(result, dict) or not result:
+        return None, True, None
+
+    first_name = result.get("first_name", "Bot")
+    username = result.get("username", "")
+    if not isinstance(first_name, str) or not isinstance(username, str):
+        return None, True, None
+    return {"first_name": first_name, "username": username, "photo_url": None}, False, None
+
+
+async def _fetch_tgbot_getme_info(bot_token: str, *, http_client: Any | None = None) -> tuple[dict[str, Any] | None, bool, str | None]:
     try:
         client = http_client or await get_http_client()
         url = f"https://api.telegram.org/bot{bot_token}/getMe"
         resp = await client.get(url, timeout=10)
-        if resp.status_code == 200:
-            try:
-                data = resp.json()
-            except (TypeError, ValueError):
-                invalid_getme_response = True
-                data = None
-            if not isinstance(data, dict):
-                invalid_getme_response = True
-            elif data.get("ok"):
-                result = data.get("result")
-                if not isinstance(result, dict):
-                    invalid_getme_response = True
-                elif result:
-                    first_name = result.get("first_name", "Bot")
-                    username = result.get("username", "")
-                    if not isinstance(first_name, str) or not isinstance(username, str):
-                        invalid_getme_response = True
-                    else:
-                        bot_info = {
-                            "first_name": first_name,
-                            "username": username,
-                            "photo_url": None,
-                        }
-                else:
-                    invalid_getme_response = True
-            elif data.get("ok") is False:
-                description = str(data.get("description") or data.get("error") or "").strip()
-                getme_error_detail = f"Telegram getMe failed: {description}" if description else "Telegram getMe failed"
+        if resp.status_code != 200:
+            return None, False, None
+        try:
+            data = resp.json()
+        except (TypeError, ValueError):
+            return None, True, None
+        return _parse_tgbot_getme_data(data)
     except Exception as exc:
         logger.detail(f"tgbot: getMe 失败 - {type(exc).__name__}: {exc}")
+        return None, False, None
 
+
+def _tgbot_info_failure_detail(*, invalid_getme_response: bool, getme_error_detail: str | None) -> str:
+    if getme_error_detail:
+        return getme_error_detail
+    if invalid_getme_response:
+        return "Telegram getMe response invalid"
+    return "Bot not connected"
+
+
+async def build_tgbot_info_response(snapshot: Dict[str, Any], *, http_client: Any | None = None) -> Dict[str, Any]:
+    settings = snapshot.get("settings")
+    queue_size = _tgbot_queue_size(snapshot)
+    bot_token = str(getattr(settings, "TG_BOT_TOKEN", "") or "").strip()
+    if not bot_token:
+        return {"ok": False, "detail": "Bot token not configured"}
+
+    bot_info, invalid_getme_response, getme_error_detail = await _fetch_tgbot_getme_info(bot_token, http_client=http_client)
     if not bot_info:
-        if getme_error_detail:
-            return {"ok": False, "detail": getme_error_detail}
-        if invalid_getme_response:
-            return {"ok": False, "detail": "Telegram getMe response invalid"}
-        return {"ok": False, "detail": "Bot not connected"}
+        return {"ok": False, "detail": _tgbot_info_failure_detail(invalid_getme_response=invalid_getme_response, getme_error_detail=getme_error_detail)}
 
     mode = str(getattr(settings, "TG_BOT_MODE", "polling") or "polling").lower()
     return {

@@ -310,9 +310,9 @@ services/settings/usecases.py::save_forward_settings
 services/settings/usecases.py::update_settings
 services/tgbot/usecases.py::_apply_dup_mode_compat
 services/tgbot/usecases.py::_current_text_setting_value
+services/tgbot/usecases.py::_fetch_tgbot_getme_info
 services/tgbot/usecases.py::_reload_settings_or_rollback
 services/tgbot/usecases.py::apply_env_diff
-services/tgbot/usecases.py::build_tgbot_info_response
 services/ui_prefs/usecases.py::get_prefs
 tg_bot/app/parse_urls.py::_extract_hdhive_links
 tg_bot/app/parse_urls.py::_extract_offline_urls_safe
