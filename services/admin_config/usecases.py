@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
-from inspect import isawaitable, signature
+from inspect import Parameter, isawaitable, signature
 from typing import Any, Callable, Iterable, Mapping
 
 from core.admin_settings import ENV_PATH
@@ -15,6 +15,38 @@ from services.admin_config.schema import DEFAULT_PUBLIC_CONFIG_FIELDS
 
 async def _maybe_await(value: Any) -> Any:
     return await value if isawaitable(value) else value
+
+
+def _runtime_apply_failures(result: Any) -> list[str]:
+    if result is None:
+        return []
+    if isinstance(result, Mapping):
+        ok = result.get("ok", True)
+        failures = result.get("failures") or result.get("failure") or result.get("reason") or result.get("detail")
+    else:
+        ok = getattr(result, "ok", True)
+        failures = getattr(result, "failures", None) or getattr(result, "failure", None) or getattr(result, "reason", None)
+    if ok is not False:
+        return []
+    if isinstance(failures, str):
+        return [failures]
+    if isinstance(failures, Iterable):
+        return [str(item) for item in failures if str(item or "").strip()]
+    return ["runtime_apply_failed"]
+
+
+def _runtime_applicator_call_kwargs(applicator: Callable[..., Any]) -> dict[str, bool]:
+    params = list(signature(applicator).parameters.values())
+    positional = {
+        Parameter.POSITIONAL_ONLY,
+        Parameter.POSITIONAL_OR_KEYWORD,
+    }
+    supports_positional_changed_keys = any(param.kind == Parameter.VAR_POSITIONAL for param in params) or sum(param.kind in positional for param in params) >= 2
+    supports_keyword_changed_keys = any(param.kind == Parameter.VAR_KEYWORD or param.name == "changed_keys" for param in params)
+    return {
+        "positional": supports_positional_changed_keys,
+        "keyword": supports_keyword_changed_keys,
+    }
 
 
 @dataclass(slots=True)
@@ -93,6 +125,16 @@ class AdminConfigUsecase:
                     fields.append((group, field_name, value))
         return fields
 
+    @staticmethod
+    def _invalid_group_payloads(payload: dict[str, Any]) -> list[str]:
+        invalid: list[str] = []
+        if not isinstance(payload, dict):
+            return invalid
+        for group, group_data in payload.items():
+            if not isinstance(group, str) or not isinstance(group_data, dict):
+                invalid.append(str(group))
+        return invalid
+
     def _default_value_encoder(self, value: Any, *, env_key: str) -> str | None:
         return self.codec.to_env_value(value, env_key=env_key)
 
@@ -148,12 +190,19 @@ class AdminConfigUsecase:
             return self.hdhive_merger(old_raw=old_env.get(env_key, ""), incoming=value, user=user)
         return self.value_encoder(value, env_key=env_key)
 
-    def _should_skip_masked_value(self, *, group: str, field_name: str, value: Any) -> bool:
+    def _should_skip_masked_value(self, *, group: str, field_name: str, value: Any, old_value: str | None) -> bool:
         if not isinstance(value, str):
             return False
-        if "*" not in value:
+        value0 = value.strip()
+        if "*" not in value0:
             return False
-        return self.codec.is_sensitive_field(group, field_name)
+        if not self.codec.is_sensitive_field(group, field_name):
+            return False
+        if value0 and set(value0) == {"*"}:
+            return True
+        if old_value is None:
+            return False
+        return value0 == str(self.codec.mask_if_needed(group, field_name, old_value))
 
     def _collect_env_changes(
         self,
@@ -161,18 +210,24 @@ class AdminConfigUsecase:
         payload: dict[str, Any],
         old_env: Mapping[str, str],
         user: str,
-    ) -> tuple[dict[str, str | None], list[str]]:
+    ) -> tuple[dict[str, str | None], list[str], list[str]]:
         changes: dict[str, str | None] = {}
         changed_keys: list[str] = []
+        unknown_fields: list[str] = []
         for group, field_name, value in self.iter_payload_fields(payload):
             mapping = self.config_key_mapping.get(group)
             if not mapping:
+                unknown_fields.append(f"{group}.{field_name}")
                 continue
             env_key = mapping.get(field_name)
             if not env_key:
+                unknown_fields.append(f"{group}.{field_name}")
                 continue
-            if self._should_skip_masked_value(group=group, field_name=field_name, value=value):
+            if self._should_skip_masked_value(group=group, field_name=field_name, value=value, old_value=old_env.get(env_key)):
                 continue
+            invalid_value = self.codec.validate_field_value(section=group, field_name=field_name, value=value)
+            if invalid_value:
+                raise ValueError(invalid_value)
             if isinstance(value, str):
                 value0 = value.strip()
                 if value0 and self.inline_hint_checker(value0):
@@ -184,7 +239,7 @@ class AdminConfigUsecase:
                 continue
             changes[env_key] = env_value
             changed_keys.append(env_key)
-        return changes, changed_keys
+        return changes, changed_keys, unknown_fields
 
     async def _persist_env_changes(self, changes: Mapping[str, str | None]) -> dict[str, Any] | None:
         try:
@@ -204,12 +259,25 @@ class AdminConfigUsecase:
 
     async def _apply_runtime_changes(self, *, app: Any | None, changed_keys: list[str]) -> dict[str, Any] | None:
         try:
-            await _maybe_await(self.reload_settings_fn())
+            await _maybe_await(self.strict_reload_settings_fn())
+            apply_result = None
             if callable(self.runtime_applicator):
-                try:
-                    await _maybe_await(self.runtime_applicator(app, changed_keys))
-                except TypeError:
-                    await _maybe_await(self.runtime_applicator(app))
+                call_style = _runtime_applicator_call_kwargs(self.runtime_applicator)
+                if call_style["positional"]:
+                    apply_result = await _maybe_await(self.runtime_applicator(app, changed_keys))
+                elif call_style["keyword"]:
+                    apply_result = await _maybe_await(self.runtime_applicator(app, changed_keys=changed_keys))
+                else:
+                    apply_result = await _maybe_await(self.runtime_applicator(app))
+            apply_failures = _runtime_apply_failures(apply_result)
+            if apply_failures:
+                detail = ", ".join(apply_failures[:5])
+                if hasattr(self.logger, "fail"):
+                    self.logger.fail(
+                        "❌ 保存配置后热应用失败：新配置只部分生效，正在回滚到旧配置。建议：查看 runtime apply 失败原因后重试。",
+                        failures=detail,
+                    )
+                return {"ok": False, "detail": f"配置热应用失败: {detail}"}
         except Exception as exc:
             if hasattr(self.logger, "fail"):
                 self.logger.fail(
@@ -282,11 +350,24 @@ class AdminConfigUsecase:
         log_run("▶️ 统一配置：保存并热重载")
         if not isinstance(payload, dict):
             return {"ok": False, "detail": "invalid payload"}
+        invalid_groups = self._invalid_group_payloads(payload)
+        if invalid_groups:
+            preview = ", ".join(invalid_groups[:10])
+            more = "…" if len(invalid_groups) > 10 else ""
+            return {"ok": False, "detail": f"invalid config group payload: {preview}{more}"}
 
         old_env = await self._load_old_env_snapshot()
         if old_env is None:
-            return {"ok": False, "detail": "读取当前配置快照失败，保存已中止"}
-        changes, changed_keys = self._collect_env_changes(payload=payload, old_env=old_env, user=user)
+            return {"ok": False, "detail": "读取当前配置快照失败，已中止保存"}
+
+        try:
+            changes, changed_keys, unknown_fields = self._collect_env_changes(payload=payload, old_env=old_env, user=user)
+        except ValueError as exc:
+            return {"ok": False, "detail": f"invalid config value: {exc}"}
+        if unknown_fields:
+            preview = ", ".join(unknown_fields[:10])
+            more = "…" if len(unknown_fields) > 10 else ""
+            return {"ok": False, "detail": f"unknown config field: {preview}{more}"}
         if not changed_keys:
             return {"ok": True, "flash": {"title": "无变更", "body": "未检测到配置变更"}}
 

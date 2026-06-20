@@ -185,7 +185,7 @@ class NetdiskRapidTaskService:
             updated = await self.store.update_task(task_id, TransferTaskPatch(status=TaskStatus.CANCEL_REQUESTED))
             self._request_cancel(task_id)
         else:
-            updated = record
+            return task_view(record)
         await self.store.append_attempt(task_id, TransferAttemptRecord(TransferMode.REJECT, phase="cancel", run_no=updated.run_no))
         return task_view(updated)
 
@@ -405,30 +405,37 @@ class NetdiskRapidTaskService:
             if record.batch_id != batch_id:
                 continue
             if record.status is TaskStatus.PENDING:
-                await self.store.update_task(record.task_id, TransferTaskPatch(status=TaskStatus.CANCELLED))
+                updated = await self.store.update_task(record.task_id, TransferTaskPatch(status=TaskStatus.CANCELLED))
+                await self.store.append_attempt(record.task_id, TransferAttemptRecord(TransferMode.REJECT, phase="cancel_batch", run_no=updated.run_no))
                 self._request_cancel(record.task_id)
             elif record.status in _RUNNING:
-                await self.store.update_task(record.task_id, TransferTaskPatch(status=TaskStatus.CANCEL_REQUESTED))
+                updated = await self.store.update_task(record.task_id, TransferTaskPatch(status=TaskStatus.CANCEL_REQUESTED))
+                await self.store.append_attempt(record.task_id, TransferAttemptRecord(TransferMode.REJECT, phase="cancel_batch", run_no=updated.run_no))
                 self._request_cancel(record.task_id)
         if hasattr(self.store, "list_batch_items"):
             for item in await self.store.list_batch_items(batch_id):
                 if item.status is TaskStatus.PENDING:
-                    await self.store.upsert_batch_item(
-                        BatchItemRecord(
-                            item.batch_id,
-                            item.source_identity,
-                            item.target_type,
-                            item.target_cid,
-                            item.source_path,
-                            TaskStatus.CANCELLED,
-                            item.created_at,
-                            _now(),
-                            task_id=item.task_id,
-                            size=item.size,
-                            error_code=item.error_code,
-                            error_message=item.error_message,
-                        )
+                    status = TaskStatus.CANCELLED
+                elif item.status in _RUNNING:
+                    status = TaskStatus.CANCEL_REQUESTED
+                else:
+                    continue
+                await self.store.upsert_batch_item(
+                    BatchItemRecord(
+                        item.batch_id,
+                        item.source_identity,
+                        item.target_type,
+                        item.target_cid,
+                        item.source_path,
+                        status,
+                        item.created_at,
+                        _now(),
+                        task_id=item.task_id,
+                        size=item.size,
+                        error_code=item.error_code,
+                        error_message=item.error_message,
                     )
+                )
 
 
 def task_view(record: TransferTaskRecord) -> RapidTaskView:

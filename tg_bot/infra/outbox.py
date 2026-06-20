@@ -34,8 +34,26 @@ biz = get_biz_logger(__name__)
 IGNORED_OUTBOX_INTERNAL_WARN = (
     "⚠️ 已忽略异常并继续执行：_max_q 内部发生异常，已降级继续（不影响主流程）。建议：如频繁出现请检查该函数实现或上游输入，并结合日志堆栈定位。"
 )
+IGNORED_OUTBOX_METRIC_WARN = (
+    "⚠️ 已忽略异常并继续执行：outbox 指标记录失败，已降级继续（不影响消息发送主流程）。建议：如频繁出现请检查指标后端或 metrics 适配器。"
+)
 
 CallFn = Callable[[], Awaitable[Dict[str, Any]]]
+
+
+def _inc_metric_best_effort(name: str, *, labels: Optional[Dict[str, str]] = None) -> None:
+    try:
+        metrics.inc(name, labels=labels)
+    except Exception:
+        try:
+            biz.warn_once(
+                IGNORED_OUTBOX_METRIC_WARN,
+                key="ignored:tg_outbox_metrics",
+                site="tg_outbox.metrics",
+                exc_info=True,
+            )
+        except (RuntimeError, ValueError, TypeError, AttributeError):
+            return
 
 
 @dataclass
@@ -94,22 +112,25 @@ class TgOutbox:
 
         st = self._state()
 
-        bypass_queue_full = False
+        wait_for_queue_space = False
         async with st.lock:
             q = st.queues.get(cid)
             if q is None:
                 q = asyncio.Queue(maxsize=self._max_q())
                 st.queues[cid] = q
-            # Enqueue (bounded); on overflow, bypass outbox (best-effort).
+            if cid not in st.workers or st.workers[cid].done():
+                st.workers[cid] = create_task_logged(self._worker_loop(cid, st), name=f"tg_outbox_worker:{cid}", log=biz)
+
+            # Enqueue (bounded); on overflow, apply backpressure instead of bypassing
+            # the per-chat queue and breaking message order.
             if q.full():
-                metrics.inc("tg_outbox_bypass", labels={"reason": "queue_full"})
-                # Do NOT raise: keep bot responsive. Ordering is not guaranteed in bypass mode.
+                _inc_metric_best_effort("tg_outbox_backpressure", labels={"reason": "queue_full"})
                 try:
                     biz.warn(
-                        "⚠️ 消息发送队列已满，绕过队列直接发送：详情见字段。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
+                        "⚠️ 消息发送队列已满，将等待队列腾位后继续发送：详情见字段。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
                         stage="tg_outbox",
                         chat_id=cid,
-                        reason="queue_full_bypass",
+                        reason="queue_full_backpressure",
                     )
                 except (ValueError, TypeError) as e:
                     biz.detail(
@@ -117,16 +138,25 @@ class TgOutbox:
                         错误=str(e),
                     )
                     pass
-                bypass_queue_full = True
+                wait_for_queue_space = True
             else:
                 q.put_nowait(job)
                 st.last_active[cid] = time.time()
 
-                if cid not in st.workers or st.workers[cid].done():
-                    st.workers[cid] = create_task_logged(self._worker_loop(cid, st), name=f"tg_outbox_worker:{cid}", log=biz)
-
-        if bypass_queue_full:
-            return await fn()
+        if wait_for_queue_space:
+            timeout_s = max(0.001, float(get_timeout(TimeoutCategory.TG_API)))
+            try:
+                await asyncio.wait_for(q.put(job), timeout=timeout_s)
+            except asyncio.TimeoutError:
+                _inc_metric_best_effort("tg_outbox_backpressure_timeout", labels={"reason": "queue_full"})
+                if not fut.done():
+                    fut.cancel()
+                return {
+                    "ok": False,
+                    "description": "tg_outbox_backpressure_timeout",
+                    "parameters": {"timeout_s": timeout_s},
+                }
+            st.last_active[cid] = time.time()
 
         return await fut
 
@@ -161,12 +191,12 @@ class TgOutbox:
     async def _run_queued_job(self, cid: int, q: asyncio.Queue, job: _Job, st: "_LoopState") -> None:
         st.last_active[cid] = time.time()
         try:
-            metrics.inc("tg_outbox_sent", labels={"label": job.label or ""})
+            _inc_metric_best_effort("tg_outbox_sent", labels={"label": job.label or ""})
             res = await job.fn()
             if not job.fut.done():
                 job.fut.set_result(res)
         except Exception as e:
-            metrics.inc("tg_outbox_error", labels={"label": job.label or ""})
+            _inc_metric_best_effort("tg_outbox_error", labels={"label": job.label or ""})
             if not job.fut.done():
                 job.fut.set_exception(e)
         finally:
@@ -214,10 +244,7 @@ class TgOutbox:
             self._warn_outbox_internal()
 
     def _handle_worker_crash(self, cid: int, st: "_LoopState", error: BaseException, job: _Job | None) -> None:
-        try:
-            metrics.inc("tg_outbox_worker_crash", labels={"chat_id": str(cid)})
-        except Exception:
-            self._warn_outbox_internal()
+        _inc_metric_best_effort("tg_outbox_worker_crash", labels={"chat_id": str(cid)})
         self._fail_job_future(job, error)
         self._drain_pending_jobs(cid, st, error)
         biz.detail(

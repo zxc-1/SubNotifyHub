@@ -76,6 +76,28 @@ def test_dispatcher_routes_and_update_entrypoints_follow_owner_names(monkeypatch
     assert seen[1][2]["update"] == message_update
 
 
+def test_get_cb_routes_rebuilds_after_settings_feature_toggle_hot_reload(monkeypatch) -> None:
+    from settings.runtime import get_settings_bus
+
+    calls: list[int] = []
+
+    def _build_callback_routes() -> list[str]:
+        calls.append(len(calls))
+        return ["job", "alpha"] if len(calls) == 1 else ["job", "beta"]
+
+    monkeypatch.setattr(dispatcher_module, "build_callback_routes", _build_callback_routes)
+    dispatcher_module._cb_routes_cache = None
+    if hasattr(dispatcher_module, "_cb_routes_cache_version"):
+        dispatcher_module._cb_routes_cache_version = None
+
+    assert dispatcher_module._get_cb_routes() == ["job", "alpha"]
+
+    get_settings_bus().publish()
+
+    assert dispatcher_module._get_cb_routes() == ["job", "beta"]
+    assert calls == [0, 1]
+
+
 def test_dispatcher_feature_and_storage_helpers_follow_owner_names(monkeypatch) -> None:
     seen: list[tuple[str, tuple, dict]] = []
     init_calls: list[str] = []

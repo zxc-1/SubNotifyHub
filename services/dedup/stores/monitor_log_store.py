@@ -28,6 +28,7 @@ from core.data_paths import resolve_file_with_data_fallback
 from core.db.aiosqlite_lifecycle import close_aiosqlite_connection
 from core.exceptions.base import ConfigurationError
 from core.logging import get_biz_logger_adapter
+from core.time_utils import parse_iso_datetime_utc
 
 from ..models import MediaFile, MonitorLog
 
@@ -50,6 +51,11 @@ def _default_db_path() -> str:
 
 # 默认日志保留天数 (与 operation_log 保持一致)
 LOG_RETENTION_DAYS = 30
+
+
+def _monitor_log_time_sort_key(timestamp: str) -> datetime:
+    parsed = parse_iso_datetime_utc(timestamp)
+    return parsed if parsed is not None else datetime.min
 
 
 class MonitorLogStore:
@@ -232,11 +238,12 @@ class MonitorLogStore:
                 placeholders = ",".join(["?"] * len(result_filter))
                 sql += f" WHERE result IN ({placeholders})"
                 params.extend(result_filter)
-            sql += " ORDER BY timestamp DESC LIMIT ?"
-            params.append(int(max(0, limit)))
+            sql += " ORDER BY timestamp DESC"
             cursor = await conn.execute(sql, params)
             rows = await cursor.fetchall()
-            return [_row_to_log(row) for row in rows]
+            logs = [_row_to_log(row) for row in rows]
+            logs.sort(key=lambda log: _monitor_log_time_sort_key(log.timestamp), reverse=True)
+            return logs[: int(max(0, limit))]
 
     async def clear_logs(self) -> int:
         """清空所有监控日志, 返回删除条数。"""
@@ -248,15 +255,18 @@ class MonitorLogStore:
     async def prune_old(self, days: int = LOG_RETENTION_DAYS) -> int:
         """删除 ``timestamp`` 早于 ``days`` 天前的日志, 返回删除条数。
 
-        ``timestamp`` 字段是 ISO 8601 字符串, 字符串排序与时间排序一致 (UTC),
-        所以直接用 ``<`` 比较即可。
+        ``timestamp`` 可能来自历史导入数据并携带不同 ISO offset; 清理时必须
+        先规范到 UTC, 不能直接比较原始字符串。
         """
-        cutoff = (datetime.now(timezone.utc).replace(microsecond=0) - timedelta(days=int(days))).isoformat()
+        cutoff_dt = (datetime.now(timezone.utc).replace(microsecond=0) - timedelta(days=int(days))).replace(tzinfo=None)
         async with self._connection() as conn:
-            cursor = await conn.execute(
-                "DELETE FROM monitor_logs WHERE timestamp < ?",
-                (cutoff,),
-            )
+            cursor = await conn.execute("SELECT log_id, timestamp FROM monitor_logs")
+            rows = await cursor.fetchall()
+            stale_ids = [str(row["log_id"]) for row in rows if (parsed := parse_iso_datetime_utc(row["timestamp"])) is not None and parsed < cutoff_dt]
+            if not stale_ids:
+                return 0
+            placeholders = ",".join(["?"] * len(stale_ids))
+            cursor = await conn.execute(f"DELETE FROM monitor_logs WHERE log_id IN ({placeholders})", stale_ids)
             await conn.commit()
             return cursor.rowcount
 

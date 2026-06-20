@@ -5,7 +5,7 @@ from urllib.parse import urlparse
 
 import pytest
 
-from web_access.models import PageRequest, PageSnapshot
+from web_access.models import AccessPolicy, PageRequest, PageSnapshot
 from web_access.service import SHARED_SESSION_MANAGER, GatewayService, get_or_create_page_service
 
 
@@ -67,6 +67,47 @@ class _TrackingGateway:
         return None
 
 
+class _PolicyResolver:
+    def resolve_policy(self, request: PageRequest) -> AccessPolicy:
+        return AccessPolicy(
+            name="unit",
+            primary_mode="http",
+            allow_stealth_fallback=False,
+            timeout_ms=15000,
+            use_session=True,
+            cache_ttl_sec=0,
+            cache_failure_ttl_sec=0,
+        )
+
+    def resolve_runtime_hints(self, request: PageRequest, policy: AccessPolicy) -> dict[str, object]:
+        del request, policy
+        return {}
+
+    def resolve_stealth_backend(self, request: PageRequest, policy: AccessPolicy) -> str:
+        del request, policy
+        return "cloakbrowser"
+
+    def resolve_cache_ttl(self, policy: AccessPolicy, *, snapshot_state: str) -> int:
+        del policy, snapshot_state
+        return 0
+
+    def list_domain_rules(self) -> list[dict[str, object]]:
+        return []
+
+
+class _RuntimeCtxRecorder:
+    def __init__(self) -> None:
+        self.runtime_proxy_values: list[object] = []
+        self.reused_values: list[bool] = []
+
+    async def run(self, mode: str, request: PageRequest, session_ctx, policy: AccessPolicy) -> PageSnapshot:  # type: ignore[no-untyped-def]
+        del mode, policy
+        runtime_ctx = session_ctx.state.get("runtime_ctx") or {}
+        self.runtime_proxy_values.append(runtime_ctx.get("network_proxy_url") if isinstance(runtime_ctx, dict) else None)
+        self.reused_values.append(bool(session_ctx.reused))
+        return _snapshot(request.url)
+
+
 @pytest.mark.asyncio
 async def test_open_many_limits_concurrency_per_host() -> None:
     gateway = _TrackingGateway()
@@ -118,7 +159,7 @@ def test_gateway_service_uses_shared_session_manager_by_default() -> None:
     assert first.gateway.session_manager is second.gateway.session_manager
 
 
-def test_get_or_create_page_service_shares_session_manager_across_distinct_contexts() -> None:
+def test_get_or_create_page_service_isolates_session_manager_across_distinct_contexts() -> None:
     ctx_a: dict[str, object] = {"network_timeout_s": 25}
     ctx_b: dict[str, object] = {"network_timeout_s": 25}
 
@@ -127,7 +168,33 @@ def test_get_or_create_page_service_shares_session_manager_across_distinct_conte
 
     assert service_a is not service_b
     assert service_a.gateway is not service_b.gateway
-    assert service_a.gateway.session_manager is service_b.gateway.session_manager
+    assert service_a.gateway.session_manager is not service_b.gateway.session_manager
+
+
+@pytest.mark.asyncio
+async def test_get_or_create_page_service_isolates_runtime_ctx_across_distinct_contexts() -> None:
+    session_key = "unit-runtime-ctx-isolation"
+    SHARED_SESSION_MANAGER.destroy(session_key)
+    ctx_a: dict[str, object] = {"network_timeout_s": 25, "network_proxy_url": "http://proxy-a"}
+    ctx_b: dict[str, object] = {"network_timeout_s": 25, "network_proxy_url": "http://proxy-b"}
+    service_a = get_or_create_page_service(ctx_a)
+    service_b = get_or_create_page_service(ctx_b)
+    recorder = _RuntimeCtxRecorder()
+    service_a.gateway.policy_resolver = _PolicyResolver()
+    service_b.gateway.policy_resolver = _PolicyResolver()
+    service_a.gateway.executor_manager = recorder
+    service_b.gateway.executor_manager = recorder
+    request = PageRequest(source="unit", url="https://example.test/", purpose="test", session_key=session_key)
+
+    try:
+        await service_a.open(request)
+        await service_b.open(request)
+    finally:
+        SHARED_SESSION_MANAGER.destroy(session_key)
+
+    assert recorder.runtime_proxy_values == ["http://proxy-a", "http://proxy-b"]
+    assert recorder.reused_values == [False, False]
+    assert service_a.gateway.session_manager is not service_b.gateway.session_manager
 
 
 @pytest.mark.asyncio

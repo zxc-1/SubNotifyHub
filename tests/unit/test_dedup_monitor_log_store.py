@@ -110,6 +110,17 @@ def test_list_logs_returns_timestamp_desc(tmp_path: Path) -> None:
     assert [log.log_id for log in limited] == ["c", "b"]
 
 
+def test_list_logs_orders_mixed_offsets_by_normalized_utc(tmp_path: Path) -> None:
+    """混合 ISO offset 时应按 UTC 时间倒序, 不能按 timestamp 字符串倒序。"""
+    store = MonitorLogStore(db_path=str(tmp_path / "monitor.db"))
+    _run(store.add_log(_make_log("utc-earlier", timestamp="2026-01-01T00:30:00+00:00")))
+    _run(store.add_log(_make_log("offset-later", timestamp="2025-12-31T20:00:00-05:00")))
+
+    logs = _run(store.list_logs(limit=10))
+
+    assert [log.log_id for log in logs] == ["offset-later", "utc-earlier"]
+
+
 def test_list_logs_filters_by_result(tmp_path: Path) -> None:
     """``result_filter`` 应限制返回的 result 值集合。"""
     store = MonitorLogStore(db_path=str(tmp_path / "monitor.db"))
@@ -185,6 +196,23 @@ def test_prune_old_removes_only_expired(tmp_path: Path) -> None:
     assert deleted == 1
     remaining = _run(store.list_logs())
     assert [log.log_id for log in remaining] == ["fresh"]
+
+
+def test_prune_old_compares_mixed_offsets_by_normalized_utc(tmp_path: Path) -> None:
+    """保留策略应比较 UTC 时间, 不能按 ISO 字符串误删带 offset 的新日志。"""
+    store = MonitorLogStore(db_path=str(tmp_path / "monitor.db"))
+    cutoff = datetime.now(timezone.utc).replace(microsecond=0) - timedelta(days=LOG_RETENTION_DAYS)
+    should_keep_ts = (cutoff + timedelta(minutes=30)).astimezone(timezone(timedelta(hours=-5))).isoformat()
+    should_prune_ts = (cutoff - timedelta(hours=1)).isoformat()
+
+    _run(store.add_log(_make_log("keep-offset", timestamp=should_keep_ts)))
+    _run(store.add_log(_make_log("prune-utc", timestamp=should_prune_ts)))
+
+    deleted = _run(store.prune_old(days=LOG_RETENTION_DAYS))
+
+    remaining = _run(store.list_logs())
+    assert deleted == 1
+    assert [log.log_id for log in remaining] == ["keep-offset"]
 
 
 def test_schema_init_is_idempotent(tmp_path: Path) -> None:

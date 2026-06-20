@@ -49,7 +49,18 @@ class HDHiveCheckinLock:
         if got_lock:
             return HDHiveCheckinLockDecision(should_execute=True)
 
-        existing = await self._cache_get(lock_key)
+        try:
+            existing = await self._cache_get(lock_key)
+        except Exception:
+            self._logger.warn(
+                "⚠️ HDHive 自动签到：未能写入“每日执行锁”，"
+                "也无法读取现有锁（可能是数据库异常）。为避免漏签，"
+                "本次仍将继续执行，但可能会出现重复运行。"
+                "建议：检查 TG_BOT_DB_PATH/磁盘空间/权限。",
+                执行锁=lock_key,
+                exc_info=True,
+            )
+            return HDHiveCheckinLockDecision(should_execute=True)
         if existing:
             self._logger.info(
                 "ℹ️ HDHive 自动签到：检测到今日已由其他实例执行，本次跳过（避免重复签到）。",

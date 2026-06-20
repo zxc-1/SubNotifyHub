@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any, Dict, Optional
 
 from core.logging import get_biz_logger
+from services.dedup.services.errors import NotifyConfigLoadError, NotifyPersistenceError
 
 if TYPE_CHECKING:
     from services.dedup.models import (
@@ -47,7 +48,28 @@ class NotifyConfig:
 
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> "NotifyConfig":
-        return cls(**{k: v for k, v in data.items() if k in cls.__dataclass_fields__})
+        if not isinstance(data, dict):
+            raise ValueError("notify config must be a JSON object")
+
+        values = {k: v for k, v in data.items() if k in cls.__dataclass_fields__}
+        for key in (
+            "enabled",
+            "on_scan_complete",
+            "on_clean_complete",
+            "on_duplicate_detected",
+            "on_error",
+        ):
+            if key in values and type(values[key]) is not bool:
+                raise ValueError(f"notify config field {key} must be bool")
+
+        for key in ("quiet_hours_start", "quiet_hours_end"):
+            value = values.get(key)
+            if value is None:
+                continue
+            if not isinstance(value, int) or isinstance(value, bool) or not 0 <= value <= 23:
+                raise ValueError(f"notify config field {key} must be an hour between 0 and 23")
+
+        return cls(**values)
 
     @classmethod
     def from_json(cls, json_str: str) -> "NotifyConfig":
@@ -88,28 +110,27 @@ class DedupNotifier:
         # Telegram 配置
         self._token = telegram_token
         self._chat_id = telegram_chat_id
+        self._token_is_override = telegram_token is not None
+        self._chat_id_is_override = telegram_chat_id is not None
 
         # 延迟加载设置
         self._settings_loaded = False
 
     def _ensure_settings(self) -> None:
         """确保 Telegram 设置已加载"""
-        if self._settings_loaded:
-            return
-
-        self._settings_loaded = True
-
-        if self._token and self._chat_id:
+        if self._token_is_override and self._chat_id_is_override:
+            self._settings_loaded = True
             return
 
         try:
             from settings.runtime import get_settings
 
             s = get_settings()
-            if not self._token:
+            if not self._token_is_override:
                 self._token = getattr(s, "TG_BOT_TOKEN", None)
-            if not self._chat_id:
+            if not self._chat_id_is_override:
                 self._chat_id = getattr(s, "TG_CHAT_ID", None)
+            self._settings_loaded = True
         except Exception as e:
             biz.warn_once(
                 "⚠️ 加载 Telegram 设置失败：本次将继续使用当前进程内配置，未配置时通知功能将自动跳过。建议：请检查 TG_BOT_TOKEN 与 TG_CHAT_ID 配置。",
@@ -455,22 +476,24 @@ class DedupNotifier:
 
     async def _load_config(self) -> None:
         """加载配置"""
-        self._loaded = True
-
         if not self._config_path or not self._config_path.exists():
             self._config = NotifyConfig()
+            self._loaded = True
             return
 
         try:
             content = await asyncio.to_thread(self._config_path.read_text, encoding="utf-8")
             data = json.loads(content)
             self._config = NotifyConfig.from_dict(data)
+            self._loaded = True
         except Exception as e:
             biz.warn_once(
-                "⚠️ 加载通知配置失败：已回退到默认配置继续运行，不影响主流程继续。建议：请检查通知配置文件格式或删除后重试。",
+                "⚠️ 加载通知配置失败：未使用默认配置掩盖失败状态。建议：请检查通知配置文件格式或文件权限后重试。",
                 exc=e,
             )
-            self._config = NotifyConfig()
+            self._loaded = False
+            self._config = None
+            raise NotifyConfigLoadError("notify config could not be loaded") from e
 
     async def _save_config(self, config: NotifyConfig) -> None:
         """保存配置"""
@@ -480,13 +503,23 @@ class DedupNotifier:
         try:
             self._config_path.parent.mkdir(parents=True, exist_ok=True)
             content = config.to_json()
-            await asyncio.to_thread(self._config_path.write_text, content, encoding="utf-8")
+            tmp_path = self._config_path.with_name(f".{self._config_path.name}.tmp")
+            await asyncio.to_thread(tmp_path.write_text, content, encoding="utf-8")
+            await asyncio.to_thread(tmp_path.replace, self._config_path)
         except Exception as e:
+            if "tmp_path" in locals():
+                try:
+                    tmp_path.unlink(missing_ok=True)
+                except OSError as cleanup_exc:
+                    biz.warn_once(
+                        "⚠️ 清理通知配置临时文件失败：保存配置已失败，临时文件可能残留。建议：检查目录权限并手动清理残留 .tmp 文件。",
+                        exc=cleanup_exc,
+                    )
             biz.warn_once(
                 "⚠️ 保存通知配置失败：新配置未落盘，重启后不会保留。建议：请检查目录权限或磁盘状态后重试。",
                 exc=e,
             )
-            raise
+            raise NotifyPersistenceError("notify config was not persisted") from e
 
     def clear_cache(self) -> None:
         """清除缓存，强制下次重新加载"""

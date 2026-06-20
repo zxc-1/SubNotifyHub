@@ -33,6 +33,7 @@ from core.data_paths import resolve_file_with_data_fallback
 from core.db.aiosqlite_lifecycle import close_aiosqlite_connection
 from core.exceptions.base import ConfigurationError
 from core.logging import get_biz_logger_adapter
+from core.time_utils import parse_iso_datetime_utc
 
 from ..models import OperationFile, OperationLogEntry, UndoResult
 
@@ -55,6 +56,11 @@ def _default_db_path() -> str:
 
 # 日志保留天数
 LOG_RETENTION_DAYS = 30
+
+
+def _operation_time_sort_key(value: str) -> datetime:
+    parsed = parse_iso_datetime_utc(value)
+    return parsed if parsed is not None else datetime.min
 
 
 class OperationLogStore:
@@ -219,7 +225,8 @@ class OperationLogStore:
             (日志列表, 总数)
         """
         async with self._connection() as conn:
-            # 构建查询条件
+            # 仅保留稳定的 SQL 过滤；时间过滤改在 Python 层按 UTC 归一化比较，
+            # 避免不同 ISO offset 字符串在 SQL 字典序下出现真实时间误判。
             conditions = []
             params = []
 
@@ -227,32 +234,19 @@ class OperationLogStore:
                 conditions.append("op_type = ?")
                 params.append(op_type)
 
-            if start_date:
-                conditions.append("created_at >= ?")
-                params.append(start_date)
-
-            if end_date:
-                conditions.append("created_at <= ?")
-                params.append(end_date)
-
             where_clause = ""
             if conditions:
                 where_clause = "WHERE " + " AND ".join(conditions)
 
-            # 查询总数
-            count_sql = f"SELECT COUNT(*) FROM operation_logs {where_clause}"
-            cursor = await conn.execute(count_sql, params)
-            total = (await cursor.fetchone())[0]
+            start_dt = parse_iso_datetime_utc(start_date) if start_date else None
+            end_dt = parse_iso_datetime_utc(end_date) if end_date else None
 
-            # 查询数据
             offset = (page - 1) * page_size
             data_sql = f"""
                 SELECT * FROM operation_logs
                 {where_clause}
-                ORDER BY created_at DESC
-                LIMIT ? OFFSET ?
             """
-            cursor = await conn.execute(data_sql, params + [page_size, offset])
+            cursor = await conn.execute(data_sql, params)
             rows = await cursor.fetchall()
 
             entries = []
@@ -270,9 +264,16 @@ class OperationLogStore:
                     undone_at=row["undone_at"] or "",
                     error_message=row["error_message"] or "",
                 )
+                created_at_dt = _operation_time_sort_key(entry.created_at)
+                if start_dt is not None and created_at_dt < start_dt:
+                    continue
+                if end_dt is not None and created_at_dt > end_dt:
+                    continue
                 entries.append(entry)
 
-            return entries, total
+            total = len(entries)
+            entries.sort(key=lambda entry: (_operation_time_sort_key(entry.created_at), entry.op_id), reverse=True)
+            return entries[offset : offset + page_size], total
 
     async def get_log(self, op_id: str) -> Optional[OperationLogEntry]:
         """获取单条操作日志
@@ -421,10 +422,11 @@ class OperationLogStore:
 
         try:
             if op_type == "move":
-                # 从目标路径移回原路径
+                # move 日志里的 target_path 记录的是目标目录 cid（字符串表示），
+                # 撤销时应移动回该目录而不是对原路径做 dirname。
                 return await self._cloud115_ops.move_file(
                     file.file_id,
-                    os.path.dirname(file.original_path),
+                    int(str(file.target_path).strip()),
                 )
             elif op_type == "trash":
                 # 从回收站恢复
@@ -449,13 +451,19 @@ class OperationLogStore:
             删除的记录数
         """
         async with self._connection() as conn:
-            cutoff_date = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
+            cutoff_date = datetime.now(timezone.utc) - timedelta(days=days)
+            cutoff_utc = cutoff_date.astimezone(timezone.utc).replace(tzinfo=None)
 
-            cursor = await conn.execute(
-                "DELETE FROM operation_logs WHERE created_at < ?",
-                (cutoff_date,),
-            )
-            deleted = cursor.rowcount
+            cursor = await conn.execute("SELECT op_id, created_at FROM operation_logs")
+            rows = await cursor.fetchall()
+            delete_ids = [row["op_id"] for row in rows if _operation_time_sort_key(row["created_at"]) < cutoff_utc]
+            deleted = 0
+            if delete_ids:
+                await conn.executemany(
+                    "DELETE FROM operation_logs WHERE op_id = ?",
+                    [(op_id,) for op_id in delete_ids],
+                )
+                deleted = len(delete_ids)
             await conn.commit()
 
             if deleted > 0:

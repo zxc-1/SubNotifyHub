@@ -73,6 +73,34 @@ def _get_media_scanner() -> Any:
     return import_module("services.dedup.services.scanner").get_media_scanner()
 
 
+def _scan_status_load_failed_response() -> JSONResponse:
+    return JSONResponse(status_code=500, content=_error_response("dedup.scan.status_load_failed", "扫描任务状态读取失败，请检查任务存储状态"))
+
+
+def _scan_control_failed_response() -> JSONResponse:
+    return JSONResponse(status_code=500, content=_error_response("dedup.scan.control_failed", "扫描任务控制失败，请检查任务存储或运行状态"))
+
+
+def _scan_invalid_task_id_response() -> JSONResponse:
+    return JSONResponse(status_code=400, content=_error_response("dedup.clean.invalid_task_id", "task_id 必须是非空字符串"))
+
+
+def _scan_invalid_target_response() -> JSONResponse:
+    return JSONResponse(status_code=400, content=_error_response("dedup.scan.invalid_target", "target 必须是 115、emby 或 all"))
+
+
+def _normalize_scan_target(target: str) -> str | None:
+    normalized = str(target or "").strip().lower()
+    if normalized not in {"115", "emby", "all"}:
+        return None
+    return normalized
+
+
+def _normalize_task_id(task_id: str) -> str | None:
+    normalized = task_id.strip()
+    return normalized or None
+
+
 @router.post("/scan/start", response_class=JSONResponse, response_model=StartScanResponse)
 async def start_scan(
     request: Request,
@@ -83,7 +111,9 @@ async def start_scan(
 
     Returns task_id for tracking progress.
     """
-    target = body.target
+    target = _normalize_scan_target(body.target)
+    if target is None:
+        return _scan_invalid_target_response()
     video_only = body.video_only
     recursive = body.recursive
     path_filter = body.path_filter
@@ -146,11 +176,11 @@ async def get_active_scan(
         return _success_response(d)
     except Exception as e:
         logger.warn_once(
-            "⚠️ 获取活动任务失败：已返回无活动任务状态。建议：请稍后刷新页面重试；如持续出现请检查任务存储。详情：%s",
+            "⚠️ 获取活动任务失败：已返回稳定错误响应。建议：请稍后刷新页面重试；如持续出现请检查任务存储。详情：%s",
             e,
             exc=e,
         )
-        return _success_response({"has_active": False})
+        return JSONResponse(status_code=500, content=_error_response("dedup.scan.active_load_failed", "活动扫描任务读取失败，请检查任务存储状态"))
 
 
 @router.get("/scan/{task_id}", response_class=JSONResponse, response_model=GetScanStatusResponse)
@@ -161,12 +191,18 @@ async def get_scan_status(
 ) -> Dict[str, Any] | JSONResponse:
     """Get scan task status."""
     log_fetch(logger, f"获取扫描任务状态 - task_id={task_id}")
+    normalized_task_id = _normalize_task_id(task_id)
+    if normalized_task_id is None:
+        return _scan_invalid_task_id_response()
 
     scanner = _get_media_scanner()
-    status = await scanner.get_task_status(task_id)
+    try:
+        status = await scanner.get_task_status(normalized_task_id)
+    except Exception:
+        return _scan_status_load_failed_response()
 
     if status is None:
-        return JSONResponse(status_code=404, content=_error_response("dedup.scan.task_not_found", f"任务 {task_id} 不存在"))
+        return JSONResponse(status_code=404, content=_error_response("dedup.scan.task_not_found", f"任务 {normalized_task_id} 不存在"))
 
     return _success_response(
         {
@@ -194,16 +230,22 @@ async def cancel_scan(
 ) -> Dict[str, Any] | JSONResponse:
     """Cancel a running scan task."""
     log_fetch(logger, f"取消扫描任务 - task_id={task_id}")
+    normalized_task_id = _normalize_task_id(task_id)
+    if normalized_task_id is None:
+        return _scan_invalid_task_id_response()
 
     scanner = _get_media_scanner()
-    success = await scanner.cancel_task(task_id)
+    try:
+        success = await scanner.cancel_task(normalized_task_id)
+    except Exception:
+        return _scan_control_failed_response()
 
     if not success:
-        return JSONResponse(status_code=404, content=_error_response("dedup.scan.task_not_found", f"任务 {task_id} 不存在或无法取消"))
+        return JSONResponse(status_code=404, content=_error_response("dedup.scan.task_not_found", f"任务 {normalized_task_id} 不存在或无法取消"))
 
     return _success_response(
         {
-            "task_id": task_id,
+            "task_id": normalized_task_id,
             "cancelled": True,
             "message": "任务已取消",
         }
@@ -220,6 +262,14 @@ async def scan_progress_sse(
     log_fetch(logger, f"SSE 进度推送 - task_id={task_id}")
 
     async def event_generator() -> AsyncGenerator[Dict[str, Any], None]:
+        normalized_task_id = _normalize_task_id(task_id)
+        if normalized_task_id is None:
+            yield _sse_event(
+                "scan_error",
+                {"code": "dedup.clean.invalid_task_id", "message": "task_id 必须是非空字符串", "task_id": task_id},
+            )
+            return
+
         scanner = _get_media_scanner()
         last_progress = -1.0
 
@@ -228,12 +278,19 @@ async def scan_progress_sse(
             if await request.is_disconnected():
                 break
 
-            status = await scanner.get_task_status(task_id)
+            try:
+                status = await scanner.get_task_status(normalized_task_id)
+            except Exception:
+                yield _sse_event(
+                    "scan_error",
+                    {"code": "dedup.scan.status_load_failed", "message": "扫描任务状态读取失败，请检查任务存储状态", "task_id": normalized_task_id},
+                )
+                break
 
             if status is None:
                 yield _sse_event(
                     "scan_error",
-                    {"code": "dedup.scan.task_not_found", "message": f"任务 {task_id} 不存在", "task_id": task_id},
+                    {"code": "dedup.scan.task_not_found", "message": f"任务 {normalized_task_id} 不存在", "task_id": normalized_task_id},
                 )
                 break
 
@@ -305,16 +362,22 @@ async def pause_scan(
 ) -> Dict[str, Any] | JSONResponse:
     """Pause a running scan task."""
     log_fetch(logger, f"暂停扫描任务 - task_id={task_id}")
+    normalized_task_id = _normalize_task_id(task_id)
+    if normalized_task_id is None:
+        return _scan_invalid_task_id_response()
 
     scanner = _get_media_scanner()
-    success = await scanner.pause_task(task_id)
+    try:
+        success = await scanner.pause_task(normalized_task_id)
+    except Exception:
+        return _scan_control_failed_response()
 
     if not success:
-        return JSONResponse(status_code=404, content=_error_response("dedup.scan.task_not_found", f"任务 {task_id} 不存在或无法暂停"))
+        return JSONResponse(status_code=404, content=_error_response("dedup.scan.task_not_found", f"任务 {normalized_task_id} 不存在或无法暂停"))
 
     return _success_response(
         {
-            "task_id": task_id,
+            "task_id": normalized_task_id,
             "paused": True,
             "message": "任务已暂停",
         }
@@ -329,16 +392,22 @@ async def resume_scan(
 ) -> Dict[str, Any] | JSONResponse:
     """Resume a paused scan task."""
     log_fetch(logger, f"恢复扫描任务 - task_id={task_id}")
+    normalized_task_id = _normalize_task_id(task_id)
+    if normalized_task_id is None:
+        return _scan_invalid_task_id_response()
 
     scanner = _get_media_scanner()
-    success = await scanner.resume_task(task_id)
+    try:
+        success = await scanner.resume_task(normalized_task_id)
+    except Exception:
+        return _scan_control_failed_response()
 
     if not success:
-        return JSONResponse(status_code=404, content=_error_response("dedup.scan.task_not_found", f"任务 {task_id} 不存在或无法恢复"))
+        return JSONResponse(status_code=404, content=_error_response("dedup.scan.task_not_found", f"任务 {normalized_task_id} 不存在或无法恢复"))
 
     return _success_response(
         {
-            "task_id": task_id,
+            "task_id": normalized_task_id,
             "resumed": True,
             "message": "任务已恢复",
         }

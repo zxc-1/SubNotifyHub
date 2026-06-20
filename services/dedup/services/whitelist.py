@@ -16,6 +16,7 @@ from typing import Any, List, Optional, Tuple
 from core.suppress import suppress
 
 from ..models import MediaFile, WhitelistData, WhitelistItem
+from .errors import WhitelistPersistenceError
 
 # 白名单存储键
 WHITELIST_KEY = "dedup:whitelist"
@@ -49,6 +50,7 @@ class WhitelistManager:
                     return self._data
             except Exception as exc:
                 suppress(site="services/dedup/whitelist:load_data", exc=exc, fallback=None)
+                raise WhitelistPersistenceError("whitelist data could not be loaded") from exc
 
         self._data = WhitelistData()
         return self._data

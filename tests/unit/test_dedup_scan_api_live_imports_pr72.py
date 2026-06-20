@@ -6,6 +6,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from fastapi.responses import JSONResponse
 from starlette.requests import Request
 
 import services.dedup as dedup_module
@@ -96,6 +97,60 @@ async def test_scan_start_uses_live_canonical_modules_when_root_exports_are_stal
     }
 
 
+@pytest.mark.asyncio
+async def test_scan_start_rejects_invalid_target_before_scanner_access(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    scan_api = importlib.import_module("services.dedup.api.scan")
+    scanner_module = importlib.import_module("services.dedup.services.scanner")
+    calls: list[Any] = []
+
+    class _Scanner:
+        async def start_scan(self, options: Any) -> str:
+            calls.append(options)
+            return "task-should-not-start"
+
+    monkeypatch.setattr(scanner_module, "get_media_scanner", lambda: _Scanner())
+
+    response = await scan_api.start_scan(
+        _make_request("/admin/api/dedup/scan/start"),
+        body=scan_api.ScanStartRequest(target="bad"),
+        user="admin",
+    )
+
+    assert isinstance(response, JSONResponse)
+    assert response.status_code == 400
+    payload = response.body.decode("utf-8")
+    assert "dedup.scan.invalid_target" in payload
+    assert calls == []
+
+
+@pytest.mark.asyncio
+async def test_scan_start_normalizes_valid_target_before_scanner_access(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    scan_api = importlib.import_module("services.dedup.api.scan")
+    scanner_module = importlib.import_module("services.dedup.services.scanner")
+    seen: dict[str, Any] = {}
+
+    class _Scanner:
+        async def start_scan(self, options: Any) -> str:
+            seen["target"] = options.target
+            return "task-normalized"
+
+    monkeypatch.setattr(scanner_module, "get_media_scanner", lambda: _Scanner())
+
+    result = await scan_api.start_scan(
+        _make_request("/admin/api/dedup/scan/start"),
+        body=scan_api.ScanStartRequest(target=" EMBY "),
+        user="admin",
+    )
+
+    assert isinstance(result, dict)
+    assert result["data"]["task_id"] == "task-normalized"
+    assert seen["target"] == "emby"
+
+
 def test_scan_start_endpoint_accepts_json_body_via_fastapi_dispatch(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -175,6 +230,122 @@ async def test_scan_status_uses_live_scanner_getter_when_root_export_is_stale(
 
 
 @pytest.mark.asyncio
+async def test_scan_status_returns_stable_load_failed_when_task_store_raises(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    scan_api = importlib.import_module("services.dedup.api.scan")
+    scanner_module = importlib.import_module("services.dedup.services.scanner")
+
+    class _Scanner:
+        async def get_task_status(self, task_id: str) -> Any:  # noqa: ARG002
+            raise OSError("task store is unreadable")
+
+    monkeypatch.setattr(scanner_module, "get_media_scanner", lambda: _Scanner())
+
+    response = await scan_api.get_scan_status(
+        _make_request("/admin/api/dedup/scan/task-broken"),
+        "task-broken",
+        user="admin",
+    )
+
+    assert isinstance(response, JSONResponse)
+    assert response.status_code == 500
+    payload = response.body.decode("utf-8")
+    assert "dedup.scan.status_load_failed" in payload
+
+
+@pytest.mark.asyncio
+async def test_scan_status_rejects_blank_task_id_before_scanner_access(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    scan_api = importlib.import_module("services.dedup.api.scan")
+    scanner_module = importlib.import_module("services.dedup.services.scanner")
+    calls: list[str] = []
+
+    class _Scanner:
+        async def get_task_status(self, task_id: str) -> Any:
+            calls.append(task_id)
+            return None
+
+    monkeypatch.setattr(scanner_module, "get_media_scanner", lambda: _Scanner())
+
+    response = await scan_api.get_scan_status(
+        _make_request("/admin/api/dedup/scan/%20"),
+        " ",
+        user="admin",
+    )
+
+    assert isinstance(response, JSONResponse)
+    assert response.status_code == 400
+    payload = response.body.decode("utf-8")
+    assert "dedup.clean.invalid_task_id" in payload
+    assert calls == []
+
+
+@pytest.mark.asyncio
+async def test_scan_status_strips_task_id_before_scanner_access(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    scan_api = importlib.import_module("services.dedup.api.scan")
+    scanner_module = importlib.import_module("services.dedup.services.scanner")
+    seen: dict[str, Any] = {}
+
+    class _Scanner:
+        async def get_task_status(self, task_id: str) -> Any:
+            seen["task_id"] = task_id
+            return SimpleNamespace(
+                task_id=task_id,
+                status="completed",
+                progress=100.0,
+                scanned_count=1,
+                total_count=1,
+                current_path=None,
+                duplicate_groups=0,
+                duplicate_files=0,
+                reclaimable_size=0,
+                error_message=None,
+                started_at=None,
+                completed_at=None,
+            )
+
+    monkeypatch.setattr(scanner_module, "get_media_scanner", lambda: _Scanner())
+
+    result = await scan_api.get_scan_status(
+        _make_request("/admin/api/dedup/scan/%20task-live%20"),
+        " task-live ",
+        user="admin",
+    )
+
+    assert isinstance(result, dict)
+    assert result["data"]["task_id"] == "task-live"
+    assert seen["task_id"] == "task-live"
+
+
+@pytest.mark.asyncio
+async def test_scan_active_returns_stable_load_failed_when_task_store_raises(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    scan_api = importlib.import_module("services.dedup.api.scan")
+    task_store_module = importlib.import_module("services.dedup.stores.task_store")
+
+    class _TaskStore:
+        async def get_latest_active_task(self) -> Any:
+            raise OSError("task store is unreadable")
+
+    monkeypatch.setattr(task_store_module, "get_task_store", lambda: _TaskStore())
+
+    response = await scan_api.get_active_scan(
+        _make_request("/admin/api/dedup/scan/active"),
+        user="admin",
+    )
+
+    assert isinstance(response, JSONResponse)
+    assert response.status_code == 500
+    payload = response.body.decode("utf-8")
+    assert "dedup.scan.active_load_failed" in payload
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("method_name", "handler_name", "path", "flag_name"),
     [
@@ -228,6 +399,217 @@ async def test_scan_control_handlers_use_live_scanner_getter_when_root_export_is
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("method_name", "handler_name", "path", "flag_name"),
+    [
+        ("cancel_task", "cancel_scan", "/admin/api/dedup/scan/%20task-live%20/cancel", "cancelled"),
+        ("pause_task", "pause_scan", "/admin/api/dedup/scan/%20task-live%20/pause", "paused"),
+        ("resume_task", "resume_scan", "/admin/api/dedup/scan/%20task-live%20/resume", "resumed"),
+    ],
+)
+async def test_scan_control_handlers_strip_task_id_before_scanner_access(
+    monkeypatch: pytest.MonkeyPatch,
+    method_name: str,
+    handler_name: str,
+    path: str,
+    flag_name: str,
+) -> None:
+    scan_api = importlib.import_module("services.dedup.api.scan")
+    scanner_module = importlib.import_module("services.dedup.services.scanner")
+    seen: dict[str, Any] = {}
+
+    class _Scanner:
+        async def cancel_task(self, task_id: str) -> bool:
+            seen["task_id"] = task_id
+            seen["method"] = "cancel_task"
+            return True
+
+        async def pause_task(self, task_id: str) -> bool:
+            seen["task_id"] = task_id
+            seen["method"] = "pause_task"
+            return True
+
+        async def resume_task(self, task_id: str) -> bool:
+            seen["task_id"] = task_id
+            seen["method"] = "resume_task"
+            return True
+
+    monkeypatch.setattr(scanner_module, "get_media_scanner", lambda: _Scanner())
+
+    result = await getattr(scan_api, handler_name)(
+        _make_request(path),
+        " task-live ",
+        user="admin",
+    )
+
+    assert isinstance(result, dict)
+    body = result["data"]
+    assert body["task_id"] == "task-live"
+    assert body[flag_name] is True
+    assert seen["task_id"] == "task-live"
+    assert seen["method"] == method_name
+
+
+@pytest.mark.asyncio
+async def test_scan_cancel_returns_stable_control_failed_when_scanner_raises(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    scan_api = importlib.import_module("services.dedup.api.scan")
+    scanner_module = importlib.import_module("services.dedup.services.scanner")
+
+    class _Scanner:
+        async def cancel_task(self, task_id: str) -> bool:  # noqa: ARG002
+            raise RuntimeError("cancel backend failed")
+
+    monkeypatch.setattr(scanner_module, "get_media_scanner", lambda: _Scanner())
+
+    response = await scan_api.cancel_scan(
+        _make_request("/admin/api/dedup/scan/task-broken/cancel"),
+        "task-broken",
+        user="admin",
+    )
+
+    assert isinstance(response, JSONResponse)
+    assert response.status_code == 500
+    payload = response.body.decode("utf-8")
+    assert "dedup.scan.control_failed" in payload
+
+
+@pytest.mark.asyncio
+async def test_scan_cancel_rejects_blank_task_id_before_scanner_access(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    scan_api = importlib.import_module("services.dedup.api.scan")
+    scanner_module = importlib.import_module("services.dedup.services.scanner")
+    calls: list[str] = []
+
+    class _Scanner:
+        async def cancel_task(self, task_id: str) -> bool:
+            calls.append(task_id)
+            return False
+
+    monkeypatch.setattr(scanner_module, "get_media_scanner", lambda: _Scanner())
+
+    response = await scan_api.cancel_scan(
+        _make_request("/admin/api/dedup/scan/%20/cancel"),
+        " ",
+        user="admin",
+    )
+
+    assert isinstance(response, JSONResponse)
+    assert response.status_code == 400
+    payload = response.body.decode("utf-8")
+    assert "dedup.clean.invalid_task_id" in payload
+    assert calls == []
+
+
+@pytest.mark.asyncio
+async def test_scan_pause_returns_stable_control_failed_when_scanner_raises(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    scan_api = importlib.import_module("services.dedup.api.scan")
+    scanner_module = importlib.import_module("services.dedup.services.scanner")
+
+    class _Scanner:
+        async def pause_task(self, task_id: str) -> bool:  # noqa: ARG002
+            raise RuntimeError("pause backend failed")
+
+    monkeypatch.setattr(scanner_module, "get_media_scanner", lambda: _Scanner())
+
+    response = await scan_api.pause_scan(
+        _make_request("/admin/api/dedup/scan/task-broken/pause"),
+        "task-broken",
+        user="admin",
+    )
+
+    assert isinstance(response, JSONResponse)
+    assert response.status_code == 500
+    payload = response.body.decode("utf-8")
+    assert "dedup.scan.control_failed" in payload
+
+
+@pytest.mark.asyncio
+async def test_scan_pause_rejects_blank_task_id_before_scanner_access(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    scan_api = importlib.import_module("services.dedup.api.scan")
+    scanner_module = importlib.import_module("services.dedup.services.scanner")
+    calls: list[str] = []
+
+    class _Scanner:
+        async def pause_task(self, task_id: str) -> bool:
+            calls.append(task_id)
+            return False
+
+    monkeypatch.setattr(scanner_module, "get_media_scanner", lambda: _Scanner())
+
+    response = await scan_api.pause_scan(
+        _make_request("/admin/api/dedup/scan/%20/pause"),
+        " ",
+        user="admin",
+    )
+
+    assert isinstance(response, JSONResponse)
+    assert response.status_code == 400
+    payload = response.body.decode("utf-8")
+    assert "dedup.clean.invalid_task_id" in payload
+    assert calls == []
+
+
+@pytest.mark.asyncio
+async def test_scan_resume_returns_stable_control_failed_when_scanner_raises(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    scan_api = importlib.import_module("services.dedup.api.scan")
+    scanner_module = importlib.import_module("services.dedup.services.scanner")
+
+    class _Scanner:
+        async def resume_task(self, task_id: str) -> bool:  # noqa: ARG002
+            raise RuntimeError("resume backend failed")
+
+    monkeypatch.setattr(scanner_module, "get_media_scanner", lambda: _Scanner())
+
+    response = await scan_api.resume_scan(
+        _make_request("/admin/api/dedup/scan/task-broken/resume"),
+        "task-broken",
+        user="admin",
+    )
+
+    assert isinstance(response, JSONResponse)
+    assert response.status_code == 500
+    payload = response.body.decode("utf-8")
+    assert "dedup.scan.control_failed" in payload
+
+
+@pytest.mark.asyncio
+async def test_scan_resume_rejects_blank_task_id_before_scanner_access(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    scan_api = importlib.import_module("services.dedup.api.scan")
+    scanner_module = importlib.import_module("services.dedup.services.scanner")
+    calls: list[str] = []
+
+    class _Scanner:
+        async def resume_task(self, task_id: str) -> bool:
+            calls.append(task_id)
+            return False
+
+    monkeypatch.setattr(scanner_module, "get_media_scanner", lambda: _Scanner())
+
+    response = await scan_api.resume_scan(
+        _make_request("/admin/api/dedup/scan/%20/resume"),
+        " ",
+        user="admin",
+    )
+
+    assert isinstance(response, JSONResponse)
+    assert response.status_code == 400
+    payload = response.body.decode("utf-8")
+    assert "dedup.clean.invalid_task_id" in payload
+    assert calls == []
+
+
+@pytest.mark.asyncio
 async def test_scan_sse_uses_live_scanner_getter_when_root_export_is_stale(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -268,6 +650,48 @@ async def test_scan_sse_uses_live_scanner_getter_when_root_export_is_stale(
     assert "event: progress" in payload
     assert '"task_id": "task-live"' in payload
     assert "event: complete" in payload
+    assert seen["task_id"] == "task-live"
+
+
+@pytest.mark.asyncio
+async def test_scan_sse_strips_task_id_before_scanner_access(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    scan_api = importlib.import_module("services.dedup.api.scan")
+    scanner_module = importlib.import_module("services.dedup.services.scanner")
+    seen: dict[str, Any] = {}
+
+    class _Request:
+        async def is_disconnected(self) -> bool:
+            return False
+
+    class _Scanner:
+        async def get_task_status(self, task_id: str) -> Any:
+            seen["task_id"] = task_id
+            return SimpleNamespace(
+                task_id=task_id,
+                status="completed",
+                progress=100.0,
+                scanned_count=1,
+                total_count=1,
+                current_path=None,
+                duplicate_groups=0,
+                duplicate_files=0,
+                reclaimable_size=0,
+                error_message=None,
+            )
+
+    monkeypatch.setattr(scanner_module, "get_media_scanner", lambda: _Scanner())
+    monkeypatch.setattr(scan_api, "EventSourceResponse", None)
+
+    response = await scan_api.scan_progress_sse(_Request(), " task-live ", user="admin")
+    chunks: list[str] = []
+    async for chunk in response.body_iterator:
+        chunks.append(chunk.decode("utf-8"))
+
+    payload = "".join(chunks)
+    assert "event: progress" in payload
+    assert '"task_id": "task-live"' in payload
     assert seen["task_id"] == "task-live"
 
 
@@ -354,3 +778,63 @@ async def test_scan_sse_missing_task_uses_scan_error_event(
     assert "event: error" not in payload
     assert '"code": "dedup.scan.task_not_found"' in payload
     assert '"task_id": "missing-task"' in payload
+
+
+@pytest.mark.asyncio
+async def test_scan_sse_rejects_blank_task_id_before_scanner_access(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    scan_api = importlib.import_module("services.dedup.api.scan")
+    scanner_module = importlib.import_module("services.dedup.services.scanner")
+    calls: list[str] = []
+
+    class _Request:
+        async def is_disconnected(self) -> bool:
+            return False
+
+    class _Scanner:
+        async def get_task_status(self, task_id: str) -> Any:
+            calls.append(task_id)
+            return None
+
+    monkeypatch.setattr(scanner_module, "get_media_scanner", lambda: _Scanner())
+    monkeypatch.setattr(scan_api, "EventSourceResponse", None)
+
+    response = await scan_api.scan_progress_sse(_Request(), " ", user="admin")
+    chunks: list[str] = []
+    async for chunk in response.body_iterator:
+        chunks.append(chunk.decode("utf-8"))
+
+    payload = "".join(chunks)
+    assert "event: scan_error" in payload
+    assert '"code": "dedup.clean.invalid_task_id"' in payload
+    assert calls == []
+
+
+@pytest.mark.asyncio
+async def test_scan_sse_status_load_failure_uses_scan_error_event(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    scan_api = importlib.import_module("services.dedup.api.scan")
+    scanner_module = importlib.import_module("services.dedup.services.scanner")
+
+    class _Request:
+        async def is_disconnected(self) -> bool:
+            return False
+
+    class _Scanner:
+        async def get_task_status(self, task_id: str) -> Any:  # noqa: ARG002
+            raise OSError("task store unavailable")
+
+    monkeypatch.setattr(scanner_module, "get_media_scanner", lambda: _Scanner())
+    monkeypatch.setattr(scan_api, "EventSourceResponse", None)
+
+    response = await scan_api.scan_progress_sse(_Request(), "task-broken", user="admin")
+    chunks: list[str] = []
+    async for chunk in response.body_iterator:
+        chunks.append(chunk.decode("utf-8"))
+
+    payload = "".join(chunks)
+    assert "event: scan_error" in payload
+    assert '"code": "dedup.scan.status_load_failed"' in payload
+    assert '"task_id": "task-broken"' in payload

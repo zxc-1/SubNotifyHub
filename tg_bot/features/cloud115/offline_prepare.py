@@ -4,6 +4,7 @@ import hashlib
 import time
 from typing import List, Optional, Tuple
 
+from core.bool_flags import parse_bool_flag
 from core.cache import kv_cache_get_json_async, kv_cache_set_json_async
 from core.logging import get_biz_logger
 from ports.settings_provider import get_settings
@@ -70,9 +71,9 @@ async def check_submit_throttle(urls: List[str]) -> Optional[List[TgOutMessage]]
 def load_runtime_switches() -> Tuple[str, Cloud115OfflineState]:
     settings = get_settings()
     cookie = str(getattr(settings, "CLOUD115_COOKIE", "") or "").strip()
-    poll_on_submit = bool(getattr(settings, "CLOUD115_POLL_ON_SUBMIT", False))
+    poll_on_submit = parse_bool_flag(getattr(settings, "CLOUD115_POLL_ON_SUBMIT", False), default=False)
     dup_mode = str(getattr(settings, "CLOUD115_DUP_MODE", "") or "").strip().lower()
-    dup_persistent = bool(getattr(settings, "CLOUD115_DUP_PERSISTENT", False))
+    dup_persistent = parse_bool_flag(getattr(settings, "CLOUD115_DUP_PERSISTENT", False), default=False)
     if dup_mode in {"count", "counter", "cnt"}:
         dup_persistent = True
     elif dup_mode in {"window", "ttl", "time"}:

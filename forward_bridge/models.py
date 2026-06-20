@@ -111,25 +111,33 @@ class ForwardSubscribePayload(BaseModel):
         if v is None or v == "":
             return None
         if isinstance(v, bool):
-            raise TypeError("season must be int-like")
+            raise ValueError("season must be int-like")
         if isinstance(v, int):
-            return v
+            season = v
+            if season <= 0:
+                raise ValueError("season must be positive")
+            return season
         if isinstance(v, float):
             if int(v) == v:
-                return int(v)
-            raise TypeError("season must be integer-like")
+                season = int(v)
+                if season <= 0:
+                    raise ValueError("season must be positive")
+                return season
+            raise ValueError("season must be integer-like")
         if isinstance(v, str):
             s = v.strip()
             if not s:
                 return None
-            # extract the first integer block
-            m = re.search(r"(\d{1,3})", s)
+            # Extract one positive season block, but do not turn "-1" / "S-01" into "1".
+            m = re.search(r"(?<![-\d])(\d{1,3})(?!\d)", s)
             if m:
-                return int(m.group(1))
-            # no digits -> treat as None
-            return None
+                season = int(m.group(1))
+                if season <= 0:
+                    raise ValueError("season must be positive")
+                return season
+            raise ValueError("season must contain a positive integer")
         # unknown types
-        raise TypeError("season must be int-like")
+        raise ValueError("season must be int-like")
 
 
 class ForwardResponse(BaseModel):

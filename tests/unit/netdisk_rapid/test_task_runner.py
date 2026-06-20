@@ -90,6 +90,20 @@ async def test_runner_executes_openlist_path_and_updates_existing_task() -> None
     assert [attempt.phase for attempt in await store.list_attempts("task-1")] == ["target_rapid"]
 
 
+async def test_runner_does_not_cancel_for_string_false_context() -> None:
+    store = AsyncInMemoryNetdiskRapidStore()
+    await store.create_task(make_task())
+    usecase = FakeUsecase()
+    runner = NetdiskRapidTaskRunner(store=store, usecase=usecase, target_configured={"115_normal": True})
+
+    await runner.run_task("task-1", SimpleNamespace(cancel_requested=lambda: "false"))
+
+    task = await store.get_task("task-1")
+    assert task.status is TaskStatus.SUCCESS
+    assert [(call[0].kind, call[0].path, call[1], call[2]) for call in usecase.calls] == [("path", "/a.mkv", "0", "115_normal")]
+    assert [attempt.phase for attempt in await store.list_attempts("task-1")] == ["target_rapid"]
+
+
 async def test_runner_passes_password_and_effective_options_to_share_usecase() -> None:
     store = AsyncInMemoryNetdiskRapidStore()
     await store.create_task(

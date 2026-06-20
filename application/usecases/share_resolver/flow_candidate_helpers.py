@@ -101,6 +101,9 @@ async def _collect_share_evidence(
                     state.evidence_reason_code = evidence_state.reason_code or None
                     state.evidence_error = evidence_state.error if isinstance(evidence_state.error, dict) else None
     except Exception as exc:
+        state.evidence_reason = "share evidence fetch failed"
+        state.evidence_reason_code = "share115_fetch_failed"
+        state.evidence_error = {"error": type(exc).__name__, "message": str(exc)[:240]}
         logger.warn_once(
             "TG 机器人：share evidence fetch 失败。建议：如需排查请查看 traceback；必要时可设置 BIZ_DETAIL=1 输出更多调试细节。",
             exc=exc,
@@ -720,6 +723,7 @@ async def resolve_candidate_flow(
         hint_name=state.hint_name,
         share_title=state.share_title,
         dir_path=state.dir_path,
+        force_mt=state.force_mt,
         cached_weak=state.cached_weak,
         decision_trace=state.decision_trace,
     )

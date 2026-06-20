@@ -96,7 +96,7 @@ async def _do_mediahelp_json_request(
 async def _notify_mediahelp_best_effort(event: str, payload: dict[str, Any], *, log_event: str) -> None:
     try:
         await notify_mediahelp(event, payload)
-    except (ValueError, TypeError, httpx.HTTPError) as e:
+    except (RuntimeError, ValueError, TypeError, httpx.HTTPError) as e:
         biz.warn_once(
             "⚠️ 非关键异常已忽略：MediaHelp 通知发送失败（已忽略）。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
             event=log_event,
@@ -269,7 +269,7 @@ async def mh_request_text(
         if resp is not None:
             try:
                 await resp.aclose()
-            except (httpx.HTTPError, RuntimeError) as e:
+            except (OSError, IOError, RuntimeError, httpx.HTTPError) as e:
                 biz.warn_once(
                     "⚠️ 非关键异常已忽略：响应关闭失败（已忽略）。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。", 原因=type(e).__name__
                 )
@@ -307,7 +307,7 @@ async def mh_execute_subscription(uuid: str) -> tuple[bool, str]:
         if resp is not None:
             try:
                 await resp.aclose()
-            except (httpx.HTTPError, RuntimeError) as e:
+            except (OSError, IOError, RuntimeError, httpx.HTTPError) as e:
                 biz.warn_once(
                     "⚠️ 非关键异常已忽略：响应关闭失败（已忽略）。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。", 原因=type(e).__name__
                 )

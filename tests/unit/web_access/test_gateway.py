@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import replace
+from datetime import datetime, timedelta, timezone
 
 import pytest
 
@@ -33,59 +34,11 @@ class _FakePolicyResolver:
         return []
 
 
-class _CachingPolicyResolver(_FakePolicyResolver):
+class _CachePolicyResolver(_FakePolicyResolver):
     def resolve_cache_ttl(self, policy: AccessPolicy, *, snapshot_state: str) -> int:
-        del policy, snapshot_state
-        return 60
-
-
-@pytest.mark.asyncio
-async def test_gateway_cache_key_separates_force_mode() -> None:
-    http_snapshot = PageSnapshot(
-        ok=True,
-        url="https://agaghhh.cc/forum.php?mod=forumdisplay&fid=244&page=1",
-        final_url="https://agaghhh.cc/forum.php?mod=forumdisplay&fid=244&page=1",
-        mode=HTTP_MODE,
-        status=200,
-        html=_x1080x_list_success_html(),
-        text=("http-thread-ok " * 40),
-        title="Forum",
-        metadata={"transport_ok": True},
-        errors=[],
-        page_state=PAGE_STATE_SUCCESS,
-    )
-    stealth_snapshot = PageSnapshot(
-        ok=True,
-        url=http_snapshot.url,
-        final_url=http_snapshot.final_url,
-        mode=STEALTH_MODE,
-        status=200,
-        html=_x1080x_list_success_html(),
-        text=("stealth-thread-ok " * 40),
-        title="Forum",
-        metadata={"transport_ok": True},
-        errors=[],
-        page_state=PAGE_STATE_SUCCESS,
-    )
-    executor = _FakeExecutorManager({HTTP_MODE: [http_snapshot], STEALTH_MODE: [stealth_snapshot]})
-    gateway = PageGateway(
-        base_ctx={"network_timeout_s": 25},
-        policy_resolver=_CachingPolicyResolver(_policy(primary_mode=HTTP_MODE, allow_stealth_fallback=False)),
-        executor_manager=executor,
-    )
-    base_request = PageRequest(
-        source="x1080x",
-        url=http_snapshot.url,
-        purpose="list",
-        session_key="x1080x:cache-force-mode",
-    )
-
-    first = await gateway.open(replace(base_request, force_mode=HTTP_MODE))
-    second = await gateway.open(replace(base_request, force_mode=STEALTH_MODE))
-
-    assert first.mode == HTTP_MODE
-    assert second.mode == STEALTH_MODE
-    assert [call["mode"] for call in executor.calls] == [HTTP_MODE, STEALTH_MODE]
+        if snapshot_state == PAGE_STATE_SUCCESS:
+            return max(0, int(policy.cache_ttl_sec))
+        return max(0, int(policy.cache_failure_ttl_sec))
 
 
 class _FakeOrderedBackendPolicyResolver(_FakePolicyResolver):
@@ -361,6 +314,46 @@ def test_gateway_build_mode_chain_only_emits_http_and_stealth() -> None:
 
 
 @pytest.mark.asyncio
+async def test_gateway_respects_web_access_enabled_false_without_executor_call() -> None:
+    success = PageSnapshot(
+        ok=True,
+        url="https://agaghhh.cc/forum.php?mod=forumdisplay&fid=244&page=1",
+        final_url="https://agaghhh.cc/forum.php?mod=forumdisplay&fid=244&page=1",
+        mode=STEALTH_MODE,
+        status=200,
+        html=_x1080x_list_success_html(),
+        text=("thread-ok " * 80),
+        title="OK",
+        metadata={"transport_ok": True},
+        errors=[],
+        page_state=PAGE_STATE_SUCCESS,
+    )
+    executor = _FakeExecutorManager({STEALTH_MODE: [success]})
+    gateway = PageGateway(
+        base_ctx={"network_timeout_s": 25, "web_access_enabled": False},
+        policy_resolver=_FakePolicyResolver(_policy(primary_mode=STEALTH_MODE, allow_stealth_fallback=False)),
+        executor_manager=executor,
+    )
+
+    snapshot = await gateway.open(
+        PageRequest(
+            source="x1080x",
+            url=success.url,
+            purpose="list",
+            session_key="x1080x:list",
+            wait_selector="body",
+        )
+    )
+
+    assert snapshot.ok is False
+    assert snapshot.page_state == "disabled"
+    assert snapshot.errors == ["web_access_disabled"]
+    assert snapshot.metadata["web_access_enabled"] is False
+    assert executor.calls == []
+    assert gateway.list_sessions() == []
+
+
+@pytest.mark.asyncio
 async def test_gateway_falls_back_from_http_to_stealth_and_records_metrics() -> None:
     challenge = PageSnapshot(
         ok=False,
@@ -452,6 +445,47 @@ async def test_gateway_reuses_session_for_same_session_key() -> None:
     assert executor.calls[1]["reused"] is True
     metrics = gateway.list_metrics()
     assert metrics["totals"]["session_reuse_count"] == 1
+
+
+@pytest.mark.asyncio
+async def test_gateway_preserves_subminute_session_ttl_as_expiring_session() -> None:
+    success_html = _x1080x_detail_success_html()
+    success = PageSnapshot(
+        ok=True,
+        url="https://agaghhh.cc/forum.php?mod=viewthread&tid=100&page=1",
+        final_url="https://agaghhh.cc/forum.php?mod=viewthread&tid=100&page=1",
+        mode=STEALTH_MODE,
+        status=200,
+        html=success_html,
+        text="OK magnet:?xt=urn:btih:1234567890abcdef1234567890abcdef12345678",
+        title="OK",
+        metadata={"transport_ok": True},
+        errors=[],
+        page_state=PAGE_STATE_SUCCESS,
+    )
+    gateway = PageGateway(
+        base_ctx={"network_timeout_s": 25, "web_access_session_ttl_s": 30},
+        policy_resolver=_FakePolicyResolver(_policy(primary_mode=STEALTH_MODE, allow_stealth_fallback=False)),
+        executor_manager=_FakeExecutorManager({STEALTH_MODE: [success]}),
+    )
+    before_open = datetime.now(timezone.utc)
+
+    snapshot = await gateway.open(
+        PageRequest(
+            source="x1080x",
+            url=success.url,
+            purpose="detail",
+            session_key="x1080x:detail",
+            wait_selector="body",
+        )
+    )
+
+    assert snapshot.ok is True
+    sessions = gateway.list_sessions()
+    assert len(sessions) == 1
+    assert sessions[0]["expires_at"] is not None
+    expires_at = datetime.fromisoformat(str(sessions[0]["expires_at"]))
+    assert before_open + timedelta(seconds=25) <= expires_at <= datetime.now(timezone.utc) + timedelta(seconds=35)
 
 
 @pytest.mark.asyncio
@@ -612,6 +646,103 @@ async def test_gateway_invalidates_login_session_without_clearance_signal() -> N
 
 
 @pytest.mark.asyncio
+async def test_gateway_login_page_does_not_open_circuit_breaker() -> None:
+    login = PageSnapshot(
+        ok=False,
+        url="https://agaghhh.cc/forum.php?mod=forumdisplay&fid=244&page=1",
+        final_url="https://agaghhh.cc/member.php?mod=logging&action=login",
+        mode=STEALTH_MODE,
+        status=200,
+        html="<html><body><form><input type='password'></form></body></html>",
+        text="请先登录",
+        title="登录",
+        metadata={"transport_ok": True},
+        errors=[],
+        page_state="login",
+    )
+    executor = _FakeExecutorManager({STEALTH_MODE: [login, replace(login), replace(login)]})
+    gateway = PageGateway(
+        base_ctx={"network_timeout_s": 25},
+        policy_resolver=_FakePolicyResolver(
+            replace(
+                _policy(primary_mode=STEALTH_MODE, allow_stealth_fallback=False),
+                circuit_breaker_threshold=2,
+                circuit_breaker_cooldown_sec=120,
+            )
+        ),
+        executor_manager=executor,
+    )
+    request = PageRequest(
+        source="x1080x",
+        url=login.url,
+        purpose="list",
+        session_key="x1080x:login-neutral-health",
+    )
+
+    first = await gateway.open(request)
+    second = await gateway.open(request)
+    third = await gateway.open(request)
+
+    assert [first.page_state, second.page_state, third.page_state] == ["login", "login", "login"]
+    assert len(executor.calls) == 3
+    assert all(row["fails"] == 0 for row in gateway.list_health())
+
+
+@pytest.mark.asyncio
+async def test_gateway_login_page_is_neutral_not_success_for_circuit_streak() -> None:
+    base = PageSnapshot(
+        ok=False,
+        url="https://agaghhh.cc/forum.php?mod=forumdisplay&fid=244&page=1",
+        final_url="https://agaghhh.cc/forum.php?mod=forumdisplay&fid=244&page=1",
+        mode=STEALTH_MODE,
+        status=403,
+        html="",
+        text="",
+        title="Just a moment...",
+        metadata={"transport_ok": False},
+        errors=[],
+        page_state=PAGE_STATE_CHALLENGE,
+    )
+    login = replace(
+        base,
+        status=200,
+        final_url="https://agaghhh.cc/member.php?mod=logging&action=login",
+        html="<html><body><form><input type='password'></form></body></html>",
+        text="请先登录",
+        title="登录",
+        metadata={"transport_ok": True},
+        page_state="login",
+    )
+    executor = _FakeExecutorManager({STEALTH_MODE: [base, login, replace(base)]})
+    gateway = PageGateway(
+        base_ctx={"network_timeout_s": 25},
+        policy_resolver=_FakePolicyResolver(
+            replace(
+                _policy(primary_mode=STEALTH_MODE, allow_stealth_fallback=False),
+                circuit_breaker_threshold=2,
+                circuit_breaker_cooldown_sec=120,
+            )
+        ),
+        executor_manager=executor,
+    )
+    request = PageRequest(
+        source="x1080x",
+        url=base.url,
+        purpose="list",
+        session_key="x1080x:login-neutral-not-success",
+    )
+
+    first = await gateway.open(request)
+    second = await gateway.open(request)
+    third = await gateway.open(request)
+    health = gateway.list_health()
+
+    assert [first.page_state, second.page_state, third.page_state] == [PAGE_STATE_CHALLENGE, "login", PAGE_STATE_CHALLENGE]
+    assert health[0]["fails"] == 2
+    assert health[0]["is_open"] is True
+
+
+@pytest.mark.asyncio
 async def test_gateway_short_circuits_on_cf_hard_challenge_without_stealth_fallback() -> None:
     challenge = PageSnapshot(
         ok=False,
@@ -735,6 +866,89 @@ async def test_gateway_schedules_periodic_preheat_without_blocking_request() -> 
     assert executor.preheat_calls[0]["session_key"] == "x1080x:preheat"
     sessions = gateway.list_sessions()
     assert sessions[0]["last_preheat_status"] == "done"
+
+
+@pytest.mark.asyncio
+async def test_gateway_caches_failed_snapshot_when_cache_failure_ttl_positive() -> None:
+    failed = PageSnapshot(
+        ok=False,
+        url="https://agaghhh.cc/forum.php?mod=forumdisplay&fid=244&page=1",
+        final_url="https://agaghhh.cc/member.php?mod=logging&action=login",
+        mode=STEALTH_MODE,
+        status=200,
+        html="<html><body><form><input type='password'></form></body></html>",
+        text="请先登录",
+        title="登录",
+        metadata={"transport_ok": True},
+        errors=[],
+        page_state="login",
+    )
+    policy = replace(
+        _policy(primary_mode=STEALTH_MODE, allow_stealth_fallback=False),
+        cache_failure_ttl_sec=30,
+    )
+    executor = _FakeExecutorManager({STEALTH_MODE: [failed, replace(failed)]})
+    gateway = PageGateway(
+        base_ctx={"network_timeout_s": 25},
+        policy_resolver=_CachePolicyResolver(policy),
+        executor_manager=executor,
+    )
+    request = PageRequest(
+        source="x1080x",
+        url=failed.url,
+        purpose="list",
+        session_key="x1080x:failure-cache",
+    )
+
+    first = await gateway.open(request)
+    second = await gateway.open(request)
+
+    assert first.ok is False
+    assert first.page_state == "login"
+    assert second.ok is False
+    assert second.page_state == "login"
+    assert second.metadata["cache_hit"] is True
+    assert len(executor.calls) == 1
+
+
+@pytest.mark.asyncio
+async def test_gateway_cache_key_separates_force_mode() -> None:
+    url = "https://agaghhh.cc/forum.php?mod=forumdisplay&fid=244&page=1"
+    http_success = PageSnapshot(
+        ok=True,
+        url=url,
+        final_url=url,
+        mode=HTTP_MODE,
+        status=200,
+        html=_x1080x_list_success_html(),
+        text=("thread-ok " * 80),
+        title="Forum",
+        metadata={"transport_ok": True},
+        errors=[],
+        page_state=PAGE_STATE_SUCCESS,
+    )
+    stealth_success = replace(http_success, mode=STEALTH_MODE, metadata={"transport_ok": True})
+    policy = replace(_policy(primary_mode=HTTP_MODE), cache_ttl_sec=30)
+    executor = _FakeExecutorManager({HTTP_MODE: [http_success], STEALTH_MODE: [stealth_success]})
+    gateway = PageGateway(
+        base_ctx={"network_timeout_s": 25},
+        policy_resolver=_CachePolicyResolver(policy),
+        executor_manager=executor,
+    )
+    request = PageRequest(
+        source="x1080x",
+        url=url,
+        purpose="list",
+        session_key="x1080x:force-mode-cache",
+    )
+
+    first = await gateway.open(replace(request, force_mode=HTTP_MODE))
+    second = await gateway.open(replace(request, force_mode=STEALTH_MODE))
+
+    assert first.mode == HTTP_MODE
+    assert second.mode == STEALTH_MODE
+    assert "cache_hit" not in second.metadata
+    assert [call["mode"] for call in executor.calls] == [HTTP_MODE, STEALTH_MODE]
 
 
 @pytest.mark.asyncio
@@ -1147,6 +1361,58 @@ async def test_gateway_does_not_record_synthetic_circuit_open_result_again() -> 
     assert [call["backend"] for call in executor.calls] == ["puppeteer-real-browser"]
     assert before[("agaghhh.cc", STEALTH_MODE, "cloakbrowser")] == 1
     assert after[("agaghhh.cc", STEALTH_MODE, "cloakbrowser")] == 1
+
+
+@pytest.mark.asyncio
+async def test_gateway_does_not_cache_synthetic_circuit_open_snapshot() -> None:
+    success = PageSnapshot(
+        ok=True,
+        url="https://agaghhh.cc/forum.php?mod=viewthread&tid=100",
+        final_url="https://agaghhh.cc/forum.php?mod=viewthread&tid=100",
+        mode=STEALTH_MODE,
+        status=200,
+        html=_x1080x_detail_success_html(),
+        text="OK magnet:?xt=urn:btih:1234567890abcdef1234567890abcdef12345678",
+        title="OK",
+        metadata={"transport_ok": True},
+        errors=[],
+        page_state=PAGE_STATE_SUCCESS,
+    )
+    policy = replace(
+        _policy(primary_mode=STEALTH_MODE, allow_stealth_fallback=False),
+        cache_failure_ttl_sec=60,
+    )
+    executor = _FakeExecutorManager({STEALTH_MODE: [success]})
+    gateway = PageGateway(
+        base_ctx={"network_timeout_s": 25},
+        policy_resolver=_CachePolicyResolver(policy),
+        executor_manager=executor,
+    )
+    request = PageRequest(
+        source="x1080x",
+        url=success.url,
+        purpose="detail",
+        session_key="x1080x:circuit-open-cache",
+    )
+    gateway.health_tracker.record_result(
+        host="agaghhh.cc",
+        mode=STEALTH_MODE,
+        backend_name="cloakbrowser",
+        ok=False,
+        threshold=1,
+        cooldown_sec=60,
+        failure_reason=PAGE_STATE_CHALLENGE,
+    )
+
+    first = await gateway.open(request)
+    gateway.health_tracker._items.clear()
+    second = await gateway.open(request)
+
+    assert first.page_state == PAGE_STATE_CIRCUIT_OPEN
+    assert second.ok is True
+    assert second.page_state == PAGE_STATE_SUCCESS
+    assert "cache_hit" not in second.metadata
+    assert len(executor.calls) == 1
 
 
 @pytest.mark.asyncio

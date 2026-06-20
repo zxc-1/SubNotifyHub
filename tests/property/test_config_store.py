@@ -64,7 +64,7 @@ class TestConfigCompleteness:
 
             config = await store.get_config()
 
-            assert config.clean_mode == "move"
+            assert config.clean_mode == "trash"
             assert config.clean_target_dir == "/待清理"
             assert len(config.adult_dirs) > 0
 
@@ -286,7 +286,10 @@ class TestConfigValidation:
         async def _test():
             store = ConfigStore()
 
-            config = DedupConfig(clean_mode=mode)
+            kwargs = {"clean_mode": mode}
+            if mode == "move":
+                kwargs["clean_target_dir"] = "123"
+            config = DedupConfig(**kwargs)
 
             # 不应抛出异常
             store.validate_config(config)
@@ -330,7 +333,7 @@ class TestHelperMethods:
             # 重置
             default = await store.reset_to_default()
 
-            assert default.clean_mode == "move"
+            assert default.clean_mode == "trash"
 
         asyncio.run(_test())
 

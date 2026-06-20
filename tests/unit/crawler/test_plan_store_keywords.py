@@ -123,6 +123,47 @@ async def test_ensure_default_plan_passes_normalized_default_keywords_into_creat
 
 
 @pytest.mark.asyncio
+async def test_update_plan_does_not_treat_string_false_as_true() -> None:
+    class _Pool:
+        def __init__(self) -> None:
+            self.args = ()
+
+        async def execute(self, _sql: str, *args):
+            self.args = args
+
+    pool = _Pool()
+
+    await store.update_plan(pool, "plan-1", {"enabled": "false", "cron_enabled": "false"})
+
+    assert pool.args == ("plan-1", False, False)
+
+
+@pytest.mark.asyncio
+async def test_ensure_default_plan_does_not_treat_string_false_as_true(monkeypatch: pytest.MonkeyPatch) -> None:
+    class _Pool:
+        async def fetchone_optional(self, *_args, **_kwargs):
+            return None
+
+    captured: dict[str, object] = {}
+
+    async def _create_plan(_pool, **kwargs):
+        captured.update(kwargs)
+        return "plan-1"
+
+    monkeypatch.setattr(store, "create_plan", _create_plan)
+
+    plan_id = await store.ensure_default_plan(
+        _Pool(),
+        name="默认计划",
+        defaults={"enabled": "false", "cron_enabled": "false"},
+    )
+
+    assert plan_id == "plan-1"
+    assert captured["enabled"] is False
+    assert captured["cron_enabled"] is False
+
+
+@pytest.mark.asyncio
 async def test_runtime_keywords_migration_adds_column_when_missing() -> None:
     class _Pool:
         def __init__(self) -> None:

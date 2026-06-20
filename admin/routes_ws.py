@@ -33,18 +33,18 @@ _WS_CLOSE_BAD_MESSAGE = 4400
 
 
 def _websocket_enabled() -> bool:
-    """读取实时推送总开关；读取失败按启用处理（不因配置异常误关功能）。"""
+    """读取实时推送总开关；读取失败按禁用处理，避免配置异常时误开放。"""
     try:
         from settings.runtime import get_settings
 
         return bool(getattr(get_settings(), "WEBSOCKET_ENABLED", True))
     except Exception:
         logger.warn_once(
-            "⚠️ 读取 WEBSOCKET_ENABLED 配置失败，按启用处理。建议：检查 settings 装配；必要时设置 BIZ_DETAIL=1 查看细节。",
+            "⚠️ 读取 WEBSOCKET_ENABLED 配置失败，按禁用处理。建议：检查 settings 装配；必要时设置 BIZ_DETAIL=1 查看细节。",
             key="websocket.endpoint.read_enabled_failed",
             exc_info=True,
         )
-        return True
+        return False
 
 
 @router.websocket("/ws")

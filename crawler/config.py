@@ -443,7 +443,7 @@ def read_env_defaults() -> tuple[dict, CrawlerConfigRawSources]:
                 "enabled": env_int("CRAWLER_WEB_ACCESS_ENABLED", 1) == 1,
                 "timeout_s": max(3.0, env_float("CRAWLER_WEB_ACCESS_TIMEOUT_S", float(env_int("CRAWLER_HTTP_TIMEOUT_S", 25)))),
                 "max_attempts": max(1, env_int("CRAWLER_WEB_ACCESS_MAX_ATTEMPTS", 2)),
-                "session_ttl_s": max(60.0, env_float("CRAWLER_WEB_ACCESS_SESSION_TTL_S", 12 * 3600.0)),
+                "session_ttl_s": max(1.0, env_float("CRAWLER_WEB_ACCESS_SESSION_TTL_S", 12 * 3600.0)),
                 "preheat_enabled": env_int("CRAWLER_WEB_ACCESS_PREHEAT_ENABLED", 0) == 1,
                 "preheat_interval_s": max(30.0, env_float("CRAWLER_WEB_ACCESS_PREHEAT_INTERVAL_S", 900.0)),
                 "circuit_fail_threshold": max(1, env_int("CRAWLER_CIRCUIT_FAIL_THRESHOLD", 4)),
@@ -528,7 +528,7 @@ def normalize_scalar_fields(cfg: dict) -> dict:
             _as_int(web_access_cfg.get("max_attempts"), env_int("CRAWLER_WEB_ACCESS_MAX_ATTEMPTS", 2)),
         ),
         "session_ttl_s": max(
-            60.0,
+            1.0,
             _as_float(
                 web_access_cfg.get("session_ttl_s"),
                 env_float("CRAWLER_WEB_ACCESS_SESSION_TTL_S", 12 * 3600.0),

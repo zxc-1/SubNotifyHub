@@ -47,12 +47,18 @@ async def test_telegra_resolve_extracts_hdhive_urls(monkeypatch: pytest.MonkeyPa
     class Resp:
         status_code = 200
         text = "<a href='https://hdhive.com/tv/abc-123'>x</a>"
+        closed = False
+
+        async def aclose(self) -> None:
+            self.closed = True
+
+    response = Resp()
 
     async def _fake_get_http_client():
         return object()
 
     async def _fake_async_request_with_retry(*args, **kwargs):
-        return Resp()
+        return response
 
     monkeypatch.setattr(m, "get_http_client", _fake_get_http_client)
     monkeypatch.setattr(m, "async_request_with_retry", _fake_async_request_with_retry)
@@ -62,3 +68,4 @@ async def test_telegra_resolve_extracts_hdhive_urls(monkeypatch: pytest.MonkeyPa
     assert offline == []
     assert hdhive == ["https://hdhive.com/tv/abc-123"]
     assert tip is not None
+    assert response.closed is True

@@ -9,7 +9,13 @@ from core.logging import get_biz_logger
 from .models import ForwardSubscribePayload
 from .notify_ctx import reset_notify_ctx, set_notify_ctx
 from .subscription_workflow import build_default_subscription_workflow
-from .subscriptions_core import SUB_CACHE, mh_delete_subscription, mh_update_subscription_seasons, refresh_sub_cache
+from .subscriptions_core import (
+    SUB_CACHE,
+    mh_delete_subscription,
+    mh_update_subscription_seasons,
+    parse_selected_seasons,
+    refresh_sub_cache,
+)
 
 biz = get_biz_logger(__name__)
 
@@ -80,10 +86,13 @@ async def _create_mediahelp_sub_task_impl(
 async def unsubscribe_with_season(tmdb_id: int, season: int) -> Dict[str, Any]:
     await refresh_sub_cache()
     entry = SUB_CACHE.get(tmdb_id)
-    selected = (entry or {}).get("selected_seasons") or []
+    if not entry:
+        return {"ok": False, "detail": "subscription cache entry missing; refresh required before season unsubscribe"}
+    selected = entry.get("selected_seasons") or []
+    is_all_seasons, selected_seasons = parse_selected_seasons(selected)
 
-    if selected:
-        new_seasons = [s for s in selected if int(s) != season]
+    if not is_all_seasons and selected_seasons:
+        new_seasons = [s for s in selected_seasons if s != season]
         if new_seasons:
             ok, detail = await mh_update_subscription_seasons(tmdb_id, [int(s) for s in new_seasons])
             if not ok:

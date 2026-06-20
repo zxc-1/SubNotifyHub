@@ -15,6 +15,7 @@ parentId.
 from __future__ import annotations
 
 import base64
+import inspect
 import re
 from dataclasses import dataclass
 from typing import Any, Optional
@@ -280,11 +281,37 @@ class Cd2Client:
     def __init__(self, cfg: Cd2Config):
         self.cfg = cfg
         self._client: Any = None
+        self._grpc_channel: Any = None
 
     def _connect(self) -> None:
         from integrations import cd2_transport
 
         cd2_transport.connect_client(self)
+
+    async def aclose(self) -> None:
+        channel = getattr(self, "_grpc_channel", None)
+        client = getattr(self, "_client", None)
+        self._grpc_channel = None
+        self._client = None
+
+        await self._close_resource_best_effort(channel)
+        if client is not channel:
+            await self._close_resource_best_effort(client)
+
+    async def _close_resource_best_effort(self, resource: Any) -> None:
+        if resource is None:
+            return
+        for name in ("aclose", "close"):
+            close = getattr(resource, name, None)
+            if not callable(close):
+                continue
+            try:
+                result = close()
+                if inspect.isawaitable(result):
+                    await result
+            except Exception:
+                return
+            return
 
     def _ensure(self) -> None:
         if self._client is None:

@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 from core.data_paths import resolve_file_with_data_fallback
+from core.env_utils import env_float, env_int
 from core.exceptions.policy import build_runtime_policy_details
 from core.logging import get_biz_logger, get_trace_id
 from core.loop_local import loop_local
@@ -270,8 +271,8 @@ async def run_once(
 
     # ---- 0) entry ----
     worker_id = f"run_once:{socket.gethostname()}:{os.getpid()}"
-    max_jobs = int(os.environ.get("CRAWLER_RUN_ONCE_MAX_JOBS", "60"))
-    max_seconds = float(os.environ.get("CRAWLER_RUN_ONCE_MAX_SECONDS", "120"))
+    max_jobs = env_int("CRAWLER_RUN_ONCE_MAX_JOBS", 60, min_value=1)
+    max_seconds = env_float("CRAWLER_RUN_ONCE_MAX_SECONDS", 120.0, min_value=0.1)
     start_ts = asyncio.get_event_loop().time()
 
     deps = runtime_dependencies or {}
@@ -423,8 +424,8 @@ async def run_plan_once(app_state: Any | None = None, *, plan_id: str) -> dict[s
     cfg = load_crawler_config()
 
     worker_id = f"run_once:{socket.gethostname()}:{os.getpid()}"
-    max_jobs = int(os.environ.get("CRAWLER_RUN_ONCE_MAX_JOBS", "60"))
-    max_seconds = float(os.environ.get("CRAWLER_RUN_ONCE_MAX_SECONDS", "120"))
+    max_jobs = env_int("CRAWLER_RUN_ONCE_MAX_JOBS", 60, min_value=1)
+    max_seconds = env_float("CRAWLER_RUN_ONCE_MAX_SECONDS", 120.0, min_value=0.1)
     start_ts = asyncio.get_event_loop().time()
 
     planned = 0

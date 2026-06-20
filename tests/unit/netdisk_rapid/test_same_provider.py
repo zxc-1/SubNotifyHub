@@ -51,3 +51,71 @@ async def test_receive_strategy_returns_stable_error_on_failure():
     assert result.success is False
     assert result.error_code == "SAME_PROVIDER_RECEIVE_FAILED"
     assert "操作过于频繁" in result.error_message
+
+
+async def test_receive_strategy_rejects_non_object_json_with_stable_error():
+    client = FakeHttpClient(["not", "object"])
+    strategy = Pan115ShareReceiveStrategy(cookie="UID=secret", http_client=client)
+
+    result = await strategy.receive(candidate(), target_cid="999")
+
+    assert result.success is False
+    assert result.target_file_id is None
+    assert result.error_code == "SAME_PROVIDER_RECEIVE_INVALID_RESPONSE"
+    assert "response" in result.error_message
+    assert "UID=secret" not in result.error_message
+
+
+async def test_receive_strategy_accepts_string_success_state():
+    client = FakeHttpClient({"state": "true", "errno": "0", "file_id": "target-fid"})
+    strategy = Pan115ShareReceiveStrategy(cookie="UID=secret", http_client=client)
+
+    result = await strategy.receive(candidate(), target_cid="999")
+
+    assert result.success is True
+    assert result.target_file_id == "target-fid"
+    assert result.error_code is None
+
+
+async def test_receive_strategy_reads_nested_success_file_id():
+    client = FakeHttpClient({"state": True, "errno": 0, "data": {"file_id": "nested-fid"}})
+    strategy = Pan115ShareReceiveStrategy(cookie="UID=secret", http_client=client)
+
+    result = await strategy.receive(candidate(), target_cid="999")
+
+    assert result.success is True
+    assert result.target_file_id == "nested-fid"
+    assert result.error_code is None
+
+
+async def test_receive_strategy_uses_target_file_id_when_primary_file_id_is_blank():
+    client = FakeHttpClient({"state": True, "errno": 0, "file_id": "   ", "target_file_id": "target-fid"})
+    strategy = Pan115ShareReceiveStrategy(cookie="UID=secret", http_client=client)
+
+    result = await strategy.receive(candidate(), target_cid="999")
+
+    assert result.success is True
+    assert result.target_file_id == "target-fid"
+    assert result.error_code is None
+
+
+async def test_receive_strategy_ignores_boolean_file_id_and_uses_target_file_id():
+    client = FakeHttpClient({"state": True, "errno": 0, "file_id": True, "target_file_id": "target-fid"})
+    strategy = Pan115ShareReceiveStrategy(cookie="UID=secret", http_client=client)
+
+    result = await strategy.receive(candidate(), target_cid="999")
+
+    assert result.success is True
+    assert result.target_file_id == "target-fid"
+    assert result.error_code is None
+
+
+async def test_receive_strategy_rejects_success_without_target_file_id():
+    client = FakeHttpClient({"state": True, "errno": 0})
+    strategy = Pan115ShareReceiveStrategy(cookie="UID=secret", http_client=client)
+
+    result = await strategy.receive(candidate(), target_cid="999")
+
+    assert result.success is False
+    assert result.target_file_id is None
+    assert result.error_code == "SAME_PROVIDER_RECEIVE_MISSING_TARGET_FILE_ID"

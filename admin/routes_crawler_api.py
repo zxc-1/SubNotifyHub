@@ -57,6 +57,7 @@ from typing import Any
 from fastapi import APIRouter, Body, Depends, Query, Request
 from fastapi.responses import FileResponse
 
+from core.bool_flags import parse_bool_flag
 from crawler.plans.store import _norm_keywords as _store_norm_keywords
 from crawler.plugins.source_metadata import build_sources_meta_from_config, clamp_page_limit_for_sources
 from services.crawler.admin_usecase_factory import build_crawler_admin_usecase
@@ -454,7 +455,8 @@ def _to_task(plan: dict[str, Any], runs: list[dict[str, Any]] | None) -> dict[st
 def _payload_to_plan(body: dict[str, Any], *, include_keywords: bool = True) -> dict[str, Any]:
     from crawler.config import load_crawler_config
 
-    sources = body.get("sources") or []
+    raw_sources = body.get("sources") or []
+    sources = raw_sources if isinstance(raw_sources, list) else []
     sections_map: dict[str, list[str]] = {}
     raw_sections_by_source = body.get("sections_by_source")
     if isinstance(raw_sections_by_source, dict):
@@ -506,6 +508,8 @@ async def list_posters(
     s = (status or "").strip().lower()
     if s == "delivered":
         status_be = "delivered"
+    elif s == "queued":
+        status_be = "queued"
     elif s == "failed":
         status_be = "failed"
     elif s == "new":
@@ -926,7 +930,7 @@ async def settings_update(
     save_path = str(body.get("save_path") or "").strip()
     save_path_115 = str(body.get("save_path_115") or "").strip()
     browser_type = str(body.get("browser_type") or "chromium").strip().lower() or "chromium"
-    notify_enabled = bool(body.get("notify_enabled", True))
+    notify_enabled = parse_bool_flag(body.get("notify_enabled", True), default=True)
 
     if target == "115" and not save_path_115:
         save_path_115 = save_path

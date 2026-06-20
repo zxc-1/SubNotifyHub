@@ -18,6 +18,7 @@ import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
+import services.dedup.stores.pending_queue as pending_queue_module
 from core.db.pool_manager import remove_async_pool
 from services.dedup.models.media import MediaFile
 from services.dedup.models.pending import PendingItem
@@ -498,5 +499,94 @@ class TestPendingQueueStatsAndCleanup:
                 items, total = await queue.list_pending(page=3, page_size=2)
                 assert total == 5
                 assert len(items) == 1
+            finally:
+                await cleanup_queue(queue, db_path)
+
+    async def test_list_pending_orders_by_normalized_utc_not_lexicographic_string(self):
+        """待确认列表应按归一化 UTC created_at 倒序，而不是 ISO 字符串字典序。"""
+        with tempfile.TemporaryDirectory() as tmpdir:
+            db_path = str(Path(tmpdir) / "pending.db")
+            queue = PendingQueue(db_path)
+
+            try:
+                older_local = PendingItem(
+                    item_id="older-local-plus8",
+                    new_file=MediaFile(
+                        file_id="f1",
+                        path="/older.mkv",
+                        name="older.mkv",
+                        size=1000,
+                    ),
+                    existing_files=[],
+                    created_at="2026-01-01T00:30:00+08:00",
+                )
+                newer_utc = PendingItem(
+                    item_id="newer-utc",
+                    new_file=MediaFile(
+                        file_id="f2",
+                        path="/newer.mkv",
+                        name="newer.mkv",
+                        size=1000,
+                    ),
+                    existing_files=[],
+                    created_at="2025-12-31T17:00:00+00:00",
+                )
+                await queue.add(older_local)
+                await queue.add(newer_utc)
+
+                items, total = await queue.list_pending(page=1, page_size=20)
+
+                assert total == 2
+                assert [item.item_id for item in items] == ["newer-utc", "older-local-plus8"]
+            finally:
+                await cleanup_queue(queue, db_path)
+
+    async def test_cleanup_resolved_uses_normalized_utc_cutoff(self, monkeypatch: pytest.MonkeyPatch):
+        """已处理条目清理应按归一化 UTC resolved_at 比较，而不是 ISO 字符串字典序。"""
+        with tempfile.TemporaryDirectory() as tmpdir:
+            db_path = str(Path(tmpdir) / "pending.db")
+            queue = PendingQueue(db_path)
+
+            try:
+                older_local = PendingItem(
+                    item_id="older-local-plus8",
+                    new_file=MediaFile(
+                        file_id="f1",
+                        path="/older.mkv",
+                        name="older.mkv",
+                        size=1000,
+                    ),
+                    existing_files=[],
+                    status="approved",
+                    resolved_at="2026-01-01T00:30:00+08:00",
+                )
+                newer_utc = PendingItem(
+                    item_id="newer-utc",
+                    new_file=MediaFile(
+                        file_id="f2",
+                        path="/newer.mkv",
+                        name="newer.mkv",
+                        size=1000,
+                    ),
+                    existing_files=[],
+                    status="approved",
+                    resolved_at="2025-12-31T17:00:00+00:00",
+                )
+                await queue.add(older_local)
+                await queue.add(newer_utc)
+
+                class FixedDateTime(datetime):
+                    @classmethod
+                    def now(cls, tz=None):
+                        current = datetime(2025, 12, 31, 16, 45, tzinfo=timezone.utc)
+                        return current if tz is not None else current.replace(tzinfo=None)
+
+                monkeypatch.setattr(pending_queue_module, "datetime", FixedDateTime)
+
+                deleted = await queue.cleanup_resolved(days=0)
+
+                assert deleted == 1
+                assert await queue.exists("older-local-plus8") is False
+                assert await queue.exists("newer-utc") is True
             finally:
                 await cleanup_queue(queue, db_path)

@@ -20,9 +20,35 @@ from ._schemas import (
     GetDedupConfigResponse,
     UpdateDedupConfigResponse,
 )
-from .base import _json_object_or_error, _success_response, get_admin_user, log_fetch, logger
+from .base import _error_response, _json_object_or_error, _success_response, get_admin_user, log_fetch, logger
 
 router = APIRouter(tags=["config"])
+
+
+_MISSING = object()
+
+
+def _clean_adult_dirs(value: Any, default: list[str]) -> list[str] | None:
+    if value is None:
+        return default
+    if not isinstance(value, list):
+        return None
+    cleaned: list[str] = []
+    for item in value:
+        if not isinstance(item, str):
+            return None
+        path = item.strip()
+        if not path:
+            return None
+        cleaned.append(path)
+    return cleaned
+
+
+def _weight_value(data: dict[str, Any], field: str, default: int) -> int | None:
+    value = data.get(field, default)
+    if isinstance(value, bool) or not isinstance(value, int):
+        return None
+    return value
 
 
 def _bootstrap_module():
@@ -38,7 +64,10 @@ async def get_integration_status(
     log_fetch(logger, "获取集成状态")
 
     bootstrap = _bootstrap_module()
-    config_provider = bootstrap.get_config_provider()
+    try:
+        config_provider = bootstrap.get_config_provider()
+    except Exception:
+        return JSONResponse(status_code=500, content=_error_response("dedup.config.status_failed", "集成状态读取失败，请检查配置提供器状态"))
 
     # 检查 115 配置状态
     cloud115_status = {
@@ -111,7 +140,10 @@ async def get_config(
     from services.dedup import get_config_store
 
     store = get_config_store()
-    config = await store.get_config()
+    try:
+        config = await store.get_config()
+    except Exception:
+        return JSONResponse(status_code=500, content=_error_response("dedup.config.config_load_failed", "媒体管理配置读取失败，请检查配置存储状态"))
 
     return _success_response(
         {
@@ -157,43 +189,95 @@ async def update_config(
         ScoringConfig,
         get_config_store,
     )
+    from services.dedup.stores.config_store import ConfigValidationError
 
     store = get_config_store()
+    try:
+        old_config = await store.get_config()
+    except Exception:
+        return JSONResponse(status_code=500, content=_error_response("dedup.config.config_load_failed", "媒体管理配置读取失败，请检查配置存储状态"))
 
     # Build scoring config from request
     scoring_data = body.get("scoring_config", {})
+    if not isinstance(scoring_data, dict):
+        return JSONResponse(status_code=400, content=_error_response("dedup.config.invalid_scoring_config", "scoring_config 必须是对象"))
     normal_data = scoring_data.get("normal_weights", {})
     adult_data = scoring_data.get("adult_weights", {})
+    if not isinstance(normal_data, dict) or not isinstance(adult_data, dict):
+        return JSONResponse(status_code=400, content=_error_response("dedup.config.invalid_scoring_config", "评分权重必须是对象"))
+
+    normal_resolution = _weight_value(normal_data, "resolution", old_config.scoring_config.normal_weights.resolution)
+    normal_codec = _weight_value(normal_data, "codec", old_config.scoring_config.normal_weights.codec)
+    normal_source = _weight_value(normal_data, "source", old_config.scoring_config.normal_weights.source)
+    normal_hdr = _weight_value(normal_data, "hdr", old_config.scoring_config.normal_weights.hdr)
+    normal_audio = _weight_value(normal_data, "audio", old_config.scoring_config.normal_weights.audio)
+    normal_release_group = _weight_value(normal_data, "release_group", old_config.scoring_config.normal_weights.release_group)
+    adult_subtitle = _weight_value(adult_data, "subtitle", old_config.scoring_config.adult_weights.subtitle)
+    adult_mosaic = _weight_value(adult_data, "mosaic", old_config.scoring_config.adult_weights.mosaic)
+    adult_resolution = _weight_value(adult_data, "resolution", old_config.scoring_config.adult_weights.resolution)
+    adult_source = _weight_value(adult_data, "source", old_config.scoring_config.adult_weights.source)
+    adult_studio = _weight_value(adult_data, "studio", old_config.scoring_config.adult_weights.studio)
+    adult_special_tags = _weight_value(adult_data, "special_tags", old_config.scoring_config.adult_weights.special_tags)
+    if None in (
+        normal_resolution,
+        normal_codec,
+        normal_source,
+        normal_hdr,
+        normal_audio,
+        normal_release_group,
+        adult_subtitle,
+        adult_mosaic,
+        adult_resolution,
+        adult_source,
+        adult_studio,
+        adult_special_tags,
+    ):
+        return JSONResponse(status_code=400, content=_error_response("dedup.config.invalid_scoring_weights", "评分权重必须是整数"))
 
     normal_weights = NormalScoringWeights(
-        resolution=normal_data.get("resolution", 30),
-        codec=normal_data.get("codec", 20),
-        source=normal_data.get("source", 20),
-        hdr=normal_data.get("hdr", 10),
-        audio=normal_data.get("audio", 10),
-        release_group=normal_data.get("release_group", 10),
+        resolution=normal_resolution,
+        codec=normal_codec,
+        source=normal_source,
+        hdr=normal_hdr,
+        audio=normal_audio,
+        release_group=normal_release_group,
     )
 
     adult_weights = AdultScoringWeights(
-        subtitle=adult_data.get("subtitle", 25),
-        mosaic=adult_data.get("mosaic", 20),
-        resolution=adult_data.get("resolution", 20),
-        source=adult_data.get("source", 15),
-        studio=adult_data.get("studio", 10),
-        special_tags=adult_data.get("special_tags", 10),
+        subtitle=adult_subtitle,
+        mosaic=adult_mosaic,
+        resolution=adult_resolution,
+        source=adult_source,
+        studio=adult_studio,
+        special_tags=adult_special_tags,
     )
 
+    adult_dirs_value = body.get("adult_dirs", _MISSING)
+    adult_dirs = _clean_adult_dirs(None if adult_dirs_value is _MISSING else adult_dirs_value, old_config.adult_dirs)
+    if adult_dirs is None:
+        return JSONResponse(status_code=400, content=_error_response("dedup.config.invalid_adult_dirs", "adult_dirs 必须是非空字符串列表"))
+
+    clean_target_dir = body.get("clean_target_dir", old_config.clean_target_dir)
+    if not isinstance(clean_target_dir, str):
+        return JSONResponse(status_code=400, content=_error_response("dedup.config.invalid_clean_target_dir", "clean_target_dir 必须是字符串"))
+
     config = DedupConfig(
-        adult_dirs=body.get("adult_dirs", ["/AV", "/JAV", "/成人"]),
+        adult_dirs=adult_dirs,
         scoring_config=ScoringConfig(
             normal_weights=normal_weights,
             adult_weights=adult_weights,
         ),
-        clean_mode=body.get("clean_mode", "move"),
-        clean_target_dir=body.get("clean_target_dir", "/待清理"),
+        clean_mode=body.get("clean_mode", old_config.clean_mode),
+        clean_target_dir=clean_target_dir,
+        monitor_config=old_config.monitor_config,
     )
 
-    await store.save_config(config)
+    try:
+        await store.save_config(config)
+    except ConfigValidationError as exc:
+        return JSONResponse(status_code=400, content=_error_response("dedup.config.invalid_config", str(exc)))
+    except Exception:
+        return JSONResponse(status_code=500, content=_error_response("dedup.config.persist_failed", "媒体管理配置保存失败，请检查配置存储状态"))
 
     return _success_response(
         {

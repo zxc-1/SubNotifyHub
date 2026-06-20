@@ -98,7 +98,8 @@ def _build_old_accounts_map(old_raw: str) -> dict[str, dict[str, str]]:
     return old_map
 
 
-def _coerce_incoming_hdhive_items(*, incoming: Any, old_raw: str, user: str) -> list[Any] | str | None:
+def _coerce_incoming_hdhive_items(*, incoming: Any, old_raw: str, user: str) -> list[Any]:
+    del old_raw
     if isinstance(incoming, dict):
         return [incoming]
     if isinstance(incoming, list):
@@ -112,7 +113,7 @@ def _coerce_incoming_hdhive_items(*, incoming: Any, old_raw: str, user: str) -> 
         实际类型=type(incoming).__name__,
         trace_id=get_trace_id(),
     )
-    return str(old_raw or "").strip() or None
+    raise ValueError(f"hdhive.hdhive_accounts invalid payload type: {type(incoming).__name__}")
 
 
 def _resolve_hdhive_password(*, username: str, item: dict[str, Any], old_map: dict[str, dict[str, str]]) -> str:
@@ -181,8 +182,6 @@ def _merge_hdhive_account_items(
 def merge_hdhive_accounts(*, old_raw: str, incoming: Any, user: str = "") -> str | None:
     old_map = _build_old_accounts_map(old_raw)
     incoming_items = _coerce_incoming_hdhive_items(incoming=incoming, old_raw=old_raw, user=user)
-    if not isinstance(incoming_items, list):
-        return incoming_items
     if len(incoming_items) == 0:
         return "[]"
 
@@ -193,7 +192,7 @@ def merge_hdhive_accounts(*, old_raw: str, incoming: Any, user: str = "") -> str
             用户=user or None,
             trace_id=get_trace_id(),
         )
-        return str(old_raw or "").strip()
+        raise ValueError("hdhive.hdhive_accounts invalid: all submitted accounts are missing username or password")
 
     return json.dumps(out, ensure_ascii=False)
 

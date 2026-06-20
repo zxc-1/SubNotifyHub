@@ -57,6 +57,30 @@ def test_ws_handshake_rejects_anonymous() -> None:
 
 
 @pytest.mark.no_state_isolation
+def test_ws_handshake_rejects_stale_session_after_password_reset(tmp_path, monkeypatch) -> None:
+    monkeypatch.setenv("ADMIN_SESSION_SECRET_PATH", str(tmp_path / ".secret"))
+    monkeypatch.setenv("ADMIN_PASSWORD_FILE", str(tmp_path / "admin_password.txt"))
+    monkeypatch.setenv("ADMIN_INITIAL_PASSWORD", "initial-admin-password")
+    from settings.runtime import reload_settings
+
+    reload_settings()
+
+    app = create_app()
+    with TestClient(app) as first, TestClient(app) as second:
+        for client in (first, second):
+            resp = client.post("/admin/login", json={"username": "admin", "password": "initial-admin-password"})
+            assert resp.status_code == 200, resp.text
+
+        reset = first.post("/admin/reset-password")
+        assert reset.status_code == 200, reset.text
+
+        with pytest.raises(WebSocketDisconnect) as exc:
+            with second.websocket_connect("/ws"):
+                pass
+        assert exc.value.code == 4401
+
+
+@pytest.mark.no_state_isolation
 def test_ws_subscribe_and_receive_emitted_event(tmp_path, monkeypatch) -> None:
     monkeypatch.setenv("ADMIN_SESSION_SECRET_PATH", str(tmp_path / ".secret"))
     monkeypatch.setenv("ADMIN_PASSWORD_FILE", str(tmp_path / "admin_password.txt"))
@@ -170,6 +194,31 @@ def test_ws_disabled_closes_with_4404(tmp_path, monkeypatch) -> None:
     with TestClient(app) as client:
         _login(client)
         # WebSocket 连接应该被拒绝（关闭码 4404）
+        with pytest.raises(WebSocketDisconnect) as exc:
+            with client.websocket_connect("/ws"):
+                pass
+        assert exc.value.code == 4404
+
+
+@pytest.mark.no_state_isolation
+def test_ws_settings_read_failure_closes_with_4404(tmp_path, monkeypatch) -> None:
+    """配置读取异常时 WebSocket 应 fail-closed，避免管理端实时面误开放。"""
+    monkeypatch.setenv("ADMIN_SESSION_SECRET_PATH", str(tmp_path / ".secret"))
+    monkeypatch.setenv("ADMIN_PASSWORD_FILE", str(tmp_path / "admin_password.txt"))
+    from settings import runtime as settings_runtime
+    from settings.runtime import reload_settings
+
+    reload_settings()
+
+    app = create_app()
+    with TestClient(app) as client:
+        _login(client)
+
+        def _raise_settings_error():
+            raise RuntimeError("settings unavailable")
+
+        monkeypatch.setattr(settings_runtime, "get_settings", _raise_settings_error)
+
         with pytest.raises(WebSocketDisconnect) as exc:
             with client.websocket_connect("/ws"):
                 pass

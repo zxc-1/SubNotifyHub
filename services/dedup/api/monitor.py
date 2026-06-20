@@ -21,7 +21,8 @@ from typing import Any, Dict
 from fastapi import APIRouter, Depends, Query, Request
 from fastapi.responses import JSONResponse
 
-from services.dedup.services.errors import ConfigPersistenceError
+from core.bool_flags import parse_bool_flag
+from services.dedup.services.errors import ConfigPersistenceError, MonitorLogLoadError, MonitorPersistenceError
 
 from ._schemas import (
     GetMonitorConfigResponse,
@@ -35,6 +36,23 @@ from ._schemas import (
 from .base import _error_response, _json_object_or_error, _success_response, get_admin_user, log_fetch, logger
 
 router = APIRouter(tags=["monitor"])
+
+_VALID_MONITOR_STRATEGIES = {"notify", "merge", "keep_best", "pending"}
+_VALID_BOOL_STRINGS = {"1", "true", "yes", "on", "0", "false", "no", "off"}
+
+
+def _monitor_persist_failed_response() -> JSONResponse:
+    return JSONResponse(
+        status_code=500,
+        content=_error_response("dedup.monitor.persist_failed", "入库监控操作未保存，请检查监控日志存储权限或磁盘状态"),
+    )
+
+
+def _monitor_logs_load_failed_response() -> JSONResponse:
+    return JSONResponse(
+        status_code=500,
+        content=_error_response("dedup.monitor.logs_load_failed", "入库监控日志读取失败，请检查监控日志存储权限或文件内容"),
+    )
 
 
 @router.get("/monitor/config", response_class=JSONResponse, response_model=GetMonitorConfigResponse)
@@ -72,10 +90,25 @@ async def update_monitor_config(
     from services.dedup import MonitorConfig, get_ingest_monitor
 
     monitor = get_ingest_monitor()
+    strategy = body.get("strategy", "notify")
+    if strategy not in _VALID_MONITOR_STRATEGIES:
+        return JSONResponse(status_code=400, content=_error_response("dedup.monitor.invalid_strategy", "入库监控策略无效"))
+
+    score_threshold = body.get("score_threshold", 0.8)
+    if isinstance(score_threshold, bool) or not isinstance(score_threshold, (int, float)) or not 0 <= float(score_threshold) <= 1:
+        return JSONResponse(
+            status_code=400,
+            content=_error_response("dedup.monitor.invalid_score_threshold", "入库监控评分阈值必须是 0 到 1 之间的数字"),
+        )
+
+    raw_enabled = body.get("enabled", False)
+    if isinstance(raw_enabled, str) and raw_enabled.strip().lower() not in _VALID_BOOL_STRINGS:
+        return JSONResponse(status_code=400, content=_error_response("dedup.monitor.invalid_enabled", "入库监控启用状态必须是布尔值"))
+
     config = MonitorConfig(
-        enabled=body.get("enabled", False),
-        strategy=body.get("strategy", "notify"),
-        score_threshold=body.get("score_threshold", 0.8),
+        enabled=parse_bool_flag(raw_enabled, default=False),
+        strategy=strategy,
+        score_threshold=float(score_threshold),
     )
 
     try:
@@ -108,7 +141,10 @@ async def get_monitor_logs(
     from services.dedup import get_ingest_monitor
 
     monitor = get_ingest_monitor()
-    logs = await monitor.get_logs(limit=limit)
+    try:
+        logs = await monitor.get_logs(limit=limit, fail_fast=True)
+    except MonitorLogLoadError:
+        return _monitor_logs_load_failed_response()
 
     logs_data = []
     for log in logs:
@@ -150,7 +186,10 @@ async def get_pending_monitor_logs(
     from services.dedup import get_ingest_monitor
 
     monitor = get_ingest_monitor()
-    logs = await monitor.get_pending_logs(limit)
+    try:
+        logs = await monitor.get_pending_logs(limit, fail_fast=True)
+    except MonitorLogLoadError:
+        return _monitor_logs_load_failed_response()
 
     return _success_response(
         {
@@ -188,7 +227,10 @@ async def get_monitor_log_detail(
     from services.dedup import get_ingest_monitor
 
     monitor = get_ingest_monitor()
-    log = await monitor.get_log_by_id(log_id)
+    try:
+        log = await monitor.get_log_by_id(log_id, fail_fast=True)
+    except MonitorLogLoadError:
+        return _monitor_logs_load_failed_response()
 
     if log is None:
         return JSONResponse(status_code=404, content=_error_response("dedup.monitor.log_not_found", f"日志记录 {log_id} 不存在"))
@@ -224,7 +266,12 @@ async def merge_monitor_log_versions(
     from services.dedup import get_ingest_monitor
 
     monitor = get_ingest_monitor()
-    result = await monitor.merge_versions(log_id)
+    try:
+        result = await monitor.merge_versions(log_id)
+    except MonitorLogLoadError:
+        return _monitor_logs_load_failed_response()
+    except MonitorPersistenceError:
+        return _monitor_persist_failed_response()
 
     if not result.success:
         return JSONResponse(status_code=404, content=_error_response("dedup.monitor.merge_failed", result.message))
@@ -256,7 +303,12 @@ async def keep_new_version(
     from services.dedup import get_ingest_monitor
 
     monitor = get_ingest_monitor()
-    result = await monitor.keep_new(log_id)
+    try:
+        result = await monitor.keep_new(log_id)
+    except MonitorLogLoadError:
+        return _monitor_logs_load_failed_response()
+    except MonitorPersistenceError:
+        return _monitor_persist_failed_response()
 
     if not result.success:
         return JSONResponse(status_code=404, content=_error_response("dedup.monitor.keep_new_failed", result.message))
@@ -288,7 +340,12 @@ async def keep_old_version(
     from services.dedup import get_ingest_monitor
 
     monitor = get_ingest_monitor()
-    result = await monitor.keep_old(log_id)
+    try:
+        result = await monitor.keep_old(log_id)
+    except MonitorLogLoadError:
+        return _monitor_logs_load_failed_response()
+    except MonitorPersistenceError:
+        return _monitor_persist_failed_response()
 
     if not result.success:
         return JSONResponse(status_code=404, content=_error_response("dedup.monitor.keep_old_failed", result.message))
@@ -320,7 +377,12 @@ async def ignore_monitor_log(
     from services.dedup import get_ingest_monitor
 
     monitor = get_ingest_monitor()
-    result = await monitor.ignore_log(log_id)
+    try:
+        result = await monitor.ignore_log(log_id)
+    except MonitorLogLoadError:
+        return _monitor_logs_load_failed_response()
+    except MonitorPersistenceError:
+        return _monitor_persist_failed_response()
 
     if not result.success:
         return JSONResponse(status_code=404, content=_error_response("dedup.monitor.ignore_failed", result.message))
@@ -351,7 +413,7 @@ async def batch_process_monitor_logs(
     log_ids = body.get("log_ids", [])
     action = body.get("action", "ignore")
 
-    if not log_ids:
+    if not isinstance(log_ids, list) or not log_ids or any(not isinstance(log_id, str) or not log_id.strip() for log_id in log_ids):
         return JSONResponse(status_code=400, content=_error_response("dedup.monitor.invalid_request", "log_ids 不能为空"))
 
     if action not in ("merge", "keep_new", "keep_old", "ignore"):
@@ -360,7 +422,12 @@ async def batch_process_monitor_logs(
     from services.dedup import get_ingest_monitor
 
     monitor = get_ingest_monitor()
-    result = await monitor.batch_process_logs(log_ids, action)
+    try:
+        result = await monitor.batch_process_logs(log_ids, action)
+    except MonitorLogLoadError:
+        return _monitor_logs_load_failed_response()
+    except MonitorPersistenceError:
+        return _monitor_persist_failed_response()
 
     return _success_response(
         {

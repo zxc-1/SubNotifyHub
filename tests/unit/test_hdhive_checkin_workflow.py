@@ -154,6 +154,56 @@ async def test_hdhive_lock_skips_random_execution_when_existing_lock_present() -
 
 
 @pytest.mark.asyncio
+async def test_hdhive_lock_continues_when_existing_lock_read_fails() -> None:
+    planner_module = _load_module(
+        "core.services.hdhive_checkin_planner",
+        hint="缺少 core.services.hdhive_checkin_planner，Task 15 planner owner 尚未拆出",
+    )
+    lock_module = _load_module(
+        "core.services.hdhive_checkin_lock",
+        hint="缺少 core.services.hdhive_checkin_lock，Task 15 lock owner 尚未拆出",
+    )
+
+    marked: list[datetime] = []
+    warnings: list[tuple[str, dict[str, object]]] = []
+
+    class _Logger:
+        def info(self, message: str, **kwargs) -> None:
+            raise AssertionError(f"不应走 info 分支: {message} {kwargs}")
+
+        def warn(self, message: str, **kwargs) -> None:
+            warnings.append((message, kwargs))
+
+    async def _try_write_lock(_lock_key: str, _payload: dict[str, object]) -> bool:
+        return False
+
+    async def _cache_get(_lock_key: str) -> dict[str, object]:
+        raise RuntimeError("kv read failed")
+
+    async def _on_random_skip(run_ts: datetime) -> None:
+        marked.append(run_ts)
+
+    owner = lock_module.HDHiveCheckinLock(
+        try_write_lock=_try_write_lock,
+        cache_get=_cache_get,
+        on_random_skip=_on_random_skip,
+        logger=_Logger(),
+    )
+
+    decision = await owner.acquire(
+        plan=planner_module.HDHiveCheckinPlan(
+            mode="random",
+            should_continue_loop=True,
+            should_execute=True,
+        )
+    )
+
+    assert decision.should_execute is True
+    assert marked == []
+    assert warnings and "无法读取现有锁" in warnings[0][0]
+
+
+@pytest.mark.asyncio
 async def test_hdhive_executor_skips_notify_for_clean_run_when_notify_always_disabled() -> None:
     planner_module = _load_module(
         "core.services.hdhive_checkin_planner",

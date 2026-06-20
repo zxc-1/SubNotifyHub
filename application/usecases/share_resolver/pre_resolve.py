@@ -310,6 +310,7 @@ async def _resolve_from_title_cache(
     strong_tv: bool,
     tmdb_matcher: Any,
     decision_trace: Optional[List[str]],
+    force_mt: Optional[str] = None,
 ) -> Tuple[Optional[Dict[str, Any]], Optional[int], Optional[str]]:
     """Resolve from title-fingerprint cache.
 
@@ -324,12 +325,16 @@ async def _resolve_from_title_cache(
     if not q_title:
         return None, None, None
 
-    prefer_mt0 = _title_cache_prefer_media_type(used_season, strong_tv)
+    forced_mt = str(force_mt or "").strip().lower()
+    if forced_mt not in {"movie", "tv"}:
+        forced_mt = ""
+    prefer_mt0 = forced_mt or _title_cache_prefer_media_type(used_season, strong_tv)
     fps = _title_cache_fingerprints(q_title, q_year, used_season, prefer_mt0, tmdb_matcher)
     cached_fp_map, cached_fp, cached_fp_tid = await _find_title_cache_mapping(
         fps,
         prefer_mt=prefer_mt0,
         strong_tv=strong_tv,
+        force_mt=forced_mt or None,
         decision_trace=decision_trace,
     )
 
@@ -582,6 +587,7 @@ async def pre_resolve_from_names_and_caches(
     hint_name: str,
     share_title: str,
     dir_path: List[str],
+    force_mt: Optional[str] = None,
     cached_weak: Optional[Dict[str, Any]] = None,
     decision_trace: Optional[List[str]] = None,
 ) -> Dict[str, Any]:
@@ -610,7 +616,10 @@ async def pre_resolve_from_names_and_caches(
     q_year0: Optional[int] = int(q_year) if isinstance(q_year, int) else None
 
     # Determine media type preference
-    prefer_mt = determine_media_type_preference(season_hint_eff, tvish, vc_reliable, video_count, hints2, m)
+    forced_mt = str(force_mt or "").strip().lower()
+    if forced_mt not in {"movie", "tv"}:
+        forced_mt = ""
+    prefer_mt = forced_mt or determine_media_type_preference(season_hint_eff, tvish, vc_reliable, video_count, hints2, m)
 
     used_season: Optional[int] = int(season_hint_eff) if season_hint_eff is not None else None
 
@@ -664,7 +673,9 @@ async def pre_resolve_from_names_and_caches(
         video_count=video_count,
     )
 
-    result, cached_fp_tid, cached_fp = await _resolve_from_title_cache(q_title, q_year0, used_season, prefer_mt, strong_tv, m, decision_trace)
+    result, cached_fp_tid, cached_fp = await _resolve_from_title_cache(
+        q_title, q_year0, used_season, prefer_mt, strong_tv, m, decision_trace, force_mt=forced_mt or None
+    )
     if result:
         return result
 

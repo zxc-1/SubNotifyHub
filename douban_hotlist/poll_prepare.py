@@ -7,7 +7,7 @@ from core.logging import get_biz_logger_adapter
 from .flow_types import HotlistPollContext, HotlistSubscriberConfig
 from .rules_eval import read_auto_rules, read_flags, read_page_size, read_top_n
 from .store import get_snapshot, list_subscribers, patch_subscription_filters, seen_any
-from .utils import normalize_mode
+from .utils import canonical_list_url, normalize_mode
 
 logger = get_biz_logger_adapter(__name__)
 
@@ -72,7 +72,11 @@ def build_poll_context(*, list_key: str, list_url: str, task_registry: Any = Non
     raw_subscribers = list_subscribers(list_key)
     if not raw_subscribers:
         return None
-    resolved_url = str(list_url or "").strip() or str(raw_subscribers[0].get("list_url") or "").strip()
+    resolved_url = str(list_url or "").strip()
+    if not resolved_url:
+        resolved_url = next((str(sub.get("list_url") or "").strip() for sub in raw_subscribers if str(sub.get("list_url") or "").strip()), "")
+    if not resolved_url:
+        resolved_url = canonical_list_url(list_key)
     if not resolved_url:
         return None
     subscribers: List[HotlistSubscriberConfig] = []

@@ -14,11 +14,25 @@ from settings.runtime import get_settings
 
 biz = get_biz_logger(__name__)
 
+ADMIN_SESSION_VERSION_RECORD_KEY = "session_version"
+ADMIN_SESSION_VERSION_SESSION_KEY = "admin_session_version"
+
 
 def generate_random_password(length: int = 8) -> str:
     """Generate an admin password (avoid confusing glyphs like O/0, l/1)."""
     alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789"
     return "".join(secrets.choice(alphabet) for _ in range(length))
+
+
+def generate_admin_session_version() -> str:
+    """Generate an opaque admin-session generation token."""
+    return secrets.token_urlsafe(24)
+
+
+def admin_session_version_from_record(record: Optional[dict]) -> str:
+    if not isinstance(record, dict):
+        return ""
+    return str(record.get(ADMIN_SESSION_VERSION_RECORD_KEY) or "").strip()
 
 
 def _get_legacy_salt() -> str:
@@ -107,7 +121,7 @@ def verify_password(plain: str, hashed: str) -> bool:
 def load_admin_record(settings=None) -> Optional[dict]:
     """Load admin record from ADMIN_PASSWORD_FILE.
 
-    Returns dict: {username, password_hash, must_change_password?}
+    Returns dict: {username, password_hash, must_change_password?, session_version?}
     """
     if settings is None:
         settings = get_settings()
@@ -120,19 +134,21 @@ def load_admin_record(settings=None) -> Optional[dict]:
         biz.detail("加载管理员凭证文件", stage="admin_auth", 路径=str(path))
         with open(path, "r", encoding="utf-8") as f:
             data = json.load(f)
-        username = data.get("username")
-        password_hash = data.get("password_hash")
-        if not username or not password_hash:
-            return None
-        if "must_change_password" not in data:
-            data["must_change_password"] = False
-        return data
-    except Exception as e:
+    except (OSError, json.JSONDecodeError, UnicodeDecodeError) as e:
         biz.warn_once(
             f"管理员凭证文件加载失败：路径={path}。建议：请检查文件是否存在、JSON 格式是否正确以及进程是否有读取权限；必要时重新生成凭证文件。",
             exc=e,
         )
-        return None
+        raise ConfigurationError(f"admin credentials file invalid: {path}") from e
+    if not isinstance(data, dict):
+        raise ConfigurationError(f"admin credentials file invalid: {path}")
+    username = data.get("username")
+    password_hash = data.get("password_hash")
+    if not username or not password_hash:
+        raise ConfigurationError(f"admin credentials file missing required fields: {path}")
+    if "must_change_password" not in data:
+        data["must_change_password"] = False
+    return data
 
 
 def load_admin_credentials(settings=None) -> Optional[Tuple[str, str]]:
@@ -151,7 +167,7 @@ def save_admin_credentials(  # noqa: C901  # modularity: ignore
     password_hash: str,
     settings=None,
     must_change_password: Optional[bool] = None,
-) -> None:
+) -> str:
     """Write admin credentials to ADMIN_PASSWORD_FILE."""
     if settings is None:
         settings = get_settings()
@@ -159,7 +175,8 @@ def save_admin_credentials(  # noqa: C901  # modularity: ignore
     if not path:
         raise ConfigurationError("ADMIN_PASSWORD_FILE 未配置")
 
-    os.makedirs(os.path.dirname(path), exist_ok=True)
+    dirn = os.path.dirname(path) or "."
+    os.makedirs(dirn, exist_ok=True)
 
     existing = None
     if os.path.exists(path):
@@ -180,15 +197,17 @@ def save_admin_credentials(  # noqa: C901  # modularity: ignore
         else:
             must_change_password = False
 
+    session_version = generate_admin_session_version()
+
     data = {
         "username": username,
         "password_hash": password_hash,
         "must_change_password": bool(must_change_password),
+        ADMIN_SESSION_VERSION_RECORD_KEY: session_version,
     }
 
     # Atomic write: avoids file corruption under concurrent writers (e.g., multi-worker startup).
     biz.ok(f"保存管理员凭证文件：{path}（密码已隐藏）")
-    dirn = os.path.dirname(path) or "."
     tmp_fd = None
     tmp_path = None
     try:
@@ -230,3 +249,4 @@ def save_admin_credentials(  # noqa: C901  # modularity: ignore
                     f"⚠️ 非关键异常已忽略：临时文件删除失败（已忽略）：路径={tmp_path}，原因={type(e).__name__}。"
                     "建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。"
                 )
+    return session_version

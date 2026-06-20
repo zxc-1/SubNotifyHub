@@ -16,7 +16,7 @@ class DedupConfig:
 
     adult_dirs: List[str] = field(default_factory=lambda: ["/AV", "/JAV", "/成人"])
     scoring_config: ScoringConfig = field(default_factory=ScoringConfig)
-    clean_mode: Literal["move", "trash", "delete"] = "move"
+    clean_mode: Literal["move", "trash", "delete"] = "trash"
     clean_target_dir: str = "/待清理"
     monitor_config: MonitorConfig = field(default_factory=MonitorConfig)
 
@@ -37,7 +37,7 @@ class DedupConfig:
         return cls(
             adult_dirs=data.get("adult_dirs", ["/AV", "/JAV", "/成人"]),
             scoring_config=ScoringConfig.from_dict(data.get("scoring_config", {})),
-            clean_mode=data.get("clean_mode", "move"),
+            clean_mode=data.get("clean_mode", "trash"),
             clean_target_dir=data.get("clean_target_dir", "/待清理"),
             monitor_config=MonitorConfig.from_dict(data.get("monitor_config", {})),
         )

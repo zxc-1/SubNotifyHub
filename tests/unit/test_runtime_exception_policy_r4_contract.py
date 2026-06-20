@@ -92,6 +92,42 @@ async def test_stop_task_failed_task_logs_best_effort_policy_fields() -> None:
 
 
 @pytest.mark.asyncio
+async def test_stop_task_treats_cancelled_task_as_stopped_without_bubbling_cancellederror() -> None:
+    recorder = _LogRecorder()
+
+    async def _sleep_forever() -> None:
+        await asyncio.sleep(60)
+
+    task = asyncio.create_task(_sleep_forever())
+
+    await runtime_usecases.stop_task(task, timeout=0.01, log=recorder)
+
+    assert task.done()
+    assert task.cancelled()
+    assert recorder.events == []
+
+
+@pytest.mark.asyncio
+async def test_stop_task_propagates_outer_cancellation() -> None:
+    recorder = _LogRecorder()
+
+    async def _sleep_forever() -> None:
+        await asyncio.sleep(60)
+
+    task = asyncio.create_task(_sleep_forever())
+    stopper = asyncio.create_task(runtime_usecases.stop_task(task, timeout=5.0, log=recorder))
+    await asyncio.sleep(0)
+
+    stopper.cancel()
+
+    with pytest.raises(asyncio.CancelledError):
+        await stopper
+
+    assert recorder.events == []
+    await asyncio.gather(task, return_exceptions=True)
+
+
+@pytest.mark.asyncio
 async def test_apply_tg_polling_unexpected_failure_degrades_with_policy_fields(monkeypatch: pytest.MonkeyPatch) -> None:
     recorder = _LogRecorder()
     monkeypatch.setattr(runtime_usecases, "get_settings", lambda: (_ for _ in ()).throw(RuntimeError("settings unavailable")))

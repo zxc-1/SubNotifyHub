@@ -8,7 +8,16 @@ from typing import Iterable
 from urllib.parse import urlparse
 
 from .cache import SnapshotCache
-from .constants import HTTP_MODE, PAGE_STATE_CF_HARD_CHALLENGE, PAGE_STATE_CIRCUIT_OPEN, PAGE_STATE_SUCCESS, STEALTH_MODE
+from .constants import (
+    HTTP_MODE,
+    PAGE_STATE_CF_HARD_CHALLENGE,
+    PAGE_STATE_CIRCUIT_OPEN,
+    PAGE_STATE_CONSENT,
+    PAGE_STATE_DISABLED,
+    PAGE_STATE_LOGIN,
+    PAGE_STATE_SUCCESS,
+    STEALTH_MODE,
+)
 from .detectors import Detector
 from .executors.manager import ExecutorManager
 from .health import ModeHealthTracker
@@ -71,6 +80,27 @@ class PageGateway:
             metadata=metadata,
             errors=["circuit_open"],
             page_state=PAGE_STATE_CIRCUIT_OPEN,
+        )
+
+    def _disabled_snapshot(self, *, request: PageRequest, policy: AccessPolicy, requested_mode: str) -> PageSnapshot:
+        return PageSnapshot(
+            ok=False,
+            url=request.url,
+            final_url=request.url,
+            mode=request.force_mode or policy.primary_mode,
+            status=None,
+            html=None,
+            text=None,
+            title=None,
+            metadata={
+                "transport_ok": False,
+                "policy_name": policy.name,
+                "requested_mode": requested_mode,
+                "web_access_enabled": False,
+                "timing_total_ms": 0.0,
+            },
+            errors=["web_access_disabled"],
+            page_state=PAGE_STATE_DISABLED,
         )
 
     def _inherit_latest_session_diagnostics(self, metadata: dict[str, object], *, session_key: str | None) -> None:
@@ -153,13 +183,13 @@ class PageGateway:
                 mode=mode,
                 backend_name=backend_name,
             )
-            session_ctx = self.session_manager.get(
+            session_ctx = await self.session_manager.get_async(
                 session_key=session_key,
                 mode=mode,
                 backend_name=backend_name,
                 metadata=session_metadata,
                 state=session_state,
-                ttl_minutes=max(0, int(float(controls["session_ttl_s"]) / 60.0)),
+                ttl_seconds=float(controls["session_ttl_s"]),
             )
             if session_key and session_ctx.last_transition == "rotated":
                 await self.session_manager.wait_for_release(session_key, mode, backend_name=backend_name)
@@ -199,7 +229,7 @@ class PageGateway:
                     snapshot.metadata.setdefault("error_code", error_code)
             return snapshot, session_ctx, attempt_request
 
-    def _handle_session_result(self, *, snapshot: PageSnapshot, session_ctx: SessionContext | None) -> None:
+    async def _handle_session_result(self, *, snapshot: PageSnapshot, session_ctx: SessionContext | None) -> None:
         if session_ctx is None:
             return
         challenge_kind = str(snapshot.metadata.get("challenge_kind") or "").strip() or None
@@ -217,7 +247,7 @@ class PageGateway:
             session_ctx.state.update(solver_metadata)
         if snapshot.ok:
             session_ctx.mark_success()
-            self.session_manager.record_page_success(session_ctx)
+            await self.session_manager.record_page_success_async(session_ctx)
             return
         if session_ctx.mode != HTTP_MODE and session_ctx.session_key and snapshot.page_state in {"login", "challenge", "cf_hard_challenge"}:
             if not self._should_preserve_session(snapshot):
@@ -271,15 +301,16 @@ class PageGateway:
         policy: AccessPolicy,
     ) -> None:
         if snapshot.page_state != PAGE_STATE_CIRCUIT_OPEN:
-            self.health_tracker.record_result(
-                host=host,
-                mode=mode,
-                backend_name=backend_name,
-                ok=snapshot.ok,
-                threshold=policy.circuit_breaker_threshold,
-                cooldown_sec=policy.circuit_breaker_cooldown_sec,
-                failure_reason=snapshot.page_state,
-            )
+            if snapshot.ok or snapshot.page_state not in {PAGE_STATE_LOGIN, PAGE_STATE_CONSENT}:
+                self.health_tracker.record_result(
+                    host=host,
+                    mode=mode,
+                    backend_name=backend_name,
+                    ok=snapshot.ok,
+                    threshold=policy.circuit_breaker_threshold,
+                    cooldown_sec=policy.circuit_breaker_cooldown_sec,
+                    failure_reason=snapshot.page_state,
+                )
         log_event(
             "web_access.attempt",
             url=request.url,
@@ -341,6 +372,17 @@ class PageGateway:
         controls = resolve_web_access_controls(self.base_ctx)
         host = (urlparse(normalized_request.url).hostname or "").lower()
         cache_scope = policy.cache_scope
+        requested_mode = normalized_request.force_mode or "auto"
+
+        if not bool(controls["enabled"]):
+            snapshot = self._disabled_snapshot(request=normalized_request, policy=policy, requested_mode=requested_mode)
+            self.metrics.record(
+                source=normalized_request.source,
+                host=host,
+                policy_name=policy.name,
+                snapshot=snapshot,
+            )
+            return snapshot
 
         if normalized_request.allow_cache:
             cached = self.cache.get(normalized_request, scope=cache_scope)
@@ -353,7 +395,6 @@ class PageGateway:
                     cache_scope=cache_scope,
                 )
 
-        requested_mode = normalized_request.force_mode or "auto"
         snapshots: list[PageSnapshot] = []
         last_session_ctx: SessionContext | None = None
         max_attempts = max(1, int(controls["max_attempts"]))
@@ -390,7 +431,7 @@ class PageGateway:
                     if not preserve_executor_page_state:
                         snapshot.page_state = self.detector.classify(snapshot, attempt_request)
                     snapshot.ok = snapshot.page_state == PAGE_STATE_SUCCESS
-                    self._handle_session_result(snapshot=snapshot, session_ctx=session_ctx)
+                    await self._handle_session_result(snapshot=snapshot, session_ctx=session_ctx)
 
                 elapsed_ms = round((time.perf_counter() - started_at) * 1000, 3)
                 self._annotate_snapshot(
@@ -423,8 +464,8 @@ class PageGateway:
                 is_final_attempt = attempt_index >= len(mode_chain)
                 if next_mode is None or next_mode == mode or is_final_attempt:
                     self._finalize_snapshot_chain(snapshot=snapshot, snapshots=snapshots)
+                    self._cache_if_needed(normalized_request, policy, snapshot)
                     if snapshot.ok:
-                        self._cache_if_needed(normalized_request, policy, snapshot)
                         if last_session_ctx is not None and mode == STEALTH_MODE:
                             self._schedule_session_preheat(
                                 session_ctx=last_session_ctx,
@@ -445,6 +486,7 @@ class PageGateway:
 
         final_snapshot = snapshots[-1]
         self._finalize_snapshot_chain(snapshot=final_snapshot, snapshots=snapshots)
+        self._cache_if_needed(normalized_request, policy, final_snapshot)
         self._record_metrics(
             request=normalized_request,
             host=host,
@@ -557,6 +599,8 @@ class PageGateway:
 
     def _cache_if_needed(self, request: PageRequest, policy: AccessPolicy, snapshot: PageSnapshot) -> None:
         if not request.allow_cache:
+            return
+        if snapshot.page_state in {PAGE_STATE_CIRCUIT_OPEN, PAGE_STATE_DISABLED}:
             return
         ttl_sec = self.policy_resolver.resolve_cache_ttl(policy, snapshot_state=snapshot.page_state)
         if ttl_sec <= 0:

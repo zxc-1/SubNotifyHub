@@ -78,6 +78,9 @@ class BatchCleanResult:
     released_size: int
     failed_files: List[Dict[str, Any]]
     dry_run: bool
+    skipped_count: int = 0
+    file_details: List[Any] = field(default_factory=list)
+    affected_groups: List[str] = field(default_factory=list)
 
 
 class BatchOpsService:
@@ -311,11 +314,13 @@ class BatchOpsService:
     async def batch_clean(
         self,
         request: BatchCleanRequest,
+        file_cache: Optional[Dict[str, MediaFile]] = None,
     ) -> BatchCleanResult:
         """批量清理文件
 
         Args:
             request: 批量清理请求
+            file_cache: 调用方已知的文件元数据缓存
 
         Returns:
             BatchCleanResult: 清理结果
@@ -324,20 +329,23 @@ class BatchOpsService:
             file_ids=request.file_ids,
             action=request.action,
             target_dir=request.target_dir,
-            task_id=request.task_id,
+            task_id=getattr(request, "task_id", None),
         )
 
         if request.dry_run:
-            result = await self.cleaner.preview_clean(clean_request)
+            result = await self.cleaner.preview_clean(clean_request, file_cache=file_cache)
         else:
-            result = await self.cleaner.clean_files(clean_request)
+            result = await self.cleaner.clean_files(clean_request, file_cache=file_cache)
 
         return BatchCleanResult(
             success_count=result.success_count,
             failed_count=result.failed_count,
+            skipped_count=getattr(result, "skipped_count", 0),
             released_size=result.released_size,
             failed_files=result.failed_files,
             dry_run=request.dry_run,
+            file_details=list(getattr(result, "file_details", [])),
+            affected_groups=list(getattr(result, "affected_groups", [])),
         )
 
     async def clean_all_non_recommended(
@@ -364,12 +372,14 @@ class BatchOpsService:
             return BatchCleanResult(
                 success_count=0,
                 failed_count=0,
+                skipped_count=0,
                 released_size=0,
                 failed_files=[],
                 dry_run=dry_run,
             )
 
         file_ids = [f.file_id for f in selection.selected_files]
+        file_cache = {f.file_id: f for f in selection.selected_files}
         request = BatchCleanRequest(
             file_ids=file_ids,
             action=action,
@@ -377,7 +387,7 @@ class BatchOpsService:
             dry_run=dry_run,
         )
 
-        return await self.batch_clean(request)
+        return await self.batch_clean(request, file_cache=file_cache)
 
 
 # 单例

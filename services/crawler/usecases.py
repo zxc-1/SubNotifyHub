@@ -108,6 +108,7 @@ class CrawlerAdminUsecase:
             context=context,
             default_config_from_env=runtime_boundary.default_config_from_env,
             resp_ok=_resp_ok,
+            resp_err=_resp_err,
         )
         return CrawlerConfigHandlerDeps(context=context, service=service)
 

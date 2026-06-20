@@ -80,6 +80,29 @@ async def test_open_upload_strategy_refreshes_once_on_401_and_never_puts_token_i
     assert "access-1" not in repr(http.posts[0][1])
 
 
+async def test_normal_upload_complete_without_target_file_id_is_not_success() -> None:
+    http = FakeHttpClient([{"ok": True}])
+    strategy = Pan115NormalUploadStrategy(cookie="UID=secret", http_client=http)
+
+    result = await strategy.complete_upload(UploadSession("up-1", None))
+
+    assert result.success is False
+    assert result.target_file_id is None
+    assert result.error_code == "UPLOAD_FALLBACK_MISSING_TARGET_FILE_ID"
+
+
+async def test_open_upload_complete_without_target_file_id_is_not_success() -> None:
+    http = FakeHttpClient([{"ok": True}])
+    provider = FakeTokenProvider()
+    strategy = Pan115OpenUploadStrategy(token_provider=provider, http_client=http)
+
+    result = await strategy.complete_upload(UploadSession("up-1", None))
+
+    assert result.success is False
+    assert result.target_file_id is None
+    assert result.error_code == "UPLOAD_FALLBACK_MISSING_TARGET_FILE_ID"
+
+
 async def test_abort_upload_is_best_effort_and_sanitized() -> None:
     http = FakeHttpClient([{"ok": False, "error": "Bearer secret"}])
     strategy = Pan115NormalUploadStrategy(cookie="UID=secret", http_client=http)

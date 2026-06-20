@@ -6,6 +6,7 @@ import weakref
 import httpx
 
 from core.logging import get_biz_logger, get_trace_id
+from settings.runtime_reload import get_settings_bus
 from settings.timeouts import TimeoutCategory, get_timeout
 
 biz = get_biz_logger(__name__)
@@ -15,7 +16,11 @@ biz = get_biz_logger(__name__)
 # modules outside a running loop and later run under a different loop.
 # Keep per-loop clients/locks to avoid "bound to a different event loop" errors.
 _clients: "weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, httpx.AsyncClient]" = weakref.WeakKeyDictionary()
+_retired_clients: "weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, list[httpx.AsyncClient]]" = weakref.WeakKeyDictionary()
+_retired_close_tasks: "weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, set[asyncio.Task[None]]]" = weakref.WeakKeyDictionary()
 _locks: "weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Lock]" = weakref.WeakKeyDictionary()
+_client_versions: "weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, int]" = weakref.WeakKeyDictionary()
+_HTTP_CLIENT_RETIRE_GRACE_SEC = 30.0
 
 
 def _loop() -> asyncio.AbstractEventLoop:
@@ -47,6 +52,89 @@ def _get_lock() -> asyncio.Lock:
     return lk
 
 
+def _settings_version() -> int:
+    try:
+        return int(get_settings_bus().version())
+    except (AttributeError, RuntimeError, TypeError, ValueError) as exc:
+        biz.detail(f"settings version 读取失败（按 0 处理）：{type(exc).__name__}")
+        return 0
+
+
+async def _close_client_best_effort(client: httpx.AsyncClient) -> bool:
+    try:
+        await client.aclose()
+        return True
+    except (httpx.HTTPError, RuntimeError) as exc:
+        biz.warn_once(
+            f"⚠️ 非关键异常已忽略：HTTP 客户端关闭失败（已忽略）：{type(exc).__name__}。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。"
+        )
+        return False
+
+
+async def _close_retired_client_after_grace(loop: asyncio.AbstractEventLoop, client: httpx.AsyncClient) -> None:
+    delay = max(0.0, float(_HTTP_CLIENT_RETIRE_GRACE_SEC))
+    if delay > 0:
+        await asyncio.sleep(delay)
+
+    if client not in (_retired_clients.get(loop) or []):
+        return
+
+    closed = await _close_client_best_effort(client)
+    if not closed:
+        return
+
+    retired = _retired_clients.get(loop)
+    if retired is None:
+        return
+    try:
+        retired.remove(client)
+    except ValueError:
+        return
+    if not retired:
+        _retired_clients.pop(loop, None)
+
+
+def _schedule_retired_close(loop: asyncio.AbstractEventLoop, client: httpx.AsyncClient) -> None:
+    tasks = _retired_close_tasks.get(loop)
+    if tasks is None:
+        tasks = set()
+        _retired_close_tasks[loop] = tasks
+
+    task = loop.create_task(_close_retired_client_after_grace(loop, client))
+    tasks.add(task)
+
+    def _forget(done: asyncio.Task[None]) -> None:
+        tasks.discard(done)
+        if not tasks:
+            _retired_close_tasks.pop(loop, None)
+        try:
+            done.exception()
+        except asyncio.CancelledError:
+            return
+        except Exception as exc:
+            biz.warn_once(
+                f"⚠️ 非关键异常已忽略：HTTP retired client 后台关闭任务失败（已忽略）：{type(exc).__name__}。"
+                "建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。"
+            )
+
+    task.add_done_callback(_forget)
+
+
+def _retire_client(loop: asyncio.AbstractEventLoop, client: httpx.AsyncClient) -> None:
+    retired = _retired_clients.get(loop)
+    if retired is None:
+        retired = []
+        _retired_clients[loop] = retired
+    retired.append(client)
+    _schedule_retired_close(loop, client)
+
+
+def _cancel_retired_close_tasks(loop: asyncio.AbstractEventLoop) -> None:
+    for task in list(_retired_close_tasks.pop(loop, set()) or set()):
+        if not task.done():
+            task.cancel()
+
+
 async def _inject_trace_id(request: httpx.Request) -> None:
     """Best-effort propagation of trace id to outbound HTTP requests."""
     try:
@@ -72,7 +160,7 @@ def _make_client() -> httpx.AsyncClient:
     # - keeps connections warm (better latency)
     # - reduces file descriptors / TLS handshakes
     http_timeout = get_timeout(TimeoutCategory.HTTP_DEFAULT)
-    timeout = httpx.Timeout(http_timeout, connect=6.0)
+    timeout = httpx.Timeout(http_timeout, connect=http_timeout)
     limits = httpx.Limits(max_connections=100, max_keepalive_connections=30, keepalive_expiry=45.0)
     headers = {
         # Some servers behave better with an explicit UA (also helpful for debugging).
@@ -90,36 +178,46 @@ def _make_client() -> httpx.AsyncClient:
 async def create_http_client() -> httpx.AsyncClient:
     """Create (or return) the shared httpx client for the current event loop."""
     loop = _loop()
+    version = _settings_version()
     c = _clients.get(loop)
-    if c is not None:
+    if c is not None and _client_versions.get(loop) == version:
         return c
 
     async with _get_lock():
         c = _clients.get(loop)
-        if c is None:
-            http_timeout = get_timeout(TimeoutCategory.HTTP_DEFAULT)
-            biz.ok(f"HTTP 客户端已创建：默认超时 {http_timeout} 秒，最大连接数 100，保活连接数 30")
-            c = _make_client()
-            _clients[loop] = c
+        if c is not None and _client_versions.get(loop) == version:
+            return c
+        if c is not None:
+            _retire_client(loop, c)
+
+        http_timeout = get_timeout(TimeoutCategory.HTTP_DEFAULT)
+        biz.ok(f"HTTP 客户端已创建：默认超时 {http_timeout} 秒，最大连接数 100，保活连接数 30")
+        c = _make_client()
+        _clients[loop] = c
+        _client_versions[loop] = version
     return c
 
 
 async def get_http_client() -> httpx.AsyncClient:
     loop = _loop()
     c = _clients.get(loop)
-    if c is None:
+    if c is None or _client_versions.get(loop) != _settings_version():
         c = await create_http_client()
     return c
 
 
 async def close_http_client() -> None:
-    """Close the client for the current event loop (best-effort)."""
+    """Close the current and retired clients for the current event loop."""
     loop = _loop()
     c = _clients.pop(loop, None)
-    if c is None:
-        return
+    _cancel_retired_close_tasks(loop)
+    retired = list(_retired_clients.pop(loop, []) or [])
+    _client_versions.pop(loop, None)
     try:
-        await c.aclose()
+        if c is not None:
+            await c.aclose()
+        for old_client in retired:
+            await _close_client_best_effort(old_client)
     finally:
         # lock can also be dropped to prevent unbounded growth when tools spawn
         # multiple short-lived loops.

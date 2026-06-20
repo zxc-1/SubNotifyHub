@@ -13,7 +13,7 @@ biz = get_biz_logger(__name__)
 
 # 和主项目解耦：import 失败就降级为 no-op
 # NOTE: notifier.mediahelp_notify.emit_mediahelp_event(payload) 接口在主项目里是
-# 同步函数（返回 Optional[NotificationContent]），不是 async。
+# 同步函数（返回 MediaHelpEmitResult），不是 async。
 try:
     from notifier.mediahelp_notify import MediaHelpNotifyPayload, emit_mediahelp_event
 except Exception:  # pragma: no cover
@@ -60,7 +60,7 @@ async def notify_mediahelp(event: str, data: Dict[str, Any] | None) -> None:
             merged = dict(ctx)
             merged.update(raw)
             raw = merged
-    except (ValueError, TypeError, KeyError):
+    except (ValueError, TypeError, KeyError, RuntimeError):
         biz.warn_once("⚠️ 非关键异常已忽略：notify context 获取失败（已忽略）。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。", event=event)
     safe: Dict[str, Any] = {}
 
@@ -74,6 +74,13 @@ async def notify_mediahelp(event: str, data: Dict[str, Any] | None) -> None:
     try:
         # 主项目 emit_mediahelp_event 是同步函数，接收一个 payload 对象。
         payload = MediaHelpNotifyPayload(event=event, data=safe, ts=ts)
-        emit_mediahelp_event(payload)
+        result = emit_mediahelp_event(payload)
+        if getattr(result, "accepted", True) is False and not bool(getattr(result, "skipped", False)):
+            biz.warn_once(
+                "MediaHelp 通知未进入发送队列：下游 emit 返回未接受状态。建议：检查通知 worker 是否启动、队列是否已满或最近热更新是否失败。",
+                event=event,
+                reason=str(getattr(result, "reason", "") or "mediahelp_emit_not_accepted"),
+                status=getattr(result, "enqueue_status", None),
+            )
     except Exception as exc:  # pragma: no cover
         log(f"❌ 调用 emit_mediahelp_event 失败: {exc}")

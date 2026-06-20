@@ -59,6 +59,7 @@ class URLCategory(str, Enum):
     TMDB_WEB = "tmdb_web"
 
     # 115 Cloud
+    CLOUD115_WEB = "cloud115_web"
     CLOUD115_WEBAPI = "cloud115_webapi"
     CLOUD115_QRCODE = "cloud115_qrcode"
     CLOUD115_PASSPORT = "cloud115_passport"
@@ -77,6 +78,7 @@ _URL_DEFAULTS: dict[URLCategory, str] = {
     URLCategory.TMDB_API: "https://api.themoviedb.org/3",
     URLCategory.TMDB_IMAGE: "https://image.tmdb.org/t/p",
     URLCategory.TMDB_WEB: "https://www.themoviedb.org",
+    URLCategory.CLOUD115_WEB: "https://115.com",
     URLCategory.CLOUD115_WEBAPI: "https://webapi.115.com",
     URLCategory.CLOUD115_QRCODE: "https://qrcodeapi.115.com",
     URLCategory.CLOUD115_PASSPORT: "https://passportapi.115.com",

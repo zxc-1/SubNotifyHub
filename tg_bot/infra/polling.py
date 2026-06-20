@@ -11,6 +11,25 @@ from typing import Any, Dict, List, Optional
 
 import httpx
 
+try:
+    from core.bool_flags import parse_bool_flag
+except ImportError:  # direct-module tests may provide a minimal fake ``core`` package.
+
+    def parse_bool_flag(value: Any, *, default: bool = False) -> bool:
+        if value is None:
+            return default
+        if isinstance(value, bool):
+            return value
+        text = str(value).strip().lower()
+        if not text:
+            return default
+        if text in {"1", "true", "yes", "on"}:
+            return True
+        if text in {"0", "false", "no", "off"}:
+            return False
+        return default if isinstance(value, str) else bool(value)
+
+
 from core.logging import get_biz_logger
 from core.loop_local import loop_local
 from ports.settings_provider import get_settings
@@ -155,7 +174,7 @@ async def ensure_polling_mode(token: Optional[str] = None) -> None:
         data = await tg_call_json(
             "deleteWebhook",
             token=token,
-            json_payload={"drop_pending_updates": bool(getattr(s, "TG_BOT_POLL_DROP_PENDING_UPDATES", True))},
+            json_payload={"drop_pending_updates": parse_bool_flag(getattr(s, "TG_BOT_POLL_DROP_PENDING_UPDATES", True), default=True)},
         )
         if isinstance(data, dict) and data.get("ok") is True:
             biz.ok(
@@ -192,7 +211,7 @@ async def ensure_bot_commands(token: str) -> None:
         if _COMMANDS_SYNCED_FOR_TOKEN == token:
             return
         try:
-            await tg_call_json(
+            private_resp = await tg_call_json(
                 "setMyCommands",
                 token=token,
                 json_payload={
@@ -200,7 +219,7 @@ async def ensure_bot_commands(token: str) -> None:
                     "scope": {"type": "all_private_chats"},
                 },
             )
-            await tg_call_json(
+            group_resp = await tg_call_json(
                 "setMyCommands",
                 token=token,
                 json_payload={
@@ -208,6 +227,19 @@ async def ensure_bot_commands(token: str) -> None:
                     "scope": {"type": "all_group_chats"},
                 },
             )
+            private_ok = isinstance(private_resp, dict) and private_resp.get("ok") is True
+            group_ok = isinstance(group_resp, dict) and group_resp.get("ok") is True
+            if not (private_ok and group_ok):
+                biz.warn(
+                    "⚠️ 同步 Telegram 命令菜单未完成：Bot API 返回非 ok 响应，已保留重试机会。建议检查 setMyCommands 参数/权限/限流。",
+                    stage="tg_polling",
+                    private_ok=private_ok,
+                    group_ok=group_ok,
+                    private_resp=str(private_resp)[:180],
+                    group_resp=str(group_resp)[:180],
+                    impact="menu_may_missing",
+                )
+                return
             _COMMANDS_SYNCED_FOR_TOKEN = token
             biz.ok(
                 "✅ Telegram 命令菜单已同步：已更新私聊/群聊命令列表，用户可在输入框看到 /start、/help 等提示。无需操作。",
@@ -506,7 +538,7 @@ async def run_polling(stop_event: asyncio.Event) -> None:
     while not stop_event.is_set():
         s = get_settings()
         token = str(getattr(s, "TG_BOT_TOKEN", "") or "").strip()
-        enabled = bool(getattr(s, "TG_BOT_INBOUND_ENABLED", False))
+        enabled = parse_bool_flag(getattr(s, "TG_BOT_INBOUND_ENABLED", False), default=False)
         mode = str(getattr(s, "TG_BOT_MODE", "polling") or "polling").strip().lower()
 
         if not token or not enabled or mode != "polling":

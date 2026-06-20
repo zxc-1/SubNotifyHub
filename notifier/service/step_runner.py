@@ -206,6 +206,11 @@ def build_default_runner() -> StepRunner:
     return _DEFAULT_RUNNER
 
 
+def clear_default_runner() -> None:
+    global _DEFAULT_RUNNER
+    _DEFAULT_RUNNER = None
+
+
 def preflight_validate_pipeline() -> None:
     """Validate pipeline config at startup.
 

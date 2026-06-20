@@ -44,7 +44,7 @@ def set_notify_ctx(ctx: Dict[str, Any] | None) -> Token:
 def reset_notify_ctx(token: Token) -> None:
     try:
         _notify_ctx.reset(token)
-    except (ValueError, LookupError):
+    except (ValueError, LookupError, RuntimeError):
         # Best-effort; never raise in business flow.
         biz.detail(
             "ℹ️ [通知上下文重置]失败：无法重置 ContextVar 到之前的状态。"

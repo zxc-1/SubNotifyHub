@@ -125,6 +125,26 @@ def test_reset_clients_closes_emby_owned_fallback_http_client(monkeypatch: pytes
     assert registry._emby_ops is None
 
 
+def test_reset_clients_invalidates_batch_ops_cached_cleaner(monkeypatch: pytest.MonkeyPatch) -> None:
+    bootstrap = importlib.import_module("services.dedup.bootstrap")
+    batch_ops_module = importlib.import_module("services.dedup.services.batch_ops")
+    cleaner_module = importlib.import_module("services.dedup.services.cleaner")
+
+    first_cleaner = object()
+    second_cleaner = object()
+    cleaners = iter([first_cleaner, second_cleaner])
+    monkeypatch.setattr(cleaner_module, "get_cleaner", lambda: next(cleaners))
+
+    service = batch_ops_module.get_batch_ops_service()
+    assert service.cleaner is first_cleaner
+
+    bootstrap.reset_clients()
+
+    refreshed = batch_ops_module.get_batch_ops_service()
+    assert refreshed is not service
+    assert refreshed.cleaner is second_cleaner
+
+
 def test_force_new_lifecycle_rebuilds_public_registry_only(monkeypatch: pytest.MonkeyPatch) -> None:
     bootstrap = importlib.import_module("services.dedup.bootstrap")
     registry = bootstrap.get_client_registry()

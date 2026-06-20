@@ -16,6 +16,8 @@ from typing import Optional
 
 import pytest
 
+from settings.all import Settings
+from settings.runtime import bind_settings, reset_settings
 from settings.timeouts import (
     _FALLBACK_TIMEOUT,
     _TIMEOUT_DEFAULTS,
@@ -183,6 +185,18 @@ class TestGetTimeoutBasic:
         with env_var(env_key, "15.0"):
             result = get_timeout(TimeoutCategory.HTTP_DEFAULT, default=99.0)
             assert result == 15.0
+
+    def test_bound_settings_take_precedence_over_custom_default(self):
+        """Bound Settings should override call-site defaults."""
+        env_key = f"TIMEOUT_{TimeoutCategory.MH_API.value.upper()}"
+        with env_var(env_key, None):
+            token = bind_settings(Settings(TIMEOUT_MH_API=7.5))
+            try:
+                result = get_timeout(TimeoutCategory.MH_API, default=30.0)
+            finally:
+                reset_settings(token)
+
+        assert result == 7.5
 
     @pytest.mark.parametrize("invalid_value", INVALID_TIMEOUT_VALUES)
     def test_returns_default_on_invalid_env(self, invalid_value):

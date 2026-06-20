@@ -233,6 +233,51 @@ async def test_typed_build_params_warn_uses_params_owner_fields(monkeypatch: pyt
 
 
 @pytest.mark.asyncio
+async def test_typed_search_cache_key_includes_max_pages_override(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        tmdb_search,
+        "get_settings",
+        lambda: _settings(TMDB_SEARCH_FETCH_N=40, TMDB_SEARCH_MAX_PAGES=1),
+    )
+    tmdb_search._SEARCH_CACHE.clear()
+
+    async def _db_none(_key: str) -> None:
+        return None
+
+    written_keys: list[str] = []
+
+    async def _db_write_capture(key: str, *_args: Any, **_kwargs: Any) -> None:
+        written_keys.append(key)
+
+    pages: list[int] = []
+
+    async def _http_result(*_args: Any, **kwargs: Any) -> tuple[int, Any, str]:
+        page = int(kwargs["params"]["page"])
+        pages.append(page)
+        if page == 1:
+            return 200, {"results": [{"id": 100, "title": "Paged Demo", "release_date": "2024-01-01"}]}, ""
+        if page == 2:
+            return 200, {"results": [{"id": 200, "title": "Paged Demo 2", "release_date": "2024-01-02"}]}, ""
+        return 200, {"results": []}, ""
+
+    async def _client() -> object:
+        return object()
+
+    monkeypatch.setattr(tmdb_search, "db_get_json", _db_none)
+    monkeypatch.setattr(tmdb_search, "db_set_json", _db_write_capture)
+    monkeypatch.setattr(tmdb_search, "get_http_client", _client)
+    monkeypatch.setattr(tmdb_search, "http_get_json_with_retry", _http_result)
+
+    first = await tmdb_search.search_candidates_movie_via_tmdb("Paged Demo", max_pages_override=1)
+    second = await tmdb_search.search_candidates_movie_via_tmdb("Paged Demo", max_pages_override=2)
+
+    assert [candidate.tmdb_id for candidate in first] == [100]
+    assert [candidate.tmdb_id for candidate in second] == [100, 200]
+    assert pages == [1, 1, 2]
+    assert len(set(written_keys)) == 2
+
+
+@pytest.mark.asyncio
 async def test_multi_search_warns_use_result_and_cache_owner_fields(monkeypatch: pytest.MonkeyPatch) -> None:
     recorder = _WarnRecorder()
     monkeypatch.setattr(tmdb_search, "biz", recorder)
@@ -272,6 +317,51 @@ async def test_multi_search_warns_use_result_and_cache_owner_fields(monkeypatch:
         expected_site="tmdb_match.search.search_candidates_multi_via_tmdb.write_db_cache",
         expected_reason="db_cache_write_failed",
     )
+
+
+@pytest.mark.asyncio
+async def test_multi_search_cache_key_includes_max_pages_override(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        tmdb_search,
+        "get_settings",
+        lambda: _settings(TMDB_SEARCH_FETCH_N=40, TMDB_SEARCH_MAX_PAGES=1),
+    )
+    tmdb_search._SEARCH_CACHE.clear()
+
+    async def _db_none(_key: str) -> None:
+        return None
+
+    written_keys: list[str] = []
+
+    async def _db_write_capture(key: str, *_args: Any, **_kwargs: Any) -> None:
+        written_keys.append(key)
+
+    pages: list[int] = []
+
+    async def _http_result(*_args: Any, **kwargs: Any) -> tuple[int, Any, str]:
+        page = int(kwargs["params"]["page"])
+        pages.append(page)
+        if page == 1:
+            return 200, {"results": [{"id": 100, "media_type": "movie", "title": "Paged Demo", "release_date": "2024-01-01"}]}, ""
+        if page == 2:
+            return 200, {"results": [{"id": 200, "media_type": "tv", "name": "Paged Demo 2", "first_air_date": "2024-01-02"}]}, ""
+        return 200, {"results": []}, ""
+
+    async def _client() -> object:
+        return object()
+
+    monkeypatch.setattr(tmdb_search, "db_get_json", _db_none)
+    monkeypatch.setattr(tmdb_search, "db_set_json", _db_write_capture)
+    monkeypatch.setattr(tmdb_search, "get_http_client", _client)
+    monkeypatch.setattr(tmdb_search, "http_get_json_with_retry", _http_result)
+
+    first = await tmdb_search.search_candidates_multi_via_tmdb("Paged Demo", max_pages_override=1)
+    second = await tmdb_search.search_candidates_multi_via_tmdb("Paged Demo", max_pages_override=2)
+
+    assert [(candidate.tmdb_id, candidate.media_type) for candidate in first] == [(100, "movie")]
+    assert [(candidate.tmdb_id, candidate.media_type) for candidate in second] == [(100, "movie"), (200, "tv")]
+    assert pages == [1, 1, 2]
+    assert len(set(written_keys)) == 2
 
 
 @pytest.mark.asyncio

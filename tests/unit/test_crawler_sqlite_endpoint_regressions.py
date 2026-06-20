@@ -268,6 +268,237 @@ def test_admin_deliver_requeues_failed_sqlite_task(tmp_path, monkeypatch) -> Non
         _run(pool.close())
 
 
+def test_posters_failed_filter_excludes_articles_whose_effective_status_is_queued(tmp_path) -> None:
+    async def _setup():
+        pool = await create_sqlite_pool(str(tmp_path / "crawler.db"))
+        await run_ddl(pool, DDL_PATH)
+        await pool.execute(
+            """
+            INSERT INTO public.article
+              (tid, source, title, publish_date, magnet, preview_images, detail_url, size,
+               section, category, created_at, updated_at, sub_type, number)
+            VALUES
+              ($1, $2, $3, $4, $5, $6, $7, $8,
+               $9, $10, now(), now(), $11, $12)
+            """,
+            301,
+            "sehuatang",
+            "失败后已重新排队",
+            "2026-03-14",
+            "magnet:?xt=urn:btih:queuedafterfailed",
+            "https://img.example/queued.jpg",
+            "https://site.example/detail/301",
+            1024,
+            "国产原创",
+            "国产原创",
+            "movie",
+            "1",
+        )
+        await pool.execute(
+            """
+            INSERT INTO crawler.crawler_delivery_tasks
+              (id, article_id, deliver_to, magnet, save_path, status, run_after, last_error, created_at, updated_at)
+            VALUES
+              ($1, $2, $3, $4, $5, $6, now(), $7, datetime('now', '-2 minutes'), datetime('now', '-2 minutes'))
+            """,
+            "task-failed-301",
+            1,
+            "115",
+            "magnet:?xt=urn:btih:queuedafterfailed",
+            "/downloads",
+            "failed",
+            "boom",
+        )
+        await pool.execute(
+            """
+            INSERT INTO crawler.crawler_delivery_tasks
+              (id, article_id, deliver_to, magnet, save_path, status, run_after, created_at, updated_at)
+            VALUES
+              ($1, $2, $3, $4, $5, $6, now(), datetime('now', '-1 minutes'), datetime('now', '-1 minutes'))
+            """,
+            "task-pending-301",
+            1,
+            "115",
+            "magnet:?xt=urn:btih:queuedafterfailed",
+            "/downloads/retry",
+            "pending",
+        )
+        return pool
+
+    pool = _run(_setup())
+    app = create_app()
+    app.dependency_overrides[get_admin_user] = _admin_user
+    try:
+        with TestClient(app) as client:
+            client.app.state.crawler_db_pool = pool
+
+            failed_resp = client.get("/admin/crawler/api/posters?status=failed")
+            assert failed_resp.status_code == 200
+            failed_rows = failed_resp.json().get("data") or []
+            assert not any(str(row.get("tid")) == "301" for row in failed_rows)
+
+            queued_resp = client.get("/admin/crawler/api/posters?status=queued")
+            assert queued_resp.status_code == 200
+            queued_rows = queued_resp.json().get("data") or []
+            queued_row = next(row for row in queued_rows if str(row.get("tid")) == "301")
+            assert queued_row["status"] == "queued"
+    finally:
+        _run(pool.close())
+
+
+def test_posters_delivered_filter_excludes_articles_whose_latest_status_is_queued(tmp_path) -> None:
+    async def _setup():
+        pool = await create_sqlite_pool(str(tmp_path / "crawler.db"))
+        await run_ddl(pool, DDL_PATH)
+        await pool.execute(
+            """
+            INSERT INTO public.article
+              (tid, source, title, publish_date, magnet, preview_images, detail_url, size,
+               section, category, created_at, updated_at, sub_type, number)
+            VALUES
+              ($1, $2, $3, $4, $5, $6, $7, $8,
+               $9, $10, now(), now(), $11, $12)
+            """,
+            302,
+            "sehuatang",
+            "成功后已重新排队",
+            "2026-03-14",
+            "magnet:?xt=urn:btih:queuedaftersuccess",
+            "https://img.example/queued-success.jpg",
+            "https://site.example/detail/302",
+            1024,
+            "国产原创",
+            "国产原创",
+            "movie",
+            "1",
+        )
+        await pool.execute(
+            """
+            INSERT INTO crawler.crawler_delivery_tasks
+              (id, article_id, deliver_to, magnet, save_path, status, run_after, created_at, updated_at)
+            VALUES
+              ($1, $2, $3, $4, $5, $6, now(), datetime('now', '-2 minutes'), datetime('now', '-2 minutes'))
+            """,
+            "task-success-302",
+            1,
+            "115",
+            "magnet:?xt=urn:btih:queuedaftersuccess",
+            "/downloads/old-success",
+            "success",
+        )
+        await pool.execute(
+            """
+            INSERT INTO crawler.crawler_delivery_tasks
+              (id, article_id, deliver_to, magnet, save_path, status, run_after, created_at, updated_at)
+            VALUES
+              ($1, $2, $3, $4, $5, $6, now(), datetime('now', '-1 minutes'), datetime('now', '-1 minutes'))
+            """,
+            "task-running-302",
+            1,
+            "115",
+            "magnet:?xt=urn:btih:queuedaftersuccess",
+            "/downloads/retry",
+            "running",
+        )
+        return pool
+
+    pool = _run(_setup())
+    app = create_app()
+    app.dependency_overrides[get_admin_user] = _admin_user
+    try:
+        with TestClient(app) as client:
+            client.app.state.crawler_db_pool = pool
+
+            delivered_resp = client.get("/admin/crawler/api/posters?status=delivered")
+            assert delivered_resp.status_code == 200
+            delivered_rows = delivered_resp.json().get("data") or []
+            assert not any(str(row.get("tid")) == "302" for row in delivered_rows)
+
+            queued_resp = client.get("/admin/crawler/api/posters?status=queued")
+            assert queued_resp.status_code == 200
+            queued_rows = queued_resp.json().get("data") or []
+            queued_row = next(row for row in queued_rows if str(row.get("tid")) == "302")
+            assert queued_row["status"] == "queued"
+    finally:
+        _run(pool.close())
+
+
+def test_list_posters_filters_only_queued_rows(tmp_path) -> None:
+    async def _setup():
+        pool = await create_sqlite_pool(str(tmp_path / "crawler.db"))
+        await run_ddl(pool, DDL_PATH)
+        for tid, title, magnet in (
+            (401, "待处理条目", "magnet:?xt=urn:btih:queuedonly"),
+            (402, "已投递条目", "magnet:?xt=urn:btih:delivered"),
+        ):
+            await pool.execute(
+                """
+                INSERT INTO public.article
+                  (tid, source, title, publish_date, magnet, preview_images, detail_url, size,
+                   section, category, created_at, updated_at, sub_type, number)
+                VALUES
+                  ($1, $2, $3, $4, $5, $6, $7, $8,
+                   $9, $10, now(), now(), $11, $12)
+                """,
+                tid,
+                "sehuatang",
+                title,
+                "2026-03-14",
+                magnet,
+                f"https://img.example/{tid}.jpg",
+                f"https://site.example/detail/{tid}",
+                1024,
+                "国产原创",
+                "国产原创",
+                "movie",
+                str(tid),
+            )
+        await pool.execute(
+            """
+            INSERT INTO crawler.crawler_delivery_tasks
+              (id, article_id, deliver_to, magnet, save_path, status, run_after, created_at, updated_at)
+            VALUES
+              ($1, $2, $3, $4, $5, $6, now(), now(), now())
+            """,
+            "task-pending-401",
+            1,
+            "115",
+            "magnet:?xt=urn:btih:queuedonly",
+            "/downloads/queued",
+            "pending",
+        )
+        await pool.execute(
+            """
+            INSERT INTO crawler.crawler_delivery_tasks
+              (id, article_id, deliver_to, magnet, save_path, status, run_after, created_at, updated_at)
+            VALUES
+              ($1, $2, $3, $4, $5, $6, now(), now(), now())
+            """,
+            "task-success-402",
+            2,
+            "115",
+            "magnet:?xt=urn:btih:delivered",
+            "/downloads/delivered",
+            "success",
+        )
+        return pool
+
+    pool = _run(_setup())
+    app = create_app()
+    app.dependency_overrides[get_admin_user] = _admin_user
+    try:
+        with TestClient(app) as client:
+            client.app.state.crawler_db_pool = pool
+
+            resp = client.get("/admin/crawler/api/posters?status=queued")
+            assert resp.status_code == 200
+            rows = resp.json().get("data") or []
+            assert {str(row.get("tid")) for row in rows} == {"401"}
+            assert all(row.get("status") == "queued" for row in rows)
+    finally:
+        _run(pool.close())
+
+
 def test_cd2_webhook_updates_sqlite_delivery_task(monkeypatch, tmp_path) -> None:
     async def _setup():
         pool = await create_sqlite_pool(str(tmp_path / "crawler.db"))

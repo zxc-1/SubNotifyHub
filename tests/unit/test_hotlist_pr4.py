@@ -1,12 +1,14 @@
 from __future__ import annotations
 
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
 
-from douban_hotlist.flow_types import HotlistItem, HotlistPollContext, HotlistPollState, HotlistResult
+from douban_hotlist.flow_types import HotlistItem, HotlistPollContext, HotlistPollState, HotlistResult, HotlistSubscriberConfig
+from ports import settings_provider
 from tg_bot.callbacks.prefixes import CBPrefix
-from tg_bot.features.hotlist import commands
+from tg_bot.features.hotlist import commands, ui_pages
 from tg_bot.features.hotlist import ui_router_flow as flow
 
 
@@ -109,6 +111,106 @@ async def test_handle_hotlist_callback_routes_rules_menu(monkeypatch: pytest.Mon
 
 
 @pytest.mark.asyncio
+async def test_handle_cmd_hotlist_add_reports_disabled_when_hotlist_off(monkeypatch: pytest.MonkeyPatch) -> None:
+    sent: list[str] = []
+
+    async def fake_send(chat_id: int, text: str) -> None:
+        del chat_id
+        sent.append(text)
+
+    monkeypatch.setattr(settings_provider, "_PROVIDER_SINGLETON", lambda: SimpleNamespace(HOTLIST_ENABLED=False, TG_CHAT_ID=0))
+    monkeypatch.setattr(commands, "tg_send_message", fake_send)
+    monkeypatch.setattr(
+        commands,
+        "upsert_subscription",
+        lambda **_kwargs: (_ for _ in ()).throw(AssertionError("subscription write should not run when hotlist is disabled")),
+    )
+
+    await commands.handle_cmd_hotlist_add(42, 7, "private", "/hotlist_add https://movie.douban.com/subject_collection/movie_hot_gaia")
+
+    assert len(sent) == 1
+    assert "热榜功能未启用" in sent[0]
+
+
+@pytest.mark.asyncio
+async def test_handle_hotlist_callback_reports_disabled_before_loading_payload(monkeypatch: pytest.MonkeyPatch) -> None:
+    answers: list[str] = []
+    edits: list[tuple[str, dict[str, Any] | None]] = []
+
+    async def fake_answer(cb_id: str, text: str) -> None:
+        del cb_id
+        answers.append(text)
+
+    async def fake_edit(chat_id: int, message_id: int, text: str, reply_markup: dict[str, Any] | None = None) -> None:
+        del chat_id, message_id
+        edits.append((text, reply_markup))
+
+    monkeypatch.setattr(settings_provider, "_PROVIDER_SINGLETON", lambda: SimpleNamespace(HOTLIST_ENABLED=False))
+    monkeypatch.setattr(flow, "tg_answer_callback", fake_answer)
+    monkeypatch.setattr(flow, "tg_edit_message_kb", fake_edit)
+    monkeypatch.setattr(flow, "get_payload", lambda _token: (_ for _ in ()).throw(AssertionError("payload should not load when hotlist is disabled")))
+
+    await flow.handle_hotlist_callback(_callback(f"{CBPrefix.HOTLIST}open:tok:list"))
+
+    assert len(answers) == 1
+    assert "热榜功能未启用" in answers[0]
+    assert len(edits) == 1
+    assert "热榜功能未启用" in edits[0][0]
+    assert edits[0][1] == {"inline_keyboard": []}
+
+
+@pytest.mark.asyncio
+async def test_show_hotlist_root_reports_disabled_without_creating_payload(monkeypatch: pytest.MonkeyPatch) -> None:
+    sent: list[str] = []
+
+    async def fake_send_ret(chat_id: int, text: str, **_kwargs: Any) -> int:
+        del chat_id
+        sent.append(text)
+        return 0
+
+    monkeypatch.setattr(settings_provider, "_PROVIDER_SINGLETON", lambda: SimpleNamespace(HOTLIST_ENABLED=False))
+    monkeypatch.setattr(ui_pages, "tg_send_message_ret", fake_send_ret)
+    monkeypatch.setattr(
+        ui_pages,
+        "put_payload",
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(AssertionError("hotlist UI payload should not be created when disabled")),
+    )
+
+    await ui_pages.show_hotlist_root(chat_id=42, user_id=7, chat_type="private")
+
+    assert len(sent) == 1
+    assert "热榜功能未启用" in sent[0]
+
+
+@pytest.mark.asyncio
+async def test_show_hotlist_preview_reports_disabled_without_creating_payload(monkeypatch: pytest.MonkeyPatch) -> None:
+    sent: list[str] = []
+
+    async def fake_send_ret(chat_id: int, text: str, **_kwargs: Any) -> int:
+        del chat_id
+        sent.append(text)
+        return 0
+
+    monkeypatch.setattr(settings_provider, "_PROVIDER_SINGLETON", lambda: SimpleNamespace(HOTLIST_ENABLED=False))
+    monkeypatch.setattr(ui_pages, "tg_send_message_ret", fake_send_ret)
+    monkeypatch.setattr(
+        ui_pages,
+        "put_payload",
+        lambda *_args, **_kwargs: (_ for _ in ()).throw(AssertionError("hotlist preview payload should not be created when disabled")),
+    )
+
+    await ui_pages.show_hotlist_preview(
+        chat_id=42,
+        user_id=7,
+        chat_type="private",
+        url="https://movie.douban.com/subject_collection/movie_hot_gaia",
+    )
+
+    assert len(sent) == 1
+    assert "热榜功能未启用" in sent[0]
+
+
+@pytest.mark.asyncio
 async def test_handle_cmd_hotlist_rule_updates_rules(monkeypatch: pytest.MonkeyPatch) -> None:
     sent: list[str] = []
     patched: list[dict[str, Any]] = []
@@ -167,6 +269,62 @@ def test_hotlist_exact_name_modules_are_importable() -> None:
     assert parser_extract is not None
 
 
+def test_apply_meta_rules_uses_keyword_rules_argument() -> None:
+    from douban_hotlist import rules_eval
+
+    assert (
+        rules_eval.should_auto_create_meta(
+            {"year": 2024, "media_type_hint": "movie", "tags": ["剧情"]},
+            {"year_min": 2020, "media": "movie"},
+        )
+        is True
+    )
+
+
+def test_apply_meta_rules_promotes_meta_approved_candidate_to_auto_need_keys() -> None:
+    from douban_hotlist import poller_flow
+
+    cfg = HotlistSubscriberConfig(
+        chat_id=42,
+        mode="incremental",
+        notify_new=True,
+        notify_auto=True,
+        auto_on=True,
+        top_n=10,
+        page_size=20,
+        auto_rules={"media": "movie", "year_min": 2020},
+        baseline_ready=True,
+    )
+    item = HotlistItem(
+        subject_id="100",
+        title="Movie",
+        url="https://movie.douban.com/subject/100/",
+        rank=1,
+    )
+    state = HotlistPollState(
+        per_chat={
+            42: {
+                "cfg": cfg,
+                "seen": set(),
+                "unseen_items": [item],
+            }
+        },
+        meta_cache={"100": {"year": 2024, "media_type_hint": "movie", "tags": []}},
+    )
+    ctx = HotlistPollContext(list_key="movie_hot_gaia", list_url="https://example.com/list")
+
+    poller_flow._apply_meta_rules(
+        ctx,
+        state,
+        meta_need_ids={"100"},
+        auto_state_map={},
+        auto_enabled_global=True,
+    )
+
+    assert state.auto_need_keys == {"100::movie"}
+    assert state.auto_reason["100::movie"] == "new"
+
+
 def test_build_poll_context_delegates_to_poll_prepare(monkeypatch: pytest.MonkeyPatch) -> None:
     import douban_hotlist.poll_prepare as poll_prepare
     from douban_hotlist import poller_flow
@@ -184,6 +342,99 @@ def test_build_poll_context_delegates_to_poll_prepare(monkeypatch: pytest.Monkey
 
     assert actual is expected
     assert called["args"] == {"list_key": "hk", "list_url": "https://example.com/list/hk", "task_registry": "registry"}
+
+
+def test_build_poll_context_prefers_non_empty_subscriber_url(monkeypatch: pytest.MonkeyPatch) -> None:
+    import douban_hotlist.poll_prepare as poll_prepare
+
+    monkeypatch.setattr(
+        poll_prepare,
+        "list_subscribers",
+        lambda _list_key: [
+            {"chat_id": 42, "list_url": "", "mode": "incremental", "filters": {}},
+            {"chat_id": 43, "list_url": "https://example.com/hk", "mode": "incremental", "filters": {}},
+        ],
+    )
+
+    ctx = poll_prepare.build_poll_context(list_key="hk", list_url="")
+
+    assert ctx is not None
+    assert ctx.list_url == "https://example.com/hk"
+    assert [subscriber.chat_id for subscriber in ctx.subscribers] == [42, 43]
+
+
+def test_advance_seen_does_not_mark_baseline_ready_when_seen_write_fails(monkeypatch: pytest.MonkeyPatch) -> None:
+    from douban_hotlist import poller_flow
+
+    patches: list[dict[str, Any]] = []
+    ctx = HotlistPollContext(list_key="hk", list_url="https://example.com/list/hk")
+    cfg = HotlistSubscriberConfig(
+        chat_id=42,
+        mode="incremental",
+        notify_new=True,
+        notify_auto=True,
+        auto_on=True,
+        top_n=10,
+        page_size=20,
+        baseline_ready=False,
+    )
+    state = HotlistPollState(
+        per_chat={
+            42: {
+                "cfg": cfg,
+                "window_ids": ["100", "101"],
+            }
+        }
+    )
+
+    monkeypatch.setattr(poller_flow, "add_seen_many", lambda **_kwargs: 0)
+    monkeypatch.setattr(poller_flow, "patch_subscription_filters", lambda **kwargs: patches.append(kwargs))
+
+    poller_flow._advance_seen_and_baseline(ctx, state, now_ts=123.0)
+
+    assert patches == []
+
+
+@pytest.mark.asyncio
+async def test_load_meta_cache_clamps_invalid_meta_concurrency(monkeypatch: pytest.MonkeyPatch) -> None:
+    from types import SimpleNamespace
+
+    from douban_hotlist import poller_flow
+
+    async def fake_resolve_subject_meta(subject_id: str) -> dict[str, Any]:
+        return {"imdb_id": f"tt{subject_id}", "year": 2024, "media_type_hint": "movie", "tags": []}
+
+    monkeypatch.setattr(poller_flow, "resolve_subject_meta", fake_resolve_subject_meta)
+
+    result = await poller_flow._load_meta_cache({"100"}, settings=SimpleNamespace(HOTLIST_META_CONCURRENCY=-1))
+
+    assert result["100"]["imdb_id"] == "tt100"
+
+
+@pytest.mark.asyncio
+async def test_execute_auto_subscriptions_clamps_invalid_auto_concurrency() -> None:
+    from types import SimpleNamespace
+
+    import douban_hotlist.poll_auto_create as poll_auto_create
+
+    ctx = HotlistPollContext(list_key="hk", list_url="https://example.com/list/hk")
+    state = HotlistPollState(auto_need_keys={"100::movie"})
+    calls: list[str] = []
+
+    async def executor(key: str) -> None:
+        calls.append(key)
+        state.auto_results[key] = (True, "ok")
+
+    result = await poll_auto_create.execute_auto_subscriptions(
+        ctx,
+        state,
+        settings=SimpleNamespace(HOTLIST_AUTO_CREATE_CONCURRENCY=-1),
+        executor=executor,
+        on_complete=lambda: None,
+    )
+
+    assert result == (1, 0)
+    assert calls == ["100::movie"]
 
 
 @pytest.mark.asyncio

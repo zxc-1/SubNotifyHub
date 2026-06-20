@@ -1,12 +1,14 @@
 from __future__ import annotations
 
-from typing import Optional
+from typing import Any, Optional
 
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
+from pydantic import ValidationError as PydanticValidationError
 
 from api.responses import ErrorCodes, success_response
 from application.errors import AppError, TemporaryError
+from core.exceptions.base import ValidationError as AppValidationError
 from core.logging import get_biz_logger, get_trace_id
 from core.webhook_security import get_remote_ip, verify_mediahelp_notify
 from notifier.mediahelp_notify import MediaHelpNotifyPayload, build_mediahelp_notification
@@ -19,7 +21,6 @@ router = APIRouter()
 @router.post("/notify/mediahelp")
 async def notify_mediahelp(
     request: Request,
-    payload: MediaHelpNotifyPayload,
 ) -> JSONResponse:
     """Notification entrypoint for MediaHelp/Forward (push into worker queue)."""
     client_host = get_remote_ip(request)
@@ -32,7 +33,6 @@ async def notify_mediahelp(
         远端IP=str(client_host or ""),
         路径=str(path or ""),
         trace_id=str(get_trace_id() or ""),
-        事件=str(getattr(payload, "event", "") or "")[:80],
     ):
         biz.info("ℹ️ 收到 MediaHelp 通知：已接收请求，准备校验鉴权并构建通知内容。")
 
@@ -48,13 +48,41 @@ async def notify_mediahelp(
             )
             raise
 
+        try:
+            raw_payload: Any = await request.json()
+        except Exception as e:
+            biz.warn(
+                "⚠️ MediaHelp 通知已拒绝：请求体不是合法 JSON，无法解析事件内容。建议检查 Content-Type 与请求体内容。",
+                错误=type(e).__name__,
+                reason="invalid_json",
+            )
+            raise AppValidationError(
+                "Invalid JSON body",
+                error_code=ErrorCodes.INVALID_JSON,
+                status_code=400,
+            ) from e
+
+        try:
+            payload = MediaHelpNotifyPayload.model_validate(raw_payload)
+        except PydanticValidationError as e:
+            biz.warn(
+                "⚠️ MediaHelp 通知已拒绝：请求体结构不符合 MediaHelp 通知格式。建议检查请求体是否为 JSON object。",
+                错误=type(e).__name__,
+                reason="invalid_payload",
+            )
+            raise AppValidationError(
+                "Invalid MediaHelp payload",
+                error_code=ErrorCodes.VALIDATION_ERROR,
+                status_code=400,
+            ) from e
+
         # Prefer centralized ctx, fall back to legacy app.state
         worker: Optional[NotificationWorker] = None
         try:
             from api.deps import get_ctx
 
             worker = getattr(get_ctx(request), "notifier_worker", None)
-        except (ImportError, AttributeError, RuntimeError, TemporaryError) as e:
+        except (ImportError, AttributeError, RuntimeError, TemporaryError, AppError) as e:
             biz.warn(
                 "⚠️ MediaHelp 上下文获取失败：将使用备用 app.state 获取 Worker（不影响推送）。建议检查依赖注入 get_ctx 是否可用。",
                 错误=type(e).__name__,

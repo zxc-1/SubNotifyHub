@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import importlib
 from types import ModuleType, SimpleNamespace
 from typing import Any
@@ -376,6 +377,96 @@ async def test_scanner_control_start_scan_uses_live_scanner_finalize_module(monk
 
 
 @pytest.mark.asyncio
+async def test_scanner_control_pause_task_returns_false_when_task_store_update_returns_none() -> None:
+    control_module = importlib.import_module("services.dedup.services.scanner_control")
+
+    class _FakeTaskStore:
+        async def get_task(self, task_id: str) -> Any:
+            assert task_id == "task-pause"
+            return SimpleNamespace(status="running")
+
+        async def update_task(self, task_id: str, **kwargs: Any) -> None:
+            assert task_id == "task-pause"
+            assert kwargs == {"status": "paused"}
+            return None
+
+    scanner = SimpleNamespace(
+        _task_store=_FakeTaskStore(),
+        _pause_flags={},
+        _pause_events={},
+    )
+
+    result = await control_module.pause_task(scanner, "task-pause")
+
+    assert result is False
+
+
+@pytest.mark.asyncio
+async def test_scanner_control_resume_task_returns_false_when_task_store_update_returns_none() -> None:
+    control_module = importlib.import_module("services.dedup.services.scanner_control")
+    pause_event = asyncio.Event()
+    pause_event.clear()
+
+    class _FakeTaskStore:
+        async def get_task(self, task_id: str) -> Any:
+            assert task_id == "task-resume"
+            return SimpleNamespace(status="paused")
+
+        async def update_task(self, task_id: str, **kwargs: Any) -> None:
+            assert task_id == "task-resume"
+            assert kwargs == {"status": "running"}
+            return None
+
+    scanner = SimpleNamespace(
+        _task_store=_FakeTaskStore(),
+        _pause_flags={"task-resume": True},
+        _pause_events={"task-resume": pause_event},
+    )
+
+    result = await control_module.resume_task(scanner, "task-resume")
+
+    assert result is False
+    assert scanner._pause_flags["task-resume"] is True
+    assert scanner._pause_events["task-resume"].is_set() is False
+
+
+@pytest.mark.asyncio
+async def test_scanner_control_cancel_task_returns_false_when_task_store_cancel_returns_none() -> None:
+    control_module = importlib.import_module("services.dedup.services.scanner_control")
+    pause_event = asyncio.Event()
+    pause_event.clear()
+    fake_running_task = SimpleNamespace(done=lambda: False, cancel_called=False)
+
+    def _cancel_running_task() -> None:
+        fake_running_task.cancel_called = True
+
+    fake_running_task.cancel = _cancel_running_task
+
+    class _FakeTaskStore:
+        async def get_task(self, task_id: str) -> Any:
+            assert task_id == "task-cancel"
+            return SimpleNamespace(status="running")
+
+        async def cancel_task(self, task_id: str) -> None:
+            assert task_id == "task-cancel"
+            return None
+
+    scanner = SimpleNamespace(
+        _task_store=_FakeTaskStore(),
+        _cancel_flags={"task-cancel": False},
+        _pause_events={"task-cancel": pause_event},
+        _running_tasks={"task-cancel": fake_running_task},
+    )
+
+    result = await control_module.cancel_task(scanner, "task-cancel")
+
+    assert result is False
+    assert scanner._cancel_flags["task-cancel"] is False
+    assert scanner._pause_events["task-cancel"].is_set() is False
+    assert fake_running_task.cancel_called is False
+
+
+@pytest.mark.asyncio
 async def test_scanner_finalize_run_scan_uses_live_collect_and_grouping_modules(monkeypatch: pytest.MonkeyPatch) -> None:
     finalize_module = importlib.import_module("services.dedup.services.scanner_finalize")
     collect_module = importlib.import_module("services.dedup.services.scanner_collect")
@@ -469,6 +560,205 @@ async def test_scanner_finalize_run_scan_uses_live_collect_and_grouping_modules(
             },
         ),
     ]
+    assert scanner._running_tasks == {}
+    assert scanner._pause_flags == {}
+    assert scanner._pause_events == {}
+    assert scanner._scan_stats == {}
+
+
+@pytest.mark.asyncio
+async def test_configured_cloud115_upstream_failure_fails_task_without_advancing_baseline(monkeypatch: pytest.MonkeyPatch) -> None:
+    finalize_module = importlib.import_module("services.dedup.services.scanner_finalize")
+    grouping_module = importlib.import_module("services.dedup.services.scanner_grouping")
+    source_helpers = importlib.import_module("services.dedup.services.scanner_sources")
+    bootstrap_module = importlib.import_module("services.dedup.bootstrap")
+    progress_module = importlib.import_module("services.dedup.services.scanner_progress")
+    dedup_module = importlib.import_module("services.dedup")
+    calls: list[tuple[Any, ...]] = []
+
+    class _FakeTaskStore:
+        async def start_task(self, task_id: str) -> None:
+            calls.append(("start_task", task_id))
+
+        async def update_task(self, task_id: str, **kwargs: Any) -> None:
+            calls.append(("update_task", task_id, kwargs))
+
+        async def get_task(self, task_id: str) -> Any:
+            calls.append(("get_task", task_id))
+            return SimpleNamespace(completed_at="2026-06-14T00:00:00Z")
+
+        async def set_results(self, task_id: str, groups: list[Any]) -> None:
+            calls.append(("set_results", task_id, groups))
+
+        async def complete_task(self, task_id: str, **kwargs: Any) -> None:
+            calls.append(("complete_task", task_id, kwargs))
+
+        async def fail_task(self, task_id: str, reason: str) -> None:
+            calls.append(("fail_task", task_id, reason))
+
+    class _FakeIncrementalStore:
+        def __init__(self) -> None:
+            self.updates: list[dict[str, Any]] = []
+
+        async def update_scan_state(self, **kwargs: Any) -> None:
+            self.updates.append(kwargs)
+
+    class _FakeHistoryStore:
+        def __init__(self) -> None:
+            self.saved: list[Any] = []
+
+        async def save(self, result: Any) -> None:
+            self.saved.append(result)
+
+    async def _raise_upstream_failure(*_args: Any, **_kwargs: Any) -> int:
+        raise RuntimeError("cloud115 upstream boom")
+
+    async def _noop_check_pause(_scanner: Any, _task_id: str) -> None:
+        return None
+
+    async def _no_duplicate_groups(*_args: Any, **_kwargs: Any) -> list[Any]:
+        return []
+
+    incremental_store = _FakeIncrementalStore()
+    history_store = _FakeHistoryStore()
+    scanner = SimpleNamespace(
+        _task_store=_FakeTaskStore(),
+        _incremental_store=incremental_store,
+        _running_tasks={"task-cloud-fail": object()},
+        _cancel_flags={},
+        _pause_flags={"task-cloud-fail": False},
+        _pause_events={"task-cloud-fail": object()},
+        _scan_stats={"task-cloud-fail": {"count": 1}},
+    )
+    options = SimpleNamespace(
+        target="115",
+        incremental=False,
+        recursive=True,
+        path_filter=None,
+        scope_cid=0,
+        video_only=False,
+        emby_library=None,
+    )
+
+    with monkeypatch.context() as scoped:
+        scoped.setattr(bootstrap_module, "get_cloud115_client", lambda: object())
+        scoped.setattr(source_helpers, "_resolve_start_cid", lambda _options: 0)
+        scoped.setattr(source_helpers, "_scan_115_directory", _raise_upstream_failure)
+        scoped.setattr(progress_module, "check_pause", _noop_check_pause)
+        scoped.setattr(grouping_module, "group_duplicates", _no_duplicate_groups)
+        scoped.setattr(dedup_module, "get_scan_store", lambda: history_store)
+
+        await finalize_module.run_scan(scanner, "task-cloud-fail", options)
+
+    assert any(call[0] == "fail_task" and call[1] == "task-cloud-fail" and "cloud115 upstream boom" in call[2] for call in calls)
+    assert not any(call[0] == "complete_task" for call in calls)
+    assert not any(call[0] == "set_results" for call in calls)
+    assert incremental_store.updates == []
+    assert history_store.saved == []
+    assert scanner._running_tasks == {}
+    assert scanner._pause_flags == {}
+    assert scanner._pause_events == {}
+    assert scanner._scan_stats == {}
+
+
+@pytest.mark.asyncio
+async def test_configured_emby_upstream_http_failure_fails_task_without_advancing_baseline(monkeypatch: pytest.MonkeyPatch) -> None:
+    finalize_module = importlib.import_module("services.dedup.services.scanner_finalize")
+    grouping_module = importlib.import_module("services.dedup.services.scanner_grouping")
+    source_helpers = importlib.import_module("services.dedup.services.scanner_sources")
+    progress_module = importlib.import_module("services.dedup.services.scanner_progress")
+    dedup_module = importlib.import_module("services.dedup")
+    calls: list[tuple[Any, ...]] = []
+
+    class _FakeTaskStore:
+        async def start_task(self, task_id: str) -> None:
+            calls.append(("start_task", task_id))
+
+        async def update_task(self, task_id: str, **kwargs: Any) -> None:
+            calls.append(("update_task", task_id, kwargs))
+
+        async def get_task(self, task_id: str) -> Any:
+            calls.append(("get_task", task_id))
+            return SimpleNamespace(completed_at="2026-06-14T00:00:00Z")
+
+        async def set_results(self, task_id: str, groups: list[Any]) -> None:
+            calls.append(("set_results", task_id, groups))
+
+        async def complete_task(self, task_id: str, **kwargs: Any) -> None:
+            calls.append(("complete_task", task_id, kwargs))
+
+        async def fail_task(self, task_id: str, reason: str) -> None:
+            calls.append(("fail_task", task_id, reason))
+
+    class _FakeIncrementalStore:
+        def __init__(self) -> None:
+            self.updates: list[dict[str, Any]] = []
+
+        async def update_scan_state(self, **kwargs: Any) -> None:
+            self.updates.append(kwargs)
+
+    class _FakeHistoryStore:
+        def __init__(self) -> None:
+            self.saved: list[Any] = []
+
+        async def save(self, result: Any) -> None:
+            self.saved.append(result)
+
+    class _FakeResponse:
+        status_code = 500
+
+        def json(self) -> dict[str, Any]:
+            return {}
+
+    class _FakeHttp:
+        async def get(self, _url: str, *, params: dict[str, Any], timeout: float) -> _FakeResponse:
+            assert params["api_key"] == "api-key"
+            assert timeout == 60.0
+            return _FakeResponse()
+
+    async def _fake_load_emby_context(_options: Any) -> tuple[Any, str, str, list[str], str | None]:
+        return _FakeHttp(), "http://emby.local", "api-key", [], None
+
+    async def _noop_check_pause(_scanner: Any, _task_id: str) -> None:
+        return None
+
+    async def _no_duplicate_groups(*_args: Any, **_kwargs: Any) -> list[Any]:
+        return []
+
+    incremental_store = _FakeIncrementalStore()
+    history_store = _FakeHistoryStore()
+    scanner = SimpleNamespace(
+        _task_store=_FakeTaskStore(),
+        _incremental_store=incremental_store,
+        _running_tasks={"task-emby-fail": object()},
+        _cancel_flags={},
+        _pause_flags={"task-emby-fail": False},
+        _pause_events={"task-emby-fail": object()},
+        _scan_stats={"task-emby-fail": {"count": 1}},
+    )
+    options = SimpleNamespace(
+        target="emby",
+        incremental=False,
+        recursive=True,
+        path_filter=None,
+        scope_cid=None,
+        video_only=False,
+        emby_library=None,
+    )
+
+    with monkeypatch.context() as scoped:
+        scoped.setattr(source_helpers, "_load_emby_context", _fake_load_emby_context)
+        scoped.setattr(progress_module, "check_pause", _noop_check_pause)
+        scoped.setattr(grouping_module, "group_duplicates", _no_duplicate_groups)
+        scoped.setattr(dedup_module, "get_scan_store", lambda: history_store)
+
+        await finalize_module.run_scan(scanner, "task-emby-fail", options)
+
+    assert any(call[0] == "fail_task" and call[1] == "task-emby-fail" and "Emby Items request failed" in call[2] for call in calls)
+    assert not any(call[0] == "complete_task" for call in calls)
+    assert not any(call[0] == "set_results" for call in calls)
+    assert incremental_store.updates == []
+    assert history_store.saved == []
     assert scanner._running_tasks == {}
     assert scanner._pause_flags == {}
     assert scanner._pause_events == {}

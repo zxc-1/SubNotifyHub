@@ -108,6 +108,13 @@ def log_auto_results(state: HotlistPollState) -> None:
             biz.warn_item(message, i=idx, total=len(keys), subject_id=subject_id, media=(prefer_media_type or ""), 原因=reason)
 
 
+def _positive_int_setting(settings: Any, name: str, default: int) -> int:
+    try:
+        return max(1, int(getattr(settings, name, default) or default))
+    except (TypeError, ValueError):
+        return max(1, int(default))
+
+
 async def execute_auto_subscriptions(
     ctx: HotlistPollContext,
     state: HotlistPollState,
@@ -119,7 +126,7 @@ async def execute_auto_subscriptions(
     del ctx
     if not state.auto_need_keys:
         return 0, 0
-    sem = asyncio.Semaphore(int(getattr(settings, "HOTLIST_AUTO_CREATE_CONCURRENCY", 4) or 4))
+    sem = asyncio.Semaphore(_positive_int_setting(settings, "HOTLIST_AUTO_CREATE_CONCURRENCY", 4))
 
     async def _one(key: str) -> None:
         async with sem:

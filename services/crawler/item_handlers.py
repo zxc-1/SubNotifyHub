@@ -7,6 +7,13 @@ from core.logging import get_biz_logger
 biz = get_biz_logger(__name__)
 
 
+def _home_cache_scope(request: Any) -> str:
+    app = getattr(request, "app", None)
+    if app is not None:
+        return f"app:{id(app)}"
+    return f"request:{id(request)}"
+
+
 async def home_json(
     *,
     request: Any,
@@ -25,7 +32,7 @@ async def home_json(
         return resp_err("INVALID_PARAM", "range must be one of all/24h/7d", details={"range": range})
 
     source = (source or "").strip()
-    cache_key = f"home:{range}:{source}"
+    cache_key = f"home:{_home_cache_scope(request)}:{range}:{source}"
     now = now_ts()
     cached = home_cache.get(cache_key)
     if cached and now - cached[0] < home_cache_ttl_s:
@@ -34,9 +41,7 @@ async def home_json(
     try:
         pool = await get_pool(request)
     except Exception:
-        resp = resp_ok({"sections": []}, meta={"range": range, "source": source, "cached": False})
-        home_cache[cache_key] = (now, resp)
-        return resp
+        return resp_ok({"sections": []}, meta={"range": range, "source": source, "cached": False})
 
     where_clauses: list[str] = []
     params: list[Any] = []
@@ -65,9 +70,11 @@ async def home_json(
         )
         sections = [{"name": str(r["name"]), "count": int(r["count"])} for r in (rows or [])]
         resp = resp_ok({"sections": sections}, meta={"range": range, "source": source, "cached": False})
+        cacheable = True
     except Exception as e:
         biz.warn("crawler home_json query failed：详情见字段。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。", exc=e)
         resp = resp_ok({"sections": []}, meta={"range": range, "source": source, "cached": False})
+        cacheable = False
 
     dt_ms = int((utc_now() - t0).total_seconds() * 1000)
     biz.info(
@@ -77,7 +84,8 @@ async def home_json(
         rows=len(resp.get("data", {}).get("sections", []) or []),
         duration_ms=dt_ms,
     )
-    home_cache[cache_key] = (now, resp)
+    if cacheable:
+        home_cache[cache_key] = (now, resp)
     return resp
 
 

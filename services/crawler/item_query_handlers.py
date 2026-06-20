@@ -7,6 +7,8 @@ from typing import Any, Callable
 # Step 5 decision: item_query_handlers 继续复用为 owner module，收口列表查询与
 # shape helper；usecases 只保留 facade，不再重新拼接 function bag。
 
+QUEUED_TASK_STATUSES = frozenset({"pending", "running", "submitted"})
+
 
 class ItemsQueryError(ValueError):
     def __init__(self, message: str, *, field: str, value: Any):
@@ -42,8 +44,8 @@ def parse_items_query(
         raise ItemsQueryError("sort must be one of newest/oldest", field="sort", value=sort0)
 
     status0 = (status or "").strip().lower()
-    if status0 and status0 not in {"undelivered", "delivered", "failed"}:
-        raise ItemsQueryError("status must be one of undelivered/delivered/failed", field="status", value=status0)
+    if status0 and status0 not in {"undelivered", "queued", "delivered", "failed"}:
+        raise ItemsQueryError("status must be one of undelivered/queued/delivered/failed", field="status", value=status0)
 
     cursor_time: datetime | None = None
     cursor_id: int | None = None
@@ -104,18 +106,31 @@ def pick_cover_url(explicit_cover_url: Any, preview_images_raw: Any) -> tuple[st
     return preview_cover, preview_urls
 
 
+def derive_delivery_state(*, delivered: Any, failed: Any, last_task_status: Any) -> dict[str, Any]:
+    delivered0 = bool(delivered)
+    last_status = str(last_task_status or "").strip().lower()
+    queued = (not delivered0) and last_status in QUEUED_TASK_STATUSES
+    failed0 = bool(failed) and not delivered0 and not queued
+    status = "delivered" if delivered0 else ("queued" if queued else ("failed" if failed0 else "undelivered"))
+    return {
+        "delivered": delivered0,
+        "queued": queued,
+        "failed": failed0,
+        "status": status,
+    }
+
+
 def map_item_row(row: dict[str, Any]) -> dict[str, Any]:
     mapped = dict(row)
     cover, _ = pick_cover_url(mapped.get("cover_url"), mapped.get("preview_images"))
     mapped["cover_url"] = cover
-    delivered = bool(mapped.get("delivered"))
-    last_status = str(mapped.get("last_task_status") or "").strip().lower()
-    queued = (not delivered) and last_status in {"pending", "running", "submitted"}
-    failed = bool(mapped.get("failed")) and not delivered and not queued
-    mapped["delivered"] = delivered
-    mapped["queued"] = queued
-    mapped["failed"] = failed
-    mapped["status"] = "delivered" if delivered else ("queued" if queued else ("failed" if failed else "undelivered"))
+    mapped.update(
+        derive_delivery_state(
+            delivered=mapped.get("delivered"),
+            failed=mapped.get("failed"),
+            last_task_status=mapped.get("last_task_status"),
+        )
+    )
     return mapped
 
 
@@ -145,8 +160,26 @@ def _build_tasks_sql(has_tasks: bool) -> tuple[str, str]:
         LEFT JOIN (
             SELECT
                 t.article_id AS article_id,
-                MAX(CASE WHEN t.status='success' THEN 1 ELSE 0 END) AS delivered,
-                MAX(CASE WHEN t.status='failed' THEN 1 ELSE 0 END) AS failed,
+                CASE
+                    WHEN LOWER(COALESCE((
+                        SELECT t2.status
+                        FROM crawler.crawler_delivery_tasks t2
+                        WHERE t2.article_id = t.article_id
+                        ORDER BY COALESCE(t2.updated_at, t2.created_at) DESC, t2.created_at DESC
+                        LIMIT 1
+                    ), '')) = 'success'
+                    THEN 1 ELSE 0
+                END AS delivered,
+                CASE
+                    WHEN LOWER(COALESCE((
+                        SELECT t2.status
+                        FROM crawler.crawler_delivery_tasks t2
+                        WHERE t2.article_id = t.article_id
+                        ORDER BY COALESCE(t2.updated_at, t2.created_at) DESC, t2.created_at DESC
+                        LIMIT 1
+                    ), '')) = 'failed'
+                    THEN 1 ELSE 0
+                END AS failed,
                 MAX(CASE WHEN t.subscription_id IS NOT NULL THEN 1 ELSE 0 END) AS sub_hit,
                 COUNT(*) AS tasks_count,
                 (
@@ -185,9 +218,11 @@ def _build_item_filters(query: dict[str, Any], *, has_tasks: bool) -> tuple[list
         where_clauses.append("a.created_at >= datetime('now', '-7 days')")
 
     if has_tasks and query["status"]:
+        queued_last_status_sql = "LOWER(COALESCE(dt.last_status, '')) IN ('pending', 'running', 'submitted')"
         status_filters = {
             "delivered": "COALESCE(dt.delivered, 0) = 1",
-            "failed": "COALESCE(dt.delivered, 0) = 0 AND COALESCE(dt.failed, 0) = 1",
+            "queued": f"COALESCE(dt.delivered, 0) = 0 AND {queued_last_status_sql}",
+            "failed": f"COALESCE(dt.delivered, 0) = 0 AND COALESCE(dt.failed, 0) = 1 AND NOT ({queued_last_status_sql})",
             "undelivered": "COALESCE(dt.delivered, 0) = 0 AND COALESCE(dt.failed, 0) = 0 AND COALESCE(dt.tasks_count, 0) = 0",
         }
         where_clauses.append(status_filters[query["status"]])

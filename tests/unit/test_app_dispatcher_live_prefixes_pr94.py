@@ -60,6 +60,47 @@ def test_dispatch_message_document_keyboard_uses_owner_file_prefix_name(monkeypa
     assert edits[0][3]["inline_keyboard"][0][1]["callback_data"] == "115file_new:cancel:tok-1"
 
 
+def test_dispatch_message_document_parse_without_offline_urls_does_not_create_submit_session(monkeypatch) -> None:
+    edits: list[tuple[int, int, str]] = []
+    keyboard_edits: list[object] = []
+
+    async def _fake_download_tg_file_bytes(**kwargs):
+        return b"plain text without offline urls"
+
+    async def _fake_send_message_ret(chat_id: int, text: str, reply_markup=None):
+        return 77
+
+    async def _fake_edit_message(chat_id: int, message_id: int, text: str):
+        edits.append((chat_id, message_id, text))
+
+    async def _fake_edit_message_kb(*args, **kwargs):
+        keyboard_edits.append((args, kwargs))
+
+    def _unexpected_create(*args, **kwargs):
+        raise AssertionError("empty offline url parse must not create submit session")
+
+    monkeypatch.setattr(message_module, "parse_incoming_message", lambda _text: {"kind": "url_sets", "offline_urls": []})
+    monkeypatch.setattr(message_module, "_download_tg_file_bytes", _fake_download_tg_file_bytes)
+    monkeypatch.setattr(message_module, "tg_send_message_ret", _fake_send_message_ret)
+    monkeypatch.setattr(message_module, "tg_edit_message", _fake_edit_message)
+    monkeypatch.setattr(message_module, "tg_edit_message_kb", _fake_edit_message_kb)
+    monkeypatch.setattr(message_module, "SESSION_MANAGER", SimpleNamespace(create=_unexpected_create))
+
+    result = asyncio.run(
+        message_module._handle_document_message(
+            msg={"document": {"file_id": "fid-1", "file_name": "links.txt"}},
+            text="",
+            chat_id=42,
+            user_id=7,
+            settings=SimpleNamespace(),
+        )
+    )
+
+    assert result is True
+    assert keyboard_edits == []
+    assert edits == [(42, 77, "⚠️ 未识别到可提交的离线链接（magnet/ed2k/thunder）。\n建议：确认链接完整，磁力不要被换行截断。")]
+
+
 def test_app_dispatcher_sources_do_not_freeze_prefixes() -> None:
     routes_source = ROUTES_PATH.read_text(encoding="utf-8")
     message_source = MESSAGE_PATH.read_text(encoding="utf-8")

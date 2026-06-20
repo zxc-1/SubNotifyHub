@@ -45,11 +45,23 @@ def __dir__() -> list[str]:
     return sorted(set(globals()) | {"_MENU_CB_PREFIX"})
 
 
+def _is_hotlist_enabled() -> bool:
+    try:
+        return bool(getattr(get_settings(), "HOTLIST_ENABLED", True))
+    except Exception as e:
+        biz.warn_once("⚠️ 获取热榜开关失败：将按启用处理。建议：如需排查请查看 traceback；必要时可设置 BIZ_DETAIL=1 输出更多调试细节。", exc=e)
+        return True
+
+
 def _help_text() -> str:
+    commands = ["/start", "/help", "/account", "/lixian", "/link"]
+    if _is_hotlist_enabled():
+        commands.append("/hotlist")
+    commands.append("/115login")
     return (
         "📌 使用说明\n"
         "\n"
-        "主命令：/start /help /account /lixian /link /hotlist /115login\n"
+        f"主命令：{' '.join(commands)}\n"
         "其余功能建议用按钮进入（也支持手动输入隐藏命令）。\n"
         "\n"
         "✅ 115 离线下载（Cookie 必有）\n"
@@ -87,18 +99,22 @@ def _fmt_version() -> str:
 
 def _kb_main() -> Dict[str, Any]:
     prefix = _menu_cb_prefix()
-    return {
-        "inline_keyboard": [
-            [{"text": "📥 /lixian 离线下载", "callback_data": f"{prefix}go:lixian"}],
-            [{"text": "🔗 /link 分享链接", "callback_data": f"{prefix}go:link"}],
-            [{"text": "🔥 /hotlist 热榜订阅", "callback_data": f"{prefix}go:hotlist"}],
+    rows = [
+        [{"text": "📥 /lixian 离线下载", "callback_data": f"{prefix}go:lixian"}],
+        [{"text": "🔗 /link 分享链接", "callback_data": f"{prefix}go:link"}],
+    ]
+    if _is_hotlist_enabled():
+        rows.append([{"text": "🔥 /hotlist 热榜订阅", "callback_data": f"{prefix}go:hotlist"}])
+    rows.extend(
+        [
             [{"text": "🧾 /account 账号信息", "callback_data": f"{prefix}go:account"}],
             [
                 {"text": "🆔 Chat ID", "callback_data": f"{prefix}act:chatid"},
                 {"text": "❓ 帮助", "callback_data": f"{prefix}go:help"},
             ],
         ]
-    }
+    )
+    return {"inline_keyboard": rows}
 
 
 async def _kb_lixian(user_id: int) -> Dict[str, Any]:
@@ -153,15 +169,21 @@ def _kb_help() -> Dict[str, Any]:
 
 async def _send_main_menu(chat_id: int, user_id: int, *, edit_message_id: Optional[int] = None) -> None:
     """Send main menu."""
-    text = (
-        "👋 主菜单\n"
-        "- /lixian：115 离线 / 登录 / 目录 / 队列\n"
-        "- /link：分享链接订阅 / 绑定 / 执行\n"
-        "- /hotlist：热榜订阅（豆瓣榜单）\n"
-        "- /account：账号信息（MediaHelp / 115）\n"
-        "\n"
-        f"版本：{_fmt_version()}"
+    lines = [
+        "👋 主菜单",
+        "- /lixian：115 离线 / 登录 / 目录 / 队列",
+        "- /link：分享链接订阅 / 绑定 / 执行",
+    ]
+    if _is_hotlist_enabled():
+        lines.append("- /hotlist：热榜订阅（豆瓣榜单）")
+    lines.extend(
+        [
+            "- /account：账号信息（MediaHelp / 115）",
+            "",
+            f"版本：{_fmt_version()}",
+        ]
     )
+    text = "\n".join(lines)
     kb = _kb_main()
     if edit_message_id:
         await tg_edit_message_kb(chat_id, edit_message_id, text, reply_markup=kb)

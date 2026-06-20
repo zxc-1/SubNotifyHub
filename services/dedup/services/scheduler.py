@@ -20,7 +20,7 @@ from core.logging import get_biz_logger
 from core.suppress import suppress
 from core.task_registry import create_task_logged
 from core.time_utils import parse_iso_datetime_utc
-from services.dedup.services.errors import ConfigPersistenceError
+from services.dedup.services.errors import ConfigPersistenceError, ScheduleConfigLoadError
 
 biz = get_biz_logger(__name__)
 
@@ -247,6 +247,7 @@ class DedupScheduler:
                 return
         except Exception as exc:
             suppress(site="services/dedup/scheduler:_load_state", exc=exc, fallback=None)
+            raise ScheduleConfigLoadError("schedule state was not loaded") from exc
 
         try:
             cfg_data = await self._config_store.get_json(_SCHEDULE_CONFIG_KEY)
@@ -256,6 +257,7 @@ class DedupScheduler:
                 loaded_legacy = True
         except Exception as exc:
             suppress(site="services/dedup/scheduler:_load_legacy_config", exc=exc, fallback=None)
+            raise ScheduleConfigLoadError("schedule config was not loaded") from exc
         try:
             status_data = await self._config_store.get_json(_SCHEDULE_STATUS_KEY)
             if status_data:
@@ -263,6 +265,7 @@ class DedupScheduler:
                 loaded_legacy = True
         except Exception as exc:
             suppress(site="services/dedup/scheduler:_load_legacy_status", exc=exc, fallback=None)
+            raise ScheduleConfigLoadError("schedule status was not loaded") from exc
         self._loaded = True
         if loaded_legacy:
             try:
@@ -470,15 +473,30 @@ class DedupScheduler:
                 )
 
             result = "success"
-            self._status.successful_runs += 1
             biz.detail("✅ 定时任务执行成功")
 
         except Exception as e:
             result = "failed"
-            self._status.failed_runs += 1
             biz.detail(f"❌ 定时任务执行失败: {e}")
 
         finally:
+            # 通知发送属于本次调度交付的一部分；如果扫描/清理成功但通知失败，
+            # 本次 run 也应标记为 failed，避免状态页把用户不可见的交付失败记成成功。
+            if self._config.notify_on_complete and self._notify_callback:
+                try:
+                    await self._notify_callback(
+                        task_id=task_id,
+                        result=result,
+                    )
+                except Exception as e:
+                    result = "failed"
+                    biz.detail(f"⚠️ 发送通知失败: {e}")
+
+            if result == "success":
+                self._status.successful_runs += 1
+            else:
+                self._status.failed_runs += 1
+
             self._status.running = False
             self._status.last_run_time = _scheduler_now().isoformat()
             self._status.last_run_result = result
@@ -490,16 +508,6 @@ class DedupScheduler:
                 await self._persist_state()
             except ConfigPersistenceError:
                 pass
-
-            # 发送通知
-            if self._config.notify_on_complete and self._notify_callback:
-                try:
-                    await self._notify_callback(
-                        task_id=task_id,
-                        result=result,
-                    )
-                except Exception as e:
-                    biz.detail(f"⚠️ 发送通知失败: {e}")
 
     async def trigger_now(self) -> Optional[str]:
         """手动触发任务
@@ -614,12 +622,31 @@ async def _default_clean_callback(*, task_id: str, mode: str) -> None:
     """Clean non-recommended files from the just-completed scheduled scan."""
     from services.dedup.services.batch_ops import get_batch_ops_service
     from services.dedup.services.scanner import get_media_scanner
+    from services.dedup.stores.config_store import get_config_store
 
     scanner = get_media_scanner()
     groups = await scanner.get_duplicate_groups(task_id)
     if groups is None:
         raise RuntimeError(f"scheduled clean cannot find scan results: {task_id}")
-    result = await get_batch_ops_service().clean_all_non_recommended(groups, action=str(mode or "trash"), dry_run=False)
+    clean_mode = str(mode or "trash")
+    target_dir: str | None = None
+    if clean_mode == "move":
+        config = await get_config_store().get_config()
+        raw_target_dir = getattr(config, "clean_target_dir", None)
+        normalized_target_dir = str(raw_target_dir).strip() if raw_target_dir is not None else ""
+        if not normalized_target_dir:
+            raise RuntimeError("scheduled clean move target_dir must be a numeric cid")
+        try:
+            int(normalized_target_dir)
+        except (TypeError, ValueError) as exc:
+            raise RuntimeError("scheduled clean move target_dir must be a numeric cid") from exc
+        target_dir = normalized_target_dir
+    result = await get_batch_ops_service().clean_all_non_recommended(
+        groups,
+        action=clean_mode,
+        target_dir=target_dir,
+        dry_run=False,
+    )
     if result.failed_count > 0 and result.success_count == 0:
         raise RuntimeError(f"scheduled clean failed for all selected files: {result.failed_count}")
 
@@ -632,11 +659,23 @@ async def _default_notify_callback(*, task_id: str | None, result: str) -> None:
     notifier = get_dedup_notifier()
     scanner = get_media_scanner()
     status = await scanner.get_task_status(task_id) if task_id else None
+    if result == "success" and status is None:
+        return
     if status is not None and result == "success":
-        await notifier.notify_scan_complete(status)
+        sent = await notifier.notify_scan_complete(status)
+        if not sent:
+            get_config = getattr(notifier, "get_config", None)
+            if callable(get_config):
+                config = await get_config()
+                is_quiet_hours = getattr(notifier, "_is_quiet_hours", None)
+                if not config.enabled or not config.on_scan_complete or (callable(is_quiet_hours) and is_quiet_hours(config)):
+                    return
+            raise RuntimeError("dedup schedule notification failed: scan_complete")
         return
     message = status.error_message if status is not None and status.error_message else result
-    await notifier.notify_error("dedup.schedule", message)
+    sent = await notifier.notify_error("dedup.schedule", message)
+    if not sent:
+        raise RuntimeError("dedup schedule notification failed: error")
 
 
 def reset_scheduler() -> None:

@@ -1,10 +1,12 @@
 import pytest
 
+from services.netdisk_rapid.errors import NetdiskRapidError
 from services.netdisk_rapid.models import RapidUploadRequest
 from services.netdisk_rapid.proof import ProofBuilder, ProofRangeResolver
-from services.netdisk_rapid.targets.pan115 import Pan115NormalRapidStrategy
-from services.netdisk_rapid.targets.pan115_open import Pan115OpenRapidStrategy
+from services.netdisk_rapid.targets.pan115 import Pan115NormalRapidStrategy, Pan115NormalUploadStrategy
+from services.netdisk_rapid.targets.pan115_open import Pan115OpenRapidStrategy, Pan115OpenUploadStrategy
 from services.netdisk_rapid.task_store import InMemoryNetdiskRapidStore
+from services.netdisk_rapid.upload_uploader import UploadFallbackRequest, UploadSession
 
 pytestmark = pytest.mark.asyncio
 
@@ -30,6 +32,24 @@ class FakeHttpClient:
         return FakeResponse(self.payloads.pop(0))
 
 
+class FakeUploadHttpClient:
+    def __init__(self, payload):
+        self.posts = []
+        self.payload = payload
+
+    def post(self, url, data=None, json=None, headers=None, content=None):
+        self.posts.append((url, data, json, headers, content))
+        return FakeResponse(self.payload)
+
+
+class FakeTokenProvider:
+    async def get_access_token(self) -> str:
+        return "access"
+
+    async def refresh_access_token(self) -> str:
+        return "access"
+
+
 class FakeReader:
     async def read_range(self, offset: int, length: int) -> bytes:
         assert (offset, length) == (1, 3)
@@ -38,6 +58,10 @@ class FakeReader:
 
 def request():
     return RapidUploadRequest("a.mkv", 6, "A" * 40, "b" * 40, "0", "source-1")
+
+
+def upload_request():
+    return UploadFallbackRequest("source-1", "a.mkv", 6, "0")
 
 
 def proof_builder():
@@ -95,6 +119,137 @@ async def test_open_strategy_treats_second_status_2_as_success_without_reuse_fla
 
     assert result.success is True
     assert result.target_file_id == "target-fid"
+
+
+async def test_normal_strategy_rejects_boolean_success_file_id_as_missing():
+    client = FakeHttpClient()
+    client.payloads = [{"status": 2, "reuse": True, "file_id": True}]
+    strategy = Pan115NormalRapidStrategy(cookie="UID=secret", http_client=client, proof_builder=proof_builder())
+
+    result = await strategy.rapid_upload(request(), None)
+
+    assert result.success is False
+    assert result.error_code == "TARGET_RAPID_MISSING_TARGET_FILE_ID"
+    assert result.target_file_id is None
+
+
+async def test_open_strategy_rejects_boolean_success_file_id_as_missing():
+    client = FakeHttpClient()
+    client.payloads = [{"status": 2, "reuse": True, "file_id": True}]
+    strategy = Pan115OpenRapidStrategy(access_token="access", refresh_token="refresh", http_client=client, proof_builder=proof_builder())
+
+    result = await strategy.rapid_upload(request(), None)
+
+    assert result.success is False
+    assert result.error_code == "TARGET_RAPID_MISSING_TARGET_FILE_ID"
+    assert result.target_file_id is None
+
+
+async def test_115_rapid_strategies_treat_boolean_status_as_invalid_miss_status():
+    normal_client = FakeHttpClient()
+    normal_client.payloads = [{"status": True, "file_id": "target-fid"}]
+    open_client = FakeHttpClient()
+    open_client.payloads = [{"status": True, "file_id": "target-fid"}]
+    normal = Pan115NormalRapidStrategy(cookie="UID=secret", http_client=normal_client, proof_builder=proof_builder())
+    open_strategy = Pan115OpenRapidStrategy(access_token="access", refresh_token="refresh", http_client=open_client, proof_builder=proof_builder())
+
+    normal_result = await normal.rapid_upload(request(), FakeReader())
+    open_result = await open_strategy.rapid_upload(request(), FakeReader())
+
+    assert normal_result.success is False
+    assert normal_result.error_code == "TARGET_RAPID_MISS"
+    assert normal_result.status_code == 0
+    assert open_result.success is False
+    assert open_result.error_code == "TARGET_RAPID_MISS"
+    assert open_result.status_code == 0
+
+
+async def test_normal_upload_strategy_rejects_boolean_complete_file_id_as_missing():
+    client = FakeUploadHttpClient({"file_id": True})
+    strategy = Pan115NormalUploadStrategy(cookie="UID=secret", http_client=client)
+
+    result = await strategy.complete_upload(UploadSession("upload-1"))
+
+    assert result.success is False
+    assert result.error_code == "UPLOAD_FALLBACK_MISSING_TARGET_FILE_ID"
+    assert result.target_file_id is None
+
+
+async def test_open_upload_strategy_rejects_boolean_complete_file_id_as_missing():
+    client = FakeUploadHttpClient({"file_id": True})
+    strategy = Pan115OpenUploadStrategy(token_provider=FakeTokenProvider(), http_client=client)
+
+    result = await strategy.complete_upload(UploadSession("upload-1"))
+
+    assert result.success is False
+    assert result.error_code == "UPLOAD_FALLBACK_MISSING_TARGET_FILE_ID"
+    assert result.target_file_id is None
+
+
+async def test_normal_upload_strategy_rejects_boolean_begin_upload_id():
+    client = FakeUploadHttpClient({"upload_id": True})
+    strategy = Pan115NormalUploadStrategy(cookie="UID=secret", http_client=client)
+
+    with pytest.raises(NetdiskRapidError) as exc_info:
+        await strategy.begin_upload(upload_request())
+
+    assert exc_info.value.code == "UPLOAD_FALLBACK_FAILED"
+
+
+async def test_open_upload_strategy_rejects_boolean_begin_upload_id():
+    client = FakeUploadHttpClient({"upload_id": True})
+    strategy = Pan115OpenUploadStrategy(token_provider=FakeTokenProvider(), http_client=client)
+
+    with pytest.raises(NetdiskRapidError) as exc_info:
+        await strategy.begin_upload(upload_request())
+
+    assert exc_info.value.code == "UPLOAD_FALLBACK_FAILED"
+
+
+async def test_upload_strategies_use_fallback_ids_when_primary_values_are_blank():
+    normal_begin = Pan115NormalUploadStrategy(cookie="UID=secret", http_client=FakeUploadHttpClient({"upload_id": "   ", "id": "fallback-up"}))
+    open_begin = Pan115OpenUploadStrategy(token_provider=FakeTokenProvider(), http_client=FakeUploadHttpClient({"upload_id": "   ", "id": "fallback-up"}))
+    normal_complete = Pan115NormalUploadStrategy(
+        cookie="UID=secret",
+        http_client=FakeUploadHttpClient({"file_id": "   ", "target_file_id": "fallback-fid"}),
+    )
+    open_complete = Pan115OpenUploadStrategy(
+        token_provider=FakeTokenProvider(),
+        http_client=FakeUploadHttpClient({"file_id": "   ", "target_file_id": "fallback-fid"}),
+    )
+
+    normal_session = await normal_begin.begin_upload(upload_request())
+    open_session = await open_begin.begin_upload(upload_request())
+    normal_result = await normal_complete.complete_upload(UploadSession("upload-1"))
+    open_result = await open_complete.complete_upload(UploadSession("upload-1"))
+
+    assert normal_session.upload_id == "fallback-up"
+    assert open_session.upload_id == "fallback-up"
+    assert normal_result.success is True
+    assert normal_result.target_file_id == "fallback-fid"
+    assert open_result.success is True
+    assert open_result.target_file_id == "fallback-fid"
+
+
+async def test_upload_strategies_treat_boolean_http_status_as_failed_chunk_response():
+    normal_strategy = Pan115NormalUploadStrategy(
+        cookie="UID=secret",
+        http_client=FakeUploadHttpClient({"_http_status": True, "error": "chunk failed"}),
+    )
+    open_strategy = Pan115OpenUploadStrategy(
+        token_provider=FakeTokenProvider(),
+        http_client=FakeUploadHttpClient({"_http_status": True, "error": "chunk failed"}),
+    )
+    chunk = type("Chunk", (), {"offset": 0, "data": b"abc"})()
+    session = UploadSession("upload-1")
+
+    with pytest.raises(NetdiskRapidError) as normal_exc:
+        await normal_strategy.upload_chunk(session, chunk)
+    with pytest.raises(NetdiskRapidError) as open_exc:
+        await open_strategy.upload_chunk(session, chunk)
+
+    assert normal_exc.value.code == "UPLOAD_FALLBACK_FAILED"
+    assert open_exc.value.code == "UPLOAD_FALLBACK_FAILED"
 
 
 async def test_normal_strategy_sends_cookie_only_in_headers_not_form_or_error_message():

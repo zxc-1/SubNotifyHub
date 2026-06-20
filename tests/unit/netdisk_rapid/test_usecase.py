@@ -427,6 +427,34 @@ async def test_transfer_openlist_honors_per_task_upload_fallback_option_when_glo
     assert uploader.called is True
 
 
+async def test_transfer_openlist_treats_string_false_upload_fallback_option_as_disabled():
+    target = FakeTarget(success=False, error_code="TARGET_RAPID_MISS")
+    uploader = FakeUploader()
+    app = usecase(
+        FakeNativeRegistry(NativeProbeResult()),
+        FakeFallback(source(), FakeReader()),
+        {"115_normal": target, "115_open": FakeTarget()},
+        uploader=uploader,
+        policy=UploadFallbackPolicy(enabled=False, max_bytes=0),
+    )
+
+    result = await app.transfer_openlist(
+        OpenListInput("path", "/a.mkv", None, None, None),
+        target_cid="0",
+        target_type="115_normal",
+        options=EffectiveRapidOptions(
+            allow_hybrid_hash=False,
+            hybrid_max_bytes=0,
+            allow_upload_fallback="false",
+            upload_fallback_max_bytes=6,
+        ),
+    )
+
+    assert result.success is False
+    assert result.error_code == "TARGET_RAPID_MISS"
+    assert uploader.called is False
+
+
 async def test_rapid_then_upload_does_not_run_for_auth_failure_or_oversize():
     uploader = FakeUploader()
     auth_fail = usecase(
@@ -455,6 +483,45 @@ async def test_rapid_then_upload_does_not_run_for_auth_failure_or_oversize():
 
     assert oversize_result.success is False
     assert oversize_uploader.called is False
+
+
+class TypeErrorUploader:
+    def __init__(self):
+        self.calls = 0
+
+    def upload(
+        self,
+        source_identity,
+        reader,
+        target_cid,
+        *,
+        file_name=None,
+        file_size=None,
+        target_type=None,
+    ):
+        self.calls += 1
+        raise TypeError("internal upload bug")
+
+
+async def test_upload_fallback_internal_typeerror_is_not_retried_as_legacy_signature():
+    target = FakeTarget(success=False, error_code="TARGET_RAPID_MISS")
+    uploader = TypeErrorUploader()
+    app = usecase(
+        FakeNativeRegistry(NativeProbeResult()),
+        FakeFallback(source(), FakeReader()),
+        {"115_normal": target, "115_open": FakeTarget()},
+        uploader=uploader,
+        policy=UploadFallbackPolicy(enabled=True, max_bytes=6),
+    )
+
+    with pytest.raises(TypeError, match="internal upload bug"):
+        await app.transfer_openlist(
+            OpenListInput("path", "/a.mkv", None, None, None),
+            target_cid="0",
+            target_type="115_normal",
+        )
+
+    assert uploader.calls == 1
 
 
 async def test_openlist_preflight_preserves_refresh_failure_code():

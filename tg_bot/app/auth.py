@@ -3,6 +3,7 @@ from __future__ import annotations
 import re
 from typing import Any
 
+from core.bool_flags import parse_bool_flag
 from core.logging import get_biz_logger
 from ports.settings_provider import get_settings
 
@@ -80,7 +81,7 @@ def _is_authorized(*, user_id: int, chat_type: str, chat_id: int) -> tuple[bool,
       3) For non-private chats, enforce chat_id allowlist only if TG_BOT_ALLOWED_CHAT_IDS is configured.
     """
     s = get_settings()
-    if not bool(getattr(s, "TG_BOT_INBOUND_ENABLED", False)):
+    if not parse_bool_flag(getattr(s, "TG_BOT_INBOUND_ENABLED", False), default=False):
         return (False, set())
 
     allowed_ids = _normalize_allowed_user_ids(getattr(s, "TG_BOT_ALLOWED_USER_IDS", None))

@@ -10,6 +10,7 @@ from typing import Any, AsyncIterator
 
 from core.data_paths import resolve_file_with_data_fallback
 from core.db.aiosqlite_lifecycle import close_aiosqlite_connection
+from services.netdisk_rapid.errors import NetdiskRapidError
 from services.netdisk_rapid.models import (
     BatchExpansionStatus,
     BatchItemRecord,
@@ -337,7 +338,10 @@ def _encode(value: Any) -> Any:
 
 
 def _dt(value: str) -> datetime:
-    parsed = datetime.fromisoformat(value)
+    try:
+        parsed = datetime.fromisoformat(value)
+    except (TypeError, ValueError) as exc:
+        raise NetdiskRapidError("PERSISTENT_STATE_INVALID", "persistent datetime field is invalid") from exc
     if parsed.tzinfo is None:
         return parsed.replace(tzinfo=UTC)
     return parsed
@@ -356,6 +360,10 @@ def _decode_task(payload: dict[str, Any]) -> TransferTaskRecord:
             data[key] = enum_cls(data[key])
     data["created_at"] = _dt(data["created_at"])
     data["updated_at"] = _dt(data["updated_at"])
+    if "progress_bytes" in data:
+        data["progress_bytes"] = _non_negative_int(data["progress_bytes"])
+    if "total_bytes" in data:
+        data["total_bytes"] = _non_negative_int(data["total_bytes"])
     return TransferTaskRecord(**data)
 
 
@@ -374,6 +382,26 @@ def _decode_batch(payload: dict[str, Any]) -> BatchTaskRecord:
     data["expansion_status"] = BatchExpansionStatus(data["expansion_status"])
     data["created_at"] = _dt(data["created_at"])
     data["updated_at"] = _dt(data["updated_at"])
+    if data.get("total_count") is not None:
+        data["total_count"] = _non_negative_int(data["total_count"])
+    if "discovered_count" in data:
+        data["discovered_count"] = _non_negative_int(data["discovered_count"])
+    if "runnable_count" in data:
+        data["runnable_count"] = _non_negative_int(data["runnable_count"])
+    if "success_count" in data:
+        data["success_count"] = _non_negative_int(data["success_count"])
+    if "failed_count" in data:
+        data["failed_count"] = _non_negative_int(data["failed_count"])
+    if "skipped_count" in data:
+        data["skipped_count"] = _non_negative_int(data["skipped_count"])
+    if "running_count" in data:
+        data["running_count"] = _non_negative_int(data["running_count"])
+    if "cancelled_count" in data:
+        data["cancelled_count"] = _non_negative_int(data["cancelled_count"])
+    if "total_bytes" in data:
+        data["total_bytes"] = _non_negative_int(data["total_bytes"])
+    if "processed_bytes" in data:
+        data["processed_bytes"] = _non_negative_int(data["processed_bytes"])
     return BatchTaskRecord(**data)
 
 
@@ -382,21 +410,23 @@ def _decode_batch_item(payload: dict[str, Any]) -> BatchItemRecord:
     data["status"] = TaskStatus(data["status"])
     data["created_at"] = _dt(data["created_at"])
     data["updated_at"] = _dt(data["updated_at"])
+    data["size"] = _non_negative_int(data.get("size", 0))
     return BatchItemRecord(**data)
 
 
 def _decode_material(payload: dict[str, Any]) -> MaterialCacheRecord:
     key_payload = payload["key"]
-    key = MaterialCacheKey(key_payload["source_identity"], int(key_payload["size"]), key_payload["marker"])
+    key = MaterialCacheKey(key_payload["source_identity"], _non_negative_int(key_payload["size"]), key_payload["marker"])
     return MaterialCacheRecord(key, payload["full_sha1"], payload["preid"], SourceStage(payload["source_stage"]), _dt(payload["created_at"]))
 
 
 def _decode_link(payload: dict[str, Any]) -> LinkCacheRecord:
     expires_at = payload.get("expires_at")
+    headers = payload.get("headers")
     record = LinkCacheRecord(
         payload["source_identity"],
         str(payload.get("url") or ""),
-        dict(payload.get("headers") or {}),
+        dict(headers) if isinstance(headers, dict) else {},
         _dt(expires_at) if expires_at else None,
         _dt(payload["created_at"]),
         payload.get("url_hash"),
@@ -410,6 +440,8 @@ def _decode_temp(payload: dict[str, Any]) -> TemporaryResourceRecord:
     data = dict(payload)
     for key in ("expires_at", "created_at", "updated_at"):
         data[key] = _dt(data[key])
+    if "cleanup_attempt_count" in data:
+        data["cleanup_attempt_count"] = _non_negative_int(data["cleanup_attempt_count"])
     return TemporaryResourceRecord(**data)
 
 
@@ -417,7 +449,23 @@ def _decode_owner(payload: dict[str, Any]) -> TempResourceOwnerRecord:
     data = dict(payload)
     for key in ("lease_expires_at", "created_at", "updated_at"):
         data[key] = _dt(data[key])
+    if "active" in data:
+        data["active"] = _bool_value(data["active"])
     return TempResourceOwnerRecord(**data)
+
+
+def _bool_value(value: Any) -> bool:
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, str):
+        return value.strip().lower() not in {"0", "false", "no", "off"}
+    return bool(value)
+
+
+def _non_negative_int(value: Any) -> int:
+    if not isinstance(value, int) or isinstance(value, bool):
+        return 0
+    return max(0, value)
 
 
 def _task_without_plain_secret(record: TransferTaskRecord) -> TransferTaskRecord:

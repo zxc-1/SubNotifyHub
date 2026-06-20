@@ -40,6 +40,13 @@ class Cd2WebhookContext:
     notify_message: str = ""
 
 
+def _first_non_none_payload_value(payload: dict[str, Any], *keys: str) -> Any:
+    for key in keys:
+        if key in payload and payload[key] is not None:
+            return payload[key]
+    return None
+
+
 @router.post("/emby/webhook")
 async def emby_webhook(request: Request) -> JSONResponse:
     """Emby webhook endpoint: validate + enqueue into worker."""
@@ -103,7 +110,7 @@ async def emby_webhook(request: Request) -> JSONResponse:
             )
 
         try:
-            payload = await request.json()
+            payload_raw: Any = await request.json()
         except Exception as e:
             biz.warn(
                 "⚠️ Emby Webhook 已拒绝：请求体不是合法 JSON，无法解析事件内容。建议检查 Emby Webhook 的 Content-Type 与请求体内容。",
@@ -115,6 +122,18 @@ async def emby_webhook(request: Request) -> JSONResponse:
                 error_code=ErrorCodes.INVALID_JSON,
                 status_code=400,
             ) from e
+        if not isinstance(payload_raw, dict):
+            biz.warn(
+                "⚠️ Emby Webhook 已拒绝：请求体 JSON 不是对象，无法读取事件字段。建议检查 Emby Webhook payload 是否为 object。",
+                payload_type=type(payload_raw).__name__,
+                reason="emby_payload_not_object",
+            )
+            raise AppValidationError(
+                "JSON body must be an object",
+                error_code=ErrorCodes.VALIDATION_ERROR,
+                status_code=400,
+            )
+        payload = payload_raw
 
         biz.info(
             "ℹ️ Emby Webhook 已解析：准备计算去重并写入通知队列。如后续未收到推送请查看入队结果日志。",
@@ -238,7 +257,7 @@ async def parse_webhook_request(request: Request) -> Cd2WebhookContext | JSONRes
             错误=type(exc).__name__,
             reason="cd2_config_load_failed",
         )
-        return JSONResponse({"code": ErrorCodes.CONFIG_ERROR, "message": "config_unavailable"}, status_code=503)
+        return error_response(ErrorCodes.CONTEXT_NOT_READY, "crawler_config_not_ready", status_code=503)
 
     if secret:
         token = (request.headers.get("X-CD2-Token") or request.query_params.get("token") or "").strip()
@@ -290,7 +309,7 @@ async def parse_webhook_request(request: Request) -> Cd2WebhookContext | JSONRes
         payload=payload,
         task_id=task_id,
         status=str(payload.get("status") or payload.get("state") or payload.get("taskStatus") or "").lower().strip(),
-        progress=payload.get("progress") or payload.get("percent") or payload.get("percentDone"),
+        progress=_first_non_none_payload_value(payload, "progress", "percent", "percentDone"),
         err=str(payload.get("error") or payload.get("message") or payload.get("errorMessage") or "").strip(),
         result_paths=payload.get("result_paths") or payload.get("resultPaths") or payload.get("paths"),
         pool=pool,

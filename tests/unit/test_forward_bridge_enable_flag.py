@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from types import SimpleNamespace
+
 import pytest
 from fastapi import HTTPException
 
@@ -34,3 +36,19 @@ def test_mediahelp_token_setter_honors_persist_false(tmp_path) -> None:
         assert get_mediahelp_state().token == "Bearer abc-token"
     finally:
         bind_mediahelp_state(old_state)
+
+
+def test_forward_bridge_config_respects_string_false_flags(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        config,
+        "_cur_settings",
+        lambda: SimpleNamespace(
+            FORWARD_BRIDGE_ENABLED="false",
+            FORWARD_BRIDGE_DEBUG="false",
+            ENABLE_SEASON_FILTER="false",
+        ),
+    )
+
+    assert config.get_forward_bridge_enabled() is False
+    assert config.get_forward_bridge_debug() is False
+    assert config.get_enable_season_filter() is False

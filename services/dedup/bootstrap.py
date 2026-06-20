@@ -57,16 +57,37 @@ def get_emby_gateway(force_new: bool = False):
 def create_cleaner_with_client():
     """创建带真实客户端的 Cleaner。"""
     from .services.cleaner import Cleaner
+    from .stores.operation_log import get_operation_log_store
 
     cloud115_ops = get_cloud115_file_ops()
     if cloud115_ops:
         logger.ok("✅ 清理服务已启用真实 115 客户端：后续清理操作将执行真实移动/删除。无需操作。")
     else:
         logger.warn("⚠️ 清理服务未启用真实 115 客户端：非 dry-run 清理将失败关闭。建议配置 CLOUD115_COOKIE 以启用真实清理。")
-    return Cleaner(cloud115_ops=cloud115_ops)
+    return Cleaner(cloud115_ops=cloud115_ops, operation_log_store=get_operation_log_store())
 
 
 def reset_clients() -> None:
     """重置所有客户端实例。"""
     get_client_registry().reset()
+    try:
+        from .services.cleaner import reset_cleaner
+
+        reset_cleaner()
+    except Exception as exc:
+        logger.warn(
+            "⚠️ 清理服务实例重置失败：客户端缓存已清空，但 Cleaner 可能仍需重启后刷新。建议检查 Dedup 服务初始化链路。",
+            错误=type(exc).__name__,
+            exc_info=True,
+        )
+    try:
+        from .services.batch_ops import reset_batch_ops_service
+
+        reset_batch_ops_service()
+    except Exception as exc:
+        logger.warn(
+            "⚠️ 批量清理服务实例重置失败：客户端缓存已清空，但 BatchOpsService 可能仍持有旧 Cleaner。建议检查 Dedup 服务初始化链路。",
+            错误=type(exc).__name__,
+            exc_info=True,
+        )
     logger.ok("✅ 客户端实例已重置：Cloud115/Emby 客户端缓存已清空。如需在配置变更后立即生效，可触发一次重置。")

@@ -15,9 +15,6 @@ from .config import log
 
 biz = get_biz_logger(__name__)
 
-# Get default retry config for MediaHelp API
-_MH_RETRY = get_retry_config(RetryCategory.EXTERNAL_SERVICE)
-
 
 def init_mediahelp_runtime(*, load_disk: bool = True, load_settings: bool = True) -> None:
     """Initialize MediaHelp runtime state (lazy, safe to call multiple times)."""
@@ -86,7 +83,7 @@ def persist_mediahelp_token_to_env(token: Optional[str] = None, *, source: str =
             else:
                 log("⚠️ MediaHelp token 写入 .env 失败")
         return bool(ok)
-    except (OSError, IOError, ValueError) as e:
+    except (OSError, IOError, ValueError, RuntimeError) as e:
         biz.warn(
             "⚠️ MediaHelp token 持久化失败：无法写入 /data/.env（%s）。建议检查磁盘权限与环境文件路径。",
             f"{type(e).__name__}: {e}",
@@ -139,6 +136,7 @@ async def login_mediahelp(username: str, password: str) -> bool:
         return False
 
     client = await get_http_client()
+    retry_config = get_retry_config(RetryCategory.EXTERNAL_SERVICE)
     resp: httpx.Response | None = None
     try:
         resp = await async_request_with_retry(
@@ -147,8 +145,8 @@ async def login_mediahelp(username: str, password: str) -> bool:
             url,
             json={"username": username, "password": password},
             timeout=get_timeout(TimeoutCategory.MH_API),
-            max_attempts=_MH_RETRY.max_retries,
-            backoff=_MH_RETRY.backoff,
+            max_attempts=retry_config.max_retries,
+            backoff=retry_config.backoff,
             log_ctx="mediahelp:login",
         )
         if resp.status_code != 200:
@@ -176,13 +174,21 @@ async def login_mediahelp(username: str, password: str) -> bool:
             )
             return False
 
-        await asyncio.to_thread(set_mediahelp_token, token, persist=True, source="mediahelp_login")
+        token_stored = await asyncio.to_thread(set_mediahelp_token, token, persist=True, source="mediahelp_login")
+        if not token_stored:
+            biz.warn(
+                "⚠️ MediaHelp 登录失败：access_token 已返回但运行时 token 写入失败。建议检查状态文件权限与磁盘可写性。",
+                stage="mediahelp_login",
+                reason="token_store_failed",
+            )
+            return False
+        get_mediahelp_state().set_login_credentials(username, password)
         return True
     finally:
         if resp is not None:
             try:
                 await resp.aclose()
-            except (OSError, IOError) as e:
+            except (OSError, IOError, RuntimeError, httpx.HTTPError) as e:
                 biz.detail(
                     "ℹ️ 关闭 HTTP 响应失败：连接释放异常但不影响主流程。建议关注是否存在连接泄漏。",
                     error=type(e).__name__,

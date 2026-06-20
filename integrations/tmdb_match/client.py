@@ -376,6 +376,15 @@ async def _http_get_json_with_retry(  # noqa: C901  # modularity: ignore
             )
             body = ""
         snip = body[:180].replace("\n", " ") if body else ""
+        try:
+            close_response = getattr(resp, "aclose", None)
+            if callable(close_response):
+                await close_response()
+        except Exception:
+            biz.detail(
+                "ℹ️ [TMDB客户端]响应关闭失败：已忽略关闭异常。影响：本次结果已生成,但底层连接回收可能延迟",
+                exc_info=True,
+            )
         return status, data, snip
 
     try:

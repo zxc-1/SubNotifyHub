@@ -31,6 +31,16 @@ class _FakeDeduper:
         self.mark_calls += 1
 
 
+class _FailingCheckDeduper(_FakeDeduper):
+    def is_duplicate(self, _key: str) -> bool:
+        raise RuntimeError("dedup backend unavailable")
+
+
+class _FailingMarkDeduper(_FakeDeduper):
+    def mark(self, _key: str) -> None:
+        raise OSError("dedup mark store unavailable")
+
+
 class _SpyShadowOutbox:
     def __init__(self, *, fail: bool = False) -> None:
         self.rows: list[dict[str, Any]] = []
@@ -48,6 +58,15 @@ def _payload(item_id: str) -> dict[str, Any]:
         "Event": "library.new",
         "LibraryName": "Movies",
         "Item": {"Id": item_id, "Type": "Movie", "Name": f"Item-{item_id}"},
+    }
+
+
+def _flat_payload(item_id: str) -> dict[str, Any]:
+    return {
+        "NotificationType": "ItemAdded",
+        "LibraryName": "Docs",
+        "ItemId": item_id,
+        "ItemName": f"Flat-{item_id}",
     }
 
 
@@ -105,6 +124,80 @@ def test_ingest_writes_shadow_row_when_duplicate_before_enqueue() -> None:
     assert row["ingest_status"] == "DUPLICATE"
     assert row["enqueue_ok"] is False
     assert row["reason"] == "dedup_hit_before_enqueue"
+
+
+def test_ingest_extracts_flat_item_fields_for_result_and_shadow_outbox() -> None:
+    worker = _FakeWorker(EnqueueResult.ok_result())
+    outbox = _SpyShadowOutbox()
+    ctx = SimpleNamespace(
+        recent_webhook_times=deque(maxlen=2000),
+        webhook_outbox_shadow=outbox,
+    )
+
+    result = asyncio.run(
+        ingest_emby_webhook(
+            _flat_payload("310"),
+            ctx=ctx,
+            worker=worker,
+            deduper=None,
+        )
+    )
+
+    assert result.status == "ACCEPTED"
+    assert result.item_id == "310"
+    assert result.item_name == "Flat-310"
+    assert len(outbox.rows) == 1
+    assert outbox.rows[0]["item_id"] == "310"
+    assert outbox.rows[0]["item_name"] == "Flat-310"
+
+
+def test_ingest_fail_opens_when_dedup_check_backend_fails() -> None:
+    worker = _FakeWorker(EnqueueResult.ok_result())
+    deduper = _FailingCheckDeduper()
+    outbox = _SpyShadowOutbox()
+    ctx = SimpleNamespace(
+        recent_webhook_times=deque(maxlen=2000),
+        webhook_outbox_shadow=outbox,
+    )
+
+    result = asyncio.run(
+        ingest_emby_webhook(
+            _payload("250"),
+            ctx=ctx,
+            worker=worker,
+            deduper=deduper,
+        )
+    )
+
+    assert result.status == "ACCEPTED"
+    assert worker.calls == 1
+    assert deduper.mark_calls == 1
+    assert len(outbox.rows) == 1
+    assert outbox.rows[0]["ingest_status"] == "ACCEPTED"
+
+
+def test_ingest_fail_opens_when_dedup_mark_backend_fails_after_enqueue() -> None:
+    worker = _FakeWorker(EnqueueResult.ok_result())
+    deduper = _FailingMarkDeduper(duplicate=False)
+    outbox = _SpyShadowOutbox()
+    ctx = SimpleNamespace(
+        recent_webhook_times=deque(maxlen=2000),
+        webhook_outbox_shadow=outbox,
+    )
+
+    result = asyncio.run(
+        ingest_emby_webhook(
+            _payload("260"),
+            ctx=ctx,
+            worker=worker,
+            deduper=deduper,
+        )
+    )
+
+    assert result.status == "ACCEPTED"
+    assert worker.calls == 1
+    assert len(outbox.rows) == 1
+    assert outbox.rows[0]["ingest_status"] == "ACCEPTED"
 
 
 def test_ingest_shadow_write_failure_does_not_break_main_flow() -> None:

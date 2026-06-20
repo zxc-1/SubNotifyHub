@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+from types import SimpleNamespace
+
+from ports.settings_provider import bind_settings_provider, reset_settings_provider
 from tg_bot.features.share import resolve_no_tmdb, share_mh, share_usecase
 
 
@@ -17,6 +20,18 @@ def test_merge_user_custom_links_dedupes_and_prefers_password_link() -> None:
     assert "https://115.com/s/efgh" in links
     assert any("abcd" in link and "new2" in link for link in links)
     assert len([link for link in links if "abcd" in link]) == 1
+
+
+def test_merge_selected_seasons_treats_string_false_season_filter_as_disabled() -> None:
+    params = {"media_type": "tv", "selected_seasons": [1]}
+    token = bind_settings_provider(lambda: SimpleNamespace(ENABLE_SEASON_FILTER="false"))
+    try:
+        changed = share_mh._merge_selected_seasons(params, {}, season=2, media_type="tv")  # type: ignore[attr-defined]
+    finally:
+        reset_settings_provider(token)
+
+    assert changed is False
+    assert params == {"media_type": "tv", "selected_seasons": [1]}
 
 
 def test_build_subscription_action_line_reflects_execute_result() -> None:

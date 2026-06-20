@@ -248,6 +248,43 @@ class TestGetDBConfigBasic:
 
         assert result == 6789
 
+    def test_injected_bool_settings_take_precedence_over_dotenv_raw_value(self, tmp_path, monkeypatch: pytest.MonkeyPatch):
+        """Raw .env bool values must not override injected Settings."""
+        env_path = tmp_path / ".env"
+        env_path.write_text("DB_WAL_MODE=false\n", encoding="utf-8")
+        monkeypatch.setattr(runtime_env, "get_env_path", lambda: env_path)
+
+        settings = Settings(DB_WAL_MODE=True)
+        token = bind_settings(settings)
+        try:
+            result = get_db_config(DBConfig.WAL_MODE)
+        finally:
+            reset_settings(token)
+
+        assert result is True
+
+    def test_injected_settings_take_precedence_over_process_env_raw_value(self):
+        settings = Settings(DB_BUSY_TIMEOUT=6789)
+        token = bind_settings(settings)
+        try:
+            with env_var("DB_BUSY_TIMEOUT", "12345"):
+                result = get_db_config(DBConfig.BUSY_TIMEOUT)
+        finally:
+            reset_settings(token)
+
+        assert result == 6789
+
+    def test_injected_bool_settings_take_precedence_over_process_env_raw_value(self):
+        settings = Settings(DB_WAL_MODE=True)
+        token = bind_settings(settings)
+        try:
+            with env_var("DB_WAL_MODE", "false"):
+                result = get_db_config(DBConfig.WAL_MODE)
+        finally:
+            reset_settings(token)
+
+        assert result is True
+
     @pytest.mark.parametrize("truthy_value", TRUTHY_VALUES)
     def test_recognizes_truthy_values(self, truthy_value):
         """get_db_config should recognize truthy values for bool keys."""

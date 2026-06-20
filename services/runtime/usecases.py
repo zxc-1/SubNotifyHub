@@ -1,15 +1,16 @@
 from __future__ import annotations
 
 import asyncio
-from dataclasses import asdict
+from dataclasses import asdict, dataclass, field
 from typing import Any, List
 
+from core.bool_flags import parse_bool_flag
 from core.exceptions import build_degraded_context
 from core.logging import get_biz_logger_adapter, get_trace_id
 from core.task_registry import create_task_logged
 from notifier.dedup import Deduper
 from notifier.hooked_notifier import HookedNotifier
-from notifier.mediahelp_notify import set_enqueue_func
+from notifier.mediahelp_notify import clear_enqueue_func, set_enqueue_func
 from notifier.notifier_factory import build_base_notifier, build_notifier
 from notifier.worker import NotificationWorker
 
@@ -18,6 +19,15 @@ from ports.settings_provider import get_settings
 
 _logger = get_biz_logger_adapter("emby_notifier.runtime")
 _R4A_RUNTIME_EXCEPTION_POLICY = "runtime hot apply=degrade-with-log; task stop cleanup=best-effort"
+
+
+@dataclass(slots=True)
+class RuntimeApplyResult:
+    failures: list[str] = field(default_factory=list)
+
+    @property
+    def ok(self) -> bool:
+        return not self.failures
 
 
 def _runtime_policy_log_kwargs(
@@ -63,6 +73,7 @@ _HOT_APPLY_KEYS = {
     # notifier rebuild
     "NOTIFIER_TYPES",
     "PIPELINE_STEPS",
+    "PIPELINE_STEPS_BY_SOURCE",
     "NOTIFIER_TIMEOUT",
     "NOTIFIER_ENQUEUE_TIMEOUT",
     "NOTIFIER_PARALLEL",
@@ -82,12 +93,34 @@ _HOT_APPLY_KEYS = {
     "TG_BOT_TOKEN",
     "TG_BOT_INBOUND_ENABLED",
     "TG_BOT_MODE",
+    "TG_BOT_WEBHOOK_URL",
+    "TG_BOT_WEBHOOK_BASE_URL",
+    "TG_BOT_WEBHOOK_SECRET",
+    "TG_BOT_WEBHOOK_DROP_PENDING_UPDATES",
     "TG_BOT_POLL_OFFSET_PATH",
     "TG_BOT_POLL_DROP_PENDING_UPDATES",
     # forward bridge
     "MEDIAHELP_TOKEN",
     "MEDIAHELP_BASE",
 }
+
+
+_TG_WEBHOOK_HOT_APPLY_KEYS = {
+    "TG_BOT_TOKEN",
+    "TG_BOT_INBOUND_ENABLED",
+    "TG_BOT_MODE",
+    "TG_BOT_WEBHOOK_URL",
+    "TG_BOT_WEBHOOK_BASE_URL",
+    "TG_BOT_WEBHOOK_SECRET",
+    "TG_BOT_WEBHOOK_DROP_PENDING_UPDATES",
+}
+
+
+def _current_task_is_cancelling() -> bool:
+    current = asyncio.current_task()
+    if current is None:
+        return False
+    return bool(current.cancelling())
 
 
 def restart_required_keys(changed_keys: List[str]) -> List[str]:
@@ -113,6 +146,12 @@ async def stop_task(task: asyncio.Task, *, timeout: float = 5.0, log: Any = None
     try:
         await asyncio.wait_for(task, timeout=timeout)
         return
+    except asyncio.CancelledError:
+        if _current_task_is_cancelling():
+            raise
+        # A normally cancelled task is already stopped; do not leak
+        # cancellation out of this best-effort cleanup helper.
+        return
     except asyncio.TimeoutError:
         pass
     except Exception as e:
@@ -127,6 +166,9 @@ async def stop_task(task: asyncio.Task, *, timeout: float = 5.0, log: Any = None
                 exc=e,
             ),
         )
+        return
+
+    if task.done():
         return
 
     try:
@@ -146,6 +188,10 @@ async def stop_task(task: asyncio.Task, *, timeout: float = 5.0, log: Any = None
 
     try:
         await asyncio.wait_for(task, timeout=1.0)
+    except asyncio.CancelledError:
+        if _current_task_is_cancelling():
+            raise
+        return
     except Exception as e:
         # Best-effort.
         log.warn_once(
@@ -162,7 +208,7 @@ async def stop_task(task: asyncio.Task, *, timeout: float = 5.0, log: Any = None
 
 def _desired_tg_polling(settings: Any) -> bool:
     return (
-        bool(getattr(settings, "TG_BOT_INBOUND_ENABLED", False))
+        parse_bool_flag(getattr(settings, "TG_BOT_INBOUND_ENABLED", False), default=False)
         and str(getattr(settings, "TG_BOT_MODE", "") or "").lower() == "polling"
         and bool(str(getattr(settings, "TG_BOT_TOKEN", "") or "").strip())
     )
@@ -230,9 +276,37 @@ async def _stop_legacy_tg_polling(app: Any, *, log: Any, key_suffix: str, warn_d
     app.state.tg_poll_stop = None
 
 
-async def _apply_managed_tg_service(app: Any, svc: Any, *, desired: bool, log: Any) -> None:
+def _managed_tg_service_running(svc: Any, *, log: Any) -> bool:
+    try:
+        is_running = getattr(svc, "_is_running", None)
+        if callable(is_running):
+            return bool(is_running())
+        if hasattr(svc, "running"):
+            return bool(svc.running)
+    except Exception as exc:
+        log.warn_once(
+            "TG 轮询：读取轮询服务运行状态失败（已按未运行处理）。建议：检查 tg_polling service 状态接口。",
+            **_runtime_policy_log_kwargs(
+                key="services.runtime.apply_tg_polling:service_running_probe_failed",
+                site="services.runtime.apply_tg_polling.service_running",
+                reason="service_running_probe_failed",
+                exception_policy="degrade-with-log",
+                exc=exc,
+            ),
+        )
+    return False
+
+
+async def _apply_managed_tg_service(app: Any, svc: Any, changed_keys: List[str], *, desired: bool, log: Any) -> None:
     await _stop_legacy_tg_polling(app, log=log, key_suffix="legacy_stop_event", warn_duplicate=True)
+    running = _managed_tg_service_running(svc, log=log)
+    need_restart = _legacy_polling_needs_restart(changed_keys, running)
     if desired:
+        if running and not need_restart:
+            return
+        if running:
+            log.run("▶️ TG 轮询：重启轮询服务", phase="tg_poll", step="service_restart", trace_id=get_trace_id())
+            await svc.stop()
         log.run("▶️ TG 轮询：启动轮询服务", phase="tg_poll", step="service_start", trace_id=get_trace_id())
         await svc.start()
         log.ok("✅ TG 轮询：轮询服务已运行", phase="tg_poll", step="service_start", trace_id=get_trace_id())
@@ -284,7 +358,7 @@ async def apply_tg_polling(app: Any, changed_keys: List[str], *, log: Any = None
         desired = _desired_tg_polling(get_settings())
         service = _find_tg_polling_service(app, log=log)
         if service is not None:
-            await _apply_managed_tg_service(app, service, desired=desired, log=log)
+            await _apply_managed_tg_service(app, service, changed_keys, desired=desired, log=log)
             return
         await _apply_legacy_tg_polling(app, changed_keys, desired=desired, log=log)
     except Exception as exc:
@@ -352,7 +426,7 @@ async def _rebuild_deduper_if_needed(app: Any, current_settings: Any, changed_ke
         app.state.deduper = Deduper(
             ttl_seconds=current_settings.DEDUP_TTL_SECONDS,
             max_size=current_settings.DEDUP_MAX_SIZE,
-            persistent=bool(getattr(current_settings, "DEDUP_PERSISTENT", False)),
+            persistent=parse_bool_flag(getattr(current_settings, "DEDUP_PERSISTENT", False), default=False),
         )
         ctx = getattr(app.state, "ctx", None)
         if ctx is not None:
@@ -372,6 +446,31 @@ async def _rebuild_deduper_if_needed(app: Any, current_settings: Any, changed_ke
                 key="services.runtime.apply_runtime_settings:deduper_rebuild_failed",
                 site="services.runtime.apply_runtime_settings.rebuild_deduper",
                 reason="deduper_rebuild_failed",
+                exception_policy="degrade-with-log",
+                exc=exc,
+            ),
+        )
+
+
+def _pipeline_changed(changed_keys: List[str]) -> bool:
+    return any(key in changed_keys for key in ("PIPELINE_STEPS", "PIPELINE_STEPS_BY_SOURCE"))
+
+
+def _invalidate_pipeline_caches_if_needed(changed_keys: List[str], *, log: Any) -> None:
+    if not _pipeline_changed(changed_keys):
+        return
+    try:
+        from notifier.service import dispatch, step_runner
+
+        step_runner.clear_default_runner()
+        dispatch.clear_runner_cache()
+    except (ImportError, RuntimeError, AttributeError) as exc:
+        log.warn(
+            "清理通知 pipeline 缓存失败：配置热重载时无法清理 StepRunner 缓存（已降级继续）。建议：检查 pipeline 配置模块导入，必要时重启服务。",
+            **_runtime_policy_log_kwargs(
+                key="services.runtime.apply_runtime_settings:pipeline_cache_clear_failed",
+                site="services.runtime.apply_runtime_settings.pipeline_cache",
+                reason="pipeline_cache_clear_failed",
                 exception_policy="degrade-with-log",
                 exc=exc,
             ),
@@ -400,9 +499,17 @@ async def _stop_old_worker(worker: NotificationWorker | None, *, log: Any) -> No
         )
 
 
-async def _restart_worker_if_needed(app: Any, changed_keys: List[str], *, log: Any) -> None:
+def _clear_worker_runtime_state(app: Any) -> None:
+    clear_enqueue_func()
+    app.state.notifier_worker = None
+    ctx = getattr(app.state, "ctx", None)
+    if ctx is not None:
+        ctx.notifier_worker = None
+
+
+async def _restart_worker_if_needed(app: Any, changed_keys: List[str], *, log: Any) -> list[str]:
     if not _worker_changed(changed_keys):
-        return
+        return []
     handler = getattr(app.state, "notifier_handler", None)
     if handler is None:
         log.warn(
@@ -414,12 +521,16 @@ async def _restart_worker_if_needed(app: Any, changed_keys: List[str], *, log: A
                 exception_policy="degrade-with-log",
             ),
         )
-        return
+        return []
     await _stop_old_worker(getattr(app.state, "notifier_worker", None), log=log)
-    await _start_new_worker(app, handler, log=log)
+    _clear_worker_runtime_state(app)
+    if await _start_new_worker(app, handler, log=log):
+        return []
+    _clear_worker_runtime_state(app)
+    return ["worker_start_failed"]
 
 
-async def _start_new_worker(app: Any, handler: Any, *, log: Any) -> None:
+async def _start_new_worker(app: Any, handler: Any, *, log: Any) -> bool:
     try:
         new_worker = NotificationWorker(handler)
         await new_worker.start()
@@ -436,6 +547,7 @@ async def _start_new_worker(app: Any, handler: Any, *, log: Any) -> None:
                 reason="worker_expose_ctx_unavailable",
             )
         set_enqueue_func(new_worker.enqueue)
+        return True
     except (ImportError, RuntimeError, ValueError) as exc:
         log.warn(
             "启动新 worker 失败：无法创建或启动通知 worker。建议：检查 NOTIFIER_* 配置值与依赖导入，必要时重启服务。",
@@ -447,12 +559,18 @@ async def _start_new_worker(app: Any, handler: Any, *, log: Any) -> None:
                 exc=exc,
             ),
         )
+        return False
 
 
 async def _sync_mediahelp_token(current_settings: Any, changed_keys: List[str], *, log: Any) -> None:
     try:
         token = str(getattr(current_settings, "MEDIAHELP_TOKEN", "") or "").strip()
-        if not token or not any(key in changed_keys for key in ("MEDIAHELP_TOKEN", "MEDIAHELP_BASE")):
+        if not any(key in changed_keys for key in ("MEDIAHELP_TOKEN", "MEDIAHELP_BASE")):
+            return
+        if not token:
+            from forward_bridge.auth_state import get_mediahelp_state
+
+            get_mediahelp_state().set_token("", persist=False)
             return
         from forward_bridge.http_client import set_mediahelp_token
 
@@ -470,12 +588,48 @@ async def _sync_mediahelp_token(current_settings: Any, changed_keys: List[str], 
         )
 
 
-async def apply_runtime_settings(app: Any, changed_keys: List[str], *, log: Any = None) -> None:
+async def apply_tg_webhook(app: Any, changed_keys: List[str], *, log: Any = None) -> None:
+    """Refresh Telegram webhook registration for runtime-applied webhook settings."""
+    del app
+    log = log or _logger
+    changed = {str(k or "").strip().upper() for k in (changed_keys or [])}
+    if not changed.intersection(_TG_WEBHOOK_HOT_APPLY_KEYS):
+        return
+
+    try:
+        s = get_settings()
+        mode = str(getattr(s, "TG_BOT_MODE", "") or "").strip().lower()
+        inbound_enabled = parse_bool_flag(getattr(s, "TG_BOT_INBOUND_ENABLED", False), default=False)
+
+        from tg_bot.infra.webhook_setup import delete_webhook, ensure_webhook
+
+        if mode == "webhook" and inbound_enabled:
+            await ensure_webhook()
+            return
+        await delete_webhook()
+    except (ImportError, RuntimeError, ValueError, TypeError, AttributeError) as e:
+        log.warn(
+            "应用 TG Webhook 状态失败（已忽略）。建议：检查 TG_BOT_WEBHOOK_* 配置与 Telegram API 连通性，必要时重新保存配置或重启服务。",
+            **_runtime_policy_log_kwargs(
+                key="services.runtime.apply_tg_webhook:webhook_apply_failed",
+                site="services.runtime.apply_tg_webhook",
+                reason="webhook_apply_failed",
+                exception_policy="degrade-with-log",
+                exc=e,
+            ),
+        )
+
+
+async def apply_runtime_settings(app: Any, changed_keys: List[str], *, log: Any = None) -> RuntimeApplyResult:
     """Apply a subset of setting changes without restarting the container."""
     log = log or _logger
     current_settings = get_settings()
+    failures: list[str] = []
+    _invalidate_pipeline_caches_if_needed(changed_keys, log=log)
     await _rebuild_notifier(app, current_settings, log=log)
     await _rebuild_deduper_if_needed(app, current_settings, changed_keys, log=log)
-    await _restart_worker_if_needed(app, changed_keys, log=log)
+    failures.extend(await _restart_worker_if_needed(app, changed_keys, log=log))
     await apply_tg_polling(app, changed_keys, log=log)
+    await apply_tg_webhook(app, changed_keys, log=log)
     await _sync_mediahelp_token(current_settings, changed_keys, log=log)
+    return RuntimeApplyResult(failures=failures)

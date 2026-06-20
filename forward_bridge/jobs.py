@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import Optional
+from typing import Any, Optional
 
 from .models import ForwardSubscribePayload
 
@@ -11,6 +11,28 @@ def _routes_module():
     return routes_module
 
 
+async def _notify_mediahelp_best_effort(routes_module: Any, event: str, payload: dict[str, Any], *, action: str) -> None:
+    try:
+        await routes_module.notify_mediahelp(event, payload)
+    except (ValueError, TypeError, KeyError, RuntimeError) as e:
+        routes_module.biz.warn_once(
+            f"⚠️ 非关键异常已忽略：{action}失败（已忽略）。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
+            事件=event,
+            原因=type(e).__name__,
+        )
+
+
+async def _clear_pending_best_effort(routes_module: Any, key: object) -> None:
+    try:
+        await routes_module._STATE.clear_pending(key)
+    except (ValueError, KeyError, RuntimeError) as e:
+        routes_module.biz.warn_once(
+            "⚠️ 非关键异常已忽略：清除 pending 状态失败（已忽略）。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
+            key=str(key),
+            原因=type(e).__name__,
+        )
+
+
 async def ensure_sub_job(payload: ForwardSubscribePayload, tmdb_id: int, season: Optional[int]) -> None:
     """Run real subscribe work in background."""
     routes_module = _routes_module()
@@ -19,62 +41,36 @@ async def ensure_sub_job(payload: ForwardSubscribePayload, tmdb_id: int, season:
     try:
         ok, detail = await routes_module.ensure_mediahelp_subscription_from_payload(payload)
         if not ok:
-            try:
-                await routes_module._STATE.clear_pending(key)
-            except (ValueError, KeyError, RuntimeError) as e:
-                routes_module.biz.warn_once(
-                    "⚠️ 非关键异常已忽略：清除 pending 状态失败（已忽略）。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
-                    key=str(key),
-                    原因=type(e).__name__,
-                )
-            await routes_module.notify_mediahelp(
+            await _clear_pending_best_effort(routes_module, key)
+            await _notify_mediahelp_best_effort(
+                routes_module,
                 "forward_subscribe_failed",
                 {"tmdb_id": tmdb_id, "season": season, "detail": detail},
+                action="发送订阅失败通知",
             )
             return
 
         try:
-            routes_module.create_task_logged(
-                routes_module.refresh_sub_cache(force=True),
-                name="refresh_sub_cache",
-                log=routes_module.biz,
-            )
-        except (RuntimeError, ValueError) as e:
+            await routes_module.refresh_sub_cache(force=True)
+        except Exception as e:
             routes_module.biz.warn_once(
-                "⚠️ 非关键异常已忽略：后台刷新订阅缓存任务创建失败（已忽略）。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
+                "⚠️ 非关键异常已忽略：刷新订阅缓存失败，暂不清除 pending 以避免 Forward 端读取旧缓存。建议检查 MediaHelp 连通性后重试。",
                 原因=type(e).__name__,
             )
-        try:
-            await routes_module._STATE.clear_pending(key)
-        except (ValueError, KeyError) as e:
-            routes_module.biz.warn_once(
-                "⚠️ 非关键异常已忽略：清除 pending 状态失败（已忽略）。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
-                key=str(key),
-                原因=type(e).__name__,
-            )
+            return
+        await _clear_pending_best_effort(routes_module, key)
     except Exception as e:
-        try:
-            await routes_module._STATE.clear_pending(key)
-        except (ValueError, KeyError) as e2:
-            routes_module.biz.warn_once(
-                "⚠️ 非关键异常已忽略：清除 pending 状态失败（已忽略）。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
-                key=str(key),
-                原因=type(e2).__name__,
-            )
+        await _clear_pending_best_effort(routes_module, key)
         routes_module.biz.fail(
             "❌ Forward 订阅任务崩溃：后台订阅协程发生未捕获异常，已尝试清理 pending 并通知 MediaHelp。建议查看 traceback 并检查 MediaHelp 连通性。",
             exc_info=True,
         )
-        try:
-            await routes_module.notify_mediahelp(
-                "forward_subscribe_failed",
-                {"tmdb_id": tmdb_id, "season": season, "detail": str(e)},
-            )
-        except (ValueError, TypeError, KeyError) as e2:
-            routes_module.biz.warn_once(
-                "⚠️ 非关键异常已忽略：发送订阅失败通知失败（已忽略）。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
-                原因=type(e2).__name__,
-            )
+        await _notify_mediahelp_best_effort(
+            routes_module,
+            "forward_subscribe_failed",
+            {"tmdb_id": tmdb_id, "season": season, "detail": str(e)},
+            action="发送订阅失败通知",
+        )
 
 
 async def ensure_unsub_job(tmdb_id: int, season: Optional[int]) -> None:
@@ -91,59 +87,33 @@ async def ensure_unsub_job(tmdb_id: int, season: Optional[int]) -> None:
             ok, detail = await routes_module.mh_delete_subscription(int(tmdb_id))
 
         if not ok:
-            try:
-                await routes_module._STATE.clear_pending(key)
-            except (ValueError, KeyError) as e:
-                routes_module.biz.warn_once(
-                    "⚠️ 非关键异常已忽略：清除 pending 状态失败（已忽略）。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
-                    key=str(key),
-                    原因=type(e).__name__,
-                )
-            await routes_module.notify_mediahelp(
+            await _clear_pending_best_effort(routes_module, key)
+            await _notify_mediahelp_best_effort(
+                routes_module,
                 "forward_unsubscribe_failed",
                 {"tmdb_id": tmdb_id, "season": season, "detail": detail},
+                action="发送取消订阅失败通知",
             )
             return
 
         try:
-            routes_module.create_task_logged(
-                routes_module.refresh_sub_cache(force=True),
-                name="refresh_sub_cache",
-                log=routes_module.biz,
-            )
-        except (RuntimeError, ValueError) as e:
+            await routes_module.refresh_sub_cache(force=True)
+        except Exception as e:
             routes_module.biz.warn_once(
-                "⚠️ 非关键异常已忽略：后台刷新订阅缓存任务创建失败（已忽略）。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
+                "⚠️ 非关键异常已忽略：刷新订阅缓存失败，暂不清除 pending 以避免 Forward 端读取旧缓存。建议检查 MediaHelp 连通性后重试。",
                 原因=type(e).__name__,
             )
-        try:
-            await routes_module._STATE.clear_pending(key)
-        except (ValueError, KeyError) as e:
-            routes_module.biz.warn_once(
-                "⚠️ 非关键异常已忽略：清除 pending 状态失败（已忽略）。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
-                key=str(key),
-                原因=type(e).__name__,
-            )
+            return
+        await _clear_pending_best_effort(routes_module, key)
     except Exception as e:
-        try:
-            await routes_module._STATE.clear_pending(key)
-        except (ValueError, KeyError) as e2:
-            routes_module.biz.warn_once(
-                "⚠️ 非关键异常已忽略：清除 pending 状态失败（已忽略）。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
-                key=str(key),
-                原因=type(e2).__name__,
-            )
+        await _clear_pending_best_effort(routes_module, key)
         routes_module.biz.fail(
             "❌ Forward 取消订阅任务崩溃：后台取消订阅协程发生未捕获异常，已尝试清理 pending 并通知 MediaHelp。建议查看 traceback 并检查 MediaHelp 连通性。",
             exc_info=True,
         )
-        try:
-            await routes_module.notify_mediahelp(
-                "forward_unsubscribe_failed",
-                {"tmdb_id": tmdb_id, "season": season, "detail": str(e)},
-            )
-        except (ValueError, TypeError, KeyError) as e2:
-            routes_module.biz.warn_once(
-                "⚠️ 非关键异常已忽略：发送取消订阅失败通知失败（已忽略）。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
-                原因=type(e2).__name__,
-            )
+        await _notify_mediahelp_best_effort(
+            routes_module,
+            "forward_unsubscribe_failed",
+            {"tmdb_id": tmdb_id, "season": season, "detail": str(e)},
+            action="发送取消订阅失败通知",
+        )

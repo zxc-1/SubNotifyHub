@@ -249,7 +249,15 @@ def _get_or_create_admin_session_secret() -> str:
             return written
     except Exception as e:
         biz.warn_once("启动：写入 admin session secret 失败。建议：如需排查请查看 traceback；必要时可设置 BIZ_DETAIL=1 输出更多调试细节。", exc=e)
-    return new_secret
+        raise ConfigurationError(
+            "admin session secret cannot be persisted",
+            cause=e,
+            context={"secret_path": str(secret_path)},
+        ) from e
+    raise ConfigurationError(
+        "admin session secret cannot be persisted",
+        context={"secret_path": str(secret_path)},
+    )
 
 
 def _mount_spa_assets(app: FastAPI, base_dir: Path) -> None:
@@ -297,7 +305,8 @@ def create_app() -> FastAPI:
     # (and tests can inject a Settings instance via set_settings()).
     set_settings(s)
     # Bind settings provider port (P1): deeper layers depend on ports.settings_provider.
-    set_settings_provider(get_settings)
+    settings_provider = get_settings
+    set_settings_provider(settings_provider)
     init_logging(s.LOG_LEVEL)
 
     # Forward bridge (optional)
@@ -340,6 +349,7 @@ def create_app() -> FastAPI:
         store_max=store_max,
         display_max=display_max,
         api_max=api_max,
+        settings_provider=settings_provider,
     )
 
     app = FastAPI(title=s.APP_NAME, version=s.APP_VERSION, lifespan=lifespan)

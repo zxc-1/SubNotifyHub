@@ -195,6 +195,52 @@ class TemplateStoreError(Exception):
     pass
 
 
+def _validate_template_weight_values(template: RuleTemplate) -> None:
+    for weights in (template.normal_weights, template.adult_weights):
+        for value in weights.to_dict().values():
+            if isinstance(value, bool) or not isinstance(value, int):
+                raise TemplateStoreError("Template weights must be integers")
+
+
+def _validate_custom_template(template: RuleTemplate) -> None:
+    if not isinstance(template.name, str):
+        raise TemplateStoreError("Template name must be a string")
+
+    if not template.name.strip():
+        raise TemplateStoreError("Template name cannot be blank")
+
+    if not isinstance(template.display_name, str) or not isinstance(template.description, str):
+        raise TemplateStoreError("Template text fields must be strings")
+
+    _validate_template_weight_values(template)
+
+
+def _clone_template(template: RuleTemplate) -> RuleTemplate:
+    return RuleTemplate.from_dict(template.to_dict())
+
+
+def _load_custom_template_from_data(name: str, template_data: Any) -> RuleTemplate:
+    if name in BUILTIN_TEMPLATES:
+        raise TemplateStoreError(f"Cannot load custom template with builtin name: {name}")
+
+    if not isinstance(template_data, dict):
+        raise TemplateStoreError("Custom template must be an object")
+
+    normal_weights = template_data.get("normal_weights", {})
+    if not isinstance(normal_weights, dict):
+        raise TemplateStoreError("Template normal_weights must be an object")
+
+    adult_weights = template_data.get("adult_weights", {})
+    if not isinstance(adult_weights, dict):
+        raise TemplateStoreError("Template adult_weights must be an object")
+
+    template = RuleTemplate.from_dict(template_data)
+    template.name = name
+    template.is_builtin = False
+    _validate_custom_template(template)
+    return template
+
+
 class TemplateStore:
     """规则模板存储
 
@@ -229,13 +275,36 @@ class TemplateStore:
                 with open(self._storage_path, "r", encoding="utf-8") as f:
                     data = json.load(f)
 
+                if not isinstance(data, dict):
+                    raise TemplateStoreError("Template file root must be an object")
+
                 # 加载自定义模板
                 custom_templates_data = data.get("custom_templates", {})
+                if not isinstance(custom_templates_data, dict):
+                    raise TemplateStoreError("Custom templates must be an object")
+
                 for name, template_data in custom_templates_data.items():
-                    self._custom_templates[name] = RuleTemplate.from_dict(template_data)
+                    try:
+                        template = _load_custom_template_from_data(name, template_data)
+                    except TemplateStoreError as e:
+                        biz.warn(
+                            "⚠️ 自定义模板格式异常：已跳过该模板。",
+                            事件="custom_template_skipped",
+                            模板名=name,
+                            错误=str(e),
+                        )
+                        continue
+                    self._custom_templates[name] = template
 
                 # 加载活动模板名称
                 self._active_template_name = data.get("active_template", "default")
+                if not isinstance(self._active_template_name, str):
+                    biz.warn(
+                        "⚠️ 启用模板名格式异常：已回退到默认模板。",
+                        事件="active_template_invalid_type",
+                        模板名=self._active_template_name,
+                    )
+                    self._active_template_name = "default"
 
                 # 验证活动模板存在
                 if not self._template_exists(self._active_template_name):
@@ -252,7 +321,7 @@ class TemplateStore:
                     自定义数量=len(self._custom_templates),
                     当前模板=self._active_template_name,
                 )
-            except (json.JSONDecodeError, KeyError) as e:
+            except (json.JSONDecodeError, KeyError, TemplateStoreError) as e:
                 biz.fail(
                     "❌ 模板加载失败：模板文件格式异常，将回退到默认模板。",
                     事件="templates_load_failed",
@@ -260,20 +329,29 @@ class TemplateStore:
                 )
                 self._custom_templates = {}
                 self._active_template_name = "default"
+            except OSError as exc:
+                biz.fail(
+                    "❌ 模板加载失败：模板文件不可读取，请检查文件权限或存储路径后重试。",
+                    事件="templates_load_io_failed",
+                    错误=str(exc),
+                )
+                raise TemplateStoreError("Template data could not be loaded") from exc
 
         self._loaded = True
 
     def _save(self) -> None:
         """保存自定义模板和活动模板到文件"""
-        self._storage_path.parent.mkdir(parents=True, exist_ok=True)
-
         data = {
             "custom_templates": {name: template.to_dict() for name, template in self._custom_templates.items()},
             "active_template": self._active_template_name,
         }
 
-        with open(self._storage_path, "w", encoding="utf-8") as f:
-            json.dump(data, f, ensure_ascii=False, indent=2)
+        try:
+            self._storage_path.parent.mkdir(parents=True, exist_ok=True)
+            with open(self._storage_path, "w", encoding="utf-8") as f:
+                json.dump(data, f, ensure_ascii=False, indent=2)
+        except OSError as exc:
+            raise TemplateStoreError("Template data could not be saved") from exc
 
         biz.ok(
             "✅ 模板已保存",
@@ -296,8 +374,8 @@ class TemplateStore:
         """
         self._ensure_loaded()
 
-        templates = list(BUILTIN_TEMPLATES.values())
-        templates.extend(self._custom_templates.values())
+        templates = [_clone_template(template) for template in BUILTIN_TEMPLATES.values()]
+        templates.extend(_clone_template(template) for template in self._custom_templates.values())
         return templates
 
     def get_template(self, name: str) -> Optional[RuleTemplate]:
@@ -312,8 +390,9 @@ class TemplateStore:
         self._ensure_loaded()
 
         if name in BUILTIN_TEMPLATES:
-            return BUILTIN_TEMPLATES[name]
-        return self._custom_templates.get(name)
+            return _clone_template(BUILTIN_TEMPLATES[name])
+        template = self._custom_templates.get(name)
+        return _clone_template(template) if template is not None else None
 
     def create_template(self, template: RuleTemplate) -> RuleTemplate:
         """创建自定义模板
@@ -331,20 +410,28 @@ class TemplateStore:
         """
         self._ensure_loaded()
 
+        _validate_custom_template(template)
+
         if template.name in BUILTIN_TEMPLATES:
             raise TemplateStoreError(f"Cannot use builtin template name: {template.name}")
 
         if template.name in self._custom_templates:
             raise TemplateStoreError(f"Template already exists: {template.name}")
 
-        # 确保自定义模板标记为非内置
-        template.is_builtin = False
+        # 确保自定义模板标记为非内置，并切断调用方对象所有权。
+        stored_template = _clone_template(template)
+        stored_template.is_builtin = False
 
-        self._custom_templates[template.name] = template
-        self._save()
+        previous_templates = dict(self._custom_templates)
+        self._custom_templates[stored_template.name] = stored_template
+        try:
+            self._save()
+        except Exception:
+            self._custom_templates = previous_templates
+            raise
 
-        biz.ok("✅ 模板已创建", 事件="template_created", 模板名=template.name)
-        return template
+        biz.ok("✅ 模板已创建", 事件="template_created", 模板名=stored_template.name)
+        return _clone_template(stored_template)
 
     def update_template(self, template: RuleTemplate) -> RuleTemplate:
         """更新自定义模板
@@ -366,9 +453,16 @@ class TemplateStore:
         if template.name not in self._custom_templates:
             raise TemplateStoreError(f"Template not found: {template.name}")
 
+        _validate_custom_template(template)
+
         template.is_builtin = False
+        previous_templates = dict(self._custom_templates)
         self._custom_templates[template.name] = template
-        self._save()
+        try:
+            self._save()
+        except Exception:
+            self._custom_templates = previous_templates
+            raise
 
         biz.ok("✅ 模板已更新", 事件="template_updated", 模板名=template.name)
         return template
@@ -395,12 +489,20 @@ class TemplateStore:
         if name not in self._custom_templates:
             return False
 
+        previous_templates = dict(self._custom_templates)
+        previous_active_template_name = self._active_template_name
+
         # 如果删除的是当前活动模板，切换到默认模板
         if self._active_template_name == name:
             self._active_template_name = "default"
 
         del self._custom_templates[name]
-        self._save()
+        try:
+            self._save()
+        except Exception:
+            self._custom_templates = previous_templates
+            self._active_template_name = previous_active_template_name
+            raise
 
         biz.ok("✅ 模板已删除", 事件="template_deleted", 模板名=name)
         return True
@@ -413,12 +515,12 @@ class TemplateStore:
         """
         self._ensure_loaded()
 
-        template = self.get_template(self._active_template_name)
+        template = self._get_template_for_store(self._active_template_name)
         if template is None:
             # 回退到默认模板
             self._active_template_name = "default"
             template = BUILTIN_TEMPLATES["default"]
-        return template
+        return _clone_template(template)
 
     def get_active_template_name(self) -> str:
         """获取当前活动模板名称
@@ -428,6 +530,11 @@ class TemplateStore:
         """
         self._ensure_loaded()
         return self._active_template_name
+
+    def _get_template_for_store(self, name: str) -> Optional[RuleTemplate]:
+        if name in BUILTIN_TEMPLATES:
+            return BUILTIN_TEMPLATES[name]
+        return self._custom_templates.get(name)
 
     def set_active_template(self, name: str) -> RuleTemplate:
         """设置当前活动模板
@@ -448,8 +555,13 @@ class TemplateStore:
         if not self._template_exists(name):
             raise TemplateStoreError(f"Template not found: {name}")
 
+        previous_active_template_name = self._active_template_name
         self._active_template_name = name
-        self._save()
+        try:
+            self._save()
+        except Exception:
+            self._active_template_name = previous_active_template_name
+            raise
 
         biz.ok("✅ 已切换当前模板", 事件="active_template_changed", 模板名=name)
         return self.get_active_template()

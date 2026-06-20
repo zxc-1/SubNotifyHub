@@ -26,6 +26,7 @@ from douban_hotlist.utils import canonical_list_url, extract_subject_id
 from ports.tg_bot_api import tg_answer_callback, tg_edit_message_kb, tg_send_message
 from tg_bot.storage.tables.callback_tokens import get_payload, put_payload
 
+from .availability import HOTLIST_DISABLED_MESSAGE, is_hotlist_enabled
 from .rule_logic import apply_rule_assignment, clear_rule_field, toggle_rule_flag
 from .snapshot import items_from_snapshot
 from .ui_format import _read_flags, _render_hotlist_sub_receipt_text
@@ -644,6 +645,16 @@ async def _store_pending_rule_input(ctx: HotlistCallbackContext, view_state: Hot
 async def handle_hotlist_callback(cb: Dict[str, Any]) -> None:
     ctx = parse_hotlist_callback(cb)
     if ctx is None:
+        return
+    if not is_hotlist_enabled():
+        await tg_answer_callback(ctx.cb_id, HOTLIST_DISABLED_MESSAGE)
+        try:
+            await tg_edit_message_kb(ctx.chat_id, ctx.message_id, HOTLIST_DISABLED_MESSAGE, reply_markup={"inline_keyboard": []})
+        except Exception:
+            biz.detail(
+                "ℹ️ [热榜回调]禁用状态旧面板清理失败：已保留 callback toast 提示。可能原因：原消息不可编辑、消息已过期或 Telegram API 临时失败。",
+                exc_info=True,
+            )
         return
     payload = await load_and_validate_hotlist_payload(ctx)
     if payload is None:

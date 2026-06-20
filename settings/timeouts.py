@@ -24,6 +24,7 @@ from typing import Optional
 from core.logging import get_biz_logger
 from settings.env_sources import has_override
 from settings.runtime import get_settings
+from settings.runtime_binding import get_settings_optional
 
 biz = get_biz_logger(__name__)
 
@@ -106,7 +107,7 @@ def get_timeout(category: TimeoutCategory, default: Optional[float] = None) -> f
 
     # If the caller provides a custom default, it only applies when there is no
     # override in ENV/.env.
-    if default is not None and not has_override(env_key):
+    if default is not None and not has_override(env_key) and get_settings_optional() is None:
         return float(default)
 
     try:

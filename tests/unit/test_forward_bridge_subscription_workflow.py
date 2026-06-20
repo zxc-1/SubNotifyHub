@@ -36,6 +36,7 @@ class _CaseSpec:
     entry: dict[str, Any] | None
     season_filter_enabled: bool = True
     update_result: tuple[bool, str] = (True, "updated seasons")
+    execute_result: tuple[bool, str] = (True, "executed")
     create_result: tuple[str, str, dict[str, Any]] | None = None
     expected_result: tuple[bool, str] = (True, "")
     expected_success_event: str = ""
@@ -97,8 +98,10 @@ class _FakeGateway:
         *,
         update_result: tuple[bool, str],
         create_result: tuple[str, str, dict[str, Any]] | None,
+        execute_result: tuple[bool, str] = (True, "executed"),
     ) -> None:
         self.update_result = update_result
+        self.execute_result = execute_result
         self.create_result = create_result
         self.update_calls: list[dict[str, Any]] = []
         self.create_calls: list[dict[str, Any]] = []
@@ -141,8 +144,9 @@ class _FakeGateway:
         assert self.create_result is not None
         return self.create_result
 
-    async def execute_subscription(self, uuid: str) -> None:
+    async def execute_subscription(self, uuid: str) -> tuple[bool, str]:
         self.execute_calls.append(uuid)
+        return self.execute_result
 
 
 class _FakeEvents:
@@ -170,17 +174,14 @@ class _FakeEvents:
 
 
 def _patch_settings(module, *, season_filter_enabled: bool) -> None:
-    class _Settings:
-        ENABLE_SEASON_FILTER = season_filter_enabled
-
-    module.get_settings = lambda: _Settings()
+    module.get_enable_season_filter = lambda: season_filter_enabled
 
 
 def _build_workflow(module, case: _CaseSpec):
     normalizer = _FakePayloadNormalizer()
     resolver = _FakeCatalogResolver()
     repo = _FakeSubscriptionStateRepo(case.entry, refreshed_entry=case.refreshed_entry, refresh_error=case.refresh_error)
-    gateway = _FakeGateway(update_result=case.update_result, create_result=case.create_result)
+    gateway = _FakeGateway(update_result=case.update_result, execute_result=case.execute_result, create_result=case.create_result)
     events = _FakeEvents()
     _patch_settings(module, season_filter_enabled=case.season_filter_enabled)
     workflow = module.SubscriptionWorkflow(
@@ -318,6 +319,61 @@ async def test_subscription_workflow_reconciles_season_after_create_exists_with_
 
 
 @pytest.mark.asyncio
+async def test_subscription_workflow_returns_failure_when_execute_subscription_fails_after_update() -> None:
+    module = _load_workflow_module()
+    case = _CaseSpec(
+        name="execute_failed_after_update",
+        payload=_payload(tmdbid="707", season=2),
+        entry={"uuid": "sub-execute-failed", "name": "Demo Show", "selected_seasons": [1]},
+        execute_result=(False, "execute failed"),
+    )
+    workflow, normalizer, resolver, repo, gateway, events = _build_workflow(module, case)
+
+    ok, detail = await workflow.ensure_subscription(case.payload)
+
+    assert (ok, detail) == (False, "execute failed")
+    assert normalizer.calls == [case.payload]
+    assert resolver.calls == [case.payload]
+    assert repo.calls == [707]
+    assert gateway.update_calls[0]["seasons"] == [1, 2]
+    assert gateway.execute_calls == ["sub-execute-failed"]
+    assert events.successes == []
+    assert len(events.failures) == 1
+    assert events.failures[0]["event"] == "create_failed"
+    assert events.failures[0]["kwargs"]["reason"] == "execute_failed"
+    assert events.failures[0]["kwargs"]["detail"] == "execute failed"
+    assert events.failures[0]["kwargs"]["selected_seasons"] == [1, 2]
+
+
+@pytest.mark.asyncio
+async def test_subscription_workflow_treats_payload_with_season_and_missing_type_as_tv() -> None:
+    module = _load_workflow_module()
+    payload = ForwardSubscribePayload(
+        tmdbid="808",
+        name="Demo Show",
+        type=None,
+        year="2024",
+        season=2,
+    )
+    case = _CaseSpec(
+        name="season_implies_tv",
+        payload=payload,
+        entry=None,
+        create_result=("created", "created", {"title": "Demo Show", "selected_seasons": [2]}),
+        expected_create_selected_seasons=[2],
+    )
+    workflow, _normalizer, _resolver, _repo, gateway, events = _build_workflow(module, case)
+
+    ok, detail = await workflow.ensure_subscription(payload)
+
+    assert (ok, detail) == (True, "created")
+    assert len(gateway.create_calls) == 1
+    assert gateway.create_calls[0]["media_type"] == "tv"
+    assert gateway.create_calls[0]["selected_seasons"] == [2]
+    assert events.successes[0]["kwargs"]["media_type"] == "tv"
+
+
+@pytest.mark.asyncio
 async def test_subscription_workflow_create_exists_refresh_empty_returns_failure() -> None:
     module = _load_workflow_module()
     case = _CaseSpec(
@@ -380,3 +436,72 @@ async def test_subscription_workflow_create_exists_refresh_failure_returns_failu
     assert gateway.update_calls == []
     assert len(gateway.create_calls) == 1
     assert gateway.create_calls[0]["selected_seasons"] == [3]
+
+
+@pytest.mark.asyncio
+async def test_subscription_workflow_defaults_season_filter_off_when_settings_unavailable(monkeypatch: pytest.MonkeyPatch) -> None:
+    module = _load_workflow_module()
+    config_module = importlib.import_module("forward_bridge.config")
+
+    def cur_settings_raises() -> object:
+        raise RuntimeError("settings unavailable")
+
+    monkeypatch.setattr(module, "get_enable_season_filter", config_module.get_enable_season_filter)
+    monkeypatch.setattr(config_module, "_cur_settings", cur_settings_raises)
+
+    payload = _payload(tmdbid="505", season=2)
+    normalizer = _FakePayloadNormalizer()
+    resolver = _FakeCatalogResolver()
+    repo = _FakeSubscriptionStateRepo(entry=None)
+    gateway = _FakeGateway(update_result=(True, "updated"), create_result=("created", "created", {"title": "Demo Show"}))
+    events = _FakeEvents()
+    workflow = module.SubscriptionWorkflow(
+        payload_normalizer=normalizer,
+        catalog_resolver=resolver,
+        state_repo=repo,
+        gateway=gateway,
+        events=events,
+    )
+
+    ok, detail = await workflow.ensure_subscription(payload)
+
+    assert (ok, detail) == (True, "created")
+    assert len(gateway.create_calls) == 1
+    assert gateway.create_calls[0]["selected_seasons"] == []
+
+
+@pytest.mark.asyncio
+async def test_subscription_workflow_existing_entry_defaults_season_filter_off_when_settings_unavailable(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    module = _load_workflow_module()
+    config_module = importlib.import_module("forward_bridge.config")
+
+    def cur_settings_raises() -> object:
+        raise RuntimeError("settings unavailable")
+
+    monkeypatch.setattr(module, "get_enable_season_filter", config_module.get_enable_season_filter)
+    monkeypatch.setattr(config_module, "_cur_settings", cur_settings_raises)
+
+    payload = _payload(tmdbid="606", season=2)
+    normalizer = _FakePayloadNormalizer()
+    resolver = _FakeCatalogResolver()
+    repo = _FakeSubscriptionStateRepo(entry={"uuid": "sub-existing", "name": "Demo Show", "selected_seasons": [1]})
+    gateway = _FakeGateway(update_result=(True, "updated"), create_result=None)
+    events = _FakeEvents()
+    workflow = module.SubscriptionWorkflow(
+        payload_normalizer=normalizer,
+        catalog_resolver=resolver,
+        state_repo=repo,
+        gateway=gateway,
+        events=events,
+    )
+
+    ok, detail = await workflow.ensure_subscription(payload)
+
+    assert (ok, detail) == (True, "already subscribed")
+    assert gateway.update_calls == []
+    assert events.failures == []
+    assert len(events.successes) == 1
+    assert events.successes[0]["event"] == "already_subscribed"
+    assert events.successes[0]["kwargs"]["reason"] == "not_season_mode_or_not_tv"

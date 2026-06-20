@@ -19,6 +19,19 @@ async def test_upload_fallback_policy_respects_size_limit_when_enabled():
     assert policy.can_upload(1025) is False
 
 
+async def test_upload_fallback_policy_rejects_boolean_size():
+    policy = UploadFallbackPolicy(enabled=True, max_bytes=1024)
+
+    assert policy.can_upload(False) is False
+    assert policy.can_upload(True) is False
+
+
+async def test_upload_fallback_policy_rejects_noninteger_size():
+    policy = UploadFallbackPolicy(enabled=True, max_bytes=1024)
+
+    assert policy.can_upload("1") is False
+
+
 async def test_disabled_uploader_returns_stable_error():
     result = await DisabledUploadFallback().upload("source-1", None, "0")
 

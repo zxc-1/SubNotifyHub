@@ -112,6 +112,8 @@ def parse_selected_seasons(raw: Any) -> tuple[bool, List[int]]:
 
 def guess_media_type(payload: ForwardSubscribePayload) -> str:
     """根据 Forward type 粗略判断 movie / tv。"""
+    if payload.season is not None:
+        return "tv"
     t = (payload.type or "").strip().lower()
     if any(k in t for k in ("剧", "tv", "series", "show")):
         return "tv"

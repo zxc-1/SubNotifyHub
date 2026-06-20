@@ -461,6 +461,51 @@ class TestProperty34UndoCorrectness:
         finally:
             cleanup_temp_db(db_path, store)
 
+    def test_undo_move_uses_target_cid_from_logged_target_path(self):
+        """move 撤销应使用日志里的 target_path CID，而不是路径 dirname
+
+        **Validates: Requirements 14.5**
+        """
+        db_path = create_temp_db()
+        store: OperationLogStore | None = None
+        try:
+            move_calls: list[tuple[str, int | str]] = []
+
+            class MockCloud115Ops:
+                async def move_file(self, file_id: str, target_cid: int) -> bool:
+                    move_calls.append((file_id, target_cid))
+                    return True
+
+            store = OperationLogStore(
+                db_path=db_path,
+                cloud115_ops=MockCloud115Ops(),
+            )
+
+            files = [
+                OperationFile(
+                    file_id="f1",
+                    path="/trash/a.mkv",
+                    name="a.mkv",
+                    size=1024,
+                    original_path="/movies/a.mkv",
+                    target_path="123",
+                )
+            ]
+            entry = run_async(
+                store.log_operation(
+                    op_type="move",
+                    files=files,
+                )
+            )
+
+            result = run_async(store.undo_operation(entry.op_id))
+
+            assert result.success is True
+            assert move_calls == [("f1", 123)]
+
+        finally:
+            cleanup_temp_db(db_path, store)
+
     def test_undo_marks_operation_as_undone(self):
         """撤销后应标记操作为已撤销
 

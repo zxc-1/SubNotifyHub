@@ -15,14 +15,16 @@ class RapidMaterialResolver:
         hybrid_max_bytes: int = 2 * 1024 * 1024 * 1024,
         chunk_size: int = 1024 * 1024,
     ) -> None:
-        self.allow_hybrid_hash = allow_hybrid_hash
-        self.preid_size = preid_size
+        self.allow_hybrid_hash = _option_bool(allow_hybrid_hash)
+        self.preid_size = 0 if preid_size < 0 else preid_size
         self.hybrid_max_bytes = hybrid_max_bytes
-        self.chunk_size = chunk_size
+        self.chunk_size = 1 if chunk_size == 0 else chunk_size
 
     async def resolve_from_source(self, obj: SourceObject, reader: RangeReader | None, source_stage: SourceStage) -> RapidMaterial:
         if obj.is_dir:
             return self._reject(obj, "SOURCE_IS_DIRECTORY")
+        if not isinstance(obj.size, int) or isinstance(obj.size, bool) or obj.size < 0:
+            return self._reject(obj, "SOURCE_METADATA_INVALID")
         sha1 = self._normalize_sha1(obj.hashes.sha1)
         if sha1 is not None:
             if reader is None:
@@ -75,3 +77,9 @@ class RapidMaterialResolver:
 
     def _reject(self, obj: SourceObject, reason: str) -> RapidMaterial:
         return RapidMaterial(MaterialMode.REJECT, SourceStage.NONE, obj.name, obj.size, None, None, False, reason)
+
+
+def _option_bool(value: object) -> bool:
+    if isinstance(value, str) and value.strip().lower() == "false":
+        return False
+    return bool(value)

@@ -4,6 +4,7 @@ from importlib import import_module
 from typing import TYPE_CHECKING, Any, Dict, Optional
 
 from core.logging import get_biz_logger
+from tg_bot.infra.telegram_retry_ops import tg_api_retry_options
 
 
 class _TelegramApiProxy:
@@ -76,6 +77,7 @@ async def try_primary_edit(request: EditMessageInput) -> Optional[Dict[str, Any]
         request.chat_id,
         "editMessageText",
         json_payload=edit_text_payload(request),
+        **tg_api_retry_options(log_ctx="tg:editMessageText"),
     )
 
 
@@ -85,6 +87,7 @@ async def try_markup_edit(request: EditMessageInput, *, detail_message: str) -> 
             request.chat_id,
             "editMessageCaption",
             json_payload=edit_caption_payload(request),
+            **tg_api_retry_options(log_ctx="tg:editMessageCaption"),
         )
     except Exception:
         biz.detail(detail_message)
@@ -92,35 +95,33 @@ async def try_markup_edit(request: EditMessageInput, *, detail_message: str) -> 
     return edit_completed(response)
 
 
-async def fallback_send_new_message(request: EditMessageInput) -> None:
+async def fallback_send_new_message(request: EditMessageInput) -> bool:
     await core_api.tg_send_message(request.chat_id, request.text, reply_markup=request.reply_markup)
+    return True
 
 
-async def tg_edit_message(chat_id: int, message_id: int, text: TelegramTextLike) -> None:
+async def tg_edit_message(chat_id: int, message_id: int, text: TelegramTextLike) -> Optional[bool]:
     if not chat_id:
-        return
+        return False
     request = normalize_edit_input(chat_id, message_id, text)
     if not request.message_id:
-        await fallback_send_new_message(request)
-        return
+        return await fallback_send_new_message(request)
 
     core_api._log_edit_audit(request, with_keyboard=False)
     if request.reply_markup is not None:
-        await tg_edit_message_kb(chat_id, message_id, request.text, reply_markup=request.reply_markup)
-        return
+        return await tg_edit_message_kb(chat_id, message_id, request.text, reply_markup=request.reply_markup)
 
     response = await try_primary_edit(request)
     if edit_completed(response):
-        return
+        return True
     if response is None:
-        await fallback_send_new_message(request)
-        return
+        return None
     if await try_markup_edit(
         request,
         detail_message="ℹ️ 编辑消息标题失败：editMessageCaption API 调用异常。可能原因：消息不是媒体类型或已被删除。影响：将回退到发送新消息",
     ):
-        return
-    await fallback_send_new_message(request)
+        return True
+    return await fallback_send_new_message(request)
 
 
 async def tg_edit_message_kb(
@@ -128,26 +129,27 @@ async def tg_edit_message_kb(
     message_id: int,
     text: TelegramTextLike,
     reply_markup: Optional[Dict[str, Any]] = None,
-) -> None:
+) -> Optional[bool]:
     if not chat_id:
-        return
+        return False
     request = normalize_edit_input(chat_id, message_id, text, reply_markup)
     if not request.message_id:
-        await fallback_send_new_message(request)
-        return
+        return await fallback_send_new_message(request)
 
     core_api._log_edit_audit(request, with_keyboard=True)
     response = await try_primary_edit(request)
     if edit_completed(response):
-        return
+        return True
+    if response is None:
+        return None
     if await try_markup_edit(
         request,
         detail_message=(
             "ℹ️ 编辑消息标题（带键盘）失败：editMessageCaption API 调用异常。可能原因：消息不是媒体类型、已被删除或键盘格式错误。影响：将回退到发送新消息"
         ),
     ):
-        return
-    await fallback_send_new_message(request)
+        return True
+    return await fallback_send_new_message(request)
 
 
 async def tg_edit_message_caption_kb(
@@ -155,12 +157,12 @@ async def tg_edit_message_caption_kb(
     message_id: int,
     text: TelegramTextLike,
     reply_markup: Optional[Dict[str, Any]] = None,
-) -> None:
+) -> Optional[bool]:
     if not chat_id:
-        return
+        return False
     if not message_id:
         await core_api.tg_send_message(chat_id, text, reply_markup=reply_markup)
-        return
+        return True
 
     text2, rm2 = core_api._coerce_text_and_markup(text, reply_markup)
     core_api._tg_audit_max_len()
@@ -187,13 +189,20 @@ async def tg_edit_message_caption_kb(
     if rm2 is not None:
         payload["reply_markup"] = rm2
 
-    response = await core_api._tg_call_json_ordered(int(chat_id), "editMessageCaption", json_payload=payload)
+    response = await core_api._tg_call_json_ordered(
+        int(chat_id),
+        "editMessageCaption",
+        json_payload=payload,
+        **tg_api_retry_options(log_ctx="tg:editMessageCaption"),
+    )
+    if response is None:
+        return None
     if response and response.get("ok") is True:
-        return
+        return True
     if response:
         desc = str(response.get("description") or "")
         if "message is not modified" in desc.lower():
-            return
+            return True
         lowered = desc.lower()
         if (
             "no caption" in lowered
@@ -202,8 +211,7 @@ async def tg_edit_message_caption_kb(
             or "can't edit caption" in lowered
             or "can\\u0027t edit caption" in lowered
         ):
-            await tg_edit_message_kb(chat_id, message_id, text2, reply_markup=rm2)
-            return
+            return await tg_edit_message_kb(chat_id, message_id, text2, reply_markup=rm2)
         try:
             biz.warn(
                 "⚠️ TG 编辑标题失败：将回退为发送新消息。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
@@ -219,22 +227,23 @@ async def tg_edit_message_caption_kb(
             suppress(site="tg_api:edit_caption:fallback_warn", exc=exc, logger=biz, fallback=None)
 
     await core_api.tg_send_message(chat_id, text2, reply_markup=rm2)
+    return True
 
 
-async def tg_edit_message_caption_clear_kb(chat_id: int, message_id: int, text: TelegramTextLike) -> None:
+async def tg_edit_message_caption_clear_kb(chat_id: int, message_id: int, text: TelegramTextLike) -> Optional[bool]:
     try:
         await tg_clear_keyboard(chat_id, message_id)
     except Exception:
         biz.detail("ℹ️ 清除消息键盘失败：editMessageReplyMarkup API 调用异常。可能原因：消息已被删除或不是机器人发送的消息。影响：旧的按钮可能仍然可点击")
-    await tg_edit_message_caption_kb(chat_id, message_id, text, reply_markup={"inline_keyboard": []})
+    return await tg_edit_message_caption_kb(chat_id, message_id, text, reply_markup={"inline_keyboard": []})
 
 
-async def tg_edit_message_clear_kb(chat_id: int, message_id: int, text: TelegramTextLike) -> None:
+async def tg_edit_message_clear_kb(chat_id: int, message_id: int, text: TelegramTextLike) -> Optional[bool]:
     try:
         await tg_clear_keyboard(chat_id, message_id)
     except Exception:
         biz.detail("ℹ️ 清除消息键盘失败：editMessageReplyMarkup API 调用异常。可能原因：消息已被删除或不是机器人发送的消息。影响：旧的按钮可能仍然可点击")
-    await tg_edit_message_kb(chat_id, message_id, text, reply_markup={"inline_keyboard": []})
+    return await tg_edit_message_kb(chat_id, message_id, text, reply_markup={"inline_keyboard": []})
 
 
 async def tg_clear_keyboard(chat_id: int, message_id: int) -> None:
@@ -253,6 +262,7 @@ async def tg_clear_keyboard(chat_id: int, message_id: int) -> None:
             "message_id": int(message_id),
             "reply_markup": {"inline_keyboard": []},
         },
+        **tg_api_retry_options(log_ctx="tg:editMessageReplyMarkup"),
     )
 
 

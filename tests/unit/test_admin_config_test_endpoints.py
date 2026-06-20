@@ -18,14 +18,14 @@ from core.bootstrap import create_app
 pytestmark = pytest.mark.filterwarnings("ignore::pytest.PytestUnhandledThreadExceptionWarning")
 
 
-def _make_client(monkeypatch) -> TestClient:
+def _make_client(monkeypatch, **client_kwargs) -> TestClient:
     app = create_app()
 
     def _admin_user(_request: Request) -> str:
         return "admin"
 
     app.dependency_overrides[get_admin_user] = _admin_user
-    return TestClient(app)
+    return TestClient(app, **client_kwargs)
 
 
 # ---------------------------------------------------------------------------
@@ -59,6 +59,26 @@ def test_config_test_notifier_returns_summary_when_types_valid(monkeypatch):
         assert "telegram" in data.get("available_types", [])
         assert "queue_capacity" in data
         assert data["concurrency"] == 3
+
+
+def test_config_test_notifier_reports_notifier_worker_concurrency(monkeypatch):
+    import admin.routes_config as rc
+
+    fake = type("S", (), {})()
+    fake.NOTIFIER_TYPES = ""
+    fake.NOTIFIER_MAX_QUEUE_SIZE = 123
+    fake.NOTIFIER_WORKER_CONCURRENCY = 7
+    fake.NOTIFIER_DRY_RUN = False
+    fake.NOTIFIER_SEND_PARALLEL = False
+    monkeypatch.setattr(rc, "get_settings", lambda: fake)
+
+    with _make_client(monkeypatch) as c:
+        r = c.get("/admin/api/config/test/notifier")
+        assert r.status_code == 200, r.text
+        env = r.json()
+        assert env.get("success") is True, env
+        data = env.get("data") or {}
+        assert data["concurrency"] == 7
 
 
 def test_config_test_notifier_400_when_types_unknown(monkeypatch):
@@ -182,6 +202,7 @@ def test_config_test_telegram_502_when_get_me_fails(monkeypatch):
         assert r.status_code == 502, r.text
         env = r.json()
         assert env.get("success") is False
+        assert "Unauthorized" in str((env.get("error") or {}).get("message") or "")
 
 
 def test_config_test_telegram_uses_body_token_when_provided(monkeypatch):
@@ -214,6 +235,85 @@ def test_config_test_telegram_uses_body_token_when_provided(monkeypatch):
         r = c.post("/admin/api/config/test/telegram", json={"token": "form-supplied"})
         assert r.status_code == 200, r.text
         assert captured.get("token") == "form-supplied"
+
+
+def test_config_test_telegram_rejects_non_object_body_instead_of_falling_back_to_settings_token(monkeypatch):
+    import admin.routes_config as rc
+
+    fake = type("S", (), {})()
+    fake.TG_BOT_TOKEN = "old:saved-token"
+    monkeypatch.setattr(rc, "get_settings", lambda: fake)
+
+    calls: list[str] = []
+
+    async def _fake_tg_call_json(method, **kwargs):
+        calls.append(str(kwargs.get("token", "")))
+        return {"ok": True, "result": {"id": 1, "username": "oldbot"}}
+
+    import tg_bot.infra.telegram_api as tg_api
+
+    monkeypatch.setattr(tg_api, "tg_call_json", _fake_tg_call_json)
+
+    with _make_client(monkeypatch) as c:
+        r = c.post("/admin/api/config/test/telegram", json=["not", "an", "object"])
+        assert r.status_code == 400, r.text
+        env = r.json()
+        assert env.get("success") is False
+        assert calls == []
+
+
+def test_config_test_telegram_rejects_json_null_body_instead_of_falling_back_to_settings_token(monkeypatch):
+    import admin.routes_config as rc
+
+    fake = type("S", (), {})()
+    fake.TG_BOT_TOKEN = "old:saved-token"
+    monkeypatch.setattr(rc, "get_settings", lambda: fake)
+
+    calls: list[str] = []
+
+    async def _fake_tg_call_json(method, **kwargs):
+        calls.append(str(kwargs.get("token", "")))
+        return {"ok": True, "result": {"id": 1, "username": "oldbot"}}
+
+    import tg_bot.infra.telegram_api as tg_api
+
+    monkeypatch.setattr(tg_api, "tg_call_json", _fake_tg_call_json)
+
+    with _make_client(monkeypatch) as c:
+        r = c.post("/admin/api/config/test/telegram", content="null", headers={"content-type": "application/json"})
+        assert r.status_code == 400, r.text
+        env = r.json()
+        assert env.get("success") is False
+        assert calls == []
+
+
+def test_config_test_telegram_rejects_whitespace_json_body_instead_of_falling_back_to_settings_token(monkeypatch):
+    import admin.routes_config as rc
+
+    fake = type("S", (), {})()
+    fake.TG_BOT_TOKEN = "old:saved-token"
+    monkeypatch.setattr(rc, "get_settings", lambda: fake)
+
+    calls: list[str] = []
+
+    async def _fake_tg_call_json(method, **kwargs):
+        calls.append(str(kwargs.get("token", "")))
+        return {"ok": True, "result": {"id": 1, "username": "oldbot"}}
+
+    import tg_bot.infra.telegram_api as tg_api
+
+    monkeypatch.setattr(tg_api, "tg_call_json", _fake_tg_call_json)
+
+    with _make_client(monkeypatch) as c:
+        r = c.post(
+            "/admin/api/config/test/telegram",
+            content="   ",
+            headers={"content-type": "application/json"},
+        )
+        assert r.status_code == 400, r.text
+        env = r.json()
+        assert env.get("success") is False
+        assert calls == []
 
 
 # ---------------------------------------------------------------------------
@@ -288,6 +388,33 @@ def test_config_test_emby_502_on_network_error(monkeypatch):
         assert r.status_code == 502, r.text
 
 
+def test_test_emby_connection_returns_502_when_response_body_is_not_json(monkeypatch):
+    import admin.routes_config as rc
+
+    class _NonJsonResponse:
+        status_code = 200
+
+        def json(self):
+            raise ValueError("not json")
+
+    class _FakeClient:
+        async def get(self, *_args, **_kwargs):
+            return _NonJsonResponse()
+
+    async def _fake_get_http_client():
+        return _FakeClient()
+
+    monkeypatch.setattr(rc, "get_http_client", _fake_get_http_client)
+
+    with _make_client(monkeypatch, raise_server_exceptions=False) as c:
+        r = c.post("/admin/api/config/test/emby", json={"url": "http://emby.example", "key": "k"})
+
+    assert r.status_code == 502, r.text
+    env = r.json()
+    assert env.get("success") is False
+    assert "JSON" in str((env.get("error") or {}).get("message") or "")
+
+
 def test_config_test_webhook_reports_unsecured_state(monkeypatch):
     import admin.routes_config as rc
 
@@ -314,6 +441,31 @@ def test_config_test_webhook_reports_unsecured_state(monkeypatch):
         assert data["secret_set"] is False
         assert data["allowed_ips_count"] == 0
         assert any("Secret" in i or "IP" in i for i in data.get("issues") or [])
+
+
+def test_config_test_webhook_reads_webhook_trust_proxy_headers(monkeypatch):
+    import admin.routes_config as rc
+
+    real_settings = rc.get_settings()
+    fake = type("S", (), {})()
+    for k in dir(real_settings):
+        if k.startswith("_"):
+            continue
+        try:
+            setattr(fake, k, getattr(real_settings, k))
+        except Exception:  # noqa: BLE001
+            continue
+    fake.WEBHOOK_SECRET = "super-secret"
+    fake.WEBHOOK_ALLOWED_IPS = ["10.0.0.1"]
+    fake.WEBHOOK_TRUST_PROXY = False
+    fake.WEBHOOK_TRUST_PROXY_HEADERS = True
+    monkeypatch.setattr(rc, "get_settings", lambda: fake)
+
+    with _make_client(monkeypatch) as c:
+        r = c.get("/admin/api/config/test/webhook")
+        assert r.status_code == 200, r.text
+        data = r.json().get("data") or {}
+        assert data["trust_proxy"] is True
 
 
 def test_config_test_webhook_reports_secure_state(monkeypatch):

@@ -9,8 +9,9 @@ import pytest
 
 from domain.events import SourceEvent
 from domain.models import EmbyItem, LocalMeta, NotificationContent
-from notifier.errors import PermanentNotifyError
+from notifier.errors import PermanentNotifyError, RetryableNotifyError
 from notifier.hooked_notifier import HookedNotifier
+from notifier.notifiers.base import Notifier
 from notifier.notifiers.composite import CompositeNotifier
 from notifier.service import enrich_covers, pipeline_content, pipeline_enrich, pipeline_extract
 from notifier.telegram.flow_types import TelegramSendContext
@@ -30,6 +31,24 @@ def test_normalize_source_payload_accepts_typed_event() -> None:
     assert source_event is event
     assert payload_dict["Event"] == "library.new"
     assert item_raw["Id"] == "1"
+
+
+def test_normalize_source_payload_uses_typed_event_item_raw_when_raw_payload_empty() -> None:
+    event = SourceEvent(
+        source="emby",
+        raw={},
+        library_name="Movies",
+        library_id="lib-1",
+        item_raw={"Id": "1", "Name": "Demo", "Type": "Movie"},
+    )
+
+    source_event, payload_dict, item_raw = pipeline_extract._normalize_source_payload(event)  # type: ignore[attr-defined]
+
+    assert source_event is event
+    assert item_raw == {"Id": "1", "Name": "Demo", "Type": "Movie"}
+    assert payload_dict["Item"] == item_raw
+    assert payload_dict["LibraryName"] == "Movies"
+    assert payload_dict["LibraryId"] == "lib-1"
 
 
 def test_resolution_label_from_height_maps_common_buckets() -> None:
@@ -146,6 +165,29 @@ async def test_telegram_notifier_missing_config_fails_composite_require_all() ->
 
 
 @pytest.mark.asyncio
+async def test_composite_soft_parallel_keeps_success_when_one_channel_succeeds() -> None:
+    sent: list[str] = []
+
+    class _OkNotifier(Notifier):
+        async def send(self, content: NotificationContent) -> None:
+            sent.append(content.text or "")
+
+    class _RetryableFailNotifier(Notifier):
+        async def send(self, content: NotificationContent) -> None:
+            raise RetryableNotifyError(f"temporary failure: {content.text}")
+
+    composite = CompositeNotifier(
+        [_OkNotifier(), _RetryableFailNotifier()],
+        parallel=True,
+        require_all=False,
+    )
+
+    await composite.send(NotificationContent(text="demo"))
+
+    assert sent == ["demo"]
+
+
+@pytest.mark.asyncio
 async def test_hooked_notifier_does_not_fire_on_sent_when_telegram_config_missing() -> None:
     notifier = TelegramNotifier(settings=SimpleNamespace(TG_BOT_TOKEN="", TG_CHAT_ID="", TG_PARSE_MODE=""))
     sent: list[str] = []
@@ -199,6 +241,42 @@ async def test_local_telegram_fallback_caller_falls_back_to_local_httpx_and_clos
     assert result == {"ok": True, "result": {"message_id": 1}}
     assert calls[0][0] == "post"
     assert calls[1] == ("aclose", None)
+
+
+@pytest.mark.asyncio
+async def test_local_telegram_fallback_caller_preserves_status_for_json_error(monkeypatch) -> None:
+    from notifier.telegram.telegram_fallback_caller import LocalTelegramFallbackCaller
+
+    class _FakeResponse:
+        status_code = 429
+        text = '{"ok": false, "description": "Too Many Requests"}'
+
+        def json(self) -> dict[str, object]:
+            return {
+                "ok": False,
+                "error_code": 429,
+                "description": "Too Many Requests",
+                "parameters": {"retry_after": 3},
+            }
+
+    class _FakeSharedClient:
+        async def post(self, url, *, json=None, data=None, files=None, timeout=None):  # type: ignore[no-untyped-def]
+            del url, json, data, files, timeout
+            return _FakeResponse()
+
+    async def fake_get_http_client():  # type: ignore[no-untyped-def]
+        return _FakeSharedClient()
+
+    monkeypatch.setitem(sys.modules, "core.http", ModuleType("core.http"))
+    monkeypatch.setattr(sys.modules["core.http"], "get_http_client", fake_get_http_client, raising=False)
+
+    caller = LocalTelegramFallbackCaller("token-429")
+
+    result = await caller.call_json("sendMessage", params={"text": "hello"})
+
+    assert result["ok"] is False
+    assert result["_status"] == 429
+    assert result["parameters"] == {"retry_after": 3}
 
 
 @pytest.mark.asyncio
@@ -274,6 +352,21 @@ async def test_local_telegram_fallback_caller_retries_without_parse_mode_when_tg
         {"text": "hello", "parse_mode": "Markdown"},
         {"text": "hello"},
     ]
+
+
+@pytest.mark.asyncio
+async def test_telegram_transport_rejects_ok_true_when_http_status_is_5xx() -> None:
+    from notifier.telegram.telegram_transport import TelegramTransport
+
+    class _FakeCaller:
+        async def call_json(self, method, *, params=None, files=None):  # type: ignore[no-untyped-def]
+            del method, params, files
+            return {"ok": True, "result": {"message_id": 1}, "_status": 502}
+
+    transport = TelegramTransport(_FakeCaller())
+
+    with pytest.raises(RetryableNotifyError):
+        await transport.call("sendMessage", json_payload={"text": "hello"})
 
 
 def test_telegram_notifier_build_send_chunks_delegates_to_pipeline_owner(monkeypatch) -> None:
@@ -633,6 +726,41 @@ async def test_worker_lifecycle_stop_cancels_workers_when_queue_full_and_cleans_
 
 
 @pytest.mark.asyncio
+async def test_worker_lifecycle_stop_writes_deadletter_for_cancelled_delayed_retry(monkeypatch) -> None:
+    from notifier import worker_lifecycle
+    from notifier.worker_types import TaskEnvelope
+
+    worker = NotificationWorker(handler=lambda payload: None)  # type: ignore[arg-type]
+    env = TaskEnvelope(payload={"event": "demo"}, trace_id="trace-retry", kind="kind-retry", attempts=2)
+    deadletters: list[tuple[str, TaskEnvelope, BaseException | None]] = []
+    entered_sleep = asyncio.Event()
+
+    async def fake_sleep(_seconds: float) -> None:
+        entered_sleep.set()
+        await asyncio.Event().wait()
+
+    async def fake_write_deadletter_async(*, reason, env, exc=None):  # type: ignore[no-untyped-def]
+        deadletters.append((reason, env, exc))
+
+    monkeypatch.setattr("notifier.worker.asyncio.sleep", fake_sleep)
+    monkeypatch.setattr(worker, "_write_deadletter_async", fake_write_deadletter_async)
+
+    delayed_task = asyncio.create_task(worker._delayed_requeue(env, delay=30))
+    worker._delayed_tasks = {delayed_task}
+
+    await entered_sleep.wait()
+    await worker_lifecycle.stop(worker)
+
+    assert worker._stopped is True
+    assert worker._delayed_tasks == set()
+    assert len(deadletters) == 1
+    assert deadletters[0][0] == "retry_requeue_worker_stopped"
+    assert deadletters[0][1] is env
+    assert deadletters[0][2] is not None
+    assert deadletters[0][2].failure_stage == "notifier_worker"
+
+
+@pytest.mark.asyncio
 async def test_notification_worker_enqueue_with_backpressure_writes_deadletter_when_no_wait(monkeypatch) -> None:
     from notifier.worker_types import TaskEnvelope
 
@@ -702,6 +830,99 @@ async def test_notification_worker_enqueue_with_backpressure_writes_deadletter_w
     assert result.status == EnqueueStatus.QUEUE_FULL
     assert result.reason == "queue_full_timeout"
     assert deadletters[0][0] == "queue_full_timeout"
+    assert deadletters[0][1] is env
+    assert deadletters[0][2] is not None
+    assert deadletters[0][2].failure_stage == "notifier_worker"
+
+
+@pytest.mark.asyncio
+async def test_notification_worker_delayed_requeue_writes_deadletter_when_queue_stays_full(monkeypatch) -> None:
+    from notifier.worker_types import TaskEnvelope
+
+    worker = NotificationWorker(handler=lambda payload: None)  # type: ignore[arg-type]
+    env = TaskEnvelope(payload={"event": "demo"}, trace_id="trace-retry", kind="kind-retry", attempts=2)
+    deadletters: list[tuple[str, TaskEnvelope, BaseException | None]] = []
+
+    class _QueueStillFullStub:
+        def put_nowait(self, _item) -> None:
+            raise asyncio.QueueFull
+
+        async def put(self, _item) -> None:
+            raise RuntimeError("still full")
+
+        def qsize(self) -> int:
+            return 3
+
+        maxsize = 3
+
+    async def fake_write_deadletter_async(*, reason, env, exc=None):  # type: ignore[no-untyped-def]
+        deadletters.append((reason, env, exc))
+
+    monkeypatch.setattr(worker, "_queue", _QueueStillFullStub())
+    monkeypatch.setattr(worker, "_write_deadletter_async", fake_write_deadletter_async)
+
+    await worker._delayed_requeue(env, delay=0)
+
+    assert deadletters[0][0] == "retry_requeue_queue_full"
+    assert deadletters[0][1] is env
+    assert deadletters[0][2] is not None
+    assert deadletters[0][2].failure_stage == "notifier_worker"
+
+
+@pytest.mark.asyncio
+async def test_notification_worker_delayed_requeue_writes_deadletter_when_worker_stopped(monkeypatch) -> None:
+    from notifier.worker_types import TaskEnvelope
+
+    worker = NotificationWorker(handler=lambda payload: None)  # type: ignore[arg-type]
+    worker._stopped = True
+    env = TaskEnvelope(payload={"event": "demo"}, trace_id="trace-retry", kind="kind-retry", attempts=2)
+    deadletters: list[tuple[str, TaskEnvelope, BaseException | None]] = []
+
+    async def fake_write_deadletter_async(*, reason, env, exc=None):  # type: ignore[no-untyped-def]
+        deadletters.append((reason, env, exc))
+
+    monkeypatch.setattr(worker, "_write_deadletter_async", fake_write_deadletter_async)
+
+    await worker._delayed_requeue(env, delay=0)
+
+    assert len(deadletters) == 1
+    assert deadletters[0][0] == "retry_requeue_worker_stopped"
+    assert deadletters[0][1] is env
+    assert deadletters[0][2] is not None
+    assert deadletters[0][2].failure_stage == "notifier_worker"
+
+
+@pytest.mark.asyncio
+async def test_notification_worker_retry_schedule_failure_deadletters_before_ack(monkeypatch) -> None:
+    from notifier.worker_types import TaskEnvelope
+
+    worker = NotificationWorker(handler=lambda payload: None)  # type: ignore[arg-type]
+    env = TaskEnvelope(payload={"event": "demo"}, trace_id="trace-retry", kind="kind-retry", attempts=0)
+    deadletters: list[tuple[str, TaskEnvelope, BaseException | None]] = []
+
+    def fake_create_task_logged(coro, **_kwargs):  # type: ignore[no-untyped-def]
+        coro.close()
+        raise RuntimeError("loop closing")
+
+    async def fake_write_deadletter_async(*, reason, env, exc=None):  # type: ignore[no-untyped-def]
+        deadletters.append((reason, env, exc))
+
+    monkeypatch.setattr("notifier.worker.create_task_logged", fake_create_task_logged)
+    monkeypatch.setattr(worker, "_write_deadletter_async", fake_write_deadletter_async)
+
+    await worker._schedule_retry(
+        exc=RetryableNotifyError("temporary failure"),
+        payload=env.payload,
+        env=env,
+        trace_id=env.trace_id,
+        kind=env.kind,
+        attempts=1,
+        max_attempts=3,
+        base_backoff=0,
+    )
+
+    assert len(deadletters) == 1
+    assert deadletters[0][0] == "retry_schedule_failed"
     assert deadletters[0][1] is env
     assert deadletters[0][2] is not None
     assert deadletters[0][2].failure_stage == "notifier_worker"
@@ -897,6 +1118,97 @@ def test_success_response_json_uses_reloaded_effective_defaults(monkeypatch) -> 
         "TG_BOT_ALLOWED_USER_IDS": "[1001, 1002]",
         "TG_BOT_INBOUND_ENABLED": True,
     }
+
+
+def test_tgbot_config_payload_respects_string_false_bool_settings() -> None:
+    settings = SimpleNamespace(
+        TG_BOT_TOKEN="",
+        TG_CHAT_ID="",
+        TG_BOT_MODE="polling",
+        TG_BOT_POLL_TIMEOUT=25,
+        TG_BOT_POLL_DROP_PENDING_UPDATES="false",
+        TG_BOT_WEBHOOK_URL="",
+        TG_BOT_WEBHOOK_SECRET="",
+        TG_BOT_WEBHOOK_DROP_PENDING="false",
+        TG_BOT_WEBHOOK_RETURN_OK="false",
+        TG_BOT_JOB_ENABLED="false",
+        TG_BOT_INBOUND_ENABLED="false",
+        TG_BOT_OUTBOX_ENABLED="false",
+        TG_PARSE_MODE="Markdown",
+        TG_BOT_RATE_LIMIT=80,
+        TG_BOT_ALLOWED_USER_IDS="",
+        CLOUD115_COOKIE="",
+        CLOUD115_QR_APP="alipaymini",
+        CLOUD115_DUP_MODE="",
+        CLOUD115_DUP_WINDOW_MINUTES=10,
+        CLOUD115_HEALTHCHECK_ENABLED="false",
+        CLOUD115_POLL_ON_SUBMIT="false",
+        TG_BOT_FEATURES="",
+        TG_BOT_FEATURES_DISABLED="",
+    )
+
+    payload = asyncio.run(tgbot_usecases.build_tgbot_config_response(settings))["config"]
+
+    for key in (
+        "poll_drop_pending",
+        "webhook_drop_pending",
+        "webhook_return_ok",
+        "job_enabled",
+        "inbound_enabled",
+        "outbox_enabled",
+        "cloud115_health_enabled",
+        "cloud115_poll_on_submit",
+    ):
+        assert payload[key] is False
+
+
+def test_tgbot_config_payload_parses_allowed_user_ids_json_array_string() -> None:
+    settings = SimpleNamespace(
+        TG_BOT_ALLOWED_USER_IDS="[1001, 1002]",
+        TG_BOT_FEATURES="",
+        TG_BOT_FEATURES_DISABLED="",
+    )
+
+    payload = asyncio.run(tgbot_usecases.build_tgbot_config_response(settings))["config"]
+
+    assert payload["allowed_user_ids"] == [1001, 1002]
+
+
+def test_tgbot_config_payload_falls_back_to_legacy_alias_when_current_alias_blank() -> None:
+    settings = SimpleNamespace(
+        TG_RATE_LIMIT_MS="",
+        TG_BOT_RATE_LIMIT=250,
+        TG_OUTBOX_ENABLED="",
+        TG_BOT_OUTBOX_ENABLED="false",
+        TG_BOT_WEBHOOK_RETURN_OK_ON_ERROR="",
+        TG_BOT_WEBHOOK_RETURN_OK="false",
+        TG_BOT_ALLOWED_USER_IDS="",
+        TG_BOT_FEATURES="",
+        TG_BOT_FEATURES_DISABLED="",
+    )
+
+    payload = asyncio.run(tgbot_usecases.build_tgbot_config_response(settings))["config"]
+
+    assert payload["rate_limit"] == 250
+    assert payload["outbox_enabled"] is False
+    assert payload["webhook_return_ok"] is False
+
+
+def test_tgbot_config_payload_reads_current_runtime_keys() -> None:
+    settings = SimpleNamespace(
+        TG_RATE_LIMIT_MS=123,
+        TG_OUTBOX_ENABLED=False,
+        TG_BOT_WEBHOOK_RETURN_OK_ON_ERROR=False,
+        TG_BOT_ALLOWED_USER_IDS="",
+        TG_BOT_FEATURES="",
+        TG_BOT_FEATURES_DISABLED="",
+    )
+
+    payload = asyncio.run(tgbot_usecases.build_tgbot_config_response(settings))["config"]
+
+    assert payload["rate_limit"] == 123
+    assert payload["outbox_enabled"] is False
+    assert payload["webhook_return_ok"] is False
 
 
 def test_config_json_delegates_to_snapshot_helpers(monkeypatch) -> None:

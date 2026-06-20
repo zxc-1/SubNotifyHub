@@ -1,9 +1,14 @@
 from __future__ import annotations
 
 import asyncio
+import json
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
+import pytest
+
+from services.dedup.models import DedupConfig
 from services.dedup.services.scheduler import DedupScheduler, ScheduleConfig
 from services.dedup.stores.config_store import ConfigStore
 
@@ -126,6 +131,28 @@ def test_scheduler_without_scan_callback_records_failed_run_instead_of_success()
     _run(_go())
 
 
+def test_scheduler_notify_failure_marks_run_failed_instead_of_success() -> None:
+    async def _go() -> None:
+        async def scan_callback(*, target: str, incremental: bool) -> str:  # noqa: ARG001
+            return "scan-task-notify-fail"
+
+        async def notify_callback(*, task_id: str | None, result: str) -> None:  # noqa: ARG001
+            raise RuntimeError("notify transport unavailable")
+
+        scheduler = DedupScheduler(scan_callback=scan_callback, notify_callback=notify_callback)
+
+        await scheduler._execute_scheduled_task()
+
+        status = await scheduler.get_status()
+        assert status.total_runs == 1
+        assert status.successful_runs == 0
+        assert status.failed_runs == 1
+        assert status.last_run_result == "failed"
+        assert status.last_run_task_id == "scan-task-notify-fail"
+
+    _run(_go())
+
+
 def test_global_scheduler_uses_default_callbacks_when_created_without_arguments(monkeypatch) -> None:
     async def _go() -> None:
         from services.dedup.services import scheduler as scheduler_module
@@ -167,5 +194,109 @@ def test_global_scheduler_uses_default_callbacks_when_created_without_arguments(
         finally:
             await scheduler.stop()
             scheduler_module.reset_scheduler()
+
+    _run(_go())
+
+
+def test_lifecycle_stop_resets_global_scheduler_singleton() -> None:
+    async def _go() -> None:
+        from bootstrap.lifecycle_hooks import _stop_dedup_scheduler
+        from services.dedup.services import scheduler as scheduler_module
+
+        scheduler_module.reset_scheduler()
+        scheduler = scheduler_module.get_scheduler()
+
+        try:
+            await _stop_dedup_scheduler(None, None)
+
+            assert scheduler_module._scheduler is None
+            assert scheduler_module.get_scheduler() is not scheduler
+        finally:
+            await scheduler.stop()
+            scheduler_module.reset_scheduler()
+
+    _run(_go())
+
+
+def test_default_clean_callback_forwards_move_target_dir_from_dedup_config(
+    monkeypatch,
+    tmp_path: Path,
+) -> None:
+    async def _go() -> None:
+        from services.dedup.services import scheduler as scheduler_module
+
+        seen: dict[str, Any] = {}
+        store = ConfigStore(storage_path=str(tmp_path / "cfg.json"))
+        await store.save_config(DedupConfig(clean_mode="move", clean_target_dir="123"))
+
+        class _Scanner:
+            async def get_duplicate_groups(self, task_id: str):
+                assert task_id == "task-1"
+                return ["group-1"]
+
+        class _BatchOps:
+            async def clean_all_non_recommended(
+                self,
+                groups,
+                action: str = "move",
+                target_dir: str | None = None,
+                dry_run: bool = False,
+            ):
+                seen["call"] = {
+                    "groups": groups,
+                    "action": action,
+                    "target_dir": target_dir,
+                    "dry_run": dry_run,
+                }
+                return SimpleNamespace(failed_count=0, success_count=1)
+
+        monkeypatch.setattr("services.dedup.services.scanner.get_media_scanner", lambda: _Scanner())
+        monkeypatch.setattr("services.dedup.services.batch_ops.get_batch_ops_service", lambda: _BatchOps())
+        monkeypatch.setattr("services.dedup.stores.config_store.get_config_store", lambda: store)
+
+        await scheduler_module._default_clean_callback(task_id="task-1", mode="move")
+
+        assert seen["call"] == {
+            "groups": ["group-1"],
+            "action": "move",
+            "target_dir": "123",
+            "dry_run": False,
+        }
+
+    _run(_go())
+
+
+def test_default_clean_callback_rejects_non_numeric_move_target_dir_before_batch_clean(
+    monkeypatch,
+    tmp_path: Path,
+) -> None:
+    async def _go() -> None:
+        from services.dedup.services import scheduler as scheduler_module
+
+        cfg_path = tmp_path / "cfg.json"
+        cfg_path.write_text(json.dumps({"clean_mode": "move", "clean_target_dir": "/待清理"}), encoding="utf-8")
+        store = ConfigStore(storage_path=str(cfg_path))
+
+        class _Scanner:
+            async def get_duplicate_groups(self, task_id: str):
+                assert task_id == "task-2"
+                return ["group-1"]
+
+        class _BatchOps:
+            async def clean_all_non_recommended(
+                self,
+                groups,
+                action: str = "move",
+                target_dir: str | None = None,
+                dry_run: bool = False,
+            ):
+                raise AssertionError("invalid move target_dir must not reach batch clean")
+
+        monkeypatch.setattr("services.dedup.services.scanner.get_media_scanner", lambda: _Scanner())
+        monkeypatch.setattr("services.dedup.services.batch_ops.get_batch_ops_service", lambda: _BatchOps())
+        monkeypatch.setattr("services.dedup.stores.config_store.get_config_store", lambda: store)
+
+        with pytest.raises(RuntimeError, match="scheduled clean move target_dir must be a numeric cid"):
+            await scheduler_module._default_clean_callback(task_id="task-2", mode="move")
 
     _run(_go())

@@ -57,6 +57,23 @@ def _norm_media_type(media_type: Any, season: Any) -> str:
     return mt
 
 
+def _first_present(*values: Any) -> Any:
+    for value in values:
+        if value is not None and value != "":
+            return value
+    return None
+
+
+def _norm_season(season: Any) -> Optional[int]:
+    if season is None or season == "":
+        return None
+    try:
+        probe = ForwardSubscribePayload.model_validate({"tmdbid": "1", "season": season})
+    except Exception as e:
+        raise ValueError(f"invalid season: {season}") from e
+    return probe.season
+
+
 async def _detect_media_type_by_tmdb(tmdb_id: int) -> Optional[str]:
     """Try to detect whether tmdb_id is movie or tv.
 
@@ -73,7 +90,7 @@ async def _detect_media_type_by_tmdb(tmdb_id: int) -> Optional[str]:
             return "movie"
         if has_t and not has_m:
             return "tv"
-    except (ValueError, TypeError, KeyError) as e:
+    except Exception as e:
         biz.detail(
             "ℹ️ [媒体类型探测]失败：通过 TMDB API 探测媒体类型时发生异常。"
             "可能原因：TMDB API 请求失败、网络超时、返回数据格式异常。"
@@ -132,6 +149,11 @@ async def build_payload(
     type: Any = None,
     year: Any = None,
     season: Any = None,
+    season_number: Any = None,
+    seasonNumber: Any = None,
+    season_num: Any = None,
+    seasonNum: Any = None,
+    seasonNo: Any = None,
     source_tag: Any = None,
     source_label: Any = None,
     source_value: Any = None,
@@ -151,14 +173,7 @@ async def build_payload(
     except Exception as e:
         raise ValueError(f"invalid tmdbid: {tmdbid}") from e
 
-    season_int: Optional[int]
-    if season is None or season == "":
-        season_int = None
-    else:
-        try:
-            season_int = int(season)
-        except Exception as e:
-            raise ValueError(f"invalid season: {season}") from e
+    season_int = _norm_season(_first_present(season, season_number, seasonNumber, season_num, seasonNum, seasonNo))
 
     mt = _norm_media_type(type, season_int)
     y = _norm_year(year)
@@ -211,6 +226,11 @@ async def ensure_mediahelp_subscription(
     type: Any = None,
     year: Any = None,
     season: Any = None,
+    season_number: Any = None,
+    seasonNumber: Any = None,
+    season_num: Any = None,
+    seasonNum: Any = None,
+    seasonNo: Any = None,
     source_tag: Any = None,
     source_label: Any = None,
     source_value: Any = None,
@@ -222,6 +242,11 @@ async def ensure_mediahelp_subscription(
         type=type,
         year=year,
         season=season,
+        season_number=season_number,
+        seasonNumber=seasonNumber,
+        season_num=season_num,
+        seasonNum=seasonNum,
+        seasonNo=seasonNo,
         source_tag=source_tag,
         source_label=source_label,
         source_value=source_value,

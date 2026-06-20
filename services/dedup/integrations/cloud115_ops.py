@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import asyncio
+import os
 from dataclasses import dataclass, field
 from typing import Any, Callable, Dict, List, Optional, Protocol
 
@@ -14,6 +15,39 @@ from core.logging import get_biz_logger_adapter
 from services.dedup.models.media import MediaFile
 
 logger = get_biz_logger_adapter(__name__)
+
+
+def _parse_cloud115_is_dir(value: Any) -> bool:
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, int) and not isinstance(value, bool):
+        return value != 0
+    if isinstance(value, str):
+        return value.strip().lower() in {"1", "true", "yes", "on"}
+    return False
+
+
+def _extract_list_files_items(response: Dict[str, Any]) -> List[Any]:
+    if not isinstance(response, dict):
+        raise ValueError("Cloud115 list_files response must be an object")
+    items = response.get("data")
+    if items is None:
+        return []
+    if isinstance(items, dict):
+        nested_items = items.get("data", [])
+        if isinstance(nested_items, list):
+            return nested_items
+        raise ValueError("Cloud115 list_files data.data must be a list")
+    if isinstance(items, list):
+        return items
+    raise ValueError("Cloud115 list_files data must be a list")
+
+
+def _parse_cloud115_size(value: Any) -> int:
+    try:
+        return int(value or 0)
+    except (TypeError, ValueError):
+        return 0
 
 
 class Cloud115ClientProtocol(Protocol):
@@ -138,11 +172,18 @@ class Cloud115FileOps:
         progress_callback: Optional[ProgressCallback],
     ) -> int:
         for item in items:
+            if not isinstance(item, dict):
+                continue
             file_info = self._extract_file_info(item)
             if file_info.is_directory:
                 if recursive:
-                    directories_to_scan.append(int(file_info.file_id))
+                    try:
+                        directories_to_scan.append(int(file_info.file_id))
+                    except (ValueError, TypeError):
+                        continue
             elif video_only and not self._is_video_file(file_info.name):
+                continue
+            elif not str(file_info.file_id or "").strip():
                 continue
             else:
                 all_files.append(file_info)
@@ -263,8 +304,14 @@ class Cloud115FileOps:
             )
             return [], False
 
-        items = response.get("data", [])
-        files = [self._extract_file_info(item) for item in items if not self._extract_file_info(item).is_directory]
+        items = _extract_list_files_items(response)
+        files: List[MediaFile] = []
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            file_info = self._extract_file_info(item)
+            if not file_info.is_directory and str(file_info.file_id or "").strip():
+                files.append(file_info)
 
         has_more = len(items) >= batch_limit
         return files, has_more
@@ -336,9 +383,16 @@ class Cloud115FileOps:
 
         for batch_idx, batch in enumerate(batches):
             try:
-                await operation(batch)
-                result.processed_items += len(batch)
-                result.batches_completed += 1
+                operation_result = await operation(batch)
+                if operation_result is False:
+                    result.failed_items += len(batch)
+                    result.errors.append(f"Batch {batch_idx} returned false")
+                elif operation_result is True:
+                    result.processed_items += len(batch)
+                    result.batches_completed += 1
+                else:
+                    result.failed_items += len(batch)
+                    result.errors.append(f"Batch {batch_idx} returned non-true result")
             except Exception as e:
                 result.failed_items += len(batch)
                 result.errors.append(f"Batch {batch_idx}: {str(e)}")
@@ -384,17 +438,21 @@ class Cloud115FileOps:
 
         name = item.get("n") or item.get("file_name") or item.get("name") or ""
 
-        size = int(item.get("s") or item.get("size") or item.get("file_size") or 0)
+        size = _parse_cloud115_size(item.get("s") or item.get("size") or item.get("file_size"))
 
         sha1 = item.get("sha") or item.get("sha1") or ""
 
         pick_code = item.get("pick_code") or item.get("pc") or ""
 
         # 判断是否为目录
-        is_directory = bool(item.get("cid") and not item.get("fid") or item.get("is_dir") or item.get("type") == "folder")
+        is_directory = bool(
+            (item.get("cid") and not item.get("fid")) or _parse_cloud115_is_dir(item.get("is_dir")) or str(item.get("type") or "").strip().lower() == "folder"
+        )
 
         # 路径
         path = item.get("path") or item.get("p") or ""
+        if not name and path:
+            name = os.path.basename(str(path)) or str(path)
 
         return MediaFile(
             file_id=file_id,
@@ -453,7 +511,7 @@ class Cloud115FileOps:
         """
         if self._client is None:
             return False
-        return await self._client.move_files([file_id], target_cid)
+        return (await self._client.move_files([file_id], target_cid)) is True
 
     async def delete_file(self, file_id: str, to_recycle: bool = True) -> bool:
         """删除单个文件
@@ -467,7 +525,7 @@ class Cloud115FileOps:
         """
         if self._client is None:
             return False
-        return await self._client.delete_files([file_id], to_recycle)
+        return (await self._client.delete_files([file_id], to_recycle)) is True
 
 
 # 单例实例

@@ -70,6 +70,7 @@ def connect_client(client: Any) -> Any:
         raise core.Cd2Error("CD2 gRPC 模式需要 Token（请在 UI 配置里填写）")
 
     channel = grpc.insecure_channel(_normalize_grpc_addr(cfg))
+    client._grpc_channel = channel
     client._client = (_build_grpc_stubs(pb2_grpc, channel), _pb2, core._grpc_metadata(cfg))
     return client._client
 

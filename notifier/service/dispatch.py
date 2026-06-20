@@ -64,6 +64,7 @@ def _infer_event(se: SourceEvent) -> Optional[str]:
 
 
 _RUNNERS: dict[str, StepRunner] = {}
+_PLUGIN_DISPATCH_RESTORE_ATTR = "_plugin_dispatch_registry_restore"
 
 
 def _get_runner(source: str) -> StepRunner:
@@ -73,6 +74,10 @@ def _get_runner(source: str) -> StepRunner:
         r = StepRunner(steps=get_steps_for_source(s))
         _RUNNERS[s] = r
     return r
+
+
+def clear_runner_cache() -> None:
+    _RUNNERS.clear()
 
 
 async def _default_handler(se: SourceEvent) -> Optional[NotificationContent]:
@@ -160,6 +165,66 @@ def normalize_handler_key(key: Any) -> tuple[str, str | None] | None:
     return None
 
 
+def _normalize_parser_key(source: Any) -> str:
+    return str(source or "").strip().lower()
+
+
+def _normalize_handler_source(source: Any) -> str:
+    return str(source or "").strip().lower() or "unknown"
+
+
+def _normalize_handler_event(event: Any) -> str:
+    normalized = str(event or "").strip().lower()
+    return normalized or "*"
+
+
+def _get_exact_handler(source: Any, event: Any) -> Any:
+    handlers = getattr(handler_registry, "_handlers", None)
+    if isinstance(handlers, dict):
+        return handlers.get((_normalize_handler_source(source), _normalize_handler_event(event)))
+    return handler_registry.get(str(source), None if event is None else str(event))
+
+
+def _iter_plugin_source_parsers(data: dict[str, Any]):
+    parsers = data.get("source_parsers") or data.get("parsers")
+    if not isinstance(parsers, dict):
+        return
+    for name, fn in parsers.items():
+        if name and callable(fn):
+            yield name, fn
+
+
+def _iter_plugin_event_handlers(data: dict[str, Any]):
+    handlers = data.get("event_handlers") or data.get("handlers")
+    if not isinstance(handlers, dict):
+        return
+    for key, fn in handlers.items():
+        normalized = normalize_handler_key(key)
+        if normalized is None or not callable(fn):
+            continue
+        source, event = normalized
+        yield source, event, fn
+    for source, inner in handlers.items():
+        if not isinstance(inner, dict):
+            continue
+        for event, fn in inner.items():
+            if callable(fn):
+                yield source, event, fn
+
+
+def _capture_plugin_dispatch_restore_state(data: dict[str, Any]) -> dict[str, dict[Any, Any]]:
+    state: dict[str, dict[Any, Any]] = {"parsers": {}, "handlers": {}}
+    for name, _fn in _iter_plugin_source_parsers(data) or ():
+        key = _normalize_parser_key(name)
+        if key and key not in state["parsers"]:
+            state["parsers"][key] = parser_registry.get(key)
+    for source, event, _fn in _iter_plugin_event_handlers(data) or ():
+        key = (_normalize_handler_source(source), _normalize_handler_event(event))
+        if key not in state["handlers"]:
+            state["handlers"][key] = _get_exact_handler(source, event)
+    return state
+
+
 def _register_handler(source: Any, event: Any, fn: Any, *, detail: str) -> None:
     if not callable(fn):
         return
@@ -192,6 +257,69 @@ def register_nested_event_handlers(data: dict[str, Any]) -> None:
             _register_handler(source, event, fn, detail=f"插件事件处理器注册失败 - 源={source}, 事件={event}")
 
 
+def unregister_source_parsers(data: dict[str, Any], restore_state: dict[str, dict[Any, Any]] | None = None) -> None:
+    parsers = data.get("source_parsers") or data.get("parsers")
+    if not isinstance(parsers, dict):
+        return
+    for name, fn in parsers.items():
+        if not callable(fn):
+            continue
+        key = _normalize_parser_key(name)
+        previous_by_key = (restore_state or {}).get("parsers", {})
+        if key in previous_by_key and parser_registry.get(key) is fn:
+            previous = previous_by_key[key]
+            if previous is not None:
+                parser_registry.register(key)(previous)
+                continue
+        unregister = getattr(parser_registry, "unregister", None)
+        if callable(unregister):
+            unregister(str(name), expected=fn)
+
+
+def unregister_flat_event_handlers(data: dict[str, Any], restore_state: dict[str, dict[Any, Any]] | None = None) -> None:
+    handlers = data.get("event_handlers") or data.get("handlers")
+    if not isinstance(handlers, dict):
+        return
+    unregister = getattr(handler_registry, "unregister", None)
+    if not callable(unregister):
+        return
+    for key, fn in handlers.items():
+        normalized = normalize_handler_key(key)
+        if normalized is None or not callable(fn):
+            continue
+        source, event = normalized
+        key = (_normalize_handler_source(source), _normalize_handler_event(event))
+        previous_by_key = (restore_state or {}).get("handlers", {})
+        if key in previous_by_key and _get_exact_handler(source, event) is fn:
+            previous = previous_by_key[key]
+            if previous is not None:
+                handler_registry.register(source, event)(previous)
+                continue
+        unregister(source, event, expected=fn)
+
+
+def unregister_nested_event_handlers(data: dict[str, Any], restore_state: dict[str, dict[Any, Any]] | None = None) -> None:
+    handlers = data.get("event_handlers") or data.get("handlers")
+    if not isinstance(handlers, dict):
+        return
+    unregister = getattr(handler_registry, "unregister", None)
+    if not callable(unregister):
+        return
+    for source, inner in handlers.items():
+        if not isinstance(inner, dict):
+            continue
+        for event, fn in inner.items():
+            if callable(fn):
+                key = (_normalize_handler_source(source), _normalize_handler_event(event))
+                previous_by_key = (restore_state or {}).get("handlers", {})
+                if key in previous_by_key and _get_exact_handler(source, event) is fn:
+                    previous = previous_by_key[key]
+                    if previous is not None:
+                        handler_registry.register(str(source), str(event))(previous)
+                        continue
+                unregister(str(source), str(event), expected=fn)
+
+
 def register_plugin_parsers_and_handlers(app: Any) -> None:
     """Best-effort load plugin contributions into registries.
 
@@ -207,9 +335,25 @@ def register_plugin_parsers_and_handlers(app: Any) -> None:
     data = _plugin_registry_data(app)
     if not data:
         return
+    state = getattr(app, "state", None)
+    if state is not None:
+        setattr(state, _PLUGIN_DISPATCH_RESTORE_ATTR, _capture_plugin_dispatch_restore_state(data))
     register_source_parsers(data)
     register_flat_event_handlers(data)
     register_nested_event_handlers(data)
+
+
+def unregister_plugin_parsers_and_handlers(app: Any) -> None:
+    data = _plugin_registry_data(app)
+    if not data:
+        return
+    state = getattr(app, "state", None)
+    restore_state = getattr(state, _PLUGIN_DISPATCH_RESTORE_ATTR, None) if state is not None else None
+    unregister_source_parsers(data, restore_state if isinstance(restore_state, dict) else None)
+    unregister_flat_event_handlers(data, restore_state if isinstance(restore_state, dict) else None)
+    unregister_nested_event_handlers(data, restore_state if isinstance(restore_state, dict) else None)
+    if state is not None and hasattr(state, _PLUGIN_DISPATCH_RESTORE_ATTR):
+        delattr(state, _PLUGIN_DISPATCH_RESTORE_ATTR)
 
 
 def preflight_validate_dispatch() -> None:

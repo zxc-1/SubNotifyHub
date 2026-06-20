@@ -127,6 +127,35 @@ class _FakeCrawlerPorts:
 
 
 @pytest.mark.asyncio
+async def test_crawler_run_once_uses_default_budget_when_env_values_are_invalid(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake_ports = _FakeCrawlerPorts(jobs=[])
+
+    monkeypatch.setenv("CRAWLER_RUN_ONCE_MAX_JOBS", "not-an-int")
+    monkeypatch.setenv("CRAWLER_RUN_ONCE_MAX_SECONDS", "not-a-float")
+    monkeypatch.setattr(crawler_runtime, "load_crawler_config", _build_runtime_cfg)
+    monkeypatch.setattr(crawler_runtime, "ensure_pool", fake_ports.ensure_pool)
+    monkeypatch.setattr(crawler_runtime, "planner_tick", fake_ports.planner_tick)
+
+    summary = await crawler_runtime.run_once(
+        runtime_dependencies={
+            "pick_one_job": fake_ports.pick_one_job,
+            "mark_heartbeat": fake_ports.mark_heartbeat,
+            "run_job": fake_ports.run_job,
+            "mark_done": fake_ports.mark_done,
+            "mark_failed": fake_ports.mark_failed,
+            "next_backoff_sec": fake_ports.next_backoff_sec,
+        }
+    )
+
+    assert summary["max_jobs"] == 60
+    assert summary["max_seconds"] == 120.0
+    assert summary["stop_reason"] == "queue_empty"
+    assert fake_ports.stage_events == ["pick_job"]
+
+
+@pytest.mark.asyncio
 async def test_crawler_main_loop_processes_job_through_public_loop(monkeypatch: pytest.MonkeyPatch) -> None:
     fake_ports = _FakeCrawlerPorts(jobs=[CrawlJob(id="job-1", queue="http", source="demo", kind="discover", params={"section": "main"})])
 

@@ -4,6 +4,7 @@ import asyncio
 import inspect
 import json
 import sqlite3
+from datetime import datetime, timezone
 from pathlib import Path
 
 from services.dedup.models.scan import ScanOptions
@@ -133,6 +134,158 @@ def test_scan_store_save_persists_explicit_summary_columns(tmp_path: Path) -> No
         ).fetchone()
 
     assert row == (3, 4096)
+
+
+def test_scan_store_list_history_orders_by_normalized_utc_not_lexicographic_string(tmp_path: Path) -> None:
+    db_path = tmp_path / "scan_history.db"
+    store = ScanStore(str(db_path))
+
+    run_async(
+        store.save(
+            ScanResult(
+                task_id="a-local-plus8",
+                scan_time="2026-01-01T00:30:00+08:00",
+                options=ScanOptions(target="all"),
+                summary=ScanSummary(),
+                groups=[],
+                status="completed",
+            )
+        )
+    )
+    run_async(
+        store.save(
+            ScanResult(
+                task_id="b-utc",
+                scan_time="2025-12-31T17:00:00+00:00",
+                options=ScanOptions(target="all"),
+                summary=ScanSummary(),
+                groups=[],
+                status="completed",
+            )
+        )
+    )
+
+    entries, total = run_async(store.list_history())
+
+    assert total == 2
+    assert [entry.task_id for entry in entries] == ["b-utc", "a-local-plus8"]
+
+
+def test_scan_store_get_cleanable_results_orders_by_normalized_utc_not_lexicographic_string(tmp_path: Path) -> None:
+    db_path = tmp_path / "scan_history.db"
+    store = ScanStore(str(db_path))
+
+    run_async(
+        store.save(
+            ScanResult(
+                task_id="a-local-plus8",
+                scan_time="2026-01-01T00:30:00+08:00",
+                options=ScanOptions(target="all"),
+                summary=ScanSummary(duplicate_groups=2, reclaimable_size=1024),
+                groups=[],
+                status="completed",
+            )
+        )
+    )
+    run_async(
+        store.save(
+            ScanResult(
+                task_id="b-utc",
+                scan_time="2025-12-31T17:00:00+00:00",
+                options=ScanOptions(target="all"),
+                summary=ScanSummary(duplicate_groups=3, reclaimable_size=2048),
+                groups=[],
+                status="completed",
+            )
+        )
+    )
+
+    entries = run_async(store.get_cleanable_results(min_groups=1, min_reclaimable_size=0))
+
+    assert [entry.task_id for entry in entries] == ["b-utc", "a-local-plus8"]
+
+
+def test_scan_store_cleanup_old_records_uses_normalized_utc_cutoff(monkeypatch, tmp_path: Path) -> None:
+    db_path = tmp_path / "scan_history.db"
+    store = ScanStore(str(db_path))
+
+    run_async(
+        store.save(
+            ScanResult(
+                task_id="old-local-plus8",
+                scan_time="2026-01-01T00:30:00+08:00",
+                options=ScanOptions(target="all"),
+                summary=ScanSummary(),
+                groups=[],
+                status="completed",
+            )
+        )
+    )
+    run_async(
+        store.save(
+            ScanResult(
+                task_id="newer-utc",
+                scan_time="2025-12-31T17:00:00+00:00",
+                options=ScanOptions(target="all"),
+                summary=ScanSummary(),
+                groups=[],
+                status="completed",
+            )
+        )
+    )
+
+    class FixedDateTime(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            current = datetime(2025, 12, 31, 16, 45, tzinfo=timezone.utc)
+            return current if tz is not None else current.replace(tzinfo=None)
+
+    monkeypatch.setattr(scan_store_module, "datetime", FixedDateTime)
+
+    deleted = run_async(store.cleanup_old_records(days=0))
+    entries, total = run_async(store.list_history())
+
+    assert deleted == 1
+    assert total == 1
+    assert [entry.task_id for entry in entries] == ["newer-utc"]
+
+
+def test_scan_store_stats_latest_uses_normalized_utc_not_lexicographic_string(tmp_path: Path) -> None:
+    db_path = tmp_path / "scan_history.db"
+    store = ScanStore(str(db_path))
+
+    run_async(
+        store.save(
+            ScanResult(
+                task_id="old-local-plus8",
+                scan_time="2026-01-01T00:30:00+08:00",
+                options=ScanOptions(target="all"),
+                summary=ScanSummary(),
+                groups=[],
+                status="completed",
+            )
+        )
+    )
+    run_async(
+        store.save(
+            ScanResult(
+                task_id="newer-utc",
+                scan_time="2025-12-31T17:00:00+00:00",
+                options=ScanOptions(target="all"),
+                summary=ScanSummary(),
+                groups=[],
+                status="failed",
+            )
+        )
+    )
+
+    stats = run_async(store.get_stats())
+
+    assert stats["latest"] == {
+        "task_id": "newer-utc",
+        "scan_time": "2025-12-31T17:00:00+00:00",
+        "status": "failed",
+    }
 
 
 def test_scan_store_backfill_emits_observation(monkeypatch, tmp_path: Path) -> None:

@@ -3,6 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Callable
 
+from core.bool_flags import parse_bool_flag
 from core.logging import get_biz_logger
 from services.crawler.handler_context import CrawlerHandlerContext
 
@@ -13,6 +14,8 @@ _DELIVERY_TASKS_HINT = "Check DB schema/permissions and ensure crawler.crawler_d
 def _resolve_delivery_target(*, body: dict[str, Any], cfg: Any, resp_err: Any) -> tuple[str, str, bool | None, bool, dict[str, Any] | None]:
     deliver_to = str(body.get("deliver_to") or "115").strip().lower()
     save_path = str(body.get("save_path") or "").strip()
+    if deliver_to not in {"115", "cd2"}:
+        return deliver_to, save_path, None, False, resp_err("INVALID_PARAM", "unknown_deliver_target")
 
     d115_enabled = bool(getattr(cfg, "deliver_115_enabled", False))
     cd2_enabled = bool(getattr(cfg, "deliver_cd2_enabled", False))
@@ -27,7 +30,7 @@ def _resolve_delivery_target(*, body: dict[str, Any], cfg: Any, resp_err: Any) -
             return deliver_to, save_path, None, False, resp_err("DELIVER_TARGET_DISABLED", "cd2_disabled")
 
     cfg_global_deliver_notify = bool(getattr(cfg, "deliver_notify_enabled", True))
-    notify_enabled = bool(body.get("notify_enabled")) if "notify_enabled" in body else None
+    notify_enabled = parse_bool_flag(body.get("notify_enabled"), default=False) if "notify_enabled" in body else None
     return deliver_to, save_path, notify_enabled, cfg_global_deliver_notify, None
 
 

@@ -118,6 +118,40 @@ def test_dispatch_message_warn_helper_enables_exc_info_when_exc_is_passed(monkey
     assert recorder.events[0]["kwargs"]["exc_info"] is True
 
 
+@pytest.mark.asyncio
+async def test_download_tg_file_failure_redacts_bot_token_in_logged_url(monkeypatch: pytest.MonkeyPatch) -> None:
+    recorder = _WarnRecorder()
+    token = "123456:SECRET_TOKEN_VALUE"
+    monkeypatch.setattr(dispatch_message, "biz", recorder)
+    monkeypatch.setattr(dispatch_message, "get_url", lambda _category: "https://api.telegram.test")
+
+    async def fake_tg_call_json(_method: str, *, json_payload: dict[str, Any]) -> dict[str, Any]:
+        assert json_payload == {"file_id": "file-id"}
+        return {"ok": True, "result": {"file_path": "documents/file.txt"}}
+
+    class _FailingClient:
+        async def get(self, url: str) -> Any:
+            assert token in url
+            raise RuntimeError("download failed")
+
+    async def fake_get_http_client() -> _FailingClient:
+        return _FailingClient()
+
+    monkeypatch.setattr("ports.tg_bot_api.tg_call_json", fake_tg_call_json)
+    monkeypatch.setattr("core.http.get_http_client", fake_get_http_client)
+
+    result = await dispatch_message._download_tg_file_bytes(
+        file_id="file-id",
+        settings=SimpleNamespace(TG_BOT_TOKEN=token),
+    )
+
+    assert result is None
+    assert recorder.events
+    logged_values = json.dumps(recorder.events[-1]["kwargs"], ensure_ascii=False)
+    assert token not in logged_values
+    assert "SECRET_TOKEN_VALUE" not in logged_values
+
+
 def test_parsed_to_legacy_dict_fallback_warns_when_to_legacy_dict_fails(monkeypatch: pytest.MonkeyPatch) -> None:
     recorder = _WarnRecorder()
     monkeypatch.setattr(dispatch_message, "biz", recorder)

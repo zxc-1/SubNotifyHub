@@ -66,6 +66,10 @@ def _token_cookie_name() -> str:
     return raw or "token"
 
 
+def build_token_cookies(token: str) -> dict[str, str]:
+    return {_token_cookie_name(): token}
+
+
 def _compact_json(v) -> str:
     return json.dumps(v, separators=(",", ":"), ensure_ascii=False)
 
@@ -432,7 +436,7 @@ def login_get_cookies(*, force_refresh: bool = False, redirect_path: str = "/use
 
         # Always include the token cookie.
         ck = dict(cookies)
-        ck[_token_cookie_name()] = token
+        ck.update(build_token_cookies(token))
         return ck
 
 

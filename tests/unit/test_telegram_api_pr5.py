@@ -8,7 +8,7 @@ from tg_bot.infra import telegram_api
 
 
 @pytest.mark.asyncio
-async def test_tg_edit_message_falls_back_to_send_when_primary_edit_has_no_response(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_tg_edit_message_stops_when_primary_edit_result_is_unknown(monkeypatch: pytest.MonkeyPatch) -> None:
     sent: list[tuple[int, str, dict[str, Any] | None]] = []
 
     async def fake_call(_chat_id: int, method: str, **kwargs: Any) -> dict[str, Any] | None:
@@ -24,7 +24,31 @@ async def test_tg_edit_message_falls_back_to_send_when_primary_edit_has_no_respo
 
     await telegram_api.tg_edit_message(42, 9, "hello")
 
-    assert sent == [(42, "hello", None)]
+    assert sent == []
+
+
+@pytest.mark.asyncio
+async def test_tg_edit_message_kb_stops_when_primary_edit_result_is_unknown(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[str] = []
+    sent: list[tuple[int, str, dict[str, Any] | None]] = []
+
+    async def fake_call(_chat_id: int, method: str, **kwargs: Any) -> dict[str, Any] | None:
+        calls.append(method)
+        assert method == "editMessageText"
+        assert kwargs["json_payload"]["text"] == "hello"
+        return None
+
+    async def fake_send(chat_id: int, text: str, reply_markup: dict[str, Any] | None = None) -> None:
+        sent.append((chat_id, text, reply_markup))
+
+    monkeypatch.setattr(telegram_api, "_tg_call_json_ordered", fake_call)
+    monkeypatch.setattr(telegram_api, "tg_send_message", fake_send)
+
+    reply_markup = {"inline_keyboard": [[{"text": "ok", "callback_data": "x"}]]}
+    await telegram_api.tg_edit_message_kb(42, 9, "hello", reply_markup=reply_markup)
+
+    assert calls == ["editMessageText"]
+    assert sent == []
 
 
 @pytest.mark.asyncio
@@ -70,4 +94,30 @@ async def test_tg_edit_message_kb_tries_caption_before_fallback(monkeypatch: pyt
             },
         ),
     ]
+    assert sent == []
+
+
+@pytest.mark.asyncio
+async def test_tg_edit_message_caption_kb_stops_when_caption_edit_result_is_unknown(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[str] = []
+    sent: list[tuple[int, str, dict[str, Any] | None]] = []
+
+    async def fake_call(_chat_id: int, method: str, **kwargs: Any) -> dict[str, Any] | None:
+        calls.append(method)
+        assert method == "editMessageCaption"
+        assert kwargs["json_payload"]["caption"] == "hello"
+        return None
+
+    async def fake_send(chat_id: int, text: str, reply_markup: dict[str, Any] | None = None) -> None:
+        sent.append((chat_id, text, reply_markup))
+
+    monkeypatch.setattr(telegram_api, "_tg_call_json_ordered", fake_call)
+    monkeypatch.setattr(telegram_api, "tg_send_message", fake_send)
+
+    reply_markup = {"inline_keyboard": [[{"text": "ok", "callback_data": "x"}]]}
+    await telegram_api.tg_edit_message_caption_kb(42, 9, "hello", reply_markup=reply_markup)
+
+    assert calls == ["editMessageCaption"]
     assert sent == []

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
+from inspect import Parameter, signature
 from itertools import count
 from typing import Literal
 
@@ -55,6 +56,23 @@ class _PreflightFailure:
     source: SourceObject | None
     error_code: str
     error_message: str
+
+
+def _upload_accepts_metadata(upload) -> bool:
+    try:
+        params = signature(upload).parameters.values()
+    except (TypeError, ValueError):
+        return True
+    for param in params:
+        if param.kind is Parameter.VAR_KEYWORD:
+            return True
+        if param.kind in {Parameter.KEYWORD_ONLY, Parameter.POSITIONAL_OR_KEYWORD} and param.name in {
+            "file_name",
+            "file_size",
+            "target_type",
+        }:
+            return True
+    return False
 
 
 class NetdiskRapidUsecase:
@@ -430,7 +448,11 @@ class NetdiskRapidUsecase:
     def _can_upload_fallback(self, size: int, options: EffectiveRapidOptions | None) -> bool:
         if options is None:
             return self.upload_policy.can_upload(size)
-        return bool(options.allow_upload_fallback and 0 <= size <= options.upload_fallback_max_bytes)
+        if options.allow_upload_fallback is not True:
+            return False
+        if type(size) is not int or type(options.upload_fallback_max_bytes) is not int:
+            return False
+        return 0 <= size <= options.upload_fallback_max_bytes
 
     async def _upload_fallback(
         self,
@@ -442,19 +464,18 @@ class NetdiskRapidUsecase:
         file_size: int,
         target_type: TargetType,
     ) -> RapidUploadResult:
-        try:
-            return await maybe_await(
-                self.uploader.upload(
-                    source_identity,
-                    reader,
-                    target_cid,
-                    file_name=file_name,
-                    file_size=file_size,
-                    target_type=target_type,
-                )
-            )
-        except TypeError:
+        if not _upload_accepts_metadata(self.uploader.upload):
             return await maybe_await(self.uploader.upload(source_identity, reader, target_cid))
+        return await maybe_await(
+            self.uploader.upload(
+                source_identity,
+                reader,
+                target_cid,
+                file_name=file_name,
+                file_size=file_size,
+                target_type=target_type,
+            )
+        )
 
     async def _preflight_reader(
         self,

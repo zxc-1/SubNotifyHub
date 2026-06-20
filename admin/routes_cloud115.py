@@ -24,9 +24,11 @@ async def admin_test_cloud115(user: str = Depends(get_admin_user)) -> Dict[str, 
 async def admin_cloud115_qrcode_start(request: Request, user: str = Depends(get_admin_user)) -> Dict[str, Any]:
     try:
         payload = await request.json()
-    except Exception:
-        payload = None
-    return await cloud115_uc.qrcode_start(payload if isinstance(payload, dict) else None)
+    except ValueError as exc:
+        raise _routes_base.HTTPException(status_code=400, detail="INVALID_JSON") from exc
+    if not isinstance(payload, dict):
+        raise _routes_base.HTTPException(status_code=400, detail="JSON_OBJECT_REQUIRED")
+    return await cloud115_uc.qrcode_start(payload)
 
 
 @router.get("/admin/api/config/cloud115/qrcode/poll", response_class=JSONResponse)

@@ -19,7 +19,7 @@ async def try_reload_worker_runtime(
         return reload_worker_runtime(ctx, cfg=cfg, poll_interval_ms=poll_interval_ms)
     except Exception as exc:
         suppress(site="crawler/service:reload_config(worker)", exc=exc, logger=logger, fallback=None)
-        return CrawlerLoopRuntime(enabled=True, poll_interval_ms=poll_interval_ms)
+        return CrawlerLoopRuntime(enabled=False, poll_interval_ms=poll_interval_ms)
 
 
 async def load_optional_cfg(

@@ -32,6 +32,80 @@ def test_build_runtime_config_allows_default_enabled_without_openlist_credential
     assert config.dynamic_openlist_providers == frozenset()
 
 
+def test_build_runtime_config_treats_string_false_enabled_as_disabled() -> None:
+    config = build_runtime_config(SimpleNamespace(NETDISK_RAPID_ENABLED="false"))
+
+    assert config.enabled is False
+
+
+def test_build_runtime_config_treats_string_false_upload_fallback_as_disabled() -> None:
+    config = build_runtime_config(SimpleNamespace(NETDISK_RAPID_UPLOAD_FALLBACK_ENABLED="false"))
+
+    assert config.upload_fallback_enabled is False
+
+
+def test_build_runtime_config_treats_string_false_hybrid_hash_as_disabled() -> None:
+    config = build_runtime_config(SimpleNamespace(NETDISK_RAPID_ALLOW_HYBRID_HASH="false"))
+
+    assert config.allow_hybrid_hash is False
+
+
+def test_build_runtime_config_treats_common_false_strings_as_disabled() -> None:
+    config = build_runtime_config(
+        SimpleNamespace(
+            NETDISK_RAPID_ENABLED="0",
+            NETDISK_RAPID_UPLOAD_FALLBACK_ENABLED="no",
+            NETDISK_RAPID_ALLOW_HYBRID_HASH="off",
+        )
+    )
+
+    assert config.enabled is False
+    assert config.upload_fallback_enabled is False
+    assert config.allow_hybrid_hash is False
+
+
+def test_build_runtime_config_treats_unknown_default_disabled_bool_strings_as_disabled() -> None:
+    config = build_runtime_config(
+        SimpleNamespace(
+            NETDISK_RAPID_UPLOAD_FALLBACK_ENABLED="maybe",
+            NETDISK_RAPID_ALLOW_HYBRID_HASH="maybe",
+        )
+    )
+
+    assert config.upload_fallback_enabled is False
+    assert config.allow_hybrid_hash is False
+
+
+def test_build_runtime_config_treats_unknown_enabled_bool_string_as_disabled() -> None:
+    config = build_runtime_config(SimpleNamespace(NETDISK_RAPID_ENABLED="maybe"))
+
+    assert config.enabled is False
+
+
+def test_build_runtime_config_treats_nonnumeric_hybrid_max_bytes_as_zero() -> None:
+    config = build_runtime_config(SimpleNamespace(NETDISK_RAPID_HYBRID_MAX_BYTES="abc"))
+
+    assert config.hybrid_max_bytes == 0
+
+
+def test_build_runtime_config_treats_nonnumeric_upload_fallback_max_bytes_as_zero() -> None:
+    config = build_runtime_config(SimpleNamespace(NETDISK_RAPID_UPLOAD_FALLBACK_MAX_BYTES="abc"))
+
+    assert config.upload_fallback_max_bytes == 0
+
+
+def test_build_runtime_config_treats_boolean_byte_limits_as_zero() -> None:
+    config = build_runtime_config(
+        SimpleNamespace(
+            NETDISK_RAPID_HYBRID_MAX_BYTES=True,
+            NETDISK_RAPID_UPLOAD_FALLBACK_MAX_BYTES=True,
+        )
+    )
+
+    assert config.hybrid_max_bytes == 0
+    assert config.upload_fallback_max_bytes == 0
+
+
 def test_build_runtime_config_keeps_openlist_missing_as_runtime_transport_state() -> None:
     settings = SimpleNamespace(
         NETDISK_RAPID_ENABLED=True,
@@ -42,6 +116,18 @@ def test_build_runtime_config_keeps_openlist_missing_as_runtime_transport_state(
     config = build_runtime_config(settings)
 
     assert config.enabled is True
+    assert config.openlist_base_url is None
+    assert config.openlist_token is None
+
+
+def test_build_runtime_config_ignores_boolean_openlist_text_settings() -> None:
+    settings = SimpleNamespace(
+        NETDISK_RAPID_OPENLIST_BASE_URL=True,
+        NETDISK_RAPID_OPENLIST_TOKEN=True,
+    )
+
+    config = build_runtime_config(settings)
+
     assert config.openlist_base_url is None
     assert config.openlist_token is None
 
@@ -68,6 +154,14 @@ def test_build_runtime_config_normalizes_openlist_url_and_dynamic_providers() ->
     assert config.upload_fallback_enabled is True
     assert config.upload_fallback_max_bytes == 2048
     assert config.dynamic_openlist_providers == frozenset({"quark_share", "uc_share"})
+
+
+def test_build_runtime_config_ignores_boolean_dynamic_provider_names() -> None:
+    settings = SimpleNamespace(NETDISK_RAPID_DYNAMIC_OPENLIST_PROVIDERS=[True, "quark_share", False])
+
+    config = build_runtime_config(settings)
+
+    assert config.dynamic_openlist_providers == frozenset({"quark_share"})
 
 
 def test_build_upload_policy_from_runtime_config() -> None:

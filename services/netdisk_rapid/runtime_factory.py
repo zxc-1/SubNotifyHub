@@ -7,7 +7,9 @@ from typing import Any
 
 from fastapi import FastAPI
 
+from core.bool_flags import parse_bool_flag
 from core.http.clients import get_http_client
+from services.netdisk_rapid.async_utils import maybe_await
 from services.netdisk_rapid.batch_coordinator import BatchExpansionWorker, BatchTransferCoordinator
 from services.netdisk_rapid.dynamic_storage import DynamicOpenListStorageManager, OpenListDynamicTemplateRegistry, TempResourceCleanupService
 from services.netdisk_rapid.facade import NetdiskRapidFacade
@@ -64,6 +66,16 @@ class _RuntimeComponents:
     cleanup_service: TempResourceCleanupService
 
 
+class _SharedHttpClientProxy:
+    async def get(self, *args: Any, **kwargs: Any) -> Any:
+        client = await get_http_client()
+        return await maybe_await(client.get(*args, **kwargs))
+
+    async def post(self, *args: Any, **kwargs: Any) -> Any:
+        client = await get_http_client()
+        return await maybe_await(client.post(*args, **kwargs))
+
+
 class NetdiskRapidRuntimeFactory:
     def __init__(self, *, settings: Any, store: Any | None = None, usecase: Any | None = None) -> None:
         self.settings = settings
@@ -93,7 +105,7 @@ class NetdiskRapidRuntimeFactory:
                 hybrid_max_bytes=config.hybrid_max_bytes,
                 upload_fallback_enabled=config.upload_fallback_enabled,
                 upload_fallback_max_bytes=config.upload_fallback_max_bytes,
-                batch_max_concurrency=int(getattr(self.settings, "NETDISK_RAPID_BATCH_MAX_CONCURRENCY", 2) or 2),
+                batch_max_concurrency=_safe_int(getattr(self.settings, "NETDISK_RAPID_BATCH_MAX_CONCURRENCY", 2), default=2),
             ),
         )
         batch_worker = BatchExpansionWorker(
@@ -104,7 +116,7 @@ class NetdiskRapidRuntimeFactory:
             asyncio.create_task(
                 _cleanup_loop(
                     components.cleanup_service,
-                    interval_seconds=int(getattr(self.settings, "NETDISK_RAPID_CLEANUP_INTERVAL_SECONDS", 300) or 300),
+                    interval_seconds=_safe_int(getattr(self.settings, "NETDISK_RAPID_CLEANUP_INTERVAL_SECONDS", 300), default=300),
                 ),
                 name="netdisk-rapid-temp-cleanup",
             )
@@ -128,7 +140,7 @@ class NetdiskRapidRuntimeFactory:
         return runtime
 
     async def _build_runtime_components(self, store: Any, config) -> _RuntimeComponents:
-        http_client = await get_http_client()
+        http_client = _SharedHttpClientProxy()
         openlist_api = OpenListHttpApiClient(base_url=config.openlist_base_url or "", token=config.openlist_token or "", http_client=http_client)
         openlist_adapter = OpenListAdapter(
             base_url=config.openlist_base_url or "",
@@ -141,7 +153,7 @@ class NetdiskRapidRuntimeFactory:
             store=store,
             adapter=openlist_adapter,
             template_registry=template_registry,
-            ttl_seconds=int(getattr(self.settings, "NETDISK_RAPID_TEMP_RESOURCE_TTL_SECONDS", 3600) or 3600),
+            ttl_seconds=_safe_int(getattr(self.settings, "NETDISK_RAPID_TEMP_RESOURCE_TTL_SECONDS", 3600), default=3600),
         )
         fallback = OpenListFallbackResolver(
             adapter=openlist_adapter,
@@ -152,18 +164,18 @@ class NetdiskRapidRuntimeFactory:
         cleanup_service = TempResourceCleanupService(
             store=store,
             adapter=openlist_adapter,
-            batch_size=int(getattr(self.settings, "NETDISK_RAPID_CLEANUP_BATCH_SIZE", 20) or 20),
+            batch_size=_safe_int(getattr(self.settings, "NETDISK_RAPID_CLEANUP_BATCH_SIZE", 20), default=20),
         )
         proof_builder = ProofBuilder(store=store, resolver=ProofRangeResolver())
-        normal_cookie = str(getattr(self.settings, "CLOUD115_COOKIE", "") or "").strip()
+        normal_cookie = _settings_text(getattr(self.settings, "CLOUD115_COOKIE", ""))
         normal_configured = bool(normal_cookie)
         normal_target = (
             Pan115NormalRapidStrategy(cookie=normal_cookie, http_client=http_client, proof_builder=proof_builder)
             if normal_configured
             else _DisabledRapidTarget("115_normal")
         )
-        open_access_token = str(getattr(self.settings, "CLOUD115_OPEN_ACCESS_TOKEN", "") or "").strip()
-        open_refresh_token = str(getattr(self.settings, "CLOUD115_OPEN_REFRESH_TOKEN", "") or "").strip()
+        open_access_token = _settings_text(getattr(self.settings, "CLOUD115_OPEN_ACCESS_TOKEN", ""))
+        open_refresh_token = _settings_text(getattr(self.settings, "CLOUD115_OPEN_REFRESH_TOKEN", ""))
         open_token_provider = _StaticOpenTokenProvider(open_access_token, open_refresh_token or None)
         open_configured = bool(open_access_token)
         open_target = (
@@ -216,8 +228,8 @@ class NetdiskRapidRuntimeFactory:
 
 def _has_any_runtime_transport(settings: Any, config) -> bool:
     openlist_configured = bool(config.openlist_base_url and config.openlist_token)
-    normal_configured = bool(str(getattr(settings, "CLOUD115_COOKIE", "") or "").strip())
-    open_configured = bool(str(getattr(settings, "CLOUD115_OPEN_ACCESS_TOKEN", "") or "").strip())
+    normal_configured = bool(_settings_text(getattr(settings, "CLOUD115_COOKIE", "")))
+    open_configured = bool(_settings_text(getattr(settings, "CLOUD115_OPEN_ACCESS_TOKEN", "")))
     return openlist_configured or normal_configured or open_configured
 
 
@@ -232,7 +244,7 @@ def _wire_realtime_push(store: Any, settings: Any) -> None:
     - emit 前用 ``event_bus.is_active`` 短路：分发服务未启动时跳过昂贵的序列化。
     """
     try:
-        if not bool(getattr(settings, "WEBSOCKET_ENABLED", True)):
+        if not parse_bool_flag(getattr(settings, "WEBSOCKET_ENABLED", True), default=True):
             return
     except Exception:
         return
@@ -320,7 +332,7 @@ class _RuntimeUploadFallback:
         strategy = self._target_strategies.get(str(target_type or ""))
         if strategy is None:
             return RapidUploadResult(False, None, None, False, "TARGET_TRANSPORT_NOT_CONFIGURED", f"target upload is not configured: {target_type}")
-        request = UploadFallbackRequest(source_identity=source_identity, file_name=file_name, file_size=max(0, int(file_size)), target_cid=target_cid)
+        request = UploadFallbackRequest(source_identity=source_identity, file_name=file_name, file_size=file_size, target_cid=target_cid)
         return await self._uploader.upload(request, reader, strategy)
 
 
@@ -369,6 +381,21 @@ def _pick_raw(payload: dict[str, Any], *names: str) -> str:
         if text:
             return text
     return ""
+
+
+def _safe_int(value: object, *, default: int) -> int:
+    if isinstance(value, bool):
+        return default
+    try:
+        return int(value or default)
+    except (TypeError, ValueError):
+        return default
+
+
+def _settings_text(value: object) -> str:
+    if isinstance(value, bool):
+        return ""
+    return str(value or "").strip()
 
 
 async def _cleanup_loop(cleanup_service: TempResourceCleanupService, *, interval_seconds: int) -> None:

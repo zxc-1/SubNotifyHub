@@ -5,6 +5,8 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any
 
+from tg_bot.features.hotlist.availability import HOTLIST_DISABLED_MESSAGE, is_hotlist_enabled
+
 
 @dataclass(frozen=True)
 class PendingRuleFlowDeps:
@@ -269,6 +271,10 @@ async def handle_pending_rule_input(*, text: str, chat_id: int, user_id: int, ch
     pending = deps.load_pending_rule_input(chat_id=chat_id, user_id=user_id)
     if not pending:
         return False
+    if not is_hotlist_enabled():
+        deps.delete_pending_rule_input_best_effort(chat_id=chat_id, user_id=user_id)
+        await deps.tg_send_message(chat_id, HOTLIST_DISABLED_MESSAGE)
+        return True
 
     modules = load_pending_rule_modules_or_none(modules_loader=deps.pending_rule_modules, warn=deps.warn)
     if modules is None:

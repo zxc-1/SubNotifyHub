@@ -18,7 +18,8 @@ def _configured_list_value(v: Any) -> bool:
     if v is None:
         return False
     if isinstance(v, str):
-        return bool(v.strip())
+        raw = v.strip()
+        return bool(raw) and raw != "[]"
     if isinstance(v, (list, tuple, set)):
         return any(str(item).strip() for item in v if item is not None)
     return True

@@ -9,6 +9,7 @@ from fastapi import Request, status
 from fastapi.responses import JSONResponse, RedirectResponse
 
 from core.admin_settings import ENV_PATH
+from core.bool_flags import parse_bool_flag
 from core.exceptions.base import ConfigurationError
 from core.http import get_http_client
 from core.logging.admin_ops import log_fetch, log_ok, log_run, logger
@@ -62,7 +63,7 @@ def _fallback_bool_env_value(old_env: Dict[str, str], settings: Any, key: str, *
     current = old_env.get(key)
     if current is not None:
         return str(current).strip().lower()
-    return "true" if bool(getattr(settings, key, default)) else "false"
+    return "true" if parse_bool_flag(getattr(settings, key, default), default=default) else "false"
 
 
 def _get_form_list(form: Any, key: str) -> List[Any]:
@@ -385,8 +386,35 @@ def _setting_int(settings: Any, attr: str, default: int = 0) -> int:
 
 def _setting_bool(settings: Any, attr: str, default: bool = False) -> bool:
     try:
-        return bool(getattr(settings, attr, default))
+        return parse_bool_flag(getattr(settings, attr, default), default=default)
     except (AttributeError, TypeError):
+        return default
+
+
+def _setting_raw_any(settings: Any, *attrs: str, default: Any = None) -> Any:
+    for attr in attrs:
+        try:
+            value = getattr(settings, attr)
+        except AttributeError:
+            continue
+        if isinstance(value, str) and value.strip() == "":
+            continue
+        if value is not None:
+            return value
+    return default
+
+
+def _setting_int_any(settings: Any, *attrs: str, default: int = 0) -> int:
+    try:
+        return int(_setting_raw_any(settings, *attrs, default=default) or default)
+    except (TypeError, ValueError):
+        return default
+
+
+def _setting_bool_any(settings: Any, *attrs: str, default: bool = False) -> bool:
+    try:
+        return parse_bool_flag(_setting_raw_any(settings, *attrs, default=default), default=default)
+    except TypeError:
         return default
 
 
@@ -400,6 +428,13 @@ def _setting_list(settings: Any, attr: str) -> List[Any]:
         text = str(value).strip()
         if not text:
             return []
+        if text.startswith("[") and text.endswith("]"):
+            try:
+                parsed = json.loads(text)
+            except (json.JSONDecodeError, TypeError):
+                parsed = None
+            if isinstance(parsed, (list, tuple)):
+                return list(parsed)
         return [x.strip() for x in text.split(",") if x.strip()]
     except (AttributeError, TypeError):
         return []
@@ -427,13 +462,13 @@ def _build_config_payload(settings: Any) -> Dict[str, Any]:
         "poll_drop_pending": _setting_bool(settings, "TG_BOT_POLL_DROP_PENDING_UPDATES"),
         "webhook_url": _setting_str(settings, "TG_BOT_WEBHOOK_URL"),
         "webhook_secret": mask_sensitive(_setting_str(settings, "TG_BOT_WEBHOOK_SECRET")),
-        "webhook_drop_pending": _setting_bool(settings, "TG_BOT_WEBHOOK_DROP_PENDING"),
-        "webhook_return_ok": _setting_bool(settings, "TG_BOT_WEBHOOK_RETURN_OK", True),
-        "job_enabled": _setting_bool(settings, "TG_BOT_JOB_ENABLED"),
+        "webhook_drop_pending": _setting_bool_any(settings, "TG_BOT_WEBHOOK_DROP_PENDING_UPDATES", "TG_BOT_WEBHOOK_DROP_PENDING"),
+        "webhook_return_ok": _setting_bool_any(settings, "TG_BOT_WEBHOOK_RETURN_OK_ON_ERROR", "TG_BOT_WEBHOOK_RETURN_OK", default=True),
+        "job_enabled": _setting_bool_any(settings, "TG_JOB_ENABLED", "TG_BOT_JOB_ENABLED"),
         "inbound_enabled": _setting_bool(settings, "TG_BOT_INBOUND_ENABLED", True),
-        "outbox_enabled": _setting_bool(settings, "TG_BOT_OUTBOX_ENABLED", True),
+        "outbox_enabled": _setting_bool_any(settings, "TG_OUTBOX_ENABLED", "TG_BOT_OUTBOX_ENABLED", default=True),
         "parse_mode": _setting_str(settings, "TG_PARSE_MODE", "Markdown"),
-        "rate_limit": _setting_int(settings, "TG_BOT_RATE_LIMIT", 80),
+        "rate_limit": _setting_int_any(settings, "TG_RATE_LIMIT_MS", "TG_BOT_RATE_LIMIT", default=80),
         "allowed_user_ids": _load_allowed_user_ids(settings),
         "cloud115_cookie": mask_sensitive(_setting_str(settings, "CLOUD115_COOKIE")),
         "cloud115_qr_app": _setting_str(settings, "CLOUD115_QR_APP", "alipaymini"),
@@ -572,30 +607,58 @@ def load_tgbot_info_snapshot(request: Request, *, settings: Any | None = None) -
 
 async def build_tgbot_info_response(snapshot: Dict[str, Any], *, http_client: Any | None = None) -> Dict[str, Any]:
     settings = snapshot.get("settings")
-    queue_size = int(snapshot.get("queue_size") or 0)
+    try:
+        queue_size = int(snapshot.get("queue_size") or 0)
+    except (TypeError, ValueError):
+        queue_size = 0
 
     bot_token = str(getattr(settings, "TG_BOT_TOKEN", "") or "").strip()
     if not bot_token:
         return {"ok": False, "detail": "Bot token not configured"}
 
     bot_info = None
+    invalid_getme_response = False
+    getme_error_detail = None
     try:
         client = http_client or await get_http_client()
         url = f"https://api.telegram.org/bot{bot_token}/getMe"
         resp = await client.get(url, timeout=10)
         if resp.status_code == 200:
-            data = resp.json()
-            if data.get("ok") and data.get("result"):
-                result = data["result"]
-                bot_info = {
-                    "first_name": result.get("first_name", "Bot"),
-                    "username": result.get("username", ""),
-                    "photo_url": None,
-                }
+            try:
+                data = resp.json()
+            except (TypeError, ValueError):
+                invalid_getme_response = True
+                data = None
+            if not isinstance(data, dict):
+                invalid_getme_response = True
+            elif data.get("ok"):
+                result = data.get("result")
+                if not isinstance(result, dict):
+                    invalid_getme_response = True
+                elif result:
+                    first_name = result.get("first_name", "Bot")
+                    username = result.get("username", "")
+                    if not isinstance(first_name, str) or not isinstance(username, str):
+                        invalid_getme_response = True
+                    else:
+                        bot_info = {
+                            "first_name": first_name,
+                            "username": username,
+                            "photo_url": None,
+                        }
+                else:
+                    invalid_getme_response = True
+            elif data.get("ok") is False:
+                description = str(data.get("description") or data.get("error") or "").strip()
+                getme_error_detail = f"Telegram getMe failed: {description}" if description else "Telegram getMe failed"
     except Exception as exc:
         logger.detail(f"tgbot: getMe 失败 - {type(exc).__name__}: {exc}")
 
     if not bot_info:
+        if getme_error_detail:
+            return {"ok": False, "detail": getme_error_detail}
+        if invalid_getme_response:
+            return {"ok": False, "detail": "Telegram getMe response invalid"}
         return {"ok": False, "detail": "Bot not connected"}
 
     mode = str(getattr(settings, "TG_BOT_MODE", "polling") or "polling").lower()

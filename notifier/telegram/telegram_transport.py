@@ -64,7 +64,7 @@ class TelegramTransport:
             biz.warn_once("⚠️ 非关键异常已忽略：ℹ️ 记录外部请求指标失败（已忽略，不影响通知发送）。", exc_info=True)
             pass
 
-        if isinstance(r, dict) and r.get("ok") is True:
+        if isinstance(r, dict) and r.get("ok") is True and (status == 0 or status < 400):
             try:
                 metrics.inc("external_success_total", labels={"service": "telegram"})
             except Exception:

@@ -4,7 +4,7 @@ import re
 from urllib.parse import quote
 
 _CTL_RE = re.compile(r"[\x00-\x1f\x7f]")
-_BAD_RE = re.compile(r"[\\/\r\n\t]")
+_BAD_RE = re.compile(r"[\\/\r\n\t\";]")
 
 
 def _sanitize_filename(name: str) -> str:

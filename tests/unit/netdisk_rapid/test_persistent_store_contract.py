@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+import json
 import sqlite3
 from datetime import UTC, datetime, timedelta
 
 import pytest
 
+from services.netdisk_rapid.errors import NetdiskRapidError
 from services.netdisk_rapid.models import (
     BatchExpansionStatus,
     BatchItemRecord,
@@ -52,6 +54,148 @@ def make_task(task_id: str = "task-1", *, status: TaskStatus = TaskStatus.PENDIN
         created_at=ts,
         updated_at=ts,
     )
+
+
+async def persist_dirty_batch_payload(db_path, field: str, value) -> None:
+    store = PersistentNetdiskRapidStore(db_path)
+    ts = now()
+    await store.create_batch(BatchTaskRecord("batch-1", BatchStatus.RUNNING, BatchExpansionStatus.RUNNING, "115_normal", "0", "/dir", ts, ts))
+    payload = {
+        "batch_id": "batch-1",
+        "status": BatchStatus.RUNNING.value,
+        "expansion_status": BatchExpansionStatus.RUNNING.value,
+        "target_type": "115_normal",
+        "target_cid": "0",
+        "source_path": "/dir",
+        "created_at": ts.isoformat(),
+        "updated_at": ts.isoformat(),
+        field: value,
+    }
+    with sqlite3.connect(db_path) as conn:
+        conn.execute(
+            "INSERT OR REPLACE INTO netdisk_rapid_kv(kind, key, payload) VALUES (?, ?, ?)",
+            ("batch", "batch-1", json.dumps(payload, ensure_ascii=False, sort_keys=True)),
+        )
+
+
+async def persist_dirty_task_payload(db_path, field: str, value) -> None:
+    store = PersistentNetdiskRapidStore(db_path)
+    await store.create_task(make_task("task-1"))
+    payload = {
+        **make_task("task-1").__dict__,
+        "transfer_mode": TransferMode.REJECT.value,
+        "material_mode": MaterialMode.REJECT.value,
+        "source_stage": SourceStage.NONE.value,
+        "status": TaskStatus.PENDING.value,
+        "created_at": make_task("task-1").created_at.isoformat(),
+        "updated_at": make_task("task-1").updated_at.isoformat(),
+        field: value,
+    }
+    with sqlite3.connect(db_path) as conn:
+        conn.execute(
+            "INSERT OR REPLACE INTO netdisk_rapid_kv(kind, key, payload) VALUES (?, ?, ?)",
+            ("task", "task-1", json.dumps(payload, ensure_ascii=False, sort_keys=True)),
+        )
+
+
+async def persist_dirty_material_payload(db_path, size) -> None:
+    store = PersistentNetdiskRapidStore(db_path)
+    key = MaterialCacheKey("source-1", 0, "mtime")
+    await store.save_material_record(MaterialCacheRecord(key, "A" * 40, "b" * 40, SourceStage.OPENLIST))
+    payload = {
+        "key": {"source_identity": "source-1", "size": size, "marker": "mtime"},
+        "full_sha1": "A" * 40,
+        "preid": "b" * 40,
+        "source_stage": SourceStage.OPENLIST.value,
+        "created_at": now().isoformat(),
+    }
+    with sqlite3.connect(db_path) as conn:
+        conn.execute(
+            "INSERT OR REPLACE INTO netdisk_rapid_kv(kind, key, payload) VALUES (?, ?, ?)",
+            ("material", json.dumps(["source-1", 0, "mtime"], ensure_ascii=False), json.dumps(payload, ensure_ascii=False, sort_keys=True)),
+        )
+
+
+async def persist_dirty_temp_payload(db_path, field: str, value) -> None:
+    store = PersistentNetdiskRapidStore(db_path)
+    ts = now()
+    await store.upsert_temp_resource(
+        TemporaryResourceRecord(
+            "tmp-1",
+            "openlist_storage",
+            "quark_share",
+            "/mnt/tmp",
+            None,
+            "quark:qid",
+            ts,
+            "pending",
+        )
+    )
+    payload = {
+        "resource_id": "tmp-1",
+        "resource_type": "openlist_storage",
+        "provider": "quark_share",
+        "mount_path": "/mnt/tmp",
+        "file_id": None,
+        "source_identity": "quark:qid",
+        "expires_at": ts.isoformat(),
+        "cleanup_status": "pending",
+        "created_at": ts.isoformat(),
+        "updated_at": ts.isoformat(),
+        field: value,
+    }
+    with sqlite3.connect(db_path) as conn:
+        conn.execute(
+            "INSERT OR REPLACE INTO netdisk_rapid_kv(kind, key, payload) VALUES (?, ?, ?)",
+            ("temp_resource", "tmp-1", json.dumps(payload, ensure_ascii=False, sort_keys=True)),
+        )
+
+
+async def persist_dirty_temp_owner_payload(db_path, active) -> None:
+    store = PersistentNetdiskRapidStore(db_path)
+    ts = now()
+    resource = TemporaryResourceRecord(
+        "tmp-1",
+        "openlist_storage",
+        "quark_share",
+        "/mnt/tmp",
+        None,
+        "quark:qid",
+        ts - timedelta(seconds=1),
+        "pending",
+    )
+    await store.upsert_temp_resource(resource)
+    await store.acquire_temp_resource("tmp-1", "task-1", ts + timedelta(minutes=5))
+    payload = {
+        "resource_id": "tmp-1",
+        "owner_id": "task-1",
+        "lease_expires_at": (ts + timedelta(minutes=5)).isoformat(),
+        "active": active,
+        "created_at": ts.isoformat(),
+        "updated_at": ts.isoformat(),
+    }
+    with sqlite3.connect(db_path) as conn:
+        conn.execute(
+            "INSERT OR REPLACE INTO netdisk_rapid_kv(kind, key, payload) VALUES (?, ?, ?)",
+            ("temp_owner", json.dumps(["tmp-1", "task-1"], ensure_ascii=False), json.dumps(payload, ensure_ascii=False, sort_keys=True)),
+        )
+
+
+async def persist_dirty_link_payload(db_path, field: str, value) -> None:
+    store = PersistentNetdiskRapidStore(db_path)
+    await store.save_link_record(LinkCacheRecord("source-1", "https://download.example/a?token=secret", {"Authorization": "Bearer x"}))
+    payload = {
+        "source_identity": "source-1",
+        "url": "[REDACTED_URL]",
+        "headers": {},
+        "created_at": now().isoformat(),
+        field: value,
+    }
+    with sqlite3.connect(db_path) as conn:
+        conn.execute(
+            "INSERT OR REPLACE INTO netdisk_rapid_kv(kind, key, payload) VALUES (?, ?, ?)",
+            ("link", "source-1", json.dumps(payload, ensure_ascii=False, sort_keys=True)),
+        )
 
 
 @pytest.fixture(params=["memory", "sqlite"])
@@ -116,6 +260,32 @@ async def test_list_tasks_uses_created_order_cursor_and_status(store):
     assert cursor == "task-1"
 
 
+async def test_list_tasks_treats_nonnumeric_limit_as_minimum_page_size(store):
+    await store.create_task(make_task("task-1"))
+    await store.create_task(make_task("task-2"))
+
+    page, cursor = await store.list_tasks(limit="abc", cursor=None, status=None)
+
+    assert [item.task_id for item in page] == ["task-1"]
+    assert cursor == "task-1"
+
+
+async def test_task_patch_ignores_boolean_progress_bytes(store):
+    await store.create_task(make_task("task-1"))
+
+    updated = await store.update_task("task-1", TransferTaskPatch(progress_bytes=True))
+
+    assert updated.progress_bytes == 0
+
+
+async def test_task_patch_ignores_boolean_total_bytes(store):
+    await store.create_task(make_task("task-1"))
+
+    updated = await store.update_task("task-1", TransferTaskPatch(total_bytes=True))
+
+    assert updated.total_bytes == 0
+
+
 async def test_batch_items_dedupe_counters_and_retry_reset(store):
     ts = now()
     batch = BatchTaskRecord("batch-1", BatchStatus.RUNNING, BatchExpansionStatus.RUNNING, "115_normal", "0", "/dir", ts, ts)
@@ -142,6 +312,53 @@ async def test_batch_items_dedupe_counters_and_retry_reset(store):
     assert statuses == {"source-a": TaskStatus.SUCCESS, "source-b": TaskStatus.PENDING, "source-c": TaskStatus.SKIPPED}
 
 
+async def test_batch_counters_ignore_boolean_item_size(store):
+    ts = now()
+    batch = BatchTaskRecord("batch-1", BatchStatus.RUNNING, BatchExpansionStatus.RUNNING, "115_normal", "0", "/dir", ts, ts)
+    await store.create_batch(batch)
+    await store.upsert_batch_item(BatchItemRecord("batch-1", "source-bool", "115_normal", "0", "/bool", TaskStatus.SUCCESS, ts, ts, size=True))
+
+    recomputed = await store.recompute_batch_counters("batch-1")
+
+    assert recomputed.total_bytes == 0
+    assert recomputed.processed_bytes == 0
+
+
+async def test_persistent_batch_item_decode_ignores_boolean_size(tmp_path):
+    db_path = tmp_path / "runtime.db"
+    store = PersistentNetdiskRapidStore(db_path)
+    ts = now()
+    batch = BatchTaskRecord("batch-1", BatchStatus.RUNNING, BatchExpansionStatus.RUNNING, "115_normal", "0", "/dir", ts, ts)
+    await store.create_batch(batch)
+    payload = {
+        "batch_id": "batch-1",
+        "source_identity": "source-bool",
+        "target_type": "115_normal",
+        "target_cid": "0",
+        "source_path": "/bool",
+        "status": TaskStatus.SUCCESS.value,
+        "created_at": ts.isoformat(),
+        "updated_at": ts.isoformat(),
+        "task_id": None,
+        "size": True,
+        "error_code": None,
+        "error_message": None,
+    }
+    with sqlite3.connect(db_path) as conn:
+        conn.execute(
+            "INSERT OR REPLACE INTO netdisk_rapid_kv(kind, key, payload) VALUES (?, ?, ?)",
+            (
+                "batch_item",
+                json.dumps(["batch-1", "source-bool", "115_normal", "0"], ensure_ascii=False),
+                json.dumps(payload, ensure_ascii=False, sort_keys=True),
+            ),
+        )
+
+    (item,) = await PersistentNetdiskRapidStore(db_path).list_batch_items("batch-1")
+
+    assert item.size == 0
+
+
 async def test_batch_patch_preserves_existing_error_when_error_fields_are_omitted(store):
     ts = now()
     batch = BatchTaskRecord("batch-1", BatchStatus.RUNNING, BatchExpansionStatus.RUNNING, "115_normal", "0", "/dir", ts, ts)
@@ -160,6 +377,260 @@ async def test_batch_patch_preserves_existing_error_when_error_fields_are_omitte
     cleared = await store.update_batch("batch-1", BatchTaskPatch(error_code=None, error_message=None))
     assert cleared.error_code is None
     assert cleared.error_message is None
+
+
+async def test_batch_patch_ignores_boolean_total_bytes(store):
+    ts = now()
+    batch = BatchTaskRecord("batch-1", BatchStatus.RUNNING, BatchExpansionStatus.RUNNING, "115_normal", "0", "/dir", ts, ts)
+    await store.create_batch(batch)
+
+    updated = await store.update_batch("batch-1", BatchTaskPatch(total_bytes=True))
+
+    assert updated.total_bytes == 0
+
+
+async def test_batch_patch_ignores_boolean_processed_bytes(store):
+    ts = now()
+    batch = BatchTaskRecord("batch-1", BatchStatus.RUNNING, BatchExpansionStatus.RUNNING, "115_normal", "0", "/dir", ts, ts)
+    await store.create_batch(batch)
+
+    updated = await store.update_batch("batch-1", BatchTaskPatch(processed_bytes=True))
+
+    assert updated.processed_bytes == 0
+
+
+async def test_batch_patch_ignores_boolean_total_count(store):
+    ts = now()
+    batch = BatchTaskRecord("batch-1", BatchStatus.RUNNING, BatchExpansionStatus.RUNNING, "115_normal", "0", "/dir", ts, ts)
+    await store.create_batch(batch)
+
+    updated = await store.update_batch("batch-1", BatchTaskPatch(total_count=True))
+
+    assert updated.total_count == 0
+
+
+async def test_batch_patch_ignores_boolean_discovered_count(store):
+    ts = now()
+    batch = BatchTaskRecord("batch-1", BatchStatus.RUNNING, BatchExpansionStatus.RUNNING, "115_normal", "0", "/dir", ts, ts)
+    await store.create_batch(batch)
+
+    updated = await store.update_batch("batch-1", BatchTaskPatch(discovered_count=True))
+
+    assert updated.discovered_count == 0
+
+
+async def test_batch_patch_ignores_boolean_runnable_count(store):
+    ts = now()
+    batch = BatchTaskRecord("batch-1", BatchStatus.RUNNING, BatchExpansionStatus.RUNNING, "115_normal", "0", "/dir", ts, ts)
+    await store.create_batch(batch)
+
+    updated = await store.update_batch("batch-1", BatchTaskPatch(runnable_count=True))
+
+    assert updated.runnable_count == 0
+
+
+async def test_batch_patch_ignores_boolean_success_count(store):
+    ts = now()
+    batch = BatchTaskRecord("batch-1", BatchStatus.RUNNING, BatchExpansionStatus.RUNNING, "115_normal", "0", "/dir", ts, ts)
+    await store.create_batch(batch)
+
+    updated = await store.update_batch("batch-1", BatchTaskPatch(success_count=True))
+
+    assert updated.success_count == 0
+
+
+async def test_batch_patch_ignores_boolean_failed_count(store):
+    ts = now()
+    batch = BatchTaskRecord("batch-1", BatchStatus.RUNNING, BatchExpansionStatus.RUNNING, "115_normal", "0", "/dir", ts, ts)
+    await store.create_batch(batch)
+
+    updated = await store.update_batch("batch-1", BatchTaskPatch(failed_count=True))
+
+    assert updated.failed_count == 0
+
+
+async def test_batch_patch_ignores_boolean_skipped_count(store):
+    ts = now()
+    batch = BatchTaskRecord("batch-1", BatchStatus.RUNNING, BatchExpansionStatus.RUNNING, "115_normal", "0", "/dir", ts, ts)
+    await store.create_batch(batch)
+
+    updated = await store.update_batch("batch-1", BatchTaskPatch(skipped_count=True))
+
+    assert updated.skipped_count == 0
+
+
+async def test_batch_patch_ignores_boolean_running_count(store):
+    ts = now()
+    batch = BatchTaskRecord("batch-1", BatchStatus.RUNNING, BatchExpansionStatus.RUNNING, "115_normal", "0", "/dir", ts, ts)
+    await store.create_batch(batch)
+
+    updated = await store.update_batch("batch-1", BatchTaskPatch(running_count=True))
+
+    assert updated.running_count == 0
+
+
+async def test_batch_patch_ignores_boolean_cancelled_count(store):
+    ts = now()
+    batch = BatchTaskRecord("batch-1", BatchStatus.RUNNING, BatchExpansionStatus.RUNNING, "115_normal", "0", "/dir", ts, ts)
+    await store.create_batch(batch)
+
+    updated = await store.update_batch("batch-1", BatchTaskPatch(cancelled_count=True))
+
+    assert updated.cancelled_count == 0
+
+
+async def test_persistent_batch_decode_ignores_boolean_total_count(tmp_path):
+    db_path = tmp_path / "runtime.db"
+    await persist_dirty_batch_payload(db_path, "total_count", True)
+
+    decoded = await PersistentNetdiskRapidStore(db_path).get_batch("batch-1")
+
+    assert decoded.total_count == 0
+
+
+async def test_persistent_batch_decode_ignores_boolean_discovered_count(tmp_path):
+    db_path = tmp_path / "runtime.db"
+    await persist_dirty_batch_payload(db_path, "discovered_count", True)
+
+    decoded = await PersistentNetdiskRapidStore(db_path).get_batch("batch-1")
+
+    assert decoded.discovered_count == 0
+
+
+async def test_persistent_batch_decode_ignores_boolean_runnable_count(tmp_path):
+    db_path = tmp_path / "runtime.db"
+    await persist_dirty_batch_payload(db_path, "runnable_count", True)
+
+    decoded = await PersistentNetdiskRapidStore(db_path).get_batch("batch-1")
+
+    assert decoded.runnable_count == 0
+
+
+async def test_persistent_batch_decode_ignores_boolean_success_count(tmp_path):
+    db_path = tmp_path / "runtime.db"
+    await persist_dirty_batch_payload(db_path, "success_count", True)
+
+    decoded = await PersistentNetdiskRapidStore(db_path).get_batch("batch-1")
+
+    assert decoded.success_count == 0
+
+
+async def test_persistent_batch_decode_ignores_boolean_failed_count(tmp_path):
+    db_path = tmp_path / "runtime.db"
+    await persist_dirty_batch_payload(db_path, "failed_count", True)
+
+    decoded = await PersistentNetdiskRapidStore(db_path).get_batch("batch-1")
+
+    assert decoded.failed_count == 0
+
+
+async def test_persistent_batch_decode_ignores_boolean_skipped_count(tmp_path):
+    db_path = tmp_path / "runtime.db"
+    await persist_dirty_batch_payload(db_path, "skipped_count", True)
+
+    decoded = await PersistentNetdiskRapidStore(db_path).get_batch("batch-1")
+
+    assert decoded.skipped_count == 0
+
+
+async def test_persistent_batch_decode_ignores_boolean_running_count(tmp_path):
+    db_path = tmp_path / "runtime.db"
+    await persist_dirty_batch_payload(db_path, "running_count", True)
+
+    decoded = await PersistentNetdiskRapidStore(db_path).get_batch("batch-1")
+
+    assert decoded.running_count == 0
+
+
+async def test_persistent_batch_decode_ignores_boolean_cancelled_count(tmp_path):
+    db_path = tmp_path / "runtime.db"
+    await persist_dirty_batch_payload(db_path, "cancelled_count", True)
+
+    decoded = await PersistentNetdiskRapidStore(db_path).get_batch("batch-1")
+
+    assert decoded.cancelled_count == 0
+
+
+async def test_persistent_batch_decode_ignores_boolean_total_bytes(tmp_path):
+    db_path = tmp_path / "runtime.db"
+    await persist_dirty_batch_payload(db_path, "total_bytes", True)
+
+    decoded = await PersistentNetdiskRapidStore(db_path).get_batch("batch-1")
+
+    assert decoded.total_bytes == 0
+
+
+async def test_persistent_batch_decode_ignores_boolean_processed_bytes(tmp_path):
+    db_path = tmp_path / "runtime.db"
+    await persist_dirty_batch_payload(db_path, "processed_bytes", True)
+
+    decoded = await PersistentNetdiskRapidStore(db_path).get_batch("batch-1")
+
+    assert decoded.processed_bytes == 0
+
+
+async def test_persistent_task_decode_ignores_boolean_progress_bytes(tmp_path):
+    db_path = tmp_path / "runtime.db"
+    await persist_dirty_task_payload(db_path, "progress_bytes", True)
+
+    decoded = await PersistentNetdiskRapidStore(db_path).get_task("task-1")
+
+    assert decoded.progress_bytes == 0
+
+
+async def test_persistent_task_decode_ignores_boolean_total_bytes(tmp_path):
+    db_path = tmp_path / "runtime.db"
+    await persist_dirty_task_payload(db_path, "total_bytes", True)
+
+    decoded = await PersistentNetdiskRapidStore(db_path).get_task("task-1")
+
+    assert decoded.total_bytes == 0
+
+
+async def test_persistent_material_decode_ignores_boolean_key_size(tmp_path):
+    db_path = tmp_path / "runtime.db"
+    await persist_dirty_material_payload(db_path, True)
+
+    decoded = await PersistentNetdiskRapidStore(db_path).get_material_record(MaterialCacheKey("source-1", 0, "mtime"))
+
+    assert decoded.key.size == 0
+
+
+async def test_persistent_temp_decode_ignores_boolean_cleanup_attempt_count(tmp_path):
+    db_path = tmp_path / "runtime.db"
+    await persist_dirty_temp_payload(db_path, "cleanup_attempt_count", True)
+
+    decoded = await PersistentNetdiskRapidStore(db_path).get_temp_resource("tmp-1")
+
+    assert decoded.cleanup_attempt_count == 0
+
+
+async def test_persistent_temp_owner_decode_treats_false_string_as_inactive(tmp_path):
+    db_path = tmp_path / "runtime.db"
+    await persist_dirty_temp_owner_payload(db_path, "false")
+
+    due = await PersistentNetdiskRapidStore(db_path).list_due_temp_resources(now(), limit=10)
+
+    assert [item.resource_id for item in due] == ["tmp-1"]
+
+
+async def test_persistent_link_decode_treats_non_mapping_headers_as_empty(tmp_path):
+    db_path = tmp_path / "runtime.db"
+    await persist_dirty_link_payload(db_path, "headers", "Authorization: Bearer x")
+
+    decoded = await PersistentNetdiskRapidStore(db_path).get_link_record("source-1")
+
+    assert decoded.headers == {}
+
+
+async def test_persistent_task_decode_wraps_invalid_datetime(tmp_path):
+    db_path = tmp_path / "runtime.db"
+    await persist_dirty_task_payload(db_path, "created_at", "not-a-datetime")
+
+    with pytest.raises(NetdiskRapidError) as exc_info:
+        await PersistentNetdiskRapidStore(db_path).get_task("task-1")
+
+    assert exc_info.value.code == "PERSISTENT_STATE_INVALID"
 
 
 async def test_material_proof_link_and_temp_resource_contract(store):
@@ -201,6 +672,35 @@ async def test_material_proof_link_and_temp_resource_contract(store):
     assert "UID=abc" not in (failed.last_error or "")
     done = await store.mark_temp_cleanup_done("tmp-1")
     assert done.cleanup_status == "done"
+
+
+async def test_list_due_temp_resources_treats_nonnumeric_limit_as_minimum(store):
+    resource_a = TemporaryResourceRecord(
+        "tmp-a",
+        "openlist_storage",
+        "quark_share",
+        "/mnt/a",
+        None,
+        "quark:a",
+        now() - timedelta(seconds=2),
+        "pending",
+    )
+    resource_b = TemporaryResourceRecord(
+        "tmp-b",
+        "openlist_storage",
+        "quark_share",
+        "/mnt/b",
+        None,
+        "quark:b",
+        now() - timedelta(seconds=1),
+        "pending",
+    )
+    await store.upsert_temp_resource(resource_a)
+    await store.upsert_temp_resource(resource_b)
+
+    due = await store.list_due_temp_resources(now(), limit="abc")
+
+    assert [item.resource_id for item in due] == ["tmp-a"]
 
 
 async def test_persistent_store_reopens_existing_records(tmp_path):

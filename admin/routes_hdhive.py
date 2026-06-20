@@ -123,16 +123,20 @@ async def _notify_manual_checkin(text: str) -> None:
             logger.warn("⚠️ 手动签到通知发送失败：已忽略（不影响签到结果）。", uid=str(uid), trace_id=get_trace_id(), exc_info=True)
 
 
-async def _manual_checkin_payload(request: Request) -> tuple[str, str]:
-    try:
-        payload = await request.json()
-    except Exception:
-        payload = {}
-    if not isinstance(payload, dict):
-        return "", ""
+async def _manual_checkin_payload(request: Request) -> tuple[str, str, JSONResponse | None]:
+    raw_body = await request.body()
+    if raw_body == b"":
+        payload: Any = {}
+    else:
+        try:
+            payload = await request.json()
+        except Exception:
+            return "", "", JSONResponse(status_code=400, content={"ok": False, "detail": "请求体必须是 JSON 对象"})
+        if not isinstance(payload, dict):
+            return "", "", JSONResponse(status_code=400, content={"ok": False, "detail": "请求体必须是 JSON 对象"})
     username = str(payload.get("username") or "").strip()
     scope = str(payload.get("scope") or "").strip()
-    return username, scope
+    return username, scope, None
 
 
 def _single_checkin_not_found(username: str, user: str) -> Dict[str, Any]:
@@ -253,7 +257,17 @@ async def _run_all_hdhive_checkin(*, user: str, scope: str) -> Dict[str, Any]:
     from tg_bot.features.hdhive.checkin import checkin_all_accounts
 
     logger.info("🔁 触发 HDHive 立即签到（全部账号）。", 用户=user or None, mode=(scope or "all"), trace_id=get_trace_id())
-    results = await asyncio.to_thread(checkin_all_accounts)
+    try:
+        results = await asyncio.to_thread(checkin_all_accounts)
+    except Exception as e:
+        logger.fail(
+            "❌ 立即签到异常：全部账号执行过程中发生未处理异常。建议：查看堆栈并检查网络/账号密码后重试。",
+            用户=user or None,
+            mode=(scope or "all"),
+            trace_id=get_trace_id(),
+            exc=e,
+        )
+        return {"ok": False, "detail": f"签到异常：{type(e).__name__}"}
     try:
         logger.info(
             "✅ 立即签到完成（全部账号）。",
@@ -273,7 +287,9 @@ async def _run_all_hdhive_checkin(*, user: str, scope: str) -> Dict[str, Any]:
 async def admin_hdhive_checkin_run(request: Request, user: str = Depends(get_admin_user)) -> Dict[str, Any]:
     """Run HDHive check-in now."""
 
-    username, scope = await _manual_checkin_payload(request)
+    username, scope, error_response = await _manual_checkin_payload(request)
+    if error_response is not None:
+        return error_response
     if username:
         return await _run_single_hdhive_checkin(username, user=user)
     return await _run_all_hdhive_checkin(user=user, scope=scope)

@@ -14,6 +14,7 @@ Rules
 from __future__ import annotations
 
 import asyncio
+import json
 import time
 from dataclasses import dataclass
 from typing import Optional
@@ -39,6 +40,7 @@ class TgProgressMessage:
     _last_edit_ms: int
     _last_text: str
     _lock: asyncio.Lock
+    _last_reply_markup_key: str = ""
 
     @classmethod
     async def ensure(
@@ -59,8 +61,11 @@ class TgProgressMessage:
         mid = int(message_id or 0)
         if mid:
             try:
-                await tg_edit_message_clear_kb(int(chat_id), int(mid), text0)
-                return cls(int(chat_id), int(mid), str(job_id), str(title), _now_ms(), _now_ms(), text0, asyncio.Lock())
+                edit_ok = await tg_edit_message_clear_kb(int(chat_id), int(mid), text0)
+                last_text = text0 if edit_ok is True else ""
+                last_edit_ms = _now_ms() if edit_ok is True else 0
+                last_reply_markup_key = cls._reply_markup_key({"inline_keyboard": []}) if edit_ok is True else ""
+                return cls(int(chat_id), int(mid), str(job_id), str(title), _now_ms(), last_edit_ms, last_text, asyncio.Lock(), last_reply_markup_key)
             except Exception:
                 biz.warn(
                     "⚠️ 复用会话消息失败：将改为发送新消息（不影响主流程）。建议：检查消息是否已删除/权限是否不足/是否触发 429。",
@@ -100,6 +105,15 @@ class TgProgressMessage:
             return f"{ttl}\n\n{body2}".strip()
         return ttl
 
+    @staticmethod
+    def _reply_markup_key(reply_markup: dict | None) -> str:
+        if reply_markup is None:
+            return ""
+        try:
+            return json.dumps(reply_markup, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+        except (TypeError, ValueError):
+            return repr(reply_markup)
+
     def _elapsed_s(self) -> int:
         return max(0, int((_now_ms() - int(self._created_ms)) / 1000))
 
@@ -111,7 +125,8 @@ class TgProgressMessage:
             return
 
         text0 = self._fmt(title=self.title, job_id=self.job_id, body=body)
-        if text0 == (self._last_text or ""):
+        clear_markup_key = self._reply_markup_key({"inline_keyboard": []})
+        if text0 == (self._last_text or "") and (not self._last_reply_markup_key or self._last_reply_markup_key == clear_markup_key):
             return
 
         async with self._lock:
@@ -119,7 +134,7 @@ class TgProgressMessage:
             if throttle_ms and self._last_edit_ms and (now - int(self._last_edit_ms)) < int(throttle_ms):
                 return
             try:
-                await tg_edit_message_clear_kb(int(self.chat_id), int(self.message_id), text0)
+                edit_ok = await tg_edit_message_clear_kb(int(self.chat_id), int(self.message_id), text0)
             except Exception:
                 biz.warn(
                     "⚠️ 更新进度消息失败：已忽略并继续执行。影响：用户可能暂时看不到最新进度。建议："
@@ -129,8 +144,11 @@ class TgProgressMessage:
                     exc_info=True,
                 )
                 return
+            if edit_ok is not True:
+                return
             self._last_edit_ms = now
             self._last_text = text0
+            self._last_reply_markup_key = clear_markup_key
 
     async def set_with_kb(self, body: str, reply_markup: dict | None, *, throttle_ms: int = 900) -> None:
         """Edit progress message with keyboard (throttled)."""
@@ -139,12 +157,15 @@ class TgProgressMessage:
             return
 
         text0 = self._fmt(title=self.title, job_id=self.job_id, body=body)
+        reply_markup_key = self._reply_markup_key(reply_markup)
+        if text0 == (self._last_text or "") and reply_markup_key == (self._last_reply_markup_key or ""):
+            return
         async with self._lock:
             now = _now_ms()
             if throttle_ms and self._last_edit_ms and (now - int(self._last_edit_ms)) < int(throttle_ms):
                 return
             try:
-                await tg_edit_message_kb(int(self.chat_id), int(self.message_id), text0, reply_markup=reply_markup)
+                edit_ok = await tg_edit_message_kb(int(self.chat_id), int(self.message_id), text0, reply_markup=reply_markup)
             except Exception:
                 biz.warn(
                     "⚠️ 更新进度消息键盘失败：已忽略并继续执行。影响：用户可能看不到按钮/最新进度。建议："
@@ -154,8 +175,11 @@ class TgProgressMessage:
                     exc_info=True,
                 )
                 return
+            if edit_ok is not True:
+                return
             self._last_edit_ms = now
             self._last_text = text0
+            self._last_reply_markup_key = reply_markup_key
 
     async def step(self, idx: int, total: int, desc: str, *, ok: bool | None = None) -> None:
         mark = "✅" if ok is True else ("❌" if ok is False else "⏳")

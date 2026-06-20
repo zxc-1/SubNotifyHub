@@ -29,7 +29,16 @@ class _TelegramApiProxy:
 core_api = _TelegramApiProxy()
 
 biz = get_biz_logger(__name__)
-_TG_RETRY = get_retry_config(RetryCategory.TG_API)
+
+
+def tg_api_retry_options(*, log_ctx: str = "") -> dict[str, Any]:
+    retry_config = get_retry_config(RetryCategory.TG_API)
+    return {
+        "timeout": get_timeout(TimeoutCategory.TG_API),
+        "max_attempts": retry_config.max_retries,
+        "backoff": retry_config.backoff,
+        "log_ctx": log_ctx,
+    }
 
 
 async def tg_call(method: str, payload: Dict[str, Any], *, token: Optional[str] = None) -> None:
@@ -47,11 +56,8 @@ async def tg_call(method: str, payload: Dict[str, Any], *, token: Optional[str] 
             method,
             token=tok,
             json_payload=payload,
-            timeout=get_timeout(TimeoutCategory.TG_API),
-            max_attempts=_TG_RETRY.max_retries,
-            backoff=_TG_RETRY.backoff,
+            **tg_api_retry_options(log_ctx=f"tg:{method}"),
             parse_mode_fallback=True,
-            log_ctx=f"tg:{method}",
         )
     except Exception:
         biz.detail(

@@ -52,15 +52,17 @@ async def cancel_task(scanner: Any, task_id: str) -> bool:
     if task.status not in ("pending", "running", "paused"):
         return False
 
+    cancelled_task = await scanner._task_store.cancel_task(task_id)
+    if cancelled_task is None:
+        return False
+
     scanner._cancel_flags[task_id] = True
     if task_id in scanner._pause_events:
         scanner._pause_events[task_id].set()
-
     async_task = scanner._running_tasks.get(task_id)
     if async_task and not async_task.done():
         async_task.cancel()
 
-    await scanner._task_store.cancel_task(task_id)
     return True
 
 
@@ -73,11 +75,14 @@ async def pause_task(scanner: Any, task_id: str) -> bool:
         core.logger.fetch("ℹ️ 暂停扫描任务已跳过：任务当前状态不支持暂停。建议先确认任务是否正在运行。", 任务ID=task_id, 当前状态=str(task.status))
         return False
 
+    updated_task = await scanner._task_store.update_task(task_id, status="paused")
+    if updated_task is None:
+        return False
+
     scanner._pause_flags[task_id] = True
     if task_id in scanner._pause_events:
         scanner._pause_events[task_id].clear()
 
-    await scanner._task_store.update_task(task_id, status="paused")
     core.logger.ok("✅ 扫描任务已暂停：任务已进入暂停状态。无需操作。", 任务ID=task_id)
     return True
 
@@ -91,11 +96,14 @@ async def resume_task(scanner: Any, task_id: str) -> bool:
         core.logger.fetch("ℹ️ 恢复扫描任务已跳过：任务当前状态不支持恢复。建议先确认任务是否处于暂停状态。", 任务ID=task_id, 当前状态=str(task.status))
         return False
 
+    updated_task = await scanner._task_store.update_task(task_id, status="running")
+    if updated_task is None:
+        return False
+
     scanner._pause_flags[task_id] = False
     if task_id in scanner._pause_events:
         scanner._pause_events[task_id].set()
 
-    await scanner._task_store.update_task(task_id, status="running")
     core.logger.ok("✅ 扫描任务已恢复：任务已继续运行。无需操作。", 任务ID=task_id)
     return True
 

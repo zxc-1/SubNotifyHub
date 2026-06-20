@@ -13,6 +13,8 @@ class ProofRangeResolver:
     _PATTERN = re.compile(r"(?:bytes=)?(\d+)-(\d+)")
 
     def parse(self, sign_check: str) -> tuple[int, int]:
+        if not isinstance(sign_check, str):
+            raise NetdiskRapidError("PROOF_RANGE_PARSE_FAILED", f"unsupported sign_check: {sign_check}")
         match = self._PATTERN.fullmatch(sign_check.strip())
         if match is None:
             raise NetdiskRapidError("PROOF_RANGE_PARSE_FAILED", f"unsupported sign_check: {sign_check}")
@@ -34,7 +36,12 @@ class ProofBuilder:
         if cached is not None:
             return cached
         offset, length = self.resolver.parse(sign_check)
-        value = hashlib.sha1(await reader.read_range(offset, length)).hexdigest()
+        if not isinstance(size, int) or isinstance(size, bool) or offset + length > size:
+            raise NetdiskRapidError("PROOF_RANGE_PARSE_FAILED", "sign_check range exceeds source size")
+        chunk = await reader.read_range(offset, length)
+        if len(chunk) != length:
+            raise NetdiskRapidError("SOURCE_RANGE_LENGTH_MISMATCH", "proof range length mismatch")
+        value = hashlib.sha1(chunk).hexdigest()
         await self._save_cached(key, value)
         return value
 

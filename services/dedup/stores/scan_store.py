@@ -25,6 +25,7 @@ from core.data_paths import resolve_file_with_data_fallback
 from core.db.aiosqlite_lifecycle import close_aiosqlite_connection
 from core.exceptions.base import ConfigurationError
 from core.logging import get_biz_logger
+from core.time_utils import parse_iso_datetime_utc
 
 from ..models.media import DuplicateGroup
 from ..models.scan import ScanOptions
@@ -50,6 +51,11 @@ def _default_db_path() -> str:
 HISTORY_RETENTION_DAYS = 90
 
 SUMMARY_QUERY_COLUMNS = ("duplicate_groups", "reclaimable_size")
+
+
+def _scan_time_sort_key(scan_time: str) -> datetime:
+    parsed = parse_iso_datetime_utc(scan_time)
+    return parsed if parsed is not None else datetime.min
 
 
 @dataclass
@@ -466,16 +472,14 @@ class ScanStore:
             cursor = await conn.execute(count_sql, params)
             total = (await cursor.fetchone())[0]
 
-            # 查询数据（不包含 groups_json 以提高性能）
-            offset = (page - 1) * page_size
+            # 查询数据（不包含 groups_json 以提高性能），在 Python 层按 UTC 归一化时间排序，
+            # 避免不同 ISO offset 字符串用 SQL 字典序排序时出现真实时间错序。
             data_sql = f"""
                 SELECT task_id, scan_time, options_json, summary_json, status, error_message
                 FROM scan_results
                 {where_clause}
-                ORDER BY scan_time DESC
-                LIMIT ? OFFSET ?
             """
-            cursor = await conn.execute(data_sql, params + [page_size, offset])
+            cursor = await conn.execute(data_sql, params)
             rows = await cursor.fetchall()
 
             entries = []
@@ -490,7 +494,9 @@ class ScanStore:
                 )
                 entries.append(entry)
 
-            return entries, total
+            entries.sort(key=lambda entry: (_scan_time_sort_key(entry.scan_time), entry.task_id), reverse=True)
+            offset = (page - 1) * page_size
+            return entries[offset : offset + page_size], total
 
         finally:
             await close_aiosqlite_connection(conn)
@@ -538,13 +544,19 @@ class ScanStore:
             days = self._retention_days
         conn = await self._get_connection()
         try:
-            cutoff_date = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
+            cutoff_date = datetime.now(timezone.utc) - timedelta(days=days)
+            cutoff_utc = cutoff_date.astimezone(timezone.utc).replace(tzinfo=None)
 
-            cursor = await conn.execute(
-                "DELETE FROM scan_results WHERE scan_time < ?",
-                (cutoff_date,),
-            )
-            deleted = cursor.rowcount
+            cursor = await conn.execute("SELECT task_id, scan_time FROM scan_results")
+            rows = await cursor.fetchall()
+            delete_ids = [row["task_id"] for row in rows if _scan_time_sort_key(row["scan_time"]) < cutoff_utc]
+            deleted = 0
+            if delete_ids:
+                await conn.executemany(
+                    "DELETE FROM scan_results WHERE task_id = ?",
+                    [(task_id,) for task_id in delete_ids],
+                )
+                deleted = len(delete_ids)
             await conn.commit()
 
             if deleted > 0:
@@ -582,18 +594,18 @@ class ScanStore:
             )
             by_status = {row["status"]: row["count"] for row in await cursor.fetchall()}
 
-            # 最近一次扫描
+            # 最近一次扫描：在 Python 层按 UTC 归一化时间排序，
+            # 避免不同 ISO offset 字符串用 SQL 字典序排序时出现真实时间错序。
             cursor = await conn.execute(
                 """
                 SELECT task_id, scan_time, status
                 FROM scan_results
-                ORDER BY scan_time DESC
-                LIMIT 1
-            """
+                """
             )
-            row = await cursor.fetchone()
+            rows = await cursor.fetchall()
             latest = None
-            if row:
+            if rows:
+                row = max(rows, key=lambda item: (_scan_time_sort_key(item["scan_time"]), item["task_id"]))
                 latest = {
                     "task_id": row["task_id"],
                     "scan_time": row["scan_time"],
@@ -737,6 +749,7 @@ class ScanStore:
                 )
                 entries.append(entry)
 
+            entries.sort(key=lambda entry: (_scan_time_sort_key(entry.scan_time), entry.task_id), reverse=True)
             return entries
 
         finally:

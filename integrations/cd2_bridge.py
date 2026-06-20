@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import inspect
 from typing import Any
 
 from .cd2_client import Cd2Client, Cd2Config, Cd2Error
@@ -7,6 +8,22 @@ from .cd2_client import Cd2Client, Cd2Config, Cd2Error
 
 class Cd2BridgeError(RuntimeError):
     pass
+
+
+async def _close_client_best_effort(client: Any) -> None:
+    if client is None:
+        return
+    for name in ("aclose", "close"):
+        close = getattr(client, name, None)
+        if not callable(close):
+            continue
+        try:
+            result = close()
+            if inspect.isawaitable(result):
+                await result
+        except Exception:
+            return
+        return
 
 
 async def submit_to_cd2(
@@ -49,8 +66,11 @@ async def submit_to_cd2(
         cloud_name=(cloud_name or "").strip(),
         cloud_account_id=(cloud_account_id or "").strip(),
     )
+    cli: Any | None = None
     try:
         cli = Cd2Client(cfg)
         return await cli.add_offline(magnet=magnet, save_path=save_path, title=title or "")
     except Cd2Error as e:
         raise Cd2BridgeError(str(e)) from e
+    finally:
+        await _close_client_best_effort(cli)

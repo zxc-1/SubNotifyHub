@@ -51,17 +51,30 @@ _do_deep1_scan = _optional_support_export("_do_deep1_scan") or _missing_snapshot
 _do_deep2_scan = _optional_support_export("_do_deep2_scan") or _missing_snapshot_support_export
 
 
-def _sync_patch_exports() -> None:
+def _sync_patch_exports() -> list[tuple[Any, str, Any, bool]]:
     support_mod = _snapshot_support_module()
     flow_mod = import_module("application.usecases.share_resolver.snapshot_scan_flow")
+    originals: list[tuple[Any, str, Any, bool]] = []
     for name in _PATCHABLE_EXPORTS:
         value = globals()[name]
-        setattr(support_mod, name, value)
-        setattr(flow_mod, name, value)
+        for module in (support_mod, flow_mod):
+            originals.append((module, name, getattr(module, name, None), hasattr(module, name)))
+            setattr(module, name, value)
+    return originals
+
+
+def _restore_patch_exports(originals: list[tuple[Any, str, Any, bool]]) -> None:
+    for module, name, value, existed in reversed(originals):
+        if existed:
+            setattr(module, name, value)
+        else:
+            try:
+                delattr(module, name)
+            except AttributeError:
+                pass
 
 
 def _snapshot_scan_flow_module():
-    _sync_patch_exports()
     return import_module("application.usecases.share_resolver.snapshot_scan_flow")
 
 
@@ -73,12 +86,16 @@ async def _fetch_share_evidence_impl(
     decision_trace: Optional[list[str]] = None,
 ) -> dict[str, Any]:
     """兼容旧入口：保留原始 payload 实现给历史补丁点使用。"""
-    return await _snapshot_scan_flow_module()._fetch_share_evidence_payload(
-        share_url=share_url,
-        share_code=share_code,
-        receive_code=receive_code,
-        decision_trace=decision_trace,
-    )
+    originals = _sync_patch_exports()
+    try:
+        return await _snapshot_scan_flow_module()._fetch_share_evidence_payload(
+            share_url=share_url,
+            share_code=share_code,
+            receive_code=receive_code,
+            decision_trace=decision_trace,
+        )
+    finally:
+        _restore_patch_exports(originals)
 
 
 async def fetch_share_evidence(
@@ -88,12 +105,16 @@ async def fetch_share_evidence(
     receive_code: str,
     decision_trace: Optional[list[str]] = None,
 ) -> dict[str, Any]:
-    return await _snapshot_scan_flow_module().fetch_share_evidence(
-        share_url=share_url,
-        share_code=share_code,
-        receive_code=receive_code,
-        decision_trace=decision_trace,
-    )
+    originals = _sync_patch_exports()
+    try:
+        return await _snapshot_scan_flow_module().fetch_share_evidence(
+            share_url=share_url,
+            share_code=share_code,
+            receive_code=receive_code,
+            decision_trace=decision_trace,
+        )
+    finally:
+        _restore_patch_exports(originals)
 
 
 __all__ = [

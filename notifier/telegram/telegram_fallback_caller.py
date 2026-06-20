@@ -10,10 +10,14 @@ from settings.urls import get_telegram_api_url
 biz = get_biz_logger(__name__)
 
 
-def _attach_status_for_failed_payload(data: Any, status_code: int) -> Any:
-    if isinstance(data, dict) and data.get("ok") is not True:
-        data.setdefault("_status", status_code)
-    return data
+def _attach_status_for_error_response(data: Any, status_code: int) -> Any:
+    if not isinstance(data, dict):
+        return data
+    if data.get("ok") is True and int(status_code or 0) < 400:
+        return data
+    enriched = dict(data)
+    enriched.setdefault("_status", int(status_code or 0))
+    return enriched
 
 
 class LocalTelegramFallbackCaller:
@@ -65,7 +69,7 @@ class LocalTelegramFallbackCaller:
 
             try:
                 data = resp.json()
-                data = _attach_status_for_failed_payload(data, resp.status_code)
+                data = _attach_status_for_error_response(data, resp.status_code)
             except Exception:
                 biz.warn(
                     "⚠️ 解析 Telegram 响应失败：返回内容不是有效 JSON。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。"
@@ -96,8 +100,7 @@ class LocalTelegramFallbackCaller:
                     else:
                         resp2 = await client.post(url, json=payload, timeout=self._timeout)
                     try:
-                        data2 = resp2.json()
-                        return _attach_status_for_failed_payload(data2, resp2.status_code)
+                        return _attach_status_for_error_response(resp2.json(), int(getattr(resp2, "status_code", 0) or 0))
                     except Exception:
                         biz.warn(
                             "⚠️ 解析 Telegram 重试响应失败：返回内容不是有效 JSON。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。"
@@ -119,7 +122,7 @@ class LocalTelegramFallbackCaller:
                     exc_info=True,
                 )
 
-            return data
+            return _attach_status_for_error_response(data, int(getattr(resp, "status_code", 0) or 0))
         finally:
             if own_client:
                 try:

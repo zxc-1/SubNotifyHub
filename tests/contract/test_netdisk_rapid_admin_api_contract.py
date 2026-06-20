@@ -126,6 +126,22 @@ def _client(*, enabled: bool | None = True, facade: FakeFacade | None = None) ->
     return TestClient(app)
 
 
+def _first_full_match_name(path: str, *, method: str = "GET") -> str | None:
+    scope = {
+        "type": "http",
+        "method": method,
+        "path": path,
+        "root_path": "",
+        "headers": [],
+        "query_string": b"",
+    }
+    for route in router.routes:
+        match, _child_scope = route.matches(scope)
+        if match == Match.FULL:
+            return str(route.name)
+    return None
+
+
 def test_cloud115_is_only_netdisk_rapid_settings_authority() -> None:
     assert not Path("settings/netdisk_rapid.py").exists()
     settings = Settings(_env_file=None)  # type: ignore[call-arg]
@@ -135,6 +151,7 @@ def test_cloud115_is_only_netdisk_rapid_settings_authority() -> None:
         "CLOUD115_OPEN_REFRESH_TOKEN",
         "NETDISK_RAPID_BATCH_MAX_CONCURRENCY",
         "NETDISK_RAPID_TEMP_RESOURCE_TTL_SECONDS",
+        "NETDISK_RAPID_CLEANUP_INTERVAL_SECONDS",
         "NETDISK_RAPID_CLEANUP_BATCH_SIZE",
     ):
         assert hasattr(settings, key)
@@ -150,6 +167,7 @@ def test_admin_registry_exposes_all_netdisk_rapid_fields_in_cloud115_group() -> 
     assert fields["rapid_enabled"].default is True
     assert fields["rapid_batch_max_concurrency"].env_key == "NETDISK_RAPID_BATCH_MAX_CONCURRENCY"
     assert fields["rapid_temp_resource_ttl_seconds"].env_key == "NETDISK_RAPID_TEMP_RESOURCE_TTL_SECONDS"
+    assert fields["rapid_cleanup_interval_seconds"].env_key == "NETDISK_RAPID_CLEANUP_INTERVAL_SECONDS"
     assert fields["rapid_cleanup_batch_size"].env_key == "NETDISK_RAPID_CLEANUP_BATCH_SIZE"
 
 
@@ -158,6 +176,10 @@ def test_router_is_included_by_admin_routes_and_requires_auth() -> None:
     assert "routes_netdisk_rapid" in source
     route_source = Path("admin/routes_netdisk_rapid.py").read_text(encoding="utf-8")
     assert "dependencies=[Depends(get_admin_user)]" in route_source
+
+
+def test_tasks_stream_static_route_precedes_dynamic_task_detail_route() -> None:
+    assert _first_full_match_name("/api/netdisk-rapid/tasks/stream") == "stream_tasks"
 
 
 def test_disabled_submit_returns_stable_error_but_history_query_works() -> None:

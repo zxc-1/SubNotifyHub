@@ -5,6 +5,7 @@ import uuid
 from datetime import datetime
 from typing import Any, Iterable
 
+from core.bool_flags import parse_bool_flag
 from crawler.db.sqlite import SQLitePool
 
 
@@ -31,6 +32,7 @@ async def create_subscription(
     VALUES ($1,$2,$3,$4,$5,$6,$7::jsonb,$8::jsonb,$9,$10::jsonb)
     RETURNING id
     """
+    sub_type_norm = str(sub_type or "").strip().lower()
     targets = deliver_targets or [deliver_to]
     targets = [str(x).strip() for x in targets if str(x).strip()]
     if not targets:
@@ -42,12 +44,12 @@ async def create_subscription(
         sub_uuid,
         user_key,
         (name or "").strip(),
-        sub_type,
+        sub_type_norm,
         deliver_to,
         save_path,
         json.dumps(targets, ensure_ascii=False),
         json.dumps(paths, ensure_ascii=False),
-        bool(notify_enabled),
+        parse_bool_flag(notify_enabled, default=True),
         json.dumps(rule or {}, ensure_ascii=False),
     )
     sub_id = str(row["id"])
@@ -67,7 +69,7 @@ async def enable_subscription(pool: SQLitePool, sub_id: str, *, enabled: bool) -
     await pool.execute(
         "UPDATE crawler.crawler_subscriptions SET is_enabled=$2, updated_at=now() WHERE id=$1",
         sub_id,
-        enabled,
+        parse_bool_flag(enabled, default=True),
     )
 
 
@@ -171,7 +173,7 @@ async def list_enabled_rule_subscriptions(pool: SQLitePool) -> list[dict[str, An
            st.last_seen_updated_at
     FROM crawler.crawler_subscriptions s
     LEFT JOIN crawler.crawler_subscription_state st ON st.subscription_id=s.id
-    WHERE s.is_enabled=true AND s.sub_type='rule'
+    WHERE s.is_enabled=true AND lower(trim(s.sub_type))='rule'
     ORDER BY s.created_at ASC
     """
     rows = await pool.fetchall(sql)
@@ -333,11 +335,11 @@ async def update_subscription(
         idx += 1
     if notify_enabled is not None:
         sets.append(f"notify_enabled=${idx}")
-        args.append(bool(notify_enabled))
+        args.append(parse_bool_flag(notify_enabled, default=True))
         idx += 1
     if enabled is not None:
         sets.append(f"is_enabled=${idx}")
-        args.append(bool(enabled))
+        args.append(parse_bool_flag(enabled, default=True))
         idx += 1
 
     if len(sets) == 1:

@@ -31,10 +31,16 @@ class ClientRegistry:
         self._emby_ops: Optional[emby_gateway.EmbyGateway] = None
 
     def reset(self) -> None:
-        if self._emby_ops is not None:
-            close_owned_http_client = getattr(self._emby_ops, "close_owned_http_client", None)
-            if callable(close_owned_http_client):
-                close_owned_http_client()
+        close_emby = getattr(self._emby_ops, "close_owned_http_client", None)
+        if callable(close_emby):
+            try:
+                close_emby()
+            except Exception:
+                logger.warn_once(
+                    "⚠️ Dedup Emby 客户端重置时关闭自有 HTTP 客户端失败：已继续清理注册表。建议观察连接数或重启服务释放残留连接。",
+                    key="dedup.client_registry.close_emby_owned_client_failed",
+                    exc_info=True,
+                )
         self._cloud115_client = None
         self._cloud115_ops = None
         self._emby_ops = None

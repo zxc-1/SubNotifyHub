@@ -108,6 +108,41 @@ def test_policy_resolver_host_suffix_matches_domain_boundary(tmp_path) -> None:
     assert resolver.resolve_policy(PageRequest(source="x1080x", url="https://evilagaghhh.cc/list", purpose="list")).name == "default"
 
 
+def test_policy_resolver_parses_string_false_boolean_fields(tmp_path) -> None:
+    config_path = tmp_path / "profiles.yaml"
+    config_path.write_text(
+        textwrap.dedent(
+            """
+            profiles:
+              default:
+                primary_mode: http
+                allow_stealth_fallback: "false"
+                use_session: "false"
+                session_required: "false"
+                default_require_visible_text: "false"
+                timeout_ms: 15000
+                stealth_backend: undetected_chromedriver
+                allowed_stealth_backends: [undetected_chromedriver]
+            domain_rules:
+              - host: example.com
+                profile: default
+                use_session: "false"
+                session_required: "false"
+                require_visible_text: "false"
+            """
+        ),
+        encoding="utf-8",
+    )
+
+    resolver = PolicyResolver(config_path=str(config_path))
+    policy = resolver.resolve_policy(PageRequest(source="demo", url="https://example.com/", purpose="list"))
+
+    assert policy.allow_stealth_fallback is False
+    assert policy.use_session is False
+    assert policy.session_required is False
+    assert policy.default_require_visible_text is False
+
+
 def test_policy_resolver_keeps_challenge_runtime_hints() -> None:
     resolver = PolicyResolver()
 

@@ -25,6 +25,7 @@ from core.data_paths import resolve_file_with_data_fallback
 from core.db.aiosqlite_lifecycle import close_aiosqlite_connection
 from core.exceptions.base import ConfigurationError
 from core.logging import get_biz_logger
+from core.time_utils import parse_iso_datetime_utc
 
 from ..models.media import MediaFile
 from ..models.pending import PendingItem
@@ -44,6 +45,11 @@ DEFAULT_DB_PATH = "data/dedup/pending_queue.db"
 def _default_db_path() -> str:
     resolved, _used_fallback = resolve_file_with_data_fallback(DEFAULT_DB_PATH, fallback_name="dedup/pending_queue.db")
     return str(resolved)
+
+
+def _pending_time_sort_key(value: str) -> datetime:
+    parsed = parse_iso_datetime_utc(value)
+    return parsed if parsed is not None else datetime.min
 
 
 class PendingQueueError(Exception):
@@ -276,15 +282,14 @@ class PendingQueue:
             data_sql = f"""
                 SELECT * FROM pending_items
                 {where_clause}
-                ORDER BY created_at DESC
-                LIMIT ? OFFSET ?
             """
-            cursor = await conn.execute(data_sql, params + [page_size, offset])
+            cursor = await conn.execute(data_sql, params)
             rows = await cursor.fetchall()
 
             items = [self._row_to_item(row) for row in rows]
+            items.sort(key=lambda item: (_pending_time_sort_key(item.created_at), item.item_id), reverse=True)
 
-            return items, total
+            return items[offset : offset + page_size], total
 
         finally:
             await close_aiosqlite_connection(conn)
@@ -376,35 +381,62 @@ class PendingQueue:
                 return None
 
             item = self._row_to_item(row)
+            whitelist_item_id: Optional[str] = None
+            whitelist_added_by_reject = False
+
+            # 加入白名单是 reject_whitelist 的前置条件；失败时不能把条目持久化为已处理。
+            if add_to_whitelist:
+                if self._whitelist_manager is None:
+                    raise PendingQueueError("加入白名单失败：白名单管理器未配置")
+                try:
+                    is_path_protected = getattr(self._whitelist_manager, "is_path_protected", None)
+                    was_protected = False
+                    if callable(is_path_protected):
+                        was_protected = bool(await is_path_protected(item.new_file.path))
+                    whitelist_item = await self._whitelist_manager.add_file(
+                        item.new_file.file_id,
+                        item.new_file.path,
+                    )
+                    whitelist_item_id = getattr(whitelist_item, "item_id", None)
+                    whitelist_added_by_reject = not was_protected and bool(whitelist_item_id)
+                except Exception as e:
+                    biz.warn(
+                        "⚠️ 加入白名单失败：待确认条目保持未处理状态，请稍后重试或人工加入白名单。",
+                        事件="whitelist_add_failed",
+                        文件ID=item.new_file.file_id,
+                        错误=str(e),
+                    )
+                    raise PendingQueueError(f"加入白名单失败: {e}") from e
 
             # 更新状态
             resolved_at = datetime.now(timezone.utc).replace(microsecond=0).isoformat()
             action = "reject_whitelist" if add_to_whitelist else "reject"
 
-            await conn.execute(
-                """
-                UPDATE pending_items
-                SET status = 'rejected', resolved_at = ?, resolved_action = ?
-                WHERE item_id = ?
-                """,
-                (resolved_at, action, item_id),
-            )
-            await conn.commit()
-
-            # 加入白名单
-            if add_to_whitelist and self._whitelist_manager:
-                try:
-                    await self._whitelist_manager.add_file(
-                        item.new_file.file_id,
-                        item.new_file.path,
-                    )
-                except Exception as e:
-                    biz.warn(
-                        "⚠️ 加入白名单失败（已忽略，不影响条目处理结果）：详情见字段。",
-                        事件="whitelist_add_failed",
-                        文件ID=item.new_file.file_id,
-                        错误=str(e),
-                    )
+            try:
+                await conn.execute(
+                    """
+                    UPDATE pending_items
+                    SET status = 'rejected', resolved_at = ?, resolved_action = ?
+                    WHERE item_id = ?
+                    """,
+                    (resolved_at, action, item_id),
+                )
+                await conn.commit()
+            except Exception:
+                if whitelist_added_by_reject and whitelist_item_id and self._whitelist_manager is not None:
+                    remove = getattr(self._whitelist_manager, "remove", None)
+                    if callable(remove):
+                        try:
+                            await remove(whitelist_item_id)
+                        except Exception as rollback_exc:
+                            biz.warn(
+                                "⚠️ 回滚白名单失败：待确认条目拒绝状态未保存，请人工清理白名单残留后重试。",
+                                事件="whitelist_rollback_failed",
+                                条目ID=item_id,
+                                白名单ID=whitelist_item_id,
+                                错误=str(rollback_exc),
+                            )
+                raise
 
             biz.ok(
                 "✅ 待确认条目已拒绝",
@@ -591,16 +623,26 @@ class PendingQueue:
         try:
             from datetime import timedelta
 
-            cutoff_date = (datetime.now(timezone.utc) - timedelta(days=days)).isoformat()
-
+            cutoff_dt = (datetime.now(timezone.utc) - timedelta(days=days)).replace(tzinfo=None)
             cursor = await conn.execute(
                 """
-                DELETE FROM pending_items
-                WHERE status != 'pending' AND resolved_at < ?
-                """,
-                (cutoff_date,),
+                SELECT item_id, resolved_at
+                FROM pending_items
+                WHERE status != 'pending'
+                """
             )
-            deleted = cursor.rowcount
+            rows = await cursor.fetchall()
+            stale_item_ids = [str(row["item_id"]) for row in rows if (parsed := parse_iso_datetime_utc(row["resolved_at"])) is not None and parsed < cutoff_dt]
+
+            if not stale_item_ids:
+                return 0
+
+            placeholders = ", ".join("?" for _ in stale_item_ids)
+            delete_cursor = await conn.execute(
+                f"DELETE FROM pending_items WHERE item_id IN ({placeholders})",
+                tuple(stale_item_ids),
+            )
+            deleted = delete_cursor.rowcount
             await conn.commit()
 
             if deleted > 0:

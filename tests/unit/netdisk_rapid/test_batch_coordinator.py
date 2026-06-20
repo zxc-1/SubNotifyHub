@@ -4,7 +4,8 @@ import asyncio
 
 import pytest
 
-from services.netdisk_rapid.batch_coordinator import BatchExpansionWorker
+from services.netdisk_rapid.batch_coordinator import BatchExpansionWorker, BatchTransferCoordinator
+from services.netdisk_rapid.errors import NetdiskRapidError
 from services.netdisk_rapid.models import BatchExpansionStatus, BatchStatus, HashBundle, SourceCapability, SourceObject, TaskStatus
 from services.netdisk_rapid.openlist_client import OpenListPage
 from services.netdisk_rapid.options import RapidBatchOptions, RapidGlobalOptions
@@ -40,6 +41,55 @@ class FakePagedAdapter:
         return self.pages.get((path, page), OpenListPage((), page, per_page, total=0))
 
 
+class MappingPageAdapter:
+    async def list_path(self, path: str, *, page: int = 1, per_page: int = 100) -> dict[str, object]:
+        return {"content": [file(f"{path}/a.mkv")], "page": page, "per_page": per_page}
+
+
+class TextPageAdapter:
+    async def list_path(self, path: str, *, page: int = 1, per_page: int = 100) -> str:
+        return "content"
+
+
+class NonePageAdapter:
+    async def list_path(self, path: str, *, page: int = 1, per_page: int = 100) -> None:
+        return None
+
+
+class FalsePageAdapter:
+    async def list_path(self, path: str, *, page: int = 1, per_page: int = 100) -> bool:
+        return False
+
+
+class ZeroPageAdapter:
+    async def list_path(self, path: str, *, page: int = 1, per_page: int = 100) -> int:
+        return 0
+
+
+class BooleanItemPathAdapter:
+    def __init__(self) -> None:
+        self.converted_paths: list[str] = []
+
+    async def list_path(self, path: str, *, page: int = 1, per_page: int = 100) -> OpenListPage:
+        return OpenListPage(({"path": True, "name": "dirty.mkv", "size": 10},), page, per_page, total=1)
+
+    def source_object_from_item(self, path: str, item: dict[str, object]) -> SourceObject:
+        self.converted_paths.append(path)
+        return file(str(item.get("path") or path))
+
+
+class StructuredItemPathAdapter:
+    def __init__(self) -> None:
+        self.converted_paths: list[str] = []
+
+    async def list_path(self, path: str, *, page: int = 1, per_page: int = 100) -> OpenListPage:
+        return OpenListPage(({"path": ["bad"], "name": "dirty.mkv", "size": 10},), page, per_page, total=1)
+
+    def source_object_from_item(self, path: str, item: dict[str, object]) -> SourceObject:
+        self.converted_paths.append(path)
+        return file(str(item.get("path") or path))
+
+
 def file(path: str) -> SourceObject:
     return SourceObject(
         provider="openlist",
@@ -68,14 +118,22 @@ def directory(path: str) -> SourceObject:
     )
 
 
-async def setup_batch(options: RapidBatchOptions):
-    from services.netdisk_rapid.batch_coordinator import BatchTransferCoordinator
-
+async def setup_batch(
+    options: RapidBatchOptions,
+    *,
+    adapter: object | None = None,
+    default_per_page: object = 2,
+):
     store = AsyncInMemoryNetdiskRapidStore()
     worker = RecordingWorker()
     service = NetdiskRapidTaskService(store=store, worker=worker, global_options=RapidGlobalOptions(batch_max_concurrency=2))
     receipt = await service.submit_openlist_directory(path="/movies", target_cid="0", target_type="115_normal", options=options)
-    coordinator = BatchTransferCoordinator(store=store, task_service=service, openlist_adapter=FakePagedAdapter(), default_per_page=2)
+    coordinator = BatchTransferCoordinator(
+        store=store,
+        task_service=service,
+        openlist_adapter=adapter or FakePagedAdapter(),
+        default_per_page=default_per_page,
+    )
     return coordinator, store, worker, receipt.batch_id
 
 
@@ -126,11 +184,118 @@ async def test_batch_coordinator_sets_partial_success_aggregate() -> None:
     assert batch.skipped_count == 1
 
 
+async def test_batch_coordinator_treats_nonnumeric_default_per_page_as_default() -> None:
+    coordinator, _store, _worker, _batch_id = await setup_batch(
+        RapidBatchOptions(),
+        adapter=FakePagedAdapter(),
+        default_per_page="abc",
+    )
+
+    assert coordinator.default_per_page == 100
+
+
+async def test_batch_coordinator_treats_boolean_default_per_page_as_default() -> None:
+    coordinator, _store, _worker, _batch_id = await setup_batch(
+        RapidBatchOptions(),
+        adapter=FakePagedAdapter(),
+        default_per_page=True,
+    )
+
+    assert coordinator.default_per_page == 100
+
+
+async def test_batch_coordinator_rejects_mapping_page_payload_before_iterating_keys() -> None:
+    coordinator, store, _worker, batch_id = await setup_batch(RapidBatchOptions(), adapter=MappingPageAdapter())
+
+    with pytest.raises(NetdiskRapidError, match="OpenList list response items are invalid"):
+        await coordinator.start(batch_id)
+
+    batch = await store.get_batch(batch_id)
+    assert batch.expansion_status is BatchExpansionStatus.FAILED
+    assert batch.status is BatchStatus.FAILED
+    assert batch.error_code == "BATCH_EXPANSION_FAILED"
+    assert "OPENLIST_RESPONSE_INVALID" in (batch.error_message or "")
+
+
+async def test_batch_coordinator_rejects_string_page_payload_before_iterating_characters() -> None:
+    coordinator, store, _worker, batch_id = await setup_batch(RapidBatchOptions(), adapter=TextPageAdapter())
+
+    with pytest.raises(NetdiskRapidError, match="OpenList list response items are invalid"):
+        await coordinator.start(batch_id)
+
+    batch = await store.get_batch(batch_id)
+    assert batch.expansion_status is BatchExpansionStatus.FAILED
+    assert batch.status is BatchStatus.FAILED
+    assert batch.error_code == "BATCH_EXPANSION_FAILED"
+    assert "OPENLIST_RESPONSE_INVALID" in (batch.error_message or "")
+
+
+async def test_batch_coordinator_rejects_none_page_payload_instead_of_treating_it_empty() -> None:
+    coordinator, store, _worker, batch_id = await setup_batch(RapidBatchOptions(), adapter=NonePageAdapter())
+
+    with pytest.raises(NetdiskRapidError, match="OpenList list response items are invalid"):
+        await coordinator.start(batch_id)
+
+    batch = await store.get_batch(batch_id)
+    assert batch.expansion_status is BatchExpansionStatus.FAILED
+    assert batch.status is BatchStatus.FAILED
+    assert batch.error_code == "BATCH_EXPANSION_FAILED"
+    assert "OPENLIST_RESPONSE_INVALID" in (batch.error_message or "")
+
+
+async def test_batch_coordinator_rejects_false_page_payload_instead_of_treating_it_empty() -> None:
+    coordinator, store, _worker, batch_id = await setup_batch(RapidBatchOptions(), adapter=FalsePageAdapter())
+
+    with pytest.raises(NetdiskRapidError, match="OpenList list response items are invalid"):
+        await coordinator.start(batch_id)
+
+    batch = await store.get_batch(batch_id)
+    assert batch.expansion_status is BatchExpansionStatus.FAILED
+    assert batch.status is BatchStatus.FAILED
+    assert batch.error_code == "BATCH_EXPANSION_FAILED"
+    assert "OPENLIST_RESPONSE_INVALID" in (batch.error_message or "")
+
+
+async def test_batch_coordinator_rejects_zero_page_payload_instead_of_treating_it_empty() -> None:
+    coordinator, store, _worker, batch_id = await setup_batch(RapidBatchOptions(), adapter=ZeroPageAdapter())
+
+    with pytest.raises(NetdiskRapidError, match="OpenList list response items are invalid"):
+        await coordinator.start(batch_id)
+
+    batch = await store.get_batch(batch_id)
+    assert batch.expansion_status is BatchExpansionStatus.FAILED
+    assert batch.status is BatchStatus.FAILED
+    assert batch.error_code == "BATCH_EXPANSION_FAILED"
+    assert "OPENLIST_RESPONSE_INVALID" in (batch.error_message or "")
+
+
+async def test_batch_coordinator_ignores_boolean_page_item_path() -> None:
+    adapter = BooleanItemPathAdapter()
+    coordinator, store, _worker, batch_id = await setup_batch(RapidBatchOptions(), adapter=adapter)
+
+    await coordinator.start(batch_id)
+
+    items = await store.list_batch_items(batch_id)
+    assert adapter.converted_paths == ["/movies"]
+    assert [item.source_path for item in items] == ["/movies"]
+
+
+async def test_batch_coordinator_ignores_nonstring_page_item_path() -> None:
+    adapter = StructuredItemPathAdapter()
+    coordinator, store, _worker, batch_id = await setup_batch(RapidBatchOptions(), adapter=adapter)
+
+    await coordinator.start(batch_id)
+
+    items = await store.list_batch_items(batch_id)
+    assert adapter.converted_paths == ["/movies"]
+    assert [item.source_path for item in items] == ["/movies"]
+
+
 async def test_batch_expansion_worker_runs_submitted_directory_in_background() -> None:
     store = AsyncInMemoryNetdiskRapidStore()
     worker = RecordingWorker()
     service = NetdiskRapidTaskService(store=store, worker=worker, global_options=RapidGlobalOptions(batch_max_concurrency=2))
-    coordinator = __import__("services.netdisk_rapid.batch_coordinator", fromlist=["BatchTransferCoordinator"]).BatchTransferCoordinator(
+    coordinator = BatchTransferCoordinator(
         store=store,
         task_service=service,
         openlist_adapter=FakePagedAdapter(),

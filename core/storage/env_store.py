@@ -136,7 +136,7 @@ def update_env_file(
             if verify:
                 _verify_env_update(path, changes, remove_items)
             return True
-        except (OSError, PermissionError, RuntimeError) as e:
+        except (OSError, PermissionError, RuntimeError, ConfigurationError) as e:
             _warn_env_update_failed(path, e)
             _rollback_env_file(path, old)
             return False

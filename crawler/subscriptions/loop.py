@@ -7,6 +7,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any
 
+from core.bool_flags import parse_bool_flag
 from core.logging import get_biz_logger
 from crawler import config as crawler_config
 from crawler.db.sqlite import SQLitePool
@@ -171,7 +172,7 @@ def _load_rule_dict(subscription: dict[str, Any]) -> dict[str, Any]:
 
 
 def _ensure_rule_subscription(subscription: dict[str, Any], *, scan_id: str) -> bool:
-    if str(subscription.get("sub_type") or "rule") == "rule":
+    if str(subscription.get("sub_type") or "rule").strip().lower() == "rule":
         return True
     biz.warn(
         "⚠️ 跳过非规则订阅：当前扫描器仅支持 sub_type=rule。建议：将该订阅改为 rule 规则订阅，或在 UI 中禁用/删除该订阅。",
@@ -193,15 +194,17 @@ def _decode_json_like(value: Any) -> Any:
 
 def _resolve_targets(subscription: dict[str, Any]) -> list[str]:
     raw_targets = _decode_json_like(subscription.get("deliver_targets"))
-    targets = [str(subscription.get("deliver_to") or "115")]
+    targets = [str(subscription.get("deliver_to") or "115").strip().lower()]
     if isinstance(raw_targets, list) and raw_targets:
-        targets = [str(x).strip() for x in raw_targets if str(x).strip()]
+        targets = [str(x).strip().lower() for x in raw_targets if str(x).strip()]
     return [target for target in ("115", "cd2") if target in set(targets)] or ["115"]
 
 
 def _resolve_save_paths(subscription: dict[str, Any]) -> dict[str, Any]:
     raw_paths = _decode_json_like(subscription.get("save_paths"))
-    return raw_paths if isinstance(raw_paths, dict) else {}
+    if not isinstance(raw_paths, dict):
+        return {}
+    return {str(key).strip().lower(): value for key, value in raw_paths.items() if str(key).strip()}
 
 
 def apply_rule_filters(subscription: dict[str, Any], *, scan_id: str) -> dict[str, Any] | None:
@@ -223,7 +226,7 @@ def apply_rule_filters(subscription: dict[str, Any], *, scan_id: str) -> dict[st
         "targets": _resolve_targets(subscription),
         "save_path": str(subscription.get("save_path") or "").strip(),
         "save_paths": _resolve_save_paths(subscription),
-        "notify_enabled": bool(subscription.get("notify_enabled", True)),
+        "notify_enabled": parse_bool_flag(subscription.get("notify_enabled", True), default=True),
     }
 
 

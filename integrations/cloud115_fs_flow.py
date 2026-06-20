@@ -4,8 +4,21 @@ import asyncio
 import time
 from typing import Any, Dict, List, Tuple
 
+from core.cloud115_urls import cloud115_origin, cloud115_referer, cloud115_webapi_url
 from integrations import cloud115_transport
 from integrations.cloud115 import client as core
+
+
+def _cloud115_referer() -> str:
+    return cloud115_referer()
+
+
+def _cloud115_origin() -> str:
+    return cloud115_origin()
+
+
+def _cloud115_files_url() -> str:
+    return cloud115_webapi_url("/files")
 
 
 def _downpath_cache_entry(client: Any) -> tuple[str, float, List[Dict[str, Any]]]:
@@ -101,8 +114,8 @@ def _build_fs_headers(client: Any) -> Dict[str, str]:
         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/121.0.0.0 Safari/537.36",
         "Accept": "application/json, text/plain, */*",
         "X-Requested-With": "XMLHttpRequest",
-        "Origin": "https://115.com",
-        "Referer": "https://115.com/",
+        "Origin": _cloud115_origin(),
+        "Referer": _cloud115_referer(),
         "Cookie": str(client.cookie_str or ""),
     }
 
@@ -136,10 +149,22 @@ def _json_or_raise(response: Any) -> Dict[str, Any]:
         return payload
 
 
+async def _close_response_best_effort(response: Any) -> None:
+    close = getattr(response, "aclose", None)
+    if close is None:
+        return
+    try:
+        await close()
+    except Exception:
+        return
+
+
 async def _request_post_then_get(http: Any, params: Dict[str, Any], headers: Dict[str, str]) -> Any:
-    response = await http.post("https://webapi.115.com/files", data=params, headers=headers, timeout=30.0)
+    files_url = _cloud115_files_url()
+    response = await http.post(files_url, data=params, headers=headers, timeout=30.0)
     if int(response.status_code) == 405:
-        response = await http.get("https://webapi.115.com/files", params=params, headers=headers, timeout=30.0)
+        await _close_response_best_effort(response)
+        response = await http.get(files_url, params=params, headers=headers, timeout=30.0)
     return response
 
 
@@ -162,7 +187,8 @@ async def _retry_get_on_body_405(http: Any, response: Any, params: Dict[str, Any
         errno=str(payload.get("errno")),
         error=str(payload.get("error"))[:120],
     )
-    return await http.get("https://webapi.115.com/files", params=params, headers=headers, timeout=30.0)
+    await _close_response_best_effort(response)
+    return await http.get(_cloud115_files_url(), params=params, headers=headers, timeout=30.0)
 
 
 def _ensure_http_ok(response: Any) -> None:
@@ -195,7 +221,7 @@ async def _retry_post_on_payload_405(
         errno=str(payload.get("errno")),
         error=str(payload.get("error"))[:120],
     )
-    second_response = await http.post("https://webapi.115.com/files", data=params, headers=headers, timeout=30.0)
+    second_response = await http.post(_cloud115_files_url(), data=params, headers=headers, timeout=30.0)
     _ensure_http_ok(second_response)
     return _json_or_raise(second_response)
 
@@ -209,6 +235,8 @@ async def _perform_fs_request(client: Any, params: Dict[str, Any], *, cid: int, 
     response = await _retry_get_on_body_405(http, response, params, headers, cid=cid, offset=offset, limit=limit)
     _ensure_http_ok(response)
     payload = _json_or_raise(response)
+    if _body_says_method_not_allowed(payload):
+        await _close_response_best_effort(response)
     return await _retry_post_on_payload_405(http, payload, params, headers, cid=cid, offset=offset, limit=limit)
 
 

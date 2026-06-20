@@ -28,13 +28,17 @@ class TaskRegistry:
         self._closed = False
 
     async def create_task(self, coro: Awaitable, *, name: Optional[str] = None) -> asyncio.Task:
-        if self._closed:
-            if inspect.iscoroutine(coro):
-                coro.close()
-            raise ConfigurationError("TaskRegistry is closed")
-
-        task = asyncio.create_task(coro, name=name)
         async with self._lock:
+            if self._closed:
+                if inspect.iscoroutine(coro):
+                    coro.close()
+                raise ConfigurationError("TaskRegistry is closed")
+            try:
+                task = asyncio.create_task(coro, name=name)
+            except Exception:
+                if inspect.iscoroutine(coro):
+                    coro.close()
+                raise
             self._tasks.add(task)
 
         def _done_cb(t: asyncio.Task) -> None:
@@ -79,9 +83,8 @@ class TaskRegistry:
 
     async def shutdown(self, *, timeout: float = 20.0) -> None:
         """Cancel and await all tasks."""
-        self._closed = True
-
         async with self._lock:
+            self._closed = True
             tasks = list(self._tasks)
 
         if not tasks:

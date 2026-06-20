@@ -63,6 +63,16 @@ def set_settings_provider(provider: Provider) -> None:
     _PROVIDER_SINGLETON = provider
 
 
+def clear_settings_provider(expected: Provider | None = None) -> bool:
+    """Clear the process-wide provider if it still matches ``expected``."""
+
+    global _PROVIDER_SINGLETON
+    if expected is not None and _PROVIDER_SINGLETON is not expected:
+        return False
+    _PROVIDER_SINGLETON = None
+    return True
+
+
 def _default_provider() -> Provider:
     mod = importlib.import_module("settings.runtime")
     return mod.get_settings

@@ -99,10 +99,20 @@ def add_seen_many(*, chat_id: int, list_key: str, subject_ids: Iterable[str], so
     src = str(source or "")[:32]
 
     def _w(c):
+        try:
+            before_insert = int(c.total_changes or 0)
+        except (ValueError, TypeError, AttributeError) as e:
+            biz.detail("插入前变更计数获取失败，返回 0", 错误=type(e).__name__)
+            before_insert = 0
         c.executemany(
             "INSERT OR IGNORE INTO douban_hotlist_seen(chat_id, list_key, subject_id, first_seen_ts, source) VALUES(?,?,?,?,?)",
             [(int(chat_id), lk, sid, ts, src) for sid in ids],
         )
+        try:
+            inserted_delta = max(0, int(c.total_changes or 0) - before_insert)
+        except (ValueError, TypeError, AttributeError) as e:
+            biz.detail("插入后变更计数获取失败，返回 0", 错误=type(e).__name__)
+            inserted_delta = 0
 
         try:
             from settings.runtime import get_settings
@@ -143,11 +153,7 @@ def add_seen_many(*, chat_id: int, list_key: str, subject_ids: Iterable[str], so
                 错误=type(e).__name__,
             )
 
-        try:
-            return int(c.total_changes or 0)
-        except (ValueError, TypeError, AttributeError) as e:
-            biz.detail("变更计数获取失败，返回 0", 错误=type(e).__name__)
-            return 0
+        return inserted_delta
 
     try:
         return int(_db._with_retry(_w, retries=2) or 0)

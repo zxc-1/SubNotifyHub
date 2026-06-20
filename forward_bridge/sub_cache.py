@@ -10,15 +10,15 @@ refresh logic independently testable.
 from __future__ import annotations
 
 import asyncio
+import copy
 import time
 from typing import Any, Dict, Optional
 
 from core.logging import get_biz_logger
 from core.loop_local import loop_local
 from core.task_registry import create_task_logged
-from settings.runtime import get_settings
 
-from .config import get_sub_cache_min_interval_sec, get_sub_cache_ttl, log
+from .config import get_enable_season_filter, get_sub_cache_min_interval_sec, get_sub_cache_ttl, log
 from .http_client import have_token
 from .mh_api import mh_list_subscriptions
 from .seasons import _parse_selected_seasons
@@ -36,8 +36,8 @@ SUB_CACHE_LAST_REFRESH_ATTEMPT: float = 0.0
 def get_subscriptions_snapshot() -> dict:
     """Return a read-only snapshot of the current subscription cache."""
     try:
-        return dict(SUB_CACHE or {})
-    except (ValueError, TypeError) as e:
+        return copy.deepcopy(SUB_CACHE or {})
+    except (ValueError, TypeError, RecursionError) as e:
         biz.detail(
             "ℹ️ [缓存快照获取]失败：无法创建订阅缓存的只读副本。"
             "可能原因：缓存数据结构异常、内存不足、并发访问冲突。"
@@ -50,8 +50,9 @@ def get_subscriptions_snapshot() -> dict:
 def get_sub_entry(tmdb_id: int) -> dict | None:
     """Read a single entry from the subscription cache (no mutation)."""
     try:
-        return (SUB_CACHE or {}).get(int(tmdb_id))
-    except (ValueError, TypeError) as e:
+        entry = (SUB_CACHE or {}).get(int(tmdb_id))
+        return copy.deepcopy(entry) if entry is not None else None
+    except (ValueError, TypeError, RecursionError) as e:
         biz.detail(
             "ℹ️ [缓存条目读取]失败：无法从订阅缓存中读取指定 TMDB ID 的条目。"
             "可能原因：TMDB ID 格式错误、缓存数据损坏、类型转换失败。"
@@ -239,7 +240,11 @@ def _sub_cache_entry(item: Dict[str, Any], params: Dict[str, Any], sub_info: Dic
 
 def _add_subscription_item(new_cache: Dict[int, Dict[str, Any]], item: Dict[str, Any]) -> None:
     params = item.get("params") or {}
+    if not isinstance(params, dict):
+        params = {}
     sub_info = item.get("subscription_info") or {}
+    if not isinstance(sub_info, dict):
+        sub_info = {}
     tmdb_id = _parse_tmdb_id(item, params, sub_info)
     if tmdb_id is None:
         return
@@ -288,15 +293,38 @@ async def _refresh_sub_cache_impl(force: bool = False) -> None:
             return
         SUB_CACHE_LAST_REFRESH_ATTEMPT = now
         items = await mh_list_subscriptions()
-        _commit_subscription_cache(_build_subscription_cache(list(items or [])), now=now, force=force)
+        if not isinstance(items, list):
+            biz.detail(
+                "ℹ️ [订阅缓存刷新]忽略无效订阅列表：MediaHelp 返回的订阅列表不是数组。"
+                "可能原因：上游接口临时异常或响应结构变化。"
+                "影响：本次刷新保留旧缓存，避免畸形响应清空订阅状态",
+                items_type=type(items).__name__,
+            )
+            if SUB_CACHE:
+                log("⚠️ SUB_CACHE 刷新响应格式无效，保留旧缓存（可能是临时异常或返回结构变化）")
+                return
+            items = []
+        _commit_subscription_cache(_build_subscription_cache(items), now=now, force=force)
 
 
 def is_season_subscribed_from_cache(tmdb_id: int, season: Optional[int]) -> bool:
-    entry = SUB_CACHE.get(int(tmdb_id))
+    try:
+        tmdb_num = int(tmdb_id)
+    except (ValueError, TypeError) as e:
+        biz.detail(
+            "ℹ️ [订阅缓存季数判断]忽略无效 TMDB ID：无法将输入转换为整数。"
+            "可能原因：调用方传入了非数字 mediaid 或异常类型。"
+            "影响：返回未订阅，避免状态查询因坏输入中断",
+            tmdb_id=repr(tmdb_id),
+            reason=type(e).__name__,
+        )
+        return False
+
+    entry = SUB_CACHE.get(tmdb_num)
     if not entry:
         return False
 
-    if not get_settings().ENABLE_SEASON_FILTER:
+    if not get_enable_season_filter():
         return True
 
     is_all, seasons_int = _parse_selected_seasons(entry.get("selected_seasons"))
@@ -306,7 +334,19 @@ def is_season_subscribed_from_cache(tmdb_id: int, season: Optional[int]) -> bool
     if season is None:
         return True
 
-    return int(season) in set(int(x) for x in seasons_int)
+    try:
+        season_num = int(season)
+    except (ValueError, TypeError) as e:
+        biz.detail(
+            "ℹ️ [订阅缓存季数判断]忽略无效 season：无法将输入转换为季数。"
+            "可能原因：调用方传入了非数字季数字符串或异常类型。"
+            "影响：返回未订阅，避免状态查询因坏输入中断",
+            season=repr(season),
+            reason=type(e).__name__,
+        )
+        return False
+
+    return season_num in set(int(x) for x in seasons_int)
 
 
 __all__ = [

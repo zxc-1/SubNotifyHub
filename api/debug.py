@@ -9,7 +9,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
 
-from api.responses import ErrorCodes, success_response
+from api.responses import ErrorCodes, error_response, success_response
 from application.errors import AppError
 from core.exceptions.base import ValidationError as AppValidationError
 from core.logging import get_biz_logger_adapter
@@ -37,13 +37,20 @@ async def debug_render(request: Request) -> JSONResponse:
     _ensure_debug_enabled()
 
     try:
-        payload = await request.json()
+        payload_raw: Any = await request.json()
     except Exception as e:
         raise AppValidationError(
             "Invalid JSON body",
             error_code=ErrorCodes.INVALID_JSON,
             status_code=400,
         ) from e
+    if not isinstance(payload_raw, dict):
+        raise AppValidationError(
+            "JSON body must be an object",
+            error_code=ErrorCodes.VALIDATION_ERROR,
+            status_code=400,
+        )
+    payload = payload_raw
 
     content = await process_emby_item(payload)
     if not content:
@@ -343,7 +350,18 @@ async def debug_deadletter(file: Optional[str] = None, tail: int = 50, limit_fil
 
     target: Optional[Path] = None
     if file:
-        fp = dl_dir / str(file)
+        try:
+            base_dir = dl_dir.resolve()
+            fp = (dl_dir / str(file)).resolve()
+            fp.relative_to(base_dir)
+        except (OSError, RuntimeError, ValueError) as e:
+            logger.detail(f"deadletter 文件路径拒绝：file={file}, 原因={type(e).__name__}")
+            return error_response(
+                ErrorCodes.VALIDATION_ERROR,
+                "deadletter file must stay under deadletter dir",
+                details={"file": str(file)},
+                status_code=400,
+            )
         if fp.exists() and fp.is_file():
             target = fp
     if target is None and cand:

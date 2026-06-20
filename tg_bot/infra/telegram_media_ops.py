@@ -5,6 +5,7 @@ from typing import Any, Dict, Optional
 
 from core.logging import get_biz_logger
 from integrations.telegram_client import TG_CAPTION_LIMIT
+from tg_bot.infra.telegram_retry_ops import tg_api_retry_options
 
 
 class _TelegramApiProxy:
@@ -54,7 +55,13 @@ async def tg_send_photo_ret(
     except Exception:
         core_api._warn_ignored_html_parse_mode()
 
-    response = await core_api._tg_call_json_ordered(int(chat_id), "sendPhoto", data=data, files=files)
+    response = await core_api._tg_call_json_ordered(
+        int(chat_id),
+        "sendPhoto",
+        data=data,
+        files=files,
+        **tg_api_retry_options(log_ctx="tg:sendPhoto"),
+    )
     try:
         message_id = int((response or {}).get("result", {}).get("message_id") or 0)
         return message_id or None

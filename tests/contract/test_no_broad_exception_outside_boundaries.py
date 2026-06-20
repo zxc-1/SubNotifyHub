@@ -33,6 +33,8 @@ PATH_REASON_PREFIXES = (
     ("services/crawler/", "crawler 编排/查询容错边界"),
     ("services/dashboard/usecases.py::", "dashboard 聚合 fallback 边界"),
     ("services/dedup/api/", "dedup API 展示层兼容边界"),
+    ("services/dedup/bootstrap.py::", "dedup 单例/客户端重置边界"),
+    ("services/dedup/client_registry.py::", "dedup 客户端注册表重置边界"),
     ("services/dedup/factory.py::", "dedup 外部依赖工厂边界"),
     ("services/dedup/config_provider.py::", "dedup 外部依赖配置边界"),
     ("services/dedup/cloud115_gateway.py::", "dedup Cloud115 网关恢复边界"),

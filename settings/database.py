@@ -150,15 +150,16 @@ def get_db_config(key: DBConfig) -> Any:
     injected_settings = get_settings_optional()
 
     if key in _INT_KEYS:
-        has_raw_override, raw_override = _raw_config_override(env_key, include_dotenv=injected_settings is None)
-        if has_raw_override:
-            return _parse_int_override(env_key, raw_override, default)
+        if injected_settings is None:
+            has_raw_override, raw_override = _raw_config_override(env_key, include_dotenv=True)
+            if has_raw_override:
+                return _parse_int_override(env_key, raw_override, default)
 
     # Preserve legacy semantics for bool keys, especially for empty-string env
     # values (treated as False). pydantic-settings uses env_ignore_empty=True,
     # which would otherwise ignore "" and keep defaults.
     if key in _BOOL_KEYS:
-        has_raw_override, raw = _raw_config_override(env_key)
+        has_raw_override, raw = (False, "") if injected_settings is not None else _raw_config_override(env_key, include_dotenv=True)
 
         if has_raw_override:
             s = str(raw)

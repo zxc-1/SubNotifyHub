@@ -9,14 +9,25 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 from dataclasses import asdict, dataclass, field
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, List, Literal, Optional, Set
 
+from core.data_paths import resolve_file_with_data_fallback
 from core.logging import get_biz_logger
 
 biz = get_biz_logger(__name__)
+
+DEFAULT_INCREMENTAL_PATH = "data/dedup/incremental.json"
+
+
+def get_default_incremental_path() -> Path:
+    configured_dir = str(os.getenv("DEDUP_DATA_DIR", "") or "").strip()
+    raw_path = Path(configured_dir) / "incremental.json" if configured_dir else Path(DEFAULT_INCREMENTAL_PATH)
+    resolved, _used_fallback = resolve_file_with_data_fallback(raw_path, fallback_name="dedup/incremental.json")
+    return resolved
 
 
 @dataclass
@@ -298,7 +309,8 @@ class IncrementalStore:
                 status="existing",
             )
 
-        # 更新状态
+        previous_state = self._states.get(target)
+        had_previous_state = target in self._states
         self._states[target] = ScanState(
             target=target,
             last_scan_time=scan_time,
@@ -307,8 +319,14 @@ class IncrementalStore:
             file_states=file_states,
         )
 
-        # 持久化
-        await self._save()
+        try:
+            await self._save()
+        except Exception:
+            if had_previous_state:
+                self._states[target] = previous_state  # type: ignore[assignment]
+            else:
+                self._states.pop(target, None)
+            raise
 
     async def mark_file_status(
         self,
@@ -331,8 +349,13 @@ class IncrementalStore:
 
         file_state = state.file_states.get(file_id)
         if file_state:
+            previous_status = file_state.status
             file_state.status = status
-            await self._save()
+            try:
+                await self._save()
+            except Exception:
+                file_state.status = previous_status
+                raise
 
     async def clear_state(self, target: str) -> bool:
         """清除扫描状态
@@ -346,8 +369,12 @@ class IncrementalStore:
         await self._ensure_loaded()
 
         if target in self._states:
-            del self._states[target]
-            await self._save()
+            previous_state = self._states.pop(target)
+            try:
+                await self._save()
+            except Exception:
+                self._states[target] = previous_state
+                raise
             return True
         return False
 
@@ -360,8 +387,13 @@ class IncrementalStore:
         await self._ensure_loaded()
 
         count = len(self._states)
+        previous_states = dict(self._states)
         self._states.clear()
-        await self._save()
+        try:
+            await self._save()
+        except Exception:
+            self._states = previous_states
+            raise
         return count
 
     async def _ensure_loaded(self) -> None:
@@ -371,23 +403,29 @@ class IncrementalStore:
 
     async def _load(self) -> None:
         """从文件加载数据"""
-        self._loaded = True
-
         if not self._storage_path or not self._storage_path.exists():
+            self._loaded = True
             return
 
         try:
             content = await asyncio.to_thread(self._storage_path.read_text, encoding="utf-8")
             data = json.loads(content)
 
+            loaded_states: Dict[str, ScanState] = {}
             for target, state_data in data.items():
-                self._states[target] = ScanState.from_dict(state_data)
+                loaded_states[target] = ScanState.from_dict(state_data)
+
+            self._states = loaded_states
+            self._loaded = True
 
         except Exception as e:
+            self._loaded = False
+            self._states.clear()
             biz.warn_once(
-                "⚠️ 加载增量扫描状态失败：已忽略损坏状态并继续使用内存数据。建议：请检查状态文件内容或删除后重试。",
+                "⚠️ 加载增量扫描状态失败：已中止使用损坏状态。建议：请检查状态文件内容或删除后重试。",
                 exc=e,
             )
+            raise
 
     async def _save(self) -> None:
         """保存数据到文件"""
@@ -403,9 +441,10 @@ class IncrementalStore:
 
         except Exception as e:
             biz.warn_once(
-                "⚠️ 保存增量扫描状态失败：本次进度仅保留在内存中，重启后可能丢失。建议：请检查目录权限或磁盘状态后重试。",
+                "⚠️ 保存增量扫描状态失败：本次进度未落盘，调用方应中止当前状态更新。建议：请检查目录权限或磁盘状态后重试。",
                 exc=e,
             )
+            raise
 
     def clear_cache(self) -> None:
         """清除缓存，强制下次重新加载"""
@@ -428,5 +467,6 @@ def get_incremental_store(storage_path: Optional[str] = None) -> IncrementalStor
     """
     global _incremental_store
     if _incremental_store is None:
-        _incremental_store = IncrementalStore(storage_path)
+        resolved_path = storage_path or str(get_default_incremental_path())
+        _incremental_store = IncrementalStore(resolved_path)
     return _incremental_store
