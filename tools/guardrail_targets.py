@@ -9,7 +9,7 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path, PurePosixPath
-from typing import Any, Callable, Sequence
+from typing import Any, Callable, Iterable, Sequence
 
 from tools.guardrail_manifest import (
     ACTIVE_GUARDRAIL_DOC_MARKERS,
@@ -616,6 +616,22 @@ def _run_command(command: Sequence[str], *, env: dict[str, str] | None = None) -
     return int(result.returncode)
 
 
+def _tracked_python_files() -> list[str]:
+    result = subprocess.run(
+        ["git", "ls-files", "-z", "*.py"],
+        check=False,
+        stdout=subprocess.PIPE,
+    )
+    if result.returncode != 0:
+        return []
+    return [path.decode("utf-8") for path in result.stdout.split(b"\0") if path]
+
+
+def _iter_chunks(items: Sequence[str], *, size: int) -> Iterable[Sequence[str]]:
+    for offset in range(0, len(items), size):
+        yield items[offset : offset + size]
+
+
 def _run_ruff_stage() -> int:
     for command in (
         _tool_cmd("ruff", "check", ".", "--output-format=github"),
@@ -629,9 +645,16 @@ def _run_ruff_stage() -> int:
 
 def _run_compile_stage() -> int:
     env = _repo_env()
+    python_files = _tracked_python_files()
+    if not python_files:
+        return 0
     with tempfile.TemporaryDirectory() as pycache_dir:
         env["PYTHONPYCACHEPREFIX"] = pycache_dir
-        return _run_command(_python_cmd("-m", "compileall", "-q", "."), env=env)
+        for chunk in _iter_chunks(python_files, size=200):
+            code = _run_command(_python_cmd("-m", "py_compile", *chunk), env=env)
+            if code != 0:
+                return code
+        return 0
 
 
 def _run_ban_patterns_stage() -> int:

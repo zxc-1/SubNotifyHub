@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import Dict, List, Optional, Tuple
 
 from ..models import (
@@ -256,7 +257,7 @@ def _detect_resolution_from_path(path: str) -> Optional[str]:
         return "1080p"
     if "720P" in path_upper:
         return "720p"
-    if "480P" in path_upper or "SD" in path_upper:
+    if "480P" in path_upper or re.search(r"(?<![A-Z0-9])SD(?![A-Z0-9])", path_upper):
         return "480p"
     return None
 
