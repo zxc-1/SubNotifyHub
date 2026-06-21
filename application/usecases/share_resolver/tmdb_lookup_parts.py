@@ -44,19 +44,43 @@ biz = get_biz_logger_adapter(__name__)
 logger = get_biz_logger_adapter(__name__)
 
 
+def _safe_positive_int(value: Any) -> int | None:
+    if value in (None, "") or isinstance(value, bool):
+        return None
+    try:
+        parsed = int(value)
+    except (TypeError, ValueError):
+        return None
+    return parsed if parsed > 0 else None
+
+
+def _safe_int_zero(value: Any) -> int:
+    if value in (None, "") or isinstance(value, bool):
+        return 0
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return 0
+
+
+def _safe_float_zero(value: Any) -> float:
+    if value in (None, "") or isinstance(value, bool):
+        return 0.0
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return 0.0
+
+
 def _normalize_seed_candidates(
     *,
     seed_candidates: Optional[List[Dict[str, Any]]],
 ) -> List[Dict[str, Any]]:
     """Normalize incoming seed payloads without spending TMDB detail budget."""
     seeds: List[Dict[str, Any]] = []
-    try:
-        for item in seed_candidates or []:
-            if isinstance(item, dict) and int(item.get("tmdb_id") or 0) > 0:
-                seeds.append(dict(item))
-    except (ValueError, TypeError, KeyError):
-        logger.warn_once("⚠️ 非关键异常已忽略：seed candidates 处理失败（已忽略）。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。")
-        return []
+    for item in seed_candidates or []:
+        if isinstance(item, dict) and _safe_positive_int(item.get("tmdb_id")) is not None:
+            seeds.append(dict(item))
     return seeds
 
 
@@ -66,10 +90,9 @@ def _gmap_contains_tmdb_id(
     tmdb_id: Optional[int],
 ) -> bool:
     """Check whether stage guesses already cover the cached TMDB id."""
-    if not (tmdb_id and int(tmdb_id) > 0):
+    target = _safe_positive_int(tmdb_id)
+    if target is None:
         return False
-
-    target = int(tmdb_id)
     for guess in (gmap or {}).values():
         if _guess_contains_tmdb_id(guess=guess, target=target):
             return True
@@ -90,7 +113,7 @@ def _tmdb_id_matches(*, payload: Any, target: int) -> bool:
     if not isinstance(payload, dict):
         return False
     try:
-        return int(payload.get("tmdb_id") or 0) == target
+        return _safe_positive_int(payload.get("tmdb_id")) == target
     except (TypeError, ValueError):
         return False
 
@@ -107,16 +130,17 @@ async def _append_cached_fp_seed_if_needed(
 ) -> List[Dict[str, Any]]:
     """Promote cached title mapping only when merge still needs that seed."""
     try:
-        if not (cached_fp_tid and int(cached_fp_tid) > 0):
+        cached_tid = _safe_positive_int(cached_fp_tid)
+        if cached_tid is None:
             return seeds
-        if any(int(item.get("tmdb_id") or 0) == int(cached_fp_tid) for item in seeds):
+        if any(_safe_positive_int(item.get("tmdb_id")) == cached_tid for item in seeds if isinstance(item, dict)):
             return seeds
         if _gmap_contains_tmdb_id(gmap=gmap, tmdb_id=cached_fp_tid):
             return seeds
 
         prefer_mt = str(force_mt or "").strip().lower() or None
         try:
-            detail = await tmdb_matcher.fetch_tmdb_detail(int(cached_fp_tid), prefer_media_type=prefer_mt)
+            detail = await tmdb_matcher.fetch_tmdb_detail(cached_tid, prefer_media_type=prefer_mt)
         except (ValueError, TypeError, KeyError, OSError, asyncio.TimeoutError):
             logger.warn_once(
                 f"⚠️ 非关键异常已忽略：cached fp tid seed 详情获取失败（已忽略） - tmdb_id={cached_fp_tid}, prefer_mt={prefer_mt}。"
@@ -130,26 +154,26 @@ async def _append_cached_fp_seed_if_needed(
         title = str(detail.get("title") or "").strip()
         year = detail.get("year")
         cand0 = CandidateShim(
-            tmdb_id=int(cached_fp_tid),
+            tmdb_id=cached_tid,
             media_type=media_type,
             title=title,
             year=year,
-            rating=float(detail.get("rating") or 0.0),
-            vote_count=int(detail.get("vote_count") or 0),
+            rating=_safe_float_zero(detail.get("rating")),
+            vote_count=_safe_int_zero(detail.get("vote_count")),
             score=1.0,
             extra=detail,
         )
         sc0, cov0, _ = tmdb_matcher.score_candidate_meta(str(q_title or ""), q_year, cand0)
         seeds.append(
             {
-                "tmdb_id": int(cached_fp_tid),
+                "tmdb_id": cached_tid,
                 "title": title,
                 "year": year,
                 "media_type": media_type,
                 "score": float(sc0),
                 "coverage": float(cov0),
-                "vote_count": int(detail.get("vote_count") or 0),
-                "rating": float(detail.get("rating") or 0.0),
+                "vote_count": _safe_int_zero(detail.get("vote_count")),
+                "rating": _safe_float_zero(detail.get("rating")),
                 "_seed_reason": "title_cache_seed",
             }
         )
@@ -392,7 +416,7 @@ async def _apply_episode_scores_if_needed(
         )
         return sorted(
             cands_all,
-            key=lambda item: float(item.get("_fused_score") if item.get("_fused_score") is not None else item.get("score") or 0),
+            key=lambda item: _safe_float_zero(item.get("_fused_score") if item.get("_fused_score") is not None else item.get("score")),
             reverse=True,
         )
     except Exception as e:

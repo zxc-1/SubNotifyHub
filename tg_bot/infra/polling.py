@@ -283,7 +283,10 @@ def _build_commands_group() -> List[Dict[str, str]]:
 
 
 def _poll_timeout(settings: Any) -> int:
-    timeout = int(getattr(settings, "TG_BOT_POLL_TIMEOUT", 25) or 25)
+    try:
+        timeout = int(getattr(settings, "TG_BOT_POLL_TIMEOUT", 25) or 25)
+    except (TypeError, ValueError):
+        timeout = 25
     return max(5, min(60, timeout))
 
 

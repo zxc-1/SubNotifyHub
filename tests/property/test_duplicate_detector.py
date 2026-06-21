@@ -588,6 +588,38 @@ class TestStatistics:
 class TestDetectorConfig:
     """检测器配置测试"""
 
+    def test_sha1_match_can_be_disabled(self):
+        """SHA1 匹配可以禁用"""
+        config = DetectorConfig(enable_sha1_match=False, enable_media_id_match=False, enable_similarity_match=False)
+        detector = DuplicateDetector(config=config)
+
+        files = [
+            make_media_file(sha1="a" * 40, path="/copy1.mkv", size=100),
+            make_media_file(sha1="a" * 40, path="/copy2.mkv", size=100),
+        ]
+
+        result = detector.detect(files)
+
+        assert len(result.groups) == 0
+        assert result.total_files == 2
+        assert result.duplicate_files == 0
+
+    def test_media_id_match_can_be_disabled(self):
+        """媒体 ID 匹配可以禁用"""
+        config = DetectorConfig(enable_sha1_match=False, enable_media_id_match=False, enable_similarity_match=False)
+        detector = DuplicateDetector(config=config)
+
+        files = [
+            make_media_file(sha1=None, media_id="tmdb:12345", path="/movie_1080p.mkv"),
+            make_media_file(sha1=None, media_id="tmdb:12345", path="/movie_4k.mkv"),
+        ]
+
+        result = detector.detect(files)
+
+        assert len(result.groups) == 0
+        assert result.total_files == 2
+        assert result.duplicate_files == 0
+
     def test_similarity_match_enabled_by_default(self):
         """相似度匹配默认启用"""
         config = DetectorConfig()

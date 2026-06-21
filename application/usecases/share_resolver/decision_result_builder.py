@@ -2,6 +2,12 @@ from __future__ import annotations
 
 from typing import Any
 
+from core.suppress import safe_float, safe_int
+
+
+def _candidate_list(cands_all: Any) -> list[Any]:
+    return list(cands_all) if isinstance(cands_all, list) else []
+
 
 def empty_decision_result(cands_all: Any) -> dict[str, Any]:
     return {
@@ -10,7 +16,7 @@ def empty_decision_result(cands_all: Any) -> dict[str, Any]:
         "auto_strength": "weak",
         "decision": "need_manual_pick",
         "decision_code": "",
-        "cands_all": list(cands_all or []),
+        "cands_all": _candidate_list(cands_all),
         "auto_score": 0.0,
         "auto_cov": 0.0,
         "auto_gap": 0.0,
@@ -42,11 +48,11 @@ def build_decision_result(
         "decision": str(decision),
         "decision_code": str(decision_code or ""),
         "cands_all": cands_all,
-        "auto_score": float(auto_score),
-        "auto_cov": float(auto_cov),
-        "auto_gap": float(auto_gap),
+        "auto_score": safe_float(auto_score, default=0.0) or 0.0,
+        "auto_cov": safe_float(auto_cov, default=0.0) or 0.0,
+        "auto_gap": safe_float(auto_gap, default=0.0) or 0.0,
         "gated": bool(gated),
-        "evidence_level": int(evidence_level),
+        "evidence_level": safe_int(evidence_level, default=0) or 0,
         "evidence_level_desc": str(evidence_level_desc or ""),
     }
 

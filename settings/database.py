@@ -26,7 +26,7 @@ from enum import Enum
 from typing import Any
 
 from core.logging import get_biz_logger
-from settings.runtime import get_settings
+from settings.runtime import get_settings, has_explicit_settings
 from settings.runtime_binding import get_settings_optional
 
 biz = get_biz_logger(__name__)
@@ -148,9 +148,10 @@ def get_db_config(key: DBConfig) -> Any:
     default = _DB_DEFAULTS.get(key)
 
     injected_settings = get_settings_optional()
+    include_raw_sources = injected_settings is None and not has_explicit_settings()
 
     if key in _INT_KEYS:
-        if injected_settings is None:
+        if include_raw_sources:
             has_raw_override, raw_override = _raw_config_override(env_key, include_dotenv=True)
             if has_raw_override:
                 return _parse_int_override(env_key, raw_override, default)
@@ -159,7 +160,7 @@ def get_db_config(key: DBConfig) -> Any:
     # values (treated as False). pydantic-settings uses env_ignore_empty=True,
     # which would otherwise ignore "" and keep defaults.
     if key in _BOOL_KEYS:
-        has_raw_override, raw = (False, "") if injected_settings is not None else _raw_config_override(env_key, include_dotenv=True)
+        has_raw_override, raw = _raw_config_override(env_key, include_dotenv=True) if include_raw_sources else (False, "")
 
         if has_raw_override:
             s = str(raw)

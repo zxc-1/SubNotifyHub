@@ -26,6 +26,15 @@ def _ctx(*, page_limit: int = 1) -> dict[str, object]:
     }
 
 
+def test_sehuatang_plugin_ignores_malformed_page_limit_context_value() -> None:
+    ctx = _ctx()
+    ctx["sehuatang_page_limit"] = "oops"
+
+    plugin = SehuatangPlugin(ctx)
+
+    assert plugin.page_limit == 9
+
+
 @pytest.mark.asyncio
 async def test_discover_parses_pc_list_rows_into_candidates(monkeypatch: pytest.MonkeyPatch) -> None:
     plugin = SehuatangPlugin(_ctx())

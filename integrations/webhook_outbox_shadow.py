@@ -20,6 +20,25 @@ _REPLAY_SENT = "sent"
 _REPLAY_FAILED = "failed"
 _REPLAY_INFLIGHT = "inflight"
 _REPLAY_VALID = {_REPLAY_PENDING, _REPLAY_SENT, _REPLAY_FAILED, _REPLAY_INFLIGHT}
+_BOOL_TRUE = {"1", "true", "yes", "on"}
+_BOOL_FALSE = {"0", "false", "no", "off", ""}
+
+
+def _settings_bool(settings: Any, attr: str, default: bool = False) -> bool:
+    try:
+        value = getattr(settings, attr, default)
+    except (AttributeError, TypeError):
+        return default
+    if isinstance(value, bool):
+        return value
+    if value is None:
+        return default
+    raw = str(value).strip().lower()
+    if raw in _BOOL_TRUE:
+        return True
+    if raw in _BOOL_FALSE:
+        return False
+    return bool(value)
 
 
 class SQLiteWebhookOutboxShadow:
@@ -31,7 +50,7 @@ class SQLiteWebhookOutboxShadow:
     """
 
     def __init__(self, *, settings: Any, db_connect_timeout: float = 30.0) -> None:
-        self.enabled = bool(getattr(settings, "WEBHOOK_OUTBOX_SHADOW_ENABLED", True))
+        self.enabled = _settings_bool(settings, "WEBHOOK_OUTBOX_SHADOW_ENABLED", True)
         configured = str(getattr(settings, "WEBHOOK_OUTBOX_DB_PATH", "") or "").strip()
         if not configured:
             configured = str(getattr(settings, "TG_BOT_DB_PATH", "") or "").strip() or "/data/tg_bot.db"

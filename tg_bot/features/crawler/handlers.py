@@ -3,6 +3,7 @@ from __future__ import annotations
 import datetime as _dt
 from typing import Any, Dict, List, Optional, Tuple
 
+from core.bool_flags import parse_bool_flag
 from core.logging import get_biz_logger
 from ports.tg_bot_api import tg_answer_callback, tg_edit_message_kb, tg_send_message, tg_send_message_ret
 from tg_bot.common.callback_codec import pack, unpack
@@ -61,8 +62,8 @@ async def _get_pool():
 
 
 def _enabled_targets_from_cfg(cfg: Any) -> Tuple[bool, bool]:
-    e115 = bool(getattr(cfg, "deliver_115_enabled", False))
-    ecd2 = bool(getattr(cfg, "deliver_cd2_enabled", False))
+    e115 = parse_bool_flag(getattr(cfg, "deliver_115_enabled", False), default=False)
+    ecd2 = parse_bool_flag(getattr(cfg, "deliver_cd2_enabled", False), default=False)
     return e115, ecd2
 
 
@@ -217,7 +218,7 @@ async def _enqueue_delivery(pool, *, item: Dict[str, Any], deliver_to: str) -> T
     if not magnet:
         return False, "该条目没有磁力链接，无法投递"
 
-    notify_enabled = bool(getattr(cfg, "deliver_notify_enabled", True))
+    notify_enabled = parse_bool_flag(getattr(cfg, "deliver_notify_enabled", True), default=True)
     await enqueue_delivery_for_article(
         pool,
         article_id=str(item.get("article_id") or item.get("item_id") or ""),
@@ -457,9 +458,11 @@ async def handle_cmd_crawler(chat_id: int, user_id: int, chat_type: str, text: s
 
 async def handle_cmd_csearch(chat_id: int, user_id: int, chat_type: str, text: str) -> None:
     q = str(text or "").strip()
-    # /csearch xxx
     parts = q.split(maxsplit=1)
-    kw = parts[0].strip() if parts else ""
+    if parts and parts[0].split("@", 1)[0].lower() == "/csearch":
+        kw = parts[1].strip() if len(parts) > 1 else ""
+    else:
+        kw = q
     if not kw:
         await tg_send_message(chat_id, "用法：/csearch <关键词|TID>\n例：/csearch 中文字幕\n例：/csearch 123456")
         return

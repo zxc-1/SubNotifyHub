@@ -160,21 +160,35 @@ def _path_writable(path: Path, *, is_dir: bool = False) -> bool:
         return False
 
 
-def _resolve_file_with_data_fallback(path: str | Path, *, fallback_name: str, managed_prefix: str = _DEF_MANAGED_PREFIX) -> Path:
+def _path_writable_checked(path: Path, *, is_dir: bool = False) -> bool:
+    try:
+        return _path_writable(path, is_dir=is_dir)
+    except TypeError:
+        return _path_writable(path)
+
+
+def _resolve_file_with_data_fallback(
+    path: str | Path,
+    *,
+    fallback_name: str,
+    managed_prefix: str = _DEF_MANAGED_PREFIX,
+    is_dir: bool = False,
+) -> Path:
     raw = str(path or "").strip() or str(path)
     p = Path(raw)
     if _should_force_local_debug_fallback(p, managed_prefix):
         return get_data_fallback_root() / fallback_name
     if not _is_path_under(p, managed_prefix):
         return p
-    if _path_writable(p):
+    writable = _path_writable_checked(p, is_dir=is_dir)
+    if writable:
         return p
     return get_data_fallback_root() / fallback_name
 
 
-def _managed_runtime_path(env_key: str, default_path: str, *, fallback_name: str) -> Path:
-    configured = env_str(env_key, default_path)
-    return _resolve_file_with_data_fallback(configured, fallback_name=fallback_name)
+def _managed_runtime_path(env_key: str, default_path: str, *, fallback_name: str, is_dir: bool = False) -> Path:
+    configured = env_str(env_key, "").strip() or default_path
+    return _resolve_file_with_data_fallback(configured, fallback_name=fallback_name, is_dir=is_dir)
 
 
 # Functions that return file or directory paths for data storage.
@@ -223,7 +237,7 @@ def get_poster_cache_dir() -> Path:
     Returns:
         Path to poster cache directory, defaults to /data/poster_cache
     """
-    return _managed_runtime_path("POSTER_CACHE_DIR", "/data/poster_cache", fallback_name="poster_cache")
+    return _managed_runtime_path("POSTER_CACHE_DIR", "/data/poster_cache", fallback_name="poster_cache", is_dir=True)
 
 
 def get_recent_store_path() -> Path:
@@ -241,7 +255,8 @@ def get_data_fallback_root() -> Path:
     Returns:
         Path to fallback data root, defaults to /tmp/emby_notifier_data
     """
-    return Path(env_str("DATA_FALLBACK_ROOT", "/tmp/emby_notifier_data"))
+    configured = env_str("DATA_FALLBACK_ROOT", "").strip()
+    return Path(configured or "/tmp/emby_notifier_data")
 
 
 # =============================================================================

@@ -31,6 +31,7 @@ from core.admin_auth import (
     save_admin_credentials,
     verify_password,
 )
+from core.bool_flags import parse_bool_flag
 from core.logging import (
     get_biz_logger_adapter,
     get_trace_id,
@@ -85,6 +86,7 @@ __all__ = [
     "log_ok",
     "log_fetch",
     "get_admin_user",
+    "session_bool",
     "get_settings",
     "reload_settings",
     "env_path",
@@ -171,6 +173,11 @@ def get_app_info(request: Request) -> Dict[str, str]:
         logger.detail("获取应用信息失败，使用默认值", trace_id=get_trace_id())
         name, ver = "SubNotifyHub", ""
     return {"app_name": name, "app_version": ver}
+
+
+def session_bool(value: Any, *, default: bool = False) -> bool:
+    """Coerce session-stored flags without treating string ``"false"`` as true."""
+    return parse_bool_flag(value, default=default)
 
 
 def _is_ui_inline_hint_text(val: str) -> bool:

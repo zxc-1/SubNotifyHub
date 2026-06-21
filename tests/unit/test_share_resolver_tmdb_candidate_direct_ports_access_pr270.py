@@ -40,8 +40,9 @@ def _load_tmdb_candidate_flow_with_stale_facade(monkeypatch) -> ModuleType:
     live_lookup_flow.tmdb = None
 
     async def _build_candidate_sets_flow(**kwargs):  # type: ignore[no-untyped-def]
-        tmdb_value = live_lookup_flow.tmdb() if callable(live_lookup_flow.tmdb) else live_lookup_flow.tmdb
-        return {"tmdb_value": tmdb_value, "kwargs": kwargs}
+        factory = kwargs["tmdb_factory"]
+        tmdb_value = factory() if callable(factory) else factory
+        return {"tmdb_value": tmdb_value, "kwargs": {key: value for key, value in kwargs.items() if key != "tmdb_factory"}}
 
     live_lookup_flow.build_candidate_sets_flow = _build_candidate_sets_flow
 
@@ -105,4 +106,35 @@ def test_tmdb_candidate_flow_source_uses_ports_access_provider() -> None:
 
     assert "from .tmdb_lookup import tmdb" not in source
     assert 'import_module("application.usecases.share_resolver.ports_access")' in source
-    assert 'lookup_flow.tmdb = kwargs.pop("tmdb_factory", None) or _ports_access_module().tmdb' in source
+    assert 'tmdb_factory = kwargs.pop("tmdb_factory", None) or _ports_access_module().tmdb' in source
+    assert "build_candidate_sets_flow(**kwargs, tmdb_factory=tmdb_factory)" in source
+
+
+def test_tmdb_candidate_flow_keeps_per_call_tmdb_factory_under_concurrency(monkeypatch) -> None:
+    module = _load_tmdb_candidate_flow_with_stale_facade(monkeypatch)
+    sys_modules = __import__("sys").modules
+    lookup_flow = sys_modules["application.usecases.share_resolver.tmdb_lookup_flow"]
+    start = asyncio.Event()
+    seen: dict[str, str] = {}
+
+    async def _build_candidate_sets_flow(**kwargs):  # type: ignore[no-untyped-def]
+        await start.wait()
+        factory = kwargs["tmdb_factory"]
+        tmdb_value = factory() if callable(factory) else factory
+        seen[kwargs["q_title"]] = tmdb_value
+        return {"tmdb_value": tmdb_value, "kwargs": kwargs}
+
+    lookup_flow.build_candidate_sets_flow = _build_candidate_sets_flow
+
+    async def _run_two():  # type: ignore[no-untyped-def]
+        first = asyncio.create_task(module.build_candidate_sets(q_title="first", q_year=None, force_mt="movie", tmdb_factory=lambda: "tmdb-first"))
+        second = asyncio.create_task(module.build_candidate_sets(q_title="second", q_year=None, force_mt="movie", tmdb_factory=lambda: "tmdb-second"))
+        await asyncio.sleep(0)
+        start.set()
+        return await asyncio.gather(first, second)
+
+    first_result, second_result = asyncio.run(_run_two())
+
+    assert first_result["tmdb_value"] == "tmdb-first"
+    assert second_result["tmdb_value"] == "tmdb-second"
+    assert seen == {"first": "tmdb-first", "second": "tmdb-second"}

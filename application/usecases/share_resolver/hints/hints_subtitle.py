@@ -155,6 +155,43 @@ def detect_subtitle_group(text: str) -> Optional[SubtitleGroupInfo]:
     return None
 
 
+def _normalized_subtitle_text(text: str) -> str:
+    return str(text or "").strip()
+
+
+def _iter_subtitle_group_tags(text: str):
+    for pattern in _SUBTITLE_GROUP_PATTERNS:
+        try:
+            for match in pattern.finditer(text):
+                group_tag = match.group(1).strip()
+                if group_tag:
+                    yield group_tag
+        except (ValueError, TypeError, AttributeError, IndexError) as e:
+            logger.warn_once(
+                f"⚠️ 非关键异常已忽略：字幕组提取失败（已忽略） - text={text[:50]}, 原因={type(e).__name__}。"
+                "建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。"
+            )
+            continue
+
+
+def _subtitle_group_from_tag(group_tag: str) -> tuple[str, SubtitleGroupInfo] | None:
+    group_key = group_tag.lower()
+    if group_key not in _ALIAS_TO_GROUP:
+        return None
+    canonical_name = _ALIAS_TO_GROUP[group_key]
+    return canonical_name, SUBTITLE_GROUPS[canonical_name]
+
+
+def _collect_subtitle_groups_from_text(text: str, found: Dict[str, SubtitleGroupInfo]) -> None:
+    for group_tag in _iter_subtitle_group_tags(text):
+        group = _subtitle_group_from_tag(group_tag)
+        if group is None:
+            continue
+        canonical_name, info = group
+        if canonical_name not in found:
+            found[canonical_name] = info
+
+
 def extract_all_subtitle_groups(texts: List[str]) -> List[SubtitleGroupInfo]:
     """Extract all subtitle groups from multiple texts.
 
@@ -172,33 +209,11 @@ def extract_all_subtitle_groups(texts: List[str]) -> List[SubtitleGroupInfo]:
     found: Dict[str, SubtitleGroupInfo] = {}
 
     for text in texts:
-        if not text:
-            continue
-
-        t = str(text or "").strip()
+        t = _normalized_subtitle_text(text)
         if not t:
             continue
 
-        # Try each pattern
-        for pattern in _SUBTITLE_GROUP_PATTERNS:
-            try:
-                for match in pattern.finditer(t):
-                    group_tag = match.group(1).strip()
-                    if not group_tag:
-                        continue
-
-                    # Look up in known groups (case-insensitive)
-                    group_key = group_tag.lower()
-                    if group_key in _ALIAS_TO_GROUP:
-                        canonical_name = _ALIAS_TO_GROUP[group_key]
-                        if canonical_name not in found:
-                            found[canonical_name] = SUBTITLE_GROUPS[canonical_name]
-            except (ValueError, TypeError, AttributeError, IndexError) as e:
-                logger.warn_once(
-                    f"⚠️ 非关键异常已忽略：字幕组提取失败（已忽略） - text={t[:50]}, 原因={type(e).__name__}。"
-                    "建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。"
-                )
-                continue
+        _collect_subtitle_groups_from_text(t, found)
 
     return list(found.values())
 

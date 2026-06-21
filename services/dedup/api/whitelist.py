@@ -114,7 +114,7 @@ async def add_file_to_whitelist(
     reason = body.get("reason", "")
 
     if path is None:
-        return JSONResponse(status_code=400, content=_error_response("dedup.whitelist.invalid_path", "path 必须是字符串"))
+        return JSONResponse(status_code=400, content=_error_response("dedup.whitelist.invalid_path", "path 必须是非空字符串"))
     if not path:
         return JSONResponse(status_code=400, content=_error_response("dedup.whitelist.missing_params", "缺少 path 参数"))
     if _is_root_directory_path(path) or path.endswith("/"):
@@ -154,7 +154,7 @@ async def add_directory_to_whitelist(
     reason = body.get("reason", "")
 
     if path is None:
-        return JSONResponse(status_code=400, content=_error_response("dedup.whitelist.invalid_path", "path 必须是字符串"))
+        return JSONResponse(status_code=400, content=_error_response("dedup.whitelist.invalid_path", "path 必须是非空字符串"))
     if not path:
         return JSONResponse(status_code=400, content=_error_response("dedup.whitelist.missing_params", "缺少 path 参数"))
     if _is_root_directory_path(path) or not _is_safe_absolute_path(path):

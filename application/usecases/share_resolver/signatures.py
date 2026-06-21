@@ -10,6 +10,13 @@ def _sha1_of_payload(payload: dict) -> str:
     return hashlib.sha1(s.encode("utf-8")).hexdigest()
 
 
+def _safe_int(value: Any) -> int:
+    try:
+        return int(value or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
 def compute_share_file_sig_v1(
     *,
     share_code: str,
@@ -29,9 +36,9 @@ def compute_share_file_sig_v1(
         "receive_code": rc,
         "filename": str(b.get("filename") or ""),
         "best_file_id": str(b.get("best_file_id") or ""),
-        "best_size": int(b.get("best_size") or 0),
+        "best_size": _safe_int(b.get("best_size")),
         "dir_path": [str(x) for x in (b.get("dir_path") or []) if isinstance(x, str) and x.strip()],
-        "video_count": int(b.get("video_count") or 0),
+        "video_count": _safe_int(b.get("video_count")),
         "share_title": str(b.get("share_title") or ""),
         "hint_name": str(b.get("hint_name") or ""),
         "fallback": bool(b.get("fallback")),
@@ -57,8 +64,8 @@ def compute_share_file_sig_v2(
     b = best or {}
 
     best_file_id = str(b.get("best_file_id") or "").strip()
-    best_size = int(b.get("best_size") or 0)
-    vc = int(b.get("video_count") or 0)
+    best_size = _safe_int(b.get("best_size"))
+    vc = _safe_int(b.get("video_count"))
     fb = bool(b.get("fallback"))
 
     content_payload = {

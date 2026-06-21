@@ -76,6 +76,13 @@ def _uc(request: Request):
     return build_crawler_admin_usecase(request)
 
 
+def _safe_int(value: object, *, default: int = 0) -> int:
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return default
+
+
 # ---------------------------------------------------------------------------
 # Project envelope helpers
 # ---------------------------------------------------------------------------
@@ -432,17 +439,20 @@ def _flatten_sections(plan: dict[str, Any]) -> list[str]:
 
 def _to_task(plan: dict[str, Any], runs: list[dict[str, Any]] | None) -> dict[str, Any]:
     runs = runs or []
-    view = build_task_run_view(enabled=bool(plan.get("enabled", True)), runs=runs)
+    enabled = parse_bool_flag(plan.get("enabled", True), default=True)
+    cron_enabled = parse_bool_flag(plan.get("cron_enabled"), default=False)
+    page_limit = _safe_int(plan.get("page_limit") or 9, default=9)
+    view = build_task_run_view(enabled=enabled, runs=runs)
     return {
         "id": str(plan.get("id") or ""),
         "name": str(plan.get("name") or ""),
-        "enabled": bool(plan.get("enabled", True)),
+        "enabled": enabled,
         "sources": list(plan.get("sources") or []),
         "sections": _flatten_sections(plan),
         "sections_by_source": dict(plan.get("sections") or {}) if isinstance(plan.get("sections"), dict) else {},
         "keywords": _store_norm_keywords(plan.get("keywords")),
-        "page_limit": int(plan.get("page_limit") or 9),
-        "freq": _cron_to_freq(bool(plan.get("cron_enabled")), str(plan.get("cron_expr") or "")),
+        "page_limit": page_limit,
+        "freq": _cron_to_freq(cron_enabled, str(plan.get("cron_expr") or "")),
         "lastRun": view.last_run_ms,
         "lastCount": view.last_count,
         "lastOk": view.last_ok,
@@ -471,7 +481,7 @@ def _payload_to_plan(body: dict[str, Any], *, include_keywords: bool = True) -> 
     meta = build_sources_meta_from_config(load_crawler_config())
     payload: dict[str, Any] = {
         "name": str(body.get("name") or "").strip() or "未命名计划",
-        "enabled": bool(body.get("enabled", True)),
+        "enabled": parse_bool_flag(body.get("enabled", True), default=True),
         "sources": list(sources),
         "sections": sections_map,
         "discover_mode": "stop_tid",
@@ -585,9 +595,9 @@ def _resolve_default_deliver_target() -> tuple[str, str] | None:
     except Exception:
         return None
 
-    d115_enabled = bool(getattr(c, "deliver_115_enabled", False))
+    d115_enabled = parse_bool_flag(getattr(c, "deliver_115_enabled", False), default=False)
     d115_path = str(getattr(c, "deliver_115_save_path", "") or "").strip()
-    cd2_enabled = bool(getattr(c, "deliver_cd2_enabled", False))
+    cd2_enabled = parse_bool_flag(getattr(c, "deliver_cd2_enabled", False), default=False)
     cd2_path = str(getattr(c, "deliver_cd2_save_path", "") or "").strip()
 
     if d115_enabled and d115_path:
@@ -868,7 +878,7 @@ def _settings_from_config(data: dict[str, Any]) -> dict[str, Any]:
     target = str(defaults.get("target") or defaults.get("default_target") or "").strip().lower()
     if target not in {"115", "cd2"}:
         target = ""
-    if not target and bool(deliver_cd2.get("enabled")) and not bool(deliver_115.get("enabled")):
+    if not target and parse_bool_flag(deliver_cd2.get("enabled"), default=False) and not parse_bool_flag(deliver_115.get("enabled"), default=False):
         target = "cd2"
     if not target:
         target = "115"
@@ -886,10 +896,10 @@ def _settings_from_config(data: dict[str, Any]) -> dict[str, Any]:
             "save_path_115": str(deliver_115.get("save_path") or "").strip(),
             "save_path_cd2": str(deliver_cd2.get("save_path") or "").strip(),
         },
-        "notify_enabled": bool(deliver.get("notify_enabled", True)),
+        "notify_enabled": parse_bool_flag(deliver.get("notify_enabled", True), default=True),
         "browser_type": str(browser.get("type") or "chromium").strip() or "chromium",
-        "deliver_115_enabled": bool(deliver_115.get("enabled", False)),
-        "deliver_cd2_enabled": bool(deliver_cd2.get("enabled", False)),
+        "deliver_115_enabled": parse_bool_flag(deliver_115.get("enabled", False), default=False),
+        "deliver_cd2_enabled": parse_bool_flag(deliver_cd2.get("enabled", False), default=False),
         "cd2_url": str(deliver_cd2.get("url") or deliver_cd2.get("base_url") or "").strip(),
     }
 

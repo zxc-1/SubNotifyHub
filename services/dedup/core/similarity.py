@@ -137,7 +137,7 @@ class SimilarityMatcher:
         if not file or not candidates:
             return []
 
-        file_name = file.name or file.path.rsplit("/", 1)[-1] if file.path else ""
+        file_name = self._file_name(file)
         if not file_name:
             return []
 
@@ -148,7 +148,7 @@ class SimilarityMatcher:
             if candidate.file_id == file.file_id:
                 continue
 
-            cand_name = candidate.name or candidate.path.rsplit("/", 1)[-1] if candidate.path else ""
+            cand_name = self._file_name(candidate)
             if not cand_name:
                 continue
 
@@ -200,7 +200,7 @@ class SimilarityMatcher:
 
             if similar:
                 # 创建新组
-                file_name = file.name or file.path.rsplit("/", 1)[-1] if file.path else ""
+                file_name = self._file_name(file)
                 normalized = self._normalize_name(file_name)
 
                 group_files = [
@@ -231,6 +231,13 @@ class SimilarityMatcher:
                 processed.add(file.file_id)
 
         return groups
+
+    def _file_name(self, file: MediaFile) -> str:
+        name = str(file.name or "").strip()
+        if name:
+            return name
+        path = str(file.path or "").strip()
+        return path.rsplit("/", 1)[-1] if path else ""
 
     def _normalize_name(self, name: str) -> str:
         """标准化文件名

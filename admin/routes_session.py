@@ -24,7 +24,7 @@ get_admin_user = _routes_base.get_admin_user
 async def admin_session(request: Request, user: str = Depends(get_admin_user)):
     log_fetch(logger, "📥 管理后台：检查会话状态")
 
-    current_flag = bool(request.session.get("must_change_password", False))
+    current_flag = _routes_base.session_bool(request.session.get("must_change_password", False))
     uc = get_admin_auth_usecase()
     rec_flag = await uc.session_probe(current_flag=current_flag)
 

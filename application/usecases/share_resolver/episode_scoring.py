@@ -26,6 +26,16 @@ from .constants import (
 logger = get_biz_logger_adapter(__name__)
 
 
+def _positive_tmdb_id(value: Any) -> int | None:
+    if value in (None, "") or isinstance(value, bool):
+        return None
+    try:
+        tid = int(value)
+    except (ValueError, TypeError):
+        return None
+    return tid if tid > 0 else None
+
+
 def compute_year_score(query_year: Optional[int], candidate_year: Optional[int]) -> float:
     """Compute year match score between query and candidate.
 
@@ -156,10 +166,10 @@ def _collect_tv_candidates(candidates: List[Dict[str, Any]]) -> List[tuple[Dict[
             continue
         if str(candidate.get("media_type") or "").strip().lower() != "tv":
             continue
-        tid = candidate.get("tmdb_id")
-        if not tid or int(tid) <= 0:
+        tid = _positive_tmdb_id(candidate.get("tmdb_id"))
+        if tid is None:
             continue
-        tv_candidates.append((candidate, int(tid)))
+        tv_candidates.append((candidate, tid))
     return tv_candidates
 
 

@@ -231,7 +231,15 @@ def _log_samples_enabled() -> bool:
     """Whether to allow limited plaintext samples in INFO logs."""
     try:
         s = get_settings()
-        return bool(getattr(s, "SHARE115_LOG_SAMPLES", False))
+        raw = getattr(s, "SHARE115_LOG_SAMPLES", False)
+        if isinstance(raw, bool):
+            return raw
+        text = str(raw or "").strip().lower()
+        if text in {"1", "true", "yes", "on"}:
+            return True
+        if text in {"0", "false", "no", "off", ""}:
+            return False
+        return bool(raw)
     except (TypeError, AttributeError) as e:
         biz.detail("获取日志采样配置失败", 错误=type(e).__name__)
         return False
@@ -350,7 +358,7 @@ async def cache_resolve_result(
         from . import share115_resolve
 
         await share115_resolve.get_kv_store_async().set_json(str(persistent_key), outp, ttl_sec=ttl_p)
-    except (TypeError, ValueError, KeyError) as e:
+    except Exception as e:
         biz.detail("持久化缓存失败", 错误=type(e).__name__)
 
     return out
@@ -457,7 +465,7 @@ async def load_persistent_cache_hit(
         from . import share115_resolve
 
         pst = await share115_resolve.get_kv_store_async().get_json(str(persistent_key))
-    except (TypeError, ValueError, KeyError) as e:
+    except Exception as e:
         biz.detail("读取持久化缓存失败", 错误=type(e).__name__)
         return None
 

@@ -61,9 +61,29 @@ _RUNTIME_CTX_FIELDS: tuple[tuple[str, str, Any], ...] = (
 )
 
 
+def _settings_bool(value: object, *, default: bool = True) -> bool:
+    if isinstance(value, str):
+        normalized = value.strip().lower()
+        if normalized in {"1", "true", "yes", "on"}:
+            return True
+        if normalized in {"0", "false", "no", "off", ""}:
+            return False
+        return bool(default)
+    if value is None:
+        return bool(default)
+    return bool(value)
+
+
 def _coerce_discover_mode(value: Any) -> str:
     text = str(value or "").strip()
     return text or "stop_tid"
+
+
+def _int_or_default(value: Any, default: int = 0) -> int:
+    try:
+        return int(value or default)
+    except (TypeError, ValueError):
+        return int(default)
 
 
 def reload_worker_runtime(ctx: dict[str, Any], *, cfg: Any, poll_interval_ms: int) -> CrawlerLoopRuntime:
@@ -71,8 +91,8 @@ def reload_worker_runtime(ctx: dict[str, Any], *, cfg: Any, poll_interval_ms: in
         ctx[key] = caster(getattr(cfg, attr))
     ctx["sehuatang_discover_mode"] = _coerce_discover_mode(getattr(cfg, "sehuatang_discover_mode", ""))
     return CrawlerLoopRuntime(
-        enabled=bool(getattr(cfg, "enabled", True)),
-        poll_interval_ms=int(getattr(cfg, "poll_interval_ms", poll_interval_ms)),
+        enabled=_settings_bool(getattr(cfg, "enabled", True), default=True),
+        poll_interval_ms=_int_or_default(getattr(cfg, "poll_interval_ms", poll_interval_ms), poll_interval_ms),
     )
 
 
@@ -80,9 +100,9 @@ def build_job_result_summary(result: Any) -> JobResultSummary:
     if not isinstance(result, dict):
         return JobResultSummary()
     return JobResultSummary(
-        candidates=int(result.get("candidates") or 0),
-        saved=int(result.get("saved") or 0),
-        detail_enqueued=int(result.get("detail_enqueued") or 0),
+        candidates=_int_or_default(result.get("candidates")),
+        saved=_int_or_default(result.get("saved")),
+        detail_enqueued=_int_or_default(result.get("detail_enqueued")),
         skipped=bool(result.get("skipped")),
         reason=str(result.get("reason") or ""),
     )

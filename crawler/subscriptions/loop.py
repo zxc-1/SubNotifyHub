@@ -158,7 +158,7 @@ async def load_scan_targets(pool: SQLitePool, *, ctx: SubscriptionScanContext) -
 
 def _load_global_notify_switch() -> bool:
     cfg = crawler_config.load_crawler_config()
-    return bool(getattr(cfg, "deliver_notify_enabled", True))
+    return parse_bool_flag(getattr(cfg, "deliver_notify_enabled", True), default=True)
 
 
 def _load_rule_dict(subscription: dict[str, Any]) -> dict[str, Any]:
@@ -314,7 +314,7 @@ async def emit_delivery_tasks(
                 created += 1
             else:
                 duplicated += 1
-        for item, _score in top:
+        for item, _score in grouped:
             updated_at = item.get("updated_at")
             if updated_at and updated_at > max_seen:
                 max_seen = updated_at

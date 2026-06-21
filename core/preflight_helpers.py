@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import uuid
 from pathlib import Path
 
 from core.logging import get_biz_logger_adapter
@@ -11,7 +12,7 @@ def dir_writable(p: Path) -> bool:
     """Return True if directory exists (created if needed) and is writable."""
     try:
         p.mkdir(parents=True, exist_ok=True)
-        test = p / ".__writetest__"
+        test = p / f".__writetest__.{uuid.uuid4().hex}"
         test.write_text("ok", encoding="utf-8")
         test.unlink(missing_ok=True)
         return True

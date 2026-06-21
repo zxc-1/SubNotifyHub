@@ -117,12 +117,22 @@ async def verify_cloud115_cookie_async(cookie: str) -> tuple[bool, str]:
     """Best-effort verify the effective Cloud115 cookie against downpath API."""
     if not cookie:
         return False, "未读取到当前运行态 Cookie"
+    client = None
     try:
         client = Cloud115Client(cookie)
         await asyncio.wait_for(client.get_downpath(force_refresh=True), timeout=15)
         return True, "OK"
     except Exception as e:
         return False, f"{type(e).__name__}: {str(e)[:120]}"
+    finally:
+        if client is not None:
+            try:
+                await client.close()
+            except Exception:
+                biz.detail(
+                    "ℹ️ [Cloud115 客户端关闭]失败：Cookie 校验已完成，但 HTTP 客户端关闭失败。影响：可能短暂占用连接资源",
+                    exc_info=True,
+                )
 
 
 def _pick_dir_wp_path_id() -> Tuple[str, str]:

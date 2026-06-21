@@ -393,3 +393,33 @@ class TestContextBuilding:
         assert ctx.support_count == support_count
         assert abs(ctx.standard_rate - standard_rate) < 1e-9
         assert ctx.query_title == "Test"
+
+
+class TestFusedScorePrecedence:
+    """Tests for fused score precedence in auto-pick metrics."""
+
+    def test_zero_fused_score_does_not_fallback_to_raw_score(self):
+        """A present zero _fused_score SHALL not be replaced by raw score."""
+        candidates = [
+            {
+                "tmdb_id": 12345,
+                "media_type": "movie",
+                "title": "Unique Non Collision Adventure Title 2024",
+                "score": 1.0,
+                "coverage": 1.0,
+                "_fused_score": 0.0,
+            }
+        ]
+
+        ctx = AutoPickContext(
+            evidence_level=3,
+            query_title="Unique Non Collision Adventure Title 2024",
+            support_count=2,
+            support_main=1,
+            has_main_hint=True,
+        )
+
+        result = should_auto_pick_enhanced(candidates, ctx)
+
+        assert not result.ok_pick
+        assert result.gate_blocked == "threshold_not_met"

@@ -12,6 +12,19 @@ from services.dedup.factory import get_cloud115_client
 biz = get_biz_logger(__name__)
 
 
+def _settings_bool(value: object, *, default: bool = True) -> bool:
+    if isinstance(value, str):
+        normalized = value.strip().lower()
+        if normalized in {"1", "true", "yes", "on"}:
+            return True
+        if normalized in {"0", "false", "no", "off", ""}:
+            return False
+        return bool(default)
+    if value is None:
+        return bool(default)
+    return bool(value)
+
+
 async def resolve_115_path_id(*, client: Any, save_path: str, fallback_id: int | None, logger: Any) -> int | None:
     if save_path.isdigit():
         return int(save_path)
@@ -126,7 +139,7 @@ async def submit_cd2_delivery(*, pool: Any, task: dict[str, Any], cfg: Any, logg
             token=str(getattr(cfg, "deliver_cd2_token", "") or getattr(cfg, "deliver_cd2_api_key", "") or "").strip() or None,
             cloud_name=str(getattr(cfg, "deliver_cd2_cloud_name", "") or "").strip() or None,
             cloud_account_id=str(getattr(cfg, "deliver_cd2_cloud_account_id", "") or "").strip() or None,
-            auto_mkdir=bool(getattr(cfg, "deliver_cd2_auto_mkdir", True)),
+            auto_mkdir=_settings_bool(getattr(cfg, "deliver_cd2_auto_mkdir", True), default=True),
         )
         remote_task_id = str(
             (resp or {}).get("task_id")

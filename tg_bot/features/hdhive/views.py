@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+from importlib import import_module
 from typing import Any, Dict, List, Optional, Tuple
 
 from .constants import PAN_ICONS, PAN_NAMES
 
-_P = "hdhive:"
+
+def _prefix() -> str:
+    return str(import_module("tg_bot.callbacks.prefixes").CBPrefix.HDHIVE)
 
 
 def _join_resource_value(v: Any, sep: str = "/") -> str:
@@ -106,7 +109,7 @@ def build_main_menu(tok: str, group_data: dict, media_info: dict) -> Tuple[str, 
         if free_count:
             label += f" · {free_count}免费"
         label += ")"
-        rows.append([{"text": label, "callback_data": f"{_P}pan:{tok}:{pan_type}"}])
+        rows.append([{"text": label, "callback_data": f"{_prefix()}pan:{tok}:{pan_type}"}])
 
     return header, {"inline_keyboard": rows}
 
@@ -131,11 +134,11 @@ def build_pan_menu(
             [
                 {
                     "text": _resource_label(res, i),
-                    "callback_data": f"{_P}res:{tok}:{pan_type}:{i}",
+                    "callback_data": f"{_prefix()}res:{tok}:{pan_type}:{i}",
                 }
             ]
         )
-    rows.append([{"text": "⬅️ 返回网盘列表", "callback_data": f"{_P}back:{tok}"}])
+    rows.append([{"text": "⬅️ 返回网盘列表", "callback_data": f"{_prefix()}back:{tok}"}])
 
     return header, {"inline_keyboard": rows}
 
@@ -169,7 +172,7 @@ def build_result_message(
 
     kb = {
         "inline_keyboard": [
-            [{"text": "⬅️ 返回资源列表", "callback_data": f"{_P}pan:{tok}:{pan_type}"}],
+            [{"text": "⬅️ 返回资源列表", "callback_data": f"{_prefix()}pan:{tok}:{pan_type}"}],
         ]
     }
     return "\n".join(lines), kb
@@ -213,8 +216,8 @@ def build_unlock_confirm(
 
     kb = {
         "inline_keyboard": [
-            [{"text": f"🔓 确认解锁 (-{points}分)", "callback_data": f"{_P}unlock:{tok}:{pan_type}:{slug}"}],
-            [{"text": "⬅️ 返回", "callback_data": f"{_P}pan:{tok}:{pan_type}"}],
+            [{"text": f"🔓 确认解锁 (-{points}分)", "callback_data": f"{_prefix()}unlock:{tok}:{pan_type}:{slug}"}],
+            [{"text": "⬅️ 返回", "callback_data": f"{_prefix()}pan:{tok}:{pan_type}"}],
         ]
     }
     return "\n".join(lines), kb

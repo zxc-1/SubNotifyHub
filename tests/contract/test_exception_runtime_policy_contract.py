@@ -108,6 +108,29 @@ def test_http_safe_context_close_fail_open_still_maps_timeout_to_network_error(m
     assert warn_calls[0]["key"] == "http_close_fail|http_contract|RuntimeError"
 
 
+def test_http_safe_context_on_exception_callback_fail_open_still_maps_timeout_to_network_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    warn_calls: list[dict[str, object]] = []
+
+    monkeypatch.setattr(
+        "core.http.exception_handler._biz.warn_once",
+        lambda message, **kwargs: warn_calls.append({"message": message, **kwargs}),
+    )
+
+    def fail_logger(*args, **kwargs) -> None:
+        raise RuntimeError("logger exploded")
+
+    monkeypatch.setattr("core.http.exception_handler._logger.fail", fail_logger)
+
+    with pytest.raises(NetworkError):
+        with http_safe_context(context_name="http_contract_callback", url="https://example.test", timeout=3.0):
+            raise httpx.TimeoutException("timeout")
+
+    assert len(warn_calls) == 1
+    assert warn_calls[0]["key"] == "http_safe_context_cb|on_exception|http_contract_callback|RuntimeError"
+
+
 @pytest.mark.parametrize(
     ("exc_type", "message"),
     [
@@ -186,6 +209,29 @@ def test_db_safe_context_close_fail_open_still_maps_locked_error_to_database_err
     assert connection.close_count == 1
     assert len(warn_calls) == 1
     assert warn_calls[0]["key"] == "db_close_fail|db_contract|RuntimeError"
+
+
+def test_db_safe_context_on_exception_callback_fail_open_still_maps_locked_error_to_database_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    warn_calls: list[dict[str, object]] = []
+
+    monkeypatch.setattr(
+        "core.exceptions.db_handler._biz.warn_once",
+        lambda message, **kwargs: warn_calls.append({"message": message, **kwargs}),
+    )
+
+    def fail_logger(*args, **kwargs) -> None:
+        raise RuntimeError("logger exploded")
+
+    monkeypatch.setattr("core.exceptions.db_handler._logger.fail", fail_logger)
+
+    with pytest.raises(DatabaseError):
+        with db_safe_context(context_name="db_contract_callback"):
+            raise sqlite3.OperationalError("database is locked")
+
+    assert len(warn_calls) == 1
+    assert warn_calls[0]["key"] == "db_safe_context_cb|on_exception|db_contract_callback|RuntimeError"
 
 
 @pytest.mark.parametrize(

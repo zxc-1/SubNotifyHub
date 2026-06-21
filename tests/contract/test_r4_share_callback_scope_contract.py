@@ -15,7 +15,7 @@ def test_r4c_callbacks_baseline_gap_is_visible_before_rollout_completion() -> No
     baseline = _read(BASELINE)
     contract = _read(NO_BROAD_EXCEPTION_CONTRACT)
 
-    assert "application/usecases/share_resolver/pre_resolve.py::_resolve_from_weak_cache" in baseline
+    assert "application/usecases/share_resolver/pre_resolve.py::_fetch_weak_cache_detail" in baseline
     assert "application/usecases/share_resolver/pre_resolve.py::_resolve_from_series_cache" in baseline
     assert 'Path("tg_bot/features/share/callbacks.py")' in contract
     assert "tg_bot/features/share/callbacks.py::_share_pick_commit_job" in baseline

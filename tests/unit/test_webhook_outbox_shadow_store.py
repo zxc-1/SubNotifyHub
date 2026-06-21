@@ -7,6 +7,20 @@ from types import SimpleNamespace
 from integrations.webhook_outbox_shadow import SQLiteWebhookOutboxShadow
 
 
+def test_shadow_store_disabled_when_false_string_configured(tmp_path) -> None:
+    settings = SimpleNamespace(
+        WEBHOOK_OUTBOX_SHADOW_ENABLED="false",
+        WEBHOOK_OUTBOX_DB_PATH=str(tmp_path / "webhook_shadow_disabled.db"),
+        WEBHOOK_OUTBOX_MAX_PAYLOAD_BYTES=16 * 1024,
+        TG_BOT_DB_PATH=str(tmp_path / "fallback.db"),
+    )
+
+    store = SQLiteWebhookOutboxShadow(settings=settings)
+
+    assert store.enabled is False
+    store.close()
+
+
 def test_shadow_store_creates_table_and_inserts_row(tmp_path) -> None:
     db_path = tmp_path / "webhook_shadow.db"
     settings = SimpleNamespace(

@@ -9,6 +9,8 @@ from core.logging import get_biz_logger_adapter
 from ports.settings_provider import get_settings
 
 logger = get_biz_logger_adapter(__name__)
+_BOOL_TRUE = {"1", "true", "yes", "on"}
+_BOOL_FALSE = {"0", "false", "no", "off", ""}
 
 
 @dataclass
@@ -19,6 +21,23 @@ class Cloud115HealthState:
     last_ok_ts: float = 0.0
     last_notify_ts: float = 0.0
     last_error: str = ""
+
+
+def _settings_bool(settings: object, attr: str, default: bool = False) -> bool:
+    try:
+        value = getattr(settings, attr, default)
+    except (AttributeError, TypeError):
+        return default
+    if isinstance(value, bool):
+        return value
+    if value is None:
+        return default
+    raw = str(value).strip().lower()
+    if raw in _BOOL_TRUE:
+        return True
+    if raw in _BOOL_FALSE:
+        return False
+    return bool(value)
 
 
 def _should_notify(now: float, *, last_notify_ts: float, cooldown: float) -> bool:
@@ -66,7 +85,7 @@ async def run_cloud115_cookie_health_loop(  # noqa: C901  # modularity: ignore
     while not stop_evt.is_set():
         s = get_settings()
 
-        if not bool(getattr(s, "CLOUD115_HEALTHCHECK_ENABLED", True)):
+        if not _settings_bool(s, "CLOUD115_HEALTHCHECK_ENABLED", True):
             # Sleep a bit and re-check config.
             await asyncio.sleep(10.0)
             continue

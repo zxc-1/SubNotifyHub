@@ -47,6 +47,11 @@ class Share115VideoSelectionState:
 
 
 def _merge_payload_state(payload: dict[str, Any]) -> dict[str, Any]:
+    raw_fallback = payload.get("fallback")
+    if isinstance(raw_fallback, bool):
+        fallback = raw_fallback
+    else:
+        fallback = str(raw_fallback or "").strip().lower() in {"1", "true", "yes", "on"}
     state = Share115VideoSelectionState(
         share_title=str(payload.get("share_title") or ""),
         root_sig=str(payload.get("root_sig") or ""),
@@ -54,11 +59,11 @@ def _merge_payload_state(payload: dict[str, Any]) -> dict[str, Any]:
         root_paging=dict(payload.get("root_paging") or {}),
         dirs=list(payload.get("dirs") or []),
         best_found=payload.get("best_found"),
-        fallback=bool(payload.get("fallback")),
+        fallback=fallback,
         filename=str(payload.get("filename") or ""),
         hint_name=str(payload.get("hint_name") or ""),
         dir_path=list(payload.get("dir_path") or []),
-        video_count=int(payload.get("video_count") or 0),
+        video_count=_safe_int(payload.get("video_count")),
         video_count_scope=str(payload.get("video_count_scope") or "unknown"),
         reason=str(payload.get("reason") or ""),
         reason_code=str(payload.get("reason_code") or ""),
@@ -68,6 +73,7 @@ def _merge_payload_state(payload: dict[str, Any]) -> dict[str, Any]:
     merged.update(
         {
             "share_title": state.share_title,
+            "fallback": state.fallback,
             "filename": state.filename,
             "hint_name": state.hint_name,
             "video_count": state.video_count,
@@ -75,6 +81,13 @@ def _merge_payload_state(payload: dict[str, Any]) -> dict[str, Any]:
         }
     )
     return merged
+
+
+def _safe_int(value: object) -> int:
+    try:
+        return int(value or 0)
+    except (TypeError, ValueError):
+        return 0
 
 
 async def resolve_best_video_for_share(client, **kwargs):

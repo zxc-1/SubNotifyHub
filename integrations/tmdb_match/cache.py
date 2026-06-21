@@ -24,7 +24,7 @@ def alias_cache_get(key: Tuple[str, int, str]) -> Optional[List[str]]:
         if (time.time() - float(ts)) > _ALIAS_CACHE_TTL_SEC:
             _ALIAS_CACHE.pop(key, None)
             return None
-        return titles
+        return list(titles)
     except (ValueError, TypeError, KeyError) as e:
         biz.detail(f"别名缓存读取失败 - 缓存键={key!r}, 原因={type(e).__name__}")
         return None
@@ -35,7 +35,7 @@ def alias_cache_put(key: Tuple[str, int, str], titles: List[str]) -> None:
         if len(_ALIAS_CACHE) >= _ALIAS_CACHE_MAX:
             for k in list(_ALIAS_CACHE.keys())[:64]:
                 _ALIAS_CACHE.pop(k, None)
-        _ALIAS_CACHE[key] = (titles[:64], float(time.time()))
+        _ALIAS_CACHE[key] = (list(titles[:64]), float(time.time()))
     except (ValueError, TypeError, KeyError) as e:
         biz.warn_once(
             f"⚠️ 非关键异常已忽略：别名缓存写入失败（已忽略） - 缓存键={key!r}, 标题数={len(titles) if titles else 0}, 原因={type(e).__name__}。"

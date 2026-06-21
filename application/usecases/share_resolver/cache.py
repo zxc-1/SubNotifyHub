@@ -15,6 +15,7 @@ import hashlib
 from typing import Any, Dict, List, Optional, Tuple
 
 from core.logging import get_biz_logger
+from core.suppress import safe_int
 
 from .repo import upsert_mapping
 from .signatures import compute_share_file_sig_v1
@@ -25,6 +26,13 @@ biz = get_biz_logger(__name__)
 def _normalized_strength(mapping: Dict[str, Any]) -> str:
     strength = str(mapping.get("strength") or "strong").strip().lower() or "strong"
     return strength if strength in {"strong", "medium"} else "strong"
+
+
+def _cached_tmdb_id(mapping: Optional[Dict[str, Any]]) -> int | None:
+    if not mapping:
+        return None
+    tid = safe_int(mapping.get("tmdb_id"))
+    return tid if tid and tid > 0 else None
 
 
 def _build_cache_hit(
@@ -39,9 +47,12 @@ def _build_cache_hit(
     file_sig: str = "",
     decision_trace: Optional[List[str]] = None,
 ) -> Dict[str, Any]:
+    tmdb_id = _cached_tmdb_id(cached)
+    if tmdb_id is None:
+        raise ValueError("cached mapping missing valid tmdb_id")
     return {
         "ok": True,
-        "tmdb_id": int(cached["tmdb_id"]),
+        "tmdb_id": tmdb_id,
         "share_code": share_code,
         "receive_code": receive_code,
         "from": from_source,
@@ -151,7 +162,7 @@ def resolve_from_caches_initial(
         return None
     if str(cached_strong.get("file_sig") or "").strip():
         return None
-    if not cached_strong.get("tmdb_id"):
+    if _cached_tmdb_id(cached_strong) is None:
         return None
     if isinstance(decision_trace, list):
         decision_trace.append("cache_fast")
@@ -189,6 +200,8 @@ async def resolve_from_caches_with_sig(
     """
     if not cached_strong or not str(cached_strong.get("file_sig") or "").strip():
         return None, cached_strong, cached_weak, False
+    if _cached_tmdb_id(cached_strong) is None:
+        return None, None, cached_weak, False
 
     exp_sig = str(cached_strong.get("file_sig") or "").strip()
     if not file_sig:

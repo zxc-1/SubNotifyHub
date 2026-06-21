@@ -6,12 +6,138 @@ import re
 from typing import Any, Dict, List, Optional, Tuple
 
 from core.logging import get_biz_logger_adapter
+from core.suppress import safe_float
 
 from .flow_types import build_tmdb_candidate_payload
 from .stage_strategy import check_stage_a_stability as _stage_a_stable
 
 biz = get_biz_logger_adapter(__name__)
 logger = get_biz_logger_adapter(__name__)
+
+
+def _locked_tmdb_id(guess: Dict[str, Any]) -> int:
+    try:
+        return int(guess.get("locked_tmdb_id") or 0)
+    except Exception:
+        logger.warn_once(
+            "⚠️ TMDB 锁定 ID 解析失败：已降级为未锁定处理。建议：请检查 guess 返回中的 locked_tmdb_id 字段类型。",
+            key="suppressed:tmdb_lookup:locked_tid_parse",
+            exc_info=True,
+        )
+        return 0
+
+
+def _lock_reason(guess: Dict[str, Any]) -> str:
+    return str(guess.get("lock_reason") or "external_id_find")
+
+
+def _locked_candidate(candidate: Dict[str, Any], lock_reason: str) -> Optional[Dict[str, Any]]:
+    try:
+        candidate_tid = int(candidate.get("tmdb_id") or 0)
+    except (TypeError, ValueError):
+        logger.warn_once(
+            "⚠️ TMDB 锁定候选 ID 解析失败：已跳过单条候选。建议：请检查 candidates[].tmdb_id 字段类型。",
+            key="suppressed:tmdb_lookup:locked_candidate_tid_parse",
+            exc_info=True,
+        )
+        return None
+    if candidate_tid <= 0:
+        return None
+    locked = dict(candidate)
+    locked.setdefault("_locked", True)
+    locked.setdefault("_lock_reason", lock_reason)
+    return locked
+
+
+def _locked_candidates(guess: Dict[str, Any], lock_reason: str) -> List[Dict[str, Any]]:
+    candidates: List[Dict[str, Any]] = []
+    try:
+        for candidate in guess.get("candidates") or []:
+            if not isinstance(candidate, dict):
+                continue
+            locked = _locked_candidate(candidate, lock_reason)
+            if locked is not None:
+                candidates.append(locked)
+    except Exception:
+        logger.warn_once(
+            "⚠️ TMDB 锁定候选构建失败：已降级继续（不影响主流程）。建议：请检查 candidates 列表元素结构是否包含 tmdb_id。",
+            key="suppressed:tmdb_lookup:locked_candidates_build",
+            exc_info=True,
+        )
+        return []
+    return candidates
+
+
+def _picked_tmdb_id(picked: Dict[str, Any]) -> Optional[int]:
+    try:
+        return int(picked.get("tmdb_id") or 0)
+    except (TypeError, ValueError):
+        logger.warn_once(
+            "⚠️ TMDB 锁定 picked ID 解析失败：已改用候选列表兜底。建议：请检查 picked.tmdb_id 字段类型。",
+            key="suppressed:tmdb_lookup:locked_picked_tid_parse",
+            exc_info=True,
+        )
+        return None
+
+
+def _picked_locked_candidate(guess: Dict[str, Any], candidates: List[Dict[str, Any]], lock_reason: str) -> Optional[Dict[str, Any]]:
+    picked = guess.get("picked") if isinstance(guess.get("picked"), dict) else None
+    if picked:
+        picked_tid = _picked_tmdb_id(picked)
+        if picked_tid and picked_tid > 0:
+            locked_picked = dict(picked)
+            locked_picked.setdefault("_locked", True)
+            locked_picked.setdefault("_lock_reason", lock_reason)
+            if not any(int(item.get("tmdb_id") or 0) == picked_tid for item in candidates):
+                candidates.insert(0, locked_picked)
+            return locked_picked
+    return dict(candidates[0]) if candidates else None
+
+
+def _locked_pack_used_fields(
+    guess: Dict[str, Any],
+    picked: Optional[Dict[str, Any]],
+    *,
+    force_mt: Optional[str],
+    season_hint_eff: Optional[int],
+) -> tuple[str, Any, str, Any]:
+    used_title = str((picked or {}).get("title") or guess.get("title") or "").strip()
+    used_year = (picked or {}).get("year") if isinstance(picked, dict) else guess.get("year")
+    used_mt = str((picked or {}).get("media_type") or guess.get("media_type") or (force_mt or "")).strip().lower()
+    used_season = guess.get("season") if guess.get("season") is not None else season_hint_eff
+    return used_title, used_year, used_mt, used_season
+
+
+def _locked_pack_payload(
+    *,
+    hint: str,
+    guess: Dict[str, Any],
+    lock_stage: str,
+    hint_src: Dict[str, str],
+    has_main_hint: bool,
+    locked_tid: int,
+    lock_reason: str,
+    candidates: List[Dict[str, Any]],
+    used_fields: tuple[str, Any, str, Any],
+) -> Dict[str, Any]:
+    used_title, used_year, used_mt, used_season = used_fields
+    return build_tmdb_candidate_payload(
+        cands_all=list(candidates),
+        cands_show=list(candidates),
+        used_title=used_title,
+        used_year=used_year,
+        used_mt=used_mt,
+        used_season=used_season,
+        selected_hints=[str(hint or "").strip()] if hint else [],
+        hint_src=dict(hint_src or {}),
+        has_main_hint=bool(has_main_hint),
+        locked=True,
+        locked_tmdb_id=locked_tid,
+        lock_reason=lock_reason,
+        lock_external_id=str(guess.get("lock_external_id") or ""),
+        lock_provider=str(guess.get("lock_provider") or ""),
+        lock_stage=str(lock_stage),
+    )
 
 
 def build_locked_pack(
@@ -25,62 +151,21 @@ def build_locked_pack(
     season_hint_eff: Optional[int],
 ) -> Dict[str, Any]:
     """Build result pack for authoritative /find lock hits."""
-    try:
-        locked_tid = int(guess.get("locked_tmdb_id") or 0)
-    except Exception:
-        logger.warn_once(
-            "⚠️ TMDB 锁定 ID 解析失败：已降级为未锁定处理。建议：请检查 guess 返回中的 locked_tmdb_id 字段类型。",
-            key="suppressed:tmdb_lookup:locked_tid_parse",
-            exc_info=True,
-        )
-        locked_tid = 0
-
-    candidates: List[Dict[str, Any]] = []
-    try:
-        for candidate in guess.get("candidates") or []:
-            if isinstance(candidate, dict) and int(candidate.get("tmdb_id") or 0) > 0:
-                cand = dict(candidate)
-                cand.setdefault("_locked", True)
-                cand.setdefault("_lock_reason", str(guess.get("lock_reason") or "external_id_find"))
-                candidates.append(cand)
-    except Exception:
-        logger.warn_once(
-            "⚠️ TMDB 锁定候选构建失败：已降级继续（不影响主流程）。建议：请检查 candidates 列表元素结构是否包含 tmdb_id。",
-            key="suppressed:tmdb_lookup:locked_candidates_build",
-            exc_info=True,
-        )
-        candidates = []
-
-    picked = guess.get("picked") if isinstance(guess.get("picked"), dict) else None
-    if picked and int(picked.get("tmdb_id") or 0) > 0:
-        picked = dict(picked)
-        picked.setdefault("_locked", True)
-        picked.setdefault("_lock_reason", str(guess.get("lock_reason") or "external_id_find"))
-        if not any(int(item.get("tmdb_id") or 0) == int(picked.get("tmdb_id") or 0) for item in candidates):
-            candidates = [picked] + candidates
-    elif candidates:
-        picked = dict(candidates[0])
-
-    used_title = str((picked or {}).get("title") or guess.get("title") or "").strip()
-    used_year = (picked or {}).get("year") if isinstance(picked, dict) else guess.get("year")
-    used_mt = str((picked or {}).get("media_type") or guess.get("media_type") or (force_mt or "")).strip().lower()
-    used_season = guess.get("season") if guess.get("season") is not None else season_hint_eff
-    return build_tmdb_candidate_payload(
-        cands_all=list(candidates),
-        cands_show=list(candidates),
-        used_title=used_title,
-        used_year=used_year,
-        used_mt=used_mt,
-        used_season=used_season,
-        selected_hints=[str(hint or "").strip()] if hint else [],
-        hint_src=dict(hint_src or {}),
-        has_main_hint=bool(has_main_hint),
-        locked=True,
-        locked_tmdb_id=locked_tid,
-        lock_reason=str(guess.get("lock_reason") or "external_id_find"),
-        lock_external_id=str(guess.get("lock_external_id") or ""),
-        lock_provider=str(guess.get("lock_provider") or ""),
-        lock_stage=str(lock_stage),
+    locked_tid = _locked_tmdb_id(guess)
+    lock_reason = _lock_reason(guess)
+    candidates = _locked_candidates(guess, lock_reason)
+    picked = _picked_locked_candidate(guess, candidates, lock_reason)
+    used_fields = _locked_pack_used_fields(guess, picked, force_mt=force_mt, season_hint_eff=season_hint_eff)
+    return _locked_pack_payload(
+        hint=hint,
+        guess=guess,
+        lock_stage=lock_stage,
+        hint_src=hint_src,
+        has_main_hint=has_main_hint,
+        locked_tid=locked_tid,
+        lock_reason=lock_reason,
+        candidates=candidates,
+        used_fields=used_fields,
     )
 
 
@@ -166,6 +251,10 @@ def _collision_guard_matches(
         return True
 
 
+def _candidate_numeric_score(candidate: Dict[str, Any], key: str) -> float:
+    return safe_float(candidate.get(key), default=0.0) or 0.0
+
+
 def _stage_a_stable_local(
     guess: Dict[str, Any],
     *,
@@ -180,12 +269,18 @@ def _stage_a_stable_local(
         candidates = [item for item in candidates if isinstance(item, dict)]
         if not candidates:
             return False
-        candidates.sort(key=lambda item: float(item.get("score") or 0.0), reverse=True)
-        stability = _stage_a_stable(candidates)
+        candidates.sort(key=lambda item: _candidate_numeric_score(item, "score"), reverse=True)
+        stability_candidates = []
+        for item in candidates:
+            stable_item = dict(item)
+            stable_item["score"] = _candidate_numeric_score(item, "score")
+            stable_item["coverage"] = _candidate_numeric_score(item, "coverage")
+            stability_candidates.append(stable_item)
+        stability = _stage_a_stable(stability_candidates)
         if not stability.get("is_stable", False):
             return False
 
-        best = candidates[0]
+        best = stability_candidates[0]
         top_score = float(stability.get("top_score", 0.0))
         coverage = float(stability.get("top_coverage", 0.0))
         gap = float(stability.get("gap", 0.0))

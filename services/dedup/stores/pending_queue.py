@@ -310,6 +310,9 @@ class PendingQueue:
 
         Validates: Requirement 20.4
         """
+        if action not in {"keep_new", "keep_old", "merge"}:
+            raise ValueError(f"invalid pending approve action: {action}")
+
         conn = await self._get_connection()
         try:
             # 检查条目是否存在且为 pending 状态

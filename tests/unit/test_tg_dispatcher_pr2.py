@@ -46,6 +46,27 @@ def test_process_update_inner_delegates_message_path(monkeypatch) -> None:
     assert seen == [("message", update)]
 
 
+def test_build_update_context_ignores_malformed_chat_and_user_ids() -> None:
+    from tg_bot.app import dispatcher as dispatcher_mod
+
+    ctx = dispatcher_mod._build_update_context(
+        update={
+            "update_id": 3,
+            "message": {
+                "message_id": 10,
+                "chat": {"id": "oops", "type": "private"},
+                "from": {"id": object()},
+                "text": "/help",
+            },
+        },
+        update_id="3",
+    )
+
+    assert ctx.chat_id is None
+    assert ctx.user_id is None
+    assert ctx.chat_type == "private"
+
+
 def test_normalize_message_or_edited_message_only_accepts_command_edits() -> None:
     from tg_bot.app.dispatch_message import normalize_message_or_edited_message
 
@@ -192,6 +213,78 @@ def test_process_callback_update_answers_unauthorized_callback(monkeypatch) -> N
     assert answered == [("cb-unauth", "未授权或入站已关闭")]
 
 
+def test_process_callback_update_answers_malformed_callback_ids(monkeypatch) -> None:
+    import ports.tg_bot_api as tg_api_mod
+    import tg_bot.app.dispatch_callback as callback_mod
+    from tg_bot.common.context import UpdateContext
+
+    answered: list[tuple[str, str]] = []
+    seen_auth: list[dict[str, object]] = []
+
+    async def _fake_answer(callback_query_id: str, text: str) -> None:
+        answered.append((callback_query_id, text))
+
+    def _fake_authorize(**kwargs):  # type: ignore[no-untyped-def]
+        seen_auth.append(dict(kwargs))
+        return False, set()
+
+    monkeypatch.setattr(tg_api_mod, "tg_answer_callback", _fake_answer)
+    monkeypatch.setattr(callback_mod, "authorize_callback_user", _fake_authorize)
+
+    update = {
+        "update_id": 12,
+        "callback_query": {
+            "id": "cb-bad-ids",
+            "data": "job:1",
+            "message": {"message_id": 2, "chat": {"id": "oops", "type": "private"}},
+            "from": {"id": object()},
+        },
+    }
+    asyncio.run(
+        callback_mod.process_callback_update(
+            update=update,
+            ctx=UpdateContext(update_id="12", settings=SimpleNamespace()),
+            get_cb_routes=lambda: [],
+        )
+    )
+
+    assert answered == [("cb-bad-ids", "未授权或入站已关闭")]
+    assert seen_auth == [{"user_id": 0, "chat_type": "private", "chat_id": 0}]
+
+
+def test_process_callback_update_answers_unknown_callback_for_authorized_user(monkeypatch) -> None:
+    import ports.tg_bot_api as tg_api_mod
+    import tg_bot.app.dispatch_callback as callback_mod
+    from tg_bot.common.context import UpdateContext
+
+    answered: list[tuple[str, str]] = []
+
+    async def _fake_answer(callback_query_id: str, text: str) -> None:
+        answered.append((callback_query_id, text))
+
+    monkeypatch.setattr(tg_api_mod, "tg_answer_callback", _fake_answer)
+    monkeypatch.setattr(callback_mod, "authorize_callback_user", lambda **_kwargs: (True, {123}))
+
+    update = {
+        "update_id": 20,
+        "callback_query": {
+            "id": "qid-unknown",
+            "data": "unknown:xxx",
+            "from": {"id": 123},
+            "message": {"chat": {"id": 456, "type": "private"}},
+        },
+    }
+    asyncio.run(
+        callback_mod.process_callback_update(
+            update=update,
+            ctx=UpdateContext(update_id="20", settings=SimpleNamespace()),
+            get_cb_routes=lambda: [],
+        )
+    )
+
+    assert answered == [("qid-unknown", "未知操作")]
+
+
 def test_process_message_update_replies_with_unauthorized_tip(monkeypatch) -> None:
     import tg_bot.app.dispatch_message as message_mod
     from tg_bot.common.context import UpdateContext
@@ -219,3 +312,36 @@ def test_process_message_update_replies_with_unauthorized_tip(monkeypatch) -> No
     assert sent
     assert sent[0][0] == 789
     assert "🚫 未授权" in sent[0][1]
+
+
+def test_process_message_update_ignores_malformed_chat_and_user_ids(monkeypatch) -> None:
+    import tg_bot.app.dispatch_message as message_mod
+    from tg_bot.common.context import UpdateContext
+
+    calls: list[str] = []
+
+    async def _fake_authorize(**_kwargs) -> bool:
+        calls.append("auth")
+        return True
+
+    async def _fake_dispatch(**_kwargs) -> None:
+        calls.append("dispatch")
+
+    monkeypatch.setattr(message_mod, "authorize_message_user", _fake_authorize)
+    monkeypatch.setattr(message_mod, "dispatch_message_payload", _fake_dispatch)
+
+    asyncio.run(
+        message_mod.process_message_update(
+            update={
+                "message": {
+                    "message_id": 3,
+                    "chat": {"id": "oops", "type": "private"},
+                    "from": {"id": object()},
+                    "text": "/help",
+                }
+            },
+            ctx=UpdateContext(update_id="13", settings=SimpleNamespace()),
+        )
+    )
+
+    assert calls == []

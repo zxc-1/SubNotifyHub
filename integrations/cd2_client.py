@@ -70,6 +70,12 @@ def _resp_is_success(resp: Any) -> bool:
         return succ
     if isinstance(succ, (int, float)):
         return int(succ) == 1
+    if isinstance(succ, str):
+        normalized = succ.strip().lower()
+        if normalized in {"1", "true", "yes", "y", "on", "ok", "success", "succeeded"}:
+            return True
+        if normalized in {"0", "false", "no", "n", "off", "fail", "failed", "error"}:
+            return False
 
     code = _extract_attr(resp, ("code", "status", "statusCode", "status_code"))
     if isinstance(code, (int, float)):
@@ -355,9 +361,14 @@ class Cd2Client:
         is_dir_bool: bool
         if isinstance(is_dir, bool):
             is_dir_bool = is_dir
-        elif isinstance(file_type, (int, float)):
+        elif isinstance(is_dir, str):
+            is_dir_bool = is_dir.strip().lower() in {"1", "true", "yes", "y", "on"}
+        elif isinstance(file_type, (int, float, str)):
             # many protos use 1=folder
-            is_dir_bool = int(file_type) == 1
+            try:
+                is_dir_bool = int(str(file_type).strip()) == 1
+            except (TypeError, ValueError):
+                is_dir_bool = False
         else:
             is_dir_bool = True if full_path == "/" else False
 

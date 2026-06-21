@@ -287,6 +287,16 @@ def build_update_context(*, update: Dict[str, Any], update_id: str) -> UpdateCon
     return _build_update_context(update=update, update_id=update_id)
 
 
+def _safe_int_or_none(value: Any) -> int | None:
+    if value in (None, ""):
+        return None
+    try:
+        result = int(value)
+    except (TypeError, ValueError):
+        return None
+    return result or None
+
+
 async def route_update(*, update: Dict[str, Any], _log_pfx: str, update_id: str, trace_id: str) -> None:
     await _process_update_inner(update=update, _log_pfx=_log_pfx, update_id=update_id, trace_id=trace_id)
 
@@ -301,8 +311,8 @@ def _build_update_context(*, update: Dict[str, Any], update_id: str) -> UpdateCo
         message = cb.get("message") or {}
         chat = message.get("chat") or {}
         user = cb.get("from") or {}
-        chat_id = int(chat.get("id") or 0) or None
-        user_id = int(user.get("id") or 0) or None
+        chat_id = _safe_int_or_none(chat.get("id"))
+        user_id = _safe_int_or_none(user.get("id"))
         raw_chat_type = str(chat.get("type") or "").lower()
         chat_type = raw_chat_type or None
     else:
@@ -313,8 +323,8 @@ def _build_update_context(*, update: Dict[str, Any], update_id: str) -> UpdateCo
         if isinstance(msg, dict):
             chat = msg.get("chat") or {}
             user = msg.get("from") or {}
-            chat_id = int(chat.get("id") or 0) or None
-            user_id = int(user.get("id") or 0) or None
+            chat_id = _safe_int_or_none(chat.get("id"))
+            user_id = _safe_int_or_none(user.get("id"))
             raw_chat_type = str(chat.get("type") or "").lower()
             chat_type = raw_chat_type or None
 

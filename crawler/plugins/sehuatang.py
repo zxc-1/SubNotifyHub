@@ -42,6 +42,13 @@ def _parse_date(s: str) -> str:
     return parse_date_only(s, now=datetime.now())
 
 
+def _int_or_default(value: Any, default: int) -> int:
+    try:
+        return int(value or default)
+    except (TypeError, ValueError):
+        return int(default)
+
+
 def _size_mb_from_text(text: str) -> Optional[int]:
     if not text:
         return None
@@ -132,7 +139,7 @@ class SehuatangPlugin:
                 }
             self.section_map = mp
 
-        self.page_limit = int(ctx.get("sehuatang_page_limit") or env_str("CRAWLER_SEHUATANG_PAGE_LIMIT", "9"))
+        self.page_limit = _int_or_default(ctx.get("sehuatang_page_limit") or env_str("CRAWLER_SEHUATANG_PAGE_LIMIT", "9"), 9)
         self.discover_mode_default = str(ctx.get("sehuatang_discover_mode") or env_str("CRAWLER_SEHUATANG_DISCOVER_MODE", "stop_tid")).strip() or "stop_tid"
 
         default_cover_dir = resolve_file_with_data_fallback("data/crawler/covers", fallback_name="crawler/covers", managed_prefix="/data")[0]

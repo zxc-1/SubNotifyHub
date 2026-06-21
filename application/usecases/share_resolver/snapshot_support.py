@@ -319,6 +319,37 @@ async def _cleanup_task(task: Optional[asyncio.Task[dict[str, Any]]], name: str,
         trace.append(f"evidence:cleanup_{name}")
 
 
+def _fast_scan_has_best_file(result: Optional[dict[str, Any]]) -> bool:
+    return bool(isinstance(result, dict) and result.get("ok") and result.get("best_file"))
+
+
+def _fast_scan_unknown_result(
+    fast_ok: bool,
+    fast_result: Optional[dict[str, Any]],
+) -> tuple[dict[str, Any], str, bool, Optional[dict[str, Any]]]:
+    return {}, "unknown", fast_ok, fast_result
+
+
+async def _cancel_deep1_after_fast_strong(deep1_task: asyncio.Task[dict[str, Any]], trace: Optional[list[str]]) -> None:
+    deep1_task.cancel()
+    try:
+        await deep1_task
+    except asyncio.CancelledError:
+        if trace is not None:
+            trace.append("evidence:deep1_cancelled")
+
+
+def _log_fast_scan_exception(sc: str, trace: Optional[list[str]]) -> None:
+    if trace is not None:
+        trace.append("evidence:fast_scan_error:Exception")
+    logger.warn_once(
+        "⚠️ 证据快照：fast_scan 执行异常：已降级继续（可能降低匹配准确性）。建议：请查看 traceback 并检查 share 访问/扫描逻辑与外部依赖状态。",
+        key="suppressed:share_snapshot:fast_scan",
+        share_code=str(sc or ""),
+        exc_info=True,
+    )
+
+
 async def _await_fast_scan(
     *,
     sc: str,
@@ -330,17 +361,12 @@ async def _await_fast_scan(
     fast_ok = False
     try:
         fast_result = await fast_task
-        fast_ok = bool(isinstance(fast_result, dict) and fast_result.get("ok") and fast_result.get("best_file"))
+        fast_ok = _fast_scan_has_best_file(fast_result)
         if not (fast_ok and _is_strong_evidence(fast_result)):
-            return {}, "unknown", fast_ok, fast_result
+            return _fast_scan_unknown_result(fast_ok, fast_result)
         if trace is not None:
             trace.append("evidence:fast_scan_strong")
-        deep1_task.cancel()
-        try:
-            await deep1_task
-        except asyncio.CancelledError:
-            if trace is not None:
-                trace.append("evidence:deep1_cancelled")
+        await _cancel_deep1_after_fast_strong(deep1_task, trace)
         return fast_result, "fast_strong", fast_ok, fast_result
     except asyncio.TimeoutError:
         if trace is not None:
@@ -348,16 +374,10 @@ async def _await_fast_scan(
     except asyncio.CancelledError:
         if trace is not None:
             trace.append("evidence:fast_scan_cancelled")
+        raise
     except Exception:
-        if trace is not None:
-            trace.append("evidence:fast_scan_error:Exception")
-        logger.warn_once(
-            "⚠️ 证据快照：fast_scan 执行异常：已降级继续（可能降低匹配准确性）。建议：请查看 traceback 并检查 share 访问/扫描逻辑与外部依赖状态。",
-            key="suppressed:share_snapshot:fast_scan",
-            share_code=str(sc or ""),
-            exc_info=True,
-        )
-    return {}, "unknown", fast_ok, fast_result
+        _log_fast_scan_exception(sc, trace)
+    return _fast_scan_unknown_result(fast_ok, fast_result)
 
 
 def _fallback_fast_weak(
@@ -412,9 +432,12 @@ async def _await_deep1_scan(
                 trace.append("evidence:deep1_success")
             return deep1_result, "deep1"
         return _deep1_fallback(trace, "evidence:fallback_to_fast_weak", fast_ok, fast_result)
-    except (asyncio.CancelledError, asyncio.TimeoutError) as exc:
-        trace_tag = "evidence:deep1_timeout" if isinstance(exc, asyncio.TimeoutError) else None
-        return _deep1_fallback(trace, trace_tag, fast_ok, fast_result)
+    except asyncio.TimeoutError:
+        return _deep1_fallback(trace, "evidence:deep1_timeout", fast_ok, fast_result)
+    except asyncio.CancelledError:
+        if trace is not None:
+            trace.append("evidence:deep1_cancelled")
+        raise
     except Exception:
         _log_deep1_exception(sc, trace)
         return _deep1_fallback(trace, None, fast_ok, fast_result)

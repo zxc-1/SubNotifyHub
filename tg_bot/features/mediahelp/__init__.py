@@ -24,7 +24,9 @@ async def process_menu_callback(cb) -> None:
     return await _callbacks_module().process_menu_callback(cb)
 
 
-async def handle_cmd_sub(chat_id: int) -> None:
+async def handle_cmd_sub(chat_id: int, user_id: int = 0) -> None:
+    if user_id:
+        return await _handlers_module().handle_cmd_sub(chat_id, user_id)
     return await _handlers_module().handle_cmd_sub(chat_id)
 
 
@@ -50,7 +52,7 @@ def register_callbacks(reg) -> None:
 
 def register_commands(reg, *, chat_id: int, user_id: int, chat_type: str, args, arg_text: str) -> None:
     async def _cmd_sub() -> None:
-        await handle_cmd_sub(chat_id)
+        await handle_cmd_sub(chat_id, user_id)
 
     async def _cmd_run() -> None:
         await handle_cmd_run(chat_id, [arg_text] if arg_text else [])

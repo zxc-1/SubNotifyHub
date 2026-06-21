@@ -16,6 +16,34 @@ from settings.runtime import get_settings
 biz = get_biz_logger(__name__)
 
 
+def _json_safe_value(value: Any, *, depth: int = 0) -> Any:
+    """Return a JSON-serializable representation for nested deadletter payloads."""
+    if depth > 8:
+        return repr(value)[:500]
+    if value is None or isinstance(value, (int, float, bool)):
+        return value
+    if isinstance(value, str):
+        return value[:2000] + "…(truncated)" if len(value) > 2000 else value
+    if isinstance(value, dict):
+        out: Dict[str, Any] = {}
+        for k, v in value.items():
+            try:
+                out[str(k)] = _json_safe_value(v, depth=depth + 1)
+            except Exception:
+                biz.detail(
+                    "ℹ️ 序列化 payload 字段失败：无法将 payload 中的某个字段转换为 JSON 格式。"
+                    "可能原因：字段值包含不可序列化的对象。"
+                    "影响：将使用 repr() 作为备选，可能丢失部分信息",
+                    key=str(k),
+                    exc_info=True,
+                )
+                out[str(k)] = repr(v)[:500]
+        return out
+    if isinstance(value, (list, tuple, set)):
+        return [_json_safe_value(v, depth=depth + 1) for v in value]
+    return repr(value)[:500]
+
+
 def prune_deadletter_files() -> None:
     """Best-effort deadletter retention cleanup.
 
@@ -82,32 +110,14 @@ def prune_deadletter_files() -> None:
 def safe_payload_for_deadletter(payload: Any) -> Any:
     """Best-effort JSON-safe payload for dead-letter files."""
     try:
-        if payload is None:
-            return None
-        if isinstance(payload, (str, int, float, bool)):
-            return payload
         if isinstance(payload, dict):
-            out: Dict[str, Any] = {}
-            for k, v in payload.items():
-                try:
-                    if isinstance(v, str) and len(v) > 2000:
-                        out[str(k)] = v[:2000] + "…(truncated)"
-                    else:
-                        out[str(k)] = v
-                except Exception:
-                    biz.detail(
-                        "ℹ️ 序列化 payload 字段失败：无法将 payload 中的某个字段转换为 JSON 格式。"
-                        "可能原因：字段值包含不可序列化的对象。"
-                        "影响：将使用 repr() 作为备选，可能丢失部分信息",
-                        key=str(k),
-                        exc_info=True,
-                    )
-                    out[str(k)] = repr(v)[:500]
-            return out
+            return _json_safe_value(payload)
+        if payload is None or isinstance(payload, (str, int, float, bool)):
+            return _json_safe_value(payload)
         # pydantic models
         if hasattr(payload, "model_dump"):
             try:
-                return payload.model_dump()
+                return _json_safe_value(payload.model_dump())
             except Exception:
                 biz.detail(
                     "ℹ️ model_dump 失败：无法使用 Pydantic model_dump() 序列化 payload。"
@@ -118,7 +128,7 @@ def safe_payload_for_deadletter(payload: Any) -> Any:
                 pass
         if hasattr(payload, "dict"):
             try:
-                return payload.dict()  # type: ignore[attr-defined]
+                return _json_safe_value(payload.dict())  # type: ignore[attr-defined]
             except Exception:
                 biz.detail(
                     "ℹ️ dict() 失败：无法使用 dict() 方法序列化 payload。可能原因：对象的 dict() 方法抛出异常。影响：将使用 repr() 作为最终备选",

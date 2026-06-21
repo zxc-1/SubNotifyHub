@@ -130,6 +130,10 @@ def _load_hotlist_ui_pages_with_fake_modules(monkeypatch):
     parser_module = ModuleType("douban_hotlist.parser")
     parser_module.parse_hotlist_page = lambda list_url, _html: SimpleNamespace(items=[], list_title="榜单", list_url=list_url)
 
+    rules_module = ModuleType("douban_hotlist.rules")
+    rules_module.read_auto_rules = lambda filters: dict(filters or {})
+    rules_module.format_auto_rules = lambda rules: str(rules or {})
+
     store_module = ModuleType("douban_hotlist.store")
     store_module.count_ignores = lambda **kwargs: 0
     store_module.get_snapshot = lambda list_key: {"list_title": f"榜单-{list_key}"}
@@ -197,6 +201,15 @@ def _load_hotlist_ui_pages_with_fake_modules(monkeypatch):
     ui_keyboard_module = ModuleType("tg_bot.features.hotlist.ui_keyboard")
     ui_keyboard_module._build_keyboard = lambda **kwargs: []
 
+    rules_page_module = ModuleType("tg_bot.features.hotlist.rules_page")
+    rules_page_module.HotlistRulesPageState = SimpleNamespace
+
+    def _render_rules_panel_page(state, *, token, page):  # type: ignore[no-untyped-def]
+        del token, page
+        return f"block={state.block_unrated};strict={state.strict}", []
+
+    rules_page_module.render_rules_panel_page = _render_rules_panel_page
+
     module = ModuleType("tg_bot.features.hotlist.ui_pages")
     module.__file__ = str(UI_PAGES_PATH)
     module.__package__ = "tg_bot.features.hotlist"
@@ -216,6 +229,7 @@ def _load_hotlist_ui_pages_with_fake_modules(monkeypatch):
         "douban_hotlist.client": client_module,
         "douban_hotlist.notify": notify_module,
         "douban_hotlist.parser": parser_module,
+        "douban_hotlist.rules": rules_module,
         "douban_hotlist.store": store_module,
         "douban_hotlist.builtins": builtins_module,
         "douban_hotlist.utils": utils_module,
@@ -225,6 +239,7 @@ def _load_hotlist_ui_pages_with_fake_modules(monkeypatch):
         "tg_bot.storage.tables.callback_tokens": callback_tokens_module,
         "tg_bot.features.hotlist.ui_format": ui_format_module,
         "tg_bot.features.hotlist.ui_keyboard": ui_keyboard_module,
+        "tg_bot.features.hotlist.rules_page": rules_page_module,
         "tg_bot.features.hotlist.ui_pages": module,
     }.items():
         monkeypatch.setitem(sys_modules, name, value)
@@ -329,6 +344,58 @@ def test_hotlist_ui_pages_callbacks_follow_live_prefix_module(monkeypatch) -> No
     assert builtins_kb[-2][0]["callback_data"].startswith("hotlist_new:builtins:")
     assert builtins_kb[-1][0]["callback_data"].startswith("hotlist_new:menugoto:")
     assert builtins_kb[-1][1]["callback_data"].startswith("hotlist_new:root:")
+
+
+def test_hotlist_config_page_parses_string_false_auto_create(monkeypatch) -> None:
+    module, _prefixes_module, _store_module, _builtins_module, edit_calls = _load_hotlist_ui_pages_with_fake_modules(monkeypatch)
+    module.get_settings = lambda: SimpleNamespace(
+        TG_CHAT_ID=0,
+        HOTLIST_POLL_INTERVAL_SEC=1800,
+        HOTLIST_AUTO_CREATE_SUBS="false",
+    )
+
+    asyncio.run(module.show_hotlist_config_page(chat_id=1, user_id=2, chat_type="private", message_id=13))
+
+    assert "自动建订阅任务：关闭" in str(edit_calls[-1]["text"])
+
+
+def test_hotlist_config_page_defaults_corrupt_poll_interval(monkeypatch) -> None:
+    module, _prefixes_module, _store_module, _builtins_module, edit_calls = _load_hotlist_ui_pages_with_fake_modules(monkeypatch)
+    module.get_settings = lambda: SimpleNamespace(
+        TG_CHAT_ID=0,
+        HOTLIST_POLL_INTERVAL_SEC="oops",
+        HOTLIST_AUTO_CREATE_SUBS=True,
+    )
+
+    asyncio.run(module.show_hotlist_config_page(chat_id=1, user_id=2, chat_type="private", message_id=13))
+
+    assert "轮询间隔：3600 秒" in str(edit_calls[-1]["text"])
+
+
+def test_hotlist_rules_panel_parses_string_false_rule_flags(monkeypatch) -> None:
+    module, _prefixes_module, store_module, _builtins_module, edit_calls = _load_hotlist_ui_pages_with_fake_modules(monkeypatch)
+    get_subscription = lambda **kwargs: {  # noqa: E731, ARG005
+        "filters": {
+            "block_unrated": "false",
+            "strict_meta": "false",
+        }
+    }
+    store_module.get_subscription = get_subscription
+    module.get_subscription = get_subscription
+
+    asyncio.run(
+        module.render_rules_panel_in_message(
+            chat_id=1,
+            user_id=2,
+            chat_type="private",
+            list_key="mine",
+            list_url="https://movie.douban.com/subject_collection/mine/",
+            message_id=13,
+            token="tok",
+        )
+    )
+
+    assert edit_calls[-1]["text"] == "block=False;strict=False"
 
 
 def test_hotlist_ui_sources_do_not_freeze_prefix() -> None:

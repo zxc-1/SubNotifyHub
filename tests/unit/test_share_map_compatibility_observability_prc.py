@@ -246,3 +246,26 @@ def test_rebuild_share_tmdb_map_emits_observation(monkeypatch: pytest.MonkeyPatc
     assert pk_cols == ["share_code", "content_hash"]
     assert row == ("demo", "rebuilt-content-hash", "1357", 303)
     assert any(item["kwargs"].get("事件") == "share_tmdb_map_rebuilt" and item["kwargs"].get("backup_table") == "share_tmdb_map_bak" for item in events)
+
+
+def test_swap_share_tmdb_tables_restores_backup_when_target_rename_fails() -> None:
+    conn = sqlite3.connect(":memory:")
+    conn.execute(
+        """
+        CREATE TABLE share_tmdb_map (
+            share_code TEXT PRIMARY KEY,
+            updated_at INTEGER NOT NULL
+        )
+        """
+    )
+    conn.execute("INSERT INTO share_tmdb_map (share_code, updated_at) VALUES ('demo', 123)")
+    conn.commit()
+
+    with pytest.raises(sqlite3.OperationalError):
+        share_map_migrations._swap_share_tmdb_tables(conn, backup="share_tmdb_map_bak")
+
+    row = conn.execute("SELECT share_code, updated_at FROM share_tmdb_map WHERE share_code='demo'").fetchone()
+    backup = conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='share_tmdb_map_bak'").fetchone()
+
+    assert row == ("demo", 123)
+    assert backup is None

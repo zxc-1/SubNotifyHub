@@ -9,6 +9,32 @@ from __future__ import annotations
 from douban_hotlist.models import HotlistItem
 
 
+def _snapshot_float(value: object) -> float | None:
+    if isinstance(value, bool) or value is None:
+        return None
+    if isinstance(value, (int, float)):
+        return float(value)
+    if isinstance(value, str):
+        try:
+            return float(value.strip())
+        except ValueError:
+            return None
+    return None
+
+
+def _snapshot_int(value: object) -> int | None:
+    if isinstance(value, bool) or value is None:
+        return None
+    if isinstance(value, (int, float)):
+        return int(value)
+    if isinstance(value, str):
+        try:
+            return int(float(value.strip()))
+        except ValueError:
+            return None
+    return None
+
+
 def items_from_snapshot(raw_items: list) -> list[HotlistItem]:
     """Convert raw snapshot items (dicts / models) into ``HotlistItem`` list.
 
@@ -27,11 +53,8 @@ def items_from_snapshot(raw_items: list) -> list[HotlistItem]:
         if not sid:
             continue
 
-        rating = it.get("rating")
-        rating_v = rating if isinstance(rating, (int, float)) else None
-
-        rank = it.get("rank")
-        rank_v = int(rank) if isinstance(rank, (int, float)) else None
+        rating_v = _snapshot_float(it.get("rating"))
+        rank_v = _snapshot_int(it.get("rank"))
 
         items.append(
             HotlistItem(

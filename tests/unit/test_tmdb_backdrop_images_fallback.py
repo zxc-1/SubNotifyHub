@@ -1,4 +1,5 @@
 import os
+from types import SimpleNamespace
 
 import pytest
 
@@ -59,3 +60,42 @@ def test_tmdb_backdrop_fallback_from_images_disabled():
 
     meta = _to_tmdb_meta(raw, "movie")
     assert meta.backdrop_url is None
+
+
+def test_tmdb_backdrop_fallback_from_images_disabled_string_false(monkeypatch):
+    import notifier.metadata.tmdb_client as tmdb_client
+
+    monkeypatch.setattr(
+        tmdb_client,
+        "get_settings",
+        lambda: SimpleNamespace(TMDB_BACKDROP_FROM_IMAGES_ENABLED="false"),
+    )
+    raw = {
+        "id": 123,
+        "title": "Example",
+        "release_date": "2024-01-01",
+        "poster_path": "/p.jpg",
+        "backdrop_path": None,
+        "images": {"backdrops": [{"file_path": "/b.jpg", "vote_count": 10, "vote_average": 5.0, "width": 1920}]},
+    }
+
+    meta = tmdb_client._to_tmdb_meta(raw, "movie")
+
+    assert meta.backdrop_url is None
+
+
+def test_tmdb_meta_ignores_invalid_release_date_year() -> None:
+    from notifier.metadata.tmdb_client import _to_tmdb_meta
+
+    raw = {
+        "id": 456,
+        "title": "Invalid Date",
+        "release_date": "????-bad",
+        "poster_path": None,
+        "backdrop_path": None,
+    }
+
+    meta = _to_tmdb_meta(raw, "movie")
+
+    assert meta.year is None
+    assert meta.release_date is None

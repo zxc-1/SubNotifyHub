@@ -113,3 +113,26 @@ def test_scheduler_migrates_legacy_schedule_keys_to_state(tmp_path: Path) -> Non
         assert migrated["status"]["total_runs"] == 7
 
     _run(_go())
+
+
+def test_scheduler_load_resets_stale_running_state_from_previous_process(tmp_path: Path) -> None:
+    async def _go() -> None:
+        store = ConfigStore(storage_path=str(tmp_path / "cfg.json"))
+        await store.set_json(
+            "schedule_state",
+            {
+                "version": 1,
+                "config": ScheduleConfig(enabled=True, schedule_type="interval", interval_hours=1).to_dict(),
+                "status": ScheduleStatus(enabled=True, running=True, total_runs=1).to_dict(),
+                "updated_at": "2026-05-05T00:00:00",
+            },
+        )
+
+        scheduler = DedupScheduler(config_store=store)
+        status = await scheduler.get_status()
+
+        assert status.running is False
+        assert await scheduler.trigger_now() is not None
+        await scheduler.stop()
+
+    _run(_go())

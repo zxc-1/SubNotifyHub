@@ -16,6 +16,24 @@ from .cache_validation import (
 logger = get_biz_logger_adapter(__name__)
 
 
+def _safe_int_zero(value: Any) -> int:
+    if value in (None, "") or isinstance(value, bool):
+        return 0
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return 0
+
+
+def _safe_float_zero(value: Any) -> float:
+    if value in (None, "") or isinstance(value, bool):
+        return 0.0
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return 0.0
+
+
 def _coerce_cached_tmdb_id(value: Any, *, label: str) -> Optional[int]:
     """Best-effort convert cached TMDB ID to int."""
     try:
@@ -123,8 +141,8 @@ async def _fetch_title_cache_candidate(
         "media_type": str(detail.get("media_type") or (prefer_media_type or prefer_mt)),
         "title": str(detail.get("title") or "").strip(),
         "year": detail.get("year"),
-        "rating": float(detail.get("rating") or 0.0),
-        "vote_count": int(detail.get("vote_count") or 0),
+        "rating": _safe_float_zero(detail.get("rating")),
+        "vote_count": _safe_int_zero(detail.get("vote_count")),
         "detail": detail,
     }
 
@@ -214,7 +232,7 @@ def _should_check_series_cache(
     video_count: int,
 ) -> bool:
     """Whether series cache lookup is applicable."""
-    return bool(q_title and (used_season is not None or tvish or (vc_reliable and int(video_count or 0) >= 6)))
+    return bool(q_title and (used_season is not None or tvish or (vc_reliable and _safe_int_zero(video_count) >= 6)))
 
 
 def _build_series_keys(
@@ -292,8 +310,8 @@ async def _fetch_series_cache_candidate(
         "media_type": str(detail.get("media_type") or "tv"),
         "title": str(detail.get("title") or "").strip(),
         "year": detail.get("year"),
-        "rating": float(detail.get("rating") or 0.0),
-        "vote_count": int(detail.get("vote_count") or 0),
+        "rating": _safe_float_zero(detail.get("rating")),
+        "vote_count": _safe_int_zero(detail.get("vote_count")),
         "detail": detail,
     }
 

@@ -17,6 +17,7 @@ from __future__ import annotations
 
 from fastapi import APIRouter, WebSocket, WebSocketDisconnect
 
+from core.bool_flags import parse_bool_flag
 from core.logging import get_biz_logger_adapter
 from core.websocket.auth import WS_CLOSE_UNAUTHORIZED, get_admin_user_ws
 from core.websocket.channels import is_subscribable_channel
@@ -37,7 +38,7 @@ def _websocket_enabled() -> bool:
     try:
         from settings.runtime import get_settings
 
-        return bool(getattr(get_settings(), "WEBSOCKET_ENABLED", True))
+        return parse_bool_flag(getattr(get_settings(), "WEBSOCKET_ENABLED", True), default=True)
     except Exception:
         logger.warn_once(
             "⚠️ 读取 WEBSOCKET_ENABLED 配置失败，按禁用处理。建议：检查 settings 装配；必要时设置 BIZ_DETAIL=1 查看细节。",

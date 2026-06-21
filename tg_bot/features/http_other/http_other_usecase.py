@@ -34,6 +34,7 @@ from ports.tg_bot_api import (
     tg_send_message_ret,
 )
 from tg_bot.common.session_manager import SESSION_MANAGER
+from tg_bot.common.settings_flags import settings_bool
 
 from ...common.callback_guard import CALLBACK_GUARD
 from ...storage import get_lixian_dir_pick_mode
@@ -125,6 +126,13 @@ def _job_cb_prefix() -> str:
     return str(import_module("tg_bot.callbacks.prefixes").CBPrefix.JOB)
 
 
+def _safe_int(value: Any, default: int = 0) -> int:
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return default
+
+
 # Unified sessions scope
 _H_SCOPE = "h"
 _H_SESSION_TTL_SEC = 10 * 60
@@ -205,7 +213,7 @@ async def send_http_other_summary(
             "urls": urls,
             "ctx": ctx_map,
             "groups": groups,
-            "sel": sel,
+            "sel": sorted(sel),
             "page": 0,
             "tmdb_id": int(tmdb_id) if tmdb_id is not None else None,
             "season": int(season) if season is not None else None,
@@ -383,16 +391,31 @@ async def process_http_other_callback(cb: Dict[str, Any]) -> None:  # noqa: C901
 
                 # No TMDB id: use the normal resolve flow
                 for su in pending_urls:
-                    await handle_share_without_tmdb(
-                        chat_id=chat_id,
-                        user_id=user_id,
-                        share_url=su,
-                        hint_text=hint_text,
-                        season_hint=(int(season) if season is not None and str(season).isdigit() else None),
-                    )
+                    try:
+                        await handle_share_without_tmdb(
+                            chat_id=chat_id,
+                            user_id=user_id,
+                            share_url=su,
+                            hint_text=hint_text,
+                            season_hint=(int(season) if season is not None and str(season).isdigit() else None),
+                        )
+                    except Exception as e:
+                        _warn_http_other(
+                            "⚠️ HTTP 其他分享处理委托失败：已跳过当前分享链接，不影响其他链接处理。建议：检查 share resolver 日志。",
+                            site="tg_bot.features.share.resolve_no_tmdb.handle_share_without_tmdb",
+                            reason="share_resolve_delegate_failed",
+                            exc=e,
+                            chat_id=chat_id,
+                            user_id=user_id,
+                            share_url=su,
+                            share_count=len(share_urls),
+                            exc_info=True,
+                        )
+                        continue
                     done_urls.add(su)
                     meta[_H_SHARE_DONE_URLS_KEY] = list(done_urls)
                 completed = all(str(su) in done_urls for su in share_urls)
+                return
             except Exception as e:
                 if tmdb_id:
                     site = "tg_bot.features.share.resolve.handle_share_link"
@@ -549,7 +572,7 @@ async def process_http_other_callback(cb: Dict[str, Any]) -> None:  # noqa: C901
                 return
 
             # Direct submit to configured directory or override
-            if bool(get_settings().TG_JOB_ENABLED):
+            if settings_bool(getattr(get_settings(), "TG_JOB_ENABLED", False), default=False):
                 try:
                     jid = jobs_tbl.create_job(
                         chat_id=int(chat_id),
@@ -647,7 +670,7 @@ async def _render_preview(chat_id: int, message_id: int, tok: str) -> None:
     groups: List[str] = list(meta.get("groups") or [])
     sel: Set[int] = set(meta.get("sel") or set())
 
-    page = int(meta.get("page") or 0)
+    page = _safe_int(meta.get("page"), 0)
     page_size = 8
     total = len(urls)
     total_pages = max(1, (total + page_size - 1) // page_size)

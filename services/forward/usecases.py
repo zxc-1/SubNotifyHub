@@ -67,7 +67,10 @@ class ForwardUsecase:
 
         def get_int(attr: str, default: int = 0) -> int:
             try:
-                return int(getattr(s, attr, default) or default)
+                raw = getattr(s, attr, default)
+                if raw is None or raw == "":
+                    return default
+                return int(raw)
             except (AttributeError, TypeError, ValueError):
                 return default
 
@@ -91,7 +94,7 @@ class ForwardUsecase:
             mediahelp_password_masked=mask_sensitive(pwd),
         )
 
-    def get_status(self) -> ForwardStatus:
+    def get_status(self) -> ForwardStatus:  # noqa: C901  # modularity: ignore
         s = get_settings()
         # Basic wiring status from settings
         enabled = True

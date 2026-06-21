@@ -39,6 +39,15 @@ def _owner_reason(site: str, reason: str) -> str:
     return f"{owner}:{reason}"
 
 
+def _coerce_message_int(value: Any, *, default: int | None) -> int | None:
+    if value in (None, ""):
+        return default
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
+
+
 def _warn_dispatch_message(
     message: str,
     *,
@@ -604,12 +613,13 @@ async def process_message_update(*, update: dict[str, Any], ctx: UpdateContext) 
         return
 
     chat = msg.get("chat") or {}
-    chat_id = chat.get("id")
-    if chat_id in (None, ""):
+    chat_id = _coerce_message_int(chat.get("id"), default=None)
+    if chat_id is None:
         return
-    chat_id = int(chat_id)
     user = msg.get("from") or {}
-    user_id = int(user.get("id") or 0)
+    user_id = _coerce_message_int(user.get("id") if isinstance(user, dict) else None, default=0)
+    if user_id is None:
+        return
     chat_type = str((chat.get("type") or "")).lower()
 
     text = str(msg.get("text") or msg.get("caption") or "").strip()

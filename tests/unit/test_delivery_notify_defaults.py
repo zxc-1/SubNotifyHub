@@ -48,3 +48,16 @@ def test_global_notify_switch_ignores_legacy_alias_when_new_field_missing() -> N
     cfg = SimpleNamespace(deliver_cd2_notify_enabled=False)
 
     assert _cfg_deliver_notify_enabled(cfg) is True
+
+
+def test_global_notify_switch_parses_false_string() -> None:
+    cfg = SimpleNamespace(deliver_notify_enabled="false")
+
+    assert _cfg_deliver_notify_enabled(cfg) is False
+
+
+def test_task_notify_allowed_parses_false_string_flags() -> None:
+    cfg = SimpleNamespace(deliver_notify_success=True, deliver_notify_failed=True)
+
+    assert _task_notify_allowed({"notify_success": "false"}, "success", cfg=cfg) is False
+    assert _task_notify_allowed({"notify_failed": "false"}, "failed", cfg=cfg) is False

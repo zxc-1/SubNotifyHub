@@ -114,6 +114,22 @@ def test_share115_and_resolver_packages_follow_live_exports(monkeypatch) -> None
     assert integrations_share115_init.build_share_url is new_integration_builder
 
 
+def test_share115_client_treats_false_string_shared_http_setting_as_false(monkeypatch) -> None:
+    settings = ModuleType("settings")
+    settings.SHARE115_USE_SHARED_HTTP_CLIENT = "false"
+
+    class _FakeSettings:
+        SHARE115_USE_SHARED_HTTP_CLIENT = "false"
+
+    monkeypatch.setattr("integrations.share115.share115_client.get_settings", lambda: _FakeSettings(), raising=False)
+
+    from integrations.share115.share115_client import Share115Client
+
+    client = Share115Client(cookie="cookie")
+
+    assert client._use_shared_http is False
+
+
 def test_share115_and_resolver_package_sources_do_not_keep_static_re_exports() -> None:
     assert "from .usecase import _resolve_tmdb_for_share" not in RESOLVER_INIT.read_text(encoding="utf-8")
     assert "from .url import (" not in DOMAIN_SHARE115_INIT.read_text(encoding="utf-8")

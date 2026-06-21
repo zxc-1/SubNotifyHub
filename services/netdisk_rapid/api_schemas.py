@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 
 from services.netdisk_rapid.models import RapidTaskView
 from services.netdisk_rapid.options import RapidBatchOptions, RapidOptions
@@ -26,6 +26,13 @@ class RapidTaskCreateRequest(BaseModel):
     upload_fallback_max_bytes: int | None = Field(default=None, ge=0)
     recursive: bool = False
     concurrency: int | None = Field(default=None, ge=1, le=8)
+
+    @field_validator("target_cid", "raw_url", "password", "path", "share_id", "entry_path", mode="before")
+    @classmethod
+    def _strip_string_fields(cls, value: object) -> object:
+        if isinstance(value, str):
+            return value.strip()
+        return value
 
     @model_validator(mode="after")
     def _validate_source_fields(self) -> RapidTaskCreateRequest:

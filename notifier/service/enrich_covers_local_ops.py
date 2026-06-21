@@ -13,6 +13,10 @@ from .enrich_covers_shared import trace_info, trace_ok, trace_warn
 
 def find_local_poster_in_dir(directory: Path) -> Optional[str]:
     try:
+        wanted = {f"{base}{ext}" for base in ("poster", "folder", "cover", "thumb") for ext in (".jpg", ".jpeg", ".png", ".webp")}
+        for candidate in directory.iterdir():
+            if candidate.name.lower() in wanted and candidate.is_file():
+                return str(candidate)
         for base in ("poster", "folder", "cover", "thumb"):
             for ext in (".jpg", ".jpeg", ".png", ".webp"):
                 for candidate in (directory / f"{base}{ext}", directory / f"{base.upper()}{ext.upper()}"):

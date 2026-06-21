@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from importlib import import_module
+from types import ModuleType
 from typing import Any, cast
 
 from .flow_types import (
@@ -20,7 +21,8 @@ def _ports_access_module():
 
 async def build_candidate_sets(**kwargs):
     lookup_flow = cast(Any, _tmdb_lookup_flow_module())
-    lookup_flow.tmdb = kwargs.pop("tmdb_factory", None) or _ports_access_module().tmdb
+    tmdb_factory = kwargs.pop("tmdb_factory", None) or _ports_access_module().tmdb
+    lookup_flow.tmdb = tmdb_factory
     context_payload = build_candidate_build_context_payload(
         q_title=kwargs.get("q_title"),
         q_year=kwargs.get("q_year"),
@@ -28,7 +30,10 @@ async def build_candidate_sets(**kwargs):
         season_hint_eff=kwargs.get("season_hint_eff"),
     )
     context = candidate_build_context_from_payload(context_payload)
-    payload = await lookup_flow.build_candidate_sets_flow(**kwargs)
+    if isinstance(lookup_flow, ModuleType):
+        payload = await lookup_flow.build_candidate_sets_flow(**kwargs, tmdb_factory=tmdb_factory)
+    else:
+        payload = await lookup_flow.build_candidate_sets_flow(**kwargs)
     if isinstance(payload, dict):
         payload = build_tmdb_candidate_payload(**payload)
         payload.setdefault("_candidate_context", context)

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import inspect
+import math
 from typing import Any, Iterable
 
 from integrations import cd2_client as core
@@ -127,9 +129,14 @@ def _normalize_status(raw_status: Any) -> str:
 
 
 def _normalize_progress(raw_progress: Any) -> int | None:
-    if not isinstance(raw_progress, (int, float)):
+    if raw_progress is None:
         return None
-    progress = float(raw_progress)
+    try:
+        progress = float(raw_progress)
+    except (TypeError, ValueError):
+        return None
+    if not math.isfinite(progress):
+        return None
     if 0.0 <= progress <= 1.0:
         progress *= 100
     return max(0, min(int(round(progress)), 100))
@@ -159,26 +166,28 @@ def normalize_task_info(resp: Any) -> dict[str, Any]:
 
 async def _call_task_method(fn: Any, task_id: str) -> Any | None:
     try:
-        return await fn(task_id, async_=True)  # type: ignore[misc]
+        result = fn(task_id, async_=True)  # type: ignore[misc]
     except TypeError:
         try:
-            return await fn(task_id=task_id, async_=True)  # type: ignore[misc]
+            result = fn(task_id=task_id, async_=True)  # type: ignore[misc]
         except Exception:
             return None
     except Exception:
         return None
+    return await result if inspect.isawaitable(result) else result
 
 
 async def _call_list_method(fn: Any) -> Any | None:
     try:
-        return await fn(async_=True)  # type: ignore[misc]
+        result = fn(async_=True)  # type: ignore[misc]
     except TypeError:
         try:
-            return await fn()  # type: ignore[misc]
+            result = fn()  # type: ignore[misc]
         except Exception:
             return None
     except Exception:
         return None
+    return await result if inspect.isawaitable(result) else result
 
 
 async def _get_cloudapi_task(client: Any, task_id: str) -> dict[str, Any] | None:

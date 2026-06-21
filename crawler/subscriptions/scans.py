@@ -16,6 +16,18 @@ def _ts(v: Any) -> str | None:
         return None
 
 
+def _as_dict(v: Any) -> dict[str, Any]:
+    if isinstance(v, dict):
+        return dict(v)
+    if isinstance(v, str):
+        try:
+            parsed = json.loads(v) or {}
+            return dict(parsed) if isinstance(parsed, dict) else {}
+        except Exception:
+            return {}
+    return {}
+
+
 async def create_scan(
     pool,
     *,
@@ -102,7 +114,7 @@ async def get_scan(pool, *, scan_id: str) -> dict[str, Any] | None:
         "trigger": str(row.get("trigger") or ""),
         "status": str(row.get("status") or ""),
         "subscription_id": str(row.get("subscription_id") or "") or None,
-        "summary": row.get("summary") or {},
+        "summary": _as_dict(row.get("summary")),
         "trace_id": str(row.get("trace_id") or ""),
         "started_at": _ts(row.get("started_at")),
         "finished_at": _ts(row.get("finished_at")),
@@ -174,7 +186,7 @@ async def list_scans(
                 "trigger": str(r.get("trigger") or ""),
                 "status": str(r.get("status") or ""),
                 "subscription_id": str(r.get("subscription_id") or "") or None,
-                "summary": r.get("summary") or {},
+                "summary": _as_dict(r.get("summary")),
                 "trace_id": str(r.get("trace_id") or ""),
                 "started_at": _ts(r.get("started_at")),
                 "finished_at": _ts(r.get("finished_at")),
@@ -237,7 +249,7 @@ async def list_scan_tasks(
                 "attempt": int(r.get("attempt") or 0),
                 "max_attempt": int(r.get("max_attempt") or 0),
                 "last_error": str(r.get("last_error") or ""),
-                "meta": r.get("meta") or {},
+                "meta": _as_dict(r.get("meta")),
                 "created_at": _ts(r.get("created_at")),
                 "updated_at": _ts(r.get("updated_at")),
             }

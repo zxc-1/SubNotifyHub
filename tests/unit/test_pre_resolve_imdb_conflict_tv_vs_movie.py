@@ -156,3 +156,53 @@ async def test_pre_resolve_does_not_extract_imdb_from_dir_path_or_hints2(monkeyp
     assert res.get("picked") is None
     assert res.get("seed_candidates") == []
     assert calls["find"] == 0
+
+
+@pytest.mark.asyncio
+async def test_pre_resolve_treats_false_string_external_id_find_as_disabled(monkeypatch) -> None:
+    import application.usecases.share_resolver.pre_resolve as pr
+    import ports.settings_provider as sp
+
+    calls = {"seed": 0}
+
+    class _S:
+        TMDB_ENABLE_EXTERNAL_ID_FIND = "false"
+
+    async def _miss_title(*_a, **_k):
+        return (None, None, None)
+
+    async def _miss_series(*_a, **_k):
+        return None
+
+    async def _miss_weak(*_a, **_k):
+        return None
+
+    async def _seed(*_a, **_k):
+        calls["seed"] += 1
+        return {"tmdb_id": 1}
+
+    monkeypatch.setattr(sp, "get_settings", lambda: _S())
+    monkeypatch.setattr(pr, "tmdb", lambda: _FakeMatcher())
+    monkeypatch.setattr(pr, "_resolve_from_title_cache", _miss_title)
+    monkeypatch.setattr(pr, "_resolve_from_series_cache", _miss_series)
+    monkeypatch.setattr(pr, "_resolve_from_weak_cache", _miss_weak)
+    monkeypatch.setattr(pr, "_maybe_seed_imdb_id", _seed)
+
+    res = await pr.pre_resolve_from_names_and_caches(
+        q_title="除恶",
+        q_year=2026,
+        season_hint_eff=1,
+        tvish=True,
+        vc_reliable=False,
+        video_count=8,
+        hints2=["除恶 S01E08"],
+        filename="除恶.S01E08.1080p.mkv",
+        hint_name="",
+        share_title="除恶 imdb:tt10851276",
+        dir_path=["除恶", "Season 1"],
+        cached_weak=None,
+        decision_trace=[],
+    )
+
+    assert calls["seed"] == 0
+    assert res.get("seed_candidates") == []

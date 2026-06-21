@@ -11,6 +11,7 @@ from typing import Any, Dict, List, Optional
 from core.logging import get_biz_logger
 
 from ..db import _conn, _is_locked_error, _release_conn, _with_retry
+from ..schema import init_db as init_db
 
 biz = get_biz_logger(__name__)
 

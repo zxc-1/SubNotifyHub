@@ -14,6 +14,7 @@ from dataclasses import dataclass
 from typing import Any, Dict, List, Optional, Set
 
 from core.logging import get_biz_logger_adapter
+from core.suppress import safe_int
 
 from .batch_group import (
     EpisodeFile,
@@ -31,6 +32,19 @@ logger = get_biz_logger_adapter(__name__)
 
 # Minimum coverage ratio to maintain confidence (Requirement 20.4)
 MIN_COVERAGE_RATIO = 0.75
+
+
+def _safe_file_size(value: Any) -> int:
+    try:
+        return int(value or 0)
+    except (TypeError, ValueError):
+        return 0
+
+
+def _safe_expected_episode_count(value: Any) -> Optional[int]:
+    if value is None:
+        return None
+    return safe_int(value)
 
 
 # =============================================================================
@@ -99,7 +113,7 @@ def dedup_episodes_enhanced(
     for f in files or []:
         if isinstance(f, dict):
             name = str(f.get("name") or f.get("filename") or "")
-            size = int(f.get("size") or 0)
+            size = _safe_file_size(f.get("size"))
             episode_files.append(EpisodeFile(name=name, size=size))
         elif isinstance(f, EpisodeFile):
             episode_files.append(f)
@@ -152,7 +166,7 @@ def select_best_quality_file(
             continue
 
         name = str(f.get("name") or f.get("filename") or "")
-        size = int(f.get("size") or 0)
+        size = _safe_file_size(f.get("size"))
 
         score = (quality_score(name), size)
 
@@ -252,7 +266,7 @@ def analyze_file_quality(
             continue
 
         name = str(f.get("name") or f.get("filename") or "")
-        size = int(f.get("size") or 0)
+        size = _safe_file_size(f.get("size"))
         season, episode = extract_season_episode(name)
 
         results.append(
@@ -290,8 +304,9 @@ def get_dedup_summary(
 
     # Compute coverage if expected count provided
     coverage_info = None
-    if expected_episode_count is not None:
-        expected_episodes = set(range(1, expected_episode_count + 1))
+    expected_count = _safe_expected_episode_count(expected_episode_count)
+    if expected_count is not None:
+        expected_episodes = set(range(1, expected_count + 1))
         coverage_info = compute_episode_coverage(
             dedup_result.best_files,
             expected_episodes,
@@ -299,10 +314,10 @@ def get_dedup_summary(
 
     # Check confidence maintenance
     maintain_confidence = True
-    if expected_episode_count is not None:
+    if expected_count is not None:
         maintain_confidence = should_maintain_confidence(
             dedup_result,
-            expected_episode_count,
+            expected_count,
         )
 
     return {

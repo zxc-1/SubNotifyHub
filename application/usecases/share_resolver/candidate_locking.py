@@ -6,6 +6,15 @@ from typing import Any
 from .flow_types import ResolveShareState
 
 
+def _safe_int_or_none(value: Any) -> int | None:
+    if value in (None, ""):
+        return None
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
+
+
 def extract_locked_tid(cand_pack: dict[str, Any], *, logger: Any) -> int:
     try:
         if bool(cand_pack.get("locked")):
@@ -32,6 +41,18 @@ def extract_locked_candidate(state: ResolveShareState, cand_pack: dict[str, Any]
             exc_info=True,
         )
     return None
+
+
+def _extract_locked_candidate_tid(pk_lock: dict[str, Any] | None, *, logger: Any) -> int | None:
+    if not isinstance(pk_lock, dict):
+        return None
+    candidate_tid = _safe_int_or_none(pk_lock.get("tmdb_id"))
+    if candidate_tid is None and pk_lock.get("tmdb_id") not in (None, ""):
+        logger.warn_once(
+            "⚠️ 外部 ID 锁定候选 TMDB ID 解析失败：已降级继续常规评分/人工确认。建议：请检查候选 tmdb_id 字段类型与返回结构。",
+            key="suppressed:share_resolver:pk_lock_tid_parse",
+        )
+    return candidate_tid
 
 
 def lock_rejected_by_type(locked_tid: int, pk_lock: dict[str, Any] | None, state: ResolveShareState, cand_pack: dict[str, Any], *, biz: Any) -> bool:
@@ -70,9 +91,9 @@ def locked_branch_payload(state: ResolveShareState, pk_lock: dict[str, Any], loc
         kind="persist",
         from_source="external_id_lock",
         used_title=str(pk_lock.get("title") or state.used_title or state.q_title or ""),
-        used_year=(int(pk_lock.get("year")) if pk_lock.get("year") is not None else (int(state.used_year) if state.used_year is not None else None)),
+        used_year=(_safe_int_or_none(pk_lock.get("year")) if pk_lock.get("year") is not None else _safe_int_or_none(state.used_year)),
         used_mt=str(pk_lock.get("media_type") or state.used_mt or ""),
-        used_season=(int(state.used_season) if state.used_season is not None else None),
+        used_season=state.used_season,
         cands_all=list(state.cands_all),
         cands_show=list(state.cands_show),
         picked=dict(pk_lock),
@@ -108,7 +129,7 @@ def external_lock_branch(
             key="suppressed:share_resolver:lock_gate",
             exc_info=True,
         )
-    if not (isinstance(pk_lock, dict) and int(pk_lock.get("tmdb_id") or 0) == locked_tid):
+    if pk_lock is None or _extract_locked_candidate_tid(pk_lock, logger=logger) != locked_tid:
         return None
 
     try:
@@ -132,7 +153,7 @@ def external_lock_branch(
         "外部 ID 锁定：无需评分决策，直接绑定",
         i=6,
         total=7,
-        evidence_level=int(state.evidence_level),
+        evidence_level=_safe_int_or_none(state.evidence_level) or 0,
         evidence_level_desc=str(state.evidence_level_desc),
     )
     return locked_branch_payload(state, pk_lock, locked_tid)

@@ -3,12 +3,26 @@ from __future__ import annotations
 import asyncio
 import importlib
 
+from core.env_utils import _FALSY_VALUES, _TRUTHY_VALUES
 from core.logging import get_biz_logger_adapter
 from core.task_registry import TaskRegistry
 from ports.telegram import TelegramCaller
 from settings.runtime import get_settings
 
 logger = get_biz_logger_adapter(__name__)
+
+
+def _settings_bool(value: object, *, default: bool = True) -> bool:
+    if isinstance(value, bool):
+        return value
+    if value is None:
+        return default
+    raw = str(value).strip().lower()
+    if raw in _TRUTHY_VALUES:
+        return True
+    if raw in _FALSY_VALUES:
+        return False
+    return bool(value)
 
 
 class Cloud115HealthService:
@@ -43,7 +57,7 @@ class Cloud115HealthService:
 
     async def start(self) -> None:
         s = get_settings()
-        if not bool(getattr(s, "CLOUD115_HEALTHCHECK_ENABLED", True)):
+        if not _settings_bool(getattr(s, "CLOUD115_HEALTHCHECK_ENABLED", True), default=True):
             return
 
         # Optional integration: keep the dependency behind a dynamic import so

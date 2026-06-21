@@ -21,6 +21,7 @@ from typing import Optional
 from core.cache import kv_cache_delete, kv_cache_get_json, kv_cache_set_json
 from core.logging import get_biz_logger
 from ports.settings_provider import get_settings
+from tg_bot.common.settings_flags import settings_bool
 
 from .action_discovery import discover_login_action_id
 from .constants import LOGIN_ACTION_ID
@@ -36,7 +37,10 @@ def _override_login_action_id() -> str:
 
 def _cache_ttl_sec() -> int:
     s = get_settings()
-    ttl = int(getattr(s, "HDHIVE_LOGIN_DISCOVERY_TTL_SEC", 30 * 86400) or 30 * 86400)
+    try:
+        ttl = int(getattr(s, "HDHIVE_LOGIN_DISCOVERY_TTL_SEC", 30 * 86400) or 30 * 86400)
+    except (TypeError, ValueError):
+        ttl = 30 * 86400
     return max(3600, ttl)
 
 
@@ -111,7 +115,7 @@ def get_login_action_id(*, force_refresh: bool = False) -> str:
         return override
 
     s = get_settings()
-    discovery_enabled = bool(getattr(s, "HDHIVE_LOGIN_DISCOVERY_ENABLED", True))
+    discovery_enabled = settings_bool(getattr(s, "HDHIVE_LOGIN_DISCOVERY_ENABLED", True), default=True)
     if not discovery_enabled:
         return LOGIN_ACTION_ID
 

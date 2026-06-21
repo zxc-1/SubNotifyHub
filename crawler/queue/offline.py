@@ -27,7 +27,7 @@ RETURNING *
 
 
 async def pick_one_offline_task(pool: SQLitePool, worker_id: str) -> Optional[dict]:
-    row = await pool.fetchone(PICK_OFFLINE_SQL, worker_id)
+    row = await pool.fetchone_optional(PICK_OFFLINE_SQL, worker_id)
     return row
 
 

@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import threading
 from typing import Any, Optional
 
@@ -23,6 +24,23 @@ _async_pools: dict[str, Any] = {}
 _async_pool_configs: dict[str, PoolConfig] = {}
 _retired_async_pools: list[tuple[str, Any]] = []
 _lock = threading.Lock()
+
+
+def _close_async_pool_now_or_retire(db_path: str, pool: Any) -> None:
+    close = getattr(pool, "close", None)
+    if not callable(close):
+        _retired_async_pools.append((db_path, pool))
+        return
+    try:
+        asyncio.get_running_loop()
+    except RuntimeError:
+        try:
+            asyncio.run(close(timeout=5.0))
+            return
+        except Exception as e:
+            biz.fail(f"关闭旧异步连接池失败：{db_path}，原因：{e}。建议：检查连接池状态后重试或回滚变更。", db_path=db_path, exc=e)
+            return
+    _retired_async_pools.append((db_path, pool))
 
 
 def get_sync_pool(db_path: str, config: Optional[PoolConfig] = None) -> SyncConnectionPool:
@@ -81,7 +99,7 @@ def get_async_pool(
         cfg = config or PoolConfig.from_env()
         existing = _async_pools.get(db_path)
         if existing is not None and _async_pool_configs.get(db_path) != cfg:
-            _retired_async_pools.append((db_path, existing))
+            _close_async_pool_now_or_retire(db_path, existing)
             _async_pools.pop(db_path, None)
             _async_pool_configs.pop(db_path, None)
 

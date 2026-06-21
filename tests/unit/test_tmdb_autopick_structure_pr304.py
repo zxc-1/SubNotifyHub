@@ -53,3 +53,18 @@ def test_should_auto_pick_facade_order_is_stable() -> None:
     assert func_source.index("if _should_block_share_flow_candidate(") < func_source.index("fast_path = _allow_share_flow_fast_path(")
     assert func_source.index("fast_path = _allow_share_flow_fast_path(") < func_source.index("base_pick = _allow_base_rules(")
     assert func_source.index("base_pick = _allow_base_rules(") < func_source.index("return _resolve_perfect_tie(")
+
+
+def test_allow_base_rules_is_split_into_named_rule_helpers() -> None:
+    source = AUTOPICK_PATH.read_text(encoding="utf-8")
+    func_source, line_count = _get_function_source("_allow_base_rules")
+
+    assert "def _candidate_vote_count(" in source
+    assert "def _allow_single_candidate_base_rule(" in source
+    assert "def _allow_multi_candidate_gap_rule(" in source
+    assert "def _allow_vote_prior_gap_rule(" in source
+    assert "_allow_single_candidate_base_rule(" in func_source
+    assert "_allow_multi_candidate_gap_rule(" in func_source
+    assert "_allow_vote_prior_gap_rule(" in func_source
+    assert "vote_a = float" not in func_source
+    assert line_count <= 18, f"_allow_base_rules 现在还有 {line_count} 行，拆分还没到位"

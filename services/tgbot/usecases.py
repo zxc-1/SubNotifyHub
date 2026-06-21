@@ -379,7 +379,10 @@ def _setting_str(settings: Any, attr: str, default: str = "") -> str:
 
 def _setting_int(settings: Any, attr: str, default: int = 0) -> int:
     try:
-        return int(getattr(settings, attr, default) or default)
+        value = getattr(settings, attr, default)
+        if value is None or (isinstance(value, str) and value.strip() == ""):
+            return default
+        return int(value)
     except (AttributeError, TypeError, ValueError):
         return default
 
@@ -406,7 +409,7 @@ def _setting_raw_any(settings: Any, *attrs: str, default: Any = None) -> Any:
 
 def _setting_int_any(settings: Any, *attrs: str, default: int = 0) -> int:
     try:
-        return int(_setting_raw_any(settings, *attrs, default=default) or default)
+        return int(_setting_raw_any(settings, *attrs, default=default))
     except (TypeError, ValueError):
         return default
 
@@ -645,7 +648,8 @@ async def _fetch_tgbot_getme_info(bot_token: str, *, http_client: Any | None = N
             return None, True, None
         return _parse_tgbot_getme_data(data)
     except Exception as exc:
-        logger.detail(f"tgbot: getMe 失败 - {type(exc).__name__}: {exc}")
+        safe_error = str(exc).replace(bot_token, mask_sensitive(bot_token)) if bot_token else str(exc)
+        logger.detail(f"tgbot: getMe 失败 - {type(exc).__name__}: {safe_error}")
         return None, False, None
 
 

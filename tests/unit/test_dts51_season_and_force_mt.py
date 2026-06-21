@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from application.usecases.share_resolver.hints import hints_core
-from application.usecases.share_resolver.season import _infer_season_from_texts, _infer_season_guess_from_texts
+from application.usecases.share_resolver.season import _has_explicit_season_marker, _infer_season_from_texts, _infer_season_guess_from_texts
 
 
 class _StubTMDBAlwaysFalse:
@@ -29,6 +29,16 @@ def test_season_infer_should_still_support_glued_sxx_tokens() -> None:
     # Keep support for glued patterns like LokiS01
     filename = "LokiS01.1080p.WEB-DL.x264.mp4"
     assert _infer_season_from_texts([filename]) == 1
+
+
+def test_sxxexx_episode_marker_counts_as_explicit_season() -> None:
+    filename = "Some.Show.S01E01.1080p.WEB-DL.x264.mp4"
+
+    guess = _infer_season_guess_from_texts([filename])
+
+    assert guess.season == 1
+    assert guess.level == "explicit"
+    assert _has_explicit_season_marker([filename]) is True
 
 
 def test_hint_pack_must_not_force_tv_from_dts51(monkeypatch) -> None:

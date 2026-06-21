@@ -57,7 +57,12 @@ def file_lock(lock_path: Path, *, timeout_sec: float = 10.0) -> Iterator[None]: 
       - we spin with non-blocking lock first
       - when timeout elapses, we fall back to a blocking lock (to keep behavior deterministic)
     """
-    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        lock_path.parent.mkdir(parents=True, exist_ok=True)
+    except OSError as e:
+        _warn_no_lock_once(f"mkdir_error={type(e).__name__}")
+        yield
+        return
 
     # Use binary mode for Windows msvcrt locking compatibility.
     try:

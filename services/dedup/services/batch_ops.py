@@ -11,6 +11,10 @@ from typing import Any, Dict, List, Optional
 from ..models import CleanRequest, DuplicateGroup, MediaFile
 
 
+def _clone_media_file(file: MediaFile) -> MediaFile:
+    return MediaFile.from_dict(file.to_dict())
+
+
 @dataclass
 class BatchSelectCriteria:
     """批量选择条件"""
@@ -119,7 +123,7 @@ class BatchOpsService:
 
             for file in group.files:
                 if self._match_criteria(file, criteria):
-                    selected_files.append(file)
+                    selected_files.append(_clone_media_file(file))
                     group_selected.append(file.file_id)
 
             if group_selected:

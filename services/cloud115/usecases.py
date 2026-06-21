@@ -412,39 +412,36 @@ async def test_cookie() -> Dict[str, Any]:
 
 
 async def sync_cookie_from_mediahelp() -> Dict[str, Any]:
-    """从 MediaHelp 拉取默认 115 账号的 cookie，探活通过后返回给前端填表单。
-
-    设计：不直接写入 CLOUD115_COOKIE；返回 cookie 由前端填入配置表单后走统一保存
-    （与扫码登录一致）。探活失败时不返回 cookie，避免填入无效 cookie。
-
-    Returns: {"ok": bool, "cookie"?, "account_name"?, "detail"?}
-    """
+    """Fetch the default MediaHelp 115 cookie and return it only after probe passes."""
     settings = get_settings()
-    base = str(getattr(settings, "MEDIAHELP_BASE", "") or "").strip()
-    token = str(getattr(settings, "MEDIAHELP_TOKEN", "") or "").strip()
-    if not base:
-        return {"ok": False, "detail": "未配置 MEDIAHELP_BASE，请先在设置中配置 MediaHelp 地址"}
-    if not token:
-        return {"ok": False, "detail": "未配置 MEDIAHELP_TOKEN，请先登录 MediaHelp"}
+    mediahelp_base = str(getattr(settings, "MEDIAHELP_BASE", "") or "").strip()
+    mediahelp_token = str(getattr(settings, "MEDIAHELP_TOKEN", "") or "").strip()
+    if not mediahelp_base:
+        return {"ok": False, "detail": "MEDIAHELP_BASE 未配置"}
+    if not mediahelp_token:
+        return {"ok": False, "detail": "MEDIAHELP_TOKEN 未配置"}
 
     fetched = await mh_fetch_default_115_cookie()
-    if not fetched.get("ok"):
-        return {"ok": False, "detail": str(fetched.get("detail") or "从 MediaHelp 获取 115 cookie 失败")}
+    if not isinstance(fetched, dict) or not fetched.get("ok"):
+        detail = fetched.get("detail") if isinstance(fetched, dict) else ""
+        return {"ok": False, "detail": str(detail or "MediaHelp 115 cookie 拉取失败")}
 
     cookie = str(fetched.get("cookie") or "").strip()
-    account_name = str(fetched.get("account_name") or "")
+    if not cookie:
+        return {"ok": False, "detail": "MediaHelp 未返回 115 cookie"}
 
     probe = await _test_cookie_with_cookie(cookie=cookie)
-    if not probe.get("ok"):
-        return {
-            "ok": False,
-            "detail": f"从 MediaHelp 获取的 115 cookie 探活失败：{probe.get('detail') or '未知原因'}",
-        }
+    if not isinstance(probe, dict) or not probe.get("ok"):
+        detail = probe.get("detail") if isinstance(probe, dict) else ""
+        return {"ok": False, "detail": str(detail or "115 cookie 探活失败")}
 
-    result: Dict[str, Any] = {"ok": True, "cookie": cookie}
-    if account_name:
-        result["account_name"] = account_name
-    return result
+    return {
+        "ok": True,
+        "cookie": cookie,
+        "external_id": str(fetched.get("external_id") or ""),
+        "account_name": str(fetched.get("account_name") or ""),
+        "probe": probe,
+    }
 
 
 async def qrcode_start(payload: Dict[str, Any] | None) -> Dict[str, Any]:
@@ -556,7 +553,10 @@ async def qrcode_poll(qid: str = "", qtoken: str = "") -> Dict[str, Any]:
 
     _cloud115_qr_ensure_poller(key, token, uid, qid)
 
-    status_i = int(st.get("status") or 0)
+    try:
+        status_i = int(st.get("status") or 0)
+    except (TypeError, ValueError):
+        status_i = 0
     detail = str(st.get("detail") or "").strip()
     cookie = str(st.get("cookie") or "").strip()
 
@@ -573,12 +573,19 @@ async def qrcode_poll(qid: str = "", qtoken: str = "") -> Dict[str, Any]:
     return {"ok": True, "status": status_i, "detail": detail}
 
 
+def _cloud115_api_timeout(default: float = 30.0) -> float:
+    try:
+        return float(getattr(get_settings(), "CLOUD115_API_TIMEOUT_SEC", default) or default)
+    except (TypeError, ValueError):
+        return default
+
+
 async def list_downpath() -> Dict[str, Any]:
     cookie = str(getattr(get_settings(), "CLOUD115_COOKIE", "") or "").strip()
     if not cookie:
         return {"ok": False, "detail": "CLOUD115_COOKIE missing", "items": []}
 
-    timeout = float(getattr(get_settings(), "CLOUD115_API_TIMEOUT_SEC", 30.0) or 30.0)
+    timeout = _cloud115_api_timeout()
     cl = Cloud115Client(cookie, timeout=timeout)
     try:
         items = await cl.list_downpath()
@@ -611,11 +618,11 @@ class Cloud115Usecase:
     async def test_cookie(self, *, cookie: str) -> Dict[str, Any]:
         return await _test_cookie_with_cookie(cookie=cookie)
 
-    async def qrcode_start(self) -> Dict[str, Any]:
-        return await qrcode_start()
+    async def qrcode_start(self, payload: Dict[str, Any] | None = None) -> Dict[str, Any]:
+        return await qrcode_start(payload)
 
-    async def qrcode_poll(self, *, qrcode_uid: str) -> Dict[str, Any]:
-        return await qrcode_poll(qrcode_uid=qrcode_uid)
+    async def qrcode_poll(self, qid: str = "", qtoken: str = "") -> Dict[str, Any]:
+        return await qrcode_poll(qid=qid, qtoken=qtoken)
 
-    async def list_downpath(self, *, path: str = "") -> List[Dict[str, Any]]:
-        return await list_downpath(path=path)
+    async def list_downpath(self) -> Dict[str, Any]:
+        return await list_downpath()

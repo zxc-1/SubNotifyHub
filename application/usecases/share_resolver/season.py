@@ -42,7 +42,7 @@ class SeasonGuess:
 # Season markers (best-effort):
 # - S01 / S1 / Season 1
 # - 第1季 / 第01季 / 第二季 / 第五季
-_SEASON_RE = re.compile(r"\b(?:S|Season)\s*[._-]?(\d{1,2})\b", re.IGNORECASE)
+_SEASON_RE = re.compile(r"\b(?:S|Season)\s*[._-]?(\d{1,2})(?:[EP]\d{1,3})?\b", re.IGNORECASE)
 _CN_SEASON_RE = re.compile(r"第\s*([0-9]{1,3}|[一二三四五六七八九十百两〇零]{1,6})\s*季", re.UNICODE)
 
 # Guard: avoid false-positive seasons from audio channel tags such as "DTS5.1".

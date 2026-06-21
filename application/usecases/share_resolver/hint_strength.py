@@ -103,6 +103,12 @@ TECHNICAL_ONLY_PATTERNS = [
     r"^(bdmv|stream|playlist)$",
 ]
 
+
+def _technical_tag_pattern(tag: str) -> str:
+    right_boundary = r"(?![A-Za-z0-9])" if tag.endswith("+") else r"(?![A-Za-z0-9+])"
+    return r"(?<![A-Za-z0-9])" + re.escape(tag) + right_boundary
+
+
 # Minimum CJK title length for strong hint
 MIN_CJK_TITLE_LENGTH = 4
 
@@ -138,9 +144,8 @@ def detect_technical_tags(text: str) -> Dict[str, Any]:
     matched_tags = []
 
     # Check for technical tags
-    for tag in TECHNICAL_TAGS:
-        # Use word boundary matching
-        pattern = r"\b" + re.escape(tag) + r"\b"
+    for tag in sorted(TECHNICAL_TAGS, key=lambda x: (-len(x), x)):
+        pattern = _technical_tag_pattern(tag)
         if re.search(pattern, text_lower, re.IGNORECASE):
             matched_tags.append(tag)
 
@@ -173,8 +178,8 @@ def contains_only_technical_tags(text: str) -> bool:
 
     # Remove all technical tags and see what's left
     remaining = text_clean
-    for tag in TECHNICAL_TAGS:
-        pattern = r"\b" + re.escape(tag) + r"\b"
+    for tag in sorted(TECHNICAL_TAGS, key=lambda x: (-len(x), x)):
+        pattern = _technical_tag_pattern(tag)
         remaining = re.sub(pattern, "", remaining, flags=re.IGNORECASE)
 
     # Remove common separators
@@ -311,7 +316,7 @@ def evaluate_hint_strength(
     # Remove technical tags for length calculation
     title_without_tags = title_clean
     for tag in technical_info.get("matched_tags", []):
-        pattern = r"\b" + re.escape(tag) + r"\b"
+        pattern = _technical_tag_pattern(str(tag))
         title_without_tags = re.sub(pattern, "", title_without_tags, flags=re.IGNORECASE)
     title_without_tags = " ".join(title_without_tags.split()).strip()
 

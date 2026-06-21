@@ -46,6 +46,21 @@ def test_init_db_is_idempotent(isolated_tg_db: Path) -> None:
     assert "trace" in _columns(isolated_tg_db, "failed_update")
 
 
+def test_init_db_repairs_missing_required_table_after_initialized_flag(isolated_tg_db: Path) -> None:
+    schema.init_db()
+
+    with sqlite3.connect(isolated_tg_db) as conn:
+        conn.execute("DROP TABLE failed_update")
+        conn.commit()
+
+    schema.init_db()
+
+    with sqlite3.connect(isolated_tg_db) as conn:
+        row = conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='failed_update'").fetchone()
+
+    assert row == (1,)
+
+
 def test_init_db_migrates_old_schema_columns(isolated_tg_db: Path) -> None:
     with sqlite3.connect(isolated_tg_db) as conn:
         conn.execute(
@@ -117,7 +132,7 @@ def test_init_db_migrates_old_schema_columns(isolated_tg_db: Path) -> None:
     failed_update_cols = _columns(isolated_tg_db, "failed_update")
     offline_seen_cols = _columns(isolated_tg_db, "offline_seen")
 
-    assert {"content_hash", "season", "strength", "file_sig"}.issubset(share_cols)
+    assert {"content_hash", "share_host", "season", "strength", "file_sig"}.issubset(share_cols)
     assert {"season", "evidence_title", "file_sig"}.issubset(pending_choice_cols)
     assert {"k", "wp_path_id"}.issubset(pending_dup_cols)
     assert "trace" in failed_update_cols

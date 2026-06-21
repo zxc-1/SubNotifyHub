@@ -76,6 +76,7 @@ class CleanResult:
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> "CleanResult":
         # 处理 file_details
+        data = dict(data)
         file_details = data.pop("file_details", [])
         result = cls(**{k: v for k, v in data.items() if k in cls.__dataclass_fields__})
         result.file_details = [CleanFileDetail(**d) if isinstance(d, dict) else d for d in file_details]

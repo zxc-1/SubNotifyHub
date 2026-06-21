@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import re
 from collections import OrderedDict, defaultdict, deque
+from importlib import import_module
 from typing import Any, Dict, List, Optional, Tuple
 
 from core.logging import get_biz_logger
@@ -13,6 +14,10 @@ from .offline_submit_flow import failed_reason_group, magnet_btih_snippet
 from .templates import _copy_link_kb, _render_magnet_receipt_card
 
 biz = get_biz_logger(__name__)
+
+
+def _dup_cb_prefix() -> str:
+    return str(import_module("tg_bot.callbacks.prefixes").CBPrefix.C115_DUP)
 
 
 def _ordered_events(command: Cloud115OfflineCommand, state: Cloud115OfflineState) -> List[Dict[str, Any]]:
@@ -32,10 +37,11 @@ def _dedup_prompt_keyboard(
 ) -> Dict[str, Any]:
     base_rows = extra_rows or []
     if token:
+        prefix = _dup_cb_prefix()
         base_rows = [
             [
-                {"text": "⏭️ 跳过", "callback_data": f"115dup:skip:{token}"},
-                {"text": "✅ 仍然提交", "callback_data": f"115dup:force:{token}"},
+                {"text": "⏭️ 跳过", "callback_data": f"{prefix}skip:{token}"},
+                {"text": "✅ 仍然提交", "callback_data": f"{prefix}force:{token}"},
             ]
         ] + base_rows
     return _copy_link_kb(url, chat_id, user_id, extra_rows=base_rows)

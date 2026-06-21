@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import asyncio
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -59,3 +61,21 @@ async def test_plan_tick_injects_t66y_section_into_discover_params(monkeypatch: 
 
     assert attempted == 2
     assert all(job["params"]["section"] == "高清中文字幕" for job in seen)
+
+
+@pytest.mark.asyncio
+async def test_planner_loop_parses_string_false_flags(monkeypatch: pytest.MonkeyPatch) -> None:
+    cfg = SimpleNamespace(planner_run_on_start="false", planner_enabled="false", enabled=True)
+    stop_event = asyncio.Event()
+
+    async def _sleep(event: asyncio.Event, _delay: float) -> None:
+        event.set()
+
+    async def _boom_list_enabled_cron_plans(_pool: Any) -> list[Any]:
+        raise AssertionError("planner tick should stay disabled")
+
+    monkeypatch.setattr(planner, "load_crawler_config", lambda: cfg)
+    monkeypatch.setattr(planner, "_planner_sleep", _sleep)
+    monkeypatch.setattr(planner, "list_enabled_cron_plans", _boom_list_enabled_cron_plans)
+
+    await planner.planner_loop(object(), cfg, {}, stop_event=stop_event)

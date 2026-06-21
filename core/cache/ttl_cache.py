@@ -43,7 +43,7 @@ class TTLCache(Generic[K, V]):
             if not item:
                 return None
             exp, val = item
-            if exp < now:
+            if exp <= now:
                 self._d.pop(key, None)
                 return None
             return val
@@ -71,7 +71,7 @@ class TTLCache(Generic[K, V]):
     def _prune_locked(self, now: float) -> None:
         # Remove expired first.
         for k, (exp, _v) in list(self._d.items())[: max(1, self.maxsize // 4)]:
-            if exp < now:
+            if exp <= now:
                 self._d.pop(k, None)
         # If still oversized, evict arbitrary keys.
         while len(self._d) >= self.maxsize:

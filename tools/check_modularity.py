@@ -104,7 +104,13 @@ def _git_available() -> bool:
 
 
 def _is_allowed_python_path(path: Path) -> bool:
-    return path.suffix == ".py" and path.exists() and REPO_ROOT in path.parents and not any(part in LOCAL_GENERATED_PATH_PARTS for part in path.parts)
+    if path.suffix != ".py" or not path.exists():
+        return False
+    try:
+        rel_parts = path.relative_to(REPO_ROOT).parts
+    except ValueError:
+        return False
+    return not any(part in LOCAL_GENERATED_PATH_PARTS for part in rel_parts)
 
 
 def _normalize_python_paths(lines: Iterable[str]) -> list[Path]:

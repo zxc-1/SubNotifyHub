@@ -344,3 +344,46 @@ def test_cover_cache_ignores_cooldown_when_only_raw_fallback_is_available(monkey
         await pool.close()
 
     asyncio.run(scenario())
+
+
+def test_enqueue_delivery_for_article_parses_false_string_notify_enabled(tmp_path: Path) -> None:
+    async def scenario() -> None:
+        pool = await create_sqlite_pool(str(tmp_path / "crawler.db"))
+        await run_ddl(pool, DDL)
+        await pool.execute(
+            """
+            INSERT INTO public.article (
+              tid, source, title, publish_date, magnet, preview_images, detail_url,
+              section, category, created_at, updated_at
+            )
+            VALUES (
+              9002, 'sehuatang', 'Notify Flag Article', '2026-01-01',
+              'magnet:?xt=urn:btih:abcdefabcdefabcdefabcdefabcdefabcdefabcd',
+              '', 'https://example/detail/9002',
+              'Section', 'Category', now(), now()
+            )
+            """
+        )
+
+        inserted = await enqueue_delivery_for_article(
+            pool,
+            article_id="1",
+            subscription_id=None,
+            deliver_to="cd2",
+            magnet="magnet:?xt=urn:btih:abcdefabcdefabcdefabcdefabcdefabcdefabcd",
+            save_path="/downloads",
+            notify_enabled="false",  # type: ignore[arg-type]
+        )
+
+        row = await pool.fetchone(
+            """
+            SELECT notify_success, notify_failed
+            FROM crawler.crawler_delivery_tasks
+            WHERE article_id=1
+            """
+        )
+        assert inserted is True
+        assert row == {"notify_success": False, "notify_failed": False}
+        await pool.close()
+
+    asyncio.run(scenario())

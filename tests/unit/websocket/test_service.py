@@ -80,3 +80,28 @@ async def test_default_manager_is_singleton() -> None:
     reg = TaskRegistry()
     svc = WebSocketDispatchService(registry=reg)
     assert svc.manager is get_connection_manager()
+
+
+@pytest.mark.asyncio
+async def test_start_is_idempotent_and_does_not_rebind_event_bus_queue() -> None:
+    reg = TaskRegistry()
+    mgr = ConnectionManager()
+    bus = EventBus()
+    svc = WebSocketDispatchService(registry=reg, manager=mgr, event_bus=bus)
+
+    ws = _FakeWS()
+    await svc.start()
+    await svc.start()
+    try:
+        cid = mgr.register(ws, user="admin")
+        mgr.subscribe(cid, "rapid.tasks")
+        bus.emit("rapid.tasks", "task.updated", {"task_id": "t2"})
+        for _ in range(50):
+            if ws.sent:
+                break
+            await asyncio.sleep(0.02)
+        assert len(ws.sent) == 1
+        assert ws.sent[0]["data"] == {"task_id": "t2"}
+    finally:
+        await svc.stop()
+        await reg.shutdown(timeout=5.0)

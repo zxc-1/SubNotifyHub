@@ -39,6 +39,18 @@ def _dir_cb_prefix() -> str:
     return str(_prefixes_module().CBPrefix.C115_DIR)
 
 
+def _safe_int(value: Any, default: int = 0) -> int:
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return default
+
+
+def _safe_positive_int(value: Any, default: int) -> int:
+    result = _safe_int(value, default)
+    return result if result > 0 else default
+
+
 def _dir_cleanup_sessions() -> None:
     try:
         SESSION_MANAGER.cleanup()
@@ -134,9 +146,9 @@ async def _render_dir_browser(chat_id: int, user_id: int, message_id: int, token
         return
     meta = item.data or {}
     stack = meta.get("stack") or [{"cid": 0, "name": "根目录"}]
-    current_cid = int((stack[-1] or {}).get("cid") or 0)
-    offset = int(meta.get("offset") or 0)
-    page = int(meta.get("page") or 20)
+    current_cid = _safe_int((stack[-1] or {}).get("cid") or 0)
+    offset = _safe_int(meta.get("offset") or 0)
+    page = _safe_positive_int(meta.get("page") or 20, 20)
     try:
         folders, total = await fetch_child_folders(cookie=cookie, current_cid=current_cid, offset=offset, page=page)
     except Exception as e:
@@ -211,7 +223,7 @@ async def _handle_dir_default(ctx: Cloud115DirCallbackContext, token: str) -> No
 async def _handle_dir_pick(ctx: Cloud115DirCallbackContext, token: str, meta: Dict[str, Any]) -> None:
     tg_api = _tg_bot_api_module()
     stack = meta.get("stack") or [{"cid": 0, "name": "根目录"}]
-    cid = int((stack[-1] or {}).get("cid") or 0)
+    cid = _safe_int((stack[-1] or {}).get("cid") or 0)
     path_txt = build_path_text(stack)
     ok = await _persistence_module().persist_cloud115_dir_async(str(cid), dir_name=path_txt)
     await tg_api.tg_answer_callback(ctx.qid, "已保存" if ok else "保存失败")
@@ -228,8 +240,8 @@ async def _handle_dir_up(ctx: Cloud115DirCallbackContext, token: str, meta: Dict
 
 
 async def _handle_dir_page(ctx: Cloud115DirCallbackContext, token: str, meta: Dict[str, Any], action: str) -> None:
-    offset = int(meta.get("offset") or 0)
-    page = int(meta.get("page") or 20)
+    offset = _safe_int(meta.get("offset") or 0)
+    page = _safe_positive_int(meta.get("page") or 20, 20)
     meta["offset"] = offset + page if action == "next" else max(0, offset - page)
     await _render_dir_browser(ctx.chat_id, ctx.user_id, ctx.message_id, token)
 
@@ -240,7 +252,10 @@ async def _handle_dir_open(ctx: Cloud115DirCallbackContext, token: str, meta: Di
     if len(parts) < 2:
         await tg_api.tg_answer_callback(ctx.qid, "无效目录")
         return
-    cid = int(parts[1] or 0)
+    cid = _safe_int(parts[1] or 0)
+    if cid <= 0:
+        await tg_api.tg_answer_callback(ctx.qid, "无效目录")
+        return
     name_map = meta.get("name_map") or {}
     stack = meta.get("stack") or [{"cid": 0, "name": "根目录"}]
     stack.append({"cid": cid, "name": str(name_map.get(str(cid)) or "").strip() or str(cid)})

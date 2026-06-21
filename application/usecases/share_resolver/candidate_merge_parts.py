@@ -171,6 +171,47 @@ def inject_seeds(
             }
 
 
+def _candidate_results(value: Any) -> Any:
+    if not isinstance(value, dict):
+        return []
+    return value.get("results") or value.get("candidates") or []
+
+
+def _candidate_score(candidate: Dict[str, Any]) -> float:
+    try:
+        return float(candidate.get("score") or 0.0)
+    except (ValueError, TypeError):
+        return 0.0
+
+
+def _candidate_identity(candidate: Dict[str, Any]) -> Optional[Tuple[int, str]]:
+    try:
+        tid = int(candidate.get("id") or candidate.get("tmdb_id") or 0)
+    except (ValueError, TypeError):
+        return None
+    if tid <= 0:
+        return None
+    mt = str(candidate.get("media_type") or "movie").lower().strip() or "movie"
+    return tid, mt
+
+
+def _top1_candidate_for_hint(results: Any) -> Optional[Tuple[int, str]]:
+    best_score = -1.0
+    best: Optional[Tuple[int, str]] = None
+    for candidate in results:
+        if not isinstance(candidate, dict):
+            continue
+        score = _candidate_score(candidate)
+        if score <= best_score:
+            continue
+        identity = _candidate_identity(candidate)
+        if identity is None:
+            continue
+        best_score = score
+        best = identity
+    return best
+
+
 def compute_top1_consensus(
     gmap: Dict[str, Dict[str, Any]],
     hint_sources: Dict[str, str],
@@ -190,41 +231,13 @@ def compute_top1_consensus(
     top1_by_hint: Dict[str, Tuple[int, str]] = {}
 
     for hk, gg in (gmap or {}).items():
-        if not isinstance(gg, dict):
-            continue
-
-        # Support both "results" and "candidates" keys for compatibility
-        results = gg.get("results") or gg.get("candidates") or []
+        results = _candidate_results(gg)
         if not results:
             continue
 
-        # Find top-1 by score
-        best_score = -1.0
-        best_tid = 0
-        best_mt = "movie"
-
-        for c in results:
-            if not isinstance(c, dict):
-                continue
-
-            try:
-                sc = float(c.get("score") or 0.0)
-            except (ValueError, TypeError):
-                sc = 0.0
-
-            if sc > best_score:
-                try:
-                    tid = int(c.get("id") or c.get("tmdb_id") or 0)
-                except (ValueError, TypeError):
-                    continue
-
-                if tid > 0:
-                    best_score = sc
-                    best_tid = tid
-                    best_mt = str(c.get("media_type") or "movie").lower().strip() or "movie"
-
-        if best_tid > 0:
-            top1_by_hint[str(hk)] = (best_tid, best_mt)
+        best = _top1_candidate_for_hint(results)
+        if best is not None:
+            top1_by_hint[str(hk)] = best
 
     return top1_by_hint
 
@@ -334,12 +347,12 @@ def build_candidate_list(
 
     if sort_by_fused:
         cands.sort(
-            key=lambda x: float(x.get("_fused_score") if x.get("_fused_score") is not None else x.get("score") or 0),
+            key=_candidate_fused_sort_score,
             reverse=True,
         )
     else:
         cands.sort(
-            key=lambda x: float(x.get("score") or 0),
+            key=lambda x: _candidate_numeric_score(x, "score"),
             reverse=True,
         )
 
@@ -439,6 +452,26 @@ def _apply_year_affinity_delta(candidate: Dict[str, Any], delta: float) -> None:
         )
 
 
+def _candidate_numeric_score(candidate: Dict[str, Any], key: str) -> float:
+    try:
+        return float(candidate.get(key) or 0.0)
+    except (ValueError, TypeError, AttributeError):
+        return 0.0
+
+
+def _candidate_fused_sort_score(candidate: Dict[str, Any]) -> float:
+    try:
+        fused = candidate.get("_fused_score")
+    except AttributeError:
+        return 0.0
+    if fused is not None:
+        try:
+            return float(fused)
+        except (ValueError, TypeError):
+            return _candidate_numeric_score(candidate, "score")
+    return _candidate_numeric_score(candidate, "score")
+
+
 def apply_year_affinity_bias(
     candidates: List[Dict[str, Any]],
     year_ref: Optional[int],
@@ -488,19 +521,17 @@ def apply_title_cache_bias(
 
         try:
             if int(cc.get("tmdb_id") or 0) == int(cached_fp_tid):
-                cc["score"] = round(min(1.0, float(cc.get("score") or 0.0) + bias), 3)
-                try:
-                    cc["_fused_score"] = round(min(1.0, float(cc.get("_fused_score") or cc.get("score") or 0.0) + bias), 5)
-                except (ValueError, TypeError) as e:
-                    logger.warn_once(
-                        "标题缓存偏置：score 字段类型异常（已忽略）。建议：如需排查请查看 traceback；必要时可设置 BIZ_DETAIL=1 输出更多调试细节。",
-                        extra={
-                            "candidate": cc,
-                            "score": cc.get("score"),
-                            "fused_score": cc.get("_fused_score"),
-                        },
-                        exc=e,
-                    )
+                score_base = _candidate_numeric_score(cc, "score")
+                fused_raw = cc.get("_fused_score")
+                if fused_raw is None:
+                    fused_base = score_base
+                else:
+                    try:
+                        fused_base = float(fused_raw)
+                    except (ValueError, TypeError):
+                        fused_base = score_base
+                cc["score"] = round(min(1.0, score_base + bias), 3)
+                cc["_fused_score"] = round(min(1.0, fused_base + bias), 5)
                 cc["_prior"] = "title_cache"
         except (ValueError, TypeError):
             logger.detail(
@@ -572,7 +603,7 @@ def sort_by_fused_score(candidates: List[Dict[str, Any]]) -> List[Dict[str, Any]
     """
     return sorted(
         candidates,
-        key=lambda x: float(x.get("_fused_score") if x.get("_fused_score") is not None else x.get("score") or 0),
+        key=_candidate_fused_sort_score,
         reverse=True,
     )
 

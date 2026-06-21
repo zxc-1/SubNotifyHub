@@ -18,6 +18,15 @@ from core.suppress import suppress
 from ..models import MediaFile, WhitelistData, WhitelistItem
 from .errors import WhitelistPersistenceError
 
+
+def _clone_item(item: WhitelistItem) -> WhitelistItem:
+    return WhitelistItem.from_dict(item.to_dict())
+
+
+def _clone_data(data: WhitelistData) -> WhitelistData:
+    return WhitelistData.from_dict(data.to_dict())
+
+
 # 白名单存储键
 WHITELIST_KEY = "dedup:whitelist"
 
@@ -49,7 +58,6 @@ class WhitelistManager:
                     self._data = WhitelistData.from_json(raw)
                     return self._data
             except Exception as exc:
-                suppress(site="services/dedup/whitelist:load_data", exc=exc, fallback=None)
                 raise WhitelistPersistenceError("whitelist data could not be loaded") from exc
 
         self._data = WhitelistData()
@@ -89,7 +97,7 @@ class WhitelistManager:
         # 检查是否已存在
         for item in data.items:
             if item.item_type == "file" and item.path == path:
-                return item
+                return _clone_item(item)
 
         item = WhitelistItem(
             item_id=str(uuid.uuid4()),
@@ -105,7 +113,7 @@ class WhitelistManager:
         await self._save_data(next_data)
         self._data = next_data
 
-        return item
+        return _clone_item(item)
 
     async def add_directory(
         self,
@@ -129,7 +137,7 @@ class WhitelistManager:
         # 检查是否已存在
         for item in data.items:
             if item.item_type == "directory" and item.path == normalized_path:
-                return item
+                return _clone_item(item)
 
         item = WhitelistItem(
             item_id=str(uuid.uuid4()),
@@ -145,7 +153,7 @@ class WhitelistManager:
         await self._save_data(next_data)
         self._data = next_data
 
-        return item
+        return _clone_item(item)
 
     async def remove(self, item_id: str) -> bool:
         """从白名单移除
@@ -172,7 +180,7 @@ class WhitelistManager:
         Returns:
             白名单数据
         """
-        return await self._load_data()
+        return _clone_data(await self._load_data())
 
     async def get_item(self, item_id: str) -> Optional[WhitelistItem]:
         """获取白名单条目
@@ -184,7 +192,8 @@ class WhitelistManager:
             白名单条目，不存在则返回 None
         """
         data = await self._load_data()
-        return data.get_item(item_id)
+        item = data.get_item(item_id)
+        return _clone_item(item) if item is not None else None
 
     async def is_protected(self, file: MediaFile) -> bool:
         """检查文件是否受保护
@@ -257,7 +266,7 @@ class WhitelistManager:
             文件类型的白名单条目列表
         """
         data = await self._load_data()
-        return [item for item in data.items if item.item_type == "file"]
+        return [_clone_item(item) for item in data.items if item.item_type == "file"]
 
     async def get_directories(self) -> List[WhitelistItem]:
         """获取所有目录类型的白名单条目
@@ -266,7 +275,7 @@ class WhitelistManager:
             目录类型的白名单条目列表
         """
         data = await self._load_data()
-        return [item for item in data.items if item.item_type == "directory"]
+        return [_clone_item(item) for item in data.items if item.item_type == "directory"]
 
     @property
     def total_count(self) -> int:

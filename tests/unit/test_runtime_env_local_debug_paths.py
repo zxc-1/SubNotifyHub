@@ -62,6 +62,27 @@ def test_runtime_env_default_paths_use_debug_root_locally(
     assert get_recent_store_path() == fallback_root / "recent_entries.json"
 
 
+def test_data_fallback_root_trims_env_value(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    root = tmp_path / "runtime-debug"
+    monkeypatch.setenv("DATA_FALLBACK_ROOT", f"  {root}  ")
+
+    assert runtime_env_mod.get_data_fallback_root() == root
+
+
+def test_blank_data_fallback_root_uses_default(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("DATA_FALLBACK_ROOT", "  ")
+
+    assert runtime_env_mod.get_data_fallback_root() == Path("/tmp/emby_notifier_data")
+
+
+def test_runtime_env_blank_env_path_uses_default_container_path(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(runtime_env_mod, "_running_from_project_repo", lambda: False)
+    monkeypatch.setattr(runtime_env_mod, "_path_writable", lambda _p: True)
+    monkeypatch.setenv("ENV_PATH", "")
+
+    assert get_env_path() == Path("/data/.env")
+
+
 def test_runtime_env_keeps_container_defaults_outside_local_repo_runtime(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(runtime_env_mod, "_running_from_project_repo", lambda: False)
     monkeypatch.setattr(runtime_env_mod, "_path_writable", lambda _p: True)

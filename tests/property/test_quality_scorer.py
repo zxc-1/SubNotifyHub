@@ -606,7 +606,9 @@ class TestHelperFunctions:
         assert _detect_resolution_from_path("/movies/test.4K.mkv") == "4K"
         assert _detect_resolution_from_path("/movies/test.1080p.mkv") == "1080p"
         assert _detect_resolution_from_path("/movies/test.720p.mkv") == "720p"
+        assert _detect_resolution_from_path("/movies/test.SD.mkv") == "480p"
         assert _detect_resolution_from_path("/movies/test.mkv") is None
+        assert _detect_resolution_from_path("/movies/Wednesday.S01E01.mkv") is None
 
     def test_detect_codec_from_path(self):
         """从路径检测编码"""

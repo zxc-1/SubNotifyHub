@@ -299,6 +299,34 @@ def test_build_hint_pack_result_payload_uses_shared_parser(monkeypatch: pytest.M
     }
 
 
+def test_hint_pack_state_from_payload_drops_scalar_collection_fields() -> None:
+    from application.usecases.share_resolver.flow_types import hint_pack_state_from_payload
+
+    state = hint_pack_state_from_payload(
+        {
+            "hints_main": "Dune",
+            "hints_msg": {"title": "Dune"},
+            "hints_extra": "extra",
+            "hints2": "Dune",
+            "episode_set": "12",
+            "episode_best_files": {"name": "Dune.mkv"},
+            "dir_path": "Movies/Dune",
+            "video_samples": "Dune.mkv",
+            "selected_hints": "Dune",
+        }
+    )
+
+    assert state.hints_main == []
+    assert state.hints_msg == []
+    assert state.hints_extra == []
+    assert state.hints2 == []
+    assert state.episode_set == []
+    assert state.episode_best_files == []
+    assert state.dir_path == []
+    assert state.video_samples == []
+    assert state.selected_hints == []
+
+
 def test_build_share_evidence_result_payload_normalizes_payload() -> None:
     from application.usecases.share_resolver.flow_types import build_share_evidence_result_payload
 
@@ -376,9 +404,9 @@ def test_candidate_build_context_from_payload_normalizes_payload() -> None:
     assert state.q_title == ""
     assert state.q_year == 2024
     assert state.used_title == ""
-    assert state.used_year is used_year_marker
+    assert state.used_year is None
     assert state.used_mt == ""
-    assert state.used_season == "2"
+    assert state.used_season == 2
     assert state.force_mt == "tv"
     assert state.selected_hints == ["a", "b"]
     assert state.has_main_hint is True
@@ -387,6 +415,55 @@ def test_candidate_build_context_from_payload_normalizes_payload() -> None:
     assert state.evidence_level == 3
     assert state.evidence_level_desc == ""
     assert state.count_mismatch is True
+
+
+def test_candidate_build_context_from_payload_normalizes_numeric_fields() -> None:
+    from application.usecases.share_resolver.flow_types import candidate_build_context_from_payload
+
+    state = candidate_build_context_from_payload(
+        {
+            "q_year": "2024",
+            "used_year": object(),
+            "used_season": "2",
+        }
+    )
+
+    assert state.q_year == 2024
+    assert state.used_year is None
+    assert state.used_season == 2
+
+
+def test_payload_state_parsers_drop_scalar_candidate_and_hint_lists() -> None:
+    from application.usecases.share_resolver.flow_types import (
+        candidate_build_context_from_payload,
+        candidate_decision_state_from_payload,
+        finalize_branch_state_from_payload,
+        tmdb_candidate_pack_from_payload,
+    )
+
+    context_state = candidate_build_context_from_payload({"selected_hints": "Dune"})
+    candidate_state = tmdb_candidate_pack_from_payload(
+        {
+            "cands_all": {"tmdb_id": 42},
+            "cands_show": "bad-candidates",
+            "selected_hints": {"hint": "Dune"},
+        }
+    )
+    finalize_state = finalize_branch_state_from_payload(
+        {
+            "cands_all": {"tmdb_id": 42},
+            "cands_show": "bad-candidates",
+        }
+    )
+    decision_state = candidate_decision_state_from_payload({"cands_all": {"tmdb_id": 42}})
+
+    assert context_state.selected_hints == []
+    assert candidate_state.cands_all == []
+    assert candidate_state.cands_show == []
+    assert candidate_state.selected_hints == []
+    assert finalize_state.cands_all == []
+    assert finalize_state.cands_show == []
+    assert decision_state.cands_all == []
 
 
 def test_build_candidate_build_context_payload_normalizes_defaults() -> None:
@@ -407,11 +484,11 @@ def test_build_candidate_build_context_payload_normalizes_defaults() -> None:
 
     assert payload == {
         "q_title": "Dune",
-        "q_year": "2024",
+        "q_year": 2024,
         "used_title": "Dune",
-        "used_year": "2024",
+        "used_year": 2024,
         "used_mt": "tv",
-        "used_season": "2",
+        "used_season": 2,
         "force_mt": "tv",
         "selected_hints": ["主线索"],
         "has_main_hint": True,

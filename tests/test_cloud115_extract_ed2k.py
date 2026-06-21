@@ -22,3 +22,9 @@ def test_extract_ed2k_html_br_wbr_breaks() -> None:
     html = "<p>ed2k://|file|HMN-663-C.mkv|7226057618|<br/>B387BD49D4A858FEE3CA071025848F41|<wbr></p>"
     got = extract_cloud115_offline_urls(html)
     assert got == ["ed2k://|file|HMN-663-C.mkv|7226057618|b387bd49d4a858fee3ca071025848f41|/"]
+
+
+def test_extract_ed2k_invalid_limit_degrades_to_unlimited() -> None:
+    text = "magnet:?xt=urn:btih:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+    got = extract_cloud115_offline_urls(text, limit="x")
+    assert got == [text]

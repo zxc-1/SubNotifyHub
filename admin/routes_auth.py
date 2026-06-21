@@ -110,7 +110,7 @@ async def admin_change_password(request: Request, user: str = Depends(get_admin_
     new_password = (data.get("new_password") or "").strip()
     current_password = (data.get("current_password") or "").strip()
 
-    must_change = bool(request.session.get("must_change_password", False))
+    must_change = _routes_base.session_bool(request.session.get("must_change_password", False))
 
     uc = get_admin_auth_usecase()
     try:

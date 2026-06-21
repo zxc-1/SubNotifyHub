@@ -156,3 +156,36 @@ def test_ingest_monitor_persists_config_across_instances(tmp_path: Path) -> None
         assert loaded.score_threshold == 0.85
 
     _run(_go())
+
+
+def test_ingest_monitor_on_media_added_loads_persisted_config_before_gate(tmp_path: Path) -> None:
+    """Webhook processing must honor persisted monitor_config after restart.
+
+    A fresh IngestMonitor starts with default enabled=False. If on_media_added()
+    checks that default before loading ConfigStore, enabled monitoring silently
+    skips events until an API read happens to call get_config().
+    """
+
+    async def _go() -> None:
+        store = ConfigStore(storage_path=str(tmp_path / "cfg.json"))
+
+        first = IngestMonitor(config_store=store)
+        await first.update_config(MonitorConfig(enabled=True, strategy="notify"))
+
+        second = IngestMonitor(config_store=store)
+        match = await second.on_media_added(
+            {
+                "Item": {
+                    "Id": "emby-1",
+                    "Name": "Persisted Config Movie",
+                    "Path": "/library/persisted/config.mkv",
+                    "Size": 100,
+                    "ProviderIds": {"Tmdb": "tt-persisted-config"},
+                }
+            }
+        )
+
+        assert match is None
+        assert "tt-persisted-config" in second._known_files
+
+    _run(_go())

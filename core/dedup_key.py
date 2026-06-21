@@ -46,6 +46,33 @@ def _is_library_like_event(ev: str) -> bool:
     return False
 
 
+def _payload_item_dict(payload: dict[str, Any]) -> dict[str, Any]:
+    item = payload.get("Item") or payload.get("item") or {}
+    if isinstance(item, dict) and item:
+        nested = {
+            "Id": item.get("Id") or item.get("id") or item.get("ItemId") or item.get("itemId"),
+            "Name": item.get("Name") or item.get("name") or item.get("ItemName") or item.get("itemName"),
+            "Path": item.get("Path") or item.get("path") or item.get("ItemPath") or item.get("itemPath"),
+            "Type": item.get("Type") or item.get("type") or item.get("ItemType") or item.get("itemType"),
+            "SeriesId": item.get("SeriesId") or item.get("seriesId"),
+            "SeriesName": item.get("SeriesName") or item.get("seriesName"),
+            "ParentIndexNumber": item.get("ParentIndexNumber") or item.get("parentIndexNumber"),
+            "IndexNumber": item.get("IndexNumber") or item.get("indexNumber"),
+        }
+        return {key: value for key, value in nested.items() if value not in (None, "")}
+    flat = {
+        "Id": payload.get("ItemId") or payload.get("itemId"),
+        "Name": payload.get("ItemName") or payload.get("itemName"),
+        "Path": payload.get("ItemPath") or payload.get("itemPath") or payload.get("Path") or payload.get("path"),
+        "Type": payload.get("ItemType") or payload.get("itemType") or payload.get("Type") or payload.get("type"),
+        "SeriesId": payload.get("SeriesId") or payload.get("seriesId"),
+        "SeriesName": payload.get("SeriesName") or payload.get("seriesName"),
+        "ParentIndexNumber": payload.get("ParentIndexNumber") or payload.get("parentIndexNumber"),
+        "IndexNumber": payload.get("IndexNumber") or payload.get("indexNumber"),
+    }
+    return {key: value for key, value in flat.items() if value not in (None, "")}
+
+
 def compute_enqueue_dedup(
     payload: Any,
     *,
@@ -66,11 +93,11 @@ def compute_enqueue_dedup(
     event = ""
 
     if isinstance(payload, dict):
-        event = normalize_event(payload.get("Event") or payload.get("event") or "")
+        event = normalize_event(payload.get("Event") or payload.get("event") or payload.get("NotificationType") or payload.get("notificationType") or "")
         library_id = str(payload.get("LibraryId") or payload.get("libraryId") or "").strip()
 
-        item = payload.get("Item") or payload.get("item") or {}
-        if isinstance(item, dict):
+        item = _payload_item_dict(payload)
+        if item:
             item_id = str(item.get("Id") or item.get("id") or "").strip()
             item_name = str(item.get("Name") or item.get("name") or "").strip()
             item_path = str(item.get("Path") or item.get("path") or "").strip()

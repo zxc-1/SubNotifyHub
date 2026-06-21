@@ -11,7 +11,10 @@ biz = get_biz_logger(__name__)
 
 async def fetch_child_folders(*, cookie: str, current_cid: int, offset: int, page: int) -> Tuple[List[object], int]:
     settings = get_settings()
-    timeout = float(getattr(settings, "CLOUD115_API_TIMEOUT_SEC", 30.0) or 30.0)
+    try:
+        timeout = float(getattr(settings, "CLOUD115_API_TIMEOUT_SEC", 30.0) or 30.0)
+    except (TypeError, ValueError):
+        timeout = 30.0
     client = Cloud115Client(cookie, timeout=timeout)
     try:
         folders, total = await client.list_child_folders(current_cid, offset=offset, limit=page)

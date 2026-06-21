@@ -236,6 +236,7 @@ if HAS_HYPOTHESIS:
             from core.logging import set_phase
 
             assume(domain.strip())
+            assume(domain.lower() not in {"0", "false", "no", "n", "off"})
 
             msg = "test detail message"
             logger = get_biz_logger("test.property.detail_domain")

@@ -8,9 +8,11 @@ Validates: Requirements 15.1, 15.2, 15.3, 15.4, 15.5, 15.6, 15.7
 from __future__ import annotations
 
 import asyncio
+import inspect
 import json
 from dataclasses import asdict, dataclass
 from pathlib import Path
+from types import SimpleNamespace
 from typing import TYPE_CHECKING, Any, Dict, Optional
 
 from core.logging import get_biz_logger
@@ -74,6 +76,18 @@ class NotifyConfig:
     @classmethod
     def from_json(cls, json_str: str) -> "NotifyConfig":
         return cls.from_dict(json.loads(json_str))
+
+
+def _clone_notify_config(config: NotifyConfig) -> NotifyConfig:
+    return NotifyConfig.from_dict(config.to_dict())
+
+
+def _telegram_notifier_accepts_settings(notifier_cls: type[Any]) -> bool:
+    try:
+        signature = inspect.signature(notifier_cls)
+    except (TypeError, ValueError):
+        return True
+    return any(parameter.kind is inspect.Parameter.VAR_KEYWORD or name == "settings" for name, parameter in signature.parameters.items())
 
 
 class DedupNotifier:
@@ -145,7 +159,7 @@ class DedupNotifier:
         """
         if not self._loaded:
             await self._load_config()
-        return self._config or NotifyConfig()
+        return _clone_notify_config(self._config or NotifyConfig())
 
     async def update_config(self, config: NotifyConfig) -> None:
         """更新通知配置
@@ -153,8 +167,9 @@ class DedupNotifier:
         Args:
             config: 新的通知配置
         """
-        await self._save_config(config)
-        self._config = config
+        stored_config = _clone_notify_config(config)
+        await self._save_config(stored_config)
+        self._config = stored_config
 
     async def notify_scan_complete(self, result: "ScanTaskStatus") -> bool:
         """通知扫描完成
@@ -461,7 +476,11 @@ class DedupNotifier:
             from domain.models import NotificationContent
             from notifier.telegram import TelegramNotifier
 
-            notifier = TelegramNotifier()
+            settings = SimpleNamespace(TG_BOT_TOKEN=self._token, TG_CHAT_ID=self._chat_id)
+            if _telegram_notifier_accepts_settings(TelegramNotifier):
+                notifier = TelegramNotifier(settings=settings)
+            else:
+                notifier = TelegramNotifier()
             content = NotificationContent(text=message)
             await notifier.send(content)
 

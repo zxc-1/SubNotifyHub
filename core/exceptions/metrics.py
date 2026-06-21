@@ -69,8 +69,8 @@ class ExceptionMetrics:
 
         Requirements: 6.1
         """
-        category = str(category or "unknown").strip()
-        module = str(module or "unknown").strip()
+        category = str(category or "").strip() or "unknown"
+        module = str(module or "").strip() or "unknown"
 
         with self._instance_lock:
             self.counts[category][module] += 1

@@ -266,6 +266,19 @@ def _warn_close_once(context_name: str, close_err: Exception) -> None:
     )
 
 
+def _warn_context_callback_once(context_name: str, label: str, callback_exc: Exception) -> None:
+    _biz.warn_once(
+        f"安全上下文回调执行失败：{label} 在 {context_name} 抛出 {type(callback_exc).__name__}（{callback_exc}）。"
+        "建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。"
+        "建议：检查回调实现，避免在回调里再次抛异常。",
+        key=f"db_safe_context_cb|{label}|{context_name}|{type(callback_exc).__name__}",
+        context=context_name,
+        callback=label,
+        callback_exc_type=type(callback_exc).__name__,
+        exc_info=True,
+    )
+
+
 def _close_db_connection_sync(connection: Any) -> None:
     connection.close()
 
@@ -366,6 +379,11 @@ def db_safe_context(
             close_on_error=close_on_error,
             close_resource=_close_db_connection_sync,
             warn_close_failure=lambda close_err: _warn_close_once(context_name, close_err),
+            warn_callback_failure=lambda label, callback_exc: _warn_context_callback_once(
+                context_name,
+                label,
+                callback_exc,
+            ),
             handlers=_build_db_safe_context_handlers(context_name=context_name),
         ):
             yield
@@ -391,6 +409,11 @@ async def async_db_safe_context(
             close_on_error=close_on_error,
             close_resource=_close_db_connection_async,
             warn_close_failure=lambda close_err: _warn_close_once(context_name, close_err),
+            warn_callback_failure=lambda label, callback_exc: _warn_context_callback_once(
+                context_name,
+                label,
+                callback_exc,
+            ),
             handlers=_build_db_safe_context_handlers(context_name=context_name),
         ):
             yield

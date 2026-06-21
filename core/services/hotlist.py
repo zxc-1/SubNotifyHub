@@ -9,6 +9,19 @@ from settings.runtime import get_settings
 logger = get_biz_logger_adapter(__name__)
 
 
+def _settings_bool(value: object, *, default: bool = False) -> bool:
+    if isinstance(value, bool):
+        return value
+    if value is None:
+        return default
+    raw = str(value).strip().lower()
+    if raw in {"1", "true", "yes", "on"}:
+        return True
+    if raw in {"0", "false", "no", "off", ""}:
+        return False
+    return bool(value)
+
+
 class HotlistService:
     name = "hotlist_daemon"
 
@@ -19,7 +32,7 @@ class HotlistService:
 
     async def start(self) -> None:
         s = get_settings()
-        if not bool(getattr(s, "HOTLIST_ENABLED", False)):
+        if not _settings_bool(getattr(s, "HOTLIST_ENABLED", False)):
             return
 
         from douban_hotlist.runtime import run_hotlist_daemon

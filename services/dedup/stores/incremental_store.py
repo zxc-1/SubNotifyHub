@@ -75,6 +75,7 @@ class ScanState:
 
     @classmethod
     def from_dict(cls, data: Dict[str, Any]) -> "ScanState":
+        data = data.copy()
         file_states_data = data.pop("file_states", {})
         result = cls(**{k: v for k, v in data.items() if k in cls.__dataclass_fields__})
         result.file_states = {k: FileState.from_dict(v) for k, v in file_states_data.items()}
@@ -83,6 +84,10 @@ class ScanState:
     @classmethod
     def from_json(cls, json_str: str) -> "ScanState":
         return cls.from_dict(json.loads(json_str))
+
+
+def _clone_scan_state(state: ScanState) -> ScanState:
+    return ScanState.from_dict(state.to_dict())
 
 
 @dataclass
@@ -172,7 +177,8 @@ class IncrementalStore:
             扫描状态，无记录返回 None
         """
         await self._ensure_loaded()
-        return self._states.get(target)
+        state = self._states.get(target)
+        return _clone_scan_state(state) if state is not None else None
 
     async def compare_files(
         self,

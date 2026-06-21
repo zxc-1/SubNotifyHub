@@ -134,6 +134,34 @@ def _is_generic_share_title(title: str) -> bool:
     return False
 
 
+def _is_container_token(low: str) -> bool:
+    return low in {"mp4", "mkv", "avi", "mov", "wmv", "flv", "ts", "m2ts", "mpg", "mpeg"}
+
+
+def _is_too_short_hint(low: str, text: str) -> bool:
+    if len(low) >= 3:
+        return False
+    if _is_short_cjk_title_allowed(text):
+        return False
+    return True
+
+
+def _is_season_only_hint(low: str) -> bool:
+    return bool(re.fullmatch(r"s\d{1,2}", low) or re.fullmatch(r"season\s*\d{1,2}", low))
+
+
+def _has_searchable_letters(text: str) -> bool:
+    return bool(re.search(r"[A-Za-z\u4e00-\u9fff]", text))
+
+
+def _is_numbered_media_file(low: str) -> bool:
+    return bool(re.fullmatch(r"\d{1,6}\.(mp4|mkv|avi|mov|wmv|flv|ts|m2ts|mpg|mpeg)", low))
+
+
+def _compact_hint_token(low: str) -> str:
+    return low.replace(" ", "").replace("-", "").replace("_", "")
+
+
 def _fast_hint_strong(best: Dict[str, Any]) -> bool:
     """Return True if the "fast" 115 snapshot hints are strong enough.
 
@@ -182,32 +210,26 @@ def _is_garbage_hint(s: str) -> bool:
     if low.startswith("."):
         return True
     # pure container/extension tokens
-    if low in {"mp4", "mkv", "avi", "mov", "wmv", "flv", "ts", "m2ts", "mpg", "mpeg"}:
+    if _is_container_token(low):
         return True
     # pure digits / too short
     if low.isdigit():
         return True
-    if len(low) < 3:
-        # Allow 2-char CJK titles (common for CN movie names) as long as they are not
-        # generic tag buckets (e.g. “电影/全集/合集”). This helps forwarded-card title
-        # extraction like “斗牛 (2009)” where the core title is 2 chars.
-        if _is_short_cjk_title_allowed(t):
-            return False
+    if _is_too_short_hint(low, t):
         return True
     # season-only tokens like 'S01' / 'Season 1'
-    if re.fullmatch(r"s\d{1,2}", low) or re.fullmatch(r"season\s*\d{1,2}", low):
+    if _is_season_only_hint(low):
         return True
     # no CJK/latin letters at all
-    if not re.search(r"[A-Za-z\u4e00-\u9fff]", t):
+    if not _has_searchable_letters(t):
         return True
     # patterns like "0.mp4" / "52525.mkv"
-    if re.fullmatch(r"\d{1,6}\.(mp4|mkv|avi|mov|wmv|flv|ts|m2ts|mpg|mpeg)", low):
+    if _is_numbered_media_file(low):
         return True
 
     # common category / collection folders (these frequently appear in 115 shares)
     # We only treat them as garbage when the whole hint looks like a tag bucket.
-    low2 = low.replace(" ", "").replace("-", "").replace("_", "")
-    if _looks_like_tag_bucket(low2):
+    if _looks_like_tag_bucket(_compact_hint_token(low)):
         return True
 
     # duplicated directory names like "xxx/xxx" tend to be structural wrappers

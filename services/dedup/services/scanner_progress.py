@@ -38,8 +38,8 @@ def update_estimated_time(
     if speed <= 0:
         return None
 
-    remaining_count = total_count - processed_count
-    estimated_remaining = remaining_count / speed
+    remaining_count = max(total_count - processed_count, 0)
+    estimated_remaining = max(remaining_count / speed, 0.0)
     stats["processed_count"] = processed_count
     stats["total_count"] = total_count
     stats["estimated_remaining_seconds"] = estimated_remaining

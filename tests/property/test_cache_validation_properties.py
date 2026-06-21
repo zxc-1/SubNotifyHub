@@ -150,6 +150,31 @@ class TestCacheValidationThreshold:
         assert not is_valid
         assert "year_mismatch" in (reason or "")
 
+    def test_title_cache_invalid_cached_year_rejects_without_raising(self):
+        """Invalid cached year SHALL reject the cache hit without raising."""
+        is_valid, reason = validate_title_cache_hit(
+            confidence=TITLE_CACHE_MIN_CONFIDENCE,
+            coverage=TITLE_CACHE_MIN_COVERAGE,
+            query_year=2024,
+            cached_year="not-a-year",
+        )
+
+        assert not is_valid
+        assert "year_invalid" in (reason or "")
+
+    def test_validate_cache_hit_rejects_unknown_cache_type(self):
+        """Unknown cache types SHALL not pass validation by only running media-type checks."""
+        result = validate_cache_hit(
+            cache_type="unknown",
+            confidence=1.0,
+            coverage=1.0,
+            evidence_media_type="movie",
+            cached_media_type="movie",
+        )
+
+        assert result["is_valid"] is False
+        assert result["rejection_reason"] == "unknown_cache_type:unknown"
+
 
 # =============================================================================
 # Bad Mapping Disable Tests

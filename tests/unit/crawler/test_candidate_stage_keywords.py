@@ -102,3 +102,38 @@ async def test_process_discover_candidate_records_observability_warning_when_dis
             "status": "discovered",
         }
     ]
+
+
+@pytest.mark.asyncio
+async def test_persist_discovered_candidates_advances_heartbeat_even_when_candidates_need_detail(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    cand_1 = Candidate(external_id="1001", detail_url="https://example.com/t/1001", meta={"title": "A", "fetch_url": "https://example.com/fetch/1001"})
+    cand_2 = Candidate(external_id="1002", detail_url="https://example.com/t/1002", meta={"title": "B", "fetch_url": "https://example.com/fetch/1002"})
+    context = SimpleNamespace(
+        job=SimpleNamespace(source="sehuatang", params={}),
+        plugin=SimpleNamespace(),
+        plugin_ctx={},
+        ctx={},
+        pool=object(),
+    )
+    state = candidate_stage.DiscoverJobState(candidates=[cand_1, cand_2])
+    heartbeat_calls: list[tuple[int, int]] = []
+
+    async def _heartbeat(_context: object, *, progress_done: int, progress_total: int, site: str) -> None:
+        del site
+        heartbeat_calls.append((progress_done, progress_total))
+
+    async def _noop_upsert(*_args: object, **_kwargs: object) -> None:
+        return None
+
+    monkeypatch.setattr(candidate_stage, "_mark_discover_heartbeat", _heartbeat)
+    monkeypatch.setattr(candidate_stage, "_upsert_candidate_stage", _noop_upsert)
+    monkeypatch.setattr(candidate_stage, "_candidate_needs_detail", lambda _record: True)
+    monkeypatch.setattr(
+        candidate_stage, "_materialize_candidate", lambda *_args, **_kwargs: pytest.fail("materialize should not run when candidate needs detail")
+    )
+
+    await candidate_stage.persist_discovered_candidates(context, state)
+
+    assert heartbeat_calls == [(0, 2), (1, 2), (2, 2)]

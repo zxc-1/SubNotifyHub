@@ -8,6 +8,21 @@ from core.time_utils import utc_now
 from crawler.notify import send_tg
 
 
+def _coerce_bool(value: Any, *, default: bool) -> bool:
+    if isinstance(value, bool):
+        return value
+    if value is None:
+        return bool(default)
+    if isinstance(value, str):
+        normalized = value.strip().lower()
+        if normalized in {"1", "true", "yes", "on"}:
+            return True
+        if normalized in {"0", "false", "no", "off", ""}:
+            return False
+        return bool(default)
+    return bool(value)
+
+
 def _cfg_deliver_notify_enabled(cfg: Any) -> bool:
     """Global delivery notify switch.
 
@@ -21,7 +36,7 @@ def _cfg_deliver_notify_enabled(cfg: Any) -> bool:
     try:
         v = cfg.deliver_notify_enabled
         if v is not None:
-            return bool(v)
+            return _coerce_bool(v, default=True)
     except (AttributeError, TypeError):
         pass
     return True
@@ -36,7 +51,7 @@ def _cfg_terminal_notify_default(cfg: Any, terminal_status: str) -> bool:
         try:
             v = cfg.deliver_notify_success
             if v is not None:
-                return bool(v)
+                return _coerce_bool(v, default=True)
         except (AttributeError, TypeError):
             pass
         return True
@@ -45,7 +60,7 @@ def _cfg_terminal_notify_default(cfg: Any, terminal_status: str) -> bool:
         try:
             v = cfg.deliver_notify_failed
             if v is not None:
-                return bool(v)
+                return _coerce_bool(v, default=True)
         except (AttributeError, TypeError):
             pass
         return True
@@ -69,12 +84,12 @@ def _task_notify_allowed(task: dict[str, Any], terminal_status: str, *, cfg: Any
         v = task.get("notify_success")
         if v is None:
             return _cfg_terminal_notify_default(cfg, terminal_status)
-        return bool(v)
+        return _coerce_bool(v, default=_cfg_terminal_notify_default(cfg, terminal_status))
     if terminal_status == "failed":
         v = task.get("notify_failed")
         if v is None:
             return _cfg_terminal_notify_default(cfg, terminal_status)
-        return bool(v)
+        return _coerce_bool(v, default=_cfg_terminal_notify_default(cfg, terminal_status))
     # non-terminal states never notify
     return False
 

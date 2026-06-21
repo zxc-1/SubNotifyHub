@@ -44,6 +44,18 @@ def _offdir_cb_prefix() -> str:
     return str(_prefixes_module().CBPrefix.C115_OFFDIR)
 
 
+def _safe_int(value: Any, default: int = 0) -> int:
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return default
+
+
+def _safe_positive_int(value: Any, default: int) -> int:
+    result = _safe_int(value, default)
+    return result if result > 0 else default
+
+
 def _build_context(cb: Dict[str, Any]) -> Cloud115OffdirContext:
     msg = cb.get("message") or {}
     chat = msg.get("chat") or {}
@@ -196,9 +208,9 @@ async def _render_offdir_browser(chat_id: int, user_id: int, *, edit_message_id:
     meta = item.data or {}
     urls = meta.get("urls") or []
     stack = meta.get("stack") or [{"cid": 0, "name": "根目录"}]
-    current_cid = int((stack[-1] or {}).get("cid") or 0)
-    offset = int(meta.get("offset") or 0)
-    page = int(meta.get("page") or 20)
+    current_cid = _safe_int((stack[-1] or {}).get("cid") or 0)
+    offset = _safe_int(meta.get("offset") or 0)
+    page = _safe_positive_int(meta.get("page") or 20, 20)
     try:
         folders, total = await fetch_child_folders(cookie=cookie, current_cid=current_cid, offset=offset, page=page)
     except Exception as e:
@@ -291,7 +303,7 @@ def _resolve_offdir_handler(ctx: Cloud115OffdirContext, *, token: str, parts: Li
     async def handle_pick() -> None:
         urls = list(meta.get("urls") or [])
         stack = meta.get("stack") or [{"cid": 0, "name": "根目录"}]
-        current_cid = int((stack[-1] or {}).get("cid") or 0)
+        current_cid = _safe_int((stack[-1] or {}).get("cid") or 0)
         SESSION_MANAGER.pop(OFFDIR_SCOPE, token)
         await tg_api.tg_answer_callback(ctx.qid, "已选择目录")
         await _run_submit_result(
@@ -304,8 +316,8 @@ def _resolve_offdir_handler(ctx: Cloud115OffdirContext, *, token: str, parts: Li
         )
 
     async def handle_page() -> None:
-        page = int(meta.get("page") or 20)
-        offset = int(meta.get("offset") or 0)
+        page = _safe_positive_int(meta.get("page") or 20, 20)
+        offset = _safe_int(meta.get("offset") or 0)
         meta["offset"] = offset + page if action == "next" else max(0, offset - page)
         await tg_api.tg_answer_callback(ctx.qid, "翻页")
         await _render_offdir_browser(ctx.chat_id, ctx.user_id, edit_message_id=ctx.message_id, token=token)
@@ -329,7 +341,10 @@ def _resolve_offdir_handler(ctx: Cloud115OffdirContext, *, token: str, parts: Li
         if len(parts) < 3:
             await tg_api.tg_answer_callback(ctx.qid, "无效目录")
             return
-        cid = int(parts[2] or 0)
+        cid = _safe_int(parts[2] or 0)
+        if cid <= 0:
+            await tg_api.tg_answer_callback(ctx.qid, "无效目录")
+            return
         name_map = meta.get("name_map") or {}
         stack = meta.get("stack") or [{"cid": 0, "name": "根目录"}]
         stack.append({"cid": cid, "name": str(name_map.get(str(cid)) or "").strip() or str(cid)})

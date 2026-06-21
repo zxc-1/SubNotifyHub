@@ -97,3 +97,69 @@ async def test_telegram_api_public_wrappers_delegate(
     assert result is marker
     assert seen["args"] == args
     assert seen["kwargs"] == kwargs
+
+
+@pytest.mark.asyncio
+async def test_telegram_bot_api_adapter_get_updates_passes_resolved_token(monkeypatch: pytest.MonkeyPatch) -> None:
+    from tg_bot.infra import telegram_api_adapter
+
+    seen: dict[str, Any] = {}
+
+    async def _fake_get_updates(
+        token: str,
+        *,
+        offset: int | None = None,
+        timeout: int | None = None,
+        allowed_updates: list[str] | None = None,
+    ) -> list[dict[str, Any]]:
+        seen["token"] = token
+        seen["offset"] = offset
+        seen["timeout"] = timeout
+        seen["allowed_updates"] = allowed_updates
+        return [{"update_id": 1}]
+
+    monkeypatch.setattr(telegram_api_adapter, "_resolve_token", lambda _token=None: "resolved-token", raising=False)
+    monkeypatch.setattr(telegram_api_adapter, "tg_get_updates", _fake_get_updates)
+
+    result = await telegram_api_adapter.TelegramBotApiAdapter().get_updates(offset=7, timeout=11, allowed_updates=["message"])
+
+    assert result == [{"update_id": 1}]
+    assert seen == {
+        "token": "resolved-token",
+        "offset": 7,
+        "timeout": 11,
+        "allowed_updates": ["message"],
+    }
+
+
+@pytest.mark.asyncio
+async def test_telegram_bot_api_adapter_get_updates_uses_safe_defaults(monkeypatch: pytest.MonkeyPatch) -> None:
+    from tg_bot.infra import telegram_api_adapter
+
+    seen: dict[str, Any] = {}
+
+    async def _fake_get_updates(
+        token: str,
+        *,
+        offset: int,
+        timeout: int,
+        allowed_updates: list[str] | None = None,
+    ) -> list[dict[str, Any]]:
+        seen["token"] = token
+        seen["offset"] = offset
+        seen["timeout"] = timeout
+        seen["allowed_updates"] = allowed_updates
+        return []
+
+    monkeypatch.setattr(telegram_api_adapter, "_resolve_token", lambda _token=None: "resolved-token", raising=False)
+    monkeypatch.setattr(telegram_api_adapter, "tg_get_updates", _fake_get_updates)
+
+    result = await telegram_api_adapter.TelegramBotApiAdapter().get_updates()
+
+    assert result == []
+    assert seen == {
+        "token": "resolved-token",
+        "offset": 0,
+        "timeout": 25,
+        "allowed_updates": None,
+    }

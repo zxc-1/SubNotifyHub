@@ -65,7 +65,7 @@ def resolve_media_dir(path: str) -> Optional[Path]:
     if not path:
         return None
     try:
-        p = Path(str(path)).expanduser()
+        p = Path(str(path).replace("\\", "/")).expanduser()
     except Exception as e:
         logger.fail(
             "解析媒体路径失败：无法将输入路径转换为可用的文件系统路径。建议：检查上游传入的 path 是否为空、包含非法字符或编码异常。",

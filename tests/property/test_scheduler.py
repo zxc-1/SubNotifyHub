@@ -229,6 +229,24 @@ class TestScheduleConfigValidity:
         result = run_async(scheduler.update_config(config))
         assert result is False
 
+    def test_enabled_cron_config_without_expression_rejected(self):
+        """启用 cron 模式时缺少 cron_expression 应被拒绝"""
+        config = ScheduleConfig(
+            enabled=True,
+            schedule_type="cron",
+            cron_expression=None,
+        )
+
+        async def run_test():
+            scheduler = DedupScheduler()
+            try:
+                return await scheduler.update_config(config)
+            finally:
+                await scheduler.stop()
+
+        result = run_async(run_test())
+        assert result is False
+
 
 # ============================================================================
 # Property 40: 定时任务执行正确性

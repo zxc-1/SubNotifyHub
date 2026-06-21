@@ -123,7 +123,7 @@ def detect_resolution(path: str) -> Optional[str]:
         return "1080p"
     if "720p" in path_lower:
         return "720p"
-    if "480p" in path_lower or "sd" in path_lower:
+    if "480p" in path_lower or re.search(r"(?<![a-z0-9])sd(?![a-z0-9])", path_lower):
         return "480p"
     return None
 

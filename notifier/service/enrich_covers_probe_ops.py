@@ -18,6 +18,19 @@ from . import enrich_covers_remote_ops
 from .enrich_covers_shared import biz, safe_url_for_log
 
 
+def _settings_bool(value: object, *, default: bool = True) -> bool:
+    if isinstance(value, str):
+        normalized = value.strip().lower()
+        if normalized in {"1", "true", "yes", "on"}:
+            return True
+        if normalized in {"0", "false", "no", "off", ""}:
+            return False
+        return bool(default)
+    if value is None:
+        return bool(default)
+    return bool(value)
+
+
 async def maybe_cache_adult_poster(
     *,
     poster_path: Optional[str],
@@ -198,14 +211,17 @@ async def run_fast_probe_if_enabled(
     fanart_path: Optional[str],
     fanart_url: Optional[str],
 ) -> Tuple[Optional[Tuple[Optional[str], Optional[str], Optional[str], Optional[str], LocalMeta]], Optional[TmdbMeta]]:
-    if fanart_path or fanart_url or not bool(getattr(settings, "COVERS_FAST_PROBE_ENABLED", True)):
+    if fanart_path or fanart_url or not _settings_bool(getattr(settings, "COVERS_FAST_PROBE_ENABLED", True), default=True):
         return None, tmdb_meta
-    budget_ms = max(0, int(getattr(settings, "COVERS_FAST_PROBE_BUDGET_MS", 0) or 0))
+    try:
+        budget_ms = max(0, int(getattr(settings, "COVERS_FAST_PROBE_BUDGET_MS", 0) or 0))
+    except (TypeError, ValueError):
+        budget_ms = 0
     if budget_ms <= 0:
         return None, tmdb_meta
     biz.detail("fanart 缺失：启动快探测（不进入等待窗口前的快速兜底尝试）。", 预算ms=budget_ms, 条目ID=item_id)
 
-    if bool(getattr(settings, "EMBY_COVER_PROBE_IMAGES_ENABLED", True)):
+    if _settings_bool(getattr(settings, "EMBY_COVER_PROBE_IMAGES_ENABLED", True), default=True):
         emby_probe_result = await try_emby_fast_probe(
             item_id=item_id,
             item_raw=item_raw,

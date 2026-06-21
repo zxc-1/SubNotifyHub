@@ -186,13 +186,17 @@ def _append_path_language_hints(candidates: List[str], path: Optional[str]) -> N
     except Exception as e:
         biz.warn_once("⚠️ 从路径猜测语言失败。建议：如需排查请查看 traceback；必要时可设置 BIZ_DETAIL=1 输出更多调试细节。", exc=e)
         return
-    if any(k in lowered for k in ["chs", "cht", "mandarin", "chinese", "zh"]):
+
+    def _has_token(*tokens: str) -> bool:
+        return any(re.search(rf"(?<![a-z0-9]){re.escape(token)}(?![a-z0-9])", lowered) for token in tokens)
+
+    if any(k in lowered for k in ["mandarin", "chinese"]) or _has_token("chs", "cht", "zh"):
         candidates.append("zh")
-    if any(k in lowered for k in ["jpn", "japanese", "ja"]):
+    if "japanese" in lowered or _has_token("jpn", "ja"):
         candidates.append("ja")
-    if any(k in lowered for k in ["kor", "korean", "ko"]):
+    if "korean" in lowered or _has_token("kor", "ko"):
         candidates.append("ko")
-    if any(k in lowered for k in ["eng", "english", "en"]):
+    if "english" in lowered or _has_token("eng", "en"):
         candidates.append("en")
 
 

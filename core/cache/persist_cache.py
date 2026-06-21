@@ -79,6 +79,24 @@ _KV_LOG_LAST: dict[str, float] = {}
 
 _LAST_CHECKPOINT_TS: float = 0.0
 _LAST_VACUUM_TS: float = 0.0
+_KNOWN_DB_PATHS_LOCK = threading.Lock()
+_KNOWN_DB_PATHS: set[str] = set()
+
+
+def _coerce_bool(value: Any, *, default: bool = False) -> bool:
+    if isinstance(value, bool):
+        return value
+    if value is None:
+        return default
+    if isinstance(value, str):
+        s = value.strip().lower()
+        if not s:
+            return default
+        if s in {"1", "true", "yes", "y", "on"}:
+            return True
+        if s in {"0", "false", "no", "n", "off"}:
+            return False
+    return bool(value)
 
 
 def _db_path() -> str:
@@ -120,6 +138,8 @@ def _conn() -> sqlite3.Connection:
 def _get_pool() -> Any:
     """获取 persist_cache 数据库连接池"""
     db_path = _db_path()
+    with _KNOWN_DB_PATHS_LOCK:
+        _KNOWN_DB_PATHS.add(db_path)
 
     # 确保目录存在
     try:
@@ -149,8 +169,19 @@ def close_cache_db() -> None:
     应在应用关闭时调用。
     """
     db_path = _db_path()
-    if remove_sync_pool(db_path, close=True, timeout=5.0):
-        biz.ok(f"persist_cache 数据库连接池已关闭：{db_path}", db_path=db_path)
+    with _KNOWN_DB_PATHS_LOCK:
+        paths = set(_KNOWN_DB_PATHS)
+        paths.add(db_path)
+
+    closed_paths: set[str] = set()
+    for path in sorted(paths):
+        if remove_sync_pool(path, close=True, timeout=5.0):
+            closed_paths.add(path)
+            biz.ok(f"persist_cache 数据库连接池已关闭：{path}", db_path=path)
+
+    if closed_paths:
+        with _KNOWN_DB_PATHS_LOCK:
+            _KNOWN_DB_PATHS.difference_update(closed_paths)
 
 
 def _ensure_tables(c: sqlite3.Connection) -> None:
@@ -217,7 +248,7 @@ def kv_cache_get_json(key: str) -> Optional[Any]:
             if not row:
                 return None
             v, exp_ts = row
-            if exp_ts is not None and int(exp_ts) > 0 and int(exp_ts) < now:
+            if exp_ts is not None and int(exp_ts) > 0 and int(exp_ts) <= now:
                 try:
                     c.execute("DELETE FROM kv_cache WHERE k=?", (str(key),))
                     c.commit()
@@ -310,18 +341,23 @@ def kv_cache_set_json_if_absent(key: str, value: Any, *, ttl_sec: int | None = N
             )
             return False
 
+        now_ts = int(time.time())
         exp_ts = None
         if ttl_sec is not None:
             try:
                 ttl = int(ttl_sec)
                 if ttl > 0:
-                    exp_ts = int(time.time()) + ttl
+                    exp_ts = now_ts + ttl
             except (TypeError, ValueError):
                 exp_ts = None
 
         pool = _get_pool()
         with pool.connection(auto_commit=False) as c:
             _ensure_tables(c)
+            c.execute(
+                "DELETE FROM kv_cache WHERE k=? AND exp_ts IS NOT NULL AND exp_ts>0 AND exp_ts<=?",
+                (str(key), now_ts),
+            )
             cur = c.execute(
                 "INSERT OR IGNORE INTO kv_cache(k, v, exp_ts) VALUES(?,?,?)",
                 (str(key), payload, exp_ts),
@@ -369,7 +405,7 @@ def kv_cache_purge_expired(*, max_delete: int = 200) -> None:
         with pool.connection() as c:
             _ensure_tables(c)
             rows = c.execute(
-                "SELECT k FROM kv_cache WHERE exp_ts IS NOT NULL AND exp_ts>0 AND exp_ts<? ORDER BY exp_ts ASC LIMIT ?",
+                "SELECT k FROM kv_cache WHERE exp_ts IS NOT NULL AND exp_ts>0 AND exp_ts<=? ORDER BY exp_ts ASC LIMIT ?",
                 (now, int(max_delete)),
             ).fetchall()
             keys = [r[0] for r in rows if r and r[0] is not None]
@@ -411,7 +447,7 @@ def _maintenance_throttled() -> None:
     # vacuum at most daily, opt-in only
     try:
         s = get_settings()
-        vacuum = bool(getattr(s, "KV_CACHE_VACUUM", False))
+        vacuum = _coerce_bool(getattr(s, "KV_CACHE_VACUUM", False))
     except (AttributeError, TypeError, ValueError):
         # AttributeError: settings 对象没有 KV_CACHE_VACUUM 属性
         # TypeError: 类型转换失败

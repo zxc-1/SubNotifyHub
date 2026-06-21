@@ -7,6 +7,19 @@ from typing import Any, Awaitable, Callable
 from .hdhive_checkin_planner import HDHiveCheckinPlan
 
 
+def _settings_bool(value: object, *, default: bool = True) -> bool:
+    if isinstance(value, bool):
+        return value
+    if value is None:
+        return default
+    raw = str(value).strip().lower()
+    if raw in {"1", "true", "yes", "on"}:
+        return True
+    if raw in {"0", "false", "no", "off", ""}:
+        return False
+    return bool(value)
+
+
 @dataclass(slots=True)
 class HDHiveCheckinExecutionResult:
     results: list[dict[str, Any]]
@@ -45,7 +58,7 @@ class HDHiveCheckinExecutor:
         suppressed_fail_n, alert_failures, recovered = await self._apply_notify_policy(results)
 
         settings = self._get_settings()
-        notify_always = bool(getattr(settings, "HDHIVE_CHECKIN_NOTIFY_ALWAYS", True))
+        notify_always = _settings_bool(getattr(settings, "HDHIVE_CHECKIN_NOTIFY_ALWAYS", True), default=True)
         if (not notify_always) and (not alert_failures) and (not recovered):
             return HDHiveCheckinExecutionResult(results=results)
 

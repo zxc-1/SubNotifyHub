@@ -37,8 +37,8 @@ def _load_usecase_with_stale_tmdb_lookup(monkeypatch) -> ModuleType:
     cache_module.resolve_from_caches_initial = lambda *_args, **_kwargs: None
     cache_module.resolve_from_caches_with_sig = lambda *_args, **_kwargs: None
 
-    decide_module = ModuleType("application.usecases.share_resolver.decide")
-    decide_module.decide_best_candidate = lambda *_args, **_kwargs: None
+    decision_rules_module = ModuleType("application.usecases.share_resolver.decision_rules")
+    decision_rules_module.decide_best_candidate = lambda *_args, **_kwargs: None
 
     live_flow_candidate_helpers = ModuleType("application.usecases.share_resolver.flow_candidate_helpers")
 
@@ -85,8 +85,9 @@ def _load_usecase_with_stale_tmdb_lookup(monkeypatch) -> ModuleType:
     gateways_module = ModuleType("application.usecases.share_resolver.gateways")
     gateways_module.tmdb_detail_safe = lambda *_args, **_kwargs: None
 
-    hints_module = ModuleType("application.usecases.share_resolver.hints")
-    hints_module.build_hint_pack = lambda *_args, **_kwargs: None
+    hints_pkg = _make_package("application.usecases.share_resolver.hints")
+    hints_core_module = ModuleType("application.usecases.share_resolver.hints.hints_core")
+    hints_core_module.build_hint_pack = lambda *_args, **_kwargs: None
 
     persist_module = ModuleType("application.usecases.share_resolver.persist")
     persist_module.finalize = lambda *_args, **_kwargs: None
@@ -101,8 +102,8 @@ def _load_usecase_with_stale_tmdb_lookup(monkeypatch) -> ModuleType:
     repo_module.init_db = lambda: None
     repo_module.upsert_mapping = lambda *_args, **_kwargs: None
 
-    snapshot_module = ModuleType("application.usecases.share_resolver.snapshot")
-    snapshot_module.fetch_share_evidence = lambda *_args, **_kwargs: None
+    snapshot_scan_flow_module = ModuleType("application.usecases.share_resolver.snapshot_scan_flow")
+    snapshot_scan_flow_module.fetch_share_evidence = lambda *_args, **_kwargs: None
 
     live_pre_resolve = ModuleType("application.usecases.share_resolver.pre_resolve")
 
@@ -137,7 +138,7 @@ def _load_usecase_with_stale_tmdb_lookup(monkeypatch) -> ModuleType:
         "application.usecases.share_resolver": resolver_pkg,
         "core.logging": core_logging,
         "application.usecases.share_resolver.cache": cache_module,
-        "application.usecases.share_resolver.decide": decide_module,
+        "application.usecases.share_resolver.decision_rules": decision_rules_module,
         "application.usecases.share_resolver.flow_candidate_helpers": live_flow_candidate_helpers,
         "application.usecases.share_resolver.flow_candidates": stale_flow_candidates,
         "application.usecases.share_resolver.flow_explicit": flow_explicit_module,
@@ -145,11 +146,12 @@ def _load_usecase_with_stale_tmdb_lookup(monkeypatch) -> ModuleType:
         "application.usecases.share_resolver.flow_prepare": flow_prepare_module,
         "application.usecases.share_resolver.flow_types": flow_types_module,
         "application.usecases.share_resolver.gateways": gateways_module,
-        "application.usecases.share_resolver.hints": hints_module,
+        "application.usecases.share_resolver.hints": hints_pkg,
+        "application.usecases.share_resolver.hints.hints_core": hints_core_module,
         "application.usecases.share_resolver.persist": persist_module,
         "application.usecases.share_resolver.ports_access": ports_access_module,
         "application.usecases.share_resolver.repo": repo_module,
-        "application.usecases.share_resolver.snapshot": snapshot_module,
+        "application.usecases.share_resolver.snapshot_scan_flow": snapshot_scan_flow_module,
         "application.usecases.share_resolver.pre_resolve": live_pre_resolve,
         "application.usecases.share_resolver.tmdb_candidate_flow": live_tmdb_candidate_flow,
         "application.usecases.share_resolver.tmdb_lookup": stale_tmdb_lookup,

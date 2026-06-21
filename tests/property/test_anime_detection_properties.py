@@ -325,6 +325,13 @@ class TestSeasonSuffixNormalization:
         assert normalized == title
         assert season_num is None
 
+    def test_normalizes_multi_character_chinese_season_number(self):
+        """Multi-character Chinese season numbers SHALL be normalized."""
+        normalized, season_num = normalize_season_suffix("动漫名称 第十一季")
+
+        assert season_num == 11
+        assert "Season 11" in normalized
+
     def test_empty_string_unchanged(self):
         """Empty string SHALL remain unchanged."""
         normalized, season_num = normalize_season_suffix("")

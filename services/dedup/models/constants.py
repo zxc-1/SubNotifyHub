@@ -15,6 +15,7 @@ VIDEO_EXTENSIONS = frozenset(
         ".webm",
         ".rmvb",
         ".rm",
+        ".bdmv",
         ".mpg",
         ".mpeg",
         ".vob",
@@ -115,7 +116,9 @@ STUDIO_SCORES = {
 }
 
 
-def is_video_file(filename: str) -> bool:
+def is_video_file(filename: str | None) -> bool:
     """判断是否为视频文件"""
+    if not filename:
+        return False
     ext = os.path.splitext(filename)[1].lower()
     return ext in VIDEO_EXTENSIONS

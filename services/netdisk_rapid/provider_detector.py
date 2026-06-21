@@ -9,19 +9,19 @@ from services.netdisk_rapid.models import DetectedShare, ShareInput
 class ShareProviderDetector:
     def detect(self, share: ShareInput) -> DetectedShare:
         parsed = urlparse(share.raw_url)
-        if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+        if parsed.scheme not in {"http", "https"} or not parsed.hostname:
             raise NetdiskRapidError("SOURCE_SHARE_PARSE_FAILED", "share URL must be http(s)")
 
         if share.provider_hint:
             return DetectedShare(
                 provider=share.provider_hint,
-                share_id=self._last_path_part(parsed.path),
+                share_id=self._share_id_from_url(share.provider_hint, parsed.path, parsed.query),
                 password=share.password,
                 raw_url=share.raw_url,
                 confidence="medium",
             )
 
-        provider = self._provider_from_host(parsed.netloc)
+        provider = self._provider_from_host(parsed.hostname)
         share_id = self._share_id_from_url(provider, parsed.path, parsed.query)
         return DetectedShare(provider, share_id, share.password, share.raw_url, "high")
 

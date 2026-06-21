@@ -23,7 +23,7 @@ from typing import Optional
 
 from core.logging import get_biz_logger
 from settings.env_sources import has_override
-from settings.runtime import get_settings
+from settings.runtime import get_settings, has_explicit_settings
 from settings.runtime_binding import get_settings_optional
 
 biz = get_biz_logger(__name__)
@@ -106,8 +106,20 @@ def get_timeout(category: TimeoutCategory, default: Optional[float] = None) -> f
     env_key = f"TIMEOUT_{category.value.upper()}"
 
     # If the caller provides a custom default, it only applies when there is no
-    # override in ENV/.env.
-    if default is not None and not has_override(env_key) and get_settings_optional() is None:
+    # override in injected Settings/ENV/.env.
+    if default is not None and get_settings_optional() is None and not has_override(env_key):
+        if has_explicit_settings():
+            try:
+                return float(getattr(get_settings().unwrap(), env_key))
+            except Exception as exc:
+                biz.detail("超时配置读取失败：显式 settings 中缺少或无法解析配置，继续尝试默认链路。", 环境变量=env_key, exc=exc)
+        try:
+            configured = float(getattr(get_settings().unwrap(), env_key))
+            builtin_default = float(_TIMEOUT_DEFAULTS.get(category, _FALLBACK_TIMEOUT))
+            if configured != builtin_default:
+                return configured
+        except Exception as exc:
+            biz.detail("超时配置读取失败：注入 settings 中缺少或无法解析配置，使用调用方默认值。", 环境变量=env_key, exc=exc)
         return float(default)
 
     try:

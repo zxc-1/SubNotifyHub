@@ -70,6 +70,26 @@ biz = get_biz_logger(__name__)
 _guessit = None
 _guessit_tried = False
 
+_BOOL_TRUE = {"1", "true", "yes", "on"}
+_BOOL_FALSE = {"0", "false", "no", "off", ""}
+
+
+def _settings_bool(settings: object, attr: str, default: bool = False) -> bool:
+    try:
+        value = getattr(settings, attr, default)
+    except (AttributeError, TypeError):
+        return default
+    if isinstance(value, bool):
+        return value
+    if value is None:
+        return default
+    raw = str(value).strip().lower()
+    if raw in _BOOL_TRUE:
+        return True
+    if raw in _BOOL_FALSE:
+        return False
+    return bool(value)
+
 
 def _ensure_guessit() -> Any:
     global _guessit, _guessit_tried
@@ -246,7 +266,7 @@ async def guess_tmdb_from_filename(  # noqa: C901  # modularity: ignore
 
         # Step 6.5: External-ID recall if still low quality
         s2 = get_settings()
-        if bool(getattr(s2, "TMDB_ENABLE_EXTERNAL_ID_RECALL", True)) and pool_is_low_quality(merged, title, year):
+        if _settings_bool(s2, "TMDB_ENABLE_EXTERNAL_ID_RECALL", True) and pool_is_low_quality(merged, title, year):
             try:
                 biz.step("外部 ID 兜底召回", i=3, total=5, strategy="imdb/douban -> tmdb /find")
                 imdb_id, provider = await resolve_imdb_id(title, year)
@@ -368,7 +388,7 @@ async def guess_tmdb_from_filename(  # noqa: C901  # modularity: ignore
 async def _try_external_id_match(filename: str) -> Optional[Dict[str, Any]]:
     """Try to match via external ID (IMDb)."""
     imdb_id = extract_imdb_id_from_text(filename)
-    if not imdb_id or not bool(getattr(get_settings(), "TMDB_ENABLE_EXTERNAL_ID_FIND", True)):
+    if not imdb_id or not _settings_bool(get_settings(), "TMDB_ENABLE_EXTERNAL_ID_FIND", True):
         return None
 
     try:
@@ -411,7 +431,7 @@ async def _try_external_id_match(filename: str) -> Optional[Dict[str, Any]]:
                 "year": c0.year,
                 "media_type": c0.media_type,
                 "score": 0.999,
-                "rating": round(rating, 1) if rating else None,
+                "rating": round(rating, 1) if rating is not None else None,
                 "vote_count": vote_count,
                 "_locked": True,
             }
@@ -422,7 +442,7 @@ async def _try_external_id_match(filename: str) -> Optional[Dict[str, Any]]:
             "year": c0.year,
             "media_type": c0.media_type,
             "score": 0.999,
-            "rating": round(rating, 1) if rating else None,
+            "rating": round(rating, 1) if rating is not None else None,
             "vote_count": vote_count,
         },
     }
@@ -432,7 +452,7 @@ def _apply_guessit(  # noqa: C901  # modularity: ignore
     filename: str, title: str, year: Optional[int], season: Optional[int]
 ) -> Tuple[str, Optional[int], Optional[int]]:
     """Apply guessit parsing if available."""
-    if not bool(getattr(get_settings(), "TMDB_ENABLE_GUESSIT", True)):
+    if not _settings_bool(get_settings(), "TMDB_ENABLE_GUESSIT", True):
         return title, year, season
 
     g = _ensure_guessit()

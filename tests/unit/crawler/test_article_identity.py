@@ -33,3 +33,16 @@ def test_t66y_detail_url_extracts_numeric_tid() -> None:
     assert identity.source_tid == 7178150
     assert identity.magnet_hash == "259214e38a3391fb4a56881648780d01bafd369b"
     assert identity.canonical_detail_url == detail_url
+
+
+def test_extract_magnet_hash_accepts_base32_btih() -> None:
+    detail_url = "https://example/detail"
+    identity = build_article_identity(
+        source="demo",
+        external_id="",
+        detail_url=detail_url,
+        magnet="magnet:?xt=urn:btih:ABCDEFGHIJKLMNOPQRSTUVWXYZ234567&dn=demo",
+        raw={},
+    )
+
+    assert identity.magnet_hash == "abcdefghijklmnopqrstuvwxyz234567"

@@ -21,6 +21,13 @@ from .decision_result_builder import (
 logger = get_biz_logger_adapter(__name__)
 
 
+def _safe_float(value, default=0.0):
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return default
+
+
 def _build_auto_pick_context(
     *,
     q_title,
@@ -35,17 +42,19 @@ def _build_auto_pick_context(
     episode_dup_count,
     count_mismatch,
 ):
+    selected_count = safe_int(selected_hints_count, default=0) or 0
+    dup_count = safe_int(episode_dup_count, default=0) or 0
     return {
-        "selected_hints_count": int(selected_hints_count or 0),
+        "selected_hints_count": selected_count,
         "has_main_hint": bool(has_main_hint),
-        "require_consensus": bool((selected_hints_count or 0) >= 2),
+        "require_consensus": bool(selected_count >= 2),
         "force_media_type": force_mt,
         "query_title": (q_title or used_title or "").strip(),
         "query_year": q_year,
-        "standard_rate": float(standard_rate or 0.0),
+        "standard_rate": _safe_float(standard_rate),
         "episode_count": int(len(episode_set or []) if episode_set is not None else 0),
         "episode_best_count": int(len(episode_best_files or []) if episode_best_files is not None else 0),
-        "episode_dup_count": int(episode_dup_count or 0),
+        "episode_dup_count": dup_count,
         "count_mismatch": bool(count_mismatch),
     }
 
@@ -74,15 +83,61 @@ def _compute_auto_metrics(
     picked,
     cands_all,
 ):
-    auto_score = float(picked.get("score") or 0.0)
-    auto_cov = float(picked.get("coverage") or 0.0) if picked.get("coverage") is not None else 0.0
-    auto_gap = float(picked.get("gap") or 0.0)
+    auto_score = _safe_float(picked.get("score") or 0.0)
+    auto_cov = _safe_float(picked.get("coverage") or 0.0) if picked.get("coverage") is not None else 0.0
+    auto_gap = _safe_float(picked.get("gap") or 0.0)
     auto_year = safe_int(picked.get("year")) or _infer_year_from_title(str(picked.get("title") or ""))
 
     if auto_gap <= 0.0 and len(cands_all) > 1:
-        auto_gap = float(cands_all[0].get("score") or 0.0) - float(cands_all[1].get("score") or 0.0)
+        auto_gap = _safe_float(cands_all[0].get("score") or 0.0) - _safe_float(cands_all[1].get("score") or 0.0)
 
     return auto_score, auto_cov, auto_gap, auto_year
+
+
+def _base_auto_strength(*, ok_pick, strong_eq, weak_single_auto_sub):
+    auto_strength = "strong" if ok_pick else "weak"
+    if not ok_pick:
+        return auto_strength
+    if strong_eq:
+        auto_strength = "medium"
+    if weak_single_auto_sub:
+        auto_strength = "weak"
+    return auto_strength
+
+
+def _auto_strength_year_is_weak(*, q_year, auto_year):
+    if q_year is None:
+        return False
+    q_y = safe_int(q_year)
+    auto_y = safe_int(auto_year)
+    if q_y is None or auto_y is None:
+        return True
+    return abs(auto_y - q_y) >= DECIDE_STRENGTH_MAX_YEAR_DIFF
+
+
+def _auto_strength_media_type_is_weak(*, force_mt, picked):
+    return force_mt == "tv" and str(picked.get("media_type") or "").strip().lower() == "movie"
+
+
+def _auto_strength_many_candidates_gap_is_weak(*, cands_all, auto_gap):
+    return len(cands_all) >= DECIDE_STRENGTH_MANY_CANDIDATES and _safe_float(auto_gap) < DECIDE_STRENGTH_MANY_CANDIDATES_MIN_GAP
+
+
+def _auto_strength_short_query_is_weak(*, q_title, used_title):
+    q_eff = str((q_title or used_title or "")).strip()
+    return len(q_eff) <= DECIDE_STRENGTH_SHORT_TITLE_MAX_LEN
+
+
+def _should_downgrade_auto_strength(*, cands_all, q_title, used_title, q_year, auto_year, force_mt, picked, auto_gap):
+    if len(cands_all) <= 1:
+        return True
+    if _auto_strength_year_is_weak(q_year=q_year, auto_year=auto_year):
+        return True
+    if _auto_strength_media_type_is_weak(force_mt=force_mt, picked=picked):
+        return True
+    if _auto_strength_many_candidates_gap_is_weak(cands_all=cands_all, auto_gap=auto_gap):
+        return True
+    return _auto_strength_short_query_is_weak(q_title=q_title, used_title=used_title)
 
 
 def _apply_auto_strength_rules(
@@ -99,30 +154,20 @@ def _apply_auto_strength_rules(
     picked,
     auto_gap,
 ):
-    auto_strength = "strong" if ok_pick else "weak"
-    if not ok_pick:
+    auto_strength = _base_auto_strength(ok_pick=ok_pick, strong_eq=strong_eq, weak_single_auto_sub=weak_single_auto_sub)
+    if not ok_pick or strong_eq:
         return auto_strength
 
-    if strong_eq:
-        auto_strength = "medium"
-    if weak_single_auto_sub:
-        auto_strength = "weak"
-    if strong_eq:
-        return auto_strength
-
-    if len(cands_all) <= 1:
-        auto_strength = "weak"
-    if q_year is not None and auto_year is None:
-        auto_strength = "weak"
-    if q_year is not None and auto_year is not None and abs(int(auto_year) - int(q_year)) >= DECIDE_STRENGTH_MAX_YEAR_DIFF:
-        auto_strength = "weak"
-    if force_mt == "tv" and str(picked.get("media_type") or "").strip().lower() == "movie":
-        auto_strength = "weak"
-    if len(cands_all) >= DECIDE_STRENGTH_MANY_CANDIDATES and auto_gap < DECIDE_STRENGTH_MANY_CANDIDATES_MIN_GAP:
-        auto_strength = "weak"
-
-    q_eff = str((q_title or used_title or "")).strip()
-    if len(q_eff) <= DECIDE_STRENGTH_SHORT_TITLE_MAX_LEN:
+    if _should_downgrade_auto_strength(
+        cands_all=cands_all,
+        q_title=q_title,
+        used_title=used_title,
+        q_year=q_year,
+        auto_year=auto_year,
+        force_mt=force_mt,
+        picked=picked,
+        auto_gap=auto_gap,
+    ):
         auto_strength = "weak"
     return auto_strength
 

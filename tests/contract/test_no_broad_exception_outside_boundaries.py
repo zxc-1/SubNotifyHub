@@ -22,6 +22,7 @@ TRACKED_PATH_REASONS = {}
 
 PATH_REASON_PREFIXES = (
     ("application/usecases/ingest_emby_webhook.py::", "入库 webhook shadow-outbox 容错边界"),
+    ("application/usecases/ingest_emby_webhook_support.py::", "入库 webhook shadow-outbox 容错边界"),
     ("application/usecases/share_resolver/", "share resolver 兼容/候选恢复热点"),
     ("services/admin_auth/usecases.py::", "管理员认证 best-effort 边界"),
     ("services/admin_config/usecases.py::", "管理员配置读写边界"),

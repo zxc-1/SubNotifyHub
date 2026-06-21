@@ -43,6 +43,8 @@ class PoolConfig:
             raise ValidationError(f"max_idle_time must be > 0, got {self.max_idle_time}")
         if self.connection_timeout <= 0:
             raise ValidationError(f"connection_timeout must be > 0, got {self.connection_timeout}")
+        if self.health_check_interval <= 0:
+            raise ValidationError(f"health_check_interval must be > 0, got {self.health_check_interval}")
 
     @classmethod
     def from_env(cls) -> PoolConfig:

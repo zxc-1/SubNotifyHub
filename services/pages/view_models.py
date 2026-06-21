@@ -335,11 +335,11 @@ async def _load_dashboard_stats_context(*, app: Optional[Any]) -> Dict[str, Any]
 
     return {
         "stats": {
-            "media_total": int(payload.get("media_total") or 0),
-            "weekly_additions": int(payload.get("weekly_additions") or 0),
-            "hotlist_count": int(payload.get("hotlist_count") or 0),
-            "active_lists": int(payload.get("active_lists") or 0),
-            "pending_count": int(payload.get("pending_count") or 0),
+            "media_total": _safe_int(payload.get("media_total")),
+            "weekly_additions": _safe_int(payload.get("weekly_additions")),
+            "hotlist_count": _safe_int(payload.get("hotlist_count")),
+            "active_lists": _safe_int(payload.get("active_lists")),
+            "pending_count": _safe_int(payload.get("pending_count")),
         }
     }
 
@@ -414,3 +414,10 @@ def _merge_dashboard_patch(ctx: DashboardContext, patch: Dict[str, Any]) -> None
             continue
         if value is not None:
             setattr(ctx, key, value)
+
+
+def _safe_int(value: Any, default: int = 0) -> int:
+    try:
+        return int(value or default)
+    except Exception:
+        return default

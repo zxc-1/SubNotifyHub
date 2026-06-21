@@ -51,7 +51,8 @@ def suppress(
         ei: Any = exc if exc is not None else True
 
         # If we have BizLogger/BizLoggerAdapter, log in human-readable style (never log sensitive payloads here).
-        if hasattr(lg, "warn"):
+        # stdlib logging.Logger also exposes warn()/warning(), so use warn_once as the BizLogger-style signal.
+        if hasattr(lg, "warn_once"):
             try:
                 msg = "⚠️ 已忽略异常并继续执行：非关键步骤发生异常，已降级继续（不影响主流程）。建议：如频繁出现请根据 site 定位代码路径并修复。"
                 warn_once = getattr(lg, "warn_once", None)
@@ -103,14 +104,18 @@ def suppress(
                         )
                     return fallback
                 except Exception:
-                    # 记录失败则继续走 stdlib logging 回退（不能影响业务）
-                    lg = logging.getLogger(__name__)
+                    # 记录失败则继续走 stdlib logging 回退（不能影响业务）；优先复用调用方传入 logger。
+                    if not isinstance(lg, logging.Logger):
+                        lg = logging.getLogger(__name__)
 
         # Fallback: stdlib logging, keep a stable grep-friendly prefix.
         try:
             lg.exception("suppressed_exception 已抑制异常 site=%s", site, exc_info=ei)
         except TypeError:
-            lg.exception("suppressed_exception 已抑制异常 site=%s", site)
+            try:
+                lg.exception("suppressed_exception 已抑制异常 site=%s", site)
+            except Exception:
+                return fallback
     except Exception:
         # Last resort: suppress() 自身也必须 fail-safe
         return fallback

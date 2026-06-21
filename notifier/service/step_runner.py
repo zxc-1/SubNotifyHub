@@ -4,6 +4,7 @@ import time
 from dataclasses import dataclass
 from typing import Any, Awaitable, Callable, Dict, Optional
 
+from core.bool_flags import parse_bool_flag
 from core.exceptions.base import ValidationError
 from core.logging import get_biz_logger
 from core.metrics import metrics
@@ -158,7 +159,9 @@ class StepRunner:
         self._steps: list[str] = steps
         self._strict = getattr(get_settings(), "PIPELINE_STRICT", None)
         if self._strict is None:
-            self._strict = bool(getattr(get_settings(), "CONFIG_STRICT", True))
+            self._strict = parse_bool_flag(getattr(get_settings(), "CONFIG_STRICT", True), default=True)
+        else:
+            self._strict = parse_bool_flag(self._strict, default=True)
 
         self._registry: StepRegistry = registry or default_registry
 

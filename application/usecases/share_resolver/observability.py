@@ -161,8 +161,8 @@ class DecisionTrace:
     def to_dict(self) -> Dict[str, Any]:
         """Convert to full dictionary representation."""
         return {
-            "stages": self._stages,
-            "gates_blocked": self._gates_blocked,
+            "stages": list(self._stages),
+            "gates_blocked": list(self._gates_blocked),
             "score_adjustments": self.score_adjustments,
             "timing": self.timing,
         }

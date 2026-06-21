@@ -20,6 +20,35 @@ from .flow_types import (
 )
 
 
+def _safe_optional_int(value: Any) -> int | None:
+    if value in (None, "") or isinstance(value, bool):
+        return None
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _safe_int(value: Any, default: int = 0) -> int:
+    parsed = _safe_optional_int(value)
+    return default if parsed is None else parsed
+
+
+def _safe_float(value: Any, default: float = 0.0) -> float:
+    if value in (None, "") or isinstance(value, bool):
+        return default
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return default
+
+
+def _candidate_list_or_fallback(value: Any, fallback: Any) -> list[dict[str, Any]]:
+    if isinstance(value, list):
+        return list(value)
+    return list(fallback) if isinstance(fallback, list) else []
+
+
 def _cache_hit_branch(
     command: ResolveShareCommand,
     state: ResolveShareState,
@@ -233,7 +262,11 @@ async def _guard_cache_conflict(
             return re.sub(r"[\s\-_.·:：/\\]+", "", normalized)
 
         cached = state.cached_strong if isinstance(state.cached_strong, dict) else None
-        if not cached or int(cached.get("tmdb_id") or 0) <= 0:
+        cached_tid = _safe_optional_int(cached.get("tmdb_id") if cached else None)
+        if cached and cached.get("tmdb_id") and cached_tid is None:
+            state.cached_strong = None
+            return
+        if not cached or cached_tid is None or cached_tid <= 0:
             return
 
         cached_mt = str(cached.get("media_type") or "").strip().lower()
@@ -254,7 +287,7 @@ async def _guard_cache_conflict(
         biz.warn(
             "⚠️ 缓存绑定与本次线索冲突：将忽略旧绑定并重新识别。建议：如确认原绑定错误，可在完成后重新绑定覆盖。",
             分享码=state.share_code_hash,
-            缓存TMDBID=int(cached.get("tmdb_id") or 0),
+            缓存TMDBID=cached_tid,
             缓存类型=cached_mt or None,
             强制类型=forced or None,
             线索标题=(hint_title[:80] if hint_title else None),
@@ -271,7 +304,7 @@ async def _guard_cache_conflict(
                 upsert_mapping_func,
                 share_code=state.share_code,
                 receive_code=(state.receive_code or cached.get("receive_code") or ""),
-                tmdb_id=int(cached.get("tmdb_id") or 0),
+                tmdb_id=cached_tid,
                 media_type=(cached_mt or "movie"),
                 title=str(cached.get("title") or ""),
                 year=cached.get("year"),
@@ -279,7 +312,7 @@ async def _guard_cache_conflict(
                 strength="weak",
                 confidence=min(confidence, 0.2),
                 evidence_title=str(state.q_title or state.share_title or hint_title or ""),
-                evidence_year=(int(state.q_year) if state.q_year is not None else None),
+                evidence_year=_safe_optional_int(state.q_year),
                 file_sig=(str(cached.get("file_sig") or "") or None),
             )
         except Exception:
@@ -507,7 +540,7 @@ def _log_decision_result(decision: dict[str, Any], state: ResolveShareState, *, 
             top_score=top0.get("_fused_score") if top0.get("_fused_score") is not None else top0.get("score"),
             top_coverage=top0.get("coverage"),
             strength=strength_eff,
-            evidence_level=int(state.evidence_level),
+            evidence_level=_safe_int(state.evidence_level),
             evidence_level_desc=str(state.evidence_level_desc),
             decision_code=(decision_code or None),
         )
@@ -595,7 +628,7 @@ async def _build_candidate_pack(
         hints_extra=state.hints_extra,
         hints2=state.hints2,
         q_title=str(state.q_title or ""),
-        q_year=(int(state.q_year) if state.q_year is not None else None),
+        q_year=_safe_optional_int(state.q_year),
         force_mt=state.force_mt,
         season_hint_eff=state.season_hint_eff,
         episode_set=state.episode_set,
@@ -641,7 +674,7 @@ async def _run_decision_stage(
         "根据证据等级与候选评分做决策",
         i=6,
         total=7,
-        证据等级=int(state.evidence_level),
+        证据等级=_safe_int(state.evidence_level),
         证据说明=str(state.evidence_level_desc),
         选中提示数=len(state.selected_hints),
         有主提示=bool(state.has_main_hint),
@@ -650,21 +683,21 @@ async def _run_decision_stage(
     decision = await decide_best_candidate_func(
         cands_all=state.cands_all,
         q_title=str(state.q_title or ""),
-        q_year=(int(state.q_year) if state.q_year is not None else None),
+        q_year=_safe_optional_int(state.q_year),
         used_title=str(state.used_title or ""),
-        used_year=(int(state.used_year) if state.used_year is not None else None),
+        used_year=_safe_optional_int(state.used_year),
         used_mt=str(state.used_mt or ""),
-        used_season=(int(state.used_season) if state.used_season is not None else None),
+        used_season=_safe_optional_int(state.used_season),
         force_mt=state.force_mt,
         has_main_hint=state.has_main_hint,
         selected_hints_count=len(state.selected_hints),
         cands_show_count=len(state.cands_show),
-        evidence_level=int(state.evidence_level),
+        evidence_level=_safe_int(state.evidence_level),
         evidence_level_desc=str(state.evidence_level_desc),
-        standard_rate=float(state.standard_rate),
+        standard_rate=_safe_float(state.standard_rate),
         episode_set=state.episode_set,
         episode_best_files=state.episode_best_files,
-        episode_dup_count=int(state.episode_dup_count),
+        episode_dup_count=_safe_int(state.episode_dup_count),
         count_mismatch=bool(state.count_mismatch),
     )
     state.timer.mark("decide", t_dec)
@@ -713,11 +746,11 @@ async def resolve_candidate_flow(
     t_pre = time.perf_counter()
     pre0 = await pre_resolve_func(
         q_title=str(state.q_title or ""),
-        q_year=(int(state.q_year) if state.q_year is not None else None),
-        season_hint_eff=(int(state.season_hint_eff) if state.season_hint_eff is not None else None),
+        q_year=_safe_optional_int(state.q_year),
+        season_hint_eff=_safe_optional_int(state.season_hint_eff),
         tvish=bool(state.tvish),
         vc_reliable=bool(state.vc_reliable),
-        video_count=int(state.video_count or 0),
+        video_count=_safe_int(state.video_count),
         hints2=state.hints2,
         filename=state.filename,
         hint_name=state.hint_name,
@@ -762,10 +795,10 @@ async def resolve_candidate_flow(
         kind="persist",
         from_source="auto",
         used_title=str(state.used_title or ""),
-        used_year=(int(state.used_year) if state.used_year is not None else None),
+        used_year=_safe_optional_int(state.used_year),
         used_mt=str(state.used_mt or ""),
-        used_season=(int(state.used_season) if state.used_season is not None else None),
-        cands_all=list(dec.get("cands_all") or state.cands_all),
+        used_season=_safe_optional_int(state.used_season),
+        cands_all=_candidate_list_or_fallback(dec.get("cands_all"), state.cands_all),
         cands_show=list(state.cands_show),
         picked=picked,
         ok_pick=bool(dec.get("ok_pick")),

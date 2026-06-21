@@ -72,22 +72,35 @@ def _should_force_local_debug_fallback(path: Path, managed_prefix: str) -> bool:
     return is_project_local_data_path(path)
 
 
-def _resolve_file_path_uncached(raw_path: str, fallback_name: str, managed_prefix: str) -> tuple[str, bool]:
+def _path_writable_checked(path: Path, *, is_dir: bool = False) -> bool:
+    try:
+        return path_writable(path, is_dir=is_dir)
+    except TypeError:
+        return path_writable(path)
+
+
+def _resolve_file_path_uncached(raw_path: str, fallback_name: str, managed_prefix: str, is_dir: bool) -> tuple[str, bool]:
     p = Path(raw_path)
     if _should_force_local_debug_fallback(p, managed_prefix):
         fallback = get_data_fallback_root() / fallback_name
         return str(fallback), True
     if not _is_path_under(p, managed_prefix):
         return str(p), False
-    if path_writable(p):
+    if _path_writable_checked(p, is_dir=is_dir):
         return str(p), False
     fallback = get_data_fallback_root() / fallback_name
     return str(fallback), True
 
 
 @lru_cache(maxsize=128)
-def _resolve_file_path_cached(raw_path: str, fallback_name: str, managed_prefix: str) -> tuple[str, bool]:
-    return _resolve_file_path_uncached(raw_path, fallback_name, managed_prefix)
+def _resolve_file_path_cached(
+    raw_path: str,
+    fallback_name: str,
+    managed_prefix: str,
+    fallback_root_key: str,
+    is_dir: bool,
+) -> tuple[str, bool]:
+    return _resolve_file_path_uncached(raw_path, fallback_name, managed_prefix, is_dir)
 
 
 def resolve_file_with_data_fallback(
@@ -96,6 +109,7 @@ def resolve_file_with_data_fallback(
     fallback_name: str,
     managed_prefix: str = _DEF_MANAGED_PREFIX,
     use_cache: bool = True,
+    is_dir: bool = False,
 ) -> tuple[Path, bool]:
     """Return a writable file path.
 
@@ -107,9 +121,9 @@ def resolve_file_with_data_fallback(
     """
     raw = str(path or "").strip() or str(path)
     if use_cache:
-        resolved, used_fallback = _resolve_file_path_cached(raw, fallback_name, managed_prefix)
+        resolved, used_fallback = _resolve_file_path_cached(raw, fallback_name, managed_prefix, str(get_data_fallback_root()), bool(is_dir))
     else:
-        resolved, used_fallback = _resolve_file_path_uncached(raw, fallback_name, managed_prefix)
+        resolved, used_fallback = _resolve_file_path_uncached(raw, fallback_name, managed_prefix, bool(is_dir))
     return Path(resolved), bool(used_fallback)
 
 

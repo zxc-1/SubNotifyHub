@@ -17,7 +17,7 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from core.exceptions import build_degraded_context
 from core.logging import get_biz_logger_adapter
-from core.suppress import suppress
+from core.suppress import safe_float, safe_int, suppress
 
 from .cache_validation import compute_cache_seed_score
 
@@ -276,6 +276,84 @@ def _derive_title_year_from_evidence_without_tmdbid(
     return "", None
 
 
+def _append_support_trace(decision_trace: Optional[List[str]], value: str) -> None:
+    if isinstance(decision_trace, list):
+        decision_trace.append(value)
+
+
+async def _fetch_explicit_tmdb_detail(explicit_tid: int, prefer_mt: str, tmdb_matcher: Any) -> Optional[Dict[str, Any]]:
+    try:
+        return await tmdb_matcher.fetch_tmdb_detail(int(explicit_tid), prefer_media_type=prefer_mt)
+    except Exception:
+        _warn_pre_resolve_support(
+            f"⚠️ 非关键异常已忽略：TMDB 详情获取失败（已忽略） - tmdb_id={explicit_tid}, prefer_mt={prefer_mt}。"
+            "建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
+            site="share_resolver.pre_resolve_support._validate_explicit_tmdb_id.fetch_tmdb_detail",
+            reason="explicit_tmdb_detail_failed",
+        )
+        return None
+
+
+def _load_tmdb_api_key() -> str:
+    from ports.settings_provider import get_settings
+
+    try:
+        return str(getattr(get_settings(), "TMDB_API_KEY", "") or "").strip()
+    except Exception:
+        _warn_pre_resolve_support(
+            "⚠️ 非关键异常已忽略：TMDB API KEY 获取失败（已忽略）。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
+            site="share_resolver.pre_resolve_support._validate_explicit_tmdb_id.load_tmdb_api_key",
+            reason="tmdb_api_key_read_failed",
+        )
+        return ""
+
+
+def _explicit_detail_candidate(detail: Dict[str, Any], explicit_tid: int, prefer_mt: str) -> CandidateShim:
+    return CandidateShim(
+        tmdb_id=int(explicit_tid),
+        media_type=str(detail.get("media_type") or prefer_mt).strip().lower() or prefer_mt,
+        title=str(detail.get("title") or "").strip(),
+        year=detail.get("year"),
+        rating=safe_float(detail.get("rating"), default=0.0) or 0.0,
+        vote_count=safe_int(detail.get("vote_count"), default=0) or 0,
+        score=1.0,
+        extra=detail,
+    )
+
+
+def _explicit_seed_reject_traces(*, evidence_tvish: bool, media_type: str, q_title: str, conf_score: float, explicit_is_explicit: bool) -> List[str]:
+    traces: List[str] = []
+    if evidence_tvish and media_type == "movie":
+        traces.append("pre:name_tmdb_reject_tvish_movie")
+    elif q_title and conf_score < 0.72:
+        traces.append("pre:name_tmdb_reject_low_title_match")
+    if (not explicit_is_explicit) and q_title and conf_score < 0.82:
+        traces.append("pre:name_tmdb_low_conf")
+    return traces
+
+
+def _build_explicit_tmdb_seed(
+    *,
+    explicit_tid: int,
+    explicit_is_explicit: bool,
+    q_title: str,
+    cand: CandidateShim,
+    conf_score: float,
+    coverage: float,
+) -> Dict[str, Any]:
+    return {
+        "tmdb_id": int(explicit_tid),
+        "title": cand.title,
+        "year": cand.year,
+        "media_type": cand.media_type,
+        "score": conf_score if q_title else compute_cache_seed_score(conf_score, is_explicit_id=explicit_is_explicit, has_query_title=bool(q_title)),
+        "coverage": float(coverage),
+        "vote_count": cand.vote_count,
+        "rating": cand.rating,
+        "_seed_reason": "explicit_tmdb",
+    }
+
+
 async def _validate_explicit_tmdb_id(
     explicit_tid: int,
     explicit_is_explicit: bool,
@@ -291,89 +369,38 @@ async def _validate_explicit_tmdb_id(
     Returns:
         Seed candidate dict or None if rejected
     """
+    detail = await _fetch_explicit_tmdb_detail(explicit_tid, prefer_mt, tmdb_matcher)
+    api_key = _load_tmdb_api_key()
 
-    def _trace(x: str) -> None:
-        if isinstance(decision_trace, list):
-            decision_trace.append(x)
+    if api_key and not detail:
+        return None
+    if not (detail and str(detail.get("title") or "").strip()):
+        return None
 
-    try:
-        detail = await tmdb_matcher.fetch_tmdb_detail(int(explicit_tid), prefer_media_type=prefer_mt)
-    except Exception:
-        _warn_pre_resolve_support(
-            f"⚠️ 非关键异常已忽略：TMDB 详情获取失败（已忽略） - tmdb_id={explicit_tid}, prefer_mt={prefer_mt}。"
-            "建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
-            site="share_resolver.pre_resolve_support._validate_explicit_tmdb_id.fetch_tmdb_detail",
-            reason="explicit_tmdb_detail_failed",
-        )
-        detail = None
+    cand = _explicit_detail_candidate(detail, explicit_tid, prefer_mt)
+    conf, cov, _ = tmdb_matcher.score_candidate_meta(q_title, q_year, cand)
+    conf_score = float(conf)
+    reject_traces = _explicit_seed_reject_traces(
+        evidence_tvish=evidence_tvish,
+        media_type=cand.media_type,
+        q_title=q_title,
+        conf_score=conf_score,
+        explicit_is_explicit=explicit_is_explicit,
+    )
+    for trace in reject_traces:
+        _append_support_trace(decision_trace, trace)
+    if reject_traces:
+        return None
 
-    # Check if TMDB API is configured
-    from ports.settings_provider import get_settings
-
-    try:
-        api_key = str(getattr(get_settings(), "TMDB_API_KEY", "") or "").strip()
-    except Exception:
-        _warn_pre_resolve_support(
-            "⚠️ 非关键异常已忽略：TMDB API KEY 获取失败（已忽略）。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
-            site="share_resolver.pre_resolve_support._validate_explicit_tmdb_id.load_tmdb_api_key",
-            reason="tmdb_api_key_read_failed",
-        )
-        api_key = ""
-
-    if (not api_key) or detail:
-        if detail and str(detail.get("title") or "").strip():
-            mt = str(detail.get("media_type") or prefer_mt).strip().lower() or prefer_mt
-            title = str(detail.get("title") or "").strip()
-            year = detail.get("year")
-
-            cand = CandidateShim(
-                tmdb_id=int(explicit_tid),
-                media_type=mt,
-                title=title,
-                year=year,
-                rating=float(detail.get("rating") or 0.0),
-                vote_count=int(detail.get("vote_count") or 0),
-                score=1.0,
-                extra=detail,
-            )
-
-            conf, cov, _ = tmdb_matcher.score_candidate_meta(q_title, q_year, cand)
-            conf_score = float(conf)
-
-            # Sanity checks for explicit TMDB ID
-            reject = False
-
-            # 1) TV evidence but TMDB says movie -> reject
-            if evidence_tvish and mt == "movie":
-                _trace("pre:name_tmdb_reject_tvish_movie")
-                reject = True
-            # 2) Title similarity check
-            elif q_title and conf_score < 0.72:
-                _trace("pre:name_tmdb_reject_low_title_match")
-                reject = True
-
-            # Non-explicit tokens require higher match
-            if (not explicit_is_explicit) and q_title and conf_score < 0.82:
-                _trace("pre:name_tmdb_low_conf")
-                reject = True
-
-            if not reject:
-                _trace("pre:name_tmdb_seed")
-                return {
-                    "tmdb_id": int(explicit_tid),
-                    "title": title,
-                    "year": year,
-                    "media_type": mt,
-                    "score": (
-                        conf_score if q_title else compute_cache_seed_score(conf_score, is_explicit_id=explicit_is_explicit, has_query_title=bool(q_title))
-                    ),
-                    "coverage": float(cov),
-                    "vote_count": int(detail.get("vote_count") or 0),
-                    "rating": float(detail.get("rating") or 0.0),
-                    "_seed_reason": "explicit_tmdb",
-                }
-
-    return None
+    _append_support_trace(decision_trace, "pre:name_tmdb_seed")
+    return _build_explicit_tmdb_seed(
+        explicit_tid=explicit_tid,
+        explicit_is_explicit=explicit_is_explicit,
+        q_title=q_title,
+        cand=cand,
+        conf_score=conf_score,
+        coverage=float(cov),
+    )
 
 
 async def _resolve_from_imdb_id(
@@ -422,6 +449,7 @@ async def _resolve_from_imdb_id(
     extra = getattr(c0, "extra", None) or {}
     title0 = str(extra.get("title") or extra.get("name") or getattr(c0, "title", "") or "").strip()
     year0 = getattr(c0, "year", None)
+    vote_count = safe_int(extra.get("vote_count") or getattr(c0, "vote_count", 0), default=0) or 0
 
     _trace("pre:imdb_find_hit")
 
@@ -447,7 +475,7 @@ async def _resolve_from_imdb_id(
             title=title0,
             year=year0,
             rating=None,
-            vote_count=int(extra.get("vote_count") or getattr(c0, "vote_count", 0) or 0),
+            vote_count=vote_count,
             score=1.0,
             extra=extra,
         )
@@ -474,7 +502,7 @@ async def _resolve_from_imdb_id(
         "media_type": mt,
         "score": float(sc0),
         "coverage": float(cov0),
-        "vote_count": int(extra.get("vote_count") or getattr(c0, "vote_count", 0) or 0),
+        "vote_count": vote_count,
         "rating": None,
         "_seed": 1,
         "_seed_reason": "imdb_find_seed",

@@ -138,3 +138,60 @@ def test_get_plugins_rebuilds_cache_when_web_access_runtime_timeout_changed(monk
         ("True", "900.0", "25.0"),
         ("True", "900.0", "45.0"),
     ]
+
+
+def test_get_plugins_rebuilds_cache_when_network_user_agent_changed(monkeypatch) -> None:
+    plugin_module._CACHED.clear()
+    created: list[str] = []
+
+    def fake_build_plugins(ctx: dict):
+        marker = str(ctx.get("network_user_agent") or "")
+        created.append(marker)
+        return {"marker": marker}
+
+    monkeypatch.setattr(plugin_module, "build_plugins", fake_build_plugins)
+    svc = object()
+    ctx_v1 = {
+        "_crawler_service": svc,
+        "network_user_agent": "UA-1",
+    }
+    ctx_v2 = {
+        "_crawler_service": svc,
+        "network_user_agent": "UA-2",
+    }
+
+    plugins1 = plugin_module.get_plugins(ctx_v1)
+    plugins2 = plugin_module.get_plugins(ctx_v2)
+
+    assert plugins2 is not plugins1
+    assert created == ["UA-1", "UA-2"]
+
+
+def test_get_plugins_rebuilds_cache_when_section_map_changed(monkeypatch) -> None:
+    plugin_module._CACHED.clear()
+    created: list[str] = []
+
+    def fake_build_plugins(ctx: dict):
+        marker = str(ctx.get("sehuatang_section_map") or {})
+        created.append(marker)
+        return {"marker": marker}
+
+    monkeypatch.setattr(plugin_module, "build_plugins", fake_build_plugins)
+    svc = object()
+    ctx_v1 = {
+        "_crawler_service": svc,
+        "sehuatang_section_map": {"国产原创": 2},
+    }
+    ctx_v2 = {
+        "_crawler_service": svc,
+        "sehuatang_section_map": {"国产原创": 22},
+    }
+
+    plugins1 = plugin_module.get_plugins(ctx_v1)
+    plugins2 = plugin_module.get_plugins(ctx_v2)
+
+    assert plugins2 is not plugins1
+    assert created == [
+        "{'国产原创': 2}",
+        "{'国产原创': 22}",
+    ]

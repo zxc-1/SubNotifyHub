@@ -54,8 +54,10 @@ def _split_legacy_tokens(raw: str) -> list[str]:
 
     # strip outer brackets to salvage bad JSON like "[1,2" or "[a,b]"
     s2 = s
-    if s2.startswith("[") and s2.endswith("]"):
-        s2 = s2[1:-1]
+    if s2.startswith("["):
+        s2 = s2[1:]
+    if s2.endswith("]"):
+        s2 = s2[:-1]
 
     parts = [p.strip().strip("\"'") for p in _SEP_RE.split(s2) if p.strip()]
     # Also tolerate whitespace-only separation when no comma/semicolon/newline

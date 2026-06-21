@@ -8,6 +8,14 @@ from ports.share115 import Share115Gateway
 logger = get_biz_logger_adapter(__name__)
 
 
+def _safe_positive_int(value: Any, *, default: int, upper: int) -> int:
+    try:
+        parsed = int(value)
+    except (TypeError, ValueError):
+        return default
+    return max(1, min(upper, parsed))
+
+
 class DefaultShare115Gateway(Share115Gateway):
     """115 share gateway adapter using :mod:`integrations.share115`."""
 
@@ -47,6 +55,6 @@ class DefaultShare115Gateway(Share115Gateway):
                 cl,
                 share_code=str(share_code or ""),
                 receive_code=str(receive_code or "") or None,
-                max_depth=int(max_depth),
-                max_dir_scans=int(max_dir_scans),
+                max_depth=_safe_positive_int(max_depth, default=3, upper=10),
+                max_dir_scans=_safe_positive_int(max_dir_scans, default=10, upper=100),
             )

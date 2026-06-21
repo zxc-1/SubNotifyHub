@@ -6,6 +6,7 @@ from types import SimpleNamespace
 
 import pytest
 
+import services.pages.view_models as view_models
 from services.pages.view_models import (
     FeaturedPickVM,
     PushLogItemVM,
@@ -146,3 +147,35 @@ async def test_build_dashboard_context_keeps_defaults_when_loader_fails(monkeypa
     assert ctx.upcoming_items == []
     assert ctx.stats.recent_count == 0
     assert ctx.services.telegram is False
+
+
+@pytest.mark.asyncio
+async def test_dashboard_stats_context_treats_invalid_numeric_payload_as_zero(monkeypatch: pytest.MonkeyPatch) -> None:
+    dashboard_usecases = importlib.import_module("services.dashboard.usecases")
+
+    class FakeDashboardUsecase:
+        def __init__(self, *, logger):
+            self.logger = logger
+
+        async def get_stats(self, *, app):
+            return {
+                "payload": {
+                    "media_total": "bad",
+                    "weekly_additions": 3,
+                    "hotlist_count": "bad",
+                    "active_lists": 2,
+                    "pending_count": None,
+                }
+            }
+
+    monkeypatch.setattr(dashboard_usecases, "DashboardUsecase", FakeDashboardUsecase)
+
+    result = await view_models._load_dashboard_stats_context(app=SimpleNamespace())
+
+    assert result["stats"] == {
+        "media_total": 0,
+        "weekly_additions": 3,
+        "hotlist_count": 0,
+        "active_lists": 2,
+        "pending_count": 0,
+    }
