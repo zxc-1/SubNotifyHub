@@ -327,8 +327,8 @@ class DedupScheduler:
         # 验证 cron 表达式
         stored_config = _clone_schedule_config(config)
 
-        if stored_config.schedule_type == "cron" and stored_config.cron_expression:
-            if not CronParser.is_valid(stored_config.cron_expression):
+        if stored_config.schedule_type == "cron":
+            if not stored_config.cron_expression or not CronParser.is_valid(stored_config.cron_expression):
                 return False
 
         # 验证间隔时间

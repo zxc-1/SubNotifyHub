@@ -114,6 +114,36 @@ def test_pr_gate_lint_includes_local_only_path_guard(monkeypatch) -> None:
     assert "local-only-paths" in calls
 
 
+def test_compile_stage_compiles_tracked_python_files_only(monkeypatch) -> None:
+    commands: list[list[str]] = []
+
+    monkeypatch.setattr(
+        guardrail_targets,
+        "_tracked_python_files",
+        lambda: ["admin/routes.py", "tools/guardrail_targets.py"],
+        raising=False,
+    )
+
+    def fake_run_command(command, *, env=None):  # type: ignore[no-untyped-def]
+        commands.append(list(command))
+        assert env is not None
+        assert env["PYTHONPYCACHEPREFIX"]
+        return 0
+
+    monkeypatch.setattr(guardrail_targets, "_run_command", fake_run_command)
+
+    assert guardrail_targets._run_compile_stage() == 0
+    assert commands == [
+        [
+            sys.executable,
+            "-m",
+            "py_compile",
+            "admin/routes.py",
+            "tools/guardrail_targets.py",
+        ]
+    ]
+
+
 def test_pr_gate_unit_strict_turns_unhandled_thread_warning_into_error(monkeypatch) -> None:
     commands: list[list[str]] = []
 
