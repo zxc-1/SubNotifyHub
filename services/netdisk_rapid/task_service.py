@@ -302,7 +302,7 @@ class NetdiskRapidTaskService:
             batch_id=batch_id,
             source_share_id=source_share_id,
             source_password=source_password,
-            source_password_required=bool(source_password),
+            source_password_required=bool(str(source_password or "").strip()),
             allow_hybrid_hash=effective_options.allow_hybrid_hash,
             hybrid_max_bytes=effective_options.hybrid_max_bytes,
             allow_upload_fallback=effective_options.allow_upload_fallback,

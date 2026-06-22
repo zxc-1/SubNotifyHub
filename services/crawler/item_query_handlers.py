@@ -60,7 +60,7 @@ def parse_items_query(
 
     return {
         "limit": limit,
-        "offset": int(offset or 0),
+        "offset": max(0, int(offset or 0)),
         "cursor": cursor0,
         "cursor_time": cursor_time,
         "cursor_id": cursor_id,

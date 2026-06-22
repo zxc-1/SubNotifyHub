@@ -41,7 +41,15 @@ def _read_overrides() -> dict[str, Any]:
     path = _overrides_path()
     try:
         if path.exists():
-            return json.loads(path.read_text(encoding="utf-8") or "{}") or {}
+            data = json.loads(path.read_text(encoding="utf-8") or "{}") or {}
+            if isinstance(data, dict):
+                return data
+            biz.warn(
+                "⚠️ crawler 覆盖配置读取失败：根节点必须是 JSON 对象，已回退为空配置。建议：请检查 overrides 文件内容。",
+                文件=str(path),
+                实际类型=type(data).__name__,
+            )
+            return {}
     except (OSError, json.JSONDecodeError, UnicodeDecodeError, TypeError, ValueError) as e:
         biz.warn(
             "⚠️ crawler 覆盖配置读取失败：已回退为空配置。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
@@ -68,6 +76,21 @@ def _normalize_browser_type(value: Any) -> str:
     return raw if raw in {"chromium", "firefox"} else "chromium"
 
 
+def _coerce_bool(value: Any, *, default: bool = False) -> bool:
+    if isinstance(value, bool):
+        return value
+    if value is None:
+        return default
+    text = str(value).strip().lower()
+    if not text:
+        return default
+    if text in {"1", "true", "yes", "y", "on"}:
+        return True
+    if text in {"0", "false", "no", "n", "off"}:
+        return False
+    return bool(value)
+
+
 def _sanitize_ui_config_tree(cfg: dict[str, Any]) -> dict[str, Any]:
     data = dict(cfg or {})
     browser_cfg = data.get("browser")
@@ -89,39 +112,39 @@ def _default_config_from_env() -> dict[str, Any]:
         from crawler.config import load_crawler_config
 
         c = load_crawler_config()
-        crawler_enabled = bool(getattr(c, "enabled", False))
+        crawler_enabled = _coerce_bool(getattr(c, "enabled", False))
         http_conc = int(getattr(c, "http_concurrency", 10) or 10)
         poll_ms = int(getattr(c, "poll_interval_ms", 500) or 500)
-        planner_enabled = bool(getattr(c, "planner_enabled", False))
+        planner_enabled = _coerce_bool(getattr(c, "planner_enabled", False))
         planner_cron = str(getattr(c, "planner_cron", "") or "")
-        planner_run_on_start = bool(getattr(c, "planner_run_on_start", False))
+        planner_run_on_start = _coerce_bool(getattr(c, "planner_run_on_start", False))
         ua = str(getattr(c, "network_user_agent", "") or "")
         proxy_url = str(getattr(c, "network_proxy_url", "") or "")
         timeout_s = int(getattr(c, "network_timeout_s", 25) or 25)
         browser_type = _normalize_browser_type(getattr(c, "browser_type", "chromium"))
 
-        web_access_enabled = bool(getattr(c, "web_access_enabled", True))
+        web_access_enabled = _coerce_bool(getattr(c, "web_access_enabled", True), default=True)
         web_access_timeout_s = float(getattr(c, "web_access_timeout_s", 25.0) or 25.0)
         web_access_max_attempts = int(getattr(c, "web_access_max_attempts", 2) or 2)
         web_access_session_ttl_s = float(getattr(c, "web_access_session_ttl_s", 12 * 3600.0) or 12 * 3600.0)
-        web_access_preheat_enabled = bool(getattr(c, "web_access_preheat_enabled", False))
+        web_access_preheat_enabled = _coerce_bool(getattr(c, "web_access_preheat_enabled", False))
         web_access_preheat_interval_s = float(getattr(c, "web_access_preheat_interval_s", 900.0) or 900.0)
         circuit_fail_threshold = int(getattr(c, "circuit_fail_threshold", 4) or 4)
         circuit_cool_down_s = float(getattr(c, "circuit_cool_down_s", 60.0) or 60.0)
         circuit_cool_down_jitter_s = float(getattr(c, "circuit_cool_down_jitter_s", 30.0) or 30.0)
 
-        d115_enabled = bool(getattr(c, "deliver_115_enabled", False))
+        d115_enabled = _coerce_bool(getattr(c, "deliver_115_enabled", False))
         d115_retry = int(getattr(c, "deliver_115_retry", 3) or 3)
         d115_timeout = int(getattr(c, "deliver_115_timeout_s", 30) or 30)
         d115_path = str(getattr(c, "deliver_115_save_path", "") or "")
 
-        cd2_enabled = bool(getattr(c, "deliver_cd2_enabled", False))
+        cd2_enabled = _coerce_bool(getattr(c, "deliver_cd2_enabled", False))
         cd2_url = str(getattr(c, "deliver_cd2_url", "") or "")
         cd2_api_key = str(getattr(c, "deliver_cd2_api_key", "") or "")
         cd2_path = str(getattr(c, "deliver_cd2_save_path", "") or "")
-        deliver_notify_enabled = bool(getattr(c, "deliver_notify_enabled", True))
-        deliver_notify_success = bool(getattr(c, "deliver_notify_success", deliver_notify_enabled))
-        deliver_notify_failed = bool(getattr(c, "deliver_notify_failed", deliver_notify_enabled))
+        deliver_notify_enabled = _coerce_bool(getattr(c, "deliver_notify_enabled", True), default=True)
+        deliver_notify_success = _coerce_bool(getattr(c, "deliver_notify_success", deliver_notify_enabled), default=deliver_notify_enabled)
+        deliver_notify_failed = _coerce_bool(getattr(c, "deliver_notify_failed", deliver_notify_enabled), default=deliver_notify_enabled)
     except Exception as e:
         biz.warn(
             "⚠️ 读取 crawler 配置失败：已回退到环境变量（通过 env_utils 解析）。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",

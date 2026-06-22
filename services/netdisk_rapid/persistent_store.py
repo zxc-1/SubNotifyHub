@@ -105,15 +105,26 @@ class PersistentNetdiskRapidStore(AsyncInMemoryNetdiskRapidStore):
         if task is None:
             raise KeyError(task_id)
         self._tasks[task_id] = task
-        existing = [_decode_attempt(payload) for _key, payload in await self._list_kind(f"attempt:{task_id}")]
-        self._attempts[task_id] = existing
         stored = await super().append_attempt(task_id, attempt)
-        attempt_index = len(self._attempts[task_id]) - 1
-        await self._put(f"attempt:{task_id}", f"{attempt_index:020d}", stored)
+        await self._append_attempt_payload(task_id, stored)
         return stored
 
     async def list_attempts(self, task_id: str) -> tuple[TransferAttemptRecord, ...]:
         return tuple(_decode_attempt(payload) for _key, payload in await self._list_kind(f"attempt:{task_id}"))
+
+    async def _append_attempt_payload(self, task_id: str, attempt: TransferAttemptRecord) -> None:
+        kind = f"attempt:{task_id}"
+        async with self._connection() as conn:
+            await conn.execute("BEGIN IMMEDIATE")
+            cursor = await conn.execute("SELECT MAX(key) AS max_key FROM netdisk_rapid_kv WHERE kind = ?", (kind,))
+            row = await cursor.fetchone()
+            max_key = row["max_key"] if row is not None else None
+            next_index = int(max_key) + 1 if max_key is not None else 0
+            await conn.execute(
+                "INSERT INTO netdisk_rapid_kv(kind, key, payload) VALUES (?, ?, ?)",
+                (kind, f"{next_index:020d}", json.dumps(_encode(attempt), ensure_ascii=False, sort_keys=True)),
+            )
+            await conn.commit()
 
     async def create_batch(self, record: BatchTaskRecord) -> BatchTaskRecord:
         stored = await super().create_batch(record)
@@ -154,6 +165,10 @@ class PersistentNetdiskRapidStore(AsyncInMemoryNetdiskRapidStore):
         return updated
 
     async def reset_retryable_batch_children(self, batch_id: str) -> tuple[BatchItemRecord, ...]:
+        batch = await self.get_batch(batch_id)
+        if batch is None:
+            raise KeyError(batch_id)
+        self._batches[batch_id] = batch
         await self._load_batch_items(batch_id)
         changed: list[BatchItemRecord] = []
         for key, item in list(self._batch_items.items()):
@@ -178,7 +193,7 @@ class PersistentNetdiskRapidStore(AsyncInMemoryNetdiskRapidStore):
         batch = self._batches.get(batch_id)
         if batch is not None:
             await self._put("batch", batch_id, batch)
-        return changed
+        return tuple(changed)
 
     async def save_material_record(self, record: MaterialCacheRecord) -> MaterialCacheRecord:
         await super().save_material_record(record)
@@ -471,7 +486,11 @@ def _non_negative_int(value: Any) -> int:
 def _task_without_plain_secret(record: TransferTaskRecord) -> TransferTaskRecord:
     if record.source_password is None:
         return record
-    return replace(record, source_password=None, source_password_required=True)
+    return replace(
+        record,
+        source_password=None,
+        source_password_required=record.source_password_required or bool(str(record.source_password).strip()),
+    )
 
 
 def _material_key_text(key: MaterialCacheKey) -> str:
