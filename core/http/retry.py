@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import asyncio
 import time
+from datetime import UTC, datetime
+from email.utils import parsedate_to_datetime
 from typing import Any, Dict, Optional, Tuple
 
 import httpx
@@ -239,6 +241,14 @@ def _parse_retry_after(resp: httpx.Response) -> Optional[float]:
         if v >= 0:
             return v
     except (ValueError, TypeError, AttributeError) as e:
+        biz.detail(f"Retry-After 秒数解析失败，尝试按 HTTP-date 解析：value={ra}, 原因={type(e).__name__}")
+    try:
+        retry_at = parsedate_to_datetime(ra)
+        if retry_at.tzinfo is None:
+            retry_at = retry_at.replace(tzinfo=UTC)
+        delay = (retry_at - datetime.now(UTC)).total_seconds()
+        return max(0.0, delay)
+    except (TypeError, ValueError, IndexError, OverflowError) as e:
         biz.detail(f"Retry-After 解析失败（返回 None）：value={ra}, 原因={type(e).__name__}")
         return None
     return None

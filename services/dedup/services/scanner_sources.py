@@ -82,7 +82,14 @@ async def _notify_source_progress(
     if progress_callback:
         task = await scanner._task_store.get_task(task_id)
         if task:
-            progress_callback(task)
+            try:
+                progress_callback(task)
+            except Exception:
+                core.logger.warn(
+                    "⚠️ 扫描进度通知已降级：source 阶段进度回调抛出异常，已忽略回调失败并继续扫描。建议检查上层订阅者实现。",
+                    任务ID=task_id,
+                    exc_info=True,
+                )
 
 
 def _should_keep_115_file(options: Any, file_info: Any) -> bool:

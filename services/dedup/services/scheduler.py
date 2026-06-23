@@ -81,11 +81,11 @@ class ScheduleStatus:
         return cls(**{k: v for k, v in data.items() if k in cls.__dataclass_fields__})
 
 
-def _clone_schedule_config(config: ScheduleConfig) -> ScheduleConfig:
+def _clone_config(config: ScheduleConfig) -> ScheduleConfig:
     return ScheduleConfig.from_dict(config.to_dict())
 
 
-def _clone_schedule_status(status: ScheduleStatus) -> ScheduleStatus:
+def _clone_status(status: ScheduleStatus) -> ScheduleStatus:
     return ScheduleStatus.from_dict(status.to_dict())
 
 
@@ -251,8 +251,8 @@ class DedupScheduler:
                     self._status.enabled = self._config.enabled
                 if isinstance(status_data, dict):
                     self._status = ScheduleStatus.from_dict(status_data)
-                self._status.enabled = self._config.enabled
-                self._status.running = False
+                    self._status.enabled = self._config.enabled
+                    self._status.running = False
                 self._loaded = True
                 return
         except Exception as exc:
@@ -306,14 +306,14 @@ class DedupScheduler:
     async def get_config(self) -> ScheduleConfig:
         """获取当前配置 (首次调用会从 ConfigStore lazy 加载)。"""
         await self._load_from_store()
-        return _clone_schedule_config(self._config)
+        return _clone_config(self._config)
 
     async def get_status(self) -> ScheduleStatus:
         """获取当前状态 (首次调用会从 ConfigStore lazy 加载)。"""
         await self._load_from_store()
         # 更新下次执行时间
         self._update_next_run_time()
-        return _clone_schedule_status(self._status)
+        return _clone_status(self._status)
 
     async def update_config(self, config: ScheduleConfig) -> bool:
         """更新配置
@@ -325,24 +325,24 @@ class DedupScheduler:
             是否成功 (cron / interval 校验通过)
         """
         # 验证 cron 表达式
-        stored_config = _clone_schedule_config(config)
-
-        if stored_config.schedule_type == "cron":
-            if not stored_config.cron_expression or not CronParser.is_valid(stored_config.cron_expression):
+        if config.schedule_type == "cron":
+            if config.enabled and not str(config.cron_expression or "").strip():
+                return False
+            if config.cron_expression and not CronParser.is_valid(config.cron_expression):
                 return False
 
         # 验证间隔时间
-        if stored_config.schedule_type == "interval" and stored_config.interval_hours < 1:
+        if config.schedule_type == "interval" and config.interval_hours < 1:
             return False
 
         old_loaded = self._loaded
-        old_config = _clone_schedule_config(self._config)
-        old_status = _clone_schedule_status(self._status)
+        old_config = self._config
+        old_status = ScheduleStatus.from_dict(self._status.to_dict())
 
         # 内存态临时更新, 便于复用 next_run_time 计算；持久化失败会回滚。
         self._loaded = True
-        self._config = stored_config
-        self._status.enabled = stored_config.enabled
+        self._config = _clone_config(config)
+        self._status.enabled = config.enabled
 
         # 更新下次执行时间
         self._update_next_run_time()
@@ -355,7 +355,7 @@ class DedupScheduler:
             self._status = old_status
             raise
 
-        if stored_config.enabled:
+        if config.enabled:
             self._start_scheduler()
         else:
             self._stop_scheduler()

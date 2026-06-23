@@ -217,9 +217,13 @@ services/dedup/services/notifier.py::_load_config
 services/dedup/services/notifier.py::_save_config
 services/dedup/services/notifier.py::_send_telegram
 services/dedup/services/scanner_collect.py::_notify_collect_progress
+services/dedup/services/scanner_control.py::start_scan
+services/dedup/services/scanner_finalize.py::_notify_completion
 services/dedup/services/scanner_finalize.py::run_scan
+services/dedup/services/scanner_grouping.py::_notify_grouping_progress
 services/dedup/services/scanner_sources.py::_consume_emby_items
 services/dedup/services/scanner_sources.py::_load_emby_context
+services/dedup/services/scanner_sources.py::_notify_source_progress
 services/dedup/services/scanner_sources_cloud115.py::scan_cloud115_source
 services/dedup/services/scanner_sources_emby.py::scan_emby_source
 services/dedup/services/scheduler.py::_execute_scheduled_task

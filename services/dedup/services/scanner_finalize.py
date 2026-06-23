@@ -108,7 +108,14 @@ async def _notify_completion(
         return
     task = await scanner._task_store.get_task(task_id)
     if task:
-        progress_callback(task)
+        try:
+            progress_callback(task)
+        except Exception:
+            core.logger.warn(
+                "⚠️ 扫描完成通知已降级：进度回调抛出异常，但任务已完成，已忽略回调失败。建议检查上层订阅者实现。",
+                任务ID=task_id,
+                exc_info=True,
+            )
 
 
 async def run_scan(
@@ -152,7 +159,8 @@ async def run_scan(
 
         total_groups, total_files, total_reclaimable = _summarize_groups(groups)
         await scanner._task_store.set_results(task_id, groups)
-        await scanner_collect.update_incremental_state(scanner, task_id, options.target, files)
+        state_files = getattr(incremental_result, "state_files", files) if incremental_result is not None else files
+        await scanner_collect.update_incremental_state(scanner, task_id, options.target, state_files)
         await scanner._task_store.complete_task(
             task_id,
             duplicate_groups=total_groups,
@@ -172,7 +180,9 @@ async def run_scan(
         await _notify_completion(scanner, task_id, progress_callback)
     except asyncio.CancelledError:
         core.logger.warn("⚠️ 扫描任务已取消：检测到取消标志，已停止后续扫描。建议如需继续请重新创建任务。", 任务ID=task_id)
-        await scanner._task_store.cancel_task(task_id)
+        task = await scanner._task_store.get_task(task_id)
+        if task is None or getattr(task, "status", None) != "cancelled":
+            await scanner._task_store.cancel_task(task_id)
     except Exception as exc:
         core.logger.fail(
             "❌ 扫描任务失败：扫描过程中发生未处理异常。建议查看错误堆栈并检查数据源连通性。",
