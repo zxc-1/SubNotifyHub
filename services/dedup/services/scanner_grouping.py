@@ -29,6 +29,13 @@ def _recommend_keep(scanner: Any, files: List[Any]) -> Any:
     return scanner._quality_scorer.recommend_keep(temp_group)
 
 
+def _score_bounds(files: List[Any]) -> tuple[float, float]:
+    if not files:
+        return 0.0, 0.0
+    scores = [float(getattr(media_file, "quality_score", 0.0) or 0.0) for media_file in files]
+    return max(scores), min(scores)
+
+
 def _apply_recommendation(files: List[Any], recommended: Any) -> None:
     for media_file in files:
         media_file.is_recommended = media_file.file_id == recommended.file_id
@@ -81,7 +88,7 @@ def create_duplicate_group(
     media_title = extract_media_title(scanner, scored_files)
     media_id = scored_files[0].media_id or core.extract_media_id_from_path(scored_files[0].path) or ""
     media_type = "adult" if scored_files[0].is_adult else "movie"
-    scores = [float(getattr(media_file, "quality_score", 0.0) or 0.0) for media_file in scored_files]
+    best_score, worst_score = _score_bounds(scored_files)
 
     return core.DuplicateGroup(
         group_id=str(uuid.uuid4()),
@@ -93,8 +100,8 @@ def create_duplicate_group(
         reclaimable_size=reclaimable_size,
         files=scored_files,
         recommended_file_id=recommended.file_id,
-        best_score=max(scores) if scores else 0.0,
-        worst_score=min(scores) if scores else 0.0,
+        best_score=best_score,
+        worst_score=worst_score,
         match_type=match_type,
         is_exact_duplicate=is_exact_duplicate,
     )
@@ -159,7 +166,14 @@ async def _notify_grouping_progress(scanner: Any, task_id: str, progress_callbac
     if progress_callback:
         task = await scanner._task_store.get_task(task_id)
         if task:
-            progress_callback(task)
+            try:
+                progress_callback(task)
+            except Exception:
+                core.logger.warn(
+                    "⚠️ 扫描进度通知已降级：grouping 阶段进度回调抛出异常，已忽略回调失败并继续扫描。建议检查上层订阅者实现。",
+                    任务ID=task_id,
+                    exc_info=True,
+                )
 
 
 async def group_duplicates(

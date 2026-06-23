@@ -31,11 +31,22 @@ async def start_scan(
         "estimated_remaining_seconds": None,
     }
 
-    async_task = core.create_task_logged(
-        _scanner_finalize_module().run_scan(scanner, task_id, options, progress_callback),
-        name=f"dedup_scan:{task_id}",
-        log=core.logger,
-    )
+    try:
+        async_task = core.create_task_logged(
+            _scanner_finalize_module().run_scan(scanner, task_id, options, progress_callback),
+            name=f"dedup_scan:{task_id}",
+            log=core.logger,
+        )
+    except Exception:
+        scanner._cancel_flags.pop(task_id, None)
+        scanner._pause_flags.pop(task_id, None)
+        scanner._pause_events.pop(task_id, None)
+        scanner._scan_stats.pop(task_id, None)
+        scanner._running_tasks.pop(task_id, None)
+        delete_task = getattr(scanner._task_store, "delete_task", None)
+        if callable(delete_task):
+            await delete_task(task_id)
+        raise
     scanner._running_tasks[task_id] = async_task
     return task_id
 
@@ -63,6 +74,12 @@ async def cancel_task(scanner: Any, task_id: str) -> bool:
     if async_task and not async_task.done():
         async_task.cancel()
 
+    scanner._running_tasks.pop(task_id, None)
+    scanner._cancel_flags.pop(task_id, None)
+    scanner._pause_flags.pop(task_id, None)
+    scanner._pause_events.pop(task_id, None)
+    scanner._scan_stats.pop(task_id, None)
+
     return True
 
 
@@ -70,6 +87,14 @@ async def pause_task(scanner: Any, task_id: str) -> bool:
     task = await scanner._task_store.get_task(task_id)
     if task is None:
         core.logger.fetch("ℹ️ 暂停扫描任务已跳过：未找到对应任务。建议检查任务ID是否正确。", 任务ID=task_id)
+        return False
+    running_tasks = getattr(scanner, "_running_tasks", None)
+    pause_events = getattr(scanner, "_pause_events", None)
+    if running_tasks is None or pause_events is None or task_id not in running_tasks or task_id not in pause_events:
+        core.logger.fetch(
+            "ℹ️ 暂停扫描任务已跳过：任务缺少运行时句柄，可能已在进程重启后失去上下文。建议重新发起扫描任务。",
+            任务ID=task_id,
+        )
         return False
     if task.status != "running":
         core.logger.fetch("ℹ️ 暂停扫描任务已跳过：任务当前状态不支持暂停。建议先确认任务是否正在运行。", 任务ID=task_id, 当前状态=str(task.status))
@@ -91,6 +116,14 @@ async def resume_task(scanner: Any, task_id: str) -> bool:
     task = await scanner._task_store.get_task(task_id)
     if task is None:
         core.logger.fetch("ℹ️ 恢复扫描任务已跳过：未找到对应任务。建议检查任务ID是否正确。", 任务ID=task_id)
+        return False
+    running_tasks = getattr(scanner, "_running_tasks", None)
+    pause_events = getattr(scanner, "_pause_events", None)
+    if running_tasks is None or pause_events is None or task_id not in running_tasks or task_id not in pause_events:
+        core.logger.fetch(
+            "ℹ️ 恢复扫描任务已跳过：任务缺少运行时句柄，可能已在进程重启后失去上下文。建议重新发起扫描任务。",
+            任务ID=task_id,
+        )
         return False
     if task.status != "paused":
         core.logger.fetch("ℹ️ 恢复扫描任务已跳过：任务当前状态不支持恢复。建议先确认任务是否处于暂停状态。", 任务ID=task_id, 当前状态=str(task.status))

@@ -50,6 +50,7 @@ class AsyncConnectionPool:
         self._config = config or PoolConfig()
         self._pool: asyncio.Queue[tuple[AioSqliteConnection, float]] = asyncio.Queue()
         self._lock = asyncio.Lock()
+        self._init_lock = asyncio.Lock()
         self._active_count = 0
         self._in_use: set[int] = set()
         self._total_created = 0
@@ -62,7 +63,7 @@ class AsyncConnectionPool:
         if self._initialized:
             return
 
-        async with self._lock:
+        async with self._init_lock:
             if self._initialized:
                 return
 

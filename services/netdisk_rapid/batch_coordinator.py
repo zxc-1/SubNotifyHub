@@ -30,9 +30,14 @@ class BatchTransferCoordinator:
         batch = await self.store.get_batch(batch_id)
         if batch is None:
             raise KeyError(batch_id)
+        if batch.status in {BatchStatus.CANCELLED, BatchStatus.CANCEL_REQUESTED}:
+            return
         await self.store.update_batch(batch_id, BatchTaskPatch(status=BatchStatus.RUNNING, expansion_status=BatchExpansionStatus.RUNNING))
         try:
             await self._expand_path(batch_id, batch.source_path, recursive=batch.recursive, per_page=self.default_per_page)
+            batch = await self.store.get_batch(batch_id)
+            if batch is None or batch.status in {BatchStatus.CANCELLED, BatchStatus.CANCEL_REQUESTED}:
+                return
             items = await self.store.list_batch_items(batch_id)
             await self.store.update_batch(batch_id, BatchTaskPatch(expansion_status=BatchExpansionStatus.COMPLETED, total_count=len(items)))
             await self.recompute_batch_status(batch_id)
@@ -82,6 +87,9 @@ class BatchTransferCoordinator:
     async def _expand_path(self, batch_id: str, path: str, *, recursive: bool, per_page: int) -> None:
         page_no = 1
         while True:
+            batch = await self.store.get_batch(batch_id)
+            if batch is None or batch.status in {BatchStatus.CANCELLED, BatchStatus.CANCEL_REQUESTED}:
+                return
             page = await self._list_page(path, page_no, per_page)
             for source in page.items:
                 obj = await self._source_from_page_item(path, source)
