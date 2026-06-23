@@ -1,7 +1,30 @@
-# ============================================
-# Stage 1: Builder - 安装依赖
-# ============================================
 ARG PYTHON_VERSION=3.12
+ARG NODE_VERSION=22
+ARG PNPM_VERSION=11.2.2
+
+# ============================================
+# Stage 1: Frontend Builder - 构建管理台静态资源
+# ============================================
+FROM node:${NODE_VERSION}-slim AS frontend-builder
+
+ARG PNPM_VERSION
+
+WORKDIR /frontend
+
+ENV PNPM_HOME=/pnpm
+ENV PATH=$PNPM_HOME:$PATH
+
+RUN corepack enable && corepack prepare pnpm@${PNPM_VERSION} --activate
+
+COPY frontend/package.json frontend/pnpm-lock.yaml frontend/pnpm-workspace.yaml frontend/.npmrc ./
+RUN pnpm install --frozen-lockfile
+
+COPY frontend/ ./
+RUN pnpm build
+
+# ============================================
+# Stage 2: Builder - 安装依赖
+# ============================================
 FROM python:${PYTHON_VERSION}-slim AS builder
 
 WORKDIR /build
@@ -11,7 +34,7 @@ COPY requirements/requirements.lock requirements.lock
 RUN pip install --no-cache-dir --target=/build/deps -r requirements.lock
 
 # ============================================
-# Stage 2: Runtime Lite - 最小运行环境（不含浏览器）
+# Stage 3: Runtime Lite - 最小运行环境（不含浏览器）
 # ============================================
 FROM python:${PYTHON_VERSION}-slim AS runtime-lite
 
@@ -42,6 +65,7 @@ ENV PATH=/opt/deps/bin:$PATH
 
 # 复制应用代码（设置所有权）
 COPY --chown=appuser:appgroup . .
+COPY --from=frontend-builder --chown=appuser:appgroup /frontend/dist /app/frontend/dist
 
 COPY docker-entrypoint.sh /docker-entrypoint.sh
 RUN chmod +x /docker-entrypoint.sh
@@ -57,7 +81,7 @@ HEALTHCHECK --interval=30s --timeout=10s --start-period=5s --retries=3 \
 ENTRYPOINT ["/docker-entrypoint.sh"]
 
 # ============================================
-# Stage 3: Runtime Browser - 浏览器 worker 运行环境
+# Stage 4: Runtime Browser - 浏览器 worker 运行环境
 # ============================================
 FROM runtime-lite AS runtime-browser
 
@@ -90,6 +114,6 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 
 # ============================================
-# Stage 4: Runtime (兼容别名，默认仍提供全量镜像)
+# Stage 5: Runtime (兼容别名，默认仍提供全量镜像)
 # ============================================
 FROM runtime-browser AS runtime
