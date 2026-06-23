@@ -9,7 +9,6 @@ import { useDedupStore } from '../store'
 import { formatBytes, formatNumber } from '../utils'
 import type { ScanTarget } from '../api'
 import { useToast } from '@/composables/useToast'
-import { storeToRefs } from 'pinia'
 
 const store = useDedupStore()
 const pathFilterInput = ref(String(store.groups.filters.path_filter ?? ''))
@@ -80,7 +79,7 @@ watch(debouncedPathFilter, applyPathFilter)
 
 // —— 扫描 CTA（从 MediaHero 搬来，归属于重复清理页）——
 const toast = useToast()
-const { scan } = storeToRefs(store)
+const scan = computed(() => store.scan)
 
 const TARGETS: Array<{ id: ScanTarget; label: string }> = [
   { id: '115', label: '115 网盘' },
@@ -89,7 +88,7 @@ const TARGETS: Array<{ id: ScanTarget; label: string }> = [
 ]
 
 const ctaLabel = computed(() => {
-  const t = TARGETS.find((x) => x.id === scan.value.target)
+  const t = TARGETS.find((x) => x.id === scan.value?.target)
   return `开始扫描 · ${t ? t.label : '全部'}`
 })
 
@@ -102,7 +101,7 @@ function togglePopover(e: MouseEvent): void {
 }
 
 async function startScan(target: ScanTarget): Promise<void> {
-  scan.value.target = target
+  if (scan.value) scan.value.target = target
   popoverOpen.value = false
   try {
     await store.startScan(target)
@@ -149,7 +148,7 @@ onBeforeUnmount(() => document.removeEventListener('click', onDocClick))
 
     <!-- 扫描 CTA：归属于重复清理工具栏 -->
     <div ref="ctaRef" class="hero-cta" :class="{ open: popoverOpen }">
-      <button type="button" class="btn btn-primary scan-btn" @click="startScan(scan.target)">
+      <button type="button" class="btn btn-primary scan-btn" @click="startScan(scan?.target ?? 'all')">
         <svg
           width="16" height="16" viewBox="0 0 24 24" fill="none"
           stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"
