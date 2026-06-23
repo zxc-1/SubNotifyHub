@@ -137,8 +137,23 @@ def update_env_file(
                 _verify_env_update(path, changes, remove_items)
             return True
         except (OSError, PermissionError, RuntimeError, ConfigurationError) as e:
-            _warn_env_update_failed(path, e)
-            _rollback_env_file(path, old)
+            # Rollback must happen while still holding the lock, otherwise we can clobber
+            # another process's successful update.
+            biz.warn(
+                "⚠️ 环境变量更新失败（已回滚）：文件写入或验证失败。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
+                文件=str(path),
+                原因=type(e).__name__,
+                exc=e,
+            )
+            if old is not None:
+                try:
+                    dump_env_file(path, old)
+                except (OSError, PermissionError) as rollback_err:
+                    biz.warn(
+                        "⚠️ 环境变量回滚失败：无法恢复原始内容。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
+                        文件=str(path),
+                        原因=type(rollback_err).__name__,
+                    )
             return False
 
 
