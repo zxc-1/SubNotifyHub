@@ -225,4 +225,84 @@ onBeforeUnmount(() => document.removeEventListener('click', onDocClick))
   padding: 6px 10px;
   font-size: var(--fs-base);
 }
+
+/* —— 扫描 CTA（从旧 MediaHero scoped 迁入）—— */
+.hero-cta {
+  position: relative;
+  display: inline-flex;
+  align-items: stretch;
+  margin-left: auto;
+}
+.hero-cta .scan-btn {
+  padding-right: 14px;
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+}
+.hero-cta-split {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 40px;
+  width: 38px;
+  border: none;
+  background: linear-gradient(135deg, var(--accent), var(--accent2));
+  color: var(--text-on-accent);
+  border-top-right-radius: var(--radius-sm);
+  border-bottom-right-radius: var(--radius-sm);
+  box-shadow: 0 4px 12px var(--accent-glow);
+  cursor: pointer;
+  transition: filter var(--motion-fast) var(--easing);
+}
+.hero-cta-split::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 8px;
+  bottom: 8px;
+  width: 1px;
+  background: rgba(255, 255, 255, 0.25);
+}
+.hero-cta-split:hover {
+  filter: brightness(1.06);
+}
+.hero-cta-split svg {
+  width: 14px;
+  height: 14px;
+}
+.hero-cta .popover {
+  display: none;
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  left: auto;
+  min-width: 220px;
+  z-index: var(--z-popover, 200);
+  background: var(--surface-2);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-lg);
+  padding: 6px;
+  flex-direction: column;
+  gap: 2px;
+}
+.hero-cta.open .popover {
+  display: flex;
+}
+.hero-cta-target-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 10px;
+  border: none;
+  background: transparent;
+  border-radius: 8px;
+  cursor: pointer;
+  color: var(--muted);
+  font-size: var(--fs-md);
+  transition: all var(--motion-fast) var(--easing);
+}
+.hero-cta-target-row:hover {
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+  color: var(--text);
+}
 </style>
