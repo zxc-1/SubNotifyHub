@@ -38,11 +38,13 @@ onMounted(() => {
 
 <template>
   <div class="legacy-page legacy-page-dedup">
-    <MediaHero />
-    <DedupTabSeg />
 
     <main class="dedup-page">
       <div class="dedup-inner">
+        <div class="page-head">
+          <MediaHero />
+          <DedupTabSeg />
+        </div>
         <section id="page-settings" class="dedup-tab-panel" role="tabpanel">
           <div class="settings-grid">
             <div class="cell col-6" id="settingsTemplates">

@@ -1,7 +1,5 @@
 <script setup lang="ts">
-// features/dedup/components/DedupTabSeg.vue —— 3 个 dedup 子页共享的 tab 浮岛
-// 旧版蓝本：templates/pages/admin_dedup.html .tab-seg-wrap > .tab-seg > 3 button.tab-seg-btn
-
+// features/dedup/components/DedupTabSeg.vue —— 去重子页文字 tab（下划线选中态）
 import { computed } from 'vue'
 import { useRoute } from 'vue-router'
 import Icon from '@/components/Icon.vue'
@@ -24,37 +22,57 @@ const active = computed<TabKey>(() => {
 </script>
 
 <template>
-  <div class="tab-seg-wrap">
-    <div class="tab-seg" role="tablist" aria-label="媒体管理子页面">
-      <router-link v-for="t in TABS" :key="t.key" :to="t.to" custom v-slot="{ navigate }">
-        <button
-          type="button"
-          class="tab-seg-btn"
-          role="tab"
-          :data-tab="t.key"
-          :aria-selected="active === t.key ? 'true' : 'false'"
-          :aria-controls="t.controls"
-          @click="navigate"
+  <nav class="dedup-tabs" role="tablist" aria-label="媒体管理子页面">
+    <router-link v-for="t in TABS" :key="t.key" :to="t.to" custom v-slot="{ navigate }">
+      <button
+        type="button"
+        class="dedup-tab"
+        :class="{ on: active === t.key }"
+        role="tab"
+        :data-tab="t.key"
+        :aria-selected="active === t.key ? 'true' : 'false'"
+        :aria-controls="t.controls"
+        @click="navigate"
+      >
+        <Icon v-if="t.key === 'duplicates'" name="layers" :size="14" />
+        <svg
+          v-else-if="t.key === 'monitor'"
+          width="14"
+          height="14"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          aria-hidden="true"
         >
-          <Icon v-if="t.key === 'duplicates'" name="layers" :size="14" />
-          <svg
-            v-else-if="t.key === 'monitor'"
-            width="14"
-            height="14"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="2"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-            aria-hidden="true"
-          >
-            <polyline points="22 12 18 12 15 21 9 3 6 12 2 12" />
-          </svg>
-          <Icon v-else name="settings" :size="14" />
-          {{ t.label }}
-        </button>
-      </router-link>
-    </div>
-  </div>
+          <polyline points="22 12 18 12 15 21 9 3 6 12 2 12" />
+        </svg>
+        <Icon v-else name="settings" :size="14" />
+        {{ t.label }}
+      </button>
+    </router-link>
+  </nav>
 </template>
+
+<style scoped>
+.dedup-tabs {
+  display: inline-flex; align-items: center; gap: 4px;
+}
+.dedup-tab {
+  position: relative; display: inline-flex; align-items: center; gap: 6px;
+  border: none; background: transparent; cursor: pointer;
+  color: var(--muted); padding: 6px 4px; margin: 0 8px;
+  font-size: var(--fs-md); font-weight: 600;
+  transition: color var(--motion-fast) var(--easing);
+}
+.dedup-tab::after {
+  content: ''; position: absolute; left: 4px; right: 4px; bottom: -2px;
+  height: 2px; border-radius: 2px; background: transparent;
+  transition: background var(--motion-fast) var(--easing);
+}
+.dedup-tab:hover { color: var(--text); }
+.dedup-tab.on { color: var(--text); }
+.dedup-tab.on::after { background: var(--accent); }
+</style>

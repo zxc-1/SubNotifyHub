@@ -87,10 +87,12 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="legacy-page legacy-page-dedup">
-    <MediaHero />
 
     <main class="dedup-page">
       <div class="dedup-inner">
+        <div class="page-head">
+          <MediaHero />
+        </div>
         <section id="page-rapid" class="dedup-tab-panel" role="tabpanel">
           <div class="rapid-header">
             <h2 class="rapid-title">秒传任务</h2>

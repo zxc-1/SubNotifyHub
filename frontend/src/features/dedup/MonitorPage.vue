@@ -33,11 +33,13 @@ onMounted(() => {
 
 <template>
   <div class="legacy-page legacy-page-dedup">
-    <MediaHero />
-    <DedupTabSeg />
 
     <main class="dedup-page">
       <div class="dedup-inner">
+        <div class="page-head">
+          <MediaHero />
+          <DedupTabSeg />
+        </div>
         <section id="page-monitor" class="dedup-tab-panel" role="tabpanel">
           <ErrorCard v-if="monitor.error" :message="monitor.error" :retry="reload" />
 

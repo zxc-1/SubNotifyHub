@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import ipaddress
 import re
+import socket
 from dataclasses import dataclass
 from typing import Any
 from urllib.parse import urljoin, urlparse
@@ -90,10 +91,10 @@ class HttpRangeReader:
         content_len = self.last_headers.get("Content-Length") or self.last_headers.get("content-length")
         if content_len is not None:
             try:
-                actual_content_len = int(content_len)
-            except ValueError as exc:
+                parsed_content_len = int(content_len)
+            except (TypeError, ValueError) as exc:
                 raise NetdiskRapidError("SOURCE_RANGE_LENGTH_MISMATCH", "Content-Length does not match Content-Range") from exc
-            if actual_content_len != expected_len:
+            if parsed_content_len != expected_len:
                 raise NetdiskRapidError("SOURCE_RANGE_LENGTH_MISMATCH", "Content-Length does not match Content-Range")
         if len(content) != expected_len:
             raise NetdiskRapidError("SOURCE_RANGE_LENGTH_MISMATCH", "response body length does not match requested range")
@@ -126,6 +127,9 @@ def _validate_safe_source_url(url: str) -> None:
     try:
         address = ipaddress.ip_address(lowered)
     except ValueError:
-        return
+        try:
+            address = ipaddress.ip_address(socket.inet_aton(lowered))
+        except OSError:
+            return
     if address.is_private or address.is_loopback or address.is_link_local or address.is_unspecified or address.is_multicast or address.is_reserved:
         raise NetdiskRapidError("SOURCE_URL_BLOCKED", "source URL host is not allowed")
