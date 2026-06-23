@@ -60,7 +60,6 @@ function gotoTab(tab: TabDef): void {
 
 <template>
   <div class="legacy-page legacy-page-hotlist">
-    <MediaHero />
 
     <div class="tab-seg-wrap">
       <div class="tab-seg" role="tablist" aria-label="热榜订阅子页面">
@@ -124,6 +123,9 @@ function gotoTab(tab: TabDef): void {
 
     <main class="hl-page">
       <div class="hl-inner">
+        <div class="page-head">
+          <MediaHero />
+        </div>
         <slot />
       </div>
     </main>

@@ -1,13 +1,15 @@
 <script setup lang="ts">
-// features/dedup/components/FilterBar.vue —— 重复组列表的筛选/排序/密度条
-// 旧版蓝本：static/admin_dedup/src/pages/duplicates/filterBar.js
+// features/dedup/components/FilterBar.vue —— 重复组列表的筛选/排序/密度条 + 扫描 CTA
 
-import { computed, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import FilterChip from '@/components/FilterChip.vue'
 import Icon from '@/components/Icon.vue'
 import { useDebouncedRef } from '@/composables/useDebounce'
 import { useDedupStore } from '../store'
 import { formatBytes, formatNumber } from '../utils'
+import type { ScanTarget } from '../api'
+import { useToast } from '@/composables/useToast'
+import { storeToRefs } from 'pinia'
 
 const store = useDedupStore()
 const pathFilterInput = ref(String(store.groups.filters.path_filter ?? ''))
@@ -75,6 +77,49 @@ watch(pathFilterInput, (value) => {
   debouncedPathFilter.value = value
 })
 watch(debouncedPathFilter, applyPathFilter)
+
+// —— 扫描 CTA（从 MediaHero 搬来，归属于重复清理页）——
+const toast = useToast()
+const { scan } = storeToRefs(store)
+
+const TARGETS: Array<{ id: ScanTarget; label: string }> = [
+  { id: '115', label: '115 网盘' },
+  { id: 'emby', label: 'Emby 媒体库' },
+  { id: 'all', label: '全部 (115 + Emby)' },
+]
+
+const ctaLabel = computed(() => {
+  const t = TARGETS.find((x) => x.id === scan.value.target)
+  return `开始扫描 · ${t ? t.label : '全部'}`
+})
+
+const popoverOpen = ref(false)
+const ctaRef = ref<HTMLElement | null>(null)
+
+function togglePopover(e: MouseEvent): void {
+  e.stopPropagation()
+  popoverOpen.value = !popoverOpen.value
+}
+
+async function startScan(target: ScanTarget): Promise<void> {
+  scan.value.target = target
+  popoverOpen.value = false
+  try {
+    await store.startScan(target)
+    toast.success('扫描已启动')
+  } catch (err) {
+    toast.error(err instanceof Error ? err.message : '扫描启动失败')
+  }
+}
+
+function onDocClick(e: MouseEvent): void {
+  if (!popoverOpen.value) return
+  if (ctaRef.value && ctaRef.value.contains(e.target as Node)) return
+  popoverOpen.value = false
+}
+
+onMounted(() => document.addEventListener('click', onDocClick))
+onBeforeUnmount(() => document.removeEventListener('click', onDocClick))
 </script>
 
 <template>
@@ -100,6 +145,45 @@ watch(debouncedPathFilter, applyPathFilter)
       <FilterChip v-model="matchType" label="匹配方式" :options="MATCH_OPTIONS" />
       <FilterChip v-model="sort" label="排序" :options="SORT_OPTIONS" />
       <FilterChip v-model="density" label="密度" :options="DENSITY_OPTIONS" />
+    </div>
+
+    <!-- 扫描 CTA：归属于重复清理工具栏 -->
+    <div ref="ctaRef" class="hero-cta" :class="{ open: popoverOpen }">
+      <button type="button" class="btn btn-primary scan-btn" @click="startScan(scan.target)">
+        <svg
+          width="16" height="16" viewBox="0 0 24 24" fill="none"
+          stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"
+          aria-hidden="true"
+        >
+          <circle cx="11" cy="11" r="8" /><line x1="21" y1="21" x2="16.65" y2="16.65" />
+        </svg>
+        <span>{{ ctaLabel }}</span>
+      </button>
+      <button
+        type="button"
+        class="hero-cta-split"
+        aria-label="选择扫描目标"
+        @click="togglePopover"
+      >
+        <svg
+          viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+          stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"
+        >
+          <polyline points="6 9 12 15 18 9" />
+        </svg>
+      </button>
+      <div class="popover" role="menu">
+        <button
+          v-for="t in TARGETS"
+          :key="t.id"
+          type="button"
+          class="hero-cta-target-row"
+          :data-target="t.id"
+          @click="startScan(t.id)"
+        >
+          <span class="hero-cta-target-label">{{ t.label }}</span>
+        </button>
+      </div>
     </div>
   </div>
 </template>
