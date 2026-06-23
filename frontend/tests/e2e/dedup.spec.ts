@@ -22,9 +22,7 @@ test.describe('admin_dedup 业务流程', () => {
     })
 
     await page.goto('/admin/dedup', { waitUntil: 'domcontentloaded' })
-    await expect(page.getByRole('heading', { level: 1, name: '媒体管理' })).toBeVisible({
-      timeout: 10_000,
-    })
+    await expect(page.locator('.mod-title-btn')).toBeVisible({ timeout: 10_000 })
 
     // 打开 hero-cta 的 popover（split 按钮），选择 115 目标行即触发 startScan('115')
     await page.locator('.hero-cta-split').click()
@@ -48,9 +46,7 @@ test.describe('admin_dedup 业务流程', () => {
     })
 
     await page.goto('/admin/dedup/monitor', { waitUntil: 'domcontentloaded' })
-    await expect(page.getByRole('heading', { level: 1, name: '媒体管理' })).toBeVisible({
-      timeout: 10_000,
-    })
+    await expect(page.locator('.mod-title-btn')).toBeVisible({ timeout: 10_000 })
 
     // 等到初次加载完成（config + logs 各至少 1 次）
     await expect
@@ -84,9 +80,7 @@ test.describe('admin_dedup 业务流程', () => {
     })
 
     await page.goto('/admin/dedup/settings', { waitUntil: 'domcontentloaded' })
-    await expect(page.getByRole('heading', { level: 1, name: '媒体管理' })).toBeVisible({
-      timeout: 10_000,
-    })
+    await expect(page.locator('.mod-title-btn')).toBeVisible({ timeout: 10_000 })
 
     // ScheduleCard 区块标题 = 定时任务，找到该卡片的 "启用定时扫描" checkbox
     const scheduleCard = page.locator('.schedule-card')

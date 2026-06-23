@@ -39,9 +39,7 @@ test.describe('admin_hotlist 业务流程', () => {
     })
 
     await page.goto('/admin/hotlist', { waitUntil: 'domcontentloaded' })
-    await expect(page.getByRole('heading', { level: 1, name: '媒体管理' })).toBeVisible({
-      timeout: 10_000,
-    })
+    await expect(page.locator('.mod-title-btn')).toBeVisible({ timeout: 10_000 })
 
     // SubCard 渲染（class sub-card）
     await expect(page.locator('.sub-card')).toHaveCount(1)

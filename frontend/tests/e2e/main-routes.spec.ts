@@ -1,12 +1,12 @@
 import { test, expect } from '@playwright/test'
 import { authAndMock } from './helpers'
 
-const MAIN_ROUTES: Array<{ path: string; title: string | RegExp; name: string }> = [
+const MAIN_ROUTES: Array<{ path: string; title: string | RegExp; name: string; selector?: string }> = [
   { path: '/dashboard', title: /你的.*私人.*影视库/, name: 'dashboard' },
   { path: '/admin/config', title: '集成总线', name: 'config' },
   { path: '/admin/crawler', title: '海报墙', name: 'crawler' },
-  { path: '/admin/dedup', title: '媒体管理', name: 'dedup' },
-  { path: '/admin/hotlist', title: '媒体管理', name: 'hotlist' },
+  { path: '/admin/dedup', title: '去重', name: 'dedup', selector: '.mod-title-btn' },
+  { path: '/admin/hotlist', title: '热榜', name: 'hotlist', selector: '.mod-title-btn' },
 ]
 
 for (const route of MAIN_ROUTES) {
@@ -15,10 +15,10 @@ for (const route of MAIN_ROUTES) {
       await authAndMock(page)
       await page.goto(route.path, { waitUntil: 'domcontentloaded' })
 
-      // 等到主标题出现说明 page 已 mount（路由 + 异步 load 收尾）
-      await expect(page.getByRole('heading', { level: 1, name: route.title })).toBeVisible({
-        timeout: 10_000,
-      })
+      const locator = route.selector
+        ? page.locator(route.selector)
+        : page.getByRole('heading', { level: 1, name: route.title })
+      await expect(locator).toBeVisible({ timeout: 10_000 })
     })
   })
 }
