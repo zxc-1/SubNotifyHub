@@ -13,6 +13,29 @@ def test_dockerfile_defines_runtime_lite_browser_and_runtime_alias() -> None:
     assert "FROM runtime-browser AS runtime" in text
 
 
+def test_dockerfile_builds_frontend_assets_inside_image() -> None:
+    text = (REPO_ROOT / "Dockerfile").read_text(encoding="utf-8")
+
+    assert "AS frontend-builder" in text
+    frontend_stage = text.split("FROM node:${NODE_VERSION}-slim AS frontend-builder", 1)[1].split("FROM python:${PYTHON_VERSION}-slim AS builder", 1)[0]
+    assert "ARG PNPM_VERSION" in frontend_stage
+    assert "corepack enable" in text
+    assert "pnpm install --frozen-lockfile" in text
+    assert "pnpm build" in text
+    assert "COPY --from=frontend-builder" in text
+    assert "/app/frontend/dist" in text
+
+
+def test_dockerignore_excludes_frontend_local_build_artifacts() -> None:
+    ignored = {
+        line.strip() for line in (REPO_ROOT / ".dockerignore").read_text(encoding="utf-8").splitlines() if line.strip() and not line.lstrip().startswith("#")
+    }
+
+    assert "frontend/node_modules/" in ignored
+    assert "frontend/dist/" in ignored
+    assert "frontend/test-results/" in ignored
+
+
 def test_dockerfile_keeps_browser_installation_out_of_runtime_lite_stage() -> None:
     text = (REPO_ROOT / "Dockerfile").read_text(encoding="utf-8")
 

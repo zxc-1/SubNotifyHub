@@ -50,6 +50,12 @@ tmp_*.txt
 Thumbs.db
 
 # ---- 构建产物 ----
+frontend/node_modules/
+frontend/dist/
+frontend/dist-ssr/
+frontend/test-results/
+frontend/playwright-report/
+frontend/coverage/
 dist/
 build/
 *.egg

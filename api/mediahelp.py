@@ -17,15 +17,15 @@ router = APIRouter()
 
 
 @router.post("/notify/mediahelp")
+async def notify_mediahelp_route(request: Request) -> JSONResponse:
+    return await notify_mediahelp(request)
+
+
 async def notify_mediahelp(
     request: Request,
     payload: MediaHelpNotifyPayload | None = None,
 ) -> JSONResponse:
     """Notification entrypoint for MediaHelp/Forward (push into worker queue)."""
-    if payload is None:
-        raw_payload = await request.json()
-        payload = MediaHelpNotifyPayload(**(raw_payload if isinstance(raw_payload, dict) else {}))
-
     client_host = get_remote_ip(request)
     path = str(request.url.path)
 
@@ -51,6 +51,10 @@ async def notify_mediahelp(
                 reason="mediahelp_auth_failed",
             )
             raise
+
+        if payload is None:
+            raw_payload = await request.json()
+            payload = MediaHelpNotifyPayload(**(raw_payload if isinstance(raw_payload, dict) else {}))
 
         # Prefer centralized ctx, fall back to legacy app.state
         worker: Optional[NotificationWorker] = None
