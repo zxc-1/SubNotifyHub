@@ -30,8 +30,11 @@ FROM python:${PYTHON_VERSION}-slim AS builder
 WORKDIR /build
 
 # 安装 pip 依赖到独立目录
+# - cache mount：下载的 wheel 跨构建复用，构建中断后可续传、加速重建
+# - --retries/--timeout：抵御构建时上游 PyPI 的瞬时网络抖动（broken pipe / EOF）
 COPY requirements/requirements.lock requirements.lock
-RUN pip install --no-cache-dir --target=/build/deps -r requirements.lock
+RUN --mount=type=cache,target=/root/.cache/pip \
+    pip install --retries 10 --timeout 120 --target=/build/deps -r requirements.lock
 
 # ============================================
 # Stage 3: Runtime Lite - 最小运行环境（不含浏览器）
