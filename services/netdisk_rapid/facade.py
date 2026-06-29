@@ -4,6 +4,7 @@ from typing import Literal
 
 from services.netdisk_rapid.models import RapidBatchSubmitReceipt, RapidBatchView, RapidSubmitReceipt, RapidTaskView
 from services.netdisk_rapid.options import RapidBatchOptions, RapidOptions
+from services.netdisk_rapid.task_service import _identity
 
 TargetType = Literal["115_normal", "115_open"]
 
@@ -40,8 +41,43 @@ class NetdiskRapidFacade:
     async def submit_openlist_directory(self, *, path: str, target_cid: str, target_type: TargetType, options: RapidBatchOptions) -> RapidBatchSubmitReceipt:
         return await self.task_service.submit_openlist_directory(path=path, target_cid=target_cid, target_type=target_type, options=options)
 
+    async def submit_multi_target(
+        self,
+        *,
+        source_type: str,
+        source_path: str,
+        targets: list[tuple[TargetType, str]],
+        options: RapidOptions,
+        share_id: str | None = None,
+        password: str | None = None,
+        entry_path: str | None = None,
+    ) -> RapidBatchSubmitReceipt:
+        if source_type == "openlist_share":
+            path = entry_path or str(share_id)
+            source_identity = _identity("openlist:share", f"{share_id}:{path}")
+            source_path = path
+            source_share_id = share_id
+            source_password = password
+        else:
+            source_identity = _identity("openlist:path", source_path)
+            source_share_id = None
+            source_password = None
+        return await self.task_service.submit_multi_target(
+            source_type=source_type,
+            source_path=source_path,
+            provider="openlist",
+            source_identity=source_identity,
+            targets=targets,
+            options=options,
+            source_share_id=source_share_id,
+            source_password=source_password,
+        )
+
     async def get_task(self, task_id: str) -> RapidTaskView:
         return await self.task_service.get_task(task_id)
+
+    async def list_attempts(self, task_id: str):
+        return await self.task_service.list_attempts(task_id)
 
     async def list_tasks(self, *, limit: int, cursor: str | None = None, status: str | None = None) -> tuple[RapidTaskView, ...]:
         return await self.task_service.list_tasks(limit=limit, cursor=cursor, status=status)

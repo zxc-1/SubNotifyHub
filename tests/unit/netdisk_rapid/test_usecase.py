@@ -8,6 +8,7 @@ from services.netdisk_rapid.models import (
     MaterialMode,
     NativeProbeResult,
     OpenListInput,
+    ProviderMetadataBundle,
     RapidMaterial,
     RapidUploadResult,
     SameProviderReceiveCandidate,
@@ -368,6 +369,114 @@ async def test_rapid_then_upload_runs_only_for_miss_with_policy_size_allowed():
     assert result.transfer_mode is TransferMode.RAPID_THEN_UPLOAD
     assert uploader.called is True
     assert app.store.list_tasks()[-1].transfer_mode is TransferMode.RAPID_THEN_UPLOAD
+    assert any(a.phase == "upload_fallback" for a in result.attempts)
+
+
+async def test_successful_openlist_rapid_records_preflight_metadata_and_target_phases():
+    target = FakeTarget(success=True)
+    app = usecase(
+        FakeNativeRegistry(NativeProbeResult()),
+        FakeFallback(source(), FakeReader()),
+        {"115_normal": target, "115_open": FakeTarget()},
+    )
+
+    result = await app.transfer_openlist(OpenListInput("path", "/a.mkv", None, None, None), target_cid="0", target_type="115_normal")
+
+    phases = [attempt.phase for attempt in result.attempts]
+    assert result.success is True
+    assert "source_metadata_bridge" in phases
+    assert "preflight_range" in phases
+    assert "target_rapid_init" in phases
+    assert "target_sign_check" in phases
+
+
+async def test_rapid_miss_records_attempt_with_stable_target_rapid_init_phase():
+    target = FakeTarget(success=False, error_code="TARGET_RAPID_MISS")
+    app = usecase(
+        FakeNativeRegistry(NativeProbeResult()),
+        FakeFallback(source(), FakeReader()),
+        {"115_normal": target, "115_open": FakeTarget()},
+    )
+
+    result = await app.transfer_openlist(OpenListInput("path", "/a.mkv", None, None, None), target_cid="0", target_type="115_normal")
+
+    assert result.success is False
+    miss_attempts = [a for a in result.attempts if a.transfer_mode is TransferMode.TARGET_HASH_RAPID]
+    assert len(miss_attempts) == 1
+    assert miss_attempts[0].phase == "target_rapid_init"
+
+
+async def test_rapid_miss_records_direct_link_only_attempt_when_source_can_get_download_link():
+    direct_source = SourceObject(
+        "openlist",
+        "source:direct.mkv",
+        "/direct.mkv",
+        "direct.mkv",
+        6,
+        False,
+        HashBundle(sha1="B" * 40, provenance="openlist"),
+        SourceCapability(can_read_range=True, can_get_download_link=True),
+        "url",
+        {},
+    )
+    target = FakeTarget(success=False, error_code="TARGET_RAPID_MISS")
+    app = NetdiskRapidUsecase(
+        FakeDetector(),
+        FakeNativeRegistry(NativeProbeResult()),
+        FakeReceiver(SameProviderReceiveResult(False, None)),
+        FakeFallback(direct_source, FakeReader()),
+        FakeOpenListAdapter([direct_source]),
+        FakeResolver(),
+        {"115_normal": target, "115_open": FakeTarget()},
+    )
+
+    result = await app.transfer_openlist(OpenListInput("path", "/direct.mkv", None, None, None), target_cid="0", target_type="115_normal")
+
+    assert result.success is False
+    direct_attempts = [a for a in result.attempts if a.transfer_mode is TransferMode.DIRECT_LINK_ONLY]
+    assert len(direct_attempts) == 1
+    assert direct_attempts[0].phase == "direct_link_only"
+    assert direct_attempts[0].error_code == "DIRECT_LINK_AVAILABLE_NOT_TRANSFERRED"
+
+
+async def test_rapid_miss_executes_planned_same_provider_receive_for_openlist_source():
+    same_provider_source = SourceObject(
+        "115_share",
+        "source:115-share-a",
+        "/115/a.mkv",
+        "a.mkv",
+        6,
+        False,
+        HashBundle(sha1="B" * 40, provenance="openlist"),
+        SourceCapability(can_read_range=True, can_direct_receive=True),
+        "url",
+        {},
+        ProviderMetadataBundle(
+            file_id="fid",
+            pickcode="pick",
+            raw={"share_code": "swn123", "receive_code": "abcd", "snap_id": "snap", "cid": "0"},
+        ),
+    )
+    target = FakeTarget(success=False, error_code="TARGET_RAPID_MISS")
+    receiver = FakeReceiver(SameProviderReceiveResult(True, "target-fid"))
+    app = NetdiskRapidUsecase(
+        FakeDetector(),
+        FakeNativeRegistry(NativeProbeResult()),
+        receiver,
+        FakeFallback(same_provider_source, FakeReader()),
+        FakeOpenListAdapter([same_provider_source]),
+        FakeResolver(),
+        {"115_normal": target, "115_open": FakeTarget()},
+    )
+
+    result = await app.transfer_openlist(OpenListInput("path", "/115/a.mkv", None, None, None), target_cid="0", target_type="115_normal")
+
+    assert result.success is True
+    assert result.transfer_mode is TransferMode.SAME_PROVIDER_RECEIVE
+    assert receiver.called is True
+    assert app.store.list_tasks()[-1].transfer_mode is TransferMode.SAME_PROVIDER_RECEIVE
+    receive_attempts = [a for a in result.attempts if a.transfer_mode is TransferMode.SAME_PROVIDER_RECEIVE]
+    assert receive_attempts[-1].phase == "same_provider_receive"
 
 
 async def test_transfer_openlist_honors_per_task_hybrid_option_when_global_resolver_disallows_it():

@@ -7,8 +7,9 @@ from typing import Any
 
 from services.netdisk_rapid.async_utils import maybe_await
 from services.netdisk_rapid.errors import NetdiskRapidError
-from services.netdisk_rapid.models import HashBundle, OpenListInput, RangeReader, SourceCapability, SourceObject
+from services.netdisk_rapid.models import HashBundle, OpenListInput, ProviderMetadataBundle, RangeReader, SourceCapability, SourceObject
 from services.netdisk_rapid.openlist_client import OpenListPage
+from services.netdisk_rapid.provider_hash_bridge import ProviderHashBridge
 from services.netdisk_rapid.range_reader import HttpRangeReader
 
 
@@ -20,6 +21,7 @@ class OpenListAdapter:
         self.http_client = http_client
         self.storage_key = storage_key
         self.base_url_hash = hashlib.sha256(self.base_url.encode("utf-8")).hexdigest()[:16]
+        self.hash_bridge = ProviderHashBridge()
 
     async def object_for_input(self, source: OpenListInput) -> SourceObject:
         if source.kind == "path" and source.path is not None:
@@ -85,19 +87,26 @@ class OpenListAdapter:
         normalized_path = self._normalize_path(self._item_path(item.get("path"), path))
         link_url = self._download_url(item.get("raw_url"), item.get("url"))
         is_dir = self._to_bool(item.get("is_dir"))
-        file_id = self._optional_str(item.get("id")) or self._optional_str(item.get("file_id"))
+        provider_meta = self.hash_bridge.from_openlist_item(item)
+        file_id = provider_meta.file_id or self._optional_str(item.get("id")) or self._optional_str(item.get("file_id"))
         identity = self._identity(identity_kind, normalized_path, size, share_id=share_id, file_id=file_id)
         return SourceObject(
-            provider="openlist",
+            provider=provider_meta.provider,
             identity=identity,
             path=normalized_path,
             name=self._item_name(item.get("name"), normalized_path),
             size=size,
             is_dir=is_dir,
-            hashes=self._parse_hashinfo(self._hashinfo_payload(item)),
+            hashes=provider_meta.hashes,
             capability=SourceCapability(can_list=is_dir, can_read_range=bool(link_url), can_get_download_link=bool(link_url)),
             link_url=link_url,
             link_headers=self._link_headers(item),
+            provider_metadata=ProviderMetadataBundle(
+                file_id=provider_meta.file_id,
+                pickcode=provider_meta.pickcode,
+                gcid=provider_meta.gcid,
+                raw=provider_meta.raw,
+            ),
         )
 
     async def range_reader_for(self, source: SourceObject) -> RangeReader | None:

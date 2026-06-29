@@ -59,6 +59,21 @@ async def submit_task(request: Request, payload: RapidTaskCreateRequest):
         return error_response("NETDISK_RAPID_DISABLED", "netdisk rapid is disabled", status_code=400)
     try:
         facade = _facade(request)
+        if payload.targets is not None:
+            if not payload.targets:
+                raise NetdiskRapidError("RAPID_TARGETS_REQUIRED", "multi-target submit needs at least one target")
+            if payload.source_type not in {"openlist_path", "openlist_share"}:
+                raise NetdiskRapidError("RAPID_MULTI_TARGET_SOURCE_UNSUPPORTED", "multi-target submit supports openlist_path or openlist_share only")
+            receipt = await facade.submit_multi_target(
+                source_type=payload.source_type,
+                source_path=str(payload.path) if payload.source_type == "openlist_path" else (payload.entry_path or str(payload.share_id)),
+                targets=[(item.target_type, item.target_cid) for item in payload.targets],
+                options=payload.rapid_options(),
+                share_id=payload.share_id,
+                password=payload.password,
+                entry_path=payload.entry_path,
+            )
+            return success_response(_data(receipt), status_code=202)
         if payload.source_type == "share_url":
             receipt = await facade.submit_share(
                 raw_url=str(payload.raw_url),
@@ -158,6 +173,15 @@ async def stream_tasks(request: Request):
 async def get_task(request: Request, task_id: str):
     try:
         return success_response(_data(await _facade(request).get_task(task_id)))
+    except NetdiskRapidError as exc:
+        return _error(exc, status_code=404 if exc.code == "TASK_NOT_FOUND" else 400)
+
+
+@router.get("/tasks/{task_id}/attempts")
+async def list_task_attempts(request: Request, task_id: str):
+    try:
+        items = await _facade(request).list_attempts(task_id)
+        return success_response(_data({"items": list(items)}))
     except NetdiskRapidError as exc:
         return _error(exc, status_code=404 if exc.code == "TASK_NOT_FOUND" else 400)
 

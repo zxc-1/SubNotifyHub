@@ -22,7 +22,12 @@ export type TaskStatus =
   | 'cleaning'
   | 'cleaned'
 
-export type SourceType = 'share_url' | 'openlist_path' | 'openlist_share' | 'dynamic_share'
+export type SourceType =
+  | 'share_url'
+  | 'openlist_path'
+  | 'openlist_directory'
+  | 'openlist_share'
+  | 'dynamic_share'
 export type TargetType = '115_normal' | '115_open'
 
 export type BatchStatus =
@@ -76,6 +81,28 @@ export interface RapidBatchView {
   processed_bytes: number
   created_at: string
   updated_at: string
+  target_results: Record<string, TargetResultView> | null
+}
+
+export interface TargetResultView {
+  target_type: TargetType
+  target_cid: string
+  status: string
+  task_id: string | null
+  error_code: string | null
+  error_message: string | null
+}
+
+export interface RapidAttemptView {
+  transfer_mode: string
+  phase: string | null
+  material_mode: string
+  source_stage: string
+  reason: string | null
+  error_code: string | null
+  error_message: string | null
+  run_no: number
+  created_at: string
 }
 
 export interface RapidTaskPage {
@@ -89,6 +116,18 @@ export interface RapidSubmitReceipt {
   status: 'pending'
   accepted_at: string
 }
+
+export interface RapidBatchSubmitReceipt {
+  batch_id: string
+  kind: 'batch'
+  status: 'pending'
+  expansion_status: 'pending'
+  total_count: number | null
+  discovered_count: number
+  accepted_at: string
+}
+
+export type RapidCreateReceipt = RapidSubmitReceipt | RapidBatchSubmitReceipt
 
 // ============ 列表筛选 ============
 
