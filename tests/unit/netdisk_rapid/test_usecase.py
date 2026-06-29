@@ -386,6 +386,39 @@ async def test_rapid_miss_records_attempt_with_stable_target_rapid_init_phase():
     assert miss_attempts[0].phase == "target_rapid_init"
 
 
+async def test_rapid_miss_records_direct_link_only_attempt_when_source_can_get_download_link():
+    direct_source = SourceObject(
+        "openlist",
+        "source:direct.mkv",
+        "/direct.mkv",
+        "direct.mkv",
+        6,
+        False,
+        HashBundle(sha1="B" * 40, provenance="openlist"),
+        SourceCapability(can_read_range=True, can_get_download_link=True),
+        "url",
+        {},
+    )
+    target = FakeTarget(success=False, error_code="TARGET_RAPID_MISS")
+    app = NetdiskRapidUsecase(
+        FakeDetector(),
+        FakeNativeRegistry(NativeProbeResult()),
+        FakeReceiver(SameProviderReceiveResult(False, None)),
+        FakeFallback(direct_source, FakeReader()),
+        FakeOpenListAdapter([direct_source]),
+        FakeResolver(),
+        {"115_normal": target, "115_open": FakeTarget()},
+    )
+
+    result = await app.transfer_openlist(OpenListInput("path", "/direct.mkv", None, None, None), target_cid="0", target_type="115_normal")
+
+    assert result.success is False
+    direct_attempts = [a for a in result.attempts if a.transfer_mode is TransferMode.DIRECT_LINK_ONLY]
+    assert len(direct_attempts) == 1
+    assert direct_attempts[0].phase == "direct_link_only"
+    assert direct_attempts[0].error_code == "DIRECT_LINK_AVAILABLE_NOT_TRANSFERRED"
+
+
 async def test_transfer_openlist_honors_per_task_hybrid_option_when_global_resolver_disallows_it():
     no_sha1_source = source("nohash.mkv", None)
     target = FakeTarget()

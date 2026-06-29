@@ -30,6 +30,7 @@ from services.netdisk_rapid.models import (
     TransferTaskRecord,
 )
 from services.netdisk_rapid.task_store import AsyncInMemoryNetdiskRapidStore
+from services.netdisk_rapid.temporary_marker import TemporaryMark
 
 try:  # pragma: no cover - exercised in environments with optional dep installed
     import aiosqlite  # type: ignore
@@ -279,6 +280,14 @@ class PersistentNetdiskRapidStore(AsyncInMemoryNetdiskRapidStore):
         await self._put("temp_resource", resource_id, updated)
         return updated
 
+    async def save_temporary_mark(self, record: TemporaryMark) -> TemporaryMark:
+        await self._put("temporary_mark", _temporary_mark_key_text(record.kind, record.provider, record.file_id), record)
+        return record
+
+    async def get_temporary_mark(self, kind: str, provider: str, file_id: str) -> TemporaryMark | None:
+        payload = await self._get("temporary_mark", _temporary_mark_key_text(kind, provider, file_id))
+        return _decode_temporary_mark(payload) if payload is not None else None
+
     async def _load_batch_items(self, batch_id: str) -> None:
         for _key, payload in await self._list_kind("batch_item"):
             item = _decode_batch_item(payload)
@@ -507,3 +516,16 @@ def _batch_item_key_text(batch_id: str, source_identity: str, target_type: str, 
 
 def _owner_key_text(resource_id: str, owner_id: str) -> str:
     return json.dumps([resource_id, owner_id], ensure_ascii=False)
+
+
+def _temporary_mark_key_text(kind: str, provider: str, file_id: str) -> str:
+    return json.dumps([kind, provider, file_id], ensure_ascii=False)
+
+
+def _decode_temporary_mark(payload: dict[str, Any]) -> TemporaryMark:
+    return TemporaryMark(
+        str(payload["kind"]),
+        str(payload["provider"]),
+        str(payload["file_id"]),
+        _dt(payload["expires_at"]),
+    )

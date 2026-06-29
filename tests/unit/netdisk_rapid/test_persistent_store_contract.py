@@ -29,6 +29,7 @@ from services.netdisk_rapid.models import (
 )
 from services.netdisk_rapid.persistent_store import PersistentNetdiskRapidStore
 from services.netdisk_rapid.task_store import AsyncInMemoryNetdiskRapidStore
+from services.netdisk_rapid.temporary_marker import TemporaryMark
 
 pytestmark = pytest.mark.asyncio
 
@@ -771,3 +772,22 @@ async def test_persistent_list_tasks_keeps_in_process_share_password(tmp_path):
     assert page[0].task_id == "secret-task"
     assert page[0].source_password == "secret-pass"
     assert page[0].source_password_required is True
+
+
+async def test_persistent_temporary_mark_survives_store_reopen(tmp_path):
+    db_path = tmp_path / "runtime.db"
+    store = PersistentNetdiskRapidStore(db_path)
+    expires_at = now() + timedelta(minutes=15)
+
+    saved = await store.save_temporary_mark(TemporaryMark("rapid_temp_file", "guangya", "file-1", expires_at))
+    assert isinstance(saved, TemporaryMark)
+
+    reopened = PersistentNetdiskRapidStore(db_path)
+    restored = await reopened.get_temporary_mark("rapid_temp_file", "guangya", "file-1")
+    assert restored is not None
+    assert restored.kind == "rapid_temp_file"
+    assert restored.provider == "guangya"
+    assert restored.file_id == "file-1"
+    assert restored.expires_at == expires_at
+
+    assert await reopened.get_temporary_mark("rapid_temp_file", "guangya", "missing") is None

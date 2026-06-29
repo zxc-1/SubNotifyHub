@@ -8,6 +8,7 @@ from typing import Literal
 
 from services.netdisk_rapid.async_utils import maybe_await
 from services.netdisk_rapid.errors import NetdiskRapidError
+from services.netdisk_rapid.fallback_planner import FallbackPlanner
 from services.netdisk_rapid.models import (
     MaterialMode,
     OpenListInput,
@@ -104,6 +105,7 @@ class NetdiskRapidUsecase:
         self.preflight = preflight or PreflightDownload()
         self.uploader = uploader or DisabledUploadFallback()
         self.upload_policy = upload_policy or UploadFallbackPolicy(enabled=False, max_bytes=0)
+        self.fallback_planner = FallbackPlanner()
 
     async def transfer_share(
         self,
@@ -210,6 +212,7 @@ class NetdiskRapidUsecase:
                 provider=detected.provider,
                 source_path=detected.share_id,
                 options=options,
+                source=native_result.source_object,
             )
         try:
             fallback = await maybe_await(self.openlist_fallback.resolve_dynamic_share(detected))
@@ -330,6 +333,7 @@ class NetdiskRapidUsecase:
             provider=source.provider,
             source_path=source.path,
             options=options,
+            source=source,
         )
 
     async def _rapid(
@@ -345,6 +349,7 @@ class NetdiskRapidUsecase:
         provider: str,
         source_path: str,
         options: EffectiveRapidOptions | None = None,
+        source: SourceObject | None = None,
     ) -> TransferUsecaseResult:
         if material is None or material.full_sha1 is None or material.preid is None:
             self._save_task_record(
@@ -413,6 +418,26 @@ class NetdiskRapidUsecase:
                     status=TaskStatus.SUCCESS,
                 )
                 return TransferUsecaseResult(True, TransferMode.RAPID_THEN_UPLOAD, tuple(attempts))
+        if source is not None:
+            plan = self.fallback_planner.plan(
+                source=source,
+                target_type=target_type,
+                rapid_result=upload_result,
+                allow_upload_fallback=self._can_upload_fallback(material.size, options),
+            )
+            if any(action.name == "direct_link_only" for action in plan):
+                # 直链可用但未在目标侧落地文件：记为可观测尝试，绝不当作转存成功。
+                attempts.append(
+                    TransferAttemptRecord(
+                        TransferMode.DIRECT_LINK_ONLY,
+                        "DIRECT_LINK_AVAILABLE_NOT_TRANSFERRED",
+                        "direct link is available but no target file was created",
+                        material.mode,
+                        material.source_stage,
+                        "direct_link_only",
+                        phase="direct_link_only",
+                    )
+                )
         self._save_task_record(
             source_type=source_type,
             provider=provider,
