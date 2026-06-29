@@ -4,7 +4,13 @@
 
 import { useApi } from '@/composables/useApi'
 import { ApiError } from '@/api/errors'
-import type { RapidBatchView, RapidSubmitReceipt, RapidTaskPage, RapidTaskView } from './types'
+import type {
+  RapidAttemptView,
+  RapidBatchView,
+  RapidSubmitReceipt,
+  RapidTaskPage,
+  RapidTaskView,
+} from './types'
 
 const PREFIX = '/api/netdisk-rapid'
 
@@ -51,6 +57,8 @@ export interface RapidApi {
   tasks: {
     list(params?: ListTasksParams, signal?: AbortSignal): Promise<RapidTaskPage>
     get(taskId: string, signal?: AbortSignal): Promise<RapidTaskView>
+    create(payload: Record<string, unknown>): Promise<RapidSubmitReceipt>
+    attempts(taskId: string, signal?: AbortSignal): Promise<RapidAttemptView[]>
     retry(taskId: string): Promise<RapidSubmitReceipt>
     cancel(taskId: string): Promise<RapidTaskView>
   }
@@ -78,6 +86,18 @@ export function useRapidApi(): RapidApi {
           signal,
         })
         return unwrap<RapidTaskView>(raw)
+      },
+      async create(payload) {
+        const raw = await api.post(`${PREFIX}/tasks`, payload)
+        return unwrap<RapidSubmitReceipt>(raw)
+      },
+      async attempts(taskId, signal) {
+        const raw = await api.get(
+          `${PREFIX}/tasks/${encodeURIComponent(taskId)}/attempts`,
+          undefined,
+          { signal },
+        )
+        return unwrap<{ items: RapidAttemptView[] }>(raw).items
       },
       async retry(taskId) {
         const raw = await api.post(`${PREFIX}/tasks/${encodeURIComponent(taskId)}/retry`)

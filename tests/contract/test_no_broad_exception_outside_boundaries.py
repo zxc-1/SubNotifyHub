@@ -49,6 +49,7 @@ PATH_REASON_PREFIXES = (
     ("services/hotlist/usecases.py::", "热榜 usecase fallback 边界"),
     ("services/mediahelp/usecases.py::", "mediahelp usecase fallback 边界"),
     ("services/netdisk_rapid/runtime_factory.py::", "秒传运行时工厂 WebSocket 推送回调边界"),
+    ("services/netdisk_rapid/source_readers/pan115_android_direct.py::", "115 Android 直链注入式解密失败转义为脱敏域错误边界"),
     ("services/netdisk_rapid/task_runner.py::", "秒传任务执行失败落库边界"),
     ("services/netdisk_rapid/worker.py::", "秒传后台任务消费兜底边界"),
     ("services/netdisk_rapid/batch_coordinator.py::", "秒传批量展开后台消费兜底边界"),

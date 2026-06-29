@@ -7,7 +7,7 @@ import { AbortError } from '@/api/errors'
 import { useWebSocket, type WSEvent } from '@/composables/useWebSocket'
 import { useAppStore } from '@/stores/app'
 import { useRapidApi } from './api'
-import type { RapidBatchView, RapidTaskView, StatusFilter } from './types'
+import type { RapidAttemptView, RapidBatchView, RapidTaskView, StatusFilter } from './types'
 import { filterToQuery, isRunningTask, isTerminalTask, matchesFilter } from './utils'
 
 function isAbort(err: unknown): boolean {
@@ -44,6 +44,7 @@ export const useRapidStore = defineStore('rapid', () => {
     taskId: null as string | null,
     task: null as RapidTaskView | null,
     batch: null as RapidBatchView | null,
+    attempts: [] as RapidAttemptView[],
     loading: false,
     error: null as string | null,
   })
@@ -182,7 +183,10 @@ export const useRapidStore = defineStore('rapid', () => {
     drawer.taskId = task.task_id
     drawer.task = task
     drawer.batch = null
+    drawer.attempts = []
     drawer.error = null
+    // 尝试轨迹：拉取该任务的秒传尝试阶段记录（失败不阻塞抽屉）
+    void loadAttempts(task.task_id)
     // 批量子任务：附带拉取批量聚合
     if (task.batch_id) {
       drawer.loading = true
@@ -196,15 +200,30 @@ export const useRapidStore = defineStore('rapid', () => {
     }
   }
 
+  async function loadAttempts(taskId: string): Promise<void> {
+    try {
+      const attempts = await api.tasks.attempts(taskId)
+      if (drawer.taskId === taskId) drawer.attempts = attempts
+    } catch (err) {
+      if (!isAbort(err)) console.warn('rapid attempts load failed:', err)
+    }
+  }
+
   function closeDrawer(): void {
     drawer.open = false
     drawer.taskId = null
     drawer.task = null
     drawer.batch = null
+    drawer.attempts = []
     drawer.error = null
   }
 
-  // ============ 操作：重试 / 取消 ============
+  // ============ 操作：创建 / 重试 / 取消 ============
+
+  async function createTask(payload: Record<string, unknown>): Promise<void> {
+    await api.tasks.create(payload)
+    await loadTasks()
+  }
 
   async function retryTask(taskId: string): Promise<void> {
     await api.tasks.retry(taskId)
@@ -255,6 +274,7 @@ export const useRapidStore = defineStore('rapid', () => {
     setFilter,
     openTask,
     closeDrawer,
+    createTask,
     retryTask,
     cancelTask,
     retryBatch,

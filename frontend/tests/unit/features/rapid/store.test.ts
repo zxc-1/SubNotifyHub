@@ -70,6 +70,8 @@ function createMockApi(): {
   mocks: {
     tasksList: ReturnType<typeof vi.fn>
     tasksGet: ReturnType<typeof vi.fn>
+    tasksCreate: ReturnType<typeof vi.fn>
+    tasksAttempts: ReturnType<typeof vi.fn>
     tasksRetry: ReturnType<typeof vi.fn>
     tasksCancel: ReturnType<typeof vi.fn>
     batchesGet: ReturnType<typeof vi.fn>
@@ -80,6 +82,8 @@ function createMockApi(): {
   const mocks = {
     tasksList: vi.fn(),
     tasksGet: vi.fn(),
+    tasksCreate: vi.fn(),
+    tasksAttempts: vi.fn(),
     tasksRetry: vi.fn(),
     tasksCancel: vi.fn(),
     batchesGet: vi.fn(),
@@ -90,6 +94,8 @@ function createMockApi(): {
     tasks: {
       list: mocks.tasksList,
       get: mocks.tasksGet,
+      create: mocks.tasksCreate,
+      attempts: mocks.tasksAttempts,
       retry: mocks.tasksRetry,
       cancel: mocks.tasksCancel,
     },

@@ -442,3 +442,30 @@ async def test_new_service_instances_do_not_reuse_task_ids_on_same_store():
     second_receipt = await second.submit_openlist_path(path="/b.mkv", target_cid="0", target_type="115_normal", options=RapidOptions())
 
     assert first_receipt.task_id != second_receipt.task_id
+
+
+async def test_submit_multi_target_creates_one_child_task_per_target():
+    svc, store, worker = await service()
+
+    receipt = await svc.submit_multi_target(
+        source_type="openlist_path",
+        source_path="/movie.mkv",
+        provider="openlist",
+        source_identity="openlist:path:movie",
+        targets=[("115_normal", "0"), ("115_normal", "123")],
+        options=RapidOptions(),
+    )
+
+    assert receipt.kind == "batch"
+    assert receipt.status == "pending"
+    assert receipt.expansion_status == "completed"
+    assert receipt.total_count == 2
+    assert receipt.discovered_count == 2
+
+    tasks, _next = await store.list_tasks(limit=50, cursor=None, status=None)
+    batch_children = [task for task in tasks if task.batch_id == receipt.batch_id]
+    assert len(batch_children) == 2
+    assert {task.target_cid for task in batch_children} == {"0", "123"}
+    assert all(task.source_identity == "openlist:path:movie" for task in batch_children)
+    assert all(task.source_path == "/movie.mkv" for task in batch_children)
+    assert len(worker.enqueued) == 2

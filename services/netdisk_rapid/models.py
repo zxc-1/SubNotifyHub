@@ -85,7 +85,7 @@ class RapidBatchSubmitReceipt:
     batch_id: str
     kind: Literal["batch"]
     status: Literal["pending"]
-    expansion_status: Literal["pending"]
+    expansion_status: Literal["pending", "completed"]
     total_count: int | None
     discovered_count: int
     accepted_at: datetime
@@ -131,6 +131,19 @@ class RapidBatchView:
     processed_bytes: int
     created_at: datetime
     updated_at: datetime
+
+
+@dataclass(frozen=True)
+class RapidAttemptView:
+    transfer_mode: str
+    phase: str | None
+    material_mode: str
+    source_stage: str
+    reason: str | None
+    error_code: str | None
+    error_message: str | None
+    run_no: int
+    created_at: datetime
 
 
 @dataclass(frozen=True)

@@ -28,6 +28,7 @@ const { drawer } = storeToRefs(store)
 
 const task = computed(() => drawer.value.task)
 const batch = computed(() => drawer.value.batch)
+const attempts = computed(() => drawer.value.attempts)
 const busy = ref(false)
 
 const drawerRef = ref<HTMLElement | null>(null)
@@ -204,6 +205,27 @@ async function onBatchCancel(): Promise<void> {
               <div class="rapid-err-msg">
                 {{ translateError(task.error_code, task.error_message) }}
               </div>
+            </div>
+
+            <!-- 尝试轨迹 -->
+            <div v-if="attempts.length" class="rapid-attempts-block">
+              <div class="rapid-detail-error-title">尝试轨迹</div>
+              <ol class="rapid-attempts-list">
+                <li v-for="(a, i) in attempts" :key="i" class="rapid-attempt-item">
+                  <div class="rapid-attempt-head">
+                    <span class="chip">{{ a.phase || a.transfer_mode }}</span>
+                    <span v-if="a.run_no > 1" class="rapid-attempt-run">#{{ a.run_no }}</span>
+                  </div>
+                  <div class="rapid-attempt-meta">
+                    <span>{{ a.transfer_mode }}</span>
+                    <span v-if="a.source_stage"> · {{ a.source_stage }}</span>
+                    <span v-if="a.material_mode"> · {{ a.material_mode }}</span>
+                  </div>
+                  <div v-if="a.error_code" class="rapid-attempt-err">
+                    {{ a.error_code }}<span v-if="a.error_message"> · {{ a.error_message }}</span>
+                  </div>
+                </li>
+              </ol>
             </div>
 
             <!-- 批量聚合 -->

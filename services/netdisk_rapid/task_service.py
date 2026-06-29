@@ -13,6 +13,7 @@ from services.netdisk_rapid.models import (
     BatchTaskPatch,
     BatchTaskRecord,
     MaterialMode,
+    RapidAttemptView,
     RapidBatchSubmitReceipt,
     RapidBatchView,
     RapidSubmitReceipt,
@@ -145,11 +146,84 @@ class NetdiskRapidTaskService:
             await self.batch_worker.enqueue_batch(batch_id)
         return RapidBatchSubmitReceipt(batch_id, "batch", "pending", "pending", None, 0, accepted_at)
 
+    async def submit_multi_target(
+        self,
+        *,
+        source_type: str,
+        source_path: str,
+        provider: str,
+        source_identity: str,
+        targets: list[tuple[TargetType, str]],
+        options: RapidOptions,
+        source_share_id: str | None = None,
+        source_password: str | None = None,
+    ) -> RapidBatchSubmitReceipt:
+        if not targets:
+            raise NetdiskRapidError("RAPID_TARGETS_REQUIRED", "multi-target submit needs at least one target")
+        effective = build_effective_options(self.global_options, options)
+        accepted_at = _now()
+        batch_id = f"netdisk-rapid-batch-{uuid.uuid4().hex}"
+        await self.store.create_batch(
+            BatchTaskRecord(
+                batch_id=batch_id,
+                status=BatchStatus.PENDING,
+                expansion_status=BatchExpansionStatus.COMPLETED,
+                target_type=targets[0][0],
+                target_cid=targets[0][1],
+                source_path=source_path,
+                created_at=accepted_at,
+                updated_at=accepted_at,
+                total_count=len(targets),
+                discovered_count=len(targets),
+                recursive=False,
+                concurrency=min(len(targets), effective.concurrency),
+                allow_hybrid_hash=effective.allow_hybrid_hash,
+                hybrid_max_bytes=effective.hybrid_max_bytes,
+                allow_upload_fallback=effective.allow_upload_fallback,
+                upload_fallback_max_bytes=effective.upload_fallback_max_bytes,
+            )
+        )
+        for target_type, target_cid in targets:
+            receipt = await self._create_task(
+                source_type=source_type,
+                provider=provider,
+                source_identity=source_identity,
+                source_path=source_path,
+                target_cid=target_cid,
+                target_type=target_type,
+                batch_id=batch_id,
+                source_share_id=source_share_id,
+                source_password=source_password,
+                effective_options=effective,
+            )
+            await self.store.upsert_batch_item(
+                BatchItemRecord(
+                    batch_id=batch_id,
+                    source_identity=source_identity,
+                    target_type=target_type,
+                    target_cid=target_cid,
+                    source_path=source_path,
+                    status=TaskStatus.PENDING,
+                    created_at=accepted_at,
+                    updated_at=accepted_at,
+                    task_id=receipt.task_id,
+                )
+            )
+        await self.store.recompute_batch_counters(batch_id)
+        return RapidBatchSubmitReceipt(batch_id, "batch", "pending", "completed", len(targets), len(targets), accepted_at)
+
     async def get_task(self, task_id: str) -> RapidTaskView:
         record = await self.store.get_task(task_id)
         if record is None:
             raise NetdiskRapidError("TASK_NOT_FOUND", f"task not found: {task_id}")
         return task_view(record)
+
+    async def list_attempts(self, task_id: str) -> tuple[RapidAttemptView, ...]:
+        record = await self.store.get_task(task_id)
+        if record is None:
+            raise NetdiskRapidError("TASK_NOT_FOUND", f"task not found: {task_id}")
+        attempts = await self.store.list_attempts(task_id)
+        return tuple(attempt_view(attempt) for attempt in attempts)
 
     async def list_tasks(self, *, limit: int, cursor: str | None = None, status: str | None = None) -> tuple[RapidTaskView, ...]:
         rows, _next = await self.store.list_tasks(limit=limit, cursor=cursor, status=status)
@@ -459,6 +533,20 @@ def task_view(record: TransferTaskRecord) -> RapidTaskView:
         error_message=record.error_message,
         created_at=record.created_at,
         updated_at=record.updated_at,
+    )
+
+
+def attempt_view(record: TransferAttemptRecord) -> RapidAttemptView:
+    return RapidAttemptView(
+        transfer_mode=record.transfer_mode.value,
+        phase=record.phase,
+        material_mode=record.material_mode.value,
+        source_stage=record.source_stage.value,
+        reason=record.reason,
+        error_code=record.error_code,
+        error_message=record.error_message,
+        run_no=record.run_no,
+        created_at=record.created_at,
     )
 
 

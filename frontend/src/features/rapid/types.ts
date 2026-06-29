@@ -22,7 +22,12 @@ export type TaskStatus =
   | 'cleaning'
   | 'cleaned'
 
-export type SourceType = 'share_url' | 'openlist_path' | 'openlist_share' | 'dynamic_share'
+export type SourceType =
+  | 'share_url'
+  | 'openlist_path'
+  | 'openlist_directory'
+  | 'openlist_share'
+  | 'dynamic_share'
 export type TargetType = '115_normal' | '115_open'
 
 export type BatchStatus =
@@ -76,6 +81,18 @@ export interface RapidBatchView {
   processed_bytes: number
   created_at: string
   updated_at: string
+}
+
+export interface RapidAttemptView {
+  transfer_mode: string
+  phase: string | null
+  material_mode: string
+  source_stage: string
+  reason: string | null
+  error_code: string | null
+  error_message: string | null
+  run_no: number
+  created_at: string
 }
 
 export interface RapidTaskPage {

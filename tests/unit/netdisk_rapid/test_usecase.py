@@ -370,6 +370,22 @@ async def test_rapid_then_upload_runs_only_for_miss_with_policy_size_allowed():
     assert app.store.list_tasks()[-1].transfer_mode is TransferMode.RAPID_THEN_UPLOAD
 
 
+async def test_rapid_miss_records_attempt_with_stable_target_rapid_init_phase():
+    target = FakeTarget(success=False, error_code="TARGET_RAPID_MISS")
+    app = usecase(
+        FakeNativeRegistry(NativeProbeResult()),
+        FakeFallback(source(), FakeReader()),
+        {"115_normal": target, "115_open": FakeTarget()},
+    )
+
+    result = await app.transfer_openlist(OpenListInput("path", "/a.mkv", None, None, None), target_cid="0", target_type="115_normal")
+
+    assert result.success is False
+    miss_attempts = [a for a in result.attempts if a.transfer_mode is TransferMode.TARGET_HASH_RAPID]
+    assert len(miss_attempts) == 1
+    assert miss_attempts[0].phase == "target_rapid_init"
+
+
 async def test_transfer_openlist_honors_per_task_hybrid_option_when_global_resolver_disallows_it():
     no_sha1_source = source("nohash.mkv", None)
     target = FakeTarget()

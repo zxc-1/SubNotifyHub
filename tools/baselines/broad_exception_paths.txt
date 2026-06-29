@@ -269,6 +269,7 @@ services/netdisk_rapid/batch_coordinator.py::_run
 services/netdisk_rapid/runtime_factory.py::_get_factory_logger
 services/netdisk_rapid/runtime_factory.py::_on_task_change
 services/netdisk_rapid/runtime_factory.py::_wire_realtime_push
+services/netdisk_rapid/source_readers/pan115_android_direct.py::get_download_url_by_pickcode
 services/netdisk_rapid/task_runner.py::run_task
 services/netdisk_rapid/worker.py::_process
 services/pages/dashboard/assemblers.py::build_weekly_from_recent_items

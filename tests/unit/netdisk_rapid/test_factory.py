@@ -164,6 +164,13 @@ def test_build_runtime_config_ignores_boolean_dynamic_provider_names() -> None:
     assert config.dynamic_openlist_providers == frozenset({"quark_share"})
 
 
+def test_hybrid_default_stays_zero_to_avoid_surprise_full_reads() -> None:
+    config = build_runtime_config(SimpleNamespace())
+
+    assert config.allow_hybrid_hash is False
+    assert config.hybrid_max_bytes == 0
+
+
 def test_build_upload_policy_from_runtime_config() -> None:
     config = NetdiskRapidRuntimeConfig(
         enabled=True,

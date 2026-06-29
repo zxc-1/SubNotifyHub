@@ -126,6 +126,7 @@ class NetdiskRapidUsecase:
                     MaterialMode.REJECT,
                     SourceStage.NATIVE,
                     "native_probe",
+                    phase="native_probe",
                 )
             )
         if target_type == "115_normal" and native_result.receive_candidate is not None:
@@ -172,6 +173,7 @@ class NetdiskRapidUsecase:
                     MaterialMode.REJECT,
                     SourceStage.NATIVE,
                     "same_provider_receive",
+                    phase="same_provider_receive",
                 )
             )
         if native_result.has_strict_material:
@@ -289,7 +291,7 @@ class NetdiskRapidUsecase:
         options: EffectiveRapidOptions | None = None,
     ) -> TransferUsecaseResult:
         if source.is_dir:
-            material = await self._resolve_material(source, None, SourceStage.OPENLIST, options)
+            material = await self._resolve_material(source, None, SourceStage.OPENLIST, options, target_type=target_type)
             self._save_task_for_source(source, target_cid, target_type, material, TransferMode.REJECT, TaskStatus.FAILED, source_type)
             return TransferUsecaseResult(False, TransferMode.REJECT, tuple(attempts), material.reason, f"source rejected: {material.reason}")
         source, reader, preflight_failure = await self._preflight_reader(source, reader)
@@ -311,7 +313,7 @@ class NetdiskRapidUsecase:
                 error_message=error_message,
             )
             return TransferUsecaseResult(False, TransferMode.REJECT, tuple(attempts), error_code, error_message)
-        material = await self._resolve_material(source, reader, SourceStage.OPENLIST, options)
+        material = await self._resolve_material(source, reader, SourceStage.OPENLIST, options, target_type=target_type)
         self._save_material_if_ready(source, material)
         if material.mode is MaterialMode.REJECT:
             self._save_task_for_source(source, target_cid, target_type, material, TransferMode.REJECT, TaskStatus.FAILED, source_type)
@@ -385,6 +387,7 @@ class NetdiskRapidUsecase:
                 material.mode,
                 material.source_stage,
                 material.reason,
+                phase="target_rapid_init",
             )
         )
         if upload_result.error_code == "TARGET_RAPID_MISS" and self._can_upload_fallback(material.size, options):
@@ -432,16 +435,23 @@ class NetdiskRapidUsecase:
         reader: RangeReader | None,
         source_stage: SourceStage,
         options: EffectiveRapidOptions | None,
+        *,
+        target_type: TargetType,
     ) -> RapidMaterial:
-        if options is None:
-            return await maybe_await(self.material_resolver.resolve_from_source(source, reader, source_stage))
         from services.netdisk_rapid.material_resolver import RapidMaterialResolver
+        from services.netdisk_rapid.target_capabilities import TargetCapabilityRegistry
 
+        if options is None and not isinstance(self.material_resolver, RapidMaterialResolver):
+            return await maybe_await(self.material_resolver.resolve_from_source(source, reader, source_stage))
+        allow_hybrid_hash = options.allow_hybrid_hash if options is not None else bool(getattr(self.material_resolver, "allow_hybrid_hash", False))
+        hybrid_max_bytes = options.hybrid_max_bytes if options is not None else int(getattr(self.material_resolver, "hybrid_max_bytes", 0))
         resolver = RapidMaterialResolver(
-            allow_hybrid_hash=options.allow_hybrid_hash,
-            hybrid_max_bytes=options.hybrid_max_bytes,
+            allow_hybrid_hash=allow_hybrid_hash,
+            hybrid_max_bytes=hybrid_max_bytes,
             preid_size=int(getattr(self.material_resolver, "preid_size", 128 * 1024)),
             chunk_size=int(getattr(self.material_resolver, "chunk_size", 1024 * 1024)),
+            target_capabilities=TargetCapabilityRegistry.default(),
+            target_type=target_type,
         )
         return await resolver.resolve_from_source(source, reader, source_stage)
 

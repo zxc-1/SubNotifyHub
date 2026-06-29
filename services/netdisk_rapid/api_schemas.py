@@ -11,6 +11,19 @@ SourceType = Literal["share_url", "openlist_path", "openlist_share", "openlist_d
 TargetType = Literal["115_normal", "115_open"]
 
 
+class RapidTargetInput(BaseModel):
+    target_type: TargetType
+    target_cid: str = Field(min_length=1)
+    label: str | None = None
+
+    @field_validator("target_cid", "label", mode="before")
+    @classmethod
+    def _strip_target_strings(cls, value: object) -> object:
+        if isinstance(value, str):
+            return value.strip()
+        return value
+
+
 class RapidTaskCreateRequest(BaseModel):
     source_type: SourceType
     target_cid: str = Field(min_length=1)
@@ -26,6 +39,7 @@ class RapidTaskCreateRequest(BaseModel):
     upload_fallback_max_bytes: int | None = Field(default=None, ge=0)
     recursive: bool = False
     concurrency: int | None = Field(default=None, ge=1, le=8)
+    targets: list[RapidTargetInput] | None = None
 
     @field_validator("target_cid", "raw_url", "password", "path", "share_id", "entry_path", mode="before")
     @classmethod
