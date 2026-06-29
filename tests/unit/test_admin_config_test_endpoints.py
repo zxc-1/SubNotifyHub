@@ -262,6 +262,41 @@ def test_config_test_telegram_rejects_non_object_body_instead_of_falling_back_to
         assert calls == []
 
 
+# ---------------------------------------------------------------------------
+# /test/mediahelp
+# ---------------------------------------------------------------------------
+
+
+def test_config_test_mediahelp_post_passes_form_credentials_to_usecase(monkeypatch):
+    import admin.routes_config as rc
+
+    captured: dict[str, object] = {}
+
+    async def _fake_mediahelp_test(payload=None):
+        captured["payload"] = payload
+        return {"ok": True}
+
+    monkeypatch.setattr(rc.mediahelp_uc, "test", _fake_mediahelp_test)
+
+    with _make_client(monkeypatch) as c:
+        r = c.post(
+            "/admin/api/config/test/mediahelp",
+            json={
+                "base": "https://mediahelp.example",
+                "username": "alice",
+                "password": "secret",
+            },
+        )
+
+    assert r.status_code == 200, r.text
+    assert r.json().get("success") is True
+    assert captured["payload"] == {
+        "base": "https://mediahelp.example",
+        "username": "alice",
+        "password": "secret",
+    }
+
+
 def test_config_test_telegram_rejects_json_null_body_instead_of_falling_back_to_settings_token(monkeypatch):
     import admin.routes_config as rc
 
@@ -314,6 +349,54 @@ def test_config_test_telegram_rejects_whitespace_json_body_instead_of_falling_ba
         env = r.json()
         assert env.get("success") is False
         assert calls == []
+
+
+# ---------------------------------------------------------------------------
+# /test/emby
+# ---------------------------------------------------------------------------
+
+
+def test_config_test_emby_uses_saved_api_key_when_body_key_empty(monkeypatch):
+    import admin.routes_config as rc
+
+    fake = type("S", (), {})()
+    fake.EMBY_BASE_URL = "http://saved-emby:8096/"
+    fake.EMBY_API_KEY = "saved-api-key"
+    monkeypatch.setattr(rc, "get_settings", lambda: fake)
+
+    calls: list[tuple[str, dict[str, str]]] = []
+
+    class _Resp:
+        def __init__(self, payload):
+            self.status_code = 200
+            self._payload = payload
+
+        def json(self):
+            return self._payload
+
+    class _FakeClient:
+        async def get(self, url, *, params, timeout):
+            calls.append((url, dict(params)))
+            if url.endswith("/Users"):
+                return _Resp([{"Id": "u1", "Name": "Admin"}])
+            return _Resp({"ServerName": "SavedEmby", "Version": "1.0", "Id": "server-1"})
+
+    async def _fake_get_http_client():
+        return _FakeClient()
+
+    monkeypatch.setattr(rc, "get_http_client", _fake_get_http_client)
+
+    with _make_client(monkeypatch) as c:
+        r = c.post("/admin/api/config/test/emby", json={"url": "http://form-emby:8096", "key": ""})
+        assert r.status_code == 200, r.text
+        env = r.json()
+        assert env.get("success") is True, env
+        assert (env.get("data") or {}).get("server", {}).get("server_name") == "SavedEmby"
+
+    assert calls == [
+        ("http://form-emby:8096/Users", {"api_key": "saved-api-key"}),
+        ("http://form-emby:8096/System/Info/Public", {"api_key": "saved-api-key"}),
+    ]
 
 
 # ---------------------------------------------------------------------------

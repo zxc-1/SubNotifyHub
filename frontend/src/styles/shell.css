@@ -116,6 +116,7 @@
   --z-topbar: 100;
   --z-popover: 200;
   --z-modal: 1200;
+  --z-modal-elevated: 1250;
   --z-toast: 1500;
   --z-mobile-nav: 10200;
 
@@ -171,6 +172,25 @@ body {
 html {
   overflow-x: hidden;
   scrollbar-width: thin;
+}
+
+html:has(body .legacy-page-config),
+html:has(body .legacy-page-crawler),
+html:has(body .legacy-page-dedup),
+body:has(.legacy-page-config),
+body:has(.legacy-page-crawler),
+body:has(.legacy-page-dedup) {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+
+html:has(body .legacy-page-config)::-webkit-scrollbar,
+html:has(body .legacy-page-crawler)::-webkit-scrollbar,
+html:has(body .legacy-page-dedup)::-webkit-scrollbar,
+body:has(.legacy-page-config)::-webkit-scrollbar,
+body:has(.legacy-page-crawler)::-webkit-scrollbar,
+body:has(.legacy-page-dedup)::-webkit-scrollbar {
+  display: none;
 }
 
 body {

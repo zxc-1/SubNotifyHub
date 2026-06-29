@@ -2,6 +2,18 @@ import { test, expect } from '@playwright/test'
 import { authAndMock } from './helpers'
 
 test.describe('admin_config 业务流程', () => {
+  test('左侧服务列表渲染 10 个服务，顶部工具条提供重载/导入/导出', async ({ page }) => {
+    await authAndMock(page)
+    await page.goto('/admin/config', { waitUntil: 'domcontentloaded' })
+    await expect(page.locator('.service-rail')).toBeVisible({ timeout: 10_000 })
+
+    await expect(page.locator('.service-card')).toHaveCount(10)
+    const toolbar = page.locator('.rail-toolbar')
+    await expect(toolbar.getByRole('button', { name: '重新加载配置' })).toBeVisible()
+    await expect(toolbar.getByRole('button', { name: '导入配置' })).toBeVisible()
+    await expect(toolbar.getByRole('button', { name: '导出配置' })).toBeVisible()
+  })
+
   test('修改字段 → DirtyDock 出现 → DiffModal 预览 → 确认保存 → POST 拦截校验 body', async ({
     page,
   }) => {
@@ -22,7 +34,7 @@ test.describe('admin_config 业务流程', () => {
     })
 
     await page.goto('/admin/config', { waitUntil: 'domcontentloaded' })
-    await expect(page.getByRole('heading', { level: 1, name: '集成总线' })).toBeVisible({
+    await expect(page.locator('.service-rail')).toBeVisible({
       timeout: 10_000,
     })
 
@@ -60,7 +72,7 @@ test.describe('admin_config 业务流程', () => {
   test('放弃未保存的变更：confirm → discard → DirtyDock 消失', async ({ page }) => {
     await authAndMock(page)
     await page.goto('/admin/config', { waitUntil: 'domcontentloaded' })
-    await expect(page.getByRole('heading', { level: 1, name: '集成总线' })).toBeVisible({
+    await expect(page.locator('.service-rail')).toBeVisible({
       timeout: 10_000,
     })
 
@@ -102,7 +114,7 @@ test.describe('admin_config 业务流程', () => {
     })
 
     await page.goto('/admin/config', { waitUntil: 'domcontentloaded' })
-    await expect(page.getByRole('heading', { level: 1, name: '集成总线' })).toBeVisible({
+    await expect(page.locator('.service-rail')).toBeVisible({
       timeout: 10_000,
     })
 
@@ -117,7 +129,143 @@ test.describe('admin_config 业务流程', () => {
       key: 'test-api-key',
     })
 
-    // 成功 toast 显示 server_name
+    // 成功 toast 显示 server_name，左侧状态点和面板状态切到已连接。
     await expect(page.getByText(/Emby 连接成功.*TestEmby/)).toBeVisible({ timeout: 5_000 })
+    await expect(page.locator('.service-card[data-service="emby"]')).toHaveAttribute(
+      'data-status',
+      'ok',
+    )
+    await expect(page.locator('[data-status-pill="emby"]')).toContainText('已连接')
+
+    await page.reload({ waitUntil: 'domcontentloaded' })
+    await expect(page.locator('.service-rail')).toBeVisible({
+      timeout: 10_000,
+    })
+    await expect(page.locator('.service-card[data-service="emby"]')).toHaveAttribute(
+      'data-status',
+      'ok',
+    )
+    await expect(page.locator('[data-status-pill="emby"]')).toContainText('已连接')
+  })
+
+  test('Emby 测试连接：已保存的敏感 API Key 用后端配置兜底，不把 phantom 当真实 key', async ({
+    page,
+  }) => {
+    await authAndMock(page)
+
+    await page.route('**/admin/api/config/get', async (route) => {
+      if (route.request().method() !== 'GET') return route.fallback()
+      return route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          success: true,
+          data: {
+            config: {
+              settings: {
+                emby_base_url: 'http://saved-emby:8096',
+                emby_api_key: '***',
+                tmdb_api_key: '',
+              },
+              telegram: {},
+              cloud115: {},
+              hdhive: {},
+              forward: {},
+              notifier: {},
+            },
+          },
+        }),
+      })
+    })
+
+    let testPayload: unknown = null
+    await page.route('**/admin/api/config/test/emby', async (route) => {
+      if (route.request().method() === 'POST') {
+        testPayload = JSON.parse(route.request().postData() ?? '{}')
+        return route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            success: true,
+            data: { server: { server_name: 'SavedEmby' } },
+          }),
+        })
+      }
+      return route.fallback()
+    })
+
+    await page.goto('/admin/config', { waitUntil: 'domcontentloaded' })
+    await page.getByRole('button', { name: '测试连接' }).click()
+
+    await expect.poll(() => testPayload, { timeout: 5_000 }).toMatchObject({
+      url: 'http://saved-emby:8096',
+      key: '',
+    })
+    await expect(page.getByText(/Emby 连接成功.*SavedEmby/)).toBeVisible({ timeout: 5_000 })
+  })
+
+  test('Forward 测试 MediaHelp：使用表单中的地址用户名密码触发 token 获取与探活', async ({
+    page,
+  }) => {
+    await authAndMock(page)
+
+    await page.route('**/admin/api/config/get', async (route) => {
+      if (route.request().method() !== 'GET') return route.fallback()
+      return route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          success: true,
+          data: {
+            config: {
+              settings: { emby_base_url: '', emby_api_key: '', tmdb_api_key: '' },
+              telegram: {},
+              cloud115: {},
+              hdhive: {},
+              forward: {
+                mediahelp_base: 'https://mediahelp.example',
+                mediahelp_username: 'alice',
+                mediahelp_password: '',
+              },
+              notifier: {},
+            },
+          },
+        }),
+      })
+    })
+
+    let mediahelpPayload: unknown = null
+    await page.route('**/admin/api/config/test/mediahelp', async (route) => {
+      if (route.request().method() === 'POST') {
+        mediahelpPayload = JSON.parse(route.request().postData() ?? '{}')
+        return route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({ success: true, data: { ok: true } }),
+        })
+      }
+      return route.fulfill({
+        status: 400,
+        contentType: 'application/json',
+        body: JSON.stringify({ ok: false, detail: 'expected POST with form credentials' }),
+      })
+    })
+
+    await page.goto('/admin/config', { waitUntil: 'domcontentloaded' })
+    await expect(page.locator('.service-rail')).toBeVisible({
+      timeout: 10_000,
+    })
+
+    await page.locator('.service-card[data-service="forward"]').click()
+    await page.locator('article[data-panel="forward"] summary').filter({ hasText: 'MediaHelp' }).click()
+    await page.locator('#forward_mediahelp_password').fill('secret')
+    await page.getByRole('button', { name: '测试 MediaHelp' }).click()
+
+    await expect.poll(() => mediahelpPayload, { timeout: 5_000 }).toMatchObject({
+      base: 'https://mediahelp.example',
+      username: 'alice',
+      password: 'secret',
+    })
+    await expect(page.getByText('MediaHelp 连接成功')).toBeVisible({ timeout: 5_000 })
   })
 })

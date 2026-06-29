@@ -6,6 +6,7 @@ import { useApi } from '@/composables/useApi'
 import { ApiError } from '@/api/errors'
 
 const PREFIX = '/admin/crawler/api'
+const POSTER_WALL_CACHE_TTL_MS = 5 * 60 * 1000
 
 // ============ envelope ============
 
@@ -180,7 +181,7 @@ export function useCrawlerApi() {
     },
     posters: {
       list() {
-        return G<Poster[]>('/posters')
+        return G<Poster[]>('/posters', undefined, { cacheMs: POSTER_WALL_CACHE_TTL_MS })
       },
       refresh() {
         return P<Poster[]>('/posters/refresh')

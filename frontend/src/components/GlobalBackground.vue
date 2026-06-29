@@ -9,13 +9,87 @@ const urls = ref<string[]>([])
 const loaded = ref(false)
 let retryTimer: number | undefined
 
+const POSTER_CACHE_KEY = 'subnotifyhub:global-bg-posters:v1'
+const POSTER_DISPLAY_TTL_MS = 24 * 60 * 60 * 1000
+const POSTER_REFRESH_TTL_MS = 5 * 60 * 1000
+const POSTER_ROTATE_STEP_MS = 60 * 60 * 1000
+
+interface PosterCachePayload {
+  savedAt: number
+  urls: string[]
+}
+
+function normalizePosterUrls(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return []
+  const seen = new Set<string>()
+  const out: string[] = []
+  for (const item of raw) {
+    if (typeof item !== 'string') continue
+    const url = item.trim()
+    if (!url || seen.has(url)) continue
+    seen.add(url)
+    out.push(url)
+  }
+  return out
+}
+
+function getLocalStorage(): Storage | null {
+  if (typeof window === 'undefined') return null
+  try {
+    return window.localStorage
+  } catch {
+    return null
+  }
+}
+
+function readPosterCache(now = Date.now()): PosterCachePayload | null {
+  const storage = getLocalStorage()
+  if (!storage) return null
+  try {
+    const parsed = JSON.parse(storage.getItem(POSTER_CACHE_KEY) || 'null') as Partial<PosterCachePayload> | null
+    if (!parsed || typeof parsed.savedAt !== 'number') return null
+    const cachedUrls = normalizePosterUrls(parsed.urls)
+    if (cachedUrls.length === 0) return null
+    if (now - parsed.savedAt > POSTER_DISPLAY_TTL_MS) return null
+    return { savedAt: parsed.savedAt, urls: cachedUrls }
+  } catch {
+    return null
+  }
+}
+
+function writePosterCache(nextUrls: string[], now = Date.now()): void {
+  const storage = getLocalStorage()
+  if (!storage || nextUrls.length === 0) return
+  try {
+    storage.setItem(POSTER_CACHE_KEY, JSON.stringify({ savedAt: now, urls: nextUrls }))
+  } catch {
+    // localStorage 可能被禁用或写满，背景墙不应影响主页面。
+  }
+}
+
+function rotatePosterUrls(nextUrls: string[], now = Date.now()): string[] {
+  if (nextUrls.length <= 1) return nextUrls
+  const offset = Math.floor(now / POSTER_ROTATE_STEP_MS) % nextUrls.length
+  return [...nextUrls.slice(offset), ...nextUrls.slice(0, offset)]
+}
+
 async function loadPosters(attempt = 0): Promise<void> {
+  const now = Date.now()
+  const cached = readPosterCache(now)
+  if (cached) {
+    urls.value = rotatePosterUrls(cached.urls, now)
+    loaded.value = true
+    if (now - cached.savedAt <= POSTER_REFRESH_TTL_MS) return
+  }
   try {
     const home = await dashboardApi.fetchHome()
-    const raw = home.data.poster_wall_urls
-    urls.value = Array.isArray(raw)
-      ? raw.filter((u): u is string => typeof u === 'string' && u.length > 0)
-      : []
+    const nextUrls = normalizePosterUrls(home.data.poster_wall_urls)
+    if (nextUrls.length > 0) {
+      writePosterCache(nextUrls)
+      urls.value = rotatePosterUrls(nextUrls)
+    } else if (!cached) {
+      urls.value = []
+    }
     loaded.value = true
   } catch (err) {
     if (err instanceof AbortError && attempt < 3) {

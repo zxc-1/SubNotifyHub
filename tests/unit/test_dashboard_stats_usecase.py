@@ -83,3 +83,33 @@ def test_dashboard_stats_counts_aware_recent_store_datetimes(monkeypatch) -> Non
 
     assert result["payload"]["media_total"] == 1
     assert result["payload"]["weekly_additions"] == 1
+
+
+def test_dashboard_stats_includes_weekly_breakdown_from_emby(monkeypatch) -> None:
+    set_settings_provider(lambda: _ConfiguredSettings())
+    uc = get_dashboard_usecase(logger=_logger())
+
+    async def _item_counts(_cfg):
+        return {"MovieCount": 10, "SeriesCount": 4}
+
+    async def _recent_items(_cfg, *, days: int):
+        assert days == 7
+        return [
+            {"Type": "Movie", "DateCreated": datetime.now(timezone.utc).isoformat()},
+            {"Type": "Episode", "DateCreated": datetime.now(timezone.utc).isoformat()},
+            {"Type": "Series", "DateCreated": datetime.now(timezone.utc).isoformat()},
+            {"Type": "Audio", "DateCreated": datetime.now(timezone.utc).isoformat()},
+        ]
+
+    monkeypatch.setattr(uc._emby, "item_counts", _item_counts)
+    monkeypatch.setattr(uc._emby, "recent_items", _recent_items)
+
+    result = asyncio.run(uc.get_stats(app=SimpleNamespace(state=SimpleNamespace()), trace_id="stats-breakdown"))
+
+    assert result["payload"]["weekly_additions"] == 4
+    assert result["payload"]["weekly_breakdown"] == {
+        "movie": 1,
+        "series": 2,
+        "other": 1,
+        "total": 4,
+    }

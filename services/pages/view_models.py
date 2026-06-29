@@ -379,7 +379,15 @@ async def build_dashboard_context(
     except Exception:
         health = None
 
-    recent_task = asyncio.create_task(load_dashboard_recent_context(store=store, recent_total=recent_total))
+    recent_task = asyncio.create_task(
+        load_dashboard_recent_context(
+            app=app,
+            cur_settings=cur_settings,
+            store=store,
+            recent_total=recent_total,
+            limit=12,
+        )
+    )
     patches = await asyncio.gather(
         recent_task,
         load_dashboard_watch_context(app=app, cur_settings=cur_settings, recent_context_task=recent_task),
@@ -393,6 +401,53 @@ async def build_dashboard_context(
             recent_total=recent_total,
         ),
         _load_dashboard_stats_context(app=app),
+        return_exceptions=True,
+    )
+
+    for patch in patches:
+        if isinstance(patch, Exception) or not isinstance(patch, dict):
+            continue
+        _merge_dashboard_patch(ctx, patch)
+    return ctx
+
+
+async def build_dashboard_home_context(
+    *,
+    is_authed: bool,
+    app: Optional[Any] = None,
+    cur_settings: Optional[Any] = None,
+    store: Optional[Any] = None,
+    recent_total: int = 0,
+) -> DashboardContext:
+    """Build only dashboard home panels.
+
+    The SPA calls /admin/api/dashboard/stats, /services, /chart and /recent
+    separately.  The home endpoint must therefore avoid running those heavier
+    loaders again, otherwise a browser refresh fans out duplicate Emby/health
+    requests and can briefly render an empty dashboard while slow calls finish.
+    """
+
+    from services.pages.dashboard_discovery_loader import load_dashboard_discovery_context
+    from services.pages.dashboard_recent_loader import load_dashboard_recent_context
+    from services.pages.dashboard_watch_loader import load_dashboard_watch_context
+
+    ctx = DashboardContext()
+    if not is_authed:
+        return ctx
+
+    recent_task = asyncio.create_task(
+        load_dashboard_recent_context(
+            app=app,
+            cur_settings=cur_settings,
+            store=store,
+            recent_total=recent_total,
+            limit=12,
+        )
+    )
+    patches = await asyncio.gather(
+        recent_task,
+        load_dashboard_watch_context(app=app, cur_settings=cur_settings, recent_context_task=recent_task),
+        load_dashboard_discovery_context(app=app, recent_context_task=recent_task),
         return_exceptions=True,
     )
 

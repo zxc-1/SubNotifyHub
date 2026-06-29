@@ -192,7 +192,7 @@ def _fmt_tasks_brief(tasks: List[Dict[str, Any]]) -> str:
 
 async def _enqueue_delivery(pool, *, item: Dict[str, Any], deliver_to: str) -> Tuple[bool, str]:
     from crawler.config import load_crawler_config
-    from crawler.subscriptions.store import enqueue_delivery_for_article
+    from crawler.queue.enqueue import enqueue_delivery_for_article
 
     cfg = load_crawler_config()
     e115, ecd2 = _enabled_targets_from_cfg(cfg)
@@ -226,7 +226,6 @@ async def _enqueue_delivery(pool, *, item: Dict[str, Any], deliver_to: str) -> T
         deliver_to=deliver_to,
         save_path=str(save_path),
         notify_enabled=notify_enabled,
-        subscription_id=None,
     )
     return True, f"已创建投递任务：{deliver_to} · {save_path}"
 

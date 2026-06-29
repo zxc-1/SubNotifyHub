@@ -80,3 +80,98 @@ async def test_mediahelp_login_preserves_http_error_when_failure_notification_fa
 
     assert result == {"ok": False, "detail": "http_401"}
     assert "aclose" in calls
+
+
+@pytest.mark.asyncio
+async def test_mediahelp_login_uses_payload_base_and_saved_password_when_payload_password_is_masked(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[tuple[str, object]] = []
+
+    class _FakeSettings:
+        MEDIAHELP_LOGIN_USERNAME = "saved-user"
+        MEDIAHELP_LOGIN_PASSWORD = "saved-secret"
+
+    class _FakeResponse:
+        status_code = 200
+
+        def json(self):  # type: ignore[no-untyped-def]
+            return {"data": {"access_token": "token-from-mediahelp"}}
+
+        async def aclose(self) -> None:
+            calls.append(("aclose", None))
+
+    class _FakeClient:
+        async def post(self, *args, **kwargs):  # type: ignore[no-untyped-def]
+            calls.append(("post", (args, kwargs)))
+            return _FakeResponse()
+
+    async def _get_http_client():
+        return _FakeClient()
+
+    async def _notify_mediahelp(*args, **kwargs):
+        return None
+
+    monkeypatch.setattr(mediahelp_usecases, "get_mediahelp_base", lambda: "")
+    monkeypatch.setattr(mediahelp_usecases, "get_settings", lambda: _FakeSettings())
+    monkeypatch.setattr(mediahelp_usecases, "get_http_client", _get_http_client)
+    monkeypatch.setattr(mediahelp_usecases, "notify_mediahelp", _notify_mediahelp)
+    monkeypatch.setattr(mediahelp_usecases, "set_mediahelp_token", lambda *args, **kwargs: True)
+    monkeypatch.setattr(mediahelp_usecases, "reload_settings", lambda: None)
+    monkeypatch.setattr(mediahelp_usecases, "log_run", lambda *args, **kwargs: None)
+    monkeypatch.setattr(mediahelp_usecases, "log_ok", lambda *args, **kwargs: None)
+    monkeypatch.setattr(mediahelp_usecases.logger, "warn", lambda *args, **kwargs: None)
+    monkeypatch.setattr(mediahelp_usecases.logger, "warn_once", lambda *args, **kwargs: None)
+    import core.storage as storage
+
+    monkeypatch.setattr(storage, "update_env_file", lambda *args, **kwargs: True)
+
+    result = await mediahelp_usecases.login(
+        {
+            "base": "https://form-mediahelp.example/",
+            "username": "form-user",
+            "password": "****",
+        }
+    )
+
+    assert result == {"ok": True}
+    assert calls[0] == (
+        "post",
+        (
+            ("https://form-mediahelp.example/api/v1/auth/login",),
+            {"json": {"username": "form-user", "password": "saved-secret"}},
+        ),
+    )
+
+
+@pytest.mark.asyncio
+async def test_mediahelp_test_refreshes_missing_token_from_saved_credentials_before_probe(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[tuple[str, object]] = []
+
+    class _FakeSettings:
+        MEDIAHELP_TOKEN = ""
+        MEDIAHELP_LOGIN_USERNAME = "saved-user"
+        MEDIAHELP_LOGIN_PASSWORD = "saved-secret"
+
+    async def _login(payload):
+        calls.append(("login", payload))
+        return {"ok": True}
+
+    async def _mh_request_json(method, url, **kwargs):  # type: ignore[no-untyped-def]
+        calls.append(("mh_request_json", (method, url, kwargs)))
+        return 200, {"data": []}, None, ""
+
+    monkeypatch.setattr(mediahelp_usecases, "get_mediahelp_base", lambda: "https://mediahelp.example")
+    monkeypatch.setattr(mediahelp_usecases, "get_settings", lambda: _FakeSettings())
+    monkeypatch.setattr(mediahelp_usecases, "have_token", lambda: False)
+    monkeypatch.setattr(mediahelp_usecases, "login", _login)
+    monkeypatch.setattr(mediahelp_usecases, "mh_request_json", _mh_request_json)
+    monkeypatch.setattr(mediahelp_usecases.logger, "warn", lambda *args, **kwargs: None)
+
+    result = await mediahelp_usecases.test()
+
+    assert result == {"ok": True}
+    assert calls[0] == ("login", None)
+    assert calls[1][0] == "mh_request_json"

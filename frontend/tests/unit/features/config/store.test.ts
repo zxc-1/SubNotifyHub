@@ -79,6 +79,7 @@ vi.mock('@/features/config/api', () => ({
 
 describe('useConfigStore', () => {
   beforeEach(() => {
+    localStorage.clear()
     setActivePinia(createPinia())
     currentMockApi = createMockApi()
     mockMarkSynced.mockClear()
@@ -241,6 +242,55 @@ describe('useConfigStore', () => {
       // 只调用一次 save
       expect(currentMockApi.mocks.configSave).toHaveBeenCalledTimes(1)
     })
+
+    it('保存服务配置变更成功后清掉该服务旧的手动连通快照', async () => {
+      const cfg = { settings: { emby_base_url: 'http://old.local' } }
+      currentMockApi.mocks.configLoad.mockResolvedValue({ config: cfg })
+
+      const store = await getStore()
+      await store.loadConfig()
+      store.setServiceState('emby', { status: 'ok', latency_ms: 88, message: '连接成功' })
+      store.setField('settings_emby_base_url', 'http://new.local')
+
+      currentMockApi.mocks.configSave.mockResolvedValue({})
+      currentMockApi.mocks.configLoad.mockResolvedValue({
+        config: { settings: { emby_base_url: 'http://new.local' } },
+      })
+
+      const result = await store.saveConfig()
+
+      expect(result.ok).toBe(true)
+      expect(store.services.emby.status).toBe('idle')
+
+      setActivePinia(createPinia())
+      currentMockApi = createMockApi()
+      const reloadedStore = await getStore()
+
+      expect(reloadedStore.services.emby.status).toBe('idle')
+      expect(reloadedStore.services.emby.message).toBeUndefined()
+    })
+
+    it('保存 Webhook Secret 后立即按配置自检点亮，不停留未测试灰态', async () => {
+      currentMockApi.mocks.configLoad.mockResolvedValue({
+        config: { settings: { webhook_secret: '', webhook_allowed_ips: [] } },
+      })
+
+      const store = await getStore()
+      await store.loadConfig()
+      store.setField('settings_webhook_secret', 'new-secret')
+
+      currentMockApi.mocks.configSave.mockResolvedValue({})
+      currentMockApi.mocks.configLoad.mockResolvedValue({
+        config: { settings: { webhook_secret: '***', webhook_allowed_ips: [] } },
+      })
+
+      const result = await store.saveConfig()
+
+      expect(result.ok).toBe(true)
+      expect(store.services.webhook.status).toBe('ok')
+      expect(store.services.webhook.source).toBe('auto')
+      expect(store.services.webhook.message).toContain('Secret 已配')
+    })
   })
 
   // ============ discard ============
@@ -292,6 +342,31 @@ describe('useConfigStore', () => {
       store.setField('settings_emby_base_url', 'http://test.local')
 
       expect(store.current['settings_emby_base_url']).toBe('http://test.local')
+    })
+
+    it('相关配置变化后清除该服务的旧连接状态', async () => {
+      const store = await getStore()
+      store.setServiceState('emby', { status: 'ok', latency_ms: 88, message: '连接成功' })
+
+      store.setField('settings_emby_base_url', 'http://changed.local')
+
+      expect(store.services.emby.status).toBe('idle')
+      expect(store.services.emby.message).toBeUndefined()
+    })
+
+    it('字段值没有变化时不清除该服务的已连接状态', async () => {
+      const cfg = { settings: { emby_base_url: 'http://saved.local' } }
+      currentMockApi.mocks.configLoad.mockResolvedValue({ config: cfg })
+
+      const store = await getStore()
+      await store.loadConfig()
+      store.setServiceState('emby', { status: 'ok', latency_ms: 88, message: '连接成功' })
+
+      store.setField('settings_emby_base_url', 'http://saved.local')
+
+      expect(store.isDirty).toBe(false)
+      expect(store.services.emby.status).toBe('ok')
+      expect(store.services.emby.message).toBe('连接成功')
     })
 
     it('设置后触发 dirty 检测', async () => {
@@ -350,6 +425,107 @@ describe('useConfigStore', () => {
 
       expect(store.services.cloud115.ts).toBeGreaterThanOrEqual(before)
       expect(store.services.cloud115.ts).toBeLessThanOrEqual(after)
+    })
+
+    it('刷新重建 store 后保留最近一次连接成功状态', async () => {
+      const firstStore = await getStore()
+      firstStore.setServiceState('emby', { status: 'ok', latency_ms: 88, message: '连接成功' })
+
+      setActivePinia(createPinia())
+      currentMockApi = createMockApi()
+      const reloadedStore = await getStore()
+
+      expect(reloadedStore.services.emby.status).toBe('ok')
+      expect(reloadedStore.services.emby.latency_ms).toBe(88)
+      expect(reloadedStore.services.emby.message).toBe('连接成功')
+      expect(reloadedStore.services.tmdb.status).toBe('idle')
+    })
+
+    it('刷新重建 store 时不恢复没有测试入口服务的旧成功快照', async () => {
+      localStorage.setItem(
+        'subnotifyhub:config-service-status:v1',
+        JSON.stringify({
+          emby: { status: 'ok', latency_ms: 88, message: '连接成功', source: 'manual' },
+          tmdb: { status: 'ok', message: '旧缓存误亮', source: 'manual' },
+          rapid: { status: 'ok', message: '旧缓存误亮', source: 'manual' },
+          hdhive: { status: 'ok', message: '旧缓存误亮', source: 'manual' },
+        }),
+      )
+
+      const store = await getStore()
+
+      expect(store.services.emby.status).toBe('ok')
+      expect(store.services.tmdb.status).toBe('idle')
+      expect(store.services.rapid.status).toBe('idle')
+      expect(store.services.hdhive.status).toBe('idle')
+    })
+
+    it('loading 中间态不覆盖本地已连接快照', async () => {
+      const firstStore = await getStore()
+      firstStore.setServiceState('cloud115', { status: 'ok', latency_ms: 66, message: '已连通' })
+      firstStore.setServiceState('cloud115', { status: 'loading' })
+
+      setActivePinia(createPinia())
+      currentMockApi = createMockApi()
+      const reloadedStore = await getStore()
+
+      expect(reloadedStore.services.cloud115.status).toBe('ok')
+      expect(reloadedStore.services.cloud115.message).toBe('已连通')
+    })
+
+    it('配置变更后重新手动测试成功会恢复为手动状态', async () => {
+      const store = await getStore()
+      store.setField('cloud115_cookie', 'cookie-1')
+      expect(store.services.cloud115.source).toBe('edit')
+
+      store.setServiceState('cloud115', { status: 'loading' })
+      store.setServiceState('cloud115', { status: 'ok', message: '手动重测成功' })
+
+      expect(store.services.cloud115.status).toBe('ok')
+      expect(store.services.cloud115.source).toBe('manual')
+    })
+
+    it('未保存编辑只临时置灰，不覆盖刷新可恢复的手动连通状态', async () => {
+      const cfg = { settings: { emby_base_url: 'http://saved.local' } }
+      currentMockApi.mocks.configLoad.mockResolvedValue({ config: cfg })
+
+      const store = await getStore()
+      await store.loadConfig()
+      store.setServiceState('emby', { status: 'ok', latency_ms: 88, message: '连接成功' })
+
+      store.setField('settings_emby_base_url', 'http://edited.local')
+
+      expect(store.services.emby.status).toBe('idle')
+      expect(store.services.emby.source).toBe('edit')
+
+      setActivePinia(createPinia())
+      currentMockApi = createMockApi()
+      const reloadedStore = await getStore()
+
+      expect(reloadedStore.services.emby.status).toBe('ok')
+      expect(reloadedStore.services.emby.message).toBe('连接成功')
+      expect(reloadedStore.services.emby.source).toBe('manual')
+    })
+
+    it('其它服务持久化状态时保留未保存编辑服务的旧手动连通快照', async () => {
+      const cfg = { settings: { emby_base_url: 'http://saved.local' } }
+      currentMockApi.mocks.configLoad.mockResolvedValue({ config: cfg })
+
+      const store = await getStore()
+      await store.loadConfig()
+      store.setServiceState('emby', { status: 'ok', latency_ms: 88, message: '连接成功' })
+      store.setField('settings_emby_base_url', 'http://edited.local')
+
+      store.setServiceState('webhook', { status: 'ok', message: '自检通过' })
+
+      setActivePinia(createPinia())
+      currentMockApi = createMockApi()
+      const reloadedStore = await getStore()
+
+      expect(reloadedStore.services.emby.status).toBe('ok')
+      expect(reloadedStore.services.emby.message).toBe('连接成功')
+      expect(reloadedStore.services.webhook.status).toBe('ok')
+      expect(reloadedStore.services.webhook.message).toBe('自检通过')
     })
   })
 
@@ -417,6 +593,46 @@ describe('useConfigStore', () => {
       await probePromise
 
       expect(store.services.cloud115.status).toBe('ok')
+    })
+
+    it('后台批量探测不覆盖刷新恢复的已连接状态', async () => {
+      currentMockApi.mocks.testsCloud115.mockRejectedValue(new Error('临时失败'))
+      currentMockApi.mocks.testsMediahelp.mockResolvedValue({ ok: true })
+      currentMockApi.mocks.testsNotifier.mockResolvedValue({ ok: true })
+      currentMockApi.mocks.testsWebhook.mockResolvedValue({ ok: true })
+
+      const firstStore = await getStore()
+      firstStore.setServiceState('cloud115', { status: 'ok', latency_ms: 66, message: '手动连通' })
+
+      setActivePinia(createPinia())
+      currentMockApi = createMockApi()
+      currentMockApi.mocks.testsCloud115.mockRejectedValue(new Error('临时失败'))
+      currentMockApi.mocks.testsMediahelp.mockResolvedValue({ ok: true })
+      currentMockApi.mocks.testsNotifier.mockResolvedValue({ ok: true })
+      currentMockApi.mocks.testsWebhook.mockResolvedValue({ ok: true })
+      const reloadedStore = await getStore()
+
+      await reloadedStore.probeAll()
+
+      expect(currentMockApi.mocks.testsCloud115).not.toHaveBeenCalled()
+      expect(reloadedStore.services.cloud115.status).toBe('ok')
+      expect(reloadedStore.services.cloud115.message).toBe('手动连通')
+    })
+
+    it('Webhook 自检接口被兼容层剥掉 ok 字段时仍按成功处理', async () => {
+      currentMockApi.mocks.testsCloud115.mockResolvedValue({ ok: true })
+      currentMockApi.mocks.testsMediahelp.mockResolvedValue({ ok: true })
+      currentMockApi.mocks.testsNotifier.mockResolvedValue({ ok: true })
+      currentMockApi.mocks.testsWebhook.mockResolvedValue({
+        secret_set: true,
+        allowed_ips_count: 0,
+        issues: [],
+      })
+
+      const store = await getStore()
+      await store.probeAll()
+
+      expect(store.services.webhook.status).toBe('ok')
     })
   })
 
@@ -539,6 +755,34 @@ describe('useConfigStore', () => {
       await vi.waitFor(() => {
         expect(currentMockApi.mocks.configLoad).toHaveBeenCalled()
       })
+    })
+
+    it('有未保存改动时全局刷新不静默覆盖 current', async () => {
+      let refreshCb: (() => void) | undefined
+      mockOnRefresh.mockImplementation((fn: () => void) => {
+        refreshCb = fn
+        return vi.fn()
+      })
+
+      currentMockApi.mocks.configLoad.mockResolvedValue({
+        config: { settings: { emby_base_url: 'http://saved.local' } },
+      })
+
+      const store = await getStore()
+      await store.loadConfig()
+      store.setField('settings_emby_base_url', 'http://edited.local')
+
+      currentMockApi.mocks.configLoad.mockClear()
+      currentMockApi.mocks.configLoad.mockResolvedValue({
+        config: { settings: { emby_base_url: 'http://server-new.local' } },
+      })
+      refreshCb!()
+
+      await new Promise((resolve) => setTimeout(resolve, 0))
+
+      expect(currentMockApi.mocks.configLoad).not.toHaveBeenCalled()
+      expect(store.current['settings_emby_base_url']).toBe('http://edited.local')
+      expect(store.isDirty).toBe(true)
     })
   })
 

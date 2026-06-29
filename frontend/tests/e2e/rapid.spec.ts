@@ -161,7 +161,7 @@ test.describe('admin_rapid 业务流程', () => {
       .locator('.rapid-task-card', { hasText: 'Failed.mkv' })
       .getByRole('button', { name: '详情', exact: true })
       .click()
-    const drawer = page.locator('.dedup-drawer.open')
+    const drawer = page.locator('.drawer')
     await expect(drawer).toBeVisible()
     await expect(drawer).toContainText('任务 ID')
     await expect(drawer).toContainText('task-failed')
@@ -172,7 +172,7 @@ test.describe('admin_rapid 业务流程', () => {
     await expect(page.getByText('已重新发起任务')).toBeVisible({ timeout: 5_000 })
 
     await drawer
-      .locator('.dedup-drawer-footer')
+      .locator('.drawer-footer')
       .getByRole('button', { name: '关闭', exact: true })
       .click()
     await expect(drawer).not.toBeVisible()

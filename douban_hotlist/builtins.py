@@ -38,3 +38,13 @@ def get_builtin_lists() -> List[Dict[str, str]]:
             continue
         out.append({"key": k, "title": str(it.get("title") or k), "url": canonical_list_url(k)})
     return out
+
+
+def get_builtin_title(list_key: str) -> str:
+    key = str(list_key or "").strip()
+    if not key:
+        return ""
+    for item in get_builtin_lists():
+        if item.get("key") == key:
+            return str(item.get("title") or "").strip()
+    return ""

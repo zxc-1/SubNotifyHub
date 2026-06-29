@@ -82,6 +82,7 @@ class AdminConfigUsecase:
         iter_payload_fields: Callable[[dict[str, Any]], Iterable[tuple[str, str, Any]]] | None = None,
         config_projection_fields: Mapping[str, Iterable[str]] | None = None,
         config_projection_overrides: Mapping[str, Mapping[str, Any]] | None = None,
+        async_config_projection_overrides: Mapping[str, Mapping[str, Any]] | None = None,
         config_key_mapping: Mapping[str, Mapping[str, str]] | None = None,
         codec: AdminConfigEnvCodec | None = None,
         value_encoder: Callable[..., str | None] | None = None,
@@ -103,6 +104,7 @@ class AdminConfigUsecase:
         self.iter_payload_fields = iter_payload_fields or self._iter_payload_fields
         self.config_projection_fields = config_projection_fields or DEFAULT_PUBLIC_CONFIG_FIELDS
         self.config_projection_overrides = config_projection_overrides or {}
+        self.async_config_projection_overrides = async_config_projection_overrides or {}
         self.config_key_mapping = config_key_mapping or {}
         self.codec = codec or AdminConfigEnvCodec()
         self.value_encoder = value_encoder or self._default_value_encoder
@@ -145,10 +147,20 @@ class AdminConfigUsecase:
             overrides=self.config_projection_overrides,
         )
 
+    async def _apply_async_projection_overrides(self, config: dict[str, Any], settings: Any) -> None:
+        for section, fields in (self.async_config_projection_overrides or {}).items():
+            section_values = config.get(section)
+            if not isinstance(section_values, dict):
+                section_values = {}
+                config[section] = section_values
+            for field_name, resolver in fields.items():
+                section_values[field_name] = await _maybe_await(resolver(settings)) if callable(resolver) else resolver
+
     async def build_unified_config(self) -> dict[str, Any]:
         log_fetch("📥 统一配置：读取当前配置")
         settings = self.settings_provider()
         config = dict(await _maybe_await(self.config_builder(settings)) or {})
+        await self._apply_async_projection_overrides(config, settings)
         if isinstance(config.get("hdhive"), dict):
             config["hdhive"].setdefault("checkin_next_run_at", "")
             config["hdhive"].setdefault("checkin_planned_for_date", "")

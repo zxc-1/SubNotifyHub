@@ -136,6 +136,33 @@ def test_groups_list_strips_task_id_before_scanner_lookup(monkeypatch) -> None:
     assert seen["task_id"] == "task-123"
 
 
+def test_groups_list_returns_effective_latest_task_id_when_task_id_omitted(monkeypatch) -> None:
+    app = create_app()
+
+    def _admin_user(_request: Request) -> str:
+        return "admin"
+
+    app.dependency_overrides[get_admin_user] = _admin_user
+    app.dependency_overrides[get_dedup_admin_user] = _admin_user
+
+    class _Scanner:
+        async def get_duplicate_groups(self, task_id):
+            assert task_id is None
+            return []
+
+        async def get_latest_completed_task_id(self):
+            return "latest-scan"
+
+    monkeypatch.setattr(dedup_module, "get_media_scanner", lambda: _Scanner())
+
+    with TestClient(app) as client:
+        resp = client.get("/admin/api/dedup/groups")
+
+    assert resp.status_code == 200
+    payload = resp.json()
+    assert "task_id" not in payload["data"]
+
+
 def test_groups_list_treats_series_media_type_filter_as_tv_alias(monkeypatch) -> None:
     app = create_app()
 
@@ -268,3 +295,150 @@ def test_group_detail_strips_task_id_before_scanner_lookup(monkeypatch) -> None:
 
     assert resp.status_code == 404
     assert seen["task_id"] == "task-123"
+
+
+def test_groups_api_resolves_mediahelp_url_to_local_strm_path_and_poster(monkeypatch, tmp_path) -> None:
+    app = create_app()
+
+    def _admin_user(_request: Request) -> str:
+        return "admin"
+
+    app.dependency_overrides[get_admin_user] = _admin_user
+    app.dependency_overrides[get_dedup_admin_user] = _admin_user
+
+    playback_url = (
+        "https://mh.dalax.de/shareVideoPlayUrl?"
+        "shareCode=swz6gml3fwo&fileId=2783753643709431184&"
+        "fileName=%E8%A5%BF%E6%B8%B8%E8%AE%B0%E4%B9%8B%E5%86%8D%E4%B8%96%E5%A6%96%E7%8E%8B%20%282021%29%20-%202160p.mp4"
+    )
+    media_dir = tmp_path / "shareEmby" / "动画" / "动画电影" / "西游记之再世妖王 (2021) [tmdbid=811634]"
+    media_dir.mkdir(parents=True)
+    strm_path = media_dir / "西游记之再世妖王.2021.2160p.mp4.strm"
+    strm_path.write_text(playback_url, encoding="utf-8")
+    poster_path = media_dir / "poster.jpg"
+    poster_path.write_bytes(b"fake poster")
+    monkeypatch.setenv("DEDUP_STRM_ROOTS", str(tmp_path))
+    unmatched_url = playback_url.replace(
+        "%E8%A5%BF%E6%B8%B8%E8%AE%B0%E4%B9%8B%E5%86%8D%E4%B8%96%E5%A6%96%E7%8E%8B%20%282021%29",
+        "Other%20Movie%20%282022%29",
+    )
+
+    group = DuplicateGroup(
+        group_id="group-strm",
+        media_title="西游记之再世妖王 (2021) - 2160p",
+        media_id="tmdb:811634",
+        media_type="movie",
+        match_type="media_id",
+        file_count=2,
+        total_size=200,
+        reclaimable_size=100,
+        recommended_file_id="f1",
+        files=[
+            MediaFile(file_id="f1", path=playback_url, name="shareVideoPlayUrl?fileName=x", size=100, is_recommended=True),
+            MediaFile(file_id="f2", path=unmatched_url, name="shareVideoPlayUrl?fileName=y", size=100),
+        ],
+    )
+
+    class _Scanner:
+        async def get_duplicate_groups(self, task_id):
+            assert task_id == "task-1"
+            return [group]
+
+    monkeypatch.setattr(dedup_module, "get_media_scanner", lambda: _Scanner())
+
+    with TestClient(app) as client:
+        list_resp = client.get("/admin/api/dedup/groups?task_id=task-1")
+        detail_resp = client.get("/admin/api/dedup/groups/group-strm?task_id=task-1")
+        poster_resp = client.get(list_resp.json()["data"]["groups"][0]["poster_url"])
+
+    assert list_resp.status_code == 200
+    list_group = list_resp.json()["data"]["groups"][0]
+    assert list_group["poster_url"].startswith("/admin/api/dedup/poster?path=")
+    assert poster_resp.status_code == 200
+    assert poster_resp.content == b"fake poster"
+
+    assert detail_resp.status_code == 200
+    detail = detail_resp.json()["data"]
+    assert detail["poster_url"] == list_group["poster_url"]
+    assert detail["files"][0]["path"] == str(strm_path)
+    assert detail["files"][1]["path"] == unmatched_url
+
+
+def test_groups_api_coalesces_multiple_groups_with_same_resolved_tmdbid(monkeypatch, tmp_path) -> None:
+    app = create_app()
+
+    def _admin_user(_request: Request) -> str:
+        return "admin"
+
+    app.dependency_overrides[get_admin_user] = _admin_user
+    app.dependency_overrides[get_dedup_admin_user] = _admin_user
+    monkeypatch.setenv("DEDUP_STRM_ROOTS", str(tmp_path))
+
+    deep_url = "https://mh.dalax.de/shareVideoPlayUrl?fileName=%E6%B7%B1%E6%B5%B7%20%282023%29%20-%202160p.mp4"
+    deep_release_url = "https://mh.dalax.de/shareVideoPlayUrl?fileName=%E6%B7%B1%E6%B5%B7.Deep.Sea.2023.2160p.60FPS.WEB-DL.H265.AAC.mp4"
+    media_dir = tmp_path / "shareEmby" / "动画" / "动画电影" / "深海 (2023) [tmdbid=667717]"
+    media_dir.mkdir(parents=True)
+    (media_dir / "深海.2023.2160p.mp4.strm").write_text(deep_url, encoding="utf-8")
+    (media_dir / "深海.2023.2160p.H265.AAC.mp4.strm").write_text(deep_release_url, encoding="utf-8")
+    (media_dir / "poster.jpg").write_bytes(b"poster")
+
+    groups = [
+        DuplicateGroup(
+            group_id="deep-a",
+            media_title="深海 (2023) - 2160p",
+            media_id="",
+            media_type="movie",
+            match_type="similarity",
+            file_count=2,
+            total_size=300,
+            reclaimable_size=100,
+            recommended_file_id="f1",
+            files=[
+                MediaFile(file_id="f1", path=deep_url, name="a", size=200, quality_score=80, is_recommended=True),
+                MediaFile(file_id="f2", path=deep_url + "&copy=1", name="b", size=100, quality_score=60),
+            ],
+        ),
+        DuplicateGroup(
+            group_id="deep-b",
+            media_title="深海.Deep.Sea.2023.2160p.60FPS.WEB-DL.H265.AAC",
+            media_id="",
+            media_type="movie",
+            match_type="similarity",
+            file_count=2,
+            total_size=500,
+            reclaimable_size=250,
+            recommended_file_id="f3",
+            files=[
+                MediaFile(file_id="f3", path=deep_release_url, name="c", size=300, quality_score=90, is_recommended=True),
+                MediaFile(file_id="f4", path=deep_release_url + "&copy=1", name="d", size=200, quality_score=70),
+            ],
+        ),
+    ]
+
+    class _Scanner:
+        async def get_duplicate_groups(self, task_id):
+            assert task_id == "task-1"
+            return groups
+
+    monkeypatch.setattr(dedup_module, "get_media_scanner", lambda: _Scanner())
+
+    with TestClient(app) as client:
+        list_resp = client.get("/admin/api/dedup/groups?task_id=task-1")
+        list_payload = list_resp.json()["data"]
+        detail_resp = client.get(f"/admin/api/dedup/groups/{list_payload['groups'][0]['group_id']}?task_id=task-1")
+
+    assert list_resp.status_code == 200
+    assert list_payload["total_count"] == 1
+    merged = list_payload["groups"][0]
+    assert merged["media_id"] == "tmdb:667717"
+    assert merged["file_count"] == 4
+    assert merged["total_size"] == 800
+    assert merged["reclaimable_size"] == 500
+    assert merged["recommended_file_id"] == "f3"
+    assert merged["poster_url"].startswith("/admin/api/dedup/poster?path=")
+
+    assert detail_resp.status_code == 200
+    detail = detail_resp.json()["data"]
+    assert detail["group_id"] == merged["group_id"]
+    assert [item["file_id"] for item in detail["files"]] == ["f1", "f2", "f3", "f4"]
+    assert detail["files"][2]["is_recommended"] is True

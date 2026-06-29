@@ -12,7 +12,6 @@ STRICT_HOTSPOT_PATHS = (
     "crawler/pipeline/run_job.py",
     "crawler/service_loops.py",
     "crawler/service.py",
-    "crawler/subscriptions/loop.py",
     "tg_bot/features/hdhive/action_discovery.py",
     "tg_bot/common/parser_share.py",
     "tg_bot/infra/telegram_api.py",

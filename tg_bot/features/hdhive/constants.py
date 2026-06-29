@@ -32,7 +32,7 @@ HDHIVE_GO_API_URL = f"{HDHIVE_BASE_URL}/go-api"
 # Pinned ids are best-effort defaults captured from recent HDHive deploys.
 # NOTE: HDHive uses Next.js Server Actions and these IDs can change after deploy.
 # For resilience, always prefer discovery/override when available.
-LOGIN_ACTION_ID = "6060c3ecb66b9a14335c9bc3408a649acf0b8e0ced"
+LOGIN_ACTION_ID = "601b3d756d92fd06665db124f6a4781e6b8ebb4b91"
 ENCRYPT_ACTION_ID = "4009ae744a7d94ccc9b0f0ff4e3f5bc55d39a111ad"
 DECRYPT_ACTION_ID = "40c9c3d9fd41a3ddb01539b93b112ebf0dd6e5f98f"
 

@@ -101,6 +101,17 @@ async def _read_title_tmdb_cache(
         return None
     if not (isinstance(cached, dict) and cached.get("tmdb_id")):
         return None
+    if prefer_media_type:
+        cached_media_type = str(cached.get("media_type") or "").strip().lower()
+        if cached_media_type != prefer_media_type:
+            biz.warn(
+                "⚠️ 标题→TMDB 缓存：媒体类型不匹配，已忽略旧缓存并重新解析。",
+                query_title=query_title,
+                prefer_media_type=prefer_media_type,
+                cached_media_type=cached_media_type or None,
+                cached_tmdb_id=cached.get("tmdb_id"),
+            )
+            return None
     if detail:
         biz.detail(
             "标题→TMDB 缓存命中",
@@ -253,6 +264,8 @@ def _pick_best_tmdb_title_candidate(
         biz.detail_step("候选评分", i=2, total=3, candidates=len(list(candidates or [])))
 
     for candidate in candidates:
+        if prefer_media_type and str(getattr(candidate, "media_type", "") or "").strip().lower() != prefer_media_type:
+            continue
         score, matched_name = _score_tmdb_title_candidate(
             candidate,
             query_title=query_title,

@@ -27,7 +27,7 @@ function onEnter(): void {
 </script>
 
 <template>
-  <Modal :open="state.open" :title="state.title ?? '请输入'" size="sm" @close="answer(null)">
+  <Modal :open="state.open" :title="state.title ?? '请输入'" size="sm" elevated @close="answer(null)">
     <p v-if="state.message" class="prompt-message">{{ state.message }}</p>
     <input
       ref="inputRef"

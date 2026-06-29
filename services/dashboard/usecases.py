@@ -102,7 +102,7 @@ class DashboardUsecase:
             try:
                 _dh = import_module("core.services.dashboard_health")
 
-                await _dh.run_once(app)
+                await _dh.run_once(app, emit_ws=False)
             except Exception:
                 self._degrade(
                     degraded,
@@ -205,6 +205,7 @@ class DashboardUsecase:
 
         media_total = 0
         weekly_additions = 0
+        weekly_breakdown = {"movie": 0, "series": 0, "other": 0, "total": 0}
 
         cfg = self._emby_cfg()
         if cfg.configured:
@@ -222,6 +223,17 @@ class DashboardUsecase:
             try:
                 weekly_items = await self._emby.recent_items(cfg, days=7)
                 weekly_additions = len(weekly_items or [])
+                for item in weekly_items or []:
+                    media_type = ""
+                    if isinstance(item, dict):
+                        media_type = str(item.get("Type") or item.get("type") or "").lower()
+                    if media_type == "movie":
+                        weekly_breakdown["movie"] += 1
+                    elif media_type in {"episode", "series"}:
+                        weekly_breakdown["series"] += 1
+                    else:
+                        weekly_breakdown["other"] += 1
+                weekly_breakdown["total"] = int(sum(weekly_breakdown[k] for k in ("movie", "series", "other")))
             except Exception:
                 self._degrade(
                     degraded,
@@ -260,9 +272,17 @@ class DashboardUsecase:
                                 added_at = added_at.astimezone(timezone.utc)
                         if added_at and added_at > cutoff:
                             c += 1
+                            media_type = str(getattr(item, "media_type", "") or getattr(item, "Type", "") or "").lower()
+                            if media_type == "movie":
+                                weekly_breakdown["movie"] += 1
+                            elif media_type in {"episode", "series"}:
+                                weekly_breakdown["series"] += 1
+                            else:
+                                weekly_breakdown["other"] += 1
                     except Exception:
                         continue
                 weekly_additions = int(c)
+                weekly_breakdown["total"] = int(sum(weekly_breakdown[k] for k in ("movie", "series", "other")))
             except Exception:
                 self._degrade(
                     degraded,
@@ -287,14 +307,18 @@ class DashboardUsecase:
 
         pending_count = 0
 
+        payload = {
+            "media_total": int(media_total),
+            "weekly_additions": int(weekly_additions),
+            "hotlist_count": int(hotlist_count),
+            "active_lists": int(active_lists),
+            "pending_count": int(pending_count),
+        }
+        if int(weekly_breakdown.get("total") or 0) > 0:
+            payload["weekly_breakdown"] = weekly_breakdown
+
         return {
-            "payload": {
-                "media_total": int(media_total),
-                "weekly_additions": int(weekly_additions),
-                "hotlist_count": int(hotlist_count),
-                "active_lists": int(active_lists),
-                "pending_count": int(pending_count),
-            },
+            "payload": payload,
             "partial": bool(degraded),
             "degraded_components": sorted(degraded),
         }
@@ -306,7 +330,9 @@ class DashboardUsecase:
         try:
             import asyncio
 
+            from douban_hotlist.builtins import get_builtin_title
             from douban_hotlist.store import list_subscriptions
+            from douban_hotlist.utils import extract_list_key
 
             subs = await asyncio.to_thread(list_subscriptions)
 
@@ -314,8 +340,12 @@ class DashboardUsecase:
             for sub in subs or []:
                 if not isinstance(sub, dict):
                     continue
-                list_key = sub.get("list_key", "unknown")
-                list_name = sub.get("list_name", list_key)
+                raw_key = str(sub.get("list_key", "unknown") or "unknown").strip()
+                list_key = extract_list_key(raw_key) or raw_key
+                explicit_name = str(sub.get("list_name") or "").strip()
+                if explicit_name.startswith(("http://", "https://")) or explicit_name.startswith("Douban Hotlist "):
+                    explicit_name = ""
+                list_name = explicit_name or get_builtin_title(list_key) or list_key
                 if list_key not in list_counts:
                     list_counts[list_key] = {"list_key": list_key, "list_name": list_name, "item_count": 0}
                 list_counts[list_key]["item_count"] += 1

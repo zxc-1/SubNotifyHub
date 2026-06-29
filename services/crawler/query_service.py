@@ -156,14 +156,13 @@ class CrawlerQueryService:
         delivered = False
         failed = False
         queued = False
-        sub_hit = False
         tasks: list[dict[str, Any]] = []
         if await self.delivery_tasks_table_exists(pool):
             try:
                 tasks = await pool.fetchall(
                     """
                     SELECT
-                        id, subscription_id, article_id, article_id::text AS item_id,
+                        id, article_id, article_id::text AS item_id,
                         deliver_to, magnet, save_path,
                         status, attempt, max_attempt, run_after, last_error, meta,
                         remote_kind, remote_backend, remote_task_id, remote_status, remote_progress,
@@ -198,13 +197,11 @@ class CrawlerQueryService:
             delivered = state["delivered"]
             queued = state["queued"]
             failed = state["failed"]
-            sub_hit = any(bool(t.get("subscription_id")) for t in tasks)
 
         out["delivery_tasks"] = tasks
         out["delivered"] = bool(delivered)
         out["queued"] = bool(queued)
         out["failed"] = bool(failed)
-        out["sub_hit"] = bool(sub_hit)
         out["status"] = _derive_delivery_state(
             delivered=delivered,
             failed=failed,

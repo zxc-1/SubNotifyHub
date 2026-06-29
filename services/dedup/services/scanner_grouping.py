@@ -3,6 +3,7 @@ from __future__ import annotations
 import re
 import uuid
 from typing import Any, Callable, List, Optional
+from urllib.parse import parse_qs, urlsplit
 
 from . import scanner as core
 
@@ -46,13 +47,34 @@ def extract_media_title(scanner: Any, files: List[Any]) -> str:
     if not files:
         return "未知"
 
-    name = files[0].name or ""
-    if "." in name:
-        name = name.rsplit(".", 1)[0]
+    raw_name = files[0].name or ""
+    raw_path = files[0].path or ""
+    decoded_file_name = _extract_mediahelp_file_name(raw_name) or _extract_mediahelp_file_name(raw_path)
+    if decoded_file_name:
+        return _strip_video_extension(decoded_file_name) or "未知"
+
+    name = raw_name
+    name = _strip_video_extension(name)
 
     for pattern in (r"\[.*?\]", r"\(.*?\)", r"\{.*?\}", r"\.(?:mkv|mp4|avi|wmv|mov|flv|m4v|ts|m2ts|webm|rmvb|rm|iso|bdmv)"):
         name = re.sub(pattern, "", name, flags=re.IGNORECASE)
     return name.strip() or "未知"
+
+
+def _extract_mediahelp_file_name(value: str) -> str:
+    raw = str(value or "").strip()
+    if "fileName=" not in raw:
+        return ""
+    query = urlsplit(raw).query or (raw.split("?", 1)[1] if "?" in raw else raw)
+    try:
+        file_name = parse_qs(query).get("fileName", [""])[0]
+    except ValueError:
+        return ""
+    return str(file_name or "").strip()
+
+
+def _strip_video_extension(value: str) -> str:
+    return re.sub(r"\.(?:mkv|mp4|avi|wmv|mov|flv|m4v|ts|m2ts|webm|rmvb|rm|iso|bdmv)$", "", str(value or "").strip(), flags=re.IGNORECASE)
 
 
 def _normalize_similarity_name(file_obj: Any) -> str:

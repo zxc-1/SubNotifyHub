@@ -81,12 +81,14 @@ export type ServiceId =
   | 'hdhive'
 
 export type ServiceStatus = 'idle' | 'loading' | 'ok' | 'warn' | 'err'
+export type ServiceStateSource = 'manual' | 'auto' | 'edit'
 
 export interface ServiceState {
   status: ServiceStatus
   latency_ms?: number
   message?: string
   ts?: number
+  source?: ServiceStateSource
 }
 
 export interface ConfigSnapshot {
@@ -109,6 +111,12 @@ export interface EmbyTestResult {
 export interface TelegramGetMe {
   bot?: { username?: string; first_name?: string }
   [key: string]: unknown
+}
+
+export interface MediaHelpTestInput {
+  base?: string
+  username?: string
+  password?: string
 }
 
 // Cloud115 QR
@@ -216,7 +224,8 @@ export function useConfigApi() {
       cloud115() {
         return G<{ ok?: boolean; message?: string }>('/test/cloud115')
       },
-      mediahelp() {
+      mediahelp(input?: MediaHelpTestInput) {
+        if (input) return P<{ ok?: boolean; message?: string }>('/test/mediahelp', input)
         return G<{ ok?: boolean; message?: string }>('/test/mediahelp')
       },
       telegram(input?: { token?: string }) {

@@ -70,12 +70,6 @@ const routes: RouteRecordRaw[] = [
     component: () => import('@/features/dedup/MonitorPage.vue'),
     meta: { title: '去重监控', group: 'media' },
   },
-  {
-    path: '/admin/dedup/settings',
-    name: 'dedup-settings',
-    component: () => import('@/features/dedup/SettingsPage.vue'),
-    meta: { title: '去重设置', group: 'media' },
-  },
 
   {
     path: '/admin/rapid',

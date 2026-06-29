@@ -200,13 +200,23 @@ def _do_login_once(
                 "⚠️ HDHive 登录预热失败：无法 GET /login 获取 csrf cookie，将继续尝试登录（可能失败）。建议：检查网络/代理/站点可达性。",
                 用户=username,
                 动作ID前缀=str(action_id)[:10] + "…",
-                exc_info=(type(e), e, e.__traceback__),
+                错误类型=type(e).__name__,
+                错误=str(e),
             )
 
         resp = c.post(
             f"{HDHIVE_BASE_URL}/login",
             params={"redirect": redirect_path},
-            content=_compact_json([{"username": username, "password": password}, redirect_path]),
+            content=_compact_json(
+                [
+                    {
+                        "username": username,
+                        "password": base64.b64encode(password.encode("utf-8")).decode("ascii"),
+                        "password_transport": "base64",
+                    },
+                    redirect_path,
+                ]
+            ),
         )
 
         # Collect cookies that might be needed by other calls.

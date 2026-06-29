@@ -1,7 +1,7 @@
 <script setup lang="ts">
 // features/config/ConfigPage.vue —— 集成总线主页
-// 旧版蓝本：templates/pages/admin_config.html (hub-hero + hub-shell + dirty-dock)
-// 区块：.legacy-page-config > .hub-hero(live-indicator + title + 5 hub-metric + hub-saved-info + 应用变更) + .hub-shell(service-rail + workspace) + DirtyDock
+// 结构：.legacy-page-config > .hub-shell(ServiceRail[含顶部工具：重载/导入/导出] + workspace) + DirtyDock
+// 顶部大 hero 已删除：保存统一走右下 DirtyDock；全局动作（重载/导入/导出）下沉到 ServiceRail 顶部工具条。
 
 import { computed, onBeforeUnmount, onMounted } from 'vue'
 import { storeToRefs } from 'pinia'
@@ -23,7 +23,6 @@ import { useConfigStore } from './store'
 import { useToast } from '@/composables/useToast'
 import { useConfirm } from '@/composables/useConfirm'
 import { usePrompt } from '@/composables/usePrompt'
-import { relativeTime } from './utils'
 
 import '@/styles/shared-base.css'
 import './config.css'
@@ -33,8 +32,7 @@ const store = useConfigStore()
 const toast = useToast()
 const { confirm } = useConfirm()
 const { prompt } = usePrompt()
-const { activeService, loading, error, ready, services, dirtyCount, isDirty, saving, lastSavedAt } =
-  storeToRefs(store)
+const { activeService, loading, error, ready, isDirty } = storeToRefs(store)
 
 const activePanel = computed(() => {
   switch (activeService.value) {
@@ -63,26 +61,24 @@ const activePanel = computed(() => {
   }
 })
 
-const metricTotal = 9
-const metricOk = computed(
-  () => Object.values(services.value).filter((s) => s?.status === 'ok').length,
-)
-const metricWarn = computed(
-  () =>
-    Object.values(services.value).filter((s) => s?.status === 'warn' || s?.status === 'idle')
-      .length,
-)
-const metricErr = computed(
-  () => Object.values(services.value).filter((s) => s?.status === 'err').length,
-)
-const savedLabel = computed(() => (lastSavedAt.value ? relativeTime(lastSavedAt.value) : '从未'))
+function onBeforeUnload(e: BeforeUnloadEvent): void {
+  if (!isDirty.value) return
+  e.preventDefault()
+  e.returnValue = ''
+}
 
-async function onApply(): Promise<void> {
-  if (!isDirty.value || saving.value) return
-  const count = dirtyCount.value
-  const r = await store.saveConfig()
-  if (r.ok) toast.success(`已保存 ${count} 处变更`)
-  else toast.error(`保存失败：${r.detail ?? ''}`)
+async function reloadConfigWithDirtyGuard(): Promise<void> {
+  if (isDirty.value) {
+    const ok = await confirm({
+      title: '重新加载配置？',
+      message: '当前未保存改动会被服务器配置覆盖。请先应用变更，或确认放弃这些改动后重载。',
+      okText: '放弃并重载',
+      cancelText: '继续编辑',
+      danger: true,
+    })
+    if (!ok) return
+  }
+  await store.loadConfig()
 }
 
 async function onDiscardHero(): Promise<void> {
@@ -211,115 +207,18 @@ function importConfig(): void {
 }
 
 onMounted(() => {
+  window.addEventListener('beforeunload', onBeforeUnload)
   void store.loadConfig()
-  // 后台并发探测各服务连接（与 legacy probeAllServices 行为一致）
-  setTimeout(() => void store.probeAll(), 200)
 })
 onBeforeUnmount(() => {
+  window.removeEventListener('beforeunload', onBeforeUnload)
   store.dispose()
 })
 </script>
 
 <template>
   <div class="legacy-page legacy-page-config">
-    <section class="hub-hero" aria-label="集成总线状态">
-      <div class="hub-hero-content">
-        <div class="hub-hero-left">
-          <div class="live-indicator" aria-hidden="true">
-            <span class="live-dot"></span>
-            <span>LIVE</span>
-          </div>
-          <div class="hub-hero-title">
-            <h1>集成总线</h1>
-            <p>统一管理 Emby / TMDB / Telegram / 115 / Forward / HDHive 等服务连接</p>
-          </div>
-        </div>
-
-        <div class="hub-metrics">
-          <span class="hub-metric"
-            ><b id="metricTotal">{{ metricTotal }}</b> 服务</span
-          >
-          <span class="hub-metric-divider" aria-hidden="true"></span>
-          <span class="hub-metric ok"
-            ><b id="metricOk">{{ metricOk }}</b> 在线</span
-          >
-          <span class="hub-metric-divider" aria-hidden="true"></span>
-          <span class="hub-metric warn"
-            ><b id="metricWarn">{{ metricWarn }}</b> 待测</span
-          >
-          <span class="hub-metric-divider" aria-hidden="true"></span>
-          <span class="hub-metric err"
-            ><b id="metricErr">{{ metricErr }}</b> 失败</span
-          >
-          <span class="hub-metric-divider" aria-hidden="true"></span>
-          <span class="hub-metric dirty"
-            ><b id="metricDirty">{{ dirtyCount }}</b> 待保存</span
-          >
-        </div>
-
-        <div class="hub-hero-right">
-          <div class="hub-hero-tools">
-            <button
-              type="button"
-              class="config-local-btn"
-              title="重新加载"
-              aria-label="重新加载"
-              @click="store.loadConfig()"
-            >
-              <svg
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="2"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-                aria-hidden="true"
-              >
-                <path d="M21 12a9 9 0 1 1-2.64-6.36" />
-                <polyline points="21 3 21 9 15 9" />
-              </svg>
-              <span>重载</span>
-            </button>
-            <button
-              type="button"
-              class="config-local-btn"
-              title="导入配置"
-              aria-label="导入配置"
-              @click="importConfig"
-            >
-              <Icon name="export" />
-              <span>导入</span>
-            </button>
-            <button
-              type="button"
-              class="config-local-btn"
-              title="导出配置"
-              aria-label="导出配置"
-              @click="exportConfig"
-            >
-              <Icon name="import" />
-              <span>导出</span>
-            </button>
-          </div>
-          <div class="hub-saved-info">
-            <span>上次保存</span>
-            <b id="hubSavedAt">{{ savedLabel }}</b>
-          </div>
-          <button
-            class="btn btn-primary"
-            id="btnApplyChanges"
-            type="button"
-            :disabled="!isDirty || saving"
-            @click="onApply"
-          >
-            <Icon name="check" />
-            {{ saving ? '保存中…' : '应用变更' }}
-          </button>
-        </div>
-      </div>
-    </section>
-
-    <div v-if="error" class="hub-shell">
+    <div v-if="error" class="hub-shell hub-shell-single">
       <section class="workspace">
         <div class="empty-state">
           <h2>加载失败</h2>
@@ -328,13 +227,46 @@ onBeforeUnmount(() => {
         </div>
       </section>
     </div>
-    <div v-else-if="loading && !ready" class="hub-shell">
+    <div v-else-if="loading && !ready" class="hub-shell hub-shell-single">
       <section class="workspace">
         <div class="empty-state"><h2>加载配置…</h2></div>
       </section>
     </div>
     <main v-else class="hub-shell">
-      <ServiceRail />
+      <ServiceRail>
+        <template #toolbar>
+          <button
+            type="button"
+            class="config-local-btn"
+            title="重新加载配置"
+            aria-label="重新加载配置"
+            @click="reloadConfigWithDirtyGuard"
+          >
+            <Icon name="refresh" />
+            <span>重载</span>
+          </button>
+          <button
+            type="button"
+            class="config-local-btn"
+            title="导入配置"
+            aria-label="导入配置"
+            @click="importConfig"
+          >
+            <Icon name="export" />
+            <span>导入</span>
+          </button>
+          <button
+            type="button"
+            class="config-local-btn"
+            title="导出配置"
+            aria-label="导出配置"
+            @click="exportConfig"
+          >
+            <Icon name="import" />
+            <span>导出</span>
+          </button>
+        </template>
+      </ServiceRail>
       <section class="workspace" id="workspace" aria-live="polite">
         <component :is="activePanel" v-if="activePanel" />
       </section>
@@ -345,162 +277,19 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
-/* LIVE Hero（原 config.css hero 段迁入，去掉 .legacy-page-config 前缀）。
-   .hub-shell 容器与横切层(reduced-transparency / reduced-motion)保留在 config.css 全局层。 */
-.hub-hero {
-  max-width: 1480px;
-  margin: 24px auto 0;
-  padding: 18px 22px;
-  background: var(--glass-bg);
-  backdrop-filter: blur(20px) saturate(1.4);
-  -webkit-backdrop-filter: blur(20px) saturate(1.4);
-  border: 1px solid var(--border-strong);
-  border-radius: 16px;
-  box-shadow: var(--shadow-md);
-  position: relative;
-  overflow: hidden;
-}
-.hub-hero::before {
-  content: '';
-  position: absolute;
-  inset: 0;
-  background:
-    radial-gradient(400px 200px at 90% 0%, color-mix(in srgb, var(--accent) 10%, transparent), transparent 60%),
-    radial-gradient(300px 160px at 0% 100%, color-mix(in srgb, var(--accent-2) 8%, transparent), transparent 60%);
-  pointer-events: none;
-}
-.hub-hero-content {
-  position: relative;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 24px;
-  flex-wrap: wrap;
-}
-.hub-hero-left {
-  display: flex;
-  align-items: center;
-  gap: 16px;
-}
-.live-indicator {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 4px 10px;
-  background: rgba(239, 68, 68, 0.1);
-  border: 1px solid rgba(239, 68, 68, 0.32);
-  border-radius: var(--radius-pill);
-  font-size: 10px;
-  font-weight: 700;
-  letter-spacing: 0.1em;
-  color: var(--state-error);
-}
-.live-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--state-error);
-  box-shadow: 0 0 8px rgba(239, 68, 68, 0.7);
-  animation: pulseDot 1.4s infinite;
-}
-.hub-hero-title {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-.hub-hero-title h1 {
-  font-size: 20px;
-  font-weight: 700;
-  letter-spacing: -0.01em;
-  background: linear-gradient(135deg, var(--text-strong), var(--muted));
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
-}
-.hub-hero-title p {
-  font-size: var(--fs-sm);
-  color: var(--muted);
-}
-.hub-metrics {
-  display: flex;
-  align-items: center;
-  gap: 16px;
-  flex-wrap: wrap;
-}
-.hub-metric {
-  display: inline-flex;
-  align-items: baseline;
-  gap: 5px;
-  font-size: var(--fs-sm);
-  color: var(--muted);
-}
-.hub-metric b {
-  font-size: 18px;
-  font-weight: 700;
-  color: var(--text-strong);
-  letter-spacing: -0.01em;
-}
-.hub-metric.ok b {
-  color: var(--state-success);
-}
-.hub-metric.warn b {
-  color: var(--state-warning);
-}
-.hub-metric.err b {
-  color: var(--state-error);
-}
-.hub-metric.dirty b {
-  color: var(--accent-text);
-}
-.hub-metric-divider {
-  width: 1px;
-  height: 16px;
-  background: var(--border);
-}
-.hub-hero-right {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-}
-.hub-saved-info {
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  font-size: var(--fs-sm);
-  color: var(--faint);
-}
-.hub-saved-info b {
-  color: var(--muted);
-  font-weight: 600;
-}
-@media (max-width: 720px) {
-  .hub-hero {
-    margin: 16px 12px 0;
-    padding: 14px 16px;
-  }
-  .hub-hero-content {
-    flex-direction: column;
-    align-items: stretch;
-  }
-  .hub-hero-right {
-    justify-content: space-between;
-  }
-}
-@media (max-width: 480px) {
-  .hub-hero {
-    margin: 12px 8px 0;
-    padding: 12px;
-  }
-}
-/* hub-shell rail+workspace 两栏布局容器私有样式（从 config.css 迁入）。--rail-w 全局变量继承不受 scoped 影响；ServiceRail 子组件 rail 样式各自 scoped。 */
+/* hub-shell rail+workspace 两栏布局容器私有样式。--rail-w 全局变量继承不受 scoped 影响；
+   ServiceRail 子组件 rail 样式各自 scoped。加载/失败态用 hub-shell-single 单列。 */
 .hub-shell {
   display: grid;
   grid-template-columns: var(--rail-w) 1fr;
   gap: 18px;
   max-width: 1480px;
-  margin: 18px auto 0;
+  margin: 24px auto 0;
   padding: 0 16px 96px;
   align-items: start;
+}
+.hub-shell-single {
+  grid-template-columns: 1fr;
 }
 @media (max-width: 920px) {
   .hub-shell {

@@ -9,6 +9,7 @@ import FieldSecret from '../FieldSecret.vue'
 import FieldCheckbox from '../FieldCheckbox.vue'
 import PanelHeader from '../PanelHeader.vue'
 import { useConfigStore } from '../../store'
+import { isPhantom } from '../../utils'
 
 const store = useConfigStore()
 const toast = useToast()
@@ -28,7 +29,7 @@ async function onTest(): Promise<void> {
   store.setServiceState('emby', { status: 'loading' })
   const t0 = performance.now()
   try {
-    const r = await store.api.tests.emby({ url, key })
+    const r = await store.api.tests.emby({ url, key: isPhantom(key) ? '' : key })
     const sn = r.server?.server_name ?? ''
     store.setServiceState('emby', {
       status: 'ok',

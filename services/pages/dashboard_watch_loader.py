@@ -73,7 +73,9 @@ async def _load_emby_watching(*, app: Any, cur_settings: Any) -> list[WatchingIt
                 )
         return out
     except Exception:
-        best_effort_log(logger, "获取 Emby 正在观看失败（已降级）", throttle_key="vm_watching")
+        # Emby 外部连接失败属于预期降级路径；保留 warning 但不输出整段 traceback，
+        # 避免仪表盘首屏把可恢复的网络抖动刷成错误堆栈。
+        best_effort_log(logger, "获取 Emby 正在观看失败（已降级）", throttle_key="vm_watching", exc_info=False)
         return []
 
 

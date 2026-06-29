@@ -204,6 +204,39 @@ class TestGetConfigEndpoint:
 
             assert accounts == [{"username": "alice", "remark": "主账号", "has_password": True}]
 
+    def test_get_config_projects_hdhive_accounts_with_async_cache(self, mock_settings):
+        mock_settings.HDHIVE_ACCOUNTS = '[{"username":"alice","password":"secret_12345678","remark":"主账号"}]'
+
+        with (
+            patch("admin.routes_config.get_settings", return_value=mock_settings),
+            patch("forward_bridge.http_client.have_token", return_value=False),
+            patch(
+                "services.admin_config.hdhive_accounts.kv_cache_get_json",
+                side_effect=AssertionError("config/get must not call sync kv_cache_get_json"),
+            ) as sync_get,
+            patch(
+                "services.admin_config.hdhive_accounts.kv_cache_get_json_async",
+                new_callable=AsyncMock,
+                create=True,
+                return_value={"status": "success", "date": "2026-06-28"},
+            ) as async_get,
+        ):
+            from admin.routes_config import admin_config_all
+
+            result = run_async(admin_config_all(MagicMock(), user="admin"))
+            accounts = result["config"]["hdhive"]["hdhive_accounts"]
+
+            sync_get.assert_not_called()
+            async_get.assert_awaited_once_with("hdhive:checkin:last:alice")
+            assert accounts == [
+                {
+                    "username": "alice",
+                    "remark": "主账号",
+                    "has_password": True,
+                    "last_checkin": {"status": "success", "date": "2026-06-28"},
+                }
+            ]
+
     def test_get_config_no_longer_returns_removed_sidebar_status_payload(self, mock_settings):
         """GET endpoint should no longer return removed sidebar status payload.
 
@@ -409,7 +442,7 @@ def test_admin_config_env_codec_string_list_only_falls_back_for_json_decode_erro
 
 def test_build_admin_config_usecase_injects_admin_env_codec(monkeypatch: pytest.MonkeyPatch) -> None:
     import admin.routes_config as routes_config
-    from services.admin_config.hdhive_accounts import hdhive_accounts_for_ui, merge_hdhive_accounts
+    from services.admin_config.hdhive_accounts import hdhive_accounts_for_ui_async, merge_hdhive_accounts
 
     captured: dict[str, object] = {}
 
@@ -427,7 +460,8 @@ def test_build_admin_config_usecase_injects_admin_env_codec(monkeypatch: pytest.
     assert "config_builder" not in captured
     assert "status_builder" not in captured
     assert "iter_payload_fields" not in captured
-    assert captured["config_projection_overrides"]["hdhive"]["hdhive_accounts"] is hdhive_accounts_for_ui
+    assert "config_projection_overrides" not in captured
+    assert captured["async_config_projection_overrides"]["hdhive"]["hdhive_accounts"] is hdhive_accounts_for_ui_async
     assert captured["hdhive_merger"] is merge_hdhive_accounts
 
 

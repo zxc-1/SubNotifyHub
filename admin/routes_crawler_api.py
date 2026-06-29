@@ -690,7 +690,12 @@ async def poster_cover(
         mime = mime_for_path(path)
     except Exception:
         mime = None
-    return FileResponse(path, media_type=mime, filename=getattr(path, "name", None))
+    return FileResponse(
+        path,
+        media_type=mime,
+        filename=getattr(path, "name", None),
+        headers={"Cache-Control": "public, max-age=86400, immutable"},
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -963,19 +968,6 @@ async def settings_update(
     if not ok:
         return {"success": False, "data": None, "error": error}
     return ok_envelope(_settings_from_config(dict(data or {})))
-
-
-@router.post("/settings/test-115")
-async def settings_test_115(
-    request: Request,
-    body: dict[str, Any] = _SETTINGS_BODY,
-    _user: str = Depends(get_admin_user),
-) -> dict[str, Any]:
-    resp = await _uc(request).test_115(cookie=str(body.get("cookie") or ""))
-    ok, data, error = _unwrap_uc(resp)
-    if not ok:
-        return {"success": False, "data": None, "error": error}
-    return ok_envelope(data or {})
 
 
 @router.post("/settings/test-cd2")

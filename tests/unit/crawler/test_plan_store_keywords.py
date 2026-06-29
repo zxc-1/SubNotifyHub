@@ -551,6 +551,7 @@ async def test_crawler_service_start_runs_runtime_migrations(monkeypatch: pytest
     assert pool.migrated is True
     assert getattr(app.state, "crawler_db_pool", None) is pool
     assert created_tasks
+    assert "crawler_subscriptions" not in created_tasks
 
 
 @pytest.mark.asyncio

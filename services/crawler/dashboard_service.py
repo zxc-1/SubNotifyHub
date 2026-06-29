@@ -17,6 +17,7 @@ UI ``static/admin_crawler/`` 任务页期望一个汇总数据接口，包含：
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from core.logging import get_biz_logger
@@ -52,8 +53,16 @@ def _bucket_days(range_: str) -> int:
     return 1
 
 
-def _empty_daily(buckets: int) -> list[dict[str, int]]:
-    return [{k: 0 for k in _DAILY_KEYS} for _ in range(buckets)]
+def _empty_daily(buckets: int) -> list[dict[str, Any]]:
+    return [
+        {
+            "date": "",
+            "total": 0,
+            "by_source": {k: 0 for k in _DAILY_KEYS},
+            **{k: 0 for k in _DAILY_KEYS},
+        }
+        for _ in range(buckets)
+    ]
 
 
 def _empty_dashboard(range_: str) -> dict[str, Any]:
@@ -99,6 +108,10 @@ class CrawlerDashboardService:
             )
 
         daily = _empty_daily(buckets)
+        now_date = datetime.now(timezone.utc).date()
+        for i, point in enumerate(daily):
+            days_ago = (buckets - 1 - i) * bucket_days
+            point["date"] = (now_date - timedelta(days=days_ago)).isoformat()
         sections: list[dict[str, Any]] = []
         rhythm: list[int] = [0] * (24 if rng == "day" else buckets)
         live_run: dict[str, Any] | None = None
@@ -110,14 +123,14 @@ class CrawlerDashboardService:
                 f"""
                 SELECT
                     CAST(
-                        (julianday('now') - julianday(created_at)) / {bucket_days}
+                        (julianday('now') - julianday(substr(created_at, 1, 19))) / {bucket_days}
                         AS INTEGER
                     ) AS bucket_idx,
                     source,
                     COUNT(*)::int AS c
                 FROM public.article
-                WHERE created_at >= datetime('now', '-{total_days} days')
-                  AND created_at < datetime('now', '+1 second')
+                WHERE julianday(substr(created_at, 1, 19)) >= julianday('now') - {total_days}
+                  AND julianday(substr(created_at, 1, 19)) < julianday('now') + (1.0 / 86400.0)
                 GROUP BY 1, 2
                 """
             )
@@ -131,7 +144,12 @@ class CrawlerDashboardService:
                 # daily[0] 是最旧桶，daily[-1] 是最新桶；查询里 bucket_idx=0 是最新（距离当前 0~bucket_days 天）
                 pos = (buckets - 1) - idx
                 if 0 <= pos < buckets:
-                    daily[pos][key] = daily[pos][key] + int(r.get("c") or 0)
+                    count = int(r.get("c") or 0)
+                    daily[pos][key] = int(daily[pos].get(key) or 0) + count
+                    by_source = dict(daily[pos].get("by_source") or {})
+                    by_source[key] = int(by_source.get(key) or 0) + count
+                    daily[pos]["by_source"] = by_source
+                    daily[pos]["total"] = int(daily[pos].get("total") or 0) + count
         except Exception as e:
             biz.warn("⚠️ task_dashboard daily 查询失败，返回 0：建议：检查 public.article.created_at/source 数据和数据库连接状态。", exc=e)
 
@@ -142,7 +160,7 @@ class CrawlerDashboardService:
                 SELECT COALESCE(NULLIF(section,''), NULLIF(category,''), '其他') AS name,
                        COUNT(*)::int AS count
                 FROM public.article
-                WHERE created_at >= datetime('now', '-{total_days} days')
+                WHERE julianday(substr(created_at, 1, 19)) >= julianday('now') - {total_days}
                 GROUP BY 1
                 ORDER BY count DESC
                 LIMIT 20
@@ -157,10 +175,10 @@ class CrawlerDashboardService:
             try:
                 rows = await pool.fetchall(
                     """
-                    SELECT CAST(strftime('%H', created_at) AS INTEGER) AS h,
+                    SELECT CAST(strftime('%H', substr(created_at, 1, 19)) AS INTEGER) AS h,
                            COUNT(*)::int AS c
                     FROM public.article
-                    WHERE created_at >= datetime('now', '-1 day')
+                    WHERE julianday(substr(created_at, 1, 19)) >= julianday('now') - 1
                     GROUP BY 1
                     """
                 )
@@ -173,7 +191,7 @@ class CrawlerDashboardService:
                 biz.warn("⚠️ task_dashboard rhythm 查询失败，返回 0：建议：检查 public.article.created_at 数据和数据库连接状态。", exc=e)
                 rhythm = [0] * 24
         else:
-            rhythm = [d["sht"] + d["t66y"] + d["x1080x"] for d in daily]
+            rhythm = [int(d.get("total") or 0) for d in daily]
 
         # ---- KPI: deliver / fail (crawler.crawler_delivery_tasks) -----
         deliver_value = 0
@@ -234,7 +252,7 @@ class CrawlerDashboardService:
         except Exception as e:
             biz.warn("⚠️ task_dashboard live_run 查询失败，返回空态：建议：检查 crawler.crawler_runs / crawler.crawler_jobs 数据和数据库连接状态。", exc=e)
 
-        crawl_spark = [d["sht"] + d["t66y"] + d["x1080x"] for d in daily]
+        crawl_spark = [int(d.get("total") or 0) for d in daily]
         crawl_value = sum(crawl_spark)
         last = crawl_spark[-1] if crawl_spark else 0
         prev = crawl_spark[-2] if len(crawl_spark) > 1 else 0

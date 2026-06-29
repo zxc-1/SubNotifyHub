@@ -724,7 +724,6 @@ async def test_query_service_item_detail_marks_running_task_as_queued() -> None:
         "id": 1,
         "article_id": 101,
         "status": "running",
-        "subscription_id": 7,
     }
 
     class _Pool:
@@ -768,13 +767,11 @@ async def test_query_service_item_detail_latest_running_overrides_historical_suc
         "id": 2,
         "article_id": 101,
         "status": "running",
-        "subscription_id": 7,
     }
     older_success = {
         "id": 1,
         "article_id": 101,
         "status": "success",
-        "subscription_id": 7,
     }
 
     class _Pool:
@@ -820,13 +817,11 @@ async def test_query_service_item_detail_uses_latest_task_for_effective_status()
         "id": 2,
         "article_id": 101,
         "status": "failed",
-        "subscription_id": 7,
     }
     older_running = {
         "id": 1,
         "article_id": 101,
         "status": "running",
-        "subscription_id": 7,
     }
 
     class _Pool:

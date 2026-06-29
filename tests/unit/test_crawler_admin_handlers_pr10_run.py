@@ -29,7 +29,6 @@ def test_run_handlers_no_longer_keep_raw_kwargs_coercion_shim() -> None:
     ("wrapper_name", "kwargs", "legacy_keys"),
     [
         ("run_plan_once", {"plan_id": "plan-1", "request": object(), "resp_err": object()}, ["request", "resp_err"]),
-        ("test_115", {"cookie": "cookie-1", "request": object()}, ["request"]),
         ("test_cd2", {"cfg": {"base_url": "https://cd2.example"}, "resp_err": object()}, ["resp_err"]),
     ],
 )
@@ -58,7 +57,6 @@ async def test_run_handler_wrappers_reject_legacy_raw_kwargs_with_migration_erro
     ("handler_name", "invoke", "expected"),
     [
         ("run_plan_once", lambda uc: uc.run_plan_once(plan_id="plan-1"), {"plan_id": "plan-1"}),
-        ("test_115", lambda uc: uc.test_115("cookie-1"), {"cookie": "cookie-1"}),
         ("test_cd2", lambda uc: uc.test_cd2({"base_url": "https://cd2.example"}), {"cfg": {"base_url": "https://cd2.example"}}),
     ],
 )
@@ -97,11 +95,6 @@ async def test_run_endpoints_delegate_typed_run_service_to_run_handler(
         seen["offset"] = offset
         return marker
 
-    async def _test_115(*, run_service: CrawlerRunService, cookie: str) -> dict[str, Any]:
-        seen["run_service"] = run_service
-        seen["cookie"] = cookie
-        return marker
-
     async def _test_cd2(
         *,
         run_service: CrawlerRunService,
@@ -114,7 +107,6 @@ async def test_run_endpoints_delegate_typed_run_service_to_run_handler(
     strict_handlers = {
         "run_plan_once": _run_plan_once,
         "list_runs": _list_runs,
-        "test_115": _test_115,
         "test_cd2": _test_cd2,
     }
 
@@ -196,7 +188,6 @@ async def test_run_query_endpoints_delegate_to_run_query_handlers(
     ("wrapper_name", "kwargs"),
     [
         ("run_plan_once", {"plan_id": "plan-1"}),
-        ("test_115", {"cookie": "cookie-1"}),
         ("test_cd2", {"cfg": {"base_url": "https://cd2.example"}}),
     ],
 )
@@ -212,10 +203,6 @@ async def test_run_handler_wrappers_delegate_to_matching_service_method(
     class StubRunService:
         async def run_plan_once(self, *, plan_id: str) -> dict[str, Any]:
             seen["call"] = ("run_plan_once", {"plan_id": plan_id})
-            return marker
-
-        async def test_115(self, *, cookie: str) -> dict[str, Any]:
-            seen["call"] = ("test_115", {"cookie": cookie})
             return marker
 
         async def test_cd2(self, *, cfg: dict[str, Any] | None = None) -> dict[str, Any]:

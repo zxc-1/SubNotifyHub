@@ -7,7 +7,7 @@
 import { ref, watch } from 'vue'
 import { useCrawlerApi } from '../api'
 import { useToast } from '@/composables/useToast'
-import { useDialogA11y } from '@/composables/useDialogA11y'
+import Modal from '@/components/Modal.vue'
 
 interface Props {
   open: boolean
@@ -17,13 +17,6 @@ const emit = defineEmits<{ (e: 'close'): void }>()
 
 const api = useCrawlerApi()
 const toast = useToast()
-
-const dialogRef = ref<HTMLElement | null>(null)
-useDialogA11y({
-  isOpen: () => props.open,
-  container: dialogRef,
-  onClose: () => emit('close'),
-})
 
 const target = ref<'115' | 'cd2'>('115')
 const savePath = ref('')
@@ -106,78 +99,62 @@ async function onSave(): Promise<void> {
 </script>
 
 <template>
-  <div v-if="open" class="modal-overlay open" id="settingsModal" @click.self="emit('close')">
-    <div
-      ref="dialogRef"
-      class="modal modal-md"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="crawlerSettingsTitle"
-      tabindex="-1"
-    >
-      <div class="modal-header">
-        <h3 id="crawlerSettingsTitle">设置</h3>
-        <button class="modal-close" type="button" @click="emit('close')" aria-label="关闭">
-          ×
-        </button>
-      </div>
-      <div class="modal-body">
-        <div class="form-divider">默认投递目标</div>
-        <div class="form-group">
-          <div class="radio-group">
-            <label class="radio-option">
-              <input type="radio" v-model="target" value="115" />
-              <span>115 网盘</span>
-            </label>
-            <label class="radio-option">
-              <input type="radio" v-model="target" value="cd2" />
-              <span>CloudDrive2</span>
-            </label>
-          </div>
-        </div>
-        <div class="form-group">
-          <label class="form-label" for="settingsSavePath">保存路径</label>
-          <input
-            id="settingsSavePath"
-            v-model="savePath"
-            class="form-input"
-            type="text"
-            placeholder="/path/to/save"
-            :readonly="target === 'cd2'"
-          />
-          <p v-if="target === 'cd2'" class="form-hint">
-            CloudDrive2 的连接配置与保存路径已迁移到「配置页 → CloudDrive2」统一管理，此处仅作只读展示。
-          </p>
-        </div>
-
-        <div class="form-group">
-          <label class="form-label">浏览器类型</label>
-          <div class="radio-group">
-            <label class="radio-option">
-              <input type="radio" v-model="browserType" value="chromium" />
-              <span>Chromium</span>
-            </label>
-            <label class="radio-option">
-              <input type="radio" v-model="browserType" value="firefox" />
-              <span>Firefox</span>
-            </label>
-          </div>
-        </div>
-        <div class="form-group">
-          <label class="radio-option">
-            <input v-model="notifyEnabled" type="checkbox" />
-            <span>开启投递结果通知</span>
-          </label>
-        </div>
-      </div>
-      <div class="modal-footer">
-        <button class="btn btn-secondary" type="button" @click="emit('close')">取消</button>
-        <button class="btn btn-primary" type="button" :disabled="saving" @click="onSave">
-          {{ saving ? '保存中…' : '保存' }}
-        </button>
+  <Modal :open="open" id="settingsModal" title="设置" feature="crawler" @close="emit('close')">
+    <div class="form-divider">默认投递目标</div>
+    <div class="form-group">
+      <div class="radio-group">
+        <label class="radio-option">
+          <input type="radio" v-model="target" value="115" />
+          <span>115 网盘</span>
+        </label>
+        <label class="radio-option">
+          <input type="radio" v-model="target" value="cd2" />
+          <span>CloudDrive2</span>
+        </label>
       </div>
     </div>
-  </div>
+    <div class="form-group">
+      <label class="form-label" for="settingsSavePath">保存路径</label>
+      <input
+        id="settingsSavePath"
+        v-model="savePath"
+        class="form-input"
+        type="text"
+        placeholder="/path/to/save"
+        :readonly="target === 'cd2'"
+      />
+      <p v-if="target === 'cd2'" class="form-hint">
+        CloudDrive2 的连接配置与保存路径已迁移到「配置页 → CloudDrive2」统一管理，此处仅作只读展示。
+      </p>
+    </div>
+
+    <div class="form-group">
+      <label class="form-label">浏览器类型</label>
+      <div class="radio-group">
+        <label class="radio-option">
+          <input type="radio" v-model="browserType" value="chromium" />
+          <span>Chromium</span>
+        </label>
+        <label class="radio-option">
+          <input type="radio" v-model="browserType" value="firefox" />
+          <span>Firefox</span>
+        </label>
+      </div>
+    </div>
+    <div class="form-group">
+      <label class="radio-option">
+        <input v-model="notifyEnabled" type="checkbox" />
+        <span>开启投递结果通知</span>
+      </label>
+    </div>
+
+    <template #footer>
+      <button class="btn btn-secondary" type="button" @click="emit('close')">取消</button>
+      <button class="btn btn-primary" type="button" :disabled="saving" @click="onSave">
+        {{ saving ? '保存中…' : '保存' }}
+      </button>
+    </template>
+  </Modal>
 </template>
 
 <style scoped>

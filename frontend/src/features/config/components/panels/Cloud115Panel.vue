@@ -5,8 +5,8 @@
 import { onBeforeUnmount, ref, watch } from 'vue'
 import { useToast } from '@/composables/useToast'
 import { useConfirm } from '@/composables/useConfirm'
-import { useDialogA11y } from '@/composables/useDialogA11y'
 import { useWebSocket } from '@/composables/useWebSocket'
+import Modal from '@/components/Modal.vue'
 import type { Cloud115QrPoll } from '../../api'
 import FieldInput from '../FieldInput.vue'
 import FieldSecret from '../FieldSecret.vue'
@@ -137,23 +137,9 @@ function closeQr(): void {
   qrOpen.value = false
 }
 
-const qrModalRef = ref<HTMLElement | null>(null)
-useDialogA11y({
-  isOpen: () => qrOpen.value,
-  container: qrModalRef,
-  onClose: closeQr,
-  lockScroll: false,
-})
-
-watch(qrOpen, (open) => {
-  if (typeof document === 'undefined') return
-  document.body.classList.toggle('modal-open', open)
-})
-
 onBeforeUnmount(() => {
   qrAborted = true
   cleanupQrRealtime()
-  if (typeof document !== 'undefined') document.body.classList.remove('modal-open')
 })
 
 function applyQrPayload(payload: Cloud115QrPoll): boolean {
@@ -382,48 +368,23 @@ void isPhantom // suppress unused
       </details>
     </div>
 
-    <Teleport to="body">
-      <div class="legacy-page legacy-page-config">
-        <div
-          class="modal-overlay"
-          id="cloud115QrModal"
-          :class="{ open: qrOpen }"
-          @click.self="closeQr"
-        >
-          <div
-            ref="qrModalRef"
-            class="modal modal-md"
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="cloud115QrModalTitle"
-            tabindex="-1"
-          >
-            <div class="modal-header">
-              <h3 id="cloud115QrModalTitle">115 扫码登录</h3>
-              <button class="modal-close" type="button" aria-label="关闭" @click="closeQr">
-                ×
-              </button>
-            </div>
-            <div class="modal-body">
-              <div class="form-hint" style="margin-bottom: 12px">{{ qrStatus }}</div>
-              <div style="display: flex; justify-content: center">
-                <img
-                  v-if="qrImage"
-                  :src="qrImage"
-                  alt="115 QR"
-                  style="max-width: 260px; width: 100%; border-radius: 12px; background: #fff"
-                />
-              </div>
-              <div class="form-hint" style="margin-top: 12px">
-                扫码成功后会自动把 Cookie 填入上方输入框（请记得点击应用变更保存）。
-              </div>
-            </div>
-            <div class="modal-footer">
-              <button class="btn btn-secondary" type="button" @click="closeQr">关闭</button>
-            </div>
-          </div>
-        </div>
+    <Modal :open="qrOpen" id="cloud115QrModal" feature="config" title="115 扫码登录" @close="closeQr">
+      <div class="form-hint" style="margin-bottom: 12px">{{ qrStatus }}</div>
+      <div style="display: flex; justify-content: center">
+        <img
+          v-if="qrImage"
+          :src="qrImage"
+          alt="115 QR"
+          style="max-width: 260px; width: 100%; border-radius: 12px; background: #fff"
+        />
       </div>
-    </Teleport>
+      <div class="form-hint" style="margin-top: 12px">
+        扫码成功后会自动把 Cookie 填入上方输入框（请记得点击应用变更保存）。
+      </div>
+
+      <template #footer>
+        <button class="btn btn-secondary" type="button" @click="closeQr">关闭</button>
+      </template>
+    </Modal>
   </article>
 </template>

@@ -9,6 +9,7 @@ import { useDedupStore } from '../store'
 import { formatBytes, formatNumber } from '../utils'
 import type { ScanTarget } from '../api'
 import { useToast } from '@/composables/useToast'
+import RuleTemplatesModal from './RuleTemplatesModal.vue'
 
 const store = useDedupStore()
 const pathFilterInput = ref(String(store.groups.filters.path_filter ?? ''))
@@ -94,6 +95,7 @@ const ctaLabel = computed(() => {
 
 const popoverOpen = ref(false)
 const ctaRef = ref<HTMLElement | null>(null)
+const rulesModalOpen = ref(false)
 
 function togglePopover(e: MouseEvent): void {
   e.stopPropagation()
@@ -146,6 +148,17 @@ onBeforeUnmount(() => document.removeEventListener('click', onDocClick))
       <FilterChip v-model="density" label="密度" :options="DENSITY_OPTIONS" />
     </div>
 
+    <!-- 规则模板：打开弹窗管理去重判定规则 -->
+    <button
+      type="button"
+      class="btn btn-secondary btn-sm dedup-rules-btn"
+      data-act="open-rules"
+      @click="rulesModalOpen = true"
+    >
+      <Icon name="layers" :size="14" />
+      <span>规则</span>
+    </button>
+
     <!-- 扫描 CTA：归属于重复清理工具栏 -->
     <div ref="ctaRef" class="hero-cta" :class="{ open: popoverOpen }">
       <button type="button" class="btn btn-primary scan-btn" @click="startScan(scan?.target ?? 'all')">
@@ -184,6 +197,8 @@ onBeforeUnmount(() => document.removeEventListener('click', onDocClick))
         </button>
       </div>
     </div>
+
+    <RuleTemplatesModal :open="rulesModalOpen" @close="rulesModalOpen = false" />
   </div>
 </template>
 

@@ -1,8 +1,6 @@
-/* features/config/config-local-topbar.css —— config 页 hero 内工具按钮 + 顶部浮岛覆盖
-   说明：页内 LocalTopbar 已移除，hub-hero 成为合并后的唯一顶部浮岛。此处保留：
-   1. `.config-local-btn` 图标+文字按钮（重载 / 导入 / 导出，已迁入 hub-hero-right）
-   2. `.hub-hero-tools` 工具组布局
-   （.hub-hero 自身定位[max-width/margin/居中/顶距]由 ConfigPage.vue scoped 统一管理） */
+/* features/config/config-local-topbar.css —— config 页全局动作工具按钮样式
+   说明：顶部大 hero 已删除，重载/导入/导出三个全局动作下沉到 ServiceRail 顶部工具条
+   （.rail-toolbar，样式见 ServiceRail.vue scoped）。此处仅保留按钮本体 `.config-local-btn`。 */
 
 .legacy-page-config .config-local-btn {
   display: inline-flex;
@@ -47,6 +45,13 @@
 
 :root[data-theme='light'] .legacy-page-config .config-local-btn:hover {
   background: rgba(15, 23, 42, 0.08);
+}
+
+/* hero 右侧工具组（重载 / 导入 / 导出） */
+.legacy-page-config .hub-hero-tools {
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
 
 /* hero 右侧工具组（重载 / 导入 / 导出） */

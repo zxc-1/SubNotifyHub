@@ -55,6 +55,35 @@ async def test_fetch_default_115_cookie_falls_back_to_first_active_when_no_defau
 
 
 @pytest.mark.asyncio
+async def test_fetch_default_115_cookie_fetches_detail_when_list_omits_cookie(monkeypatch: pytest.MonkeyPatch) -> None:
+    accounts = [
+        {"external_id": "a2", "cloud_type": "drive115", "is_default": True, "is_active": True, "name": "115主号"},
+    ]
+    calls: list[str] = []
+
+    async def fake_request(method: str, url: str, **kwargs: Any) -> tuple[int, Any, Any, str]:
+        calls.append(url)
+        if url.endswith("/api/v1/cloud-accounts"):
+            return 200, _envelope(accounts), None, ""
+        if url.endswith("/api/v1/cloud-accounts/a2"):
+            return 200, {"data": {"cookie": "UID=detail;CID=detail;SEID=detail"}}, None, ""
+        return 404, {}, "HTTP 404", ""
+
+    monkeypatch.setattr(mh_api, "mh_request_json", fake_request)
+    monkeypatch.setattr(mh_api, "get_mediahelp_base", lambda: "http://mh.local")
+
+    result = await mh_api.mh_fetch_default_115_cookie()
+
+    assert result["ok"] is True
+    assert result["cookie"] == "UID=detail;CID=detail;SEID=detail"
+    assert result["external_id"] == "a2"
+    assert calls == [
+        "http://mh.local/api/v1/cloud-accounts",
+        "http://mh.local/api/v1/cloud-accounts/a2",
+    ]
+
+
+@pytest.mark.asyncio
 async def test_fetch_default_115_cookie_no_drive115_account(monkeypatch: pytest.MonkeyPatch) -> None:
     accounts = [
         {"external_id": "q1", "cloud_type": "quark", "cookie": "__pus=zzz", "is_default": True, "is_active": True, "name": "夸克1"},

@@ -19,7 +19,7 @@ from crawler.pipeline.run_job import next_backoff_sec, run_job
 from crawler.plans.store import get_plan
 from crawler.queue.jobs import mark_done, mark_failed, mark_heartbeat, pick_one_job, pick_one_job_for_run
 from crawler.runs.store import create_run, try_finalize_run
-from crawler.scheduler.planner import plan_tick, planner_tick
+from crawler.scheduler.planner import plan_tick
 from web_access.asset_service import get_or_create_asset_service
 from web_access.service import get_or_create_page_service
 
@@ -262,7 +262,7 @@ async def run_once(
     """Run one crawler round immediately (admin UI button).
 
     Behavior:
-    1) Plan discover jobs once (idempotent).
+    1) Do not create new discover jobs.
     2) Execute pending jobs until queues are empty or budget reached.
 
     This does NOT require the background CrawlerService to be running.
@@ -308,17 +308,11 @@ async def run_once(
         pool = await ensure_pool(app_state)
         ctx = _build_ctx(cfg)
 
-        # 1) Plan jobs once
-        biz.step("规划本轮任务")
-        if getattr(cfg, "sources", None):
-            planned = int(await planner_tick(pool, cfg) or 0)
-            biz.ok("已规划发现任务", planned=planned, sources=list(cfg.sources))
-        else:
-            planned = 0
-            biz.warn(
-                "未配置任务来源：本次不会自动新增发现任务。建议：请检查相关配置与网络连通性，并查看日志字段中的原因后重试。",
-                tip="请在【管理页-NSFW-总览】里设置 crawler.sources 或通过环境变量 CRAWLER_SOURCES 配置。",
-            )
+        # 1) No implicit discovery planning here. The current NSFW UI runs
+        # concrete plans via run_plan_once(plan_id); this entry only drains
+        # already queued work.
+        biz.step("跳过全局采集规划")
+        biz.info("立即执行只消费已有队列；需要新增采集任务请运行具体采集计划。")
 
         # 2) Execute jobs
         biz.step("开始执行队列任务")

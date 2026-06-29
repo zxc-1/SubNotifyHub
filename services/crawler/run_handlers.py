@@ -27,15 +27,6 @@ def _require_run_service(
     return run_service
 
 
-def _resolve_test_115_cookie(cookie: str) -> str:
-    from os import getenv
-
-    explicit_cookie = str(cookie or "").strip()
-    if explicit_cookie:
-        return explicit_cookie
-    return str(getenv("CLOUD115_COOKIE") or "").strip()
-
-
 def _build_test_cd2_config(*, cfg: dict[str, Any] | None, current_cfg: Any, cd2_config_cls: Any) -> Any:
     deliver = (cfg or {}) or {}
     mode = (deliver.get("mode") or current_cfg.deliver_cd2_mode or "cloudapi").strip() or "cloudapi"
@@ -123,20 +114,6 @@ class CrawlerRunService:
                 )
                 raise HTTPException(status_code=500, detail={"error": "plan_run_once_failed", "message": str(exc)}) from exc
 
-    async def test_115(self, *, cookie: str) -> dict[str, Any]:
-        from services.cloud115.usecases import Cloud115Usecase
-
-        request = self.context.request
-        if request is None:
-            raise TypeError("request is required")
-
-        resolved_cookie = _resolve_test_115_cookie(cookie)
-        if not resolved_cookie:
-            return self.context.resp_err("MISSING_COOKIE", "未配置 115 cookie：请设置环境变量 CLOUD115_COOKIE")
-
-        uc = Cloud115Usecase(request)
-        return await uc.test_cookie(cookie=resolved_cookie)
-
     async def test_cd2(self, *, cfg: dict[str, Any] | None = None) -> dict[str, Any]:
         cli: Any | None = None
         try:
@@ -171,19 +148,6 @@ async def run_plan_once(
         run_service=run_service,
         legacy_kwargs=legacy_kwargs,
     ).run_plan_once(plan_id=plan_id)
-
-
-async def test_115(
-    *,
-    run_service: CrawlerRunService | None = None,
-    cookie: str,
-    **legacy_kwargs: Any,
-) -> dict[str, Any]:
-    return await _require_run_service(
-        handler_name="test_115",
-        run_service=run_service,
-        legacy_kwargs=legacy_kwargs,
-    ).test_115(cookie=cookie)
 
 
 async def test_cd2(

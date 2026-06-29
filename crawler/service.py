@@ -24,7 +24,6 @@ from crawler.service_loops import (
     run_deliver_cd2_loop,
     run_worker_loop,
 )
-from crawler.subscriptions.loop import subscription_loop
 from web_access.asset_service import get_or_create_asset_service
 from web_access.service import get_or_create_page_service
 
@@ -150,21 +149,12 @@ class CrawlerService:
             suppress(site="crawler/service:expose_asset_service", exc=e, logger=biz, fallback=None)
 
     async def _start_background_loops(self, pool: Any, cfg: Any, ctx: dict[str, Any]) -> None:
-        """Start all background loops (planner, subscriptions, reaper, workers, pollers)."""
+        """Start all background loops (planner, reaper, workers, pollers)."""
         # Planner
         self._tasks.append(
             await self.registry.create_task(
                 planner_loop(pool, cfg, ctx, stop_event=self._stop_event),
                 name="crawler_planner",
-            )
-        )
-
-        # Subscription scanner
-        subs_cron = env_str("CRAWLER_SUBS_CRON", "*/2 * * * *").strip()
-        self._tasks.append(
-            await self.registry.create_task(
-                subscription_loop(pool, cron_expr=subs_cron, stop_event=self._stop_event),
-                name="crawler_subscriptions",
             )
         )
 

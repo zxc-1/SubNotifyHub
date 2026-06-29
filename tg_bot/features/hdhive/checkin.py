@@ -16,6 +16,7 @@ Notes:
 
 from __future__ import annotations
 
+import base64
 import json
 from dataclasses import dataclass
 from datetime import datetime
@@ -393,6 +394,24 @@ def _normalize_checkin_payload(payload: dict[str, Any]) -> dict[str, Any]:
         pts = _extract_points_from_message(msg)
         return {"ok": True, "kind": "success", "message": msg or "checkin_ok", "points": pts, "raw": payload}
 
+    if payload.get("success") is False:
+        msg = str(payload.get("message") or "")
+        desc = str(payload.get("description") or "")
+        code = str(payload.get("code") or "")
+        already = ("已" in desc and "签到" in desc) or ("明天" in desc)
+        if already:
+            pts = _extract_points_from_message(desc) or _extract_points_from_message(msg)
+            return {
+                "ok": True,
+                "kind": "already",
+                "message": msg or "already_checked_in",
+                "description": desc,
+                "code": code,
+                "points": pts,
+                "raw": payload,
+            }
+        return {"ok": False, "kind": "failed", "message": msg or "checkin_failed", "description": desc, "code": code, "raw": payload}
+
     # fallback
     return {"ok": True, "kind": "success", "message": "checkin_done", "raw": payload}
 
@@ -411,7 +430,7 @@ def _login_get_cookies(*, username: str, password: str) -> dict[str, str] | None
     # pipeline by temporarily overriding credentials via direct call.
     from .auth import _do_login  # local import to avoid circular import
 
-    token, cookies = _do_login(username, password, redirect_path="/user/dashboard")
+    token, cookies = _do_login(username, password, redirect_path="/")
     if not token:
         biz.fail(
             "❌ HDHive 登录失败：未获取到 token，无法继续签到。建议："
@@ -422,6 +441,206 @@ def _login_get_cookies(*, username: str, password: str) -> dict[str, str] | None
         return None
 
     return cookies
+
+
+def _user_id_from_cookies(cookies: dict[str, str]) -> str:
+    value = str(cookies.get("hdh_uid") or "").strip()
+    if value.isdigit() and int(value) > 0:
+        return value
+
+    token = str(cookies.get("token") or "").strip()
+    parts = token.split(".")
+    if len(parts) < 2:
+        return "0"
+    try:
+        payload_b64 = parts[1].replace("-", "+").replace("_", "/")
+        payload_b64 += "=" * ((4 - len(payload_b64) % 4) % 4)
+        payload = json.loads(base64.b64decode(payload_b64))
+    except Exception:
+        return "0"
+
+    for candidate in (payload.get("user_id"), payload.get("sub")) if isinstance(payload, dict) else ():
+        if isinstance(candidate, int) and candidate > 0:
+            return str(candidate)
+        if isinstance(candidate, str) and candidate.isdigit():
+            return candidate
+    return "0"
+
+
+def _checkin_via_signed_api(*, cookies: dict[str, str]) -> dict[str, Any] | None:
+    """Run current HDHive check-in API.
+
+    HDHive moved daily check-in from Next Server Actions to signed customer API.
+    Return None only when this path is unavailable so caller can fall back to the
+    legacy action flow.
+    """
+
+    from .signed_api import handshake_secure_session, signed_request_headers
+
+    user_agent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"
+    accept_language = "zh-CN,zh-Hans;q=0.9"
+    path = "/api/customer/user/checkin"
+    body = b"{}"
+    headers = {
+        "User-Agent": user_agent,
+        "Accept": "application/json, text/plain, */*",
+        "Accept-Language": accept_language,
+        "Content-Type": "application/json",
+        "Origin": HDHIVE_BASE_URL,
+        "Referer": f"{HDHIVE_BASE_URL}/",
+    }
+    csrf = str(cookies.get("csrf_access_token") or "").strip()
+    if csrf:
+        headers["X-CSRF-TOKEN"] = csrf
+
+    try:
+        with httpx.Client(headers=headers, cookies=cookies, timeout=20.0, follow_redirects=False) as client:
+            session = handshake_secure_session(client=client, user_agent=user_agent, accept_language=accept_language)
+            signed_headers = signed_request_headers(
+                session=session,
+                method="POST",
+                path=path,
+                body=body,
+                user_id=_user_id_from_cookies(cookies),
+            )
+            response = client.post(f"{HDHIVE_BASE_URL}{path}", content=body, headers=signed_headers)
+            payload = response.json()
+    except Exception as exc:
+        biz.warn(
+            "⚠️ HDHive 签到：签名 API 调用失败，将回退旧 Server Action 流程。建议：如持续失败请查看网络/站点协议变更。",
+            exc_info=(type(exc), exc, exc.__traceback__),
+        )
+        return None
+
+    if isinstance(payload, dict):
+        norm = _normalize_checkin_payload(payload)
+        norm.setdefault("http_status", response.status_code)
+        return norm
+    return {"ok": False, "kind": "failed", "message": "invalid_checkin_response", "http_status": response.status_code, "raw": payload}
+
+
+def _post_checkin_action(*, cookies: httpx.Cookies, headers: dict[str, str], args: list[Any]) -> tuple[httpx.Response, dict[str, Any]]:
+    with httpx.Client(headers=headers, cookies=cookies, timeout=20.0, follow_redirects=False) as c:
+        resp = c.post(f"{HDHIVE_BASE_URL}/user/dashboard", content=json.dumps(args))
+    return resp, _parse_flight_payload(resp.text)
+
+
+def _signed_checkin_terminal_result(signed_result: dict[str, Any]) -> dict[str, Any] | None:
+    if signed_result.get("ok") is True and signed_result.get("kind") == "success":
+        biz.ok("✅ HDHive 签到成功。", 提示=str(signed_result.get("message") or "") or None, 积分=signed_result.get("points") or None)
+        return signed_result
+    if signed_result.get("ok") is True and signed_result.get("kind") == "already":
+        biz.ok("✅ HDHive 今日已签到：无需重复操作。", 提示=str(signed_result.get("description") or signed_result.get("message") or "") or None)
+        return signed_result
+    biz.warn(
+        "⚠️ HDHive 签到：签名 API 返回失败，将回退旧 Server Action 流程。",
+        状态码=signed_result.get("http_status"),
+        错误=str(signed_result.get("message") or "") or None,
+        提示=str(signed_result.get("description") or "") or None,
+    )
+    return None
+
+
+def _action_mismatch_disabled_result(resp: httpx.Response) -> dict[str, Any]:
+    biz.fail(
+        "❌ HDHive 签到失败：首选动作ID疑似失效，但已关闭自动识别"
+        "（HDHIVE_CHECKIN_DISCOVERY_ENABLED=false）。建议："
+        "开启自动识别或配置 HDHIVE_CHECKIN_ACTION_ID_OVERRIDE。",
+        建议="开启自动识别或配置 HDHIVE_CHECKIN_ACTION_ID_OVERRIDE",
+        状态码=resp.status_code,
+        content_type=(resp.headers.get("content-type") or ""),
+    )
+    return {"ok": False, "kind": "failed", "message": "action_id_mismatch", "description": "响应不像正常 Flight"}
+
+
+def _retry_checkin_action_after_mismatch(
+    *,
+    cookies: httpx.Cookies,
+    headers: dict[str, str],
+    args: list[Any],
+    resp: httpx.Response,
+    payload: dict[str, Any],
+    action_id: str,
+) -> tuple[httpx.Response, dict[str, Any]] | dict[str, Any]:
+    if not _looks_like_action_mismatch(resp, payload):
+        return resp, payload
+    if not settings_bool(getattr(get_settings(), "HDHIVE_CHECKIN_DISCOVERY_ENABLED", True), default=True):
+        return _action_mismatch_disabled_result(resp)
+
+    biz.warn(
+        "⚠️ 首选动作ID疑似失效：响应不像正常 Flight，将自动识别最新动作ID并重试。建议：检查登录状态/Cloudflare；如频繁出现可手动覆盖动作ID。",
+        动作ID=action_id[:10] + "…",
+        状态码=resp.status_code,
+        content_type=(resp.headers.get("content-type") or ""),
+    )
+    action_id2 = _resolve_checkin_action_id(cookies=cookies, force_refresh=False)
+    if not action_id2:
+        biz.fail(
+            "❌ HDHive 签到失败：首选动作ID疑似失效，且未能识别到新的动作ID。建议：稍后重试，或手动配置 HDHIVE_CHECKIN_ACTION_ID_OVERRIDE。",
+            建议="可稍后重试，或手动配置 HDHIVE_CHECKIN_ACTION_ID_OVERRIDE",
+            状态码=resp.status_code,
+            content_type=(resp.headers.get("content-type") or ""),
+        )
+        return {"ok": False, "kind": "failed", "message": "action_id_discovery_failed"}
+
+    headers["Next-Action"] = action_id2
+    biz.step("使用缓存/识别到的动作ID重试签到。")
+    resp2, payload2 = _post_checkin_action(cookies=cookies, headers=headers, args=args)
+    if not _looks_like_action_mismatch(resp2, payload2):
+        return resp2, payload2
+
+    biz.warn(
+        "⚠️ HDHive 签到：使用缓存动作ID重试后仍疑似不匹配，将强制刷新动作ID并再尝试一次。建议：如果频繁出现，可能是站点协议变更/风控页/Cloudflare。",
+        上次动作ID=action_id2[:10] + "…",
+        状态码=resp2.status_code,
+        content_type=(resp2.headers.get("content-type") or ""),
+    )
+    action_id3 = _resolve_checkin_action_id(cookies=cookies, force_refresh=True)
+    if not action_id3:
+        biz.fail(
+            "❌ HDHive 签到失败：强制刷新动作ID仍未识别成功。建议：稍后重试，或手动配置 HDHIVE_CHECKIN_ACTION_ID_OVERRIDE；必要时抓包确认 Flight 响应格式。",
+            建议="可稍后重试，或手动配置 HDHIVE_CHECKIN_ACTION_ID_OVERRIDE；必要时抓包确认响应",
+        )
+        return {"ok": False, "kind": "failed", "message": "action_id_force_refresh_failed"}
+    if action_id3 == action_id2:
+        biz.fail(
+            "❌ HDHive 签到失败：强制刷新后动作ID未发生变化，但响应仍疑似不匹配。建议：检查是否被 Cloudflare/登录页拦截，或站点协议已变更。",
+            动作ID=action_id3[:10] + "…",
+            状态码=resp2.status_code,
+            content_type=(resp2.headers.get("content-type") or ""),
+        )
+        return {"ok": False, "kind": "failed", "message": "action_id_retry_failed"}
+
+    headers["Next-Action"] = action_id3
+    biz.step("使用强制刷新后的动作ID再重试一次签到。")
+    resp3, payload3 = _post_checkin_action(cookies=cookies, headers=headers, args=args)
+    if not _looks_like_action_mismatch(resp3, payload3):
+        return resp3, payload3
+
+    biz.fail(
+        "❌ HDHive 签到失败：已强制刷新动作ID并重试，但响应仍不像正常 Flight。建议：检查站点是否返回 Cloudflare/登录页；必要时抓包确认响应格式并更新解析逻辑。",
+        建议="可能被挑战页拦截或站点协议变更；请查看响应头/日志并考虑手动抓包更新动作ID",
+        状态码=resp3.status_code,
+        content_type=(resp3.headers.get("content-type") or ""),
+    )
+    return {"ok": False, "kind": "failed", "message": "action_id_retry_failed"}
+
+
+def _finish_checkin_result(payload: dict[str, Any]) -> dict[str, Any]:
+    norm = _normalize_checkin_payload(payload if isinstance(payload, dict) else {})
+    if norm.get("ok") is True and norm.get("kind") == "success":
+        biz.ok("✅ HDHive 签到成功。", 提示=str(norm.get("message") or "") or None, 积分=norm.get("points") or None)
+        return norm
+    if norm.get("ok") is True and norm.get("kind") == "already":
+        biz.ok("✅ HDHive 今日已签到：无需重复操作。", 提示=str(norm.get("description") or norm.get("message") or "") or None)
+        return norm
+    biz.fail(
+        "❌ HDHive 签到失败：服务端返回业务错误。建议：查看 code/message/description 字段判断是否“已签到/频率限制/权限问题”。",
+        错误=str(norm.get("message") or "") or None,
+        提示=str(norm.get("description") or "") or None,
+        code=str(norm.get("code") or "") or None,
+    )
+    return norm
 
 
 def checkin_account(*, username: str, password: str) -> dict[str, Any]:
@@ -438,11 +657,14 @@ def checkin_account(*, username: str, password: str) -> dict[str, Any]:
         return {"ok": False, "kind": "failed", "message": "login_failed"}
 
     args = _parse_checkin_args()
+    signed_result = _checkin_via_signed_api(cookies=cookies)
+    if signed_result is not None:
+        terminal = _signed_checkin_terminal_result(signed_result)
+        if terminal is not None:
+            return terminal
 
-    # First attempt: always try pinned/override actionId, no discovery.
     action_id = _primary_checkin_action_id()
     biz.step("使用首选动作ID尝试签到（override/缓存/内置）。")
-
     headers = {
         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
         "Accept": "text/x-component",
@@ -452,114 +674,12 @@ def checkin_account(*, username: str, password: str) -> dict[str, Any]:
         "Next-Router-State-Tree": build_router_state_tree_for_dashboard(),
         "Origin": HDHIVE_BASE_URL,
     }
-
-    with httpx.Client(headers=headers, cookies=cookies, timeout=20.0, follow_redirects=False) as c:
-        resp = c.post(f"{HDHIVE_BASE_URL}/user/dashboard", content=json.dumps(args))
-
-    payload = _parse_flight_payload(resp.text)
-
-    # If it looks like actionId mismatch, only then run discovery and retry.
-    if _looks_like_action_mismatch(resp, payload):
-        if not settings_bool(getattr(get_settings(), "HDHIVE_CHECKIN_DISCOVERY_ENABLED", True), default=True):
-            biz.fail(
-                "❌ HDHive 签到失败：首选动作ID疑似失效，但已关闭自动识别"
-                "（HDHIVE_CHECKIN_DISCOVERY_ENABLED=false）。建议："
-                "开启自动识别或配置 HDHIVE_CHECKIN_ACTION_ID_OVERRIDE。",
-                建议="开启自动识别或配置 HDHIVE_CHECKIN_ACTION_ID_OVERRIDE",
-                状态码=resp.status_code,
-                content_type=(resp.headers.get("content-type") or ""),
-            )
-            return {"ok": False, "kind": "failed", "message": "action_id_mismatch", "description": "响应不像正常 Flight"}
-
-        biz.warn(
-            "⚠️ 首选动作ID疑似失效：响应不像正常 Flight，将自动识别最新动作ID并重试。建议：检查登录状态/Cloudflare；如频繁出现可手动覆盖动作ID。",
-            动作ID=action_id[:10] + "…",
-            状态码=resp.status_code,
-            content_type=(resp.headers.get("content-type") or ""),
-        )
-
-        # 先尝试使用缓存/识别到的动作ID重试（不主动清缓存，避免把“好用的缓存”删掉）
-        action_id2 = _resolve_checkin_action_id(cookies=cookies, force_refresh=False)
-        if not action_id2:
-            biz.fail(
-                "❌ HDHive 签到失败：首选动作ID疑似失效，且未能识别到新的动作ID。建议：稍后重试，或手动配置 HDHIVE_CHECKIN_ACTION_ID_OVERRIDE。",
-                建议="可稍后重试，或手动配置 HDHIVE_CHECKIN_ACTION_ID_OVERRIDE",
-                状态码=resp.status_code,
-                content_type=(resp.headers.get("content-type") or ""),
-            )
-            return {"ok": False, "kind": "failed", "message": "action_id_discovery_failed"}
-
-        headers["Next-Action"] = action_id2
-        biz.step("使用缓存/识别到的动作ID重试签到。")
-        with httpx.Client(headers=headers, cookies=cookies, timeout=20.0, follow_redirects=False) as c:
-            resp2 = c.post(f"{HDHIVE_BASE_URL}/user/dashboard", content=json.dumps(args))
-        payload2 = _parse_flight_payload(resp2.text)
-        resp, payload = resp2, payload2
-
-        if _looks_like_action_mismatch(resp2, payload2):
-            # 再失败一次：强制刷新（忽略缓存）重新识别并再试一次
-            biz.warn(
-                "⚠️ HDHive 签到：使用缓存动作ID重试后仍疑似不匹配，将强制刷新动作ID并再尝试一次。建议：如果频繁出现，可能是站点协议变更/风控页/Cloudflare。",
-                上次动作ID=action_id2[:10] + "…",
-                状态码=resp2.status_code,
-                content_type=(resp2.headers.get("content-type") or ""),
-            )
-
-            action_id3 = _resolve_checkin_action_id(cookies=cookies, force_refresh=True)
-            if not action_id3:
-                biz.fail(
-                    "❌ HDHive 签到失败：强制刷新动作ID仍未识别成功。"
-                    "建议：稍后重试，或手动配置 "
-                    "HDHIVE_CHECKIN_ACTION_ID_OVERRIDE；必要时抓包确认 Flight 响应格式。",
-                    建议="可稍后重试，或手动配置 HDHIVE_CHECKIN_ACTION_ID_OVERRIDE；必要时抓包确认响应",
-                )
-                return {"ok": False, "kind": "failed", "message": "action_id_force_refresh_failed"}
-
-            if action_id3 == action_id2:
-                biz.fail(
-                    "❌ HDHive 签到失败：强制刷新后动作ID未发生变化，但响应仍疑似不匹配。建议：检查是否被 Cloudflare/登录页拦截，或站点协议已变更。",
-                    动作ID=action_id3[:10] + "…",
-                    状态码=resp2.status_code,
-                    content_type=(resp2.headers.get("content-type") or ""),
-                )
-                return {"ok": False, "kind": "failed", "message": "action_id_retry_failed"}
-
-            headers["Next-Action"] = action_id3
-            biz.step("使用强制刷新后的动作ID再重试一次签到。")
-            with httpx.Client(headers=headers, cookies=cookies, timeout=20.0, follow_redirects=False) as c:
-                resp3 = c.post(f"{HDHIVE_BASE_URL}/user/dashboard", content=json.dumps(args))
-            payload3 = _parse_flight_payload(resp3.text)
-            resp, payload = resp3, payload3
-
-            if _looks_like_action_mismatch(resp3, payload3):
-                biz.fail(
-                    "❌ HDHive 签到失败：已强制刷新动作ID并重试，但响应仍不像正常 Flight。"
-                    "建议：检查站点是否返回 Cloudflare/登录页；"
-                    "必要时抓包确认响应格式并更新解析逻辑。",
-                    建议="可能被挑战页拦截或站点协议变更；请查看响应头/日志并考虑手动抓包更新动作ID",
-                    状态码=resp3.status_code,
-                    content_type=(resp3.headers.get("content-type") or ""),
-                )
-                return {"ok": False, "kind": "failed", "message": "action_id_retry_failed"}
-
-    # Normalize payload into final result
-    norm = _normalize_checkin_payload(payload if isinstance(payload, dict) else {})
-
-    if norm.get("ok") is True and norm.get("kind") == "success":
-        biz.ok("✅ HDHive 签到成功。", 提示=str(norm.get("message") or "") or None, 积分=norm.get("points") or None)
-        return norm
-    if norm.get("ok") is True and norm.get("kind") == "already":
-        biz.ok("✅ HDHive 今日已签到：无需重复操作。", 提示=str(norm.get("description") or norm.get("message") or "") or None)
-        return norm
-
-    # failure
-    biz.fail(
-        "❌ HDHive 签到失败：服务端返回业务错误。建议：查看 code/message/description 字段判断是否“已签到/频率限制/权限问题”。",
-        错误=str(norm.get("message") or "") or None,
-        提示=str(norm.get("description") or "") or None,
-        code=str(norm.get("code") or "") or None,
-    )
-    return norm
+    resp, payload = _post_checkin_action(cookies=cookies, headers=headers, args=args)
+    retry = _retry_checkin_action_after_mismatch(cookies=cookies, headers=headers, args=args, resp=resp, payload=payload, action_id=action_id)
+    if isinstance(retry, dict):
+        return retry
+    _resp, payload = retry
+    return _finish_checkin_result(payload)
 
 
 _LAST_CHECKIN_TTL_SEC = 60 * 60 * 24 * 45  # 45 days

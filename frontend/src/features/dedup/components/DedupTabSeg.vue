@@ -9,14 +9,12 @@ const route = useRoute()
 const TABS = [
   { key: 'duplicates', to: '/admin/dedup', label: '重复清理', controls: 'page-duplicates' },
   { key: 'monitor', to: '/admin/dedup/monitor', label: '入库监控', controls: 'page-monitor' },
-  { key: 'settings', to: '/admin/dedup/settings', label: '设置', controls: 'page-settings' },
 ] as const
 
 type TabKey = (typeof TABS)[number]['key']
 
 const active = computed<TabKey>(() => {
   if (route.path.startsWith('/admin/dedup/monitor')) return 'monitor'
-  if (route.path.startsWith('/admin/dedup/settings')) return 'settings'
   return 'duplicates'
 })
 </script>
@@ -36,7 +34,7 @@ const active = computed<TabKey>(() => {
       >
         <Icon v-if="t.key === 'duplicates'" name="layers" :size="14" />
         <svg
-          v-else-if="t.key === 'monitor'"
+          v-else
           width="14"
           height="14"
           viewBox="0 0 24 24"
@@ -49,7 +47,6 @@ const active = computed<TabKey>(() => {
         >
           <polyline points="22 12 18 12 15 21 9 3 6 12 2 12" />
         </svg>
-        <Icon v-else name="settings" :size="14" />
         {{ t.label }}
       </button>
     </router-link>

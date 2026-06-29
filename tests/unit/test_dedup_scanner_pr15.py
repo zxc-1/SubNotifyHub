@@ -45,6 +45,18 @@ def test_pr15_exact_name_modules_exist() -> None:
     assert callable(getattr(scanner_finalize, "run_scan", None))
 
 
+def test_extract_media_title_decodes_mediahelp_share_video_file_name() -> None:
+    scanner_grouping = importlib.import_module("services.dedup.services.scanner_grouping")
+    files = [
+        SimpleNamespace(
+            name="shareVideoPlayUrl?shareCode=swz6gml3fwo&fileId=2783753637317312296&fileName=%E7%BD%97%E5%B0%8F%E9%BB%91%E6%88%98%E8%AE%B0%20%282019%29%20-%201080p",
+            path="https://mh.dalax.de/shareVideoPlayUrl?shareCode=swz6gml3fwo&fileName=%E7%BD%97%E5%B0%8F%E9%BB%91%E6%88%98%E8%AE%B0%20%282019%29%20-%201080p",
+        )
+    ]
+
+    assert scanner_grouping.extract_media_title(None, files) == "罗小黑战记 (2019) - 1080p"
+
+
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("module_name", "func_name", "method_name", "args", "kwargs"),
@@ -91,6 +103,36 @@ async def test_media_scanner_async_wrappers_delegate(
     assert seen["args"][0] is scanner
     assert seen["args"][1:] == args
     assert seen["kwargs"] == kwargs
+
+
+@pytest.mark.asyncio
+async def test_get_duplicate_groups_with_task_id_falls_back_to_latest_scan_history(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    finalize_module = importlib.import_module("services.dedup.services.scanner_finalize")
+    dedup_module = importlib.import_module("services.dedup")
+    history_groups = [SimpleNamespace(group_id="g-history")]
+
+    class _TaskStore:
+        async def get_latest_completed_task(self) -> None:
+            return None
+
+    class _HistoryStore:
+        async def list_history(self, page: int, page_size: int, status: str | None):
+            assert (page, page_size, status) == (1, 1, "completed")
+            return [SimpleNamespace(task_id="history-task")], 1
+
+        async def load(self, task_id: str):
+            assert task_id == "history-task"
+            return SimpleNamespace(task_id=task_id, groups=history_groups)
+
+    scanner = SimpleNamespace(_task_store=_TaskStore())
+    monkeypatch.setattr(dedup_module, "get_scan_store", lambda: _HistoryStore())
+
+    groups, task_id = await finalize_module.get_duplicate_groups_with_task_id(scanner)
+
+    assert groups == history_groups
+    assert task_id == "history-task"
 
 
 @pytest.mark.parametrize(
@@ -467,7 +509,7 @@ async def test_scanner_control_cancel_task_returns_false_when_task_store_cancel_
 
 
 @pytest.mark.asyncio
-async def test_scanner_finalize_run_scan_uses_live_collect_and_grouping_modules(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_scanner_finalize_run_scan_uses_live_collect_and_grouping_modules(monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: C901
     finalize_module = importlib.import_module("services.dedup.services.scanner_finalize")
     collect_module = importlib.import_module("services.dedup.services.scanner_collect")
     grouping_module = importlib.import_module("services.dedup.services.scanner_grouping")
@@ -567,7 +609,7 @@ async def test_scanner_finalize_run_scan_uses_live_collect_and_grouping_modules(
 
 
 @pytest.mark.asyncio
-async def test_configured_cloud115_upstream_failure_fails_task_without_advancing_baseline(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_configured_cloud115_upstream_failure_fails_task_without_advancing_baseline(monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: C901
     finalize_module = importlib.import_module("services.dedup.services.scanner_finalize")
     grouping_module = importlib.import_module("services.dedup.services.scanner_grouping")
     source_helpers = importlib.import_module("services.dedup.services.scanner_sources")
@@ -662,7 +704,7 @@ async def test_configured_cloud115_upstream_failure_fails_task_without_advancing
 
 
 @pytest.mark.asyncio
-async def test_configured_emby_upstream_http_failure_fails_task_without_advancing_baseline(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_configured_emby_upstream_http_failure_fails_task_without_advancing_baseline(monkeypatch: pytest.MonkeyPatch) -> None:  # noqa: C901
     finalize_module = importlib.import_module("services.dedup.services.scanner_finalize")
     grouping_module = importlib.import_module("services.dedup.services.scanner_grouping")
     source_helpers = importlib.import_module("services.dedup.services.scanner_sources")

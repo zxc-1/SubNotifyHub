@@ -6,6 +6,22 @@ from typing import Any
 import pytest
 
 
+def test_hdhive_default_token_cookie_name_matches_current_site(monkeypatch: pytest.MonkeyPatch) -> None:
+    from tg_bot.features.hdhive import auth
+
+    monkeypatch.setattr(auth, "get_settings", lambda: SimpleNamespace())
+
+    assert auth.build_token_cookies("jwt") == {"token": "jwt"}
+
+
+def test_settings_exposes_hdhive_token_cookie_name() -> None:
+    from settings.core import BaseSettingsCore
+
+    settings = BaseSettingsCore()
+
+    assert settings.HDHIVE_TOKEN_COOKIE_NAME == "token"
+
+
 def _use_custom_cookie_name(monkeypatch: pytest.MonkeyPatch) -> None:
     from tg_bot.features.hdhive import auth
 

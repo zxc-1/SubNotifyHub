@@ -158,10 +158,11 @@ export function useDashboardApi() {
       opts: { refresh?: boolean } = {},
     ): Promise<DashboardSection<DashboardServices>> {
       const params = opts.refresh ? { refresh: 1 } : undefined
-      const raw = await api.getEnvelope<DashboardServices>(`${DASHBOARD_PREFIX}/services`, params, {
-        cacheMs: CACHE_TTL_MS,
-        noCache: !!opts.refresh,
-      })
+      const raw = await api.getEnvelope<DashboardServices>(
+        `${DASHBOARD_PREFIX}/services`,
+        params,
+        opts.refresh ? { noCache: true } : undefined,
+      )
       return takeEnvelope<DashboardServices>(raw)
     },
 

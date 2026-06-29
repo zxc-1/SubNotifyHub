@@ -34,6 +34,12 @@
   --z-rail: 50;
   --z-popover: 200;
   --z-dock: 900;
+
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+.legacy-page-config::-webkit-scrollbar {
+  display: none;
 }
 :root[data-theme='light'] .legacy-page-config {
   --faint: #5a6675;
@@ -103,7 +109,6 @@ body.modal-open {
   .legacy-page-config .modal,
   .legacy-page-config .modal-overlay,
   .legacy-page-config .svc-panel,
-  .legacy-page-config .hub-hero,
   .legacy-page-config .service-card,
   .legacy-page-config .dirty-dock {
     backdrop-filter: none !important;
@@ -258,7 +263,6 @@ body.scrolled .topbar {
   }
   .legacy-page-config .status-pill.loading::before,
   .legacy-page-config .service-card[data-status='loading'] .svc-meta::before,
-  .legacy-page-config .live-dot,
   .legacy-page-config .spin {
     animation: none !important;
   }

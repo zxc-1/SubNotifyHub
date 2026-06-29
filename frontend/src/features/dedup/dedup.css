@@ -40,11 +40,16 @@
   --dedup-discard: var(--state-error);
   --dedup-pending: var(--state-warning);
   --dedup-thumb-w: 176px;
-  --dedup-drawer-w: 520px;
   --dedup-dock-w: 360px;
 
   --hero-grad-start: #ffffff;
   --hero-grad-end: #d6d6da;
+
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+.legacy-page-dedup::-webkit-scrollbar {
+  display: none;
 } /* —— light theme —— */
 :root[data-theme='light'] .legacy-page-dedup {
   /* hero 标题渐变 (light): 从深墨到次深, 浅底视觉对比强 */
@@ -89,7 +94,6 @@ body {
   .legacy-page-dedup .topbar,
   .legacy-page-dedup .modal,
   .legacy-page-dedup .modal-overlay,
-  .legacy-page-dedup .dedup-drawer,
   .legacy-page-dedup .progress-dock {
     backdrop-filter: none !important;
     -webkit-backdrop-filter: none !important;
@@ -609,9 +613,8 @@ body.scrolled .topbar {
 /* ===== dedup/duplicates.css ===== */
 /* duplicates.css —— Tab1 重复清理私有样式已迁入各 scoped SFC：
    FilterBar.vue（.dedup-filter-*）、GroupGrid.vue（.dedup-group-* 全家 + compact density）。
-   .dedup-pager / .pager-info 由 DataTable 共享组件（PendingTable/Operations/Whitelist）复用，
-   按"跨组件共享留全局"原则保留在本文件全局层。 */
-/* ============ Pagination（DataTable 共享，留全局）============ */
+   .dedup-pager / .pager-info 为重复组列表的分页器（GroupGrid 渲染），定义留本文件全局层。 */
+/* ============ Pagination（GroupGrid 分页器，留全局）============ */
 .legacy-page-dedup .dedup-pager {
   display: flex;
   align-items: center;
@@ -636,9 +639,8 @@ body.scrolled .topbar {
    .monitor-events 原为空规则已删；@keyframes livePulse 仍由本文件全局层提供（StatusHero .msh-live .live-dot 引用）。 */
 
 /* ===== dedup/evt-shared.css ===== */
-/* evt-shared —— .evt-title / .evt-path / .evt-meta / .evt-meta .pip 由 EventTimeline 与
-   PendingTable（settings 段）跨组件共享，按"跨组件共享留全局"原则保留在 dedup.css 全局层；
-   EventTimeline 私有的 .monitor-timeline / .evt-row / .evt-meta code / .score-* 等已迁其 scoped。 */
+/* evt-shared —— .evt-title / .evt-path / .evt-meta / .evt-meta .pip 由 EventTimeline 使用，
+   保留在 dedup.css 全局层；EventTimeline 私有的 .monitor-timeline / .evt-row / .evt-meta code / .score-* 等已迁其 scoped。 */
 .legacy-page-dedup .evt-title {
   font-weight: 600;
   color: var(--text);
@@ -669,83 +671,10 @@ body.scrolled .topbar {
 }
 
 /* ===== dedup/settings.css ===== */
-/* settings.css —— Tab3 设置：私有样式已迁入各 scoped SFC：
-   SettingsPage.vue（.settings-grid / .cell / .col-*）、TemplatesGrid.vue（.templates-grid / .template-card*）、
-   ScheduleCard.vue（.sc-*）、NotifyCard.vue（.nf-*）。
-   死代码已删：.cron-input .form-hint.error（CronInput 用自有 scoped .err，无 .form-hint）、
-   .pd-table .evt-*（空占位规则）。
-   下方表格规则留全局：.wl-table-wrap / .ops-wrap / .pd-wrap / .dt-table* 等由共享组件 DataTable.vue
-   渲染（DOM 带 DataTable 的 data-v），迁 feature 组件 scoped 会因作用域隔离失效。 */
-/* ============ Whitelist / Operations / Pending tables ============ */
-.legacy-page-dedup .wl-table-wrap,
-.legacy-page-dedup .ops-wrap,
-.legacy-page-dedup .pd-wrap {
-  max-height: 540px;
-  overflow-y: auto;
-}
-.legacy-page-dedup .wl-table-wrap code {
-  color: var(--text);
-}
-.legacy-page-dedup .dt-table .muted {
-  color: var(--muted);
-  font-size: var(--fs-base);
-}
-.legacy-page-dedup .dt-table .faint {
-  color: var(--faint);
-  font-size: var(--fs-xs);
-}
-/* .pd-table .evt-title/.evt-path/.evt-meta 继承全局 evt-shared 段（跨 EventTimeline/PendingTable 共享）。 */
-.legacy-page-dedup .pd-table tbody td {
-  vertical-align: top;
-  padding-top: 12px;
-  padding-bottom: 12px;
-}
-
-/* ===== dedup/tables.css ===== */
-/* tables.css —— dataTable 通用规则 (P4 白名单/操作日志/待确认 共用, P2 占位最小集) */
-.legacy-page-dedup .dt-table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: var(--fs-base);
-}
-.legacy-page-dedup .dt-table thead th {
-  text-align: left;
-  padding: 10px 12px;
-  font-size: var(--fs-sm);
-  font-weight: 600;
-  color: var(--muted);
-  letter-spacing: 0.5px;
-  text-transform: uppercase;
-  border-bottom: 1px solid var(--border);
-  background: rgba(255, 255, 255, 0.02);
-}
-:root[data-theme='light'] .legacy-page-dedup .dt-table thead th {
-  background: rgba(15, 23, 42, 0.02);
-}
-.legacy-page-dedup .dt-table tbody td {
-  padding: 10px 12px;
-  border-bottom: 1px solid var(--border);
-  color: var(--text);
-}
-.legacy-page-dedup .dt-table tbody tr:hover {
-  background: rgba(255, 255, 255, 0.03);
-}
-:root[data-theme='light'] .legacy-page-dedup .dt-table tbody tr:hover {
-  background: rgba(15, 23, 42, 0.03);
-}
-.legacy-page-dedup .dt-table tbody tr:last-child td {
-  border-bottom: none;
-}
-.legacy-page-dedup .dt-row-actions {
-  display: inline-flex;
-  gap: 4px;
-  justify-content: flex-end;
-}
-.legacy-page-dedup .dt-table .virtual-spacer:hover {
-  background: transparent;
-}
-
-
+/* settings.css —— 原 Tab3 设置已整体删除（规则模板迁入重复清理工具栏的「规则」弹窗，
+   定时/通知/白名单/操作日志/待确认队列卡片随设置 tab 一并移除）。
+   .templates-grid / .template-card* 私有样式现由 TemplatesGrid.vue scoped 自管；
+   原 .wl-table-wrap / .ops-wrap / .pd-wrap / .dt-table* 等表格规则随 DataTable 用例删除已无引用。 */
 
 /* ===== dedup/responsive.css ===== */
 /* responsive.css —— 媒介查询集中 (置于 @import 末位) */

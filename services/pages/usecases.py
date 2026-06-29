@@ -185,6 +185,19 @@ class PagesUsecase:
                         return f"{cfg.base_url}/Items/{target_id}/Images/Primary?tag={tag}&api_key={cfg.api_key}"
                     return f"{cfg.base_url}/Items/{target_id}/Images/Primary?api_key={cfg.api_key}"
 
+                async def _web_poster_url(raw_url: str) -> str:
+                    if not raw_url:
+                        return ""
+                    try:
+                        cache = getattr(getattr(request.app, "state", None), "poster_cache", None)
+                        cache_remote_url = getattr(cache, "cache_remote_url", None)
+                        if callable(cache_remote_url):
+                            cached = await cache_remote_url(raw_url)
+                            return str(cached or "").strip()
+                    except (AttributeError, TypeError, ValueError, RuntimeError, OSError):
+                        best_effort_log(logger, "ui.recent_json.emby_poster_cache_failed", extra={"trace_id": trace_id}, exc_info=True)
+                    return ""
+
                 def _detail_url(item: dict) -> str:
                     item_id = str(item.get("Id") or item.get("id") or "").strip()
                     if not item_id:
@@ -219,12 +232,17 @@ class PagesUsecase:
                     if dc:
                         meta_parts.append(dc.split("T", 1)[0])
 
+                    raw_poster_url = _primary_url(it)
+                    web_cover_url = await _web_poster_url(raw_poster_url)
+                    poster_url = web_cover_url or "/static/img/poster_placeholder.svg"
+
                     items.append(
                         {
                             "media_type": media_type,
                             "display_title": display_title or "未知",
                             "display_meta_line": " · ".join([p for p in meta_parts if p]),
-                            "poster_url": _primary_url(it),
+                            "poster_url": poster_url,
+                            "web_cover_url": web_cover_url or poster_url,
                             "detail_url": _detail_url(it),
                             "added_at": dc,
                             "is_adult": False,

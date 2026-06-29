@@ -60,4 +60,34 @@ describe('useDashboardApi', () => {
     expect(result.degradedComponents).toEqual([])
     expect(result.traceId).toBeNull()
   })
+
+  it('fetchServices 默认不使用 5 分钟前端缓存，手动刷新只追加 refresh 参数', async () => {
+    const getEnvelope = vi.fn().mockResolvedValue({
+      success: true,
+      data: {
+        emby: { status: 'online' },
+        telegram: { status: 'online' },
+        cloud115: { status: 'online' },
+        mediahelp: { status: 'online' },
+        updated_at: null,
+      },
+    })
+    const dashApi = withApiClient({ getEnvelope, clearCache: vi.fn() }, () => useDashboardApi())
+
+    await dashApi.fetchServices()
+    await dashApi.fetchServices({ refresh: true })
+
+    expect(getEnvelope).toHaveBeenNthCalledWith(
+      1,
+      '/admin/api/dashboard/services',
+      undefined,
+      undefined,
+    )
+    expect(getEnvelope).toHaveBeenNthCalledWith(
+      2,
+      '/admin/api/dashboard/services',
+      { refresh: 1 },
+      { noCache: true },
+    )
+  })
 })

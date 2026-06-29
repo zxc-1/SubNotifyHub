@@ -469,14 +469,14 @@ async def qrcode_start(payload: Dict[str, Any] | None) -> Dict[str, Any]:
         return {"ok": False, "detail": f"p115client 导入失败：{e!r}"}
 
     try:
-        token_resp = await asyncio.wait_for(P115Client.login_qrcode_token(app="web", async_=True), timeout=10.0)
+        token_resp = await asyncio.wait_for(P115Client.login_qrcode_token(app=selected_app, async_=True), timeout=10.0)
         token_resp = check_response(token_resp)
         token = (token_resp or {}).get("data") or {}
         uid = str(token.get("uid") or "").strip()
         if not uid:
             return {"ok": False, "detail": "token 接口未返回 uid"}
 
-        png = await asyncio.wait_for(P115Client.login_qrcode(uid, async_=True), timeout=10.0)
+        png = await asyncio.wait_for(P115Client.login_qrcode(uid, app=selected_app, async_=True), timeout=10.0)
 
         qid = uuid.uuid4().hex
         qtoken = _cloud115_qr_pack_token(token)

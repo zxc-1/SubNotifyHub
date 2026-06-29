@@ -253,6 +253,13 @@ class MediaScanner:
         """获取重复组列表。"""
         return await _scanner_finalize_module().get_duplicate_groups(self, task_id=task_id)
 
+    async def get_duplicate_groups_with_task_id(
+        self,
+        task_id: Optional[str] = None,
+    ) -> tuple[Optional[List[DuplicateGroup]], Optional[str]]:
+        """获取重复组列表及其所属扫描任务。"""
+        return await _scanner_finalize_module().get_duplicate_groups_with_task_id(self, task_id=task_id)
+
     async def get_last_scan_time(self, target: str) -> Optional[str]:
         """获取上次扫描时间。"""
         return await _scanner_control_module().get_last_scan_time(self, target)

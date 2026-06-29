@@ -1,12 +1,6 @@
 """NSFW BFF 集成测试（覆盖计划中的 N1-N5 五处事实纠错）。
 
 每个用例对应一条事实纠错：
-- N1：UI POST 用 query 参数（不是 body）—— deliver / toggle 用例。
-- N2：缺默认 save_path 时 BFF 主动返 MISSING_SAVE_PATH（不传给现有后端）。
-- N3：task-dash 用 ``crawler.crawler_delivery_tasks`` 表 + ``status='success'``（间接覆盖：dashboard service 路径正确加载）。
-- N4：``GET /posters`` 列表一次性返回 modal 所需全部字段（``id/tid/title/source/section/cover/status/ts/link/tags/desc``）。
-- N5：来源映射在 BFF 端不做翻译（UI 提交 ``sehuatang``，BFF 直传给 ``_uc.items``）；``stats/section-stock`` 把 short key 翻译成后端 id。
-
 注：项目有全局响应中间件（``core/middleware/response_envelope.py``），所有 ``/admin/*`` 响应会被
 包成 ``{success, data, error, timestamp, trace_id}``。BFF 直接以 envelope 形状返回，中间件保留原值，
 故测试断言读 ``body["success"]`` / ``body["data"]`` / ``body["error"]``。
@@ -83,9 +77,6 @@ class StubUsecase:
 
     async def config_update(self, patch: dict[str, Any]) -> Any:
         return self._record("config_update", patch=patch)
-
-    async def test_115(self, cookie: str) -> Any:
-        return self._record("test_115", cookie=cookie)
 
     async def test_cd2(self, cfg: dict[str, Any] | None = None) -> Any:
         return self._record("test_cd2", cfg=cfg)
@@ -479,6 +470,7 @@ def test_cover_endpoint_is_served_by_official_api(client: TestClient, stub_uc: S
     resp = client.get("/admin/crawler/api/posters/123/cover")
     assert resp.status_code == 200
     assert resp.content == b"fake-image"
+    assert "public, max-age=86400" in resp.headers.get("cache-control", "")
 
 
 # ---------------------------------------------------------------------------
@@ -1132,7 +1124,6 @@ def test_settings_config_roundtrip_and_helpers(client: TestClient, stub_uc: Stub
             "error": None,
         },
     )
-    stub_uc._set("test_115", {"ok": True, "data": {"ok": True}, "meta": {}, "error": None})
     stub_uc._set("test_cd2", {"ok": True, "data": {"ok": True}, "meta": {}, "error": None})
 
     resp = client.get("/admin/crawler/api/settings")
@@ -1167,11 +1158,6 @@ def test_settings_config_roundtrip_and_helpers(client: TestClient, stub_uc: Stub
     assert "deliver_cd2" not in kwargs["patch"]
     assert "save_path_cd2" not in kwargs["patch"]["deliver_defaults"]
 
-    resp = client.post("/admin/crawler/api/settings/test-115", json={"cookie": "cookie-1"})
-    assert resp.status_code == 200, resp.text
-    _ok_data(resp.json())
-    assert ("test_115", {"cookie": "cookie-1"}) in stub_uc.calls
-
     resp = client.post("/admin/crawler/api/settings/test-cd2", json={"base_url": "http://cd2-new.local"})
     assert resp.status_code == 200, resp.text
     _ok_data(resp.json())
@@ -1179,6 +1165,13 @@ def test_settings_config_roundtrip_and_helpers(client: TestClient, stub_uc: Stub
     assert test_cd2_calls, "test_cd2 was not called"
     _name, kwargs = test_cd2_calls[-1]
     assert kwargs["cfg"]["base_url"] == "http://cd2-new.local"
+
+
+def test_settings_test_115_route_is_removed(client: TestClient, stub_uc: StubUsecase) -> None:
+    resp = client.post("/admin/crawler/api/settings/test-115", json={"cookie": "cookie-1"})
+
+    assert resp.status_code == 404
+    assert all(name != "test_115" for name, _kwargs in stub_uc.calls)
 
 
 def test_settings_update_parses_string_false_notify_enabled(client: TestClient, stub_uc: StubUsecase) -> None:

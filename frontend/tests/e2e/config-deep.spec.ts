@@ -94,9 +94,7 @@ test.describe('admin_config 深度交互', () => {
     })
 
     await page.goto('/admin/config', { waitUntil: 'domcontentloaded' })
-    await expect(page.getByRole('heading', { level: 1, name: '集成总线' })).toBeVisible({
-      timeout: 10_000,
-    })
+    await expect(page.locator('.service-rail')).toBeVisible({ timeout: 10_000 })
 
     await page.locator('.service-card[data-service="cloud115"]').click()
     const qrPollResponse = page.waitForResponse(
@@ -150,7 +148,10 @@ test.describe('admin_config 深度交互', () => {
       .click()
     await expect(page.locator('.hdhive-acc[data-username="bob"]')).toHaveCount(0)
 
-    await page.locator('#btnApplyChanges').click()
+    // hero 应用变更已删；保存统一走 DirtyDock → DiffModal 预览 → 确认。
+    await page.locator('#dirtyDock [data-action="save-config"]').click()
+    await expect(page.getByRole('heading', { name: '未保存的变更' })).toBeVisible()
+    await page.locator('#btnDiffApply').click()
     await expect
       .poll(() => savedConfig, { timeout: 5_000 })
       .toMatchObject({

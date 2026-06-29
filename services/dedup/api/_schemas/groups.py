@@ -29,6 +29,7 @@ class GroupSummaryItem(_StrictData):
     best_score: Optional[float] = None
     worst_score: Optional[float] = None
     is_exact_duplicate: bool
+    poster_url: Optional[str] = None
 
 
 class GroupFiltersItem(_StrictData):
@@ -40,7 +41,7 @@ class GroupFiltersItem(_StrictData):
 
 
 class GroupListData(_StrictData):
-    """``GET /groups`` 的 ``data`` 子结构 (8 顶层字段, 修 handler 一致后)。"""
+    """``GET /groups`` 的 ``data`` 子结构。"""
 
     groups: List[GroupSummaryItem]
     total_count: int
@@ -110,6 +111,7 @@ class GroupDetailData(_StrictData):
     best_score: Optional[float] = None
     worst_score: Optional[float] = None
     is_exact_duplicate: bool
+    poster_url: Optional[str] = None
     files: List[GroupFileItem]
 
 
