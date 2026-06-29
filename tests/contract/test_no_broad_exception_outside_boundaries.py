@@ -1,7 +1,11 @@
 import ast
 from pathlib import Path
 
-BASELINE_PATH = Path("tools/baselines/broad_exception_paths.txt")
+# 锚定到 repo root，避免依赖进程 CWD：当同进程内其它测试改了工作目录又未还原时，
+# 相对路径 Path("services") 会扫错目录树，导致与 baseline 不符的伪失败。
+REPO_ROOT = Path(__file__).resolve().parents[2]
+
+BASELINE_PATH = REPO_ROOT / "tools/baselines/broad_exception_paths.txt"
 
 SCAN_ROOTS = (
     Path("services"),
@@ -87,8 +91,8 @@ def _scan_broad_exception_blocks() -> list[str]:
     offenders: list[str] = []
     paths: list[Path] = []
     for root in SCAN_ROOTS:
-        paths.extend(root.rglob("*.py"))
-    paths.extend(path for path in SCAN_FILES if path.exists())
+        paths.extend((REPO_ROOT / root).rglob("*.py"))
+    paths.extend(REPO_ROOT / path for path in SCAN_FILES if (REPO_ROOT / path).exists())
 
     for path in paths:
         tree = ast.parse(path.read_text(encoding="utf-8"))
@@ -98,7 +102,7 @@ def _scan_broad_exception_blocks() -> list[str]:
                 parents[child] = parent
         for node in ast.walk(tree):
             if isinstance(node, ast.ExceptHandler) and node.type is not None and getattr(node.type, "id", "") == "Exception":
-                offenders.append(f"{path.as_posix()}::{_owner_name(parents, node)}")
+                offenders.append(f"{path.relative_to(REPO_ROOT).as_posix()}::{_owner_name(parents, node)}")
     return sorted(set(offenders))
 
 
