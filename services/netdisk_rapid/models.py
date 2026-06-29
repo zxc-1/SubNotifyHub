@@ -92,6 +92,16 @@ class RapidBatchSubmitReceipt:
 
 
 @dataclass(frozen=True)
+class TargetResultView:
+    target_type: Literal["115_normal", "115_open"]
+    target_cid: str
+    status: str
+    task_id: str | None
+    error_code: str | None = None
+    error_message: str | None = None
+
+
+@dataclass(frozen=True)
 class RapidTaskView:
     task_id: str
     batch_id: str | None
@@ -131,6 +141,20 @@ class RapidBatchView:
     processed_bytes: int
     created_at: datetime
     updated_at: datetime
+    target_results: dict[str, TargetResultView] | None = None
+
+
+@dataclass(frozen=True)
+class RapidAttemptView:
+    transfer_mode: str
+    phase: str | None
+    material_mode: str
+    source_stage: str
+    reason: str | None
+    error_code: str | None
+    error_message: str | None
+    run_no: int
+    created_at: datetime
 
 
 @dataclass(frozen=True)
@@ -180,6 +204,14 @@ class SourceCapability:
 
 
 @dataclass(frozen=True)
+class ProviderMetadataBundle:
+    file_id: str | None = None
+    pickcode: str | None = None
+    gcid: str | None = None
+    raw: dict[str, str] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
 class SourceObject:
     provider: str
     identity: str
@@ -191,6 +223,7 @@ class SourceObject:
     capability: SourceCapability = field(default_factory=SourceCapability)
     link_url: str | None = None
     link_headers: dict[str, str] = field(default_factory=dict)
+    provider_metadata: ProviderMetadataBundle = field(default_factory=ProviderMetadataBundle)
 
 
 class RangeReader(Protocol):

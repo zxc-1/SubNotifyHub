@@ -146,7 +146,7 @@ class NetdiskRapidTaskRunner:
         await maybe_await(
             self.store.append_attempt(
                 record.task_id,
-                TransferAttemptRecord(TransferMode.REJECT, code, sanitized, phase="target_rapid", run_no=record.run_no),
+                TransferAttemptRecord(TransferMode.REJECT, code, sanitized, phase="target_rapid_init", run_no=record.run_no),
             )
         )
         updated = await maybe_await(

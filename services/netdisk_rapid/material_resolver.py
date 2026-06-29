@@ -14,11 +14,15 @@ class RapidMaterialResolver:
         preid_size: int = 128 * 1024,
         hybrid_max_bytes: int = 2 * 1024 * 1024 * 1024,
         chunk_size: int = 1024 * 1024,
+        target_capabilities=None,
+        target_type: str | None = None,
     ) -> None:
         self.allow_hybrid_hash = _option_bool(allow_hybrid_hash)
         self.preid_size = 0 if preid_size < 0 else preid_size
         self.hybrid_max_bytes = hybrid_max_bytes
         self.chunk_size = 1 if chunk_size == 0 else chunk_size
+        self.target_capabilities = target_capabilities
+        self.target_type = target_type
 
     async def resolve_from_source(self, obj: SourceObject, reader: RangeReader | None, source_stage: SourceStage) -> RapidMaterial:
         if obj.is_dir:
@@ -31,6 +35,10 @@ class RapidMaterialResolver:
                 return self._reject(obj, "SOURCE_RANGE_UNAVAILABLE")
             preid = hashlib.sha1(await reader.read_range(0, min(obj.size, self.preid_size))).hexdigest()
             return RapidMaterial(MaterialMode.STRICT_RAPID, source_stage, obj.name, obj.size, sha1, preid, True, f"{source_stage.value}.sha1")
+        if self.target_capabilities is not None and self.target_type:
+            if obj.hashes.md5 or obj.hashes.gcid or obj.hashes.provider_hash.get("gcid"):
+                if not self.target_capabilities.can_use(obj.hashes, self.target_type):
+                    return self._reject(obj, "SOURCE_HASH_UNUSABLE_FOR_TARGET")
         if not self.allow_hybrid_hash:
             return self._reject(obj, "SOURCE_HASH_UNAVAILABLE")
         if reader is None:
