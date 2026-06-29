@@ -47,7 +47,7 @@ class _MultiTargetFacade:
 
     async def submit_multi_target(self, **kwargs):
         self.multi_target_calls.append(kwargs)
-        return RapidBatchSubmitReceipt("batch-mt", "batch", "pending", "completed", 2, 2, datetime.now(UTC))
+        return RapidBatchSubmitReceipt("batch-mt", "batch", "pending", "pending", 2, 2, datetime.now(UTC))
 
 
 def _multi_target_client(facade: _MultiTargetFacade) -> TestClient:
@@ -84,9 +84,28 @@ def test_submit_with_targets_routes_to_multi_target_and_returns_batch_receipt():
     data = resp.json()["data"]
     assert data["kind"] == "batch"
     assert data["batch_id"] == "batch-mt"
-    assert data["expansion_status"] == "completed"
+    assert data["expansion_status"] == "pending"
     assert len(facade.multi_target_calls) == 1
     call = facade.multi_target_calls[0]
     assert call["source_type"] == "openlist_path"
     assert call["source_path"] == "/movie.mkv"
     assert [(item[0], item[1]) for item in call["targets"]] == [("115_normal", "0"), ("115_normal", "123")]
+
+
+def test_submit_with_empty_targets_is_rejected_instead_of_legacy_fallback():
+    facade = _MultiTargetFacade()
+    with _multi_target_client(facade) as client:
+        resp = client.post(
+            "/api/netdisk-rapid/tasks",
+            json={
+                "source_type": "openlist_path",
+                "path": "/movie.mkv",
+                "target_type": "115_normal",
+                "target_cid": "0",
+                "targets": [],
+            },
+        )
+
+    assert resp.status_code == 400
+    assert resp.json()["error"]["code"] == "RAPID_TARGETS_REQUIRED"
+    assert facade.multi_target_calls == []

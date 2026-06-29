@@ -458,7 +458,7 @@ async def test_submit_multi_target_creates_one_child_task_per_target():
 
     assert receipt.kind == "batch"
     assert receipt.status == "pending"
-    assert receipt.expansion_status == "completed"
+    assert receipt.expansion_status == "pending"
     assert receipt.total_count == 2
     assert receipt.discovered_count == 2
 
@@ -469,3 +469,43 @@ async def test_submit_multi_target_creates_one_child_task_per_target():
     assert all(task.source_identity == "openlist:path:movie" for task in batch_children)
     assert all(task.source_path == "/movie.mkv" for task in batch_children)
     assert len(worker.enqueued) == 2
+
+
+async def test_submit_multi_target_rejects_duplicate_targets_before_creating_tasks():
+    svc, store, worker = await service()
+
+    with pytest.raises(NetdiskRapidError) as exc:
+        await svc.submit_multi_target(
+            source_type="openlist_path",
+            source_path="/movie.mkv",
+            provider="openlist",
+            source_identity="openlist:path:movie",
+            targets=[("115_normal", "0"), ("115_normal", "0")],
+            options=RapidOptions(),
+        )
+
+    assert exc.value.code == "RAPID_TARGET_DUPLICATED"
+    tasks, _next = await store.list_tasks(limit=50, cursor=None, status=None)
+    assert tasks == ()
+    assert worker.enqueued == []
+
+
+async def test_batch_view_exposes_target_results_for_multi_target_children():
+    svc, store, _worker = await service()
+    receipt = await svc.submit_multi_target(
+        source_type="openlist_path",
+        source_path="/movie.mkv",
+        provider="openlist",
+        source_identity="openlist:path:movie",
+        targets=[("115_normal", "0"), ("115_open", "123")],
+        options=RapidOptions(),
+    )
+
+    view = await svc.get_batch(receipt.batch_id)
+
+    assert view.expansion_status == "completed"
+    assert view.target_results is not None
+    assert set(view.target_results) == {"115_normal:0", "115_open:123"}
+    assert view.target_results["115_normal:0"].target_type == "115_normal"
+    assert view.target_results["115_open:123"].target_cid == "123"
+    assert view.target_results["115_open:123"].task_id is not None

@@ -81,6 +81,16 @@ export interface RapidBatchView {
   processed_bytes: number
   created_at: string
   updated_at: string
+  target_results: Record<string, TargetResultView> | null
+}
+
+export interface TargetResultView {
+  target_type: TargetType
+  target_cid: string
+  status: string
+  task_id: string | null
+  error_code: string | null
+  error_message: string | null
 }
 
 export interface RapidAttemptView {
@@ -106,6 +116,18 @@ export interface RapidSubmitReceipt {
   status: 'pending'
   accepted_at: string
 }
+
+export interface RapidBatchSubmitReceipt {
+  batch_id: string
+  kind: 'batch'
+  status: 'pending'
+  expansion_status: 'pending'
+  total_count: number | null
+  discovered_count: number
+  accepted_at: string
+}
+
+export type RapidCreateReceipt = RapidSubmitReceipt | RapidBatchSubmitReceipt
 
 // ============ 列表筛选 ============
 

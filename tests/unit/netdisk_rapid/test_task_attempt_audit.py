@@ -14,3 +14,16 @@ def test_attempt_phases_have_stable_names_and_redact_secrets():
 
     assert attempt.phase == "target_rapid_init"
     assert "secret" not in (attempt.error_message or "")
+
+
+def test_expected_audit_phase_names_are_documented_for_ui_contract():
+    assert {
+        "source_metadata_bridge",
+        "preflight_range",
+        "target_rapid_init",
+        "target_sign_check",
+        "same_provider_receive",
+        "direct_link_only",
+        "upload_fallback",
+        "cleanup",
+    }

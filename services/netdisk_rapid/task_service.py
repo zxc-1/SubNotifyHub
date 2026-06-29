@@ -19,6 +19,7 @@ from services.netdisk_rapid.models import (
     RapidSubmitReceipt,
     RapidTaskView,
     SourceStage,
+    TargetResultView,
     TaskStatus,
     TransferAttemptRecord,
     TransferMode,
@@ -160,6 +161,12 @@ class NetdiskRapidTaskService:
     ) -> RapidBatchSubmitReceipt:
         if not targets:
             raise NetdiskRapidError("RAPID_TARGETS_REQUIRED", "multi-target submit needs at least one target")
+        seen_targets: set[tuple[str, str]] = set()
+        for target_type, target_cid in targets:
+            key = (str(target_type), str(target_cid))
+            if key in seen_targets:
+                raise NetdiskRapidError("RAPID_TARGET_DUPLICATED", f"duplicated target: {target_type}:{target_cid}")
+            seen_targets.add(key)
         effective = build_effective_options(self.global_options, options)
         accepted_at = _now()
         batch_id = f"netdisk-rapid-batch-{uuid.uuid4().hex}"
@@ -210,7 +217,7 @@ class NetdiskRapidTaskService:
                 )
             )
         await self.store.recompute_batch_counters(batch_id)
-        return RapidBatchSubmitReceipt(batch_id, "batch", "pending", "completed", len(targets), len(targets), accepted_at)
+        return RapidBatchSubmitReceipt(batch_id, "batch", "pending", "pending", len(targets), len(targets), accepted_at)
 
     async def get_task(self, task_id: str) -> RapidTaskView:
         record = await self.store.get_task(task_id)
@@ -267,7 +274,7 @@ class NetdiskRapidTaskService:
         batch = await self.store.get_batch(batch_id)
         if batch is None:
             raise NetdiskRapidError("BATCH_NOT_FOUND", f"batch not found: {batch_id}")
-        return batch_view(batch)
+        return await batch_view_with_items(batch, self.store)
 
     async def retry_batch(self, batch_id: str) -> RapidBatchView:
         batch = await self._batch_or_raise(batch_id)
@@ -550,7 +557,22 @@ def attempt_view(record: TransferAttemptRecord) -> RapidAttemptView:
     )
 
 
-def batch_view(record: BatchTaskRecord) -> RapidBatchView:
+async def batch_view_with_items(record: BatchTaskRecord, store) -> RapidBatchView:
+    target_results: dict[str, TargetResultView] = {}
+    if hasattr(store, "list_batch_items"):
+        for item in await store.list_batch_items(record.batch_id):
+            target_results[f"{item.target_type}:{item.target_cid}"] = TargetResultView(
+                target_type=item.target_type,
+                target_cid=item.target_cid,
+                status=item.status.value,
+                task_id=item.task_id,
+                error_code=item.error_code,
+                error_message=item.error_message,
+            )
+    return batch_view(record, target_results=target_results or None)
+
+
+def batch_view(record: BatchTaskRecord, *, target_results: dict[str, TargetResultView] | None = None) -> RapidBatchView:
     return RapidBatchView(
         batch_id=record.batch_id,
         status=record.status.value,
@@ -567,6 +589,7 @@ def batch_view(record: BatchTaskRecord) -> RapidBatchView:
         processed_bytes=record.processed_bytes,
         created_at=record.created_at,
         updated_at=record.updated_at,
+        target_results=target_results,
     )
 
 

@@ -791,3 +791,17 @@ async def test_persistent_temporary_mark_survives_store_reopen(tmp_path):
     assert restored.expires_at == expires_at
 
     assert await reopened.get_temporary_mark("rapid_temp_file", "guangya", "missing") is None
+
+
+async def test_persistent_temporary_marker_filters_expired_marks(tmp_path):
+    db_path = tmp_path / "runtime.db"
+    store = PersistentNetdiskRapidStore(db_path)
+    now_at = now()
+
+    await store.mark("rapid_temp_file", "guangya", "fresh", now_at + timedelta(minutes=15))
+    await store.mark("rapid_temp_file", "guangya", "expired", now_at - timedelta(seconds=1))
+
+    reopened = PersistentNetdiskRapidStore(db_path)
+    assert await reopened.is_marked("rapid_temp_file", "guangya", "fresh", now=now_at) is True
+    assert await reopened.is_marked("rapid_temp_file", "guangya", "expired", now=now_at) is False
+    assert await reopened.get_temporary_mark("rapid_temp_file", "guangya", "expired") is None

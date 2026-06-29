@@ -59,7 +59,9 @@ async def submit_task(request: Request, payload: RapidTaskCreateRequest):
         return error_response("NETDISK_RAPID_DISABLED", "netdisk rapid is disabled", status_code=400)
     try:
         facade = _facade(request)
-        if payload.targets:
+        if payload.targets is not None:
+            if not payload.targets:
+                raise NetdiskRapidError("RAPID_TARGETS_REQUIRED", "multi-target submit needs at least one target")
             if payload.source_type not in {"openlist_path", "openlist_share"}:
                 raise NetdiskRapidError("RAPID_MULTI_TARGET_SOURCE_UNSUPPORTED", "multi-target submit supports openlist_path or openlist_share only")
             receipt = await facade.submit_multi_target(

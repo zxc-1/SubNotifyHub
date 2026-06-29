@@ -20,6 +20,7 @@ class ProviderHashBridge:
     def from_openlist_item(self, item: Mapping[str, object]) -> ProviderMetadata:
         provider = self._provider(item)
         values = self._collect_hash_values(item)
+        raw = self._collect_raw_metadata(item, values)
         sha1 = self._normalize_sha1(self._first(values, "sha1", "sha1_hash", "content_hash", "hash"))
         md5 = self._normalize_md5(self._first(values, "md5", "md5_hash", "etag", "content_md5", "content-md5"))
         if provider in {"baidu", "baidu_share"} and md5 is None:
@@ -38,7 +39,7 @@ class ProviderHashBridge:
             file_id=self._file_id(item),
             pickcode=self._text(item.get("pickcode") or item.get("pick_code")),
             gcid=gcid,
-            raw=values,
+            raw=raw,
         )
 
     def _provider(self, item: Mapping[str, object]) -> str:
@@ -75,6 +76,32 @@ class ProviderHashBridge:
             if text:
                 values[key.lower()] = text
         return values
+
+    def _collect_raw_metadata(self, item: Mapping[str, object], values: Mapping[str, str]) -> dict[str, str]:
+        raw = dict(values)
+        for key in (
+            "file_id",
+            "fid",
+            "id",
+            "fileId",
+            "pickcode",
+            "pick_code",
+            "share_code",
+            "share_id",
+            "receive_code",
+            "snap_id",
+            "cid",
+        ):
+            text = self._text(item.get(key))
+            if text:
+                raw[key.lower()] = text
+        file_id = self._file_id(item)
+        if file_id:
+            raw["file_id"] = file_id
+        pickcode = self._text(item.get("pickcode") or item.get("pick_code"))
+        if pickcode:
+            raw["pickcode"] = pickcode
+        return raw
 
     def _first(self, values: Mapping[str, str], *keys: str) -> str | None:
         for key in keys:

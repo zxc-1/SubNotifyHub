@@ -7,7 +7,13 @@ import { AbortError } from '@/api/errors'
 import { useWebSocket, type WSEvent } from '@/composables/useWebSocket'
 import { useAppStore } from '@/stores/app'
 import { useRapidApi } from './api'
-import type { RapidAttemptView, RapidBatchView, RapidTaskView, StatusFilter } from './types'
+import type {
+  RapidAttemptView,
+  RapidBatchView,
+  RapidCreateReceipt,
+  RapidTaskView,
+  StatusFilter,
+} from './types'
 import { filterToQuery, isRunningTask, isTerminalTask, matchesFilter } from './utils'
 
 function isAbort(err: unknown): boolean {
@@ -173,7 +179,10 @@ export const useRapidStore = defineStore('rapid', () => {
     if (!fresh) return
     const idx = list.items.findIndex((t) => t.task_id === fresh.task_id)
     if (idx >= 0) list.items[idx] = fresh
-    if (drawer.taskId === fresh.task_id) drawer.task = fresh
+    if (drawer.taskId === fresh.task_id) {
+      drawer.task = fresh
+      void loadAttempts(fresh.task_id)
+    }
   }
 
   // ============ 详情抽屉 ============
@@ -220,9 +229,10 @@ export const useRapidStore = defineStore('rapid', () => {
 
   // ============ 操作：创建 / 重试 / 取消 ============
 
-  async function createTask(payload: Record<string, unknown>): Promise<void> {
-    await api.tasks.create(payload)
+  async function createTask(payload: Record<string, unknown>): Promise<RapidCreateReceipt> {
+    const receipt = await api.tasks.create(payload)
     await loadTasks()
+    return receipt
   }
 
   async function retryTask(taskId: string): Promise<void> {

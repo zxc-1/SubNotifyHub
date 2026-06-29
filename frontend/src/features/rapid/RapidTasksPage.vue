@@ -85,9 +85,9 @@ async function onCreate(payload: Record<string, unknown>): Promise<void> {
   if (createSubmitting.value) return
   createSubmitting.value = true
   try {
-    await store.createTask(payload)
+    const receipt = await store.createTask(payload)
     createOpen.value = false
-    toast.success('任务已创建')
+    toast.success(receipt.kind === 'batch' ? '批量任务已创建' : '任务已创建')
   } catch (err) {
     toast.error(err instanceof Error ? err.message : '创建失败')
   } finally {

@@ -7,6 +7,7 @@ import { ApiError } from '@/api/errors'
 import type {
   RapidAttemptView,
   RapidBatchView,
+  RapidCreateReceipt,
   RapidSubmitReceipt,
   RapidTaskPage,
   RapidTaskView,
@@ -57,7 +58,7 @@ export interface RapidApi {
   tasks: {
     list(params?: ListTasksParams, signal?: AbortSignal): Promise<RapidTaskPage>
     get(taskId: string, signal?: AbortSignal): Promise<RapidTaskView>
-    create(payload: Record<string, unknown>): Promise<RapidSubmitReceipt>
+    create(payload: Record<string, unknown>): Promise<RapidCreateReceipt>
     attempts(taskId: string, signal?: AbortSignal): Promise<RapidAttemptView[]>
     retry(taskId: string): Promise<RapidSubmitReceipt>
     cancel(taskId: string): Promise<RapidTaskView>
@@ -89,7 +90,7 @@ export function useRapidApi(): RapidApi {
       },
       async create(payload) {
         const raw = await api.post(`${PREFIX}/tasks`, payload)
-        return unwrap<RapidSubmitReceipt>(raw)
+        return unwrap<RapidCreateReceipt>(raw)
       },
       async attempts(taskId, signal) {
         const raw = await api.get(

@@ -6,6 +6,7 @@ import { setActivePinia, createPinia } from 'pinia'
 import { AbortError } from '@/api/errors'
 import type { RapidApi } from '@/features/rapid/api'
 import type {
+  RapidAttemptView,
   RapidBatchView,
   RapidTaskPage,
   RapidTaskView,
@@ -158,12 +159,28 @@ function makeBatch(overrides: Partial<RapidBatchView> = {}): RapidBatchView {
     processed_bytes: 5000,
     created_at: '2026-01-01T00:00:00Z',
     updated_at: '2026-01-01T00:00:00Z',
+    target_results: null,
     ...overrides,
   }
 }
 
 function makePage(items: RapidTaskView[], next_cursor: string | null = null): RapidTaskPage {
   return { items, next_cursor }
+}
+
+function makeAttempt(overrides: Partial<RapidAttemptView> = {}): RapidAttemptView {
+  return {
+    transfer_mode: 'target_hash_rapid',
+    phase: 'target_rapid_init',
+    material_mode: 'strict_rapid',
+    source_stage: 'openlist',
+    reason: null,
+    error_code: null,
+    error_message: null,
+    run_no: 1,
+    created_at: '2026-01-01T00:00:01Z',
+    ...overrides,
+  }
 }
 
 // ============ 测试主体 ============
@@ -334,6 +351,38 @@ describe('useRapidStore', () => {
       await vi.waitFor(() => {
         expect(store.list.items[0].status).toBe('success')
       })
+
+      store.dispose()
+    })
+
+    it('WS patch 当前抽屉任务后刷新尝试轨迹', async () => {
+      const tasks = [makeTask({ task_id: 't1', status: 'rapiding' })]
+      currentMockApi.mocks.tasksList.mockResolvedValue(makePage(tasks))
+      currentMockApi.mocks.tasksAttempts
+        .mockResolvedValueOnce([makeAttempt({ phase: 'target_rapid_init' })])
+        .mockResolvedValueOnce([
+          makeAttempt({ phase: 'target_rapid_init' }),
+          makeAttempt({ phase: 'target_sign_check' }),
+        ])
+
+      const store = await getStore()
+      await store.loadTasks()
+      await store.openTask(tasks[0])
+      await vi.waitFor(() => expect(store.drawer.attempts).toHaveLength(1))
+
+      const handler = _wsSubscriptions.get('rapid.tasks')!
+      handler({
+        channel: 'rapid.tasks',
+        type: 'task.updated',
+        data: { task: makeTask({ task_id: 't1', status: 'success' }) },
+        ts: 1,
+      })
+
+      await vi.waitFor(() => expect(currentMockApi.mocks.tasksAttempts).toHaveBeenCalledTimes(2))
+      expect(store.drawer.attempts.map((a) => a.phase)).toEqual([
+        'target_rapid_init',
+        'target_sign_check',
+      ])
 
       store.dispose()
     })
@@ -582,6 +631,34 @@ describe('useRapidStore', () => {
 
   // ============ retryTask ============
 
+  describe('createTask', () => {
+    it('返回 API 的批量创建 receipt', async () => {
+      const batchReceipt = {
+        batch_id: 'batch-new',
+        kind: 'batch',
+        status: 'pending',
+        expansion_status: 'pending',
+        total_count: null,
+        discovered_count: 0,
+        accepted_at: '2026-01-01T00:00:01Z',
+      }
+      currentMockApi.mocks.tasksCreate.mockResolvedValue(batchReceipt)
+      currentMockApi.mocks.tasksList.mockResolvedValue(makePage([]))
+
+      const store = await getStore()
+      const payload = {
+        source_type: 'openlist_directory',
+        path: '/movies',
+        target_type: '115_normal',
+        target_cid: '0',
+      }
+
+      await expect(store.createTask(payload)).resolves.toEqual(batchReceipt)
+      expect(currentMockApi.mocks.tasksCreate).toHaveBeenCalledWith(payload)
+      expect(currentMockApi.mocks.tasksList).toHaveBeenCalledOnce()
+    })
+  })
+
   describe('retryTask', () => {
     it('调用 retry API 后刷新任务状态', async () => {
       const tasks = [makeTask({ task_id: 't1', status: 'failed' })]
@@ -655,6 +732,42 @@ describe('useRapidStore', () => {
       expect(store.drawer.task?.status).toBe('pending')
       store.dispose()
     })
+
+    it('retryTask 在当前抽屉打开时刷新尝试轨迹', async () => {
+      const tasks = [makeTask({ task_id: 't1', status: 'failed' })]
+      currentMockApi.mocks.tasksList.mockResolvedValue(makePage(tasks))
+      currentMockApi.mocks.tasksAttempts
+        .mockResolvedValueOnce([makeAttempt({ phase: 'target_rapid_init' })])
+        .mockResolvedValueOnce([
+          makeAttempt({ phase: 'target_rapid_init' }),
+          makeAttempt({ phase: 'target_sign_check' }),
+        ])
+
+      const store = await getStore()
+      await store.loadTasks()
+      await store.openTask(tasks[0])
+      await vi.waitFor(() => expect(store.drawer.attempts).toHaveLength(1))
+
+      currentMockApi.mocks.tasksRetry.mockResolvedValue({
+        task_id: 't1',
+        kind: 'task',
+        status: 'pending',
+        accepted_at: '',
+      })
+      currentMockApi.mocks.tasksGet.mockResolvedValue(
+        makeTask({ task_id: 't1', status: 'pending' }),
+      )
+
+      await store.retryTask('t1')
+
+      await vi.waitFor(() => expect(currentMockApi.mocks.tasksAttempts).toHaveBeenCalledTimes(2))
+      expect(currentMockApi.mocks.tasksAttempts).toHaveBeenLastCalledWith('t1')
+      expect(store.drawer.attempts.map((a) => a.phase)).toEqual([
+        'target_rapid_init',
+        'target_sign_check',
+      ])
+      store.dispose()
+    })
   })
 
   // ============ cancelTask ============
@@ -714,6 +827,35 @@ describe('useRapidStore', () => {
       await store.cancelTask('t1')
 
       expect(store.drawer.task?.status).toBe('cancelled')
+      store.dispose()
+    })
+
+    it('cancelTask 在当前抽屉打开时刷新尝试轨迹', async () => {
+      const tasks = [makeTask({ task_id: 't1', status: 'rapiding' })]
+      currentMockApi.mocks.tasksList.mockResolvedValue(makePage(tasks))
+      currentMockApi.mocks.tasksAttempts
+        .mockResolvedValueOnce([makeAttempt({ phase: 'target_rapid_init' })])
+        .mockResolvedValueOnce([
+          makeAttempt({ phase: 'target_rapid_init' }),
+          makeAttempt({ phase: 'cleanup' }),
+        ])
+
+      const store = await getStore()
+      await store.loadTasks()
+      await store.openTask(tasks[0])
+      await vi.waitFor(() => expect(store.drawer.attempts).toHaveLength(1))
+
+      const cancelled = makeTask({ task_id: 't1', status: 'cancelled' })
+      currentMockApi.mocks.tasksCancel.mockResolvedValue(cancelled)
+
+      await store.cancelTask('t1')
+
+      await vi.waitFor(() => expect(currentMockApi.mocks.tasksAttempts).toHaveBeenCalledTimes(2))
+      expect(currentMockApi.mocks.tasksAttempts).toHaveBeenLastCalledWith('t1')
+      expect(store.drawer.attempts.map((a) => a.phase)).toEqual([
+        'target_rapid_init',
+        'cleanup',
+      ])
       store.dispose()
     })
   })

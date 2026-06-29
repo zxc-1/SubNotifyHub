@@ -69,6 +69,10 @@ const RAPID_ICON = `<svg width="1em" height="1em" viewBox="0 0 24 24" fill="none
             label="允许 rapid miss 后上传 fallback"
           />
         </div>
+        <p class="form-hint">
+          直链/302 只表示来源可播放或可取流，不代表目标网盘已创建文件；direct-link-only
+          仅作为尝试轨迹记录，不能当作转存成功。
+        </p>
         <FieldList
           id="cloud115_rapid_dynamic_openlist_providers"
           label="动态 OpenList provider 白名单"

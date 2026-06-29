@@ -7,7 +7,7 @@ from typing import Any
 
 from services.netdisk_rapid.async_utils import maybe_await
 from services.netdisk_rapid.errors import NetdiskRapidError
-from services.netdisk_rapid.models import HashBundle, OpenListInput, RangeReader, SourceCapability, SourceObject
+from services.netdisk_rapid.models import HashBundle, OpenListInput, ProviderMetadataBundle, RangeReader, SourceCapability, SourceObject
 from services.netdisk_rapid.openlist_client import OpenListPage
 from services.netdisk_rapid.provider_hash_bridge import ProviderHashBridge
 from services.netdisk_rapid.range_reader import HttpRangeReader
@@ -101,6 +101,12 @@ class OpenListAdapter:
             capability=SourceCapability(can_list=is_dir, can_read_range=bool(link_url), can_get_download_link=bool(link_url)),
             link_url=link_url,
             link_headers=self._link_headers(item),
+            provider_metadata=ProviderMetadataBundle(
+                file_id=provider_meta.file_id,
+                pickcode=provider_meta.pickcode,
+                gcid=provider_meta.gcid,
+                raw=provider_meta.raw,
+            ),
         )
 
     async def range_reader_for(self, source: SourceObject) -> RangeReader | None:
